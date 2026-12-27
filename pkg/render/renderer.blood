@@ -84,11 +84,11 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 71] = [
+priv const KERNELS: [str; 72] = [
     "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
-    "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "find_sun", "shade", "lay_shine",
+    "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "find_sun", "shade", "lay_shine", "steady_picture",
     "find_fog", "smooth_fog", "cover_fog", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings",
     "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "note_exact", "seek",
@@ -221,8 +221,10 @@ priv struct Store {
     roofs: ichor.gpu.Texture
     rain_light: [ichor.gpu.Texture; 2]
     rain_sum: ichor.gpu.Buffer
-    /// Light at the size of the picture, of this frame and the one before for our own denoiser. The same one otherwise.
+    /// Light at the size of the picture, of this frame and the one before.
     linear: [ichor.gpu.Texture; 2]
+    /// What MetalFX gives back for this frame.
+    fresh: ichor.gpu.Texture
     cleaning: Cleaning
     learned: Learned
     tiles: ichor.gpu.Texture
@@ -576,7 +578,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("uint", "rain_sum", s.rain_sum)
     b.texture("linear", s.linear[now])
     b.image("linear_out", s.linear[now])
-    b.read_write("linear_both", s.linear[now])
+    b.texture("fresh", s.fresh)
+    b.read_write("fresh_both", s.fresh)
     b.texture("linear_before", s.linear[1 - now])
     b.texture("overlay", s.overlay)
     s.cleaning.write(mut b, set.own_denoiser, now)
@@ -705,7 +708,6 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
     }
     let fog_width = (width + 1) / 2
     let fog_height = (height + 1) / 2
-    let linear = storage(dev, set.width, set.height, .RGBA16F)?
     Store {
         sky_transmittance: storage(dev, 256, 64, .RGBA16F)?
         sky_multiple: storage(dev, 32, 32, .RGBA16F)?
@@ -725,7 +727,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         specular_distance: storage(dev, width, height, .R16F)?
         shine: storage(dev, width, height, .RGBA16F)?
         shine_motion: storage(dev, width, height, .RG16F)?
-        mirrored: [mirrored_picture(dev, set)?, mirrored_picture(dev, set)?]
+        mirrored: [metalfx_picture(dev, set)?, metalfx_picture(dev, set)?]
         copies: storage(dev, width, height, .R8)?
         color: storage(dev, width, height, .RGBA16F)?
         sun_far: storage(dev, width, height, .R16F)?
@@ -740,7 +742,8 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         roofs: storage(dev, ROOF_SIDE, ROOF_SIDE, .R32F)?
         rain_light: [rain_volume(dev)?, rain_volume(dev)?]
         rain_sum: ichor.gpu.Gpu.new_buffer(dev, set.width.to_u64() * set.height.to_u64() * 4, .Private)?
-        linear: [linear, if set.own_denoiser { storage(dev, set.width, set.height, .RGBA16F)? } else { linear }]
+        linear: [storage(dev, set.width, set.height, .RGBA16F)?, storage(dev, set.width, set.height, .RGBA16F)?]
+        fresh: metalfx_picture(dev, set)?
         cleaning: new_cleaning(dev, set.own_denoiser, width, height)?
         learned: new_learned(dev, set.learned, shaders, width, height)?
         tiles: storage(dev, (set.width + LENS_TILE - 1) / LENS_TILE, (set.height + LENS_TILE - 1) / LENS_TILE, .RGBA16F)?
@@ -806,8 +809,8 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, own: bool, width: u32,
     }
 }
 
-/// Our own denoiser gets mirror images with all other light, so it needs none of these.
-priv fn mirrored_picture(dev: ichor.gpu.Device, set: Settings) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+/// A picture that only frames with MetalFX need. Our own denoiser gets mirror images with all other light.
+priv fn metalfx_picture(dev: ichor.gpu.Device, set: Settings) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     storage(dev, if set.own_denoiser { 1 } else { set.width }, if set.own_denoiser { 1 } else { set.height }, .RGBA16F)?
 }
 
@@ -1289,6 +1292,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if r.tune[3] != 1.0 { if r.settings.learned { r.clean_as_learned(w) } else if r.settings.own_denoiser { r.clean(w) } else {
         r.denoise(w)
         r.step(w, "lay_shine", r.settings.width, r.settings.height)
+        r.step(w, "steady_picture", r.settings.width, r.settings.height)
     } }
     if r.averaging { r.step_with(w, "add_input", [if r.averaging_clean { 1 } else { 0 }, 0, 0, 0], r.settings.width, r.settings.height) }
     r.finish_picture(w)
@@ -1426,7 +1430,7 @@ priv fn Renderer.denoise(r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
         exposure: r.store.exposure
         settled: r.store.settled
         overlay: r.store.overlay
-        output: r.store.linear[(r.frame % 2).to_u64()]
+        output: r.store.fresh
         jitter_x: -jx
         jitter_y: -jy
         width: r.input_width

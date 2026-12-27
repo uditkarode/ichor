@@ -107,8 +107,8 @@ priv fn look_named(name: str) -> Vec<(str, f32)> fails { Refused } {
         "clear" => [("sun.height", 35.0), ("sun.heading", 290.0), ("clouds", 0.0), ("fog", 0.0003)]
         "noon" => [("sun.height", 58.0), ("sun.heading", 215.0), ("clouds", 0.35), ("fog", 0.0003)]
         "golden" => [("sun.height", 23.0), ("sun.heading", 300.0), ("haze", 2.0), ("clouds", 0.3), ("fog", 0.0008)]
-        "dusk" => [("sun.height", -4.0), ("sun.heading", 285.0), ("clouds", 0.35), ("fog", 0.0006)]
-        "night" => [("sun.height", -25.0), ("sun.heading", 330.0), ("clouds", 0.3), ("moon.height", 34.0), ("moon.heading", 290.0), ("fog", 0.0003), ("exposure", -0.1)]
+        "dusk" => [("sun.height", -4.0), ("sun.heading", 285.0), ("clouds", 0.35), ("fog", 0.0006), ("shutter", 0.0167)]
+        "night" => [("sun.height", -25.0), ("sun.heading", 330.0), ("clouds", 0.3), ("moon.height", 34.0), ("moon.heading", 290.0), ("fog", 0.0003), ("exposure", -0.1), ("shutter", 0.0167)]
         "overcast" => [("sun.height", 42.0), ("sun.heading", 290.0), ("clouds", 1.0), ("fog", 0.0006)]
         "rain" => [("sun.height", -3.0), ("sun.heading", 285.0), ("clouds", 1.0), ("wet", 1.0), ("rain", 0.6), ("fog", 0.002), ("shutter", 0.0167)]
         _ => fail Refused { why: "there is no look $name", valid: [x.clone() for x in LOOKS] }
