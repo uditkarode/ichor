@@ -215,7 +215,8 @@ KERNEL(primary) {
     tex_write(F.depth_out, px, float4(depth));
     tex_write(F.motion_out, px, float4(before - now, 0.0f, 0.0f));
     tex_write(F.normal_out, px, float4(n, 0.0f));
-    tex_write(F.roughness_out, px, float4(roughness));
+    // MetalFX leaves blotches on surfaces whose roughness is close to one.
+    tex_write(F.roughness_out, px, float4(F.own_denoiser == 0u && found ? min(roughness, 0.5f) : roughness));
     tex_write(F.settled_out, px, float4(0.0f));
     tex_write(F.diffuse_out, px, float4(diffuse * through, 1.0f));
     tex_write(F.specular_out, px, float4(specular * through, 1.0f));

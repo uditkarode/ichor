@@ -60,8 +60,10 @@ KERNEL(find_sun) {
 float sun_around(FRAME, uint2 px, Pixel x) {
     float own = tex_read(F.sun_far, px).x;
     if (own < 0.0f) return 0.0f;
+    // Strands cast their shadows on each other within a pixel or two.
+    if ((pixel_flags(x) & MATERIAL_HAIR) != 0u) return own >= SUN_OPEN ? 1.0f : 0.0f;
     int2 size = int2(F.size);
-    bool open = own >= SUN_OPEN, mixed = false, hair = (pixel_flags(x) & MATERIAL_HAIR) != 0u;
+    bool open = own >= SUN_OPEN, mixed = false;
     float way = open ? 0.0f : own, blocked = open ? 0.0f : 1.0f;
     for (int i = 0; i < 16; i++) {
         int k = i & 7, reach = i < 8 ? 1 : 3;
@@ -74,8 +76,6 @@ float sun_around(FRAME, uint2 px, Pixel x) {
     }
     // Edges of up to two pixels are sharper without it.
     float spread = min(2.0f * SUN_RADIUS * (way / blocked) / (x.t * F.pixel_angle) * 0.25f, 2.0f);
-    // How deep a ray starts in hair is up to chance.
-    if (hair) spread = 1.0f;
     if (!mixed || spread < 0.6f) return open ? 1.0f : 0.0f;
     // One over the depth changes evenly over the picture of a plane.
     float3 ng = unpack_direction(x.ng);
@@ -91,15 +91,14 @@ float sun_around(FRAME, uint2 px, Pixel x) {
             float seen = v >= SUN_OPEN ? 1.0f : 0.0f, w = exp(-0.5f * float(k * k + y * y) / (spread * spread));
             all_sum += seen * w;
             all += w;
-            if (hair ? (pixel_flags(F.pixels[pixel_index(F, uint2(p))]) & MATERIAL_HAIR) == 0u
-                     : abs(tex_read(F.depth, uint2(p)).x - depth - dot(slope, float2(float(k), float(y)))) > 0.02f * depth) continue;
+            if (abs(tex_read(F.depth, uint2(p)).x - depth - dot(slope, float2(float(k), float(y)))) > 0.02f * depth) continue;
             sum += seen * w;
             weight += w;
             same += 1.0f;
         }
     }
     // Leaves are no planes.
-    return hair || same > 8.0f ? sum / weight : all_sum / all;
+    return same > 8.0f ? sum / weight : all_sum / all;
 }
 
 // The light of a pixel's paths without specks: no color of it is much brighter than in at least two of the pixels around, by
@@ -158,8 +157,7 @@ KERNEL(shade) {
                 given = 1.0f;
             } else {
                 direct = brdf_eval(m, v, d, pdf) * sun;
-                if (m.hair) light += direct * around;
-                else if (open) light += direct;
+                if (open) light += direct;
                 given = around;
             }
             if (F.own_denoiser == 0u) {
