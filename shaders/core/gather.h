@@ -64,8 +64,8 @@ Bounce sharp_bounce(FRAME, float3 dir, Hit h, float cone) {
     b.ng = s.ng;
     b.n = s.n;
     b.diffuse = s.diffuse;
-    b.f0 = s.f0;
-    b.white = matte(s.diffuse, s.f0);
+    b.f0 = max(s.f0, float3(0.04f * s.coat));
+    b.white = matte(s.diffuse, b.f0);
     b.through = light_through(s.diffuse, s.flags);
     b.roughness = s.roughness;
     b.glow = s.emissive;
@@ -116,7 +116,7 @@ float3 lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng
         Light l = F.lights[x.light];
         LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, x.chance);
         float3 e = s.radiance * (saturate(dot(n, s.dir)) * INV_PI);
-        float target_ = luminance(e);
+        float target_ = luminance(e) * x.seen;
         if (s.pdf <= 0.0f || target_ <= 0.0f) continue;
         float w = target_ / s.pdf;
         total += w;
@@ -232,11 +232,4 @@ Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sh
         a.sunny = sent_back(F, s, dir, float3(0.0f), float3(1.0f));
     }
     return a;
-}
-
-// Follows a ray to the next surface and finds the light that comes back from there.
-Arrival gather(FRAME, float3 origin, float3 dir, float cone, bool sharp, INOUT(uint) rng) {
-    Hit h;
-    bool sky = !trace_bounce(F, origin, dir, h);
-    return arrive(F, sky, origin + dir * (sky ? 0.0f : h.t), dir, h, cone, sharp, rng);
 }

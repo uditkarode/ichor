@@ -30,6 +30,7 @@ from scipy import ndimage, stats
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
+import glassware  # noqa: E402
 from pack import Gltf, tangents, to_dds  # noqa: E402
 
 CACHE = ROOT / "assets/cache/props"
@@ -44,11 +45,12 @@ CC0, CC_BY = "CC0", "CC BY 4.0"
 
 class Look:
     """What a part is made of. `kind` is solid, holes, cover (a coverage, for decals) or glass. Glass is a thin pane, unless
-    `depth` says how many meters of it give light its color."""
+    `depth` says how many meters of it give light its color. `index` is its index of refraction, and `around` that of what is
+    on the other side of its surface. `coat` is the roughness of a layer of clear varnish on top."""
 
-    def __init__(self, name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, kind="solid", color=None, orm=None, normal=None, two=False, depth=0.0):
+    def __init__(self, name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, kind="solid", color=None, orm=None, normal=None, two=False, depth=0.0, index=1.5, around=1.0, coat=None):
         self.name, self.base, self.rough, self.metal, self.kind = name, tuple(base), rough, metal, kind
-        self.color, self.orm, self.normal, self.two, self.depth = color, orm, normal, two, depth
+        self.color, self.orm, self.normal, self.two, self.depth, self.index, self.around, self.coat = color, orm, normal, two, depth, index, around, coat
 
 
 class Part:
@@ -299,7 +301,7 @@ def write(name, parts, most, triangles, most_off):
     to = OUT / name
     to.mkdir(parents=True, exist_ok=True)
     g = Gltf("tools/props.py")
-    g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []}], "extensionsUsed": ["MSFT_texture_dds", "KHR_materials_transmission", "KHR_materials_volume"]}
+    g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []}], "extensionsUsed": ["MSFT_texture_dds", "KHR_materials_clearcoat", "KHR_materials_ior", "KHR_materials_transmission", "KHR_materials_volume"]}
     known = {}
 
     def texture(img, label, kind, srgb):
@@ -318,7 +320,11 @@ def write(name, parts, most, triangles, most_off):
             made["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": 1.0}}
             if k.depth:
                 made["extensions"]["KHR_materials_volume"] = {"thicknessFactor": 1.0, "attenuationDistance": k.depth, "attenuationColor": list(k.base)}
+                made["extensions"]["KHR_materials_ior"] = {"ior": k.index}
+                made["extras"] = {"around": k.around}
         else:
+            if k.coat is not None:
+                made["extensions"] = {"KHR_materials_clearcoat": {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": k.coat}}
             if k.color is not None:
                 made["pbrMetallicRoughness"]["baseColorTexture"] = texture(k.color, f"color{i}", "bc7" if k.kind == "solid" else "bc3", True)
             if k.orm is not None:
@@ -356,22 +362,6 @@ def curve(points, fine=3):
     t = np.linspace(0, 1, fine, endpoint=False)[:, None]
     spans = [0.5 * (2 * c[i] + (c[i + 1] - c[i - 1]) * t + (2 * c[i - 1] - 5 * c[i] + 4 * c[i + 1] - c[i + 2]) * t**2 + (3 * c[i] - c[i - 1] - 3 * c[i + 1] + c[i + 2]) * t**3) for i in range(1, len(c) - 2)]
     return np.concatenate([*spans, c[-2:-1]])
-
-
-def cut(line, height):
-    """The parts of a line that rises that are below and above a height."""
-    at = np.array([[np.interp(height, line[:, 1], line[:, 0]), height]])
-    return np.concatenate([line[line[:, 1] < height - 1e-6], at]), np.concatenate([at, line[line[:, 1] > height + 1e-6]])
-
-
-def walled(outside, thick):
-    """The outline of a wall of glass that rises: its outside, its rim and its inside."""
-    way = unit(np.gradient(outside, axis=0))
-    inside = outside + np.stack([-way[:, 1], way[:, 0]], 1) * thick
-    inside[:, 0] = np.maximum(inside[:, 0], 0)
-    a, (r0, y0), (r1, y1) = np.linspace(0, math.pi, 5)[1:-1], outside[-1], inside[-1]
-    rim = np.stack([(r0 + r1) / 2 + np.cos(a) * (r0 - r1) / 2, (y0 + y1) / 2 + np.sin(a) * thick / 2], 1)
-    return [np.concatenate([outside, rim, inside[::-1]])]
 
 
 def lathe(look, runs, sides=36):
@@ -465,49 +455,24 @@ def print_on(img, font, lines):
 # --- The props that are made here
 
 CLEAR = (0.97, 0.985, 0.98)
+
 BREAD = Look("crumb", (0.52, 0.33, 0.15), 0.9)
-GLASS = Look("glass", (0.9, 0.96, 0.94), 0.0, 0.0, "glass", depth=0.03)
-WATER = Look("water", (0.96, 0.985, 0.985), 0.0, 0.0, "glass", depth=0.06)
-RED_WINE = Look("wine", (0.36, 0.015, 0.035), 0.0, 0.0, "glass", depth=0.035)
-WHITE_WINE = Look("wine", (0.93, 0.84, 0.42), 0.0, 0.0, "glass", depth=0.05)
-BEER = Look("beer", (0.95, 0.62, 0.1), 0.0, 0.0, "glass", depth=0.045)
 
 
-def filled(look, outside, height, thick):
-    """A vessel of glass with something in it. Below its surface, wall and content are one body."""
-    low, high = cut(outside, height)
-    return lathe(look, [low, [(low[-1, 0], height), (0, height)]]) + lathe(GLASS, walled(high, thick))
-
-
-def wineglass(wine=None):
-    stem = curve([(0.034, 0.0022), (0.024, 0.0036), (0.011, 0.0058), (0.0048, 0.0115), (0.0036, 0.022), (0.0034, 0.045), (0.0039, 0.066), (0.0055, 0.0742)])
-    bowl = curve([(0, 0.0745), (0.008, 0.0752), (0.0185, 0.0785), (0.029, 0.0865), (0.0355, 0.1), (0.0372, 0.1155), (0.0355, 0.134), (0.032, 0.152), (0.0292, 0.166)])
-    parts = lathe(GLASS, [[(0, 0.0006), (0.0335, 0.0006)], [(0.0335, 0.0006), (0.0341, 0.0014), (0.034, 0.0022)], stem, [(0.0055, 0.0742), (0, 0.0742)]])
-    return parts + (filled(wine, bowl, 0.1105, 0.0009) if wine else lathe(GLASS, walled(bowl, 0.0009)))
-
-
-def tumbler():
-    out = curve([(0.0288, 0.0022), (0.031, 0.03), (0.0345, 0.065), (0.0372, 0.092)])
-    return lathe(WATER, [[(0, 0.0006), (0.027, 0.0006), (0.0288, 0.0022)]]) + filled(WATER, out, 0.055, 0.0018)
-
-
-def water_bottle(full):
-    out = curve([(0.033, 0.0006), (0.0366, 0.004), (0.0375, 0.012), (0.0375, 0.07), (0.0375, 0.15), (0.0372, 0.172), (0.033, 0.196), (0.0235, 0.218), (0.0163, 0.238), (0.0145, 0.258), (0.0143, 0.284), (0.0164, 0.2885), (0.0168, 0.295), (0.0158, 0.3)])
-    return lathe(WATER, [curve([(0, 0.013), (0.018, 0.0095), (0.0285, 0.002), (0.033, 0.0006)])]) + filled(WATER, out, full, 0.0026)
+def drinking(shape, drink=None):
+    """A shape of `glassware`, with something in it that has a name, a color and how many meters of it give that color."""
+    name, tint, depth, index = drink or glassware.WATER
+    looks = {
+        "glass": Look("glass", glassware.TINT[0], 0.0, 0.0, "glass", depth=glassware.TINT[1], index=glassware.GLASS),
+        "wet": Look(f"{name}_wet", tint, 0.0, 0.0, "glass", depth=depth, index=index, around=glassware.GLASS),
+        "top": Look(name, tint, 0.0, 0.0, "glass", depth=depth, index=index),
+    }
+    return [Part(looks[k], *v) for k, v in shape.items()]
 
 
 def beer(full=0.121):
-    def radius(y):
-        return 0.0262 + 0.0085 * (y / 0.148) ** 1.3
-
-    def wall(a, b, count):
-        return np.array([(radius(y), y) for y in np.linspace(a, b, count)])
-
-    parts = lathe(GLASS, [[(0, 0.0006), (radius(0), 0.0006)], wall(0.0006, 0.0118, 3), [(radius(0.0118), 0.0118), (0, 0.0118)]])
-    parts += lathe(BEER, [[(0, 0.0122), (radius(0.0122), 0.0122)]]) + filled(BEER, wall(0.0122, 0.148, 14), full, 0.0016)
-    top = radius(full) - 0.002
     foam = Look("foam", (0.9, 0.86, 0.76), 0.75, normal=bumps(noise(np.random.default_rng(3), 256, 60), 2.0))
-    return parts + lathe(foam, [[(0, full + 0.0003), (top, full + 0.0003)], curve([(top, full + 0.0003), (top + 0.0002, full + 0.006), (top + 0.0002, full + 0.0115), (top - 0.004, full + 0.0138), (0.018, full + 0.0152), (0, full + 0.0148)])])
+    return drinking(glassware.beer_glass(full), glassware.BEER) + [Part(foam, *glassware.foam(full))]
 
 
 def paper_look(name, base, color=None, crepe=0.8):
@@ -757,6 +722,18 @@ def paint(base, rough, metal=0.0, kind="solid"):
     return change
 
 
+def varnished(coat, base=None, rough=None, metal=None):
+    """Lays clear varnish of this roughness on a look, and gives what is below it another color, roughness or metal."""
+
+    def change(look):
+        look.coat = coat
+        if base is not None:
+            look.base, look.color, look.orm = base, None, None
+        look.rough, look.metal = look.rough if rough is None else rough, look.metal if metal is None else metal
+
+    return change
+
+
 def solid(look):
     look.kind = "solid"
 
@@ -766,7 +743,7 @@ def pane(base):
 
 
 FLIP, MIRROR = Image.Transpose.FLIP_TOP_BOTTOM, Image.Transpose.FLIP_LEFT_RIGHT
-STEEL = paint((0.62, 0.6, 0.57), 0.28, 1.0)
+STEEL = paint((0.60, 0.58, 0.55), 0.17, 1.0)
 
 
 class Model:
@@ -817,12 +794,12 @@ RED, WHITE = (0.34, 0.016, 0.022), (0.8, 0.79, 0.76)
 # Where the pictures come from on shapes that are made here.
 PICTURES = dict.fromkeys(("fallen_a", "fallen_b"), f"{CC0} | Leaf Set 028, by ambientCG, https://ambientcg.com/a/LeafSet028")
 PROPS = {
-    "wineglass": wineglass,
-    "wineglass_red": lambda: wineglass(RED_WINE),
-    "wineglass_white": lambda: wineglass(WHITE_WINE),
-    "tumbler": tumbler,
-    "water_bottle": lambda: water_bottle(0.165),
-    "water_bottle_low": lambda: water_bottle(0.07),
+    "wineglass": lambda: drinking(glassware.wine_glass()),
+    "wineglass_red": lambda: drinking(glassware.wine_glass(0.132), glassware.RED_WINE),
+    "wineglass_white": lambda: drinking(glassware.wine_glass(0.138), glassware.WHITE_WINE),
+    "tumbler": lambda: drinking(glassware.tumbler(0.055), glassware.WATER),
+    "water_bottle": lambda: drinking(glassware.bottle(0.165), glassware.WATER),
+    "water_bottle_low": lambda: drinking(glassware.bottle(0.07), glassware.WATER),
     "beer": beer,
     "beer_low": lambda: beer(0.05),
     "napkin_red": lambda: napkin(RED),
@@ -872,9 +849,9 @@ PROPS = {
     "coat_leather": sketchfab("7a83e42df056449cae4465039a73a691", "000-041", "9395757fb0086a49c5a098835bb76a990bd228e6ae0d148d901cd47543b992de", "nebulousflynn", "Cheap Shearling Jacket #AgisoftClothesChallenge", turn=(0, 180, 0), size=0.72, depth=0.55, triangles=14000, smooth=True),
     "coat_army": sketchfab("730e9269cdb647f1898b2b87190d6b4e", "000-083", "e9a1c84ec9ccfed6ba88d1d09e5a86ae0b352ef838ac7ca2ded276180690b8c7", "csheffield", "REAL Army Jacket", turn=(0, 180, 0), size=0.72, depth=0.55, triangles=14000, smooth=True),
     "coat_denim": sketchfab("4348be24475c45dd9a5bdf6e62ba7ebc", "000-039", "7c6c9651013166e0d6b6fea2ff28f40bf88f15e34465e78591433ea6ef52e918", "Sircher", "Jeans Jacket #AgisoftClothesChallenge", turn=(0, 180, 0), size=0.66, depth=0.75, triangles=14000, smooth=True),
-    "car_red": sketchfab("66aa00a8fd2c44498d1541c399df3673", "000-029", "f6972787f09dffce285312dba9c150fa2c3bb7e4469c84ad36d99ac7250441ea", "NissanFR", "- NISSAN MICRA -", size=3.99, turn=(0, -90, 0), drop="ground_occlu", triangles=45000, most=512, off=0.004, looks={"material": paint((0.42, 0.006, 0.012), 0.06), "Glass|Glass_Tinted": pane((0.42, 0.46, 0.44)), "Light.*": pane((0.85, 0.85, 0.85)), "GlassClear": pane(CLEAR), "alloy": paint((0.45, 0.45, 0.46), 0.3, 1.0)}),
-    "car_dark": sketchfab("8171332b39be45e896a7fdf3c3e66354", "000-060", "cc53aa1b3b673227ca1fde1a503df9a2a31ab083d654038e4a689d72dac9b8df", "nickbroad", "Golf R32", size=4.15, turn=(0, 180, 0), triangles=50000, most=1024, off=0.004, looks={"FrontBumper": paint((0.01, 0.01, 0.011), 0.4), "Paint2?": paint((0.012, 0.014, 0.018), 0.07), "Glass|GlassHeater": pane((0.4, 0.44, 0.42)), "GlassTinted": pane((0.25, 0.27, 0.26)), "GlassHeadlight": pane((0.9, 0.9, 0.9)), "GlassTaillight": pane((0.6, 0.02, 0.02)), "GlassTaillightAmber": pane((0.7, 0.25, 0.02)), "License.*": with_plate("DK-418-RN", (0, 0.4, 1, 0.6), FLIP)}),
-    "van_white": sketchfab("5c0007c0c6ed4d298b8c80646efa09d2", "000-032", "d16b32f3e47dc8716217c46dee08b6afc8b38bb430d06f260b28344375d1b6ec", "ProPolyModels", "Suzuki Carry Minivan", size=3.25, turn=(0, -135, 0), triangles=45000, off=0.004, looks={"S_Boya": paint((0.8, 0.8, 0.78), 0.12), "Material_326": pane((0.3, 0.33, 0.32)), "Zemin": with_plate("BX-902-QM", (0.01, 0.553, 0.71, 0.78), MIRROR)}),
+    "car_red": sketchfab("66aa00a8fd2c44498d1541c399df3673", "000-029", "f6972787f09dffce285312dba9c150fa2c3bb7e4469c84ad36d99ac7250441ea", "NissanFR", "- NISSAN MICRA -", size=3.99, turn=(0, -90, 0), drop="ground_occlu", triangles=45000, most=512, off=0.004, looks={"material": varnished(0.03, (0.42, 0.006, 0.012), 0.5, 0.0), "Glass|Glass_Tinted": pane((0.42, 0.46, 0.44)), "Light.*": pane((0.85, 0.85, 0.85)), "GlassClear": pane(CLEAR), "alloy": paint((0.45, 0.45, 0.46), 0.3, 1.0)}),
+    "car_dark": sketchfab("8171332b39be45e896a7fdf3c3e66354", "000-060", "cc53aa1b3b673227ca1fde1a503df9a2a31ab083d654038e4a689d72dac9b8df", "nickbroad", "Golf R32", size=4.15, turn=(0, 180, 0), triangles=50000, most=1024, off=0.004, looks={"FrontBumper": paint((0.01, 0.01, 0.011), 0.4), "Paint2?": varnished(0.03, (0.012, 0.014, 0.018), 0.5, 0.0), "Glass|GlassHeater": pane((0.4, 0.44, 0.42)), "GlassTinted": pane((0.25, 0.27, 0.26)), "GlassHeadlight": pane((0.9, 0.9, 0.9)), "GlassTaillight": pane((0.6, 0.02, 0.02)), "GlassTaillightAmber": pane((0.7, 0.25, 0.02)), "License.*": with_plate("DK-418-RN", (0, 0.4, 1, 0.6), FLIP)}),
+    "van_white": sketchfab("5c0007c0c6ed4d298b8c80646efa09d2", "000-032", "d16b32f3e47dc8716217c46dee08b6afc8b38bb430d06f260b28344375d1b6ec", "ProPolyModels", "Suzuki Carry Minivan", size=3.25, turn=(0, -135, 0), triangles=45000, off=0.004, looks={"S_Boya": varnished(0.04, (0.8, 0.8, 0.78), 0.5, 0.0), "Material_326": pane((0.3, 0.33, 0.32)), "Zemin": with_plate("BX-902-QM", (0.01, 0.553, 0.71, 0.78), MIRROR)}),
     "bicycle": sketchfab("99d6dce2e49e4ba185ac108ab044524d", "000-054", "ea89f5da6545ea57e4e14fc4e267e15e2a198c5a37f0bec470100b0b24f47e06", "oksana_grym", "Bike Ardis Verona 28\"", size=1.8, triangles=35000, most=1024, off=0.0015),
     "racing_bicycle": sketchfab("223901fe94de4d55b6324e7d7e273469", "000-115", "1a962b683f4b776d56a9a5a12d55e9a1461e7bc0685918c056b8789e0c7b5b8a", "topfrank2013", "Racing Bicycle", size=1.68, turn=(0, 180, 0), triangles=40000, off=0.0015),
     "moped": sketchfab("bb7549d851784b238b917ade58dad1c5", "000-047", "84597451be90ca37caff5a47064464c16f7abb36fed20c8f669b49acb5d03b17", "kird3rf", "Moped - Vespa Piaggio Bravo", size=1.7, triangles=40000, looks={"Main": solid}, off=0.0015),

@@ -32,9 +32,16 @@ struct LampPick {
     float chance;
     // What its chance is without the cells.
     float common;
+    // The share of its light that arrives, as far as the cell knows. Picks that weigh lamps by it seldom choose one that
+    // something is in front of.
+    float seen;
     // Where the cell keeps the lamp, or NO_HIT.
     uint slot;
 };
+// What counts for lamps that a cell does not keep.
+#define LAMP_UNKNOWN 0.5f
+
+float lamp_seen(FRAME, uint cell, uint slot) { return max(float(F.lamp_cells[cell].lamps[slot] >> 24) / 255.0f, LAMP_HIDDEN); }
 
 // Picks a triangle with two random numbers, the first of which chooses the lamp. Several picks for one point do best when that
 // one is from a part of its own for each of them.
@@ -45,10 +52,14 @@ LampPick pick_lamp(FRAME, uint cell, float u, float v) {
     if (u < rest) {
         o.light = pick_light(F, v, o.common);
         o.chance = o.common * rest;
+        o.seen = LAMP_UNKNOWN;
         if (cell == NO_HIT) return o;
         uint lamp = F.lamp_of[o.light];
         for (uint i = 0u; i < LAMPS_KEPT; i++) {
-            if ((F.lamp_cells[cell].lamps[i] & LAMP_INDEX) == lamp) o.chance += o.common / F.lamps[lamp].share * (F.lamp_cells[cell].upto[i] - (i > 0u ? F.lamp_cells[cell].upto[i - 1u] : rest));
+            if ((F.lamp_cells[cell].lamps[i] & LAMP_INDEX) != lamp) continue;
+            o.chance += o.common / F.lamps[lamp].share * (F.lamp_cells[cell].upto[i] - (i > 0u ? F.lamp_cells[cell].upto[i - 1u] : rest));
+            o.seen = lamp_seen(F, cell, i);
+            break;
         }
         return o;
     }
@@ -65,6 +76,7 @@ LampPick pick_lamp(FRAME, uint cell, float u, float v) {
     o.light = own ? p.own : p.other;
     o.common = share * l.share;
     o.chance = share * chance + o.common * rest;
+    o.seen = lamp_seen(F, cell, slot);
     o.slot = slot;
     return o;
 }

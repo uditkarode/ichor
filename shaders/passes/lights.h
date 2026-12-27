@@ -78,8 +78,7 @@ KERNEL_LINE(weigh_lamps) {
         weights[k] *= max(seen[k], LAMP_HIDDEN);
         total += weights[k];
     }
-    // Nothing is known of the lamps that are left out, so they count for as much as if half of their light arrived.
-    others *= 0.5f;
+    others *= LAMP_UNKNOWN;
     float rest = kept == 0u ? 1.0f : others > 0.0f ? clamp(others / (others + total), 0.05f, 0.5f) : 0.0f, sum = 0.0f;
     for (uint k = 0u; k < LAMPS_KEPT; k++) {
         if (k < kept) sum += weights[k];

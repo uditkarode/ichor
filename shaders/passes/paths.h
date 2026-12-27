@@ -18,7 +18,7 @@ KERNEL_LINE(find_lamps) {
     float3 v = normalize(F.camera_position - float3(x.p)), light = float3(0.0f);
     Brdf m = pixel_brdf(F, x, v);
     Leg leg;
-    float sum = 0.0f;
+    float sum = 0.0f, seen = 1.0f;
     int tries = light_tries(F);
     uint cell = pixel_lamp_cell(F, at, x);
     for (int i = 0; i < tries; i++) {
@@ -34,15 +34,15 @@ KERNEL_LINE(find_lamps) {
         // Until its ray is sent, a path tells here where the cell keeps the lamp.
         c.id = k.slot == NO_HIT ? 0u : k.slot + 1u;
         float3 f = path_light(F, x, v, m, c, leg);
-        float w = leg.g > 0.0f ? luminance(f) * leg.g * l.area / (k.chance * float(tries)) : 0.0f;
+        float w = leg.g > 0.0f ? luminance(f) * k.seen * leg.g * l.area / (k.chance * float(tries)) : 0.0f;
         if (!(w > 0.0f)) continue;
         sum += w;
-        if (random(rng) * sum < w) { r = c; light = f; }
+        if (random(rng) * sum < w) { r = c; light = f; seen = k.seen; }
     }
     if (sum > 0.0f) {
         float keep = worth_a_ray(F, sum);
         if (random(rng) < keep) {
-            sum /= keep;
+            sum /= keep * seen;
             r.weight = sum;
             r.color = light * (sum / luminance(light));
             list_add(F, LIST_LAMPS, at);
@@ -102,7 +102,7 @@ KERNEL_LINE(send_paths) {
     bool specular = random(rng) < m.specular_chance;
     float2 u = random2(rng);
     float3 dir = brdf_direction(m, v, float3(u, random(rng)), specular);
-    float pdf, reach = 0.0f;
+    float pdf;
     brdf_eval_layer(m, v, dir, specular, pdf);
     Met w;
     w.p = dir;
@@ -118,14 +118,9 @@ KERNEL_LINE(send_paths) {
             w.primitive = h.primitive;
             w.bary = pack_half2(h.bary);
             w.flags |= PATH_EXISTS;
-            reach = min(h.t, 60000.0f);
-        } else {
-            w.flags |= PATH_SKY;
-            reach = 60000.0f;
-        }
+        } else w.flags |= PATH_SKY;
     }
     F.met[at] = w;
-    if (!is_mirror(F, x)) tex_write(F.specular_distance_out, index_pixel(F, at), float4(reach));
 }
 
 KERNEL_LINE(find_paths) {
@@ -250,7 +245,7 @@ bool path_open_from(FRAME, Pixel x, float3 to, uint flags) {
         far_ = length(dir);
         dir /= max(far_, 1e-6f);
     }
-    if (dot(dir, unpack_direction(x.ng)) <= 0.0f && (pixel_flags(x) & MATERIAL_PASSES) == 0u) return false;
+    if (dot(dir, unpack_direction(x.ng)) <= 0.0f && (pixel_flags(x) & (MATERIAL_PASSES | MATERIAL_HAIR)) == 0u) return false;
     return path_open(F, x, dir, far_);
 }
 

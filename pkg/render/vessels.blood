@@ -1,0 +1,96 @@
+/// Bottles and glasses, whose light on the table around them `shaders/passes/caustics.h` works out.
+namespace ichor.render
+
+/// How many have light of their own at once, the nearest ones to the camera up to so many meters away. As in
+/// `shaders/core/types.h`.
+priv const VESSELS: u64 = 24
+priv const VESSELS_UP_TO: f32 = 12.0
+priv const VESSEL_WORDS: u64 = 8
+/// Rays from the sun for each of them, and the numbers of the map of its light.
+priv const VESSEL_RAYS: u32 = 2048
+priv const VESSEL_TEXELS: u32 = 192 * 96
+
+/// Something of solid glass: the box around it in its own space, its mover or none, and its place while it has none. `slot`
+/// is where its light is, and `frames` for how long it has gathered.
+@derive(Copy) priv struct Vessel { box: math.Aabb, mover: Option<u64>, to_world: math.Transform, slot: Option<u64> = .None, frames: u32 = 0 }
+
+/// `order` has the scene's instances as they are in `World.instances`, movers from `first_mover` on.
+priv fn find_vessels(s: ichor.scene.Scene, order: [u64], first_mover: u64, movers: u64) -> Vec<Vessel> {
+    let out: Vec<Vessel> = []
+    let of: Map<u32, u64> = Map.new()
+    for n in 0..std.num.min(order.len(), first_mover + movers) {
+        let i = s.instances[order[n]]
+        let mesh = s.meshes[i.mesh.to_u64()]
+        if s.materials[mesh.material.to_u64()].flags & ichor.scene.MATERIAL_SOLID == 0 { continue }
+        if of.lookup(i.object) is .Some(k) {
+            out[k].box = out[k].box.expand(mesh.bounds.min).expand(mesh.bounds.max)
+            continue
+        }
+        of.insert(i.object, out.len())
+        out.push(Vessel { box: mesh.bounds, mover: if n >= first_mover { .Some(n - first_mover) } else { .None }, to_world: i.to_world })
+    }
+    out
+}
+
+/// Gives the vessels nearest to the camera a slot each, and returns their words for the shaders. Light that has changed, for
+/// all of them with `fresh`, is gathered anew.
+fn World.settle_vessels(mut w: World, eye: math.Vec3, fresh: bool) -> Vec<u32> {
+    let words: Vec<u32> = std.Vec.filled(VESSELS * VESSEL_WORDS, 0u32)
+    let near: Vec<(f32, u64)> = []
+    for i in 0..w.vessels.len() {
+        if w.vessels[i].mover is .Some(m) {
+            if w.movers[m].now != w.vessels[i].to_world { w.vessels[i].frames = 0 }
+            w.vessels[i].to_world = w.movers[m].now
+        }
+        let far_ = w.vessels[i].to_world.translation.distance(eye)
+        if far_ < VESSELS_UP_TO { near.push((far_, i)) } else { w.vessels[i].slot = .None }
+    }
+    near.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else { Ordering.Greater } }
+    let used: Vec<bool> = std.Vec.filled(VESSELS, false)
+    for k in 0..near.len() {
+        let i = near[k].1
+        if k >= VESSELS { w.vessels[i].slot = .None }
+        if w.vessels[i].slot is .Some(slot) { used[slot] = true }
+    }
+    let free: u64 = 0
+    for k in 0..std.num.min(near.len(), VESSELS) {
+        let i = near[k].1
+        let slot = match w.vessels[i].slot {
+            .Some(had) => had
+            .None => {
+                while used[free] { free += 1 }
+                used[free] = true
+                w.vessels[i].slot = .Some(free)
+                w.vessels[i].frames = 0
+                free
+            }
+        }
+        if fresh { w.vessels[i].frames = 0 }
+        w.vessels[i].frames += 1
+        let v = w.vessels[i]
+        let first = v.to_world.transform_point3(v.box.min)
+        let box = math.Aabb.new(first, first)
+        for c in 1..8 {
+            box = box.expand(v.to_world.transform_point3(math.Vec3.new(
+                if c & 1 != 0 { v.box.max.x } else { v.box.min.x }
+                if c & 2 != 0 { v.box.max.y } else { v.box.min.y }
+                if c & 4 != 0 { v.box.max.z } else { v.box.min.z }
+            )))
+        }
+        let at = slot * VESSEL_WORDS
+        let middle = box.center()
+        words[at] = middle.x.to_bits()
+        words[at + 1] = box.min.y.to_bits()
+        words[at + 2] = middle.z.to_bits()
+        words[at + 3] = (std.f32.max(box.max.x - box.min.x, box.max.z - box.min.z) * 0.5 + 0.001).to_bits()
+        words[at + 4] = (box.max.y - box.min.y).to_bits()
+        words[at + 5] = v.frames
+    }
+    words
+}
+
+/// Whether any are near enough to the camera to have light of their own.
+fn World.has_vessels(w: World) -> bool {
+    for v in w.vessels { if v.slot is .Some(_) { return true } }
+    false
+}
