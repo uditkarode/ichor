@@ -16,6 +16,7 @@ import numpy as np
 from scipy.spatial import ConvexHull, Delaunay
 from scipy.spatial.transform import Rotation
 
+import hair
 import poses
 import seated
 from poses import unit
@@ -178,6 +179,7 @@ def make(people, folder):
     with futures.ProcessPoolExecutor(4) as pool:
         for line in pool.map(walk, people, [folder] * len(people)):
             print(line, flush=True)
+    hair.main(folders=("honore/people",))
 
 
 if __name__ == "__main__":
