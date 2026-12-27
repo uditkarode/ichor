@@ -243,8 +243,8 @@ def heater():
     # The burner stands in the body with a gap around it.
     b.turned("gap", [(0.121, 0.4255), (0.112, 0.427), (0.112, 0.4375), (0.127, 0.4375)], sides=64, smooth=20)
     b.turned("band", [(0.1262, 0.4375), (0.1290, 0.4388), (0.1292, 0.4500), (0.1274, 0.4515), (0.1274, 0.4535), (0.1288, 0.4550), (0.1290, 0.4680), (0.1272, 0.4695)], sides=96, smooth=50)
-    b.turned("burner", [(0.1272, 0.4695), (0.1272, 0.4760)], sides=96)
-    b.turned("burner", [(0.1272, 0.5020), (0.1284, 0.5030), (0.1284, 0.5060), (0.1272, 0.5070)], sides=96, smooth=50)
+    b.turned("cage", [(0.1272, 0.4695), (0.1272, 0.4760)], sides=96)
+    b.turned("cage", [(0.1272, 0.5020), (0.1284, 0.5030), (0.1284, 0.5060), (0.1272, 0.5070)], sides=96, smooth=50)
     # Each triangle that glows is a lamp to the engine, so these are few.
     for low, high in ((0.4760, 0.5020), (0.5070, 0.5850)):
         b.turned("burner_grid", [(0.1272, low), (0.1272, high)], sides=60)
@@ -280,7 +280,7 @@ def heater():
     return parts_of(b, {
         "dish": Finish("dish", (1, 1, 1), 1.0, 1.0, (2 * np.pi * 0.3998, far[-1]), **metal),
         "dish_top": Finish("dish_top", (0.8, 0.8, 0.8), 1.0, 1.0, (2 * np.pi * 0.399, -0.37), **metal),
-        "burner": Finish("burner", (1, 1, 1), 1.0, tile=(0.402, 0.402), **scorched(3, 0.10, 0.402)),
+        "cage": Finish("cage", (1, 1, 1), 1.0, tile=(0.402, 0.402), **scorched(3, 0.10, 0.402)),
         "burner_grid": Finish("burner_grid", (1, 1, 1), 1.0, tile=(0.402, 0.402), glow=(1.64, 0.135, 0.0), shines="night", **scorched(3, 0.10, 0.402, True)),
         "band": Finish("band", (1, 1, 1), 1.0, tile=(0.405, 0.405), **scorched(4, 0.95, 0.405)),
         "paint": Finish("paint", (1, 1, 1), 1.0, tile=(0.2656, 0.2656), **paint),
@@ -717,7 +717,7 @@ def saddle(b, a, y):
     half = PchipInterpolator([0, 0.12, 0.28, 0.45, 0.65, 0.85, 1.0], [0.066, 0.075, 0.074, 0.050, 0.028, 0.021, 0.017])(v)
     ends = np.sqrt(np.clip(1 - np.clip((0.07 - v) / 0.07, 0, 1) ** 2, 0, 1)) * np.sqrt(np.clip(1 - np.clip((v - 0.90) / 0.10, 0, 1) ** 2, 0, 1))
     q = s * np.pi / 2 * 1.08
-    top = 0.040 + 0.013 * (1 - step(0.0, 0.45, v)) - 0.004 * step(0.8, 1.0, v)
+    top = 0.045 + 0.015 * (1 - step(0.0, 0.45, v)) - 0.004 * step(0.8, 1.0, v)
     o = half * (0.35 + 0.65 * ends) * np.sin(q)
     c = np.cos(q)
     h = top * (0.45 + 0.55 * ends) * np.sign(c) * np.abs(c) ** (0.62 + 0.30 * (1 - step(0.2, 0.6, v)))
@@ -740,9 +740,9 @@ def folding_bike():
     low = np.array([0.342, 0.248])  # where the cranks turn
     # The frame. A thick bent tube goes from the post to the rear hub and parts in two on the way.
     b.tube("red", [bike(lean(0.225), 0.225), bike(lean(0.470), 0.470)], 0.0215, 24)
-    b.tube("red", smooth_line([bike(0.335, 0.388), bike(0.270, 0.408), bike(0.195, 0.400), bike(0.150, 0.381)], 14), np.linspace(0.0265, 0.0235, 14), 20)
+    b.tube("red", smooth_line([bike(0.335, 0.388), bike(0.270, 0.408), bike(0.195, 0.400), bike(0.150, 0.381)], 14), np.linspace(0.0310, 0.0290, 14), 24)
     for s in (-1, 1):
-        b.tube("red", smooth_line([bike(0.205, 0.401, s * 0.008), bike(0.150, 0.381, s * 0.030), bike(0.085, 0.324, s * 0.050), bike(0.032, 0.250, s * 0.056), bike(0.010, 0.212, s * 0.057)], 26), np.linspace(0.0190, 0.0105, 26), 16)
+        b.tube("red", smooth_line([bike(0.205, 0.401, s * 0.008), bike(0.150, 0.381, s * 0.030), bike(0.085, 0.324, s * 0.050), bike(0.032, 0.250, s * 0.056), bike(0.010, 0.212, s * 0.057)], 26), np.linspace(0.0235, 0.0125, 26), 18)
         b.tube("red", smooth_line([bike(low[0] - 0.005, low[1] + 0.012, s * 0.020), bike(0.255, 0.322, s * 0.034), bike(0.140, 0.366, s * 0.040)], 16), 0.0098, 12)
         slab(b, "red", outline(6, 0.0200, 0.006), -0.0024, 0.0024, 0.0006, AXLE @ turn_y(30), bike(0.004, HUB + 0.002, s * 0.0575))
         bolt(b, "steel", bike(0.0, HUB, s * 0.0600), (s, 0, 0), 0.0085, 0.0090)
@@ -824,7 +824,7 @@ def folding_bike():
         [there(bike(0.670, 0.975, 0.115)), bike(0.750, 0.370, 0.100), bike(0.790, 0.600, 0.100), bike(0.800, 0.710, 0.020), bike(0.770, 0.620, -0.048), bike(0.690, 0.455, -0.052), bike(0.560, 0.360, -0.055), bike(0.400, 0.310, -0.048), bike(0.240, 0.262, -0.062), bike(0.100, 0.232, -0.070), bike(0.030, 0.208, -0.076), bike(0.004, 0.204, -0.076)],
     ]
     for q in lines:
-        b.tube("housing", smooth_line(q, 90), 0.0025, 8)
+        b.tube("housing", smooth_line(q, 90), 0.0030, 8)
     for a, way in ((0.0, 72.0), (BETWEEN, 108.0)):
         brake(b, a, np.radians(way))
     # A reflector between the spokes of each wheel.
