@@ -164,21 +164,29 @@ float3 light_given_off(FRAME, uint2 px) {
 }
 
 // The light of a pixel's paths on hair. Strands are finer than pixels and mirror light from all sides, so a pixel's own paths are
-// noise that the denoiser keeps. Other light than the sun's changes little from one strand to the next.
+// noise that the denoiser keeps. Other light than the sun's changes little from one strand to the next, so the pixels around
+// share theirs. The brightest ones count no more than the fourth.
 float3 paths_on_hair(FRAME, uint2 px, Pixel x) {
     Combed c = combed(F, x);
-    float3 sum = float3(0.0f);
-    float weight = 0.0f;
+    float4 light[25];
+    float4 most = float4(0.0f);
     for (int i = 0; i < 25; i++) {
+        light[i] = float4(0.0f);
         int2 off = int2(i % 5 - 2, i / 5 - 2), p = int2(px) + off;
         if (any(p < int2(0)) || any(p >= int2(F.size))) continue;
         uint j = pixel_index(F, uint2(p));
         if (F.pixels[j].t < 0.0f || (pixel_flags(F.pixels[j]) & MATERIAL_HAIR) == 0u) continue;
-        float w = combed_weight(c, float2(off));
-        sum += w * max(unpack_signed_light(F.paths[j].color), float3(0.0f)) / (unpack_color(F.surfaces[j].diffuse).rgb + unpack_color(F.surfaces[j].f0).rgb + 0.02f);
-        weight += w;
+        float3 l = max(unpack_signed_light(F.paths[j].color), float3(0.0f)) / (unpack_color(F.surfaces[j].diffuse).rgb + unpack_color(F.surfaces[j].f0).rgb + 0.02f);
+        light[i] = float4(l, combed_weight(c, float2(off)));
+        float bright = luminance(l);
+        if (bright > most.x) most = float4(bright, most.xyz);
+        else if (bright > most.y) most = float4(most.x, bright, most.yz);
+        else if (bright > most.z) most = float4(most.xy, bright, most.z);
+        else most.w = max(most.w, bright);
     }
-    return sum / weight * (pixel_diffuse(x) + unpack_color(x.f0).rgb + 0.02f);
+    float4 sum = float4(0.0f);
+    for (int k = 0; k < 25; k++) sum += float4(light[k].rgb * min(1.0f, most.w / max(luminance(light[k].rgb), 1e-9f)), 1.0f) * light[k].w;
+    return sum.rgb / max(sum.w, 1e-6f) * (pixel_diffuse(x) + unpack_color(x.f0).rgb + 0.02f);
 }
 
 // Puts the light of a pixel together: what it gives off, the sun, and the paths.
