@@ -127,6 +127,16 @@ float3 hit_lift(FRAME, Hit h) {
     return hit_lift(F, i, v, h.bary, instance_vector(i, float3(F.positions[v.y]) - p), instance_vector(i, float3(F.positions[v.z]) - p));
 }
 
+bool hit_is_skin(FRAME, Hit h) {
+    Instance i = F.instances[h.instance];
+    Material m = F.materials[i.material];
+    if ((m.flags & MATERIAL_PERSON) == 0u || m.specular_texture == NO_TEXTURE) return false;
+    uint3 v = triangle_vertices(F, i, h.primitive);
+    Vertex a = F.vertices[v.x], b = F.vertices[v.y], c = F.vertices[v.z];
+    float2 uv = float2(a.u, a.v) * (1.0f - h.bary.x - h.bary.y) + float2(b.u, b.v) * h.bary.x + float2(c.u, c.v) * h.bary.y;
+    return tex_repeat(F.textures[m.specular_texture].t, uv, 2.0f).g > 0.5f;
+}
+
 float gloss_paint(float rough) { return max(rough * 0.45f, 0.1f); }
 
 // The share of a surface that dust hides. It lies on what faces up as a thin film with small spots, and little of it clings to
@@ -255,8 +265,8 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     float facing = -dot(n, dir);
     if (facing < 0.02f) n = normalize(n + dir * (facing - 0.02f));
     s.n = n;
-    // Fibers that stand off cloth catch light where it is seen from the side. Dark dye colors them too.
-    if (is_worn(m) && skin < 0.5f) s.diffuse += (s.diffuse * 0.5f + min(dye_of(m.dye), float3(1.0f)) * 0.05f) * (saturate(rough * 2.0f - 1.0f) * pow(saturate(1.0f + dot(n, dir)), 3.0f));
+    // Fibers that stand off cloth catch light where it is seen from the side, in the color of the cloth.
+    if (is_worn(m) && skin < 0.5f) s.diffuse *= 1.0f + 0.7f * saturate(rough * 2.0f - 1.0f) * pow(saturate(1.0f + dot(n, dir)), 3.0f);
 
     s.emissive = float3(0.0f);
     s.light = NO_LIGHT;
