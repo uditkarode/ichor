@@ -1,0 +1,73 @@
+namespace ichor.people
+
+/// Someone of 1.7 meters who stands, with bones that have the axes of the figure.
+priv fn someone() -> ichor.scene.Skeleton {
+    let bones: [(str, str, f32, f32, f32); 17] = [
+        ("Root", "", 0.0, 0.895, 0.0), ("Pelvis", "Root", 0.0, 0.895, 0.0), ("Spine", "Pelvis", 0.0, 1.015, 0.0), ("Spine1", "Spine", 0.0, 1.168, -0.01)
+        ("Spine2", "Spine1", 0.0, 1.321, -0.02), ("Neck", "Spine2", 0.0, 1.521, -0.01), ("Head", "Neck", 0.0, 1.587, 0.01), ("MJaw", "Head", 0.0, 1.6, 0.05)
+        ("LEye", "Head", 0.03, 1.65, 0.08), ("REye", "Head", -0.03, 1.65, 0.08), ("L Clavicle", "Neck", 0.07, 1.459, -0.02), ("L UpperArm", "L Clavicle", 0.2, 1.428, -0.02)
+        ("L Forearm", "L UpperArm", 0.24, 1.15, -0.03), ("L Hand", "L Forearm", 0.25, 0.9, 0.02), ("L Thigh", "Spine", 0.088, 0.895, 0.0), ("L Calf", "L Thigh", 0.1, 0.497, 0.016)
+        ("L Foot", "L Calf", 0.11, 0.102, -0.015)
+    ]
+    let all: Vec<(str, str, math.Vec3)> = []
+    for b in bones { all.push((b.0.clone(), b.1.clone(), math.Vec3.new(b.2, b.3, b.4))) }
+    all.push(("L Toe0", "L Foot", math.Vec3.new(0.12, 0.01, 0.12)))
+    for i in 0..all.len() {
+        let (name, on, at) = all[i]
+        if name.starts_with("L ") { all.push((name.replace("L ", "R "), on.replace("L ", "R "), math.Vec3.new(-at.x, at.y, at.z))) }
+    }
+    let s = ichor.scene.Skeleton {}
+    for (name, on, at) in all {
+        let up: Option<u64> = .None
+        for i in 0..s.names.len() { if s.names[i] == on { up = .Some(i) } }
+        let from_ = math.Vec3.ZERO
+        for o in all { if o.0 == on { from_ = o.2 } }
+        s.names.push(name.clone())
+        s.parents.push(if up is .Some(i) { i.to_u32() } else { ichor.scene.NO_BONE })
+        s.rest.push(ichor.scene.Pose { at: at.sub(from_) })
+    }
+    s
+}
+
+priv const HELD: [str; 14] = ["Pelvis", "Spine1", "Spine2", "Head", "L UpperArm", "L Forearm", "R UpperArm", "R Forearm", "L Thigh", "L Calf", "L Foot", "R Thigh", "R Calf", "R Foot"]
+
+test "someone gets up from their back and from their front, above the ground and without a jump" {
+    let s = someone()
+    let c = Cast.new([ichor.scene.Clip { name: name.clone(), seconds: 1.0, speed, names: [n.clone() for n in s.names], poses: [p for p in s.rest] } for (name, speed) in [("m_idle_neutral_01", 0.0f32), ("m_walk_neutral_01", 1.2)]])
+    c.add("Male_Someone", s)
+    let dt: f32 = 1.0 / 60.0
+    for quarter in [-0.5f32, 0.5] {
+        let a = Actor.new(c, 0, 1)
+        a.now = State { at: math.Vec3.new(3.0, 0.0, 2.0), heading: 1.0 }
+        for _ in 0..5 { let _ = a.step(c, math.Vec3.splat(50.0), dt, { _ => Option.Some(0.0) }) }
+        let over = a.turn().mul(math.Quat.from_rotation_x(quarter * std.f32.PI))
+        let rest = s.bones(s.rest)
+        let held: Vec<(u64, ichor.scene.Place)> = []
+        for n in HELD {
+            let i = place_of(s, n)
+            held.push((i, ichor.scene.Place { at: math.Vec3.new(3.0, 0.13, 2.0).add(over.mul_vec3(rest[i].at.sub(rest[0].at))), turn: over.mul(rest[i].turn) }))
+        }
+        let _ = a.lie(c, held, dt)
+        let lying = Worn { poses: [p for p in a.lying], turn: a.turn(), at: a.origin() }.bones(s)
+        for (i, p) in held { assert lying[i].at.distance(p.at) < 0.02 }
+
+        let _ = a.get_up(c, a.above_feet(c).mul(math.Vec3.new(1.0, 0.0, 1.0)))
+        let (was, _) = a.bones(c)
+        for i in 0..was.len() { assert was[i].at.distance(lying[i].at) < 0.001 }
+        let steps: u32 = 0
+        while a.gets_up() {
+            let _ = a.step(c, math.Vec3.splat(50.0), dt, { _ => Option.Some(0.0) })
+            let (now, _) = a.bones(c)
+            for n in HELD {
+                let i = place_of(s, n)
+                assert now[i].at.is_finite()
+                assert now[i].at.y > 0.03
+                assert now[i].at.distance(was[i].at) < 0.05
+            }
+            was = now
+            steps += 1
+        }
+        assert steps < 200
+        assert was[place_of(s, "Head")].at.y > 1.5
+    }
+}

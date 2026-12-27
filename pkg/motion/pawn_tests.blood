@@ -1,0 +1,132 @@
+namespace ichor.motion
+
+/// A floor with its top at a height of 0, a curb of 15 centimeters from x = 3 on, a wall at x = 6, and loose boxes.
+priv fn street(boxes: [(math.Vec3, math.Vec3)]) -> Motion fails { MotionError } {
+    let s = ichor.scene.Scene.new()
+    let stone = s.add_material("stone", ichor.scene.Material {})
+    for (half, at) in [
+        (math.Vec3.new(20.0, 0.5, 20.0), math.Vec3.new(0.0, -0.5, 0.0))
+        (math.Vec3.new(10.0, 0.5, 20.0), math.Vec3.new(13.0, -0.35, 0.0))
+        (math.Vec3.new(0.5, 2.0, 20.0), math.Vec3.new(6.5, 2.0, 0.0))
+    ] {
+        let mesh = s.add_box(half, stone)
+        s.instances.push(ichor.scene.Instance { mesh, object: s.add_object("street", false), to_world: math.Transform.from_translation(at) })
+    }
+    for (half, at) in boxes {
+        let mesh = s.add_box(half, stone)
+        s.instances.push(ichor.scene.Instance { mesh, object: s.add_object("box", true), to_world: math.Transform.from_translation(at) })
+    }
+    Motion.new(s, [], [7])?
+}
+
+priv fn go_on(mut m: Motion, mut p: Pawn, goal: math.Vec3, frames: u64) fails { MotionError } {
+    for _ in 0..frames {
+        m.walk(mut p, goal, 0.0, 1.0 / 60.0)?
+        m.step(1.0 / 60.0)?
+    }
+}
+
+test "a pawn falls onto the ground and stands still there" {
+    let m = street([])?
+    let p = Pawn.new(math.Vec3.new(0.0, 0.5, 0.0))
+    let hardest: f32 = 0.0
+    for _ in 0..90 {
+        m.walk(mut p, math.Vec3.ZERO, 0.0, 1.0 / 60.0)?
+        hardest = std.f32.max(hardest, p.landed)
+    }
+    assert p.on_ground && p.at.y.abs() < 0.01
+    assert hardest > 2.0 && hardest < 3.6
+    assert p.at.x.abs() < 1.0e-4 && p.at.z.abs() < 1.0e-4
+}
+
+test "a pawn climbs a curb smoothly and slides along a wall" {
+    let m = street([])?
+    let p = Pawn.new(math.Vec3.new(1.0, 0.0, 0.0))
+    go_on(mut m, mut p, math.Vec3.ZERO, 30)?
+    let fastest: f32 = 0.0
+    for _ in 0..150 {
+        let was = p.at.y
+        m.walk(mut p, math.Vec3.new(1.5, 0.0, 0.0), 0.0, 1.0 / 60.0)?
+        fastest = std.f32.max(fastest, (p.at.y - was).abs())
+        assert p.on_ground
+    }
+    assert (p.at.y - 0.15).abs() < 0.01
+    // The curb takes some frames.
+    assert fastest < 0.05
+    go_on(mut m, mut p, math.Vec3.new(1.5, 0.0, 1.0), 180)?
+    assert (p.at.x - 5.76).abs() < 0.03
+    assert p.at.z > 2.5
+    assert p.touches.len() == 1 && p.touches[0].normal.x < -0.99 && p.touches[0].kind == 7
+}
+
+test "a jump goes half a meter up and comes down" {
+    let m = street([])?
+    let p = Pawn.new(math.Vec3.ZERO)
+    go_on(mut m, mut p, math.Vec3.ZERO, 30)?
+    let highest: f32 = 0.0
+    for i in 0..80 {
+        m.walk(mut p, math.Vec3.ZERO, if i == 0 { JUMP } else { 0.0 }, 1.0 / 60.0)?
+        highest = std.f32.max(highest, p.at.y)
+    }
+    assert highest > 0.42 && highest < 0.6
+    assert p.on_ground && p.at.y.abs() < 0.01
+}
+
+test "a light box goes along, a heavy one hardly moves" {
+    let m = street([(math.Vec3.new(0.2, 0.25, 0.2), math.Vec3.new(1.5, 0.25, 0.0)), (math.Vec3.new(0.8, 0.9, 1.0), math.Vec3.new(1.9, 0.9, 5.0))])?
+    let p = Pawn.new(math.Vec3.ZERO)
+    let q = Pawn.new(math.Vec3.new(0.0, 0.0, 5.0))
+    go_on(mut m, mut p, math.Vec3.new(1.5, 0.0, 0.0), 100)?
+    let light = m.look(math.Vec3.new(1.5, 0.25, 0.0))?[0]
+    assert light.at.x > 2.0
+    assert p.at.x > 1.4
+    go_on(mut m, mut q, math.Vec3.new(1.5, 0.0, 0.0), 100)?
+    let heavy = m.look(math.Vec3.new(1.9, 0.9, 5.0))?[0]
+    assert heavy.at.x < 2.0
+    assert q.at.x < 1.0
+}
+
+test "the same steps lead to the same place" {
+    let ends: Vec<(math.Vec3, u64)> = []
+    for _ in 0..2 {
+        let m = street([(math.Vec3.new(0.2, 0.25, 0.2), math.Vec3.new(1.5, 0.25, 0.05))])?
+        let p = Pawn.new(math.Vec3.ZERO)
+        go_on(mut m, mut p, math.Vec3.new(3.0, 0.0, 0.2), 200)?
+        ends.push((p.at, m.fingerprint()?))
+    }
+    assert ends[0] == ends[1]
+}
+
+test "a ball rolls ahead of the one who walks into it" {
+    let s = ichor.scene.Scene.new()
+    let stone = s.add_material("stone", ichor.scene.Material {})
+    let floor = s.add_box(math.Vec3.new(20.0, 0.5, 20.0), stone)
+    s.instances.push(ichor.scene.Instance { mesh: floor, object: s.add_object("floor", false), to_world: math.Transform.from_translation(math.Vec3.new(0.0, -0.5, 0.0)) })
+    let ball = s.add_ball(0.16, stone)
+    s.instances.push(ichor.scene.Instance { mesh: ball, object: s.add_object("ball", true), to_world: math.Transform.IDENTITY })
+    let m = Motion.new(s, [("ball", 1, .Ball { radius: 0.16 })], [0])?
+    let _ = m.throw("ball", math.Vec3.new(1.0, 0.16, 0.0), math.Vec3.ZERO)?
+    let p = Pawn.new(math.Vec3.ZERO)
+    go_on(mut m, mut p, math.Vec3.new(1.6, 0.0, 0.0), 70)?
+    let kicked = m.look(math.Vec3.ZERO)?[0]
+    assert kicked.at.x > p.at.x + 0.42
+    assert kicked.speed > 1.55 && kicked.speed < 4.0
+    // The ball takes little of their speed.
+    assert p.velocity.x > 1.5
+}
+
+test "a table weighs less than a block of its size" {
+    let s = ichor.scene.Scene.new()
+    let wood = s.add_material("wood", ichor.scene.Material {})
+    let table = s.add_object("table", true)
+    let top = s.add_box(math.Vec3.new(0.4, 0.02, 0.4), wood)
+    let leg = s.add_box(math.Vec3.new(0.02, 0.36, 0.02), wood)
+    s.instances.push(ichor.scene.Instance { mesh: top, object: table, to_world: math.Transform.from_translation(math.Vec3.new(0.0, 0.74, 0.0)) })
+    for (x, z) in [(-0.38f32, -0.38f32), (0.38, -0.38), (-0.38, 0.38), (0.38, 0.38)] { s.instances.push(ichor.scene.Instance { mesh: leg, object: table, to_world: math.Transform.from_translation(math.Vec3.new(x, 0.36, z)) }) }
+    let block = s.add_box(math.Vec3.new(0.4, 0.38, 0.4), wood)
+    s.instances.push(ichor.scene.Instance { mesh: block, object: s.add_object("block", true), to_world: math.Transform.from_translation(math.Vec3.new(3.0, 0.38, 0.0)) })
+    let m = Motion.new(s, [], [0])?
+    let all = m.look(math.Vec3.ZERO)?
+    assert all[0].name == "table" && all[0].mass > 8.0 && all[0].mass < 20.0
+    assert all[1].mass > 25.0
+}

@@ -36,7 +36,7 @@ KERNEL(primary) {
     bool found = false;
     float3 was = float3(0.0f);
     Pane w;
-    w.frame = F.frame;
+    w.tag = F.frame & 0xffffu;
     float mirrors = 0.0f;
     for (int pane = 0; pane < PANES_SEEN; pane++) {
         Hit h;
@@ -52,6 +52,7 @@ KERNEL(primary) {
                 w.p = offset_origin(s.p, s.ng);
                 w.dir = pack_direction(reflect(r.dir, s.n));
                 w.weight = mirrored / much;
+                w.tag = F.frame & 0xffffu;
             }
             through *= s.tint * (1.0f - both);
             r.origin = offset_origin(s.p, -s.ng);
@@ -85,6 +86,21 @@ KERNEL(primary) {
         x.diffuse = pack_color(under, float(s.flags & PIXEL_FLAGS) / 255.0f);
         x.f0 = pack_color(s.f0, s.roughness);
         base += through * s.emissive;
+        if (is_mirror(x)) {
+            Brdf m = whole_brdf(x, -r.dir);
+            m.specular_chance = 1.0f;
+            float pdf;
+            float3 to = brdf_direction(m, -r.dir, float3(random2(rng), 0.0f), true), f = brdf_eval_layer(m, -r.dir, to, true, pdf);
+            float3 mirrored = pdf > 0.0f && dot(to, s.ng) > 0.0f ? through * f / pdf : float3(0.0f);
+            float much = luminance(mirrored);
+            mirrors += much;
+            if (random(rng) * mirrors < much) {
+                w.p = offset_origin(s.p, s.ng);
+                w.dir = pack_direction(to);
+                w.weight = mirrored / much;
+                w.tag = (F.frame & 0xffffu) | ((x.f0 >> 24) << 16) | (1u << 24);
+            }
+        }
         diffuse = s.diffuse;
         specular = specular_albedo(f0, rough, max(-dot(seen, r.dir), 1e-3f));
         n = seen;
@@ -120,12 +136,14 @@ KERNEL_LINE(reflect_panes) {
     if (px.x >= F.lists[LIST_PANES].count) return;
     uint at = list_get(F, LIST_PANES, px.x), rng = random_seed(uint2(at, 0u), F.frame, 12u);
     Pane w = F.panes[at];
-    Arrival a = gather(F, float3(w.p), unpack_direction(w.dir), F.pixel_angle, true, rng);
+    float rough = float((w.tag >> 16) & 0xffu) / 255.0f;
+    Arrival a = gather(F, float3(w.p), unpack_direction(w.dir), max(rough * rough * 0.5f, F.pixel_angle), true, rng);
     if (a.open) {
         float3 sun, rest = explore(F, a.p, a.n, rng, sun);
         a.light = a.white * rest + a.sunny * sun;
     }
     float3 light = tame(F, a.light) * float3(w.weight);
     uint2 to = index_pixel(F, at);
+    if ((w.tag >> 24) != 0u) tex_write(F.specular_distance_out, to, float4(min(a.t, 60000.0f)));
     tex_write(F.base_both, to, tex_read(F.base_both, to) + float4(light, 0.0f));
 }

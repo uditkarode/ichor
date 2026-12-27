@@ -132,9 +132,9 @@ def hanging(pos, uv, faces, size):
     return ndimage.gaussian_filter(c, size / 128) / near, ndimage.gaussian_filter(s, size / 128) / near, ndimage.grey_erosion(used, 7)
 
 
-def strands(img, hair, hangs, everywhere=False):
+def strands(img, hair, hangs, length=1.0, everywhere=False):
     """Which way hair runs in a texture, as the cosine and sine of twice the angle, out of how its brightness changes. Where
-    that says little, it is the way that hair hangs."""
+    that says little, it is the way that hair hangs. The shader takes a `length` of a half for cropped hair, which stands up."""
     seen = hair * hangs[2]
     near = np.maximum(ndimage.gaussian_filter(seen, 14.0), 1e-3)
     lum = np.log(linear(img).mean(2) + 0.01)
@@ -146,7 +146,7 @@ def strands(img, hair, hangs, everywhere=False):
     sure = (c * c + s * s) / (both * both) * np.minimum(both / 0.004, 1.0)
     c, s = c / both * sure + hangs[0] * 0.25, s / both * sure + hangs[1] * 0.25
     size = np.maximum(np.sqrt(c * c + s * s), 1e-6)
-    out = np.dstack([c / size, s / size, np.zeros_like(c)]) * (1.0 if everywhere else hair[..., None])
+    out = np.dstack([c / size, s / size, np.zeros_like(c)]) * (1.0 if everywhere else hair[..., None]) * length
     return Image.fromarray(((np.clip(out, -1, 1) * 0.5 + 0.5) * 255 + 0.5).astype(np.uint8))
 
 
@@ -281,6 +281,7 @@ def person(name, files):
         return {"index": len(g.g["textures"]) - 1}
 
     flat = (pos, nor, uv, all_weights[index])
+    cropped = not any("opacity" in label and np.any(material == m) for m, label in enumerate(kinds))
     for m, label in enumerate(kinds):
         picked = faces[material == m]
         if len(picked) == 0:
@@ -296,7 +297,7 @@ def person(name, files):
             textures["base"] = texture(spread(color.convert("RGBA")).resize((size, size), Image.LANCZOS), label + "_color", "bc3", True)
             solid = (np.asarray(color.convert("RGBA").getchannel("A").resize((size, size), Image.LANCZOS)) > 96).astype(np.float32)
             filled = spread(color.convert("RGBA")).convert("RGB").resize((size, size), Image.LANCZOS)
-            textures["strands"] = texture(strands(filled, solid, hanging(pos, uv, picked, size), True), label + "_strands", "bc5", False)
+            textures["strands"] = texture(strands(filled, solid, hanging(pos, uv, picked, size), everywhere=True), label + "_strands", "bc5", False)
         else:
             def region(bones):
                 drawn = Image.new("L", (size, size), 0)
@@ -316,7 +317,7 @@ def person(name, files):
             both = Image.merge("RGB", (shine, Image.fromarray((mask * 255).astype(np.uint8)), shine))
             textures["gloss"] = texture(both, label + "_gloss", "bc5", False)
             if is_head:
-                textures["strands"] = texture(strands(rgb, 1.0 - mask, hanging(pos, uv, picked, size)), label + "_strands", "bc5", False)
+                textures["strands"] = texture(strands(rgb, 1.0 - mask, hanging(pos, uv, picked, size), 0.5 if cropped else 1.0), label + "_strands", "bc5", False)
 
         of_eyes = np.array([all(all_weights[index[c]][eyes].sum() > 0.6 for c in f) for f in picked])
         for part, chosen in (("hair" if holes else "head" if is_head else "body", ~of_eyes), ("eyes", of_eyes)):
