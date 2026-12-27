@@ -66,9 +66,9 @@ pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Moti
 }
 
 /// What `set` and `list` can name.
-const FIELDS: [str; 30] = [
+const FIELDS: [str; 32] = [
     "eye.x", "eye.y", "eye.z", "yaw", "pitch", "fov",
-    "sun.height", "sun.heading", "sun.strength", "haze", "night", "lamps", "warmth", "fog", "wet", "bloom",
+    "sun.height", "sun.heading", "sun.strength", "haze", "wind", "wind.heading", "night", "lamps", "warmth", "fog", "wet", "bloom",
     "exposure", "exposure.fixed", "contrast", "saturation", "local", "speed", "tune0", "tune1", "tune2", "tune3", "average", "double", "upscale", "budget",
 ]
 
@@ -86,6 +86,8 @@ fn Session.get(s: Session, name: str) -> Option<f32> {
         "sun.heading" => .Some(l.sun_heading / RADIANS)
         "sun.strength" => .Some(l.sun)
         "haze" => .Some(l.haze)
+        "wind" => .Some(l.wind)
+        "wind.heading" => .Some(l.wind_heading / RADIANS)
         "night" => .Some(l.night)
         "lamps" => .Some(l.emission)
         "warmth" => .Some(l.warmth)
@@ -122,6 +124,8 @@ fn Session.put(mut s: Session, name: str, v: f32) {
         "sun.heading" => { s.r.look.sun_heading = v * RADIANS }
         "sun.strength" => { s.r.look.sun = std.f32.max(v, 0.0) }
         "haze" => { s.r.look.haze = std.f32.max(v, 0.0) }
+        "wind" => { s.r.look.wind = std.f32.clamp(v, 0.0, 100.0) }
+        "wind.heading" => { s.r.look.wind_heading = v * RADIANS }
         "night" => { s.r.look.night = std.f32.max(v, 0.0) }
         "lamps" => { s.r.look.emission = std.f32.max(v, 0.0) }
         "warmth" => { s.r.look.warmth = std.f32.clamp(v, 0.0, 1.0) }
@@ -237,6 +241,7 @@ fn Session.live(mut s: Session, seconds: f32) fails { ichor.motion.MotionError }
     let right = f.cross(math.Vec3.new(0.0, 1.0, 0.0)).normalize_or_zero()
     s.r.camera.eye = s.r.camera.eye.add(f.scale(ahead * pace)).add(right.scale(side * pace)).add(math.Vec3.new(0.0, up * pace, 0.0))
     s.time += seconds.to_f64()
+    s.r.time = s.time
     let now = s.time
     s.held.retain({ h => h.until > now })
     s.motion.step(seconds)?
@@ -700,7 +705,7 @@ priv fn Session.flicker(mut s: Session, w: Words, mut j: std.json.Writer) needs 
 priv fn Session.exact(mut s: Session, samples: u32, fresh: bool) -> (Vec<u32>, f32) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, image.Error } {
     let c = s.r.camera
     let l = s.r.look
-    let of: Vec<f32> = [c.eye.x, c.eye.y, c.eye.z, s.yaw, s.pitch, c.fov_y, l.sun_height, l.sun_heading, l.sun, l.haze, l.night, l.emission, l.warmth, l.fog, l.wet, l.bloom, l.exposure, l.contrast, l.saturation, l.local]
+    let of: Vec<f32> = [c.eye.x, c.eye.y, c.eye.z, s.yaw, s.pitch, c.fov_y, l.sun_height, l.sun_heading, l.sun, l.haze, l.night, l.wind, l.wind_heading, s.time.to_f32(), l.emission, l.warmth, l.fog, l.wet, l.bloom, l.exposure, l.contrast, l.saturation, l.local]
     let h: u64 = 14695981039346656037
     for v in of { h = (h ^ v.to_bits().to_u64()).wrapping_mul(1099511628211) }
     let path = "out/exact/${s.r.settings.width}x${s.r.settings.height}-$samples-$h.bin"

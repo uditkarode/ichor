@@ -8,6 +8,8 @@ priv fn Session.saved(mut s: Session) -> str fails { std.Malformed } {
     j.field_u64("ichor", 1)
     j.field_u64("frame", s.frames)
     j.field_f64("time", s.time)
+    j.field_f64("blown.east", s.r.blown.0)
+    j.field_f64("blown.south", s.r.blown.1)
     j.key("values")
     j.begin_object()
     for f in FIELDS { if s.get(f) is .Some(v) { j.field_f64(f, v.to_f64()) } }
@@ -25,6 +27,8 @@ fn base64(bytes: [u8]) -> str fails { std.Malformed } {
 
 priv fn broken(file: str) -> Refused { Refused { why: "$file was not written by save", example: "save file=out/before.json" } }
 
+priv fn number_in(v: std.json.Value, name: str) -> f64 { if v.get_view(name) is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 } }
+
 priv fn Session.go_back(mut s: Session, text: [u8], file: str) needs { ichor.gpu.Gpu } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
     let v = try { std.json.Value.parse_bytes(text)? } catch { std.json.Bad { .. } => fail broken(file) }
     let .Some(values) = v.get_view("values") else { fail broken(file) }
@@ -36,7 +40,9 @@ priv fn Session.go_back(mut s: Session, text: [u8], file: str) needs { ichor.gpu
         let .Some(x) = values.get_view(f) else { continue }
         if x.as_f64() is .Some(n) { s.put(f, n.to_f32()) }
     }
-    if v.get_view("time") is .Some(t) { s.time = t.as_f64() ?? 0.0 }
+    s.time = number_in(v, "time")
+    s.r.time = s.time
+    s.r.blown = (number_in(v, "blown.east"), number_in(v, "blown.south"))
     if v.get_view("frame") is .Some(f) { s.frames = f.as_u64() ?? 0 }
     s.forget_all()?
 }

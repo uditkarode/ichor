@@ -18,6 +18,9 @@ pub struct Settings {
     pub sun: f32 = 120.0
     pub haze: f32 = 1.0
     pub night: f32 = 0.00002
+    /// Meters a second at the height of the clouds, and where it blows to, clockwise from north.
+    pub wind: f32 = 9.0
+    pub wind_heading: f32 = 1.1
     /// The share of light that a meter of fog scatters at the ground.
     pub fog: f32 = 0.0003
     /// How much rain there was, from 0 to 1.
@@ -45,8 +48,8 @@ pub struct Settings {
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 36] = [
-    "bend_figures",
+priv const KERNELS: [str; 40] = [
+    "bend_figures", "sway_leaves", "sway_cloth", "hold_still", "move_lights",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
     "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "find_paths", "reuse_before", "share_paths", "merge_paths", "count_copies", "shade",
     "find_fog", "smooth_fog", "cover_fog", "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "seek",
@@ -144,6 +147,8 @@ priv struct Store {
     /// Whether the light has jumped, so that what earlier frames found is wrong.
     relight: bool
     seconds: f32
+    time: f64
+    blown: (f64, f64)
     cache_memory: u32
     tune: [f32; 4]
 }
@@ -201,14 +206,27 @@ pub struct Renderer {
     priv latest: u64
     /// Whether the picture between the last two is there.
     priv paired: bool
+    /// Seconds since the world began.
+    pub time: f64
+    /// How far the wind has carried the clouds, in kilometers to the east and the south.
+    pub blown: (f64, f64)
     /// Numbers to try things out with: `F.tune0` and on in the shaders.
     pub tune: [f32; 4]
 }
 
-pub fn sun_direction(l: Look) -> math.Vec3 {
-    let c = std.f32.cos(l.sun_height)
-    math.Vec3.new(c * std.f32.sin(l.sun_heading), std.f32.sin(l.sun_height), -c * std.f32.cos(l.sun_heading))
+priv fn towards(height: f32, heading: f32) -> math.Vec3 {
+    let c = std.f32.cos(height)
+    math.Vec3.new(c * std.f32.sin(heading), std.f32.sin(height), -c * std.f32.cos(heading))
 }
+
+pub fn sun_direction(l: Look) -> math.Vec3 { towards(l.sun_height, l.sun_heading) }
+
+/// The wind between houses, as a share of that at the height of the clouds.
+priv const STREET_WIND: f32 = 0.3
+
+/// The wind in the street in meters a second, and how far it has carried the gusts.
+priv fn street_wind(l: Look) -> math.Vec3 { towards(0.0, l.wind_heading).scale(l.wind * STREET_WIND) }
+priv fn street_way(blown: (f64, f64)) -> math.Vec3 { math.Vec3.new((blown.0 * 1000.0).to_f32() * STREET_WIND, 0.0, (blown.1 * 1000.0).to_f32() * STREET_WIND) }
 
 priv fn storage(dev: ichor.gpu.Device, width: u32, height: u32, format: ichor.gpu.Format) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width, height, format, storage: true })?
@@ -257,6 +275,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("uint", "groups", w.groups)
     b.buffer("Placement", "placements_before", w.before)
     b.buffer("Bent", "bent", w.bent)
+    b.buffer("Blown", "blown", w.blown)
     b.buffer("Placement", "bones", w.bones)
     b.buffer("packed_float3", "positions_before", w.positions_before)
     b.buffer("Material", "materials", w.materials)
@@ -350,6 +369,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.uint("first_mover", w.first_mover)
     b.uint("first_figure", w.first_figure)
     b.uint("first_bent", w.first_bent)
+    b.uint("first_blown", w.first_blown)
     b.uint("bone_count", w.bone_count)
     b.uint("cache_size", CACHE_CELLS)
     b.uint("cache_memory", m.cache_memory)
@@ -363,6 +383,9 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float("wet", look.wet)
     b.float("bloom", look.bloom)
     b.float("delta_time", m.seconds)
+    b.float("time", m.time.to_f32())
+    b.float3("wind", street_wind(look))
+    b.float3("wind_way", street_way(m.blown))
     b.float("exposure_bias", look.exposure)
     b.float("fixed_exposure", look.fixed_exposure)
     b.float("contrast", look.contrast)
@@ -485,7 +508,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
     write_first_state(store)
     let camera = Camera { eye: view_.eye, forward: view_.forward, fov_y: view_.fov_y }
     let b = Block.new(true)
-    write_frame(mut b, settings, width, height, world, store, Moment { look: Look {}, camera, camera_before: camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, cache_memory: 1, tune: [0.0; 4] })
+    write_frame(mut b, settings, width, height, world, store, Moment { look: Look {}, camera, camera_before: camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, time: 0.0, blown: (0.0, 0.0), cache_memory: 1, tune: [0.0; 4] })
     let r = Renderer {
         dev
         input_width: width
@@ -519,6 +542,8 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         frame: 0
         reset: true
         averaging: false
+        time: 0.0
+        blown: (0.0, 0.0)
         tune: [0.0; 4]
         store: move store
         settings: move settings
@@ -548,7 +573,7 @@ priv fn Renderer.land(mut r: Renderer, left: u64) needs { ichor.gpu.Gpu } fails 
 priv fn Renderer.start(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.land(FRAMES_ON_THEIR_WAY - 2)?
     let b = Block.new(false)
-    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset, relight: r.relight, seconds, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune }
+    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset, relight: r.relight, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune }
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, m)
     let block = r.frame.to_u64() % RING * BLOCK_BYTES
     ichor.gpu.Gpu.write(r.blocks, block, b.view_words())
@@ -601,7 +626,6 @@ priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ic
     let w = r.start(0.0)?
     ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel)
     r.step(w, "clear_words", CACHE_CELLS * 8, 1)
-    if r.world.light_count > 0 { r.step(w, "build_lights", r.world.light_count, 1) }
     let .Some(kernel) = r.kernels.get_view("build_facets") else { return }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "build_facets", ichor.gpu.TIMER_SLOTS)
     let first: u32 = 0
@@ -613,10 +637,11 @@ priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ic
     }
     ichor.gpu.Gpu.end_pass(pass, r.dev)
     let _ = r.finish(w)?
-    r.world.weigh_lights()
     let after = r.start(0.0)?
     r.world.settle(after.cmd, r.dev, after.block / BLOCK_BYTES)
+    if r.world.light_count > 0 { r.step(after, "build_lights", r.world.light_count, 1) }
     let _ = r.finish(after)?
+    r.world.weigh_lights()
 }
 
 priv fn Renderer.draw_sky(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
@@ -668,15 +693,23 @@ priv fn Renderer.finish_picture(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu 
     r.step(w, "tonemap", r.settings.width, r.settings.height)
 }
 
-/// Moves the figures' vertices, and fits the structures for rays to them.
+/// Moves the vertices of figures and of leaves, and fits the structures for rays to them.
 priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gpu } {
-    let .Some(kernel) = r.kernels.get_view("bend_figures") else { return }
-    let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "bend_figures", r.steps.len())
-    for v in b.vertices { ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [v.0, 0, 0, 0], v.1, 1) }
+    let .Some(figures) = r.kernels.get_view("bend_figures") else { return }
+    let .Some(leaves) = r.kernels.get_view("sway_leaves") else { return }
+    let .Some(cloth) = r.kernels.get_view("sway_cloth") else { return }
+    let .Some(hold) = r.kernels.get_view("hold_still") else { return }
+    let .Some(lights) = r.kernels.get_view("move_lights") else { return }
+    let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "bend", r.steps.len())
+    for v in b.vertices { ichor.gpu.Gpu.dispatch(pass, figures, r.blocks, w.block, [v.0, 0, 0, 0], v.1, 1) }
+    for v in b.blown { ichor.gpu.Gpu.dispatch(pass, if v.cloth { cloth } else { leaves }, r.blocks, w.block, [v.first, r.world.place_of(v.instance), if v.alone { 1 } else { 0 }, 0], v.vertices, 1) }
+    for v in b.held { ichor.gpu.Gpu.dispatch(pass, hold, r.blocks, w.block, [v.0, 0, 0, 0], v.1, 1) }
+    if b.lights_move { ichor.gpu.Gpu.dispatch(pass, lights, r.blocks, w.block, [r.world.first_loose_light, 0, 0, 0], r.world.light_count - r.world.first_loose_light, 1) }
     ichor.gpu.Gpu.end_pass(pass, r.dev)
-    r.steps.push("bend_figures")
+    r.steps.push("bend")
+    if b.meshes.len() == 0 { return }
     // A structure that is only ever fitted gets worse as its figure moves away from its first pose.
-    let fresh = if r.frame % 8 == 0 { r.frame.to_u64() / 8 % b.meshes.len() } else { b.meshes.len() }
+    let fresh = if r.frame % 8 == 0 && b.figure_meshes > 0 { r.frame.to_u64() / 8 % b.figure_meshes } else { b.meshes.len() }
     ichor.gpu.Gpu.bend_meshes(w.cmd, r.dev, b.meshes, fresh)
 }
 
@@ -698,10 +731,13 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.steady = if r.reset || light_differs(r.look, r.look_before) { 0 } else { std.num.min(r.steady + 1, CACHE_LONGEST) }
     r.relight = light_jumps(r.look, r.look_before)
     r.look_before = r.look
+    let gone = towards(0.0, r.look.wind_heading).scale(r.look.wind * seconds * 0.001)
+    r.blown = (r.blown.0 + gone.x.to_f64(), r.blown.1 + gone.z.to_f64())
     let bending = r.world.settle_figures(r.camera.eye, r.camera.fov_y)
+    r.world.settle_wind(mut bending, r.camera, r.settings.width.to_f32() / r.settings.height.to_f32(), street_wind(r.look), street_way(r.blown), r.time.to_f32(), seconds == 0.0)
     let w = r.start(seconds)?
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
-    if bending.vertices.len() > 0 { r.bend(w, bending) }
+    if bending.vertices.len() + bending.blown.len() + bending.held.len() > 0 || bending.lights_move { r.bend(w, bending) }
     if r.world.mover_count > 0 { ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel) }
     if r.sky_is_old() { r.draw_sky(w) }
     r.step(w, "prepare", 1, 1)
@@ -911,20 +947,21 @@ pub fn Renderer.start_over(mut r: Renderer) needs { ichor.gpu.Gpu } fails { icho
     r.step(w, "clear_words", CACHE_CELLS * 8, 1)
     let _ = r.finish(w)?
     r.frame = 0
+    r.world.start_over()
     r.forget()
 }
 
 /// All shaders of a frame as one text in the language of a backend: "metal", or "slang" for Vulkan and Direct3D.
 pub fn Renderer.source(r: Renderer, language: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let b = Block.new(true)
-    write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, cache_memory: 1, tune: r.tune })
+    write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, time: r.time, blown: r.blown, cache_memory: 1, tune: r.tune })
     shader_source(r.shaders, if language == "metal" { "metal/all.metal" } else { "$language/all.$language" }, b.declaration())?
 }
 
 /// Reads the shaders again. The scene stays as it is.
 pub fn Renderer.reload(mut r: Renderer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let b = Block.new(true)
-    write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, cache_memory: 1, tune: r.tune })
+    write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, time: r.time, blown: r.blown, cache_memory: 1, tune: r.tune })
     r.kernels = load_kernels(r.dev, r.shaders, b.declaration())?
     r.sky_of = .None
     r.forget()
