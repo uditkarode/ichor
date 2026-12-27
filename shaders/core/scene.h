@@ -34,8 +34,12 @@ float4 texture_rgba(FRAME, uint index, Texels at) {
     return tex_repeat(F.textures[index].t, at.uv, 0.5f * log2(max(at.density * size.x * size.y, 1e-12f)) + log2(at.width));
 }
 
-// Whether a ray stops at a triangle whose texture has holes. The level of detail assumes about 1000 texels to a meter.
-bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, float u) {
+// The share of light that a lock of hair stops. The rest finds its way through between the hairs.
+#define HAIR_STOPS 0.6f
+
+// Whether a ray stops at a triangle whose texture has holes, for a random number `u`. `light` is for rays that carry light
+// and do not look for what is seen. The level of detail assumes about 1000 texels to a meter.
+bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, float u, bool light) {
     Instance i = F.instances[instance];
     Material m = F.materials[i.material];
     if (m.base_texture == NO_TEXTURE) return true;
@@ -43,8 +47,30 @@ bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, flo
     float2 a = float2(F.vertices[v.x].u, F.vertices[v.x].v), b = float2(F.vertices[v.y].u, F.vertices[v.y].v), c = float2(F.vertices[v.z].u, F.vertices[v.z].v);
     float2 uv = a + (b - a) * bary.x + (c - a) * bary.y;
     float alpha = tex_repeat(F.textures[m.base_texture].t, uv, log2(max(t, 1.0f))).a;
-    return (m.flags & MATERIAL_BLEND) != 0u ? alpha > u : alpha > m.cutoff;
+    if (light && (m.flags & MATERIAL_HAIR) != 0u) alpha *= HAIR_STOPS;
+    return (m.flags & (MATERIAL_BLEND | MATERIAL_HAIR)) != 0u ? alpha > u : alpha > m.cutoff;
 }
+
+// Skin carries a film of oil. `gloss` comes from the texture, and `other` is the roughness of cloth or hair.
+float person_roughness(float gloss, float skin, float other) { return mix(other - 0.25f * gloss, 0.5f - 0.3f * gloss, skin); }
+
+// The slope of skin between its pores, which are about a millimeter apart: after Worley 1996.
+float2 pores(float2 p) {
+    float2 cell = floor(p), u = p - cell, near_ = float2(0.0f);
+    float best = 4.0f;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            int2 c = int2(cell) + int2(x, y);
+            uint h = hash1(uint(c.x) * 73856093u ^ uint(c.y) * 19349663u);
+            float2 d = float2(float(x), float(y)) + float2(float(h & 0xffffu), float(h >> 16)) / 65535.0f - u;
+            float d2 = dot(d, d);
+            if (d2 < best) { best = d2; near_ = d; }
+        }
+    }
+    return near_ * exp(-best * 5.0f);
+}
+#define PORES 1100.0f
+#define PORE_SLOPE 0.55f
 
 Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     Instance i = F.instances[h.instance];
@@ -82,11 +108,12 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     }
 
     float3 base = m.base, spec = m.specular;
-    float rough = m.roughness;
+    float rough = m.roughness, skin = 0.0f;
     if (m.base_texture != NO_TEXTURE) base *= texture_rgb(F, m.base_texture, at);
     if (m.specular_texture != NO_TEXTURE) {
         float4 x = texture_rgba(F, m.specular_texture, at);
-        if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) { rough *= x.g; spec.x *= x.b; }
+        if ((m.flags & MATERIAL_PERSON) != 0u) { skin = x.g; rough = person_roughness(x.r, skin, m.roughness); }
+        else if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) { rough *= x.g; spec.x *= x.b; }
         else { spec *= x.rgb; rough = 1.0f - (1.0f - rough) * x.a; }
     }
     if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) {
@@ -98,12 +125,21 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         s.f0 = max(spec, float3(0.02f));
         s.diffuse = base * (1.0f - max3(s.f0));
     }
-    s.roughness = clamp(rough, 0.03f, 1.0f);
+    if (skin > 0.0f) s.f0 = mix(s.f0, float3(0.028f), skin);
+    if ((m.flags & MATERIAL_EYE) != 0u) rough = 0.06f;
 
     // Both normals turn to the side that is seen.
     if (dot(n, s.ng) < 0.0f) n = -n;
+    s.smooth_ = n;
     if (m.normal_texture != NO_TEXTURE) {
         float2 xy = texture_rgb(F, m.normal_texture, at).xy * 2.0f - 1.0f;
+        if (skin > 0.5f) {
+            // Pores too small for the pixel make the surface rougher.
+            float per_meter = sqrt(max(at.density, 1e-6f)), wide = fp.width > 0.0f ? fp.width : length(at.dy) / per_meter;
+            float seen = saturate(1.5f - wide * PORES * 0.8f);
+            if (seen > 0.0f) xy += pores(at.uv * (PORES * 0.6f)) * (PORE_SLOPE * seen);
+            rough = sqrt(sqrt(sq(sq(rough)) + sq(PORE_SLOPE * 0.16f * (1.0f - seen))));
+        }
         float3 tt = t - n * dot(n, t);
         float len = length(tt);
         if (len > 1e-6f) {
@@ -112,6 +148,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
             n = normalize(tt * xy.x + bn * xy.y + n * sqrt(saturate(1.0f - dot(xy, xy))));
         }
     }
+    s.roughness = clamp(rough, 0.03f, 1.0f);
     // A shading normal that faces away from the viewer would show black edges, so it is bent back.
     float facing = -dot(n, dir);
     if (facing < 0.02f) n = normalize(n + dir * (facing - 0.02f));
@@ -124,8 +161,26 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         if (m.emissive_texture != NO_TEXTURE) s.emissive *= texture_rgb(F, m.emissive_texture, at);
         s.light = i.first_light + h.primitive;
     }
+    s.strand = float3(0.0f);
+    if (m.strand_texture != NO_TEXTURE && fp.width == 0.0f && skin < 0.5f) {
+        float2 x = texture_rgb(F, m.strand_texture, at).xy * 2.0f - 1.0f;
+        float clear_ = length(x);
+        if (clear_ > 0.2f) {
+            float turn = 0.5f * atan2(x.y, x.x), cu = cos(turn), cv = sin(turn);
+            float3 along = (e1 * (cu * du2.y - cv * du2.x) + e2 * (cv * du1.x - cu * du1.y)) * (du1.x * du2.y - du1.y * du2.x < 0.0f ? -1.0f : 1.0f);
+            float far_ = length(along);
+            // Most hair hangs, so the lower end is the tip.
+            if (far_ > 1e-12f) s.strand = along * ((along.y > 0.0f ? -1.0f : 1.0f) / far_);
+            // Strands lie at slightly different angles, and those that differ in color differ in that too.
+            Texels wide = at;
+            wide.dx = at.dx * 6.0f + float2(0.004f, 0.0f);
+            wide.dy = at.dy * 6.0f + float2(0.0f, 0.004f);
+            float apart = log2((luminance(texture_rgb(F, m.base_texture, at)) + 0.004f) / (luminance(texture_rgb(F, m.base_texture, wide)) + 0.004f));
+            s.strand = normalize(s.strand + s.smooth_ * clamp(apart * 0.25f, -0.3f, 0.3f));
+        }
+    }
     s.transmission = m.transmission;
     s.tint = base;
-    s.flags = m.flags;
+    s.flags = m.flags | (skin > 0.5f ? MATERIAL_SKIN : 0u);
     return s;
 }

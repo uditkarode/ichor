@@ -1,0 +1,28 @@
+/// Calls into the C library and into functions whose address the driver gives.
+namespace ichor.vulkan
+
+pub extern service Sys {
+    fn open_library(name: std.ffi.CStr, flags: i32) -> u64 = "dlopen";
+    fn find(library: u64, name: std.ffi.CStr) -> u64 = "dlsym";
+    fn allocate(count: u64, size: u64) -> u64 = "calloc";
+    fn free(at: u64) = "free";
+    fn fill(at: u64, byte: i32, bytes: u64) -> u64 = "memset";
+    fn put_words(to: u64, @ptr from_: [u32], bytes: u64) -> u64 = "memcpy";
+    fn put_bytes(to: u64, @ptr from_: [u8], bytes: u64) -> u64 = "memcpy";
+    fn get_words(@ptr mut to: [u32], from_: u64, bytes: u64) -> u64 = "memcpy";
+}
+
+/// Vulkan passes only integers and addresses, each in a register or slot of 64 bits.
+pub extern service Call {
+    @indirect fn c1(f: u64, a: u64) -> i32;
+    @indirect fn c2(f: u64, a: u64, b: u64) -> i32;
+    @indirect fn c3(f: u64, a: u64, b: u64, c: u64) -> i32;
+    @indirect fn c4(f: u64, a: u64, b: u64, c: u64, d: u64) -> i32;
+    @indirect fn c5(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> i32;
+    @indirect fn c6(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64) -> i32;
+    @indirect fn c7(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64) -> i32;
+    @indirect fn c8(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64, i: u64) -> i32;
+    @indirect fn c10(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64, i: u64, j: u64, k: u64) -> i32;
+    @indirect fn address(f: u64, device: u64, info: u64) -> u64;
+    @indirect fn find(f: u64, owner: u64, name: std.ffi.CStr) -> u64;
+}

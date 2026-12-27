@@ -89,7 +89,7 @@ pub layer Window: ichor.gpu.Screen needs { Mtl } {
         let _ = if yes { Mtl.hide_pointer(0) } else { Mtl.show_pointer(0) }
     }
 
-    fn present(dev: ichor.gpu.Device, w: ichor.gpu.Window, t: ichor.gpu.Texture) {
+    fn present(dev: ichor.gpu.Device, w: ichor.gpu.Window, t: ichor.gpu.Texture, hold: f64) {
         let pool = Mtl.pool_push()
         if Mtl.next_drawable(obj(w.layer)) is .Some(d) {
             let cmd = Mtl.command_buffer(obj(dev.queue))
@@ -98,11 +98,13 @@ pub layer Window: ichor.gpu.Screen needs { Mtl } {
             Mtl.copy_all(e, obj(t.raw), Mtl.drawable_texture(d))
             Mtl.update_fence(e, obj(dev.fence))
             Mtl.end(e)
-            Mtl.present(cmd, d)
+            if hold > 0.0 { Mtl.present_after(cmd, d, hold) } else { Mtl.present(cmd, d) }
             Mtl.commit(cmd)
         }
         Mtl.pool_pop(pool)
     }
+
+    fn screen_rate(w: ichor.gpu.Window) -> f64 { if Mtl.window_screen(obj(w.raw)) is .Some(s) { Mtl.screen_rate(s).to_f64() } else { 60.0 } }
 
     fn close_window(w: ichor.gpu.Window) {
         Mtl.window_close(obj(w.raw))

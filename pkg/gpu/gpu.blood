@@ -43,8 +43,10 @@ pub fn Format.is_block(f: Format) -> bool { f is .BC1 | .BC1Srgb | .BC3 | .BC3Sr
 pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else { full >> mip } }
 
 @derive(Copy, Eq) pub enum Memory {
-    /// Written by the CPU, read by both.
+    /// Written by the CPU, read by the graphics card. Reading it back can be slow.
     Shared
+    /// Close to the CPU, for what it reads.
+    Host
     /// Only the graphics card touches it.
     Private
 }
@@ -59,6 +61,7 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
 @derive(Copy, Eq) pub struct Cmd { pub raw: u64 = 0, pub pool: u64 = 0 }
 @derive(Copy, Eq) pub struct Pass { pub raw: u64 }
 @derive(Copy, Eq) pub struct Denoiser { pub raw: u64 = 0 }
+@derive(Copy, Eq) pub struct Interpolator { pub raw: u64 = 0 }
 
 pub struct Info {
     pub name: str
@@ -120,6 +123,38 @@ pub struct Info {
     pub reset: bool
 }
 
+@derive(Copy) pub struct InterpolatorDesc {
+    pub denoiser: Denoiser
+    pub color: Format
+    pub input_width: u32
+    pub input_height: u32
+    pub output_width: u32
+    pub output_height: u32
+}
+
+/// Two finished pictures, one frame apart, to make up the one between them. `depth` and `motion` are those that the
+/// denoiser had for `color`.
+pub struct InterpolateFrame {
+    pub color: Texture
+    pub color_before: Texture
+    pub depth: Texture
+    pub motion: Texture
+    pub output: Texture
+    pub jitter_x: f32
+    pub jitter_y: f32
+    pub width: u32
+    pub height: u32
+    pub near: f32
+    /// Radians.
+    pub fov_y: f32
+    pub aspect: f32
+    /// Between the two pictures.
+    pub seconds: f32
+    pub reset: bool
+}
+
+@derive(Copy) pub struct BufferCopy { pub from_: Buffer, pub from_at: u64, pub to: Buffer, pub to_at: u64, pub size: u64 }
+
 @derive(Show) pub struct GpuError { pub what: str }
 
 pub const TIMER_SLOTS: u64 = 128
@@ -127,8 +162,12 @@ pub const TIMER_SLOTS: u64 = 128
 pub service Gpu {
     fn open() -> Device fails { GpuError }
     fn info(dev: Device) -> Info
+    /// The language that `compile` takes, which is also the folder of the shaders: "metal" or "slang".
+    fn language() -> str
 
     fn new_buffer(dev: Device, size: u64, memory: Memory) -> Buffer fails { GpuError }
+    /// A private buffer that starts out with these words.
+    fn new_filled_buffer(dev: Device, words: [u32]) -> Buffer fails { GpuError }
     fn write(b: Buffer, at: u64, words: [u32])
     fn write_bytes(b: Buffer, at: u64, bytes: [u8])
     fn read(b: Buffer, at: u64, mut words: [u32])
@@ -143,12 +182,16 @@ pub service Gpu {
 
     /// Builds one structure for each entry of `parts`, which says how many of `geometries` belong to it.
     fn build_meshes(dev: Device, geometries: [TriangleGeometry], parts: [u32]) -> Vec<Accel> fails { GpuError }
+    /// One structure over triangles whose vertices change, as they are now.
+    fn new_bending_mesh(dev: Device, geometries: [TriangleGeometry]) -> Accel fails { GpuError }
+    /// Fits such structures to their vertices again. The one at `fresh` is built anew, which makes rays faster.
+    fn bend_meshes(cmd: Cmd, dev: Device, meshes: [Accel], fresh: u64)
     /// A structure over instances. `instances` holds 16 words for each: the x, y and z axes
     /// and the translation, then options, the mask that rays test, an offset and the index of the mesh.
     fn new_scene_accel(dev: Device, meshes: [Accel], instances: Buffer, count: u32) -> Accel fails { GpuError }
     fn build_scene(cmd: Cmd, dev: Device, scene: Accel)
 
-    /// Commands end in the order opposite to the one they began in.
+    /// A command is open from here until `commit`, and only one can be open at a time.
     fn begin(dev: Device) -> Cmd
     /// Dispatches inside a pass may overlap, except across a `barrier`. `timer` measures the pass when it is below
     /// `TIMER_SLOTS / 2`.
@@ -159,10 +202,14 @@ pub service Gpu {
     /// What follows in the pass begins when what came before it is done.
     fn barrier(pass: Pass)
     fn copy_texture_to_buffer(cmd: Cmd, dev: Device, t: Texture, b: Buffer)
+    /// Copies when the command runs, so that frames that are still being drawn keep what they had.
+    fn copy_buffers(cmd: Cmd, dev: Device, copies: [BufferCopy])
     fn end_pass(pass: Pass, dev: Device)
+    /// Sends the command off. Several can be on their way.
     fn commit(cmd: Cmd)
     fn wait(cmd: Cmd) fails { GpuError }
-    fn gpu_ms(cmd: Cmd) -> f64
+    /// When the graphics card began and ended a command that is done, in seconds.
+    fn gpu_span(cmd: Cmd) -> (f64, f64)
     /// Milliseconds for each timer of the last finished frame.
     fn timers_ms(dev: Device, count: u64) -> Vec<f64>
     fn release(cmd: Cmd)
@@ -170,4 +217,9 @@ pub service Gpu {
     fn new_denoiser(dev: Device, desc: DenoiserDesc) -> Denoiser fails { GpuError }
     fn denoise(cmd: Cmd, dev: Device, d: Denoiser, frame: DenoiseFrame)
     fn free_denoiser(d: Denoiser)
+
+    /// Makes up frames between drawn ones.
+    fn new_interpolator(dev: Device, desc: InterpolatorDesc) -> Interpolator fails { GpuError }
+    fn interpolate(cmd: Cmd, dev: Device, i: Interpolator, frame: InterpolateFrame)
+    fn free_interpolator(i: Interpolator)
 }

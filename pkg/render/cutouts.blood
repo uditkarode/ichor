@@ -11,7 +11,7 @@ priv const WORK_WORDS: u64 = 8
 
 @derive(Copy) priv struct Piece { mesh: u32, a: u32, b: u32, c: u32 }
 
-priv fn has_holes(m: ichor.scene.Material) -> bool { m.flags & ichor.scene.MATERIAL_CUTOUT != 0 }
+priv fn has_holes(m: ichor.scene.Material) -> bool { m.flags & ichor.scene.MATERIAL_CUTOUT != 0 && m.flags & ichor.scene.MATERIAL_HAIR == 0 }
 
 priv fn split_at(mut s: ichor.scene.Scene, mut made: Map<u64, u32>, a: u32, b: u32) -> u32 {
     let key = (std.num.min(a, b).to_u64() << 32) | std.num.max(a, b).to_u64()
@@ -55,7 +55,7 @@ priv fn measure(dev: ichor.gpu.Device, kernel: ichor.gpu.Pipeline, s: ichor.scen
         words.push(0)
     }
     let work = upload(dev, words)?
-    let cover = ichor.gpu.Gpu.new_buffer(dev, pieces.len() * 4, .Shared)?
+    let cover = ichor.gpu.Gpu.new_buffer(dev, pieces.len() * 4, .Host)?
     let b = Block.new(false)
     write_bake_block(mut b, textures, materials, work, cover)
     let block = upload(dev, b.view_words())?
@@ -98,7 +98,8 @@ pub fn add_proxies(dev: ichor.gpu.Device, mut s: ichor.scene.Scene, textures: ic
     let d = Block.new(true)
     let nothing = ichor.gpu.Buffer {}
     write_bake_block(mut d, nothing, nothing, nothing, nothing)
-    let library = ichor.gpu.Gpu.compile(dev, shader_source(shaders, "metal/bake.metal", d.declaration())?)?
+    let language = ichor.gpu.Gpu.language()
+    let library = ichor.gpu.Gpu.compile(dev, shader_source(shaders, "$language/bake.$language", d.declaration())?)?
     let cover = measure(dev, ichor.gpu.Gpu.new_pipeline(dev, library, "measure_cover")?, s, textures, materials, pieces)?
 
     // The pieces of a mesh follow each other, so each run of them becomes one mesh.

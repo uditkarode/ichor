@@ -8,9 +8,16 @@
 #define LIGHT_TRIES 8
 #define MIN_CONNECT_ROUGHNESS 0.25f
 
+// Skin can give back more light than arrives where it is seen, so its color is kept as a quarter.
+#define SKIN_SCALE 4.0f
+
+uint pixel_flags(Pixel x) { return x.diffuse >> 24; }
+float3 pixel_diffuse(Pixel x) { return unpack_color(x.diffuse).rgb * ((pixel_flags(x) & MATERIAL_SKIN) != 0u ? SKIN_SCALE : 1.0f); }
 Brdf pixel_brdf(Pixel x, float3 v) {
-    float4 d = unpack_color(x.diffuse), f = unpack_color(x.f0);
-    return make_brdf(unpack_direction(x.n), v, d.rgb, f.rgb, f.a, uint(d.a * 255.0f + 0.5f));
+    float4 f = unpack_color(x.f0);
+    uint flags = pixel_flags(x);
+    float3 n = unpack_direction(x.n);
+    return make_brdf(n, (flags & (MATERIAL_SKIN | MATERIAL_HAIR)) != 0u ? unpack_direction(x.ng) : n, v, pixel_diffuse(x), f.rgb, f.a, flags);
 }
 float pixel_roughness(Pixel x) { return float(x.f0 >> 24) / 255.0f; }
 
@@ -144,11 +151,13 @@ float history_worth(FRAME, uint at, uint count) {
     return min(float(count), mix(MOST_PATHS, 1.0f, pow(copies, 0.3f)));
 }
 
-// Whether a pixel gets new paths in this frame. Where the past is worth a lot, every other frame is enough.
+// Whether a pixel gets new paths in this frame. Where the past is worth a lot, every other frame is enough. In between, a
+// pixel holds on to the light it had, together with the surface that this light was found for.
 bool paths_are_due(FRAME, uint2 px, Pixel x, float2 motion) {
     if (F.relight != 0u || ((px.x + px.y + F.frame) & 1u) != 0u || pixel_roughness(x) < MIN_CONNECT_ROUGHNESS) return true;
     float2 p = pixel_before(F, px, motion);
     if (any(p < 0.0f) || any(p >= F.size)) return true;
     uint j = pixel_index(F, uint2(p));
-    return compatibility(x, F.pixels_before[j]) < SAME_PLACE || history_worth(F, j, tag_count(F.paths_before[j].tag)) < MOST_PATHS * 0.4f;
+    Pixel y = F.surfaces_before[j];
+    return (pixel_flags(y) & PIXEL_HELD) != 0u || compatibility(x, y) < SAME_PLACE || history_worth(F, j, tag_count(F.paths_before[j].tag)) < MOST_PATHS * 0.4f;
 }

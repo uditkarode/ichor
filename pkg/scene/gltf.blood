@@ -20,18 +20,24 @@ namespace ichor.scene
     @std.Json(rename: "NORMAL") normal: Option<u64>
     @std.Json(rename: "TANGENT") tangent: Option<u64>
     @std.Json(rename: "TEXCOORD_0") uv: Option<u64>
+    @std.Json(rename: "JOINTS_0") joints: Option<u64>
+    @std.Json(rename: "WEIGHTS_0") weights: Option<u64>
 }
 @derive(std.Json) priv struct GPrimitive { attributes: GAttributes, indices: Option<u64>, material: Option<u64>, mode: u64 = 4 }
 @derive(std.Json) priv struct GMesh { primitives: Vec<GPrimitive> }
+@derive(std.Json) priv struct GLod { ids: Vec<u64> = [] }
+@derive(std.Json) priv struct GNodeExtensions { @std.Json(rename: "MSFT_lod") lod: Option<GLod> }
 @derive(std.Json) priv struct GNode {
     name: str = ""
     mesh: Option<u64>
+    skin: Option<u64>
     camera: Option<u64>
     children: Vec<u64> = []
     translation: Vec<f64> = []
     rotation: Vec<f64> = []
     scale: Vec<f64> = []
     matrix: Vec<f64> = []
+    extensions: Option<GNodeExtensions>
 }
 @derive(std.Json) priv struct GScene { nodes: Vec<u64> = [] }
 @derive(std.Json) priv struct GTextureRef { index: u64 }
@@ -66,7 +72,16 @@ namespace ichor.scene
     @std.Json(rename: "emissiveTexture") emissive_texture: Option<GTextureRef>
     @std.Json(rename: "emissiveFactor") emissive: Vec<f64> = []
     extensions: Option<GMaterialExtensions>
+    extras: Option<GMaterialExtras>
 }
+/// What `tools/people.py` says about the materials of people.
+@derive(std.Json) priv struct GMaterialExtras { layer: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef> }
+@derive(std.Json) priv struct GSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices") inverse_bind: Option<u64> }
+@derive(std.Json) priv struct GTarget { node: Option<u64>, path: str }
+@derive(std.Json) priv struct GChannel { sampler: u64, target: GTarget }
+@derive(std.Json) priv struct GSampler { input: u64, output: u64, interpolation: str = "LINEAR" }
+@derive(std.Json) priv struct GClipExtras { speed: f64 = 0.0 }
+@derive(std.Json) priv struct GAnimation { name: str = "", channels: Vec<GChannel>, samplers: Vec<GSampler>, extras: Option<GClipExtras> }
 @derive(std.Json) priv struct GDds { source: u64 }
 @derive(std.Json) priv struct GTextureExtensions { @std.Json(rename: "MSFT_texture_dds") dds: Option<GDds> }
 @derive(std.Json) priv struct GTexture { source: Option<u64>, extensions: Option<GTextureExtensions> }
@@ -85,7 +100,12 @@ namespace ichor.scene
     textures: Vec<GTexture> = []
     images: Vec<GImage> = []
     cameras: Vec<GCamera> = []
+    skins: Vec<GSkin> = []
+    animations: Vec<GAnimation> = []
 }
+
+/// A file with its buffers.
+priv struct Opened { g: GFile, files: Vec<std.bytes.Bytes>, dir: str }
 
 priv const COMPONENT_U8: u64 = 5121
 priv const COMPONENT_U16: u64 = 5123
@@ -128,6 +148,12 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
     if m.alpha_mode == "MASK" && is_foliage(m.name) { out.flags |= MATERIAL_FOLIAGE }
     out.normal_texture = use_texture(mut s, g, dir, m.normal, false)
     out.emissive_texture = use_texture(mut s, g, dir, m.emissive_texture, true)
+    if m.extras is .Some(e) {
+        if e.layer == "hair" { out.flags |= MATERIAL_HAIR }
+        if e.layer == "eyes" { out.flags |= MATERIAL_EYE }
+        out.strand_texture = use_texture(mut s, g, dir, e.strands, false)
+        if e.layer == "head" || e.layer == "body" { out.flags |= MATERIAL_PERSON }
+    }
     let spec_gloss = false
     if m.extensions is .Some(e) {
         if e.spec_gloss is .Some(p) {
@@ -155,6 +181,14 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
         out.base_texture = use_texture(mut s, g, dir, p.base_texture, true)
         out.specular_texture = use_texture(mut s, g, dir, p.texture, false)
     }
+    if out.flags & MATERIAL_PERSON != 0 {
+        if m.extras is .Some(e) {
+            out.specular_texture = use_texture(mut s, g, dir, e.gloss, false)
+            // What is not skin is hair on a head, and cloth elsewhere.
+            out.roughness = if e.layer == "head" { 0.5 } else { 0.92 }
+        }
+    }
+    if out.flags & MATERIAL_HAIR != 0 { out.roughness = 0.4 }
     out
 }
 
@@ -187,15 +221,201 @@ priv fn vertices(mut s: Scene, g: GFile, files: [std.bytes.Bytes], a: GAttribute
     }
 }
 
-/// Loads a `.gltf` file.
-pub fn load_gltf(path: str) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+/// An accessor's numbers, `width` for each element. Whole numbers of bytes and shorts stand for fractions of one.
+priv fn numbers(g: GFile, files: [std.bytes.Bytes], accessor: u64, width: u64) -> Vec<f32> {
+    let kind = g.accessors[accessor].component
+    let size: u64 = match kind { COMPONENT_U8 => 1, COMPONENT_U16 => 2, _ => 4 }
+    let (buffer, at, step) = place(g, accessor, size * width)
+    let b = files[buffer].view_of()
+    let out: Vec<f32> = Vec.with_capacity(g.accessors[accessor].count * width)
+    for i in 0..g.accessors[accessor].count {
+        for k in 0..width {
+            let p = at + i * step + k * size
+            out.push(match kind {
+                COMPONENT_U8 => b[p].to_f32() / 255.0
+                COMPONENT_U16 => std.bytes.load_u16_le(b, p).to_f32() / 65535.0
+                _ => f(b, p)
+            })
+        }
+    }
+    out
+}
+
+/// The four bones of each vertex, a byte each.
+priv fn joints(g: GFile, files: [std.bytes.Bytes], accessor: u64) -> Vec<u32> {
+    let wide = g.accessors[accessor].component == COMPONENT_U16
+    let size: u64 = if wide { 2 } else { 1 }
+    let (buffer, at, step) = place(g, accessor, size * 4)
+    let b = files[buffer].view_of()
+    let out: Vec<u32> = Vec.with_capacity(g.accessors[accessor].count)
+    for i in 0..g.accessors[accessor].count {
+        let word: u32 = 0
+        for k in 0..4 {
+            let p = at + i * step + k * size
+            word |= (if wide { std.bytes.load_u16_le(b, p).to_u32() } else { b[p].to_u32() } & 255) << (k * 8).to_u32()
+        }
+        out.push(word)
+    }
+    out
+}
+
+priv fn weights(g: GFile, files: [std.bytes.Bytes], accessor: u64) -> Vec<u32> {
+    let w = numbers(g, files, accessor, 4)
+    let out: Vec<u32> = Vec.with_capacity(w.len() / 4)
+    for i in 0..w.len() / 4 {
+        let word: u32 = 0
+        for k in 0..4 { word |= std.f32.round(std.f32.clamp(w[i * 4 + k], 0.0, 1.0) * 255.0).to_u32() << (k * 8).to_u32() }
+        out.push(word)
+    }
+    out
+}
+
+priv fn pose(n: GNode) -> Pose {
+    let q = if n.rotation.len() < 4 { math.Quat.IDENTITY } else { math.Quat.from_xyzw(n.rotation[0].to_f32(), n.rotation[1].to_f32(), n.rotation[2].to_f32(), n.rotation[3].to_f32()) }
+    Pose { at: vec3_or(n.translation, math.Vec3.ZERO), turn: q, scale: vec3_or(n.scale, math.Vec3.ONE) }
+}
+
+/// The bones of a skin, with parents before their children.
+priv fn skeleton(g: GFile, files: [std.bytes.Bytes], skin: GSkin) -> (Skeleton, Vec<u32>) {
+    let parent: Map<u64, u64> = Map.new()
+    for i in 0..g.nodes.len() { for c in g.nodes[i].children { parent.insert(c, i) } }
+    let is_joint: Map<u64, u64> = Map.new()
+    for j in 0..skin.joints.len() { is_joint.insert(skin.joints[j], j) }
+    let depth: Vec<(u64, u64)> = []
+    for j in 0..skin.joints.len() {
+        let d: u64 = 0
+        let at = skin.joints[j]
+        while parent.get_view(at) is .Some(p) {
+            at = p.to_owned()
+            d += 1
+        }
+        depth.push((d, j))
+    }
+    depth.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else if a.0 > b.0 { Ordering.Greater } else if a.1 < b.1 { Ordering.Less } else { Ordering.Greater } }
+    let bind = if skin.inverse_bind is .Some(a) { numbers(g, files, a, 16) } else { [] }
+    let out = Skeleton {}
+    let slot: Vec<u32> = std.Vec.filled(skin.joints.len(), 0u32)
+    for x in depth {
+        let j = x.1
+        let node = skin.joints[j]
+        slot[j] = out.names.len().to_u32()
+        out.names.push(g.nodes[node].name.clone())
+        // A parent that is no joint still moves its children.
+        let own = pose(g.nodes[node])
+        let up = NO_BONE
+        let at = node
+        while parent.get_view(at) is .Some(p) {
+            at = p.to_owned()
+            if is_joint.get_view(at) is .Some(k) {
+                up = slot[k.to_owned()]
+                break
+            }
+            let outer = pose(g.nodes[at])
+            own = Pose { at: outer.at.add(outer.turn.mul_vec3(math.Vec3.new(own.at.x * outer.scale.x, own.at.y * outer.scale.y, own.at.z * outer.scale.z))), turn: outer.turn.mul(own.turn), scale: own.scale }
+        }
+        out.parents.push(up)
+        out.rest.push(own)
+        out.inverse_bind.push(if bind.len() < (j + 1) * 16 { math.Transform.IDENTITY } else {
+            let m = j * 16
+            math.Transform.from_cols(
+                math.Vec3.new(bind[m], bind[m + 1], bind[m + 2]), math.Vec3.new(bind[m + 4], bind[m + 5], bind[m + 6])
+                math.Vec3.new(bind[m + 8], bind[m + 9], bind[m + 10]), math.Vec3.new(bind[m + 12], bind[m + 13], bind[m + 14])
+            )
+        })
+    }
+    (out, slot)
+}
+
+/// The same bones under the places that `slot` gives them.
+priv fn renumber(joints: [u32], slot: [u32]) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(joints.len())
+    for word in joints {
+        let new: u32 = 0
+        for k in 0..4 { new |= slot[((word >> (k * 8).to_u32()) & 255).to_u64()] << (k * 8).to_u32() }
+        out.push(new)
+    }
+    out
+}
+
+priv fn open_file(path: str) -> Opened needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let dir = std.path.parent(path) ?? "."
     let text = std.sys.Fs.read(path)?
     let g = try { std.json.decode_bytes<GFile>(text)? } catch { std.json.Bad { .. } => fail BadFile { path: path.clone(), why: "it is not valid glTF" } }
     let files: Vec<std.bytes.Bytes> = []
     for b in g.buffers { files.push(std.bytes.Bytes.from_vec(move std.sys.Fs.read(std.path.join(dir, b.uri))?)) }
+    Opened { g, files, dir: dir.clone() }
+}
 
+/// The clips in a `.gltf` file.
+pub fn load_clips(path: str) -> Vec<Clip> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = open_file(path)?
+    let out: Vec<Clip> = []
+    for a in o.g.animations {
+        let seconds: f32 = 0.0
+        for x in a.samplers { if o.g.accessors[x.input].max.len() > 0 { seconds = std.f32.max(seconds, o.g.accessors[x.input].max[0].to_f32()) } }
+        if seconds <= 0.0 { fail BadFile { path: path.clone(), why: "it has a clip without length" } }
+        let frames = std.f32.ceil(seconds * CLIP_RATE - 0.01).to_u64() + 1
+        let nodes: Vec<u64> = []
+        let slot: Map<u64, u64> = Map.new()
+        for c in a.channels {
+            let .Some(n) = c.target.node else { continue }
+            if slot.get_view(n) is .None {
+                slot.insert(n, nodes.len())
+                nodes.push(n)
+            }
+        }
+        let bones = nodes.len()
+        let poses: Vec<Pose> = Vec.with_capacity(bones * frames)
+        for _ in 0..frames { for n in nodes { poses.push(pose(o.g.nodes[n])) } }
+        for c in a.channels {
+            let .Some(n) = c.target.node else { continue }
+            let .Some(b) = slot.get_view(n) else { continue }
+            let bone = b.to_owned()
+            let x = a.samplers[c.sampler]
+            let times = numbers(o.g, o.files, x.input, 1)
+            let width: u64 = if c.target.path == "rotation" { 4 } else { 3 }
+            if c.target.path != "rotation" && c.target.path != "translation" && c.target.path != "scale" { continue }
+            let values = numbers(o.g, o.files, x.output, width)
+            // Cubic curves hold a tangent on both sides of each value.
+            let cubic = x.interpolation == "CUBICSPLINE"
+            let k: u64 = 0
+            for i in 0..frames {
+                let t = i.to_f32() / (frames - 1).to_f32() * seconds
+                while k + 2 < times.len() && times[k + 1] <= t { k += 1 }
+                let next = std.num.min(k + 1, times.len() - 1)
+                let span = times[next] - times[k]
+                let part = if x.interpolation == "STEP" || span <= 0.0 { 0.0 } else { std.f32.clamp((t - times[k]) / span, 0.0, 1.0) }
+                let p = (if cubic { k * 3 + 1 } else { k }) * width
+                let q = (if cubic { next * 3 + 1 } else { next }) * width
+                let at = i * bones + bone
+                if width == 4 {
+                    poses[at].turn = math.Quat.from_xyzw(values[p], values[p + 1], values[p + 2], values[p + 3]).nlerp(math.Quat.from_xyzw(values[q], values[q + 1], values[q + 2], values[q + 3]), part)
+                } else {
+                    let v = math.Vec3.new(values[p], values[p + 1], values[p + 2]).lerp(math.Vec3.new(values[q], values[q + 1], values[q + 2]), part)
+                    if c.target.path == "translation" { poses[at].at = v } else { poses[at].scale = v }
+                }
+            }
+        }
+        let speed = if a.extras is .Some(e) { e.speed.to_f32() } else { 0.0 }
+        out.push(Clip { name: a.name.clone(), seconds, speed, names: [o.g.nodes[n].name.clone() for n in nodes], poses })
+    }
+    out
+}
+
+/// Loads a `.gltf` file.
+pub fn load_gltf(path: str) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let s = Scene.new()
+    s.add_gltf(path)?
+    s
+}
+
+/// Adds what is in a `.gltf` file to a scene. Meshes with bones become rigs.
+pub fn Scene.add_gltf(mut s: Scene, path: str) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let o = open_file(path)?
+    let g = o.g
+    let files = o.files
+    let dir = o.dir
+    let first_material = s.materials.len()
     for m in g.materials {
         let made = material(mut s, g, dir, m)
         let _ = s.add_material(m.name, made)
@@ -205,10 +425,14 @@ pub fn load_gltf(path: str) -> Scene needs { std.sys.Fs } fails { std.sys.IoErro
 
     // The meshes that each glTF mesh became, as a range.
     let ranges: Vec<(u64, u64)> = []
-    for m in g.meshes {
+    let attributes: Map<u64, u64> = Map.new()
+    for at in 0..g.meshes.len() {
+        let m = g.meshes[at]
         let first = s.meshes.len()
-        for p in m.primitives {
+        for k in 0..m.primitives.len() {
+            let p = m.primitives[k]
             if p.mode != 4 { continue }
+            attributes.insert(s.meshes.len(), at * 65536 + k)
             let a = g.accessors[p.attributes.position]
             let first_vertex = s.vertex_count()
             let first_index = s.indices.len()
@@ -231,7 +455,7 @@ pub fn load_gltf(path: str) -> Scene needs { std.sys.Fs } fails { std.sys.IoErro
                 vertices: a.count.to_u32()
                 first_index: first_index.to_u32()
                 triangles: ((s.indices.len() - first_index) / 3).to_u32()
-                material: (p.material ?? plain).to_u32()
+                material: (if p.material is .Some(m) { first_material + m } else { plain }).to_u32()
                 bounds: math.Aabb.new(vec3_or(a.min, math.Vec3.ZERO), vec3_or(a.max, math.Vec3.ZERO))
             })
         }
@@ -246,7 +470,23 @@ pub fn load_gltf(path: str) -> Scene needs { std.sys.Fs } fails { std.sys.IoErro
         let (index, parent, owner) = next
         let node = g.nodes[index]
         let world = parent.mul(local(node))
-        if node.mesh is .Some(m) {
+        if node.mesh is .Some(m) && node.skin is .Some(k) {
+            let (bones, slot) = skeleton(g, files, g.skins[k])
+            let levels: Vec<u64> = [m]
+            if node.extensions is .Some(e) { if e.lod is .Some(l) { for other in l.ids { if g.nodes[other].mesh is .Some(x) { levels.push(x) } } } }
+            let parts: Vec<RigPart> = []
+            for d in 0..levels.len() {
+                let (from_, to) = ranges[levels[d]]
+                for i in from_..to {
+                    let .Some(where_) = attributes.get_view(i) else { continue }
+                    let a = g.meshes[where_.to_owned() / 65536].primitives[where_.to_owned() % 65536].attributes
+                    let .Some(j) = a.joints else { continue }
+                    let .Some(w) = a.weights else { continue }
+                    parts.push(RigPart { mesh: i.to_u32(), detail: d.to_u32(), joints: renumber(joints(g, files, j), slot), weights: weights(g, files, w) })
+                }
+            }
+            s.rigs.push(Rig { name: node.name.clone(), skeleton: bones, parts, details: levels.len().to_u32() })
+        } else if node.mesh is .Some(m) {
             let object = match objects.get_view(owner) { .Some(v) => v.to_owned(), .None => s.add_object(g.nodes[owner].name, false) }
             objects.insert(owner, object)
             let (from_, to) = ranges[m]
@@ -259,5 +499,4 @@ pub fn load_gltf(path: str) -> Scene needs { std.sys.Fs } fails { std.sys.IoErro
         }
         for c in node.children { todo.push((c, world, index)) }
     }
-    s
 }

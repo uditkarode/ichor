@@ -1,0 +1,44 @@
+/// Finds out what the picture shows.
+namespace ichor.render
+
+/// What is behind a point of the picture.
+@derive(Copy) pub struct Found {
+    pub at: math.Vec3
+    /// Meters from the camera, or below zero for the sky.
+    pub distance: f32
+    /// Its place in `World.names`.
+    pub instance: u64
+    /// The first pane of glass in front of it.
+    pub pane: Option<u64>
+    pub normal: math.Vec3
+}
+
+/// What is behind `across` times `down` points of the last frame. The first one is at `x` and `y` and the next ones `step_x` and
+/// `step_y` further, in pixels of the picture.
+priv fn Renderer.seek(mut r: Renderer, x: f32, y: f32, step_x: f32, step_y: f32, across: u32, down: u32) -> Vec<Found> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let words = r.trace_points([x.to_bits(), y.to_bits(), step_x.to_bits(), step_y.to_bits()], across, down)?
+    let out: Vec<Found> = Vec.with_capacity(across.to_u64() * down.to_u64())
+    for j in 0..down.to_u64() {
+        for i in 0..across.to_u64() {
+            let at = (j * FOUND_ACROSS.to_u64() + i) * 8
+            out.push(Found {
+                at: math.Vec3.new(f32.from_bits(words[at]), f32.from_bits(words[at + 1]), f32.from_bits(words[at + 2]))
+                distance: f32.from_bits(words[at + 3])
+                instance: words[at + 4].to_u64()
+                pane: if words[at + 5] == 0xffff_ffff { .None } else { .Some(words[at + 5].to_u64()) }
+                normal: ichor.scene.unpack_direction(words[at + 6])
+            })
+        }
+    }
+    out
+}
+
+/// What is behind the middle of a pixel.
+pub fn Renderer.pick(mut r: Renderer, x: f32, y: f32) -> Found needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } { r.seek(x, y, 0.0, 0.0, 1, 1)?[0] }
+
+/// An even look over the whole picture, in rows of `FOUND_ACROSS` points.
+pub fn Renderer.survey(mut r: Renderer) -> Vec<Found> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let sx = r.settings.width.to_f32() / FOUND_ACROSS.to_f32()
+    let sy = r.settings.height.to_f32() / FOUND_DOWN.to_f32()
+    r.seek(sx * 0.5, sy * 0.5, sx, sy, FOUND_ACROSS, FOUND_DOWN)?
+}

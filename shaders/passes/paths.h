@@ -95,7 +95,7 @@ KERNEL_LINE(find_paths) {
             w.n = pack_direction(a.n);
             w.white = pack_color(a.white, 0.0f);
             w.flags = flags;
-            w.t = a.t;
+            w.sunny = pack_color(a.sunny * 0.25f, 0.0f);
             w.rng = rng;
             F.pending[at] = w;
             list_add(F, LIST_EXPLORE, at);
@@ -114,7 +114,7 @@ KERNEL_LINE(explore_paths) {
     uint rng = w.rng;
     float3 n = unpack_direction(w.n), sun, sunless = explore(F, float3(w.p), n, rng, sun);
     cache_add(F, float3(w.p), n, tame(F, sunless + sun), tame(F, sunless), rng);
-    float3 light = tame(F, unpack_color(w.white).rgb * (sunless + sun));
+    float3 light = tame(F, unpack_color(w.white).rgb * sunless + unpack_color(w.sunny).rgb * 4.0f * sun);
     float3 v = normalize(F.camera_position - float3(x.p)), dir = normalize(float3(w.p) - float3(x.p));
     Brdf m = pixel_brdf(x, v);
     float pdf;
@@ -125,8 +125,9 @@ KERNEL_LINE(explore_paths) {
 
 // The share of light that a surface gives back, for scaling the light of one pixel to another.
 float3 pixel_white(Pixel x, float3 v) {
+    if ((pixel_flags(x) & MATERIAL_HAIR) != 0u) return pixel_diffuse(x) + 0.1f;
     float4 f = unpack_color(x.f0);
-    return max(unpack_color(x.diffuse).rgb + specular_albedo(f.rgb, f.a, max(abs(dot(unpack_direction(x.n), v)), 1e-3f)), float3(0.01f));
+    return max(pixel_diffuse(x) + specular_albedo(f.rgb, f.a, max(abs(dot(unpack_direction(x.n), v)), 1e-3f)), float3(0.01f));
 }
 
 // A path of one pixel, which is `from` there, at another pixel, if nothing is in the way.
@@ -156,7 +157,7 @@ KERNEL(pick_before) {
         float2 p = was + (i == 0 ? float2(0.0f) : (random2(rng) - 0.5f) * (i < 3 ? 3.0f : 24.0f));
         if (any(p < 0.0f) || any(p >= F.size)) continue;
         uint j = pixel_index(F, uint2(p));
-        float w = compatibility(x, F.pixels_before[j]);
+        float w = compatibility(x, F.surfaces_before[j]);
         if (i == 0) w *= 16.0f;
         if (w < 0.01f) continue;
         sum += w;
@@ -168,7 +169,7 @@ KERNEL(pick_before) {
     // Both ways are known to be open where the pixel shows the same place as before. One pixel in eight looks again, since
     // things move.
     float3 v = normalize(F.camera_position - float3(x.p));
-    bool same = length(float3(x.p) - float3(F.pixels_before[from].p)) < 2.0f * x.t * F.pixel_angle / max(dot(unpack_direction(x.ng), v), 0.1f);
+    bool same = length(float3(x.p) - float3(F.surfaces_before[from].p)) < 2.0f * x.t * F.pixel_angle / max(dot(unpack_direction(x.ng), v), 0.1f);
     if (same && random(rng) > 0.125f) from |= PAST_OPEN_HERE | PAST_OPEN_THERE;
     else list_add(F, LIST_LOOK, at);
     F.past[at] = from;
@@ -184,7 +185,7 @@ bool path_open_from(FRAME, Pixel x, float3 to, uint flags) {
         far_ = length(dir);
         dir /= max(far_, 1e-6f);
     }
-    if (dot(dir, unpack_direction(x.ng)) <= 0.0f && (uint(unpack_color(x.diffuse).a * 255.0f + 0.5f) & MATERIAL_FOLIAGE) == 0u) return false;
+    if (dot(dir, unpack_direction(x.ng)) <= 0.0f && (pixel_flags(x) & MATERIAL_FOLIAGE) == 0u) return false;
     return path_open(F, x, dir, far_);
 }
 
@@ -192,18 +193,29 @@ KERNEL_LINE(look_before) {
     if (px.x >= F.lists[LIST_LOOK].count) return;
     uint at = list_get(F, LIST_LOOK, px.x), from = F.past[at], open = 0u;
     if (path_open_from(F, F.pixels[at], F.paths_before[from].p, F.paths_before[from].tag)) open |= PAST_OPEN_HERE;
-    if (path_open_from(F, F.pixels_before[from], F.paths[at].p, F.paths[at].tag)) open |= PAST_OPEN_THERE;
+    if (path_open_from(F, F.surfaces_before[from], F.paths[at].p, F.paths[at].tag)) open |= PAST_OPEN_THERE;
     F.past[at] = from | open;
 }
 
 KERNEL(reuse_before) {
     uint at = pixel_index(F, px), past = F.past[at], from = past & PAST_PIXEL;
-    if (from == PAST_PIXEL) { F.paths_shared[at] = F.paths[at]; return; }
+    Pixel x = F.pixels[at];
+    if (from == PAST_PIXEL) {
+        F.surfaces[at] = x;
+        F.paths_shared[at] = F.paths[at];
+        return;
+    }
     Reservoir r = unpack_path(F.paths[at]);
     uint rng = random_seed(px, F.frame, 42u);
-    Pixel x = F.pixels[at];
-
-    Pixel y = F.pixels_before[from];
+    Pixel y = F.surfaces_before[from];
+    if (path_count(r) == 0u) {
+        y.diffuse |= PIXEL_HELD << 24;
+        F.surfaces[at] = y;
+        F.paths_shared[at] = F.paths_before[from];
+        return;
+    }
+    F.surfaces[at] = x;
+    y.diffuse &= ~(PIXEL_HELD << 24);
     Reservoir q = unpack_path(F.paths_before[from]);
     float3 v = normalize(F.camera_position - float3(x.p)), vy = normalize(F.camera_position_before - float3(y.p));
     Brdf m = pixel_brdf(x, v), my = pixel_brdf(y, vy);
@@ -256,7 +268,7 @@ uint partner(FRAME, uint2 px, uint k) {
 // The first slot holds the path at its own pixel, the others hold it at each partner.
 KERNEL(share_paths) {
     uint at = pixel_index(F, px), slot = at * (PAIRS + 1u);
-    Pixel x = F.pixels[at];
+    Pixel x = F.surfaces[at];
     Reservoir r = unpack_path(F.paths_shared[at]);
     Shift none;
     none.light = 0u;
@@ -277,7 +289,7 @@ KERNEL(share_paths) {
         // Where both have long pasts, one partner is enough.
         if (k > 0u && j != NO_HIT && min(path_count(r), tag_count(F.paths_shared[j].tag)) >= RICH_PATHS) j = NO_HIT;
         if (j != NO_HIT && j != at) {
-            Pixel y = F.pixels[j];
+            Pixel y = F.surfaces[j];
             if (compatibility(x, y) > 0.05f) {
                 float3 vy = normalize(F.camera_position - float3(y.p));
                 float jacobian;
@@ -293,7 +305,7 @@ KERNEL(share_paths) {
 
 KERNEL(merge_paths) {
     uint at = pixel_index(F, px), slot = at * (PAIRS + 1u);
-    Pixel x = F.pixels[at];
+    Pixel x = F.surfaces[at];
     if (x.t < 0.0f) { F.paths[at] = F.paths_shared[at]; return; }
     uint rng = random_seed(px, F.frame, 51u), js[PAIRS];
     float others = 0.0f;
@@ -322,7 +334,7 @@ KERNEL(merge_paths) {
         if (w > 0.0f && random(rng) * total < w) { o = q; value = luminance(yx); }
 
         float share_x = a > 0.0f ? mx * a / (mx * a + mq * b) : 0.0f, share_y = c > 0.0f ? mq * c / (mq * c + mx * d) : 0.0f;
-        Pixel y = F.pixels[js[k]];
+        Pixel y = F.surfaces[js[k]];
         float3 scale = min(white / pixel_white(y, normalize(F.camera_position - float3(y.p))), float3(2.0f));
         color += mq * (scale * float3(q.color) + (xx - scale * xy * to.jacobian) * (share_x * r.weight) - (scale * yy - yx * back.jacobian) * (share_y * q.weight));
     }

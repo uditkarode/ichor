@@ -25,7 +25,7 @@ bool trace_closest(FRAME, Ray r, uint mask, INOUT(uint) rng, OUT(Hit) h) {
     for (int i = 0; i < 32; i++) {
         uint group;
         if (!query_ray(F, r.origin, r.dir, r.t_min, r.t_max, mask, RAY_FLAG_NONE, h, group)) return false;
-        if ((group & HAS_HOLES) == 0u || alpha_stops(F, h.instance, h.primitive, h.bary, h.t, random(rng))) return true;
+        if ((group & HAS_HOLES) == 0u || alpha_stops(F, h.instance, h.primitive, h.bary, h.t, random(rng), mask == MASK_HOLES)) return true;
         r.t_min = h.t * 1.00001f + 1e-5f;
     }
     return false;

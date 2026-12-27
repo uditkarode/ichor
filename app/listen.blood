@@ -1,0 +1,72 @@
+/// Lets a caller hear the world, as a file and as numbers.
+namespace ichor
+
+/// The rounds of tracing for each step of `listen`, where the clock does not matter.
+const ROUNDS: u64 = 40
+const STEP: u64 = 800
+
+/// Renders the sound of the next seconds.
+fn Session.listen(mut s: Session, w: Words, mut j: std.json.Writer) needs { std.sys.Fs } fails { Refused, ichor.motion.MotionError, std.sys.IoError } {
+    let steps = std.num.max(s.frames_in(w.number("seconds", 2.0)?)?, 1)
+    let count = w.count("count", 8, 1000)?
+    let path = w.text("out") ?? "out/sound.wav"
+    let was_on = s.hearing.on
+    s.hearing.begin()
+    let forever = std.u64.MAX / 2
+    let out: Vec<f32> = []
+    if !was_on {
+        // The rays look around, and echoes build up, before the first sample counts.
+        for _ in 0..30 {
+            s.hearing.update(s.motion, s.r.camera.eye, 1.0 / 60.0, ROUNDS * 2, forever)
+            s.hearing.render(s.head(), mut out, STEP)
+        }
+        out.clear()
+    }
+    s.hearing.mixer.listen()
+    let trace: f64 = 0.0
+    let mix: f64 = 0.0
+    let rays = s.hearing.acoustics.rays
+    for _ in 0..steps {
+        s.live(1.0 / 60.0)?
+        s.hearing.update(s.motion, s.r.camera.eye, 1.0 / 60.0, ROUNDS, forever)
+        s.hearing.render(s.head(), mut out, STEP)
+        trace += s.hearing.trace_ms
+        mix += s.hearing.mix_ms
+    }
+    s.hearing.on = was_on
+    let folder = std.path.parent(path) ?? ""
+    if folder != "" { std.sys.Fs.make_dir_all(folder)? }
+    std.sys.Fs.write(path, ichor.sound.wav(out))?
+    j.field_str("path", std.path.join(s.folder, path))
+    j.field_f64("lufs", round_to(ichor.sound.loudness(out).to_f64(), 10.0))
+    j.field_f64("peak_db", round_to(ichor.sound.to_db(ichor.sound.peak(out)).to_f64(), 10.0))
+    j.key("loudest")
+    j.begin_array()
+    let all = s.hearing.mixer.hearing()
+    for h in all[0..std.num.min(count, all.len())] {
+        j.begin_object()
+        j.field_str("name", h.name)
+        j.field_f64("db", round_to(h.db.to_f64(), 10.0))
+        j.field_f64("x", round_to(h.at.x.to_f64(), 10.0))
+        j.field_f64("y", round_to(h.at.y.to_f64(), 10.0))
+        j.field_f64("z", round_to(h.at.z.to_f64(), 10.0))
+        j.end_object()
+    }
+    j.end_array()
+    let a = s.hearing.acoustics
+    let tail = std.simd.f32x4.to_array(a.tail)
+    let strength = std.simd.f32x4.to_array(a.strength)
+    j.key("echo_seconds")
+    j.begin_array()
+    for t in tail { j.f64(round_to(t.to_f64(), 100.0)) }
+    j.end_array()
+    j.key("echo_db")
+    j.begin_array()
+    for e in strength { j.f64(round_to(ichor.sound.to_db(std.f32.sqrt(std.f32.max(e, 1.0e-9))).to_f64(), 10.0)) }
+    j.end_array()
+    j.field_f64("sky", round_to(a.sky.to_f64(), 1000.0))
+    j.field_f64("trace_ms", round_to(trace / steps.to_f64(), 1000.0))
+    j.field_f64("rays", round_to((a.rays - rays).to_f64() / steps.to_f64(), 10.0))
+    j.field_f64("mix_ms", round_to(mix / steps.to_f64(), 1000.0))
+    j.field_u64("sounds", s.hearing.mixer.voices.len())
+}

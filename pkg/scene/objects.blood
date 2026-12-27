@@ -5,6 +5,8 @@ pub struct Object {
     pub name: str
     /// Whether it can move. The others are merged into the scenery.
     pub moves: bool = false
+    /// Whether it is a figure, which takes poses.
+    pub bends: bool = false
 }
 
 /// Adds an object without parts and returns its index.
@@ -13,7 +15,7 @@ pub fn Scene.add_object(mut s: Scene, name: str, moves: bool) -> u32 {
     (s.objects.len() - 1).to_u32()
 }
 
-/// The instances that can move, in the order that everyone counts them in.
+/// The instances that can move as they are, in the order that everyone counts them in.
 pub fn Scene.movers(s: Scene) -> Vec<u32> {
     let out: Vec<u32> = []
     for i in 0..s.instances.len() { if s.objects[s.instances[i].object.to_u64()].moves { out.push(i.to_u32()) } }

@@ -1,0 +1,15 @@
+/// `ichor.sound.Speaker` on macOS, with AVAudioEngine.
+Package {
+    name: "ichor_coreaudio"
+    deps: [Dep { name: "ichor_sound" }]
+    ffi: Ffi {
+        symbols: [
+            "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "objc_retain", "objc_release", "memcpy",
+            "AVAudioEngine", "AVAudioPlayerNode", "AVAudioFormat", "AVAudioPCMBuffer", "UTF8String", "alloc", "attachNode:", "connect:to:format:",
+            "floatChannelData", "initStandardFormatWithSampleRate:channels:", "initWithPCMFormat:frameCapacity:", "isRunning",
+            "isSampleTimeValid", "lastRenderTime", "localizedDescription", "mainMixerNode", "new", "play", "playerTimeForNodeTime:", "prepare",
+            "sampleTime", "scheduleBuffer:completionHandler:", "setFrameLength:", "setOutputVolume:", "startAndReturnError:", "stop",
+        ]
+        macos: Link { frameworks: ["Foundation", "AVFAudio"] }
+    }
+}
