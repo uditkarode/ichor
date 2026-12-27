@@ -3,6 +3,7 @@
 #define FOG_HEIGHT 25.0f
 #define FOG_REACH 400.0f
 #define FOG_FORWARD 0.55f
+#define FOG_TRIES 3
 
 // The fog along a ray up to `t`: its density at the origin, and how fast it thins out along the way.
 struct FogRay { float density; float thinning; float depth; };
@@ -28,14 +29,17 @@ float3 fog_light(FRAME, float3 origin, float3 dir, float t, INOUT(uint) rng, OUT
     float gone = 1.0f - through;
     if (gone < 1e-5f) return float3(0.0f);
     float3 p = origin + dir * fog_distance(r, -log(1.0f - random(rng) * gone)), light = float3(0.0f);
-    if (F.sun_illuminance.x > 0.0f && F.sun_direction.y > -0.02f) {
+    // By day the sun and the light from all around take turns, which spares a ray.
+    bool day = F.sun_illuminance.x > 0.0f && F.sun_direction.y > -0.02f, sun = day && random(rng) < 0.5f;
+    float turns = day ? 2.0f : 1.0f;
+    if (sun) {
         float3 d = sun_sample(F, random2(rng));
-        if (trace_open(F, p, d, 1e6f)) light += float3(F.state[0].sun) * phase_mie(dot(dir, d), FOG_FORWARD);
+        if (trace_open(F, p, d, 1e6f)) light += sun_at(F, p) * (turns * phase_mie(dot(dir, d), FOG_FORWARD));
     }
 
     float total = 0.0f, best = 0.0f, far_ = 0.0f;
     float3 lamp = float3(0.0f), to = dir;
-    for (int i = 0; i < 6 && F.light_count > 0u; i++) {
+    for (int i = 0; i < FOG_TRIES && F.light_count > 0u; i++) {
         float chance;
         Light l = F.lights[pick_light(F, random(rng), chance)];
         LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, chance);
@@ -45,16 +49,18 @@ float3 fog_light(FRAME, float3 origin, float3 dir, float t, INOUT(uint) rng, OUT
         total += w;
         if (random(rng) * total < w) { best = target_; lamp = e; to = s.dir; far_ = s.distance; }
     }
-    if (best > 0.0f && trace_open(F, p, to, far_ * 0.999f)) light += tame(F, lamp * (total / (best * 6.0f)));
+    float keep = worth_a_ray(F, total * gone);
+    if (best > 0.0f && random(rng) < keep && trace_open(F, p, to, far_ * 0.999f)) light += tame(F, lamp * (total / (best * float(FOG_TRIES) * keep) * 10.0f)) * 0.1f;
 
     // Light from all around, from the sky or out of the cache.
+    if (sun) return light * gone;
     float z = 1.0f - 2.0f * random(rng), s = sqrt(max(0.0f, 1.0f - z * z)), phi = TAU * random(rng);
     float3 d = float3(s * cos(phi), z, s * sin(phi)), all, sunless;
     Hit h;
-    if (!trace_bounce(F, p, d, h)) light += sky_radiance(F, d);
+    if (!trace_bounce(F, p, d, h)) light += sky_radiance(F, d) * turns;
     else {
         Bounce b = rough_bounce(F, p, d, h);
-        if (b.light == NO_LIGHT && cache_light(F, b.p, b.ng, 1e6f, rng, all, sunless)) light += b.white * all;
+        if (b.light == NO_LIGHT && cache_light(F, b.p, b.ng, 1e6f, rng, all, sunless)) light += b.white * all * turns;
     }
     return light * gone;
 }

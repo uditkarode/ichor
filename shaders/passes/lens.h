@@ -1,0 +1,154 @@
+// What the lens and the shutter do to light on its way to the sensor: focus, depth of field and motion blur.
+
+// Side of a tile, in output pixels, and the largest radius of a blurred point.
+#define TILE 16.0f
+#define LARGEST_BLUR 24.0f
+
+// The radius in output pixels that a point spreads to, from the texture of NEAR / depth. Below zero in front of the
+// focus. The thin lens: radius = focal^2 / (2 * stop) * (1 / focus - 1 / depth) / (1 - focal / focus).
+float blur_radius(FRAME, float depth) {
+    float focus = F.state[0].focus;
+    return clamp(F.lens_open * (focus - depth / F.near) / max(1.0f - F.lens_focal * focus, 0.1f), -LARGEST_BLUR, LARGEST_BLUR);
+}
+float sharpness_noise(float2 p) { return fract(52.9829189f * fract(dot(p, float2(0.06711056f, 0.00583715f)))); }
+
+// Focuses on the nearest third of what is in the middle of the picture, as cameras do that choose for themselves.
+KERNEL_LINE(find_focus) {
+    float near_[49];
+    for (int i = 0; i < 49; i++) near_[i] = tex_read(F.depth, uint2(F.size * (float2(0.5f) + (float2(float(i % 7), float(i / 7)) - 3.0f) * float2(0.025f, 0.04f)))).x / F.near;
+    float best = 0.0f;
+    for (int i = 0; i < 49; i++) {
+        int nearer = 0;
+        for (int k = 0; k < 49; k++) nearer += near_[k] > near_[i] || (near_[k] == near_[i] && k < i) ? 1 : 0;
+        if (nearer == 16) best = near_[i];
+    }
+    if (F.focus > 0.0f) best = 1.0f / F.focus;
+    best = min(best, 2.5f);
+    F.state[0].focus = F.reset != 0u ? best : mix(F.state[0].focus, best, 1.0f - exp(-F.delta_time * 5.0f));
+}
+
+// The fastest motion of each tile in output pixels while the shutter is open, its largest blur, and its slowest motion.
+KERNEL(lens_tiles) {
+    uint2 from = uint2(float2(px) * TILE * F.detail), to = min(uint2(ceil(float2(px + 1u) * TILE * F.detail)), uint2(F.size));
+    float2 fastest = float2(0.0f);
+    float most = 0.0f, least = 1e9f, blur = 0.0f;
+    for (uint y = from.y; y < to.y; y++) {
+        for (uint x = from.x; x < to.x; x++) {
+            float2 v = tex_read(F.motion, uint2(x, y)).xy;
+            float speed = dot(v, v);
+            if (speed > most) { most = speed; fastest = v; }
+            least = min(least, speed);
+            blur = max(blur, abs(blur_radius(F, tex_read(F.depth, uint2(x, y)).x)));
+        }
+    }
+    fastest *= F.size_out * F.shutter;
+    float size = length(fastest);
+    fastest *= min(size, 2.0f * TILE) / max(size, 1e-6f);
+    tex_write(F.tiles_out, px, float4(fastest, blur, sqrt(least / max(most, 1e-20f))));
+}
+
+// Takes over from the neighbors what can reach into this tile.
+KERNEL(spread_tiles) {
+    int2 size = int2(tex_size(F.tiles));
+    float4 here = tex_read(F.tiles, px);
+    float2 fastest = here.xy;
+    float blur = here.z, even = here.w;
+    for (int y = -2; y <= 2; y++) {
+        for (int x = -2; x <= 2; x++) {
+            int2 at = int2(px) + int2(x, y);
+            if (at.x < 0 || at.y < 0 || at.x >= size.x || at.y >= size.y) continue;
+            float4 t = tex_read(F.tiles, uint2(at));
+            int far = max(abs(x), abs(y));
+            if (t.z > float(far - 1) * TILE) blur = max(blur, t.z);
+            if (far > 1) continue;
+            even = min(even, dot(t.xy, t.xy) > 0.0f ? min(t.w, saturate(dot(t.xy, here.xy) / dot(t.xy, t.xy))) : 1.0f);
+            if (dot(t.xy, t.xy) > dot(fastest, fastest)) fastest = t.xy;
+        }
+    }
+    tex_write(F.reach_out, px, float4(fastest, blur, even));
+}
+
+// The picture at half the size with the blur of each pixel.
+KERNEL(shrink_picture) {
+    if (tex_read(F.reach, px / uint(TILE / 2.0f)).z < 1.0f) return;
+    float2 uv = (float2(px) + 0.5f) * 2.0f / F.size_out;
+    tex_write(F.sharp_out, px, float4(tex_clamp(F.linear, uv).rgb, blur_radius(F, tex_read(F.depth, min(uint2(uv * F.size), uint2(F.size) - 1u)).x)));
+}
+
+// Gathers the discs of the points around. After Dennis Gustafsson, "Bokeh depth of field in a single pass".
+// The fourth number is how much of the result replaces the sharp picture.
+KERNEL(open_aperture) {
+    float reach = tex_read(F.reach, px / uint(TILE / 2.0f)).z * 0.5f;
+    if (reach < 0.5f) { tex_write(F.blurred_out, px, float4(0.0f)); return; }
+    float2 size = tex_size(F.sharp), uv = (float2(px) + 0.5f) / size;
+    float4 here = tex_read(F.sharp, px);
+    float own = abs(here.a) * 0.5f, step_ = max(0.55f, reach * reach / 110.0f), count = 1.0f, front = 0.0f;
+    float3 c = here.rgb;
+    float radius = step_, angle = 6.2831853f * sharpness_noise(float2(px));
+    for (int i = 0; i < 64 && radius < reach; i++) {
+        float4 s = tex_clamp(F.sharp, uv + float2(cos(angle), sin(angle)) * radius / size);
+        float spread = abs(s.a) * 0.5f;
+        // What lies behind can not spill over what is in front of it.
+        if (s.a > here.a) spread = min(spread, own * 2.0f);
+        float m = smoothstep(radius - 0.5f, radius + 0.5f, spread);
+        c += mix(c / count, s.rgb, m);
+        if (s.a < 0.0f) front += m;
+        count += 1.0f;
+        radius += step_ / radius;
+        angle += 2.39996323f;
+    }
+    float share = max(smoothstep(0.5f, 1.25f, own), smoothstep(0.0f, 0.4f, front / count));
+    tex_write(F.blurred_out, px, float4(c / count, share));
+}
+
+// The picture that falls on the sensor.
+KERNEL(open_shutter) {
+    float2 uv = (float2(px) + 0.5f) / F.size_out;
+    float4 reach = tex_read(F.reach, px / uint(TILE));
+    float3 c = tex_read(F.linear, px).rgb;
+    float4 soft = float4(0.0f);
+    if (reach.z >= 1.0f) {
+        // Neighbors have turned their spirals differently. Four reads between them average that away.
+        float2 d = 1.6f / F.size_out;
+        for (int i = 0; i < 4; i++) {
+            float4 b = tex_clamp(F.blurred, uv + float2((i & 1) != 0 ? d.x : -d.x, (i & 2) != 0 ? d.y : -d.y));
+            soft += float4(b.rgb * (b.a + 1e-4f), b.a + 1e-4f);
+        }
+        soft = float4(soft.rgb / soft.a, saturate(soft.a * 0.25f));
+        // Blur too small for the picture of half the size.
+        float r = min(abs(blur_radius(F, tex_clamp(F.depth, uv).x)), 2.0f) * 0.6f;
+        if (r > 0.2f && soft.a < 1.0f) {
+            float2 a = float2(r, r * 0.4f) / F.size_out, b = float2(-a.y * F.size_out.y / F.size_out.x, a.x * F.size_out.x / F.size_out.y);
+            c = c * 0.2f + (tex_clamp(F.linear, uv + a).rgb + tex_clamp(F.linear, uv - a).rgb + tex_clamp(F.linear, uv + b).rgb + tex_clamp(F.linear, uv - b).rgb) * 0.2f;
+        }
+        c = mix(c, soft.rgb, soft.a);
+    }
+    float length_ = length(reach.xy);
+    if (length_ > 1.0f) {
+        // McGuire et al. 2012, "A Reconstruction Filter for Plausible Motion Blur".
+        const int taps = 10;
+        float start = sharpness_noise(float2(px)) - 0.5f;
+        float2 along = reach.xy / F.size_out;
+        bool same = reach.w > 0.8f;
+        float mine = length(tex_clamp(F.motion, uv).xy * F.size_out) * F.shutter, depth = tex_clamp(F.depth, uv).x;
+        float3 sum = c;
+        float weight = 1.0f;
+        for (int i = 0; i < taps; i++) {
+            float t = (float(i) + 0.5f + start) / float(taps) - 0.5f;
+            float2 at = uv + along * t;
+            if (any(at < 0.0f) || any(at > 1.0f)) continue;
+            float w = 1.0f;
+            if (!same) {
+                float theirs = length(tex_clamp(F.motion, at).xy * F.size_out) * F.shutter, far = abs(t) * length_, d = tex_clamp(F.depth, at).x;
+                float ahead = saturate((d - depth) / max(depth, 1e-6f) * 20.0f + 0.5f);
+                w = ahead * saturate(theirs * 0.5f - far + 1.0f) + (1.0f - ahead) * saturate(mine * 0.5f - far + 1.0f);
+            }
+            float3 s = tex_clamp(F.linear, at).rgb;
+            if (soft.a > 0.0f) s = mix(s, tex_clamp(F.blurred, at).rgb, soft.a);
+            sum += s * w;
+            weight += w;
+        }
+        c = sum / weight;
+    }
+    tex_write(F.picture_out, px, float4(c, 1.0f));
+}

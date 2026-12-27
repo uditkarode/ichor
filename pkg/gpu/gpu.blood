@@ -43,8 +43,10 @@ pub fn Format.is_block(f: Format) -> bool { f is .BC1 | .BC1Srgb | .BC3 | .BC3Sr
 pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else { full >> mip } }
 
 @derive(Copy, Eq) pub enum Memory {
-    /// Written by the CPU, read by both.
+    /// Written by the CPU, read by the graphics card. Reading it back can be slow.
     Shared
+    /// Close to the CPU, for what it reads.
+    Host
     /// Only the graphics card touches it.
     Private
 }
@@ -73,6 +75,8 @@ pub struct Info {
     pub height: u32
     pub format: Format
     pub mips: u32 = 1
+    /// More than one makes a volume.
+    pub depth: u32 = 1
     /// Written by shaders. Otherwise filled once by the CPU.
     pub storage: bool = false
 }
@@ -155,13 +159,17 @@ pub struct InterpolateFrame {
 
 @derive(Show) pub struct GpuError { pub what: str }
 
-pub const TIMER_SLOTS: u64 = 64
+pub const TIMER_SLOTS: u64 = 128
 
 pub service Gpu {
     fn open() -> Device fails { GpuError }
     fn info(dev: Device) -> Info
+    /// The language that `compile` takes, which is also the folder of the shaders: "metal" or "slang".
+    fn language() -> str
 
     fn new_buffer(dev: Device, size: u64, memory: Memory) -> Buffer fails { GpuError }
+    /// A private buffer that starts out with these words.
+    fn new_filled_buffer(dev: Device, words: [u32]) -> Buffer fails { GpuError }
     fn write(b: Buffer, at: u64, words: [u32])
     fn write_bytes(b: Buffer, at: u64, bytes: [u8])
     fn read(b: Buffer, at: u64, mut words: [u32])
@@ -187,11 +195,14 @@ pub service Gpu {
 
     /// A command is open from here until `commit`, and only one can be open at a time.
     fn begin(dev: Device) -> Cmd
-    /// Work inside a pass runs in order. `timer` measures the pass when it is below `TIMER_SLOTS / 2`.
+    /// Dispatches inside a pass may overlap, except across a `barrier`. `timer` measures the pass when it is below
+    /// `TIMER_SLOTS / 2`.
     fn begin_pass(cmd: Cmd, dev: Device, label: str, timer: u64) -> Pass
     fn dispatch(pass: Pass, pipeline: Pipeline, frame: Buffer, frame_at: u64, push: [u32], width: u32, height: u32)
     /// Runs groups of 64 threads. Their number is the word at `args_at`, which is followed by two ones.
     fn dispatch_indirect(pass: Pass, pipeline: Pipeline, frame: Buffer, frame_at: u64, push: [u32], args: Buffer, args_at: u64)
+    /// What follows in the pass begins when what came before it is done.
+    fn barrier(pass: Pass)
     fn copy_texture_to_buffer(cmd: Cmd, dev: Device, t: Texture, b: Buffer)
     /// Copies when the command runs, so that frames that are still being drawn keep what they had.
     fn copy_buffers(cmd: Cmd, dev: Device, copies: [BufferCopy])

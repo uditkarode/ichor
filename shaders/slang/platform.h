@@ -13,12 +13,21 @@ typealias packed_float3 = float3;
 
 float mix(float a, float b, float k) { return lerp(a, b, k); }
 float3 mix(float3 a, float3 b, float k) { return lerp(a, b, float3(k)); }
+float4 mix(float4 a, float4 b, float k) { return lerp(a, b, float4(k)); }
 uint pack_half2(float2 v) { return f32tof16(v.x) | (f32tof16(v.y) << 16); }
 float2 unpack_half2(uint v) { return float2(f16tof32(v & 0xffffu), f16tof32(v >> 16)); }
+
+// A handle is the place of a texture in the tables of `pkg/vulkan`: textures to read in binding 2, images to write in
+// binding 3. Neighbouring threads can use different ones.
+export T getDescriptorFromHandle<T>(DescriptorHandle<T> handle) where T : IOpaqueDescriptor {
+    return defaultGetDescriptorFromHandle(nonuniform(handle), BindlessDescriptorOptions.None);
+}
 
 #define TEXTURE DescriptorHandle<Texture2D<float4>>
 #define IMAGE DescriptorHandle<RWTexture2D<float4>>
 #define IMAGE_RW DescriptorHandle<RWTexture2D<float4>>
+#define VOLUME DescriptorHandle<Texture3D<float4>>
+#define VOLUME_OUT DescriptorHandle<RWTexture3D<float4>>
 #define ACCEL DescriptorHandle<RaytracingAccelerationStructure>
 
 struct Push { uint a, b, c, d; };
@@ -53,6 +62,8 @@ float2 size_of_texture(TEXTURE t) { uint w, h; t.GetDimensions(w, h); return flo
 #define tex_aniso(t, uv, dx, dy) (t).SampleGrad(s_aniso, (uv), (dx), (dy))
 #define tex_clamp(t, uv) (t).SampleLevel(s_clamp, (uv), 0.0f)
 #define tex_clamp_lod(t, uv, l) (t).SampleLevel(s_clamp, (uv), (l))
+#define volume_repeat(t, uvw) (t).SampleLevel(s_repeat, (uvw), 0.0f)
+#define volume_write(t, p, v) (t).Store(uint3(p), (v))
 #define tex_size(t) size_of_texture(t)
 
 uint atomic_add_at(uint* p, uint v) { uint before; InterlockedAdd(*p, v, before); return before; }

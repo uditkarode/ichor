@@ -108,11 +108,25 @@ struct State {
     float exposure;
     // What the eye takes for white.
     packed_float3 white;
+    // The exposure of the last frame, which scales what the light cache was given in it.
+    float exposure_before;
+    // One over the distance that the lens is focused on.
+    float focus;
+    // How fast clouds change the sunlight around the camera, as a share in a second.
+    float fading;
+    // The mean light from the sky without clouds, and from the ground, for clouds.
+    packed_float3 above;
+    float sunny;
+    packed_float3 below;
     float pad;
 };
 
 // A triangle whose cover `passes/cutouts.h` measures.
 struct CutoutWork { float u0, v0, u1, v1, u2, v2; uint material; uint pad; };
+
+// The flags of a material that a pixel keeps, and one that says that it still shows the light of the last frame.
+#define PIXEL_FLAGS (MATERIAL_FOLIAGE | MATERIAL_SKIN | MATERIAL_HAIR)
+#define PIXEL_HELD 1u
 
 // The surface behind a pixel, as reuse between pixels and frames needs it.
 struct Pixel {
@@ -130,7 +144,7 @@ struct Pixel {
 // A path that stands for all the paths of a pixel. It leaves the pixel's surface, meets `p` and brings `light` from there.
 struct Reservoir {
     // The end of the path's first leg, or its direction when it leaves the scene.
-    packed_float3 p;
+    float3 p;
     uint n;
     uint light;
     // The chance per area to pick `p` as a light, or zero when it is none.
@@ -141,12 +155,15 @@ struct Reservoir {
     uint flags;
     float weight;
     // The light of the pixel as gathered over space and time, after Shi et al. 2026.
-    packed_float3 color;
-    uint pad0, pad1;
+    float3 color;
 };
 
-// What a path of one pixel is worth at its partner.
-struct Shift { packed_float3 light; float jacobian; };
+// A reservoir in memory. `tag` holds, from the lowest bit, the flags in 5 bits, the number of paths in 6, the id in 10, and
+// the logarithm of `light_pdf` in 11.
+struct Path { packed_float3 p; uint n; uint light; uint color; float weight; uint tag; };
+
+// What a path of one pixel is worth at its partner. `light` is packed.
+struct Shift { uint light; float jacobian; };
 
 // A cell of the light cache.
 struct Cell {
@@ -172,10 +189,17 @@ struct CellSum { uint r, g, b, sr, sg, sb, count, pad; };
 #define LIST_EXPLORE 0u
 #define LIST_PANES 1u
 #define LIST_PATHS 2u
+#define LIST_LOOK 3u
 struct List { uint count, groups, one, also_one; };
 
+// The pixel of the last frame whose path a pixel takes over, and whether the way is open: to its path from here, and to the
+// path from here at its place.
+#define PAST_PIXEL 0x3fffffffu
+#define PAST_OPEN_HERE 0x40000000u
+#define PAST_OPEN_THERE 0x80000000u
+
 // A first hit whose light is not known yet.
-struct Pending { packed_float3 p; uint n; uint white; uint flags; float t; uint rng; };
+struct Pending { packed_float3 p; uint n; uint white; uint flags; uint sunny; uint rng; };
 // What is behind a point of the picture: the first thing that is not glass, or nothing when `t` is below zero.
 struct Found {
     packed_float3 p;

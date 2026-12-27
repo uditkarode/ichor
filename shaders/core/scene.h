@@ -34,8 +34,12 @@ float4 texture_rgba(FRAME, uint index, Texels at) {
     return tex_repeat(F.textures[index].t, at.uv, 0.5f * log2(max(at.density * size.x * size.y, 1e-12f)) + log2(at.width));
 }
 
-// Whether a ray stops at a triangle whose texture has holes. The level of detail assumes about 1000 texels to a meter.
-bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, float u) {
+// The share of light that a lock of hair stops. The rest finds its way through between the hairs.
+#define HAIR_STOPS 0.6f
+
+// Whether a ray stops at a triangle whose texture has holes, for a random number `u`. `light` is for rays that carry light
+// and do not look for what is seen. The level of detail assumes about 1000 texels to a meter.
+bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, float u, bool light) {
     Instance i = F.instances[instance];
     Material m = F.materials[i.material];
     if (m.base_texture == NO_TEXTURE) return true;
@@ -43,6 +47,7 @@ bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, flo
     float2 a = float2(F.vertices[v.x].u, F.vertices[v.x].v), b = float2(F.vertices[v.y].u, F.vertices[v.y].v), c = float2(F.vertices[v.z].u, F.vertices[v.z].v);
     float2 uv = a + (b - a) * bary.x + (c - a) * bary.y;
     float alpha = tex_repeat(F.textures[m.base_texture].t, uv, log2(max(t, 1.0f))).a;
+    if (light && (m.flags & MATERIAL_HAIR) != 0u) alpha *= HAIR_STOPS;
     return (m.flags & (MATERIAL_BLEND | MATERIAL_HAIR)) != 0u ? alpha > u : alpha > m.cutoff;
 }
 

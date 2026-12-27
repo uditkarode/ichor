@@ -15,3 +15,11 @@ pub service Speaker {
     fn play(mut o: Output, samples: [f32])
     fn close_speaker(o: Output)
 }
+
+/// For machines without speakers.
+pub layer Silent: Speaker {
+    fn open_speaker(volume: f32) -> Output fails { SoundError } { fail SoundError { what: "there are no speakers here yet. Use listen" } }
+    fn waiting(mut o: Output) -> u64 { 0 }
+    fn play(mut o: Output, samples: [f32]) {}
+    fn close_speaker(o: Output) {}
+}

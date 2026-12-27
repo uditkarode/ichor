@@ -1,0 +1,10 @@
+/// The Vulkan backend of `ichor.gpu.Gpu`, for Linux and Windows.
+Package {
+    name: "ichor_vulkan"
+    deps: [Dep { name: "ichor_gpu" }]
+    caps: [.Fs, .Process]
+    ffi: Ffi {
+        symbols: ["dlopen", "dlsym", "calloc", "free", "memcpy", "memset", "@indirect"]
+        linux: Link { libs: ["dl"] }
+    }
+}

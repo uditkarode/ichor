@@ -7,6 +7,7 @@ namespace ichor.metal
 priv const USAGE_READ: u64 = 1
 priv const USAGE_WRITE: u64 = 2
 priv const USAGE_TARGET: u64 = 4
+priv const TEXTURE_3D: u64 = 7
 priv const STORAGE_SHARED: u64 = 0
 priv const STORAGE_PRIVATE: u64 = 2
 /// `MTLResourceStorageModePrivate`, and `MTLResourceHazardTrackingModeUntracked`.
@@ -20,6 +21,9 @@ priv const MATH_RELAXED: i64 = 1
 priv const RADIANS: f32 = 0.017453292519943295
 /// The projection has no far plane. MetalFX asks for one.
 priv const FAR: f32 = 10000.0
+priv const DISPATCH_CONCURRENT: u64 = 1
+priv const BARRIER_BUFFERS: u64 = 1
+priv const BARRIER_TEXTURES: u64 = 2
 /// Scratch memory for the meshes that are built together.
 priv const BUILD_BATCH_BYTES: u64 = 134217728
 
@@ -178,9 +182,17 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         }
     }
 
+    fn language() -> str { "metal" }
+
     fn new_buffer(dev: ichor.gpu.Device, size: u64, memory: ichor.gpu.Memory) -> ichor.gpu.Buffer fails { ichor.gpu.GpuError } {
         let b = raw_buffer(dev, size, if memory is .Private { OPTION_PRIVATE } else { 0 })?
         ichor.gpu.Buffer { raw: b.raw, address: Mtl.address(b), size }
+    }
+
+    fn new_filled_buffer(dev: ichor.gpu.Device, words: [u32]) -> ichor.gpu.Buffer fails { ichor.gpu.GpuError } {
+        let b = raw_buffer(dev, words.len() * 4, 0)?
+        let _ = Mtl.put_words(Mtl.contents(b), words, words.len() * 4)
+        ichor.gpu.Buffer { raw: b.raw, address: Mtl.address(b), size: words.len() * 4 }
     }
 
     fn write(b: ichor.gpu.Buffer, at: u64, words: [u32]) {
@@ -204,7 +216,11 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
     fn new_texture(dev: ichor.gpu.Device, desc: ichor.gpu.TextureDesc) -> ichor.gpu.Texture fails { ichor.gpu.GpuError } {
         let t = Mtl.texture_desc(Mtl.c_texture_desc(), pixel_format(desc.format), desc.width.to_u64(), desc.height.to_u64(), false)
         Mtl.set_mips(t, desc.mips.to_u64())
-        Mtl.set_usage(t, if desc.storage { USAGE_READ | USAGE_WRITE | USAGE_TARGET } else { USAGE_READ })
+        if desc.depth > 1 {
+            Mtl.set_texture_type(t, TEXTURE_3D)
+            Mtl.set_depth(t, desc.depth.to_u64())
+        }
+        Mtl.set_usage(t, if !desc.storage { USAGE_READ } else if desc.depth > 1 { USAGE_READ | USAGE_WRITE } else { USAGE_READ | USAGE_WRITE | USAGE_TARGET })
         Mtl.set_storage(t, if desc.storage { STORAGE_PRIVATE } else { STORAGE_SHARED })
         let .Some(made) = Mtl.new_texture(obj(dev.raw), t) else { fail ichor.gpu.GpuError { what: "out of graphics memory: a texture of ${desc.width}x${desc.height}" } }
         keep(dev, made)
@@ -333,6 +349,7 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
 
     fn begin_pass(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, label: str, timer: u64) -> ichor.gpu.Pass {
         let d = Mtl.pass_desc(Mtl.c_pass_desc())
+        Mtl.set_dispatch_type(d, DISPATCH_CONCURRENT)
         if dev.timers != 0 && timer < ichor.gpu.TIMER_SLOTS / 2 {
             let s = Mtl.slot(Mtl.sample_slots(d), 0)
             Mtl.set_sample_buffer(s, obj(dev.timers))
@@ -361,6 +378,8 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         if push.len() > 0 { Mtl.set_words(e, push, push.len() * 4, 1) }
         Mtl.groups_from(e, obj(args.raw), args_at, move Size3 { w: 64, h: 1, d: 1 })
     }
+
+    fn barrier(pass: ichor.gpu.Pass) { Mtl.memory_barrier(obj(pass.raw), BARRIER_BUFFERS | BARRIER_TEXTURES) }
 
     fn copy_texture_to_buffer(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, t: ichor.gpu.Texture, b: ichor.gpu.Buffer) {
         let e = Mtl.blit_encoder(obj(cmd.raw))

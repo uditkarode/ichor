@@ -1,0 +1,158 @@
+/// Chairs to sit on, found by their shape: a flat seat at the height of a knee, and a back on one side of it.
+namespace ichor.people
+
+@derive(Copy) pub struct Seat {
+    pub object: u32
+    /// On the floor, below the hips of someone who sits there.
+    pub at: math.Vec3
+    /// The way they face, in radians clockwise from north.
+    pub heading: f32
+    /// From the floor to the top of the seat.
+    pub height: f32
+    /// Whether there is a table in front, and which object that is.
+    pub table: bool = false
+    pub table_object: u32 = 0
+}
+
+/// From the back of someone's clothes to the middle of their hips.
+priv const BACK_TO_HIPS: f32 = 0.19
+
+priv struct Shape { low: f32, high: f32, middle: math.Vec3, triangles: Vec<[math.Vec3; 3]> }
+
+/// Height bins of 2 centimeters between the lowest and the highest seat.
+priv const SEAT_LOW: f32 = 0.38
+priv const SEAT_BIN: f32 = 0.02
+priv const SEAT_BINS: u64 = 12
+
+priv fn seat_of(o: u32, s: Shape) -> Option<Seat> {
+    let areas: [f32; 12] = [0.0; 12]
+    let seat = math.Vec3.ZERO
+    let area: f32 = 0.0
+    let back = math.Vec3.ZERO
+    let back_area: f32 = 0.0
+    for t in s.triangles {
+        let n = t[1].sub(t[0]).cross(t[2].sub(t[0])).scale(0.5)
+        let own = n.length()
+        if own < 1.0e-9 { continue }
+        let c = t[0].add(t[1]).add(t[2]).scale(1.0 / 3.0)
+        let h = c.y - s.low
+        if n.y > 0.85 * own && h >= SEAT_LOW && h < SEAT_LOW + SEAT_BIN * SEAT_BINS.to_f32() {
+            areas[((h - SEAT_LOW) / SEAT_BIN).to_u64()] += own
+            seat = seat.add(c.scale(own))
+            area += own
+        }
+        if h > 0.72 {
+            back = back.add(c.scale(own))
+            back_area += own
+        }
+    }
+    if area < 0.12 || back_area < 0.02 { return .None }
+    seat = seat.scale(1.0 / area)
+    back = back.scale(1.0 / back_area)
+    let front = math.Vec3.new(seat.x - back.x, 0.0, seat.z - back.z)
+    if front.length() < 0.1 { return .None }
+    front = front.normalize_or_zero()
+    let height: f32 = 0.0
+    for i in 0..SEAT_BINS { if areas[i] > 0.05 { height = SEAT_LOW + SEAT_BIN * (i.to_f32() + 0.5) } }
+    if height == 0.0 { return .None }
+    // How far forward the back reaches where it meets the back of a person.
+    let side = front.cross(math.Vec3.Y)
+    let rest: f32 = -0.4
+    for t in s.triangles {
+        let long = std.f32.max(std.f32.max(t[0].distance(t[1]), t[1].distance(t[2])), t[2].distance(t[0]))
+        let n = std.num.clamp(std.f32.ceil(long / 0.04).to_u64(), 1, 16)
+        for i in 0..=n {
+            for j in 0..=n - i {
+                let p = t[0].add(t[1].sub(t[0]).scale(i.to_f32() / n.to_f32())).add(t[2].sub(t[0]).scale(j.to_f32() / n.to_f32()))
+                let d = p.sub(seat)
+                let h = p.y - s.low - height
+                if h > 0.15 && h < 0.4 && d.dot(side).abs() < 0.15 { rest = std.f32.max(rest, d.dot(front)) }
+            }
+        }
+    }
+    let at = seat.add(front.scale(std.f32.clamp(rest, -0.34, -0.2) + BACK_TO_HIPS))
+    .Some(Seat { object: o, at: math.Vec3.new(at.x, s.low, at.z), heading: std.f32.atan2(front.x, -front.z), height })
+}
+
+/// Whether it has a top like a table.
+priv fn is_table(s: Shape) -> bool {
+    let area: f32 = 0.0
+    for t in s.triangles {
+        let n = t[1].sub(t[0]).cross(t[2].sub(t[0])).scale(0.5)
+        let h = t[0].y - s.low
+        if n.y > 0.85 * n.length() && h > 0.65 && h > s.high - s.low - 0.08 { area += n.length() }
+    }
+    area > 0.3
+}
+
+/// All chairs among the things that move, with the table that each of them faces.
+pub fn find_seats(s: ichor.scene.Scene) -> Vec<Seat> {
+    let of_object: Map<u32, u64> = Map.new()
+    let shapes: Vec<Shape> = []
+    let objects: Vec<u32> = []
+    for i in s.movers() {
+        let x = s.instances[i.to_u64()]
+        let b = s.bounds(x)
+        let at = match of_object.get_view(x.object) { .Some(v) => v.to_owned(), .None => shapes.len() }
+        if at == shapes.len() {
+            of_object.insert(x.object, at)
+            objects.push(x.object)
+            shapes.push(Shape { low: b.min.y, high: b.max.y, middle: b.center(), triangles: [] })
+        }
+        shapes[at].low = std.f32.min(shapes[at].low, b.min.y)
+        shapes[at].high = std.f32.max(shapes[at].high, b.max.y)
+        let size = b.max.sub(b.min)
+        if size.y > 1.4 || size.y < 0.3 || size.x > 2.2 || size.z > 2.2 { continue }
+        let m = s.meshes[x.mesh.to_u64()]
+        for t in 0..m.triangles.to_u64() {
+            let p: [math.Vec3; 3] = [math.Vec3.ZERO; 3]
+            for c in 0..3 {
+                let v = (m.first_vertex + s.indices[m.first_index.to_u64() + t * 3 + c]).to_u64() * 3
+                p[c] = x.to_world.transform_point3(math.Vec3.new(f32.from_bits(s.positions[v]), f32.from_bits(s.positions[v + 1]), f32.from_bits(s.positions[v + 2])))
+            }
+            shapes[at].triangles.push(p)
+        }
+    }
+    let tables: Vec<u64> = []
+    let out: Vec<Seat> = []
+    for i in 0..shapes.len() {
+        let high = shapes[i].high - shapes[i].low
+        if high > 0.6 && high < 0.95 && is_table(shapes[i]) { tables.push(i) } else if high > 0.8 && high < 1.35 { if seat_of(objects[i], shapes[i]) is .Some(x) { out.push(x) } }
+    }
+    for i in 0..out.len() {
+        let front = math.Vec3.new(std.f32.sin(out[i].heading), 0.0, -std.f32.cos(out[i].heading))
+        let nearest: f32 = 1.3
+        for t in tables {
+            let way = shapes[t].middle.sub(out[i].at)
+            way.y = 0.0
+            if way.length() < nearest && way.normalize_or_zero().dot(front) > 0.7 {
+                nearest = way.length()
+                out[i].table = true
+                out[i].table_object = objects[t]
+            }
+        }
+    }
+    out
+}
+
+test "a chair is a seat with a back, and a stool is none" {
+    let s = ichor.scene.Scene.new()
+    let wood = s.add_material("wood", ichor.scene.Material {})
+    let seat = s.add_box(math.Vec3.new(0.22, 0.24, 0.22), wood)
+    let back = s.add_box(math.Vec3.new(0.22, 0.25, 0.02), wood)
+    let top = s.add_box(math.Vec3.new(0.4, 0.4, 0.4), wood)
+    let chair = s.add_object("chair", true)
+    let stool = s.add_object("stool", true)
+    let table = s.add_object("table", true)
+    // The chair's back is at its south, so whoever sits there looks north, to the table.
+    s.instances.push(ichor.scene.Instance { mesh: seat, object: chair, to_world: math.Transform.from_translation(math.Vec3.new(1.0, 0.24, 0.0)) })
+    s.instances.push(ichor.scene.Instance { mesh: back, object: chair, to_world: math.Transform.from_translation(math.Vec3.new(1.0, 0.73, 0.2)) })
+    s.instances.push(ichor.scene.Instance { mesh: seat, object: stool, to_world: math.Transform.from_translation(math.Vec3.new(4.0, 0.24, 0.0)) })
+    s.instances.push(ichor.scene.Instance { mesh: top, object: table, to_world: math.Transform.from_translation(math.Vec3.new(1.0, 0.4, -0.7)) })
+    let seats = find_seats(s)
+    assert seats.len() == 1
+    assert seats[0].heading.abs() < 0.01
+    assert seats[0].height > 0.46 && seats[0].height < 0.5
+    assert (seats[0].at.x - 1.0).abs() < 0.01 && seats[0].at.z > -0.01 && seats[0].at.z < 0.05
+    assert seats[0].table && seats[0].table_object == table
+}

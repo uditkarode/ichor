@@ -11,7 +11,7 @@ KERNEL_LINE(size_list) {
 }
 
 // Drops the last frame's surfaces, so that no pixel takes a path from there.
-KERNEL_LINE(forget_pixels) { F.pixels_before[px.x].t = -1.0f; }
+KERNEL_LINE(forget_pixels) { F.surfaces_before[px.x].t = -1.0f; }
 
 KERNEL(primary) {
     uint rng = random_seed(px, F.frame, 11u), at = pixel_index(F, px);
@@ -76,7 +76,7 @@ KERNEL(primary) {
             x.ng = pack_direction(e.n);
             under *= e.weight / SKIN_SCALE;
         }
-        x.diffuse = pack_color(under, float(s.flags & 0xffu) / 255.0f);
+        x.diffuse = pack_color(under, float(s.flags & PIXEL_FLAGS) / 255.0f);
         x.f0 = pack_color(s.f0, s.roughness);
         base += through * s.emissive;
         diffuse = s.diffuse;
@@ -87,13 +87,13 @@ KERNEL(primary) {
         if (s.light != NO_LIGHT) diffuse = specular = float3(1.0f);
         break;
     }
-    if (!found) base += through * min(sky_radiance(F, r.dir) + sun_disk(F, r.dir) * (float3(F.state[0].sun) / max(F.sun_illuminance, float3(1e-6f))), float3(brightest(F) * 4.0f));
+    if (!found) base += through * min(sky_seen(F, r.dir), float3(brightest(F) * 4.0f));
     before = place_before(F, found ? float4(was, 1.0f) : float4(r.dir, 0.0f));
     // The pixel's center, not the jittered ray through it, is where the motion begins.
     float2 now = (float2(px) + 0.5f + F.jitter) / F.size;
     F.pixels[at] = x;
     F.through[at] = pack_color(through, 0.0f);
-    F.paths[at] = no_path();
+    F.paths[at] = pack_path(no_path(), 0.0f);
     if (!found) tex_write(F.specular_distance_out, px, float4(0.0f));
     else if (paths_are_due(F, px, x, before - now)) list_add(F, LIST_PATHS, at);
     tex_write(F.base_out, px, float4(base, 1.0f));

@@ -7,6 +7,8 @@ pub struct Session {
     pub r: ichor.render.Renderer
     pub motion: ichor.motion.Motion
     pub people: People
+    /// Milliseconds of the processor that the last frame took to move them.
+    pub people_ms: f64 = 0.0
     pub hearing: Hearing
     /// Whether time runs by itself.
     pub playing: bool = false
@@ -52,10 +54,13 @@ pub struct Refused { pub why: str, pub valid: Vec<str> = [], pub example: str = 
 
 const KEYS: [str; 7] = ["w", "a", "s", "d", "e", "q", "shift"]
 const RADIANS: f32 = 0.017453292519943295
+const DOINGS: [(str, ichor.people.Doing); 6] = [("walk", .Walk), ("stand", .Stand), ("talk", .Talk), ("listen", .Listen), ("phone", .Phone), ("drink", .Drink)]
 const MOST_FRAMES: u64 = 100000
 /// Seconds.
 const LONGEST_WAIT: f32 = 600.0
 const WIDEST: u64 = 16384
+/// Meters.
+const STEPS_HEARD: f32 = 22.0
 
 pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Motion, move people: People, move hearing: Hearing) -> Session {
     let f = r.camera.forward
@@ -66,11 +71,31 @@ pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Moti
 }
 
 /// What `set` and `list` can name.
-const FIELDS: [str; 32] = [
+const FIELDS: [str; 45] = [
     "eye.x", "eye.y", "eye.z", "yaw", "pitch", "fov",
-    "sun.height", "sun.heading", "sun.strength", "haze", "wind", "wind.heading", "night", "lamps", "warmth", "fog", "wet", "bloom",
-    "exposure", "exposure.fixed", "contrast", "saturation", "local", "speed", "tune0", "tune1", "tune2", "tune3", "average", "double", "upscale", "budget",
+    "sun.height", "sun.heading", "sun.strength", "haze", "clouds", "wind", "wind.heading", "night", "moon", "moon.height", "moon.heading", "moon.strength", "stars", "lamps", "warmth", "fog", "wet", "bloom",
+    "exposure", "exposure.fixed", "contrast", "saturation", "local", "balance", "aperture", "focus", "shutter", "sharpness", "vignette", "grain",
+    "speed", "tune0", "tune1", "tune2", "tune3", "average", "double", "upscale", "budget",
 ]
+
+const LOOKS: [str; 7] = ["clear", "noon", "golden", "dusk", "night", "overcast", "rain"]
+
+/// The fields of a time of day and its weather, for `set look=`. The first value of a field counts.
+priv fn look_named(name: str) -> Vec<(str, f32)> fails { Refused } {
+    let out: Vec<(str, f32)> = match name {
+        "clear" => [("sun.height", 35.0), ("sun.heading", 290.0), ("clouds", 0.0), ("fog", 0.0003)]
+        "noon" => [("sun.height", 58.0), ("sun.heading", 215.0), ("clouds", 0.35), ("fog", 0.0003)]
+        "golden" => [("sun.height", 17.0), ("sun.heading", 227.0), ("clouds", 0.4), ("fog", 0.0008)]
+        "dusk" => [("sun.height", -4.0), ("sun.heading", 285.0), ("clouds", 0.35), ("fog", 0.0006)]
+        "night" => [("sun.height", -25.0), ("sun.heading", 330.0), ("clouds", 0.3), ("moon.height", 34.0), ("moon.heading", 290.0), ("fog", 0.0003)]
+        "overcast" => [("sun.height", 42.0), ("sun.heading", 290.0), ("clouds", 1.0), ("fog", 0.0006)]
+        "rain" => [("sun.height", -3.0), ("sun.heading", 285.0), ("clouds", 1.0), ("wet", 1.0), ("fog", 0.002)]
+        _ => fail Refused { why: "there is no look $name", valid: [x.clone() for x in LOOKS] }
+    }
+    let common: Vec<(str, f32)> = [("haze", 1.0), ("wind", 9.0), ("wet", 0.0), ("night", 0.00002), ("moon", 0.93), ("stars", 1.0), ("exposure", 0.0)]
+    out.append_move(common)
+    out
+}
 
 fn Session.get(s: Session, name: str) -> Option<f32> {
     let l = s.r.look
@@ -86,9 +111,15 @@ fn Session.get(s: Session, name: str) -> Option<f32> {
         "sun.heading" => .Some(l.sun_heading / RADIANS)
         "sun.strength" => .Some(l.sun)
         "haze" => .Some(l.haze)
+        "night" => .Some(l.night)
+        "clouds" => .Some(l.clouds)
         "wind" => .Some(l.wind)
         "wind.heading" => .Some(l.wind_heading / RADIANS)
-        "night" => .Some(l.night)
+        "moon" => .Some(l.moon)
+        "moon.height" => .Some(l.moon_height / RADIANS)
+        "moon.heading" => .Some(l.moon_heading / RADIANS)
+        "moon.strength" => .Some(l.moon_strength)
+        "stars" => .Some(l.stars)
         "lamps" => .Some(l.emission)
         "warmth" => .Some(l.warmth)
         "fog" => .Some(l.fog)
@@ -99,6 +130,13 @@ fn Session.get(s: Session, name: str) -> Option<f32> {
         "contrast" => .Some(l.contrast)
         "saturation" => .Some(l.saturation)
         "local" => .Some(l.local)
+        "balance" => .Some(l.balance)
+        "aperture" => .Some(l.aperture)
+        "focus" => .Some(l.focus)
+        "shutter" => .Some(l.shutter)
+        "sharpness" => .Some(l.sharpness)
+        "vignette" => .Some(l.vignette)
+        "grain" => .Some(l.grain)
         "speed" => .Some(s.r.speed)
         "double" => .Some(if s.double { 1.0 } else { 0.0 })
         "upscale" => .Some(s.upscale)
@@ -124,9 +162,15 @@ fn Session.put(mut s: Session, name: str, v: f32) {
         "sun.heading" => { s.r.look.sun_heading = v * RADIANS }
         "sun.strength" => { s.r.look.sun = std.f32.max(v, 0.0) }
         "haze" => { s.r.look.haze = std.f32.max(v, 0.0) }
+        "night" => { s.r.look.night = std.f32.max(v, 0.0) }
+        "clouds" => { s.r.look.clouds = std.f32.clamp(v, 0.0, 1.0) }
         "wind" => { s.r.look.wind = std.f32.clamp(v, 0.0, 100.0) }
         "wind.heading" => { s.r.look.wind_heading = v * RADIANS }
-        "night" => { s.r.look.night = std.f32.max(v, 0.0) }
+        "moon" => { s.r.look.moon = std.f32.clamp(v, 0.0, 1.0) }
+        "moon.height" => { s.r.look.moon_height = v * RADIANS }
+        "moon.heading" => { s.r.look.moon_heading = v * RADIANS }
+        "moon.strength" => { s.r.look.moon_strength = std.f32.max(v, 0.0) }
+        "stars" => { s.r.look.stars = std.f32.max(v, 0.0) }
         "lamps" => { s.r.look.emission = std.f32.max(v, 0.0) }
         "warmth" => { s.r.look.warmth = std.f32.clamp(v, 0.0, 1.0) }
         "fog" => { s.r.look.fog = std.f32.max(v, 0.0) }
@@ -137,6 +181,13 @@ fn Session.put(mut s: Session, name: str, v: f32) {
         "contrast" => { s.r.look.contrast = v }
         "saturation" => { s.r.look.saturation = v }
         "local" => { s.r.look.local = std.f32.clamp(v, 0.0, 1.0) }
+        "balance" => { s.r.look.balance = std.f32.clamp(v, 0.0, 1.0) }
+        "aperture" => { s.r.look.aperture = std.f32.clamp(v, 0.0, 64.0) }
+        "focus" => { s.r.look.focus = std.f32.max(v, 0.0) }
+        "shutter" => { s.r.look.shutter = std.f32.clamp(v, 0.0, 1.0) }
+        "sharpness" => { s.r.look.sharpness = std.f32.clamp(v, -1.0, 1.0) }
+        "vignette" => { s.r.look.vignette = std.f32.clamp(v, 0.0, 1.0) }
+        "grain" => { s.r.look.grain = std.f32.clamp(v, 0.0, 10.0) }
         "speed" => { s.r.speed = v }
         "tune0" => { s.r.tune[0] = v }
         "tune1" => { s.r.tune[1] = v }
@@ -246,8 +297,16 @@ fn Session.live(mut s: Session, seconds: f32) fails { ichor.motion.MotionError }
     s.held.retain({ h => h.until > now })
     s.motion.step(seconds)?
     for p in s.motion.places()? { s.r.world.place(p.mover, p.to_world, p.shown) }
-    s.people.step(seconds)
+    let began = std.perf.now_ns()
+    s.people.step(s.motion, s.r.camera.eye, seconds)
+    s.people_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     s.people.settle(mut s.r.world)
+    if s.hearing.on {
+        for a in s.people.all {
+            if !a.shown || a.now.at.distance(s.r.camera.eye) > STEPS_HEARD { continue }
+            for at in a.landings() { s.hearing.footstep(s.people.cast.kinds[a.kind].name, at, surface_at(s.motion, at), std.f32.max(a.now.speed, 0.4)) }
+        }
+    }
 }
 
 /// Forgets what the picture was made of, so that the next frames only depend on what the world is now.
@@ -339,6 +398,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             j.field_u64("lamps", s.r.world.light_count.to_u64())
             j.field_bool("doubles", s.r.double)
             j.field_u64("shown", s.shown)
+            j.field_f64("people_ms", round_to(s.people_ms, 1000.0))
             j.field_str("things_at", hex(s.motion.fingerprint()?))
             if s.hearing.on {
                 j.key("sound")
@@ -354,11 +414,14 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         "list" => for f in FIELDS { if s.get(f) is .Some(v) { j.field_f64(f, round_to(v.to_f64(), 100000.0)) } }
         "set" => {
             if w.named.len() == 0 { fail Refused { why: "set needs name=value", valid: [f.clone() for f in FIELDS] } }
-            let values: Vec<f32> = []
-            for n in w.named { values.push(number(n.0, n.1)?) }
+            let changes: Vec<(str, f32)> = []
+            for n in w.named { if n.0 != "look" { changes.push((n.0.clone(), number(n.0, n.1)?)) } }
+            if w.text("look") is .Some(look) {
+                for c in look_named(look)? { if !changes.any(|x| x.0 == c.0) { changes.push((c.0.clone(), c.1)) } }
+            }
             s.remember()
-            for i in 0..values.len() { s.put(w.named[i].0, values[i]) }
-            for n in w.named { if s.get(n.0) is .Some(v) { j.field_f64(n.0, round_to(v.to_f64(), 100000.0)) } }
+            for c in changes { s.put(c.0, c.1) }
+            for c in changes { if s.get(c.0) is .Some(v) { j.field_f64(c.0, round_to(v.to_f64(), 100000.0)) } }
         }
         "undo" => {
             if s.past.len() == 0 { fail Refused { why: "there is nothing to undo. It takes back set, go, look and load" } }
@@ -443,17 +506,21 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
                 let a = s.people.all[i]
                 j.begin_object()
                 j.field_u64("index", i)
-                j.field_str("name", s.people.kinds[a.kind].name)
+                j.field_str("name", s.people.cast.kinds[a.kind].name)
                 j.field_bool("shown", a.shown)
-                j.field_f64("x", round_to(a.at.x.to_f64(), 100.0))
-                j.field_f64("y", round_to(a.at.y.to_f64(), 100.0))
-                j.field_f64("z", round_to(a.at.z.to_f64(), 100.0))
-                j.field_f64("heading", round_to((a.heading / RADIANS).to_f64(), 10.0))
-                j.field_str("clip", s.people.clips[a.clip].name)
+                j.field_f64("x", round_to(a.now.at.x.to_f64(), 100.0))
+                j.field_f64("y", round_to(a.now.at.y.to_f64(), 100.0))
+                j.field_f64("z", round_to(a.now.at.z.to_f64(), 100.0))
+                j.field_f64("heading", round_to((a.now.heading / RADIANS).to_f64(), 10.0))
+                j.field_f64("speed", round_to(a.now.speed.to_f64(), 100.0))
+                for d in DOINGS { if d.1 == a.now.doing { j.field_str("doing", d.0) } }
+                j.field_bool("sits", a.seat is .Some(_))
+                if a.in_hand() is .Some(what) { j.field_str("holds", what) }
+                j.field_str("clip", s.people.cast.moves[a.clip].clip.name)
                 j.end_object()
             }
             j.end_array()
-            put_names(mut j, "clips", [c.name.clone() for c in s.people.clips])
+            put_names(mut j, "clips", [m.clip.name.clone() for m in s.people.cast.moves])
         }
         "person" => {
             let n = number("index", w.plain[0])?
@@ -462,19 +529,33 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             let a = s.people.all[i]
             let c = s.r.camera
             let ahead = c.eye.add(math.Vec3.new(c.forward.x, 0.0, c.forward.z).normalize_or_zero().scale(2.0))
-            let at = math.Vec3.new(w.number("x", if a.shown { a.at.x } else { ahead.x })?, a.at.y, w.number("z", if a.shown { a.at.z } else { ahead.z })?)
+            let at = math.Vec3.new(w.number("x", if a.shown { a.now.at.x } else { ahead.x })?, a.now.at.y, w.number("z", if a.shown { a.now.at.z } else { ahead.z })?)
             // Without a height they stand on what is below the height of the camera.
             at.y = if w.text("y") is .Some(_) { w.number("y", 0.0)? } else { s.motion.ground(math.Vec3.new(at.x, c.eye.y, at.z))? ?? 0.0 }
-            s.people.all[i].at = at
-            s.people.all[i].heading = w.number("heading", if a.shown { a.heading / RADIANS } else { s.yaw + 180.0 })? * RADIANS
-            s.people.all[i].shown = true
+            let heading = w.number("heading", if a.shown { a.now.heading / RADIANS } else { s.yaw + 180.0 })? * RADIANS
+            s.people.put(i, at, heading)
+            s.people.all[i].now.speed = w.number("speed", 0.0)?
+            if w.text("doing") is .Some(name) {
+                let found = false
+                for d in DOINGS {
+                    if d.0 == name {
+                        s.people.all[i].now.doing = d.1
+                        found = true
+                    }
+                }
+                if !found { fail Refused { why: "nobody can do $name", valid: [d.0.clone() for d in DOINGS] } }
+            }
+            if w.text("friend") is .Some(_) {
+                let f = w.number("friend", 0.0)?
+                if f < 0.0 || f >= s.people.all.len().to_f32() { fail Refused { why: "there is no person $f" } }
+                s.people.all[i].now.friend = .Some(s.people.all[f.to_u64()].eyes)
+            }
             if w.text("clip") is .Some(name) {
-                let .Some(k) = s.people.find(a.kind, name) else { fail Refused { why: "there is no clip $name", valid: [x.name.clone() for x in s.people.clips] } }
-                s.people.play(i, k)
+                let .Some(k) = s.people.cast.find(s.people.all[i].kind, name) else { fail Refused { why: "there is no clip $name", valid: [m.clip.name.clone() for m in s.people.cast.moves] } }
+                s.people.all[i].play(k)
             }
             if w.text("time") is .Some(_) {
-                s.people.all[i].time = w.number("time", 0.0)?
-                s.people.all[i].since = FADE
+                s.people.all[i].seek(w.number("time", 0.0)?)
             }
             j.field_f64("x", round_to(at.x.to_f64(), 100.0))
             j.field_f64("y", round_to(at.y.to_f64(), 100.0))
@@ -668,12 +749,20 @@ priv fn Session.bench(mut s: Session, w: Words, mut j: std.json.Writer) needs { 
     let n = std.num.max(w.count("frames", 60, MOST_FRAMES)?, 1)
     let all: Vec<f64> = []
     let sums: Vec<f64> = []
+    let names: Vec<str> = []
     for _ in 0..n {
         s.advance(1.0 / 60.0)?
         all.push(s.gpu_ms)
+    }
+    // Then once more with a step for each shader, which takes longer than the frame does, since steps cannot overlap.
+    s.r.apart = true
+    defer s.r.apart = false
+    for _ in 0..n {
+        s.advance(1.0 / 60.0)?
         let t = ichor.gpu.Gpu.timers_ms(s.r.dev, s.r.steps.len())
-        if sums.len() != t.len() { sums = std.Vec.filled(t.len(), 0.0f64) }
-        for i in 0..t.len() { sums[i] = sums[i] + t[i] }
+        if names.len() == 0 { for x in s.r.steps { if !holds(names, x) { names.push(x.clone()) } } }
+        if sums.len() == 0 { sums = std.Vec.filled(names.len(), 0.0f64) }
+        for i in 0..t.len() { for k in 0..names.len() { if names[k] == s.r.steps[i] { sums[k] = sums[k] + t[i] } } }
     }
     all.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
     let total: f64 = 0.0
@@ -683,7 +772,7 @@ priv fn Session.bench(mut s: Session, w: Words, mut j: std.json.Writer) needs { 
     j.field_f64("worst_ms", round_to(all[n - 1], 100.0))
     j.key("steps")
     j.begin_object()
-    for i in 0..sums.len() { j.field_f64(s.r.steps[i], round_to(sums[i] / n.to_f64(), 1000.0)) }
+    for i in 0..sums.len() { j.field_f64(names[i], round_to(sums[i] / n.to_f64(), 1000.0)) }
     j.end_object()
 }
 
@@ -702,44 +791,47 @@ priv fn Session.flicker(mut s: Session, w: Words, mut j: std.json.Writer) needs 
 }
 
 /// The exact image of what the camera looks at, from a file when it was made before.
-priv fn Session.exact(mut s: Session, samples: u32, fresh: bool) -> (Vec<u32>, f32) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, image.Error } {
+priv fn Session.exact(mut s: Session, samples: u32, fresh: bool) -> (Vec<u32>, f32, math.Vec3) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, image.Error } {
     let c = s.r.camera
     let l = s.r.look
-    let of: Vec<f32> = [c.eye.x, c.eye.y, c.eye.z, s.yaw, s.pitch, c.fov_y, l.sun_height, l.sun_heading, l.sun, l.haze, l.night, l.wind, l.wind_heading, if l.wind > 0.0 { s.time.to_f32() } else { 0.0 }, l.emission, l.warmth, l.fog, l.wet, l.bloom, l.exposure, l.contrast, l.saturation, l.local]
+    let of: Vec<f32> = [c.eye.x, c.eye.y, c.eye.z, s.yaw, s.pitch, c.fov_y, l.sun_height, l.sun_heading, l.sun, l.haze, l.night, l.clouds, l.moon, l.moon_height, l.moon_heading, l.moon_strength, l.stars, l.wind, l.wind_heading, if l.wind > 0.0 { s.time.to_f32() } else { 0.0 }, s.r.wind_east(), s.r.wind_south(), l.emission, l.warmth, l.fog, l.wet, l.bloom, l.exposure, l.contrast, l.saturation, l.local, l.balance, l.aperture, l.focus, l.sharpness, l.vignette]
     let h: u64 = 14695981039346656037
     for v in of { h = (h ^ v.to_bits().to_u64()).wrapping_mul(1099511628211) }
-    let path = "out/exact/${s.r.settings.width}x${s.r.settings.height}-$samples-$h.bin"
+    let path = "out/exact/${s.r.settings.width}x${s.r.settings.height}-$samples-$h.white.bin"
     let n = s.r.settings.width.to_u64() * s.r.settings.height.to_u64()
     if !fresh && std.sys.Fs.exists(path)? {
         let b = std.sys.Fs.read(path)?
         let p: Vec<u32> = [std.bytes.load_u32_le(b, i * 4) for i in 0..n]
-        return (p, f32.from_bits(std.bytes.load_u32_le(b, n * 4)))
+        let last: Vec<f32> = [f32.from_bits(std.bytes.load_u32_le(b, (n + i) * 4)) for i in 0..4]
+        return (p, last[0], math.Vec3.new(last[1], last[2], last[3]))
     }
-    let fixed = l.fixed_exposure
     s.r.look.fixed_exposure = 0.0
+    s.r.look.grain = 0.0
     s.r.forget()
     for _ in 0..samples { let _ = s.r.reference_frame()? }
     s.r.develop()?
     let p = s.r.picture()?
-    let e = s.r.exposure()
-    s.r.look.fixed_exposure = fixed
+    let (e, white) = s.r.exposure()
+    s.r.look = l
     s.r.forget()
-    let b = std.bytes.Bytes.with_capacity(n * 4 + 4)
+    let b = std.bytes.Bytes.with_capacity(n * 4 + 16)
     for x in p { b.push_u32_le(x) }
-    b.push_u32_le(e.to_bits())
+    for x in [e, white.x, white.y, white.z] { b.push_u32_le(x.to_bits()) }
     std.sys.Fs.make_dir_all("out/exact")?
     std.sys.Fs.write(path, b.into_vec())?
     let _ = save_png("$path.png", s.r.settings.width, s.r.settings.height, p, 0)?
-    (p, e)
+    (p, e, white)
 }
 
 priv fn Session.compare(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
     let samples = std.num.max(w.count("samples", 200, 100000)?.to_u32(), 1)
     let frames = std.num.max(w.count("frames", 64, MOST_FRAMES)?, 1)
     let input = (w.text("what") ?? "picture") == "input"
-    let (exact, e) = s.exact(samples, w.text("fresh") is .Some(_))?
+    let (exact, e, white) = s.exact(samples, w.text("fresh") is .Some(_))?
     let look = s.r.look
     s.r.look.fixed_exposure = e
+    s.r.look.fixed_white = white
+    s.r.look.grain = 0.0
     s.r.forget()
     if input {
         // The first frames have no past to draw on, so they would weigh on the average.
@@ -798,7 +890,9 @@ priv fn Session.compare(mut s: Session, w: Words, mut j: std.json.Writer) needs 
         }
         let _ = save_png(path, s.r.settings.width, s.r.settings.height, p, 0)?
         let _ = save_png("$path.diff.png", s.r.settings.width, s.r.settings.height, d, 0)?
+        let _ = save_png("$path.exact.png", s.r.settings.width, s.r.settings.height, exact, 0)?
         j.field_str("path", std.path.join(s.folder, path))
+        j.field_str("exact", std.path.join(s.folder, "$path.exact.png"))
         j.field_str("difference", std.path.join(s.folder, "$path.diff.png"))
     }
 }
