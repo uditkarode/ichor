@@ -294,13 +294,24 @@ KERNEL(share_paths) {
                 float3 vy = normalize(F.camera_position - float3(y.p));
                 float jacobian;
                 float3 light = path_shift(F, y, vy, pixel_brdf(y, vy), r, leg, may, BEND_FAR, jacobian);
-                if (jacobian > 0.0f && !path_open_from(F, y, r.p, r.flags)) { light = float3(0.0f); jacobian = 0.0f; }
+                if (jacobian > 0.0f) list_add(F, LIST_SHARE, at * PAIRS + k);
                 s.light = pack_light(light);
                 s.jacobian = jacobian;
             }
         }
         F.shifts[slot + 1u + k] = s;
     }
+}
+
+// Takes back the paths that something is in the way of at the partner.
+KERNEL_LINE(look_shared) {
+    if (px.x >= F.lists[LIST_SHARE].count) return;
+    uint entry = list_get(F, LIST_SHARE, px.x), at = entry / PAIRS, k = entry % PAIRS;
+    if (path_open_from(F, F.surfaces[partner(F, index_pixel(F, at), k)], F.paths_shared[at].p, F.paths_shared[at].tag)) return;
+    Shift s;
+    s.light = 0u;
+    s.jacobian = 0.0f;
+    F.shifts[at * (PAIRS + 1u) + 1u + k] = s;
 }
 
 KERNEL(merge_paths) {

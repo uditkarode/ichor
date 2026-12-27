@@ -45,10 +45,10 @@ pub struct Settings {
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 38] = [
+priv const KERNELS: [str; 39] = [
     "bend_figures",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
-    "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "merge_paths", "count_copies", "shade",
+    "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "shade",
     "find_fog", "smooth_fog", "cover_fog", "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "seek",
 ]
 
@@ -74,7 +74,8 @@ priv const LIST_EXPLORE: u32 = 0
 priv const LIST_PANES: u32 = 1
 priv const LIST_PATHS: u32 = 2
 priv const LIST_LOOK: u32 = 3
-priv const LISTS: u64 = 4
+priv const LIST_SHARE: u32 = 4
+priv const LISTS: u64 = 5
 priv const LIST_BYTES: u64 = 16
 priv const PENDING_BYTES: u64 = 32
 priv const NEAR: f32 = 0.05
@@ -430,7 +431,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
         through: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?
         entries: ichor.gpu.Gpu.new_buffer(dev, n * 12, .Private)?
         lists: ichor.gpu.Gpu.new_buffer(dev, LISTS * LIST_BYTES, .Private)?
-        listed: ichor.gpu.Gpu.new_buffer(dev, n * LISTS * 4, .Private)?
+        listed: ichor.gpu.Gpu.new_buffer(dev, n * (LISTS + 1) * 4, .Private)?
         pending: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
         panes: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
         past: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?
@@ -757,6 +758,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         [task_list("look_before", LIST_LOOK)]
         [task("reuse_before", width, height)]
         [task("share_paths", width, height)]
+        [task_list("look_shared", LIST_SHARE)]
         [task("merge_paths", width, height)]
         [task("shade", width, height), task("count_copies", width, height)]
     ])

@@ -173,6 +173,8 @@ struct CellSum { uint r, g, b, sr, sg, sb, count, pad; };
 #define LIST_PANES 1u
 #define LIST_PATHS 2u
 #define LIST_LOOK 3u
+// The last one has room for each pixel twice.
+#define LIST_SHARE 4u
 struct List { uint count, groups, one, also_one; };
 
 // The pixel of the last frame whose path a pixel takes over, and whether the way is open: to its path from here, and to the
