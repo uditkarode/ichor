@@ -22,6 +22,19 @@ pub fn Leg.reach(l: Leg, to: math.Vec3, spin: f32, forward: math.Vec3) -> Leg {
     Leg { hip: l.hip, knee: l.hip.add(dir.scale(along)).add(side.scale(off)), ankle: l.hip.add(dir.scale(d)) }
 }
 
+/// The turn that lifts the heel when the leg is too short for the foot to be flat. `ball` stays where it is, and `way`
+/// leads from there to the ankle.
+pub fn Leg.heel(l: Leg, ball: math.Vec3, way: math.Vec3) -> math.Quat {
+    let long = (l.hip.distance(l.knee) + l.knee.distance(l.ankle)) * 0.999
+    let up = l.hip.sub(ball)
+    let far = up.length()
+    let foot = way.length()
+    if way.add(ball).distance(l.hip) <= long || far < 1.0e-4 || foot < 1.0e-4 { return math.Quat.IDENTITY }
+    let angle = std.f32.acos(std.f32.clamp(up.dot(way) / (far * foot), -1.0, 1.0))
+    let most = std.f32.acos(std.f32.clamp((far * far + foot * foot - long * long) / (2.0 * far * foot), -1.0, 1.0))
+    math.Quat.from_axis_angle(way.cross(up).normalize_or_zero(), std.f32.clamp(angle - most, 0.0, 0.8))
+}
+
 /// Farther than this from where the clip has it, a foot takes a step: for someone who stands, and for someone who walks.
 priv const STAND_OFF: f32 = 0.07
 priv const WALK_OFF: f32 = 0.13
@@ -113,6 +126,19 @@ test "a leg that is too short points at the goal, and a straight one can bend" {
     assert bent.ankle.distance(math.Vec3.new(0.0, 0.4, 0.0)) < 1.0e-4
     assert bent.knee.z > 0.2
     assert bent.knee.is_finite()
+}
+
+test "a heel lifts when the leg would be too short" {
+    let l = Leg { hip: math.Vec3.new(0.0, 0.9, 0.3), knee: math.Vec3.new(0.0, 0.5, 0.2), ankle: math.Vec3.new(0.0, 0.1, 0.0) }
+    let ball = math.Vec3.new(0.0, 0.0, -0.1)
+    let way = math.Vec3.new(0.0, 0.1, -0.12)
+    let long = l.hip.distance(l.knee) + l.knee.distance(l.ankle)
+    assert ball.add(way).distance(l.hip) > long
+    let lifted = l.heel(ball, way).mul_vec3(way)
+    assert (ball.add(lifted).distance(l.hip) - long * 0.999).abs() < 1.0e-3
+    assert lifted.y > way.y
+    let near = l.heel(math.Vec3.new(0.0, 0.0, 0.3), way)
+    assert near.mul_vec3(way).distance(way) < 1.0e-6
 }
 
 test "a foot stays while the body moves on, and steps after someone who turned" {
