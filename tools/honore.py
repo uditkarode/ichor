@@ -73,7 +73,7 @@ def rail(b, f, a, h, o, height=0.92, every=0.125, panel=0.42):
             b.tube("iron", f.at(mid + r * np.cos(t[:-1]), y + r * np.sin(t[:-1]), o), 0.009, 4, closed=True)
 
 
-def glazing(b, f, a, h, o, slope=0.006, lean=0.004, cells=(4, 6)):
+def glazing(b, f, a, h, o, slope=0.0035, lean=0.004, cells=(4, 6)):
     """One pane of glass. No pane hangs quite straight, and old glass is a little wavy, so each shows what is across the
     street in its own way: `lean` and `slope` are how far its normals turn, in radians."""
     (a0, a1), (h0, h1) = a, h

@@ -253,13 +253,14 @@ KERNEL_LINE(reflect_panes) {
     r.t_max = 1e6f;
     float3 dir = r.dir;
     Hit h;
-    // As sharp as mirrors are, leaves and letters need their true outline.
-    bool sky = !trace_closest(F, r, MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES, rng, h);
+    // Mirrors show leaves and letters with their true outline.
+    bool sky = !trace_closest(F, r, MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES | MASK_DECAL, rng, h);
     Arrival a = arrive(F, sky, float3(w.p) + dir * (sky ? 0.0f : h.t), dir, h, max(rough * rough * 0.5f, F.pixel_angle), true, rng);
     if (a.open) {
         float3 sun, rest = explore(F, a.p, a.n, rng, sun);
         a.light = a.white * rest + a.sunny * sun;
     }
+    a.light += a.behind;
     uint2 to = index_pixel(F, at);
     if (a.light_pdf > 0.0f && (w.tag & (PANE_SURFACE | PANE_COAT)) == PANE_SURFACE) {
         // `lamps_in_mirror` finds the same lamps in another way, and each way counts by how likely it is.

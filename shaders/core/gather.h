@@ -1,7 +1,7 @@
 // Light along rays between surfaces.
 
 // A surface that light bounces off. `white` is what it gives back of the light on it, both layers taken as matte.
-struct Bounce { float3 p; float3 ng, n; float3 white, diffuse, f0; float roughness; uint light; };
+struct Bounce { float3 p; float3 ng, n; float3 white, diffuse, f0; float roughness; uint light; uint flags; };
 
 // Leaves also pass light from behind them, which is a little less than what they get in front.
 float3 matte(float3 diffuse, float3 f0, uint flags) {
@@ -24,7 +24,8 @@ Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
     float4 diffuse = unpack_color(f.diffuse);
     b.diffuse = diffuse.rgb;
     b.f0 = f0.rgb;
-    b.white = matte(b.diffuse, b.f0, uint(diffuse.a * 255.0f + 0.5f));
+    b.flags = uint(diffuse.a * 255.0f + 0.5f);
+    b.white = matte(b.diffuse, b.f0, b.flags);
     b.roughness = f0.a;
     b.light = f.light;
     return b;
@@ -45,6 +46,7 @@ Bounce sharp_bounce(FRAME, float3 dir, Hit h, float cone) {
     b.white = matte(s.diffuse, b.f0, s.flags);
     b.roughness = s.roughness;
     b.light = s.light;
+    b.flags = s.flags;
     return b;
 }
 
@@ -112,6 +114,8 @@ struct Arrival {
     // of light from the sun.
     bool open;
     float3 white, sunny;
+    // What a leaf or thin cloth lets through of the sun behind it, for `sharp`. It is not in `light`.
+    float3 behind;
 };
 
 float brightest(FRAME) { return 160.0f / max(F.state[0].exposure, 1e-9f); }
@@ -147,7 +151,7 @@ Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sh
     a.light_pdf = 0.0f;
     a.matte = true;
     a.open = false;
-    a.white = a.sunny = float3(0.0f);
+    a.white = a.sunny = a.behind = float3(0.0f);
     a.n = -dir;
     if (sky) {
         a.sky = true;
@@ -170,6 +174,7 @@ Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sh
         return a;
     }
     a.matte = !sharp;
+    if (sharp && (s.flags & MATERIAL_FOLIAGE) != 0u) a.behind = leaf_through(s.diffuse) * sun_shadowed(F, s.p, -s.n, -s.ng, rng);
     float3 all, sunless;
     bool known = cache_light(F, s.p, s.ng, h.t, rng, all, sunless);
     a.white = s.white;
