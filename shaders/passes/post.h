@@ -12,11 +12,17 @@ float3 linear_to_screen(float3 c) {
 // From light, with 0.18 as a middle gray, to the numbers of a screen, as the pictures of cameras do it: steep in the
 // middle, a long shoulder and a short toe.
 float3 film(FRAME, float3 c) {
-    // Strong colors take part of their light over to the other two, so that bright lamps go to white and not to a flat color.
-    float gray = luminance(c);
     float steep = F.state[0].contrast;
-    c = pow(mix(max(c, float3(0.0f)), float3(gray), 0.1f), float3(steep));
-    c = c / (c + pow(0.18f, steep) * (1.0f / 0.18f - 1.0f));
+    // Strong colors take part of their light over to the other two, so that bright lamps go to white and not to a flat color.
+    c = mix(max(c, float3(0.0f)), float3(luminance(c)), 0.1f);
+    float3 each = pow(c, float3(steep));
+    each = each / (each + pow(0.18f, steep) * (1.0f / 0.18f - 1.0f));
+    each = each * each / (each + 0.0025f);
+    // A curve for each color turns skin in the sun yellow. Warm colors keep their hue: the strongest and the weakest of the
+    // three follow the curve, and the one between keeps its place. A blue sky drifts to cyan, as it does in photographs.
+    float low = min(c.x, min(c.y, c.z)), wide = max(max3(c) - low, 1e-6f), dark = min(each.x, min(each.y, each.z));
+    float3 kept = dark + (max3(each) - dark) * ((c - low) / wide);
+    c = mix(each, kept, saturate(0.5f + 0.5f * (c.x - c.z) / wide));
     c = mix(float3(luminance(c)), c, F.saturation / 0.9f);
     return linear_to_screen(saturate(c));
 }
@@ -93,11 +99,12 @@ float3 light_color(FRAME) {
 // The green of light that glows, over the root of its red times its blue, by the logarithm of the root of red over blue.
 float glow_tint(float warm) { return warm > 0.0f ? 0.21f * warm * warm : 0.25f * warm; }
 // What a camera takes for white. Shade becomes neutral, while the light of lamps and of a low sun stays warm. A tint
-// towards green or magenta goes away in full, as when warm lamps mix with a blue sky.
+// towards green or magenta goes away in full, as when warm lamps mix with a blue sky, and then all of it moves a little
+// to magenta: dark and middle tones of photographs have hues of 10 to 30 degrees.
 float3 camera_white(float3 light, float balance) {
     float3 l = log(light);
-    float warm = 0.5f * (l.x - l.z), tint = l.y - 0.5f * (l.x + l.z) - glow_tint(warm), kept = warm * (warm < 0.0f ? balance : balance * 0.35f);
-    return exp(float3(kept, glow_tint(kept) + tint * balance, -kept));
+    float warm = 0.5f * (l.x - l.z), tint = l.y - 0.5f * (l.x + l.z) - glow_tint(warm), kept = warm * (warm < 0.0f ? balance : balance * 0.5f);
+    return exp(float3(kept, glow_tint(kept) + tint * balance + 0.07f, -kept));
 }
 
 // Exposes in part for the average of the picture and in part for its light parts, which in photographs of streets are about
@@ -124,8 +131,8 @@ KERNEL_LINE(exposure_resolve) {
     float steep = F.contrast * clamp(pow(2.8f / max(bright - ev, 1.0f), 0.35f), 0.95f, 1.25f), fast = 1.0f - exp(-F.delta_time * 2.0f);
     F.state[0].contrast = F.reset != 0u ? steep : mix(F.state[0].contrast, steep, fast);
     float target_ = exp2(mix(-2.7f - ev, 0.2f - bright, 0.25f) + F.exposure_bias);
-    // Night stays darker than day: below the light of a lit street the target follows only in part.
-    target_ *= exp2(min(ev + 5.0f, 0.0f) * 0.15f);
+    // Night stays darker than day: below the light of a day in shade the target follows only in part.
+    target_ *= exp2(clamp(ev, -8.0f, 0.0f) * 0.1f);
     float now = F.state[0].exposure;
     F.state[0].exposure_before = now;
     if (F.fixed_exposure > 0.0f) { F.state[0].exposure = F.fixed_exposure; return; }
