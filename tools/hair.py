@@ -28,20 +28,21 @@ DOWN = np.array([0.0, -1.0, 0.0])
 DETAILS = ((1.0, 1.0, 1.0), (0.3, 2.2, 0.7), (0.08, 5.5, 0.5))
 # A strand's column in the picture with the colors of all strands, and how many are beside each other.
 COLOR_ROWS, COLOR_COLUMNS = 8, 512
+MOST_STRANDS = 12000
 
-# Meters. `long` is at the top of the head and `short` at the sides and the nape. `lift` is how far strands get above the
+# Meters. There are `dense` strands for each square meter of hair. `long` is at the top of the head and `short` at the sides and the nape. `lift` is how far strands get above the
 # surface, `wide` is a ribbon's width and `locks` the distance between locks, to which strands are drawn by `clump`. `mess`
 # turns locks out of the way that they are combed, in radians. `follow` says how much the texture counts for that way, beside
 # a guess from the shape. `loose` is the share of strands that leave the others. Hair that `bends` hangs on more bones than
-# that of the head.
+# that of the head. `back` is how far long hair is combed out of the face. At 0.3 it falls into it, as a fringe does.
 STYLES = {
-    "cropped": dict(way="whorl", strands=11000, points=4, long=0.016, short=0.009, lift=0.009, wide=0.0009, locks=0.010, clump=0.35, mess=0.35, stand=0.75),
-    "short": dict(way="whorl", strands=10000, points=7, long=0.050, short=0.028, lift=0.013, wide=0.0009, locks=0.013, clump=0.7, mess=0.30, stand=0.45),
-    "brushed": dict(way="back", strands=10000, points=7, long=0.062, short=0.016, lift=0.017, wide=0.0009, locks=0.012, clump=0.65, mess=0.16, stand=0.5),
-    "straight": dict(way="down", strands=7000, points=11, long=0.20, short=0.20, lift=0.008, wide=0.0011, locks=0.017, clump=0.7, mess=0.08, stand=0.2, bends=True),
-    "wavy": dict(way="down", strands=7000, points=14, long=0.16, short=0.16, lift=0.014, wide=0.0011, locks=0.020, clump=0.8, mess=0.2, stand=0.3, wave=(0.006, 0.055), bends=True),
-    "tied": dict(way="tie", strands=8000, points=9, long=0.09, short=0.08, lift=0.004, wide=0.0009, locks=0.012, clump=0.5, mess=0.06, stand=0.15, bends=True),
-    "curly": dict(way="out", strands=6500, points=16, long=0.10, short=0.07, lift=0.040, wide=0.0011, locks=0.013, clump=0.85, mess=0.6, stand=0.8, wave=(0.007, 0.024)),
+    "cropped": dict(way="whorl", dense=165000, points=4, long=0.016, short=0.009, lift=0.009, wide=0.0009, locks=0.010, clump=0.35, mess=0.35, stand=0.75),
+    "short": dict(way="whorl", dense=95000, points=7, long=0.050, short=0.028, lift=0.013, wide=0.0009, locks=0.013, clump=0.7, mess=0.30, stand=0.45),
+    "brushed": dict(way="back", dense=100000, points=7, long=0.062, short=0.016, lift=0.017, wide=0.0009, locks=0.012, clump=0.65, mess=0.16, stand=0.5),
+    "straight": dict(way="down", dense=35000, points=11, long=0.20, short=0.20, lift=0.008, wide=0.0011, locks=0.017, clump=0.7, mess=0.08, stand=0.2, back=2.0, bends=True),
+    "wavy": dict(way="down", dense=28000, points=14, long=0.16, short=0.16, lift=0.014, wide=0.0011, locks=0.020, clump=0.8, mess=0.2, stand=0.3, wave=(0.006, 0.055), back=2.0, bends=True),
+    "tied": dict(way="tie", dense=87000, points=9, long=0.09, short=0.08, lift=0.004, wide=0.0009, locks=0.012, clump=0.5, mess=0.06, stand=0.15, bends=True),
+    "curly": dict(way="out", dense=46000, points=16, long=0.10, short=0.07, lift=0.040, wide=0.0011, locks=0.013, clump=0.85, mess=0.6, stand=0.8, wave=(0.007, 0.024)),
 }
 # Whose hair is how, by the name of the figure. Whoever is not named here has none, or a hat over it.
 PEOPLE = {
@@ -55,11 +56,11 @@ PEOPLE = {
     "Female_Adult_01": ("tied", {}),
     "Female_Adult_02": ("tied", {}),
     "Female_Adult_07": ("tied", {}),
-    "Female_Adult_08": ("straight", {}),
-    "Female_Adult_15": ("wavy", dict(wave=(0.004, 0.08), back=2.5)),
+    "Female_Adult_08": ("straight", dict(back=0.35)),
+    "Female_Adult_15": ("wavy", dict(wave=(0.004, 0.08))),
     "Female_Adult_17": ("tied", {}),
-    "Business_Female_02": ("straight", dict(long=0.13, short=0.13)),
-    "Chef_Female_01": ("straight", dict(long=0.09, short=0.09, hat=True)),
+    "Business_Female_02": ("straight", dict(long=0.13, short=0.13, back=0.35)),
+    "Chef_Female_01": ("straight", dict(long=0.09, short=0.09, back=0.35, hat=True)),
 }
 
 
@@ -180,7 +181,7 @@ def guess_way(s, way, x):
         d = np.array([0.10, 0.0, -1.0]) * (0.35 + high) + DOWN * (1 - high) * smooth((0.05 - r[:, 2:]) / 0.12 + 0.15) * 1.3
     elif way == "down":
         side = np.where(r[:, :1] > x.get("part", 0.0), 1.0, -1.0)
-        d = DOWN + high * side * (1.0, 0, 0) + high * (0, 0, -x.get("back", 0.35))
+        d = DOWN + high * side * (1.0, 0, 0) + high * (0, 0, -x["back"])
     elif way == "tie":
         # To the place where it is tied together, and down from there.
         tie = s.middle + (0, x.get("tie", 0.03), -0.115)
@@ -193,12 +194,12 @@ def guess_way(s, way, x):
 
 def groom(s, style, change, rng):
     x = STYLES[style] | change
-    count, points = x["strands"], x["points"]
+    count, points = int(min(x["dense"] * s.area, MOST_STRANDS)), x["points"]
     combed = s.flow(guess_way(s, x["way"], x), x.get("follow", 0.85))
     may = s.hair > 0.5
     # Hair thins out towards its edge, so that the hairline is no line.
     w = np.where(may, s.hair / (0.15 + s.hair), 0)
-    roots = rng.choice(len(w), count, replace=count > may.sum(), p=w / w.sum())
+    roots = rng.choice(len(w), count, replace=count > np.count_nonzero(w), p=w / w.sum())
     p, n = s.pos[roots] + unit(rng.normal(size=(count, 3))) * 0.0006, s.nor[roots]
 
     # Locks: every strand follows the nearest of some of the strands, which are spread evenly.
