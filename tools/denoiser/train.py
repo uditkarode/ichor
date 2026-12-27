@@ -5,12 +5,12 @@
 """Trains the network that steers the denoiser, with recordings of the engine's own scenes.
 
     python record.py DIR 40 1                     # recordings, on a graphics card with ray tracing
-    python train.py DIR[,DIR...] model.pt 12000   # on any card with CUDA, a T4 takes about two hours
+    python train.py DIR[,DIR...] model.pt 100     # minutes, on any card with CUDA
     python export.py model.pt shaders/learned.bin
     python check.py model.pt record.bin           # whether the shaders do the same as PyTorch
 
-A third argument after the steps names a model to go on from. All recordings are held in memory. A few of them are kept out
-of the training to measure it with.
+A model to go on from can follow the minutes. All recordings are held in memory. Each folder is used as often as the others,
+however many recordings it has, and a few of them are kept out of the training to measure it with.
 """
 import argparse
 import glob
@@ -31,9 +31,11 @@ WARM_UP = 300  # steps
 
 class Recordings:
     def __init__(self, folders, frames, size):
-        files = sorted(f for d in folders.split(",") for f in glob.glob(d + "/*.bin") if data.is_whole(f))
-        self.held = [data.read(f) for f in files[::20][:24]]
-        self.used = [data.read(f) for i, f in enumerate(files) if i % 20 or i >= 480]
+        self.held, self.used = [], []
+        for folder in folders.split(","):
+            files = sorted(f for f in glob.glob(folder + "/*.bin") if data.is_whole(f))
+            self.held += [data.read(f) for f in files[::20][:8]]
+            self.used.append([data.read(f) for i, f in enumerate(files) if i % 20 or i >= 160])
         self.frames, self.size, self.random = frames, size, np.random.default_rng()
 
     def part(self, recording, first, frames, y, x, size):
@@ -43,7 +45,8 @@ class Recordings:
         return heads[t], inputs[t, y : y + size, x : x + size], exact[t, 2 * y : 2 * (y + size), 2 * x : 2 * (x + size)], crop
 
     def pick(self):
-        r = self.used[self.random.integers(len(self.used))]
+        folder = self.used[self.random.integers(len(self.used))]
+        r = folder[self.random.integers(len(folder))]
         w, h, _, _, n = r[3]
         # Corners are even, since the network folds pixels in twos.
         y, x = (2 * self.random.integers(0, (side - self.size) // 2 + 1) for side in (h, w))
@@ -143,7 +146,7 @@ def main():
     a = argparse.ArgumentParser()
     a.add_argument("recordings")
     a.add_argument("model")
-    a.add_argument("steps", type=int)
+    a.add_argument("minutes", type=float)
     a.add_argument("start", nargs="?")
     a.add_argument("--batch", type=int, default=16)
     a.add_argument("--frames", type=int, default=8)
@@ -153,7 +156,7 @@ def main():
     a = a.parse_args()
     device = "cuda" if torch.cuda.is_available() else "cpu"
     recordings = Recordings(a.recordings, a.frames, a.size)
-    print(len(recordings.used), "recordings to train with,", len(recordings.held), "held back", flush=True)
+    print([len(r) for r in recordings.used], "recordings to train with,", len(recordings.held), "held back", flush=True)
     model = Denoiser().to(device)
     if a.start:
         model.load_state_dict(torch.load(a.start, map_location=device)["model"])
@@ -165,10 +168,12 @@ def main():
         quicken(model)
     best = torch.optim.AdamW(model.parameters(), lr=a.rate, weight_decay=1e-4, betas=(0.9, 0.99))
     scaler = torch.amp.GradScaler(enabled=model.half, init_scale=4096)
-    ready, total, since = recordings.feed(a.batch), 0, time.time()
-    for step in range(a.steps):
+    ready, total, since, begin = recordings.feed(a.batch), 0, time.time(), time.time()
+    step, done = 0, 0
+    while done < 1:
+        done = min((time.time() - begin) / 60 / a.minutes, 1)
         for g in best.param_groups:
-            g["lr"] = a.rate * min(1, (step + 1) / WARM_UP) * (0.5 + 0.5 * math.cos(math.pi * step / a.steps)) + 1e-6
+            g["lr"] = a.rate * min(1, (step + 1) / WARM_UP) * (0.5 + 0.5 * math.cos(math.pi * done)) + 1e-6
         loss, _ = losses(model, [z.to(device, non_blocking=True) for z in ready.get()])
         best.zero_grad(set_to_none=True)
         scaler.scale(loss).backward()
@@ -180,10 +185,11 @@ def main():
             for slow, new in zip(calm.parameters(), model.parameters()):
                 slow.lerp_(new, 0.005)
         total += loss.item()
-        if (step + 1) % 100 == 0:
-            print(f"{step + 1}: {total / 100:.5f}, {100 / (time.time() - since):.2f} steps a second", flush=True)
+        step += 1
+        if step % 100 == 0:
+            print(f"{step}: {total / 100:.5f}, {100 / (time.time() - since):.2f} steps a second", flush=True)
             total, since = 0, time.time()
-        if (step + 1) % a.save == 0 or step + 1 == a.steps:
+        if step % a.save == 0 or done == 1:
             torch.save({"model": calm.state_dict()}, a.model)
             print("held back: off by %.5f, changes by %.5f" % tuple(measure(calm, recordings, device)), flush=True)
             since = time.time()

@@ -89,6 +89,8 @@ The player on foot follows the geometric character mover that [Box2D's documenta
 - Işık et al. 2021, "Interactive Monte Carlo Denoising using Affinity of Neural Features"
 - Thomas et al. 2022, "Temporally Stable Real-Time Joint Neural Denoising and Supersampling"
 - Schied et al. 2017, "Spatiotemporal Variance-Guided Filtering"
+- Zhdan 2021, "ReBLUR: A Hierarchical Recurrent Denoiser", the text
+- Karis 2014, "High Quality Temporal Supersampling"
 - Marschner et al. 2003, "Light Scattering from Human Hair Fibers"
 - Jensen et al. 2001, "A Practical Model for Subsurface Light Transport"
 - McGuire et al. 2012, "A Reconstruction Filter for Plausible Motion Blur"
