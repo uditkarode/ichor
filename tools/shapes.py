@@ -50,6 +50,14 @@ class Bag:
                 self.add((names or {}).get(m, m), p * size @ turn.T + np.asarray(move), n @ turn.T, uv, t)
         return self
 
+    def split(self, material, other, test):
+        """Gives `other` as material to the triangles of `material` whose normal passes `test`."""
+        for p, n, uv, t in self.parts.pop(material):
+            one = test(n[t].mean(1))
+            for name, some in ((material, t[~one]), (other, t[one])):
+                if len(some):
+                    self.add(name, p, n, uv, some)
+
     def merged(self):
         out = {}
         for m, parts in self.parts.items():
@@ -238,10 +246,11 @@ class Bag:
     def weave(self, names, surface, cells, over, thick=0.0016, gap=0.06):
         """Flat canes that cross each other. `surface(u, v)` gives points and normals for the middle of the weave, with u and v
         from 0 to 1. `cells` is how many canes run each way, and `over(i, j)` says whether the cane that runs along u passes
-        above at a crossing. `names` are the materials of the canes along u and along v."""
+        above at a crossing. `names` are the materials of the canes along u and along v: a name, or some that take turns."""
         nu, nv = cells
         i, j = np.meshgrid(np.arange(nu), np.arange(nv), indexing="ij")
         top = np.asarray(over(i, j), bool)
+        names = [(n,) if isinstance(n, str) else n for n in names]
         for way in (0, 1):
             count, long = (nv, nu) if way == 0 else (nu, nv)
             # Two points for each crossing, so that the cane bends between them.
@@ -260,4 +269,4 @@ class Bag:
                 if way == 0:
                     g = g[:, ::-1]
                 uv = np.stack(np.broadcast_arrays(w[None] * count * 0.01, s[:, None] * long * 0.01 + k * 0.137), 2)
-                self.sheet(names[way], g, uv)
+                self.sheet(names[way][k % len(names[way])], g, uv)

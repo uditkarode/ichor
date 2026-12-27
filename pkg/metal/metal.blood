@@ -266,6 +266,43 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         ichor.gpu.Pipeline { raw: p.raw }
     }
 
+    fn new_ray_pipeline(dev: ichor.gpu.Device, shaders: ichor.gpu.Shaders, entry: str, tests: [str], frames: ichor.gpu.Buffer, frame_bytes: u64) -> ichor.gpu.Pipeline fails { ichor.gpu.GpuError } {
+        let .Some(f) = Mtl.new_function(obj(shaders.raw), text(entry)) else { fail ichor.gpu.GpuError { what: "there is no shader called $entry" } }
+        let list = Mtl.new(Mtl.c_array())
+        for t in tests {
+            let .Some(test_) = Mtl.new_function(obj(shaders.raw), text(t)) else { fail ichor.gpu.GpuError { what: "there is no shader called $t" } }
+            Mtl.array_add(list, test_)
+        }
+        let linked = Mtl.new(Mtl.c_linked_functions())
+        Mtl.set_functions(linked, list)
+        let desc = Mtl.new(Mtl.c_pipeline_desc())
+        Mtl.set_function(desc, f)
+        Mtl.set_linked(desc, linked)
+        let err: Option<Obj> = .None
+        let .Some(p) = Mtl.new_linked_pipeline(obj(dev.raw), desc, 0, .None, mut err) else { fail problem(entry, err) }
+        // A table belongs to one pipeline and holds the frame block that its function reads. So there is one for each block, and
+        // `dispatch` finds those of a frame at the offset of its block.
+        let handles: Vec<u32> = std.Vec.filled(frames.size / 4, 0u32)
+        let table_desc = Mtl.new(Mtl.c_table_desc())
+        Mtl.set_function_count(table_desc, 1)
+        for block in 0..frames.size / frame_bytes {
+            for i in 0..tests.len() {
+                let .Some(table) = Mtl.new_table(p, table_desc) else { fail ichor.gpu.GpuError { what: "no table of functions for $entry" } }
+                let .Some(handle) = Mtl.function_handle(p, Mtl.array_at(list, i)) else { fail ichor.gpu.GpuError { what: "$entry cannot call ${tests[i]}" } }
+                Mtl.table_function(table, handle, 0)
+                Mtl.set_buffer(table, obj(frames.raw), block * frame_bytes, 0)
+                keep(dev, table)
+                let at = block * frame_bytes / 4 + i * 2
+                handles[at] = Mtl.handle(table).to_u32()
+                handles[at + 1] = (Mtl.handle(table) >> 32).to_u32()
+            }
+        }
+        for o in [list, linked, desc, table_desc] { Mtl.release(o) }
+        let tables = raw_buffer(dev, handles.len() * 4, 0)?
+        let _ = Mtl.put_words(Mtl.contents(tables), handles, handles.len() * 4)
+        ichor.gpu.Pipeline { raw: p.raw, tests: tables.raw }
+    }
+
     fn build_meshes(dev: ichor.gpu.Device, geometries: [ichor.gpu.TriangleGeometry], parts: [u32]) -> Vec<ichor.gpu.Accel> fails { ichor.gpu.GpuError } {
         let out: Vec<ichor.gpu.Accel> = Vec.with_capacity(parts.len())
         let descriptors: Vec<Obj> = []
@@ -379,6 +416,7 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         Mtl.set_pipeline(e, obj(pipeline.raw))
         Mtl.set_buffer(e, obj(frame.raw), frame_at, 0)
         if push.len() > 0 { Mtl.set_words(e, push, push.len() * 4, 1) }
+        if pipeline.tests != 0 { Mtl.set_buffer(e, obj(pipeline.tests), frame_at, 2) }
         let group = if height == 1 { Size3 { w: 64, h: 1, d: 1 } } else { Size3 { w: 8, h: 8, d: 1 } }
         Mtl.threads(e, move Size3 { w: width.to_u64(), h: height.to_u64(), d: 1 }, move group)
     }
@@ -388,6 +426,7 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         Mtl.set_pipeline(e, obj(pipeline.raw))
         Mtl.set_buffer(e, obj(frame.raw), frame_at, 0)
         if push.len() > 0 { Mtl.set_words(e, push, push.len() * 4, 1) }
+        if pipeline.tests != 0 { Mtl.set_buffer(e, obj(pipeline.tests), frame_at, 2) }
         Mtl.groups_from(e, obj(args.raw), args_at, move Size3 { w: 64, h: 1, d: 1 })
     }
 

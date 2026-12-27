@@ -55,7 +55,8 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
 @derive(Copy, Eq) pub struct Buffer { pub raw: u64 = 0, pub address: u64 = 0, pub size: u64 = 0 }
 @derive(Copy, Eq) pub struct Texture { pub raw: u64 = 0, pub handle: u64 = 0, pub width: u32 = 0, pub height: u32 = 0, pub format: Format = .RGBA8 }
 @derive(Copy, Eq) pub struct Shaders { pub raw: u64 }
-@derive(Copy, Eq) pub struct Pipeline { pub raw: u64 = 0 }
+/// `tests` is what a backend needs to run the `tests` of `new_ray_pipeline`.
+@derive(Copy, Eq) pub struct Pipeline { pub raw: u64 = 0, pub tests: u64 = 0 }
 /// The storage of an acceleration structure, and what is needed to refit it.
 @derive(Copy, Eq) pub struct Accel { pub raw: u64 = 0, pub handle: u64 = 0, pub scratch: u64 = 0, pub descriptor: u64 = 0 }
 @derive(Copy, Eq) pub struct Cmd { pub raw: u64 = 0, pub pool: u64 = 0 }
@@ -88,7 +89,7 @@ pub struct Info {
     pub indices: Buffer
     pub first_index: u32
     pub triangles: u32
-    /// Rays pass alpha tested triangles to the shader instead of stopping at them.
+    /// Rays stop at opaque triangles without a test.
     pub opaque: bool
     /// Twelve floats for each transform: the x, y and z axes and the translation. Applied while building.
     pub transforms: Buffer = Buffer {}
@@ -184,6 +185,10 @@ pub service Gpu {
 
     fn compile(dev: Device, source: str) -> Shaders fails { GpuError }
     fn new_pipeline(dev: Device, shaders: Shaders, entry: str) -> Pipeline fails { GpuError }
+    /// A pipeline whose rays meet triangles that are not opaque. `tests` are the shaders that decide whether a ray stops at
+    /// one, for backends where the hardware calls them. They read the frame blocks, of which `frames` has one every
+    /// `frame_bytes`.
+    fn new_ray_pipeline(dev: Device, shaders: Shaders, entry: str, tests: [str], frames: Buffer, frame_bytes: u64) -> Pipeline fails { GpuError }
 
     /// Builds one structure for each entry of `parts`, which says how many of `geometries` belong to it.
     fn build_meshes(dev: Device, geometries: [TriangleGeometry], parts: [u32]) -> Vec<Accel> fails { GpuError }
