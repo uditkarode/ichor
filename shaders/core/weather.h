@@ -27,19 +27,24 @@ float fog_distance(FogRay r, float depth) {
 float3 lamps_in_air(FRAME, float3 p, float3 dir, bool drops, int tries, float share, bool exact, INOUT(uint) rng) {
     float total = 0.0f, best = 0.0f, far_ = 0.0f;
     float3 lamp = float3(0.0f), to = dir;
-    for (int i = 0; i < tries && F.light_count > 0u; i++) {
-        float chance;
-        Light l = F.lights[pick_light(F, random(rng), chance)];
-        LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, chance);
+    if (F.light_count == 0u) return lamp;
+    uint cell = lamp_cell(F, p, float3(random2(rng), random(rng))), slot = NO_HIT;
+    for (int i = 0; i < tries; i++) {
+        LampPick x = pick_lamp(F, cell, (float(i) + random(rng)) / float(tries), random(rng));
+        Light l = F.lights[x.light];
+        LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, x.chance);
         if (s.pdf <= 0.0f) continue;
         float c = dot(dir, s.dir);
         float3 e = s.radiance * (drops ? drop_shine(c) : phase_mie(c, FOG_FORWARD));
-        float target_ = luminance(e), w = target_ / s.pdf;
+        float target_ = luminance(e) * x.seen, w = target_ / s.pdf;
         total += w;
-        if (random(rng) * total < w) { best = target_; lamp = e; to = s.dir; far_ = s.distance; }
+        if (random(rng) * total < w) { best = target_; lamp = e; to = s.dir; far_ = s.distance; slot = x.slot; }
     }
     float keep = worth_a_ray(F, total / float(tries) * share);
-    if (best <= 0.0f || random(rng) >= keep || !trace_open(F, p, to, lamp_reach(far_))) return float3(0.0f);
+    if (best <= 0.0f || random(rng) >= keep) return float3(0.0f);
+    bool arrives = trace_open(F, p, to, lamp_reach(far_));
+    note_lamp(F, cell, slot, arrives);
+    if (!arrives) return float3(0.0f);
     lamp *= total / (best * float(tries) * keep);
     return exact ? lamp : tame(F, lamp * 10.0f) * 0.1f;
 }

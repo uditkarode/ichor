@@ -28,6 +28,9 @@ fn is_varnished(name: str) -> bool { has_word(name, ["wood_polished", "wood_brow
 /// Names that mean bulbs on strings.
 fn is_string_light(name: str) -> bool { has_word(name, ["stringlight"]) }
 
+/// Names that mean the green crosses of pharmacies.
+fn is_cross(name: str) -> bool { has_word(name, ["pharmacy_cross"]) }
+
 /// Names that mean lamps.
 fn is_lamp(name: str) -> bool { has_word(name, ["lamp", "lantern", "light", "bulb"]) }
 
