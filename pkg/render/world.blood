@@ -72,6 +72,9 @@ pub struct World {
     /// The ways that panes of glass face.
     pub pane_ways: Vec<PaneWay>
     pub edges: (f32, f32, f32)
+    /// Bottles and glasses, and their words for the shaders of each frame on its way.
+    vessels: Vec<Vessel>
+    vessel_words: ichor.gpu.Buffer
     priv texture_list: Vec<ichor.gpu.Texture>
     priv meshes: Vec<ichor.gpu.Accel>
 }
@@ -150,7 +153,7 @@ priv fn push_vec3(mut out: Vec<u32>, v: math.Vec3) {
 }
 
 priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
-    let out: Vec<u32> = Vec.with_capacity(materials.len() * 21)
+    let out: Vec<u32> = Vec.with_capacity(materials.len() * 22)
     for m in materials {
         push_vec3(mut out, m.base)
         out.push(m.cutoff.to_bits())
@@ -167,6 +170,7 @@ priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
         out.push(m.stones)
         out.push(dye_word(m.dye.color))
         out.push(m.dye.keeps.to_bits())
+        out.push(m.index.to_bits())
     }
     out
 }
@@ -257,9 +261,14 @@ priv fn push_placement(mut out: Vec<u32>, t: math.Transform, mask: u32, mesh: u3
     out.push(mesh)
 }
 
+/// What gets farther than this many meters in one frame was put there and did not move there.
+priv const PUT: f32 = 3.0
+
+priv fn is_put(from: math.Transform, to: math.Transform) -> bool { from.translation.distance(to.translation) > PUT }
+
 /// Puts a mover somewhere, for the next frame.
 pub fn World.place(mut w: World, mover: u64, to_world: math.Transform, shown: bool) {
-    if shown && !w.movers[mover].shown { w.movers[mover].was = to_world }
+    if shown && (!w.movers[mover].shown || is_put(w.movers[mover].now, to_world)) { w.movers[mover].was = to_world }
     w.movers[mover].now = to_world
     w.movers[mover].shown = shown
 }
@@ -267,7 +276,7 @@ pub fn World.place(mut w: World, mover: u64, to_world: math.Transform, shown: bo
 /// Puts a figure somewhere for the next frame, in the pose that `ichor.scene.Skeleton.matrices` made of its bones. The
 /// camera's own rays miss one that is its `own`, while light and mirrors meet it.
 pub fn World.place_figure(mut w: World, figure: u64, to_world: math.Transform, bones: [u32], shown: bool, own: bool) {
-    if !w.figures[figure].shown {
+    if !w.figures[figure].shown || is_put(w.figures[figure].to_world, to_world) {
         w.figures[figure].was = [b for b in bones]
         w.figures[figure].stood = to_world
     }
@@ -747,6 +756,8 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         bone_count: std.num.max(s.bones, 1)
         names: names_of(s, order)
         edges_map: list.len().to_u32() - 1
+        vessels: find_vessels(s, order, first_mover, s.movers().len())
+        vessel_words: ichor.gpu.Gpu.new_buffer(dev, FRAMES_ON_THEIR_WAY * VESSELS * VESSEL_WORDS * 4, .Shared)?
         pane_ways: ways
         edges: (edges.x, edges.z, 1.0 / (edges.step * ichor.scene.EDGES_SIDE.to_f32()))
         texture_list: list

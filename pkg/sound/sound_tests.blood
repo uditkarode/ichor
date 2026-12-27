@@ -246,12 +246,13 @@ test "names of materials say what they are" {
     assert Stuff.from_index(Stuff.Plants.index().to_u64()) == .Plants
 }
 
-/// The mean level in decibels over some seeds and seconds.
-priv fn level_of(make: |u32| -> Maker, seconds: u64) -> f32 {
+/// The mean level in decibels over some seeds and seconds, once `skip` seconds have passed.
+priv fn level_of(make: |u32| -> Maker, skip: u64, seconds: u64) -> f32 {
     let sum: f64 = 0.0
     let block: Vec<f32> = std.Vec.filled(480, 0.0f32)
     for seed in 1..9u32 {
         let m = make(seed)
+        for _ in 0..skip * 100 { m.fill(mut block) }
         for _ in 0..seconds * 100 {
             m.fill(mut block)
             for x in block { sum += (x * x).to_f64() }
@@ -262,10 +263,70 @@ priv fn level_of(make: |u32| -> Maker, seconds: u64) -> f32 {
 
 test "voices and cars are as loud as they are in life" {
     // A meter away, with the pauses.
-    let voice = level_of({ seed => Maker.talk(seed % 2 == 0, seed) }, 20)
+    let voice = level_of({ seed => Maker.talk(seed % 2 == 0, seed) }, 0, 20)
     assert voice > 56.0 && voice < 62.0
-    let car = level_of({ seed => Maker.car(seed) }, 2)
+    let car = level_of({ seed => Maker.car(seed) }, 4, 2)
     assert car > 82.0 && car < 90.0
+}
+
+/// The highest sample of the next `n`.
+priv fn high_of(mut m: Maker, n: u64) -> f32 {
+    let block: Vec<f32> = std.Vec.filled(n, 0.0f32)
+    m.fill(mut block)
+    let out: f32 = 0.0
+    for x in block { out = std.f32.max(out, x.abs()) }
+    out
+}
+
+test "a car comes and goes little by little" {
+    let m = Maker.car(3)
+    let first = high_of(mut m, 480)
+    for _ in 0..500 { let _ = high_of(mut m, 480) }
+    let full = high_of(mut m, 4800)
+    assert first < full * 0.03
+    m.stop()
+    assert high_of(mut m, 480) > full * 0.3 && !m.is_over()
+    for _ in 0..498 {
+        m.stop()
+        let _ = high_of(mut m, 480)
+    }
+    assert high_of(mut m, 480) < full * 0.03
+    assert m.is_over()
+}
+
+test "uneven frames do not shake the speed that is heard" {
+    let v: f32 = 14.0
+    let f = Follower.new(ORIGIN)
+    let goal = ORIGIN
+    let before = ORIGIN
+    for i in 0..240u64 {
+        // A picture lasts 800 samples, while the speaker takes 512 at a time.
+        let n: u64 = if i * 800 / 512 == (i + 1) * 800 / 512 - 1 { 512 } else { 1024 }
+        goal.x += v / 60.0
+        f.aim(goal)
+        before = f.at
+        f.advance(n.to_f32() / RATE)
+        if i > 60 {
+            let speed = f.at.sub(before).x / (n.to_f32() / RATE)
+            assert speed > v * 0.94 && speed < v * 1.06
+        }
+    }
+    f.aim(math.Vec3.new(-40.0, 0.0, 0.0))
+    assert f.at.x == -40.0
+}
+
+test "nothing of a sound is heard before it arrives, not even its echo" {
+    let m = Mixer.new(7)
+    m.town = 0.0
+    m.wind = 0.0
+    let _ = m.add("a knock", Maker.strike(Strike { stuff: .Wood, mass: 20.0, speed: 9.0 }, 5), math.Vec3.new(0.0, 0.0, -50.0))
+    let a = Acoustics.new(1)
+    a.strength = even(0.1)
+    let out: Vec<f32> = []
+    m.render(Head { at: ORIGIN, forward: AHEAD }, a, mut out, 12000)
+    let arrives = (50.0 / SOUND_SPEED * RATE).to_u64() - 20
+    assert peak(out[0..arrives * 2]) < 1.0e-7
+    assert peak(out) > 1.0e-3
 }
 
 test "walking out from behind a wall makes no clicks" {
@@ -333,6 +394,17 @@ priv fn step_peak(surface: Stuff, speed: f32) -> f32 {
         sum += 94.0 + to_db(high)
     }
     sum / 16.0
+}
+
+test "a tone that fades from sample to sample stays exact for as long as a step lasts" {
+    let w = std.f32.TAU * 85.0 / RATE
+    let s = sine(w)
+    let left: f32 = 1.0
+    for i in 0..(STEP_LASTS * RATE).to_u64() {
+        assert (s.sample() * left - std.f32.sin(w * i.to_f32()) * std.f32.exp(-i.to_f32() / (0.028 * RATE))).abs() < 0.002
+        left *= fade_of(0.028)
+    }
+    assert left < 0.0005
 }
 
 test "steps are louder on stone than on cloth, and when running" {

@@ -64,6 +64,12 @@ pub fn Block.buffer(mut b: Block, kind: str, name: str, v: ichor.gpu.Buffer) {
     b.long(v.address)
 }
 
+/// The same from so many bytes on.
+pub fn Block.buffer_from(mut b: Block, kind: str, name: str, v: ichor.gpu.Buffer, at: u64) {
+    b.field("DEVICE_PTR($kind)", name, 2)
+    b.long(v.address + at)
+}
+
 /// A texture for sampling and reading.
 pub fn Block.texture(mut b: Block, name: str, t: ichor.gpu.Texture) {
     b.field("TEXTURE", name, 2)

@@ -113,6 +113,8 @@ pub struct Info {
     pub specular_albedo: Texture
     pub specular_distance: Texture
     pub exposure: Texture
+    /// How far the light of each pixel is free of noise, from 0 to 1. The denoiser leaves it alone there.
+    pub settled: Texture
     /// Light in front of the picture that is free of noise, and in alpha how much it hides.
     pub overlay: Texture
     pub output: Texture
