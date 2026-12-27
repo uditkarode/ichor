@@ -135,9 +135,6 @@ struct LampCell {
 // Light that arrives on one side of these also leaves from the other.
 #define MATERIAL_PASSES (MATERIAL_FOLIAGE | MATERIAL_CLOTH)
 
-// Set in `groups` where rays may pass a triangle.
-#define HAS_HOLES 0x80000000u
-
 #define MASK_SOLID 1u
 #define MASK_GLASS 2u
 // Triangles with holes as they are, and the solid pieces that stand for them.

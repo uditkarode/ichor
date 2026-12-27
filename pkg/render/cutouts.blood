@@ -1,8 +1,8 @@
 /// Solid stand-ins for triangles with holes.
 ///
-/// Rays that have to look up a texture at every leaf take three times as long. Light that bounces between surfaces does
-/// not show the outline of a leaf, only how much the leaves cover. So such rays meet small solid pieces instead, and
-/// each piece is there with a chance equal to its cover.
+/// Rays that have to look up a texture at every leaf take longer. Light that bounces between surfaces does not show the
+/// outline of a leaf, only how much the leaves cover. So such rays meet small solid pieces instead, and each piece is
+/// there with a chance equal to its cover.
 namespace ichor.render
 
 /// How often a triangle is split into four.
