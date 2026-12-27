@@ -178,12 +178,16 @@ def start(clip, keys):
     return body
 
 
+# Where a face looks, in the space of its bone, which leans back a little in a head that is upright.
+FACE = unit(np.array([0.155, 0.988, 0.0]))
+
+
 def look(body, goal, tilt):
     """Turns the head to a place, upright but for its own tilt."""
     goal = unit(goal - head_at(body))
     for name, part in (("Neck", 0.45), ("Head", 1.0)):
-        body.rotate(name, Rotation.from_rotvec(arc(body.facing("Head").apply([0, 1, 0]), goal).as_rotvec() * part))
-    now, up = body.facing("Head").apply([0, 1, 0]), body.facing("Head").apply([1, 0, 0])
+        body.rotate(name, Rotation.from_rotvec(arc(body.facing("Head").apply(FACE), goal).as_rotvec() * part))
+    now, up = body.facing("Head").apply(FACE), body.facing("Head").apply([FACE[1], -FACE[0], 0])
     level = unit([0, 1, 0] - now * now[:, 1:2])
     roll = np.arctan2(dot(np.cross(up, level), now), dot(up, level))
     body.rotate("Head", Rotation.from_rotvec(now * (roll * 0.8 + np.radians(tilt))))
