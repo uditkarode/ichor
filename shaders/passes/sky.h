@@ -58,10 +58,12 @@ KERNEL_LINE(prepare) {
     F.lists[LIST_EXPLORE].count = F.lists[LIST_PANES].count = F.lists[LIST_PATHS].count = 0u;
     float3 p = float3(0.0f, GROUND_RADIUS + 0.05f, 0.0f);
     F.state[0].sun = packed_float3(sun_transmittance(F, p, F.sun_direction) * F.sun_illuminance);
+    // Single clouds take in light from the whole sky, and a closed cover takes it in like a level surface.
     float3 up = float3(0.0f);
+    float level = smoothstep(0.65f, 1.0f, F.clouds);
     for (int i = 0; i < 32; i++) {
         float z = (float(i) + 0.5f) / 32.0f, r = sqrt(1.0f - z * z), phi = float(i) * 2.39996323f;
-        up += clear_sky(F, float3(r * cos(phi), z, r * sin(phi))) / 32.0f;
+        up += clear_sky(F, float3(r * cos(phi), z, r * sin(phi))) * (mix(1.0f, 2.0f * z, level) / 32.0f);
     }
     F.state[0].above = packed_float3(up);
     // The ground gives back a fifth of its light. At night it glows with the lamps of the city.

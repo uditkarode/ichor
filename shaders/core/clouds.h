@@ -72,11 +72,18 @@ float phase_cloud(float c) { return mix(phase_hg(c, 0.8f), phase_hg(c, -0.25f), 
 // after Coakley and Chylek 1975. Drops scatter with a mean cosine of 0.85.
 float diffused(float depth) { return 1.0f / (1.0f + 0.75f * 0.15f * depth); }
 
+// The share of the sun's light that a cover takes in. Single clouds catch it with their sides. A closed layer takes in
+// less from a low sun, as in the Eddington approximation for a slab, after Shettle and Weinman 1970.
+float cloud_intake(FRAME) {
+    float y = saturate(F.cloud_sun_direction.y);
+    return mix(1.0f, y * (2.0f + 3.0f * y) / 5.0f, smoothstep(0.65f, 1.0f, F.clouds));
+}
+
 // Light that scattered at one place in a cloud, over its extinction. `u` goes from the bottom to the top.
 float3 cloud_glow(FRAME, float3 beam, float phase, float depth, float extinction, float u) {
     // Deep inside, light that scattered many times adds up to a few times the beam. Thin wisps hold less of it.
     float held = mix(0.8f, 2.8f, 1.0f - exp(-extinction * 0.06f));
-    float3 light = beam * (phase * exp(-depth) + held * INV_PI * 0.25f * diffused(depth));
+    float3 light = beam * (phase * exp(-depth) + held * INV_PI * 0.25f * diffused(depth) * cloud_intake(F));
     return light + float3(F.state[0].above) * mix(0.35f, 0.75f, u) + float3(F.state[0].below) * (mix(0.65f, 0.2f, u) * mix(1.0f, 0.55f, saturate(extinction / 40.0f)));
 }
 
@@ -85,7 +92,7 @@ float4 cloud_view(FRAME, float3 d, float2 shift, float jitter) {
     float3 sun = F.cloud_sun_direction, light = float3(0.0f), color = float3(0.0f), passes;
     float phase = phase_cloud(dot(d, sun)), through = 1.0f, near_ = reach_height(d, 0.9f), far_ = reach_height(d, CLOUD_TOP);
     // The air under a closed cover lies in its shadow.
-    float3 air_sun = F.cloud_sun_illuminance * mix(1.0f, 0.3f, smoothstep(0.5f, 1.0f, F.clouds));
+    float3 air_sun = F.cloud_sun_illuminance * mix(1.0f, 0.3f * cloud_intake(F), smoothstep(0.5f, 1.0f, F.clouds));
     {
         far_ = min(far_, near_ + 40.0f);
         // Wide steps look for a cloud, and narrow ones go through it.
