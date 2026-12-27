@@ -80,6 +80,32 @@ KERNEL_LINE(sway_cloth) {
     put_blown(F, b, at, p, n, t);
 }
 
+// Someone who breathes, shifts their weight and turns their head a little. `push.b`, `push.c` and `push.d` are the point
+// between their hips. The numbers of each vertex are those of `Blown.hips` in `pkg/scene/wind.blood`.
+KERNEL_LINE(breathe) {
+    uint at = F.first_blown + push.a + px.x;
+    Blown b = F.blown[push.a + px.x];
+    Vertex v = F.vertices[b.from_];
+    float3 p = F.positions[b.from_], n = unpack_direction(v.normal), t = unpack_direction(v.tangent & 0xfffeffffu), neck = b.pivot;
+    float3 hips = float3(asfloat(push.b), asfloat(push.c), asfloat(push.d));
+    float4 dice = dice4(hash_combine(push.b, push.d)) * TAU;
+    float time = F.time;
+    // About fourteen breaths a minute, out more slowly than in.
+    float breath = sin(1.47f * time + dice.x + 0.4f * sin(1.47f * time + dice.x));
+    p += unpack_direction(b.way) * (b.begin * breath);
+    float3 back = float3(0.007f * sin(0.41f * time + dice.y) + 0.004f * sin(0.93f * time + dice.z) + 0.0025f * breath, 0.012f * sin(0.29f * time + dice.w), 0.008f * sin(0.35f * time + dice.z) + 0.004f * sin(0.77f * time + dice.y)) * b.swing;
+    float3 head = float3(0.022f * sin(0.53f * time + dice.z) + 0.012f * sin(1.21f * time + dice.w), 0.05f * sin(0.31f * time + dice.y) + 0.02f * sin(0.83f * time + dice.x), 0.014f * sin(0.47f * time + dice.w)) * b.pace;
+    for (int i = 0; i < 2; i++) {
+        float3 turn = i == 0 ? head : back, about = i == 0 ? neck : hips;
+        float angle = length(turn);
+        if (angle < 1e-6f) continue;
+        p = about + turned(p - about, turn / angle, angle);
+        n = turned(n, turn / angle, angle);
+        t = turned(t, turn / angle, angle);
+    }
+    put_blown(F, b, at, p, n, t);
+}
+
 // Vertices that stay where the last frame put them.
 KERNEL_LINE(hold_still) {
     uint at = F.first_blown + push.a + px.x;
