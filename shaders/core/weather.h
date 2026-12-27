@@ -85,14 +85,18 @@ float value_noise(float2 p) {
 }
 
 // Rain makes what lies under the open sky darker and smoother, and fills hollows with water.
-void soak(FRAME, INOUT(Surface) s) {
-    if (F.wet <= 0.0f || s.ng.y < 0.3f || (s.flags & MATERIAL_PASSES) != 0u) return;
+void soak(FRAME, INOUT(Surface) s, bool still) {
+    float open_ = F.wet * smoothstep(0.25f, 0.65f, s.smooth_.y);
+    if (open_ <= 0.0f || (s.flags & MATERIAL_PASSES) != 0u) return;
     if (!trace_open(F, offset_origin(s.p, s.ng), float3(0.0f, 1.0f, 0.0f), 100.0f)) return;
     float n = value_noise(s.p.xz * 0.45f) * 0.6f + value_noise(s.p.xz * 1.3f + 17.0f) * 0.3f + value_noise(s.p.xz * 5.0f + 31.0f) * 0.1f;
-    float pool = smoothstep(0.0f, 0.06f, n - 1.0f + F.wet * 0.62f) * smoothstep(0.9f, 0.97f, s.ng.y);
-    s.diffuse *= mix(mix(1.0f, 0.6f, F.wet), 0.4f, pool);
-    s.roughness = mix(mix(s.roughness, max(s.roughness * 0.45f, 0.08f), F.wet), 0.03f, pool);
-    s.f0 = mix(s.f0, float3(0.025f), max(pool, F.wet * 0.5f));
+    // Water runs off metal, and off all that moves.
+    float metal = smoothstep(0.08f, 0.25f, max3(s.f0)), pores = (s.flags & SURFACE_MATTE) != 0u ? 1.0f : (s.flags & MATERIAL_SKIN) != 0u ? 0.0f : 0.3f;
+    float pool = still ? smoothstep(0.0f, 0.06f, n - 1.0f + F.wet * 0.62f) * smoothstep(0.9f, 0.97f, s.ng.y) * (1.0f - metal) : 0.0f;
+    float dry = sqrt(sqrt(max(sq(sq(s.roughness)) - s.relief, 1e-6f)));
+    s.diffuse *= mix(1.0f, mix(mix(1.0f, 0.6f, open_), 0.4f, pool), pores);
+    dry = mix(mix(dry, max(dry * 0.45f, min(dry, 0.08f)), open_), 0.03f, pool);
+    s.f0 = mix(s.f0, float3(0.025f), max(pool, open_ * 0.5f) * (1.0f - metal));
     s.n = normalize(mix(s.n, s.ng, pool * 0.985f));
-    s.roughness = sqrt(sqrt(sq(sq(s.roughness)) + 2.0f * RAIN_SLOPES * F.rain * sq(max(pool, F.wet * 0.3f))));
+    s.roughness = min(sqrt(sqrt(sq(sq(dry)) + s.relief * (1.0f - pool) + 2.0f * RAIN_SLOPES * F.rain * sq(max(pool, open_ * 0.3f)))), 1.0f);
 }

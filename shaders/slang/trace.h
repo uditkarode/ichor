@@ -49,6 +49,11 @@ bool trace_bounce(FRAME, float3 origin, float3 dir, OUT(Hit) h) {
     uint group;
     return query_ray(F, origin, dir, 0.0f, 1e6f, MASK_SOLID | MASK_PROXY | MASK_SELF, RAY_FLAG_NONE, h, group);
 }
+// The first solid thing or glass.
+bool trace_pane(FRAME, float3 origin, float3 dir, OUT(Hit) h) {
+    uint group;
+    return query_ray(F, origin, dir, 0.0f, 1e6f, MASK_SOLID | MASK_GLASS | MASK_PROXY | MASK_SELF, RAY_FLAG_NONE, h, group);
+}
 bool trace_near(FRAME, float3 origin, float3 dir, float t_max, OUT(Hit) h) {
     uint group;
     return query_ray(F, origin, dir, 0.0f, t_max, MASK_SOLID, RAY_FLAG_NONE, h, group);

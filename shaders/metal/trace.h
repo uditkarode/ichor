@@ -56,6 +56,16 @@ bool trace_bounce(FRAME, float3 origin, float3 dir, OUT(Hit) h) {
     h.t = x.distance;
     return true;
 }
+// The first solid thing or glass.
+bool trace_pane(FRAME, float3 origin, float3 dir, OUT(Hit) h) {
+    auto x = tracer(false).intersect(raytracing::ray(origin, dir, 0.0f, 1e6f), F.accel, MASK_SOLID | MASK_GLASS | MASK_PROXY | MASK_SELF);
+    if (x.type == raytracing::intersection_type::none) return false;
+    h.instance = (F.groups[x.instance_id] & ~HAS_HOLES) + x.geometry_id;
+    h.primitive = x.primitive_id;
+    h.bary = x.triangle_barycentric_coord;
+    h.t = x.distance;
+    return true;
+}
 // The first solid thing up to `t_max`.
 bool trace_near(FRAME, float3 origin, float3 dir, float t_max, OUT(Hit) h) {
     auto x = tracer(false).intersect(raytracing::ray(origin, dir, 0.0f, t_max), F.accel, MASK_SOLID);
