@@ -93,6 +93,10 @@ priv const KERNELS: [str; 71] = [
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings",
     "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "note_exact", "seek",
 ]
+/// Those whose rays look at the holes in leaves and hair, with the shaders that do so. `Holes` in `shaders/metal/platform.h`
+/// has them in the same order.
+priv const HOLE_KERNELS: [str; 8] = ["see", "primary", "reflect_panes", "look_through_glass", "find_sun", "shade", "reference", "seek"]
+priv const HOLE_TESTS: [str; 2] = ["stops_sight", "stops_light"]
 /// Those of our own denoiser, and of the network that steers it.
 priv const CLEANING: [str; 9] = [
     "gather_light", "limit_light", "soften_first", "soften_a", "soften_b", "join_light", "enlarge", "note_input", "note_own"
@@ -817,14 +821,18 @@ priv fn new_denoiser(dev: ichor.gpu.Device, set: Settings, width: u32, height: u
     ichor.gpu.Gpu.new_denoiser(dev, ichor.gpu.DenoiserDesc { input_width: width, input_height: height, output_width: set.width, output_height: set.height })?
 }
 
-priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declaration: str) -> Map<str, ichor.gpu.Pipeline> needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declaration: str, blocks: ichor.gpu.Buffer) -> Map<str, ichor.gpu.Pipeline> needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let language = ichor.gpu.Gpu.language()
     let compiled = ichor.gpu.Gpu.compile(dev, shader_source(shaders, "$language/all.$language", declaration)?)?
     let out: Map<str, ichor.gpu.Pipeline> = Map.new()
     let names: Vec<str> = [k.clone() for k in KERNELS]
     if set.own_denoiser { for k in CLEANING { names.push(k.clone()) } }
     if set.learned { for k in LEARNING { names.push(k.clone()) } }
-    for k in names { out.insert(k.clone(), ichor.gpu.Gpu.new_pipeline(dev, compiled, k)?) }
+    let looking: Vec<str> = [k.clone() for k in HOLE_KERNELS]
+    for k in names {
+        let made = if looking.contains(k) { ichor.gpu.Gpu.new_ray_pipeline(dev, compiled, k, HOLE_TESTS, blocks, BLOCK_BYTES)? } else { ichor.gpu.Gpu.new_pipeline(dev, compiled, k)? }
+        out.insert(k.clone(), made)
+    }
     out
 }
 
@@ -846,6 +854,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
     let camera = Camera { eye: view_.eye, forward: view_.forward, fov_y: view_.fov_y, roll: view_.roll }
     let b = Block.new(true)
     write_frame(mut b, settings, width, height, world, store, Moment { look: Look {}, camera, camera_before: camera, frame: 0, samples: 0, reset: true, relight: true, resized: false, seconds: 0.0, time: 0.0, blown: (0.0, 0.0), cache_memory: 1, tune: [0.0; 4], sky: no_clouds(), drift: (0.0, 0.0) })
+    let blocks = ichor.gpu.Gpu.new_buffer(dev, RING * BLOCK_BYTES, .Shared)?
     let r = Renderer {
         dev
         input_width: width
@@ -855,7 +864,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         speed: 3.0
         samples: 0
         steps: []
-        kernels: load_kernels(dev, settings, shaders, b.declaration())?
+        kernels: load_kernels(dev, settings, shaders, b.declaration(), blocks)?
         shaders: shaders.clone()
         denoiser: new_denoiser(dev, settings, width, height)?
         interpolator: ichor.gpu.Interpolator {}
@@ -871,7 +880,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         pictured: .None
         latest: 0
         paired: false
-        blocks: ichor.gpu.Gpu.new_buffer(dev, RING * BLOCK_BYTES, .Shared)?
+        blocks
         readback: ichor.gpu.Gpu.new_buffer(dev, settings.width.to_u64() * settings.height.to_u64() * 16, .Host)?
         camera_before: camera
         cut: false
@@ -1593,7 +1602,7 @@ pub fn Renderer.source(r: Renderer, language: str) -> str needs { std.sys.Fs } f
 pub fn Renderer.reload(mut r: Renderer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let b = Block.new(true)
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, resized: false, seconds: 0.0, time: r.time, blown: r.blown, cache_memory: 1, tune: r.tune, sky: r.clouds, drift: r.drift() })
-    r.kernels = load_kernels(r.dev, r.settings, r.shaders, b.declaration())?
+    r.kernels = load_kernels(r.dev, r.settings, r.shaders, b.declaration(), r.blocks)?
     r.sky_of = .None
     r.baked = false
     r.forget()

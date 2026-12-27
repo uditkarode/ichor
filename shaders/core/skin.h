@@ -2,7 +2,7 @@
 // Reflectance Profiles for Efficient Subsurface Scattering", give how far apart the two are.
 
 // How far light of each color gets in skin, in meters, after Jensen et al. 2001.
-#define SKIN_REACH (float3(3.67e-3f, 1.37e-3f, 0.68e-3f) * 1.3f)
+#define SKIN_REACH float3(3.67e-3f, 1.37e-3f, 0.68e-3f)
 
 // Where light enters, and how much of it leaves at the point that is seen.
 struct Entry { float3 p; float3 n; float3 weight; };
@@ -30,7 +30,7 @@ float3 smooth_normal(FRAME, Hit h) {
 }
 
 // The normal for light that goes into skin, which blurs the detail of the surface.
-float3 skin_normal(Surface s) { return normalize(mix(s.n, s.smooth_, 0.6f)); }
+float3 skin_normal(Surface s) { return normalize(mix(s.n, s.smooth_, 0.3f)); }
 
 // Picks a point where light enters that leaves at `s`. A pixel wider than the light's way does not need one.
 Entry skin_entry(FRAME, Surface s, float pixel, INOUT(uint) rng) {
@@ -50,24 +50,24 @@ Entry skin_entry(FRAME, Surface s, float pixel, INOUT(uint) rng) {
     ray.t_min = 0.0f;
     ray.t_max = 2.0f * above;
     Hit h;
-    if (!trace_closest(F, ray, MASK_SOLID, rng, h) || h.instance < F.first_figure) return e;
+    if (!trace_solid(F, ray, MASK_SOLID, h) || h.instance < F.first_figure) return e;
     float3 n = hit_normal(F, h);
-    e.p = ray.origin + ray.dir * h.t;
+    e.p = ray.origin + ray.dir * h.t + hit_lift(F, h);
     e.n = smooth_normal(F, h);
     e.weight = min(skin_profile(d, length(e.p - s.p)) / (dot(skin_profile(d, r), pick) * max(abs(dot(n, s.smooth_)), 0.3f)), float3(4.0f));
     return e;
 }
 
 // Sunlight that comes through thin parts from behind: ears, nostrils, fingers.
-float3 skin_glow(FRAME, float3 p, float3 n, float3 dir, INOUT(uint) rng) {
+float3 skin_glow(FRAME, HOLES, float3 p, float3 n, float3 dir) {
     Ray ray;
     ray.origin = offset_origin(p, -n);
     ray.dir = dir;
     ray.t_min = 2e-4f;
     ray.t_max = 0.03f;
     Hit h;
-    if (!trace_closest(F, ray, MASK_SOLID, rng, h) || h.instance < F.first_figure) return float3(0.0f);
+    if (!trace_solid(F, ray, MASK_SOLID, h) || h.instance < F.first_figure) return float3(0.0f);
     float c = abs(dot(hit_normal(F, h), dir));
-    if (!trace_visible(F, ray.origin + dir * (h.t + 5e-4f), dir, 1e6f, rng)) return float3(0.0f);
+    if (!trace_visible(F, holes, ray.origin + dir * (h.t + 5e-4f), dir, 1e6f)) return float3(0.0f);
     return exp(-h.t / (SKIN_REACH * 1.3f)) * (c * 0.5f * INV_PI);
 }

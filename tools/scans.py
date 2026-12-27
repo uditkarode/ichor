@@ -33,8 +33,8 @@ Image.MAX_IMAGE_PIXELS = None
 
 WIDE = 4096
 TRIANGLES = 60000
-PEOPLE = """HSR0015-Body-009 HSR0023-Body-017 HSR0027-Body-025 HSR0028-Body-010 HSR0040-Body-012 HSR0081-Body-004 HSR0102-Body-019
-HSR0112-Body-062 HSR0161-Body-015""".split()
+PEOPLE = """HSR0015-Body-009 HSR0027-Body-025 HSR0028-Body-010 HSR0040-Body-012 HSR0081-Body-004 HSR0102-Body-019 HSR0112-Body-062
+HSR0161-Body-015""".split()
 
 
 class Scan:
@@ -280,9 +280,11 @@ def skin(picture):
     return ndimage.median_filter(like, 9)
 
 
-def prepared(name):
-    """The scan with a picture `WIDE` across that has no faults."""
+def prepared(name, shaped=True):
+    """The scan with a picture `WIDE` across that has no faults, in the shape that tools/scan_maps.py gave it, if it did."""
     s = read(name)
+    if shaped and (MAPS / f"{name}_shape.npy").exists():
+        s.pos = np.load(MAPS / f"{name}_shape.npy").astype(float)
     s.picture = s.picture.resize((WIDE, WIDE), Image.LANCZOS)
     without_floor(s)
     repaired(s)
@@ -297,15 +299,18 @@ def map_of(name, kind):
 
 
 def unlit(picture, light):
-    """The picture without the light of the room where the scan was made."""
+    """The picture without the light of the room where the scan was made. The scanner's pictures also have more contrast than
+    the things in them: light skin comes out at 0.42 and black cotton at 0.015, where measured ones are at 0.35 and 0.03."""
     light = np.maximum(np.asarray(light.resize(picture.size, Image.BICUBIC)).astype(np.float32) / 255.0, 0.05)
-    return props.picture(props.linear(picture) / light, True)
+    c = props.linear(picture) / light
+    lum = np.maximum(c @ np.array([0.2126, 0.7152, 0.0722], np.float32), 0.002)
+    return props.picture(c * (0.8 * lum**-0.15)[..., None], True)
 
 
 def with_darks(picture):
-    """Black is too black in the pictures. Even black cloth gives back about two hundredths of the light."""
+    """Black is too black in the pictures. Even black cloth gives back about three hundredths of the light."""
     a = props.linear(picture)
-    return props.picture(a + 0.02 * (1 - a), True)
+    return props.picture(a + 0.01 * (1 - a), True)
 
 
 def make(name):

@@ -34,6 +34,9 @@ pub shareable extern service Mtl {
     @objc_class("NSString") fn c_string() -> Cls
     @objc_class("NSMutableArray") fn c_array() -> Cls
     @objc_class("MTLCompileOptions") fn c_compile_options() -> Cls
+    @objc_class("MTLComputePipelineDescriptor") fn c_pipeline_desc() -> Cls
+    @objc_class("MTLLinkedFunctions") fn c_linked_functions() -> Cls
+    @objc_class("MTLIntersectionFunctionTableDescriptor") fn c_table_desc() -> Cls
     @objc_class("MTLPrimitiveAccelerationStructureDescriptor") fn c_mesh_desc() -> Cls
     @objc_class("MTLAccelerationStructureTriangleGeometryDescriptor") fn c_triangles() -> Cls
     @objc_class("MTLInstanceAccelerationStructureDescriptor") fn c_scene_desc() -> Cls
@@ -85,6 +88,14 @@ pub shareable extern service Mtl {
     @objc("newLibraryWithSource:options:error:") fn new_library(d: Obj, source: Obj, options: Obj, mut err: Option<Obj>) -> Option<Obj>
     @objc("newFunctionWithName:") fn new_function(l: Obj, name: Obj) -> Option<Obj>
     @objc("newComputePipelineStateWithFunction:error:") fn new_pipeline(d: Obj, f: Obj, mut err: Option<Obj>) -> Option<Obj>
+    @objc("newComputePipelineStateWithDescriptor:options:reflection:error:") fn new_linked_pipeline(d: Obj, desc: Obj, options: u64, reflection: Option<Obj>, mut err: Option<Obj>) -> Option<Obj>
+    @objc("setComputeFunction:") fn set_function(o: Obj, f: Obj)
+    @objc("setFunctions:") fn set_functions(o: Obj, a: Obj)
+    @objc("setLinkedFunctions:") fn set_linked(o: Obj, l: Obj)
+    @objc("functionHandleWithFunction:") fn function_handle(p: Obj, f: Obj) -> Option<Obj>
+    @objc("setFunctionCount:") fn set_function_count(o: Obj, n: u64)
+    @objc("newIntersectionFunctionTableWithDescriptor:") fn new_table(p: Obj, desc: Obj) -> Option<Obj>
+    @objc("setFunction:atIndex:") fn table_function(t: Obj, f: Obj, i: u64)
     @objc("descriptor") fn descriptor(c: Cls) -> Obj
     @objc("setVertexBuffer:") fn set_vertex_buffer(o: Obj, b: Obj)
     @objc("setVertexBufferOffset:") fn set_vertex_offset(o: Obj, n: u64)
