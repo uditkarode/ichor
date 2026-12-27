@@ -1,0 +1,126 @@
+/// Joins the triangles of glowing materials to whole lamps, for surfaces so smooth that they show each lamp as a spot:
+/// their light is found by a look at every lamp there is.
+namespace ichor.render
+
+/// Words of a `Lamp` in `shaders/core/types.h`.
+const LAMP_WORDS: u64 = 10
+/// Words of a `LampPart`.
+const LAMP_PART_WORDS: u64 = 2
+/// Corners in the same cell of a grid this fine, in meters, are one point.
+priv const SAME: f32 = 0.001
+/// Lamps larger than this, in meters, are cut into pieces of about this size.
+priv const LARGEST: f32 = 0.6
+
+struct LampList {
+    lamps: Vec<u32>
+    parts: Vec<u32>
+    /// For each light its lamp, and its share of that lamp's light.
+    of: Vec<(u32, f32)>
+}
+
+priv fn corners(words: [u32], light: u64) -> [math.Vec3; 3] {
+    let at = light * LIGHT_WORDS
+    let p = vec3_at(words, at)
+    [p, p.add(vec3_at(words, at + 4)), p.add(vec3_at(words, at + 8))]
+}
+
+priv fn cell_of(p: math.Vec3, size: f32) -> str { "${(p.x / size).round().to_i64()} ${(p.y / size).round().to_i64()} ${(p.z / size).round().to_i64()}" }
+
+/// `words` holds a `Light` for each entry of `power`.
+fn group_lamps(words: [u32], power: [f64]) -> LampList {
+    let n = power.len()
+    let up: Vec<u64> = [i for i in 0..n]
+    let at_corner: Map<str, u64> = Map.new()
+    for i in 0..n {
+        for c in corners(words, i) {
+            let key = cell_of(c, SAME)
+            let (a, b) = (top_of(mut up, i), top_of(mut up, at_corner.lookup(key) ?? i))
+            up[std.num.max(a, b)] = std.num.min(a, b)
+            at_corner.insert(key, i)
+        }
+    }
+    let middles: Vec<math.Vec3> = Vec.with_capacity(n)
+    for i in 0..n {
+        let c = corners(words, i)
+        middles.push(c[0].add(c[1]).add(c[2]).scale(1.0 / 3.0))
+    }
+    let whole: Map<u64, (math.Vec3, math.Vec3)> = Map.new()
+    for i in 0..n {
+        let top = top_of(mut up, i)
+        let (low, high) = whole.lookup(top) ?? (middles[i], middles[i])
+        whole.insert(top, (low.min(middles[i]), high.max(middles[i])))
+    }
+    let lamp_of: Map<str, u64> = Map.new()
+    let members: Vec<Vec<u64>> = []
+    for i in 0..n {
+        if power[i] <= 0.0 { continue }
+        let top = top_of(mut up, i)
+        let (low, high) = whole.lookup(top) ?? (middles[i], middles[i])
+        let key = if low.distance(high) > LARGEST { "${top} ${cell_of(middles[i], LARGEST)}" } else { "${top}" }
+        if lamp_of.lookup(key) is .Some(k) { members[k].push(i) } else {
+            lamp_of.insert(key, members.len())
+            members.push([i])
+        }
+    }
+
+    let lamps: Vec<u32> = Vec.with_capacity(members.len() * LAMP_WORDS)
+    let parts: Vec<u32> = Vec.with_capacity(n * LAMP_PART_WORDS)
+    let of: Vec<(u32, f32)> = std.Vec.filled(n, (0u32, 0.0f32))
+    for k in 0..members.len() {
+        let all: f64 = 0.0
+        let middle = math.Vec3.new(0.0, 0.0, 0.0)
+        for i in members[k] {
+            all += power[i]
+            middle = middle.add(middles[i].scale(power[i].to_f32()))
+        }
+        middle = middle.scale(1.0 / all.to_f32())
+        let radius: f32 = 0.0
+        let first = members[k][0]
+        let begins = parts.len() / LAMP_PART_WORDS
+        let upto: f64 = 0.0
+        // The faces of something closed point in all directions alike.
+        let area: f32 = 0.0
+        let faces = math.Vec3.new(0.0, 0.0, 0.0)
+        for i in members[k] {
+            let c = corners(words, i)
+            let face = c[1].sub(c[0]).cross(c[2].sub(c[0]))
+            faces = faces.add(face)
+            area += face.length()
+            for c in corners(words, i) { radius = std.f32.max(radius, c.distance(middle)) }
+            upto += power[i] / all
+            parts.push(i.to_u32())
+            parts.push(upto.to_f32().to_bits())
+            of[i] = (k.to_u32(), (power[i] / all).to_f32())
+        }
+        push_vec3(mut lamps, middle.sub(vec3_at(words, first * LIGHT_WORDS)))
+        lamps.push(radius.to_bits())
+        lamps.push(all.to_f32().to_bits())
+        lamps.push(first.to_u32())
+        lamps.push(words[first * LIGHT_WORDS + 7])
+        lamps.push(begins.to_u32())
+        lamps.push(members[k].len().to_u32())
+        lamps.push(if faces.length() < area * 0.02 { 1u32 } else { 0 })
+    }
+    LampList { lamps, parts, of }
+}
+
+priv fn top_of(mut up: Vec<u64>, at: u64) -> u64 {
+    let i = at
+    while up[i] != i {
+        up[i] = up[up[i]]
+        i = up[i]
+    }
+    i
+}
+
+test "triangles that touch are one lamp" {
+    let words: Vec<u32> = []
+    for x in [0.0f32, 0.1, 3.0] {
+        for v in [x, 0.0, 0.0, 0.5, 0.1, 0.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0] { words.push(v.to_bits()) }
+    }
+    let g = group_lamps(words, [1.0, 3.0, 2.0])
+    assert g.lamps.len() == 2 * LAMP_WORDS
+    assert g.of[0].0 == g.of[1].0 && g.of[0].0 != g.of[2].0
+    assert (g.of[1].1 - 0.75).abs() < 0.0001
+    assert g.parts == [0u32, 0.25f32.to_bits(), 1, 1.0f32.to_bits(), 2, 1.0f32.to_bits()]
+}

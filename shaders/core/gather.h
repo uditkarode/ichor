@@ -97,9 +97,6 @@ float3 sun_shadowed(FRAME, float3 p, float3 n, float3 ng, INOUT(uint) rng) {
 // The chance to look whether light arrives, by how bright it would be in the picture. By day that spares most rays to lamps.
 float worth_a_ray(FRAME, float light) { return clamp(light * F.state[0].exposure * 50.0f, 0.05f, 1.0f); }
 
-// Where a ray to a point on a lamp ends: just before it, so that the front of a bulb is in the way of its back.
-float lamp_reach(float far_) { return max(far_ * 0.998f, far_ - 0.002f); }
-
 // Whether a surface gets light from a point on a lamp that was just picked for it.
 bool lamp_shows(FRAME, float3 p, float3 ng, float3 lamp) {
     float3 origin = offset_origin(p, dot(lamp - p, ng) > 0.0f ? ng : -ng), d = lamp - origin;
@@ -154,7 +151,6 @@ struct Arrival {
     float light_pdf;
     // Whether the light depends little on the angle that it leaves at.
     bool matte;
-    bool thin;
     bool sky;
     // Whether the light still has to be found with `explore`, for a surface with this `white`. `sunny` is what it gives back
     // of light from the sun.
@@ -196,14 +192,24 @@ float3 explore(FRAME, float3 p, float3 n, INOUT(uint) rng, OUT(float3) sun) {
     return light;
 }
 
-// The light that comes back along a ray that met `h` at `p`, or the sky. `cone` is the ray's spread. Of something thin that is
-// light from one side.
-#define FRONT 0u
-#define BACK 1u
-#define ANY_SIDE 2u
-Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sharp, uint side, INOUT(uint) rng) {
+// Light that a surface sends back along a ray of a mirror, with what is known of the light around it. Leaves and thin cloth get
+// it from both sides: an image this clear shows it when one of them is left to chance.
+float3 light_in_mirror(FRAME, Bounce s, float3 dir, float t, INOUT(uint) rng) {
+    float3 light = s.glow;
+    int sides = is_thin(s) ? 2 : 1;
+    for (int i = 0; i < sides; i++) {
+        if (i == 1) turn_over(s);
+        float3 all, sunless, sun;
+        if (cache_light(F, s.p, s.ng, t, rng, all, sunless)) sun = sun_shadowed(F, s.p, s.n, s.ng, rng);
+        else sunless = explore(F, s.p, s.ng, rng, sun);
+        light += sent_back(F, s, dir, sunless, sun);
+    }
+    return light;
+}
+
+// The light that comes back along a ray that met `h` at `p`, or the sky. `cone` is the ray's spread.
+Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sharp, INOUT(uint) rng) {
     Arrival a;
-    a.thin = false;
     a.light_pdf = 0.0f;
     a.glow = float3(0.0f);
     a.matte = true;
@@ -224,9 +230,7 @@ Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sh
     else s = rough_bounce(F, p, dir, h);
     a.p = s.p;
     a.n = s.ng;
-    a.thin = is_thin(s);
-    if (side == ANY_SIDE) pick_side(s, rng);
-    else if (side == BACK) turn_over(s);
+    pick_side(s, rng);
     a.lit = s.ng;
     if (s.light != NO_LIGHT) {
         Light l = F.lights[s.light];
