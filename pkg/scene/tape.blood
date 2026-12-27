@@ -1,0 +1,169 @@
+/// Writes values down as bytes and puts them back, so that what changes over time can be saved. A thing has one function that
+/// hands each of its values to the tape, for both ways, so that writing and reading cannot fall out of step.
+namespace ichor.scene
+
+pub struct Tape {
+    priv bytes: Vec<u8> = []
+    priv at: u64 = 0
+    /// Whether values are put back, and not written down.
+    pub plays: bool = false
+    /// Whether bytes were missing or made no sense. All further values stay as they are then.
+    pub torn: bool = false
+}
+
+/// A tape to write on.
+pub fn Tape.blank() -> Tape { Tape {} }
+
+/// A tape that puts back what `Tape.bytes` returned.
+pub fn Tape.of(bytes: [u8]) -> Tape { Tape { bytes: bytes.to_vec(), plays: true } }
+
+pub fn Tape.bytes(move t: Tape) -> Vec<u8> { t.bytes }
+
+pub fn Tape.number(mut t: Tape, mut x: u32) {
+    if !t.plays {
+        t.bytes.push_u32_le(x)
+        return
+    }
+    if t.torn || t.at + 4 > t.bytes.len() {
+        t.torn = true
+        return
+    }
+    x = std.bytes.load_u32_le(t.bytes, t.at)
+    t.at += 4
+}
+
+pub fn Tape.long(mut t: Tape, mut x: u64) {
+    let low = x.to_u32()
+    let high = (x >> 32).to_u32()
+    t.number(mut low)
+    t.number(mut high)
+    if t.plays && !t.torn { x = low.to_u64() | (high.to_u64() << 32) }
+}
+
+pub fn Tape.real(mut t: Tape, mut x: f32) {
+    let bits = x.to_bits()
+    t.number(mut bits)
+    x = f32.from_bits(bits)
+}
+
+pub fn Tape.reals(mut t: Tape, mut x: [f32]) { for i in 0..x.len() { t.real(mut x[i]) } }
+
+pub fn Tape.flag(mut t: Tape, mut x: bool) {
+    let n: u32 = if x { 1 } else { 0 }
+    t.number(mut n)
+    x = n != 0
+}
+
+pub fn Tape.vector(mut t: Tape, mut v: math.Vec3) {
+    t.real(mut v.x)
+    t.real(mut v.y)
+    t.real(mut v.z)
+}
+
+pub fn Tape.turn(mut t: Tape, mut q: math.Quat) {
+    t.real(mut q.x)
+    t.real(mut q.y)
+    t.real(mut q.z)
+    t.real(mut q.w)
+}
+
+/// A number from 0 up to `count`, such as the place in a list.
+pub fn Tape.choice(mut t: Tape, mut x: u64, count: u64) {
+    let n = x
+    t.long(mut n)
+    if n < count { x = n } else { t.torn = true }
+}
+
+/// How many values follow: `have` while writing. Each of them takes four bytes at least.
+pub fn Tape.count(mut t: Tape, have: u64) -> u64 {
+    let n = have
+    t.long(mut n)
+    if t.plays && n > (t.bytes.len() - t.at) / 4 { t.torn = true }
+    if t.torn { 0 } else { n }
+}
+
+pub fn Tape.vectors(mut t: Tape, mut list: Vec<math.Vec3>) {
+    let n = t.count(list.len())
+    if t.plays { list = std.Vec.filled(n, math.Vec3.ZERO) }
+    for i in 0..n { t.vector(mut list[i]) }
+}
+
+pub fn Tape.poses(mut t: Tape, mut list: Vec<Pose>) {
+    let n = t.count(list.len())
+    if t.plays { list = std.Vec.filled(n, Pose {}) }
+    for i in 0..n {
+        t.vector(mut list[i].at)
+        t.turn(mut list[i].turn)
+        t.vector(mut list[i].scale)
+    }
+}
+
+pub fn Tape.maybe_number(mut t: Tape, mut x: Option<u64>) {
+    let is = x is .Some(_)
+    let n = x ?? 0
+    t.flag(mut is)
+    t.long(mut n)
+    x = if is { .Some(n) } else { .None }
+}
+
+pub fn Tape.maybe_vector(mut t: Tape, mut x: Option<math.Vec3>) {
+    let is = x is .Some(_)
+    let v = x ?? math.Vec3.ZERO
+    t.flag(mut is)
+    t.vector(mut v)
+    x = if is { .Some(v) } else { .None }
+}
+
+/// All bytes of a list, or those that were written in its place.
+pub fn Tape.block(mut t: Tape, mut list: Vec<u8>) {
+    let n = list.len()
+    t.long(mut n)
+    if !t.plays {
+        for b in list { t.bytes.push(b) }
+        return
+    }
+    if t.torn || n > t.bytes.len() - t.at {
+        t.torn = true
+        return
+    }
+    list = t.bytes[t.at..t.at + n].to_vec()
+    t.at += n
+}
+
+test "a tape puts back what was written, and tells when it is torn" {
+    let (a, b, c, d, e) = (7u32, 0x1_0000_0002u64, -0.1f32, true, math.Vec3.new(1.0, 2.0, 3.0))
+    let list: Vec<math.Vec3> = [e, e]
+    let block: Vec<u8> = [1, 2, 3]
+    let none: Option<u64> = .None
+    let w = Tape.blank()
+    w.number(mut a)
+    w.long(mut b)
+    w.real(mut c)
+    w.flag(mut d)
+    w.vectors(mut list)
+    w.block(mut block)
+    w.maybe_number(mut none)
+    w.choice(mut b, std.u64.MAX)
+    let bytes = w.bytes()
+    for cut in [0u64, 9] {
+        let r = Tape.of(bytes[0..bytes.len() - cut])
+        let (a2, b2, c2, d2, e2) = (0u32, 0u64, 0.0f32, false, 0u64)
+        let list2: Vec<math.Vec3> = []
+        let block2: Vec<u8> = []
+        let none2: Option<u64> = .Some(4)
+        r.number(mut a2)
+        r.long(mut b2)
+        r.real(mut c2)
+        r.flag(mut d2)
+        r.vectors(mut list2)
+        r.block(mut block2)
+        r.maybe_number(mut none2)
+        r.choice(mut e2, 5)
+        assert a2 == a && b2 == b && c2 == c && d2 == d && list2.len() == 2 && list2[1] == e && block2 == block
+        // The last number is larger than its list.
+        assert r.torn && e2 == 0
+        if cut == 0 { assert none2 is .None }
+    }
+    let long = Tape.of([255, 255, 255, 255, 0, 0, 0, 0])
+    assert long.count(0) == 0 && long.torn
+}
