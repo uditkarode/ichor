@@ -64,9 +64,11 @@ KERNEL_HOLES(find_sun) {
 }
 
 // The share of the sun that a pixel gets, from its own ray and those of its neighbors on the same surface. The farther away the
-// thing that casts a shadow is, the wider is the shadow's edge, and only pixels within that edge are averaged.
-float sun_around(FRAME, uint2 px, Pixel x) {
+// thing that casts a shadow is, the wider is the shadow's edge, and only pixels within that edge are averaged. `full` says that
+// no shadow is near.
+float sun_around(FRAME, uint2 px, Pixel x, OUT(bool) full) {
     float own = tex_read(F.sun_far, px).x;
+    full = false;
     if (own < 0.0f) return 0.0f;
     // Strands cast their shadows on each other within a pixel or two.
     if ((pixel_flags(x) & MATERIAL_HAIR) != 0u) return own >= SUN_OPEN ? 1.0f : 0.0f;
@@ -82,6 +84,7 @@ float sun_around(FRAME, uint2 px, Pixel x) {
         mixed = mixed || (v >= SUN_OPEN) != open;
         if (v < SUN_OPEN) { way += v; blocked += 1.0f; }
     }
+    full = open && !mixed;
     // Edges of up to two pixels are sharper without it.
     float spread = min(2.0f * SUN_RADIUS * (way / blocked) / (x.t * F.pixel_angle) * 0.25f, 2.0f);
     if (!mixed || spread < 0.6f) return open ? 1.0f : 0.0f;
@@ -167,7 +170,8 @@ KERNEL_HOLES(shade) {
             float3 d = sun_from(F, px);
             float pdf;
             bool open = tex_read(F.sun_far, px).x >= SUN_OPEN;
-            float around = sun_around(F, px, x);
+            bool full;
+            float around = sun_around(F, px, x, full);
             if (open) {
                 float3 from_ = unpack_direction(x.ng);
                 if (dot(d, from_) <= 0.0f) from_ = -from_;
@@ -199,7 +203,7 @@ KERNEL_HOLES(shade) {
                 else {
                     a.rgb = a.rgb * dark + saturate(direct * PI / whole) * through * (around * (1.0f - dark));
                     // Full sun has no noise, and as long as all other light is weak beside it, there is nothing to clean.
-                    if (around == 1.0f && luminance(direct * through) > 4.0f * luminance(paths * through + color)) tex_write(F.settled_out, px, float4(1.0f));
+                    if (full && luminance(direct * through) > 4.0f * luminance(paths * through + color)) tex_write(F.settled_out, px, float4(1.0f));
                 }
                 // What a mirror shows is about as bright as the shade, whether the sun is on it or not.
                 float mirror = max(smoothstep(0.45f, 0.2f, pixel_roughness(x)), smoothstep(0.3f, 1.0f, dark)), least = dark * saturate(max3(b.rgb) * 4.0f - 0.3f);
