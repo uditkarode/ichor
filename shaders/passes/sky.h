@@ -75,6 +75,7 @@ KERNEL_LINE(prepare) {
     float change = F.delta_time > 0.0f && F.relight == 0u && F.reset == 0u ? abs(sunny - F.state[0].sunny) / F.delta_time : 0.0f;
     F.state[0].fading = max(change, F.state[0].fading * exp(-F.delta_time));
     F.state[0].sunny = sunny;
-    // The largest number of 16 bits is a little higher.
-    tex_write(F.exposure_out, uint2(0u, 0u), float4(min(F.state[0].exposure, 60000.0f)));
+    // MetalFX brings light onto a curve like that of a picture before it averages, which would take away from small bright
+    // things. With a lower exposure all but the brightest is on the straight part of the curve.
+    tex_write(F.exposure_out, uint2(0u, 0u), float4(min(F.state[0].exposure * 0.125f, 60000.0f)));
 }

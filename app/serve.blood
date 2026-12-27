@@ -284,7 +284,7 @@ priv fn is_claimed_once() -> bool needs { std.sys.Fs, std.sys.Unix } fails { Ref
 test "one display at a time has a name" { provide { std.sys.Host } { assert is_claimed_once()? } }
 
 /// Whether folders are told apart by who can enter them.
-priv fn knows_closed_folders() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+priv fn tells_folders_apart() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     let folder = test_path("folder")?
     let open = test_path("open")?
     std.sys.Fs.create_dir_mode(folder, 0o700)?
@@ -295,4 +295,4 @@ priv fn knows_closed_folders() -> bool needs { std.sys.Fs } fails { std.sys.IoEr
     right
 }
 
-test "a folder that others can enter is not closed" { provide { std.sys.Host } { assert knows_closed_folders()? } }
+test "a folder that others can enter is not closed" { provide { std.sys.Host } { assert tells_folders_apart()? } }

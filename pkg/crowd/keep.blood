@@ -1,0 +1,51 @@
+/// Writes down where a crowd is and what it is about to do, and puts it back.
+namespace ichor.crowd
+
+priv const DOINGS: [Doing; 5] = [.Walk, .Stand, .Talk, .Listen, .Phone]
+
+fn Mind.keep(mut m: Mind, mut t: ichor.scene.Tape) {
+    t.vector(mut m.body.at)
+    t.real(mut m.body.heading)
+    t.real(mut m.body.speed)
+    let n: u64 = 0
+    for i in 0..DOINGS.len() { if DOINGS[i] == m.body.doing { n = i } }
+    t.choice(mut n, DOINGS.len())
+    m.body.doing = DOINGS[n]
+    t.real(mut m.pace)
+    t.real(mut m.turning)
+    t.vectors(mut m.way)
+    t.long(mut m.leg)
+    t.flag(mut m.asked)
+    t.flag(mut m.stops)
+    t.real(mut m.clock)
+    t.real(mut m.turn_clock)
+    t.maybe_number(mut m.partner)
+    let turns = m.face is .Some(_)
+    let face = m.face ?? 0.0
+    t.flag(mut turns)
+    t.real(mut face)
+    m.face = if turns { .Some(face) } else { .None }
+    t.real(mut m.dodge)
+    t.real(mut m.stuck)
+    t.flag(mut m.back)
+    t.flag(mut m.gone)
+}
+
+/// All that changes of a crowd over time. The ground stays what it is. A search for a way that is under way begins again, for
+/// this crowd as for the one that is put back, so that both go on alike.
+pub fn Crowd.keep(mut c: Crowd, mut t: ichor.scene.Tape) {
+    let n = t.count(c.minds.len())
+    if t.plays { c.minds = [Mind { body: Person { at: math.Vec3.ZERO, heading: 0.0, speed: 0.0, doing: .Stand }, pace: 0.0 } for _ in 0..n] }
+    for i in 0..n { c.minds[i].keep(mut t) }
+    let orders = t.count(c.orders.len())
+    if t.plays { c.orders = std.Vec.filled(orders, (0u64, 0u32)) }
+    for i in 0..orders {
+        let (who, cell) = c.orders[i]
+        t.choice(mut who, n)
+        t.number(mut cell)
+        c.orders[i] = (who, cell)
+    }
+    t.number(mut c.dice)
+    t.vectors(mut c.avoid_before)
+    c.busy = false
+}
