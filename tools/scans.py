@@ -26,31 +26,13 @@ from pack import Gltf, tangents, to_dds
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CACHE = ROOT / "assets/cache/scans"
 OUT = ROOT / "assets/scans"
-MASKS = ROOT / "tools/scan_masks"
 SOURCE = "https://huggingface.co/datasets/digitalrealitylab/HSRD-100/resolve/30afa4d7d40a2096bd9394c1d62a27002928a381/data/"
 Image.MAX_IMAGE_PIXELS = None
 
-# The width of the textures.
 WIDE = 4096
-# How many triangles stay, for people who are near and for those who are farther away.
-NEAR, FAR = 100000, 60000
-PEOPLE = {
-    "HSR0015-Body-009": FAR,
-    "HSR0015-Body-035": FAR,
-    "HSR0023-Body-017": NEAR,
-    "HSR0027-Body-025": FAR,
-    "HSR0028-Body-010": FAR,
-    "HSR0028-Body-058": NEAR,
-    "HSR0040-Body-012": FAR,
-    "HSR0040-Body-086": NEAR,
-    "HSR0042-Body-011": NEAR,
-    "HSR0081-Body-004": FAR,
-    "HSR0081-Body-020": NEAR,
-    "HSR0102-Body-019": FAR,
-    "HSR0112-Body-018": NEAR,
-    "HSR0112-Body-062": FAR,
-    "HSR0161-Body-006": NEAR,
-}
+TRIANGLES = 60000
+PEOPLE = """HSR0015-Body-009 HSR0023-Body-017 HSR0027-Body-025 HSR0028-Body-010 HSR0040-Body-012 HSR0081-Body-004 HSR0102-Body-019
+HSR0112-Body-062 HSR0161-Body-015""".split()
 
 
 class Scan:
@@ -207,14 +189,14 @@ def make(name):
     again = repaired(s)
     picture = filled(s.picture.resize((WIDE, WIDE), Image.LANCZOS), s.uv, s.corners)
     small = picture.resize((WIDE // 4, WIDE // 4), Image.LANCZOS)
-    mask = MASKS / f"{name}.png"
+    mask = CACHE / "maps" / f"{name}_mask.png"
     bare = np.asarray(Image.open(mask).convert("RGB").resize(small.size))[..., 0] / 255.0 if mask.exists() else skin(small)
 
     nor = props.normals(s.pos, s.tris)
     key, back = np.unique(np.stack([s.tris.ravel(), s.corners.ravel()], 1), axis=0, return_inverse=True)
     part = props.Part(None, s.pos[key[:, 0]], nor[key[:, 0]], s.uv[key[:, 1]], back.reshape(-1, 3))
     part = props.merged([props.Part(props.Look("body", color=picture), part.pos, part.nor, part.uv, part.tris)])[0]
-    part = props.merged([props.simplified(part, PEOPLE[name] / len(part.tris), 0.004)])[0]
+    part = props.merged([props.simplified(part, TRIANGLES / len(part.tris), 0.004)])[0]
 
     to = OUT / name
     to.mkdir(parents=True, exist_ok=True)
@@ -249,7 +231,7 @@ def make(name):
 
 def main():
     with futures.ProcessPoolExecutor(4) as pool:
-        for line in pool.map(make, sys.argv[1:] or list(PEOPLE)):
+        for line in pool.map(make, sys.argv[1:] or PEOPLE):
             print(line, flush=True)
 
 
