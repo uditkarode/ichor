@@ -57,12 +57,14 @@ KERNEL(show_view) {
     tex_write(F.display_out, px, float4(saturate(c), 1.0f));
 }
 
-// Adds up the traced images before the denoiser, whose average shows what the paths get wrong.
+// Adds up the traced images before the denoiser, whose average shows what the paths get wrong. With a `push.a` of 1 it adds up
+// those after it.
 KERNEL(add_input) {
     uint2 at = min(uint2((float2(px) + 0.5f) / F.size_out * F.size), uint2(F.size) - 1u);
     float4 before = F.sample_index == 0u ? float4(0.0f) : tex_read(F.accumulated, px);
     float4 fog = tex_read(F.overlay, at);
-    tex_write(F.accumulated, px, before + float4(tex_read(F.color, at).rgb * (1.0f - fog.a) + fog.rgb, 1.0f));
+    float3 now = push.a == 1u ? tex_read(F.linear, px).rgb : tex_read(F.color, at).rgb * (1.0f - fog.a) + fog.rgb;
+    tex_write(F.accumulated, px, before + float4(now, 1.0f));
 }
 
 KERNEL_LINE(exposure_clear) { F.histogram[px.x] = 0u; }
@@ -86,7 +88,9 @@ float3 light_color(FRAME) {
     float3 sum = float3(0.0f);
     for (int i = 0; i < 16 * 9; i++) {
         float2 uv = (float2(float(i % 16), float(i / 16)) + 0.5f) / float2(16.0f, 9.0f);
-        float3 own = tex_clamp(F.diffuse, uv).rgb;
+        // `shade` has made the guide darker by its fourth number.
+        float4 guide = tex_clamp(F.diffuse, uv);
+        float3 own = guide.rgb / max(guide.a, 1e-3f);
         if (min(own.x, min(own.y, own.z)) < 0.01f) continue;
         float3 l = tex_clamp(F.bloom_levels[2].t, uv).rgb / own;
         float bright = luminance(l);

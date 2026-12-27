@@ -31,18 +31,20 @@ bool trace_closest(FRAME, Ray r, uint mask, INOUT(uint) rng, OUT(Hit) h) {
     return true;
 }
 
-// Whether nothing solid is on the way, with every hole in every leaf. Solid things end most of these rays, and any of them
-// will do.
-bool trace_visible(FRAME, float3 origin, float3 dir, float t_max, INOUT(uint) rng) {
-    if (tracer(true).intersect(raytracing::ray(origin, dir, 0.0f, t_max), F.accel, MASK_SOLID | MASK_SELF).type != raytracing::intersection_type::none) return false;
+// How far it is to something that is in the way, with every hole in every leaf, or `t_max`. Solid things end most of these
+// rays, and any of them will do.
+float trace_until(FRAME, float3 origin, float3 dir, float t_max, INOUT(uint) rng) {
+    auto x = tracer(true).intersect(raytracing::ray(origin, dir, 0.0f, t_max), F.accel, MASK_SOLID | MASK_SELF);
+    if (x.type != raytracing::intersection_type::none) return x.distance;
     Ray r;
     r.origin = origin;
     r.dir = dir;
     r.t_min = 0.0f;
     r.t_max = t_max;
     Hit h;
-    return !trace_closest(F, r, MASK_HOLES | MASK_SELF_HOLES, rng, h);
+    return trace_closest(F, r, MASK_HOLES | MASK_SELF_HOLES, rng, h) ? min(h.t, t_max * 0.999f) : t_max;
 }
+bool trace_visible(FRAME, float3 origin, float3 dir, float t_max, INOUT(uint) rng) { return trace_until(F, origin, dir, t_max, rng) == t_max; }
 
 // The same questions for light between surfaces, where solid pieces stand for leaves.
 bool trace_bounce(FRAME, float3 origin, float3 dir, OUT(Hit) h) {

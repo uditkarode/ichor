@@ -84,11 +84,11 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 64] = [
+priv const KERNELS: [str; 65] = [
     "bend_figures", "sway_leaves", "sway_cloth", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
-    "see", "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "shade",
+    "see", "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "find_sun", "shade",
     "find_fog", "smooth_fog", "cover_fog", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings",
     "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "note_exact", "seek",
@@ -192,6 +192,8 @@ priv struct Store {
     specular_distance: ichor.gpu.Texture
     copies: ichor.gpu.Texture
     color: ichor.gpu.Texture
+    /// How far rays to the sun get.
+    sun_far: ichor.gpu.Texture
     fog: [ichor.gpu.Texture; 2]
     fog_smooth: ichor.gpu.Texture
     overlay: ichor.gpu.Texture
@@ -230,8 +232,6 @@ priv struct Store {
     pending: ichor.gpu.Buffer
     panes: ichor.gpu.Buffer
     past: ichor.gpu.Buffer
-    /// How much of the sun each pixel had in the last frames, for this frame and the one before.
-    sunlit: [ichor.gpu.Buffer; 2]
     cells: ichor.gpu.Buffer
     sums: ichor.gpu.Buffer
     pairs: ichor.gpu.Buffer
@@ -315,6 +315,8 @@ pub struct Renderer {
     priv reset: bool
     /// Whether frames add up in the view "average".
     pub averaging: bool
+    /// Whether they add up what comes out of the denoiser, and not what goes in.
+    pub averaging_clean: bool
     /// Whether each frame also makes up the picture between itself and the one before.
     pub double: bool
     /// Milliseconds of the graphics card for the last frame that it finished.
@@ -463,8 +465,6 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Pending", "pending", s.pending)
     b.buffer("Pane", "panes", s.panes)
     b.buffer("uint", "past", s.past)
-    b.buffer("float", "sunlit", s.sunlit[now])
-    b.buffer("float", "sunlit_before", s.sunlit[1 - now])
     b.buffer("Cell", "cells", s.cells)
     b.buffer("CellSum", "sums", s.sums)
     b.buffer("uint", "pairs", s.pairs)
@@ -511,6 +511,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.image("copies_out", s.copies)
     b.texture("color", s.color)
     b.image("color_out", s.color)
+    b.texture("sun_far", s.sun_far)
+    b.image("sun_far_out", s.sun_far)
     b.image("exposure_out", s.exposure)
     b.texture("fog_now", s.fog[now])
     b.image("fog_out", s.fog[now])
@@ -669,6 +671,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         specular_distance: storage(dev, width, height, .R16F)?
         copies: storage(dev, width, height, .R8)?
         color: storage(dev, width, height, .RGBA16F)?
+        sun_far: storage(dev, width, height, .R16F)?
         exposure: storage(dev, 1, 1, .R16F)?
         fog: [storage(dev, fog_width, fog_height, .RGBA16F)?, storage(dev, fog_width, fog_height, .RGBA16F)?]
         fog_smooth: storage(dev, fog_width, fog_height, .RGBA16F)?
@@ -704,7 +707,6 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         pending: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
         panes: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
         past: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?
-        sunlit: [ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?, ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?]
         cells: ichor.gpu.Gpu.new_buffer(dev, CACHE_CELLS.to_u64() * CELL_BYTES, .Private)?
         sums: ichor.gpu.Gpu.new_buffer(dev, CACHE_CELLS.to_u64() * CELL_BYTES, .Private)?
         pairs: upload(dev, tables)?
@@ -727,6 +729,7 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, own: bool, width: u32,
     s.specular_distance = again(dev, s.specular_distance, width, height)?
     s.copies = again(dev, s.copies, width, height)?
     s.color = again(dev, s.color, width, height)?
+    s.sun_far = again(dev, s.sun_far, width, height)?
     s.overlay = again(dev, s.overlay, width, height)?
     let fog_width = (width + 1) / 2
     let fog_height = (height + 1) / 2
@@ -819,6 +822,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         frame: 0
         reset: true
         averaging: false
+        averaging_clean: false
         time: 0.0
         apart: false
         noting: false
@@ -1159,7 +1163,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         task_list("reflect_panes", LIST_PANES), task("cache_trace", (width + 7) / 8, (height + 7) / 8), task_list("find_lamps", LIST_PATHS)
         task("find_fog", (width + 1) / 2, (height + 1) / 2), task("pick_before", width, height), task_list("send_paths", LIST_PATHS)
     ]
-    let finds: Vec<Task> = [task_list("find_paths", LIST_PATHS), task("smooth_fog", (width + 1) / 2, (height + 1) / 2)]
+    let finds: Vec<Task> = [task_list("find_paths", LIST_PATHS), task("smooth_fog", (width + 1) / 2, (height + 1) / 2), task("find_sun", width, height)]
     if r.look.rain > 0.0 {
         lights.push(light_rain(rain_begins))
         finds.push(Task { name: "find_roofs", push: [ROOF_PARTS, r.frame % ROOF_PARTS, 0, 0], over: .Threads { width: ROOF_SIDE, height: ROOF_SIDE / ROOF_PARTS } })
@@ -1183,7 +1187,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.run(w, "trace", groups)
     if r.noting { r.step(w, "note_input", width, height) }
     if r.tune[3] != 1.0 { if r.settings.learned { r.clean_as_learned(w) } else if r.settings.own_denoiser { r.clean(w) } else { r.denoise(w) } }
-    if r.averaging { r.step(w, "add_input", r.settings.width, r.settings.height) }
+    if r.averaging { r.step_with(w, "add_input", [if r.averaging_clean { 1 } else { 0 }, 0, 0, 0], r.settings.width, r.settings.height) }
     r.finish_picture(w)
     r.paired = false
     if r.double { r.make_up_between(w, seconds)? }

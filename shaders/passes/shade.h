@@ -8,6 +8,68 @@ float shade_share(FRAME, float3 sun) {
     return rest / (rest + bright);
 }
 
+// The distance that stands for a free way to the sun.
+#define SUN_OPEN 60000.0f
+float3 sun_from(FRAME, uint2 px) { return sun_sample(F, steady2(px, F.frame, 61u)); }
+
+// How far a ray to the sun gets from each pixel, or a negative number where none is sent.
+KERNEL(find_sun) {
+    Pixel x = F.pixels[pixel_index(F, px)];
+    float far_ = -1.0f;
+    if (x.t >= 0.0f && max3(sun_at(F, x.p)) > 0.0f) {
+        uint flags = pixel_flags(x), rng = random_seed(px, F.frame, 61u);
+        float3 d = sun_from(F, px), ng = unpack_direction(x.ng);
+        bool front = dot(d, ng) > 0.0f, faces = dot(d, unpack_direction(x.n)) > 0.0f, skin = (flags & MATERIAL_SKIN) != 0u;
+        if ((flags & MATERIAL_FOLIAGE) != 0u || (front && (faces || (flags & MATERIAL_HAIR) != 0u)) || (skin && (front || faces)))
+            far_ = trace_until(F, offset_origin(x.p, front || skin ? ng : -ng), d, SUN_OPEN, rng);
+    }
+    tex_write(F.sun_far_out, px, float4(far_));
+}
+
+// The share of the sun that a pixel gets, from its own ray and those of its neighbors on the same surface. The farther away the
+// thing that casts a shadow is, the wider is the shadow's edge, and only pixels within that edge are averaged.
+float sun_around(FRAME, uint2 px, Pixel x) {
+    float own = tex_read(F.sun_far, px).x;
+    if (own < 0.0f) return 0.0f;
+    int2 size = int2(F.size);
+    bool open = own >= SUN_OPEN, mixed = false;
+    float way = open ? 0.0f : own, blocked = open ? 0.0f : 1.0f;
+    for (int i = 0; i < 16; i++) {
+        int k = i & 7, reach = i < 8 ? 1 : 3;
+        int2 p = int2(px) + int2(k < 3 ? -1 : k < 5 ? 0 : 1, k == 0 || k == 3 || k == 5 ? -1 : k == 1 || k == 6 ? 0 : 1) * reach;
+        if (any(p < int2(0)) || any(p >= size)) continue;
+        float v = tex_read(F.sun_far, uint2(p)).x;
+        if (v < 0.0f) continue;
+        mixed = mixed || (v >= SUN_OPEN) != open;
+        if (v < SUN_OPEN) { way += v; blocked += 1.0f; }
+    }
+    if (!mixed) return open ? 1.0f : 0.0f;
+    float spread = min(2.0f * SUN_RADIUS * (way / blocked) / (x.t * F.pixel_angle) * 0.4f, 3.0f);
+    if (spread < 0.3f) return open ? 1.0f : 0.0f;
+    // One over the depth changes evenly over the picture of a plane.
+    float3 ng = unpack_direction(x.ng);
+    float depth = tex_read(F.depth, px).x, away = dot(float3(x.p) - F.camera_position, ng);
+    float2 slope = float2(dot(F.camera_right, ng), -dot(F.camera_up, ng)) * 2.0f / F.size * F.near / (abs(away) < 1e-3f ? 1e-3f : away);
+    float sum = 0.0f, weight = 0.0f, all_sum = 0.0f, all = 0.0f, same = 0.0f;
+    for (int y = -3; y <= 3; y++) {
+        for (int k = -3; k <= 3; k++) {
+            int2 p = int2(px) + int2(k, y);
+            if (any(p < int2(0)) || any(p >= size)) continue;
+            float v = tex_read(F.sun_far, uint2(p)).x;
+            if (v < 0.0f) continue;
+            float seen = v >= SUN_OPEN ? 1.0f : 0.0f, w = exp(-0.5f * float(k * k + y * y) / (spread * spread));
+            all_sum += seen * w;
+            all += w;
+            if (abs(tex_read(F.depth, uint2(p)).x - depth - dot(slope, float2(float(k), float(y)))) > 0.02f * depth) continue;
+            sum += seen * w;
+            weight += w;
+            same += 1.0f;
+        }
+    }
+    // Leaves and hair are no planes.
+    return same > 8.0f ? sum / weight : all_sum / all;
+}
+
 // Puts the light of a pixel together: what it gives off, the sun, and the paths.
 KERNEL(shade) {
     uint at = pixel_index(F, px);
@@ -16,49 +78,44 @@ KERNEL(shade) {
     // The share of the sun's light that arrives.
     float given = 0.0f;
     if (x.t >= 0.0f) {
-        uint rng = random_seed(px, F.frame, 61u);
-        float3 v = normalize(F.camera_position - float3(x.p)), light = max(unpack_signed_light(F.paths[at].color), float3(0.0f)), ng = unpack_direction(x.ng);
+        uint rng = random_seed(px, F.frame, 62u);
+        float3 v = normalize(F.camera_position - float3(x.p)), light = max(unpack_signed_light(F.paths[at].color), float3(0.0f));
         Pixel y = F.surfaces[at];
         if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(F, x, v) / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(2.0f));
         paths = light;
         float3 sun = sun_at(F, x.p);
         if (max3(sun) > 0.0f) {
             Brdf m = whole_brdf(x, v);
-            float3 d = sun_sample(F, random2(rng));
+            float3 d = sun_from(F, px);
             float pdf;
-            float3 f = brdf_eval(m, v, d, pdf);
-            bool front = dot(d, ng) > 0.0f;
-            float3 before = light;
+            bool open = tex_read(F.sun_far, px).x >= SUN_OPEN;
+            float around = sun_around(F, px, x);
             if ((pixel_flags(x) & MATERIAL_SKIN) != 0u) {
                 // The oil on skin and the skin under it get their light at different points. Where the light enters is up to
                 // chance and differs by color, so only what it changes against light that enters here is weighted by that.
                 Entrance e = F.entries[at];
-                float3 en = unpack_direction(e.n), here = float3(0.0f), there = float3(0.0f), film = brdf_eval_layer(m, v, d, true, pdf);
-                if ((front || max3(film) > 1e-4f) && trace_visible(F, offset_origin(x.p, ng), d, 1e6f, rng)) here = brdf_eval_layer(m, v, d, false, pdf);
-                else film = float3(0.0f);
+                float3 en = unpack_direction(e.n), film = open ? brdf_eval_layer(m, v, d, true, pdf) : float3(0.0f), there = float3(0.0f);
+                float3 here = open ? brdf_eval_layer(m, v, d, false, pdf) : float3(0.0f);
                 if (dot(d, en) > 0.0f && trace_visible(F, offset_origin(e.p, en), d, 1e6f, rng)) there = m.diffuse * (dot(d, en) * INV_PI);
                 else if (dot(d, en) < 0.3f) there = m.diffuse * skin_glow(F, e.p, en, d, rng);
                 light = max(light + (film + here + unpack_light(e.weight) * (there - here)) * sun, float3(0.0f));
-            } else if ((front || m.back > 0.0f) && max3(f) > 0.0f && trace_visible(F, offset_origin(x.p, front ? ng : -ng), d, 1e6f, rng)) light += f * sun;
-            // In the soft edge of a shadow a ray meets the sun by chance. There its average over the last frames is used.
-            float seen = max3(f) > 0.0f ? saturate(luminance(light - before) / max(luminance(f * sun), 1e-9f)) : 0.0f;
-            uint from = F.past[at] & PAST_PIXEL;
-            float calm = from == PAST_PIXEL ? seen : mix(F.sunlit_before[from], seen, 0.15f), soft = saturate(min(calm, 1.0f - calm) * 5.0f);
-            F.sunlit[at] = calm;
-            seen = mix(seen, calm, soft);
-            bool skin = (pixel_flags(x) & MATERIAL_SKIN) != 0u;
-            direct = skin ? light - before : f * sun;
-            given = skin ? 1.0f : seen;
-            light = before + direct * given;
+                direct = light - paths;
+                given = 1.0f;
+            } else {
+                direct = brdf_eval(m, v, d, pdf) * sun;
+                if (open) light += direct;
+                given = around;
+            }
             if (F.own_denoiser == 0u) {
                 // The denoiser keeps edges that its guides have. With the sun's visibility in them, thin shadows stay sharp, and
                 // what is in the shade keeps its grain.
-                float r = seen * abs(dot(d, m.nd));
+                float r = around * abs(dot(d, m.nd));
                 float dark = shade_share(F, sun);
                 float4 a = tex_read(F.diffuse, px), b = tex_read(F.specular, px);
                 // What a mirror shows is about as bright as the shade, whether the sun is on it or not.
                 float mirror = max(smoothstep(0.45f, 0.2f, pixel_roughness(x)), smoothstep(0.3f, 1.0f, dark)), least = dark * saturate(max3(b.rgb) * 4.0f - 0.3f);
-                tex_write(F.diffuse_out, px, float4(a.rgb * mix(dark, 1.0f, r), a.a));
+                float share = mix(dark, 1.0f, r);
+                tex_write(F.diffuse_out, px, float4(a.rgb * share, share));
                 tex_write(F.specular_out, px, float4(b.rgb * mix(mix(least, 1.0f, r), dark, mirror), b.a));
             }
         }
