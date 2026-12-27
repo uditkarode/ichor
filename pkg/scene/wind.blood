@@ -47,16 +47,16 @@ pub struct Windy {
 /// Waves of gusts: how fast each turns towards east and south, in radians a meter, and its share. As in `shaders/passes/wind.h`.
 priv const GUSTS: [(f32, f32, f32); 6] = [(0.1622, 0.0502, 0.26), (-0.2470, 0.1168, 0.20), (0.1696, -0.4155, 0.16), (0.2723, 0.7367, 0.12), (-1.2417, -0.6386, 0.08), (2.3314, -0.6361, 0.05)]
 
-/// The wind at a place as a share of its mean. The gusts have been carried by `way` meters. Something that is `reach`
-/// meters large does not feel those that are much smaller.
+/// The wind at a place as a share of its mean. The gusts have been carried by `way` meters. Those that are much smaller
+/// than `reach` meters cancel out over something of that size.
 pub fn gust(p: math.Vec3, way: math.Vec3, time: f32, reach: f32) -> f32 {
     let q = p.sub(way)
     let sum: f32 = 1.0
     for i in 0..GUSTS.len() {
         let (east, south, share) = GUSTS[i]
         let turns = std.f32.sqrt(east * east + south * south)
-        let felt = 1.0 / (1.0 + turns * reach * turns * reach * 0.1)
-        sum += share * felt * std.f32.sin(east * q.x + south * q.z + 0.3 * turns * p.y - 0.5 * time * std.f32.sqrt(turns) + 1.7 * i.to_f32())
+        let left = 1.0 / (1.0 + turns * reach * turns * reach * 0.1)
+        sum += share * left * std.f32.sin(east * q.x + south * q.z + 0.3 * turns * p.y - 0.5 * time * std.f32.sqrt(turns) + 1.7 * i.to_f32())
     }
     sum
 }
@@ -389,6 +389,10 @@ pub fn Scene.find_windy(mut s: Scene) -> Windy {
             if done.contains(old.mesh) { continue }
             let cloth = part[i.to_u64()] == .Cloth
             let moves = if cloth { s.hems(old) } else { s.leaves(old, near) }
+            if !moves.view_of().any({ m => m.swing > 0.0 }) {
+                part[i.to_u64()] = .Still
+                continue
+            }
             let b = s.add_blown(mut w, i, moves, cloth)
             done.insert(old.mesh, w.blown.len())
             w.blown.push(b)

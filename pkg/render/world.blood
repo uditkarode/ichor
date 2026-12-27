@@ -87,9 +87,9 @@ priv struct Swinging { how: ichor.scene.Swinger, first_mover: u64, rest: Vec<mat
 /// A structure whose vertices move with the wind. `users` are balls around the places that show it.
 priv struct Leafy { parts: Vec<ichor.scene.Blown>, mesh: ichor.gpu.Accel, users: Vec<(math.Vec3, f32)>, stale: bool, moved: bool }
 
-/// Meters, as they look at a field of view of 90 degrees, up to which leaves move in each frame. Twice as far away they move
-/// in every second one, and so on.
-priv const EACH_FRAME_UP_TO: f32 = 9.0
+/// Meters for each meter a second of wind, as they look at a field of view of 90 degrees, up to which leaves move in each
+/// frame. Twice as far away they move in every second one, and so on, which keeps their steps shorter than a pixel.
+priv const EACH_FRAME_UP_TO: f32 = 1.1
 priv const LONGEST_REST: u64 = 16
 
 /// One structure among those that are fitted again, or among the others.
@@ -325,7 +325,7 @@ pub fn World.settle_wind(mut w: World, mut b: Bending, c: Camera, aspect: f32, w
             near = std.f32.min(near, std.f32.max(far_ - radius, 0.0) * (if seen { zoom } else { 4.0 * zoom }))
         }
         let rest: u64 = 1
-        while rest < LONGEST_REST && near > EACH_FRAME_UP_TO * rest.to_f32() { rest *= 2 }
+        while rest < LONGEST_REST && near > EACH_FRAME_UP_TO * wind.length() * rest.to_f32() { rest *= 2 }
         let due = w.leafy[i].stale || (!still && !(calm && w.calm) && (w.turns + i) % rest == 0)
         if due {
             for p in w.leafy[i].parts { b.blown.push(p) }
