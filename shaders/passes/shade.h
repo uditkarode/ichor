@@ -1,3 +1,10 @@
+// About how much light there is in the shade, over that in the sun.
+float shade_share(FRAME, float3 sun) {
+    // The sky, what the street sends back, and what is too dim for the picture to show.
+    float bright = luminance(sun), rest = PI * luminance(float3(F.state[0].above)) + 0.15f * bright + 0.3f / max(F.state[0].exposure, 1e-9f);
+    return rest / (rest + bright);
+}
+
 // Puts the light of a pixel together: what it gives off, the sun, and the paths.
 KERNEL(shade) {
     uint at = pixel_index(F, px);
@@ -8,7 +15,8 @@ KERNEL(shade) {
         float3 v = normalize(F.camera_position - float3(x.p)), light = max(unpack_signed_light(F.paths[at].color), float3(0.0f)), ng = unpack_direction(x.ng);
         Pixel y = F.surfaces[at];
         if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(x, v) / pixel_white(y, normalize(F.camera_position - float3(y.p))), float3(2.0f));
-        if (F.sun_illuminance.x > 0.0f) {
+        float3 sun = sun_at(F, x.p);
+        if (max3(sun) > 0.0f) {
             Brdf m = pixel_brdf(x, v);
             float3 d = sun_sample(F, random2(rng));
             float pdf;
@@ -22,13 +30,24 @@ KERNEL(shade) {
                 if (front && trace_visible(F, offset_origin(at_, ng), d, 1e6f, rng)) sum += under;
                 else if (dot(d, ng) < 0.3f) sum += m.diffuse * skin_glow(F, at_, ng, d, rng);
                 if (max3(film) > 1e-4f && trace_visible(F, offset_origin(x.p, ng), d, 1e6f, rng)) sum += film;
-                light += sum * float3(F.state[0].sun);
-            } else if ((front || m.back > 0.0f) && max3(f) > 0.0f && trace_visible(F, offset_origin(x.p, front ? ng : -ng), d, 1e6f, rng)) light += f * float3(F.state[0].sun);
-            if (F.tune0 > 0.0f) {
-                float r = max3(f) > 0.0f ? luminance(light - before) / max(luminance(f * float3(F.state[0].sun)), 1e-9f) * abs(dot(d, m.nd)) : 0.0f;
-                float4 g = tex_read(F.diffuse, px);
-                tex_write(F.diffuse_out, px, float4(g.rgb * mix(F.tune0, 1.0f, saturate(r)), g.a));
-            }
+                light += sum * sun;
+            } else if ((front || m.back > 0.0f) && max3(f) > 0.0f && trace_visible(F, offset_origin(x.p, front ? ng : -ng), d, 1e6f, rng)) light += f * sun;
+            // In the soft edge of a shadow a ray meets the sun by chance. There its average over the last frames is used.
+            float seen = max3(f) > 0.0f ? saturate(luminance(light - before) / max(luminance(f * sun), 1e-9f)) : 0.0f;
+            uint from = F.past[at] & PAST_PIXEL;
+            float calm = from == PAST_PIXEL ? seen : mix(F.sunlit_before[from], seen, 0.15f), soft = saturate(min(calm, 1.0f - calm) * 5.0f);
+            F.sunlit[at] = calm;
+            seen = mix(seen, calm, soft);
+            if ((pixel_flags(x) & MATERIAL_SKIN) == 0u) light = before + f * sun * seen;
+            // The denoiser keeps edges that its guides have. With the sun's visibility in them, thin shadows stay sharp, and
+            // what is in the shade keeps its grain.
+            float r = seen * abs(dot(d, m.nd));
+            float dark = shade_share(F, sun);
+            float4 a = tex_read(F.diffuse, px), b = tex_read(F.specular, px);
+            // What a mirror shows is about as bright as the shade, whether the sun is on it or not.
+            float mirror = max(smoothstep(0.45f, 0.2f, pixel_roughness(x)), smoothstep(0.3f, 1.0f, dark)), least = dark * saturate(max3(b.rgb) * 4.0f - 0.3f);
+            tex_write(F.diffuse_out, px, float4(a.rgb * mix(dark, 1.0f, r), a.a));
+            tex_write(F.specular_out, px, float4(b.rgb * mix(mix(least, 1.0f, r), dark, mirror), b.a));
         }
         color += light * unpack_color(F.through[at]).rgb;
     }

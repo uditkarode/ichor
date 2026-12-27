@@ -1,0 +1,145 @@
+/// The cast: skeletons, and the clips that fit them.
+namespace ichor.people
+
+/// A clip and what is measured on it.
+pub struct Move {
+    pub clip: ichor.scene.Clip
+    /// The part of the clip at which the left foot is farthest ahead.
+    lead: f32 = 0.0
+    /// Whether the lips move in it.
+    speaks: bool = false
+}
+
+/// The bones that are moved beside the clips.
+struct Body { root: u64, arm: Vec<u64>, spine1: u64, spine2: u64, neck: u64, head: u64, clavicles: [u64; 2], legs: [[u64; 4]; 2], hand: u64, phone: u64, cup: u64 }
+
+pub struct Kind {
+    pub name: str
+    pub skeleton: ichor.scene.Skeleton
+    pub woman: bool
+    face: Face
+    body: Body
+    /// For each clip, which of its tracks moves each bone.
+    tracks: Vec<Vec<u32>>
+    /// The first pose of each clip.
+    first: Vec<Vec<ichor.scene.Pose>>
+    /// Where the left eye looks at rest, in the space of the head, and how high the balls of the feet are.
+    ahead: math.Vec3
+    ball: f32
+}
+
+pub struct Cast { pub kinds: Vec<Kind> = [], pub moves: Vec<Move> = [] }
+
+/// Which clips are for women and which are for men.
+fn is_for(clip: str, woman: bool) -> bool { !(clip.starts_with("f_") || clip.starts_with("m_")) || clip.starts_with(if woman { "f_" } else { "m_" }) }
+
+/// Turn and place of each bone in the space of the figure. Only things in hands have another size.
+struct Frames { turns: Vec<math.Quat>, at: Vec<math.Vec3> }
+
+fn frames(s: ichor.scene.Skeleton, poses: [ichor.scene.Pose]) -> Frames {
+    let out = Frames { turns: Vec.with_capacity(poses.len()), at: Vec.with_capacity(poses.len()) }
+    for i in 0..poses.len() {
+        if s.parents[i] == ichor.scene.NO_BONE {
+            out.turns.push(poses[i].turn)
+            out.at.push(poses[i].at)
+        } else {
+            let p = s.parents[i].to_u64()
+            let turn = out.turns[p]
+            let at = out.at[p].add(turn.mul_vec3(poses[i].at))
+            out.turns.push(turn.mul(poses[i].turn))
+            out.at.push(at)
+        }
+    }
+    out
+}
+
+/// Takes the way out of a clip that walks away from its start, so that it stays in place.
+priv fn stay_in_place(mut c: ichor.scene.Clip) {
+    let bones = c.names.len()
+    let last = c.poses.len() / bones - 1
+    let root: u64 = 0
+    for i in 0..bones { if c.names[i] == "Root" { root = i } }
+    let way = c.poses[last * bones + root].at.sub(c.poses[root].at)
+    for k in 0..=last {
+        let done = k.to_f32() / std.num.max(last, 1).to_f32()
+        c.poses[k * bones + root].at = c.poses[k * bones + root].at.sub(math.Vec3.new(way.x * done, 0.0, way.z * done))
+    }
+}
+
+/// A cast without kinds. Add the clips first.
+pub fn Cast.new(move clips: Vec<ichor.scene.Clip>) -> Cast {
+    let out = Cast {}
+    for c in clips {
+        let own = c.clone()
+        if own.speed > 0.0 { stay_in_place(mut own) }
+        let bones = own.names.len()
+        let most: f32 = 0.0
+        for i in 0..bones {
+            if own.names[i] != "MBottomLip" { continue }
+            let k = i
+            while k < own.poses.len() {
+                most = std.f32.max(most, own.poses[k].at.distance(own.poses[i].at))
+                k += bones
+            }
+        }
+        out.moves.append_move([Move { clip: move own, speaks: most > 0.0015 }])
+    }
+    out
+}
+
+/// Adds a kind of person.
+pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) {
+    let woman = name.contains("Female")
+    // The right arm, from below the shoulder to the fingers.
+    let arm: Vec<u64> = []
+    let first_of_arm = place_of(skeleton, "R UpperArm")
+    for i in 0..skeleton.names.len() { if i == first_of_arm || arm.contains(skeleton.parents[i].to_u64()) { arm.push(i) } }
+    let body = Body {
+        root: place_of(skeleton, "Root"), arm: move arm, spine1: place_of(skeleton, "Spine1"), spine2: place_of(skeleton, "Spine2"), neck: place_of(skeleton, "Neck"), head: place_of(skeleton, "Head"), clavicles: [place_of(skeleton, "L Clavicle"), place_of(skeleton, "R Clavicle")]
+        legs: [[place_of(skeleton, "L Thigh"), place_of(skeleton, "L Calf"), place_of(skeleton, "L Foot"), place_of(skeleton, "L Toe0")], [place_of(skeleton, "R Thigh"), place_of(skeleton, "R Calf"), place_of(skeleton, "R Foot"), place_of(skeleton, "R Toe0")]]
+        hand: place_of(skeleton, "R Hand"), phone: place_of(skeleton, "Phone"), cup: place_of(skeleton, "Cup")
+    }
+    let tracks: Vec<Vec<u32>> = [skeleton.tracks(m.clip) for m in c.moves]
+    let first: Vec<Vec<ichor.scene.Pose>> = [c.moves[i].clip.at(skeleton, tracks[i], 0.0) for i in 0..c.moves.len()]
+    // The ball of a foot rests where the first clip that stands has it.
+    let ball: f32 = 0.01
+    for i in 0..c.moves.len() { if c.moves[i].clip.name.ends_with("idle_neutral_01") && is_for(c.moves[i].clip.name, woman) && !c.moves[i].clip.name.contains("sit") { ball = frames(skeleton, first[i]).at[body.legs[0][3]].y } }
+    let face = Face.new(skeleton)
+    let ahead = skeleton.rest[face.eyes[0]].turn.mul_vec3(math.Vec3.X)
+    for i in 0..c.moves.len() {
+        if !is_for(c.moves[i].clip.name, woman) || c.moves[i].clip.speed <= 0.0 { continue }
+        let most = -std.f32.INFINITY
+        for k in 0..60 {
+            let t = k.to_f32() / 60.0
+            let f = frames(skeleton, c.moves[i].clip.at(skeleton, tracks[i], t * c.moves[i].clip.seconds))
+            let ahead_by = f.at[body.legs[0][2]].z - f.at[body.legs[1][2]].z
+            if ahead_by > most {
+                most = ahead_by
+                c.moves[i].lead = t
+            }
+        }
+    }
+    c.kinds.push(Kind { name: name.clone(), skeleton: skeleton.clone(), woman, face, body, tracks, first, ahead, ball })
+}
+
+/// The clip of that name for someone of this kind.
+pub fn Cast.find(c: Cast, kind: u64, name: str) -> Option<u64> {
+    let own = if c.kinds[kind].woman { "f_$name" } else { "m_$name" }
+    for i in 0..c.moves.len() { if c.moves[i].clip.name == own || c.moves[i].clip.name == name { return .Some(i) } }
+    .None
+}
+
+/// Those of the named clips that there are for this kind.
+fn Cast.some(c: Cast, kind: u64, names: [str]) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for n in names { if c.find(kind, n) is .Some(i) { out.push(i) } }
+    out
+}
+
+/// The pose of a clip with the face as far from rest as the clip moves it.
+fn Cast.pose(c: Cast, kind: u64, clip: u64, seconds: f32) -> Vec<ichor.scene.Pose> {
+    let k = c.kinds[kind]
+    let out = c.moves[clip].clip.at(k.skeleton, k.tracks[clip], seconds)
+    k.face.calm(k.skeleton.rest, k.first[clip], mut out)
+    out
+}

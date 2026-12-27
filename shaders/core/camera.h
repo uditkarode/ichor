@@ -33,7 +33,8 @@ float3 place_of_hit_before(FRAME, Hit h, float3 p) {
     Placement b = F.placements_before[h.instance - F.first_mover];
     uint3 v = triangle_vertices(F, F.instances[h.instance], h.primitive);
     float3 p0, p1, p2;
-    if (h.instance >= F.first_figure) {
+    // Vertices that move on their own come after all others.
+    if (v.x >= F.first_bent) {
         v -= F.first_bent;
         p0 = F.positions_before[v.x];
         p1 = F.positions_before[v.y];

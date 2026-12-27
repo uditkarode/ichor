@@ -71,6 +71,8 @@ pub shareable extern service Mtl {
     @objc("gpuResourceID") fn handle(o: Obj) -> u64
     @objc("texture2DDescriptorWithPixelFormat:width:height:mipmapped:") fn texture_desc(c: Cls, f: u64, w: u64, h: u64, mips: bool) -> Obj
     @objc("setMipmapLevelCount:") fn set_mips(o: Obj, n: u64)
+    @objc("setTextureType:") fn set_texture_type(o: Obj, n: u64)
+    @objc("setDepth:") fn set_depth(o: Obj, n: u64)
     @objc("setUsage:") fn set_usage(o: Obj, n: u64)
     @objc("setStorageMode:") fn set_storage(o: Obj, n: u64)
     @objc("newTextureWithDescriptor:") fn new_texture(d: Obj, desc: Obj) -> Option<Obj>

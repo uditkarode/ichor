@@ -39,20 +39,40 @@ KERNEL(sky_multiple) {
 }
 
 KERNEL(sky_map) {
-    float3 d = sky_direction((float2(px) + 0.5f) / tex_size(F.sky)), sun = F.sun_direction, through;
+    float3 d = sky_direction((float2(px) + 0.5f) / tex_size(F.sky)), through;
     float3 p = float3(0.0f, GROUND_RADIUS + 0.05f, 0.0f);
     float ground = sphere_exit(p, d, GROUND_RADIUS);
     bool down = ground > 0.0f && d.y < 0.0f;
-    float3 c = scatter_air(F, p, d, sun, down ? ground : sphere_exit(p, d, TOP_RADIUS), 32, through);
-    if (down) c += through * sun_transmittance(F, p, sun) * saturate(sun.y) * 0.2f * INV_PI;
+    float3 c = float3(0.0f);
+    for (int i = 0; i < 2; i++) {
+        float3 sun = i == 0 ? F.day_direction : F.moon_direction, light = i == 0 ? F.day_illuminance : F.moon_illuminance;
+        c += scatter_air(F, p, d, sun, down ? ground : sphere_exit(p, d, TOP_RADIUS), 32, through) * light;
+        if (down) c += through * sun_transmittance(F, p, sun) * light * (saturate(sun.y) * 0.2f * INV_PI);
+    }
     float3 night = float3(0.35f, 0.55f, 1.0f) * mix(1.0f, 0.4f, saturate(d.y)) * F.night;
-    tex_write(F.sky_out, px, float4(min(c * F.sun_illuminance + (down ? 0.3f : 1.0f) * night, float3(60000.0f)), 1.0f));
+    tex_write(F.sky_out, px, float4(min((c + (down ? 0.3f : 1.0f) * night) * SKY_SCALE, float3(60000.0f)), 1.0f));
 }
 
-// Values that all pixels share: the sun as it arrives at the ground, and empty lists.
+// Values that all pixels share: the sun as it arrives at the ground, what clouds need to know, and empty lists.
 KERNEL_LINE(prepare) {
     F.lists[LIST_EXPLORE].count = F.lists[LIST_PANES].count = F.lists[LIST_PATHS].count = F.lists[LIST_LOOK].count = F.lists[LIST_LAMPS].count = F.lists[LIST_SHARE].count = 0u;
     float3 p = float3(0.0f, GROUND_RADIUS + 0.05f, 0.0f);
     F.state[0].sun = packed_float3(sun_transmittance(F, p, F.sun_direction) * F.sun_illuminance);
+    // Single clouds take in light from the whole sky, and a closed cover takes it in like a level surface.
+    float3 up = float3(0.0f);
+    float level = smoothstep(0.65f, 1.0f, F.clouds);
+    for (int i = 0; i < 32; i++) {
+        float z = (float(i) + 0.5f) / 32.0f, r = sqrt(1.0f - z * z), phi = float(i) * 2.39996323f;
+        up += clear_sky(F, float3(r * cos(phi), z, r * sin(phi))) * (mix(1.0f, 2.0f * z, level) / 32.0f);
+    }
+    F.state[0].above = packed_float3(up);
+    // The ground gives back a fifth of its light. At night it glows with the lamps of the city.
+    float3 lit = float3(F.state[0].sun) * (max(F.sun_direction.y, 0.0f) * (1.0f - 0.85f * F.clouds)) + PI * up;
+    F.state[0].below = packed_float3(lit * (0.2f * INV_PI) + F.emission * 8e-5f);
+    float sunny = 0.0f;
+    for (int i = 0; i < 5; i++) sunny += 0.2f * cloud_shadow(F, F.camera_position + float3(i == 1 ? 25.0f : i == 2 ? -25.0f : 0.0f, 0.0f, i == 3 ? 25.0f : i == 4 ? -25.0f : 0.0f));
+    float change = F.delta_time > 0.0f && F.relight == 0u ? abs(sunny - F.state[0].sunny) / F.delta_time : 0.0f;
+    F.state[0].fading = max(change, F.state[0].fading * exp(-F.delta_time));
+    F.state[0].sunny = sunny;
     tex_write(F.exposure_out, uint2(0u, 0u), float4(F.state[0].exposure));
 }

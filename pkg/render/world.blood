@@ -47,8 +47,22 @@ pub struct World {
     pub bones: ichor.gpu.Buffer
     pub bone_count: u32
     priv all_bones: Vec<u32>
-    /// Where the vertices of figures were in the last frame.
+    /// For each vertex that the wind moves on its own, how it does: see `ichor.scene.BLOWN_WORDS`. They follow those of
+    /// the figures.
+    pub blown: ichor.gpu.Buffer
+    pub first_blown: u32
+    /// Where the vertices of figures, and then those that the wind moves, were in the last frame.
     pub positions_before: ichor.gpu.Buffer
+    /// Lamps that the wind moves come after all other lights.
+    pub first_loose_light: u32
+    priv swingers: Vec<Swinging>
+    priv leafy: Vec<Leafy>
+    /// Where each instance of the scene is in `instances`.
+    priv places: Vec<u32>
+    /// Frames since the start, which say whose turn it is to bend.
+    priv turns: u64
+    /// Whether all leaves are where they are without wind.
+    priv calm: bool
     priv levels: Vec<Level>
     priv figures: Vec<Bender>
     /// What the instances are called and where they were when the scene was loaded.
@@ -63,8 +77,23 @@ priv struct Level { movers: (u64, u64), bent: (u32, u32), meshes: Vec<ichor.gpu.
 /// A figure with its levels as a range. `was` and `stood` are its bones and its place in the last frame.
 priv struct Bender { levels: (u64, u64), first_bone: u32, bones: Vec<u32>, was: Vec<u32>, to_world: math.Transform, stood: math.Transform, shown: bool, level: u64 }
 
-/// What has to be bent for a frame: vertices, as their first one and how many there are, and the structures around them.
-pub struct Bending { pub vertices: Vec<(u32, u32)>, pub meshes: Vec<ichor.gpu.Accel> }
+/// What has to be bent for a frame: vertices of figures, as their first one and how many there are, meshes in the wind, and
+/// the structures around them, with those of figures first. `held` are vertices that moved in the last frame and rest now.
+pub struct Bending { pub vertices: Vec<(u32, u32)>, pub blown: Vec<ichor.scene.Blown>, pub held: Vec<(u32, u32)>, pub meshes: Vec<ichor.gpu.Accel>, pub figure_meshes: u64, pub lights_move: bool }
+
+/// Something that turns in the wind: its movers, and where each is at rest.
+priv struct Swinging { how: ichor.scene.Swinger, first_mover: u64, rest: Vec<math.Transform> }
+
+/// A structure whose vertices move with the wind. `users` are balls around the places that show it.
+priv struct Leafy { parts: Vec<ichor.scene.Blown>, mesh: ichor.gpu.Accel, users: Vec<(math.Vec3, f32)>, stale: bool, moved: bool }
+
+/// Meters for each meter a second of wind, as they look at a field of view of 90 degrees, up to which leaves move in each
+/// frame. Twice as far away they move in every second one, and so on, which keeps their steps shorter than a pixel.
+priv const EACH_FRAME_UP_TO: f32 = 1.1
+priv const LONGEST_REST: u64 = 16
+
+/// One structure among those that are fitted again, or among the others.
+@derive(Copy) priv struct Structure { soft: bool, index: u32 }
 
 /// Meters, as they look at a field of view of 90 degrees, up to which a figure is drawn in detail 0, 1 and so on.
 priv const DETAIL_UP_TO: [f32; 2] = [1.6, 5.0]
@@ -227,7 +256,7 @@ pub fn World.place_figure(mut w: World, figure: u64, to_world: math.Transform, b
 
 /// Picks the detail of each figure for a camera at `eye`, and returns what has to be bent.
 pub fn World.settle_figures(mut w: World, eye: math.Vec3, fov_y: f32) -> Bending {
-    let out = Bending { vertices: [], meshes: [] }
+    let out = Bending { vertices: [], blown: [], held: [], meshes: [], figure_meshes: 0, lights_move: false }
     let all = w.all_bones.len() / 2
     let zoom = std.f32.tan(fov_y * 0.5)
     for i in 0..w.figures.len() {
@@ -262,7 +291,56 @@ pub fn World.settle_figures(mut w: World, eye: math.Vec3, fov_y: f32) -> Bending
         w.figures[i].was = bones
         w.figures[i].stood = to_world
     }
+    out.figure_meshes = out.meshes.len()
     out
+}
+
+/// Turns what the wind turns, and adds the leaves whose turn it is to what has to be bent. `wind` is in meters a second,
+/// and `way` is how far it has carried the gusts.
+pub fn World.settle_wind(mut w: World, mut b: Bending, c: Camera, aspect: f32, wind: math.Vec3, way: math.Vec3, time: f32, still: bool) {
+    for i in 0..w.swingers.len() {
+        let to = w.swingers[i].how.at(wind, way, time)
+        for k in 0..w.swingers[i].rest.len() {
+            let now = to.mul(w.swingers[i].rest[k])
+            let m = w.swingers[i].first_mover + k
+            if w.movers[m].now != now && w.first_loose_light < w.light_count { b.lights_move = true }
+            w.movers[m].now = now
+        }
+    }
+    let calm = wind.length_sq() == 0.0
+    let zoom = std.f32.tan(c.fov_y * 0.5)
+    // The cosine of half the angle between the picture's corners.
+    let wide = 1.0 / std.f32.sqrt(1.0 + zoom * zoom * (1.0 + aspect * aspect))
+    let forward = c.forward.normalize_or_zero()
+    for i in 0..w.leafy.len() {
+        let near: f32 = 1.0e30
+        for (at, radius) in w.leafy[i].users {
+            let d = at.sub(c.eye)
+            let far_ = d.length()
+            let seen = d.dot(forward) > far_ * wide - radius
+            near = std.f32.min(near, std.f32.max(far_ - radius, 0.0) * (if seen { zoom } else { 4.0 * zoom }))
+        }
+        let rest: u64 = 1
+        while rest < LONGEST_REST && near > EACH_FRAME_UP_TO * wind.length() * rest.to_f32() { rest *= 2 }
+        let due = w.leafy[i].stale || (!still && !(calm && w.calm) && (w.turns + i) % rest == 0)
+        if due {
+            for p in w.leafy[i].parts { b.blown.push(p) }
+            b.meshes.push(w.leafy[i].mesh)
+        } else if w.leafy[i].moved { for p in w.leafy[i].parts { b.held.push((p.first, p.vertices)) } }
+        w.leafy[i].moved = due
+        w.leafy[i].stale = calm != w.calm && !due
+    }
+    w.calm = calm
+    w.turns += 1
+}
+
+/// Where an instance of the scene is in `instances`.
+pub fn World.place_of(w: World, instance: u32) -> u32 { w.places[instance.to_u64()] }
+
+/// Lets the next frame put all leaves where they belong, as the first one did.
+pub fn World.start_over(mut w: World) {
+    w.turns = 0
+    for i in 0..w.leafy.len() { w.leafy[i].stale = true }
 }
 
 /// Hands the movers' places to the graphics card, as the first thing that a frame does. Frames that are on their way at
@@ -302,6 +380,12 @@ pub fn World.settle(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, tur
     ])
 }
 
+/// The triangles of a mesh in its own space.
+priv fn own_geometry(s: ichor.scene.Scene, m: u32, positions: ichor.gpu.Buffer, indices: ichor.gpu.Buffer) -> ichor.gpu.TriangleGeometry {
+    let mesh = s.meshes[m.to_u64()]
+    ichor.gpu.TriangleGeometry { positions, first_vertex: mesh.first_vertex, indices, first_index: mesh.first_index, triangles: mesh.triangles, opaque: !kind_of(s, mesh).has_holes() }
+}
+
 pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limit: u32, shaders: str) -> World needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed, ichor.scene.BadFile } {
     let list: Vec<ichor.gpu.Texture> = Vec.with_capacity(s.textures.len())
     let handles: Vec<u32> = []
@@ -315,6 +399,9 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
     let textures = upload(dev, handles)?
     let materials = upload(dev, material_words(s.materials))?
     add_proxies(dev, mut s, textures, materials, shaders)?
+    let windy = s.find_windy()
+    let sways: Vec<bool> = std.Vec.filled(s.instances.len(), false)
+    for b in windy.swingers { for i in b.instances { sways[i.to_u64()] = true } }
     let positions = upload(dev, s.positions)?
     let indices = upload(dev, s.indices)?
 
@@ -326,7 +413,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         let first = order.len()
         for n in 0..s.instances.len() {
             let o = s.instances[n].object.to_u64()
-            if s.objects[o].moves || s.objects[o].bends { continue }
+            if s.objects[o].moves || s.objects[o].bends || sways[n] { continue }
             if kind_of(s, s.meshes[s.instances[n].mesh.to_u64()]) == k { order.push(n) }
         }
         if order.len() > first {
@@ -340,9 +427,9 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
     let first_mover = order.len()
     let first_group = groups.len()
     let movers: Vec<Mover> = []
-    let mover_part: Vec<u32> = []
+    let mover_part: Vec<Structure> = []
     let part_of: Map<u32, u32> = Map.new()
-    let moving_meshes: Vec<u32> = []
+    let moving_meshes: Vec<Vec<u32>> = []
     let group_movers: Vec<u64> = []
     for i in s.movers() {
         let instance = s.instances[i.to_u64()]
@@ -350,20 +437,73 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         let part = match part_of.get_view(instance.mesh) { .Some(v) => v.to_owned(), .None => parts.len().to_u32() }
         if part.to_u64() == parts.len() {
             parts.push(1)
-            moving_meshes.push(instance.mesh)
+            moving_meshes.push([instance.mesh])
             part_of.insert(instance.mesh, part)
         }
         groups.push(order.len().to_u32())
-        mover_part.push(part)
+        mover_part.push(Structure { soft: false, index: part })
         group_movers.push(movers.len())
         movers.push(Mover { now: instance.to_world, was: instance.to_world, mask: kind.mask(), shown: true })
         order.push(i.to_u64())
     }
 
+    // What the wind turns has a structure for each kind of its parts and each place that they have. Those that are made of
+    // the same meshes share it.
+    let soft_parts: Vec<Vec<u32>> = []
+    let leafy: Vec<Leafy> = []
+    let swingers: Vec<Swinging> = []
+    for b in windy.swingers {
+        let first = movers.len()
+        let rests: Vec<math.Transform> = []
+        for i in b.instances { if !rests.contains(s.instances[i.to_u64()].to_world) { rests.push(s.instances[i.to_u64()].to_world) } }
+        for rest in rests {
+            for k in KINDS {
+                for soft in [false, true] {
+                    let from_ = order.len()
+                    let meshes: Vec<u32> = []
+                    for i in b.instances {
+                        let instance = s.instances[i.to_u64()]
+                        let mesh = s.meshes[instance.mesh.to_u64()]
+                        if instance.to_world != rest || kind_of(s, mesh) != k || (mesh.first_vertex >= windy.first_vertex) != soft { continue }
+                        order.push(i.to_u64())
+                        movers.push(Mover { now: rest, was: rest, mask: k.mask(), shown: true })
+                        meshes.push(instance.mesh)
+                    }
+                    if meshes.len() == 0 { continue }
+                    groups.push(from_.to_u32() | (if k.has_holes() { HAS_HOLES } else { 0 }))
+                    group_movers.push(movers.len() - meshes.len())
+                    let known = if soft { soft_parts } else { moving_meshes }
+                    let n: u64 = 0
+                    while n < known.len() && known[n] != meshes { n += 1 }
+                    let new = n == known.len()
+                    if soft {
+                        if new { leafy.push(Leafy { parts: [p for p in windy.blown if meshes.contains(p.mesh)], mesh: ichor.gpu.Accel {}, users: [], stale: true, moved: false }) }
+                        let box = s.bounds(s.instances[order[from_]])
+                        for i in from_..order.len() {
+                            let more = s.bounds(s.instances[order[i]])
+                            box = box.expand(more.min).expand(more.max)
+                        }
+                        leafy[n].users.push((box.center(), box.max.distance(box.min) * 0.5))
+                        mover_part.push(Structure { soft, index: n.to_u32() })
+                        if new { soft_parts.push(meshes) }
+                    } else {
+                        if new {
+                            parts.push(meshes.len().to_u32())
+                            moving_meshes.push(meshes)
+                        }
+                        mover_part.push(Structure { soft, index: (parts.len() - moving_meshes.len() + n).to_u32() })
+                    }
+                }
+            }
+        }
+        swingers.push(Swinging { how: ichor.scene.Swinger { instances: [i for i in b.instances], ..b }, first_mover: first, rest: [movers[m].now for m in first..movers.len()] })
+    }
+
     // Each figure has one structure for its solid parts and one for its hair.
     let first_figure = order.len()
     let levels: Vec<Level> = []
-    let level_parts: Vec<(u64, Vec<u64>)> = []
+    let first_level_part = soft_parts.len()
+    let level_of: Vec<u64> = []
     let figures: Vec<Bender> = []
     for f in s.figures {
         let first_level = levels.len()
@@ -387,8 +527,9 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
                 if order.len() == from_ { continue }
                 groups.push(from_.to_u32() | (if k.has_holes() { HAS_HOLES } else { 0 }))
                 group_movers.push(movers.len() - (order.len() - from_))
-                mover_part.push((parts.len() + level_parts.len()).to_u32())
-                level_parts.push((levels.len(), [order[i] for i in from_..order.len()]))
+                mover_part.push(Structure { soft: true, index: soft_parts.len().to_u32() })
+                level_of.push(levels.len())
+                soft_parts.push([s.instances[order[i]].mesh for i in from_..order.len()])
             }
             levels.push(Level { movers: (first, movers.len()), bent: (low, high - low), meshes: [] })
         }
@@ -398,6 +539,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
     let instances: Vec<u32> = Vec.with_capacity(order.len() * INSTANCE_WORDS)
     let transforms: Vec<u32> = Vec.with_capacity(order.len() * 12)
     let refs: Vec<u32> = []
+    let first_loose_light: u32 = 0
     for n in 0..order.len() {
         let i = s.instances[order[n]]
         let mesh = s.meshes[i.mesh.to_u64()]
@@ -407,7 +549,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         instances.push(mesh.first_index)
         instances.push(mesh.first_vertex)
         instances.push(mesh.material)
-        if s.materials[mesh.material.to_u64()].glows() && !mesh.proxy && n < first_mover {
+        if s.materials[mesh.material.to_u64()].glows() && !mesh.proxy && (n < first_mover || sways[order[n]]) {
             instances.push((refs.len() / 2).to_u32())
             for p in 0..mesh.triangles {
                 refs.push(n.to_u32())
@@ -416,8 +558,11 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         } else {
             instances.push(NO_LIGHT)
         }
+        if n < first_mover { first_loose_light = (refs.len() / 2).to_u32() }
     }
 
+    let places: Vec<u32> = std.Vec.filled(s.instances.len(), 0u32)
+    for n in 0..order.len() { places[order[n]] = n.to_u32() }
     let facet_counts: Vec<u32> = Vec.with_capacity(order.len())
     let first_facet: Vec<u32> = Vec.with_capacity(order.len())
     let facet_total: u32 = 0
@@ -443,20 +588,12 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
             transform: n.to_u32()
         })
     }
-    for m in moving_meshes {
-        let mesh = s.meshes[m.to_u64()]
-        geometries.push(ichor.gpu.TriangleGeometry { positions, first_vertex: mesh.first_vertex, indices, first_index: mesh.first_index, triangles: mesh.triangles, opaque: true })
-    }
+    for list in moving_meshes { for m in list { geometries.push(own_geometry(s, m, positions, indices)) } }
     let meshes = ichor.gpu.Gpu.build_meshes(dev, geometries, parts)?
-    for x in level_parts {
-        let (level, p) = x
-        let list: Vec<ichor.gpu.TriangleGeometry> = []
-        for n in p {
-            let mesh = s.meshes[s.instances[n].mesh.to_u64()]
-            list.push(ichor.gpu.TriangleGeometry { positions, first_vertex: mesh.first_vertex, indices, first_index: mesh.first_index, triangles: mesh.triangles, opaque: !kind_of(s, mesh).has_holes() })
-        }
+    for n in 0..soft_parts.len() {
+        let list = [own_geometry(s, m, positions, indices) for m in soft_parts[n]]
         let a = ichor.gpu.Gpu.new_bending_mesh(dev, list)?
-        levels[level].meshes.push(a)
+        if n < first_level_part { leafy[n].mesh = a } else { levels[level_of[n - first_level_part]].meshes.push(a) }
         meshes.push(a)
     }
     ichor.gpu.Gpu.free_buffer(dev, transform_buffer)
@@ -467,7 +604,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
     }
     for g in 0..group_movers.len() {
         let m = movers[group_movers[g]]
-        push_placement(mut placements, m.now, m.mask, mover_part[g])
+        push_placement(mut placements, m.now, m.mask, mover_part[g].index + (if mover_part[g].soft { parts.len().to_u32() } else { 0 }))
     }
     let mover_instances: Vec<u32> = [instances[i] for i in first_mover * INSTANCE_WORDS..instances.len()]
     let mover_placements: Vec<u32> = [placements[i] for i in first_group * PLACEMENT_WORDS..placements.len()]
@@ -509,7 +646,15 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         bent: upload(dev, s.bent)?
         bones: ichor.gpu.Gpu.new_buffer(dev, bone_words * 4, .Private)?
         all_bones: [0 for _ in 0..bone_words]
-        positions_before: ichor.gpu.Gpu.new_buffer(dev, s.bent.len() / ichor.scene.BENT_WORDS * 12, .Private)?
+        blown: upload(dev, windy.words)?
+        first_blown: windy.first_vertex
+        positions_before: ichor.gpu.Gpu.new_buffer(dev, (s.vertex_count() - s.first_bent.to_u64()) * 12, .Private)?
+        first_loose_light
+        swingers
+        leafy
+        places
+        turns: 0
+        calm: false
         levels
         figures
         bone_count: std.num.max(s.bones, 1)

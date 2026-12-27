@@ -24,5 +24,5 @@ KERNEL(bloom_up) {
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) c += bloom_from(F, push.a + 2u, uv + float2(float(x), float(y)) * d) * (float((2 - abs(x)) * (2 - abs(y))) / 16.0f);
     }
-    tex_write(F.bloom_images[push.a].t, px, float4(mix(tex_read(F.bloom_images[push.a].t, px).rgb, c, 0.62f), 1.0f));
+    tex_write(F.bloom_images[push.a].t, px, float4(mix(tex_read(F.bloom_images[push.a].t, px).rgb, c, 0.68f), 1.0f));
 }

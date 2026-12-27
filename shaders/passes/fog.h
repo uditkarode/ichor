@@ -33,7 +33,8 @@ KERNEL(smooth_fog) {
             int2 p = int2(px) + int2(x, y);
             if (p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y) continue;
             float4 c = tex_read(F.fog_now, uint2(p));
-            float w = exp(-float(x * x + y * y) * 0.14f) * exp(-abs(c.a - own.a) / (0.1f * own.a + 0.1f));
+            // Lone bright specks weigh little, after Karis 2013.
+            float w = exp(-float(x * x + y * y) * 0.14f) * exp(-abs(c.a - own.a) / (0.1f * own.a + 0.1f)) / (luminance(c.rgb) * F.state[0].exposure + 0.01f);
             sum += c.rgb * w;
             weight += w;
         }

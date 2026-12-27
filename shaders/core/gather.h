@@ -43,7 +43,7 @@ Bounce sharp_bounce(FRAME, float3 dir, Hit h, float cone) {
 }
 
 // Sunlight on a white surface over pi, without what is in the way.
-float3 sun_on(FRAME, float3 n) { return float3(F.state[0].sun) * (saturate(dot(n, F.sun_direction)) * INV_PI); }
+float3 sun_on(FRAME, float3 p, float3 n) { return sun_at(F, p) * (saturate(dot(n, F.sun_direction)) * INV_PI); }
 
 float3 sun_sample(FRAME, float2 u) {
     float3 t, b;
@@ -53,7 +53,7 @@ float3 sun_sample(FRAME, float2 u) {
 
 float3 sun_shadowed(FRAME, float3 p, float3 n, float3 ng, INOUT(uint) rng) {
     if (dot(ng, F.sun_direction) <= 0.0f || F.sun_illuminance.x <= 0.0f || !trace_open(F, offset_origin(p, ng), sun_sample(F, random2(rng)), 1e6f)) return float3(0.0f);
-    return sun_on(F, n);
+    return sun_on(F, p, n);
 }
 
 // The chance to look whether light arrives, by how bright it would be in the picture. By day that spares most rays to lamps.

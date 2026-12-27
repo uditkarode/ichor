@@ -1,0 +1,9 @@
+/// Moves people: clips, steps, glances, blinks, speech and the things in their hands.
+Package {
+    name: "ichor_people"
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep { name: "ichor_scene", caps: [.Fs] }
+    ]
+    caps: [.Fs]
+}

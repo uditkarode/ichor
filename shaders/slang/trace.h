@@ -28,7 +28,8 @@ bool trace_closest(FRAME, Ray r, uint mask, INOUT(uint) rng, OUT(Hit) h) {
         if ((group & HAS_HOLES) == 0u || alpha_stops(F, h.instance, h.primitive, h.bary, h.t, random(rng), mask == MASK_HOLES)) return true;
         r.t_min = h.t * 1.00001f + 1e-5f;
     }
-    return false;
+    // Behind that many leaves there are only more of them.
+    return true;
 }
 
 bool trace_visible(FRAME, float3 origin, float3 dir, float t_max, INOUT(uint) rng) {

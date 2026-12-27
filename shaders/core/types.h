@@ -23,6 +23,14 @@ struct Placement { packed_float3 x, y, z, at; };
 // What a vertex of a figure is made from: a vertex of its rig, and up to four bones with their weights, a byte each.
 struct Bent { uint from_, joints, weights, first_bone; };
 
+// What a vertex that the wind moves is made from: see `ichor.scene.BLOWN_WORDS`.
+struct Blown {
+    packed_float3 pivot;
+    uint from_;
+    uint way;
+    float swing, pace, begin;
+};
+
 struct Material {
     packed_float3 base;
     float cutoff;
@@ -105,6 +113,17 @@ struct State {
     packed_float3 white;
     // The exposure of the last frame, which scales what the light cache was given in it.
     float exposure_before;
+    // One over the distance that the lens is focused on.
+    float focus;
+    // The steepness of the curve from light to picture.
+    float contrast;
+    // How fast clouds change the sunlight around the camera, as a share in a second.
+    float fading;
+    // The mean light from the sky without clouds, and from the ground, for clouds.
+    packed_float3 above;
+    float sunny;
+    packed_float3 below;
+    float pad;
 };
 
 // A triangle whose cover `passes/cutouts.h` measures.

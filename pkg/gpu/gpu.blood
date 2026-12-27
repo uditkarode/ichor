@@ -75,6 +75,8 @@ pub struct Info {
     pub height: u32
     pub format: Format
     pub mips: u32 = 1
+    /// More than one makes a volume.
+    pub depth: u32 = 1
     /// Written by shaders. Otherwise filled once by the CPU.
     pub storage: bool = false
 }

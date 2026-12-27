@@ -3,6 +3,8 @@ namespace ichor.scene
 
 pub struct Object {
     pub name: str
+    /// The name of what it is a part of in its file, or nothing.
+    pub within: str = ""
     /// Whether it can move. The others are merged into the scenery.
     pub moves: bool = false
     /// Whether it is a figure, which takes poses.
