@@ -20,7 +20,7 @@ from scipy.spatial import cKDTree
 from pack import Gltf, load_gltf, picture, to_dds
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-FOLDERS = (ROOT / "assets/people", ROOT / "assets/honore/people")
+FOLDER = ROOT / "assets/people"
 DOWN = np.array([0.0, -1.0, 0.0])
 
 # For people who are near, farther away, and far: which share of the strands there is, how much wider those are, and the
@@ -40,7 +40,7 @@ STYLES = {
     "brushed": dict(way="back", strands=10000, points=7, long=0.062, short=0.016, lift=0.017, wide=0.0009, locks=0.012, clump=0.65, mess=0.16, stand=0.5),
     "straight": dict(way="down", strands=7000, points=11, long=0.20, short=0.20, lift=0.008, wide=0.0011, locks=0.017, clump=0.7, mess=0.08, stand=0.2, bends=True),
     "wavy": dict(way="down", strands=7000, points=14, long=0.16, short=0.16, lift=0.014, wide=0.0011, locks=0.020, clump=0.8, mess=0.2, stand=0.3, wave=(0.006, 0.055), bends=True),
-    "tied": dict(way="down", strands=8000, points=9, long=0.09, short=0.08, lift=0.004, wide=0.0009, locks=0.012, clump=0.5, mess=0.06, stand=0.15, bends=True),
+    "tied": dict(way="tie", strands=8000, points=9, long=0.09, short=0.08, lift=0.004, wide=0.0009, locks=0.012, clump=0.5, mess=0.06, stand=0.15, bends=True),
     "curly": dict(way="out", strands=6500, points=16, long=0.10, short=0.07, lift=0.040, wide=0.0011, locks=0.013, clump=0.85, mess=0.6, stand=0.8, wave=(0.007, 0.024)),
 }
 # Whose hair is how, by the name of the figure. Whoever is not named here has none, or a hat over it.
@@ -48,7 +48,7 @@ PEOPLE = {
     "Male_Adult_02": ("short", dict(way="back", mess=0.25)),
     "Male_Adult_04": ("curly", dict(long=0.05, short=0.03, lift=0.022, wave=(0.004, 0.014))),
     "Male_Adult_05": ("cropped", dict(way="back", long=0.030, short=0.010, lift=0.016)),
-    "Male_Adult_09": ("tied", {}),
+    "Male_Adult_09": ("tied", dict(tie=-0.05)),
     "Male_Adult_12": ("cropped", dict(long=0.007, short=0.006, lift=0.005)),
     "Male_Adult_14": ("cropped", {}),
     "Male_Adult_16": ("cropped", dict(long=0.022, short=0.010, lift=0.012)),
@@ -56,10 +56,10 @@ PEOPLE = {
     "Female_Adult_02": ("tied", {}),
     "Female_Adult_07": ("tied", {}),
     "Female_Adult_08": ("straight", {}),
-    "Female_Adult_15": ("wavy", dict(wave=(0.004, 0.08))),
+    "Female_Adult_15": ("wavy", dict(wave=(0.004, 0.08), back=2.5)),
     "Female_Adult_17": ("tied", {}),
     "Business_Female_02": ("straight", dict(long=0.13, short=0.13)),
-    "Chef_Female_01": ("straight", dict(long=0.09, short=0.09, below=0.03)),
+    "Chef_Female_01": ("straight", dict(long=0.09, short=0.09, hat=True)),
 }
 
 
@@ -180,7 +180,12 @@ def guess_way(s, way, x):
         d = np.array([0.10, 0.0, -1.0]) * (0.35 + high) + DOWN * (1 - high) * smooth((0.05 - r[:, 2:]) / 0.12 + 0.15) * 1.3
     elif way == "down":
         side = np.where(r[:, :1] > x.get("part", 0.0), 1.0, -1.0)
-        d = DOWN + high * side * (1.0, 0, 0) + high * (0, 0, -0.35)
+        d = DOWN + high * side * (1.0, 0, 0) + high * (0, 0, -x.get("back", 0.35))
+    elif way == "tie":
+        # To the place where it is tied together, and down from there.
+        tie = s.middle + (0, x.get("tie", 0.03), -0.115)
+        behind = smooth((tie[2] + 0.015 - p[:, 2:]) / 0.015)
+        d = unit(flat(tie - p, n)) * (1 - behind) + DOWN * behind
     else:
         d = unit(r) * 0.6 + 0.5 * DOWN
     return unit(flat(d, n))
@@ -191,8 +196,6 @@ def groom(s, style, change, rng):
     count, points = x["strands"], x["points"]
     combed = s.flow(guess_way(s, x["way"], x), x.get("follow", 0.85))
     may = s.hair > 0.5
-    if "below" in x:
-        may &= s.pos[:, 1] < s.top - x["below"]
     # Hair thins out towards its edge, so that the hairline is no line.
     w = np.where(may, s.hair / (0.15 + s.hair), 0)
     roots = rng.choice(len(w), count, replace=count > may.sum(), p=w / w.sum())
@@ -228,16 +231,23 @@ def groom(s, style, change, rng):
 
     at, _, near, w = s.around(p)
     d = way_at(near, w, n)
-    out, normals, from_, uv = [p - n * 0.001], [n], [near[:, 0]], [s.uv[near[:, 0]]]
-    q, steps, gone = p.copy(), np.linspace(0, 1, points), np.zeros(count)
+    # Colors come from places with hair alone: a strand keeps its last one where it hangs over skin or cloth.
+    paint = near[np.arange(count), s.hair[near].argmax(1)]
+    out, normals, from_, paints = [p - n * 0.001], [n], [near[:, 0]], [paint]
+    q, steps, gone, live = p.copy(), np.linspace(0, 1, points), np.zeros(count), np.ones(count)
     for k in range(1, points):
-        dt = (steps[k] - steps[k - 1]) * length
+        dt = (steps[k] - steps[k - 1]) * length * live
         d = unit(flat(d * 0.55 + way_at(near, w, normals[-1]) * 0.45, normals[-1]))
         q = q + d * dt[:, None]
         at, m, near, w = s.around(q)
         # Past the end of the surface hair goes on straight and begins to fall.
         off = np.linalg.norm(flat(q - at, m), axis=1)
-        gone = np.maximum(gone, smooth((off - 0.004) / 0.008))[:]
+        gone = np.maximum(gone, smooth((off - 0.004) / 0.008))
+        covered = np.where(gone > 0.5, 0, np.sum(s.hair[near] * w, 1))
+        # It ends soon after the hair does.
+        live = np.minimum(live, np.where(covered < 0.45, x.get("over", 0.3), 1.0))
+        best = near[np.arange(count), s.hair[near].argmax(1)]
+        paint = np.where(covered > 0.6, best, paint)
         m = unit(m * (1 - gone[:, None]) + normals[-1] * gone[:, None])
         d = unit(d + DOWN * 0.25 * gone[:, None])
         q = q - m * (np.clip(np.sum((q - at) * m, 1), -0.01, 0.003) * (1 - gone))[:, None]
@@ -251,8 +261,8 @@ def groom(s, style, change, rng):
         out.append(r)
         normals.append(m)
         from_.append(near[:, 0])
-        uv.append(s.uv[near[:, 0]])
-    line, normals, from_, uv = (np.stack(a, 1) for a in (out, normals, from_, uv))
+        paints.append(paint)
+    line, normals, from_, paints = (np.stack(a, 1) for a in (out, normals, from_, paints))
 
     lead_line = line[chosen][lock]
     beside = (line[:, :1] - lead_line[:, :1]) * 0.32
@@ -263,7 +273,7 @@ def groom(s, style, change, rng):
 
     # Colors along each strand, a little uneven, darker under other hair and at the root.
     img = s.img if s.img.shape[0] <= 1024 else ndimage.uniform_filter(s.img, (3, 3, 0))
-    c = np.stack([img[s.pixels(uv[:, k])] for k in range(points)], 1)
+    c = np.stack([img[s.pixels(s.uv[paints[:, k]])] for k in range(points)], 1)
     c = ndimage.uniform_filter1d(c, max(points // 3, 1), axis=1, mode="nearest")
     c = c * (rng.lognormal(0, 0.13, guides)[lock] * rng.lognormal(0, 0.16, count))[:, None, None]
     below = np.clip(1.0 - layer, 0, 1)[:, None] * (1 - 0.4 * steps)
@@ -340,7 +350,7 @@ def painted(img, size=1024):
     return np.dstack([np.log(ndimage.gaussian_filter(lin, (3, 3, 0)) + 0.01), np.log(fine + 0.02) * 0.7])
 
 
-def hair_of_figure(pos, uv, img, eye):
+def hair_of_figure(pos, uv, img, eye, hat=False):
     """Where there is hair on the head of a figure from Rocketbox, for each vertex. The crown and the face show how hair and
     skin are painted on this person."""
     f = painted(img)
@@ -352,11 +362,16 @@ def hair_of_figure(pos, uv, img, eye):
     back = pos[:, 2] - middle
     crown = (pos[:, 1] > top - 0.06) & (back < -0.01) | (p[:, 1] > 0.02) & (p[:, 1] < 0.08) & (back < -0.06)
     face = (np.abs(p[:, 0]) < 0.06) & (p[:, 1] < 0.03) & (p[:, 1] > -0.07) & (p[:, 2] > -0.02) & (np.abs(p[:, 1] + 0.055) > 0.015)
+    if hat:
+        crown = (p[:, 1] < -0.02) & (p[:, 1] > -0.09) & (back < -0.02)
     far = learn(f, crown, face)
-    # Brows, lips and beards are in front of the ears and below the forehead.
+    if hat:
+        far = np.where((f[:, :3].mean(1) > np.median(f[crown, :3].mean(1)) + 1.2) | (p[:, 1] > 0.05), -1.5, far)
+    # Brows, lips and beards are in front of the ears and below the forehead, and the throat is bare.
     front = smooth((p[:, 2] + 0.045) / 0.02) * smooth((0.045 - p[:, 1]) / 0.02) * smooth((0.075 - np.abs(p[:, 0])) / 0.01)
     ears = (np.abs(p[:, 0]) > 0.062) & (np.abs(p[:, 1] + 0.02) < 0.045) & (np.abs(back - 0.01) < 0.028)
-    far = np.clip(far, -1.5, 1.5) - 3 * front - 0.8 * ears
+    neck = (p[:, 1] < -0.09) & (np.abs(p[:, 0]) < 0.06) & (back > 0.0)
+    far = np.clip(far, -1.5, 1.5) - 3 * front - 0.8 * ears - 3 * neck
     _, near = cKDTree(pos).query(pos, 24)
     return smooth(far[near].mean(1) * 1.5 + 0.5)
 
@@ -401,8 +416,8 @@ def grow(path, figure):
     tris = read(part["indices"]).reshape(-1, 3).astype(np.int64)
     pbr = g["materials"][part["material"]]["pbrMetallicRoughness"]
     img = picture(folder / uri_of(g, pbr["baseColorTexture"]["index"])).convert("RGB")
-    s = Surface(pos, nor, uv, tris, linear(img), hair_of_figure(pos, uv, img, eyes.mean(0)), rng)
     style, change = PEOPLE[figure]
+    s = Surface(pos, nor, uv, tris, linear(img), hair_of_figure(pos, uv, img, eyes.mean(0), change.get("hat", False)), rng)
     strands = groom(s, style, change, rng)
 
     out = Gltf("tools/hair.py")
@@ -464,21 +479,10 @@ def shaded(img, s, much=0.42):
     return Image.fromarray((np.asarray(img) * (1 - much * smooth(covered * 1.6 - 0.6))[..., None]).astype(np.uint8))
 
 
-def source_of(name):
-    """The figure that a figure is made from, which may wear something more."""
-    return next((p for p in PEOPLE if name == p or name.startswith(p + "_")), None)
-
-
 def main():
-    wanted = sys.argv[1:]
-    jobs = []
-    for folder in FOLDERS:
-        for path in sorted(folder.glob("*/*.gltf")):
-            figure = source_of(path.stem)
-            if path.parent.name == path.stem and figure and (not wanted or path.stem in wanted):
-                jobs.append((path, figure))
+    names = sys.argv[1:] or [n for n in PEOPLE if (FOLDER / n).exists()]
     with futures.ProcessPoolExecutor(6) as pool:
-        for line in pool.map(grow, *zip(*jobs)):
+        for line in pool.map(grow, [FOLDER / n / f"{n}.gltf" for n in names], names):
             print(line, flush=True)
 
 
