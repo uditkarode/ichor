@@ -119,9 +119,9 @@ priv const CACHE_SAMPLES: u32 = 4
 /// Cells that keep the lamps that matter to them, as in `shaders/core/lamps.h`, and the bytes of each.
 priv const LAMP_CELLS: u32 = 65536
 priv const LAMP_CELL_BYTES: u64 = 392
-/// A frame weighs the lamps of one of so many parts of them, and of fewer cells where there are more lamps than this.
-priv const LAMP_PARTS: u32 = 16
-priv const MANY_LAMPS: u32 = 512
+/// How many lamps a frame weighs, counted anew for each cell, and how many when the camera jumped.
+priv const LAMPS_WEIGHED: u64 = 1000000
+priv const LAMPS_WEIGHED_AT_ONCE: u64 = 16000000
 priv const PIXEL_BYTES: u64 = 32
 priv const PATH_BYTES: u64 = 32
 priv const SHIFT_BYTES: u64 = 8
@@ -1157,9 +1157,11 @@ priv fn Renderer.begin_rain(mut r: Renderer, w: Work) -> bool needs { ichor.gpu.
     fresh
 }
 
-/// Finds the lamps that matter to a part of the cells around the camera, or to all of them when it jumped.
+/// Finds the lamps that matter to a part of the cells around the camera, which have their turns from frame to frame.
 priv fn Renderer.weigh_lamps(r: Renderer) -> Task {
-    let parts = if r.reset || r.cut { 1 } else if r.world.lamp_count > MANY_LAMPS { LAMP_PARTS * 4 } else { LAMP_PARTS }
+    let most = if r.reset || r.cut { LAMPS_WEIGHED_AT_ONCE } else { LAMPS_WEIGHED }
+    let parts: u32 = 1
+    while parts < LAMP_CELLS && (LAMP_CELLS / parts).to_u64() * r.world.lamp_count.to_u64() > most { parts *= 2 }
     let cells = LAMP_CELLS / parts
     Task { name: "weigh_lamps", push: [r.frame % parts * cells, if r.reset { 1 } else { 0 }, 0, 0], over: .Threads { width: cells, height: 1 } }
 }
