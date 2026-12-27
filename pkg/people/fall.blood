@@ -23,6 +23,18 @@ pub fn Actor.bones(a: Actor, c: Cast) -> (Vec<ichor.scene.Place>, Vec<ichor.scen
     (a.worn.bones(s), if a.worn_before.poses.len() > 0 { a.worn_before.bones(s) } else { a.worn.bones(s) })
 }
 
+/// Whether they were shown once, so that there is a pose to fall from.
+pub fn Actor.has_pose(a: Actor) -> bool { a.worn.poses.len() > 0 }
+
+/// Takes the pose along to where `now` has just put them, so that they did not get there by a movement.
+pub fn Actor.moved(mut a: Actor) {
+    a.fresh = true
+    a.base = a.now.at.y
+    a.worn.turn = a.turn()
+    a.worn.at = a.origin()
+    a.worn_before = Worn {}
+}
+
 /// Lets someone lie as `held` says, which has the bones that something else moves. All others keep their bend. Returns the
 /// pose.
 pub fn Actor.lie(mut a: Actor, c: Cast, held: [(u64, ichor.scene.Place)], dt: f32) -> Vec<ichor.scene.Pose> {
@@ -37,6 +49,7 @@ pub fn Actor.lie(mut a: Actor, c: Cast, held: [(u64, ichor.scene.Place)], dt: f3
     a.now.speed = 0.0
     a.base = hips.at.y
     a.was_at = hips.at
+    a.lift_feet()
     let back = a.turn().conjugate()
     let whole: Vec<math.Quat> = Vec.with_capacity(poses.len())
     for i in 0..poses.len() {

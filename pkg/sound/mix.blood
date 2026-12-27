@@ -20,6 +20,27 @@ priv const MASKED: f32 = 0.01
     right_gain: simd<f32, 4> = even(0.0)
 }
 
+/// A place that comes after its goal as smoothly as on a damped spring. Goals come with the frames of the picture, and the
+/// speaker takes samples at its own pace, so the steps between goals are not even. The ear hears each jolt as a jump in pitch.
+@derive(Copy) struct Follower { at: math.Vec3, speed: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, goal: math.Vec3 }
+
+/// How fast followers come after their goals, as a rate a second.
+priv const PULL: f32 = 25.0
+/// A goal that moves farther than this at once, in meters, has jumped and did not travel.
+priv const LEAP: f32 = 5.0
+
+fn Follower.new(at: math.Vec3) -> Follower { Follower { at, goal: at } }
+
+fn Follower.aim(mut f: Follower, goal: math.Vec3) { if goal.distance(f.goal) > LEAP { f = Follower.new(goal) } else { f.goal = goal } }
+
+fn Follower.advance(mut f: Follower, seconds: f32) {
+    let off = f.at.sub(f.goal)
+    let k = f.speed.add(off.scale(PULL))
+    let e = std.f32.exp(-PULL * seconds)
+    f.at = f.goal.add(off.add(k.scale(seconds)).scale(e))
+    f.speed = f.speed.sub(k.scale(PULL * seconds)).scale(e)
+}
+
 @derive(Copy) priv struct Way { leg: Leg = Leg {}, left: simd<f32, 4> = even(0.0), right: simd<f32, 4> = even(0.0), fresh: bool = true }
 
 pub struct Voice {
@@ -27,8 +48,8 @@ pub struct Voice {
     pub name: str
     pub at: math.Vec3
     pub maker: Maker
-    /// Where it was at the end of the samples that are mixed already.
-    priv was: math.Vec3
+    /// Where the samples that are mixed already have it.
+    priv heard_at: Follower
     priv line: Vec<f32>
     priv written: u64 = LINE
     priv ways: [Way; 5] = [Way {}; 5]
@@ -63,6 +84,7 @@ pub struct Mixer {
     pub voices: Vec<Voice> = []
     priv next: u64 = 1
     priv head: Option<Head> = .None
+    priv ear: Follower = Follower { at: math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, goal: math.Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
     priv dice: Dice
     priv tanks: Vec<f32>
     priv tank_at: u64 = 0
@@ -74,6 +96,8 @@ pub struct Mixer {
     /// How loud the town and the wind are, where 1 is a quiet evening.
     pub town: f32 = 1.0
     pub wind: f32 = 1.0
+    /// How loud the wind is by now. It is no number before the first sample.
+    priv blows: f32 = std.f32.NAN
     /// How loud a room of 86 dB is played, where 1 is the loudest that a speaker can do.
     pub volume: f32 = 1.0
     priv dry: Vec<f32>
@@ -111,7 +135,7 @@ pub fn Mixer.new(seed: u32) -> Mixer {
 pub fn Mixer.add(mut m: Mixer, name: str, move maker: Maker, at: math.Vec3) -> u64 {
     let id = m.next
     m.next += 1
-    m.voices.push(Voice { id, name: name.clone(), at, was: at, maker: move maker, line: std.Vec.filled(LINE, 0.0f32) })
+    m.voices.push(Voice { id, name: name.clone(), at, heard_at: Follower.new(at), maker: move maker, line: std.Vec.filled(LINE, 0.0f32) })
     id
 }
 
@@ -234,7 +258,7 @@ priv fn Voice.render(mut v: Voice, at: math.Vec3, h: Head, right_: math.Vec3, a:
     for r in a.routes {
         if r.id == v.id {
             arrivals = r.arrivals(at, h.at)
-            late = r.late
+            late = r.late_shown
             known = true
         }
     }
@@ -273,6 +297,7 @@ priv fn Voice.render(mut v: Voice, at: math.Vec3, h: Head, right_: math.Vec3, a:
     // The lingering sound begins a little after the sound itself.
     let send = weights(std.simd.f32x4.sqrt(std.simd.f32x4.div(late, ring)))
     let delay = std.f32.min(arrivals[0].far / SOUND_SPEED * RATE + 300.0, (LINE - BLOCK - 8).to_f32())
+    if start == LINE { v.send_delay = delay }
     let jumps = (delay - v.send_delay).abs() > JUMP * n.to_f32()
     let follow = std.simd.f32x4.from_array(FOLLOW)
     let g = v.send
@@ -383,7 +408,8 @@ priv fn Mixer.breathe(mut m: Mixer, n: u64, sky: f32) {
     m.air.gust += (m.air.goal - m.air.gust) * k
     m.air.swell += (m.air.swell_goal - m.air.swell) * k * 0.4
     let t = tune(170.0 + 420.0 * m.air.gust, 0.75)
-    let rush_level = m.wind * m.air.gust * m.air.gust * 0.0135
+    m.blows = if m.blows.is_nan() { m.wind } else { m.blows + (m.wind - m.blows) * k }
+    let rush_level = m.blows * m.air.gust * m.air.gust * 0.0135
     let hum_level = m.town * m.air.swell * 0.030
     let dice = m.air.dice
     let sum: f32 = 0.0
@@ -412,8 +438,11 @@ priv fn Mixer.breathe(mut m: Mixer, n: u64, sky: f32) {
 
 /// Mixes the next samples into `out`, left and right in turn. The head and the sounds move to their places during them.
 pub fn Mixer.render(mut m: Mixer, to: Head, a: Acoustics, mut out: Vec<f32>, frames: u64) {
+    if m.head is .None { m.ear = Follower.new(to.at) }
     let from_ = m.head.unwrap_or(to)
     m.head = .Some(to)
+    m.ear.aim(to.at)
+    for v in mut m.voices { v.heard_at.aim(v.at) }
     let done: u64 = 0
     while done < frames {
         let n = std.num.min(BLOCK, frames - done)
@@ -423,11 +452,14 @@ pub fn Mixer.render(mut m: Mixer, to: Head, a: Acoustics, mut out: Vec<f32>, fra
             m.bus[i] = 0.0
         }
         let t = (done + n).to_f32() / frames.to_f32()
-        let h = Head { at: from_.at.lerp(to.at, t), forward: from_.forward.lerp(to.forward, t).normalize_or_zero() }
+        let seconds = n.to_f32() / RATE
+        m.ear.advance(seconds)
+        let h = Head { at: m.ear.at, forward: from_.forward.lerp(to.forward, t).normalize_or_zero() }
         let right = h.forward.cross(math.Vec3.new(0.0, 1.0, 0.0)).normalize_or_zero()
         let ring = ring_of(a.tail)
         for k in 0..m.voices.len() {
-            let at = m.voices[k].was.lerp(m.voices[k].at, t)
+            m.voices[k].heard_at.advance(seconds)
+            let at = m.voices[k].heard_at.at
             m.voices[k].render(at, h, right, a, ring, mut m.dry[0..n], mut m.bus[0..n], mut m.left[0..n], mut m.right[0..n])
         }
         // Sound that is on its way, and echoes, still arrive after the end.
@@ -439,7 +471,6 @@ pub fn Mixer.render(mut m: Mixer, to: Head, a: Acoustics, mut out: Vec<f32>, fra
         m.master(n, mut out)
         done += n
     }
-    for v in mut m.voices { v.was = v.at }
 }
 
 /// Holds loud moments below what a speaker can do.
