@@ -8,6 +8,9 @@ float shade_share(FRAME, float3 sun) {
     return rest / (rest + bright);
 }
 
+// So many pixels across share the tint of their light.
+#define TINT_ACROSS 5
+
 // The distance that stands for a free way to the sun.
 #define SUN_OPEN 60000.0f
 float3 sun_from(FRAME, uint2 px) { return sun_sample(F, steady2(px, F.frame, 61u)); }
@@ -107,19 +110,30 @@ float sun_around(FRAME, uint2 px, Pixel x, OUT(bool) full) {
 }
 
 // The light of a pixel's paths without specks: no color of it is much brighter than in at least two of the pixels around, by
-// the colors of their surfaces. A tighter limit would take light from places that lamps reach by few paths.
+// the colors of their surfaces. A tighter limit would take light from places that lamps reach by few paths. The tint of light
+// changes little along a surface, so it is that of the pixels around, which leaves the denoiser less to clean.
 float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
-    float3 first = float3(0.0f), second = float3(0.0f);
-    for (int i = 0; i < 9; i++) {
-        int2 p = int2(px) + int2(i % 3 - 1, i / 3 - 1);
-        if (i == 4 || any(p < int2(0)) || any(p >= int2(F.size))) continue;
+    float3 first = float3(0.0f), second = float3(0.0f), sum = float3(0.0f), n = unpack_direction(x.n);
+    float3 color = pixel_diffuse(x) + unpack_color(x.f0).rgb + 0.02f;
+    for (int i = 0; i < TINT_ACROSS * TINT_ACROSS; i++) {
+        int2 off = int2(i % TINT_ACROSS, i / TINT_ACROSS) - TINT_ACROSS / 2, p = int2(px) + off;
+        if (all(off == 0) || any(p < int2(0)) || any(p >= int2(F.size))) continue;
         uint j = pixel_index(F, uint2(p));
-        if (F.pixels[j].t < 0.0f) continue;
+        Pixel y = F.pixels[j];
+        if (y.t < 0.0f) continue;
         float3 l = max(unpack_signed_light(F.paths[j].color), float3(0.0f)) / (unpack_color(F.surfaces[j].diffuse).rgb + unpack_color(F.surfaces[j].f0).rgb + 0.02f);
-        second = max(second, min(first, l));
-        first = max(first, l);
+        if (all(abs(off) <= 1)) {
+            second = max(second, min(first, l));
+            first = max(first, l);
+        }
+        float alike = saturate(4.0f * dot(unpack_direction(y.n), n) - 3.0f) * (abs(y.t - x.t) < 0.02f * x.t ? 1.0f : 0.0f);
+        // Each pixel counts by its tint more than by its strength, so that a speck does not color all others.
+        sum += l * (alike / (luminance(l) + 0.2f * luminance(light / color) + 1e-9f));
     }
-    return min(light, 4.0f * second * (pixel_diffuse(x) + unpack_color(x.f0).rgb + 0.02f));
+    light = min(light, 4.0f * second * color) / color;
+    float bright = luminance(light);
+    sum += light / (1.2f * bright + 1e-9f);
+    return sum * (bright / max(luminance(sum), 1e-9f)) * color;
 }
 
 // What a pixel gives off, with lamps at no more than `LAMP_SHOWN`. The rest of their light is kept for the glow, averaged
