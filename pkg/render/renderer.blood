@@ -1073,7 +1073,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     ])
     r.run(w, "trace", groups)
     if r.noting { r.step(w, "note_input", width, height) }
-    if r.tune[3] != 1.0 { if r.settings.learned { r.clean_as_learned(w) } else if r.settings.own_denoiser { r.clean(w) } else { r.denoise(w) } }
+    if r.settings.learned { r.clean_as_learned(w) } else if r.settings.own_denoiser { r.clean(w) } else { r.denoise(w) }
     if r.averaging { r.step(w, "add_input", r.settings.width, r.settings.height) }
     r.finish_picture(w)
     r.paired = false
