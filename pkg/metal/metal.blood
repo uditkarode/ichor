@@ -20,6 +20,9 @@ priv const MATH_RELAXED: i64 = 1
 priv const RADIANS: f32 = 0.017453292519943295
 /// The projection has no far plane. MetalFX asks for one.
 priv const FAR: f32 = 10000.0
+priv const DISPATCH_CONCURRENT: u64 = 1
+priv const BARRIER_BUFFERS: u64 = 1
+priv const BARRIER_TEXTURES: u64 = 2
 /// Scratch memory for the meshes that are built together.
 priv const BUILD_BATCH_BYTES: u64 = 134217728
 
@@ -333,6 +336,7 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
 
     fn begin_pass(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, label: str, timer: u64) -> ichor.gpu.Pass {
         let d = Mtl.pass_desc(Mtl.c_pass_desc())
+        Mtl.set_dispatch_type(d, DISPATCH_CONCURRENT)
         if dev.timers != 0 && timer < ichor.gpu.TIMER_SLOTS / 2 {
             let s = Mtl.slot(Mtl.sample_slots(d), 0)
             Mtl.set_sample_buffer(s, obj(dev.timers))
@@ -361,6 +365,8 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         if push.len() > 0 { Mtl.set_words(e, push, push.len() * 4, 1) }
         Mtl.groups_from(e, obj(args.raw), args_at, move Size3 { w: 64, h: 1, d: 1 })
     }
+
+    fn barrier(pass: ichor.gpu.Pass) { Mtl.memory_barrier(obj(pass.raw), BARRIER_BUFFERS | BARRIER_TEXTURES) }
 
     fn copy_texture_to_buffer(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, t: ichor.gpu.Texture, b: ichor.gpu.Buffer) {
         let e = Mtl.blit_encoder(obj(cmd.raw))

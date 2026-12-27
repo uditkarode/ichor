@@ -98,6 +98,7 @@ KERNEL_LINE(exposure_resolve) {
     // Eyes keep some of the night dark: the target follows the scene only in part.
     float target_ = 0.15f * exp2(-ev * 0.8f + F.exposure_bias);
     float now = F.state[0].exposure;
+    F.state[0].exposure_before = now;
     if (F.fixed_exposure > 0.0f) { F.state[0].exposure = F.fixed_exposure; return; }
     float speed = F.reset != 0u || !(now > 0.0f) ? 1.0f : 1.0f - exp(-F.delta_time * (target_ < now ? 3.0f : 1.5f));
     F.state[0].exposure = exp2(mix(log2(max(F.reset != 0u || !(now > 0.0f) ? target_ : now, 1e-9f)), log2(target_), speed));

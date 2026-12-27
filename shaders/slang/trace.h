@@ -25,20 +25,22 @@ bool trace_closest(FRAME, Ray r, uint mask, INOUT(uint) rng, OUT(Hit) h) {
     for (int i = 0; i < 32; i++) {
         uint group;
         if (!query_ray(F, r.origin, r.dir, r.t_min, r.t_max, mask, RAY_FLAG_NONE, h, group)) return false;
-        if ((group & HAS_HOLES) == 0u || alpha_stops(F, h.instance, h.primitive, h.bary, h.t, random(rng))) return true;
+        if ((group & HAS_HOLES) == 0u || alpha_stops(F, h.instance, h.primitive, h.bary, h.t, random(rng), mask == MASK_HOLES)) return true;
         r.t_min = h.t * 1.00001f + 1e-5f;
     }
     return false;
 }
 
 bool trace_visible(FRAME, float3 origin, float3 dir, float t_max, INOUT(uint) rng) {
+    Hit h;
+    uint group;
+    if (query_ray(F, origin, dir, 0.0f, t_max, MASK_SOLID, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, h, group)) return false;
     Ray r;
     r.origin = origin;
     r.dir = dir;
     r.t_min = 0.0f;
     r.t_max = t_max;
-    Hit h;
-    return !trace_closest(F, r, MASK_SOLID | MASK_HOLES, rng, h);
+    return !trace_closest(F, r, MASK_HOLES, rng, h);
 }
 
 bool trace_bounce(FRAME, float3 origin, float3 dir, OUT(Hit) h) {
