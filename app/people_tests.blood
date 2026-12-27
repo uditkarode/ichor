@@ -54,7 +54,7 @@ priv fn group(pairs: u64, walkers: u64) -> (People, ichor.motion.Motion) fails {
         seats.push(ichor.people.Seat { object: chair, at, heading: if side < 0.0 { std.f32.PI } else { 0.0 }, height: 0.46, table: true })
     }
     s.instances.push(steel)
-    let m = ichor.motion.Motion.new(s, [("steel", 1, .Ball { radius: 0.3 })], [0], [(x.object, 0.46) for x in seats])?
+    let m = ichor.motion.Motion.new(s, [("steel", 1, .Ball { radius: 0.3 })], [0], [ichor.motion.Chair { object: x.object, hips: x.at.add(math.Vec3.new(0.0, x.height, 0.0)), heading: x.heading } for x in seats])?
     m.host(pairs * 2 + walkers, 0)?
 
     let body = someone()
@@ -123,6 +123,31 @@ test "a chair stays under whoever sits on it, and goes over when they fall off i
     assert p.all[0].now.at.distance(p.seats[0].at) < 3.0
     // The other one still sits.
     assert m.is_held(1) && p.all[1].seat is .Some(_)
+}
+
+test "people who are loaded go on as they did, to the last bit" {
+    let (p, m) = group(2, 6)?
+    go_on(mut p, mut m, 60)?
+    p.knock_down(mut m, 0, math.Vec3.new(1.0, 0.0, 2.0))?
+    p.knock_down(mut m, 7, math.Vec3.new(1.0, 0.0, 0.0))?
+    p.take(mut m, 5, math.Vec3.new(-9.0, 0.0, 9.0), 1.0)?
+    for wait in [0u64, 170] {
+        go_on(mut p, mut m, wait)?
+        let (people, things) = (p.save(), m.save())
+        let lies = p.lies(0)
+        go_on(mut p, mut m, 150)?
+        let end = p.fingerprint()
+        let (q, n) = group(2, 6)?
+        assert q.fits(people)
+        n.load(things)?
+        assert q.load(people)
+        assert q.lies(0) == lies && (q.led is .Some(_))
+        go_on(mut q, mut n, 150)?
+        assert q.fingerprint() == end
+        assert n.fingerprint()? == m.fingerprint()?
+    }
+    let few = group(1, 6)?.0
+    assert !few.fits(p.save())
 }
 
 test "whoever is left at a table stops talking" {

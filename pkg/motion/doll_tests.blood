@@ -87,7 +87,7 @@ test "someone who falls is heard, once on the ground and as cloth where things h
     assert against == .Some(6)
 }
 
-test "someone who falls twice falls the same way, and loading a world takes them out of it" {
+test "someone who falls twice falls the same way, and goes on falling in a world that is loaded" {
     let ends: Vec<math.Vec3> = []
     let s = person()
     let plan = DollPlan.new(s)
@@ -102,7 +102,18 @@ test "someone who falls twice falls the same way, and loading a world takes them
     }
     assert ends[0] == ends[1]
     let during = m.save()
-    m.load(during)?
+    let head = index_of(s, "Head")
+    for _ in 0..40 { m.step(1.0 / 60.0)? }
+    let end = place(m, head)
+    let other = yard()?
+    for w in 0..2 {
+        if w == 0 { m.load(during)? } else { other.load(during)? }
+        let at = if w == 0 { place(m, head) } else { place(other, head) }
+        assert at == ends[1]
+        for _ in 0..40 { if w == 0 { m.step(1.0 / 60.0)? } else { other.step(1.0 / 60.0)? } }
+        assert (if w == 0 { place(m, head) } else { place(other, head) }) == end
+    }
+    m.load(before)?
     assert m.fallen(0) is .None && m.world.awake_body_count() == 0
 }
 

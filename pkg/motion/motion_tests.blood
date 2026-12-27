@@ -50,7 +50,7 @@ test "a ray tells what it meets" {
     assert m.ray(math.Vec3.new(1.0, 2.0, 1.0), math.Vec3.new(0.0, 1.0, 0.0), 10.0) is .None
 }
 
-/// A chair of boxes on a floor, with its back at the south, and a ball.
+/// A chair of boxes on a floor, with its back at the south and arms at both sides, and a ball.
 priv fn chair_and_ball() -> Motion fails { MotionError } {
     let s = ichor.scene.Scene.new()
     let wood = s.add_material("wood", ichor.scene.Material {})
@@ -59,11 +59,12 @@ priv fn chair_and_ball() -> Motion fails { MotionError } {
     let chair = s.add_object("chair", true)
     s.instances.push(ichor.scene.Instance { mesh: s.add_box(math.Vec3.new(0.2, 0.23, 0.2), wood), object: chair, to_world: math.Transform.from_translation(math.Vec3.new(0.0, 0.23, 0.0)) })
     s.instances.push(ichor.scene.Instance { mesh: s.add_box(math.Vec3.new(0.2, 0.45, 0.02), wood), object: chair, to_world: math.Transform.from_translation(math.Vec3.new(0.0, 0.45, 0.22)) })
+    for side in [-0.24f32, 0.24] { s.instances.push(ichor.scene.Instance { mesh: s.add_box(math.Vec3.new(0.02, 0.35, 0.2), wood), object: chair, to_world: math.Transform.from_translation(math.Vec3.new(side, 0.35, 0.0)) }) }
     s.instances.push(ichor.scene.Instance { mesh: s.add_ball(0.1, wood), object: s.add_object("ball", true), to_world: math.Transform.IDENTITY })
-    Motion.new(s, [("ball", 1, .Ball { radius: 0.1 })], [0], [(chair, 0.46)])?
+    Motion.new(s, [("ball", 1, .Ball { radius: 0.1 })], [0], [Chair { object: chair, hips: math.Vec3.new(0.0, 0.46, 0.0), heading: 0.0 }])?
 }
 
-test "a ball that falls onto a chair stays on its seat, before its back" {
+test "a ball that falls onto a chair stays on its seat, between its arms" {
     let m = chair_and_ball()?
     let _ = m.throw("ball", math.Vec3.new(0.0, 0.8, -0.02), math.Vec3.ZERO)?
     for _ in 0..40 { m.step(1.0 / 60.0)? }

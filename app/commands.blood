@@ -113,7 +113,7 @@ pub fn commands() -> Vec<Command> { [
         num("x", "east"), num("y", "up"), num("z", "south"), text("person", "the index or the name of someone to push, away from the camera without x, y and z")
     ]), num("index", "the thing's index, as things, pick and find tell it"), false)
     cmd("people", "everyone, with where they are and what they do, and the names of all clips", "people", [])
-    takes(cmd("person", "takes someone out of the crowd or off their chair and puts them somewhere, at first in front of the camera. After load and restart everyone is back where they began", "person 0 doing=phone", [
+    takes(cmd("person", "takes someone out of the crowd or off their chair and puts them somewhere, at first in front of the camera. After restart everyone is back where they began", "person 0 doing=phone", [
         num("x", "of the place where they stand"), num("y", "the height of the ground, found by itself when it is left out"), num("z", "of the place where they stand")
         num("heading", "where they look, in degrees clockwise from north"), choice("doing", [d.0.clone() for d in DOINGS], "what they do")
         num("speed", "meters a second that they go straight ahead"), num("friend", "the index of the one they talk with"), text("clip", "one clip to play again and again, as people lists it"), num("time", "seconds into the clip")
@@ -152,7 +152,7 @@ pub fn commands() -> Vec<Command> { [
         text("file", "a text file with the commands. Lines that begin with # are notes"), text("text", "the commands themselves, with a ; between them")
         num("wide", "the width of the pictures that its commands save, and that x and y of pick and find are for, where they do not say")
     ])
-    cmd("save", "writes the camera, the look and where all things are to a file", "save file=out/before.json", [needed(text("file", "the file to write"))])
+    cmd("save", "writes the camera, the look, where all things are and what everyone does to a file", "save file=out/before.json", [needed(text("file", "the file to write"))])
     cmd("load", "goes back to what save wrote, in the same scene", "load file=out/before.json", [needed(text("file", "a file that save wrote"))])
     cmd("restart", "puts everything back to how it was when the scene was loaded", "restart", [])
     cmd("compare", "the difference between the picture and a slow exact one", "compare samples=200 out=out/compare.png", [

@@ -1,0 +1,145 @@
+/// Writes down what people do right now, and puts it back.
+namespace ichor.people
+
+priv const DOINGS: [Doing; 7] = [.Walk, .Stand, .Talk, .Listen, .Phone, .Drink, .Own]
+priv const GOALS: [Goal; 5] = [.Ahead, .Aside, .Friend, .Camera, .Thing]
+
+priv fn doing_on(mut t: ichor.scene.Tape, mut d: Doing) {
+    let n: u64 = 0
+    for i in 0..DOINGS.len() { if DOINGS[i] == d { n = i } }
+    t.choice(mut n, DOINGS.len())
+    d = DOINGS[n]
+}
+
+pub fn Dice.keep(mut d: Dice, mut t: ichor.scene.Tape) { t.number(mut d.state) }
+
+priv fn Spring.keep(mut s: Spring, mut t: ichor.scene.Tape) {
+    t.real(mut s.at)
+    t.real(mut s.speed)
+}
+
+pub fn State.keep(mut s: State, mut t: ichor.scene.Tape) {
+    t.vector(mut s.at)
+    t.real(mut s.heading)
+    t.real(mut s.speed)
+    t.flag(mut s.aloft)
+    doing_on(mut t, mut s.doing)
+    t.maybe_vector(mut s.friend)
+}
+
+priv fn Worn.keep(mut w: Worn, mut t: ichor.scene.Tape) {
+    t.poses(mut w.poses)
+    t.turn(mut w.turn)
+    t.vector(mut w.at)
+}
+
+priv fn Foot.keep(mut f: Foot, mut t: ichor.scene.Tape) {
+    t.vector(mut f.at)
+    t.real(mut f.heading)
+    t.flag(mut f.stays)
+    t.vector(mut f.off)
+    t.real(mut f.turned)
+    t.vector(mut f.from_)
+    t.real(mut f.from_turned)
+    t.real(mut f.step)
+    f.floor.keep(mut t)
+    f.slope.keep(mut t)
+    t.flag(mut f.up)
+    t.flag(mut f.landed)
+}
+
+priv fn Gaze.keep(mut g: Gaze, mut t: ichor.scene.Tape) {
+    let n: u64 = 0
+    for i in 0..GOALS.len() { if GOALS[i] == g.goal { n = i } }
+    t.choice(mut n, GOALS.len())
+    g.goal = GOALS[n]
+    t.real(mut g.left)
+    t.real(mut g.aside_yaw)
+    t.real(mut g.aside_pitch)
+    t.real(mut g.jump_yaw)
+    t.real(mut g.jump_pitch)
+    t.real(mut g.jump_left)
+    g.yaw.keep(mut t)
+    g.pitch.keep(mut t)
+    g.roll.keep(mut t)
+    t.real(mut g.tilt)
+    t.real(mut g.tilt_left)
+    t.real(mut g.eye_yaw)
+    t.real(mut g.eye_pitch)
+}
+
+priv fn Mouth.keep(mut m: Mouth, mut t: ichor.scene.Tape) {
+    t.real(mut m.open)
+    t.real(mut m.round)
+    t.real(mut m.wide)
+}
+
+priv fn Speech.keep(mut s: Speech, mut t: ichor.scene.Tape) {
+    s.from_.keep(mut t)
+    s.to.keep(mut t)
+    t.real(mut s.t)
+    t.real(mut s.long)
+    t.real(mut s.left)
+    t.flag(mut s.vowel)
+    t.real(mut s.stress)
+}
+
+/// All that changes of someone over time. The rest, such as their own way to walk, comes from the seed of `Actor.new`.
+/// Whoever has left their seat has none afterwards.
+pub fn Actor.keep(mut a: Actor, mut t: ichor.scene.Tape, c: Cast) {
+    a.now.keep(mut t)
+    t.flag(mut a.shown)
+    let sits = a.seat is .Some(_)
+    t.flag(mut sits)
+    if !sits { a.seat = .None }
+    t.choice(mut a.clip, c.moves.len())
+    t.choice(mut a.walk, c.moves.len())
+    t.real(mut a.time)
+    t.real(mut a.pace_of_clip)
+    t.vector(mut a.eyes)
+    a.dice.keep(mut t)
+    let does = a.doing is .Some(_)
+    let doing = a.doing ?? .Stand
+    t.flag(mut does)
+    doing_on(mut t, mut doing)
+    a.doing = if does { .Some(doing) } else { .None }
+    t.poses(mut a.from_)
+    t.real(mut a.since)
+    t.poses(mut a.last)
+    a.worn.keep(mut t)
+    a.worn_before.keep(mut t)
+    t.poses(mut a.lying)
+    t.real(mut a.up)
+    t.real(mut a.shut)
+    t.real(mut a.pace)
+    t.real(mut a.phase)
+    t.reals(mut a.raised)
+    t.flag(mut a.fresh)
+    t.vector(mut a.was_at)
+    t.real(mut a.base)
+    a.drop.keep(mut t)
+    t.real(mut a.falls)
+    for i in 0..2 {
+        let foot = a.feet[i]
+        foot.keep(mut t)
+        a.feet[i] = foot
+    }
+    t.real(mut a.breath)
+    a.lean_x.keep(mut t)
+    a.lean_z.keep(mut t)
+    t.real(mut a.lean_to_x)
+    t.real(mut a.lean_to_z)
+    t.real(mut a.lean_left)
+    a.gaze.keep(mut t)
+    t.real(mut a.blink.wait)
+    t.real(mut a.blink.t)
+    a.speech.keep(mut t)
+    a.smile.keep(mut t)
+    t.real(mut a.smile_to)
+    t.real(mut a.smile_left)
+    t.real(mut a.nod)
+    t.real(mut a.nod_left)
+    t.real(mut a.phone)
+    t.real(mut a.calls)
+    t.real(mut a.cup)
+}

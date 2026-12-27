@@ -151,6 +151,97 @@ priv fn placed_actor(c: ichor.people.Cast, x: ichor.scene.Placed, kind: u64, see
     a
 }
 
+/// The mark at the start of what `People.save` returns, for this way to write people down.
+priv const PEOPLE_MARK: u32 = 0x31706c70
+
+/// What the saved people have to share with those of the scene.
+priv fn People.size(p: People) -> [u64; 5] { [p.all.len(), p.cast.kinds.len(), p.cast.moves.len(), p.seats.len(), p.placed.len()] }
+
+/// What everyone does right now, as bytes. They only fit the scene that they come from.
+pub fn People.save(mut p: People) -> Vec<u8> {
+    let t = ichor.scene.Tape.blank()
+    let mark = PEOPLE_MARK
+    t.number(mut mark)
+    for n in p.size() {
+        let x = n
+        t.long(mut x)
+    }
+    p.keep(mut t)
+    t.bytes()
+}
+
+/// Whether `load` takes these bytes.
+pub fn People.fits(p: People, saved: [u8]) -> bool {
+    let t = ichor.scene.Tape.of(saved)
+    let mark: u32 = 0
+    t.number(mut mark)
+    let same = mark == PEOPLE_MARK
+    for n in p.size() {
+        let x: u64 = 0
+        t.long(mut x)
+        same = same && x == n
+    }
+    same && !t.torn
+}
+
+/// Goes back to what `save` returned. The things have to be those of the same moment. Returns false when the bytes are
+/// damaged, and everyone is where they begin then.
+pub fn People.load(mut p: People, saved: [u8]) -> bool {
+    p.restart()
+    if !p.fits(saved) { return false }
+    let t = ichor.scene.Tape.of(saved)
+    let mark: u32 = 0
+    t.number(mut mark)
+    for _ in p.size() {
+        let x: u64 = 0
+        t.long(mut x)
+    }
+    p.keep(mut t)
+    if t.torn { p.restart() }
+    !t.torn
+}
+
+/// Hands all that changes over time to the tape.
+priv fn People.keep(mut p: People, mut t: ichor.scene.Tape) {
+    let all = p.all.len()
+    for i in 0..all {
+        p.all[i].keep(mut t, p.cast)
+        t.maybe_number(mut p.walkers[i])
+    }
+    for k in 0..p.crowds.len() { p.crowds[k].keep(mut t) }
+    p.dice.keep(mut t)
+    t.real(mut p.tick)
+    let pairs = t.count(p.pairs.len())
+    if t.plays { p.pairs = std.Vec.filled(pairs, Pair { a: 0, b: 0 }) }
+    for x in mut p.pairs {
+        t.choice(mut x.a, all)
+        t.choice(mut x.b, all)
+        t.real(mut x.left)
+    }
+    let down = t.count(p.down.len())
+    if t.plays { p.down = std.Vec.filled(down, Down { who: 0 }) }
+    for x in mut p.down {
+        t.choice(mut x.who, all)
+        t.real(mut x.seconds)
+        t.real(mut x.still)
+    }
+    let rising = t.count(p.rising.len())
+    if t.plays { p.rising = std.Vec.filled(rising, 0u64) }
+    for x in mut p.rising { t.choice(mut x, all) }
+    let is_led = p.led is .Some(_)
+    t.flag(mut is_led)
+    if !is_led {
+        p.led = .None
+        return
+    }
+    let l = p.led ?? Led { who: 0, looks: math.Vec3.ZERO, own: false, walk: 0 }
+    t.choice(mut l.who, all)
+    t.vector(mut l.looks)
+    t.flag(mut l.own)
+    t.choice(mut l.walk, p.cast.moves.len())
+    p.led = .Some(l)
+}
+
 /// Sends everyone to where they begin. They do the same things after it each time.
 pub fn People.restart(mut p: People) {
     p.dice = ichor.people.Dice.new(11)
