@@ -30,6 +30,7 @@ from scipy import ndimage, stats
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
+import glassware  # noqa: E402
 from pack import Gltf, tangents, to_dds  # noqa: E402
 
 CACHE = ROOT / "assets/cache/props"
@@ -44,11 +45,12 @@ CC0, CC_BY = "CC0", "CC BY 4.0"
 
 class Look:
     """What a part is made of. `kind` is solid, holes, cover (a coverage, for decals) or glass. Glass is a thin pane, unless
-    `depth` says how many meters of it give light its color. `coat` is the roughness of a layer of clear varnish on top."""
+    `depth` says how many meters of it give light its color. `index` is its index of refraction, and `around` that of what is
+    on the other side of its surface. `coat` is the roughness of a layer of clear varnish on top."""
 
-    def __init__(self, name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, kind="solid", color=None, orm=None, normal=None, two=False, depth=0.0, coat=None):
+    def __init__(self, name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, kind="solid", color=None, orm=None, normal=None, two=False, depth=0.0, index=1.5, around=1.0, coat=None):
         self.name, self.base, self.rough, self.metal, self.kind = name, tuple(base), rough, metal, kind
-        self.color, self.orm, self.normal, self.two, self.depth, self.coat = color, orm, normal, two, depth, coat
+        self.color, self.orm, self.normal, self.two, self.depth, self.index, self.around, self.coat = color, orm, normal, two, depth, index, around, coat
 
 
 class Part:
@@ -299,7 +301,7 @@ def write(name, parts, most, triangles, most_off):
     to = OUT / name
     to.mkdir(parents=True, exist_ok=True)
     g = Gltf("tools/props.py")
-    g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []}], "extensionsUsed": ["MSFT_texture_dds", "KHR_materials_clearcoat", "KHR_materials_transmission", "KHR_materials_volume"]}
+    g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []}], "extensionsUsed": ["MSFT_texture_dds", "KHR_materials_clearcoat", "KHR_materials_ior", "KHR_materials_transmission", "KHR_materials_volume"]}
     known = {}
 
     def texture(img, label, kind, srgb):
@@ -318,6 +320,8 @@ def write(name, parts, most, triangles, most_off):
             made["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": 1.0}}
             if k.depth:
                 made["extensions"]["KHR_materials_volume"] = {"thicknessFactor": 1.0, "attenuationDistance": k.depth, "attenuationColor": list(k.base)}
+                made["extensions"]["KHR_materials_ior"] = {"ior": k.index}
+                made["extras"] = {"around": k.around}
         else:
             if k.coat is not None:
                 made["extensions"] = {"KHR_materials_clearcoat": {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": k.coat}}
@@ -358,22 +362,6 @@ def curve(points, fine=3):
     t = np.linspace(0, 1, fine, endpoint=False)[:, None]
     spans = [0.5 * (2 * c[i] + (c[i + 1] - c[i - 1]) * t + (2 * c[i - 1] - 5 * c[i] + 4 * c[i + 1] - c[i + 2]) * t**2 + (3 * c[i] - c[i - 1] - 3 * c[i + 1] + c[i + 2]) * t**3) for i in range(1, len(c) - 2)]
     return np.concatenate([*spans, c[-2:-1]])
-
-
-def cut(line, height):
-    """The parts of a line that rises that are below and above a height."""
-    at = np.array([[np.interp(height, line[:, 1], line[:, 0]), height]])
-    return np.concatenate([line[line[:, 1] < height - 1e-6], at]), np.concatenate([at, line[line[:, 1] > height + 1e-6]])
-
-
-def walled(outside, thick):
-    """The outline of a wall of glass that rises: its outside, its rim and its inside."""
-    way = unit(np.gradient(outside, axis=0))
-    inside = outside + np.stack([-way[:, 1], way[:, 0]], 1) * thick
-    inside[:, 0] = np.maximum(inside[:, 0], 0)
-    a, (r0, y0), (r1, y1) = np.linspace(0, math.pi, 5)[1:-1], outside[-1], inside[-1]
-    rim = np.stack([(r0 + r1) / 2 + np.cos(a) * (r0 - r1) / 2, (y0 + y1) / 2 + np.sin(a) * thick / 2], 1)
-    return [np.concatenate([outside, rim, inside[::-1]])]
 
 
 def lathe(look, runs, sides=36):
@@ -467,49 +455,24 @@ def print_on(img, font, lines):
 # --- The props that are made here
 
 CLEAR = (0.97, 0.985, 0.98)
+
 BREAD = Look("crumb", (0.52, 0.33, 0.15), 0.9)
-GLASS = Look("glass", (0.9, 0.96, 0.94), 0.0, 0.0, "glass", depth=0.03)
-WATER = Look("water", (0.96, 0.985, 0.985), 0.0, 0.0, "glass", depth=0.06)
-RED_WINE = Look("wine", (0.36, 0.015, 0.035), 0.0, 0.0, "glass", depth=0.035)
-WHITE_WINE = Look("wine", (0.93, 0.84, 0.42), 0.0, 0.0, "glass", depth=0.05)
-BEER = Look("beer", (0.95, 0.62, 0.1), 0.0, 0.0, "glass", depth=0.045)
 
 
-def filled(look, outside, height, thick):
-    """A vessel of glass with something in it. Below its surface, wall and content are one body."""
-    low, high = cut(outside, height)
-    return lathe(look, [low, [(low[-1, 0], height), (0, height)]]) + lathe(GLASS, walled(high, thick))
-
-
-def wineglass(wine=None):
-    stem = curve([(0.034, 0.0022), (0.024, 0.0036), (0.011, 0.0058), (0.0048, 0.0115), (0.0036, 0.022), (0.0034, 0.045), (0.0039, 0.066), (0.0055, 0.0742)])
-    bowl = curve([(0, 0.0745), (0.008, 0.0752), (0.0185, 0.0785), (0.029, 0.0865), (0.0355, 0.1), (0.0372, 0.1155), (0.0355, 0.134), (0.032, 0.152), (0.0292, 0.166)])
-    parts = lathe(GLASS, [[(0, 0.0006), (0.0335, 0.0006)], [(0.0335, 0.0006), (0.0341, 0.0014), (0.034, 0.0022)], stem, [(0.0055, 0.0742), (0, 0.0742)]])
-    return parts + (filled(wine, bowl, 0.1105, 0.0009) if wine else lathe(GLASS, walled(bowl, 0.0009)))
-
-
-def tumbler():
-    out = curve([(0.0288, 0.0022), (0.031, 0.03), (0.0345, 0.065), (0.0372, 0.092)])
-    return lathe(WATER, [[(0, 0.0006), (0.027, 0.0006), (0.0288, 0.0022)]]) + filled(WATER, out, 0.055, 0.0018)
-
-
-def water_bottle(full):
-    out = curve([(0.033, 0.0006), (0.0366, 0.004), (0.0375, 0.012), (0.0375, 0.07), (0.0375, 0.15), (0.0372, 0.172), (0.033, 0.196), (0.0235, 0.218), (0.0163, 0.238), (0.0145, 0.258), (0.0143, 0.284), (0.0164, 0.2885), (0.0168, 0.295), (0.0158, 0.3)])
-    return lathe(WATER, [curve([(0, 0.013), (0.018, 0.0095), (0.0285, 0.002), (0.033, 0.0006)])]) + filled(WATER, out, full, 0.0026)
+def drinking(shape, drink=None):
+    """A shape of `glassware`, with something in it that has a name, a color and how many meters of it give that color."""
+    name, tint, depth, index = drink or glassware.WATER
+    looks = {
+        "glass": Look("glass", glassware.TINT[0], 0.0, 0.0, "glass", depth=glassware.TINT[1], index=glassware.GLASS),
+        "wet": Look(f"{name}_wet", tint, 0.0, 0.0, "glass", depth=depth, index=index, around=glassware.GLASS),
+        "top": Look(name, tint, 0.0, 0.0, "glass", depth=depth, index=index),
+    }
+    return [Part(looks[k], *v) for k, v in shape.items()]
 
 
 def beer(full=0.121):
-    def radius(y):
-        return 0.0262 + 0.0085 * (y / 0.148) ** 1.3
-
-    def wall(a, b, count):
-        return np.array([(radius(y), y) for y in np.linspace(a, b, count)])
-
-    parts = lathe(GLASS, [[(0, 0.0006), (radius(0), 0.0006)], wall(0.0006, 0.0118, 3), [(radius(0.0118), 0.0118), (0, 0.0118)]])
-    parts += lathe(BEER, [[(0, 0.0122), (radius(0.0122), 0.0122)]]) + filled(BEER, wall(0.0122, 0.148, 14), full, 0.0016)
-    top = radius(full) - 0.002
     foam = Look("foam", (0.9, 0.86, 0.76), 0.75, normal=bumps(noise(np.random.default_rng(3), 256, 60), 2.0))
-    return parts + lathe(foam, [[(0, full + 0.0003), (top, full + 0.0003)], curve([(top, full + 0.0003), (top + 0.0002, full + 0.006), (top + 0.0002, full + 0.0115), (top - 0.004, full + 0.0138), (0.018, full + 0.0152), (0, full + 0.0148)])])
+    return drinking(glassware.beer_glass(full), glassware.BEER) + [Part(foam, *glassware.foam(full))]
 
 
 def paper_look(name, base, color=None, crepe=0.8):
@@ -780,7 +743,7 @@ def pane(base):
 
 
 FLIP, MIRROR = Image.Transpose.FLIP_TOP_BOTTOM, Image.Transpose.FLIP_LEFT_RIGHT
-STEEL = paint((0.62, 0.6, 0.57), 0.28, 1.0)
+STEEL = paint((0.60, 0.58, 0.55), 0.17, 1.0)
 
 
 class Model:
@@ -831,12 +794,12 @@ RED, WHITE = (0.34, 0.016, 0.022), (0.8, 0.79, 0.76)
 # Where the pictures come from on shapes that are made here.
 PICTURES = dict.fromkeys(("fallen_a", "fallen_b"), f"{CC0} | Leaf Set 028, by ambientCG, https://ambientcg.com/a/LeafSet028")
 PROPS = {
-    "wineglass": wineglass,
-    "wineglass_red": lambda: wineglass(RED_WINE),
-    "wineglass_white": lambda: wineglass(WHITE_WINE),
-    "tumbler": tumbler,
-    "water_bottle": lambda: water_bottle(0.165),
-    "water_bottle_low": lambda: water_bottle(0.07),
+    "wineglass": lambda: drinking(glassware.wine_glass()),
+    "wineglass_red": lambda: drinking(glassware.wine_glass(0.132), glassware.RED_WINE),
+    "wineglass_white": lambda: drinking(glassware.wine_glass(0.138), glassware.WHITE_WINE),
+    "tumbler": lambda: drinking(glassware.tumbler(0.055), glassware.WATER),
+    "water_bottle": lambda: drinking(glassware.bottle(0.165), glassware.WATER),
+    "water_bottle_low": lambda: drinking(glassware.bottle(0.07), glassware.WATER),
     "beer": beer,
     "beer_low": lambda: beer(0.05),
     "napkin_red": lambda: napkin(RED),
