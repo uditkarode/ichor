@@ -441,6 +441,9 @@ priv fn Actor.look(mut a: Actor, c: Cast, f: Frames, shift: math.Vec3, mut poses
     k.face.pull(strengths, mut poses)
 }
 
+/// What is in their hand: a phone, a cup or nothing.
+pub fn Actor.in_hand(a: Actor) -> Option<str> { if a.phone > 0.5 { .Some("phone") } else if a.cup > 0.5 { .Some("cup") } else { .None } }
+
 /// Shows the phone or the cup in the clips that need one.
 priv fn Actor.hold(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, dt: f32) {
     let name = c.moves[a.clip].clip.name
