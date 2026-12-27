@@ -36,7 +36,7 @@ priv fn yard() -> Motion fails { MotionError } {
     s.instances.push(ichor.scene.Instance { mesh, object: s.add_object("floor", false), to_world: math.Transform.from_translation(math.Vec3.new(0.0, -0.5, 0.0)) })
     let ball = s.add_ball(0.3, stone)
     s.instances.push(ichor.scene.Instance { mesh: ball, object: s.add_object("steel", true), to_world: math.Transform.IDENTITY })
-    let m = Motion.new(s, [("steel", 1, .Ball { radius: 0.3 })], [0])?
+    let m = Motion.new(s, [("steel", 1, .Ball { radius: 0.3 })], [0], [])?
     m.host(2, 6)?
     m
 }

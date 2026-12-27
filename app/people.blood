@@ -73,9 +73,9 @@ priv fn figure_file(folders: [str], name: str) -> Option<str> needs { std.sys.Fs
 }
 
 /// Reads those whom the scene places, from the folders for all scenes and for this one. Without such people it takes `count`
-/// from the first folder, seats some of them on chairs of the scene and lets the others walk around. Chairs with someone on
-/// them stay where they are. `People.enter` puts the figures into the scene.
-pub fn load_people(mut s: ichor.scene.Scene, folders: [str], count: u64) -> People needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
+/// from the first folder, seats some of them on `chairs` and lets the others walk around. `People.enter` puts the figures
+/// into the scene.
+pub fn load_people(mut s: ichor.scene.Scene, folders: [str], count: u64, chairs: [ichor.people.Seat]) -> People needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
     let out = People { cast: ichor.people.Cast {}, all: [], crowds: [], walkers: [], pairs: [], dice: ichor.people.Dice.new(11), bones: [], first_rig: 0, seats: [], placed: [], plans: [] }
     if count == 0 { return out }
     if s.people.len() > 0 {
@@ -105,8 +105,7 @@ pub fn load_people(mut s: ichor.scene.Scene, folders: [str], count: u64) -> Peop
     }
     out.first_rig = s.rigs.len() - kinds
     let start = s.view.eye
-    out.seats = choose_seats(s, start, count * SIT / 20)
-    for x in out.seats { s.objects[x.object.to_u64()].moves = false }
+    out.seats = choose_seats(chairs, start, count * SIT / 20)
     out.crowds.append_move([ichor.crowd.Crowd.new(s, start, [], 0)])
     for _ in 0..count { out.bones.push([]) }
     out.restart()
@@ -144,7 +143,7 @@ priv fn placed_actor(c: ichor.people.Cast, x: ichor.scene.Placed, kind: u64, see
     let a = ichor.people.Actor.new(c, kind, seed)
     a.now = ichor.people.State { at: x.at, heading: x.heading }
     a.shown = true
-    if x.seat > 0.0 { a.seat = .Some(ichor.people.Seat { object: 0, at: x.at, heading: x.heading, height: x.seat }) }
+    if x.seat > 0.0 { a.seat = .Some(ichor.people.Seat { object: std.u32.MAX, at: x.at, heading: x.heading, height: x.seat }) }
     a.carries = false
     a.pace_of_clip = x.pace
     if c.find(kind, x.clip) is .Some(clip) { a.play(clip) }
@@ -193,8 +192,8 @@ pub fn People.restart(mut p: People) {
 }
 
 /// Up to `pairs` pairs of chairs that face each other over a table, the nearest to `start` first.
-priv fn choose_seats(s: ichor.scene.Scene, start: math.Vec3, pairs: u64) -> Vec<ichor.people.Seat> {
-    let seats = ichor.people.find_seats(s)
+priv fn choose_seats(chairs: [ichor.people.Seat], start: math.Vec3, pairs: u64) -> Vec<ichor.people.Seat> {
+    let seats: Vec<ichor.people.Seat> = [x for x in chairs]
     seats.sort_by { a, b => if a.at.distance(start) < b.at.distance(start) { Ordering.Less } else { Ordering.Greater } }
     let taken: Vec<u32> = []
     let out: Vec<ichor.people.Seat> = []
@@ -211,6 +210,15 @@ priv fn choose_seats(s: ichor.scene.Scene, start: math.Vec3, pairs: u64) -> Vec<
         }
     }
     out
+}
+
+/// Keeps the chairs of those who sit where they are. It comes once, before the first step of time.
+pub fn People.sit_down(p: People, mut m: ichor.motion.Motion) fails { ichor.motion.MotionError } { for x in p.seats { m.hold(x.object, true)? } }
+
+/// Takes someone off their chair, which things can move from then on.
+priv fn People.leave_seat(mut p: People, mut m: ichor.motion.Motion, who: u64) fails { ichor.motion.MotionError } {
+    if p.all[who].seat is .Some(x) { m.hold(x.object, false)? }
+    p.all[who].seat = .None
 }
 
 /// Adds everyone's figure. They have to come last in the scene.
@@ -256,7 +264,7 @@ pub fn People.knock_down(mut p: People, mut m: ichor.motion.Motion, who: u64, pu
     m.outline(who, .None, false, 0.0)?
     let (now, before) = p.all[who].bones(p.cast)
     m.fall(who, p.plans[p.all[who].kind], now, before, p.tick, push)?
-    p.all[who].seat = .None
+    p.leave_seat(mut m, who)?
     p.all[who].now = ichor.people.State { at: p.all[who].now.at, heading: p.all[who].now.heading }
     p.down.push(Down { who })
 }
@@ -313,7 +321,7 @@ pub fn People.put(mut p: People, mut m: ichor.motion.Motion, who: u64, at: math.
     p.all[who].stop_getting_up()
     p.part(who)
     let doing = if p.all[who].seat is .Some(_) || p.all[who].now.doing == .Walk { ichor.people.Doing.Stand } else { p.all[who].now.doing }
-    p.all[who].seat = .None
+    p.leave_seat(mut m, who)?
     p.all[who].now = ichor.people.State { at, heading, speed: 0.0, doing, friend: .None }
     p.all[who].moved()
     p.all[who].shown = true

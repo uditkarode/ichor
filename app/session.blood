@@ -632,6 +632,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             }
             if w.plain.len() == 0 { fail Refused { why: "push needs the thing's index, as things, pick and find tell it, or person=, as people tells it" } }
             let i = number("index", w.plain[0])?
+            if i >= 0.0 && s.motion.is_held(i.to_u64()) { fail Refused { why: "someone sits on thing ${w.plain[0]}. They can be pushed off it with person=", example: "push person=0" } }
             if i < 0.0 || !s.motion.push(i.to_u64(), v)? { fail Refused { why: "there is no thing ${w.plain[0]} in the world. The command things lists them", example: "things count=5" } }
         }
         "people" => {

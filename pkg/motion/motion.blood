@@ -23,6 +23,8 @@ priv struct Part { mover: u64, offset: math.Transform }
 
 priv struct Body {
     name: str
+    /// Its number in the scene.
+    object: u32
     id: bbox3d.BodyId
     parts: Vec<Part>
     kind: u8
@@ -154,15 +156,47 @@ priv fn area(s: ichor.scene.Scene, i: ichor.scene.Instance) -> f32 {
 }
 
 /// Solid shapes for everything in the scene. `props` says how many of the last loose objects are props, by name, count
-/// and shape. `kinds` is a small number for each material of the scene, which knocks and rays give back.
-pub fn Motion.new(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8]) -> Motion fails { MotionError } { try { build(s, props, kinds)? } catch { e => fail told(e) } }
+/// and shape. `kinds` is a small number for each material of the scene, which knocks and rays give back. `chairs` has the
+/// numbers of objects to sit on, each with the height of its seat in the world.
+pub fn Motion.new(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8], chairs: [(u32, f32)]) -> Motion fails { MotionError } { try { build(s, props, kinds, chairs)? } catch { e => fail told(e) } }
+
+/// Meters above a seat where the back of a chair begins to count.
+priv const BACK_FROM: f32 = 0.06
+
+/// The solid shape of a chair in two parts, beside `center`: up to its seat, and its back. One shape around both would fill
+/// the room of whoever sits there.
+priv fn halves(s: ichor.scene.Scene, instances: [u32], center: math.Vec3, seat: f32) -> Vec<bbox3d.Hull> {
+    let points: [Vec<bbox3d.Vec3>; 2] = [[], []]
+    let count: u64 = 0
+    for i in instances { count += s.meshes[s.instances[i.to_u64()].mesh.to_u64()].triangles.to_u64() }
+    for i in instances {
+        let x = s.instances[i.to_u64()]
+        let mesh = s.meshes[x.mesh.to_u64()]
+        let t: u64 = 0
+        while t < mesh.triangles.to_u64() {
+            let c = [x.to_world.transform_point3(position(s, (mesh.first_vertex + s.indices[mesh.first_index.to_u64() + t * 3 + k]).to_u64())) for k in 0..3]
+            for k in 0..3 {
+                let a = c[k]
+                let b = c[(k + 1) % 3]
+                for (part, level, up) in [(0u64, seat + 0.01, -1.0f32), (1, seat + BACK_FROM, 1.0)] {
+                    if (a.y - level) * up >= 0.0 { points[part].push(vec3(a.sub(center))) }
+                    if (a.y - level) * (b.y - level) < 0.0 { points[part].push(vec3(a.lerp(b, (level - a.y) / (b.y - a.y)).sub(center))) }
+                }
+            }
+            t += count / HULL_SAMPLES + 1
+        }
+    }
+    let out: Vec<bbox3d.Hull> = []
+    for part in 0..2u64 { if bbox3d.Hull.from_points(points[part], HULL_CORNERS) is .Some(h) { out.push(h) } }
+    out
+}
 
 fn surface(kind: u8) -> bbox3d.SurfaceMaterial { bbox3d.SurfaceMaterial { user_material_id: kind.to_u64() } }
 
 /// Knocks slower than this are not heard.
 priv const KNOCKS_FROM: f32 = 0.35
 
-priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8]) -> Motion fails { bbox3d.WorldError } {
+priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8], chairs: [(u32, f32)]) -> Motion fails { bbox3d.WorldError } {
     let w = bbox3d.World.new(bbox3d.WorldDef { gravity: bbox3d.Vec3 { x: 0.0, y: -9.81, z: 0.0 }, hit_event_threshold: KNOCKS_FROM })?
     let triangles: u64 = 0
     if scenery(s, kinds) is .Some(mesh) {
@@ -210,17 +244,22 @@ priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8])
             }
         }
         let half = b.extents()
-        let hull = bbox3d.Hull.from_points(points, HULL_CORNERS) ?? bbox3d.Hull.from_box(std.f32.max(half.x, 0.02), std.f32.max(half.y, 0.02), std.f32.max(half.z, 0.02))
+        let hulls: Vec<bbox3d.Hull> = []
+        for c in chairs { if c.0 == first.object { hulls = halves(s, [movers[k] for k in lists[at]], center, c.1) } }
+        if hulls.len() == 0 { hulls.push(bbox3d.Hull.from_points(points, HULL_CORNERS) ?? bbox3d.Hull.from_box(std.f32.max(half.x, 0.02), std.f32.max(half.y, 0.02), std.f32.max(half.z, 0.02))) }
+        let volume: f32 = 0.0
+        for h in hulls { volume += h.volume }
         // They rest until something touches them, since not all of them stand on the ground.
         let id = w.create_body(bbox3d.BodyDef { body_type: .Dynamic, position: pos(center), is_awake: false, angular_damping: 0.2 })?
         let kind = kinds[s.meshes[first.mesh.to_u64()].material.to_u64()]
         let surface_of_all: f32 = 0.0
         for k in lists[at] { surface_of_all += area(s, s.instances[movers[k].to_u64()]) }
-        let density = std.f32.clamp(SHEET * surface_of_all / std.f32.max(hull.volume, 1.0e-6), LIGHT, DENSE)
-        let _ = w.create_hull(id, bbox3d.ShapeDef { density, filter: bbox3d.Filter { category_bits: LOOSE }, material: surface(kind), user_data: at + 1, enable_hit_events: true }, hull)?
+        let density = std.f32.clamp(SHEET * surface_of_all / std.f32.max(volume, 1.0e-6), LIGHT, DENSE)
+        for hull in hulls { let _ = w.create_hull(id, bbox3d.ShapeDef { density, filter: bbox3d.Filter { category_bits: LOOSE }, material: surface(kind), user_data: at + 1, enable_hit_events: true }, hull)? }
         let back = math.Transform.from_translation(center.scale(-1.0))
         bodies.push(Body {
             name: s.objects[first.object.to_u64()].name.clone()
+            object: first.object
             id
             parts: [Part { mover: k, offset: back.mul(s.instances[movers[k].to_u64()].to_world) } for k in lists[at]]
             kind
@@ -248,6 +287,7 @@ priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8])
             }
             bodies.push(Body {
                 name: p.0.clone()
+                object: s.instances[movers[lists[at][0]].to_u64()].object
                 id
                 parts: [Part { mover: k, offset: math.Transform.IDENTITY } for k in lists[at]]
                 kind
@@ -344,6 +384,21 @@ priv fn take(mut m: Motion, prop: str, at: math.Vec3, velocity: math.Vec3) -> Op
     }
     .None
 }
+
+/// Keeps a thing where it is, whatever hits it, as a chair with someone on it, or lets it go. `object` is its number in the
+/// scene.
+pub fn Motion.hold(mut m: Motion, object: u32, still: bool) fails { MotionError } {
+    for b in m.bodies {
+        if b.object != object { continue }
+        try {
+            m.world.set_body_type(b.id, if still { .Static } else { .Dynamic })?
+            if !still { m.world.set_awake(b.id, true)? }
+        } catch { e => fail told(e) }
+    }
+}
+
+/// Whether something keeps this body where it is.
+pub fn Motion.is_held(m: Motion, body: u64) -> bool { body < m.bodies.len() && (m.world.body_type(m.bodies[body].id) ?? .Dynamic) == .Static }
 
 /// Changes a body's speed at once, as a kick does. Returns whether there is such a body.
 pub fn Motion.push(mut m: Motion, body: u64, velocity: math.Vec3) -> bool fails { MotionError } { try { kick(mut m, body, velocity)? } catch { e => fail told(e) } }
