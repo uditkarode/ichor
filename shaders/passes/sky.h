@@ -76,5 +76,5 @@ KERNEL_LINE(prepare) {
     F.state[0].sunny = sunny;
     // MetalFX brings light onto a curve like that of a picture before it averages, which would take away from small bright
     // things. With a lower exposure all but the brightest is on the straight part of the curve.
-    tex_write(F.exposure_out, uint2(0u, 0u), float4(min(F.state[0].exposure * 0.125f * exp2(F.tune1), 60000.0f)));
+    tex_write(F.exposure_out, uint2(0u, 0u), float4(min(F.state[0].exposure * 0.125f, 60000.0f)));
 }

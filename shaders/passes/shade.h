@@ -98,7 +98,7 @@ KERNEL(shade) {
         float3 v = normalize(F.camera_position - float3(x.p)), light = max(unpack_signed_light(F.paths[at].color), float3(0.0f));
         Pixel y = F.surfaces[at];
         if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(F, x, v) / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(WHITER_MOST));
-        if (F.own_denoiser == 0u && F.tune0 != 2.0f) light = paths_without_specks(F, px, x, light);
+        if (F.own_denoiser == 0u) light = paths_without_specks(F, px, x, light);
         paths = light;
         float3 whole = sun_at(F, x.p), sun = whole;
         if (min(whole.x, min(whole.y, whole.z)) > 0.0f) {
@@ -138,7 +138,7 @@ KERNEL(shade) {
                 else {
                     a.rgb = a.rgb * dark + saturate(direct * PI / whole) * through * (around * (1.0f - dark));
                     // Full sun has no noise, and as long as all other light is weak beside it, there is nothing to clean.
-                    if (around == 1.0f && luminance(direct * through) > 4.0f * luminance(paths * through + color) && F.tune0 != 1.0f) tex_write(F.settled_out, px, float4(1.0f));
+                    if (around == 1.0f && luminance(direct * through) > 4.0f * luminance(paths * through + color)) tex_write(F.settled_out, px, float4(1.0f));
                 }
                 // What a mirror shows is about as bright as the shade, whether the sun is on it or not.
                 float mirror = max(smoothstep(0.45f, 0.2f, pixel_roughness(x)), smoothstep(0.3f, 1.0f, dark)), least = dark * saturate(max3(b.rgb) * 4.0f - 0.3f);
