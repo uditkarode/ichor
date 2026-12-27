@@ -53,6 +53,8 @@ namespace ichor.vulkan
 @repr(C) @derive(Copy) priv struct AccelInfo { kind: u32 = 1000150017, next: u64 = 0, flags: u32 = 0, buffer: u64, at: u64, size: u64, level: u32, address: u64 = 0 }
 @repr(C) @derive(Copy) priv struct AccelAddressInfo { kind: u32 = 1000150002, next: u64 = 0, structure: u64 }
 @repr(C) @derive(Copy) priv struct BuildRange { triangles: u32, at: u32 = 0, first_vertex: u32 = 0, transform_at: u32 = 0 }
-@repr(C) @derive(Copy) priv struct AccelInstance { rows: [u32; 12], index_and_mask: u32, table_and_flags: u32 = 0x100_0000, structure: u64 }
+@repr(C) @derive(Copy) priv struct BufferPart { from_: u64, to: u64, size: u64 }
+/// What `PLACE_INSTANCES` gets.
+@repr(C) @derive(Copy) priv struct PlaceData { placements: u64, rows: u64, meshes: u64, count: u32, pad: u32 = 0 }
 /// What every shader gets besides the frame block. As `Constants` in `shaders/slang/platform.h`.
 @repr(C) @derive(Copy) priv struct PushData { frame: u64, a: u32, b: u32, c: u32, d: u32, width: u32, height: u32 }

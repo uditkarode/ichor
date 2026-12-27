@@ -1,0 +1,9 @@
+/// People who find their own way through a scene.
+Package {
+    name: "ichor_crowd"
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep { name: "ichor_scene", caps: [.Fs] }
+    ]
+    caps: [.Fs]
+}

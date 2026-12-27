@@ -4,11 +4,16 @@ Package {
     deps: [
         Dep { name: "image", source: .Blood }
         Dep { name: "math", source: .Blood }
+        Dep { name: "mcp", source: .Blood }
+        Dep { name: "mcp.stdio", source: .Blood, caps: [.Stdio] }
         Dep { name: "ichor_gpu" }
         Dep { name: "ichor_scene", caps: [.Fs] }
         Dep { name: "ichor_render", caps: [.Fs] }
         Dep { name: "ichor_motion", caps: [.Fs, .Scheduler] }
+        Dep { name: "ichor_crowd", caps: [.Fs] }
+        Dep { name: "ichor_sound" }
         Dep { name: "ichor_metal", allow_ffi: true }
+        Dep { name: "ichor_coreaudio", allow_ffi: true }
         Dep { name: "ichor_vulkan", caps: [.Fs, .Process], allow_ffi: true }
     ]
     // The Vulkan backend writes structures for C into memory of its own, which `main` has to allow.

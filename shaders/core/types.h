@@ -20,6 +20,9 @@ struct Instance {
 // Where an instance was in the last frame.
 struct Placement { packed_float3 x, y, z, at; };
 
+// What a vertex of a figure is made from: a vertex of its rig, and up to four bones with their weights, a byte each.
+struct Bent { uint from_, joints, weights, first_bone; };
+
 struct Material {
     packed_float3 base;
     float cutoff;
@@ -29,7 +32,9 @@ struct Material {
     float transmission;
     uint base_texture, specular_texture, normal_texture, emissive_texture;
     uint flags;
-    uint pad0, pad1, pad2;
+    // Which way hair runs: the cosine and sine of twice the angle, and shorter where that is less clear.
+    uint strand_texture;
+    uint pad0, pad1;
 };
 
 struct Light {
@@ -68,6 +73,11 @@ struct Alias { float keep; uint other; float pdf; float other_pdf; };
 #define MATERIAL_TWO_SIDED 8u
 #define MATERIAL_GLASS 16u
 #define MATERIAL_FOLIAGE 32u
+// Set by `load_surface` where a person's skin is bare.
+#define MATERIAL_SKIN 64u
+#define MATERIAL_HAIR 128u
+#define MATERIAL_PERSON 256u
+#define MATERIAL_EYE 512u
 
 // Set in `groups` where rays may pass a triangle.
 #define HAS_HOLES 0x80000000u
@@ -101,6 +111,7 @@ struct Pixel {
     packed_float3 p;
     // The distance from the camera, or a negative number for the sky.
     float t;
+    // For skin, `ng` is the normal where light enters.
     uint ng, n;
     // The last byte holds the material's flags.
     uint diffuse;
@@ -157,5 +168,17 @@ struct List { uint count, groups, one, also_one; };
 
 // A first hit whose light is not known yet.
 struct Pending { packed_float3 p; uint n; uint white; uint flags; float t; uint rng; };
+// What is behind a point of the picture: the first thing that is not glass, or nothing when `t` is below zero.
+struct Found {
+    packed_float3 p;
+    float t;
+    uint instance;
+    // The first pane of glass in front of it, or NO_HIT.
+    uint pane;
+    uint normal;
+    uint pad;
+};
+#define FOUND_ACROSS 240u
+
 // A reflection in a pane of glass.
 struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint pad; };

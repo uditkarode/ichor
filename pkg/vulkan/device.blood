@@ -29,7 +29,7 @@ priv const CACHED: u32 = 8
     update_sets: u64, new_module: u64, new_pipelines: u64
     begin: u64, end: u64, submit: u64, wait_fences: u64, reset_fences: u64, wait_idle: u64, query_results: u64
     reset_queries: u64, stamp: u64, bind_pipeline: u64, bind_sets: u64, push: u64, dispatch: u64, dispatch_indirect: u64
-    barrier: u64, fill: u64, clear: u64, copy_to_image: u64, copy_to_buffer: u64, blit: u64
+    barrier: u64, fill: u64, copy: u64, clear: u64, copy_to_image: u64, copy_to_buffer: u64, blit: u64
     accel_sizes: u64, new_accel: u64, accel_address: u64, build_accels: u64
 }
 
@@ -63,7 +63,9 @@ priv const CACHED: u32 = 8
     timer: u64 = 0
     /// A bit for each timer that this order sets.
     timed: u64 = 0
-    ms: f64 = 0.0
+    /// When it ran, in seconds.
+    began: f64 = 0.0
+    ended: f64 = 0.0
 }
 
 @repr(C) @derive(Copy) priv struct Held { state: u64, buffer: u64, memory: u64, mapped: u64, address: u64, size: u64 }
@@ -129,6 +131,7 @@ priv fn load_calls(get: u64, dev: u64) -> Calls needs { Call } fails { ichor.gpu
         dispatch_indirect: proc(get, dev, c"vkCmdDispatchIndirect")?
         barrier: proc(get, dev, c"vkCmdPipelineBarrier")?
         fill: proc(get, dev, c"vkCmdFillBuffer")?
+        copy: proc(get, dev, c"vkCmdCopyBuffer")?
         clear: proc(get, dev, c"vkCmdClearColorImage")?
         copy_to_image: proc(get, dev, c"vkCmdCopyBufferToImage")?
         copy_to_buffer: proc(get, dev, c"vkCmdCopyImageToBuffer")?
@@ -406,18 +409,15 @@ fn State.finish(s: State, mut d: Desk, at: u64) needs { Sys, Call, std.Unsafe } 
         // For each query its time, and whether it was set.
         let times = d.blank(0, QUERIES.to_u64() * 16, 0)
         let _ = Call.c8(s.calls.query_results, s.device, o.queries, 0, QUERIES.to_u64(), QUERIES.to_u64() * 16, times, 16, 5)
-        o.ms = s.between(times, QUERY_START)
-        if o.timed != 0 { for i in 0..QUERY_START / 2 { store(s.timers + i * 8, if (o.timed >> i) & 1 == 1 { s.between(times, i * 2) } else { 0.0 }) } }
+        o.began = s.seconds(times, QUERY_START)
+        o.ended = s.seconds(times, QUERY_START + 1)
+        if o.timed != 0 { for i in 0..QUERY_START / 2 { store(s.timers + i * 8, if (o.timed >> i) & 1 == 1 { (s.seconds(times, i * 2 + 1) - s.seconds(times, i * 2)) * 1000.0 } else { 0.0 }) } }
     }
     store(at, o)
 }
 
-/// Milliseconds from query `first` to the one after it.
-fn State.between(s: State, times: u64, first: u64) -> f64 needs { std.Unsafe } {
-    let a: u64 = load(times + first * 16)
-    let b: u64 = load(times + first * 16 + 16)
-    if b > a { (b - a).to_f64() * s.nanoseconds / 1000000.0 } else { 0.0 }
-}
+/// When a query was reached.
+fn State.seconds(s: State, times: u64, query: u64) -> f64 needs { std.Unsafe } { load<u64>(times + query * 16).to_f64() * s.nanoseconds / 1000000000.0 }
 
 fn State.order(s: State, i: u64) -> u64 { s.orders + i * std.mem.size_of<Order>() }
 fn State.uploader(s: State) -> u64 { s.order(ORDERS) }

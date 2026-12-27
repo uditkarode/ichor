@@ -1,0 +1,40 @@
+namespace ichor.motion
+
+/// A floor of kind 3 whose top is at a height of 0, and one ball of kind 5.
+priv fn floor_and_ball() -> Motion fails { MotionError } {
+    let s = ichor.scene.Scene.new()
+    let stone = s.add_material("stone", ichor.scene.Material {})
+    let red = s.add_material("ball", ichor.scene.Material {})
+    let floor = s.add_box(math.Vec3.new(10.0, 0.5, 10.0), stone)
+    let ball = s.add_ball(0.2, red)
+    let ground = s.add_object("floor", false)
+    let object = s.add_object("ball", true)
+    s.instances.push(ichor.scene.Instance { mesh: floor, object: ground, to_world: math.Transform.from_translation(math.Vec3.new(0.0, -0.5, 0.0)) })
+    s.instances.push(ichor.scene.Instance { mesh: ball, object, to_world: math.Transform.IDENTITY })
+    Motion.new(s, [("ball", 1, .Ball { radius: 0.2 })], [3, 5])?
+}
+
+test "a falling ball knocks once on the floor, and tells how fast" {
+    let m = floor_and_ball()?
+    let _ = m.throw("ball", math.Vec3.new(0.0, 1.2, 0.0), math.Vec3.ZERO)?
+    let first: Option<Knock> = .None
+    for _ in 0..40 {
+        m.step(1.0 / 60.0)?
+        for k in m.knocks { if first is .None { first = .Some(k) } }
+    }
+    let .Some(k) = first else { assert false; return }
+    assert k.kind == 5 && k.against == 3
+    assert k.round && (k.size - 0.4).abs() < 1.0e-4
+    assert k.at.y.abs() < 0.1
+    // It falls for a meter.
+    assert (k.speed - 4.43).abs() < 0.4
+    assert m.name(k.body) == "ball"
+}
+
+test "a ray tells what it meets" {
+    let m = floor_and_ball()?
+    let .Some(h) = m.ray(math.Vec3.new(1.0, 2.0, 1.0), math.Vec3.new(0.0, -1.0, 0.0), 10.0) else { assert false; return }
+    assert (h.distance - 2.0).abs() < 1.0e-3
+    assert h.normal.y > 0.99 && h.kind == 3
+    assert m.ray(math.Vec3.new(1.0, 2.0, 1.0), math.Vec3.new(0.0, 1.0, 0.0), 10.0) is .None
+}

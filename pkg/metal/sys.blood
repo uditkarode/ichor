@@ -41,6 +41,7 @@ pub shareable extern service Mtl {
     @objc_class("MTLComputePassDescriptor") fn c_pass_desc() -> Cls
     @objc_class("MTLCounterSampleBufferDescriptor") fn c_counter_desc() -> Cls
     @objc_class("MTLFXTemporalDenoisedScalerDescriptor") fn c_denoiser_desc() -> Cls
+    @objc_class("MTLFXFrameInterpolatorDescriptor") fn c_interpolator_desc() -> Cls
     @objc_class("NSApplication") fn c_app() -> Cls
     @objc_class("NSWindow") fn c_window() -> Cls
     @objc_class("CAMetalLayer") fn c_layer() -> Cls
@@ -102,6 +103,7 @@ pub shareable extern service Mtl {
     @objc("commandBuffer") fn command_buffer(q: Obj) -> Obj
     @objc("accelerationStructureCommandEncoder") fn accel_encoder(c: Obj) -> Obj
     @objc("buildAccelerationStructure:descriptor:scratchBuffer:scratchBufferOffset:") fn accel_build(e: Obj, a: Obj, desc: Obj, scratch: Obj, at: u64)
+    @objc("refitAccelerationStructure:descriptor:destination:scratchBuffer:scratchBufferOffset:") fn accel_refit(e: Obj, a: Obj, desc: Obj, to: Obj, scratch: Obj, at: u64)
     @objc("writeCompactedAccelerationStructureSize:toBuffer:offset:") fn accel_size_out(e: Obj, a: Obj, b: Obj, at: u64)
     @objc("copyAndCompactAccelerationStructure:toAccelerationStructure:") fn accel_compact(e: Obj, from_: Obj, to: Obj)
     @objc("endEncoding") fn end(e: Obj)
@@ -123,6 +125,7 @@ pub shareable extern service Mtl {
     @objc("maxTotalThreadsPerThreadgroup") fn max_threads(p: Obj) -> u64
     @objc("blitCommandEncoder") fn blit_encoder(c: Obj) -> Obj
     @objc("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:") fn copy_texture(e: Obj, t: Obj, slice: u64, level: u64, move origin: Origin3, move size: Size3, b: Obj, at: u64, row: u64, image: u64)
+    @objc("copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:") fn copy_buffer(e: Obj, from_: Obj, from_at: u64, to: Obj, to_at: u64, size: u64)
     @objc("copyFromTexture:toTexture:") fn copy_all(e: Obj, from_: Obj, to: Obj)
     @objc("optimizeContentsForGPUAccess:") fn optimize(e: Obj, t: Obj)
     @objc("GPUStartTime") fn gpu_start(c: Obj) -> f64
@@ -176,6 +179,14 @@ pub shareable extern service Mtl {
     @objc("setWorldToViewMatrix:") fn fx_world_to_view(o: Obj, move m: Mat4)
     @objc("setViewToClipMatrix:") fn fx_view_to_clip(o: Obj, move m: Mat4)
     @objc("setFence:") fn fx_fence(o: Obj, f: Obj)
+    @objc("setScaler:") fn fx_scaler(o: Obj, scaler: Obj)
+    @objc("newFrameInterpolatorWithDevice:") fn fx_new_interpolator(o: Obj, d: Obj) -> Option<Obj>
+    @objc("setPrevColorTexture:") fn fx_color_before(o: Obj, t: Obj)
+    @objc("setDeltaTime:") fn fx_seconds(o: Obj, v: f32)
+    @objc("setNearPlane:") fn fx_near(o: Obj, v: f32)
+    @objc("setFarPlane:") fn fx_far(o: Obj, v: f32)
+    @objc("setFieldOfView:") fn fx_fov(o: Obj, v: f32)
+    @objc("setAspectRatio:") fn fx_aspect(o: Obj, v: f32)
     @objc("encodeToCommandBuffer:") fn fx_encode(o: Obj, c: Obj)
     @objc("sharedApplication") fn shared_app(c: Cls) -> Obj
     @objc("setActivationPolicy:") fn app_policy(a: Obj, n: i64) -> bool
@@ -211,6 +222,9 @@ pub shareable extern service Mtl {
     @objc("nextDrawable") fn next_drawable(l: Obj) -> Option<Obj>
     @objc("texture") fn drawable_texture(d: Obj) -> Obj
     @objc("presentDrawable:") fn present(c: Obj, d: Obj)
+    @objc("presentDrawable:afterMinimumDuration:") fn present_after(c: Obj, d: Obj, seconds: f64)
+    @objc("screen") fn window_screen(w: Obj) -> Option<Obj>
+    @objc("maximumFramesPerSecond") fn screen_rate(s: Obj) -> i64
     @objc("type") fn event_type(e: Obj) -> u64
     @objc("keyCode") fn event_key(e: Obj) -> u16
     @objc("isARepeat") fn event_repeat(e: Obj) -> bool

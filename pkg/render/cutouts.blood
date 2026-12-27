@@ -11,7 +11,7 @@ priv const WORK_WORDS: u64 = 8
 
 @derive(Copy) priv struct Piece { mesh: u32, a: u32, b: u32, c: u32 }
 
-priv fn has_holes(m: ichor.scene.Material) -> bool { m.flags & ichor.scene.MATERIAL_CUTOUT != 0 }
+priv fn has_holes(m: ichor.scene.Material) -> bool { m.flags & ichor.scene.MATERIAL_CUTOUT != 0 && m.flags & ichor.scene.MATERIAL_HAIR == 0 }
 
 priv fn split_at(mut s: ichor.scene.Scene, mut made: Map<u64, u32>, a: u32, b: u32) -> u32 {
     let key = (std.num.min(a, b).to_u64() << 32) | std.num.max(a, b).to_u64()

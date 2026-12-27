@@ -1,0 +1,237 @@
+/// The commands as tools of the Model Context Protocol, over stdin and stdout. The display itself listens on its own
+/// socket, as it does for `ichor do`.
+namespace ichor
+
+/// The width of pictures when a call does not say. `pick` and `find` count in pixels of such a picture too.
+const SHOWN_WIDE: u64 = 1024
+/// Pictures in one answer. It names the files of any others.
+const MOST_PICTURES: u64 = 8
+/// Commands that are no tools: the list of tools explains them all, and the display ends with this server.
+const NO_TOOLS: [str; 2] = ["help", "quit"]
+const LONGEST_START_S: u64 = 180
+
+const WELCOME: str = """
+    A path traced world on a virtual display. The first call starts the display, which takes some seconds.
+    Lengths are in meters, y is up and north is -z. Time stands still until step, wait, press, watch or play.
+    Pictures are $SHOWN_WIDE pixels wide unless wide says otherwise, and pick and find count in pixels of such a picture.
+    run takes several commands at once, written like the example in the description of each tool.
+    """
+
+/// A display to talk to, and how to start it when none runs.
+pub struct Display {
+    /// Its socket.
+    pub path: str
+    /// How `serve` is called for it.
+    pub args: Vec<str>
+    /// The folder with the scene and the shaders.
+    pub folder: str
+    /// Where a display that is started from here writes what goes wrong.
+    pub log: str
+    /// Whether it was started from here, and so ends from here.
+    pub started: bool = false
+}
+
+/// Answers messages until stdin ends.
+pub fn serve_tools(move d: Display) needs { std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Process } fails { std.sys.IoError, mcp.Error, mcp.stdio.Error } {
+    let all = commands()
+    let config = mcp.Session.Config.new("ichor", "0.1.0")
+    config.instructions = .Some(WELCOME.trim())
+    let session = mcp.Session.new(move config, mcp.Catalog.new(mcp.Catalog.Spec { tools: tools(all)? })?)?
+    let runner = mcp.stdio.Runner.new()
+    while runner.next(mut session)? is .Some(event) {
+        if event is .CallTool { call } {
+            let result = d.call(all, call.name, call.arguments_raw)
+            let _ = session.reply_tool(call.id, move result)
+        }
+    }
+    if d.started && is_up(d.path) { let _ = ask(d.path, "quit")? }
+}
+
+priv fn tools(all: [Command]) -> Vec<mcp.Tool> fails { mcp.Error } {
+    let out: Vec<mcp.Tool> = []
+    for c in all { if !holds(NO_TOOLS, c.name) { out.push(mcp.Tool.new(c.name.clone(), "${c.what}. As a command: ${c.example}", mcp.Schema.parse(schema_of(c))?)) } }
+    out
+}
+
+/// What a command takes, as a JSON schema.
+priv fn schema_of(c: Command) -> str {
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_str("type", "object")
+    j.key("properties")
+    j.begin_object()
+    if c.plain is .Some(a) { a.put_schema(mut j, c.many) }
+    for a in c.args { a.put_schema(mut j, false) }
+    j.end_object()
+    let required: Vec<str> = [a.name.clone() for a in c.args if a.needed]
+    if c.plain is .Some(a) { if a.needed { required.push(a.name.clone()) } }
+    if required.len() > 0 { put_names(mut j, "required", required) }
+    j.field_bool("additionalProperties", false)
+    j.end_object()
+    j.finish()
+}
+
+priv fn Arg.put_schema(a: Arg, mut j: std.json.Writer, many: bool) {
+    j.key(a.name)
+    j.begin_object()
+    if many {
+        j.field_str("type", "array")
+        j.key("items")
+        j.begin_object()
+    }
+    match a.kind {
+        .Number => j.field_str("type", "number")
+        .Text => j.field_str("type", "string")
+        .Choice { of } => {
+            j.field_str("type", "string")
+            put_names(mut j, "enum", of)
+        }
+    }
+    if many { j.end_object() }
+    if a.what != "" { j.field_str("description", if a.name == "wide" { "${a.what}, $SHOWN_WIDE by default" } else { a.what.clone() }) }
+    j.end_object()
+}
+
+/// The command that a call of a tool stands for.
+priv fn command_of(c: Command, arguments: str) -> Words fails { Refused } {
+    let w = Words { command: c.name.clone(), plain: [], named: [] }
+    let v = try { std.json.Value.parse(if arguments.trim() == "" { "{}" } else { arguments })? } catch { std.json.Bad { .. } => fail Refused { why: "the arguments are not JSON" } }
+    let .Object { keys, values } = v else { fail Refused { why: "the arguments need to be an object" } }
+    for i in 0..keys.len() {
+        // Some callers send null for what they leave out.
+        if values[i].is_null() { continue }
+        if c.plain is .Some(a) {
+            if a.name == keys[i] {
+                if values[i] is .List { items } { for k in 0..items.len() { w.plain.push(word_of(keys[i], items[k])?) } } else { w.plain.push(word_of(keys[i], values[i])?) }
+                continue
+            }
+        }
+        w.named.push((keys[i].clone(), word_of(keys[i], values[i])?))
+    }
+    let takes_wide = false
+    for a in c.args { if a.name == "wide" { takes_wide = true } }
+    if takes_wide && w.text("wide") is .None { w.named.push(("wide", "$SHOWN_WIDE")) }
+    w
+}
+
+priv fn word_of(name: str, v: std.json.Value) -> str fails { Refused } {
+    match v {
+        .Str { value } => value.clone()
+        .Number { .. } => v.encode()
+        .Bool { value } => if value { "1" } else { "0" }
+        _ => fail Refused { why: "$name needs a number or a text" }
+    }
+}
+
+priv fn Display.call(mut d: Display, all: [Command], name: str, arguments: str) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Unix, std.sys.Process } {
+    let answer = try {
+        let at: Option<u64> = .None
+        for i in 0..all.len() { if all[i].name == name { at = .Some(i) } }
+        let .Some(i) = at else { fail Refused { why: "there is no tool $name" } }
+        let w = command_of(all[i], arguments)?
+        let _ = check(w, all)?
+        d.ask(w.line())?
+    } catch {
+        Refused { why, valid, example } => Refused { why, valid, example }.answer()
+        std.sys.IoError { path, kind } => Refused { why: "$path: $kind" }.answer()
+    }
+    if is_refusal(answer) { return mcp.Tool.Result.error(move answer) }
+    let content: Vec<mcp.Content> = [.Text { text: answer.clone() }]
+    let files: Vec<str> = []
+    if (try std.json.Value.parse(answer)) is .Ok { value } { pictures_in(value, mut files) }
+    for f in files[0..std.num.min(files.len(), MOST_PICTURES)] {
+        content.push(try { .Image { data_base64: base64(std.sys.Fs.read(f)?)?, mime_type: "image/png" } } catch {
+            std.sys.IoError { path, kind } => .Text { text: "the picture $path could not be read: $kind" }
+            std.Malformed { .. } => .Text { text: "the picture $f could not be read" }
+        })
+    }
+    mcp.Tool.Result { content }
+}
+
+/// The files of the pictures that an answer names, at any depth.
+priv fn pictures_in(v: std.json.Value, mut out: Vec<str>) {
+    match v {
+        .Object { keys, values } => for i in 0..keys.len() {
+            if values[i] is .Str { value } {
+                if (keys[i] == "path" || keys[i] == "difference") && value.ends_with(".png") { out.push(value.clone()) }
+            } else { pictures_in(values[i], mut out) }
+        }
+        .List { items } => for k in 0..items.len() { pictures_in(items[k], mut out) }
+        _ => {}
+    }
+}
+
+/// Sends a command, and starts the display first when none runs.
+priv fn Display.ask(mut d: Display, line: str) -> str needs { std.sys.Fs, std.sys.Unix, std.sys.Process } fails { Refused, std.sys.IoError } {
+    if !is_up(d.path) { d.start()? }
+    let answer = ask(d.path, line)?
+    if answer == "" { fail Refused { why: "the display ended during this command${d.last_words()}. The next call starts another one" } }
+    answer
+}
+
+priv fn Display.start(mut d: Display) needs { std.sys.Fs, std.sys.Unix, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let c = std.sys.command(std.sys.Process.self_path()?)
+    c.args = d.args.clone()
+    c.cwd = d.folder.clone()
+    let child = std.sys.spawn_io(c, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .File { path: d.log.clone() }, stderr: .MergeStdout, own_group: false, reset_sigpipe: true
+    })?
+    d.started = true
+    for _ in 0..LONGEST_START_S * 10 {
+        if is_up(d.path) {
+            match child.detach() {
+                .Ok { .. } => return
+                .Err { error: std.sys.IoDetachError { child: same, error } } => {
+                    same.abort()
+                    fail error
+                }
+            }
+        }
+        let ended = try { child.wait_within(100_000_000)? is .Some(_) } catch { std.sys.IoError { .. } => true }
+        if ended {
+            child.abort()
+            fail Refused { why: "the display did not start${d.last_words()}" }
+        }
+    }
+    child.abort()
+    fail Refused { why: "the display took longer than $LONGEST_START_S seconds to start" }
+}
+
+/// The last line that the display wrote, to go behind another message.
+priv fn Display.last_words(d: Display) -> str needs { std.sys.Fs } {
+    let text = std.sys.Fs.read_text(d.log) ?? ""
+    let last = ""
+    for l in text.lines() { if l.trim() != "" && !l.starts_with("{") { last = l.trim().clone() } }
+    if last == "" { "" } else { ": $last" }
+}
+
+priv fn named(name: str) -> Command {
+    for c in commands() { if c.name == name { return c.clone() } }
+    commands()[0].clone()
+}
+
+test "a call becomes a command" {
+    let told: [(str, str, str); 5] = [
+        ("throw", "{\"prop\":\"steel\",\"speed\":16.5}", "throw steel speed=16.5"), ("press", "{\"keys\":[\"w\",\"shift\"],\"seconds\":1}", "press w shift seconds=1")
+        ("shot", "{\"out\":\"my picture.png\",\"view\":null}", "shot out=\"my picture.png\" wide=1024"), ("state", "", "state")
+        ("run", "{\"text\":\"restart\\nthrow \\\"ball\\\"\"}", "run text=\"restart\\nthrow \\\"ball\\\"\"")
+    ]
+    for t in told {
+        let line = try { command_of(named(t.0), t.1)?.line() } catch { Refused { why, .. } => why }
+        assert line == t.2
+    }
+}
+
+test "each schema is one that the protocol takes" {
+    let ok = try { tools(commands())?.len() } catch { mcp.Error { message, .. } => { std.test.fail_msg(message); 0 } }
+    assert ok == commands().len() - NO_TOOLS.len()
+    assert schema_of(named("push")).contains("\"required\":[\"index\"]")
+    assert schema_of(named("press")).contains("\"keys\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"enum\":[\"w\"")
+}
+
+test "pictures are found at any depth" {
+    let files: Vec<str> = []
+    let v = try { std.json.Value.parse("{\"path\":\"/a.png\",\"pictures\":[{\"path\":\"/b.png\"},{\"path\":\"/c.json\"}]}")? } catch { std.json.Bad { .. } => std.json.Value.Null }
+    pictures_in(v, mut files)
+    assert files == ["/a.png", "/b.png"]
+}
