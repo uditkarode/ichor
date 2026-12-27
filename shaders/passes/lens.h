@@ -10,7 +10,8 @@ float blur_radius(FRAME, float depth) {
     float focus = F.state[0].focus;
     return clamp(F.lens_open * (focus - depth / F.near) / max(1.0f - F.lens_focal * focus, 0.1f), -LARGEST_BLUR, LARGEST_BLUR);
 }
-float sharpness_noise(float2 p) { return fract(52.9829189f * fract(dot(p, float2(0.06711056f, 0.00583715f)))); }
+// Jimenez 2014. Any three by three pixels hold values from all over 0 to 1.
+float interleaved_noise(float2 p) { return fract(52.9829189f * fract(dot(p, float2(0.06711056f, 0.00583715f)))); }
 
 // Focuses on the nearest third of what is in the middle of the picture, as cameras do that choose for themselves.
 KERNEL_LINE(find_focus) {
@@ -84,7 +85,7 @@ KERNEL(open_aperture) {
     float4 here = tex_read(F.sharp, px);
     float own = abs(here.a) * 0.5f, step_ = max(0.55f, reach * reach / 110.0f), count = 1.0f, front = 0.0f;
     float3 c = here.rgb;
-    float radius = step_, angle = 6.2831853f * sharpness_noise(float2(px));
+    float radius = step_, angle = 6.2831853f * interleaved_noise(float2(px));
     for (int i = 0; i < 64 && radius < reach; i++) {
         float4 s = tex_clamp(F.sharp, uv + float2(cos(angle), sin(angle)) * radius / size);
         float spread = abs(s.a) * 0.5f;
@@ -101,12 +102,12 @@ KERNEL(open_aperture) {
     tex_write(F.blurred_out, px, float4(c / count, share));
 }
 
-// The picture that falls on the sensor.
-KERNEL(open_shutter) {
-    float2 uv = (float2(px) + 0.5f) / F.size_out;
-    float4 reach = tex_read(F.reach, px / uint(TILE));
+// What falls on a pixel of the sensor. The fourth number is how much it is blurred, from 0 to 1.
+float4 through_lens(FRAME, uint2 px, float2 uv) {
     float3 c = tex_read(F.linear, px).rgb;
-    float4 soft = float4(0.0f);
+    if (F.lens_open <= 0.0f && F.shutter <= 0.0f) return float4(c, 0.0f);
+    float4 reach = tex_read(F.reach, px / uint(TILE)), soft = float4(0.0f);
+    float blurred = 0.0f;
     if (reach.z >= 1.0f) {
         // Neighbors have turned their spirals differently. Four reads between them average that away.
         float2 d = 1.6f / F.size_out;
@@ -122,12 +123,13 @@ KERNEL(open_shutter) {
             c = c * 0.2f + (tex_clamp(F.linear, uv + a).rgb + tex_clamp(F.linear, uv - a).rgb + tex_clamp(F.linear, uv + b).rgb + tex_clamp(F.linear, uv - b).rgb) * 0.2f;
         }
         c = mix(c, soft.rgb, soft.a);
+        blurred = max(soft.a, saturate(r));
     }
     float length_ = length(reach.xy);
     if (length_ > 1.0f) {
         // McGuire et al. 2012, "A Reconstruction Filter for Plausible Motion Blur".
         const int taps = 10;
-        float start = sharpness_noise(float2(px)) - 0.5f;
+        float start = interleaved_noise(float2(px)) - 0.5f;
         float2 along = reach.xy / F.size_out;
         bool same = reach.w > 0.8f;
         float mine = length(tex_clamp(F.motion, uv).xy * F.size_out) * F.shutter, depth = tex_clamp(F.depth, uv).x;
@@ -149,6 +151,7 @@ KERNEL(open_shutter) {
             weight += w;
         }
         c = sum / weight;
+        blurred = max(blurred, saturate((weight - 1.0f) * 0.5f));
     }
-    tex_write(F.picture_out, px, float4(c, 1.0f));
+    return float4(c, blurred);
 }

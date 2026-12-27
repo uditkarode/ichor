@@ -32,14 +32,22 @@ KERNEL(shade) {
                 if (max3(film) > 1e-4f && trace_visible(F, offset_origin(x.p, ng), d, 1e6f, rng)) sum += film;
                 light += sum * sun;
             } else if ((front || m.back > 0.0f) && max3(f) > 0.0f && trace_visible(F, offset_origin(x.p, front ? ng : -ng), d, 1e6f, rng)) light += f * sun;
+            // In the soft edge of a shadow a ray meets the sun by chance. There its average over the last frames is used.
+            float seen = max3(f) > 0.0f ? saturate(luminance(light - before) / max(luminance(f * sun), 1e-9f)) : 0.0f;
+            uint from = F.past[at] & PAST_PIXEL;
+            float calm = from == PAST_PIXEL ? seen : mix(F.sunlit_before[from], seen, 0.15f), soft = saturate(min(calm, 1.0f - calm) * 5.0f);
+            F.sunlit[at] = calm;
+            seen = mix(seen, calm, soft);
+            if ((pixel_flags(x) & MATERIAL_SKIN) == 0u) light = before + f * sun * seen;
             // The denoiser keeps edges that its guides have. With the sun's visibility in them, thin shadows stay sharp, and
             // what is in the shade keeps its grain.
-            float r = max3(f) > 0.0f ? saturate(luminance(light - before) / max(luminance(f * sun), 1e-9f) * abs(dot(d, m.nd))) : 0.0f;
+            float r = seen * abs(dot(d, m.nd));
             float dark = shade_share(F, sun);
             float4 a = tex_read(F.diffuse, px), b = tex_read(F.specular, px);
-            float least = max(max(smoothstep(0.45f, 0.2f, pixel_roughness(x)), smoothstep(0.3f, 1.0f, dark)), dark * saturate(max3(b.rgb) * 4.0f - 0.3f));
+            // What a mirror shows is about as bright as the shade, whether the sun is on it or not.
+            float mirror = max(smoothstep(0.45f, 0.2f, pixel_roughness(x)), smoothstep(0.3f, 1.0f, dark)), least = dark * saturate(max3(b.rgb) * 4.0f - 0.3f);
             tex_write(F.diffuse_out, px, float4(a.rgb * mix(dark, 1.0f, r), a.a));
-            tex_write(F.specular_out, px, float4(b.rgb * mix(least, 1.0f, r), b.a));
+            tex_write(F.specular_out, px, float4(b.rgb * mix(mix(least, 1.0f, r), dark, mirror), b.a));
         }
         color += light * unpack_color(F.through[at]).rgb;
     }

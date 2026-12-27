@@ -13,6 +13,10 @@ KERNEL_LINE(size_list) {
 // Drops the last frame's surfaces, so that no pixel takes a path from there.
 KERNEL_LINE(forget_pixels) { F.surfaces_before[px.x].t = -1.0f; }
 
+// What a ray from the camera meets behind so many panes of glass. The last one goes on through the rest of them.
+#define PANES_SEEN 8
+uint mask_behind(int panes) { return MASK_SOLID | MASK_HOLES | MASK_DECAL | (panes < PANES_SEEN - 1 ? MASK_GLASS : 0u); }
+
 KERNEL(primary) {
     uint rng = random_seed(px, F.frame, 11u), at = pixel_index(F, px);
     Ray r;
@@ -31,21 +35,23 @@ KERNEL(primary) {
     float2 before;
     bool found = false;
     float3 was = float3(0.0f);
-    for (int pane = 0; pane < 5; pane++) {
+    Pane w;
+    w.frame = F.frame;
+    float mirrors = 0.0f;
+    for (int pane = 0; pane < PANES_SEEN; pane++) {
         Hit h;
-        if (!trace_closest(F, r, MASK_SOLID | MASK_GLASS | MASK_HOLES | MASK_DECAL, rng, h)) break;
+        if (!trace_closest(F, r, mask_behind(pane), rng, h)) break;
         Surface s = load_surface(F, h, r.dir, pixel_footprint(F, r.dir, hit_normal(F, h), h.t + gone));
         if ((s.flags & MATERIAL_GLASS) != 0u) {
             float one = fresnel_dielectric(saturate(-dot(s.n, r.dir)), 1.5f), both = 2.0f * one / (1.0f + one);
-            // Only the first pane shows its reflection.
-            if (pane == 0) {
-                Pane w;
+            // One pane shows its reflection for all of them. Its light comes back through the panes in front of it.
+            float3 mirrored = through * through * both;
+            float much = luminance(mirrored);
+            mirrors += much;
+            if (random(rng) * mirrors < much) {
                 w.p = offset_origin(s.p, s.ng);
                 w.dir = pack_direction(reflect(r.dir, s.n));
-                w.weight = through * both;
-                w.pad = 0u;
-                F.panes[at] = w;
-                list_add(F, LIST_PANES, at);
+                w.weight = mirrored / much;
             }
             through *= s.tint * (1.0f - both);
             r.origin = offset_origin(s.p, -s.ng);
@@ -87,6 +93,11 @@ KERNEL(primary) {
         if (s.light != NO_LIGHT) diffuse = specular = float3(1.0f);
         break;
     }
+    if (mirrors > 0.0f) {
+        w.weight = float3(w.weight) * mirrors;
+        F.panes[at] = w;
+        list_add(F, LIST_PANES, at);
+    }
     if (!found) base += through * min(sky_seen(F, r.dir), float3(brightest(F) * 4.0f));
     before = place_before(F, found ? float4(was, 1.0f) : float4(r.dir, 0.0f));
     // The pixel's center, not the jittered ray through it, is where the motion begins.
@@ -110,6 +121,10 @@ KERNEL_LINE(reflect_panes) {
     uint at = list_get(F, LIST_PANES, px.x), rng = random_seed(uint2(at, 0u), F.frame, 12u);
     Pane w = F.panes[at];
     Arrival a = gather(F, float3(w.p), unpack_direction(w.dir), F.pixel_angle, true, rng);
+    if (a.open) {
+        float3 sun, rest = explore(F, a.p, a.n, rng, sun);
+        a.light = a.white * rest + a.sunny * sun;
+    }
     float3 light = tame(F, a.light) * float3(w.weight);
     uint2 to = index_pixel(F, at);
     tex_write(F.base_both, to, tex_read(F.base_both, to) + float4(light, 0.0f));
