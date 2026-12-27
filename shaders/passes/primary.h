@@ -248,6 +248,47 @@ float2 mirrored_motion(FRAME, uint2 px, Pane w, bool sky, float3 q, float3 q_bef
     return place_before(F, float4(at, 1.0f)) - (float2(px) + 0.5f + F.jitter) / F.size;
 }
 
+// What lets a ray in a mirror's direction and one towards a lamp share the light of that lamp.
+struct Gloss { float3 n, v; float roughness, alpha; };
+
+Gloss gloss_of(FRAME, uint at, Pane w, float rough) {
+    Gloss g;
+    g.v = normalize(F.camera_position - float3(w.p));
+    g.roughness = rough;
+    if ((w.tag & PANE_COAT) == 0u) {
+        g.n = unpack_direction(F.pixels[at].n);
+        g.alpha = max(sq(rough), MIN_ALPHA);
+        return g;
+    }
+    g.alpha = max(sq(rough), VARNISH_ALPHA);
+    // Varnish is flat over the bumps of what it covers.
+    Instance i = F.instances[w.instance];
+    uint3 v = triangle_vertices(F, i, w.primitive);
+    float2 b = w.bary;
+    g.n = normalize(instance_normal(i, unpack_direction(F.vertices[v.x].normal) * (1.0f - b.x - b.y) + unpack_direction(F.vertices[v.y].normal) * b.x + unpack_direction(F.vertices[v.z].normal) * b.y));
+    if (dot(g.n, g.v) < 0.0f) g.n = -g.n;
+    return g;
+}
+// The chance per solid angle that the mirror's ray goes to `dir`.
+float gloss_pdf(Gloss g, float3 dir) {
+    return visible_normal_pdf(sq(g.alpha), saturate(dot(g.n, normalize(g.v + dir))), max(dot(g.n, g.v), 1e-3f));
+}
+
+// The light that varnish mirrors from one lamp, before its share. `lamps_in_mirror` does this for smooth surfaces themselves.
+float3 lamps_in_varnish(FRAME, float3 p, Gloss g, float weight, INOUT(uint) rng) {
+    uint lamp;
+    float chance;
+    if (pick_mirrored_lamp(F, p, g.n, g.v, g.roughness, random(rng), lamp, chance) <= 0.0f) return float3(0.0f);
+    Light l = F.lights[part_of_lamp(F, lamp, random(rng))];
+    LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, chance * l.share);
+    if (s.pdf <= 0.0f || dot(s.dir, g.n) <= 0.0f) return float3(0.0f);
+    float pdf = gloss_pdf(g, s.dir);
+    float3 light = s.radiance * (pdf / (s.pdf + pdf));
+    float keep = worth_a_ray(F, luminance(light) * weight);
+    if (random(rng) > keep || !lamp_shows(F, p, g.n, p + s.dir * s.distance)) return float3(0.0f);
+    return light / keep;
+}
+
 // Finds the light of the mirror images in the list `push.a`.
 KERNEL_LINE(reflect_panes) {
     if (px.x >= F.lists[push.a].count) return;
@@ -271,16 +312,14 @@ KERNEL_LINE(reflect_panes) {
     }
     if (sky && (w.tag & PANE_SUN) != 0u) a.light = sky_seen(F, dir);
     uint2 to = index_pixel(F, at);
-    if (a.light_pdf > 0.0f && aims_at_lamps(F) && (w.tag & (PANE_SURFACE | PANE_COAT)) == PANE_SURFACE) {
-        // `lamps_in_mirror` finds the same lamps in another way, and each way counts by how likely it is.
-        Pixel x = F.pixels[at];
-        float3 v = normalize(F.camera_position - float3(x.p));
-        Brdf m = whole_brdf(x, v);
-        m.specular_chance = 1.0f;
-        float pdf;
-        brdf_eval_layer(m, v, dir, true, pdf);
-        float aimed = mirrored_lamp_pdf(F, F.instances[h.instance].first_light + h.primitive, x.p, m.n, v, pixel_roughness(x));
-        a.glow *= pdf / max(pdf + aimed * a.t * a.t / max(abs(dot(a.n, dir)), 1e-4f), 1e-9f);
+    if ((w.tag & PANE_SURFACE) != 0u && aims_at_lamps(F)) {
+        Gloss g = gloss_of(F, at, w, rough);
+        if (a.light_pdf > 0.0f) {
+            // Rays towards lamps find the same light, and each way counts by how likely it is.
+            float pdf = gloss_pdf(g, dir), aimed = mirrored_lamp_pdf(F, F.instances[h.instance].first_light + h.primitive, w.p, g.n, g.v, g.roughness);
+            a.glow *= pdf / max(pdf + aimed * a.t * a.t / max(abs(dot(a.n, dir)), 1e-4f), 1e-9f);
+        }
+        if ((w.tag & PANE_COAT) != 0u) a.glow += lamps_in_varnish(F, w.p, g, luminance(float3(w.weight)), rng);
     }
     float3 light = finite_or_zero(tame(F, (a.light + a.glow) * float3(w.weight)));
     if (first && F.own_denoiser == 0u && rough < SHINE_ROUGHNESS) {

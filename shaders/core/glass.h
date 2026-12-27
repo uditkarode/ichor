@@ -52,6 +52,9 @@ float3 sun_in_glass(FRAME, Hit h, Surface s, float3 dir, float width, float alph
     return min(sun_at(F, s.p) * (mirrors * d * smith_v(a2, nol, nov) * nol), float3(brightest(F)));
 }
 
+// The smoothest that varnish can be.
+#define VARNISH_ALPHA 1e-4f
+
 // Varnish mirrors as a pane does that lies on the surface, by this share of the light. `n` is its normal, which does not
 // follow the grain or the flakes below it.
 float coat_mirrors(Surface s, float3 dir, OUT(float3) n) {
@@ -65,7 +68,7 @@ float3 coat_direction(Surface s, float3 dir, float3 n, float2 u) {
     basis(n, t, b);
     float3 v = to_local(-dir, t, b, n);
     v.z = max(v.z, 1e-4f);
-    float3 to = reflect(dir, to_world(sample_visible_normal(normalize(v), max(sq(s.coat_roughness), 1e-4f), u), t, b, n));
+    float3 to = reflect(dir, to_world(sample_visible_normal(normalize(v), max(sq(s.coat_roughness), VARNISH_ALPHA), u), t, b, n));
     float below = dot(to, s.ng);
     return below > 0.0f ? to : normalize(to + s.ng * (0.01f - below));
 }
