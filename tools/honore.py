@@ -203,7 +203,8 @@ def bay(b, f, a, rng, near=True, opening=OPEN / 2, wide=0.60, shop="film", door=
         b.box("black", f, (x, x + 0.05), (0, 4.0), (g - 0.02, g + 0.06), skip="ohH")
     # The balcony on its corbels.
     b.profile("stone", f, [(5.80, -0.05), (5.90, 0.03), (5.95, 0.05), (6.0, 0.05)], whole, miter=miter)
-    b.box("stone", f, (a0, a1), (6.0, 6.52), (-0.1, 0.0), skip="oaAhH")
+    b.box("soot", f, (a0, a1), (6.0, 6.52), (-0.1, 0.0), skip="oaAhH")
+    b.box("soot", f, (a0, a1), (6.50, 6.515), (0.0, 0.62), skip="oaAH")
     n = round((a1 - a0) / 0.47)
     for k in range(n):
         x = a0 + (a1 - a0) * (k + 0.5) / n
@@ -216,8 +217,9 @@ def bay(b, f, a, rng, near=True, opening=OPEN / 2, wide=0.60, shop="film", door=
     w0, w1 = mid - wide, mid + wide
     window(b, f, (w0, w1), (6.76, 9.64), blind=rng.choice([0, 0, 0.3, 0.9]), near=near)
     surround(b, f, (w0, w1), (6.76, 9.64))
-    b.profile("stone", f, [(9.97, 0.0), (10.04, 0.05), (10.12, 0.08), (10.22, 0.1), (10.25, 0.26), (10.34, 0.28), (10.38, 0.33), (10.42, 0.33)], (w0 - 0.38, w1 + 0.38), caps=True)
-    b.profile("lead", f, [(10.42, 0.35), (10.445, 0.35), (10.54, 0.0)], (w0 - 0.40, w1 + 0.40))
+    b.profile("stone", f, [(10.02, 0.0), (10.08, 0.05), (10.14, 0.09), (10.18, 0.19), (10.27, 0.21), (10.31, 0.27), (10.36, 0.28), (10.36, 0.0)], (w0 - 0.48, w1 + 0.48), caps=True)
+    b.box("soot", f, (w0 - 0.44, w1 + 0.44), (10.172, 10.178), (0.0, 0.17), skip="H")
+    b.profile("lead", f, [(10.36, 0.29), (10.375, 0.29), (10.42, 0.0)], (w0 - 0.485, w1 + 0.485), caps=True)
     # The second floor on its string course.
     b.profile("stone", f, [(11.05, 0.0), (11.11, 0.04), (11.2, 0.05), (11.24, 0.12), (11.32, 0.14)], whole, miter=miter)
     b.profile("lead", f, [(11.32, 0.155), (11.34, 0.155), (11.39, 0.0)], whole, miter=miter)
@@ -368,6 +370,12 @@ def arcade_house(b, origin, heading, length, size=1.0, width=3.1, depth=9.0, gla
         wall(b, f, (a0, a1), (top, 15.3), holes, material="stone_sun")
         for q in holes:
             b.box("shopglass", f, q[:2], q[2:], (-0.04, -0.03), skip="aAhHo")
+            for x0, x1, y0, y1 in ((0, 0.07, 0, 1), (0.93, 1, 0, 1), (0.46, 0.54, 0, 1), (0, 1, 0, 0.03), (0, 1, 0.70, 0.73), (0, 1, 0.97, 1)):
+                b.box("sash", f, (q[0] + x0 * (q[1] - q[0]), q[0] + x1 * (q[1] - q[0])), (q[2] + y0 * (q[3] - q[2]), q[2] + y1 * (q[3] - q[2])), (-0.03, -0.015), skip="aAhHo")
+            for x0, x1, y0, y1 in ((q[0] - 0.16, q[0], q[2], q[3] + 0.16), (q[1], q[1] + 0.16, q[2], q[3] + 0.16), (q[0], q[1], q[3], q[3] + 0.16)):
+                b.box("stone_sun", f, (x0, x1), (y0, y1), (0, 0.05), skip="o")
+            for y in (0.0, 0.45, 0.9):
+                b.box("iron", f, (q[0] - 0.05, q[1] + 0.05), (q[2] + y, q[2] + y + 0.04), (0.06, 0.09), skip="aAo")
             if glass:
                 glazing(b, f, q[:2], q[2:], -0.01, lean=0.0, fine=False)
     along = (0, length)
@@ -401,8 +409,20 @@ def other_houses(b):
     arcade_house(b, (0.2, 6.5, -13.6), 0.0, 30.0, size=0.38, depth=1.5, glass=True)
     b.profile("slate", right(-13.6, 0.2), [(12.3, 0.1), (15.3, -1.4)], (0, 30.0))
     arcade_house(b, (3.5, 14.5, -13.6), 0.0, 30.0, size=0.55, depth=1.5, glass=True)
-    for z, length in ((-13.6, 5.4), (-34.0, 9.6)):
-        b.box("stone_sun", right(z, 0.2), (0, length), (0, 6.5), (-1.2, 0))
+    b.box("stone_sun", right(-34.0, 0.2), (0, 9.6), (0, 6.5), (-1.2, 0))
+    # The windows of the parked cars look at the shop next to the café.
+    shop, w = right(-13.6, 0.2), 5.4
+    wall(b, shop, (0, w), (0, 6.5), [(0.4, 2.55, 0, 3.6), (2.85, 5.0, 0, 3.6), (0.95, 2.0, 4.1, 6.3), (3.4, 4.45, 4.1, 6.3)], material="stone_sun")
+    b.box("stone_sun", shop, (w - 0.02, w), (0, 6.5), (-1.2, 0), skip="ahH")
+    for x0, x1 in ((0.4, 2.55), (2.85, 5.0)):
+        b.box("cladding", shop, (x0, x1), (3.0, 3.6), (-0.3, 0.04), skip="oH")
+        b.box("shopglass", shop, (x0, x1), (0.5, 3.0), (-0.3, -0.28), skip="aAhHo")
+        b.box("black", shop, (x0, x1), (0, 0.5), (-0.3, -0.2), skip="aAo")
+        b.box("black", shop, ((x0 + x1) / 2 - 0.04, (x0 + x1) / 2 + 0.04), (0.5, 3.0), (-0.3, -0.2), skip="ohH")
+    for x0, x1 in ((0.95, 2.0), (3.4, 4.45)):
+        b.box("shopglass", shop, (x0, x1), (4.1, 6.3), (-0.2, -0.18), skip="aAhHo")
+        for q0, q1 in ((x0, x0 + 0.07), ((x0 + x1) / 2 - 0.05, (x0 + x1) / 2 + 0.05), (x1 - 0.07, x1)):
+            b.box("sash", shop, (q0, q1), (4.1, 6.3), (-0.18, -0.14), skip="ohH")
     # Where the street ends, a square and a house across it.
     for f, n in ((Frame((-13.25, 0, -182.0), (1, 0, 0), (0, 0, 1)), 3), (Frame((-3.5, 0, -182.0), (0.42, 0, -0.9075), (-0.9075, 0, -0.42)), 8)):
         one = Bag()
@@ -485,9 +505,11 @@ def cafe_front(b):
         b.box("glass", f, (a0 + 0.075, a1 - 0.075), (0.2, h - 0.085), (o - 0.003, o + 0.003), skip="aAhHo")
     # The edge of the wall beside the camera, which the sun catches, and leaves of the door that are folded up behind it.
     b.box("frame", f, (3.11, 3.155), (0, top), (-0.3, 0.096), edge=0.004, skip="hH")
-    for a0, a1, o in ((3.285, 3.315, 0.085), (3.325, 3.35, 0.145)):
-        b.box("frame", f, (a0, a1), (0, top), (-0.3, o), edge=0.003, skip="hH")
-        b.box("frame", f, (a0 - 0.008, a0), (0.12, top - 0.1), (-0.3, o - 0.05), edge=0.003, skip="hH")
+    b.box("frame", f, (3.35, 3.36), (0, top), (-0.3, 0.165), skip="hH")
+    for o0, o1 in ((-0.02, 0.025), (0.035, 0.08), (0.088, 0.115), (0.123, 0.155)):
+        b.box("frame_side", f, (3.3475, 3.35), (0, top), (o0, o1), skip="hH")
+    for h in (0.62, 1.62, 2.52):
+        b.box("frame_side", f, (3.338, 3.35), (h - 0.045, h + 0.045), (0.05, 0.125), edge=0.002)
     # The sides of the posts that face each other get little light, and are dirtier.
     b.split("frame", "frame_side", lambda n: n @ f.out < 0.6)
     for v in (575, 772, 927):
@@ -538,6 +560,12 @@ def awning(b):
     # The ceiling between the canvas and the house, which lets no light through.
     b.box("ceiling", f, (a0, a1), (3.87, 3.9), (0.0, 1.02), skip="aA")
     b.tube("roller", f.at(np.linspace(a0, a1, 40), 3.8, 0.98), 0.05, 14)
+    # Ribs that carry it, with a gas pipe and cables along them.
+    for x in np.arange(a0 + 0.35, a1, 0.85):
+        b.box("rib", f, (x, x + 0.035), (3.82, 3.87), (0.02, 0.98), skip="H")
+        b.box("rib", f, (x - 0.015, x + 0.05), (3.55, 3.87), (0.0, 0.03), skip="H")
+    for o, h, r in ((0.32, 3.80, 0.014), (0.38, 3.805, 0.009), (0.66, 3.79, 0.02)):
+        b.tube("pipe", f.at(np.linspace(a0, a1, 60), h - 0.008 * np.abs(np.sin(np.linspace(0, 48, 60))), o), r, 8)
     # Folding arms.
     for front_at, elbow, root in ((6.9, (5.2, 3.66, 1.42), (4.6, 3.74, 0.6)), (9.3, (7.4, 3.6, 1.55), (6.9, 3.72, 0.7)), (0.9, (3.0, 3.66, 1.42), (3.5, 3.74, 0.6)), (2.0, (0.2, 3.66, 1.42), (-0.4, 3.74, 0.6))):
         p = f.at(front_at, 3.37, 2.06)
@@ -667,11 +695,11 @@ def terrace(b):
     x, y = -1.13, 4.93
     r, t = 0.385, 0.165
     for p0, p1, q0, q1 in ((-r, r, -t, t), (-t, t, t, r), (-t, t, -r, -t)):
-        b.box("cross_case", g, (x + p0, x + p1), (y + q0, y + q1), (-0.09, 0.05), edge=0.004)
-    i = 0.022
+        b.box("cross_case", g, (x + p0, x + p1), (y + q0, y + q1), (-0.02, 0.05), edge=0.004)
+    i = 0.018
     for p0, p1, q0, q1 in ((-r + i, r - i, -t + i, t - i), (-t + i, t - i, t - i, r - i), (-t + i, t - i, -r + i, -t + i)):
         b.box("black", g, (x + p0, x + p1), (y + q0, y + q1), (0.05, 0.053), skip="aAhHo")
-    i = 0.045
+    i = 0.052
     for p0, p1, q0, q1 in ((-r + i, r - i, -t + i, t - i), (-t + i, t - i, t - i, r - i), (-t + i, t - i, -r + i, -t + i)):
         b.box("cross", g, (x + p0, x + p1), (y + q0, y + q1), (0.05, 0.056), skip="aAhHo", uv=lambda u, v, z: np.stack([(u - x) / (2 * r) + 0.5, 0.5 - (v - y) / (2 * r)], 1))
     b.box("cross_arm", g, (x + r, -0.43), (y - 0.14, y + 0.12), (-0.07, 0.03), edge=0.004)
@@ -682,7 +710,7 @@ def terrace(b):
     b.box("iron", n, (-0.1, 1.7), (3.84, 3.88), (-0.03, 0.0))
     # Words painted on the panes. They are for the guests inside, so they are mirrored here.
     c = CAFE
-    b.quad("word_white", c.at(3.50, 1.565, 0.275), c.at(3.86, 1.565, 0.275), c.at(3.86, 1.695, 0.275), c.at(3.50, 1.695, 0.275), [(0, 1), (1, 1), (1, 0), (0, 0)])
+    b.quad("word_white", c.at(3.525, 1.548, 0.275), c.at(3.945, 1.548, 0.275), c.at(3.945, 1.700, 0.275), c.at(3.525, 1.700, 0.275), [(0, 1), (1, 1), (1, 0), (0, 0)])
     b.quad("word_gold", c.at(6.6, 1.47, 0.012), c.at(7.42, 1.47, 0.012), c.at(7.42, 1.59, 0.012), c.at(6.6, 1.59, 0.012), [(1, 1), (0, 1), (0, 0), (1, 0)])
     b.quad("word_beer", c.at(8.52, 1.46, 0.012), c.at(9.12, 1.46, 0.012), c.at(9.12, 1.60, 0.012), c.at(8.52, 1.60, 0.012), [(1, 1), (0, 1), (0, 0), (1, 0)])
     # A string of small lamps behind a pane.
@@ -700,7 +728,7 @@ def terrace(b):
         size = rng.uniform(0.007, 0.013) if petal else rng.uniform(0.008, 0.018)
         d, u = unit(rng.normal(size=3)) * size, unit(rng.normal(size=3)) * size
         b.quad("petal" if petal else "leaf", p - d - u, p + d - u, p + d + u, p - d + u)
-    b.tube("cable", [(x, y + r, -12.12), (x + 0.4, y + 0.85, -12.2), (-0.44, 6.15, -12.3)], 0.005, 5)
+    b.tube("cable", [(x, y + r, -12.12), (x + 0.35, y + 0.62, -12.2), (-0.44, 5.76, -12.3)], 0.005, 5)
     # A machine for parking tickets.
     k = Frame((-0.60, 0, -12.1), (1, 0, 0), (0, 0, 1))
     b.box("meter", k, (0, 0.29), (0, 1.70), (-0.2, 0), edge=0.012, uv=lambda u, v, z: np.stack([u / 0.29, 1 - v / 1.70], 1))
@@ -955,6 +983,19 @@ def furniture(s):
         s.prop(name, at, turn)
     s.prop("sweatshirt", (-1.05, 0.46 * 0.28, -2.62), 48, size=0.72)
     s.prop("sign_post", (-2.585, 0, -9.14), 0)
+    litter(s)
+
+
+def litter(s):
+    """What falls to the ground below the tables and collects along the curb."""
+    rng = np.random.default_rng(31)
+    for k in range(60):
+        at = (CURB + 0.06 + abs(rng.normal()) * 0.25, -rng.uniform(3.2, 12.0)) if k % 2 else (rng.uniform(-1.6, 1.9), -rng.uniform(2.6, 9.0))
+        s.prop("butt", (at[0], 0, at[1]), rng.uniform(0, 360))
+    for x, z, turn in ((0.42, -3.75, 20), (1.15, -4.75, 140), (-0.35, -4.95, 60), (0.55, -5.7, 200)):
+        s.prop("crumbs", (x, 0, z), turn)
+    for name, x, z, turn in (("napkin_used_white", 0.30, -4.35, 40), ("receipt", 0.62, -4.9, 110), ("napkin_used_red", -1.62, -5.4, 0), ("receipt", -2.30, -6.4, 70)):
+        s.prop(name, (x, 0, z), turn)
 
 
 # --- Vehicles
@@ -1033,6 +1074,11 @@ class Scene:
             e["KHR_materials_diffuse_transmission"] = {"diffuseTransmissionFactor": x["thin"]}
         if e:
             m["extensions"] = e
+        if "mirror" in x:
+            # What it mirrors when it is seen head on. Stone and cloth full of dust mirror less than the usual 0.04.
+            e["KHR_materials_pbrSpecularGlossiness"] = {"diffuseFactor": [*x.get("color", (1, 1, 1)), 1.0], "specularFactor": [x["mirror"]] * 3, "glossinessFactor": 1 - x["rough"]}
+            if "color" in maps:
+                e["KHR_materials_pbrSpecularGlossiness"]["diffuseTexture"] = self.texture(maps["color"])
         if x.get("cut"):
             m["alphaMode"] = "MASK"
         if "shines" in x:
