@@ -184,6 +184,8 @@ priv struct Store {
     pending: ichor.gpu.Buffer
     panes: ichor.gpu.Buffer
     past: ichor.gpu.Buffer
+    /// How much of the sun each pixel had in the last frames, for this frame and the one before.
+    sunlit: [ichor.gpu.Buffer; 2]
     cells: ichor.gpu.Buffer
     sums: ichor.gpu.Buffer
     pairs: ichor.gpu.Buffer
@@ -383,6 +385,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Pending", "pending", s.pending)
     b.buffer("Pane", "panes", s.panes)
     b.buffer("uint", "past", s.past)
+    b.buffer("float", "sunlit", s.sunlit[now])
+    b.buffer("float", "sunlit_before", s.sunlit[1 - now])
     b.buffer("Cell", "cells", s.cells)
     b.buffer("CellSum", "sums", s.sums)
     b.buffer("uint", "pairs", s.pairs)
@@ -599,6 +603,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
         pending: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
         panes: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
         past: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?
+        sunlit: [ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?, ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?]
         cells: ichor.gpu.Gpu.new_buffer(dev, CACHE_CELLS.to_u64() * CELL_BYTES, .Private)?
         sums: ichor.gpu.Gpu.new_buffer(dev, CACHE_CELLS.to_u64() * CELL_BYTES, .Private)?
         pairs: upload(dev, tables)?
