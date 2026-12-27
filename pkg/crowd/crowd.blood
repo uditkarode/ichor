@@ -21,7 +21,7 @@ namespace ichor.crowd
     pub doing: Doing
 }
 
-priv struct Mind {
+struct Mind {
     body: Person
     pace: f32
     /// Radians a second.

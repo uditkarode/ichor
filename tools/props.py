@@ -32,7 +32,7 @@ from scipy import ndimage, stats
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import glassware  # noqa: E402
-from pack import Gltf, tangents, to_dds  # noqa: E402
+from pack import Gltf, put, tangents, to_dds  # noqa: E402
 
 CACHE = ROOT / "assets/cache/props"
 OUT = ROOT / "assets/props"
@@ -71,7 +71,7 @@ def fetch(name, urls, sha):
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
             with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "asset-fetch/1.0"}), timeout=600) as r:
-                path.write_bytes(r.read())
+                put(path, r.read())
         paths.append(path)
     got = hashlib.sha256(b"".join(p.read_bytes() for p in paths)).hexdigest()
     if sha != got:

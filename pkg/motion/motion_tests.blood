@@ -11,7 +11,7 @@ priv fn floor_and_ball() -> Motion fails { MotionError } {
     let object = s.add_object("ball", true)
     s.instances.push(ichor.scene.Instance { mesh: floor, object: ground, to_world: math.Transform.from_translation(math.Vec3.new(0.0, -0.5, 0.0)) })
     s.instances.push(ichor.scene.Instance { mesh: ball, object, to_world: math.Transform.IDENTITY })
-    Motion.new(s, [("ball", 1, .Ball { radius: 0.2 })], [3, 5])?
+    Motion.new(s, [("ball", 1, .Ball { radius: 0.2 })], [3, 5], [])?
 }
 
 test "a falling ball knocks once on the floor, and tells how fast" {
@@ -48,4 +48,43 @@ test "a ray tells what it meets" {
     assert (h.distance - 2.0).abs() < 1.0e-3
     assert h.normal.y > 0.99 && h.kind == 3
     assert m.ray(math.Vec3.new(1.0, 2.0, 1.0), math.Vec3.new(0.0, 1.0, 0.0), 10.0) is .None
+}
+
+/// A chair of boxes on a floor, with its back at the south and arms at both sides, and a ball.
+priv fn chair_and_ball() -> Motion fails { MotionError } {
+    let s = ichor.scene.Scene.new()
+    let wood = s.add_material("wood", ichor.scene.Material {})
+    let floor = s.add_box(math.Vec3.new(10.0, 0.5, 10.0), wood)
+    s.instances.push(ichor.scene.Instance { mesh: floor, object: s.add_object("floor", false), to_world: math.Transform.from_translation(math.Vec3.new(0.0, -0.5, 0.0)) })
+    let chair = s.add_object("chair", true)
+    s.instances.push(ichor.scene.Instance { mesh: s.add_box(math.Vec3.new(0.2, 0.23, 0.2), wood), object: chair, to_world: math.Transform.from_translation(math.Vec3.new(0.0, 0.23, 0.0)) })
+    s.instances.push(ichor.scene.Instance { mesh: s.add_box(math.Vec3.new(0.2, 0.45, 0.02), wood), object: chair, to_world: math.Transform.from_translation(math.Vec3.new(0.0, 0.45, 0.22)) })
+    for side in [-0.24f32, 0.24] { s.instances.push(ichor.scene.Instance { mesh: s.add_box(math.Vec3.new(0.02, 0.35, 0.2), wood), object: chair, to_world: math.Transform.from_translation(math.Vec3.new(side, 0.35, 0.0)) }) }
+    s.instances.push(ichor.scene.Instance { mesh: s.add_ball(0.1, wood), object: s.add_object("ball", true), to_world: math.Transform.IDENTITY })
+    Motion.new(s, [("ball", 1, .Ball { radius: 0.1 })], [0], [Chair { object: chair, hips: math.Vec3.new(0.0, 0.46, 0.0), heading: 0.0 }])?
+}
+
+test "a ball that falls onto a chair stays on its seat, between its arms" {
+    let m = chair_and_ball()?
+    let _ = m.throw("ball", math.Vec3.new(0.0, 0.8, -0.02), math.Vec3.ZERO)?
+    for _ in 0..40 { m.step(1.0 / 60.0)? }
+    let ball = m.look(math.Vec3.ZERO)?
+    assert ball.any(|t| t.name == "ball" && (t.at.y - 0.56).abs() < 0.03)
+}
+
+test "a chair that is held stays where it is, and goes over once it is let go" {
+    for held in [true, false] {
+        let m = chair_and_ball()?
+        m.hold(1, true)?
+        if !held { m.hold(1, false)? }
+        assert m.is_held(0) == held
+        let before = m.fingerprint()?
+        let seen = m.look(math.Vec3.ZERO)?
+        let _ = m.throw("ball", math.Vec3.new(0.0, 0.7, -2.0), math.Vec3.new(0.0, 1.0, 14.0))?
+        for _ in 0..60 { m.step(1.0 / 60.0)? }
+        let far: f32 = 0.0
+        for t in m.look(math.Vec3.ZERO)? { if t.name == "chair" { for o in seen { if o.name == "chair" { far = t.at.distance(o.at) } } } }
+        assert m.fingerprint()? != before
+        assert if held { far < 0.001 } else { far > 0.1 }
+    }
 }

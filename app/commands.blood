@@ -113,7 +113,7 @@ pub fn commands() -> Vec<Command> { [
         num("x", "east"), num("y", "up"), num("z", "south"), text("person", "the index or the name of someone to push, away from the camera without x, y and z")
     ]), num("index", "the thing's index, as things, pick and find tell it"), false)
     cmd("people", "everyone, with where they are and what they do, and the names of all clips", "people", [])
-    takes(cmd("person", "takes someone out of the crowd or off their chair and puts them somewhere, at first in front of the camera. After load and restart everyone is back where they began", "person 0 doing=phone", [
+    takes(cmd("person", "takes someone out of the crowd or off their chair and puts them somewhere, at first in front of the camera. After restart everyone is back where they began", "person 0 doing=phone", [
         num("x", "of the place where they stand"), num("y", "the height of the ground, found by itself when it is left out"), num("z", "of the place where they stand")
         num("heading", "where they look, in degrees clockwise from north"), choice("doing", [d.0.clone() for d in DOINGS], "what they do")
         num("speed", "meters a second that they go straight ahead"), num("friend", "the index of the one they talk with"), text("clip", "one clip to play again and again, as people lists it"), num("time", "seconds into the clip")
@@ -135,6 +135,10 @@ pub fn commands() -> Vec<Command> { [
         choice("view", views(), "what to show: the picture, or something that it is made of"), num("frames", "frames to draw first, in which the world runs on")
         num("between", "1 saves the picture that is made up before the last frame")
     ])
+    cmd("photo", "stops the world and takes a picture without the shortcuts of a frame, each path traced to its end, as the photo mode of a game does. It takes about half a minute", "photo samples=400 out=out/cafe.png", [
+        num("samples", "paths for each pixel, 300 by default. Twice as many make a quarter less noise"), text("out", "the PNG file to write")
+        num("wide", "the width of the saved picture in pixels, when it should be smaller than the display")
+    ])
     cmd("shots", "saves pictures at random moments of the next seconds", "shots count=4 within=2 out=out/shots", [
         num("count", "how many, 4 by default"), num("within", "seconds, 2 by default"), text("out", "the folder"), num("seed", "another number gives other moments")
         num("wide", "the width of the saved pictures in pixels, when they should be smaller than the display")
@@ -152,12 +156,12 @@ pub fn commands() -> Vec<Command> { [
         text("file", "a text file with the commands. Lines that begin with # are notes"), text("text", "the commands themselves, with a ; between them")
         num("wide", "the width of the pictures that its commands save, and that x and y of pick and find are for, where they do not say")
     ])
-    cmd("save", "writes the camera, the look and where all things are to a file", "save file=out/before.json", [needed(text("file", "the file to write"))])
+    cmd("save", "writes the camera, the look, where all things are and what everyone does to a file", "save file=out/before.json", [needed(text("file", "the file to write"))])
     cmd("load", "goes back to what save wrote, in the same scene", "load file=out/before.json", [needed(text("file", "a file that save wrote"))])
     cmd("restart", "puts everything back to how it was when the scene was loaded", "restart", [])
     cmd("compare", "the difference between the picture and a slow exact one", "compare samples=200 out=out/compare.png", [
         num("samples", "paths for each pixel of the exact image, 200 by default"), num("frames", "frames to draw first, 64 by default")
-        choice("what", ["picture", "input"], "the finished picture, or the light before the denoiser"), text("out", "a PNG file for the picture. The exact one and the difference are saved beside it")
+        choice("what", ["picture", "input", "output"], "the finished picture, or the average light before or after the denoiser"), text("light", "a file for that light and the exact one, for tools/light.py"), text("out", "a PNG file for the picture. The exact one and the difference are saved beside it")
         num("moving", "meters a second that the camera slides, and turns too, until it is there with the last frame. 0 by default")
         num("fresh", "1 makes the exact image again")
     ])
