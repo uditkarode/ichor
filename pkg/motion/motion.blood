@@ -247,10 +247,22 @@ priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8])
     Motion { world: move w, bodies, shelves, solid_triangles: triangles, shapes: bbox3d.GeometryTable.new() }
 }
 
+/// The most seconds that one call makes up for.
+pub const LONGEST: f32 = 0.25
+
+/// The steps that a time falls into, of a thirtieth of a second or less, and how long each is.
+fn steps_of(seconds: f32) -> (u64, f32) {
+    let all = std.f32.min(seconds, LONGEST)
+    let n = std.num.max(std.f32.ceil(all * 30.0 - 0.001).to_u64(), 1)
+    (n, all / n.to_f32())
+}
+
 /// Moves all bodies on by `seconds`.
 pub fn Motion.step(mut m: Motion, seconds: f32) fails { MotionError } {
     m.knocks.clear()
-    if seconds > 0.0 { try { forward(mut m, std.f32.min(seconds, 1.0 / 30.0))? } catch { e => fail told(e) } }
+    if seconds <= 0.0 { return }
+    let (n, dt) = steps_of(seconds)
+    try { for _ in 0..n { forward(mut m, dt)? } } catch { e => fail told(e) }
 }
 
 priv fn forward(mut m: Motion, seconds: f32) fails { bbox3d.WorldError } {

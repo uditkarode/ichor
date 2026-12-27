@@ -136,6 +136,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
     s.double = (option(args, "frames") ?? "") == "double"
     s.budget = number("budget", option(args, "budget") ?? "0")?.to_f64()
     if s.budget > 0.0 { s.r.warm_up(SCALES)? }
+    s.mark_beginning()?
     let window: Option<ichor.gpu.Window> = .None
     if command == "open" {
         // Two pixels to a point, as on most Mac screens.
@@ -206,7 +207,6 @@ priv fn open_session(scene: str, list: str, loose: str, count: u64, move setting
         if session.get(x.0) is .None { fail ichor.scene.BadFile { path: scene.clone(), why: "it sets ${x.0}, which is unknown" } }
         session.put(x.0, x.1)
     }
-    session.mark_beginning()?
     session
 }
 
