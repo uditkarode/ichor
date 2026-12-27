@@ -8,7 +8,8 @@ struct Crossing {
     bool leaves;
     // The index of refraction that the ray comes from over the one that it goes to.
     float ratio;
-    // The share of light that is mirrored. A pane does so on both of its faces.
+    // The share of light that is mirrored. A pane does so on both of its faces, and what the farther one mirrors goes through
+    // the color of the glass twice.
     float mirrors;
     // What is left of light after its way here through colored glass.
     float3 tint;
@@ -22,8 +23,9 @@ Crossing cross_glass(FRAME, Hit h, Surface s, float3 dir) {
     c.ratio = 1.0f;
     if (!c.solid) {
         float one = fresnel_dielectric(facing, 1.5f);
-        c.mirrors = 2.0f * one / (1.0f + one);
-        c.tint = s.tint;
+        float back = sq(min(luminance(s.tint), 0.999f));
+        c.mirrors = one + one * sq(1.0f - one) * back / (1.0f - sq(one) * back);
+        c.tint = s.tint * min((1.0f - one) / ((1.0f + one) * max(1.0f - c.mirrors, 1e-4f)), 1.0f);
         return c;
     }
     float index = F.materials[F.instances[h.instance].material].index;
