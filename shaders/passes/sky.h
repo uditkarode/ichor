@@ -10,7 +10,8 @@ KERNEL(sky_transmittance) {
 
 // Light that scattered more than once, as an endless series over directions from one point.
 KERNEL(sky_multiple) {
-    float2 uv = (float2(px) + 0.5f) / 32.0f;
+    // The outer texels stand for the ends of the range, as `multiple_scattering` reads them.
+    float2 uv = float2(px) / 31.0f;
     float mu = uv.x * 2.0f - 1.0f;
     float3 sun = float3(sqrt(max(0.0f, 1.0f - mu * mu)), mu, 0.0f), p = float3(0.0f, GROUND_RADIUS + 0.01f + uv.y * (TOP_RADIUS - GROUND_RADIUS - 0.02f), 0.0f);
     float3 light = float3(0.0f), again = float3(0.0f);
@@ -74,5 +75,6 @@ KERNEL_LINE(prepare) {
     float change = F.delta_time > 0.0f && F.relight == 0u && F.reset == 0u ? abs(sunny - F.state[0].sunny) / F.delta_time : 0.0f;
     F.state[0].fading = max(change, F.state[0].fading * exp(-F.delta_time));
     F.state[0].sunny = sunny;
-    tex_write(F.exposure_out, uint2(0u, 0u), float4(F.state[0].exposure));
+    // The largest number of 16 bits is a little higher.
+    tex_write(F.exposure_out, uint2(0u, 0u), float4(min(F.state[0].exposure, 60000.0f)));
 }

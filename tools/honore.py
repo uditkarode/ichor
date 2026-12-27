@@ -31,7 +31,7 @@ OUT = ROOT / "assets/honore"
 SETTINGS = {
     "sun.height": 20.6, "sun.heading": 278.7, "clouds": 0.0, "wind": 5.0, "haze": 3.0, "fog": 0.0001,
     "aperture": 12.2, "focus": 3.4, "shutter": 0.004,
-    "exposure.fixed": 0.56, "contrast": 1.5, "local": 0.0, "saturation": 1.15, "balance": 1.0,
+    "exposure": -0.1, "local": 0.0, "balance": 1.0,
 }
 
 STREET = -16.2  # the houses across the street

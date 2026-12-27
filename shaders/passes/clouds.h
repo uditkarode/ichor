@@ -76,7 +76,7 @@ KERNEL(cast_cloud_shadows) {
     float near_ = reach_height(d, 0.9f), far_ = min(reach_height(d, CLOUD_TOP), near_ + 40.0f), dt = (far_ - near_) / 32.0f, depth = 0.0f;
     for (int i = 0; i < 32; i++) {
         float3 p = d * (near_ + (float(i) + 0.5f) * dt);
-        depth += cloud_extinction(F, ground + p.xz + F.cloud_shift, height_above(p), false) * dt;
+        depth += cloud_extinction(F, ground + p.xz + F.cloud_shift, height_above(p), true) * dt;
     }
     float t = reach_height(d, CIRRUS_HEIGHT);
     depth += cirrus_depth(F, ground + d.xz * t + F.cloud_shift) / max(d.y, 0.12f);
