@@ -37,7 +37,7 @@ priv fn yard() -> Motion fails { MotionError } {
     let ball = s.add_ball(0.3, stone)
     s.instances.push(ichor.scene.Instance { mesh: ball, object: s.add_object("steel", true), to_world: math.Transform.IDENTITY })
     let m = Motion.new(s, [("steel", 1, .Ball { radius: 0.3 })], [0])?
-    m.host(2)?
+    m.host(2, 6)?
     m
 }
 
@@ -63,6 +63,28 @@ test "someone falls over, stays in one piece and comes to rest" {
     assert (hip.distance(knee) - 0.4).abs() < 0.03
     m.rise(0)?
     assert m.fallen(0) is .None
+}
+
+test "someone who falls is heard, once on the ground and as cloth where things hit them" {
+    let m = yard()?
+    let s = person()
+    let bones = s.bones(s.rest)
+    m.fall(0, DollPlan.new(s), bones, bones, 0.0, math.Vec3.new(0.0, 0.0, 2.0))?
+    let thuds: Vec<Thud> = []
+    for _ in 0..180 {
+        m.step(1.0 / 60.0)?
+        for t in m.thuds { thuds.push(t) }
+    }
+    assert thuds.len() > 4 && thuds.len() < 200
+    assert !thuds.any(|t| t.who != 0 || t.at.y.abs() > 0.05 || t.against != 0 || t.mass < 0.3)
+    m.outline(1, .Some(math.Vec3.new(6.0, 0.0, 0.0)), false, 1.0 / 60.0)?
+    let _ = m.throw("steel", math.Vec3.new(4.0, 1.1, 0.0), math.Vec3.new(6.0, 1.0, 0.0))?
+    let against: Option<u8> = .None
+    for _ in 0..40 {
+        m.step(1.0 / 60.0)?
+        if m.knocks.len() > 0 && against is .None { against = .Some(m.knocks[0].against) }
+    }
+    assert against == .Some(6)
 }
 
 test "someone who falls twice falls the same way, and loading a world takes them out of it" {

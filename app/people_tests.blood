@@ -43,7 +43,7 @@ priv fn group(pairs: u64, walkers: u64) -> (People, ichor.motion.Motion) fails {
     let ball = s.add_ball(0.3, stone)
     s.instances.push(ichor.scene.Instance { mesh: ball, object: s.add_object("steel", true), to_world: math.Transform.IDENTITY })
     let m = ichor.motion.Motion.new(s, [("steel", 1, .Ball { radius: 0.3 })], [0])?
-    m.host(pairs * 2 + walkers)?
+    m.host(pairs * 2 + walkers, 0)?
 
     let body = someone()
     let clips: Vec<ichor.scene.Clip> = []

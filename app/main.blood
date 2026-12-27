@@ -198,7 +198,7 @@ priv fn open_session(scene: str, list: str, loose: str, count: u64, move setting
     let props = add_props(mut s)
     people.enter(mut s)
     let motion = ichor.motion.Motion.new(s, props, kinds_of(s))?
-    motion.host(people.all.len())?
+    motion.host(people.all.len(), ichor.sound.Stuff.Cloth.index())?
     let view_ = s.view
     let settings_ = [(x.0.clone(), x.1) for x in s.settings]
     let hearing = Hearing.new(tables_of(s, "_Paris_Table_cloth_01"))
