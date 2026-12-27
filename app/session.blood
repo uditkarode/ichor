@@ -273,6 +273,13 @@ fn Session.refresh(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.gpu.Gpu
     for _ in 0..frames { s.draw_still()? }
 }
 
+/// Moves the world on by `seconds` while nobody looks.
+pub fn Session.pass(mut s: Session, seconds: f32) fails { ichor.motion.MotionError } {
+    s.live(seconds)?
+    s.hearing.update(s.motion, s.r.camera.eye, seconds, 1000, TRACE_NS)
+    s.stale = true
+}
+
 /// Like `advance`, for a window whose screen shows `rate` pictures a second: it does not wait for the graphics card.
 pub fn Session.flow(mut s: Session, seconds: f32, rate: f64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.live(seconds)?

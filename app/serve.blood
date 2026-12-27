@@ -22,18 +22,23 @@ priv fn read_line(fd: std.os.Fd) -> Option<str> needs { std.sys.Fs } fails { std
 const TURN: f32 = 0.12
 const LONG_AGO: f64 = 1.0e18
 
-/// Passes what someone does at the window on to the world. Returns whether the mouse still belongs to the camera.
-priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool) -> bool needs { ichor.gpu.Screen } fails { ichor.motion.MotionError } {
+/// Passes what someone does at the window on to the world. `focused` is whether the keyboard belonged to the window. Returns
+/// whether the mouse still belongs to the camera.
+priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool, mut focused: bool) -> bool needs { ichor.gpu.Screen } fails { ichor.motion.MotionError } {
     let holds = grabbed
     for i in ichor.gpu.Screen.input(w) {
-        s.stale = true
         match i {
             .Key { name, down } => {
+                s.stale = true
                 if name == "escape" { holds = false }
                 if down { s.hold(name, LONG_AGO)? } else { s.let_go(name) }
             }
-            .Mouse { x, y } => if holds { s.turn(x * TURN, -y * TURN) }
+            .Mouse { x, y } => if holds {
+                s.turn(x * TURN, -y * TURN)
+                s.stale = true
+            }
             .Click => {
+                s.stale = true
                 if holds {
                     let at = s.r.camera.eye.add(s.r.camera.forward.scale(0.6))
                     let _ = s.motion.throw("ball", at, s.r.camera.forward.scale(14.0))?
@@ -41,6 +46,14 @@ priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool) -> bool needs
                 holds = true
             }
             .Scroll { by } => { s.r.speed = std.f32.clamp(s.r.speed * std.f32.exp(by * 0.02), 0.1, 200.0) }
+            .Focus { on } => {
+                // Another program gets the keys that go up from now on. Those of the command `press` end by themselves.
+                if focused && !on {
+                    s.held.retain({ h => h.until < LONG_AGO })
+                    holds = false
+                }
+                focused = on
+            }
             .Close => { s.quit = true }
         }
     }
@@ -59,11 +72,14 @@ pub fn serve(mut s: Session, path: str, window: Option<ichor.gpu.Window>, mut sp
     // Seconds from one drawn frame to the next, averaged.
     let rhythm: f64 = 0.0
     let grabbed = false
+    let focused = false
     let samples: Vec<f32> = []
     while !s.quit {
-        if window is .Some(w) { grabbed = follow(mut s, w, grabbed)? }
+        if s.playing && window is .Some(_) { s.r.wait_turn()? }
+        if window is .Some(w) { grabbed = follow(mut s, w, grabbed, mut focused)? }
+        let shown = if window is .Some(w) { ichor.gpu.Screen.is_shown(w) } else { false }
         // A window's screen sets the pace, since showing a picture waits for it.
-        let shortest = if s.playing && window is .Some(_) { FRAME_NS / 4 } else { FRAME_NS }
+        let shortest = if s.playing && shown { FRAME_NS / 4 } else { FRAME_NS }
         let events: Vec<std.sys.PollEvent> = []
         let wait: Option<u64> = .None
         if s.playing || window is .Some(_) {
@@ -81,7 +97,9 @@ pub fn serve(mut s: Session, path: str, window: Option<ichor.gpu.Window>, mut sp
         let seconds = std.f32.min(gone.to_f32(), 0.1)
         match window {
             .Some(w) => {
-                if s.playing {
+                if !shown {
+                    if s.playing { s.pass(seconds)? }
+                } else if s.playing {
                     let rate = ichor.gpu.Screen.screen_rate(w)
                     s.flow(seconds, rate)?
                     rhythm += (gone - rhythm) * 0.1
