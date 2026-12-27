@@ -101,7 +101,9 @@ pub fn Scene.light_lanterns(mut s: Scene) -> u64 {
             let material = s.add_material(name, Material { base: math.Vec3.splat(0.6), roughness: 0.6, flags: MATERIAL_TWO_SIDED | MATERIAL_LANTERN })
             shell = s.outer_shell(mesh, material)
             shining.insert(i.mesh, shell)
-            s.materials[material.to_u64()].emissive = flux.scale(LANTERN_GAIN / (std.f32.PI * s.area(Instance { mesh: shell, ..i })))
+            // The glass keeps its color, and the light its strength.
+            let tint = glass.base.scale(1.0 / std.f32.max(0.2126 * glass.base.x + 0.7152 * glass.base.y + 0.0722 * glass.base.z, 0.01))
+            s.materials[material.to_u64()].emissive = flux.mul(tint).scale(LANTERN_GAIN / (std.f32.PI * s.area(Instance { mesh: shell, ..i })))
         }
         s.instances[n].mesh = shell
         count += 1
