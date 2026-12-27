@@ -3,5 +3,7 @@
 /assets/bistro
 /assets/cache
 /assets/people
+/assets/props
 .DS_Store
 /.claude
+__pycache__

@@ -3,7 +3,7 @@ namespace ichor
 
 const USAGE: str = """
     ichor open [name=main] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf] [loose=NAMES] [focus=1]
-                [people=12] [frames=double] [budget=MILLISECONDS] [sound=0] [volume=1]
+                [props=assets/street.txt] [people=12] [frames=double] [budget=MILLISECONDS] [sound=0] [volume=1]
         Opens a scene in a window. Click to look around, w a s d e q to move, shift to run, scroll for the pace,
         escape to let the mouse go, command f for the full screen. Click again to throw a ball.
         frames=double shows a made-up picture between every two drawn ones. With a budget, the traced size follows
@@ -25,7 +25,7 @@ priv fn option(args: [str], name: str) -> Option<str> {
 }
 
 /// What `open`, `serve` and `mcp` take.
-const OPTIONS: [str; 13] = ["name", "size", "upscale", "textures", "scene", "loose", "people", "focus", "folder", "frames", "budget", "sound", "volume"]
+const OPTIONS: [str; 14] = ["name", "size", "upscale", "textures", "scene", "loose", "props", "people", "focus", "folder", "frames", "budget", "sound", "volume"]
 
 /// Refuses what is no option, so that a typo does not go unnoticed.
 fn check_options(args: [str]) fails { Refused } {
@@ -122,7 +122,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
     if is_up(path) { return wrong(taken) }
     let scene = option(args, "scene") ?? "assets/bistro/bistro.gltf"
     if !std.sys.Fs.exists(scene)? { fail Refused { why: "there is no scene $scene in ${std.path.resolve(".")?}. Start ichor in its own folder, or name that to ichor mcp with folder=" } }
-    let s = open_session(scene, option(args, "loose") ?? LOOSE, people.to_u64(), move settings)?
+    let s = open_session(scene, option(args, "props") ?? "assets/street.txt", option(args, "loose") ?? LOOSE, people.to_u64(), move settings)?
     // Another one may have come up while the scene was loading.
     if is_up(path) { return wrong(taken) }
     s.folder = std.path.resolve(".")?
@@ -176,8 +176,9 @@ priv fn add_props(mut s: ichor.scene.Scene) -> Vec<(str, u64, ichor.motion.PropS
     out
 }
 
-priv fn open_session(scene: str, loose: str, count: u64, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+priv fn open_session(scene: str, list: str, loose: str, count: u64, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     let s = ichor.scene.load_gltf(scene)?
+    let _ = s.add_props(list, "assets/props")?
     let _ = s.loosen([x.clone() for x in loose.split(",")], LARGEST_LOOSE)
     let people = load_people(mut s, "assets/people", count)?
     let props = add_props(mut s)
