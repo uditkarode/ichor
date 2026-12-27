@@ -10,9 +10,8 @@ KERNEL(find_roofs) {
     r.dir = normalize(F.rain_way);
     r.t_min = 0.0f;
     r.t_max = 1e6f;
-    uint rng = 0u;
     Hit h;
-    float height = trace_closest(F, r, MASK_SOLID | MASK_GLASS | MASK_PROXY, rng, h) ? ROOF_TOP + r.dir.y * h.t : NO_ROOF;
+    float height = trace_solid(F, r, MASK_SOLID | MASK_GLASS | MASK_PROXY, h) ? ROOF_TOP + r.dir.y * h.t : NO_ROOF;
     tex_write(F.roofs_out, uint2(texel), float4(height));
 }
 

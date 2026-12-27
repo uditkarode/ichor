@@ -25,11 +25,19 @@ using namespace metal;
 #define VOLUME_OUT texture3d<float, access::write>
 #define ACCEL raytracing::instance_acceleration_structure
 
+// The functions that decide whether a ray stops at a leaf or a hair, for rays that look and for rays that carry light.
+// `new_ray_pipeline` in `pkg/metal/metal.blood` fills it.
+typedef raytracing::intersection_function_table<raytracing::instancing, raytracing::triangle_data> HoleTest;
+struct Holes { HoleTest sight, light; };
+#define HOLES constant Holes& holes
+
 struct Push { uint a, b, c, d; };
 struct Tex { TEXTURE t; };
 struct Image { IMAGE_RW t; };
 
 #define KERNEL(name) kernel void name(constant Frame& F [[buffer(0)]], constant Push& push [[buffer(1)]], uint2 px [[thread_position_in_grid]])
+// For kernels whose rays meet leaves and hair, which `HOLE_KERNELS` in `pkg/render/renderer.blood` lists.
+#define KERNEL_HOLES(name) kernel void name(constant Frame& F [[buffer(0)]], constant Push& push [[buffer(1)]], constant Holes& holes [[buffer(2)]], uint2 px [[thread_position_in_grid]])
 // For work along a line or a list, which only uses `px.x`.
 #define KERNEL_LINE(name) KERNEL(name)
 

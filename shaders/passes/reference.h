@@ -1,7 +1,7 @@
 // A slow path tracer without shortcuts. Its average over many frames is the truth that the fast one is measured against.
 #define REFERENCE_BOUNCES 12
 
-float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
+float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng) {
     float3 light = float3(0.0f), through = float3(1.0f);
     Ray r;
     r.origin = F.camera_position;
@@ -17,7 +17,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
     bool inside = false;
     for (int bounce = 0; bounce < REFERENCE_BOUNCES; ) {
         Hit h;
-        if (!trace_closest(F, r, MASK_SOLID | MASK_GLASS | MASK_HOLES | (bounce == 0 ? MASK_DECAL : 0u) | (primary ? 0u : MASK_SELF | MASK_SELF_HOLES), rng, h)) {
+        if (!trace_closest(F, holes, r, MASK_SOLID | MASK_GLASS | MASK_HOLES | (bounce == 0 ? MASK_DECAL : 0u) | (primary ? 0u : MASK_SELF | MASK_SELF_HOLES), h)) {
             if (primary) {
                 float passes;
                 light += fog_light(F, r.origin, r.dir, FOG_REACH, rng, passes);
@@ -94,8 +94,8 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
             basis(F.sun_direction, t, b);
             float3 d = to_world(sample_cone(random2(rng), cos(SUN_RADIUS)), t, b, F.sun_direction);
             float3 f = brdf_eval(m, v, d, pdf);
-            if (glow > 0.0f && dot(d, s.ng) < 0.0f) light += through * m.diffuse * skin_glow(F, s.p, s.ng, d, rng) * sun_at(F, s.p);
-            if (max3(f) > 0.0f && trace_visible(F, dot(d, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng), d, 1e6f, rng)) light += through * f * sun_at(F, s.p);
+            if (glow > 0.0f && dot(d, s.ng) < 0.0f) light += through * m.diffuse * skin_glow(F, holes, s.p, s.ng, d) * sun_at(F, s.p);
+            if (max3(f) > 0.0f && trace_visible(F, holes, dot(d, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng), d, 1e6f)) light += through * f * sun_at(F, s.p);
         }
         if (F.light_count > 0u) {
             float chance;
@@ -106,7 +106,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
             if (ls.pdf > 0.0f && max3(f) > 0.0f) {
                 float3 from = dot(ls.dir, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng), way = s.p + ls.dir * ls.distance - from;
                 float far_ = length(way);
-                if (trace_visible(F, from, way / far_, lamp_reach(far_), rng))
+                if (trace_visible(F, holes, from, way / far_, lamp_reach(far_)))
                     light += through * f * ls.radiance / ls.pdf * mis(ls.pdf, pdf);
             }
         }
@@ -133,12 +133,12 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
     return finite_or_zero(light);
 }
 
-KERNEL(reference) {
+KERNEL_HOLES(reference) {
     uint rng = random_seed(px, F.sample_index, 77u);
     // A tent over two pixels.
     float2 u = random2(rng) * 2.0f;
     float2 tent = float2(u.x < 1.0f ? sqrt(u.x) - 1.0f : 1.0f - sqrt(2.0f - u.x), u.y < 1.0f ? sqrt(u.y) - 1.0f : 1.0f - sqrt(2.0f - u.y));
-    float3 c = reference_path(F, float2(px) + 0.5f + tent, rng);
+    float3 c = reference_path(F, holes, float2(px) + 0.5f + tent, rng);
     float4 before = F.sample_index == 0u ? float4(0.0f) : tex_read(F.accumulated, px);
     tex_write(F.accumulated, px, before + float4(c, 1.0f));
 }

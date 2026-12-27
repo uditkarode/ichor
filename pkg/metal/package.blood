@@ -44,6 +44,8 @@ Package {
             "setUsage:", "setVertexBuffer:", "setVertexBufferOffset:", "setVertexStride:", "setViewToClipMatrix:", "setWantsLayer:",
             "setWorldToViewMatrix:", "sharedApplication", "stringWithUTF8String:", "supportedInputContentMaxScaleForDevice:", "supportsDevice:",
             "supportsRaytracing", "texture", "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", "toggleFullScreen:", "type",
+            "MTLComputePipelineDescriptor", "MTLLinkedFunctions", "MTLIntersectionFunctionTableDescriptor", "newComputePipelineStateWithDescriptor:options:reflection:error:",
+            "setComputeFunction:", "setFunctions:", "setLinkedFunctions:", "functionHandleWithFunction:", "setFunctionCount:", "newIntersectionFunctionTableWithDescriptor:", "setFunction:atIndex:",
             "updateFence:", "waitForFence:", "waitUntilCompleted", "width", "writeCompactedAccelerationStructureSize:toBuffer:offset:",
         ]
         macos: Link { frameworks: ["Foundation", "AppKit", "Metal", "MetalFX", "QuartzCore", "CoreGraphics"] }

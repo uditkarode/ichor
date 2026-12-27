@@ -9,7 +9,7 @@ float shade_share(FRAME, float3 sun) {
 }
 
 // Puts the light of a pixel together: what it gives off, the sun, and the paths.
-KERNEL(shade) {
+KERNEL_HOLES(shade) {
     uint at = pixel_index(F, px);
     Pixel x = F.pixels[at];
     float3 color = tex_read(F.base, px).rgb, paths = float3(0.0f), direct = float3(0.0f);
@@ -34,12 +34,12 @@ KERNEL(shade) {
                 // chance and differs by color, so only what it changes against light that enters here is weighted by that.
                 Entrance e = F.entries[at];
                 float3 en = unpack_direction(e.n), here = float3(0.0f), there = float3(0.0f), film = brdf_eval_layer(m, v, d, true, pdf);
-                if ((front || max3(film) > 1e-4f) && trace_visible(F, offset_origin(x.p, ng), d, 1e6f, rng)) here = brdf_eval_layer(m, v, d, false, pdf);
+                if ((front || max3(film) > 1e-4f) && trace_visible(F, holes, offset_origin(x.p, ng), d, 1e6f)) here = brdf_eval_layer(m, v, d, false, pdf);
                 else film = float3(0.0f);
-                if (dot(d, en) > 0.0f && trace_visible(F, offset_origin(e.p, en), d, 1e6f, rng)) there = m.diffuse * (dot(d, en) * INV_PI);
-                else if (dot(d, en) < 0.3f) there = m.diffuse * skin_glow(F, e.p, en, d, rng);
+                if (dot(d, en) > 0.0f && trace_visible(F, holes, offset_origin(e.p, en), d, 1e6f)) there = m.diffuse * (dot(d, en) * INV_PI);
+                else if (dot(d, en) < 0.3f) there = m.diffuse * skin_glow(F, holes, e.p, en, d);
                 light = max(light + (film + here + unpack_light(e.weight) * (there - here)) * sun, float3(0.0f));
-            } else if ((front || m.back > 0.0f) && max3(f) > 0.0f && trace_visible(F, offset_origin(x.p, front ? ng : -ng), d, 1e6f, rng)) light += f * sun;
+            } else if ((front || m.back > 0.0f) && max3(f) > 0.0f && trace_visible(F, holes, offset_origin(x.p, front ? ng : -ng), d, 1e6f)) light += f * sun;
             // In the soft edge of a shadow a ray meets the sun by chance. There its average over the last frames is used.
             float seen = max3(f) > 0.0f ? saturate(luminance(light - before) / max(luminance(f * sun), 1e-9f)) : 0.0f;
             uint from = F.past[at] & PAST_PIXEL;

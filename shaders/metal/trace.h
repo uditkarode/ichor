@@ -1,76 +1,70 @@
 // Rays through the scene on Apple's ray tracing hardware.
 //
-// Every ray runs as if all triangles were solid, which the hardware does without calling back into the shader. A ray
-// that stops at a hole starts again behind it.
+// Triangles are solid where nothing else is said, and the hardware finds those without calling back into the shader. Leaves
+// and hair have holes, and for them it calls one of the two functions below.
 
 typedef raytracing::intersector<raytracing::instancing, raytracing::triangle_data> Tracer;
 
-static inline Tracer tracer(bool any) {
+static inline Tracer tracer(bool any, bool solid) {
     Tracer t;
     t.assume_geometry_type(raytracing::geometry_type::triangle);
-    t.force_opacity(raytracing::forced_opacity::opaque);
+    if (solid) t.force_opacity(raytracing::forced_opacity::opaque);
     t.accept_any_intersection(any);
     return t;
 }
 
-// The first thing on the way, with every hole in every leaf.
-bool trace_closest(FRAME, Ray r, uint mask, INOUT(uint) rng, OUT(Hit) h) {
-    Tracer t = tracer(false);
-    for (int i = 0; i < 32; i++) {
-        auto x = t.intersect(raytracing::ray(r.origin, r.dir, r.t_min, r.t_max), F.accel, mask);
-        if (x.type == raytracing::intersection_type::none) return false;
-        uint group = F.groups[x.instance_id];
-        h.instance = (group & ~HAS_HOLES) + x.geometry_id;
-        h.primitive = x.primitive_id;
-        h.bary = x.triangle_barycentric_coord;
-        h.t = x.distance;
-        if ((group & HAS_HOLES) == 0u || alpha_stops(F, h.instance, h.primitive, h.bary, h.t, random(rng), (mask & MASK_SOLID) == 0u)) return true;
-        r.t_min = h.t * 1.00001f + 1e-5f;
-    }
-    // Behind that many leaves there are only more of them.
+static inline bool stops(FRAME, uint structure, uint geometry, uint primitive, float2 bary, float t, bool light) {
+    return alpha_stops(F, (F.groups[structure] & ~HAS_HOLES) + geometry, primitive, bary, t, light);
+}
+[[intersection(triangle, raytracing::instancing, raytracing::triangle_data)]]
+bool stops_sight(constant Frame& F [[buffer(0)]], uint structure [[instance_id]], uint geometry [[geometry_id]], uint primitive [[primitive_id]], float2 bary [[barycentric_coord]], float t [[distance]]) {
+    return stops(F, structure, geometry, primitive, bary, t, false);
+}
+[[intersection(triangle, raytracing::instancing, raytracing::triangle_data)]]
+bool stops_light(constant Frame& F [[buffer(0)]], uint structure [[instance_id]], uint geometry [[geometry_id]], uint primitive [[primitive_id]], float2 bary [[barycentric_coord]], float t [[distance]]) {
+    return stops(F, structure, geometry, primitive, bary, t, true);
+}
+
+static inline bool hit_of(FRAME, raytracing::intersection_result<raytracing::instancing, raytracing::triangle_data> x, OUT(Hit) h) {
+    if (x.type == raytracing::intersection_type::none) return false;
+    h.instance = (F.groups[x.instance_id] & ~HAS_HOLES) + x.geometry_id;
+    h.primitive = x.primitive_id;
+    h.bary = x.triangle_barycentric_coord;
+    h.t = x.distance;
     return true;
 }
 
-// Whether nothing solid is on the way, with every hole in every leaf. Solid things end most of these rays, and any of them
-// will do.
-bool trace_visible(FRAME, float3 origin, float3 dir, float t_max, INOUT(uint) rng) {
-    if (tracer(true).intersect(raytracing::ray(origin, dir, 0.0f, t_max), F.accel, MASK_SOLID | MASK_SELF).type != raytracing::intersection_type::none) return false;
-    Ray r;
-    r.origin = origin;
-    r.dir = dir;
-    r.t_min = 0.0f;
-    r.t_max = t_max;
-    Hit h;
-    return !trace_closest(F, r, MASK_HOLES | MASK_SELF_HOLES, rng, h);
+// The first thing on the way, with every hole in every leaf.
+bool trace_closest(FRAME, HOLES, Ray r, uint mask, OUT(Hit) h) {
+    return hit_of(F, tracer(false, false).intersect(raytracing::ray(r.origin, r.dir, r.t_min, r.t_max), F.accel, mask, holes.sight), h);
+}
+
+// Whether nothing solid is on the way, with every hole in every leaf.
+bool trace_visible(FRAME, HOLES, float3 origin, float3 dir, float t_max) {
+    raytracing::ray r = raytracing::ray(origin, dir, 0.0f, t_max);
+    return tracer(true, false).intersect(r, F.accel, MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES, holes.light).type == raytracing::intersection_type::none;
+}
+
+// The first thing on the way out of those in `mask`, none of which may have holes.
+bool trace_solid(FRAME, Ray r, uint mask, OUT(Hit) h) {
+    return hit_of(F, tracer(false, true).intersect(raytracing::ray(r.origin, r.dir, r.t_min, r.t_max), F.accel, mask), h);
 }
 
 // The same questions for light between surfaces, where solid pieces stand for leaves.
 bool trace_bounce(FRAME, float3 origin, float3 dir, OUT(Hit) h) {
-    auto x = tracer(false).intersect(raytracing::ray(origin, dir, 0.0f, 1e6f), F.accel, MASK_SOLID | MASK_PROXY | MASK_SELF);
-    if (x.type == raytracing::intersection_type::none) return false;
-    h.instance = (F.groups[x.instance_id] & ~HAS_HOLES) + x.geometry_id;
-    h.primitive = x.primitive_id;
-    h.bary = x.triangle_barycentric_coord;
-    h.t = x.distance;
-    return true;
+    return hit_of(F, tracer(false, true).intersect(raytracing::ray(origin, dir, 0.0f, 1e6f), F.accel, MASK_SOLID | MASK_PROXY | MASK_SELF), h);
 }
 // The first solid thing or glass.
 bool trace_pane(FRAME, float3 origin, float3 dir, OUT(Hit) h) {
-    auto x = tracer(false).intersect(raytracing::ray(origin, dir, 0.0f, 1e6f), F.accel, MASK_SOLID | MASK_GLASS | MASK_PROXY | MASK_SELF);
-    if (x.type == raytracing::intersection_type::none) return false;
-    h.instance = (F.groups[x.instance_id] & ~HAS_HOLES) + x.geometry_id;
-    h.primitive = x.primitive_id;
-    h.bary = x.triangle_barycentric_coord;
-    h.t = x.distance;
-    return true;
+    return hit_of(F, tracer(false, true).intersect(raytracing::ray(origin, dir, 0.0f, 1e6f), F.accel, MASK_SOLID | MASK_GLASS | MASK_PROXY | MASK_SELF), h);
 }
 // The first solid thing up to `t_max`.
 bool trace_near(FRAME, float3 origin, float3 dir, float t_max, OUT(Hit) h) {
-    auto x = tracer(false).intersect(raytracing::ray(origin, dir, 0.0f, t_max), F.accel, MASK_SOLID);
+    auto x = tracer(false, true).intersect(raytracing::ray(origin, dir, 0.0f, t_max), F.accel, MASK_SOLID);
     h.t = x.distance;
     return x.type != raytracing::intersection_type::none;
 }
 bool trace_open(FRAME, float3 origin, float3 dir, float t_max) {
-    auto x = tracer(true).intersect(raytracing::ray(origin, dir, 0.0f, t_max), F.accel, MASK_SOLID | MASK_PROXY | MASK_SELF);
+    auto x = tracer(true, true).intersect(raytracing::ray(origin, dir, 0.0f, t_max), F.accel, MASK_SOLID | MASK_PROXY | MASK_SELF);
     return x.type == raytracing::intersection_type::none;
 }

@@ -427,6 +427,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     fn compile(dev: ichor.gpu.Device, source: str) -> ichor.gpu.Shaders fails { ichor.gpu.GpuError } { ichor.gpu.Shaders { raw: load<State>(dev.raw).compile(source)? } }
 
     fn new_pipeline(dev: ichor.gpu.Device, shaders: ichor.gpu.Shaders, entry: str) -> ichor.gpu.Pipeline fails { ichor.gpu.GpuError } { ichor.gpu.Pipeline { raw: load<State>(dev.raw).pipeline(shaders.raw, entry)? } }
+    /// The shaders test such triangles in a loop of their own.
+    fn new_ray_pipeline(dev: ichor.gpu.Device, shaders: ichor.gpu.Shaders, entry: str, tests: [str], frames: ichor.gpu.Buffer, frame_bytes: u64) -> ichor.gpu.Pipeline fails { ichor.gpu.GpuError } { ichor.gpu.Pipeline { raw: load<State>(dev.raw).pipeline(shaders.raw, entry)? } }
 
     fn build_meshes(dev: ichor.gpu.Device, geometries: [ichor.gpu.TriangleGeometry], parts: [u32]) -> Vec<ichor.gpu.Accel> fails { ichor.gpu.GpuError } {
         let s: State = load(dev.raw)

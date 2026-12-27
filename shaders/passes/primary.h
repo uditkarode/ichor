@@ -26,14 +26,13 @@ Ray camera_ray(FRAME, uint2 px) {
     return r;
 }
 
-KERNEL(see) {
-    uint rng = random_seed(px, F.frame, 10u);
+KERNEL_HOLES(see) {
     Hit h;
     Seen s;
     s.instance = NO_HIT;
     s.primitive = 0u;
     s.bary_t = float3(0.0f);
-    if (trace_closest(F, camera_ray(F, px), mask_behind(0), rng, h)) {
+    if (trace_closest(F, holes, camera_ray(F, px), mask_behind(0), h)) {
         s.instance = h.instance;
         s.primitive = h.primitive;
         s.bary_t = float3(h.bary, h.t);
@@ -41,7 +40,7 @@ KERNEL(see) {
     F.seen[pixel_index(F, px)] = s;
 }
 
-KERNEL(primary) {
+KERNEL_HOLES(primary) {
     uint rng = random_seed(px, F.frame, 11u), at = pixel_index(F, px);
     Ray r = camera_ray(F, px);
     Seen first = F.seen[at];
@@ -66,7 +65,7 @@ KERNEL(primary) {
         h.primitive = first.primitive;
         h.bary = float3(first.bary_t).xy;
         h.t = float3(first.bary_t).z;
-        if (pane == 0 ? h.instance == NO_HIT : !trace_closest(F, r, mask_behind(pane), rng, h)) break;
+        if (pane == 0 ? h.instance == NO_HIT : !trace_closest(F, holes, r, mask_behind(pane), h)) break;
         Surface s = load_surface(F, h, r.dir, pixel_footprint(F, r.dir, hit_normal(F, h), h.t + gone));
         if ((s.flags & MATERIAL_GLASS) != 0u) {
             bool within = inside;
