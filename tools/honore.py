@@ -479,7 +479,7 @@ def awning(b):
     for x in np.arange(a1 - 0.1, a0 + 2.4, -2.45):
         i, j = np.linspace(x, x - 2.3, 60)[None], np.linspace(0.06, 0.96, 12)[:, None]
         b.sheet("print_hem", f.at(i, 3.38 - 0.52 * j, bar[1] + 0.038 + wave(i, j)), grid01(12, 60))
-    b.tube("canvas", f.at(np.linspace(a0, a1, 60), 3.43, bar[1] + 0.02), 0.04, 14)
+    b.tube("canvas_hem", f.at(np.linspace(a0, a1, 60), 3.43, bar[1] + 0.02), 0.045, 14)
     # The ceiling between the canvas and the house, which lets no light through.
     b.box("ceiling", f, (a0, a1), (3.87, 3.9), (0.0, 1.02), skip="aA")
     b.tube("roller", f.at(np.linspace(a0, a1, 40), 3.8, 0.98), 0.05, 14)
@@ -512,8 +512,13 @@ def awning(b):
     i, j = np.linspace(0.25, 2.3, 60)[None], np.linspace(0.04, 0.96, 10)[:, None]
     b.sheet("print_hem", e.at(i, 2.24 + 0.31 * j, hang(i, j) - 0.003), np.stack(np.broadcast_arrays((i - 0.25) / 2.05, 1 - (j - 0.04) / 0.92), 2))
     b.box("roller", e, (-0.05, 2.73), (2.5, 2.56), (-0.02, 0.03), edge=0.01)
-    b.tube("canvas", [e.at(2.72, 3.0, 0), e.at(1.96, 3.56, 0.0), e.at(-0.05, 5.05, 0)], 0.025, 10)
-    b.tube("rod", [e.at(2.73, 2.98, 0.0), e.at(1.86, 3.86, 0.0), e.at(1.0, 4.7, 0.0)], 0.011, 8)
+    b.tube("canvas_hem", [e.at(2.72, 3.0, 0), e.at(1.96, 3.56, 0.0), e.at(-0.05, 5.05, 0)], 0.028, 10)
+    b.tube("rod", [e.at(2.73, 2.98, 0.0), e.at(1.86, 3.86, 0.0), e.at(1.0, 4.7, 0.0)], 0.015, 8)
+
+
+# The heaters are this much larger, and farther from the camera, than the places in `terrace` say. There the shadow of the
+# awning ends at the middle of their bodies.
+HEATER_SIZE = 1.256
 
 
 def heater(b, at, globes):
@@ -543,7 +548,7 @@ def heater(b, at, globes):
     b.tube("hose", np.array([x + 0.125, base + 0.44, z + 0.03]) + q * np.array([0.12, 0.09, -0.05]) - (0, 1, 0) * np.sin(np.pi * q) * 0.075, 0.0065, 8)
     # The pipe that brings the gas and carries it all.
     e = Frame((0, 0, 0), CAFE.along, CAFE.out)
-    d = 2.45 - 0.0465 * -z - x
+    d = 2.45 / HEATER_SIZE - 0.0465 * -z - x
     r = np.array([x, base + 0.16, z])
     pipe = [r - e.out * 0.05, r - e.out * (d - 0.32), r - e.out * (d - 0.28) + (0, 0.04, 0), r - e.out * (d - 0.28) + (0, 1.17, 0), r - e.out * (d - 0.02) + (0, 1.21, 0)]
     b.tube("pipe", pipe, 0.014, 10)
@@ -562,7 +567,9 @@ def heater(b, at, globes):
 def terrace(b):
     f = CAFE
     for (x, z), globes in {(0.80, -1.92): [], (0.765, -3.64): [(78, 1), (250, 0)], (0.73, -5.45): [(60, 1), (330, 1)], (0.62, -6.95): [(75, 1), (300, 1)]}.items():
-        heater(b, (x, z), globes)
+        one = Bag()
+        heater(one, (x, z), globes)
+        b.take(one, size=HEATER_SIZE, move=(0, EYE * (1 - HEATER_SIZE), 0))
     # A screen of glass closes the terrace at the far end.
     e = Frame((0, 0, -9.92), (1, 0, 0), (0, 0, 1))
     for x0, x1, m in ((0.31, 0.37, "frame_side"), (1.0, 1.14, "frame_side"), (1.72, 2.06, "black")):
@@ -577,6 +584,12 @@ def terrace(b):
     b.box("plaster", w, (0, 0.21), (0, 4.55), (-0.2, 0.0), skip="oH")
     b.box("cladding", w, (0.21, 1.38), (0.0, 4.55), (-0.2, 0.02), skip="o")
     b.box("cladding", w, (0.14, 0.62), (3.9, 4.0), (0.02, 0.22), edge=0.01)
+    # Painted boards above the shop, with a window, a rail along the top and a cable that hangs from it.
+    b.box("boards", w, (0.075, 3.2), (4.55, 5.36), (0.0, 0.03), skip="o", edge=0.004)
+    b.box("iron", w, (0.06, 3.2), (5.36, 5.385), (0.0, 0.06), skip="o")
+    b.box("iron", w, (0.27, 1.05), (4.55, 4.93), (0.03, 0.045), skip="o")
+    b.box("pane", w, (0.30, 1.02), (4.55, 4.90), (0.045, 0.05), skip="aAhHo")
+    b.tube("cable", w.at(0.13 + 0.05 * np.sin(np.linspace(0, 2.2, 9)), 5.36 - 0.12 * np.sin(np.linspace(0, 3.1, 9)), 0.05), 0.006, 5)
     for x0, x1, y0, y1 in ((0.33, 0.38, 2.03, 3.1), (1.13, 1.18, 2.03, 3.1), (0.38, 1.13, 2.03, 2.08), (0.38, 1.13, 3.05, 3.1)):
         b.box("cladding", w, (x0, x1), (y0, y1), (0.02, 0.1), edge=0.006)
     b.box("poster_food", w, (0.38, 1.13), (2.08, 3.05), (0.02, 0.03), skip="aAhHo", uv=lambda x, y, z: np.stack([(x - 0.38) / 0.75, 1 - (y - 2.08) / 0.97], 1))

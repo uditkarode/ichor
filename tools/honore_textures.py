@@ -143,6 +143,7 @@ MATERIALS = {
     "globe": {"color": (0.82, 0.79, 0.73), "rough": 0.5, "glow": (0.8, 0.72, 0.6)},
     "plaster": {"rough": 0.95, "maps": {"color": "plaster", "normal": "plaster_normal"}, "project": standing(12.0)},
     "cladding": {"color": (0.235, 0.285, 0.29), "rough": 0.5},
+    "boards": {"color": (0.40, 0.42, 0.42), "rough": 0.5},
     "poster_food": {"rough": 0.12, "maps": {"color": "poster_food"}},
     "poster_care": {"rough": 0.12, "maps": {"color": "poster_care"}},
     "shopglass": {"color": (0.03, 0.035, 0.035), "rough": 0.05},
@@ -540,6 +541,10 @@ def plaster(save):
     b = noise(rng, (n, n), 700, 6)
     run = noise(rng, (1, n), 40, 4)[0]
     color = np.array([0.76, 0.645, 0.55]) * (1 + 0.6 * (a - 1) + 0.12 * b + 0.06 * run[None])[..., None]
+    # Ochre from an old coat of paint, and gray where the rain washes it.
+    old, wash = noise(rng, (n, n), 520, 6, 0.6), np.clip(noise(rng, (n, n // 6 + 1), 160, 5), -1, 1.5)
+    color *= 1 + np.array([0.05, -0.03, -0.17]) * np.clip(old, -0.8, 1.4)[..., None]
+    color *= 1 - 0.16 * np.clip(shrunk(wash, (n, n)), 0, 1.2)[..., None]
     crack = np.abs(noise(rng, (n, n), 500, 6))
     color *= (1 - 0.25 * np.clip(1 - crack / 0.012, 0, 1))[..., None]
     save("plaster", picture(color), "bc7", True)
