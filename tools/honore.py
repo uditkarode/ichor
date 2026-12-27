@@ -1063,7 +1063,7 @@ def main():
     s.build("night_room", lambda b: honore_night.room(b, CAFE))
     s.build("night_front", lambda b: (honore_night.front(b, CAFE), honore_night.outside(b, CAFE)))
     s.build("night_street", lambda b: honore_night.street(b, [(STREET + 3.85, 6.98, z) for z in LAMPS]))
-    s.build("night_cars", lambda b: honore_night.headlights(b, [((-9.9, ROAD, -47.0), 0.62, 0.62, 2.03)]))
+    s.build("night_cars", lambda b: honore_night.headlights(b, [((-9.9, ROAD, -47.0), 0.62, 0.62, 2.03), ((-5.85, ROAD, -37.0), 0.635, 0.90, 0.045)]))
     honore_night.furnish(s, CAFE, table_model)
     s.build("clothes", clothes)
     vehicles(s)
