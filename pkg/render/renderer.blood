@@ -84,11 +84,11 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 65] = [
+priv const KERNELS: [str; 66] = [
     "bend_figures", "sway_leaves", "sway_cloth", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
-    "see", "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "shade", "lay_shine",
+    "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "shade", "lay_shine",
     "find_fog", "smooth_fog", "cover_fog", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings",
     "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "note_exact", "seek",
@@ -135,6 +135,7 @@ priv const PANE_BYTES: u64 = 48
 priv const NOTE_WORDS: u64 = 16
 priv const EXACT_WORDS: u64 = 1
 priv const SEEN_BYTES: u64 = 20
+priv const THROWN_PLACES: u64 = 65536
 priv const NEAR: f32 = 0.05
 /// Seconds in which the camera's automatics are sure to arrive.
 priv const A_WHILE: f32 = 1000.0
@@ -235,6 +236,7 @@ priv struct Store {
     lists: ichor.gpu.Buffer
     listed: ichor.gpu.Buffer
     seen: ichor.gpu.Buffer
+    thrown_places: ichor.gpu.Buffer
     met: ichor.gpu.Buffer
     pending: ichor.gpu.Buffer
     panes: ichor.gpu.Buffer
@@ -610,6 +612,10 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.uint("first_bent", w.first_bent)
     b.uint("first_blown", w.first_blown)
     b.uint("edges_map", w.edges_map)
+    let thrown = if look.sun_height > DUSK { throwing(w.pane_ways, sun) } else { [] }
+    b.buffer("uint", "thrown_places", s.thrown_places)
+    b.uint("thrown_suns", thrown.len().to_u32())
+    for k in 0..THROWN_SUNS { b.float3("throwing_$k", if k < thrown.len() { thrown[k] } else { math.Vec3.Y }) }
     b.float3("edges", math.Vec3.new(w.edges.0, w.edges.1, w.edges.2))
     b.uint("bone_count", w.bone_count)
     b.uint("cache_size", CACHE_CELLS)
@@ -723,6 +729,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         lists: ichor.gpu.Gpu.new_buffer(dev, LISTS * LIST_BYTES, .Private)?
         listed: ichor.gpu.Gpu.new_buffer(dev, n * (LISTS + 1) * 4, .Private)?
         seen: ichor.gpu.Gpu.new_buffer(dev, n * SEEN_BYTES, .Private)?
+        thrown_places: ichor.gpu.Gpu.new_filled_buffer(dev, std.Vec.filled(THROWN_PLACES, 0u32))?
         met: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
         pending: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
         panes: ichor.gpu.Gpu.new_buffer(dev, n * 2 * PANE_BYTES, .Private)?
@@ -1190,18 +1197,20 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         task_list("reflect_panes", LIST_PANES), task("cache_trace", (width + 7) / 8, (height + 7) / 8), task_list("find_lamps", LIST_PATHS)
         task("find_fog", (width + 1) / 2, (height + 1) / 2), task("pick_before", width, height), task_list("send_paths", LIST_PATHS)
     ]
-    let finds: Vec<Task> = [task_list("find_paths", LIST_PATHS), task("smooth_fog", (width + 1) / 2, (height + 1) / 2)]
+    let finds: Vec<Task> = [task_list("find_paths", LIST_PATHS), task_list("reflect_panes", LIST_REST), task("smooth_fog", (width + 1) / 2, (height + 1) / 2)]
     if r.look.rain > 0.0 {
         lights.push(light_rain(rain_begins))
         finds.push(Task { name: "find_roofs", push: [ROOF_PARTS, r.frame % ROOF_PARTS, 0, 0], over: .Threads { width: ROOF_SIDE, height: ROOF_SIDE / ROOF_PARTS } })
     }
+    let lamps: Vec<Task> = [task_list("look_at_lamps", LIST_LAMPS)]
+    if r.look.sun_height > DUSK && r.world.pane_ways.len() > 0 { lamps.push(task("catch_thrown_sun", width, height)) }
     let groups: Vec<Vec<Task>> = []
     if r.resized { groups.push([task("forget_pixels", width * height, 1)]) }
     groups.append_move([
         [task("see", width, height), task("cache_resolve", CACHE_CELLS, 1)]
         [task("primary", width, height)]
         move lights
-        [task_list("look_at_lamps", LIST_LAMPS), task_list("reflect_panes", LIST_REST)]
+        move lamps
         move finds
         [task_list("explore_paths", LIST_EXPLORE), task("cover_fog", width, height)]
         [task_list("look_before", LIST_LOOK)]
