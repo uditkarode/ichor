@@ -22,6 +22,7 @@ A sidewalk café in Paris, built after a photograph. Its file sets the camera, t
 
 ```sh
 uv run tools/props.py       # cars, food and other things
+uv run tools/scan_maps.py   # where the skin, hair and cloth of scanned people are, 1.2 GB
 uv run tools/scans.py       # people as they were scanned, 400 MB
 uv run tools/honore.py      # the café, 600 MB
 build/ichor open scene=assets/honore/honore.gltf size=1620x1080

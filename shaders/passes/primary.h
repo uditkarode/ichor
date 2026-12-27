@@ -281,11 +281,18 @@ KERNEL_LINE_HOLES(reflect_panes) {
     Hit h;
     // Mirrors show leaves and letters with their true outline.
     bool sky = !trace_closest(F, holes, r, MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES | MASK_DECAL, h);
-    Arrival a = arrive(F, sky, float3(w.p) + dir * (sky ? 0.0f : h.t), dir, h, max(rough * rough * 0.5f, F.pixel_angle), true, rng);
-    if (a.open) {
-        float3 sun, rest = explore(F, a.p, a.lit, rng, sun);
-        a.light = a.white * rest + a.sunny * sun;
+    Arrival a;
+    float3 sides = float3(0.0f);
+    for (uint side = FRONT; side <= BACK; side++) {
+        a = arrive(F, sky, float3(w.p) + dir * (sky ? 0.0f : h.t), dir, h, max(rough * rough * 0.5f, F.pixel_angle), true, side, rng);
+        if (a.open) {
+            float3 sun, rest = explore(F, a.p, a.lit, rng, sun);
+            a.light = a.white * rest + a.sunny * sun;
+        }
+        sides += a.light;
+        if (!a.thin) break;
     }
+    a.light = sides;
     if (sky && (w.tag & PANE_SUN) != 0u) a.light = sky_seen(F, dir);
     uint2 to = index_pixel(F, at);
     if (a.light_pdf > 0.0f && (w.tag & (PANE_SURFACE | PANE_COAT)) == PANE_SURFACE) {
