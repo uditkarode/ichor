@@ -226,7 +226,7 @@ def bay(b, f, a, rng, near=True, opening=OPEN / 2, shop_at=None, wide=0.60, shop
     surround(b, f, (w0, w1), (6.76, 9.64))
     b.profile("stone", f, [(10.02, 0.0), (10.08, 0.05), (10.14, 0.09), (10.18, 0.19), (10.27, 0.21), (10.31, 0.27), (10.36, 0.28), (10.36, 0.0)], (w0 - 0.56, w1 + 0.56), caps=True)
     b.box("trim_dark", f, (w0 - 0.54, w1 + 0.54), (10.172, 10.178), (0.0, 0.17), skip="H")
-    b.box("soot", f, (w0 - 0.5, w1 + 0.5), (9.83, 10.02), (0.0, 0.004), skip="ohH")
+    b.box("soot", f, (w0 - 0.5, w1 + 0.5), (9.94, 10.02), (0.0, 0.004), skip="ohH")
     b.profile("lead", f, [(10.36, 0.29), (10.375, 0.29), (10.42, 0.0)], (w0 - 0.565, w1 + 0.565))
     # The second floor on its string course.
     b.profile("stone", f, [(11.05, 0.0), (11.11, 0.04), (11.2, 0.05), (11.24, 0.12), (11.32, 0.14)], whole, miter=miter)
@@ -298,7 +298,7 @@ def long_house(b):
     b.box("stone_near", f, (0, first), (0, 4.0), (-1, 0.0), skip="ohA")
     b.box("stone_near", f, (0, first), (4.0, SHOP_TOP + 0.14), (-1, -0.05), skip="ohA")
     b.box("stone_near", f, (0, first), (SHOP_TOP + 0.14, 17.1), (-1, 0.0), skip="ohA")
-    b.box("plate", f, (0.10, 0.44), (2.02, 2.47), (0.0, 0.012), skip="o", uv=lambda x, y, z: np.stack([(x - 0.10) / 0.34, 1 - (y - 2.02) / 0.45], 1))
+    b.box("plate", f, (0.27, 0.67), (2.0, 2.52), (0.0, 0.012), skip="o", uv=lambda x, y, z: np.stack([(x - 0.27) / 0.40, 1 - (y - 2.0) / 0.52], 1))
     # The cut corner.
     along = unit(np.array([-19.04 - -16.16, 0, -32.72 - -35.3]))
     g = Frame((STREET, 0, CORNER), along, (-along[2], 0, along[0]))
@@ -554,7 +554,7 @@ def cafe_front(b):
     # The windows above, and the dark ceiling of the terrace.
     b.box("glass", f, (-6, 9.75), (upper, 4.05), (-0.02, -0.015), skip="aAhHo")
     b.box("frame", f, (-6, 9.75), (4.05, 4.4), (-0.1, 0.06), skip="aAo")
-    posts = [3.41, 4.33, 5.43, 6.5, 7.5, 8.46, 9.66]
+    posts = [3.41, 4.476, 5.43, 6.5, 7.5, 8.46, 9.66]
     for i, a in enumerate(posts):
         profile(b, f, (a - 0.022, a + 0.022), (0, top), (-0.05, 0.07))
         b.box("frame", f, (a - 0.03, a + 0.03), (upper, 4.05), (-0.04, 0.04), edge=0.003, skip="hH")
@@ -566,7 +566,6 @@ def cafe_front(b):
             for y0, y1 in ((0.02, 0.22), (top - 0.1, top - 0.035)):
                 b.box("frame", f, (a + 0.04 + m, q - 0.04 - m), (y0, y1), (-0.03, 0.035), edge=0.004, skip="aA")
             b.box("glass", f, (a + 0.1, q - 0.1), (0.22, top - 0.1), (0.0, 0.005), skip="aAhHo")
-            b.box("frame", f, (a + 0.115, a + 0.14), (1.35, 1.62), (0.05, 0.075), edge=0.004)
     # Doors that are folded back stand in front of each other.
     for k, (a0, a1, o, wide) in enumerate(((3.398, 4.083, 0.265, 0.057), (3.454, 4.15, 0.155, 0.014), (3.374, 4.055, 0.21, 0.014))):
         h = 2.48 - (0.03 if k else 0)
@@ -644,7 +643,7 @@ def awning(b):
         p = f.at(front_at, 3.37, 2.06)
         q = f.at(*elbow)
         r = f.at(*root)
-        for s, e, size in ((p, q, 0.034), (q, r, 0.038)):
+        for s, e, size in ((p, q, 0.040), (q, r, 0.040)):
             d = unit(e - s)
             b.tube("arm", [s, e], size * 0.85, 14)
             for end, way in ((s, d), (e, -d)):
@@ -722,7 +721,8 @@ def terrace(b):
     # The house after it stands farther out: a wall with old plaster above a shop.
     w = Frame((-0.44, 0, -12.4), (1, 0, 0), (0, 0, 1))
     b.box("plaster", w, (0, 3.2), (4.55, 16.0), (-1.1, 0))
-    b.box("render", w, (0, 0.21), (0, 4.55), (-0.2, 0.0), skip="oH")
+    b.box("render", w, (0, 0.21), (0, 3.3), (-0.2, 0.0), skip="oH")
+    b.box("plaster", w, (0, 0.21), (3.3, 4.55), (-0.2, 0.0), skip="ohH")
     b.box("cladding", w, (0.21, 1.38), (0.0, 4.55), (-0.2, 0.02), skip="o")
     b.box("cladding", w, (0.14, 0.62), (3.9, 4.0), (0.02, 0.22), edge=0.01)
     # Painted boards above the shop, with a window, a rail along the top and a cable that hangs from it.
@@ -985,7 +985,7 @@ def bus(b):
 def vehicles(s):
     """The parked cars stand a hand's breadth from the curb, and half a step from each other."""
     s.prop("folding_bike", (-2.60, 0, -4.515), 178)
-    s.prop("car_dark", (-3.99, ROAD, -6.1), 180.5, name="car_black", paint={"Paint2": {"color": (0.015, 0.016, 0.019)}, "_Glass": {"color": (0.42, 0.45, 0.43)}, "_GlassTinted": {"color": (0.14, 0.15, 0.145)}})
+    s.prop("car_dark", (-3.99, ROAD, -6.1), 180.5, name="car_black", paint={"Paint2": {"color": (0.015, 0.016, 0.019)}, "_Glass": {"color": (0.42, 0.45, 0.43)}, "_GlassTinted": {"color": (0.075, 0.082, 0.08)}})
     s.prop("car_red", (-3.95, ROAD, -10.4), 179.0, paint={"_material": {"color": (0.36, 0.008, 0.022)}}, size=0.92)
     s.prop("car_dark", (-4.02, ROAD, -14.75), 180.0, name="car_silver", paint={"Paint2": {"color": (0.50, 0.52, 0.55), "metal": 0.8, "rough": 0.42}})
     s.prop("car_dark", (-12.6, ROAD, -27.0), 95.0)
@@ -1129,6 +1129,8 @@ class Scene:
                     pbr["metallicFactor"], pbr["roughnessFactor"] = x.get("metal", pbr["metallicFactor"]), x.get("rough", pbr["roughnessFactor"])
                     if "glow" in x:
                         m |= {"emissiveFactor": list(x["glow"]), "extras": {"shines": x["shines"]}}
+                    if "map" in x:
+                        m["emissiveTexture"] = self.texture(x["map"])
             mine["materials"].append(m)
         mesh = json.loads(json.dumps(g["meshes"][g["nodes"][0]["mesh"]]))
         for p in mesh["primitives"]:
@@ -1188,6 +1190,7 @@ def main():
     s.build("night_front", lambda b: (honore_night.front(b, CAFE), honore_night.outside(b, CAFE)))
     s.build("night_street", lambda b: honore_night.street(b, [(x + 0.95, 6.98, z) for x, z in (CORNER_LAMP, *((STREET + 2.9, z) for z in LAMPS))]))
     s.build("night_cars", lambda b: honore_night.headlights(b, [((-9.9, ROAD, -47.0), 0.62, 0.62, 2.03), ((-5.85, ROAD, -37.0), 0.635, 0.90, 0.045)]))
+    s.build("night_far", lambda b: honore_night.far_lights(b, Frame((STREET, 0, CORNER), (0, 0, -1), (1, 0, 0)), FIRST, BAY))
     honore_night.furnish(s, CAFE, table_model)
     heaters(s)
     vehicles(s)
