@@ -45,11 +45,12 @@ CC0, CC_BY = "CC0", "CC BY 4.0"
 
 class Look:
     """What a part is made of. `kind` is solid, holes, cover (a coverage, for decals) or glass. Glass is a thin pane, unless
-    `depth` says how many meters of it give light its color."""
+    `depth` says how many meters of it give light its color. `thin` lets light through to the other side, as cloth and opal
+    glass do, and `glow` is the light of a lamp behind it."""
 
-    def __init__(self, name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, kind="solid", color=None, orm=None, normal=None, two=False, depth=0.0):
+    def __init__(self, name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, kind="solid", color=None, orm=None, normal=None, two=False, depth=0.0, thin=0.0, glow=None):
         self.name, self.base, self.rough, self.metal, self.kind = name, tuple(base), rough, metal, kind
-        self.color, self.orm, self.normal, self.two, self.depth = color, orm, normal, two, depth
+        self.color, self.orm, self.normal, self.two, self.depth, self.thin, self.glow = color, orm, normal, two, depth, thin, glow
 
 
 class Part:
@@ -300,7 +301,7 @@ def write(name, parts, most, triangles, most_off, centered=True):
     to = OUT / name
     to.mkdir(parents=True, exist_ok=True)
     g = Gltf("tools/props.py")
-    g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []}], "extensionsUsed": ["MSFT_texture_dds", "KHR_materials_transmission", "KHR_materials_volume"]}
+    g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []}], "extensionsUsed": ["MSFT_texture_dds", "KHR_materials_transmission", "KHR_materials_volume", "KHR_materials_diffuse_transmission"]}
     known = {}
 
     def texture(img, label, kind, srgb):
@@ -330,6 +331,10 @@ def write(name, parts, most, triangles, most_off, centered=True):
             made["alphaMode"] = {"holes": "MASK", "cover": "BLEND"}[k.kind]
         if k.two:
             made["doubleSided"] = True
+        if k.thin:
+            made.setdefault("extensions", {})["KHR_materials_diffuse_transmission"] = {"diffuseTransmissionFactor": k.thin}
+        if k.glow:
+            made["emissiveFactor"] = list(k.glow)
         g.g["materials"].append(made)
         g.g["meshes"][0]["primitives"].append({
             "attributes": {
@@ -813,7 +818,7 @@ def poly_haven(name, bin_, maps, sha, by, **more):
 
 class Made:
     """A prop that a function of another module makes. `uses` names the props that it has parts of. One that is `placed` keeps
-    its origin, which is that of the chair or the stool that it belongs to."""
+    its origin, which for clothes is that of the chair or the stool that they belong to."""
 
     def __init__(self, module, triangles=None, uses=(), placed=False):
         self.module, self.triangles, self.uses, self.placed = module, triangles, uses, placed
@@ -920,6 +925,12 @@ PROPS = {
     "coat_wool": Made("clothes", 32000, placed=True),
     "scarf": Made("clothes", 20000, placed=True),
     "sweatshirt": Made("clothes", 32000, placed=True),
+    "heater": Made("street_things", placed=True),
+    "heater_bars": Made("street_things", placed=True),
+    "lamp_arm": Made("street_things", placed=True),
+    "lamp_arm_bare": Made("street_things", placed=True),
+    "sign_post": Made("street_things", placed=True),
+    "folding_bike": Made("street_things", placed=True),
 }
 
 

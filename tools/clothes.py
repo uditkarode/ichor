@@ -63,12 +63,11 @@ def knit(name, rgb, ribs, seed, tile=0.044, n=512):
     s, t = (u * 16) % 1 - 0.5, (v * 12) % 1
     leg = np.abs(np.abs(s) - 0.10 - 0.26 * t)
     stitch = np.sqrt(np.clip(1 - (leg / 0.21) ** 2, 0, 1)) * (0.75 + 0.25 * np.sin(np.pi * t))
-    out = np.clip(0.5 + 0.9 * np.cos(2 * np.pi * (u * 4 - 0.25)), 0, 1) if ribs else np.ones_like(u)
-    out = out * out * (3 - 2 * out)
+    out = 0.5 + 0.5 * np.cos(2 * np.pi * (u * 4 - 0.25)) if ribs else np.ones_like(u)
     purl = 0.5 + 0.5 * np.cos(2 * np.pi * v * 24)
-    high = 1.7 * out + 0.55 * stitch * out + 0.25 * purl * (1 - out)
-    high = gaussian_filter(high, 1.6, mode="wrap") + 0.10 * noise(rng, n, 150)
-    light = (0.42 + 0.58 * out if ribs else 1.0) * (0.72 + 0.36 * gaussian_filter(np.where(out > 0.5, stitch, purl), 1.2, mode="wrap")) * melange(rng, n, 0.16)
+    high = 1.5 * out + 0.40 * stitch * out + 0.20 * purl * (1 - out)
+    high = gaussian_filter(high, 2.2, mode="wrap") + 0.02 * noise(rng, n, 120)
+    light = (0.66 + 0.34 * out if ribs else 1.0) * (0.72 + 0.36 * gaussian_filter(np.where(out > 0.5, stitch, purl), 1.2, mode="wrap")) * melange(rng, n, 0.16)
     return Fabric(name, tile, shade(rgb, light), bumps(high, n / tile / 2000), 0.95)
 
 
@@ -79,15 +78,15 @@ def quilted(name, rgb, seed, tile=0.075, n=512):
     a, b = np.abs(np.sin(np.pi * (2 * u + v * 2))), np.abs(np.sin(np.pi * (2 * u - v * 2)))
     puff = (a * b) ** 0.45
     pull = (noise(rng, n, 34) - 0.5) * (1 - 0.6 * puff)
-    high = 2.6 * puff + 1.5 * pull + 0.25 * noise(rng, n, 90)
-    return Fabric(name, tile, shade(rgb, 0.45 + 0.62 * puff), bumps(gaussian_filter(high, 1.5, mode="wrap"), n / tile / 2000), 0.42)
+    high = 2.4 * puff + 1.1 * pull
+    return Fabric(name, tile, shade(rgb, 0.45 + 0.62 * puff), bumps(gaussian_filter(high, 3.0, mode="wrap"), n / tile / 2000), 0.58)
 
 
 def woven(name, rgb, rough, seed, tile=0.12, fibers=0.10, creases=0.5, n=512):
     """Cloth with threads too fine to see, some fibers and small creases."""
     rng = np.random.default_rng(seed)
-    high = creases * (np.abs(noise(rng, n, 7) - 0.5) * 2 + 0.6 * noise(rng, n, 16)) + fibers * 0.8 * noise(rng, n, 170)
-    return Fabric(name, tile, shade(rgb, melange(rng, n, fibers)), bumps(gaussian_filter(high, 1.2, mode="wrap"), n / tile / 2000), rough)
+    high = creases * (np.abs(noise(rng, n, 7) - 0.5) * 2 + 0.6 * noise(rng, n, 16)) + fibers * 0.25 * noise(rng, n, 120)
+    return Fabric(name, tile, shade(rgb, melange(rng, n, fibers)), bumps(gaussian_filter(high, 2.0, mode="wrap"), n / tile / 2000), rough)
 
 
 def dressed(cloth, thickness, fabrics):
@@ -115,7 +114,7 @@ def plain(part, s, t):
 def jacket_navy():
     """A jacket of navy nylon that hangs open on the left of a guest, its quilted lining outside. They sit in the middle."""
     wide, fold, corner = 0.56, 0.10, 0.17
-    nylon, lining = woven("nylon", (0.012, 0.019, 0.060), 0.42, 3, creases=1.4, fibers=0.03), quilted("lining", (0.016, 0.016, 0.018), 4)
+    nylon, lining = woven("nylon", (0.012, 0.019, 0.060), 0.50, 3, creases=1.4, fibers=0.03), quilted("lining", (0.016, 0.016, 0.018), 4)
     tag = woven("tag", (0.75, 0.75, 0.72), 0.7, 5, creases=0.0)
 
     def looks(part, s, t):
@@ -190,11 +189,11 @@ def cardigan():
         k = np.floor(r)
         there = np.where(k % 2 == 0, r - k, 1 - r + k)
         last = (long - hang) / w
-        body = np.stack([np.where(r < 0, out - 0.05, out + w * there), np.where(r < 0, 0.52 + 0.03 * last + r * w * 0.9, 0.515 + 0.03 * (last - r)) + z * 0.006, x * 0.80 + 0.005 + 0.010 * np.sin(y * 30)], -1)
+        body = np.stack([np.where(r < 0, out - 0.05 - z * 0.007, out + w * there), np.where(r < 0, 0.52 + 0.03 * last + r * w * 0.9, 0.515 + 0.03 * (last - r) + z * 0.007), x * 0.80 + 0.005 + 0.010 * np.sin(y * 30)], -1)
         t = np.abs(x) - wide / 2
-        # One sleeve hangs from under the folds, the other comes up in front of them and lies on top.
+        # One sleeve hangs from under the folds, the other lies on the seat below them.
         low = np.stack([np.where(t < 0.13, into - t, out - 0.018 - z * 0.005), np.where(t < 0.13, 0.488 + z * 0.004, 0.475 - (t - 0.13)), 0.215 - np.minimum(t, 0.13) * 0.7 + (y - arm / 2) * 0.8], -1)
-        high = np.stack([into - 0.05 + 0.02 * z, np.where(t < 0.12, 0.50 + t, 0.63 + 0.05 * t), np.where(t < 0.12, -0.245, -0.245 + (t - 0.12) * 0.8) + (y - arm / 2) * 0.4], -1)
+        high = np.stack([into - 0.06 + (y - arm / 2) * 0.5, 0.483 + z * 0.004, -0.215 + np.abs(((t / 0.30) % 2) - 1) * -0.30 + 0.30], -1)
         return np.where((t > 1e-6)[..., None], np.where((x > 0)[..., None], low, high), body)
 
     g = garment(place, wide, long, 0.50, arm, lambda part, s, t: np.full(np.shape(s), int(part == "sleeve")), collar=0.09, cuff=0.66, gather=0.88)
@@ -231,7 +230,7 @@ def scarf():
 
 def sweatshirt():
     """A gray sweatshirt with red edges, thrown on a stool."""
-    jersey, trim = woven("jersey", (0.52, 0.53, 0.55), 0.92, 13, fibers=0.16, creases=0.2), woven("trim", (0.50, 0.015, 0.03), 0.8, 14, creases=0.1)
+    jersey, trim = woven("jersey", (0.37, 0.38, 0.40), 0.92, 13, fibers=0.16, creases=0.15), woven("trim", (0.50, 0.015, 0.03), 0.8, 14, creases=0.1)
     wide, long = 0.54, 0.62
 
     def looks(part, s, t):
@@ -283,7 +282,7 @@ def bag(name, rgb, rough, wide, high, strap, contents, seed):
 
 
 def bag_suede():
-    return bag("suede", (0.115, 0.045, 0.020), 0.95, 0.34, 0.27, 0.72, [((-0.09, 0.055, 0.0), (0.08, 0.05, 0.01), 0.048), ((-0.04, 0.11, 0.01), (0.07, 0.12, -0.01), 0.032)], 15)
+    return bag("suede", (0.088, 0.036, 0.017), 0.95, 0.34, 0.27, 0.72, [((-0.09, 0.055, 0.0), (0.08, 0.05, 0.01), 0.048), ((-0.04, 0.11, 0.01), (0.07, 0.12, -0.01), 0.032)], 15)
 
 
 def bag_canvas():
