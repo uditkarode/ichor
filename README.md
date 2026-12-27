@@ -24,6 +24,7 @@ A sidewalk café in Paris, built after a photograph. Its file sets the camera, t
 uv run tools/props.py       # cars, food and other things
 uv run tools/people.py      # bones and clips, 700 MB
 uv run tools/scan_maps.py   # where the skin, hair and cloth of scanned people are, 2 GB
+uv run tools/scans.py       # people as they were scanned, 400 MB
 uv run tools/honore.py      # the café, 600 MB
 build/ichor open scene=assets/honore/honore.gltf size=1620x1080
 ```
@@ -50,7 +51,7 @@ build/ichor do help
 
 ## What is in it
 
-- Light: ReSTIR PT with reuse over time and between pixels, a world space light cache, and MetalFX for denoising and upscaling
+- Light: ReSTIR PT with reuse over time and between pixels, a world space light cache, and MetalFX for denoising and upscaling. The engine has a denoiser of its own too, steered by a small network that learned from its exact pictures: `denoiser=learned`. `tools/denoiser` trains it
 - Surfaces: skin with light that passes through it, hair, glass, wet ground, leaves, stone and streets that show their age
 - Mirror images in windows, varnish and polished metal, gathered along their own motion so that they stay sharp while the camera moves
 - Sky: air, clouds, moon and stars, and rain that falls in streaks, splashes and drips

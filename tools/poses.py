@@ -172,10 +172,10 @@ def head_at(body):
     return body["Head"] + body.facing("Head").apply(HEAD)
 
 
-def start(clip, keys):
-    """Moments of a clip with the hips above the place where someone is."""
+def start(clip, keys, rise):
+    """Moments of a clip with the hips above the place where someone is, higher by `rise`."""
     body = Body(clip, keys)
-    body.shift(-body["Pelvis"].mean(0) * [1, 0, 1])
+    body.shift(-body["Pelvis"].mean(0) * [1, 0, 1] + [0, rise, 0])
     return body
 
 
@@ -199,7 +199,7 @@ def shape(clip, keys, pose, lengths=None):
     for name, by in (lengths or {}).items():
         clip.move[:, clip.names.index(name)] *= by
     point, way, _ = to_rig(pose)
-    lean = np.zeros(3)
+    lean, rise = np.zeros(3), pose.get("rise", 0.0)
 
     def upper(body, lean):
         bend(body, *lean, pose.get("twist", 0.0))
@@ -211,12 +211,12 @@ def shape(clip, keys, pose, lengths=None):
         goal = point(pose["head"])
 
         def miss(x):
-            b = upper(start(clip, [int(np.argmin(np.abs(clip.times - pose["time"])))]), x)
+            b = upper(start(clip, [int(np.argmin(np.abs(clip.times - pose["time"])))], rise), x)
             return np.concatenate([head_at(b)[0] - goal, x * [0.0002, 0.0004, 0.0008]])
 
         found = [least_squares(miss, x, bounds=([-25, -35, 0], [75, 35, 40])) for x in ([10, 0, 5], [35, 0, 30], [55, 10, 5])]
         lean = min(found, key=lambda f: f.cost).x
-    body = upper(start(clip, keys), lean)
+    body = upper(start(clip, keys, rise), lean)
     for side, up in (("L", 1), ("R", -1)):
         body.rotate(f"{side} Clavicle", Rotation.from_rotvec([0, 0, np.radians(pose.get("shrug", 0.0)) * up]))
     for side, key in (("L", "left"), ("R", "right")):

@@ -47,9 +47,27 @@ bool near_vessel(FRAME, float3 p) {
     return false;
 }
 
+// Whether a vessel may be between a point and the sun.
+bool behind_vessel(FRAME, float3 p) {
+    for (uint i = 0u; i < uint(VESSELS); i++) {
+        Vessel v = F.vessels[i];
+        float3 d = float3(v.at) + float3(0.0f, v.height * 0.5f, 0.0f) - p, off = cross(d, F.sun_direction);
+        if (v.radius > 0.0f && dot(d, F.sun_direction) > -v.height && dot(off, off) < sq(v.radius + v.height * 0.5f)) return true;
+    }
+    return false;
+}
+
+// How far away a ray that goes up leaves the cylinder around a vessel.
+float way_out(Vessel v, float3 origin, float3 dir) {
+    float2 d = origin.xz - float2(v.at.x, v.at.z);
+    float a = max(dot(dir.xz, dir.xz), 1e-6f), b = dot(d, dir.xz), c = dot(d, d) - v.radius * v.radius;
+    return min((-b + sqrt(max(b * b - a * c, 0.0f))) / a, (v.at.y + v.height - origin.y) / max(dir.y, 1e-3f));
+}
+
 // What is left of sunlight that comes to a surface at `p` through glass. Light that goes straight on is dimmed and colored by
-// what is in its way. What stands on the same table as a bottle or a glass gets what that throws there in its place.
-float3 sun_past_glass(FRAME, float3 p, float3 n, float3 origin, float3 dir, INOUT(uint) rng) {
+// what is in its way, up to a number of `surfaces`. What stands on the same table as a bottle or a glass gets what that throws
+// there in its place.
+float3 sun_past_glass(FRAME, float3 p, float3 n, float3 origin, float3 dir, int surfaces) {
     float3 left = float3(1.0f), thrown = float3(0.0f);
     uint mapped = 0u;
     Ray r;
@@ -57,8 +75,8 @@ float3 sun_past_glass(FRAME, float3 p, float3 n, float3 origin, float3 dir, INOU
     r.dir = dir;
     r.t_min = 0.0f;
     r.t_max = 1e6f;
-    float before = 0.0f;
-    for (int i = 0; i < 14; i++) {
+    float before = 0.0f, beyond = 0.0f;
+    for (int i = 0; i < surfaces; i++) {
         Hit h;
         if (!trace_solid(F, r, MASK_GLASS, h)) break;
         Material m = F.materials[F.instances[h.instance].material];
@@ -66,10 +84,11 @@ float3 sun_past_glass(FRAME, float3 p, float3 n, float3 origin, float3 dir, INOU
         if ((m.flags & MATERIAL_SOLID) != 0u) {
             uint k = vessel_at(F, origin + dir * h.t);
             float2 at = float2(-1.0f);
-            if (k < uint(VESSELS) && n.y > 0.7f && abs(p.y - F.vessels[k].at.y) < CAUSTIC_HIGH) at = caustic_place(F, F.vessels[k], p);
+            if (k < uint(VESSELS) && F.vessels[k].frames > 0u && n.y > 0.7f && abs(p.y - F.vessels[k].at.y) < CAUSTIC_HIGH) at = caustic_place(F, F.vessels[k], p);
             if (on_caustic(int2(floor(at)))) {
                 if ((mapped >> k & 1u) == 0u) thrown += caustic_light(F, k, at);
                 mapped |= 1u << k;
+                beyond = max(beyond, way_out(F.vessels[k], origin, dir));
             } else {
                 // Seen from the thinner side of a surface, as much gets through on the way out as on the way in.
                 left *= 1.0f - fresnel_dielectric(facing, max(m.index, 1.0f / m.index));
@@ -80,7 +99,7 @@ float3 sun_past_glass(FRAME, float3 p, float3 n, float3 origin, float3 dir, INOU
             left *= float3(m.base) * ((1.0f - one) / (1.0f + one));
         }
         before = h.t;
-        r.t_min = h.t * 1.00001f + 1e-5f;
+        r.t_min = max(h.t * 1.00001f + 1e-5f, beyond);
     }
     return mapped == 0u ? left : left * thrown / max(dot(n, dir), 0.05f);
 }
