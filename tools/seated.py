@@ -56,7 +56,7 @@ class Guest:
     go. `stub` is how much of the top of the head is only a stub, in meters, because the scanner saw little of it. `size`
     makes someone taller. `phone` is one whose screen the scanner could not see: the hand, the middle of its back, and where
     its long side and its screen point. `folds` says how loose a jacket or shirt is, as `creased` wants it. `collar` closes a
-    shirt that is open at the neck, up to that height over the joint of the neck, in meters. `wears` is the cloth above and
+    shirt that is open at the neck, up to that height over the joint of the neck, in meters, with a ribbed band. `wears` is the cloth above and
     below the waist, as CLOTH in tools/people.py numbers it. `hooded` hangs a hood of tools/hoods.py from the collar. `hem` is
     how high above the ground the hem of a coat is that goes around both legs."""
 
@@ -766,6 +766,9 @@ def slate_shirt(b, light):
     return np.where(jeans, light * np.array((0.30, 0.36, 0.45), np.float32), light)
 
 
+SHIRT = (0.053, 0.056, 0.062)
+
+
 def printed_shirt(b, light):
     """A blue shirt with white dots becomes a plain one of faded black, with a worn print on the chest: a pale sun behind
     mountains, over red water. Light jeans become dark, gray hair brown and skin ruddy."""
@@ -778,7 +781,7 @@ def printed_shirt(b, light):
     around = ndimage.median_filter(lum, 15)
     folds = np.where(lum > 1.25 * around, around, lum)
     folds = np.where(b.drawn(b.covered, WIDE, 6)[0] > 0.3, 1, np.clip(folds / np.median(folds[shirt]), 0.4, 1.7) ** 0.8)
-    light = sewn(b, painted(light, shirt, folds, (0.053, 0.056, 0.062)), shirt)
+    light = sewn(b, painted(light, shirt, folds, SHIRT), shirt)
     hair = b.drawn(b.hair, WIDE, 6)[0] > 0.5
     light = painted(light, hair, np.clip(lum / np.median(lum[hair]), 0.3, 2.5), (0.125, 0.072, 0.043))
 
@@ -910,9 +913,23 @@ def hanging(b, pos, pose):
     return at @ turn.T + pose.at["Neck"], nor @ turn.T, uv, tris
 
 
-def hood_picture():
-    light = hoods.melange()[..., None] * np.array(HOOD, np.float32)
-    return Image.fromarray((np.clip(light, 0, 1) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8))
+def neckband(b, pos, pose):
+    """The band of a shirt, where cloth and the skin of the neck meet."""
+    near, mean = b.skin.astype(float), mixer(b.tris, len(pos))
+    for _ in range(2):
+        near = mean @ near
+    of = np.where(b.part < 0, I("Spine2"), b.part)
+    rim = (near > 0.3) & (near < 0.7) & np.isin(of, [I("Neck"), I("Spine2"), I("Head")]) & (np.linalg.norm(b.pos - b.bones.at["Neck"], axis=1) < 0.15)
+    return hoods.band(pos[rim], pose.turns["Neck"][:, 1])
+
+
+def sewn_on(b, pos, pose):
+    """Parts of the clothes that the scan lacks: the name, the picture and the mesh of each."""
+    drawn = lambda light: Image.fromarray((np.clip(light, 0, 1) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8))
+    if b.guest.hooded:
+        yield "hood", drawn(hoods.melange()[..., None] * np.array(HOOD, np.float32)), hanging(b, pos, pose)
+    if b.guest.collar is not None:
+        yield "band", drawn(np.broadcast_to(np.array(SHIRT, np.float32), (4, 4, 3))), neckband(b, pos, pose)
 
 
 def write(b, pos, pose, folder, name, given, levels=LEVELS, wide=WIDE):
@@ -991,15 +1008,14 @@ def write(b, pos, pose, folder, name, given, levels=LEVELS, wide=WIDE):
     for material, bone, (at, nor, uv, tris) in things(b):
         turn = pose.turns[bone] @ b.bones.turns[bone].T
         added.append((material, bone, (at - b.bones.at[bone]) @ turn.T + pose.at[bone], nor @ turn.T, uv, tris))
-    if b.guest.hooded:
-        first = len(files)
-        for i, (img, srgb) in enumerate(((hood_picture(), True), (Image.new("RGB", (4, 4), (8, 0, 85)), False))):
-            files.append(("hood.dds", "hood_gloss.dds")[i])
-            to_dds(img, to / files[-1], "bc7", srgb)
-            g.g["images"].append({"uri": files[-1]})
-            g.g["textures"].append({"extensions": {"MSFT_texture_dds": {"source": first + i}}})
-        look = {"name": "hood", "doubleSided": True, "extras": {"layer": "body", "gloss": {"index": first + 1}}, "pbrMetallicRoughness": {"baseColorTexture": {"index": first}, "metallicFactor": 0.0, "roughnessFactor": 0.8}}
-        added.append((look, "Spine2", *hanging(b, pos, pose)))
+    for part, picture, mesh in sewn_on(b, pos, pose):
+        look = {"name": part, "doubleSided": True, "extras": {"layer": "body", "gloss": {"index": len(files) + 1}}, "pbrMetallicRoughness": {"baseColorTexture": {"index": len(files)}, "metallicFactor": 0.0, "roughnessFactor": 0.8}}
+        for file, img, srgb in ((f"{part}.dds", picture, True), (f"{part}_gloss.dds", Image.new("RGB", (4, 4), (8, 0, 85)), False)):
+            to_dds(img, to / file, "bc7", srgb)
+            g.g["images"].append({"uri": file})
+            g.g["textures"].append({"extensions": {"MSFT_texture_dds": {"source": len(files)}}})
+            files.append(file)
+        added.append((look, "Spine2", *mesh))
     for material, bone, at, nor, uv, tris in added:
         g.g["materials"].append(material)
         joints = np.zeros((len(at), 4), np.uint16)

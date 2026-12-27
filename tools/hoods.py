@@ -1,4 +1,6 @@
-"""A hood that hangs down the back of a jacket: a bag of cloth between the shoulders with a stitched band along its edge.
+"""Hoods and neck bands, which scans lack or have with torn edges.
+
+A hood hangs down the back of a jacket: a bag of cloth between the shoulders with a stitched band along its edge.
 
 Its shape is a height over the back, in a chart of angles around a point inside the chest. Folds hang from one shoulder to
 the other and are steeper above than below, as in cloth that slides down on itself.
@@ -88,3 +90,38 @@ def melange(wide=2048):
     yarn = 1 + 0.07 * noise((tall, wide), (3.0, 0.8), 2) + 0.05 * noise((tall, wide), (9, 2), 3)
     lines = 0.45 * np.exp(-(((s - BAND) / 0.0011) ** 2)) + 0.4 * np.exp(-((middle / 0.0012) ** 2)) + 0.12 * np.exp(-(((s - BAND) / 0.004) ** 2))
     return np.clip(yarn, 0.5, 1.5) * (1 - lines)
+
+
+def band(rim, neck, wide=0.020, thick=0.0045, rib=0.0023):
+    """A ribbed band around a neck. `rim` has points where cloth meets skin, and `neck` goes up along the neck: points,
+    normals, places in its picture, and triangles."""
+    middle = rim.mean(0)
+    _, _, flat = np.linalg.svd(rim - middle, full_matrices=False)
+    up = flat[2] * np.sign(flat[2] @ neck)
+    front = flat[0]
+    axes = np.stack([np.cross(up, front), up, front], 1)
+    p, bins = (rim - middle) @ axes, 40
+    k = ((np.arctan2(p[:, 0], p[:, 2]) / (2 * np.pi) + 0.5) * bins).astype(int) % bins
+    top, far = (np.array([np.median(v[k == i]) if (k == i).any() else np.nan for i in range(bins)]) for v in (p[:, 1], np.hypot(p[:, 0], p[:, 2])))
+    there = np.nonzero(~np.isnan(top))[0]
+    top, far = (np.interp(np.arange(bins), there, a[there], period=bins) for a in (top, far))
+    top, far = (ndimage.gaussian_filter1d(ndimage.median_filter(a, 5, mode="wrap"), 2.0, mode="wrap") for a in (top, far))
+    count = int(2 * np.pi * far.mean() / rib)
+    a = np.linspace(-np.pi, np.pi, count * 6 + 1)
+    h, r = (np.interp((a / (2 * np.pi) + 0.5) * bins - 0.5, np.arange(bins), v, period=bins) for v in (top + 0.004, far + 0.001))
+    # Once around the band's edge: up on the outside, over the top and down on the inside.
+    turn = np.linspace(0, np.pi, 9)
+    out = np.concatenate([[-0.5, 1], np.cos(turn), [-1]])[:, None] * thick / 2
+    lift = np.concatenate([[-wide, -wide + 0.002], np.sin(turn) * thick / 2, [-wide]])[:, None]
+    ribs = 0.00045 * np.cos(a * count) * np.concatenate([[0, 1], np.clip(np.cos(turn) * 1.5, 0, 1), [0]])[:, None]
+    r = r + out + ribs
+    q = np.stack([r * np.sin(a), h + lift, r * np.cos(a)], 2)
+    n = np.cross(np.gradient(q, axis=1), np.gradient(q, axis=0))
+    n /= np.maximum(np.linalg.norm(n, axis=2, keepdims=True), 1e-12)
+    flip = np.sum(n[2] * (q[2] * [1, 0, 1]), 1).mean() < 0
+    nu, nv = q.shape[1], q.shape[0]
+    i = np.arange(nu * nv).reshape(nv, nu)
+    a_, b, c, d = i[:-1, :-1].ravel(), i[:-1, 1:].ravel(), i[1:, 1:].ravel(), i[1:, :-1].ravel()
+    tris = np.concatenate([np.stack([a_, b, c], 1), np.stack([a_, c, d], 1)])
+    uv = np.stack(np.broadcast_arrays(a / (2 * np.pi) + 0.5, np.linspace(0, 1, nv)[:, None]), 2)
+    return q.reshape(-1, 3) @ axes.T + middle, (-n if flip else n).reshape(-1, 3) @ axes.T, uv.reshape(-1, 2), tris[:, ::-1] if flip else tris
