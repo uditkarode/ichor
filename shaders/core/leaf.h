@@ -15,3 +15,7 @@ float3 leaf_color(float3 c, float3 p, float wide) {
 // What a leaf lets through of the light behind it, from what it reflects. Green leaves pass about as much as they reflect,
 // with less blue in it, so that they glow yellow-green against the sun.
 float3 leaf_through(float3 c) { return min(c * float3(1.25f, 1.20f, 1.1f * c.b / max3(c + 1e-4f)), 0.95f - c); }
+
+// Cloth and paper pass less, in the color that they reflect.
+#define SHEET_THROUGH 0.25f
+float3 shine_through(float3 c, uint flags) { return (flags & MATERIAL_SHEET) != 0u ? c * SHEET_THROUGH : leaf_through(c); }

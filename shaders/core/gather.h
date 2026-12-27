@@ -1,11 +1,11 @@
 // Light along rays between surfaces.
 
 // A surface that light bounces off. `white` is what it gives back of the light on it, both layers taken as matte.
-struct Bounce { float3 p; float3 ng, n; float3 white, diffuse, f0; float roughness; uint light; };
+struct Bounce { float3 p; float3 ng, n; float3 white, diffuse, f0; float roughness; uint light; bool sheet; };
 
 // Leaves also pass light from behind them, which is a little less than what they get in front.
 float3 matte(float3 diffuse, float3 f0, uint flags) {
-    if ((flags & MATERIAL_FOLIAGE) != 0u) diffuse += 0.7f * leaf_through(diffuse);
+    if ((flags & MATERIAL_FOLIAGE) != 0u) diffuse += 0.7f * shine_through(diffuse, flags);
     return min(diffuse + f0 * 0.8f, float3(0.95f));
 }
 
@@ -24,7 +24,9 @@ Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
     float4 diffuse = unpack_color(f.diffuse);
     b.diffuse = diffuse.rgb;
     b.f0 = f0.rgb;
-    b.white = matte(b.diffuse, b.f0, uint(diffuse.a * 255.0f + 0.5f));
+    uint flags = uint(diffuse.a * 255.0f + 0.5f);
+    b.white = matte(b.diffuse, b.f0, flags);
+    b.sheet = (flags & MATERIAL_SHEET) != 0u;
     b.roughness = f0.a;
     b.light = f.light;
     return b;
@@ -43,6 +45,7 @@ Bounce sharp_bounce(FRAME, float3 dir, Hit h, float cone) {
     b.diffuse = s.diffuse;
     b.f0 = s.f0;
     b.white = matte(s.diffuse, s.f0, s.flags);
+    b.sheet = (s.flags & MATERIAL_SHEET) != 0u;
     b.roughness = s.roughness;
     b.light = s.light;
     return b;
@@ -60,6 +63,11 @@ float3 sun_sample(FRAME, float2 u) {
 float3 sun_shadowed(FRAME, float3 p, float3 n, float3 ng, INOUT(uint) rng) {
     if (dot(ng, F.sun_direction) <= 0.0f || F.sun_illuminance.x <= 0.0f || !trace_open(F, offset_origin(p, ng), sun_sample(F, random2(rng)), 1e6f)) return float3(0.0f);
     return sun_on(F, p, n);
+}
+// The same for what a ray met. An awning also has what shines through it from above, which lights all that is below.
+float3 sun_reaches(FRAME, Bounce s, INOUT(uint) rng) {
+    if (s.sheet && dot(s.ng, F.sun_direction) < 0.0f) return sun_shadowed(F, s.p, -s.n, -s.ng, rng) * SHEET_THROUGH;
+    return sun_shadowed(F, s.p, s.n, s.ng, rng);
 }
 
 // The chance to look whether light arrives, by how bright it would be in the picture. By day that spares most rays to lamps.
@@ -133,7 +141,7 @@ float3 explore(FRAME, float3 p, float3 n, INOUT(uint) rng, OUT(float3) sun) {
         Bounce s = rough_bounce(F, origin + d * h.t, d, h);
         if (s.light != NO_LIGHT) break;
         if (cache_light(F, s.p, s.ng, 1e6f, rng, all, sunless)) return light + through * sent_back(F, s, d, sunless, max(all - sunless, float3(0.0f)));
-        light += through * sent_back(F, s, d, lamps_on(F, s.p, s.ng, s.ng, 1, rng), sun_shadowed(F, s.p, s.ng, s.ng, rng));
+        light += through * sent_back(F, s, d, lamps_on(F, s.p, s.ng, s.ng, 1, rng), sun_reaches(F, s, rng));
         through *= s.white;
         p = s.p;
         n = s.ng;
@@ -174,7 +182,7 @@ Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sh
     bool known = cache_light(F, s.p, s.ng, h.t, rng, all, sunless);
     a.white = s.white;
     a.open = !known;
-    if (known) a.light = sent_back(F, s, dir, sunless, sharp ? sun_shadowed(F, s.p, s.n, s.ng, rng) : max(all - sunless, float3(0.0f)));
+    if (known) a.light = sent_back(F, s, dir, sunless, sharp ? sun_reaches(F, s, rng) : max(all - sunless, float3(0.0f)));
     else {
         a.light = float3(0.0f);
         a.sunny = sent_back(F, s, dir, float3(0.0f), float3(1.0f));
