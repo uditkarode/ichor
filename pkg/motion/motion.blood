@@ -111,6 +111,27 @@ fn frame_of(t: bbox3d.WorldTransform) -> math.Transform {
 
 priv fn position(s: ichor.scene.Scene, i: u64) -> math.Vec3 { math.Vec3.new(f32.from_bits(s.positions[i * 3]), f32.from_bits(s.positions[i * 3 + 1]), f32.from_bits(s.positions[i * 3 + 2])) }
 
+/// Meters within which points of the scenery become one. Bodies can't feel what is finer, and a chair's weave has a
+/// hundred thousand triangles.
+priv const JOINED_WITHIN: f32 = 0.02
+
+/// The first point in each cell of a grid, and which one stands for each of `points`.
+priv fn join(points: [math.Vec3]) -> (Vec<math.Vec3>, Vec<u32>) {
+    let kept: Vec<math.Vec3> = []
+    let of: Vec<u32> = Vec.with_capacity(points.len())
+    let cells: Map<u64, u32> = Map.new()
+    for p in points {
+        let c = [(std.f32.floor(x / JOINED_WITHIN).to_i64() + 1048576).to_u64() & 0x1fffff for x in [p.x, p.y, p.z]]
+        let cell = c[0] | (c[1] << 21) | (c[2] << 42)
+        if cells.get_view(cell) is .Some(n) { of.push(n.to_owned()) } else {
+            cells.insert(cell, kept.len().to_u32())
+            of.push(kept.len().to_u32())
+            kept.push(p)
+        }
+    }
+    (kept, of)
+}
+
 /// The scenery's triangles near the start, as one mesh. Its materials are the kinds.
 priv fn scenery(s: ichor.scene.Scene, kinds: [u8]) -> Option<bbox3d.Mesh> {
     let points: Vec<bbox3d.Vec3> = []
@@ -129,10 +150,22 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8]) -> Option<bbox3d.Mesh> {
             std.f32.clamp(s.view.eye.x, b.min.x, b.max.x), std.f32.clamp(s.view.eye.y, b.min.y, b.max.y), std.f32.clamp(s.view.eye.z, b.min.z, b.max.z)
         )
         if near.distance(s.view.eye) > SOLID_WITHIN { continue }
+        let places = [i.to_world.transform_point3(position(s, mesh.first_vertex.to_u64() + k)) for k in 0..mesh.vertices.to_u64()]
+        let joined = join(places)
         let first = points.len().to_u32()
-        for k in 0..mesh.vertices.to_u64() { points.push(vec3(i.to_world.transform_point3(position(s, mesh.first_vertex.to_u64() + k)))) }
-        for k in 0..mesh.triangles.to_u64() * 3 { indices.push(first + s.indices[mesh.first_index.to_u64() + k]) }
-        for _ in 0..mesh.triangles.to_u64() { of.push(kinds[mesh.material.to_u64()]) }
+        for p in joined.0 { points.push(vec3(p)) }
+        let had: Map<u64, bool> = Map.new()
+        for t in 0..mesh.triangles.to_u64() {
+            let c = [joined.1[s.indices[mesh.first_index.to_u64() + t * 3 + k].to_u64()].to_u64() for k in 0..3]
+            if c[0] == c[1] || c[1] == c[2] || c[2] == c[0] { continue }
+            let low = std.num.min(c[0], std.num.min(c[1], c[2]))
+            let high = std.num.max(c[0], std.num.max(c[1], c[2]))
+            let one = low | ((c[0] + c[1] + c[2] - low - high) << 21) | (high << 42)
+            if had.get_view(one) is .Some(_) { continue }
+            had.insert(one, true)
+            for x in c { indices.push(first + x.to_u32()) }
+            of.push(kinds[mesh.material.to_u64()])
+        }
     }
     bbox3d.Mesh.from_triangles(points, indices, bbox3d.MeshOptions { material_indices: move of, use_median_split: true })
 }
