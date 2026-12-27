@@ -109,7 +109,8 @@ def window(b, f, a, h, depth=0.19, rows=(0.72,), rail_height=0.0, blind=0.0, nea
             for y0, y1 in zip(levels[:-1], levels[1:]):
                 glazing(b, f, (x0, x1), (y0, y1), g)
     inner = g - 0.06 if near else g
-    glazing(b, f, a, h, inner, material="pane", fine=False)
+    # It is larger than the opening, so that no look past its edge ends in the hollow house.
+    glazing(b, f, (a0 - 0.18, a1 + 0.18), (h0 - 0.1, h1 + 0.18), inner, material="pane", fine=False)
     for x0, x1 in ((a0, a0 + w), (a1 - w, a1), (mid - 0.055, mid + 0.055)):
         b.box("sash", f, (x0, x1), (h0, h1), (g, g + 0.05), skip="hHo")
     for y in (h0, h1 - 0.07, *(h0 + (h1 - h0) * r for r in rows)):
@@ -217,9 +218,9 @@ def bay(b, f, a, rng, near=True, opening=OPEN / 2, wide=0.60, shop="film", door=
     w0, w1 = mid - wide, mid + wide
     window(b, f, (w0, w1), (6.76, 9.64), blind=rng.choice([0, 0, 0.3, 0.9]), near=near)
     surround(b, f, (w0, w1), (6.76, 9.64))
-    b.profile("stone", f, [(10.02, 0.0), (10.08, 0.05), (10.14, 0.09), (10.18, 0.19), (10.27, 0.21), (10.31, 0.27), (10.36, 0.28), (10.36, 0.0)], (w0 - 0.48, w1 + 0.48), caps=True)
-    b.box("soot", f, (w0 - 0.44, w1 + 0.44), (10.172, 10.178), (0.0, 0.17), skip="H")
-    b.profile("lead", f, [(10.36, 0.29), (10.375, 0.29), (10.42, 0.0)], (w0 - 0.485, w1 + 0.485), caps=True)
+    b.profile("stone", f, [(10.02, 0.0), (10.08, 0.05), (10.14, 0.09), (10.18, 0.19), (10.27, 0.21), (10.31, 0.27), (10.36, 0.28), (10.36, 0.0)], (w0 - 0.56, w1 + 0.56), caps=True)
+    b.box("soot", f, (w0 - 0.54, w1 + 0.54), (10.172, 10.178), (0.0, 0.17), skip="H")
+    b.profile("lead", f, [(10.36, 0.29), (10.375, 0.29), (10.42, 0.0)], (w0 - 0.565, w1 + 0.565))
     # The second floor on its string course.
     b.profile("stone", f, [(11.05, 0.0), (11.11, 0.04), (11.2, 0.05), (11.24, 0.12), (11.32, 0.14)], whole, miter=miter)
     b.profile("lead", f, [(11.32, 0.155), (11.34, 0.155), (11.39, 0.0)], whole, miter=miter)
@@ -504,12 +505,13 @@ def cafe_front(b):
             b.box("frame", f, (a0 + 0.075, a1 - 0.075), (y0, y1), (o - 0.022, o + 0.022), edge=0.004, skip="aA")
         b.box("glass", f, (a0 + 0.075, a1 - 0.075), (0.2, h - 0.085), (o - 0.003, o + 0.003), skip="aAhHo")
     # The edge of the wall beside the camera, which the sun catches, and leaves of the door that are folded up behind it.
-    b.box("frame", f, (3.11, 3.155), (0, top), (-0.3, 0.096), edge=0.004, skip="hH")
-    b.box("frame", f, (3.35, 3.36), (0, top), (-0.3, 0.165), skip="hH")
+    b.box("frame", f, (3.11, 3.175), (0, top), (-0.3, 0.096), edge=0.004, skip="hH")
+    b.tube("black", [f.at(3.06, 0, 0.055), f.at(3.06, 3.4, 0.055)], 0.03, 20)
+    b.box("frame", f, (3.28, 3.35), (0, top), (-0.3, 0.165), edge=0.003, skip="hH")
     for o0, o1 in ((-0.02, 0.025), (0.035, 0.08), (0.088, 0.115), (0.123, 0.155)):
-        b.box("frame_side", f, (3.3475, 3.35), (0, top), (o0, o1), skip="hH")
+        b.box("panel", f, (3.2765, 3.28), (0, top), (o0, o1), skip="hH")
     for h in (0.62, 1.62, 2.52):
-        b.box("frame_side", f, (3.338, 3.35), (h - 0.045, h + 0.045), (0.05, 0.125), edge=0.002)
+        b.box("panel", f, (3.268, 3.28), (h - 0.045, h + 0.045), (0.05, 0.125), edge=0.002)
     # The sides of the posts that face each other get little light, and are dirtier.
     b.split("frame", "frame_side", lambda n: n @ f.out < 0.6)
     for v in (575, 772, 927):
@@ -553,6 +555,7 @@ def awning(b):
     a = np.linspace(a0, a1, 420)[None]
     wave = lambda a, v: v * (0.005 * np.sin(a * 5.1) + 0.002 * np.sin(a * 13 + 1.7))
     b.sheet("canvas_hem", f.at(a, 3.38 - 0.52 * v, bar[1] + 0.035 + wave(a, v)))
+    b.sheet("canvas_lining", f.at(a, 3.38 - 0.52 * v, bar[1] + 0.032 + wave(a, v)))
     for x in np.arange(a1 - 0.1, a0 + 2.4, -2.45):
         i, j = np.linspace(x, x - 2.3, 60)[None], np.linspace(0.06, 0.96, 12)[:, None]
         b.sheet("print_hem", f.at(i, 3.38 - 0.52 * j, bar[1] + 0.038 + wave(i, j)), grid01(12, 60))
@@ -647,7 +650,7 @@ def terrace(b):
     # The house after it stands farther out: a wall with old plaster above a shop.
     w = Frame((-0.44, 0, -12.4), (1, 0, 0), (0, 0, 1))
     b.box("plaster", w, (0, 3.2), (4.55, 16.0), (-1.1, 0))
-    b.box("plaster", w, (0, 0.21), (0, 4.55), (-0.2, 0.0), skip="oH")
+    b.box("render", w, (0, 0.21), (0, 4.55), (-0.2, 0.0), skip="oH")
     b.box("cladding", w, (0.21, 1.38), (0.0, 4.55), (-0.2, 0.02), skip="o")
     b.box("cladding", w, (0.14, 0.62), (3.9, 4.0), (0.02, 0.22), edge=0.01)
     # Painted boards above the shop, with a window, a rail along the top and a cable that hangs from it.
@@ -1072,13 +1075,13 @@ class Scene:
             m["extras"] = {"around": x.get("around", 1.0)}
         if x.get("thin"):
             e["KHR_materials_diffuse_transmission"] = {"diffuseTransmissionFactor": x["thin"]}
-        if e:
-            m["extensions"] = e
         if "mirror" in x:
             # What it mirrors when it is seen head on. Stone and cloth full of dust mirror less than the usual 0.04.
             e["KHR_materials_pbrSpecularGlossiness"] = {"diffuseFactor": [*x.get("color", (1, 1, 1)), 1.0], "specularFactor": [x["mirror"]] * 3, "glossinessFactor": 1 - x["rough"]}
             if "color" in maps:
                 e["KHR_materials_pbrSpecularGlossiness"]["diffuseTexture"] = self.texture(maps["color"])
+        if e:
+            m["extensions"] = e
         if x.get("cut"):
             m["alphaMode"] = "MASK"
         if "shines" in x:
