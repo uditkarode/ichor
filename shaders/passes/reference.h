@@ -95,7 +95,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
             float3 d = to_world(sample_cone(random2(rng), cos(SUN_RADIUS)), t, b, F.sun_direction);
             float3 f = brdf_eval(m, v, d, pdf);
             if (glow > 0.0f && dot(d, s.ng) < 0.0f) light += through * m.diffuse * skin_glow(F, s.p, s.ng, d, rng) * sun_at(F, s.p);
-            if (max3(f) > 0.0f && trace_visible(F, dot(d, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng), d, 1e6f, rng)) light += through * f * sun_at(F, s.p);
+            if (max3(f) > 0.0f && random(rng) < (bounce == 0 ? relief_open(F, h, s, d, rng) : 1.0f) && trace_visible(F, dot(d, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng), d, 1e6f, rng)) light += through * f * sun_at(F, s.p);
         }
         if (F.light_count > 0u) {
             float chance;

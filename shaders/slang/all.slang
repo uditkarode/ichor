@@ -8,6 +8,7 @@
 #include "core/sky.h"
 #include "core/clouds.h"
 #include "core/scene.h"
+#include "core/relief.h"
 #include "core/lights.h"
 #include "slang/trace.h"
 #include "core/camera.h"
