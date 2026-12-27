@@ -742,6 +742,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             s.run_on(n, 1.0 / 60.0)?
             s.shot(w.text("out"), w.text("view"), s.wide_of(w)?, between, mut j)?
         }
+        "photo" => s.photo(w, mut j)?
         "shots" => s.shots_at_random(w, mut j)?
         "listen" => s.listen(w, mut j)?
         "compare" => s.compare(w, mut j)?
@@ -874,6 +875,26 @@ fn Session.shot(mut s: Session, out: Option<str>, view_: Option<str>, wide: u64,
     s.put_state(mut j)
     if s.last_shot.len() == p.len() { put_change(mut j, s.last_shot, p, s.r.settings.width.to_u64()) }
     s.last_shot = move p
+}
+
+priv fn Session.photo(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
+    let samples = std.num.max(w.count("samples", 300, 100000)?, 1)
+    let wide = s.wide_of(w)?
+    // The exposure of the frames before is that of the photo.
+    s.refresh()?
+    s.r.forget()
+    s.r.photo = true
+    defer s.r.photo = false
+    for _ in 0..samples { let _ = s.r.reference_frame()? }
+    s.r.develop()?
+    let p = s.r.picture()?
+    s.stale = true
+    s.shots += 1
+    let path = w.text("out") ?? "out/photo-${s.shots}.png"
+    let (width, height) = save_png(path, s.r.settings.width, s.r.settings.height, p, wide)?
+    j.field_str("path", std.path.join(s.folder, path))
+    j.field_u64("width", width.to_u64())
+    j.field_u64("height", height.to_u64())
 }
 
 /// Steps of a series that looks random, and is the same for the same `dice`.
