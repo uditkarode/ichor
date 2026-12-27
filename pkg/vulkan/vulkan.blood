@@ -216,11 +216,45 @@ fn State.compile(s: State, source: str) -> u64 needs { Sys, Call, std.Unsafe, st
     load(out)
 }
 
+priv const PIPELINES: str = "$CACHE/pipelines.bin"
+
+/// What the driver made of the shaders when they last ran here. It checks by itself whether that still fits.
+fn State.open_pipelines(s: State) -> u64 needs { Sys, Call, std.Unsafe, std.sys.Fs } {
+    let bytes: Vec<u8> = []
+    try { if std.sys.Fs.exists(PIPELINES)? { bytes = std.sys.Fs.read(PIPELINES)? } } catch { _ => {} }
+    let data = Sys.allocate(1, bytes.len() + 1)
+    let _ = Sys.put_bytes(data, bytes, bytes.len())
+    let d = s.desk()
+    let out = d.result()
+    let _ = Call.c4(s.calls.new_pipeline_cache, s.device, d.put(PipelineCacheInfo { size: bytes.len(), data }), 0, out)
+    Sys.free(data)
+    load(out)
+}
+
+fn State.keep_pipelines(s: State) needs { Sys, Call, std.Unsafe, std.sys.Fs } {
+    let d = s.desk()
+    let size = d.result()
+    if s.pipelines == 0 || Call.c4(s.calls.pipeline_cache_data, s.device, s.pipelines, size, 0) != 0 { return }
+    let count: u64 = load(size)
+    let data = Sys.allocate(1, count + 4)
+    let _ = Call.c4(s.calls.pipeline_cache_data, s.device, s.pipelines, size, data)
+    let words: Vec<u32> = std.Vec.filled((count + 3) / 4, 0u32)
+    let _ = Sys.get_words(mut words, data, count)
+    Sys.free(data)
+    let out = std.bytes.Bytes.with_capacity(count + 4)
+    for w in words { out.push_u32_le(w) }
+    // Without the file the next start only takes longer.
+    try { std.sys.Fs.write(PIPELINES, out.into_vec())? } catch { _ => {} }
+}
+
 fn State.pipeline(s: State, module: u64, entry: str) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let d = s.desk()
     let out = d.result()
     let info = PipelineInfo { stage: StageInfo { module, name: d.text(entry) }, layout: s.layout }
-    check(Call.c6(s.calls.new_pipelines, s.device, 0, 1, d.put(info), 0, out), "the shader $entry")?
+    check(Call.c6(s.calls.new_pipelines, s.device, s.pipelines, 1, d.put(info), 0, out), "the shader $entry")?
+    let m: Moving = load(s.moving)
+    m.made += 1
+    store(s.moving, m)
     load(out)
 }
 
@@ -235,6 +269,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     fn open() -> ichor.gpu.Device fails { ichor.gpu.GpuError } {
         let raw = record(open_device()?)
         let s: State = load(raw)
+        s.pipelines = s.open_pipelines()
+        store(raw, s)
         for i in 0..ORDERS + 1 {
             let o: Order = load(s.order(i))
             o.state = raw
@@ -512,6 +548,13 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let s: State = load(dev.raw)
         let d = s.desk()
         s.flush(mut d)
+        let m: Moving = load(s.moving)
+        if m.made > 0 {
+            s.keep_pipelines()
+            m = load(s.moving)
+            m.made = 0
+            store(s.moving, m)
+        }
         let i: u64 = 0
         while load<Order>(s.order(i)).taken == 1 { i += 1 }
         // More command buffers at once than this backend has.
