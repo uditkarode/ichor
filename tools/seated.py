@@ -867,8 +867,6 @@ def seat(p, folder):
     if p["seat"] > 0:
         pos = on_seat(pos, poses.SEATS[p["pose"]["base"][0]])
     counts = write(b, pos, pose, folder, p["figure"], given)
-    if p["figure"] in hair.SCANS:
-        hair.grow_scan(folder / p["figure"] / f"{p['figure']}.gltf")
     poses.make(pose.pose, CLIPS, folder / "clips" / f"{p['clip']}.gltf", pose.lengths)
     return f"seated {p['name']}: {counts} triangles of {guest.scan}"
 
@@ -877,6 +875,7 @@ def make(people, folder):
     with futures.ProcessPoolExecutor(4) as pool:
         for line in pool.map(seat, people, [folder] * len(people)):
             print(line, flush=True)
+    hair.main(folders=("honore/people",))
 
 
 if __name__ == "__main__":

@@ -6,10 +6,12 @@
 their colors from it. The surface is that of a scan or of a figure that tools/people.py has made.
 
 Run it with: uv run tools/hair.py [NAME ...]
-It gives hair to the people in assets/people, assets/honore/people and assets/scans and replaces what they already have, so
-it can run again at any time. The tools that make those people run it too.
+It gives hair to the people in assets/people, assets/honore/people and assets/scans, or to those with the names. Without
+names it leaves out who has the hair of this very file already. The tools that make those people run it too.
 """
 import concurrent.futures as futures
+import hashlib
+import json
 import pathlib
 import sys
 
@@ -21,6 +23,7 @@ from scipy.spatial import cKDTree
 from pack import Gltf, load_gltf, picture, to_dds
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
+VERSION = hashlib.md5(pathlib.Path(__file__).read_bytes()).hexdigest()
 DOWN = np.array([0.0, -1.0, 0.0])
 
 # For people who are near, farther away, and far: which share of the strands there is, how much wider those are, and the
@@ -497,7 +500,7 @@ def put_on(g, data, path, part, cover_):
     out.g, out.data = g, bytearray(data)
     image = image_of(g, part["material"])
     counts = {k: len(g[k]) for k in ("accessors", "bufferViews", "materials", "textures", "images")}
-    g["asset"]["extras"] = {"bald": {"counts": counts, "material": part["material"], "uri": image["uri"], "bytes": len(data)}}
+    g["asset"]["extras"] = {"bald": {"counts": counts, "material": part["material"], "uri": image["uri"], "bytes": len(data), "version": VERSION}}
     to_dds(scalp, path.parent / f"{path.stem}_scalp.dds", "bc7", True)
     to_dds(colors, path.parent / f"{path.stem}_strands.dds", "bc7", True)
     image["uri"] = f"{path.stem}_scalp.dds"
@@ -621,13 +624,18 @@ def shaded(img, uv, tris, hair, much):
     return Image.fromarray((np.asarray(img.convert("RGB")) * (1 - much * covered)[..., None]).astype(np.uint8))
 
 
-def main(names=()):
-    jobs = []
-    with futures.ProcessPoolExecutor(6) as pool:
-        for folder in ("people", "honore/people", "scans"):
+def is_new(path):
+    """Whether a figure has the hair that this file grows now."""
+    return json.loads(path.read_text())["asset"].get("extras", {}).get("bald", {}).get("version") == VERSION
+
+
+def main(names=(), folders=("people", "honore/people", "scans")):
+    with futures.ProcessPoolExecutor(3) as pool:
+        jobs = []
+        for folder in folders:
             for people, make, needs in ((PEOPLE, grow, "."), (SCANS, grow_scan, "mask.png")):
-                paths = [ROOT / "assets" / folder / n / f"{n}.gltf" for n in names or people if n in people]
-                jobs += [pool.submit(make, f) for f in paths if f.exists() and (f.parent / needs).exists()]
+                paths = [ROOT / "assets" / folder / n / f"{n}.gltf" for n in people if n in (names or people)]
+                jobs += [pool.submit(make, f) for f in paths if f.exists() and (f.parent / needs).exists() and (names or not is_new(f))]
         for job in jobs:
             print(job.result(), flush=True)
 
