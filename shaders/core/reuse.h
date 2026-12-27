@@ -21,6 +21,8 @@ float pixel_roughness(Pixel x) { return float(x.f0 >> 24) / 255.0f; }
 // could not show it, and a path that picks between both layers brings noise.
 // Water that rain ruffles is too rough for that: one ray would miss most of the lamps in it.
 bool is_mirror(FRAME, Pixel x) { return pixel_roughness(x) < (F.rain > 0.0f ? 0.1f : MIN_CONNECT_ROUGHNESS) && (pixel_flags(x) & (MATERIAL_SKIN | MATERIAL_HAIR)) == 0u; }
+// Below this roughness what a surface mirrors is a clear image, which `passes/shine.h` puts together.
+#define SHINE_ROUGHNESS 0.1f
 // What the paths of a pixel reflect off.
 Brdf pixel_brdf(FRAME, Pixel x, float3 v) {
     Brdf m = whole_brdf(x, v);

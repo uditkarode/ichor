@@ -9,8 +9,11 @@ priv const LANTERN_GAIN: f32 = 0.35
 /// Artists make lamps that go with a picture that is exposed for all of them. What they give is raised so that spots on
 /// facades and rooms stand out against the street as in photographs.
 priv const LAMP_GAIN: f32 = 3.0
-/// Lights on strings are for show. Each has about a tenth of the light of a lamp in a room.
-priv const STRING_GAIN: f32 = 0.1
+/// What bulbs on strings shine with: warm white, as over most streets. They are for show, and each has about a tenth of the
+/// light of a lamp in a room.
+const STRING_LIGHT: math.Vec3 = math.Vec3 { x: 1.55, y: 0.9, z: 0.4 }
+/// The frosted glass of those bulbs.
+const STRING_GLASS: math.Vec3 = math.Vec3 { x: 0.78, y: 0.74, z: 0.66 }
 
 /// The share of windows with light behind the curtains.
 priv const HOMES_LIT: f32 = 0.4
@@ -20,9 +23,7 @@ priv const ROOM_LIGHT: [f32; 3] = [0.018, 0.04, 0.09]
 priv const SAME_WINDOW: f32 = 0.6
 
 /// What to scale the light of a material by. Signs, whose light has a picture, stay as they are.
-fn lamp_gain(name: str, pictured: bool) -> f32 {
-    if is_string_light(name) { STRING_GAIN } else if pictured && !is_lamp(name) { 1.0 } else { LAMP_GAIN }
-}
+fn lamp_gain(name: str, pictured: bool) -> f32 { if pictured && !is_lamp(name) { 1.0 } else { LAMP_GAIN } }
 
 /// Meters from the bulb of a spotlight to its pane.
 priv const SPOT_REACH: f32 = 0.25

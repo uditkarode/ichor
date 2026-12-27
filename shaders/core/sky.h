@@ -8,13 +8,14 @@
 struct Air { float3 rayleigh; float mie; float3 extinction; };
 
 // At the wavelengths that the three colors of a screen are nearest to: 620, 540 and 443 nanometers. Ozone takes away the
-// most around 600, which is what turns the sky blue after sunset.
+// most around 600, which is what turns the sky blue after sunset. With a haze of one, dust takes a fiftieth of the light of a
+// sun at the zenith, as on a very clear day.
 Air air_at(float height, float haze) {
     float r = exp(-height / 8.0f), m = exp(-height / 1.2f) * haze, o = max(0.0f, 1.0f - abs(height - 25.0f) / 15.0f);
     Air a;
     a.rayleigh = float3(8.4e-3f, 14.6e-3f, 32.0e-3f) * r;
-    a.mie = 3.996e-3f * m;
-    a.extinction = a.rayleigh + float3(a.mie + 0.44e-3f * m) + float3(2.35e-3f, 1.65e-3f, 0.095e-3f) * o;
+    a.mie = 16e-3f * m;
+    a.extinction = a.rayleigh + float3(a.mie + 1.8e-3f * m) + float3(2.35e-3f, 1.65e-3f, 0.095e-3f) * o;
     return a;
 }
 

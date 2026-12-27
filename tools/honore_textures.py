@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from scipy import ndimage
 
+import glassware
 from people import to_dds
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -60,6 +61,9 @@ MATERIALS = {
     "iron": {"color": (0.022, 0.023, 0.028), "rough": 0.45},
     "sash": {"color": (0.42, 0.42, 0.42), "rough": 0.45},
     "pane": {"color": (0.018, 0.022, 0.024), "rough": 0.03},
+    "windowpane": {"color": (0.88, 0.92, 0.90), "rough": 0.03, "glass": True},
+    "inside": {"color": (0.30, 0.29, 0.27), "rough": 0.9},
+    "inside_floor": {"color": (0.12, 0.08, 0.05), "rough": 0.6},
     "curtain": {"color": (0.38, 0.38, 0.35), "rough": 0.9},
     "shutter": {"rough": 0.6, "maps": {"color": "shutter"}, "project": standing(1.7)},
     "poster": {"rough": 0.12, "maps": {"color": "arcades"}},
@@ -85,13 +89,13 @@ MATERIALS = {
     "terracotta": {"color": (0.36, 0.09, 0.04), "rough": 0.8},
     "leaf": {"color": (0.09, 0.16, 0.03), "rough": 0.6, "thin": 0.45},
     "petal": {"color": (0.6, 0.05, 0.08), "rough": 0.6, "thin": 0.45},
-    "bus_green": {"color": (0.03, 0.22, 0.17), "rough": 0.25},
-    "bus_white": {"color": (0.55, 0.58, 0.58), "rough": 0.25},
+    "bus_green": {"color": (0.03, 0.22, 0.17), "rough": 0.5, "coat": 0.05},
+    "bus_white": {"color": (0.55, 0.58, 0.58), "rough": 0.5, "coat": 0.05},
     "bus_glass": {"color": (0.012, 0.014, 0.015), "rough": 0.03},
     "bus_lamps": {"color": (0.02, 0.02, 0.02), "rough": 0.3, "glow": (22.0, 6.0, 0.4), "maps": {"glow": "destination"}},
     "bus_light": {"color": (0.7, 0.7, 0.7), "rough": 0.15},
     "rubber": {"color": (0.02, 0.02, 0.02), "rough": 0.8},
-    "bike_red": {"color": (0.42, 0.008, 0.02), "rough": 0.18},
+    "bike_red": {"color": (0.42, 0.008, 0.02), "rough": 0.5, "coat": 0.03},
     "cardigan": {"color": (0.30, 0.29, 0.31), "rough": 0.95, "maps": {"normal": "knit_normal"}, "size": 0.12},
     "sweatshirt": {"rough": 0.95, "maps": {"color": "sweatshirt"}, "size": 0.5},
     "canvas": {"color": (0.09, 0.13, 0.30), "rough": 0.9, "thin": 0.45, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
@@ -114,8 +118,8 @@ MATERIALS = {
     "globe": {"color": (0.82, 0.79, 0.73), "rough": 0.5, "glow": (0.8, 0.72, 0.6)},
     "plaster": {"rough": 0.95, "maps": {"color": "plaster", "normal": "plaster_normal"}, "project": standing(12.0)},
     "cladding": {"color": (0.24, 0.25, 0.26), "rough": 0.5},
-    "poster_food": {"rough": 0.12, "maps": {"color": "poster_food"}},
-    "poster_care": {"rough": 0.12, "maps": {"color": "poster_care"}},
+    "poster_food": {"rough": 0.6, "coat": 0.03, "maps": {"color": "poster_food"}},
+    "poster_care": {"rough": 0.6, "coat": 0.03, "maps": {"color": "poster_care"}},
     "shopglass": {"color": (0.03, 0.035, 0.035), "rough": 0.05},
     "cross_case": {"color": (0.01, 0.03, 0.025), "rough": 0.4},
     "cross_arm": {"color": (0.005, 0.09, 0.055), "rough": 0.4},
@@ -130,18 +134,18 @@ MATERIALS = {
     "tie": {"color": (0.02, 0.018, 0.016), "rough": 0.4},
     "weft": {"color": (0.34, 0.31, 0.27), "rough": 0.38},
     "warp": {"color": (0.012, 0.012, 0.015), "rough": 0.3},
-    "tabletop": {"color": (0.012, 0.012, 0.012), "rough": 0.1},
-    "rim": {"color": (0.58, 0.57, 0.55), "rough": 0.3, "metal": 1.0},
+    "tabletop": {"color": (0.008, 0.008, 0.008), "rough": 0.06},
+    "rim": {"color": (0.50, 0.49, 0.47), "rough": 0.22, "metal": 1.0},
     "castiron": {"color": (0.03, 0.03, 0.03), "rough": 0.5},
-    "crystal": {"color": (0.97, 0.985, 0.98), "rough": 0.03, "glass": True},
-    "solid": {"color": (0.98, 0.99, 0.985), "rough": 0.03, "glass": True, "solid": True},
-    "water": {"color": (0.98, 0.99, 0.99), "rough": 0.03, "glass": True, "solid": True},
-    "redwine": {"color": (0.30, 0.010, 0.022), "rough": 0.03, "glass": True, "solid": True},
-    "beer": {"color": (0.92, 0.62, 0.10), "rough": 0.03, "glass": True, "solid": True},
+    "crystal": {"color": glassware.TINT[0], "depth": glassware.TINT[1], "index": glassware.GLASS, "rough": 0.03, "glass": True},
     "foam": {"color": (0.85, 0.80, 0.68), "rough": 0.9},
-    "papermat": {"rough": 0.8, "maps": {"color": "papermat"}},
-    "china": {"color": (0.75, 0.74, 0.72), "rough": 0.12},
+    "papermat": {"rough": 0.22, "color": (0.55, 0.55, 0.55), "maps": {"color": "papermat"}},
+    "china": {"color": (0.75, 0.74, 0.72), "rough": 0.6, "coat": 0.04},
 }
+# A drink meets the air at its top and glass everywhere else.
+for name, (_, tint, depth, index) in {"water": glassware.WATER, "redwine": glassware.RED_WINE, "beer": glassware.BEER}.items():
+    MATERIALS[name] = {"color": tint, "depth": depth, "index": index, "rough": 0.03, "glass": True}
+    MATERIALS[f"{name}_wet"] = MATERIALS[name] | {"around": glassware.GLASS}
 
 
 # --- Helpers
@@ -574,14 +578,14 @@ def papermat(save):
 ALL = (wall, blocks, slate, shutter, arcades, road, granite, walk, anodized, canvas, printed, sweatshirt, plaster, galvanized, cane, posters, cross, signs, papermat)
 
 
-def make(folder, only=()):
+def make(folder, all_=ALL, only=()):
     folder.mkdir(parents=True, exist_ok=True)
 
     def save(name, image, kind, srgb):
         to_dds(image, folder / f"{name}.dds", kind, srgb)
         image.convert("RGB").resize((max(image.width // 4, 1), max(image.height // 4, 1))).save(folder / f"{name}.jpg")
 
-    for f in ALL:
+    for f in all_:
         if not only or f.__name__ in only:
             f(save)
             print(f"picture {f.__name__}", flush=True)
