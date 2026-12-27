@@ -46,12 +46,14 @@ MATERIALS = {
     "bottle_clear": {"color": (0.17, 0.185, 0.175), "rough": 0.05},
     "bottle_red": {"color": (0.09, 0.006, 0.006), "rough": 0.06},
     "bottle_label": {"color": (0.42, 0.37, 0.28), "rough": 0.7},
-    "opal": {"color": (0.82, 0.79, 0.73), "rough": 0.3, "glow": glow(2500, 230)},
+    "opal": {"color": (0.82, 0.79, 0.73), "rough": 0.3, "glow": glow(2500, 200)},
+    # The lamps beside the windows, whiter than those deep in the room, light the terrace from the side.
+    "opal_window": {"color": (0.82, 0.79, 0.73), "rough": 0.3, "glow": glow(3100, 1300), "shines": "night"},
     "shade_bulb": {"color": (0.8, 0.8, 0.8), "glow": glow(2500, 6000), "shines": "night"},
     **{f"led_{k}": {"color": (0.8, 0.8, 0.8), "glow": glow(2700, strength), "shines": "night"} for k, strength in enumerate((190, 80, 240, 55, 140, 500))},
     "kitchen": {"color": (0.7, 0.7, 0.68), "rough": 0.6, "glow": glow(3400, 14)},
     # What burns on the terrace and above it.
-    "downlight": {"color": (0.35, 0.35, 0.35), "glow": glow(2700, 7000), "shines": "night"},
+    "downlight": {"color": (0.35, 0.35, 0.35), "glow": glow(2700, 2200), "shines": "night"},
     "menu_case": {"color": (0.7, 0.68, 0.6), "rough": 0.3, "maps": {"color": "menu_case", "glow": "menu_case_lit"}, "glow": glow(3000, 50), "shines": "night"},
     "neon_red": {"color": (0.55, 0.35, 0.33), "rough": 0.2, "glow": glow((3.2, 0.10, 0.09), 2200), "shines": "night"},
     "candle_cup": {"color": (0.018, 0.018, 0.020), "rough": 0.3},
@@ -59,8 +61,8 @@ MATERIALS = {
     "wax": {"color": (0.80, 0.72, 0.55), "rough": 0.5, "glow": glow(1900, 90), "shines": "night"},
     "flame": {"color": (0.8, 0.7, 0.5), "glow": glow(1950, 9000), "shines": "night"},
     # The street.
-    "lantern_glass": {"color": (0.45, 0.46, 0.44), "rough": 0.12, "glow": glow(3200, 18000), "maps": {"glow": "lantern_glow"}, "shines": "night"},
-    "lamp_head": {"color": (0.35, 0.36, 0.36), "rough": 0.15, "glow": glow(2900, 24000), "shines": "night"},
+    "lantern_glass": {"color": (0.45, 0.46, 0.44), "rough": 0.12, "glow": glow(3700, 18000), "maps": {"glow": "lantern_glow"}, "shines": "night"},
+    "lamp_head": {"color": (0.35, 0.36, 0.36), "rough": 0.15, "glow": glow(3500, 24000), "shines": "night"},
     "headlight": {"color": (0.55, 0.56, 0.56), "rough": 0.1, "glow": glow(4200, 26000), "shines": "night"},
 }
 
@@ -78,8 +80,8 @@ AT_NIGHT = {
 }
 
 # Things of assets/props that shine at night, for `Scene.prop`: phones, and the fire of the heaters.
-PHONE = {"Wallpaper": {"glow": glow(7500, 130), "shines": "night"}}
-HEATER = {"heater_burner_grid": {"glow": glow(1180, 190), "shines": "night"}}
+PHONE = {"Wallpaper": {"glow": glow(6200, 60), "shines": "night"}}
+HEATER = {"heater_burner_grid": {"glow": glow(1200, 650), "shines": "night"}}
 
 # How many of the homes and of the shops have light, and how bright white is in each of their pictures.
 # `EVENING` can be any number, and each gives light to other windows.
@@ -184,10 +186,10 @@ def sconce(b, f, a, h):
         lathe(b, "opal", [(0.02, 0.0), (0.045, 0.03), (0.055, 0.08), (0.05, 0.13), (0.058, 0.16)], f.at(a + s * 0.12, h + 0.04, 0.14), 14, smooth=60)
 
 
-def globe(b, at, radius=0.12):
+def globe(b, at, name="opal", radius=0.12):
     """A lamp of white glass that hangs from the ceiling."""
     x, y, z = at
-    b.ball("opal", at, radius, 18)
+    b.ball(name, at, radius, 18)
     lathe(b, "in_brass", [(radius * 0.45, radius * 0.88), (radius * 0.45, radius * 1.1), (0.02, radius * 1.3), (0.0, radius * 1.3)], at, 14)
     b.tube("in_brass", [(x, y + radius * 1.2, z), (x, HIGH, z)], 0.006, 6)
 
@@ -315,7 +317,7 @@ def room(b, f):
     for x in (-5.5, -3.1, -0.7, 1.7, 4.1, 6.5):
         sconce(b, w, x, 2.1)
     for a, o in ((-4.2, -2.0), (-1.4, -4.2), (0.9, -2.0), (2.9, -4.3), (4.9, -2.1), (6.7, -4.0), (7.0, -1.7)):
-        globe(b, f.at(a, 2.75, o))
+        globe(b, f.at(a, 2.75, o), "opal_window" if o > -2.2 else "opal")
 
 
 def front(b, f):
