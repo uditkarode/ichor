@@ -38,7 +38,7 @@ KNOTS = knots()
 
 MATERIALS = {
     "rattan": {"rough": 1.0, "maps": {"color": "rattan", "normal": "rattan_normal", "shine": "rattan_shine"}},
-    "strip_gray": {"rough": 1.0, "thin": 0.12, "maps": {"color": "strip", "normal": "strip_normal", "shine": "strip_shine"}},
+    "strip_gray": {"rough": 1.0, "thin": 0.05, "maps": {"color": "strip", "normal": "strip_normal", "shine": "strip_shine"}},
     "strip_black": {"color": (0.045, 0.043, 0.045), "rough": 0.9, "maps": {"color": "strip", "normal": "strip_normal", "shine": "strip_shine"}},
     "seat_cord": {"rough": 1.0, "maps": {"color": "seat_cord", "normal": "seat_cord_normal", "shine": "seat_cord_shine"}},
     "wrap": {"color": (0.012, 0.011, 0.011), "rough": 0.34},
@@ -128,7 +128,7 @@ def rods(save):
     rim = np.exp(-(((edge_of + 0.05) / 0.10) ** 2)) * step(layers(rng, size, (500, 40), 3) + 0.5 * ragged, -0.2, 0.9)
     faded = np.clip(reach - 0.3, 0, 1)[..., None] * 0.75
     color = color * (1 - faded) + np.array([0.33, 0.175, 0.075]) * (1 + 0.14 * blotch + 0.16 * fiber - 0.5 * ring)[..., None] * faded
-    wood = np.array([0.41, 0.255, 0.155]) * (1 + 0.16 * fiber + 0.14 * blotch - 0.35 * ring)[..., None]
+    wood = np.array([0.33, 0.205, 0.125]) * (1 + 0.16 * fiber + 0.14 * blotch - 0.35 * ring)[..., None]
     gray = np.array([0.19, 0.125, 0.085]) * (1 + 0.25 * fiber)[..., None]
     soiled = step(layers(rng, size, (170, 7), 4), 0.15, 0.9)[..., None] * 0.75
     wood = wood * (1 - soiled) + gray * soiled
@@ -332,7 +332,7 @@ def weave(b, outline, radius, side, place, over, cell, around, seed):
         first, last = int(np.floor(lo[1 - way] / pitch + 0.5)), int(np.ceil(hi[1 - way] / pitch - 0.5))
         for k in range(first, last + 1):
             for n in range(STRANDS):
-                at = (k + (n + 0.5) / STRANDS - 0.5) * pitch + rng.normal(0, 0.00012)
+                at = (k + (n + 0.5) / STRANDS - 0.5) * pitch + rng.normal(0, 0.00007)
                 # Where the strand is inside.
                 probe = np.arange(lo[way], hi[way], 0.0015)
                 q = np.zeros((len(probe), 2))
@@ -351,7 +351,7 @@ def weave(b, outline, radius, side, place, over, cell, around, seed):
                 keep = (s > a + 0.0008) & (s < c - 0.0008)
                 h = np.concatenate([[np.interp(a, s, h)], h[keep], [np.interp(c, s, h)]]) * RISE + rng.normal(0, 0.00008)
                 s = np.concatenate([[a], s[keep], [c]])
-                half = pitch / STRANDS * 0.476
+                half = pitch / STRANDS * 0.491
                 q = np.zeros((len(s) * 2, 2))
                 q[:, way] = np.repeat(s, 2)
                 q[:, 1 - way] = at + np.tile([-half, half], len(s))
@@ -423,7 +423,7 @@ def seat(b, line, height, sag, seed):
         inside = np.clip(1 - (p[:, 0] / size[0]) ** 2, 0, 1) * np.clip(1 - (p[:, 1] / size[1]) ** 2, 0, 1)
         return np.stack([p[:, 0], height - r + h - sag * inside, -p[:, 1]], 1)
 
-    b.tube("covered", np.c_[line[:, 0], np.full(len(line), height - r), line[:, 1]][::4], r - 0.0008, 8, closed=True)
+    b.tube("covered", np.c_[line[:, 0], np.full(len(line), height - r), line[:, 1]][::4], r - 0.0018, 8, closed=True)
     weave(b, outline, r, 0.0, place, zigzag, (ACROSS, ACROSS), 2.1, seed)
     # Two cords hide the ends of the weave, one on the outer side of the cane and one below it.
     for turn, start in ((1.72, 0.1), (2.55, 0.6)):

@@ -16,7 +16,7 @@ MATERIALS = {
     "cross_frame": {"color": (0.050, 0.056, 0.060), "rough": 0.7},
     "cross_arm": {"color": (0.001, 0.195, 0.098), "rough": 0.75},
     "cross_post": {"color": (0.72, 0.70, 0.68), "rough": 0.6},
-    "cross": {"color": (0.006, 0.010, 0.006), "rough": 0.9, "glow": (8.5, 8.5, 8.5), "maps": {"glow": "cross"}},
+    "cross": {"color": (0.006, 0.010, 0.006), "rough": 0.9, "glow": (9.5, 9.5, 9.5), "maps": {"glow": "cross"}},
 }
 
 
@@ -35,17 +35,20 @@ def lamps(save):
     per = 16
     y, x = np.mgrid[0:LAMPS, 0:LAMPS]
     left, down = (x + 0.5) / LAMPS, (y + 0.5) / LAMPS
-    strength = np.clip(rng.normal(1.0, 0.26, x.shape), 0.45, 1.6) * (1 + 0.06 * np.sin(y * 1.9))
+    patches = np.repeat(np.repeat(rng.normal(0, 0.22, (LAMPS // 2, LAMPS // 2)), 2, 0), 2, 1)
+    strength = np.clip(1.0 + patches + rng.normal(0, 0.26, x.shape), 0.35, 1.7)
     strength[rng.random(x.shape) < 0.008] *= 0.4
     for (c0, c1), (r0, r1) in OFF:
-        strength[r0:r1 + 1, c0:c1 + 1] = 0.012
+        strength[r0:r1 + 1, c0:c1 + 1] = 0.0
+        # The light of a neighbor is half hidden.
+        strength[r0:r1 + 1, c1 + 1] *= 0.35
     # From blue green on the left to yellow green below.
     vary = rng.normal(0, 0.012, (2, *x.shape))
-    color = np.dstack([np.clip(0.002 + 0.020 * left + 0.055 * down**2 + vary[0], 0.0, 1), np.ones_like(left), np.clip(0.135 - 0.065 * left - 0.015 * down + vary[1], 0.02, 1)])
+    color = np.dstack([np.clip(0.002 + 0.020 * left + 0.055 * down**2 + vary[0], 0.0, 1), np.ones_like(left), np.clip(0.100 - 0.055 * left - 0.010 * down + vary[1], 0.02, 1)])
     v, u = np.mgrid[0:LAMPS * per, 0:LAMPS * per]
     r = np.hypot((u + 0.5) / per % 1 - 0.5, (v + 0.5) / per % 1 - 0.5)
-    dot = np.clip((0.49 - r) / 0.10, 0, 1) * (0.75 + 0.25 * np.clip(1 - r / 0.3, 0, 1)) + 0.05
-    light = np.repeat(np.repeat(color * strength[..., None], per, 0), per, 1) * dot[..., None] * 0.63
+    dot = np.clip((0.49 - r) / 0.10, 0, 1) * (0.75 + 0.25 * np.clip(1 - r / 0.3, 0, 1))
+    light = np.repeat(np.repeat(color * strength[..., None], per, 0), per, 1) * dot[..., None] * 0.58
     save("cross", Image.fromarray((np.clip(light, 0, 1) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8)), "bc7", True)
 
 
@@ -63,7 +66,7 @@ def cross(b, frame, at, wall):
     x, y = at
     loops = [
         ("cross_case", 0.0, -0.075), ("cross_case", 0.0, 0.0), ("cross_case", RIM, 0.0),
-        ("cross_frame", FRAME, 0.0),
+        ("cross_frame", FRAME, 0.0), ("cross_frame", FRAME, -0.006),
     ]
     for (_, i0, o0), (name, i1, o1) in zip(loops[:-1], loops[1:]):
         if i0 == i1 and o0 == o1:
@@ -75,6 +78,6 @@ def cross(b, frame, at, wall):
     h, t = HALF - FRAME, ARM - FRAME
     uv = lambda u, v, o: np.stack([(u - x) / (2 * h) + 0.5, 0.5 - (v - y) / (2 * h)], 1)
     for p0, p1, q0, q1 in ((-h, h, -t, t), (-t, t, t, h), (-t, t, -h, -t)):
-        b.box("cross", frame, (x + p0, x + p1), (y + q0, y + q1), (0.0, 0.005), skip="aAhHo", uv=uv)
+        b.box("cross", frame, (x + p0, x + p1), (y + q0, y + q1), (-0.02, -0.006), skip="aAhHo", uv=uv)
     b.box("cross_arm", frame, (x + HALF, wall), (y - 0.143, y + 0.150), (-0.062, -0.012), edge=0.003)
     b.box("cross_post", frame, (wall - 0.082, wall - 0.062), (y - 0.120, y + 0.150), (-0.012, -0.004), edge=0.002)
