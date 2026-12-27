@@ -838,15 +838,21 @@ def on_table(u, v):
     return tuple(eye + way * (0.733 - EYE) / way[1])
 
 
+# Chairs that are farther away than this have fewer triangles.
+FAR = 4.0
+
+
 def furniture(s):
     for x, z in TABLES:
         s.add("table", table_model, (x, 0, z), 20)
     for i, (x, z, turn) in enumerate(places()):
         kind = 0 if (x, z, turn) == CHAIRS[0] else (i + 1) % chairs.KINDS
-        s.add(f"chair_{kind}", lambda: chairs.chair(kind), (x, 0, z), turn)
+        far = np.hypot(x, z) > FAR
+        s.add(f"chair_{kind}" + "_far" * far, lambda: chairs.chair(kind, far), (x, 0, z), turn)
     for i, (x, z) in enumerate(STOOLS):
         kind = i % chairs.STOOLS
-        s.add(f"stool_{kind}", lambda: chairs.stool(kind), (x, 0, z), 17 + 31 * i)
+        far = np.hypot(x, z) > FAR
+        s.add(f"stool_{kind}" + "_far" * far, lambda: chairs.stool(kind, far), (x, 0, z), 17 + 31 * i)
     y = 0.7315
     for x, z, turn in ((1.30, -3.80, 10), (1.27, -4.05, 190), (1.12, -5.12, 100), (-0.70, -4.45, 80)):
         s.add("mat", mat_model, (x, y, z), turn)

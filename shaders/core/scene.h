@@ -157,7 +157,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     float2 ua = float2(a.u, a.v), du1 = float2(b.u, b.v) - ua, du2 = float2(c.u, c.v) - ua;
     Texels at;
     at.uv = ua + du1 * h.bary.x + du2 * h.bary.y;
-    if ((m.flags & MATERIAL_RUNS) != 0u) at.uv.x += floor(saturate(fract(F.time / 8.0f) * 4.0f - 3.0f) * SIGN_LAMPS) / SIGN_LAMPS;
+    if ((m.flags & MATERIAL_RUNS) != 0u) at.uv.x += floor(saturate(fract(F.time / 8.0f) * 4.0f - 3.0f) * SIGN_STEPS) / SIGN_STEPS;
     at.width = fp.width;
     at.dx = float2(0.0f);
     at.dy = float2(0.0f);

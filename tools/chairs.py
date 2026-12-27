@@ -38,8 +38,8 @@ KNOTS = knots()
 
 MATERIALS = {
     "rattan": {"rough": 1.0, "maps": {"color": "rattan", "normal": "rattan_normal", "shine": "rattan_shine"}},
-    "strip_gray": {"rough": 1.0, "maps": {"color": "strip", "normal": "strip_normal", "shine": "strip_shine"}},
-    "strip_black": {"color": (0.045, 0.043, 0.045), "rough": 0.9, "maps": {"color": "strip", "normal": "strip_normal", "shine": "strip_shine"}},
+    "strip_gray": {"color": (0.75, 0.75, 0.75), "rough": 1.0, "maps": {"color": "strip", "normal": "strip_normal", "shine": "strip_shine"}},
+    "strip_black": {"color": (0.032, 0.031, 0.032), "rough": 0.9, "maps": {"color": "strip", "normal": "strip_normal", "shine": "strip_shine"}},
     "seat_cord": {"rough": 1.0, "maps": {"color": "seat_cord", "normal": "seat_cord_normal", "shine": "seat_cord_shine"}},
     "wrap": {"color": (0.012, 0.011, 0.011), "rough": 0.34},
     "nail": {"color": (0.42, 0.40, 0.37), "rough": 0.45, "metal": 1.0},
@@ -208,6 +208,14 @@ ALL = (rods, strands, cords)
 # --- Canes
 
 
+class Piece(Bag):
+    """The parts of a chair or a stool. One that is `far` looks the same from four meters and has a tenth of the triangles."""
+
+    def __init__(self, far):
+        super().__init__()
+        self.far = far
+
+
 def along(points):
     return np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(points, axis=0), axis=1))])
 
@@ -230,8 +238,10 @@ def curve(points, apart=0.004):
 def rod(b, points, radius, start, outside=(0, 1, 0), sides=14, straight=False):
     """A cane along a line, with the stretch of rattan that begins at `start`. `radius` is one number or a function of the
     height above the ground. `outside` is the way that its worn side faces in the middle of the line."""
+    if b.far:
+        sides = 6
     near = KNOTS[(KNOTS > start) & (KNOTS < start + along(np.asarray(points, np.float64))[-1])] - start
-    p, s = evenly(points, 0.06 if straight else 0.013, (near[:, None] + np.array([-0.007, -0.003, 0.0, 0.003, 0.007])).ravel())
+    p, s = evenly(points, 0.2 if straight else 0.03 if b.far else 0.013, () if b.far else (near[:, None] + np.array([-0.007, -0.003, 0.0, 0.003, 0.007])).ravel())
     r = (radius(p[:, 1]) if callable(radius) else radius) * (1 + 0.05 * np.exp(-((np.min(np.abs(s[:, None] - near), axis=1, initial=1.0) / 0.0042) ** 2)))
     # Rattan is a little crooked at its knots and thinner towards the tip.
     rng = np.random.default_rng(int(start * 1000))
@@ -253,6 +263,8 @@ def rod(b, points, radius, start, outside=(0, 1, 0), sides=14, straight=False):
 def cord(b, points, radius, start=0.0, sides=8, closed=False):
     parts = b.parts.setdefault("seat_cord", [])
     first = len(parts)
+    if b.far:
+        points, sides = np.concatenate([points[:-1:6], points[-1:]]), 5
     b.tube("seat_cord", points, radius, sides, closed=closed)
     pos, nor, uv, tris = parts[first]
     parts[first] = (pos, nor, np.stack([uv[:, 0] / (2 * np.pi * radius), start + uv[:, 1] / 2.0], 1), tris)
@@ -260,12 +272,16 @@ def cord(b, points, radius, start=0.0, sides=8, closed=False):
 
 def wrap(b, a, c, radius, turns=8, sides=14):
     """Black tape wound around a joint, from one point to another."""
+    if b.far:
+        turns, sides = 1, 6
     q = np.linspace(0, 1, turns * 4 + 1)
     r = radius + 0.0011 * np.abs(np.sin(np.pi * q * turns)) ** 0.6
     b.tube("wrap", np.asarray(a) + (np.asarray(c) - np.asarray(a)) * q[:, None], r, sides)
 
 
 def nail(b, at, out, radius=0.0032):
+    if b.far:
+        return
     n = unit(out)
     x = unit(np.cross(n, (0.31, 0.95, 0.07)))
     y = np.cross(n, x)
@@ -326,13 +342,14 @@ def weave(b, outline, radius, side, place, over, cell, around, seed):
     point of the plane at a height above it into the world. Strips are gray and black in turns, black in the middle."""
     rng = np.random.default_rng(seed)
     beyond = radius * around + side
+    strands = 1 if b.far else STRANDS
     lo, hi = outline.p.min(0) - beyond, outline.p.max(0) + beyond
     for way in (0, 1):
         pitch, long = cell[1 - way], cell[way]
         first, last = int(np.floor(lo[1 - way] / pitch + 0.5)), int(np.ceil(hi[1 - way] / pitch - 0.5))
         for k in range(first, last + 1):
-            for n in range(STRANDS):
-                at = (k + (n + 0.5) / STRANDS - 0.5) * pitch + rng.normal(0, 0.00007)
+            for n in range(strands):
+                at = (k + (n + 0.5) / strands - 0.5) * pitch + rng.normal(0, 0.00007)
                 # Where the strand is inside.
                 probe = np.arange(lo[way], hi[way], 0.0015)
                 q = np.zeros((len(probe), 2))
@@ -348,18 +365,28 @@ def weave(b, outline, radius, side, place, over, cell, around, seed):
                 high = np.where(up, 1.0, -1.0)
                 left, right = np.concatenate([[high[0]], high[:-1]]), np.concatenate([high[1:], [high[-1]]])
                 h = np.stack([high * (0.62 + 0.38 * (left == high)), high * (0.62 + 0.38 * (right == high))], 1).ravel()
+                if b.far:
+                    # Inside of the rim one point is enough for each stretch above or below.
+                    q = np.zeros((len(s), 2))
+                    q[:, way], q[:, 1 - way] = s, at
+                    rim = outline.near(q)[2] < 0.004
+                    turns = np.concatenate([[0], np.flatnonzero(high[1:] != high[:-1]) + 1, [len(cells)]])
+                    middle = (cells[turns[:-1]] + cells[turns[1:] - 1]) / 2 * long
+                    inner = (middle > s[~rim].min(initial=np.inf)) & (middle < s[~rim].max(initial=-np.inf))
+                    s, h = np.concatenate([s[rim], middle[inner]]), np.concatenate([h[rim], high[turns[:-1]][inner]])
+                    s, h = s[np.argsort(s)], h[np.argsort(s)]
                 keep = (s > a + 0.0008) & (s < c - 0.0008)
                 h = np.concatenate([[np.interp(a, s, h)], h[keep], [np.interp(c, s, h)]]) * RISE + rng.normal(0, 0.00008)
                 s = np.concatenate([[a], s[keep], [c]])
-                half = pitch / STRANDS * 0.455
+                half = pitch / strands * 0.455
                 q = np.zeros((len(s) * 2, 2))
                 q[:, way] = np.repeat(s, 2)
                 q[:, 1 - way] = at + np.tile([-half, half], len(s))
                 p, height = bent(outline, radius, side, q, np.repeat(h, 2))
                 grid = place(p, height).reshape(len(s), 2, 3)
-                slot = rng.integers(SLOTS)
+                slot, wide = rng.integers(SLOTS - STRANDS + 1), STRANDS // strands
                 v = s / STRAND_LENGTH + rng.uniform(0, 1)
-                uv = np.stack([np.tile([(slot + 0.05) / SLOTS, (slot + 0.95) / SLOTS], len(s)), np.repeat(v, 2)], 1)
+                uv = np.stack([np.tile([(slot + 0.05) / SLOTS, (slot + wide - 0.05) / SLOTS], len(s)), np.repeat(v, 2)], 1)
                 b.sheet("strip_black" if k % 2 == 0 else "strip_gray", grid, uv)
 
 
@@ -423,7 +450,7 @@ def seat(b, line, height, sag, seed):
         inside = np.clip(1 - (p[:, 0] / size[0]) ** 2, 0, 1) * np.clip(1 - (p[:, 1] / size[1]) ** 2, 0, 1)
         return np.stack([p[:, 0], height - r + h - sag * inside, -p[:, 1]], 1)
 
-    b.tube("covered", np.c_[line[:, 0], np.full(len(line), height - r), line[:, 1]][::4], r - 0.0018, 8, closed=True)
+    b.tube("covered", np.c_[line[:, 0], np.full(len(line), height - r), line[:, 1]][::10 if b.far else 4], r - 0.0018, 6 if b.far else 8, closed=True)
     weave(b, outline, r, 0.0, place, zigzag, (ACROSS, ACROSS), 2.1, seed)
     # Two cords hide the ends of the weave, one on the outer side of the cane and one below it.
     for turn, start in ((1.72, 0.1), (2.55, 0.6)):
@@ -444,8 +471,8 @@ def leg_joint(b, foot, top, height, radius=0.0166):
     wrap(b, at - d * 0.017, at + d * 0.017, radius)
 
 
-def chair(kind):
-    b = Bag()
+def chair(kind, far=False):
+    b = Piece(far)
     rng = np.random.default_rng(100 + kind)
     rest = lambda: REST + rng.uniform(0, 0.55)
 
@@ -511,8 +538,8 @@ def chair(kind):
     return plain(b)
 
 
-def stool(kind):
-    b = Bag()
+def stool(kind, far=False):
+    b = Piece(far)
     rng = np.random.default_rng(200 + kind)
     rest = lambda: REST + rng.uniform(0, 0.55)
     seat(b, ring(0.176, 0.176, 0.0, 2.0), SEAT, 0.007, 50 + kind)
