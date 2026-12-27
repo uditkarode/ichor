@@ -47,14 +47,13 @@ CC0, CC_BY = "CC0", "CC BY 4.0"
 class Look:
     """What a part is made of. `kind` is solid, holes, cover (a coverage, for decals) or glass. Glass is a thin pane, unless
     `depth` says how many meters of it give light its color. `index` is its index of refraction, and `around` that of what is
-    on the other side of its surface. `coat` is the roughness of a layer of clear varnish on top. `thin` lets light through
-    to the other side, as cloth and opal glass do. `glow` is the light of a lamp behind it, `lit` a picture of that light, and
-    `shines` is "night" for what burns only then."""
+    on the other side of its surface. `coat` is the roughness of a layer of clear varnish on top. `glow` is the light of
+    a lamp behind it, `lit` a picture of that light, and `shines` is "night" for what burns only then."""
 
-    def __init__(self, name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, kind="solid", color=None, orm=None, normal=None, two=False, depth=0.0, index=1.5, around=1.0, coat=None, thin=0.0, glow=None, lit=None, shines=None):
+    def __init__(self, name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, kind="solid", color=None, orm=None, normal=None, two=False, depth=0.0, index=1.5, around=1.0, coat=None, glow=None, lit=None, shines=None):
         self.name, self.base, self.rough, self.metal, self.kind = name, tuple(base), rough, metal, kind
         self.color, self.orm, self.normal, self.two, self.depth, self.index, self.around, self.coat = color, orm, normal, two, depth, index, around, coat
-        self.thin, self.glow, self.lit, self.shines = thin, glow, lit, shines
+        self.glow, self.lit, self.shines = glow, lit, shines
 
 
 class Part:
@@ -339,8 +338,6 @@ def write(name, parts, most, triangles, most_off, centered=True):
             made["alphaMode"] = {"holes": "MASK", "cover": "BLEND"}[k.kind]
         if k.two:
             made["doubleSided"] = True
-        if k.thin:
-            made.setdefault("extensions", {})["KHR_materials_diffuse_transmission"] = {"diffuseTransmissionFactor": k.thin}
         if k.glow:
             made["emissiveFactor"] = list(k.glow)
         if k.lit is not None:
