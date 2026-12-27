@@ -24,7 +24,7 @@ void walk_on(FRAME, INOUT(float3) c, INOUT(float) rough, float3 p, float3 n, Sto
     float near_ = shown(0.12f, wide), edge = n.y > 0.7f ? edge_distance(F, p) : 1.0f, solid = 1.0f - stone.joint;
 
     // Each stone has a shade of its own. Most are gray with a trace of brown.
-    c = mix(c, luminance(c) * float3(1.07f, 1.0f, 0.90f), 0.45f);
+    c = mix(c, luminance(c) * float3(1.03f, 1.0f, 0.95f), 0.45f);
     c *= 1.0f + 0.30f * (broad.x - 0.5f) + 0.26f * (patchy.x - 0.5f) + 0.20f * (fine.x - 0.5f) + 0.36f * near_ * solid * (stone.dice.x - 0.5f);
     c *= mix(float3(1.07f, 1.0f, 0.91f), float3(0.95f, 1.0f, 1.07f), saturate(0.5f + 0.5f * (broad.y - 0.5f) + 0.8f * near_ * (stone.dice.y - 0.5f)));
 

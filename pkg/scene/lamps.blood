@@ -6,11 +6,11 @@ priv const LARGEST_LANTERN: f32 = 1.0
 priv const THINNEST_LANTERN: f32 = 0.08
 /// How much light leaves the frosted glass for that of the bulb inside. A street lamp gives about 5000 lumens.
 priv const LANTERN_GAIN: f32 = 0.35
-/// Artists make lamps that go with a picture that is exposed for all of them. What they give is raised so that signs, spots
-/// on facades and rooms stand out against the street as in photographs.
-const LAMP_GAIN: f32 = 3.0
+/// Artists make lamps that go with a picture that is exposed for all of them. What they give is raised so that spots on
+/// facades and rooms stand out against the street as in photographs.
+priv const LAMP_GAIN: f32 = 3.0
 /// Lights on strings are for show. Each has about a tenth of the light of a lamp in a room.
-const STRING_GAIN: f32 = 0.1
+priv const STRING_GAIN: f32 = 0.1
 
 /// The share of windows with light behind the curtains.
 priv const HOMES_LIT: f32 = 0.4
@@ -18,6 +18,11 @@ priv const HOMES_LIT: f32 = 0.4
 priv const ROOM_LIGHT: [f32; 3] = [0.018, 0.04, 0.09]
 /// Curtains closer than so many meters hang in the same window.
 priv const SAME_WINDOW: f32 = 0.6
+
+/// What to scale the light of a material by. Signs, whose light has a picture, stay as they are.
+fn lamp_gain(name: str, pictured: bool) -> f32 {
+    if is_string_light(name) { STRING_GAIN } else if pictured && !is_lamp(name) { 1.0 } else { LAMP_GAIN }
+}
 
 priv struct Bulb { instance: u64, middle: math.Vec3, flux: math.Vec3 }
 

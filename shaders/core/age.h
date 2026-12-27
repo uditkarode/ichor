@@ -1,6 +1,6 @@
 // Puts the traces of weather and use on a surface.
 
-#define LEDGE_REACH 1.6f
+#define LEDGE_REACH 1.2f
 
 // How far below a ledge a point of a wall is, up to a limit. Water that drips from the ledge runs down there.
 float below_ledge(FRAME, Surface s) {

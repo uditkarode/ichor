@@ -154,7 +154,6 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
         if e.layer == "head" || e.layer == "body" { out.flags |= MATERIAL_PERSON }
     }
     let spec_gloss = false
-    let gain: f32 = if is_string_light(m.name) { STRING_GAIN } else { LAMP_GAIN }
     if m.extensions is .Some(e) {
         if e.spec_gloss is .Some(p) {
             spec_gloss = true
@@ -172,7 +171,7 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
             }
         }
     }
-    out.emissive = out.emissive.scale(gain)
+    out.emissive = out.emissive.scale(lamp_gain(m.name, out.emissive_texture != NO_TEXTURE))
     if !spec_gloss {
         let p = m.metal_rough ?? GMetalRough {}
         out.flags |= MATERIAL_METAL_ROUGH

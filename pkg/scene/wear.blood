@@ -19,9 +19,12 @@ fn is_wall(name: str) -> bool { !is_ground(name) && has_word(name, ["concrete", 
 /// Names that mean bulbs on strings.
 fn is_string_light(name: str) -> bool { has_word(name, ["stringlight"]) }
 
+/// Names that mean lamps.
+fn is_lamp(name: str) -> bool { has_word(name, ["lamp", "lantern", "light", "bulb"]) }
+
 fn is_curtain(name: str) -> bool { has_word(name, ["curtain"]) }
 
-/// Gray stone and plaster in the color of the limestone that Paris is built of. Photographs of it have about 1.3 times as
+/// Gray stone and plaster in the color of the limestone that Paris is built of. Photographs of it have about 1.2 times as
 /// much red as blue. What has a color of its own keeps it.
 fn warm_stone(base: math.Vec3) -> math.Vec3 {
     let most = std.f32.max(std.f32.max(base.x, base.y), base.z)
@@ -29,7 +32,7 @@ fn warm_stone(base: math.Vec3) -> math.Vec3 {
     if most - least > 0.15 * most { return base }
     // Artists have darkened some of it to less than old stone sends back.
     let light = base.scale((0.35 + 0.65 * most) / std.f32.max(most, 0.01))
-    math.Vec3.new(light.x * 1.13, light.y, light.z * 0.87)
+    math.Vec3.new(light.x * 1.08, light.y, light.z * 0.91)
 }
 
 test "stone is warm and paint keeps its color" {

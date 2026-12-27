@@ -51,8 +51,10 @@ float3 wall_color(float3 c, float3 p, float3 n, Stone stone, float wide, float b
     float gray = 0.5f + 0.8f * (broad.y - 0.5f) + 0.2f * (patchy.y - 0.5f) + near_ * 0.7f * (stone.dice.y - 0.5f);
     c *= mix(float3(1.09f, 1.00f, 0.88f), float3(0.92f, 1.00f, 1.12f), saturate(gray));
     // Water runs down in narrow columns, which join and split.
-    float4 column = noise4((p + 0.05f * (fine.xyz - 0.5f)) * float3(6.0f, 0.5f, 6.0f)), thin = noise4(p * float3(23.0f, 0.9f, 23.0f));
-    float runs = mix(0.30f, smoothstep(0.38f, 0.85f, mix(column.x, thin.x, 0.45f * shown(0.05f, wide))), shown(0.17f, wide));
+    float4 column = noise4((p + 0.05f * (fine.xyz - 0.5f)) * float3(6.0f, 0.5f, 6.0f));
+    float thin = shown(0.05f, wide), run = column.x;
+    if (thin > 0.0f) run = mix(run, noise4(p * float3(23.0f, 0.9f, 23.0f)).x, 0.45f * thin);
+    float runs = mix(0.30f, smoothstep(0.38f, 0.85f, run), shown(0.17f, wide));
     float dirt = 0.16f * smoothstep(0.42f, 0.88f, 0.5f * broad.z + 0.3f * patchy.z + 0.2f * fine.z) + near_ * 0.12f * smoothstep(0.8f, 1.0f, stone.dice.z);
     dirt += upright * (0.16f * runs * smoothstep(0.35f, 0.7f, patchy.w) + exp(-below * 2.2f) * (0.14f + 0.55f * runs * column.y * 1.6f));
     // Dust lies on what is level, and rain that hits the street splashes the foot of a wall.
