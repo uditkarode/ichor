@@ -9,6 +9,8 @@ pub struct Object {
     pub moves: bool = false
     /// Whether it is a figure, which takes poses.
     pub bends: bool = false
+    /// Whether it is a body without a skeleton, such as a scan of someone, that breathes and is never quite still.
+    pub alive: bool = false
 }
 
 /// Adds an object without parts and returns its index.

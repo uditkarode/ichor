@@ -84,8 +84,8 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 70] = [
-    "bend_figures", "sway_leaves", "sway_cloth", "hold_still", "move_lights",
+priv const KERNELS: [str; 71] = [
+    "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
     "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "find_sun", "shade", "lay_shine",
@@ -1191,11 +1191,18 @@ priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gp
     let .Some(figures) = r.kernels.get_view("bend_figures") else { return }
     let .Some(leaves) = r.kernels.get_view("sway_leaves") else { return }
     let .Some(cloth) = r.kernels.get_view("sway_cloth") else { return }
+    let .Some(breathe) = r.kernels.get_view("breathe") else { return }
     let .Some(hold) = r.kernels.get_view("hold_still") else { return }
     let .Some(lights) = r.kernels.get_view("move_lights") else { return }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "bend", r.steps.len())
     for v in b.vertices { ichor.gpu.Gpu.dispatch(pass, figures, r.blocks, w.block, [v.0, 0, 0, 0], v.1, 1) }
-    for v in b.blown { ichor.gpu.Gpu.dispatch(pass, if v.cloth { cloth } else { leaves }, r.blocks, w.block, [v.first, r.world.place_of(v.instance), if v.alone { 1 } else { 0 }, 0], v.vertices, 1) }
+    for v in b.blown {
+        if v.hips is .Some(p) {
+            ichor.gpu.Gpu.dispatch(pass, breathe, r.blocks, w.block, [v.first, p.x.to_bits(), p.y.to_bits(), p.z.to_bits()], v.vertices, 1)
+            continue
+        }
+        ichor.gpu.Gpu.dispatch(pass, if v.cloth { cloth } else { leaves }, r.blocks, w.block, [v.first, r.world.place_of(v.instance), if v.alone { 1 } else { 0 }, 0], v.vertices, 1)
+    }
     for v in b.held { ichor.gpu.Gpu.dispatch(pass, hold, r.blocks, w.block, [v.0, 0, 0, 0], v.1, 1) }
     if b.lights_move { ichor.gpu.Gpu.dispatch(pass, lights, r.blocks, w.block, [r.world.first_loose_light, 0, 0, 0], r.world.light_count - r.world.first_loose_light, 1) }
     ichor.gpu.Gpu.end_pass(pass, r.dev)

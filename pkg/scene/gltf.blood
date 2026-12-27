@@ -41,7 +41,7 @@ namespace ichor.scene
     extras: Option<GNodeExtras>
 }
 /// Someone who sits or stands at a node and looks along its -z, as `Placed` has it.
-@derive(std.Json) priv struct GNodeExtras { person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, seat: f64 = 0.0, dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [] }
+@derive(std.Json) priv struct GNodeExtras { person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, seat: f64 = 0.0, dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [], alive: f64 = 0.0 }
 @derive(std.Json) priv struct GSetting { name: str, value: f64 }
 @derive(std.Json) priv struct GSceneExtras { settings: Vec<GSetting> = [] }
 @derive(std.Json) priv struct GScene { nodes: Vec<u64> = [], extras: Option<GSceneExtras> }
@@ -548,6 +548,7 @@ pub fn Scene.add_gltf(mut s: Scene, path: str) needs { std.sys.Fs } fails { std.
         } else if node.mesh is .Some(m) {
             let object = match objects.get_view(owner) { .Some(v) => v.to_owned(), .None => s.add_object(g.nodes[owner].name, false) }
             objects.insert(owner, object)
+            if node.extras is .Some(e) { if e.alive != 0.0 { s.objects[object.to_u64()].alive = true } }
             if above.lookup(owner) is .Some(a) { s.objects[object.to_u64()].within = g.nodes[a].name.clone() }
             let (from_, to) = ranges[m]
             for k in from_..to { s.instances.push(Instance { mesh: k.to_u32(), object, to_world: world }) }

@@ -19,21 +19,41 @@ FONTS = pathlib.Path("/System/Library/Fonts/Supplemental")
 
 STREET, CORNER, CURB = -16.2, -35.2, -2.81
 
-# The part of the long house that its picture shows, in meters: along the wall, and up.
-WALL_ALONG, WALL_UP = (-12.0, 130.0), (-0.2, 18.2)
+# The heights that the pictures of the long house show, in meters.
+WALL_UP = (-0.2, 18.2)
+# Where its bays begin, how wide they are, and the part of a bay that is open on the ground floor.
+FIRST, BAY, OPEN = 0.35, 3.25, 2.1
+BAYS = [(FIRST + (k + 0.5) * BAY - OPEN / 2, FIRST + (k + 0.5) * BAY + OPEN / 2) for k in range(39)]
+# The three pictures of the house: where the wall begins, the way along it, the part that is shown in meters, how many
+# pixels each meter gets, and the openings of the ground floor.
+HOUSE = {
+    "stone": ((STREET, CORNER), (0.0, -1.0), (-12.0, 130.0), 57.6, BAYS),
+    "stone_near": ((STREET, CORNER), (0.0, -1.0), (-1.0, 27.0), 200.0, BAYS[:8]),
+    "stone_corner": ((STREET, CORNER), (-0.7448, 0.6673), (-1.0, 5.4), 200.0, [(0.98, 3.62)]),
+}
 # The part of the sidewalk that has its own picture.
 WALK_ALONG, WALK_ACROSS = (-6.0, 26.0), (CURB, CURB + 8.0)
 
 
-def on_wall(pos, nor):
-    out = pos[:, 0] - STREET
-    a = CORNER - pos[:, 2] + out
-    h = pos[:, 1] + out * 0.3
-    return np.stack([(a - WALL_ALONG[0]) / (WALL_ALONG[1] - WALL_ALONG[0]), 1 - (h - WALL_UP[0]) / (WALL_UP[1] - WALL_UP[0])], 1)
+def on_wall(material):
+    (x, z), (dx, dz), (a0, a1), _, _ = HOUSE[material]
+
+    def project(pos, nor):
+        px, pz = pos[:, 0] - x, pos[:, 2] - z
+        out = -px * dz + pz * dx
+        a, h = px * dx + pz * dz + out, pos[:, 1] + out * 0.3
+        return np.stack([(a - a0) / (a1 - a0), 1 - (h - WALL_UP[0]) / (WALL_UP[1] - WALL_UP[0])], 1)
+
+    return project
 
 
 def on_walk(pos, nor):
     return np.stack([(-pos[:, 2] - WALK_ALONG[0]) / 16.0, (pos[:, 0] - WALK_ACROSS[0]) / 8.0], 1)
+
+
+def on_walk_part(start, long, wide):
+    """A part of that picture, from `start` along the street."""
+    return lambda pos, nor: np.stack([(-pos[:, 2] - start) / long, (pos[:, 0] - WALK_ACROSS[0]) / wide], 1)
 
 
 def flat_on_ground(size):
@@ -52,40 +72,50 @@ def standing(size):
 
 
 MATERIALS = {
-    "stone": {"rough": 0.9, "maps": {"color": "wall", "normal": "wall_normal"}, "project": on_wall},
-    "stone_far": {"rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
+    "stone": {"rough": 0.9, "maps": {"color": "wall", "normal": "wall_normal"}, "project": on_wall("stone")},
+    "stone_near": {"rough": 0.9, "maps": {"color": "wall_near", "normal": "wall_near_normal"}, "project": on_wall("stone_near")},
+    "stone_corner": {"rough": 0.9, "maps": {"color": "wall_corner", "normal": "wall_corner_normal"}, "project": on_wall("stone_corner")},
+    "stone_far": {"color": (1.0, 0.94, 0.87), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
+    "stone_sun": {"color": (1.42, 1.33, 1.24), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
+    "trim": {"color": (0.345, 0.31, 0.235), "rough": 0.9},
+    "lead": {"color": (0.11, 0.11, 0.115), "rough": 0.6},
     "slate": {"rough": 0.55, "maps": {"color": "slate"}, "project": standing(3.0)},
-    "zinc": {"color": (0.24, 0.27, 0.31), "rough": 0.5},
+    "zinc": {"color": (0.16, 0.18, 0.20), "rough": 0.6},
     "roof": {"color": (0.2, 0.2, 0.2), "rough": 0.9},
-    "dormer": {"color": (0.36, 0.36, 0.36), "rough": 0.75},
+    "dormer": {"color": (0.17, 0.19, 0.21), "rough": 0.75},
     "iron": {"color": (0.022, 0.023, 0.028), "rough": 0.45},
     "sash": {"color": (0.42, 0.42, 0.42), "rough": 0.45},
-    "pane": {"color": (0.018, 0.022, 0.024), "rough": 0.03},
+    # The inner panes of windows, with a dark room behind them, and what is behind the glass of a shop.
+    "pane": {"color": (0.10, 0.11, 0.115), "rough": 0.03, "metal": 1.0},
+    "display": {"color": (0.030, 0.036, 0.034), "rough": 0.4},
     "windowpane": {"color": (0.88, 0.92, 0.90), "rough": 0.03, "glass": True},
-    "inside": {"color": (0.30, 0.29, 0.27), "rough": 0.9},
-    "inside_floor": {"color": (0.12, 0.08, 0.05), "rough": 0.6},
     "curtain": {"color": (0.38, 0.38, 0.35), "rough": 0.9},
-    "shutter": {"rough": 0.6, "maps": {"color": "shutter"}, "project": standing(1.7)},
-    "poster": {"rough": 0.12, "maps": {"color": "arcades"}},
+    "shutter": {"color": (0.74, 0.68, 0.58), "rough": 0.35, "maps": {"color": "shutter"}, "size": 1.72},
+    "film": {"color": (0.56, 0.67, 0.67), "rough": 0.45, "maps": {"color": "film"}, "size": 2.1},
+    "film_ochre": {"color": (0.64, 0.41, 0.16), "rough": 0.45, "maps": {"color": "film"}, "size": 2.1},
+    "plate": {"rough": 0.2, "maps": {"color": "plate"}},
+    "lit_wall": {"color": (0.26, 0.18, 0.11), "rough": 0.8, "glow": (0.03, 0.022, 0.013)},
     "dark": {"color": (0.01, 0.01, 0.01), "rough": 0.9},
     "black": {"color": (0.012, 0.012, 0.013), "rough": 0.4},
+    "transom": {"color": (0.022, 0.021, 0.021), "rough": 0.35},
     "lacquer": {"color": (0.008, 0.008, 0.009), "rough": 0.6, "metal": 1.0},
     "white": {"color": (0.72, 0.73, 0.74), "rough": 0.5},
     "road": {"rough": 0.95, "maps": {"color": "road", "normal": "road_normal"}, "project": flat_on_ground(4.0)},
-    "curb": {"color": (0.95, 0.95, 0.95), "rough": 0.85, "maps": {"color": "granite"}, "project": flat_on_ground(1.0)},
+    "gutter": {"color": (0.022, 0.021, 0.020), "rough": 0.8},
+    "curb": {"color": (0.38, 0.34, 0.29), "rough": 0.85, "maps": {"color": "granite"}, "project": flat_on_ground(1.0)},
     "slabs": {"rough": 1.0, "maps": {"color": "walk", "normal": "walk_normal", "shine": "walk_shine"}, "project": on_walk},
+    "slabs_near": {"rough": 1.0, "maps": {"color": "walk_near", "normal": "walk_near_normal", "shine": "walk_near_shine"}, "project": on_walk_part(1.0, 16 / 3, 16 / 3)},
+    "slabs_mid": {"rough": 1.0, "maps": {"color": "walk_mid", "normal": "walk_mid_normal", "shine": "walk_mid_shine"}, "project": on_walk_part(1.0 + 16 / 3, 32 / 3, 8.0)},
     "slabs_far": {"rough": 0.9, "maps": {"color": "walk"}, "project": on_walk},
-    "frame": {"rough": 1.0, "maps": {"color": "anodized", "shine": "anodized_shine"}, "size": 0.7},
+    "frame": {"rough": 1.0, "coat": 0.3, "maps": {"color": "anodized", "shine": "anodized_shine"}, "size": 0.7},
+    "frame_side": {"color": (0.55, 0.58, 0.57), "rough": 1.0, "coat": 0.3, "maps": {"color": "anodized", "shine": "anodized_shine"}, "size": 0.7},
+    "word_beer": {"color": (0.62, 0.16, 0.12), "rough": 0.35, "cut": True, "maps": {"color": "word_beer"}},
     "glass": {"color": (0.93, 0.95, 0.94), "rough": 0.03, "glass": True},
     "steel": {"color": (0.56, 0.55, 0.53), "rough": 0.3, "metal": 1.0},
-    "room": {"color": (0.03, 0.02, 0.017), "rough": 0.8},
-    "room_floor": {"color": (0.06, 0.045, 0.035), "rough": 0.5},
-    "wood": {"color": (0.05, 0.025, 0.012), "rough": 0.35},
-    "bulb": {"color": (0.8, 0.8, 0.8), "glow": (14.0, 8.5, 4.0)},
     "neon": {"color": (0.8, 0.8, 0.8), "glow": (6.0, 4.2, 0.8)},
-    "bright": {"color": (0.75, 0.76, 0.78), "rough": 0.5, "glow": (1.2, 1.25, 1.3)},
+    "bright": {"color": (0.75, 0.76, 0.78), "rough": 0.5, "glow": (2.6, 2.7, 2.75)},
     "word_white": {"color": (0.9, 0.82, 0.84), "rough": 0.4, "glow": (2.6, 1.7, 2.0), "cut": True, "maps": {"color": "word_white"}},
-    "word_gold": {"color": (0.55, 0.40, 0.07), "rough": 0.35, "cut": True, "maps": {"color": "word_gold"}},
+    "word_gold": {"color": (0.85, 0.60, 0.08), "rough": 0.35, "cut": True, "maps": {"color": "word_gold"}},
     "terracotta": {"color": (0.36, 0.09, 0.04), "rough": 0.8},
     "leaf": {"color": (0.09, 0.16, 0.03), "rough": 0.6, "thin": 0.45},
     "petal": {"color": (0.6, 0.05, 0.08), "rough": 0.6, "thin": 0.45},
@@ -94,48 +124,45 @@ MATERIALS = {
     "bus_glass": {"color": (0.012, 0.014, 0.015), "rough": 0.03},
     "bus_lamps": {"color": (0.02, 0.02, 0.02), "rough": 0.3, "glow": (22.0, 6.0, 0.4), "maps": {"glow": "destination"}},
     "bus_light": {"color": (0.7, 0.7, 0.7), "rough": 0.15},
-    "rubber": {"color": (0.02, 0.02, 0.02), "rough": 0.8},
-    "bike_red": {"color": (0.42, 0.008, 0.02), "rough": 0.5, "coat": 0.03},
-    "cardigan": {"color": (0.30, 0.29, 0.31), "rough": 0.95, "maps": {"normal": "knit_normal"}, "size": 0.12},
-    "sweatshirt": {"rough": 0.95, "maps": {"color": "sweatshirt"}, "size": 0.5},
-    "canvas": {"color": (0.09, 0.13, 0.30), "rough": 0.9, "thin": 0.45, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
-    "canvas_hem": {"color": (1.6, 9.0, 7.0), "rough": 0.9, "thin": 0.45, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
-    "canvas_flank": {"color": (0.85, 0.55, 1.6), "rough": 0.9, "thin": 0.45, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
-    "seam": {"color": (0.08, 0.1, 0.2), "rough": 0.9, "thin": 0.45, "maps": {"color": "canvas"}, "size": 0.8},
+    "canvas": {"color": (0.078, 0.0060, 0.012), "rough": 0.9, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
+    "canvas_hem": {"color": (0.85, 0.055, 0.075), "rough": 0.9, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
+    "canvas_tube": {"color": (0.34, 0.012, 0.018), "rough": 0.9, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
+    "canvas_flank": {"color": (0.40, 0.038, 0.066), "rough": 0.9, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
+    "seam": {"color": (0.060, 0.0046, 0.0092), "rough": 0.9, "thin": 0.25, "maps": {"color": "canvas"}, "size": 0.8},
+    "print_slope": {"color": (0.070, 0.0054, 0.0108), "rough": 0.9, "thin": 0.25, "cut": True, "maps": {"color": "print_slope"}},
     "print_hem": {"color": (0.85, 0.85, 0.84), "rough": 0.7, "cut": True, "maps": {"color": "print_hem"}},
-    "print_flank": {"color": (0.85, 0.85, 0.84), "rough": 0.7, "thin": 0.45, "cut": True, "maps": {"color": "print_flank"}},
+    "print_flank": {"color": (0.85, 0.85, 0.84), "rough": 0.7, "thin": 0.25, "cut": True, "maps": {"color": "print_flank"}},
     "ceiling": {"color": (0.06, 0.004, 0.005), "rough": 0.9},
     "roller": {"color": (0.10, 0.015, 0.018), "rough": 0.6},
-    "arm": {"color": (0.36, 0.33, 0.30), "rough": 0.5},
+    "arm": {"color": (0.55, 0.52, 0.49), "rough": 0.5},
     "rod": {"color": (0.7, 0.7, 0.7), "rough": 0.4},
-    "galvanized": {"rough": 1.0, "metal": 1.0, "maps": {"color": "galvanized", "shine": "galvanized_shine"}, "size": 0.5},
-    "burner": {"color": (0.007, 0.007, 0.008), "rough": 0.9},
-    "cup": {"color": (0.016, 0.0165, 0.018), "rough": 0.6, "metal": 1.0},
-    "bracket": {"color": (0.20, 0.195, 0.19), "rough": 0.5},
     "pipe": {"color": (0.02, 0.018, 0.018), "rough": 0.5},
-    "brass": {"color": (0.45, 0.38, 0.27), "rough": 0.4, "metal": 1.0},
     "cable": {"color": (0.6, 0.6, 0.58), "rough": 0.5},
-    "globe": {"color": (0.82, 0.79, 0.73), "rough": 0.5, "glow": (0.8, 0.72, 0.6)},
     "plaster": {"rough": 0.95, "maps": {"color": "plaster", "normal": "plaster_normal"}, "project": standing(12.0)},
-    "cladding": {"color": (0.24, 0.25, 0.26), "rough": 0.5},
+    "cladding": {"color": (0.235, 0.285, 0.29), "rough": 0.5},
+    "boards": {"color": (0.44, 0.42, 0.365), "rough": 0.5},
     "poster_food": {"rough": 0.6, "coat": 0.03, "maps": {"color": "poster_food"}},
     "poster_care": {"rough": 0.6, "coat": 0.03, "maps": {"color": "poster_care"}},
     "shopglass": {"color": (0.03, 0.035, 0.035), "rough": 0.05},
-    "cross_case": {"color": (0.01, 0.03, 0.025), "rough": 0.4},
-    "cross_arm": {"color": (0.005, 0.09, 0.055), "rough": 0.4},
-    "cross": {"color": (0.01, 0.05, 0.01), "rough": 0.4, "glow": (0.3, 4.5, 0.35), "maps": {"glow": "cross"}},
+    "cross_case": {"color": (0.003, 0.14, 0.06), "rough": 0.4},
+    "cross_arm": {"color": (0.002, 0.25, 0.09), "rough": 0.4},
+    "cross": {"color": (0.01, 0.05, 0.01), "rough": 0.4, "glow": (0.5, 6.5, 0.45), "maps": {"glow": "cross"}},
     "sign": {"rough": 0.4, "maps": {"color": "sign"}},
     "meter": {"rough": 0.4, "maps": {"color": "meter"}},
+    "zone": {"rough": 0.4, "maps": {"color": "zone"}},
+    "poster_shop": {"rough": 0.12, "maps": {"color": "poster_shop"}},
+    "led_green": {"color": (0.1, 0.3, 0.2), "glow": (0.1, 3.2, 0.9)},
+    "napkin": {"color": (0.80, 0.79, 0.77), "rough": 0.9},
     "pole": {"rough": 0.45, "maps": {"color": "pole"}, "size": 1.0},
-    "signback": {"color": (0.27, 0.24, 0.22), "rough": 0.5},
+    "signback": {"color": (0.17, 0.155, 0.145), "rough": 0.6},
     "noentry": {"color": (0.45, 0.01, 0.015), "rough": 0.4},
-    "cane": {"rough": 0.32, "maps": {"color": "cane"}, "size": 0.12},
-    "binding": {"color": (0.40, 0.36, 0.34), "rough": 0.4},
+    "cane": {"rough": 1.0, "maps": {"color": "cane", "shine": "cane_shine", "normal": "cane_normal"}},
+    "binding": {"color": (0.30, 0.27, 0.27), "rough": 0.4},
     "tie": {"color": (0.02, 0.018, 0.016), "rough": 0.4},
-    "weft": {"color": (0.34, 0.31, 0.27), "rough": 0.38},
+    "weft": {"color": (0.32, 0.265, 0.195), "rough": 0.38},
     "warp": {"color": (0.012, 0.012, 0.015), "rough": 0.3},
     "tabletop": {"color": (0.008, 0.008, 0.008), "rough": 0.06},
-    "rim": {"color": (0.50, 0.49, 0.47), "rough": 0.22, "metal": 1.0},
+    "rim": {"rough": 1.0, "metal": 1.0, "maps": {"color": "brushed", "shine": "brushed_shine", "normal": "brushed_normal"}, "size": 0.25},
     "castiron": {"color": (0.03, 0.03, 0.03), "rough": 0.5},
     "crystal": {"color": glassware.TINT[0], "depth": glassware.TINT[1], "index": glassware.GLASS, "rough": 0.03, "glass": True},
     "foam": {"color": (0.85, 0.80, 0.68), "rough": 0.9},
@@ -241,43 +268,72 @@ def font(size, name="Georgia Bold.ttf"):
 
 
 def wall(save):
-    """Limestone blocks of the long house, with a tint for each, rain marks below ledges, and a darker ground floor."""
-    rng = np.random.default_rng(5)
-    w = 8192
-    per = w / (WALL_ALONG[1] - WALL_ALONG[0])
-    h = int((WALL_UP[1] - WALL_UP[0]) * per) // 4 * 4
-    y = WALL_UP[1] - (np.arange(h) + 0.5) / per
-    ident, seam = courses(rng, (h, w), per, 0.42, (0.8, 1.5))
-    big = noise(rng, (h, w), 260, 5)
-    fine = noise(rng, (h, w), 14, 3)
-    scanned = detail("plastered_wall_03", (h, w), 1.0)
-    base = np.array([0.355, 0.342, 0.335])
-    pink, gray = np.array([1.05, 0.97, 0.93]), np.array([0.95, 1.0, 1.03])
-    t = (ident * 7.13 % 1.0)[..., None]
-    light = 1 + 0.16 * (ident - 0.5) + 0.05 * big + 0.03 * fine + 0.35 * (scanned - 1)
-    light = np.where(ident > 0.965, light * 1.12, light)
-    color = base * (pink * t + gray * (1 - t)) * light[..., None]
-    # Marks of rain and soot hang below what sticks out.
-    streak = noise(rng, (1, w), 9, 3)[0] * 0.5 + noise(rng, (1, w), 60, 3)[0] * 0.5
-    dirt = np.zeros((h, w), np.float32)
-    for ledge, far, much in ((17.0, 0.7, 0.45), (14.1, 0.8, 0.5), (11.1, 0.6, 0.35), (6.0, 0.9, 0.5), (9.9, 0.5, 0.2)):
+    house_wall(save, "wall", 5, "stone")
+    house_wall(save, "wall_near", 15, "stone_near")
+    house_wall(save, "wall_corner", 25, "stone_corner")
+
+
+def house_wall(save, name, seed, material):
+    """Limestone of the long house: blocks that differ little, dirt that rain left below ledges and in patches, and the piers
+    of the ground floor with their grooves."""
+    _, _, (a0, a1), per, openings = HOUSE[material]
+    rng = np.random.default_rng(seed)
+    size = h, w = int((WALL_UP[1] - WALL_UP[0]) * per) // 4 * 4, int((a1 - a0) * per) // 4 * 4
+    x, y = a0 + (np.arange(w) + 0.5) / per, WALL_UP[1] - (np.arange(h) + 0.5) / per
+    ident, seam = courses(rng, size, per, 0.36, (0.7, 1.4), 0.006)
+    big = noise(rng, size, 4.5 * per, 5)
+    # Tools and rain leave marks that are longer than high.
+    long = shrunk(noise(rng, (h, w // 4 + 1), 0.10 * per, 4), size)
+    patches = np.clip(shrunk(noise(rng, (h, w // 3 + 1), 0.7 * per, 5, 0.65), size) - 0.25, 0, 1.2)
+    fine = noise(rng, size, max(0.025 * per, 1.5), 2)
+    scanned = detail("plastered_wall_03", size, 1.0)
+    base = np.array([0.42, 0.360, 0.303])
+    warm = (ident * 7.13 % 1.0)[..., None]
+    color = base * (1 + np.array([0.02, 0.0, -0.03]) * (2 * warm - 1))
+    light = 1 + 0.20 * (ident - 0.5) + 0.05 * big + 0.022 * long + 0.06 * fine + 0.4 * (scanned - 1)
+    light = np.where(ident > 0.93, light * 1.08, light)
+    # Rust and old paint make some parts warmer.
+    color = color * (1 + np.array([0.03, 0.0, -0.075]) * np.clip(noise(rng, size, 1.6 * per, 4), -1, 1)[..., None] * (0.3 + 0.7 * (y > 6.0))[:, None, None])
+    # Dirt hangs below what sticks out, and gathers on what faces up.
+    streak = noise(rng, (1, w), 0.16 * per, 3)[0] * 0.5 + noise(rng, (1, w), 1.0 * per, 3)[0] * 0.5
+    dirt = np.zeros(size, np.float32)
+    for ledge, far, much in ((17.0, 0.7, 0.35), (14.1, 0.8, 0.4), (11.1, 0.6, 0.3), (6.0, 0.9, 0.35), (9.9, 0.5, 0.2)):
         d = ledge - y
         length = far * np.clip(0.7 + 0.5 * streak, 0.15, 2.0)
         dirt += much * np.where(d[:, None] > 0, np.exp(-d[:, None] / length[None]), 0)
-    # What faces up near these heights gathers soot.
     for ledge in (6.7, 11.37, 14.9, 10.5):
         dirt += 0.25 * np.exp(-(((y - ledge) / 0.12) ** 2))[:, None]
-    color *= (1 - np.clip(dirt * (0.75 + 0.25 * big), 0, 0.6))[..., None]
-    color *= (1 - 0.22 * seam)[..., None]
-    # The piers of the ground floor: smooth pale blocks below and a darker, redder stone above them.
-    low = y < 4.0
-    mid = (y >= 4.0) & (y < 6.0)
-    color[mid] *= np.array([0.86, 0.80, 0.80])
-    color[low] *= np.array([1.06, 1.02, 1.0])
-    foot = np.clip(1 - y / 0.7, 0, 1)
-    color *= (1 - 0.35 * foot ** 1.5)[:, None, None]
-    save("wall", picture(color), "bc7", True)
-    save("wall_normal", normals(-0.006 * seam + 0.0012 * fine + 0.002 * (scanned - 1), per), "bc5", False)
+    dirt = dirt * (0.75 + 0.25 * big) + 0.20 * patches * (y > 6.0)[:, None]
+    groove = 0.8 * seam * (0.7 + 0.5 * np.clip(big, -1, 1))
+    # The piers: pale blocks up to a wide groove, and above them a browner stone with a panel in it.
+    line = lambda v, at, half: np.clip(1.5 - np.abs(v - at) / max(half, 0.6 / per), 0, 1)
+    low, mid = y < 4.0, (y >= 4.0) & (y < 6.0)
+    light[low] = 1 + (light[low] - 1) * 0.6
+    color[mid] *= np.array([0.60, 0.565, 0.53])
+    color[low] *= np.array([1.05, 1.02, 1.01])
+    groove[y < 6.0] = 0
+    rows = np.zeros(h)
+    for at, half in ((3.49, 0.014), *((3.49 - 0.47 * k, 0.004) for k in range(1, 7)), *((4.42 + 0.42 * k, 0.004) for k in range(4))):
+        rows = np.maximum(rows, line(y, at, half))
+    ends = np.array([a0, *(q for o in openings for q in o), a1])
+    piers = [(p, q) for p, q in zip(ends[::2], ends[1::2]) if q > p]
+    for p, q in piers:
+        inside = (x > p - 0.8) & (x < q + 0.8)
+        groove[np.ix_(y < 6.0, inside)] = np.maximum(groove[np.ix_(y < 6.0, inside)], rows[y < 6.0][:, None])
+        left, right = p + 0.14, q - 0.14
+        up = (y > 4.2) & (y < 5.58)
+        frame = np.maximum(line(x, left, 0.007), line(x, right, 0.007)) * up[:, None]
+        frame = np.maximum(frame, np.maximum(line(y, 4.2, 0.007), line(y, 5.58, 0.007))[:, None] * ((x > left) & (x < right)))
+        groove = np.maximum(groove, frame)
+        # Each stone of a pier has its own shade.
+        for k in range(8):
+            row = (y > 0.67 + 0.47 * (k - 1)) & (y < 0.67 + 0.47 * k)
+            light[np.ix_(row, inside)] *= 1 + 0.05 * rng.uniform(-1, 1)
+    light *= 1 - np.clip(dirt, 0, 0.55)
+    light *= 1 - 0.55 * groove
+    light *= (1 - 0.35 * np.clip(1 - y / 0.7, 0, 1) ** 1.5)[:, None]
+    save(name, picture(color * light[..., None]), "bc7", True)
+    save(f"{name}_normal", normals(-0.007 * groove + 0.0010 * fine + 0.0012 * long + 0.002 * (scanned - 1), per), "bc5", False)
 
 
 def blocks(save):
@@ -298,36 +354,44 @@ def slate(save):
 
 
 def shutter(save):
+    """Thin slats of a blind, paler where they catch the sky, and wooden ones at its end."""
     rng = np.random.default_rng(9)
-    n = 512
-    y = np.arange(n) / n * 24 % 1.0
-    line = np.where(y > 0.85, 0.55, 1.0 - 0.15 * y)[:, None]
-    color = np.array([0.20, 0.225, 0.22]) * line[..., None] * (1 + 0.1 * noise(rng, (n, n), 90, 4))[..., None]
+    n = 1024
+    rows = np.arange(n) / n * 44
+    y = rows % 1.0
+    line = np.interp(y, [0, 0.12, 0.6, 0.8, 1.0], [0.35, 1.0, 0.85, 0.3, 0.25])[:, None]
+    tint = np.where((rows > 40.5)[:, None, None], np.array([0.40, 0.26, 0.15]), np.array([0.20, 0.205, 0.19]))
+    color = tint * line[..., None] * (1 + 0.12 * noise(rng, (n, n), 300, 4))[..., None]
     save("shutter", picture(color), "bc7", True)
 
 
-def arcades(save):
-    """The print in the shop windows: a long arcade that runs away to the right."""
-    w, h = 512, 560
-    im = Image.new("RGB", (w, h), (74, 78, 74))
+def film(save):
+    """Paper or film on the inside of a shop window, with folds and scratches."""
+    rng = np.random.default_rng(12)
+    n = 1024
+    marks = Image.new("L", (n, n), 0)
+    d = ImageDraw.Draw(marks)
+    for _ in range(26):
+        x, y, a, long = rng.uniform(0, n), rng.uniform(0, n) ** 1.3 / n ** 0.3, rng.normal(0.35, 0.35), rng.uniform(80, 480)
+        points = [(x + s * long * np.cos(a), y + s * long * np.sin(a) + 14 * np.sin(3 * s + x)) for s in np.linspace(0, 1, 12)]
+        d.line(points, fill=int(rng.uniform(60, 220)), width=int(rng.integers(1, 5)))
+    marks = np.asarray(marks.filter(ImageFilter.GaussianBlur(1.6))).astype(np.float32) / 255
+    cloudy = noise(rng, (n, n), 420, 5)
+    light = 0.24 * (1 + 0.16 * cloudy + 0.03 * noise(rng, (n, n), 5, 2)) + 0.25 * marks
+    save("film", picture(np.dstack([light] * 3)), "bc7", True)
+
+
+def plate(save):
+    """The name of the street, white on blue in a green rim."""
+    w, h = 384, 512
+    im = Image.new("RGB", (w, h), (28, 74, 52))
     d = ImageDraw.Draw(im)
-    far = (w * 1.25, h * 0.62)
-    toward = lambda x, y, t: (x + (far[0] - x) * t, y + (far[1] - y) * t)
-    left = -60
-    d.polygon([(left, -200), toward(left, -200, 0.95), toward(left, h * 1.1, 0.95), (left, h * 1.1)], fill=(150, 146, 130))
-    for row0, row1, color in ((-140, -40, (60, 64, 62)), (20, 90, (60, 64, 62)), (150, 185, (52, 54, 50)), (260, 620, (38, 38, 34))):
-        for k in range(26):
-            t0, t1 = 1 - 1 / (1 + k * 0.16), 1 - 1 / (1 + k * 0.16 + 0.085)
-            a, b = toward(left, row0, t0), toward(left, row0, t1)
-            c, e = toward(left, row1, t1), toward(left, row1, t0)
-            d.polygon([a, b, c, e], fill=color)
-            if row0 == 260:
-                x0, x1 = a[0], b[0]
-                r = (x1 - x0) / 2
-                d.ellipse([x0, a[1] - r, x1, a[1] + r], fill=color)
-    d.line([toward(left, 205, 0), toward(left, 205, 0.95)], fill=(170, 165, 148), width=7)
-    a = (np.asarray(im.filter(ImageFilter.GaussianBlur(0.8))).astype(np.float32) / 255) ** 2.2
-    save("arcades", picture(a * np.array([1.15, 1.2, 1.25])), "bc7", True)
+    d.rectangle([14, 150, w - 14, h - 14], fill=(24, 44, 98), outline=(225, 228, 230), width=5)
+    d.pieslice([70, 14, w - 70, 270], 180, 360, fill=(24, 44, 98), outline=(225, 228, 230), width=5)
+    d.text((w / 2, 100), "1er Arrt", font=font(40, "Arial Bold.ttf"), fill=(235, 238, 240), anchor="mm")
+    for y, word in ((225, "RUE"), (310, "DES"), (400, "MERLES")):
+        d.text((w / 2, y), word, font=font(78, "Arial Bold.ttf"), fill=(235, 238, 240), anchor="mm")
+    save("plate", im, "bc7", True)
 
 
 def road(save):
@@ -365,17 +429,22 @@ def walk(save):
     da = np.abs((a / size + 0.5) % 1.0 - 0.5) * size + wobble
     dx = np.abs((q + 0.5) % 1.0 - 0.5) * long_ * stretch + wobble
     near = np.minimum(da, dx)
-    seam = np.clip(1.4 - near / 0.0045, 0, 1)
+    # Mortar stands in the joints, with a crack on both of its sides.
+    crack = np.clip(1.5 - np.abs(near - 0.0085 * (1 + 0.5 * noise(rng, (h, w), 150, 3))) / 0.0026, 0, 1)
+    seam = np.clip((0.0085 - near) / 0.002, 0, 1)
     edge = np.exp(-near / 0.02)
     big, mid = noise(rng, (h, w), 900, 5), noise(rng, (h, w), 70, 4)
     worn = detail("concrete_floor_worn_001", (h, w))
     grit = noise(rng, (h, w), 2.2, 2)
-    light = 1 + 0.30 * (ident - 0.5) + 0.10 * big + 0.05 * mid + 0.55 * (worn - 1) + 0.07 * grit
-    tone = np.array([0.044, 0.041, 0.041])
+    light = 1 + 0.22 * (ident - 0.5) + 0.10 * big + 0.05 * mid + 0.45 * (worn - 1) + 0.13 * grit + 0.10 * noise(rng, (h, w), 4.5, 2)
+    # Grains of quartz and mica, light and dark.
+    grain = noise(rng, (h, w), 3.4, 1)
+    light += 0.55 * np.clip(grain - 0.75, 0, 1.2) - 0.32 * np.clip(-grain - 0.6, 0, 1.2) + 0.16 * noise(rng, (h, w), 7, 2) + 0.09 * noise(rng, (h, w), 16, 2)
+    tone = np.array([0.078, 0.064, 0.050])
     cool, warm = np.array([0.97, 1.0, 1.05]), np.array([1.04, 1.0, 0.95])
     t = ((ident * 5.7) % 1.0)[..., None]
     color = tone * (cool * t + warm * (1 - t)) * light[..., None]
-    color *= (1 - 0.62 * seam - 0.12 * edge)[..., None]
+    color *= (1 - 0.22 * seam - 0.68 * crack - 0.16 * edge)[..., None]
     # Old chewing gum and spilled drinks.
     marks = np.zeros((h, w), np.float32)
     for _ in range(420):
@@ -387,10 +456,15 @@ def walk(save):
     color *= (1 - marks * 0.6)[..., None]
     spill = np.clip(noise(rng, (h, w), 330, 5) - 0.9, 0, 0.6)
     color *= (1 - 0.4 * spill)[..., None]
-    save("walk", picture(color), "bc7", True)
-    height = -0.004 * seam - 0.0012 * edge + 0.0009 * (worn - 1) + 0.00022 * grit + 0.0008 * (ident - 0.5)
-    save("walk_normal", normals(height, per), "bc5", False)
-    save("walk_shine", shine(np.clip(0.80 - 0.10 * (worn - 1) - 0.12 * marks - 0.1 * spill + 0.03 * grit, 0.45, 1), np.zeros((h, w))), "bc7", False)
+    height = 0.0012 * seam - 0.0045 * crack - 0.0012 * edge + 0.0009 * (worn - 1) + 0.0003 * grit + 0.0008 * (ident - 0.5)
+    rough = np.clip(0.66 - 0.10 * (worn - 1) - 0.12 * marks - 0.1 * spill + 0.05 * grit, 0.4, 1)
+    # The whole, and what is near the camera, which gets more pixels. No side is longer than 2048.
+    for name, start, long, wide, less in (("walk", -6.0, 16.0, 8.0, 3), ("walk_mid", 1.0 + 16 / 3, 32 / 3, 8.0, 2), ("walk_near", 1.0, 16 / 3, 16 / 3, 1)):
+        x0 = round((start + 6.0) * per)
+        part = lambda a: ndimage.uniform_filter(a, (less, less))[: round(wide * per), x0 : x0 + round(long * per)][less // 2 :: less, less // 2 :: less]
+        save(name, picture(np.dstack([part(color[..., k]) for k in range(3)])), "bc7", True)
+        save(f"{name}_normal", normals(part(height), per / less), "bc5", False)
+        save(f"{name}_shine", shine(part(rough), np.zeros_like(part(rough))), "bc7", False)
 
 
 def anodized(save):
@@ -398,15 +472,26 @@ def anodized(save):
     rng = np.random.default_rng(13)
     n = 1024
     cloud, scuff = noise(rng, (n, n), 200, 5), detail("scuffed_cement", (n, n))
-    color = np.array([0.155, 0.150, 0.145]) * (1 + 0.10 * cloud + 0.35 * (scuff - 1))[..., None]
+    color = np.array([0.052, 0.053, 0.053]) * (1 + 0.10 * cloud + 0.35 * (scuff - 1))[..., None]
     im = Image.new("L", (n, n), 0)
     d = ImageDraw.Draw(im)
     for _ in range(90):
         x, y, a, r = rng.uniform(0, n), rng.uniform(0, n), rng.uniform(-0.4, 0.4) + (np.pi / 2 if rng.random() < 0.7 else 0), rng.uniform(5, 60)
         d.line([(x, y), (x + r * np.cos(a), y + r * np.sin(a))], fill=int(rng.uniform(40, 160)), width=1)
     scratch = np.asarray(im).astype(np.float32) / 255
-    save("anodized", picture(color + 0.10 * scratch[..., None]), "bc7", True)
+    save("anodized", picture(color + 0.04 * scratch[..., None]), "bc7", True)
     save("anodized_shine", shine(np.clip(0.40 + 0.07 * cloud + 0.25 * (scuff - 1) + 0.1 * scratch, 0.2, 0.8), np.zeros((n, n))), "bc7", False)
+
+
+def brushed(save):
+    """Steel with fine lines along the first axis, scratches and old fingerprints."""
+    rng = np.random.default_rng(23)
+    n = 1024
+    lines = np.asarray(Image.fromarray(noise(rng, (n, 24), 1.6, 2)).resize((n, n), Image.BICUBIC))
+    cloud = noise(rng, (n, n), 160, 5)
+    save("brushed", picture(np.array([0.62, 0.60, 0.565]) * (1 + 0.10 * lines + 0.06 * cloud)[..., None]), "bc7", True)
+    save("brushed_shine", shine(np.clip(0.34 + 0.05 * lines + 0.06 * cloud, 0.2, 0.6)), "bc7", False)
+    save("brushed_normal", normals(0.000006 * lines, n / 0.25), "bc5", False)
 
 
 def canvas(save):
@@ -417,7 +502,8 @@ def canvas(save):
     threads = 0.5 + 0.25 * np.sin(x * 2 * np.pi * 256) + 0.25 * np.sin(y * 2 * np.pi * 256)
     fade = noise(rng, (n, n), 300, 5)
     fade = (fade + fade[::-1] + fade[:, ::-1] + fade[::-1, ::-1]) / 4
-    color = np.array([0.44, 0.005, 0.009]) * (0.94 + 0.12 * threads + 0.07 * fade)[..., None]
+    # Green and blue are stored ten times lighter than the cloth is, since dark channels lose most when they are packed.
+    color = np.array([0.44, 0.13, 0.20]) * (0.94 + 0.12 * threads + 0.07 * fade)[..., None]
     save("canvas", picture(color), "bc7", True)
     save("canvas_normal", normals(0.00012 * threads, n / 0.8), "bc5", False)
 
@@ -435,25 +521,22 @@ def printed(save):
         white = Image.new("RGB", size, (232, 230, 224))
         save(name, Image.merge("RGBA", (*white.split(), im)), "bc3", True)
 
-    text((2048, 256), [((1024, 122), "Le Merle Bavard", font(205, "Brush Script.ttf"))], "print_hem")
+    text((2048, 256), [((1024, 122), "LE MERLE BAVARD", font(210, "Arial Bold.ttf"))], "print_slope")
+    text((2048, 256), [((1024, 122), "Le Merle Bavard", font(208, "Arial Black.ttf"))], "print_hem")
     f = font(140, "Arial.ttf")
     text((2048, 1408), [((1150, 896), "Salle au 1er Etage", f), ((1024, 1084), "Réception Privatisation", f), ((1100, 1272), "01 99 00 27 66", f)], "print_flank")
     text((1024, 320), [((512, 160), "Cocktails", font(270, "SnellRoundhand.ttc"))], "word_white")
-    text((1024, 160), [((512, 78), "Vins & Liqueurs", font(140, "Brush Script.ttf"))], "word_gold")
+    text((1024, 160), [((512, 78), "Vins & Liqueurs", font(158, "Brush Script.ttf"))], "word_gold")
+    text((512, 128), [((256, 64), "BIÈRES", font(112, "Times New Roman Bold.ttf"))], "word_beer")
     im = Image.new("L", (256, 48), 0)
     ImageDraw.Draw(im).text((128, 24), "72 PLACE BAVARDE", fill=255, font=font(24, "Arial Bold.ttf"), anchor="mm")
     save("destination", im.convert("RGB"), "bc7", True)
 
 
-def sweatshirt(save):
-    """Gray knit with a red stripe."""
-    rng = np.random.default_rng(21)
+def knit(save):
+    """The ribs of knitted cloth."""
     n = 512
     y, x = np.mgrid[0:n, 0:n] / n
-    knit = 0.9 + 0.1 * np.sin(x * 2 * np.pi * 96) * np.sin(y * 2 * np.pi * 96) + 0.05 * noise(rng, (n, n), 40, 4)
-    color = np.array([0.25, 0.25, 0.27]) * knit[..., None]
-    color[(np.abs(x - 0.55) < 0.03)] = np.array([0.45, 0.015, 0.03])
-    save("sweatshirt", picture(color), "bc7", True)
     ribs = np.abs(np.sin(x * np.pi * 12)) ** 0.6 + 0.25 * np.abs(np.sin(y * np.pi * 24 + 0.6 * np.sin(x * np.pi * 24)))
     save("knit_normal", normals(0.0022 * ribs, n / 0.12), "bc5", False)
 
@@ -466,46 +549,58 @@ def plaster(save):
     a = np.tile(a, (2, 2))
     b = noise(rng, (n, n), 700, 6)
     run = noise(rng, (1, n), 40, 4)[0]
-    color = np.array([0.62, 0.52, 0.44]) * (1 + 0.6 * (a - 1) + 0.12 * b + 0.06 * run[None])[..., None]
+    color = np.array([0.80, 0.645, 0.45]) * (1 + 0.6 * (a - 1) + 0.12 * b + 0.06 * run[None])[..., None]
+    # Ochre from an old coat of paint, and gray where the rain washes it.
+    old, wash = noise(rng, (n, n), 520, 6, 0.6), np.clip(noise(rng, (n, n // 6 + 1), 160, 5), -1, 1.5)
+    color *= 1 + np.array([0.03, -0.02, -0.09]) * np.clip(old, -0.8, 1.4)[..., None]
+    color *= 1 - 0.16 * np.clip(shrunk(wash, (n, n)), 0, 1.2)[..., None]
     crack = np.abs(noise(rng, (n, n), 500, 6))
     color *= (1 - 0.25 * np.clip(1 - crack / 0.012, 0, 1))[..., None]
     save("plaster", picture(color), "bc7", True)
     save("plaster_normal", normals(0.004 * a + 0.003 * noise(rng, (n, n), 60, 4), n / 12.0), "bc5", False)
 
 
-def galvanized(save):
-    rng = np.random.default_rng(16)
-    n = 1024
-    y, x = np.mgrid[0:n, 0:n]
-    streaks = noise(rng, (1, n), 3, 3)[0][None] * 0.6 + noise(rng, (n, n), 26, 4)
-    stain = np.clip(noise(rng, (n, n), 180, 5), -1, 1.5)
-    color = np.array([0.055, 0.055, 0.056]) * (1 + 0.10 * streaks - 0.18 * stain)[..., None]
-    save("galvanized", picture(color), "bc7", True)
-    save("galvanized_shine", shine(np.clip(0.52 + 0.06 * streaks + 0.10 * stain, 0.25, 0.9)), "bc7", False)
-
-
 def cane(save):
-    """Rattan with long fibers and darker knots."""
+    """A meter of rattan: long fibers, knots here and there, and varnish that has come off where hands and feet rub it."""
     rng = np.random.default_rng(17)
-    n = 512
-    fiber = noise(rng, (1, n), 4, 3)[0][None] + 0.5 * np.asarray(Image.fromarray(noise(rng, (64, n), 5, 3)).resize((n, n), Image.BICUBIC))
-    y = np.arange(n) / n
-    knot = np.exp(-(((y - 0.5) / 0.02) ** 2))[:, None]
-    color = np.array([0.34, 0.155, 0.045]) * (1 + 0.16 * fiber - 0.45 * knot + 0.12 * noise(rng, (n, n), 130, 3))[..., None]
+    n = 1024
+    fiber = np.asarray(Image.fromarray(noise(rng, (48, n), 2.6, 3)).resize((n, n), Image.BICUBIC))
+    y = np.arange(n)[:, None] / n + 0.0015 * noise(rng, (n, n), 30, 2)
+    knots = [0.06, 0.27, 0.41, 0.68, 0.86]
+    ring = sum(np.exp(-(((y - k) / 0.0025) ** 2)) for k in knots)
+    near = sum(np.exp(-(((y - k - 0.006) / 0.012) ** 2)) for k in knots)
+    spots = noise(rng, (n, n), 90, 5)
+    color = np.array([0.27, 0.125, 0.046]) * (1 + 0.20 * fiber + 0.16 * spots - 0.55 * ring - 0.22 * near)[..., None]
+    bare = np.clip(1.6 * noise(rng, (n, n), 60, 5) - 1.0, 0, 1) + 0.8 * np.clip(3 * np.asarray(Image.fromarray(noise(rng, (n // 4, n), 5, 2)).resize((n, n), Image.BICUBIC)) - 3.6, 0, 1)
+    bare = np.clip(bare, 0, 1)
+    color = color * (1 - bare[..., None]) + np.array([0.40, 0.25, 0.13]) * (1 + 0.2 * fiber)[..., None] * bare[..., None]
     save("cane", picture(color), "bc7", True)
+    save("cane_shine", shine(np.clip(0.32 + 0.35 * bare + 0.06 * spots, 0.2, 0.9), np.zeros((n, n))), "bc7", False)
+    save("cane_normal", normals(0.00012 * fiber + 0.0006 * near - 0.0008 * ring, n), "bc5", False)
 
 
 def posters(save):
+    # Bowls with cream, herbs and slices, out of focus.
+    rng = np.random.default_rng(21)
     w, h = 768, 880
-    im = Image.new("RGB", (w, h), (196, 200, 196))
-    d = ImageDraw.Draw(im)
-    for x, y, r, c in ((250, 330, 190, (222, 226, 220)), (560, 240, 150, (214, 200, 178)), (520, 610, 200, (226, 224, 214)), (170, 700, 130, (206, 214, 196))):
-        d.ellipse([x - r, y - r, x + r, y + r], fill=c)
-        d.ellipse([x - r * 0.8, y - r * 0.8, x + r * 0.8, y + r * 0.8], outline=(160, 168, 156), width=9)
-        for k in range(7):
-            t = k * 0.9
-            d.arc([x - r * 0.6 + k * 8, y - r * 0.5, x + r * 0.5, y + r * 0.6], t * 60, t * 60 + 120, fill=(92, 140, 70), width=12)
-    save("poster_food", im.filter(ImageFilter.GaussianBlur(5)), "bc7", True)
+    y, x = np.mgrid[0:h, 0:w].astype(np.float32)
+    x, y = x + 60 * noise(rng, (h, w), 300, 3), y + 60 * noise(rng, (h, w), 300, 3)
+    color = np.array([0.42, 0.45, 0.42]) * (1 + 0.25 * noise(rng, (h, w), 260, 4))[..., None]
+    for cx, cy, r, rim, inside in ((250, 330, 205, (0.30, 0.44, 0.22), (0.66, 0.68, 0.66)), (600, 210, 160, (0.55, 0.50, 0.42), (0.70, 0.66, 0.58)), (545, 620, 190, (0.40, 0.42, 0.36), (0.72, 0.70, 0.64)), (150, 720, 120, (0.20, 0.30, 0.12), (0.52, 0.58, 0.46))):
+        d, a = np.hypot(x - cx, y - cy) / r, np.arctan2(y - cy, x - cx)
+        swirl = 0.5 + 0.5 * np.sin(9 * d + 2 * a + 1.2 * noise(rng, (h, w), 120, 3))
+        bowl = np.array(inside) * (0.62 + 0.45 * swirl)[..., None]
+        m = np.clip((1.0 - d) * r / 14, 0, 1)[..., None]
+        edge = np.exp(-(((d - 0.95) / 0.07) ** 2))[..., None]
+        color = color * (1 - m) + bowl * m
+        color = color * (1 - 0.75 * edge) + np.array(rim) * 0.75 * edge
+        color *= (1 - 0.35 * np.exp(-(((d - 1.12) / 0.12) ** 2)) * (d > 1))[..., None]
+    for _ in range(26):
+        cx, cy, s, a = rng.uniform(0, w), rng.uniform(0, h), rng.uniform(16, 46), rng.uniform(0, 3.2)
+        u, v = (x - cx) * np.cos(a) + (y - cy) * np.sin(a), -(x - cx) * np.sin(a) + (y - cy) * np.cos(a)
+        m = np.clip((1 - np.hypot(u / s, v / (0.38 * s))) * 6, 0, 1)[..., None]
+        color = color * (1 - m) + np.array(((0.08, 0.13, 0.05), (0.30, 0.05, 0.06), (0.75, 0.74, 0.70))[rng.integers(3)]) * m
+    save("poster_food", picture(ndimage.gaussian_filter(color, (3, 3, 0))), "bc7", True)
     w, h = 512, 1012
     y = np.linspace(0, 1, h)[:, None, None]
     sky = np.array([14, 120, 200]) * (1 - y) + np.array([90, 190, 235]) * y
@@ -524,15 +619,17 @@ def posters(save):
 
 def cross(save):
     """The lamps of the pharmacy's sign, some of which are off."""
-    n, cells = 512, 48
+    n, cells = 512, 34
     y, x = np.mgrid[0:n, 0:n] / n * cells
-    dot = np.clip(1.25 - 2.2 * np.hypot(x % 1 - 0.5, y % 1 - 0.5), 0.05, 1)
+    dot = np.clip(1.5 - 3.4 * np.hypot(x % 1 - 0.5, y % 1 - 0.5), 0.02, 1)
     im = Image.new("L", (cells, cells), 255)
     d = ImageDraw.Draw(im)
     for k in range(5):
-        d.line([(12 + k * 6, 30 - k), (15 + k * 6, 25 - k)], fill=30, width=1)
-        d.line([(9 + k * 7, 18 + k % 2), (13 + k * 7, 21)], fill=40, width=1)
-    on = np.asarray(im.resize((n, n), Image.NEAREST)).astype(np.float32) / 255
+        d.line([(8 + k * 4, 21 - k), (10 + k * 4, 18 - k)], fill=30, width=1)
+        d.line([(6 + k * 5, 13 + k % 2), (9 + k * 5, 15)], fill=40, width=1)
+    # No two lamps are equally bright.
+    level = np.asarray(im).astype(np.float32) / 255 * np.random.default_rng(5).uniform(0.55, 1.0, (cells, cells))
+    on = level[y.astype(int), x.astype(int)]
     save("cross", picture(np.repeat((dot * on)[..., None], 3, 2)), "bc7", True)
 
 
@@ -540,20 +637,49 @@ def signs(save):
     w, h = 512, 430
     im = Image.new("RGB", (w, h), (58, 18, 62))
     d = ImageDraw.Draw(im)
-    d.text((w / 2, 130), "Chez Odile", font=font(98, "Brush Script.ttf"), fill=(214, 206, 214), anchor="mm")
-    d.text((w / 2, 250), "Restaurant", font=font(58, "Arial.ttf"), fill=(180, 168, 184), anchor="mm")
-    d.text((w / 2, 335), "Bar à Tisanes", font=font(58, "Arial.ttf"), fill=(180, 168, 184), anchor="mm")
+    d.text((w / 2, 150), "Chez Odile", font=font(140, "Brush Script.ttf"), fill=(214, 206, 214), anchor="mm")
+    d.text((w / 2, 260), "Restaurant", font=font(70, "Arial.ttf"), fill=(196, 184, 200), anchor="mm")
+    d.text((w / 2, 350), "Bar à Tisanes", font=font(66, "Arial.ttf"), fill=(196, 184, 200), anchor="mm")
     save("sign", im, "bc7", True)
     w, h = 256, 1408
-    im = Image.new("RGB", (w, h), (188, 192, 200))
+    im = Image.new("RGB", (w, h), (206, 208, 212))
     d = ImageDraw.Draw(im)
-    d.rectangle([20, 30, 236, 130], fill=(120, 150, 175))
-    d.rectangle([26, 36, 110, 124], fill=(60, 110, 60))
-    d.rectangle([150, 160, 215, 260], fill=(40, 60, 110))
-    for k, c in enumerate(((200, 90, 60), (150, 50, 90), (205, 80, 50), (70, 130, 180), (60, 110, 170), (80, 90, 120))):
-        d.rectangle([70, 300 + k * 90, 140, 350 + k * 90], fill=c)
-        d.ellipse([180, 310 + k * 90, 206, 336 + k * 90], outline=(90, 90, 100), width=5)
-    save("meter", im, "bc7", True)
+    d.rectangle([26, 18, 200, 88], fill=(40, 44, 50))
+    d.rectangle([26, 18, 104, 60], fill=(214, 216, 220))
+    d.line([(32, 30), (98, 30)], fill=(40, 42, 48), width=8)
+    d.line([(32, 46), (84, 46)], fill=(40, 42, 48), width=8)
+    d.rectangle([108, 22, 196, 82], fill=(52, 104, 150))
+    d.ellipse([116, 28, 160, 76], fill=(70, 150, 80))
+    d.rectangle([190, 106, 224, 185], fill=(44, 58, 104))
+    d.line([(62, 146), (134, 146)], fill=(150, 152, 158), width=5)
+    for k in range(5):
+        c = ((214, 96, 60), (168, 56, 96), (216, 118, 56), (72, 132, 184), (62, 118, 176))[k]
+        y = 177 + k * 55
+        d.rectangle([62, y, 129, y + 42], fill=c)
+        d.line([(68, y + 14), (110, y + 14)], fill=(240, 240, 240), width=6)
+        d.line([(68, y + 28), (122, y + 28)], fill=(226, 226, 230), width=4)
+        d.ellipse([202, y + 12, 222, y + 32], outline=(76, 80, 96), width=5)
+    d.rectangle([22, 470, 88, 506], fill=(60, 62, 68))
+    d.rectangle([100, 470, 164, 506], fill=(168, 172, 178))
+    d.rectangle([178, 456, 238, 518], fill=(92, 70, 56))
+    d.rectangle([60, 700, 196, 770], fill=(28, 30, 34))
+    d.line([(14, 1180), (242, 1180)], fill=(120, 122, 128), width=5)
+    save("meter", im.filter(ImageFilter.GaussianBlur(1.0)), "bc7", True)
+    w, h = 512, 640
+    im = Image.new("RGB", (w, h), (222, 222, 218))
+    d = ImageDraw.Draw(im)
+    d.rectangle([12, 12, w - 12, h - 12], outline=(40, 40, 44), width=14)
+    d.text((w / 2, 74), "FIN DE ZONE", font=font(62, "Arial Bold.ttf"), fill=(36, 36, 40), anchor="mm")
+    d.line([(60, 585), (452, 150)], fill=(30, 30, 34), width=70)
+    d.ellipse([106, 210, 406, 510], fill=(206, 206, 204), outline=(84, 84, 90), width=46)
+    d.text((w / 2, 360), "30", font=font(170, "Arial Bold.ttf"), fill=(34, 34, 38), anchor="mm")
+    save("zone", im, "bc7", True)
+    w, h = 512, 288
+    im = Image.new("RGB", (w, h), (17, 20, 24))
+    d = ImageDraw.Draw(im)
+    d.text((w / 2, 110), "SORBIER", font=font(92, "Arial Bold.ttf"), fill=(222, 224, 226), anchor="mm")
+    d.text((w / 2, 210), "soins & parfums", font=font(44, "Arial.ttf"), fill=(170, 176, 180), anchor="mm")
+    save("poster_shop", im, "bc7", True)
     rng = np.random.default_rng(19)
     w, h = 256, 2048
     im = Image.new("RGB", (w, h), (38, 25, 24))
@@ -575,7 +701,7 @@ def papermat(save):
     save("papermat", im, "bc7", True)
 
 
-ALL = (wall, blocks, slate, shutter, arcades, road, granite, walk, anodized, canvas, printed, sweatshirt, plaster, galvanized, cane, posters, cross, signs, papermat)
+ALL = (wall, blocks, slate, shutter, film, plate, road, granite, walk, anodized, brushed, canvas, printed, knit, plaster, cane, posters, cross, signs, papermat)
 
 
 def make(folder, all_=ALL, only=()):
