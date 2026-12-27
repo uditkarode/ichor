@@ -9,11 +9,18 @@ priv const LANTERN_GAIN: f32 = 0.24
 /// Artists make lamps that go with a picture that is exposed for all of them. What they give is raised so that spots on
 /// facades and rooms stand out against the street as in photographs.
 priv const LAMP_GAIN: f32 = 3.0
+/// What a white lamp is multiplied by to look like a bulb of about 2900 kelvin under the tint that all lamps get, and what
+/// street lamps are, for the 2300 kelvin of sodium lamps. Both keep the brightness.
+priv const BULB_COLOR: math.Vec3 = math.Vec3 { x: 1.41, y: 0.875, z: 0.40 }
+priv const LANTERN_COLOR: math.Vec3 = math.Vec3 { x: 1.71, y: 0.77, z: 0.145 }
 /// What bulbs on strings shine with: warm white, as over most streets. They are for show, and each has about a tenth of the
 /// light of a lamp in a room.
 const STRING_LIGHT: math.Vec3 = math.Vec3 { x: 0.95, y: 0.52, z: 0.22 }
 /// The frosted glass of those bulbs.
 const STRING_GLASS: math.Vec3 = math.Vec3 { x: 0.78, y: 0.74, z: 0.66 }
+
+/// What the green cross of a pharmacy shines with where its tubes are.
+const CROSS_LIGHT: math.Vec3 = math.Vec3 { x: 0.012, y: 0.30, z: 0.085 }
 
 /// The share of windows with light behind the curtains.
 priv const HOMES_LIT: f32 = 0.4
@@ -25,8 +32,13 @@ priv const ROOM_LIGHT: [math.Vec3; 3] = [
 /// Curtains closer than so many meters hang in the same window.
 priv const SAME_WINDOW: f32 = 0.6
 
-/// What to scale the light of a material by. Signs, whose light has a picture, stay as they are.
-fn lamp_gain(name: str, pictured: bool) -> f32 { if pictured && !is_lamp(name) { 1.0 } else { LAMP_GAIN } }
+/// The light of a material that a scene gives as `light`. Signs, whose light has a picture, stay as they are, and lamps that
+/// artists have left white become warm.
+fn lamp_light(name: str, pictured: bool, light: math.Vec3) -> math.Vec3 {
+    if pictured && !is_lamp(name) { return light }
+    let white = std.f32.min(std.f32.min(light.x, light.y), light.z) > 0.68 * std.f32.max(std.f32.max(light.x, light.y), light.z)
+    (if white { light.mul(BULB_COLOR) } else { light }).scale(LAMP_GAIN)
+}
 
 /// Meters from the bulb of a spotlight to its pane.
 priv const SPOT_REACH: f32 = 0.25
@@ -110,7 +122,8 @@ pub fn Scene.light_lanterns(mut s: Scene) -> u64 {
             shining.insert(i.mesh, shell)
             // The glass keeps its color, and the light its strength.
             let tint = glass.base.scale(1.0 / std.f32.max(0.2126 * glass.base.x + 0.7152 * glass.base.y + 0.0722 * glass.base.z, 0.01))
-            s.materials[material.to_u64()].emissive = flux.mul(tint).scale(LANTERN_GAIN / (std.f32.PI * s.area(Instance { mesh: shell, ..i })))
+            let bright = 0.2126 * flux.x + 0.7152 * flux.y + 0.0722 * flux.z
+            s.materials[material.to_u64()].emissive = LANTERN_COLOR.mul(tint).scale(bright * LANTERN_GAIN / (std.f32.PI * s.area(Instance { mesh: shell, ..i })))
         }
         s.instances[n].mesh = shell
         count += 1
@@ -254,7 +267,7 @@ test "the glass around a bulb shines in its place" {
     assert m.flags & MATERIAL_LANTERN != 0
     // The same light from a surface so many times as large.
     let ratio: f32 = 15.0 * 15.0 / 4.0
-    assert (m.emissive.x - 60.0 * LANTERN_GAIN / ratio).abs() < 0.01
+    assert (m.emissive.x - 60.0 * LANTERN_COLOR.x * LANTERN_GAIN / ratio).abs() < 0.01
     assert s.meshes[s.instances[1].mesh.to_u64()].material == glass
 }
 
