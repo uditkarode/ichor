@@ -86,8 +86,9 @@ namespace ichor.scene
     extensions: Option<GMaterialExtensions>
     extras: Option<GMaterialExtras>
 }
-/// What `tools/people.py` says about the materials of people.
-@derive(std.Json) priv struct GMaterialExtras { layer: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef> }
+/// What `tools/people.py` says about the materials of people, and when something shines: "night" for from dusk to dawn, and
+/// "dims" for what has less light then.
+@derive(std.Json) priv struct GMaterialExtras { layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef> }
 @derive(std.Json) priv struct GSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices") inverse_bind: Option<u64> }
 @derive(std.Json) priv struct GTarget { node: Option<u64>, path: str }
 @derive(std.Json) priv struct GChannel { sampler: u64, target: GTarget }
@@ -187,7 +188,9 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
             }
         }
     }
-    out.emissive = out.emissive.scale(lamp_gain(m.name, out.emissive_texture != NO_TEXTURE))
+    let shines = if m.extras is .Some(e) { e.shines.clone() } else { "" }
+    if shines == "dims" { out.flags |= MATERIAL_SIGN }
+    if shines == "night" { out.flags |= MATERIAL_LANTERN } else { out.emissive = out.emissive.scale(lamp_gain(m.name, out.emissive_texture != NO_TEXTURE)) }
     if !spec_gloss {
         let p = m.metal_rough ?? GMetalRough {}
         out.flags |= MATERIAL_METAL_ROUGH
@@ -213,6 +216,10 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
         // Even the darkest leaves reflect a few hundredths of the light. The wax on them shines, but it is no mirror.
         out.base = out.base.max(math.Vec3.splat(DARKEST_LEAF))
         out.roughness = std.f32.max(out.roughness, 0.45)
+    }
+    if is_string_light(m.name) {
+        out.base = STRING_GLASS
+        out.emissive = STRING_LIGHT
     }
     out
 }
