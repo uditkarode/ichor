@@ -42,6 +42,8 @@ pub const MATERIAL_PAINT: u32 = 32768
     pub emissive: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     /// For solid glass: how many meters of it give light its color, or zero where each surface does.
     pub depth: f32 = 0.0
+    /// For solid glass: its index of refraction over that of what is around it.
+    pub index: f32 = 1.5
     pub base_texture: u32 = NO_TEXTURE
     pub specular_texture: u32 = NO_TEXTURE
     pub normal_texture: u32 = NO_TEXTURE

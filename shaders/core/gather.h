@@ -229,10 +229,3 @@ Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sh
     }
     return a;
 }
-
-// Follows a ray to the next surface and finds the light that comes back from there.
-Arrival gather(FRAME, float3 origin, float3 dir, float cone, bool sharp, INOUT(uint) rng) {
-    Hit h;
-    bool sky = !trace_bounce(F, origin, dir, h);
-    return arrive(F, sky, origin + dir * (sky ? 0.0f : h.t), dir, h, cone, sharp, rng);
-}
