@@ -144,7 +144,7 @@ KERNEL_LINE(reflect_panes) {
         float3 sun, rest = explore(F, a.p, a.n, rng, sun);
         a.light = a.white * rest + a.sunny * sun;
     }
-    float3 light = tame(F, a.light) * float3(w.weight);
+    float3 light = tame(F, a.light * float3(w.weight));
     uint2 to = index_pixel(F, at);
     if ((w.tag >> 24) != 0u) tex_write(F.specular_distance_out, to, float4(min(a.t, 60000.0f)));
     tex_write(F.base_both, to, tex_read(F.base_both, to) + float4(light, 0.0f));

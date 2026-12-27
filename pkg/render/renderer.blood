@@ -80,17 +80,17 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 54] = [
+priv const KERNELS: [str; 55] = [
     "bend_figures", "sway_leaves", "sway_cloth", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
     "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "shade",
     "find_fog", "smooth_fog", "cover_fog", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
-    "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "seek",
+    "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "note_exact", "seek",
 ]
 /// Those of our own denoiser, and of the network that steers it.
-priv const CLEANING: [str; 10] = [
-    "gather_light", "limit_light", "soften_first", "soften_a", "soften_b", "join_light", "enlarge", "note_input", "note_exact", "note_own"
+priv const CLEANING: [str; 9] = [
+    "gather_light", "limit_light", "soften_first", "soften_a", "soften_b", "join_light", "enlarge", "note_input", "note_own"
 ]
 priv const LEARNING: [str; 16] = [
     "recall_light", "learn_first", "learn_32_32", "learn_32_48", "learn_48_48", "learn_48_64", "learn_64_64", "learn_64_80", "learn_80_80"
@@ -1239,11 +1239,7 @@ pub fn Renderer.reference_frame(mut r: Renderer) -> f64 needs { ichor.gpu.Gpu } 
 pub fn Renderer.record(mut r: Renderer, seconds: f32, samples: Option<u32>, mut out: std.bytes.Bytes) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let traced = r.input_width.to_u64() * r.input_height.to_u64() * NOTE_WORDS
     let whole = r.settings.width.to_u64() * r.settings.height.to_u64() * EXACT_WORDS
-    if samples is .Some(_) && r.store.notes.size < std.num.max(traced, whole) * 4 {
-        r.land(0)?
-        ichor.gpu.Gpu.free_buffer(r.dev, r.store.notes)
-        r.store.notes = ichor.gpu.Gpu.new_buffer(r.dev, std.num.max(traced, whole) * 4, .Host)?
-    }
+    if samples is .Some(_) { r.make_notes(std.num.max(traced, whole))? }
     let (jx, jy) = jitter(r.frame)
     let c = axes(r.camera, r.settings.width.to_f32() / r.settings.height.to_f32())
     let head: [f32; 16] = [jx, jy, r.exposure().0, NEAR, c.0.x, c.0.y, c.0.z, c.1.x, c.1.y, c.1.z, c.2.x, c.2.y, c.2.z, 0.0, 0.0, 0.0]
@@ -1265,6 +1261,26 @@ pub fn Renderer.record(mut r: Renderer, seconds: f32, samples: Option<u32>, mut 
     r.put_notes(whole, mut out)
     r.samples = before
     r.frame = frame
+}
+
+/// Makes room for this many words of notes.
+priv fn Renderer.make_notes(mut r: Renderer, words: u64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if r.store.notes.size >= words * 4 { return }
+    r.land(0)?
+    ichor.gpu.Gpu.free_buffer(r.dev, r.store.notes)
+    r.store.notes = ichor.gpu.Gpu.new_buffer(r.dev, words * 4, .Host)?
+}
+
+/// The average light of what the reference or `averaging` added up, for each pixel of the picture as `pack_exact` packs it.
+pub fn Renderer.light_added(mut r: Renderer) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let whole = r.settings.width.to_u64() * r.settings.height.to_u64() * EXACT_WORDS
+    r.make_notes(whole)?
+    let w = r.start(0.0)?
+    r.step(w, "note_exact", r.settings.width, r.settings.height)
+    let _ = r.finish(w)?
+    let words: Vec<u32> = std.Vec.filled(whole, 0u32)
+    ichor.gpu.Gpu.read(r.store.notes, 0, mut words)
+    words
 }
 
 priv fn Renderer.put_notes(r: Renderer, count: u64, mut out: std.bytes.Bytes) needs { ichor.gpu.Gpu } {

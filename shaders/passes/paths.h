@@ -141,7 +141,10 @@ KERNEL_LINE(find_paths) {
             w.rng = rng;
             F.pending[at] = w;
             list_add(F, LIST_EXPLORE, at);
-        } else c = path_of(a.p, pack_direction(a.n), tame(F, a.light), a.light_pdf, flags);
+        } else {
+            // A lamp's own light keeps its strength: its weight already leaves the bright cases to the rays that aim at lamps.
+            c = path_of(a.p, pack_direction(a.n), a.light_pdf > 0.0f ? a.light : tame(F, a.light), a.light_pdf, flags);
+        }
         if (a.open) pdf = -1.0f;
     }
     if (pdf >= 0.0f) add_path(F, at, x, v, m, c, pdf, rng);

@@ -108,22 +108,30 @@ struct Arrival {
     float3 white, sunny;
 };
 
-float brightest(FRAME) { return 40.0f / max(F.state[0].exposure, 1e-9f); }
+float brightest(FRAME) { return 160.0f / max(F.state[0].exposure, 1e-9f); }
 float3 tame(FRAME, float3 c) {
     float m = max3(c), limit = brightest(F);
     return m > limit ? c * (limit / m) : c;
 }
 
-// Light at a surface that the cache does not know: a lamp and one more bounce that ends in the cache, and the sun apart.
+// Light at a surface that the cache does not know, the sun apart: a lamp, and a path that ends where the cache knows more.
+#define EXPLORE_BOUNCES 3
 float3 explore(FRAME, float3 p, float3 n, INOUT(uint) rng, OUT(float3) sun) {
     sun = sun_shadowed(F, p, n, n, rng);
-    float3 light = lamps_on(F, p, n, n, 4, rng), t, b, all, sunless;
-    basis(n, t, b);
-    float3 d = to_world(sample_cosine(random2(rng)), t, b, n), origin = offset_origin(p, n);
-    Hit h;
-    if (!trace_bounce(F, origin, d, h)) return light + sky_radiance(F, d);
-    Bounce s2 = rough_bounce(F, origin + d * h.t, d, h);
-    if (s2.light == NO_LIGHT && cache_light(F, s2.p, s2.ng, 1e6f, rng, all, sunless)) light += sent_back(F, s2, d, sunless, max(all - sunless, float3(0.0f)));
+    float3 light = lamps_on(F, p, n, n, 4, rng), through = float3(1.0f), t, b;
+    for (int k = 0; k < EXPLORE_BOUNCES; k++) {
+        basis(n, t, b);
+        float3 d = to_world(sample_cosine(random2(rng)), t, b, n), origin = offset_origin(p, n), all, sunless;
+        Hit h;
+        if (!trace_bounce(F, origin, d, h)) return light + through * sky_radiance(F, d);
+        Bounce s = rough_bounce(F, origin + d * h.t, d, h);
+        if (s.light != NO_LIGHT) break;
+        if (cache_light(F, s.p, s.ng, 1e6f, rng, all, sunless)) return light + through * sent_back(F, s, d, sunless, max(all - sunless, float3(0.0f)));
+        light += through * sent_back(F, s, d, lamps_on(F, s.p, s.ng, s.ng, 1, rng), sun_shadowed(F, s.p, s.ng, s.ng, rng));
+        through *= s.white;
+        p = s.p;
+        n = s.ng;
+    }
     return light;
 }
 
