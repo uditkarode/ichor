@@ -392,12 +392,17 @@ def mirrored(half):
     return np.concatenate([half[::-1], half[1:] * flip])
 
 
+def outward(line):
+    """The way to the right of a line in a plane, at each of its points."""
+    d = unit(np.gradient(line, axis=0))
+    return np.stack([d[:, 1], -d[:, 0]], 1)
+
+
 def frame_line():
     """The cane that the back is woven around, in the plane of the back, from the right end to the left one."""
     outer = mirrored(np.array([(0, 179), (30, 178), (62, 174), (92, 166), (120, 154.5), (143, 142), (160, 126), (170.5, 108), (173, 89), (170.5, 62), (166, 30), (162, 0), (157, -60), (151, -114), (147, -160), (143, -210), (141, -262)]) / 1000)
     line = curve(np.c_[outer, np.zeros(len(outer))], 0.003)[:, :2]
-    d = unit(np.gradient(line, axis=0))
-    return line - np.stack([d[:, 1], -d[:, 0]], 1) * 0.0195
+    return line - outward(line) * 0.0195
 
 
 def ring(half, depth, back, k, count=241):
@@ -405,11 +410,6 @@ def ring(half, depth, back, k, count=241):
     a = np.linspace(0, 2 * np.pi, count)[:-1]
     x, z = np.cos(a), np.sin(a)
     return np.stack([half * np.sign(x) * np.abs(x) ** (2 / k), depth * np.sign(z) * np.abs(z) ** (2 / k) + back], 1)
-
-
-def around_line(outline, turn, radius):
-    """A line that runs along the outline at an angle around its cane: 0 is where the weave lies, a quarter is outside."""
-    return outline.p + outline.out * (radius * np.sin(turn)), np.full(len(outline.p), radius * np.cos(turn))
 
 
 def seat(b, line, height, sag, seed):
@@ -425,9 +425,10 @@ def seat(b, line, height, sag, seed):
 
     b.tube("covered", np.c_[line[:, 0], np.full(len(line), height - r), line[:, 1]][::4], r - 0.0008, 8, closed=True)
     weave(b, outline, r, 0.0, place, zigzag, (ACROSS, ACROSS), 2.1, seed)
+    # Two cords hide the ends of the weave, one on the outer side of the cane and one below it.
     for turn, start in ((1.72, 0.1), (2.55, 0.6)):
-        p, h = around_line(outline, turn, r + 0.0048)
-        cord(b, np.c_[p[:, 0], height - r + h, -p[:, 1]][::4], 0.0044, start, 8, closed=True)
+        p = outline.p + outline.out * ((r + 0.0048) * np.sin(turn))
+        cord(b, np.c_[p[:, 0], np.full(len(p), height - r + (r + 0.0048) * np.cos(turn)), -p[:, 1]][::4], 0.0044, start, closed=True)
 
 
 def brace(b, a, c, crown, start, radius=0.0098):
@@ -461,10 +462,9 @@ def chair(kind):
     b.tube("covered", on_back(bottom[::6, 0], bottom[::6, 1], 0.0), FRAME_RADIUS - 0.0005, 8)
     # On most chairs two cords hide the ends of the weave, on others one that is thicker.
     for turn, thick, start in ((2.35, 0.0060, 0.0), (3.2, 0.0034, 0.5)) if kind == 0 else ((2.24, 0.0044, 0.0), (2.83, 0.0044, 0.5)):
-        c, out = line, np.stack([np.gradient(line[:, 1]), -np.gradient(line[:, 0])], 1)
-        out = unit(out)
         r = FRAME_RADIUS + thick + 0.0008
-        cord(b, on_back(c[:, 0] + out[:, 0] * r * np.sin(turn), c[:, 1] + out[:, 1] * r * np.sin(turn), -r * np.cos(turn))[::3], thick, start + 0.13 * kind, 8)
+        p = line + outward(line) * (r * np.sin(turn))
+        cord(b, on_back(p[:, 0], p[:, 1], -r * np.cos(turn))[::3], thick, start + 0.13 * kind)
 
     # The arch that goes over the back and comes down in front of it to the sides of the seat.
     world = lambda p: on_back(p[:, 0], p[:, 1], p[:, 2], 0.0)
