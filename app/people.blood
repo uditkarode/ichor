@@ -16,7 +16,7 @@ pub struct People {
     priv first_rig: u64
     /// The chairs of those who sit, two for each table.
     priv seats: Vec<ichor.people.Seat>
-    /// Everyone's place, kind and chair, when the scene says who is where. There is no crowd then.
+    /// Everyone's place, kind and chair, when the scene says who is where. The crowd is those of them who have a way then.
     priv placed: Vec<(ichor.scene.Placed, u64, u32)>
     /// The one who is the player's body.
     pub led: Option<Led> = .None
@@ -132,12 +132,36 @@ priv fn People.place_all(mut p: People, mut s: ichor.scene.Scene, folders: [str]
             p.plans.append_move([ichor.motion.DollPlan.new(s.rigs[rig].skeleton)])
         }
         if p.cast.find(kind, x.clip) is .None { fail ichor.scene.BadFile { path: x.clip.clone(), why: "the scene has ${x.name} play this clip, which is in no file" } }
+        if x.way.len() > 0 && p.cast.find(kind, x.walk) is .None { fail ichor.scene.BadFile { path: x.walk.clone(), why: "the scene has ${x.name} walk with this clip, which is in no file" } }
         let chair = std.u32.MAX
         for c in chairs { if c.at.distance(x.at) < 0.35 { chair = c.object } }
         p.placed.push((x.clone(), kind, chair))
         p.bones.push([])
     }
+    if placed.any(|x| x.way.len() > 1) { p.crowds.append_move([ichor.crowd.Crowd.new(s, s.view.eye, [], 0)]) }
     p.restart()
+}
+
+/// Sends someone on the way that the scene has for them, from where they are.
+priv fn People.send(mut p: People, who: u64) {
+    let x = p.placed[who].0
+    if x.way.len() < 2 || p.crowds.len() == 0 { return }
+    if p.cast.find(p.all[who].kind, x.walk) is .Some(w) { p.all[who].walk = w }
+    if p.cast.find(p.all[who].kind, x.clip) is .Some(stands) { p.all[who].play(stands) }
+    let w = p.crowds[0].send(p.all[who].now.at, ichor.crowd.Walker { speed: p.all[who].walk_speed(p.cast) * x.pace }, x.way)
+    p.walkers[who] = .Some(w)
+    p.follow(who, w)
+}
+
+/// Takes the place of someone out of the crowd. Those with a way of their own hold the clip that they stand with, over which
+/// they walk.
+priv fn People.follow(mut p: People, who: u64, w: u64) {
+    let friend: Option<math.Vec3> = .None
+    if p.crowds[0].partner(w) is .Some(o) { for j in 0..p.all.len() { if p.walkers[j] == .Some(o) { friend = .Some(p.all[j].eyes) } } }
+    p.all[who].now = state_of(p.crowds[0].person(w), friend)
+    if p.placed.len() == 0 { return }
+    p.all[who].now.doing = .Own
+    p.all[who].shown = !p.crowds[0].is_away(w)
 }
 
 /// Someone who is where the scene has them. `chair` is the object that they sit on, if it can move.
@@ -259,6 +283,8 @@ pub fn People.restart(mut p: People) {
             p.all.append_move([placed_actor(p.cast, p.placed[i].0, p.placed[i].1, p.placed[i].2, i.to_u32() + 1)])
             p.walkers.push(.None)
         }
+        for k in 0..p.crowds.len() { p.crowds[k].restart([], 7) }
+        for i in 0..p.placed.len() { p.send(i) }
         return
     }
     for i in 0..p.bones.len() {
@@ -475,6 +501,10 @@ priv fn People.place_beside(p: People, m: ichor.motion.Motion, who: u64) -> Opti
 
 /// Lets someone who stands around be one of the crowd again.
 fn People.rejoin(mut p: People, who: u64) {
+    if p.placed.len() > 0 {
+        p.send(who)
+        return
+    }
     let a = p.all[who].now
     let speed = p.all[who].walk_speed(p.cast)
     for k in 0..p.crowds.len() { p.walkers[who] = .Some(p.crowds[k].join(a.at, a.heading, ichor.crowd.Walker { speed })) }
@@ -526,14 +556,7 @@ pub fn People.step(mut p: People, mut m: ichor.motion.Motion, eye: math.Vec3, se
         if eye.y - p.crowds[k].ground.height_at(eye.x, eye.z) < 2.5 { avoid.push(eye) }
         for i in 0..p.all.len() { if p.is_apart(i) { avoid.push(p.all[i].now.at) } }
         p.crowds[k].step(seconds, avoid)
-        let people = p.crowds[k].people()
-        for i in 0..p.all.len() {
-            let .Some(w) = p.walkers[i] else { continue }
-            let b = people[w]
-            let friend: Option<math.Vec3> = .None
-            if p.crowds[k].partner(w) is .Some(o) { for j in 0..p.all.len() { if p.walkers[j] == .Some(o) { friend = .Some(p.all[j].eyes) } } }
-            p.all[i].now = state_of(b, friend)
-        }
+        for i in 0..p.all.len() { if p.walkers[i] is .Some(w) { p.follow(i, w) } }
     }
     for i in 0..p.pairs.len() {
         let x = p.pairs[i]

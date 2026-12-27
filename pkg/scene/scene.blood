@@ -115,6 +115,9 @@ pub struct Placed {
     /// The way they face, in radians clockwise from north.
     pub heading: f32
     pub dye: Dye
+    /// The clip that they walk with, and the corners of the way that they go again and again. Those without a way stay.
+    pub walk: str = ""
+    pub way: Vec<math.Vec3> = []
 }
 
 pub struct Scene {

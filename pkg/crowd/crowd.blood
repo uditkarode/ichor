@@ -47,6 +47,11 @@ struct Mind {
     back: bool = false
     /// Whether the person left the crowd.
     gone: bool = false
+    /// The corners of a way that the person goes again and again, and which of them comes after the end of `way`.
+    route: Vec<math.Vec3> = []
+    next: u64 = 0
+    /// Whether the person came to the end of the route and has not begun again yet.
+    away: bool = false
 }
 
 /// Someone or something to keep away from, on the plane.
@@ -79,6 +84,8 @@ priv const TURN_GAIN: f32 = 9.0
 priv const SPEED_UP: f32 = 1.3
 priv const SLOW_DOWN: f32 = 2.2
 priv const SOFT_STOP: f32 = 0.8
+/// Seconds between the end of a route and its next beginning.
+priv const AWAY: (f32, f32) = (2.0, 20.0)
 
 priv fn wrapped(a: f32) -> f32 { a - std.f32.round(a / std.f32.TAU) * std.f32.TAU }
 priv fn heading_of(dx: f32, dz: f32) -> f32 { std.f32.atan2(dx, -dz) }
@@ -159,6 +166,7 @@ priv fn Crowd.free_spot(mut c: Crowd) -> math.Vec3 {
 }
 
 pub fn Crowd.people(c: Crowd) -> Vec<Person> { [m.body for m in c.minds] }
+pub fn Crowd.person(c: Crowd, person: u64) -> Person { c.minds[person].body }
 
 /// The rest of the way of a person, corner by corner.
 pub fn Crowd.way(c: Crowd, person: u64) -> Vec<math.Vec3> { let m = c.minds[person]; [m.way[k] for k in m.leg..m.way.len()] }
@@ -187,6 +195,43 @@ pub fn Crowd.join(mut c: Crowd, at: math.Vec3, heading: f32, walker: Walker) -> 
     place
 }
 
+/// Lets someone in who goes along `route` again and again, from its first corner to its last, and begins at `at`. Returns their
+/// place in `Crowd.people`.
+pub fn Crowd.send(mut c: Crowd, at: math.Vec3, walker: Walker, route: [math.Vec3]) -> u64 {
+    let place = c.join(at, 0.0, walker)
+    c.minds[place].route = [p for p in route]
+    c.minds[place].next = next_corner(route, at)
+    c.go_somewhere(place)
+    while c.orders.len() > 0 { c.find_ways(100000) }
+    let m = c.minds[place]
+    if m.way.len() > 1 {
+        c.minds[place].body.heading = heading_of(m.way[1].x - at.x, m.way[1].z - at.z)
+        c.minds[place].body.speed = walker.speed
+        c.minds[place].body.doing = .Walk
+    }
+    place
+}
+
+/// The corner at the end of that leg of a route which is nearest to a place.
+priv fn next_corner(route: [math.Vec3], at: math.Vec3) -> u64 {
+    let best: u64 = 1
+    let least: f32 = 1.0e9
+    for k in 1..route.len() {
+        let a = route[k - 1]
+        let along = route[k].sub(a)
+        let t = std.f32.clamp(((at.x - a.x) * along.x + (at.z - a.z) * along.z) / std.f32.max(along.x * along.x + along.z * along.z, 1.0e-9), 0.0, 1.0)
+        let d = flat_distance(at, a.add(along.scale(t)))
+        if d < least {
+            least = d
+            best = k
+        }
+    }
+    best
+}
+
+/// Whether a person is out of the world between two rounds of their route.
+pub fn Crowd.is_away(c: Crowd, person: u64) -> bool { c.minds[person].away }
+
 /// Moves everyone on. `avoid` lists what else stands or walks around, like the player.
 pub fn Crowd.step(mut c: Crowd, seconds: f32, avoid: [math.Vec3]) {
     if c.minds.len() == 0 || !(seconds > 0.0) { return }
@@ -210,7 +255,7 @@ pub fn Crowd.step(mut c: Crowd, seconds: f32, avoid: [math.Vec3]) {
         for m in c.minds {
             around.push(Neighbor {
                 // Far from everyone is as good as not there.
-                x: if m.gone { 1.0e6 } else { m.body.at.x }
+                x: if m.gone || m.away { 1.0e6 } else { m.body.at.x }
                 z: m.body.at.z
                 vx: std.f32.sin(m.body.heading) * m.body.speed
                 vz: -std.f32.cos(m.body.heading) * m.body.speed
@@ -255,15 +300,21 @@ priv fn Crowd.find_ways(mut c: Crowd, cells: u64) {
     // The new way begins where the person is, or where the way that they are on ends.
     let all: Vec<math.Vec3> = if m.way.len() == 0 { [m.body.at] } else { [m.way[k] for k in m.leg - 1..m.way.len()] }
     for k in 1..way.len() { all.push(way[k]) }
-    let stops = m.partner is .Some(_) || c.random() < 0.5
+    let stops = if m.route.len() > 0 { m.next == m.route.len() } else { m.partner is .Some(_) || c.random() < 0.5 }
     c.minds[i].stops = stops
     c.minds[i].leg = 1
     c.minds[i].face = .None
     c.minds[i].way = if all.len() > 1 { move all } else { [] }
 }
 
-/// Orders a way to some place that is not close, and rather ahead than behind.
+/// Orders the way to the next corner of a route, or to some place that is not close, and rather ahead than behind.
 priv fn Crowd.go_somewhere(mut c: Crowd, i: u64) {
+    if c.minds[i].route.len() > 0 {
+        let to = c.minds[i].route[c.minds[i].next]
+        c.minds[i].next += 1
+        c.ask(i, c.ground.open_near(to))
+        return
+    }
     let from = c.end_of(i)
     let m = c.minds[i]
     let heading = m.body.heading
@@ -310,7 +361,7 @@ priv fn Crowd.lonely(c: Crowd, i: u64) -> Option<u64> {
     let least: f32 = 22.0
     for j in 0..c.minds.len() {
         let m = c.minds[j]
-        if j == i || m.gone || m.way.len() > 0 || m.asked || m.partner is .Some(_) { continue }
+        if j == i || m.gone || m.route.len() > 0 || m.way.len() > 0 || m.asked || m.partner is .Some(_) { continue }
         let d = flat_distance(m.body.at, c.minds[i].body.at)
         if d < least {
             least = d
@@ -347,6 +398,30 @@ priv fn Crowd.part(mut c: Crowd, i: u64) {
     c.minds[j].clock = c.between(1.5, 8.0)
 }
 
+/// Someone with a route who has no way right now goes on to its next corner, or begins it again a while after its end.
+priv fn Crowd.go_round(mut c: Crowd, i: u64, dt: f32) {
+    if c.minds[i].asked { return }
+    c.minds[i].body.doing = .Stand
+    if c.minds[i].next == c.minds[i].route.len() {
+        c.minds[i].away = true
+        c.minds[i].next = 0
+        c.minds[i].clock = c.between(AWAY.0, AWAY.1)
+        return
+    }
+    let clock = c.minds[i].clock - dt
+    c.minds[i].clock = clock
+    if clock > 0.0 { return }
+    if c.minds[i].away {
+        let at = c.ground.place(c.ground.open_near(c.minds[i].route[0]))
+        let to = c.minds[i].route[1]
+        c.minds[i].body = Person { at, heading: heading_of(to.x - at.x, to.z - at.z), speed: 0.0, doing: .Stand }
+        c.minds[i].turning = 0.0
+        c.minds[i].away = false
+        c.minds[i].next = 1
+    }
+    c.go_somewhere(i)
+}
+
 priv fn Crowd.decide(mut c: Crowd, i: u64, dt: f32) {
     if c.minds[i].way.len() > 0 {
         let m = c.minds[i]
@@ -356,11 +431,16 @@ priv fn Crowd.decide(mut c: Crowd, i: u64, dt: f32) {
             c.minds[i].body.doing = .Stand
             c.minds[i].back = true
             c.minds[i].clock = c.between(0.1, 1.5)
+            if c.minds[i].route.len() > 0 && !c.minds[i].asked { c.minds[i].next = std.num.max(c.minds[i].next, 2) - 1 }
             c.part(i)
             return
         }
         // The next way is ready before this one ends, so that nobody halts in between.
         if !m.stops && !m.asked && m.left() < 6.0 { c.go_somewhere(i) }
+        return
+    }
+    if c.minds[i].route.len() > 0 {
+        c.go_round(i, dt)
         return
     }
     let body = c.minds[i].body

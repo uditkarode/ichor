@@ -1135,11 +1135,11 @@ class Scene:
             extras = {"person": p["figure"], "clip": p["clip"], "time": p.get("time", 0.0), "pace": p.get("pace", 0.0), "seat": p.get("seat", 0.0), "dye": list(p["dye"]), "keeps": p["keeps"], "hair": list(p["hair"])}
             self.g.g["nodes"].append({"name": p["name"], "translation": [p["at"][0], 0.0, p["at"][1]], "rotation": [0.0, float(np.sin(a)), 0.0, float(np.cos(a))], "extras": extras})
 
-    def scans(self):
-        """People out of scans. The engine lets bodies that are `alive` breathe and shift a little."""
-        for name, (x, z), heading in honore_people.SCANNED:
-            self.node(name, self.borrow(name, {}, "scans"), (x, 0, z), heading)
-            self.g.g["nodes"][-1]["extras"] = {"alive": 1}
+    def walkers(self):
+        """People who go along a way. They begin where the picture has them."""
+        for p in honore_people.WALKING:
+            extras = {"person": p["figure"], "clip": p["stands"], "walk": p["walks"], "pace": p["pace"], "way": [float(v) for corner in p["way"] for v in corner]}
+            self.g.g["nodes"].append({"name": p["name"], "translation": [p["at"][0], 0.0, p["at"][1]], "extras": extras})
 
     def save(self):
         OUT.mkdir(parents=True, exist_ok=True)
@@ -1167,7 +1167,7 @@ def main():
     furniture(s)
     s.camera()
     s.people()
-    s.scans()
+    s.walkers()
     s.save()
 
 
