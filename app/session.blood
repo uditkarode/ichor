@@ -793,7 +793,9 @@ priv fn Session.compare(mut s: Session, w: Words, mut j: std.json.Writer) needs 
         }
         let _ = save_png(path, s.r.settings.width, s.r.settings.height, p, 0)?
         let _ = save_png("$path.diff.png", s.r.settings.width, s.r.settings.height, d, 0)?
+        let _ = save_png("$path.exact.png", s.r.settings.width, s.r.settings.height, exact, 0)?
         j.field_str("path", std.path.join(s.folder, path))
+        j.field_str("exact", std.path.join(s.folder, "$path.exact.png"))
         j.field_str("difference", std.path.join(s.folder, "$path.diff.png"))
     }
 }

@@ -133,7 +133,7 @@ pub fn commands() -> Vec<Command> { [
     cmd("restart", "puts everything back to how it was when the scene was loaded", "restart", [])
     cmd("compare", "the difference between the picture and a slow exact one", "compare samples=200 out=out/compare.png", [
         num("samples", "paths for each pixel of the exact image, 200 by default"), num("frames", "frames to draw first, 64 by default")
-        choice("what", ["picture", "input"], "the finished picture, or the light before the denoiser"), text("out", "a PNG file for the picture, and one for the difference beside it")
+        choice("what", ["picture", "input"], "the finished picture, or the light before the denoiser"), text("out", "a PNG file for the picture. The exact one and the difference are saved beside it")
         num("fresh", "1 makes the exact image again")
     ])
     cmd("bench", "the milliseconds of each step of a frame", "bench frames=30", [num("frames", "to average, 60 by default")])
