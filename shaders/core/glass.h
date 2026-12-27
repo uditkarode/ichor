@@ -90,11 +90,16 @@ struct GlassView { float3 light, diffuse, specular; };
 
 // Light that a surface sends back along a ray, with what is known of the light around it.
 float3 light_off(FRAME, Bounce s, float3 dir, float t, INOUT(uint) rng) {
-    float3 all, sunless, sun;
-    pick_side(s, rng);
-    if (cache_light(F, s.p, s.ng, t, rng, all, sunless)) sun = sun_shadowed(F, s.p, s.n, s.ng, rng);
-    else sunless = explore(F, s.p, s.ng, rng, sun);
-    return s.glow + sent_back(F, s, dir, sunless, sun);
+    float3 light = s.glow;
+    bool thin = is_thin(s);
+    for (uint side = FRONT; ; side++) {
+        float3 all, sunless, sun;
+        if (cache_light(F, s.p, s.ng, t, rng, all, sunless)) sun = sun_shadowed(F, s.p, s.n, s.ng, rng);
+        else sunless = explore(F, s.p, s.ng, rng, sun);
+        light += sent_back(F, s, dir, sunless, sun);
+        if (!thin || side == BACK) return light;
+        turn_over(s);
+    }
 }
 
 // Light along a ray that a surface mirrors. `sun` says whether that shows the sun, too.
@@ -107,7 +112,7 @@ float3 light_along(FRAME, float3 origin, float3 dir, float cone, bool sun, INOUT
 // Follows a ray through glass up to the first thing that is not glass, and gathers what all surfaces on the way mirror. `mask`
 // is for what is not glass, and `gone` is how far the ray has come already.
 #define GLASS_SURFACES 16
-GlassView look_along(FRAME, Ray r, uint mask, float gone, INOUT(uint) rng) {
+GlassView look_along(FRAME, HOLES, Ray r, uint mask, float gone, INOUT(uint) rng) {
     GlassView v;
     v.light = v.diffuse = v.specular = float3(0.0f);
     // One surface shows what it mirrors for all but the first piece of glass, whose own is the clearest. `air` is the ray's
@@ -118,7 +123,7 @@ GlassView look_along(FRAME, Ray r, uint mask, float gone, INOUT(uint) rng) {
     bool solid = false, mirror_sun = false;
     for (int i = 0; i < GLASS_SURFACES; i++) {
         Hit h;
-        if (!trace_closest(F, r, mask | (i < GLASS_SURFACES - 1 ? MASK_GLASS : 0u), rng, h)) {
+        if (!trace_closest(F, holes, r, mask | (i < GLASS_SURFACES - 1 ? MASK_GLASS : 0u), h)) {
             v.light += through * sky_radiance(F, r.dir);
             v.specular += through;
             break;
