@@ -658,6 +658,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.uint("resized", if m.resized { 1 } else { 0 })
     b.uint("light_count", w.light_count)
     b.uint("lamp_count", w.lamp_count)
+    b.uint("lamps_near", w.lamps_near)
     b.uint("first_mover", w.first_mover)
     b.uint("first_figure", w.first_figure)
     b.uint("first_bent", w.first_bent)
@@ -1184,7 +1185,7 @@ priv fn Renderer.begin_rain(mut r: Renderer, w: Work) -> bool needs { ichor.gpu.
 priv fn Renderer.weigh_lamps(r: Renderer) -> Task {
     let most = if r.reset || r.cut { LAMPS_WEIGHED_AT_ONCE } else { LAMPS_WEIGHED }
     let parts: u32 = 1
-    while parts < LAMP_CELLS && (LAMP_CELLS / parts).to_u64() * r.world.lamp_count.to_u64() > most { parts *= 2 }
+    while parts < LAMP_CELLS && (LAMP_CELLS / parts).to_u64() * r.world.lamps_near.to_u64() > most { parts *= 2 }
     let cells = LAMP_CELLS / parts
     Task { name: "weigh_lamps", push: [r.frame % parts * cells, if r.reset { 1 } else { 0 }, 0, 0], over: .Threads { width: cells, height: 1 } }
 }
