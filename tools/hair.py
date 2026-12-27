@@ -93,7 +93,7 @@ SCANS = {
     "Male_Scan_back": ("cropped", dict(way="back", long=0.030, short=0.012, color=(0.080, 0.050, 0.033))),
     "Male_Scan_gray": ("cropped", dict(way="back", long=0.030, short=0.012)),
     "Male_Scan_puffer": ("cropped", dict(way="back", long=0.030, short=0.012)),
-    "Male_Scan_walks_sweater": ("cropped", dict(way="back", long=0.030, short=0.012)),
+    "Male_Scan_walks_sweater": ("cropped", dict(way="back", long=0.030, short=0.012, color=(0.060, 0.040, 0.028))),
     "Male_Scan_shirt": ("brushed", dict(long=0.045, short=0.013, lift=0.015, clump=0.6, mess=0.07, uneven=0.25, loose=0.03, follow=0.3, edge=0.25, color=(0.150, 0.085, 0.048))),
 }
 
