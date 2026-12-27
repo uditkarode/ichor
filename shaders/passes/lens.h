@@ -69,11 +69,22 @@ KERNEL(spread_tiles) {
     tex_write(F.reach_out, px, float4(fastest, blur, even));
 }
 
-// The picture at half the size with the blur of each pixel.
+// The picture at half the size with the blur of each pixel. Each frame finds an outline at a slightly different place, so
+// the blur is averaged over time, within what the pixels around have now.
 KERNEL(shrink_picture) {
-    if (tex_read(F.reach, px / uint(TILE / 2.0f)).z < 1.0f) return;
     float2 uv = (float2(px) + 0.5f) * 2.0f / F.size_out;
-    tex_write(F.sharp_out, px, float4(tex_clamp(F.linear, uv).rgb, blur_radius(F, tex_read(F.depth, min(uint2(uv * F.size), uint2(F.size) - 1u)).x)));
+    float reach = tex_read(F.reach, px / uint(TILE / 2.0f)).z;
+    if (reach < 1.0f) { tex_write(F.sharp_out, px, float4(0.0f)); return; }
+    int2 at = int2(uv * F.size), last = int2(F.size) - 1;
+    float now = blur_radius(F, tex_read(F.depth, uint2(min(at, last))).x), low = now, high = now;
+    for (int i = 0; i < 9; i++) {
+        float r = blur_radius(F, tex_read(F.depth, uint2(clamp(at + int2(i % 3 - 1, i / 3 - 1), int2(0), last))).x);
+        low = min(low, r);
+        high = max(high, r);
+    }
+    float2 was = uv + tex_clamp(F.motion, uv).xy;
+    if (F.reset == 0u && F.resized == 0u && all(was > 0.0f) && all(was < 1.0f)) now = mix(clamp(tex_clamp(F.sharp_before, was).a, low, high), now, 0.1f);
+    tex_write(F.sharp_out, px, float4(tex_clamp(F.linear, uv).rgb, now));
 }
 
 // Gathers the discs of the points around. After Dennis Gustafsson, "Bokeh depth of field in a single pass".
@@ -117,7 +128,7 @@ float4 through_lens(FRAME, uint2 px, float2 uv) {
         }
         soft = float4(soft.rgb / soft.a, saturate(soft.a * 0.25f));
         // Blur too small for the picture of half the size.
-        float r = min(abs(blur_radius(F, tex_clamp(F.depth, uv).x)), 2.0f) * 0.6f;
+        float r = min(abs(tex_clamp(F.sharp, uv).a), 2.0f) * 0.6f;
         if (r > 0.2f && soft.a < 1.0f) {
             float2 a = float2(r, r * 0.4f) / F.size_out, b = float2(-a.y * F.size_out.y / F.size_out.x, a.x * F.size_out.x / F.size_out.y);
             c = c * 0.2f + (tex_clamp(F.linear, uv + a).rgb + tex_clamp(F.linear, uv - a).rgb + tex_clamp(F.linear, uv + b).rgb + tex_clamp(F.linear, uv - b).rgb) * 0.2f;

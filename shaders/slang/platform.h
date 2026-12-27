@@ -16,6 +16,7 @@ struct Pair { half4 a, b; };
 Pair load_pair(half4* p, uint i) { uint4 v = loadAligned<16>((uint4*)(p + i)); Pair r = { bit_cast<half4>(v.xy), bit_cast<half4>(v.zw) }; return r; }
 
 typealias packed_float3 = float3;
+typealias packed_float2 = float2;
 
 float mix(float a, float b, float k) { return lerp(a, b, k); }
 float3 mix(float3 a, float3 b, float k) { return lerp(a, b, float3(k)); }

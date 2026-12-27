@@ -211,6 +211,9 @@ pub fn Actor.landings(a: Actor) -> Vec<math.Vec3> {
     out
 }
 
+/// Forgets where their feet stood and that one came down.
+fn Actor.lift_feet(mut a: Actor) { for s in 0..2 { a.feet[s].reset() } }
+
 /// Moves someone on by `dt` seconds and returns their pose. `eye` is the camera, and `ground` tells the height of the
 /// ground below a place.
 pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.Vec3 -> Option<f32>) -> Vec<ichor.scene.Pose> {
@@ -220,7 +223,7 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
         a.base = a.now.at.y
         a.drop = Spring {}
         a.pace = a.now.speed
-        for s in 0..2 { a.feet[s].reset() }
+        a.lift_feet()
         a.fresh = false
     }
     a.was_at = a.now.at

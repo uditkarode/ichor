@@ -12,13 +12,15 @@ KERNEL(find_fog) {
     uint2 at = min(px * 2u + uint2(F.frame & 1u, (F.frame >> 1) & 1u), uint2(F.size) - 1u);
     float t = fog_far(F, at), through;
     float3 d = camera_direction(F, float2(at) + 0.5f + F.jitter, F.size);
-    float3 light = finite_or_zero(tame(F, fog_light(F, F.camera_position, d, t, rng, through)));
+    float3 light = finite_or_zero(tame(F, fog_light(F, F.camera_position, d, t, false, rng, through)));
     // The place that the fog's light mostly comes from says where to look in the last frame.
     float2 was = place_before(F, float4(F.camera_position + d * (t * 0.5f), 1.0f));
-    if (F.relight == 0u && all(was > 0.0f) && all(was < 1.0f)) {
+    if (F.relight == 0u && F.reset == 0u && F.resized == 0u && all(was > 0.0f) && all(was < 1.0f)) {
         float4 old = tex_clamp(F.fog_before, was);
+        // A ray that ends elsewhere has a longer or shorter way through the same air.
+        float hid = 1.0f - exp(-fog_ray(F, F.camera_position, d, old.a).depth);
         float k = abs(old.a - t) < 0.25f * max(old.a, t) ? FOG_KEEP : 0.35f;
-        light = mix(old.rgb, light, k);
+        if (hid > 1e-5f) light = mix(old.rgb * ((1.0f - through) / hid), light, k);
     }
     tex_write(F.fog_out, px, float4(light, t));
 }
@@ -34,7 +36,7 @@ KERNEL(smooth_fog) {
             if (p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y) continue;
             float4 c = tex_read(F.fog_now, uint2(p));
             // Lone bright specks weigh little, after Karis 2013.
-            float w = exp(-float(x * x + y * y) * 0.14f) * exp(-abs(c.a - own.a) / (0.1f * own.a + 0.1f)) / (luminance(c.rgb) * F.state[0].exposure + 0.01f);
+            float w = exp(-float(x * x + y * y) * 0.14f) * exp(-abs(c.a - own.a) / (0.1f * own.a + 0.1f)) / (luminance(c.rgb) * F.state[0].exposure + 0.1f);
             sum += c.rgb * w;
             weight += w;
         }

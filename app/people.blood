@@ -183,8 +183,10 @@ pub fn People.restart(mut p: People) {
     let walkers: Vec<ichor.crowd.Walker> = [ichor.crowd.Walker { speed: p.all[i].walk_speed(p.cast) } for i in first..p.all.len()]
     for k in 0..p.crowds.len() {
         p.crowds[k].restart(walkers, 7)
-        for i in 0..p.crowds[k].people().len() {
+        let people = p.crowds[k].people()
+        for i in 0..people.len() {
             p.walkers[first + i] = .Some(i)
+            p.all[first + i].now = state_of(people[i], .None)
             p.all[first + i].shown = true
         }
     }
@@ -220,10 +222,16 @@ pub fn People.enter(p: People, mut s: ichor.scene.Scene) {
     }
 }
 
-/// Takes someone out of the crowd and out of their talk.
+/// Takes someone out of the crowd and out of their talk. Whoever they sat with has nobody to talk to then.
 priv fn People.part(mut p: People, who: u64) {
     if p.walkers[who] is .Some(i) { for k in 0..p.crowds.len() { p.crowds[k].leave(i) } }
     p.walkers[who] = .None
+    for x in p.pairs {
+        if x.a != who && x.b != who { continue }
+        let other = if x.a == who { x.b } else { x.a }
+        p.all[other].now.doing = .Stand
+        p.all[other].now.friend = .None
+    }
     p.pairs.retain({ x => x.a != who && x.b != who })
 }
 
@@ -236,6 +244,12 @@ pub fn People.knock_down(mut p: People, mut m: ichor.motion.Motion, who: u64, pu
             m.shove(who, push)?
             return
         }
+    }
+    if !p.all[who].shown { return }
+    // Before their first step of time they have no pose to fall from.
+    if !p.all[who].has_pose() {
+        let at = p.all[who].now.at
+        let _ = p.all[who].step(p.cast, at, 0.0, { at => m.floor(at) })
     }
     p.part(who)
     p.rising.retain({ x => x != who })
@@ -254,9 +268,10 @@ pub fn People.brace(mut p: People, mut m: ichor.motion.Motion, seconds: f32) fai
     for who in 0..p.all.len() {
         let a = p.all[who]
         let led = if p.led is .Some(l) { l.who == who } else { false }
-        let there = a.shown && !led && !p.down.any(|d| d.who == who) && !p.rising.any(|x| x == who)
+        let there = a.shown && !led && !p.down.any(|d| d.who == who)
         let at: Option<math.Vec3> = if there { .Some(a.now.at) } else { .None }
-        m.outline(who, at, a.seat is .Some(_), seconds)?
+        // Whoever gets up is about as high as someone who sits.
+        m.outline(who, at, a.seat is .Some(_) || p.rising.any(|x| x == who), seconds)?
         if there { if m.is_struck(who, seconds)? { p.knock_down(mut m, who, math.Vec3.ZERO)? } }
     }
 }
@@ -300,6 +315,7 @@ pub fn People.put(mut p: People, mut m: ichor.motion.Motion, who: u64, at: math.
     let doing = if p.all[who].seat is .Some(_) || p.all[who].now.doing == .Walk { ichor.people.Doing.Stand } else { p.all[who].now.doing }
     p.all[who].seat = .None
     p.all[who].now = ichor.people.State { at, heading, speed: 0.0, doing, friend: .None }
+    p.all[who].moved()
     p.all[who].shown = true
 }
 
@@ -313,7 +329,7 @@ pub fn People.named(p: People, name: str) -> Option<u64> {
 
 /// Makes someone the player's body, at `at`. `People.lead` moves them from then on.
 pub fn People.take(mut p: People, mut m: ichor.motion.Motion, who: u64, at: math.Vec3, heading: f32) fails { ichor.motion.MotionError } {
-    p.let_go()
+    p.let_go(m)
     p.put(mut m, who, at, heading)?
     let walk = p.all[who].walk
     p.all[who].now.doing = .Stand
@@ -321,13 +337,37 @@ pub fn People.take(mut p: People, mut m: ichor.motion.Motion, who: u64, at: math
     p.led = .Some(Led { who, looks: at, own: false, walk })
 }
 
-/// Gives the player's body back to the crowd.
-pub fn People.let_go(mut p: People) {
+/// Gives the player's body back to the crowd, beside the player, who stays where they are.
+pub fn People.let_go(mut p: People, m: ichor.motion.Motion) {
     let .Some(l) = p.led else { return }
     p.led = .None
     p.all[l.who].walk = l.walk
     p.all[l.who].now.aloft = false
+    if p.place_beside(m, l.who) is .Some(at) {
+        p.all[l.who].now.at = at
+        p.all[l.who].moved()
+    }
     p.rejoin(l.who)
+}
+
+/// Meters between the player and the body that they leave.
+priv const APART: f32 = 0.8
+
+/// A free place next to someone: at their right or their left, else behind or before them.
+priv fn People.place_beside(p: People, m: ichor.motion.Motion, who: u64) -> Option<math.Vec3> {
+    let a = p.all[who].now
+    for turn in [0.5f32, -0.5, 1.0, 0.75, -0.75, 0.25, -0.25, 0.0] {
+        let to = a.at.add(way_of(a.heading + turn * std.f32.PI).scale(APART))
+        let chest = math.Vec3.new(0.0, 1.0, 0.0)
+        if m.clear(a.at.add(chest), to.add(chest), 0.22) < 1.0 { continue }
+        let .Some(floor) = m.floor(to.add(chest)) else { continue }
+        if (floor - a.at.y).abs() > 0.4 || p.crowds.any(|c| !c.ground.is_open(to.x, to.z)) { continue }
+        let place = math.Vec3.new(to.x, floor, to.z)
+        let taken = false
+        for i in 0..p.all.len() { if i != who && p.all[i].shown && p.all[i].now.at.distance(place) < 0.5 { taken = true } }
+        if !taken { return .Some(place) }
+    }
+    .None
 }
 
 /// Lets someone who stands around be one of the crowd again.
@@ -354,14 +394,34 @@ pub fn People.way(p: People, from: math.Vec3, to: math.Vec3) -> Vec<math.Vec3> {
     if out.len() > 1 { out.slice(1, out.len()) } else { out }
 }
 
+/// A number that is the same only where everyone is in the same place and pose, to the last bit.
+pub fn People.fingerprint(p: People) -> u64 {
+    let h: u64 = 14695981039346656037
+    for i in 0..p.all.len() {
+        if !p.all[i].shown { continue }
+        let at = p.all[i].to_world()
+        for v in [at.x_axis, at.y_axis, at.z_axis, at.translation] {
+            for x in [v.x, v.y, v.z] { h = (h ^ x.to_bits().to_u64()).wrapping_mul(1099511628211) }
+        }
+        for x in p.bones[i] { h = (h ^ x.to_u64()).wrapping_mul(1099511628211) }
+    }
+    h
+}
+
+/// Whether someone lies or stands in the way without being one of the crowd. The player's body is where the player's eyes
+/// are, and those who sit are where nobody walks.
+fn People.is_apart(p: People, who: u64) -> bool {
+    let led = if p.led is .Some(l) { l.who == who } else { false }
+    p.all[who].shown && p.walkers[who] is .None && p.all[who].seat is .None && !led
+}
+
 /// Moves everyone on. `eye` is the camera or the player's eyes, which people walk around and look at.
 pub fn People.step(mut p: People, mut m: ichor.motion.Motion, eye: math.Vec3, seconds: f32) fails { ichor.motion.MotionError } {
     if seconds > 0.0 { p.tick = seconds }
     for k in 0..p.crowds.len() {
         let avoid = m.rolling(eye, NOTICED)
         if eye.y - p.crowds[k].ground.height_at(eye.x, eye.z) < 2.5 { avoid.push(eye) }
-        for d in p.down { avoid.push(p.all[d.who].now.at) }
-        for who in p.rising { avoid.push(p.all[who].now.at) }
+        for i in 0..p.all.len() { if p.is_apart(i) { avoid.push(p.all[i].now.at) } }
         p.crowds[k].step(seconds, avoid)
         let people = p.crowds[k].people()
         for i in 0..p.all.len() {
@@ -369,7 +429,7 @@ pub fn People.step(mut p: People, mut m: ichor.motion.Motion, eye: math.Vec3, se
             let b = people[w]
             let friend: Option<math.Vec3> = .None
             if p.crowds[k].partner(w) is .Some(o) { for j in 0..p.all.len() { if p.walkers[j] == .Some(o) { friend = .Some(p.all[j].eyes) } } }
-            p.all[i].now = ichor.people.State { at: b.at, heading: b.heading, speed: b.speed, doing: doing_of(b.doing), friend }
+            p.all[i].now = state_of(b, friend)
         }
     }
     for i in 0..p.pairs.len() {
@@ -407,14 +467,16 @@ pub fn People.step(mut p: People, mut m: ichor.motion.Motion, eye: math.Vec3, se
     p.rising.retain({ who => p.all[who].gets_up() })
 }
 
-priv fn doing_of(d: ichor.crowd.Doing) -> ichor.people.Doing {
-    match d {
+/// Someone of the crowd, with the eyes of whom they talk to.
+priv fn state_of(b: ichor.crowd.Person, friend: Option<math.Vec3>) -> ichor.people.State {
+    let doing: ichor.people.Doing = match b.doing {
         .Walk => .Walk
         .Stand => .Stand
         .Talk => .Talk
         .Listen => .Listen
         .Phone => .Phone
     }
+    ichor.people.State { at: b.at, heading: b.heading, speed: b.speed, doing, friend }
 }
 
 /// Hands everyone's place and pose to the renderer.

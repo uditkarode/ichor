@@ -230,7 +230,7 @@ def make(pose, clips, out):
     """Writes the clip of a pose, and returns places of the moment `time`, for which its head is where it should be."""
     clip = Clip(clips / f"{pose['base']}.gltf")
     body, lean = shape(clip, np.arange(0, len(clip.times), STEP), pose)
-    g = people.Gltf()
+    g = people.Gltf("tools/poses.py")
     g.g["nodes"] = [{k: v for k, v in n.items() if k != "mesh"} for n in clip.nodes]
     times = np.linspace(0, clip.times[-1], body.at.shape[1])
     at = g.floats(times, "SCALAR", {"min": [0.0], "max": [float(times[-1])]})

@@ -22,9 +22,12 @@ A sidewalk café in Paris, built after a photograph. Its file sets the camera, t
 
 ```sh
 uv run tools/props.py       # cars, food and other things
+uv run tools/scans.py       # people as they were scanned, 400 MB
 uv run tools/honore.py      # the café, 600 MB
 build/ichor open scene=assets/honore/honore.gltf size=1620x1080
 ```
+
+At night its lamps burn: `build/ichor do set look=night`, or `look=dusk`. `tools/honore_night.py` holds the lamps, the room behind the windows and the lights in the street.
 
 ## Drive it from a script or an agent
 
@@ -48,6 +51,7 @@ build/ichor do help
 
 - Light: ReSTIR PT with reuse over time and between pixels, a world space light cache, and MetalFX for denoising and upscaling. The engine has a denoiser of its own too, steered by a small network that learned from its exact pictures: `denoiser=learned`. `tools/denoiser` trains it
 - Surfaces: skin with light that passes through it, hair, glass, wet ground, leaves, stone and streets that show their age
+- Mirror images in windows, varnish and polished metal, gathered along their own motion so that they stay sharp while the camera moves
 - Sky: air, clouds, moon and stars, and rain that falls in streaks, splashes and drips
 - Camera: metering, white balance, depth of field, motion blur, grain
 - People who walk, talk, sit and look around, with physics for what they bump into. They fall when something hits them hard, and get up again

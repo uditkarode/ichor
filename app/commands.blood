@@ -130,9 +130,9 @@ pub fn commands() -> Vec<Command> { [
     cmd("wait", "lets the world run on for some seconds of its own time", "wait seconds=2", [num("seconds", "how long, 1 by default")])
     cmd("play", "lets time run by itself, also without a window", "play", [])
     cmd("pause", "stops time", "pause", [])
-    cmd("shot", "saves the picture", "shot out=out/cafe.png", [
+    cmd("shot", "saves the picture of the world as it is now", "shot out=out/cafe.png", [
         text("out", "the PNG file to write"), num("wide", "the width of the saved picture in pixels, when it should be smaller than the display")
-        choice("view", views(), "what to show: the picture, or something that it is made of"), num("frames", "frames to draw first")
+        choice("view", views(), "what to show: the picture, or something that it is made of"), num("frames", "frames to draw first, in which the world runs on")
         num("between", "1 saves the picture that is made up before the last frame")
     ])
     cmd("shots", "saves pictures at random moments of the next seconds", "shots count=4 within=2 out=out/shots", [
@@ -150,6 +150,7 @@ pub fn commands() -> Vec<Command> { [
     ])
     cmd("run", "runs a list of commands, one to a line, up to the first that fails. The same commands after the same restart or load give the same world", "run text=\"restart; throw ball; wait seconds=1; state\"", [
         text("file", "a text file with the commands. Lines that begin with # are notes"), text("text", "the commands themselves, with a ; between them")
+        num("wide", "the width of the pictures that its commands save, and that x and y of pick and find are for, where they do not say")
     ])
     cmd("save", "writes the camera, the look and where all things are to a file", "save file=out/before.json", [needed(text("file", "the file to write"))])
     cmd("load", "goes back to what save wrote, in the same scene", "load file=out/before.json", [needed(text("file", "a file that save wrote"))])

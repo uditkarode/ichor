@@ -85,19 +85,36 @@ test "someone who falls twice falls the same way, and loading a world takes them
 }
 
 test "a fast steel ball knocks someone over, a slow one bounces off" {
-    for (speed, falls) in [(9.0f32, true), (1.5, false)] {
+    for (speed, falls, rate) in [(9.0f32, true, 60u64), (1.5, false, 60), (9.0, true, 20), (16.0, true, 15), (16.0, true, 10), (1.5, false, 10)] {
         let m = yard()?
-        m.outline(1, .Some(math.Vec3.new(0.0, 0.0, 0.0)), false, 1.0 / 60.0)?
+        let dt = 1.0 / rate.to_f32()
+        m.outline(1, .Some(math.Vec3.new(0.0, 0.0, 0.0)), false, dt)?
         let _ = m.throw("steel", math.Vec3.new(-1.5, 1.1, 0.0), math.Vec3.new(speed, 1.0, 0.0))?
         let struck = false
         let farthest: f32 = -9.0
-        for _ in 0..80 {
-            struck = struck || m.is_struck(1, 1.0 / 60.0)?
-            m.outline(1, .Some(math.Vec3.ZERO), false, 1.0 / 60.0)?
-            m.step(1.0 / 60.0)?
+        for _ in 0..rate * 4 / 3 {
+            m.outline(1, .Some(math.Vec3.ZERO), false, dt)?
+            struck = struck || m.is_struck(1, dt)?
+            m.step(dt)?
             farthest = std.f32.max(farthest, m.look(math.Vec3.ZERO)?[0].at.x)
         }
         assert struck == falls
         assert farthest < 0.0
+    }
+}
+
+test "someone who falls against another one does not go through them" {
+    let m = yard()?
+    let s = person()
+    let plan = DollPlan.new(s)
+    let bones = s.bones(s.rest)
+    let other = math.Vec3.new(0.9, 0.0, 0.0)
+    m.outline(1, .Some(other), false, 1.0 / 60.0)?
+    m.fall(0, plan, bones, bones, 0.0, math.Vec3.new(2.0, 0.0, 0.0))?
+    for _ in 0..180 {
+        m.outline(1, .Some(other), false, 1.0 / 60.0)?
+        m.step(1.0 / 60.0)?
+        let .Some((all, _)) = m.fallen(0) else { assert false; return }
+        for (_, p) in all { assert math.Vec3.new(p.at.x - other.x, 0.0, p.at.z - other.z).length() > 0.1 || p.at.y < 0.1 || p.at.y > 1.7 }
     }
 }

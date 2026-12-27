@@ -4,8 +4,8 @@
 // A path is moved to another pixel by connecting that pixel's surface to the path's first hit. Direct light, light from
 // further bounces and the sky all travel as such paths.
 
-// Lamps that each pixel considers.
-#define LIGHT_TRIES 8
+// How many lamps each pixel considers. In the sun they hardly count.
+int light_tries(FRAME) { return F.state[0].exposure < 0.1f ? 2 : 8; }
 #define MIN_CONNECT_ROUGHNESS 0.25f
 
 uint pixel_flags(Pixel x) { return x.diffuse >> 24; }
@@ -14,13 +14,15 @@ Brdf whole_brdf(Pixel x, float3 v) {
     float4 f = unpack_color(x.f0);
     uint flags = pixel_flags(x);
     float3 n = unpack_direction(x.n);
-    return make_brdf(n, (flags & (MATERIAL_SKIN | MATERIAL_HAIR)) != 0u ? unpack_direction(x.ng) : n, v, pixel_diffuse(x), f.rgb, f.a, flags);
+    return make_brdf(n, (flags & (MATERIAL_SKIN | MATERIAL_HAIR)) != 0u ? unpack_direction(x.ng) : n, v, pixel_diffuse(x), f.rgb, f.a, flags, (flags & PIXEL_MATTE) != 0u);
 }
 float pixel_roughness(Pixel x) { return float(x.f0 >> 24) / 255.0f; }
 // Smooth surfaces show what they mirror with a ray of its own in each frame, as panes of glass do. A path that is moved
 // could not show it, and a path that picks between both layers brings noise.
 // Water that rain ruffles is too rough for that: one ray would miss most of the lamps in it.
 bool is_mirror(FRAME, Pixel x) { return pixel_roughness(x) < (F.rain > 0.0f ? 0.1f : MIN_CONNECT_ROUGHNESS) && (pixel_flags(x) & (MATERIAL_SKIN | MATERIAL_HAIR)) == 0u; }
+// Below this roughness what a surface mirrors is a clear image, which `passes/shine.h` puts together.
+#define SHINE_ROUGHNESS 0.1f
 // What the paths of a pixel reflect off.
 Brdf pixel_brdf(FRAME, Pixel x, float3 v) {
     Brdf m = whole_brdf(x, v);
@@ -30,6 +32,16 @@ Brdf pixel_brdf(FRAME, Pixel x, float3 v) {
     }
     return m;
 }
+
+// The share of light that a surface gives back, for scaling the light of one pixel to another.
+float3 pixel_white(FRAME, Pixel x, float3 v) {
+    if ((pixel_flags(x) & MATERIAL_HAIR) != 0u) return pixel_diffuse(x) + 0.1f;
+    if (is_mirror(F, x)) return max(pixel_diffuse(x), float3(0.01f));
+    float4 f = unpack_color(x.f0);
+    return max(pixel_diffuse(x) + specular_albedo(f.rgb, f.a, max(abs(dot(unpack_direction(x.n), v)), 1e-3f)), float3(0.01f));
+}
+// The most that this scaling makes light brighter.
+#define WHITER_MOST 2.0f
 
 uint path_count(Reservoir r) { return r.flags >> 16; }
 uint tag_count(uint tag) { return (tag >> 5) & 63u; }
@@ -121,14 +133,14 @@ float3 path_light(FRAME, Pixel x, float3 v, Brdf m, Reservoir r, OUT(Leg) leg) {
     float3 f;
     if ((r.flags & PATH_LIGHT) != 0u) {
         f = brdf_eval(m, v, leg.dir, leg.pdf);
-        float a = float(LIGHT_TRIES) * r.light_pdf / leg.g;
+        float a = float(light_tries(F)) * r.light_pdf / leg.g;
         w = a / (a + leg.pdf);
     } else {
         float all;
         f = brdf_eval_layer(m, v, leg.dir, (r.flags & PATH_SPECULAR) != 0u, leg.pdf);
         if (r.light_pdf > 0.0f) {
             brdf_eval(m, v, leg.dir, all);
-            w = all / (all + float(LIGHT_TRIES) * r.light_pdf / leg.g);
+            w = all / (all + float(light_tries(F)) * r.light_pdf / leg.g);
         }
     }
     return f * unpack_light(r.light) * w;
@@ -162,14 +174,16 @@ float history_worth(FRAME, uint at, uint count) {
 }
 
 // Whether a pixel gets new paths in this frame. Where the past is worth a lot, every other frame is enough. In between, a
-// pixel holds on to the light it had, together with the surface that this light was found for.
+// pixel holds on to the light it had, together with the surface that this light was found for. That surface has to be where
+// it was, and not much darker than the one that the pixel shows now.
 bool paths_are_due(FRAME, uint2 px, Pixel x, float2 motion) {
     bool mirror = is_mirror(F, x);
     if (mirror && (x.diffuse & 0xffffffu) == 0u) return false;
-    if (F.relight != 0u || ((px.x + px.y + F.frame) & 1u) != 0u || (!mirror && pixel_roughness(x) < MIN_CONNECT_ROUGHNESS)) return true;
+    if (F.relight != 0u || ((px.x + px.y + F.frame) & 1u) != 0u || (pixel_flags(x) & PIXEL_MOVED) != 0u || (!mirror && pixel_roughness(x) < MIN_CONNECT_ROUGHNESS)) return true;
     float2 p = pixel_before(F, px, motion);
     if (any(p < 0.0f) || any(p >= F.size)) return true;
     uint j = pixel_index(F, uint2(p));
     Pixel y = F.surfaces_before[j];
-    return (pixel_flags(y) & PIXEL_HELD) != 0u || compatibility(x, y) < SAME_PLACE || history_worth(F, j, tag_count(F.paths_before[j].tag)) < MOST_PATHS * 0.4f;
+    if ((pixel_flags(y) & PIXEL_HELD) != 0u || compatibility(x, y) < SAME_PLACE || history_worth(F, j, tag_count(F.paths_before[j].tag)) < MOST_PATHS * 0.4f) return true;
+    return any(pixel_white(F, x, normalize(F.camera_position - float3(x.p))) > WHITER_MOST * pixel_white(F, y, normalize(F.camera_position - float3(y.p))));
 }
