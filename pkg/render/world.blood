@@ -70,6 +70,9 @@ pub struct World {
     /// The texture with the distance to curbs and walls, the corner that it begins at, and its share for each meter.
     pub edges_map: u32
     pub edges: (f32, f32, f32)
+    /// Bottles and glasses, and their words for the shaders of each frame on its way.
+    vessels: Vec<Vessel>
+    vessel_words: ichor.gpu.Buffer
     priv texture_list: Vec<ichor.gpu.Texture>
     priv meshes: Vec<ichor.gpu.Accel>
 }
@@ -705,6 +708,8 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         bone_count: std.num.max(s.bones, 1)
         names: names_of(s, order)
         edges_map: list.len().to_u32() - 1
+        vessels: find_vessels(s, order, first_mover, s.movers().len())
+        vessel_words: ichor.gpu.Gpu.new_buffer(dev, FRAMES_ON_THEIR_WAY * VESSELS * VESSEL_WORDS * 4, .Shared)?
         edges: (edges.x, edges.z, 1.0 / (edges.step * ichor.scene.EDGES_SIDE.to_f32()))
         texture_list: list
         meshes

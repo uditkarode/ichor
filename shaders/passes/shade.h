@@ -19,7 +19,7 @@ KERNEL(shade) {
         uint rng = random_seed(px, F.frame, 61u);
         float3 v = normalize(F.camera_position - float3(x.p)), light = max(unpack_signed_light(F.paths[at].color), float3(0.0f)), ng = unpack_direction(x.ng);
         Pixel y = F.surfaces[at];
-        if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(F, x, v) / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(2.0f));
+        if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(F, x, v) / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(WHITER_MOST));
         paths = light;
         float3 sun = sun_at(F, x.p);
         if (max3(sun) > 0.0f) {
@@ -28,7 +28,7 @@ KERNEL(shade) {
             float pdf;
             float3 f = brdf_eval(m, v, d, pdf);
             bool front = dot(d, ng) > 0.0f;
-            if ((front || m.back > 0.0f) && max3(f) > 0.0f) sun *= light_past_glass(F, offset_origin(x.p, front ? ng : -ng), d, 1e6f, rng);
+            if ((front || m.back > 0.0f) && max3(f) > 0.0f) sun *= sun_past_glass(F, x.p, front ? ng : -ng, offset_origin(x.p, front ? ng : -ng), d, rng);
             float3 before = light;
             if ((pixel_flags(x) & MATERIAL_SKIN) != 0u) {
                 // The oil on skin and the skin under it get their light at different points. Where the light enters is up to

@@ -157,31 +157,3 @@ GlassView look_along(FRAME, Ray r, uint mask, float gone, INOUT(uint) rng) {
     if (mirrors > 0.0f) v.light += tame(F, mirror_color * mirrors * light_along(F, mirror_p, mirror_dir, mirror_cone, rng));
     return v;
 }
-
-// What is left of light that goes straight on through glass up to `far_`. Seen from the thinner side of a surface, as much gets
-// through on the way out as on the way in.
-float3 light_past_glass(FRAME, float3 origin, float3 dir, float far_, INOUT(uint) rng) {
-    float3 left = float3(1.0f);
-    Ray r;
-    r.origin = origin;
-    r.dir = dir;
-    r.t_min = 0.0f;
-    r.t_max = far_;
-    float before = 0.0f;
-    for (int i = 0; i < 12; i++) {
-        Hit h;
-        if (!trace_closest(F, r, MASK_GLASS, rng, h)) break;
-        Material m = F.materials[F.instances[h.instance].material];
-        float facing = dot(hit_normal(F, h), dir);
-        if ((m.flags & MATERIAL_SOLID) != 0u) {
-            left *= 1.0f - fresnel_dielectric(abs(facing), max(m.index, 1.0f / m.index));
-            if (facing > 0.0f && m.depth > 0.0f) left *= pow(float3(m.base), float3((h.t - before) / m.depth));
-        } else {
-            float one = fresnel_dielectric(abs(facing), 1.5f);
-            left *= float3(m.base) * ((1.0f - one) / (1.0f + one));
-        }
-        before = h.t;
-        r.t_min = h.t * 1.00001f + 1e-5f;
-    }
-    return left;
-}

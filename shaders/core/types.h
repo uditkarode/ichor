@@ -145,9 +145,13 @@ struct State {
 // A triangle whose cover `passes/cutouts.h` measures.
 struct CutoutWork { float u0, v0, u1, v1, u2, v2; uint material; uint pad; };
 
-// The flags of a material that a pixel keeps, and one that says that it still shows the light of the last frame.
+// The flags of a material that a pixel keeps, one that says that it still shows the light of the last frame, and one for
+// surfaces that moved since then. Leaves don't have the last one, since rays between surfaces meet pieces that stand still.
 #define PIXEL_FLAGS (MATERIAL_FOLIAGE | MATERIAL_SKIN | MATERIAL_HAIR)
 #define PIXEL_HELD 1u
+#define PIXEL_MOVED 2u
+// Meters.
+#define MOVED_LEAST 2e-5f
 
 // The surface behind a pixel, as reuse between pixels and frames needs it.
 struct Pixel {
@@ -241,6 +245,11 @@ struct Found {
     uint pad;
 };
 #define FOUND_ACROSS 240u
+
+// A bottle or a glass near the camera: the middle of its bottom, half of its width, its height, and for how many frames its
+// light has been gathered. Half of the width is zero where there is none. See `pkg/render/vessels.blood`.
+struct Vessel { packed_float3 at; float radius; float height; uint frames; uint pad0, pad1; };
+#define VESSELS 24
 
 // A reflection in a pane of glass or in a smooth surface. The tag holds the frame in its lower half, then the roughness, and
 // whether it is of a surface.

@@ -93,7 +93,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
             float3 f = brdf_eval(m, v, d, pdf);
             if (glow > 0.0f && dot(d, s.ng) < 0.0f) light += through * m.diffuse * skin_glow(F, s.p, s.ng, d, rng) * sun_at(F, s.p);
             float3 from_ = dot(d, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng);
-            if (max3(f) > 0.0f && trace_visible(F, from_, d, 1e6f, rng)) light += through * f * sun_at(F, s.p) * light_past_glass(F, from_, d, 1e6f, rng);
+            if (max3(f) > 0.0f && trace_visible(F, from_, d, 1e6f, rng)) light += through * f * sun_at(F, s.p) * sun_past_glass(F, s.p, dot(d, s.ng) > 0.0f ? s.ng : -s.ng, from_, d, rng);
         }
         if (F.light_count > 0u) {
             float chance;
