@@ -24,9 +24,6 @@ float3 fresnel(float3 f0, float u) {
     float f90 = saturate(50.0f * f0.g);
     return f0 + (float3(f90) - f0) * pow5(1.0f - saturate(u));
 }
-// Of thick glass and of what is in it: between water and glass.
-#define THICK_INDEX 1.36f
-
 float fresnel_dielectric(float cos_i, float eta) {
     float g2 = eta * eta - 1.0f + cos_i * cos_i;
     if (g2 <= 0.0f) return 1.0f;

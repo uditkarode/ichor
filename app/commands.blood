@@ -48,6 +48,7 @@ priv fn field_what(name: str) -> str {
         "eye.x" | "eye.y" | "eye.z" => "the camera's place in meters, y is up"
         "yaw" => "where the camera looks, in degrees clockwise from north, which is -z"
         "pitch" => "where the camera looks, in degrees above the horizon"
+        "roll" => "how far the camera leans to the right, in degrees"
         "fov" => "how much the camera takes in from top to bottom, in degrees"
         "sun.height" => "the sun's degrees above the horizon, below zero at night"
         "sun.heading" => "the sun's degrees clockwise from north"

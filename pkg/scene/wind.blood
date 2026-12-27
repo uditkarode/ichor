@@ -349,11 +349,11 @@ priv fn Scene.part(s: Scene, i: Instance) -> Part {
     if mesh.proxy || object.moves || object.bends { return .Still }
     let name = std.text.ascii_lower_str(s.material_names[mesh.material.to_u64()])
     let box = s.bounds(i)
+    if name.contains("awning") || (name.contains("fabric") && std.text.ascii_lower_str(object.name).contains("awning")) { return .Cloth }
     // Fallen leaves lie flat on the ground.
     if s.materials[mesh.material.to_u64()].flags & MATERIAL_FOLIAGE != 0 { return if box.max.y - box.min.y > 0.15 { .Leaves } else { .Still } }
     if name.contains("trunk") || name.contains("bark") { return .Trunk }
     if name.contains("branch") || name.contains("twig") { return .Twigs }
-    if name.contains("awning") || (name.contains("fabric") && std.text.ascii_lower_str(object.name).contains("awning")) { return .Cloth }
     if name.contains("stringlight") { return .String }
     if std.text.ascii_lower_str(object.within).contains("lantern") { return .Pendulum }
     .Still

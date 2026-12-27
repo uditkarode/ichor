@@ -54,8 +54,8 @@ KERNEL(primary) {
     float3 diffuse = float3(0.0f), specular = float3(0.0f), n = -r.dir;
     float roughness = 1.0f, depth = 0.0f;
     float2 before;
-    // Thick glass bends rays, and what is behind it moves along with it.
-    bool found = false, bent = false;
+    // Solid glass bends rays, and what is behind it moves along with it.
+    bool found = false, inside = false, bent = false;
     float3 was = float3(0.0f);
     Pane w;
     w.tag = F.frame & 0xffffu;
@@ -69,12 +69,10 @@ KERNEL(primary) {
         if (pane == 0 ? h.instance == NO_HIT : !trace_closest(F, r, mask_behind(pane), rng, h)) break;
         Surface s = load_surface(F, h, r.dir, pixel_footprint(F, r.dir, hit_normal(F, h), h.t + gone));
         if ((s.flags & MATERIAL_GLASS) != 0u) {
-            bool thick = s.depth > 0.0f, leaves = thick && dot(hit_normal(F, h), r.dir) > 0.0f;
-            float index = !thick ? 1.5f : leaves ? 1.0f / THICK_INDEX : THICK_INDEX;
-            float one = fresnel_dielectric(saturate(-dot(s.n, r.dir)), index), both = thick ? one : 2.0f * one / (1.0f + one);
-            if (leaves) through *= pow(s.tint, float3(h.t / s.depth));
+            bool within = inside;
+            float both = glass_mirrors(s, r.dir, inside);
             // One pane shows its reflection for all of them. Its light comes back through the panes in front of it.
-            float3 mirrored = leaves ? float3(0.0f) : through * through * both;
+            float3 mirrored = within ? float3(0.0f) : through * through * both;
             float much = luminance(mirrored);
             mirrors += much;
             if (random(rng) * mirrors < much) {
@@ -83,19 +81,16 @@ KERNEL(primary) {
                 w.weight = mirrored / much;
                 w.tag = F.frame & 0xffffu;
             }
+            base += through * sun_in_glass(F, h, s, r.dir, (h.t + gone) * F.pixel_angle, both, rng);
+            // Where nothing gets out, all of the light goes on inside.
+            through *= glass_tint(s, h.t, within) * (within && both >= 1.0f ? 1.0f : 1.0f - both);
             gone += h.t;
-            if (thick && !bent) {
+            if ((s.flags & MATERIAL_SOLID) != 0u && !bent) {
                 bent = true;
                 was = place_of_hit_before(F, h, s.p);
                 depth = F.near / max(gone * dot(r.dir, F.camera_forward), F.near);
             }
-            bool stays = leaves && one >= 1.0f;
-            if (stays) r.dir = reflect(r.dir, s.n);
-            else {
-                through *= (thick ? float3(1.0f) : s.tint) * (1.0f - both);
-                if (thick) r.dir = refract(r.dir, s.n, 1.0f / index);
-            }
-            r.origin = offset_origin(s.p, stays ? s.ng : -s.ng);
+            pass_glass(s, r, inside);
             continue;
         }
         age(F, s, true);

@@ -62,6 +62,10 @@ The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come 
 | `bin_bag` | [Trashbag](https://polyhaven.com/a/trashbag) by Benny Weimer | CC0 |
 | the letters on `menu`, `receipt` and the posters | the fonts [Anton](https://fonts.google.com/specimen/Anton), [EB Garamond](https://fonts.google.com/specimen/EB+Garamond) and [Share Tech Mono](https://fonts.google.com/specimen/Share+Tech+Mono) | OFL 1.1 |
 
+## The café
+
+`tools/honore.py` builds this scene and makes its pictures. Some of them take details from scans of [Poly Haven](https://polyhaven.com), which are CC0: [Plastered Wall 03](https://polyhaven.com/a/plastered_wall_03) by Rob Tuytel, [Scuffed Cement](https://polyhaven.com/a/scuffed_cement) by Dimitrios Savva and Dario Barresi, [Concrete Floor Worn 001](https://polyhaven.com/a/concrete_floor_worn_001) by Dimitrios Savva and Rico Cilliers, and [Asphalt 04](https://polyhaven.com/a/asphalt_04) by Sergej Majboroda and Jenelle van Heerden. It also uses props from the table above, some in other colors.
+
 ## Packages
 
 | What | License |

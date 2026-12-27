@@ -37,7 +37,7 @@ struct Material {
     packed_float3 specular;
     float roughness;
     packed_float3 emissive;
-    // How many meters of glass it takes to get its color, or zero for a thin pane.
+    // How many meters of solid glass it takes to give light its color, or zero where each surface does.
     float depth;
     uint base_texture, specular_texture, normal_texture, emissive_texture;
     uint flags;
@@ -45,7 +45,9 @@ struct Material {
     uint strand_texture;
     // Where the single stones of a wall or of paving are: see `pkg/render/stones.blood`.
     uint stones;
-    uint pad;
+    // What clothes or hair are dyed with: a factor for each color as `dye_of` reads it, and how much of their own color stays.
+    uint dye;
+    float dye_keeps;
 };
 
 struct Light {
@@ -93,6 +95,8 @@ struct Alias { float keep; uint other; float pdf; float other_pdf; };
 #define MATERIAL_WALL 1024u
 #define MATERIAL_GROUND 2048u
 #define MATERIAL_LANTERN 4096u
+// Glass that is not a thin pane, and what is in a glass.
+#define MATERIAL_SOLID 8192u
 
 // Set in `groups` where rays may pass a triangle.
 #define HAS_HOLES 0x80000000u

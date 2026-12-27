@@ -147,7 +147,7 @@ priv fn push_vec3(mut out: Vec<u32>, v: math.Vec3) {
 }
 
 priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
-    let out: Vec<u32> = Vec.with_capacity(materials.len() * 20)
+    let out: Vec<u32> = Vec.with_capacity(materials.len() * 21)
     for m in materials {
         push_vec3(mut out, m.base)
         out.push(m.cutoff.to_bits())
@@ -162,9 +162,17 @@ priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
         out.push(m.flags)
         out.push(m.strand_texture)
         out.push(m.stones)
-        out.push(0)
+        out.push(dye_word(m.dye.color))
+        out.push(m.dye.keeps.to_bits())
     }
     out
+}
+
+/// Three factors from 0 to 4 with 10 bits each, as `dye_of` in the shaders reads them.
+priv fn dye_word(c: math.Vec3) -> u32 {
+    let word: u32 = 0
+    for (x, at) in [(c.x, 0u32), (c.y, 10), (c.z, 20)] { word |= std.f32.round(std.f32.clamp(x * 256.0, 0.0, 1023.0)).to_u32() << at }
+    word
 }
 
 priv fn gpu_format(f: ichor.scene.TextureFormat, srgb: bool) -> ichor.gpu.Format {

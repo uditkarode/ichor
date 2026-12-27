@@ -79,6 +79,8 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
     pub eye: math.Vec3
     pub forward: math.Vec3
     pub fov_y: f32
+    /// Radians that it leans to the right.
+    pub roll: f32 = 0.0
 }
 
 /// The steps of a frame, by the name of their shader.
@@ -405,8 +407,15 @@ priv fn jitter(frame: u32) -> (f32, f32) {
 priv fn axes(c: Camera, aspect: f32) -> (math.Vec3, math.Vec3, math.Vec3) {
     let half = std.f32.tan(c.fov_y * 0.5)
     let forward = c.forward.normalize_or_zero()
-    let right = forward.cross(math.Vec3.new(0.0, 1.0, 0.0)).normalize_or_zero()
-    (forward, right.scale(half * aspect), right.cross(forward).scale(half))
+    let up = c.up()
+    (forward, forward.cross(up).scale(half * aspect), up.scale(half))
+}
+
+/// What is up in the picture, at a right angle to where the camera looks.
+priv fn Camera.up(c: Camera) -> math.Vec3 {
+    let forward = c.forward.normalize_or_zero()
+    let right = forward.cross(math.Vec3.Y).normalize_or_zero()
+    right.cross(forward).scale(std.f32.cos(c.roll)).add(right.scale(std.f32.sin(c.roll)))
 }
 
 priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: World, s: Store, m: Moment) {
@@ -769,7 +778,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
     let (width, height) = traced_size(settings.width, settings.height, settings.upscale)
     let store = new_store(dev, settings, shaders, width, height)?
     write_first_state(store)
-    let camera = Camera { eye: view_.eye, forward: view_.forward, fov_y: view_.fov_y }
+    let camera = Camera { eye: view_.eye, forward: view_.forward, fov_y: view_.fov_y, roll: view_.roll }
     let b = Block.new(true)
     write_frame(mut b, settings, width, height, world, store, Moment { look: Look {}, camera, camera_before: camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, time: 0.0, blown: (0.0, 0.0), cache_memory: 1, tune: [0.0; 4], sky: no_clouds(), drift: (0.0, 0.0) })
     let r = Renderer {
@@ -1305,7 +1314,7 @@ priv fn Renderer.denoise(r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
         jitter_y: -jy
         width: r.input_width
         height: r.input_height
-        world_to_view: columns(math.Mat4.look_to_rh(c.eye, c.forward.normalize_or_zero(), math.Vec3.new(0.0, 1.0, 0.0)))
+        world_to_view: columns(math.Mat4.look_to_rh(c.eye, c.forward.normalize_or_zero(), c.up()))
         view_to_clip: columns(math.Mat4.perspective_infinite_reverse_rh(c.fov_y, aspect, NEAR))
         reset: r.reset || r.resized || r.relight || r.cut
     })

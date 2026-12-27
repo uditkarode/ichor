@@ -56,6 +56,7 @@ bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, flo
 
 // Whether a person's material is what they wear. Heads have hair, and its strands.
 bool is_worn(Material m) { return (m.flags & MATERIAL_PERSON) != 0u && m.strand_texture == NO_TEXTURE; }
+float3 dye_of(uint x) { return float3(float(x & 1023u), float((x >> 10) & 1023u), float((x >> 20) & 1023u)) / 256.0f; }
 // Skin carries a film of oil, and cloth is matte next to leather. `gloss` comes from the texture.
 float person_roughness(Material m, float gloss, float skin) {
     float other = is_worn(m) ? max(0.95f - 2.0f * gloss, 0.3f) : m.roughness - 0.25f * gloss;
@@ -131,6 +132,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         else if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) { rough *= x.g; spec.x *= x.b; }
         else { spec *= x.rgb; rough = 1.0f - (1.0f - rough) * x.a; }
     }
+    if (is_worn(m) || m.strand_texture != NO_TEXTURE) base = mix(mix(float3(luminance(base)), base, m.dye_keeps) * dye_of(m.dye), base, skin);
     if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) {
         float metal = spec.x;
         s.diffuse = base * (1.0f - metal);
@@ -140,6 +142,8 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         s.f0 = max(spec, float3(0.02f));
         s.diffuse = base * (1.0f - max3(s.f0));
     }
+    // What one yarn mirrors falls on the next, so dark cloth keeps most of it.
+    if (is_worn(m)) s.f0 *= mix(0.3f, 1.0f, saturate(luminance(s.diffuse) * 4.0f));
     if (skin > 0.0f) s.f0 = mix(s.f0, float3(0.028f), skin);
     if ((m.flags & MATERIAL_EYE) != 0u) rough = 0.06f;
 
@@ -168,8 +172,8 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     float facing = -dot(n, dir);
     if (facing < 0.02f) n = normalize(n + dir * (facing - 0.02f));
     s.n = n;
-    // Fibers that stand off cloth catch light where it is seen from the side.
-    if (is_worn(m) && skin < 0.5f) s.diffuse += (s.diffuse * 0.5f + 0.05f) * (saturate(rough * 2.0f - 1.0f) * pow(saturate(1.0f + dot(n, dir)), 3.0f));
+    // Fibers that stand off cloth catch light where it is seen from the side. Dark dye colors them too.
+    if (is_worn(m) && skin < 0.5f) s.diffuse += (s.diffuse * 0.5f + min(dye_of(m.dye), float3(1.0f)) * 0.05f) * (saturate(rough * 2.0f - 1.0f) * pow(saturate(1.0f + dot(n, dir)), 3.0f));
 
     s.emissive = float3(0.0f);
     s.light = NO_LIGHT;

@@ -16,6 +16,8 @@ pub struct People {
     priv first_rig: u64
     /// The chairs of those who sit, two for each table.
     priv seats: Vec<ichor.people.Seat>
+    /// Everyone's place and kind, when the scene says who is where. There is no crowd then.
+    priv placed: Vec<(ichor.scene.Placed, u64)>
     /// The one who is the player's body.
     pub led: Option<Led> = .None
     /// How the people of each kind fall.
@@ -50,21 +52,43 @@ priv const STILL: f32 = 0.18
 /// Things that roll within this many meters of the camera make people step aside.
 priv const NOTICED: f32 = 25.0
 
-/// Reads `count` people from the folders in `folder`, seats some of them on chairs of the scene and lets the others walk
-/// around. Chairs with someone on them stay where they are. `People.enter` puts the figures into the scene.
-pub fn load_people(mut s: ichor.scene.Scene, folder: str, count: u64) -> People needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
-    let out = People { cast: ichor.people.Cast {}, all: [], crowds: [], walkers: [], pairs: [], dice: ichor.people.Dice.new(11), bones: [], first_rig: 0, seats: [], plans: [] }
-    if count == 0 || !std.sys.Fs.exists(folder)? { return out }
+/// The clips in the files of a folder, in the order of the alphabet.
+priv fn clips_in(folder: str) -> Vec<ichor.scene.Clip> needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
+    let out: Vec<ichor.scene.Clip> = []
+    if !std.sys.Fs.exists(folder)? { return out }
+    let files: Vec<str> = []
+    for e in std.sys.Fs.list(folder)? { if e.name.ends_with(".gltf") { files.push(e.name.clone()) } }
+    files.sort_by { a, b => a.cmp(b) }
+    for f in files { out.append_move(ichor.scene.load_clips(std.path.join(folder, f))?) }
+    out
+}
+
+/// Where the figure of that name is, in the first of the folders that has it.
+priv fn figure_file(folders: [str], name: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    for f in folders {
+        let path = std.path.join(f, "$name/$name.gltf")
+        if std.sys.Fs.exists(path)? { return .Some(path) }
+    }
+    .None
+}
+
+/// Reads those whom the scene places, from the folders for all scenes and for this one. Without such people it takes `count`
+/// from the first folder, seats some of them on chairs of the scene and lets the others walk around. Chairs with someone on
+/// them stay where they are. `People.enter` puts the figures into the scene.
+pub fn load_people(mut s: ichor.scene.Scene, folders: [str], count: u64) -> People needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
+    let out = People { cast: ichor.people.Cast {}, all: [], crowds: [], walkers: [], pairs: [], dice: ichor.people.Dice.new(11), bones: [], first_rig: 0, seats: [], placed: [], plans: [] }
+    if count == 0 { return out }
+    if s.people.len() > 0 {
+        out.place_all(mut s, folders)?
+        return out
+    }
+    let folder = folders[0]
+    if !std.sys.Fs.exists(folder)? { return out }
     let names: Vec<str> = []
     for e in std.sys.Fs.list(folder)? { if std.sys.Fs.exists(std.path.join(folder, "${e.name}/${e.name}.gltf"))? { names.push(e.name.clone()) } }
     names.sort_by { a, b => a.cmp(b) }
     if names.len() == 0 { return out }
-    let clips: Vec<ichor.scene.Clip> = []
-    let from_ = std.path.join(folder, "clips")
-    let files: Vec<str> = []
-    if std.sys.Fs.exists(from_)? { for e in std.sys.Fs.list(from_)? { if e.name.ends_with(".gltf") { files.push(e.name.clone()) } } }
-    files.sort_by { a, b => a.cmp(b) }
-    for f in files { clips.append_move(ichor.scene.load_clips(std.path.join(from_, f))?) }
+    let clips = clips_in(std.path.join(folder, "clips"))?
     if clips.len() == 0 { return out }
     out.cast = ichor.people.Cast.new(move clips)
 
@@ -89,6 +113,45 @@ pub fn load_people(mut s: ichor.scene.Scene, folder: str, count: u64) -> People 
     out
 }
 
+/// Reads the figures and clips of those whom the scene places.
+priv fn People.place_all(mut p: People, mut s: ichor.scene.Scene, folders: [str]) needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
+    let clips: Vec<ichor.scene.Clip> = []
+    for f in folders { clips.append_move(clips_in(std.path.join(f, "clips"))?) }
+    p.cast = ichor.people.Cast.new(move clips)
+    let things = ichor.people.Things.new(mut s)
+    p.first_rig = s.rigs.len()
+    let placed: Vec<ichor.scene.Placed> = [x.clone() for x in s.people]
+    for x in placed {
+        let kind = p.cast.kinds.len()
+        for i in 0..p.cast.kinds.len() { if p.cast.kinds[i].name == x.name { kind = i } }
+        if kind == p.cast.kinds.len() {
+            let .Some(path) = figure_file(folders, x.name)? else { fail ichor.scene.BadFile { path: x.name.clone(), why: "the scene places this figure, and it is in neither ${std.text.join([f.clone() for f in folders], " nor ")}" } }
+            s.add_gltf(path)?
+            let rig = s.rigs.len() - 1
+            things.give(mut s, rig)
+            p.cast.add(x.name, s.rigs[rig].skeleton)
+            p.plans.append_move([ichor.motion.DollPlan.new(s.rigs[rig].skeleton)])
+        }
+        if p.cast.find(kind, x.clip) is .None { fail ichor.scene.BadFile { path: x.clip.clone(), why: "the scene has ${x.name} play this clip, which is in no file" } }
+        p.placed.push((x.clone(), kind))
+        p.bones.push([])
+    }
+    p.restart()
+}
+
+/// Someone who is where the scene has them.
+priv fn placed_actor(c: ichor.people.Cast, x: ichor.scene.Placed, kind: u64, seed: u32) -> ichor.people.Actor {
+    let a = ichor.people.Actor.new(c, kind, seed)
+    a.now = ichor.people.State { at: x.at, heading: x.heading }
+    a.shown = true
+    if x.seat > 0.0 { a.seat = .Some(ichor.people.Seat { object: 0, at: x.at, heading: x.heading, height: x.seat }) }
+    a.carries = false
+    a.pace_of_clip = x.pace
+    if c.find(kind, x.clip) is .Some(clip) { a.play(clip) }
+    a.seek(x.time)
+    a
+}
+
 /// Sends everyone to where they begin. They do the same things after it each time.
 pub fn People.restart(mut p: People) {
     p.dice = ichor.people.Dice.new(11)
@@ -99,6 +162,13 @@ pub fn People.restart(mut p: People) {
     p.down = []
     p.rising = []
     p.tick = 0.0
+    if p.placed.len() > 0 {
+        for i in 0..p.placed.len() {
+            p.all.append_move([placed_actor(p.cast, p.placed[i].0, p.placed[i].1, i.to_u32() + 1)])
+            p.walkers.push(.None)
+        }
+        return
+    }
     for i in 0..p.bones.len() {
         p.all.append_move([ichor.people.Actor.new(p.cast, i % p.cast.kinds.len(), i.to_u32() + 1)])
         p.walkers.push(.None)
@@ -142,7 +212,13 @@ priv fn choose_seats(s: ichor.scene.Scene, start: math.Vec3, pairs: u64) -> Vec<
 }
 
 /// Adds everyone's figure. They have to come last in the scene.
-pub fn People.enter(p: People, mut s: ichor.scene.Scene) { for a in p.all { let _ = s.add_figure((p.first_rig + a.kind).to_u32(), p.cast.kinds[a.kind].name) } }
+pub fn People.enter(p: People, mut s: ichor.scene.Scene) {
+    for i in 0..p.all.len() {
+        let dye: Option<ichor.scene.Dye> = if i < p.placed.len() { .Some(p.placed[i].0.dye) } else { .None }
+        let kind = p.all[i].kind
+        let _ = s.add_figure((p.first_rig + kind).to_u32(), p.cast.kinds[kind].name, dye)
+    }
+}
 
 /// Takes someone out of the crowd and out of their talk.
 priv fn People.part(mut p: People, who: u64) {
