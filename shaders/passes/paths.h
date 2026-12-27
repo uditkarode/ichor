@@ -149,9 +149,9 @@ KERNEL_LINE(find_paths) {
         } else if (a.open) {
             Pending w;
             w.p = a.p;
-            w.n = pack_direction(a.n);
+            w.n = pack_direction(a.lit);
             w.white = pack_color(a.white, 0.0f);
-            w.flags = flags | (a.matte ? 0u : PATH_FIXED);
+            w.flags = flags | (a.matte ? 0u : PATH_FIXED) | (dot(a.n, a.lit) < 0.0f ? PENDING_BEHIND : 0u);
             w.sunny = pack_color(a.sunny * 0.25f, 0.0f);
             w.rng = rng;
             F.pending[at] = w;
@@ -179,7 +179,7 @@ KERNEL_LINE(explore_paths) {
     Brdf m = pixel_brdf(F, x, v);
     float pdf;
     brdf_eval_layer(m, v, dir, (w.flags & PATH_SPECULAR) != 0u, pdf);
-    Reservoir c = path_of(float3(w.p), w.n, light, 0.0f, w.flags);
+    Reservoir c = path_of(float3(w.p), (w.flags & PENDING_BEHIND) != 0u ? pack_direction(-n) : w.n, light, 0.0f, w.flags & ~PENDING_BEHIND);
     add_path(F, at, x, v, m, c, pdf, rng);
 }
 

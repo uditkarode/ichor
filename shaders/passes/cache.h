@@ -27,6 +27,7 @@ KERNEL(cache_trace) {
         Hit h;
         if (!trace_bounce(F, origin, dir, h)) { end = sky_radiance(F, dir); break; }
         Bounce s = rough_bounce(F, origin + dir * h.t, dir, h);
+        pick_side(s, rng);
         // Lamps count where they shine on a surface, and here only for what they give back.
         if (k == CACHE_BOUNCES) {
             float3 all, sunless;

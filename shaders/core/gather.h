@@ -1,19 +1,33 @@
 // Light along rays between surfaces.
 
-// A surface that light bounces off. `white` is what it gives back of the light on it, both layers taken as matte.
+// A surface that light bounces off. `white` is what it gives back of the light on it, both layers taken as matte, and
+// `through` what it passes on of the light on its other side.
 struct Bounce {
     float3 p;
     float3 ng, n;
-    float3 white, diffuse, f0;
+    float3 white, diffuse, f0, through;
     float roughness;
     // What it gives off by itself, which only `sharp_bounce` fills in.
     float3 glow;
     uint light;
 };
 
-// Leaves and thin cloth also pass light from behind them, which is a little less than what they get in front.
-float3 matte(float3 diffuse, float3 f0, uint flags) {
-    return min(diffuse + 0.7f * light_through(diffuse, flags) + f0 * 0.8f, float3(0.95f));
+float3 matte(float3 diffuse, float3 f0) { return min(diffuse + f0 * 0.8f, float3(0.95f)); }
+
+// Leaves and thin cloth give back light from both sides. One of them is picked, which counts twice, and the surface turns to
+// it: `ng` and `n` are on the side whose light is asked for from then on.
+void pick_side(INOUT(Bounce) s, INOUT(uint) rng) {
+    if (max3(s.through) <= 0.0f) return;
+    if (random(rng) < 0.5f) {
+        s.ng = -s.ng;
+        s.n = -s.n;
+        s.white = s.diffuse = 2.0f * s.through;
+        s.f0 = float3(0.0f);
+    } else {
+        s.white *= 2.0f;
+        s.diffuse *= 2.0f;
+        s.f0 *= 2.0f;
+    }
 }
 
 // From the short form of the triangle, with a single read.
@@ -31,7 +45,8 @@ Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
     float4 diffuse = unpack_color(f.diffuse);
     b.diffuse = diffuse.rgb;
     b.f0 = f0.rgb;
-    b.white = matte(b.diffuse, b.f0, uint(diffuse.a * 255.0f + 0.5f));
+    b.white = matte(b.diffuse, b.f0);
+    b.through = light_through(b.diffuse, uint(diffuse.a * 255.0f + 0.5f));
     b.roughness = f0.a;
     b.glow = float3(0.0f);
     b.light = f.light;
@@ -50,7 +65,8 @@ Bounce sharp_bounce(FRAME, float3 dir, Hit h, float cone) {
     b.n = s.n;
     b.diffuse = s.diffuse;
     b.f0 = s.f0;
-    b.white = matte(s.diffuse, s.f0, s.flags);
+    b.white = matte(s.diffuse, s.f0);
+    b.through = light_through(s.diffuse, s.flags);
     b.roughness = s.roughness;
     b.glow = s.emissive;
     b.light = s.light;
@@ -129,6 +145,8 @@ struct Arrival {
     // The point the light comes from, or the direction when it is the sky.
     float3 p;
     float3 n;
+    // The normal on the side that gets the light, which leaves pass on from behind.
+    float3 lit;
     float t;
     // The chance per area to pick this point as a lamp, or zero.
     float light_pdf;
@@ -159,6 +177,7 @@ float3 explore(FRAME, float3 p, float3 n, INOUT(uint) rng, OUT(float3) sun) {
         Hit h;
         if (!trace_bounce(F, origin, d, h)) return light + through * sky_radiance(F, d);
         Bounce s = rough_bounce(F, origin + d * h.t, d, h);
+        pick_side(s, rng);
         if (cache_light(F, s.p, s.ng, 1e6f, rng, all, sunless)) return light + through * sent_back(F, s, d, sunless, max(all - sunless, float3(0.0f)));
         light += through * sent_back(F, s, d, lamps_on(F, s.p, s.ng, s.ng, 1, rng), sun_shadowed(F, s.p, s.ng, s.ng, rng));
         through *= s.white;
@@ -176,7 +195,7 @@ Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sh
     a.matte = true;
     a.open = false;
     a.white = a.sunny = float3(0.0f);
-    a.n = -dir;
+    a.n = a.lit = -dir;
     if (sky) {
         a.sky = true;
         a.p = dir;
@@ -191,6 +210,8 @@ Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sh
     else s = rough_bounce(F, p, dir, h);
     a.p = s.p;
     a.n = s.ng;
+    pick_side(s, rng);
+    a.lit = s.ng;
     if (s.light != NO_LIGHT) {
         Light l = F.lights[s.light];
         a.glow = sharp ? s.glow : float3(l.radiance) * lamp_power(F, l.flags);

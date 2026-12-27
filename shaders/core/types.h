@@ -229,7 +229,8 @@ struct List { uint count, groups, one, also_one; };
 #define PAST_OPEN_HERE 0x40000000u
 #define PAST_OPEN_THERE 0x80000000u
 
-// A first hit whose light is not known yet.
+// A first hit whose light is not known yet. `n` is on the side that gets the light, which PENDING_BEHIND says is the far one.
+#define PENDING_BEHIND 32u
 struct Pending { packed_float3 p; uint n; uint white; uint flags; uint sunny; uint rng; };
 // Where light enters skin that leaves it at a pixel, and how much of each color does.
 struct Entrance { packed_float3 p; uint n; uint weight; };

@@ -179,7 +179,7 @@ KERNEL_LINE(reflect_panes) {
     float rough = float((w.tag >> 16) & 0xffu) / 255.0f;
     Arrival a = gather(F, float3(w.p), unpack_direction(w.dir), max(rough * rough * 0.5f, F.pixel_angle), true, rng);
     if (a.open) {
-        float3 sun, rest = explore(F, a.p, a.n, rng, sun);
+        float3 sun, rest = explore(F, a.p, a.lit, rng, sun);
         a.light = a.white * rest + a.sunny * sun;
     }
     if (a.sky && (w.tag & PANE_SUN) != 0u) a.light = sky_seen(F, unpack_direction(w.dir));
