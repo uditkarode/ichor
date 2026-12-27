@@ -615,7 +615,8 @@ def black_top(b, light):
 
 
 def hood(b):
-    """The part of a hoodie behind the neck. The cheapest cut between it and the back goes along the crease."""
+    """The part of a hoodie behind the neck, as a share that is a half at its edge. The cheapest cut between it and the back
+    goes along the crease."""
     count, p = len(b.tris), b.pos[b.tris]
     e = np.sort(np.concatenate([b.tris[:, [0, 1]], b.tris[:, [1, 2]], b.tris[:, [2, 0]]]), 1)
     order = np.lexsort(e.T)
@@ -643,17 +644,19 @@ def hood(b):
     reached[breadth_first_order(left, count, return_predecessors=False)] = True
     share = np.bincount(b.tris.ravel(), np.repeat(reached[:count], 3), len(b.pos)) / np.maximum(np.bincount(b.tris.ravel(), minlength=len(b.pos)), 1)
     mean = mixer(b.tris, len(b.pos))
-    for _ in range(4):
+    for _ in range(8):
         share = mean @ share
-    return share > 0.5
+    return share
 
 
 def gray_hoodie(b, light):
     """A black hoodie becomes dark gray, with a hood of light gray. The trousers get the light of their own cloth."""
     lum, all_ = light.mean(2), cloth(b, UPPER + ("L Thigh", "R Thigh", "L Calf", "R Calf"))
     shade = np.clip(lum / np.median(lum[all_]), 0.4, 2.0)
-    light = painted(light, all_, shade**0.6, (0.014, 0.014, 0.016))
-    return painted(light, b.drawn(hood(b), WIDE, 6)[0] > 0.5, shade**0.5 * flecks(WIDE, 0.2), (0.27, 0.27, 0.29))
+    light = painted(light, all_, shade, (0.014, 0.014, 0.016))
+    share = b.drawn(hood(b), WIDE, 6)[0]
+    seam = 1 - 0.4 * np.exp(-(((share - 0.56) / 0.03) ** 2))
+    return painted(light, share > 0.5, shade**0.5 * flecks(WIDE, 0.2) * seam, (0.27, 0.27, 0.29))
 
 
 def slate_shirt(b, light):
