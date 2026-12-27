@@ -89,6 +89,11 @@ The player on foot follows the geometric character mover that [Box2D's documenta
 - Hillaire 2020, "A Scalable and Production Ready Sky and Atmosphere Rendering Technique"
 - Hillaire 2016, "Physically Based Sky, Atmosphere and Cloud Rendering in Frostbite"
 - Schneider and Vos 2015, "The Real-time Volumetric Cloudscapes of Horizon Zero Dawn"
+- Işık et al. 2021, "Interactive Monte Carlo Denoising using Affinity of Neural Features"
+- Thomas et al. 2022, "Temporally Stable Real-Time Joint Neural Denoising and Supersampling"
+- Schied et al. 2017, "Spatiotemporal Variance-Guided Filtering"
+- Zhdan 2021, "ReBLUR: A Hierarchical Recurrent Denoiser", the text
+- Karis 2014, "High Quality Temporal Supersampling"
 - Marschner et al. 2003, "Light Scattering from Human Hair Fibers"
 - d'Eon et al. 2011, "An Energy-Conserving Hair Reflectance Model"
 - Jensen et al. 2001, "A Practical Model for Subsurface Light Transport"

@@ -100,11 +100,32 @@ float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
     return min(light, 1.25f * second * (pixel_diffuse(x) + unpack_color(x.f0).rgb + 0.02f));
 }
 
+// How many times brighter than white a lamp is for the denoiser. A screen shows it as white from about there. Denoisers cut
+// each color of a brighter one off at about the same number, which would turn it blue.
+#define LAMP_SHOWN 10.0f
+// And at most how many times for the glow, as around the brightest street lamps in photographs.
+#define LAMP_GLOWS 500.0f
+
+// Keeps the light of lamps beyond that for the glow, averaged over time, and gives back the rest of what a pixel gives off.
+float3 light_given_off(FRAME, uint2 px) {
+    float3 light = tex_read(F.base_both, px).rgb, more = float3(0.0f);
+    float most = LAMP_SHOWN / max(F.state[0].exposure, 1e-9f), bright = max3(light);
+    if (bright > most) {
+        more = light * (1.0f - most / bright) * min(LAMP_GLOWS / LAMP_SHOWN * most / bright, 1.0f);
+        light *= most / bright;
+        tex_write(F.base_both, px, float4(light, 1.0f));
+    }
+    float2 was = (float2(px) + 0.5f) / F.size + tex_read(F.motion, px).xy;
+    if (F.reset == 0u && F.relight == 0u && F.resized == 0u && all(was > 0.0f) && all(was < 1.0f)) more = mix(tex_clamp(F.glare_before, was).rgb, more, 0.1f);
+    tex_write(F.glare_out, px, float4(more, 1.0f));
+    return light;
+}
+
 // Puts the light of a pixel together: what it gives off, the sun, and the paths.
 KERNEL_HOLES(shade) {
     uint at = pixel_index(F, px);
     Pixel x = F.pixels[at];
-    float3 color = tex_read(F.base, px).rgb, paths = float3(0.0f), direct = float3(0.0f);
+    float3 color = light_given_off(F, px), paths = float3(0.0f), direct = float3(0.0f);
     // The share of the sun's light that arrives.
     float given = 0.0f;
     if (x.t >= 0.0f) {
