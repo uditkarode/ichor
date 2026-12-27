@@ -224,6 +224,7 @@ def packed(sizes, gap=16):
 def laid_out(s):
     """The scans come with thousands of tiny parts in their pictures, and those mix in the small versions of a picture. This
     lays a scan out again in few large parts. Returns a function that brings pictures of the old layout into the new one."""
+    was = s.uv[s.corners]
     piece, p = pieces(s.pos, s.tris), s.pos[s.tris]
     out = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
     high, turned = np.zeros(len(p)), np.zeros(len(p), bool)
@@ -252,15 +253,19 @@ def laid_out(s):
     whole = np.where(np.abs(whole) < 1e-6, 1e-6, whole)
     share = np.clip(np.stack([cross(b - here, c - here), cross(c - here, a - here), cross(a - here, b - here)], 1) / whole[:, None], 0, 1)
     share /= np.maximum(share.sum(1, keepdims=True), 1e-6)
-    old = np.einsum("nk,nkd->nd", share, s.uv[s.corners[ids]])
+    old = np.einsum("nk,nkd->nd", share, was[ids])
     near = ndimage.distance_transform_edt(face < 0, return_distances=False, return_indices=True)
 
-    def carried(picture):
+    def carried(picture, first=None, colors=None):
+        """Triangles from the number `first` on get `colors` of vertices instead of what the picture has."""
         a = np.asarray(picture).astype(np.float32)
         spot = (old * [a.shape[1], a.shape[0]] - 0.5).T[::-1]
         new = np.zeros((WIDE, WIDE, a.shape[2]), np.float32)
         for k in range(a.shape[2]):
             new[y, x, k] = ndimage.map_coordinates(a[..., k], spot, order=1, mode="nearest")
+        if colors is not None:
+            fresh = ids >= first
+            new[y[fresh], x[fresh]] = np.einsum("nk,nkd->nd", share[fresh], colors[s.tris[ids[fresh]]])
         return Image.fromarray((new[near[0], near[1]] + 0.5).astype(np.uint8))
 
     s.uv, s.corners = uv, corners

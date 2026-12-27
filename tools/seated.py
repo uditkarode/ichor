@@ -1,0 +1,741 @@
+# /// script
+# requires-python = ">=3.12,<3.14"
+# dependencies = ["etcpak==0.9.15", "meshoptimizer==0.2.30a0", "numba", "pillow", "numpy", "scipy", "ufbx==0.0.13"]
+# ///
+"""Seats scanned people in the poses of tools/honore_people.py: it bends scans of tools/scans.py, who all stand, and writes
+them as figures with bones.
+
+Run it with: uv run tools/seated.py [NAME ...], after tools/honore.py. NAME is that of a guest in GUESTS.
+
+A scan is one closed skin around body and clothes. Bones go where tools/joints.json has the joints. Heat that flows from the
+bones along the surface says how much each place moves with each bone. Where arms, trunk and legs touched in the scan, the
+surface is cut and both sides are closed. The mesh is then bent once and bound to the bones in that pose, so that breath and
+glances still move it.
+"""
+import concurrent.futures as futures
+import copy
+import json
+import pathlib
+import sys
+
+import numpy as np
+from PIL import Image
+from scipy import ndimage, sparse
+from scipy.sparse.csgraph import breadth_first_order, connected_components, maximum_flow
+from scipy.sparse.linalg import splu
+from scipy.spatial.transform import Rotation
+
+import patches
+import poses
+import props
+import scans
+import wear
+from pack import Gltf, load_gltf, tangents, to_dds
+from poses import unit
+from raster import blend, raster
+from shapes import Bag
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+CLIPS = ROOT / "assets/people/clips"
+JOINTS = ROOT / "tools/joints.json"
+WIDE = 4096
+# The share of the triangles and how far they may move, in meters, for up to 3.7 m from the camera, up to 11.5 m and beyond.
+LEVELS = ((1.0, 0.0), (0.4, 0.002), (0.12, 0.006))
+
+
+class Guest:
+    """How a scan becomes someone at a table.
+
+    `hold` has hands that stay where the scan has them beside another part, like a phone at the ear. `armpit` is how far down
+    an upper arm may be joined to the trunk, as a part of its length. `dye` changes the picture. `drops` finds, by its color,
+    what hands let go. `stub` is how much of the top of the head is only a stub, in meters, because the scanner saw little of it."""
+
+    def __init__(self, scan, dye=None, hold=None, armpit=0.42, drops=None, stub=0.0, glasses=False):
+        self.scan, self.dye, self.hold, self.armpit = scan, dye, hold or {}, armpit
+        self.drops, self.stub, self.glasses = drops, stub, glasses
+
+
+# --- The parts of a body
+
+# Each part with the bones where it begins and ends, how thick it is, and how far its weights reach over the next one.
+PARTS = [
+    ("Pelvis", "Pelvis", "Spine", 0.13, 0.05), ("Spine", "Spine", "Spine1", 0.13, 0.06), ("Spine1", "Spine1", "Spine2", 0.13, 0.06),
+    ("Spine2", "Spine2", "Neck", 0.13, 0.045), ("Neck", "Neck", "Head", 0.06, 0.02), ("Head", "Head", None, 0.09, 0.018),
+]  # fmt: skip
+MEET = [("Pelvis", "Spine"), ("Spine", "Spine1"), ("Spine1", "Spine2"), ("Spine2", "Neck"), ("Neck", "Head"), ("Spine2", "Head"), ("L Thigh", "R Thigh")]
+for _s in ("L ", "R "):
+    PARTS += [
+        (_s + "UpperArm", _s + "UpperArm", _s + "Forearm", 0.05, 0.030), (_s + "Forearm", _s + "Forearm", _s + "Hand", 0.042, 0.022), (_s + "Hand", _s + "Hand", None, 0.03, 0.010),
+        (_s + "Thigh", _s + "Thigh", _s + "Calf", 0.075, 0.04), (_s + "Calf", _s + "Calf", _s + "Foot", 0.05, 0.030), (_s + "Foot", _s + "Foot", _s + "Toe0", 0.035, 0.015),
+    ]  # fmt: skip
+    MEET += [("Spine2", _s + "UpperArm"), ("Neck", _s + "UpperArm"), (_s + "UpperArm", _s + "Forearm"), (_s + "Forearm", _s + "Hand"), ("Pelvis", _s + "Thigh"), ("Spine", _s + "Thigh"), (_s + "Thigh", _s + "Calf"), (_s + "Calf", _s + "Foot")]
+NAMES = [p[0] for p in PARTS]
+I = NAMES.index
+TRUNK = ("Pelvis", "Spine", "Spine1", "Spine2")
+LEGS = [I(f"{s} {b}") for s in "LR" for b in ("Thigh", "Calf")]
+# Heights above the hips of a trunk that is as long as that of the figures of assets/people.
+HEIGHTS = {"Spine": 0.12, "Spine1": 0.273, "Spine2": 0.426, "Neck": 0.60}
+SHOULDERS = 0.533
+
+
+def axes(along, across):
+    """A turn whose first way is `along`, with `across` as close to the second as it gets."""
+    x = unit(along)
+    y = unit(across - x * (across @ x))
+    return np.stack([x, y, np.cross(x, y)], 1)
+
+
+def limbs(at, turns, palms):
+    """How arms and legs are turned, by the planes in which they bend. A knee that is straight bends to the back of its foot."""
+    for s in ("L ", "R "):
+        a, b, c = (at[s + n] for n in ("UpperArm", "Forearm", "Hand"))
+        turns[s + "UpperArm"], turns[s + "Forearm"] = axes(b - a, np.cross(b - a, c - b)), axes(c - b, np.cross(b - a, c - b))
+        turns[s + "Hand"] = axes(*palms[s[0]]) if s[0] in palms else turns[s + "Forearm"]
+        a, b, c, d = (at[s + n] for n in ("Thigh", "Calf", "Foot", "Toe0"))
+        ahead = d - c
+        bends = np.cross(b - a, c - b)
+        bent = np.linalg.norm(bends) > 0.5 * np.linalg.norm(b - a) * np.linalg.norm(c - b)
+        turns[s + "Thigh"], turns[s + "Calf"] = (axes(v, bends if bent else np.cross(ahead, v)) for v in (b - a, c - b))
+        turns[s + "Foot"] = axes(ahead, np.cross(ahead, b - c))
+    return turns
+
+
+class Skeleton:
+    """The joints of a scan as places, and the turn of each part from a figure that stands upright."""
+
+    def __init__(self, found):
+        body = np.array(found["body"])
+        up = unit(body[11] + body[12] - body[23] - body[24])
+        # Joints of shoulders are below what can be seen of them.
+        body[[11, 12]] -= up * 0.02
+        at = {"Pelvis": (body[23] + body[24]) / 2}
+        middle = (body[11] + body[12]) / 2
+        self.size = np.linalg.norm(middle - at["Pelvis"]) / SHOULDERS
+
+        def upright(side):
+            z = unit(np.cross(side, up))
+            return np.stack([np.cross(up, z), up, z], 1)
+
+        hips, chest = upright(body[23] - body[24]), upright(body[11] - body[12])
+        twist = Rotation.from_matrix(chest @ hips.T).as_rotvec()
+        turns = {"Pelvis": hips, "Spine2": chest}
+        for n, part in (("Spine", 0.35), ("Spine1", 0.7)):
+            turns[n] = Rotation.from_rotvec(twist * part).as_matrix() @ hips
+        for n, h in HEIGHTS.items():
+            at[n] = at["Pelvis"] + up * h * self.size
+        at["Neck"] = at["Neck"] + chest @ [0, 0, 0.013 * self.size]
+        eyes = (body[2] + body[5]) / 2
+        ears, x = (body[7] + body[8]) / 2, unit(body[7] - body[8])
+        # A nose points down from the ears of a head that is upright.
+        nose = Rotation.from_rotvec(-x * np.radians(12)).apply(body[0] - ears)
+        z = unit(nose - x * (nose @ x))
+        turns["Head"] = np.stack([x, np.cross(z, x), z], 1)
+        # The middle of the eyes is behind what can be seen of them.
+        self.eyes = eyes - turns["Head"][:, 2] * 0.012
+        turns["Neck"] = Rotation.from_rotvec(Rotation.from_matrix(turns["Head"] @ chest.T).as_rotvec() * 0.45).as_matrix() @ chest
+        at["Head"] = ears - turns["Head"] @ [0, 0.105, 0.03]
+        palms = {}
+        for i, s in enumerate("LR"):
+            for bone, k in (("UpperArm", 11), ("Forearm", 13), ("Hand", 15), ("Thigh", 23), ("Calf", 25), ("Foot", 27), ("Toe0", 31)):
+                at[f"{s} {bone}"] = body[k + i]
+            if s in found:
+                hand = np.array(found[s])
+                at[f"{s} Hand"] = (hand[0] + body[15 + i]) / 2
+                fingers, over = hand[9] - hand[0], hand[5] - hand[17]
+                palms[s] = fingers, np.cross(fingers, over) if s == "L" else np.cross(over, fingers)
+        self.at, self.turns = at, limbs(at, turns, palms)
+
+    def ends(self, name):
+        _, a, b, _, _ = PARTS[I(name)]
+        a = self.at[a]
+        if name == "Head":
+            return a, a + self.turns["Head"] @ [0, 0.17, 0.02]
+        if name.endswith("Hand"):
+            return a, a + self.turns[name][:, 0] * 0.17
+        return a, self.at[b]
+
+
+def beside(p, a, b):
+    """How far along a line from `a` to `b` each point is, and its way from there."""
+    d = b - a
+    u = np.clip((p - a) @ d / (d @ d), 0, 1)
+    return u, p - a - u[:, None] * d
+
+
+def smoothstep(a, b, x):
+    t = np.clip((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def normals(pos, tris):
+    n = np.zeros_like(pos)
+    of_face = np.cross(pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]])
+    for k in range(3):
+        for c in range(3):
+            n[:, c] += np.bincount(tris[:, k], of_face[:, c], len(pos))
+    return unit(n)
+
+
+def edges(tris):
+    return np.unique(np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), 1), axis=0)
+
+
+def pieces(pairs, count):
+    return connected_components(sparse.coo_matrix((np.ones(len(pairs)), pairs.T), (count, count)), False)[1]
+
+
+def mixer(tris, count):
+    """A matrix that gives each vertex the mean of those around it."""
+    around = -patches.laplacian(tris, count)
+    around.setdiag(0)
+    return sparse.diags(1 / np.maximum(np.asarray(around.sum(1)).ravel(), 1)) @ around
+
+
+# --- Which part each place belongs to
+
+
+class Body:
+    """A scan with its skeleton. `pos` and `part` belong to vertices, `uv` to corners in the picture."""
+
+    def __init__(self, guest):
+        s = scans.prepared(guest.scan)
+        self.guest, self.bones = guest, Skeleton(json.loads(JOINTS.read_text())[guest.scan])
+        # Scans face -z and figures z.
+        self.pos, self.uv, self.tris, self.corners, self.picture = s.pos * [-1, 1, -1], s.uv, s.tris, s.corners, s.picture
+        self.scanned = len(self.pos), len(self.tris)
+        self.color = self.at_vertices((np.asarray(self.picture.resize((WIDE // 2, WIDE // 2), Image.LANCZOS)) / 255.0) ** 2.2)
+        self.skin, self.hair, _ = (self.at_vertices(np.asarray(scans.map_of(guest.scan, "mask")) / 255.0) > 0.5).T
+        if guest.stub:
+            low = self.pos[np.unique(self.tris)][:, 1].max() - guest.stub
+            self.pos[:, 1] = np.where(self.pos[:, 1] > low, low + (self.pos[:, 1] - low) * 0.35, self.pos[:, 1])
+
+    def at_vertices(self, picture):
+        """The mean of what a picture has at the corners of each vertex."""
+        x, y = np.clip((self.uv * picture.shape[1::-1]).astype(int), 0, np.array(picture.shape[1::-1]) - 1).T
+        tris, corners = self.tris[: self.scanned[1]].ravel(), self.corners[: self.scanned[1]].ravel()
+        count = np.maximum(np.bincount(tris, minlength=len(self.pos)), 1)
+        return np.stack([np.bincount(tris, c, len(self.pos)) for c in picture[y, x][corners].T], 1) / count[:, None]
+
+    def in_head(self):
+        return (self.pos - self.bones.at["Head"]) @ self.bones.turns["Head"]
+
+    def find_parts(self):
+        """Gives each vertex to the nearest part whose surface faces away from its bones."""
+        out, away = normals(self.pos, self.tris), []
+        for name, _, _, thick, _ in PARTS:
+            _, q = beside(self.pos, *self.bones.ends(name))
+            if name in TRUNK:
+                # A trunk is wider than deep.
+                side = self.bones.turns[name][:, 0]
+                q = q - side * np.clip(q @ side, -0.07, 0.07)[:, None]
+                thick -= 0.05
+            facing = np.sum(unit(q) * out, 1)
+            away.append(np.maximum(np.linalg.norm(q, axis=1) - thick, 0) + np.where(facing < -0.1, 0.05 - 0.10 * facing, 0))
+        self.part = np.argmin(away, 0)
+
+        head, mean = self.in_head(), mixer(self.tris, len(self.pos))
+        above = np.isin(self.part, [I("Neck"), I("Head")])
+        self.part[above & ~self.skin & ~self.hair & (head[:, 1] < 0)] = I("Spine2")
+        self.part[above & self.skin & (head[:, 1] > 0.01)] = I("Head")
+        share = self.skin.astype(float)
+        for _ in range(6):
+            share = mean @ share
+        self.skin = share > 0.5
+        self.hair &= ~self.skin
+        self.tidy()
+
+    def tidy(self):
+        """Small islands of a part go to the part around them."""
+        e, count = edges(self.tris), len(self.pos)
+        for _ in range(4):
+            piece = pieces(e[self.part[e[:, 0]] == self.part[e[:, 1]]], count)
+            size, owner, largest = np.bincount(piece), np.zeros(piece.max() + 1, int), np.zeros(len(PARTS), int)
+            owner[piece] = self.part
+            np.maximum.at(largest, owner, size)
+            small = size[piece] < 0.35 * largest[self.part]
+            if not small.any():
+                return
+            grown = np.where(small, -1, self.part)
+            for _ in range(400):
+                for a, b in (e.T, e.T[::-1]):
+                    m = (grown[a] < 0) & (grown[b] >= 0)
+                    grown[a[m]] = grown[b[m]]
+                if (grown >= 0).all():
+                    break
+            self.part = np.where(grown < 0, self.part, grown)
+
+    # --- Where parts touched
+
+    def cut(self):
+        """Takes away the triangles between parts that do not meet, and closes the holes with patches."""
+        meet = np.eye(len(PARTS), dtype=bool)
+        pairs = MEET + [(f"{s} Hand", to) for s, other in self.guest.hold.items() for to in (other, "Neck")]
+        for a, b in pairs:
+            meet[I(a), I(b)] = meet[I(b), I(a)] = True
+        of = self.part[self.tris]
+        bad = ~meet[of[:, [0, 1, 2]], of[:, [1, 2, 0]]].all(1)
+        joins = lambda a, b: (of == I(a)).any(1) & (of == I(b)).any(1)
+        for s in "LR":
+            u, _ = beside(self.pos, *self.bones.ends(f"{s} UpperArm"))
+            for n in ("Spine2", "Neck"):
+                bad |= joins(f"{s} UpperArm", n) & (u[self.tris].max(1) > self.guest.armpit)
+        bad |= joins("L Thigh", "R Thigh") & (self.pos[self.tris][:, :, 1].min(1) < self.bones.at["Pelvis"][1] - 0.14)
+        # The rims are ragged and dark, so cloth goes a bit farther away.
+        cloth_ = ~(self.skin | self.hair | np.isin(self.part, [I(n) for n in NAMES if n.endswith(("Head", "Hand", "Foot"))]))[self.tris].any(1)
+        for _ in range(3):
+            rim = np.zeros(len(self.pos), bool)
+            rim[self.tris[bad]] = True
+            bad |= cloth_ & rim[self.tris].any(1)
+        if self.guest.drops:
+            bad |= (self.guest.drops(self.color) & np.isin(self.part, [I("L Hand"), I("R Hand")]))[self.tris].any(1)
+        self.tris, self.corners = self.tris[~bad], self.corners[~bad]
+        piece = pieces(edges(self.tris), len(self.pos))
+        keep = np.bincount(piece)[piece[self.tris[:, 0]]] > 200
+        self.tris, self.corners = self.tris[keep], self.corners[keep]
+        self.close()
+
+    def close(self):
+        self.scanned = len(self.pos), len(self.tris)
+        pos, uv, part, tris, corners = [self.pos], [self.uv], [self.part], [self.tris], [self.corners]
+        count, count_uv = len(self.pos), len(self.uv)
+        side = np.array([0 if n in TRUNK + ("Neck", "Head") else "LR".index(n[0]) + (1 if n[2:] in ("UpperArm", "Forearm", "Hand") else 3) for n in NAMES])
+        for whole in patches.loops(self.tris, count):
+            if self.pos[whole][:, 1].max() < 0.05:
+                continue
+            if len(whole) > 12 and not self.skin[whole].any():
+                for _ in range(10):
+                    p = pos[0][whole]
+                    pos[0][whole] = p * 0.5 + (np.roll(p, 1, 0) + np.roll(p, -1, 0)) * 0.25
+            sides = side[self.part[whole]]
+            if np.isin(sides, (1, 2)).any():
+                # Beside an arm, trunk and legs are one side.
+                sides[sides > 2] = 0
+            for rim in patches.by_side(whole, sides):
+                p, t = patches.patch(self.pos[rim], 0.012)
+                index = np.concatenate([rim, count + np.arange(len(p) - len(rim))])
+                pos.append(p[len(rim):])
+                uv.append(np.zeros((len(p), 2)))
+                part.append(np.full(len(p) - len(rim), -1))
+                tris.append(index[t])
+                corners.append(count_uv + t)
+                count, count_uv = count + len(p) - len(rim), count_uv + len(p)
+        self.pos, self.uv, self.part, self.tris, self.corners = (np.concatenate(a) for a in (pos, uv, part, tris, corners))
+        grow = lambda a: np.concatenate([a, np.zeros(count - len(a), bool)])
+        self.skin, self.hair = grow(self.skin), grow(self.hair)
+
+    def laid_out(self, pictures):
+        """Lays the body out again, and returns the pictures for that. Patches mix the colors of their rims."""
+        vertices, tris = self.scanned
+        flow, colors = patches.laplacian(self.tris, len(self.pos))[vertices:], []
+        inside = splu(flow[:, vertices:].tocsc())
+        for picture in pictures:
+            c = self.at_vertices(np.asarray(picture).astype(np.float32))
+            c[vertices:] = inside.solve(-(flow[:, :vertices] @ c[:vertices]))
+            colors.append(c)
+        carried = scans.laid_out(self)
+        return [carried(p, tris, c) for p, c in zip(pictures, colors)]
+
+    def drawn(self, values, size, grow=0):
+        """Values of vertices in the picture, and where it is in use."""
+        n = self.scanned[1]
+        ids, share = raster(np.concatenate([self.uv * size, np.ones((len(self.uv), 1))], 1), self.corners[:n].astype(np.int64), size, size)
+        used = ids >= 0
+        out = np.zeros((size, size), np.float32)
+        out[used] = blend(np.asarray(values, np.float32), self.tris, ids, share)
+        if grow:
+            off, near = ndimage.distance_transform_edt(~used, return_indices=True)
+            out = np.where(off <= grow, out[near[0], near[1]], 0)
+        return out, used
+
+    def weigh(self):
+        """How much each vertex moves with each part."""
+        e, count = edges(self.tris), len(self.pos)
+        flow, step = patches.laplacian(self.tris, count), np.linalg.norm(self.pos[e[:, 0]] - self.pos[e[:, 1]], axis=1).mean()
+        known, reach = self.part >= 0, np.array([p[4] for p in PARTS])
+
+        def spread(rate, held):
+            return splu((flow + sparse.diags(rate)).tocsc()).solve(rate[:, None] * held)
+
+        one = np.zeros((count, len(PARTS)))
+        one[np.nonzero(known)[0], self.part[known]] = 1
+        w = np.clip(spread(np.where(known, (step / reach[self.part]) ** 2, 1e-7), one), 0, None)
+        if self.hair.any():
+            # Hair hangs from the head and lies on the back.
+            high = self.in_head()[:, 1]
+            with_head = 0.1 + 0.9 * smoothstep(1.15 * min(high[self.hair].min(), 0), 0.02, high)
+            hanging = np.zeros_like(w)
+            hanging[:, I("Head")], hanging[:, I("Spine2")] = with_head, 1 - with_head
+            w = spread(np.where(self.hair, 0.02, 0.5), np.where(self.hair[:, None], hanging, w))
+        w[w < 0.01] = 0
+        self.weights = w / np.maximum(w.sum(1, keepdims=True), 1e-9)
+
+    # --- Bending
+
+    def bent(self, at, turns):
+        """The vertices when the parts are at other places with other turns. The twist of a limb grows along it."""
+        whole = {n: turns[n] @ self.bones.turns[n].T for n in NAMES}
+        first, twist = dict(whole), dict.fromkeys(NAMES, 0.0)
+        for s in ("L ", "R "):
+            for n, up in ((s + "UpperArm", "Spine2"), (s + "Thigh", "Pelvis")):
+                first[n] = poses.arc(whole[up] @ self.bones.turns[n][:, 0], turns[n][:, 0]).as_matrix().reshape(3, 3) @ whole[up]
+                twist[n] = Rotation.from_matrix(whole[n] @ first[n].T).as_rotvec() @ turns[n][:, 0]
+            for n, down in ((s + "Forearm", s + "Hand"), (s + "Calf", s + "Foot")):
+                last = poses.arc(whole[down] @ self.bones.turns[n][:, 0], turns[n][:, 0]).as_matrix().reshape(3, 3) @ whole[down]
+                twist[n] = Rotation.from_matrix(last @ first[n].T).as_rotvec() @ turns[n][:, 0]
+        out = np.zeros_like(self.pos)
+        for i, n in enumerate(NAMES):
+            m = self.weights[:, i] > 0
+            q = (self.pos[m] - self.bones.at[n]) @ first[n].T
+            if abs(twist[n]) > 1e-3:
+                u, _ = beside(self.pos[m], *self.bones.ends(n))
+                u = smoothstep(0, 1, u) if n.endswith(("UpperArm", "Thigh")) else u
+                q = Rotation.from_rotvec(turns[n][:, 0] * (twist[n] * u)[:, None]).apply(q)
+            out[m] += self.weights[m, i : i + 1] * (q + at[n])
+        return self.healed(self.with_relief(out))
+
+    def with_relief(self, bent, steps=12):
+        """Smooths what bending broke, and puts the folds of the scan back on top: Mancewicz et al. 2014, "Delta Mush"."""
+        mean, next_ = mixer(self.tris, len(bent)), np.zeros(len(bent), int)
+        next_[self.tris.ravel()] = np.roll(self.tris, -1, 1).ravel()
+
+        def smooth(p):
+            for _ in range(steps):
+                p = p + (mean @ p - p) * 0.6
+            n = normals(p, self.tris)
+            t = p[next_] - p
+            t = unit(t - n * np.sum(t * n, 1, keepdims=True))
+            return p, np.stack([t, np.cross(n, t), n], 2)
+
+        before, turned = smooth(self.pos)
+        relief = np.einsum("vab,va->vb", turned, self.pos - before)
+        after, turned = smooth(bent)
+        return after + np.einsum("vab,vb->va", turned, relief)
+
+    def healed(self, p, rings=5, steps=40):
+        """Smooths the patches and the rims around them."""
+        vertices, tris = self.scanned
+        share = np.zeros(len(p))
+        share[vertices:] = 1
+        share[np.unique(self.tris[tris:])] = 1
+        share[self.skin] = 0
+        mean = mixer(self.tris, len(p))
+        for _ in range(rings):
+            share = np.maximum(share, mean @ share)
+        share = smoothstep(0.05, 0.8, share)[:, None] * 0.6
+        for _ in range(steps):
+            p = p + share * (mean @ p - p)
+        return p
+
+
+# --- Poses
+
+
+class Pose:
+    """The bones of someone in tools/honore_people.py, with limbs as long as those of the scan."""
+
+    def __init__(self, bones, pose, standing):
+        self.pose, at = pose, bones.at
+        clip = poses.Clip(CLIPS / f"{pose['base']}.gltf")
+        keys = np.arange(0, len(clip.times), poses.STEP)
+        self.key = int(np.argmin(np.abs(np.linspace(0, clip.times[-1], len(keys)) - pose["time"])))
+        now = poses.Body(clip, keys[self.key : self.key + 1])
+        ratio = lambda a, b: float(np.linalg.norm(at[a] - at[b]) / np.linalg.norm(now[a][0] - now[b][0]))
+        wide = float(np.linalg.norm(at["L UpperArm"] - at["R UpperArm"]) / 0.42)
+        self.lengths = {n: float(bones.size) for n in ("Spine", "Spine1", "Spine2")} | {"Neck": ratio("Neck", "Spine2"), "Head": ratio("Head", "Neck")}
+        for s in ("L ", "R "):
+            self.lengths |= {s + "Clavicle": wide, s + "UpperArm": wide}
+            for a, b in (("UpperArm", "Forearm"), ("Forearm", "Hand"), ("Thigh", "Calf"), ("Calf", "Foot"), ("Foot", "Toe0")):
+                self.lengths[s + b] = ratio(s + a, s + b)
+        self.body, _ = poses.shape(clip, keys, pose, self.lengths)
+        self.at = {n: self.body[n][self.key] for n in self.body.index}
+        turns = {n: self.body.facing(n).as_matrix()[self.key] @ standing[n].T for n in TRUNK + ("Neck", "Head")}
+        self.turns = limbs(self.at, turns, {s: [v[self.key] for v in self.body.palm(s)] for s in "LR"})
+
+
+def posed(bones, pose, standing, hold):
+    """A hand that holds something beside another part stays there, and its arm reaches for it."""
+    out = Pose(bones, pose, standing)
+    for _ in range(3 if hold else 0):
+        pose = copy.deepcopy(pose)
+        _, _, back = poses.to_rig(pose)
+        for s, to in hold.items():
+            turn = out.turns[to] @ bones.turns[to].T
+            key = {"L": "left", "R": "right"}[s]
+            hand = turn @ bones.turns[f"{s} Hand"]
+            way = lambda d: back(d) - back(np.zeros(3))
+            pose[key] = pose.get(key, {}) | {"at": back(out.at[to] + turn @ (bones.at[f"{s} Hand"] - bones.at[to])), "fingers": way(hand[:, 0]), "palm": way(hand[:, 1]), "curl": 0}
+        out = Pose(bones, pose, standing)
+    return out
+
+
+# --- Dyes. They change the light of a picture, which is linear.
+
+
+def cloth(b, parts):
+    """Where the picture shows cloth of some parts."""
+    of = np.where(b.part < 0, I("Spine2"), b.part)
+    return b.drawn(np.isin(of, [I(n) for n in parts]) & ~b.skin & ~b.hair, WIDE, 6)[0] > 0.5
+
+
+def without_gaps(m, wide):
+    """Closes gaps up to twice as wide."""
+    a = np.pad(ndimage.distance_transform_edt(~m) <= wide, wide + 2, mode="edge")
+    return ndimage.distance_transform_edt(a)[wide + 2 : -wide - 2, wide + 2 : -wide - 2] > wide
+
+
+def soft(a, m, wide):
+    """The mean of what is around each place, out of `m` alone."""
+    return ndimage.gaussian_filter(np.where(m, a, 0).astype(np.float32), wide) / np.maximum(ndimage.gaussian_filter(m.astype(np.float32), wide), 1e-3)
+
+
+def painted(light, where, shade, color):
+    share = ndimage.gaussian_filter(where.astype(np.float32), 1.0)[..., None]
+    return light * (1 - share) + share * shade[..., None] * np.array(color, np.float32)
+
+
+UPPER = TRUNK + ("Neck", "L UpperArm", "R UpperArm", "L Forearm", "R Forearm")
+
+
+def gray_jacket(b, light):
+    """A green jacket becomes gray, without the letters on it."""
+    lum = light.mean(2)
+    green = cloth(b, UPPER + ("L Thigh", "R Thigh")) & (light[..., 1] > 1.25 * light[..., 0]) & (lum > 0.006)
+    green = ndimage.binary_opening(green, iterations=3)
+    jacket = green | (without_gaps(green, 42) & cloth(b, UPPER))
+    grain = ndimage.gaussian_filter(np.random.default_rng(0).normal(size=lum.shape).astype(np.float32), 1.0)
+    shade = np.where(jacket & ~green, soft(lum, green, 24) * (1 + 0.5 * grain), lum) / np.median(lum[green])
+    return painted(light, jacket, np.clip(shade, 0.2, 2.2) ** 0.8, (0.052, 0.049, 0.056))
+
+
+def black_top(b, light):
+    """A white top with dark spots becomes black, and brown hair darker."""
+    lum = light.mean(2)
+    white = cloth(b, UPPER + ("L Thigh", "R Thigh", "L Hand", "R Hand")) & (lum > 0.25) & (light.max(2) < 1.35 * light.min(2))
+    white = ndimage.binary_opening(white, iterations=3)
+    top = ndimage.binary_dilation(white, iterations=2) | (without_gaps(white, 45) & cloth(b, UPPER))
+    folds = soft(ndimage.grey_closing(np.where(top, lum, np.median(lum[top])), 41), top, 6)
+    grain = np.where(lum > 0.7 * folds, np.clip(lum / np.maximum(ndimage.gaussian_filter(lum, 3), 1e-3), 0.8, 1.25), 1)
+    light = painted(light, top, np.clip(folds / np.median(folds[top]), 0.25, 1.5) ** 1.6 * grain, (0.026, 0.026, 0.031))
+    share = b.drawn(b.hair, WIDE, 6)[0][..., None]
+    return light * (1 - share * (1 - np.array((0.42, 0.38, 0.40), np.float32)))
+
+
+def hood(b):
+    """The part of a hoodie behind the neck. The cheapest cut between it and the back goes along the crease."""
+    count, p = len(b.tris), b.pos[b.tris]
+    e = np.sort(np.concatenate([b.tris[:, [0, 1]], b.tris[:, [1, 2]], b.tris[:, [2, 0]]]), 1)
+    order = np.lexsort(e.T)
+    e, face = e[order], np.tile(np.arange(count), 3)[order]
+    both = np.nonzero((e[1:] == e[:-1]).all(1))[0]
+    x, y, long = face[both], face[both + 1], np.linalg.norm(b.pos[e[both, 0]] - b.pos[e[both, 1]], axis=1)
+    out, middle = unit(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])), p.mean(1)
+    way = unit(middle[y] - middle[x])
+    crease = np.clip(np.sum(way * (out[x] - out[y]), 1), 0, None)
+    cost = long * (0.005 + np.exp(-crease / 0.08))
+    at, part = (middle - b.bones.at["Neck"]) @ b.bones.turns["Spine2"], b.part[b.tris[:, 0]]
+    back = (part == I("Spine2")) & ~b.skin[b.tris].any(1)
+    inside = back & (at[:, 2] < -0.06) & (np.abs(at[:, 0]) < 0.05) & (np.abs(at[:, 1] + 0.035) < 0.065)
+    around = np.isin(part, [I(n) for n in ("Spine2", "Neck", "L UpperArm", "R UpperArm")]) & ~b.skin[b.tris].any(1)
+    outside = ~inside & (~around | (at[:, 1] < -0.26) | ((at[:, 2] > 0.05) & (at[:, 1] < -0.10)) | (np.abs(at[:, 0]) > 0.21))
+    inside, outside = np.nonzero(inside)[0], np.nonzero(outside)[0]
+    pull, much = np.maximum(cost / cost.mean() * 200, 1), 10**8
+    a = np.concatenate([x, y, np.full(len(inside), count), outside])
+    c = np.concatenate([y, x, inside, np.full(len(outside), count + 1)])
+    flow = sparse.csr_matrix((np.concatenate([pull, pull, np.full(len(inside) + len(outside), much)]).astype(np.int32), (a, c)), (count + 2, count + 2))
+    left = flow - maximum_flow(flow, count, count + 1).flow
+    left.data[left.data < 0] = 0
+    left.eliminate_zeros()
+    reached = np.zeros(count + 2, bool)
+    reached[breadth_first_order(left, count, return_predecessors=False)] = True
+    share = np.bincount(b.tris.ravel(), np.repeat(reached[:count], 3), len(b.pos)) / np.maximum(np.bincount(b.tris.ravel(), minlength=len(b.pos)), 1)
+    mean = mixer(b.tris, len(b.pos))
+    for _ in range(4):
+        share = mean @ share
+    return share > 0.5
+
+
+def gray_hoodie(b, light):
+    """A black hoodie becomes dark gray, with a hood of light gray. The trousers get the light of their own cloth."""
+    lum, all_ = light.mean(2), cloth(b, UPPER + ("L Thigh", "R Thigh", "L Calf", "R Calf"))
+    shade = np.clip(lum / np.median(lum[all_]), 0.4, 2.0)
+    light = painted(light, all_, shade**0.6, (0.030, 0.030, 0.034))
+    return painted(light, b.drawn(hood(b), WIDE, 6)[0] > 0.5, shade**0.5, (0.27, 0.27, 0.29))
+
+
+def slate_shirt(b, light):
+    """A blue shirt fades to a dark gray, and light jeans become dark."""
+    lum = light.mean(2)[..., None]
+    light = np.where(cloth(b, UPPER)[..., None], (light * 0.35 + lum * np.array((0.62, 0.65, 0.70), np.float32)) * 0.62, light)
+    jeans = cloth(b, ("Pelvis", "L Thigh", "R Thigh"))[..., None] & (lum > 0.12) & (light[..., 2:] > light[..., :1])
+    return np.where(jeans, light * np.array((0.30, 0.36, 0.45), np.float32), light)
+
+
+def recolored(light, where, color):
+    """Cloth in another color, with the light and dark that it has."""
+    lum = light.mean(2)
+    return painted(light, ndimage.binary_opening(where, iterations=2), np.clip(lum / np.median(lum[where]), 0.3, 2.0), color)
+
+
+def black_shirt(b, light):
+    """An orange shirt becomes black. Hair from below the top of the head goes there."""
+    light = recolored(light, cloth(b, UPPER + ("L Thigh", "R Thigh")) & (light[..., 0] > 1.2 * light[..., 2]), (0.03, 0.03, 0.038))
+    below = b.pos[:, 1].max() - b.pos[:, 1]
+    top, near = (b.drawn(m & b.hair, WIDE, 6)[0] > 0.5 for m in (below < 0.035, (below > 0.045) & (below < 0.09)))
+    lum = light.mean(2)
+    return painted(light, top, np.clip(lum / np.median(lum[top]), 0.5, 1.7), np.median(light[near], 0))
+
+
+def gray_top(b, light):
+    """A purple top becomes gray."""
+    red, green, blue = np.moveaxis(light, 2, 0)
+    return recolored(light, (blue > 1.6 * green) & (red > 1.15 * green) & (blue > 0.1), (0.09, 0.10, 0.13))
+
+
+def navy(b, light):
+    """A blue sweater becomes a darker one."""
+    return recolored(light, (light[..., 2] > 1.25 * light[..., 0]) & (light[..., 2] > 0.03), (0.035, 0.055, 0.13))
+
+
+# --- Who sits where
+
+# The bright green handles that people hold for the scanner.
+HANDLE = lambda c: c[:, 1] > 1.1 * c[:, 0]
+GUESTS = {
+    "hood": Guest("HSR0161-Body-012", gray_hoodie),
+    "shirt": Guest("HSR0040-Body-086", slate_shirt, armpit=0.62, drops=HANDLE, glasses=True),
+    "cap": Guest("HSR0042-Body-008", gray_jacket, hold={"R": "Head"}),
+    "black": Guest("HSR0028-Body-028", black_top),
+    "green": Guest("HSR0015-Body-032", drops=HANDLE),
+    "blond": Guest("HSR0112-Body-065", hold={"R": "Head"}, drops=HANDLE),
+    "gray": Guest("HSR0023-Body-042", armpit=0.62, drops=HANDLE),
+    "tank": Guest("HSR0027-Body-053", black_shirt, armpit=0.62, drops=HANDLE, stub=0.03),
+    "specs": Guest("HSR0102-Body-042", gray_top, armpit=0.62, drops=HANDLE),
+    "dark": Guest("HSR0042-Body-011", drops=HANDLE),
+    "hat": Guest("HSR0015-Body-015", drops=HANDLE),
+    "long": Guest("HSR0028-Body-058", drops=HANDLE),
+    "lady": Guest("HSR0112-Body-045", drops=HANDLE),
+    "puffer": Guest("HSR0023-Body-017", navy, drops=HANDLE),
+    "bun": Guest("HSR0081-Body-020", drops=HANDLE),
+}
+
+
+def write(b, pos, pose, folder, name, given):
+    """Writes the figure and its bones, as they are in the pose."""
+    bones = [{k: v for k, v in given["nodes"][j].items() if k != "mesh"} for j in given["skins"][0]["joints"]]
+    above = {c: i for i, n in enumerate(bones) for c in n.get("children", [])}
+    names, places = [n["name"] for n in bones], np.tile(np.eye(4), (len(bones), 1, 1))
+    for i, n in enumerate(bones):
+        if n["name"] in pose.lengths:
+            n["translation"] = [v * pose.lengths[n["name"]] for v in n["translation"]]
+        if n["name"] in pose.body.index:
+            places[i, :3, :3], places[i, :3, 3] = pose.body.facing(n["name"]).as_matrix()[pose.key], pose.at[n["name"]]
+        else:
+            places[i, :3, :3], places[i, :3, 3] = Rotation.from_quat(n.get("rotation", [0, 0, 0, 1])).as_matrix(), n.get("translation", [0, 0, 0])
+            places[i] = places[above[i]] @ places[i]
+
+    to = folder / name
+    to.mkdir(parents=True, exist_ok=True)
+    picture = scans.with_darks(scans.unlit(b.picture, scans.map_of(b.guest.scan, "light")))
+    if b.guest.dye:
+        light = b.guest.dye(b, (np.asarray(picture).astype(np.float32) / 255) ** 2.2)
+        picture = Image.fromarray((np.clip(light, 0, 1) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8))
+    gloss, mask = (scans.map_of(b.guest.scan, kind) for kind in ("gloss", "mask"))
+    picture, gloss, mask = b.laid_out((picture, gloss, mask))
+    to_dds(picture, to / "color.dds", "bc7", True)
+    to_dds(gloss.resize((WIDE // 2, WIDE // 2), Image.BOX), to / "gloss.dds", "bc5", False)
+    mask.resize((WIDE // 4, WIDE // 4), Image.BOX).save(to / "mask.png")
+
+    g = Gltf("tools/seated.py")
+    g.g |= {
+        "extensionsUsed": ["MSFT_texture_dds", "MSFT_lod"],
+        "images": [{"uri": "color.dds"}, {"uri": "gloss.dds"}],
+        "textures": [{"extensions": {"MSFT_texture_dds": {"source": i}}} for i in (0, 1)],
+        "materials": [{"name": f"{name}_body", "doubleSided": True, "extras": {"layer": "body", "gloss": {"index": 1}}, "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0.0, "roughnessFactor": 0.8}}],
+    }
+    pairs, tris = np.unique(np.stack([b.tris.ravel(), b.corners.ravel()], 1), axis=0, return_inverse=True)
+    tris, uv, nor = tris.reshape(-1, 3), b.uv[pairs[:, 1]], normals(pos, b.tris)[pairs[:, 0]]
+    top = np.argsort(-b.weights, 1)[:, :4]
+    share = np.take_along_axis(b.weights, top, 1)
+    share /= share.sum(1, keepdims=True)
+    bone, at = np.array([names.index(n) for n in NAMES]), pos[pairs[:, 0]]
+    joints, weights = bone[top][pairs[:, 0]].astype(np.uint16), share[pairs[:, 0]]
+
+    def level(share, most_off):
+        used, index = np.unique(props.simplified(props.Part(None, at, nor, uv, tris), share, most_off).tris, return_inverse=True)
+        p, n, t, index = at[used], nor[used], uv[used], index.reshape(-1, 3)
+        return {
+            "attributes": {
+                "POSITION": g.floats(p, "VEC3", {"min": p.min(0).tolist(), "max": p.max(0).tolist()}),
+                "NORMAL": g.floats(n, "VEC3"),
+                "TANGENT": g.floats(tangents(p, n, t, index), "VEC4"),
+                "TEXCOORD_0": g.floats(t, "VEC2"),
+                "JOINTS_0": g.add(joints[used], "VEC4", 5123),
+                "WEIGHTS_0": g.floats(weights[used], "VEC4"),
+            },
+            "indices": g.add(index.astype(np.uint32).ravel(), "SCALAR", 5125),
+            "material": 0,
+        }
+
+    meshes = [[level(*l)] for l in LEVELS]
+    if b.guest.glasses:
+        g.g["materials"].append({"name": "shades", "doubleSided": True, "pbrMetallicRoughness": {"baseColorFactor": [0.006, 0.008, 0.016, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.06}})
+        sheet = Bag()
+        sheet.sheet("shades", wear.shades(np.zeros(3)))
+        at, nor, uv, tris = sheet.merged()["shades"]
+        turn = pose.turns["Head"]
+        eyes = pose.at["Head"] + turn @ b.bones.turns["Head"].T @ (b.bones.eyes - b.bones.at["Head"])
+        at, nor = at @ turn.T + eyes, nor @ turn.T
+        joints = np.zeros((len(at), 4), np.uint16)
+        joints[:, 0] = names.index("Head")
+        glasses = {
+            "attributes": {
+                "POSITION": g.floats(at, "VEC3", {"min": at.min(0).tolist(), "max": at.max(0).tolist()}),
+                "NORMAL": g.floats(nor, "VEC3"),
+                "TANGENT": g.floats(tangents(at, nor, uv, tris), "VEC4"),
+                "TEXCOORD_0": g.floats(uv, "VEC2"),
+                "JOINTS_0": g.add(joints, "VEC4", 5123),
+                "WEIGHTS_0": g.floats(np.tile([1.0, 0, 0, 0], (len(at), 1)), "VEC4"),
+            },
+            "indices": g.add(tris.astype(np.uint32).ravel(), "SCALAR", 5125),
+            "material": 1,
+        }  # fmt: skip
+        for m in meshes:
+            m.append(glasses)
+    g.g["meshes"] = [{"primitives": m} for m in meshes]
+    g.g["skins"] = [{"joints": list(range(len(bones))), "inverseBindMatrices": g.floats(np.linalg.inv(places).transpose(0, 2, 1).reshape(-1, 16), "MAT4")}]
+    figures = [{"name": f"{name}_{i}" if i else name, "mesh": i, "skin": 0} for i in range(len(meshes))]
+    figures[0]["extensions"] = {"MSFT_lod": {"ids": [len(bones) + i for i in range(1, len(meshes))]}}
+    g.g["nodes"], g.g["scene"] = bones + figures, 0
+    g.g["scenes"] = [{"nodes": [0, len(bones)]}]
+    g.save(to / f"{name}.gltf")
+    return [g.g["accessors"][m[0]["indices"]]["count"] // 3 for m in meshes]
+
+
+def seat(p, folder):
+    """Makes the figure and the clip of one of the people of tools/honore_people.py."""
+    guest = GUESTS[p["name"]]
+    b = Body(guest)
+    b.find_parts()
+    b.cut()
+    b.weigh()
+    rig = "Female_Adult_02" if "Female" in p["figure"] else "Male_Adult_02"
+    given, _, read = load_gltf(ROOT / f"assets/people/{rig}/{rig}.gltf")
+    rest = np.linalg.inv(read(given["skins"][0]["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1).astype(float))
+    standing = {given["nodes"][j]["name"]: rest[i, :3, :3] for i, j in enumerate(given["skins"][0]["joints"])}
+    pose = posed(b.bones, p["pose"], standing, guest.hold)
+    pos = b.bent(pose.at, pose.turns)
+    counts = write(b, pos, pose, folder, p["figure"], given)
+    poses.make(pose.pose, CLIPS, folder / "clips" / f"{p['clip']}.gltf", pose.lengths)
+    return f"seated {p['name']}: {counts} triangles of {guest.scan}"
+
+
+def make(people, folder):
+    with futures.ProcessPoolExecutor(4) as pool:
+        for line in pool.map(seat, people, [folder] * len(people)):
+            print(line, flush=True)
+
+
+if __name__ == "__main__":
+    from honore_people import PLACED
+
+    make([p for p in PLACED if p["name"] in (sys.argv[1:] or GUESTS)], ROOT / "assets/honore/people")

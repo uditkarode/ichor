@@ -189,7 +189,10 @@ def look(body, goal, tilt):
     body.rotate("Head", Rotation.from_rotvec(now * (roll * 0.8 + np.radians(tilt))))
 
 
-def shape(clip, keys, pose):
+def shape(clip, keys, pose, lengths=None):
+    """`lengths` makes bones longer by a factor, by their names."""
+    for name, by in (lengths or {}).items():
+        clip.move[:, clip.names.index(name)] *= by
     point, way, _ = to_rig(pose)
     lean = np.zeros(3)
 
@@ -226,10 +229,10 @@ def shape(clip, keys, pose):
     return body, lean
 
 
-def make(pose, clips, out):
+def make(pose, clips, out, lengths=None):
     """Writes the clip of a pose, and returns places of the moment `time`, for which its head is where it should be."""
     clip = Clip(clips / f"{pose['base']}.gltf")
-    body, lean = shape(clip, np.arange(0, len(clip.times), STEP), pose)
+    body, lean = shape(clip, np.arange(0, len(clip.times), STEP), pose, lengths)
     g = people.Gltf("tools/poses.py")
     g.g["nodes"] = [{k: v for k, v in n.items() if k != "mesh"} for n in clip.nodes]
     times = np.linspace(0, clip.times[-1], body.at.shape[1])
