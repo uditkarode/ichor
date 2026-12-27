@@ -327,8 +327,9 @@ KERNEL(share_paths) {
     for (uint k = 0u; k < PAIRS; k++) {
         Shift s = none;
         uint j = x.t >= 0.0f ? partner(F, px, k) : NO_HIT;
-        // Where both have long pasts, one partner is enough.
-        if (k > 0u && j != NO_HIT && min(path_count(r), tag_count(F.paths_shared[j].tag)) >= RICH_PATHS) j = NO_HIT;
+        // Where both have long pasts, one partner every other frame is enough. Both have to come to the same answer.
+        bool rest = k > 0u || (j != NO_HIT && ((hash1(min(at, j)) + F.frame) & 1u) != 0u);
+        if (rest && j != NO_HIT && min(path_count(r), tag_count(F.paths_shared[j].tag)) >= RICH_PATHS) j = NO_HIT;
         if (j != NO_HIT && j != at) {
             Pixel y = F.surfaces[j];
             if (compatibility(x, y) > 0.05f) {
