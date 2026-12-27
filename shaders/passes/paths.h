@@ -150,10 +150,12 @@ KERNEL_LINE(find_paths) {
 KERNEL_LINE(explore_paths) {
     if (px.x >= F.lists[LIST_EXPLORE].count) return;
     uint at = list_get(F, LIST_EXPLORE, px.x);
+    uint rng = F.pending[at].rng;
+    float3 sun, sunless = explore(F, float3(F.pending[at].p), unpack_direction(F.pending[at].n), rng, sun);
+    // Read after the rays, which are slower the more a shader holds on to.
     Pending w = F.pending[at];
     Pixel x = F.pixels[at];
-    uint rng = w.rng;
-    float3 n = unpack_direction(w.n), sun, sunless = explore(F, float3(w.p), n, rng, sun);
+    float3 n = unpack_direction(w.n);
     cache_add(F, float3(w.p), n, tame(F, sunless + sun), tame(F, sunless), rng);
     float3 light = tame(F, unpack_color(w.white).rgb * sunless + unpack_color(w.sunny).rgb * 4.0f * sun);
     float3 v = normalize(F.camera_position - float3(x.p)), dir = normalize(float3(w.p) - float3(x.p));
