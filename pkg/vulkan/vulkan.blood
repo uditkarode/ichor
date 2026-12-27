@@ -33,6 +33,7 @@ priv const IMAGE_READ: u32 = 7
 priv const IMAGE_WRITE: u32 = 8
 /// Scratch memory for acceleration structures begins at a multiple of this.
 priv const SCRATCH_ALIGN: u64 = 256
+priv fn aligned(address: u64) -> u64 { (address + SCRATCH_ALIGN - 1) / SCRATCH_ALIGN * SCRATCH_ALIGN }
 priv const MESH: u32 = 1
 priv const SCENE: u32 = 0
 
@@ -468,7 +469,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         }
         d = s.desk()
         let scratch = s.buffer(mut d, largest + SCRATCH_ALIGN, [IN_CARD, 0], BUFFER_USES)?
-        let scratch_at = (scratch.address + SCRATCH_ALIGN - 1) / SCRATCH_ALIGN * SCRATCH_ALIGN
+        let scratch_at = aligned(scratch.address)
         let commands = s.uploads(mut d)
         first = 0
         for i in 0..parts.len() {
@@ -492,8 +493,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let d = s.desk()
         let p = s.plan_mesh(mut d, MAY_CHANGE | FAST_TRACE, geometries, 0)
         let t = s.new_tree(mut d, MESH, p.sizes.structure)?
-        let scratch = s.buffer(mut d, std.num.max(p.sizes.scratch, p.sizes.refit) + SCRATCH_ALIGN, [IN_CARD, 0], BUFFER_USES)?
-        t.scratch = (scratch.address + SCRATCH_ALIGN - 1) / SCRATCH_ALIGN * SCRATCH_ALIGN
+        let scratch = s.buffer(mut d, p.sizes.refit + SCRATCH_ALIGN, [IN_CARD, 0], BUFFER_USES)?
+        t.scratch = aligned(scratch.address)
         t.count = geometries.len().to_u32()
         let size = std.mem.size_of<TriangleGeometryInfo>() * geometries.len()
         t.geometries = Sys.allocate(1, size)
@@ -501,12 +502,15 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let b: AccelBuild = load(p.build)
         for i in 0..size / 8 { store(t.geometries + i * 8, load<u64>(b.geometries + i * 8)) }
         for i in 0..geometries.len() * 2 { store(t.ranges + i * 8, load<u64>(p.ranges + i * 8)) }
+        let room = s.buffer(mut d, p.sizes.scratch + SCRATCH_ALIGN, [IN_CARD, 0], BUFFER_USES)?
         let commands = s.uploads(mut d)
-        s.build(mut d, commands, p, t, t.scratch)
-        ichor.gpu.Accel { raw: record(t), handle: t.address }
+        s.build(mut d, commands, p, t, aligned(room.address))
+        s.flush(mut d)
+        s.drop_buffer(room)
+        ichor.gpu.Accel { raw: record(t), handle: t.address, room: p.sizes.scratch + SCRATCH_ALIGN }
     }
 
-    fn bend_meshes(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], fresh: u64, timer: u64) {
+    fn bend_meshes(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], fresh: u64, room: ichor.gpu.Buffer, timer: u64) {
         if meshes.len() == 0 { return }
         let s: State = load(dev.raw)
         let d = s.desk()
@@ -519,7 +523,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
             let anew = i == fresh
             store(builds + i * std.mem.size_of<AccelBuild>(), AccelBuild {
                 level: MESH, flags: MAY_CHANGE | FAST_TRACE, mode: if anew { 0 } else { 1 }, from_: if anew { 0 } else { t.structure }, to: t.structure
-                count: t.count, geometries: t.geometries, scratch: t.scratch
+                count: t.count, geometries: t.geometries, scratch: if anew { aligned(room.address) } else { t.scratch }
             })
             store(ranges + i * 8, t.ranges)
         }
@@ -539,7 +543,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let p = s.plan(mut d, SCENE, FAST_TRACE, geometry, [count])
         let t = s.new_tree(mut d, SCENE, p.sizes.structure)?
         let scratch = s.buffer(mut d, p.sizes.scratch + SCRATCH_ALIGN, [IN_CARD, 0], BUFFER_USES)?
-        t.scratch = (scratch.address + SCRATCH_ALIGN - 1) / SCRATCH_ALIGN * SCRATCH_ALIGN
+        t.scratch = aligned(scratch.address)
         t.count = count
         t.placements = instances.address
         t.rows = rows.address

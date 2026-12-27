@@ -1237,7 +1237,7 @@ priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gp
     ichor.gpu.Gpu.end_pass(pass, r.dev)
     r.steps.push("bend")
     if b.meshes.len() == 0 { return }
-    ichor.gpu.Gpu.bend_meshes(w.cmd, r.dev, b.meshes, b.fresh, r.steps.len())
+    ichor.gpu.Gpu.bend_meshes(w.cmd, r.dev, b.meshes, b.fresh, r.world.room, r.steps.len())
     r.steps.push("bend_meshes")
 }
 

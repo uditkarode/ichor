@@ -80,6 +80,8 @@ pub struct World {
     vessel_words: ichor.gpu.Buffer
     priv texture_list: Vec<ichor.gpu.Texture>
     priv meshes: Vec<ichor.gpu.Accel>
+    /// Where one of the structures that bend is built anew.
+    room: ichor.gpu.Buffer
 }
 
 /// One level of detail of a figure: its movers, those that move as one piece with their bone, its vertices among all that
@@ -768,6 +770,9 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         meshes.push(a)
     }
     ichor.gpu.Gpu.free_buffer(dev, transform_buffer)
+    let largest: u64 = 16
+    for m in meshes { largest = std.num.max(largest, m.room) }
+    let room = ichor.gpu.Gpu.new_buffer(dev, largest, .Private)?
 
     let placements: Vec<u32> = []
     for g in 0..kinds.len() {
@@ -838,6 +843,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         edges: (edges.x, edges.z, 1.0 / (edges.step * ichor.scene.EDGES_SIDE.to_f32()))
         texture_list: list
         meshes
+        room
     }
 }
 

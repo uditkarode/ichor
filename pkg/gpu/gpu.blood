@@ -57,8 +57,8 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
 @derive(Copy, Eq) pub struct Shaders { pub raw: u64 }
 /// `tests` is what a backend needs to run the `tests` of `new_ray_pipeline`.
 @derive(Copy, Eq) pub struct Pipeline { pub raw: u64 = 0, pub tests: u64 = 0 }
-/// The storage of an acceleration structure, and what is needed to refit it.
-@derive(Copy, Eq) pub struct Accel { pub raw: u64 = 0, pub handle: u64 = 0, pub scratch: u64 = 0, pub descriptor: u64 = 0 }
+/// The storage of an acceleration structure, and what is needed to refit it. `room` is how many bytes a build of it needs.
+@derive(Copy, Eq) pub struct Accel { pub raw: u64 = 0, pub handle: u64 = 0, pub scratch: u64 = 0, pub descriptor: u64 = 0, pub room: u64 = 0 }
 @derive(Copy, Eq) pub struct Cmd { pub raw: u64 = 0, pub pool: u64 = 0 }
 @derive(Copy, Eq) pub struct Pass { pub raw: u64 }
 @derive(Copy, Eq) pub struct Denoiser { pub raw: u64 = 0 }
@@ -194,9 +194,9 @@ pub service Gpu {
     fn build_meshes(dev: Device, geometries: [TriangleGeometry], parts: [u32]) -> Vec<Accel> fails { GpuError }
     /// One structure over triangles whose vertices change, as they are now.
     fn new_bending_mesh(dev: Device, geometries: [TriangleGeometry]) -> Accel fails { GpuError }
-    /// Fits such structures to their vertices again. The one at `fresh` is built anew, which makes rays faster. `timer` is
-    /// that of a pass, as in `begin_pass`.
-    fn bend_meshes(cmd: Cmd, dev: Device, meshes: [Accel], fresh: u64, timer: u64)
+    /// Fits such structures to their vertices again. The one at `fresh` is built anew in `room`, which makes rays
+    /// faster. `timer` is that of a pass, as in `begin_pass`.
+    fn bend_meshes(cmd: Cmd, dev: Device, meshes: [Accel], fresh: u64, room: Buffer, timer: u64)
     /// A structure over instances. `instances` holds 16 words for each: the x, y and z axes
     /// and the translation, then options, the mask that rays test, an offset and the index of the mesh.
     fn new_scene_accel(dev: Device, meshes: [Accel], instances: Buffer, count: u32) -> Accel fails { GpuError }
