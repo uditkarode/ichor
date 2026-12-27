@@ -928,9 +928,9 @@ def furniture(s):
         s.prop(name, (x, place, z), turn)
     for shape, drink, level, size, x, z in (
         ("wine_glass", "water", 0.147, 1.25, 1.270, -4.08), ("wine_glass", "water", 0.147, 1.25, 1.236, -3.87), ("wine_glass", "redwine", 0.144, 1.25, 1.336, -3.87), ("wine_glass", "redwine", 0.146, 1.25, 1.435, -4.06), ("bottle", "water", 0.150, 1.2, 1.52, -3.97),
-        ("bottle", "water", 0.093, 1.2, -0.918, -2.725), ("wine_glass", "water", 0.122, 1.2, -0.868, -2.612), ("wine_glass", "redwine", 0.128, 1.2, -0.80, -2.98), ("wine_glass", None, None, 1.2, -0.90, -2.90),
+        ("bottle", "water", 0.093, 1.2, -0.918, -2.725), ("wine_glass", "water", 0.122, 1.2, -0.868, -2.612), ("wine_glass", "redwine", 0.128, 1.2, -0.765, -3.00), ("wine_glass", None, None, 1.2, -0.86, -2.93),
         ("beer_glass", "beer", 0.121, 1.1, -0.835, -4.725), ("wine_glass", None, None, 1.2, -0.94, -4.55), ("wine_glass", None, None, 1.2, -0.955, -5.80), ("bottle", "water", 0.120, 1.15, -0.895, -5.765), ("beer_glass", "beer", 0.060, 1.1, -0.80, -5.79),
-        ("tumbler", "water", 0.055, 1.4, 1.13, -5.23), ("tumbler", None, None, 1.1, 1.05, -5.35), ("wine_glass", None, None, 1.2, 1.45, -6.6),
+        ("tumbler", "water", 0.055, 1.4, 1.02, -5.33), ("wine_glass", None, None, 1.2, 1.45, -6.6),
         ("wine_glass", None, None, 1.2, 0.80, -8.52), ("wine_glass", None, None, 1.2, 0.87, -8.45), ("wine_glass", "redwine", 0.128, 1.2, 0.95, -8.52), ("wine_glass", None, None, 1.2, 1.00, -8.44), ("wine_glass", None, None, 1.2, 0.93, -8.17), ("bottle", "water", 0.165, 1.15, 1.07, -8.36),
         ("ashtray", None, None, 1.0, -0.775, -2.565), ("ashtray", None, None, 1.0, 1.15, -4.07), ("ashtray", None, None, 1.0, -0.62, -4.72),
     ):
