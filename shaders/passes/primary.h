@@ -109,7 +109,7 @@ KERNEL(primary) {
         float t = h.t + gone;
         x.p = s.p;
         x.t = t;
-        float3 old = place_of_hit_before(F, h, s.p);
+        float3 old = place_of_hit_before(F, h, s.p - s.lift) + s.lift;
         bool moved = (s.flags & MATERIAL_FOLIAGE) == 0u && length(old - s.p) > MOVED_LEAST;
         if (!bent) was = old;
         x.ng = pack_direction(hair ? s.smooth_ : s.ng);

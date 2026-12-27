@@ -2,6 +2,8 @@
 
 struct Surface {
     float3 p;
+    // How far `p` is above the flat triangle.
+    float3 lift;
     // Geometric and shading normal, both on the side that is seen.
     float3 ng, n;
     // The normal without the detail of a texture.

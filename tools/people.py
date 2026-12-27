@@ -43,6 +43,13 @@ DETAILS = ((2, 1), (1, 0), (0, 0))
 # Bones whose skin may be bare. The rest of the body counts as clothes.
 BARE = ("Head", "Neck", "Hand", "Finger", "Forearm", "UpperArm", "Clavicle", "Calf", "Thigh", "Foot", "Spine2")
 FPS = 30
+# What people wear above and below the waist, as shaders/core/fine.h numbers it: 1 is jersey, 2 twill or denim, 3 plain weave,
+# and 0 is leather, or knitwear that is in the textures already.
+CLOTH = {
+    "Business_Female_02": (3, 2), "Business_Male_04": (3, 2), "Business_Male_07": (3, 2), "Chef_Female_01": (2, 2),
+    "Female_Adult_01": (2, 2), "Female_Adult_02": (0, 2), "Female_Adult_07": (0, 2), "Female_Adult_15": (2, 2),
+    "Male_Adult_04": (3, 2), "Male_Adult_05": (2, 2), "Male_Adult_12": (2, 2), "Male_Adult_14": (3, 2),
+}
 # Normal maps whose green points down. In all others it points up.
 GREEN_DOWN = ("f008_head",)
 
@@ -328,8 +335,12 @@ def person(name, files):
                 textures["normal"] = texture(n, label + "_normal", "bc5", False)
             shine = picture(m, "SpecularColor")
             shine = shine.convert("L").resize((size, size), Image.LANCZOS) if shine is not None else Image.new("L", (size, size), 128)
-            both = Image.merge("RGB", (shine, Image.fromarray((mask * 255).astype(np.uint8)), shine))
-            textures["gloss"] = texture(both, label + "_gloss", "bc5", False)
+            above, below = CLOTH.get(name, (1, 2))
+            feet = region(np.array([n.endswith(("Foot", "Toe0")) for n in names]))
+            legs = region(np.array([n.endswith(("Thigh", "Calf")) for n in names]))
+            cloth = np.where(feet + mask > 0.5, 0, np.where(legs > 0.5, below, above)) * (0 if is_head else 85)
+            both = Image.merge("RGB", (shine, *(Image.fromarray(a.astype(np.uint8)) for a in (mask * 255, cloth))))
+            textures["gloss"] = texture(both, label + "_gloss", "bc7", False)
             if is_head:
                 textures["strands"] = texture(strands(rgb, 1.0 - mask, hanging(pos, uv, picked, size), 0.5 if cropped else 1.0), label + "_strands", "bc5", False)
 

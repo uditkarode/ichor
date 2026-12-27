@@ -63,29 +63,53 @@ float person_roughness(Material m, float gloss, float skin) {
     return mix(other, 0.5f - 0.3f * gloss, skin);
 }
 
-// The slope of skin between its pores, which are about a millimeter apart: after Worley 1996.
-float2 pores(float2 p) {
-    float2 cell = floor(p), u = p - cell, near_ = float2(0.0f);
-    float best = 4.0f;
-    for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
-            int2 c = int2(cell) + int2(x, y);
-            uint h = hash1(uint(c.x) * 73856093u ^ uint(c.y) * 19349663u);
-            float2 d = float2(float(x), float(y)) + float2(float(h & 0xffffu), float(h >> 16)) / 65535.0f - u;
-            float d2 = dot(d, d);
-            if (d2 < best) { best = d2; near_ = d; }
-        }
-    }
-    return near_ * exp(-best * 5.0f);
-}
-#define PORES 1100.0f
-#define PORE_SLOPE 0.55f
-
 // Where a point of a leaf is on its plant when there is no wind, in meters.
 float3 leaf_place(FRAME, Instance i, uint instance, uint3 v, float2 bary) {
     if (v.x >= F.first_blown) v = uint3(F.blown[v.x - F.first_blown].from_, F.blown[v.y - F.first_blown].from_, F.blown[v.z - F.first_blown].from_);
     float3 p = float3(F.positions[v.x]) * (1.0f - bary.x - bary.y) + float3(F.positions[v.y]) * bary.x + float3(F.positions[v.z]) * bary.y;
     return p * length(float3(i.x)) + dice4(hash1(instance)).xyz * 97.0f;
+}
+
+// The slope of threads, or of pores where `cloth` is zero. They belong to a place on a person in the pose in which they were
+// modeled, and move with it. `shade` is how much light the threads there get between their neighbors.
+float3 fine_slope(FRAME, uint3 v, float2 bary, float3 e1, float3 e2, uint cloth, OUT(float) shade) {
+    if (v.x >= F.first_bent) v = uint3(F.bent[v.x - F.first_bent].from_, F.bent[v.y - F.first_bent].from_, F.bent[v.z - F.first_bent].from_);
+    float3 p = F.positions[v.x], r1 = float3(F.positions[v.y]) - p, r2 = float3(F.positions[v.z]) - p, slope;
+    p += r1 * bary.x + r2 * bary.y;
+    shade = 1.0f;
+    if (cloth == 0u) slope = pores(p * PORES) * PORE_SLOPE;
+    else {
+        // Cloth is cut so that its threads run along the body and around it.
+        float3 n = abs(cross(r1, r2));
+        bool top = n.y > max(n.x, n.z), flank = n.x > n.z;
+        float per = 1.0f / thread_width(cloth);
+        float2 q = (top ? p.xz : flank ? p.zy : p.xy) * per;
+        float h = thread_height(cloth, q), step_ = 0.08f;
+        float2 d = (h - float2(thread_height(cloth, q + float2(step_, 0.0f)), thread_height(cloth, q + float2(0.0f, step_)))) * (0.22f / step_);
+        slope = top ? float3(d.x, 0.0f, d.y) : flank ? float3(0.0f, d.y, d.x) : float3(d, 0.0f);
+        // Yarn is never even.
+        float yarn = dice4(hash1(uint(int(floor(q.x))) * 73856093u ^ uint(int(floor(q.y / 9.0f))) * 19349663u ^ cloth)).x;
+        shade = (0.55f + 0.9f * h) * (0.9f + 0.2f * yarn);
+    }
+    // The same mix of the triangle's edges as it is now.
+    float a = dot(r1, r1), b = dot(r1, r2), c = dot(r2, r2), x = dot(slope, r1), y = dot(slope, r2), k = 1.0f / max(a * c - b * b, 1e-20f);
+    return e1 * ((x * c - y * b) * k) + e2 * ((y * a - x * b) * k);
+}
+
+// Hanika 2021, "Hacking the Shadow Terminator": how far the smooth surface that the normals of a triangle's corners describe
+// is above its flat one. Light that starts there finds no edges of triangles where it grazes a face.
+float3 smooth_lift(float3 a, float3 e1, float3 e2, float2 bary, float3 na, float3 nb, float3 nc) {
+    return -(na * (min(dot(a, na), 0.0f) * (1.0f - bary.x - bary.y)) + nb * (min(dot(a - e1, nb), 0.0f) * bary.x) + nc * (min(dot(a - e2, nc), 0.0f) * bary.y));
+}
+float3 hit_lift(FRAME, Instance i, uint3 v, float2 bary, float3 e1, float3 e2) {
+    return smooth_lift(e1 * bary.x + e2 * bary.y, e1, e2, bary, normalize(instance_normal(i, unpack_direction(F.vertices[v.x].normal))), normalize(instance_normal(i, unpack_direction(F.vertices[v.y].normal))), normalize(instance_normal(i, unpack_direction(F.vertices[v.z].normal))));
+}
+
+float3 hit_lift(FRAME, Hit h) {
+    Instance i = F.instances[h.instance];
+    uint3 v = triangle_vertices(F, i, h.primitive);
+    float3 p = float3(F.positions[v.x]);
+    return hit_lift(F, i, v, h.bary, instance_vector(i, float3(F.positions[v.y]) - p), instance_vector(i, float3(F.positions[v.z]) - p));
 }
 
 Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
@@ -98,7 +122,8 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     float wa = 1.0f - h.bary.x - h.bary.y;
 
     Surface s;
-    s.p = p0 + e1 * h.bary.x + e2 * h.bary.y;
+    s.lift = (m.flags & MATERIAL_PERSON) != 0u ? hit_lift(F, i, v, h.bary, e1, e2) : float3(0.0f);
+    s.p = p0 + e1 * h.bary.x + e2 * h.bary.y + s.lift;
     float3 area = cross(e1, e2);
     float area2 = length(area);
     s.ng = area / max(area2, 1e-20f);
@@ -125,10 +150,15 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
 
     float3 base = m.base, spec = m.specular;
     float rough = m.roughness, skin = 0.0f;
+    uint cloth = 0u;
     if (m.base_texture != NO_TEXTURE) base *= texture_rgb(F, m.base_texture, at);
     if (m.specular_texture != NO_TEXTURE) {
         float4 x = texture_rgba(F, m.specular_texture, at);
-        if ((m.flags & MATERIAL_PERSON) != 0u) { skin = x.g; rough = person_roughness(m, x.r, skin); }
+        if ((m.flags & MATERIAL_PERSON) != 0u) {
+            skin = x.g;
+            rough = person_roughness(m, x.r, skin);
+            if (is_worn(m) && skin < 0.5f) cloth = uint(x.b * 3.0f + 0.5f);
+        }
         else if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) { rough *= x.g; spec.x *= x.b; }
         else { spec *= x.rgb; rough = 1.0f - (1.0f - rough) * x.a; }
     }
@@ -150,15 +180,9 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     // Both normals turn to the side that is seen.
     if (dot(n, s.ng) < 0.0f) n = -n;
     s.smooth_ = n;
+    if ((m.flags & MATERIAL_PERSON) != 0u) s.ng = n;
     if (m.normal_texture != NO_TEXTURE) {
         float2 xy = texture_rgb(F, m.normal_texture, at).xy * 2.0f - 1.0f;
-        if (skin > 0.5f) {
-            // Pores too small for the pixel make the surface rougher.
-            float per_meter = sqrt(max(at.density, 1e-6f)), wide = fp.width > 0.0f ? fp.width : length(at.dy) / per_meter;
-            float seen = saturate(1.5f - wide * PORES * 0.8f);
-            if (seen > 0.0f) xy += pores(at.uv * (PORES * 0.6f)) * (PORE_SLOPE * seen);
-            rough = sqrt(sqrt(sq(sq(rough)) + sq(PORE_SLOPE * 0.16f * (1.0f - seen))));
-        }
         float3 tt = t - n * dot(n, t);
         float len = length(tt);
         if (len > 1e-6f) {
@@ -166,6 +190,17 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
             float3 bn = cross(n, tt) * side;
             n = normalize(tt * xy.x + bn * xy.y + n * sqrt(saturate(1.0f - dot(xy, xy))));
         }
+    }
+    s.wide = fp.width > 0.0f ? fp.width : max(length(fp.dx), length(fp.dy));
+    if (skin > 0.5f || cloth != 0u) {
+        // What is too small for the pixel makes the surface rougher.
+        float seen = skin > 0.5f ? saturate(1.5f - s.wide * PORES * 0.8f) : saturate(1.6f - s.wide * 0.9f / thread_width(cloth));
+        if (seen > 0.0f) {
+            float shade;
+            n = normalize(n + fine_slope(F, v, h.bary, e1, e2, cloth, shade) * seen);
+            s.diffuse *= mix(1.0f, shade, seen);
+        }
+        rough = sqrt(sqrt(sq(sq(rough)) + sq(skin > 0.5f ? PORE_SLOPE * 0.16f : 0.2f) * (1.0f - seen)));
     }
     s.roughness = clamp(rough, 0.03f, 1.0f);
     // A shading normal that faces away from the viewer would show black edges, so it is bent back.
@@ -204,7 +239,6 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
             s.strand = normalize(s.strand + s.smooth_ * (clamp(apart * 0.25f, -0.3f, 0.3f) + (clear_ < 0.75f ? 1.4f : 0.0f)));
         }
     }
-    s.wide = fp.width > 0.0f ? fp.width : max(length(fp.dx), length(fp.dy));
     s.stone = no_stone();
     if (m.stones != NO_TEXTURE) s.stone = stone_at(F, m.stones, at.uv, 0.5f * log2(max(at.density, 1e-12f)) + log2(s.wide));
     if ((m.flags & MATERIAL_CLOTH) != 0u) s.diffuse *= 1.0f - CLOTH_PASSES;

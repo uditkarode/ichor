@@ -52,7 +52,7 @@ Entry skin_entry(FRAME, Surface s, float pixel, INOUT(uint) rng) {
     Hit h;
     if (!trace_closest(F, ray, MASK_SOLID, rng, h) || h.instance < F.first_figure) return e;
     float3 n = hit_normal(F, h);
-    e.p = ray.origin + ray.dir * h.t;
+    e.p = ray.origin + ray.dir * h.t + hit_lift(F, h);
     e.n = smooth_normal(F, h);
     e.weight = min(skin_profile(d, length(e.p - s.p)) / (dot(skin_profile(d, r), pick) * max(abs(dot(n, s.smooth_)), 0.3f)), float3(4.0f));
     return e;
