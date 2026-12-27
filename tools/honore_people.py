@@ -79,14 +79,13 @@ PLACED = [
     someone("back", "Male_Adult_02", (1.62, -4.95), 15, dye=(0.24, 0.29, 0.38), keeps=0.3, head=seen(1408, 790, -5.0), look=(1.75, 0.95, -5.9)),
     someone("tail", "Female_Adult_04", (1.55, -7.35), 150, dye=(0.05, 0.05, 0.06), keeps=0.0, hair=(0.3, 0.25, 0.25), head=seen(1236, 745, -7.2), look=(1.0, 0.9, -8.0)),
     someone("guest", "Male_Adult_16", (1.35, -8.75), -95, dye=(0.40, 0.42, 0.50), keeps=0.2, look=(0.4, 1.1, -8.4)),
-    someone("friend", "Female_Adult_13", (0.62, -9.25), 160, dye=(1.6, 0.5, 0.5), keeps=0.2, look=(0.9, 0.9, -8.4)),
 ]
 
 # People who stand and walk as they were scanned by tools/scans.py: where, and which way they face.
 SCANNED = [
     ("HSR0023-Body-017", (0.92, -6.75), -95),
-    ("HSR0081-Body-004", (-1.86, -9.0), 170),
-    ("HSR0161-Body-015", (-1.42, -9.7), 176),
+    ("HSR0081-Body-004", (-2.02, -9.75), 170),
+    ("HSR0161-Body-015", (-1.56, -10.6), 176),
     ("HSR0027-Body-025", (-1.62, -13.0), 172),
     ("HSR0040-Body-012", (-1.05, -13.8), 186),
     ("HSR0015-Body-009", (-2.10, -19.5), 175),
