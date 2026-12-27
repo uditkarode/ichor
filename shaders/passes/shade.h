@@ -38,6 +38,19 @@ KERNEL_HOLES(find_sun) {
     tex_write(F.sun_far_out, px, float4(far_));
 }
 
+// Neighbors along a strand count more for a pixel with hair than those beside it, which are other strands.
+struct Combed { float2 along; float narrow; };
+Combed combed(FRAME, Pixel x) {
+    Combed c;
+    float3 strand = unpack_direction(x.n);
+    c.along = float2(dot(F.camera_right, strand), -dot(F.camera_up, strand)) / F.size;
+    c.along *= 1.0f / max(length(c.along), 1e-7f);
+    // Where a pixel is wider than a wisp, there is no such order in its neighbors.
+    c.narrow = clamp(1.2f * sq(0.004f / (x.t * F.pixel_angle)), 0.4f, 2.0f);
+    return c;
+}
+float combed_weight(Combed c, float2 off) { return exp(-0.12f * sq(dot(off, c.along)) - c.narrow * sq(off.x * c.along.y - off.y * c.along.x)); }
+
 // The share of the sun that a pixel gets, from its own ray and those of its neighbors on the same surface. The farther away the
 // thing that casts a shadow is, the wider is the shadow's edge, and only pixels within that edge are averaged. `full` says that
 // no shadow is near.
@@ -45,10 +58,8 @@ float sun_around(FRAME, uint2 px, Pixel x, OUT(bool) full) {
     float own = tex_read(F.sun_far, px).x;
     full = false;
     if (own < 0.0f) return 0.0f;
-    // Strands cast their shadows on each other within a pixel or two.
-    if ((pixel_flags(x) & MATERIAL_HAIR) != 0u) return own >= SUN_OPEN ? 1.0f : 0.0f;
     int2 size = int2(F.size);
-    bool open = own >= SUN_OPEN, mixed = false;
+    bool open = own >= SUN_OPEN, mixed = false, hair = (pixel_flags(x) & MATERIAL_HAIR) != 0u;
     float way = open ? 0.0f : own, blocked = open ? 0.0f : 1.0f;
     for (int i = 0; i < 16; i++) {
         int k = i & 7, reach = i < 8 ? 1 : 3;
@@ -59,14 +70,18 @@ float sun_around(FRAME, uint2 px, Pixel x, OUT(bool) full) {
         mixed = mixed || (v >= SUN_OPEN) != open;
         if (v < SUN_OPEN) { way += v; blocked += 1.0f; }
     }
-    full = open && !mixed;
+    // Hair is finer than a pixel.
+    full = open && !mixed && !hair;
     // Edges of up to two pixels are sharper without it.
     float spread = min(2.0f * SUN_RADIUS * (way / blocked) / (x.t * F.pixel_angle) * 0.25f, 2.0f);
+    // How deep a ray starts in hair is up to chance.
+    if (hair) spread = 1.0f;
     if (!mixed || spread < 0.6f) return open ? 1.0f : 0.0f;
     // One over the depth changes evenly over the picture of a plane.
     float3 ng = unpack_direction(x.ng);
     float depth = tex_read(F.depth, px).x, away = dot(float3(x.p) - F.camera_position, ng);
     float2 slope = float2(dot(F.camera_right, ng), -dot(F.camera_up, ng)) * 2.0f / F.size * F.near / (abs(away) < 1e-3f ? 1e-3f : away);
+    Combed c = combed(F, x);
     float sum = 0.0f, weight = 0.0f, all_sum = 0.0f, all = 0.0f, same = 0.0f;
     for (int y = -3; y <= 3; y++) {
         for (int k = -3; k <= 3; k++) {
@@ -75,16 +90,19 @@ float sun_around(FRAME, uint2 px, Pixel x, OUT(bool) full) {
             float v = tex_read(F.sun_far, uint2(p)).x;
             if (v < 0.0f) continue;
             float seen = v >= SUN_OPEN ? 1.0f : 0.0f, w = exp(-0.5f * float(k * k + y * y) / (spread * spread));
+            // Strands beside each other can be in the light and in the shade.
+            if (hair) w = combed_weight(c, float2(float(k), float(y)));
             all_sum += seen * w;
             all += w;
-            if (abs(tex_read(F.depth, uint2(p)).x - depth - dot(slope, float2(float(k), float(y)))) > 0.02f * depth) continue;
+            if (hair ? (pixel_flags(F.pixels[pixel_index(F, uint2(p))]) & MATERIAL_HAIR) == 0u
+                     : abs(tex_read(F.depth, uint2(p)).x - depth - dot(slope, float2(float(k), float(y)))) > 0.02f * depth) continue;
             sum += seen * w;
             weight += w;
             same += 1.0f;
         }
     }
     // Leaves are no planes.
-    return same > 8.0f ? sum / weight : all_sum / all;
+    return hair || same > 8.0f ? sum / weight : all_sum / all;
 }
 
 // The light of a pixel's paths without specks: no color of it is much brighter than in at least two of the pixels around, by
@@ -129,6 +147,32 @@ float3 light_given_off(FRAME, uint2 px) {
     return light;
 }
 
+// The light of a pixel's paths on hair. Strands are finer than pixels and mirror light from all sides, so a pixel's own paths are
+// noise that the denoiser keeps. Other light than the sun's changes little from one strand to the next, so the pixels around
+// share theirs. The brightest ones count no more than the fourth.
+float3 paths_on_hair(FRAME, uint2 px, Pixel x) {
+    Combed c = combed(F, x);
+    float4 light[25];
+    float4 most = float4(0.0f);
+    for (int i = 0; i < 25; i++) {
+        light[i] = float4(0.0f);
+        int2 off = int2(i % 5 - 2, i / 5 - 2), p = int2(px) + off;
+        if (any(p < int2(0)) || any(p >= int2(F.size))) continue;
+        uint j = pixel_index(F, uint2(p));
+        if (F.pixels[j].t < 0.0f || (pixel_flags(F.pixels[j]) & MATERIAL_HAIR) == 0u) continue;
+        float3 l = max(unpack_signed_light(F.paths[j].color), float3(0.0f)) / (unpack_color(F.surfaces[j].diffuse).rgb + unpack_color(F.surfaces[j].f0).rgb + 0.02f);
+        light[i] = float4(l, combed_weight(c, float2(off)));
+        float bright = luminance(l);
+        if (bright > most.x) most = float4(bright, most.xyz);
+        else if (bright > most.y) most = float4(most.x, bright, most.yz);
+        else if (bright > most.z) most = float4(most.xy, bright, most.z);
+        else most.w = max(most.w, bright);
+    }
+    float4 sum = float4(0.0f);
+    for (int k = 0; k < 25; k++) sum += float4(light[k].rgb * min(1.0f, most.w / max(luminance(light[k].rgb), 1e-9f)), 1.0f) * light[k].w;
+    return sum.rgb / max(sum.w, 1e-6f) * (pixel_diffuse(x) + unpack_color(x.f0).rgb + 0.02f);
+}
+
 // Puts the light of a pixel together: what it gives off, the sun, and the paths.
 KERNEL_HOLES(shade) {
     uint at = pixel_index(F, px);
@@ -141,7 +185,8 @@ KERNEL_HOLES(shade) {
         float3 v = normalize(F.camera_position - float3(x.p)), light = max(unpack_signed_light(F.paths[at].color), float3(0.0f));
         Pixel y = F.surfaces[at];
         if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(F, x, v) / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(WHITER_MOST));
-        if (F.own_denoiser == 0u) light = paths_without_specks(F, px, x, light);
+        if ((pixel_flags(x) & MATERIAL_HAIR) != 0u) light = paths_on_hair(F, px, x);
+        else if (F.own_denoiser == 0u) light = paths_without_specks(F, px, x, light);
         paths = light;
         float3 whole = sun_at(F, x.p), sun = whole;
         if (min(whole.x, min(whole.y, whole.z)) > 0.0f) {
@@ -169,7 +214,8 @@ KERNEL_HOLES(shade) {
                 given = 1.0f;
             } else {
                 direct = brdf_eval(m, v, d, pdf) * sun;
-                if (open) light += direct;
+                if (m.hair) light += direct * around;
+                else if (open) light += direct;
                 given = around;
             }
             if (F.own_denoiser == 0u) {
