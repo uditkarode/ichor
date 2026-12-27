@@ -147,7 +147,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng, OUT(float3) first) {
 }
 
 KERNEL(reference) {
-    uint rng = random_seed(px, F.sample_index, 77u);
+    uint rng = random_seed(px, F.sample_index, 77u + F.sample_noise);
     // A tent over two pixels.
     float2 u = random2(rng) * 2.0f;
     float2 tent = float2(u.x < 1.0f ? sqrt(u.x) - 1.0f : 1.0f - sqrt(2.0f - u.x), u.y < 1.0f ? sqrt(u.y) - 1.0f : 1.0f - sqrt(2.0f - u.y));
