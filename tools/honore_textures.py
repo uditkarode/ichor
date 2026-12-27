@@ -10,7 +10,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from scipy import ndimage
 
-from people import to_dds
+from pack import put, to_dds
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CACHE = ROOT / "assets/cache/honore"
@@ -154,7 +154,7 @@ def scan(name, kind="diff"):
         path.parent.mkdir(parents=True, exist_ok=True)
         q = urllib.request.Request(f"https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/{name}/{path.name}", headers={"User-Agent": "scene-builder"})
         with urllib.request.urlopen(q, timeout=120) as r:
-            path.write_bytes(r.read())
+            put(path, r.read())
     a = np.asarray(Image.open(path).convert("RGB")).astype(np.float32) / 255.0
     return a ** 2.2 if kind == "diff" else a
 
