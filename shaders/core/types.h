@@ -77,6 +77,27 @@ struct Facet {
 // One slot of the alias table: keep this light with chance `keep`, else take `other`.
 struct Alias { float keep; uint other; float pdf; float other_pdf; };
 
+// Glowing triangles that are close together: a bulb, or a part of a sign. `share` is that of the scene's light.
+struct Lamp { packed_float3 center; float radius; float share; uint first, count, flags; };
+// One slot of a lamp's own alias table, with the shares of both triangles in the lamp's light.
+struct LampPart { float keep; uint own, other; float own_share, other_share; };
+
+// The lamps that shine the most on a cell of space: see `core/lamps.h`.
+#define LAMPS_KEPT 32u
+#define LAMP_INDEX 0xffffffu
+struct LampCell {
+    // Where the cell is, or zero for one that is not ready.
+    uint place;
+    // The chance to pick any lamp of the scene, by power.
+    float rest;
+    // The lamp, and how often its light arrived in the last byte.
+    uint lamps[32];
+    // The sum of the chances up to each lamp, the rest first.
+    float upto[32];
+    // How often a ray looked for the lamp since the last time, and how often it arrived in the upper half.
+    uint tried[32];
+};
+
 #define NO_TEXTURE 0xffffffffu
 #define NO_LIGHT 0xffffffffu
 #define NO_HIT 0xffffffffu

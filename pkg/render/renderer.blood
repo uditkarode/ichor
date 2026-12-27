@@ -84,10 +84,10 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 64] = [
+priv const KERNELS: [str; 65] = [
     "bend_figures", "sway_leaves", "sway_cloth", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
-    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
+    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "weigh_lamps", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
     "see", "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "shade",
     "find_fog", "smooth_fog", "cover_fog", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings",
@@ -112,6 +112,12 @@ priv const CELL_BYTES: u64 = 32
 priv const CACHE_SHORTEST: u32 = 24
 priv const CACHE_LONGEST: u32 = 1024
 priv const CACHE_SAMPLES: u32 = 4
+/// Cells that keep the lamps that matter to them, as in `shaders/core/lamps.h`, and the bytes of each.
+priv const LAMP_CELLS: u32 = 65536
+priv const LAMP_CELL_BYTES: u64 = 392
+/// A frame weighs the lamps of one of so many parts of them, and of fewer cells where there are more lamps than this.
+priv const LAMP_PARTS: u32 = 8
+priv const MANY_LAMPS: u32 = 512
 priv const PIXEL_BYTES: u64 = 32
 priv const PATH_BYTES: u64 = 32
 priv const SHIFT_BYTES: u64 = 8
@@ -236,6 +242,7 @@ priv struct Store {
     sunlit: [ichor.gpu.Buffer; 2]
     cells: ichor.gpu.Buffer
     sums: ichor.gpu.Buffer
+    lamp_cells: ichor.gpu.Buffer
     pairs: ichor.gpu.Buffer
     pair_first: ichor.gpu.Buffer
     pair_side: ichor.gpu.Buffer
@@ -473,6 +480,10 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("float", "sunlit_before", s.sunlit[1 - now])
     b.buffer("Cell", "cells", s.cells)
     b.buffer("CellSum", "sums", s.sums)
+    b.buffer("Lamp", "lamps", w.lamps)
+    b.buffer("LampPart", "lamp_parts", w.lamp_parts)
+    b.buffer("uint", "lamp_of", w.lamp_of)
+    b.buffer("LampCell", "lamp_cells", s.lamp_cells)
     b.buffer("uint", "pairs", s.pairs)
     b.buffer("uint", "pair_first", s.pair_first)
     b.buffer("uint", "pair_side", s.pair_side)
@@ -591,6 +602,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.uint("reset", if m.reset { 1 } else { 0 })
     b.uint("relight", if m.relight { 1 } else { 0 })
     b.uint("light_count", w.light_count)
+    b.uint("lamp_count", w.lamp_count)
     b.uint("first_mover", w.first_mover)
     b.uint("first_figure", w.first_figure)
     b.uint("first_bent", w.first_bent)
@@ -713,6 +725,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         sunlit: [ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?, ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?]
         cells: ichor.gpu.Gpu.new_buffer(dev, CACHE_CELLS.to_u64() * CELL_BYTES, .Private)?
         sums: ichor.gpu.Gpu.new_buffer(dev, CACHE_CELLS.to_u64() * CELL_BYTES, .Private)?
+        lamp_cells: ichor.gpu.Gpu.new_buffer(dev, LAMP_CELLS.to_u64() * LAMP_CELL_BYTES, .Private)?
         pairs: upload(dev, tables)?
         pair_first: upload(dev, first)?
         pair_side: upload(dev, PAIR_SIDES)?
@@ -1066,6 +1079,13 @@ priv fn Renderer.begin_rain(mut r: Renderer, w: Work) -> bool needs { ichor.gpu.
     fresh
 }
 
+/// Finds the lamps that matter to a part of the cells around the camera, or to all of them when it jumped.
+priv fn Renderer.weigh_lamps(r: Renderer) -> Task {
+    let parts = if r.reset || r.cut { 1 } else if r.world.lamp_count > MANY_LAMPS { LAMP_PARTS * 8 } else { LAMP_PARTS }
+    let cells = LAMP_CELLS / parts
+    Task { name: "weigh_lamps", push: [r.frame % parts * cells, if r.reset { 1 } else { 0 }, 0, 0], over: .Threads { width: cells, height: 1 } }
+}
+
 priv fn light_rain(fresh: bool) -> Task { task_with("light_rain", if fresh { 1 } else { 0 }, RAIN_LIGHT.0, RAIN_LIGHT.1 * RAIN_LIGHT.2) }
 
 /// Blurs what is out of focus or moves.
@@ -1174,7 +1194,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let groups: Vec<Vec<Task>> = []
     if r.resized { groups.push([task("forget_pixels", width * height, 1)]) }
     groups.append_move([
-        [task("see", width, height), task("cache_resolve", CACHE_CELLS, 1)]
+        [task("see", width, height), task("cache_resolve", CACHE_CELLS, 1), r.weigh_lamps()]
         [task("primary", width, height)]
         move lights
         [task_list("look_at_lamps", LIST_LAMPS)]

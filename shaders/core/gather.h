@@ -110,19 +110,23 @@ float3 lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng
     if (F.light_count == 0u) return float3(0.0f);
     float total = 0.0f, best = 0.0f;
     float3 light = float3(0.0f), lamp = p;
+    uint cell = lamp_cell(F, p, float3(random2(rng), random(rng))), slot = NO_HIT;
     for (int i = 0; i < tries; i++) {
-        float chance;
-        Light l = F.lights[pick_light(F, random(rng), chance)];
-        LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, chance);
+        LampPick x = pick_lamp(F, cell, (float(i) + random(rng)) / float(tries), random(rng));
+        Light l = F.lights[x.light];
+        LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, x.chance);
         float3 e = s.radiance * (saturate(dot(n, s.dir)) * INV_PI);
         float target_ = luminance(e);
         if (s.pdf <= 0.0f || target_ <= 0.0f) continue;
         float w = target_ / s.pdf;
         total += w;
-        if (random(rng) * total < w) { best = target_; light = e; lamp = p + s.dir * s.distance; }
+        if (random(rng) * total < w) { best = target_; light = e; lamp = p + s.dir * s.distance; slot = x.slot; }
     }
     float keep = worth_a_ray(F, total / float(tries) * 0.5f);
-    if (best <= 0.0f || random(rng) > keep || !lamp_shows(F, p, ng, lamp)) return float3(0.0f);
+    if (best <= 0.0f || random(rng) > keep) return float3(0.0f);
+    bool arrives = lamp_shows(F, p, ng, lamp);
+    note_lamp(F, cell, slot, arrives);
+    if (!arrives) return float3(0.0f);
     return light * (total / (best * float(tries) * keep));
 }
 

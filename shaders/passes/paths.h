@@ -3,6 +3,12 @@
 #define PAIRS 2
 #define RICH_PATHS 10u
 
+// The cell of lamps for a pixel, which two shaders of a frame have to agree on.
+uint pixel_lamp_cell(FRAME, uint at, Pixel x) {
+    uint rng = random_seed(index_pixel(F, at), F.frame, 35u);
+    return lamp_cell(F, x.p, float3(random2(rng), random(rng)));
+}
+
 // Each step writes the weight times its value, as long as other steps may still add to the choice.
 KERNEL_LINE(find_lamps) {
     if (px.x >= F.lists[LIST_PATHS].count || F.light_count == 0u) return;
@@ -14,17 +20,21 @@ KERNEL_LINE(find_lamps) {
     Leg leg;
     float sum = 0.0f;
     int tries = light_tries(F);
+    uint cell = pixel_lamp_cell(F, at, x);
     for (int i = 0; i < tries; i++) {
-        float chance;
-        Light l = F.lights[pick_light(F, random(rng), chance)];
+        LampPick k = pick_lamp(F, cell, (float(i) + random(rng)) / float(tries), random(rng));
+        Light l = F.lights[k.light];
         Reservoir c = no_path();
         c.p = light_point(l, random2(rng));
         c.n = pack_direction(normalize(cross(float3(l.e1), float3(l.e2))));
         c.light = pack_light(float3(l.radiance) * lamp_power(F, l.flags));
-        c.light_pdf = chance / max(l.area, 1e-12f);
+        // Rays that find lamps by themselves are weighed against the chance that a lamp has everywhere.
+        c.light_pdf = k.common / max(l.area, 1e-12f);
         c.flags = PATH_EXISTS | PATH_LIGHT;
+        // Until its ray is sent, a path tells here where the cell keeps the lamp.
+        c.id = k.slot == NO_HIT ? 0u : k.slot + 1u;
         float3 f = path_light(F, x, v, m, c, leg);
-        float w = leg.g > 0.0f ? luminance(f) * leg.g / (c.light_pdf * float(tries)) : 0.0f;
+        float w = leg.g > 0.0f ? luminance(f) * leg.g * l.area / (k.chance * float(tries)) : 0.0f;
         if (!(w > 0.0f)) continue;
         sum += w;
         if (random(rng) * sum < w) { r = c; light = f; }
@@ -46,7 +56,9 @@ KERNEL_LINE(look_at_lamps) {
     if (px.x >= F.lists[LIST_LAMPS].count) return;
     uint at = list_get(F, LIST_LAMPS, px.x);
     Pixel x = F.pixels[at];
-    if (!lamp_shows(F, x.p, unpack_direction(x.ng), F.paths[at].p)) F.paths[at] = pack_path(no_path(), 0.0f);
+    bool arrives = lamp_shows(F, x.p, unpack_direction(x.ng), F.paths[at].p);
+    note_lamp(F, pixel_lamp_cell(F, at, x), tag_id(F.paths[at].tag) - 1u, arrives);
+    if (!arrives) F.paths[at] = pack_path(no_path(), 0.0f);
 }
 
 // Lets a new path compete with the ones that the pixel has, and settles the pixel's choice.
