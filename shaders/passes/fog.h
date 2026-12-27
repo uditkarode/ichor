@@ -17,10 +17,11 @@ KERNEL(find_fog) {
     float2 was = place_before(F, float4(F.camera_position + d * (t * 0.5f), 1.0f));
     if (F.relight == 0u && F.reset == 0u && F.resized == 0u && all(was > 0.0f) && all(was < 1.0f)) {
         float4 old = tex_clamp(F.fog_before, was);
-        // A ray that ends elsewhere has a longer or shorter way through the same air.
+        // A ray that ends elsewhere has a longer or shorter way through the same air. The short way in front of a near thing
+        // says little about a long one, so its light grows by no more than two.
         float hid = 1.0f - exp(-fog_ray(F, F.camera_position, d, old.a).depth);
         float k = abs(old.a - t) < 0.25f * max(old.a, t) ? FOG_KEEP : 0.35f;
-        if (hid > 1e-5f) light = mix(old.rgb * ((1.0f - through) / hid), light, k);
+        if (hid > 1e-5f) light = mix(old.rgb * min((1.0f - through) / hid, 2.0f), light, k);
     }
     tex_write(F.fog_out, px, float4(light, t));
 }
