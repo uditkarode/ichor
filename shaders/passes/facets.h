@@ -48,6 +48,7 @@ KERNEL_LINE(build_facets) {
         diffuse = base * (1.0f - max3(f0));
         rough = 1.0f - (1.0f - rough) * gloss;
     }
+    if ((m.flags & MATERIAL_PAINT) != 0u) { rough = gloss_paint(rough); f0 = max(f0, float3(0.04f)); }
     if (m.coat > 0.0f) {
         f0 = max(f0, float3(0.04f * m.coat));
         rough = max(rough, 0.25f);

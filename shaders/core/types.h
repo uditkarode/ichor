@@ -116,6 +116,10 @@ struct Alias { float keep; uint other; float pdf; float other_pdf; };
 // Glass that is not a thin pane, and what is in a glass.
 #define MATERIAL_SOLID 8192u
 #define MATERIAL_TWO_SIDED 16384u
+// Wood under gloss paint.
+#define MATERIAL_PAINT 32768u
+// Stone, plaster and cloth. Set for surfaces, from what the material and its textures say.
+#define SURFACE_MATTE 0x80000000u
 
 // Light that arrives on one side of these also leaves from the other.
 #define MATERIAL_PASSES (MATERIAL_FOLIAGE | MATERIAL_CLOTH)
@@ -165,11 +169,12 @@ struct State {
 // A triangle whose cover `passes/cutouts.h` measures.
 struct CutoutWork { float u0, v0, u1, v1, u2, v2; uint material; uint pad; };
 
-// The flags of a material that a pixel keeps, one that says that it still shows the light of the last frame, and one for
-// surfaces that moved since then. Leaves don't have the last one, since rays between surfaces meet pieces that stand still.
+// The flags of a material that a pixel keeps, one that says that it still shows the light of the last frame, one for matte
+// surfaces, and one for those that moved since then. Leaves don't have the last one, since rays between surfaces meet pieces that stand still.
 #define PIXEL_FLAGS (MATERIAL_PASSES | MATERIAL_SKIN | MATERIAL_HAIR)
 #define PIXEL_HELD 1u
 #define PIXEL_MOVED 2u
+#define PIXEL_MATTE 4u
 // Meters.
 #define MOVED_LEAST 2e-5f
 

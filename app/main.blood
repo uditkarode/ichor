@@ -29,7 +29,10 @@ priv fn option(args: [str], name: str) -> Option<str> {
 const STREET: str = "assets/bistro/bistro.gltf"
 
 /// What `open`, `serve` and `mcp` take.
-const OPTIONS: [str; 15] = ["name", "size", "upscale", "textures", "scene", "loose", "props", "people", "focus", "folder", "frames", "budget", "sound", "volume", "denoiser"]
+const OPTIONS: [str; 16] = ["name", "size", "upscale", "textures", "scene", "loose", "props", "people", "focus", "folder", "frames", "budget", "sound", "volume", "denoiser", "parent"]
+
+/// What `serve` ends with when another display has the name.
+const TAKEN: u8 = 3
 
 /// Refuses what is no option, so that a typo does not go unnoticed.
 fn check_options(args: [str]) fails { Refused } {
@@ -58,7 +61,7 @@ fn quote_arg(a: str) -> str {
     if parts.len() == 2 { "${parts[0]}=${quote(parts[1])}" } else { quote(a) }
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
     let args = std.os.args()
     if std.os.target() is .MacOs {
         provide { ichor.metal.Mtl, ichor.metal.Metal, ichor.metal.Window, ichor.coreaudio.Av, ichor.coreaudio.CoreAudio } { report(args) }
@@ -67,7 +70,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix
     }
 }
 
-priv fn report(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process } {
+priv fn report(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
     try { start(args)? } catch {
         ichor.gpu.GpuError { what } => wrong(what)
         ichor.motion.MotionError { what } => wrong(what)
@@ -86,17 +89,15 @@ priv fn wrong(what: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, ichor.sound.SoundError, std.sys.IoError, std.Malformed, Refused, mcp.Error, mcp.stdio.Error } {
+priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, ichor.sound.SoundError, std.sys.IoError, std.Malformed, Refused, mcp.Error, mcp.stdio.Error } {
     let command = if args.len() > 0 { args[0].clone() } else { "" }
     let name = if command == "do" { if names_display(args) { args[1][5..].clone() } else { "main" } } else { option(args, "name") ?? "main" }
-    let path = socket_path(name)
+    let path = socket_path(name)?
     if command == "do" {
         let line = ""
         let first: u64 = if names_display(args) { 2 } else { 1 }
         for i in first..args.len() { line.push("${quote_arg(args[i])} ") }
-        let reply = if is_up(path) { ask(path, line)? } else {
-            Refused { why: "no display named $name runs", example: if name == "main" { "ichor serve" } else { "ichor serve name=$name" } }.answer()
-        }
+        let reply = ask(path, line)? ?? Refused { why: "no display named $name runs", example: if name == "main" { "ichor serve" } else { "ichor serve name=$name" } }.answer()
         if reply == "" { reply = Refused { why: "the display ended before it answered" }.answer() }
         say(reply)?
         return if is_refusal(reply) { 1 } else { 0 }
@@ -123,15 +124,16 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
     if people < 0.0 || people > 1000.0 { fail Refused { why: "people goes from 0 to 1000" } }
     let cleaner = option(args, "denoiser") ?? ""
     let settings = ichor.render.Settings { width, height, upscale, texture_limit: textures.to_u32(), own_denoiser: cleaner == "own" || cleaner == "learned", learned: cleaner == "learned" }
-    let taken = "a display named $name already runs. End it with: ichor do name=$name quit, or choose another name="
-    if is_up(path) { return wrong(taken) }
+    let .Some(claimed) = claim(path)? else {
+        let _ = wrong("a display named $name already runs. End it with: ichor do name=$name quit, or choose another name=")
+        return TAKEN
+    }
+    defer std.sys.Fs.close_quiet(move claimed)
     let scene = option(args, "scene") ?? STREET
     // The list names places in the street, so another scene brings its own.
     let list = option(args, "props") ?? (if scene == STREET { "assets/street.txt" } else { "" })
     if !std.sys.Fs.exists(scene)? { fail Refused { why: "there is no scene $scene in ${std.path.resolve(".")?}. Start ichor in its own folder, or name that to ichor mcp with folder=" } }
     let s = open_session(scene, list, option(args, "loose") ?? LOOSE, people.to_u64(), move settings)?
-    // Another one may have come up while the scene was loading.
-    if is_up(path) { return wrong(taken) }
     s.folder = std.path.resolve(".")?
     s.double = (option(args, "frames") ?? "") == "double"
     s.budget = number("budget", option(args, "budget") ?? "0")?.to_f64()
@@ -155,7 +157,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
         speakers.push(ichor.sound.Speaker.open_speaker(number("volume", option(args, "volume") ?? "1")?)?)
     }
     say("{\"ok\":true,\"listening\":\"$path\"}")?
-    serve(mut s, path, window, mut speakers)?
+    serve(mut s, path, claimed, (option(args, "parent") ?? "0") != "0", window, mut speakers)?
     0
 }
 

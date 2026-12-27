@@ -16,8 +16,14 @@ fn is_ground(name: str) -> bool { has_word(name, ["cobble", "pavement", "curbsto
 /// Names that mean walls of stone, brick and plaster.
 fn is_wall(name: str) -> bool { !is_ground(name) && has_word(name, ["concrete", "plaster", "brick", "cornice", "limestone", "stucco", "edge_decals"]) }
 
-/// Names that mean wood under varnish or gloss paint.
-fn is_varnished(name: str) -> bool { has_word(name, ["wood_painted", "painted_wood", "wood_polished", "wood_brown", "bistro_main_door", "_doors"]) }
+/// Names that mean painted wood, as on shop fronts and shutters.
+fn is_paint(name: str) -> bool { has_word(name, ["wood"]) && has_word(name, ["paint"]) }
+
+/// Names that mean wood as it grows or is cut.
+fn is_bare_wood(name: str) -> bool { has_word(name, ["wood", "bark", "branch", "trunk", "twig"]) && !has_word(name, ["paint", "polish", "blue", "varnish"]) }
+
+/// Names that mean wood under varnish.
+fn is_varnished(name: str) -> bool { has_word(name, ["wood_polished", "wood_brown", "bistro_main_door", "_doors"]) }
 
 /// Names that mean bulbs on strings.
 fn is_string_light(name: str) -> bool { has_word(name, ["stringlight"]) }
@@ -48,5 +54,7 @@ test "stone is warm and paint keeps its color" {
 test "names say what a material is" {
     assert is_wall("LMBR_0000015_concrete_smooth_03") && !is_wall("LMBR_0000163_Cobblestone_02_Wet")
     assert is_ground("LMBR_0000161_Pavement_Brick_01") && !is_wall("LMBR_0000161_Pavement_Brick_01")
+    assert is_paint("LMBR_000001a_wood_painted_green_01") && !is_bare_wood("LMBR_000001a_wood_painted_green_01")
+    assert is_bare_wood("LMBR_0000126_Wood_01") && !is_paint("LMBR_0000126_Wood_01")
     assert is_foliage("LMBR_00000aa_Leaves") && !is_foliage("LMBR_00000a9_Bark")
 }

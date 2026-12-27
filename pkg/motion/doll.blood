@@ -152,7 +152,7 @@ priv fn drop(mut m: Motion, who: u64, plan: DollPlan, now: [ichor.scene.Place], 
         spin = spin.scale(std.f32.min(1.0, FASTEST_TURN / std.f32.max(spin.length(), 0.001)))
         let id = m.world.create_body(bbox3d.BodyDef { body_type: .Dynamic, position: pos(a.at), rotation: quat_of(a.turn), linear_damping: 0.05, angular_damping: 0.4 })?
         let _ = m.world.create_capsule(id, bbox3d.ShapeDef {
-            density: FLESH, filter: bbox3d.Filter { category_bits: DOLL, mask_bits: SCENERY | LOOSE | DOLL }, material: bbox3d.SurfaceMaterial { friction: 0.7 }, user_data: FIRST_PERSON + who
+            density: FLESH, filter: bbox3d.Filter { category_bits: DOLL, mask_bits: SCENERY | LOOSE | DOLL | PERSON }, material: bbox3d.SurfaceMaterial { friction: 0.7 }, user_data: FIRST_PERSON + who
         }, l.shape)?
         m.world.set_linear_velocity(id, vec3(velocity))?
         m.world.set_angular_velocity(id, vec3(spin))?
