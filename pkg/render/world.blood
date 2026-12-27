@@ -451,50 +451,52 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         order.push(i.to_u64())
     }
 
-    // What the wind turns has a structure for each kind of its parts. Those that are made of the same meshes share it.
+    // What the wind turns has a structure for each kind of its parts and each place that they have. Those that are made of
+    // the same meshes share it.
     let soft_parts: Vec<Vec<u32>> = []
     let leafy: Vec<Leafy> = []
     let swingers: Vec<Swinging> = []
     for b in windy.swingers {
         let first = movers.len()
-        for k in KINDS {
-            for soft in [false, true] {
-                let from_ = order.len()
-                let meshes: Vec<u32> = []
-                for i in b.instances {
-                    let instance = s.instances[i.to_u64()]
-                    let mesh = s.meshes[instance.mesh.to_u64()]
-                    if kind_of(s, mesh) != k || (mesh.first_vertex >= windy.first_vertex) != soft { continue }
-                    order.push(i.to_u64())
-                    movers.push(Mover { now: instance.to_world, was: instance.to_world, mask: k.mask(), shown: true })
-                    meshes.push(instance.mesh)
-                }
-                if meshes.len() == 0 { continue }
-                groups.push(from_.to_u32() | (if k.has_holes() { HAS_HOLES } else { 0 }))
-                group_movers.push(movers.len() - meshes.len())
-                let rest = s.instances[order[from_]].to_world
-                if soft {
+        let rests: Vec<math.Transform> = []
+        for i in b.instances { if !rests.contains(s.instances[i.to_u64()].to_world) { rests.push(s.instances[i.to_u64()].to_world) } }
+        for rest in rests {
+            for k in KINDS {
+                for soft in [false, true] {
+                    let from_ = order.len()
+                    let meshes: Vec<u32> = []
+                    for i in b.instances {
+                        let instance = s.instances[i.to_u64()]
+                        let mesh = s.meshes[instance.mesh.to_u64()]
+                        if instance.to_world != rest || kind_of(s, mesh) != k || (mesh.first_vertex >= windy.first_vertex) != soft { continue }
+                        order.push(i.to_u64())
+                        movers.push(Mover { now: rest, was: rest, mask: k.mask(), shown: true })
+                        meshes.push(instance.mesh)
+                    }
+                    if meshes.len() == 0 { continue }
+                    groups.push(from_.to_u32() | (if k.has_holes() { HAS_HOLES } else { 0 }))
+                    group_movers.push(movers.len() - meshes.len())
+                    let known = if soft { soft_parts } else { moving_meshes }
                     let n: u64 = 0
-                    while n < soft_parts.len() && soft_parts[n] != meshes { n += 1 }
-                    if n == soft_parts.len() {
-                        leafy.push(Leafy { parts: [p for p in windy.blown if meshes.contains(p.mesh)], mesh: ichor.gpu.Accel {}, users: [], stale: true, moved: false })
-                        soft_parts.push(meshes)
+                    while n < known.len() && known[n] != meshes { n += 1 }
+                    let new = n == known.len()
+                    if soft {
+                        if new { leafy.push(Leafy { parts: [p for p in windy.blown if meshes.contains(p.mesh)], mesh: ichor.gpu.Accel {}, users: [], stale: true, moved: false }) }
+                        let box = s.bounds(s.instances[order[from_]])
+                        for i in from_..order.len() {
+                            let more = s.bounds(s.instances[order[i]])
+                            box = box.expand(more.min).expand(more.max)
+                        }
+                        leafy[n].users.push((box.center(), box.max.distance(box.min) * 0.5))
+                        mover_part.push(Structure { soft, index: n.to_u32() })
+                        if new { soft_parts.push(meshes) }
+                    } else {
+                        if new {
+                            parts.push(meshes.len().to_u32())
+                            moving_meshes.push(meshes)
+                        }
+                        mover_part.push(Structure { soft, index: (parts.len() - moving_meshes.len() + n).to_u32() })
                     }
-                    let box = s.bounds(s.instances[order[from_]])
-                    for i in from_..order.len() {
-                        let more = s.bounds(s.instances[order[i]])
-                        box = box.expand(more.min).expand(more.max)
-                    }
-                    leafy[n].users.push((box.center(), box.max.distance(box.min) * 0.5))
-                    mover_part.push(Structure { soft: true, index: n.to_u32() })
-                } else {
-                    let n: u64 = 0
-                    while n < moving_meshes.len() && moving_meshes[n] != meshes { n += 1 }
-                    if n == moving_meshes.len() {
-                        parts.push(meshes.len().to_u32())
-                        moving_meshes.push(meshes)
-                    }
-                    mover_part.push(Structure { soft: false, index: (parts.len() - moving_meshes.len() + n).to_u32() })
                 }
             }
         }

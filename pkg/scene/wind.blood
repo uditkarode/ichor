@@ -1,4 +1,4 @@
-/// What the wind moves: plants, the hems of awnings and strings of lamps. Everything turns about the place that holds it,
+/// What the wind moves: plants, the hems of awnings, strings of lamps and lamps on cords. Everything turns about the place that holds it,
 /// so that no leaf and no cable gets longer.
 namespace ichor.scene
 
@@ -16,7 +16,8 @@ pub struct Swinger {
     pub axis: math.Vec3
     /// Meters from the root to the far end.
     pub reach: f32
-    /// Radians that a steady wind of one meter a second turns it by. The push grows with the square of the wind.
+    /// Radians that a steady wind of one meter a second turns it by, below zero for something that hangs down from its root.
+    /// The push grows with the square of the wind.
     pub lean: f32
     /// Radians to each side for each meter a second.
     pub swing: f32
@@ -64,7 +65,7 @@ pub fn gust(p: math.Vec3, way: math.Vec3, time: f32, reach: f32) -> f32 {
 /// Where a swinger is beside its place at rest. `wind` is in meters a second.
 pub fn Swinger.at(b: Swinger, wind: math.Vec3, way: math.Vec3, time: f32) -> math.Transform {
     let mean = wind.length()
-    if mean <= 0.0 || (b.lean <= 0.0 && b.swing <= 0.0) { return math.Transform.IDENTITY }
+    if mean <= 0.0 || (b.lean == 0.0 && b.swing == 0.0) { return math.Transform.IDENTITY }
     let to = wind.scale(1.0 / mean)
     let up = math.Vec3.new(0.0, 1.0, 0.0)
     let speed = mean * gust(b.root, way, time, b.reach)
@@ -340,7 +341,7 @@ priv fn Scene.add_blown(mut s: Scene, mut w: Windy, instance: u32, moves: [Move]
 }
 
 /// What an instance is to the wind.
-@derive(Copy, Eq) priv enum Part { Still, Leaves, Trunk, Twigs, Cloth, String }
+@derive(Copy, Eq) priv enum Part { Still, Leaves, Trunk, Twigs, Cloth, String, Pendulum }
 
 priv fn Scene.part(s: Scene, i: Instance) -> Part {
     let mesh = s.meshes[i.mesh.to_u64()]
@@ -354,6 +355,7 @@ priv fn Scene.part(s: Scene, i: Instance) -> Part {
     if name.contains("branch") || name.contains("twig") { return .Twigs }
     if name.contains("awning") || (name.contains("fabric") && std.text.ascii_lower_str(object.name).contains("awning")) { return .Cloth }
     if name.contains("stringlight") { return .String }
+    if std.text.ascii_lower_str(object.within).contains("lantern") { return .Pendulum }
     .Still
 }
 
@@ -370,6 +372,10 @@ pub fn Scene.find_windy(mut s: Scene) -> Windy {
         let kinds: Vec<Part> = [part[i.to_u64()] for i in object]
         if kinds.contains(.String) {
             if s.string_of(object) is .Some(b) { w.swingers.push(b) }
+            continue
+        }
+        if kinds.contains(.Pendulum) {
+            w.swingers.push(s.pendulum_of(object))
             continue
         }
         if !kinds.contains(.Leaves) && !kinds.contains(.Cloth) { continue }
@@ -436,6 +442,19 @@ priv fn Scene.stem_of(s: Scene, instances: [u32], part: [Part], tree: bool) -> S
     Swinger { instances: [i for i in instances], root, axis: math.Vec3.ZERO, reach, lean: 0.0011 * soft, swing: 0.0016 * soft, pace: 6.5 / std.f32.sqrt(reach) }
 }
 
+/// A lamp hangs down from the middle of its top.
+priv fn Scene.pendulum_of(s: Scene, instances: [u32]) -> Swinger {
+    let box = s.bounds(s.instances[instances[0].to_u64()])
+    for i in instances {
+        let b = s.bounds(s.instances[i.to_u64()])
+        box = box.expand(b.min).expand(b.max)
+    }
+    let c = box.center()
+    let reach = box.max.y - box.min.y
+    // What is below the root goes the other way when it turns.
+    Swinger { instances: [i for i in instances], root: math.Vec3.new(c.x, box.max.y, c.z), axis: math.Vec3.ZERO, reach, lean: -0.002, swing: 0.007, pace: std.f32.sqrt(9.81 / (0.8 * reach)) }
+}
+
 /// A string turns about the line between its ends, which are its points that are farthest apart.
 priv fn Scene.string_of(s: Scene, instances: [u32]) -> Option<Swinger> {
     let points: Vec<math.Vec3> = []
@@ -489,6 +508,21 @@ test "a string swings down the wind and keeps its ends" {
     let t = b.at(math.Vec3.new(0.0, 0.0, 3.0), math.Vec3.ZERO, 0.0)
     assert t.transform_point3(math.Vec3.new(4.0, 3.2, 0.0)).z > 0.01
     assert t.transform_point3(math.Vec3.new(9.0, 4.0, 0.0)).distance(math.Vec3.new(9.0, 4.0, 0.0)) < 1.0e-5
+}
+
+test "a lamp on a cord hangs from its top and gives way to the wind" {
+    let s = Scene.new()
+    let glass = s.add_material("glass", Material { emissive: math.Vec3.ONE })
+    let object = s.add_object("Merged", false)
+    s.objects[object.to_u64()].within = "Paris_Lantern_3"
+    let mesh = s.add_box(math.Vec3.new(0.1, 0.5, 0.1), glass)
+    s.instances.push(Instance { mesh, object, to_world: math.Transform.IDENTITY })
+    let w = s.find_windy()
+    assert w.swingers.len() == 1
+    let b = Swinger { instances: [], swing: 0.0, ..w.swingers[0] }
+    let t = b.at(math.Vec3.new(4.0, 0.0, 0.0), math.Vec3.ZERO, 0.0)
+    assert t.transform_point3(math.Vec3.new(0.0, 0.5, 0.0)).length() < 0.50001
+    assert t.transform_point3(math.Vec3.new(0.0, -0.5, 0.0)).x > 0.005
 }
 
 test "leaves of a plant turn about where they meet its wood" {
