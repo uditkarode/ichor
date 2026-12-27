@@ -7,12 +7,14 @@
 
 struct Air { float3 rayleigh; float mie; float3 extinction; };
 
+// At the wavelengths that the three colors of a screen are nearest to: 620, 540 and 443 nanometers. Ozone takes away the
+// most around 600, which is what turns the sky blue after sunset.
 Air air_at(float height, float haze) {
     float r = exp(-height / 8.0f), m = exp(-height / 1.2f) * haze, o = max(0.0f, 1.0f - abs(height - 25.0f) / 15.0f);
     Air a;
-    a.rayleigh = float3(5.802e-3f, 13.558e-3f, 33.1e-3f) * r;
+    a.rayleigh = float3(8.4e-3f, 14.6e-3f, 32.0e-3f) * r;
     a.mie = 3.996e-3f * m;
-    a.extinction = a.rayleigh + float3(a.mie + 4.4e-3f * m) + float3(0.65e-3f, 1.881e-3f, 0.085e-3f) * o;
+    a.extinction = a.rayleigh + float3(a.mie + 4.4e-3f * m) + float3(2.35e-3f, 1.65e-3f, 0.095e-3f) * o;
     return a;
 }
 

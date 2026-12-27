@@ -87,12 +87,21 @@ float3 light_color(FRAME) {
     return bright > 0.0f ? sum / bright : float3(1.0f);
 }
 
+// The green of light that glows, over the root of its red times its blue, by the logarithm of the root of red over blue.
+float glow_tint(float warm) { return warm > 0.0f ? 0.21f * warm * warm : 0.25f * warm; }
+// What a camera takes for white. Shade becomes neutral, while the light of lamps and of a low sun stays warm. A tint
+// towards green or magenta goes away in full, as when warm lamps mix with a blue sky.
+float3 camera_white(float3 light, float balance) {
+    float3 l = log(light);
+    float warm = 0.5f * (l.x - l.z), tint = l.y - 0.5f * (l.x + l.z) - glow_tint(warm), kept = warm * (warm < 0.0f ? balance : balance * 0.35f);
+    return exp(float3(kept, glow_tint(kept) + tint * balance, -kept));
+}
+
 // Exposes in part for the average of the picture and in part for its light parts, which in photographs of streets are about
 // equally bright, by day, in shade and in rain.
 KERNEL_LINE(exposure_resolve) {
     float3 light = light_color(F);
-    // Shade is taken for white. The light of lamps and of a low sun stays warm in pictures.
-    float3 white = pow(clamp(light, float3(0.1f), float3(8.0f)), float3(light.z > light.x ? F.balance : F.balance * 0.35f));
+    float3 white = camera_white(clamp(light, float3(0.1f), float3(8.0f)), F.balance);
     white /= luminance(white);
     if (luminance(F.fixed_white) > 0.0f) white = F.fixed_white;
     F.state[0].white = packed_float3(F.reset != 0u || luminance(F.fixed_white) > 0.0f ? white : mix(float3(F.state[0].white), white, 1.0f - exp(-F.delta_time * 2.0f)));
