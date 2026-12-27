@@ -21,7 +21,7 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng, OUT(float3) firs
         if (!trace_closest(F, holes, r, MASK_SOLID | MASK_GLASS | MASK_HOLES | (bounce == 0 ? MASK_DECAL : 0u) | (primary ? 0u : MASK_SELF | MASK_SELF_HOLES), h)) {
             if (primary) {
                 float passes;
-                light += fog_light(F, r.origin, r.dir, FOG_REACH, true, rng, passes);
+                light += through * fog_light(F, r.origin, r.dir, FOG_REACH, true, rng, passes);
                 through *= passes;
             }
             light += through * min(chosen == 0.0f ? sky_seen(F, r.dir) : sky_radiance(F, r.dir), float3(60000.0f));

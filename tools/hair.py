@@ -40,6 +40,7 @@ MOST_STRANDS = 12000
 # shape. `loose` is the share of strands that leave the others, and `white` that of white ones. `back` is how far long hair is
 # combed out of the face. At 0.3 it falls into it, as a fringe does. Hair that `bends` hangs on more bones than that of the
 # head. A sharp hairline has a small `edge`, and hair of another `color` keeps the light and dark that it has.
+# `deep` is how much darker strands are that others lie on, and `under` how much darker the skin is below them.
 STYLES = {
     "cropped": dict(way="whorl", dense=108000, points=4, long=0.018, short=0.010, lift=0.010, wide=0.0013, locks=0.011, clump=0.35, mess=0.14, stand=0.75, uneven=0.3, loose=0.04),
     "short": dict(way="whorl", dense=69000, points=7, long=0.050, short=0.028, lift=0.015, wide=0.0013, locks=0.019, clump=0.75, mess=0.15, stand=0.5, uneven=0.45, loose=0.04),
@@ -87,10 +88,14 @@ SCANS = {
     "Female_Scan_specs": ("curly", dict(long=0.09, short=0.09, lift=0.018, bends=True)),
     "Female_Scan_tail": ("curly", dict(long=0.09, short=0.09, lift=0.018, bends=True)),
     "Female_Scan_tank": ("straight", dict(long=0.14, short=0.14, back=0.35, color=(0.230, 0.115, 0.055))),
+    "Female_Scan_walks_coat": ("wavy", dict(back=0.35)),
+    "Female_Scan_walks_curls": ("straight", dict(long=0.10, short=0.14, back=0.35)),
+    "Female_Scan_walks_suit": ("short", {}),
     "Male_Scan_back": ("cropped", dict(way="back", long=0.030, short=0.012, color=(0.080, 0.050, 0.033))),
     "Male_Scan_gray": ("cropped", dict(way="back", long=0.030, short=0.012)),
     "Male_Scan_puffer": ("cropped", dict(way="back", long=0.030, short=0.012)),
-    "Male_Scan_shirt": ("brushed", dict(long=0.045, short=0.013, lift=0.015, clump=0.6, mess=0.07, uneven=0.25, loose=0.03, follow=0.3, edge=0.25, color=(0.150, 0.085, 0.048))),
+    "Male_Scan_walks_sweater": ("cropped", dict(way="back", long=0.030, short=0.012, color=(0.060, 0.040, 0.028))),
+    "Male_Scan_shirt": ("brushed", dict(dense=105000, long=0.038, short=0.013, lift=0.010, under=0.4, locks=0.012, clump=0.4, mess=0.06, uneven=0.2, loose=0.03, follow=0.25, edge=0.25, deep=0.2, color=(0.200, 0.108, 0.058))),
 }
 
 
@@ -418,7 +423,7 @@ def cover(pos, nor, uv, tris, img, hair, style, change=None, seed=1, details=DET
     for much in details:
         p, n, along, at, from_, t = ribbons(strands, *much)
         made.append((p, n, np.column_stack([along, np.ones(len(along))]), at, t, from_))
-    return color_picture(strands), made, shaded(img, uv, tris, hair, 0.72 * s.gaps)
+    return color_picture(strands), made, shaded(img, uv, tris, hair, (change or {}).get("under", 0.72) * s.gaps)
 
 
 # --- Figures

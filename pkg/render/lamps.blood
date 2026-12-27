@@ -1,5 +1,5 @@
 /// Joins the triangles of glowing materials to whole lamps, for surfaces so smooth that they show each lamp as a spot:
-/// their light is found by a look at every lamp there is.
+/// their light is found by a look at the strongest lamps.
 namespace ichor.render
 
 /// Words of a `Lamp` in `shaders/core/types.h`.
@@ -10,6 +10,8 @@ const LAMP_PART_WORDS: u64 = 2
 priv const SAME: f32 = 0.001
 /// Lamps larger than this, in meters, are cut into pieces of about this size.
 priv const LARGEST: f32 = 0.6
+/// Each mirroring pixel looks at so many lamps.
+const LAMPS_AIMED_AT: u32 = 256
 
 struct LampList {
     lamps: Vec<u32>
@@ -62,6 +64,16 @@ fn group_lamps(words: [u32], power: [f64]) -> LampList {
             members.push([i])
         }
     }
+
+    // The strongest come first, since mirrors only aim at `LAMPS_AIMED_AT`.
+    let sorted: Vec<(f64, Vec<u64>)> = []
+    for m in members {
+        let all: f64 = 0.0
+        for i in m { all += power[i] }
+        sorted.push((all, m.clone()))
+    }
+    sorted.sort_by { a, b => if a.0 > b.0 { Ordering.Less } else if a.0 < b.0 { Ordering.Greater } else { Ordering.Equal } }
+    members = [m.1.clone() for m in sorted]
 
     let lamps: Vec<u32> = Vec.with_capacity(members.len() * LAMP_WORDS)
     let parts: Vec<u32> = Vec.with_capacity(n * LAMP_PART_WORDS)

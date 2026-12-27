@@ -53,10 +53,12 @@ KERNEL(cache_trace) {
     }
 }
 
-// Each cell has its turn every other frame.
+// Each cell has its turn every other frame, as long as the exposure does not jump.
 KERNEL_LINE(cache_resolve) {
     uint at = px.x;
-    if (F.relight == 0u && (at >= F.cache_size / 2u) != ((F.frame & 1u) != 0u)) return;
+    // Sums of two frames only go together while the exposure stays about the same.
+    float jump = F.state[0].exposure / max(F.state[0].exposure_before, 1e-9f);
+    if (F.relight == 0u && jump > 0.8f && jump < 1.25f && (at >= F.cache_size / 2u) != ((F.frame & 1u) != 0u)) return;
     Cell c = F.cells[at];
     if (c.key == 0u) return;
     CellSum s = F.sums[at];
@@ -86,6 +88,8 @@ KERNEL_LINE(cache_resolve) {
 }
 
 KERNEL_LINE(clear_words) {
-    ((DEVICE_PTR(uint))F.cells)[px.x] = 0u;
-    ((DEVICE_PTR(uint))F.sums)[px.x] = 0u;
+    for (uint k = 0u; k < 2u; k++) {
+        ((DEVICE_PTR(uint))F.cells)[px.x * 2u + k] = 0u;
+        ((DEVICE_PTR(uint))F.sums)[px.x * 2u + k] = 0u;
+    }
 }
