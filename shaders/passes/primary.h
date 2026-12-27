@@ -233,7 +233,8 @@ KERNEL_LINE(look_through_glass) {
         all.specular += one.specular;
     }
     float share = 1.0f / float(rays);
-    tex_write(F.settled_out, to, float4(F.tune0));
+    // More rays leave less noise, and the denoiser may leave more of the small things.
+    tex_write(F.settled_out, to, float4(rays == 4u ? 0.3f : rays == 2u ? 0.15f : 0.0f));
     tex_write(F.base_out, to, float4(all.light * share, 1.0f));
     tex_write(F.diffuse_out, to, float4(all.diffuse * share, 1.0f));
     tex_write(F.specular_out, to, float4(all.specular * share, 1.0f));
