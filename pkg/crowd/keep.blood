@@ -29,6 +29,9 @@ fn Mind.keep(mut m: Mind, mut t: ichor.scene.Tape) {
     t.real(mut m.stuck)
     t.flag(mut m.back)
     t.flag(mut m.gone)
+    t.vectors(mut m.route)
+    t.long(mut m.next)
+    t.flag(mut m.away)
 }
 
 /// All that changes of a crowd over time. The ground stays what it is. A search for a way that is under way begins again, for

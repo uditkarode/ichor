@@ -55,6 +55,7 @@ class Clip:
             for c in n.get("children", []):
                 self.parents[c] = i
         x = g["animations"][0]
+        self.speed = x.get("extras", {}).get("speed", 0.0)
         self.times = read(x["samplers"][0]["input"])[:, 0]
         self.move = np.zeros((len(self.times), len(self.nodes), 3))
         self.turn = np.zeros((len(self.times), len(self.nodes), 4))
@@ -233,27 +234,32 @@ def shape(clip, keys, pose, lengths=None):
     return body, lean
 
 
+def save(clip, times, move, turns, out, speed=0.0):
+    """Writes a clip with the bones of another one. Places and turns have a row for each bone, with those of each moment."""
+    g = Gltf("tools/poses.py")
+    g.g["nodes"] = [{k: v for k, v in n.items() if k != "mesh"} for n in clip.nodes]
+    at = g.floats(times, "SCALAR", {"min": [0.0], "max": [float(times[-1])]})
+    channels, samplers = [], []
+    for i in range(len(clip.nodes)):
+        turn = np.array(turns[i])
+        for k in range(1, len(turn)):
+            if turn[k] @ turn[k - 1] < 0:
+                turn[k] = -turn[k]
+        for path, a, kind in (("translation", move[i], "VEC3"), ("rotation", turn, "VEC4")):
+            samplers.append({"input": at, "output": g.floats(a, kind)})
+            channels.append({"sampler": len(samplers) - 1, "target": {"node": i, "path": path}})
+    g.g["animations"] = [{"name": out.stem, "channels": channels, "samplers": samplers, "extras": {"speed": speed}}]
+    g.g["scenes"], g.g["scene"] = [{"nodes": [0]}], 0
+    out.parent.mkdir(parents=True, exist_ok=True)
+    g.save(out)
+
+
 def make(pose, clips, out, lengths=None):
     """Writes the clip of a pose, and returns places of the moment `time`, for which its head is where it should be."""
     clip = Clip(clips / f"{pose['base']}.gltf")
     body, lean = shape(clip, np.arange(0, len(clip.times), STEP), pose, lengths)
-    g = Gltf("tools/poses.py")
-    g.g["nodes"] = [{k: v for k, v in n.items() if k != "mesh"} for n in clip.nodes]
     times = np.linspace(0, clip.times[-1], body.at.shape[1])
-    at = g.floats(times, "SCALAR", {"min": [0.0], "max": [float(times[-1])]})
-    channels, samplers = [], []
-    for i in range(len(clip.nodes)):
-        move, turn = body.move[i], body.local[i].as_quat()
-        for k in range(1, len(turn)):
-            if turn[k] @ turn[k - 1] < 0:
-                turn[k] = -turn[k]
-        for path, a, kind in (("translation", move, "VEC3"), ("rotation", turn, "VEC4")):
-            samplers.append({"input": at, "output": g.floats(a, kind)})
-            channels.append({"sampler": len(samplers) - 1, "target": {"node": i, "path": path}})
-    g.g["animations"] = [{"name": out.stem, "channels": channels, "samplers": samplers, "extras": {"speed": 0.0}}]
-    g.g["scenes"], g.g["scene"] = [{"nodes": [0]}], 0
-    out.parent.mkdir(parents=True, exist_ok=True)
-    g.save(out)
+    save(clip, times, body.move, [r.as_quat() for r in body.local], out)
     _, _, back = to_rig(pose)
     head = body.facing("Head")
     k = int(np.argmin(np.abs(times - pose["time"])))

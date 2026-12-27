@@ -93,7 +93,7 @@ priv fn measure(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders, s: ichor.scene.S
     out
 }
 
-/// Adds a mesh of solid pieces for each mesh with holes, and an instance of it beside each instance.
+/// Adds a mesh of solid pieces for each mesh with holes, and an instance of it beside each instance that stays in its place.
 pub fn add_proxies(dev: ichor.gpu.Device, mut s: ichor.scene.Scene, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, bake: ichor.gpu.Shaders) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let pieces: Vec<Piece> = []
     let count = s.meshes.len()
@@ -139,6 +139,8 @@ pub fn add_proxies(dev: ichor.gpu.Device, mut s: ichor.scene.Scene, textures: ic
     }
     for n in 0..s.instances.len() {
         let old = s.instances[n]
+        let o = s.objects[old.object.to_u64()]
+        if o.moves || o.bends { continue }
         if proxy[old.mesh.to_u64()] is .Some(x) { s.instances.push(ichor.scene.Instance { mesh: x, ..old }) }
     }
 }
