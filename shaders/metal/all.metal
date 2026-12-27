@@ -10,6 +10,7 @@
 #include "core/clouds.h"
 #include "core/fine.h"
 #include "core/scene.h"
+#include "core/relief.h"
 #include "core/lights.h"
 #include "metal/trace.h"
 #include "core/camera.h"
