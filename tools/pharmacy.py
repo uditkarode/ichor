@@ -3,8 +3,6 @@
 `cross(b, frame, at)` adds one to a bag, `MATERIALS` says what it is made of and `ALL` are the functions that make its
 pictures. The lamps are 21 mm apart, so from across the street each is about two pixels wide.
 """
-import colorsys
-
 import numpy as np
 from PIL import Image
 
@@ -18,35 +16,36 @@ MATERIALS = {
     "cross_frame": {"color": (0.050, 0.056, 0.060), "rough": 0.7},
     "cross_arm": {"color": (0.002, 0.160, 0.098), "rough": 0.75},
     "cross_post": {"color": (0.42, 0.42, 0.42), "rough": 0.6},
-    "cross": {"color": (0.006, 0.010, 0.006), "rough": 0.9, "glow": (1.0, 5.2, 1.0), "maps": {"glow": "cross"}},
+    "cross": {"color": (0.006, 0.010, 0.006), "rough": 0.9, "glow": (13.0, 13.0, 13.0), "maps": {"glow": "cross"}},
 }
 
 
+# Lamps that are off: columns and rows, each from the first to the last. They make three slanted strokes, the outer two with
+# a bar at their top.
+OFF = (
+    ((6, 9), (11, 11)), ((10, 10), (12, 13)), ((9, 9), (14, 15)), ((8, 8), (17, 20)),
+    ((17, 17), (11, 13)), ((16, 16), (14, 15)), ((15, 15), (16, 17)), ((14, 14), (18, 20)),
+    ((20, 24), (11, 11)), ((25, 25), (12, 13)), ((23, 23), (14, 15)), ((22, 22), (17, 20)),
+)
+
+
 def lamps(save):
-    """The face of the cross with every lamp on it. No two lamps are alike in strength and color, and those along three
-    slanted strokes are off."""
+    """The face of the cross with every lamp on it. No two lamps are alike in strength and color."""
     rng = np.random.default_rng(11)
     per = 16
     y, x = np.mgrid[0:LAMPS, 0:LAMPS]
     left, down = (x + 0.5) / LAMPS, (y + 0.5) / LAMPS
-    # The face runs from blue green on the left to yellow green on the right and below.
-    hue = 0.385 - 0.060 * left - 0.028 * down + rng.normal(0, 0.012, x.shape)
-    strength = np.clip(rng.normal(1.0, 0.24, x.shape), 0.45, 1.6) * (1 + 0.10 * np.sin(y * 1.9)) * (1 - 0.12 * (x % 8 == 7))
-    strength[rng.random(x.shape) < 0.012] *= 0.2
-    for first in (6.6, 13.2, 19.8):
-        for k in range(10):
-            # Each stroke goes down two lamps for every one that it goes to the left.
-            row, col = 11 + k, int(round(first + 4.4 - k * 0.5))
-            if first != 13.2 and k in (4, 5):
-                continue
-            strength[row, col] *= 0.03
-    for first in (6, 20):
-        strength[11, first - 1:first + 4] *= 0.05
-    color = np.array([colorsys.hsv_to_rgb(h, 0.93, 1.0) for h in hue.ravel()]).reshape(LAMPS, LAMPS, 3) ** 2.2
+    strength = np.clip(rng.normal(1.0, 0.20, x.shape), 0.5, 1.5) * (1 + 0.06 * np.sin(y * 1.9))
+    strength[rng.random(x.shape) < 0.008] *= 0.4
+    for (c0, c1), (r0, r1) in OFF:
+        strength[r0:r1 + 1, c0:c1 + 1] = 0.012
+    # From blue green on the left to yellow green below.
+    vary = rng.normal(0, 0.016, (2, *x.shape))
+    color = np.dstack([np.clip(0.012 + 0.030 * left + 0.075 * down**2 + vary[0], 0.004, 1), np.ones_like(left), np.clip(0.135 - 0.065 * left - 0.015 * down + vary[1], 0.02, 1)])
     v, u = np.mgrid[0:LAMPS * per, 0:LAMPS * per]
     r = np.hypot((u + 0.5) / per % 1 - 0.5, (v + 0.5) / per % 1 - 0.5)
-    dot = np.clip((0.47 - r) / 0.10, 0, 1) * (0.72 + 0.28 * np.clip(1 - r / 0.3, 0, 1)) + 0.05
-    light = np.repeat(np.repeat(color * strength[..., None], per, 0), per, 1) * dot[..., None] * 0.62
+    dot = np.clip((0.49 - r) / 0.10, 0, 1) * (0.75 + 0.25 * np.clip(1 - r / 0.3, 0, 1)) + 0.05
+    light = np.repeat(np.repeat(color * strength[..., None], per, 0), per, 1) * dot[..., None] * 0.63
     save("cross", Image.fromarray((np.clip(light, 0, 1) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8)), "bc7", True)
 
 
