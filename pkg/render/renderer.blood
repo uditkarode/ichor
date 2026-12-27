@@ -42,7 +42,7 @@ pub struct Settings {
     /// How much rain falls, from 0 to 1 for a cloudburst.
     pub rain: f32 = 0.0
     /// The share of light that spreads into a glow.
-    pub bloom: f32 = 0.02
+    pub bloom: f32 = 0.03
     /// Radiance of a glowing material whose color is one.
     pub emission: f32 = 1.0
     /// From 0 for lamps as they were made to 1 for the light of old street lamps.
@@ -101,9 +101,9 @@ priv const HOLE_TESTS: [str; 2] = ["stops_sight", "stops_light"]
 priv const CLEANING: [str; 9] = [
     "gather_light", "limit_light", "soften_first", "soften_a", "soften_b", "join_light", "enlarge", "note_input", "note_own"
 ]
-priv const LEARNING: [str; 16] = [
-    "recall_light", "learn_first", "learn_32_32", "learn_32_48", "learn_48_48", "learn_48_64", "learn_64_64", "learn_64_80", "learn_80_80"
-    "rise_80_64", "rise_64_48", "rise_48_32", "learn_last", "learned_soften", "learned_join", "learned_enlarge"
+priv const LEARNING: [str; 18] = [
+    "recall_light", "learn_tell", "learn_first", "learn_32_32", "learn_32_48", "learn_48_48", "learn_48_64", "learn_64_64", "learn_64_80", "learn_80_80"
+    "rise_80_64", "rise_64_48", "rise_48_32", "learn_last", "learn_heed", "learned_soften", "learned_join", "learned_enlarge"
 ]
 
 priv const RING: u64 = FRAMES_ON_THEIR_WAY
@@ -194,6 +194,8 @@ priv struct Store {
     cloud_shadow: ichor.gpu.Texture
     clouds: [ichor.gpu.Texture; 3]
     base: ichor.gpu.Texture
+    /// Light of lamps beyond what the denoiser gets, now and in the last frame.
+    glare: [ichor.gpu.Texture; 2]
     depth: ichor.gpu.Texture
     motion: ichor.gpu.Texture
     normal: ichor.gpu.Texture
@@ -272,6 +274,8 @@ priv struct Store {
     camera_before: Camera
     frame: u32
     samples: u32
+    /// Exact images with other numbers here have other noise.
+    noise: u32 = 0
     /// Whether the camera jumped, or everything is new. After a jump, places in the world still have the light that they had.
     reset: bool
     /// Whether the light has jumped, so that what earlier frames found is wrong.
@@ -308,6 +312,8 @@ pub struct Renderer {
     pub speed: f32
     /// Frames that the reference image has gathered since its last reset.
     pub samples: u32
+    /// Which noise exact images have.
+    noise: u32 = 0
     /// Names of the timed steps, in the order of `ichor.gpu.Gpu.timers_ms`.
     pub steps: Vec<str>
     priv kernels: Map<str, ichor.gpu.Pipeline>
@@ -531,6 +537,9 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.texture("base", s.base)
     b.image("base_out", s.base)
     b.read_write("base_both", s.base)
+    b.texture("glare", s.glare[now])
+    b.image("glare_out", s.glare[now])
+    b.texture("glare_before", s.glare[1 - now])
     b.texture("depth", s.depth)
     b.image("depth_out", s.depth)
     b.texture("motion", s.motion)
@@ -632,6 +641,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float2("jitter", jx, jy)
     b.uint("frame", m.frame)
     b.uint("sample_index", m.samples)
+    b.uint("sample_noise", m.noise)
     b.uint("reset", if m.reset { 1 } else { 0 })
     b.uint("relight", if m.relight { 1 } else { 0 })
     b.uint("resized", if m.resized { 1 } else { 0 })
@@ -715,6 +725,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         cloud_shadow: storage(dev, CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE, .R16F)?
         clouds: [storage(dev, CLOUD_MAP_SIDE, CLOUD_MAP_SIDE, .RGBA16F)?, storage(dev, CLOUD_MAP_SIDE, CLOUD_MAP_SIDE, .RGBA16F)?, storage(dev, CLOUD_MAP_SIDE, CLOUD_MAP_SIDE, .RGBA16F)?]
         base: storage(dev, width, height, .RGBA16F)?
+        glare: [storage(dev, width, height, .RGBA16F)?, storage(dev, width, height, .RGBA16F)?]
         depth: storage(dev, width, height, .R32F)?
         motion: storage(dev, width, height, .RG16F)?
         normal: storage(dev, width, height, .RGBA16F)?
@@ -781,6 +792,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
 /// Makes the pictures of the traced size again at another size. The buffers stay, so it must be no larger than the first one.
 priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, own: bool, width: u32, height: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     s.base = again(dev, s.base, width, height)?
+    s.glare = [again(dev, s.glare[0], width, height)?, again(dev, s.glare[1], width, height)?]
     s.depth = again(dev, s.depth, width, height)?
     s.motion = again(dev, s.motion, width, height)?
     s.normal = again(dev, s.normal, width, height)?
@@ -936,12 +948,12 @@ pub fn Renderer.wait_turn(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor
 priv fn Renderer.start(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.wait_turn()?
     let b = Block.new(false)
-    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset || r.cut, relight: r.reset || r.relight, resized: r.resized, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, photo: r.photo, sky: r.clouds, drift: r.drift(), settles: r.settles }
+    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, noise: r.noise, reset: r.reset || r.cut, relight: r.reset || r.relight, resized: r.resized, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, photo: r.photo, sky: r.clouds, drift: r.drift(), settles: r.settles }
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, m)
     let block = r.frame.to_u64() % RING * BLOCK_BYTES
     ichor.gpu.Gpu.write(r.blocks, block, b.view_words())
     r.steps.clear()
-    let vessels = r.world.settle_vessels(r.camera.eye, r.reset || r.relight)
+    let vessels = r.world.settle_vessels(r.camera.eye, r.frame.to_u64(), r.reset || r.relight)
     ichor.gpu.Gpu.write(r.world.vessel_words, r.frame.to_u64() % RING * VESSELS * VESSEL_WORDS * 4, vessels)
     Work { cmd: ichor.gpu.Gpu.begin(r.dev), block }
 }
@@ -956,15 +968,21 @@ priv fn task_with(name: str, push: u32, width: u32, height: u32) -> Task { Task 
 priv fn task_list(name: str, list: u32) -> Task { Task { name: name.clone(), push: [list, 0, 0, 0], over: .List { id: list } } }
 
 /// Runs groups of shaders one after another. Those of a group may overlap on the graphics card, unless `apart` is set, which
-/// makes each one a step of its own to time it.
+/// makes each shader a step of its own to time it.
 priv fn Renderer.run(mut r: Renderer, w: Work, label: str, groups: [Vec<Task>]) needs { ichor.gpu.Gpu } {
     if r.apart {
-        for g in groups { for i in 0..g.len() {
-            let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, g[i].name, r.steps.len())
-            r.dispatch(w, pass, g[i..i + 1])
-            ichor.gpu.Gpu.end_pass(pass, r.dev)
-            r.steps.push(g[i].name.clone())
-        } }
+        for g in groups {
+            let first: u64 = 0
+            while first < g.len() {
+                let end = first + 1
+                while end < g.len() && g[end].name == g[first].name { end += 1 }
+                let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, g[first].name, r.steps.len())
+                r.dispatch(w, pass, g[first..end])
+                ichor.gpu.Gpu.end_pass(pass, r.dev)
+                r.steps.push(g[first].name.clone())
+                first = end
+            }
+        }
         return
     }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, label, r.steps.len())
@@ -1164,13 +1182,14 @@ priv fn Renderer.open_lens(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     r.run(w, "lens", groups)
 }
 
-/// Spreads bright light over ever smaller pictures and back, measures the light, and makes the picture.
-priv fn Renderer.finish_picture(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+/// Spreads bright light over ever smaller pictures and back, measures the light, and makes the picture. With `glare`, some of
+/// the light of lamps is in a picture of its own.
+priv fn Renderer.finish_picture(mut r: Renderer, w: Work, glare: bool) needs { ichor.gpu.Gpu } {
     if r.look.has_lens() { r.open_lens(w) }
     let groups: Vec<Vec<Task>> = []
     for i in 0..BLOOM_LEVELS {
         let t = r.store.bloom[i.to_u64()]
-        groups.push([task_with("bloom_down", i, t.width, t.height)])
+        groups.push([Task { name: "bloom_down", push: [i, if i == 0 && glare { 1 } else { 0 }, 0, 0], over: .Threads { width: t.width, height: t.height } }])
     }
     for k in 1..BLOOM_LEVELS {
         let i = BLOOM_LEVELS - 1 - k
@@ -1266,9 +1285,9 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         finds.push(Task { name: "find_roofs", push: [ROOF_PARTS, r.frame % ROOF_PARTS, 0, 0], over: .Threads { width: ROOF_SIDE, height: ROOF_SIDE / ROOF_PARTS } })
     }
     let begins: Vec<Task> = [task("see", width, height), task("cache_resolve", CACHE_CELLS, 1)]
-    if r.world.has_vessels() {
-        begins.push(task("cast_light", VESSEL_RAYS, VESSELS.to_u32()))
-        lights.push(task("gather_caustics", VESSELS.to_u32() * VESSEL_TEXELS, 1))
+    if r.world.vessels_due > 0 {
+        begins.push(task("cast_light", VESSEL_RAYS, r.world.vessels_due))
+        lights.push(task("gather_caustics", r.world.vessels_due * VESSEL_TEXELS, 1))
     }
     let lamps: Vec<Task> = [task_list("look_at_lamps", LIST_LAMPS)]
     if r.look.sun_height > DUSK && r.world.pane_ways.len() > 0 { lamps.push(task("catch_thrown_sun", width, height)) }
@@ -1290,13 +1309,13 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     ])
     r.run(w, "trace", groups)
     if r.noting { r.step(w, "note_input", width, height) }
-    if r.tune[3] != 1.0 { if r.settings.learned { r.clean_as_learned(w) } else if r.settings.own_denoiser { r.clean(w) } else {
+    if r.settings.learned { r.clean_as_learned(w) } else if r.settings.own_denoiser { r.clean(w) } else {
         r.denoise(w)
         r.step(w, "lay_shine", r.settings.width, r.settings.height)
         r.step(w, "steady_picture", r.settings.width, r.settings.height)
-    } }
+    }
     if r.averaging { r.step_with(w, "add_input", [if r.averaging_clean { 1 } else { 0 }, 0, 0, 0], r.settings.width, r.settings.height) }
-    r.finish_picture(w)
+    r.finish_picture(w, true)
     r.paired = false
     if between { r.make_up_between(w, seconds) }
     r.latest = (r.frame % 2).to_u64()
@@ -1396,20 +1415,27 @@ priv fn Renderer.clean(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
 priv fn Renderer.clean_as_learned(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     let width = r.input_width
     let height = r.input_height
-    let groups: Vec<Vec<Task>> = [[task("recall_light", width, height)]]
     let places = map_places(width, height)
-    let weights: u64 = 0
-    let all: u64 = 0
-    for l in layers() { all += l.groups }
+    let notes = places[NOTES].to_u32()
+    // Four traced pixels fold into one, also at an odd edge.
+    let whole: Over = .Threads { width: (width + 1) / 2 * 2, height: (height + 1) / 2 * 2 }
+    let groups: Vec<Vec<Task>> = [
+        [task("recall_light", width, height)]
+        [Task { name: "learn_tell", push: [0, 0, notes, 0], over: whole }]
+    ]
+    let weights = GUIDE_GROUPS
     for l in layers() {
         let (across, down) = level_size(width, height, l.level.to_u64())
-        // The last layer also needs the weights of the guides.
-        let to = if l.name == "learn_last" { all } else { places[l.to] }
-        let push = [weights.to_u32(), places[l.from_].to_u32(), to.to_u32(), l.level]
-        groups.push([Task { name: l.name.clone(), push, over: .Threads { width: (across + l.tile - 1) / l.tile * l.parts, height: (down + l.tile - 1) / l.tile } }])
-        weights += l.groups
+        let over: Over = .Threads { width: (across + l.tile - 1) / l.tile, height: (down + l.tile - 1) / l.tile }
+        let own: Vec<Task> = []
+        for part in 0..l.parts {
+            own.push(Task { name: l.name.clone(), push: [weights.to_u32(), places[l.from_].to_u32(), places[l.to].to_u32(), l.level | part << 8], over })
+            weights += l.groups / l.parts.to_u64()
+        }
+        groups.push(own)
     }
-    for i in 0..4u32 { groups.push([task_with("learned_soften", i, width, height)]) }
+    groups.push([Task { name: "learn_heed", push: [0, notes, 0, 0], over: .Threads { width, height } }])
+    for i in 0..5u32 { groups.push([task_with("learned_soften", i, width, height)]) }
     groups.append_move([[task("learned_join", width, height)], [task("learned_enlarge", r.settings.width, r.settings.height)]])
     r.run(w, "clean", groups)
 }
@@ -1492,7 +1518,9 @@ pub fn Renderer.record(mut r: Renderer, seconds: f32, samples: Option<u32>, mut 
     let frame = r.frame
     let before = r.samples
     r.samples = 0
+    r.noise = frame
     for _ in 0..count { let _ = r.reference_frame()? }
+    r.noise = 0
     let w = r.start(0.0)?
     r.step(w, if count > 0 { "note_exact" } else { "note_own" }, r.settings.width, r.settings.height)
     let _ = r.finish(w)?
@@ -1539,7 +1567,7 @@ pub fn Renderer.develop(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.g
     r.step(w, "primary", r.input_width, r.input_height)
     if r.look.rain > 0.0 { r.run(w, "light_rain", [[light_rain(rain_begins)]]) }
     r.step(w, "reference_resolve", r.settings.width, r.settings.height)
-    r.finish_picture(w)
+    r.finish_picture(w, false)
     let _ = r.finish(w)?
     r.reset = reset
 }

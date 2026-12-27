@@ -76,6 +76,7 @@ pub struct World {
     pub edges: (f32, f32, f32)
     /// Bottles and glasses, and their words for the shaders of each frame on its way.
     vessels: Vec<Vessel>
+    vessels_due: u32 = 0
     vessel_words: ichor.gpu.Buffer
     priv texture_list: Vec<ichor.gpu.Texture>
     priv meshes: Vec<ichor.gpu.Accel>

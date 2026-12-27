@@ -163,7 +163,7 @@ pub struct InterpolateFrame {
 /// `lost` says that the graphics card takes no more work from this process.
 @derive(Show) pub struct GpuError { pub what: str, pub lost: bool = false }
 
-pub const TIMER_SLOTS: u64 = 128
+pub const TIMER_SLOTS: u64 = 256
 
 pub service Gpu {
     fn open() -> Device fails { GpuError }
