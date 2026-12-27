@@ -513,9 +513,7 @@ def awning(b):
     b.sheet("canvas", f.at(a, h, o))
     # Letters on its outside let less light through.
     for x in np.arange(a1 - 0.7, a0 + 4.0, -5.1):
-        k = np.clip(np.searchsorted(-a[0][::-1], [-x, 4.4 - x]), 0, na - 1)
-        cut = slice(na - 1 - k[1], na - 1 - k[0])
-        rows = slice(3, 21)
+        cut, rows = slice(*np.searchsorted(a[0], [x - 4.4, x])), slice(3, 21)
         uv = np.stack(np.broadcast_arrays((x - a[:, cut]) / 4.4, np.linspace(1, 0, 18)[:, None]), 2)
         b.sheet("print_slope", f.at(a[:, cut], (h - 0.004)[rows, cut], np.broadcast_to(o, h.shape)[rows, cut]), uv)
     # Its seams are double, so they let less light through.
