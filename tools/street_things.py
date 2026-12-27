@@ -5,7 +5,7 @@ A heater has its origin in the middle of the plate at its lower end. The arms wi
 """
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
-from scipy.interpolate import PchipInterpolator
+from scipy.interpolate import Akima1DInterpolator, PchipInterpolator
 from scipy.ndimage import gaussian_filter
 
 from props import FONTS, TITLE, Look, Part, fetch, noise, picture
@@ -53,20 +53,24 @@ def mixed(a, b, share):
 # --- Finishes
 
 
-def spun():
-    """Sheet aluminium that was turned on a lathe, with streaks that point to the middle, soot there and dirt along the rim."""
+def spun(grooves, brim):
+    """Sheet aluminium that was turned on a lathe, with streaks that point to the middle and soot there. The picture goes from
+    the middle to the edge: `grooves` hold dirt, and the brim, which hands and brooms have rubbed, starts at `brim`."""
     rng, h, w = np.random.default_rng(1), 512, 2048
     v = np.linspace(0, 1, h)[:, None] * np.ones((1, w))
-    streaks, fine = grain(rng, (h, w), (90, 1.6)), grain(rng, (h, w), (22, 0.7))
+    streaks, fine = grain(rng, (h, w), (90, 1.2)), grain(rng, (h, w), (30, 0.6))
     rings, blots = grain(rng, (h, w), (0.9, 260)), grain(rng, (h, w), (26, 42))
+    scuffs = np.clip(grain(rng, (h, w), (1.2, 9)) - 0.9, 0, 1.5)
     grit = np.clip(grain(rng, (h, w), (1.6, 1.6)) - 1.3, 0, 1.5)
-    band = step(0.80, 0.83, v)
-    soot = (1 - step(0.05, 0.62, v + 0.05 * blots)) * 0.75 + 0.75 * np.exp(-(((v - 0.808) / 0.010) ** 2))
-    light = 0.180 + 0.075 * band + 0.06 * step(0.955, 0.975, v) + (0.022 * streaks + 0.012 * fine) * (1 - 0.6 * band) + 0.006 * rings + 0.014 * blots - 0.035 * grit * band
-    light = np.clip(light * (1 - 0.70 * soot), 0.015, 0.45)
-    dirt = np.clip(0.22 + 0.16 * blots + 0.55 * soot + 0.25 * band + 0.2 * grit, 0, 1)
+    band = step(brim - 0.01, brim + 0.01, v)
+    ditch = sum(np.exp(-(((v - g) / 0.011) ** 2)) for g in grooves)
+    soot = (1 - step(0.05, 0.60, v + 0.05 * blots)) * 0.72 + 0.80 * ditch * (1 + 0.3 * blots)
+    light = 0.185 + 0.050 * step(0.4, 0.75, v) + 0.085 * band + 0.07 * step(0.955, 0.975, v)
+    light = light + (0.026 * streaks + 0.018 * fine) * (1 - 0.7 * band) + 0.006 * rings + 0.008 * blots + 0.09 * scuffs * band - 0.05 * grit * band
+    light = np.clip(light * (1 - 0.70 * np.clip(soot, 0, 1.2)), 0.015, 0.55)
+    dirt = np.clip(0.22 + 0.10 * blots + 0.55 * soot + 0.15 * band + 0.2 * grit, 0, 1)
     color = mixed(light[..., None] * [0.98, 0.99, 1.0], light[..., None] * [0.86, 0.82, 0.78], dirt)
-    high = 0.00035 * blots + 0.000012 * streaks + 0.00001 * rings
+    high = 0.0002 * blots + 0.000012 * streaks + 0.00001 * rings
     return dict(color=picture(color, True), orm=shine(np.clip(0.40 + 0.03 * streaks + 0.28 * dirt, 0.2, 0.9), 1 - 0.45 * dirt), normal=slopes(high, 2.51, 0.285))
 
 
@@ -79,12 +83,13 @@ def cast_paint(seed, rgb, tile, worn=1.0):
     chips = np.clip((noise(rng, n, 52) - 0.97) * 14, 0, 1) * worn
     light = 1 + 0.30 * dust * worn + 0.045 * runs * worn + 0.05 * (noise(rng, n, 160) - 0.5)
     color = mixed(np.asarray(rgb) * light[..., None], (0.045, 0.034, 0.028), chips)
-    high = 0.00011 * bumpy - 0.00012 * gaussian_filter(chips, 1.0, mode="wrap")
+    high = 0.00014 * bumpy - 0.00012 * gaussian_filter(chips, 1.0, mode="wrap")
     return dict(color=picture(color, True), orm=shine(np.clip(0.50 + 0.5 * dust + 0.03 * runs, 0.3, 0.9), 0.0), normal=slopes(high, tile, tile))
 
 
-def scorched(seed, rust, tile):
-    """Steel with fine holes that has been hot for years."""
+def scorched(seed, rust, tile, burns=False):
+    """Steel with fine holes that has been hot for years. When it burns, most light comes out of the holes, and some parts
+    are hotter than others."""
     rng, n = np.random.default_rng(seed), 1024
     y, x = np.meshgrid(np.arange(n) / n * 112, np.arange(n) / n * 112, indexing="ij")
     row = np.floor(y)
@@ -92,10 +97,14 @@ def scorched(seed, rust, tile):
     open_ = 1 - step(0.24, 0.36, hole)
     old = 0.75 * step(0.60 - 0.30 * rust, 0.95 - 0.25 * rust, noise(rng, n, 12) * 0.6 + noise(rng, n, 60) * 0.4)
     runs = gaussian_filter(rng.standard_normal((n, n)), (70, 5), mode="wrap")
-    light = 1 + 0.25 * runs / runs.std() + 0.6 * (noise(rng, n, 7) - 0.5)
+    light = 1 + 0.13 * runs / runs.std() + 0.6 * (noise(rng, n, 7) - 0.5)
     color = mixed(np.array([0.030, 0.029, 0.030]) * light[..., None], np.array([0.070, 0.036, 0.022]) * light[..., None], old)
     color = color * (1 - 0.85 * open_[..., None])
-    return dict(color=picture(color, True), orm=shine(np.clip(0.62 + 0.25 * old + 0.2 * open_, 0, 1), 0.0), normal=slopes(-0.0005 * open_ + 0.0002 * noise(rng, n, 90), tile, tile))
+    out = dict(color=picture(color, True), orm=shine(np.clip(0.62 + 0.25 * old + 0.2 * open_, 0, 1), 0.0), normal=slopes(-0.0005 * open_ + 0.0002 * noise(rng, n, 90), tile, tile))
+    if burns:
+        heat = np.clip(0.75 + 0.9 * (noise(rng, n, 5) - 0.5) + 0.5 * (noise(rng, n, 22) - 0.5), 0.3, 1)
+        out["lit"] = picture(np.repeat((heat * (0.22 + 0.78 * open_))[..., None], 3, 2) * np.stack([np.ones_like(heat), heat, heat], 2), True)
+    return out
 
 
 def old_brass():
@@ -194,7 +203,7 @@ def smooth_line(points, n=40):
     """A smooth line through points."""
     p = np.asarray(points, np.float64)
     t = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(p, axis=0), axis=1))])
-    return PchipInterpolator(t, p)(np.linspace(0, t[-1], n))
+    return Akima1DInterpolator(t, p)(np.linspace(0, t[-1], n))
 
 
 def rise(points, n):
@@ -218,7 +227,11 @@ def on_body(h):
 def heater():
     """A gas heater that hangs from a pipe: a dish of spun metal, a burner, and a body of painted cast metal."""
     b = Bag()
-    under = [(0.115, 0.5806), (0.18, 0.5665), (0.25, 0.5505), (0.31, 0.5355), (0.340, 0.5272), (0.3440, 0.5240), (0.3485, 0.5262), (0.354, 0.5250), (0.386, 0.5130), (0.3925, 0.5095), (0.3965, 0.5088), (0.3998, 0.5115), (0.3990, 0.5150)]
+    # From the middle a slope, a groove, a bead, a groove, and the rolled edge.
+    under = [(0.115, 0.5806), (0.18, 0.5665), (0.25, 0.5505), (0.31, 0.5355), (0.3395, 0.5274), (0.3430, 0.5284), (0.3490, 0.5268), (0.3535, 0.5235), (0.3570, 0.5195), (0.3605, 0.5165), (0.3650, 0.5148), (0.3690, 0.5150), (0.3720, 0.5168),
+             (0.3745, 0.5168), (0.3775, 0.5135), (0.3820, 0.5098), (0.3885, 0.5075), (0.3945, 0.5080), (0.3985, 0.5105), (0.3998, 0.5135), (0.3990, 0.5150)]
+    far = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(under, axis=0), axis=1))])
+    metal = spun([far[6] / far[-1], far[13] / far[-1]], far[8] / far[-1])
     b.turned("dish", under, sides=128, smooth=70)
     b.turned("dish_top", [(0.3990, 0.5150), (0.3960, 0.5170), (0.386, 0.5190), (0.352, 0.5310), (0.31, 0.5415), (0.18, 0.5725), (0.09, 0.5940), (0.045, 0.6000)], sides=128, smooth=70)
     # It is not quite round any more.
@@ -230,16 +243,24 @@ def heater():
     # The burner stands in the body with a gap around it.
     b.turned("gap", [(0.121, 0.4255), (0.112, 0.427), (0.112, 0.4375), (0.127, 0.4375)], sides=64, smooth=20)
     b.turned("band", [(0.1262, 0.4375), (0.1290, 0.4388), (0.1292, 0.4500), (0.1274, 0.4515), (0.1274, 0.4535), (0.1288, 0.4550), (0.1290, 0.4680), (0.1272, 0.4695)], sides=96, smooth=50)
-    b.turned("burner", [(0.1272, 0.4695), (0.1272, 0.5030), (0.1280, 0.5036), (0.1280, 0.5054), (0.1272, 0.5060), (0.1272, 0.5850)], sides=96, smooth=50)
+    b.turned("burner", [(0.1272, 0.4695), (0.1272, 0.4760)], sides=96)
+    b.turned("burner", [(0.1272, 0.5020), (0.1284, 0.5030), (0.1284, 0.5060), (0.1272, 0.5070)], sides=96, smooth=50)
+    # Each triangle that glows is a lamp to the engine, so these are few.
+    for low, high in ((0.4760, 0.5020), (0.5070, 0.5850)):
+        b.turned("burner_grid", [(0.1272, low), (0.1272, high)], sides=60)
     b.tube("band", [(0.1278 * np.cos(2.1), 0.4695, -0.1278 * np.sin(2.1)), (0.1278 * np.cos(2.1), 0.583, -0.1278 * np.sin(2.1))], 0.0011, 6)
     # The body, cast in three pieces.
-    slab(b, "bare", outline(8, 0.0500, 0.012, np.pi / 8), 0.0, 0.0085, 0.0014)
+    # The plate is round with two flat sides, and has a hole in the middle.
+    t = np.linspace(0, 2 * np.pi, 73)[:-1]
+    flat = np.minimum(0.0520, 0.0425 / np.maximum(np.abs(np.sin(t + np.radians(20))), 0.1))
+    slab(b, "bare", np.stack([-flat * np.sin(t), flat * np.cos(t)], 1), 0.0, 0.0095, 0.0014)
+    b.turned("gap", [(0.0060, -0.0002), (0.0, -0.0001)][::-1], sides=24)
     neck = [(0.0265, 0.0085), (0.0265, 0.0200), (0.0282, 0.0215), (0.0282, 0.0285), (0.0265, 0.0300), (0.0248, 0.0320), *rise([(0.034, 0.0246), (0.050, 0.0256), (0.069, 0.0300), (0.085, 0.0375), (0.100, 0.0455), (0.1045, 0.0478)], 14)]
     b.turned("paint", [*neck, (0.0496, 0.1052), (0.0502, 0.1078), (0.0496, 0.1102), (0.0462, 0.1118), (0.0455, 0.1125)], sides=72, smooth=48)
-    b.turned("paint", [*rise(BODY, 16), (0.0702, 0.2224), (0.0702, 0.2246), *rise(BELL, 22), (0.1243, 0.3735), (0.1243, 0.3752), (0.1262, 0.3768), (0.1268, 0.4000), (0.1268, 0.4190), (0.1258, 0.4238), (0.1225, 0.4262), (0.1120, 0.4270)], sides=96, smooth=48)
+    b.turned("paint", [*rise(BODY, 16), (0.0700, 0.2222), (0.0716, 0.2228), (0.0726, 0.2242), (0.0716, 0.2256), (0.0708, 0.2262), *rise(BELL, 22)[1:], (0.1240, 0.3732), (0.1262, 0.3740), (0.1272, 0.3758), (0.1262, 0.3776), (0.1252, 0.3784), (0.1262, 0.3800), (0.1268, 0.4000), (0.1268, 0.4190), (0.1258, 0.4238), (0.1225, 0.4262), (0.1120, 0.4270)], sides=96, smooth=48)
     a = np.radians(-72)
     h = np.concatenate([np.linspace(0.114, 0.2215, 12), np.linspace(0.226, 0.372, 14)])
-    b.tube("paint", np.stack([on_body(h) * np.cos(a), h, -on_body(h) * np.sin(a)], 1) * [0.9985, 1, 0.9985], 0.0010, 6)
+    b.tube("paint", np.stack([(on_body(h) - 0.0015) * np.cos(a), h, -(on_body(h) - 0.0015) * np.sin(a)], 1), 0.0022, 8)
     # A slot through which the flame is lit.
     s, u = np.meshgrid(np.linspace(-1, 1, 7), np.linspace(-1, 1, 17), indexing="ij")
     h = 0.2065 + 0.0042 * s
@@ -253,18 +274,20 @@ def heater():
         bolt(b, "dark_steel", w * 0.1286 + (0, 0.4615, 0), w, 0.0030, 0.0022)
     thermostat(b)
     # The gas comes through a hose from the pipe above. It hangs down behind the dish.
-    b.tube("hose", smooth_line([(0.010, 0.685, 0.0), (0.10, 0.690, -0.07), (0.28, 0.655, -0.24), (0.400, 0.600, -0.360), (0.446, 0.550, -0.405), (0.438, 0.500, -0.425), (0.375, 0.468, -0.432), (0.300, 0.478, -0.432), (0.262, 0.530, -0.420), (0.230, 0.588, -0.365), (0.13, 0.632, -0.20), (0.05, 0.624, -0.05)], 90), 0.0072, 12)
-    paint = cast_paint(2, (0.041, 0.0435, 0.049), 0.265)
+    loop = [(0.352 + 0.092 * np.cos(q), 0.545 + 0.080 * np.sin(q), -0.425) for q in np.radians(np.arange(10, -200, -30))]
+    b.tube("hose", smooth_line([(0.010, 0.685, 0.0), (0.10, 0.690, -0.07), (0.28, 0.655, -0.24), (0.400, 0.610, -0.360), *loop, (0.230, 0.600, -0.365), (0.13, 0.632, -0.20), (0.05, 0.624, -0.05)], 120), 0.0085, 14)
+    paint = cast_paint(2, (0.046, 0.050, 0.057), 0.265)
     return parts_of(b, {
-        "dish": Finish("dish", (1, 1, 1), 1.0, 1.0, (2 * np.pi * 0.3998, 0.297), **spun()),
-        "dish_top": Finish("dish_top", (0.8, 0.8, 0.8), 1.0, 1.0, (2 * np.pi * 0.399, -0.37), **spun()),
-        "burner": Finish("burner", (1, 1, 1), 1.0, tile=(0.402, 0.402), **scorched(3, 0.25, 0.402)),
+        "dish": Finish("dish", (1, 1, 1), 1.0, 1.0, (2 * np.pi * 0.3998, far[-1]), **metal),
+        "dish_top": Finish("dish_top", (0.8, 0.8, 0.8), 1.0, 1.0, (2 * np.pi * 0.399, -0.37), **metal),
+        "burner": Finish("burner", (1, 1, 1), 1.0, tile=(0.402, 0.402), **scorched(3, 0.10, 0.402)),
+        "burner_grid": Finish("burner_grid", (1, 1, 1), 1.0, tile=(0.402, 0.402), glow=(1.64, 0.135, 0.0), shines="night", **scorched(3, 0.10, 0.402, True)),
         "band": Finish("band", (1, 1, 1), 1.0, tile=(0.405, 0.405), **scorched(4, 0.95, 0.405)),
         "paint": Finish("paint", (1, 1, 1), 1.0, tile=(0.2656, 0.2656), **paint),
         "bare": Finish("bare", (1, 1, 1), 1.0, tile=(0.2656, 0.2656), **cast_paint(5, (0.20, 0.197, 0.190), 0.265, 1.3)),
         "black": Finish("black", (0.012, 0.012, 0.013), 0.62), "gap": Finish("gap", (0.004, 0.004, 0.004), 0.95),
         "dark_steel": Finish("dark_steel", (0.10, 0.09, 0.085), 0.5, 0.6), "silver": Finish("silver", (0.80, 0.79, 0.76), 0.24, 1.0),
-        "red": Finish("red", (0.42, 0.012, 0.010), 0.35), "hose": Finish("hose", (0.56, 0.265, 0.225), 0.65),
+        "red": Finish("red", (0.20, 0.010, 0.009), 0.35), "hose": Finish("hose", (0.56, 0.265, 0.225), 0.65),
     })
 
 
@@ -296,11 +319,13 @@ def heater_bars():
     """Two flat bars that stand on the plate of a heater without lamps."""
     b = Bag()
     for s in (-1, 1):
-        turn = np.array([[1.0, 0, 0], [0, 0, 1.0], [0, -1.0, 0]])
-        slab(b, "bare", board(0.0285, 0.140, 0.002, 3), -0.0016, 0.0016, 0.0005, turn, (0.0, 0.0785, s * 0.041))
+        # They lean outwards and meet the body where it is wider.
+        lean = tilt((1, 0, 0), s * 7.5)
+        turn, at = lean @ np.array([[1.0, 0, 0], [0, 0, 1.0], [0, -1.0, 0]]), lambda x, y, z=0.0: lean @ [x, y, s * z] + (0, 0.0085, s * 0.0420)
+        slab(b, "bare", board(0.0285, 0.178, 0.002, 3), -0.0016, 0.0016, 0.0005, turn, at(0, 0.089))
         for o in (-1, 1):
-            b.turned("gap", [(0.0052, 0.0), (0.0, 0.0001)], (0.0015, 0.1345, s * 0.041 + o * 0.00165), 20, turn=tilt((1, 0, 0), 90 * o))
-        bolt(b, "silver", (0.0, 0.055, s * 0.0426), (0, 0, s), 0.0050, 0.0035)
+            b.turned("gap", [(0.0052, 0.0), (0.0, 0.0001)], at(0.0015, 0.166, o * 0.00165), 20, turn=lean @ tilt((1, 0, 0), s * 90 * o))
+        bolt(b, "silver", at(0.0, 0.046, 0.0016), lean @ [0, 0, s], 0.0050, 0.0035)
         b.box("bare", Frame((0, 0, s * 0.036), (1, 0, 0), (0, 0, 1)), (-0.0142, 0.0142), (0.0085, 0.0115), (-0.007, 0.005), edge=0.0005)
     return parts_of(b, {
         "bare": Finish("bare", (1, 1, 1), 1.0, tile=(0.2656, 0.2656), **cast_paint(5, (0.20, 0.197, 0.190), 0.265, 1.3)),
@@ -316,8 +341,8 @@ LAMP = np.array([0.0, 0.0, -0.122])
 def arm(b):
     """An arm of square steel from below the plate of the heater, the cable of the lamp, and the lower cup of its holder."""
     slab(b, "arm", board(0.0095, 0.104, 0.001, 2), -0.0045, 0.0040, 0.0008, tilt((1, 0, 0), 6), (0.0, 0.0, -0.074))
-    bolt(b, "steel", (0.0, 0.0085, -0.037), (0, 1, 0), 0.0045, 0.004)
-    b.tube("cable", smooth_line([(0.0045, 0.012, -0.119), (0.0100, -0.010, -0.117), (0.0125, -0.026, -0.104), (0.0115, -0.029, -0.088), (0.0090, -0.018, -0.074), (0.0060, -0.007, -0.062), (0.0030, -0.003, -0.046)], 36), 0.0024, 10)
+    bolt(b, "steel", (0.0, 0.0095, -0.037), (0, 1, 0), 0.0045, 0.004)
+    b.tube("cable", smooth_line([(0.0045, 0.010, -0.119), (0.0100, -0.004, -0.1165), (0.0125, -0.018, -0.1085), (0.0120, -0.027, -0.097), (0.0105, -0.0285, -0.086), (0.0090, -0.0235, -0.076), (0.0075, -0.0165, -0.067), (0.0055, -0.0115, -0.058), (0.0030, -0.0085, -0.048)], 48), 0.0024, 10)
     bolt(b, "brass", LAMP + (0, 0.0045, 0), (0, 1, 0), 0.0082, 0.007)
     b.turned("brass", [(0.0085, 0.0105), (0.0150, 0.0112), (0.0215, 0.0135), (0.0262, 0.0170), (0.0272, 0.0192), (0.0262, 0.0210), (0.0238, 0.0210), (0.0215, 0.0180), (0.0100, 0.0150)], LAMP, 40)
 
@@ -343,17 +368,17 @@ def lamp_arm():
     """An arm with a globe of opal glass in a holder of brass."""
     b = Bag()
     arm(b)
-    ribs(b, [(0.0250, 0.0195), (0.0272, 0.0240), (0.0278, 0.0285), (0.0276, 0.0330)], 9, 0.0018)
-    b.turned("brass", [(0.0262, 0.0310), (0.0288, 0.0314), (0.0304, 0.0332), (0.0308, 0.0365), (0.0320, 0.0395), (0.0315, 0.0410), (0.0295, 0.0410), (0.0282, 0.0385), (0.0272, 0.0355), (0.0262, 0.0310)], LAMP, 48)
+    ribs(b, [(0.0250, 0.0195), (0.0268, 0.0225), (0.0272, 0.0265)], 9, 0.0018)
+    b.turned("brass", [(0.0262, 0.0240), (0.0288, 0.0244), (0.0304, 0.0262), (0.0308, 0.0295), (0.0320, 0.0325), (0.0315, 0.0340), (0.0295, 0.0340), (0.0282, 0.0315), (0.0272, 0.0285), (0.0262, 0.0240)], LAMP, 48)
     for k in range(3):
         t = 2 * np.pi * k / 3 + 0.5
         w = np.array([np.cos(t), 0, -np.sin(t)])
-        b.tube("brass", [LAMP + (0, 0.0345, 0) + w * 0.030, LAMP + (0, 0.0345, 0) + w * 0.0375], 0.0014, 8)
-        b.ball("brass", LAMP + (0, 0.0345, 0) + w * 0.0385, 0.0030, 12)
-    b.turned("black", [(0.0125, 0.0140), (0.0125, 0.0380)], LAMP, 20)
-    q = np.linspace(np.arcsin(0.0255 / 0.074), np.pi, 44)
-    globe = [(0.0248, 0.0350), (0.0248, 0.0410), (0.0250, 0.0430), *zip(0.074 * np.sin(q), 0.1145 - 0.074 * np.cos(q))]
-    b.turned("opal", globe, LAMP, 72, smooth=60)
+        b.tube("brass", [LAMP + (0, 0.0275, 0) + w * 0.030, LAMP + (0, 0.0275, 0) + w * 0.0375], 0.0014, 8)
+        b.ball("brass", LAMP + (0, 0.0275, 0) + w * 0.0385, 0.0030, 12)
+    b.turned("black", [(0.0125, 0.0140), (0.0125, 0.0310)], LAMP, 20)
+    q = np.linspace(np.arcsin(0.0255 / 0.0715), np.pi, 24)
+    globe = [(0.0248, 0.0280), (0.0248, 0.0340), (0.0250, 0.0360), *zip(0.0715 * np.sin(q), 0.1050 - 0.0715 * np.cos(q))]
+    b.turned("opal", globe, LAMP, 56, smooth=60)
     return parts_of(b, lamp_finishes())
 
 
