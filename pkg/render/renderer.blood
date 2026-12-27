@@ -80,11 +80,11 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 55] = [
+priv const KERNELS: [str; 57] = [
     "bend_figures", "sway_leaves", "sway_cloth", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
-    "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "shade",
+    "see", "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "shade",
     "find_fog", "smooth_fog", "cover_fog", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "note_exact", "seek",
 ]
@@ -119,13 +119,15 @@ priv const LIST_EXPLORE: u32 = 0
 priv const LIST_PANES: u32 = 1
 priv const LIST_PATHS: u32 = 2
 priv const LIST_LOOK: u32 = 3
-priv const LIST_SHARE: u32 = 4
-priv const LISTS: u64 = 5
+priv const LIST_LAMPS: u32 = 4
+priv const LIST_SHARE: u32 = 5
+priv const LISTS: u64 = 6
 priv const LIST_BYTES: u64 = 16
 priv const PENDING_BYTES: u64 = 32
 /// Words that a frame writes down for each traced pixel, and for each pixel of the picture. As in `shaders/passes/record.h`.
 priv const NOTE_WORDS: u64 = 16
 priv const EXACT_WORDS: u64 = 1
+priv const SEEN_BYTES: u64 = 20
 priv const NEAR: f32 = 0.05
 /// The most that the denoiser enlarges, along one side.
 priv const COARSEST: f32 = 3.0
@@ -197,6 +199,7 @@ priv struct Store {
     entries: ichor.gpu.Buffer
     lists: ichor.gpu.Buffer
     listed: ichor.gpu.Buffer
+    seen: ichor.gpu.Buffer
     met: ichor.gpu.Buffer
     pending: ichor.gpu.Buffer
     panes: ichor.gpu.Buffer
@@ -402,6 +405,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Entrance", "entries", s.entries)
     b.buffer("List", "lists", s.lists)
     b.buffer("uint", "listed", s.listed)
+    b.buffer("Seen", "seen", s.seen)
     b.buffer("Met", "met", s.met)
     b.buffer("Pending", "pending", s.pending)
     b.buffer("Pane", "panes", s.panes)
@@ -625,6 +629,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         entries: ichor.gpu.Gpu.new_buffer(dev, n * 20, .Private)?
         lists: ichor.gpu.Gpu.new_buffer(dev, LISTS * LIST_BYTES, .Private)?
         listed: ichor.gpu.Gpu.new_buffer(dev, n * (LISTS + 1) * 4, .Private)?
+        seen: ichor.gpu.Gpu.new_buffer(dev, n * SEEN_BYTES, .Private)?
         met: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
         pending: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
         panes: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
@@ -1051,11 +1056,13 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let groups: Vec<Vec<Task>> = []
     if r.resized { groups.push([task("forget_pixels", width * height, 1)]) }
     groups.append_move([
-        [task("primary", width, height), task("cache_resolve", CACHE_CELLS, 1)]
+        [task("see", width, height), task("cache_resolve", CACHE_CELLS, 1)]
+        [task("primary", width, height)]
         [
             task_list("reflect_panes", LIST_PANES), task("cache_trace", (width + 7) / 8, (height + 7) / 8), task_list("find_lamps", LIST_PATHS)
             task("find_fog", (width + 1) / 2, (height + 1) / 2), task("pick_before", width, height), task_list("send_paths", LIST_PATHS)
         ]
+        [task_list("look_at_lamps", LIST_LAMPS)]
         [task_list("find_paths", LIST_PATHS), task("smooth_fog", (width + 1) / 2, (height + 1) / 2)]
         [task_list("explore_paths", LIST_EXPLORE), task("cover_fog", width, height)]
         [task_list("look_before", LIST_LOOK)]

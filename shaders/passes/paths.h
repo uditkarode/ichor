@@ -29,16 +29,25 @@ KERNEL_LINE(find_lamps) {
         if (random(rng) * sum < w) { r = c; light = f; }
     }
     if (sum > 0.0f) {
-        float3 d = float3(r.p) - float3(x.p);
-        float far_ = length(d);
         float keep = worth_a_ray(F, sum);
-        if (random(rng) < keep && path_open(F, x, d / far_, far_)) {
+        if (random(rng) < keep) {
             sum /= keep;
             r.weight = sum;
             r.color = light * (sum / luminance(light));
+            list_add(F, LIST_LAMPS, at);
         } else r = no_path();
     }
     F.paths[at] = pack_path(r, random(rng));
+}
+
+// Drops the lamps that something is in front of.
+KERNEL_LINE(look_at_lamps) {
+    if (px.x >= F.lists[LIST_LAMPS].count) return;
+    uint at = list_get(F, LIST_LAMPS, px.x);
+    Pixel x = F.pixels[at];
+    float3 d = float3(F.paths[at].p) - float3(x.p);
+    float far_ = length(d);
+    if (!path_open(F, x, d / far_, far_)) F.paths[at] = pack_path(no_path(), 0.0f);
 }
 
 // Lets a new path compete with the ones that the pixel has, and settles the pixel's choice.
@@ -153,10 +162,12 @@ KERNEL_LINE(find_paths) {
 KERNEL_LINE(explore_paths) {
     if (px.x >= F.lists[LIST_EXPLORE].count) return;
     uint at = list_get(F, LIST_EXPLORE, px.x);
+    uint rng = F.pending[at].rng;
+    float3 sun, sunless = explore(F, float3(F.pending[at].p), unpack_direction(F.pending[at].n), rng, sun);
+    // Read after the rays, which are slower the more a shader holds on to.
     Pending w = F.pending[at];
     Pixel x = F.pixels[at];
-    uint rng = w.rng;
-    float3 n = unpack_direction(w.n), sun, sunless = explore(F, float3(w.p), n, rng, sun);
+    float3 n = unpack_direction(w.n);
     cache_add(F, float3(w.p), n, tame(F, sunless + sun), tame(F, sunless), rng);
     float3 light = tame(F, unpack_color(w.white).rgb * sunless + unpack_color(w.sunny).rgb * 4.0f * sun);
     float3 v = normalize(F.camera_position - float3(x.p)), dir = normalize(float3(w.p) - float3(x.p));
