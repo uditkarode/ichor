@@ -105,6 +105,9 @@ priv fn plate(mut s: ichor.scene.Scene, half_x: f32, half_z: f32, corner: f32, l
     m.end(mut s, material)
 }
 
+/// How a phone lies in the hand of someone who calls: across the palm, with the lower end towards the mouth.
+const AT_THE_EAR: ichor.scene.Pose = ichor.scene.Pose { at: math.Vec3 { x: 0.079, y: 0.030, z: -0.016 }, turn: math.Quat { x: 0.0, y: 0.0871557, z: 0.0, w: 0.9961947 } }
+
 /// Makes the meshes and their materials.
 pub fn Things.new(mut s: ichor.scene.Scene) -> Things {
     let shell = s.add_material("phone_shell", ichor.scene.Material { base: math.Vec3.new(0.035, 0.037, 0.042), specular: math.Vec3.splat(0.06), roughness: 0.35 })

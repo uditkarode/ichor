@@ -68,6 +68,8 @@ pub struct Actor {
     priv nod_left: f32 = 2.0
     /// How much of the things in their hand can be seen.
     priv phone: f32 = 0.0
+    /// Whether the phone is held as for a call.
+    priv calls: f32 = 0.0
     priv cup: f32 = 0.0
 }
 
@@ -446,5 +448,7 @@ priv fn Actor.hold(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, dt: 
     a.phone += ((if stands && !a.has_cup() && name.contains("phone") { 1.0 } else { 0.0 }) - a.phone) * part(14.0, dt)
     a.cup += ((if a.has_cup() || (stands && name.contains("drink")) { 1.0 } else { 0.0 }) - a.cup) * part(14.0, dt)
     let b = c.kinds[a.kind].body
+    a.calls += ((if name.contains("phone_talk") { 1.0 } else { 0.0 }) - a.calls) * part(5.0, dt)
+    if b.phone > 0 { poses[b.phone] = poses[b.phone].mix(AT_THE_EAR, a.calls) }
     for (i, size) in [(b.phone, a.phone), (b.cup, a.cup)] { if i > 0 { poses[i].scale = math.Vec3.splat(if size < 0.02 { 0.0 } else { size }) } }
 }
