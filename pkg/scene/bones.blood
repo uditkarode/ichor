@@ -17,6 +17,9 @@ priv const CLIP_RATE: f32 = 30.0
     pub scale: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
 }
 
+/// Where a bone is in the world, or in the space of its figure.
+@derive(Copy) pub struct Place { pub at: math.Vec3, pub turn: math.Quat }
+
 pub struct Skeleton {
     pub names: Vec<str> = []
     /// A parent comes before its children.
@@ -93,6 +96,19 @@ pub fn Skeleton.places(s: Skeleton, poses: [Pose]) -> Vec<math.Transform> {
     out
 }
 
+/// Place and turn of each bone in the space of the figure, for bones that keep their size.
+pub fn Skeleton.bones(s: Skeleton, poses: [Pose]) -> Vec<Place> {
+    let out: Vec<Place> = Vec.with_capacity(poses.len())
+    for i in 0..poses.len() {
+        let own = poses[i]
+        out.push(if s.parents[i] == NO_BONE { Place { at: own.at, turn: own.turn } } else {
+            let p = out[s.parents[i].to_u64()]
+            Place { at: p.at.add(p.turn.mul_vec3(own.at)), turn: p.turn.mul(own.turn) }
+        })
+    }
+    out
+}
+
 /// What takes a vertex from where the mesh was made to where the pose has it.
 pub fn Skeleton.matrices(s: Skeleton, places: [math.Transform], mut out: Vec<u32>) {
     for i in 0..places.len() {
@@ -106,13 +122,14 @@ pub fn Skeleton.matrices(s: Skeleton, places: [math.Transform], mut out: Vec<u32
 }
 
 /// Adds a figure of a rig, an object of its own with a copy of the vertices. All figures have to come last in the scene.
-pub fn Scene.add_figure(mut s: Scene, rig: u32, name: str) -> u32 {
+pub fn Scene.add_figure(mut s: Scene, rig: u32, name: str, dye: Option<Dye>) -> u32 {
     if s.figures.len() == 0 { s.first_bent = s.vertex_count().to_u32() }
     assert s.vertex_count() == s.first_bent.to_u64() + s.bent.len() / BENT_WORDS
     let object = s.objects.len().to_u32()
     s.objects.push(Object { name: name.clone(), bends: true })
     let r = rig.to_u64()
     let first_instance = s.instances.len().to_u32()
+    let dyed: Map<u32, u32> = Map.new()
     for p in 0..s.rigs[r].parts.len() {
         let from_ = s.meshes[s.rigs[r].parts[p].mesh.to_u64()]
         let first = s.vertex_count().to_u32()
@@ -125,7 +142,18 @@ pub fn Scene.add_figure(mut s: Scene, rig: u32, name: str) -> u32 {
             s.bent.push(s.rigs[r].parts[p].weights[v])
             s.bent.push(s.bones)
         }
-        s.meshes.push(Mesh { first_vertex: first, ..from_ })
+        let material = from_.material
+        let hair = s.materials[material.to_u64()].strand_texture != NO_TEXTURE
+        if dye is .Some(d) && (hair || s.materials[material.to_u64()].flags & MATERIAL_PERSON != 0) {
+            if dyed.lookup(material) is .None {
+                let own = s.materials[material.to_u64()]
+                own.dye = if hair { Dye { color: d.hair } } else { d }
+                let own_name = s.material_names[material.to_u64()].clone()
+                dyed.insert(material, s.add_material(own_name, own))
+            }
+            material = dyed.lookup(material) ?? material
+        }
+        s.meshes.push(Mesh { first_vertex: first, material, ..from_ })
         s.instances.push(Instance { mesh: (s.meshes.len() - 1).to_u32(), object, to_world: math.Transform.IDENTITY })
     }
     s.figures.push(Figure { rig, object, first_bone: s.bones, first_instance, instances: s.rigs[r].parts.len().to_u32() })

@@ -29,11 +29,14 @@ float3 smooth_normal(FRAME, Hit h) {
     return normalize(instance_normal(i, n));
 }
 
+// The normal for light that goes into skin, which blurs the detail of the surface.
+float3 skin_normal(Surface s) { return normalize(mix(s.n, s.smooth_, 0.6f)); }
+
 // Picks a point where light enters that leaves at `s`. A pixel wider than the light's way does not need one.
 Entry skin_entry(FRAME, Surface s, float pixel, INOUT(uint) rng) {
     Entry e;
     e.p = s.p;
-    e.n = normalize(mix(s.n, s.smooth_, 0.6f));
+    e.n = skin_normal(s);
     e.weight = float3(1.0f);
     float3 d = skin_width(F, s.diffuse);
     if (d.x * 6.0f < pixel) return e;

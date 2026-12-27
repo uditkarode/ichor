@@ -9,11 +9,22 @@ It needs a Mac with Apple silicon, Blood 0.0.25 and [uv](https://docs.astral.sh/
 ```sh
 tools/fetch_bistro.sh       # the street, 2.3 GB
 uv run tools/people.py      # the people, 700 MB
+uv run tools/props.py       # what is on the tables and at the curb, 240 MB
 blood build ichor.main --release -o build/ichor
 build/ichor open
 ```
 
-Click to look around, `w a s d e q` to move, shift to run, and click again to throw a ball. `build/ichor` lists the options.
+Click to look around, `w a s d e q` to move, shift to run, and click again to throw a ball. `f` puts you on the ground: space jumps, `v` shows you from behind, and `b` lets you be the next one of the people. `build/ichor` lists the options.
+
+### The café
+
+A sidewalk café in Paris, built after a photograph. Its file sets the camera, the lens, the sun and the people.
+
+```sh
+uv run tools/props.py       # cars, food and other things
+uv run tools/honore.py      # the café, 600 MB
+build/ichor open scene=assets/honore/honore.gltf size=1620x1080
+```
 
 ## Drive it from a script or an agent
 
@@ -24,6 +35,8 @@ build/ichor serve &
 build/ichor do set look=rain
 build/ichor do look x=-14 y=1.2 z=12
 build/ichor do throw crate speed=16
+build/ichor do walk to x=-14 z=12                  # or walk body=9, then press w shift seconds=1
+build/ichor do push person=3
 build/ichor do shots count=4 within=2 out=shots    # pictures at random moments
 build/ichor do compare samples=600 out=compare.png # against a slow exact picture
 build/ichor do help
@@ -34,10 +47,11 @@ build/ichor do help
 ## What is in it
 
 - Light: ReSTIR PT with reuse over time and between pixels, a world space light cache, and MetalFX for denoising and upscaling
-- Surfaces: skin with light that passes through it, hair, glass, wet ground, leaves
-- Sky: air, clouds, moon and stars
+- Surfaces: skin with light that passes through it, hair, glass, wet ground, leaves, stone and streets that show their age
+- Sky: air, clouds, moon and stars, and rain that falls in streaks, splashes and drips
 - Camera: metering, white balance, depth of field, motion blur, grain
-- People who walk, talk, sit and look around, with physics for what they bump into
+- People who walk, talk, sit and look around, with physics for what they bump into. They fall when something hits them hard, and get up again
+- A player on foot who climbs steps, jumps, kicks things and can have one of the people as a body
 - Sound that is traced through the street
 
 ## Where things are
@@ -49,5 +63,6 @@ build/ichor do help
 | `pkg/gpu` | what a graphics backend offers; `pkg/metal` and `pkg/vulkan` are the backends |
 | `pkg/scene`, `pkg/motion`, `pkg/crowd`, `pkg/people`, `pkg/sound` | files, physics, where people go, how they move, sound |
 | `shaders` | one source for Metal and Slang |
+| `assets/street.txt` | which prop of `assets/props` is where; `props=` takes another list |
 
 Papers and the work of others are in [THIRD_PARTY.md](THIRD_PARTY.md).

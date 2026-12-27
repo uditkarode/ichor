@@ -39,7 +39,7 @@ KERNEL_LINE(build_facets) {
     float rough = m.roughness;
     if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) {
         float metal = m.specular.x * spec.b;
-        if ((m.flags & MATERIAL_PERSON) != 0u) { metal = 0.0f; rough = person_roughness(spec.r, spec.g, m.roughness); }
+        if ((m.flags & MATERIAL_PERSON) != 0u) { metal = 0.0f; rough = person_roughness(m, spec.r, spec.g); }
         else rough *= spec.g;
         diffuse = base * (1.0f - metal);
         f0 = mix(float3(0.04f), base, metal);
@@ -48,6 +48,9 @@ KERNEL_LINE(build_facets) {
         diffuse = base * (1.0f - max3(f0));
         rough = 1.0f - (1.0f - rough) * gloss;
     }
+    if ((m.flags & MATERIAL_WALL) != 0u) diffuse = wall_color(diffuse, p0 + (e1 + e2) / 3.0f, area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f), no_stone(), sqrt(area), 1e6f);
+    if ((m.flags & MATERIAL_GROUND) != 0u) walk_on(F, diffuse, rough, p0 + (e1 + e2) / 3.0f, area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f), no_stone(), sqrt(area));
+    if ((m.flags & MATERIAL_FOLIAGE) != 0u) diffuse = leaf_color(diffuse, leaf_place(F, i, push.a, v, float2(1.0f / 3.0f)), sqrt(area));
     Facet f;
     f.normal = pack_direction(area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f));
     f.diffuse = pack_color(diffuse, float(m.flags & 0xffu) / 255.0f);

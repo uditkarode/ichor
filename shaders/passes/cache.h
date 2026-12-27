@@ -14,7 +14,7 @@ KERNEL(cache_trace) {
     // Half of the paths from what mirrors begin at what is seen in it.
     if (random(rng) < 0.5f) {
         Pane w = F.panes[pixel_index(F, at)];
-        if (w.frame == F.frame) {
+        if ((w.tag & 0xffffu) == (F.frame & 0xffffu)) {
             origin = w.p;
             dir = unpack_direction(w.dir);
         } else if (pixel_roughness(x) < 0.3f) {
@@ -54,8 +54,10 @@ KERNEL(cache_trace) {
     }
 }
 
+// Each cell has its turn every other frame.
 KERNEL_LINE(cache_resolve) {
     uint at = px.x;
+    if (F.relight == 0u && (at >= F.cache_size / 2u) != ((F.frame & 1u) != 0u)) return;
     Cell c = F.cells[at];
     if (c.key == 0u) return;
     CellSum s = F.sums[at];
@@ -65,11 +67,11 @@ KERNEL_LINE(cache_resolve) {
     // What a cell holds is worth less when a cloud has moved across the sun since.
     if (F.state[0].fading > 0.01f && have > 4u) {
         uint rng = random_seed(uint2(at, 0u), F.frame, 22u);
-        have = max(uint(float(have) * exp(-F.delta_time * min(F.state[0].fading * 10.0f, 4.0f)) + random(rng)), 4u);
+        have = max(uint(float(have) * exp(-2.0f * F.delta_time * min(F.state[0].fading * 10.0f, 4.0f)) + random(rng)), 4u);
     }
     if (s.count == 0u) {
         age++;
-        if (age > 180u) c.key = have = age = 0u;
+        if (age > 90u) c.key = have = age = 0u;
     } else {
         float k = 1.0f / (CELL_UNIT * float(s.count) * max(F.state[0].exposure_before, 1e-9f));
         have = min(have + s.count, F.cache_memory);

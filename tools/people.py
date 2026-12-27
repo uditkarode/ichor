@@ -10,16 +10,16 @@ It downloads what it needs to assets/cache/rocketbox. Clips land in assets/peopl
 import concurrent.futures as futures
 import json
 import pathlib
-import struct
 import sys
 import urllib.parse
 import urllib.request
 
-import etcpak
 import numpy as np
 import ufbx
 from PIL import Image, ImageDraw
 from scipy import ndimage
+
+from pack import Gltf, tangents, to_dds
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CACHE = ROOT / "assets/cache/rocketbox"
@@ -84,35 +84,6 @@ def short(name):
 # --- Textures
 
 
-def to_dds(img, path, kind, srgb):
-    """`kind` is bc7 for solid colors, bc3 for colors with alpha, or bc5 for two channels."""
-    levels, a = [], np.asarray(img.convert("RGBA")).astype(np.float32) / 255.0
-    w0, h0 = img.size
-    while True:
-        h, w = a.shape[:2]
-        pad = np.pad(a, ((0, -h % 4), (0, -w % 4), (0, 0)), mode="edge")
-        raw = (np.clip(pad, 0, 1) * 255.0 + 0.5).astype(np.uint8)
-        size = (raw.tobytes(), pad.shape[1], pad.shape[0])
-        levels.append({"bc3": etcpak.compress_bc3, "bc5": etcpak.compress_bc5}[kind](*size) if kind != "bc7" else etcpak.compress_bc7(*size, None))
-        if w == 1 and h == 1:
-            break
-        c = a.copy()
-        if srgb:
-            c[..., :3] = c[..., :3] ** 2.2
-        c = c[: max(h // 2 * 2, 1), : max(w // 2 * 2, 1)]
-        if h > 1:
-            c = (c[0::2] + c[1::2]) / 2
-        if w > 1:
-            c = (c[:, 0::2] + c[:, 1::2]) / 2
-        if srgb:
-            c[..., :3] = c[..., :3] ** (1 / 2.2)
-        a = c
-    dxgi = {"bc3": 77, "bc5": 83, "bc7": 98}[kind] + (1 if srgb else 0)
-    head = struct.pack("<4s7I44x", b"DDS ", 124, 0xA1007, h0, w0, len(levels[0]), 0, len(levels))
-    head += struct.pack("<2I4s5I", 32, 4, b"DX10", 0, 0, 0, 0, 0) + struct.pack("<5I", 0x401008, 0, 0, 0, 0)
-    path.write_bytes(head + struct.pack("<5I", dxgi, 3, 0, 1, 0) + b"".join(levels))
-
-
 def spread(img):
     """Fills what cannot be seen, or was left without paint, with the color of what is next to it."""
     a = np.asarray(img)
@@ -125,13 +96,19 @@ def linear(img):
     return (np.asarray(img.convert("RGB")).astype(np.float32) / 255.0) ** 2.2
 
 
-def skin_mask(img, tone, allowed, face):
-    """Where a color texture shows skin: colors near `tone` on parts of the body that may be bare. On the face, lips and
-    stubble count too."""
+def skin_mask(img, tone, allowed, face, hands):
+    """Where a color texture shows skin: colors near `tone`, or near that of bare hands, on parts of the body that may be
+    bare. On the face, lips and stubble count too."""
     c = ndimage.gaussian_filter(linear(img), (1.5, 1.5, 0))
-    lum, tone_lum = c.mean(2) + 1e-4, tone.mean() + 1e-4
-    off = np.linalg.norm(c / lum[..., None] - tone / tone_lum, axis=2)
-    ratio = lum / tone_lum
+    lum = c.mean(2) + 1e-4
+    away = lambda t: np.linalg.norm(c / lum[..., None] - t / (t.mean() + 1e-4), axis=2)
+    off = away(tone)
+    # Cheeks are redder than arms. Gloves have another hue than any skin.
+    if (hands > 0.5).any():
+        palm = np.median(c[hands > 0.5], axis=0)
+        if np.linalg.norm(palm / palm.mean() - tone / tone.mean()) < 0.75 and palm[0] > palm[1] > palm[2]:
+            off = np.minimum(off, away(palm))
+    ratio = lum / (tone.mean() + 1e-4)
     m = ((off < 0.3) & (ratio > 0.3) & (ratio < 2.6)) | ((off < 0.75) & (ratio > 0.2) & (face > 0.5))
     m = ndimage.median_filter(m.astype(np.float32), 7) * allowed
     # Small dark spots, like nostrils and the shadow above the lips, are skin as well.
@@ -161,9 +138,9 @@ def hanging(pos, uv, faces, size):
     return ndimage.gaussian_filter(c, size / 128) / near, ndimage.gaussian_filter(s, size / 128) / near, ndimage.grey_erosion(used, 7)
 
 
-def strands(img, hair, hangs, everywhere=False):
+def strands(img, hair, hangs, length=1.0, everywhere=False):
     """Which way hair runs in a texture, as the cosine and sine of twice the angle, out of how its brightness changes. Where
-    that says little, it is the way that hair hangs."""
+    that says little, it is the way that hair hangs. The shader takes a `length` of a half for cropped hair, which stands up."""
     seen = hair * hangs[2]
     near = np.maximum(ndimage.gaussian_filter(seen, 14.0), 1e-3)
     lum = np.log(linear(img).mean(2) + 0.01)
@@ -175,7 +152,7 @@ def strands(img, hair, hangs, everywhere=False):
     sure = (c * c + s * s) / (both * both) * np.minimum(both / 0.004, 1.0)
     c, s = c / both * sure + hangs[0] * 0.25, s / both * sure + hangs[1] * 0.25
     size = np.maximum(np.sqrt(c * c + s * s), 1e-6)
-    out = np.dstack([c / size, s / size, np.zeros_like(c)]) * (1.0 if everywhere else hair[..., None])
+    out = np.dstack([c / size, s / size, np.zeros_like(c)]) * (1.0 if everywhere else hair[..., None]) * length
     return Image.fromarray(((np.clip(out, -1, 1) * 0.5 + 0.5) * 255 + 0.5).astype(np.uint8))
 
 
@@ -238,49 +215,7 @@ def smoothen(v, tris):
     return (np.concatenate([pos, mid]), np.concatenate([nor, n]), np.concatenate([uv, (uv[a] + uv[b]) / 2]), np.concatenate([w, (w[a] + w[b]) / 2])), out
 
 
-def tangents(pos, nor, uv, tris):
-    e1, e2 = pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]]
-    d1, d2 = uv[tris[:, 1]] - uv[tris[:, 0]], uv[tris[:, 2]] - uv[tris[:, 0]]
-    r = d1[:, 0] * d2[:, 1] - d2[:, 0] * d1[:, 1]
-    r = np.where(np.abs(r) < 1e-12, 1e-12, r)
-    t = (e1 * d2[:, 1:] - e2 * d1[:, 1:]) / r[:, None]
-    b = (e2 * d1[:, :1] - e1 * d2[:, :1]) / r[:, None]
-    st, sb = np.zeros_like(pos), np.zeros_like(pos)
-    for k in range(3):
-        np.add.at(st, tris[:, k], t)
-        np.add.at(sb, tris[:, k], b)
-    st -= nor * np.sum(st * nor, 1, keepdims=True)
-    length = np.linalg.norm(st, axis=1, keepdims=True)
-    st = np.where(length > 1e-9, st / np.maximum(length, 1e-9), np.cross(nor, [0.0, 0.0, 1.0]))
-    side = np.where(np.sum(np.cross(nor, st) * sb, 1) < 0, -1.0, 1.0)
-    return np.concatenate([st, side[:, None]], 1)
-
-
 # --- glTF
-
-
-class Gltf:
-    def __init__(self):
-        self.data = bytearray()
-        self.g = {"asset": {"version": "2.0", "generator": "ichor tools/people.py"}, "buffers": [], "bufferViews": [], "accessors": []}
-
-    def add(self, a, kind, component, extra=None):
-        while len(self.data) % 4:
-            self.data.append(0)
-        raw = a.tobytes()
-        self.g["bufferViews"].append({"buffer": 0, "byteOffset": len(self.data), "byteLength": len(raw)})
-        self.data += raw
-        x = {"bufferView": len(self.g["bufferViews"]) - 1, "componentType": component, "count": len(a), "type": kind}
-        self.g["accessors"].append(x | (extra or {}))
-        return len(self.g["accessors"]) - 1
-
-    def floats(self, a, kind, extra=None):
-        return self.add(np.asarray(a, np.float32), kind, 5126, extra)
-
-    def save(self, path):
-        path.with_suffix(".bin").write_bytes(self.data)
-        self.g["buffers"] = [{"uri": path.with_suffix(".bin").name, "byteLength": len(self.data)}]
-        path.write_text(json.dumps(self.g))
 
 
 def bone_nodes(scene):
@@ -307,7 +242,7 @@ def person(name, files):
     to.mkdir(parents=True, exist_ok=True)
     scene = load(next(f for f in files if f.name == f"{name}.fbx"))
     mesh = scene.meshes[0]
-    g = Gltf()
+    g = Gltf("tools/people.py")
     nodes = bone_nodes(scene)
     where = add_bones(g, nodes)
     index, pos, nor, uv, faces, material = corners(mesh)
@@ -323,6 +258,8 @@ def person(name, files):
     of_face = np.array([n[0] in "LRM" and n[1:2].isupper() and "Eye" not in n.replace("Eyebrow", "") for n in names])
     eyes = [names.index(n) for n in ("LEye", "REye")]
     bare = np.array([any(n.split()[-1].startswith(b) or b in n for b in BARE) or n[1:] in ("Cheek", "Masseter") or n.startswith("M") or "Eye" in n or "Mouth" in n for n in names])
+
+    of_hands = np.array(["Hand" in n or "Finger" in n for n in names])
 
     # The face's own color says what skin looks like on this person.
     kinds = [m.name for m in mesh.materials]
@@ -352,6 +289,7 @@ def person(name, files):
         return {"index": len(g.g["textures"]) - 1}
 
     flat = (pos, nor, uv, all_weights[index])
+    cropped = not any("opacity" in label and np.any(material == m) for m, label in enumerate(kinds))
     for m, label in enumerate(kinds):
         picked = faces[material == m]
         if len(picked) == 0:
@@ -367,7 +305,7 @@ def person(name, files):
             textures["base"] = texture(spread(color.convert("RGBA")).resize((size, size), Image.LANCZOS), label + "_color", "bc3", True)
             solid = (np.asarray(color.convert("RGBA").getchannel("A").resize((size, size), Image.LANCZOS)) > 96).astype(np.float32)
             filled = spread(color.convert("RGBA")).convert("RGB").resize((size, size), Image.LANCZOS)
-            textures["strands"] = texture(strands(filled, solid, hanging(pos, uv, picked, size), True), label + "_strands", "bc5", False)
+            textures["strands"] = texture(strands(filled, solid, hanging(pos, uv, picked, size), everywhere=True), label + "_strands", "bc5", False)
         else:
             def region(bones):
                 drawn = Image.new("L", (size, size), 0)
@@ -378,7 +316,7 @@ def person(name, files):
                 return ndimage.grey_dilation(np.asarray(drawn), 5).astype(np.float32) / 255.0
 
             rgb = color.convert("RGB").resize((size, size), Image.LANCZOS)
-            mask = skin_mask(rgb, tone, region(bare), region(of_face))
+            mask = skin_mask(rgb, tone, region(bare), region(of_face), region(of_hands))
             textures["base"] = texture(rgb, label + "_color", "bc7", True)
             if (n := picture(m, "NormalMap")) is not None:
                 textures["normal"] = texture(n.convert("RGB").resize((size, size), Image.LANCZOS), label + "_normal", "bc5", False)
@@ -387,7 +325,7 @@ def person(name, files):
             both = Image.merge("RGB", (shine, Image.fromarray((mask * 255).astype(np.uint8)), shine))
             textures["gloss"] = texture(both, label + "_gloss", "bc5", False)
             if is_head:
-                textures["strands"] = texture(strands(rgb, 1.0 - mask, hanging(pos, uv, picked, size)), label + "_strands", "bc5", False)
+                textures["strands"] = texture(strands(rgb, 1.0 - mask, hanging(pos, uv, picked, size), 0.5 if cropped else 1.0), label + "_strands", "bc5", False)
 
         of_eyes = np.array([all(all_weights[index[c]][eyes].sum() > 0.6 for c in f) for f in picked])
         for part, chosen in (("hair" if holes else "head" if is_head else "body", ~of_eyes), ("eyes", of_eyes)):
@@ -465,7 +403,7 @@ def clip(name):
     if helper is not None:
         a, b = (np.array(vec(ufbx.evaluate_transform(stack.anim, helper, float(t)).translation)) for t in (times[0], times[-1]))
         gone = float(np.linalg.norm((b - a)[[0, 2]]))
-    g = Gltf()
+    g = Gltf("tools/people.py")
     add_bones(g, nodes)
     at = g.floats(times - times[0], "SCALAR", {"min": [0.0], "max": [float(times[-1] - times[0])]})
     channels, samplers = [], []

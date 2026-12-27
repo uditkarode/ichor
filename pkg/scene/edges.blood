@@ -1,0 +1,163 @@
+/// Finds how far each place on the ground is from curbs, walls and posts, where dirt gathers.
+namespace ichor.scene
+
+/// Texels along each side of the map.
+pub const EDGES_SIDE: u64 = 1024
+/// Meters that the brightest texel stands for.
+pub const EDGES_REACH: f32 = 4.0
+/// Meters above the ground where things are cut, and how long the cut of a triangle has to be. Legs of chairs are thinner.
+priv const CUT_HEIGHT: f32 = 0.04
+priv const CUT_LENGTH: f32 = 0.06
+
+/// Distances in bytes, for squares of `step` meters from the corner `x`, `z` on.
+pub struct Edges { pub x: f32, pub z: f32, pub step: f32, pub distances: Vec<u8> }
+
+priv const NO_GROUND: f32 = -1.0e30
+
+/// Whether something can hold dirt at its foot.
+priv fn Scene.stands(s: Scene, i: Instance) -> bool {
+    let mesh = s.meshes[i.mesh.to_u64()]
+    let object = s.objects[i.object.to_u64()]
+    !mesh.proxy && !object.moves && !object.bends && s.materials[mesh.material.to_u64()].flags & (MATERIAL_CUTOUT | MATERIAL_BLEND | MATERIAL_FOLIAGE) == 0
+}
+
+pub fn Scene.find_edges(s: Scene) -> Edges {
+    let low = math.Vec3.splat(1.0e30)
+    let high = math.Vec3.splat(-1.0e30)
+    for i in s.instances {
+        if s.materials[s.meshes[i.mesh.to_u64()].material.to_u64()].flags & MATERIAL_GROUND == 0 { continue }
+        let b = s.bounds(i)
+        low = low.min(b.min)
+        high = high.max(b.max)
+    }
+    let side = EDGES_SIDE.to_i32()
+    let out = Edges { x: low.x, z: low.z, step: std.f32.max(std.f32.max(high.x - low.x, high.z - low.z) / side.to_f32(), 0.02), distances: std.Vec.filled(EDGES_SIDE * EDGES_SIDE, 255u8) }
+    if low.x > high.x { return Edges { x: 0.0, z: 0.0, ..out } }
+    let place: fn(i32, i32) -> u64 = { x, z => z.to_u64() * EDGES_SIDE + x.to_u64() }
+
+    // How high the ground is.
+    let heights: Vec<f32> = std.Vec.filled(EDGES_SIDE * EDGES_SIDE, NO_GROUND)
+    for i in s.instances {
+        let mesh = s.meshes[i.mesh.to_u64()]
+        if s.materials[mesh.material.to_u64()].flags & MATERIAL_GROUND == 0 { continue }
+        let points = s.points(i)
+        for t in 0..mesh.triangles.to_u64() {
+            let at = mesh.first_index.to_u64() + t * 3
+            let a = points[s.indices[at].to_u64()]
+            let b = points[s.indices[at + 1].to_u64()]
+            let c = points[s.indices[at + 2].to_u64()]
+            let n = b.sub(a).cross(c.sub(a))
+            if n.y.abs() <= 0.7 * n.length() || n.y == 0.0 { continue }
+            let first = a.min(b).min(c)
+            let last = a.max(b).max(c)
+            for x in out.square(first.x - out.x)..out.square(last.x - out.x) + 1 {
+                for z in out.square(first.z - out.z)..out.square(last.z - out.z) + 1 {
+                    let px = out.x + (x.to_f32() + 0.5) * out.step - a.x
+                    let pz = out.z + (z.to_f32() + 0.5) * out.step - a.z
+                    let u = ((c.z - a.z) * px - (c.x - a.x) * pz) / -n.y
+                    let v = ((b.x - a.x) * pz - (b.z - a.z) * px) / -n.y
+                    if u < -0.01 || v < -0.01 || u + v > 1.01 { continue }
+                    let y = a.y + u * (b.y - a.y) + v * (c.y - a.y)
+                    if y > heights[place(x, z)] { heights[place(x, z)] = y }
+                }
+            }
+        }
+    }
+
+    // The nearest point of an edge for each square, as far as it is found yet.
+    let near: Vec<(f32, f32)> = std.Vec.filled(EDGES_SIDE * EDGES_SIDE, (1.0e15f32, 1.0e15f32))
+    for i in s.instances {
+        if !s.stands(i) { continue }
+        let mesh = s.meshes[i.mesh.to_u64()]
+        let points = s.points(i)
+        for t in 0..mesh.triangles.to_u64() {
+            let at = mesh.first_index.to_u64() + t * 3
+            let k: [math.Vec3; 3] = [points[s.indices[at].to_u64()], points[s.indices[at + 1].to_u64()], points[s.indices[at + 2].to_u64()]]
+            let n = k[1].sub(k[0]).cross(k[2].sub(k[0]))
+            if n.y.abs() > 0.5 * n.length() { continue }
+            let middle = k[0].add(k[1]).add(k[2]).scale(1.0 / 3.0)
+            let ground = heights[place(out.square(middle.x - out.x), out.square(middle.z - out.z))]
+            // Where the face of a wall is not above any ground, the ground begins in front of it.
+            if ground == NO_GROUND {
+                let level = math.Vec3.new(n.x, 0.0, n.z).normalize_or_zero().scale(1.5 * out.step)
+                for p in [middle.add(level), middle.sub(level)] { ground = std.f32.max(ground, heights[place(out.square(p.x - out.x), out.square(p.z - out.z))]) }
+            }
+            if ground == NO_GROUND { continue }
+            let y = ground + CUT_HEIGHT
+            let cut: Vec<math.Vec3> = []
+            for e in 0..3 {
+                let a = k[e]
+                let b = k[(e + 1) % 3]
+                if (a.y < y) != (b.y < y) { cut.push(a.lerp(b, (y - a.y) / (b.y - a.y))) }
+            }
+            if cut.len() != 2 { continue }
+            let length = cut[0].distance(cut[1])
+            if length < CUT_LENGTH { continue }
+            let steps = (length / (0.5 * out.step)).to_u32() + 1
+            for j in 0..steps + 1 {
+                let p = cut[0].lerp(cut[1], j.to_f32() / steps.to_f32())
+                if p.x < low.x || p.z < low.z || p.x > high.x || p.z > high.z { continue }
+                near[place(out.square(p.x - out.x), out.square(p.z - out.z))] = (p.x, p.z)
+            }
+        }
+    }
+
+    // Squares take over the nearest points of their neighbors, forth and back.
+    for pass in 0..2 {
+        let back = pass == 1
+        for row in 0..side {
+            let z = if back { side - 1 - row } else { row }
+            let before = if back { z + 1 } else { z - 1 }
+            for turn in 0..2 {
+                for column in 0..side {
+                    let x = if turn == 0 { column } else { side - 1 - column }
+                    let beside = if turn == 0 { x - 1 } else { x + 1 }
+                    let best = near[place(x, z)]
+                    let least = out.away(x, z, best)
+                    for q in [(beside, z), (x, before), (x - 1, before), (x + 1, before)] {
+                        if q.0 < 0 || q.1 < 0 || q.0 >= side || q.1 >= side { continue }
+                        let other = near[place(q.0, q.1)]
+                        let d = out.away(x, z, other)
+                        if d < least {
+                            least = d
+                            best = other
+                        }
+                    }
+                    near[place(x, z)] = best
+                }
+            }
+        }
+    }
+    for z in 0..side {
+        for x in 0..side { out.distances[place(x, z)] = std.f32.min(std.f32.sqrt(out.away(x, z, near[place(x, z)])) / EDGES_REACH * 255.0, 255.0).to_u8() }
+    }
+    out
+}
+
+/// The square that is so many meters along a side of the map.
+priv fn Edges.square(e: Edges, along: f32) -> i32 { whole(std.f32.clamp(along / e.step, 0.0, EDGES_SIDE.to_f32() - 1.0)) }
+
+/// The square of the distance from the middle of a square to a point.
+priv fn Edges.away(e: Edges, x: i32, z: i32, p: (f32, f32)) -> f32 {
+    let dx = e.x + (x.to_f32() + 0.5) * e.step - p.0
+    let dz = e.z + (z.to_f32() + 0.5) * e.step - p.1
+    dx * dx + dz * dz
+}
+
+/// The distance in the map at a point of the ground.
+priv fn Edges.at(e: Edges, x: f32, z: f32) -> f32 { e.distances[e.square(z - e.z).to_u64() * EDGES_SIDE + e.square(x - e.x).to_u64()].to_f32() / 255.0 * EDGES_REACH }
+
+test "the map tells how far a wall is" {
+    let s = Scene.new()
+    let ground = s.add_material("cobble", Material { flags: MATERIAL_GROUND })
+    let stone = s.add_material("wall", Material {})
+    let object = s.add_object("street", false)
+    let floor = s.add_box(math.Vec3.new(5.0, 0.1, 5.0), ground)
+    let wall = s.add_box(math.Vec3.new(0.5, 1.0, 5.0), stone)
+    s.instances.push(Instance { mesh: floor, object, to_world: math.Transform.IDENTITY })
+    s.instances.push(Instance { mesh: wall, object, to_world: math.Transform.from_translation(math.Vec3.new(-4.5, 1.0, 0.0)) })
+    let e = s.find_edges()
+    assert e.at(-3.99, 0.0) < 0.04
+    assert (e.at(-2.0, 0.0) - 2.0).abs() < 0.05
+    assert e.at(4.0, 0.0) > 3.9
+}
