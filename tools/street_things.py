@@ -134,7 +134,7 @@ def frosted():
     rng, n = np.random.default_rng(9), 256
     v = np.linspace(0, 1, n)[:, None]
     dust = np.clip(0.75 * np.exp(-v / 0.05) + 0.10 * np.exp(-(1 - v) / 0.12), 0, 1) * (0.6 + 0.8 * noise(rng, n, 20))
-    return dict(color=picture(mixed((0.88, 0.855, 0.80), (0.50, 0.43, 0.33), np.clip(dust, 0, 1)), True))
+    return dict(color=picture(mixed((0.80, 0.735, 0.62), (0.50, 0.43, 0.33), np.clip(dust, 0, 1)), True))
 
 
 # --- Shapes
