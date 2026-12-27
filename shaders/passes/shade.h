@@ -52,9 +52,11 @@ Combed combed(FRAME, Pixel x) {
 float combed_weight(Combed c, float2 off) { return exp(-0.12f * sq(dot(off, c.along)) - c.narrow * sq(off.x * c.along.y - off.y * c.along.x)); }
 
 // The share of the sun that a pixel gets, from its own ray and those of its neighbors on the same surface. The farther away the
-// thing that casts a shadow is, the wider is the shadow's edge, and only pixels within that edge are averaged.
-float sun_around(FRAME, uint2 px, Pixel x) {
+// thing that casts a shadow is, the wider is the shadow's edge, and only pixels within that edge are averaged. `full` says that
+// no shadow is near.
+float sun_around(FRAME, uint2 px, Pixel x, OUT(bool) full) {
     float own = tex_read(F.sun_far, px).x;
+    full = false;
     if (own < 0.0f) return 0.0f;
     int2 size = int2(F.size);
     bool open = own >= SUN_OPEN, mixed = false, hair = (pixel_flags(x) & MATERIAL_HAIR) != 0u;
@@ -68,6 +70,8 @@ float sun_around(FRAME, uint2 px, Pixel x) {
         mixed = mixed || (v >= SUN_OPEN) != open;
         if (v < SUN_OPEN) { way += v; blocked += 1.0f; }
     }
+    // Hair is finer than a pixel.
+    full = open && !mixed && !hair;
     // Edges of up to two pixels are sharper without it.
     float spread = min(2.0f * SUN_RADIUS * (way / blocked) / (x.t * F.pixel_angle) * 0.25f, 2.0f);
     // How deep a ray starts in hair is up to chance.
@@ -102,7 +106,7 @@ float sun_around(FRAME, uint2 px, Pixel x) {
 }
 
 // The light of a pixel's paths without specks: no color of it is much brighter than in at least two of the pixels around, by
-// the colors of their surfaces.
+// the colors of their surfaces. A tighter limit would take light from places that lamps reach by few paths.
 float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
     float3 first = float3(0.0f), second = float3(0.0f);
     for (int i = 0; i < 9; i++) {
@@ -114,7 +118,7 @@ float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
         second = max(second, min(first, l));
         first = max(first, l);
     }
-    return min(light, 1.25f * second * (pixel_diffuse(x) + unpack_color(x.f0).rgb + 0.02f));
+    return min(light, 4.0f * second * (pixel_diffuse(x) + unpack_color(x.f0).rgb + 0.02f));
 }
 
 // What a pixel gives off, with lamps at no more than `LAMP_SHOWN`. The rest of their light is kept for the glow, averaged
@@ -190,7 +194,8 @@ KERNEL_HOLES(shade) {
             float3 d = sun_from(F, px);
             float pdf;
             bool open = tex_read(F.sun_far, px).x >= SUN_OPEN;
-            float around = sun_around(F, px, x);
+            bool full;
+            float around = sun_around(F, px, x, full);
             if (open) {
                 float3 from_ = unpack_direction(x.ng);
                 if (dot(d, from_) <= 0.0f) from_ = -from_;
@@ -222,9 +227,8 @@ KERNEL_HOLES(shade) {
                 if ((pixel_flags(x) & MATERIAL_SKIN) != 0u) a.rgb *= share;
                 else {
                     a.rgb = a.rgb * dark + saturate(direct * PI / whole) * through * (around * (1.0f - dark));
-                    // Full sun has no noise, and as long as all other light is weak beside it, there is nothing to clean. Hair is
-                    // finer than a pixel.
-                    if (!m.hair && around == 1.0f && luminance(direct * through) > 4.0f * luminance(paths * through + color)) tex_write(F.settled_out, px, float4(1.0f));
+                    // Full sun has no noise, and as long as all other light is weak beside it, there is nothing to clean.
+                    if (full && luminance(direct * through) > 4.0f * luminance(paths * through + color)) tex_write(F.settled_out, px, float4(1.0f));
                 }
                 // What a mirror shows is about as bright as the shade, whether the sun is on it or not.
                 float mirror = max(smoothstep(0.45f, 0.2f, pixel_roughness(x)), smoothstep(0.3f, 1.0f, dark)), least = dark * saturate(max3(b.rgb) * 4.0f - 0.3f);

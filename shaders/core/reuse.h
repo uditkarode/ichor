@@ -4,8 +4,8 @@
 // A path is moved to another pixel by connecting that pixel's surface to the path's first hit. Direct light, light from
 // further bounces and the sky all travel as such paths.
 
-// How many lamps each pixel considers. In the sun they hardly count.
-int light_tries(FRAME) { return F.state[0].exposure < 0.1f ? 2 : 8; }
+// How many lamps each pixel considers.
+int light_tries(FRAME) { return lamps_matter(F) ? 8 : 2; }
 #define MIN_CONNECT_ROUGHNESS 0.25f
 
 uint pixel_flags(Pixel x) { return x.diffuse >> 24; }

@@ -72,11 +72,16 @@ Pane image_of(FRAME, Hit h, Surface s, float3 to, float3 weight, float roughness
     return w;
 }
 
+// The brightest light of a lamp that the denoiser gets, over the exposure. It takes the color out of anything brighter, and
+// makes small lamps dim.
+#define DENOISED_MOST 4.0f
+
 KERNEL_HOLES(primary) {
     uint rng = random_seed(px, F.frame, 11u), at = pixel_index(F, px);
     Ray r = camera_ray(F, px);
     Seen first = F.seen[at];
-    float3 through = float3(1.0f), base = float3(0.0f);
+    // `lamp` is what the denoiser does not get, which is laid over the clean picture.
+    float3 through = float3(1.0f), base = float3(0.0f), lamp = float3(0.0f);
     Pixel x;
     x.p = r.dir;
     x.t = -1.0f;
@@ -164,7 +169,10 @@ KERNEL_HOLES(primary) {
         bool joint = F.sun_illuminance.x > 0.0f && random(rng) >= relief_open(F, h, s, sun_sample(F, random2(rng)), rng);
         x.diffuse = pack_color(s.diffuse, float((((s.flags & ~MATERIAL_HAIR) | (hair ? MATERIAL_HAIR : 0u)) & PIXEL_FLAGS) | (moved ? PIXEL_MOVED : 0u) | ((s.flags & SURFACE_MATTE) != 0u ? PIXEL_MATTE : 0u) | (joint ? PIXEL_IN_JOINT : 0u)) / 255.0f);
         x.f0 = pack_color(s.f0, s.roughness);
-        base += through * s.emissive;
+        float3 glow = through * s.emissive;
+        float bright = max3(glow) * F.state[0].exposure;
+        if (F.own_denoiser == 0u && bright > DENOISED_MOST) lamp = glow * (1.0f - DENOISED_MOST / bright);
+        base += glow - lamp;
         if (is_mirror(F, x)) {
             Brdf m = whole_brdf(x, -r.dir);
             m.specular_chance = 1.0f;
@@ -211,7 +219,9 @@ KERNEL_HOLES(primary) {
     F.through[at] = pack_color(through, 0.0f);
     F.paths[at] = pack_path(no_path(), 0.0f);
     tex_write(F.specular_distance_out, px, float4(0.0f));
-    tex_write(F.shine_out, px, float4(0.0f));
+    // Two in alpha marks a lamp.
+    tex_write(F.shine_out, px, float4(lamp, max3(lamp) > 0.0f ? 2.0f : 0.0f));
+    if (max3(lamp) > 0.0f) tex_write(F.shine_motion_out, px, float4(before - now, 0.0f, 0.0f));
     if (found && !solid && paths_are_due(F, px, x, before - now)) list_add(F, LIST_PATHS, at);
     tex_write(F.base_out, px, float4(base, 1.0f));
     tex_write(F.depth_out, px, float4(depth));
@@ -346,8 +356,9 @@ KERNEL_LINE_HOLES(reflect_panes) {
         // mirror image they are glints on its bumps, which move along with it.
         float3 p = float3(w.p) + dir * h.t;
         float2 motion = image ? mirrored_motion(F, to, w, sky, sky ? dir : p, sky ? dir : place_of_hit_before(F, h, p)) : tex_read(F.motion, to).xy;
-        tex_write(F.shine_out, to, float4(image ? light + lamps : lamps, 1.0f));
-        tex_write(F.shine_motion_out, to, float4(motion, 0.0f, 0.0f));
+        float4 lamp = tex_read(F.shine_both, to);
+        tex_write(F.shine_both, to, float4(lamp.rgb + (image ? light + lamps : lamps), max(lamp.a, 1.0f)));
+        if (lamp.a == 0.0f) tex_write(F.shine_motion_out, to, float4(motion, 0.0f, 0.0f));
         if (image) return;
     } else light += lamps;
     if (first && (w.tag & PANE_SURFACE) != 0u) tex_write(F.specular_distance_out, to, float4(sky ? 60000.0f : h.t));
