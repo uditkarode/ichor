@@ -13,6 +13,7 @@ typealias packed_float3 = float3;
 
 float mix(float a, float b, float k) { return lerp(a, b, k); }
 float3 mix(float3 a, float3 b, float k) { return lerp(a, b, float3(k)); }
+float4 mix(float4 a, float4 b, float k) { return lerp(a, b, float4(k)); }
 uint pack_half2(float2 v) { return f32tof16(v.x) | (f32tof16(v.y) << 16); }
 float2 unpack_half2(uint v) { return float2(f16tof32(v & 0xffffu), f16tof32(v >> 16)); }
 
