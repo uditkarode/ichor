@@ -233,7 +233,7 @@ bool path_open_from(FRAME, Pixel x, float3 to, uint flags) {
         far_ = length(dir);
         dir /= max(far_, 1e-6f);
     }
-    if (dot(dir, unpack_direction(x.ng)) <= 0.0f && (pixel_flags(x) & MATERIAL_PASSES) == 0u) return false;
+    if (dot(dir, unpack_direction(x.ng)) <= 0.0f && (pixel_flags(x) & (MATERIAL_PASSES | MATERIAL_HAIR)) == 0u) return false;
     return path_open(F, x, dir, far_);
 }
 
