@@ -255,9 +255,14 @@ priv fn push_placement(mut out: Vec<u32>, t: math.Transform, mask: u32, mesh: u3
     out.push(mesh)
 }
 
+/// What gets farther than this many meters in one frame was put there and did not move there.
+priv const PUT: f32 = 3.0
+
+priv fn is_put(from: math.Transform, to: math.Transform) -> bool { from.translation.distance(to.translation) > PUT }
+
 /// Puts a mover somewhere, for the next frame.
 pub fn World.place(mut w: World, mover: u64, to_world: math.Transform, shown: bool) {
-    if shown && !w.movers[mover].shown { w.movers[mover].was = to_world }
+    if shown && (!w.movers[mover].shown || is_put(w.movers[mover].now, to_world)) { w.movers[mover].was = to_world }
     w.movers[mover].now = to_world
     w.movers[mover].shown = shown
 }
@@ -265,7 +270,7 @@ pub fn World.place(mut w: World, mover: u64, to_world: math.Transform, shown: bo
 /// Puts a figure somewhere for the next frame, in the pose that `ichor.scene.Skeleton.matrices` made of its bones. The
 /// camera's own rays miss one that is its `own`, while light and mirrors meet it.
 pub fn World.place_figure(mut w: World, figure: u64, to_world: math.Transform, bones: [u32], shown: bool, own: bool) {
-    if !w.figures[figure].shown {
+    if !w.figures[figure].shown || is_put(w.figures[figure].to_world, to_world) {
         w.figures[figure].was = [b for b in bones]
         w.figures[figure].stood = to_world
     }

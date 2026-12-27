@@ -47,7 +47,9 @@ test "someone gets up from their back and from their front, above the ground and
             let i = place_of(s, n)
             held.push((i, ichor.scene.Place { at: math.Vec3.new(3.0, 0.13, 2.0).add(over.mul_vec3(rest[i].at.sub(rest[0].at))), turn: over.mul(rest[i].turn) }))
         }
+        a.feet[0].landed = true
         let _ = a.lie(c, held, dt)
+        assert a.landings().len() == 0
         let lying = Worn { poses: [p for p in a.lying], turn: a.turn(), at: a.origin() }.bones(s)
         for (i, p) in held { assert lying[i].at.distance(p.at) < 0.02 }
 

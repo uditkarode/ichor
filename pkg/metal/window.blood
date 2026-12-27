@@ -38,6 +38,11 @@ pub layer Window: ichor.gpu.Screen needs { Mtl } {
         let l = Mtl.retain(Mtl.layer(Mtl.c_layer()))
         Mtl.layer_device(l, obj(dev.raw))
         Mtl.layer_format(l, pixel_format(.BGRA8))
+        // Without a color space the numbers go to the screen as they are, and wide gamut screens make them too colorful.
+        if Mtl.color_space(text("kCGColorSpaceSRGB")) is .Some(space) {
+            Mtl.layer_colors(l, space)
+            Mtl.release(space)
+        }
         Mtl.layer_framebuffer_only(l, false)
         Mtl.layer_size(l, move Extent { w: desc.shown_width.to_f64(), h: desc.shown_height.to_f64() })
         let v = Mtl.content_view(w)
@@ -66,9 +71,9 @@ pub layer Window: ichor.gpu.Screen needs { Mtl } {
                 10 | 11 => {
                     let down = Mtl.event_type(e) == 10
                     let name = key_name(Mtl.event_key(e))
-                    if Mtl.event_modifiers(e) & COMMAND != 0 {
-                        if down && name == "q" { out.push(.Close) }
-                        if down && name == "f" { Mtl.window_full(obj(w.raw), .None) }
+                    if down && Mtl.event_modifiers(e) & COMMAND != 0 {
+                        if name == "q" { out.push(.Close) }
+                        if name == "f" { Mtl.window_full(obj(w.raw), .None) }
                     } else if !Mtl.event_repeat(e) {
                         out.push(.Key { name, down })
                     }
@@ -80,9 +85,13 @@ pub layer Window: ichor.gpu.Screen needs { Mtl } {
             Mtl.app_send(app, e)
         }
         Mtl.pool_pop(pool)
-        if !Mtl.window_visible(obj(w.raw)) { out.push(.Close) }
+        out.push(.Focus { on: Mtl.window_key(obj(w.raw)) })
+        // A window in the Dock and those of a hidden program are not visible either.
+        if !Mtl.window_visible(obj(w.raw)) && !Mtl.window_small(obj(w.raw)) && !Mtl.app_hidden(app) { out.push(.Close) }
         out
     }
+
+    fn is_shown(w: ichor.gpu.Window) -> bool { Mtl.window_visible(obj(w.raw)) }
 
     fn grab_mouse(w: ichor.gpu.Window, yes: bool) {
         let _ = Mtl.hold_pointer(!yes)

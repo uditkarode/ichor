@@ -17,7 +17,7 @@ fn Session.listen(mut s: Session, w: Words, mut j: std.json.Writer) needs { std.
     if !was_on {
         // The rays look around, and echoes build up, before the first sample counts.
         for _ in 0..30 {
-            s.hearing.update(s.motion, s.r.camera.eye, 1.0 / 60.0, ROUNDS * 2, forever)
+            s.hearing.update(s.motion, s.r.camera.eye, s.r.look.wind, 1.0 / 60.0, ROUNDS * 2, forever)
             s.hearing.render(s.head(), mut out, STEP)
         }
         out.clear()
@@ -28,7 +28,7 @@ fn Session.listen(mut s: Session, w: Words, mut j: std.json.Writer) needs { std.
     let rays = s.hearing.acoustics.rays
     for _ in 0..steps {
         s.live(1.0 / 60.0)?
-        s.hearing.update(s.motion, s.r.camera.eye, 1.0 / 60.0, ROUNDS, forever)
+        s.hearing.update(s.motion, s.r.camera.eye, s.r.look.wind, 1.0 / 60.0, ROUNDS, forever)
         s.hearing.render(s.head(), mut out, STEP)
         trace += s.hearing.trace_ms
         mix += s.hearing.mix_ms
