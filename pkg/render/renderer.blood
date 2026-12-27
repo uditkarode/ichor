@@ -277,6 +277,7 @@ priv struct Store {
     blown: (f64, f64)
     cache_memory: u32
     tune: [f32; 4]
+    photo: bool = false
     sky: Clouds
     drift: (f32, f32)
     settles: bool = false
@@ -339,6 +340,8 @@ pub struct Renderer {
     priv reset: bool
     /// Whether frames add up in the view "average".
     pub averaging: bool
+    /// Whether reference frames give up the light of rare bright paths, for photos.
+    pub photo: bool
     /// Whether they add up what comes out of the denoiser, and not what goes in.
     pub averaging_clean: bool
     /// Whether each frame also makes up the picture between itself and the one before.
@@ -664,6 +667,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float("contrast", look.contrast)
     b.float("local", look.local)
     for i in 0..4 { b.float("tune$i", m.tune[i]) }
+    b.uint("photo", if m.photo { 1 } else { 0 })
     b.float("saturation", look.saturation)
     b.float("balance", look.balance)
     let focal = SENSOR_HEIGHT * 0.5 / std.f32.tan(m.camera.fov_y * 0.5)
@@ -882,6 +886,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         frame: 0
         reset: true
         averaging: false
+        photo: false
         averaging_clean: false
         time: 0.0
         settles: false
@@ -919,7 +924,7 @@ pub fn Renderer.wait_turn(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor
 priv fn Renderer.start(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.wait_turn()?
     let b = Block.new(false)
-    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset || r.cut, relight: r.reset || r.relight, resized: r.resized, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, sky: r.clouds, drift: r.drift(), settles: r.settles }
+    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset || r.cut, relight: r.reset || r.relight, resized: r.resized, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, photo: r.photo, sky: r.clouds, drift: r.drift(), settles: r.settles }
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, m)
     let block = r.frame.to_u64() % RING * BLOCK_BYTES
     ichor.gpu.Gpu.write(r.blocks, block, b.view_words())
