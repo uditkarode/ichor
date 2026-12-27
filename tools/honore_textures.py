@@ -707,7 +707,7 @@ def tableprint(save):
     im = Image.new("RGB", (1024, 320), (24, 24, 24))
     for words, start, end in (("BAR", 0.02, 0.33), ("MERLE", 0.46, 0.98)):
         # Each word is stretched to its place.
-        f = font(400, "DIN Condensed Bold.ttf")
+        f = font(400, "Impact.ttf")
         box = f.getbbox(words)
         word = Image.new("L", (box[2] - box[0], box[3] - box[1]), 0)
         ImageDraw.Draw(word).text((-box[0], -box[1]), words, font=f, fill=255)
