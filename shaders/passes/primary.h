@@ -338,7 +338,9 @@ KERNEL_LINE(look_through_glass) {
     h.bary = float3(s.bary_t).xy;
     h.t = float3(s.bary_t).z;
     GlassView v = look_along(F, camera_ray(F, to), h, MASK_SEEN, 0.0f, random(group) < 0.03f, rng);
-    tex_write(F.settled_out, to, float4(F.tune0));
+    // The denoiser leaves some of the small things as they are, and less of them at night, since the light of lamps is found by
+    // chance.
+    tex_write(F.settled_out, to, float4(F.sun_illuminance.x > 0.0f ? 0.15f : 0.05f));
     tex_write(F.base_out, to, float4(v.light, 1.0f));
     tex_write(F.diffuse_out, to, float4(v.diffuse, 1.0f));
     tex_write(F.specular_out, to, float4(v.specular, 1.0f));
