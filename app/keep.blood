@@ -19,6 +19,7 @@ priv fn Session.saved(mut s: Session) -> str fails { std.Malformed } {
     for x in s.player.numbers() { j.f64(x.to_f64()) }
     j.end_array()
     j.field_str("things", base64(s.motion.save())?)
+    j.field_str("people", base64(s.people.save())?)
     j.end_object()
     j.finish()
 }
@@ -31,15 +32,22 @@ fn base64(bytes: [u8]) -> str fails { std.Malformed } {
 
 priv fn broken(file: str) -> Refused { Refused { why: "$file was not written by save", example: "save file=out/before.json" } }
 
+/// Bytes that `saved` wrote as text.
+priv fn bytes_in(v: std.json.Value, name: str, file: str) -> Vec<u8> fails { Refused } {
+    let .Some(x) = v.get_view(name) else { fail broken(file) }
+    try { std.enc.base64_decode_vec(std.bytes.of_str(x.as_str() ?? ""), .Standard)? } catch { std.Malformed { .. } => fail broken(file) }
+}
+
 priv fn number_in(v: std.json.Value, name: str) -> f64 { if v.get_view(name) is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 } }
 
 priv fn Session.go_back(mut s: Session, text: [u8], file: str) needs { ichor.gpu.Gpu } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
     let v = try { std.json.Value.parse_bytes(text)? } catch { std.json.Bad { .. } => fail broken(file) }
     let .Some(values) = v.get_view("values") else { fail broken(file) }
-    let .Some(things) = v.get_view("things") else { fail broken(file) }
-    let bytes = try { std.enc.base64_decode_vec(std.bytes.of_str(things.as_str() ?? ""), .Standard)? } catch { std.Malformed { .. } => fail broken(file) }
-    s.motion.load(bytes)?
-    s.people.restart()
+    let things = bytes_in(v, "things", file)?
+    let people = bytes_in(v, "people", file)?
+    if !s.people.fits(people) { fail Refused { why: "the people in $file are not those of this scene, or another version of the engine saved them" } }
+    s.motion.load(things)?
+    if !s.people.load(people) { fail Refused { why: "the people in $file are damaged" } }
     s.remember()
     for f in FIELDS {
         let .Some(x) = values.get_view(f) else { continue }
@@ -48,9 +56,7 @@ priv fn Session.go_back(mut s: Session, text: [u8], file: str) needs { ichor.gpu
     let of: Vec<f32> = []
     if v.get_view("player") is .Some(p) { if p is .List { items } { for k in 0..items.len() { of.push((items[k].as_f64() ?? 0.0).to_f32()) } } }
     s.player = Player.of_numbers(of)
-    if s.player.body is .Some(who) {
-        if who < s.people.all.len() { s.people.take(mut s.motion, who, s.player.pawn.at, s.player.heading)? } else { s.player.body = .None }
-    }
+    s.player.body = if s.people.led is .Some(l) { .Some(l.who) } else { .None }
     s.player.behind = s.player.behind && s.player.body is .Some(_)
     if s.player.on { s.look_out(0.0) }
     s.time = number_in(v, "time")
