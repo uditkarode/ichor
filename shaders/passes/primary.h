@@ -300,7 +300,7 @@ KERNEL_LINE(reflect_panes) {
         r.t_max = min(a.t, 1.0f);
         if (trace_closest(F, r, MASK_GLASS, rng, glass)) {
             r.t_max = 1e6f;
-            a.light = look_along(F, r, MASK_SOLID | MASK_PROXY | MASK_SELF, length(r.origin - F.camera_position), rng).light;
+            a.light = look_along(F, r, glass, MASK_SOLID | MASK_PROXY | MASK_SELF, length(r.origin - F.camera_position), false, rng).light;
             a.glow = float3(0.0f);
             a.t = glass.t;
             a.p = r.origin + dir * glass.t;
@@ -326,6 +326,9 @@ KERNEL_LINE(look_through_glass) {
     if (px.x >= count) return;
     uint at = list_get(F, LIST_GLASS, px.x), rng = random_seed(uint2(at, 0u), F.frame, 13u), budget = F.tune0 > 0.0f ? uint(F.tune0) : 12000u, rays = count * 4u <= budget ? 4u : count * 2u <= budget ? 2u : 1u;
     uint2 to = index_pixel(F, at);
+    // Neighbors take the longer way together, since the graphics card runs them side by side.
+    uint group = random_seed(uint2(px.x / 32u, 0u), F.frame, 14u);
+    bool ask = random(group) < 0.03f;
     GlassView all;
     all.light = all.diffuse = all.specular = float3(0.0f);
     for (uint i = 0u; i < rays; i++) {
@@ -334,8 +337,22 @@ KERNEL_LINE(look_through_glass) {
         float2 off = rays == 1u ? float2(0.0f) : (corner & 1u) != 0u ? float2(0.27f, -0.09f) : float2(0.09f, 0.27f);
         if ((corner & 2u) != 0u) off = -off;
         Ray r = camera_ray(F, to);
-        r.dir = camera_direction(F, float2(to) + 0.5f + F.jitter + off, F.size);
-        GlassView one = look_along(F, r, MASK_SEEN, 0.0f, rng);
+        Hit h;
+        if (rays == 1u) {
+            Seen s = F.seen[at];
+            h.instance = s.instance;
+            h.primitive = s.primitive;
+            h.bary = float3(s.bary_t).xy;
+            h.t = float3(s.bary_t).z;
+        } else {
+            r.dir = camera_direction(F, float2(to) + 0.5f + F.jitter + off, F.size);
+            if (!trace_closest(F, r, MASK_SEEN | MASK_GLASS, rng, h)) {
+                all.light += sky_radiance(F, r.dir);
+                all.specular += 1.0f;
+                continue;
+            }
+        }
+        GlassView one = look_along(F, r, h, MASK_SEEN, 0.0f, ask, rng);
         all.light += one.light;
         all.diffuse += one.diffuse;
         all.specular += one.specular;
