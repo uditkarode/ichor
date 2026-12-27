@@ -64,7 +64,7 @@ pub fn Scene.find_edges(s: Scene) -> Edges {
         }
     }
 
-    // The nearest point of an edge that each square has heard of.
+    // The nearest point of an edge for each square, as far as it is found yet.
     let near: Vec<(f32, f32)> = std.Vec.filled(EDGES_SIDE * EDGES_SIDE, (1.0e15f32, 1.0e15f32))
     for i in s.instances {
         if !s.stands(i) { continue }
@@ -102,7 +102,7 @@ pub fn Scene.find_edges(s: Scene) -> Edges {
         }
     }
 
-    // Each square asks its neighbors, forth and back.
+    // Squares take over the nearest points of their neighbors, forth and back.
     for pass in 0..2 {
         let back = pass == 1
         for row in 0..side {

@@ -12,7 +12,7 @@ const LAMP_GAIN: f32 = 3.0
 /// Lights on strings are for show. Each has about a tenth of the light of a lamp in a room.
 const STRING_GAIN: f32 = 0.1
 
-/// Someone is home behind this share of the curtains.
+/// The share of windows with light behind the curtains.
 priv const HOMES_LIT: f32 = 0.4
 /// What curtains shine with by the lamps behind them, for rooms with little and with much light.
 priv const ROOM_LIGHT: [f32; 3] = [0.018, 0.04, 0.09]
