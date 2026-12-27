@@ -1,7 +1,7 @@
 /// Someone who walks through the world: a capsule that floats on a spring above the ground, so that steps and curbs go by
 /// smoothly. It has no body in the world of things: queries tell what is around it, and it pushes the bodies in its way.
 ///
-/// After the mover of Box2D and Box3D: https://box2d.org/documentation/md_character.html
+/// After the geometric mover of Box2D: https://box2d.org/documentation/md_character.html
 namespace ichor.motion
 
 pub struct Pawn {
