@@ -109,8 +109,9 @@ priv const UNSEEN_STEP: f32 = 0.4
 /// Meters from a bone to the skin around it.
 priv const FLESH: f32 = 0.12
 /// A structure that is only ever fitted gets worse as its figure moves away from the pose that it was built in. Beyond
-/// this many meters it is built anew, one in every few frames, and beyond the second number right away.
-priv const FITS_UP_TO: (f32, f32) = (0.12, 0.6)
+/// this many meters it is built anew, one in every few frames, and beyond the second number right away. The feet of
+/// someone who walks stay below that.
+priv const FITS_UP_TO: (f32, f32) = (0.12, 1.1)
 
 /// How far a figure moves at most between two sets of bones.
 priv fn farthest_step(pivots: [math.Vec3], a: [u32], b: [u32]) -> f32 {
@@ -367,7 +368,9 @@ pub fn World.settle_figures(mut w: World, c: Camera, aspect: f32, height: f32) -
         let stood = w.figures[i].stood
         let shown = w.figures[i].shown
         let d = to_world.translation.add(math.Vec3.new(0.0, 1.2, 0.0)).sub(c.eye)
-        let far_ = d.length() * zoom
+        let seen = d.dot(forward) > d.length() * wide - 1.5
+        // Out of the picture, where only shadows and mirrors show it, a figure counts as twice as far away.
+        let far_ = d.length() * zoom * (if seen { 1.0 } else { 2.0 })
         let level = first
         for d in 0..DETAIL_UP_TO.len() {
             if first + d + 1 < end && far_ > DETAIL_UP_TO[d] * (if had <= first + d { 1.1 } else { 1.0 }) { level = first + d + 1 }
@@ -375,7 +378,7 @@ pub fn World.settle_figures(mut w: World, c: Camera, aspect: f32, height: f32) -
         let own = w.figures[i].own
         w.figures[i].level = level
         if shown {
-            let step = UNSEEN_STEP * 2.0 * far_ / height * (if d.dot(forward) > d.length() * wide - 1.5 { 1.0 } else { 4.0 })
+            let step = UNSEEN_STEP * 2.0 * far_ / height * (if seen { 1.0 } else { 2.0 })
             let due = w.figures[i].stale || level != had || farthest_step(w.figures[i].pivots, w.figures[i].bones, w.figures[i].was) > step
             if due {
                 if w.figures[i].stale { w.figures[i].was = w.figures[i].bones.clone() }
