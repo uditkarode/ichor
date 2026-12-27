@@ -58,12 +58,13 @@ class Guest:
     its long side and its screen point. `folds` says how loose a jacket or shirt is, as `creased` wants it. `collar` closes a
     shirt that is open at the neck, up to that height over the joint of the neck, in meters, with a ribbed band. `wears` is the cloth above and
     below the waist, as CLOTH in tools/people.py numbers it. `hooded` hangs a hood of tools/hoods.py from the collar. `hem` is
-    how high above the ground the hem of a coat is that goes around both legs."""
+    how high above the ground the hem of a coat is that goes around both legs. `dotted` tells of a print above the waist that
+    the relief took for bumps."""
 
-    def __init__(self, scan, dye=None, hold=None, armpit=0.42, drops=None, stub=0.0, glasses=False, size=1.0, phone=None, folds=None, collar=None, wears=(1, 2), hooded=False, hem=None):
+    def __init__(self, scan, dye=None, hold=None, armpit=0.42, drops=None, stub=0.0, glasses=False, size=1.0, phone=None, folds=None, collar=None, wears=(1, 2), hooded=False, hem=None, dotted=False):
         self.scan, self.dye, self.hold, self.armpit = scan, dye, hold or {}, armpit
         self.drops, self.stub, self.glasses, self.size, self.phone = drops, stub, glasses, size, phone
-        self.folds, self.collar, self.wears, self.hooded, self.hem = folds, collar, wears, hooded, hem
+        self.folds, self.collar, self.wears, self.hooded, self.hem, self.dotted = folds, collar, wears, hooded, hem, dotted
 
 
 # --- The parts of a body
@@ -846,9 +847,9 @@ def dark_bits(b):
 
 GUESTS = {
     "hood": Guest("HSR0161-Body-012", gray_hoodie, drops=dark_bits, folds=dict(sleeves=0.10, trunk=0.035), hooded=True),
-    "shirt": Guest("HSR0040-Body-086", printed_shirt, armpit=0.62, drops=HANDLE, glasses=True, folds=dict(sleeves=0.10, trunk=0.06), collar=-0.005),
+    "shirt": Guest("HSR0040-Body-086", printed_shirt, armpit=0.62, drops=HANDLE, glasses=True, folds=dict(sleeves=0.10, trunk=0.06), collar=-0.005, dotted=True),
     "cap": Guest("HSR0042-Body-008", jacket((0.028, 0.026, 0.030), trousers=(0.017, 0.026, 0.046)), hold={"R": "Head"}),
-    "black": Guest("HSR0028-Body-028", black_top, size=1.04, phone=("R", (-0.1134, 1.1391, 0.2346), (-0.381, 0.492, 0.783), (0.179, 0.87, -0.459)), wears=(1, 0)),
+    "black": Guest("HSR0028-Body-028", black_top, size=1.04, phone=("R", (-0.1134, 1.1391, 0.2346), (-0.381, 0.492, 0.783), (0.179, 0.87, -0.459)), wears=(1, 0), dotted=True),
     "green": Guest("HSR0015-Body-032", drops=HANDLE),
     "blond": Guest("HSR0112-Body-065", hold={"R": "Head"}, drops=HANDLE),
     "gray": Guest("HSR0023-Body-042", armpit=0.62, drops=HANDLE),
@@ -959,6 +960,9 @@ def write(b, pos, pose, folder, name, given, levels=LEVELS, wide=WIDE):
     above, below = (cloth(b, parts) for parts in (UPPER, ("L Thigh", "R Thigh", "L Calf", "R Calf")))
     kinds = np.where(below, b.guest.wears[1], above * b.guest.wears[0])[:: WIDE // gloss.width, :: WIDE // gloss.width] * 85
     gloss = Image.fromarray(np.dstack([np.asarray(gloss)[..., :2], kinds.astype(np.uint8)]))
+    if b.guest.dotted:
+        top, lean = cloth(b, UPPER + ("L Thigh", "R Thigh")), np.asarray(relief)
+        relief = Image.fromarray(np.dstack([np.where(top, soft(lean[..., k], top, 14), lean[..., k]) for k in range(3)]).astype(np.uint8))
     picture, gloss, mask, *relief = b.laid_out([m for m in (scans.tanned(picture, mask), gloss, mask, relief) if m])
     sized = lambda m, size: m if m.size[0] == size else m.resize((size, size), Image.BOX)
     to_dds(sized(picture, wide), to / "color.dds", "bc7", True)
