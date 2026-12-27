@@ -705,8 +705,8 @@ def black_top(b, light):
     folds = soft(ndimage.grey_closing(np.where(top, lum, np.median(lum[top])), 41), top, 6)
     grain = np.where(lum > 0.7 * folds, np.clip(lum / np.maximum(ndimage.gaussian_filter(lum, 3), 1e-3), 0.8, 1.25), 1)
     legs = cloth(b, ("Pelvis", "L Thigh", "R Thigh", "L Calf", "R Calf"))[..., None]
-    glitter = ndimage.maximum_filter(np.random.default_rng(3).random(lum.shape, np.float32) > 0.9965, 2)[..., None]
-    light = np.where(legs, light * 0.35 + glitter * 0.3, light)
+    glitter = (np.random.default_rng(3).random(lum.shape, np.float32) > 0.992)[..., None]
+    light = np.where(legs, light * 0.22 + glitter * 0.3, light)
     light = painted(light, top, np.clip(folds / np.median(folds[top]), 0.25, 1.5) ** 1.6 * grain, (0.011, 0.012, 0.0155))
     return tinted(b, light, b.hair, (0.42, 0.38, 0.40))
 
