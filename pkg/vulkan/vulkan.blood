@@ -1,7 +1,7 @@
 /// `ichor.gpu.Gpu` on Vulkan 1.3 with ray queries.
 ///
 /// Shaders reach buffers and acceleration structures by address and textures by their place in one table. All images
-/// stay in the general layout, and a barrier follows each dispatch, so work runs in the order it was given.
+/// stay in the general layout, and a barrier ends each pass.
 namespace ichor.vulkan
 
 /// `VkFormat`. No card writes to sRGB images, so those are kept as linear light in half floats.
@@ -216,11 +216,45 @@ fn State.compile(s: State, source: str) -> u64 needs { Sys, Call, std.Unsafe, st
     load(out)
 }
 
+priv const PIPELINES: str = "$CACHE/pipelines.bin"
+
+/// What the driver made of the shaders when they last ran here. It checks by itself whether that still fits.
+fn State.open_pipelines(s: State) -> u64 needs { Sys, Call, std.Unsafe, std.sys.Fs } {
+    let bytes: Vec<u8> = []
+    try { if std.sys.Fs.exists(PIPELINES)? { bytes = std.sys.Fs.read(PIPELINES)? } } catch { _ => {} }
+    let data = Sys.allocate(1, bytes.len() + 1)
+    let _ = Sys.put_bytes(data, bytes, bytes.len())
+    let d = s.desk()
+    let out = d.result()
+    let _ = Call.c4(s.calls.new_pipeline_cache, s.device, d.put(PipelineCacheInfo { size: bytes.len(), data }), 0, out)
+    Sys.free(data)
+    load(out)
+}
+
+fn State.keep_pipelines(s: State) needs { Sys, Call, std.Unsafe, std.sys.Fs } {
+    let d = s.desk()
+    let size = d.result()
+    if s.pipelines == 0 || Call.c4(s.calls.pipeline_cache_data, s.device, s.pipelines, size, 0) != 0 { return }
+    let count: u64 = load(size)
+    let data = Sys.allocate(1, count + 4)
+    let _ = Call.c4(s.calls.pipeline_cache_data, s.device, s.pipelines, size, data)
+    let words: Vec<u32> = std.Vec.filled((count + 3) / 4, 0u32)
+    let _ = Sys.get_words(mut words, data, count)
+    Sys.free(data)
+    let out = std.bytes.Bytes.with_capacity(count + 4)
+    for w in words { out.push_u32_le(w) }
+    // Without the file the next start only takes longer.
+    try { std.sys.Fs.write(PIPELINES, out.into_vec())? } catch { _ => {} }
+}
+
 fn State.pipeline(s: State, module: u64, entry: str) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let d = s.desk()
     let out = d.result()
     let info = PipelineInfo { stage: StageInfo { module, name: d.text(entry) }, layout: s.layout }
-    check(Call.c6(s.calls.new_pipelines, s.device, 0, 1, d.put(info), 0, out), "the shader $entry")?
+    check(Call.c6(s.calls.new_pipelines, s.device, s.pipelines, 1, d.put(info), 0, out), "the shader $entry")?
+    let m: Moving = load(s.moving)
+    m.made += 1
+    store(s.moving, m)
     load(out)
 }
 
@@ -235,6 +269,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     fn open() -> ichor.gpu.Device fails { ichor.gpu.GpuError } {
         let raw = record(open_device()?)
         let s: State = load(raw)
+        s.pipelines = s.open_pipelines()
+        store(raw, s)
         for i in 0..ORDERS + 1 {
             let o: Order = load(s.order(i))
             o.state = raw
@@ -320,7 +356,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let what = "a texture of ${desc.width}x${desc.height}"
         let format = image_format(desc.format, desc.storage)
         let out = d.result()
-        let info = d.put(ImageInfo { format, width: desc.width, height: desc.height, mips: desc.mips, usage: if desc.storage { IMAGE_READ | IMAGE_WRITE } else { IMAGE_READ } })
+        let info = d.put(ImageInfo { format, width: desc.width, height: desc.height, mips: desc.mips, depth: desc.depth, dimensions: if desc.depth > 1 { 2 } else { 1 }, usage: if desc.storage { IMAGE_READ | IMAGE_WRITE } else { IMAGE_READ } })
         check(Call.c4(s.calls.new_image, s.device, info, 0, out), what)?
         let image: u64 = load(out)
         let requirements = d.room(24, 8)
@@ -328,7 +364,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let .Some(memory) = s.allocate(mut d, requirements, [IN_CARD, 0]) else { fail failed(what, -2) }
         check(Call.c4(s.calls.bind_image, s.device, image, memory, 0), what)?
         let range = Range { mips: desc.mips }
-        check(Call.c4(s.calls.new_view, s.device, d.put(ViewInfo { image, format, range }), 0, out), what)?
+        check(Call.c4(s.calls.new_view, s.device, d.put(ViewInfo { image, format, range, dimensions: if desc.depth > 1 { 2 } else { 1 } }), 0, out), what)?
         let view_: u64 = load(out)
 
         let commands = s.uploads(mut d)
@@ -512,6 +548,13 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let s: State = load(dev.raw)
         let d = s.desk()
         s.flush(mut d)
+        let m: Moving = load(s.moving)
+        if m.made > 0 {
+            s.keep_pipelines()
+            m = load(s.moving)
+            m.made = 0
+            store(s.moving, m)
+        }
         let i: u64 = 0
         while load<Order>(s.order(i)).taken == 1 { i += 1 }
         // More command buffers at once than this backend has.
@@ -541,7 +584,6 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         s.write_push(mut d, o.commands, frame.address + frame_at, push, width, height)
         let (w, h) = if height == 1 { ((width + 63) / 64, 1u32) } else { ((width + 7) / 8, (height + 7) / 8) }
         let _ = Call.c4(s.calls.dispatch, o.commands, w.to_u64(), h.to_u64(), 1)
-        s.barrier(mut d, o.commands)
     }
 
     fn dispatch_indirect(pass: ichor.gpu.Pass, pipeline: ichor.gpu.Pipeline, frame: ichor.gpu.Buffer, frame_at: u64, push: [u32], args: ichor.gpu.Buffer, args_at: u64) {
@@ -552,11 +594,14 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let _ = Call.c3(s.calls.bind_pipeline, o.commands, COMPUTE, pipeline.raw)
         s.write_push(mut d, o.commands, frame.address + frame_at, push, 0xffff_ffff, 0xffff_ffff)
         let _ = Call.c3(s.calls.dispatch_indirect, o.commands, h.buffer, args_at)
-        s.barrier(mut d, o.commands)
     }
 
-    /// Each dispatch is followed by one already.
-    fn barrier(pass: ichor.gpu.Pass) {}
+    fn barrier(pass: ichor.gpu.Pass) {
+        let o: Order = load(pass.raw)
+        let s: State = load(o.state)
+        let d = s.desk()
+        s.barrier(mut d, o.commands)
+    }
 
     fn copy_texture_to_buffer(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, t: ichor.gpu.Texture, b: ichor.gpu.Buffer) {
         let s: State = load(dev.raw)
@@ -585,6 +630,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     fn end_pass(pass: ichor.gpu.Pass, dev: ichor.gpu.Device) {
         let s: State = load(dev.raw)
         let o: Order = load(pass.raw)
+        let d = s.desk()
+        s.barrier(mut d, o.commands)
         if o.timer < ichor.gpu.TIMER_SLOTS / 2 { let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, o.timer * 2 + 1) }
     }
 

@@ -11,6 +11,12 @@ float glass_mirrors(Surface s, float3 dir, bool inside) {
     return 2.0f * one / (1.0f + one);
 }
 
+// What glass takes out of light at one of its surfaces. `t` is the way to it from the last one.
+float3 glass_tint(Surface s, float t, bool inside) {
+    if (s.depth <= 0.0f) return s.tint;
+    return inside ? pow(s.tint, float3(t / s.depth)) : float3(1.0f);
+}
+
 // Sends a ray on behind a surface of glass, or back into it where nothing gets out. `inside` tells whether it is in a solid
 // piece.
 void pass_glass(Surface s, INOUT(Ray) r, INOUT(bool) inside) {

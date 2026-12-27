@@ -38,19 +38,22 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
         float3 v = -r.dir;
 
         if ((s.flags & MATERIAL_GLASS) != 0u) {
+            float3 tint = glass_tint(s, h.t, inside);
             if (random(rng) < glass_mirrors(s, r.dir, inside)) {
+                if (inside && s.depth > 0.0f) through *= tint;
                 r.dir = reflect(r.dir, s.n);
                 r.origin = offset_origin(s.p, s.ng);
-                primary = false;
+                primary = primary && inside;
                 chosen = 0.0f;
             } else {
-                through *= s.tint;
+                through *= tint;
                 pass_glass(s, r, inside);
             }
             if (++panes > 16) break;
             continue;
         }
 
+        age(F, s, bounce == 0);
         if (bounce == 0) {
             soak(F, s);
             if (dot(s.strand, s.strand) > 0.0f) comb(F, s, v, rng);

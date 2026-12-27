@@ -19,9 +19,9 @@ from scipy.interpolate import PchipInterpolator
 
 import honore_people
 import honore_textures
-import people
 from honore_people import EYE, FOV, PITCH, ROLL, YAW
 from honore_textures import BAY, FIRST, OPEN
+from pack import Gltf, tangents
 from shapes import Bag, Frame, tilt, turn_y, unit
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -973,7 +973,7 @@ def vehicles(s):
 
 class Scene:
     def __init__(self):
-        self.g = people.Gltf()
+        self.g = Gltf("tools/honore.py")
         self.g.g |= {"meshes": [], "nodes": [], "materials": [], "textures": [], "images": [], "cameras": [], "extensionsUsed": ["MSFT_texture_dds"]}
         self.materials, self.models = {}, {}
 
@@ -1027,7 +1027,7 @@ class Scene:
                 "attributes": {
                     "POSITION": self.g.floats(pos, "VEC3", {"min": pos.min(0).tolist(), "max": pos.max(0).tolist()}),
                     "NORMAL": self.g.floats(nor, "VEC3"),
-                    "TANGENT": self.g.floats(people.tangents(pos, nor, uv, tris), "VEC4"),
+                    "TANGENT": self.g.floats(tangents(pos, nor, uv, tris), "VEC4"),
                     "TEXCOORD_0": self.g.floats(uv, "VEC2"),
                 },
                 "indices": self.g.add(tris.astype(np.uint32).ravel(), "SCALAR", 5125),

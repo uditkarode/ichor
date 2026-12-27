@@ -20,8 +20,14 @@ pub const MATERIAL_HAIR: u32 = 128
 pub const MATERIAL_PERSON: u32 = 256
 /// Eyes, which are wet.
 pub const MATERIAL_EYE: u32 = 512
+/// Walls of stone, brick and plaster, which rain and soot leave their traces on.
+pub const MATERIAL_WALL: u32 = 1024
+/// Streets and pavements.
+pub const MATERIAL_GROUND: u32 = 2048
+/// The glass of street lamps, which burn from dusk to dawn.
+pub const MATERIAL_LANTERN: u32 = 4096
 /// With `MATERIAL_GLASS`: a solid piece of glass, or a drink, with a closed surface that bends light.
-pub const MATERIAL_SOLID: u32 = 1024
+pub const MATERIAL_SOLID: u32 = 8192
 
 @derive(Copy) pub struct Material {
     pub base: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
@@ -30,13 +36,16 @@ pub const MATERIAL_SOLID: u32 = 1024
     pub specular: math.Vec3 = math.Vec3 { x: 0.04, y: 0.04, z: 0.04 }
     pub roughness: f32 = 1.0
     pub emissive: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
-    pub transmission: f32 = 0.0
+    /// For solid glass: how many meters of it give light its color, or zero where each surface does.
+    pub depth: f32 = 0.0
     pub base_texture: u32 = NO_TEXTURE
     pub specular_texture: u32 = NO_TEXTURE
     pub normal_texture: u32 = NO_TEXTURE
     pub emissive_texture: u32 = NO_TEXTURE
     /// Which way hair runs, as the cosine and sine of twice the angle.
     pub strand_texture: u32 = NO_TEXTURE
+    /// Where the single stones are, which `ichor.render.World.load` finds out.
+    pub stones: u32 = NO_TEXTURE
     pub flags: u32 = 0
     pub dye: Dye = Dye {}
 }

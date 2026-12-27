@@ -67,6 +67,9 @@ pub struct World {
     priv figures: Vec<Bender>
     /// What the instances are called and where they were when the scene was loaded.
     pub names: Names
+    /// The texture with the distance to curbs and walls, the corner that it begins at, and its share for each meter.
+    pub edges_map: u32
+    pub edges: (f32, f32, f32)
     priv texture_list: Vec<ichor.gpu.Texture>
     priv meshes: Vec<ichor.gpu.Accel>
 }
@@ -144,20 +147,21 @@ priv fn push_vec3(mut out: Vec<u32>, v: math.Vec3) {
 }
 
 priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
-    let out: Vec<u32> = Vec.with_capacity(materials.len() * 20)
+    let out: Vec<u32> = Vec.with_capacity(materials.len() * 21)
     for m in materials {
         push_vec3(mut out, m.base)
         out.push(m.cutoff.to_bits())
         push_vec3(mut out, m.specular)
         out.push(m.roughness.to_bits())
         push_vec3(mut out, m.emissive)
-        out.push(m.transmission.to_bits())
+        out.push(m.depth.to_bits())
         out.push(m.base_texture)
         out.push(m.specular_texture)
         out.push(m.normal_texture)
         out.push(m.emissive_texture)
         out.push(m.flags)
         out.push(m.strand_texture)
+        out.push(m.stones)
         out.push(dye_word(m.dye.color))
         out.push(m.dye.keeps.to_bits())
     }
@@ -411,9 +415,34 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         list.push(t)
     }
     if handles.len() == 0 { handles.push(0) }
+    let bake = bake_shaders(dev, shaders)?
+    let first_textures = upload(dev, handles)?
+    let maps: Map<u32, u32> = Map.new()
+    for i in 0..s.materials.len() {
+        let m = s.materials[i]
+        if m.flags & (ichor.scene.MATERIAL_WALL | ichor.scene.MATERIAL_GROUND) == 0 || m.normal_texture == ichor.scene.NO_TEXTURE { continue }
+        if maps.lookup(m.normal_texture) is .None {
+            let t = stones_texture(dev, bake, first_textures, m.normal_texture)?
+            maps.insert(m.normal_texture, list.len().to_u32())
+            handles.push(t.handle.to_u32())
+            handles.push((t.handle >> 32).to_u32())
+            list.push(t)
+        }
+        s.materials[i].stones = maps.lookup(m.normal_texture) ?? ichor.scene.NO_TEXTURE
+    }
+    ichor.gpu.Gpu.free_buffer(dev, first_textures)
+    let edges = s.find_edges()
+    let edges_side = ichor.scene.EDGES_SIDE.to_u32()
+    let edges_texture = ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: edges_side, height: edges_side, format: .RGBA8, mips: 1 })?
+    let edges_bytes = std.bytes.Bytes.with_capacity(edges.distances.len() * 4)
+    for d in edges.distances { edges_bytes.push_u32_le(d.to_u32()) }
+    ichor.gpu.Gpu.write_texture(edges_texture, 0, edges_bytes)
+    handles.push(edges_texture.handle.to_u32())
+    handles.push((edges_texture.handle >> 32).to_u32())
+    list.push(edges_texture)
     let textures = upload(dev, handles)?
     let materials = upload(dev, material_words(s.materials))?
-    add_proxies(dev, mut s, textures, materials, shaders)?
+    add_proxies(dev, mut s, textures, materials, bake)?
     let windy = s.find_windy()
     let sways: Vec<bool> = std.Vec.filled(s.instances.len(), false)
     for b in windy.swingers { for i in b.instances { sways[i.to_u64()] = true } }
@@ -674,6 +703,8 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         figures
         bone_count: std.num.max(s.bones, 1)
         names: names_of(s, order)
+        edges_map: list.len().to_u32() - 1
+        edges: (edges.x, edges.z, 1.0 / (edges.step * ichor.scene.EDGES_SIDE.to_f32()))
         texture_list: list
         meshes
     }

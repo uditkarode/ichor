@@ -9,6 +9,7 @@ using namespace metal;
 #define SHARED_CONST constant
 #define DEVICE_PTR(T) device T*
 #define PAD(name)
+#define UNROLL _Pragma("clang loop unroll(full)")
 
 #define asuint(x) as_type<uint>(x)
 #define asfloat(x) as_type<float>(x)
@@ -43,6 +44,7 @@ constexpr sampler s_clamp(filter::linear, mip_filter::linear, address::clamp_to_
 #define tex_clamp(t, uv) (t).sample(s_clamp, (uv), metal::level(0.0f))
 #define tex_clamp_lod(t, uv, l) (t).sample(s_clamp, (uv), metal::level(l))
 #define volume_repeat(t, uvw) (t).sample(s_repeat, (uvw), metal::level(0.0f))
+#define volume_clamp(t, uvw) (t).sample(s_clamp, (uvw), metal::level(0.0f))
 #define volume_write(t, p, v) (t).write((v), uint3(p))
 #define tex_size(t) float2((t).get_width(), (t).get_height())
 

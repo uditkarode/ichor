@@ -54,6 +54,12 @@ bool trace_bounce(FRAME, float3 origin, float3 dir, OUT(Hit) h) {
     h.t = x.distance;
     return true;
 }
+// The first solid thing up to `t_max`.
+bool trace_near(FRAME, float3 origin, float3 dir, float t_max, OUT(Hit) h) {
+    auto x = tracer(false).intersect(raytracing::ray(origin, dir, 0.0f, t_max), F.accel, MASK_SOLID);
+    h.t = x.distance;
+    return x.type != raytracing::intersection_type::none;
+}
 bool trace_open(FRAME, float3 origin, float3 dir, float t_max) {
     auto x = tracer(true).intersect(raytracing::ray(origin, dir, 0.0f, t_max), F.accel, MASK_SOLID | MASK_PROXY | MASK_SELF);
     return x.type == raytracing::intersection_type::none;

@@ -7,10 +7,10 @@ from PIL import Image, ImageDraw
 from scipy import ndimage
 from scipy.interpolate import PchipInterpolator
 
-import people
+from pack import Gltf, tangents, to_dds
 from shapes import Bag
 
-ROOT = people.ROOT
+ROOT = pathlib.Path(__file__).resolve().parent.parent
 KINDS = {5126: np.float32, 5125: np.uint32, 5123: np.uint16}
 SIZES = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
 
@@ -58,7 +58,7 @@ def sleeves(g, read, source, to, names):
     x[where, 1] = 0
     for i, picture, kind in ((color, a, "bc7"), (gloss, x, "bc5")):
         name = f"sleeves_{kind}.dds"
-        people.to_dds(Image.fromarray(picture), to / name, kind, kind == "bc7")
+        to_dds(Image.fromarray(picture), to / name, kind, kind == "bc7")
         g["images"][i]["uri"] = name
 
 
@@ -107,7 +107,7 @@ def dress(folder, name, figure, props=(), long_sleeves=False, hood_color=None, h
     g, data, read = load(source / f"{figure}.gltf")
     to = folder / name
     to.mkdir(parents=True, exist_ok=True)
-    out = people.Gltf()
+    out = Gltf("tools/wear.py")
     out.g, out.data = g, bytearray(data)
     names = [n["name"] for n in g["nodes"]]
     away = pathlib.PurePath("..") / figure if source.parent == folder else pathlib.PurePath("../../../people") / figure
@@ -173,5 +173,5 @@ def dress(folder, name, figure, props=(), long_sleeves=False, hood_color=None, h
                 g["textures"].append({"extensions": {"MSFT_texture_dds": {"source": len(g["images"]) - 1}}})
                 g["materials"][-1]["normalTexture"] = {"index": len(g["textures"]) - 1}
                 uv = uv / hood_knit[1]
-            hang(bone, len(g["materials"]) - 1, pos, nor, people.tangents(pos, nor, uv, tris), uv, tris)
+            hang(bone, len(g["materials"]) - 1, pos, nor, tangents(pos, nor, uv, tris), uv, tris)
     out.save(to / f"{name}.gltf")

@@ -9,6 +9,7 @@ It needs a Mac with Apple silicon, Blood 0.0.25 and [uv](https://docs.astral.sh/
 ```sh
 tools/fetch_bistro.sh       # the street, 2.3 GB
 uv run tools/people.py      # the people, 700 MB
+uv run tools/props.py       # what is on the tables and at the curb, 240 MB
 blood build ichor.main --release -o build/ichor
 build/ichor open
 ```
@@ -46,8 +47,8 @@ build/ichor do help
 ## What is in it
 
 - Light: ReSTIR PT with reuse over time and between pixels, a world space light cache, and MetalFX for denoising and upscaling
-- Surfaces: skin with light that passes through it, hair, glass, wet ground, leaves
-- Sky: air, clouds, moon and stars
+- Surfaces: skin with light that passes through it, hair, glass, wet ground, leaves, stone and streets that show their age
+- Sky: air, clouds, moon and stars, and rain that falls in streaks, splashes and drips
 - Camera: metering, white balance, depth of field, motion blur, grain
 - People who walk, talk, sit and look around, with physics for what they bump into. They fall when something hits them hard, and get up again
 - A player on foot who climbs steps, jumps, kicks things and can have one of the people as a body
@@ -62,5 +63,6 @@ build/ichor do help
 | `pkg/gpu` | what a graphics backend offers; `pkg/metal` and `pkg/vulkan` are the backends |
 | `pkg/scene`, `pkg/motion`, `pkg/crowd`, `pkg/people`, `pkg/sound` | files, physics, where people go, how they move, sound |
 | `shaders` | one source for Metal and Slang |
+| `assets/street.txt` | which prop of `assets/props` is where; `props=` takes another list |
 
 Papers and the work of others are in [THIRD_PARTY.md](THIRD_PARTY.md).

@@ -14,6 +14,9 @@ uint3 triangle_vertices(FRAME, Instance i, uint primitive) {
     return uint3(F.indices[at], F.indices[at + 1u], F.indices[at + 2u]) + i.first_vertex;
 }
 
+// What scales the light of a material with these flags.
+float3 lamp_power(FRAME, uint flags) { return (flags & MATERIAL_LANTERN) != 0u ? F.emission * F.lanterns : F.emission; }
+
 // The part of a surface that a ray stands for, for choosing texture detail.
 struct Footprint {
     // The width of a cone at the hit. Zero when `dx` and `dy` hold the exact pixel footprint.
@@ -77,6 +80,13 @@ float2 pores(float2 p) {
 }
 #define PORES 1100.0f
 #define PORE_SLOPE 0.55f
+
+// Where a point of a leaf is on its plant when there is no wind, in meters.
+float3 leaf_place(FRAME, Instance i, uint instance, uint3 v, float2 bary) {
+    if (v.x >= F.first_blown) v = uint3(F.blown[v.x - F.first_blown].from_, F.blown[v.y - F.first_blown].from_, F.blown[v.z - F.first_blown].from_);
+    float3 p = float3(F.positions[v.x]) * (1.0f - bary.x - bary.y) + float3(F.positions[v.y]) * bary.x + float3(F.positions[v.z]) * bary.y;
+    return p * length(float3(i.x)) + dice4(hash1(instance)).xyz * 97.0f;
+}
 
 Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     Instance i = F.instances[h.instance];
@@ -168,8 +178,10 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     s.emissive = float3(0.0f);
     s.light = NO_LIGHT;
     if (i.first_light != NO_LIGHT) {
-        s.emissive = float3(m.emissive) * F.emission;
+        s.emissive = float3(m.emissive) * lamp_power(F, m.flags);
         if (m.emissive_texture != NO_TEXTURE) s.emissive *= texture_rgb(F, m.emissive_texture, at);
+        // Curtains are brighter where a lamp is near behind them.
+        if (m.emissive_texture != NO_TEXTURE && (m.flags & MATERIAL_LANTERN) != 0u) s.emissive *= exp2(4.0f * (noise4(s.p * float3(1.1f, 0.7f, 1.1f)).x - 0.55f));
         s.light = i.first_light + h.primitive;
     }
     s.strand = float3(0.0f);
@@ -192,7 +204,15 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
             s.strand = normalize(s.strand + s.smooth_ * (clamp(apart * 0.25f, -0.3f, 0.3f) + (clear_ < 0.75f ? 1.4f : 0.0f)));
         }
     }
-    s.transmission = m.transmission;
+    s.wide = fp.width > 0.0f ? fp.width : max(length(fp.dx), length(fp.dy));
+    s.stone = no_stone();
+    if (m.stones != NO_TEXTURE) s.stone = stone_at(F, m.stones, at.uv, 0.5f * log2(max(at.density, 1e-12f)) + log2(s.wide));
+    if ((m.flags & MATERIAL_FOLIAGE) != 0u) {
+        s.diffuse = leaf_color(s.diffuse, leaf_place(F, i, h.instance, v, h.bary), s.wide);
+        // Wax.
+        s.f0 = max(s.f0, float3(0.04f));
+    }
+    s.depth = m.depth;
     s.tint = base;
     s.flags = m.flags | (skin > 0.5f ? MATERIAL_SKIN : 0u);
     return s;

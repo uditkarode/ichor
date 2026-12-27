@@ -17,13 +17,34 @@ KERNEL_LINE(forget_pixels) { F.surfaces_before[px.x].t = -1.0f; }
 #define PANES_SEEN 8
 uint mask_behind(int panes) { return MASK_SOLID | MASK_HOLES | MASK_DECAL | (panes < PANES_SEEN - 1 ? MASK_GLASS : 0u); }
 
-KERNEL(primary) {
-    uint rng = random_seed(px, F.frame, 11u), at = pixel_index(F, px);
+Ray camera_ray(FRAME, uint2 px) {
     Ray r;
     r.origin = F.camera_position;
     r.dir = camera_direction(F, float2(px) + 0.5f + F.jitter, F.size);
     r.t_min = 0.0f;
     r.t_max = 1e6f;
+    return r;
+}
+
+KERNEL(see) {
+    uint rng = random_seed(px, F.frame, 10u);
+    Hit h;
+    Seen s;
+    s.instance = NO_HIT;
+    s.primitive = 0u;
+    s.bary_t = float3(0.0f);
+    if (trace_closest(F, camera_ray(F, px), mask_behind(0), rng, h)) {
+        s.instance = h.instance;
+        s.primitive = h.primitive;
+        s.bary_t = float3(h.bary, h.t);
+    }
+    F.seen[pixel_index(F, px)] = s;
+}
+
+KERNEL(primary) {
+    uint rng = random_seed(px, F.frame, 11u), at = pixel_index(F, px);
+    Ray r = camera_ray(F, px);
+    Seen first = F.seen[at];
     float3 through = float3(1.0f), base = float3(0.0f);
     Pixel x;
     x.p = r.dir;
@@ -33,19 +54,25 @@ KERNEL(primary) {
     float3 diffuse = float3(0.0f), specular = float3(0.0f), n = -r.dir;
     float roughness = 1.0f, depth = 0.0f;
     float2 before;
-    bool found = false, inside = false, bends = false;
-    float3 was = float3(0.0f), was_glass = float3(0.0f);
+    // Solid glass bends rays, and what is behind it moves along with it.
+    bool found = false, inside = false, bent = false;
+    float3 was = float3(0.0f);
     Pane w;
     w.tag = F.frame & 0xffffu;
     float mirrors = 0.0f;
     for (int pane = 0; pane < PANES_SEEN; pane++) {
         Hit h;
-        if (!trace_closest(F, r, mask_behind(pane), rng, h)) break;
+        h.instance = first.instance;
+        h.primitive = first.primitive;
+        h.bary = float3(first.bary_t).xy;
+        h.t = float3(first.bary_t).z;
+        if (pane == 0 ? h.instance == NO_HIT : !trace_closest(F, r, mask_behind(pane), rng, h)) break;
         Surface s = load_surface(F, h, r.dir, pixel_footprint(F, r.dir, hit_normal(F, h), h.t + gone));
         if ((s.flags & MATERIAL_GLASS) != 0u) {
+            bool within = inside;
             float both = glass_mirrors(s, r.dir, inside);
             // One pane shows its reflection for all of them. Its light comes back through the panes in front of it.
-            float3 mirrored = through * through * both;
+            float3 mirrored = within ? float3(0.0f) : through * through * both;
             float much = luminance(mirrored);
             mirrors += much;
             if (random(rng) * mirrors < much) {
@@ -55,16 +82,18 @@ KERNEL(primary) {
                 w.tag = F.frame & 0xffffu;
             }
             base += through * sun_in_glass(F, h, s, r.dir, (h.t + gone) * F.pixel_angle, both, rng);
-            through *= s.tint * (1.0f - both);
-            // What is behind solid glass moves in the picture as the glass does.
-            if ((s.flags & MATERIAL_SOLID) != 0u && !bends) {
-                bends = true;
-                was_glass = place_of_hit_before(F, h, s.p);
+            // Where nothing gets out, all of the light goes on inside.
+            through *= glass_tint(s, h.t, within) * (within && both >= 1.0f ? 1.0f : 1.0f - both);
+            gone += h.t;
+            if ((s.flags & MATERIAL_SOLID) != 0u && !bent) {
+                bent = true;
+                was = place_of_hit_before(F, h, s.p);
+                depth = F.near / max(gone * dot(r.dir, F.camera_forward), F.near);
             }
             pass_glass(s, r, inside);
-            gone += h.t;
             continue;
         }
+        age(F, s, true);
         soak(F, s);
         found = true;
         float3 seen = s.n, f0 = s.f0;
@@ -79,20 +108,22 @@ KERNEL(primary) {
         float t = h.t + gone;
         x.p = s.p;
         x.t = t;
-        was = place_of_hit_before(F, h, s.p);
+        if (!bent) was = place_of_hit_before(F, h, s.p);
         x.ng = pack_direction(hair ? s.smooth_ : s.ng);
         x.n = pack_direction(s.n);
-        float3 under = s.diffuse;
         if ((s.flags & MATERIAL_SKIN) != 0u) {
             Entry e = skin_entry(F, s, t * F.pixel_angle, rng);
-            F.entries[at] = e.p;
-            x.ng = pack_direction(e.n);
-            under *= e.weight / SKIN_SCALE;
+            Entrance o;
+            o.p = e.p;
+            o.n = pack_direction(e.n);
+            o.weight = pack_light(e.weight);
+            F.entries[at] = o;
+            x.ng = pack_direction(skin_normal(s));
         }
-        x.diffuse = pack_color(under, float(s.flags & PIXEL_FLAGS) / 255.0f);
+        x.diffuse = pack_color(s.diffuse, float(s.flags & PIXEL_FLAGS) / 255.0f);
         x.f0 = pack_color(s.f0, s.roughness);
         base += through * s.emissive;
-        if (is_mirror(x)) {
+        if (is_mirror(F, x)) {
             Brdf m = whole_brdf(x, -r.dir);
             m.specular_chance = 1.0f;
             float pdf;
@@ -111,7 +142,7 @@ KERNEL(primary) {
         specular = specular_albedo(f0, rough, max(-dot(seen, r.dir), 1e-3f));
         n = seen;
         roughness = rough;
-        depth = F.near / max(t * dot(r.dir, F.camera_forward), F.near);
+        if (!bent) depth = F.near / max(t * dot(r.dir, F.camera_forward), F.near);
         if (s.light != NO_LIGHT) diffuse = specular = float3(1.0f);
         break;
     }
@@ -121,7 +152,7 @@ KERNEL(primary) {
         list_add(F, LIST_PANES, at);
     }
     if (!found) base += through * min(sky_seen(F, r.dir), float3(brightest(F) * 4.0f));
-    before = place_before(F, bends ? float4(was_glass, 1.0f) : found ? float4(was, 1.0f) : float4(r.dir, 0.0f));
+    before = place_before(F, found || bent ? float4(was, 1.0f) : float4(r.dir, 0.0f));
     // The pixel's center, not the jittered ray through it, is where the motion begins.
     float2 now = (float2(px) + 0.5f + F.jitter) / F.size;
     F.pixels[at] = x;
@@ -148,7 +179,7 @@ KERNEL_LINE(reflect_panes) {
         float3 sun, rest = explore(F, a.p, a.n, rng, sun);
         a.light = a.white * rest + a.sunny * sun;
     }
-    float3 light = tame(F, a.light) * float3(w.weight);
+    float3 light = tame(F, a.light * float3(w.weight));
     uint2 to = index_pixel(F, at);
     if ((w.tag >> 24) != 0u) tex_write(F.specular_distance_out, to, float4(min(a.t, 60000.0f)));
     tex_write(F.base_both, to, tex_read(F.base_both, to) + float4(light, 0.0f));
