@@ -85,6 +85,31 @@ float3 coat_direction(Surface s, float3 dir, float3 n, float2 u) {
     return below > 0.0f ? to : normalize(to + s.ng * (0.01f - below));
 }
 
+// The light of lamps in rough varnish, over what it mirrors. The ray that shows the rest meets small lamps too seldom, so this
+// one aims at them, and that one leaves them out.
+#define COAT_AIMS 0.15f
+float3 lamps_in_coat(FRAME, Surface s, float3 dir, float3 n, float share, INOUT(uint) rng) {
+    float a2 = sq(max(sq(s.coat_roughness), 1e-4f)), nov = max(-dot(n, dir), 1e-3f), sum = 0.0f, tries = lamps_matter(F) ? 8.0f : 2.0f;
+    float3 light = float3(0.0f), lamp = float3(0.0f);
+    uint cell = lamp_cell(F, s.p, float3(random2(rng), random(rng))), slot = NO_HIT;
+    for (float i = 0.0f; i < tries; i++) {
+        LampPick k = pick_lamp(F, cell, (i + random(rng)) / tries, random(rng));
+        Light l = F.lights[k.light];
+        LightSample x = light_from(F, l, light_point(l, random2(rng)) - s.p, k.chance);
+        if (x.pdf <= 0.0f || dot(x.dir, s.ng) <= 0.0f) continue;
+        float3 e = x.radiance * (share * visible_normal_pdf(a2, saturate(dot(n, normalize(x.dir - dir))), nov) / (tries * x.pdf));
+        float w = luminance(e) * k.seen;
+        if (!(w > 0.0f)) continue;
+        sum += w;
+        if (random(rng) * sum < w) { light = e / w; lamp = s.p + x.dir * x.distance; slot = k.slot; }
+    }
+    float keep = worth_a_ray(F, sum);
+    if (sum <= 0.0f || random(rng) > keep) return float3(0.0f);
+    bool arrives = lamp_shows(F, s.p, s.ng, lamp);
+    note_lamp(F, cell, slot, arrives);
+    return arrives ? tame(F, light * (sum / keep)) : float3(0.0f);
+}
+
 // What a ray shows that goes through glass: its light, and the colors of what it meets for the denoiser.
 struct GlassView { float3 light, diffuse, specular; };
 

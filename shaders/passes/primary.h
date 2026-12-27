@@ -135,6 +135,7 @@ KERNEL_HOLES(primary) {
             float share = coat_mirrors(s, r.dir, c.n);
             bool flat_;
             base += through * sun_in_glass(F, h, c, r.dir, (h.t + gone) * F.pixel_angle, sq(s.coat_roughness), share, rng, flat_);
+            if (s.coat_roughness >= COAT_AIMS && F.light_count > 0u) base += through * lamps_in_coat(F, s, r.dir, c.n, share, rng);
             add_image(mirrors, image_of(F, h, s, coat_direction(s, r.dir, c.n, random2(rng)), through * share, s.coat_roughness, PANE_SURFACE | PANE_COAT | (flat_ ? PANE_SUN : 0u)), rng);
             through *= 1.0f - share;
         }
@@ -306,6 +307,8 @@ KERNEL_LINE_HOLES(reflect_panes) {
     a.light = sides;
     if (sky && (w.tag & PANE_SUN) != 0u) a.light = sky_seen(F, dir);
     uint2 to = index_pixel(F, at);
+    // The tag rounds the roughness.
+    if (a.light_pdf > 0.0f && (w.tag & PANE_COAT) != 0u && rough > COAT_AIMS - 0.003f) a.glow = float3(0.0f);
     if (a.light_pdf > 0.0f && (w.tag & (PANE_SURFACE | PANE_COAT)) == PANE_SURFACE) {
         // `lamps_in_mirror` finds the same lamps in another way, and each way counts by how likely it is.
         Pixel x = F.pixels[at];
