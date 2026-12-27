@@ -742,7 +742,20 @@ priv fn Session.compare(mut s: Session, w: Words, mut j: std.json.Writer) needs 
         s.r.averaging = true
         s.r.samples = 0
     }
-    for _ in 0..frames { s.advance(1.0 / 60.0)? }
+    let moving = w.number("moving", 0.0)?
+    let eye = s.r.camera.eye
+    let yaw = s.yaw
+    for i in 0..frames {
+        if moving != 0.0 {
+            // Slides and turns so that the last frame ends where the exact image looks from.
+            let left = (frames - 1 - i).to_f32() / 60.0
+            let a = yaw * RADIANS
+            s.r.camera.eye = eye.sub(math.Vec3.new(std.f32.cos(a), 0.0, std.f32.sin(a)).scale(moving * left))
+            s.yaw = yaw - 8.0 * moving * left
+            s.aim()
+        }
+        s.advance(1.0 / 60.0)?
+    }
     if input {
         s.r.averaging = false
         s.r.show(9)?
