@@ -45,7 +45,7 @@ KERNEL(show_view) {
     float2 uv = (float2(px) + 0.5f) / F.size_out;
     uint2 at = min(uint2(uv * F.size), uint2(F.size) - 1u);
     float3 c = float3(0.0f);
-    if (push.a == VIEW_INPUT) c = develop(F, tex_read(F.color, at).rgb);
+    if (push.a == VIEW_INPUT) c = develop(F, tex_read(F.color, at).rgb + tex_read(F.shine, at).rgb);
     if (push.a == VIEW_DEPTH) c = float3(saturate(log2(max(F.near / max(tex_read(F.depth, at).x, 1e-6f), 0.1f)) * 0.1f + 0.3f));
     if (push.a == VIEW_NORMAL) c = tex_read(F.normal, at).xyz * 0.5f + 0.5f;
     if (push.a == VIEW_DIFFUSE) c = sqrt(tex_read(F.diffuse, at).rgb);
@@ -63,7 +63,7 @@ KERNEL(add_input) {
     uint2 at = min(uint2((float2(px) + 0.5f) / F.size_out * F.size), uint2(F.size) - 1u);
     float4 before = F.sample_index == 0u ? float4(0.0f) : tex_read(F.accumulated, px);
     float4 fog = tex_read(F.overlay, at);
-    tex_write(F.accumulated, px, before + float4(tex_read(F.color, at).rgb * (1.0f - fog.a) + fog.rgb, 1.0f));
+    tex_write(F.accumulated, px, before + float4((tex_read(F.color, at).rgb + tex_read(F.shine, at).rgb) * (1.0f - fog.a) + fog.rgb, 1.0f));
 }
 
 KERNEL_LINE(exposure_clear) { F.histogram[px.x] = 0u; }
