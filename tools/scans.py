@@ -7,7 +7,7 @@
 Run it with: uv run tools/scans.py [ID ...]
 Each scan becomes assets/scans/ID/ID.gltf in meters, with its feet on the ground and its front towards -z.
 Downloads go to assets/cache/scans. Maps that tools/scan_maps.py puts into assets/cache/scans/maps before make skin and
-cloth look better.
+cloth look better. ID/mask.png is green where hair is, for tools/hair.py.
 """
 import concurrent.futures as futures
 import io
@@ -305,7 +305,7 @@ def with_darks(picture):
 
 def make(name):
     s = prepared(name)
-    picture, light, gloss = s.picture, map_of(name, "light"), map_of(name, "gloss")
+    picture, light, gloss, mask = s.picture, *(map_of(name, kind) for kind in ("light", "gloss", "mask"))
     if light:
         picture = unlit(picture, light)
     picture = with_darks(picture)
@@ -326,6 +326,8 @@ def make(name):
     to.mkdir(parents=True, exist_ok=True)
     to_dds(picture, to / "color.dds", "bc7", True)
     to_dds(gloss, to / "gloss.dds", "bc5", False)
+    if mask:
+        carried(mask).resize((WIDE // 4, WIDE // 4), Image.BOX).save(to / "mask.png")
     files = ["color.dds", "gloss.dds"]
     look = {"name": f"{name}_body", "extras": {"layer": "body", "gloss": {"index": 1}}, "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0.0, "roughnessFactor": 0.8}}
     g = Gltf("tools/scans.py")
