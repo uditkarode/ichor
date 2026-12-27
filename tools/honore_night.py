@@ -46,17 +46,17 @@ MATERIALS = {
     "bottle_clear": {"color": (0.17, 0.185, 0.175), "rough": 0.05},
     "bottle_red": {"color": (0.09, 0.006, 0.006), "rough": 0.06},
     "bottle_label": {"color": (0.42, 0.37, 0.28), "rough": 0.7},
-    "opal": {"color": (0.82, 0.79, 0.73), "rough": 0.3, "glow": glow(2500, 330)},
+    "opal": {"color": (0.82, 0.79, 0.73), "rough": 0.3, "glow": glow(2500, 230)},
     "shade_bulb": {"color": (0.8, 0.8, 0.8), "glow": glow(2500, 6000), "shines": "night"},
-    **{f"led_{k}": {"color": (0.8, 0.8, 0.8), "glow": glow(2700, strength), "shines": "night"} for k, strength in enumerate((330, 140, 420, 90, 230, 700))},
-    "kitchen": {"color": (0.7, 0.7, 0.68), "rough": 0.6, "glow": glow(3400, 26)},
+    **{f"led_{k}": {"color": (0.8, 0.8, 0.8), "glow": glow(2700, strength), "shines": "night"} for k, strength in enumerate((190, 80, 240, 55, 140, 500))},
+    "kitchen": {"color": (0.7, 0.7, 0.68), "rough": 0.6, "glow": glow(3400, 14)},
     # What burns on the terrace and above it.
     "downlight": {"color": (0.35, 0.35, 0.35), "glow": glow(2700, 7000), "shines": "night"},
     "uplight": {"color": (0.35, 0.35, 0.35), "glow": glow(2800, 90000), "shines": "night"},
     "menu_case": {"color": (0.7, 0.68, 0.6), "rough": 0.3, "maps": {"color": "menu_case", "glow": "menu_case_lit"}, "glow": glow(3000, 50), "shines": "night"},
     "neon_red": {"color": (0.55, 0.35, 0.33), "rough": 0.2, "glow": glow((3.2, 0.10, 0.09), 2200), "shines": "night"},
-    "candle_glass": {"color": (0.72, 0.50, 0.30), "rough": 0.25, "thin": 0.5, "glow": glow(1900, 60), "maps": {"glow": "candle_glow"}, "size": 0.1, "shines": "night"},
-    "wax": {"color": (0.80, 0.72, 0.55), "rough": 0.5, "glow": glow(1900, 160), "shines": "night"},
+    "candle_glass": {"color": (0.72, 0.50, 0.30), "rough": 0.25, "thin": 0.5, "glow": glow(1900, 34), "maps": {"glow": "candle_glow"}, "size": 0.1, "shines": "night"},
+    "wax": {"color": (0.80, 0.72, 0.55), "rough": 0.5, "glow": glow(1900, 90), "shines": "night"},
     "flame": {"color": (0.8, 0.7, 0.5), "glow": glow(1950, 9000), "shines": "night"},
     # The street.
     "lantern_glass": {"color": (0.45, 0.46, 0.44), "rough": 0.12, "glow": glow(3200, 18000), "maps": {"glow": "lantern_glow"}, "shines": "night"},
@@ -80,11 +80,13 @@ AT_NIGHT = {
 # Things of assets/props that shine at night, for `Scene.prop`: phones, and the heaters with their lamps.
 PHONE = {"Wallpaper": {"glow": glow(7500, 130), "shines": "night"}}
 HEATER = {
-    "heater_burner": {"glow": glow(1230, 1100), "maps": {"glow": "burner_fire"}, "shines": "night"},
-    "lamp_arm_opal": {"glow": glow(2700, 2500), "shines": "night"},
+    "heater_burner": {"glow": glow(1180, 420), "maps": {"glow": "burner_fire"}, "shines": "night"},
+    "lamp_arm_opal": {"glow": glow(2700, 1300), "shines": "night"},
 }
 
 # How many of the homes and of the shops have light, and how bright white is in each of their pictures.
+# `EVENING` can be any number, and each gives light to other windows.
+EVENING = 1862
 HOMES, SHOPS = (0.28, (48, 16, 30, 10, 36, 20)), (0.68, (45, 22, 60, 30))
 BLINDS = {"curtain_lit": glow(2500, 20), "curtain_dim": glow(2700, 7)}
 # Milky glass above shop windows, with the light of the shop behind it.
@@ -127,7 +129,7 @@ def light_windows(b):
             p, n, _, tris = part
             size = np.ptp(p, axis=0)
             middle = (p.min(0) + p.max(0)) / 2
-            r = np.random.default_rng(zlib.crc32(np.round(middle * 4).astype(np.int64).tobytes()))
+            r = np.random.default_rng(zlib.crc32(np.round(middle * 4).astype(np.int64).tobytes(), EVENING))
             shop = source == "display" or middle[1] < 3.3
             chance, strengths = SHOPS if shop else HOMES
             if len(p) != 4 or min(np.hypot(size[0], size[2]), size[1]) < 0.4 or r.random() > chance:

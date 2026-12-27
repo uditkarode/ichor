@@ -411,6 +411,8 @@ def other_houses(b):
 
 
 def ground(b):
+    # Earth below all of it, for what looks through the joints.
+    b.box("black", Frame((0, 0, 0), (0, 0, -1), (1, 0, 0)), (-190, 260), (-0.31, -0.3), (-80, 260), skip="aAhoO")
     b.box("road", Frame((0, 0, 0), (0, 0, -1), (1, 0, 0)), (-50, 260), (ROAD - 0.1, ROAD), (STREET + 2.6, CURB - 0.29), skip="aAhoO")
     f = Frame((0, 0, 0), (0, 0, -1), (1, 0, 0))
     b.box("curb", f, (-50, 170), (ROAD - 0.1, 0.0), (CURB - 0.29, CURB), edge=0.012, skip="aAho")
