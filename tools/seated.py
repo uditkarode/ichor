@@ -26,6 +26,7 @@ from scipy.sparse.csgraph import breadth_first_order, connected_components, maxi
 from scipy.sparse.linalg import splu
 from scipy.spatial.transform import Rotation
 
+import hair
 import patches
 import poses
 import props
@@ -751,6 +752,8 @@ def seat(p, folder):
     pose = posed(b.bones, p["pose"], standing, guest.hold)
     pos = b.bent(pose.at, pose.turns)
     counts = write(b, pos, pose, folder, p["figure"], given)
+    if p["figure"] in hair.SCANS:
+        hair.grow_scan(folder / p["figure"] / f"{p['figure']}.gltf")
     poses.make(pose.pose, CLIPS, folder / "clips" / f"{p['clip']}.gltf", pose.lengths)
     return f"seated {p['name']}: {counts} triangles of {guest.scan}"
 

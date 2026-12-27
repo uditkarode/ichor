@@ -6,7 +6,8 @@
 their colors from it. The surface is that of a scan or of a figure that tools/people.py has made.
 
 Run it with: uv run tools/hair.py [NAME ...]
-It gives hair to the people in assets/people, assets/honore/people and assets/scans and replaces what they already have, so it can run again at any time.
+It gives hair to the people in assets/people, assets/honore/people and assets/scans and replaces what they already have, so
+it can run again at any time. The tools that make those people run it too.
 """
 import concurrent.futures as futures
 import pathlib
@@ -62,15 +63,6 @@ PEOPLE = {
     "Female_Adult_17": ("tied", {}),
     "Business_Female_02": ("straight", dict(long=0.13, short=0.13, back=0.35)),
     "Chef_Female_01": ("straight", dict(long=0.09, short=0.09, back=0.35, hat=True)),
-    "Female_Adult_08_black": ("straight", dict(back=0.35)),
-    "Female_Adult_09": ("tied", dict(tie=-0.03)),
-    "Female_Adult_13": ("straight", dict(long=0.10, short=0.08, back=0.35)),
-    "Female_Party_01_tank": ("wavy", dict(back=0.35)),
-    "Female_Party_02": ("curly", dict(lift=0.025, wave=(0.004, 0.014))),
-    "Male_Adult_03": ("short", dict(long=0.028, short=0.018, clump=0.75, white=0.5)),
-    "Male_Adult_07_hat": ("cropped", dict(hat=True)),
-    "Male_Adult_10_hood": ("short", {}),
-    "Male_Adult_11_shirt": ("brushed", dict(reach=0.6)),
 }
 # The same for scans.
 SCANS = {
@@ -82,16 +74,20 @@ SCANS = {
     "HSR0081-Body-004": ("wavy", dict(back=0.35)),
     "HSR0102-Body-019": ("curly", dict(long=0.07, short=0.07, lift=0.02)),
     "HSR0112-Body-062": ("short", {}),
+    "Female_Scan_black": ("straight", dict(back=0.8)),
     "Female_Scan_blond": ("short", {}),
-    "Female_Scan_bun": ("wavy", {}),
+    "Female_Scan_bun": ("wavy", dict(back=0.8)),
     "Female_Scan_green": ("wavy", dict(back=0.8, wave=(0.004, 0.08))),
     "Female_Scan_hat": ("straight", dict(back=0.35)),
     "Female_Scan_lady": ("short", {}),
     "Female_Scan_long": ("straight", dict(back=0.8)),
     "Female_Scan_specs": ("curly", dict(long=0.09, short=0.09, lift=0.018, bends=True)),
+    "Female_Scan_tail": ("curly", dict(long=0.09, short=0.09, lift=0.018, bends=True)),
     "Female_Scan_tank": ("straight", dict(long=0.14, short=0.14, back=0.35)),
+    "Male_Scan_back": ("cropped", dict(way="back", long=0.030, short=0.012)),
     "Male_Scan_gray": ("cropped", dict(way="back", long=0.030, short=0.012)),
     "Male_Scan_puffer": ("cropped", dict(way="back", long=0.030, short=0.012)),
+    "Male_Scan_shirt": ("short", dict(way="back", long=0.040, short=0.014, lift=0.018)),
 }
 
 
@@ -560,27 +556,42 @@ def grow(path):
     return f"{path.stem}: {style}, {[len(x[4]) for x in levels]} triangles"
 
 
+def way_of_head(g, read, level):
+    """The turn of a scan's head from facing z, as a matrix. When it has to stay `level`, that is only the turn to the side."""
+    if "skins" not in g:
+        # Scans that stand face -z.
+        return np.diag([-1.0, 1.0, -1.0])
+    skin = g["skins"][0]
+    bone = [g["nodes"][j]["name"] for j in skin["joints"]].index("Head")
+    x, y, _ = np.linalg.inv(read(skin["inverseBindMatrices"]).reshape(-1, 4, 4)[bone].T.astype(np.float64))[:3, :3].T
+    # The bone's x goes up through a head that leans 9 degrees back from it, and its y to the front.
+    lean = np.radians(9.0)
+    up, front = (DOWN * -1, y) if level else (x * np.cos(lean) - y * np.sin(lean), y)
+    front = unit(front - up * (front @ up))
+    return np.column_stack([np.cross(up, front), up, front])
+
+
 def grow_scan(path):
     """Gives a scan its hair, where the picture mask.png beside it is green."""
     g, data, read = load_gltf(path)
     data = data[:shave(g)]
     part = g["meshes"][0]["primitives"][0]
-    # Scans that stand face -z, and those that have a skeleton face z.
-    turn = np.array([1.0, 1.0, 1.0] if "skins" in g else [-1.0, 1.0, -1.0])
+    style, change = SCANS[path.stem]
+    bends = (STYLES[style] | change).get("bends", False)
+    turn = way_of_head(g, read, bends)
     pos, nor, uv = (read(part["attributes"][k]).astype(np.float64) for k in ("POSITION", "NORMAL", "TEXCOORD_0"))
     green = np.asarray(Image.open(path.parent / "mask.png").convert("RGB"))[..., 1] / 255.0
     green = ndimage.uniform_filter(green, 2 * (green.shape[0] // 1024) + 1)
     at = np.clip((uv % 1 * green.shape[::-1]).astype(int), 0, np.array(green.shape[::-1]) - 1)
     img = picture(path.parent / image_of(g, part["material"])["uri"]).convert("RGB")
-    style, change = SCANS[path.stem]
     # A scan without a skeleton is some way off, and has one mesh for all distances.
     details = DETAILS if "skins" in g else DETAILS[1:2]
-    colors, levels, scalp = cover(pos * turn, nor * turn, uv, read(part["indices"]).reshape(-1, 3).astype(np.int64), img, green[at[:, 1], at[:, 0]], style, change, sum(path.stem.encode()), details)
+    colors, levels, scalp = cover(pos @ turn, nor @ turn, uv, read(part["indices"]).reshape(-1, 3).astype(np.int64), img, green[at[:, 1], at[:, 0]], style, change, sum(path.stem.encode()), details)
     out = put_on(g, data, path, part, (colors, scalp))
     for mesh, (p, n, along, *more) in zip(g["meshes"], levels):
-        strands = strands_of(out, (p * turn, n * turn, along * [*turn, 1.0], *more))
+        strands = strands_of(out, (p @ turn.T, n @ turn.T, np.column_stack([along[:, :3] @ turn.T, along[:, 3]]), *more))
         if "skins" in g:
-            strands["attributes"] |= hung(out, more[-1], part, read, None if (STYLES[style] | change).get("bends", False) else [n["name"] for n in g["nodes"]].index("Head"))
+            strands["attributes"] |= hung(out, more[-1], part, read, None if bends else [n["name"] for n in g["nodes"]].index("Head"))
         mesh["primitives"].append(strands)
     out.save(path)
     return f"{path.stem}: {style}, {[len(x[4]) for x in levels]} triangles"
