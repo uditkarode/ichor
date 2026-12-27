@@ -941,7 +941,6 @@ def furniture(s):
         s.prop("place_setting", (x, place, z), turn, size=1.2)
     s.prop("mustard_pot", on_table(1546, 985), 40, name="jar_black", paint={"": {"color": (0.02, 0.02, 0.022)}})
     s.prop("phone", on_table(1498, 978), 75, paint=honore_night.PHONE)
-    s.prop("phone", tuple(honore_people.seen(1562, 972, -3.40)), 60, paint=honore_night.PHONE)
     # Clothes and bags, most of them on chairs.
     for name, at, turn in (
         ("cardigan", (1.730, 0, -3.4035), -80), ("jacket_navy", (0.619, 0, -5.1762), 72), ("coat_wool", (-0.0385, 0, -2.6725), -112), 
