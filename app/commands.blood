@@ -53,6 +53,14 @@ priv fn field_what(name: str) -> str {
         "sun.heading" => "the sun's degrees clockwise from north"
         "sun.strength" => "sunlight above the air, in 1000 lux"
         "haze" => "dust in the air, 1 is a clear day"
+        "clouds" => "how much of the sky clouds cover, from 0 to 1"
+        "wind" => "the pace of the wind, in meters a second"
+        "wind.heading" => "where the wind blows to, in degrees clockwise from north"
+        "moon" => "how much of the moon is lit, from 0 to 1"
+        "moon.height" => "the moon's degrees above the horizon"
+        "moon.heading" => "the moon's degrees clockwise from north"
+        "moon.strength" => "moonlight beside that of the real moon"
+        "stars" => "starlight beside that of the real sky"
         "night" => "the light of a night sky"
         "lamps" => "the strength of all lamps, 1 is as they were made"
         "warmth" => "from 0 for lamps as they were made to 1 for the orange of old street lamps"
@@ -73,11 +81,17 @@ priv fn field_what(name: str) -> str {
     }
 }
 
+priv fn set_args() -> Vec<Arg> {
+    let out: Vec<Arg> = [num(f, field_what(f)) for f in FIELDS]
+    out.push(choice("look", LOOKS, "a time of day with its weather. Fields beside it count more"))
+    out
+}
+
 pub fn commands() -> Vec<Command> { [
     takes(cmd("help", "lists the commands, or explains one", "help throw", []), text("command", "the command to explain"), false)
     cmd("state", "the size, the frame, the time, the graphics card's milliseconds for a frame, and a number for where all things are", "state", [])
     cmd("list", "everything that set can change, with its value", "list", [])
-    cmd("set", "changes the camera, the light or the look", "set sun.height=5 sun.heading=120", [num(f, field_what(f)) for f in FIELDS])
+    cmd("set", "changes the camera, the light or the look", "set sun.height=5 sun.heading=120", set_args())
     cmd("undo", "takes back the last set, go, look or load, except for where things are", "undo", [])
     cmd("go", "moves the camera, in meters", "go forward=3 right=-1", [num("forward", "along the view"), num("right", "to the right"), num("up", "straight up")])
     cmd("look", "turns the camera by degrees, or to face a point of the world", "look x=-14 y=1.2 z=12", [

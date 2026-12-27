@@ -7,6 +7,7 @@ namespace ichor.metal
 priv const USAGE_READ: u64 = 1
 priv const USAGE_WRITE: u64 = 2
 priv const USAGE_TARGET: u64 = 4
+priv const TEXTURE_3D: u64 = 7
 priv const STORAGE_SHARED: u64 = 0
 priv const STORAGE_PRIVATE: u64 = 2
 /// `MTLResourceStorageModePrivate`, and `MTLResourceHazardTrackingModeUntracked`.
@@ -215,7 +216,11 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
     fn new_texture(dev: ichor.gpu.Device, desc: ichor.gpu.TextureDesc) -> ichor.gpu.Texture fails { ichor.gpu.GpuError } {
         let t = Mtl.texture_desc(Mtl.c_texture_desc(), pixel_format(desc.format), desc.width.to_u64(), desc.height.to_u64(), false)
         Mtl.set_mips(t, desc.mips.to_u64())
-        Mtl.set_usage(t, if desc.storage { USAGE_READ | USAGE_WRITE | USAGE_TARGET } else { USAGE_READ })
+        if desc.depth > 1 {
+            Mtl.set_texture_type(t, TEXTURE_3D)
+            Mtl.set_depth(t, desc.depth.to_u64())
+        }
+        Mtl.set_usage(t, if !desc.storage { USAGE_READ } else if desc.depth > 1 { USAGE_READ | USAGE_WRITE } else { USAGE_READ | USAGE_WRITE | USAGE_TARGET })
         Mtl.set_storage(t, if desc.storage { STORAGE_PRIVATE } else { STORAGE_SHARED })
         let .Some(made) = Mtl.new_texture(obj(dev.raw), t) else { fail ichor.gpu.GpuError { what: "out of graphics memory: a texture of ${desc.width}x${desc.height}" } }
         keep(dev, made)

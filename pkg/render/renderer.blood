@@ -14,10 +14,23 @@ pub struct Settings {
 @derive(Copy) pub struct Look {
     /// Radians above the horizon, and clockwise from north, which is -z.
     pub sun_height: f32 = 0.6
-    pub sun_heading: f32 = 2.4
+    pub sun_heading: f32 = 5.06
     pub sun: f32 = 120.0
     pub haze: f32 = 1.0
     pub night: f32 = 0.00002
+    /// The share of the sky that clouds cover, from 0 to 1.
+    pub clouds: f32 = 0.35
+    /// Meters a second at the height of the clouds, and where it blows to, clockwise from north.
+    pub wind: f32 = 9.0
+    pub wind_heading: f32 = 1.1
+    /// The share of the moon that is lit, from 0 to 1, and where it stands.
+    pub moon: f32 = 0.93
+    pub moon_height: f32 = 0.66
+    pub moon_heading: f32 = 1.9
+    /// What a full moon shines with.
+    pub moon_strength: f32 = 0.0003
+    /// 1 for stars as bright as they are.
+    pub stars: f32 = 1.0
     /// The share of light that a meter of fog scatters at the ground.
     pub fog: f32 = 0.0003
     /// How much rain there was, from 0 to 1.
@@ -63,8 +76,8 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 44] = [
-    "bend_figures",
+priv const KERNELS: [str; 49] = [
+    "bend_figures", "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
     "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "merge_paths", "count_copies", "shade",
     "find_fog", "smooth_fog", "cover_fog", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture", "open_shutter",
@@ -109,12 +122,24 @@ priv const JITTERS: u32 = 64
 priv const LENS_TILE: u32 = 16
 /// Meters.
 priv const SENSOR_HEIGHT: f32 = 0.024
+/// As in `shaders/core/clouds.h`. A frame fills one of so many parts of the cloud map.
+priv const CLOUD_MAP_SIDE: u32 = 2048
+priv const CLOUD_MAP_SHARE: u32 = 8
+priv const CLOUD_MAP_PARTS: u32 = 64
+priv const CLOUD_SHADOW_SIDE: u32 = 256
+/// Meters from one pixel of the shadow map to the next.
+priv const CLOUD_SHADOW_STEP: f32 = 16.0
 
 /// Textures and buffers of the renderer itself.
 priv struct Store {
     sky_transmittance: ichor.gpu.Texture
     sky_multiple: ichor.gpu.Texture
     sky: ichor.gpu.Texture
+    weather: ichor.gpu.Texture
+    cloud_shape: ichor.gpu.Texture
+    cloud_detail: ichor.gpu.Texture
+    cloud_shadow: ichor.gpu.Texture
+    clouds: [ichor.gpu.Texture; 3]
     base: ichor.gpu.Texture
     depth: ichor.gpu.Texture
     motion: ichor.gpu.Texture
@@ -177,7 +202,15 @@ priv struct Store {
     seconds: f32
     cache_memory: u32
     tune: [f32; 4]
+    sky: Clouds
+    drift: (f32, f32)
 }
+
+/// Pictures of the clouds. While a new one is being drawn, the last one fades in over the one before it. A picture shows
+/// the clouds at one moment, `shift` being how far they had drifted, in kilometers.
+@derive(Copy) priv struct Clouds { old: u64, new: u64, out: u64, part: u32, shift: [(f32, f32); 3] }
+
+priv fn no_clouds() -> Clouds { Clouds { old: 0, new: 0, out: 0, part: 0, shift: [(0.0, 0.0); 3] } }
 
 pub struct Renderer {
     pub dev: ichor.gpu.Device
@@ -210,6 +243,11 @@ pub struct Renderer {
     priv readback: ichor.gpu.Buffer
     priv camera_before: Camera
     priv sky_of: Option<Look>
+    /// Whether the patterns that clouds are made of are there.
+    priv baked: bool
+    priv clouds: Clouds
+    /// How far the wind has carried the clouds, in kilometers.
+    priv blown: (f64, f64)
     /// Frames since the light last changed.
     priv steady: u32
     priv relight: bool
@@ -238,10 +276,21 @@ pub struct Renderer {
     pub tune: [f32; 4]
 }
 
-pub fn sun_direction(l: Look) -> math.Vec3 {
-    let c = std.f32.cos(l.sun_height)
-    math.Vec3.new(c * std.f32.sin(l.sun_heading), std.f32.sin(l.sun_height), -c * std.f32.cos(l.sun_heading))
+priv fn towards(height: f32, heading: f32) -> math.Vec3 {
+    let c = std.f32.cos(height)
+    math.Vec3.new(c * std.f32.sin(heading), std.f32.sin(height), -c * std.f32.cos(heading))
 }
+
+/// The light of the moon against that of a full one, after Krisciunas and Schaefer 1991. It fades much faster than its lit
+/// part shrinks.
+priv fn moon_share(lit: f32) -> f32 {
+    let a = std.f32.acos(std.f32.clamp(lit * 2.0 - 1.0, -1.0, 1.0)) * 57.29578
+    std.f32.pow(10.0, -0.4 * (0.026 * a + 4.0e-9 * a * a * a * a))
+}
+
+/// The heights below which the moon takes over from the sun, on the ground and among the clouds.
+priv const DUSK: f32 = -0.009
+priv const DUSK_ABOVE: f32 = -0.05
 
 priv fn storage(dev: ichor.gpu.Device, width: u32, height: u32, format: ichor.gpu.Format) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width, height, format, storage: true })?
@@ -329,6 +378,17 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.image("sky_multiple_out", s.sky_multiple)
     b.texture("sky", s.sky)
     b.image("sky_out", s.sky)
+    b.texture("weather", s.weather)
+    b.image("weather_out", s.weather)
+    b.volume("cloud_shape", s.cloud_shape)
+    b.volume_out("cloud_shape_out", s.cloud_shape)
+    b.volume("cloud_detail", s.cloud_detail)
+    b.volume_out("cloud_detail_out", s.cloud_detail)
+    b.texture("cloud_shadow", s.cloud_shadow)
+    b.image("cloud_shadow_out", s.cloud_shadow)
+    b.texture("clouds_old", s.clouds[m.sky.old])
+    b.texture("clouds_new", s.clouds[m.sky.new])
+    b.image("clouds_out", s.clouds[m.sky.out])
     b.texture("base", s.base)
     b.image("base_out", s.base)
     b.read_write("base_both", s.base)
@@ -382,8 +442,32 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float3("camera_forward_before", forward_before)
     b.float3("camera_right_before", right_before)
     b.float3("camera_up_before", up_before)
-    b.float3("sun_direction", sun_direction(look))
-    b.float3("sun_illuminance", math.Vec3.splat(look.sun))
+    // The light that casts shadows is the sun by day and the moon by night.
+    let sun = towards(look.sun_height, look.sun_heading)
+    let moon = towards(look.moon_height, look.moon_heading)
+    let sunlight = math.Vec3.splat(look.sun)
+    let moonlight = math.Vec3.new(1.0, 0.94, 0.86).scale(look.moon_strength * moon_share(look.moon))
+    b.float3("sun_direction", if look.sun_height > DUSK { sun } else { moon })
+    b.float3("sun_illuminance", if look.sun_height > DUSK { sunlight } else { moonlight })
+    b.float3("cloud_sun_direction", if look.sun_height > DUSK_ABOVE { sun } else { moon })
+    b.float3("cloud_sun_illuminance", if look.sun_height > DUSK_ABOVE { sunlight } else { moonlight })
+    b.float3("day_direction", sun)
+    b.float3("day_illuminance", sunlight)
+    b.float3("moon_direction", moon)
+    b.float3("moon_illuminance", moonlight)
+    b.float3("moon_full", math.Vec3.new(1.0, 0.94, 0.86).scale(look.moon_strength))
+    b.float("moon", look.moon)
+    b.float("stars", look.stars)
+    b.float("clouds", look.clouds)
+    b.float("cloud_blend", m.sky.part.to_f32() / CLOUD_MAP_PARTS.to_f32())
+    let old = m.sky.shift[m.sky.old]
+    let new = m.sky.shift[m.sky.new]
+    let out = m.sky.shift[m.sky.out]
+    b.float2("cloud_shift", m.drift.0, m.drift.1)
+    b.float2("cloud_shift_out", out.0, out.1)
+    b.float2("cloud_since_old", m.drift.0 - old.0, m.drift.1 - old.1)
+    b.float2("cloud_since_new", m.drift.0 - new.0, m.drift.1 - new.1)
+    b.float2("cloud_shadow_center", std.f32.round(m.camera.eye.x / CLOUD_SHADOW_STEP) * CLOUD_SHADOW_STEP, std.f32.round(m.camera.eye.z / CLOUD_SHADOW_STEP) * CLOUD_SHADOW_STEP)
     b.float2("size", width.to_f32(), height.to_f32())
     b.float2("size_out", set.width.to_f32(), set.height.to_f32())
     b.float2("jitter", jx, jy)
@@ -448,6 +532,11 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
         sky_transmittance: storage(dev, 256, 64, .RGBA16F)?
         sky_multiple: storage(dev, 32, 32, .RGBA16F)?
         sky: storage(dev, 512, 512, .RGBA16F)?
+        weather: storage(dev, 512, 512, .RGBA16F)?
+        cloud_shape: ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: 128, height: 128, depth: 128, format: .R8, storage: true })?
+        cloud_detail: ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: 64, height: 64, depth: 64, format: .R8, storage: true })?
+        cloud_shadow: storage(dev, CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE, .R16F)?
+        clouds: [storage(dev, CLOUD_MAP_SIDE, CLOUD_MAP_SIDE, .RGBA16F)?, storage(dev, CLOUD_MAP_SIDE, CLOUD_MAP_SIDE, .RGBA16F)?, storage(dev, CLOUD_MAP_SIDE, CLOUD_MAP_SIDE, .RGBA16F)?]
         base: storage(dev, width, height, .RGBA16F)?
         depth: storage(dev, width, height, .R32F)?
         motion: storage(dev, width, height, .RG16F)?
@@ -548,7 +637,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
     write_first_state(store)
     let camera = Camera { eye: view_.eye, forward: view_.forward, fov_y: view_.fov_y }
     let b = Block.new(true)
-    write_frame(mut b, settings, width, height, world, store, Moment { look: Look {}, camera, camera_before: camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, cache_memory: 1, tune: [0.0; 4] })
+    write_frame(mut b, settings, width, height, world, store, Moment { look: Look {}, camera, camera_before: camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, cache_memory: 1, tune: [0.0; 4], sky: no_clouds(), drift: (0.0, 0.0) })
     let r = Renderer {
         dev
         input_width: width
@@ -576,6 +665,9 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         readback: ichor.gpu.Gpu.new_buffer(dev, settings.width.to_u64() * settings.height.to_u64() * 16, .Host)?
         camera_before: camera
         sky_of: .None
+        baked: false
+        clouds: no_clouds()
+        blown: (0.0, 0.0)
         steady: 0
         relight: false
         look_before: Look {}
@@ -612,7 +704,7 @@ priv fn Renderer.land(mut r: Renderer, left: u64) needs { ichor.gpu.Gpu } fails 
 priv fn Renderer.start(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.land(FRAMES_ON_THEIR_WAY - 2)?
     let b = Block.new(false)
-    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset, relight: r.relight, seconds, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune }
+    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset, relight: r.relight, seconds, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, sky: r.clouds, drift: r.drift() }
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, m)
     let block = r.frame.to_u64() % RING * BLOCK_BYTES
     ichor.gpu.Gpu.write(r.blocks, block, b.view_words())
@@ -731,16 +823,77 @@ priv fn Renderer.sky_is_old(r: Renderer) -> bool {
     sky_differs(l, r.look)
 }
 
-priv fn sky_differs(a: Look, b: Look) -> bool { a.sun_height != b.sun_height || a.sun_heading != b.sun_heading || a.sun != b.sun || a.haze != b.haze || a.night != b.night }
+/// How far the clouds have moved over the camera, by the wind or by its own way.
+priv fn Renderer.drift(r: Renderer) -> (f32, f32) { ((r.camera.eye.x.to_f64() * 0.001 - r.blown.0).to_f32(), (r.camera.eye.z.to_f64() * 0.001 - r.blown.1).to_f32()) }
+
+/// How far the wind has carried the clouds, in kilometers.
+pub fn Renderer.wind_east(r: Renderer) -> f32 { r.blown.0.to_f32() }
+pub fn Renderer.wind_south(r: Renderer) -> f32 { r.blown.1.to_f32() }
+
+/// Whether the pictures of the clouds show another sky than this one.
+priv fn Renderer.clouds_are_old(r: Renderer) -> bool {
+    let new = r.clouds.shift[r.clouds.new]
+    let now = r.drift()
+    r.reset || r.relight || r.sky_of is .None || (new.0 - now.0).abs() + (new.1 - now.1).abs() > 0.5
+}
+
+/// Moves the wind on and says which picture of the clouds the next frame draws. All of it when `fresh`.
+priv fn Renderer.aim_clouds(mut r: Renderer, seconds: f32, fresh: bool) {
+    let way = towards(0.0, r.look.wind_heading).scale(r.look.wind * seconds * 0.001)
+    r.blown = (r.blown.0 + way.x.to_f64(), r.blown.1 + way.z.to_f64())
+    if fresh { r.clouds = no_clouds() }
+    if r.clouds.part == 0 { r.clouds.shift[r.clouds.out] = r.drift() }
+}
+
+/// Draws the clouds' shadows before `prepare`, and their picture after it.
+priv fn Renderer.draw_clouds(mut r: Renderer, w: Work, fresh: bool) needs { ichor.gpu.Gpu } {
+    if r.look.clouds <= 0.0 { return }
+    let .Some(kernel) = r.kernels.get_view("draw_clouds") else { return }
+    let parts: u32 = if fresh { CLOUD_MAP_PARTS } else if r.steady < CLOUD_MAP_PARTS { 4 } else { 1 }
+    let side = CLOUD_MAP_SIDE / CLOUD_MAP_SHARE
+    let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "draw_clouds", r.steps.len())
+    for i in 0..parts { ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [r.clouds.part + i, 0, 0, 0], side, side) }
+    ichor.gpu.Gpu.end_pass(pass, r.dev)
+    r.steps.push("draw_clouds")
+    r.clouds.part += parts
+    if r.clouds.part >= CLOUD_MAP_PARTS {
+        let c = r.clouds
+        let old = if fresh { c.out } else { c.new }
+        let next: u64 = 0
+        while next == old || next == c.out { next += 1 }
+        r.clouds = Clouds { old, new: c.out, out: next, part: 0, shift: c.shift }
+    }
+}
+
+priv fn sky_differs(a: Look, b: Look) -> bool {
+    a.moon != b.moon || a.moon_height != b.moon_height || a.moon_heading != b.moon_heading || a.moon_strength != b.moon_strength || a.sun_height != b.sun_height || a.sun_heading != b.sun_heading || a.sun != b.sun || a.haze != b.haze || a.night != b.night
+}
 priv fn is_far(a: f32, b: f32) -> bool { std.f32.max(a, b) > std.f32.min(a, b) * 1.1 }
 
 /// Whether the light changed too much in one frame to fade from one to the other.
 priv fn light_jumps(a: Look, b: Look) -> bool {
-    (a.sun_height - b.sun_height).abs() > 0.01 || (a.sun_heading - b.sun_heading).abs() > 0.03 || (a.warmth - b.warmth).abs() > 0.05 ||
+    (a.clouds - b.clouds).abs() > 0.02 || (a.moon - b.moon).abs() > 0.05 || (a.moon_height - b.moon_height).abs() > 0.03 || is_far(a.moon_strength, b.moon_strength) ||
+        (a.sun_height - b.sun_height).abs() > 0.01 || (a.sun_heading - b.sun_heading).abs() > 0.03 || (a.warmth - b.warmth).abs() > 0.05 ||
         is_far(a.sun, b.sun) || is_far(a.haze, b.haze) || is_far(a.night, b.night) || is_far(a.emission, b.emission)
 }
 
-priv fn light_differs(a: Look, b: Look) -> bool { sky_differs(a, b) || a.emission != b.emission || a.warmth != b.warmth }
+priv fn light_differs(a: Look, b: Look) -> bool { sky_differs(a, b) || a.emission != b.emission || a.warmth != b.warmth || a.clouds != b.clouds }
+
+/// Brings the sky up to date, and what the frame needs to know about it.
+priv fn Renderer.steps_sky(mut r: Renderer, w: Work, fresh: bool) needs { ichor.gpu.Gpu } {
+    if r.sky_is_old() { r.draw_sky(w) }
+    if r.look.clouds > 0.0 {
+        if !r.baked {
+            r.step(w, "bake_weather", 512, 512)
+            r.step(w, "bake_cloud_shape", 128, 128 * 128)
+            r.step(w, "bake_cloud_detail", 64, 64 * 64)
+            r.baked = true
+        }
+        r.step(w, "cast_cloud_shadows", CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE)
+    }
+    r.step(w, "prepare", 1, 1)
+    r.draw_clouds(w, fresh)
+}
 
 /// Blurs what is out of focus or moves.
 priv fn Renderer.open_lens(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
@@ -808,12 +961,14 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.relight = light_jumps(r.look, r.look_before)
     r.look_before = r.look
     let bending = r.world.settle_figures(r.camera.eye, r.camera.fov_y)
+    let fresh = r.clouds_are_old()
+    r.aim_clouds(seconds, fresh)
     let w = r.start(seconds)?
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
     if bending.vertices.len() > 0 { r.bend(w, bending) }
     if r.world.mover_count > 0 { ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel) }
-    if r.sky_is_old() { r.draw_sky(w) }
-    let groups: Vec<Vec<Task>> = [[task("prepare", 1, 1)]]
+    r.steps_sky(w, fresh)
+    let groups: Vec<Vec<Task>> = []
     if r.resized { groups.push([task("forget_pixels", width * height, 1)]) }
     groups.append_move([
         [task("primary", width, height), task("cache_resolve", CACHE_CELLS, 1)]
@@ -932,7 +1087,7 @@ priv fn Renderer.denoise(r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
         height: r.input_height
         world_to_view: columns(math.Mat4.look_to_rh(c.eye, c.forward.normalize_or_zero(), math.Vec3.new(0.0, 1.0, 0.0)))
         view_to_clip: columns(math.Mat4.perspective_infinite_reverse_rh(c.fov_y, aspect, NEAR))
-        reset: r.reset || r.resized
+        reset: r.reset || r.resized || r.relight
     })
 }
 
@@ -952,9 +1107,10 @@ pub fn Renderer.forget(mut r: Renderer) {
 
 /// Adds one sample for each pixel to the reference image. Returns the milliseconds it took.
 pub fn Renderer.reference_frame(mut r: Renderer) -> f64 needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let fresh = r.samples == 0 || r.sky_is_old()
+    if fresh { r.aim_clouds(0.0, true) }
     let w = r.start(0.0)?
-    if r.sky_is_old() { r.draw_sky(w) }
-    r.step(w, "prepare", 1, 1)
+    if fresh { r.steps_sky(w, true) } else { r.step(w, "prepare", 1, 1) }
     r.step(w, "reference", r.settings.width, r.settings.height)
     let ms = r.finish(w)?
     r.samples += 1
@@ -1029,16 +1185,17 @@ pub fn Renderer.start_over(mut r: Renderer) needs { ichor.gpu.Gpu } fails { icho
 /// All shaders of a frame as one text in the language of a backend: "metal", or "slang" for Vulkan and Direct3D.
 pub fn Renderer.source(r: Renderer, language: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let b = Block.new(true)
-    write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, cache_memory: 1, tune: r.tune })
+    write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, cache_memory: 1, tune: r.tune, sky: r.clouds, drift: r.drift() })
     shader_source(r.shaders, "$language/all.$language", b.declaration())?
 }
 
 /// Reads the shaders again. The scene stays as it is.
 pub fn Renderer.reload(mut r: Renderer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let b = Block.new(true)
-    write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, cache_memory: 1, tune: r.tune })
+    write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, cache_memory: 1, tune: r.tune, sky: r.clouds, drift: r.drift() })
     r.kernels = load_kernels(r.dev, r.shaders, b.declaration())?
     r.sky_of = .None
+    r.baked = false
     r.forget()
 }
 

@@ -71,12 +71,31 @@ pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Moti
 }
 
 /// What `set` and `list` can name.
-const FIELDS: [str; 37] = [
+const FIELDS: [str; 45] = [
     "eye.x", "eye.y", "eye.z", "yaw", "pitch", "fov",
-    "sun.height", "sun.heading", "sun.strength", "haze", "night", "lamps", "warmth", "fog", "wet", "bloom",
+    "sun.height", "sun.heading", "sun.strength", "haze", "clouds", "wind", "wind.heading", "night", "moon", "moon.height", "moon.heading", "moon.strength", "stars", "lamps", "warmth", "fog", "wet", "bloom",
     "exposure", "exposure.fixed", "contrast", "saturation", "local", "balance", "aperture", "focus", "shutter", "sharpness", "vignette", "grain",
     "speed", "tune0", "tune1", "tune2", "tune3", "average", "double", "upscale", "budget",
 ]
+
+const LOOKS: [str; 7] = ["clear", "noon", "golden", "dusk", "night", "overcast", "rain"]
+
+/// The fields of a time of day and its weather, for `set look=`. The first value of a field counts.
+priv fn look_named(name: str) -> Vec<(str, f32)> fails { Refused } {
+    let out: Vec<(str, f32)> = match name {
+        "clear" => [("sun.height", 35.0), ("sun.heading", 290.0), ("clouds", 0.0), ("fog", 0.0003)]
+        "noon" => [("sun.height", 58.0), ("sun.heading", 215.0), ("clouds", 0.35), ("fog", 0.0003)]
+        "golden" => [("sun.height", 17.0), ("sun.heading", 227.0), ("clouds", 0.4), ("fog", 0.0008)]
+        "dusk" => [("sun.height", -4.0), ("sun.heading", 285.0), ("clouds", 0.35), ("fog", 0.0006)]
+        "night" => [("sun.height", -25.0), ("sun.heading", 330.0), ("clouds", 0.3), ("moon.height", 34.0), ("moon.heading", 290.0), ("fog", 0.0003)]
+        "overcast" => [("sun.height", 42.0), ("sun.heading", 290.0), ("clouds", 1.0), ("fog", 0.0006)]
+        "rain" => [("sun.height", -3.0), ("sun.heading", 285.0), ("clouds", 1.0), ("wet", 1.0), ("fog", 0.002)]
+        _ => fail Refused { why: "there is no look $name", valid: [x.clone() for x in LOOKS] }
+    }
+    let common: Vec<(str, f32)> = [("haze", 1.0), ("wind", 9.0), ("wet", 0.0), ("night", 0.00002), ("moon", 0.93), ("stars", 1.0), ("exposure", 0.0)]
+    out.append_move(common)
+    out
+}
 
 fn Session.get(s: Session, name: str) -> Option<f32> {
     let l = s.r.look
@@ -93,6 +112,14 @@ fn Session.get(s: Session, name: str) -> Option<f32> {
         "sun.strength" => .Some(l.sun)
         "haze" => .Some(l.haze)
         "night" => .Some(l.night)
+        "clouds" => .Some(l.clouds)
+        "wind" => .Some(l.wind)
+        "wind.heading" => .Some(l.wind_heading / RADIANS)
+        "moon" => .Some(l.moon)
+        "moon.height" => .Some(l.moon_height / RADIANS)
+        "moon.heading" => .Some(l.moon_heading / RADIANS)
+        "moon.strength" => .Some(l.moon_strength)
+        "stars" => .Some(l.stars)
         "lamps" => .Some(l.emission)
         "warmth" => .Some(l.warmth)
         "fog" => .Some(l.fog)
@@ -136,6 +163,14 @@ fn Session.put(mut s: Session, name: str, v: f32) {
         "sun.strength" => { s.r.look.sun = std.f32.max(v, 0.0) }
         "haze" => { s.r.look.haze = std.f32.max(v, 0.0) }
         "night" => { s.r.look.night = std.f32.max(v, 0.0) }
+        "clouds" => { s.r.look.clouds = std.f32.clamp(v, 0.0, 1.0) }
+        "wind" => { s.r.look.wind = std.f32.clamp(v, 0.0, 100.0) }
+        "wind.heading" => { s.r.look.wind_heading = v * RADIANS }
+        "moon" => { s.r.look.moon = std.f32.clamp(v, 0.0, 1.0) }
+        "moon.height" => { s.r.look.moon_height = v * RADIANS }
+        "moon.heading" => { s.r.look.moon_heading = v * RADIANS }
+        "moon.strength" => { s.r.look.moon_strength = std.f32.max(v, 0.0) }
+        "stars" => { s.r.look.stars = std.f32.max(v, 0.0) }
         "lamps" => { s.r.look.emission = std.f32.max(v, 0.0) }
         "warmth" => { s.r.look.warmth = std.f32.clamp(v, 0.0, 1.0) }
         "fog" => { s.r.look.fog = std.f32.max(v, 0.0) }
@@ -378,11 +413,14 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         "list" => for f in FIELDS { if s.get(f) is .Some(v) { j.field_f64(f, round_to(v.to_f64(), 100000.0)) } }
         "set" => {
             if w.named.len() == 0 { fail Refused { why: "set needs name=value", valid: [f.clone() for f in FIELDS] } }
-            let values: Vec<f32> = []
-            for n in w.named { values.push(number(n.0, n.1)?) }
+            let changes: Vec<(str, f32)> = []
+            for n in w.named { if n.0 != "look" { changes.push((n.0.clone(), number(n.0, n.1)?)) } }
+            if w.text("look") is .Some(look) {
+                for c in look_named(look)? { if !changes.any(|x| x.0 == c.0) { changes.push((c.0.clone(), c.1)) } }
+            }
             s.remember()
-            for i in 0..values.len() { s.put(w.named[i].0, values[i]) }
-            for n in w.named { if s.get(n.0) is .Some(v) { j.field_f64(n.0, round_to(v.to_f64(), 100000.0)) } }
+            for c in changes { s.put(c.0, c.1) }
+            for c in changes { if s.get(c.0) is .Some(v) { j.field_f64(c.0, round_to(v.to_f64(), 100000.0)) } }
         }
         "undo" => {
             if s.past.len() == 0 { fail Refused { why: "there is nothing to undo. It takes back set, go, look and load" } }
@@ -754,7 +792,7 @@ priv fn Session.flicker(mut s: Session, w: Words, mut j: std.json.Writer) needs 
 priv fn Session.exact(mut s: Session, samples: u32, fresh: bool) -> (Vec<u32>, f32, math.Vec3) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, image.Error } {
     let c = s.r.camera
     let l = s.r.look
-    let of: Vec<f32> = [c.eye.x, c.eye.y, c.eye.z, s.yaw, s.pitch, c.fov_y, l.sun_height, l.sun_heading, l.sun, l.haze, l.night, l.emission, l.warmth, l.fog, l.wet, l.bloom, l.exposure, l.contrast, l.saturation, l.local, l.balance, l.aperture, l.focus, l.sharpness, l.vignette]
+    let of: Vec<f32> = [c.eye.x, c.eye.y, c.eye.z, s.yaw, s.pitch, c.fov_y, l.sun_height, l.sun_heading, l.sun, l.haze, l.night, l.clouds, l.moon, l.moon_height, l.moon_heading, l.moon_strength, l.stars, s.r.wind_east(), s.r.wind_south(), l.emission, l.warmth, l.fog, l.wet, l.bloom, l.exposure, l.contrast, l.saturation, l.local, l.balance, l.aperture, l.focus, l.sharpness, l.vignette]
     let h: u64 = 14695981039346656037
     for v in of { h = (h ^ v.to_bits().to_u64()).wrapping_mul(1099511628211) }
     let path = "out/exact/${s.r.settings.width}x${s.r.settings.height}-$samples-$h.white.bin"

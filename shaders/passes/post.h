@@ -1,7 +1,7 @@
 // From light to a picture: exposure, tone mapping and grading.
 
 #define EXPOSURE_BINS 128
-#define EXPOSURE_MIN -16.0f
+#define EXPOSURE_MIN -20.0f
 #define EXPOSURE_MAX 14.0f
 
 float3 linear_to_screen(float3 c) {

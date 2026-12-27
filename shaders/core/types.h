@@ -104,6 +104,13 @@ struct State {
     float exposure_before;
     // One over the distance that the lens is focused on.
     float focus;
+    // How fast clouds change the sunlight around the camera, as a share in a second.
+    float fading;
+    // The mean light from the sky without clouds, and from the ground, for clouds.
+    packed_float3 above;
+    float sunny;
+    packed_float3 below;
+    float pad;
 };
 
 // A triangle whose cover `passes/cutouts.h` measures.
