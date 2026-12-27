@@ -57,12 +57,13 @@ class Guest:
     makes someone taller. `phone` is one whose screen the scanner could not see: the hand, the middle of its back, and where
     its long side and its screen point. `folds` says how loose a jacket or shirt is, as `creased` wants it. `collar` closes a
     shirt that is open at the neck, up to that height over the joint of the neck, in meters. `wears` is the cloth above and
-    below the waist, as CLOTH in tools/people.py numbers it. `hooded` hangs a hood of tools/hoods.py from the collar."""
+    below the waist, as CLOTH in tools/people.py numbers it. `hooded` hangs a hood of tools/hoods.py from the collar. `hem` is
+    how high above the ground the hem of a coat is that goes around both legs."""
 
-    def __init__(self, scan, dye=None, hold=None, armpit=0.42, drops=None, stub=0.0, glasses=False, size=1.0, phone=None, folds=None, collar=None, wears=(1, 2), hooded=False):
+    def __init__(self, scan, dye=None, hold=None, armpit=0.42, drops=None, stub=0.0, glasses=False, size=1.0, phone=None, folds=None, collar=None, wears=(1, 2), hooded=False, hem=None):
         self.scan, self.dye, self.hold, self.armpit = scan, dye, hold or {}, armpit
         self.drops, self.stub, self.glasses, self.size, self.phone = drops, stub, glasses, size, phone
-        self.folds, self.collar, self.wears, self.hooded = folds, collar, wears, hooded
+        self.folds, self.collar, self.wears, self.hooded, self.hem = folds, collar, wears, hooded, hem
 
 
 # --- The parts of a body
@@ -295,7 +296,8 @@ class Body:
             u, _ = beside(self.pos, *self.bones.ends(f"{s} UpperArm"))
             for n in ("Spine2", "Neck"):
                 bad |= joins(f"{s} UpperArm", n) & (u[self.tris].max(1) > self.guest.armpit)
-        bad |= joins("L Thigh", "R Thigh") & (self.pos[self.tris][:, :, 1].min(1) < self.bones.at["Pelvis"][1] - 0.14)
+        height = self.pos[self.tris][:, :, 1].min(1)
+        bad |= joins("L Thigh", "R Thigh") & (height < self.bones.at["Pelvis"][1] - 0.14) & (height < (self.guest.hem or 9.0))
         # The rims are ragged and dark, so cloth goes a bit farther away.
         cloth_ = ~(self.skin | self.hair | np.isin(self.part, [I(n) for n in NAMES if n.endswith(("Head", "Hand", "Foot"))]))[self.tris].any(1)
         for _ in range(3):
@@ -420,8 +422,21 @@ class Body:
             hanging = np.zeros_like(w)
             hanging[:, I("Head")], hanging[:, I("Spine2")] = with_head, 1 - with_head
             w = spread(np.where(self.hair, 0.02, 0.5), np.where(self.hair[:, None], hanging, w))
+        if self.guest.hem:
+            w = self.with_skirt(w, spread)
         w[w < 0.01] = 0
         self.weights = w / np.maximum(w.sum(1, keepdims=True), 1e-9)
+
+    def with_skirt(self, w, spread):
+        """The skirt of a coat hangs from the hips. The lower a place, the more it goes along with the leg behind it."""
+        hips, hem = self.bones.at["Pelvis"], self.guest.hem
+        coat = np.isin(self.part, [I("Pelvis"), I("L Thigh"), I("R Thigh")]) & ~self.hair & ~self.skin & (self.pos[:, 1] > hem) & (self.pos[:, 1] < hips[1])
+        low = 0.75 * smoothstep(0, 1, (hips[1] - self.pos[:, 1]) / (hips[1] - hem))
+        left = smoothstep(-0.13, 0.13, (self.pos - hips) @ self.bones.turns["Pelvis"][:, 0])
+        skirt = np.zeros_like(w)
+        skirt[:, I("Pelvis")], skirt[:, I("L Thigh")], skirt[:, I("R Thigh")] = 1 - low, low * left, low * (1 - left)
+        # Sleeves and hands beside the coat are parts of their own already.
+        return spread(np.full(len(w), 0.1), np.where(coat[:, None], skirt, w))
 
     def soles(self):
         """Where the sole of each foot faces, and how far it is from the ankle. Someone who was scanned while walking has a
@@ -504,26 +519,35 @@ class Body:
 # --- Poses
 
 
+def lengths(bones, now):
+    """By which factor each bone is longer than in the pose `now`, for limbs as long as those of the scan."""
+    ratio = lambda a, b: float(np.linalg.norm(bones.at[a] - bones.at[b]) / np.linalg.norm(now[a][0] - now[b][0]))
+    wide = ratio("L UpperArm", "R UpperArm")
+    out = {b: ratio(a, b) for a, b in (("Pelvis", "Spine"), ("Spine", "Spine1"), ("Spine1", "Spine2"), ("Spine2", "Neck"), ("Neck", "Head"))}
+    for s in ("L ", "R "):
+        out |= {s + "Clavicle": wide, s + "UpperArm": wide, s + "Thigh": ratio("Pelvis", s + "Thigh")}
+        for a, b in (("UpperArm", "Forearm"), ("Forearm", "Hand"), ("Thigh", "Calf"), ("Calf", "Foot"), ("Foot", "Toe0")):
+            out[s + b] = ratio(s + a, s + b)
+    return out
+
+
 class Pose:
     """The bones of someone in tools/honore_people.py, with limbs as long as those of the scan."""
 
     def __init__(self, bones, pose, standing):
-        self.pose, at = pose, bones.at
+        self.pose = pose
         clip = poses.Clip(CLIPS / f"{pose['base']}.gltf")
         keys = np.arange(0, len(clip.times), poses.STEP)
-        self.key = int(np.argmin(np.abs(np.linspace(0, clip.times[-1], len(keys)) - pose["time"])))
-        now = poses.Body(clip, keys[self.key : self.key + 1])
-        ratio = lambda a, b: float(np.linalg.norm(at[a] - at[b]) / np.linalg.norm(now[a][0] - now[b][0]))
-        wide = ratio("L UpperArm", "R UpperArm")
-        self.lengths = {b: ratio(a, b) for a, b in (("Pelvis", "Spine"), ("Spine", "Spine1"), ("Spine1", "Spine2"), ("Spine2", "Neck"), ("Neck", "Head"))}
-        for s in ("L ", "R "):
-            self.lengths |= {s + "Clavicle": wide, s + "UpperArm": wide, s + "Thigh": ratio("Pelvis", s + "Thigh")}
-            for a, b in (("UpperArm", "Forearm"), ("Forearm", "Hand"), ("Thigh", "Calf"), ("Calf", "Foot"), ("Foot", "Toe0")):
-                self.lengths[s + b] = ratio(s + a, s + b)
-        self.body, _ = poses.shape(clip, keys, pose, self.lengths)
-        self.at = {n: self.body[n][self.key] for n in self.body.index}
-        turns = {n: self.body.facing(n).as_matrix()[self.key] @ standing[n].T for n in TRUNK + ("Neck", "Head")}
-        self.turns = limbs(self.at, turns, {s: [v[self.key] for v in self.body.palm(s)] for s in "LR"})
+        key = int(np.argmin(np.abs(np.linspace(0, clip.times[-1], len(keys)) - pose["time"])))
+        self.lengths = lengths(bones, poses.Body(clip, keys[key : key + 1]))
+        self.take(poses.shape(clip, keys, pose, self.lengths)[0], key, standing)
+
+    def take(self, body, key, standing):
+        """Takes the moment `key` of a body."""
+        self.body, self.key = body, key
+        self.at = {n: body[n][key] for n in body.index}
+        turns = {n: body.facing(n).as_matrix()[key] @ standing[n].T for n in TRUNK + ("Neck", "Head")}
+        self.turns = limbs(self.at, turns, {s: [v[key] for v in body.palm(s)] for s in "LR"})
 
 
 def posed(b, pose, standing):
@@ -651,17 +675,23 @@ PRINT = 0.23
 UPPER = TRUNK + ("Neck", "L UpperArm", "R UpperArm", "L Forearm", "R Forearm")
 
 
-def gray_jacket(b, light):
-    """A green jacket becomes gray, without the letters on it, and black trousers dark blue."""
-    lum = light.mean(2)
-    green = cloth(b, UPPER + ("L Thigh", "R Thigh")) & (light[..., 1] > 1.25 * light[..., 0]) & (lum > 0.006)
-    green = ndimage.binary_opening(green, iterations=3)
-    jacket = green | (without_gaps(green, 42) & cloth(b, UPPER))
-    grain = ndimage.gaussian_filter(np.random.default_rng(0).normal(size=lum.shape).astype(np.float32), 1.0)
-    shade = np.where(jacket & ~green, soft(lum, green, 24) * (1 + 0.5 * grain), lum) / np.median(lum[green])
-    light = painted(light, jacket, np.clip(shade, 0.2, 2.2) ** 0.8 * flecks(WIDE, 0.12), (0.028, 0.026, 0.030))
-    jeans = cloth(b, ("Pelvis", "L Thigh", "R Thigh", "L Calf", "R Calf")) & ~jacket
-    return painted(light, jeans, np.clip(lum / np.median(lum[jeans]), 0.4, 2.0), (0.017, 0.026, 0.046))
+def jacket(color, trousers=None):
+    """A green jacket gets another color, without the letters on it, and so can the trousers."""
+
+    def dye(b, light):
+        lum = light.mean(2)
+        green = cloth(b, UPPER + ("L Thigh", "R Thigh")) & (light[..., 1] > 1.25 * light[..., 0]) & (lum > 0.006)
+        green = ndimage.binary_opening(green, iterations=3)
+        whole = green | (without_gaps(green, 42) & cloth(b, UPPER))
+        grain = ndimage.gaussian_filter(np.random.default_rng(0).normal(size=lum.shape).astype(np.float32), 1.0)
+        shade = np.where(whole & ~green, soft(lum, green, 24) * (1 + 0.5 * grain), lum) / np.median(lum[green])
+        light = painted(light, whole, np.clip(shade, 0.2, 2.2) ** 0.8 * flecks(WIDE, 0.12), color)
+        if not trousers:
+            return light
+        legs = cloth(b, ("Pelvis", "L Thigh", "R Thigh", "L Calf", "R Calf")) & ~whole
+        return painted(light, legs, np.clip(lum / np.median(lum[legs]), 0.4, 2.0), trousers)
+
+    return dye
 
 
 def black_top(b, light):
@@ -813,7 +843,7 @@ def dark_bits(b):
 GUESTS = {
     "hood": Guest("HSR0161-Body-012", gray_hoodie, drops=dark_bits, folds=dict(sleeves=0.10, trunk=0.035), hooded=True),
     "shirt": Guest("HSR0040-Body-086", printed_shirt, armpit=0.62, drops=HANDLE, glasses=True, folds=dict(sleeves=0.10, trunk=0.06), collar=-0.005),
-    "cap": Guest("HSR0042-Body-008", gray_jacket, hold={"R": "Head"}),
+    "cap": Guest("HSR0042-Body-008", jacket((0.028, 0.026, 0.030), trousers=(0.017, 0.026, 0.046)), hold={"R": "Head"}),
     "black": Guest("HSR0028-Body-028", black_top, size=1.04, phone=("R", (-0.1134, 1.1391, 0.2346), (-0.381, 0.492, 0.783), (0.179, 0.87, -0.459)), wears=(1, 0)),
     "green": Guest("HSR0015-Body-032", drops=HANDLE),
     "blond": Guest("HSR0112-Body-065", hold={"R": "Head"}, drops=HANDLE),
@@ -885,8 +915,8 @@ def hood_picture():
     return Image.fromarray((np.clip(light, 0, 1) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8))
 
 
-def write(b, pos, pose, folder, name, given):
-    """Writes the figure and its bones, as they are in the pose."""
+def write(b, pos, pose, folder, name, given, levels=LEVELS, wide=WIDE):
+    """Writes the figure and its bones, as they are in the pose. `wide` is the width of its picture."""
     bones = [{k: v for k, v in given["nodes"][j].items() if k != "mesh"} for j in given["skins"][0]["joints"]]
     above = {c: i for i, n in enumerate(bones) for c in n.get("children", [])}
     names, places = [n["name"] for n in bones], np.tile(np.eye(4), (len(bones), 1, 1))
@@ -912,14 +942,15 @@ def write(b, pos, pose, folder, name, given):
     kinds = np.where(below, b.guest.wears[1], above * b.guest.wears[0])[:: WIDE // gloss.width, :: WIDE // gloss.width] * 85
     gloss = Image.fromarray(np.dstack([np.asarray(gloss)[..., :2], kinds.astype(np.uint8)]))
     picture, gloss, mask, *relief = b.laid_out([m for m in (scans.tanned(picture, mask), gloss, mask, relief) if m])
-    to_dds(picture, to / "color.dds", "bc7", True)
-    to_dds(gloss.resize((WIDE // 2, WIDE // 2), Image.BOX), to / "gloss.dds", "bc7", False)
+    sized = lambda m, size: m if m.size[0] == size else m.resize((size, size), Image.BOX)
+    to_dds(sized(picture, wide), to / "color.dds", "bc7", True)
+    to_dds(sized(gloss, wide // 2), to / "gloss.dds", "bc7", False)
     mask.resize((WIDE // 4, WIDE // 4), Image.BOX).save(to / "mask.png")
     files = ["color.dds", "gloss.dds"]
     look = {"name": f"{name}_body", "doubleSided": True, "extras": {"layer": "body", "gloss": {"index": 1}}, "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0.0, "roughnessFactor": 0.8}}
     if relief:
         # The relief is that of someone who stands and faces -z.
-        bumps = scans.normal_map(relief[0].resize((WIDE // 2, WIDE // 2), Image.BOX), b.pos * [-1, 1, -1], b.tris, b.uv, b.corners)
+        bumps = scans.normal_map(relief[0].resize((wide // 2, wide // 2), Image.BOX), b.pos * [-1, 1, -1], b.tris, b.uv, b.corners)
         to_dds(bumps, to / "normal.dds", "bc5", False)
         files.append("normal.dds")
         look["normalTexture"] = {"index": 2}
@@ -955,7 +986,7 @@ def write(b, pos, pose, folder, name, given):
             "material": 0,
         }
 
-    meshes = [[level(*l)] for l in LEVELS]
+    meshes = [[level(*l)] for l in levels]
     added = []
     for material, bone, (at, nor, uv, tris) in things(b):
         turn = pose.turns[bone] @ b.bones.turns[bone].T
@@ -997,6 +1028,14 @@ def write(b, pos, pose, folder, name, given):
     return [g.g["accessors"][m[0]["indices"]]["count"] // 3 for m in meshes]
 
 
+def rig(figure):
+    """The file of a figure that has the bones for one of that name, and how each bone is turned when they stand upright."""
+    name = "Female_Adult_02" if "Female" in figure else "Male_Adult_02"
+    given, _, read = load_gltf(ROOT / f"assets/people/{name}/{name}.gltf")
+    rest = np.linalg.inv(read(given["skins"][0]["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1).astype(float))
+    return given, {given["nodes"][j]["name"]: rest[i, :3, :3] for i, j in enumerate(given["skins"][0]["joints"])}
+
+
 def seat(p, folder):
     """Makes the figure and the clip of one of the people of tools/honore_people.py."""
     guest = GUESTS[p["name"]]
@@ -1004,10 +1043,7 @@ def seat(p, folder):
     b.find_parts()
     b.cut()
     b.weigh()
-    rig = "Female_Adult_02" if "Female" in p["figure"] else "Male_Adult_02"
-    given, _, read = load_gltf(ROOT / f"assets/people/{rig}/{rig}.gltf")
-    rest = np.linalg.inv(read(given["skins"][0]["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1).astype(float))
-    standing = {given["nodes"][j]["name"]: rest[i, :3, :3] for i, j in enumerate(given["skins"][0]["joints"])}
+    given, standing = rig(p["figure"])
     pose = posed(b, p["pose"], standing)
     pos = b.bent(pose.at, pose.turns)
     if guest.folds:

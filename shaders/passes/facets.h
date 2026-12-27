@@ -35,6 +35,8 @@ KERNEL_LINE(build_facets) {
         gloss = s.a;
     }
     base *= m.base;
+    float skin = (m.flags & MATERIAL_PERSON) != 0u && m.specular_texture != NO_TEXTURE ? spec.g : 0.0f;
+    base = dyed(m, base, skin);
     // `below` is what the layer under varnish mirrors.
     float3 diffuse, f0, below;
     float rough = m.roughness;
