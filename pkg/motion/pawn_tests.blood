@@ -36,6 +36,9 @@ test "a pawn falls onto the ground and stands still there" {
     }
     assert p.on_ground && p.at.y.abs() < 0.01
     assert hardest > 2.0 && hardest < 3.6
+    p.landed = 3.0
+    m.walk(mut p, math.Vec3.ZERO, 0.0, 0.0)?
+    assert p.landed == 0.0
     assert p.at.x.abs() < 1.0e-4 && p.at.z.abs() < 1.0e-4
 }
 

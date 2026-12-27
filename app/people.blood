@@ -354,6 +354,20 @@ pub fn People.way(p: People, from: math.Vec3, to: math.Vec3) -> Vec<math.Vec3> {
     if out.len() > 1 { out.slice(1, out.len()) } else { out }
 }
 
+/// A number that is the same only where everyone is in the same place and pose, to the last bit.
+pub fn People.fingerprint(p: People) -> u64 {
+    let h: u64 = 14695981039346656037
+    for i in 0..p.all.len() {
+        if !p.all[i].shown { continue }
+        let at = p.all[i].to_world()
+        for v in [at.x_axis, at.y_axis, at.z_axis, at.translation] {
+            for x in [v.x, v.y, v.z] { h = (h ^ x.to_bits().to_u64()).wrapping_mul(1099511628211) }
+        }
+        for x in p.bones[i] { h = (h ^ x.to_u64()).wrapping_mul(1099511628211) }
+    }
+    h
+}
+
 /// Moves everyone on. `eye` is the camera or the player's eyes, which people walk around and look at.
 pub fn People.step(mut p: People, mut m: ichor.motion.Motion, eye: math.Vec3, seconds: f32) fails { ichor.motion.MotionError } {
     if seconds > 0.0 { p.tick = seconds }
