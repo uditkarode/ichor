@@ -301,7 +301,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         }
     }
     // A pixel that is wider than a wisp shows strands that lean different ways.
-    if (dot(s.strand, s.strand) > 0.0f) s.roughness = HAIR_ROUGHNESS * sqrt(1.0f + sq(1.5f * saturate(100.0f * (fp.width > 0.0f ? fp.width : min(length(fp.dx), length(fp.dy))))));
+    if (dot(s.strand, s.strand) > 0.0f) s.roughness = HAIR_ROUGHNESS * sqrt(1.0f + sq(saturate(100.0f * (fp.width > 0.0f ? fp.width : min(length(fp.dx), length(fp.dy))))));
     s.stone = no_stone();
     if (m.stones != NO_TEXTURE) s.stone = stone_at(F, m.stones, at.uv, 0.5f * log2(max(at.density, 1e-12f)) + log2(s.wide));
     if ((m.flags & MATERIAL_CLOTH) != 0u) s.diffuse *= 1.0f - CLOTH_PASSES;

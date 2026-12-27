@@ -39,13 +39,13 @@ MOST_STRANDS = 12000
 # `uneven` is how much they differ in height. `follow` says how much the texture counts for that way, beside a guess from the
 # shape. `loose` is the share of strands that leave the others, and `white` that of white ones. `back` is how far long hair is
 # combed out of the face. At 0.3 it falls into it, as a fringe does. Hair that `bends` hangs on more bones than that of the
-# head.
+# head. A sharp hairline has a small `edge`, and hair of another `color` keeps the light and dark that it has.
 STYLES = {
-    "cropped": dict(way="whorl", dense=108000, points=4, long=0.018, short=0.010, lift=0.010, wide=0.0013, locks=0.011, clump=0.35, mess=0.22, stand=0.75, uneven=0.35),
-    "short": dict(way="whorl", dense=69000, points=7, long=0.050, short=0.028, lift=0.015, wide=0.0013, locks=0.019, clump=0.8, mess=0.25, stand=0.5, uneven=0.55),
+    "cropped": dict(way="whorl", dense=108000, points=4, long=0.018, short=0.010, lift=0.010, wide=0.0013, locks=0.011, clump=0.35, mess=0.14, stand=0.75, uneven=0.3, loose=0.04),
+    "short": dict(way="whorl", dense=69000, points=7, long=0.050, short=0.028, lift=0.015, wide=0.0013, locks=0.019, clump=0.75, mess=0.15, stand=0.5, uneven=0.45, loose=0.04),
     "brushed": dict(way="back", dense=73000, points=8, long=0.055, short=0.012, lift=0.026, wide=0.0013, locks=0.017, clump=0.86, mess=0.22, stand=0.6, uneven=0.6),
-    "straight": dict(way="down", dense=28000, points=11, long=0.20, short=0.20, lift=0.012, wide=0.0014, locks=0.024, clump=0.9, mess=0.15, stand=0.25, uneven=0.8, loose=0.06, back=2.0, bends=True),
-    "wavy": dict(way="down", dense=22000, points=14, long=0.16, short=0.16, lift=0.012, wide=0.0015, locks=0.022, clump=0.88, mess=0.14, stand=0.3, uneven=0.7, loose=0.05, wave=(0.006, 0.055), back=2.0, bends=True),
+    "straight": dict(way="down", dense=28000, points=11, long=0.20, short=0.20, lift=0.012, wide=0.0014, locks=0.024, clump=0.9, mess=0.07, stand=0.25, uneven=0.6, loose=0.03, back=2.0, bends=True),
+    "wavy": dict(way="down", dense=22000, points=14, long=0.16, short=0.16, lift=0.012, wide=0.0015, locks=0.022, clump=0.85, mess=0.08, stand=0.3, uneven=0.5, loose=0.03, wave=(0.004, 0.07), back=2.0, bends=True),
     "tied": dict(way="tie", dense=60000, points=9, long=0.09, short=0.08, lift=0.005, wide=0.0013, locks=0.014, clump=0.8, mess=0.10, stand=0.15, uneven=0.8, loose=0.05, bends=True),
     "curly": dict(way="out", dense=40000, points=16, long=0.10, short=0.07, lift=0.040, wide=0.0013, locks=0.013, clump=0.85, mess=0.6, stand=0.8, uneven=0.5, wave=(0.007, 0.024)),
 }
@@ -73,24 +73,24 @@ SCANS = {
     "HSR0023-Body-017": ("cropped", dict(way="back", long=0.026, short=0.012)),
     "HSR0027-Body-025": ("straight", dict(long=0.12, short=0.10, back=0.35)),
     "HSR0028-Body-010": ("straight", dict(back=0.35)),
-    "HSR0040-Body-012": ("short", dict(long=0.035, short=0.015)),
+    "HSR0040-Body-012": ("short", dict(long=0.035, short=0.015, color=(0.060, 0.040, 0.028))),
     "HSR0081-Body-004": ("wavy", dict(back=0.35)),
     "HSR0102-Body-019": ("curly", dict(long=0.07, short=0.07, lift=0.02)),
     "HSR0112-Body-062": ("short", {}),
-    "Female_Scan_black": ("straight", dict(mess=0.08, loose=0.03, uneven=0.6)),
-    "Female_Scan_blond": ("short", {}),
+    "Female_Scan_black": ("straight", {}),
+    "Female_Scan_blond": ("short", dict(color=(0.300, 0.185, 0.100))),
     "Female_Scan_bun": ("wavy", {}),
-    "Female_Scan_green": ("wavy", dict(clump=0.7, mess=0.08, uneven=0.5, wave=(0.002, 0.10))),
+    "Female_Scan_green": ("wavy", dict(wave=(0.002, 0.10), color=(0.078, 0.040, 0.023))),
     "Female_Scan_hat": ("straight", dict(back=0.35)),
-    "Female_Scan_lady": ("short", {}),
-    "Female_Scan_long": ("straight", dict(mess=0.08, loose=0.03, uneven=0.6)),
+    "Female_Scan_lady": ("short", dict(color=(0.085, 0.048, 0.030))),
+    "Female_Scan_long": ("straight", dict(color=(0.270, 0.150, 0.070))),
     "Female_Scan_specs": ("curly", dict(long=0.09, short=0.09, lift=0.018, bends=True)),
     "Female_Scan_tail": ("curly", dict(long=0.09, short=0.09, lift=0.018, bends=True)),
-    "Female_Scan_tank": ("straight", dict(long=0.14, short=0.14, back=0.35)),
-    "Male_Scan_back": ("cropped", dict(way="back", long=0.030, short=0.012)),
+    "Female_Scan_tank": ("straight", dict(long=0.14, short=0.14, back=0.35, color=(0.230, 0.115, 0.055))),
+    "Male_Scan_back": ("cropped", dict(way="back", long=0.030, short=0.012, color=(0.080, 0.050, 0.033))),
     "Male_Scan_gray": ("cropped", dict(way="back", long=0.030, short=0.012)),
     "Male_Scan_puffer": ("cropped", dict(way="back", long=0.030, short=0.012)),
-    "Male_Scan_shirt": ("brushed", dict(long=0.045, short=0.013, lift=0.015, clump=0.6, mess=0.10, uneven=0.3, follow=0.4)),
+    "Male_Scan_shirt": ("brushed", dict(long=0.045, short=0.013, lift=0.015, clump=0.6, mess=0.07, uneven=0.25, loose=0.03, follow=0.3, edge=0.25)),
 }
 
 
@@ -258,7 +258,8 @@ def groom(s, style, change, rng):
     count, points = int(min(x["dense"] * s.area, MOST_STRANDS)), x["points"]
     combed = s.flow(guess_way(s, x["way"], x), x.get("follow", 0.85))
     # Hair gets thin, short and flat towards its edge, so that the hairline is no line.
-    w = smooth((s.hair - 0.3) / 0.5)
+    edge = x.get("edge", 0.5)
+    w = smooth((s.hair - 0.55) / edge + 0.5)
     roots = rng.choice(len(w), count, replace=count > np.count_nonzero(w), p=w / w.sum())
     p, n = s.pos[roots] + unit(rng.normal(size=(count, 3))) * 0.0006, s.nor[roots]
 
@@ -270,7 +271,7 @@ def groom(s, style, change, rng):
     high = smooth((p[:, 1] - s.top + 0.085) / 0.06)
     length = x["short"] + (x["long"] - x["short"]) * high
     length = length * rng.uniform(0.78, 1.15, guides)[lock] * rng.uniform(0.8, 1.08, count)
-    inside = smooth((s.hair[roots] - 0.4) / 0.55)
+    inside = smooth((s.hair[roots] - 0.65 + 0.5 * edge) / (1.1 * edge))
     length = length * (0.35 + 0.65 * inside)
     loose = rng.random(count) < x.get("loose", 0.08)
     layer = np.where(loose, rng.uniform(1.0, 2.2, count), (0.65 * rng.random(wisps)[wisp] + 0.35 * rng.random(count)) ** 0.7)
@@ -338,7 +339,7 @@ def groom(s, style, change, rng):
     # Hairs of a wisp shine as one. Each wisp leans its own way, so the light on hair breaks into streaks.
     along = unit(np.gradient(line, axis=1))
     lean = rng.normal(0, 0.13, wisps)[wisp][:, None, None] * normals + rng.normal(0, 0.10, wisps)[wisp][:, None, None] * np.cross(along, normals)
-    ways = unit(along + (1.6 * along[tip][wisp] + 2.6 * lean) * np.where(loose, 0.0, 1.0)[:, None, None])
+    ways = unit(along + (1.6 * along[tip][wisp] + 1.4 * lean) * np.where(loose, 0.0, 1.0)[:, None, None])
     # Each lock is round.
     normals = unit(normals + 0.55 * away / (0.3 * x["locks"]) * steps_ * np.where(loose, 0.0, x["clump"])[:, None, None])
 
@@ -409,6 +410,8 @@ def cover(pos, nor, uv, tris, img, hair, style, change=None, seed=1, details=DET
     tangents with four numbers, uv, triangles, and the vertex of the surface that each vertex moves with; and the color
     texture with the hair darker, as it is between strands. The material needs extras {"layer": "strands"}."""
     rng = np.random.default_rng(seed)
+    if "color" in (change or {}):
+        img = recolored(img, uv, tris, hair, change["color"])
     s = Surface(pos, nor, uv, tris, linear(img), hair, rng)
     strands = groom(s, style, change or {}, rng)
     made = []
@@ -611,17 +614,30 @@ def grow_scan(path):
     return f"{path.stem}: {style}, {[len(x[4]) for x in levels]} triangles"
 
 
-def shaded(img, uv, tris, hair, much):
-    """A color texture with the hair darker by the share `much`, as it is between strands."""
+def covered(img, uv, tris, hair):
+    """How much hair there is at each point of a picture."""
     size = 1024
-    covered = Image.new("L", (size, size))
-    pen = ImageDraw.Draw(covered)
+    out = Image.new("L", (size, size))
+    pen = ImageDraw.Draw(out)
     tris = tris[hair[tris].mean(1) > 0.35]
     corners = (uv[tris] - np.floor(uv[tris].min(1, keepdims=True))) * size
     for points, h in zip(corners, smooth(hair[tris].mean(1) * 1.6 - 0.6)):
         pen.polygon([tuple(p) for p in points], fill=int(h * 255))
-    covered = np.asarray(covered.resize(img.size, Image.BILINEAR)) / 255.0
-    return Image.fromarray((np.asarray(img.convert("RGB")) * (1 - much * covered)[..., None]).astype(np.uint8))
+    return np.asarray(out.resize(img.size, Image.BILINEAR))[..., None] / np.float32(255)
+
+
+def shaded(img, uv, tris, hair, much):
+    """A color texture with the hair darker by the share `much`, as it is between strands."""
+    return Image.fromarray((np.asarray(img.convert("RGB")) * (1 - much * covered(img, uv, tris, hair))).astype(np.uint8))
+
+
+def recolored(img, uv, tris, hair, color):
+    """A color texture whose hair has another color, with less than all of the light and dark that it had."""
+    share, light = covered(img, uv, tris, hair), (np.asarray(img.convert("RGB")) / np.float32(255)) ** 2.2
+    lum = light.mean(2, keepdims=True)
+    own = np.clip(lum / np.median(lum[share > 0.9]), 0.25, 3.0) ** 0.8
+    light = light * (1 - share) + share * own * np.float32(color)
+    return Image.fromarray((np.clip(light, 0, 1) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8))
 
 
 def is_new(path):
