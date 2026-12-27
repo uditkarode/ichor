@@ -2,7 +2,7 @@
 
 struct Surface {
     float3 p;
-    // How far `p` is above the flat triangle.
+    // From `p` to the round surface that a person's triangles stand for.
     float3 lift;
     // Geometric and shading normal, both on the side that is seen.
     float3 ng, n;

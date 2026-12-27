@@ -202,9 +202,12 @@ def map_of(name, kind):
 
 
 def unlit(picture, light):
-    """The picture without the light of the room where the scan was made."""
+    """The picture without the light of the room where the scan was made. The scanner's pictures also have more contrast than
+    the things in them: light skin comes out at 0.42 and black cotton at 0.015, where measured ones are at 0.35 and 0.03."""
     light = np.maximum(np.asarray(light.resize(picture.size, Image.BICUBIC)).astype(np.float32) / 255.0, 0.05)
-    return props.picture(props.linear(picture) / light, True)
+    c = props.linear(picture) / light
+    lum = np.maximum(c @ np.array([0.2126, 0.7152, 0.0722], np.float32), 0.002)
+    return props.picture(c * (0.8 * lum**-0.15)[..., None], True)
 
 
 def make(name):

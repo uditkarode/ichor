@@ -119,6 +119,7 @@ float3 hit_lift(FRAME, Instance i, uint3 v, float2 bary, float3 e1, float3 e2) {
 
 float3 hit_lift(FRAME, Hit h) {
     Instance i = F.instances[h.instance];
+    if ((F.materials[i.material].flags & (MATERIAL_PERSON | MATERIAL_STRANDS)) != MATERIAL_PERSON) return float3(0.0f);
     uint3 v = triangle_vertices(F, i, h.primitive);
     float3 p = float3(F.positions[v.x]);
     return hit_lift(F, i, v, h.bary, instance_vector(i, float3(F.positions[v.y]) - p), instance_vector(i, float3(F.positions[v.z]) - p));
@@ -136,8 +137,8 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     float wa = 1.0f - h.bary.x - h.bary.y;
 
     Surface s;
-    s.lift = (m.flags & MATERIAL_PERSON) != 0u ? hit_lift(F, i, v, h.bary, e1, e2) : float3(0.0f);
-    s.p = p0 + e1 * h.bary.x + e2 * h.bary.y + s.lift;
+    s.lift = (m.flags & (MATERIAL_PERSON | MATERIAL_STRANDS)) == MATERIAL_PERSON ? hit_lift(F, i, v, h.bary, e1, e2) : float3(0.0f);
+    s.p = p0 + e1 * h.bary.x + e2 * h.bary.y;
     float3 area = cross(e1, e2);
     float area2 = length(area);
     s.ng = area / max(area2, 1e-20f);

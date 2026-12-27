@@ -48,6 +48,14 @@ KERNEL(find_sun) {
         if ((flags & PIXEL_IN_JOINT) != 0u) far_ = 0.01f;
         else if (hair || (flags & MATERIAL_PASSES) != 0u || (front && faces) || (skin && (front || faces))) {
             float3 from_ = offset_origin(x.p, front || skin ? ng : -ng);
+            Seen first = F.seen[pixel_index(F, px)];
+            if (first.instance != NO_HIT) {
+                Hit h;
+                h.instance = first.instance;
+                h.primitive = first.primitive;
+                h.bary = float3(first.bary_t).xy;
+                from_ += hit_lift(F, h);
+            }
             if (hair) from_ += d * hair_depth(unpack_color(x.f0).rgb, random(rng));
             far_ = trace_until(F, from_, d, SUN_OPEN, rng);
         }

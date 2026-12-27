@@ -148,10 +148,8 @@ KERNEL(primary) {
         float t = h.t + gone;
         x.p = s.p;
         x.t = t;
-        // The eye meets the flat triangle, below the place where light arrives.
-        float3 flat_p = s.p - s.lift;
-        was = place_of_hit_before(F, h, flat_p);
-        bool moved = (s.flags & MATERIAL_FOLIAGE) == 0u && length(was - flat_p) > MOVED_LEAST;
+        was = place_of_hit_before(F, h, s.p);
+        bool moved = (s.flags & MATERIAL_FOLIAGE) == 0u && length(was - s.p) > MOVED_LEAST;
         x.ng = pack_direction(hair ? s.smooth_ : s.ng);
         x.n = pack_direction(s.n);
         if ((s.flags & MATERIAL_SKIN) != 0u) {

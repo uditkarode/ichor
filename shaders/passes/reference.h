@@ -92,6 +92,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng, OUT(float3) first) {
             else {
                 Entry e = skin_entry(F, s, h.t * F.pixel_angle, rng);
                 s.p = e.p;
+                s.lift = float3(0.0f);
                 s.ng = m.nd = e.n;
                 m.diffuse *= e.weight / (1.0f - share);
                 m.gain = float3(0.0f);
@@ -107,7 +108,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng, OUT(float3) first) {
             float3 f = brdf_eval(m, v, d, pdf);
             if (glow > 0.0f && dot(d, s.ng) < 0.0f) light += through * m.diffuse * skin_glow(F, s.p, s.ng, d, rng) * sun_at(F, s.p);
             float3 from_ = dot(d, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng);
-            if (max3(f) > 0.0f && random(rng) < (bounce == 0 ? relief_open(F, h, s, d, rng) : 1.0f) && trace_visible(F, from_ + d * deep, d, 1e6f, rng)) light += through * f * sun_at(F, s.p) * sun_past_glass(F, s.p, dot(d, s.ng) > 0.0f ? s.ng : -s.ng, from_, d, rng);
+            if (max3(f) > 0.0f && random(rng) < (bounce == 0 ? relief_open(F, h, s, d, rng) : 1.0f) && trace_visible(F, from_ + s.lift + d * deep, d, 1e6f, rng)) light += through * f * sun_at(F, s.p) * sun_past_glass(F, s.p, dot(d, s.ng) > 0.0f ? s.ng : -s.ng, from_, d, rng);
         }
         if (F.light_count > 0u) {
             float chance;
