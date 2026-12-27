@@ -291,7 +291,7 @@ def other_houses(b):
     plain_house(b, Frame((8.0, 0, 62.0), (-1, 0, 0), (0, 0, -1)), 30.0, 5, rng)
     b.box("stone_far", side, (0, 8.0), (0, 4.3), (-9, 0), skip="o")
     plain_house(b, Frame((STREET, 0, 3.0), (-1, 0, 0), (0, 0, -1)), 34.0, 5, rng)
-    plain_house(b, Frame((STREET - 34.0, 0, -15.5), (1, 0, 0), (0, 0, 1)), 34.0, 5, rng)
+    plain_house(b, Frame((STREET - 20.0, 0, -15.5), (1, 0, 0), (0, 0, 1)), 20.0, 5, rng)
     plain_house(b, Frame((-105.0, 0, 30.0), (0, 0, -1), (1, 0, 0)), 80.0, 4, rng)
 
 
@@ -431,10 +431,6 @@ def awning(b):
     i, j = np.linspace(0.25, 2.3, 60)[None], np.linspace(0.04, 0.96, 10)[:, None]
     b.sheet("print_hem", e.at(i, 2.24 + 0.31 * j, hang(i, j) - 0.003), np.stack(np.broadcast_arrays((i - 0.25) / 2.05, 1 - (j - 0.04) / 0.92), 2))
     b.box("roller", e, (-0.05, 2.73), (2.5, 2.56), (-0.02, 0.03), edge=0.01)
-    # Its own canvas goes on up the street.
-    g = np.linspace(0, 1, 12)[:, None]
-    i = np.linspace(0, 2.4, 24)[None]
-    b.sheet("canvas", e.at(2.72 - 2.77 * g, 3.0 + 2.77 * 0.74 * g - 0.05 * np.sin(np.pi * g), -i))
     b.tube("canvas", [e.at(2.72, 3.0, 0), e.at(1.96, 3.56, 0.0), e.at(-0.05, 5.05, 0)], 0.025, 10)
     b.tube("rod", [e.at(2.73, 2.98, 0.0), e.at(1.86, 3.86, 0.0), e.at(1.0, 4.7, 0.0)], 0.011, 8)
 
@@ -920,8 +916,8 @@ def clothes(b):
 
 
 def vehicles(s):
-    s.prop("car_dark", (-3.80, ROAD, -5.86), 180.5)
-    s.prop("car_red", (-3.86, ROAD, -9.55), 179.0)
+    s.prop("car_dark", (-3.80, ROAD, -5.86), 180.5, name="car_black", paint={"Paint2": {"color": (0.022, 0.023, 0.026)}})
+    s.prop("car_red", (-3.86, ROAD, -9.55), 179.0, paint={"_material": {"color": (0.55, 0.022, 0.04)}})
     s.prop("car_dark", (-3.95, ROAD, -14.4), 180.0, name="car_silver", paint={"Paint2": {"color": (0.42, 0.44, 0.47), "metal": 0.0, "rough": 0.16}})
     s.prop("car_dark", (-12.6, ROAD, -27.0), 95.0)
     s.prop("van_white", (-3.95, ROAD, -20.0), 180.0)
