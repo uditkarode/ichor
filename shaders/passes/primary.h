@@ -27,14 +27,13 @@ Ray camera_ray(FRAME, uint2 px) {
     return r;
 }
 
-KERNEL(see) {
-    uint rng = random_seed(px, F.frame, 10u);
+KERNEL_HOLES(see) {
     Hit h;
     Seen s;
     s.instance = NO_HIT;
     s.primitive = 0u;
     s.bary_t = float3(0.0f);
-    if (trace_closest(F, camera_ray(F, px), mask_behind(0), rng, h)) {
+    if (trace_closest(F, holes, camera_ray(F, px), mask_behind(0), h)) {
         s.instance = h.instance;
         s.primitive = h.primitive;
         s.bary_t = float3(h.bary, h.t);
@@ -73,7 +72,7 @@ Pane image_of(FRAME, Hit h, Surface s, float3 to, float3 weight, float roughness
     return w;
 }
 
-KERNEL(primary) {
+KERNEL_HOLES(primary) {
     uint rng = random_seed(px, F.frame, 11u), at = pixel_index(F, px);
     Ray r = camera_ray(F, px);
     Seen first = F.seen[at];
@@ -97,7 +96,7 @@ KERNEL(primary) {
         h.primitive = first.primitive;
         h.bary = float3(first.bary_t).xy;
         h.t = float3(first.bary_t).z;
-        if (pane == 0 ? h.instance == NO_HIT : !trace_closest(F, r, mask_behind(pane), rng, h)) break;
+        if (pane == 0 ? h.instance == NO_HIT : !trace_closest(F, holes, r, mask_behind(pane), h)) break;
         Surface s = load_surface(F, h, r.dir, pixel_footprint(F, r.dir, hit_normal(F, h), h.t + gone));
         if ((s.flags & MATERIAL_GLASS) != 0u) {
             Crossing c = cross_glass(F, h, s, r.dir);
@@ -267,7 +266,7 @@ float2 mirrored_motion(FRAME, uint2 px, Pane w, bool sky, float3 q, float3 q_bef
 }
 
 // Finds the light of the mirror images in the list `push.a`.
-KERNEL_LINE(reflect_panes) {
+KERNEL_LINE_HOLES(reflect_panes) {
     if (px.x >= F.lists[push.a].count) return;
     bool first = push.a == LIST_PANES;
     uint at = list_get(F, push.a, px.x), rng = random_seed(uint2(at, push.a), F.frame, 12u);
@@ -281,7 +280,7 @@ KERNEL_LINE(reflect_panes) {
     float3 dir = r.dir;
     Hit h;
     // Mirrors show leaves and letters with their true outline.
-    bool sky = !trace_closest(F, r, MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES | MASK_DECAL, rng, h);
+    bool sky = !trace_closest(F, holes, r, MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES | MASK_DECAL, h);
     Arrival a = arrive(F, sky, float3(w.p) + dir * (sky ? 0.0f : h.t), dir, h, max(rough * rough * 0.5f, F.pixel_angle), true, rng);
     if (a.open) {
         float3 sun, rest = explore(F, a.p, a.lit, rng, sun);
@@ -303,9 +302,9 @@ KERNEL_LINE(reflect_panes) {
         // Bottles and glasses are seen in the table that they stand on.
         Hit glass;
         r.t_max = min(a.t, 1.0f);
-        if (trace_closest(F, r, MASK_GLASS, rng, glass)) {
+        if (trace_solid(F, r, MASK_GLASS, glass)) {
             r.t_max = 1e6f;
-            a.light = look_along(F, r, glass, MASK_SOLID | MASK_PROXY | MASK_SELF, length(r.origin - F.camera_position), false, rng).light;
+            a.light = look_along(F, holes, r, glass, MASK_SOLID | MASK_PROXY | MASK_SELF, length(r.origin - F.camera_position), false, rng).light;
             a.glow = float3(0.0f);
             a.t = glass.t;
             a.p = r.origin + dir * glass.t;
@@ -325,7 +324,7 @@ KERNEL_LINE(reflect_panes) {
 }
 
 // Pixels with solid glass, which begin with the hit that `see` has found.
-KERNEL_LINE(look_through_glass) {
+KERNEL_LINE_HOLES(look_through_glass) {
     if (px.x >= F.lists[LIST_GLASS].count) return;
     uint at = list_get(F, LIST_GLASS, px.x), rng = random_seed(uint2(at, 0u), F.frame, 13u);
     uint2 to = index_pixel(F, at);
@@ -337,7 +336,7 @@ KERNEL_LINE(look_through_glass) {
     h.primitive = s.primitive;
     h.bary = float3(s.bary_t).xy;
     h.t = float3(s.bary_t).z;
-    GlassView v = look_along(F, camera_ray(F, to), h, MASK_SEEN, 0.0f, random(group) < 0.03f, rng);
+    GlassView v = look_along(F, holes, camera_ray(F, to), h, MASK_SEEN, 0.0f, random(group) < 0.03f, rng);
     // The denoiser leaves some of the small things as they are, and less of them at night, since the light of lamps is found by
     // chance.
     tex_write(F.settled_out, to, float4(F.sun_illuminance.x > 0.0f ? 0.15f : 0.05f));

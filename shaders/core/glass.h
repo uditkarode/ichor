@@ -137,8 +137,8 @@ float3 light_off(FRAME, Bounce s, float3 dir, float gone, bool ask, bool shaded,
 }
 
 // Follows a ray through glass up to the first thing that is not glass, and then what one of the surfaces on the way mirrors, for
-// all of them. `first` is what it meets first. `mask` is for
-// what is not glass on the first way, and `gone` is how far the ray has come already.
+// all of them. `first` is what it meets first. `mask` is for what is not glass on the first way, and `gone` is how far the ray
+// has come already.
 #define GLASS_SURFACES 10
 #define GLASS_BEHIND 3
 // The same where a pixel is so many meters wide on the glass that such small things are lost in it.
@@ -147,7 +147,7 @@ float3 light_off(FRAME, Bounce s, float3 dir, float gone, bool ask, bool shaded,
 #define GLASS_BEHIND_COARSE 1
 // A ray with less than this share of its light left ends.
 #define GLASS_DARK 0.02f
-GlassView look_along(FRAME, Ray r, Hit first, uint mask, float gone, bool ask, INOUT(uint) rng) {
+GlassView look_along(FRAME, HOLES, Ray r, Hit first, uint mask, float gone, bool ask, INOUT(uint) rng) {
     GlassView v;
     v.light = v.diffuse = v.specular = float3(0.0f);
     // `air` is the ray's direction before the piece of glass that it is in, and `pieces` how many it is in at once.
@@ -158,7 +158,7 @@ GlassView look_along(FRAME, Ray r, Hit first, uint mask, float gone, bool ask, I
     bool wet = false, mirror_sun = false, second = false;
     for (int i = 0; i <= GLASS_SURFACES + GLASS_BEHIND + 1; i++) {
         Hit h = first;
-        bool found = i == 0 || trace_closest(F, r, mask | (left > 0 ? MASK_GLASS : 0u), rng, h), ends = true;
+        bool found = i == 0 || trace_closest(F, holes, r, mask | (left > 0 ? MASK_GLASS : 0u), h), ends = true;
         // What this surface mirrors, in which direction, and how much the ray widens there.
         float3 light = float3(0.0f), mirrored = float3(0.0f), p = r.origin, to = r.dir;
         float wide = F.pixel_angle;

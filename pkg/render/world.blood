@@ -142,8 +142,6 @@ priv const MASK_SELF_SHIFT: u32 = 5
 /// One more than the frames that the graphics card can still work on while the next one is written down.
 priv const FRAMES_ON_THEIR_WAY: u64 = 3
 priv const NO_LIGHT: u32 = 0xffff_ffff
-/// Set on a group whose triangles rays may pass.
-priv const HAS_HOLES: u32 = 0x8000_0000
 
 priv fn upload(dev: ichor.gpu.Device, words: [u32]) -> ichor.gpu.Buffer needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } { ichor.gpu.Gpu.new_filled_buffer(dev, words)? }
 
@@ -378,13 +376,18 @@ pub fn World.settle_wind(mut w: World, mut b: Bending, c: Camera, aspect: f32, w
         }
         let rest: u64 = 1
         while rest < LONGEST_REST && near > EACH_FRAME_UP_TO * wind.length() * rest.to_f32() { rest *= 2 }
-        let due = w.leafy[i].stale || (!still && !(calm && w.calm) && (w.turns + i) % rest == 0)
+        let body = w.leafy[i].parts[0].hips is .Some
+        if body {
+            // Bodies move so slowly that one can hardly tell when they rest in between.
+            rest = if near < 10.0 { 8 } else { 32 }
+        }
+        let due = w.leafy[i].stale || (!still && (body || !(calm && w.calm)) && (w.turns + i) % rest == 0)
         if due {
             for p in w.leafy[i].parts { b.blown.push(p) }
             b.meshes.push(w.leafy[i].mesh)
         } else if w.leafy[i].moved { for p in w.leafy[i].parts { b.held.push((p.first, p.vertices)) } }
         w.leafy[i].moved = due
-        w.leafy[i].stale = calm != w.calm && !due
+        w.leafy[i].stale = !body && calm != w.calm && !due
     }
     w.calm = calm
     w.turns += 1
@@ -499,7 +502,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
             if kind_of(s, s.meshes[s.instances[n].mesh.to_u64()]) == k { order.push(n) }
         }
         if order.len() > first {
-            groups.push(first.to_u32() | (if k.has_holes() { HAS_HOLES } else { 0 }))
+            groups.push(first.to_u32())
             kinds.push(k)
             parts.push((order.len() - first).to_u32())
         }
@@ -552,7 +555,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
                         meshes.push(instance.mesh)
                     }
                     if meshes.len() == 0 { continue }
-                    groups.push(from_.to_u32() | (if k.has_holes() { HAS_HOLES } else { 0 }))
+                    groups.push(from_.to_u32())
                     group_movers.push(movers.len() - meshes.len())
                     let known = if soft { soft_parts } else { moving_meshes }
                     let n: u64 = 0
@@ -609,7 +612,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
                     moving_meshes.push([original])
                     part_of.insert(original, part)
                 }
-                groups.push(order.len().to_u32() | (if kind.has_holes() { HAS_HOLES } else { 0 }))
+                groups.push(order.len().to_u32())
                 mover_part.push(Structure { soft: false, index: part })
                 group_movers.push(movers.len())
                 stiff.push((movers.len(), bone))
@@ -629,7 +632,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
                     high = std.num.max(high, mesh.first_vertex - s.first_bent + mesh.vertices)
                 }
                 if order.len() == from_ { continue }
-                groups.push(from_.to_u32() | (if k.has_holes() { HAS_HOLES } else { 0 }))
+                groups.push(from_.to_u32())
                 group_movers.push(movers.len() - (order.len() - from_))
                 mover_part.push(Structure { soft: true, index: soft_parts.len().to_u32() })
                 level_of.push(levels.len())

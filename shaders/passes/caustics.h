@@ -29,7 +29,7 @@ KERNEL(cast_light) {
     bool met = false;
     for (int i = 0; i < 16; i++) {
         Hit h;
-        if (!trace_closest(F, r, MASK_SOLID | MASK_SELF | MASK_GLASS, rng, h)) return;
+        if (!trace_solid(F, r, MASK_SOLID | MASK_SELF | MASK_GLASS, h)) return;
         Footprint fp;
         fp.width = 0.001f;
         fp.dx = fp.dy = float3(0.0f);
