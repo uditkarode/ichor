@@ -616,6 +616,10 @@ priv fn Renderer.sky_is_old(r: Renderer) -> bool {
 /// How far the clouds have moved over the camera, by the wind or by its own way.
 priv fn Renderer.drift(r: Renderer) -> (f32, f32) { ((r.camera.eye.x.to_f64() * 0.001 - r.blown.0).to_f32(), (r.camera.eye.z.to_f64() * 0.001 - r.blown.1).to_f32()) }
 
+/// How far the wind has carried the clouds, in kilometers.
+pub fn Renderer.wind_east(r: Renderer) -> f32 { r.blown.0.to_f32() }
+pub fn Renderer.wind_south(r: Renderer) -> f32 { r.blown.1.to_f32() }
+
 /// Whether the pictures of the clouds show another sky than this one.
 priv fn Renderer.clouds_are_old(r: Renderer) -> bool {
     let new = r.clouds.shift[r.clouds.new]
