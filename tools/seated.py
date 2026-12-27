@@ -493,6 +493,8 @@ def painted(light, where, shade, color):
     return light * (1 - share) + share * shade[..., None] * np.array(color, np.float32)
 
 
+# How far below the neck's joint the middle of a print is, in meters.
+PRINT = 0.23
 UPPER = TRUNK + ("Neck", "L UpperArm", "R UpperArm", "L Forearm", "R Forearm")
 
 
@@ -570,6 +572,33 @@ def slate_shirt(b, light):
     return np.where(jeans, light * np.array((0.30, 0.36, 0.45), np.float32), light)
 
 
+def printed_shirt(b, light):
+    """A blue shirt with white dots becomes a plain one of faded black, with a worn print on the chest: a pale sun behind
+    mountains, over red water. Light jeans become dark."""
+    lum, high = light.mean(2), b.drawn(b.pos[:, 1], WIDE)[0]
+    worn = cloth(b, UPPER + ("L Thigh", "R Thigh"))
+    # Around its hem the shirt is darker than the jeans.
+    shirt = worn & ((high > 0.97) | (high > 0.87) & (soft(lum, worn, 5) < 0.14))
+    jeans = worn & ~shirt & (light[..., 2] > light[..., 0])
+    light = np.where(jeans[..., None], light * np.array((0.30, 0.36, 0.45), np.float32), light)
+    around = ndimage.median_filter(lum, 15)
+    folds = np.where(lum > 1.25 * around, around, lum)
+    folds = np.clip(folds / np.median(folds[shirt]), 0.4, 1.7) ** 0.8
+    light = painted(light, shirt, folds, (0.058, 0.061, 0.063))
+
+    at = (b.pos - b.bones.at["Neck"]) @ b.bones.turns["Spine2"]
+    chest = shirt & (b.drawn((at[:, 2] > 0) & np.isin(b.part, [I("Spine1"), I("Spine2")]), WIDE)[0] > 0.5)
+    x, y = b.drawn(at[:, 0], WIDE)[0], b.drawn(at[:, 1], WIDE)[0] + PRINT
+    ink = lambda inside: np.clip(inside / 0.0008 + 0.5, 0, 1) * chest
+    peaks = np.maximum(0.045 - 1.1 * np.abs(x - 0.022), 0.018 - 0.9 * np.abs(x + 0.038)) + 0.004 * np.sin(x * 420)
+    sun = ink(np.minimum(0.088 - np.hypot(x, y - 0.012), y - np.maximum(peaks, -0.022)))
+    water = ink(np.minimum(0.098 - np.abs(x) - 0.4 * np.abs(y + 0.052), 0.014 + 0.004 * np.sin(x * 130) - np.abs(y + 0.052)))
+    left = 0.9 - 0.25 * (ndimage.gaussian_filter(np.random.default_rng(2).normal(size=x.shape).astype(np.float32), 2.0) > 0.22)
+    for share, color in ((sun, (0.56, 0.54, 0.52)), (water, (0.40, 0.045, 0.05))):
+        light = light + (share * left)[..., None] * (folds[..., None] ** 0.5 * np.array(color, np.float32) - light)
+    return light
+
+
 def recolored(light, where, color):
     """Cloth in another color, with the light and dark that it has."""
     lum = light.mean(2)
@@ -609,7 +638,7 @@ def denim_shirt(b, light):
 HANDLE = lambda c: c[:, 1] > 1.1 * c[:, 0]
 GUESTS = {
     "hood": Guest("HSR0161-Body-012", gray_hoodie),
-    "shirt": Guest("HSR0040-Body-086", slate_shirt, armpit=0.62, drops=HANDLE, glasses=True),
+    "shirt": Guest("HSR0040-Body-086", printed_shirt, armpit=0.62, drops=HANDLE, glasses=True),
     "cap": Guest("HSR0042-Body-008", gray_jacket, hold={"R": "Head"}),
     "black": Guest("HSR0028-Body-028", black_top),
     "green": Guest("HSR0015-Body-032", drops=HANDLE),
