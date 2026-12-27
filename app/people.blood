@@ -16,8 +16,8 @@ pub struct People {
     priv first_rig: u64
     /// The chairs of those who sit, two for each table.
     priv seats: Vec<ichor.people.Seat>
-    /// Everyone's place and kind, when the scene says who is where. There is no crowd then.
-    priv placed: Vec<(ichor.scene.Placed, u64)>
+    /// Everyone's place, kind and chair, when the scene says who is where. There is no crowd then.
+    priv placed: Vec<(ichor.scene.Placed, u64, u32)>
     /// The one who is the player's body.
     pub led: Option<Led> = .None
     /// How the people of each kind fall.
@@ -79,7 +79,7 @@ pub fn load_people(mut s: ichor.scene.Scene, folders: [str], count: u64, chairs:
     let out = People { cast: ichor.people.Cast {}, all: [], crowds: [], walkers: [], pairs: [], dice: ichor.people.Dice.new(11), bones: [], first_rig: 0, seats: [], placed: [], plans: [] }
     if count == 0 { return out }
     if s.people.len() > 0 {
-        out.place_all(mut s, folders)?
+        out.place_all(mut s, folders, chairs)?
         return out
     }
     let folder = folders[0]
@@ -113,7 +113,7 @@ pub fn load_people(mut s: ichor.scene.Scene, folders: [str], count: u64, chairs:
 }
 
 /// Reads the figures and clips of those whom the scene places.
-priv fn People.place_all(mut p: People, mut s: ichor.scene.Scene, folders: [str]) needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
+priv fn People.place_all(mut p: People, mut s: ichor.scene.Scene, folders: [str], chairs: [ichor.people.Seat]) needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
     let clips: Vec<ichor.scene.Clip> = []
     for f in folders { clips.append_move(clips_in(std.path.join(f, "clips"))?) }
     p.cast = ichor.people.Cast.new(move clips)
@@ -132,18 +132,20 @@ priv fn People.place_all(mut p: People, mut s: ichor.scene.Scene, folders: [str]
             p.plans.append_move([ichor.motion.DollPlan.new(s.rigs[rig].skeleton)])
         }
         if p.cast.find(kind, x.clip) is .None { fail ichor.scene.BadFile { path: x.clip.clone(), why: "the scene has ${x.name} play this clip, which is in no file" } }
-        p.placed.push((x.clone(), kind))
+        let chair = std.u32.MAX
+        for c in chairs { if c.at.distance(x.at) < 0.35 { chair = c.object } }
+        p.placed.push((x.clone(), kind, chair))
         p.bones.push([])
     }
     p.restart()
 }
 
-/// Someone who is where the scene has them.
-priv fn placed_actor(c: ichor.people.Cast, x: ichor.scene.Placed, kind: u64, seed: u32) -> ichor.people.Actor {
+/// Someone who is where the scene has them. `chair` is the object that they sit on, if it can move.
+priv fn placed_actor(c: ichor.people.Cast, x: ichor.scene.Placed, kind: u64, chair: u32, seed: u32) -> ichor.people.Actor {
     let a = ichor.people.Actor.new(c, kind, seed)
     a.now = ichor.people.State { at: x.at, heading: x.heading }
     a.shown = true
-    if x.seat > 0.0 { a.seat = .Some(ichor.people.Seat { object: std.u32.MAX, at: x.at, heading: x.heading, height: x.seat }) }
+    if x.seat > 0.0 { a.seat = .Some(ichor.people.Seat { object: chair, at: x.at, heading: x.heading, height: x.seat }) }
     a.carries = false
     a.pace_of_clip = x.pace
     if c.find(kind, x.clip) is .Some(clip) { a.play(clip) }
@@ -254,7 +256,7 @@ pub fn People.restart(mut p: People) {
     p.tick = 0.0
     if p.placed.len() > 0 {
         for i in 0..p.placed.len() {
-            p.all.append_move([placed_actor(p.cast, p.placed[i].0, p.placed[i].1, i.to_u32() + 1)])
+            p.all.append_move([placed_actor(p.cast, p.placed[i].0, p.placed[i].1, p.placed[i].2, i.to_u32() + 1)])
             p.walkers.push(.None)
         }
         return
@@ -304,7 +306,9 @@ priv fn choose_seats(chairs: [ichor.people.Seat], start: math.Vec3, pairs: u64) 
 }
 
 /// Keeps the chairs of those who sit where they are. It comes once, before the first step of time.
-pub fn People.sit_down(p: People, mut m: ichor.motion.Motion) fails { ichor.motion.MotionError } { for x in p.seats { m.hold(x.object, true)? } }
+pub fn People.sit_down(p: People, mut m: ichor.motion.Motion) fails { ichor.motion.MotionError } {
+    for a in p.all { if a.seat is .Some(x) { m.hold(x.object, true)? } }
+}
 
 /// Takes someone off their chair, which things can move from then on.
 priv fn People.leave_seat(mut p: People, mut m: ichor.motion.Motion, who: u64) fails { ichor.motion.MotionError } {
