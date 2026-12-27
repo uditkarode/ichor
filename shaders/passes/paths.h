@@ -173,14 +173,6 @@ KERNEL_LINE(explore_paths) {
     add_path(F, at, x, v, m, c, pdf, rng);
 }
 
-// The share of light that a surface gives back, for scaling the light of one pixel to another.
-float3 pixel_white(FRAME, Pixel x, float3 v) {
-    if ((pixel_flags(x) & MATERIAL_HAIR) != 0u) return pixel_diffuse(x) + 0.1f;
-    if (is_mirror(F, x)) return max(pixel_diffuse(x), float3(0.01f));
-    float4 f = unpack_color(x.f0);
-    return max(pixel_diffuse(x) + specular_albedo(f.rgb, f.a, max(abs(dot(unpack_direction(x.n), v)), 1e-3f)), float3(0.01f));
-}
-
 // A path of one pixel, which is `from` there, at another pixel, if nothing is in the way.
 float3 path_shift(FRAME, Pixel to, float3 v, Brdf m, Reservoir r, Leg from, bool may, float bend, OUT(float) jacobian) {
     jacobian = 0.0f;
@@ -244,7 +236,8 @@ KERNEL_LINE(look_before) {
     if (px.x >= F.lists[LIST_LOOK].count) return;
     uint at = list_get(F, LIST_LOOK, px.x), from = F.past[at], open = 0u;
     if (path_open_from(F, F.pixels[at], F.paths_before[from].p, F.paths_before[from].tag)) open |= PAST_OPEN_HERE;
-    if (path_open_from(F, F.surfaces_before[from], F.paths[at].p, F.paths[at].tag)) open |= PAST_OPEN_THERE;
+    // The old place of something that moved may be inside it now. The new path was found open from where it is.
+    if ((pixel_flags(F.pixels[at]) & PIXEL_MOVED) != 0u || path_open_from(F, F.surfaces_before[from], F.paths[at].p, F.paths[at].tag)) open |= PAST_OPEN_THERE;
     F.past[at] = from | open;
 }
 
@@ -281,7 +274,7 @@ KERNEL(reuse_before) {
     float a = luminance(xx), b = luminance(xy) * jxy, c = luminance(yy), d = luminance(yx) * jyx;
     float share_x = a > 0.0f ? mx * a / (mx * a + mq * b) : 0.0f, share_y = c > 0.0f ? mq * c / (mq * c + mx * d) : 0.0f;
 
-    float3 scale = min(pixel_white(F, x, v) / pixel_white(F, y, vy), float3(2.0f));
+    float3 scale = min(pixel_white(F, x, v) / pixel_white(F, y, vy), float3(WHITER_MOST));
     float3 change = (xx - scale * xy * jxy) * (share_x * r.weight) - (scale * yy - yx * jyx) * (share_y * q.weight);
     float3 color = (mx * float3(r.color) + mq * (scale * float3(q.color) + change)) / (mx + mq);
 
@@ -398,7 +391,7 @@ KERNEL(merge_paths) {
 
         float share_x = a > 0.0f ? mx * a / (mx * a + mq * b) : 0.0f, share_y = c > 0.0f ? mq * c / (mq * c + mx * d) : 0.0f;
         Pixel y = F.surfaces[js[k]];
-        float3 scale = min(white / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(2.0f));
+        float3 scale = min(white / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(WHITER_MOST));
         color += mq * (scale * float3(q.color) + (xx - scale * xy * to.jacobian) * (share_x * r.weight) - (scale * yy - yx * back.jacobian) * (share_y * q.weight));
     }
     float w = keep * a * r.weight;

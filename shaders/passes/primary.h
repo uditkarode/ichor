@@ -129,7 +129,9 @@ KERNEL(primary) {
         float t = h.t + gone;
         x.p = s.p;
         x.t = t;
-        if (!bent) was = place_of_hit_before(F, h, s.p);
+        float3 old = place_of_hit_before(F, h, s.p);
+        bool moved = (s.flags & MATERIAL_FOLIAGE) == 0u && length(old - s.p) > MOVED_LEAST;
+        if (!bent) was = old;
         x.ng = pack_direction(hair ? s.smooth_ : s.ng);
         x.n = pack_direction(s.n);
         if ((s.flags & MATERIAL_SKIN) != 0u) {
@@ -141,7 +143,7 @@ KERNEL(primary) {
             F.entries[at] = o;
             x.ng = pack_direction(skin_normal(s));
         }
-        x.diffuse = pack_color(s.diffuse, float(s.flags & PIXEL_FLAGS) / 255.0f);
+        x.diffuse = pack_color(s.diffuse, float((s.flags & PIXEL_FLAGS) | (moved ? PIXEL_MOVED : 0u)) / 255.0f);
         x.f0 = pack_color(s.f0, s.roughness);
         base += through * s.emissive;
         if (is_mirror(F, x)) {

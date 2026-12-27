@@ -36,6 +36,9 @@ test "a pawn falls onto the ground and stands still there" {
     }
     assert p.on_ground && p.at.y.abs() < 0.01
     assert hardest > 2.0 && hardest < 3.6
+    p.landed = 3.0
+    m.walk(mut p, math.Vec3.ZERO, 0.0, 0.0)?
+    assert p.landed == 0.0
     assert p.at.x.abs() < 1.0e-4 && p.at.z.abs() < 1.0e-4
 }
 
@@ -57,6 +60,23 @@ test "a pawn climbs a curb smoothly and slides along a wall" {
     assert (p.at.x - 5.76).abs() < 0.03
     assert p.at.z > 2.5
     assert p.touches.len() == 1 && p.touches[0].normal.x < -0.99 && p.touches[0].kind == 7
+}
+
+test "a pawn walks as far, climbs and lands as hard in long frames as in short ones" {
+    for rate in [60u64, 20, 10, 5] {
+        let m = street([])?
+        let p = Pawn.new(math.Vec3.new(1.0, 0.0, 0.0))
+        let dt = 1.0 / rate.to_f32()
+        for _ in 0..rate { m.walk(mut p, math.Vec3.ZERO, 0.0, dt)? }
+        for _ in 0..rate * 2 { m.walk(mut p, math.Vec3.new(1.6, 0.0, 0.0), 0.0, dt)? }
+        assert p.at.x > 3.95 && p.at.x < 4.2 && (p.at.y - 0.15).abs() < 0.01
+        let hardest: f32 = 0.0
+        for i in 0..rate {
+            m.walk(mut p, math.Vec3.ZERO, if i == 0 { JUMP } else { 0.0 }, dt)?
+            hardest = std.f32.max(hardest, p.landed)
+        }
+        assert hardest > 2.6 && hardest < 3.7
+    }
 }
 
 test "a jump goes half a meter up and comes down" {

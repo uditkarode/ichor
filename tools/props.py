@@ -691,10 +691,10 @@ def leaves(count, wide, deep, seed):
     color = color.convert("RGB")
     color.putalpha(Image.fromarray(alpha))
     look = Look("maple", (0.8, 0.8, 0.8), 0.65, kind="holes", color=color, normal=normal, two=True)
-    all_ = [b for b in find_objects(label(binary_dilation(alpha > 128, iterations=2))[0]) if (b[0].stop - b[0].start) * (b[1].stop - b[1].start) > 4000]
+    whole = [b for b in find_objects(label(binary_dilation(alpha > 128, iterations=2))[0]) if (b[0].stop - b[0].start) * (b[1].stop - b[1].start) > 4000]
     parts = []
     for _ in range(count):
-        v, u = all_[rng.integers(len(all_))]
+        v, u = whole[rng.integers(len(whole))]
         w, h = u.stop - u.start, v.stop - v.start
         size = rng.uniform(0.09, 0.13) / max(w, h)
         curl, twist, up = rng.uniform(0.0, 0.016), rng.uniform(-0.008, 0.008), rng.uniform(0, 0.004)
@@ -810,6 +810,8 @@ def poly_haven(name, bin_, maps, sha, by, **more):
 
 MAPS = ("diff", "nor_gl", "arm")
 RED, WHITE = (0.34, 0.016, 0.022), (0.8, 0.79, 0.76)
+# Where the pictures come from on shapes that are made here.
+PICTURES = dict.fromkeys(("fallen_a", "fallen_b"), f"{CC0} | Leaf Set 028, by ambientCG, https://ambientcg.com/a/LeafSet028")
 PROPS = {
     "wineglass": wineglass,
     "wineglass_red": lambda: wineglass(RED_WINE),
@@ -890,9 +892,7 @@ def make(name):
         source = f"{prop.license} | {prop.title}, by {prop.by}, {prop.url}"
     else:
         size, count = write(name, prop(), 1024, None, 0.0)
-        source = "made by tools/props.py"
-        if name.startswith("fallen"):
-            source = "CC0 | Leaf Set 028, by ambientCG, https://ambientcg.com/a/LeafSet028"
+        source = PICTURES.get(name, "made by tools/props.py")
     return f"{name} | {' x '.join(f'{v:.3f}' for v in size)} | {count} | {source}"
 
 
