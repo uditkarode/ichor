@@ -27,7 +27,7 @@ priv fn option(args: [str], name: str) -> Option<str> {
 }
 
 /// What `open`, `serve` and `mcp` take.
-const OPTIONS: [str; 13] = ["name", "size", "upscale", "textures", "scene", "loose", "people", "focus", "folder", "frames", "budget", "sound", "volume"]
+const OPTIONS: [str; 14] = ["name", "size", "upscale", "textures", "scene", "loose", "people", "focus", "folder", "frames", "budget", "sound", "volume", "denoiser"]
 
 /// Refuses what is no option, so that a typo does not go unnoticed.
 fn check_options(args: [str]) fails { Refused } {
@@ -119,7 +119,8 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
     if textures < 16.0 || textures > 16384.0 { fail Refused { why: "textures goes from 16 to 16384" } }
     let people = number("people", option(args, "people") ?? "12")?
     if people < 0.0 || people > 1000.0 { fail Refused { why: "people goes from 0 to 1000" } }
-    let settings = ichor.render.Settings { width, height, upscale, texture_limit: textures.to_u32() }
+    let cleaner = option(args, "denoiser") ?? ""
+    let settings = ichor.render.Settings { width, height, upscale, texture_limit: textures.to_u32(), own_denoiser: cleaner == "own" || cleaner == "learned", learned: cleaner == "learned" }
     let taken = "a display named $name already runs. End it with: ichor do name=$name quit, or choose another name="
     if is_up(path) { return wrong(taken) }
     let scene = option(args, "scene") ?? "assets/bistro/bistro.gltf"

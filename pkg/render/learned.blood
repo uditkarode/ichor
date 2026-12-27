@@ -1,0 +1,106 @@
+/// The network of `shaders/passes/learned.h`: its layers, its weights, and the memory between them.
+namespace ichor.render
+
+/// Groups of four numbers, as in the shader.
+priv const KEPT: u64 = 4
+priv const SAID_GROUPS: u64 = 5
+priv const GROUP_BYTES: u64 = 8
+
+/// A layer: its shader, the maps it reads and writes, by their place in `MAPS`, and the level it writes. Level 0 has half the
+/// traced size along each side, and each further one half of that.
+/// A thread makes a tile of pixels, and one of the parts of their channels.
+priv struct Layer { name: str, groups: u64, from_: u64, to: u64, level: u32, tile: u32 = 1, parts: u32 = 1 }
+
+/// Maps by their level and their groups of four channels.
+priv const MAPS: [(u64, u64); 8] = [(0, 8), (0, 8), (1, 12), (1, 12), (2, 16), (2, 16), (3, 20), (3, 20)]
+
+/// Groups of weights in a layer that looks at `taps` pixels, with one for the bias of each group it makes.
+priv fn wide(from_: u64, to: u64, taps: u64) -> u64 { to + from_ * to * taps * 4 }
+
+priv fn layers() -> Vec<Layer> { [
+    Layer { name: "learn_first", groups: wide(32, 8, 1), from_: 0, to: 0, level: 0, tile: 2 }
+    Layer { name: "learn_32_32", groups: wide(8, 8, 9), from_: 0, to: 1, level: 0, tile: 4, parts: 4 }
+    Layer { name: "learn_32_48", groups: wide(8, 12, 9), from_: 1, to: 2, level: 1, tile: 2, parts: 3 }
+    Layer { name: "learn_48_48", groups: wide(12, 12, 9), from_: 2, to: 3, level: 1, tile: 4, parts: 6 }
+    Layer { name: "learn_48_64", groups: wide(12, 16, 9), from_: 3, to: 4, level: 2, tile: 2, parts: 4 }
+    Layer { name: "learn_64_64", groups: wide(16, 16, 9), from_: 4, to: 5, level: 2, tile: 4, parts: 8 }
+    Layer { name: "learn_64_80", groups: wide(16, 20, 9), from_: 5, to: 6, level: 3, tile: 2, parts: 5 }
+    Layer { name: "learn_80_80", groups: wide(20, 20, 9), from_: 6, to: 7, level: 3, tile: 4, parts: 10 }
+    Layer { name: "rise_80_64", groups: wide(20, 16, 1), from_: 7, to: 5, level: 2, tile: 2 }
+    Layer { name: "learn_64_64", groups: wide(16, 16, 9), from_: 5, to: 4, level: 2, tile: 4, parts: 8 }
+    Layer { name: "rise_64_48", groups: wide(16, 12, 1), from_: 4, to: 3, level: 1, tile: 2 }
+    Layer { name: "learn_48_48", groups: wide(12, 12, 9), from_: 3, to: 2, level: 1, tile: 4, parts: 6 }
+    Layer { name: "rise_48_32", groups: wide(12, 8, 1), from_: 2, to: 1, level: 0, tile: 2 }
+    Layer { name: "learn_32_32", groups: wide(8, 8, 9), from_: 1, to: 0, level: 0, tile: 4, parts: 4 }
+    Layer { name: "learn_last", groups: wide(8, 28, 1), from_: 0, to: 0, level: 0, tile: 2 }
+] }
+
+/// Weights that mix the guides into what pixels have in common.
+priv const GUIDE_GROUPS: u64 = 24
+
+/// The size of a level.
+priv fn level_size(width: u32, height: u32, level: u64) -> (u32, u32) {
+    let w = (width + 1) / 2
+    let h = (height + 1) / 2
+    for _ in 0..level {
+        w = (w + 1) / 2
+        h = (h + 1) / 2
+    }
+    (w, h)
+}
+
+/// Where each map begins, and where the last one ends.
+priv fn map_places(width: u32, height: u32) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    let at: u64 = 0
+    for m in MAPS {
+        let (w, h) = level_size(width, height, m.0)
+        at += w.to_u64() * h.to_u64() * m.1
+        out.push(at)
+    }
+    out
+}
+
+struct Learned {
+    weights: ichor.gpu.Buffer
+    maps: ichor.gpu.Buffer
+    kept: [ichor.gpu.Buffer; 2]
+    said: ichor.gpu.Buffer
+    past_place: ichor.gpu.Texture
+}
+
+/// Whether there are weights for the network beside the shaders.
+fn has_learned(shaders: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.exists("$shaders/learned.bin")? }
+
+fn new_learned(dev: ichor.gpu.Device, learned: bool, shaders: str, width: u32, height: u32) -> Learned needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError } {
+    let words: Vec<u32> = [0, 0]
+    if learned {
+        let b = std.sys.Fs.read("$shaders/learned.bin")?
+        words = [std.bytes.load_u32_le(b, i * 4) for i in 0..b.len() / 4]
+        let groups = GUIDE_GROUPS
+        for l in layers() { groups += l.groups }
+        if words.len() != groups * 2 { fail ichor.gpu.GpuError { what: "learned.bin has ${words.len() / 2} groups of weights, not $groups" } }
+    }
+    let (w, h) = level_size(width, height, 0)
+    let folded = if learned { w.to_u64() * h.to_u64() } else { 1 }
+    let places = map_places(width, height)
+    let maps = if learned { places[MAPS.len()] } else { 1 }
+    let said = if learned { width.to_u64() * height.to_u64() * SAID_GROUPS } else { 1 }
+    Learned {
+        weights: ichor.gpu.Gpu.new_filled_buffer(dev, words)?
+        maps: ichor.gpu.Gpu.new_buffer(dev, maps * GROUP_BYTES, .Private)?
+        kept: [ichor.gpu.Gpu.new_buffer(dev, folded * KEPT * GROUP_BYTES, .Private)?, ichor.gpu.Gpu.new_buffer(dev, folded * KEPT * GROUP_BYTES, .Private)?]
+        said: ichor.gpu.Gpu.new_buffer(dev, said * GROUP_BYTES, .Private)?
+        past_place: storage(dev, if learned { width } else { 1 }, if learned { height } else { 1 }, .RG16F)?
+    }
+}
+
+fn Learned.write(l: Learned, mut b: Block, now: u64) {
+    b.buffer("half4", "weights", l.weights)
+    b.buffer("half4", "maps", l.maps)
+    b.buffer("half4", "kept", l.kept[now])
+    b.buffer("half4", "kept_before", l.kept[1 - now])
+    b.buffer("half4", "said", l.said)
+    b.texture("past_place", l.past_place)
+    b.image("past_place_out", l.past_place)
+}

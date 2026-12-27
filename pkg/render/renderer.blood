@@ -8,6 +8,10 @@ pub struct Settings {
     pub upscale: f32 = 2.0
     /// Textures lose the mips above this many pixels.
     pub texture_limit: u32 = 2048
+    /// Cleans the picture with our own shaders, even where the system could do that.
+    pub own_denoiser: bool = false
+    /// Lets a small network steer that, whose weights are beside the shaders.
+    pub learned: bool = false
 }
 
 /// The look of the scene, free to change between frames. Light is in units of 1000 lux and 1000 candela per square meter.
@@ -84,6 +88,14 @@ priv const KERNELS: [str; 54] = [
     "find_fog", "smooth_fog", "cover_fog", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "seek",
 ]
+/// Those of our own denoiser, and of the network that steers it.
+priv const CLEANING: [str; 10] = [
+    "gather_light", "limit_light", "soften_first", "soften_a", "soften_b", "join_light", "enlarge", "note_input", "note_exact", "note_own"
+]
+priv const LEARNING: [str; 16] = [
+    "recall_light", "learn_first", "learn_32_32", "learn_32_48", "learn_48_48", "learn_48_64", "learn_64_64", "learn_64_80", "learn_80_80"
+    "rise_80_64", "rise_64_48", "rise_48_32", "learn_last", "learned_soften", "learned_join", "learned_enlarge"
+]
 
 priv const RING: u64 = FRAMES_ON_THEIR_WAY
 priv const BLOCK_BYTES: u64 = 4096
@@ -111,6 +123,9 @@ priv const LIST_SHARE: u32 = 4
 priv const LISTS: u64 = 5
 priv const LIST_BYTES: u64 = 16
 priv const PENDING_BYTES: u64 = 32
+/// Words that a frame writes down for each traced pixel, and for each pixel of the picture. As in `shaders/passes/record.h`.
+priv const NOTE_WORDS: u64 = 16
+priv const EXACT_WORDS: u64 = 1
 priv const NEAR: f32 = 0.05
 /// The most that the denoiser enlarges, along one side.
 priv const COARSEST: f32 = 3.0
@@ -159,7 +174,10 @@ priv struct Store {
     bloom_handles: ichor.gpu.Buffer
     exposure: ichor.gpu.Texture
     accumulated: ichor.gpu.Texture
-    linear: ichor.gpu.Texture
+    /// Light at the size of the picture, of this frame and the one before for our own denoiser. The same one otherwise.
+    linear: [ichor.gpu.Texture; 2]
+    cleaning: Cleaning
+    learned: Learned
     tiles: ichor.gpu.Texture
     reach: ichor.gpu.Texture
     sharp: ichor.gpu.Texture
@@ -190,6 +208,8 @@ priv struct Store {
     pairs: ichor.gpu.Buffer
     pair_first: ichor.gpu.Buffer
     pair_side: ichor.gpu.Buffer
+    /// What frames write down for `Renderer.record`.
+    notes: ichor.gpu.Buffer
     found: ichor.gpu.Buffer
 }
 
@@ -282,6 +302,8 @@ pub struct Renderer {
     pub time: f64
     /// Whether every shader runs as a step of its own, for timing.
     pub apart: bool
+    /// Set while frames write down what the denoiser gets.
+    noting: bool
     /// Numbers to try things out with: `F.tune0` and on in the shaders.
     pub tune: [f32; 4]
 }
@@ -392,6 +414,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("uint", "pair_first", s.pair_first)
     b.buffer("uint", "pair_side", s.pair_side)
     b.buffer("Found", "found", s.found)
+    b.buffer("uint", "notes", s.notes)
 
     b.texture("sky_transmittance", s.sky_transmittance)
     b.image("sky_transmittance_out", s.sky_transmittance)
@@ -441,8 +464,12 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Tex", "bloom_levels", s.bloom_handles)
     b.buffer("Image", "bloom_images", s.bloom_handles)
     b.read_write("accumulated", s.accumulated)
-    b.texture("linear", s.linear)
-    b.image("linear_out", s.linear)
+    b.texture("linear", s.linear[now])
+    b.image("linear_out", s.linear[now])
+    b.texture("linear_before", s.linear[1 - now])
+    b.texture("overlay", s.overlay)
+    s.cleaning.write(mut b, set.own_denoiser, now)
+    s.learned.write(mut b, now)
     b.texture("tiles", s.tiles)
     b.image("tiles_out", s.tiles)
     b.texture("reach", s.reach)
@@ -533,7 +560,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float("grain", look.grain)
 }
 
-priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32) -> Store needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32, height: u32) -> Store needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError } {
     let n = width.to_u64() * height.to_u64()
     let tables: Vec<u32> = []
     let first: Vec<u32> = []
@@ -551,6 +578,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
     }
     let fog_width = (width + 1) / 2
     let fog_height = (height + 1) / 2
+    let linear = storage(dev, set.width, set.height, .RGBA16F)?
     Store {
         sky_transmittance: storage(dev, 256, 64, .RGBA16F)?
         sky_multiple: storage(dev, 32, 32, .RGBA16F)?
@@ -577,7 +605,9 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
         bloom
         bloom_handles: upload(dev, bloom_handles)?
         accumulated: storage(dev, set.width, set.height, .RGBA32F)?
-        linear: storage(dev, set.width, set.height, .RGBA16F)?
+        linear: [linear, if set.own_denoiser { storage(dev, set.width, set.height, .RGBA16F)? } else { linear }]
+        cleaning: new_cleaning(dev, set.own_denoiser, width, height)?
+        learned: new_learned(dev, set.learned, shaders, width, height)?
         tiles: storage(dev, (set.width + LENS_TILE - 1) / LENS_TILE, (set.height + LENS_TILE - 1) / LENS_TILE, .RGBA16F)?
         reach: storage(dev, (set.width + LENS_TILE - 1) / LENS_TILE, (set.height + LENS_TILE - 1) / LENS_TILE, .RGBA16F)?
         sharp: storage(dev, (set.width + 1) / 2, (set.height + 1) / 2, .RGBA16F)?
@@ -605,12 +635,13 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
         pairs: upload(dev, tables)?
         pair_first: upload(dev, first)?
         pair_side: upload(dev, PAIR_SIDES)?
+        notes: ichor.gpu.Gpu.new_buffer(dev, 16, .Host)?
         found: ichor.gpu.Gpu.new_buffer(dev, FOUND_ACROSS.to_u64() * FOUND_DOWN.to_u64() * FOUND_WORDS * 4, .Shared)?
     }
 }
 
 /// Makes the pictures of the traced size again at another size. The buffers stay, so it must be no larger than the first one.
-priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, width: u32, height: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, own: bool, width: u32, height: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     s.base = again(dev, s.base, width, height)?
     s.depth = again(dev, s.depth, width, height)?
     s.motion = again(dev, s.motion, width, height)?
@@ -626,6 +657,11 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, width: u32, height: u3
     let fog_height = (height + 1) / 2
     s.fog = [again(dev, s.fog[0], fog_width, fog_height)?, again(dev, s.fog[1], fog_width, fog_height)?]
     s.fog_smooth = again(dev, s.fog_smooth, fog_width, fog_height)?
+    if own {
+        s.cleaning.free(dev)
+        s.cleaning = new_cleaning(dev, own, width, height)?
+        s.learned.past_place = again(dev, s.learned.past_place, if s.learned.past_place.width > 1 { width } else { 1 }, if s.learned.past_place.height > 1 { height } else { 1 })?
+    }
 }
 
 priv fn again(dev: ichor.gpu.Device, t: ichor.gpu.Texture, width: u32, height: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
@@ -637,14 +673,18 @@ priv fn again(dev: ichor.gpu.Device, t: ichor.gpu.Texture, width: u32, height: u
 priv fn traced_size(width: u32, height: u32, upscale: f32) -> (u32, u32) { ((width.to_f32() / upscale).to_u32(), (height.to_f32() / upscale).to_u32()) }
 
 priv fn new_denoiser(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32) -> ichor.gpu.Denoiser needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if set.own_denoiser { return ichor.gpu.Denoiser {} }
     ichor.gpu.Gpu.new_denoiser(dev, ichor.gpu.DenoiserDesc { input_width: width, input_height: height, output_width: set.width, output_height: set.height })?
 }
 
-priv fn load_kernels(dev: ichor.gpu.Device, shaders: str, declaration: str) -> Map<str, ichor.gpu.Pipeline> needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declaration: str) -> Map<str, ichor.gpu.Pipeline> needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let language = ichor.gpu.Gpu.language()
     let compiled = ichor.gpu.Gpu.compile(dev, shader_source(shaders, "$language/all.$language", declaration)?)?
     let out: Map<str, ichor.gpu.Pipeline> = Map.new()
-    for k in KERNELS { out.insert(k.clone(), ichor.gpu.Gpu.new_pipeline(dev, compiled, k)?) }
+    let names: Vec<str> = [k.clone() for k in KERNELS]
+    if set.own_denoiser { for k in CLEANING { names.push(k.clone()) } }
+    if set.learned { for k in LEARNING { names.push(k.clone()) } }
+    for k in names { out.insert(k.clone(), ichor.gpu.Gpu.new_pipeline(dev, compiled, k)?) }
     out
 }
 
@@ -656,8 +696,12 @@ priv fn write_first_state(s: Store) needs { ichor.gpu.Gpu } {
 }
 
 pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene.View, move settings: Settings, shaders: str) -> Renderer needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    if ichor.gpu.Gpu.info(dev).upscale_max == 0.0 && !settings.own_denoiser {
+        settings.own_denoiser = true
+        settings.learned = has_learned(shaders)?
+    }
     let (width, height) = traced_size(settings.width, settings.height, settings.upscale)
-    let store = new_store(dev, settings, width, height)?
+    let store = new_store(dev, settings, shaders, width, height)?
     write_first_state(store)
     let camera = Camera { eye: view_.eye, forward: view_.forward, fov_y: view_.fov_y }
     let b = Block.new(true)
@@ -671,7 +715,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         speed: 3.0
         samples: 0
         steps: []
-        kernels: load_kernels(dev, shaders, b.declaration())?
+        kernels: load_kernels(dev, settings, shaders, b.declaration())?
         shaders: shaders.clone()
         denoiser: new_denoiser(dev, settings, width, height)?
         interpolator: ichor.gpu.Interpolator {}
@@ -701,6 +745,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         averaging: false
         time: 0.0
         apart: false
+        noting: false
         tune: [0.0; 4]
         store: move store
         settings: move settings
@@ -1021,7 +1066,8 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         [task("shade", width, height), task("count_copies", width, height)]
     ])
     r.run(w, "trace", groups)
-    if r.tune[3] != 1.0 { r.denoise(w) }
+    if r.noting { r.step(w, "note_input", width, height) }
+    if r.tune[3] != 1.0 { if r.settings.learned { r.clean_as_learned(w) } else if r.settings.own_denoiser { r.clean(w) } else { r.denoise(w) } }
     if r.averaging { r.step(w, "add_input", r.settings.width, r.settings.height) }
     r.finish_picture(w)
     r.paired = false
@@ -1058,7 +1104,7 @@ pub fn Renderer.resize(mut r: Renderer, upscale: f32) needs { ichor.gpu.Gpu } fa
     r.sizes.retain({ s => s.0 != width })
     ichor.gpu.Gpu.free_interpolator(r.interpolator)
     r.interpolator = ichor.gpu.Interpolator {}
-    r.store.resize(r.dev, width, height)?
+    r.store.resize(r.dev, r.settings.own_denoiser, width, height)?
     r.settings.upscale = scale
     r.input_width = width
     r.input_height = height
@@ -1100,6 +1146,38 @@ priv fn Renderer.make_up_between(mut r: Renderer, w: Work, seconds: f32) needs {
     r.paired = follows && !begins && !r.reset && !r.cut
 }
 
+/// The shaders of `shaders/passes/denoise.h`, in their order.
+priv fn Renderer.clean(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+    let width = r.input_width
+    let height = r.input_height
+    let groups: Vec<Vec<Task>> = [[task("gather_light", width, height)], [task("limit_light", width, height)], [task("soften_first", width, height)]]
+    for i in 1..5u32 { groups.push([task_with(if i % 2 == 1 { "soften_a" } else { "soften_b" }, 1u32 << i, width, height)]) }
+    groups.append_move([[task("join_light", width, height)], [task("enlarge", r.settings.width, r.settings.height)]])
+    r.run(w, "clean", groups)
+}
+
+/// The shaders of `shaders/passes/learned.h`, in their order.
+priv fn Renderer.clean_as_learned(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+    let width = r.input_width
+    let height = r.input_height
+    let groups: Vec<Vec<Task>> = [[task("recall_light", width, height)]]
+    let places = map_places(width, height)
+    let weights: u64 = 0
+    let all: u64 = 0
+    for l in layers() { all += l.groups }
+    for l in layers() {
+        let (across, down) = level_size(width, height, l.level.to_u64())
+        // The last layer also needs the weights of the guides.
+        let to = if l.name == "learn_last" { all } else { places[l.to] }
+        let push = [weights.to_u32(), places[l.from_].to_u32(), to.to_u32(), l.level]
+        groups.push([Task { name: l.name.clone(), push, over: .Threads { width: (across + l.tile - 1) / l.tile * l.parts, height: (down + l.tile - 1) / l.tile } }])
+        weights += l.groups
+    }
+    for i in 0..4u32 { groups.push([task_with("learned_soften", i, width, height)]) }
+    groups.append_move([[task("learned_join", width, height)], [task("learned_enlarge", r.settings.width, r.settings.height)]])
+    r.run(w, "clean", groups)
+}
+
 priv fn Renderer.denoise(r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     let s = r.store.color
     let (jx, jy) = jitter(r.frame)
@@ -1116,7 +1194,7 @@ priv fn Renderer.denoise(r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
         specular_distance: r.store.specular_distance
         exposure: r.store.exposure
         overlay: r.store.overlay
-        output: r.store.linear
+        output: r.store.linear[(r.frame % 2).to_u64()]
         jitter_x: -jx
         jitter_y: -jy
         width: r.input_width
@@ -1151,6 +1229,48 @@ pub fn Renderer.reference_frame(mut r: Renderer) -> f64 needs { ichor.gpu.Gpu } 
     let ms = r.finish(w)?
     r.samples += 1
     ms
+}
+
+/// Draws the next frame and adds to `out` what the denoiser got, then what an exact image of `samples` paths shows from
+/// there, or the denoiser's own picture when that is 0. Without `samples` it only draws. Needs our own denoiser.
+///
+/// A frame has 16 numbers first: the jitter, the exposure, the near plane, and the camera's axes. Then come the words of the traced
+/// pixels, and those of the exact picture.
+pub fn Renderer.record(mut r: Renderer, seconds: f32, samples: Option<u32>, mut out: std.bytes.Bytes) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let traced = r.input_width.to_u64() * r.input_height.to_u64() * NOTE_WORDS
+    let whole = r.settings.width.to_u64() * r.settings.height.to_u64() * EXACT_WORDS
+    if samples is .Some(_) && r.store.notes.size < std.num.max(traced, whole) * 4 {
+        r.land(0)?
+        ichor.gpu.Gpu.free_buffer(r.dev, r.store.notes)
+        r.store.notes = ichor.gpu.Gpu.new_buffer(r.dev, std.num.max(traced, whole) * 4, .Host)?
+    }
+    let (jx, jy) = jitter(r.frame)
+    let c = axes(r.camera, r.settings.width.to_f32() / r.settings.height.to_f32())
+    let head: [f32; 16] = [jx, jy, r.exposure().0, NEAR, c.0.x, c.0.y, c.0.z, c.1.x, c.1.y, c.1.z, c.2.x, c.2.y, c.2.z, 0.0, 0.0, 0.0]
+    r.noting = samples is .Some(_)
+    let _ = r.draw(seconds)?
+    r.noting = false
+    let .Some(count) = samples else { return }
+    for v in head { out.push_u32_le(v.to_bits()) }
+    r.put_notes(traced, mut out)
+
+    // The exact image counts frames too, and the next one has to follow on this one.
+    let frame = r.frame
+    let before = r.samples
+    r.samples = 0
+    for _ in 0..count { let _ = r.reference_frame()? }
+    let w = r.start(0.0)?
+    r.step(w, if count > 0 { "note_exact" } else { "note_own" }, r.settings.width, r.settings.height)
+    let _ = r.finish(w)?
+    r.put_notes(whole, mut out)
+    r.samples = before
+    r.frame = frame
+}
+
+priv fn Renderer.put_notes(r: Renderer, count: u64, mut out: std.bytes.Bytes) needs { ichor.gpu.Gpu } {
+    let words: Vec<u32> = std.Vec.filled(count, 0u32)
+    ichor.gpu.Gpu.read(r.store.notes, 0, mut words)
+    for x in words { out.push_u32_le(x) }
 }
 
 /// Turns the reference image into the picture.
@@ -1230,7 +1350,7 @@ pub fn Renderer.source(r: Renderer, language: str) -> str needs { std.sys.Fs } f
 pub fn Renderer.reload(mut r: Renderer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let b = Block.new(true)
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, time: r.time, blown: r.blown, cache_memory: 1, tune: r.tune, sky: r.clouds, drift: r.drift() })
-    r.kernels = load_kernels(r.dev, r.shaders, b.declaration())?
+    r.kernels = load_kernels(r.dev, r.settings, r.shaders, b.declaration())?
     r.sky_of = .None
     r.baked = false
     r.forget()

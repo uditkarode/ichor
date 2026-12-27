@@ -8,6 +8,7 @@
 #define SHARED_CONST static const
 #define DEVICE_PTR(T) T*
 #define PAD(name) uint name;
+#define UNROLL [unroll]
 
 typealias packed_float3 = float3;
 
