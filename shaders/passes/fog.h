@@ -15,7 +15,7 @@ KERNEL(find_fog) {
     float3 light = finite_or_zero(tame(F, fog_light(F, F.camera_position, d, t, rng, through)));
     // The place that the fog's light mostly comes from says where to look in the last frame.
     float2 was = place_before(F, float4(F.camera_position + d * (t * 0.5f), 1.0f));
-    if (F.relight == 0u && all(was > 0.0f) && all(was < 1.0f)) {
+    if (F.relight == 0u && F.reset == 0u && all(was > 0.0f) && all(was < 1.0f)) {
         float4 old = tex_clamp(F.fog_before, was);
         float k = abs(old.a - t) < 0.25f * max(old.a, t) ? FOG_KEEP : 0.35f;
         light = mix(old.rgb, light, k);
