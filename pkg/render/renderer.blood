@@ -900,12 +900,12 @@ priv fn Renderer.land(mut r: Renderer, left: u64) needs { ichor.gpu.Gpu } fails 
     while r.flying.len() > left {
         let cmd = r.flying[0]
         r.flying = [r.flying[i] for i in 1..r.flying.len()]
+        defer ichor.gpu.Gpu.release(cmd)
         ichor.gpu.Gpu.wait(cmd)?
         // Frames overlap while the later one waits for the earlier one.
         let (begin, end) = ichor.gpu.Gpu.gpu_span(cmd)
         r.gpu_ms = (end - std.f64.max(begin, r.ended)) * 1000.0
         r.ended = end
-        ichor.gpu.Gpu.release(cmd)
     }
 }
 

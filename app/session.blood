@@ -415,7 +415,10 @@ pub fn Session.run(mut s: Session, line: str) -> str needs { ichor.gpu.Gpu, std.
         .None
     } catch {
         Refused { why, valid, example } => .Some(Refused { why, valid, example })
-        ichor.gpu.GpuError { what } => .Some(Refused { why: what })
+        ichor.gpu.GpuError { what, lost } => {
+            if lost { s.quit = true }
+            .Some(Refused { why: if lost { "$what. This display ends, start it again" } else { what } })
+        }
         ichor.motion.MotionError { what } => .Some(Refused { why: what })
         std.sys.IoError { path, kind } => .Some(Refused { why: "$path: $kind" })
         std.Malformed { .. } => .Some(Refused { why: "a file is not text" })

@@ -72,7 +72,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix
 
 priv fn report(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
     try { start(args)? } catch {
-        ichor.gpu.GpuError { what } => wrong(what)
+        ichor.gpu.GpuError { what, .. } => wrong(what)
         ichor.motion.MotionError { what } => wrong(what)
         ichor.sound.SoundError { what } => wrong(what)
         ichor.scene.BadFile { path, why } => wrong("$path: $why")
