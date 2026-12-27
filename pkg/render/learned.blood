@@ -18,21 +18,21 @@ priv const MAPS: [(u64, u64); 8] = [(0, 8), (0, 8), (1, 12), (1, 12), (2, 16), (
 priv fn wide(from_: u64, to: u64, taps: u64) -> u64 { to + from_ * to * taps * 4 }
 
 priv fn layers() -> Vec<Layer> { [
-    Layer { name: "learn_first", groups: wide(32, 8, 1), from_: 0, to: 0, level: 0 }
-    Layer { name: "learn_32_32", groups: wide(8, 8, 9), from_: 0, to: 1, level: 0, tile: 2, parts: 2 }
-    Layer { name: "learn_32_48", groups: wide(8, 12, 9), from_: 1, to: 2, level: 1, parts: 3 }
-    Layer { name: "learn_48_48", groups: wide(12, 12, 9), from_: 2, to: 3, level: 1, tile: 2, parts: 3 }
-    Layer { name: "learn_48_64", groups: wide(12, 16, 9), from_: 3, to: 4, level: 2, parts: 4 }
-    Layer { name: "learn_64_64", groups: wide(16, 16, 9), from_: 4, to: 5, level: 2, tile: 2, parts: 4 }
-    Layer { name: "learn_64_80", groups: wide(16, 20, 9), from_: 5, to: 6, level: 3, parts: 5 }
-    Layer { name: "learn_80_80", groups: wide(20, 20, 9), from_: 6, to: 7, level: 3, parts: 5 }
-    Layer { name: "rise_80_64", groups: wide(20, 16, 1), from_: 7, to: 5, level: 2 }
-    Layer { name: "learn_64_64", groups: wide(16, 16, 9), from_: 5, to: 4, level: 2, tile: 2, parts: 4 }
-    Layer { name: "rise_64_48", groups: wide(16, 12, 1), from_: 4, to: 3, level: 1 }
-    Layer { name: "learn_48_48", groups: wide(12, 12, 9), from_: 3, to: 2, level: 1, tile: 2, parts: 3 }
-    Layer { name: "rise_48_32", groups: wide(12, 8, 1), from_: 2, to: 1, level: 0 }
-    Layer { name: "learn_32_32", groups: wide(8, 8, 9), from_: 1, to: 0, level: 0, tile: 2, parts: 2 }
-    Layer { name: "learn_last", groups: wide(8, 28, 1), from_: 0, to: 0, level: 0 }
+    Layer { name: "learn_first", groups: wide(32, 8, 1), from_: 0, to: 0, level: 0, tile: 2 }
+    Layer { name: "learn_32_32", groups: wide(8, 8, 9), from_: 0, to: 1, level: 0, tile: 4, parts: 4 }
+    Layer { name: "learn_32_48", groups: wide(8, 12, 9), from_: 1, to: 2, level: 1, tile: 2, parts: 3 }
+    Layer { name: "learn_48_48", groups: wide(12, 12, 9), from_: 2, to: 3, level: 1, tile: 4, parts: 6 }
+    Layer { name: "learn_48_64", groups: wide(12, 16, 9), from_: 3, to: 4, level: 2, tile: 2, parts: 4 }
+    Layer { name: "learn_64_64", groups: wide(16, 16, 9), from_: 4, to: 5, level: 2, tile: 4, parts: 8 }
+    Layer { name: "learn_64_80", groups: wide(16, 20, 9), from_: 5, to: 6, level: 3, tile: 2, parts: 5 }
+    Layer { name: "learn_80_80", groups: wide(20, 20, 9), from_: 6, to: 7, level: 3, tile: 4, parts: 10 }
+    Layer { name: "rise_80_64", groups: wide(20, 16, 1), from_: 7, to: 5, level: 2, tile: 2 }
+    Layer { name: "learn_64_64", groups: wide(16, 16, 9), from_: 5, to: 4, level: 2, tile: 4, parts: 8 }
+    Layer { name: "rise_64_48", groups: wide(16, 12, 1), from_: 4, to: 3, level: 1, tile: 2 }
+    Layer { name: "learn_48_48", groups: wide(12, 12, 9), from_: 3, to: 2, level: 1, tile: 4, parts: 6 }
+    Layer { name: "rise_48_32", groups: wide(12, 8, 1), from_: 2, to: 1, level: 0, tile: 2 }
+    Layer { name: "learn_32_32", groups: wide(8, 8, 9), from_: 1, to: 0, level: 0, tile: 4, parts: 4 }
+    Layer { name: "learn_last", groups: wide(8, 28, 1), from_: 0, to: 0, level: 0, tile: 2 }
 ] }
 
 /// Weights that mix the guides into what pixels have in common.

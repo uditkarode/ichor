@@ -62,80 +62,91 @@ Guides guides_at(FRAME, uint2 px, float seen) {
     return g;
 }
 
-// Folds the traced pixels in twos, together with what the network remembers from there.
+struct Told { half4 v[TOLD]; };
+// What the network gets to know of a traced pixel.
+Told tell(FRAME, uint2 q) {
+    float e = F.state[0].exposure;
+    float4 now = tex_read(F.light_new, q), was = tex_read(F.quick, q);
+    float frames = tex_read(F.spread, q).x;
+    Guides g = guides_at(F, q, now.a);
+    float3 raw = put_together(F, q, now) * e;
+    float2 there = (float2(q) + 0.5f) / F.size + tex_read(F.motion, q).xy;
+    float4 past = F.reset == 0u && all(there > 0.0f) && all(there < 1.0f) ? tex_clamp(F.linear_before, there) : float4(0.0f);
+    past = past.a > 0.0f ? past * e : float4(0.0f);
+    half4 a = to_log(float4(now.rgb * e, 0.0f)), b = to_log(float4(was.rgb * e, clamp(tex_read(F.specular_distance, q).x, 0.0f, 1000.0f)));
+    raw /= 1.0f + max3(raw);
+    past.rgb /= 1.0f + max3(past.rgb);
+    Told t;
+    t.v[0] = half4(a.xyz, b.x);
+    t.v[1] = half4(b.yz, half2(float2(was.a, frames / PLAIN_FRAMES)));
+    t.v[2] = half4(half(frames > 1.0f ? 1.0f : 0.0f), g.a.xyz);
+    t.v[3] = half4(g.a.w, g.b.xyz);
+    t.v[4] = half4(g.b.w, g.c.xy, b.w);
+    t.v[5] = half4(half3(raw), half(past.r));
+    t.v[6] = half4(half2(past.gb), half2(float2(0.0f)));
+    return t;
+}
+
+// Folds the traced pixels in twos, together with what the network remembers from there. A thread makes two by two.
 KERNEL(learn_first) {
     int2 size = level_size(F, 0u);
-    if (any(int2(px) >= size)) return;
-    float e = F.state[0].exposure;
-    half4 sum[8];
+    if (any(int2(px) * 2 >= size)) return;
+    half4 sum[32];
     uint w = push.a;
-    for (int o = 0; o < 8; o++) sum[o] = F.weights[w + uint(o)];
+    UNROLL for (int k = 0; k < 32; k++) sum[k] = F.weights[w + uint(k & 7)];
     w += 8u;
-    half4 told[TOLD];
-    bool found = false;
     for (int s = 0; s < 4; s++) {
-        uint2 q = min(px * 2u + uint2(uint(s & 1), uint(s >> 1)), uint2(F.size) - 1u);
-        float4 now = tex_read(F.light_new, q), was = tex_read(F.quick, q);
-        float frames = tex_read(F.spread, q).x;
-        if (s == 0) found = frames > 1.0f;
-        Guides g = guides_at(F, q, now.a);
-        float3 raw = put_together(F, q, now) * e;
-        float2 there = (float2(q) + 0.5f) / F.size + tex_read(F.motion, q).xy;
-        float4 past = F.reset == 0u && all(there > 0.0f) && all(there < 1.0f) ? tex_clamp(F.linear_before, there) : float4(0.0f);
-        past = past.a > 0.0f ? past * e : float4(0.0f);
-        half4 a = to_log(float4(now.rgb * e, luminance(now.rgb))), b = to_log(float4(was.rgb * e, clamp(tex_read(F.specular_distance, q).x, 0.0f, 1000.0f)));
-        raw /= 1.0f + max3(raw);
-        past.rgb /= 1.0f + max3(past.rgb);
-        told[0] = half4(a.xyz, b.x);
-        told[1] = half4(half2(b.yz), half2(float2(was.a, frames / PLAIN_FRAMES)));
-        told[2] = half4(half(frames > 1.0f ? 1.0f : 0.0f), g.a.xyz);
-        told[3] = half4(g.a.w, g.b.xyz);
-        told[4] = half4(g.b.w, g.c.xy, b.w);
-        told[5] = half4(half3(raw), half(past.r));
-        told[6] = half4(half2(past.gb), half2(float2(0.0f)));
-        for (int i = 0; i < TOLD; i++) {
-            half4 v = told[i];
+        Told told[4];
+        for (int p = 0; p < 4; p++) told[p] = tell(F, min(px * 4u + uint2(uint(p & 1), uint(p >> 1)) * 2u + uint2(uint(s & 1), uint(s >> 1)), uint2(F.size) - 1u));
+        UNROLL for (int i = 0; i < TOLD; i++) {
             UNROLL for (int o = 0; o < 8; o++) {
-                sum[o] += F.weights[w] * v.x + F.weights[w + 1u] * v.y + F.weights[w + 2u] * v.z + F.weights[w + 3u] * v.w;
+                half4 a = F.weights[w], b = F.weights[w + 1u], c = F.weights[w + 2u], d = F.weights[w + 3u];
                 w += 4u;
+                UNROLL for (int p = 0; p < 4; p++) { half4 x = told[p].v[i]; sum[p * 8 + o] += a * x.x + b * x.y + c * x.z + d * x.w; }
             }
         }
     }
-    if (found && F.reset == 0u) {
-        // The network's memory moves with the picture.
-        float2 at = float2(px) + tex_read(F.past_place, px * 2u).xy * 0.5f, base = floor(at + 0.001f), u = saturate(at - base);
-        half4 kept[KEPT];
-        for (int i = 0; i < KEPT; i++) kept[i] = half4(0.0f);
+    // The network's memory moves with the picture.
+    half4 kept[4 * KEPT];
+    for (int p = 0; p < 4; p++) {
+        for (int i = 0; i < KEPT; i++) kept[p * KEPT + i] = half4(0.0f);
+        int2 here = int2(px) * 2 + int2(p & 1, p >> 1);
+        if (any(here >= size) || F.reset != 0u || tex_read(F.spread, uint2(here) * 2u).x <= 1.0f) continue;
+        float2 at = float2(here) + tex_read(F.past_place, uint2(here) * 2u).xy * 0.5f, base = floor(at + 0.001f), u = saturate(at - base);
         for (int k = 0; k < 4; k++) {
             int2 q = int2(base) + int2(k & 1, k >> 1);
             if (any(q < 0) || any(q >= size)) continue;
             half share = half(((k & 1) != 0 ? u.x : 1.0f - u.x) * ((k >> 1) != 0 ? u.y : 1.0f - u.y));
             uint from = uint(q.y * size.x + q.x) * uint(KEPT);
-            for (int i = 0; i < KEPT; i++) kept[i] += F.kept_before[from + uint(i)] * share;
-        }
-        for (int i = 0; i < KEPT; i++) {
-            half4 v = kept[i];
-            UNROLL for (int o = 0; o < 8; o++) {
-                sum[o] += F.weights[w] * v.x + F.weights[w + 1u] * v.y + F.weights[w + 2u] * v.z + F.weights[w + 3u] * v.w;
-                w += 4u;
-            }
+            for (int i = 0; i < KEPT; i++) kept[p * KEPT + i] += F.kept_before[from + uint(i)] * share;
         }
     }
-    uint to = push.c + (px.y * uint(size.x) + px.x) * 8u;
-    for (int o = 0; o < 8; o++) F.maps[to + uint(o)] = max(sum[o], half4(0.0f));
+    UNROLL for (int i = 0; i < KEPT; i++) {
+        UNROLL for (int o = 0; o < 8; o++) {
+            half4 a = F.weights[w], b = F.weights[w + 1u], c = F.weights[w + 2u], d = F.weights[w + 3u];
+            w += 4u;
+            UNROLL for (int p = 0; p < 4; p++) { half4 x = kept[p * KEPT + i]; sum[p * 8 + o] += a * x.x + b * x.y + c * x.z + d * x.w; }
+        }
+    }
+    for (int p = 0; p < 4; p++) {
+        int2 here = int2(px) * 2 + int2(p & 1, p >> 1);
+        if (any(here >= size)) continue;
+        uint to = push.c + uint((here.y * size.x + here.x) * 8);
+        for (int o = 0; o < 8; o++) F.maps[to + uint(o)] = max(sum[p * 8 + o], half4(0.0f));
+    }
 }
 
 // A layer that looks at three by three pixels of the one before. `push.a` is where its weights are, `push.b` and `push.c` the
-// maps it reads and writes, and `push.d` the level of the one it writes. A thread makes four groups of numbers for TILE by TILE
+// maps it reads and writes, and `push.d` the level of the one it writes. A thread makes PART groups of numbers for TILE by TILE
 // pixels, which share the weights it loads. Threads for the other groups of the same pixels stand beside it.
-#define LAYER(name, FROM, TO, STRIDE, TILE) \
+#define LAYER(name, FROM, TO, STRIDE, TILE, PART) \
 KERNEL(name) { \
-    const int WIDE = (TILE - 1) * STRIDE + 3, PARTS = TO / 4; \
+    const int WIDE = (TILE - 1) * STRIDE + 3, PARTS = TO / PART; \
     int2 size = level_size(F, push.d), size_from = level_size(F, push.d - uint(STRIDE - 1)), first = int2(int(px.x) / PARTS, int(px.y)) * TILE; \
     if (any(first >= size)) return; \
-    int part = int(px.x) % PARTS * 4; \
-    half4 sum[TILE * TILE * 4], v[((TILE - 1) * STRIDE + 3) * ((TILE - 1) * STRIDE + 3)]; \
-    UNROLL for (int p = 0; p < TILE * TILE; p++) { UNROLL for (int o = 0; o < 4; o++) sum[p * 4 + o] = F.weights[push.a + uint(part + o)]; } \
+    int part = int(px.x) % PARTS * PART; \
+    half4 sum[TILE * TILE * PART], v[((TILE - 1) * STRIDE + 3) * ((TILE - 1) * STRIDE + 3)]; \
+    UNROLL for (int p = 0; p < TILE * TILE; p++) { UNROLL for (int o = 0; o < PART; o++) sum[p * PART + o] = F.weights[push.a + uint(part + o)]; } \
     uint w = push.a + uint(TO + part * 4); \
     for (int i = 0; i < FROM; i++) { \
         UNROLL for (int k = 0; k < WIDE * WIDE; k++) { \
@@ -144,12 +155,12 @@ KERNEL(name) { \
             v[k] = out_ ? half4(0.0f) : F.maps[push.b + uint((q.y * size_from.x + q.x) * FROM + i)]; \
         } \
         UNROLL for (int t = 0; t < 9; t++) { \
-            UNROLL for (int o = 0; o < 4; o++) { \
+            UNROLL for (int o = 0; o < PART; o++) { \
                 uint at = w + uint(o * 4); \
                 half4 a = F.weights[at], b = F.weights[at + 1u], c = F.weights[at + 2u], d = F.weights[at + 3u]; \
                 UNROLL for (int p = 0; p < TILE * TILE; p++) { \
                     half4 x = v[((p / TILE) * STRIDE + t / 3) * WIDE + (p % TILE) * STRIDE + t % 3]; \
-                    sum[p * 4 + o] += a * x.x + b * x.y + c * x.z + d * x.w; \
+                    sum[p * PART + o] += a * x.x + b * x.y + c * x.z + d * x.w; \
                 } \
             } \
             w += uint(TO * 4); \
@@ -158,19 +169,19 @@ KERNEL(name) { \
     for (int p = 0; p < TILE * TILE; p++) { \
         int2 q = first + int2(p % TILE, p / TILE); \
         if (any(q >= size)) continue; \
-        for (int o = 0; o < 4; o++) F.maps[push.c + uint((q.y * size.x + q.x) * TO + part + o)] = max(sum[p * 4 + o], half4(0.0f)); \
+        for (int o = 0; o < PART; o++) F.maps[push.c + uint((q.y * size.x + q.x) * TO + part + o)] = max(sum[p * PART + o], half4(0.0f)); \
     } \
 }
 
 // Adds a layer of half the size, through weights for single pixels, to the one of `push.d` that was kept from the way down:
-// it is at `push.c`, and the sum takes its place.
+// it is at `push.c`, and the sum takes its place. A thread makes the four pixels that lie in one of the smaller layer.
 #define RISE(name, FROM, TO) \
 KERNEL(name) { \
     int2 size = level_size(F, push.d), size_from = level_size(F, push.d + 1u); \
-    if (any(int2(px) >= size)) return; \
-    uint w = push.a, from = push.b + (px.y / 2u * uint(size_from.x) + px.x / 2u) * uint(FROM), to = push.c + (px.y * uint(size.x) + px.x) * uint(TO); \
+    if (any(int2(px) >= size_from)) return; \
+    uint w = push.a, from = push.b + (px.y * uint(size_from.x) + px.x) * uint(FROM); \
     half4 sum[TO]; \
-    UNROLL for (int o = 0; o < TO; o++) sum[o] = F.weights[w + uint(o)] + F.maps[to + uint(o)]; \
+    UNROLL for (int o = 0; o < TO; o++) sum[o] = F.weights[w + uint(o)]; \
     w += uint(TO); \
     for (int i = 0; i < FROM; i++) { \
         half4 x = F.maps[from + uint(i)]; \
@@ -179,67 +190,90 @@ KERNEL(name) { \
             w += 4u; \
         } \
     } \
-    for (int o = 0; o < TO; o++) F.maps[to + uint(o)] = max(sum[o], half4(0.0f)); \
+    for (int p = 0; p < 4; p++) { \
+        int2 q = int2(px) * 2 + int2(p & 1, p >> 1); \
+        if (any(q >= size)) continue; \
+        uint to = push.c + uint((q.y * size.x + q.x) * TO); \
+        for (int o = 0; o < TO; o++) F.maps[to + uint(o)] = max(sum[o] + F.maps[to + uint(o)], half4(0.0f)); \
+    } \
 }
 
-LAYER(learn_32_32, 8, 8, 1, 2)
-LAYER(learn_32_48, 8, 12, 2, 1)
-LAYER(learn_48_48, 12, 12, 1, 2)
-LAYER(learn_48_64, 12, 16, 2, 1)
-LAYER(learn_64_64, 16, 16, 1, 2)
-LAYER(learn_64_80, 16, 20, 2, 1)
-LAYER(learn_80_80, 20, 20, 1, 1)
+LAYER(learn_32_32, 8, 8, 1, 4, 2)
+LAYER(learn_32_48, 8, 12, 2, 2, 4)
+LAYER(learn_48_48, 12, 12, 1, 4, 2)
+LAYER(learn_48_64, 12, 16, 2, 2, 4)
+LAYER(learn_64_64, 16, 16, 1, 4, 2)
+LAYER(learn_64_80, 16, 20, 2, 2, 4)
+LAYER(learn_80_80, 20, 20, 1, 4, 2)
 RISE(rise_80_64, 20, 16)
 RISE(rise_64_48, 16, 12)
 RISE(rise_48_32, 12, 8)
 
-// Unfolds what the network says, for each traced pixel, and mixes the new light into the old by it.
+// Notes what the network says of a traced pixel for the filter, and mixes the new light into the old by it. `k` is where the
+// weights of the guides are, which also tell pixels apart by themselves.
+void tell_filter(FRAME, uint k, uint2 q, half4 s0, half4 s1, half4 s2, half4 s3, half4 s4, half4 s5) {
+    float4 now = tex_read(F.light_new, q), was = tex_read(F.quick, q);
+    Guides g = guides_at(F, q, now.a);
+    half4 alike[2];
+    alike[0] = half4(s0.zw, s1.xy);
+    alike[1] = half4(s1.zw, s2.xy);
+    UNROLL for (int o = 0; o < 2; o++) {
+        alike[o] += F.weights[k] * g.a.x + F.weights[k + 1u] * g.a.y + F.weights[k + 2u] * g.a.z + F.weights[k + 3u] * g.a.w;
+        alike[o] += F.weights[k + 4u] * g.b.x + F.weights[k + 5u] * g.b.y + F.weights[k + 6u] * g.b.z + F.weights[k + 7u] * g.b.w;
+        alike[o] += F.weights[k + 8u] * g.c.x + F.weights[k + 9u] * g.c.y;
+        k += 12u;
+    }
+    uint to = pixel_index(F, q) * 5u;
+    F.said[to] = alike[0];
+    F.said[to + 1u] = alike[1];
+    F.said[to + 2u] = exp(clamp(half4(s2.zw, s3.xy), half4(-8.0f), half4(8.0f)));
+    F.said[to + 3u] = exp(half4(clamp(s3.zw, half2(-8.0f), half2(8.0f)) + half2(2.0f), clamp(s4.x, half(-8.0f), half(3.0f)), clamp(s5.y, half(-4.0f), half(4.0f))));
+    F.said[to + 4u] = exp(clamp(half4(s4.yzw, s5.x), half4(-6.0f), half4(4.0f)));
+    float frames = tex_read(F.spread, q).x;
+    float2 share = float2(1.0f);
+    if (frames > 1.0f) share = 1.0f / (1.0f + exp(-float2(s0.xy)) * (frames - 1.0f));
+    tex_write(F.soft_a_out, q, float4(mix(was.rgb, now.rgb, share.x), mix(was.a, now.a, share.y)));
+}
+
+// Unfolds what the network says for each traced pixel.
 //
 // Of the six groups for a pixel the first two are what it has in common with others. The third is how much that counts in each
 // step of the filter, the fourth the same for the sun's visibility in two steps, the pixel's own share, and the room for the past
 // picture, the fifth how much that is worth in each quarter of the pixel.
+// A thread unfolds two by two.
 KERNEL(learn_last) {
     int2 size = level_size(F, 0u);
-    if (any(int2(px) >= size)) return;
-    uint at = px.y * uint(size.x) + px.x, w = push.a;
-    half4 v[8];
-    for (int i = 0; i < 8; i++) v[i] = F.maps[push.b + at * 8u + uint(i)];
-    for (int o = 0; o < KEPT; o++) {
-        half4 sum = F.weights[w++];
-        UNROLL for (int i = 0; i < 8; i++) { sum += F.weights[w] * v[i].x + F.weights[w + 1u] * v[i].y + F.weights[w + 2u] * v[i].z + F.weights[w + 3u] * v[i].w; w += 4u; }
-        F.kept[at * uint(KEPT) + uint(o)] = tanh(clamp(sum, half4(-9.0f), half4(9.0f)));
+    if (any(int2(px) * 2 >= size)) return;
+    uint w = push.a;
+    half4 v[32];
+    for (int p = 0; p < 4; p++) {
+        int2 here = min(int2(px) * 2 + int2(p & 1, p >> 1), size - 1);
+        uint from = push.b + uint((here.y * size.x + here.x) * 8);
+        for (int i = 0; i < 8; i++) v[p * 8 + i] = F.maps[from + uint(i)];
     }
-    for (int s = 0; s < 4; s++) {
-        half4 said[SAID];
-        for (int o = 0; o < SAID; o++) {
-            half4 sum = F.weights[w++];
-            UNROLL for (int i = 0; i < 8; i++) { sum += F.weights[w] * v[i].x + F.weights[w + 1u] * v[i].y + F.weights[w + 2u] * v[i].z + F.weights[w + 3u] * v[i].w; w += 4u; }
-            said[o] = sum;
+    for (int s = -1; s < 4; s++) {
+        int count = s < 0 ? KEPT : SAID;
+        half4 said[4 * SAID];
+        for (int o = 0; o < count; o++) {
+            half4 bias = F.weights[w++];
+            UNROLL for (int p = 0; p < 4; p++) said[p * SAID + o] = bias;
+            UNROLL for (int i = 0; i < 8; i++) {
+                half4 a = F.weights[w], b = F.weights[w + 1u], c = F.weights[w + 2u], d = F.weights[w + 3u];
+                w += 4u;
+                UNROLL for (int p = 0; p < 4; p++) { half4 x = v[p * 8 + i]; said[p * SAID + o] += a * x.x + b * x.y + c * x.z + d * x.w; }
+            }
         }
-        uint2 q = px * 2u + uint2(uint(s & 1), uint(s >> 1));
-        if (any(q >= uint2(F.size))) continue;
-        float4 now = tex_read(F.light_new, q), was = tex_read(F.quick, q);
-        Guides g = guides_at(F, q, now.a);
-        // The guides themselves also tell pixels apart.
-        uint k = push.c;
-        half4 alike[2];
-        for (int o = 0; o < 2; o++) {
-            alike[o] = half4(said[o == 0 ? 0 : 1].zw, said[o == 0 ? 1 : 2].xy);
-            alike[o] += F.weights[k] * g.a.x + F.weights[k + 1u] * g.a.y + F.weights[k + 2u] * g.a.z + F.weights[k + 3u] * g.a.w;
-            alike[o] += F.weights[k + 4u] * g.b.x + F.weights[k + 5u] * g.b.y + F.weights[k + 6u] * g.b.z + F.weights[k + 7u] * g.b.w;
-            alike[o] += F.weights[k + 8u] * g.c.x + F.weights[k + 9u] * g.c.y;
-            k += 12u;
+        for (int p = 0; p < 4; p++) {
+            int2 here = int2(px) * 2 + int2(p & 1, p >> 1);
+            if (any(here >= size)) continue;
+            if (s < 0) {
+                for (int o = 0; o < KEPT; o++) F.kept[uint((here.y * size.x + here.x) * KEPT + o)] = tanh(clamp(said[p * SAID + o], half4(-9.0f), half4(9.0f)));
+                continue;
+            }
+            uint2 q = uint2(here) * 2u + uint2(uint(s & 1), uint(s >> 1));
+            if (any(q >= uint2(F.size))) continue;
+            tell_filter(F, push.c, q, said[p * SAID], said[p * SAID + 1], said[p * SAID + 2], said[p * SAID + 3], said[p * SAID + 4], said[p * SAID + 5]);
         }
-        uint to = pixel_index(F, q) * 5u;
-        F.said[to] = alike[0];
-        F.said[to + 1u] = alike[1];
-        F.said[to + 2u] = exp(clamp(half4(said[2].zw, said[3].xy), half4(-8.0f), half4(8.0f)));
-        F.said[to + 3u] = exp(half4(clamp(said[3].zw, half2(-8.0f), half2(8.0f)) + half2(2.0f), clamp(said[4].x, half(-8.0f), half(3.0f)), clamp(said[5].y, half(-4.0f), half(4.0f))));
-        F.said[to + 4u] = exp(clamp(half4(said[4].yzw, said[5].x), half4(-6.0f), half4(4.0f)));
-        float frames = tex_read(F.spread, q).x;
-        float2 share = float2(1.0f);
-        if (frames > 1.0f) share = 1.0f / (1.0f + exp(-float2(said[0].xy)) * (frames - 1.0f));
-        tex_write(F.soft_a_out, q, float4(mix(was.rgb, now.rgb, share.x), mix(was.a, now.a, share.y)));
     }
 }
 

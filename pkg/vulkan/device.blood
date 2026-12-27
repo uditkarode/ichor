@@ -331,8 +331,8 @@ priv fn new_orders(mut d: Desk, get: u64, device: u64, family: u32) -> u64 needs
 }
 
 /// Two for each timer, and two for all of the order.
-priv const QUERIES: u32 = 66
-priv const QUERY_START: u64 = 64
+priv const QUERIES: u32 = QUERY_START.to_u32() + 2
+priv const QUERY_START: u64 = ichor.gpu.TIMER_SLOTS
 
 /// Allocates memory for a buffer or an image. Takes the first of the `wanted` kinds that it can use and that has room.
 fn State.allocate(s: State, mut d: Desk, requirements: u64, wanted: [u32]) -> Option<u64> needs { Sys, Call, std.Unsafe } {
