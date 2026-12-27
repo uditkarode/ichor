@@ -41,8 +41,8 @@ def glow(color, strength):
 MATERIALS = {
     # The room.
     "in_tiles": {"rough": 0.35, "maps": {"color": "in_tiles"}, "size": 1.2},
-    "in_wall": {"color": (0.40, 0.29, 0.17), "rough": 0.8},
-    "in_ceiling": {"color": (0.52, 0.45, 0.34), "rough": 0.85},
+    "in_wall": {"color": (0.27, 0.185, 0.10), "rough": 0.8},
+    "in_ceiling": {"color": (0.38, 0.32, 0.23), "rough": 0.85},
     "in_panel": {"color": (0.085, 0.036, 0.016), "rough": 0.35},
     "in_leather": {"color": (0.20, 0.010, 0.012), "rough": 0.38},
     "in_marble": {"color": (0.50, 0.47, 0.43), "rough": 0.15},
@@ -58,19 +58,20 @@ MATERIALS = {
     "bottle_clear": {"color": (0.30, 0.33, 0.31), "rough": 0.05},
     "bottle_red": {"color": (0.22, 0.012, 0.010), "rough": 0.06},
     "bottle_label": {"color": (0.62, 0.55, 0.42), "rough": 0.7},
-    "opal": {"color": (0.82, 0.79, 0.73), "rough": 0.3, "glow": glow(2700, 1500)},
-    "shade_bulb": {"color": (0.8, 0.8, 0.8), "glow": glow(2600, 6000)},
-    "led": {"color": (0.8, 0.8, 0.8), "glow": glow(2700, 2600)},
-    "kitchen": {"color": (0.7, 0.7, 0.68), "rough": 0.6, "glow": glow(3800, 130)},
+    "opal": {"color": (0.82, 0.79, 0.73), "rough": 0.3, "glow": glow(3000, 1000)},
+    "shade_bulb": {"color": (0.8, 0.8, 0.8), "glow": glow(2900, 5000)},
+    "led": {"color": (0.8, 0.8, 0.8), "glow": glow(3000, 1500)},
+    "kitchen": {"color": (0.7, 0.7, 0.68), "rough": 0.6, "glow": glow(3800, 90)},
     # What burns on the terrace and above it.
-    "burner_grid": {"color": (0.007, 0.007, 0.008), "rough": 0.9, "glow": glow(1250, 1500), "maps": {"glow": "burner_grid"}, "size": 0.032, "shines": "night"},
-    "downlight": {"color": (0.35, 0.35, 0.35), "glow": glow(2700, 26000), "shines": "night"},
-    "uplight": {"color": (0.35, 0.35, 0.35), "glow": glow(2500, 26000), "shines": "night"},
+    "burner_grid": {"color": (0.007, 0.007, 0.008), "rough": 0.9, "glow": glow(1150, 520), "maps": {"glow": "burner_grid"}, "size": 0.032, "shines": "night"},
+    "downlight": {"color": (0.35, 0.35, 0.35), "glow": glow(3000, 26000), "shines": "night"},
+    "uplight": {"color": (0.35, 0.35, 0.35), "glow": glow(2800, 60000), "shines": "night"},
+    "menu_case": {"color": (0.7, 0.68, 0.6), "rough": 0.3, "maps": {"color": "menu_case", "glow": "menu_case_lit"}, "glow": glow(3000, 80), "shines": "night"},
     "neon_red": {"color": (0.55, 0.35, 0.33), "rough": 0.2, "glow": glow((3.2, 0.10, 0.09), 1000), "shines": "night"},
-    "candle_glass": {"color": (0.55, 0.30, 0.14), "rough": 0.25, "glow": glow(1900, 170), "shines": "night"},
+    "candle_glass": {"color": (0.55, 0.30, 0.14), "rough": 0.25, "glow": glow(1900, 170), "maps": {"glow": "candle_glow"}, "size": 0.1, "shines": "night"},
     "flame": {"color": (0.8, 0.7, 0.5), "glow": glow(1950, 7000), "shines": "night"},
     # The street.
-    "lantern_glass": {"color": (0.45, 0.46, 0.44), "rough": 0.12, "glow": glow(3000, 9000), "maps": {"glow": "lantern_glow"}, "shines": "night"},
+    "lantern_glass": {"color": (0.45, 0.46, 0.44), "rough": 0.12, "glow": glow(3200, 9000), "maps": {"glow": "lantern_glow"}, "shines": "night"},
     "lamp_head": {"color": (0.35, 0.36, 0.36), "rough": 0.15, "glow": glow(2900, 14000), "shines": "night"},
     "headlight": {"color": (0.55, 0.56, 0.56), "rough": 0.1, "glow": glow(4200, 26000), "shines": "night"},
 }
@@ -79,17 +80,20 @@ MATERIALS = {
 AT_NIGHT = {
     "bus_light": {"glow": glow(4200, 26000), "shines": "night"},
     "bus_glass": {"glow": glow((1, 1, 1), 260), "maps": {"glow": "bus_inside"}, "shines": "night"},
-    "poster_food": {"glow": glow((1, 1, 1), 320), "shines": "night"},
-    "poster_care": {"glow": glow((1, 1, 1), 420), "shines": "night"},
-    "sign": {"glow": glow((1, 1, 1), 420), "shines": "night"},
+    "poster_food": {"glow": glow((1, 0.94, 0.84), 100), "shines": "night"},
+    "poster_care": {"glow": glow((1, 1, 1), 130), "shines": "night"},
+    "sign": {"glow": glow((1, 1, 1), 200), "shines": "night"},
     "bright": {"shines": "dims"},
     "cross": {"shines": "dims"},
     "word_white": {"shines": "dims"},
     "bus_lamps": {"shines": "dims"},
 }
 
+# The screen of a phone, for `Scene.prop`.
+PHONE = {"Wallpaper": {"glow": glow(7500, 130), "shines": "night"}}
+
 # How many of the homes and of the shops have light, how many pictures of each there are, and how bright white is in them.
-HOMES, SHOPS = (0.24, 4, 190), (0.72, 4, 520)
+HOMES, SHOPS = (0.27, 4, 150), (0.72, 4, 520)
 BLINDS = {"curtain_lit": glow(2500, 45), "curtain_dim": glow(2700, 14)}
 
 
@@ -317,6 +321,9 @@ def front(b, f):
     top = 2.98
     b.box("lacquer", f, (2.86, 3.16), (0, 4.4), (-0.1, 0.12), edge=0.006, skip="hH")
     b.box("lacquer", f, (-6.25, -5.9), (0, 4.4), (-0.1, 0.12), edge=0.006, skip="hH")
+    # The menu for those who pass by, in a case with a lamp.
+    b.box("in_brass", f, (-6.24, -5.92), (1.22, 1.76), (0.12, 0.16), edge=0.008, skip="o")
+    b.box("menu_case", f, (-6.215, -5.945), (1.245, 1.735), (0.16, 0.1605), skip="aAhHo", uv=lambda x, y, z: np.stack([(-5.945 - x) / 0.27, 1 - (y - 1.245) / 0.49], 1))
     posts = np.linspace(-5.88, 2.84, 9)
     for a, q in zip(posts[:-1], posts[1:]):
         b.box("frame", f, (a - 0.022, a + 0.022), (0, top), (-0.05, 0.07), edge=0.004, skip="hH")
@@ -373,6 +380,9 @@ def furnish(s, f, table):
 
 # --- On the front of the café
 
+# How far the wall above the awning stands out from the windows below it.
+WALL = 0.65
+
 
 def outside(b, f):
     """Lamps in the ceiling of the terrace, a red tube above the canvas, and lamps that shine up the wall."""
@@ -384,9 +394,9 @@ def outside(b, f):
         b.tube("neon_red", [f.at(a, 3.98, 0.9), f.at(min(a + 1.46, 9.65), 3.98, 0.9)], 0.008, 6)
         b.box("black", f, (a - 0.01, a + 0.01), (3.9, 3.985), (0.88, 0.92))
     for a in (-5.32, -2.43, 0.46, 3.35, 6.24, 9.12):
-        c = f.at(a, 4.86, 0.24)
-        b.box("black", f, (a - 0.09, a + 0.09), (4.76, 4.85), (0.16, 0.32), edge=0.01, skip="H")
-        b.box("black", f, (a - 0.02, a + 0.02), (4.79, 4.82), (0.0, 0.17))
+        c = f.at(a, 4.86, WALL + 0.24)
+        b.box("black", f, (a - 0.09, a + 0.09), (4.76, 4.85), (WALL + 0.16, WALL + 0.32), edge=0.01, skip="H")
+        b.box("black", f, (a - 0.02, a + 0.02), (4.79, 4.82), (WALL, WALL + 0.17))
         b.quad("uplight", c + (0.0, 0, 0.05), c + (0.05, 0, 0.0), c - (0.0, 0, 0.05), c - (0.05, 0, 0.0))
 
 
@@ -414,11 +424,11 @@ def old_lantern(b, at):
 
 
 def street(b, lamps):
-    """Lanterns, and the light below the heads of the tall lamps, which are at `lamps`."""
+    """Lanterns, and the bowls of glass below the heads of the tall lamps, which are at `lamps`."""
     for at in OLD_LANTERNS:
         old_lantern(b, at)
     for p in lamps:
-        b.turned("lamp_head", [(0.0, -0.083), (0.19, -0.083)], p, 20)
+        b.turned("lamp_head", [(0.0, -0.20), (0.09, -0.185), (0.16, -0.145), (0.19, -0.083)], p, 20, smooth=60)
 
 
 def headlights(b, cars):
@@ -479,6 +489,14 @@ def lantern_glow(save):
     y, x = np.mgrid[0:n, 0:n] / n
     near = np.exp(-((x - 0.5) ** 2 / 0.045 + (y - 0.45) ** 2 / 0.06))
     save("lantern_glow", picture(np.repeat((0.16 + 0.84 * near)[..., None], 3, 2)), "bc7", True)
+
+
+def candle_glow(save):
+    """The light on the glass around a candle, brightest beside the flame at its rim."""
+    n = 64
+    y = (np.arange(n) + 0.5)[:, None, None] / n * 0.1
+    light = (0.22 + 0.78 * np.exp(-(((y - 0.066) / 0.022) ** 2))) * np.array([1.0, 0.92, 0.8])
+    save("candle_glow", picture(np.broadcast_to(light, (n, n, 3))), "bc7", True)
 
 
 def homes(save):
@@ -582,6 +600,26 @@ def menu(save):
     save("in_menu", im.filter(ImageFilter.GaussianBlur(1)), "bc7", True)
 
 
+def menu_case(save):
+    """The menu on paper, and the light of the lamp above it."""
+    w, h = 432, 784
+    im = Image.new("RGB", (w, h), (238, 230, 212))
+    d = ImageDraw.Draw(im)
+    d.text((w / 2, 60), "Le Merle Bavard", font=font(46, "Brush Script.ttf"), fill=(120, 16, 24), anchor="mm")
+    rng = np.random.default_rng(9)
+    y = 120
+    for k in range(26):
+        if k % 7 == 0:
+            d.text((w / 2, y + 8), ("Entrées", "Plats", "Desserts", "Boissons")[k // 7], font=font(26, "Didot.ttc"), fill=(40, 34, 30), anchor="mm")
+        else:
+            d.rectangle([40, y + 4, 40 + rng.uniform(150, 280), y + 9], fill=(92, 84, 76))
+            d.rectangle([w - 70, y + 4, w - 42, y + 9], fill=(92, 84, 76))
+        y += 25
+    save("menu_case", im, "bc7", True)
+    down = np.exp(-np.linspace(0, 1, h) * 1.4)[:, None, None]
+    save("menu_case_lit", picture((np.asarray(im).astype(np.float32) / 255) ** 2.2 * down), "bc7", True)
+
+
 def lit_signs(save):
     """The pictures of signs again, as the light that comes through them."""
 
@@ -593,4 +631,4 @@ def lit_signs(save):
     honore_textures.signs(keep)
 
 
-ALL = (tiles, grid, lantern_glow, homes, shops, bus_inside, menu, lit_signs)
+ALL = (tiles, grid, lantern_glow, candle_glow, homes, shops, bus_inside, menu, menu_case, lit_signs)

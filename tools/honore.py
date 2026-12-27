@@ -775,7 +775,7 @@ def furniture(s):
     ):
         s.add(f"{drink or 'empty'}_{kind}_{size}", lambda: glass_model(kind, drink, size), (x, place, z), 0)
     s.prop("satchel", (1.47, 0.57, -3.36), 80, paint={"": {"color": (0.45, 0.36, 0.32)}}, size=0.62)
-    s.prop("phone", tuple(honore_people.seen(1562, 972, -3.40)), 60)
+    s.prop("phone", tuple(honore_people.seen(1562, 972, -3.40)), 60, paint=honore_night.PHONE)
     s.prop("coat_leather", (0.25, 0.24, -3.04), 68, name="coat_black", paint={"": {"color": (0.05, 0.05, 0.06)}}, size=0.75)
     s.prop("coat_denim", (0.40, 0.18, -5.20), 72, name="coat_navy", paint={"": {"color": (0.10, 0.13, 0.32)}})
 
@@ -1017,6 +1017,8 @@ class Scene:
                 if m["name"].endswith(key):
                     pbr["baseColorFactor"] = [*x.get("color", pbr["baseColorFactor"][:3]), 1.0]
                     pbr["metallicFactor"], pbr["roughnessFactor"] = x.get("metal", pbr["metallicFactor"]), x.get("rough", pbr["roughnessFactor"])
+                    if "glow" in x:
+                        m |= {"emissiveFactor": list(x["glow"]), "extras": {"shines": x["shines"]}}
             mine["materials"].append(m)
         mesh = json.loads(json.dumps(g["meshes"][g["nodes"][0]["mesh"]]))
         for p in mesh["primitives"]:
