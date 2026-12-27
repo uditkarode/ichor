@@ -19,7 +19,8 @@ import ufbx
 from PIL import Image, ImageChops, ImageDraw
 from scipy import ndimage
 
-from pack import Gltf, tangents, to_dds
+import hair
+from pack import Gltf, put, tangents, to_dds
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CACHE = ROOT / "assets/cache/rocketbox"
@@ -51,8 +52,7 @@ def fetch(path):
     to = CACHE / path.split("/")[-1]
     if not to.exists():
         with urllib.request.urlopen(SOURCE + urllib.parse.quote(path), timeout=300) as r:
-            data = r.read()
-        to.write_bytes(data)
+            put(to, r.read())
     return to
 
 
@@ -61,7 +61,7 @@ def download(people):
     listing = CACHE / "tree.json"
     if not listing.exists():
         with urllib.request.urlopen(TREE, timeout=60) as r:
-            listing.write_bytes(r.read())
+            put(listing, r.read())
     paths = [x["path"] for x in json.loads(listing.read_text())["tree"] if x["type"] == "blob"]
     want = [p for p in paths if p.startswith("Assets/Avatars/") and p.split("/")[3] in people and p.endswith((".fbx", ".tga"))]
     clips = "Assets/Animations/all_animations_max_motextr_"
@@ -435,6 +435,7 @@ def main():
         jobs += [pool.submit(clip, n) for n in MOVES + STAYS if not (OUT / "clips" / f"{n}.gltf").exists()]
         for j in jobs:
             print(j.result(), flush=True)
+    hair.main(people)
 
 
 if __name__ == "__main__":

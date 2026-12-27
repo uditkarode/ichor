@@ -68,6 +68,12 @@ float random(INOUT(uint) rng) {
     uint w = ((rng >> ((rng >> 28) + 4u)) ^ rng) * 277803737u;
     return float(((w >> 22) ^ w) >> 8) * (1.0f / 16777216.0f);
 }
+// Two numbers for each frame that fill the square between 0 and 1 evenly over time, from another place in it for each pixel:
+// the steps of Roberts 2018, "The Unreasonable Effectiveness of Quasirandom Sequences".
+float2 steady2(uint2 p, uint frame, uint salt) {
+    uint a = random_seed(p, 0u, salt), b = hash1(a);
+    return float2(float((a + frame * 3242174889u) >> 8), float((b + frame * 2447445414u) >> 8)) * (1.0f / 16777216.0f);
+}
 float2 random2(INOUT(uint) rng) { float a = random(rng); return float2(a, random(rng)); }
 
 float2 sample_disk(float2 u) {

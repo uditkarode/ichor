@@ -65,6 +65,10 @@ namespace ichor.scene
     @std.Json(rename: "thicknessFactor") thickness: f64 = 0.0
     @std.Json(rename: "attenuationDistance") distance: f64 = 0.0
 }
+@derive(std.Json) priv struct GCoat {
+    @std.Json(rename: "clearcoatFactor") factor: f64 = 0.0
+    @std.Json(rename: "clearcoatRoughnessFactor") roughness: f64 = 0.0
+}
 @derive(std.Json) priv struct GIndex { ior: f64 = 1.5 }
 @derive(std.Json) priv struct GThin { @std.Json(rename: "diffuseTransmissionFactor") factor: f64 = 0.0 }
 @derive(std.Json) priv struct GStrength { @std.Json(rename: "emissiveStrength") strength: f64 = 1.0 }
@@ -74,6 +78,7 @@ namespace ichor.scene
     @std.Json(rename: "KHR_materials_volume") volume: Option<GVolume>
     @std.Json(rename: "KHR_materials_ior") index: Option<GIndex>
     @std.Json(rename: "KHR_materials_diffuse_transmission") thin: Option<GThin>
+    @std.Json(rename: "KHR_materials_clearcoat") coat: Option<GCoat>
     @std.Json(rename: "KHR_materials_emissive_strength") strength: Option<GStrength>
 }
 @derive(std.Json) priv struct GMaterial {
@@ -122,6 +127,9 @@ namespace ichor.scene
 /// A file with its buffers.
 priv struct Opened { g: GFile, files: Vec<std.bytes.Bytes>, dir: str }
 
+/// How rough varnish and gloss paint are that a brush has laid on wood.
+priv const VARNISH_ROUGHNESS: f32 = 0.07
+
 /// The least that the base color of leaves is scaled by.
 priv const DARKEST_LEAF: f32 = 0.22
 
@@ -165,6 +173,7 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
     out.emissive_texture = use_texture(mut s, g, dir, m.emissive_texture, true)
     if m.extras is .Some(e) {
         if e.layer == "hair" { out.flags |= MATERIAL_HAIR }
+        if e.layer == "strands" { out.flags |= MATERIAL_HAIR | MATERIAL_STRANDS }
         if e.layer == "eyes" { out.flags |= MATERIAL_EYE }
         out.strand_texture = use_texture(mut s, g, dir, e.strands, false)
         if e.layer == "head" || e.layer == "body" { out.flags |= MATERIAL_PERSON }
@@ -181,6 +190,10 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
         }
         if e.thin is .Some(x) { if x.factor > 0.0 { out.flags |= MATERIAL_CLOTH } }
         if e.strength is .Some(x) { out.emissive = out.emissive.scale(x.strength.to_f32()) }
+        if e.coat is .Some(x) {
+            out.coat = x.factor.to_f32()
+            out.coat_roughness = x.roughness.to_f32()
+        }
         if e.transmission is .Some(t) {
             if t.factor > 0.0 {
                 out.flags |= MATERIAL_GLASS
@@ -196,6 +209,10 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
     let shines = if m.extras is .Some(e) { e.shines.clone() } else { "" }
     if shines == "dims" { out.flags |= MATERIAL_SIGN }
     if shines == "night" { out.flags |= MATERIAL_LANTERN } else { out.emissive = out.emissive.scale(lamp_gain(m.name, out.emissive_texture != NO_TEXTURE)) }
+    if is_varnished(m.name) {
+        out.coat = 1.0
+        out.coat_roughness = VARNISH_ROUGHNESS
+    }
     if !spec_gloss {
         let p = m.metal_rough ?? GMetalRough {}
         out.flags |= MATERIAL_METAL_ROUGH
@@ -244,17 +261,15 @@ priv fn vertices(mut s: Scene, g: GFile, files: [std.bytes.Bytes], a: GAttribute
     let (pb, pa, ps) = place(g, a.position, 12)
     let (nb, na, ns) = if a.normal is .Some(i) { place(g, i, 12) } else { (0u64, 0u64, 0u64) }
     let (tb, ta, ts) = if a.tangent is .Some(i) { place(g, i, 16) } else { (0u64, 0u64, 0u64) }
-    let (ub, ua, us) = if a.uv is .Some(i) { place(g, i, 8) } else { (0u64, 0u64, 0u64) }
+    let coords: Vec<f32> = if a.uv is .Some(i) { numbers(g, files, i, 2) } else { [] }
     let p = files[pb].view_of()
     let nn = files[nb].view_of()
     let tt = files[tb].view_of()
-    let uu = files[ub].view_of()
     for i in 0..n {
         let normal = if ns == 0 { math.Vec3.Y } else { math.Vec3.new(f(nn, na + i * ns), f(nn, na + i * ns + 4), f(nn, na + i * ns + 8)) }
         let tangent = if ts == 0 { math.Vec3.X } else { math.Vec3.new(f(tt, ta + i * ts), f(tt, ta + i * ts + 4), f(tt, ta + i * ts + 8)) }
         let side = if ts == 0 { 1.0 } else { f(tt, ta + i * ts + 12) }
-        let u = if us == 0 { 0.0 } else { f(uu, ua + i * us) }
-        let v = if us == 0 { 0.0 } else { f(uu, ua + i * us + 4) }
+        let (u, v): (f32, f32) = if coords.len() == 0 { (0.0, 0.0) } else { (coords[i * 2], coords[i * 2 + 1]) }
         s.add_vertex(math.Vec3.new(f(p, pa + i * ps), f(p, pa + i * ps + 4), f(p, pa + i * ps + 8)), normal, tangent, side, u, v)
     }
 }
@@ -554,6 +569,17 @@ pub fn Scene.add_gltf(mut s: Scene, path: str) needs { std.sys.Fs } fails { std.
         }
         for c in node.children { todo.push((c, world, index)) }
     }
+}
+
+test "texture coordinates may be shorts" {
+    let b = std.bytes.Bytes.new()
+    for x in [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0] { b.push_u32_le(x.to_bits()) }
+    for x in [0u16, 65535, 13107, 52428] { b.push_u16_le(x) }
+    let g = GFile { views: [GView { buffer: 0 }, GView { buffer: 0, offset: 24 }], accessors: [GAccessor { view: 0, component: 5126, count: 2 }, GAccessor { view: 1, component: COMPONENT_U16, count: 2 }] }
+    let s = Scene.new()
+    vertices(mut s, g, [b], GAttributes { position: 0, normal: .None, tangent: .None, uv: .Some(1), joints: .None, weights: .None })
+    let c: Vec<f32> = [f32.from_bits(s.attributes[i]) for i in [2u64, 3, 6, 7]]
+    assert c[0] == 0.0 && c[1] == 1.0 && (c[2] - 0.2).abs() < 1.0e-5 && (c[3] - 0.8).abs() < 1.0e-5
 }
 
 test "a light says when it shines, and strings have warm white bulbs" {

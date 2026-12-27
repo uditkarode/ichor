@@ -45,7 +45,7 @@ KERNEL(show_view) {
     float2 uv = (float2(px) + 0.5f) / F.size_out;
     uint2 at = min(uint2(uv * F.size), uint2(F.size) - 1u);
     float3 c = float3(0.0f);
-    if (push.a == VIEW_INPUT) c = develop(F, tex_read(F.color, at).rgb);
+    if (push.a == VIEW_INPUT) c = develop(F, tex_read(F.color, at).rgb + tex_read(F.shine, at).rgb);
     if (push.a == VIEW_DEPTH) c = float3(saturate(log2(max(F.near / max(tex_read(F.depth, at).x, 1e-6f), 0.1f)) * 0.1f + 0.3f));
     if (push.a == VIEW_NORMAL) c = tex_read(F.normal, at).xyz * 0.5f + 0.5f;
     if (push.a == VIEW_DIFFUSE) c = sqrt(tex_read(F.diffuse, at).rgb);
@@ -58,12 +58,14 @@ KERNEL(show_view) {
     tex_write(F.display_out, px, float4(saturate(c), 1.0f));
 }
 
-// Adds up the traced images before the denoiser, whose average shows what the paths get wrong.
+// Adds up the traced images before the denoiser, whose average shows what the paths get wrong. With a `push.a` of 1 it adds up
+// those after it.
 KERNEL(add_input) {
     uint2 at = min(uint2((float2(px) + 0.5f) / F.size_out * F.size), uint2(F.size) - 1u);
     float4 before = F.sample_index == 0u ? float4(0.0f) : tex_read(F.accumulated, px);
     float4 fog = tex_read(F.overlay, at);
-    tex_write(F.accumulated, px, before + float4(tex_read(F.color, at).rgb * (1.0f - fog.a) + fog.rgb, 1.0f));
+    float3 now = push.a == 1u ? tex_read(F.linear, px).rgb : (tex_read(F.color, at).rgb + tex_read(F.shine, at).rgb) * (1.0f - fog.a) + fog.rgb;
+    tex_write(F.accumulated, px, before + float4(now, 1.0f));
 }
 
 KERNEL_LINE(exposure_clear) { F.histogram[px.x] = 0u; }
@@ -87,7 +89,7 @@ float3 light_color(FRAME) {
     float3 sum = float3(0.0f);
     for (int i = 0; i < 16 * 9; i++) {
         float2 uv = (float2(float(i % 16), float(i / 16)) + 0.5f) / float2(16.0f, 9.0f);
-        // `shade` has made the guides darker by the fourth number.
+        // `shade` has made the guide darker by its fourth number.
         float4 guide = tex_clamp(F.diffuse, uv);
         float3 own = guide.rgb / max(guide.a, 1e-3f);
         if (min(own.x, min(own.y, own.z)) < 0.01f) continue;
@@ -116,10 +118,11 @@ float3 camera_white(float3 light, float balance, float day) {
 }
 
 // Exposes in part for the average of the picture and in part for its light parts, which in photographs of streets are about
-// equally bright, by day, in shade and in rain.
+// equally bright, by day, in shade and in rain. By day the average counts more, so that a sunlit wall leaves the shade light.
 KERNEL_LINE(exposure_resolve) {
+    float day = smoothstep(5.0f, 2.0f, log2(max(F.state[0].exposure, 1e-9f)));
     float3 light = light_color(F);
-    float3 white = camera_white(clamp(light, float3(0.1f), float3(8.0f)), F.balance, smoothstep(5.0f, 2.0f, log2(max(F.state[0].exposure, 1e-9f))));
+    float3 white = camera_white(clamp(light, float3(0.1f), float3(8.0f)), F.balance, day);
     white /= luminance(white);
     if (luminance(F.fixed_white) > 0.0f) white = F.fixed_white;
     F.state[0].white = packed_float3(F.reset != 0u || luminance(F.fixed_white) > 0.0f ? white : mix(float3(F.state[0].white), white, 1.0f - exp(-F.delta_time * 2.0f)));
@@ -138,9 +141,9 @@ KERNEL_LINE(exposure_resolve) {
     // Cameras give flat scenes more contrast and hold it back between sun and shade.
     float steep = F.contrast * clamp(pow(2.8f / max(bright - ev, 1.0f), 0.35f), 0.95f, 1.25f), fast = 1.0f - exp(-F.delta_time * 2.0f);
     F.state[0].contrast = F.reset != 0u ? steep : mix(F.state[0].contrast, steep, fast);
-    float target_ = exp2(mix(-2.7f - ev, 0.1f - bright, 0.5f) + F.exposure_bias);
+    float target_ = exp2(mix(-2.45f - ev, 0.35f - bright, mix(0.5f, 0.3f, day)) + F.exposure_bias);
     // Night stays darker than day: below the light of a day in shade the target follows only in part.
-    target_ *= exp2(clamp(ev, -8.0f, 0.0f) * 0.1f);
+    target_ *= exp2(clamp(ev, -8.0f, 0.0f) * 0.13f);
     float now = F.state[0].exposure;
     F.state[0].exposure_before = now;
     if (F.fixed_exposure > 0.0f) { F.state[0].exposure = F.fixed_exposure; return; }

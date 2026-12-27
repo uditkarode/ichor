@@ -32,6 +32,8 @@ pub const MATERIAL_SOLID: u32 = 8192
 pub const MATERIAL_TWO_SIDED: u32 = 16384
 /// Wood under gloss paint.
 pub const MATERIAL_PAINT: u32 = 32768
+/// Hair as ribbons, whose tangents run along the strands. It is `MATERIAL_HAIR` as well.
+pub const MATERIAL_STRANDS: u32 = 65536
 /// Signs that are bright enough for the day, and dim themselves at night.
 pub const MATERIAL_SIGN: u32 = 131072
 
@@ -56,6 +58,9 @@ pub const MATERIAL_SIGN: u32 = 131072
     pub stones: u32 = NO_TEXTURE
     pub flags: u32 = 0
     pub dye: Dye = Dye {}
+    /// How much of a layer of clear varnish is on it, from 0 to 1, and how rough that is.
+    pub coat: f32 = 0.0
+    pub coat_roughness: f32 = 0.0
 }
 
 /// What the clothes and the hair of a person are dyed with: factors for each color up to 4, and how much of their own color

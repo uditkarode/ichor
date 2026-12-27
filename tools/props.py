@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12,<3.14"
-# dependencies = ["etcpak==0.9.15", "meshoptimizer==0.2.30a0", "pillow", "numpy", "scipy"]
+# dependencies = ["etcpak==0.9.15", "meshoptimizer==0.2.30a0", "numba", "ufbx==0.0.13", "pillow", "numpy", "scipy"]
 # ///
 """Collects the things that people leave on tables and in streets, in assets/props.
 
@@ -12,6 +12,7 @@ is not the one listed here is refused.
 import concurrent.futures as futures
 import ctypes
 import hashlib
+import importlib
 import io
 import json
 import math
@@ -31,7 +32,7 @@ from scipy import ndimage, stats
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import glassware  # noqa: E402
-from pack import Gltf, tangents, to_dds  # noqa: E402
+from pack import Gltf, put, tangents, to_dds  # noqa: E402
 
 CACHE = ROOT / "assets/cache/props"
 OUT = ROOT / "assets/props"
@@ -46,11 +47,13 @@ CC0, CC_BY = "CC0", "CC BY 4.0"
 class Look:
     """What a part is made of. `kind` is solid, holes, cover (a coverage, for decals) or glass. Glass is a thin pane, unless
     `depth` says how many meters of it give light its color. `index` is its index of refraction, and `around` that of what is
-    on the other side of its surface."""
+    on the other side of its surface. `coat` is the roughness of a layer of clear varnish on top. `thin` lets light through
+    to the other side, as cloth and opal glass do, and `glow` is the light of a lamp behind it."""
 
-    def __init__(self, name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, kind="solid", color=None, orm=None, normal=None, two=False, depth=0.0, index=1.5, around=1.0):
+    def __init__(self, name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, kind="solid", color=None, orm=None, normal=None, two=False, depth=0.0, index=1.5, around=1.0, coat=None, thin=0.0, glow=None):
         self.name, self.base, self.rough, self.metal, self.kind = name, tuple(base), rough, metal, kind
-        self.color, self.orm, self.normal, self.two, self.depth, self.index, self.around = color, orm, normal, two, depth, index, around
+        self.color, self.orm, self.normal, self.two, self.depth, self.index, self.around, self.coat = color, orm, normal, two, depth, index, around, coat
+        self.thin, self.glow = thin, glow
 
 
 class Part:
@@ -68,7 +71,7 @@ def fetch(name, urls, sha):
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
             with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "asset-fetch/1.0"}), timeout=600) as r:
-                path.write_bytes(r.read())
+                put(path, r.read())
         paths.append(path)
     got = hashlib.sha256(b"".join(p.read_bytes() for p in paths)).hexdigest()
     if sha != got:
@@ -290,10 +293,10 @@ def fitted(img, most):
     return img if list(img.size) == size else img.resize(size, Image.LANCZOS)
 
 
-def write(name, parts, most, triangles, most_off):
-    lo, hi = bounds(parts)
-    for p in parts:
-        p.pos = p.pos - [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2]
+def write(name, parts, most, triangles, most_off, centered=True):
+    if centered:
+        lo, hi = bounds(parts)
+        parts = moved(parts, -(lo[0] + hi[0]) / 2, -lo[1], -(lo[2] + hi[2]) / 2)
     parts = merged(parts)
     count = sum(len(p.tris) for p in parts)
     if triangles:
@@ -301,7 +304,7 @@ def write(name, parts, most, triangles, most_off):
     to = OUT / name
     to.mkdir(parents=True, exist_ok=True)
     g = Gltf("tools/props.py")
-    g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []}], "extensionsUsed": ["MSFT_texture_dds", "KHR_materials_ior", "KHR_materials_transmission", "KHR_materials_volume"]}
+    g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []}], "extensionsUsed": ["MSFT_texture_dds", "KHR_materials_clearcoat", "KHR_materials_diffuse_transmission", "KHR_materials_ior", "KHR_materials_transmission", "KHR_materials_volume"]}
     known = {}
 
     def texture(img, label, kind, srgb):
@@ -323,6 +326,8 @@ def write(name, parts, most, triangles, most_off):
                 made["extensions"]["KHR_materials_ior"] = {"ior": k.index}
                 made["extras"] = {"around": k.around}
         else:
+            if k.coat is not None:
+                made["extensions"] = {"KHR_materials_clearcoat": {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": k.coat}}
             if k.color is not None:
                 made["pbrMetallicRoughness"]["baseColorTexture"] = texture(k.color, f"color{i}", "bc7" if k.kind == "solid" else "bc3", True)
             if k.orm is not None:
@@ -333,6 +338,10 @@ def write(name, parts, most, triangles, most_off):
             made["alphaMode"] = {"holes": "MASK", "cover": "BLEND"}[k.kind]
         if k.two:
             made["doubleSided"] = True
+        if k.thin:
+            made.setdefault("extensions", {})["KHR_materials_diffuse_transmission"] = {"diffuseTransmissionFactor": k.thin}
+        if k.glow:
+            made["emissiveFactor"] = list(k.glow)
         g.g["materials"].append(made)
         g.g["meshes"][0]["primitives"].append({
             "attributes": {
@@ -720,6 +729,18 @@ def paint(base, rough, metal=0.0, kind="solid"):
     return change
 
 
+def varnished(coat, base=None, rough=None, metal=None):
+    """Lays clear varnish of this roughness on a look, and gives what is below it another color, roughness or metal."""
+
+    def change(look):
+        look.coat = coat
+        if base is not None:
+            look.base, look.color, look.orm = base, None, None
+        look.rough, look.metal = look.rough if rough is None else rough, look.metal if metal is None else metal
+
+    return change
+
+
 def solid(look):
     look.kind = "solid"
 
@@ -771,6 +792,18 @@ def poly_haven(name, bin_, maps, sha, by, **more):
     files = [(f"{POLY_HAVEN}gltf/1k/{name}/{name}_1k.gltf", f"{name}.gltf"), (f"{POLY_HAVEN}gltf/{bin_}/{name}/{name}.bin", f"{name}.bin")]
     files += [(f"{POLY_HAVEN}jpg/1k/{name}/{name}_{m}_1k.jpg", f"textures/{name}_{m}_1k.jpg") for m in maps]
     return Model(name.replace("_", " "), by, f"https://polyhaven.com/a/{name}", files, sha, CC0, **more)
+
+
+class Made:
+    """A prop that a function of another module makes. `uses` names the props that it has parts of. One that is `placed` keeps
+    its origin, which for clothes is that of the chair or the stool that they belong to."""
+
+    def __init__(self, module, triangles=None, uses=(), placed=False):
+        self.module, self.triangles, self.uses, self.placed = module, triangles, uses, placed
+
+    def source(self):
+        said = dict.fromkeys(f"{m.title}, by {m.by}, {m.url}" for m in (PROPS[n] for n in self.uses))
+        return f"{CC_BY} | made by tools/props.py with {'; '.join(said)}" if said else "made by tools/props.py"
 
 
 # --- The list
@@ -835,9 +868,9 @@ PROPS = {
     "coat_leather": sketchfab("7a83e42df056449cae4465039a73a691", "000-041", "9395757fb0086a49c5a098835bb76a990bd228e6ae0d148d901cd47543b992de", "nebulousflynn", "Cheap Shearling Jacket #AgisoftClothesChallenge", turn=(0, 180, 0), size=0.72, depth=0.55, triangles=14000, smooth=True),
     "coat_army": sketchfab("730e9269cdb647f1898b2b87190d6b4e", "000-083", "e9a1c84ec9ccfed6ba88d1d09e5a86ae0b352ef838ac7ca2ded276180690b8c7", "csheffield", "REAL Army Jacket", turn=(0, 180, 0), size=0.72, depth=0.55, triangles=14000, smooth=True),
     "coat_denim": sketchfab("4348be24475c45dd9a5bdf6e62ba7ebc", "000-039", "7c6c9651013166e0d6b6fea2ff28f40bf88f15e34465e78591433ea6ef52e918", "Sircher", "Jeans Jacket #AgisoftClothesChallenge", turn=(0, 180, 0), size=0.66, depth=0.75, triangles=14000, smooth=True),
-    "car_red": sketchfab("66aa00a8fd2c44498d1541c399df3673", "000-029", "f6972787f09dffce285312dba9c150fa2c3bb7e4469c84ad36d99ac7250441ea", "NissanFR", "- NISSAN MICRA -", size=3.99, turn=(0, -90, 0), drop="ground_occlu", triangles=45000, most=512, off=0.004, looks={"material": paint((0.42, 0.006, 0.012), 0.06), "Glass|Glass_Tinted": pane((0.42, 0.46, 0.44)), "Light.*": pane((0.85, 0.85, 0.85)), "GlassClear": pane(CLEAR), "alloy": paint((0.45, 0.45, 0.46), 0.3, 1.0)}),
-    "car_dark": sketchfab("8171332b39be45e896a7fdf3c3e66354", "000-060", "cc53aa1b3b673227ca1fde1a503df9a2a31ab083d654038e4a689d72dac9b8df", "nickbroad", "Golf R32", size=4.15, turn=(0, 180, 0), triangles=50000, most=1024, off=0.004, looks={"FrontBumper": paint((0.01, 0.01, 0.011), 0.4), "Paint2?": paint((0.012, 0.014, 0.018), 0.07), "Glass|GlassHeater": pane((0.4, 0.44, 0.42)), "GlassTinted": pane((0.25, 0.27, 0.26)), "GlassHeadlight": pane((0.9, 0.9, 0.9)), "GlassTaillight": pane((0.6, 0.02, 0.02)), "GlassTaillightAmber": pane((0.7, 0.25, 0.02)), "License.*": with_plate("DK-418-RN", (0, 0.4, 1, 0.6), FLIP)}),
-    "van_white": sketchfab("5c0007c0c6ed4d298b8c80646efa09d2", "000-032", "d16b32f3e47dc8716217c46dee08b6afc8b38bb430d06f260b28344375d1b6ec", "ProPolyModels", "Suzuki Carry Minivan", size=3.25, turn=(0, -135, 0), triangles=45000, off=0.004, looks={"S_Boya": paint((0.8, 0.8, 0.78), 0.12), "Material_326": pane((0.3, 0.33, 0.32)), "Zemin": with_plate("BX-902-QM", (0.01, 0.553, 0.71, 0.78), MIRROR)}),
+    "car_red": sketchfab("66aa00a8fd2c44498d1541c399df3673", "000-029", "f6972787f09dffce285312dba9c150fa2c3bb7e4469c84ad36d99ac7250441ea", "NissanFR", "- NISSAN MICRA -", size=3.99, turn=(0, -90, 0), drop="ground_occlu", triangles=45000, most=512, off=0.004, looks={"material": varnished(0.03, (0.42, 0.006, 0.012), 0.5, 0.0), "Glass|Glass_Tinted": pane((0.42, 0.46, 0.44)), "Light.*": pane((0.85, 0.85, 0.85)), "GlassClear": pane(CLEAR), "alloy": paint((0.45, 0.45, 0.46), 0.3, 1.0)}),
+    "car_dark": sketchfab("8171332b39be45e896a7fdf3c3e66354", "000-060", "cc53aa1b3b673227ca1fde1a503df9a2a31ab083d654038e4a689d72dac9b8df", "nickbroad", "Golf R32", size=4.15, turn=(0, 180, 0), triangles=50000, most=1024, off=0.004, looks={"FrontBumper": paint((0.01, 0.01, 0.011), 0.4), "Paint2?": varnished(0.03, (0.012, 0.014, 0.018), 0.5, 0.0), "Glass|GlassHeater": pane((0.4, 0.44, 0.42)), "GlassTinted": pane((0.25, 0.27, 0.26)), "GlassHeadlight": pane((0.9, 0.9, 0.9)), "GlassTaillight": pane((0.6, 0.02, 0.02)), "GlassTaillightAmber": pane((0.7, 0.25, 0.02)), "License.*": with_plate("DK-418-RN", (0, 0.4, 1, 0.6), FLIP)}),
+    "van_white": sketchfab("5c0007c0c6ed4d298b8c80646efa09d2", "000-032", "d16b32f3e47dc8716217c46dee08b6afc8b38bb430d06f260b28344375d1b6ec", "ProPolyModels", "Suzuki Carry Minivan", size=3.25, turn=(0, -135, 0), triangles=45000, off=0.004, looks={"S_Boya": varnished(0.04, (0.8, 0.8, 0.78), 0.5, 0.0), "Material_326": pane((0.3, 0.33, 0.32)), "Zemin": with_plate("BX-902-QM", (0.01, 0.553, 0.71, 0.78), MIRROR)}),
     "bicycle": sketchfab("99d6dce2e49e4ba185ac108ab044524d", "000-054", "ea89f5da6545ea57e4e14fc4e267e15e2a198c5a37f0bec470100b0b24f47e06", "oksana_grym", "Bike Ardis Verona 28\"", size=1.8, triangles=35000, most=1024, off=0.0015),
     "racing_bicycle": sketchfab("223901fe94de4d55b6324e7d7e273469", "000-115", "1a962b683f4b776d56a9a5a12d55e9a1461e7bc0685918c056b8789e0c7b5b8a", "topfrank2013", "Racing Bicycle", size=1.68, turn=(0, 180, 0), triangles=40000, off=0.0015),
     "moped": sketchfab("bb7549d851784b238b917ade58dad1c5", "000-047", "84597451be90ca37caff5a47064464c16f7abb36fed20c8f669b49acb5d03b17", "kird3rf", "Moped - Vespa Piaggio Bravo", size=1.7, triangles=40000, looks={"Main": solid}, off=0.0015),
@@ -849,6 +882,33 @@ PROPS = {
     "box": poly_haven("cardboard_box_01", "4k", MAPS, "0896669db1c39e463a9c7b604541662dec293b7e89208a558f999c58c25b842f", "Rahul Chaudhary"),
     "box_open": sketchfab("c4e96709c1c9469bace0dceec55ae608", "000-079", "d355b00d192b0afdb0f69c1ab4b8bd6c02443c86dc5085682f80fa396ac0bf57", "ArtDmitriyK", "Cardboard Box", size=0.48, triangles=1500),
     "bin_bag": poly_haven("trashbag", "8k", MAPS, "6ecc9cbd8c0df34087f1cc045267fe0a86dee4fcfd3ada751e2d46ab45dc871c", "Benny Weimer"),
+    "bread_basket": Made("tableware", 24000, ("bread",)),
+    "pizza_eaten": Made("tableware", uses=("pizza",)),
+    "pizza_plate": Made("tableware", uses=("pizza", "fork")),
+    "steak_frites": Made("tableware", uses=("steak", "fork")),
+    "place_setting": Made("tableware", uses=("fork",)),
+    "ashtray": Made("tableware"),
+    "mustard_pot": Made("tableware", uses=("spoon",)),
+    "sauce_jar": Made("tableware"),
+    "pepper_mill": Made("tableware"),
+    "bill": Made("tableware"),
+    "tray": Made("tableware"),
+    "tray_used": Made("tableware", uses=("espresso", "cappuccino")),
+    "sunglasses_folded": Made("tableware", uses=("sunglasses",)),
+    "bag_suede": Made("clothes", 14000),
+    "bag_canvas": Made("clothes", 16000),
+    "cardigan": Made("clothes", 36000, placed=True),
+    "jacket_navy": Made("clothes", 36000, placed=True),
+    "jacket_beige": Made("clothes", 30000, placed=True),
+    "coat_wool": Made("clothes", 32000, placed=True),
+    "scarf": Made("clothes", 20000, placed=True),
+    "sweatshirt": Made("clothes", 32000, placed=True),
+    "heater": Made("street_things", placed=True),
+    "heater_bars": Made("street_things", placed=True),
+    "lamp_arm": Made("street_things", placed=True),
+    "lamp_arm_bare": Made("street_things", placed=True),
+    "sign_post": Made("street_things", placed=True),
+    "folding_bike": Made("street_things", placed=True),
 }
 
 
@@ -857,6 +917,10 @@ def make(name):
     if isinstance(prop, Model):
         size, count = write(name, prop.parts(), prop.most, prop.triangles, prop.off)
         source = f"{prop.license} | {prop.title}, by {prop.by}, {prop.url}"
+    elif isinstance(prop, Made):
+        parts = getattr(importlib.import_module(prop.module), name)()
+        size, count = write(name, parts, 1024, prop.triangles, 0.0015, not prop.placed)
+        source = prop.source()
     else:
         size, count = write(name, prop(), 1024, None, 0.0)
         source = PICTURES.get(name, "made by tools/props.py")
