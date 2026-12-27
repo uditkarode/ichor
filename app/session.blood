@@ -245,7 +245,12 @@ pub fn Session.head(s: Session) -> ichor.sound.Head { ichor.sound.Head { at: s.r
 
 /// Moves the world on by `seconds` and draws it.
 pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
-    s.live(seconds)?
+    let left = seconds
+    while left > ichor.motion.LONGEST {
+        s.live(ichor.motion.LONGEST)?
+        left -= ichor.motion.LONGEST
+    }
+    s.live(left)?
     s.hearing.update(s.motion, s.r.camera.eye, seconds, 1000, TRACE_NS)
     s.frames += 1
     s.fit()?
@@ -644,7 +649,8 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         }
         "step" => {
             let n = w.count("frames", 1, MOST_FRAMES)?
-            let dt = std.f32.max(w.number("seconds", 1.0 / 60.0)?, 0.0)
+            let dt = w.number("seconds", 1.0 / 60.0)?
+            let _ = s.frames_in(dt)?
             for _ in 0..n { s.advance(dt)? }
             s.put_state(mut j)
         }
