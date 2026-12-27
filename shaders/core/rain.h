@@ -1,4 +1,4 @@
-// Rain: what it meets on its way down, how drops bend light, and the rings that they leave on water.
+// Rain: what it meets on its way down, how drops bend light, and where they land.
 
 // The map of roofs holds the height of what rain meets first, for each place that it would reach at the height zero. Its
 // texels repeat across the world, and those around the camera count.
@@ -61,28 +61,16 @@ Landing last_landing(FRAME, int2 cell, float size) {
     return l;
 }
 
-// The rings that they leave on water.
+// The rings that they leave on water, which run outwards and fade.
 #define RING_CELL 0.16f
+#define RING_LASTS 0.6f
 #define RING_SPEED 0.28f
-#define RING_WAVE 0.022f
+#define RING_WAVE 0.028f
+// The mean square of the water's slope under rain as strong as it gets.
+#define RAIN_SLOPES 0.002f
 
-// The slope of the water at `p`. `wide` is the size of a pixel on it, and `lost` the mean square of the slopes that are too
-// fine for that.
-float2 rings(FRAME, float2 p, float wide, OUT(float) lost) {
-    float2 slope = float2(0.0f);
-    float shown = saturate(1.6f - wide * 1.6f / RING_WAVE);
-    lost = 0.002f * F.rain * (1.0f - shown * shown);
-    if (shown <= 0.0f) return slope;
-    int2 cell = int2(floor(p / RING_CELL));
-    for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
-            Landing l = last_landing(F, cell + int2(x, y), RING_CELL);
-            if (!l.lands || l.age > 0.6f) continue;
-            float2 d = p - l.at;
-            float r = length(d), behind = l.age * RING_SPEED - r;
-            float crest = exp(-sq((behind - RING_WAVE * 0.5f) / (RING_WAVE * 0.9f))) * exp(-5.0f * l.age) * smoothstep(0.0f, 0.01f, r);
-            slope += d * (sin(TAU / RING_WAVE * behind) * crest / max(r, 1e-4f));
-        }
-    }
-    return slope * (0.32f * shown);
+// How steep the water is at the distance `r` from where a drop landed, along the way from there.
+float ring_slope(float r, float age) {
+    float behind = age * RING_SPEED - r, crest = exp(-sq((behind - RING_WAVE * 0.5f) / (RING_WAVE * 0.9f)) - 5.0f * age);
+    return 0.17f * sin(TAU / RING_WAVE * behind) * crest * smoothstep(0.0f, 0.01f, r);
 }

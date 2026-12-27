@@ -90,11 +90,5 @@ void soak(FRAME, INOUT(Surface) s) {
     s.roughness = mix(mix(s.roughness, max(s.roughness * 0.45f, 0.08f), F.wet), 0.03f, pool);
     s.f0 = mix(s.f0, float3(0.025f), max(pool, F.wet * 0.5f));
     s.n = normalize(mix(s.n, s.ng, pool * 0.985f));
-    if (F.rain <= 0.0f) return;
-    float3 way = s.p - F.camera_position;
-    float far_ = length(way), lost;
-    float2 slope = rings(F, s.p.xz, far_ * F.pixel_angle / sqrt(max(abs(dot(way, s.ng)) / far_, 0.1f)), lost);
-    float water = max(pool, F.wet * 0.3f);
-    s.n = normalize(s.n - float3(slope.x, 0.0f, slope.y) * water);
-    s.roughness = sqrt(sqrt(sq(sq(s.roughness)) + 2.0f * lost * water * water));
+    s.roughness = sqrt(sqrt(sq(sq(s.roughness)) + 2.0f * RAIN_SLOPES * F.rain * sq(max(pool, F.wet * 0.3f))));
 }

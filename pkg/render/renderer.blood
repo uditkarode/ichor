@@ -78,13 +78,13 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 61] = [
+priv const KERNELS: [str; 62] = [
     "bend_figures", "sway_leaves", "sway_cloth", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
     "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "shade",
     "find_fog", "smooth_fog", "cover_fog", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture", "open_shutter",
-    "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips",
+    "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings",
     "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "seek",
 ]
 
@@ -148,7 +148,7 @@ priv const RAIN_BOXES: [(f32, f32, f32); 3] = [(5.0, 1.0, 6.0), (10.0, 1.5, 6.0)
 /// How many drops one stands for, as in `shaders/passes/rain.h`.
 priv const RAIN_STANDS_FOR: f32 = 20.0
 /// Squares of cells on the ground that show the splashes of drops: the size of a cell in meters, and how many are along a
-/// side. Those of 0.16 meters go with the rings on water.
+/// side. The first ones go with the rings on water.
 priv const SPLASHES: [(f32, u32); 2] = [(0.16, 80), (0.09, 112)]
 /// The part of the map of roofs that drips, in texels along a side.
 priv const DRIPS_SIDE: u32 = 128
@@ -1029,6 +1029,8 @@ priv fn Renderer.finish_picture(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu 
         }
         for x in SPLASHES { groups[0].push(Task { name: "draw_splashes", push: [x.0.to_bits(), x.1, 0, 0], over: .Threads { width: x.1, height: x.1 } }) }
         groups[0].push(Task { name: "draw_drips", push: [0, DRIPS_SIDE, 0, 0], over: .Threads { width: DRIPS_SIDE, height: DRIPS_SIDE } })
+        // The rings read the second of the smaller pictures.
+        groups[2].push(task("draw_rings", r.input_width, r.input_height))
     }
     groups[1].push(task("exposure_count", r.settings.width / 4, r.settings.height / 4))
     groups[BLOOM_LEVELS.to_u64()].push(task("exposure_resolve", 1, 1))

@@ -5,9 +5,14 @@
 KERNEL(find_roofs) {
     int2 texel = int2(int(px.x), int(px.y * push.a + push.b)), middle = roof_texel(rain_foot(F, F.camera_position));
     float2 foot = (float2(middle + ((texel - middle + ROOF_SIDE / 2) & (ROOF_SIDE - 1)) - ROOF_SIDE / 2) + 0.5f) * ROOF_STEP;
-    float3 from = rain_point(F, foot, ROOF_TOP), way = normalize(F.rain_way);
+    Ray r;
+    r.origin = rain_point(F, foot, ROOF_TOP);
+    r.dir = normalize(F.rain_way);
+    r.t_min = 0.0f;
+    r.t_max = 1e6f;
+    uint rng = 0u;
     Hit h;
-    float height = trace_bounce(F, from, way, h) ? ROOF_TOP + way.y * h.t : NO_ROOF;
+    float height = trace_closest(F, r, MASK_SOLID | MASK_GLASS | MASK_PROXY, rng, h) ? ROOF_TOP + r.dir.y * h.t : NO_ROOF;
     tex_write(F.roofs_out, uint2(texel), float4(height));
 }
 
@@ -29,8 +34,8 @@ float3 light_in_drops(FRAME, float3 p, float3 dir, INOUT(uint) rng) {
 #define RAIN_MEMORY 32.0f
 
 // Gathers the light for drops in cells in front of the camera, and averages it over time, or begins anew for `push.a` of one.
-// The fourth number says how much is
-// known about a cell, and the others are scaled by it, so that reads between cells pass over the empty ones.
+// The fourth number says how much is known about a cell, and the others are scaled by it, so that reads between cells pass
+// over the empty ones.
 KERNEL(light_rain) {
     uint3 cell = uint3(px.x, px.y % uint(RAIN_HIGH), px.y / uint(RAIN_HIGH));
     float3 size = float3(RAIN_ACROSS, RAIN_HIGH, RAIN_DEEP), middle = (float3(cell) + 0.5f) / size;
@@ -43,12 +48,13 @@ KERNEL(light_rain) {
         if (all(was > 0.0f) && all(was < 1.0f)) old = volume_clamp(F.rain_light_before, was);
     }
     float n = old.a * RAIN_MEMORY, far_ = 0.0f;
+    // What is well known gets new light in every fourth frame.
+    if (n > 6.0f && ((px.x + 2u * (px.y & 1u) + cell.z + F.frame) & 3u) != 0u) { volume_write(F.rain_light_out, cell, old); return; }
     for (int i = 0; i < 16; i++) far_ = max(far_, F.near / max(tex_read(F.depth, uint2((float2(cell.xy) + (float2(float(i & 3), float(i >> 2)) + 0.5f) * 0.25f) / size.xy * F.size)).x, 1e-6f));
     float3 u = (float3(cell) + float3(random2(rng), random(rng))) / size;
     s = u.xy * 2.0f - 1.0f;
     float3 ray = F.camera_forward + F.camera_right * s.x - F.camera_up * s.y, q = F.camera_position + ray * rain_depth(u.z);
-    bool rests = n > 6.0f && ((px.x + 2u * (px.y & 1u) + cell.z + F.frame) & 3u) != 0u;
-    if (rests || far_ < rain_depth(float(cell.z) / size.z) || q.y < roof_height(F, rain_foot(F, q))) { volume_write(F.rain_light_out, cell, old); return; }
+    if (far_ < rain_depth(float(cell.z) / size.z) || q.y < roof_height(F, rain_foot(F, q))) { volume_write(F.rain_light_out, cell, old); return; }
     int tries = push.a != 0u ? 16 : n < 3.0f ? 4 : 1;
     float3 light = float3(0.0f);
     for (int i = 0; i < tries; i++) light += light_in_drops(F, q, normalize(ray), rng);
@@ -94,9 +100,9 @@ float3 rain_on_picture(FRAME, float3 p) {
     return float3((s * 0.5f + 0.5f) * F.size_out, z);
 }
 
-// Draws a ball of water of `wide` meters that moves with the speed `v` and is at `p` in the middle of the exposure. `beat` is
-// how often its shape swings in a second, which makes its light rise and fall, and
-// `slack` the share of its distance that it may be behind something, for what is close to a surface.
+// Draws a ball of water of `wide` meters that moves with the speed `v` and is at `p` in the middle of the exposure. It stands
+// for `share` of its kind. `beat` is how often its shape swings in a second, which makes its light rise and fall. `slack` is
+// the share of its distance that it may be behind something, for what is close to a surface.
 void draw_drop(FRAME, float3 p, float3 v, float wide, float share, float beat, float slack, INOUT(uint) rng) {
     float3 here = rain_on_picture(F, p);
     if (here.z < 0.2f) return;
@@ -220,5 +226,57 @@ KERNEL(draw_drips) {
         float3 p = rain_point(F, foot + u * ROOF_STEP, high);
         if (age < fall) draw_drop(F, p - float3(0.0f, 0.5f * GRAVITY * age * age, 0.0f), float3(0.0f, -GRAVITY * age, 0.0f), 0.0045f, 4.0f, 30.0f, 0.0f, rng);
         else if (age < fall + SPLASH_LASTS) draw_splash(F, float3(p.x, low, p.z), age - fall, rng);
+    }
+}
+
+float water_share(float roughness) { return smoothstep(0.4f, 0.25f, roughness); }
+
+// Rings on water bend what it mirrors: where the slope turns the mirrored ray to, the picture beside it shows already. That
+// is read from a small copy, without the grain of the ground. Runs over the traced pixels.
+KERNEL(draw_rings) {
+    float water = water_share(tex_read(F.roughness, px).x), z = F.near / max(tex_read(F.depth, px).x, 1e-6f);
+    // The size of a pixel on the water, across the view and along it. Waves finer than that are part of the roughness of the
+    // ground.
+    float wide = z * 2.0f * length(F.camera_up) / F.size_out.y;
+    if (water <= 0.0f || wide * 3.0f > RING_WAVE || tex_read(F.normal, px).y < 0.7f) return;
+    float3 dir = camera_direction(F, float2(px) + 0.5f + F.jitter, F.size), way = dir * (z / dot(dir, F.camera_forward)), p = F.camera_position + way;
+    if (p.y + 0.1f < roof_height(F, rain_foot(F, p))) return;
+    float away = length(way), deep = wide * away / max(abs(way.y), 0.05f);
+    float3 near_[3];
+    int count = 0;
+    int2 cell = int2(floor(p.xz / RING_CELL));
+    for (int i = 0; i < 9 && count < 3; i++) {
+        Landing l = last_landing(F, cell + int2(i % 3, i / 3) - 1, RING_CELL);
+        if (!l.lands || l.age > RING_LASTS || abs(length(p.xz - l.at) + RING_WAVE * 0.5f - l.age * RING_SPEED) > RING_WAVE * 1.6f + deep * 2.0f) continue;
+        near_[count++] = float3(l.at, l.age);
+    }
+    if (count == 0) return;
+
+    uint rng = random_seed(px, F.frame, 83u);
+    float2 ahead = normalize(way.xz);
+    float k = F.state[0].exposure;
+    uint2 from = uint2(ceil(float2(px) / F.detail - 0.5f)), to = min(uint2(ceil(float2(px + 1u) / F.detail - 0.5f)), uint2(F.size_out));
+    for (uint y = from.y; y < to.y; y++) {
+        for (uint x = from.x; x < to.x; x++) {
+            float3 change = float3(0.0f);
+            // The upper and the lower half of the pixel, since the view is flat and the rings are thin.
+            for (int half_ = 0; half_ < 2; half_++) {
+                float2 on = float2(float(x) + 0.5f, float(y) + 0.25f + 0.5f * float(half_)), slope = float2(0.0f);
+                dir = camera_direction(F, on, F.size_out);
+                float2 q = F.camera_position.xz + dir.xz * (way.y / min(dir.y, -1e-3f));
+                for (int i = 0; i < count; i++) {
+                    float2 d = q - near_[i].xy;
+                    float r = length(d), in_line = dot(d, ahead) / max(r, 1e-4f), pixel = sqrt(sq(deep * in_line) + sq(wide) * (1.0f - in_line * in_line));
+                    slope += d * (ring_slope(r, near_[i].z) * saturate(1.7f - 3.0f * pixel / RING_WAVE) / max(r, 1e-4f));
+                }
+                float3 other = reflect(dir, normalize(float3(-slope.x, 1.0f, -slope.y)));
+                other.y = min(-abs(other.y), -0.02f);
+                float2 there = rain_on_picture(F, F.camera_position + other).xy;
+                if (dot(slope, slope) < 4e-6f || any(there < 0.0f) || any(there >= F.size_out)) continue;
+                change += (rain_code(tex_clamp(F.bloom_levels[1].t, there / F.size_out).rgb * k) - rain_code(tex_clamp(F.bloom_levels[1].t, on / F.size_out).rgb * k)) * water_share(tex_read(F.roughness, uint2(there * F.detail)).x);
+            }
+            uint sum = pack_rain(change * (0.5f * water), random(rng));
+            if (sum != 0u) atomic_add(F.rain_sum[y * uint(F.size_out.x) + x], sum);
+        }
     }
 }

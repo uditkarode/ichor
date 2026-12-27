@@ -89,10 +89,10 @@ priv fn look_named(name: str) -> Vec<(str, f32)> fails { Refused } {
         "dusk" => [("sun.height", -4.0), ("sun.heading", 285.0), ("clouds", 0.35), ("fog", 0.0006)]
         "night" => [("sun.height", -25.0), ("sun.heading", 330.0), ("clouds", 0.3), ("moon.height", 34.0), ("moon.heading", 290.0), ("fog", 0.0003)]
         "overcast" => [("sun.height", 42.0), ("sun.heading", 290.0), ("clouds", 1.0), ("fog", 0.0006)]
-        "rain" => [("sun.height", -3.0), ("sun.heading", 285.0), ("clouds", 1.0), ("wet", 1.0), ("rain", 0.6), ("fog", 0.002)]
+        "rain" => [("sun.height", -3.0), ("sun.heading", 285.0), ("clouds", 1.0), ("wet", 1.0), ("rain", 0.6), ("fog", 0.002), ("shutter", 0.0167)]
         _ => fail Refused { why: "there is no look $name", valid: [x.clone() for x in LOOKS] }
     }
-    let common: Vec<(str, f32)> = [("haze", 1.0), ("wind", 9.0), ("wet", 0.0), ("rain", 0.0), ("night", 0.00002), ("moon", 0.93), ("stars", 1.0), ("exposure", 0.0)]
+    let common: Vec<(str, f32)> = [("haze", 1.0), ("wind", 9.0), ("wet", 0.0), ("rain", 0.0), ("night", 0.00002), ("moon", 0.93), ("stars", 1.0), ("exposure", 0.0), ("shutter", 0.008)]
     out.append_move(common)
     out
 }

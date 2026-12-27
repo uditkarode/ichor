@@ -33,6 +33,8 @@
 - Duff et al. 2017, "Building an Orthonormal Basis, Revisited"
 - Cigolle et al. 2014, "A Survey of Efficient Representations for Independent Unit Vectors"
 - Krisciunas and Schaefer 1991, "A model of the brightness of moonlight"
+- Garg and Nayar 2007, "Vision and Rain"
+- Marshall and Palmer 1948, "The distribution of raindrops with size"; Atlas et al. 1973, "Doppler radar characteristics of precipitation at vertical incidence"; Rayleigh 1879, "On the capillary phenomena of jets"
 - Coakley and Chylek 1975, "The two-stream approximation in radiative transfer"
 - Shettle and Weinman 1970, "The transfer of solar irradiance through inhomogeneous turbid atmospheres"
 - Worley 1996, "A cellular texture basis function"; Perlin 2002, "Improving noise"

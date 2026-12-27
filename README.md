@@ -35,7 +35,7 @@ build/ichor do help
 
 - Light: ReSTIR PT with reuse over time and between pixels, a world space light cache, and MetalFX for denoising and upscaling
 - Surfaces: skin with light that passes through it, hair, glass, wet ground, leaves
-- Sky: air, clouds, moon and stars
+- Sky: air, clouds, moon and stars, and rain that falls in streaks, splashes and drips
 - Camera: metering, white balance, depth of field, motion blur, grain
 - People who walk, talk, sit and look around, with physics for what they bump into
 - Sound that is traced through the street
