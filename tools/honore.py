@@ -985,7 +985,7 @@ def bus(b):
 def vehicles(s):
     """The parked cars stand a hand's breadth from the curb, and half a step from each other."""
     s.prop("folding_bike", (-2.60, 0, -4.515), 178)
-    s.prop("car_dark", (-3.99, ROAD, -6.1), 180.5, name="car_black", paint={"Paint2": {"color": (0.015, 0.016, 0.019)}, "_Glass": {"color": (0.42, 0.45, 0.43)}, "_GlassTinted": {"color": (0.14, 0.15, 0.145)}})
+    s.prop("car_dark", (-3.99, ROAD, -6.1), 180.5, name="car_black", paint={"Paint2": {"color": (0.015, 0.016, 0.019)}, "_Glass": {"color": (0.42, 0.45, 0.43)}, "_GlassTinted": {"color": (0.075, 0.082, 0.08)}})
     s.prop("car_red", (-3.95, ROAD, -10.4), 179.0, paint={"_material": {"color": (0.36, 0.008, 0.022)}}, size=0.92)
     s.prop("car_dark", (-4.02, ROAD, -14.75), 180.0, name="car_silver", paint={"Paint2": {"color": (0.50, 0.52, 0.55), "metal": 0.8, "rough": 0.42}})
     s.prop("car_dark", (-12.6, ROAD, -27.0), 95.0)
@@ -1129,6 +1129,8 @@ class Scene:
                     pbr["metallicFactor"], pbr["roughnessFactor"] = x.get("metal", pbr["metallicFactor"]), x.get("rough", pbr["roughnessFactor"])
                     if "glow" in x:
                         m |= {"emissiveFactor": list(x["glow"]), "extras": {"shines": x["shines"]}}
+                    if "map" in x:
+                        m["emissiveTexture"] = self.texture(x["map"])
             mine["materials"].append(m)
         mesh = json.loads(json.dumps(g["meshes"][g["nodes"][0]["mesh"]]))
         for p in mesh["primitives"]:
@@ -1188,6 +1190,7 @@ def main():
     s.build("night_front", lambda b: (honore_night.front(b, CAFE), honore_night.outside(b, CAFE)))
     s.build("night_street", lambda b: honore_night.street(b, [(x + 0.95, 6.98, z) for x, z in (CORNER_LAMP, *((STREET + 2.9, z) for z in LAMPS))]))
     s.build("night_cars", lambda b: honore_night.headlights(b, [((-9.9, ROAD, -47.0), 0.62, 0.62, 2.03), ((-5.85, ROAD, -37.0), 0.635, 0.90, 0.045)]))
+    s.build("night_far", lambda b: honore_night.far_lights(b, Frame((STREET, 0, CORNER), (0, 0, -1), (1, 0, 0)), FIRST, BAY))
     honore_night.furnish(s, CAFE, table_model)
     heaters(s)
     vehicles(s)

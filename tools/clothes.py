@@ -1,6 +1,6 @@
 """What guests of a café hang over their chairs and put down on stools, for tools/props.py.
 
-Everything is made for the chair and the stool of tools/honore.py and has the same origin, so it goes to the same place with
+Everything is made for the chair and the stool of tools/chairs.py and has the same origin, so it goes to the same place with
 the same heading. The parts that belong to a sitter leave room for someone on the chair.
 """
 import functools
@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 from scipy.ndimage import gaussian_filter
 
-import honore
+import chairs
 from cloth import STEP, Cloth, Solid, capsule, garment
 from props import Look, Part, bumps, noise
 from shapes import Bag
@@ -23,14 +23,14 @@ def triangles(bag):
 
 @functools.cache
 def chair(sitter=None):
-    """The chair, alone or with someone on it who sits in the middle or a bit to the right."""
-    all_ = [triangles(honore.chair_model())]
+    """The chair, alone or with someone on it who sits in the middle, or a bit to the right with the legs to the left."""
+    all_ = [triangles(chairs.chair(0, far=True))]
     if sitter == "middle":
         all_ += [capsule((0, 0.57, 0.02), (0, 0.98, 0.05), 0.135), capsule((-0.06, 0.56, 0.03), (0.06, 0.56, 0.03), 0.115)]
         all_ += [capsule((s * 0.08, 0.545, 0.0), (s * 0.095, 0.535, -0.40), 0.075) for s in (-1, 1)]
     elif sitter == "right":
-        all_ += [capsule((0.05, 0.57, 0.02), (0.05, 0.98, 0.05), 0.125), capsule((-0.02, 0.57, 0.03), (0.11, 0.57, 0.03), 0.11)]
-        all_ += [capsule((0.13, 0.545, 0.0), (0.14, 0.535, -0.40), 0.075), capsule((-0.03, 0.555, 0.0), (-0.01, 0.60, -0.40), 0.075)]
+        all_ += [capsule((0.0, 0.58, 0.06), (0.0, 0.98, 0.05), 0.125), capsule((-0.08, 0.57, 0.05), (0.08, 0.57, 0.05), 0.11)]
+        all_ += [capsule((0.09, 0.54, 0.0), (0.05, 0.475, -0.40), 0.08), capsule((-0.10, 0.53, 0.0), (-0.125, 0.475, -0.40), 0.09)]
     return Solid(np.concatenate(all_))
 
 
@@ -68,7 +68,7 @@ def knit(name, rgb, ribs, seed, tile=0.044, n=512, deep=1.0):
     purl = 0.5 + 0.5 * np.cos(2 * np.pi * v * 24)
     high = 0.95 * out + 0.32 * stitch * out + 0.20 * purl * (1 - out)
     high = gaussian_filter(high, 2.2, mode="wrap") + 0.02 * noise(rng, n, 120)
-    light = (0.66 + 0.34 * out if ribs else 1.0) * (0.72 + 0.36 * gaussian_filter(np.where(out > 0.5, stitch, purl), 1.2, mode="wrap")) * melange(rng, n, 0.16)
+    light = (0.85 + 0.15 * out if ribs else 1.0) * (0.72 + 0.36 * gaussian_filter(np.where(out > 0.5, stitch, purl), 1.2, mode="wrap")) * melange(rng, n, 0.16)
     return Fabric(name, tile, shade(rgb, light), bumps(high, deep * n / tile / 2000), 0.95)
 
 
@@ -180,9 +180,9 @@ def jacket_beige():
 
 
 def cardigan():
-    """A ribbed cardigan that lies in folds on the left of the seat, while its owner sits a bit to the right."""
-    wide, long, arm, hang, out, into = 0.56, 0.60, 0.18, 0.12, -0.215, -0.07
-    ribbed, smooth = knit("ribbed", (0.245, 0.230, 0.248), True, 10, 0.064, deep=1.6), knit("plain", (0.200, 0.190, 0.208), False, 11, 0.05)
+    """A ribbed cardigan that lies in folds over the left thigh of its owner and hangs down beside it."""
+    wide, long, arm, hang, out, into, over = 0.56, 0.60, 0.18, 0.12, -0.265, -0.115, 0.115
+    ribbed, smooth = knit("ribbed", (0.235, 0.215, 0.242), True, 10, 0.048, deep=2.4), knit("plain", (0.215, 0.198, 0.222), False, 11, 0.05)
     w = into - out
 
     def place(x, y, z):
@@ -195,11 +195,11 @@ def cardigan():
         # One sleeve hangs from under the folds, the other lies on the seat below them.
         low = np.stack([np.where(t < 0.13, into - t, out - 0.018 - z * 0.005), np.where(t < 0.13, 0.488 + z * 0.004, 0.475 - (t - 0.13)), 0.215 - np.minimum(t, 0.13) * 0.7 + (y - arm / 2) * 0.8], -1)
         high = np.stack([into - 0.06 + (y - arm / 2) * 0.5, 0.483 + z * 0.004, -0.215 + np.abs(((t / 0.30) % 2) - 1) * -0.30 + 0.30], -1)
-        return np.where((t > 1e-6)[..., None], np.where((x > 0)[..., None], low, high), body)
+        return np.where((t > 1e-6)[..., None], np.where((x > 0)[..., None], low, high), body) + (0, over, 0)
 
     g = garment(place, wide, long, 0.50, arm, lambda part, s, t: np.full(np.shape(s), int(part == "sleeve")), collar=0.09, cuff=0.66, gather=0.88)
-    g.fall(chair("right"), 2.6, stiff=0.9, grip=1.1, thick=0.007)
-    return dressed(g, 0.0045, {0: (ribbed, ribbed), 1: (smooth, smooth)})
+    g.fall(chair("right"), 2.6, stiff=0.9, grip=1.1, thick=0.010)
+    return dressed(g, 0.009, {0: (ribbed, ribbed), 1: (smooth, smooth)})
 
 
 def scarf():
@@ -246,7 +246,7 @@ def sweatshirt():
         return np.stack([u * np.cos(a) - v * np.sin(a) - 0.005, up, u * np.sin(a) + v * np.cos(a) - 0.02], -1)
 
     g = garment(place, wide, long, 0.48, 0.18, looks, collar=0.09, cuff=0.6, gather=0.85)
-    g.fall(Solid(triangles(honore.stool_model())), 2.6, stiff=1.6, grip=1.1)
+    g.fall(Solid(triangles(chairs.stool(0, far=True))), 2.6, stiff=1.6, grip=1.1)
     return dressed(g, 0.0035, {0: (jersey, jersey), 1: (trim, trim)})
 
 
