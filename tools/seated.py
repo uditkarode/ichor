@@ -27,6 +27,7 @@ from scipy.sparse.linalg import splu
 from scipy.spatial import ConvexHull
 from scipy.spatial.transform import Rotation
 
+import hair
 import patches
 import poses
 import props
@@ -970,6 +971,7 @@ def make(people, folder):
     with futures.ProcessPoolExecutor(4) as pool:
         for line in pool.map(seat, people, [folder] * len(people)):
             print(line, flush=True)
+    hair.main(folders=("honore/people",))
 
 
 if __name__ == "__main__":
