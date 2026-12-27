@@ -120,7 +120,7 @@ void draw_drop(FRAME, float3 p, float3 v, float wide, float share, float beat, f
     if (lit.a <= 0.0f) return;
     float3 light = lit.rgb / lit.a;
     // Most drops are too faint to be seen.
-    float3 behind = tex_clamp(F.picture, clamp(here.xy / F.size_out, float2(0.0f), float2(1.0f))).rgb * k;
+    float3 behind = tex_clamp(F.linear, clamp(here.xy / F.size_out, float2(0.0f), float2(1.0f))).rgb * k;
     if (max3(abs(rain_code(mix(behind, light * k, hides * min(1.875f * half_ / reach, 1.0f))) - rain_code(behind))) < 0.003f) return;
 
     bool steep = abs(along.y) >= abs(along.x);
@@ -140,7 +140,7 @@ void draw_drop(FRAME, float3 p, float3 v, float wide, float share, float beat, f
             float s = clamp(dot(q, way), 0.0f, far_), cover = top * sq(saturate(1.0f - dot(q - way * s, q - way * s) / (reach * reach)));
             if (cover <= 0.0f || F.near / max(tex_read(F.depth, uint2(float2(at) * F.detail)).x, 1e-6f) < here.z * (1.0f - slack)) continue;
             float swing = beat > 0.0f ? 1.0f + 0.6f * sin(TAU * (phase + beat * F.rain_open * s / max(far_, 1.0f))) : 1.0f;
-            float3 c = tex_read(F.picture, uint2(at)).rgb * k;
+            float3 c = tex_read(F.linear, uint2(at)).rgb * k;
             uint sum = pack_rain(rain_code(mix(c, light * k * swing, cover * hides)) - rain_code(c), random(rng));
             if (sum != 0u) atomic_add(F.rain_sum[uint(at.y) * uint(F.size_out.x) + uint(at.x)], sum);
         }

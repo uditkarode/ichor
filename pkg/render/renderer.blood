@@ -38,7 +38,7 @@ pub struct Settings {
     /// How much rain falls, from 0 to 1 for a cloudburst.
     pub rain: f32 = 0.0
     /// The share of light that spreads into a glow.
-    pub bloom: f32 = 0.05
+    pub bloom: f32 = 0.035
     /// Radiance of a glowing material whose color is one.
     pub emission: f32 = 1.0
     /// From 0 for lamps as they were made to 1 for the light of old street lamps.
@@ -50,13 +50,13 @@ pub struct Settings {
     /// The light that is taken for white, or black to follow what the camera sees.
     pub fixed_white: math.Vec3 = math.Vec3.ZERO
     pub contrast: f32 = 1.4
-    pub saturation: f32 = 1.2
+    pub saturation: f32 = 1.3
     /// How far bright and dark parts of the picture are exposed on their own, from 0 to 1.
     pub local: f32 = 0.2
     /// How far the camera takes the color of the light for white, from 0 to 1.
     pub balance: f32 = 0.9
     /// The lens as its f-number on a sensor of 24 mm height, or 0 for one that has all in focus.
-    pub aperture: f32 = 2.8
+    pub aperture: f32 = 4.0
     /// Meters, or 0 to focus on what is in the middle.
     pub focus: f32 = 0.0
     /// For how many seconds each picture takes in light.
@@ -78,12 +78,12 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 62] = [
+priv const KERNELS: [str; 61] = [
     "bend_figures", "sway_leaves", "sway_cloth", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
     "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "shade",
-    "find_fog", "smooth_fog", "cover_fog", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture", "open_shutter",
+    "find_fog", "smooth_fog", "cover_fog", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings",
     "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "seek",
 ]
@@ -188,7 +188,6 @@ priv struct Store {
     reach: ichor.gpu.Texture
     sharp: ichor.gpu.Texture
     blurred: ichor.gpu.Texture
-    picture: ichor.gpu.Texture
     /// The pictures of the last frames, by whether their number is odd.
     display: [ichor.gpu.Texture; 2]
     /// The made-up picture between those two.
@@ -208,6 +207,8 @@ priv struct Store {
     pending: ichor.gpu.Buffer
     panes: ichor.gpu.Buffer
     past: ichor.gpu.Buffer
+    /// How much of the sun each pixel had in the last frames, for this frame and the one before.
+    sunlit: [ichor.gpu.Buffer; 2]
     cells: ichor.gpu.Buffer
     sums: ichor.gpu.Buffer
     pairs: ichor.gpu.Buffer
@@ -271,9 +272,11 @@ pub struct Renderer {
     priv blocks: ichor.gpu.Buffer
     priv readback: ichor.gpu.Buffer
     priv camera_before: Camera
+    /// Whether the camera jumped, as at a cut in a film. The denoiser and the exposure start over then.
+    priv cut: bool
     priv sky_of: Option<Look>
-    /// Where the camera was in the last frame, and how the rain fell, when it did.
-    priv rained: Option<(math.Vec3, math.Vec3)>
+    /// How the rain fell in the last frame, when it did.
+    priv rained: Option<math.Vec3>
     /// Whether the patterns that clouds are made of are there.
     priv baked: bool
     priv clouds: Clouds
@@ -422,6 +425,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Pending", "pending", s.pending)
     b.buffer("Pane", "panes", s.panes)
     b.buffer("uint", "past", s.past)
+    b.buffer("float", "sunlit", s.sunlit[now])
+    b.buffer("float", "sunlit_before", s.sunlit[1 - now])
     b.buffer("Cell", "cells", s.cells)
     b.buffer("CellSum", "sums", s.sums)
     b.buffer("uint", "pairs", s.pairs)
@@ -493,8 +498,6 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.image("sharp_out", s.sharp)
     b.texture("blurred", s.blurred)
     b.image("blurred_out", s.blurred)
-    b.texture("picture", if look.has_lens() { s.picture } else { s.linear })
-    b.image("picture_out", s.picture)
     b.image("display_out", s.display[now])
 
     b.float3("camera_position", m.camera.eye)
@@ -634,7 +637,6 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
         reach: storage(dev, (set.width + LENS_TILE - 1) / LENS_TILE, (set.height + LENS_TILE - 1) / LENS_TILE, .RGBA16F)?
         sharp: storage(dev, (set.width + 1) / 2, (set.height + 1) / 2, .RGBA16F)?
         blurred: storage(dev, (set.width + 1) / 2, (set.height + 1) / 2, .RGBA16F)?
-        picture: storage(dev, set.width, set.height, .RGBA16F)?
         display: [storage(dev, set.width, set.height, .BGRA8)?, storage(dev, set.width, set.height, .BGRA8)?]
         between: storage(dev, set.width, set.height, .BGRA8)?
         state: ichor.gpu.Gpu.new_buffer(dev, 256, .Shared)?
@@ -652,6 +654,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
         pending: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
         panes: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
         past: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?
+        sunlit: [ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?, ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?]
         cells: ichor.gpu.Gpu.new_buffer(dev, CACHE_CELLS.to_u64() * CELL_BYTES, .Private)?
         sums: ichor.gpu.Gpu.new_buffer(dev, CACHE_CELLS.to_u64() * CELL_BYTES, .Private)?
         pairs: upload(dev, tables)?
@@ -703,7 +706,7 @@ priv fn load_kernels(dev: ichor.gpu.Device, shaders: str, declaration: str) -> M
 /// Something to begin with, until the first frame has measured the light.
 priv fn write_first_state(s: Store) needs { ichor.gpu.Gpu } {
     let one = (1.0f32).to_bits()
-    let state: [u32; 8] = [0, 0, 0, (0.05f32).to_bits(), one, one, one, 0]
+    let state: [u32; 12] = [0, 0, 0, (0.05f32).to_bits(), one, one, one, 0, one, 0, 0, 0]
     ichor.gpu.Gpu.write(s.state, 0, state)
 }
 
@@ -740,6 +743,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         blocks: ichor.gpu.Gpu.new_buffer(dev, RING * BLOCK_BYTES, .Shared)?
         readback: ichor.gpu.Gpu.new_buffer(dev, settings.width.to_u64() * settings.height.to_u64() * 16, .Host)?
         camera_before: camera
+        cut: false
         sky_of: .None
         rained: .None
         baked: false
@@ -782,7 +786,7 @@ priv fn Renderer.land(mut r: Renderer, left: u64) needs { ichor.gpu.Gpu } fails 
 priv fn Renderer.start(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.land(FRAMES_ON_THEIR_WAY - 2)?
     let b = Block.new(false)
-    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset, relight: r.relight, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, sky: r.clouds, drift: r.drift() }
+    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset || r.cut, relight: r.relight, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, sky: r.clouds, drift: r.drift() }
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, m)
     let block = r.frame.to_u64() % RING * BLOCK_BYTES
     ichor.gpu.Gpu.write(r.blocks, block, b.view_words())
@@ -980,12 +984,12 @@ priv fn Renderer.begin_rain(mut r: Renderer, w: Work) -> bool needs { ichor.gpu.
         return false
     }
     let way = rain_way(r.look)
-    let fresh = r.reset || r.relight
-    if r.rained is .Some(x) { fresh = fresh || x.0.distance(r.camera.eye) > 5.0 || x.1 != way } else {
+    let fresh = r.reset || r.relight || r.cut
+    if r.rained is .Some(x) { fresh = fresh || x != way } else {
         r.step(w, "dry_picture", r.settings.width * r.settings.height, 1)
         fresh = true
     }
-    r.rained = .Some((r.camera.eye, way))
+    r.rained = .Some(way)
     if fresh { r.step_with(w, "find_roofs", [1, 0, 0, 0], ROOF_SIDE, ROOF_SIDE) }
     fresh
 }
@@ -1002,7 +1006,6 @@ priv fn Renderer.open_lens(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
         [task("lens_tiles", across, down), task("shrink_picture", half.0, half.1)]
         [task("spread_tiles", across, down)]
         [task("open_aperture", half.0, half.1)]
-        [task("open_shutter", r.settings.width, r.settings.height)]
     ]
     r.run(w, "lens", groups)
 }
@@ -1073,6 +1076,7 @@ pub fn Renderer.draw_ahead(mut r: Renderer, seconds: f32) needs { ichor.gpu.Gpu 
 priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let width = r.input_width
     let height = r.input_height
+    r.cut = r.camera.eye.distance(r.camera_before.eye) > 3.0 || r.camera.forward.dot(r.camera_before.forward) < 0.5
     r.steady = if r.reset || light_differs(r.look, r.look_before) { 0 } else { std.num.min(r.steady + 1, CACHE_LONGEST) }
     r.relight = light_jumps(r.look, r.look_before)
     r.look_before = r.look
@@ -1184,9 +1188,9 @@ priv fn Renderer.make_up_between(mut r: Renderer, w: Work, seconds: f32) needs {
         fov_y: r.camera.fov_y
         aspect: r.settings.width.to_f32() / r.settings.height.to_f32()
         seconds
-        reset: begins || !follows || r.reset || r.resized
+        reset: begins || !follows || r.reset || r.resized || r.cut
     })
-    r.paired = follows && !begins && !r.reset
+    r.paired = follows && !begins && !r.reset && !r.cut
 }
 
 priv fn Renderer.denoise(r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
@@ -1212,7 +1216,7 @@ priv fn Renderer.denoise(r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
         height: r.input_height
         world_to_view: columns(math.Mat4.look_to_rh(c.eye, c.forward.normalize_or_zero(), math.Vec3.new(0.0, 1.0, 0.0)))
         view_to_clip: columns(math.Mat4.perspective_infinite_reverse_rh(c.fov_y, aspect, NEAR))
-        reset: r.reset || r.resized || r.relight
+        reset: r.reset || r.resized || r.relight || r.cut
     })
 }
 
