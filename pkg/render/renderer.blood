@@ -27,15 +27,17 @@ pub struct Settings {
     /// Radiance of a glowing material whose color is one.
     pub emission: f32 = 1.0
     /// From 0 for lamps as they were made to 1 for the light of old street lamps.
-    pub warmth: f32 = 0.6
+    pub warmth: f32 = 0.85
     /// Stops.
     pub exposure: f32 = 0.0
     /// The factor from light to picture, or 0 to follow what the camera sees.
     pub fixed_exposure: f32 = 0.0
+    /// The light that is taken for white, or black to follow what the camera sees.
+    pub fixed_white: math.Vec3 = math.Vec3.ZERO
     pub contrast: f32 = 1.4
     pub saturation: f32 = 1.2
     /// How far bright and dark parts of the picture are exposed on their own, from 0 to 1.
-    pub local: f32 = 0.3
+    pub local: f32 = 0.2
     /// How far the camera takes the color of the light for white, from 0 to 1.
     pub balance: f32 = 0.9
     /// The lens as its f-number on a sensor of 24 mm height, or 0 for one that has all in focus.
@@ -365,6 +367,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float("delta_time", m.seconds)
     b.float("exposure_bias", look.exposure)
     b.float("fixed_exposure", look.fixed_exposure)
+    b.float3("fixed_white", look.fixed_white)
     b.float("contrast", look.contrast)
     b.float("local", look.local)
     for i in 0..4 { b.float("tune$i", m.tune[i]) }
@@ -763,11 +766,11 @@ pub fn Renderer.reload(mut r: Renderer) needs { ichor.gpu.Gpu, std.sys.Fs } fail
     r.forget()
 }
 
-/// The factor from light to picture that the last frame used.
-pub fn Renderer.exposure(r: Renderer) -> f32 needs { ichor.gpu.Gpu } {
-    let words: [u32; 4] = [0; 4]
+/// The factor from light to picture that the last frame used, and the light it took for white.
+pub fn Renderer.exposure(r: Renderer) -> (f32, math.Vec3) needs { ichor.gpu.Gpu } {
+    let words: [u32; 8] = [0; 8]
     ichor.gpu.Gpu.read(r.store.state, 0, mut words)
-    f32.from_bits(words[3])
+    (f32.from_bits(words[3]), math.Vec3.new(f32.from_bits(words[4]), f32.from_bits(words[5]), f32.from_bits(words[6])))
 }
 
 /// The picture as it is now: one word for each pixel, red in the lowest byte.

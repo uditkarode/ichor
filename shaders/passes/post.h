@@ -91,10 +91,11 @@ float3 light_color(FRAME) {
 // equally bright, by day, in shade and in rain.
 KERNEL_LINE(exposure_resolve) {
     float3 light = light_color(F);
-    // The light of lamps stays warm in pictures, daylight and shade are taken for white.
-    float3 white = pow(clamp(light, float3(0.1f), float3(8.0f)), float3(light.z > light.x ? F.balance : F.balance * 0.75f));
+    // Shade is taken for white. The light of lamps and of a low sun stays warm in pictures.
+    float3 white = pow(clamp(light, float3(0.1f), float3(8.0f)), float3(light.z > light.x ? F.balance : F.balance * 0.35f));
     white /= luminance(white);
-    F.state[0].white = packed_float3(F.reset != 0u ? white : mix(float3(F.state[0].white), white, 1.0f - exp(-F.delta_time * 2.0f)));
+    if (luminance(F.fixed_white) > 0.0f) white = F.fixed_white;
+    F.state[0].white = packed_float3(F.reset != 0u || luminance(F.fixed_white) > 0.0f ? white : mix(float3(F.state[0].white), white, 1.0f - exp(-F.delta_time * 2.0f)));
     float total = 0.0f;
     for (int i = 0; i < EXPOSURE_BINS; i++) total += float(F.histogram[i]);
     float low = total * 0.1f, high = total * 0.95f, seen = 0.0f, sum = 0.0f, weight = 0.0f, bright = EXPOSURE_MIN;
@@ -107,7 +108,7 @@ KERNEL_LINE(exposure_resolve) {
         if (take > 0.0f) bright = stop;
     }
     float ev = weight > 0.0f ? sum / weight : 0.0f;
-    float target_ = exp2(mix(-2.5f - ev, 0.3f - bright, 0.45f) + F.exposure_bias);
+    float target_ = exp2(mix(-2.45f - ev, 0.3f - bright, 0.25f) + F.exposure_bias);
     // Night stays darker than day: below the light of a lit street the target follows only in part.
     target_ *= exp2(min(ev + 5.0f, 0.0f) * 0.2f);
     float now = F.state[0].exposure;
@@ -124,6 +125,10 @@ float local_exposure(FRAME, float2 uv) {
 
 KERNEL(tonemap) {
     float2 size = tex_size(F.picture), uv = (float2(px) + 0.5f) / size, from_middle = (uv - 0.5f) * 2.0f;
+    float gain = F.state[0].exposure * local_exposure(F, uv);
+    // The camera turns up the amplifier once a sixtieth of a second at an open lens is not enough light. The noise that
+    // comes with it makes it sharpen less.
+    float amplify = clamp(gain / 3.0f, 1.0f, 16.0f);
     // Glass blurs the finest detail and cameras sharpen it again. Four reads between pixels are a blur of three by three;
     // the difference to it is taken in about the steps of a screen, so that bright edges get no dark lines.
     float2 d = float2(0.4f) / size, e = float2(d.x, -d.y);
@@ -131,7 +136,7 @@ KERNEL(tonemap) {
     if (F.sharpness != 0.0f) {
         float3 soft = (tex_clamp(F.picture, uv + d).rgb + tex_clamp(F.picture, uv - d).rgb + tex_clamp(F.picture, uv + e).rgb + tex_clamp(F.picture, uv - e).rgb) * 0.25f;
         float middle = 0.18f / F.state[0].exposure, now = sqrt(luminance(c) / middle), around = sqrt(luminance(soft) / middle);
-        float step_ = clamp((now - around) * F.sharpness * 2.0f, -0.15f, 0.15f) * max(around, 0.05f) / (max(around, 0.05f) + 0.1f);
+        float step_ = clamp((now - around) * F.sharpness * 2.0f / sqrt(amplify), -0.15f, 0.15f) * max(around, 0.05f) / (max(around, 0.05f) + 0.1f);
         float target_ = max(now + step_, 0.3f * now);
         c = F.sharpness > 0.0f ? c * (target_ * target_ / max(now * now, 1e-6f)) : mix(c, soft, -F.sharpness);
     }
@@ -139,12 +144,10 @@ KERNEL(tonemap) {
     // The fourth power of the cosine to the axis.
     float3 along = F.camera_right * from_middle.x - F.camera_up * from_middle.y;
     c *= pow(1.0f + dot(along, along), -2.0f * F.vignette);
-    float gain = F.state[0].exposure * local_exposure(F, uv);
     c *= gain / float3(F.state[0].white);
-    // The count of electrons in a pixel varies by its root, and reading them out adds some. The camera turns up the
-    // amplifier once a sixtieth of a second at an open lens is not enough light.
+    // The count of electrons in a pixel varies by its root, and reading them out adds some.
     uint rng = random_seed(px, F.frame, 5u);
-    float amplify = clamp(gain / 3.0f, 1.0f, 64.0f), electrons = 40000.0f / amplify;
+    float electrons = 100000.0f / amplify;
     float3 noise = float3(random(rng) + random(rng), random(rng) + random(rng), random(rng) + random(rng)) - 1.0f;
     noise = mix(float3((noise.x + noise.y + noise.z) * 0.577f), noise, 0.4f) * 2.45f;
     c = max(c + noise * sqrt(max(c, float3(0.0f)) / electrons + 9.0f / (electrons * electrons)) * F.grain, float3(0.0f));

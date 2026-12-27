@@ -630,18 +630,19 @@ priv fn Session.flicker(mut s: Session, w: Words, mut j: std.json.Writer) needs 
 }
 
 /// The exact image of what the camera looks at, from a file when it was made before.
-priv fn Session.exact(mut s: Session, samples: u32, fresh: bool) -> (Vec<u32>, f32) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
+priv fn Session.exact(mut s: Session, samples: u32, fresh: bool) -> (Vec<u32>, f32, math.Vec3) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
     let c = s.r.camera
     let l = s.r.look
     let of: Vec<f32> = [c.eye.x, c.eye.y, c.eye.z, s.yaw, s.pitch, c.fov_y, l.sun_height, l.sun_heading, l.sun, l.haze, l.night, l.emission, l.warmth, l.fog, l.wet, l.bloom, l.exposure, l.contrast, l.saturation, l.local, l.balance, l.aperture, l.focus, l.sharpness, l.vignette]
     let h: u64 = 14695981039346656037
     for v in of { h = (h ^ v.to_bits().to_u64()).wrapping_mul(1099511628211) }
-    let path = "out/exact/${s.r.settings.width}x${s.r.settings.height}-$samples-$h.bin"
+    let path = "out/exact/${s.r.settings.width}x${s.r.settings.height}-$samples-$h.white.bin"
     let n = s.r.settings.width.to_u64() * s.r.settings.height.to_u64()
     if !fresh && std.sys.Fs.exists(path)? {
         let b = std.sys.Fs.read(path)?
         let p: Vec<u32> = [std.bytes.load_u32_le(b, i * 4) for i in 0..n]
-        return (p, f32.from_bits(std.bytes.load_u32_le(b, n * 4)))
+        let last: Vec<f32> = [f32.from_bits(std.bytes.load_u32_le(b, (n + i) * 4)) for i in 0..4]
+        return (p, last[0], math.Vec3.new(last[1], last[2], last[3]))
     }
     s.r.look.fixed_exposure = 0.0
     s.r.look.grain = 0.0
@@ -649,16 +650,16 @@ priv fn Session.exact(mut s: Session, samples: u32, fresh: bool) -> (Vec<u32>, f
     for _ in 0..samples { let _ = s.r.reference_frame()? }
     s.r.develop()?
     let p = s.r.picture()?
-    let e = s.r.exposure()
+    let (e, white) = s.r.exposure()
     s.r.look = l
     s.r.forget()
-    let b = std.bytes.Bytes.with_capacity(n * 4 + 4)
+    let b = std.bytes.Bytes.with_capacity(n * 4 + 16)
     for x in p { b.push_u32_le(x) }
-    b.push_u32_le(e.to_bits())
+    for x in [e, white.x, white.y, white.z] { b.push_u32_le(x.to_bits()) }
     std.sys.Fs.make_dir_all("out/exact")?
     std.sys.Fs.write(path, b.into_vec())?
     save_png("$path.png", s.r.settings.width, s.r.settings.height, p) catch { _ => () }
-    (p, e)
+    (p, e, white)
 }
 
 priv fn Session.compare(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
@@ -666,9 +667,10 @@ priv fn Session.compare(mut s: Session, w: Words, mut j: std.json.Writer) needs 
     let samples = std.num.max(w.number("samples", 200.0)?.to_u32(), 1)
     let frames = std.num.max(w.number("frames", 64.0)?.to_u64(), 1)
     let input = (w.text("what") ?? "picture") == "input"
-    let (exact, e) = s.exact(samples, w.text("fresh") is .Some(_))?
+    let (exact, e, white) = s.exact(samples, w.text("fresh") is .Some(_))?
     let look = s.r.look
     s.r.look.fixed_exposure = e
+    s.r.look.fixed_white = white
     s.r.look.grain = 0.0
     s.r.forget()
     if input {
