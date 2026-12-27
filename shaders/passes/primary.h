@@ -161,7 +161,8 @@ KERNEL(primary) {
             F.entries[at] = o;
             x.ng = pack_direction(skin_normal(s));
         }
-        x.diffuse = pack_color(s.diffuse, float((((s.flags & ~MATERIAL_HAIR) | (hair ? MATERIAL_HAIR : 0u)) & PIXEL_FLAGS) | (moved ? PIXEL_MOVED : 0u) | ((s.flags & SURFACE_MATTE) != 0u ? PIXEL_MATTE : 0u)) / 255.0f);
+        bool joint = F.sun_illuminance.x > 0.0f && random(rng) >= relief_open(F, h, s, sun_sample(F, random2(rng)), rng);
+        x.diffuse = pack_color(s.diffuse, float((((s.flags & ~MATERIAL_HAIR) | (hair ? MATERIAL_HAIR : 0u)) & PIXEL_FLAGS) | (moved ? PIXEL_MOVED : 0u) | ((s.flags & SURFACE_MATTE) != 0u ? PIXEL_MATTE : 0u) | (joint ? PIXEL_IN_JOINT : 0u)) / 255.0f);
         x.f0 = pack_color(s.f0, s.roughness);
         base += through * s.emissive;
         if (is_mirror(F, x)) {
@@ -176,7 +177,12 @@ KERNEL(primary) {
         n = seen;
         roughness = rough;
         depth = F.near / max(t * dot(r.dir, F.camera_forward), F.near);
-        if (s.light != NO_LIGHT) diffuse = specular = float3(1.0f);
+        if (s.light != NO_LIGHT) {
+            // What a sign or a lamp gives off counts as its color, which keeps letters and patterns sharp. `0.18` is the middle gray
+            // that the exposure aims for.
+            diffuse += s.emissive * (F.state[0].exposure / 0.18f);
+            diffuse /= max(max3(diffuse), 1.0f);
+        }
         break;
     }
     if (solid) list_add(F, LIST_GLASS, at);
@@ -276,11 +282,18 @@ KERNEL_LINE(reflect_panes) {
     Hit h;
     // Mirrors show leaves and letters with their true outline.
     bool sky = !trace_closest(F, r, MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES | MASK_DECAL, rng, h);
-    Arrival a = arrive(F, sky, float3(w.p) + dir * (sky ? 0.0f : h.t), dir, h, max(rough * rough * 0.5f, F.pixel_angle), true, rng);
-    if (a.open) {
-        float3 sun, rest = explore(F, a.p, a.lit, rng, sun);
-        a.light = a.white * rest + a.sunny * sun;
+    Arrival a;
+    float3 sides = float3(0.0f);
+    for (uint side = FRONT; side <= BACK; side++) {
+        a = arrive(F, sky, float3(w.p) + dir * (sky ? 0.0f : h.t), dir, h, max(rough * rough * 0.5f, F.pixel_angle), true, side, rng);
+        if (a.open) {
+            float3 sun, rest = explore(F, a.p, a.lit, rng, sun);
+            a.light = a.white * rest + a.sunny * sun;
+        }
+        sides += a.light;
+        if (!a.thin) break;
     }
+    a.light = sides;
     if (sky && (w.tag & PANE_SUN) != 0u) a.light = sky_seen(F, dir);
     uint2 to = index_pixel(F, at);
     if (a.light_pdf > 0.0f && (w.tag & (PANE_SURFACE | PANE_COAT)) == PANE_SURFACE) {
