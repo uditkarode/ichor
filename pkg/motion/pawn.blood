@@ -67,7 +67,7 @@ pub fn Pawn.new(at: math.Vec3) -> Pawn { Pawn { at, safe: at } }
 /// Puts it somewhere at rest.
 pub fn Pawn.put(mut p: Pawn, at: math.Vec3) { p = Pawn.new(at) }
 
-priv fn from3(v: bbox3d.Vec3) -> math.Vec3 { math.Vec3.new(v.x, v.y, v.z) }
+fn from3(v: bbox3d.Vec3) -> math.Vec3 { math.Vec3.new(v.x, v.y, v.z) }
 
 priv fn capsule(from_: f32) -> bbox3d.Capsule {
     bbox3d.Capsule { center1: bbox3d.Vec3 { x: 0.0, y: from_ + RADIUS, z: 0.0 }, center2: bbox3d.Vec3 { x: 0.0, y: PAWN_HEIGHT - RADIUS, z: 0.0 }, radius: RADIUS }
@@ -230,10 +230,10 @@ priv fn touches_of(m: Motion, met: [Met], planes: [bbox3d.CollisionPlane]) -> Ve
         if n.y.abs() > 0.8 || k >= planes.len() || planes[k].push == 0.0 { continue }
         let data = m.world.shape_user_data(met[k].shape)?
         let kind = if met[k].scenery { m.world.shape_materials(met[k].shape)?[met[k].material.to_u64()].user_material_id } else { m.world.shape_material(met[k].shape)?.user_material_id }
-        let person = !met[k].scenery && m.world.shape_filter(met[k].shape)?.category_bits & (PERSON | DOLL) != 0
+        let person = data >= FIRST_PERSON
         let t = Touch {
             body: if data > 0 && !person { .Some(data - 1) } else { .None }
-            person: if data > 0 && person { .Some(data - 1) } else { .None }
+            person: if person { .Some(data - FIRST_PERSON) } else { .None }
             kind: kind.to_u8()
             normal: n
         }

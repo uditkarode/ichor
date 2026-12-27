@@ -185,6 +185,7 @@ priv fn open_session(scene: str, loose: str, count: u64, move settings: ichor.re
     let props = add_props(mut s)
     people.enter(mut s)
     let motion = ichor.motion.Motion.new(s, props, kinds_of(s))?
+    motion.host(people.all.len())?
     let view_ = s.view
     let hearing = Hearing.new(tables_of(s, "_Paris_Table_cloth_01"))
     let dev = ichor.gpu.Gpu.open()?

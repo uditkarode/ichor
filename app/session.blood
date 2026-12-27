@@ -9,6 +9,8 @@ pub struct Session {
     pub people: People
     /// Milliseconds of the processor that the last frame took to move them.
     pub people_ms: f64 = 0.0
+    /// Milliseconds that loose things and those who fall took in the last step.
+    pub motion_ms: f64 = 0.0
     pub hearing: Hearing
     pub player: Player = Player {}
     /// Whether time runs by itself.
@@ -210,11 +212,11 @@ pub fn Session.aim(mut s: Session) {
     s.r.camera.forward = math.Vec3.new(std.f32.cos(p) * std.f32.sin(y), std.f32.sin(p), -std.f32.cos(p) * std.f32.cos(y))
 }
 
-pub fn Session.hold(mut s: Session, key: str, until: f64) {
+pub fn Session.hold(mut s: Session, key: str, until: f64) fails { ichor.motion.MotionError } {
     let first = !s.is_down(key)
     s.let_go(key)
     s.held.push(Held { key: key.clone(), until })
-    if first { s.tap(key) }
+    if first { s.tap(key)? }
 }
 
 pub fn Session.let_go(mut s: Session, key: str) { s.held.retain({ h => h.key != key }) }
@@ -303,11 +305,14 @@ fn Session.live(mut s: Session, seconds: f32) fails { ichor.motion.MotionError }
     s.r.time = s.time
     let now = s.time
     s.held.retain({ h => h.until > now })
+    let moved = std.perf.now_ns()
+    s.people.brace(mut s.motion, seconds)?
     s.motion.step(seconds)?
+    s.motion_ms = (std.perf.now_ns() - moved).to_f64() / 1000000.0
     for p in s.motion.places()? { s.r.world.place(p.mover, p.to_world, p.shown) }
     if s.player.on { s.look_out(seconds) }
     let began = std.perf.now_ns()
-    s.people.step(s.motion, if s.player.on { s.player.eyes() } else { s.r.camera.eye }, seconds)
+    s.people.step(mut s.motion, if s.player.on { s.player.eyes() } else { s.r.camera.eye }, seconds)?
     s.people_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     s.people.settle(mut s.r.world)
     if s.hearing.on {
@@ -408,6 +413,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             j.field_bool("doubles", s.r.double)
             j.field_u64("shown", s.shown)
             j.field_f64("people_ms", round_to(s.people_ms, 1000.0))
+            j.field_f64("motion_ms", round_to(s.motion_ms, 1000.0))
             if s.player.on {
                 j.field_f64("player_ms", round_to(s.player.ms, 1000.0))
                 s.put_player(mut j)
@@ -471,24 +477,24 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         "press" => {
             let seconds = w.number("seconds", 0.25)?
             let frames = s.frames_in(seconds)?
-            for k in w.plain { s.hold(k, s.time + seconds.to_f64()) }
+            for k in w.plain { s.hold(k, s.time + seconds.to_f64())? }
             // A world that stands still moves on for as long as the keys are down.
             if !s.playing { for _ in 0..frames { s.advance(1.0 / 60.0)? } }
             for n in ["eye.x", "eye.y", "eye.z"] { if s.get(n) is .Some(v) { j.field_f64(n, round_to(v.to_f64(), 1000.0)) } }
             if s.player.on { s.put_player(mut j) }
         }
         "walk" => {
-            if w.text("on") is .Some(_) { s.set_walking(w.number("on", 1.0)? != 0.0) }
+            if w.text("on") is .Some(_) { s.set_walking(w.number("on", 1.0)? != 0.0)? }
             if w.text("body") is .Some(name) {
                 let who = s.people.named(name)
                 if who is .None && name != "none" {
                     let all = [s.people.cast.kinds[a.kind].name.clone() for a in s.people.all]
                     fail Refused { why: "there is nobody named $name", valid: move all, example: "walk body=none" }
                 }
-                s.set_body(who)
-                if who is .Some(_) && w.text("view") is .None { s.set_behind(true) }
+                s.set_body(who)?
+                if who is .Some(_) && w.text("view") is .None { s.set_behind(true)? }
             }
-            if w.text("view") is .Some(v) { s.set_behind(v == "behind") }
+            if w.text("view") is .Some(v) { s.set_behind(v == "behind")? }
             if w.plain.len() > 0 || w.text("x") is .Some(_) || w.text("z") is .Some(_) {
                 if w.text("x") is .None || w.text("z") is .None { fail Refused { why: "walk to needs x= and z=, the place to walk to", example: "walk to x=-14 z=12" } }
                 let to = math.Vec3.new(w.number("x", 0.0)?, 0.0, w.number("z", 0.0)?)
@@ -530,8 +536,19 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             j.end_array()
         }
         "push" => {
-            let i = number("index", w.plain[0])?
             let v = math.Vec3.new(w.number("x", 0.0)?, w.number("y", 0.0)?, w.number("z", 0.0)?)
+            if w.text("person") is .Some(name) {
+                let .Some(who) = s.people.named(name) else { fail Refused { why: "there is no person $name. The command people lists them", example: "push person=3" } }
+                if s.player.body == .Some(who) { fail Refused { why: "person $who is the player's body", example: "walk body=none" } }
+                // Without a direction it goes away from the camera.
+                let f = s.r.camera.forward
+                if v.length_sq() == 0.0 { v = math.Vec3.new(f.x, 0.0, f.z).normalize_or_zero().scale(3.0) }
+                s.people.knock_down(mut s.motion, who, v)?
+                j.field_str("name", s.people.cast.kinds[s.people.all[who].kind].name)
+                return
+            }
+            if w.plain.len() == 0 { fail Refused { why: "push needs the thing's index, as things, pick and find tell it, or person=, as people tells it" } }
+            let i = number("index", w.plain[0])?
             if i < 0.0 || !s.motion.push(i.to_u64(), v)? { fail Refused { why: "there is no thing ${w.plain[0]} in the world. The command things lists them", example: "things count=5" } }
         }
         "people" => {
@@ -548,6 +565,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
                 j.field_f64("z", round_to(a.now.at.z.to_f64(), 100.0))
                 j.field_f64("heading", round_to((a.now.heading / RADIANS).to_f64(), 10.0))
                 j.field_f64("speed", round_to(a.now.speed.to_f64(), 100.0))
+                j.field_bool("lies", s.people.lies(i))
                 for d in DOINGS { if d.1 == a.now.doing { j.field_str("doing", d.0) } }
                 j.field_bool("sits", a.seat is .Some(_))
                 if a.in_hand() is .Some(what) { j.field_str("holds", what) }
@@ -568,7 +586,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             // Without a height they stand on what is below the height of the camera.
             at.y = if w.text("y") is .Some(_) { w.number("y", 0.0)? } else { s.motion.ground(math.Vec3.new(at.x, c.eye.y, at.z)) ?? 0.0 }
             let heading = w.number("heading", if a.shown { a.now.heading / RADIANS } else { s.yaw + 180.0 })? * RADIANS
-            s.people.put(i, at, heading)
+            s.people.put(mut s.motion, i, at, heading)?
             s.people.all[i].now.speed = w.number("speed", 0.0)?
             if w.text("doing") is .Some(name) {
                 let found = false

@@ -14,6 +14,8 @@ const LOOSE: u64 = 2
 /// People: the limbs of those who fall, and the outlines of the others.
 const DOLL: u64 = 4
 const PERSON: u64 = 8
+/// What was thrown is loose as well.
+const PROP: u64 = 16
 const LOST_BELOW: f32 = -50.0
 
 /// An instance that moves with a body. `mover` is its place in `ichor.scene.Scene.movers`.
@@ -77,6 +79,9 @@ pub struct Motion {
     /// What struck what in the last step.
     pub knocks: Vec<Knock> = []
     pub solid_triangles: u64
+    /// Those who fell.
+    dolls: Vec<Doll> = []
+    outlines: Vec<Outline> = []
     /// The solid shapes of all saved states, which are too large to save with each.
     priv shapes: bbox3d.GeometryTable
 }
@@ -198,7 +203,7 @@ priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8])
             let id = w.create_body(bbox3d.BodyDef { body_type: .Dynamic, is_enabled: false, is_bullet: true, angular_damping: 0.1 })?
             let kind = kinds[s.meshes[s.instances[movers[lists[at][0]].to_u64()].mesh.to_u64()].material.to_u64()]
             let def = bbox3d.ShapeDef {
-                density: 250.0, filter: bbox3d.Filter { category_bits: LOOSE }, material: bbox3d.SurfaceMaterial { friction: 0.6, restitution: 0.35, rolling_resistance: 0.02, ..surface(kind) }
+                density: 250.0, filter: bbox3d.Filter { category_bits: LOOSE | PROP }, material: bbox3d.SurfaceMaterial { friction: 0.6, restitution: 0.35, rolling_resistance: 0.02, ..surface(kind) }
                 user_data: at + 1, enable_hit_events: true
             }
             let (size, round) = match p.2 { .Ball { radius } => (radius * 2.0, true), .Box { half } => (half.length() * 2.0, false) }
@@ -233,7 +238,7 @@ priv fn forward(mut m: Motion, seconds: f32) fails { bbox3d.WorldError } {
         let of: [u64; 2] = [m.world.shape_user_data(e.shape_a)?, m.world.shape_user_data(e.shape_b)?]
         let kinds: [u8; 2] = [e.user_material_id_a.to_u8(), e.user_material_id_b.to_u8()]
         for k in 0..2 {
-            if of[k] == 0 { continue }
+            if of[k] == 0 || of[k] >= FIRST_PERSON { continue }
             let b = m.bodies[of[k] - 1]
             m.knocks.push(Knock {
                 body: of[k] - 1, at: math.Vec3.new(e.point.x, e.point.y, e.point.z), speed: e.approach_speed

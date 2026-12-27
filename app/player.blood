@@ -89,9 +89,9 @@ priv fn Player.nod(mut p: Player, seconds: f32) {
 }
 
 /// Puts the player on what is below the camera, or takes them away.
-pub fn Session.set_walking(mut s: Session, on: bool) {
+pub fn Session.set_walking(mut s: Session, on: bool) fails { ichor.motion.MotionError } {
     if on == s.player.on { return }
-    if !on { s.set_body(.None) }
+    if !on { s.set_body(.None)? }
     s.player.on = on
     s.player.way = []
     if on { s.set_down() }
@@ -113,14 +113,14 @@ priv fn Session.set_down(mut s: Session) {
 }
 
 /// Gives the player one of the people as their body, or takes it away.
-pub fn Session.set_body(mut s: Session, body: Option<u64>) {
+pub fn Session.set_body(mut s: Session, body: Option<u64>) fails { ichor.motion.MotionError } {
     if body == s.player.body { return }
-    s.set_walking(body is .Some(_) || s.player.on)
+    s.set_walking(body is .Some(_) || s.player.on)?
     s.player.body = body
     s.player.tall = EYES
     match body {
         .Some(who) => {
-            s.people.take(who, s.player.pawn.at, s.player.heading)
+            s.people.take(mut s.motion, who, s.player.pawn.at, s.player.heading)?
             s.player.tall = s.people.cast.kinds[s.people.all[who].kind].eyes() - 0.03
         }
         .None => {
@@ -132,19 +132,19 @@ pub fn Session.set_body(mut s: Session, body: Option<u64>) {
 
 /// Puts the camera behind the player's shoulder, or in their eyes. Someone without a body gets that of the last one who
 /// walks around.
-pub fn Session.set_behind(mut s: Session, behind: bool) {
-    s.set_walking(behind || s.player.on)
+pub fn Session.set_behind(mut s: Session, behind: bool) fails { ichor.motion.MotionError } {
+    s.set_walking(behind || s.player.on)?
     if behind && s.player.body is .None {
         let some = [i for i in 0..s.people.all.len() if s.people.all[i].seat is .None]
         if some.len() == 0 { return }
-        s.set_body(.Some(some[some.len() - 1]))
+        s.set_body(.Some(some[some.len() - 1]))?
     }
     s.player.behind = behind
     s.player.boom = 0.0
 }
 
 /// Lets the player be the next one of the people.
-priv fn Session.next_body(mut s: Session) {
+priv fn Session.next_body(mut s: Session) fails { ichor.motion.MotionError } {
     let n = s.people.all.len()
     if n == 0 { return }
     let behind = s.player.behind || s.player.body is .None
@@ -152,18 +152,18 @@ priv fn Session.next_body(mut s: Session) {
     for k in 1..n {
         let who = (from_ + k) % n
         if s.people.all[who].seat is .Some(_) { continue }
-        s.set_body(.Some(who))
+        s.set_body(.Some(who))?
         s.player.behind = behind
         return
     }
 }
 
 /// What a key does at the moment that it goes down.
-fn Session.tap(mut s: Session, key: str) {
+fn Session.tap(mut s: Session, key: str) fails { ichor.motion.MotionError } {
     match key {
-        "f" => s.set_walking(!s.player.on)
-        "v" => s.set_behind(!s.player.behind)
-        "b" => s.next_body()
+        "f" => s.set_walking(!s.player.on)?
+        "v" => s.set_behind(!s.player.behind)?
+        "b" => s.next_body()?
         "space" => { s.player.jumps = s.player.on }
         _ => {}
     }
@@ -287,7 +287,7 @@ priv fn Session.follow_way(mut s: Session, seconds: f32) -> math.Vec3 {
 /// Sends the player to a place, and moves the world on until they are there. A world whose time runs by itself goes on
 /// with other commands meanwhile.
 fn Session.walk_to(mut s: Session, x: f32, z: f32, runs: bool) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
-    s.set_walking(true)
+    s.set_walking(true)?
     if s.r.camera.eye != s.player.left { s.set_down() }
     let to = math.Vec3.new(x, s.player.pawn.at.y, z)
     s.player.way = s.people.way(s.player.pawn.at, to)

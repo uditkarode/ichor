@@ -11,7 +11,7 @@ pub struct Move {
 }
 
 /// The bones that are moved beside the clips.
-struct Body { root: u64, arm: Vec<u64>, spine1: u64, spine2: u64, neck: u64, head: u64, clavicles: [u64; 2], legs: [[u64; 4]; 2], hand: u64, phone: u64, cup: u64 }
+struct Body { root: u64, arm: Vec<u64>, spine1: u64, spine2: u64, neck: u64, head: u64, clavicles: [u64; 2], arms: [[u64; 3]; 2], legs: [[u64; 4]; 2], hand: u64, phone: u64, cup: u64 }
 
 pub struct Kind {
     pub name: str
@@ -26,6 +26,8 @@ pub struct Kind {
     /// Where the left eye looks at rest, in the space of the head, and how high the balls of the feet are.
     ahead: math.Vec3
     ball: f32
+    /// The turn of the upper trunk at rest, in the space of the figure.
+    chest: math.Quat
 }
 
 pub struct Cast { pub kinds: Vec<Kind> = [], pub moves: Vec<Move> = [] }
@@ -96,6 +98,7 @@ pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) {
     for i in 0..skeleton.names.len() { if i == first_of_arm || arm.contains(skeleton.parents[i].to_u64()) { arm.push(i) } }
     let body = Body {
         root: place_of(skeleton, "Root"), arm: move arm, spine1: place_of(skeleton, "Spine1"), spine2: place_of(skeleton, "Spine2"), neck: place_of(skeleton, "Neck"), head: place_of(skeleton, "Head"), clavicles: [place_of(skeleton, "L Clavicle"), place_of(skeleton, "R Clavicle")]
+        arms: [[place_of(skeleton, "L UpperArm"), place_of(skeleton, "L Forearm"), place_of(skeleton, "L Hand")], [place_of(skeleton, "R UpperArm"), place_of(skeleton, "R Forearm"), place_of(skeleton, "R Hand")]]
         legs: [[place_of(skeleton, "L Thigh"), place_of(skeleton, "L Calf"), place_of(skeleton, "L Foot"), place_of(skeleton, "L Toe0")], [place_of(skeleton, "R Thigh"), place_of(skeleton, "R Calf"), place_of(skeleton, "R Foot"), place_of(skeleton, "R Toe0")]]
         hand: place_of(skeleton, "R Hand"), phone: place_of(skeleton, "Phone"), cup: place_of(skeleton, "Cup")
     }
@@ -119,7 +122,7 @@ pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) {
             }
         }
     }
-    c.kinds.push(Kind { name: name.clone(), skeleton: skeleton.clone(), woman, face, body, tracks, first, ahead, ball })
+    c.kinds.push(Kind { name: name.clone(), skeleton: skeleton.clone(), woman, face, body, tracks, first, ahead, ball, chest: frames(skeleton, skeleton.rest).turns[place_of(skeleton, "Spine2")] })
 }
 
 /// How high the eyes are of someone who stands straight.

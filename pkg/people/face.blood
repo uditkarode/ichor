@@ -183,6 +183,11 @@ pub fn Face.pull(f: Face, strengths: [f32], mut poses: Vec<ichor.scene.Pose>) {
     poses[f.jaw].turn = poses[f.jaw].turn.mul(math.Quat.from_rotation_z(JAW * strengths[OPEN]))
 }
 
+/// Shuts the eyes as far as `part` says, whatever they did before.
+pub fn Face.close(f: Face, rest: [ichor.scene.Pose], part: f32, mut poses: Vec<ichor.scene.Pose>) {
+    for p in f.pulls { if p.control == SHUT { poses[p.bone].at = poses[p.bone].at.lerp(rest[p.bone].at.add(p.by), part) } }
+}
+
 test "lids close, stay shut and open slower than they closed" {
     assert lid(0.0) == 0.0
     assert lid(LID_DOWN + 0.01) == 1.0

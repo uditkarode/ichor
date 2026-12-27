@@ -42,15 +42,22 @@ pub struct Actor {
     priv from_: Vec<ichor.scene.Pose> = []
     priv since: f32 = 1.0e6
     priv last: Vec<ichor.scene.Pose> = []
+    /// What the last two steps showed.
+    worn: Worn = Worn {}
+    worn_before: Worn = Worn {}
+    /// The pose of someone who fell, seconds since they began to get up, and how far their eyes are shut.
+    lying: Vec<ichor.scene.Pose> = []
+    up: f32 = 1.0e6
+    shut: f32 = 0.0
     /// Steps: how fast, and which part of two steps is done.
     priv pace: f32 = 0.0
     priv phase: f32
     /// How far the balls of the feet are off the ground in the clip that walks.
     priv raised: [f32; 2] = [0.0; 2]
     /// Whether they were put somewhere, so that no foot stays behind.
-    priv fresh: bool = true
-    priv was_at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
-    priv base: f32 = 0.0
+    fresh: bool = true
+    was_at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    base: f32 = 0.0
     priv drop: Spring = Spring {}
     /// How fast they fall.
     priv falls: f32 = 0.0
@@ -192,8 +199,8 @@ priv fn Actor.choose(mut a: Actor, c: Cast, dt: f32) {
 /// The figure's place in the world.
 pub fn Actor.to_world(a: Actor) -> math.Transform { math.Transform.from_rotation_translation(a.turn(), a.origin()) }
 
-priv fn Actor.turn(a: Actor) -> math.Quat { math.Quat.from_rotation_y(std.f32.PI - a.now.heading) }
-priv fn Actor.origin(a: Actor) -> math.Vec3 { math.Vec3.new(a.now.at.x, a.base, a.now.at.z) }
+fn Actor.turn(a: Actor) -> math.Quat { math.Quat.from_rotation_y(std.f32.PI - a.now.heading) }
+fn Actor.origin(a: Actor) -> math.Vec3 { math.Vec3.new(a.now.at.x, a.base, a.now.at.z) }
 
 /// Where their feet came down in the last step of time.
 pub fn Actor.landings(a: Actor) -> Vec<math.Vec3> {
@@ -234,15 +241,26 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
         }
     }
     a.breathe(k, mut poses, going, dt)
+    let crouch = a.crouch()
+    if crouch > 0.0 { bow(k, mut poses, BOW * crouch) }
     let f = frames(k.skeleton, poses)
     let shift = a.lean_on(going, dt)
     let sits = a.seat is .Some(_)
     if a.seat is .Some(s) { shift.y = s.height - (if k.woman { SEAT_WOMAN } else { SEAT_MAN }) }
     let steps = !sits && !a.now.aloft && !(a.now.doing == .Own && c.moves[a.clip].clip.speed > 0.0)
+    shift = shift.add(math.Vec3.new(0.0, -CROUCH, -BACK).scale(crouch))
     shift.y += a.stand(k, f, mut poses, shift, going, steps, dt, ground)
     poses[k.body.root].at = poses[k.body.root].at.add(shift)
     a.look(c, f, shift, mut poses, eye, dt)
     a.hold(c, mut poses, dt)
+    if a.gets_up() {
+        a.come_up(k, mut poses)
+        a.up += dt
+    }
+    a.shut *= 1.0 - part(3.0, dt)
+    if a.shut > 0.01 { k.face.close(k.skeleton.rest, a.shut, mut poses) }
+    std.mem.swap(mut a.worn, mut a.worn_before)
+    a.worn = Worn { poses: [p for p in poses], turn: a.turn(), at: a.origin() }
     poses
 }
 
