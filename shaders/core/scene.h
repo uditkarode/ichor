@@ -127,6 +127,16 @@ float3 hit_lift(FRAME, Hit h) {
     return hit_lift(F, i, v, h.bary, instance_vector(i, float3(F.positions[v.y]) - p), instance_vector(i, float3(F.positions[v.z]) - p));
 }
 
+bool hit_is_skin(FRAME, Hit h) {
+    Instance i = F.instances[h.instance];
+    Material m = F.materials[i.material];
+    if ((m.flags & MATERIAL_PERSON) == 0u || m.specular_texture == NO_TEXTURE) return false;
+    uint3 v = triangle_vertices(F, i, h.primitive);
+    Vertex a = F.vertices[v.x], b = F.vertices[v.y], c = F.vertices[v.z];
+    float2 uv = float2(a.u, a.v) * (1.0f - h.bary.x - h.bary.y) + float2(b.u, b.v) * h.bary.x + float2(c.u, c.v) * h.bary.y;
+    return tex_repeat(F.textures[m.specular_texture].t, uv, 2.0f).g > 0.5f;
+}
+
 float gloss_paint(float rough) { return max(rough * 0.45f, 0.1f); }
 
 Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
