@@ -24,12 +24,14 @@ KERNEL(lay_shine) {
     int2 mid = int2(floor(at + 0.5f)), nearest = mid;
     float ratio = F.size_out.x / F.size.x, tight = 0.5f * ratio * ratio / 0.3f, front = -1.0f, weight = 0.0f, all_ = 0.0f, confident = 0.0f;
     float3 sharp = float3(0.0f), wide = float3(0.0f), mean = float3(0.0f), square = float3(0.0f), low = float3(1e9f), high = float3(-1e9f);
-    bool any_ = false;
+    bool any_ = false, lamp = false;
+    float3 even = float3(0.0f), top = float3(0.0f);
     for (int j = -1; j <= 1; j++) {
         for (int i = -1; i <= 1; i++) {
             int2 q = clamp(mid + int2(i, j), int2(0), int2(F.size) - 1);
             float4 x = tex_read(F.shine, uint2(q));
             if (x.a > 0.0f) any_ = true;
+            if (x.a > 1.0f) lamp = true;
             float3 c = to_ycocg(squeeze(F, x.rgb));
             float2 d = float2(mid + int2(i, j)) - at;
             float d2 = dot(d, d), w = exp(-d2 * tight), v = exp(-d2 * 2.0f);
@@ -37,6 +39,8 @@ KERNEL(lay_shine) {
             weight += w;
             confident = max(confident, w);
             wide += c * v;
+            even += x.rgb * v;
+            top = max(top, x.rgb);
             all_ += v;
             mean += c;
             square += c * c;
@@ -59,7 +63,16 @@ KERNEL(lay_shine) {
     float moved = length(motion * F.size_out);
     float4 past = float4(0.0f);
     if (F.reset == 0u && was.x > 0.0f && was.y > 0.0f && was.x < 1.0f && was.y < 1.0f) past = past_shine(F, was);
-    float3 c = wide;
+    if (lamp) {
+        // Lamps have no noise, and keep all of their light, so that they glow like those in a photo.
+        float n = min(past.a, 24.0f);
+        float4 o = float4(min((min(past.rgb, top) * n + even / all_) / (n + 1.0f), float3(60000.0f)), n + 1.0f);
+        tex_write(F.mirrored_out, px, o);
+        tex_write(F.fresh_both, px, tex_read(F.fresh_both, px) + float4(o.rgb * (1.0f - tex_clamp(F.overlay, uv).a), 0.0f));
+        return;
+    }
+    // Without a past, the pixels around tell more of what is mirrored than the nearest ones.
+    float3 c = mix(wide, mean, 0.7f);
     float worth = 0.3f;
     if (past.a > 0.0f) {
         float3 h = to_ycocg(squeeze(F, past.rgb));

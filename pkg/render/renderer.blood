@@ -558,6 +558,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.image("specular_distance_out", s.specular_distance)
     b.texture("shine", s.shine)
     b.image("shine_out", s.shine)
+    b.read_write("shine_both", s.shine)
     b.texture("shine_motion", s.shine_motion)
     b.image("shine_motion_out", s.shine_motion)
     b.texture("mirrored_before", s.mirrored[1 - now])

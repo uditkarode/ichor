@@ -376,6 +376,35 @@ KERNEL_LINE(look_shared) {
     F.shifts[at * (PAIRS + 1u) + 1u + k] = s;
 }
 
+// A pixel that has come into view a moment ago has few paths, and partners that suit it are rare beside an outline. Up to
+// this many, the light of more places around it is counted in, which costs no rays.
+#define YOUNG_PATHS 8.0f
+#define YOUNG_PLACES 12
+#define YOUNG_REACH 10.0f
+float3 light_around(FRAME, uint2 px, Pixel x, float3 white, float3 color, float count, INOUT(uint) rng) {
+    float3 sum = color * count, n = unpack_direction(x.n), ng = unpack_direction(x.ng);
+    float all = count, turn = TAU * random(rng), wide = x.t * F.pixel_angle;
+    uint kinds = (MATERIAL_PASSES | MATERIAL_SKIN | MATERIAL_HAIR);
+    bool loose = (pixel_flags(x) & (MATERIAL_HAIR | MATERIAL_FOLIAGE)) != 0u;
+    for (int i = 0; i < YOUNG_PLACES; i++) {
+        float angle = turn + 2.4f * float(i), r = 1.0f + YOUNG_REACH * sqrt((float(i) + random(rng)) / float(YOUNG_PLACES));
+        int2 p = int2(floor(float2(px) + 0.5f + r * float2(cos(angle), sin(angle))));
+        if (any(p < int2(0)) || any(p >= int2(F.size))) continue;
+        uint j = pixel_index(F, uint2(p));
+        Pixel y = F.surfaces[j];
+        if (y.t < 0.0f || ((pixel_flags(x) ^ pixel_flags(y)) & kinds) != 0u) continue;
+        float3 d = float3(y.p) - float3(x.p);
+        // Strands and leaves are no planes, and point anywhere.
+        float w = loose ? exp(-length(d) / (0.5f * YOUNG_REACH * wide)) : exp(-abs(dot(d, ng)) / (3.0f * wide)) * pow(saturate(dot(n, unpack_direction(y.n))), 8.0f);
+        Path q = F.paths_shared[j];
+        w *= min(float(tag_count(q.tag)), YOUNG_PATHS) * (1.0f - count / YOUNG_PATHS);
+        if (w < 0.01f) continue;
+        sum += w * min(white / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(WHITER_MOST)) * unpack_signed_light(q.color);
+        all += w;
+    }
+    return finite_or_same(sum / all, color);
+}
+
 KERNEL(merge_paths) {
     uint at = pixel_index(F, px), slot = at * (PAIRS + 1u);
     Pixel x = F.surfaces[at];
@@ -386,10 +415,16 @@ KERNEL(merge_paths) {
         js[k] = F.shifts[slot + 1u + k].jacobian >= 0.0f ? partner(F, px, k) : NO_HIT;
         if (js[k] != NO_HIT) others += float(tag_count(F.paths_shared[js[k]].tag));
     }
-    if (others == 0.0f) { F.paths[at] = F.paths_shared[at]; return; }
     Reservoir r = unpack_path(F.paths_shared[at]);
-
     float3 xx = unpack_light(F.shifts[slot].light), v = normalize(F.camera_position - float3(x.p)), white = pixel_white(F, x, v);
+    if (others == 0.0f) {
+        if (path_count(r) > 0u && float(path_count(r)) < YOUNG_PATHS) {
+            r.color = light_around(F, px, x, white, float3(r.color), float(path_count(r)), rng);
+            F.paths[at] = pack_path(r, random(rng));
+        } else F.paths[at] = F.paths_shared[at];
+        return;
+    }
+
     float mx = float(path_count(r)), a = luminance(xx), total = 0.0f, keep = 0.0f, value = 0.0f;
     float3 color = float3(r.color) * mx;
     Reservoir o = r;
@@ -418,6 +453,7 @@ KERNEL(merge_paths) {
     if (!(o.weight < 1e18f)) o.weight = 0.0f;
     o.flags = (o.flags & 0xffffu) | (uint(mx + others) << 16);
     o.color = finite_or_same(color / (mx + others), float3(r.color));
+    if (mx + others < YOUNG_PATHS) o.color = light_around(F, px, x, white, float3(o.color), mx + others, rng);
     F.paths[at] = pack_path(o, random(rng));
 }
 
