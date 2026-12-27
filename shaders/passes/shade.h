@@ -45,7 +45,8 @@ KERNEL(find_sun) {
         uint flags = pixel_flags(x), rng = random_seed(px, F.frame, 61u);
         float3 d = sun_from(F, px), ng = unpack_direction(x.ng);
         bool front = dot(d, ng) > 0.0f, faces = dot(d, unpack_direction(x.n)) > 0.0f, skin = (flags & MATERIAL_SKIN) != 0u, hair = (flags & MATERIAL_HAIR) != 0u;
-        if (hair || (flags & MATERIAL_FOLIAGE) != 0u || (front && faces) || (skin && (front || faces))) {
+        if ((flags & PIXEL_IN_JOINT) != 0u) far_ = 0.01f;
+        else if (hair || (flags & MATERIAL_FOLIAGE) != 0u || (front && faces) || (skin && (front || faces))) {
             float3 from_ = offset_origin(x.p, front || skin ? ng : -ng);
             if (hair) from_ += d * hair_depth(unpack_color(x.f0).rgb, random(rng));
             far_ = trace_until(F, from_, d, SUN_OPEN, rng);
