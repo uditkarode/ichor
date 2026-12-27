@@ -153,7 +153,7 @@ MATERIALS = {
     "weft": {"color": (0.32, 0.265, 0.195), "rough": 0.38},
     "warp": {"color": (0.012, 0.012, 0.015), "rough": 0.3},
     "tabletop": {"color": (0.008, 0.008, 0.008), "rough": 0.06},
-    "rim": {"color": (0.50, 0.49, 0.47), "rough": 0.22, "metal": 1.0},
+    "rim": {"rough": 1.0, "metal": 1.0, "maps": {"color": "brushed", "shine": "brushed_shine", "normal": "brushed_normal"}, "size": 0.25},
     "castiron": {"color": (0.03, 0.03, 0.03), "rough": 0.5},
     "crystal": {"color": glassware.TINT[0], "depth": glassware.TINT[1], "index": glassware.GLASS, "rough": 0.03, "glass": True},
     "foam": {"color": (0.85, 0.80, 0.68), "rough": 0.9},
@@ -469,6 +469,17 @@ def anodized(save):
     save("anodized_shine", shine(np.clip(0.40 + 0.07 * cloud + 0.25 * (scuff - 1) + 0.1 * scratch, 0.2, 0.8), np.zeros((n, n))), "bc7", False)
 
 
+def brushed(save):
+    """Steel with fine lines along the first axis, scratches and old fingerprints."""
+    rng = np.random.default_rng(23)
+    n = 1024
+    lines = np.asarray(Image.fromarray(noise(rng, (n, 24), 1.6, 2)).resize((n, n), Image.BICUBIC))
+    cloud = noise(rng, (n, n), 160, 5)
+    save("brushed", picture(np.array([0.62, 0.60, 0.565]) * (1 + 0.10 * lines + 0.06 * cloud)[..., None]), "bc7", True)
+    save("brushed_shine", shine(np.clip(0.34 + 0.05 * lines + 0.06 * cloud, 0.2, 0.6)), "bc7", False)
+    save("brushed_normal", normals(0.000006 * lines, n / 0.25), "bc5", False)
+
+
 def canvas(save):
     """Woven red cloth that the sun has faded a little."""
     rng = np.random.default_rng(14)
@@ -667,7 +678,7 @@ def papermat(save):
     save("papermat", im, "bc7", True)
 
 
-ALL = (wall, blocks, slate, shutter, film, plate, road, granite, walk, anodized, canvas, printed, knit, plaster, cane, posters, cross, signs, papermat)
+ALL = (wall, blocks, slate, shutter, film, plate, road, granite, walk, anodized, brushed, canvas, printed, knit, plaster, cane, posters, cross, signs, papermat)
 
 
 def make(folder, all_=ALL, only=()):

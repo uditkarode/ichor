@@ -834,8 +834,9 @@ def table_model():
     b = Bag()
     r, y = 0.30, 0.73
     b.turned("tabletop", [(r - 0.012, y - 0.001), (0.0, y - 0.0008)], sides=64)
-    rim = [(r - 0.02, y - 0.036), (r - 0.003, y - 0.036), (r + 0.001, y - 0.032), (r + 0.002, y - 0.02), (r + 0.001, y - 0.005), (r - 0.003, y - 0.0005), (r - 0.012, y), (r - 0.013, y - 0.004)]
-    b.turned("rim", rim, sides=72, smooth=60)
+    # The rim is a flat band with round edges.
+    rim = [(r - 0.02, y - 0.044), (r - 0.003, y - 0.044), (r, y - 0.043), (r + 0.002, y - 0.040), (r + 0.002, y - 0.005), (r, y - 0.0015), (r - 0.003, y - 0.0005), (r - 0.012, y), (r - 0.013, y - 0.004)]
+    b.turned("rim", rim, sides=96, smooth=50)
     b.turned("black", [(0.0, y - 0.03), (r - 0.02, y - 0.03)][::-1], sides=32)
     b.turned("castiron", [(0.035, 0.04), (0.03, 0.08), (0.021, 0.12), (0.021, y - 0.08), (0.03, y - 0.05), (0.05, y - 0.03)], sides=20)
     b.turned("castiron", [(0.21, 0.0), (0.215, 0.012), (0.19, 0.024), (0.08, 0.036), (0.035, 0.05)], sides=40)
@@ -877,6 +878,13 @@ def chairs():
     yield from CHAIRS
 
 
+def on_table(u, v):
+    """The place on a table that the camera sees at a point of a picture 2000 wide."""
+    eye = np.array([0, EYE, 0])
+    way = honore_people.seen(u, v, -1.0) - eye
+    return tuple(eye + way * (0.733 - EYE) / way[1])
+
+
 def furniture(s):
     for x, z in TABLES:
         s.add("table", table_model, (x, 0, z), 20)
@@ -889,7 +897,7 @@ def furniture(s):
         s.add("mat", mat_model, (x, y, z), turn)
     place = y + 0.0015
     for name, x, z, turn in (
-        ("place_setting", 1.08, -3.88, 60), ("place_setting", 1.45, -3.78, 65), ("place_setting", 1.33, -5.30, -100), ("mustard_pot", 1.40, -4.12, 40),
+        ("place_setting", 1.08, -3.88, 60), ("place_setting", 1.45, -3.78, 65), ("place_setting", 1.33, -5.30, -100),
         ("bread_basket", -0.98, -2.86, 0), ("salad", -0.62, -2.74, 40), ("sunglasses_folded", -0.60, -2.78, 30), ("sauce_jar", -0.63, -2.98, 200),
         ("pizza_plate", -0.62, -4.52, -90), ("plate_used", -0.84, -4.28, 0), ("steak_frites", 1.16, -5.15, 120), ("napkin_red", 0.98, -4.99, 20),
         ("steak", -0.80, -6.20, 0), ("bill", -0.74, -5.95, 60), ("salad", 0.75, -8.3, 0), ("pepper_mill", 0.80, -8.28, 0), ("espresso", 1.30, -6.35, 0),
@@ -904,6 +912,8 @@ def furniture(s):
         ("ashtray", None, None, 1.0, -0.775, -2.565), ("ashtray", None, None, 1.0, 1.13, -4.11), ("ashtray", None, None, 1.0, -0.62, -4.72),
     ):
         s.add(f"{shape}_{drink}_{level}_{size}", lambda: glass_model(shape, level, drink, size), (x, place, z), 0)
+    s.prop("mustard_pot", on_table(1546, 985), 40, name="jar_black", paint={"": {"color": (0.02, 0.02, 0.022)}})
+    s.prop("phone", on_table(1498, 978), 75, paint=honore_night.PHONE)
     s.prop("phone", tuple(honore_people.seen(1562, 972, -3.40)), 60, paint=honore_night.PHONE)
     # Clothes and bags, most of them on chairs.
     for name, at, turn in (
