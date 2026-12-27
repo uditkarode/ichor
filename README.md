@@ -18,13 +18,12 @@ Click to look around, `w a s d e q` to move, shift to run, and click again to th
 
 ### The café
 
-A sidewalk café in Paris, built after a photograph. Its file sets the camera, the lens, the sun and the people.
+A sidewalk café in Paris, built after a photograph. Its file sets the camera, the lens, the sun and the people. It needs the people and the props from above.
 
 ```sh
-uv run tools/props.py       # cars, food and other things
 uv run tools/scan_maps.py   # where the skin, hair and cloth of scanned people are, 1.8 GB
 uv run tools/scans.py       # people as they were scanned, 400 MB
-uv run tools/honore.py      # the café, 600 MB
+uv run tools/honore.py      # the café and its guests, 600 MB
 build/ichor open scene=assets/honore/honore.gltf size=1620x1080
 ```
 
@@ -51,13 +50,13 @@ build/ichor do help
 ## What is in it
 
 - Light: ReSTIR PT with reuse over time and between pixels, a world space light cache, and MetalFX for denoising and upscaling. The engine has a denoiser of its own too, steered by a small network that learned from its exact pictures: `denoiser=learned`. `tools/denoiser` trains it
-- Surfaces: skin with light that passes through it, hair, glass, wet ground, leaves, stone and streets that show their age
+- Surfaces: skin with light that passes through it, hair, glass, wet ground, leaves, stone and streets with dirt and wear
 - Mirror images in windows, varnish and polished metal, gathered along their own motion so that they stay sharp while the camera moves
 - Sky: air, clouds, moon and stars, and rain that falls in streaks, splashes and drips
 - Camera: metering, white balance, depth of field, motion blur, grain
 - People who walk, talk, sit and look around, with physics for what they bump into. They fall when something hits them hard, and get up again
 - A player on foot who climbs steps, jumps, kicks things and can have one of the people as a body
-- Sound that is traced through the street
+- Sound that is traced through the street, with `sound=1`
 
 ## Where things are
 
@@ -65,9 +64,10 @@ build/ichor do help
 |---|---|
 | `app` | the program, its commands and the MCP server |
 | `pkg/render` | the frame, the scene on the graphics card |
-| `pkg/gpu` | what a graphics backend offers; `pkg/metal` and `pkg/vulkan` are the backends |
+| `pkg/gpu` | what a graphics backend offers; `pkg/metal` and `pkg/vulkan` are the backends, and `pkg/coreaudio` plays sound |
 | `pkg/scene`, `pkg/motion`, `pkg/crowd`, `pkg/people`, `pkg/sound` | files, physics, where people go, how they move, sound |
 | `shaders` | one source for Metal and Slang |
+| `tools` | scripts that download and build the assets, and train the denoiser |
 | `assets/street.txt` | which prop of `assets/props` is where; `props=` takes another list |
 
 Papers and the work of others are in [THIRD_PARTY.md](THIRD_PARTY.md).

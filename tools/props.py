@@ -977,7 +977,8 @@ def make(name):
     prop = PROPS[name]
     if isinstance(prop, Model):
         size, count = write(name, prop.parts(), prop.most, prop.triangles, prop.off)
-        source = f"{prop.license} | {prop.title}, by {prop.by}, {prop.url}"
+        models = [prop, PROPS[prop.wheels[1]]] if prop.wheels else [prop]
+        source = f"{prop.license} | {'; '.join(f'{m.title}, by {m.by}, {m.url}' for m in models)}"
     elif isinstance(prop, Made):
         parts = getattr(importlib.import_module(prop.module), name)()
         size, count = write(name, parts, 1024, prop.triangles, 0.0015, not prop.placed)
