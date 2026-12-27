@@ -1,0 +1,235 @@
+# What people left on the tables and in the street. Every line is: NAME X Y Z HEADING [PITCH ROLL [SCALE]] [loose]
+# Meters and degrees. The front of a prop looks where its heading says, clockwise from north, which is -z. Loose ones can
+# be pushed. tools/props.py makes the props, and assets/props/list.txt tells their sizes and makers.
+
+# The tables, from the corner to the north: two at coffee
+cappuccino -14.208 1.0936 6.574 159.3 loose
+phone -14.034 1.0936 6.542 59.3 loose
+croissant -14.374 1.0936 6.412 97 loose
+espresso -14.008 1.0936 6.274 275.2 loose
+sunglasses -14.076 1.0936 6.848 186.9 loose
+napkin_used_white -14.13 1.0936 6.12 243.3 loose
+water_bottle_low -14.13 1.0936 6.47 126.9 loose
+tumbler -14.272 1.0936 6.426 126.9 loose
+tumbler -14.196 1.0936 6.208 126.9 loose
+crumbs -14.44 1.0936 6.6 126.9 loose
+receipt -13.606 1.0936 6.388 196.9 loose
+
+# Lunch by the wall
+mat -12.452 1.0936 7.507 27.2 loose
+salad -12.438 1.0942 7.481 57.4 loose
+fork -12.611 1.0947 7.445 24.5 loose
+knife -12.311 1.0955 7.605 24.5 loose
+wineglass_white -12.539 1.0936 7.245 32.1 loose
+mat -12.188 1.0936 7.013 209.3 loose
+sandwich -12.202 1.0942 7.039 46 loose
+napkin_used_white -12.025 1.096 7.089 207.6 loose
+beer -12.449 1.0936 7.055 211.9 loose
+water_bottle -12.549 1.0936 7.138 118.1 loose
+tumbler -12.685 1.0936 7.179 118.1 loose
+salt_pepper -12.391 1.0936 7.222 198.1 loose
+bread -12.572 1.0935 6.967 158.1 loose
+bread -12.659 1.0935 7.067 213.1 loose
+
+# Wine
+mat -11.172 1.0936 4.937 31.3 loose
+steak -11.158 1.0946 4.911 70.9 loose
+fork -11.34 1.0948 4.87 27.2 loose
+knife -11.023 1.0959 5.039 28.1 loose
+wineglass_red -11.25 1.0936 4.68 29.5 loose
+mat -10.908 1.0936 4.443 204.6 loose
+quiche -10.946 1.0954 4.514 248.6 loose
+fork -10.753 1.0951 4.503 214.3 loose
+knife -11.044 1.0952 4.348 206.1 loose
+wineglass_red -11.145 1.0936 4.526 204.6 loose
+water_bottle -11.251 1.0936 4.555 118.1 loose
+tumbler -11.315 1.0936 4.419 118.1 loose
+tumbler -11.436 1.0936 4.626 118.1 loose
+napkin_used_white -10.927 1.0936 5.158 128.1 loose
+bread -11.389 1.0935 4.537 138.1 loose
+
+# A board to share
+cheese_board -9.726 1.0934 2.073 123.1 loose
+wineglass_red -9.99 1.0936 2.25 29.5 loose
+knife -9.628 1.0936 2.443 101.1 loose
+napkin_white -9.779 1.0984 2.385 50.9 loose
+wineglass_red -9.749 1.0936 1.755 211.3 loose
+napkin_used_white -9.388 1.0936 1.971 211.1 loose
+knife -9.529 1.0936 1.895 144.3 loose
+baguette -9.947 1.0936 1.978 122.1 0 0 0.72 loose
+tumbler -9.218 1.0936 1.971 118.1 loose
+water_bottle_low -9.497 1.0936 2.536 118.1 loose
+
+# The tables along the front, from the corner to the east: pizza and wine
+mat -11.349 1.0936 15.604 113.9 loose
+pizza -11.275 1.0957 15.634 118.2 loose
+wineglass_red -11.103 1.0936 15.478 112.3 loose
+fork -11.301 1.0936 15.408 111.7 loose
+knife -11.453 1.0945 15.778 109.9 loose
+mat -10.831 1.0936 15.816 290.8 loose
+burger -10.905 1.0956 15.786 84.7 loose
+beer -10.885 1.0955 15.578 290.8 loose
+fork -10.877 1.0947 15.981 289.4 loose
+knife -10.748 1.0954 15.666 293.8 loose
+water_bottle -11.01 1.0936 15.462 202.2 loose
+tumbler -11.054 1.0936 15.304 202.2 loose
+napkin_used_red -10.872 1.0936 15.388 242.2 loose
+phone -10.87 1.0936 16.124 272.2 loose
+
+# Oysters
+oysters -9.464 1.0936 14.587 42.2 loose
+wineglass_white -9.327 1.0936 14.805 291.8 loose
+napkin_white -9.169 1.0936 14.578 304.6 loose
+fork -9.169 1.0956 14.578 304.1 loose
+wineglass_white -9.775 1.0936 14.633 110.8 loose
+plate_used -9.672 1.0936 14.329 164.6 loose
+fork -9.68 1.1069 14.348 172.3 loose
+water_bottle -9.069 1.0936 14.36 22.2 loose
+tumbler -8.968 1.0936 14.271 22.2 loose
+bread -9.585 1.0935 14.776 32.2 loose
+bread -9.468 1.0935 14.834 82.2 loose
+
+# Beer and cigarettes
+beer -8.912 1.0936 16.455 112.3 loose
+cigarette_pack -9.004 1.0936 16.654 140.1 loose
+lighter -9.049 1.0936 16.712 178.3 loose
+keys -9.134 1.0936 16.785 155.7 loose
+beer_low -8.566 1.0936 16.585 288.9 loose
+phone -8.635 1.0936 16.73 280 loose
+apple_pie -8.479 1.0936 16.426 321.2 loose
+spoon -8.373 1.0936 16.47 355.8 loose
+receipt -8.618 1.0936 16.316 302.2 loose
+crumbs -8.879 1.0936 16.241 202.2 loose
+
+# Left as it was
+plate_used -6.304 1.0936 17.687 131.4 loose
+fork -6.311 1.1079 17.705 215.7 loose
+knife -6.29 1.1173 17.693 197.7 loose
+wineglass -6.102 1.0936 17.564 110.1 loose
+napkin_used_red -6.426 1.0936 17.853 114.2 loose
+plate_used -5.846 1.0936 17.863 73.6 loose
+knife -5.837 1.112 17.867 353.7 loose
+fork -5.729 1.0936 17.76 321.9 loose
+wineglass -5.903 1.0936 17.656 290 loose
+napkin_used_red -5.942 1.0936 18.018 353.4 loose
+water_bottle_low -6.043 1.0936 17.631 202.2 loose
+tumbler -6.074 1.0936 17.468 202.2 loose
+tumbler -5.888 1.0936 17.489 202.2 loose
+espresso -5.901 1.0936 18.208 232.2 loose
+receipt -6.469 1.0936 17.987 242.2 loose
+crumbs -6.249 1.0936 17.342 202.2 loose
+bread -5.947 1.0935 17.422 282.2 loose
+
+# Laid for the next
+mat -6.381 1.0936 15.716 289.1 loose
+napkin_red -6.381 1.0942 15.716 293.8 loose
+fork -6.43 1.0942 15.836 293.3 loose
+knife -6.332 1.0945 15.596 291.2 loose
+wineglass -6.629 1.0936 15.82 294.6 loose
+tumbler -6.607 1.0936 15.926 289.8 loose
+mat -6.899 1.0936 15.504 111.3 loose
+napkin_red -6.899 1.0941 15.504 114.6 loose
+fork -6.85 1.0941 15.384 111.3 loose
+knife -6.948 1.0944 15.624 113.9 loose
+wineglass -6.795 1.0936 15.752 113.1 loose
+tumbler -6.885 1.0936 15.812 115.8 loose
+menu -6.786 1.0936 15.966 110.2 loose
+mat -3.549 1.0936 18.844 116.2 loose
+napkin_red -3.549 1.0942 18.844 114 loose
+fork -3.5 1.0943 18.724 114.7 loose
+knife -3.598 1.0945 18.964 109.4 loose
+wineglass -3.301 1.0936 18.74 113.9 loose
+tumbler -3.323 1.0936 18.634 115 loose
+mat -3.031 1.0936 19.056 291.4 loose
+napkin_red -3.031 1.0941 19.056 292.7 loose
+fork -3.08 1.0942 19.176 292.1 loose
+knife -2.982 1.0944 18.936 295.9 loose
+wineglass -3.135 1.0936 18.808 290.8 loose
+tumbler -3.045 1.0936 18.748 291.4 loose
+menu -3.163 1.0936 18.586 116.2 loose
+
+# Someone reads here
+newspaper -3.766 1.0936 16.984 300.2 loose
+sunglasses -3.662 1.0936 16.756 91.6 loose
+cappuccino -3.612 1.0936 16.582 353.3 loose
+tumbler -4.08 1.0936 17.039 22.2 loose
+napkin_used_white -4.045 1.0936 17.139 42.2 loose
+straw_hat -4.188 1.0936 16.8 52.2 loose
+
+# Bags beside the chairs, and coats over them
+handbag -14.79 0.2308 6.6 151.9 loose
+satchel -13.159 0.2397 7.515 198.1 -8 0 loose
+backpack -11.277 0.2286 3.86 318.1 loose
+travel_bag -11.55 0.2234 14.852 272.2 loose
+handbag -10.379 0.2309 14.71 162.2 loose
+backpack -9.213 0.2286 15.791 222.2 loose
+coat_army -10.368 0.7366 13.979 127.5
+coat_leather -11.511 0.5925 5.628 20.2
+coat_denim -10.16 0.6512 16.196 311.5
+
+# Cars along the curb
+car_dark -13.512 0.1923 0.744 221.9 -0.2 -2
+car_red -9.085 0.1819 -4.492 220 0 -1.9
+van_white -5.638 0.1846 -8.856 211.3 0 -2
+
+# Two wheels
+moped -21 0.2303 16.6 152 -0.4 0.1
+scooter -5.2 0.2318 25.1 118
+bicycle -14.75 0.2309 21.6 123
+racing_bicycle -10.35 0.2318 24.45 111 0 -9
+
+# A delivery, and what waits for the garbage truck
+hand_truck -7.9 0.23 -10 215 loose
+box -7.72 0.245 -10.2 215 loose
+crate_orange -10.35 0.2318 -8.95 40 loose
+crate_orange -10.33 0.4861 -8.97 43 loose
+crate_red -9.95 0.4921 -8.75 130 loose
+bin_bag -8.05 0.2311 -10.55 20 loose
+bin_bag -10.05 0.2311 -9.6 200 loose
+box_open -10.75 0.231 -8.35 60 loose
+crate_low -9.85 0.2318 -8.35 40 loose
+
+# Butts, paper and other litter
+butt -12.731 0.2315 8.193 117.8
+butt -14.318 0.2315 8.318 296.4
+butt -13.267 0.2315 8.214 26.5
+butt -13.761 0.2315 8.192 50.3
+butt -13.59 0.2315 8.44 177
+butt -13.16 0.2315 7.77 311.2
+butt -13.226 0.2315 8.023 20.6
+butt -15.091 0.185 5.531 123
+butt -15.597 0.1889 5.929 173
+butt -15.263 0.1699 6.152 309.2
+butt -15.707 0.1892 6.055 143.6
+butt -15.63 0.2336 5.284 180.5
+butt -14.883 0.1742 5.581 2.1
+butt -12.011 0.2315 5.719 76.9
+butt -12.115 0.2315 5.795 78.2
+butt -12.051 0.2315 5.652 125.8
+butt -12.668 0.2315 5.465 244.9
+butt -12.048 0.2315 6.219 135.3
+butt -10.424 0.257 18.679 296.6
+butt -10.141 0.2315 18.45 181.8
+butt -10.67 0.2315 17.732 113.8
+butt -8.286 0.2315 17.583 15.5
+butt -9.594 0.2315 17.748 299.9
+butt -9.247 0.2315 18.331 176.6
+butt -9.364 0.253 -9.86 188.9
+butt -9.253 0.2315 -9.652 221.5
+butt -7.925 0.2315 -9.033 242.1
+butt -8.446 0.2315 -8.863 268.7
+butt -9.174 0.2315 -9.555 159.7
+butt -20.436 0.2315 13.785 6
+butt -19.844 0.2315 14.98 58.9
+butt -20.678 0.2315 15.246 69.3
+butt -20.572 0.2315 13.918 197.7
+butt -12.688 0.2315 22.417 175.8
+butt -12.897 0.2315 22.375 263.8
+butt -13.106 0.2315 21.899 116.6
+butt -12.52 0.2982 22.138 131.4
+napkin_used_white -11.9 0.2318 5.9 10
+receipt -14.75 0.2317 7.75 60
+receipt -7.9 0.2317 15.9 200
+napkin_used_white -9 0.2318 -9.35 40
+receipt -19.2 0.1752 14.6 310
+napkin_used_red -7.4 0.2318 17.1 80

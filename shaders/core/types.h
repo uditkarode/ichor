@@ -37,7 +37,8 @@ struct Material {
     packed_float3 specular;
     float roughness;
     packed_float3 emissive;
-    float transmission;
+    // How many meters of glass it takes to get its color, or zero for a thin pane.
+    float depth;
     uint base_texture, specular_texture, normal_texture, emissive_texture;
     uint flags;
     // Which way hair runs: the cosine and sine of twice the angle, and shorter where that is less clear.

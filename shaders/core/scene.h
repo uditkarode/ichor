@@ -188,7 +188,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
             s.strand = normalize(s.strand + s.smooth_ * (clamp(apart * 0.25f, -0.3f, 0.3f) + (clear_ < 0.75f ? 1.4f : 0.0f)));
         }
     }
-    s.transmission = m.transmission;
+    s.depth = m.depth;
     s.tint = base;
     s.flags = m.flags | (skin > 0.5f ? MATERIAL_SKIN : 0u);
     return s;

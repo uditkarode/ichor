@@ -41,11 +41,12 @@ CC0, CC_BY = "CC0", "CC BY 4.0"
 
 
 class Look:
-    """What a part is made of. `kind` is solid, holes, cover (a coverage, for decals) or glass."""
+    """What a part is made of. `kind` is solid, holes, cover (a coverage, for decals) or glass. Glass is a thin pane, unless
+    `depth` says how many meters of it give light its color."""
 
-    def __init__(self, name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, kind="solid", color=None, orm=None, normal=None, two=False):
+    def __init__(self, name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, kind="solid", color=None, orm=None, normal=None, two=False, depth=0.0):
         self.name, self.base, self.rough, self.metal, self.kind = name, tuple(base), rough, metal, kind
-        self.color, self.orm, self.normal, self.two = color, orm, normal, two
+        self.color, self.orm, self.normal, self.two, self.depth = color, orm, normal, two, depth
 
 
 class Part:
@@ -279,7 +280,7 @@ def write(name, parts, most, triangles, most_off):
     to = OUT / name
     to.mkdir(parents=True, exist_ok=True)
     g = Gltf("tools/props.py")
-    g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []}], "extensionsUsed": ["MSFT_texture_dds", "KHR_materials_transmission"]}
+    g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []}], "extensionsUsed": ["MSFT_texture_dds", "KHR_materials_transmission", "KHR_materials_volume"]}
     known = {}
 
     def texture(img, label, kind, srgb):
@@ -296,6 +297,8 @@ def write(name, parts, most, triangles, most_off):
         made = {"name": f"{name}_{re.sub(r'[^A-Za-z0-9]+', '_', k.name)}", "pbrMetallicRoughness": {"baseColorFactor": [*map(float, k.base), 1.0], "metallicFactor": float(k.metal), "roughnessFactor": float(k.rough)}}
         if k.kind == "glass":
             made["extensions"] = {"KHR_materials_transmission": {"transmissionFactor": 1.0}}
+            if k.depth:
+                made["extensions"]["KHR_materials_volume"] = {"thicknessFactor": 1.0, "attenuationDistance": k.depth, "attenuationColor": list(k.base)}
         else:
             if k.color is not None:
                 made["pbrMetallicRoughness"]["baseColorTexture"] = texture(k.color, f"color{i}", "bc7" if k.kind == "solid" else "bc3", True)
@@ -327,19 +330,41 @@ def write(name, parts, most, triangles, most_off):
 # --- Shapes made here
 
 
+def curve(points, fine=3):
+    """A smooth line through (radius, height) points."""
+    c = np.array(points, np.float64)
+    c = np.concatenate([[2 * c[0] - c[1]], c, [2 * c[-1] - c[-2]]])
+    t = np.linspace(0, 1, fine, endpoint=False)[:, None]
+    spans = [0.5 * (2 * c[i] + (c[i + 1] - c[i - 1]) * t + (2 * c[i - 1] - 5 * c[i] + 4 * c[i + 1] - c[i + 2]) * t**2 + (3 * c[i] - c[i - 1] - 3 * c[i + 1] + c[i + 2]) * t**3) for i in range(1, len(c) - 2)]
+    return np.concatenate([*spans, c[-2:-1]])
+
+
+def cut(line, height):
+    """The parts of a line that rises that are below and above a height."""
+    at = np.array([[np.interp(height, line[:, 1], line[:, 0]), height]])
+    return np.concatenate([line[line[:, 1] < height - 1e-6], at]), np.concatenate([at, line[line[:, 1] > height + 1e-6]])
+
+
+def walled(outside, thick):
+    """The outline of a wall of glass that rises: its outside, its rim and its inside."""
+    way = unit(np.gradient(outside, axis=0))
+    inside = outside + np.stack([-way[:, 1], way[:, 0]], 1) * thick
+    inside[:, 0] = np.maximum(inside[:, 0], 0)
+    a, (r0, y0), (r1, y1) = np.linspace(0, math.pi, 5)[1:-1], outside[-1], inside[-1]
+    rim = np.stack([(r0 + r1) / 2 + np.cos(a) * (r0 - r1) / 2, (y0 + y1) / 2 + np.sin(a) * thick / 2], 1)
+    return [np.concatenate([outside, rim, inside[::-1]])]
+
+
 def lathe(look, runs, sides=36):
-    """Turns outlines around the y axis. A run is a list of (radius, height), from the bottom up on the outside, and is smooth."""
+    """Turns outlines around the y axis. A run is a list of (radius, height), counterclockwise as seen with the axis at the
+    left, and there is an edge where one run ends and the next begins."""
     parts = []
     for run in runs:
         c = np.array(run, np.float64)
-        if len(c) > 2:
-            c = np.concatenate([[2 * c[0] - c[1]], c, [2 * c[-1] - c[-2]]])
-            t = np.linspace(0, 1, 3, endpoint=False)[:, None]
-            c = np.concatenate([0.5 * (2 * c[i] + (c[i + 1] - c[i - 1]) * t + (2 * c[i - 1] - 5 * c[i] + 4 * c[i + 1] - c[i + 2]) * t**2 + (3 * c[i] - c[i - 1] - 3 * c[i + 1] + c[i + 2]) * t**3) for i in range(1, len(c) - 2)] + [c[-2:-1]])
         way = unit(np.gradient(c, axis=0))
         a = np.linspace(0, 2 * math.pi, sides + 1)
         ca, sa = np.cos(a)[:, None], np.sin(a)[:, None]
-        r, y = np.maximum(c[:, 0], 0), c[:, 1]
+        r, y = c[:, 0], c[:, 1]
         pos = np.stack([ca * r, np.broadcast_to(y, (sides + 1, len(c))), sa * r], 2).reshape(-1, 3)
         nor = np.stack([ca * way[:, 1], np.broadcast_to(-way[:, 0], (sides + 1, len(c))), sa * way[:, 1]], 2).reshape(-1, 3)
         uv = np.stack(np.broadcast_arrays(a[:, None] / (2 * math.pi), np.linspace(0, 1, len(c))), 2).reshape(-1, 2)
@@ -414,54 +439,50 @@ def page(wide, high, paper, lines):
 
 # --- The props that are made here
 
-CLEAR, WATER = (0.97, 0.985, 0.98), (0.94, 0.975, 0.975)
+CLEAR = (0.97, 0.985, 0.98)
 BREAD = Look("crumb", (0.52, 0.33, 0.15), 0.9)
+GLASS = Look("glass", (0.9, 0.96, 0.94), 0.0, 0.0, "glass", depth=0.03)
+WATER = Look("water", (0.96, 0.985, 0.985), 0.0, 0.0, "glass", depth=0.06)
+RED_WINE = Look("wine", (0.36, 0.015, 0.035), 0.0, 0.0, "glass", depth=0.035)
+WHITE_WINE = Look("wine", (0.93, 0.84, 0.42), 0.0, 0.0, "glass", depth=0.05)
+BEER = Look("beer", (0.95, 0.62, 0.1), 0.0, 0.0, "glass", depth=0.045)
 
 
-def glass(name, base=CLEAR):
-    return Look(name, base, 0.0, 0.0, "glass")
+def filled(look, outside, height, thick):
+    """A vessel of glass with something in it. Below its surface, wall and content are one body."""
+    low, high = cut(outside, height)
+    return lathe(look, [low, [(low[-1, 0], height), (0, height)]]) + lathe(GLASS, walled(high, thick))
 
 
 def wineglass(wine=None):
-    bowl = [(0.004, 0.0745), (0.017, 0.0775), (0.029, 0.0865), (0.0355, 0.1), (0.0372, 0.1155), (0.0355, 0.134), (0.032, 0.152), (0.0292, 0.166)]
-    stem = [(0.034, 0.0008), (0.0338, 0.0022), (0.024, 0.0036), (0.011, 0.0058), (0.0048, 0.0115), (0.0036, 0.022), (0.0034, 0.045), (0.0039, 0.066), (0.0055, 0.0735)]
-    rim = [(0.0292 + 0.0006 * math.sin(a), 0.1665 - 0.0006 * math.cos(a)) for a in np.linspace(0, 2 * math.pi, 5)]
-    parts = lathe(glass("glass"), [stem, bowl, rim])
-    if wine:
-        full = [(0.0002, 0.0775), (0.015, 0.0785), (0.0272, 0.087), (0.0343, 0.1), (0.0361, 0.1105)]
-        parts += lathe(glass("wine", wine), [full, [(0.0361, 0.1105), (0.018, 0.1105), (0.0002, 0.1105)]])
-    return parts
+    stem = curve([(0.034, 0.0022), (0.024, 0.0036), (0.011, 0.0058), (0.0048, 0.0115), (0.0036, 0.022), (0.0034, 0.045), (0.0039, 0.066), (0.0055, 0.0742)])
+    bowl = curve([(0, 0.0745), (0.008, 0.0752), (0.0185, 0.0785), (0.029, 0.0865), (0.0355, 0.1), (0.0372, 0.1155), (0.0355, 0.134), (0.032, 0.152), (0.0292, 0.166)])
+    parts = lathe(GLASS, [[(0, 0.0006), (0.0335, 0.0006)], [(0.0335, 0.0006), (0.0341, 0.0014), (0.034, 0.0022)], stem, [(0.0055, 0.0742), (0, 0.0742)]])
+    return parts + (filled(wine, bowl, 0.1105, 0.0009) if wine else lathe(GLASS, walled(bowl, 0.0009)))
 
 
 def tumbler():
-    out = [(0.0285, 0.0008), (0.0295, 0.004), (0.031, 0.03), (0.0345, 0.065), (0.0372, 0.092)]
-    rim = [(0.0372 + 0.0008 * math.sin(a), 0.0925 - 0.0008 * math.cos(a)) for a in np.linspace(0, 2 * math.pi, 5)]
-    water = [(0.0275, 0.008), (0.0298, 0.03), (0.0325, 0.056)]
-    parts = lathe(glass("glass"), [[(0.0285, 0.0008), (0.0002, 0.0008)][::-1], out, rim])
-    return parts + lathe(glass("water", WATER), [[(0.0002, 0.0075), (0.0275, 0.008)], water, [(0.0325, 0.056), (0.0002, 0.056)]])
+    out = curve([(0.0288, 0.0022), (0.031, 0.03), (0.0345, 0.065), (0.0372, 0.092)])
+    return lathe(WATER, [[(0, 0.0006), (0.027, 0.0006), (0.0288, 0.0022)]]) + filled(WATER, out, 0.055, 0.0018)
 
 
 def water_bottle(full):
-    out = [(0.033, 0.0008), (0.0366, 0.004), (0.0375, 0.012), (0.0375, 0.07), (0.0375, 0.15), (0.0372, 0.172), (0.033, 0.196), (0.0235, 0.218), (0.0163, 0.238), (0.0145, 0.258), (0.0142, 0.288)]
-    lip = [(0.0142, 0.288), (0.0165, 0.2895), (0.0168, 0.295), (0.0163, 0.3), (0.0148, 0.3012), (0.0128, 0.3), (0.0124, 0.288)]
-    look = glass("glass", (0.95, 0.98, 0.965))
-    parts = lathe(look, [[(0.0002, 0.012), (0.018, 0.0085), (0.0285, 0.002), (0.033, 0.0008)], out, lip])
-    body = [(0.0352, 0.012), (0.0355, 0.02), (0.0355, full / 2), (0.0355, full)]
-    return parts + lathe(glass("water", WATER), [[(0.0002, 0.015), (0.0352, 0.012)], body, [(0.0355, full), (0.02, full), (0.0002, full)]])
+    out = curve([(0.033, 0.0006), (0.0366, 0.004), (0.0375, 0.012), (0.0375, 0.07), (0.0375, 0.15), (0.0372, 0.172), (0.033, 0.196), (0.0235, 0.218), (0.0163, 0.238), (0.0145, 0.258), (0.0143, 0.284), (0.0164, 0.2885), (0.0168, 0.295), (0.0158, 0.3)])
+    return lathe(WATER, [curve([(0, 0.013), (0.018, 0.0095), (0.0285, 0.002), (0.033, 0.0006)])]) + filled(WATER, out, full, 0.0026)
 
 
 def beer(full=0.121):
     def radius(y):
         return 0.0262 + 0.0085 * (y / 0.148) ** 1.3
 
-    out = [(radius(y), y) for y in (0.0008, 0.004, 0.03, 0.06, 0.09, 0.12, 0.148)]
-    rim = [(radius(0.148) + 0.0008 * math.sin(a), 0.1485 - 0.0008 * math.cos(a)) for a in np.linspace(0, 2 * math.pi, 5)]
-    parts = lathe(glass("glass"), [[(0.0002, 0.0008), (0.0262, 0.0008)], out, rim])
-    body = [(radius(y) - 0.0014, y) for y in np.linspace(0.013, full, 6)]
-    parts += lathe(glass("beer", (0.95, 0.72, 0.16)), [[(0.0002, 0.0125), body[0]], body])
-    top = radius(full) - 0.0013
+    def wall(a, b, count):
+        return np.array([(radius(y), y) for y in np.linspace(a, b, count)])
+
+    parts = lathe(GLASS, [[(0, 0.0006), (radius(0), 0.0006)], wall(0.0006, 0.0118, 3), [(radius(0.0118), 0.0118), (0, 0.0118)]])
+    parts += lathe(BEER, [[(0, 0.0122), (radius(0.0122), 0.0122)]]) + filled(BEER, wall(0.0122, 0.148, 14), full, 0.0016)
+    top = radius(full) - 0.002
     foam = Look("foam", (0.9, 0.86, 0.76), 0.75, normal=bumps(noise(np.random.default_rng(3), 256, 60), 2.0))
-    return parts + lathe(foam, [[(0.0002, full), (top, full)][::-1], [(top, full), (top + 0.0004, full + 0.006), (top + 0.0004, full + 0.0115), (top - 0.004, full + 0.0138), (0.018, full + 0.0152), (0.0002, full + 0.0148)]])
+    return parts + lathe(foam, [[(0, full + 0.0003), (top, full + 0.0003)], curve([(top, full + 0.0003), (top + 0.0002, full + 0.006), (top + 0.0002, full + 0.0115), (top - 0.004, full + 0.0138), (0.018, full + 0.0152), (0, full + 0.0148)])])
 
 
 def paper_look(name, base, color=None, crepe=0.8):
@@ -477,29 +498,54 @@ def napkin(base):
 
         def height(x, z):
             sag = (1 - np.abs(x) ** 6) * (1 - np.abs(z) ** 6)
-            return 0.0013 * i + 0.0011 * sag + 0.0025 * soft.ravel() * max(i - 0.5, 0) * (0.4 + 0.6 * np.maximum(x, 0) ** 2)
+            crease = np.exp(-((x / 0.02) ** 2)) + np.exp(-((z / 0.02) ** 2))
+            return 0.0013 * i + 0.0011 * sag + (0.0025 * soft.ravel() * (0.4 + 0.6 * np.maximum(x, 0) ** 2) - 0.0005 * crease) * max(i - 0.5, 0)
 
         parts += turned(sheet(look, size, size, height, 24, 0.0009), y=turn)
     return parts
 
 
-def crumpled(base):
-    """A paper napkin that was used, pressed together and dropped."""
-    rng = np.random.default_rng(11)
-    n = 49
-    u, v = np.meshgrid(np.linspace(-1, 1, n), np.linspace(-1, 1, n), indexing="ij")
-    folds = np.zeros((n, n))
-    for _ in range(26):
-        a, at = rng.uniform(0, math.pi), rng.uniform(-0.9, 0.9)
-        folds += np.abs(u * math.cos(a) + v * math.sin(a) - at + 0.12 * np.sin(3 * (u - v) + a)) * rng.uniform(-1, 1)
-    folds -= noise(rng, n, 1.5) * 0.6
-    r = np.maximum(np.hypot(u, v), 1e-6)
-    pull = 0.052 * (0.75 + 0.35 * np.sin(np.arctan2(v, u) * 5 + 1.3) * r + 0.12 * folds / np.abs(folds).max())
-    x, z = u * pull, v * pull * 0.8
-    y = 0.016 * (folds - folds.min()) / np.ptp(folds) + 0.02 * np.exp(-3 * r**2) * (1 + np.sin(9 * u) * np.cos(7 * v) * 0.5)
-    pos = np.stack([x, y - y.min(), z], 2).reshape(-1, 3)
+def crumpled(base, seed):
+    """A paper napkin that was pressed together in a hand and let go: a sheet of points that keep their distances."""
+    from scipy.spatial import cKDTree
+
+    n, wide, rng = 45, 0.17, np.random.default_rng(seed)
+    u, v = (a.ravel() for a in np.meshgrid(np.arange(n), np.arange(n), indexing="ij"))
+    at, step = u * n + v, wide / (n - 1)
+    links = [(at[(u + i < n) & (v + j < n) & (v + j >= 0)], i * n + j, math.hypot(i, j) * step) for i, j in ((1, 0), (0, 1), (1, 1), (1, -1), (2, 0), (0, 2))]
+    a = np.concatenate([x for x, _, _ in links])
+    b = np.concatenate([x + d for x, d, _ in links])
+    long = np.concatenate([np.full(len(x), z) for x, _, z in links])
+    held = np.concatenate([np.full(len(x), 0.15 if z > 1.9 * step else 1.0) for x, _, z in links])
+    many = np.bincount(np.r_[a, b], np.r_[held, held], n * n)[:, None]
+    p = np.stack([(u / (n - 1) - 0.5) * wide, 0.16 * noise(rng, n, 1.6).ravel() + 0.01 * noise(rng, n, 5).ravel(), (v / (n - 1) - 0.5) * wide], 1)
+
+    def spread(who, by):
+        return np.stack([np.bincount(who, by[:, k], n * n) for k in range(3)], 1)
+
+    for i in range(360):
+        if i < 240:
+            # The hand closes, and turns a little.
+            size, middle = 0.13 - 0.095 * min(i / 200, 1.0), np.array([0.004 * math.sin(i / 23), 0.08, 0.004 * math.cos(i / 17)])
+            away = (p - middle) * [0.85, 1.2, 1.1]
+            far = np.linalg.norm(away, axis=1, keepdims=True)
+            p -= (p - middle) * np.maximum(1 - size / np.maximum(far, 1e-9), 0) * 0.5
+        else:
+            p[:, 1] -= p[:, 1].min() if i == 240 else 0.0001
+        for _ in range(4):
+            d = p[b] - p[a]
+            far = np.linalg.norm(d, axis=1)
+            by = d * ((far - long) / np.maximum(far, 1e-9) * held * 0.5)[:, None]
+            p += (spread(a, by) - spread(b, by)) / many * 1.6
+        near = cKDTree(p).query_pairs(0.0036, output_type="ndarray")
+        near = near[np.maximum(abs(u[near[:, 0]] - u[near[:, 1]]), abs(v[near[:, 0]] - v[near[:, 1]])) > 1]
+        d = p[near[:, 1]] - p[near[:, 0]]
+        far = np.maximum(np.linalg.norm(d, axis=1, keepdims=True), 1e-6)
+        by = d / far * (0.0036 - far) * 0.25
+        p += spread(near[:, 1], by) - spread(near[:, 0], by)
+        p[:, 1] = np.maximum(p[:, 1], 0)
     tris = grid(n - 1, n - 1)
-    return [Part(paper_look("paper", base), pos, normals(pos, tris), np.stack([u, v], 2).reshape(-1, 2) / 2 + 0.5, tris)]
+    return [Part(paper_look("paper", base), p, normals(p, tris), np.stack([u, v], 1) / (n - 1), tris)]
 
 
 def mat():
@@ -547,12 +593,12 @@ def used_plate():
     y, x = np.mgrid[0:n, 0:n] / n * 2 - 1
     color = np.ones((n, n, 3)) * [0.86, 0.85, 0.82]
     streaks = noise(rng, n, 9) * 0.5 + noise(rng, n, 34) * 0.5
-    for ink, cx, cy, wide, turn, much in (((0.42, 0.16, 0.05), 0.12, -0.05, 0.42, 0.7, 0.58), ((0.62, 0.36, 0.08), -0.2, 0.16, 0.3, -0.5, 0.6), ((0.4, 0.05, 0.03), 0.02, 0.3, 0.2, 0.2, 0.62)):
+    for ink, cx, cy, wide, turn, much in (((0.5, 0.27, 0.12), 0.1, -0.05, 0.4, 0.7, 0.74), ((0.66, 0.45, 0.16), -0.16, 0.12, 0.3, -0.5, 0.78), ((0.5, 0.12, 0.06), 0.02, 0.24, 0.2, 0.2, 0.8)):
         a, b = (x - cx) * math.cos(turn) + (y - cy) * math.sin(turn), (y - cy) * math.cos(turn) - (x - cx) * math.sin(turn)
-        cover = np.clip((np.exp(-((a / wide) ** 2) - (b / wide * 2.4) ** 2) * 0.55 + streaks - much) * 5, 0, 0.85)[..., None]
+        cover = np.clip((np.exp(-((a / wide) ** 2) - (b / wide * 2.4) ** 2) * 0.55 + streaks - much) * 4, 0, 0.7)[..., None]
         color = color * (1 - cover) + np.array(ink) * cover
     runs = [[(0.0005, 0.0062), (0.05, 0.0063), (0.078, 0.0072), (0.088, 0.0105), (0.096, 0.0152), (0.122, 0.0205), (0.1325, 0.0222)], [(0.1325, 0.0222), (0.1342, 0.0215), (0.1335, 0.02), (0.11, 0.0145), (0.085, 0.004), (0.077, 0.0005), (0.07, 0.0005)]]
-    parts = lathe(Look("porcelain", (1, 1, 1), 0.12, color=picture(color, True)), [r[::-1] for r in runs], 64)
+    parts = lathe(Look("porcelain", (1, 1, 1), 0.12, color=picture(color, True)), [curve(r[::-1]) for r in runs], 64)
     for p in parts:
         p.uv = p.pos[:, [0, 2]] / 0.27 + 0.5
     return parts + moved(crumbs(BREAD, rng, 34, 0.075), 0.01, 0.0064, 0.01)
@@ -567,7 +613,7 @@ def butt():
     draw.rectangle((55, 0, 59, 7), fill=(120, 108, 96))
     draw.rectangle((60, 0, 63, 7), fill=(38, 34, 32))
     r = 0.0039
-    parts = lathe(Look("paper", (1, 1, 1), 0.9, color=img), [[(0.0002, 0), (r, 0)][::-1], [(r, 0), (r, 0.01), (r * 0.93, 0.019), (r * 0.8, 0.029)], [(r * 0.8, 0.029), (0.0002, 0.0275)]], 12)
+    parts = lathe(Look("paper", (1, 1, 1), 0.9, color=img), [[(0, 0), (r, 0)], [(r, 0), (r, 0.01), (r * 0.93, 0.019), (r * 0.8, 0.029)], [(r * 0.8, 0.029), (0, 0.0275)]], 12)
     for p, at in zip(parts, (0.02, None, 0.98)):
         p.uv = np.stack([p.pos[:, 1] / 0.029 if at is None else np.full(len(p.pos), at), np.full(len(p.pos), 0.5)], 1)
         p.pos[:, 0] += 0.0035 * (p.pos[:, 1] / 0.029) ** 2
@@ -622,11 +668,12 @@ STEEL = paint((0.62, 0.6, 0.57), 0.28, 1.0)
 
 
 class Model:
-    """A model that someone else made. `size` is how long its longest side is, in meters. `smooth` is for those without edges."""
+    """A model that someone else made. `size` is how long its longest side is, in meters. `smooth` is for those without edges.
+    `depth` makes it flatter from front to back."""
 
-    def __init__(self, title, by, url, files, sha, license=CC_BY, size=None, turn=(0, 0, 0), only=None, drop=None, looks={}, triangles=8000, most=1024, off=0.002, laid=False, smooth=False):
+    def __init__(self, title, by, url, files, sha, license=CC_BY, size=None, turn=(0, 0, 0), only=None, drop=None, looks={}, triangles=8000, most=1024, off=0.002, laid=False, smooth=False, depth=1.0):
         self.title, self.by, self.url, self.files, self.sha, self.license, self.size, self.turn = title, by, url, files, sha, license, size, turn
-        self.only, self.drop, self.looks, self.triangles, self.most, self.off, self.laid, self.smooth = only, drop, looks, triangles, most, off, laid, smooth
+        self.only, self.drop, self.looks, self.triangles, self.most, self.off, self.laid, self.smooth, self.depth = only, drop, looks, triangles, most, off, laid, smooth, depth
 
     def parts(self):
         parts = read_model(fetch(self.sha[:12], self.files, self.sha)[0])
@@ -646,7 +693,8 @@ class Model:
         if self.size:
             lo, hi = bounds(parts)
             for p in parts:
-                p.pos = p.pos * (self.size / (hi - lo).max())
+                p.pos = p.pos * (self.size / (hi - lo).max()) * [1, 1, self.depth]
+                p.nor = unit(p.nor / [1, 1, self.depth])
         return parts
 
 
@@ -663,11 +711,11 @@ def poly_haven(name, bin_, maps, sha, by, **more):
 # --- The list
 
 MAPS = ("diff", "nor_gl", "arm")
-RED, WHITE = (0.5, 0.012, 0.02), (0.84, 0.83, 0.8)
+RED, WHITE = (0.34, 0.016, 0.022), (0.8, 0.79, 0.76)
 PROPS = {
     "wineglass": wineglass,
-    "wineglass_red": lambda: wineglass((0.38, 0.018, 0.045)),
-    "wineglass_white": lambda: wineglass((0.95, 0.88, 0.55)),
+    "wineglass_red": lambda: wineglass(RED_WINE),
+    "wineglass_white": lambda: wineglass(WHITE_WINE),
     "tumbler": tumbler,
     "water_bottle": lambda: water_bottle(0.165),
     "water_bottle_low": lambda: water_bottle(0.07),
@@ -675,13 +723,13 @@ PROPS = {
     "beer_low": lambda: beer(0.05),
     "napkin_red": lambda: napkin(RED),
     "napkin_white": lambda: napkin(WHITE),
-    "napkin_used_red": lambda: crumpled(RED),
-    "napkin_used_white": lambda: crumpled(WHITE),
+    "napkin_used_red": lambda: crumpled(RED, 3),
+    "napkin_used_white": lambda: crumpled(WHITE, 8),
     "mat": mat,
     "menu": menu,
     "receipt": receipt,
     "plate_used": used_plate,
-    "crumbs": lambda: crumbs(BREAD, np.random.default_rng(4), 40, 0.13),
+    "crumbs": lambda: crumbs(BREAD, np.random.default_rng(4), 36, 0.075),
     "butt": butt,
     "knife": sketchfab("33c02fde9da04482b227b07c6e9aa91b", "000-112", "a84e659ae013f4e87df0bf7dd70568dfcf18f0361ddc35fee0b283d298e654ed", "3DDomino", "Cutlery", only="Steel(_6)?", looks={"Steel.*": STEEL}, size=0.205, turn=(0, -90, 0), triangles=1500),
     "fork": sketchfab("33c02fde9da04482b227b07c6e9aa91b", "000-112", "a84e659ae013f4e87df0bf7dd70568dfcf18f0361ddc35fee0b283d298e654ed", "3DDomino", "Cutlery", only="Steel_5", looks={"Steel.*": STEEL}, size=0.195, turn=(0, -90, 0), triangles=2500),
@@ -701,7 +749,7 @@ PROPS = {
     "bread": sketchfab("5e8f3d6175d24aab97266f0cad5f1b7f", "000-151", "ba75f4dae7f39ca9687b06edc8b99447e791dc01fdfebbf8c0611d3473dbf83d", "smallpoly", "Sliced Bread", size=0.11, triangles=1200, most=512, smooth=True),
     "baguette": sketchfab("f6ef41903e27424a9e5fab584e8db7e7", "000-058", "171cdb41062718daaa79e5e65d2efec22a32791dec4a46bc837602905fc52551", "alban", "Baguette with paper", size=0.58, triangles=8000),
     "croissant": poly_haven("croissant", "8k", MAPS, "26f457734a7833575f5430855a96df18e660db4df8c39ced6ee446ed434fab25", "Greg Zaal, Dario Barresi", size=0.15, most=512),
-    "phone": sketchfab("4328dea00e47497dbeac73c556121bc9", "000-073", "94985cdf950329956b5b7c816cbc23fd595d30a37d66b65845bc8fb0f5ac0b9e", "DatSketch", "Apple iPhone 13 Pro Max", turn=(90, 180, 0), size=0.158, triangles=3000, most=512, looks={"Glass|Camera_Glass": pane((0.3, 0.3, 0.32))}, drop="Screen_Glass|Logo"),
+    "phone": sketchfab("4328dea00e47497dbeac73c556121bc9", "000-073", "94985cdf950329956b5b7c816cbc23fd595d30a37d66b65845bc8fb0f5ac0b9e", "DatSketch", "Apple iPhone 13 Pro Max", turn=(90, 180, 0), size=0.158, triangles=3000, most=512, looks={"Glass|Camera_Glass": pane((0.3, 0.3, 0.32)), "Wallpaper": paint((0.006, 0.006, 0.008), 0.05)}, drop="Screen_Glass|Logo"),
     "sunglasses": sketchfab("00d1cb5aa82745228a3b764c97f867de", "000-000", "0b451ae77d125dfff18b4b25734d7bdaca5d2bfbcc15b63c3617f54d1e4c483f", "Kimppo", "Aviator sunglasses", triangles=6000, size=0.145, off=0.0005),
     "lighter": sketchfab("d593d46b2ad240d5a482ad6944bc3db3", "000-036", "5b514f508eaac08338603fa418387c560d7b759a6052968df8e8e7b77e327e22", "makivic", "Lighter (Game Model)", turn=(90, 0, 0), size=0.08, most=256),
     "keys": sketchfab("30afb0dd7d714f6bbbcd4acc891214da", "000-101", "c97775fa6e68b7ccb251bf2828a216a577687e75f341925b1869ea09959829c4", "artemtem", "door keys", laid=True, size=0.075, most=256),
@@ -713,11 +761,11 @@ PROPS = {
     "travel_bag": sketchfab("0c32b5e717bd4a76a0420120f919e003", "000-123", "02839842e2bde84dabefe1bec349764b60b48fb9507b6db56569003495bd8db2", "Gold_Richman", "Handbag", size=0.48, triangles=14000, smooth=True),
     "backpack": sketchfab("3f5948f7f47343acb868072a7fe92ada", "000-004", "e1b50a0d23305a01a72173ac33fb784d9e183bde94df7fbd67b584f791b9ccb1", "alban", "Retreat Herschel bag", size=0.46, triangles=12000),
     "straw_hat": sketchfab("7934c5914213431d94272b50f8b82fcd", "000-068", "75497b22b433cbd68748569a817c8dd05ccd658762fcddac98e3d08f3d8b046a", "topfrank2013", "Hat - Cappello", size=0.36, looks={".*": solid}, triangles=6000),
-    "coat_leather": sketchfab("7a83e42df056449cae4465039a73a691", "000-041", "9395757fb0086a49c5a098835bb76a990bd228e6ae0d148d901cd47543b992de", "nebulousflynn", "Cheap Shearling Jacket #AgisoftClothesChallenge", turn=(0, 180, 0), size=0.72, triangles=14000, smooth=True),
-    "coat_army": sketchfab("730e9269cdb647f1898b2b87190d6b4e", "000-083", "e9a1c84ec9ccfed6ba88d1d09e5a86ae0b352ef838ac7ca2ded276180690b8c7", "csheffield", "REAL Army Jacket", turn=(0, 180, 0), size=0.72, triangles=14000, smooth=True),
-    "coat_denim": sketchfab("4348be24475c45dd9a5bdf6e62ba7ebc", "000-039", "7c6c9651013166e0d6b6fea2ff28f40bf88f15e34465e78591433ea6ef52e918", "Sircher", "Jeans Jacket #AgisoftClothesChallenge", turn=(0, 180, 0), size=0.66, triangles=14000, smooth=True),
+    "coat_leather": sketchfab("7a83e42df056449cae4465039a73a691", "000-041", "9395757fb0086a49c5a098835bb76a990bd228e6ae0d148d901cd47543b992de", "nebulousflynn", "Cheap Shearling Jacket #AgisoftClothesChallenge", turn=(0, 180, 0), size=0.72, depth=0.55, triangles=14000, smooth=True),
+    "coat_army": sketchfab("730e9269cdb647f1898b2b87190d6b4e", "000-083", "e9a1c84ec9ccfed6ba88d1d09e5a86ae0b352ef838ac7ca2ded276180690b8c7", "csheffield", "REAL Army Jacket", turn=(0, 180, 0), size=0.72, depth=0.55, triangles=14000, smooth=True),
+    "coat_denim": sketchfab("4348be24475c45dd9a5bdf6e62ba7ebc", "000-039", "7c6c9651013166e0d6b6fea2ff28f40bf88f15e34465e78591433ea6ef52e918", "Sircher", "Jeans Jacket #AgisoftClothesChallenge", turn=(0, 180, 0), size=0.66, depth=0.75, triangles=14000, smooth=True),
     "car_red": sketchfab("66aa00a8fd2c44498d1541c399df3673", "000-029", "f6972787f09dffce285312dba9c150fa2c3bb7e4469c84ad36d99ac7250441ea", "NissanFR", "- NISSAN MICRA -", size=3.99, turn=(0, -90, 0), drop="ground_occlu", triangles=45000, most=512, off=0.004, looks={"material": paint((0.42, 0.006, 0.012), 0.06), "Glass|Glass_Tinted": pane((0.42, 0.46, 0.44)), "Light.*": pane((0.85, 0.85, 0.85)), "GlassClear": pane(CLEAR), "alloy": paint((0.45, 0.45, 0.46), 0.3, 1.0)}),
-    "car_dark": sketchfab("8171332b39be45e896a7fdf3c3e66354", "000-060", "cc53aa1b3b673227ca1fde1a503df9a2a31ab083d654038e4a689d72dac9b8df", "nickbroad", "Golf R32", size=4.15, turn=(0, 180, 0), triangles=50000, most=1024, off=0.004, looks={"Paint2?": paint((0.012, 0.014, 0.018), 0.07), "Glass|GlassHeater": pane((0.4, 0.44, 0.42)), "GlassTinted": pane((0.25, 0.27, 0.26)), "GlassHeadlight": pane((0.9, 0.9, 0.9)), "GlassTaillight": pane((0.6, 0.02, 0.02)), "GlassTaillightAmber": pane((0.7, 0.25, 0.02)), "License.*": with_plate("DK-418-RN", (0, 0.4, 1, 0.6), FLIP)}),
+    "car_dark": sketchfab("8171332b39be45e896a7fdf3c3e66354", "000-060", "cc53aa1b3b673227ca1fde1a503df9a2a31ab083d654038e4a689d72dac9b8df", "nickbroad", "Golf R32", size=4.15, turn=(0, 180, 0), triangles=50000, most=1024, off=0.004, looks={"FrontBumper": paint((0.01, 0.01, 0.011), 0.4), "Paint2?": paint((0.012, 0.014, 0.018), 0.07), "Glass|GlassHeater": pane((0.4, 0.44, 0.42)), "GlassTinted": pane((0.25, 0.27, 0.26)), "GlassHeadlight": pane((0.9, 0.9, 0.9)), "GlassTaillight": pane((0.6, 0.02, 0.02)), "GlassTaillightAmber": pane((0.7, 0.25, 0.02)), "License.*": with_plate("DK-418-RN", (0, 0.4, 1, 0.6), FLIP)}),
     "van_white": sketchfab("5c0007c0c6ed4d298b8c80646efa09d2", "000-032", "d16b32f3e47dc8716217c46dee08b6afc8b38bb430d06f260b28344375d1b6ec", "ProPolyModels", "Suzuki Carry Minivan", size=3.25, turn=(0, -135, 0), triangles=45000, off=0.004, looks={"S_Boya": paint((0.8, 0.8, 0.78), 0.12), "Material_326": pane((0.3, 0.33, 0.32)), "Zemin": with_plate("BX-902-QM", (0.01, 0.553, 0.71, 0.78), MIRROR)}),
     "bicycle": sketchfab("99d6dce2e49e4ba185ac108ab044524d", "000-054", "ea89f5da6545ea57e4e14fc4e267e15e2a198c5a37f0bec470100b0b24f47e06", "oksana_grym", "Bike Ardis Verona 28\"", size=1.8, triangles=35000, most=1024, off=0.0015),
     "racing_bicycle": sketchfab("223901fe94de4d55b6324e7d7e273469", "000-115", "1a962b683f4b776d56a9a5a12d55e9a1461e7bc0685918c056b8789e0c7b5b8a", "topfrank2013", "Racing Bicycle", size=1.68, turn=(0, 180, 0), triangles=40000, off=0.0015),

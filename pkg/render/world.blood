@@ -151,7 +151,7 @@ priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
         push_vec3(mut out, m.specular)
         out.push(m.roughness.to_bits())
         push_vec3(mut out, m.emissive)
-        out.push(m.transmission.to_bits())
+        out.push(m.depth.to_bits())
         out.push(m.base_texture)
         out.push(m.specular_texture)
         out.push(m.normal_texture)
