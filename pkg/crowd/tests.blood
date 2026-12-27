@@ -204,6 +204,28 @@ test "whoever joins the crowd takes a free place and goes on from where they sta
     assert flat_distance(c.people()[1].at, at) > 1.0
 }
 
+test "someone with a route goes along it, is away for a while and begins it again" {
+    let g = Ground.new(square(), EYE)
+    let c = Crowd.on(move g, EYE, [], 1)
+    let route: [math.Vec3; 3] = [math.Vec3.new(-10.0, 0.0, -8.0), math.Vec3.new(6.0, 0.0, -8.0), math.Vec3.new(6.0, 0.0, 10.0)]
+    let who = c.send(math.Vec3.new(-2.0, 0.0, -8.0), Walker { speed: 1.2 }, route)
+    assert (c.person(who).heading - std.f32.PI * 0.5).abs() < 0.1
+    let (corner, rounds, before) = (false, 0u64, false)
+    for _ in 0..6000 {
+        c.step(1.0 / 60.0, [])
+        let b = c.person(who)
+        corner = corner || flat_distance(b.at, route[1]) < 1.0
+        // On the way they never halt.
+        if !c.is_away(who) && flat_distance(b.at, route[0]) > 2.0 && flat_distance(b.at, route[2]) > 2.0 { assert b.speed > 0.6 }
+        if before && !c.is_away(who) {
+            rounds += 1
+            assert flat_distance(b.at, route[0]) < 0.3
+        }
+        before = c.is_away(who)
+    }
+    assert corner && rounds >= 2
+}
+
 test "whoever joins a crowd without ground to walk on stays where they stand" {
     let c = Crowd.new(ichor.scene.Scene.new(), math.Vec3.ZERO, [], 1)
     assert c.ground.spots.len() == 0
