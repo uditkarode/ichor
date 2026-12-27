@@ -51,6 +51,9 @@ float3 sun_shadowed(FRAME, float3 p, float3 n, float3 ng, INOUT(uint) rng) {
     return sun_on(F, n);
 }
 
+// The chance to look whether light arrives, by how bright it would be in the picture. By day that spares most rays to lamps.
+float worth_a_ray(FRAME, float light) { return clamp(light * F.state[0].exposure * 50.0f, 0.05f, 1.0f); }
+
 // Light of the scene's lamps on a white surface over pi, from one shadow ray to the best of a few of them.
 float3 lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng) {
     if (F.light_count == 0u) return float3(0.0f);
@@ -68,8 +71,9 @@ float3 lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng
         total += w;
         if (random(rng) * total < w) { best = target_; light = e; dir = s.dir; far_ = s.distance; }
     }
-    if (best <= 0.0f || !trace_open(F, offset_origin(p, ng), dir, far_ * 0.999f)) return float3(0.0f);
-    return light * (total / (best * float(tries)));
+    float keep = worth_a_ray(F, total / float(tries) * 0.5f);
+    if (best <= 0.0f || random(rng) > keep || !trace_open(F, offset_origin(p, ng), dir, far_ * 0.999f)) return float3(0.0f);
+    return light * (total / (best * float(tries) * keep));
 }
 
 struct Arrival {

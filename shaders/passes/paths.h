@@ -1,6 +1,7 @@
 // Finds a path for each pixel, then shares paths over time and between neighbors.
 
 #define PAIRS 2
+#define RICH_PATHS 10u
 
 // Each step writes the weight times its value, as long as other steps may still add to the choice.
 KERNEL_LINE(find_lamps) {
@@ -30,7 +31,9 @@ KERNEL_LINE(find_lamps) {
     if (sum > 0.0f) {
         float3 d = float3(r.p) - float3(x.p);
         float far_ = length(d);
-        if (path_open(F, x, d / far_, far_)) {
+        float keep = worth_a_ray(F, sum);
+        if (random(rng) < keep && path_open(F, x, d / far_, far_)) {
+            sum /= keep;
             r.weight = sum;
             r.color = light * (sum / luminance(light));
         } else r = no_path();
@@ -271,6 +274,8 @@ KERNEL(share_paths) {
     for (uint k = 0u; k < PAIRS; k++) {
         Shift s = none;
         uint j = x.t >= 0.0f ? partner(F, px, k) : NO_HIT;
+        // Where both have long pasts, one partner is enough.
+        if (k > 0u && j != NO_HIT && min(path_count(r), path_count(F.paths_shared[j])) >= RICH_PATHS) j = NO_HIT;
         if (j != NO_HIT && j != at) {
             Pixel y = F.pixels[j];
             if (compatibility(x, y) > 0.05f) {

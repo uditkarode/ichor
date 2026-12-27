@@ -3,6 +3,7 @@
 #define FOG_HEIGHT 25.0f
 #define FOG_REACH 400.0f
 #define FOG_FORWARD 0.55f
+#define FOG_TRIES 3
 
 // The fog along a ray up to `t`: its density at the origin, and how fast it thins out along the way.
 struct FogRay { float density; float thinning; float depth; };
@@ -35,7 +36,7 @@ float3 fog_light(FRAME, float3 origin, float3 dir, float t, INOUT(uint) rng, OUT
 
     float total = 0.0f, best = 0.0f, far_ = 0.0f;
     float3 lamp = float3(0.0f), to = dir;
-    for (int i = 0; i < 6 && F.light_count > 0u; i++) {
+    for (int i = 0; i < FOG_TRIES && F.light_count > 0u; i++) {
         float chance;
         Light l = F.lights[pick_light(F, random(rng), chance)];
         LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, chance);
@@ -45,7 +46,8 @@ float3 fog_light(FRAME, float3 origin, float3 dir, float t, INOUT(uint) rng, OUT
         total += w;
         if (random(rng) * total < w) { best = target_; lamp = e; to = s.dir; far_ = s.distance; }
     }
-    if (best > 0.0f && trace_open(F, p, to, far_ * 0.999f)) light += tame(F, lamp * (total / (best * 6.0f)));
+    float keep = worth_a_ray(F, total * gone);
+    if (best > 0.0f && random(rng) < keep && trace_open(F, p, to, far_ * 0.999f)) light += tame(F, lamp * (total / (best * float(FOG_TRIES) * keep)));
 
     // Light from all around, from the sky or out of the cache.
     float z = 1.0f - 2.0f * random(rng), s = sqrt(max(0.0f, 1.0f - z * z)), phi = TAU * random(rng);
