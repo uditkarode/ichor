@@ -61,11 +61,11 @@ def spun():
     rings, blots = grain(rng, (h, w), (0.9, 260)), grain(rng, (h, w), (26, 42))
     grit = np.clip(grain(rng, (h, w), (1.6, 1.6)) - 1.3, 0, 1.5)
     band = step(0.80, 0.83, v)
-    soot = (1 - step(0.05, 0.62, v + 0.05 * blots)) * 0.75 + 0.30 * np.exp(-(((v - 0.815) / 0.012) ** 2))
-    light = 0.185 + 0.035 * band + (0.013 * streaks + 0.007 * fine) * (1 - 0.7 * band) + 0.006 * rings + 0.014 * blots - 0.035 * grit * band
-    light = np.clip(light * (1 - 0.70 * soot), 0.015, 0.4)
+    soot = (1 - step(0.05, 0.62, v + 0.05 * blots)) * 0.75 + 0.75 * np.exp(-(((v - 0.808) / 0.010) ** 2))
+    light = 0.180 + 0.075 * band + 0.06 * step(0.955, 0.975, v) + (0.022 * streaks + 0.012 * fine) * (1 - 0.6 * band) + 0.006 * rings + 0.014 * blots - 0.035 * grit * band
+    light = np.clip(light * (1 - 0.70 * soot), 0.015, 0.45)
     dirt = np.clip(0.22 + 0.16 * blots + 0.55 * soot + 0.25 * band + 0.2 * grit, 0, 1)
-    color = mixed(light[..., None] * [1.0, 0.985, 0.955], light[..., None] * [0.86, 0.79, 0.71], dirt)
+    color = mixed(light[..., None] * [0.98, 0.99, 1.0], light[..., None] * [0.86, 0.82, 0.78], dirt)
     high = 0.00035 * blots + 0.000012 * streaks + 0.00001 * rings
     return dict(color=picture(color, True), orm=shine(np.clip(0.40 + 0.03 * streaks + 0.28 * dirt, 0.2, 0.9), 1 - 0.45 * dirt), normal=slopes(high, 2.51, 0.285))
 
@@ -264,7 +264,7 @@ def heater():
         "bare": Finish("bare", (1, 1, 1), 1.0, tile=(0.2656, 0.2656), **cast_paint(5, (0.20, 0.197, 0.190), 0.265, 1.3)),
         "black": Finish("black", (0.012, 0.012, 0.013), 0.62), "gap": Finish("gap", (0.004, 0.004, 0.004), 0.95),
         "dark_steel": Finish("dark_steel", (0.10, 0.09, 0.085), 0.5, 0.6), "silver": Finish("silver", (0.80, 0.79, 0.76), 0.24, 1.0),
-        "red": Finish("red", (0.42, 0.012, 0.010), 0.35), "hose": Finish("hose", (0.40, 0.165, 0.140), 0.6),
+        "red": Finish("red", (0.42, 0.012, 0.010), 0.35), "hose": Finish("hose", (0.56, 0.265, 0.225), 0.65),
     })
 
 
@@ -310,16 +310,16 @@ def heater_bars():
 
 # --- Lamps on arms
 
-LAMP = np.array([0.0, 0.0, -0.140])
+LAMP = np.array([0.0, 0.0, -0.122])
 
 
 def arm(b):
     """An arm of square steel from below the plate of the heater, the cable of the lamp, and the lower cup of its holder."""
-    slab(b, "arm", board(0.0095, 0.120, 0.001, 2), -0.0045, 0.0040, 0.0008, tilt((1, 0, 0), 8), (0.0, 0.0022, -0.082))
+    slab(b, "arm", board(0.0095, 0.104, 0.001, 2), -0.0045, 0.0040, 0.0008, tilt((1, 0, 0), 6), (0.0, 0.0, -0.074))
     bolt(b, "steel", (0.0, 0.0085, -0.037), (0, 1, 0), 0.0045, 0.004)
-    b.tube("cable", smooth_line([(0.0045, 0.017, -0.137), (0.0100, -0.006, -0.134), (0.0125, -0.021, -0.118), (0.0115, -0.024, -0.100), (0.0090, -0.013, -0.084), (0.0060, -0.004, -0.070), (0.0030, -0.001, -0.050)], 36), 0.0024, 10)
-    bolt(b, "brass", LAMP + (0, 0.0085, 0), (0, 1, 0), 0.0082, 0.012)
-    b.turned("brass", [(0.0085, 0.0195), (0.0130, 0.0205), (0.0195, 0.0245), (0.0245, 0.0300), (0.0272, 0.0345), (0.0275, 0.0368), (0.0262, 0.0385), (0.0238, 0.0385), (0.0215, 0.0345), (0.0100, 0.0270)], LAMP, 40)
+    b.tube("cable", smooth_line([(0.0045, 0.012, -0.119), (0.0100, -0.010, -0.117), (0.0125, -0.026, -0.104), (0.0115, -0.029, -0.088), (0.0090, -0.018, -0.074), (0.0060, -0.007, -0.062), (0.0030, -0.003, -0.046)], 36), 0.0024, 10)
+    bolt(b, "brass", LAMP + (0, 0.0045, 0), (0, 1, 0), 0.0082, 0.007)
+    b.turned("brass", [(0.0085, 0.0105), (0.0150, 0.0112), (0.0215, 0.0135), (0.0262, 0.0170), (0.0272, 0.0192), (0.0262, 0.0210), (0.0238, 0.0210), (0.0215, 0.0180), (0.0100, 0.0150)], LAMP, 40)
 
 
 def ribs(b, line, count, radius):
@@ -343,16 +343,16 @@ def lamp_arm():
     """An arm with a globe of opal glass in a holder of brass."""
     b = Bag()
     arm(b)
-    ribs(b, [(0.0250, 0.0365), (0.0278, 0.0430), (0.0285, 0.0490), (0.0280, 0.0550)], 9, 0.0018)
-    b.turned("brass", [(0.0262, 0.0530), (0.0292, 0.0535), (0.0312, 0.0560), (0.0318, 0.0610), (0.0330, 0.0655), (0.0325, 0.0675), (0.0300, 0.0675), (0.0285, 0.0640), (0.0272, 0.0600), (0.0262, 0.0530)], LAMP, 48)
+    ribs(b, [(0.0250, 0.0195), (0.0272, 0.0240), (0.0278, 0.0285), (0.0276, 0.0330)], 9, 0.0018)
+    b.turned("brass", [(0.0262, 0.0310), (0.0288, 0.0314), (0.0304, 0.0332), (0.0308, 0.0365), (0.0320, 0.0395), (0.0315, 0.0410), (0.0295, 0.0410), (0.0282, 0.0385), (0.0272, 0.0355), (0.0262, 0.0310)], LAMP, 48)
     for k in range(3):
         t = 2 * np.pi * k / 3 + 0.5
         w = np.array([np.cos(t), 0, -np.sin(t)])
-        b.tube("brass", [LAMP + (0, 0.0585, 0) + w * 0.030, LAMP + (0, 0.0585, 0) + w * 0.0375], 0.0014, 8)
-        b.ball("brass", LAMP + (0, 0.0585, 0) + w * 0.0385, 0.0030, 12)
-    b.turned("black", [(0.0125, 0.0260), (0.0125, 0.0620)], LAMP, 20)
+        b.tube("brass", [LAMP + (0, 0.0345, 0) + w * 0.030, LAMP + (0, 0.0345, 0) + w * 0.0375], 0.0014, 8)
+        b.ball("brass", LAMP + (0, 0.0345, 0) + w * 0.0385, 0.0030, 12)
+    b.turned("black", [(0.0125, 0.0140), (0.0125, 0.0380)], LAMP, 20)
     q = np.linspace(np.arcsin(0.0255 / 0.074), np.pi, 44)
-    globe = [(0.0248, 0.0600), (0.0248, 0.0690), (0.0250, 0.0720), *zip(0.074 * np.sin(q), 0.1440 - 0.074 * np.cos(q))]
+    globe = [(0.0248, 0.0350), (0.0248, 0.0410), (0.0250, 0.0430), *zip(0.074 * np.sin(q), 0.1145 - 0.074 * np.cos(q))]
     b.turned("opal", globe, LAMP, 72, smooth=60)
     return parts_of(b, lamp_finishes())
 
@@ -361,11 +361,11 @@ def lamp_arm_bare():
     """An arm whose lamp has lost its globe."""
     b = Bag()
     arm(b)
-    ribs(b, [(0.0250, 0.0365), (0.0240, 0.0440), (0.0200, 0.0530), (0.0155, 0.0590), (0.0130, 0.0620)], 8, 0.0022)
-    b.turned("brass", [(0.0222, 0.0445), (0.0245, 0.0448), (0.0245, 0.0468), (0.0222, 0.0470), (0.0222, 0.0445)], LAMP, 40)
-    b.turned("brass", [(0.0120, 0.0600), (0.0150, 0.0605), (0.0152, 0.0640), (0.0128, 0.0655), (0.0118, 0.0665), (0.0128, 0.0675), (0.0118, 0.0688), (0.0128, 0.0700), (0.0118, 0.0712), (0.0128, 0.0725), (0.0128, 0.0745), (0.0104, 0.0750), (0.0100, 0.0660)], LAMP, 36, smooth=80)
-    b.turned("black", [(0.0120, 0.0260), (0.0120, 0.0600)], LAMP, 20)
-    b.turned("black", [(0.0102, 0.0665), (0.0, 0.0660)], LAMP, 20)
+    ribs(b, [(0.0250, 0.0190), (0.0240, 0.0260), (0.0200, 0.0340), (0.0155, 0.0395), (0.0130, 0.0425)], 8, 0.0022)
+    b.turned("brass", [(0.0222, 0.0265), (0.0245, 0.0268), (0.0245, 0.0288), (0.0222, 0.0290), (0.0222, 0.0265)], LAMP, 40)
+    b.turned("brass", [(0.0120, 0.0405), (0.0150, 0.0410), (0.0152, 0.0445), (0.0128, 0.0460), (0.0118, 0.0470), (0.0128, 0.0480), (0.0118, 0.0493), (0.0128, 0.0505), (0.0118, 0.0517), (0.0128, 0.0530), (0.0128, 0.0550), (0.0104, 0.0555), (0.0100, 0.0465)], LAMP, 36, smooth=80)
+    b.turned("black", [(0.0120, 0.0140), (0.0120, 0.0410)], LAMP, 20)
+    b.turned("black", [(0.0102, 0.0470), (0.0, 0.0465)], LAMP, 20)
     return parts_of(b, lamp_finishes())
 
 
@@ -424,7 +424,7 @@ def stickers():
 
     def orange(d, img):
         for k in range(4):
-            d.line((18, 40 + 26 * k, 150 - 25 * (k % 3), 40 + 26 * k), (196, 116, 44), 6)
+            d.line((18, 40 + 26 * k, 150 - 25 * (k % 3), 40 + 26 * k), (196, 136, 82), 6)
 
     def label(d, img):
         d.ellipse((6, 232, 66, 292), (30, 58, 150))
@@ -464,7 +464,7 @@ def stickers():
     made = {
         "words": cut_out(180, 190, full(180, 190), (20, 20, 22), words),
         "letters": cut_out(330, 160, full(330, 160, 14), (66, 30, 92), letters),
-        "orange": cut_out(180, 180, full(180, 180), (228, 150, 72), orange),
+        "orange": cut_out(180, 180, full(180, 180), (216, 160, 106), orange),
         "label": cut_out(72, 300, full(72, 300, 6), (150, 148, 152), label),
         "ticket": cut_out(240, 300, lambda m: m.polygon(torn(rng, 240, 300, 0.07), 255), (26, 25, 27), ticket),
         "figure": cut_out(200, 440, full(200, 440), (222, 219, 210), figure),
@@ -538,53 +538,53 @@ POLE = 0.0300
 def sign_post():
     """A post with a round sign and a plate below it, which look to -z, and with what people have stuck on it."""
     b = Bag()
-    b.turned("pole", [(POLE, 0.0), (POLE, 2.905)], sides=48)
-    b.turned("cap", [(POLE, 2.898), (POLE + 0.0022, 2.899), (POLE + 0.0022, 2.916), (POLE - 0.001, 2.921), (0.0, 2.925)], sides=32, smooth=50)
+    b.turned("pole", [(POLE, 0.0), (POLE, 2.868)], sides=48)
+    b.turned("cap", [(POLE, 2.861), (POLE + 0.0022, 2.862), (POLE + 0.0022, 2.879), (POLE - 0.001, 2.884), (0.0, 2.888)], sides=32, smooth=50)
     b.turned("foot", [(0.075, 0.0), (0.074, 0.006), (0.040, 0.010), (0.034, 0.022), (POLE, 0.024)], sides=32, smooth=60)
     face, back = tilt((1, 0, 0), -90), tilt((1, 0, 0), 90)
     front = -POLE - 0.034
     # The round sign: a disc whose edge is bent back.
     ring = np.linspace(0, 2 * np.pi, 97)[:-1]
-    slab(b, "back", 0.2245 * np.stack([np.cos(ring), np.sin(ring)], 1), 0.0, 0.0015, 0.0004, face, (0, 2.655, front), top="parking")
-    b.turned("rim", [(0.2235, 0.0), (0.2300, 0.0), (0.2322, 0.0018), (0.2322, 0.0165), (0.2308, 0.0180), (0.2278, 0.0180), (0.2265, 0.0165), (0.2262, 0.0035), (0.2235, 0.0030)], (0, 2.655, front - 0.0018), 128, turn=back, smooth=40)
+    slab(b, "back", 0.2245 * np.stack([np.cos(ring), np.sin(ring)], 1), 0.0, 0.0015, 0.0004, face, (0.010, 2.619, front), top="parking")
+    b.turned("rim", [(0.2235, 0.0), (0.2300, 0.0), (0.2322, 0.0018), (0.2322, 0.0165), (0.2308, 0.0180), (0.2278, 0.0180), (0.2265, 0.0165), (0.2262, 0.0035), (0.2235, 0.0030)], (0.010, 2.619, front - 0.0018), 128, turn=back, smooth=40)
     # The plate, with a bent edge as well.
     line, inner = board(0.520, 0.226, 0.034, 8), board(0.512, 0.218, 0.031, 8)
-    slab(b, "back", line, 0.0, 0.0015, 0.0004, face, (0, 2.327, front), top="hours")
+    slab(b, "back", line, 0.0, 0.0015, 0.0004, face, (-0.018, 2.277, front), top="hours")
     g = lambda q, z: np.concatenate([np.concatenate([q, q[:1]]), np.full((len(q) + 1, 1), z)], 1)
     rows = np.array([g(line, 0.0), g(line, 0.013), g(inner, 0.013), g(inner, 0.0015)])
     for i in range(3):
-        b.sheet("back", rows[[i + 1, i]] + (0, 2.327, front))
-    for h, long, tall in ((2.855, 0.15, 0.030), (2.455, 0.15, 0.030), (2.330, 0.315, 0.034)):
+        b.sheet("back", rows[[i + 1, i]] + (-0.018, 2.277, front))
+    for h, long, tall in ((2.819, 0.15, 0.030), (2.419, 0.15, 0.030), (2.280, 0.315, 0.034)):
         rail(b, h, long, tall, front)
     # A clamp that once held something, with its arm to the side, and one more band.
-    for h in (0.835, 0.800):
+    for h in (0.795, 0.760):
         clamp(b, h, POLE)
-    slab(b, "zinc", np.array([(0.030, -0.018), (0.112, -0.034), (0.118, -0.028), (0.118, 0.020), (0.100, 0.024), (0.030, 0.012)]), -0.0014, 0.0014, 0.0004, back, (0, 0.822, 0.012))
-    bolt(b, "zinc", (0.092, 0.822, 0.0134), (0, 0, 1), 0.006, 0.005)
-    clamp(b, 1.095, POLE)
+    slab(b, "zinc", np.array([(0.030, -0.018), (0.112, -0.034), (0.118, -0.028), (0.118, 0.020), (0.100, 0.024), (0.030, 0.012)]), -0.0014, 0.0014, 0.0004, back, (0, 0.782, 0.012))
+    bolt(b, "zinc", (0.092, 0.782, 0.0134), (0, 0, 1), 0.006, 0.005)
+    clamp(b, 1.060, POLE)
     sheet, at = stickers()
     r = POLE + 0.0004
     for name, way, h, wide, high, lean in (
-        ("ticket", 184, 2.075, 0.066, 0.092, 22), ("figure", 172, 1.925, 0.066, 0.146, 0), ("oval", 186, 1.680, 0.066, 0.090, 3),
-        ("scrap", 212, 1.545, 0.060, 0.160, -4), ("stencil", 158, 1.425, 0.078, 0.205, 1), ("round", 188, 1.275, 0.068, 0.068, 12),
+        ("ticket", 184, 2.045, 0.066, 0.092, 22), ("figure", 172, 1.892, 0.066, 0.146, 0), ("oval", 186, 1.640, 0.066, 0.090, 3),
+        ("scrap", 212, 1.510, 0.060, 0.160, -4), ("stencil", 158, 1.375, 0.078, 0.255, 1), ("round", 188, 1.205, 0.068, 0.068, 12),
         ("words", 60, 1.60, 0.070, 0.074, -5), ("letters", 20, 1.42, 0.110, 0.053, 4), ("round", -40, 1.72, 0.050, 0.050, 0), ("oval", 100, 1.15, 0.055, 0.072, -8), ("orange", -80, 1.50, 0.050, 0.050, 5),
     ):
         around(b, "stickers", at[name], r, way, h, wide, high, lean)
     r = POLE + 0.0007
-    around(b, "stickers", at["scrap"], r, 176, 1.50, 0.040, 0.110, 30)
-    around(b, "stickers", at["label"], r, 170, 2.215, 0.014, 0.058, 0)
+    around(b, "stickers", at["scrap"], r, 176, 1.525, 0.040, 0.110, 30)
+    around(b, "stickers", at["label"], r, 170, 2.175, 0.014, 0.058, 0)
     z = front + 0.0006
     for name, x, h, wide, high, lean in (
-        ("orange", 0.092, 2.655, 0.050, 0.050, 0), ("label", 0.104, 2.545, 0.020, 0.084, 0),
-        ("words", -0.205, 2.270, 0.054, 0.057, 0), ("words", 0.182, 2.250, 0.050, 0.053, 3), ("letters", 0.092, 2.262, 0.104, 0.050, 0), ("orange", 0.206, 2.312, 0.050, 0.050, 0),
+        ("orange", 0.092, 2.616, 0.050, 0.050, 0), ("label", 0.104, 2.506, 0.020, 0.084, 0),
+        ("words", -0.222, 2.222, 0.054, 0.057, 0), ("words", 0.166, 2.204, 0.050, 0.053, 3), ("letters", 0.076, 2.214, 0.104, 0.050, 0), ("orange", 0.188, 2.268, 0.050, 0.050, 0),
     ):
         flat(b, "stickers", at[name], (x, h, z), wide, high, lean)
     return parts_of(b, {
-        "pole": Finish("pole", (1, 1, 1), 1.0, tile=(2 * np.pi * POLE, 2 * np.pi * POLE * 4), **scratched(11, (0.026, 0.014, 0.011), 0.20, 0.0, 0.19, 0.35, True)),
+        "pole": Finish("pole", (1, 1, 1), 1.0, tile=(2 * np.pi * POLE, 2 * np.pi * POLE * 4), **scratched(11, (0.018, 0.0095, 0.0085), 0.20, 0.0, 0.19, 0.35, True)),
         "cap": Finish("cap", (0.012, 0.011, 0.011), 0.35), "foot": Finish("foot", (0.018, 0.013, 0.012), 0.55),
-        "back": Finish("back", (1, 1, 1), 1.0, tile=(0.5, 0.5), **scratched(12, (0.150, 0.146, 0.152), 0.45, 0.2, 0.5, 0.8)),
-        "rim": Finish("rim", (1, 1, 1), 1.0, 1.0, (0.36, 0.36), **scratched(13, (0.78, 0.77, 0.76), 0.30, 1.0, 0.36, 0.5)),
-        "zinc": Finish("zinc", (1, 1, 1), 1.0, 1.0, (0.2, 0.2), **scratched(14, (0.50, 0.50, 0.49), 0.46, 0.85, 0.2, 0.7)),
+        "back": Finish("back", (1, 1, 1), 1.0, tile=(0.5, 0.5), **scratched(12, (0.118, 0.120, 0.138), 0.45, 0.2, 0.5, 0.8)),
+        "rim": Finish("rim", (0.62, 0.61, 0.60), 0.45),
+        "strap": Finish("strap", (0.030, 0.019, 0.017), 0.4), "zinc": Finish("zinc", (1, 1, 1), 1.0, 1.0, (0.2, 0.2), **scratched(14, (0.50, 0.50, 0.49), 0.46, 0.85, 0.2, 0.7)),
         "parking": Finish("parking", (1, 1, 1), 0.35, color=no_parking()), "hours": Finish("hours", (1, 1, 1), 0.35, color=exception()),
         "stickers": Finish("stickers", (1, 1, 1), 0.48, kind="holes", color=sheet),
     })
@@ -613,8 +613,8 @@ def rail(b, h, long, tall, front):
     a = np.linspace(-0.12, np.pi + 0.12, 25)
     c, s = (POLE + 0.001) * np.cos(a), (POLE + 0.001) * np.sin(a)
     strap = np.concatenate([[(POLE + 0.013, front + 0.0195)], np.stack([c, s], 1), [(-POLE - 0.013, front + 0.0195)]])
-    b.sheet("zinc", np.stack([np.stack([strap[:, 0], np.full(len(strap), h + o), strap[:, 1]], 1) for o in (-0.010, 0.010)])[:, ::-1])
-    b.sheet("zinc", np.stack([np.stack([strap[:, 0] * 1.045, np.full(len(strap), h + o), strap[:, 1] * 1.045], 1) for o in (-0.010, 0.010)])[::-1, ::-1])
+    b.sheet("strap", np.stack([np.stack([strap[:, 0], np.full(len(strap), h + o), strap[:, 1]], 1) for o in (-0.010, 0.010)])[:, ::-1])
+    b.sheet("strap", np.stack([np.stack([strap[:, 0] * 1.045, np.full(len(strap), h + o), strap[:, 1] * 1.045], 1) for o in (-0.010, 0.010)])[::-1, ::-1])
 
 
 # --- The bicycle
@@ -668,21 +668,22 @@ def fender(b, a, first, last, flap=False):
     if flap:
         e = t[-1]
         q = lambda d, o, k: bike(a + (0.2170 + k) * np.cos(e) - d * np.sin(e), HUB + (0.2170 + k) * np.sin(e) + d * np.cos(e), o)
-        g = np.array([[q(d, o * f, 0.014 * (max(d, 0) / 0.055) ** 1.5) for o in np.linspace(-0.024, 0.024, 7)] for d, f in ((-0.004, 1.0), (0.02, 1.05), (0.04, 1.0), (0.052, 0.72), (0.056, 0.4))])
+        g = np.array([[q(d, o * f, 0.042 * (max(d, 0) / 0.055) ** 1.2) for o in np.linspace(-0.024, 0.024, 7)] for d, f in ((-0.004, 1.0), (0.02, 1.05), (0.04, 1.0), (0.052, 0.72), (0.056, 0.4))])
         b.sheet("plastic", g)
         b.sheet("plastic", g[::-1] - (0, 0.0014, 0))
 
 
-def pedal(b, at):
-    """A pedal of two plates with teeth, with reflectors in front and behind. `at` is the middle of its axle."""
+def pedal(b, at, degrees):
+    """A pedal of two plates with teeth, with reflectors in front and behind, turned on its axle. `at` is its middle."""
+    way = tilt((1, 0, 0), degrees)
     b.tube("steel", [at - (0.050, 0, 0), at + (0.050, 0, 0)], 0.0070, 10)
-    b.box("plastic", Frame(at, (1, 0, 0), (0, 0, 1)), (-0.040, 0.040), (-0.0095, 0.0095), (-0.012, 0.012), edge=0.003)
+    b.box("plastic", Frame(at, (1, 0, 0), way @ (0, 0, 1), way @ (0, 1, 0)), (-0.040, 0.040), (-0.0095, 0.0095), (-0.012, 0.012), edge=0.003)
     for s in (-1, 1):
-        f = Frame(at + (0, 0, s * 0.032), (1, 0, 0), (0, 0, s))
+        f = Frame(at + way @ (0, 0, s * 0.032), (1, 0, 0), way @ (0, 0, s), way @ (0, 1, 0))
         b.box("plastic", f, (-0.047, 0.047), (-0.0125, 0.0125), (-0.003, 0.003), edge=0.0015)
         b.box("orange", f, (-0.031, 0.031), (-0.0080, 0.0080), (0.0015, 0.0042), edge=0.001)
         for x in (-0.045, 0.045):
-            b.box("plastic", Frame(at, (1, 0, 0), (0, 0, 1)), (x - 0.0025, x + 0.0025), (-0.0125, 0.0125), (-0.034, 0.034), edge=0.001)
+            b.box("plastic", Frame(at, (1, 0, 0), way @ (0, 0, 1), way @ (0, 1, 0)), (x - 0.0025, x + 0.0025), (-0.0125, 0.0125), (-0.034, 0.034), edge=0.001)
 
 
 def saddle(b, a, y):
@@ -708,22 +709,22 @@ def folding_bike():
     b = Bag()
     wheel(b, 0.0, 0.066)
     wheel(b, BETWEEN, 0.050)
-    fender(b, 0.0, 58, 152, flap=True)
+    fender(b, 0.0, 50, 127, flap=True)
     fender(b, BETWEEN, 48, 150)
-    lean = lambda y: 0.300 + (0.520 - y) * 0.340  # the line of the saddle post
-    low = np.array([0.345, 0.272])  # where the cranks turn
+    lean = lambda y: 0.300 + (0.480 - y) * 0.270  # the line of the saddle post
+    low = np.array([0.342, 0.248])  # where the cranks turn
     # The frame. A thick bent tube goes from the post to the rear hub and parts in two on the way.
-    b.tube("red", [bike(lean(0.245), 0.245), bike(lean(0.500), 0.500)], 0.0215, 24)
-    b.tube("red", smooth_line([bike(0.335, 0.425), bike(0.270, 0.452), bike(0.195, 0.442), bike(0.150, 0.420)], 14), np.linspace(0.0265, 0.0235, 14), 20)
+    b.tube("red", [bike(lean(0.225), 0.225), bike(lean(0.470), 0.470)], 0.0215, 24)
+    b.tube("red", smooth_line([bike(0.335, 0.388), bike(0.270, 0.408), bike(0.195, 0.400), bike(0.150, 0.381)], 14), np.linspace(0.0265, 0.0235, 14), 20)
     for s in (-1, 1):
-        b.tube("red", smooth_line([bike(0.205, 0.443, s * 0.008), bike(0.150, 0.420, s * 0.030), bike(0.085, 0.352, s * 0.050), bike(0.032, 0.262, s * 0.056), bike(0.010, 0.214, s * 0.057)], 26), np.linspace(0.0190, 0.0105, 26), 16)
-        b.tube("red", smooth_line([bike(low[0] - 0.005, low[1] + 0.012, s * 0.020), bike(0.250, 0.352, s * 0.034), bike(0.140, 0.405, s * 0.040)], 16), 0.0098, 12)
+        b.tube("red", smooth_line([bike(0.205, 0.401, s * 0.008), bike(0.150, 0.381, s * 0.030), bike(0.085, 0.324, s * 0.050), bike(0.032, 0.250, s * 0.056), bike(0.010, 0.212, s * 0.057)], 26), np.linspace(0.0190, 0.0105, 26), 16)
+        b.tube("red", smooth_line([bike(low[0] - 0.005, low[1] + 0.012, s * 0.020), bike(0.255, 0.322, s * 0.034), bike(0.140, 0.366, s * 0.040)], 16), 0.0098, 12)
         slab(b, "red", outline(6, 0.0200, 0.006), -0.0024, 0.0024, 0.0006, AXLE @ turn_y(30), bike(0.004, HUB + 0.002, s * 0.0575))
         bolt(b, "steel", bike(0.0, HUB, s * 0.0600), (s, 0, 0), 0.0085, 0.0090)
         b.tube("steel", [bike(0.0, HUB, s * 0.066), bike(0.0, HUB, s * 0.077)], 0.0046, 10)
     main = smooth_line([bike(lean(0.30), 0.300), bike(0.470, 0.302), bike(0.590, 0.338), bike(0.700, 0.420), bike(0.785, 0.520)], 30)
     b.tube("red", main, 0.0290, 24, squash=0.78)
-    b.tube("red", smooth_line([bike(lean(0.45), 0.448), bike(0.400, 0.410), bike(0.470, 0.350), bike(0.540, 0.322)], 16), 0.0185, 16)
+    b.tube("red", smooth_line([bike(lean(0.41), 0.408), bike(0.400, 0.380), bike(0.470, 0.338), bike(0.540, 0.320)], 16), 0.0185, 16)
     # The hinge in the middle, with its lever.
     way = unit(main[17] - main[15])
     x = np.array([1.0, 0, 0])
@@ -733,26 +734,26 @@ def folding_bike():
     b.tube("steel", main[16] + np.array([(-0.036, 0.020, 0.0), (-0.044, 0.010, 0.012), (-0.046, -0.012, 0.050), (-0.044, -0.022, 0.082)]), [0.0060, 0.0064, 0.0056, 0.0044], 10, squash=0.6)
     b.tube("steel", [main[16] + (-0.040, 0.022, 0), main[16] + (0.040, 0.022, 0)], 0.0042, 10)
     # The post for the saddle.
-    b.tube("alloy", [bike(lean(0.026), 0.026), bike(lean(0.600), 0.600)], 0.0166, 24)
+    b.tube("alloy", [bike(lean(0.026), 0.026), bike(lean(0.550), 0.550)], 0.0166, 24)
     b.tube("rubber", [bike(lean(0.0), 0.0), bike(lean(0.034), 0.034)], [0.0185, 0.0195], 20)
-    axis = unit(bike(lean(0.6), 0.6) - bike(lean(0.5), 0.5))
+    axis = unit(bike(lean(0.5), 0.5) - bike(lean(0.4), 0.4))
     x = np.array([1.0, 0, 0])
     turn = np.stack([x, axis, np.cross(x, axis)], 1)
-    b.turned("alloy", [(0.0215, 0.0), (0.0252, 0.0008), (0.0258, 0.004), (0.0258, 0.018), (0.0245, 0.021), (0.0200, 0.0215), (0.0200, 0.027), (0.0168, 0.028)], bike(lean(0.492), 0.492), 32, turn=turn)
-    b.tube("steel", [bike(lean(0.505) - 0.030, 0.504, -0.018), bike(lean(0.505) - 0.030, 0.504, 0.022)], 0.0038, 10)
-    b.tube("steel", smooth_line([bike(lean(0.505) - 0.030, 0.504, -0.024), bike(lean(0.505) - 0.012, 0.502, -0.032), bike(lean(0.505) + 0.030, 0.496, -0.030)], 10), np.linspace(0.0062, 0.0035, 10), 8, squash=0.55)
-    b.turned("steel", [(0.0166, 0.0), (0.0190, 0.001), (0.0190, 0.030), (0.0150, 0.033), (0.0, 0.034)], bike(lean(0.578), 0.578), 28, turn=turn)
-    b.box("dark_steel", Frame(bike(lean(0.603) - 0.004, 0.606), (1, 0, 0), (0, 0, 1)), (-0.030, 0.030), (-0.010, 0.010), (-0.020, 0.020), edge=0.004)
-    saddle(b, lean(0.61) - 0.130, 0.622)
+    b.turned("alloy", [(0.0215, 0.0), (0.0252, 0.0008), (0.0258, 0.004), (0.0258, 0.018), (0.0245, 0.021), (0.0200, 0.0215), (0.0200, 0.027), (0.0168, 0.028)], bike(lean(0.462), 0.462), 32, turn=turn)
+    b.tube("steel", [bike(lean(0.475) - 0.030, 0.474, -0.018), bike(lean(0.475) - 0.030, 0.474, 0.022)], 0.0038, 10)
+    b.tube("steel", smooth_line([bike(lean(0.475) - 0.030, 0.474, -0.024), bike(lean(0.475) - 0.012, 0.472, -0.032), bike(lean(0.475) + 0.030, 0.466, -0.030)], 10), np.linspace(0.0062, 0.0035, 10), 8, squash=0.55)
+    b.turned("steel", [(0.0166, 0.0), (0.0190, 0.001), (0.0190, 0.030), (0.0150, 0.033), (0.0, 0.034)], bike(lean(0.528), 0.528), 28, turn=turn)
+    b.box("dark_steel", Frame(bike(lean(0.553) - 0.004, 0.556), (1, 0, 0), (0, 0, 1)), (-0.030, 0.030), (-0.010, 0.010), (-0.020, 0.020), edge=0.004)
+    saddle(b, lean(0.56) - 0.130, 0.572)
     # The cranks and what they drive.
     c = lambda da, dy, o: bike(low[0] + da, low[1] + dy, o)
     b.tube("red", [c(0, 0, -0.034), c(0, 0, 0.034)], 0.0210, 24)
     b.tube("dark_steel", [c(0, 0, -0.062), c(0, 0, 0.062)], 0.0080, 14)
     for s, da, dy in ((-1, -0.014, -0.164), (1, 0.014, 0.164)):
-        b.tube("alloy", smooth_line([c(-da * 0.08, -dy * 0.08, s * 0.064), c(da * 0.25, dy * 0.25, s * 0.066), c(da * 0.7, dy * 0.7, s * 0.074), c(da * 1.06, dy * 1.06, s * 0.078)], 14), np.interp(np.linspace(0, 1, 14), [0, 0.12, 0.5, 1], [0.0150, 0.0160, 0.0115, 0.0135]), 14, squash=0.62)
+        b.tube("crank", smooth_line([c(-da * 0.08, -dy * 0.08, s * 0.064), c(da * 0.25, dy * 0.25, s * 0.066), c(da * 0.7, dy * 0.7, s * 0.074), c(da * 1.06, dy * 1.06, s * 0.078)], 14), np.interp(np.linspace(0, 1, 14), [0, 0.12, 0.5, 1], [0.0190, 0.0205, 0.0155, 0.0170]), 14, squash=0.62)
         b.turned("steel", [(0.0120, 0.0), (0.0110, 0.0025), (0.0, 0.0030)], c(0, 0, s * 0.072), 24, turn=AXLE if s < 0 else -AXLE @ np.diag([1, 1, -1]))
         b.tube("steel", [c(da, dy, s * 0.076), c(da, dy, s * 0.090)], 0.0075, 12)
-        pedal(b, c(da, dy, s * 0.137))
+        pedal(b, c(da, dy, s * 0.137), 62 * s)
     teeth = np.linspace(0, 2 * np.pi, 46 * 4 + 1)[:-1]
     r = 0.0920 + 0.0022 * np.sign(np.sin(teeth * 46))
     slab(b, "dark_steel", np.stack([r * np.cos(teeth), r * np.sin(teeth)], 1), -0.0012, 0.0012, 0.0002, AXLE, c(0, 0, 0.046))
@@ -762,8 +763,8 @@ def folding_bike():
         n = np.array([-d[1], d[0]]) / np.hypot(*d) * sign
         p, q = low + n * 0.0920, np.array([0.0, HUB]) + n * 0.0300
         b.tube("dark_steel", [bike(*p, 0.046), bike(*q, 0.046)], 0.0040, 8, squash=0.55)
-    b.tube("steel", smooth_line([c(-0.045, -0.018, -0.030), c(-0.058, -0.100, -0.075), c(-0.070, -0.258, -0.158)], 12), 0.0066, 12)
-    b.tube("rubber", [c(-0.0690, -0.246, -0.150), c(-0.0705, -0.268, -0.165)], [0.0085, 0.0100], 12)
+    b.tube("steel", smooth_line([c(-0.045, -0.018, -0.030), c(-0.058, -0.100, -0.075), c(-0.070, -0.234, -0.158)], 12), 0.0066, 12)
+    b.tube("rubber", [c(-0.0690, -0.222, -0.150), c(-0.0705, -0.244, -0.165)], [0.0085, 0.0100], 12)
     # The front: fork, post for the handlebar, handlebar.
     b.tube("red", [bike(0.812, 0.470), bike(0.774, 0.585)], 0.0225, 20)
     for y in (0.468, 0.587):
@@ -773,10 +774,12 @@ def folding_bike():
         b.tube("red", smooth_line([bike(0.820, 0.448, s * 0.044), bike(0.856, 0.350, s * 0.049), bike(BETWEEN, HUB, s * 0.050)], 14), np.linspace(0.0125, 0.0090, 14), 12)
         bolt(b, "steel", bike(BETWEEN, HUB, s * 0.0560), (s, 0, 0), 0.0080, 0.0080)
     b.tube("dark_steel", [bike(0.770, 0.598), bike(0.762, 0.626)], 0.0245, 20)
-    # The post of the handlebar has a hinge and is folded down to the right, so that the handlebar is below the frame.
+    # The post of the handlebar has a hinge and is folded down to the right, so that the handlebar is beside the wheel.
     up, hinge = Bag(), bike(0.762, 0.630, 0.030)
+    way, on = unit(bike(0.655, 0.980) - bike(0.755, 0.650)), bike(0.755, 0.650)
+    turn = tilt(way, 74.0)
     fold = tilt((0, 0, 1), -171.0)
-    there = lambda q: (np.asarray(q) - hinge) @ fold.T + hinge
+    there = lambda q: ((np.asarray(q) - on) @ turn.T + on - hinge) @ fold.T + hinge
     up.tube("dark_steel", [bike(0.761, 0.632), bike(0.752, 0.662)], 0.0245, 20)
     up.tube("alloy", [bike(0.755, 0.650), bike(0.655, 0.980)], 0.0170, 20)
     up.tube("alloy", [bike(0.655, 0.985, -0.275), bike(0.650, 0.990, 0.0), bike(0.655, 0.985, 0.275)], 0.0112, 14)
@@ -785,13 +788,13 @@ def folding_bike():
         up.tube("rubber", [bike(0.653, 0.9865, s * 0.165), bike(0.655, 0.985, s * 0.285)], 0.0162, 16)
         up.tube("steel", smooth_line([bike(0.668, 0.980, s * 0.130), bike(0.700, 0.962, s * 0.150), bike(0.712, 0.950, s * 0.205), bike(0.708, 0.940, s * 0.250)], 14), 0.0052, 8, squash=0.6)
         cable.append([there(bike(0.690, 0.966, s * 0.120)), bike(0.740, 0.360, 0.080 - s * 0.05), bike(0.790, 0.560, 0.085), bike(0.812, 0.690, 0.040)])
-    b.take(up, turn=fold, move=hinge - fold @ hinge)
+    b.take(up, turn=fold @ turn, move=there((0, 0, 0)))
     b.tube("steel", [bike(0.742, 0.630, 0.030), bike(0.782, 0.630, 0.030)], 0.0060, 10)
     # Cables to both brakes and to the gears in the hub. The one for the rear brake runs along the frame.
     lines = [
-        cable[0] + [bike(0.780, 0.660, -0.040), bike(0.700, 0.470, -0.045), bike(0.560, 0.385, -0.048), bike(0.420, 0.425, -0.050), bike(0.300, 0.472, -0.052), bike(0.190, 0.505, -0.048), bike(0.130, 0.500, -0.030), bike(0.098, 0.462, -0.012)],
+        cable[0] + [bike(0.780, 0.660, -0.040), bike(0.700, 0.470, -0.045), bike(0.560, 0.382, -0.048), bike(0.430, 0.352, -0.054), bike(0.310, 0.350, -0.058), bike(0.200, 0.392, -0.060), bike(0.130, 0.440, -0.040), bike(0.096, 0.446, -0.014)],
         cable[1] + [bike(0.840, 0.620, 0.040), bike(0.862, 0.470, 0.012)],
-        [there(bike(0.670, 0.975, 0.115)), bike(0.750, 0.370, 0.100), bike(0.790, 0.600, 0.100), bike(0.800, 0.710, 0.020), bike(0.770, 0.620, -0.048), bike(0.690, 0.455, -0.052), bike(0.560, 0.365, -0.055), bike(0.400, 0.330, -0.048), bike(0.240, 0.300, -0.062), bike(0.100, 0.232, -0.070), bike(0.030, 0.208, -0.076), bike(0.004, 0.204, -0.076)],
+        [there(bike(0.670, 0.975, 0.115)), bike(0.750, 0.370, 0.100), bike(0.790, 0.600, 0.100), bike(0.800, 0.710, 0.020), bike(0.770, 0.620, -0.048), bike(0.690, 0.455, -0.052), bike(0.560, 0.360, -0.055), bike(0.400, 0.310, -0.048), bike(0.240, 0.262, -0.062), bike(0.100, 0.232, -0.070), bike(0.030, 0.208, -0.076), bike(0.004, 0.204, -0.076)],
     ]
     for q in lines:
         b.tube("housing", smooth_line(q, 90), 0.0025, 8)
@@ -801,10 +804,10 @@ def folding_bike():
     for a, t in ((0.0, -2.25), (BETWEEN, 0.6)):
         out = np.array([0.0, np.sin(t), -np.cos(t)])
         b.box("orange", Frame(bike(a, HUB) + out * 0.098, np.cross([1.0, 0, 0], out), (1, 0, 0), out), (-0.0105, 0.0105), (-0.034, 0.034), (-0.0045, 0.0045), edge=0.002)
-    b.box("reflector", Frame(bike(lean(0.548) - 0.022, 0.546), (1, 0, 0), (0, 0, 1)), (-0.022, 0.022), (-0.016, 0.016), (0.0, 0.008), edge=0.002)
+    b.box("reflector", Frame(bike(lean(0.514) - 0.022, 0.514), (1, 0, 0), (0, 0, 1)), (-0.016, 0.016), (-0.010, 0.010), (0.0, 0.007), edge=0.002)
     return parts_of(b, {
-        "red": Finish("red", (0.40, 0.007, 0.016), 0.10), "alloy": Finish("alloy", (1, 1, 1), 1.0, 1.0, (0.21, 0.21), **scratched(31, (0.66, 0.655, 0.64), 0.26, 1.0, 0.21, 0.4)),
-        "steel": Finish("steel", (0.72, 0.71, 0.69), 0.17, 1.0), "spoke": Finish("spoke", (0.68, 0.67, 0.65), 0.28, 1.0), "dark_steel": Finish("dark_steel", (0.075, 0.072, 0.07), 0.42, 0.7),
+        "red": Finish("red", (0.205, 0.0045, 0.0140), 0.10), "alloy": Finish("alloy", (1, 1, 1), 1.0, 1.0, (0.21, 0.21), **scratched(31, (0.66, 0.655, 0.64), 0.26, 1.0, 0.21, 0.4)),
+        "crank": Finish("crank", (0.56, 0.555, 0.54), 0.34, 0.5), "steel": Finish("steel", (0.72, 0.71, 0.69), 0.17, 1.0), "spoke": Finish("spoke", (0.68, 0.67, 0.65), 0.28, 1.0), "dark_steel": Finish("dark_steel", (0.075, 0.072, 0.07), 0.42, 0.7),
         "tire": Finish("tire", (1, 1, 1), 1.0, tile=(0.0709, 0.1430), **tread()), "line": Finish("line", (0.42, 0.42, 0.41), 0.5),
         "rubber": Finish("rubber", (0.017, 0.017, 0.018), 0.62), "plastic": Finish("plastic", (0.014, 0.014, 0.015), 0.38), "glossy": Finish("glossy", (0.012, 0.012, 0.014), 0.07),
         "vinyl": Finish("vinyl", (1, 1, 1), 1.0, tile=(0.09, 0.09), **grained()), "orange": Finish("orange", (0.80, 0.20, 0.012), 0.16), "reflector": Finish("reflector", (0.45, 0.010, 0.012), 0.14),
@@ -841,5 +844,5 @@ def grained():
     rng, n = np.random.default_rng(34), 512
     cells = np.abs(noise(rng, n, 60) - 0.5) + 0.6 * np.abs(noise(rng, n, 110) - 0.5)
     worn = noise(rng, n, 5)
-    color = np.array([0.021, 0.021, 0.023]) * (0.7 + 0.8 * worn[..., None])
-    return dict(color=picture(color, True), orm=shine(np.clip(0.40 + 0.18 * (worn - 0.5) - 0.12 * cells, 0.2, 0.9), 0.0), normal=slopes(0.00030 * np.clip(cells, 0, 0.18), 0.09, 0.09))
+    color = np.array([0.015, 0.015, 0.017]) * (0.7 + 0.8 * worn[..., None])
+    return dict(color=picture(color, True), orm=shine(np.clip(0.52 + 0.18 * (worn - 0.5) - 0.12 * cells, 0.2, 0.9), 0.0), normal=slopes(0.00030 * np.clip(cells, 0, 0.18), 0.09, 0.09))

@@ -237,15 +237,15 @@ def sweatshirt():
         return np.where(t < 0.02, 1, 0) if part == "collar" else np.where(s < 0.012, 1, 0) if part == "front" else np.zeros(np.shape(s), int)
 
     def place(x, y, z):
+        # It lies in long folds, with the sleeves back on top of it.
         a = np.radians(35)
-        u, v = x * 0.52 + 0.03 * np.sin(y * 25), (y - long / 2) * 0.62 + 0.03 * np.sin(x * 21)
         arm = np.clip(np.abs(x) - wide / 2, 0, None)
-        u, v = u - np.sign(x) * arm * 0.75, v + arm * 0.5
-        up = 0.60 + 0.02 * z + np.where(arm > 0, 0.05 + 0.02 * np.sin(arm * 20), 0) + 0.05 * np.sin(u * 40 + 1) * np.sin(v * 33)
-        return np.stack([u * np.cos(a) - v * np.sin(a) - 0.05, up, u * np.sin(a) + v * np.cos(a)], -1)
+        u, v = np.clip(x, -wide / 2, wide / 2) * 0.34 - np.sign(x) * arm * 0.05, (y - long / 2) * 0.88 + arm * 0.62
+        up = 0.525 + 0.016 * z + 0.026 * (1 + np.sin(x * 44 + 3 * y)) + np.where(arm > 0, 0.070 + 0.012 * np.sin(arm * 22), 0)
+        return np.stack([u * np.cos(a) - v * np.sin(a) - 0.05, up, u * np.sin(a) + v * np.cos(a) - 0.03], -1)
 
     g = garment(place, wide, long, 0.56, 0.20, looks, collar=0.09, cuff=0.6, gather=0.85)
-    g.fall(Solid(triangles(honore.stool_model())), 2.6, stiff=0.7, grip=1.1)
+    g.fall(Solid(triangles(honore.stool_model())), 2.6, stiff=1.6, grip=1.1)
     return dressed(g, 0.0035, {0: (jersey, jersey), 1: (trim, trim)})
 
 
