@@ -177,10 +177,11 @@ KERNEL(primary) {
         n = seen;
         roughness = rough;
         depth = F.near / max(t * dot(r.dir, F.camera_forward), F.near);
-        // What glows shows a picture in its light, and the denoiser keeps the picture sharp when it finds it in the color.
-        if (max3(s.emissive) > 0.0f) {
-            float3 glow = s.emissive * F.state[0].exposure;
-            diffuse = max(diffuse, glow / (1.0f + glow));
+        if (s.light != NO_LIGHT) {
+            // What a sign or a lamp gives off counts as its color, which keeps letters and patterns sharp. `0.18` is the middle gray
+            // that the exposure aims for.
+            diffuse += s.emissive * (F.state[0].exposure / 0.18f);
+            diffuse /= max(max3(diffuse), 1.0f);
         }
         break;
     }
