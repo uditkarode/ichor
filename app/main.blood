@@ -108,7 +108,9 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, std.sy
     let settings = ichor.render.Settings { width, height, upscale, texture_limit: textures.to_u32() }
     let taken = "a display named $name already runs. End it with: ichor do name=$name quit, or choose another name="
     if is_up(path) { return wrong(taken) }
-    let s = open_session(option(args, "scene") ?? "assets/bistro/bistro.gltf", option(args, "loose") ?? LOOSE, move settings)?
+    let scene = option(args, "scene") ?? "assets/bistro/bistro.gltf"
+    if !std.sys.Fs.exists(scene)? { fail Refused { why: "there is no scene $scene in ${std.path.resolve(".")?}. Start ichor in its own folder, or name that to ichor mcp with folder=" } }
+    let s = open_session(scene, option(args, "loose") ?? LOOSE, move settings)?
     // Another one may have come up while the scene was loading.
     if is_up(path) { return wrong(taken) }
     s.folder = std.path.resolve(".")?
