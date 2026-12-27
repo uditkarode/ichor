@@ -578,14 +578,14 @@ def papermat(save):
 ALL = (wall, blocks, slate, shutter, arcades, road, granite, walk, anodized, canvas, printed, sweatshirt, plaster, galvanized, cane, posters, cross, signs, papermat)
 
 
-def make(folder, only=()):
+def make(folder, all_=ALL, only=()):
     folder.mkdir(parents=True, exist_ok=True)
 
     def save(name, image, kind, srgb):
         to_dds(image, folder / f"{name}.dds", kind, srgb)
         image.convert("RGB").resize((max(image.width // 4, 1), max(image.height // 4, 1))).save(folder / f"{name}.jpg")
 
-    for f in ALL:
+    for f in all_:
         if not only or f.__name__ in only:
             f(save)
             print(f"picture {f.__name__}", flush=True)
