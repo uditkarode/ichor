@@ -113,7 +113,7 @@ KERNEL(primary) {
         x.diffuse = pack_color(s.diffuse, float(s.flags & PIXEL_FLAGS) / 255.0f);
         x.f0 = pack_color(s.f0, s.roughness);
         base += through * s.emissive;
-        if (is_mirror(x)) {
+        if (is_mirror(F, x)) {
             Brdf m = whole_brdf(x, -r.dir);
             m.specular_chance = 1.0f;
             float pdf;

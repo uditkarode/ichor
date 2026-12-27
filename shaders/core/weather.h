@@ -1,4 +1,4 @@
-// Fog near the ground, and rain on it.
+// Fog near the ground, and what rain does to it.
 
 #define FOG_HEIGHT 25.0f
 #define FOG_REACH 400.0f
@@ -22,6 +22,27 @@ float fog_distance(FogRay r, float depth) {
     return abs(x) < 1e-3f ? depth / max(r.density, 1e-9f) : -log(max(1.0f - x, 1e-6f)) / r.thinning;
 }
 
+// Light of the scene's lamps that fog or drops at `p` send back along `dir`, from one shadow ray to the best of a few of them.
+// `share` is how much of it the picture shows.
+float3 lamps_in_air(FRAME, float3 p, float3 dir, bool drops, int tries, float share, INOUT(uint) rng) {
+    float total = 0.0f, best = 0.0f, far_ = 0.0f;
+    float3 lamp = float3(0.0f), to = dir;
+    for (int i = 0; i < tries && F.light_count > 0u; i++) {
+        float chance;
+        Light l = F.lights[pick_light(F, random(rng), chance)];
+        LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, chance);
+        if (s.pdf <= 0.0f) continue;
+        float c = dot(dir, s.dir);
+        float3 e = s.radiance * (drops ? drop_shine(c) : phase_mie(c, FOG_FORWARD));
+        float target_ = luminance(e), w = target_ / s.pdf;
+        total += w;
+        if (random(rng) * total < w) { best = target_; lamp = e; to = s.dir; far_ = s.distance; }
+    }
+    float keep = worth_a_ray(F, total * share);
+    if (best <= 0.0f || random(rng) >= keep || !trace_open(F, p, to, far_ * 0.999f)) return float3(0.0f);
+    return tame(F, lamp * (total / (best * float(tries) * keep) * 10.0f)) * 0.1f;
+}
+
 // Light that the fog up to `t` sends back along the ray, from one point in it. `through` is what still passes.
 float3 fog_light(FRAME, float3 origin, float3 dir, float t, INOUT(uint) rng, OUT(float) through) {
     FogRay r = fog_ray(F, origin, dir, min(t, FOG_REACH));
@@ -36,21 +57,7 @@ float3 fog_light(FRAME, float3 origin, float3 dir, float t, INOUT(uint) rng, OUT
         float3 d = sun_sample(F, random2(rng));
         if (trace_open(F, p, d, 1e6f)) light += sun_at(F, p) * (turns * phase_mie(dot(dir, d), FOG_FORWARD));
     }
-
-    float total = 0.0f, best = 0.0f, far_ = 0.0f;
-    float3 lamp = float3(0.0f), to = dir;
-    for (int i = 0; i < FOG_TRIES && F.light_count > 0u; i++) {
-        float chance;
-        Light l = F.lights[pick_light(F, random(rng), chance)];
-        LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, chance);
-        if (s.pdf <= 0.0f) continue;
-        float3 e = s.radiance * phase_mie(dot(dir, s.dir), FOG_FORWARD);
-        float target_ = luminance(e), w = target_ / s.pdf;
-        total += w;
-        if (random(rng) * total < w) { best = target_; lamp = e; to = s.dir; far_ = s.distance; }
-    }
-    float keep = worth_a_ray(F, total * gone);
-    if (best > 0.0f && random(rng) < keep && trace_open(F, p, to, far_ * 0.999f)) light += tame(F, lamp * (total / (best * float(FOG_TRIES) * keep) * 10.0f)) * 0.1f;
+    light += lamps_in_air(F, p, dir, false, FOG_TRIES, gone, rng);
 
     // Light from all around, from the sky or out of the cache.
     if (sun) return light * gone;
@@ -83,4 +90,5 @@ void soak(FRAME, INOUT(Surface) s) {
     s.roughness = mix(mix(s.roughness, max(s.roughness * 0.45f, 0.08f), F.wet), 0.03f, pool);
     s.f0 = mix(s.f0, float3(0.025f), max(pool, F.wet * 0.5f));
     s.n = normalize(mix(s.n, s.ng, pool * 0.985f));
+    s.roughness = sqrt(sqrt(sq(sq(s.roughness)) + 2.0f * RAIN_SLOPES * F.rain * sq(max(pool, F.wet * 0.3f))));
 }

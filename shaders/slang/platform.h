@@ -64,6 +64,7 @@ float2 size_of_texture(TEXTURE t) { uint w, h; t.GetDimensions(w, h); return flo
 #define tex_clamp(t, uv) (t).SampleLevel(s_clamp, (uv), 0.0f)
 #define tex_clamp_lod(t, uv, l) (t).SampleLevel(s_clamp, (uv), (l))
 #define volume_repeat(t, uvw) (t).SampleLevel(s_repeat, (uvw), 0.0f)
+#define volume_clamp(t, uvw) (t).SampleLevel(s_clamp, (uvw), 0.0f)
 #define volume_write(t, p, v) (t).Store(uint3(p), (v))
 #define tex_size(t) size_of_texture(t)
 

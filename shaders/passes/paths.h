@@ -10,7 +10,7 @@ KERNEL_LINE(find_lamps) {
     Pixel x = F.pixels[at];
     Reservoir r = no_path();
     float3 v = normalize(F.camera_position - float3(x.p)), light = float3(0.0f);
-    Brdf m = pixel_brdf(x, v);
+    Brdf m = pixel_brdf(F, x, v);
     Leg leg;
     float sum = 0.0f;
     for (int i = 0; i < LIGHT_TRIES; i++) {
@@ -87,7 +87,7 @@ KERNEL_LINE(send_paths) {
     uint at = list_get(F, LIST_PATHS, px.x), rng = random_seed(index_pixel(F, at), F.frame, 32u);
     Pixel x = F.pixels[at];
     float3 v = normalize(F.camera_position - float3(x.p)), ng = unpack_direction(x.ng);
-    Brdf m = pixel_brdf(x, v);
+    Brdf m = pixel_brdf(F, x, v);
     bool specular = random(rng) < m.specular_chance;
     float2 u = random2(rng);
     float3 dir = brdf_direction(m, v, float3(u, random(rng)), specular);
@@ -114,7 +114,7 @@ KERNEL_LINE(send_paths) {
         }
     }
     F.met[at] = w;
-    if (!is_mirror(x)) tex_write(F.specular_distance_out, index_pixel(F, at), float4(reach));
+    if (!is_mirror(F, x)) tex_write(F.specular_distance_out, index_pixel(F, at), float4(reach));
 }
 
 KERNEL_LINE(find_paths) {
@@ -124,7 +124,7 @@ KERNEL_LINE(find_paths) {
     uint rng = o.rng;
     Pixel x = F.pixels[at];
     float3 v = normalize(F.camera_position - float3(x.p));
-    Brdf m = pixel_brdf(x, v);
+    Brdf m = pixel_brdf(F, x, v);
     float pdf = 0.0f;
     Reservoir c = no_path();
     if ((o.flags & (PATH_EXISTS | PATH_SKY)) != 0u) {
@@ -171,7 +171,7 @@ KERNEL_LINE(explore_paths) {
     cache_add(F, float3(w.p), n, tame(F, sunless + sun), tame(F, sunless), rng);
     float3 light = tame(F, unpack_color(w.white).rgb * sunless + unpack_color(w.sunny).rgb * 4.0f * sun);
     float3 v = normalize(F.camera_position - float3(x.p)), dir = normalize(float3(w.p) - float3(x.p));
-    Brdf m = pixel_brdf(x, v);
+    Brdf m = pixel_brdf(F, x, v);
     float pdf;
     brdf_eval_layer(m, v, dir, (w.flags & PATH_SPECULAR) != 0u, pdf);
     Reservoir c = path_of(float3(w.p), w.n, light, 0.0f, w.flags);
@@ -179,9 +179,9 @@ KERNEL_LINE(explore_paths) {
 }
 
 // The share of light that a surface gives back, for scaling the light of one pixel to another.
-float3 pixel_white(Pixel x, float3 v) {
+float3 pixel_white(FRAME, Pixel x, float3 v) {
     if ((pixel_flags(x) & MATERIAL_HAIR) != 0u) return pixel_diffuse(x) + 0.1f;
-    if (is_mirror(x)) return max(pixel_diffuse(x), float3(0.01f));
+    if (is_mirror(F, x)) return max(pixel_diffuse(x), float3(0.01f));
     float4 f = unpack_color(x.f0);
     return max(pixel_diffuse(x) + specular_albedo(f.rgb, f.a, max(abs(dot(unpack_direction(x.n), v)), 1e-3f)), float3(0.01f));
 }
@@ -274,7 +274,7 @@ KERNEL(reuse_before) {
     y.diffuse &= ~(PIXEL_HELD << 24);
     Reservoir q = unpack_path(F.paths_before[from]);
     float3 v = normalize(F.camera_position - float3(x.p)), vy = normalize(F.camera_position_before - float3(y.p));
-    Brdf m = pixel_brdf(x, v), my = pixel_brdf(y, vy);
+    Brdf m = pixel_brdf(F, x, v), my = pixel_brdf(F, y, vy);
     Leg lx, ly;
     float jxy, jyx;
     float3 xx = path_light(F, x, v, m, r, lx), yy = path_light(F, y, vy, my, q, ly);
@@ -286,7 +286,7 @@ KERNEL(reuse_before) {
     float a = luminance(xx), b = luminance(xy) * jxy, c = luminance(yy), d = luminance(yx) * jyx;
     float share_x = a > 0.0f ? mx * a / (mx * a + mq * b) : 0.0f, share_y = c > 0.0f ? mq * c / (mq * c + mx * d) : 0.0f;
 
-    float3 scale = min(pixel_white(x, v) / pixel_white(y, vy), float3(2.0f));
+    float3 scale = min(pixel_white(F, x, v) / pixel_white(F, y, vy), float3(2.0f));
     float3 change = (xx - scale * xy * jxy) * (share_x * r.weight) - (scale * yy - yx * jyx) * (share_y * q.weight);
     float3 color = (mx * float3(r.color) + mq * (scale * float3(q.color) + change)) / (mx + mq);
 
@@ -335,7 +335,7 @@ KERNEL(share_paths) {
     Shift own = none;
     if (x.t >= 0.0f) {
         float3 v = normalize(F.camera_position - float3(x.p));
-        own.light = pack_light(path_light(F, x, v, pixel_brdf(x, v), r, leg));
+        own.light = pack_light(path_light(F, x, v, pixel_brdf(F, x, v), r, leg));
         may = may_connect(x, v, r.flags, leg.pdf, leg.g, BEND_FAR);
     }
     F.shifts[slot] = own;
@@ -350,7 +350,7 @@ KERNEL(share_paths) {
             if (compatibility(x, y) > 0.05f) {
                 float3 vy = normalize(F.camera_position - float3(y.p));
                 float jacobian;
-                float3 light = path_shift(F, y, vy, pixel_brdf(y, vy), r, leg, may, BEND_FAR, jacobian);
+                float3 light = path_shift(F, y, vy, pixel_brdf(F, y, vy), r, leg, may, BEND_FAR, jacobian);
                 if (jacobian > 0.0f) list_add(F, LIST_SHARE, at * PAIRS + k);
                 s.light = pack_light(light);
                 s.jacobian = jacobian;
@@ -384,7 +384,7 @@ KERNEL(merge_paths) {
     if (others == 0.0f) { F.paths[at] = F.paths_shared[at]; return; }
     Reservoir r = unpack_path(F.paths_shared[at]);
 
-    float3 xx = unpack_light(F.shifts[slot].light), v = normalize(F.camera_position - float3(x.p)), white = pixel_white(x, v);
+    float3 xx = unpack_light(F.shifts[slot].light), v = normalize(F.camera_position - float3(x.p)), white = pixel_white(F, x, v);
     float mx = float(path_count(r)), a = luminance(xx), total = 0.0f, keep = 0.0f, value = 0.0f;
     float3 color = float3(r.color) * mx;
     Reservoir o = r;
@@ -403,7 +403,7 @@ KERNEL(merge_paths) {
 
         float share_x = a > 0.0f ? mx * a / (mx * a + mq * b) : 0.0f, share_y = c > 0.0f ? mq * c / (mq * c + mx * d) : 0.0f;
         Pixel y = F.surfaces[js[k]];
-        float3 scale = min(white / pixel_white(y, normalize(F.camera_position - float3(y.p))), float3(2.0f));
+        float3 scale = min(white / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(2.0f));
         color += mq * (scale * float3(q.color) + (xx - scale * xy * to.jacobian) * (share_x * r.weight) - (scale * yy - yx * back.jacobian) * (share_y * q.weight));
     }
     float w = keep * a * r.weight;
