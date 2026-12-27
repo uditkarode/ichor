@@ -16,6 +16,7 @@ import argparse
 import glob
 import math
 import queue
+import random
 import threading
 import time
 
@@ -76,6 +77,11 @@ def tone(c, exposure):
     return torch.sqrt(squeeze(c.float(), exposure) + 1e-3)
 
 
+def to_traced(c, like):
+    """A picture at the traced size."""
+    return c if c.shape[3] == like.shape[3] else fn.avg_pool2d(c, 2)
+
+
 def level(f, exact, exposure):
     """Brings wide areas of the exact picture to the brightness of the light that the denoiser gets. Where the two differ, that
     is not for the denoiser to mend."""
@@ -89,27 +95,30 @@ def level(f, exact, exposure):
     top = 8 / exposure
     live = f["base"] + f["sun"] * f["seen"] + f["light"] * f["albedo"]
     live = live * (1 - f["fog"][:, 3:4]) + f["fog"][:, :3]
-    share = (blur(live) / blur(fn.avg_pool2d(exact, 2))).clamp(0.5, 1.5)
-    return exact * fn.interpolate(share, scale_factor=2, mode="bilinear", align_corners=False)
+    share = (blur(live) / blur(to_traced(exact, live))).clamp(0.5, 1.5)
+    return exact * (share if share.shape == exact[:, :1].shape else fn.interpolate(share, scale_factor=2, mode="bilinear", align_corners=False))
 
 
 def edges(c):
     return c[..., 1:] - c[..., :-1], c[..., 1:, :] - c[..., :-1, :]
 
 
-def losses(model, batch):
-    """What to make small, and for each frame how far the picture is off and how much more or less than the exact one it changes."""
+def losses(model, batch, ratio):
+    """What to make small, and for each frame how far the picture is off and how much more or less than the exact one it changes.
+    The recordings are of pictures of twice the traced size, which also show what one of the same size looks like."""
     f, _ = frame(batch, 0)
-    state, total, info, before, n = model.start(f), 0, [], None, batch[1].shape[1]
+    state, total, info, before, n = model.start(f, ratio), 0, [], None, batch[1].shape[1]
     for t in range(n):
         f, exact = frame(batch, t)
         exposure = f["exposure"].view(-1, 1, 1, 1)
+        if ratio == 1:
+            exact = fn.avg_pool2d(exact, 2)
         with torch.no_grad():
             goal = tone(level(f, exact, exposure), exposure)
         picture, state, clean = model.forward(f, state)
         made = tone(picture, exposure)
         off = (made - goal).abs().mean()
-        off_clean = (tone(clean, exposure) - fn.avg_pool2d(goal, 2)).abs().mean()
+        off_clean = (tone(clean, exposure) - to_traced(goal, clean)).abs().mean()
         off_edges = sum((a - b).abs().mean() for a, b in zip(edges(made), edges(goal)))
         change = ((made - before[0]) - (goal - before[1])).abs().mean() if before else off.new_zeros(())
         before = made, goal
@@ -119,7 +128,7 @@ def losses(model, batch):
     return total / n, info
 
 
-def measure(model, recordings, device):
+def measure(model, recordings, device, ratio):
     """The same over the later half of the recordings that were held back."""
     out = []
     with torch.no_grad():
@@ -129,7 +138,7 @@ def measure(model, recordings, device):
             # The network halves the picture four times.
             high, wide = h // 16 * 16, w // 16 * 16
             batch[1], batch[2] = batch[1][:, :, :high, :wide], batch[2][:, :, : 2 * high, : 2 * wide]
-            _, info = losses(model, batch)
+            _, info = losses(model, batch, ratio)
             out.append([sum(v[i].item() for v in info[n // 2 :]) / (n - n // 2) for i in range(2)])
     return np.mean(out, 0)
 
@@ -153,6 +162,7 @@ def main():
     a.add_argument("--frames", type=int, default=12)
     a.add_argument("--size", type=int, default=128)
     a.add_argument("--rate", type=float, default=1.5e-3)
+    a.add_argument("--same", type=float, default=0.4, help="how often to train for pictures of the traced size")
     a.add_argument("--save", type=int, default=500)
     a = a.parse_args()
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -175,7 +185,8 @@ def main():
         done = min((time.time() - begin) / 60 / a.minutes, 1)
         for g in best.param_groups:
             g["lr"] = a.rate * min(1, (step + 1) / WARM_UP) * (0.5 + 0.5 * math.cos(math.pi * done)) + 1e-6
-        loss, _ = losses(model, [z.to(device, non_blocking=True) for z in ready.get()])
+        ratio = 1 if random.random() < a.same else 2
+        loss, _ = losses(model, [z.to(device, non_blocking=True) for z in ready.get()], ratio)
         best.zero_grad(set_to_none=True)
         scaler.scale(loss).backward()
         scaler.unscale_(best)
@@ -192,7 +203,8 @@ def main():
             total, since = 0, time.time()
         if step % a.save == 0 or done == 1:
             torch.save({"model": calm.state_dict()}, a.model)
-            print("held back: off by %.5f, changes by %.5f" % tuple(measure(calm, recordings, device)), flush=True)
+            for ratio in (2, 1):
+                print("held back, %d times the traced size: off by %.5f, changes by %.5f" % (ratio, *measure(calm, recordings, device, ratio)), flush=True)
             since = time.time()
 
 

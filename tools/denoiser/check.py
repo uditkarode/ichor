@@ -15,9 +15,9 @@ from train import frame
 
 model = Denoiser()
 model.load_state_dict(torch.load(sys.argv[1], map_location="cpu")["model"])
-heads, inputs, pictures, (w, h, _, _, n) = data.read(sys.argv[2])
+heads, inputs, pictures, (w, h, wide, _, n) = data.read(sys.argv[2])
 batch = [z.unsqueeze(0) for z in (heads, inputs, pictures, torch.tensor([0, 0, w, h], dtype=torch.float32))]
-state = model.start(frame(batch, 0)[0])
+state = model.start(frame(batch, 0)[0], wide // w)
 for t in range(n):
     f, engine = frame(batch, t)
     exposure = f["exposure"].view(1, 1, 1, 1)

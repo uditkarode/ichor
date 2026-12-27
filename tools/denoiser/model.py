@@ -141,11 +141,11 @@ class Denoiser(nn.Module):
         self.net = Net()
         self.half = False  # whether the network computes in half precision
 
-    def start(self, f):
-        """What there is before the first frame."""
+    def start(self, f, ratio=2):
+        """What there is before the first frame. The picture has RATIO times the traced width and height, 1 or 2."""
         b, _, h, w = f["light"].shape
         none = f["light"].new_zeros
-        return {"light": none(b, 4, h, w), "frames": none(b, 1, h, w), "hidden": none(b, HIDDEN, h // 2, w // 2), "picture": none(b, 4, h * 2, w * 2)}
+        return {"light": none(b, 4, h, w), "frames": none(b, 1, h, w), "hidden": none(b, HIDDEN, h // 2, w // 2), "picture": none(b, 4, h * ratio, w * ratio)}
 
     def recall(self, f, state):
         """The light that each pixel's place had in the last frame, for how many frames it was seen, and whether it was."""
@@ -228,9 +228,12 @@ class Denoiser(nn.Module):
     def enlarge(self, f, state, clean, worth, room, hold, exposure):
         """The finished picture: the clean one, laid into the last picture."""
         b, _, h, w = clean.shape
-        y, x = grid(h * 2, w * 2, clean.device)
+        ratio = state["picture"].shape[3] // w
+        # As `look_around` in `shaders/passes/denoise.h`.
+        tight = 0.5 * ratio * ratio / 0.3
+        y, x = grid(h * ratio, w * ratio, clean.device)
         jitter = f["jitter"].view(b, 2, 1, 1)
-        ax, ay = (x + 0.5) / 2 - jitter[:, 0] - 0.5, (y + 0.5) / 2 - jitter[:, 1] - 0.5
+        ax, ay = (x + 0.5) / ratio - jitter[:, 0] - 0.5, (y + 0.5) / ratio - jitter[:, 1] - 0.5
         mx, my = torch.floor(ax + 0.5).long(), torch.floor(ay + 0.5).long()
         c = to_ycocg(squeeze(clean, exposure))
         guides = torch.cat([f["depth"], f["motion"]], 1)
@@ -244,7 +247,7 @@ class Denoiser(nn.Module):
                     off = ((mx + i - ax) ** 2 + (my + j - ay) ** 2).unsqueeze(1)
                     guide, _ = take(guides, py, px)
                     nearest = guide if nearest is None else torch.where(guide[:, :1] > nearest[:, :1], guide, nearest)
-                    share, share_wide = torch.exp(-off * SHARP), torch.exp(-off * 2.0)
+                    share, share_wide = torch.exp(-off * tight), torch.exp(-off * 2.0)
                     confident = share if confident is None else torch.maximum(share, confident)
                 sharp, weight = sharp + v * share, weight + share
                 wide, weight_wide = wide + v * share_wide, weight_wide + share_wide
@@ -253,15 +256,16 @@ class Denoiser(nn.Module):
                 high = v if high is None else torch.maximum(high, v)
         sharp, wide, mean = sharp / weight.clamp(min=1e-3), wide / weight_wide, first / 9
         deviation = torch.sqrt((second / 9 - mean * mean).clamp(min=1e-8))
-        bx, by = x + 0.5 + nearest[:, 1] * 2, y + 0.5 + nearest[:, 2] * 2
+        bx, by = x + 0.5 + nearest[:, 1] * ratio, y + 0.5 + nearest[:, 2] * ratio
         past, held_before = past_picture(state["picture"], bx, by)
-        found = ((bx > 0) & (by > 0) & (bx < w * 2) & (by < h * 2)).unsqueeze(1) & (held_before > 0)
-        room, hold = (fn.interpolate(v, scale_factor=2, mode="nearest") for v in (room, hold))
+        found = ((bx > 0) & (by > 0) & (bx < w * ratio) & (by < h * ratio)).unsqueeze(1) & (held_before > 0)
+        if ratio == 2:
+            room, hold = (fn.interpolate(v, scale_factor=2, mode="nearest") for v in (room, hold))
         span, edge = deviation * room + hold, deviation * 0.5 * room + hold
         held = torch.maximum(to_ycocg(squeeze(past, exposure)), torch.maximum(mean - span, low - edge))
         held = torch.minimum(held, torch.minimum(mean + span, high + edge))
-        # Each traced pixel says something about the four of the picture in it.
-        worth = fn.pixel_shuffle(worth, 2)
+        # Each traced pixel says something about the four of the picture in it. The last counts where there is only one.
+        worth = fn.pixel_shuffle(worth, 2) if ratio == 2 else worth[:, 3:4]
         out = torch.where(found, held + (sharp - held) * (confident / (worth + confident)), wide)
         out = unsqueeze(from_ycocg(out).clamp(min=0), exposure).clamp(max=60000)
         return torch.cat([out, torch.ones_like(worth)], 1)
@@ -313,5 +317,3 @@ class Denoiser(nn.Module):
 
 # The eight neighbours, as row and column of a square of nine.
 TAPS = [(i // 3, i % 3) for i in range(9) if i != 4]
-# As `look_around` in `shaders/passes/denoise.h` for a picture of twice the traced size.
-SHARP = 0.5 * 4 / 0.3
