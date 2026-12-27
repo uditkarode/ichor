@@ -23,7 +23,7 @@ from poses import unit
 from seated import CLIPS, HANDLE, ROOT, Guest, I, axes, cloth, recolored
 
 # Those who walk are seldom near the camera: shares of the triangles for up to 3.7 m, up to 11.5 m and beyond.
-LEVELS = ((0.6, 0.001), (0.15, 0.004), (0.035, 0.012))
+LEVELS = ((0.38, 0.001), (0.10, 0.004), (0.03, 0.012))
 WIDE = 2048
 
 
