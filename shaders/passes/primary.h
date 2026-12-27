@@ -325,7 +325,7 @@ KERNEL_LINE_HOLES(reflect_panes) {
         r.t_max = min(a.t, 1.0f);
         if (trace_solid(F, r, MASK_GLASS, glass)) {
             r.t_max = 1e6f;
-            a.light = look_along(F, holes, r, MASK_SOLID | MASK_PROXY | MASK_SELF, length(r.origin - F.camera_position), rng).light;
+            a.light = look_along(F, holes, r, glass, MASK_SOLID | MASK_PROXY | MASK_SELF, length(r.origin - F.camera_position), false, rng).light;
             a.glow = float3(0.0f);
             a.t = glass.t;
             a.p = r.origin + dir * glass.t;
@@ -345,31 +345,24 @@ KERNEL_LINE_HOLES(reflect_panes) {
     tex_write(F.base_both, to, tex_read(F.base_both, to) + float4(light, 0.0f));
 }
 
-// Pixels with solid glass. It bends rays, so that one pixel shows many small things, and a few rays share its area where not
-// too many pixels need them.
+// Pixels with solid glass, which begin with the hit that `see` has found.
 KERNEL_LINE_HOLES(look_through_glass) {
-    uint count = F.lists[LIST_GLASS].count;
-    if (px.x >= count) return;
-    uint at = list_get(F, LIST_GLASS, px.x), rng = random_seed(uint2(at, 0u), F.frame, 13u), rays = count < 20000u ? 4u : count < 60000u ? 2u : 1u;
+    if (px.x >= F.lists[LIST_GLASS].count) return;
+    uint at = list_get(F, LIST_GLASS, px.x), rng = random_seed(uint2(at, 0u), F.frame, 13u);
     uint2 to = index_pixel(F, at);
-    GlassView all;
-    all.light = all.diffuse = all.specular = float3(0.0f);
-    for (uint i = 0u; i < rays; i++) {
-        // The corners of a square that is turned a little, or two of them.
-        uint corner = rays == 2u ? i * 2u : i;
-        float2 off = rays == 1u ? float2(0.0f) : (corner & 1u) != 0u ? float2(0.27f, -0.09f) : float2(0.09f, 0.27f);
-        if ((corner & 2u) != 0u) off = -off;
-        Ray r = camera_ray(F, to);
-        r.dir = camera_direction(F, float2(to) + 0.5f + F.jitter + off, F.size);
-        GlassView one = look_along(F, holes, r, MASK_SEEN, 0.0f, rng);
-        all.light += one.light;
-        all.diffuse += one.diffuse;
-        all.specular += one.specular;
-    }
-    float share = 1.0f / float(rays);
-    // More rays leave less noise, and the denoiser may leave more of the small things.
-    tex_write(F.settled_out, to, float4(rays == 4u ? 0.3f : rays == 2u ? 0.15f : 0.0f));
-    tex_write(F.base_out, to, float4(all.light * share, 1.0f));
-    tex_write(F.diffuse_out, to, float4(all.diffuse * share, 1.0f));
-    tex_write(F.specular_out, to, float4(all.specular * share, 1.0f));
+    // Neighbors take the longer way together, since the graphics card runs them side by side.
+    uint group = random_seed(uint2(px.x / 32u, 0u), F.frame, 14u);
+    Seen s = F.seen[at];
+    Hit h;
+    h.instance = s.instance;
+    h.primitive = s.primitive;
+    h.bary = float3(s.bary_t).xy;
+    h.t = float3(s.bary_t).z;
+    GlassView v = look_along(F, holes, camera_ray(F, to), h, MASK_SEEN, 0.0f, random(group) < 0.03f, rng);
+    // Far glass has sparks as small as pixels, of which the denoiser leaves some as they are. At night they would be noise, since
+    // the light of lamps is found by chance.
+    tex_write(F.settled_out, to, float4(F.sun_illuminance.x > 0.0f && h.t * F.pixel_angle > GLASS_COARSE ? 0.06f : 0.0f));
+    tex_write(F.base_out, to, float4(v.light, 1.0f));
+    tex_write(F.diffuse_out, to, float4(v.diffuse, 1.0f));
+    tex_write(F.specular_out, to, float4(v.specular, 1.0f));
 }

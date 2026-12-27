@@ -3,22 +3,29 @@ namespace ichor.render
 
 /// Groups of four numbers, as in the shader.
 priv const KEPT: u64 = 4
-priv const SAID_GROUPS: u64 = 5
+priv const SAID_GROUPS: u64 = 3
+priv const ALIKE_GROUPS: u64 = 2
 priv const GROUP_BYTES: u64 = 8
 
 /// A layer: its shader, the maps it reads and writes, by their place in `MAPS`, and the level it writes. Level 0 has half the
 /// traced size along each side, and each further one half of that.
-/// A thread makes a tile of pixels, and one of the parts of their channels.
+/// A thread makes a tile of pixels. A layer runs in `parts`, which each make some of the channels and have weights of their own.
 priv struct Layer { name: str, groups: u64, from_: u64, to: u64, level: u32, tile: u32 = 1, parts: u32 = 1 }
 
 /// Maps by their level and their groups of four channels.
-priv const MAPS: [(u64, u64); 8] = [(0, 8), (0, 8), (1, 12), (1, 12), (2, 16), (2, 16), (3, 20), (3, 20)]
+priv const MAPS: [(u64, u64); 9] = [(0, 8), (0, 8), (1, 12), (1, 12), (2, 16), (2, 16), (3, 20), (3, 20), (0, 32)]
 
 /// Groups of weights in a layer that looks at `taps` pixels, with one for the bias of each group it makes.
 priv fn wide(from_: u64, to: u64, taps: u64) -> u64 { to + from_ * to * taps * 4 }
 
+/// The map between the traced pixels and the network, for what goes in and what comes out.
+priv const NOTES: u64 = 8
+
+/// Weights that mix the guides into what pixels have in common. They come before those of the layers.
+priv const GUIDE_GROUPS: u64 = 24
+
 priv fn layers() -> Vec<Layer> { [
-    Layer { name: "learn_first", groups: wide(32, 8, 1), from_: 0, to: 0, level: 0, tile: 2 }
+    Layer { name: "learn_first", groups: wide(32, 8, 1), from_: NOTES, to: 0, level: 0, tile: 4, parts: 4 }
     Layer { name: "learn_32_32", groups: wide(8, 8, 9), from_: 0, to: 1, level: 0, tile: 4, parts: 4 }
     Layer { name: "learn_32_48", groups: wide(8, 12, 9), from_: 1, to: 2, level: 1, tile: 2, parts: 3 }
     Layer { name: "learn_48_48", groups: wide(12, 12, 9), from_: 2, to: 3, level: 1, tile: 4, parts: 6 }
@@ -32,11 +39,8 @@ priv fn layers() -> Vec<Layer> { [
     Layer { name: "learn_48_48", groups: wide(12, 12, 9), from_: 3, to: 2, level: 1, tile: 4, parts: 6 }
     Layer { name: "rise_48_32", groups: wide(12, 8, 1), from_: 2, to: 1, level: 0, tile: 2 }
     Layer { name: "learn_32_32", groups: wide(8, 8, 9), from_: 1, to: 0, level: 0, tile: 4, parts: 4 }
-    Layer { name: "learn_last", groups: wide(8, 28, 1), from_: 0, to: 0, level: 0, tile: 2 }
+    Layer { name: "learn_last", groups: wide(8, 28, 1), from_: 0, to: NOTES, level: 0, tile: 4, parts: 14 }
 ] }
-
-/// Weights that mix the guides into what pixels have in common.
-priv const GUIDE_GROUPS: u64 = 24
 
 /// The size of a level.
 priv fn level_size(width: u32, height: u32, level: u64) -> (u32, u32) {
@@ -66,6 +70,7 @@ struct Learned {
     maps: ichor.gpu.Buffer
     kept: [ichor.gpu.Buffer; 2]
     said: ichor.gpu.Buffer
+    alike: ichor.gpu.Buffer
     past_place: ichor.gpu.Texture
 }
 
@@ -85,12 +90,13 @@ fn new_learned(dev: ichor.gpu.Device, learned: bool, shaders: str, width: u32, h
     let folded = if learned { w.to_u64() * h.to_u64() } else { 1 }
     let places = map_places(width, height)
     let maps = if learned { places[MAPS.len()] } else { 1 }
-    let said = if learned { width.to_u64() * height.to_u64() * SAID_GROUPS } else { 1 }
+    let pixels = if learned { width.to_u64() * height.to_u64() } else { 1 }
     Learned {
         weights: ichor.gpu.Gpu.new_filled_buffer(dev, words)?
         maps: ichor.gpu.Gpu.new_buffer(dev, maps * GROUP_BYTES, .Private)?
         kept: [ichor.gpu.Gpu.new_buffer(dev, folded * KEPT * GROUP_BYTES, .Private)?, ichor.gpu.Gpu.new_buffer(dev, folded * KEPT * GROUP_BYTES, .Private)?]
-        said: ichor.gpu.Gpu.new_buffer(dev, said * GROUP_BYTES, .Private)?
+        said: ichor.gpu.Gpu.new_buffer(dev, pixels * SAID_GROUPS * GROUP_BYTES, .Private)?
+        alike: ichor.gpu.Gpu.new_buffer(dev, pixels * ALIKE_GROUPS * GROUP_BYTES, .Private)?
         past_place: storage(dev, if learned { width } else { 1 }, if learned { height } else { 1 }, .RG16F)?
     }
 }
@@ -101,6 +107,7 @@ fn Learned.write(l: Learned, mut b: Block, now: u64) {
     b.buffer("half4", "kept", l.kept[now])
     b.buffer("half4", "kept_before", l.kept[1 - now])
     b.buffer("half4", "said", l.said)
+    b.buffer("half4", "alike", l.alike)
     b.texture("past_place", l.past_place)
     b.image("past_place_out", l.past_place)
 }

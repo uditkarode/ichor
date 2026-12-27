@@ -258,10 +258,16 @@ fn State.pipeline(s: State, module: u64, entry: str) -> u64 needs { Sys, Call, s
     load(out)
 }
 
-fn State.write_push(s: State, mut d: Desk, commands: u64, frame: u64, push: [u32], width: u32, height: u32) needs { Call, std.Unsafe } {
+/// The most that shaders can read of the frame block.
+priv const FRAME_BYTES: u64 = 16384
+
+fn State.write_push(s: State, mut d: Desk, commands: u64, frame: ichor.gpu.Buffer, frame_at: u64, push: [u32], width: u32, height: u32) needs { Call, std.Unsafe } {
+    let h: Held = load(frame.raw)
+    let part = d.put(BufferRef { buffer: h.buffer, at: frame_at, size: std.num.min(h.size - frame_at, FRAME_BYTES) })
+    let _ = Call.c6(s.calls.push_set, commands, COMPUTE, s.layout, 2, 1, d.put(SetWrite { set: 0, binding: 0, element: 0, resource: 6, buffers: part }))
     let p: [u32; 4] = [0; 4]
     for i in 0..push.len() { p[i] = push[i] }
-    let data = d.put(PushData { frame, a: p[0], b: p[1], c: p[2], d: p[3], width, height })
+    let data = d.put(PushData { a: p[0], b: p[1], c: p[2], d: p[3], width, height })
     let _ = Call.c6(s.calls.push, commands, s.layout, 32, 0, std.mem.size_of<PushData>(), data)
 }
 
@@ -571,7 +577,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let o: Order = load(cmd.raw)
         o.timer = timer
         if timer < ichor.gpu.TIMER_SLOTS / 2 {
-            o.timed = o.timed | (1u64 << timer)
+            o.timed = std.num.max(o.timed, timer + 1)
             let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, timer * 2)
         }
         store(cmd.raw, o)
@@ -583,7 +589,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let s: State = load(o.state)
         let d = s.desk()
         let _ = Call.c3(s.calls.bind_pipeline, o.commands, COMPUTE, pipeline.raw)
-        s.write_push(mut d, o.commands, frame.address + frame_at, push, width, height)
+        s.write_push(mut d, o.commands, frame, frame_at, push, width, height)
         let (w, h) = if height == 1 { ((width + 63) / 64, 1u32) } else { ((width + 7) / 8, (height + 7) / 8) }
         let _ = Call.c4(s.calls.dispatch, o.commands, w.to_u64(), h.to_u64(), 1)
     }
@@ -594,7 +600,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let d = s.desk()
         let h: Held = load(args.raw)
         let _ = Call.c3(s.calls.bind_pipeline, o.commands, COMPUTE, pipeline.raw)
-        s.write_push(mut d, o.commands, frame.address + frame_at, push, 0xffff_ffff, 0xffff_ffff)
+        s.write_push(mut d, o.commands, frame, frame_at, push, 0xffff_ffff, 0xffff_ffff)
         let _ = Call.c3(s.calls.dispatch_indirect, o.commands, h.buffer, args_at)
     }
 
