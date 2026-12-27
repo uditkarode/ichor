@@ -461,6 +461,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
                 j.field_f64("speed", round_to(a.now.speed.to_f64(), 100.0))
                 for d in DOINGS { if d.1 == a.now.doing { j.field_str("doing", d.0) } }
                 j.field_bool("sits", a.seat is .Some(_))
+                if a.in_hand() is .Some(what) { j.field_str("holds", what) }
                 j.field_str("clip", s.people.cast.moves[a.clip].clip.name)
                 j.end_object()
             }
