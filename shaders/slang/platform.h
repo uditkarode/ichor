@@ -4,11 +4,16 @@
 
 #define INOUT(T) inout T
 #define OUT(T) out T
-#define FRAME Frame* F
+#define FRAME ConstantBuffer<Frame> F
 #define SHARED_CONST static const
 #define DEVICE_PTR(T) T*
 #define PAD(name) uint name;
-#define UNROLL [unroll]
+#define UNROLL [ForceUnroll]
+// Buffers of groups of four halves, which are aligned by eight bytes, and pairs of them by sixteen.
+half4 load_half4(half4* p, uint i) { return loadAligned<8>(p + i); }
+void store_half4(half4* p, uint i, half4 v) { storeAligned<8>(p + i, v); }
+struct Pair { half4 a, b; };
+Pair load_pair(half4* p, uint i) { uint4 v = loadAligned<16>((uint4*)(p + i)); Pair r = { bit_cast<half4>(v.xy), bit_cast<half4>(v.zw) }; return r; }
 
 typealias packed_float3 = float3;
 typealias packed_float2 = float2;
@@ -40,22 +45,23 @@ struct Push { uint a, b, c, d; };
 struct Tex { TEXTURE t; };
 struct Image { IMAGE_RW t; };
 
-struct Constants { Frame* frame; uint a, b, c, d; uint width, height; };
+struct Constants { uint a, b, c, d; uint width, height; };
 [[vk::push_constant]] ConstantBuffer<Constants> constants;
+[[vk::binding(0, 2)]] ConstantBuffer<Frame> the_frame;
 
 #define KERNEL_GROUP(name, w, h) \
     [shader("compute")] [numthreads(w, h, 1)] void name(uint3 id : SV_DispatchThreadID) { \
         if (id.x >= constants.width || id.y >= constants.height) return; \
         Push push = { constants.a, constants.b, constants.c, constants.d }; \
-        name##_at(constants.frame, push, id.xy); \
+        name##_at(the_frame, push, id.xy); \
     } \
-    void name##_at(Frame* F, Push push, uint2 px)
+    void name##_at(FRAME, Push push, uint2 px)
 #define KERNEL(name) KERNEL_GROUP(name, 8, 8)
 #define KERNEL_LINE(name) KERNEL_GROUP(name, 64, 1)
 #define KERNEL_GROUP_HOLES(name, w, h) \
-    void name##_holes(Frame* F, Push push, Holes holes, uint2 px); \
+    void name##_holes(FRAME, Push push, Holes holes, uint2 px); \
     KERNEL_GROUP(name, w, h) { Holes holes = {}; name##_holes(F, push, holes, px); } \
-    void name##_holes(Frame* F, Push push, Holes holes, uint2 px)
+    void name##_holes(FRAME, Push push, Holes holes, uint2 px)
 #define KERNEL_HOLES(name) KERNEL_GROUP_HOLES(name, 8, 8)
 #define KERNEL_LINE_HOLES(name) KERNEL_GROUP_HOLES(name, 64, 1)
 

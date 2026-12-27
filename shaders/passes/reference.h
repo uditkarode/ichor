@@ -43,6 +43,10 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng, OUT(float3) firs
         if ((s.flags & MATERIAL_GLASS) != 0u) {
             Crossing c = cross_glass(F, h, s, r.dir);
             if (c.solid) through *= c.tint;
+            float sunny = -1.0f;
+            Film film = film_on_glass(F, h, s, c, r.dir, sunny, rng);
+            light += through * film.light;
+            through *= 1.0f - film.share;
             if (random(rng) < c.mirrors) {
                 r.dir = reflect(r.dir, s.n);
                 r.origin = offset_origin(s.p, s.ng);
@@ -52,7 +56,7 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng, OUT(float3) firs
                 if (!c.solid) through *= c.tint;
                 pass_glass(s, c, r);
             }
-            if (++panes > 24) break;
+            if (++panes > 64) break;
             continue;
         }
 
@@ -108,7 +112,7 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng, OUT(float3) firs
             float3 f = brdf_eval(m, v, d, pdf);
             if (glow > 0.0f && dot(d, s.ng) < 0.0f) light += through * m.diffuse * skin_glow(F, holes, s.p, s.ng, d) * sun_at(F, s.p);
             float3 from_ = dot(d, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng);
-            if (max3(f) > 0.0f && random(rng) < (bounce == 0 ? relief_open(F, h, s, d, rng) : 1.0f) && trace_visible(F, holes, from_ + s.lift + d * deep, d, 1e6f)) light += through * f * sun_at(F, s.p) * sun_past_glass(F, s.p, dot(d, s.ng) > 0.0f ? s.ng : -s.ng, from_, d, rng);
+            if (max3(f) > 0.0f && random(rng) < (bounce == 0 ? relief_open(F, h, s, d, rng) : 1.0f) && trace_visible(F, holes, from_ + s.lift + d * deep, d, 1e6f)) light += through * f * sun_at(F, s.p) * sun_past_glass(F, s.p, dot(d, s.ng) > 0.0f ? s.ng : -s.ng, from_, d, 14);
         }
         if (F.light_count > 0u) {
             float chance;
@@ -148,7 +152,7 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng, OUT(float3) firs
 }
 
 KERNEL_HOLES(reference) {
-    uint rng = random_seed(px, F.sample_index, 77u);
+    uint rng = random_seed(px, F.sample_index, 77u + F.sample_noise);
     // A tent over two pixels.
     float2 u = random2(rng) * 2.0f;
     float2 tent = float2(u.x < 1.0f ? sqrt(u.x) - 1.0f : 1.0f - sqrt(2.0f - u.x), u.y < 1.0f ? sqrt(u.y) - 1.0f : 1.0f - sqrt(2.0f - u.y));
