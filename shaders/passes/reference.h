@@ -64,6 +64,22 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
         }
 
         Brdf m = surface_brdf(s, v);
+        float glow = 0.0f;
+        if (bounce == 0 && (s.flags & MATERIAL_SKIN) != 0u) {
+            // One of the two layers, since each gets its light at a point of its own.
+            float share = m.specular_chance;
+            bool film = random(rng) < share;
+            m.specular_chance = film ? 1.0f : 0.0f;
+            if (film) { m.diffuse = float3(0.0f); m.gain /= share; }
+            else {
+                Entry e = skin_entry(F, s, h.t * F.pixel_angle, rng);
+                s.p = e.p;
+                s.ng = m.nd = e.n;
+                m.diffuse *= e.weight / (1.0f - share);
+                m.gain = float3(0.0f);
+                glow = 1.0f;
+            }
+        }
         float3 out_ = offset_origin(s.p, s.ng);
         float pdf;
         if (F.sun_illuminance.x > 0.0f) {
@@ -71,6 +87,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
             basis(F.sun_direction, t, b);
             float3 d = to_world(sample_cone(random2(rng), cos(SUN_RADIUS)), t, b, F.sun_direction);
             float3 f = brdf_eval(m, v, d, pdf);
+            if (glow > 0.0f && dot(d, s.ng) < 0.0f) light += through * m.diffuse * skin_glow(F, s.p, s.ng, d, rng) * float3(F.state[0].sun);
             if (max3(f) > 0.0f && trace_visible(F, dot(d, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng), d, 1e6f, rng)) light += through * f * float3(F.state[0].sun);
         }
         if (F.light_count > 0u) {

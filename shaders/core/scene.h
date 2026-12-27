@@ -46,8 +46,26 @@ bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, flo
     return (m.flags & (MATERIAL_BLEND | MATERIAL_HAIR)) != 0u ? alpha > u : alpha > m.cutoff;
 }
 
-// Skin carries a film of oil, which cloth does not. `gloss` comes from the texture.
-float person_roughness(float gloss, float skin) { return mix(0.9f - 0.3f * gloss, 0.52f - 0.25f * gloss, skin); }
+// Skin carries a film of oil. `gloss` comes from the texture, and `other` is the roughness of cloth or hair.
+float person_roughness(float gloss, float skin, float other) { return mix(other - 0.25f * gloss, 0.5f - 0.3f * gloss, skin); }
+
+// The slope of skin between its pores, which are about a millimeter apart: after Worley 1996.
+float2 pores(float2 p) {
+    float2 cell = floor(p), u = p - cell, near_ = float2(0.0f);
+    float best = 4.0f;
+    for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+            int2 c = int2(cell) + int2(x, y);
+            uint h = hash1(uint(c.x) * 73856093u ^ uint(c.y) * 19349663u);
+            float2 d = float2(float(x), float(y)) + float2(float(h & 0xffffu), float(h >> 16)) / 65535.0f - u;
+            float d2 = dot(d, d);
+            if (d2 < best) { best = d2; near_ = d; }
+        }
+    }
+    return near_ * exp(-best * 5.0f);
+}
+#define PORES 1100.0f
+#define PORE_SLOPE 0.55f
 
 Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     Instance i = F.instances[h.instance];
@@ -89,7 +107,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     if (m.base_texture != NO_TEXTURE) base *= texture_rgb(F, m.base_texture, at);
     if (m.specular_texture != NO_TEXTURE) {
         float4 x = texture_rgba(F, m.specular_texture, at);
-        if ((m.flags & MATERIAL_PERSON) != 0u) { skin = x.g; rough = person_roughness(x.r, skin); }
+        if ((m.flags & MATERIAL_PERSON) != 0u) { skin = x.g; rough = person_roughness(x.r, skin, m.roughness); }
         else if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) { rough *= x.g; spec.x *= x.b; }
         else { spec *= x.rgb; rough = 1.0f - (1.0f - rough) * x.a; }
     }
@@ -104,12 +122,19 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     }
     if (skin > 0.0f) s.f0 = mix(s.f0, float3(0.028f), skin);
     if ((m.flags & MATERIAL_EYE) != 0u) rough = 0.06f;
-    s.roughness = clamp(rough, 0.03f, 1.0f);
 
     // Both normals turn to the side that is seen.
     if (dot(n, s.ng) < 0.0f) n = -n;
+    s.smooth_ = n;
     if (m.normal_texture != NO_TEXTURE) {
         float2 xy = texture_rgb(F, m.normal_texture, at).xy * 2.0f - 1.0f;
+        if (skin > 0.5f) {
+            // Pores too small for the pixel make the surface rougher.
+            float per_meter = sqrt(max(at.density, 1e-6f)), wide = fp.width > 0.0f ? fp.width : length(at.dy) / per_meter;
+            float seen = saturate(1.5f - wide * PORES * 0.8f);
+            if (seen > 0.0f) xy += pores(at.uv * (PORES * 0.6f)) * (PORE_SLOPE * seen);
+            rough = sqrt(sqrt(sq(sq(rough)) + sq(PORE_SLOPE * 0.16f * (1.0f - seen))));
+        }
         float3 tt = t - n * dot(n, t);
         float len = length(tt);
         if (len > 1e-6f) {
@@ -118,6 +143,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
             n = normalize(tt * xy.x + bn * xy.y + n * sqrt(saturate(1.0f - dot(xy, xy))));
         }
     }
+    s.roughness = clamp(rough, 0.03f, 1.0f);
     // A shading normal that faces away from the viewer would show black edges, so it is bent back.
     float facing = -dot(n, dir);
     if (facing < 0.02f) n = normalize(n + dir * (facing - 0.02f));

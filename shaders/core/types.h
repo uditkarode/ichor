@@ -109,6 +109,7 @@ struct Pixel {
     packed_float3 p;
     // The distance from the camera, or a negative number for the sky.
     float t;
+    // For skin, `ng` is the normal where light enters.
     uint ng, n;
     // The last byte holds the material's flags.
     uint diffuse;

@@ -11,6 +11,7 @@
 #include "core/cache.h"
 #include "core/gather.h"
 #include "core/weather.h"
+#include "core/skin.h"
 #include "core/reuse.h"
 #include "passes/sky.h"
 #include "passes/lights.h"

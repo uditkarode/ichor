@@ -39,7 +39,7 @@ KERNEL_LINE(build_facets) {
     float rough = m.roughness;
     if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) {
         float metal = m.specular.x * spec.b;
-        if ((m.flags & MATERIAL_PERSON) != 0u) { metal = 0.0f; rough = person_roughness(spec.r, spec.g); }
+        if ((m.flags & MATERIAL_PERSON) != 0u) { metal = 0.0f; rough = person_roughness(spec.r, spec.g, m.roughness); }
         else rough *= spec.g;
         diffuse = base * (1.0f - metal);
         f0 = mix(float3(0.04f), base, metal);

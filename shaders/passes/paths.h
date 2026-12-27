@@ -123,7 +123,7 @@ KERNEL_LINE(explore_paths) {
 // The share of light that a surface gives back, for scaling the light of one pixel to another.
 float3 pixel_white(Pixel x, float3 v) {
     float4 f = unpack_color(x.f0);
-    return max(unpack_color(x.diffuse).rgb + specular_albedo(f.rgb, f.a, max(abs(dot(unpack_direction(x.n), v)), 1e-3f)), float3(0.01f));
+    return max(pixel_diffuse(x) + specular_albedo(f.rgb, f.a, max(abs(dot(unpack_direction(x.n), v)), 1e-3f)), float3(0.01f));
 }
 
 // A path of one pixel, which is `from` there, at another pixel. `seen` says that nothing can be in the way.

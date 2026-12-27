@@ -4,6 +4,8 @@ struct Surface {
     float3 p;
     // Geometric and shading normal, both on the side that is seen.
     float3 ng, n;
+    // The normal without the detail of a texture.
+    float3 smooth_;
     float3 diffuse, f0;
     float3 emissive;
     float roughness;
@@ -55,6 +57,8 @@ float visible_normal_pdf(float a2, float noh, float nov) {
 
 struct Brdf {
     float3 n;
+    // The normal of the diffuse layer, which differs from `n` for skin.
+    float3 nd;
     float3 diffuse;
     float3 f0;
     // What light that bounces between microfacets adds back, Turquin 2019.
@@ -69,9 +73,10 @@ struct Brdf {
 #define FOLIAGE_BACK 0.45f
 #define MIN_ALPHA 0.0016f
 
-Brdf make_brdf(float3 n, float3 v, float3 diffuse, float3 f0, float roughness, uint flags) {
+Brdf make_brdf(float3 n, float3 nd, float3 v, float3 diffuse, float3 f0, float roughness, uint flags) {
     Brdf m;
     m.n = n;
+    m.nd = nd;
     m.nov = max(abs(dot(n, v)), 1e-4f);
     m.alpha = max(roughness * roughness, MIN_ALPHA);
     float3 spec = specular_albedo(f0, roughness, m.nov);
@@ -84,27 +89,26 @@ Brdf make_brdf(float3 n, float3 v, float3 diffuse, float3 f0, float roughness, u
     m.back = (flags & MATERIAL_FOLIAGE) != 0u ? FOLIAGE_BACK : 0.0f;
     return m;
 }
-Brdf surface_brdf(Surface s, float3 v) { return make_brdf(s.n, v, s.diffuse, s.f0, s.roughness, s.flags); }
+Brdf surface_brdf(Surface s, float3 v) { return make_brdf(s.n, s.n, v, s.diffuse, s.f0, s.roughness, s.flags); }
 
 // The reflected share of light from `l`, times its cosine. `pdf` is that of `brdf_sample`.
 float3 brdf_eval(Brdf m, float3 v, float3 l, OUT(float) pdf) {
-    float nol = dot(m.n, l);
-    if (nol <= 0.0f) {
-        pdf = (1.0f - m.specular_chance) * m.back * -nol * INV_PI;
-        return m.diffuse * (m.back * -nol * INV_PI);
-    }
+    float nol = dot(m.n, l), nod = dot(m.nd, l);
+    float under = (nod > 0.0f ? 1.0f - m.back : m.back) * abs(nod) * INV_PI;
+    float3 f = m.diffuse * under;
+    pdf = (1.0f - m.specular_chance) * under;
+    if (nol <= 0.0f) return f;
     float3 h = normalize(v + l);
     float noh = saturate(dot(m.n, h)), a2 = m.alpha * m.alpha;
-    float3 spec = fresnel(m.f0, dot(v, h)) * m.gain * (ggx_d(a2, noh) * smith_v(a2, nol, m.nov));
-    pdf = m.specular_chance * visible_normal_pdf(a2, noh, m.nov) + (1.0f - m.specular_chance) * (1.0f - m.back) * nol * INV_PI;
-    return (m.diffuse * ((1.0f - m.back) * INV_PI) + spec) * nol;
+    pdf += m.specular_chance * visible_normal_pdf(a2, noh, m.nov);
+    return f + fresnel(m.f0, dot(v, h)) * m.gain * (ggx_d(a2, noh) * smith_v(a2, nol, m.nov) * nol);
 }
 
 // Picks a direction. Returns the reflected share over the chance, or zero when there is no light to gather.
 float3 brdf_sample(Brdf m, float3 v, float3 u, float pick, OUT(float3) l, OUT(float) pdf, OUT(bool) specular) {
     float3 t, b;
-    basis(m.n, t, b);
     specular = pick < m.specular_chance;
+    basis(specular ? m.n : m.nd, t, b);
     if (specular) {
         float3 lv = to_local(v, t, b, m.n);
         lv.z = max(lv.z, 1e-4f);
@@ -112,8 +116,8 @@ float3 brdf_sample(Brdf m, float3 v, float3 u, float pick, OUT(float3) l, OUT(fl
         l = normalize(2.0f * dot(v, h) * h - v);
         if (dot(m.n, l) <= 0.0f) { pdf = 0.0f; return float3(0.0f); }
     } else {
-        l = to_world(sample_cosine(u.xy), t, b, m.n);
-        if (u.z < m.back) l = l - 2.0f * dot(l, m.n) * m.n;
+        l = to_world(sample_cosine(u.xy), t, b, m.nd);
+        if (u.z < m.back) l = l - 2.0f * dot(l, m.nd) * m.nd;
     }
     float3 f = brdf_eval(m, v, l, pdf);
     return pdf > 1e-9f ? f / pdf : float3(0.0f);
@@ -121,7 +125,7 @@ float3 brdf_sample(Brdf m, float3 v, float3 u, float pick, OUT(float3) l, OUT(fl
 
 // One layer alone, for paths that remember which one they follow. `pdf` is that of picking the layer and the direction.
 float3 brdf_eval_layer(Brdf m, float3 v, float3 l, bool specular, OUT(float) pdf) {
-    float nol = dot(m.n, l);
+    float nol = dot(specular ? m.n : m.nd, l);
     if (specular) {
         if (nol <= 0.0f) { pdf = 0.0f; return float3(0.0f); }
         float3 h = normalize(v + l);
@@ -135,13 +139,13 @@ float3 brdf_eval_layer(Brdf m, float3 v, float3 l, bool specular, OUT(float) pdf
 }
 float3 brdf_direction(Brdf m, float3 v, float3 u, bool specular) {
     float3 t, b;
-    basis(m.n, t, b);
+    basis(specular ? m.n : m.nd, t, b);
     if (specular) {
         float3 lv = to_local(v, t, b, m.n);
         lv.z = max(lv.z, 1e-4f);
         float3 h = to_world(sample_visible_normal(normalize(lv), m.alpha, u.xy), t, b, m.n);
         return normalize(2.0f * dot(v, h) * h - v);
     }
-    float3 l = to_world(sample_cosine(u.xy), t, b, m.n);
-    return u.z < m.back ? l - 2.0f * dot(l, m.n) * m.n : l;
+    float3 l = to_world(sample_cosine(u.xy), t, b, m.nd);
+    return u.z < m.back ? l - 2.0f * dot(l, m.nd) * m.nd : l;
 }

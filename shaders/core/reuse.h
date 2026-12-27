@@ -8,9 +8,16 @@
 #define LIGHT_TRIES 8
 #define MIN_CONNECT_ROUGHNESS 0.25f
 
+// Skin can give back more light than arrives where it is seen, so its color is kept as a quarter.
+#define SKIN_SCALE 4.0f
+
+uint pixel_flags(Pixel x) { return x.diffuse >> 24; }
+float3 pixel_diffuse(Pixel x) { return unpack_color(x.diffuse).rgb * ((pixel_flags(x) & MATERIAL_SKIN) != 0u ? SKIN_SCALE : 1.0f); }
 Brdf pixel_brdf(Pixel x, float3 v) {
-    float4 d = unpack_color(x.diffuse), f = unpack_color(x.f0);
-    return make_brdf(unpack_direction(x.n), v, d.rgb, f.rgb, f.a, uint(d.a * 255.0f + 0.5f));
+    float4 f = unpack_color(x.f0);
+    uint flags = pixel_flags(x);
+    float3 n = unpack_direction(x.n);
+    return make_brdf(n, (flags & MATERIAL_SKIN) != 0u ? unpack_direction(x.ng) : n, v, pixel_diffuse(x), f.rgb, f.a, flags);
 }
 float pixel_roughness(Pixel x) { return float(x.f0 >> 24) / 255.0f; }
 

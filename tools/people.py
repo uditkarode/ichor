@@ -348,7 +348,8 @@ def person(name, files):
             _, first, back = np.unique(key, axis=0, return_index=True, return_inverse=True)
             v = tuple(a[used][first] for a in flat)
             tris = back.ravel()[tris.ravel()].reshape(-1, 3)
-            v, tris = smoothen(v, tris) if part != "hair" else (v, tris)
+            for _ in range({"hair": 0, "head": 2}.get(part, 1)):
+                v, tris = smoothen(v, tris)
             top = np.argsort(-v[3], 1)[:, :4]
             w = np.take_along_axis(v[3], top, 1)
             w /= np.maximum(w.sum(1, keepdims=True), 1e-9)

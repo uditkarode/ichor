@@ -57,7 +57,14 @@ KERNEL(primary) {
         was = place_of_hit_before(F, h, s.p);
         x.ng = pack_direction(s.ng);
         x.n = pack_direction(s.n);
-        x.diffuse = pack_color(s.diffuse, float(s.flags & 0xffu) / 255.0f);
+        float3 under = s.diffuse;
+        if ((s.flags & MATERIAL_SKIN) != 0u) {
+            Entry e = skin_entry(F, s, t * F.pixel_angle, rng);
+            F.entries[at] = e.p;
+            x.ng = pack_direction(e.n);
+            under *= e.weight / SKIN_SCALE;
+        }
+        x.diffuse = pack_color(under, float(s.flags & 0xffu) / 255.0f);
         x.f0 = pack_color(s.f0, s.roughness);
         base += through * s.emissive;
         diffuse = s.diffuse;

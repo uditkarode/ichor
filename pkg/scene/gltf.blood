@@ -177,7 +177,14 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
         out.base_texture = use_texture(mut s, g, dir, p.base_texture, true)
         out.specular_texture = use_texture(mut s, g, dir, p.texture, false)
     }
-    if out.flags & MATERIAL_PERSON != 0 { if m.extras is .Some(e) { out.specular_texture = use_texture(mut s, g, dir, e.gloss, false) } }
+    if out.flags & MATERIAL_PERSON != 0 {
+        if m.extras is .Some(e) {
+            out.specular_texture = use_texture(mut s, g, dir, e.gloss, false)
+            // What is not skin is hair on a head, and cloth elsewhere.
+            out.roughness = if e.layer == "head" { 0.5 } else { 0.92 }
+        }
+    }
+    if out.flags & MATERIAL_HAIR != 0 { out.roughness = 0.4 }
     out
 }
 
