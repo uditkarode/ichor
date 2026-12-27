@@ -31,7 +31,7 @@ void comb(FRAME, INOUT(Surface) s, float3 v, INOUT(uint) rng) {
 }
 
 // What hair gives back of light from `l`, averaged over places on it. One place alone is a speck or dark.
-#define HAIR_PLACES 8
+#define HAIR_PLACES 16
 float3 hair_eval(Surface s, float3 v, float3 l, INOUT(uint) rng) {
     float3 sum = float3(0.0f);
     for (int i = 0; i < HAIR_PLACES; i++) {

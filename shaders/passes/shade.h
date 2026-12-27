@@ -16,7 +16,7 @@ float3 sun_from(FRAME, uint2 px) { return sun_sample(F, steady2(px, F.frame, 61u
 KERNEL(find_sun) {
     Pixel x = F.pixels[pixel_index(F, px)];
     float far_ = -1.0f;
-    if (x.t >= 0.0f && max3(sun_at(F, x.p)) > 0.0f) {
+    if (x.t >= 0.0f && shows(F, sun_at(F, x.p))) {
         uint flags = pixel_flags(x), rng = random_seed(px, F.frame, 61u);
         float3 d = sun_from(F, px), ng = unpack_direction(x.ng);
         bool front = dot(d, ng) > 0.0f, faces = dot(d, unpack_direction(x.n)) > 0.0f, skin = (flags & MATERIAL_SKIN) != 0u;
@@ -43,10 +43,9 @@ float sun_around(FRAME, uint2 px, Pixel x) {
         mixed = mixed || (v >= SUN_OPEN) != open;
         if (v < SUN_OPEN) { way += v; blocked += 1.0f; }
     }
-    if (!mixed) return open ? 1.0f : 0.0f;
-    float spread = min(2.0f * SUN_RADIUS * (way / blocked) / (x.t * F.pixel_angle) * 0.4f, 3.0f);
-    if (F.tune0 >= 3.0f) spread *= 0.6f;
-    if (spread < (F.tune0 >= 3.0f ? F.tune0 * 0.2f : 0.3f)) return open ? 1.0f : 0.0f;
+    // Edges of up to two pixels are sharper without it.
+    float spread = min(2.0f * SUN_RADIUS * (way / blocked) / (x.t * F.pixel_angle) * 0.25f, 2.0f);
+    if (!mixed || spread < 0.6f) return open ? 1.0f : 0.0f;
     // One over the depth changes evenly over the picture of a plane.
     float3 ng = unpack_direction(x.ng);
     float depth = tex_read(F.depth, px).x, away = dot(float3(x.p) - F.camera_position, ng);
@@ -71,18 +70,35 @@ float sun_around(FRAME, uint2 px, Pixel x) {
     return same > 8.0f ? sum / weight : all_sum / all;
 }
 
+// The light of a pixel's paths without specks: no color of it is much brighter than in at least two of the pixels around, by
+// the colors of their surfaces.
+float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
+    float3 first = float3(0.0f), second = float3(0.0f);
+    for (int i = 0; i < 9; i++) {
+        int2 p = int2(px) + int2(i % 3 - 1, i / 3 - 1);
+        if (i == 4 || any(p < int2(0)) || any(p >= int2(F.size))) continue;
+        uint j = pixel_index(F, uint2(p));
+        if (F.pixels[j].t < 0.0f) continue;
+        float3 l = max(unpack_signed_light(F.paths[j].color), float3(0.0f)) / (unpack_color(F.surfaces[j].diffuse).rgb + unpack_color(F.surfaces[j].f0).rgb + 0.02f);
+        second = max(second, min(first, l));
+        first = max(first, l);
+    }
+    return min(light, 1.25f * second * (pixel_diffuse(x) + unpack_color(x.f0).rgb + 0.02f));
+}
+
 // Puts the light of a pixel together: what it gives off, the sun, and the paths.
 KERNEL(shade) {
     uint at = pixel_index(F, px);
     Pixel x = F.pixels[at];
     float3 color = tex_read(F.base, px).rgb, paths = float3(0.0f), direct = float3(0.0f);
     // The share of the sun's light that arrives.
-    float given = 0.0f;
+    float given = 0.0f, finished = 0.0f;
     if (x.t >= 0.0f) {
         uint rng = random_seed(px, F.frame, 62u);
         float3 v = normalize(F.camera_position - float3(x.p)), light = max(unpack_signed_light(F.paths[at].color), float3(0.0f));
         Pixel y = F.surfaces[at];
         if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(F, x, v) / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(WHITER_MOST));
+        if (F.own_denoiser == 0u && F.tune0 != 2.0f) light = paths_without_specks(F, px, x, light);
         paths = light;
         float3 sun = sun_at(F, x.p);
         if (max3(sun) > 0.0f) {
@@ -115,12 +131,15 @@ KERNEL(shade) {
                 float4 a = tex_read(F.diffuse, px), b = tex_read(F.specular, px);
                 // What a mirror shows is about as bright as the shade, whether the sun is on it or not.
                 float mirror = max(smoothstep(0.45f, 0.2f, pixel_roughness(x)), smoothstep(0.3f, 1.0f, dark)), least = dark * saturate(max3(b.rgb) * 4.0f - 0.3f);
-                if (F.tune0 == 2.0f) r = (open ? 1.0f : 0.0f) * abs(dot(d, m.nd));
-                if (F.tune0 == 1.0f) dark = least = r = 1.0f;
                 float share = mix(dark, 1.0f, r);
                 a.rgb *= share;
-                // The highlights that the sun makes belong to what the picture shows as much as colors do.
-                if (F.tune3 == 2.0f && (pixel_flags(x) & MATERIAL_SKIN) == 0u) a.rgb += max(direct / max(sun, float3(1e-9f)) * PI - pixel_diffuse(x) * abs(dot(d, m.nd)), float3(0.0f)) * unpack_color(F.through[at]).rgb * (around * (1.0f - dark));
+                if ((pixel_flags(x) & MATERIAL_SKIN) == 0u) {
+                    // Its highlights are part of the picture as much as colors are.
+                    if (F.tune0 != 3.0f) a.rgb += max(direct * PI / max(sun, float3(1e-9f)) - pixel_diffuse(x) * abs(dot(d, m.nd)), float3(0.0f)) * unpack_color(F.through[at]).rgb * (around * (1.0f - dark));
+                    // Full sun has no noise, and as long as the rest is weak, there is nothing to clean.
+                    float through = luminance(unpack_color(F.through[at]).rgb);
+                    if (around == 1.0f && luminance(direct) * through > 4.0f * (luminance(paths) * through + luminance(color)) && F.tune0 != 1.0f) finished = 1.0f;
+                }
                 tex_write(F.diffuse_out, px, float4(saturate(a.rgb), share));
                 tex_write(F.specular_out, px, float4(b.rgb * mix(mix(least, 1.0f, r), dark, mirror), b.a));
             }
@@ -132,12 +151,6 @@ KERNEL(shade) {
         tex_write(F.light_new_out, px, float4(finite_or_zero(paths * through / light_color(F, px)), given));
         tex_write(F.sun_new_out, px, float4(finite_or_zero(direct * through), 1.0f));
     }
-    float done = 0.0f;
-    if (F.tune2 == 1.0f) done = 1.0f;
-    if (F.tune2 == 2.0f && x.t >= 0.0f) done = given * luminance(direct) > 4.0f * luminance(paths) && (given == 1.0f) ? 1.0f : 0.0f;
-    if (F.tune2 == 3.0f) done = 0.5f;
-    if (F.tune2 == 4.0f && x.t >= 0.0f) done = given * luminance(direct) > 1.5f * luminance(paths) ? 1.0f : 0.0f;
-    if (F.tune2 == 5.0f && x.t < 0.0f) done = 1.0f;
-    tex_write(F.finished_out, px, float4(done));
+    tex_write(F.finished_out, px, float4(finished));
     tex_write(F.color_out, px, float4(min(finite_or_zero(color), float3(60000.0f)), 1.0f));
 }
