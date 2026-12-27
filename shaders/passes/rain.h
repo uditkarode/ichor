@@ -105,7 +105,7 @@ float3 rain_on_picture(FRAME, float3 p) {
 // the share of its distance that it may be behind something, for what is close to a surface.
 void draw_drop(FRAME, float3 p, float3 v, float wide, float share, float beat, float slack, INOUT(uint) rng) {
     float3 here = rain_on_picture(F, p);
-    if (here.z < 0.2f) return;
+    if (min(here.z, dot(p - F.camera_position_before, F.camera_forward_before)) < 0.2f) return;
     // The camera moves too while the shutter is open.
     float2 turned = (here.xy - place_before(F, float4(p, 1.0f)) * F.size_out) * (0.5f * F.shutter);
     float2 a = rain_on_picture(F, p - v * (0.5f * F.rain_open)).xy - turned, b = rain_on_picture(F, p + v * (0.5f * F.rain_open)).xy + turned;
@@ -165,7 +165,7 @@ KERNEL_LINE(draw_rain) {
     float3 v = float3(F.wind.x, -times * side / RAIN_CLOCK, F.wind.z), middle = F.camera_position + F.camera_forward * (side * 0.42f);
     float3 p = float3(u.x * side + F.wind_way.x, (u.y - fract(times * F.rain_turn)) * side, u.z * side + F.wind_way.z);
     p += round((middle - p) / side) * side;
-    float share = in_rain_box(F, p, side) * (push.a == 0u ? 1.0f : 1.0f - in_rain_box(F, p, side * 0.5f)) * RAIN_STANDS_FOR * (1.0f + F.tune0);
+    float share = in_rain_box(F, p, side) * (push.a == 0u ? 1.0f : 1.0f - in_rain_box(F, p, side * 0.5f)) * RAIN_STANDS_FOR;
     if (share <= 0.0f || dot(p - F.camera_position, F.camera_forward) < 0.2f) return;
     float3 on = rain_on_picture(F, p);
     if (any(on.xy < -200.0f) || any(on.xy > F.size_out + 200.0f) || p.y < roof_height(F, rain_foot(F, p))) return;
@@ -242,6 +242,8 @@ KERNEL(draw_rings) {
     float3 dir = camera_direction(F, float2(px) + 0.5f + F.jitter, F.size), way = dir * (z / dot(dir, F.camera_forward)), p = F.camera_position + way;
     if (p.y + 0.1f < roof_height(F, rain_foot(F, p))) return;
     float away = length(way), deep = wide * away / max(abs(way.y), 0.05f);
+    // The way that the ground goes in the picture while the shutter is open, in pixels. It blurs the rings.
+    float moved = length((float2(px) + 0.5f + F.jitter) / F.size * F.size_out - place_before(F, float4(p, 1.0f)) * F.size_out) * F.shutter;
     float3 near_[3];
     int count = 0;
     int2 cell = int2(floor(p.xz / RING_CELL));
@@ -266,7 +268,7 @@ KERNEL(draw_rings) {
                 float2 q = F.camera_position.xz + dir.xz * (way.y / min(dir.y, -1e-3f));
                 for (int i = 0; i < count; i++) {
                     float2 d = q - near_[i].xy;
-                    float r = length(d), in_line = dot(d, ahead) / max(r, 1e-4f), pixel = sqrt(sq(deep * in_line) + sq(wide) * (1.0f - in_line * in_line));
+                    float r = length(d), in_line = dot(d, ahead) / max(r, 1e-4f), pixel = sqrt(sq(deep * in_line) + sq(wide) * (1.0f - in_line * in_line) + sq(wide * moved));
                     slope += d * (ring_slope(r, near_[i].z) * saturate(1.7f - 3.0f * pixel / RING_WAVE) / max(r, 1e-4f));
                 }
                 float3 other = reflect(dir, normalize(float3(-slope.x, 1.0f, -slope.y)));
