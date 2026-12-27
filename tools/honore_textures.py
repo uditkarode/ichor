@@ -122,6 +122,8 @@ MATERIALS = {
     "terracotta": {"color": (0.36, 0.09, 0.04), "rough": 0.8},
     "leaf": {"color": (0.09, 0.16, 0.03), "rough": 0.6, "thin": 0.45},
     "petal": {"color": (0.6, 0.05, 0.08), "rough": 0.6, "thin": 0.45},
+    "flag_blue": {"color": (0.02, 0.06, 0.30), "rough": 0.8, "thin": 0.25},
+    "flag_red": {"color": (0.55, 0.02, 0.03), "rough": 0.8, "thin": 0.25},
     "bus_green": {"color": (0.03, 0.22, 0.17), "rough": 0.5, "coat": 0.05},
     "bus_white": {"color": (0.55, 0.58, 0.58), "rough": 0.5, "coat": 0.05},
     "bus_glass": {"color": (0.012, 0.014, 0.015), "rough": 0.03},

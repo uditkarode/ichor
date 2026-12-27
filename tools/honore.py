@@ -424,6 +424,12 @@ def other_houses(b):
         b.box("shopglass", shop, (x0, x1), (4.1, 6.3), (-0.2, -0.18), skip="aAhHo")
         for q0, q1 in ((x0, x0 + 0.07), ((x0 + x1) / 2 - 0.05, (x0 + x1) / 2 + 0.05), (x1 - 0.07, x1)):
             b.box("sash", shop, (q0, q1), (4.1, 6.3), (-0.18, -0.14), skip="ohH")
+    # A flag on the roof where the street ends.
+    p = honore_people.seen(738, 580, -150.0)
+    b.tube("iron", [p, p + (0, 6.2, 0)], 0.05, 6)
+    for k, name in enumerate(("flag_blue", "white", "flag_red")):
+        i, j = np.linspace(k, k + 1, 6)[None], np.linspace(0, 1, 6)[:, None]
+        b.sheet(name, np.stack(np.broadcast_arrays(p[0] + 0.62 * i, p[1] + 6.1 - 2.3 * j - 0.35 * i, p[2] + 0.18 * np.sin(2.4 * i + j)), 2))
     # Where the street ends, a square and a house across it.
     for f, n in ((Frame((-13.25, 0, -182.0), (1, 0, 0), (0, 0, 1)), 3), (Frame((-3.5, 0, -182.0), (0.42, 0, -0.9075), (-0.9075, 0, -0.42)), 8)):
         one = Bag()
