@@ -115,8 +115,8 @@ float3 camera_white(float3 light, float balance, float day) {
     float green = mix(warm > 0.0f ? 0.21f * warm * warm : 0.25f * warm, 0.3f * warm, day);
     float beyond = mix(0.2f, 0.05f, day);
     green += clamp(l.y - 0.5f * (l.x + l.z) - green, -beyond, beyond);
-    // Grays in photographs lean a little to magenta.
-    return exp(float3(taken, green * balance + 0.04f, -taken));
+    // Grays in photographs lean a little to magenta, at night more than by day.
+    return exp(float3(taken, green * balance + mix(0.08f, 0.04f, day), -taken));
 }
 
 // Exposes in part for the average of the picture and in part for its light parts, which in photographs of streets are about
