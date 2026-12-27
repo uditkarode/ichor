@@ -35,15 +35,17 @@ CellPlace cell_place(FRAME, float3 p, float3 n, float3 u) {
     return c;
 }
 
+// Cells that were given up leave empty places in front of others, so all of a key's places count.
 uint cache_find(FRAME, CellPlace c) {
     for (uint i = 0u; i < CACHE_PROBES; i++) {
-        uint at = (c.slot + i) & (F.cache_size - 1u), key = F.cells[at].key;
-        if (key == c.key) return at;
-        if (key == 0u) break;
+        uint at = (c.slot + i) & (F.cache_size - 1u);
+        if (F.cells[at].key == c.key) return at;
     }
     return NO_HIT;
 }
 uint cache_claim(FRAME, CellPlace c) {
+    uint known = cache_find(F, c);
+    if (known != NO_HIT) return known;
     for (uint i = 0u; i < CACHE_PROBES; i++) {
         uint at = (c.slot + i) & (F.cache_size - 1u), key = atomic_get(F.cells[at].key);
         if (key == 0u) key = atomic_claim(F.cells[at].key, 0u, c.key);

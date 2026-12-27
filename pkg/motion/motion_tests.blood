@@ -31,6 +31,17 @@ test "a falling ball knocks once on the floor, and tells how fast" {
     assert m.name(k.body) == "ball"
 }
 
+test "things fall as far in long frames as in short ones" {
+    for frames in [60u64, 20, 15, 10, 4] {
+        let m = floor_and_ball()?
+        let _ = m.throw("ball", math.Vec3.new(0.0, 9.0, 0.0), math.Vec3.new(1.0, 0.0, 0.0))?
+        for _ in 0..frames { m.step(1.0 / frames.to_f32())? }
+        let at = m.look(math.Vec3.ZERO)?[0].at
+        assert (at.y - 4.095).abs() < 0.15
+        assert (at.x - 1.0).abs() < 0.01
+    }
+}
+
 test "a ray tells what it meets" {
     let m = floor_and_ball()?
     let .Some(h) = m.ray(math.Vec3.new(1.0, 2.0, 1.0), math.Vec3.new(0.0, -1.0, 0.0), 10.0) else { assert false; return }

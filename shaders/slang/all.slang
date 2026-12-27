@@ -29,6 +29,7 @@
 #include "passes/wind.h"
 #include "passes/reference.h"
 #include "passes/primary.h"
+#include "passes/thrown.h"
 #include "passes/cache.h"
 #include "passes/paths.h"
 #include "passes/shade.h"
