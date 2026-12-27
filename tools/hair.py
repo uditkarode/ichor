@@ -6,7 +6,7 @@
 their colors from it. The surface is that of a scan or of a figure that tools/people.py has made.
 
 Run it with: uv run tools/hair.py [NAME ...]
-It gives hair to the figures in assets/people and replaces what they already have, so it can run again at any time.
+It gives hair to the figures in assets/people and assets/honore/people and replaces what they already have, so it can run again at any time.
 """
 import concurrent.futures as futures
 import pathlib
@@ -20,7 +20,7 @@ from scipy.spatial import cKDTree
 from pack import Gltf, load_gltf, picture, to_dds
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-FOLDER = ROOT / "assets/people"
+FOLDERS = (ROOT / "assets/people", ROOT / "assets/honore/people")
 DOWN = np.array([0.0, -1.0, 0.0])
 
 # For people who are near, farther away, and far: which share of the strands there is, how much wider those are, and the
@@ -62,6 +62,15 @@ PEOPLE = {
     "Female_Adult_17": ("tied", {}),
     "Business_Female_02": ("straight", dict(long=0.13, short=0.13, back=0.35)),
     "Chef_Female_01": ("straight", dict(long=0.09, short=0.09, back=0.35, hat=True)),
+    "Female_Adult_08_black": ("straight", dict(back=0.35)),
+    "Female_Adult_09": ("tied", dict(tie=-0.03)),
+    "Female_Adult_13": ("straight", dict(long=0.10, short=0.08, back=0.35)),
+    "Female_Party_01_tank": ("wavy", dict(back=0.35)),
+    "Female_Party_02": ("curly", dict(lift=0.025, wave=(0.004, 0.014))),
+    "Male_Adult_03": ("cropped", dict(long=0.012, short=0.012)),
+    "Male_Adult_07_hat": ("cropped", dict(hat=True)),
+    "Male_Adult_10_hood": ("short", {}),
+    "Male_Adult_11_shirt": ("cropped", dict(long=0.020, short=0.010)),
 }
 
 
@@ -509,9 +518,9 @@ def shaded(img, s, much=0.42):
 
 
 def main(names=()):
-    names = [n for n in names or PEOPLE if n in PEOPLE and (FOLDER / n).exists()]
+    paths = [f for folder in FOLDERS for n in names or PEOPLE if n in PEOPLE and (f := folder / n / f"{n}.gltf").exists()]
     with futures.ProcessPoolExecutor(6) as pool:
-        for line in pool.map(grow, [FOLDER / n / f"{n}.gltf" for n in names], names):
+        for line in pool.map(grow, paths, [f.stem for f in paths]):
             print(line, flush=True)
 
 
