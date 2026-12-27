@@ -27,24 +27,35 @@ pub struct Display {
     pub folder: str
     /// Where a display that is started from here writes what goes wrong.
     pub log: str
-    /// Whether it was started from here, and so ends from here.
-    pub started: bool = false
 }
 
 /// Answers messages until stdin ends.
-pub fn serve_tools(move d: Display) needs { std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Process } fails { std.sys.IoError, mcp.Error, mcp.stdio.Error } {
+pub fn serve_tools(move d: Display) needs { std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, mcp.Error, mcp.stdio.Error } {
     let all = commands()
     let config = mcp.Session.Config.new("ichor", "0.1.0")
     config.instructions = .Some(WELCOME.trim())
     let session = mcp.Session.new(move config, mcp.Catalog.new(mcp.Catalog.Spec { tools: tools(all)? })?)?
     let runner = mcp.stdio.Runner.new()
+    // The display that was started from here. It ends when this program does, since its stdin ends then.
+    let child: Option<std.sys.IoChild> = .None
+    defer let_go(move child)
     while runner.next(mut session)? is .Some(event) {
         if event is .CallTool { call } {
-            let result = d.call(all, call.name, call.arguments_raw)
+            let result = d.call(mut child, all, call.name, call.arguments_raw)
             let _ = session.reply_tool(call.id, move result)
         }
     }
-    if d.started && is_up(d.path) { let _ = ask(d.path, "quit")? }
+}
+
+/// Closes the pipes to a display that was started from here.
+priv fn let_go(move child: Option<std.sys.IoChild>) needs { std.sys.Process } {
+    match move child {
+        .Some(c) => match c.detach() {
+            .Ok { .. } => {}
+            .Err { error: std.sys.IoDetachError { child: same, .. } } => same.abort()
+        }
+        .None => {}
+    }
 }
 
 priv fn tools(all: [Command]) -> Vec<mcp.Tool> fails { mcp.Error } {
@@ -123,14 +134,14 @@ priv fn word_of(name: str, v: std.json.Value) -> str fails { Refused } {
     }
 }
 
-priv fn Display.call(mut d: Display, all: [Command], name: str, arguments: str) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Unix, std.sys.Process } {
+priv fn Display.call(d: Display, mut child: Option<std.sys.IoChild>, all: [Command], name: str, arguments: str) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Unix, std.sys.Process, std.sys.Clock } {
     let answer = try {
         let at: Option<u64> = .None
         for i in 0..all.len() { if all[i].name == name { at = .Some(i) } }
         let .Some(i) = at else { fail Refused { why: "there is no tool $name" } }
         let w = command_of(all[i], arguments)?
         let _ = check(w, all)?
-        d.ask(w.line())?
+        d.ask(mut child, w.line())?
     } catch {
         Refused { why, valid, example } => Refused { why, valid, example }.answer()
         std.sys.IoError { path, kind } => Refused { why: "$path: $kind" }.answer()
@@ -162,38 +173,48 @@ priv fn pictures_in(v: std.json.Value, mut out: Vec<str>) {
 }
 
 /// Sends a command, and starts the display first when none runs.
-priv fn Display.ask(mut d: Display, line: str) -> str needs { std.sys.Fs, std.sys.Unix, std.sys.Process } fails { Refused, std.sys.IoError } {
-    if !is_up(d.path) { d.start()? }
-    let answer = ask(d.path, line)?
+priv fn Display.ask(d: Display, mut child: Option<std.sys.IoChild>, line: str) -> str needs { std.sys.Fs, std.sys.Unix, std.sys.Process, std.sys.Clock } fails { Refused, std.sys.IoError } {
+    let answer = match ask(d.path, line)? {
+        .Some(a) => a
+        .None => {
+            d.start(mut child)?
+            ask(d.path, line)? ?? ""
+        }
+    }
     if answer == "" { fail Refused { why: "the display ended during this command${d.last_words()}. The next call starts another one" } }
     answer
 }
 
-priv fn Display.start(mut d: Display) needs { std.sys.Fs, std.sys.Unix, std.sys.Process } fails { Refused, std.sys.IoError } {
+/// Starts a display and waits until it listens. Another one may start with the same name at the same time, and is as good.
+priv fn Display.start(d: Display, mut child: Option<std.sys.IoChild>) needs { std.sys.Fs, std.sys.Unix, std.sys.Process, std.sys.Clock } fails { Refused, std.sys.IoError } {
     let c = std.sys.command(std.sys.Process.self_path()?)
     c.args = d.args.clone()
+    c.args.push("parent=1")
     c.cwd = d.folder.clone()
-    let child = std.sys.spawn_io(c, std.sys.SpawnOptions {
-        stdin: .Null, stdout: .File { path: d.log.clone() }, stderr: .MergeStdout, own_group: false, reset_sigpipe: true
+    let new = std.sys.spawn_io(c, std.sys.SpawnOptions {
+        stdin: .Pipe, stdout: .File { path: d.log.clone() }, stderr: .MergeStdout, own_group: false, reset_sigpipe: true
     })?
-    d.started = true
-    for _ in 0..LONGEST_START_S * 10 {
-        if is_up(d.path) {
-            match child.detach() {
-                .Ok { .. } => return
-                .Err { error: std.sys.IoDetachError { child: same, error } } => {
-                    same.abort()
-                    fail error
-                }
-            }
-        }
-        let ended = try { child.wait_within(100_000_000)? is .Some(_) } catch { std.sys.IoError { .. } => true }
-        if ended {
-            child.abort()
-            fail Refused { why: "the display did not start${d.last_words()}" }
-        }
+    let wrong: Option<Refused> = try {
+        d.wait_for(mut new)?
+        .None
+    } catch {
+        Refused { why, .. } => .Some(Refused { why })
+        std.sys.IoError { path, kind } => .Some(Refused { why: "$path: $kind" })
     }
-    child.abort()
+    if wrong is .Some(r) {
+        new.abort()
+        fail r
+    }
+    let_go(std.mem.replace(mut child, .Some(new)))
+}
+
+/// Waits until a display listens, which `new` or another one of the same name becomes.
+priv fn Display.wait_for(d: Display, mut new: std.sys.IoChild) needs { std.sys.Fs, std.sys.Unix, std.sys.Process, std.sys.Clock } fails { Refused, std.sys.IoError } {
+    for _ in 0..LONGEST_START_S * 10 {
+        std.sys.Clock.sleep(std.time.millis(100))
+        if ask(d.path, "state")? is .Some(_) { return }
+        if new.wait_within(0)? is .Some(end) { if end != (std.sys.Exit.Code { code: TAKEN }) { fail Refused { why: "the display did not start${d.last_words()}" } } }
+    }
     fail Refused { why: "the display took longer than $LONGEST_START_S seconds to start" }
 }
 
@@ -214,7 +235,7 @@ test "a call becomes a command" {
     let told: [(str, str, str); 5] = [
         ("throw", "{\"prop\":\"steel\",\"speed\":16.5}", "throw steel speed=16.5"), ("press", "{\"keys\":[\"w\",\"shift\"],\"seconds\":1}", "press w shift seconds=1")
         ("shot", "{\"out\":\"my picture.png\",\"view\":null}", "shot out=\"my picture.png\" wide=1024"), ("state", "", "state")
-        ("run", "{\"text\":\"restart\\nthrow \\\"ball\\\"\"}", "run text=\"restart\\nthrow \\\"ball\\\"\"")
+        ("run", "{\"text\":\"restart\\nthrow \\\"ball\\\"\"}", "run text=\"restart\\nthrow \\\"ball\\\"\" wide=1024")
     ]
     for t in told {
         let line = try { command_of(named(t.0), t.1)?.line() } catch { Refused { why, .. } => why }

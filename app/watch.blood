@@ -44,7 +44,7 @@ fn Session.watch(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor
     if change < 0.0 || change > 1.0 { fail Refused { why: "change is a share from 0 to 1", example: "watch within=5 change=0.1" } }
     let things = (w.text("things") ?? "yes") == "yes"
     let folder = w.text("out") ?? "out/watch"
-    let wide = w.count("wide", 0, WIDEST)?
+    let wide = s.wide_of(w)?
     s.refresh()?
     let last = s.r.picture()?
     let known: Map<u64, Watched> = Map.new()

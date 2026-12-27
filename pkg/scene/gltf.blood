@@ -65,12 +65,14 @@ namespace ichor.scene
     @std.Json(rename: "thicknessFactor") thickness: f64 = 0.0
     @std.Json(rename: "attenuationDistance") distance: f64 = 0.0
 }
+@derive(std.Json) priv struct GIndex { ior: f64 = 1.5 }
 @derive(std.Json) priv struct GThin { @std.Json(rename: "diffuseTransmissionFactor") factor: f64 = 0.0 }
 @derive(std.Json) priv struct GStrength { @std.Json(rename: "emissiveStrength") strength: f64 = 1.0 }
 @derive(std.Json) priv struct GMaterialExtensions {
     @std.Json(rename: "KHR_materials_pbrSpecularGlossiness") spec_gloss: Option<GSpecGloss>
     @std.Json(rename: "KHR_materials_transmission") transmission: Option<GTransmission>
     @std.Json(rename: "KHR_materials_volume") volume: Option<GVolume>
+    @std.Json(rename: "KHR_materials_ior") index: Option<GIndex>
     @std.Json(rename: "KHR_materials_diffuse_transmission") thin: Option<GThin>
     @std.Json(rename: "KHR_materials_emissive_strength") strength: Option<GStrength>
 }
@@ -86,8 +88,8 @@ namespace ichor.scene
     extensions: Option<GMaterialExtensions>
     extras: Option<GMaterialExtras>
 }
-/// What `tools/people.py` says about the materials of people.
-@derive(std.Json) priv struct GMaterialExtras { layer: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef> }
+/// What `tools/people.py` says about the materials of people, and the index of refraction of what is around solid glass.
+@derive(std.Json) priv struct GMaterialExtras { layer: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0 }
 @derive(std.Json) priv struct GSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices") inverse_bind: Option<u64> }
 @derive(std.Json) priv struct GTarget { node: Option<u64>, path: str }
 @derive(std.Json) priv struct GChannel { sampler: u64, target: GTarget }
@@ -157,6 +159,7 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
     if m.alpha_mode == "MASK" && is_foliage(m.name) { out.flags |= MATERIAL_FOLIAGE }
     if m.alpha_mode == "OPAQUE" && is_wall(m.name) { out.flags |= MATERIAL_WALL }
     if m.alpha_mode != "BLEND" && is_ground(m.name) { out.flags |= MATERIAL_GROUND }
+    if is_paint(m.name) { out.flags |= MATERIAL_PAINT }
     out.normal_texture = use_texture(mut s, g, dir, m.normal, false)
     out.emissive_texture = use_texture(mut s, g, dir, m.emissive_texture, true)
     if m.extras is .Some(e) {
@@ -184,6 +187,8 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
                     if v.thickness > 0.0 { out.flags |= MATERIAL_SOLID }
                     out.depth = v.distance.to_f32()
                 }
+                if e.index is .Some(x) { out.index = x.ior.to_f32() }
+                if m.extras is .Some(x) { out.index /= x.around.to_f32() }
             }
         }
     }
@@ -209,6 +214,7 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
         out.base = warm_stone(out.base)
         out.roughness = std.f32.max(out.roughness, 0.8)
     }
+    if is_bare_wood(m.name) { out.roughness = std.f32.max(out.roughness, 0.5) }
     if out.flags & MATERIAL_FOLIAGE != 0 {
         // Even the darkest leaves reflect a few hundredths of the light. The wax on them shines, but it is no mirror.
         out.base = out.base.max(math.Vec3.splat(DARKEST_LEAF))
