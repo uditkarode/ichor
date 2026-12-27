@@ -17,10 +17,12 @@ uint3 triangle_vertices(FRAME, Instance i, uint primitive) {
 // What scales the light of a material with these flags.
 // Signs that dim themselves have so much of their light left at night.
 #define SIGN_AT_NIGHT 0.012f
+// The bare lamps of a sign stay green at night, so they dim more.
+#define LAMPS_AT_NIGHT 0.004f
 
 float3 lamp_power(FRAME, uint flags) {
     if ((flags & MATERIAL_LANTERN) != 0u) return F.emission * F.lanterns;
-    return (flags & MATERIAL_SIGN) != 0u ? F.emission * mix(1.0f, SIGN_AT_NIGHT, F.lanterns) : F.emission;
+    return (flags & MATERIAL_SIGN) != 0u ? F.emission * mix(1.0f, (flags & MATERIAL_RUNS) != 0u ? LAMPS_AT_NIGHT : SIGN_AT_NIGHT, F.lanterns) : F.emission;
 }
 
 // The part of a surface that a ray stands for, for choosing texture detail.
@@ -174,6 +176,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     float2 ua = float2(a.u, a.v), du1 = float2(b.u, b.v) - ua, du2 = float2(c.u, c.v) - ua;
     Texels at;
     at.uv = ua + du1 * h.bary.x + du2 * h.bary.y;
+    if ((m.flags & MATERIAL_RUNS) != 0u) at.uv.x += floor(saturate(fract(F.time / 8.0f) * 4.0f - 3.0f) * SIGN_STEPS) / SIGN_STEPS;
     at.width = fp.width;
     at.dx = float2(0.0f);
     at.dy = float2(0.0f);
