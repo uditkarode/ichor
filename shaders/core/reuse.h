@@ -13,13 +13,25 @@
 
 uint pixel_flags(Pixel x) { return x.diffuse >> 24; }
 float3 pixel_diffuse(Pixel x) { return unpack_color(x.diffuse).rgb * ((pixel_flags(x) & MATERIAL_SKIN) != 0u ? SKIN_SCALE : 1.0f); }
-Brdf pixel_brdf(Pixel x, float3 v) {
+Brdf whole_brdf(Pixel x, float3 v) {
     float4 f = unpack_color(x.f0);
     uint flags = pixel_flags(x);
     float3 n = unpack_direction(x.n);
     return make_brdf(n, (flags & (MATERIAL_SKIN | MATERIAL_HAIR)) != 0u ? unpack_direction(x.ng) : n, v, pixel_diffuse(x), f.rgb, f.a, flags);
 }
 float pixel_roughness(Pixel x) { return float(x.f0 >> 24) / 255.0f; }
+// Smooth surfaces show what they mirror with a ray of its own in each frame, as panes of glass do. A path that is moved
+// could not show it, and a path that picks between both layers brings noise.
+bool is_mirror(Pixel x) { return pixel_roughness(x) < MIN_CONNECT_ROUGHNESS && (pixel_flags(x) & (MATERIAL_SKIN | MATERIAL_HAIR)) == 0u; }
+// What the paths of a pixel reflect off.
+Brdf pixel_brdf(Pixel x, float3 v) {
+    Brdf m = whole_brdf(x, v);
+    if (is_mirror(x)) {
+        m.f0 = float3(0.0f);
+        m.specular_chance = 0.0f;
+    }
+    return m;
+}
 
 uint path_count(Reservoir r) { return r.flags >> 16; }
 uint tag_count(uint tag) { return (tag >> 5) & 63u; }
@@ -154,7 +166,9 @@ float history_worth(FRAME, uint at, uint count) {
 // Whether a pixel gets new paths in this frame. Where the past is worth a lot, every other frame is enough. In between, a
 // pixel holds on to the light it had, together with the surface that this light was found for.
 bool paths_are_due(FRAME, uint2 px, Pixel x, float2 motion) {
-    if (F.relight != 0u || ((px.x + px.y + F.frame) & 1u) != 0u || pixel_roughness(x) < MIN_CONNECT_ROUGHNESS) return true;
+    bool mirror = is_mirror(x);
+    if (mirror && (x.diffuse & 0xffffffu) == 0u) return false;
+    if (F.relight != 0u || ((px.x + px.y + F.frame) & 1u) != 0u || (!mirror && pixel_roughness(x) < MIN_CONNECT_ROUGHNESS)) return true;
     float2 p = pixel_before(F, px, motion);
     if (any(p < 0.0f) || any(p >= F.size)) return true;
     uint j = pixel_index(F, uint2(p));

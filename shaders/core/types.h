@@ -222,5 +222,6 @@ struct Found {
 };
 #define FOUND_ACROSS 240u
 
-// A reflection in a pane of glass.
-struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint frame; };
+// A reflection in a pane of glass or in a smooth surface. The tag holds the frame in its lower half, then the roughness, and
+// whether it is of a surface.
+struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint tag; };
