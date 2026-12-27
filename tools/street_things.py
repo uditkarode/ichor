@@ -254,7 +254,7 @@ def heater():
     thermostat(b)
     # The gas comes through a hose from the pipe above. It hangs down behind the dish.
     b.tube("hose", smooth_line([(0.010, 0.685, 0.0), (0.10, 0.690, -0.07), (0.28, 0.655, -0.24), (0.400, 0.600, -0.360), (0.446, 0.550, -0.405), (0.438, 0.500, -0.425), (0.375, 0.468, -0.432), (0.300, 0.478, -0.432), (0.262, 0.530, -0.420), (0.230, 0.588, -0.365), (0.13, 0.632, -0.20), (0.05, 0.624, -0.05)], 90), 0.0072, 12)
-    paint = cast_paint(2, (0.050, 0.053, 0.059), 0.265)
+    paint = cast_paint(2, (0.041, 0.0435, 0.049), 0.265)
     return parts_of(b, {
         "dish": Finish("dish", (1, 1, 1), 1.0, 1.0, (2 * np.pi * 0.3998, 0.297), **spun()),
         "dish_top": Finish("dish_top", (0.8, 0.8, 0.8), 1.0, 1.0, (2 * np.pi * 0.399, -0.37), **spun()),
@@ -335,7 +335,7 @@ def lamp_finishes():
         "arm": Finish("arm", (0.24, 0.236, 0.226), 0.5),
         "brass": Finish("brass", (1, 1, 1), 1.0, 1.0, (0.06, 0.06), **old_brass()), "steel": Finish("steel", (0.60, 0.58, 0.55), 0.35, 1.0),
         "cable": Finish("cable", (0.66, 0.65, 0.61), 0.6), "black": Finish("black", (0.008, 0.008, 0.008), 0.6),
-        "opal": Finish("opal", (1, 1, 1), 0.22, tile=(2 * np.pi * 0.074, 0.22), thin=0.45, glow=(0.42, 0.36, 0.27), **frosted()),
+        "opal": Finish("opal", (1, 1, 1), 0.22, tile=(2 * np.pi * 0.074, 0.22), thin=0.45, glow=(0.25, 0.19, 0.125), **frosted()),
     }
 
 
@@ -804,13 +804,12 @@ def folding_bike():
     for a, t in ((0.0, -2.25), (BETWEEN, 0.6)):
         out = np.array([0.0, np.sin(t), -np.cos(t)])
         b.box("orange", Frame(bike(a, HUB) + out * 0.098, np.cross([1.0, 0, 0], out), (1, 0, 0), out), (-0.0105, 0.0105), (-0.034, 0.034), (-0.0045, 0.0045), edge=0.002)
-    b.box("reflector", Frame(bike(lean(0.514) - 0.022, 0.514), (1, 0, 0), (0, 0, 1)), (-0.016, 0.016), (-0.010, 0.010), (0.0, 0.007), edge=0.002)
     return parts_of(b, {
         "red": Finish("red", (0.205, 0.0045, 0.0140), 0.35, coat=0.05), "alloy": Finish("alloy", (1, 1, 1), 1.0, 1.0, (0.21, 0.21), **scratched(31, (0.66, 0.655, 0.64), 0.26, 1.0, 0.21, 0.4)),
         "crank": Finish("crank", (0.56, 0.555, 0.54), 0.34, 0.5), "steel": Finish("steel", (0.72, 0.71, 0.69), 0.17, 1.0), "spoke": Finish("spoke", (0.68, 0.67, 0.65), 0.28, 1.0), "dark_steel": Finish("dark_steel", (0.075, 0.072, 0.07), 0.42, 0.7),
         "tire": Finish("tire", (1, 1, 1), 1.0, tile=(0.0709, 0.1430), **tread()), "line": Finish("line", (0.42, 0.42, 0.41), 0.5),
         "rubber": Finish("rubber", (0.017, 0.017, 0.018), 0.62), "plastic": Finish("plastic", (0.014, 0.014, 0.015), 0.38), "glossy": Finish("glossy", (0.012, 0.012, 0.014), 0.07),
-        "vinyl": Finish("vinyl", (1, 1, 1), 1.0, tile=(0.09, 0.09), **grained()), "orange": Finish("orange", (0.80, 0.20, 0.012), 0.16), "reflector": Finish("reflector", (0.45, 0.010, 0.012), 0.14),
+        "vinyl": Finish("vinyl", (1, 1, 1), 1.0, tile=(0.09, 0.09), **grained()), "orange": Finish("orange", (0.80, 0.20, 0.012), 0.16),
         "housing": Finish("housing", (0.58, 0.58, 0.57), 0.30, 0.55),
     })
 
@@ -845,4 +844,4 @@ def grained():
     cells = np.abs(noise(rng, n, 60) - 0.5) + 0.6 * np.abs(noise(rng, n, 110) - 0.5)
     worn = noise(rng, n, 5)
     color = np.array([0.015, 0.015, 0.017]) * (0.7 + 0.8 * worn[..., None])
-    return dict(color=picture(color, True), orm=shine(np.clip(0.52 + 0.18 * (worn - 0.5) - 0.12 * cells, 0.2, 0.9), 0.0), normal=slopes(0.00030 * np.clip(cells, 0, 0.18), 0.09, 0.09))
+    return dict(color=picture(color, True), orm=shine(np.clip(0.68 + 0.18 * (worn - 0.5) - 0.12 * cells, 0.2, 0.9), 0.0), normal=slopes(0.00030 * np.clip(cells, 0, 0.18), 0.09, 0.09))
