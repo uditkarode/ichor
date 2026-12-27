@@ -482,7 +482,7 @@ def beer(full=0.121):
     return drinking(glassware.beer_glass(full), glassware.BEER) + [Part(foam, *glassware.foam(full))]
 
 
-def paper_look(name, base, color=None, crepe=0.8):
+def paper_look(name, base, color=None, crepe=0.2):
     return Look(name, base, 0.85, color=color, normal=bumps(noise(np.random.default_rng(5), 256, 90), crepe), two=True)
 
 
