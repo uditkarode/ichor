@@ -105,7 +105,7 @@ Brdf make_brdf(float3 n, float3 nd, float3 v, float3 diffuse, float3 f0, float r
     m.f0 = f0;
     m.gain = float3(1.0f) + f0 * (1.0f / max(ab.x + ab.y, 0.1f) - 1.0f);
     m.diffuse = diffuse * (float3(1.0f) - spec);
-    m.through = (flags & MATERIAL_FOLIAGE) != 0u ? leaf_through(diffuse) * (float3(1.0f) - spec) : float3(0.0f);
+    m.through = light_through(diffuse, flags) * (float3(1.0f) - spec);
     float s = luminance(spec), t = luminance(m.through), d = luminance(m.diffuse) + t;
     m.specular_chance = d < 1e-4f ? 1.0f : clamp(s / max(s + d, 1e-6f), 0.1f, 0.95f);
     m.back = t / max(d, 1e-6f);

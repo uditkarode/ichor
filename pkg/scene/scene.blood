@@ -9,10 +9,11 @@ pub const MATERIAL_CUTOUT: u32 = 1
 pub const MATERIAL_BLEND: u32 = 2
 /// `specular` is (metallic, 0, 0) and the texture holds roughness in green and metallic in blue.
 pub const MATERIAL_METAL_ROUGH: u32 = 4
-pub const MATERIAL_TWO_SIDED: u32 = 8
+/// Thin cloth: light that arrives on one side also leaves from the other.
+pub const MATERIAL_CLOTH: u32 = 8
 /// A thin pane: light goes straight through, tinted by the base color.
 pub const MATERIAL_GLASS: u32 = 16
-/// Leaves and thin cloth: light that arrives on one side also leaves from the other.
+/// Leaves, which pass light on as cloth does, each with its own shade.
 pub const MATERIAL_FOLIAGE: u32 = 32
 /// Hair on strips of texture, whose alpha says how much of the light passes.
 pub const MATERIAL_HAIR: u32 = 128
@@ -28,6 +29,7 @@ pub const MATERIAL_GROUND: u32 = 2048
 pub const MATERIAL_LANTERN: u32 = 4096
 /// With `MATERIAL_GLASS`: a solid piece of glass, or a drink, with a closed surface that bends light.
 pub const MATERIAL_SOLID: u32 = 8192
+pub const MATERIAL_TWO_SIDED: u32 = 16384
 /// Hair as ribbons, whose tangents run along the strands. It is `MATERIAL_HAIR` as well.
 pub const MATERIAL_STRANDS: u32 = 65536
 

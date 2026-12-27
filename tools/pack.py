@@ -63,6 +63,7 @@ def to_dds(img, path, kind, srgb):
 
 
 def tangents(pos, nor, uv, tris):
+    """As glTF wants them: the bitangent, `cross(normal, tangent) * w`, points to the top of the picture, as green does."""
     e1, e2 = pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]]
     d1, d2 = uv[tris[:, 1]] - uv[tris[:, 0]], uv[tris[:, 2]] - uv[tris[:, 0]]
     r = d1[:, 0] * d2[:, 1] - d2[:, 0] * d1[:, 1]
@@ -76,7 +77,7 @@ def tangents(pos, nor, uv, tris):
     st -= nor * np.sum(st * nor, 1, keepdims=True)
     length = np.linalg.norm(st, axis=1, keepdims=True)
     st = np.where(length > 1e-9, st / np.maximum(length, 1e-9), np.cross(nor, [0.0, 0.0, 1.0]))
-    side = np.where(np.sum(np.cross(nor, st) * sb, 1) < 0, -1.0, 1.0)
+    side = np.where(np.sum(np.cross(nor, st) * sb, 1) > 0, -1.0, 1.0)
     return np.concatenate([st, side[:, None]], 1)
 
 

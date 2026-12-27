@@ -16,7 +16,7 @@ import urllib.request
 
 import numpy as np
 import ufbx
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 from scipy import ndimage
 
 from pack import Gltf, tangents, to_dds
@@ -43,6 +43,8 @@ DETAILS = ((2, 1), (1, 0), (0, 0))
 # Bones whose skin may be bare. The rest of the body counts as clothes.
 BARE = ("Head", "Neck", "Hand", "Finger", "Forearm", "UpperArm", "Clavicle", "Calf", "Thigh", "Foot", "Spine2")
 FPS = 30
+# Normal maps whose green points down. In all others it points up.
+GREEN_DOWN = ("f008_head",)
 
 
 def fetch(path):
@@ -319,7 +321,11 @@ def person(name, files):
             mask = skin_mask(rgb, tone, region(bare), region(of_face), region(of_hands))
             textures["base"] = texture(rgb, label + "_color", "bc7", True)
             if (n := picture(m, "NormalMap")) is not None:
-                textures["normal"] = texture(n.convert("RGB").resize((size, size), Image.LANCZOS), label + "_normal", "bc5", False)
+                n = n.convert("RGB").resize((size, size), Image.LANCZOS)
+                if label in GREEN_DOWN:
+                    r, up, b = n.split()
+                    n = Image.merge("RGB", (r, ImageChops.invert(up), b))
+                textures["normal"] = texture(n, label + "_normal", "bc5", False)
             shine = picture(m, "SpecularColor")
             shine = shine.convert("L").resize((size, size), Image.LANCZOS) if shine is not None else Image.new("L", (size, size), 128)
             both = Image.merge("RGB", (shine, Image.fromarray((mask * 255).astype(np.uint8)), shine))

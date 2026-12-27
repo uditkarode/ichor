@@ -13,7 +13,8 @@ KERNEL_LINE(find_lamps) {
     Brdf m = pixel_brdf(F, x, v);
     Leg leg;
     float sum = 0.0f;
-    for (int i = 0; i < LIGHT_TRIES; i++) {
+    int tries = light_tries(F);
+    for (int i = 0; i < tries; i++) {
         float chance;
         Light l = F.lights[pick_light(F, random(rng), chance)];
         Reservoir c = no_path();
@@ -23,7 +24,7 @@ KERNEL_LINE(find_lamps) {
         c.light_pdf = chance / max(l.area, 1e-12f);
         c.flags = PATH_EXISTS | PATH_LIGHT;
         float3 f = path_light(F, x, v, m, c, leg);
-        float w = leg.g > 0.0f ? luminance(f) * leg.g / (c.light_pdf * float(LIGHT_TRIES)) : 0.0f;
+        float w = leg.g > 0.0f ? luminance(f) * leg.g / (c.light_pdf * float(tries)) : 0.0f;
         if (!(w > 0.0f)) continue;
         sum += w;
         if (random(rng) * sum < w) { r = c; light = f; }
@@ -45,9 +46,7 @@ KERNEL_LINE(look_at_lamps) {
     if (px.x >= F.lists[LIST_LAMPS].count) return;
     uint at = list_get(F, LIST_LAMPS, px.x);
     Pixel x = F.pixels[at];
-    float3 d = float3(F.paths[at].p) - float3(x.p);
-    float far_ = length(d);
-    if (!path_open(F, x, d / far_, far_)) F.paths[at] = pack_path(no_path(), 0.0f);
+    if (!lamp_shows(F, x.p, unpack_direction(x.ng), F.paths[at].p)) F.paths[at] = pack_path(no_path(), 0.0f);
 }
 
 // Lets a new path compete with the ones that the pixel has, and settles the pixel's choice.
@@ -139,20 +138,26 @@ KERNEL_LINE(find_paths) {
         dir /= max(h.t, 1e-6f);
         brdf_eval_layer(m, v, dir, specular, pdf);
         Arrival a = arrive(F, sky, o.p, dir, h, specular ? max(rough * rough * 0.5f, F.pixel_angle) : 0.3f, specular && rough < 0.3f, rng);
-        uint flags = PATH_EXISTS | (a.sky ? PATH_SKY : 0u) | (specular ? PATH_SPECULAR : 0u) | (a.matte ? 0u : PATH_FIXED);
-        if (a.open) {
+        uint flags = PATH_EXISTS | (a.sky ? PATH_SKY : 0u) | (specular ? PATH_SPECULAR : 0u);
+        // The glow of a lamp is weighed against the rays that aim at lamps, and what it gives back is not. A path carries
+        // one of them. Where the cache does not know what a lamp gives back, that counts as nothing.
+        float shines = luminance(a.glow), gives = luminance(a.light), own = a.light_pdf <= 0.0f ? 0.0f : gives <= 0.0f ? 1.0f : clamp(shines / (shines + gives), 0.1f, 0.9f);
+        if (own > 0.0f && random(rng) < own) {
+            // It keeps its strength: its weight already leaves the bright cases to the rays that aim at lamps.
+            c = path_of(a.p, pack_direction(a.n), a.glow / own, a.light_pdf, flags);
+            a.open = false;
+        } else if (a.open) {
             Pending w;
             w.p = a.p;
-            w.n = pack_direction(a.n);
+            w.n = pack_direction(a.lit);
             w.white = pack_color(a.white, 0.0f);
-            w.flags = flags;
+            w.flags = flags | (a.matte ? 0u : PATH_FIXED) | (dot(a.n, a.lit) < 0.0f ? PENDING_BEHIND : 0u);
             w.sunny = pack_color(a.sunny * 0.25f, 0.0f);
             w.rng = rng;
             F.pending[at] = w;
             list_add(F, LIST_EXPLORE, at);
         } else {
-            // A lamp's own light keeps its strength: its weight already leaves the bright cases to the rays that aim at lamps.
-            c = path_of(a.p, pack_direction(a.n), a.light_pdf > 0.0f ? a.light : tame(F, a.light), a.light_pdf, flags);
+            c = path_of(a.p, pack_direction(a.n), tame(F, a.light) / (1.0f - own), 0.0f, flags | (a.matte ? 0u : PATH_FIXED));
         }
         if (a.open) pdf = -1.0f;
     }
@@ -174,16 +179,8 @@ KERNEL_LINE(explore_paths) {
     Brdf m = pixel_brdf(F, x, v);
     float pdf;
     brdf_eval_layer(m, v, dir, (w.flags & PATH_SPECULAR) != 0u, pdf);
-    Reservoir c = path_of(float3(w.p), w.n, light, 0.0f, w.flags);
+    Reservoir c = path_of(float3(w.p), (w.flags & PENDING_BEHIND) != 0u ? pack_direction(-n) : w.n, light, 0.0f, w.flags & ~PENDING_BEHIND);
     add_path(F, at, x, v, m, c, pdf, rng);
-}
-
-// The share of light that a surface gives back, for scaling the light of one pixel to another.
-float3 pixel_white(FRAME, Pixel x, float3 v) {
-    if ((pixel_flags(x) & MATERIAL_HAIR) != 0u) return pixel_diffuse(x) + 0.1f;
-    if (is_mirror(F, x)) return max(pixel_diffuse(x), float3(0.01f));
-    float4 f = unpack_color(x.f0);
-    return max(pixel_diffuse(x) + specular_albedo(f.rgb, f.a, max(abs(dot(unpack_direction(x.n), v)), 1e-3f)), float3(0.01f));
 }
 
 // A path of one pixel, which is `from` there, at another pixel, if nothing is in the way.
@@ -241,7 +238,7 @@ bool path_open_from(FRAME, Pixel x, float3 to, uint flags) {
         far_ = length(dir);
         dir /= max(far_, 1e-6f);
     }
-    if (dot(dir, unpack_direction(x.ng)) <= 0.0f && (pixel_flags(x) & (MATERIAL_FOLIAGE | MATERIAL_HAIR)) == 0u) return false;
+    if (dot(dir, unpack_direction(x.ng)) <= 0.0f && (pixel_flags(x) & (MATERIAL_PASSES | MATERIAL_HAIR)) == 0u) return false;
     return path_open(F, x, dir, far_);
 }
 
@@ -249,7 +246,8 @@ KERNEL_LINE(look_before) {
     if (px.x >= F.lists[LIST_LOOK].count) return;
     uint at = list_get(F, LIST_LOOK, px.x), from = F.past[at], open = 0u;
     if (path_open_from(F, F.pixels[at], F.paths_before[from].p, F.paths_before[from].tag)) open |= PAST_OPEN_HERE;
-    if (path_open_from(F, F.surfaces_before[from], F.paths[at].p, F.paths[at].tag)) open |= PAST_OPEN_THERE;
+    // The old place of something that moved may be inside it now. The new path was found open from where it is.
+    if ((pixel_flags(F.pixels[at]) & PIXEL_MOVED) != 0u || path_open_from(F, F.surfaces_before[from], F.paths[at].p, F.paths[at].tag)) open |= PAST_OPEN_THERE;
     F.past[at] = from | open;
 }
 
@@ -286,7 +284,7 @@ KERNEL(reuse_before) {
     float a = luminance(xx), b = luminance(xy) * jxy, c = luminance(yy), d = luminance(yx) * jyx;
     float share_x = a > 0.0f ? mx * a / (mx * a + mq * b) : 0.0f, share_y = c > 0.0f ? mq * c / (mq * c + mx * d) : 0.0f;
 
-    float3 scale = min(pixel_white(F, x, v) / pixel_white(F, y, vy), float3(2.0f));
+    float3 scale = min(pixel_white(F, x, v) / pixel_white(F, y, vy), float3(WHITER_MOST));
     float3 change = (xx - scale * xy * jxy) * (share_x * r.weight) - (scale * yy - yx * jyx) * (share_y * q.weight);
     float3 color = (mx * float3(r.color) + mq * (scale * float3(q.color) + change)) / (mx + mq);
 
@@ -403,7 +401,7 @@ KERNEL(merge_paths) {
 
         float share_x = a > 0.0f ? mx * a / (mx * a + mq * b) : 0.0f, share_y = c > 0.0f ? mq * c / (mq * c + mx * d) : 0.0f;
         Pixel y = F.surfaces[js[k]];
-        float3 scale = min(white / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(2.0f));
+        float3 scale = min(white / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(WHITER_MOST));
         color += mq * (scale * float3(q.color) + (xx - scale * xy * to.jacobian) * (share_x * r.weight) - (scale * yy - yx * back.jacobian) * (share_y * q.weight));
     }
     float w = keep * a * r.weight;

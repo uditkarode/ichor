@@ -207,6 +207,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     s.wide = fp.width > 0.0f ? fp.width : max(length(fp.dx), length(fp.dy));
     s.stone = no_stone();
     if (m.stones != NO_TEXTURE) s.stone = stone_at(F, m.stones, at.uv, 0.5f * log2(max(at.density, 1e-12f)) + log2(s.wide));
+    if ((m.flags & MATERIAL_CLOTH) != 0u) s.diffuse *= 1.0f - CLOTH_PASSES;
     if ((m.flags & MATERIAL_FOLIAGE) != 0u) {
         s.diffuse = leaf_color(s.diffuse, leaf_place(F, i, h.instance, v, h.bary), s.wide);
         // Wax.
