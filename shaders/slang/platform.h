@@ -16,6 +16,12 @@ float3 mix(float3 a, float3 b, float k) { return lerp(a, b, float3(k)); }
 uint pack_half2(float2 v) { return f32tof16(v.x) | (f32tof16(v.y) << 16); }
 float2 unpack_half2(uint v) { return float2(f16tof32(v & 0xffffu), f16tof32(v >> 16)); }
 
+// A handle is the place of a texture in the tables of `pkg/vulkan`: textures to read in binding 2, images to write in
+// binding 3. Neighbouring threads can use different ones.
+export T getDescriptorFromHandle<T>(DescriptorHandle<T> handle) where T : IOpaqueDescriptor {
+    return defaultGetDescriptorFromHandle(nonuniform(handle), BindlessDescriptorOptions.None);
+}
+
 #define TEXTURE DescriptorHandle<Texture2D<float4>>
 #define IMAGE DescriptorHandle<RWTexture2D<float4>>
 #define IMAGE_RW DescriptorHandle<RWTexture2D<float4>>

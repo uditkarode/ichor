@@ -1,0 +1,62 @@
+/// Vulkan's structures as C lays them out. `kind` is `sType` and `next` is `pNext`.
+namespace ichor.vulkan
+
+@repr(C) @derive(Copy) priv struct ApplicationInfo { kind: u32 = 0, next: u64 = 0, name: u64 = 0, version: u32 = 1, engine: u64 = 0, engine_version: u32 = 1, api: u32 = 4206592 }
+@repr(C) @derive(Copy) priv struct InstanceInfo { kind: u32 = 1, next: u64 = 0, flags: u32 = 0, application: u64, layer_count: u32 = 0, layers: u64 = 0, extension_count: u32 = 0, extensions: u64 = 0 }
+@repr(C) @derive(Copy) priv struct QueueInfo { kind: u32 = 2, next: u64 = 0, flags: u32 = 0, family: u32, count: u32 = 1, priorities: u64 }
+@repr(C) @derive(Copy) priv struct DeviceInfo { kind: u32 = 3, next: u64, flags: u32 = 0, queue_count: u32 = 1, queues: u64, layer_count: u32 = 0, layers: u64 = 0, extension_count: u32, extensions: u64, features: u64 = 0 }
+@repr(C) @derive(Copy) priv struct SubmitInfo { kind: u32 = 4, next: u64 = 0, wait_count: u32 = 0, waits: u64 = 0, stages: u64 = 0, command_count: u32 = 1, commands: u64, signal_count: u32 = 0, signals: u64 = 0 }
+@repr(C) @derive(Copy) priv struct AllocateInfo { kind: u32 = 5, next: u64, size: u64, memory_type: u32 }
+@repr(C) @derive(Copy) priv struct AllocateFlags { kind: u32 = 1000060000, next: u64 = 0, flags: u32 = 2, devices: u32 = 0 }
+@repr(C) @derive(Copy) priv struct FenceInfo { kind: u32 = 8, next: u64 = 0, flags: u32 = 0 }
+@repr(C) @derive(Copy) priv struct QueryPoolInfo { kind: u32 = 11, next: u64 = 0, flags: u32 = 0, queries: u32, count: u32, statistics: u32 = 0 }
+@repr(C) @derive(Copy) priv struct BufferInfo { kind: u32 = 12, next: u64 = 0, flags: u32 = 0, size: u64, usage: u32, sharing: u32 = 0, family_count: u32 = 0, families: u64 = 0 }
+@repr(C) @derive(Copy) priv struct BufferAddressInfo { kind: u32 = 1000244001, next: u64 = 0, buffer: u64 }
+@repr(C) @derive(Copy) priv struct ImageInfo {
+    kind: u32 = 14, next: u64 = 0, flags: u32 = 0, dimensions: u32 = 1, format: u32, width: u32, height: u32, depth: u32 = 1, mips: u32, layers: u32 = 1, samples: u32 = 1
+    tiling: u32 = 0, usage: u32, sharing: u32 = 0, family_count: u32 = 0, families: u64 = 0, layout: u32 = 0
+}
+@repr(C) @derive(Copy) priv struct Range { aspect: u32 = 1, first_mip: u32 = 0, mips: u32, first_layer: u32 = 0, layers: u32 = 1 }
+@repr(C) @derive(Copy) priv struct ViewInfo { kind: u32 = 15, next: u64 = 0, flags: u32 = 0, image: u64, dimensions: u32 = 1, format: u32, r: u32 = 0, g: u32 = 0, b: u32 = 0, a: u32 = 0, range: Range }
+@repr(C) @derive(Copy) priv struct ImageBarrier { kind: u32 = 45, next: u64 = 0, before: u32 = 0, after: u32, old_layout: u32, new_layout: u32, from_family: u32 = 0xffff_ffff, to_family: u32 = 0xffff_ffff, image: u64, range: Range }
+@repr(C) @derive(Copy) priv struct MemoryBarrier { kind: u32 = 46, next: u64 = 0, before: u32, after: u32 }
+@repr(C) @derive(Copy) priv struct Layers { aspect: u32 = 1, mip: u32, first: u32 = 0, count: u32 = 1 }
+@repr(C) @derive(Copy) priv struct BufferImageCopy { at: u64, row: u32 = 0, rows: u32 = 0, layers: Layers, x: i32 = 0, y: i32 = 0, z: i32 = 0, width: u32, height: u32, depth: u32 = 1 }
+@repr(C) @derive(Copy) priv struct ImageBlit { from_: Layers, ax: i32 = 0, ay: i32 = 0, az: i32 = 0, bx: i32, by: i32, bz: i32 = 1, to: Layers, cx: i32 = 0, cy: i32 = 0, cz: i32 = 0, dx: i32, dy: i32, dz: i32 = 1 }
+@repr(C) @derive(Copy) priv struct SamplerInfo {
+    kind: u32 = 31, next: u64 = 0, flags: u32 = 0, magnify: u32 = 1, minify: u32 = 1, mips: u32 = 1, u: u32, v: u32, w: u32, bias: f32 = 0.0, anisotropic: u32, anisotropy: f32
+    compares: u32 = 0, compare: u32 = 0, lod_min: f32 = 0.0, lod_max: f32 = 1000.0, border: u32 = 0, unnormalized: u32 = 0
+}
+@repr(C) @derive(Copy) priv struct Binding { binding: u32, kind: u32, count: u32, stages: u32 = 32, samplers: u64 = 0 }
+@repr(C) @derive(Copy) priv struct BindingFlags { kind: u32 = 1000161000, next: u64 = 0, count: u32, flags: u64 }
+@repr(C) @derive(Copy) priv struct SetLayoutInfo { kind: u32 = 32, next: u64 = 0, flags: u32, count: u32, bindings: u64 }
+@repr(C) @derive(Copy) priv struct PoolSize { kind: u32, count: u32 }
+@repr(C) @derive(Copy) priv struct PoolInfo { kind: u32 = 33, next: u64 = 0, flags: u32 = 2, sets: u32, count: u32, sizes: u64 }
+@repr(C) @derive(Copy) priv struct SetsInfo { kind: u32 = 34, next: u64 = 0, pool: u64, count: u32, layouts: u64 }
+@repr(C) @derive(Copy) priv struct SetWrite { kind: u32 = 35, next: u64 = 0, set: u64, binding: u32, element: u32, count: u32 = 1, resource: u32, images: u64, buffers: u64 = 0, texels: u64 = 0 }
+@repr(C) @derive(Copy) priv struct ImageRef { sampler: u64 = 0, view_: u64, layout: u32 = 1 }
+@repr(C) @derive(Copy) priv struct PushRange { stages: u32 = 32, at: u32 = 0, size: u32 }
+@repr(C) @derive(Copy) priv struct LayoutInfo { kind: u32 = 30, next: u64 = 0, flags: u32 = 0, set_count: u32, sets: u64, range_count: u32 = 1, ranges: u64 }
+@repr(C) @derive(Copy) priv struct ModuleInfo { kind: u32 = 16, next: u64 = 0, flags: u32 = 0, size: u64, code: u64 }
+@repr(C) @derive(Copy) priv struct StageInfo { kind: u32 = 18, next: u64 = 0, flags: u32 = 0, stage: u32 = 32, module: u64, name: u64, constants: u64 = 0 }
+@repr(C) @derive(Copy) priv struct PipelineInfo { kind: u32 = 29, next: u64 = 0, flags: u32 = 0, stage: StageInfo, layout: u64, base: u64 = 0, base_index: i32 = -1 }
+@repr(C) @derive(Copy) priv struct CommandPoolInfo { kind: u32 = 39, next: u64 = 0, flags: u32 = 2, family: u32 }
+@repr(C) @derive(Copy) priv struct CommandsInfo { kind: u32 = 40, next: u64 = 0, pool: u64, level: u32 = 0, count: u32 }
+@repr(C) @derive(Copy) priv struct BeginInfo { kind: u32 = 42, next: u64 = 0, flags: u32 = 1, inherits: u64 = 0 }
+@repr(C) @derive(Copy) priv struct TriangleData { kind: u32 = 1000150005, next: u64 = 0, format: u32 = 106, vertices: u64, stride: u64 = 12, last_vertex: u32, index_type: u32 = 1, indices: u64, transform: u64 }
+@repr(C) @derive(Copy) priv struct TriangleGeometryInfo { kind: u32 = 1000150006, next: u64 = 0, geometry: u32 = 0, triangles: TriangleData, flags: u32 }
+/// `rest` fills the space that triangles would take.
+@repr(C) @derive(Copy) priv struct InstanceData { kind: u32 = 1000150004, next: u64 = 0, pointers: u32 = 0, instances: u64, rest: [u64; 4] = [0; 4] }
+@repr(C) @derive(Copy) priv struct InstanceGeometryInfo { kind: u32 = 1000150006, next: u64 = 0, geometry: u32 = 2, data: InstanceData, flags: u32 = 1 }
+@repr(C) @derive(Copy) priv struct AccelBuild { kind: u32 = 1000150000, next: u64 = 0, level: u32, flags: u32 = 4, mode: u32 = 0, from_: u64 = 0, to: u64 = 0, count: u32, geometries: u64, pointers: u64 = 0, scratch: u64 = 0 }
+@repr(C) @derive(Copy) priv struct AccelSizes { kind: u32 = 1000150020, next: u64 = 0, structure: u64 = 0, refit: u64 = 0, scratch: u64 = 0 }
+@repr(C) @derive(Copy) priv struct AccelInfo { kind: u32 = 1000150017, next: u64 = 0, flags: u32 = 0, buffer: u64, at: u64, size: u64, level: u32, address: u64 = 0 }
+@repr(C) @derive(Copy) priv struct AccelAddressInfo { kind: u32 = 1000150002, next: u64 = 0, structure: u64 }
+/// `mode` 1 leaves out the space that the structure turned out not to need.
+@repr(C) @derive(Copy) priv struct AccelCopy { kind: u32 = 1000150010, next: u64 = 0, from_: u64, to: u64, mode: u32 = 1 }
+@repr(C) @derive(Copy) priv struct BuildRange { triangles: u32, at: u32 = 0, first_vertex: u32 = 0, transform_at: u32 = 0 }
+@repr(C) @derive(Copy) priv struct BufferPart { from_: u64, to: u64, size: u64 }
+/// What `PLACE_INSTANCES` gets.
+@repr(C) @derive(Copy) priv struct PlaceData { placements: u64, rows: u64, meshes: u64, count: u32, pad: u32 = 0 }
+/// What every shader gets besides the frame block. As `Constants` in `shaders/slang/platform.h`.
+@repr(C) @derive(Copy) priv struct PushData { frame: u64, a: u32, b: u32, c: u32, d: u32, width: u32, height: u32 }

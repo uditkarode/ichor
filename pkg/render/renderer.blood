@@ -475,7 +475,8 @@ priv fn new_denoiser(dev: ichor.gpu.Device, set: Settings, width: u32, height: u
 }
 
 priv fn load_kernels(dev: ichor.gpu.Device, shaders: str, declaration: str) -> Map<str, ichor.gpu.Pipeline> needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
-    let compiled = ichor.gpu.Gpu.compile(dev, shader_source(shaders, "metal/all.metal", declaration)?)?
+    let language = ichor.gpu.Gpu.language()
+    let compiled = ichor.gpu.Gpu.compile(dev, shader_source(shaders, "$language/all.$language", declaration)?)?
     let out: Map<str, ichor.gpu.Pipeline> = Map.new()
     for k in KERNELS { out.insert(k.clone(), ichor.gpu.Gpu.new_pipeline(dev, compiled, k)?) }
     out
@@ -519,7 +520,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         latest: 0
         paired: false
         blocks: ichor.gpu.Gpu.new_buffer(dev, RING * BLOCK_BYTES, .Shared)?
-        readback: ichor.gpu.Gpu.new_buffer(dev, settings.width.to_u64() * settings.height.to_u64() * 16, .Shared)?
+        readback: ichor.gpu.Gpu.new_buffer(dev, settings.width.to_u64() * settings.height.to_u64() * 16, .Host)?
         camera_before: camera
         sky_of: .None
         steady: 0
@@ -659,7 +660,7 @@ priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ic
     }
     ichor.gpu.Gpu.end_pass(pass, r.dev)
     let _ = r.finish(w)?
-    r.world.weigh_lights()
+    r.world.weigh_lights(r.dev)?
     let after = r.start(0.0)?
     r.world.settle(after.cmd, r.dev, after.block / BLOCK_BYTES)
     let _ = r.finish(after)?
@@ -957,7 +958,7 @@ pub fn Renderer.start_over(mut r: Renderer) needs { ichor.gpu.Gpu } fails { icho
 pub fn Renderer.source(r: Renderer, language: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let b = Block.new(true)
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, cache_memory: 1, tune: r.tune })
-    shader_source(r.shaders, if language == "metal" { "metal/all.metal" } else { "$language/all.$language" }, b.declaration())?
+    shader_source(r.shaders, "$language/all.$language", b.declaration())?
 }
 
 /// Reads the shaders again. The scene stays as it is.

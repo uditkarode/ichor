@@ -14,5 +14,8 @@ Package {
         Dep { name: "ichor_sound" }
         Dep { name: "ichor_metal", allow_ffi: true }
         Dep { name: "ichor_coreaudio", allow_ffi: true }
+        Dep { name: "ichor_vulkan", caps: [.Fs, .Process], allow_ffi: true }
     ]
+    // The Vulkan backend writes structures for C into memory of its own, which `main` has to allow.
+    ffi: Ffi {}
 }

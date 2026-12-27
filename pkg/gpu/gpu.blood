@@ -43,8 +43,10 @@ pub fn Format.is_block(f: Format) -> bool { f is .BC1 | .BC1Srgb | .BC3 | .BC3Sr
 pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else { full >> mip } }
 
 @derive(Copy, Eq) pub enum Memory {
-    /// Written by the CPU, read by both.
+    /// Written by the CPU, read by the graphics card. Reading it back can be slow.
     Shared
+    /// Close to the CPU, for what it reads.
+    Host
     /// Only the graphics card touches it.
     Private
 }
@@ -160,8 +162,12 @@ pub const TIMER_SLOTS: u64 = 128
 pub service Gpu {
     fn open() -> Device fails { GpuError }
     fn info(dev: Device) -> Info
+    /// The language that `compile` takes, which is also the folder of the shaders: "metal" or "slang".
+    fn language() -> str
 
     fn new_buffer(dev: Device, size: u64, memory: Memory) -> Buffer fails { GpuError }
+    /// A private buffer that starts out with these words.
+    fn new_filled_buffer(dev: Device, words: [u32]) -> Buffer fails { GpuError }
     fn write(b: Buffer, at: u64, words: [u32])
     fn write_bytes(b: Buffer, at: u64, bytes: [u8])
     fn read(b: Buffer, at: u64, mut words: [u32])
