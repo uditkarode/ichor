@@ -1,0 +1,135 @@
+/// Ways over the ground: Hart, Nilsson and Raphael's A*, a little at a time so that no frame has to wait for it.
+namespace ichor.crowd
+
+/// How much the guess of the rest of the way counts for. Above one it finds good ways sooner than the best way.
+priv const HURRY: f32 = 1.2
+
+@derive(Copy) priv struct Open { score: f32, cell: u32 }
+
+struct Search {
+    from: u32 = 0
+    to: u32 = 0
+    /// A heap with the lowest score on top.
+    open: Vec<Open> = []
+    cost: Vec<f32> = []
+    back: Vec<u32> = []
+    /// The search that a cell's numbers belong to.
+    round: Vec<u32> = []
+    now: u32 = 0
+}
+
+@derive(Copy) enum Progress { Looking, Found, Nowhere }
+
+fn Search.new() -> Search { Search { cost: std.Vec.filled(SIDE * SIDE, 0.0f32), back: std.Vec.filled(SIDE * SIDE, 0u32), round: std.Vec.filled(SIDE * SIDE, 0u32) } }
+
+priv fn push(mut h: Vec<Open>, o: Open) {
+    let i = h.len()
+    h.push(o)
+    while i > 0 {
+        let up = (i - 1) / 2
+        if h[up].score <= h[i].score { break }
+        h.swap(up, i)
+        i = up
+    }
+}
+
+priv fn pop(mut h: Vec<Open>) -> u32 {
+    let last = h.len() - 1
+    h.swap(0, last)
+    let top = h[last].cell
+    h.truncate(last)
+    let i: u64 = 0
+    while true {
+        let least = i
+        for k in i * 2 + 1..i * 2 + 3 { if k < h.len() && h[k].score < h[least].score { least = k } }
+        if least == i { break }
+        h.swap(i, least)
+        i = least
+    }
+    top
+}
+
+/// The cost of the way between two cells when nothing is in between.
+priv fn guess(a: u32, b: u32) -> f32 {
+    let dx = ((a.to_u64() % SIDE).to_f32() - (b.to_u64() % SIDE).to_f32()).abs()
+    let dz = ((a.to_u64() / SIDE).to_f32() - (b.to_u64() / SIDE).to_f32()).abs()
+    (std.f32.max(dx, dz) + 0.4142 * std.f32.min(dx, dz)) * CELL
+}
+
+fn Search.begin(mut s: Search, from: u32, to: u32) {
+    s.from = from
+    s.to = to
+    s.now += 1
+    s.open.clear()
+    s.cost[from.to_u64()] = 0.0
+    s.round[from.to_u64()] = s.now
+    push(mut s.open, Open { score: guess(from, to) * HURRY, cell: from })
+}
+
+/// Goes on for up to `steps` cells.
+fn Search.run(mut s: Search, g: Ground, steps: u64) -> Progress {
+    for _ in 0..steps {
+        if s.open.len() == 0 { return .Nowhere }
+        let score = s.open[0].score
+        let cell = pop(mut s.open)
+        if cell == s.to { return .Found }
+        let at = cell.to_u64()
+        // A cell is in the heap once for each way that was the best one so far, and only the last counts.
+        if score > s.cost[at] + guess(cell, s.to) * HURRY + 1.0e-3 { continue }
+        let x = (at % SIDE).to_i32()
+        let z = (at / SIDE).to_i32()
+        for k in 0..8 {
+            let nx = x + AROUND[k].0
+            let nz = z + AROUND[k].1
+            if !inside(nx, nz) || g.room[index(nx, nz)] == 0 { continue }
+            if k >= 4 && (g.room[index(nx, z)] == 0 || g.room[index(x, nz)] == 0) { continue }
+            let j = index(nx, nz)
+            let c = s.cost[at] + (g.cost(at) + g.cost(j)) * 0.5 * CELL * (if k >= 4 { 1.4142 } else { 1.0 })
+            if s.round[j] == s.now && s.cost[j] <= c { continue }
+            s.round[j] = s.now
+            s.cost[j] = c
+            s.back[j] = cell
+            push(mut s.open, Open { score: c + guess(j.to_u32(), s.to) * HURRY, cell: j.to_u32() })
+        }
+    }
+    .Looking
+}
+
+/// The way that was found, as corners with straight lines between them. A shortcut may not cost more than the way itself,
+/// so ways keep to the sidewalk where the search did.
+fn Search.way(s: Search, g: Ground) -> Vec<math.Vec3> {
+    let cells: Vec<u32> = [s.to]
+    while cells[cells.len() - 1] != s.from { cells.push(s.back[cells[cells.len() - 1].to_u64()]) }
+    let n = cells.len()
+    let at: Vec<math.Vec3> = [g.place(cells[n - 1 - i]) for i in 0..n]
+    let cost: Vec<f32> = [s.cost[cells[n - 1 - i].to_u64()] for i in 0..n]
+    let out: Vec<math.Vec3> = [at[0]]
+    let i: u64 = 0
+    while i + 1 < n {
+        let next = i + 1
+        let misses: u64 = 0
+        for j in i + 2..n {
+            let good = g.line(at[i].x, at[i].z, at[j].x, at[j].z) is .Some(c) && c <= (cost[j] - cost[i]) * 1.03 + 0.05
+            if good {
+                next = j
+                misses = 0
+            } else { misses += 1 }
+            if misses > 20 { break }
+        }
+        out.push(at[next])
+        i = next
+    }
+    // Corners that only follow from the search's eight directions go.
+    let k: u64 = 1
+    while k + 1 < out.len() {
+        let a = out[k - 1]
+        let b = out[k]
+        let c = out[k + 1]
+        let direct = g.line(a.x, a.z, c.x, c.z) ?? 1.0e9
+        if direct <= (g.line(a.x, a.z, b.x, b.z) ?? 0.0) + (g.line(b.x, b.z, c.x, c.z) ?? 0.0) {
+            let _ = try out.remove(k)
+            k = std.num.max(k - 1, 1)
+        } else { k += 1 }
+    }
+    out
+}

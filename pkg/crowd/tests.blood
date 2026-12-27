@@ -1,0 +1,171 @@
+/// Small made-up streets for the tests.
+namespace ichor.crowd
+
+priv fn block(mut s: ichor.scene.Scene, low: math.Vec3, high: math.Vec3) {
+    let mesh = s.add_box(high.sub(low).scale(0.5), 0)
+    let object = s.add_object("block", false)
+    s.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.from_translation(low.add(high).scale(0.5)) })
+}
+
+/// A flat square of 30 meters.
+priv fn square() -> ichor.scene.Scene {
+    let s = ichor.scene.Scene.new()
+    let _ = s.add_material("stone", ichor.scene.Material {})
+    block(mut s, math.Vec3.new(-15.0, -1.0, -15.0), math.Vec3.new(15.0, 0.0, 15.0))
+    s
+}
+
+priv const EYE: math.Vec3 = math.Vec3 { x: 0.0, y: 1.7, z: -5.0 }
+
+priv fn way_between(g: Ground, from: math.Vec3, to: math.Vec3) -> Option<Vec<math.Vec3>> {
+    let s = Search.new()
+    s.begin(g.cell(from.x, from.z), g.cell(to.x, to.z))
+    if s.run(g, 1000000) is .Found { .Some(s.way(g)) } else { .None }
+}
+
+priv fn length(way: [math.Vec3]) -> f32 {
+    let sum: f32 = 0.0
+    for k in 1..way.len() { sum += flat_distance(way[k - 1], way[k]) }
+    sum
+}
+
+/// Someone at `from` who is about to walk to `to`.
+priv fn walker(from: math.Vec3, to: math.Vec3, pace: f32) -> Mind {
+    Mind { body: Person { at: from, heading: heading_of(to.x - from.x, to.z - from.z), speed: pace, doing: .Walk }, pace, way: [from, to], leg: 1 }
+}
+
+test "a way leads through the gap in a wall" {
+    let s = square()
+    block(mut s, math.Vec3.new(-15.0, 0.0, -0.1), math.Vec3.new(4.4, 3.0, 0.1))
+    block(mut s, math.Vec3.new(5.8, 0.0, -0.1), math.Vec3.new(15.0, 3.0, 0.1))
+    let g = Ground.new(s, EYE)
+    assert !g.is_open(0.0, 0.0)
+    assert g.is_open(5.1, 0.0)
+    let .Some(way) = way_between(g, math.Vec3.new(0.0, 0.0, -5.0), math.Vec3.new(0.0, 0.0, 5.0)) else { assert false; return }
+    let long = length(way)
+    assert long > 13.5 && long < 15.0
+    assert way.len() <= 6
+    for k in 1..way.len() { assert g.line(way[k - 1].x, way[k - 1].z, way[k].x, way[k].z) is .Some(_) }
+}
+
+test "what a wall shuts off is not open" {
+    let s = square()
+    block(mut s, math.Vec3.new(-15.0, 0.0, -0.1), math.Vec3.new(15.0, 3.0, 0.1))
+    let g = Ground.new(s, EYE)
+    assert g.is_open(0.0, -5.0)
+    assert !g.is_open(0.0, 5.0)
+}
+
+test "people step onto curbs but not onto walls, and like the sidewalk" {
+    let s = square()
+    block(mut s, math.Vec3.new(3.0, 0.0, -15.0), math.Vec3.new(15.0, 0.14, 15.0))
+    block(mut s, math.Vec3.new(-15.0, 0.0, -15.0), math.Vec3.new(-12.0, 0.5, 15.0))
+    let g = Ground.new(s, EYE)
+    assert (g.height_at(8.0, 0.0) - 0.14).abs() < 0.005
+    assert g.height_at(0.0, 0.0).abs() < 0.005
+    assert g.is_open(8.0, 0.0) && g.is_open(3.0, 0.0)
+    assert !g.is_open(-13.0, 0.0)
+    assert g.kind[g.cell(5.0, 0.0).to_u64()] == SIDEWALK
+    assert g.kind[g.cell(1.0, 0.0).to_u64()] == ROAD
+    // Beside a wall and far from the curb is fine too.
+    for i in g.spots { assert g.place(i).x > 3.0 || g.place(i).x < -8.0 || g.place(i).z.abs() > 10.0 }
+}
+
+test "nobody walks under a table" {
+    let s = square()
+    block(mut s, math.Vec3.new(-0.6, 0.7, -0.4), math.Vec3.new(0.6, 0.75, 0.4))
+    for x in [-0.55f32, 0.5] { for z in [-0.35f32, 0.3] { block(mut s, math.Vec3.new(x, 0.0, z), math.Vec3.new(x + 0.05, 0.7, z + 0.05)) } }
+    let g = Ground.new(s, EYE)
+    assert !g.is_open(0.0, 0.0)
+    assert !g.is_open(0.75, 0.0)
+    assert g.is_open(1.3, 0.0) && g.is_open(0.0, 1.1)
+}
+
+test "what hangs above people is not in their way" {
+    let s = square()
+    block(mut s, math.Vec3.new(-3.0, 2.4, -3.0), math.Vec3.new(3.0, 2.5, 3.0))
+    block(mut s, math.Vec3.new(6.0, 1.2, -3.0), math.Vec3.new(9.0, 1.3, 3.0))
+    let g = Ground.new(s, EYE)
+    assert g.is_open(0.0, 0.0)
+    assert !g.is_open(7.5, 0.0)
+}
+
+test "two who meet head-on get past each other" {
+    let g = Ground.new(square(), EYE)
+    let c = Crowd.on(move g, EYE, [], 1)
+    let west = math.Vec3.new(-6.0, 0.0, 0.0)
+    let east = math.Vec3.new(6.0, 0.0, 0.0)
+    c.minds.push(walker(west, east, 1.3))
+    c.minds.push(walker(east, west, 1.2))
+    let closest: f32 = 100.0
+    let sides: f32 = 0.0
+    let done: [bool; 2] = [false, false]
+    let last = c.people()
+    for _ in 0..900 {
+        c.step(1.0 / 60.0, [])
+        let p = c.people()
+        closest = std.f32.min(closest, flat_distance(p[0].at, p[1].at))
+        for i in 0..2 {
+            sides = std.f32.max(sides, p[i].at.z.abs())
+            assert flat_distance(p[i].at, last[i].at) <= 1.3 / 60.0 * 1.01
+            assert (p[i].speed - last[i].speed).abs() < 0.05
+            assert wrapped(p[i].heading - last[i].heading).abs() < TURN_MOST / 60.0 * 1.01
+            if flat_distance(p[i].at, if i == 0 { east } else { west }) < 0.3 { done[i] = true }
+        }
+        last = move p
+        if done[0] && done[1] { break }
+    }
+    assert done[0] && done[1]
+    assert closest > 0.55
+    assert sides < 1.5
+}
+
+test "people walk around someone in their way" {
+    let g = Ground.new(square(), EYE)
+    let c = Crowd.on(move g, EYE, [], 1)
+    let to = math.Vec3.new(5.0, 0.0, 0.0)
+    c.minds.push(walker(math.Vec3.new(-5.0, 0.0, 0.0), to, 1.3))
+    let closest: f32 = 100.0
+    let there = false
+    for _ in 0..900 {
+        c.step(1.0 / 60.0, [math.Vec3.new(0.0, 1.7, 0.0)])
+        let at = c.people()[0].at
+        closest = std.f32.min(closest, flat_distance(at, math.Vec3.ZERO))
+        there = there || flat_distance(at, to) < 0.3
+    }
+    assert there
+    assert closest > 0.6
+}
+
+test "a crowd is the same each time, stays on open ground, and talks face to face" {
+    let s = square()
+    block(mut s, math.Vec3.new(-4.0, 0.0, -1.0), math.Vec3.new(4.0, 3.0, 1.0))
+    let walkers: Vec<Walker> = [Walker { speed: 1.0 + 0.05 * i.to_f32() } for i in 0..10]
+    let a = Crowd.new(s, EYE, walkers, 5)
+    let b = Crowd.new(s, EYE, walkers, 5)
+    let talks: u64 = 0
+    let moved: f32 = 0.0
+    for _ in 0..1800 {
+        a.step(1.0 / 30.0, [])
+        b.step(1.0 / 30.0, [])
+        let p = a.people()
+        let q = b.people()
+        for i in 0..10 {
+            assert p[i].at == q[i].at && p[i].heading == q[i].heading && p[i].doing == q[i].doing
+            assert a.ground.is_free(p[i].at.x, p[i].at.z)
+            moved += p[i].speed / 30.0
+            if p[i].doing == .Talk {
+                let .Some(j) = a.minds[i].partner else { assert false; return }
+                assert p[j].doing == .Listen
+                assert flat_distance(p[i].at, p[j].at) < TALK_APART * 1.8
+                if a.minds[i].clock < 10.0 {
+                    talks += 1
+                    let to = heading_of(p[j].at.x - p[i].at.x, p[j].at.z - p[i].at.z)
+                    assert wrapped(p[i].heading - to).abs() < 0.3
+                }
+            }
+        }
+    }
+    assert talks > 0
+    assert moved > 100.0
+}
