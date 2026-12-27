@@ -1,7 +1,7 @@
-// Puts the light of a pixel together: what it gives off, the sun, and the paths.
 // How bright the shade is in the denoiser's guides, beside the sun.
 #define SHADE_GUIDE 0.25f
 
+// Puts the light of a pixel together: what it gives off, the sun, and the paths.
 KERNEL(shade) {
     uint at = pixel_index(F, px);
     Pixel x = F.pixels[at];
