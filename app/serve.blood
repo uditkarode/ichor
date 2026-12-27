@@ -7,15 +7,41 @@ const LONGEST_LINE: u64 = 65536
 /// Where the display of that name listens. Only this user can reach it.
 pub fn socket_path(name: str) -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "ichor-$name.sock") }
 
-/// Reads up to the end of the line. Returns no line when the caller hangs up without a word.
-priv fn read_line(fd: std.os.Fd) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+/// How long the world waits for a caller who has nothing to say, or who does not take the answer.
+const PATIENCE_NS: u64 = 500_000_000
+/// Bytes that a socket takes at once when it can be written to.
+const PIECE: u64 = 1024
+
+/// Waits until a caller has sent something or takes something. Returns false when that takes too long.
+priv fn is_ready(fd: std.os.Fd, flag: std.sys.InterestFlag) -> bool needs { std.sys.Poll } fails { std.sys.IoError } {
+    let poller = std.sys.Poll.open()?
+    std.sys.Poll.register_fd(mut poller, fd.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(flag))?
+    let events: Vec<std.sys.PollEvent> = []
+    let n = std.sys.Poll.wait(mut poller, mut events, .Some(PATIENCE_NS))?
+    std.sys.Poll.close(mut poller)?
+    n > 0
+}
+
+/// Reads up to the end of the line. Returns no line when the caller hangs up without a word or stays silent.
+priv fn read_line(fd: std.os.Fd) -> Option<str> needs { std.sys.Fs, std.sys.Poll } fails { std.sys.IoError } {
     let b = std.bytes.Bytes.new()
     while b.len() <= LONGEST_LINE {
+        if !is_ready(fd, .Readable)? { return .None }
         if std.sys.Fs.read_some(fd, mut b)? == 0 { break }
         if b.view_of()[b.len() - 1] == '\n' { break }
     }
     if b.len() == 0 { return .None }
     .Some(std.text.from_utf8_lossy(b).trim())
+}
+
+/// Sends an answer, as far as the caller takes it.
+priv fn send(fd: std.os.Fd, bytes: [u8]) needs { std.sys.Fs, std.sys.Poll } fails { std.sys.IoError } {
+    let at: u64 = 0
+    while at < bytes.len() && is_ready(fd, .Writable)? {
+        let end = std.num.min(at + PIECE, bytes.len())
+        std.sys.Fs.write_all(fd, bytes[at..end])?
+        at = end
+    }
 }
 
 /// Degrees that the camera turns for each point the mouse moves.
@@ -113,7 +139,12 @@ pub fn serve(mut s: Session, path: str, window: Option<ichor.gpu.Window>, mut sp
             .None => if s.playing { s.advance(seconds)? }
         }
         for o in mut speakers {
-            let ready = ichor.sound.Speaker.waiting(mut o)
+            let .Some(ready) = ichor.sound.Speaker.waiting(mut o) else {
+                if s.hearing.on { std.sys.Stdio.eprintln("no sound for now: ${o.wrong}") }
+                s.hearing.on = false
+                continue
+            }
+            s.hearing.begin()
             if ready >= AHEAD { continue }
             if ready == 0 { s.hearing.gaps += 1 }
             samples.clear()
@@ -130,14 +161,14 @@ pub fn serve(mut s: Session, path: str, window: Option<ichor.gpu.Window>, mut sp
     if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
 }
 
-priv fn answer(mut s: Session, listener: std.os.Fd, path: str) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Unix } fails { std.sys.IoError } {
+priv fn answer(mut s: Session, listener: std.os.Fd, path: str) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Unix, std.sys.Poll } fails { std.sys.IoError } {
     let fd = std.sys.Unix.accept(listener)?
     defer std.sys.Fs.close_quiet(move fd)
     let .Some(line) = read_line(fd)? else { return }
     let reply = if line.len() < LONGEST_LINE { s.run(line) } else { Refused { why: "a command has at most $LONGEST_LINE letters. Longer lists go into a file, for run file=" }.answer() }
     // Whoever hears that the display ended may start another one of the same name at once.
     if s.quit { std.sys.Fs.remove(path)? }
-    std.sys.Fs.write_all(fd, "$reply\n")?
+    send(fd, "$reply\n")?
 }
 
 /// Whether a display listens there.
@@ -157,3 +188,19 @@ pub fn ask(path: str, line: str) -> str needs { std.sys.Fs, std.sys.Unix } fails
     while std.sys.Fs.read_some(fd, mut b)? > 0 {}
     std.text.from_utf8_lossy(b).trim()
 }
+
+/// Whether a caller who says nothing and takes nothing holds the world up for no longer than it has patience.
+priv fn has_patience() -> bool needs { std.sys.Fs, std.sys.Unix, std.sys.Poll } fails { std.sys.IoError } {
+    let (a, b) = std.sys.Unix.pair()?
+    defer std.sys.Fs.close_quiet(move a)
+    defer std.sys.Fs.close_quiet(move b)
+    let began = std.perf.now_ns()
+    let silent = read_line(a)? is .None
+    let long: Vec<u8> = std.Vec.filled(200000, 65u8)
+    send(a, long)?
+    let quick = std.perf.now_ns() - began < PATIENCE_NS * 4
+    std.sys.Fs.write_all(b, "state\n")?
+    silent && quick && read_line(a)? == .Some("state")
+}
+
+test "a caller who stays silent or does not listen holds nobody up" { provide { std.sys.Host } { assert has_patience()? } }
