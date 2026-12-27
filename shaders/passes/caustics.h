@@ -6,11 +6,12 @@
 // The sums are whole numbers of this share.
 #define CAUSTIC_UNIT (1.0f / 1024.0f)
 
-// One ray, `px.x`, of the vessel `px.y`.
+// One ray, `px.x`, of a vessel that is due.
 KERNEL(cast_light) {
-    Vessel v = F.vessels[px.y];
+    uint slot = F.vessels[px.y].due;
+    Vessel v = F.vessels[slot];
     float3 sun = F.sun_direction;
-    if (!(v.radius > 0.0f) || F.sun_illuminance.x <= 0.0f || sun.y < 0.05f) return;
+    if (F.sun_illuminance.x <= 0.0f || sun.y < 0.05f) return;
     uint rng = random_seed(px, F.frame, 91u);
     // A grid over the outline that the sun meets, moved a little in each frame: after Roberts 2018.
     float3 side = normalize(cross(float3(0.0f, 1.0f, 0.0f), sun)), over = cross(sun, side);
@@ -41,7 +42,7 @@ KERNEL(cast_light) {
                 int2 q = int2(base) + int2(k & 1, k >> 1);
                 if (!on_caustic(q)) continue;
                 uint3 give = uint3(left * (((k & 1) != 0 ? at.x : 1.0f - at.x) * ((k >> 1) != 0 ? at.y : 1.0f - at.y) / CAUSTIC_UNIT) + random(rng));
-                uint to = caustic_at(px.y, q) * 3u;
+                uint to = caustic_at(slot, q) * 3u;
                 atomic_add(F.caustic_sums[to], give.x);
                 atomic_add(F.caustic_sums[to + 1u], give.y);
                 atomic_add(F.caustic_sums[to + 2u], give.z);
@@ -51,7 +52,7 @@ KERNEL(cast_light) {
         Crossing c = cross_glass(F, h, s, r.dir);
         // Light belongs to the first vessel that it meets.
         if (c.solid && !met) {
-            if (vessel_at(F, s.p) != px.y) return;
+            if (vessel_at(F, s.p) != slot) return;
             met = true;
         }
         left *= c.tint * (c.mirrors < 1.0f ? 1.0f - c.mirrors : 1.0f);
@@ -59,12 +60,10 @@ KERNEL(cast_light) {
     }
 }
 
-// Adds what a frame sent to the maps, for the number `px.x` of all of them.
+// Adds what a frame sent to the maps, for the number `px.x` of those that are due.
 KERNEL_LINE(gather_caustics) {
-    uint at = px.x * 3u;
-    Vessel v = F.vessels[px.x / uint(CAUSTIC_LONG * CAUSTIC_WIDE)];
-    if (!(v.radius > 0.0f)) return;
+    uint each = uint(CAUSTIC_LONG * CAUSTIC_WIDE), slot = F.vessels[px.x / each].due, to = slot * each + px.x % each, at = to * 3u;
     float3 now = float3(float(F.caustic_sums[at]), float(F.caustic_sums[at + 1u]), float(F.caustic_sums[at + 2u])) * CAUSTIC_UNIT;
     F.caustic_sums[at] = F.caustic_sums[at + 1u] = F.caustic_sums[at + 2u] = 0u;
-    F.caustics[px.x] = packed_float3(mix(float3(F.caustics[px.x]), now, 1.0f / min(float(max(v.frames, 1u)), CAUSTIC_FRAMES)));
+    F.caustics[to] = packed_float3(mix(float3(F.caustics[to]), now, 1.0f / min(float(max(F.vessels[slot].frames, 1u)), CAUSTIC_FRAMES)));
 }
