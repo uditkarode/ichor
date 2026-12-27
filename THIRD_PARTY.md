@@ -60,7 +60,7 @@ The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come 
 | `box` | [Cardboard box 01](https://polyhaven.com/a/cardboard_box_01) by Rahul Chaudhary | CC0 |
 | `box_open` | [Cardboard Box](https://sketchfab.com/3d-models/c4e96709c1c9469bace0dceec55ae608) by ArtDmitriyK | CC BY 4.0 |
 | `bin_bag` | [Trashbag](https://polyhaven.com/a/trashbag) by Benny Weimer | CC0 |
-| the letters on `menu`, `receipt`, `bill`, `mustard_pot` and the posters | the fonts [Anton](https://fonts.google.com/specimen/Anton), [EB Garamond](https://fonts.google.com/specimen/EB+Garamond) and [Share Tech Mono](https://fonts.google.com/specimen/Share+Tech+Mono) | OFL 1.1 |
+| the letters on `menu`, `receipt`, `bill`, `mustard_pot`, `sign_post` and the posters | the fonts [Anton](https://fonts.google.com/specimen/Anton), [EB Garamond](https://fonts.google.com/specimen/EB+Garamond) and [Share Tech Mono](https://fonts.google.com/specimen/Share+Tech+Mono) | OFL 1.1 |
 
 ## The café
 
