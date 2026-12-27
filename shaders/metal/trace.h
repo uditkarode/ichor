@@ -14,7 +14,7 @@ static inline Tracer tracer(bool any, bool solid) {
 }
 
 static inline bool stops(FRAME, uint structure, uint geometry, uint primitive, float2 bary, float t, bool light) {
-    return alpha_stops(F, (F.groups[structure] & ~HAS_HOLES) + geometry, primitive, bary, t, light);
+    return alpha_stops(F, F.groups[structure] + geometry, primitive, bary, t, light);
 }
 [[intersection(triangle, raytracing::instancing, raytracing::triangle_data)]]
 bool stops_sight(constant Frame& F [[buffer(0)]], uint structure [[instance_id]], uint geometry [[geometry_id]], uint primitive [[primitive_id]], float2 bary [[barycentric_coord]], float t [[distance]]) {
@@ -27,7 +27,7 @@ bool stops_light(constant Frame& F [[buffer(0)]], uint structure [[instance_id]]
 
 static inline bool hit_of(FRAME, raytracing::intersection_result<raytracing::instancing, raytracing::triangle_data> x, OUT(Hit) h) {
     if (x.type == raytracing::intersection_type::none) return false;
-    h.instance = (F.groups[x.instance_id] & ~HAS_HOLES) + x.geometry_id;
+    h.instance = F.groups[x.instance_id] + x.geometry_id;
     h.primitive = x.primitive_id;
     h.bary = x.triangle_barycentric_coord;
     h.t = x.distance;

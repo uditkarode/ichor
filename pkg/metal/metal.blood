@@ -275,7 +275,8 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         Mtl.set_linked(desc, linked)
         let err: Option<Obj> = .None
         let .Some(p) = Mtl.new_linked_pipeline(obj(dev.raw), desc, 0, .None, mut err) else { fail problem(entry, err) }
-        // A table belongs to one pipeline and holds the frame block that its function reads, so there is one for each block.
+        // A table belongs to one pipeline and holds the frame block that its function reads. So there is one for each block, and
+        // `dispatch` finds those of a frame at the offset of its block.
         let handles: Vec<u32> = std.Vec.filled(frames.size / 4, 0u32)
         let table_desc = Mtl.new(Mtl.c_table_desc())
         Mtl.set_function_count(table_desc, 1)
@@ -291,6 +292,7 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
                 handles[at + 1] = (Mtl.handle(table) >> 32).to_u32()
             }
         }
+        for o in [list, linked, desc, table_desc] { Mtl.release(o) }
         let tables = raw_buffer(dev, handles.len() * 4, 0)?
         let _ = Mtl.put_words(Mtl.contents(tables), handles, handles.len() * 4)
         ichor.gpu.Pipeline { raw: p.raw, tests: tables.raw }

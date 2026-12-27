@@ -12,7 +12,7 @@ RayDesc ray_desc(float3 origin, float3 dir, float t_min, float t_max) {
 bool hit_of(FRAME, RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q, OUT(Hit) h) {
     h = {};
     if (q.CommittedStatus() != COMMITTED_TRIANGLE_HIT) return false;
-    h.instance = (F.groups[q.CommittedInstanceIndex()] & ~HAS_HOLES) + q.CommittedGeometryIndex();
+    h.instance = F.groups[q.CommittedInstanceIndex()] + q.CommittedGeometryIndex();
     h.primitive = q.CommittedPrimitiveIndex();
     h.bary = q.CommittedTriangleBarycentrics();
     h.t = q.CommittedRayT();
@@ -31,7 +31,7 @@ bool query_holes(FRAME, RayDesc r, uint mask, uint flags, bool light, OUT(Hit) h
     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
     q.TraceRayInline(F.accel, flags, mask, r);
     while (q.Proceed()) {
-        uint instance = (F.groups[q.CandidateInstanceIndex()] & ~HAS_HOLES) + q.CandidateGeometryIndex();
+        uint instance = F.groups[q.CandidateInstanceIndex()] + q.CandidateGeometryIndex();
         if (alpha_stops(F, instance, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateTriangleRayT(), light)) q.CommitNonOpaqueTriangleHit();
     }
     return hit_of(F, q, h);
