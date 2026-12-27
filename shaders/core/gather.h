@@ -170,7 +170,7 @@ float3 tame(FRAME, float3 c) {
     return m > limit ? c * (limit / m) : c;
 }
 
-// Light at a surface that the cache does not know, the sun apart: a lamp, and a path that ends where the cache knows more.
+// Light at a surface that the cache has no entry for, the sun apart: a lamp, and a path that ends where the cache has one.
 // What the path meets counts for the light it gives back, since the lamps are asked for theirs at each surface.
 #define EXPLORE_BOUNCES 3
 float3 explore(FRAME, float3 p, float3 n, INOUT(uint) rng, OUT(float3) sun) {

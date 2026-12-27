@@ -83,7 +83,8 @@ KERNEL_HOLES(primary) {
     x.ng = x.n = x.diffuse = x.f0 = 0u;
     float gone = 0.0f;
     float3 diffuse = float3(0.0f), specular = float3(0.0f), n = -r.dir;
-    float roughness = 1.0f, depth = 0.0f;
+    // `settled` is the share of a pixel that the denoiser leaves as it is.
+    float roughness = 1.0f, depth = 0.0f, settled = 0.0f;
     float2 before;
     // Whether something is there, and whether it is solid glass, for which `look_through_glass` does the rest.
     bool found = false, solid = false;
@@ -181,6 +182,8 @@ KERNEL_HOLES(primary) {
             // that the exposure aims for.
             diffuse += s.emissive * (F.state[0].exposure / 0.18f);
             diffuse /= max(max3(diffuse), 1.0f);
+            // Light that is given off has no noise. The denoiser would blend small lamps, and smear a pattern that moves.
+            if ((s.flags & MATERIAL_RUNS) != 0u) settled = 1.0f;
         }
         break;
     }
@@ -216,7 +219,7 @@ KERNEL_HOLES(primary) {
     tex_write(F.normal_out, px, float4(n, 0.0f));
     // MetalFX leaves blotches on surfaces whose roughness is close to one.
     tex_write(F.roughness_out, px, float4(F.own_denoiser == 0u && found ? min(roughness, 0.5f) : roughness));
-    tex_write(F.settled_out, px, float4(0.0f));
+    tex_write(F.settled_out, px, float4(settled));
     tex_write(F.diffuse_out, px, float4(diffuse * through, 1.0f));
     tex_write(F.specular_out, px, float4(specular * through, 1.0f));
 }
