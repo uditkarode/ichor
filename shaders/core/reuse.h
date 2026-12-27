@@ -15,6 +15,35 @@ Brdf pixel_brdf(Pixel x, float3 v) {
 float pixel_roughness(Pixel x) { return float(x.f0 >> 24) / 255.0f; }
 
 uint path_count(Reservoir r) { return r.flags >> 16; }
+uint tag_count(uint tag) { return (tag >> 5) & 63u; }
+uint tag_id(uint tag) { return (tag >> 11) & 1023u; }
+
+// `u` is a random number, for rounding.
+Path pack_path(Reservoir r, float u) {
+    uint pdf = r.light_pdf > 0.0f ? uint(clamp((log2(r.light_pdf) + 32.0f) * 32.0f + 1.5f, 1.0f, 2047.0f)) : 0u;
+    Path m;
+    m.p = r.p;
+    m.n = r.n;
+    m.light = r.light;
+    m.color = pack_signed_light(r.color, u);
+    m.weight = r.weight;
+    m.tag = (r.flags & 31u) | (min(r.flags >> 16, 63u) << 5) | ((r.id & 1023u) << 11) | (pdf << 21);
+    return m;
+}
+Reservoir unpack_path(Path m) {
+    uint pdf = m.tag >> 21;
+    Reservoir r;
+    r.p = m.p;
+    r.n = m.n;
+    r.light = m.light;
+    r.light_pdf = pdf != 0u ? exp2((float(pdf) - 1.0f) / 32.0f - 32.0f) : 0.0f;
+    r.id = tag_id(m.tag);
+    r.flags = (m.tag & 31u) | (tag_count(m.tag) << 16);
+    r.weight = m.weight;
+    r.color = unpack_signed_light(m.color);
+    return r;
+}
+
 Reservoir no_path() {
     Reservoir r;
     r.p = float3(0.0f);
@@ -24,7 +53,6 @@ Reservoir no_path() {
     r.flags = 0u;
     r.weight = 0.0f;
     r.color = float3(0.0f);
-    r.pad0 = r.pad1 = 0u;
     return r;
 }
 
@@ -111,9 +139,9 @@ float compatibility(Pixel a, Pixel b) {
 #define SAME_PLACE 0.6f
 
 // The number of paths that the past of a pixel is worth. Where neighbors hold copies of one path, that is few.
-float history_worth(FRAME, uint at, Reservoir q) {
+float history_worth(FRAME, uint at, uint count) {
     float copies = tex_read(F.copies, uint2(at % uint(F.size.x), at / uint(F.size.x))).x;
-    return min(float(path_count(q)), mix(MOST_PATHS, 1.0f, pow(copies, 0.3f)));
+    return min(float(count), mix(MOST_PATHS, 1.0f, pow(copies, 0.3f)));
 }
 
 // Whether a pixel gets new paths in this frame. Where the past is worth a lot, every other frame is enough.
@@ -122,5 +150,5 @@ bool paths_are_due(FRAME, uint2 px, Pixel x, float2 motion) {
     float2 p = pixel_before(F, px, motion);
     if (any(p < 0.0f) || any(p >= F.size)) return true;
     uint j = pixel_index(F, uint2(p));
-    return compatibility(x, F.pixels_before[j]) < SAME_PLACE || history_worth(F, j, F.paths_before[j]) < MOST_PATHS * 0.4f;
+    return compatibility(x, F.pixels_before[j]) < SAME_PLACE || history_worth(F, j, tag_count(F.paths_before[j].tag)) < MOST_PATHS * 0.4f;
 }

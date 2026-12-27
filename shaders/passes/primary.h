@@ -74,7 +74,7 @@ KERNEL(primary) {
     float2 now = (float2(px) + 0.5f + F.jitter) / F.size;
     F.pixels[at] = x;
     F.through[at] = pack_color(through, 0.0f);
-    F.paths[at] = no_path();
+    F.paths[at] = pack_path(no_path(), 0.0f);
     if (!found) tex_write(F.specular_distance_out, px, float4(0.0f));
     else if (paths_are_due(F, px, x, before - now)) list_add(F, LIST_PATHS, at);
     tex_write(F.base_out, px, float4(base, 1.0f));

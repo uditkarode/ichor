@@ -38,12 +38,12 @@ KERNEL_LINE(find_lamps) {
             r.color = light * (sum / luminance(light));
         } else r = no_path();
     }
-    F.paths[at] = r;
+    F.paths[at] = pack_path(r, random(rng));
 }
 
 // Lets a new path compete with the ones that the pixel has, and settles the pixel's choice.
 void add_path(FRAME, uint at, Pixel x, float3 v, Brdf m, Reservoir c, float pdf, INOUT(uint) rng) {
-    Reservoir r = F.paths[at];
+    Reservoir r = unpack_path(F.paths[at]);
     Leg leg;
     float total = r.weight;
     float3 color = float3(r.color), chosen = path_light(F, x, v, m, r, leg), f = float3(0.0f);
@@ -55,11 +55,11 @@ void add_path(FRAME, uint at, Pixel x, float3 v, Brdf m, Reservoir c, float pdf,
         if (random(rng) * total < w) { r = c; chosen = f; }
     }
     float value = luminance(chosen);
-    r.id = max(rng, 1u);
+    r.id = max(rng >> 22, 1u);
     r.weight = value > 0.0f ? total / value : 0.0f;
     r.flags = (r.flags & 0xffffu) | (1u << 16);
     r.color = color;
-    F.paths[at] = r;
+    F.paths[at] = pack_path(r, random(rng));
 }
 
 Reservoir path_of(float3 p, uint n, float3 light, float light_pdf, uint flags) {
@@ -175,11 +175,11 @@ KERNEL(pick_before) {
 }
 
 // Whether a path could go on from a surface: it exists, may move, leaves on the right side, and nothing is in the way.
-bool path_open_from(FRAME, Pixel x, Reservoir r) {
-    if ((r.flags & (PATH_EXISTS | PATH_FIXED)) != PATH_EXISTS) return false;
-    float3 dir = r.p;
+bool path_open_from(FRAME, Pixel x, float3 to, uint flags) {
+    if ((flags & (PATH_EXISTS | PATH_FIXED)) != PATH_EXISTS) return false;
+    float3 dir = to;
     float far_ = 1e6f;
-    if ((r.flags & PATH_SKY) == 0u) {
+    if ((flags & PATH_SKY) == 0u) {
         dir -= float3(x.p);
         far_ = length(dir);
         dir /= max(far_, 1e-6f);
@@ -191,20 +191,20 @@ bool path_open_from(FRAME, Pixel x, Reservoir r) {
 KERNEL_LINE(look_before) {
     if (px.x >= F.lists[LIST_LOOK].count) return;
     uint at = list_get(F, LIST_LOOK, px.x), from = F.past[at], open = 0u;
-    if (path_open_from(F, F.pixels[at], F.paths_before[from])) open |= PAST_OPEN_HERE;
-    if (path_open_from(F, F.pixels_before[from], F.paths[at])) open |= PAST_OPEN_THERE;
+    if (path_open_from(F, F.pixels[at], F.paths_before[from].p, F.paths_before[from].tag)) open |= PAST_OPEN_HERE;
+    if (path_open_from(F, F.pixels_before[from], F.paths[at].p, F.paths[at].tag)) open |= PAST_OPEN_THERE;
     F.past[at] = from | open;
 }
 
 KERNEL(reuse_before) {
     uint at = pixel_index(F, px), past = F.past[at], from = past & PAST_PIXEL;
-    Reservoir r = F.paths[at];
-    if (from == PAST_PIXEL) { F.paths_shared[at] = r; return; }
+    if (from == PAST_PIXEL) { F.paths_shared[at] = F.paths[at]; return; }
+    Reservoir r = unpack_path(F.paths[at]);
     uint rng = random_seed(px, F.frame, 42u);
     Pixel x = F.pixels[at];
 
     Pixel y = F.pixels_before[from];
-    Reservoir q = F.paths_before[from];
+    Reservoir q = unpack_path(F.paths_before[from]);
     float3 v = normalize(F.camera_position - float3(x.p)), vy = normalize(F.camera_position_before - float3(y.p));
     Brdf m = pixel_brdf(x, v), my = pixel_brdf(y, vy);
     Leg lx, ly;
@@ -214,7 +214,7 @@ KERNEL(reuse_before) {
     float3 yx = path_shift(F, x, v, m, q, ly, (past & PAST_OPEN_HERE) != 0u && may_connect(y, vy, q.flags, ly.pdf, ly.g, bend), bend, jyx);
     float3 xy = path_shift(F, y, vy, my, r, lx, (past & PAST_OPEN_THERE) != 0u && may_connect(x, v, r.flags, lx.pdf, lx.g, bend), bend, jxy);
 
-    float mx = float(path_count(r)), mq = history_worth(F, from, q);
+    float mx = float(path_count(r)), mq = history_worth(F, from, path_count(q));
     float a = luminance(xx), b = luminance(xy) * jxy, c = luminance(yy), d = luminance(yx) * jyx;
     float share_x = a > 0.0f ? mx * a / (mx * a + mq * b) : 0.0f, share_y = c > 0.0f ? mq * c / (mq * c + mx * d) : 0.0f;
 
@@ -230,7 +230,7 @@ KERNEL(reuse_before) {
     o.flags = (o.flags & 0xffffu) | (uint(mx + mq + 0.5f) << 16);
     o.color = finite_or_same(color, float3(r.color));
     if (!(o.weight < 1e18f)) o.weight = 0.0f;
-    F.paths_shared[at] = o;
+    F.paths_shared[at] = pack_path(o, random(rng));
 }
 
 // The pixel that shares paths with this one. It names this one in return.
@@ -257,9 +257,9 @@ uint partner(FRAME, uint2 px, uint k) {
 KERNEL(share_paths) {
     uint at = pixel_index(F, px), slot = at * (PAIRS + 1u);
     Pixel x = F.pixels[at];
-    Reservoir r = F.paths_shared[at];
+    Reservoir r = unpack_path(F.paths_shared[at]);
     Shift none;
-    none.light = float3(0.0f);
+    none.light = 0u;
     none.jacobian = -1.0f;
     Leg leg;
     leg.g = 1.0f;
@@ -267,7 +267,7 @@ KERNEL(share_paths) {
     Shift own = none;
     if (x.t >= 0.0f) {
         float3 v = normalize(F.camera_position - float3(x.p));
-        own.light = path_light(F, x, v, pixel_brdf(x, v), r, leg);
+        own.light = pack_light(path_light(F, x, v, pixel_brdf(x, v), r, leg));
         may = may_connect(x, v, r.flags, leg.pdf, leg.g, BEND_FAR);
     }
     F.shifts[slot] = own;
@@ -275,14 +275,15 @@ KERNEL(share_paths) {
         Shift s = none;
         uint j = x.t >= 0.0f ? partner(F, px, k) : NO_HIT;
         // Where both have long pasts, one partner is enough.
-        if (k > 0u && j != NO_HIT && min(path_count(r), path_count(F.paths_shared[j])) >= RICH_PATHS) j = NO_HIT;
+        if (k > 0u && j != NO_HIT && min(path_count(r), tag_count(F.paths_shared[j].tag)) >= RICH_PATHS) j = NO_HIT;
         if (j != NO_HIT && j != at) {
             Pixel y = F.pixels[j];
             if (compatibility(x, y) > 0.05f) {
                 float3 vy = normalize(F.camera_position - float3(y.p));
                 float jacobian;
-                s.light = path_shift(F, y, vy, pixel_brdf(y, vy), r, leg, may, BEND_FAR, jacobian);
-                if (jacobian > 0.0f && !path_open_from(F, y, r)) { s.light = float3(0.0f); jacobian = 0.0f; }
+                float3 light = path_shift(F, y, vy, pixel_brdf(y, vy), r, leg, may, BEND_FAR, jacobian);
+                if (jacobian > 0.0f && !path_open_from(F, y, r.p, r.flags)) { light = float3(0.0f); jacobian = 0.0f; }
+                s.light = pack_light(light);
                 s.jacobian = jacobian;
             }
         }
@@ -293,25 +294,25 @@ KERNEL(share_paths) {
 KERNEL(merge_paths) {
     uint at = pixel_index(F, px), slot = at * (PAIRS + 1u);
     Pixel x = F.pixels[at];
-    Reservoir r = F.paths_shared[at];
-    if (x.t < 0.0f) { F.paths[at] = r; return; }
+    if (x.t < 0.0f) { F.paths[at] = F.paths_shared[at]; return; }
     uint rng = random_seed(px, F.frame, 51u), js[PAIRS];
     float others = 0.0f;
     for (uint k = 0u; k < PAIRS; k++) {
         js[k] = F.shifts[slot + 1u + k].jacobian >= 0.0f ? partner(F, px, k) : NO_HIT;
-        if (js[k] != NO_HIT) others += float(path_count(F.paths_shared[js[k]]));
+        if (js[k] != NO_HIT) others += float(tag_count(F.paths_shared[js[k]].tag));
     }
-    if (others == 0.0f) { F.paths[at] = r; return; }
+    if (others == 0.0f) { F.paths[at] = F.paths_shared[at]; return; }
+    Reservoir r = unpack_path(F.paths_shared[at]);
 
-    float3 xx = F.shifts[slot].light, v = normalize(F.camera_position - float3(x.p)), white = pixel_white(x, v);
+    float3 xx = unpack_light(F.shifts[slot].light), v = normalize(F.camera_position - float3(x.p)), white = pixel_white(x, v);
     float mx = float(path_count(r)), a = luminance(xx), total = 0.0f, keep = 0.0f, value = 0.0f;
     float3 color = float3(r.color) * mx;
     Reservoir o = r;
     for (uint k = 0u; k < PAIRS; k++) {
         if (js[k] == NO_HIT) continue;
-        Reservoir q = F.paths_shared[js[k]];
+        Reservoir q = unpack_path(F.paths_shared[js[k]]);
         Shift to = F.shifts[slot + 1u + k], back = F.shifts[js[k] * (PAIRS + 1u) + 1u + k];
-        float3 yy = F.shifts[js[k] * (PAIRS + 1u)].light, yx = back.light, xy = to.light;
+        float3 yy = unpack_light(F.shifts[js[k] * (PAIRS + 1u)].light), yx = unpack_light(back.light), xy = unpack_light(to.light);
         float mq = float(path_count(q)), part = mq / others;
         float b = luminance(xy) * to.jacobian, c = luminance(yy), d = luminance(yx) * back.jacobian;
         // Pairwise weights: this pixel is compared with one partner at a time, as if that one held all the others' paths.
@@ -330,20 +331,20 @@ KERNEL(merge_paths) {
     if (w > 0.0f && random(rng) * total < w) { o = r; value = a; }
     o.weight = value > 0.0f ? total / value : 0.0f;
     if (!(o.weight < 1e18f)) o.weight = 0.0f;
-    o.flags = (o.flags & 0xffffu) | (uint(min(mx + others, 200.0f)) << 16);
+    o.flags = (o.flags & 0xffffu) | (uint(mx + others) << 16);
     o.color = finite_or_same(color / (mx + others), float3(r.color));
-    F.paths[at] = o;
+    F.paths[at] = pack_path(o, random(rng));
 }
 
 // How many of the pixels around each one hold the same path. Many copies mean that the past is not to be trusted much.
 KERNEL(count_copies) {
-    uint id = F.paths[pixel_index(F, px)].id, same = 0u;
+    uint id = tag_id(F.paths[pixel_index(F, px)].tag), same = 0u;
     int2 size = int2(F.size);
     for (int y = -8; y <= 8; y += 4) {
         for (int x = -8; x <= 8; x += 4) {
             int2 p = int2(px) + int2(x, y);
             if ((x == 0 && y == 0) || p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y) continue;
-            if (F.paths[pixel_index(F, uint2(p))].id == id) same++;
+            if (tag_id(F.paths[pixel_index(F, uint2(p))].tag) == id) same++;
         }
     }
     tex_write(F.copies_out, px, float4(float(same) / 24.0f));

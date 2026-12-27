@@ -62,8 +62,8 @@ priv const CACHE_SHORTEST: u32 = 24
 priv const CACHE_LONGEST: u32 = 1024
 priv const CACHE_SAMPLES: u32 = 4
 priv const PIXEL_BYTES: u64 = 32
-priv const PATH_BYTES: u64 = 64
-priv const SHIFT_BYTES: u64 = 16
+priv const PATH_BYTES: u64 = 32
+priv const SHIFT_BYTES: u64 = 8
 /// As in `shaders/passes/paths.h`.
 priv const PAIRS: u64 = 2
 /// Different sizes, so that the tables do not repeat together.
@@ -239,9 +239,9 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("uint", "histogram", s.histogram)
     b.buffer("Pixel", "pixels", s.pixels[now])
     b.buffer("Pixel", "pixels_before", s.pixels[1 - now])
-    b.buffer("Reservoir", "paths", s.paths[now])
-    b.buffer("Reservoir", "paths_before", s.paths[1 - now])
-    b.buffer("Reservoir", "paths_shared", s.paths_shared)
+    b.buffer("Path", "paths", s.paths[now])
+    b.buffer("Path", "paths_before", s.paths[1 - now])
+    b.buffer("Path", "paths_shared", s.paths_shared)
     b.buffer("Shift", "shifts", s.shifts)
     b.buffer("uint", "through", s.through)
     b.buffer("List", "lists", s.lists)

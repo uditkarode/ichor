@@ -112,7 +112,7 @@ struct Pixel {
 // A path that stands for all the paths of a pixel. It leaves the pixel's surface, meets `p` and brings `light` from there.
 struct Reservoir {
     // The end of the path's first leg, or its direction when it leaves the scene.
-    packed_float3 p;
+    float3 p;
     uint n;
     uint light;
     // The chance per area to pick `p` as a light, or zero when it is none.
@@ -123,12 +123,15 @@ struct Reservoir {
     uint flags;
     float weight;
     // The light of the pixel as gathered over space and time, after Shi et al. 2026.
-    packed_float3 color;
-    uint pad0, pad1;
+    float3 color;
 };
 
-// What a path of one pixel is worth at its partner.
-struct Shift { packed_float3 light; float jacobian; };
+// A reservoir in memory. `tag` holds, from the lowest bit, the flags in 5 bits, the number of paths in 6, the id in 10, and
+// the logarithm of `light_pdf` in 11.
+struct Path { packed_float3 p; uint n; uint light; uint color; float weight; uint tag; };
+
+// What a path of one pixel is worth at its partner. `light` is packed.
+struct Shift { uint light; float jacobian; };
 
 // A cell of the light cache.
 struct Cell {
