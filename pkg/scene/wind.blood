@@ -1,5 +1,5 @@
 /// What the wind moves: plants, the hems of awnings, strings of lamps and lamps on cords. Everything turns about the place that holds it,
-/// so that no leaf and no cable gets longer.
+/// so that no leaf and no cable gets longer. Bodies without a skeleton, which breathe, move in the same way.
 namespace ichor.scene
 
 /// Words for each vertex that moves on its own, as `Blown` in `shaders/core/types.h`: the point that it turns about, the
@@ -35,6 +35,10 @@ pub struct Swinger {
     /// The instance whose wind it takes, and whether that is the only one.
     pub instance: u32
     pub alone: bool
+    /// For a body: the point between its hips in the space of the mesh. The words of its vertices are then the point that the
+    /// head turns about, the vertex that it copies, the way that the chest widens, how far the back and the head carry the vertex
+    /// along, and the meters that it moves with a breath.
+    pub hips: Option<math.Vec3> = .None
 }
 
 pub struct Windy {
@@ -360,6 +364,67 @@ priv fn Scene.part(s: Scene, i: Instance) -> Part {
     .Still
 }
 
+/// From 0 below `from_` to 1 above `to`, without a kink.
+priv fn ramp(from_: f32, to: f32, x: f32) -> f32 {
+    let u = std.f32.clamp((x - from_) / (to - from_), 0.0, 1.0)
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// How the vertices of someone move who stands or sits, for each of the instances that they are made of, and the point
+/// between their hips.
+priv fn Scene.breathing(s: Scene, instances: [u32]) -> (Vec<Vec<Move>>, math.Vec3) {
+    let all: Vec<Vec<math.Vec3>> = [s.points(s.instances[i.to_u64()]) for i in instances]
+    let low: f32 = 1.0e30
+    let top = math.Vec3.new(0.0, -1.0e30, 0.0)
+    for points in all { for p in points {
+        low = std.f32.min(low, p.y)
+        if p.y > top.y { top = p }
+    } }
+    // Someone who sits is less tall than anyone who stands.
+    let seated = top.y - low < 1.45
+    let level = low + if seated { 0.5 } else { 0.92 * (top.y - low) / 1.75 }
+    let head = math.Vec3.ZERO
+    let of_head: f32 = 0.0
+    let hips = math.Vec3.ZERO
+    let of_hips: f32 = 0.0
+    for points in all { for p in points {
+        let aside = math.Vec3.new(p.x - top.x, 0.0, p.z - top.z).length()
+        if p.y > top.y - 0.22 && aside < 0.2 {
+            head = head.add(p)
+            of_head += 1.0
+        }
+        if (p.y - level).abs() < 0.08 && aside < 0.45 {
+            hips = hips.add(p)
+            of_hips += 1.0
+        }
+    } }
+    head = head.scale(1.0 / std.f32.max(of_head, 1.0))
+    hips = if of_hips > 0.0 { hips.scale(1.0 / of_hips) } else { math.Vec3.new(head.x, level, head.z) }
+    let neck = math.Vec3.new(head.x, top.y - 0.25, head.z)
+    let chest = level + 0.62 * (neck.y - level)
+    let out: Vec<Vec<Move>> = []
+    for points in all {
+        let moves: Vec<Move> = Vec.with_capacity(points.len())
+        for p in points {
+            let u = std.f32.clamp((p.y - level) / std.f32.max(neck.y - level, 0.1), 0.0, 1.0)
+            let spine = hips.lerp(neck, u)
+            let aside = math.Vec3.new(p.x - spine.x, 0.0, p.z - spine.z)
+            let wide = aside.length()
+            let from_head = math.Vec3.new(p.x - head.x, 0.0, p.z - head.z).length()
+            let high = (p.y - chest) / 0.16
+            moves.push(Move {
+                pivot: neck
+                way: aside.normalize_or_zero()
+                swing: ramp(level, level + 0.3, p.y)
+                pace: ramp(neck.y - 0.05, neck.y + 0.06, p.y) * (1.0 - ramp(0.16, 0.24, from_head))
+                begin: 0.0035 * std.f32.exp(-high * high) * (1.0 - ramp(0.2, 0.3, wide))
+            })
+        }
+        out.push(moves)
+    }
+    (out, hips)
+}
+
 /// Finds what the wind moves, and gives each mesh whose vertices move on their own a copy of them. This has to come after
 /// everything else that adds vertices.
 pub fn Scene.find_windy(mut s: Scene) -> Windy {
@@ -370,6 +435,22 @@ pub fn Scene.find_windy(mut s: Scene) -> Windy {
     for i in 0..s.instances.len() { if !s.meshes[s.instances[i].mesh.to_u64()].proxy { parts_of[s.instances[i].object.to_u64()].push(i.to_u32()) } }
     let done: Map<u32, u64> = Map.new()
     for object in parts_of {
+        if object.len() > 0 && s.objects[s.instances[object[0].to_u64()].object.to_u64()].alive {
+            let (moves, hips) = s.breathing(object)
+            for n in 0..object.len() {
+                let i = object[n].to_u64()
+                let mesh = s.instances[i].mesh
+                if !done.contains(mesh) {
+                    let b = s.add_blown(mut w, object[n], moves[n], false)
+                    b.hips = .Some(s.instances[i].to_world.inverse().transform_point3(hips))
+                    done.insert(mesh, w.blown.len())
+                    w.blown.push(b)
+                }
+                s.instances[i].mesh = w.blown[done.lookup(mesh) ?? 0].mesh
+            }
+            w.swingers.push(Swinger { instances: [i for i in object], root: math.Vec3.ZERO, axis: math.Vec3.ZERO, reach: 0.0, lean: 0.0, swing: 0.0, pace: 0.0 })
+            continue
+        }
         let kinds: Vec<Part> = [part[i.to_u64()] for i in object]
         if kinds.contains(.String) {
             if s.string_of(object) is .Some(b) { w.swingers.push(b) }
@@ -491,6 +572,23 @@ test "gusts pass by with the wind and keep their mean" {
     let here = math.Vec3.new(3.0, 0.0, 5.0)
     let way = math.Vec3.new(7.0, 0.0, -2.0)
     assert (gust(here, math.Vec3.ZERO, 0.0, 1.0) - gust(here.add(way), way, 0.0, 1.0)).abs() < 1.0e-4
+}
+
+test "a body turns about its hips and neck, and its feet stay" {
+    let s = Scene.new()
+    let cloth = s.add_material("cloth", Material {})
+    let object = s.add_object("someone", false)
+    s.objects[object.to_u64()].alive = true
+    for (y, size) in [(0.1f32, 0.1f32), (0.9, 0.14), (1.2, 0.15), (1.65, 0.1)] {
+        let mesh = s.add_box(math.Vec3.splat(size), cloth)
+        s.instances.push(Instance { mesh, object, to_world: math.Transform.from_translation(math.Vec3.new(2.0, y, 3.0)) })
+    }
+    let (moves, hips) = s.breathing([0, 1, 2, 3])
+    assert (hips.x - 2.0).abs() < 0.05 && hips.y > 0.7 && hips.y < 1.1
+    assert moves[0].view_of().all({ m => m.swing == 0.0 && m.pace == 0.0 })
+    assert moves[3].view_of().all({ m => m.swing > 0.9 && m.pivot.y < 1.6 })
+    assert moves[3].view_of().any({ m => m.pace > 0.9 })
+    assert moves[2].view_of().any({ m => m.begin > 0.0005 })
 }
 
 test "a swinger leans with the wind, keeps its root and its lengths, and rests without wind" {

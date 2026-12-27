@@ -377,13 +377,18 @@ pub fn World.settle_wind(mut w: World, mut b: Bending, c: Camera, aspect: f32, w
         }
         let rest: u64 = 1
         while rest < LONGEST_REST && near > EACH_FRAME_UP_TO * wind.length() * rest.to_f32() { rest *= 2 }
-        let due = w.leafy[i].stale || (!still && !(calm && w.calm) && (w.turns + i) % rest == 0)
+        let body = w.leafy[i].parts[0].hips is .Some
+        if body {
+            // Bodies move so slowly that one can hardly tell when they rest in between.
+            rest = if near < 10.0 { 8 } else { 32 }
+        }
+        let due = w.leafy[i].stale || (!still && (body || !(calm && w.calm)) && (w.turns + i) % rest == 0)
         if due {
             for p in w.leafy[i].parts { b.blown.push(p) }
             b.meshes.push(w.leafy[i].mesh)
         } else if w.leafy[i].moved { for p in w.leafy[i].parts { b.held.push((p.first, p.vertices)) } }
         w.leafy[i].moved = due
-        w.leafy[i].stale = calm != w.calm && !due
+        w.leafy[i].stale = !body && calm != w.calm && !due
     }
     w.calm = calm
     w.turns += 1
