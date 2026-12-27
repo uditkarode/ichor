@@ -93,7 +93,7 @@ struct Brdf {
     float specular_chance;
     // The chance of the other side to be sampled for the diffuse layer.
     float back;
-    // Then `n` is the way that hair runs and `f0` its color.
+    // Then `n` is the way that hair runs, `f0` its color, and `alpha` how much wider its cones are than those of one fiber.
     bool hair;
     // Zero for a plain diffuse layer. Otherwise what light that bounces inside of a matte one adds, before the light's angle.
     float matte;
@@ -115,7 +115,7 @@ Brdf make_brdf(float3 n, float3 nd, float3 v, float3 diffuse, float3 f0, float r
     m.hair = (flags & MATERIAL_HAIR) != 0u;
     if (m.hair) {
         m.nov = 1.0f;
-        m.alpha = 1.0f;
+        m.alpha = max(roughness / HAIR_ROUGHNESS, 1.0f);
         m.f0 = f0;
         m.gain = float3(1.0f);
         m.diffuse = m.through = diffuse * 0.9f;
@@ -152,7 +152,7 @@ float hair_spread(float3 n, float3 l) { return (1.0f + dot(n, l)) * (0.25f * INV
 float3 brdf_eval(Brdf m, float3 v, float3 l, OUT(float) pdf) {
     if (m.hair) {
         float shine, spread = hair_spread(m.nd, l);
-        float3 f = hair_mirrors(m.n, m.f0, v, l, shine) + m.diffuse * spread;
+        float3 f = hair_mirrors(m.n, m.f0, m.alpha, v, l, shine) + m.diffuse * spread;
         pdf = mix(spread, shine, m.specular_chance);
         return f;
     }
@@ -171,7 +171,7 @@ float3 brdf_eval(Brdf m, float3 v, float3 l, OUT(float) pdf) {
 float3 brdf_eval_layer(Brdf m, float3 v, float3 l, bool specular, OUT(float) pdf) {
     if (m.hair) {
         float3 f;
-        if (specular) f = hair_mirrors(m.n, m.f0, v, l, pdf);
+        if (specular) f = hair_mirrors(m.n, m.f0, m.alpha, v, l, pdf);
         else { pdf = hair_spread(m.nd, l); f = m.diffuse * pdf; }
         pdf *= specular ? m.specular_chance : 1.0f - m.specular_chance;
         return f;
@@ -189,7 +189,7 @@ float3 brdf_eval_layer(Brdf m, float3 v, float3 l, bool specular, OUT(float) pdf
     return (nol > 0.0f ? m.diffuse * matte_share(m, v, l) : m.through) * under;
 }
 float3 brdf_direction(Brdf m, float3 v, float3 u, bool specular) {
-    if (m.hair && specular) return hair_direction(m.n, m.f0, v, u);
+    if (m.hair && specular) return hair_direction(m.n, m.f0, m.alpha, v, u);
     float3 t, b;
     basis(specular ? m.n : m.nd, t, b);
     if (specular) {

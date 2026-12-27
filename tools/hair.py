@@ -38,8 +38,8 @@ MOST_STRANDS = 12000
 # combed out of the face. At 0.3 it falls into it, as a fringe does. Hair that `bends` hangs on more bones than that of the
 # head.
 STYLES = {
-    "cropped": dict(way="whorl", dense=108000, points=4, long=0.018, short=0.010, lift=0.010, wide=0.0013, locks=0.011, clump=0.45, mess=0.35, stand=0.75, uneven=0.5),
-    "short": dict(way="whorl", dense=69000, points=7, long=0.050, short=0.028, lift=0.015, wide=0.0013, locks=0.019, clump=0.9, mess=0.36, stand=0.5, uneven=0.75),
+    "cropped": dict(way="whorl", dense=108000, points=4, long=0.018, short=0.010, lift=0.010, wide=0.0013, locks=0.011, clump=0.35, mess=0.22, stand=0.75, uneven=0.35),
+    "short": dict(way="whorl", dense=69000, points=7, long=0.050, short=0.028, lift=0.015, wide=0.0013, locks=0.019, clump=0.8, mess=0.25, stand=0.5, uneven=0.55),
     "brushed": dict(way="back", dense=73000, points=8, long=0.055, short=0.012, lift=0.026, wide=0.0013, locks=0.017, clump=0.86, mess=0.22, stand=0.6, uneven=0.6),
     "straight": dict(way="down", dense=28000, points=11, long=0.20, short=0.20, lift=0.012, wide=0.0014, locks=0.024, clump=0.9, mess=0.15, stand=0.25, uneven=0.8, loose=0.06, back=2.0, bends=True),
     "wavy": dict(way="down", dense=22000, points=14, long=0.16, short=0.16, lift=0.012, wide=0.0015, locks=0.022, clump=0.88, mess=0.14, stand=0.3, uneven=0.7, loose=0.05, wave=(0.006, 0.055), back=2.0, bends=True),
@@ -77,7 +77,7 @@ SCANS = {
     "Female_Scan_black": ("straight", dict(mess=0.08, loose=0.03, uneven=0.6)),
     "Female_Scan_blond": ("short", {}),
     "Female_Scan_bun": ("wavy", {}),
-    "Female_Scan_green": ("wavy", dict(wave=(0.004, 0.08))),
+    "Female_Scan_green": ("wavy", dict(clump=0.7, mess=0.08, uneven=0.5, wave=(0.002, 0.10))),
     "Female_Scan_hat": ("straight", dict(back=0.35)),
     "Female_Scan_lady": ("short", {}),
     "Female_Scan_long": ("straight", dict(mess=0.08, loose=0.03, uneven=0.6)),
@@ -87,7 +87,7 @@ SCANS = {
     "Male_Scan_back": ("cropped", dict(way="back", long=0.030, short=0.012)),
     "Male_Scan_gray": ("cropped", dict(way="back", long=0.030, short=0.012)),
     "Male_Scan_puffer": ("cropped", dict(way="back", long=0.030, short=0.012)),
-    "Male_Scan_shirt": ("short", dict(way="back", long=0.040, short=0.014, lift=0.018)),
+    "Male_Scan_shirt": ("brushed", dict(long=0.045, short=0.013, lift=0.015, clump=0.6, mess=0.10, uneven=0.3, follow=0.4)),
 }
 
 
