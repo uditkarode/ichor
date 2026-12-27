@@ -1135,7 +1135,7 @@ priv fn light_jumps(a: Look, b: Look) -> bool {
 
 priv fn light_differs(a: Look, b: Look) -> bool { sky_differs(a, b) || a.emission != b.emission || a.warmth != b.warmth || a.clouds != b.clouds }
 
-/// Brings the sky up to date, and what the frame needs to know about it.
+/// Brings the sky up to date, and the values of it that the frame reads.
 priv fn Renderer.steps_sky(mut r: Renderer, w: Work, fresh: bool) needs { ichor.gpu.Gpu } {
     if r.sky_is_old() { r.draw_sky(w) }
     if r.look.clouds > 0.0 {
@@ -1380,7 +1380,7 @@ pub fn Renderer.prepare_between(mut r: Renderer) -> Option<str> needs { ichor.gp
 
 /// Makes up the picture halfway between this frame and the last.
 priv fn Renderer.make_up_between(mut r: Renderer, w: Work, seconds: f32) needs { ichor.gpu.Gpu } {
-    // It learns from frames in a row. After a gap it starts anew, with a picture that nobody should see.
+    // The interpolator needs frames in a row. After a gap it starts anew, and its first picture must not be shown.
     let follows = match r.pictured { .Some(n) => n + 1 == r.frame, .None => false } && match r.made_for { .Some(n) => n + 1 == r.frame, .None => false }
     r.made_for = .Some(r.frame)
     let now = (r.frame % 2).to_u64()

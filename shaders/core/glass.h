@@ -122,8 +122,8 @@ float3 coat_direction(Surface s, float3 dir, float3 n, float2 u) {
 struct GlassView { float3 light, diffuse, specular; };
 
 // Light that a surface sends back along a ray that has come so far, with what is known of the light around it. Few other paths
-// come to things in and under glass. Where the light cache knows nothing yet, and with `ask`, a lamp and what lies one step
-// further tell about it, and the cache gets to know that. `shaded` is for the light that glasses keep from it.
+// come to things in and under glass. Where the light cache has no entry yet, and with `ask`, the light comes from a lamp
+// and from one step further, and is added to the cache. `shaded` is for the light that glasses keep from it.
 float3 light_off(FRAME, Bounce s, float3 dir, float gone, bool ask, bool shaded, INOUT(uint) rng) {
     pick_side(s, rng);
     float3 all, sunless, sun = sun_shadowed(F, s.p, s.n, s.ng, rng);

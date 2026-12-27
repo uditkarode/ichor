@@ -220,8 +220,8 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     bool matte = is_worn(m) ? skin < 0.5f : rough >= 0.75f && max3(s.f0) < 0.1f && (m.flags & (MATERIAL_PERSON | MATERIAL_FOLIAGE | MATERIAL_HAIR)) == 0u;
     s.relief = 0.0f;
 
-    // Both normals turn to the side that is seen.
-    if (dot(n, s.ng) < 0.0f) n = -n;
+    // Both normals turn to the side that is seen. That of a strand points out of the hair, whichever way its ribbon lies.
+    if (dot(n, s.ng) < 0.0f && (m.flags & MATERIAL_STRANDS) == 0u) n = -n;
     s.smooth_ = n;
     if ((m.flags & MATERIAL_PERSON) != 0u) s.ng = n;
     if (m.normal_texture != NO_TEXTURE) {
@@ -281,8 +281,9 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         s.light = i.first_light + h.primitive;
     }
     s.strand = (m.flags & MATERIAL_STRANDS) != 0u ? normalize(t) : float3(0.0f);
-    // The texture has the color of hair on the whole, with the light in it that single fibers mirror.
-    if ((m.flags & MATERIAL_STRANDS) != 0u) s.diffuse = max(s.diffuse - float3(0.6f * HAIR_F0), s.diffuse * 0.3f);
+    // The texture has the color of hair on the whole, with the light in it that single fibers mirror. Some of the rest goes
+    // on into the hair, as `hair_spread` says, and does not come back.
+    if ((m.flags & MATERIAL_STRANDS) != 0u) s.diffuse = min(max(s.diffuse - float3(0.6f * HAIR_F0), s.diffuse * 0.3f) * 1.4f, float3(0.95f));
     if (m.strand_texture != NO_TEXTURE && fp.width == 0.0f && skin < 0.5f) {
         float2 x = texture_rgb(F, m.strand_texture, at).xy * 2.0f - 1.0f;
         float clear_ = length(x);
@@ -302,6 +303,8 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
             s.strand = normalize(s.strand + s.smooth_ * (clamp(apart * 0.25f, -0.3f, 0.3f) + (clear_ < 0.75f ? 1.4f : 0.0f)));
         }
     }
+    // A pixel that is wider than a wisp shows strands that lean different ways.
+    if (dot(s.strand, s.strand) > 0.0f) s.roughness = HAIR_ROUGHNESS * sqrt(1.0f + sq(saturate(100.0f * (fp.width > 0.0f ? fp.width : min(length(fp.dx), length(fp.dy))))));
     s.stone = no_stone();
     if (m.stones != NO_TEXTURE) s.stone = stone_at(F, m.stones, at.uv, 0.5f * log2(max(at.density, 1e-12f)) + log2(s.wide));
     if ((m.flags & MATERIAL_CLOTH) != 0u) s.diffuse *= 1.0f - CLOTH_PASSES;

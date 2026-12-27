@@ -4,7 +4,8 @@
 # ///
 """Builds a sidewalk café in the Rue Saint-Honoré in Paris on an autumn afternoon, in assets/honore.
 
-Run it with: uv run tools/honore.py, after tools/people.py and tools/props.py
+Run it with: uv run tools/honore.py, after tools/people.py, tools/props.py, tools/scan_maps.py and tools/scans.py
+It makes the guests with tools/seated.py.
 Then: build/ichor serve scene=assets/honore/honore.gltf size=1620x1080
 
 Places are in meters. The street runs along -z, x goes to the right and y up. The camera is above the origin. The front of
@@ -459,18 +460,19 @@ def other_houses(b):
     side = Frame((2.45, 0, 14.0), CAFE.along, CAFE.out)
     right = lambda z, x: Frame((x, 0, z), (0, 0, -1), (-1, 0, 0))
     plain_house(b, right(-44.0, -0.42), 29.0, 6, rng, stone="stone_sun", height=3.4, glass=True)
-    # A sunny front for the shop windows that look this way. They see it from so far to the side that its bays have to be wide.
+    # A sunny front that the shop windows facing this way mirror. They show it from so far to the side that its bays have to be
+    # wide.
     start, end = np.array([176.0, 0, 107.0]), np.array([35.6, 0, -1.9])
     way = unit(end - start)
     arcade_house(b, start, np.degrees(np.arctan2(way[0], -way[2])) % 360, np.linalg.norm(end - start), size=0.8, width=11.5, depth=1.5, open_=0.41, rise=1.3, stone="stone_front")
     arcade_house(b, (-0.42, 0, -74.0), 0.0, 100.0, size=1.4, glass=True)
     # The upper floors of the houses next to the café, which the windows at the cut corner mirror: one with a dark roof, and a
-    # higher one behind it. The shop at the corner looks at the sunny front through the gap below them.
+    # higher one behind it. The shop at the corner mirrors the sunny front through the gap below them.
     arcade_house(b, (0.2, 6.5, -13.6), 0.0, 30.0, size=0.38, depth=1.5, glass=True)
     b.profile("slate", right(-13.6, 0.2), [(12.3, 0.1), (15.3, -1.4)], (0, 30.0))
     arcade_house(b, (3.5, 14.5, -13.6), 0.0, 30.0, size=0.55, depth=1.5, glass=True)
     b.box("stone_sun", right(-34.0, 0.2), (0, 9.6), (0, 6.5), (-1.2, 0))
-    # The windows of the parked cars look at the shop next to the café.
+    # The windows of the parked cars mirror the shop next to the café.
     shop, w = right(-13.6, 0.2), 5.4
     wall(b, shop, (0, w), (0, 6.5), [(0.4, 2.55, 0, 3.6), (2.85, 5.0, 0, 3.6), (0.95, 2.0, 4.1, 6.3), (3.4, 4.45, 4.1, 6.3)], material="stone_sun")
     b.box("stone_sun", shop, (w - 0.02, w), (0, 6.5), (-1.2, 0), skip="ahH")

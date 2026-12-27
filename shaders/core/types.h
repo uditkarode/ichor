@@ -1,4 +1,4 @@
-// The layout of the scene's buffers. `pkg/render/upload.blood` writes them.
+// The layout of the scene's buffers. `pkg/render/world.blood` writes them.
 
 struct Vertex {
     uint normal;
