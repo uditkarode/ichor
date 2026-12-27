@@ -141,7 +141,8 @@ float3 light_off(FRAME, Bounce s, float3 dir, float gone, bool ask, bool shaded,
 // has come already.
 #define GLASS_SURFACES 10
 #define GLASS_BEHIND 3
-// The same where a pixel is so many meters wide on the glass that such small things are lost in it.
+// The same where a pixel is so many meters wide on the glass that such small things are lost in it. There solid pieces stand
+// for leaves and hair, too.
 #define GLASS_COARSE 0.0015f
 #define GLASS_SURFACES_COARSE 6
 #define GLASS_BEHIND_COARSE 1
@@ -158,7 +159,8 @@ GlassView look_along(FRAME, HOLES, Ray r, Hit first, uint mask, float gone, bool
     bool wet = false, mirror_sun = false, second = false;
     for (int i = 0; i <= GLASS_SURFACES + GLASS_BEHIND + 1; i++) {
         Hit h = first;
-        bool found = i == 0 || trace_closest(F, holes, r, mask | (left > 0 ? MASK_GLASS : 0u), h), ends = true;
+        uint glass = left > 0 ? MASK_GLASS : 0u;
+        bool found = i == 0 || (coarse || second ? trace_solid(F, r, MASK_SOLID | MASK_PROXY | MASK_SELF | glass, h) : trace_closest(F, holes, r, mask | glass, h)), ends = true;
         // What this surface mirrors, in which direction, and how much the ray widens there.
         float3 light = float3(0.0f), mirrored = float3(0.0f), p = r.origin, to = r.dir;
         float wide = F.pixel_angle;
@@ -234,7 +236,6 @@ GlassView look_along(FRAME, HOLES, Ray r, Hit first, uint mask, float gone, bool
         cone = mirror_cone;
         r.origin = mirror_p;
         r.dir = mirror_dir;
-        mask = MASK_SOLID | MASK_PROXY | MASK_SELF;
         left = coarse ? GLASS_BEHIND_COARSE : GLASS_BEHIND;
     }
     return v;
