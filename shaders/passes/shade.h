@@ -8,6 +8,31 @@ float shade_share(FRAME, float3 sun) {
     return rest / (rest + bright);
 }
 
+// The light of lamps that a smooth surface mirrors. A single ray in the direction of its mirror image meets small lamps only
+// by chance, so this one aims at them.
+float3 lamps_in_mirror(FRAME, Pixel x, float3 v, INOUT(uint) rng) {
+    Brdf m = whole_brdf(x, v);
+    m.specular_chance = 1.0f;
+    float3 light = float3(0.0f), lamp = float3(0.0f), ng = unpack_direction(x.ng);
+    float sum = 0.0f;
+    for (int i = 0; i < light_tries(F); i++) {
+        float chance, pdf;
+        Light l = F.lights[pick_light(F, random(rng), chance)];
+        LightSample s = light_from(F, l, light_point(l, random2(rng)) - float3(x.p), chance);
+        if (s.pdf <= 0.0f || dot(s.dir, ng) <= 0.0f) continue;
+        float3 f = brdf_eval_layer(m, v, s.dir, true, pdf);
+        float a = float(light_tries(F)) * s.pdf;
+        float3 e = f * s.radiance / (a + pdf);
+        float w = luminance(e);
+        if (!(w > 0.0f)) continue;
+        sum += w;
+        if (random(rng) * sum < w) { light = e / w; lamp = float3(x.p) + s.dir * s.distance; }
+    }
+    float keep = worth_a_ray(F, sum);
+    if (sum <= 0.0f || random(rng) > keep || !lamp_shows(F, x.p, ng, lamp)) return float3(0.0f);
+    return tame(F, light * (sum / keep));
+}
+
 // Puts the light of a pixel together: what it gives off, the sun, and the paths.
 KERNEL(shade) {
     uint at = pixel_index(F, px);
@@ -20,6 +45,7 @@ KERNEL(shade) {
         float3 v = normalize(F.camera_position - float3(x.p)), light = max(unpack_signed_light(F.paths[at].color), float3(0.0f)), ng = unpack_direction(x.ng);
         Pixel y = F.surfaces[at];
         if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(F, x, v) / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(WHITER_MOST));
+        if (is_mirror(F, x) && F.light_count > 0u) light += lamps_in_mirror(F, x, v, rng);
         paths = light;
         float3 sun = sun_at(F, x.p);
         if (max3(sun) > 0.0f) {
@@ -28,6 +54,7 @@ KERNEL(shade) {
             float pdf;
             float3 f = brdf_eval(m, v, d, pdf);
             bool front = dot(d, ng) > 0.0f;
+            if ((front || m.back > 0.0f) && max3(f) > 0.0f) sun *= sun_past_glass(F, x.p, front ? ng : -ng, offset_origin(x.p, front ? ng : -ng), d, rng);
             float3 before = light;
             if ((pixel_flags(x) & MATERIAL_SKIN) != 0u) {
                 // The oil on skin and the skin under it get their light at different points. Where the light enters is up to
@@ -58,7 +85,9 @@ KERNEL(shade) {
                 float4 a = tex_read(F.diffuse, px), b = tex_read(F.specular, px);
                 // What a mirror shows is about as bright as the shade, whether the sun is on it or not.
                 float mirror = max(smoothstep(0.45f, 0.2f, pixel_roughness(x)), smoothstep(0.3f, 1.0f, dark)), least = dark * saturate(max3(b.rgb) * 4.0f - 0.3f);
-                tex_write(F.diffuse_out, px, float4(a.rgb * mix(dark, 1.0f, r), a.a));
+                // The fourth number lets the white balance take that back.
+                float share = mix(dark, 1.0f, r);
+                tex_write(F.diffuse_out, px, float4(a.rgb * share, share));
                 tex_write(F.specular_out, px, float4(b.rgb * mix(mix(least, 1.0f, r), dark, mirror), b.a));
             }
         }

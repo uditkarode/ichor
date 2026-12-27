@@ -9,6 +9,8 @@ struct Surface {
     float3 diffuse, f0;
     float3 emissive;
     float roughness;
+    // The varnish on top of all that.
+    float coat, coat_roughness;
     // How much of the roughness, to the fourth power, is relief of the normal map that is too small for the pixel.
     float relief;
     float depth;
