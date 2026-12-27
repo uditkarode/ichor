@@ -174,7 +174,6 @@ MATERIALS = {
     "castiron": {"color": (0.03, 0.03, 0.03), "rough": 0.5},
     "crystal": {"color": glassware.TINT[0], "depth": glassware.TINT[1], "index": glassware.GLASS, "rough": 0.03, "glass": True},
     "foam": {"color": (0.85, 0.80, 0.68), "rough": 0.9},
-    "tableprint": {"rough": 0.06, "maps": {"color": "tableprint"}},
     "papermat": {"rough": 0.1, "maps": {"color": "papermat"}},
     "china": {"color": (0.75, 0.74, 0.72), "rough": 0.6, "coat": 0.04},
 }
@@ -512,10 +511,10 @@ def brushed(save):
     """Steel with fine lines along the first axis, scratches and old fingerprints."""
     rng = np.random.default_rng(23)
     n = 1024
-    lines = np.asarray(Image.fromarray(noise(rng, (n, 5), 1.6, 2)).resize((n, n), Image.BICUBIC))
+    lines = np.asarray(Image.fromarray(noise(rng, (n, 24), 1.6, 2)).resize((n, n), Image.BICUBIC))
     cloud = noise(rng, (n, n), 160, 5)
-    save("brushed", picture(np.array([0.62, 0.60, 0.565]) * (1 + 0.08 * lines + 0.03 * cloud)[..., None]), "bc7", True)
-    save("brushed_shine", shine(np.clip(0.30 + 0.04 * lines + 0.03 * cloud, 0.2, 0.6)), "bc7", False)
+    save("brushed", picture(np.array([0.62, 0.60, 0.565]) * (1 + 0.10 * lines + 0.03 * cloud)[..., None]), "bc7", True)
+    save("brushed_shine", shine(np.clip(0.30 + 0.05 * lines + 0.03 * cloud, 0.2, 0.6)), "bc7", False)
     save("brushed_normal", normals(0.000006 * lines, n / 0.25), "bc5", False)
 
 
@@ -728,21 +727,7 @@ def papermat(save):
     save("papermat", im, "bc7", True)
 
 
-def tableprint(save):
-    """Tall red letters on the black of a tabletop."""
-    im = Image.new("RGB", (1024, 320), (24, 24, 24))
-    for words, start, end in (("BAR", 0.02, 0.33), ("MERLE", 0.46, 0.98)):
-        # Each word is stretched to its place.
-        f = font(400, "Impact.ttf")
-        box = f.getbbox(words)
-        word = Image.new("L", (box[2] - box[0], box[3] - box[1]), 0)
-        ImageDraw.Draw(word).text((-box[0], -box[1]), words, font=f, fill=255)
-        word = word.resize((round((end - start) * im.width), im.height - 16), Image.LANCZOS)
-        im.paste((222, 30, 52), (round(start * im.width), 8), word)
-    save("tableprint", im, "bc7", True)
-
-
-ALL = (wall, blocks, slate, shutter, film, plate, road, granite, walk, anodized, brushed, canvas, printed, knit, plaster, cane, posters, cross, signs, papermat, tableprint)
+ALL = (wall, blocks, slate, shutter, film, plate, road, granite, walk, anodized, brushed, canvas, printed, knit, plaster, cane, posters, cross, signs, papermat)
 
 
 def make(folder, all_=ALL, only=()):

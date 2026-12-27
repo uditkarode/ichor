@@ -927,14 +927,7 @@ def glass_model(shape, level=None, drink=None, size=1.0):
 def mat_model():
     """A black paper mat with red letters."""
     b = Bag()
-    b.box("papermat", Frame((0, 0, 0), (1, 0, 0), (0, 0, 1)), (-0.16, 0.16), (0.0, 0.0004), (-0.11, 0.11), skip="h", uv=lambda x, y, z: np.stack([x / 0.32 + 0.5, z / 0.22 + 0.5], 1))
-    return b
-
-
-def print_model():
-    """Letters on a tabletop, which are read along z."""
-    b = Bag()
-    b.box("tableprint", Frame((0, 0, 0), (1, 0, 0), (0, 0, 1)), (-0.075, 0.075), (0.0, 0.0004), (-0.24, 0.24), skip="h", uv=lambda x, y, z: np.stack([z / 0.48 + 0.5, 0.5 - x / 0.15], 1))
+    b.box("papermat", Frame((0, 0, 0), (1, 0, 0), (0, 0, 1)), (-0.16, 0.16), (0.0, 0.0012), (-0.11, 0.11), skip="h", uv=lambda x, y, z: np.stack([x / 0.32 + 0.5, z / 0.22 + 0.5], 1))
     return b
 
 
@@ -958,7 +951,7 @@ def on_table(u, v):
     """The place on a table that the camera sees at a point of a picture 2000 wide."""
     eye = np.array([0, EYE, 0])
     way = honore_people.seen(u, v, -1.0) - eye
-    return tuple(eye + way * (0.7297 - EYE) / way[1])
+    return tuple(eye + way * (0.733 - EYE) / way[1])
 
 
 def furniture(s):
@@ -968,11 +961,10 @@ def furniture(s):
         s.add("chair", chair_model, (x, 0, z), turn)
     for i, (x, z) in enumerate(STOOLS):
         s.add("stool", stool_model, (x, 0, z), 17 + 31 * i)
-    y = 0.7292
-    s.add("tableprint", print_model, (1.292, y, -3.815), 6)
-    for x, z, turn in ((1.12, -5.12, 100), (-0.70, -4.45, 80)):
+    y = 0.7315
+    for x, z, turn in ((1.30, -3.80, 10), (1.27, -4.05, 190), (1.12, -5.12, 100), (-0.70, -4.45, 80)):
         s.add("mat", mat_model, (x, y, z), turn)
-    place = y + 0.0005
+    place = y + 0.0015
     for name, x, z, turn in (
         ("place_setting", 1.33, -5.30, -100),
         ("bread_basket", -0.98, -2.86, 0), ("salad", -0.62, -2.74, 40), ("sunglasses_folded", -0.60, -2.78, 30), ("sauce_jar", -0.63, -2.98, 200),
@@ -986,7 +978,7 @@ def furniture(s):
         ("beer_glass", "beer", 0.121, 1.1, -0.835, -4.725), ("wine_glass", None, None, 1.2, -0.94, -4.55), ("wine_glass", None, None, 1.2, -0.955, -5.80), ("bottle", "water", 0.120, 1.15, -0.895, -5.765), ("beer_glass", "beer", 0.060, 1.1, -0.80, -5.79),
         ("tumbler", "water", 0.055, 1.4, 1.02, -5.33), ("wine_glass", None, None, 1.2, 1.45, -6.6),
         ("wine_glass", None, None, 1.2, 0.80, -8.52), ("wine_glass", None, None, 1.2, 0.87, -8.45), ("wine_glass", "redwine", 0.128, 1.2, 0.95, -8.52), ("wine_glass", None, None, 1.2, 1.00, -8.44), ("wine_glass", None, None, 1.2, 0.93, -8.17), ("bottle", "water", 0.165, 1.15, 1.07, -8.36),
-        ("ashtray", None, None, 1.0, -0.775, -2.565), ("ashtray", None, None, 1.0, -0.62, -4.72),
+        ("ashtray", None, None, 1.0, -0.775, -2.565), ("ashtray", None, None, 1.0, 1.15, -4.07), ("ashtray", None, None, 1.0, -0.62, -4.72),
     ):
         s.add(f"{shape}_{drink}_{level}_{size}", lambda: glass_model(shape, level, drink, size), (x, place, z), 0)
     for x, z, turn in ((1.087, -3.873, 172), (1.502, -3.756, 353)):
