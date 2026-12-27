@@ -138,6 +138,8 @@ class Surface:
         far, near = self.tree.query(self.pos, 24)
         self.nor = unit(spread_over(unit(self.nor), near, np.exp(-(far / 0.006) ** 2)))
         self.near = near
+        # How dark it is between hairs. Light goes through light hair and fills the gaps.
+        self.gaps = 1 - 0.65 * float(smooth(np.median(img[self.pixels()][self.hair > 0.8]) / 0.22))
         hairy = self.pos[self.hair > 0.5]
         self.top = np.percentile(hairy[:, 1], 99.7)
         crown = hairy[hairy[:, 1] > self.top - 0.09]
@@ -245,9 +247,8 @@ def groom(s, style, change, rng):
     x = STYLES[style] | change
     count, points = int(min(x["dense"] * s.area, MOST_STRANDS)), x["points"]
     combed = s.flow(guess_way(s, x["way"], x), x.get("follow", 0.85))
-    may = s.hair > 0.5
-    # Hair thins out towards its edge, so that the hairline is no line.
-    w = np.where(may, s.hair / (0.15 + s.hair), 0)
+    # Hair gets thin, short and flat towards its edge, so that the hairline is no line.
+    w = smooth((s.hair - 0.3) / 0.5)
     roots = rng.choice(len(w), count, replace=count > np.count_nonzero(w), p=w / w.sum())
     p, n = s.pos[roots] + unit(rng.normal(size=(count, 3))) * 0.0006, s.nor[roots]
 
@@ -259,10 +260,11 @@ def groom(s, style, change, rng):
     high = smooth((p[:, 1] - s.top + 0.085) / 0.06)
     length = x["short"] + (x["long"] - x["short"]) * high
     length = length * rng.uniform(0.78, 1.15, guides)[lock] * rng.uniform(0.8, 1.08, count)
-    length = length * (0.55 + 0.45 * smooth((s.hair[roots] - 0.5) * 2.2))
+    inside = smooth((s.hair[roots] - 0.4) / 0.55)
+    length = length * (0.35 + 0.65 * inside)
     loose = rng.random(count) < x.get("loose", 0.08)
     layer = np.where(loose, rng.uniform(1.0, 2.2, count), (0.65 * rng.random(wisps)[wisp] + 0.35 * rng.random(count)) ** 0.7)
-    lift = x["lift"] * layer * (1 + x["uneven"] * rng.uniform(-1, 1, guides)[lock])
+    lift = x["lift"] * layer * (1 + x["uneven"] * rng.uniform(-1, 1, guides)[lock]) * (0.3 + 0.7 * inside)
     if x["way"] in ("whorl", "back"):
         lift = lift * (0.4 + 0.6 * high)
     if x["way"] == "whorl":
@@ -331,13 +333,15 @@ def groom(s, style, change, rng):
     normals = unit(normals + 0.55 * away / (0.3 * x["locks"]) * steps_ * np.where(loose, 0.0, x["clump"])[:, None, None])
 
     # Colors along each strand, a little uneven, darker under other hair and at the root.
+    full = np.flatnonzero(s.hair > 0.8)
+    paints = np.where(s.hair[paints] > 0.8, paints, full[cKDTree(s.pos[full]).query(s.pos[paints].reshape(-1, 3))[1]].reshape(paints.shape))
     img = s.img if s.img.shape[0] <= 1024 else ndimage.uniform_filter(s.img, (3, 3, 0))
     c = np.stack([img[s.pixels(s.uv[paints[:, k]])] for k in range(points)], 1)
     c = ndimage.uniform_filter1d(c, max(points // 3, 1), axis=1, mode="nearest")
     c = c * (rng.lognormal(0, 0.2, guides)[lock] * rng.lognormal(0, 0.15, wisps)[wisp] * rng.lognormal(0, 0.05, count))[:, None, None]
     c = np.where((rng.random(count) < x.get("white", 0.0))[:, None, None], 0.5 * c + 0.15, c)
     below = np.clip(1.0 - layer, 0, 1)[:, None] * (1 - 0.4 * steps)
-    c = c * (1 - x.get("deep", 0.4) * below - 0.25 * (1 - steps) ** 2)[..., None]
+    c = c * (1 - s.gaps * (x.get("deep", 0.4) * below + 0.4 * (1 - steps) ** 2))[..., None]
 
     # Neighbors in the picture of colors are neighbors on the head, since a picture seen from afar mixes them.
     order = np.lexsort((rng.random(count), lock))
@@ -401,7 +405,7 @@ def cover(pos, nor, uv, tris, img, hair, style, change=None, seed=1, details=DET
     for much in details:
         p, n, along, at, from_, t = ribbons(strands, *much)
         made.append((p, n, np.column_stack([along, np.ones(len(along))]), at, t, from_))
-    return color_picture(strands), made, shaded(img, uv, tris, hair)
+    return color_picture(strands), made, shaded(img, uv, tris, hair, 0.72 * s.gaps)
 
 
 # --- Figures
@@ -582,8 +586,8 @@ def grow_scan(path):
     return f"{path.stem}: {style}, {[len(x[4]) for x in levels]} triangles"
 
 
-def shaded(img, uv, tris, hair, much=0.72):
-    """A color texture with the hair darker, as it is between strands."""
+def shaded(img, uv, tris, hair, much):
+    """A color texture with the hair darker by the share `much`, as it is between strands."""
     size = 1024
     covered = Image.new("L", (size, size))
     pen = ImageDraw.Draw(covered)
