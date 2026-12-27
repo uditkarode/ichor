@@ -65,7 +65,7 @@ def knit(name, rgb, ribs, seed, tile=0.044, n=512):
     stitch = np.sqrt(np.clip(1 - (leg / 0.21) ** 2, 0, 1)) * (0.75 + 0.25 * np.sin(np.pi * t))
     out = 0.5 + 0.5 * np.cos(2 * np.pi * (u * 4 - 0.25)) if ribs else np.ones_like(u)
     purl = 0.5 + 0.5 * np.cos(2 * np.pi * v * 24)
-    high = 1.5 * out + 0.40 * stitch * out + 0.20 * purl * (1 - out)
+    high = 0.95 * out + 0.32 * stitch * out + 0.20 * purl * (1 - out)
     high = gaussian_filter(high, 2.2, mode="wrap") + 0.02 * noise(rng, n, 120)
     light = (0.66 + 0.34 * out if ribs else 1.0) * (0.72 + 0.36 * gaussian_filter(np.where(out > 0.5, stitch, purl), 1.2, mode="wrap")) * melange(rng, n, 0.16)
     return Fabric(name, tile, shade(rgb, light), bumps(high, n / tile / 2000), 0.95)
@@ -174,14 +174,14 @@ def coat_wool():
 
 
 def jacket_beige():
-    twill = woven("twill", (0.36, 0.26, 0.16), 0.85, 8, fibers=0.12, creases=0.5)
+    twill = woven("twill", (0.190, 0.140, 0.088), 0.85, 8, fibers=0.12, creases=0.5)
     return hung(0.56, 0.70, 0.60, 0.21, {0: (twill, twill)}, collar=0.07, cuff=0.7, shift=-0.05, turn=-7, stiff=1.8)
 
 
 def cardigan():
     """A ribbed cardigan that lies in folds on the left of the seat, while its owner sits a bit to the right."""
     wide, long, arm, hang, out, into = 0.56, 0.60, 0.18, 0.12, -0.215, -0.07
-    ribbed, smooth = knit("ribbed", (0.40, 0.375, 0.41), True, 10), knit("plain", (0.36, 0.34, 0.375), False, 11, 0.05)
+    ribbed, smooth = knit("ribbed", (0.225, 0.212, 0.230), True, 10), knit("plain", (0.200, 0.190, 0.208), False, 11, 0.05)
     w = into - out
 
     def place(x, y, z):
@@ -230,7 +230,7 @@ def scarf():
 
 def sweatshirt():
     """A gray sweatshirt with red edges, thrown on a stool."""
-    jersey, trim = woven("jersey", (0.37, 0.38, 0.40), 0.92, 13, fibers=0.16, creases=0.15), woven("trim", (0.50, 0.015, 0.03), 0.8, 14, creases=0.1)
+    jersey, trim = woven("jersey", (0.165, 0.168, 0.176), 0.95, 13, fibers=0.20, creases=0.12), woven("trim", (0.36, 0.012, 0.024), 0.8, 14, creases=0.1)
     wide, long = 0.54, 0.62
 
     def looks(part, s, t):
