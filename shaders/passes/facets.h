@@ -50,7 +50,8 @@ KERNEL_LINE(build_facets) {
     }
     if ((m.flags & MATERIAL_WALL) != 0u) diffuse = wall_color(diffuse, p0 + (e1 + e2) / 3.0f, area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f), no_stone(), sqrt(area), 1e6f);
     if ((m.flags & MATERIAL_GROUND) != 0u) walk_on(F, diffuse, rough, p0 + (e1 + e2) / 3.0f, area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f), no_stone(), sqrt(area));
-    if ((m.flags & (MATERIAL_FOLIAGE | MATERIAL_SHEET)) == MATERIAL_FOLIAGE) diffuse = leaf_color(diffuse, leaf_place(F, i, push.a, v, float2(1.0f / 3.0f)), sqrt(area));
+    if ((m.flags & MATERIAL_CLOTH) != 0u) diffuse *= 1.0f - CLOTH_PASSES;
+    if ((m.flags & MATERIAL_FOLIAGE) != 0u) diffuse = leaf_color(diffuse, leaf_place(F, i, push.a, v, float2(1.0f / 3.0f)), sqrt(area));
     Facet f;
     f.normal = pack_direction(area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f));
     f.diffuse = pack_color(diffuse, float(m.flags & 0xffu) / 255.0f);

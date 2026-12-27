@@ -25,7 +25,8 @@ import zipfile
 
 import meshoptimizer
 import numpy as np
-from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+from scipy import ndimage, stats
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
@@ -110,6 +111,23 @@ def picture(a, srgb=False):
     return Image.fromarray(((a ** (1 / 2.2) if srgb else a) * 255 + 0.5).astype(np.uint8))
 
 
+def green_up(img):
+    """A normal map whose green points to the top of the picture. In some models it points down. The slopes that a map gives
+    only fit together, as those of one surface, with the right sign: how the slope to the right changes downwards is how the
+    slope downwards changes to the right."""
+    if img is None:
+        return None
+    img = img.convert("RGB")
+    a = np.asarray(img).astype(np.float32) / 127.5 - 1
+    flat = ~ndimage.binary_dilation(np.hypot(a[..., 0], a[..., 1]) > 0.6, iterations=8)
+    down, right = (ndimage.gaussian_filter(-a[..., c], 0.7, order=o)[flat][::7] for c, o in ((0, (1, 0)), (1, (0, 1))))
+    some = np.abs(down) + np.abs(right) > 1e-3
+    if some.sum() < 100 or stats.spearmanr(down[some], right[some])[0] < 0.1:
+        return img
+    r, g, b = img.split()
+    return Image.merge("RGB", (r, ImageChops.invert(g), b))
+
+
 def read_model(path):
     raw = path.read_bytes()
     if raw[:4] == b"glTF":
@@ -143,7 +161,7 @@ def read_model(path):
         name, mode = m.get("name") or f"part{i}", m.get("alphaMode", "OPAQUE")
         kind = {"OPAQUE": "solid", "MASK": "holes", "BLEND": "cover"}[mode]
         old = m.get("extensions", {}).get("KHR_materials_pbrSpecularGlossiness")
-        normal, two = image(m.get("normalTexture")), m.get("doubleSided", False)
+        normal, two = green_up(image(m.get("normalTexture"))), m.get("doubleSided", False)
         if old is None:
             p = m.get("pbrMetallicRoughness", {})
             looks.append(Look(name, p.get("baseColorFactor", (1, 1, 1))[:3], p.get("roughnessFactor", 1.0), p.get("metallicFactor", 1.0), kind, image(p.get("baseColorTexture")), image(p.get("metallicRoughnessTexture")), normal, two))
@@ -689,10 +707,10 @@ def leaves(count, wide, deep, seed):
     color = color.convert("RGB")
     color.putalpha(Image.fromarray(alpha))
     look = Look("maple", (0.8, 0.8, 0.8), 0.65, kind="holes", color=color, normal=normal, two=True)
-    all_ = [b for b in find_objects(label(binary_dilation(alpha > 128, iterations=2))[0]) if (b[0].stop - b[0].start) * (b[1].stop - b[1].start) > 4000]
+    whole = [b for b in find_objects(label(binary_dilation(alpha > 128, iterations=2))[0]) if (b[0].stop - b[0].start) * (b[1].stop - b[1].start) > 4000]
     parts = []
     for _ in range(count):
-        v, u = all_[rng.integers(len(all_))]
+        v, u = whole[rng.integers(len(whole))]
         w, h = u.stop - u.start, v.stop - v.start
         size = rng.uniform(0.09, 0.13) / max(w, h)
         curl, twist, up = rng.uniform(0.0, 0.016), rng.uniform(-0.008, 0.008), rng.uniform(0, 0.004)
@@ -796,6 +814,8 @@ def poly_haven(name, bin_, maps, sha, by, **more):
 
 MAPS = ("diff", "nor_gl", "arm")
 RED, WHITE = (0.34, 0.016, 0.022), (0.8, 0.79, 0.76)
+# Where the pictures come from on shapes that are made here.
+PICTURES = dict.fromkeys(("fallen_a", "fallen_b"), f"{CC0} | Leaf Set 028, by ambientCG, https://ambientcg.com/a/LeafSet028")
 PROPS = {
     "wineglass": wineglass,
     "wineglass_red": lambda: wineglass(RED_WINE),
@@ -876,9 +896,7 @@ def make(name):
         source = f"{prop.license} | {prop.title}, by {prop.by}, {prop.url}"
     else:
         size, count = write(name, prop(), 1024, None, 0.0)
-        source = "made by tools/props.py"
-        if name.startswith("fallen"):
-            source = "CC0 | Leaf Set 028, by ambientCG, https://ambientcg.com/a/LeafSet028"
+        source = PICTURES.get(name, "made by tools/props.py")
     return f"{name} | {' x '.join(f'{v:.3f}' for v in size)} | {count} | {source}"
 
 

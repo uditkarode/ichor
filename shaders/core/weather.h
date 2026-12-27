@@ -39,7 +39,7 @@ float3 lamps_in_air(FRAME, float3 p, float3 dir, bool drops, int tries, float sh
         if (random(rng) * total < w) { best = target_; lamp = e; to = s.dir; far_ = s.distance; }
     }
     float keep = worth_a_ray(F, total * share);
-    if (best <= 0.0f || random(rng) >= keep || !trace_open(F, p, to, far_ * 0.999f)) return float3(0.0f);
+    if (best <= 0.0f || random(rng) >= keep || !trace_open(F, p, to, lamp_reach(far_))) return float3(0.0f);
     return tame(F, lamp * (total / (best * float(tries) * keep) * 10.0f)) * 0.1f;
 }
 
@@ -51,23 +51,27 @@ float3 fog_light(FRAME, float3 origin, float3 dir, float t, INOUT(uint) rng, OUT
     if (gone < 1e-5f) return float3(0.0f);
     float3 p = origin + dir * fog_distance(r, -log(1.0f - random(rng) * gone)), light = float3(0.0f);
     // By day the sun and the light from all around take turns, which spares a ray.
-    bool day = F.sun_illuminance.x > 0.0f && F.sun_direction.y > -0.02f, sun = day && random(rng) < 0.5f;
+    float3 sunlight = sun_at(F, p);
+    bool day = F.sun_direction.y > -0.02f && shows(F, sunlight), sun = day && random(rng) < 0.5f;
     float turns = day ? 2.0f : 1.0f;
     if (sun) {
-        float3 d = sun_sample(F, random2(rng));
-        if (trace_open(F, p, d, 1e6f)) light += sun_at(F, p) * (turns * phase_mie(dot(dir, d), FOG_FORWARD));
+        float3 d = sun_sample(F, random2(rng)), e = sunlight * (turns * phase_mie(dot(dir, d), FOG_FORWARD));
+        float keep = worth_a_ray(F, luminance(e) * gone);
+        if (random(rng) < keep && trace_open(F, p, d, 1e6f)) light += e / keep;
     }
     light += lamps_in_air(F, p, dir, false, FOG_TRIES, gone, rng);
 
-    // Light from all around, from the sky or out of the cache.
-    if (sun) return light * gone;
+    // Light from all around, from the sky or out of the cache. It is about as bright as the sky or as the picture.
+    float keep = sun ? 0.0f : worth_a_ray(F, max(luminance(float3(F.state[0].above)), 0.18f / max(F.state[0].exposure, 1e-9f)) * turns * gone);
+    if (random(rng) >= keep) return light * gone;
     float z = 1.0f - 2.0f * random(rng), s = sqrt(max(0.0f, 1.0f - z * z)), phi = TAU * random(rng);
     float3 d = float3(s * cos(phi), z, s * sin(phi)), all, sunless;
     Hit h;
-    if (!trace_bounce(F, p, d, h)) light += sky_radiance(F, d) * turns;
+    if (!trace_bounce(F, p, d, h)) light += sky_radiance(F, d) * (turns / keep);
     else {
         Bounce b = rough_bounce(F, p + d * h.t, d, h);
-        if (b.light == NO_LIGHT && cache_light(F, b.p, b.ng, 1e6f, rng, all, sunless)) light += b.white * all * turns;
+        pick_side(b, rng);
+        if (cache_light(F, b.p, b.ng, 1e6f, rng, all, sunless)) light += b.white * all * (turns / keep);
     }
     return light * gone;
 }
@@ -82,7 +86,7 @@ float value_noise(float2 p) {
 
 // Rain makes what lies under the open sky darker and smoother, and fills hollows with water.
 void soak(FRAME, INOUT(Surface) s) {
-    if (F.wet <= 0.0f || s.ng.y < 0.3f || (s.flags & MATERIAL_FOLIAGE) != 0u) return;
+    if (F.wet <= 0.0f || s.ng.y < 0.3f || (s.flags & MATERIAL_PASSES) != 0u) return;
     if (!trace_open(F, offset_origin(s.p, s.ng), float3(0.0f, 1.0f, 0.0f), 100.0f)) return;
     float n = value_noise(s.p.xz * 0.45f) * 0.6f + value_noise(s.p.xz * 1.3f + 17.0f) * 0.3f + value_noise(s.p.xz * 5.0f + 31.0f) * 0.1f;
     float pool = smoothstep(0.0f, 0.06f, n - 1.0f + F.wet * 0.62f) * smoothstep(0.9f, 0.97f, s.ng.y);

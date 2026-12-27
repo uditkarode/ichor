@@ -175,7 +175,7 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
             out.base_texture = use_texture(mut s, g, dir, p.diffuse_texture, true)
             out.specular_texture = use_texture(mut s, g, dir, p.specular_texture, true)
         }
-        if e.thin is .Some(x) { if x.factor > 0.0 { out.flags |= if is_foliage(m.name) { MATERIAL_FOLIAGE } else { MATERIAL_FOLIAGE | MATERIAL_SHEET } } }
+        if e.thin is .Some(x) { if x.factor > 0.0 { out.flags |= MATERIAL_CLOTH } }
         if e.strength is .Some(x) { out.emissive = out.emissive.scale(x.strength.to_f32()) }
         if e.transmission is .Some(t) {
             if t.factor > 0.0 {
@@ -209,7 +209,7 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
         out.base = warm_stone(out.base)
         out.roughness = std.f32.max(out.roughness, 0.8)
     }
-    if out.flags & (MATERIAL_FOLIAGE | MATERIAL_SHEET) == MATERIAL_FOLIAGE {
+    if out.flags & MATERIAL_FOLIAGE != 0 {
         // Even the darkest leaves reflect a few hundredths of the light. The wax on them shines, but it is no mirror.
         out.base = out.base.max(math.Vec3.splat(DARKEST_LEAF))
         out.roughness = std.f32.max(out.roughness, 0.45)
