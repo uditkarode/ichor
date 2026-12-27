@@ -102,6 +102,8 @@ struct State {
     packed_float3 white;
     // The exposure of the last frame, which scales what the light cache was given in it.
     float exposure_before;
+    // One over the distance that the lens is focused on.
+    float focus;
 };
 
 // A triangle whose cover `passes/cutouts.h` measures.

@@ -27,16 +27,34 @@ pub struct Settings {
     /// Radiance of a glowing material whose color is one.
     pub emission: f32 = 1.0
     /// From 0 for lamps as they were made to 1 for the light of old street lamps.
-    pub warmth: f32 = 0.6
+    pub warmth: f32 = 0.85
     /// Stops.
     pub exposure: f32 = 0.0
     /// The factor from light to picture, or 0 to follow what the camera sees.
     pub fixed_exposure: f32 = 0.0
-    pub contrast: f32 = 1.2
-    pub saturation: f32 = 1.15
+    /// The light that is taken for white, or black to follow what the camera sees.
+    pub fixed_white: math.Vec3 = math.Vec3.ZERO
+    pub contrast: f32 = 1.4
+    pub saturation: f32 = 1.2
     /// How far bright and dark parts of the picture are exposed on their own, from 0 to 1.
-    pub local: f32 = 0.3
+    pub local: f32 = 0.2
+    /// How far the camera takes the color of the light for white, from 0 to 1.
+    pub balance: f32 = 0.9
+    /// The lens as its f-number on a sensor of 24 mm height, or 0 for one that has all in focus.
+    pub aperture: f32 = 2.8
+    /// Meters, or 0 to focus on what is in the middle.
+    pub focus: f32 = 0.0
+    /// For how many seconds each picture takes in light.
+    pub shutter: f32 = 0.008
+    /// How much the camera sharpens the finest detail, or below zero how much the glass softens it. From -1 to 1.
+    pub sharpness: f32 = 0.3
+    /// How much of the natural darkening towards the corners is left.
+    pub vignette: f32 = 0.25
+    /// The noise of the sensor, 1 for that of a small one.
+    pub grain: f32 = 1.0
 }
+
+priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 
 @derive(Copy) pub struct Camera {
     pub eye: math.Vec3
@@ -45,11 +63,12 @@ pub struct Settings {
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 38] = [
+priv const KERNELS: [str; 44] = [
     "bend_figures",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
     "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "merge_paths", "count_copies", "shade",
-    "find_fog", "smooth_fog", "cover_fog", "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "seek",
+    "find_fog", "smooth_fog", "cover_fog", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture", "open_shutter",
+    "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "seek",
 ]
 
 priv const RING: u64 = FRAMES_ON_THEIR_WAY
@@ -86,6 +105,10 @@ pub const FOUND_ACROSS: u32 = 240
 pub const FOUND_DOWN: u32 = 135
 priv const BLOOM_LEVELS: u32 = 6
 priv const JITTERS: u32 = 64
+/// Output pixels along the side of a tile, as in `shaders/passes/lens.h`.
+priv const LENS_TILE: u32 = 16
+/// Meters.
+priv const SENSOR_HEIGHT: f32 = 0.024
 
 /// Textures and buffers of the renderer itself.
 priv struct Store {
@@ -110,6 +133,11 @@ priv struct Store {
     exposure: ichor.gpu.Texture
     accumulated: ichor.gpu.Texture
     linear: ichor.gpu.Texture
+    tiles: ichor.gpu.Texture
+    reach: ichor.gpu.Texture
+    sharp: ichor.gpu.Texture
+    blurred: ichor.gpu.Texture
+    picture: ichor.gpu.Texture
     /// The pictures of the last frames, by whether their number is odd.
     display: [ichor.gpu.Texture; 2]
     /// The made-up picture between those two.
@@ -334,6 +362,16 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.read_write("accumulated", s.accumulated)
     b.texture("linear", s.linear)
     b.image("linear_out", s.linear)
+    b.texture("tiles", s.tiles)
+    b.image("tiles_out", s.tiles)
+    b.texture("reach", s.reach)
+    b.image("reach_out", s.reach)
+    b.texture("sharp", s.sharp)
+    b.image("sharp_out", s.sharp)
+    b.texture("blurred", s.blurred)
+    b.image("blurred_out", s.blurred)
+    b.texture("picture", if look.has_lens() { s.picture } else { s.linear })
+    b.image("picture_out", s.picture)
     b.image("display_out", s.display[now])
 
     b.float3("camera_position", m.camera.eye)
@@ -372,10 +410,20 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float("delta_time", m.seconds)
     b.float("exposure_bias", look.exposure)
     b.float("fixed_exposure", look.fixed_exposure)
+    b.float3("fixed_white", look.fixed_white)
     b.float("contrast", look.contrast)
     b.float("local", look.local)
     for i in 0..4 { b.float("tune$i", m.tune[i]) }
     b.float("saturation", look.saturation)
+    b.float("balance", look.balance)
+    let focal = SENSOR_HEIGHT * 0.5 / std.f32.tan(m.camera.fov_y * 0.5)
+    b.float("lens_focal", focal)
+    b.float("lens_open", if look.aperture > 0.0 { focal * focal / look.aperture / SENSOR_HEIGHT * set.height.to_f32() * 0.5 } else { 0.0 })
+    b.float("focus", look.focus)
+    b.float("shutter", if m.seconds > 0.0 { std.f32.min(look.shutter / m.seconds, 1.0) } else { 0.0 })
+    b.float("sharpness", look.sharpness)
+    b.float("vignette", look.vignette)
+    b.float("grain", look.grain)
 }
 
 priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32) -> Store needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
@@ -418,6 +466,11 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
         bloom_handles: upload(dev, bloom_handles)?
         accumulated: storage(dev, set.width, set.height, .RGBA32F)?
         linear: storage(dev, set.width, set.height, .RGBA16F)?
+        tiles: storage(dev, (set.width + LENS_TILE - 1) / LENS_TILE, (set.height + LENS_TILE - 1) / LENS_TILE, .RGBA16F)?
+        reach: storage(dev, (set.width + LENS_TILE - 1) / LENS_TILE, (set.height + LENS_TILE - 1) / LENS_TILE, .RGBA16F)?
+        sharp: storage(dev, (set.width + 1) / 2, (set.height + 1) / 2, .RGBA16F)?
+        blurred: storage(dev, (set.width + 1) / 2, (set.height + 1) / 2, .RGBA16F)?
+        picture: storage(dev, set.width, set.height, .RGBA16F)?
         display: [storage(dev, set.width, set.height, .BGRA8)?, storage(dev, set.width, set.height, .BGRA8)?]
         between: storage(dev, set.width, set.height, .BGRA8)?
         state: ichor.gpu.Gpu.new_buffer(dev, 256, .Shared)?
@@ -689,8 +742,24 @@ priv fn light_jumps(a: Look, b: Look) -> bool {
 
 priv fn light_differs(a: Look, b: Look) -> bool { sky_differs(a, b) || a.emission != b.emission || a.warmth != b.warmth }
 
+/// Blurs what is out of focus or moves.
+priv fn Renderer.open_lens(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+    let across = r.store.tiles.width
+    let down = r.store.tiles.height
+    let half = (r.store.sharp.width, r.store.sharp.height)
+    let groups: Vec<Vec<Task>> = [
+        [task("find_focus", 1, 1)]
+        [task("lens_tiles", across, down), task("shrink_picture", half.0, half.1)]
+        [task("spread_tiles", across, down)]
+        [task("open_aperture", half.0, half.1)]
+        [task("open_shutter", r.settings.width, r.settings.height)]
+    ]
+    r.run(w, "lens", groups)
+}
+
 /// Spreads bright light over ever smaller pictures and back, measures the light, and makes the picture.
 priv fn Renderer.finish_picture(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+    if r.look.has_lens() { r.open_lens(w) }
     let groups: Vec<Vec<Task>> = []
     for i in 0..BLOOM_LEVELS {
         let t = r.store.bloom[i.to_u64()]
@@ -702,7 +771,7 @@ priv fn Renderer.finish_picture(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu 
         groups.push([task_with("bloom_up", i, t.width, t.height)])
     }
     groups[0].push(task("exposure_clear", EXPOSURE_BINS, 1))
-    groups[1].push(task("exposure_count", r.settings.width / 2, r.settings.height / 2))
+    groups[1].push(task("exposure_count", r.settings.width / 4, r.settings.height / 4))
     groups[BLOOM_LEVELS.to_u64()].push(task("exposure_resolve", 1, 1))
     groups.push([task("tonemap", r.settings.width, r.settings.height)])
     r.run(w, "picture", groups)
@@ -898,6 +967,9 @@ pub fn Renderer.develop(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.g
     r.reset = true
     let w = r.start(0.0)?
     r.replace_picture()
+    // The lens and the camera go by the depth and the colors of the surfaces.
+    r.step(w, "prepare", 1, 1)
+    r.step(w, "primary", r.input_width, r.input_height)
     r.step(w, "reference_resolve", r.settings.width, r.settings.height)
     r.finish_picture(w)
     let _ = r.finish(w)?
@@ -970,11 +1042,11 @@ pub fn Renderer.reload(mut r: Renderer) needs { ichor.gpu.Gpu, std.sys.Fs } fail
     r.forget()
 }
 
-/// The factor from light to picture that the last frame used.
-pub fn Renderer.exposure(r: Renderer) -> f32 needs { ichor.gpu.Gpu } {
-    let words: [u32; 4] = [0; 4]
+/// The factor from light to picture that the last frame used, and the light it took for white.
+pub fn Renderer.exposure(r: Renderer) -> (f32, math.Vec3) needs { ichor.gpu.Gpu } {
+    let words: [u32; 8] = [0; 8]
     ichor.gpu.Gpu.read(r.store.state, 0, mut words)
-    f32.from_bits(words[3])
+    (f32.from_bits(words[3]), math.Vec3.new(f32.from_bits(words[4]), f32.from_bits(words[5]), f32.from_bits(words[6])))
 }
 
 /// The picture as it is now: one word for each pixel, red in the lowest byte.

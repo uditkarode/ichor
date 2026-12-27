@@ -4,29 +4,22 @@
 #define EXPOSURE_MIN -16.0f
 #define EXPOSURE_MAX 14.0f
 
-// AgX by Troy Sobotka, in the fit by Benjamin Wrensch (MIT).
-float3 agx(float3 c) {
-    c = float3(dot(c, float3(0.842479062253094f, 0.0784335999999992f, 0.0792237451477643f)),
-               dot(c, float3(0.0423282422610123f, 0.878468636469772f, 0.0791661274605434f)),
-               dot(c, float3(0.0423756549057051f, 0.0784336f, 0.879142973793104f)));
-    c = saturate((log2(max(c, float3(1e-10f))) + 12.47393f) / 16.5f);
-    float3 x2 = c * c, x4 = x2 * x2;
-    return 15.5f * x4 * x2 - 40.14f * x4 * c + 31.96f * x4 - 6.868f * x2 * c + 0.4298f * x2 + 0.1191f * c - 0.00232f;
-}
-float3 agx_out(float3 c) {
-    return float3(dot(c, float3(1.19687900512017f, -0.0980208811401368f, -0.0990297440797205f)),
-                  dot(c, float3(-0.0528968517574562f, 1.15190312990417f, -0.0989611768448433f)),
-                  dot(c, float3(-0.0529716355144438f, -0.0980434501171241f, 1.15107367264116f)));
+float3 linear_to_screen(float3 c) {
+    float3 low = c * 12.92f, high = 1.055f * pow(max(c, float3(1e-6f)), float3(1.0f / 2.4f)) - 0.055f;
+    return float3(c.x < 0.0031308f ? low.x : high.x, c.y < 0.0031308f ? low.y : high.y, c.z < 0.0031308f ? low.z : high.z);
 }
 
-// Light as the numbers of a screen.
-float3 develop(FRAME, float3 c) {
-    c = agx(c / float3(F.state[0].white) * F.state[0].exposure);
-    // More contrast and color than the neutral look.
-    c = pow(max(c, float3(0.0f)), float3(F.contrast));
-    c = mix(float3(luminance(c)), c, F.saturation);
-    return saturate(agx_out(c));
+// From light, with 0.18 as a middle gray, to the numbers of a screen, as the pictures of cameras do it: steep in the
+// middle, a long shoulder and a short toe.
+float3 film(FRAME, float3 c) {
+    // Strong colors take part of their light over to the other two, so that bright lamps go to white and not to a flat color.
+    float gray = luminance(c);
+    c = pow(mix(max(c, float3(0.0f)), float3(gray), 0.06f), float3(F.contrast));
+    c = c / (c + pow(0.18f, F.contrast) * (1.0f / 0.18f - 1.0f));
+    c = mix(float3(luminance(c)), c, F.saturation / 0.94f);
+    return linear_to_screen(saturate(c));
 }
+float3 develop(FRAME, float3 c) { return film(F, c / float3(F.state[0].white) * F.state[0].exposure); }
 
 #define VIEW_INPUT 0u
 #define VIEW_DEPTH 1u
@@ -67,36 +60,57 @@ KERNEL(add_input) {
 KERNEL_LINE(exposure_clear) { F.histogram[px.x] = 0u; }
 
 KERNEL(exposure_count) {
-    // Every second pixel in both directions, weighted towards the middle of the picture.
-    uint2 at = px * 2u;
-    float2 size = tex_size(F.linear);
+    // Every fourth pixel in both directions, with somewhat more weight in the middle of the picture.
+    uint2 at = px * 4u + 1u;
+    float2 size = tex_size(F.picture);
     if (any(float2(at) >= size)) return;
-    float l = luminance(tex_clamp(F.linear, (float2(at) + 0.5f) / size).rgb);
+    float l = luminance(tex_clamp(F.picture, (float2(at) + 0.5f) / size).rgb);
     float2 c = (float2(at) + 0.5f) / size - 0.5f;
-    uint w = uint(1.0f + 7.0f * exp(-6.0f * dot(c, c)));
+    uint w = uint(4.0f + 6.0f * exp(-6.0f * dot(c, c)));
     int bin = clamp(int((log2(max(l, 1e-7f)) - EXPOSURE_MIN) / (EXPOSURE_MAX - EXPOSURE_MIN) * float(EXPOSURE_BINS)), 0, EXPOSURE_BINS - 1);
     atomic_add(F.histogram[bin], w);
 }
 
-// The average of the middle of the histogram, so neither deep shadow nor lamps decide.
+// The color of the light on what the camera looks at, with a luminance of one: what comes from the surfaces over their own color.
+float3 light_color(FRAME) {
+    float3 sum = float3(0.0f);
+    for (int i = 0; i < 16 * 9; i++) {
+        float2 uv = (float2(float(i % 16), float(i / 16)) + 0.5f) / float2(16.0f, 9.0f);
+        float3 own = tex_clamp(F.diffuse, uv).rgb;
+        if (min(own.x, min(own.y, own.z)) < 0.01f) continue;
+        float3 l = tex_clamp(F.bloom_levels[2].t, uv).rgb / own;
+        float bright = luminance(l);
+        // Every surface counts the same, however much light is on it, so a picture mostly of shade is balanced for shade.
+        if (bright > 0.0f) sum += l / bright;
+    }
+    float bright = luminance(sum);
+    return bright > 0.0f ? sum / bright : float3(1.0f);
+}
+
+// Exposes in part for the average of the picture and in part for its light parts, which in photographs of streets are about
+// equally bright, by day, in shade and in rain.
 KERNEL_LINE(exposure_resolve) {
-    // Eyes get used to the color of the light, but only in part.
-    float3 mean = max(tex_clamp(F.bloom_levels[5].t, float2(0.5f)).rgb, float3(1e-7f));
-    float3 white = clamp(pow(mean / luminance(mean), float3(0.3f)), float3(0.6f), float3(1.6f));
+    float3 light = light_color(F);
+    // Shade is taken for white. The light of lamps and of a low sun stays warm in pictures.
+    float3 white = pow(clamp(light, float3(0.1f), float3(8.0f)), float3(light.z > light.x ? F.balance : F.balance * 0.35f));
     white /= luminance(white);
-    F.state[0].white = packed_float3(F.reset != 0u ? white : mix(float3(F.state[0].white), white, 1.0f - exp(-F.delta_time * 2.0f)));
+    if (luminance(F.fixed_white) > 0.0f) white = F.fixed_white;
+    F.state[0].white = packed_float3(F.reset != 0u || luminance(F.fixed_white) > 0.0f ? white : mix(float3(F.state[0].white), white, 1.0f - exp(-F.delta_time * 2.0f)));
     float total = 0.0f;
     for (int i = 0; i < EXPOSURE_BINS; i++) total += float(F.histogram[i]);
-    float low = total * 0.45f, high = total * 0.92f, seen = 0.0f, sum = 0.0f, weight = 0.0f;
+    float low = total * 0.1f, high = total * 0.95f, seen = 0.0f, sum = 0.0f, weight = 0.0f, bright = EXPOSURE_MIN;
     for (int i = 0; i < EXPOSURE_BINS; i++) {
         float n = float(F.histogram[i]), take = max(0.0f, min(seen + n, high) - max(seen, low));
+        float stop = EXPOSURE_MIN + (float(i) + 0.5f) / float(EXPOSURE_BINS) * (EXPOSURE_MAX - EXPOSURE_MIN);
         seen += n;
-        sum += take * (EXPOSURE_MIN + (float(i) + 0.5f) / float(EXPOSURE_BINS) * (EXPOSURE_MAX - EXPOSURE_MIN));
+        sum += take * stop;
         weight += take;
+        if (take > 0.0f) bright = stop;
     }
     float ev = weight > 0.0f ? sum / weight : 0.0f;
-    // Eyes keep some of the night dark: the target follows the scene only in part.
-    float target_ = 0.15f * exp2(-ev * 0.8f + F.exposure_bias);
+    float target_ = exp2(mix(-2.45f - ev, 0.3f - bright, 0.25f) + F.exposure_bias);
+    // Night stays darker than day: below the light of a lit street the target follows only in part.
+    target_ *= exp2(min(ev + 5.0f, 0.0f) * 0.2f);
     float now = F.state[0].exposure;
     F.state[0].exposure_before = now;
     if (F.fixed_exposure > 0.0f) { F.state[0].exposure = F.fixed_exposure; return; }
@@ -111,9 +125,33 @@ float local_exposure(FRAME, float2 uv) {
 }
 
 KERNEL(tonemap) {
-    float2 uv = (float2(px) + 0.5f) / tex_size(F.linear);
-    float3 c = develop(F, mix(tex_clamp(F.linear, uv).rgb, tex_clamp(F.bloom_levels[0].t, uv).rgb, F.bloom) * local_exposure(F, uv));
+    float2 size = tex_size(F.picture), uv = (float2(px) + 0.5f) / size, from_middle = (uv - 0.5f) * 2.0f;
+    float gain = F.state[0].exposure * local_exposure(F, uv);
+    // The camera turns up the amplifier once a sixtieth of a second at an open lens is not enough light. The noise that
+    // comes with it makes it sharpen less.
+    float amplify = clamp(gain / 3.0f, 1.0f, 16.0f);
+    // Glass blurs the finest detail and cameras sharpen it again. Four reads between pixels are a blur of three by three;
+    // the difference to it is taken in about the steps of a screen, so that bright edges get no dark lines.
+    float2 d = float2(0.4f) / size, e = float2(d.x, -d.y);
+    float3 c = tex_read(F.picture, px).rgb;
+    if (F.sharpness != 0.0f) {
+        float3 soft = (tex_clamp(F.picture, uv + d).rgb + tex_clamp(F.picture, uv - d).rgb + tex_clamp(F.picture, uv + e).rgb + tex_clamp(F.picture, uv - e).rgb) * 0.25f;
+        float middle = 0.18f / F.state[0].exposure, now = sqrt(luminance(c) / middle), around = sqrt(luminance(soft) / middle);
+        float step_ = clamp((now - around) * F.sharpness * 2.0f / sqrt(amplify), -0.15f, 0.15f) * max(around, 0.05f) / (max(around, 0.05f) + 0.1f);
+        float target_ = max(now + step_, 0.3f * now);
+        c = F.sharpness > 0.0f ? c * (target_ * target_ / max(now * now, 1e-6f)) : mix(c, soft, -F.sharpness);
+    }
+    c = mix(c, tex_clamp(F.bloom_levels[0].t, uv).rgb, F.bloom);
+    // The fourth power of the cosine to the axis.
+    float3 along = F.camera_right * from_middle.x - F.camera_up * from_middle.y;
+    c *= pow(1.0f + dot(along, along), -2.0f * F.vignette);
+    c *= gain / float3(F.state[0].white);
+    // The count of electrons in a pixel varies by its root, and reading them out adds some.
     uint rng = random_seed(px, F.frame, 5u);
-    c += (random(rng) + random(rng) - 1.0f) / 255.0f;
+    float electrons = 100000.0f / amplify;
+    float3 noise = float3(random(rng) + random(rng), random(rng) + random(rng), random(rng) + random(rng)) - 1.0f;
+    noise = mix(float3((noise.x + noise.y + noise.z) * 0.577f), noise, 0.4f) * 2.45f;
+    c = max(c + noise * sqrt(max(c, float3(0.0f)) / electrons + 9.0f / (electrons * electrons)) * F.grain, float3(0.0f));
+    c = film(F, c) + (random(rng) + random(rng) - 1.0f) / 255.0f;
     tex_write(F.display_out, px, float4(c, 1.0f));
 }
