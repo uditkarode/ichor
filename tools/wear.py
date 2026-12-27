@@ -107,7 +107,7 @@ def dress(folder, name, figure, props=(), long_sleeves=False, hood_color=None, h
     g, data, read = load(source / f"{figure}.gltf")
     to = folder / name
     to.mkdir(parents=True, exist_ok=True)
-    out = people.Gltf()
+    out = people.Gltf("tools/wear.py")
     out.g, out.data = g, bytearray(data)
     names = [n["name"] for n in g["nodes"]]
     away = pathlib.PurePath("..") / figure if source.parent == folder else pathlib.PurePath("../../../people") / figure

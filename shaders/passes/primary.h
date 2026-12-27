@@ -89,13 +89,14 @@ KERNEL(primary) {
             float3 mirrored = through * through * c.mirrors;
             float much = luminance(mirrored);
             mirrors += much;
+            bool flat_;
+            base += through * sun_in_glass(F, h, s, r.dir, gone * F.pixel_angle, c.mirrors, rng, flat_);
             if (random(rng) * mirrors < much) {
                 w.p = offset_origin(s.p, s.ng);
                 w.dir = pack_direction(reflect(r.dir, s.n));
                 w.weight = mirrored / much;
-                w.tag = F.frame & 0xffffu;
+                w.tag = (F.frame & 0xffffu) | (flat_ ? PANE_SUN : 0u);
             }
-            base += through * sun_in_glass(F, h, s, r.dir, gone * F.pixel_angle, c.mirrors, rng);
             through *= c.tint * (1.0f - c.mirrors);
             pass_glass(s, c, r);
             continue;
@@ -143,7 +144,7 @@ KERNEL(primary) {
                 w.p = offset_origin(s.p, s.ng);
                 w.dir = pack_direction(to);
                 w.weight = mirrored / much;
-                w.tag = (F.frame & 0xffffu) | ((x.f0 >> 24) << 16) | (1u << 24);
+                w.tag = (F.frame & 0xffffu) | ((x.f0 >> 24) << 16) | PANE_SURFACE;
             }
         }
         diffuse = s.diffuse;
@@ -186,11 +187,12 @@ KERNEL_LINE(reflect_panes) {
     float rough = float((w.tag >> 16) & 0xffu) / 255.0f;
     Arrival a = gather(F, float3(w.p), unpack_direction(w.dir), max(rough * rough * 0.5f, F.pixel_angle), true, rng);
     if (a.open) {
-        float3 sun, rest = explore(F, a.p, a.n, rng, sun);
+        float3 sun, rest = explore(F, a.p, a.lit, rng, sun);
         a.light = a.white * rest + a.sunny * sun;
     }
+    if (a.sky && (w.tag & PANE_SUN) != 0u) a.light = sky_seen(F, unpack_direction(w.dir));
     uint2 to = index_pixel(F, at);
-    if ((w.tag >> 24) != 0u) {
+    if ((w.tag & PANE_SURFACE) != 0u) {
         tex_write(F.specular_distance_out, to, float4(min(a.t, 60000.0f)));
         // Bottles and glasses are seen in the table that they stand on.
         Ray r;
@@ -202,9 +204,10 @@ KERNEL_LINE(reflect_panes) {
         if (rough < 0.2f && near_vessel(F, r.origin) && trace_closest(F, r, MASK_GLASS, rng, h)) {
             r.t_max = 1e6f;
             a.light = look_along(F, r, MASK_SOLID | MASK_PROXY | MASK_SELF, length(r.origin - F.camera_position), rng).light;
+            a.glow = float3(0.0f);
         }
     }
-    float3 light = tame(F, a.light * float3(w.weight));
+    float3 light = tame(F, (a.light + a.glow) * float3(w.weight));
     tex_write(F.base_both, to, tex_read(F.base_both, to) + float4(light, 0.0f));
 }
 
