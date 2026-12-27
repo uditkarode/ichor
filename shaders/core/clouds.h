@@ -87,12 +87,19 @@ float3 cloud_glow(FRAME, float3 beam, float phase, float depth, float extinction
     return light + float3(F.state[0].above) * mix(0.35f, 0.75f, u) + float3(F.state[0].below) * (mix(0.65f, 0.2f, u) * mix(1.0f, 0.55f, saturate(extinction / 40.0f)));
 }
 
+// What the sun and the moon make of the air on the first `t` kilometers of a ray, under so much cloud.
+float3 air_before_clouds(FRAME, float3 d, float t, OUT(float3) passes) {
+    float3 from = above_ground(float3(0.0f, 0.05f, 0.0f)), light = scatter_air(F, from, d, F.cloud_sun_direction, t, 6, passes) * F.cloud_sun_illuminance;
+    // After sunset the clouds have the moon's light, while the air still has that of both.
+    if (dot(F.cloud_sun_direction, F.day_direction) < 0.9999f) light += scatter_air(F, from, d, F.day_direction, t, 6, passes) * F.day_illuminance;
+    // The air under a closed cover lies in its shadow.
+    return light * mix(1.0f, 0.3f * cloud_intake(F), smoothstep(0.5f, 1.0f, F.clouds));
+}
+
 // The light of the clouds in a direction with the air before them, and in `a` the share of the sky behind that is left.
 float4 cloud_view(FRAME, float3 d, float2 shift, float jitter) {
     float3 sun = F.cloud_sun_direction, light = float3(0.0f), color = float3(0.0f), passes;
     float phase = phase_cloud(dot(d, sun)), through = 1.0f, near_ = reach_height(d, 0.9f), far_ = reach_height(d, CLOUD_TOP);
-    // The air under a closed cover lies in its shadow.
-    float3 air_sun = F.cloud_sun_illuminance * mix(1.0f, 0.3f * cloud_intake(F), smoothstep(0.5f, 1.0f, F.clouds));
     {
         far_ = min(far_, near_ + 40.0f);
         // Wide steps look for a cloud, and narrow ones go through it.
@@ -124,7 +131,7 @@ float4 cloud_view(FRAME, float3 d, float2 shift, float jitter) {
         }
         if (through <= 0.01f) through = 0.0f;
         if (through < 0.999f) {
-            float3 air = scatter_air(F, above_ground(float3(0.0f, 0.05f, 0.0f)), d, sun, sum / (1.0f - through), 6, passes) * air_sun;
+            float3 air = air_before_clouds(F, d, sum / (1.0f - through), passes);
             light += color * passes + air * (1.0f - through);
         }
     }
@@ -133,7 +140,7 @@ float4 cloud_view(FRAME, float3 d, float2 shift, float jitter) {
         float depth = cirrus_depth(F, d.xz * t + shift) / max(d.y, 0.12f), gone = 1.0f - exp(-depth);
         if (gone > 1e-3f) {
             float3 beam = sun_transmittance(F, above_ground(d * t), sun) * F.cloud_sun_illuminance;
-            float3 air = scatter_air(F, above_ground(float3(0.0f, 0.05f, 0.0f)), d, sun, t, 6, passes) * air_sun;
+            float3 air = air_before_clouds(F, d, t, passes);
             light += through * gone * (cloud_glow(F, beam, phase, depth, 1.0f, 1.0f) * passes + air);
             through *= 1.0f - gone;
         }
