@@ -19,6 +19,8 @@ fn is_wall(name: str) -> bool { !is_ground(name) && has_word(name, ["concrete", 
 /// Names that mean bulbs on strings.
 fn is_string_light(name: str) -> bool { has_word(name, ["stringlight"]) }
 
+fn is_curtain(name: str) -> bool { has_word(name, ["curtain"]) }
+
 /// Gray stone and plaster in the color of the limestone that Paris is built of. Photographs of it have about 1.3 times as
 /// much red as blue. What has a color of its own keeps it.
 fn warm_stone(base: math.Vec3) -> math.Vec3 {

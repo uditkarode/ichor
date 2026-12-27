@@ -11,7 +11,7 @@ float spots(float2 p, float share, float least, float most, float soft) {
     float2 cell = floor(p);
     float4 dice = dice4(hash1(uint(int(cell.x)) * 73856093u ^ uint(int(cell.y)) * 19349663u));
     float radius = mix(least, most, dice.z * dice.z);
-    float2 middle = mix(float2(most), float2(1.0f - most), dice.xy);
+    float2 middle = most + (1.0f - 2.0f * most) * dice.xy;
     return dice.w < share ? 1.0f - smoothstep(1.0f - soft, 1.0f + soft, length(p - cell - middle) / radius) : 0.0f;
 }
 

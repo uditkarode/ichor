@@ -37,3 +37,4 @@
 - Shettle and Weinman 1970, "The transfer of solar irradiance through inhomogeneous turbid atmospheres"
 - Worley 1996, "A cellular texture basis function"; Perlin 2002, "Improving noise"
 - Schroeder 1965, "New method of measuring reverberation time"
+- Vincent and Soille 1991, "Watersheds in Digital Spaces", for the stones in normal maps
