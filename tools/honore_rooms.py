@@ -277,3 +277,28 @@ def shops(save):
         rng = np.random.default_rng(60 + k)
         light = shop(rng, wall, heat(warm), kind).picture((176, 208), (-1.5, 1.5, 0.3, 2.85), (3.5, 1.6, 9.0))
         save(f"shop_{k}", picture(finish(light, 2.4 * np.percentile(light.max(2), 80))), "bc7", True)
+
+
+def pharmacy(save):
+    """The white shop beside the café: shelves full of small packs, in cool light."""
+    rng = np.random.default_rng(77)
+    room = Room(3.4, 3.3, 3.2, (0.78, 0.79, 0.80), (0.55, 0.55, 0.54), (0.80, 0.80, 0.80))
+    for x in (-0.55, 0.65):
+        for z in (-0.7, -2.0):
+            room.ball((x, 3.16, z), 0.07, (0.8, 0.8, 0.8), np.array(heat(4600)) * 150)
+    packs = [(0.75, 0.76, 0.78), (0.70, 0.73, 0.76), (0.10, 0.35, 0.55), (0.05, 0.42, 0.30), (0.70, 0.35, 0.12), (0.62, 0.10, 0.16), (0.74, 0.70, 0.55)]
+    for y in np.arange(0.35, 2.7, 0.31):
+        room.box((-1.7, y, -3.2), (1.7, y + 0.02, -2.86), (0.8, 0.8, 0.8))
+        at = -0.9
+        while at < 0.9:
+            color, wide, tall = packs[rng.integers(len(packs))], rng.uniform(0.05, 0.10), rng.uniform(0.10, 0.22)
+            for _ in range(rng.integers(2, 5)):
+                room.box((at, y + 0.02, -3.1), (at + wide, y + 0.02 + tall, -2.92 + rng.uniform(-0.02, 0.02)), color)
+                at += wide + 0.006
+            at += rng.uniform(0.01, 0.05)
+    # A counter with a screen on it.
+    room.box((-0.15, 0, -2.0), (1.2, 1.02, -1.5), (0.72, 0.73, 0.74))
+    room.box((0.12, 1.12, -1.8), (0.46, 1.36, -1.77), (0.02, 0.02, 0.02))
+    room.box((0.27, 1.02, -1.8), (0.31, 1.12, -1.77), (0.02, 0.02, 0.02))
+    light = room.picture((270, 72), (-0.36, 0.36, 0.3, 3.0), (0.2, 1.4, 7.0))
+    save("bright", picture(finish(light, 1.25 * np.percentile(light.max(2), 85))), "bc7", True)
