@@ -374,12 +374,12 @@ def furnish(s, f, table):
     for a, o, turn in spots:
         x, y, z = f.at(a, 0, o)
         s.add("table", table, (x, 0, z), 20)
-        s.add("candle", candle, (x + 0.05, 0.7315, z - 0.08), 0)
+        s.add("candle", candle, (x + 0.05, 0.7294, z - 0.08), 0)
         for side in (-1, 1) if turn == 0 else (1,):
             p = f.at(a + 0.56 * side, 0, o) if turn == 0 else f.at(a, 0, o + 0.56)
             s.add("bentwood_chair", bentwood_chair, tuple(p), -2.66 + (180 if side > 0 else 0) if turn == 0 else 87.3)
     for k, (x, z) in enumerate(CANDLES):
-        s.add("candle" if k else "candle_black", (lambda: candle()) if k else (lambda: candle("candle_cup")), (x, 0.733, z), 0)
+        s.add("candle" if k else "candle_black", (lambda: candle()) if k else (lambda: candle("candle_cup")), (x, 0.7297, z), 0)
 
 
 # --- On the front of the café
