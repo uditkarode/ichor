@@ -293,6 +293,9 @@ def long_house(b):
         g.out = -g.out
     one = Bag()
     bay(one, g, (0.0, 4.6), rng, opening=1.32, wide=0.63, shop="shutter", miter=turn)
+    # Lamps on the ceiling of an office on the first floor, between the two panes of its window.
+    for a, wide, h in ((1.87, 0.37, 9.04), (1.87, 0.37, 8.67), (2.36, 0.12, 8.67), (2.50, 0.38, 8.08), (1.87, 0.37, 7.84), (2.36, 0.52, 7.80), (1.87, 0.37, 7.71), (2.36, 0.52, 7.67), (2.60, 0.28, 7.12)):
+        one.box("tubelight", g, (a, a + wide), (h, h + 0.018), (-0.20, -0.19), skip="aAhHo")
     b.take(one, names={"stone": "stone_corner"})
     h = Frame(g.at(4.6, 0, 0), (-1, 0, 0), (0, 0, 1))
     for k in range(5):
@@ -393,9 +396,11 @@ def other_houses(b):
     way = unit(end - start)
     arcade_house(b, start, np.degrees(np.arctan2(way[0], -way[2])) % 360, np.linalg.norm(end - start), width=6.8, depth=1.5)
     arcade_house(b, (-0.42, 0, -74.0), 0.0, 100.0, size=1.4, glass=True)
-    # The houses next to the café. The windows at the cut corner mirror their upper floors, and its shop looks at the sunny
-    # front through the gap below them.
-    arcade_house(b, (0.2, 6.5, -13.6), 0.0, 30.0, size=0.8, depth=1.5, glass=True)
+    # The upper floors of the houses next to the café, which the windows at the cut corner mirror: one with a dark roof, and a
+    # higher one behind it. The shop at the corner looks at the sunny front through the gap below them.
+    arcade_house(b, (0.2, 6.5, -13.6), 0.0, 30.0, size=0.38, depth=1.5, glass=True)
+    b.profile("slate", right(-13.6, 0.2), [(12.3, 0.1), (15.3, -1.4)], (0, 30.0))
+    arcade_house(b, (3.5, 14.5, -13.6), 0.0, 30.0, size=0.55, depth=1.5, glass=True)
     for z, length in ((-13.6, 5.4), (-34.0, 9.6)):
         b.box("stone_sun", right(z, 0.2), (0, length), (0, 6.5), (-1.2, 0))
     # Where the street ends, a square and a house across it.
@@ -726,6 +731,8 @@ def street_things(b):
 
 # Along the houses across the street.
 LAMPS = (-51.0, -72.0, -95.0, -120.0, -145.0)
+# One more stands at the left edge of the picture.
+CORNER_LAMP = (-14.1, -22.9)
 
 
 def lantern(b, x, z, side):
@@ -1136,7 +1143,9 @@ class Scene:
     def scans(self):
         """People out of scans. The engine lets bodies that are `alive` breathe and shift a little."""
         for name, (x, z), heading in honore_people.SCANNED:
-            self.node(name, self.borrow(name, {}, "scans"), (x, 0, z), heading)
+            if name not in self.models:
+                self.models[name] = self.borrow(name, {}, "scans")
+            self.node(name, self.models[name], (x, 0, z), heading)
             self.g.g["nodes"][-1]["extras"] = {"alive": 1}
 
     def save(self):
@@ -1154,10 +1163,10 @@ def main():
     s = Scene()
     for name, make in (("long_house", long_house), ("houses", other_houses), ("ground", ground), ("cafe", cafe_front), ("awning", awning), ("terrace", terrace), ("street_things", street_things), ("bus", bus)):
         s.build(name, make)
-    s.build("lanterns", lambda b: [lantern(b, STREET + 2.9, z, 1) for z in LAMPS])
+    s.build("lanterns", lambda b: [lantern(b, x, z, 1) for x, z in (CORNER_LAMP, *((STREET + 2.9, z) for z in LAMPS))])
     s.build("night_room", lambda b: honore_night.room(b, CAFE))
     s.build("night_front", lambda b: (honore_night.front(b, CAFE), honore_night.outside(b, CAFE)))
-    s.build("night_street", lambda b: honore_night.street(b, [(STREET + 3.85, 6.98, z) for z in LAMPS]))
+    s.build("night_street", lambda b: honore_night.street(b, [(x + 0.95, 6.98, z) for x, z in (CORNER_LAMP, *((STREET + 2.9, z) for z in LAMPS))]))
     s.build("night_cars", lambda b: honore_night.headlights(b, [((-9.9, ROAD, -47.0), 0.62, 0.62, 2.03), ((-5.85, ROAD, -37.0), 0.635, 0.90, 0.045)]))
     honore_night.furnish(s, CAFE, table_model)
     heaters(s)

@@ -89,6 +89,7 @@ MATERIALS = {
     "pane": {"color": (0.05, 0.056, 0.060), "rough": 0.03, "metal": 1.0},
     "display": {"color": (0.030, 0.036, 0.034), "rough": 0.4},
     "windowpane": {"color": (0.88, 0.92, 0.90), "rough": 0.03, "glass": True},
+    "tubelight": {"color": (0.8, 0.8, 0.8), "glow": (3.2, 3.3, 3.0)},
     "curtain": {"color": (0.38, 0.38, 0.35), "rough": 0.9},
     "shutter": {"color": (0.52, 0.45, 0.37), "rough": 0.35, "maps": {"color": "shutter"}, "size": 1.72},
     "film": {"color": (0.50, 0.66, 0.70), "rough": 0.45, "maps": {"color": "film"}, "size": 2.1},
