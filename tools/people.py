@@ -134,6 +134,11 @@ def skin_mask(img, tone, allowed, face):
     ratio = lum / tone_lum
     m = ((off < 0.3) & (ratio > 0.3) & (ratio < 2.6)) | ((off < 0.75) & (ratio > 0.2) & (face > 0.5))
     m = ndimage.median_filter(m.astype(np.float32), 7) * allowed
+    # Small dark spots, like nostrils and the shadow above the lips, are skin as well.
+    spots, _ = ndimage.label((m < 0.5) & (allowed > 0.5))
+    small = np.bincount(spots.ravel()) < m.size / 400
+    small[0] = False
+    m = np.maximum(m, small[spots])
     return np.clip(ndimage.gaussian_filter(m, 2.0), 0, 1)
 
 
