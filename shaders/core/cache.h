@@ -1,7 +1,7 @@
 // The light cache: a hash table over cells of space, which holds the light that arrives at the surfaces in them.
 //
 // Paths that end in the cache carry light of any number of bounces. The idea is that of Binder et al. 2018, "Fast Path
-// Space Filtering by Jittered Spatial Hashing", and of NVIDIA's SHaRC; this is a new implementation.
+// Space Filtering by Jittered Spatial Hashing", and of NVIDIA's SHaRC.
 
 #define CACHE_PROBES 8u
 #define CELL_SMALLEST 0.1f

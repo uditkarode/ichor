@@ -152,7 +152,7 @@ KERNEL_LINE(find_paths) {
         Arrival a = arrive(F, sky, o.p, dir, h, specular ? max(rough * rough * 0.5f, F.pixel_angle) : 0.3f, specular && rough < 0.3f, rng);
         uint flags = PATH_EXISTS | (a.sky ? PATH_SKY : 0u) | (specular ? PATH_SPECULAR : 0u);
         // The glow of a lamp is weighed against the rays that aim at lamps, and what it gives back is not. A path carries
-        // one of them. Where the cache does not know what a lamp gives back, that counts as nothing.
+        // one of them. Where the cache has no entry for what a lamp gives back, that counts as zero.
         float shines = luminance(a.glow), gives = luminance(a.light), own = a.light_pdf <= 0.0f ? 0.0f : gives <= 0.0f ? 1.0f : clamp(shines / (shines + gives), 0.1f, 0.9f);
         if (own > 0.0f && random(rng) < own) {
             // It keeps its strength: its weight already leaves the bright cases to the rays that aim at lamps.

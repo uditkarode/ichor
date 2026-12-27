@@ -85,7 +85,7 @@ def without_floor(s):
     shoes = ndimage.binary_erosion(ndimage.binary_fill_holes(ndimage.binary_closing(shoes, iterations=6)), iterations=1)
     keep = (s.pos[s.tris][:, :, 1].max(1) > 0.02) | shoes[at[:, 0], at[:, 1]]
     s.tris, s.corners = s.tris[keep], s.corners[keep]
-    # Whatever hangs on nothing now goes as well.
+    # Small pieces that this cut off go as well.
     n = len(s.pos)
     pairs = np.concatenate([s.tris[:, [0, 1]], s.tris[:, [1, 2]]])
     _, piece = connected_components(sparse.coo_matrix((np.ones(len(pairs)), pairs.T), (n, n)), False)

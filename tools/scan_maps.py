@@ -231,7 +231,7 @@ def masks(found, color):
         score[todo, k] -= np.minimum(apart / 0.045, 4.0) ** 2 * 0.5
     chance[todo] = np.exp(score[todo])
     chance[todo] /= chance[todo].sum(1, keepdims=True)
-    # Neighbors on the surface agree.
+    # Each place takes the mean of its neighbors on the surface.
     tree = cKDTree(p)
     for _ in range(2):
         _, i = tree.query(p[todo], 24, workers=-1)

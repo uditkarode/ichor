@@ -5,7 +5,8 @@
 """Seats scanned people in the poses of tools/honore_people.py: it bends scans of tools/scans.py, who all stand, and writes
 them as figures with bones.
 
-Run it with: uv run tools/seated.py [NAME ...], after tools/honore.py. NAME is that of a guest in GUESTS.
+tools/honore.py makes the guests who are missing. To make some again: uv run tools/seated.py [NAME ...]. NAME is that of a
+guest in GUESTS.
 
 A scan is one closed skin around body and clothes. Bones go where tools/joints.json has the joints. Heat that flows from the
 bones along the surface says how much each place moves with each bone. Where arms, trunk and legs touched in the scan, the
