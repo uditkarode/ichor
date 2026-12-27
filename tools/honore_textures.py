@@ -72,9 +72,9 @@ def standing(size, start=0.0):
 
 
 MATERIALS = {
-    "stone": {"color": (0.88, 0.95, 1.02), "rough": 0.9, "maps": {"color": "wall", "normal": "wall_normal"}, "project": on_wall("stone")},
-    "stone_near": {"color": (0.96, 0.97, 0.98), "rough": 0.9, "maps": {"color": "wall_near", "normal": "wall_near_normal"}, "project": on_wall("stone_near")},
-    "stone_corner": {"color": (1.12, 1.06, 0.98), "rough": 0.9, "maps": {"color": "wall_corner", "normal": "wall_corner_normal"}, "project": on_wall("stone_corner")},
+    "stone": {"color": (0.92, 0.94, 0.97), "rough": 0.9, "maps": {"color": "wall", "normal": "wall_normal"}, "project": on_wall("stone")},
+    "stone_near": {"color": (1.03, 0.98, 0.93), "rough": 0.9, "maps": {"color": "wall_near", "normal": "wall_near_normal"}, "project": on_wall("stone_near")},
+    "stone_corner": {"color": (1.17, 1.05, 0.93), "rough": 0.9, "maps": {"color": "wall_corner", "normal": "wall_corner_normal"}, "project": on_wall("stone_corner")},
     "stone_far": {"color": (0.85, 0.93, 0.95), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
     "stone_front": {"color": (0.95, 1.05, 1.02), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
     "stone_haze": {"color": (1.12, 1.27, 1.45), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
@@ -91,7 +91,7 @@ MATERIALS = {
     "iron": {"color": (0.022, 0.023, 0.028), "rough": 0.45},
     "sash": {"color": (0.30, 0.31, 0.32), "rough": 0.5},
     "corbel": {"color": (0.23, 0.195, 0.155), "rough": 0.9},
-    "ledge": {"color": (0.235, 0.205, 0.170), "rough": 0.9},
+    "ledge": {"color": (0.205, 0.176, 0.142), "rough": 0.9},
     "trim_dark": {"color": (0.17, 0.15, 0.12), "rough": 0.9},
     "soot": {"color": (0.085, 0.072, 0.056), "rough": 0.9},
     # The inner panes of windows, with a dark room behind them, and what is behind the glass of a shop.
@@ -107,7 +107,7 @@ MATERIALS = {
     "lit_wall": {"color": (0.26, 0.18, 0.11), "rough": 0.8, "glow": (0.03, 0.022, 0.013)},
     "dark": {"color": (0.01, 0.01, 0.01), "rough": 0.9},
     "black": {"color": (0.012, 0.012, 0.013), "rough": 0.4},
-    "drainpipe": {"color": (0.009, 0.009, 0.008), "rough": 0.7, "mirror": 0.005},
+    "drainpipe": {"color": (0.005, 0.005, 0.0045), "rough": 0.7, "mirror": 0.005},
     "transom": {"color": (0.008, 0.008, 0.010), "rough": 0.9, "mirror": 0.004},
     "lacquer": {"color": (0.008, 0.008, 0.009), "rough": 0.6, "metal": 1.0},
     "white": {"color": (0.72, 0.73, 0.74), "rough": 0.5},
@@ -300,7 +300,7 @@ def house_wall(save, name, seed, material):
     base = np.array([0.378, 0.341, 0.298])
     warm = (ident * 7.13 % 1.0)[..., None]
     color = base * (1 + np.array([0.04, 0.0, -0.06]) * (2 * warm - 1))
-    light = 1 + 0.36 * (ident - 0.5) + 0.08 * big + 0.012 * long + 0.06 * fine + 0.4 * (scanned - 1)
+    light = 1 + 0.24 * (ident - 0.5) + 0.08 * big + 0.012 * long + 0.06 * fine + 0.4 * (scanned - 1)
     light = np.where(ident > 0.93, light * 1.10, light)
     light *= 1 + 0.10 * np.clip(noise(rng, size, 1.3 * per, 4), -1, 1)
     # Rust and old paint make some parts warmer.
@@ -308,7 +308,7 @@ def house_wall(save, name, seed, material):
     # Dirt hangs below what sticks out, and gathers on what faces up.
     streak = noise(rng, (1, w), 0.16 * per, 3)[0] * 0.5 + noise(rng, (1, w), 1.0 * per, 3)[0] * 0.5
     dirt = np.zeros(size, np.float32)
-    for ledge, far, much in ((17.05, 0.5, 0.6), (14.1, 0.6, 0.7), (11.1, 0.5, 0.6), (6.0, 0.9, 0.4), (9.97, 0.4, 0.35)):
+    for ledge, far, much in ((17.05, 0.35, 0.5), (14.1, 0.35, 0.6), (11.1, 0.3, 0.5), (6.0, 0.9, 0.4), (9.97, 0.25, 0.35)):
         d = ledge - y
         length = far * np.clip(0.7 + 0.5 * streak, 0.15, 2.0)
         dirt += much * np.where(d[:, None] > 0, np.exp(-d[:, None] / length[None]), 0)
@@ -371,7 +371,7 @@ def shutter(save):
     rows = np.arange(n) / n * 26
     y = rows % 1.0
     line = np.interp(y, [0, 0.12, 0.6, 0.8, 1.0], [0.62, 0.84, 0.79, 0.60, 0.59])[:, None]
-    tint = np.where((rows > 23.2)[:, None, None], np.array([0.40, 0.26, 0.15]), np.array([0.20, 0.205, 0.19]))
+    tint = np.where((rows > 23.2)[:, None, None], np.array([0.40, 0.26, 0.15]), np.array([0.25, 0.25, 0.235]))
     color = tint * line[..., None] * (1 + 0.12 * noise(rng, (n, n), 300, 4))[..., None]
     # Scratches and folds of the glass in front.
     marks = Image.new("L", (n, n), 0)
@@ -588,7 +588,7 @@ def plaster(save):
     a = np.tile(a, (2, 2))
     b = noise(rng, (n, n), 700, 6)
     run = noise(rng, (1, n), 40, 4)[0]
-    color = np.array([1.26, 0.92, 0.54]) * (1 + 0.4 * (a - 1) + 0.06 * b + 0.04 * run[None])[..., None]
+    color = np.array([0.95, 0.65, 0.385]) * (1 + 0.4 * (a - 1) + 0.06 * b + 0.04 * run[None])[..., None]
     # Ochre from an old coat of paint, and gray where the rain washes it.
     old, wash = noise(rng, (n, n), 520, 6, 0.6), np.clip(noise(rng, (n, n // 6 + 1), 160, 5), -1, 1.5)
     color *= 1 + np.array([0.03, -0.02, -0.09]) * np.clip(old, -0.8, 1.4)[..., None]

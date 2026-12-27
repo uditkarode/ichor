@@ -226,7 +226,7 @@ def bay(b, f, a, rng, near=True, opening=OPEN / 2, shop_at=None, wide=0.60, shop
     surround(b, f, (w0, w1), (6.76, 9.64))
     b.profile("stone", f, [(10.02, 0.0), (10.08, 0.05), (10.14, 0.09), (10.18, 0.19), (10.27, 0.21), (10.31, 0.27), (10.36, 0.28), (10.36, 0.0)], (w0 - 0.56, w1 + 0.56), caps=True)
     b.box("trim_dark", f, (w0 - 0.54, w1 + 0.54), (10.172, 10.178), (0.0, 0.17), skip="H")
-    b.box("soot", f, (w0 - 0.5, w1 + 0.5), (9.83, 10.02), (0.0, 0.004), skip="ohH")
+    b.box("soot", f, (w0 - 0.5, w1 + 0.5), (9.94, 10.02), (0.0, 0.004), skip="ohH")
     b.profile("lead", f, [(10.36, 0.29), (10.375, 0.29), (10.42, 0.0)], (w0 - 0.565, w1 + 0.565))
     # The second floor on its string course.
     b.profile("stone", f, [(11.05, 0.0), (11.11, 0.04), (11.2, 0.05), (11.24, 0.12), (11.32, 0.14)], whole, miter=miter)
@@ -566,7 +566,6 @@ def cafe_front(b):
             for y0, y1 in ((0.02, 0.22), (top - 0.1, top - 0.035)):
                 b.box("frame", f, (a + 0.04 + m, q - 0.04 - m), (y0, y1), (-0.03, 0.035), edge=0.004, skip="aA")
             b.box("glass", f, (a + 0.1, q - 0.1), (0.22, top - 0.1), (0.0, 0.005), skip="aAhHo")
-            b.box("panel", f, (a + 0.115, a + 0.14), (1.35, 1.62), (0.05, 0.075), edge=0.004)
     # Doors that are folded back stand in front of each other.
     for k, (a0, a1, o, wide) in enumerate(((3.398, 4.083, 0.265, 0.057), (3.454, 4.15, 0.155, 0.014), (3.374, 4.055, 0.21, 0.014))):
         h = 2.48 - (0.03 if k else 0)
