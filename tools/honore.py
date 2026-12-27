@@ -565,14 +565,10 @@ HEATERS = (
 )
 
 
-# The burners glow at night.
-BURNER = {k: MATERIALS["burner_grid"][k] for k in ("glow", "shines")}
-
-
 def heaters(s):
     for x, z, more in HEATERS:
         for name, turn in (("heater", 0), *more):
-            s.prop(name, (x * HEATER_SIZE, EYE + (HEATER_BASE - EYE) * HEATER_SIZE, z * HEATER_SIZE), turn, paint={"heater_burner": BURNER}, size=HEATER_SIZE)
+            s.prop(name, (x * HEATER_SIZE, EYE + (HEATER_BASE - EYE) * HEATER_SIZE, z * HEATER_SIZE), turn, paint=honore_night.HEATER, size=HEATER_SIZE)
 
 
 def terrace(b):
@@ -617,7 +613,7 @@ def terrace(b):
     b.box("white", w, (1.70, 1.76), (0.0, 4.55), (e, 0.0), edge=0.004, skip="o")
     b.box("cladding", w, (1.70, 2.02), (0.0, 4.55), (-0.2, 0.02), skip="o")
     b.box("white", w, (2.02, 2.08), (0.0, 4.55), (-0.7, 0.0), edge=0.004, skip="o")
-    b.box("bright", w, (2.08, 2.8), (0.3, 3.0), (-0.7, -0.66), skip="aAhHo")
+    b.box("bright", w, (2.08, 2.8), (0.3, 3.0), (-0.7, -0.66), skip="aAhHo", uv=lambda x, y, z: np.stack([(x - 2.08) / 0.72, 1 - (y - 0.3) / 2.7], 1))
     b.box("cladding", w, (0.0, 3.2), (0.0, 4.6), (-1.1, -1.05), skip="aAhH")
     b.box("black", w, (2.22, 2.50), (1.0, 1.95), (-0.66, -0.65), skip="aAhHo")
     b.box("cladding", w, (2.02, 3.0), (3.0, 4.55), (-0.7, 0.02), skip="o")
@@ -1082,6 +1078,8 @@ class Scene:
                     pbr["metallicFactor"], pbr["roughnessFactor"] = x.get("metal", pbr["metallicFactor"]), x.get("rough", pbr["roughnessFactor"])
                     if "glow" in x:
                         m |= {"emissiveFactor": list(x["glow"]), "extras": {"shines": x["shines"]}}
+                        if "maps" in x:
+                            m["emissiveTexture"] = self.texture(x["maps"]["glow"])
             mine["materials"].append(m)
         mesh = json.loads(json.dumps(g["meshes"][g["nodes"][0]["mesh"]]))
         for p in mesh["primitives"]:

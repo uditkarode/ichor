@@ -29,8 +29,8 @@ def glow(color, strength):
 MATERIALS = {
     # The room.
     "in_tiles": {"rough": 0.35, "maps": {"color": "in_tiles"}, "size": 1.2},
-    "in_wall": {"color": (0.155, 0.068, 0.048), "rough": 0.8},
-    "in_ceiling": {"color": (0.38, 0.32, 0.23), "rough": 0.85},
+    "in_wall": {"color": (0.105, 0.042, 0.028), "rough": 0.8},
+    "in_ceiling": {"color": (0.24, 0.19, 0.13), "rough": 0.85},
     "in_panel": {"color": (0.085, 0.036, 0.016), "rough": 0.35},
     "in_leather": {"color": (0.20, 0.010, 0.012), "rough": 0.38},
     "in_marble": {"color": (0.50, 0.47, 0.43), "rough": 0.15},
@@ -46,18 +46,18 @@ MATERIALS = {
     "bottle_clear": {"color": (0.17, 0.185, 0.175), "rough": 0.05},
     "bottle_red": {"color": (0.09, 0.006, 0.006), "rough": 0.06},
     "bottle_label": {"color": (0.42, 0.37, 0.28), "rough": 0.7},
-    "opal": {"color": (0.82, 0.79, 0.73), "rough": 0.3, "glow": glow(3000, 1700)},
-    "shade_bulb": {"color": (0.8, 0.8, 0.8), "glow": glow(2900, 7000), "shines": "night"},
-    "led": {"color": (0.8, 0.8, 0.8), "glow": glow(3000, 1600), "shines": "night"},
-    "kitchen": {"color": (0.7, 0.7, 0.68), "rough": 0.6, "glow": glow(3800, 90)},
+    "opal": {"color": (0.82, 0.79, 0.73), "rough": 0.3, "glow": glow(2500, 330)},
+    "shade_bulb": {"color": (0.8, 0.8, 0.8), "glow": glow(2500, 6000), "shines": "night"},
+    **{f"led_{k}": {"color": (0.8, 0.8, 0.8), "glow": glow(2700, strength), "shines": "night"} for k, strength in enumerate((330, 140, 420, 90, 230, 700))},
+    "kitchen": {"color": (0.7, 0.7, 0.68), "rough": 0.6, "glow": glow(3400, 26)},
     # What burns on the terrace and above it.
-    "burner_grid": {"color": (0.007, 0.007, 0.008), "rough": 0.9, "glow": glow(1150, 330), "maps": {"glow": "burner_grid"}, "size": 0.032, "shines": "night"},
-    "downlight": {"color": (0.35, 0.35, 0.35), "glow": glow(3000, 45000), "shines": "night"},
+    "downlight": {"color": (0.35, 0.35, 0.35), "glow": glow(2700, 7000), "shines": "night"},
     "uplight": {"color": (0.35, 0.35, 0.35), "glow": glow(2800, 90000), "shines": "night"},
     "menu_case": {"color": (0.7, 0.68, 0.6), "rough": 0.3, "maps": {"color": "menu_case", "glow": "menu_case_lit"}, "glow": glow(3000, 50), "shines": "night"},
     "neon_red": {"color": (0.55, 0.35, 0.33), "rough": 0.2, "glow": glow((3.2, 0.10, 0.09), 2200), "shines": "night"},
-    "candle_glass": {"color": (0.30, 0.13, 0.05), "rough": 0.12, "glow": glow(1900, 95), "maps": {"glow": "candle_glow"}, "size": 0.1, "shines": "night"},
-    "flame": {"color": (0.8, 0.7, 0.5), "glow": glow(1950, 7000), "shines": "night"},
+    "candle_glass": {"color": (0.72, 0.50, 0.30), "rough": 0.25, "thin": 0.5, "glow": glow(1900, 60), "maps": {"glow": "candle_glow"}, "size": 0.1, "shines": "night"},
+    "wax": {"color": (0.80, 0.72, 0.55), "rough": 0.5, "glow": glow(1900, 160), "shines": "night"},
+    "flame": {"color": (0.8, 0.7, 0.5), "glow": glow(1950, 9000), "shines": "night"},
     # The street.
     "lantern_glass": {"color": (0.45, 0.46, 0.44), "rough": 0.12, "glow": glow(3200, 18000), "maps": {"glow": "lantern_glow"}, "shines": "night"},
     "lamp_head": {"color": (0.35, 0.36, 0.36), "rough": 0.15, "glow": glow(2900, 24000), "shines": "night"},
@@ -67,21 +67,26 @@ MATERIALS = {
 # Materials of tools/honore_textures.py that shine at night as well, and those that are signs and dim themselves.
 AT_NIGHT = {
     "bus_glass": {"glow": glow((1, 1, 1), 260), "maps": {"glow": "bus_inside"}, "shines": "night"},
-    "poster_food": {"glow": glow((1, 0.94, 0.84), 24), "shines": "night"},
-    "poster_care": {"glow": glow((1, 1, 1), 36), "shines": "night"},
-    "sign": {"glow": glow((1, 1, 1), 34), "shines": "night"},
-    "bright": {"shines": "dims"},
+    "poster_food": {"glow": glow((1, 0.94, 0.84), 13), "shines": "night"},
+    "poster_care": {"glow": glow((1, 1, 1), 16), "shines": "night"},
+    "poster_shop": {"glow": glow((1, 0.95, 0.88), 12), "shines": "night"},
+    "sign": {"glow": glow((1, 1, 1), 15), "shines": "night"},
+    "bright": {"glow": (3.4, 3.5, 3.6), "maps": {"glow": "bright"}, "shines": "dims"},
     "cross": {"shines": "dims"},
     "word_white": {"shines": "dims"},
     "bus_lamps": {"shines": "dims"},
 }
 
-# The screen of a phone, for `Scene.prop`.
+# Things of assets/props that shine at night, for `Scene.prop`: phones, and the heaters with their lamps.
 PHONE = {"Wallpaper": {"glow": glow(7500, 130), "shines": "night"}}
+HEATER = {
+    "heater_burner": {"glow": glow(1230, 1100), "maps": {"glow": "burner_fire"}, "shines": "night"},
+    "lamp_arm_opal": {"glow": glow(2700, 2500), "shines": "night"},
+}
 
-# How many of the homes and of the shops have light, how many pictures of each there are, and how bright white is in them.
-HOMES, SHOPS = (0.36, 4, 60), (0.72, 4, 75)
-BLINDS = {"curtain_lit": glow(2500, 32), "curtain_dim": glow(2700, 12)}
+# How many of the homes and of the shops have light, and how bright white is in each of their pictures.
+HOMES, SHOPS = (0.28, (48, 16, 30, 10, 36, 20)), (0.68, (45, 22, 60, 30))
+BLINDS = {"curtain_lit": glow(2500, 20), "curtain_dim": glow(2700, 7)}
 # Milky glass above shop windows, with the light of the shop behind it.
 BANDS = {"film": glow(2800, 13), "film_ochre": glow(2700, 18), "shutter": glow(2900, 9)}
 
@@ -98,8 +103,8 @@ def materials(all_):
             maps |= {"glow": f"{name}_lit"}
         out[name] = old | x | ({"maps": maps} if maps else {})
     for source in ("pane", "display"):
-        for kind, (_, count, strength) in (("home", HOMES), ("shop", SHOPS)):
-            for k in range(count):
+        for kind, (_, strengths) in (("home", HOMES), ("shop", SHOPS)):
+            for k, strength in enumerate(strengths):
                 x = all_.get(source, all_["pane"])
                 out[f"{source}_{kind}_{k}"] = {k_: v for k_, v in x.items() if k_ not in ("size", "project")} | {"maps": x.get("maps", {}) | {"glow": f"{kind}_{k}"}, "glow": glow((1, 1, 1), strength), "shines": "night"}
     for name, light in BLINDS.items():
@@ -124,14 +129,14 @@ def light_windows(b):
             middle = (p.min(0) + p.max(0)) / 2
             r = np.random.default_rng(zlib.crc32(np.round(middle * 4).astype(np.int64).tobytes()))
             shop = source == "display" or middle[1] < 3.3
-            chance, count, _ = SHOPS if shop else HOMES
+            chance, strengths = SHOPS if shop else HOMES
             if len(p) != 4 or min(np.hypot(size[0], size[2]), size[1]) < 0.4 or r.random() > chance:
                 keep.append(part)
                 continue
             along = unit(np.cross([0, 1, 0], n[0]))
             a = p @ along
             u, v = (a - a.min()) / np.ptp(a), (p[:, 1].max() - p[:, 1]) / size[1]
-            b.add(f"{source}_{'shop' if shop else 'home'}_{r.integers(count)}", p, n, np.stack([u, v], 1), tris)
+            b.add(f"{source}_{'shop' if shop else 'home'}_{r.integers(len(strengths))}", p, n, np.stack([u, v], 1), tris)
             lit.append((middle, size[1], r.random()))
         if keep:
             b.parts[source] = keep
@@ -246,11 +251,11 @@ def bar(b, e):
     for x in np.linspace(d0 - 0.1, d1 + 0.1, 4):
         b.box("in_panel", e, (x - 0.025, x + 0.025), (0.98, 2.98), (0, 0.27))
     b.box("in_panel", e, (d0 - 0.18, d1 + 0.18), (2.96, 3.12), (0, 0.33), edge=0.02)
-    for h in (1.34, 1.75, 2.16, 2.57):
+    for k, h in enumerate((1.34, 1.75, 2.16, 2.57)):
         b.box("in_panel", e, (d0 - 0.1, d1 + 0.1), (h, h + 0.025), (0, 0.25), skip="aA")
-        b.box("led", e, (d0 - 0.06, d1 + 0.06), (h - 0.010, h), (0.012, 0.024), skip="oHaA")
+        b.box(f"led_{k}", e, (d0 - 0.06, d1 + 0.06), (h - 0.010, h), (0.012, 0.024), skip="oHaA")
         bottles(b, e, (d0, d1), h + 0.025, 0.14, rng)
-    b.box("led", e, (d0 - 0.06, d1 + 0.06), (2.95, 2.96), (0.012, 0.024), skip="oHaA")
+    b.box("led_4", e, (d0 - 0.06, d1 + 0.06), (2.95, 2.96), (0.012, 0.024), skip="oHaA")
     # The machine for coffee.
     b.box("in_zinc", e, (3.45, 4.35), (1.06, 1.42), (0.06, 0.46), edge=0.03)
     b.box("black", e, (3.52, 4.28), (1.12, 1.24), (0.46, 0.47), edge=0.004)
@@ -292,7 +297,7 @@ def room(b, f):
     b.box("in_panel", e, (0.28, 1.18), (1.42, 2.62), (0.0, 0.03), edge=0.006)
     b.box("in_menu", e, (0.32, 1.14), (1.46, 2.58), (0.03, 0.034), skip="aAhHo", uv=lambda x, y, z: np.stack([(1.14 - x) / 0.82, 1 - (y - 1.46) / 1.12], 1))
     b.box("in_brass", e, (0.48, 0.98), (2.74, 2.77), (0.14, 0.18), edge=0.006, skip="h")
-    b.box("led", e, (0.5, 0.96), (2.735, 2.74), (0.145, 0.175), skip="HaAoO")
+    b.box("led_5", e, (0.5, 0.96), (2.735, 2.74), (0.145, 0.175), skip="HaAoO")
     for x in (0.55, 0.91):
         b.tube("in_brass", [e.at(x, 2.66, 0.02), e.at(x, 2.78, 0.09), e.at(x, 2.765, 0.15)], 0.006, 6)
     # The bench, with mirrors and lamps above it.
@@ -351,10 +356,12 @@ def bentwood_chair():
 
 
 def candle():
-    """A small glass with a candle in it."""
+    """A low glass of milky amber with a candle in it, whose flame looks over the rim."""
     b = Bag()
-    b.turned("candle_glass", [(0.0, 0.0), (0.026, 0.0), (0.031, 0.01), (0.034, 0.062), (0.032, 0.063), (0.029, 0.045), (0.0, 0.043)], sides=20, smooth=50)
-    b.ball("flame", (0, 0.056, 0), 0.0055, 8, stretch=(1, 2.3, 1))
+    b.turned("candle_glass", [(0.0, 0.0), (0.027, 0.0), (0.032, 0.006), (0.035, 0.030), (0.034, 0.050), (0.0325, 0.050), (0.0325, 0.030), (0.029, 0.008), (0.0, 0.008)], sides=24, smooth=50)
+    b.turned("wax", [(0.0265, 0.010), (0.0265, 0.026), (0.022, 0.028), (0.0, 0.026)], sides=20, smooth=50)
+    b.tube("black", [(0, 0.026, 0), (0.001, 0.036, 0)], 0.0007, 5)
+    b.ball("flame", (0, 0.049, 0), 0.0055, 10, stretch=(1, 2.7, 1))
     return b
 
 
@@ -472,13 +479,15 @@ def tiles(save):
     save("in_tiles", picture(light), "bc7", True)
 
 
-def grid(save):
-    """The metal sheet around a burner, whose holes glow and whose metal glows less."""
-    n = 128
-    y, x = np.mgrid[0:n, 0:n] / n * 4
-    row = np.floor(y)
-    r = np.hypot((x + 0.5 * (row % 2)) % 1 - 0.5, y % 1 - 0.5)
-    save("burner_grid", picture(np.repeat(np.where(r < 0.33, 1.0, 0.28)[..., None], 3, 2)), "bc7", True)
+def fire(save):
+    """The metal net around the flames of a heater: its holes glow and its wires glow less, and it is hotter in some places."""
+    rng = np.random.default_rng(91)
+    n = 1024
+    y, x = np.mgrid[0:n, 0:n] / n * 60
+    r = np.hypot((x + 0.5 * (np.floor(y) % 2)) % 1 - 0.5, y % 1 - 0.5)
+    hot = np.clip(0.62 + 0.22 * noise(rng, (n, n), 90, 3) + 0.10 * np.sin(np.linspace(0, 16 * np.pi, n))[None, :], 0.25, 1.0)
+    light = np.where(r < 0.34, 1.0, 0.18) * hot
+    save("burner_fire", picture(light[..., None] * [1.0, 1.0, 1.0] * np.stack([np.ones_like(hot), 0.55 + 0.45 * hot, 0.35 + 0.65 * hot], 2)), "bc7", True)
 
 
 def lantern_glow(save):
@@ -490,10 +499,10 @@ def lantern_glow(save):
 
 
 def candle_glow(save):
-    """The light on the glass around a candle, brightest beside the flame at its rim."""
+    """The light on the glass around a candle, brightest beside the flame and much weaker below it."""
     n = 64
     y = (np.arange(n) + 0.5)[:, None, None] / n * 0.1
-    light = (0.22 + 0.78 * np.exp(-(((y - 0.066) / 0.022) ** 2))) * np.array([1.0, 0.92, 0.8])
+    light = (0.07 + 0.93 * np.exp(-(((y - 0.044) / 0.013) ** 2))) * np.array([1.0, 0.92, 0.8])
     save("candle_glow", picture(np.broadcast_to(light, (n, n, 3))), "bc7", True)
 
 
@@ -554,14 +563,17 @@ def menu_case(save):
 
 
 def lit_signs(save):
-    """The pictures of signs again, as the light that comes through them."""
+    """The pictures of signs again, as the light that comes through them: brightest near the lamp behind a poster."""
 
     def keep(name, image, kind, srgb):
         if name in AT_NIGHT:
-            save(f"{name}_lit", image, kind, srgb)
+            light = (np.asarray(image.convert("RGB")).astype(np.float32) / 255) ** 2.2
+            y, x = np.mgrid[0 : light.shape[0], 0 : light.shape[1]] / np.array(light.shape[:2])[:, None, None]
+            spot = 0.4 + 0.6 * np.exp(-((x - 0.45) ** 2 + (y - 0.3) ** 2) / 0.12)
+            save(f"{name}_lit", picture(light * spot[..., None]), kind, srgb)
 
     honore_textures.posters(keep)
     honore_textures.signs(keep)
 
 
-ALL = (tiles, grid, lantern_glow, candle_glow, honore_rooms.homes, honore_rooms.shops, bus_inside, menu, menu_case, lit_signs)
+ALL = (tiles, fire, lantern_glow, candle_glow, honore_rooms.homes, honore_rooms.shops, honore_rooms.pharmacy, bus_inside, menu, menu_case, lit_signs)
