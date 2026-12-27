@@ -102,6 +102,7 @@ pub shareable extern service Mtl {
     @objc("commandBuffer") fn command_buffer(q: Obj) -> Obj
     @objc("accelerationStructureCommandEncoder") fn accel_encoder(c: Obj) -> Obj
     @objc("buildAccelerationStructure:descriptor:scratchBuffer:scratchBufferOffset:") fn accel_build(e: Obj, a: Obj, desc: Obj, scratch: Obj, at: u64)
+    @objc("refitAccelerationStructure:descriptor:destination:scratchBuffer:scratchBufferOffset:") fn accel_refit(e: Obj, a: Obj, desc: Obj, to: Obj, scratch: Obj, at: u64)
     @objc("writeCompactedAccelerationStructureSize:toBuffer:offset:") fn accel_size_out(e: Obj, a: Obj, b: Obj, at: u64)
     @objc("copyAndCompactAccelerationStructure:toAccelerationStructure:") fn accel_compact(e: Obj, from_: Obj, to: Obj)
     @objc("endEncoding") fn end(e: Obj)

@@ -14,6 +14,7 @@ Package {
             "backingScaleFactor", "blitCommandEncoder", "bounds", "buildAccelerationStructure:descriptor:scratchBuffer:scratchBufferOffset:",
             "bytes", "center", "close", "copyFromTexture:toTexture:", "orderFrontRegardless", "setContentAspectRatio:", "commandBuffer", "commit", "computeCommandEncoderWithDescriptor:", "computePassDescriptor", "contentView", "contents",
             "copyAndCompactAccelerationStructure:toAccelerationStructure:",
+            "refitAccelerationStructure:descriptor:destination:scratchBuffer:scratchBufferOffset:",
             "copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:",
             "count", "counterSets", "deltaX", "deltaY", "descriptor", "dispatchThreads:threadsPerThreadgroup:", "encodeToCommandBuffer:",
             "endEncoding", "error", "finishLaunching", "gpuAddress", "gpuResourceID", "height", "initWithContentRect:styleMask:backing:defer:",

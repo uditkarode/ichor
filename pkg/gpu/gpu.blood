@@ -143,6 +143,10 @@ pub service Gpu {
 
     /// Builds one structure for each entry of `parts`, which says how many of `geometries` belong to it.
     fn build_meshes(dev: Device, geometries: [TriangleGeometry], parts: [u32]) -> Vec<Accel> fails { GpuError }
+    /// One structure over triangles whose vertices change, as they are now.
+    fn new_bending_mesh(dev: Device, geometries: [TriangleGeometry]) -> Accel fails { GpuError }
+    /// Fits such structures to their vertices again. The one at `fresh` is built anew, which makes rays faster.
+    fn bend_meshes(cmd: Cmd, dev: Device, meshes: [Accel], fresh: u64)
     /// A structure over instances. `instances` holds 16 words for each: the x, y and z axes
     /// and the translation, then options, the mask that rays test, an offset and the index of the mesh.
     fn new_scene_accel(dev: Device, meshes: [Accel], instances: Buffer, count: u32) -> Accel fails { GpuError }

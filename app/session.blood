@@ -6,6 +6,7 @@ namespace ichor
 pub struct Session {
     pub r: ichor.render.Renderer
     pub motion: ichor.motion.Motion
+    pub people: People
     /// Whether time runs by itself.
     pub playing: bool = false
     /// Seconds since the world began.
@@ -31,17 +32,18 @@ priv struct Moment { look: ichor.render.Look, camera: ichor.render.Camera, yaw: 
 /// Why a command did nothing.
 pub struct Refused { pub why: str, pub valid: Vec<str> = [] }
 
-const COMMANDS: [str; 22] = [
+const COMMANDS: [str; 24] = [
+    "people", "person",
     "help", "state", "list", "set", "undo", "go", "look", "press", "throw", "things", "push", "step", "play", "pause", "shot", "shots", "compare", "bench", "flicker", "reload", "source", "quit",
 ]
 const KEYS: [str; 7] = ["w", "a", "s", "d", "e", "q", "shift"]
 const RADIANS: f32 = 0.017453292519943295
 
-pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Motion) -> Session {
+pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Motion, move people: People) -> Session {
     let f = r.camera.forward
     let yaw = std.f32.atan2(f.x, -f.z) / RADIANS
     let pitch = std.f32.asin(std.f32.clamp(f.y, -1.0, 1.0)) / RADIANS
-    Session { r: move r, motion: move motion, yaw, pitch }
+    Session { r: move r, motion: move motion, people: move people, yaw, pitch }
 }
 
 /// What `set` and `list` can name.
@@ -159,6 +161,8 @@ pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fai
     s.held.retain({ h => h.until > now })
     s.motion.step(seconds)?
     for p in s.motion.places()? { s.r.world.place(p.mover, p.to_world, p.shown) }
+    s.people.step(seconds)
+    s.people.settle(mut s.r.world)
     s.gpu_ms = s.r.draw(seconds)?
     s.frames += 1
 }
@@ -364,6 +368,53 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             let v = math.Vec3.new(w.number("x", 0.0)?, w.number("y", 0.0)?, w.number("z", 0.0)?)
             if i < 0.0 || !s.motion.push(i.to_u64(), v)? { fail Refused { why: "there is no thing ${w.plain[0]}" } }
         }
+        "people" => {
+            w.only([])?
+            j.key("people")
+            j.begin_array()
+            for i in 0..s.people.all.len() {
+                let a = s.people.all[i]
+                j.begin_object()
+                j.field_u64("index", i)
+                j.field_str("name", s.people.kinds[a.kind].name)
+                j.field_bool("shown", a.shown)
+                j.field_f64("x", round_to(a.at.x.to_f64(), 100.0))
+                j.field_f64("y", round_to(a.at.y.to_f64(), 100.0))
+                j.field_f64("z", round_to(a.at.z.to_f64(), 100.0))
+                j.field_f64("heading", round_to((a.heading / RADIANS).to_f64(), 10.0))
+                j.field_str("clip", s.people.clips[a.clip].name)
+                j.end_object()
+            }
+            j.end_array()
+            put_names(mut j, "clips", [c.name.clone() for c in s.people.clips])
+        }
+        "person" => {
+            w.only(["x", "y", "z", "heading", "clip", "time"])?
+            if w.plain.len() != 1 { fail Refused { why: "person needs an index, as people tells it" } }
+            let n = number("person", w.plain[0])?
+            if n < 0.0 || n >= s.people.all.len().to_f32() { fail Refused { why: "there is no person ${w.plain[0]}" } }
+            let i = n.to_u64()
+            let a = s.people.all[i]
+            let c = s.r.camera
+            let ahead = c.eye.add(math.Vec3.new(c.forward.x, 0.0, c.forward.z).normalize_or_zero().scale(2.0))
+            let at = math.Vec3.new(w.number("x", if a.shown { a.at.x } else { ahead.x })?, a.at.y, w.number("z", if a.shown { a.at.z } else { ahead.z })?)
+            // Without a height they stand on what is below the height of the camera.
+            at.y = if w.text("y") is .Some(_) { w.number("y", 0.0)? } else { s.motion.ground(math.Vec3.new(at.x, c.eye.y, at.z))? ?? 0.0 }
+            s.people.all[i].at = at
+            s.people.all[i].heading = w.number("heading", if a.shown { a.heading / RADIANS } else { s.yaw + 180.0 })? * RADIANS
+            s.people.all[i].shown = true
+            if w.text("clip") is .Some(name) {
+                let .Some(k) = s.people.find(a.kind, name) else { fail Refused { why: "there is no clip $name", valid: [x.name.clone() for x in s.people.clips] } }
+                s.people.play(i, k)
+            }
+            if w.text("time") is .Some(_) {
+                s.people.all[i].time = w.number("time", 0.0)?
+                s.people.all[i].since = FADE
+            }
+            j.field_f64("x", round_to(at.x.to_f64(), 100.0))
+            j.field_f64("y", round_to(at.y.to_f64(), 100.0))
+            j.field_f64("z", round_to(at.z.to_f64(), 100.0))
+        }
         "step" => {
             w.only(["frames", "seconds"])?
             let n = w.number("frames", 1.0)?.to_u64()
@@ -404,7 +455,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
     }
 }
 
-const HELP: [str; 22] = [
+const HELP: [str; 24] = [
     "help",
     "state: size, frame, time and the graphics card's milliseconds for a frame",
     "list: everything that set can change, with its value",
@@ -414,6 +465,8 @@ const HELP: [str; 22] = [
     "look right=degrees up=degrees, or look x= y= z= to face a point",
     "press key ... seconds=0.25: w a s d e q shift, as if held down",
     "throw NAME speed=12 up=0: throws a prop from the camera: ball, steel or crate. Or throw NAME x= y= z= to drop it there",
+    "people: everyone, with where they are and what they do, and the names of all clips",
+    "person INDEX x= y= z= heading=degrees clip=NAME time=seconds: puts someone somewhere, in front of the camera to begin with",
     "things count=10: the loose things nearest to the camera, with where they are and how fast they go",
     "push INDEX x= y= z=: changes the speed of a thing at once, in meters a second",
     "step frames=1 seconds=0.0167: draws frames one by one",

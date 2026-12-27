@@ -20,6 +20,9 @@ struct Instance {
 // Where an instance was in the last frame.
 struct Placement { packed_float3 x, y, z, at; };
 
+// What a vertex of a figure is made from: a vertex of its rig, and up to four bones with their weights, a byte each.
+struct Bent { uint from_, joints, weights, first_bone; };
+
 struct Material {
     packed_float3 base;
     float cutoff;
@@ -68,6 +71,11 @@ struct Alias { float keep; uint other; float pdf; float other_pdf; };
 #define MATERIAL_TWO_SIDED 8u
 #define MATERIAL_GLASS 16u
 #define MATERIAL_FOLIAGE 32u
+// Set by `load_surface` where a person's skin is bare.
+#define MATERIAL_SKIN 64u
+#define MATERIAL_HAIR 128u
+#define MATERIAL_PERSON 256u
+#define MATERIAL_EYE 512u
 
 // Set in `groups` where rays may pass a triangle.
 #define HAS_HOLES 0x80000000u

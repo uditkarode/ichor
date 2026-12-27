@@ -62,7 +62,8 @@ priv fn scenery(s: ichor.scene.Scene) -> Option<bbox3d.Mesh> {
     let points: Vec<bbox3d.Vec3> = []
     let indices: Vec<u32> = []
     for i in s.instances {
-        if s.objects[i.object.to_u64()].moves { continue }
+        let o = i.object.to_u64()
+        if s.objects[o].moves || s.objects[o].bends { continue }
         let mesh = s.meshes[i.mesh.to_u64()]
         let m = s.materials[mesh.material.to_u64()]
         if m.flags & (ichor.scene.MATERIAL_CUTOUT | ichor.scene.MATERIAL_BLEND | ichor.scene.MATERIAL_FOLIAGE) != 0 { continue }
@@ -216,6 +217,12 @@ priv fn kick(mut m: Motion, body: u64, velocity: math.Vec3) -> bool fails { bbox
     m.world.set_awake(id, true)?
     m.world.set_linear_velocity(id, bbox3d.Vec3 { x: v.x + velocity.x, y: v.y + velocity.y, z: v.z + velocity.z })?
     true
+}
+
+/// The height of whatever is under a point.
+pub fn Motion.ground(m: Motion, from: math.Vec3) -> Option<f32> fails { MotionError } {
+    let hit = try { m.world.cast_ray_closest(pos(from), bbox3d.Vec3 { x: 0.0, y: -100.0, z: 0.0 }, bbox3d.QueryFilter {})? } catch { e => fail told(e) }
+    if hit is .Some(h) { .Some(from.y - 100.0 * h.fraction) } else { .None }
 }
 
 /// The bodies in the world, nearest to `from` first.

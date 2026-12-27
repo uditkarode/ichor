@@ -32,7 +32,18 @@ float3 place_of_hit_before(FRAME, Hit h, float3 p) {
     if (h.instance < F.first_mover) return p;
     Placement b = F.placements_before[h.instance - F.first_mover];
     uint3 v = triangle_vertices(F, F.instances[h.instance], h.primitive);
-    float3 q = float3(F.positions[v.x]) * (1.0f - h.bary.x - h.bary.y) + float3(F.positions[v.y]) * h.bary.x + float3(F.positions[v.z]) * h.bary.y;
+    float3 p0, p1, p2;
+    if (h.instance >= F.first_figure) {
+        v -= F.first_bent;
+        p0 = F.positions_before[v.x];
+        p1 = F.positions_before[v.y];
+        p2 = F.positions_before[v.z];
+    } else {
+        p0 = F.positions[v.x];
+        p1 = F.positions[v.y];
+        p2 = F.positions[v.z];
+    }
+    float3 q = p0 * (1.0f - h.bary.x - h.bary.y) + p1 * h.bary.x + p2 * h.bary.y;
     return float3(b.x) * q.x + float3(b.y) * q.y + float3(b.z) * q.z + float3(b.at);
 }
 uint pixel_index(FRAME, uint2 at) { return at.y * uint(F.size.x) + at.x; }

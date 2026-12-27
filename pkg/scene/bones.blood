@@ -1,0 +1,157 @@
+/// Skeletons, the clips that move them, and figures: copies of a skinned mesh that each take a pose of their own.
+namespace ichor.scene
+
+pub const NO_BONE: u32 = 0xffff_ffff
+/// Words for each bone in what `Skeleton.matrices` returns: the x, y and z axes and the translation.
+pub const BONE_WORDS: u64 = 12
+/// Words for each vertex of a figure in `Scene.bent`: the vertex that it copies, four bones, their weights, and the
+/// figure's first bone.
+pub const BENT_WORDS: u64 = 4
+/// Clips are kept as this many poses a second.
+priv const CLIP_RATE: f32 = 30.0
+
+/// Where a bone is beside its parent.
+@derive(Copy) pub struct Pose {
+    pub at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub turn: math.Quat = math.Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+    pub scale: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+}
+
+pub struct Skeleton {
+    pub names: Vec<str> = []
+    /// A parent comes before its children.
+    pub parents: Vec<u32> = []
+    pub rest: Vec<Pose> = []
+    /// From where the mesh was made to the bone.
+    pub inverse_bind: Vec<math.Transform> = []
+}
+
+/// A mesh with a skeleton, to make figures from. `joints` and `weights` hold four bytes for each vertex.
+pub struct Rig { pub name: str, pub skeleton: Skeleton, pub parts: Vec<RigPart> }
+pub struct RigPart { pub mesh: u32, pub joints: Vec<u32>, pub weights: Vec<u32> }
+
+/// A copy of a rig in the world.
+@derive(Copy) pub struct Figure {
+    pub rig: u32
+    pub object: u32
+    pub first_bone: u32
+    pub first_instance: u32
+    pub instances: u32
+}
+
+pub struct Clip {
+    pub name: str
+    pub seconds: f32
+    /// Meters a second at which feet stay in place while the clip plays, or zero.
+    pub speed: f32 = 0.0
+    pub names: Vec<str>
+    /// All bones of the first moment, then of the next.
+    pub poses: Vec<Pose>
+}
+
+pub fn Pose.transform(p: Pose) -> math.Transform { math.Transform.from_scale_rotation_translation(p.scale, p.turn, p.at) }
+
+pub fn Pose.mix(a: Pose, b: Pose, t: f32) -> Pose { Pose { at: a.at.lerp(b.at, t), turn: a.turn.nlerp(b.turn, t), scale: a.scale.lerp(b.scale, t) } }
+
+/// Which track of a clip moves each bone, by name.
+pub fn Skeleton.tracks(s: Skeleton, c: Clip) -> Vec<u32> {
+    let where_: Map<str, u32> = Map.new()
+    for i in 0..c.names.len() { where_.insert(c.names[i].clone(), i.to_u32()) }
+    [match where_.get_view(n) { .Some(v) => v.to_owned(), .None => NO_BONE } for n in s.names]
+}
+
+/// The pose of a skeleton at a moment of a clip, which begins again at its end.
+pub fn Clip.at(c: Clip, s: Skeleton, tracks: [u32], seconds: f32) -> Vec<Pose> {
+    let bones = c.names.len()
+    let last = c.poses.len() / bones - 1
+    let t = std.f32.clamp((seconds - std.f32.floor(seconds / c.seconds) * c.seconds) / c.seconds, 0.0, 1.0) * last.to_f32()
+    let k = std.num.min(t.to_u64(), if last > 0 { last - 1 } else { 0 })
+    let next = std.num.min(k + 1, last)
+    let part = t - k.to_f32()
+    let out: Vec<Pose> = Vec.with_capacity(tracks.len())
+    for i in 0..tracks.len() {
+        if tracks[i] == NO_BONE { out.push(s.rest[i]) } else {
+            let b = tracks[i].to_u64()
+            out.push(c.poses[k * bones + b].mix(c.poses[next * bones + b], part))
+        }
+    }
+    out
+}
+
+/// Fades from one pose to another.
+pub fn mix_poses(mut a: Vec<Pose>, b: [Pose], t: f32) { for i in 0..a.len() { a[i] = a[i].mix(b[i], t) } }
+
+/// Where each bone is in the space of the figure.
+pub fn Skeleton.places(s: Skeleton, poses: [Pose]) -> Vec<math.Transform> {
+    let out: Vec<math.Transform> = Vec.with_capacity(poses.len())
+    for i in 0..poses.len() {
+        let own = poses[i].transform()
+        out.push(if s.parents[i] == NO_BONE { own } else { out[s.parents[i].to_u64()].mul(own) })
+    }
+    out
+}
+
+/// What takes a vertex from where the mesh was made to where the pose has it.
+pub fn Skeleton.matrices(s: Skeleton, places: [math.Transform], mut out: Vec<u32>) {
+    for i in 0..places.len() {
+        let m = places[i].mul(s.inverse_bind[i])
+        for v in [m.x_axis, m.y_axis, m.z_axis, m.translation] {
+            out.push(v.x.to_bits())
+            out.push(v.y.to_bits())
+            out.push(v.z.to_bits())
+        }
+    }
+}
+
+/// Adds a figure of a rig, an object of its own with a copy of the vertices. All figures have to come last in the scene.
+pub fn Scene.add_figure(mut s: Scene, rig: u32, name: str) -> u32 {
+    if s.figures.len() == 0 { s.first_bent = s.vertex_count().to_u32() }
+    assert s.vertex_count() == s.first_bent.to_u64() + s.bent.len() / BENT_WORDS
+    let object = s.objects.len().to_u32()
+    s.objects.push(Object { name: name.clone(), bends: true })
+    let r = rig.to_u64()
+    let first_instance = s.instances.len().to_u32()
+    for p in 0..s.rigs[r].parts.len() {
+        let from_ = s.meshes[s.rigs[r].parts[p].mesh.to_u64()]
+        let first = s.vertex_count().to_u32()
+        for v in 0..from_.vertices.to_u64() {
+            let at = from_.first_vertex.to_u64() + v
+            for k in 0..3 { s.positions.push(s.positions[at * 3 + k]) }
+            for k in 0..ATTRIBUTE_WORDS { s.attributes.push(s.attributes[at * ATTRIBUTE_WORDS + k]) }
+            s.bent.push(at.to_u32())
+            s.bent.push(s.rigs[r].parts[p].joints[v])
+            s.bent.push(s.rigs[r].parts[p].weights[v])
+            s.bent.push(s.bones)
+        }
+        s.meshes.push(Mesh { first_vertex: first, ..from_ })
+        s.instances.push(Instance { mesh: (s.meshes.len() - 1).to_u32(), object, to_world: math.Transform.IDENTITY })
+    }
+    s.figures.push(Figure { rig, object, first_bone: s.bones, first_instance, instances: s.rigs[r].parts.len().to_u32() })
+    s.bones += s.rigs[r].skeleton.names.len().to_u32()
+    (s.figures.len() - 1).to_u32()
+}
+
+test "a bone carries the bones and vertices that hang on it" {
+    let up = Pose { at: math.Vec3.new(0.0, 1.0, 0.0) }
+    let s = Skeleton { names: ["a", "b"], parents: [NO_BONE, 0], rest: [up, up], inverse_bind: [math.Transform.from_translation(math.Vec3.new(0.0, -1.0, 0.0)), math.Transform.from_translation(math.Vec3.new(0.0, -2.0, 0.0))] }
+    let quarter = Pose { at: up.at, turn: math.Quat.from_rotation_z(std.f32.PI * 0.5) }
+    let places = s.places([quarter, up])
+    assert places[1].translation.distance(math.Vec3.new(-1.0, 1.0, 0.0)) < 1.0e-5
+    let words: Vec<u32> = []
+    s.matrices(places, mut words)
+    assert words.len() == 2 * BONE_WORDS
+    // The point where the second bone began has moved with it.
+    let m = places[1].mul(s.inverse_bind[1])
+    assert m.transform_point3(math.Vec3.new(0.0, 2.0, 0.0)).distance(math.Vec3.new(-1.0, 1.0, 0.0)) < 1.0e-5
+}
+
+priv fn beside(x: f32) -> Pose { Pose { at: math.Vec3.new(x, 0.0, 0.0) } }
+
+test "a clip starts again at its end and finds bones by name" {
+    let c = Clip { name: "c", seconds: 2.0, names: ["b", "a"], poses: [beside(0.0), beside(10.0), beside(1.0), beside(11.0), beside(2.0), beside(12.0)] }
+    let s = Skeleton { names: ["a", "other"], parents: [NO_BONE, NO_BONE], rest: [beside(5.0), beside(7.0)] }
+    let t = s.tracks(c)
+    let q = c.at(s, t, 2.5)
+    assert (q[0].at.x - 10.5).abs() < 1.0e-5
+    assert q[1].at.x == 7.0
+}

@@ -14,6 +14,12 @@ pub const MATERIAL_TWO_SIDED: u32 = 8
 pub const MATERIAL_GLASS: u32 = 16
 /// Leaves: light that arrives on one side also leaves from the other.
 pub const MATERIAL_FOLIAGE: u32 = 32
+/// Hair on strips of texture, whose alpha says how much of the light passes.
+pub const MATERIAL_HAIR: u32 = 128
+/// `specular_texture` holds gloss in red, and in green where the surface is skin.
+pub const MATERIAL_PERSON: u32 = 256
+/// Eyes, which are wet.
+pub const MATERIAL_EYE: u32 = 512
 
 @derive(Copy) pub struct Material {
     pub base: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
@@ -71,6 +77,13 @@ pub struct Scene {
     pub objects: Vec<Object> = []
     pub textures: Vec<TextureFile> = []
     pub instances: Vec<Instance> = []
+    pub rigs: Vec<Rig> = []
+    pub figures: Vec<Figure> = []
+    /// `BENT_WORDS` for each vertex of the figures, whose first one is `first_bent`.
+    pub bent: Vec<u32> = []
+    pub first_bent: u32 = 0
+    /// Bones of all figures together.
+    pub bones: u32 = 0
     pub view: View = View {}
 }
 

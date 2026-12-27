@@ -12,8 +12,9 @@ Bounce rough_bounce(FRAME, float3 origin, float3 dir, Hit h) {
     Bounce b;
     b.p = origin + dir * h.t;
     b.ng = unpack_direction(f.normal);
-    // The short forms of things that move are in their own space.
-    if (h.instance >= F.first_mover) b.ng = normalize(instance_normal(F.instances[h.instance], b.ng));
+    // The short forms of things that move are in their own space, and figures bend.
+    if (h.instance >= F.first_figure) b.ng = hit_normal(F, h);
+    else if (h.instance >= F.first_mover) b.ng = normalize(instance_normal(F.instances[h.instance], b.ng));
     if (dot(b.ng, dir) > 0.0f) b.ng = -b.ng;
     b.n = b.ng;
     b.white = matte(unpack_color(f.diffuse).rgb, f0.rgb);

@@ -122,14 +122,15 @@ def linear(img):
     return (np.asarray(img.convert("RGB")).astype(np.float32) / 255.0) ** 2.2
 
 
-def skin_mask(img, tone, allowed):
-    """Where a color texture shows skin: colors near `tone`, in one piece, on parts of the body that may be bare."""
+def skin_mask(img, tone, allowed, face):
+    """Where a color texture shows skin: colors near `tone` on parts of the body that may be bare. On the face, lips and
+    stubble count too."""
     c = ndimage.gaussian_filter(linear(img), (1.5, 1.5, 0))
     lum, tone_lum = c.mean(2) + 1e-4, tone.mean() + 1e-4
     off = np.linalg.norm(c / lum[..., None] - tone / tone_lum, axis=2)
     ratio = lum / tone_lum
-    m = ((off < 0.3) & (ratio > 0.3) & (ratio < 2.6)).astype(np.float32)
-    m = ndimage.median_filter(m, 7) * allowed
+    m = ((off < 0.3) & (ratio > 0.3) & (ratio < 2.6)) | ((off < 0.75) & (ratio > 0.2) & (face > 0.5))
+    m = ndimage.median_filter(m.astype(np.float32), 7) * allowed
     return np.clip(ndimage.gaussian_filter(m, 2.0), 0, 1)
 
 
@@ -274,6 +275,7 @@ def person(name, files):
     to_geometry = np.linalg.inv(np.block([[upright, np.zeros((3, 1))], [np.array(vec(m.c3))[None], np.ones((1, 1))]]))
     all_weights = weights_of(mesh, where)
     names = [short(n.name) for n in nodes]
+    of_face = np.array([n[0] in "LRM" and n[1:2].isupper() and "Eye" not in n.replace("Eyebrow", "") for n in names])
     eyes = [names.index(n) for n in ("LEye", "REye")]
     bare = np.array([any(n.split()[-1].startswith(b) or b in n for b in BARE) or n[1:] in ("Cheek", "Masseter") or n.startswith("M") or "Eye" in n or "Mouth" in n for n in names])
 
@@ -319,13 +321,16 @@ def person(name, files):
         if holes:
             textures["base"] = texture(spread(color.convert("RGBA")).resize((size, size), Image.LANCZOS), label + "_color", "bc3", True)
         else:
-            allowed = Image.new("L", (size, size), 0)
-            pen = ImageDraw.Draw(allowed)
-            for f in picked:
-                if all(all_weights[index[c]][bare].sum() > 0.4 for c in f):
-                    pen.polygon([tuple(uv[c] * size) for c in f], fill=255, outline=255)
+            def region(bones):
+                drawn = Image.new("L", (size, size), 0)
+                pen = ImageDraw.Draw(drawn)
+                for f in picked:
+                    if all(all_weights[index[c]][bones].sum() > 0.4 for c in f):
+                        pen.polygon([tuple(uv[c] * size) for c in f], fill=255, outline=255)
+                return ndimage.grey_dilation(np.asarray(drawn), 5).astype(np.float32) / 255.0
+
             rgb = color.convert("RGB").resize((size, size), Image.LANCZOS)
-            mask = skin_mask(rgb, tone, ndimage.grey_dilation(np.asarray(allowed), 5).astype(np.float32) / 255.0)
+            mask = skin_mask(rgb, tone, region(bare), region(of_face))
             textures["base"] = texture(rgb, label + "_color", "bc7", True)
             if (n := picture(m, "NormalMap")) is not None:
                 textures["normal"] = texture(n.convert("RGB").resize((size, size), Image.LANCZOS), label + "_normal", "bc5", False)

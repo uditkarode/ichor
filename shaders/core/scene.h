@@ -43,8 +43,11 @@ bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, flo
     float2 a = float2(F.vertices[v.x].u, F.vertices[v.x].v), b = float2(F.vertices[v.y].u, F.vertices[v.y].v), c = float2(F.vertices[v.z].u, F.vertices[v.z].v);
     float2 uv = a + (b - a) * bary.x + (c - a) * bary.y;
     float alpha = tex_repeat(F.textures[m.base_texture].t, uv, log2(max(t, 1.0f))).a;
-    return (m.flags & MATERIAL_BLEND) != 0u ? alpha > u : alpha > m.cutoff;
+    return (m.flags & (MATERIAL_BLEND | MATERIAL_HAIR)) != 0u ? alpha > u : alpha > m.cutoff;
 }
+
+// Skin carries a film of oil, which cloth does not. `gloss` comes from the texture.
+float person_roughness(float gloss, float skin) { return mix(0.9f - 0.3f * gloss, 0.52f - 0.25f * gloss, skin); }
 
 Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     Instance i = F.instances[h.instance];
@@ -82,11 +85,12 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     }
 
     float3 base = m.base, spec = m.specular;
-    float rough = m.roughness;
+    float rough = m.roughness, skin = 0.0f;
     if (m.base_texture != NO_TEXTURE) base *= texture_rgb(F, m.base_texture, at);
     if (m.specular_texture != NO_TEXTURE) {
         float4 x = texture_rgba(F, m.specular_texture, at);
-        if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) { rough *= x.g; spec.x *= x.b; }
+        if ((m.flags & MATERIAL_PERSON) != 0u) { skin = x.g; rough = person_roughness(x.r, skin); }
+        else if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) { rough *= x.g; spec.x *= x.b; }
         else { spec *= x.rgb; rough = 1.0f - (1.0f - rough) * x.a; }
     }
     if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) {
@@ -98,6 +102,8 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         s.f0 = max(spec, float3(0.02f));
         s.diffuse = base * (1.0f - max3(s.f0));
     }
+    if (skin > 0.0f) s.f0 = mix(s.f0, float3(0.028f), skin);
+    if ((m.flags & MATERIAL_EYE) != 0u) rough = 0.06f;
     s.roughness = clamp(rough, 0.03f, 1.0f);
 
     // Both normals turn to the side that is seen.
@@ -126,6 +132,6 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     }
     s.transmission = m.transmission;
     s.tint = base;
-    s.flags = m.flags;
+    s.flags = m.flags | (skin > 0.5f ? MATERIAL_SKIN : 0u);
     return s;
 }
