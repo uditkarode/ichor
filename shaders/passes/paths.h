@@ -149,7 +149,7 @@ KERNEL_LINE(find_paths) {
         h.t = length(dir);
         dir /= max(h.t, 1e-6f);
         brdf_eval_layer(m, v, dir, specular, pdf);
-        Arrival a = arrive(F, sky, o.p, dir, h, specular ? max(rough * rough * 0.5f, F.pixel_angle) : 0.3f, specular && rough < 0.3f, ANY_SIDE, rng);
+        Arrival a = arrive(F, sky, o.p, dir, h, specular ? max(rough * rough * 0.5f, F.pixel_angle) : 0.3f, specular && rough < 0.3f, rng);
         uint flags = PATH_EXISTS | (a.sky ? PATH_SKY : 0u) | (specular ? PATH_SPECULAR : 0u);
         // The glow of a lamp is weighed against the rays that aim at lamps, and what it gives back is not. A path carries
         // one of them. Where the cache does not know what a lamp gives back, that counts as nothing.

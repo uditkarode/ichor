@@ -21,8 +21,8 @@ float4 past_shine(FRAME, float2 uv) {
 
 KERNEL(lay_shine) {
     float2 uv = (float2(px) + 0.5f) / F.size_out, at = uv * F.size - F.jitter - 0.5f;
-    int2 mid = int2(floor(at + 0.5f)), nearest = mid;
-    float ratio = F.size_out.x / F.size.x, tight = 0.5f * ratio * ratio / 0.3f, front = -1.0f, weight = 0.0f, all_ = 0.0f, confident = 0.0f;
+    int2 mid = int2(floor(at + 0.5f));
+    float ratio = F.size_out.x / F.size.x, tight = 0.5f * ratio * ratio / 0.3f, weight = 0.0f, all_ = 0.0f, confident = 0.0f;
     float3 sharp = float3(0.0f), wide = float3(0.0f), mean = float3(0.0f), square = float3(0.0f), low = float3(1e9f), high = float3(-1e9f);
     bool any_ = false;
     for (int j = -1; j <= 1; j++) {
@@ -42,8 +42,6 @@ KERNEL(lay_shine) {
             square += c * c;
             low = min(low, c);
             high = max(high, c);
-            float depth = tex_read(F.depth, uint2(q)).x;
-            if (depth > front) { front = depth; nearest = q; }
         }
     }
     if (!any_) { tex_write(F.mirrored_out, px, float4(0.0f)); return; }
@@ -52,9 +50,16 @@ KERNEL(lay_shine) {
     mean /= 9.0f;
     float3 deviation = sqrt(max(square / 9.0f - mean * mean, float3(0.0f)));
 
-    // At an outline the thing in front says how the picture moves.
-    int2 own = clamp(mid, int2(0), int2(F.size) - 1);
-    if (tex_read(F.shine, uint2(own)).a > 0.0f) nearest = own;
+    // Next to the outline of a mirror its image moves on, or what is in front of it.
+    int2 nearest = clamp(mid, int2(0), int2(F.size) - 1);
+    if (tex_read(F.shine, uint2(nearest)).a == 0.0f) {
+        float front = -1.0f;
+        for (int k = 0; k < 9; k++) {
+            int2 q = clamp(mid + int2(k % 3, k / 3) - 1, int2(0), int2(F.size) - 1);
+            float depth = tex_read(F.depth, uint2(q)).x;
+            if (depth > front) { front = depth; nearest = q; }
+        }
+    }
     float2 motion = tex_read(F.shine, uint2(nearest)).a > 0.0f ? tex_read(F.shine_motion, uint2(nearest)).xy : tex_read(F.motion, uint2(nearest)).xy, was = uv + motion;
     float moved = length(motion * F.size_out);
     float4 past = float4(0.0f);

@@ -56,8 +56,9 @@ def melange(rng, n, much):
     return 1 + much * np.clip(long / long.std(), -2.5, 2.5) * 0.4
 
 
-def knit(name, rgb, ribs, seed, tile=0.044, n=512):
-    """Stitches in columns. With `ribs`, two columns stand out and two lie deep, by turns."""
+def knit(name, rgb, ribs, seed, tile=0.044, n=512, deep=1.0):
+    """Stitches in columns. With `ribs`, two columns stand out and two lie deep, by turns. `deep` is how far they stand
+    out, in half millimeters."""
     rng = np.random.default_rng(seed)
     v, u = np.meshgrid(np.arange(n) / n, np.arange(n) / n, indexing="ij")
     s, t = (u * 16) % 1 - 0.5, (v * 12) % 1
@@ -68,7 +69,7 @@ def knit(name, rgb, ribs, seed, tile=0.044, n=512):
     high = 0.95 * out + 0.32 * stitch * out + 0.20 * purl * (1 - out)
     high = gaussian_filter(high, 2.2, mode="wrap") + 0.02 * noise(rng, n, 120)
     light = (0.66 + 0.34 * out if ribs else 1.0) * (0.72 + 0.36 * gaussian_filter(np.where(out > 0.5, stitch, purl), 1.2, mode="wrap")) * melange(rng, n, 0.16)
-    return Fabric(name, tile, shade(rgb, light), bumps(high, n / tile / 2000), 0.95)
+    return Fabric(name, tile, shade(rgb, light), bumps(high, deep * n / tile / 2000), 0.95)
 
 
 def quilted(name, rgb, seed, tile=0.075, n=512):
@@ -181,7 +182,7 @@ def jacket_beige():
 def cardigan():
     """A ribbed cardigan that lies in folds on the left of the seat, while its owner sits a bit to the right."""
     wide, long, arm, hang, out, into = 0.56, 0.60, 0.18, 0.12, -0.215, -0.07
-    ribbed, smooth = knit("ribbed", (0.225, 0.212, 0.230), True, 10), knit("plain", (0.200, 0.190, 0.208), False, 11, 0.05)
+    ribbed, smooth = knit("ribbed", (0.245, 0.230, 0.248), True, 10, 0.064, deep=1.6), knit("plain", (0.200, 0.190, 0.208), False, 11, 0.05)
     w = into - out
 
     def place(x, y, z):
