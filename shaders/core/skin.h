@@ -35,7 +35,7 @@ float3 skin_normal(Surface s) { return normalize(mix(s.n, s.smooth_, 0.3f)); }
 // Picks a point where light enters that leaves at `s`. A pixel wider than the light's way does not need one.
 Entry skin_entry(FRAME, Surface s, float pixel, INOUT(uint) rng) {
     Entry e;
-    e.p = s.p;
+    e.p = s.p + s.lift;
     e.n = skin_normal(s);
     e.weight = float3(1.0f);
     float3 d = skin_width(F, s.diffuse);
@@ -54,9 +54,10 @@ Entry skin_entry(FRAME, Surface s, float pixel, INOUT(uint) rng) {
     float3 n = hit_normal(F, h), there = smooth_normal(F, h);
     // Cloth and the other side of a crease are close, but no light gets from there to here inside the body.
     if (dot(there, s.smooth_) < 0.25f || !hit_is_skin(F, h)) return e;
+    float3 left = e.p;
     e.p = ray.origin + ray.dir * h.t + hit_lift(F, h);
     e.n = there;
-    e.weight = min(skin_profile(d, length(e.p - s.p)) / (dot(skin_profile(d, r), pick) * max(abs(dot(n, s.smooth_)), 0.3f)), float3(4.0f));
+    e.weight = min(skin_profile(d, length(e.p - left)) / (dot(skin_profile(d, r), pick) * max(abs(dot(n, s.smooth_)), 0.3f)), float3(4.0f));
     return e;
 }
 
