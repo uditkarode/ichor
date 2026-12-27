@@ -52,7 +52,7 @@ KERNEL_LINE(cache_resolve) {
     // What a cell holds is worth less when a cloud has moved across the sun since.
     if (F.state[0].fading > 0.01f && have > 4u) {
         uint rng = random_seed(uint2(at, 0u), F.frame, 22u);
-        have = max(uint(float(have) * exp(-F.delta_time * min(F.state[0].fading * 8.0f, 1.5f)) + random(rng)), 4u);
+        have = max(uint(float(have) * exp(-F.delta_time * min(F.state[0].fading * 10.0f, 4.0f)) + random(rng)), 4u);
     }
     if (s.count == 0u) {
         age++;

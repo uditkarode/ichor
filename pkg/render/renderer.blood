@@ -14,12 +14,12 @@ pub struct Settings {
 @derive(Copy) pub struct Look {
     /// Radians above the horizon, and clockwise from north, which is -z.
     pub sun_height: f32 = 0.6
-    pub sun_heading: f32 = 2.4
+    pub sun_heading: f32 = 5.06
     pub sun: f32 = 120.0
     pub haze: f32 = 1.0
     pub night: f32 = 0.00002
     /// The share of the sky that clouds cover, from 0 to 1.
-    pub clouds: f32 = 0.0
+    pub clouds: f32 = 0.35
     /// Meters a second at the height of the clouds, and where it blows to, clockwise from north.
     pub wind: f32 = 9.0
     pub wind_heading: f32 = 1.1
