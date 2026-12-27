@@ -19,9 +19,9 @@ priv fn street(boxes: [(math.Vec3, math.Vec3)]) -> Motion fails { MotionError } 
     Motion.new(s, [], [7])?
 }
 
-priv fn go_on(mut m: Motion, mut p: Pawn, want: math.Vec3, frames: u64) fails { MotionError } {
+priv fn go_on(mut m: Motion, mut p: Pawn, goal: math.Vec3, frames: u64) fails { MotionError } {
     for _ in 0..frames {
-        m.walk(mut p, want, 0.0, 1.0 / 60.0)?
+        m.walk(mut p, goal, 0.0, 1.0 / 60.0)?
         m.step(1.0 / 60.0)?
     }
 }

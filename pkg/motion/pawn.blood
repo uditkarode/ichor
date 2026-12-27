@@ -96,17 +96,17 @@ priv fn meet(m: Motion, at: math.Vec3) -> Vec<Met> fails { bbox3d.WorldError } {
     out
 }
 
-/// Moves the pawn on by `seconds`. `want` is how fast it should go over the ground, and `jump` how fast it should leave it.
-pub fn Motion.walk(mut m: Motion, mut p: Pawn, want: math.Vec3, jump: f32, seconds: f32) fails { MotionError } {
-    if seconds > 0.0 { try { go(mut m, mut p, want, jump, std.f32.min(seconds, 1.0 / 30.0))? } catch { e => fail told(e) } }
+/// Moves the pawn on by `seconds`. `goal` is how fast it should go over the ground, and `jump` how fast it should leave it.
+pub fn Motion.walk(mut m: Motion, mut p: Pawn, goal: math.Vec3, jump: f32, seconds: f32) fails { MotionError } {
+    if seconds > 0.0 { try { go(mut m, mut p, goal, jump, std.f32.min(seconds, 1.0 / 30.0))? } catch { e => fail told(e) } }
 }
 
-priv fn go(mut m: Motion, mut p: Pawn, want: math.Vec3, jump: f32, dt: f32) fails { bbox3d.WorldError } {
+priv fn go(mut m: Motion, mut p: Pawn, goal: math.Vec3, jump: f32, dt: f32) fails { bbox3d.WorldError } {
     let v = p.velocity
-    let more = math.Vec3.new(want.x - v.x, 0.0, want.z - v.z)
+    let more = math.Vec3.new(goal.x - v.x, 0.0, goal.z - v.z)
     let most = (if p.on_ground { GRIP } else { AIR_GRIP }) * dt
     // In the air the speed stays when nobody steers.
-    if p.on_ground || want.length_sq() > 0.0 { v = v.add(if more.length() > most { more.normalize_or_zero().scale(most) } else { more }) }
+    if p.on_ground || goal.length_sq() > 0.0 { v = v.add(if more.length() > most { more.normalize_or_zero().scale(most) } else { more }) }
     if p.on_ground {
         v.y = 0.0
         if jump > 0.0 {

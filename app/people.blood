@@ -268,7 +268,7 @@ pub fn People.lead(mut p: People, now: ichor.people.State, looks: math.Vec3, own
     p.led = .Some(Led { looks, own, ..l })
 }
 
-/// The corners of a way over open ground, or the straight way when nobody has looked at the ground.
+/// The corners of a way over open ground, or the straight way in a scene without a crowd.
 pub fn People.way(p: People, from: math.Vec3, to: math.Vec3) -> Vec<math.Vec3> {
     if p.crowds.len() == 0 { return [to] }
     let g = p.crowds[0].ground

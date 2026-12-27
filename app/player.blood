@@ -207,10 +207,10 @@ fn Session.walk_on(mut s: Session, seconds: f32) fails { ichor.motion.MotionErro
         // Slow enough to stop at the end.
         pace = std.f32.min(pace, std.f32.sqrt(2.0 * BRAKE * s.player.way_left()) + 0.15)
     } else if !s.player.behind && ahead <= 0.0 { pace *= 0.8 }
-    let want = if s.player.behind { s.player.turn_to(to, pace, seconds) } else { to.scale(pace) }
+    let goal = if s.player.behind { s.player.turn_to(to, pace, seconds) } else { to.scale(pace) }
     let jump = if s.player.jumps { ichor.motion.JUMP } else { 0.0 }
     if s.player.pawn.on_ground || s.player.pawn.velocity.y < -3.0 { s.player.jumps = false }
-    s.motion.walk(mut s.player.pawn, want, jump, seconds)?
+    s.motion.walk(mut s.player.pawn, goal, jump, seconds)?
     if !s.player.behind { s.player.face(y, seconds) }
     s.player.nod(seconds)
     if s.hearing.on && s.player.pawn.landed > 1.0 { s.hearing.footstep("the player", s.player.pawn.at, surface_at(s.motion, s.player.pawn.at), s.player.pawn.landed) }
