@@ -125,7 +125,7 @@ MATERIALS = {
     "print_flank": {"color": (0.85, 0.85, 0.84), "rough": 0.7, "thin": 0.25, "cut": True, "maps": {"color": "print_flank"}},
     "ceiling": {"color": (0.06, 0.004, 0.005), "rough": 0.9},
     "roller": {"color": (0.10, 0.015, 0.018), "rough": 0.6},
-    "arm": {"color": (0.36, 0.33, 0.30), "rough": 0.5},
+    "arm": {"color": (0.55, 0.52, 0.49), "rough": 0.5},
     "rod": {"color": (0.7, 0.7, 0.7), "rough": 0.4},
     "pipe": {"color": (0.02, 0.018, 0.018), "rough": 0.5},
     "cable": {"color": (0.6, 0.6, 0.58), "rough": 0.5},
