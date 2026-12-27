@@ -47,6 +47,15 @@ void pass_glass(Surface s, Crossing c, INOUT(Ray) r) {
     r.origin = offset_origin(s.p, s.ng);
 }
 
+// By how much the normals of a triangle differ within `width`.
+float bent_within(FRAME, uint instance, uint primitive, float width) {
+    Instance i = F.instances[instance];
+    uint3 v = triangle_vertices(F, i, primitive);
+    float3 a = unpack_direction(F.vertices[v.x].normal), b = unpack_direction(F.vertices[v.y].normal), c = unpack_direction(F.vertices[v.z].normal);
+    float3 p = F.positions[v.x], e1 = instance_vector(i, float3(F.positions[v.y]) - p), e2 = instance_vector(i, float3(F.positions[v.z]) - p);
+    return max(length(b - a) / max(length(e1), 1e-6f), length(c - a) / max(length(e2), 1e-6f)) * width;
+}
+
 // The sun in curved glass or varnish, where its image is much smaller than a pixel: as on a rough surface whose normals vary
 // as much as those of the glass do within `width`. `alpha` is the square of its own roughness. `flat_` says that this is too
 // flat and smooth for that, so that the ray that shows what is mirrored shows the sun too.
@@ -54,17 +63,14 @@ float3 sun_in_glass(FRAME, Hit h, Surface s, float3 dir, float width, float alph
     flat_ = true;
     float nol = dot(s.n, F.sun_direction), nov = -dot(s.n, dir);
     if (nol <= 0.0f || nov <= 0.01f || F.sun_illuminance.x <= 0.0f) return float3(0.0f);
-    Instance i = F.instances[h.instance];
-    uint3 v = triangle_vertices(F, i, h.primitive);
-    float3 a = unpack_direction(F.vertices[v.x].normal), b = unpack_direction(F.vertices[v.y].normal), c = unpack_direction(F.vertices[v.z].normal);
-    float3 p = F.positions[v.x], e1 = instance_vector(i, float3(F.positions[v.y]) - p), e2 = instance_vector(i, float3(F.positions[v.z]) - p);
-    float bent = max(length(b - a) / max(length(e1), 1e-6f), length(c - a) / max(length(e2), 1e-6f)) * width;
+    float bent = bent_within(F, h.instance, h.primitive, width);
     if (max(bent, alpha) < SUN_RADIUS) return float3(0.0f);
     flat_ = false;
     float rough = min(sqrt(sq(bent * 0.5f) + sq(alpha)), 0.3f), a2 = rough * rough;
     float noh = saturate(dot(s.n, normalize(F.sun_direction - dir))), d = ggx_d(a2, noh);
     if (d * mirrors < 0.02f || !trace_open(F, offset_origin(s.p, s.ng), sun_sample(F, random2(rng)), 1e6f)) return float3(0.0f);
-    return min(sun_at(F, s.p) * (mirrors * d * smith_v(a2, nol, nov) * nol), float3(brightest(F)));
+    // No mirror shows the sun brighter than it is.
+    return min(sun_at(F, s.p) * (mirrors * min(d * smith_v(a2, nol, nov) * nol, 1.0f / (PI * sq(SUN_RADIUS)))), float3(brightest(F)));
 }
 
 // The smoothest that varnish can be.
