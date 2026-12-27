@@ -13,7 +13,7 @@ blood build ichor.main --release -o build/ichor
 build/ichor open
 ```
 
-Click to look around, `w a s d e q` to move, shift to run, and click again to throw a ball. `build/ichor` lists the options.
+Click to look around, `w a s d e q` to move, shift to run, and click again to throw a ball. `f` puts you on the ground: space jumps, `v` shows you from behind, and `b` lets you be the next one of the people. `build/ichor` lists the options.
 
 ## Drive it from a script or an agent
 
@@ -24,6 +24,8 @@ build/ichor serve &
 build/ichor do set look=rain
 build/ichor do look x=-14 y=1.2 z=12
 build/ichor do throw crate speed=16
+build/ichor do walk to x=-14 z=12                  # or walk body=9, then press w shift seconds=1
+build/ichor do push person=3
 build/ichor do shots count=4 within=2 out=shots    # pictures at random moments
 build/ichor do compare samples=600 out=compare.png # against a slow exact picture
 build/ichor do help
@@ -37,7 +39,8 @@ build/ichor do help
 - Surfaces: skin with light that passes through it, hair, glass, wet ground, leaves
 - Sky: air, clouds, moon and stars, and rain that falls in streaks, splashes and drips
 - Camera: metering, white balance, depth of field, motion blur, grain
-- People who walk, talk, sit and look around, with physics for what they bump into
+- People who walk, talk, sit and look around, with physics for what they bump into. They fall when something hits them hard, and get up again
+- A player on foot who climbs steps, jumps, kicks things and can have one of the people as a body
 - Sound that is traced through the street
 
 ## Where things are
