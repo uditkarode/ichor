@@ -666,7 +666,7 @@ def slate_shirt(b, light):
 
 def printed_shirt(b, light):
     """A blue shirt with white dots becomes a plain one of faded black, with a worn print on the chest: a pale sun behind
-    mountains, over red water. Light jeans become dark."""
+    mountains, over red water. Light jeans become dark, and gray hair brown."""
     lum, high = light.mean(2), b.drawn(b.pos[:, 1], WIDE)[0]
     worn = cloth(b, UPPER + ("L Thigh", "R Thigh"))
     # Around its hem the shirt is darker than the jeans.
@@ -676,7 +676,9 @@ def printed_shirt(b, light):
     around = ndimage.median_filter(lum, 15)
     folds = np.where(lum > 1.25 * around, around, lum)
     folds = np.clip(folds / np.median(folds[shirt]), 0.4, 1.7) ** 0.8
-    light = painted(light, shirt, folds, (0.058, 0.061, 0.063))
+    light = painted(light, shirt, folds, (0.053, 0.056, 0.062))
+    hair = b.drawn(b.hair, WIDE, 6)[0] > 0.5
+    light = painted(light, hair, np.clip(lum / np.median(lum[hair]), 0.3, 2.5), (0.125, 0.072, 0.043))
 
     at = (b.pos - b.bones.at["Neck"]) @ b.bones.turns["Spine2"]
     chest = shirt & (b.drawn((at[:, 2] > 0) & np.isin(b.part, [I("Spine1"), I("Spine2")]), WIDE)[0] > 0.5)
