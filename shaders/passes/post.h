@@ -61,13 +61,15 @@ KERNEL(add_input) {
 KERNEL_LINE(exposure_clear) { F.histogram[px.x] = 0u; }
 
 KERNEL(exposure_count) {
-    // Every fourth pixel in both directions, with somewhat more weight in the middle of the picture.
+    // Every fourth pixel in both directions, with more weight in the middle of the picture and on what the lens is
+    // focused on, so that a face in the sun is not lost before a dark wall.
     uint2 at = px * 4u + 1u;
     float2 size = tex_size(F.linear);
     if (any(float2(at) >= size)) return;
     float l = luminance(tex_clamp(F.linear, (float2(at) + 0.5f) / size).rgb);
     float2 c = (float2(at) + 0.5f) / size - 0.5f;
-    uint w = uint(4.0f + 6.0f * exp(-6.0f * dot(c, c)));
+    float focus = F.state[0].focus, off = focus > 0.0f ? (tex_clamp(F.depth, c + 0.5f).x / F.near / focus - 1.0f) * 4.0f : 9.0f;
+    uint w = uint((4.0f + 6.0f * exp(-6.0f * dot(c, c))) * (1.0f + 5.0f * exp(-off * off)));
     int bin = clamp(int((log2(max(l, 1e-7f)) - EXPOSURE_MIN) / (EXPOSURE_MAX - EXPOSURE_MIN) * float(EXPOSURE_BINS)), 0, EXPOSURE_BINS - 1);
     atomic_add(F.histogram[bin], w);
 }
@@ -110,7 +112,7 @@ KERNEL_LINE(exposure_resolve) {
     }
     float ev = weight > 0.0f ? sum / weight : 0.0f;
     // Cameras give flat scenes more contrast and hold it back between sun and shade.
-    float steep = F.contrast * clamp(pow(2.8f / max(bright - ev, 1.0f), 0.35f), 0.85f, 1.25f), fast = 1.0f - exp(-F.delta_time * 2.0f);
+    float steep = F.contrast * clamp(pow(2.8f / max(bright - ev, 1.0f), 0.35f), 0.95f, 1.25f), fast = 1.0f - exp(-F.delta_time * 2.0f);
     F.state[0].contrast = F.reset != 0u ? steep : mix(F.state[0].contrast, steep, fast);
     float target_ = exp2(mix(-2.45f - ev, 0.3f - bright, 0.25f) + F.exposure_bias);
     // Night stays darker than day: below the light of a lit street the target follows only in part.

@@ -23,7 +23,7 @@ pub struct Settings {
     /// How much rain there was, from 0 to 1.
     pub wet: f32 = 0.0
     /// The share of light that spreads into a glow.
-    pub bloom: f32 = 0.05
+    pub bloom: f32 = 0.035
     /// Radiance of a glowing material whose color is one.
     pub emission: f32 = 1.0
     /// From 0 for lamps as they were made to 1 for the light of old street lamps.
@@ -41,7 +41,7 @@ pub struct Settings {
     /// How far the camera takes the color of the light for white, from 0 to 1.
     pub balance: f32 = 0.9
     /// The lens as its f-number on a sensor of 24 mm height, or 0 for one that has all in focus.
-    pub aperture: f32 = 2.8
+    pub aperture: f32 = 4.0
     /// Meters, or 0 to focus on what is in the middle.
     pub focus: f32 = 0.0
     /// For how many seconds each picture takes in light.
