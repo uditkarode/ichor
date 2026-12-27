@@ -233,8 +233,9 @@ KERNEL_LINE(look_through_glass) {
         all.specular += one.specular;
     }
     float share = 1.0f / float(rays);
-    // More rays leave less noise, and the denoiser may leave more of the small things.
-    tex_write(F.settled_out, to, float4(rays == 4u ? 0.3f : rays == 2u ? 0.15f : 0.0f));
+    // The denoiser may leave more of the small things where there is less noise: with more rays, and by day, since the light of
+    // lamps is found by chance.
+    tex_write(F.settled_out, to, float4((rays == 4u ? 0.3f : rays == 2u ? 0.15f : 0.0f) * (F.sun_illuminance.x > 0.0f ? 1.0f : 0.3f)));
     tex_write(F.base_out, to, float4(all.light * share, 1.0f));
     tex_write(F.diffuse_out, to, float4(all.diffuse * share, 1.0f));
     tex_write(F.specular_out, to, float4(all.specular * share, 1.0f));

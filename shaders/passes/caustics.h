@@ -10,7 +10,7 @@
 KERNEL(cast_light) {
     Vessel v = F.vessels[px.y];
     float3 sun = F.sun_direction;
-    if (!(v.radius > 0.0f) || F.sun_illuminance.x <= 0.0f || sun.y < 0.05f) return;
+    if (v.turn == 0u || F.sun_illuminance.x <= 0.0f || sun.y < 0.05f) return;
     uint rng = random_seed(px, F.frame, 91u);
     // A grid over the outline that the sun meets, moved a little in each frame: after Roberts 2018.
     float3 side = normalize(cross(float3(0.0f, 1.0f, 0.0f), sun)), over = cross(sun, side);
@@ -63,7 +63,7 @@ KERNEL(cast_light) {
 KERNEL_LINE(gather_caustics) {
     uint at = px.x * 3u;
     Vessel v = F.vessels[px.x / uint(CAUSTIC_LONG * CAUSTIC_WIDE)];
-    if (!(v.radius > 0.0f)) return;
+    if (v.turn == 0u) return;
     float3 now = float3(float(F.caustic_sums[at]), float(F.caustic_sums[at + 1u]), float(F.caustic_sums[at + 2u])) * CAUSTIC_UNIT;
     F.caustic_sums[at] = F.caustic_sums[at + 1u] = F.caustic_sums[at + 2u] = 0u;
     F.caustics[px.x] = packed_float3(mix(float3(F.caustics[px.x]), now, 1.0f / min(float(max(v.frames, 1u)), CAUSTIC_FRAMES)));

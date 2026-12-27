@@ -47,6 +47,16 @@ bool near_vessel(FRAME, float3 p) {
     return false;
 }
 
+// Whether a vessel may be between a point and the sun.
+bool behind_vessel(FRAME, float3 p) {
+    for (uint i = 0u; i < uint(VESSELS); i++) {
+        Vessel v = F.vessels[i];
+        float3 d = float3(v.at) + float3(0.0f, v.height * 0.5f, 0.0f) - p, off = cross(d, F.sun_direction);
+        if (v.radius > 0.0f && dot(d, F.sun_direction) > -v.height && dot(off, off) < sq(v.radius + v.height * 0.5f)) return true;
+    }
+    return false;
+}
+
 // What is left of sunlight that comes to a surface at `p` through glass. Light that goes straight on is dimmed and colored by
 // what is in its way. What stands on the same table as a bottle or a glass gets what that throws there in its place.
 float3 sun_past_glass(FRAME, float3 p, float3 n, float3 origin, float3 dir, INOUT(uint) rng) {

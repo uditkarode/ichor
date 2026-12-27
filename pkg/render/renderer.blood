@@ -896,7 +896,7 @@ priv fn Renderer.start(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.
     let block = r.frame.to_u64() % RING * BLOCK_BYTES
     ichor.gpu.Gpu.write(r.blocks, block, b.view_words())
     r.steps.clear()
-    let vessels = r.world.settle_vessels(r.camera.eye, r.reset || r.relight)
+    let vessels = r.world.settle_vessels(r.camera.eye, r.frame.to_u64(), r.reset || r.relight)
     ichor.gpu.Gpu.write(r.world.vessel_words, r.frame.to_u64() % RING * VESSELS * VESSEL_WORDS * 4, vessels)
     Work { cmd: ichor.gpu.Gpu.begin(r.dev), block }
 }

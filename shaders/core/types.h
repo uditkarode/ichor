@@ -259,8 +259,9 @@ struct Found {
 #define FOUND_ACROSS 240u
 
 // A bottle or a glass near the camera: the middle of its bottom, half of its width, its height, and for how many frames its
-// light has been gathered. Half of the width is zero where there is none. See `pkg/render/vessels.blood`.
-struct Vessel { packed_float3 at; float radius; float height; uint frames; uint pad0, pad1; };
+// light has been gathered, and whether more is in this one. Half of the width is zero where there is none. See
+// `pkg/render/vessels.blood`.
+struct Vessel { packed_float3 at; float radius; float height; uint frames; uint turn; uint pad; };
 #define VESSELS 24
 
 // A reflection in a pane of glass or in a smooth surface. The tag holds the frame in its lower half, then the roughness, and

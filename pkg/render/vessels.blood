@@ -9,6 +9,9 @@ priv const VESSEL_WORDS: u64 = 8
 /// Rays from the sun for each of them, and the numbers of the map of its light.
 priv const VESSEL_RAYS: u32 = 2048
 priv const VESSEL_TEXELS: u32 = 192 * 96
+/// After so many frames a vessel's light is known well, and it has rays in one of so many frames only.
+priv const VESSEL_SETTLED: u32 = 48
+priv const VESSEL_REST: u64 = 4
 
 /// Something of solid glass: the box around it in its own space, its mover or none, and its place while it has none. `slot`
 /// is where its light is, and `frames` for how long it has gathered.
@@ -34,7 +37,7 @@ priv fn find_vessels(s: ichor.scene.Scene, order: [u64], first_mover: u64, mover
 
 /// Gives the vessels nearest to the camera a slot each, and returns their words for the shaders. Light that has changed, for
 /// all of them with `fresh`, is gathered anew.
-fn World.settle_vessels(mut w: World, eye: math.Vec3, fresh: bool) -> Vec<u32> {
+fn World.settle_vessels(mut w: World, eye: math.Vec3, frame: u64, fresh: bool) -> Vec<u32> {
     let words: Vec<u32> = std.Vec.filled(VESSELS * VESSEL_WORDS, 0u32)
     let near: Vec<(f32, u64)> = []
     for i in 0..w.vessels.len() {
@@ -66,7 +69,8 @@ fn World.settle_vessels(mut w: World, eye: math.Vec3, fresh: bool) -> Vec<u32> {
             }
         }
         if fresh { w.vessels[i].frames = 0 }
-        w.vessels[i].frames += 1
+        let turn = w.vessels[i].frames < VESSEL_SETTLED || (slot + frame) % VESSEL_REST == 0
+        if turn { w.vessels[i].frames += 1 }
         let v = w.vessels[i]
         let first = v.to_world.transform_point3(v.box.min)
         let box = math.Aabb.new(first, first)
@@ -85,6 +89,7 @@ fn World.settle_vessels(mut w: World, eye: math.Vec3, fresh: bool) -> Vec<u32> {
         words[at + 3] = (std.f32.max(box.max.x - box.min.x, box.max.z - box.min.z) * 0.5 + 0.001).to_bits()
         words[at + 4] = (box.max.y - box.min.y).to_bits()
         words[at + 5] = v.frames
+        words[at + 6] = if turn { 1 } else { 0 }
     }
     words
 }

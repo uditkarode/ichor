@@ -41,6 +41,9 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
         if ((s.flags & MATERIAL_GLASS) != 0u) {
             Crossing c = cross_glass(F, h, s, r.dir);
             if (c.solid) through *= c.tint;
+            Film film = film_on_glass(F, h, s, c, r.dir, rng);
+            light += through * film.light;
+            through *= 1.0f - film.share;
             if (random(rng) < c.mirrors) {
                 r.dir = reflect(r.dir, s.n);
                 r.origin = offset_origin(s.p, s.ng);
@@ -50,7 +53,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
                 if (!c.solid) through *= c.tint;
                 pass_glass(s, c, r);
             }
-            if (++panes > 24) break;
+            if (++panes > 64) break;
             continue;
         }
 
