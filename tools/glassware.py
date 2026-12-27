@@ -15,9 +15,8 @@ WHITE_WINE = ("wine", (0.93, 0.84, 0.42), 0.05, 1.345)
 BEER = ("beer", (0.95, 0.62, 0.10), 0.045, 1.345)
 
 
-def curve(points, turn=4.0, longest=0.012):
-    """A smooth line through (radius, height) points, with a new point after every `turn` degrees or `longest` meters. After
-    Barry and Goldman 1988."""
+def curve(points):
+    """A smooth line through (radius, height) points, with a point every third of a millimeter. After Barry and Goldman 1988."""
     p = np.asarray(points, np.float64)
     p = np.concatenate([[2 * p[0] - p[1]], p, [2 * p[-1] - p[-2]]])
     t = np.concatenate([[0], np.cumsum(np.sqrt(np.linalg.norm(np.diff(p, axis=0), axis=1)))])
@@ -31,15 +30,7 @@ def curve(points, turn=4.0, longest=0.012):
         out.append(mix(b[0], b[1], t[i], t[i + 1]))
     line = np.concatenate([*out, p[-2:-1]])
     line[:, 0] = np.maximum(line[:, 0], 0)
-    d = np.diff(line, axis=0)
-    long, head = np.linalg.norm(d, axis=1), np.unwrap(np.arctan2(d[:, 1], d[:, 0]))
-    keep, gone, bent = [0], 0.0, 0.0
-    for i in range(1, len(line) - 1):
-        gone, bent = gone + long[i - 1], bent + abs(head[i] - head[i - 1])
-        if gone > longest or bent > np.radians(turn):
-            keep.append(i)
-            gone, bent = 0.0, 0.0
-    return line[[*keep, len(line) - 1]]
+    return line
 
 
 def heading(line):
@@ -48,9 +39,25 @@ def heading(line):
     return way / np.linalg.norm(way, axis=1, keepdims=True)
 
 
+def thinned(line, way, turn=5.0, longest=0.012):
+    """Only the points of a line that its shape needs: one for each `turn` degrees or `longest` meters."""
+    bend = np.degrees(np.arccos(np.clip((way[1:] * way[:-1]).sum(1), -1, 1)))
+    long = np.linalg.norm(np.diff(line, axis=0), axis=1)
+    keep, gone, bent = [0], 0.0, 0.0
+    for i in range(1, len(line) - 1):
+        gone, bent = gone + long[i - 1], bent + bend[i - 1]
+        # A straight part ends where the next bend begins.
+        if gone > longest or bent > turn or (gone > 0.002 and bent < 1.0 and bend[i] > 0.5):
+            keep.append(i)
+            gone, bent = 0.0, 0.0
+    keep.append(len(line) - 1)
+    return line[keep], way[keep]
+
+
 def turned(line, way, sides):
     """Turns a line of (radius, height) around the y axis: places, normals, texture coordinates and triangles. The front is
     to the right of the way along the line, which `way` gives at each point."""
+    line, way = thinned(line, way)
     a = np.linspace(0, 2 * np.pi, sides + 1)
     a[-1] = 0
     c, s = np.cos(a)[:, None], np.sin(a)[:, None]
@@ -83,7 +90,7 @@ def vessel(outside, inside, level=None, sides=72, open_top=False):
     parts = {"glass": turned(*dry, sides), "wet": turned(wet[0][::-1], -wet[1][::-1], sides)}
     if not open_top:
         r = edge[0, 0]
-        off = np.concatenate([np.linspace(0, 0.006, 13), np.linspace(0.006, r, 5)[1:]])
+        off = np.concatenate([np.linspace(0, 0.006, 61), np.linspace(0.006, r, 9)[1:]])
         steep = climb / 0.0015 * np.exp(-off / 0.0015)
         top, slope = np.stack([r - off, level + climb * np.exp(-off / 0.0015)], 1), np.stack([-np.ones_like(off), -steep], 1)
         parts["top"] = turned(top, slope / np.linalg.norm(slope, axis=1, keepdims=True), sides)

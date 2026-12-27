@@ -40,7 +40,7 @@ Package {
             "setPixelFormat:", "setReleasedWhenClosed:", "setRequiresSynchronousInitialization:", "setRoughnessTexture:",
             "setRoughnessTextureFormat:", "setSampleBuffer:", "setSampleCount:", "setShouldResetHistory:", "setSpecularAlbedoTexture:",
             "setSpecularAlbedoTextureFormat:", "setSpecularHitDistanceTexture:", "setSpecularHitDistanceTextureEnabled:",
-            "setSpecularHitDistanceTextureFormat:", "setStartOfEncoderSampleIndex:", "setStorageMode:", "setTitle:", "setTransparencyOverlayTexture:", "setTransparencyOverlayTextureEnabled:", "setTransparencyOverlayTextureFormat:", "setTriangleCount:",
+            "setSpecularHitDistanceTextureFormat:", "setStartOfEncoderSampleIndex:", "setStorageMode:", "setTitle:", "setDenoiseStrengthMaskTexture:", "setTransparencyOverlayTexture:", "setDenoiseStrengthMaskTextureEnabled:", "setTransparencyOverlayTextureEnabled:", "setDenoiseStrengthMaskTextureFormat:", "setTransparencyOverlayTextureFormat:", "setTriangleCount:",
             "setUsage:", "setVertexBuffer:", "setVertexBufferOffset:", "setVertexStride:", "setViewToClipMatrix:", "setWantsLayer:",
             "setWorldToViewMatrix:", "sharedApplication", "stringWithUTF8String:", "supportedInputContentMaxScaleForDevice:", "supportsDevice:",
             "supportsRaytracing", "texture", "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", "toggleFullScreen:", "type",

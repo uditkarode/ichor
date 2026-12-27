@@ -197,6 +197,7 @@ priv struct Store {
     color: ichor.gpu.Texture
     fog: [ichor.gpu.Texture; 2]
     fog_smooth: ichor.gpu.Texture
+    settled: ichor.gpu.Texture
     overlay: ichor.gpu.Texture
     bloom: Vec<ichor.gpu.Texture>
     bloom_handles: ichor.gpu.Buffer
@@ -529,6 +530,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.texture("fog_before", s.fog[1 - now])
     b.texture("fog_smooth", s.fog_smooth)
     b.image("fog_smooth_out", s.fog_smooth)
+    b.image("settled_out", s.settled)
     b.image("overlay_out", s.overlay)
     b.buffer("Tex", "bloom_levels", s.bloom_handles)
     b.buffer("Image", "bloom_images", s.bloom_handles)
@@ -684,6 +686,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         exposure: storage(dev, 1, 1, .R16F)?
         fog: [storage(dev, fog_width, fog_height, .RGBA16F)?, storage(dev, fog_width, fog_height, .RGBA16F)?]
         fog_smooth: storage(dev, fog_width, fog_height, .RGBA16F)?
+        settled: storage(dev, width, height, .R8)?
         overlay: storage(dev, width, height, .RGBA16F)?
         bloom
         bloom_handles: upload(dev, bloom_handles)?
@@ -741,6 +744,7 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, own: bool, width: u32,
     s.specular_distance = again(dev, s.specular_distance, width, height)?
     s.copies = again(dev, s.copies, width, height)?
     s.color = again(dev, s.color, width, height)?
+    s.settled = again(dev, s.settled, width, height)?
     s.overlay = again(dev, s.overlay, width, height)?
     let fog_width = (width + 1) / 2
     let fog_height = (height + 1) / 2
@@ -1330,6 +1334,7 @@ priv fn Renderer.denoise(r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
         specular_albedo: r.store.specular
         specular_distance: r.store.specular_distance
         exposure: r.store.exposure
+        settled: r.store.settled
         overlay: r.store.overlay
         output: r.store.linear[(r.frame % 2).to_u64()]
         jitter_x: -jx

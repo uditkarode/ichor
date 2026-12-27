@@ -136,7 +136,7 @@ MATERIALS = {
     "castiron": {"color": (0.03, 0.03, 0.03), "rough": 0.5},
     "crystal": {"color": glassware.TINT[0], "depth": glassware.TINT[1], "index": glassware.GLASS, "rough": 0.03, "glass": True},
     "foam": {"color": (0.85, 0.80, 0.68), "rough": 0.9},
-    "papermat": {"rough": 0.8, "maps": {"color": "papermat"}},
+    "papermat": {"rough": 0.22, "color": (0.55, 0.55, 0.55), "maps": {"color": "papermat"}},
     "china": {"color": (0.75, 0.74, 0.72), "rough": 0.12},
 }
 # A drink meets the air at its top and glass everywhere else.

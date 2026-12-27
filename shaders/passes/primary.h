@@ -174,6 +174,7 @@ KERNEL(primary) {
     tex_write(F.motion_out, px, float4(before - now, 0.0f, 0.0f));
     tex_write(F.normal_out, px, float4(n, 0.0f));
     tex_write(F.roughness_out, px, float4(roughness));
+    tex_write(F.settled_out, px, float4(0.0f));
     tex_write(F.diffuse_out, px, float4(diffuse * through, 1.0f));
     tex_write(F.specular_out, px, float4(specular * through, 1.0f));
 }
@@ -229,6 +230,7 @@ KERNEL_LINE(look_through_glass) {
         all.specular += one.specular;
     }
     float share = 1.0f / float(rays);
+    tex_write(F.settled_out, to, float4(F.tune0));
     tex_write(F.base_out, to, float4(all.light * share, 1.0f));
     tex_write(F.diffuse_out, to, float4(all.diffuse * share, 1.0f));
     tex_write(F.specular_out, to, float4(all.specular * share, 1.0f));
