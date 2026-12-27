@@ -1,0 +1,263 @@
+/// Reads glTF 2.0 files with their buffers and textures in files beside them.
+namespace ichor.scene
+
+@derive(std.Json) priv struct GBuffer { uri: str }
+@derive(std.Json) priv struct GView {
+    buffer: u64
+    @std.Json(rename: "byteOffset") offset: u64 = 0
+    @std.Json(rename: "byteStride") stride: u64 = 0
+}
+@derive(std.Json) priv struct GAccessor {
+    @std.Json(rename: "bufferView") view: u64 = 0
+    @std.Json(rename: "byteOffset") offset: u64 = 0
+    @std.Json(rename: "componentType") component: u64
+    count: u64
+    min: Vec<f64> = []
+    max: Vec<f64> = []
+}
+@derive(std.Json) priv struct GAttributes {
+    @std.Json(rename: "POSITION") position: u64
+    @std.Json(rename: "NORMAL") normal: Option<u64>
+    @std.Json(rename: "TANGENT") tangent: Option<u64>
+    @std.Json(rename: "TEXCOORD_0") uv: Option<u64>
+}
+@derive(std.Json) priv struct GPrimitive { attributes: GAttributes, indices: Option<u64>, material: Option<u64>, mode: u64 = 4 }
+@derive(std.Json) priv struct GMesh { primitives: Vec<GPrimitive> }
+@derive(std.Json) priv struct GNode {
+    name: str = ""
+    mesh: Option<u64>
+    camera: Option<u64>
+    children: Vec<u64> = []
+    translation: Vec<f64> = []
+    rotation: Vec<f64> = []
+    scale: Vec<f64> = []
+    matrix: Vec<f64> = []
+}
+@derive(std.Json) priv struct GScene { nodes: Vec<u64> = [] }
+@derive(std.Json) priv struct GTextureRef { index: u64 }
+@derive(std.Json) priv struct GMetalRough {
+    @std.Json(rename: "baseColorFactor") base: Vec<f64> = []
+    @std.Json(rename: "metallicFactor") metallic: f64 = 1.0
+    @std.Json(rename: "roughnessFactor") roughness: f64 = 1.0
+    @std.Json(rename: "baseColorTexture") base_texture: Option<GTextureRef> = .None
+    @std.Json(rename: "metallicRoughnessTexture") texture: Option<GTextureRef> = .None
+}
+@derive(std.Json) priv struct GSpecGloss {
+    @std.Json(rename: "diffuseFactor") diffuse: Vec<f64> = []
+    @std.Json(rename: "specularFactor") specular: Vec<f64> = []
+    @std.Json(rename: "glossinessFactor") gloss: f64 = 1.0
+    @std.Json(rename: "diffuseTexture") diffuse_texture: Option<GTextureRef>
+    @std.Json(rename: "specularGlossinessTexture") specular_texture: Option<GTextureRef>
+}
+@derive(std.Json) priv struct GTransmission { @std.Json(rename: "transmissionFactor") factor: f64 = 0.0 }
+@derive(std.Json) priv struct GStrength { @std.Json(rename: "emissiveStrength") strength: f64 = 1.0 }
+@derive(std.Json) priv struct GMaterialExtensions {
+    @std.Json(rename: "KHR_materials_pbrSpecularGlossiness") spec_gloss: Option<GSpecGloss>
+    @std.Json(rename: "KHR_materials_transmission") transmission: Option<GTransmission>
+    @std.Json(rename: "KHR_materials_emissive_strength") strength: Option<GStrength>
+}
+@derive(std.Json) priv struct GMaterial {
+    name: str = ""
+    @std.Json(rename: "alphaMode") alpha_mode: str = "OPAQUE"
+    @std.Json(rename: "alphaCutoff") cutoff: f64 = 0.5
+    @std.Json(rename: "doubleSided") two_sided: bool = false
+    @std.Json(rename: "pbrMetallicRoughness") metal_rough: Option<GMetalRough>
+    @std.Json(rename: "normalTexture") normal: Option<GTextureRef>
+    @std.Json(rename: "emissiveTexture") emissive_texture: Option<GTextureRef>
+    @std.Json(rename: "emissiveFactor") emissive: Vec<f64> = []
+    extensions: Option<GMaterialExtensions>
+}
+@derive(std.Json) priv struct GDds { source: u64 }
+@derive(std.Json) priv struct GTextureExtensions { @std.Json(rename: "MSFT_texture_dds") dds: Option<GDds> }
+@derive(std.Json) priv struct GTexture { source: Option<u64>, extensions: Option<GTextureExtensions> }
+@derive(std.Json) priv struct GImage { uri: str = "" }
+@derive(std.Json) priv struct GPerspective { yfov: f64 = 0.9 }
+@derive(std.Json) priv struct GCamera { perspective: Option<GPerspective> }
+@derive(std.Json) priv struct GFile {
+    buffers: Vec<GBuffer> = []
+    @std.Json(rename: "bufferViews") views: Vec<GView> = []
+    accessors: Vec<GAccessor> = []
+    meshes: Vec<GMesh> = []
+    nodes: Vec<GNode> = []
+    scenes: Vec<GScene> = []
+    scene: u64 = 0
+    materials: Vec<GMaterial> = []
+    textures: Vec<GTexture> = []
+    images: Vec<GImage> = []
+    cameras: Vec<GCamera> = []
+}
+
+priv const COMPONENT_U8: u64 = 5121
+priv const COMPONENT_U16: u64 = 5123
+priv const COMPONENT_U32: u64 = 5125
+
+priv fn vec3_or(v: Vec<f64>, d: math.Vec3) -> math.Vec3 { if v.len() < 3 { d } else { math.Vec3.new(v[0].to_f32(), v[1].to_f32(), v[2].to_f32()) } }
+
+priv fn local(n: GNode) -> math.Transform {
+    if n.matrix.len() == 16 {
+        let m = n.matrix
+        return math.Transform.from_cols(
+            math.Vec3.new(m[0].to_f32(), m[1].to_f32(), m[2].to_f32()), math.Vec3.new(m[4].to_f32(), m[5].to_f32(), m[6].to_f32())
+            math.Vec3.new(m[8].to_f32(), m[9].to_f32(), m[10].to_f32()), math.Vec3.new(m[12].to_f32(), m[13].to_f32(), m[14].to_f32())
+        )
+    }
+    let q = if n.rotation.len() < 4 { math.Quat.IDENTITY } else { math.Quat.from_xyzw(n.rotation[0].to_f32(), n.rotation[1].to_f32(), n.rotation[2].to_f32(), n.rotation[3].to_f32()) }
+    math.Transform.from_scale_rotation_translation(vec3_or(n.scale, math.Vec3.ONE), q, vec3_or(n.translation, math.Vec3.ZERO))
+}
+
+priv fn use_texture(mut s: Scene, g: GFile, dir: str, r: Option<GTextureRef>, srgb: bool) -> u32 {
+    let .Some(t) = r else { return NO_TEXTURE }
+    let texture = g.textures.get_view(t.index) ?? { return NO_TEXTURE }
+    let source = texture.source
+    if texture.extensions is .Some(e) { if e.dds is .Some(d) { source = .Some(d.source) } }
+    let .Some(image) = source else { return NO_TEXTURE }
+    if g.images[image].uri.ends_with(".dds") { s.add_texture(std.path.join(dir, g.images[image].uri), srgb) } else { NO_TEXTURE }
+}
+
+/// Names that mean leaves in the scenes that artists make.
+priv fn is_foliage(name: str) -> bool {
+    let n = std.text.ascii_lower_str(name)
+    n.contains("leaf") || n.contains("leaves") || n.contains("foliage") || n.contains("ivy") || n.contains("grass") || n.contains("flower") || n.contains("plant")
+}
+
+priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
+    let out = Material { cutoff: m.cutoff.to_f32(), emissive: vec3_or(m.emissive, math.Vec3.ZERO) }
+    if m.alpha_mode == "MASK" { out.flags |= MATERIAL_CUTOUT }
+    if m.alpha_mode == "BLEND" { out.flags |= MATERIAL_BLEND }
+    if m.two_sided { out.flags |= MATERIAL_TWO_SIDED }
+    if m.alpha_mode == "MASK" && is_foliage(m.name) { out.flags |= MATERIAL_FOLIAGE }
+    out.normal_texture = use_texture(mut s, g, dir, m.normal, false)
+    out.emissive_texture = use_texture(mut s, g, dir, m.emissive_texture, true)
+    let spec_gloss = false
+    if m.extensions is .Some(e) {
+        if e.spec_gloss is .Some(p) {
+            spec_gloss = true
+            out.base = vec3_or(p.diffuse, math.Vec3.ONE)
+            out.specular = vec3_or(p.specular, math.Vec3.ONE)
+            out.roughness = 1.0 - p.gloss.to_f32()
+            out.base_texture = use_texture(mut s, g, dir, p.diffuse_texture, true)
+            out.specular_texture = use_texture(mut s, g, dir, p.specular_texture, true)
+        }
+        if e.strength is .Some(x) { out.emissive = out.emissive.scale(x.strength.to_f32()) }
+        if e.transmission is .Some(t) {
+            if t.factor > 0.0 {
+                out.transmission = t.factor.to_f32()
+                out.flags |= MATERIAL_GLASS
+            }
+        }
+    }
+    if !spec_gloss {
+        let p = m.metal_rough ?? GMetalRough {}
+        out.flags |= MATERIAL_METAL_ROUGH
+        out.base = vec3_or(p.base, math.Vec3.ONE)
+        out.specular = math.Vec3.new(p.metallic.to_f32(), 0.0, 0.0)
+        out.roughness = p.roughness.to_f32()
+        out.base_texture = use_texture(mut s, g, dir, p.base_texture, true)
+        out.specular_texture = use_texture(mut s, g, dir, p.texture, false)
+    }
+    out
+}
+
+/// Where an accessor's first element is in its buffer, and the bytes from one element to the next.
+priv fn place(g: GFile, accessor: u64, tight: u64) -> (u64, u64, u64) {
+    let a = g.accessors[accessor]
+    let v = g.views[a.view]
+    (v.buffer, v.offset + a.offset, if v.stride == 0 { tight } else { v.stride })
+}
+
+priv fn f(b: [u8], at: u64) -> f32 { std.f32.from_bits(std.bytes.load_u32_le(b, at)) }
+
+priv fn vertices(mut s: Scene, g: GFile, files: [std.bytes.Bytes], a: GAttributes) {
+    let n = g.accessors[a.position].count
+    let (pb, pa, ps) = place(g, a.position, 12)
+    let (nb, na, ns) = if a.normal is .Some(i) { place(g, i, 12) } else { (0u64, 0u64, 0u64) }
+    let (tb, ta, ts) = if a.tangent is .Some(i) { place(g, i, 16) } else { (0u64, 0u64, 0u64) }
+    let (ub, ua, us) = if a.uv is .Some(i) { place(g, i, 8) } else { (0u64, 0u64, 0u64) }
+    let p = files[pb].view_of()
+    let nn = files[nb].view_of()
+    let tt = files[tb].view_of()
+    let uu = files[ub].view_of()
+    for i in 0..n {
+        let normal = if ns == 0 { math.Vec3.Y } else { math.Vec3.new(f(nn, na + i * ns), f(nn, na + i * ns + 4), f(nn, na + i * ns + 8)) }
+        let tangent = if ts == 0 { math.Vec3.X } else { math.Vec3.new(f(tt, ta + i * ts), f(tt, ta + i * ts + 4), f(tt, ta + i * ts + 8)) }
+        let side = if ts == 0 { 1.0 } else { f(tt, ta + i * ts + 12) }
+        let u = if us == 0 { 0.0 } else { f(uu, ua + i * us) }
+        let v = if us == 0 { 0.0 } else { f(uu, ua + i * us + 4) }
+        s.add_vertex(math.Vec3.new(f(p, pa + i * ps), f(p, pa + i * ps + 4), f(p, pa + i * ps + 8)), normal, tangent, side, u, v)
+    }
+}
+
+/// Loads a `.gltf` file.
+pub fn load_gltf(path: str) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let dir = std.path.parent(path) ?? "."
+    let text = std.sys.Fs.read(path)?
+    let g = try { std.json.decode_bytes<GFile>(text)? } catch { std.json.Bad { .. } => fail BadFile { path: path.clone(), why: "it is not valid glTF" } }
+    let files: Vec<std.bytes.Bytes> = []
+    for b in g.buffers { files.push(std.bytes.Bytes.from_vec(move std.sys.Fs.read(std.path.join(dir, b.uri))?)) }
+
+    let s = Scene.new()
+    for m in g.materials {
+        let made = material(mut s, g, dir, m)
+        let _ = s.add_material(m.name, made)
+    }
+    let plain = s.materials.len()
+    let _ = s.add_material("plain", Material {})
+
+    // The meshes that each glTF mesh became, as a range.
+    let ranges: Vec<(u64, u64)> = []
+    for m in g.meshes {
+        let first = s.meshes.len()
+        for p in m.primitives {
+            if p.mode != 4 { continue }
+            let a = g.accessors[p.attributes.position]
+            let first_vertex = s.vertex_count()
+            let first_index = s.indices.len()
+            vertices(mut s, g, files, p.attributes)
+            if p.indices is .Some(i) {
+                let n = g.accessors[i].count
+                let kind = g.accessors[i].component
+                let width: u64 = match kind { COMPONENT_U8 => 1, COMPONENT_U16 => 2, _ => 4 }
+                let (ib, ia, step) = place(g, i, width)
+                let b = files[ib].view_of()
+                for k in 0..n {
+                    let at = ia + k * step
+                    s.indices.push(match kind { COMPONENT_U8 => b[at].to_u32(), COMPONENT_U16 => std.bytes.load_u16_le(b, at).to_u32(), _ => std.bytes.load_u32_le(b, at) })
+                }
+            } else {
+                for k in 0..a.count { s.indices.push(k.to_u32()) }
+            }
+            s.meshes.push(Mesh {
+                first_vertex: first_vertex.to_u32()
+                vertices: a.count.to_u32()
+                first_index: first_index.to_u32()
+                triangles: ((s.indices.len() - first_index) / 3).to_u32()
+                material: (p.material ?? plain).to_u32()
+                bounds: math.Aabb.new(vec3_or(a.min, math.Vec3.ZERO), vec3_or(a.max, math.Vec3.ZERO))
+            })
+        }
+        ranges.push((first, s.meshes.len()))
+    }
+
+    // A node's meshes are parts of one object with those of its siblings, which goes by their parent's name.
+    let objects: Map<u64, u32> = Map.new()
+    let todo: Vec<(u64, math.Transform, u64)> = []
+    if g.scene < g.scenes.len() { for n in g.scenes[g.scene].nodes { todo.push((n, math.Transform.IDENTITY, n)) } }
+    while (try todo.pop()).ok() is .Some(next) {
+        let (index, parent, owner) = next
+        let node = g.nodes[index]
+        let world = parent.mul(local(node))
+        if node.mesh is .Some(m) {
+            let object = match objects.get_view(owner) { .Some(v) => v.to_owned(), .None => s.add_object(g.nodes[owner].name, false) }
+            objects.insert(owner, object)
+            let (from_, to) = ranges[m]
+            for k in from_..to { s.instances.push(Instance { mesh: k.to_u32(), object, to_world: world }) }
+        }
+        if node.camera is .Some(c) {
+            s.view.eye = world.translation
+            s.view.forward = world.transform_vector3(math.Vec3.NEG_Z).normalize_or_zero()
+            if g.cameras[c].perspective is .Some(p) { s.view.fov_y = p.yfov.to_f32() }
+        }
+        for c in node.children { todo.push((c, world, index)) }
+    }
+    s
+}

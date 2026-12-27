@@ -1,0 +1,72 @@
+/// DDS texture files. Mip levels stay compressed, so they go to the graphics card as they are.
+namespace ichor.scene
+
+@derive(Copy, Eq) pub enum TextureFormat { Bc1, Bc3, Bc4, Bc5, Bc7, Rgba8 }
+
+@derive(Copy) pub struct DdsHeader {
+    pub width: u32
+    pub height: u32
+    pub mips: u32
+    pub format: TextureFormat
+    /// Where the largest mip begins in the file.
+    pub data_at: u64
+}
+
+@derive(Show) pub struct BadFile { pub path: str, pub why: str }
+
+priv const MAGIC: u32 = 0x2053_4444
+priv const DX10: u32 = 0x3031_5844
+priv const DXT1: u32 = 0x3154_5844
+priv const DXT5: u32 = 0x3554_5844
+priv const ATI2: u32 = 0x3249_5441
+
+priv fn dxgi(code: u32) -> Option<TextureFormat> {
+    match code {
+        71 | 72 => .Some(.Bc1)
+        77 | 78 => .Some(.Bc3)
+        80 => .Some(.Bc4)
+        83 => .Some(.Bc5)
+        98 | 99 => .Some(.Bc7)
+        28 | 29 => .Some(.Rgba8)
+        _ => .None
+    }
+}
+
+pub fn read_dds_header(path: str, b: [u8]) -> DdsHeader fails { BadFile } {
+    if b.len() < 148 || std.bytes.load_u32_le(b, 0) != MAGIC { fail BadFile { path: path.clone(), why: "it is not a DDS file" } }
+    let four = std.bytes.load_u32_le(b, 84)
+    let extended = four == DX10
+    let format: Option<TextureFormat> = match four {
+        DX10 => dxgi(std.bytes.load_u32_le(b, 128))
+        DXT1 => .Some(TextureFormat.Bc1)
+        DXT5 => .Some(TextureFormat.Bc3)
+        ATI2 => .Some(TextureFormat.Bc5)
+        _ => .None
+    }
+    let .Some(known) = format else { fail BadFile { path: path.clone(), why: "its pixel format is not supported" } }
+    DdsHeader {
+        width: std.bytes.load_u32_le(b, 16)
+        height: std.bytes.load_u32_le(b, 12)
+        mips: std.num.max(std.bytes.load_u32_le(b, 28), 1u32)
+        format: known
+        data_at: if extended { 148 } else { 128 }
+    }
+}
+
+/// Bytes that one mip level takes.
+pub fn mip_bytes(f: TextureFormat, width: u32, height: u32) -> u64 {
+    let w = width.to_u64()
+    let h = height.to_u64()
+    let blocks = ((w + 3) / 4) * ((h + 3) / 4)
+    match f {
+        .Bc1 | .Bc4 => blocks * 8
+        .Bc3 | .Bc5 | .Bc7 => blocks * 16
+        .Rgba8 => w * h * 4
+    }
+}
+
+test "a mip never takes less than one block" {
+    assert mip_bytes(.Bc7, 1, 1) == 16
+    assert mip_bytes(.Bc1, 2, 8) == 16
+    assert mip_bytes(.Rgba8, 3, 2) == 24
+}

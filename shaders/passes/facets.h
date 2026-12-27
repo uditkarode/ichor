@@ -1,0 +1,56 @@
+// Fills in the short form of one instance's triangles: `push.a` is the instance and `push.b` its first facet.
+KERNEL_LINE(build_facets) {
+    Instance i = F.instances[push.a];
+    Material m = F.materials[i.material];
+    uint3 v = triangle_vertices(F, i, px.x);
+    float3 p0 = instance_point(i, float3(F.positions[v.x]));
+    float3 e1 = instance_point(i, float3(F.positions[v.y])) - p0, e2 = instance_point(i, float3(F.positions[v.z])) - p0;
+    float3 n = cross(e1, e2);
+    float area = length(n);
+    Vertex a = F.vertices[v.x], b = F.vertices[v.y], c = F.vertices[v.z];
+    float2 ua = float2(a.u, a.v), d1 = float2(b.u, b.v) - ua, d2 = float2(c.u, c.v) - ua;
+    float texels = 0.5f * abs(d1.x * d2.y - d1.y * d2.x) / 15.0f;
+
+    float3 base = float3(1.0f), spec = float3(1.0f);
+    float gloss = 1.0f;
+    if (m.base_texture != NO_TEXTURE) {
+        float2 size = tex_size(F.textures[m.base_texture].t);
+        float lod = max(0.0f, 0.5f * log2(max(texels * size.x * size.y, 1e-6f)));
+        float4 sum = float4(0.0f);
+        // Where the texture has holes, only what is there counts.
+        bool holes = (m.flags & (MATERIAL_CUTOUT | MATERIAL_BLEND)) != 0u;
+        for (int y = 0; y <= 4; y++) {
+            for (int x = 0; x <= 4 - y; x++) {
+                float4 s = tex_repeat(F.textures[m.base_texture].t, ua + d1 * (float(x) * 0.25f) + d2 * (float(y) * 0.25f), lod);
+                float w = holes ? s.a + 1e-3f : 1.0f;
+                sum += float4(s.rgb * w, w);
+            }
+        }
+        base = sum.rgb / sum.a;
+    }
+    if (m.specular_texture != NO_TEXTURE) {
+        float2 size = tex_size(F.textures[m.specular_texture].t);
+        float4 s = tex_repeat(F.textures[m.specular_texture].t, ua + (d1 + d2) / 3.0f, max(0.0f, 0.5f * log2(max(texels * 15.0f * size.x * size.y, 1e-6f))));
+        spec = s.rgb;
+        gloss = s.a;
+    }
+    base *= m.base;
+    float3 diffuse, f0;
+    float rough = m.roughness;
+    if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) {
+        float metal = m.specular.x * spec.b;
+        rough *= spec.g;
+        diffuse = base * (1.0f - metal);
+        f0 = mix(float3(0.04f), base, metal);
+    } else {
+        f0 = max(m.specular * spec, float3(0.02f));
+        diffuse = base * (1.0f - max3(f0));
+        rough = 1.0f - (1.0f - rough) * gloss;
+    }
+    Facet f;
+    f.normal = pack_direction(area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f));
+    f.diffuse = pack_color(diffuse, float(m.flags & 0xffu) / 255.0f);
+    f.f0 = pack_color(f0, rough);
+    f.light = i.first_light == NO_LIGHT ? NO_LIGHT : i.first_light + px.x;
+    F.facets[push.b + px.x] = f;
+}

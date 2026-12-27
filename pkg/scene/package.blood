@@ -1,0 +1,6 @@
+/// Scenes as plain data, and loaders for glTF and DDS files.
+Package {
+    name: "ichor_scene"
+    deps: [Dep { name: "math", source: .Blood }]
+    caps: [.Fs]
+}

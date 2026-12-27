@@ -1,0 +1,147 @@
+// The material model: a diffuse base under a GGX specular layer that keeps its energy at any roughness.
+
+struct Surface {
+    float3 p;
+    // Geometric and shading normal, both on the side that is seen.
+    float3 ng, n;
+    float3 diffuse, f0;
+    float3 emissive;
+    float roughness;
+    float transmission;
+    float3 tint;
+    uint flags;
+    uint light;
+};
+
+float3 fresnel(float3 f0, float u) {
+    float f90 = saturate(50.0f * f0.g);
+    return f0 + (float3(f90) - f0) * pow5(1.0f - saturate(u));
+}
+float fresnel_dielectric(float cos_i, float eta) {
+    float g2 = eta * eta - 1.0f + cos_i * cos_i;
+    if (g2 <= 0.0f) return 1.0f;
+    float g = sqrt(g2), a = (g - cos_i) / (g + cos_i), b = ((g + cos_i) * cos_i - 1.0f) / ((g - cos_i) * cos_i + 1.0f);
+    return 0.5f * a * a * (1.0f + b * b);
+}
+
+// Karis 2014, "Physically Based Shading on Mobile": the share of white light that the specular layer reflects, as a scale
+// and an offset for f0.
+float2 specular_scale(float roughness, float nov) {
+    float4 r = roughness * float4(-1.0f, -0.0275f, -0.572f, 0.022f) + float4(1.0f, 0.0425f, 1.04f, -0.04f);
+    float a = min(r.x * r.x, exp2(-9.28f * nov)) * r.x + r.y;
+    return float2(-1.04f, 1.04f) * a + r.zw;
+}
+float3 specular_albedo(float3 f0, float roughness, float nov) {
+    float2 ab = specular_scale(roughness, nov);
+    return saturate(f0 * ab.x + float3(ab.y * saturate(50.0f * f0.g)));
+}
+
+float ggx_d(float a2, float noh) { float d = (noh * a2 - noh) * noh + 1.0f; return a2 / max(PI * d * d, 1e-12f); }
+// Heitz 2014, height correlated Smith masking and shadowing, over 4 nol nov.
+float smith_v(float a2, float nol, float nov) {
+    float gl = nov * sqrt((nol - a2 * nol) * nol + a2), gv = nol * sqrt((nov - a2 * nov) * nov + a2);
+    return 0.5f / max(gl + gv, 1e-7f);
+}
+// Dupuy and Benyoub 2023, "Sampling Visible GGX Normals with Spherical Caps".
+float3 sample_visible_normal(float3 v, float a, float2 u) {
+    float3 s = normalize(float3(v.xy * a, v.z));
+    float phi = TAU * u.x, z = (1.0f - u.y) * (1.0f + s.z) - s.z, r = sqrt(saturate(1.0f - z * z));
+    float3 h = float3(r * cos(phi), r * sin(phi), z) + s;
+    return normalize(float3(h.xy * a, max(h.z, 1e-6f)));
+}
+float visible_normal_pdf(float a2, float noh, float nov) {
+    return ggx_d(a2, noh) / (2.0f * (nov + sqrt(a2 + (1.0f - a2) * nov * nov)));
+}
+
+struct Brdf {
+    float3 n;
+    float3 diffuse;
+    float3 f0;
+    // What light that bounces between microfacets adds back, Turquin 2019.
+    float3 gain;
+    float alpha;
+    float nov;
+    // The chance to sample the specular layer.
+    float specular_chance;
+    float back;
+};
+
+#define FOLIAGE_BACK 0.45f
+#define MIN_ALPHA 0.0016f
+
+Brdf make_brdf(float3 n, float3 v, float3 diffuse, float3 f0, float roughness, uint flags) {
+    Brdf m;
+    m.n = n;
+    m.nov = max(abs(dot(n, v)), 1e-4f);
+    m.alpha = max(roughness * roughness, MIN_ALPHA);
+    float3 spec = specular_albedo(f0, roughness, m.nov);
+    float2 ab = specular_scale(roughness, m.nov);
+    m.f0 = f0;
+    m.gain = float3(1.0f) + f0 * (1.0f / max(ab.x + ab.y, 0.1f) - 1.0f);
+    m.diffuse = diffuse * (float3(1.0f) - spec);
+    float s = luminance(spec), d = luminance(m.diffuse);
+    m.specular_chance = d < 1e-4f ? 1.0f : clamp(s / max(s + d, 1e-6f), 0.1f, 0.95f);
+    m.back = (flags & MATERIAL_FOLIAGE) != 0u ? FOLIAGE_BACK : 0.0f;
+    return m;
+}
+Brdf surface_brdf(Surface s, float3 v) { return make_brdf(s.n, v, s.diffuse, s.f0, s.roughness, s.flags); }
+
+// The reflected share of light from `l`, times its cosine. `pdf` is that of `brdf_sample`.
+float3 brdf_eval(Brdf m, float3 v, float3 l, OUT(float) pdf) {
+    float nol = dot(m.n, l);
+    if (nol <= 0.0f) {
+        pdf = (1.0f - m.specular_chance) * m.back * -nol * INV_PI;
+        return m.diffuse * (m.back * -nol * INV_PI);
+    }
+    float3 h = normalize(v + l);
+    float noh = saturate(dot(m.n, h)), a2 = m.alpha * m.alpha;
+    float3 spec = fresnel(m.f0, dot(v, h)) * m.gain * (ggx_d(a2, noh) * smith_v(a2, nol, m.nov));
+    pdf = m.specular_chance * visible_normal_pdf(a2, noh, m.nov) + (1.0f - m.specular_chance) * (1.0f - m.back) * nol * INV_PI;
+    return (m.diffuse * ((1.0f - m.back) * INV_PI) + spec) * nol;
+}
+
+// Picks a direction. Returns the reflected share over the chance, or zero when there is no light to gather.
+float3 brdf_sample(Brdf m, float3 v, float3 u, float pick, OUT(float3) l, OUT(float) pdf, OUT(bool) specular) {
+    float3 t, b;
+    basis(m.n, t, b);
+    specular = pick < m.specular_chance;
+    if (specular) {
+        float3 lv = to_local(v, t, b, m.n);
+        lv.z = max(lv.z, 1e-4f);
+        float3 h = to_world(sample_visible_normal(normalize(lv), m.alpha, u.xy), t, b, m.n);
+        l = normalize(2.0f * dot(v, h) * h - v);
+        if (dot(m.n, l) <= 0.0f) { pdf = 0.0f; return float3(0.0f); }
+    } else {
+        l = to_world(sample_cosine(u.xy), t, b, m.n);
+        if (u.z < m.back) l = l - 2.0f * dot(l, m.n) * m.n;
+    }
+    float3 f = brdf_eval(m, v, l, pdf);
+    return pdf > 1e-9f ? f / pdf : float3(0.0f);
+}
+
+// One layer alone, for paths that remember which one they follow. `pdf` is that of picking the layer and the direction.
+float3 brdf_eval_layer(Brdf m, float3 v, float3 l, bool specular, OUT(float) pdf) {
+    float nol = dot(m.n, l);
+    if (specular) {
+        if (nol <= 0.0f) { pdf = 0.0f; return float3(0.0f); }
+        float3 h = normalize(v + l);
+        float noh = saturate(dot(m.n, h)), a2 = m.alpha * m.alpha;
+        pdf = m.specular_chance * visible_normal_pdf(a2, noh, m.nov);
+        return fresnel(m.f0, dot(v, h)) * m.gain * (ggx_d(a2, noh) * smith_v(a2, nol, m.nov) * nol);
+    }
+    float share = nol > 0.0f ? 1.0f - m.back : m.back;
+    pdf = (1.0f - m.specular_chance) * share * abs(nol) * INV_PI;
+    return m.diffuse * (share * abs(nol) * INV_PI);
+}
+float3 brdf_direction(Brdf m, float3 v, float3 u, bool specular) {
+    float3 t, b;
+    basis(m.n, t, b);
+    if (specular) {
+        float3 lv = to_local(v, t, b, m.n);
+        lv.z = max(lv.z, 1e-4f);
+        float3 h = to_world(sample_visible_normal(normalize(lv), m.alpha, u.xy), t, b, m.n);
+        return normalize(2.0f * dot(v, h) * h - v);
+    }
+    float3 l = to_world(sample_cosine(u.xy), t, b, m.n);
+    return u.z < m.back ? l - 2.0f * dot(l, m.n) * m.n : l;
+}

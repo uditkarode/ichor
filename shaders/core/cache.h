@@ -1,0 +1,82 @@
+// The light cache: a hash table over cells of space, which holds the light that arrives at the surfaces in them.
+//
+// Paths that end in the cache carry light of any number of bounces. The idea is that of Binder et al. 2018, "Fast Path
+// Space Filtering by Jittered Spatial Hashing", and of NVIDIA's SHaRC; this is a new implementation.
+
+#define CACHE_PROBES 8u
+#define CELL_SMALLEST 0.1f
+#define CELL_GROWTH 0.02f
+// Light in the sums is in units of this over the exposure.
+#define CELL_UNIT 4096.0f
+#define CELL_BRIGHTEST 64.0f
+
+// Cells grow in steps with the distance from the camera, which `blur` spreads.
+int cell_level(FRAME, float3 p, float blur) {
+    return max(0, int(floor(log2(max(length(p - F.camera_position) * CELL_GROWTH / CELL_SMALLEST, 1.0f)) + blur)));
+}
+float cell_size(int level) { return CELL_SMALLEST * exp2(float(level)); }
+
+struct CellPlace { uint slot; uint key; float size; };
+
+CellPlace cell_place(FRAME, float3 p, float3 n, float3 u) {
+    int level = cell_level(F, p, u.z);
+    CellPlace c;
+    c.size = cell_size(level);
+    // Moving the point along its surface blends neighboring cells.
+    float3 t, b;
+    basis(n, t, b);
+    p += (t * (u.x - 0.5f) + b * (u.y - 0.5f)) * c.size;
+    int3 at = int3(floor((p + n * c.size * 0.1f) / c.size));
+    float3 a = abs(n);
+    uint side = a.x > a.y && a.x > a.z ? (n.x > 0.0f ? 0u : 1u) : a.y > a.z ? (n.y > 0.0f ? 2u : 3u) : (n.z > 0.0f ? 4u : 5u);
+    uint h = hash_combine(hash_combine(hash_combine(uint(at.x), uint(at.y)), uint(at.z)), uint(level) * 8u + side);
+    c.slot = h & (F.cache_size - 1u);
+    c.key = max(hash1(h ^ 0x5bd1e995u ^ uint(at.x) * 73856093u ^ uint(at.z) * 19349663u), 1u);
+    return c;
+}
+
+uint cache_find(FRAME, CellPlace c) {
+    for (uint i = 0u; i < CACHE_PROBES; i++) {
+        uint at = (c.slot + i) & (F.cache_size - 1u), key = F.cells[at].key;
+        if (key == c.key) return at;
+        if (key == 0u) break;
+    }
+    return NO_HIT;
+}
+uint cache_claim(FRAME, CellPlace c) {
+    for (uint i = 0u; i < CACHE_PROBES; i++) {
+        uint at = (c.slot + i) & (F.cache_size - 1u), key = atomic_get(F.cells[at].key);
+        if (key == 0u) key = atomic_claim(F.cells[at].key, 0u, c.key);
+        if (key == 0u || key == c.key) return at;
+    }
+    return NO_HIT;
+}
+
+// `all` is the light on a white surface at `p`, over pi. Fails where too little is known, and close to the ray's origin,
+// where a cell is coarser than what it lights.
+bool cache_light(FRAME, float3 p, float3 n, float t, INOUT(uint) rng, OUT(float3) all, OUT(float3) sunless) {
+    CellPlace c = cell_place(F, p, n, float3(random2(rng), random(rng)));
+    all = sunless = float3(0.0f);
+    if (t < c.size * 1.5f) return false;
+    uint at = cache_find(F, c);
+    if (at == NO_HIT) return false;
+    Cell cell = F.cells[at];
+    if ((cell.count & 0xffffu) < 4u) return false;
+    all = cell.light;
+    sunless = cell.sunless;
+    return true;
+}
+
+void cache_add(FRAME, float3 p, float3 n, float3 all, float3 sunless, INOUT(uint) rng) {
+    uint at = cache_claim(F, cell_place(F, p, n, float3(random2(rng), random(rng))));
+    if (at == NO_HIT) return;
+    float k = F.state[0].exposure;
+    uint3 a = uint3(min(all * k, float3(CELL_BRIGHTEST)) * CELL_UNIT + 0.5f), s = uint3(min(sunless * k, float3(CELL_BRIGHTEST)) * CELL_UNIT + 0.5f);
+    atomic_add(F.sums[at].r, a.x);
+    atomic_add(F.sums[at].g, a.y);
+    atomic_add(F.sums[at].b, a.z);
+    atomic_add(F.sums[at].sr, s.x);
+    atomic_add(F.sums[at].sg, s.y);
+    atomic_add(F.sums[at].sb, s.z);
+    atomic_add(F.sums[at].count, 1u);
+}

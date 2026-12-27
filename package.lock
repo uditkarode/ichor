@@ -1,0 +1,32 @@
+Lock {
+  deps: [
+    LockedDep {
+      name: "bbox3d"
+      url: "https://github.com/Joseluk/bbox3d.git"
+      version: "0.2.2"
+      ref: "refs/tags/v0.2.2"
+      commit: "768bfeed0476503fb6c61cdf0ef8db2d11311cda"
+      hash: "blake3:f52cff9ac8bbf12f40352f59008c14373424ab929932e9db26898f6b4f991b4a"
+      path: "pkg/bbox3d"
+      caps: [.Scheduler]
+    }
+    LockedDep {
+      name: "image"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.25"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:bee8780476b76997296784ad15dbf615c57e1adab89f4223d501029fb91e6af0"
+      path: "pkg/image"
+    }
+    LockedDep {
+      name: "math"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.25"
+      commit: "427981f4d5a53da52eaa1f70b75170bd23c2de46"
+      hash: "blake3:6dba10b7f9e0aef2f515c07d23c228e647f38ad3ec5876fc211a4ec369fcfbf1"
+      path: "pkg/math"
+    }
+  ]
+}

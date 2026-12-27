@@ -1,0 +1,240 @@
+/// Rigid bodies for the loose objects of a scene, and the props that can be thrown into it. Joseluk's bbox3d does the
+/// physics.
+namespace ichor.motion
+
+/// Triangles farther than this from the start are not solid, which keeps loading short.
+priv const SOLID_WITHIN: f32 = 70.0
+/// Things smaller than this are not worth bumping into.
+priv const SOLID_FROM: f32 = 0.3
+priv const HULL_CORNERS: u64 = 32
+priv const HULL_SAMPLES: u64 = 600
+priv const LOST_BELOW: f32 = -50.0
+
+/// An instance that moves with a body. `mover` is its place in `ichor.scene.Scene.movers`.
+priv struct Part { mover: u64, offset: math.Transform }
+
+priv struct Body {
+    name: str
+    id: bbox3d.BodyId
+    parts: Vec<Part>
+    shown: bool = true
+}
+
+/// A set of equal props that wait to be used.
+priv struct Shelf { name: str, first: u64, count: u64, next: u64, shape: PropShape }
+
+@derive(Copy) pub enum PropShape { Ball { radius: f32 }, Box { half: math.Vec3 } }
+
+/// Where a mover is now.
+@derive(Copy) pub struct Placed { pub mover: u64, pub to_world: math.Transform, pub shown: bool }
+
+/// What can be told about a body.
+pub struct Seen { pub index: u64, pub name: str, pub at: math.Vec3, pub speed: f32, pub awake: bool }
+
+@derive(Show) pub struct MotionError { pub what: str }
+
+priv fn told(e: bbox3d.WorldError) -> MotionError {
+    MotionError { what: match e {
+        .InvalidInput => "the physics got a number that is not finite"
+        .TooManyShapes => "the physics has no room for another shape"
+        _ => "the physics does not take this body"
+    } }
+}
+
+pub struct Motion {
+    priv world: bbox3d.World
+    priv bodies: Vec<Body>
+    priv shelves: Vec<Shelf>
+    pub solid_triangles: u64
+}
+
+priv fn vec3(v: math.Vec3) -> bbox3d.Vec3 { bbox3d.Vec3 { x: v.x, y: v.y, z: v.z } }
+priv fn pos(v: math.Vec3) -> bbox3d.Pos { bbox3d.Pos { x: v.x, y: v.y, z: v.z } }
+
+priv fn frame_of(t: bbox3d.WorldTransform) -> math.Transform {
+    math.Transform.from_rotation_translation(math.Quat.from_xyzw(t.q.v.x, t.q.v.y, t.q.v.z, t.q.s), math.Vec3.new(t.p.x, t.p.y, t.p.z))
+}
+
+priv fn position(s: ichor.scene.Scene, i: u64) -> math.Vec3 { math.Vec3.new(f32.from_bits(s.positions[i * 3]), f32.from_bits(s.positions[i * 3 + 1]), f32.from_bits(s.positions[i * 3 + 2])) }
+
+/// The scenery's triangles near the start, as one mesh.
+priv fn scenery(s: ichor.scene.Scene) -> Option<bbox3d.Mesh> {
+    let points: Vec<bbox3d.Vec3> = []
+    let indices: Vec<u32> = []
+    for i in s.instances {
+        if s.objects[i.object.to_u64()].moves { continue }
+        let mesh = s.meshes[i.mesh.to_u64()]
+        let m = s.materials[mesh.material.to_u64()]
+        if m.flags & (ichor.scene.MATERIAL_CUTOUT | ichor.scene.MATERIAL_BLEND | ichor.scene.MATERIAL_FOLIAGE) != 0 { continue }
+        let b = s.bounds(i)
+        let size = b.max.sub(b.min)
+        if std.f32.max(std.f32.max(size.x, size.y), size.z) < SOLID_FROM { continue }
+        let near = math.Vec3.new(
+            std.f32.clamp(s.view.eye.x, b.min.x, b.max.x), std.f32.clamp(s.view.eye.y, b.min.y, b.max.y), std.f32.clamp(s.view.eye.z, b.min.z, b.max.z)
+        )
+        if near.distance(s.view.eye) > SOLID_WITHIN { continue }
+        let first = points.len().to_u32()
+        for k in 0..mesh.vertices.to_u64() { points.push(vec3(i.to_world.transform_point3(position(s, mesh.first_vertex.to_u64() + k)))) }
+        for k in 0..mesh.triangles.to_u64() * 3 { indices.push(first + s.indices[mesh.first_index.to_u64() + k]) }
+    }
+    bbox3d.Mesh.from_triangles(points, indices, bbox3d.MeshOptions { use_median_split: true })
+}
+
+/// Solid shapes for everything in the scene. `props` says how many of the last loose objects are props, by name, count
+/// and shape.
+pub fn Motion.new(s: ichor.scene.Scene, props: [(str, u64, PropShape)]) -> Motion fails { MotionError } { try { build(s, props)? } catch { e => fail told(e) } }
+
+priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)]) -> Motion fails { bbox3d.WorldError } {
+    let w = bbox3d.World.new(bbox3d.WorldDef { gravity: bbox3d.Vec3 { x: 0.0, y: -9.81, z: 0.0 } })?
+    let triangles: u64 = 0
+    if scenery(s) is .Some(mesh) {
+        triangles = mesh.triangle_count()
+        let ground = w.create_body(bbox3d.BodyDef {})?
+        let _ = w.create_mesh(ground, bbox3d.ShapeDef {}, mesh, bbox3d.Vec3 { x: 1.0, y: 1.0, z: 1.0 })?
+    }
+
+    let of_object: Map<u32, u64> = Map.new()
+    let lists: Vec<Vec<u64>> = []
+    let movers = s.movers()
+    for k in 0..movers.len() {
+        let o = s.instances[movers[k].to_u64()].object
+        let at = match of_object.get_view(o) { .Some(v) => v.to_owned(), .None => lists.len() }
+        if at == lists.len() {
+            lists.push([])
+            of_object.insert(o, at)
+        }
+        lists[at].push(k)
+    }
+
+    let on_shelves: u64 = 0
+    for p in props { on_shelves += p.1 }
+    let loose = lists.len() - on_shelves
+    let bodies: Vec<Body> = []
+    for at in 0..loose {
+        let first = s.instances[movers[lists[at][0]].to_u64()]
+        let b = s.bounds(first)
+        for k in lists[at] {
+            let other = s.bounds(s.instances[movers[k].to_u64()])
+            b = b.expand(other.min).expand(other.max)
+        }
+        let center = b.center()
+        let points: Vec<bbox3d.Vec3> = []
+        for k in lists[at] {
+            let i = s.instances[movers[k].to_u64()]
+            let mesh = s.meshes[i.mesh.to_u64()]
+            let stride = mesh.vertices.to_u64() * lists[at].len() / HULL_SAMPLES + 1
+            let v: u64 = 0
+            while v < mesh.vertices.to_u64() {
+                points.push(vec3(i.to_world.transform_point3(position(s, mesh.first_vertex.to_u64() + v)).sub(center)))
+                v += stride
+            }
+        }
+        let half = b.extents()
+        let hull = bbox3d.Hull.from_points(points, HULL_CORNERS) ?? bbox3d.Hull.from_box(std.f32.max(half.x, 0.02), std.f32.max(half.y, 0.02), std.f32.max(half.z, 0.02))
+        // They rest until something touches them, since not all of them stand on the ground.
+        let id = w.create_body(bbox3d.BodyDef { body_type: .Dynamic, position: pos(center), is_awake: false, angular_damping: 0.2 })?
+        let _ = w.create_hull(id, bbox3d.ShapeDef { density: 120.0 }, hull)?
+        let back = math.Transform.from_translation(center.scale(-1.0))
+        bodies.push(Body {
+            name: s.objects[first.object.to_u64()].name.clone()
+            id
+            parts: [Part { mover: k, offset: back.mul(s.instances[movers[k].to_u64()].to_world) } for k in lists[at]]
+        })
+    }
+
+    let shelves: Vec<Shelf> = []
+    for p in props {
+        shelves.push(Shelf { name: p.0.clone(), first: bodies.len(), count: p.1, next: 0, shape: p.2 })
+        for _ in 0..p.1 {
+            let at = bodies.len()
+            // A body without a shape falls nowhere, since it is off until it is thrown.
+            let id = w.create_body(bbox3d.BodyDef { body_type: .Dynamic, is_enabled: false, is_bullet: true, angular_damping: 0.1 })?
+            let def = bbox3d.ShapeDef { density: 250.0, material: bbox3d.SurfaceMaterial { friction: 0.6, restitution: 0.35, rolling_resistance: 0.02 } }
+            match p.2 {
+                .Ball { radius } => { let _ = w.create_sphere(id, def, bbox3d.Sphere { center: bbox3d.Vec3 {}, radius })? }
+                .Box { half } => { let _ = w.create_hull(id, def, bbox3d.Hull.from_box(half.x, half.y, half.z))? }
+            }
+            bodies.push(Body {
+                name: p.0.clone()
+                id
+                parts: [Part { mover: k, offset: math.Transform.IDENTITY } for k in lists[at]]
+                shown: false
+            })
+        }
+    }
+    Motion { world: move w, bodies, shelves, solid_triangles: triangles }
+}
+
+/// Moves all bodies on by `seconds`.
+pub fn Motion.step(mut m: Motion, seconds: f32) fails { MotionError } {
+    if seconds > 0.0 { try { m.world.step(std.f32.min(seconds, 1.0 / 30.0), 4)? } catch { e => fail told(e) } }
+}
+
+/// Where every mover is.
+pub fn Motion.places(m: Motion) -> Vec<Placed> fails { MotionError } { try { places_of(m)? } catch { e => fail told(e) } }
+
+priv fn places_of(m: Motion) -> Vec<Placed> fails { bbox3d.WorldError } {
+    let out: Vec<Placed> = []
+    for b in m.bodies {
+        let t = frame_of(m.world.body_transform(b.id)?)
+        let shown = b.shown && t.translation.y > LOST_BELOW
+        for p in b.parts { out.push(Placed { mover: p.mover, to_world: t.mul(p.offset), shown }) }
+    }
+    out
+}
+
+/// The names of the props that can be thrown.
+pub fn Motion.props(m: Motion) -> Vec<str> { [s.name.clone() for s in m.shelves] }
+
+/// Puts a prop at `at` with a speed. When all are in use, the oldest one is taken. Returns the body's index.
+pub fn Motion.throw(mut m: Motion, prop: str, at: math.Vec3, velocity: math.Vec3) -> Option<u64> fails { MotionError } { try { take(mut m, prop, at, velocity)? } catch { e => fail told(e) } }
+
+priv fn take(mut m: Motion, prop: str, at: math.Vec3, velocity: math.Vec3) -> Option<u64> fails { bbox3d.WorldError } {
+    for i in 0..m.shelves.len() {
+        if m.shelves[i].name != prop { continue }
+        let b = m.shelves[i].first + m.shelves[i].next
+        m.shelves[i].next = (m.shelves[i].next + 1) % m.shelves[i].count
+        let id = m.bodies[b].id
+        m.world.enable_body(id)?
+        m.world.set_transform(id, pos(at), bbox3d.Quat.IDENTITY)?
+        m.world.set_linear_velocity(id, vec3(velocity))?
+        m.world.set_angular_velocity(id, bbox3d.Vec3 {})?
+        m.world.set_awake(id, true)?
+        m.bodies[b].shown = true
+        return .Some(b)
+    }
+    .None
+}
+
+/// Changes a body's speed at once, as a kick does. Returns whether there is such a body.
+pub fn Motion.push(mut m: Motion, body: u64, velocity: math.Vec3) -> bool fails { MotionError } { try { kick(mut m, body, velocity)? } catch { e => fail told(e) } }
+
+priv fn kick(mut m: Motion, body: u64, velocity: math.Vec3) -> bool fails { bbox3d.WorldError } {
+    if body >= m.bodies.len() || !m.bodies[body].shown { return false }
+    let id = m.bodies[body].id
+    let v = m.world.body_linear_velocity(id)?
+    m.world.set_awake(id, true)?
+    m.world.set_linear_velocity(id, bbox3d.Vec3 { x: v.x + velocity.x, y: v.y + velocity.y, z: v.z + velocity.z })?
+    true
+}
+
+/// The bodies in the world, nearest to `from` first.
+pub fn Motion.look(m: Motion, from: math.Vec3) -> Vec<Seen> fails { MotionError } { try { list_from(m, from)? } catch { e => fail told(e) } }
+
+priv fn list_from(m: Motion, from: math.Vec3) -> Vec<Seen> fails { bbox3d.WorldError } {
+    let out: Vec<Seen> = []
+    for i in 0..m.bodies.len() {
+        let b = m.bodies[i]
+        if !b.shown { continue }
+        let v = m.world.body_linear_velocity(b.id)?
+        out.push(Seen {
+            index: i
+            name: b.name.clone()
+            at: frame_of(m.world.body_transform(b.id)?).translation
+            speed: math.Vec3.new(v.x, v.y, v.z).length()
+            awake: m.world.is_body_awake(b.id)?
+        })
+    }
+    out.sort_by { a, b => if a.at.distance(from) < b.at.distance(from) { Ordering.Less } else { Ordering.Greater } }
+    out
+}

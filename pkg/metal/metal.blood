@@ -1,0 +1,420 @@
+/// `ichor.gpu.Gpu` on Metal.
+///
+/// Every resource joins one residency set, and shaders reach it by address. Passes wait for and update one fence, which
+/// keeps the passes of a frame in order without Metal tracking each resource.
+namespace ichor.metal
+
+priv const USAGE_READ: u64 = 1
+priv const USAGE_WRITE: u64 = 2
+priv const USAGE_TARGET: u64 = 4
+priv const STORAGE_SHARED: u64 = 0
+priv const STORAGE_PRIVATE: u64 = 2
+/// `MTLResourceStorageModePrivate`, and `MTLResourceHazardTrackingModeUntracked`.
+priv const OPTION_PRIVATE: u64 = 32
+priv const OPTION_UNTRACKED: u64 = 256
+priv const ACCEL_FAST_INTERSECTION: u64 = 16
+priv const ACCEL_REFIT: u64 = 1
+priv const INDEX_UINT32: u64 = 1
+priv const MSL_3_2: u64 = 196610
+priv const MATH_RELAXED: i64 = 1
+/// Scratch memory for the meshes that are built together.
+priv const BUILD_BATCH_BYTES: u64 = 134217728
+
+priv fn text(s: str) -> Obj needs { Mtl } {
+    provide { std.mem.Arena } { Mtl.string(Mtl.c_string(), std.ffi.CStr.from_str(s) ?? c"?") }
+}
+
+priv fn words_of(o: Obj) -> str needs { Mtl } { Mtl.utf8(o).to_str() ?? "?" }
+
+priv fn problem(what: str, err: Option<Obj>) -> ichor.gpu.GpuError needs { Mtl } {
+    match err {
+        .Some(e) => ichor.gpu.GpuError { what: "$what: ${words_of(Mtl.describe(e))}" }
+        .None => ichor.gpu.GpuError { what: what.clone() }
+    }
+}
+
+priv fn pixel_format(f: ichor.gpu.Format) -> u64 {
+    match f {
+        .R8 => 10
+        .R16F => 25
+        .R32F => 55
+        .RG16F => 65
+        .RGBA8 => 70
+        .RGBA8Srgb => 71
+        .BGRA8 => 80
+        .RGB10A2 => 90
+        .RGBA16F => 115
+        .RGBA32F => 125
+        .BC1 => 130
+        .BC1Srgb => 131
+        .BC3 => 134
+        .BC3Srgb => 135
+        .BC4 => 140
+        .BC5 => 142
+        .BC7 => 152
+        .BC7Srgb => 153
+    }
+}
+
+/// Makes a resource usable by every command of the device's queue.
+priv fn keep(dev: ichor.gpu.Device, o: Obj) needs { Mtl } { Mtl.residency_add(obj(dev.residency), o) }
+
+priv fn forget(dev: ichor.gpu.Device, o: Obj) needs { Mtl } {
+    Mtl.residency_remove(obj(dev.residency), o)
+    Mtl.commit(obj(dev.residency))
+    Mtl.release(o)
+}
+
+priv fn raw_buffer(dev: ichor.gpu.Device, size: u64, options: u64) -> Obj needs { Mtl } fails { ichor.gpu.GpuError } {
+    let bytes = if size < 16 { 16 } else { size }
+    let .Some(b) = Mtl.new_buffer(obj(dev.raw), bytes, options | OPTION_UNTRACKED) else { fail ichor.gpu.GpuError { what: "out of graphics memory: a buffer of $bytes bytes" } }
+    keep(dev, b)
+    b
+}
+
+priv fn new_timers(d: Obj) -> u64 needs { Mtl } {
+    let .Some(sets) = Mtl.counter_sets(d) else { return 0 }
+    for i in 0..Mtl.array_len(sets) {
+        let set = Mtl.array_at(sets, i)
+        if words_of(Mtl.name(set)) == "timestamp" {
+            let desc = Mtl.new(Mtl.c_counter_desc())
+            Mtl.set_counter_set(desc, set)
+            Mtl.set_sample_count(desc, ichor.gpu.TIMER_SLOTS)
+            Mtl.set_storage(desc, STORAGE_SHARED)
+            let err: Option<Obj> = .None
+            return match Mtl.new_counters(d, desc, mut err) { .Some(b) => b.raw, .None => 0 }
+        }
+    }
+    0
+}
+
+priv fn mesh_descriptor(g: ichor.gpu.TriangleGeometry) -> Obj needs { Mtl } {
+    let t = Mtl.descriptor(Mtl.c_triangles())
+    Mtl.set_vertex_buffer(t, obj(g.positions.raw))
+    Mtl.set_vertex_offset(t, g.first_vertex.to_u64() * 12)
+    Mtl.set_vertex_stride(t, 12)
+    Mtl.set_index_buffer(t, obj(g.indices.raw))
+    Mtl.set_index_offset(t, g.first_index.to_u64() * 4)
+    Mtl.set_index_type(t, INDEX_UINT32)
+    Mtl.set_triangle_count(t, g.triangles.to_u64())
+    Mtl.set_opaque(t, g.opaque)
+    if g.transforms.raw != 0 {
+        Mtl.set_transform_buffer(t, obj(g.transforms.raw))
+        Mtl.set_transform_offset(t, g.transform.to_u64() * 48)
+    }
+    t
+}
+
+/// Builds and then compacts one batch of meshes, and adds them to `out`.
+priv fn build_batch(dev: ichor.gpu.Device, descriptors: [Obj], sizes: [AccelSizes], mut out: Vec<ichor.gpu.Accel>) needs { Mtl } fails { ichor.gpu.GpuError } {
+    let scratch_bytes: u64 = 0
+    for s in sizes { scratch_bytes += s.scratch + 256 }
+    let scratch = raw_buffer(dev, scratch_bytes, OPTION_PRIVATE)?
+    let results = raw_buffer(dev, sizes.len() * 4, 0)?
+    Mtl.commit(obj(dev.residency))
+    let full: Vec<Obj> = []
+    let cmd = Mtl.command_buffer(obj(dev.queue))
+    let e = Mtl.accel_encoder(cmd)
+    let at: u64 = 0
+    for i in 0..sizes.len() {
+        let .Some(a) = Mtl.new_accel(obj(dev.raw), sizes[i].structure) else { fail ichor.gpu.GpuError { what: "out of graphics memory: a mesh" } }
+        Mtl.accel_build(e, a, descriptors[i], scratch, at)
+        Mtl.accel_size_out(e, a, results, i * 4)
+        at += sizes[i].scratch / 256 * 256 + 256
+        full.push(a)
+    }
+    Mtl.end(e)
+    Mtl.commit(cmd)
+    Mtl.wait(cmd)
+    let compact: Vec<u32> = std.Vec.filled(sizes.len(), 0u32)
+    let _ = Mtl.get_words(mut compact, Mtl.contents(results), sizes.len() * 4)
+    let cmd2 = Mtl.command_buffer(obj(dev.queue))
+    let e2 = Mtl.accel_encoder(cmd2)
+    for i in 0..sizes.len() {
+        let .Some(a) = Mtl.new_accel(obj(dev.raw), compact[i].to_u64()) else { fail ichor.gpu.GpuError { what: "out of graphics memory: a mesh" } }
+        Mtl.accel_compact(e2, full[i], a)
+        keep(dev, a)
+        out.push(ichor.gpu.Accel { raw: a.raw, handle: Mtl.handle(a) })
+    }
+    Mtl.end(e2)
+    Mtl.commit(cmd2)
+    Mtl.wait(cmd2)
+    for a in full { Mtl.release(a) }
+    forget(dev, scratch)
+    forget(dev, results)
+}
+
+priv fn mat4(m: [f32; 16]) -> Mat4 {
+    Mat4 {
+        a: std.simd.f32x4.from_array([m[0], m[1], m[2], m[3]])
+        b: std.simd.f32x4.from_array([m[4], m[5], m[6], m[7]])
+        c: std.simd.f32x4.from_array([m[8], m[9], m[10], m[11]])
+        d: std.simd.f32x4.from_array([m[12], m[13], m[14], m[15]])
+    }
+}
+
+pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
+    fn open() -> ichor.gpu.Device fails { ichor.gpu.GpuError } {
+        let .Some(d) = Mtl.create_device() else { fail ichor.gpu.GpuError { what: "this Mac has no Metal device" } }
+        let q = Mtl.new_queue(d, 64)
+        let desc = Mtl.new(Mtl.c_residency_desc())
+        Mtl.set_initial_capacity(desc, 4096)
+        let err: Option<Obj> = .None
+        let .Some(set) = Mtl.new_residency(d, desc, mut err) else { fail problem("no residency set", err) }
+        Mtl.queue_residency(q, set)
+        ichor.gpu.Device { raw: d.raw, queue: q.raw, residency: set.raw, fence: Mtl.new_fence(d).raw, timers: new_timers(d) }
+    }
+
+    fn info(dev: ichor.gpu.Device) -> ichor.gpu.Info {
+        let d = obj(dev.raw)
+        let fx = Mtl.c_denoiser_desc()
+        ichor.gpu.Info {
+            name: words_of(Mtl.name(d))
+            ray_tracing: Mtl.supports_ray_tracing(d)
+            upscale_max: if Mtl.fx_supported(fx, d) { Mtl.fx_max_scale(fx, d) } else { 0.0 }
+        }
+    }
+
+    fn new_buffer(dev: ichor.gpu.Device, size: u64, memory: ichor.gpu.Memory) -> ichor.gpu.Buffer fails { ichor.gpu.GpuError } {
+        let b = raw_buffer(dev, size, if memory is .Private { OPTION_PRIVATE } else { 0 })?
+        ichor.gpu.Buffer { raw: b.raw, address: Mtl.address(b), size }
+    }
+
+    fn write(b: ichor.gpu.Buffer, at: u64, words: [u32]) {
+        assert at + words.len() * 4 <= b.size
+        let _ = Mtl.put_words(Mtl.contents(obj(b.raw)) + at, words, words.len() * 4)
+    }
+
+    fn write_bytes(b: ichor.gpu.Buffer, at: u64, bytes: [u8]) {
+        assert at + bytes.len() <= b.size
+        let _ = Mtl.put_bytes(Mtl.contents(obj(b.raw)) + at, bytes, bytes.len())
+    }
+
+    fn read(b: ichor.gpu.Buffer, at: u64, mut words: [u32]) {
+        assert at + words.len() * 4 <= b.size
+        let n = words.len() * 4
+        let _ = Mtl.get_words(mut words, Mtl.contents(obj(b.raw)) + at, n)
+    }
+
+    fn free_buffer(dev: ichor.gpu.Device, b: ichor.gpu.Buffer) { if b.raw != 0 { forget(dev, obj(b.raw)) } }
+
+    fn new_texture(dev: ichor.gpu.Device, desc: ichor.gpu.TextureDesc) -> ichor.gpu.Texture fails { ichor.gpu.GpuError } {
+        let t = Mtl.texture_desc(Mtl.c_texture_desc(), pixel_format(desc.format), desc.width.to_u64(), desc.height.to_u64(), false)
+        Mtl.set_mips(t, desc.mips.to_u64())
+        Mtl.set_usage(t, if desc.storage { USAGE_READ | USAGE_WRITE | USAGE_TARGET } else { USAGE_READ })
+        Mtl.set_storage(t, if desc.storage { STORAGE_PRIVATE } else { STORAGE_SHARED })
+        let .Some(made) = Mtl.new_texture(obj(dev.raw), t) else { fail ichor.gpu.GpuError { what: "out of graphics memory: a texture of ${desc.width}x${desc.height}" } }
+        keep(dev, made)
+        ichor.gpu.Texture { raw: made.raw, handle: Mtl.handle(made), width: desc.width, height: desc.height, format: desc.format }
+    }
+
+    fn write_texture(t: ichor.gpu.Texture, mip: u32, bytes: [u8]) {
+        let w: u64 = ichor.gpu.mip_size(t.width, mip).to_u64()
+        let h: u64 = ichor.gpu.mip_size(t.height, mip).to_u64()
+        let row = if t.format.is_block() { (w + 3) / 4 * t.format.bytes() } else { w * t.format.bytes() }
+        let rows = if t.format.is_block() { (h + 3) / 4 } else { h }
+        assert bytes.len() >= row * rows
+        Mtl.texture_put(obj(t.raw), move Region { origin: Origin3 { x: 0, y: 0, z: 0 }, size: Size3 { w, h, d: 1 } }, mip.to_u64(), bytes, row)
+    }
+
+    fn free_texture(dev: ichor.gpu.Device, t: ichor.gpu.Texture) { if t.raw != 0 { forget(dev, obj(t.raw)) } }
+
+    fn compile(dev: ichor.gpu.Device, source: str) -> ichor.gpu.Shaders fails { ichor.gpu.GpuError } {
+        let options = Mtl.new(Mtl.c_compile_options())
+        Mtl.set_language(options, MSL_3_2)
+        Mtl.set_math(options, MATH_RELAXED)
+        let err: Option<Obj> = .None
+        let .Some(lib) = Mtl.new_library(obj(dev.raw), text(source), options, mut err) else { fail problem("the shaders did not compile", err) }
+        ichor.gpu.Shaders { raw: lib.raw }
+    }
+
+    fn new_pipeline(dev: ichor.gpu.Device, shaders: ichor.gpu.Shaders, entry: str) -> ichor.gpu.Pipeline fails { ichor.gpu.GpuError } {
+        let .Some(f) = Mtl.new_function(obj(shaders.raw), text(entry)) else { fail ichor.gpu.GpuError { what: "there is no shader called $entry" } }
+        let err: Option<Obj> = .None
+        let .Some(p) = Mtl.new_pipeline(obj(dev.raw), f, mut err) else { fail problem(entry, err) }
+        ichor.gpu.Pipeline { raw: p.raw }
+    }
+
+    fn build_meshes(dev: ichor.gpu.Device, geometries: [ichor.gpu.TriangleGeometry], parts: [u32]) -> Vec<ichor.gpu.Accel> fails { ichor.gpu.GpuError } {
+        let out: Vec<ichor.gpu.Accel> = Vec.with_capacity(parts.len())
+        let descriptors: Vec<Obj> = []
+        let sizes: Vec<AccelSizes> = []
+        let batch: u64 = 0
+        let next: u64 = 0
+        for n in parts {
+            let list = Mtl.new(Mtl.c_array())
+            for _ in 0..n {
+                Mtl.array_add(list, mesh_descriptor(geometries[next]))
+                next += 1
+            }
+            let d = Mtl.descriptor(Mtl.c_mesh_desc())
+            Mtl.set_geometries(d, list)
+            Mtl.set_usage(d, ACCEL_FAST_INTERSECTION)
+            Mtl.release(list)
+            let s = Mtl.accel_sizes(obj(dev.raw), d)
+            if batch > 0 && batch + s.scratch > BUILD_BATCH_BYTES {
+                build_batch(dev, descriptors, sizes, mut out)?
+                descriptors.clear()
+                sizes.clear()
+                batch = 0
+            }
+            batch += s.scratch
+            descriptors.push(d)
+            sizes.push(s)
+        }
+        if sizes.len() > 0 { build_batch(dev, descriptors, sizes, mut out)? }
+        out
+    }
+
+    fn new_scene_accel(dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], instances: ichor.gpu.Buffer, count: u32) -> ichor.gpu.Accel fails { ichor.gpu.GpuError } {
+        let list = Mtl.new(Mtl.c_array())
+        for m in meshes { Mtl.array_add(list, obj(m.raw)) }
+        let d = Mtl.retain(Mtl.descriptor(Mtl.c_scene_desc()))
+        Mtl.set_instanced(d, list)
+        Mtl.set_instance_buffer(d, obj(instances.raw))
+        Mtl.set_instance_count(d, count.to_u64())
+        Mtl.set_usage(d, ACCEL_FAST_INTERSECTION)
+        Mtl.release(list)
+        let s = Mtl.accel_sizes(obj(dev.raw), d)
+        let .Some(a) = Mtl.new_accel(obj(dev.raw), s.structure) else { fail ichor.gpu.GpuError { what: "out of graphics memory: the scene structure" } }
+        keep(dev, a)
+        let scratch = raw_buffer(dev, s.scratch, OPTION_PRIVATE)?
+        ichor.gpu.Accel { raw: a.raw, handle: Mtl.handle(a), scratch: scratch.raw, descriptor: d.raw }
+    }
+
+    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel) {
+        let e = Mtl.accel_encoder(obj(cmd.raw))
+        Mtl.wait_fence(e, obj(dev.fence))
+        Mtl.accel_build(e, obj(scene.raw), obj(scene.descriptor), obj(scene.scratch), 0)
+        Mtl.update_fence(e, obj(dev.fence))
+        Mtl.end(e)
+    }
+
+    fn begin(dev: ichor.gpu.Device) -> ichor.gpu.Cmd {
+        Mtl.commit(obj(dev.residency))
+        let pool = Mtl.pool_push()
+        ichor.gpu.Cmd { raw: Mtl.retain(Mtl.command_buffer(obj(dev.queue))).raw, pool }
+    }
+
+    fn begin_pass(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, label: str, timer: u64) -> ichor.gpu.Pass {
+        let d = Mtl.pass_desc(Mtl.c_pass_desc())
+        if dev.timers != 0 && timer < ichor.gpu.TIMER_SLOTS / 2 {
+            let s = Mtl.slot(Mtl.sample_slots(d), 0)
+            Mtl.set_sample_buffer(s, obj(dev.timers))
+            Mtl.set_sample_start(s, timer * 2)
+            Mtl.set_sample_end(s, timer * 2 + 1)
+        }
+        let e = Mtl.compute_encoder(obj(cmd.raw), d)
+        Mtl.set_label(e, text(label))
+        Mtl.wait_fence(e, obj(dev.fence))
+        ichor.gpu.Pass { raw: e.raw }
+    }
+
+    fn dispatch(pass: ichor.gpu.Pass, pipeline: ichor.gpu.Pipeline, frame: ichor.gpu.Buffer, frame_at: u64, push: [u32], width: u32, height: u32) {
+        let e = obj(pass.raw)
+        Mtl.set_pipeline(e, obj(pipeline.raw))
+        Mtl.set_buffer(e, obj(frame.raw), frame_at, 0)
+        if push.len() > 0 { Mtl.set_words(e, push, push.len() * 4, 1) }
+        let group = if height == 1 { Size3 { w: 64, h: 1, d: 1 } } else { Size3 { w: 8, h: 8, d: 1 } }
+        Mtl.threads(e, move Size3 { w: width.to_u64(), h: height.to_u64(), d: 1 }, move group)
+    }
+
+    fn dispatch_indirect(pass: ichor.gpu.Pass, pipeline: ichor.gpu.Pipeline, frame: ichor.gpu.Buffer, frame_at: u64, push: [u32], args: ichor.gpu.Buffer, args_at: u64) {
+        let e = obj(pass.raw)
+        Mtl.set_pipeline(e, obj(pipeline.raw))
+        Mtl.set_buffer(e, obj(frame.raw), frame_at, 0)
+        if push.len() > 0 { Mtl.set_words(e, push, push.len() * 4, 1) }
+        Mtl.groups_from(e, obj(args.raw), args_at, move Size3 { w: 64, h: 1, d: 1 })
+    }
+
+    fn copy_texture_to_buffer(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, t: ichor.gpu.Texture, b: ichor.gpu.Buffer) {
+        let e = Mtl.blit_encoder(obj(cmd.raw))
+        Mtl.wait_fence(e, obj(dev.fence))
+        let row = t.width.to_u64() * t.format.bytes()
+        Mtl.copy_texture(e, obj(t.raw), 0, 0, move Origin3 { x: 0, y: 0, z: 0 }, move Size3 { w: t.width.to_u64(), h: t.height.to_u64(), d: 1 }, obj(b.raw), 0, row, row * t.height.to_u64())
+        Mtl.update_fence(e, obj(dev.fence))
+        Mtl.end(e)
+    }
+
+    fn end_pass(pass: ichor.gpu.Pass, dev: ichor.gpu.Device) {
+        Mtl.update_fence(obj(pass.raw), obj(dev.fence))
+        Mtl.end(obj(pass.raw))
+    }
+
+    fn commit(cmd: ichor.gpu.Cmd) { Mtl.commit(obj(cmd.raw)) }
+
+    fn wait(cmd: ichor.gpu.Cmd) fails { ichor.gpu.GpuError } {
+        Mtl.wait(obj(cmd.raw))
+        if Mtl.command_error(obj(cmd.raw)) is .Some(e) { fail ichor.gpu.GpuError { what: "the graphics card stopped: ${words_of(Mtl.describe(e))}" } }
+    }
+
+    fn gpu_ms(cmd: ichor.gpu.Cmd) -> f64 { (Mtl.gpu_end(obj(cmd.raw)) - Mtl.gpu_start(obj(cmd.raw))) * 1000.0 }
+
+    fn timers_ms(dev: ichor.gpu.Device, count: u64) -> Vec<f64> {
+        let out: Vec<f64> = std.Vec.filled(count, 0.0f64)
+        if dev.timers == 0 { return out }
+        let .Some(data) = Mtl.resolve_counters(obj(dev.timers), move Range { at: 0, len: count * 2 }) else { return out }
+        let ticks: Vec<u64> = std.Vec.filled(count * 2, 0u64)
+        let _ = Mtl.get_doubles(mut ticks, Mtl.data_bytes(data), std.num.min(count * 16, Mtl.data_len(data)))
+        for i in 0..count { if ticks[i * 2 + 1] > ticks[i * 2] { out[i] = (ticks[i * 2 + 1] - ticks[i * 2]).to_f64() / 1000000.0 } }
+        out
+    }
+
+    fn release(cmd: ichor.gpu.Cmd) {
+        Mtl.release(obj(cmd.raw))
+        Mtl.pool_pop(cmd.pool)
+    }
+
+    fn new_denoiser(dev: ichor.gpu.Device, desc: ichor.gpu.DenoiserDesc) -> ichor.gpu.Denoiser fails { ichor.gpu.GpuError } {
+        let d = Mtl.new(Mtl.c_denoiser_desc())
+        Mtl.fx_color_format(d, pixel_format(.RGBA16F))
+        Mtl.fx_depth_format(d, pixel_format(.R32F))
+        Mtl.fx_motion_format(d, pixel_format(.RG16F))
+        Mtl.fx_diffuse_format(d, pixel_format(.RGBA8Srgb))
+        Mtl.fx_specular_format(d, pixel_format(.RGBA8Srgb))
+        Mtl.fx_normal_format(d, pixel_format(.RGBA16F))
+        Mtl.fx_roughness_format(d, pixel_format(.R8))
+        Mtl.fx_distance_format(d, pixel_format(.R16F))
+        Mtl.fx_distance_on(d, true)
+        Mtl.fx_overlay_format(d, pixel_format(.RGBA16F))
+        Mtl.fx_overlay_on(d, true)
+        Mtl.fx_output_format(d, pixel_format(.RGBA16F))
+        Mtl.fx_input_width(d, desc.input_width.to_u64())
+        Mtl.fx_input_height(d, desc.input_height.to_u64())
+        Mtl.fx_output_width(d, desc.output_width.to_u64())
+        Mtl.fx_output_height(d, desc.output_height.to_u64())
+        Mtl.fx_auto_exposure(d, false)
+        Mtl.fx_synchronous(d, true)
+        let made = Mtl.fx_new_denoiser(d, obj(dev.raw))
+        Mtl.release(d)
+        let .Some(o) = made else { fail ichor.gpu.GpuError { what: "MetalFX made no denoiser for ${desc.input_width}x${desc.input_height} to ${desc.output_width}x${desc.output_height}" } }
+        Mtl.fx_fence(o, obj(dev.fence))
+        ichor.gpu.Denoiser { raw: o.raw }
+    }
+
+    fn denoise(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, d: ichor.gpu.Denoiser, frame: ichor.gpu.DenoiseFrame) {
+        let o = obj(d.raw)
+        Mtl.fx_color(o, obj(frame.color.raw))
+        Mtl.fx_depth(o, obj(frame.depth.raw))
+        Mtl.fx_motion(o, obj(frame.motion.raw))
+        Mtl.fx_normal(o, obj(frame.normal.raw))
+        Mtl.fx_roughness(o, obj(frame.roughness.raw))
+        Mtl.fx_diffuse(o, obj(frame.diffuse_albedo.raw))
+        Mtl.fx_specular(o, obj(frame.specular_albedo.raw))
+        Mtl.fx_distance(o, obj(frame.specular_distance.raw))
+        Mtl.fx_exposure(o, obj(frame.exposure.raw))
+        Mtl.fx_overlay(o, obj(frame.overlay.raw))
+        Mtl.fx_output(o, obj(frame.output.raw))
+        Mtl.fx_jitter_x(o, frame.jitter_x)
+        Mtl.fx_jitter_y(o, frame.jitter_y)
+        Mtl.fx_motion_x(o, frame.width.to_f32())
+        Mtl.fx_motion_y(o, frame.height.to_f32())
+        Mtl.fx_world_to_view(o, move mat4(frame.world_to_view))
+        Mtl.fx_view_to_clip(o, move mat4(frame.view_to_clip))
+        Mtl.fx_depth_reversed(o, true)
+        Mtl.fx_reset(o, frame.reset)
+        Mtl.fx_encode(o, obj(cmd.raw))
+    }
+
+    fn free_denoiser(d: ichor.gpu.Denoiser) { if d.raw != 0 { Mtl.release(obj(d.raw)) } }
+}

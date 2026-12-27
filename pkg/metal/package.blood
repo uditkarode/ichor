@@ -1,0 +1,48 @@
+/// The Metal backend of `ichor.gpu.Gpu`, and windows and input on macOS.
+Package {
+    name: "ichor_metal"
+    deps: [Dep { name: "ichor_gpu" }]
+    ffi: Ffi {
+        symbols: [
+            "MTLCreateSystemDefaultDevice", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "objc_retain", "objc_release", "memcpy",
+            "CGAssociateMouseAndMouseCursorPosition", "CGDisplayHideCursor", "CGDisplayShowCursor", "CAMetalLayer",
+            "MTLAccelerationStructureTriangleGeometryDescriptor", "MTLCompileOptions", "MTLComputePassDescriptor",
+            "MTLCounterSampleBufferDescriptor", "MTLFXTemporalDenoisedScalerDescriptor", "MTLInstanceAccelerationStructureDescriptor",
+            "MTLPrimitiveAccelerationStructureDescriptor", "MTLResidencySetDescriptor", "MTLTextureDescriptor", "NSApplication", "NSDate",
+            "NSMutableArray", "NSString", "NSWindow", "GPUEndTime", "GPUStartTime", "UTF8String", "accelerationStructureCommandEncoder",
+            "accelerationStructureSizesWithDescriptor:", "activateIgnoringOtherApps:", "addAllocation:", "addObject:", "addResidencySet:", "alloc",
+            "backingScaleFactor", "blitCommandEncoder", "bounds", "buildAccelerationStructure:descriptor:scratchBuffer:scratchBufferOffset:",
+            "bytes", "center", "close", "copyFromTexture:toTexture:", "orderFrontRegardless", "setContentAspectRatio:", "commandBuffer", "commit", "computeCommandEncoderWithDescriptor:", "computePassDescriptor", "contentView", "contents",
+            "copyAndCompactAccelerationStructure:toAccelerationStructure:",
+            "copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:",
+            "count", "counterSets", "deltaX", "deltaY", "descriptor", "dispatchThreads:threadsPerThreadgroup:", "encodeToCommandBuffer:",
+            "endEncoding", "error", "finishLaunching", "gpuAddress", "gpuResourceID", "height", "initWithContentRect:styleMask:backing:defer:",
+            "isARepeat", "isKeyWindow", "isVisible", "keyCode", "layer", "length", "localizedDescription", "locationInWindow",
+            "makeKeyAndOrderFront:", "maxTotalThreadsPerThreadgroup", "modifierFlags", "name", "new", "newAccelerationStructureWithSize:",
+            "newBufferWithLength:options:", "newCommandQueueWithMaxCommandBufferCount:", "newComputePipelineStateWithFunction:error:",
+            "newCounterSampleBufferWithDescriptor:error:", "newFence", "newFunctionWithName:", "newLibraryWithSource:options:error:",
+            "newResidencySetWithDescriptor:error:", "newTemporalDenoisedScalerWithDevice:", "newTextureWithDescriptor:", "nextDrawable",
+            "nextEventMatchingMask:untilDate:inMode:dequeue:", "objectAtIndex:", "objectAtIndexedSubscript:", "optimizeContentsForGPUAccess:",
+            "presentDrawable:", "removeAllocation:", "replaceRegion:mipmapLevel:withBytes:bytesPerRow:", "resolveCounterRange:",
+            "sampleBufferAttachments", "scrollingDeltaY", "sendEvent:", "setAcceptsMouseMovedEvents:", "setActivationPolicy:",
+            "setAllowDuplicateIntersectionFunctionInvocation:", "setAutoExposureEnabled:", "setBuffer:offset:atIndex:", "setBytes:length:atIndex:",
+            "setColorTexture:", "setColorTextureFormat:", "setComputePipelineState:", "setContentsScale:", "setCounterSet:", "setDepthReversed:",
+            "setDepthTexture:", "setDepthTextureFormat:", "setDevice:", "setDiffuseAlbedoTexture:", "setDiffuseAlbedoTextureFormat:",
+            "setDisplaySyncEnabled:", "setDrawableSize:", "setEndOfEncoderSampleIndex:", "setExposureTexture:", "setFence:", "setFramebufferOnly:",
+            "setGeometryDescriptors:", "setIndexBuffer:", "setIndexBufferOffset:", "setIndexType:", "setInitialCapacity:", "setInputHeight:",
+            "setInputWidth:", "setInstanceCount:", "setInstanceDescriptorBuffer:", "setInstancedAccelerationStructures:", "setJitterOffsetX:",
+            "setJitterOffsetY:", "setLabel:", "setLanguageVersion:", "setLayer:", "setMathMode:", "setMaximumDrawableCount:", "setMipmapLevelCount:",
+            "setMotionTexture:", "setMotionTextureFormat:", "setMotionVectorScaleX:", "setMotionVectorScaleY:", "setNormalTexture:",
+            "setNormalTextureFormat:", "setOpaque:", "dispatchThreadgroupsWithIndirectBuffer:indirectBufferOffset:threadsPerThreadgroup:", "setTransformationMatrixBuffer:", "setTransformationMatrixBufferOffset:", "setOutputHeight:", "setOutputTexture:", "setOutputTextureFormat:", "setOutputWidth:",
+            "setPixelFormat:", "setReleasedWhenClosed:", "setRequiresSynchronousInitialization:", "setRoughnessTexture:",
+            "setRoughnessTextureFormat:", "setSampleBuffer:", "setSampleCount:", "setShouldResetHistory:", "setSpecularAlbedoTexture:",
+            "setSpecularAlbedoTextureFormat:", "setSpecularHitDistanceTexture:", "setSpecularHitDistanceTextureEnabled:",
+            "setSpecularHitDistanceTextureFormat:", "setStartOfEncoderSampleIndex:", "setStorageMode:", "setTitle:", "setTransparencyOverlayTexture:", "setTransparencyOverlayTextureEnabled:", "setTransparencyOverlayTextureFormat:", "setTriangleCount:",
+            "setUsage:", "setVertexBuffer:", "setVertexBufferOffset:", "setVertexStride:", "setViewToClipMatrix:", "setWantsLayer:",
+            "setWorldToViewMatrix:", "sharedApplication", "stringWithUTF8String:", "supportedInputContentMaxScaleForDevice:", "supportsDevice:",
+            "supportsRaytracing", "texture", "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", "toggleFullScreen:", "type",
+            "updateFence:", "waitForFence:", "waitUntilCompleted", "width", "writeCompactedAccelerationStructureSize:toBuffer:offset:",
+        ]
+        macos: Link { frameworks: ["Foundation", "AppKit", "Metal", "MetalFX", "QuartzCore", "CoreGraphics"] }
+    }
+}

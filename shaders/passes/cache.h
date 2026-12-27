@@ -1,0 +1,72 @@
+// Fills the light cache with a few long paths, and averages what they bring over time.
+
+#define CACHE_BOUNCES 3
+#define CACHE_SPREAD 6u
+
+KERNEL(cache_trace) {
+    uint rng = random_seed(px, F.frame, 21u);
+    uint2 at = min(px * CACHE_SPREAD + uint2(random2(rng) * float(CACHE_SPREAD)), uint2(F.size) - 1u);
+    Pixel x = F.pixels[pixel_index(F, at)];
+    if (x.t < 0.0f) return;
+    float3 n = unpack_direction(x.n), t, b, ps[CACHE_BOUNCES], ns[CACHE_BOUNCES], white[CACHE_BOUNCES], sun[CACHE_BOUNCES], lamps[CACHE_BOUNCES];
+    basis(n, t, b);
+    float3 dir = to_world(sample_cosine(random2(rng)), t, b, n), origin = offset_origin(x.p, unpack_direction(x.ng)), end = float3(0.0f);
+    int count = 0;
+    for (int k = 0; k <= CACHE_BOUNCES; k++) {
+        Hit h;
+        if (!trace_bounce(F, origin, dir, h)) { end = sky_radiance(F, dir); break; }
+        Bounce s = rough_bounce(F, origin, dir, h);
+        // Lamps count where they shine on a surface.
+        if (s.light != NO_LIGHT) break;
+        if (k == CACHE_BOUNCES) {
+            float3 all, sunless;
+            if (cache_light(F, s.p, s.ng, 1e6f, rng, all, sunless)) end = s.white * all;
+            break;
+        }
+        origin = offset_origin(s.p, s.ng);
+        ps[k] = s.p;
+        ns[k] = s.ng;
+        white[k] = s.white;
+        sun[k] = float3(0.0f);
+        if (F.sun_illuminance.x > 0.0f && dot(s.ng, F.sun_direction) > 0.0f && trace_open(F, origin, sun_sample(F, random2(rng)), 1e6f)) sun[k] = sun_on(F, s.n);
+        lamps[k] = lamps_on(F, s.p, s.n, s.ng, 3, rng);
+        count = k + 1;
+        basis(s.n, t, b);
+        dir = to_world(sample_cosine(random2(rng)), t, b, s.n);
+        if (dot(dir, s.ng) <= 0.0f) break;
+    }
+    for (int k = count - 1; k >= 0; k--) {
+        float3 sunless = lamps[k] + end;
+        cache_add(F, ps[k], ns[k], sunless + sun[k], sunless, rng);
+        end = white[k] * (sunless + sun[k]);
+    }
+}
+
+KERNEL_LINE(cache_resolve) {
+    uint at = px.x;
+    Cell c = F.cells[at];
+    if (c.key == 0u) return;
+    if (F.relight != 0u) c.count = 0u;
+    CellSum s = F.sums[at];
+    uint have = c.count & 0xffffu, age = c.count >> 16;
+    if (s.count == 0u) {
+        age++;
+        if (age > 180u) c.key = have = age = 0u;
+    } else {
+        float k = 1.0f / (CELL_UNIT * float(s.count) * max(F.state[0].exposure, 1e-9f));
+        have = min(have + s.count, F.cache_memory);
+        float w = max(float(s.count) / float(have), 0.0f);
+        c.light = mix(float3(c.light), float3(float(s.r), float(s.g), float(s.b)) * k, min(w, 1.0f));
+        c.sunless = mix(float3(c.sunless), float3(float(s.sr), float(s.sg), float(s.sb)) * k, min(w, 1.0f));
+        age = 0u;
+        s.r = s.g = s.b = s.sr = s.sg = s.sb = s.count = 0u;
+        F.sums[at] = s;
+    }
+    c.count = have | (age << 16);
+    F.cells[at] = c;
+}
+
+KERNEL_LINE(clear_words) {
+    ((DEVICE_PTR(uint))F.cells)[px.x] = 0u;
+    ((DEVICE_PTR(uint))F.sums)[px.x] = 0u;
+}

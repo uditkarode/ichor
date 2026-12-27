@@ -1,0 +1,97 @@
+/// A world that runs in a window or on a virtual display, and listens on a socket.
+namespace ichor
+
+const FRAME_NS: u64 = 16_666_667
+const LONGEST_LINE: u64 = 65536
+
+/// Where the display of that name listens. Only this user can reach it.
+pub fn socket_path(name: str) -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "ichor-$name.sock") }
+
+/// Reads up to the end of the line.
+priv fn read_line(fd: std.os.Fd) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let b = std.bytes.Bytes.new()
+    while b.len() < LONGEST_LINE {
+        if std.sys.Fs.read_some(fd, mut b)? == 0 { break }
+        if b.view_of()[b.len() - 1] == '\n' { break }
+    }
+    std.text.from_utf8_lossy(b).trim()
+}
+
+/// Degrees that the camera turns for each point the mouse moves.
+const TURN: f32 = 0.12
+const LONG_AGO: f64 = 1.0e18
+
+/// Passes what someone does at the window on to the world. Returns whether the mouse still belongs to the camera.
+priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool) -> bool needs { ichor.gpu.Screen } {
+    let holds = grabbed
+    for i in ichor.gpu.Screen.input(w) {
+        match i {
+            .Key { name, down } => {
+                if name == "escape" { holds = false }
+                if down { s.hold(name, LONG_AGO) } else { s.let_go(name) }
+            }
+            .Mouse { x, y } => if holds { s.turn(x * TURN, -y * TURN) }
+            .Click => {
+                if holds { let _ = try s.motion.throw("ball", s.r.camera.eye.add(s.r.camera.forward.scale(0.6)), s.r.camera.forward.scale(14.0)) }
+                holds = true
+            }
+            .Scroll { by } => { s.r.speed = std.f32.clamp(s.r.speed * std.f32.exp(by * 0.02), 0.1, 200.0) }
+            .Close => { s.quit = true }
+        }
+    }
+    if holds != grabbed { ichor.gpu.Screen.grab_mouse(w, holds) }
+    holds
+}
+
+/// Runs the session until someone says quit.
+pub fn serve(mut s: Session, path: str, window: Option<ichor.gpu.Window>) needs { ichor.gpu.Gpu, ichor.gpu.Screen, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
+    if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+    let listener = std.sys.Unix.listen_with_mode(path, 16, 0o600)?
+    defer std.sys.Fs.close_quiet(move listener)
+    let poller = std.sys.Poll.open()?
+    std.sys.Poll.register_fd(mut poller, listener.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    let last = std.perf.now_ns()
+    let grabbed = false
+    while !s.quit {
+        if window is .Some(w) { grabbed = follow(mut s, w, grabbed) }
+        let events: Vec<std.sys.PollEvent> = []
+        let wait: Option<u64> = .None
+        if s.playing || window is .Some(_) {
+            let gone = std.perf.now_ns() - last
+            wait = .Some(if gone >= FRAME_NS { 0 } else { FRAME_NS - gone })
+        }
+        let _ = std.sys.Poll.wait(mut poller, mut events, wait)?
+        if events.len() > 0 { try { answer(mut s, listener)? } catch { std.sys.IoError { .. } => () } }
+        let now = std.perf.now_ns()
+        if s.playing && now - last >= FRAME_NS {
+            s.advance(std.f32.min((now - last).to_f32() / 1.0e9, 0.1))?
+            last = now
+        }
+        if !s.playing && now - last >= FRAME_NS { last = now }
+        if window is .Some(w) { s.r.present(w) }
+    }
+    if window is .Some(w) {
+        if grabbed { ichor.gpu.Screen.grab_mouse(w, false) }
+        ichor.gpu.Screen.close_window(w)
+    }
+    std.sys.Poll.close(mut poller)?
+    std.sys.Fs.remove(path)?
+}
+
+priv fn answer(mut s: Session, listener: std.os.Fd) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Unix } fails { std.sys.IoError } {
+    let fd = std.sys.Unix.accept(listener)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let line = read_line(fd)?
+    let reply = s.run(line)
+    std.sys.Fs.write_all(fd, "$reply\n")?
+}
+
+/// Sends one command to a display and returns its answer.
+pub fn ask(path: str, line: str) -> str needs { std.sys.Fs, std.sys.Unix } fails { std.sys.IoError } {
+    let fd = std.sys.Unix.connect(path)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, "$line\n")?
+    let b = std.bytes.Bytes.new()
+    while std.sys.Fs.read_some(fd, mut b)? > 0 {}
+    std.text.from_utf8_lossy(b).trim()
+}

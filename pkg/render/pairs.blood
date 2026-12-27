@@ -1,0 +1,87 @@
+/// Tables that pair up pixels, after Lin et al. 2026, "ReSTIR PT Enhanced", section 3.1.
+///
+/// Each entry holds the way to another entry whose way leads back. Two pixels that share paths both ways need half the
+/// rays of two pixels that each pick a neighbor of their own. The distances follow a normal distribution.
+namespace ichor.render
+
+@overflow(wrap)
+priv fn next_random(mut seed: u32) -> u32 {
+    seed = seed * 747796405 + 2891336453
+    let w = ((seed >> ((seed >> 28) + 4)) ^ seed) * 277803737
+    (w >> 22) ^ w
+}
+
+/// A square table of `side` entries each way, which has to be even. `spread` is the standard deviation in pixels.
+pub fn pair_table(side: u64, spread: f32, seed: u32) -> Vec<u32> {
+    let n = side * side
+    let links: Vec<u32> = [(i / 2).to_u32() for i in 0..n]
+    let s = spread
+    let rounds = (0.5 * s * s + 1.46 / s + 1.76 / (s * s) + 0.656 * s / (s * s * s * s) + 0.5).to_u64()
+    let rng = seed
+    for round in 0..rounds {
+        let shift = round % 2
+        for by in 0..side / 2 {
+            for bx in 0..side / 2 {
+                let x0 = (bx * 2 + shift) % side
+                let y0 = (by * 2 + shift) % side
+                let x1 = (x0 + 1) % side
+                let y1 = (y0 + 1) % side
+                let at: [u64; 4] = [y0 * side + x0, y0 * side + x1, y1 * side + x0, y1 * side + x1]
+                for k in 0..3 {
+                    let j = 3 - k
+                    let i = (next_random(mut rng) % (j.to_u32() + 1)).to_u64()
+                    let a = links[at[i]]
+                    links[at[i]] = links[at[j]]
+                    links[at[j]] = a
+                }
+            }
+        }
+    }
+    let first: Vec<u64> = std.Vec.filled(n / 2, n)
+    let out: Vec<u32> = std.Vec.filled(n, 0u32)
+    for i in 0..n {
+        let l = links[i].to_u64()
+        if first[l] == n {
+            first[l] = i
+            continue
+        }
+        let j = first[l]
+        out[j] = way(j, i, side)
+        out[i] = way(i, j, side)
+    }
+    out
+}
+
+/// The shorter way around the table, as two signed 16 bit numbers.
+priv fn way(from: u64, to: u64, side: u64) -> u32 {
+    let x = around((to % side).to_i32() - (from % side).to_i32(), side.to_i32())
+    let y = around((to / side).to_i32() - (from / side).to_i32(), side.to_i32())
+    (x.to_u32() & 0xffff) | (y.to_u32() << 16)
+}
+
+priv fn around(d: i32, side: i32) -> i32 {
+    if d > side / 2 { return d - side }
+    if d < -(side / 2) { return d + side }
+    d
+}
+
+test "every pair leads back" {
+    let side: u64 = 62
+    let t = pair_table(side, 5.0, 7)
+    let sum: f64 = 0.0
+    let wrong: u64 = 0
+    for i in 0..side * side {
+        let dx = (t[i] << 16).to_i32() >> 16
+        let dy = t[i].to_i32() >> 16
+        let x = ((i % side).to_i32() + dx + side.to_i32()) % side.to_i32()
+        let y = ((i / side).to_i32() + dy + side.to_i32()) % side.to_i32()
+        let j = y.to_u64() * side + x.to_u64()
+        let bx = (t[j] << 16).to_i32() >> 16
+        let by = t[j].to_i32() >> 16
+        if (dx + bx) % side.to_i32() != 0 || (dy + by) % side.to_i32() != 0 || j == i { wrong += 1 }
+        sum += (dx * dx).to_f64()
+    }
+    assert wrong == 0
+    let spread = std.f64.sqrt(sum / (side * side).to_f64())
+    assert spread > 4.0 && spread < 6.0
+}

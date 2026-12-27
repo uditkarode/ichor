@@ -1,0 +1,712 @@
+/// Draws a world into a picture, once for each frame.
+namespace ichor.render
+
+pub struct Settings {
+    pub width: u32 = 1920
+    pub height: u32 = 1080
+    /// Output pixels for each traced pixel, along one side. From 1 to 3.
+    pub upscale: f32 = 2.0
+    /// Textures lose the mips above this many pixels.
+    pub texture_limit: u32 = 2048
+}
+
+/// The look of the scene, free to change between frames. Light is in units of 1000 lux and 1000 candela per square meter.
+@derive(Copy) pub struct Look {
+    /// Radians above the horizon, and clockwise from north, which is -z.
+    pub sun_height: f32 = 0.6
+    pub sun_heading: f32 = 2.4
+    pub sun: f32 = 120.0
+    pub haze: f32 = 1.0
+    pub night: f32 = 0.00002
+    /// The share of light that a meter of fog scatters at the ground.
+    pub fog: f32 = 0.0003
+    /// How much rain there was, from 0 to 1.
+    pub wet: f32 = 0.0
+    /// The share of light that spreads into a glow.
+    pub bloom: f32 = 0.05
+    /// Radiance of a glowing material whose color is one.
+    pub emission: f32 = 1.0
+    /// From 0 for lamps as they were made to 1 for the light of old street lamps.
+    pub warmth: f32 = 0.6
+    /// Stops.
+    pub exposure: f32 = 0.0
+    /// The factor from light to picture, or 0 to follow what the camera sees.
+    pub fixed_exposure: f32 = 0.0
+    pub contrast: f32 = 1.2
+    pub saturation: f32 = 1.15
+    /// How far bright and dark parts of the picture are exposed on their own, from 0 to 1.
+    pub local: f32 = 0.3
+}
+
+@derive(Copy) pub struct Camera {
+    pub eye: math.Vec3
+    pub forward: math.Vec3
+    pub fov_y: f32
+}
+
+/// The steps of a frame, by the name of their shader.
+priv const KERNELS: [str; 33] = [
+    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words",
+    "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "find_paths", "reuse_before", "share_paths", "merge_paths", "count_copies", "shade",
+    "find_fog", "smooth_fog", "cover_fog", "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input",
+]
+
+priv const RING: u64 = 3
+priv const BLOCK_BYTES: u64 = 4096
+priv const EXPOSURE_BINS: u32 = 128
+/// Has to be a power of two.
+priv const CACHE_CELLS: u32 = 524288
+priv const CELL_BYTES: u64 = 32
+/// How many samples a cell averages. After the light has changed the number starts again from the lowest.
+priv const CACHE_SHORTEST: u32 = 24
+priv const CACHE_LONGEST: u32 = 1024
+priv const CACHE_SAMPLES: u32 = 4
+priv const PIXEL_BYTES: u64 = 32
+priv const PATH_BYTES: u64 = 64
+priv const SHIFT_BYTES: u64 = 16
+/// As in `shaders/passes/paths.h`.
+priv const PAIRS: u64 = 2
+/// Different sizes, so that the tables do not repeat together.
+priv const PAIR_SIDES: [u32; 2] = [254, 230]
+/// Lists of pixels, as in `shaders/core/types.h`.
+priv const LIST_EXPLORE: u32 = 0
+priv const LIST_PANES: u32 = 1
+priv const LIST_PATHS: u32 = 2
+priv const LISTS: u64 = 3
+priv const LIST_BYTES: u64 = 16
+priv const PENDING_BYTES: u64 = 32
+priv const NEAR: f32 = 0.05
+priv const BLOOM_LEVELS: u32 = 6
+priv const JITTERS: u32 = 64
+
+/// Textures and buffers of the renderer itself.
+priv struct Store {
+    sky_transmittance: ichor.gpu.Texture
+    sky_multiple: ichor.gpu.Texture
+    sky: ichor.gpu.Texture
+    base: ichor.gpu.Texture
+    depth: ichor.gpu.Texture
+    motion: ichor.gpu.Texture
+    normal: ichor.gpu.Texture
+    roughness: ichor.gpu.Texture
+    diffuse: ichor.gpu.Texture
+    specular: ichor.gpu.Texture
+    specular_distance: ichor.gpu.Texture
+    copies: ichor.gpu.Texture
+    color: ichor.gpu.Texture
+    fog: [ichor.gpu.Texture; 2]
+    fog_smooth: ichor.gpu.Texture
+    overlay: ichor.gpu.Texture
+    bloom: Vec<ichor.gpu.Texture>
+    bloom_handles: ichor.gpu.Buffer
+    exposure: ichor.gpu.Texture
+    accumulated: ichor.gpu.Texture
+    linear: ichor.gpu.Texture
+    display: ichor.gpu.Texture
+    state: ichor.gpu.Buffer
+    histogram: ichor.gpu.Buffer
+    pixels: [ichor.gpu.Buffer; 2]
+    paths: [ichor.gpu.Buffer; 2]
+    paths_shared: ichor.gpu.Buffer
+    shifts: ichor.gpu.Buffer
+    through: ichor.gpu.Buffer
+    lists: ichor.gpu.Buffer
+    listed: ichor.gpu.Buffer
+    pending: ichor.gpu.Buffer
+    panes: ichor.gpu.Buffer
+    cells: ichor.gpu.Buffer
+    sums: ichor.gpu.Buffer
+    pairs: ichor.gpu.Buffer
+    pair_first: ichor.gpu.Buffer
+    pair_side: ichor.gpu.Buffer
+}
+
+/// What changes from frame to frame.
+@derive(Copy) priv struct Moment {
+    look: Look
+    camera: Camera
+    camera_before: Camera
+    frame: u32
+    samples: u32
+    reset: bool
+    /// Whether the light has jumped, so that what earlier frames found is wrong.
+    relight: bool
+    seconds: f32
+    cache_memory: u32
+    tune: [f32; 4]
+}
+
+pub struct Renderer {
+    pub dev: ichor.gpu.Device
+    pub settings: Settings
+    /// The size that is traced.
+    pub input_width: u32
+    pub input_height: u32
+    pub world: World
+    pub look: Look
+    pub camera: Camera
+    /// Meters a second that the camera walks.
+    pub speed: f32
+    /// Frames that the reference image has gathered since its last reset.
+    pub samples: u32
+    /// Names of the timed steps, in the order of `ichor.gpu.Gpu.timers_ms`.
+    pub steps: Vec<str>
+    priv kernels: Map<str, ichor.gpu.Pipeline>
+    /// The folder that the shaders come from.
+    priv shaders: str
+    priv store: Store
+    priv denoiser: ichor.gpu.Denoiser
+    priv blocks: ichor.gpu.Buffer
+    priv readback: ichor.gpu.Buffer
+    priv camera_before: Camera
+    priv sky_of: Option<Look>
+    /// Frames since the light last changed.
+    priv steady: u32
+    priv relight: bool
+    priv look_before: Look
+    priv frame: u32
+    priv reset: bool
+    /// Whether frames add up in the view "average".
+    pub averaging: bool
+    /// Numbers to try things out with: `F.tune0` and on in the shaders.
+    pub tune: [f32; 4]
+}
+
+pub fn sun_direction(l: Look) -> math.Vec3 {
+    let c = std.f32.cos(l.sun_height)
+    math.Vec3.new(c * std.f32.sin(l.sun_heading), std.f32.sin(l.sun_height), -c * std.f32.cos(l.sun_heading))
+}
+
+priv fn storage(dev: ichor.gpu.Device, width: u32, height: u32, format: ichor.gpu.Format) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width, height, format, storage: true })?
+}
+
+/// The radical inverse of `i`, which fills the space between 0 and 1 evenly.
+priv fn halton(i: u32, base: u32) -> f32 {
+    let f: f32 = 1.0
+    let r: f32 = 0.0
+    let n = i
+    while n > 0 {
+        f = f / base.to_f32()
+        r += f * (n % base).to_f32()
+        n = n / base
+    }
+    r
+}
+
+/// The place inside a pixel that a frame looks at, from -0.5 to 0.5.
+priv fn jitter(frame: u32) -> (f32, f32) {
+    let i = frame % JITTERS + 1
+    (halton(i, 2) - 0.5, halton(i, 3) - 0.5)
+}
+
+/// The camera's axes. Right and up reach from the middle of the picture to its edge.
+priv fn axes(c: Camera, aspect: f32) -> (math.Vec3, math.Vec3, math.Vec3) {
+    let half = std.f32.tan(c.fov_y * 0.5)
+    let forward = c.forward.normalize_or_zero()
+    let right = forward.cross(math.Vec3.new(0.0, 1.0, 0.0)).normalize_or_zero()
+    (forward, right.scale(half * aspect), right.cross(forward).scale(half))
+}
+
+priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: World, s: Store, m: Moment) {
+    let aspect = set.width.to_f32() / set.height.to_f32()
+    let (forward, right, up) = axes(m.camera, aspect)
+    let (forward_before, right_before, up_before) = axes(m.camera_before, aspect)
+    let now = (m.frame % 2).to_u64()
+    let (jx, jy) = jitter(m.frame)
+    let look = m.look
+
+    b.accel("accel", w.accel)
+    b.buffer("packed_float3", "positions", w.positions)
+    b.buffer("Vertex", "vertices", w.vertices)
+    b.buffer("uint", "indices", w.indices)
+    b.buffer("Instance", "instances", w.instances)
+    b.buffer("uint", "groups", w.groups)
+    b.buffer("Placement", "placements_before", w.before)
+    b.buffer("Material", "materials", w.materials)
+    b.buffer("Tex", "textures", w.textures)
+    b.buffer("LightRef", "light_refs", w.light_refs)
+    b.buffer("Light", "lights", w.lights)
+    b.buffer("Alias", "aliases", w.aliases)
+    b.buffer("Facet", "facets", w.facets)
+    b.buffer("uint", "first_facet", w.first_facet)
+
+    b.buffer("State", "state", s.state)
+    b.buffer("uint", "histogram", s.histogram)
+    b.buffer("Pixel", "pixels", s.pixels[now])
+    b.buffer("Pixel", "pixels_before", s.pixels[1 - now])
+    b.buffer("Reservoir", "paths", s.paths[now])
+    b.buffer("Reservoir", "paths_before", s.paths[1 - now])
+    b.buffer("Reservoir", "paths_shared", s.paths_shared)
+    b.buffer("Shift", "shifts", s.shifts)
+    b.buffer("uint", "through", s.through)
+    b.buffer("List", "lists", s.lists)
+    b.buffer("uint", "listed", s.listed)
+    b.buffer("Pending", "pending", s.pending)
+    b.buffer("Pane", "panes", s.panes)
+    b.buffer("Cell", "cells", s.cells)
+    b.buffer("CellSum", "sums", s.sums)
+    b.buffer("uint", "pairs", s.pairs)
+    b.buffer("uint", "pair_first", s.pair_first)
+    b.buffer("uint", "pair_side", s.pair_side)
+
+    b.texture("sky_transmittance", s.sky_transmittance)
+    b.image("sky_transmittance_out", s.sky_transmittance)
+    b.texture("sky_multiple", s.sky_multiple)
+    b.image("sky_multiple_out", s.sky_multiple)
+    b.texture("sky", s.sky)
+    b.image("sky_out", s.sky)
+    b.texture("base", s.base)
+    b.image("base_out", s.base)
+    b.read_write("base_both", s.base)
+    b.texture("depth", s.depth)
+    b.image("depth_out", s.depth)
+    b.texture("motion", s.motion)
+    b.image("motion_out", s.motion)
+    b.texture("normal", s.normal)
+    b.image("normal_out", s.normal)
+    b.texture("roughness", s.roughness)
+    b.image("roughness_out", s.roughness)
+    b.texture("diffuse", s.diffuse)
+    b.image("diffuse_out", s.diffuse)
+    b.texture("specular", s.specular)
+    b.image("specular_out", s.specular)
+    b.texture("specular_distance", s.specular_distance)
+    b.image("specular_distance_out", s.specular_distance)
+    b.texture("copies", s.copies)
+    b.image("copies_out", s.copies)
+    b.texture("color", s.color)
+    b.image("color_out", s.color)
+    b.image("exposure_out", s.exposure)
+    b.texture("fog_now", s.fog[now])
+    b.image("fog_out", s.fog[now])
+    b.texture("fog_before", s.fog[1 - now])
+    b.texture("fog_smooth", s.fog_smooth)
+    b.image("fog_smooth_out", s.fog_smooth)
+    b.image("overlay_out", s.overlay)
+    b.buffer("Tex", "bloom_levels", s.bloom_handles)
+    b.buffer("Image", "bloom_images", s.bloom_handles)
+    b.read_write("accumulated", s.accumulated)
+    b.texture("linear", s.linear)
+    b.image("linear_out", s.linear)
+    b.image("display_out", s.display)
+
+    b.float3("camera_position", m.camera.eye)
+    b.float3("camera_forward", forward)
+    b.float3("camera_right", right)
+    b.float3("camera_up", up)
+    b.float3("camera_position_before", m.camera_before.eye)
+    b.float3("camera_forward_before", forward_before)
+    b.float3("camera_right_before", right_before)
+    b.float3("camera_up_before", up_before)
+    b.float3("sun_direction", sun_direction(look))
+    b.float3("sun_illuminance", math.Vec3.splat(look.sun))
+    b.float2("size", width.to_f32(), height.to_f32())
+    b.float2("size_out", set.width.to_f32(), set.height.to_f32())
+    b.float2("jitter", jx, jy)
+    b.uint("frame", m.frame)
+    b.uint("sample_index", m.samples)
+    b.uint("reset", if m.reset { 1 } else { 0 })
+    b.uint("relight", if m.reset || m.relight { 1 } else { 0 })
+    b.uint("light_count", w.light_count)
+    b.uint("first_mover", w.first_mover)
+    b.uint("cache_size", CACHE_CELLS)
+    b.uint("cache_memory", m.cache_memory)
+    b.float("near", NEAR)
+    b.float("pixel_angle", 2.0 * std.f32.tan(m.camera.fov_y * 0.5) / height.to_f32())
+    b.float("detail", 1.0 / set.upscale)
+    b.float3("emission", math.Vec3.new(1.0, 1.0 - 0.3 * look.warmth, 1.0 - 0.62 * look.warmth).scale(look.emission))
+    b.float("haze", look.haze)
+    b.float("night", look.night)
+    b.float("fog", look.fog)
+    b.float("wet", look.wet)
+    b.float("bloom", look.bloom)
+    b.float("delta_time", m.seconds)
+    b.float("exposure_bias", look.exposure)
+    b.float("fixed_exposure", look.fixed_exposure)
+    b.float("contrast", look.contrast)
+    b.float("local", look.local)
+    for i in 0..4 { b.float("tune$i", m.tune[i]) }
+    b.float("saturation", look.saturation)
+}
+
+priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32) -> Store needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let n = width.to_u64() * height.to_u64()
+    let tables: Vec<u32> = []
+    let first: Vec<u32> = []
+    for i in 0..PAIR_SIDES.len() {
+        first.push(tables.len().to_u32())
+        tables.append_move(pair_table(PAIR_SIDES[i].to_u64(), 10.0, i.to_u32() + 1))
+    }
+    let bloom: Vec<ichor.gpu.Texture> = []
+    let bloom_handles: Vec<u32> = []
+    for i in 0..BLOOM_LEVELS {
+        let t = storage(dev, ichor.gpu.mip_size(set.width, i + 1), ichor.gpu.mip_size(set.height, i + 1), .RGBA16F)?
+        bloom_handles.push(t.handle.to_u32())
+        bloom_handles.push((t.handle >> 32).to_u32())
+        bloom.push(t)
+    }
+    let fog_width = (width + 1) / 2
+    let fog_height = (height + 1) / 2
+    Store {
+        sky_transmittance: storage(dev, 256, 64, .RGBA16F)?
+        sky_multiple: storage(dev, 32, 32, .RGBA16F)?
+        sky: storage(dev, 512, 512, .RGBA16F)?
+        base: storage(dev, width, height, .RGBA16F)?
+        depth: storage(dev, width, height, .R32F)?
+        motion: storage(dev, width, height, .RG16F)?
+        normal: storage(dev, width, height, .RGBA16F)?
+        roughness: storage(dev, width, height, .R8)?
+        diffuse: storage(dev, width, height, .RGBA8Srgb)?
+        specular: storage(dev, width, height, .RGBA8Srgb)?
+        specular_distance: storage(dev, width, height, .R16F)?
+        copies: storage(dev, width, height, .R8)?
+        color: storage(dev, width, height, .RGBA16F)?
+        exposure: storage(dev, 1, 1, .R16F)?
+        fog: [storage(dev, fog_width, fog_height, .RGBA16F)?, storage(dev, fog_width, fog_height, .RGBA16F)?]
+        fog_smooth: storage(dev, fog_width, fog_height, .RGBA16F)?
+        overlay: storage(dev, width, height, .RGBA16F)?
+        bloom
+        bloom_handles: upload(dev, bloom_handles)?
+        accumulated: storage(dev, set.width, set.height, .RGBA32F)?
+        linear: storage(dev, set.width, set.height, .RGBA16F)?
+        display: storage(dev, set.width, set.height, .BGRA8)?
+        state: ichor.gpu.Gpu.new_buffer(dev, 256, .Shared)?
+        histogram: ichor.gpu.Gpu.new_buffer(dev, EXPOSURE_BINS.to_u64() * 4, .Shared)?
+        pixels: [ichor.gpu.Gpu.new_buffer(dev, n * PIXEL_BYTES, .Private)?, ichor.gpu.Gpu.new_buffer(dev, n * PIXEL_BYTES, .Private)?]
+        paths: [ichor.gpu.Gpu.new_buffer(dev, n * PATH_BYTES, .Private)?, ichor.gpu.Gpu.new_buffer(dev, n * PATH_BYTES, .Private)?]
+        paths_shared: ichor.gpu.Gpu.new_buffer(dev, n * PATH_BYTES, .Private)?
+        shifts: ichor.gpu.Gpu.new_buffer(dev, n * (PAIRS + 1) * SHIFT_BYTES, .Private)?
+        through: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?
+        lists: ichor.gpu.Gpu.new_buffer(dev, LISTS * LIST_BYTES, .Private)?
+        listed: ichor.gpu.Gpu.new_buffer(dev, n * LISTS * 4, .Private)?
+        pending: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
+        panes: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
+        cells: ichor.gpu.Gpu.new_buffer(dev, CACHE_CELLS.to_u64() * CELL_BYTES, .Private)?
+        sums: ichor.gpu.Gpu.new_buffer(dev, CACHE_CELLS.to_u64() * CELL_BYTES, .Private)?
+        pairs: upload(dev, tables)?
+        pair_first: upload(dev, first)?
+        pair_side: upload(dev, PAIR_SIDES)?
+    }
+}
+
+priv fn load_kernels(dev: ichor.gpu.Device, shaders: str, declaration: str) -> Map<str, ichor.gpu.Pipeline> needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let compiled = ichor.gpu.Gpu.compile(dev, shader_source(shaders, "metal/all.metal", declaration)?)?
+    let out: Map<str, ichor.gpu.Pipeline> = Map.new()
+    for k in KERNELS { out.insert(k.clone(), ichor.gpu.Gpu.new_pipeline(dev, compiled, k)?) }
+    out
+}
+
+pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene.View, move settings: Settings, shaders: str) -> Renderer needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let width = (settings.width.to_f32() / settings.upscale).to_u32()
+    let height = (settings.height.to_f32() / settings.upscale).to_u32()
+    let store = new_store(dev, settings, width, height)?
+    // Something to begin with, until the first frame has measured the light.
+    let one = (1.0f32).to_bits()
+    let state: [u32; 8] = [0, 0, 0, (0.05f32).to_bits(), one, one, one, 0]
+    ichor.gpu.Gpu.write(store.state, 0, state)
+    let camera = Camera { eye: view_.eye, forward: view_.forward, fov_y: view_.fov_y }
+    let b = Block.new(true)
+    write_frame(mut b, settings, width, height, world, store, Moment { look: Look {}, camera, camera_before: camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, cache_memory: 1, tune: [0.0; 4] })
+    let r = Renderer {
+        dev
+        input_width: width
+        input_height: height
+        look: Look {}
+        camera
+        speed: 3.0
+        samples: 0
+        steps: []
+        kernels: load_kernels(dev, shaders, b.declaration())?
+        shaders: shaders.clone()
+        denoiser: ichor.gpu.Gpu.new_denoiser(dev, ichor.gpu.DenoiserDesc { input_width: width, input_height: height, output_width: settings.width, output_height: settings.height })?
+        blocks: ichor.gpu.Gpu.new_buffer(dev, RING * BLOCK_BYTES, .Shared)?
+        readback: ichor.gpu.Gpu.new_buffer(dev, settings.width.to_u64() * settings.height.to_u64() * 16, .Shared)?
+        camera_before: camera
+        sky_of: .None
+        steady: 0
+        relight: false
+        look_before: Look {}
+        frame: 0
+        reset: true
+        averaging: false
+        tune: [0.0; 4]
+        store: move store
+        settings: move settings
+        world: move world
+    }
+    r.begin_world()?
+    r
+}
+
+/// A frame that is being written down for the graphics card.
+priv struct Work { cmd: ichor.gpu.Cmd, block: u64 }
+
+priv fn Renderer.start(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.Gpu } {
+    let b = Block.new(false)
+    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset, relight: r.relight, seconds, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune }
+    write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, m)
+    let block = r.frame.to_u64() % RING * BLOCK_BYTES
+    ichor.gpu.Gpu.write(r.blocks, block, b.view_words())
+    r.steps.clear()
+    Work { cmd: ichor.gpu.Gpu.begin(r.dev), block }
+}
+
+/// Runs one shader as a timed step.
+priv fn Renderer.step(mut r: Renderer, w: Work, name: str, width: u32, height: u32) needs { ichor.gpu.Gpu } {
+    let none: [u32; 4] = [0; 4]
+    r.step_with(w, name, none, width, height)
+}
+
+priv fn Renderer.step_with(mut r: Renderer, w: Work, name: str, push: [u32], width: u32, height: u32) needs { ichor.gpu.Gpu } {
+    let .Some(kernel) = r.kernels.get_view(name) else { return }
+    let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, name, r.steps.len())
+    ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, push, width, height)
+    ichor.gpu.Gpu.end_pass(pass, r.dev)
+    r.steps.push(name.clone())
+}
+
+/// Runs one shader over the pixels of a list.
+priv fn Renderer.step_list(mut r: Renderer, w: Work, name: str, list: u32) needs { ichor.gpu.Gpu } {
+    let .Some(size) = r.kernels.get_view("size_list") else { return }
+    let .Some(kernel) = r.kernels.get_view(name) else { return }
+    let push: [u32; 4] = [list, 0, 0, 0]
+    let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, name, r.steps.len())
+    ichor.gpu.Gpu.dispatch(pass, size, r.blocks, w.block, push, 1, 1)
+    ichor.gpu.Gpu.dispatch_indirect(pass, kernel, r.blocks, w.block, push, r.store.lists, list.to_u64() * LIST_BYTES + 4)
+    ichor.gpu.Gpu.end_pass(pass, r.dev)
+    r.steps.push(name.clone())
+}
+
+/// Sends the frame off, waits for it, and returns its milliseconds.
+priv fn Renderer.finish(mut r: Renderer, w: Work) -> f64 needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    ichor.gpu.Gpu.commit(w.cmd)
+    ichor.gpu.Gpu.wait(w.cmd)?
+    let ms = ichor.gpu.Gpu.gpu_ms(w.cmd)
+    ichor.gpu.Gpu.release(w.cmd)
+    r.camera_before = r.camera
+    r.frame += 1
+    ms
+}
+
+priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let w = r.start(0.0)
+    ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel)
+    r.step(w, "clear_words", CACHE_CELLS * 8, 1)
+    if r.world.light_count > 0 { r.step(w, "build_lights", r.world.light_count, 1) }
+    let .Some(kernel) = r.kernels.get_view("build_facets") else { return }
+    let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "build_facets", ichor.gpu.TIMER_SLOTS)
+    let first: u32 = 0
+    for i in 0..r.world.facet_counts.len() {
+        let n = r.world.facet_counts[i]
+        let push: [u32; 4] = [i.to_u32(), first, 0, 0]
+        ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, push, n, 1)
+        first += n
+    }
+    ichor.gpu.Gpu.end_pass(pass, r.dev)
+    let _ = r.finish(w)?
+    r.world.weigh_lights()
+    r.world.settle()
+}
+
+priv fn Renderer.draw_sky(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+    r.step(w, "sky_transmittance", 256, 64)
+    r.step(w, "sky_multiple", 32, 32)
+    r.step(w, "sky_map", 512, 512)
+    r.sky_of = .Some(r.look)
+}
+
+priv fn Renderer.sky_is_old(r: Renderer) -> bool {
+    let .Some(l) = r.sky_of else { return true }
+    sky_differs(l, r.look)
+}
+
+priv fn sky_differs(a: Look, b: Look) -> bool { a.sun_height != b.sun_height || a.sun_heading != b.sun_heading || a.sun != b.sun || a.haze != b.haze || a.night != b.night }
+priv fn is_far(a: f32, b: f32) -> bool { std.f32.max(a, b) > std.f32.min(a, b) * 1.1 }
+
+/// Whether the light changed too much in one frame to fade from one to the other.
+priv fn light_jumps(a: Look, b: Look) -> bool {
+    (a.sun_height - b.sun_height).abs() > 0.01 || (a.sun_heading - b.sun_heading).abs() > 0.03 || (a.warmth - b.warmth).abs() > 0.05 ||
+        is_far(a.sun, b.sun) || is_far(a.haze, b.haze) || is_far(a.night, b.night) || is_far(a.emission, b.emission)
+}
+
+priv fn light_differs(a: Look, b: Look) -> bool { sky_differs(a, b) || a.emission != b.emission || a.warmth != b.warmth }
+
+/// Spreads bright light over ever smaller pictures and back.
+priv fn Renderer.steps_bloom(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+    let .Some(down) = r.kernels.get_view("bloom_down") else { return }
+    let .Some(up) = r.kernels.get_view("bloom_up") else { return }
+    let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "bloom", r.steps.len())
+    for i in 0..BLOOM_LEVELS {
+        let t = r.store.bloom[i.to_u64()]
+        ichor.gpu.Gpu.dispatch(pass, down, r.blocks, w.block, [i, 0, 0, 0], t.width, t.height)
+    }
+    for k in 1..BLOOM_LEVELS {
+        let i = BLOOM_LEVELS - 1 - k
+        let t = r.store.bloom[i.to_u64()]
+        ichor.gpu.Gpu.dispatch(pass, up, r.blocks, w.block, [i, 0, 0, 0], t.width, t.height)
+    }
+    ichor.gpu.Gpu.end_pass(pass, r.dev)
+    r.steps.push("bloom")
+}
+
+priv fn Renderer.finish_picture(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+    r.steps_bloom(w)
+    r.step(w, "exposure_clear", EXPOSURE_BINS, 1)
+    r.step(w, "exposure_count", r.settings.width / 2, r.settings.height / 2)
+    r.step(w, "exposure_resolve", 1, 1)
+    r.step(w, "tonemap", r.settings.width, r.settings.height)
+}
+
+/// Draws the next frame, `seconds` after the last one. Returns the milliseconds that the graphics card worked.
+pub fn Renderer.draw(mut r: Renderer, seconds: f32) -> f64 needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let width = r.input_width
+    let height = r.input_height
+    r.steady = if r.reset || light_differs(r.look, r.look_before) { 0 } else { std.num.min(r.steady + 1, CACHE_LONGEST) }
+    r.relight = light_jumps(r.look, r.look_before)
+    r.look_before = r.look
+    r.world.settle()
+    let w = r.start(seconds)
+    if r.world.mover_count > 0 { ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel) }
+    if r.sky_is_old() { r.draw_sky(w) }
+    r.step(w, "prepare", 1, 1)
+    r.step(w, "primary", width, height)
+    r.step_list(w, "reflect_panes", LIST_PANES)
+    r.step(w, "cache_trace", (width + 5) / 6, (height + 5) / 6)
+    r.step(w, "cache_resolve", CACHE_CELLS, 1)
+    r.step_list(w, "find_lamps", LIST_PATHS)
+    r.step_list(w, "find_paths", LIST_PATHS)
+    r.step_list(w, "explore_paths", LIST_EXPLORE)
+    r.step(w, "reuse_before", width, height)
+    r.step(w, "share_paths", width, height)
+    r.step(w, "merge_paths", width, height)
+    r.step(w, "count_copies", width, height)
+    r.step(w, "shade", width, height)
+    r.step(w, "find_fog", (width + 1) / 2, (height + 1) / 2)
+    r.step(w, "smooth_fog", (width + 1) / 2, (height + 1) / 2)
+    r.step(w, "cover_fog", width, height)
+    if r.tune[3] != 1.0 { r.denoise(w) }
+    if r.averaging { r.step(w, "add_input", r.settings.width, r.settings.height) }
+    r.finish_picture(w)
+    let ms = r.finish(w)?
+    r.reset = false
+    if r.averaging { r.samples += 1 }
+    ms
+}
+
+priv fn Renderer.denoise(r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+    let s = r.store.color
+    let (jx, jy) = jitter(r.frame)
+    let c = r.camera
+    let aspect = r.settings.width.to_f32() / r.settings.height.to_f32()
+    ichor.gpu.Gpu.denoise(w.cmd, r.dev, r.denoiser, ichor.gpu.DenoiseFrame {
+        color: s
+        depth: r.store.depth
+        motion: r.store.motion
+        normal: r.store.normal
+        roughness: r.store.roughness
+        diffuse_albedo: r.store.diffuse
+        specular_albedo: r.store.specular
+        specular_distance: r.store.specular_distance
+        exposure: r.store.exposure
+        overlay: r.store.overlay
+        output: r.store.linear
+        jitter_x: -jx
+        jitter_y: -jy
+        width: r.input_width
+        height: r.input_height
+        world_to_view: columns(math.Mat4.look_to_rh(c.eye, c.forward.normalize_or_zero(), math.Vec3.new(0.0, 1.0, 0.0)))
+        view_to_clip: columns(math.Mat4.perspective_infinite_reverse_rh(c.fov_y, aspect, NEAR))
+        reset: r.reset
+    })
+}
+
+priv fn columns(m: math.Mat4) -> [f32; 16] {
+    let a = m.x_axis
+    let b = m.y_axis
+    let c = m.z_axis
+    let d = m.w_axis
+    [a.x, a.y, a.z, a.w, b.x, b.y, b.z, b.w, c.x, c.y, c.z, c.w, d.x, d.y, d.z, d.w]
+}
+
+/// Forgets what earlier frames found, as after a cut.
+pub fn Renderer.forget(mut r: Renderer) {
+    r.reset = true
+    r.samples = 0
+}
+
+/// Adds one sample for each pixel to the reference image. Returns the milliseconds it took.
+pub fn Renderer.reference_frame(mut r: Renderer) -> f64 needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let w = r.start(0.0)
+    if r.sky_is_old() { r.draw_sky(w) }
+    r.step(w, "prepare", 1, 1)
+    r.step(w, "reference", r.settings.width, r.settings.height)
+    let ms = r.finish(w)?
+    r.samples += 1
+    ms
+}
+
+/// Turns the reference image into the picture.
+pub fn Renderer.develop(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let reset = r.reset
+    r.reset = true
+    let w = r.start(0.0)
+    r.step(w, "reference_resolve", r.settings.width, r.settings.height)
+    r.finish_picture(w)
+    let _ = r.finish(w)?
+    r.reset = reset
+}
+
+/// Something that a picture is made of, to look at in its place. In the order of `shaders/passes/post.h`.
+pub const VIEWS: [str; 10] = ["input", "depth", "normal", "diffuse", "specular", "roughness", "motion", "copies", "reach", "average"]
+
+/// Puts the view of that name in the place of the picture, until the next frame.
+pub fn Renderer.show(mut r: Renderer, view_: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    // The views belong to the frame that was drawn last.
+    r.frame -= 1
+    let before = r.camera_before
+    let w = r.start(0.0)
+    let push: [u32; 4] = [view_, 0, 0, 0]
+    r.step_with(w, "show_view", push, r.settings.width, r.settings.height)
+    let _ = r.finish(w)?
+    r.camera_before = before
+}
+
+/// All shaders of a frame as one text in the language of a backend: "metal", or "slang" for Vulkan and Direct3D.
+pub fn Renderer.source(r: Renderer, language: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let b = Block.new(true)
+    write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, cache_memory: 1, tune: r.tune })
+    shader_source(r.shaders, if language == "metal" { "metal/all.metal" } else { "$language/all.$language" }, b.declaration())?
+}
+
+/// Reads the shaders again. The scene stays as it is.
+pub fn Renderer.reload(mut r: Renderer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let b = Block.new(true)
+    write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, cache_memory: 1, tune: r.tune })
+    r.kernels = load_kernels(r.dev, r.shaders, b.declaration())?
+    r.sky_of = .None
+    r.forget()
+}
+
+/// The factor from light to picture that the last frame used.
+pub fn Renderer.exposure(r: Renderer) -> f32 needs { ichor.gpu.Gpu } {
+    let words: [u32; 4] = [0; 4]
+    ichor.gpu.Gpu.read(r.store.state, 0, mut words)
+    f32.from_bits(words[3])
+}
+
+/// The picture as it is now: one word for each pixel, red in the lowest byte.
+pub fn Renderer.picture(mut r: Renderer) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let cmd = ichor.gpu.Gpu.begin(r.dev)
+    ichor.gpu.Gpu.copy_texture_to_buffer(cmd, r.dev, r.store.display, r.readback)
+    ichor.gpu.Gpu.commit(cmd)
+    ichor.gpu.Gpu.wait(cmd)?
+    ichor.gpu.Gpu.release(cmd)
+    let out: Vec<u32> = std.Vec.filled(r.settings.width.to_u64() * r.settings.height.to_u64(), 0u32)
+    ichor.gpu.Gpu.read(r.readback, 0, mut out)
+    for i in 0..out.len() { out[i] = (out[i] & 0xff00_ff00) | ((out[i] >> 16) & 0xff) | ((out[i] & 0xff) << 16) }
+    out
+}
+
+/// Shows the picture in a window.
+pub fn Renderer.present(r: Renderer, w: ichor.gpu.Window) needs { ichor.gpu.Screen } { ichor.gpu.Screen.present(r.dev, w, r.store.display) }

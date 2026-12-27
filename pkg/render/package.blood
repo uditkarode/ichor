@@ -1,0 +1,10 @@
+/// The path traced renderer.
+Package {
+    name: "ichor_render"
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep { name: "ichor_gpu" }
+        Dep { name: "ichor_scene", caps: [.Fs] }
+    ]
+    caps: [.Fs]
+}

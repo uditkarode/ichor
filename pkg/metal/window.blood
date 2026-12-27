@@ -1,0 +1,111 @@
+/// `ichor.gpu.Screen` with AppKit.
+namespace ichor.metal
+
+priv const STYLE: u64 = 15
+priv const BUFFERED: u64 = 2
+priv const ANY_EVENT: u64 = 0xffff_ffff_ffff_ffff
+priv const COMMAND: u64 = 0x10_0000
+priv const SHIFT: u64 = 0x2_0000
+priv const LETTERS: str = "asdfhgzxcv?bqweryt123465=97-80]ou[ip?lj'k;\\,/nm."
+
+/// Mac keyboards number their keys by place, beginning with the rows of letters.
+priv fn key_name(code: u16) -> str {
+    match code {
+        36 => "return"
+        48 => "tab"
+        49 => "space"
+        53 => "escape"
+        _ => {
+            let at = code.to_u64()
+            if at < LETTERS.len() { LETTERS[at..at + 1].clone() } else { "?" }
+        }
+    }
+}
+
+pub layer Window: ichor.gpu.Screen needs { Mtl } {
+    fn open_window(dev: ichor.gpu.Device, title: str, desc: ichor.gpu.WindowDesc) -> ichor.gpu.Window fails { ichor.gpu.GpuError } {
+        let app = Mtl.shared_app(Mtl.c_app())
+        let _ = Mtl.app_policy(app, 0)
+        Mtl.app_launch(app)
+        let area = Rect { at: Point { x: 0.0, y: 0.0 }, size: Extent { w: desc.width.to_f64(), h: desc.height.to_f64() } }
+        let w = Mtl.window_init(Mtl.alloc(Mtl.c_window()), move area, STYLE, BUFFERED, false)
+        Mtl.set_title(w, text(title))
+        Mtl.window_keep(w, false)
+        Mtl.window_moves(w, true)
+        Mtl.window_aspect(w, move Extent { w: desc.width.to_f64(), h: desc.height.to_f64() })
+        Mtl.window_center(w)
+
+        let l = Mtl.retain(Mtl.layer(Mtl.c_layer()))
+        Mtl.layer_device(l, obj(dev.raw))
+        Mtl.layer_format(l, pixel_format(.BGRA8))
+        Mtl.layer_framebuffer_only(l, false)
+        Mtl.layer_size(l, move Extent { w: desc.shown_width.to_f64(), h: desc.shown_height.to_f64() })
+        let v = Mtl.content_view(w)
+        Mtl.view_layer(v, l)
+        Mtl.view_wants_layer(v, true)
+        if desc.focus {
+            Mtl.window_front(w, .None)
+            Mtl.app_activate(app, true)
+        } else {
+            Mtl.window_show(w)
+        }
+        ichor.gpu.Window { raw: w.raw, layer: l.raw }
+    }
+
+    fn input(w: ichor.gpu.Window) -> Vec<ichor.gpu.Input> {
+        let out: Vec<ichor.gpu.Input> = []
+        let app = Mtl.shared_app(Mtl.c_app())
+        let pool = Mtl.pool_push()
+        while true {
+            let .Some(e) = Mtl.app_event(app, ANY_EVENT, .None, text("kCFRunLoopDefaultMode"), true) else { break }
+            match Mtl.event_type(e) {
+                1 => out.push(.Click)
+                5 | 6 | 7 => out.push(.Mouse { x: Mtl.event_dx(e).to_f32(), y: Mtl.event_dy(e).to_f32() })
+                22 => out.push(.Scroll { by: Mtl.event_scroll(e).to_f32() })
+                12 => out.push(.Key { name: "shift", down: Mtl.event_modifiers(e) & SHIFT != 0 })
+                10 | 11 => {
+                    let down = Mtl.event_type(e) == 10
+                    let name = key_name(Mtl.event_key(e))
+                    if Mtl.event_modifiers(e) & COMMAND != 0 {
+                        if down && name == "q" { out.push(.Close) }
+                        if down && name == "f" { Mtl.window_full(obj(w.raw), .None) }
+                    } else if !Mtl.event_repeat(e) {
+                        out.push(.Key { name, down })
+                    }
+                    // The system answers keys that no one takes with a beep.
+                    continue
+                }
+                _ => {}
+            }
+            Mtl.app_send(app, e)
+        }
+        Mtl.pool_pop(pool)
+        if !Mtl.window_visible(obj(w.raw)) { out.push(.Close) }
+        out
+    }
+
+    fn grab_mouse(w: ichor.gpu.Window, yes: bool) {
+        let _ = Mtl.hold_pointer(!yes)
+        let _ = if yes { Mtl.hide_pointer(0) } else { Mtl.show_pointer(0) }
+    }
+
+    fn present(dev: ichor.gpu.Device, w: ichor.gpu.Window, t: ichor.gpu.Texture) {
+        let pool = Mtl.pool_push()
+        if Mtl.next_drawable(obj(w.layer)) is .Some(d) {
+            let cmd = Mtl.command_buffer(obj(dev.queue))
+            let e = Mtl.blit_encoder(cmd)
+            Mtl.wait_fence(e, obj(dev.fence))
+            Mtl.copy_all(e, obj(t.raw), Mtl.drawable_texture(d))
+            Mtl.update_fence(e, obj(dev.fence))
+            Mtl.end(e)
+            Mtl.present(cmd, d)
+            Mtl.commit(cmd)
+        }
+        Mtl.pool_pop(pool)
+    }
+
+    fn close_window(w: ichor.gpu.Window) {
+        Mtl.window_close(obj(w.raw))
+        Mtl.release(obj(w.layer))
+    }
+}

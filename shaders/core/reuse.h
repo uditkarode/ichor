@@ -1,0 +1,126 @@
+// Paths that are shared between pixels and frames: ReSTIR PT, after Lin et al. 2022, "Generalized Resampled Importance
+// Sampling", and Lin et al. 2026, "ReSTIR PT Enhanced".
+//
+// A path is moved to another pixel by connecting that pixel's surface to the path's first hit. Direct light, light from
+// further bounces and the sky all travel as such paths.
+
+// Lamps that each pixel considers.
+#define LIGHT_TRIES 8
+#define MIN_CONNECT_ROUGHNESS 0.25f
+
+Brdf pixel_brdf(Pixel x, float3 v) {
+    float4 d = unpack_color(x.diffuse), f = unpack_color(x.f0);
+    return make_brdf(unpack_direction(x.n), v, d.rgb, f.rgb, f.a, uint(d.a * 255.0f + 0.5f));
+}
+float pixel_roughness(Pixel x) { return float(x.f0 >> 24) / 255.0f; }
+
+uint path_count(Reservoir r) { return r.flags >> 16; }
+Reservoir no_path() {
+    Reservoir r;
+    r.p = float3(0.0f);
+    r.n = r.light = 0u;
+    r.light_pdf = 0.0f;
+    r.id = 0u;
+    r.flags = 0u;
+    r.weight = 0.0f;
+    r.color = float3(0.0f);
+    r.pad0 = r.pad1 = 0u;
+    return r;
+}
+
+// How much a path may bend when it moves: to a neighbor, or to the same place in another frame.
+#define BEND_FAR 0.0002f
+#define BEND_NEAR 0.000002f
+
+// Whether a path may be moved from a surface whose ray has the density `pdf`: the ray's footprint has to be large beside
+// that of the pixel, so a nearby pixel reaches the same point with about the same chance.
+bool may_connect(Pixel x, float3 v, uint flags, float pdf, float g, float bend) {
+    if ((flags & (PATH_EXISTS | PATH_FIXED)) != PATH_EXISTS || !(g > 0.0f)) return false;
+    if ((flags & PATH_LIGHT) != 0u) return true;
+    if ((flags & PATH_SPECULAR) != 0u && pixel_roughness(x) < MIN_CONNECT_ROUGHNESS) return false;
+    if ((flags & PATH_SKY) != 0u) return true;
+    float c = max(abs(dot(unpack_direction(x.ng), v)), 0.05f);
+    return pdf * g * (bend * 4.0f * PI * x.t * x.t) <= c;
+}
+
+// A path as one pixel follows it.
+struct Leg {
+    float3 dir;
+    float far_;
+    // Turns a density per solid angle at the pixel into one per area at the path's first hit.
+    float g;
+    float pdf;
+};
+
+// The light that a path brings to a pixel if nothing is in the way, per solid angle at the pixel.
+float3 path_light(FRAME, Pixel x, float3 v, Brdf m, Reservoir r, OUT(Leg) leg) {
+    leg.pdf = 0.0f;
+    leg.g = 1.0f;
+    leg.dir = r.p;
+    leg.far_ = 1e6f;
+    if ((r.flags & PATH_EXISTS) == 0u) return float3(0.0f);
+    if ((r.flags & PATH_SKY) == 0u) {
+        float3 d = float3(r.p) - float3(x.p);
+        float d2 = max(dot(d, d), 1e-8f);
+        leg.far_ = sqrt(d2);
+        leg.dir = d / leg.far_;
+        float c = -dot(unpack_direction(r.n), leg.dir);
+        if ((r.flags & PATH_LIGHT) != 0u || r.light_pdf > 0.0f) c = abs(c);
+        leg.g = c / d2;
+        if (c <= 1e-4f) { leg.g = 0.0f; return float3(0.0f); }
+    }
+    float3 ng = unpack_direction(x.ng);
+    bool below = dot(leg.dir, ng) <= 0.0f;
+    if (below && m.back == 0.0f) return float3(0.0f);
+    float w = 1.0f;
+    float3 f;
+    if ((r.flags & PATH_LIGHT) != 0u) {
+        f = brdf_eval(m, v, leg.dir, leg.pdf);
+        float a = float(LIGHT_TRIES) * r.light_pdf / leg.g;
+        w = a / (a + leg.pdf);
+    } else {
+        float all;
+        f = brdf_eval_layer(m, v, leg.dir, (r.flags & PATH_SPECULAR) != 0u, leg.pdf);
+        if (r.light_pdf > 0.0f) {
+            brdf_eval(m, v, leg.dir, all);
+            w = all / (all + float(LIGHT_TRIES) * r.light_pdf / leg.g);
+        }
+    }
+    return f * unpack_light(r.light) * w;
+}
+
+bool path_open(FRAME, Pixel x, float3 dir, float far_) {
+    float3 ng = unpack_direction(x.ng);
+    return trace_open(F, offset_origin(x.p, dot(dir, ng) > 0.0f ? ng : -ng), dir, far_ * 0.998f);
+}
+
+// Where the surface behind a pixel was in the last frame, in pixels.
+float2 pixel_before(FRAME, uint2 px, float2 motion) { return float2(px) + 0.5f + motion * F.size; }
+
+// Junkins et al. 2026: how well the paths of one surface suit another.
+float compatibility(Pixel a, Pixel b) {
+    if (a.t < 0.0f || b.t < 0.0f) return 0.0f;
+    float3 d = float3(a.p) - float3(b.p);
+    float s = 0.126f * min(a.t, b.t), c = max(dot(unpack_direction(a.n), unpack_direction(b.n)), 0.0f);
+    float c2 = c * c, c4 = c2 * c2;
+    return exp(-length(d) / s) * c4 * c4;
+}
+
+#define MOST_PATHS 20.0f
+// Above this, reuse over time takes the path of the same place without a look at others.
+#define SAME_PLACE 0.6f
+
+// The number of paths that the past of a pixel is worth. Where neighbors hold copies of one path, that is few.
+float history_worth(FRAME, uint at, Reservoir q) {
+    float copies = tex_read(F.copies, uint2(at % uint(F.size.x), at / uint(F.size.x))).x;
+    return min(float(path_count(q)), mix(MOST_PATHS, 1.0f, pow(copies, 0.3f)));
+}
+
+// Whether a pixel gets new paths in this frame. Where the past is worth a lot, every other frame is enough.
+bool paths_are_due(FRAME, uint2 px, Pixel x, float2 motion) {
+    if (F.relight != 0u || F.tune0 == 1.0f || ((px.x + px.y + F.frame) & 1u) != 0u || pixel_roughness(x) < MIN_CONNECT_ROUGHNESS) return true;
+    float2 p = pixel_before(F, px, motion);
+    if (any(p < 0.0f) || any(p >= F.size)) return true;
+    uint j = pixel_index(F, uint2(p));
+    return compatibility(x, F.pixels_before[j]) < SAME_PLACE || history_worth(F, j, F.paths_before[j]) < MOST_PATHS * 0.4f;
+}

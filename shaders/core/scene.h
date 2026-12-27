@@ -1,0 +1,131 @@
+// Reads the surface behind a hit out of the scene's buffers.
+
+float3 instance_point(Instance i, float3 p) { return float3(i.x) * p.x + float3(i.y) * p.y + float3(i.z) * p.z + float3(i.at); }
+float3 instance_vector(Instance i, float3 v) { return float3(i.x) * v.x + float3(i.y) * v.y + float3(i.z) * v.z; }
+// Normals follow the cofactors, which also holds for uneven scales.
+float3 instance_normal(Instance i, float3 n) {
+    float3 x = i.x, y = i.y, z = i.z;
+    float3 r = cross(y, z) * n.x + cross(z, x) * n.y + cross(x, y) * n.z;
+    return dot(cross(x, y), z) < 0.0f ? -r : r;
+}
+
+uint3 triangle_vertices(FRAME, Instance i, uint primitive) {
+    uint at = i.first_index + primitive * 3u;
+    return uint3(F.indices[at], F.indices[at + 1u], F.indices[at + 2u]) + i.first_vertex;
+}
+
+// The part of a surface that a ray stands for, for choosing texture detail.
+struct Footprint {
+    // The width of a cone at the hit. Zero when `dx` and `dy` hold the exact pixel footprint.
+    float width;
+    float3 dx, dy;
+};
+
+struct Texels { float2 uv; float2 dx, dy; float density; float width; };
+
+float3 texture_rgb(FRAME, uint index, Texels at) {
+    if (at.width == 0.0f) return tex_aniso(F.textures[index].t, at.uv, at.dx, at.dy).rgb;
+    float2 size = tex_size(F.textures[index].t);
+    return tex_repeat(F.textures[index].t, at.uv, 0.5f * log2(max(at.density * size.x * size.y, 1e-12f)) + log2(at.width)).rgb;
+}
+float4 texture_rgba(FRAME, uint index, Texels at) {
+    if (at.width == 0.0f) return tex_aniso(F.textures[index].t, at.uv, at.dx, at.dy);
+    float2 size = tex_size(F.textures[index].t);
+    return tex_repeat(F.textures[index].t, at.uv, 0.5f * log2(max(at.density * size.x * size.y, 1e-12f)) + log2(at.width));
+}
+
+// Whether a ray stops at a triangle whose texture has holes. The level of detail assumes about 1000 texels to a meter.
+bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, float u) {
+    Instance i = F.instances[instance];
+    Material m = F.materials[i.material];
+    if (m.base_texture == NO_TEXTURE) return true;
+    uint3 v = triangle_vertices(F, i, primitive);
+    float2 a = float2(F.vertices[v.x].u, F.vertices[v.x].v), b = float2(F.vertices[v.y].u, F.vertices[v.y].v), c = float2(F.vertices[v.z].u, F.vertices[v.z].v);
+    float2 uv = a + (b - a) * bary.x + (c - a) * bary.y;
+    float alpha = tex_repeat(F.textures[m.base_texture].t, uv, log2(max(t, 1.0f))).a;
+    return (m.flags & MATERIAL_BLEND) != 0u ? alpha > u : alpha > m.cutoff;
+}
+
+Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
+    Instance i = F.instances[h.instance];
+    Material m = F.materials[i.material];
+    uint3 v = triangle_vertices(F, i, h.primitive);
+    float3 p0 = instance_point(i, float3(F.positions[v.x]));
+    float3 e1 = instance_point(i, float3(F.positions[v.y])) - p0, e2 = instance_point(i, float3(F.positions[v.z])) - p0;
+    Vertex a = F.vertices[v.x], b = F.vertices[v.y], c = F.vertices[v.z];
+    float wa = 1.0f - h.bary.x - h.bary.y;
+
+    Surface s;
+    s.p = p0 + e1 * h.bary.x + e2 * h.bary.y;
+    float3 area = cross(e1, e2);
+    float area2 = length(area);
+    s.ng = area / max(area2, 1e-20f);
+    if (dot(s.ng, dir) > 0.0f) s.ng = -s.ng;
+
+    float3 n = unpack_direction(a.normal) * wa + unpack_direction(b.normal) * h.bary.x + unpack_direction(c.normal) * h.bary.y;
+    n = normalize(instance_normal(i, n));
+    float3 t = unpack_direction(a.tangent & 0xfffeffffu) * wa + unpack_direction(b.tangent & 0xfffeffffu) * h.bary.x + unpack_direction(c.tangent & 0xfffeffffu) * h.bary.y;
+    t = instance_vector(i, t);
+    float side = (a.tangent & 0x10000u) != 0u ? -1.0f : 1.0f;
+
+    float2 ua = float2(a.u, a.v), du1 = float2(b.u, b.v) - ua, du2 = float2(c.u, c.v) - ua;
+    Texels at;
+    at.uv = ua + du1 * h.bary.x + du2 * h.bary.y;
+    at.width = fp.width;
+    at.dx = float2(0.0f);
+    at.dy = float2(0.0f);
+    at.density = abs(du1.x * du2.y - du1.y * du2.x) / max(area2, 1e-20f);
+    if (fp.width == 0.0f) {
+        float k = 1.0f / max(area2 * area2, 1e-20f);
+        at.dx = du1 * (dot(cross(fp.dx, e2), area) * k) + du2 * (dot(cross(e1, fp.dx), area) * k);
+        at.dy = du1 * (dot(cross(fp.dy, e2), area) * k) + du2 * (dot(cross(e1, fp.dy), area) * k);
+    }
+
+    float3 base = m.base, spec = m.specular;
+    float rough = m.roughness;
+    if (m.base_texture != NO_TEXTURE) base *= texture_rgb(F, m.base_texture, at);
+    if (m.specular_texture != NO_TEXTURE) {
+        float4 x = texture_rgba(F, m.specular_texture, at);
+        if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) { rough *= x.g; spec.x *= x.b; }
+        else { spec *= x.rgb; rough = 1.0f - (1.0f - rough) * x.a; }
+    }
+    if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) {
+        float metal = spec.x;
+        s.diffuse = base * (1.0f - metal);
+        s.f0 = mix(float3(0.04f), base, metal);
+    } else {
+        // Both layers together reflect no more than they get.
+        s.f0 = max(spec, float3(0.02f));
+        s.diffuse = base * (1.0f - max3(s.f0));
+    }
+    s.roughness = clamp(rough, 0.03f, 1.0f);
+
+    // Both normals turn to the side that is seen.
+    if (dot(n, s.ng) < 0.0f) n = -n;
+    if (m.normal_texture != NO_TEXTURE) {
+        float2 xy = texture_rgb(F, m.normal_texture, at).xy * 2.0f - 1.0f;
+        float3 tt = t - n * dot(n, t);
+        float len = length(tt);
+        if (len > 1e-6f) {
+            tt /= len;
+            float3 bn = cross(n, tt) * side;
+            n = normalize(tt * xy.x + bn * xy.y + n * sqrt(saturate(1.0f - dot(xy, xy))));
+        }
+    }
+    // A shading normal that faces away from the viewer would show black edges, so it is bent back.
+    float facing = -dot(n, dir);
+    if (facing < 0.02f) n = normalize(n + dir * (facing - 0.02f));
+    s.n = n;
+
+    s.emissive = float3(0.0f);
+    s.light = NO_LIGHT;
+    if (i.first_light != NO_LIGHT) {
+        s.emissive = float3(m.emissive) * F.emission;
+        if (m.emissive_texture != NO_TEXTURE) s.emissive *= texture_rgb(F, m.emissive_texture, at);
+        s.light = i.first_light + h.primitive;
+    }
+    s.transmission = m.transmission;
+    s.tint = base;
+    s.flags = m.flags;
+    return s;
+}

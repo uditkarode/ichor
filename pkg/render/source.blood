@@ -1,0 +1,37 @@
+/// Joins the shader files into one source.
+namespace ichor.render
+
+priv fn include_path(line: str) -> Option<str> {
+    let t = line.trim()
+    if !t.starts_with("#include \"") || !t.ends_with("\"") { return .None }
+    .Some(t[10..t.len() - 1].clone())
+}
+
+priv fn add_file(dir: str, path: str, frame: str, mut seen: Vec<str>, mut out: str) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    for s in seen { if s == path { return } }
+    seen.push(path.clone())
+    out.push("#line 1 \"$path\"\n")
+    let text = std.sys.Fs.read_text(std.path.join(dir, path))?
+    let n: u64 = 0
+    for line in text.split("\n") {
+        n += 1
+        match include_path(line) {
+            .Some(name) => {
+                if name == "frame" { out.push(frame) } else { add_file(dir, name, frame, mut seen, mut out)? }
+                out.push("#line ${n + 1} \"$path\"\n")
+            }
+            .None => {
+                out.push(line)
+                out.push("\n")
+            }
+        }
+    }
+}
+
+/// The source of `path` with its includes in place, each file once. `#include "frame"` stands for the frame block.
+pub fn shader_source(dir: str, path: str, frame: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let seen: Vec<str> = []
+    let out = ""
+    add_file(dir, path, frame, mut seen, mut out)?
+    out
+}

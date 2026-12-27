@@ -1,0 +1,146 @@
+// Light along rays between surfaces.
+
+// A surface that light bounces off. `white` is what it gives back of the light on it, both layers taken as matte.
+struct Bounce { float3 p; float3 ng, n; float3 white; float roughness; uint light; };
+
+float3 matte(float3 diffuse, float3 f0) { return min(diffuse + f0 * 0.8f, float3(0.95f)); }
+
+// From the short form of the triangle, with a single read.
+Bounce rough_bounce(FRAME, float3 origin, float3 dir, Hit h) {
+    Facet f = F.facets[F.first_facet[h.instance] + h.primitive];
+    float4 f0 = unpack_color(f.f0);
+    Bounce b;
+    b.p = origin + dir * h.t;
+    b.ng = unpack_direction(f.normal);
+    // The short forms of things that move are in their own space.
+    if (h.instance >= F.first_mover) b.ng = normalize(instance_normal(F.instances[h.instance], b.ng));
+    if (dot(b.ng, dir) > 0.0f) b.ng = -b.ng;
+    b.n = b.ng;
+    b.white = matte(unpack_color(f.diffuse).rgb, f0.rgb);
+    b.roughness = f0.a;
+    b.light = f.light;
+    return b;
+}
+// With all of its textures, for reflections.
+Bounce sharp_bounce(FRAME, float3 dir, Hit h, float cone) {
+    Footprint fp;
+    fp.width = max(cone * h.t, 1e-4f);
+    fp.dx = fp.dy = float3(0.0f);
+    Surface s = load_surface(F, h, dir, fp);
+    Bounce b;
+    b.p = s.p;
+    b.ng = s.ng;
+    b.n = s.n;
+    b.white = matte(s.diffuse, s.f0);
+    b.roughness = s.roughness;
+    b.light = s.light;
+    return b;
+}
+
+// Sunlight on a white surface over pi, without what is in the way.
+float3 sun_on(FRAME, float3 n) { return float3(F.state[0].sun) * (saturate(dot(n, F.sun_direction)) * INV_PI); }
+
+float3 sun_sample(FRAME, float2 u) {
+    float3 t, b;
+    basis(F.sun_direction, t, b);
+    return to_world(sample_cone(u, cos(SUN_RADIUS)), t, b, F.sun_direction);
+}
+
+float3 sun_shadowed(FRAME, float3 p, float3 n, float3 ng, INOUT(uint) rng) {
+    if (dot(ng, F.sun_direction) <= 0.0f || F.sun_illuminance.x <= 0.0f || !trace_open(F, offset_origin(p, ng), sun_sample(F, random2(rng)), 1e6f)) return float3(0.0f);
+    return sun_on(F, n);
+}
+
+// Light of the scene's lamps on a white surface over pi, from one shadow ray to the best of a few of them.
+float3 lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng) {
+    if (F.light_count == 0u) return float3(0.0f);
+    float total = 0.0f, best = 0.0f;
+    float3 light = float3(0.0f), dir = n;
+    float far_ = 0.0f;
+    for (int i = 0; i < tries; i++) {
+        float chance;
+        Light l = F.lights[pick_light(F, random(rng), chance)];
+        LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, chance);
+        float3 e = s.radiance * (saturate(dot(n, s.dir)) * INV_PI);
+        float target_ = luminance(e);
+        if (s.pdf <= 0.0f || target_ <= 0.0f) continue;
+        float w = target_ / s.pdf;
+        total += w;
+        if (random(rng) * total < w) { best = target_; light = e; dir = s.dir; far_ = s.distance; }
+    }
+    if (best <= 0.0f || !trace_open(F, offset_origin(p, ng), dir, far_ * 0.999f)) return float3(0.0f);
+    return light * (total / (best * float(tries)));
+}
+
+struct Arrival {
+    float3 light;
+    // The point the light comes from, or the direction when it is the sky.
+    float3 p;
+    float3 n;
+    float t;
+    float light_pdf;
+    // Whether the light depends little on the angle that it leaves at.
+    bool matte;
+    bool sky;
+    // Whether the light still has to be found with `explore`, for a surface with this `white`.
+    bool open;
+    float3 white;
+};
+
+float brightest(FRAME) { return 40.0f / max(F.state[0].exposure, 1e-9f); }
+float3 tame(FRAME, float3 c) {
+    float m = max3(c), limit = brightest(F);
+    return m > limit ? c * (limit / m) : c;
+}
+
+// Light at a surface that the cache does not know: a lamp and one more bounce that ends in the cache, and the sun apart.
+float3 explore(FRAME, float3 p, float3 n, INOUT(uint) rng, OUT(float3) sun) {
+    sun = sun_shadowed(F, p, n, n, rng);
+    float3 light = lamps_on(F, p, n, n, 4, rng), t, b, all, sunless;
+    basis(n, t, b);
+    float3 d = to_world(sample_cosine(random2(rng)), t, b, n), origin = offset_origin(p, n);
+    Hit h;
+    if (!trace_bounce(F, origin, d, h)) return light + sky_radiance(F, d);
+    Bounce s2 = rough_bounce(F, origin, d, h);
+    if (s2.light == NO_LIGHT && cache_light(F, s2.p, s2.ng, 1e6f, rng, all, sunless)) light += s2.white * all;
+    return light;
+}
+
+// Follows a ray to the next surface and finds the light that comes back from there. `cone` is the ray's spread.
+Arrival gather(FRAME, float3 origin, float3 dir, float cone, bool sharp, INOUT(uint) rng) {
+    Arrival a;
+    a.light_pdf = 0.0f;
+    a.matte = true;
+    a.open = false;
+    a.white = float3(0.0f);
+    a.n = -dir;
+    Hit h;
+    if (!trace_bounce(F, origin, dir, h)) {
+        a.sky = true;
+        a.p = dir;
+        a.t = 1e6f;
+        a.light = sky_radiance(F, dir);
+        return a;
+    }
+    a.sky = false;
+    a.t = h.t;
+    Bounce s;
+    if (sharp) s = sharp_bounce(F, dir, h, cone);
+    else s = rough_bounce(F, origin, dir, h);
+    a.p = s.p;
+    a.n = s.ng;
+    if (s.light != NO_LIGHT) {
+        Light l = F.lights[s.light];
+        a.light = float3(l.radiance) * F.emission;
+        a.light_pdf = F.aliases[s.light].pdf / max(l.area, 1e-12f);
+        return a;
+    }
+    a.matte = !sharp;
+    float3 all, sunless;
+    bool known = cache_light(F, s.p, s.ng, h.t, rng, all, sunless);
+    a.white = s.white;
+    a.open = !known;
+    a.light = s.white * all;
+    if (known && sharp) a.light = s.white * (sunless + sun_shadowed(F, s.p, s.n, s.ng, rng));
+    return a;
+}

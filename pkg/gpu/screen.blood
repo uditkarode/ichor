@@ -1,0 +1,36 @@
+/// Windows, and what people do in them.
+namespace ichor.gpu
+
+@derive(Copy, Eq) pub struct Window { pub raw: u64, pub layer: u64 }
+
+@derive(Copy) pub struct WindowDesc {
+    /// Points, which can be more than one pixel wide.
+    pub width: u32
+    pub height: u32
+    /// Pixels of the textures that it will show. The window scales them to its size.
+    pub shown_width: u32
+    pub shown_height: u32
+    /// Whether it takes the keyboard from the program in front.
+    pub focus: bool = true
+}
+
+pub enum Input {
+    /// Keys go by the letter they print, or by name: shift, escape, space, tab.
+    Key { name: str, down: bool }
+    /// How far the mouse went, in points.
+    Mouse { x: f32, y: f32 }
+    Click
+    Scroll { by: f32 }
+    Close
+}
+
+pub service Screen {
+    fn open_window(dev: Device, title: str, desc: WindowDesc) -> Window fails { GpuError }
+    /// All input since the last call. The system takes a program for stuck when this is not called often.
+    fn input(w: Window) -> Vec<Input>
+    /// Hides the pointer and keeps it in its place, so the mouse can turn a camera without end.
+    fn grab_mouse(w: Window, yes: bool)
+    /// Shows a `BGRA8` texture of the size that the window was opened for. Waits for the screen when it is behind.
+    fn present(dev: Device, w: Window, t: Texture)
+    fn close_window(w: Window)
+}

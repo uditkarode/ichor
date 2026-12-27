@@ -1,0 +1,396 @@
+/// Puts a scene into graphics memory in the layout of `shaders/core/types.h`.
+namespace ichor.render
+
+pub struct World {
+    pub positions: ichor.gpu.Buffer
+    pub vertices: ichor.gpu.Buffer
+    pub indices: ichor.gpu.Buffer
+    pub instances: ichor.gpu.Buffer
+    pub materials: ichor.gpu.Buffer
+    pub textures: ichor.gpu.Buffer
+    pub light_refs: ichor.gpu.Buffer
+    pub lights: ichor.gpu.Buffer
+    /// A short form of each triangle of each instance, and where those of an instance begin.
+    pub facets: ichor.gpu.Buffer
+    pub first_facet: ichor.gpu.Buffer
+    /// Triangles of each instance.
+    pub facet_counts: Vec<u32>
+    pub aliases: ichor.gpu.Buffer
+    pub placements: ichor.gpu.Buffer
+    /// The first instance of each structure in `accel`. The geometries in it follow in order, and movers have one each.
+    pub groups: ichor.gpu.Buffer
+    pub accel: ichor.gpu.Accel
+    pub instance_count: u32
+    pub triangles: u64
+    pub light_count: u32
+    /// Movers are the last instances, in the order of `ichor.scene.Scene.movers`.
+    pub first_mover: u32
+    pub mover_count: u32
+    /// Where movers were in the last frame.
+    pub before: ichor.gpu.Buffer
+    priv movers: Vec<Mover>
+    /// The first structure in `accel` that belongs to a mover.
+    priv first_group: u64
+    priv texture_list: Vec<ichor.gpu.Texture>
+    priv meshes: Vec<ichor.gpu.Accel>
+}
+
+/// `was` is where it was in the last frame.
+@derive(Copy) priv struct Mover { now: math.Transform, was: math.Transform, mask: u32, shown: bool }
+
+/// Words of an `Instance` in the shaders, and of a placement for the acceleration structure.
+priv const INSTANCE_WORDS: u64 = 16
+priv const LIGHT_WORDS: u64 = 16
+priv const TRANSFORM_WORDS: u64 = 12
+priv const PLACEMENT_WORDS: u64 = 16
+priv const NO_LIGHT: u32 = 0xffff_ffff
+/// Set on a group whose triangles rays may pass.
+priv const HAS_HOLES: u32 = 0x8000_0000
+
+priv fn upload(dev: ichor.gpu.Device, words: [u32]) -> ichor.gpu.Buffer needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let b = ichor.gpu.Gpu.new_buffer(dev, words.len() * 4, .Shared)?
+    ichor.gpu.Gpu.write(b, 0, words)
+    b
+}
+
+priv fn push_vec3(mut out: Vec<u32>, v: math.Vec3) {
+    out.push(v.x.to_bits())
+    out.push(v.y.to_bits())
+    out.push(v.z.to_bits())
+}
+
+priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(materials.len() * 20)
+    for m in materials {
+        push_vec3(mut out, m.base)
+        out.push(m.cutoff.to_bits())
+        push_vec3(mut out, m.specular)
+        out.push(m.roughness.to_bits())
+        push_vec3(mut out, m.emissive)
+        out.push(m.transmission.to_bits())
+        out.push(m.base_texture)
+        out.push(m.specular_texture)
+        out.push(m.normal_texture)
+        out.push(m.emissive_texture)
+        out.push(m.flags)
+        for _ in 0..3 { out.push(0) }
+    }
+    out
+}
+
+priv fn gpu_format(f: ichor.scene.TextureFormat, srgb: bool) -> ichor.gpu.Format {
+    match f {
+        .Bc1 => if srgb { .BC1Srgb } else { .BC1 }
+        .Bc3 => if srgb { .BC3Srgb } else { .BC3 }
+        .Bc4 => .BC4
+        .Bc5 => .BC5
+        .Bc7 => if srgb { .BC7Srgb } else { .BC7 }
+        .Rgba8 => if srgb { .RGBA8Srgb } else { .RGBA8 }
+    }
+}
+
+/// Loads a DDS file without the mips above `limit` pixels.
+priv fn load_texture(dev: ichor.gpu.Device, file: ichor.scene.TextureFile, limit: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, ichor.scene.BadFile } {
+    let bytes = std.sys.Fs.read(file.path)?
+    let h = ichor.scene.read_dds_header(file.path, bytes)?
+    let first: u32 = 0
+    while first + 1 < h.mips && std.num.max(h.width >> first, h.height >> first) > limit { first += 1 }
+    let t = ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc {
+        width: ichor.gpu.mip_size(h.width, first)
+        height: ichor.gpu.mip_size(h.height, first)
+        format: gpu_format(h.format, file.srgb)
+        mips: h.mips - first
+    })?
+    let at = h.data_at
+    for i in 0..h.mips {
+        let n = ichor.scene.mip_bytes(h.format, ichor.gpu.mip_size(h.width, i), ichor.gpu.mip_size(h.height, i))
+        if at + n > bytes.len() { fail ichor.scene.BadFile { path: file.path.clone(), why: "it ends too early" } }
+        if i >= first { ichor.gpu.Gpu.write_texture(t, i - first, bytes[at..at + n]) }
+        at += n
+    }
+    t
+}
+
+/// Instances that stay where they are get merged by what rays do with them, which spares rays the many overlapping boxes of a scene.
+@derive(Copy, Eq) priv enum Kind { Solid, Glass, Holes, Proxy, Decal }
+
+priv const KINDS: [Kind; 5] = [.Solid, .Glass, .Holes, .Proxy, .Decal]
+
+/// As in `shaders/core/types.h`.
+priv fn Kind.mask(k: Kind) -> u32 {
+    match k {
+        .Solid => 1
+        .Glass => 2
+        .Holes => 4
+        .Proxy => 8
+        .Decal => 16
+    }
+}
+
+priv fn Kind.has_holes(k: Kind) -> bool { k == .Holes || k == .Decal }
+
+priv fn kind_of(s: ichor.scene.Scene, mesh: ichor.scene.Mesh) -> Kind {
+    let m = s.materials[mesh.material.to_u64()]
+    if mesh.proxy { return .Proxy }
+    if m.flags & ichor.scene.MATERIAL_GLASS != 0 { return .Glass }
+    if m.flags & ichor.scene.MATERIAL_BLEND != 0 { return .Decal }
+    if m.flags & ichor.scene.MATERIAL_CUTOUT != 0 { return .Holes }
+    .Solid
+}
+
+priv fn push_transform(mut out: Vec<u32>, t: math.Transform) {
+    push_vec3(mut out, t.x_axis)
+    push_vec3(mut out, t.y_axis)
+    push_vec3(mut out, t.z_axis)
+    push_vec3(mut out, t.translation)
+}
+
+/// As `ichor.gpu.Gpu.new_scene_accel` reads it.
+priv fn push_placement(mut out: Vec<u32>, t: math.Transform, mask: u32, mesh: u32) {
+    push_transform(mut out, t)
+    out.push(0)
+    out.push(mask)
+    out.push(0)
+    out.push(mesh)
+}
+
+/// Puts a mover somewhere, for the next frame.
+pub fn World.place(mut w: World, mover: u64, to_world: math.Transform, shown: bool) {
+    if shown && !w.movers[mover].shown { w.movers[mover].was = to_world }
+    w.movers[mover].now = to_world
+    w.movers[mover].shown = shown
+}
+
+/// Hands the movers' places to the graphics card. Call it once before each frame.
+pub fn World.settle(mut w: World) needs { ichor.gpu.Gpu } {
+    if w.movers.len() == 0 { return }
+    let before: Vec<u32> = Vec.with_capacity(w.movers.len() * TRANSFORM_WORDS)
+    for i in 0..w.movers.len() {
+        let m = w.movers[i]
+        push_transform(mut before, m.was)
+        let now: Vec<u32> = Vec.with_capacity(TRANSFORM_WORDS)
+        push_transform(mut now, m.now)
+        ichor.gpu.Gpu.write(w.instances, (w.first_mover.to_u64() + i) * INSTANCE_WORDS * 4, now)
+        let at = (w.first_group + i) * PLACEMENT_WORDS * 4
+        ichor.gpu.Gpu.write(w.placements, at, now)
+        ichor.gpu.Gpu.write(w.placements, at + 52, [if m.shown { m.mask } else { 0 }])
+        w.movers[i].was = m.now
+    }
+    ichor.gpu.Gpu.write(w.before, 0, before)
+}
+
+pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limit: u32, shaders: str) -> World needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed, ichor.scene.BadFile } {
+    let list: Vec<ichor.gpu.Texture> = Vec.with_capacity(s.textures.len())
+    let handles: Vec<u32> = []
+    for f in s.textures {
+        let t = load_texture(dev, f, texture_limit)?
+        handles.push(t.handle.to_u32())
+        handles.push((t.handle >> 32).to_u32())
+        list.push(t)
+    }
+    if handles.len() == 0 { handles.push(0) }
+    let textures = upload(dev, handles)?
+    let materials = upload(dev, material_words(s.materials))?
+    add_proxies(dev, mut s, textures, materials, shaders)?
+    let positions = upload(dev, s.positions)?
+    let indices = upload(dev, s.indices)?
+
+    let order: Vec<u64> = Vec.with_capacity(s.instances.len())
+    let groups: Vec<u32> = []
+    let kinds: Vec<Kind> = []
+    let parts: Vec<u32> = []
+    for k in KINDS {
+        let first = order.len()
+        for n in 0..s.instances.len() {
+            if s.objects[s.instances[n].object.to_u64()].moves { continue }
+            if kind_of(s, s.meshes[s.instances[n].mesh.to_u64()]) == k { order.push(n) }
+        }
+        if order.len() > first {
+            groups.push(first.to_u32() | (if k.has_holes() { HAS_HOLES } else { 0 }))
+            kinds.push(k)
+            parts.push((order.len() - first).to_u32())
+        }
+    }
+
+    // Each mesh that moves gets a structure of its own, which its movers share.
+    let first_mover = order.len()
+    let first_group = groups.len()
+    let movers: Vec<Mover> = []
+    let mover_part: Vec<u32> = []
+    let part_of: Map<u32, u32> = Map.new()
+    let moving_meshes: Vec<u32> = []
+    for i in s.movers() {
+        let instance = s.instances[i.to_u64()]
+        let kind = kind_of(s, s.meshes[instance.mesh.to_u64()])
+        let part = match part_of.get_view(instance.mesh) { .Some(v) => v.to_owned(), .None => parts.len().to_u32() }
+        if part.to_u64() == parts.len() {
+            parts.push(1)
+            moving_meshes.push(instance.mesh)
+            part_of.insert(instance.mesh, part)
+        }
+        groups.push(order.len().to_u32())
+        mover_part.push(part)
+        movers.push(Mover { now: instance.to_world, was: instance.to_world, mask: kind.mask(), shown: true })
+        order.push(i.to_u64())
+    }
+
+    let instances: Vec<u32> = Vec.with_capacity(order.len() * INSTANCE_WORDS)
+    let transforms: Vec<u32> = Vec.with_capacity(order.len() * 12)
+    let refs: Vec<u32> = []
+    for n in 0..order.len() {
+        let i = s.instances[order[n]]
+        let mesh = s.meshes[i.mesh.to_u64()]
+        push_transform(mut transforms, i.to_world)
+        // The short forms of a mover's triangles are made while it stands at the origin.
+        push_transform(mut instances, if n < first_mover { i.to_world } else { math.Transform.IDENTITY })
+        instances.push(mesh.first_index)
+        instances.push(mesh.first_vertex)
+        instances.push(mesh.material)
+        if s.materials[mesh.material.to_u64()].glows() && !mesh.proxy && n < first_mover {
+            instances.push((refs.len() / 2).to_u32())
+            for p in 0..mesh.triangles {
+                refs.push(n.to_u32())
+                refs.push(p)
+            }
+        } else {
+            instances.push(NO_LIGHT)
+        }
+    }
+
+    let facet_counts: Vec<u32> = Vec.with_capacity(order.len())
+    let first_facet: Vec<u32> = Vec.with_capacity(order.len())
+    let facet_total: u32 = 0
+    for n in order {
+        let triangles = s.meshes[s.instances[n].mesh.to_u64()].triangles
+        first_facet.push(facet_total)
+        facet_counts.push(triangles)
+        facet_total += triangles
+    }
+    let transform_buffer = upload(dev, transforms)?
+    let geometries: Vec<ichor.gpu.TriangleGeometry> = Vec.with_capacity(order.len())
+    for n in 0..first_mover {
+        let mesh = s.meshes[s.instances[order[n]].mesh.to_u64()]
+        geometries.push(ichor.gpu.TriangleGeometry {
+            positions
+            first_vertex: mesh.first_vertex
+            indices
+            first_index: mesh.first_index
+            triangles: mesh.triangles
+            opaque: !kind_of(s, mesh).has_holes()
+            transforms: transform_buffer
+            transform: n.to_u32()
+        })
+    }
+    for m in moving_meshes {
+        let mesh = s.meshes[m.to_u64()]
+        geometries.push(ichor.gpu.TriangleGeometry { positions, first_vertex: mesh.first_vertex, indices, first_index: mesh.first_index, triangles: mesh.triangles, opaque: true })
+    }
+    let meshes = ichor.gpu.Gpu.build_meshes(dev, geometries, parts)?
+    ichor.gpu.Gpu.free_buffer(dev, transform_buffer)
+
+    let placements: Vec<u32> = []
+    for g in 0..kinds.len() {
+        push_placement(mut placements, math.Transform.IDENTITY, kinds[g].mask(), g.to_u32())
+    }
+    for i in 0..movers.len() { push_placement(mut placements, movers[i].now, movers[i].mask, mover_part[i]) }
+    let light_count = (refs.len() / 2).to_u32()
+    if refs.len() == 0 { refs.push(0) }
+    let placed = upload(dev, placements)?
+    World {
+        positions
+        vertices: upload(dev, s.attributes)?
+        indices
+        instances: upload(dev, instances)?
+        materials
+        textures
+        light_refs: upload(dev, refs)?
+        lights: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * LIGHT_WORDS * 4, .Shared)?
+        facets: ichor.gpu.Gpu.new_buffer(dev, facet_total.to_u64() * 16, .Private)?
+        first_facet: upload(dev, first_facet)?
+        facet_counts
+        aliases: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * 16, .Shared)?
+        placements: placed
+        groups: upload(dev, groups)?
+        accel: ichor.gpu.Gpu.new_scene_accel(dev, meshes, placed, groups.len().to_u32())?
+        instance_count: s.instances.len().to_u32()
+        triangles: s.triangle_count()
+        light_count
+        first_mover: first_mover.to_u32()
+        mover_count: movers.len().to_u32()
+        before: ichor.gpu.Gpu.new_buffer(dev, std.num.max(movers.len(), 1) * TRANSFORM_WORDS * 4, .Shared)?
+        movers
+        first_group
+        texture_list: list
+        meshes
+    }
+}
+
+/// Fills the table that picks lights by power, once the graphics card has worked out their colors.
+pub fn World.weigh_lights(w: World) needs { ichor.gpu.Gpu } {
+    let n = w.light_count.to_u64()
+    if n == 0 { return }
+    let words: Vec<u32> = std.Vec.filled(n * LIGHT_WORDS, 0u32)
+    ichor.gpu.Gpu.read(w.lights, 0, mut words)
+    let power: Vec<f64> = Vec.with_capacity(n)
+    for i in 0..n {
+        let at = i * LIGHT_WORDS
+        let r = f32.from_bits(words[at + 12])
+        let g = f32.from_bits(words[at + 13])
+        let b = f32.from_bits(words[at + 14])
+        let p = (r * 0.2126 + g * 0.7152 + b * 0.0722) * f32.from_bits(words[at + 3])
+        power.push(if p > 0.0 && p < 1.0e30 { p.to_f64() } else { 0.0 })
+    }
+    ichor.gpu.Gpu.write(w.aliases, 0, alias_table(power))
+}
+
+/// Vose 1991. Four words for each entry: the chance to keep it, the other entry, and the share of both.
+pub fn alias_table(weights: [f64]) -> Vec<u32> {
+    let n = weights.len()
+    let total: f64 = 0.0
+    for w in weights { total += w }
+    let share: Vec<f64> = Vec.with_capacity(n)
+    let scaled: Vec<f64> = Vec.with_capacity(n)
+    let small: Vec<u64> = []
+    let large: Vec<u64> = []
+    for i in 0..n {
+        let s = if total > 0.0 { weights[i] / total } else { 1.0 / n.to_f64() }
+        share.push(s)
+        scaled.push(s * n.to_f64())
+        if scaled[i] < 1.0 { small.push(i) } else { large.push(i) }
+    }
+    let keep: Vec<f64> = std.Vec.filled(n, 1.0f64)
+    let other: Vec<u64> = [i for i in 0..n]
+    while small.len() > 0 && large.len() > 0 {
+        let a = small[small.len() - 1]
+        let b = large[large.len() - 1]
+        small.truncate(small.len() - 1)
+        keep[a] = scaled[a]
+        other[a] = b
+        scaled[b] = scaled[b] - (1.0 - scaled[a])
+        if scaled[b] < 1.0 {
+            large.truncate(large.len() - 1)
+            small.push(b)
+        }
+    }
+    let out: Vec<u32> = Vec.with_capacity(n * 4)
+    for i in 0..n {
+        out.push(keep[i].to_f32().to_bits())
+        out.push(other[i].to_u32())
+        out.push(share[i].to_f32().to_bits())
+        out.push(share[other[i]].to_f32().to_bits())
+    }
+    out
+}
+
+test "the alias table gives every entry its share" {
+    let weights: [f64; 4] = [1.0, 0.0, 5.0, 2.0]
+    let t = alias_table(weights)
+    let got: Vec<f64> = std.Vec.filled(4, 0.0f64)
+    for i in 0..4 {
+        let keep = f32.from_bits(t[i * 4]).to_f64()
+        got[i] = got[i] + keep / 4.0
+        let o = t[i * 4 + 1].to_u64()
+        got[o] = got[o] + (1.0 - keep) / 4.0
+    }
+    for i in 0..4 { assert (got[i] - weights[i] / 8.0).abs() < 1.0e-6 }
+}

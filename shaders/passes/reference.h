@@ -1,0 +1,122 @@
+// A slow path tracer without shortcuts. Its average over many frames is the truth that the fast one is measured against.
+#define REFERENCE_BOUNCES 12
+
+float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
+    float3 light = float3(0.0f), through = float3(1.0f);
+    Ray r;
+    r.origin = F.camera_position;
+    r.dir = camera_direction(F, at, F.size_out);
+    r.t_min = 0.0f;
+    r.t_max = 1e6f;
+    // The chance with which the last bounce picked this ray, or zero when only it could have.
+    float chosen = 0.0f, cone = 0.0f, spread = F.pixel_angle;
+    bool primary = true;
+    int panes = 0;
+    for (int bounce = 0; bounce < REFERENCE_BOUNCES; ) {
+        Hit h;
+        if (!trace_closest(F, r, MASK_SOLID | MASK_GLASS | MASK_HOLES | (bounce == 0 ? MASK_DECAL : 0u), rng, h)) {
+            if (primary) {
+                float passes;
+                light += fog_light(F, r.origin, r.dir, FOG_REACH, rng, passes);
+                through *= passes;
+            }
+            light += through * sky_radiance(F, r.dir);
+            if (chosen == 0.0f) light += through * min(sun_disk(F, r.dir) * (float3(F.state[0].sun) / max(F.sun_illuminance, float3(1e-6f))), float3(60000.0f));
+            break;
+        }
+        cone += spread * h.t;
+        // The fog's light from all around comes out of the cache, as in the fast picture.
+        if (primary) {
+            float passes;
+            light += through * fog_light(F, r.origin, r.dir, h.t, rng, passes);
+            through *= passes;
+        }
+        Footprint fp;
+        if (primary) fp = pixel_footprint(F, r.dir, hit_normal(F, h), h.t);
+        else { fp.width = max(cone, 1e-5f); fp.dx = fp.dy = float3(0.0f); }
+        Surface s = load_surface(F, h, r.dir, fp);
+        float3 v = -r.dir;
+
+        if ((s.flags & MATERIAL_GLASS) != 0u) {
+            // A thin pane reflects at both of its faces.
+            float c = saturate(dot(s.n, v)), one = fresnel_dielectric(c, 1.5f), both = 2.0f * one / (1.0f + one);
+            if (random(rng) < both) {
+                r.dir = reflect(r.dir, s.n);
+                r.origin = offset_origin(s.p, s.ng);
+                primary = false;
+                chosen = 0.0f;
+            } else {
+                through *= s.tint;
+                r.origin = offset_origin(s.p, -s.ng);
+            }
+            if (++panes > 16) break;
+            continue;
+        }
+
+        if (bounce == 0) soak(F, s);
+        if (s.light != NO_LIGHT) {
+            float w = 1.0f;
+            if (chosen > 0.0f) {
+                Light l = F.lights[s.light];
+                w = mis(chosen, light_from(F, l, s.p - r.origin, F.aliases[s.light].pdf).pdf);
+            }
+            light += through * s.emissive * w;
+        }
+
+        Brdf m = surface_brdf(s, v);
+        float3 out_ = offset_origin(s.p, s.ng);
+        float pdf;
+        if (F.sun_illuminance.x > 0.0f) {
+            float3 t, b;
+            basis(F.sun_direction, t, b);
+            float3 d = to_world(sample_cone(random2(rng), cos(SUN_RADIUS)), t, b, F.sun_direction);
+            float3 f = brdf_eval(m, v, d, pdf);
+            if (max3(f) > 0.0f && trace_visible(F, dot(d, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng), d, 1e6f, rng)) light += through * f * float3(F.state[0].sun);
+        }
+        if (F.light_count > 0u) {
+            float chance;
+            uint i = pick_light(F, random(rng), chance);
+            Light l = F.lights[i];
+            LightSample ls = light_from(F, l, light_point(l, random2(rng)) - s.p, chance);
+            float3 f = brdf_eval(m, v, ls.dir, pdf);
+            if (ls.pdf > 0.0f && max3(f) > 0.0f) {
+                if (trace_visible(F, dot(ls.dir, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng), ls.dir, ls.distance * 0.999f, rng))
+                    light += through * f * ls.radiance / ls.pdf * mis(ls.pdf, pdf);
+            }
+        }
+
+        bool specular;
+        float3 l, u = float3(random2(rng), random(rng));
+        float3 f = brdf_sample(m, v, u, random(rng), l, pdf, specular);
+        if (max3(f) <= 0.0f) break;
+        bool below = dot(l, s.ng) <= 0.0f;
+        if (below && (s.flags & MATERIAL_FOLIAGE) == 0u) break;
+        through *= f;
+        r.origin = below ? offset_origin(s.p, -s.ng) : out_;
+        r.dir = l;
+        chosen = pdf;
+        spread = max(spread, specular ? s.roughness * s.roughness * 0.5f : 0.3f);
+        primary = false;
+        bounce++;
+        if (bounce > 3) {
+            float live = min(0.95f, max3(through));
+            if (random(rng) > live) break;
+            through /= live;
+        }
+    }
+    return finite_or_zero(light);
+}
+
+KERNEL(reference) {
+    uint rng = random_seed(px, F.sample_index, 77u);
+    // A tent over two pixels.
+    float2 u = random2(rng) * 2.0f;
+    float2 tent = float2(u.x < 1.0f ? sqrt(u.x) - 1.0f : 1.0f - sqrt(2.0f - u.x), u.y < 1.0f ? sqrt(u.y) - 1.0f : 1.0f - sqrt(2.0f - u.y));
+    float3 c = reference_path(F, float2(px) + 0.5f + tent, rng);
+    float4 before = F.sample_index == 0u ? float4(0.0f) : tex_read(F.accumulated, px);
+    tex_write(F.accumulated, px, before + float4(c, 1.0f));
+}
+KERNEL(reference_resolve) {
+    float4 c = tex_read(F.accumulated, px);
+    tex_write(F.linear_out, px, float4(min(c.rgb / max(c.a, 1.0f), float3(60000.0f)), 1.0f));
+}

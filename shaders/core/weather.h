@@ -1,0 +1,80 @@
+// Fog near the ground, and rain on it.
+
+#define FOG_HEIGHT 25.0f
+#define FOG_REACH 400.0f
+#define FOG_FORWARD 0.55f
+
+// The fog along a ray up to `t`: its density at the origin, and how fast it thins out along the way.
+struct FogRay { float density; float thinning; float depth; };
+
+FogRay fog_ray(FRAME, float3 origin, float3 dir, float t) {
+    FogRay r;
+    r.density = F.fog * exp(-max(origin.y, 0.0f) / FOG_HEIGHT);
+    r.thinning = dir.y / FOG_HEIGHT;
+    float x = clamp(r.thinning * t, -8.0f, 60.0f);
+    r.depth = abs(x) < 1e-3f ? r.density * t : r.density * (1.0f - exp(-x)) / r.thinning;
+    return r;
+}
+// Where the fog has reached the optical depth `depth`.
+float fog_distance(FogRay r, float depth) {
+    float x = depth * r.thinning / max(r.density, 1e-9f);
+    return abs(x) < 1e-3f ? depth / max(r.density, 1e-9f) : -log(max(1.0f - x, 1e-6f)) / r.thinning;
+}
+
+// Light that the fog up to `t` sends back along the ray, from one point in it. `through` is what still passes.
+float3 fog_light(FRAME, float3 origin, float3 dir, float t, INOUT(uint) rng, OUT(float) through) {
+    FogRay r = fog_ray(F, origin, dir, min(t, FOG_REACH));
+    through = exp(-r.depth);
+    float gone = 1.0f - through;
+    if (gone < 1e-5f) return float3(0.0f);
+    float3 p = origin + dir * fog_distance(r, -log(1.0f - random(rng) * gone)), light = float3(0.0f);
+    if (F.sun_illuminance.x > 0.0f && F.sun_direction.y > -0.02f) {
+        float3 d = sun_sample(F, random2(rng));
+        if (trace_open(F, p, d, 1e6f)) light += float3(F.state[0].sun) * phase_mie(dot(dir, d), FOG_FORWARD);
+    }
+
+    float total = 0.0f, best = 0.0f, far_ = 0.0f;
+    float3 lamp = float3(0.0f), to = dir;
+    for (int i = 0; i < 6 && F.light_count > 0u; i++) {
+        float chance;
+        Light l = F.lights[pick_light(F, random(rng), chance)];
+        LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, chance);
+        if (s.pdf <= 0.0f) continue;
+        float3 e = s.radiance * phase_mie(dot(dir, s.dir), FOG_FORWARD);
+        float target_ = luminance(e), w = target_ / s.pdf;
+        total += w;
+        if (random(rng) * total < w) { best = target_; lamp = e; to = s.dir; far_ = s.distance; }
+    }
+    if (best > 0.0f && trace_open(F, p, to, far_ * 0.999f)) light += tame(F, lamp * (total / (best * 6.0f)));
+
+    // Light from all around, from the sky or out of the cache.
+    float z = 1.0f - 2.0f * random(rng), s = sqrt(max(0.0f, 1.0f - z * z)), phi = TAU * random(rng);
+    float3 d = float3(s * cos(phi), z, s * sin(phi)), all, sunless;
+    Hit h;
+    if (!trace_bounce(F, p, d, h)) light += sky_radiance(F, d);
+    else {
+        Bounce b = rough_bounce(F, p, d, h);
+        if (b.light == NO_LIGHT && cache_light(F, b.p, b.ng, 1e6f, rng, all, sunless)) light += b.white * all;
+    }
+    return light * gone;
+}
+
+float lattice(int2 p) { return float(hash1(uint(p.x) * 73856093u ^ uint(p.y) * 19349663u) >> 8) * (1.0f / 16777216.0f); }
+float value_noise(float2 p) {
+    float2 f = floor(p), u = p - f;
+    int2 i = int2(f);
+    u = u * u * (3.0f - 2.0f * u);
+    return mix(mix(lattice(i), lattice(i + int2(1, 0)), u.x), mix(lattice(i + int2(0, 1)), lattice(i + int2(1, 1)), u.x), u.y);
+}
+
+// Rain makes what lies under the open sky darker and smoother, and fills hollows with water.
+void soak(FRAME, INOUT(Surface) s) {
+    if (F.wet <= 0.0f || s.ng.y < 0.3f || (s.flags & MATERIAL_FOLIAGE) != 0u) return;
+    if (!trace_open(F, offset_origin(s.p, s.ng), float3(0.0f, 1.0f, 0.0f), 100.0f)) return;
+    float n = value_noise(s.p.xz * 0.45f) * 0.6f + value_noise(s.p.xz * 1.3f + 17.0f) * 0.3f + value_noise(s.p.xz * 5.0f + 31.0f) * 0.1f;
+    float pool = smoothstep(0.0f, 0.06f, n - 1.0f + F.wet * 0.62f) * smoothstep(0.9f, 0.97f, s.ng.y);
+    s.diffuse *= mix(mix(1.0f, 0.6f, F.wet), 0.4f, pool);
+    s.roughness = mix(mix(s.roughness, max(s.roughness * 0.45f, 0.08f), F.wet), 0.03f, pool);
+    s.f0 = mix(s.f0, float3(0.025f), max(pool, F.wet * 0.5f));
+    s.n = normalize(mix(s.n, s.ng, pool * 0.985f));
+}

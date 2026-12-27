@@ -1,0 +1,106 @@
+/// The frame block: what every shader of a frame reads.
+///
+/// One list of calls gives both the values and the declaration of the struct that the shaders see, so the two agree by
+/// construction.
+namespace ichor.render
+
+pub struct Block {
+    priv words: Vec<u32>
+    priv fields: str
+    /// Whether to write the declaration too.
+    priv describe: bool
+}
+
+pub fn Block.new(describe: bool) -> Block { Block { words: Vec.with_capacity(512), fields: "", describe } }
+
+priv fn Block.field(mut b: Block, kind: str, name: str, align: u64) {
+    while b.words.len() % align != 0 { b.pad() }
+    if b.describe { b.fields.push("    $kind $name;\n") }
+}
+
+/// Metal aligns fields by itself. `PAD` stands for a word in languages that pack them.
+priv fn Block.pad(mut b: Block) {
+    if b.describe { b.fields.push("    PAD(pad${b.words.len()})\n") }
+    b.words.push(0)
+}
+
+priv fn Block.long(mut b: Block, v: u64) {
+    b.words.push(v.to_u32())
+    b.words.push((v >> 32).to_u32())
+}
+
+pub fn Block.float(mut b: Block, name: str, v: f32) {
+    b.field("float", name, 1)
+    b.words.push(v.to_bits())
+}
+
+pub fn Block.uint(mut b: Block, name: str, v: u32) {
+    b.field("uint", name, 1)
+    b.words.push(v)
+}
+
+pub fn Block.float2(mut b: Block, name: str, x: f32, y: f32) {
+    b.field("float2", name, 2)
+    b.words.push(x.to_bits())
+    b.words.push(y.to_bits())
+}
+
+pub fn Block.float3(mut b: Block, name: str, v: math.Vec3) {
+    b.field("float3", name, 4)
+    b.words.push(v.x.to_bits())
+    b.words.push(v.y.to_bits())
+    b.words.push(v.z.to_bits())
+    b.pad()
+}
+
+pub fn Block.matrix(mut b: Block, name: str, m: [f32; 16]) {
+    b.field("float4x4", name, 4)
+    for v in m { b.words.push(v.to_bits()) }
+}
+
+/// Elements of `kind` that shaders read and write.
+pub fn Block.buffer(mut b: Block, kind: str, name: str, v: ichor.gpu.Buffer) {
+    b.field("DEVICE_PTR($kind)", name, 2)
+    b.long(v.address)
+}
+
+/// A texture for sampling and reading.
+pub fn Block.texture(mut b: Block, name: str, t: ichor.gpu.Texture) {
+    b.field("TEXTURE", name, 2)
+    b.long(t.handle)
+}
+
+/// A texture for writing.
+pub fn Block.image(mut b: Block, name: str, t: ichor.gpu.Texture) {
+    b.field("IMAGE", name, 2)
+    b.long(t.handle)
+}
+
+/// A texture that is read and written in the same pass.
+pub fn Block.read_write(mut b: Block, name: str, t: ichor.gpu.Texture) {
+    b.field("IMAGE_RW", name, 2)
+    b.long(t.handle)
+}
+
+pub fn Block.accel(mut b: Block, name: str, a: ichor.gpu.Accel) {
+    b.field("ACCEL", name, 2)
+    b.long(a.handle)
+}
+
+pub fn Block.declaration(b: Block) -> str { "struct Frame {\n${b.fields}};\n" }
+
+pub fn Block.view_words(b: Block) -> [u32] from { b } { b.words.view_of() }
+
+test "fields land on their alignment" {
+    let b = Block.new(true)
+    b.uint("a", 1)
+    b.float3("b", math.Vec3.new(1.0, 2.0, 3.0))
+    b.float("c", 4.0)
+    b.float2("d", 5.0, 6.0)
+    let w = b.view_words()
+    assert w.len() == 12
+    assert w[4] == (1.0f32).to_bits()
+    assert w[8] == (4.0f32).to_bits()
+    assert w[10] == (5.0f32).to_bits()
+    assert b.declaration() == "struct Frame {\n    uint a;\n    PAD(pad1)\n    PAD(pad2)\n    PAD(pad3)\n    float3 b;\n    PAD(pad7)\n    float c;\n    PAD(pad9)\n    float2 d;\n};\n"
+}

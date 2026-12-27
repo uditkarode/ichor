@@ -1,0 +1,154 @@
+/// The things a scene is made of, each out of one or more instances, and simple shapes to add to it.
+namespace ichor.scene
+
+pub struct Object {
+    pub name: str
+    /// Whether it can move. The others are merged into the scenery.
+    pub moves: bool = false
+}
+
+/// Adds an object without parts and returns its index.
+pub fn Scene.add_object(mut s: Scene, name: str, moves: bool) -> u32 {
+    s.objects.push(Object { name: name.clone(), moves })
+    (s.objects.len() - 1).to_u32()
+}
+
+/// The instances that can move, in the order that everyone counts them in.
+pub fn Scene.movers(s: Scene) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for i in 0..s.instances.len() { if s.objects[s.instances[i].object.to_u64()].moves { out.push(i.to_u32()) } }
+    out
+}
+
+/// The box around an instance in the world.
+pub fn Scene.bounds(s: Scene, instance: Instance) -> math.Aabb {
+    let b = s.meshes[instance.mesh.to_u64()].bounds
+    let first = instance.to_world.transform_point3(b.min)
+    let out = math.Aabb.new(first, first)
+    for i in 1..8 {
+        out = out.expand(instance.to_world.transform_point3(math.Vec3.new(
+            if i & 1 != 0 { b.max.x } else { b.min.x }
+            if i & 2 != 0 { b.max.y } else { b.min.y }
+            if i & 4 != 0 { b.max.z } else { b.min.z }
+        )))
+    }
+    out
+}
+
+/// Lets objects move whose name begins, or the name of a material of theirs ends, with one of `words`. Those that glow, have
+/// holes, or are larger than `largest` meters stay where they are. Returns how many can move.
+pub fn Scene.loosen(mut s: Scene, words: [str], largest: f32) -> u64 {
+    let named: Vec<bool> = std.Vec.filled(s.objects.len(), false)
+    let fixed: Vec<bool> = std.Vec.filled(s.objects.len(), false)
+    let boxes: Vec<Option<math.Aabb>> = [.None for _ in 0..s.objects.len()]
+    for i in s.instances {
+        let o = i.object.to_u64()
+        let m = s.meshes[i.mesh.to_u64()].material.to_u64()
+        if s.materials[m].glows() || s.materials[m].flags & (MATERIAL_CUTOUT | MATERIAL_BLEND) != 0 { fixed[o] = true }
+        for w in words { if s.objects[o].name.starts_with(w) || s.material_names[m].ends_with(w) { named[o] = true } }
+        let b = s.bounds(i)
+        boxes[o] = .Some(match boxes[o] { .Some(a) => a.expand(b.min).expand(b.max), .None => b })
+    }
+    let count: u64 = 0
+    for o in 0..s.objects.len() {
+        let .Some(b) = boxes[o] else { continue }
+        let size = b.max.sub(b.min)
+        if named[o] && !fixed[o] && std.f32.max(std.f32.max(size.x, size.y), size.z) <= largest {
+            s.objects[o].moves = true
+            count += 1
+        }
+    }
+    count
+}
+
+pub fn Scene.add_material(mut s: Scene, name: str, m: Material) -> u32 {
+    s.materials.push(m)
+    s.material_names.push(name.clone())
+    (s.materials.len() - 1).to_u32()
+}
+
+priv fn Scene.end_mesh(mut s: Scene, first_vertex: u64, first_index: u64, material: u32, half: math.Vec3) -> u32 {
+    s.meshes.push(Mesh {
+        first_vertex: first_vertex.to_u32()
+        vertices: (s.vertex_count() - first_vertex).to_u32()
+        first_index: first_index.to_u32()
+        triangles: ((s.indices.len() - first_index) / 3).to_u32()
+        material
+        bounds: math.Aabb.new(half.scale(-1.0), half)
+    })
+    (s.meshes.len() - 1).to_u32()
+}
+
+/// Adds a mesh of a ball and returns its index.
+pub fn Scene.add_ball(mut s: Scene, radius: f32, material: u32) -> u32 {
+    let first_vertex = s.vertex_count()
+    let first_index = s.indices.len()
+    let rows: u32 = 24
+    let columns: u32 = 48
+    for r in 0..rows + 1 {
+        let v = r.to_f32() / rows.to_f32()
+        let a = v * std.f32.PI
+        for c in 0..columns + 1 {
+            let u = c.to_f32() / columns.to_f32()
+            let b = u * 2.0 * std.f32.PI
+            let n = math.Vec3.new(std.f32.sin(a) * std.f32.cos(b), std.f32.cos(a), std.f32.sin(a) * std.f32.sin(b))
+            s.add_vertex(n.scale(radius), n, math.Vec3.new(-std.f32.sin(b), 0.0, std.f32.cos(b)), 1.0, u, v)
+        }
+    }
+    let wide = columns + 1
+    for r in 0..rows {
+        for c in 0..columns {
+            let a = r * wide + c
+            for i in [a, a + 1, a + wide, a + 1, a + wide + 1, a + wide] { s.indices.push(i) }
+        }
+    }
+    s.end_mesh(first_vertex, first_index, material, math.Vec3.splat(radius))
+}
+
+/// Adds a mesh of a box and returns its index.
+pub fn Scene.add_box(mut s: Scene, half: math.Vec3, material: u32) -> u32 {
+    let first_vertex = s.vertex_count()
+    let first_index = s.indices.len()
+    let axes: [math.Vec3; 3] = [math.Vec3.X, math.Vec3.Y, math.Vec3.Z]
+    for side in 0..6 {
+        let n = axes[side / 2].scale(if side % 2 == 0 { 1.0 } else { -1.0 })
+        let t = axes[(side / 2 + 1) % 3]
+        let b = n.cross(t)
+        let at = (s.vertex_count() - first_vertex).to_u32()
+        for k in 0..4 {
+            let x: f32 = if k == 1 || k == 2 { 1.0 } else { -1.0 }
+            let y: f32 = if k >= 2 { 1.0 } else { -1.0 }
+            let p = n.add(t.scale(x)).add(b.scale(y))
+            s.add_vertex(math.Vec3.new(p.x * half.x, p.y * half.y, p.z * half.z), n, t, 1.0, x * 0.5 + 0.5, y * 0.5 + 0.5)
+        }
+        for i in [at, at + 1, at + 2, at, at + 2, at + 3] { s.indices.push(i) }
+    }
+    s.end_mesh(first_vertex, first_index, material, half)
+}
+
+test "only named, plain and small objects come loose" {
+    let s = Scene.new()
+    let wood = s.add_material("a1_wood", Material {})
+    let leaf = s.add_material("a2_wood", Material { flags: MATERIAL_CUTOUT })
+    let stone = s.add_material("stone", Material {})
+    let sizes: [f32; 4] = [0.5, 0.5, 0.5, 5.0]
+    let materials: [u32; 4] = [wood, leaf, stone, wood]
+    for i in 0..4 {
+        let mesh = s.add_box(math.Vec3.splat(sizes[i]), materials[i])
+        let object = s.add_object("thing", false)
+        s.instances.push(Instance { mesh, object, to_world: math.Transform.IDENTITY })
+    }
+    assert s.loosen(["wood"], 2.0) == 1
+    assert s.movers() == [0u32]
+}
+
+test "a box has its corners where its size says" {
+    let s = Scene.new()
+    let m = s.add_material("m", Material {})
+    let mesh = s.add_box(math.Vec3.new(1.0, 2.0, 3.0), m)
+    assert s.meshes[mesh.to_u64()].triangles == 12
+    let object = s.add_object("box", true)
+    let b = s.bounds(Instance { mesh, object, to_world: math.Transform.from_translation(math.Vec3.new(10.0, 0.0, 0.0)) })
+    assert b.min == math.Vec3.new(9.0, -2.0, -3.0)
+    assert b.max == math.Vec3.new(11.0, 2.0, 3.0)
+}

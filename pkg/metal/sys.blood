@@ -1,0 +1,222 @@
+/// The messages and functions of Metal, MetalFX and AppKit that the engine sends, checked by the compiler.
+namespace ichor.metal
+
+/// Any Objective-C object. Copying it does not retain the object.
+@derive(Copy, Eq) @repr(transparent) pub struct Obj { priv raw: u64 }
+@derive(Copy) @repr(transparent) pub struct Cls { priv raw: u64 }
+@derive(Copy) @repr(C) pub struct Size3 { pub w: u64, pub h: u64, pub d: u64 }
+@derive(Copy) @repr(C) pub struct Origin3 { pub x: u64, pub y: u64, pub z: u64 }
+@derive(Copy) @repr(C) pub struct Region { pub origin: Origin3, pub size: Size3 }
+@derive(Copy) @repr(C) pub struct Range { pub at: u64, pub len: u64 }
+@derive(Copy) @repr(C) pub struct AccelSizes { pub structure: u64, pub scratch: u64, pub refit: u64 }
+@derive(Copy) @repr(C) pub struct Point { pub x: f64, pub y: f64 }
+@derive(Copy) @repr(C) pub struct Extent { pub w: f64, pub h: f64 }
+@derive(Copy) @repr(C) pub struct Rect { pub at: Point, pub size: Extent }
+@derive(Copy) @repr(C) pub struct Mat4 { pub a: simd<f32, 4>, pub b: simd<f32, 4>, pub c: simd<f32, 4>, pub d: simd<f32, 4> }
+
+priv fn obj(raw: u64) -> Obj { Obj { raw } }
+
+pub shareable extern service Mtl {
+    fn create_device() -> Option<Obj> = "MTLCreateSystemDefaultDevice"
+    fn pool_push() -> u64 = "objc_autoreleasePoolPush"
+    fn pool_pop(token: u64) = "objc_autoreleasePoolPop"
+    fn retain(o: Obj) -> Obj = "objc_retain"
+    fn release(o: Obj) = "objc_release"
+    fn hold_pointer(follow: bool) -> i32 = "CGAssociateMouseAndMouseCursorPosition"
+    fn hide_pointer(display: u32) -> i32 = "CGDisplayHideCursor"
+    fn show_pointer(display: u32) -> i32 = "CGDisplayShowCursor"
+    fn put_words(to: u64, @ptr from_: [u32], bytes: u64) -> u64 = "memcpy"
+    fn put_bytes(to: u64, @ptr from_: [u8], bytes: u64) -> u64 = "memcpy"
+    fn get_words(@ptr mut to: [u32], from_: u64, bytes: u64) -> u64 = "memcpy"
+    fn get_doubles(@ptr mut to: [u64], from_: u64, bytes: u64) -> u64 = "memcpy"
+
+    @objc_class("NSString") fn c_string() -> Cls
+    @objc_class("NSMutableArray") fn c_array() -> Cls
+    @objc_class("MTLCompileOptions") fn c_compile_options() -> Cls
+    @objc_class("MTLPrimitiveAccelerationStructureDescriptor") fn c_mesh_desc() -> Cls
+    @objc_class("MTLAccelerationStructureTriangleGeometryDescriptor") fn c_triangles() -> Cls
+    @objc_class("MTLInstanceAccelerationStructureDescriptor") fn c_scene_desc() -> Cls
+    @objc_class("MTLTextureDescriptor") fn c_texture_desc() -> Cls
+    @objc_class("MTLResidencySetDescriptor") fn c_residency_desc() -> Cls
+    @objc_class("MTLComputePassDescriptor") fn c_pass_desc() -> Cls
+    @objc_class("MTLCounterSampleBufferDescriptor") fn c_counter_desc() -> Cls
+    @objc_class("MTLFXTemporalDenoisedScalerDescriptor") fn c_denoiser_desc() -> Cls
+    @objc_class("NSApplication") fn c_app() -> Cls
+    @objc_class("NSWindow") fn c_window() -> Cls
+    @objc_class("CAMetalLayer") fn c_layer() -> Cls
+    @objc_class("NSDate") fn c_date() -> Cls
+    @objc("new") fn new(c: Cls) -> Obj
+    @objc("alloc") fn alloc(c: Cls) -> Obj
+    @objc("stringWithUTF8String:") fn string(c: Cls, s: std.ffi.CStr) -> Obj
+    @objc("UTF8String") fn utf8(s: Obj) -> std.ffi.CStr
+    @objc("addObject:") fn array_add(a: Obj, o: Obj)
+    @objc("objectAtIndex:") fn array_at(a: Obj, i: u64) -> Obj
+    @objc("count") fn array_len(a: Obj) -> u64
+    @objc("name") fn name(o: Obj) -> Obj
+    @objc("localizedDescription") fn describe(o: Obj) -> Obj
+    @objc("setLabel:") fn set_label(o: Obj, name: Obj)
+    @objc("supportsRaytracing") fn supports_ray_tracing(d: Obj) -> bool
+    @objc("newCommandQueueWithMaxCommandBufferCount:") fn new_queue(d: Obj, n: u64) -> Obj
+    @objc("newResidencySetWithDescriptor:error:") fn new_residency(d: Obj, desc: Obj, mut err: Option<Obj>) -> Option<Obj>
+    @objc("setInitialCapacity:") fn set_initial_capacity(o: Obj, n: u64)
+    @objc("addAllocation:") fn residency_add(s: Obj, o: Obj)
+    @objc("removeAllocation:") fn residency_remove(s: Obj, o: Obj)
+    @objc("addResidencySet:") fn queue_residency(q: Obj, s: Obj)
+    @objc("commit") fn commit(o: Obj)
+    @objc("newFence") fn new_fence(d: Obj) -> Obj
+    @objc("newBufferWithLength:options:") fn new_buffer(d: Obj, n: u64, options: u64) -> Option<Obj>
+    @objc("contents") fn contents(b: Obj) -> u64
+    @objc("gpuAddress") fn address(b: Obj) -> u64
+    @objc("gpuResourceID") fn handle(o: Obj) -> u64
+    @objc("texture2DDescriptorWithPixelFormat:width:height:mipmapped:") fn texture_desc(c: Cls, f: u64, w: u64, h: u64, mips: bool) -> Obj
+    @objc("setMipmapLevelCount:") fn set_mips(o: Obj, n: u64)
+    @objc("setUsage:") fn set_usage(o: Obj, n: u64)
+    @objc("setStorageMode:") fn set_storage(o: Obj, n: u64)
+    @objc("newTextureWithDescriptor:") fn new_texture(d: Obj, desc: Obj) -> Option<Obj>
+    @objc("replaceRegion:mipmapLevel:withBytes:bytesPerRow:") fn texture_put(t: Obj, move r: Region, mip: u64, @ptr bytes: [u8], row: u64)
+    @objc("width") fn texture_width(t: Obj) -> u64
+    @objc("height") fn texture_height(t: Obj) -> u64
+    @objc("setLanguageVersion:") fn set_language(o: Obj, v: u64)
+    @objc("setMathMode:") fn set_math(o: Obj, v: i64)
+    @objc("newLibraryWithSource:options:error:") fn new_library(d: Obj, source: Obj, options: Obj, mut err: Option<Obj>) -> Option<Obj>
+    @objc("newFunctionWithName:") fn new_function(l: Obj, name: Obj) -> Option<Obj>
+    @objc("newComputePipelineStateWithFunction:error:") fn new_pipeline(d: Obj, f: Obj, mut err: Option<Obj>) -> Option<Obj>
+    @objc("descriptor") fn descriptor(c: Cls) -> Obj
+    @objc("setVertexBuffer:") fn set_vertex_buffer(o: Obj, b: Obj)
+    @objc("setVertexBufferOffset:") fn set_vertex_offset(o: Obj, n: u64)
+    @objc("setVertexStride:") fn set_vertex_stride(o: Obj, n: u64)
+    @objc("setIndexBuffer:") fn set_index_buffer(o: Obj, b: Obj)
+    @objc("setIndexBufferOffset:") fn set_index_offset(o: Obj, n: u64)
+    @objc("setIndexType:") fn set_index_type(o: Obj, n: u64)
+    @objc("setTriangleCount:") fn set_triangle_count(o: Obj, n: u64)
+    @objc("setOpaque:") fn set_opaque(o: Obj, yes: bool)
+    @objc("setTransformationMatrixBuffer:") fn set_transform_buffer(o: Obj, b: Obj)
+    @objc("setTransformationMatrixBufferOffset:") fn set_transform_offset(o: Obj, at: u64)
+    @objc("setAllowDuplicateIntersectionFunctionInvocation:") fn set_duplicates(o: Obj, yes: bool)
+    @objc("setGeometryDescriptors:") fn set_geometries(o: Obj, a: Obj)
+    @objc("setInstancedAccelerationStructures:") fn set_instanced(o: Obj, a: Obj)
+    @objc("setInstanceDescriptorBuffer:") fn set_instance_buffer(o: Obj, b: Obj)
+    @objc("setInstanceCount:") fn set_instance_count(o: Obj, n: u64)
+    @objc("accelerationStructureSizesWithDescriptor:") fn accel_sizes(d: Obj, desc: Obj) -> AccelSizes
+    @objc("newAccelerationStructureWithSize:") fn new_accel(d: Obj, n: u64) -> Option<Obj>
+    @objc("commandBuffer") fn command_buffer(q: Obj) -> Obj
+    @objc("accelerationStructureCommandEncoder") fn accel_encoder(c: Obj) -> Obj
+    @objc("buildAccelerationStructure:descriptor:scratchBuffer:scratchBufferOffset:") fn accel_build(e: Obj, a: Obj, desc: Obj, scratch: Obj, at: u64)
+    @objc("writeCompactedAccelerationStructureSize:toBuffer:offset:") fn accel_size_out(e: Obj, a: Obj, b: Obj, at: u64)
+    @objc("copyAndCompactAccelerationStructure:toAccelerationStructure:") fn accel_compact(e: Obj, from_: Obj, to: Obj)
+    @objc("endEncoding") fn end(e: Obj)
+    @objc("waitUntilCompleted") fn wait(c: Obj)
+    @objc("waitForFence:") fn wait_fence(e: Obj, f: Obj)
+    @objc("updateFence:") fn update_fence(e: Obj, f: Obj)
+    @objc("computePassDescriptor") fn pass_desc(c: Cls) -> Obj
+    @objc("sampleBufferAttachments") fn sample_slots(o: Obj) -> Obj
+    @objc("objectAtIndexedSubscript:") fn slot(o: Obj, i: u64) -> Obj
+    @objc("setSampleBuffer:") fn set_sample_buffer(o: Obj, b: Obj)
+    @objc("setStartOfEncoderSampleIndex:") fn set_sample_start(o: Obj, i: u64)
+    @objc("setEndOfEncoderSampleIndex:") fn set_sample_end(o: Obj, i: u64)
+    @objc("computeCommandEncoderWithDescriptor:") fn compute_encoder(c: Obj, desc: Obj) -> Obj
+    @objc("setComputePipelineState:") fn set_pipeline(e: Obj, p: Obj)
+    @objc("setBuffer:offset:atIndex:") fn set_buffer(e: Obj, b: Obj, at: u64, i: u64)
+    @objc("setBytes:length:atIndex:") fn set_words(e: Obj, @ptr words: [u32], n: u64, i: u64)
+    @objc("dispatchThreads:threadsPerThreadgroup:") fn threads(e: Obj, move n: Size3, move g: Size3)
+    @objc("dispatchThreadgroupsWithIndirectBuffer:indirectBufferOffset:threadsPerThreadgroup:") fn groups_from(o: Obj, b: Obj, at: u64, move group: Size3)
+    @objc("maxTotalThreadsPerThreadgroup") fn max_threads(p: Obj) -> u64
+    @objc("blitCommandEncoder") fn blit_encoder(c: Obj) -> Obj
+    @objc("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:") fn copy_texture(e: Obj, t: Obj, slice: u64, level: u64, move origin: Origin3, move size: Size3, b: Obj, at: u64, row: u64, image: u64)
+    @objc("copyFromTexture:toTexture:") fn copy_all(e: Obj, from_: Obj, to: Obj)
+    @objc("optimizeContentsForGPUAccess:") fn optimize(e: Obj, t: Obj)
+    @objc("GPUStartTime") fn gpu_start(c: Obj) -> f64
+    @objc("GPUEndTime") fn gpu_end(c: Obj) -> f64
+    @objc("error") fn command_error(c: Obj) -> Option<Obj>
+    @objc("counterSets") fn counter_sets(d: Obj) -> Option<Obj>
+    @objc("setCounterSet:") fn set_counter_set(o: Obj, s: Obj)
+    @objc("setSampleCount:") fn set_sample_count(o: Obj, n: u64)
+    @objc("newCounterSampleBufferWithDescriptor:error:") fn new_counters(d: Obj, desc: Obj, mut err: Option<Obj>) -> Option<Obj>
+    @objc("resolveCounterRange:") fn resolve_counters(b: Obj, move r: Range) -> Option<Obj>
+    @objc("bytes") fn data_bytes(o: Obj) -> u64
+    @objc("length") fn data_len(o: Obj) -> u64
+    @objc("supportsDevice:") fn fx_supported(c: Cls, d: Obj) -> bool
+    @objc("supportedInputContentMaxScaleForDevice:") fn fx_max_scale(c: Cls, d: Obj) -> f32
+    @objc("setColorTextureFormat:") fn fx_color_format(o: Obj, f: u64)
+    @objc("setDepthTextureFormat:") fn fx_depth_format(o: Obj, f: u64)
+    @objc("setMotionTextureFormat:") fn fx_motion_format(o: Obj, f: u64)
+    @objc("setDiffuseAlbedoTextureFormat:") fn fx_diffuse_format(o: Obj, f: u64)
+    @objc("setSpecularAlbedoTextureFormat:") fn fx_specular_format(o: Obj, f: u64)
+    @objc("setNormalTextureFormat:") fn fx_normal_format(o: Obj, f: u64)
+    @objc("setRoughnessTextureFormat:") fn fx_roughness_format(o: Obj, f: u64)
+    @objc("setSpecularHitDistanceTextureFormat:") fn fx_distance_format(o: Obj, f: u64)
+    @objc("setSpecularHitDistanceTextureEnabled:") fn fx_distance_on(o: Obj, yes: bool)
+    @objc("setOutputTextureFormat:") fn fx_output_format(o: Obj, f: u64)
+    @objc("setInputWidth:") fn fx_input_width(o: Obj, n: u64)
+    @objc("setInputHeight:") fn fx_input_height(o: Obj, n: u64)
+    @objc("setOutputWidth:") fn fx_output_width(o: Obj, n: u64)
+    @objc("setOutputHeight:") fn fx_output_height(o: Obj, n: u64)
+    @objc("setAutoExposureEnabled:") fn fx_auto_exposure(o: Obj, yes: bool)
+    @objc("setRequiresSynchronousInitialization:") fn fx_synchronous(o: Obj, yes: bool)
+    @objc("newTemporalDenoisedScalerWithDevice:") fn fx_new_denoiser(o: Obj, d: Obj) -> Option<Obj>
+    @objc("setColorTexture:") fn fx_color(o: Obj, t: Obj)
+    @objc("setDepthTexture:") fn fx_depth(o: Obj, t: Obj)
+    @objc("setMotionTexture:") fn fx_motion(o: Obj, t: Obj)
+    @objc("setDiffuseAlbedoTexture:") fn fx_diffuse(o: Obj, t: Obj)
+    @objc("setSpecularAlbedoTexture:") fn fx_specular(o: Obj, t: Obj)
+    @objc("setNormalTexture:") fn fx_normal(o: Obj, t: Obj)
+    @objc("setRoughnessTexture:") fn fx_roughness(o: Obj, t: Obj)
+    @objc("setSpecularHitDistanceTexture:") fn fx_distance(o: Obj, t: Obj)
+    @objc("setTransparencyOverlayTextureFormat:") fn fx_overlay_format(o: Obj, f: u64)
+    @objc("setTransparencyOverlayTextureEnabled:") fn fx_overlay_on(o: Obj, yes: bool)
+    @objc("setTransparencyOverlayTexture:") fn fx_overlay(o: Obj, t: Obj)
+    @objc("setExposureTexture:") fn fx_exposure(o: Obj, t: Obj)
+    @objc("setOutputTexture:") fn fx_output(o: Obj, t: Obj)
+    @objc("setJitterOffsetX:") fn fx_jitter_x(o: Obj, v: f32)
+    @objc("setJitterOffsetY:") fn fx_jitter_y(o: Obj, v: f32)
+    @objc("setMotionVectorScaleX:") fn fx_motion_x(o: Obj, v: f32)
+    @objc("setMotionVectorScaleY:") fn fx_motion_y(o: Obj, v: f32)
+    @objc("setShouldResetHistory:") fn fx_reset(o: Obj, yes: bool)
+    @objc("setDepthReversed:") fn fx_depth_reversed(o: Obj, yes: bool)
+    @objc("setWorldToViewMatrix:") fn fx_world_to_view(o: Obj, move m: Mat4)
+    @objc("setViewToClipMatrix:") fn fx_view_to_clip(o: Obj, move m: Mat4)
+    @objc("setFence:") fn fx_fence(o: Obj, f: Obj)
+    @objc("encodeToCommandBuffer:") fn fx_encode(o: Obj, c: Obj)
+    @objc("sharedApplication") fn shared_app(c: Cls) -> Obj
+    @objc("setActivationPolicy:") fn app_policy(a: Obj, n: i64) -> bool
+    @objc("activateIgnoringOtherApps:") fn app_activate(a: Obj, yes: bool)
+    @objc("finishLaunching") fn app_launch(a: Obj)
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn app_event(a: Obj, mask: u64, until: Option<Obj>, mode: Obj, take: bool) -> Option<Obj>
+    @objc("sendEvent:") fn app_send(a: Obj, e: Obj)
+    @objc("initWithContentRect:styleMask:backing:defer:") fn window_init(w: Obj, move r: Rect, style: u64, backing: u64, later: bool) -> Obj
+    @objc("setTitle:") fn set_title(w: Obj, s: Obj)
+    @objc("makeKeyAndOrderFront:") fn window_front(w: Obj, sender: Option<Obj>)
+    @objc("isVisible") fn window_visible(w: Obj) -> bool
+    @objc("isKeyWindow") fn window_key(w: Obj) -> bool
+    @objc("close") fn window_close(w: Obj)
+    @objc("orderFrontRegardless") fn window_show(w: Obj)
+    @objc("setContentAspectRatio:") fn window_aspect(w: Obj, move s: Extent)
+    @objc("center") fn window_center(w: Obj)
+    @objc("setReleasedWhenClosed:") fn window_keep(w: Obj, yes: bool)
+    @objc("setAcceptsMouseMovedEvents:") fn window_moves(w: Obj, yes: bool)
+    @objc("backingScaleFactor") fn window_scale(w: Obj) -> f64
+    @objc("toggleFullScreen:") fn window_full(w: Obj, sender: Option<Obj>)
+    @objc("contentView") fn content_view(w: Obj) -> Obj
+    @objc("bounds") fn view_bounds(v: Obj) -> Rect
+    @objc("setLayer:") fn view_layer(v: Obj, l: Obj)
+    @objc("setWantsLayer:") fn view_wants_layer(v: Obj, yes: bool)
+    @objc("layer") fn layer(c: Cls) -> Obj
+    @objc("setDevice:") fn layer_device(l: Obj, d: Obj)
+    @objc("setPixelFormat:") fn layer_format(l: Obj, f: u64)
+    @objc("setFramebufferOnly:") fn layer_framebuffer_only(l: Obj, yes: bool)
+    @objc("setDrawableSize:") fn layer_size(l: Obj, move s: Extent)
+    @objc("setContentsScale:") fn layer_scale(l: Obj, v: f64)
+    @objc("setDisplaySyncEnabled:") fn layer_sync(l: Obj, yes: bool)
+    @objc("setMaximumDrawableCount:") fn layer_drawables(l: Obj, n: u64)
+    @objc("nextDrawable") fn next_drawable(l: Obj) -> Option<Obj>
+    @objc("texture") fn drawable_texture(d: Obj) -> Obj
+    @objc("presentDrawable:") fn present(c: Obj, d: Obj)
+    @objc("type") fn event_type(e: Obj) -> u64
+    @objc("keyCode") fn event_key(e: Obj) -> u16
+    @objc("isARepeat") fn event_repeat(e: Obj) -> bool
+    @objc("modifierFlags") fn event_modifiers(e: Obj) -> u64
+    @objc("deltaX") fn event_dx(e: Obj) -> f64
+    @objc("deltaY") fn event_dy(e: Obj) -> f64
+    @objc("scrollingDeltaY") fn event_scroll(e: Obj) -> f64
+    @objc("locationInWindow") fn event_at(e: Obj) -> Point
+}

@@ -1,0 +1,130 @@
+/// Solid stand-ins for triangles with holes.
+///
+/// Rays that have to look up a texture at every leaf take three times as long. Light that bounces between surfaces does
+/// not show the outline of a leaf, only how much the leaves cover. So such rays meet small solid pieces instead, and
+/// each piece is there with a chance equal to its cover.
+namespace ichor.render
+
+/// How often a triangle is split into four.
+priv const SPLITS: u64 = 1
+priv const WORK_WORDS: u64 = 8
+
+@derive(Copy) priv struct Piece { mesh: u32, a: u32, b: u32, c: u32 }
+
+priv fn has_holes(m: ichor.scene.Material) -> bool { m.flags & ichor.scene.MATERIAL_CUTOUT != 0 }
+
+priv fn split_at(mut s: ichor.scene.Scene, mut made: Map<u64, u32>, a: u32, b: u32) -> u32 {
+    let key = (std.num.min(a, b).to_u64() << 32) | std.num.max(a, b).to_u64()
+    if made.get_view(key) is .Some(v) { return v.to_owned() }
+    let n = s.add_middle(a, b)
+    made.insert(key, n)
+    n
+}
+
+priv fn split(mut s: ichor.scene.Scene, pieces: [Piece]) -> Vec<Piece> {
+    let made: Map<u64, u32> = Map.new()
+    let out: Vec<Piece> = Vec.with_capacity(pieces.len() * 4)
+    for p in pieces {
+        let ab = split_at(mut s, mut made, p.a, p.b)
+        let bc = split_at(mut s, mut made, p.b, p.c)
+        let ca = split_at(mut s, mut made, p.c, p.a)
+        out.push(Piece { b: ab, c: ca, ..p })
+        out.push(Piece { a: ab, c: bc, ..p })
+        out.push(Piece { a: ca, b: bc, ..p })
+        out.push(Piece { a: ab, b: bc, c: ca, ..p })
+    }
+    out
+}
+
+priv fn write_bake_block(mut b: Block, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, work: ichor.gpu.Buffer, cover: ichor.gpu.Buffer) {
+    b.buffer("Tex", "textures", textures)
+    b.buffer("Material", "materials", materials)
+    b.buffer("CutoutWork", "work", work)
+    b.buffer("float", "cover", cover)
+}
+
+priv fn measure(dev: ichor.gpu.Device, kernel: ichor.gpu.Pipeline, s: ichor.scene.Scene, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, pieces: [Piece]) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let words: Vec<u32> = Vec.with_capacity(pieces.len() * WORK_WORDS)
+    for p in pieces {
+        let corners: [u32; 3] = [p.a, p.b, p.c]
+        for v in corners {
+            words.push(s.attributes[v.to_u64() * ichor.scene.ATTRIBUTE_WORDS + 2])
+            words.push(s.attributes[v.to_u64() * ichor.scene.ATTRIBUTE_WORDS + 3])
+        }
+        words.push(s.meshes[p.mesh.to_u64()].material)
+        words.push(0)
+    }
+    let work = upload(dev, words)?
+    let cover = ichor.gpu.Gpu.new_buffer(dev, pieces.len() * 4, .Shared)?
+    let b = Block.new(false)
+    write_bake_block(mut b, textures, materials, work, cover)
+    let block = upload(dev, b.view_words())?
+    let none: [u32; 4] = [0; 4]
+    let cmd = ichor.gpu.Gpu.begin(dev)
+    let pass = ichor.gpu.Gpu.begin_pass(cmd, dev, "cover", ichor.gpu.TIMER_SLOTS)
+    ichor.gpu.Gpu.dispatch(pass, kernel, block, 0, none, pieces.len().to_u32(), 1)
+    ichor.gpu.Gpu.end_pass(pass, dev)
+    ichor.gpu.Gpu.commit(cmd)
+    ichor.gpu.Gpu.wait(cmd)?
+    ichor.gpu.Gpu.release(cmd)
+    let out: Vec<u32> = std.Vec.filled(pieces.len(), 0u32)
+    ichor.gpu.Gpu.read(cover, 0, mut out)
+    ichor.gpu.Gpu.free_buffer(dev, work)
+    ichor.gpu.Gpu.free_buffer(dev, cover)
+    ichor.gpu.Gpu.free_buffer(dev, block)
+    out
+}
+
+/// Adds a mesh of solid pieces for each mesh with holes, and an instance of it beside each instance.
+pub fn add_proxies(dev: ichor.gpu.Device, mut s: ichor.scene.Scene, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, shaders: str) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let pieces: Vec<Piece> = []
+    let count = s.meshes.len()
+    for m in 0..count {
+        let mesh = s.meshes[m]
+        if !has_holes(s.materials[mesh.material.to_u64()]) { continue }
+        for t in 0..mesh.triangles.to_u64() {
+            let at = mesh.first_index.to_u64() + t * 3
+            pieces.push(Piece {
+                mesh: m.to_u32()
+                a: s.indices[at] + mesh.first_vertex
+                b: s.indices[at + 1] + mesh.first_vertex
+                c: s.indices[at + 2] + mesh.first_vertex
+            })
+        }
+    }
+    if pieces.len() == 0 { return }
+    for _ in 0..SPLITS { pieces = split(mut s, pieces) }
+
+    let d = Block.new(true)
+    let nothing = ichor.gpu.Buffer {}
+    write_bake_block(mut d, nothing, nothing, nothing, nothing)
+    let library = ichor.gpu.Gpu.compile(dev, shader_source(shaders, "metal/bake.metal", d.declaration())?)?
+    let cover = measure(dev, ichor.gpu.Gpu.new_pipeline(dev, library, "measure_cover")?, s, textures, materials, pieces)?
+
+    // The pieces of a mesh follow each other, so each run of them becomes one mesh.
+    let proxy: Vec<Option<u32>> = [.None for _ in 0..count]
+    let i: u64 = 0
+    let dice: u32 = 1
+    while i < pieces.len() {
+        let m = pieces[i].mesh
+        let like = s.meshes[m.to_u64()]
+        let first = s.indices.len().to_u32()
+        while i < pieces.len() && pieces[i].mesh == m {
+            dice = dice.wrapping_mul(1664525).wrapping_add(1013904223)
+            if (dice >> 8).to_f32() / 16777216.0 < f32.from_bits(cover[i]) {
+                s.indices.push(pieces[i].a - like.first_vertex)
+                s.indices.push(pieces[i].b - like.first_vertex)
+                s.indices.push(pieces[i].c - like.first_vertex)
+            }
+            i += 1
+        }
+        let triangles = (s.indices.len().to_u32() - first) / 3
+        if triangles == 0 { continue }
+        proxy[m.to_u64()] = .Some(s.meshes.len().to_u32())
+        s.meshes.push(ichor.scene.Mesh { first_index: first, triangles, proxy: true, ..like })
+    }
+    for n in 0..s.instances.len() {
+        let old = s.instances[n]
+        if proxy[old.mesh.to_u64()] is .Some(x) { s.instances.push(ichor.scene.Instance { mesh: x, ..old }) }
+    }
+}

@@ -1,0 +1,309 @@
+// Finds a path for each pixel, then shares paths over time and between neighbors.
+
+#define PAIRS 2
+
+// Each step writes the weight times its value, as long as other steps may still add to the choice.
+KERNEL_LINE(find_lamps) {
+    if (px.x >= F.lists[LIST_PATHS].count || F.light_count == 0u) return;
+    uint at = list_get(F, LIST_PATHS, px.x), rng = random_seed(index_pixel(F, at), F.frame, 31u);
+    Pixel x = F.pixels[at];
+    Reservoir r = no_path();
+    float3 v = normalize(F.camera_position - float3(x.p)), light = float3(0.0f);
+    Brdf m = pixel_brdf(x, v);
+    Leg leg;
+    float sum = 0.0f;
+    for (int i = 0; i < LIGHT_TRIES; i++) {
+        float chance;
+        Light l = F.lights[pick_light(F, random(rng), chance)];
+        Reservoir c = no_path();
+        c.p = light_point(l, random2(rng));
+        c.n = pack_direction(normalize(cross(float3(l.e1), float3(l.e2))));
+        c.light = pack_light(float3(l.radiance) * F.emission);
+        c.light_pdf = chance / max(l.area, 1e-12f);
+        c.flags = PATH_EXISTS | PATH_LIGHT;
+        float3 f = path_light(F, x, v, m, c, leg);
+        float w = leg.g > 0.0f ? luminance(f) * leg.g / (c.light_pdf * float(LIGHT_TRIES)) : 0.0f;
+        if (!(w > 0.0f)) continue;
+        sum += w;
+        if (random(rng) * sum < w) { r = c; light = f; }
+    }
+    if (sum > 0.0f) {
+        float3 d = float3(r.p) - float3(x.p);
+        float far_ = length(d);
+        if (path_open(F, x, d / far_, far_)) {
+            r.weight = sum;
+            r.color = light * (sum / luminance(light));
+        } else r = no_path();
+    }
+    F.paths[at] = r;
+}
+
+// Lets a new path compete with the ones that the pixel has, and settles the pixel's choice.
+void add_path(FRAME, uint at, Pixel x, float3 v, Brdf m, Reservoir c, float pdf, INOUT(uint) rng) {
+    Reservoir r = F.paths[at];
+    Leg leg;
+    float total = r.weight;
+    float3 color = float3(r.color), chosen = path_light(F, x, v, m, r, leg), f = float3(0.0f);
+    if (pdf > 0.0f) f = path_light(F, x, v, m, c, leg);
+    float w = pdf > 0.0f ? luminance(f) / pdf : 0.0f;
+    if (w > 0.0f) {
+        total += w;
+        color += f / pdf;
+        if (random(rng) * total < w) { r = c; chosen = f; }
+    }
+    float value = luminance(chosen);
+    r.id = max(rng, 1u);
+    r.weight = value > 0.0f ? total / value : 0.0f;
+    r.flags = (r.flags & 0xffffu) | (1u << 16);
+    r.color = color;
+    F.paths[at] = r;
+}
+
+Reservoir path_of(float3 p, uint n, float3 light, float light_pdf, uint flags) {
+    Reservoir c = no_path();
+    c.p = p;
+    c.n = n;
+    c.light = pack_light(light);
+    c.light_pdf = light_pdf;
+    c.flags = flags;
+    return c;
+}
+
+KERNEL_LINE(find_paths) {
+    if (px.x >= F.lists[LIST_PATHS].count) return;
+    uint at = list_get(F, LIST_PATHS, px.x), rng = random_seed(index_pixel(F, at), F.frame, 32u);
+    Pixel x = F.pixels[at];
+    float3 v = normalize(F.camera_position - float3(x.p)), ng = unpack_direction(x.ng);
+    Brdf m = pixel_brdf(x, v);
+    bool specular = random(rng) < m.specular_chance;
+    float2 u = random2(rng);
+    float3 dir = brdf_direction(m, v, float3(u, random(rng)), specular);
+    float pdf, reach = 0.0f;
+    brdf_eval_layer(m, v, dir, specular, pdf);
+    Reservoir c = no_path();
+    if (pdf > 1e-9f && (dot(dir, ng) > 0.0f || m.back > 0.0f)) {
+        float rough = pixel_roughness(x);
+        Arrival a = gather(F, offset_origin(x.p, dot(dir, ng) > 0.0f ? ng : -ng), dir, specular ? max(rough * rough * 0.5f, F.pixel_angle) : 0.3f, specular && rough < 0.3f, rng);
+        reach = a.t;
+        uint flags = PATH_EXISTS | (a.sky ? PATH_SKY : 0u) | (specular ? PATH_SPECULAR : 0u) | (a.matte ? 0u : PATH_FIXED);
+        if (a.open) {
+            Pending w;
+            w.p = a.p;
+            w.n = pack_direction(a.n);
+            w.white = pack_color(a.white, 0.0f);
+            w.flags = flags;
+            w.t = a.t;
+            w.rng = rng;
+            F.pending[at] = w;
+            list_add(F, LIST_EXPLORE, at);
+        } else c = path_of(a.p, pack_direction(a.n), tame(F, a.light), a.light_pdf, flags);
+        if (a.open) pdf = -1.0f;
+    } else pdf = 0.0f;
+    if (pdf >= 0.0f) add_path(F, at, x, v, m, c, pdf, rng);
+    tex_write(F.specular_distance_out, index_pixel(F, at), float4(min(reach, 60000.0f)));
+}
+
+KERNEL_LINE(explore_paths) {
+    if (px.x >= F.lists[LIST_EXPLORE].count) return;
+    uint at = list_get(F, LIST_EXPLORE, px.x);
+    Pending w = F.pending[at];
+    Pixel x = F.pixels[at];
+    uint rng = w.rng;
+    float3 n = unpack_direction(w.n), sun, sunless = explore(F, float3(w.p), n, rng, sun);
+    cache_add(F, float3(w.p), n, tame(F, sunless + sun), tame(F, sunless), rng);
+    float3 light = tame(F, unpack_color(w.white).rgb * (sunless + sun));
+    float3 v = normalize(F.camera_position - float3(x.p)), dir = normalize(float3(w.p) - float3(x.p));
+    Brdf m = pixel_brdf(x, v);
+    float pdf;
+    brdf_eval_layer(m, v, dir, (w.flags & PATH_SPECULAR) != 0u, pdf);
+    Reservoir c = path_of(float3(w.p), w.n, light, 0.0f, w.flags);
+    add_path(F, at, x, v, m, c, pdf, rng);
+}
+
+// The share of light that a surface gives back, for scaling the light of one pixel to another.
+float3 pixel_white(Pixel x, float3 v) {
+    float4 f = unpack_color(x.f0);
+    return max(unpack_color(x.diffuse).rgb + specular_albedo(f.rgb, f.a, max(abs(dot(unpack_direction(x.n), v)), 1e-3f)), float3(0.01f));
+}
+
+// A path of one pixel, which is `from` there, at another pixel. `seen` says that nothing can be in the way.
+float3 path_shift(FRAME, Pixel to, float3 v, Brdf m, Reservoir r, Leg from, bool may, bool seen, float bend, OUT(float) jacobian) {
+    jacobian = 0.0f;
+    if (!may) return float3(0.0f);
+    Leg leg;
+    float3 f = path_light(F, to, v, m, r, leg);
+    if (!(luminance(f) > 0.0f) || !may_connect(to, v, r.flags, leg.pdf, leg.g, bend) || (!seen && !path_open(F, to, leg.dir, leg.far_))) return float3(0.0f);
+    jacobian = leg.g / from.g;
+    return f;
+}
+
+KERNEL(reuse_before) {
+    uint at = pixel_index(F, px);
+    Pixel x = F.pixels[at];
+    Reservoir r = F.paths[at];
+    if (x.t < 0.0f || F.relight != 0u) { F.paths_shared[at] = r; return; }
+    uint rng = random_seed(px, F.frame, 41u);
+
+    // Of a few places around where this surface was, the one that suits it best is the likeliest.
+    float2 was = pixel_before(F, px, tex_read(F.motion, px).xy);
+    float sum = 0.0f;
+    uint from = NO_HIT;
+    for (int i = 0; i < 5; i++) {
+        float2 p = was + (i == 0 ? float2(0.0f) : (random2(rng) - 0.5f) * (i < 3 ? 3.0f : 24.0f));
+        if (any(p < 0.0f) || any(p >= F.size)) continue;
+        uint j = pixel_index(F, uint2(p));
+        float w = compatibility(x, F.pixels_before[j]);
+        if (i == 0) w *= 16.0f;
+        if (w < 0.01f) continue;
+        sum += w;
+        if (random(rng) * sum < w) from = j;
+        if (i == 0 && w > 16.0f * SAME_PLACE * 0.99f) break;
+    }
+    if (from == NO_HIT) { F.paths_shared[at] = r; return; }
+
+    Pixel y = F.pixels_before[from];
+    Reservoir q = F.paths_before[from];
+    float3 v = normalize(F.camera_position - float3(x.p)), vy = normalize(F.camera_position_before - float3(y.p));
+    Brdf m = pixel_brdf(x, v), my = pixel_brdf(y, vy);
+    Leg lx, ly;
+    float jxy, jyx;
+    float3 xx = path_light(F, x, v, m, r, lx), yy = path_light(F, y, vy, my, q, ly);
+    // Both ways are known to be open where the pixel shows the same place as before. A quarter of the picture looks again,
+    // since things move, in tiles so that whole groups of threads can skip the rays.
+    bool same = length(float3(x.p) - float3(y.p)) < 2.0f * x.t * F.pixel_angle / max(dot(unpack_direction(x.ng), v), 0.1f);
+    same = same && ((hash1((px.x >> 3) + (px.y >> 3) * 1024u) + F.frame) & 3u) != 0u;
+    float apart = length(float3(x.p) - float3(y.p)) / (x.t * F.pixel_angle), bend = apart < 3.0f ? BEND_NEAR : BEND_FAR;
+    float3 yx = path_shift(F, x, v, m, q, ly, may_connect(y, vy, q.flags, ly.pdf, ly.g, bend), same, bend, jyx);
+    float3 xy = path_shift(F, y, vy, my, r, lx, may_connect(x, v, r.flags, lx.pdf, lx.g, bend), same, bend, jxy);
+
+    float mx = float(path_count(r)), mq = history_worth(F, from, q);
+    float a = luminance(xx), b = luminance(xy) * jxy, c = luminance(yy), d = luminance(yx) * jyx;
+    float share_x = a > 0.0f ? mx * a / (mx * a + mq * b) : 0.0f, share_y = c > 0.0f ? mq * c / (mq * c + mx * d) : 0.0f;
+
+    float3 scale = min(pixel_white(x, v) / pixel_white(y, vy), float3(2.0f));
+    float3 change = (xx - scale * xy * jxy) * (share_x * r.weight) - (scale * yy - yx * jyx) * (share_y * q.weight);
+    float3 color = (mx * float3(r.color) + mq * (scale * float3(q.color) + change)) / (mx + mq);
+
+    float wx = share_x * a * r.weight, wy = share_y * d * q.weight, total = wx + wy;
+    Reservoir o = r;
+    float value = a;
+    if (random(rng) * total < wy) { o = q; value = luminance(yx); }
+    o.weight = value > 0.0f ? total / value : 0.0f;
+    o.flags = (o.flags & 0xffffu) | (uint(mx + mq + 0.5f) << 16);
+    o.color = finite_or_same(color, float3(r.color));
+    if (!(o.weight < 1e18f)) o.weight = 0.0f;
+    F.paths_shared[at] = o;
+}
+
+// The pixel that shares paths with this one. It names this one in return.
+uint partner(FRAME, uint2 px, uint k) {
+    uint side = F.pair_side[k];
+    uint mix_ = hash1(F.frame * PAIRS + k);
+    int2 p = int2(px);
+    if ((mix_ & 1u) != 0u) p.x = -p.x;
+    if ((mix_ & 2u) != 0u) p.y = -p.y;
+    if ((mix_ & 4u) != 0u) p = p.yx;
+    int s = int(side);
+    int2 q = ((p + int2(int((mix_ >> 8) & 0xfffu), int(mix_ >> 20))) % s + s) % s;
+    int e = int(F.pairs[F.pair_first[k] + uint(q.y * s + q.x)]);
+    int2 d = int2((e << 16) >> 16, e >> 16);
+    if ((mix_ & 4u) != 0u) d = d.yx;
+    if ((mix_ & 2u) != 0u) d.y = -d.y;
+    if ((mix_ & 1u) != 0u) d.x = -d.x;
+    int2 o = int2(px) + d;
+    if (o.x < 0 || o.y < 0 || o.x >= int(F.size.x) || o.y >= int(F.size.y)) return NO_HIT;
+    return uint(o.y) * uint(F.size.x) + uint(o.x);
+}
+
+// The first slot holds the path at its own pixel, the others hold it at each partner.
+KERNEL(share_paths) {
+    uint at = pixel_index(F, px), slot = at * (PAIRS + 1u);
+    Pixel x = F.pixels[at];
+    Reservoir r = F.paths_shared[at];
+    Shift none;
+    none.light = float3(0.0f);
+    none.jacobian = -1.0f;
+    Leg leg;
+    leg.g = 1.0f;
+    bool may = false;
+    Shift own = none;
+    if (x.t >= 0.0f) {
+        float3 v = normalize(F.camera_position - float3(x.p));
+        own.light = path_light(F, x, v, pixel_brdf(x, v), r, leg);
+        may = may_connect(x, v, r.flags, leg.pdf, leg.g, BEND_FAR);
+    }
+    F.shifts[slot] = own;
+    for (uint k = 0u; k < PAIRS; k++) {
+        Shift s = none;
+        uint j = x.t >= 0.0f ? partner(F, px, k) : NO_HIT;
+        if (j != NO_HIT && j != at) {
+            Pixel y = F.pixels[j];
+            if (compatibility(x, y) > 0.05f) {
+                float3 vy = normalize(F.camera_position - float3(y.p));
+                float jacobian;
+                s.light = path_shift(F, y, vy, pixel_brdf(y, vy), r, leg, may, false, BEND_FAR, jacobian);
+                s.jacobian = jacobian;
+            }
+        }
+        F.shifts[slot + 1u + k] = s;
+    }
+}
+
+KERNEL(merge_paths) {
+    uint at = pixel_index(F, px), slot = at * (PAIRS + 1u);
+    Pixel x = F.pixels[at];
+    Reservoir r = F.paths_shared[at];
+    if (x.t < 0.0f) { F.paths[at] = r; return; }
+    uint rng = random_seed(px, F.frame, 51u), js[PAIRS];
+    float others = 0.0f;
+    for (uint k = 0u; k < PAIRS; k++) {
+        js[k] = F.shifts[slot + 1u + k].jacobian >= 0.0f ? partner(F, px, k) : NO_HIT;
+        if (js[k] != NO_HIT) others += float(path_count(F.paths_shared[js[k]]));
+    }
+    if (others == 0.0f) { F.paths[at] = r; return; }
+
+    float3 xx = F.shifts[slot].light, v = normalize(F.camera_position - float3(x.p)), white = pixel_white(x, v);
+    float mx = float(path_count(r)), a = luminance(xx), total = 0.0f, keep = 0.0f, value = 0.0f;
+    float3 color = float3(r.color) * mx;
+    Reservoir o = r;
+    for (uint k = 0u; k < PAIRS; k++) {
+        if (js[k] == NO_HIT) continue;
+        Reservoir q = F.paths_shared[js[k]];
+        Shift to = F.shifts[slot + 1u + k], back = F.shifts[js[k] * (PAIRS + 1u) + 1u + k];
+        float3 yy = F.shifts[js[k] * (PAIRS + 1u)].light, yx = back.light, xy = to.light;
+        float mq = float(path_count(q)), part = mq / others;
+        float b = luminance(xy) * to.jacobian, c = luminance(yy), d = luminance(yx) * back.jacobian;
+        // Pairwise weights: this pixel is compared with one partner at a time, as if that one held all the others' paths.
+        if (a > 0.0f) keep += part * mx * a / (mx * a + others * b);
+        float w = c > 0.0f ? part * others * c / (others * c + mx * d) * d * q.weight : 0.0f;
+        total += w;
+        if (w > 0.0f && random(rng) * total < w) { o = q; value = luminance(yx); }
+
+        float share_x = a > 0.0f ? mx * a / (mx * a + mq * b) : 0.0f, share_y = c > 0.0f ? mq * c / (mq * c + mx * d) : 0.0f;
+        Pixel y = F.pixels[js[k]];
+        float3 scale = min(white / pixel_white(y, normalize(F.camera_position - float3(y.p))), float3(2.0f));
+        color += mq * (scale * float3(q.color) + (xx - scale * xy * to.jacobian) * (share_x * r.weight) - (scale * yy - yx * back.jacobian) * (share_y * q.weight));
+    }
+    float w = keep * a * r.weight;
+    total += w;
+    if (w > 0.0f && random(rng) * total < w) { o = r; value = a; }
+    o.weight = value > 0.0f ? total / value : 0.0f;
+    if (!(o.weight < 1e18f)) o.weight = 0.0f;
+    o.flags = (o.flags & 0xffffu) | (uint(min(mx + others, 200.0f)) << 16);
+    o.color = finite_or_same(color / (mx + others), float3(r.color));
+    F.paths[at] = o;
+}
+
+// How many of the pixels around each one hold the same path. Many copies mean that the past is not to be trusted much.
+KERNEL(count_copies) {
+    uint id = F.paths[pixel_index(F, px)].id, same = 0u;
+    int2 size = int2(F.size);
+    for (int y = -8; y <= 8; y += 4) {
+        for (int x = -8; x <= 8; x += 4) {
+            int2 p = int2(px) + int2(x, y);
+            if ((x == 0 && y == 0) || p.x < 0 || p.y < 0 || p.x >= size.x || p.y >= size.y) continue;
+            if (F.paths[pixel_index(F, uint2(p))].id == id) same++;
+        }
+    }
+    tex_write(F.copies_out, px, float4(float(same) / 24.0f));
+}

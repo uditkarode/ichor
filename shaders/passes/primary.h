@@ -1,0 +1,97 @@
+// What the camera sees: surfaces, panes of glass in front of them, and the denoiser's guides.
+
+void list_add(FRAME, uint list, uint pixel) { F.listed[list * uint(F.size.x) * uint(F.size.y) + atomic_add(F.lists[list].count, 1u)] = pixel; }
+uint list_get(FRAME, uint list, uint i) { return F.listed[list * uint(F.size.x) * uint(F.size.y) + i]; }
+uint2 index_pixel(FRAME, uint at) { return uint2(at % uint(F.size.x), at / uint(F.size.x)); }
+
+// Turns the length of the list `push.a` into a number of groups.
+KERNEL_LINE(size_list) {
+    F.lists[push.a].groups = (F.lists[push.a].count + 63u) / 64u;
+    F.lists[push.a].one = F.lists[push.a].also_one = 1u;
+}
+
+KERNEL(primary) {
+    uint rng = random_seed(px, F.frame, 11u), at = pixel_index(F, px);
+    Ray r;
+    r.origin = F.camera_position;
+    r.dir = camera_direction(F, float2(px) + 0.5f + F.jitter, F.size);
+    r.t_min = 0.0f;
+    r.t_max = 1e6f;
+    float3 through = float3(1.0f), base = float3(0.0f);
+    Pixel x;
+    x.p = r.dir;
+    x.t = -1.0f;
+    x.ng = x.n = x.diffuse = x.f0 = 0u;
+    float gone = 0.0f;
+    float3 diffuse = float3(0.0f), specular = float3(0.0f), n = -r.dir;
+    float roughness = 1.0f, depth = 0.0f;
+    float2 before;
+    bool found = false;
+    float3 was = float3(0.0f);
+    for (int pane = 0; pane < 5; pane++) {
+        Hit h;
+        if (!trace_closest(F, r, MASK_SOLID | MASK_GLASS | MASK_HOLES | MASK_DECAL, rng, h)) break;
+        Surface s = load_surface(F, h, r.dir, pixel_footprint(F, r.dir, hit_normal(F, h), h.t + gone));
+        if ((s.flags & MATERIAL_GLASS) != 0u) {
+            float one = fresnel_dielectric(saturate(-dot(s.n, r.dir)), 1.5f), both = 2.0f * one / (1.0f + one);
+            // Only the first pane shows its reflection.
+            if (pane == 0) {
+                Pane w;
+                w.p = offset_origin(s.p, s.ng);
+                w.dir = pack_direction(reflect(r.dir, s.n));
+                w.weight = through * both;
+                w.pad = 0u;
+                F.panes[at] = w;
+                list_add(F, LIST_PANES, at);
+            }
+            through *= s.tint * (1.0f - both);
+            r.origin = offset_origin(s.p, -s.ng);
+            gone += h.t;
+            continue;
+        }
+        soak(F, s);
+        found = true;
+        float t = h.t + gone;
+        x.p = s.p;
+        x.t = t;
+        was = place_of_hit_before(F, h, s.p);
+        x.ng = pack_direction(s.ng);
+        x.n = pack_direction(s.n);
+        x.diffuse = pack_color(s.diffuse, float(s.flags & 0xffu) / 255.0f);
+        x.f0 = pack_color(s.f0, s.roughness);
+        base += through * s.emissive;
+        diffuse = s.diffuse;
+        specular = specular_albedo(s.f0, s.roughness, max(-dot(s.n, r.dir), 1e-3f));
+        n = s.n;
+        roughness = s.roughness;
+        depth = F.near / max(t * dot(r.dir, F.camera_forward), F.near);
+        if (s.light != NO_LIGHT) diffuse = specular = float3(1.0f);
+        break;
+    }
+    if (!found) base += through * min(sky_radiance(F, r.dir) + sun_disk(F, r.dir) * (float3(F.state[0].sun) / max(F.sun_illuminance, float3(1e-6f))), float3(brightest(F) * 4.0f));
+    before = place_before(F, found ? float4(was, 1.0f) : float4(r.dir, 0.0f));
+    // The pixel's center, not the jittered ray through it, is where the motion begins.
+    float2 now = (float2(px) + 0.5f + F.jitter) / F.size;
+    F.pixels[at] = x;
+    F.through[at] = pack_color(through, 0.0f);
+    F.paths[at] = no_path();
+    if (!found) tex_write(F.specular_distance_out, px, float4(0.0f));
+    else if (paths_are_due(F, px, x, before - now)) list_add(F, LIST_PATHS, at);
+    tex_write(F.base_out, px, float4(base, 1.0f));
+    tex_write(F.depth_out, px, float4(depth));
+    tex_write(F.motion_out, px, float4(before - now, 0.0f, 0.0f));
+    tex_write(F.normal_out, px, float4(n, 0.0f));
+    tex_write(F.roughness_out, px, float4(roughness));
+    tex_write(F.diffuse_out, px, float4(diffuse * through, 1.0f));
+    tex_write(F.specular_out, px, float4(specular * through, 1.0f));
+}
+
+KERNEL_LINE(reflect_panes) {
+    if (px.x >= F.lists[LIST_PANES].count) return;
+    uint at = list_get(F, LIST_PANES, px.x), rng = random_seed(uint2(at, 0u), F.frame, 12u);
+    Pane w = F.panes[at];
+    Arrival a = gather(F, float3(w.p), unpack_direction(w.dir), F.pixel_angle, true, rng);
+    float3 light = tame(F, a.light) * float3(w.weight);
+    uint2 to = index_pixel(F, at);
+    tex_write(F.base_both, to, tex_read(F.base_both, to) + float4(light, 0.0f));
+}

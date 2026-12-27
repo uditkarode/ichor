@@ -1,0 +1,170 @@
+/// What the engine needs of a graphics card, in terms that Metal, Vulkan and Direct3D 12 all have.
+///
+/// Shaders reach every resource through one block of data, the frame block: buffers by address, textures and
+/// acceleration structures by handle. A backend therefore has no binding model to emulate.
+namespace ichor.gpu
+
+@derive(Copy, Eq) pub enum Format {
+    R8
+    R16F
+    R32F
+    RG16F
+    RGBA8
+    RGBA8Srgb
+    /// What windows show.
+    BGRA8
+    RGB10A2
+    RGBA16F
+    RGBA32F
+    BC1
+    BC1Srgb
+    BC3
+    BC3Srgb
+    BC4
+    BC5
+    BC7
+    BC7Srgb
+}
+
+/// Bytes in a 4x4 block for the compressed formats, and in a pixel for the others.
+pub fn Format.bytes(f: Format) -> u64 {
+    match f {
+        .R8 => 1
+        .R16F => 2
+        .R32F | .RG16F | .RGBA8 | .RGBA8Srgb | .BGRA8 | .RGB10A2 => 4
+        .RGBA16F | .BC1 | .BC1Srgb | .BC4 => 8
+        .RGBA32F | .BC3 | .BC3Srgb | .BC5 | .BC7 | .BC7Srgb => 16
+    }
+}
+
+pub fn Format.is_block(f: Format) -> bool { f is .BC1 | .BC1Srgb | .BC3 | .BC3Srgb | .BC4 | .BC5 | .BC7 | .BC7Srgb }
+
+/// The width or height of a mip level.
+pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else { full >> mip } }
+
+@derive(Copy, Eq) pub enum Memory {
+    /// Written by the CPU, read by both.
+    Shared
+    /// Only the graphics card touches it.
+    Private
+}
+
+@derive(Copy, Eq) pub struct Device { pub raw: u64, pub queue: u64, pub residency: u64, pub fence: u64, pub timers: u64 }
+@derive(Copy, Eq) pub struct Buffer { pub raw: u64 = 0, pub address: u64 = 0, pub size: u64 = 0 }
+@derive(Copy, Eq) pub struct Texture { pub raw: u64 = 0, pub handle: u64 = 0, pub width: u32 = 0, pub height: u32 = 0, pub format: Format = .RGBA8 }
+@derive(Copy, Eq) pub struct Shaders { pub raw: u64 }
+@derive(Copy, Eq) pub struct Pipeline { pub raw: u64 = 0 }
+/// The storage of an acceleration structure, and what is needed to refit it.
+@derive(Copy, Eq) pub struct Accel { pub raw: u64 = 0, pub handle: u64 = 0, pub scratch: u64 = 0, pub descriptor: u64 = 0 }
+@derive(Copy, Eq) pub struct Cmd { pub raw: u64 = 0, pub pool: u64 = 0 }
+@derive(Copy, Eq) pub struct Pass { pub raw: u64 }
+@derive(Copy, Eq) pub struct Denoiser { pub raw: u64 = 0 }
+
+pub struct Info {
+    pub name: str
+    pub ray_tracing: bool
+    /// The largest ratio of output to input per axis that the denoising upscaler takes, or 0 without one.
+    pub upscale_max: f32
+}
+
+@derive(Copy) pub struct TextureDesc {
+    pub width: u32
+    pub height: u32
+    pub format: Format
+    pub mips: u32 = 1
+    /// Written by shaders. Otherwise filled once by the CPU.
+    pub storage: bool = false
+}
+
+/// Triangles that share a material, out of the scene's position and index buffers.
+@derive(Copy) pub struct TriangleGeometry {
+    pub positions: Buffer
+    pub first_vertex: u32
+    pub indices: Buffer
+    pub first_index: u32
+    pub triangles: u32
+    /// Rays pass alpha tested triangles to the shader instead of stopping at them.
+    pub opaque: bool
+    /// Twelve floats for each transform: the x, y and z axes and the translation. Applied while building.
+    pub transforms: Buffer = Buffer {}
+    pub transform: u32 = 0
+}
+
+@derive(Copy) pub struct DenoiserDesc {
+    pub input_width: u32
+    pub input_height: u32
+    pub output_width: u32
+    pub output_height: u32
+}
+
+/// One frame for the denoising upscaler. All guides are free of noise and at the input size.
+@derive(Copy) pub struct DenoiseFrame {
+    pub color: Texture
+    pub depth: Texture
+    pub motion: Texture
+    pub normal: Texture
+    pub roughness: Texture
+    pub diffuse_albedo: Texture
+    pub specular_albedo: Texture
+    pub specular_distance: Texture
+    pub exposure: Texture
+    /// Light in front of the picture that is free of noise, and in alpha how much it hides.
+    pub overlay: Texture
+    pub output: Texture
+    pub jitter_x: f32
+    pub jitter_y: f32
+    pub width: u32
+    pub height: u32
+    pub world_to_view: [f32; 16]
+    pub view_to_clip: [f32; 16]
+    pub reset: bool
+}
+
+@derive(Show) pub struct GpuError { pub what: str }
+
+pub const TIMER_SLOTS: u64 = 64
+
+pub service Gpu {
+    fn open() -> Device fails { GpuError }
+    fn info(dev: Device) -> Info
+
+    fn new_buffer(dev: Device, size: u64, memory: Memory) -> Buffer fails { GpuError }
+    fn write(b: Buffer, at: u64, words: [u32])
+    fn write_bytes(b: Buffer, at: u64, bytes: [u8])
+    fn read(b: Buffer, at: u64, mut words: [u32])
+    fn free_buffer(dev: Device, b: Buffer)
+
+    fn new_texture(dev: Device, desc: TextureDesc) -> Texture fails { GpuError }
+    fn write_texture(t: Texture, mip: u32, bytes: [u8])
+    fn free_texture(dev: Device, t: Texture)
+
+    fn compile(dev: Device, source: str) -> Shaders fails { GpuError }
+    fn new_pipeline(dev: Device, shaders: Shaders, entry: str) -> Pipeline fails { GpuError }
+
+    /// Builds one structure for each entry of `parts`, which says how many of `geometries` belong to it.
+    fn build_meshes(dev: Device, geometries: [TriangleGeometry], parts: [u32]) -> Vec<Accel> fails { GpuError }
+    /// A structure over instances. `instances` holds 16 words for each: the x, y and z axes
+    /// and the translation, then options, the mask that rays test, an offset and the index of the mesh.
+    fn new_scene_accel(dev: Device, meshes: [Accel], instances: Buffer, count: u32) -> Accel fails { GpuError }
+    fn build_scene(cmd: Cmd, dev: Device, scene: Accel)
+
+    /// Commands end in the order opposite to the one they began in.
+    fn begin(dev: Device) -> Cmd
+    /// Work inside a pass runs in order. `timer` measures the pass when it is below `TIMER_SLOTS / 2`.
+    fn begin_pass(cmd: Cmd, dev: Device, label: str, timer: u64) -> Pass
+    fn dispatch(pass: Pass, pipeline: Pipeline, frame: Buffer, frame_at: u64, push: [u32], width: u32, height: u32)
+    /// Runs groups of 64 threads. Their number is the word at `args_at`, which is followed by two ones.
+    fn dispatch_indirect(pass: Pass, pipeline: Pipeline, frame: Buffer, frame_at: u64, push: [u32], args: Buffer, args_at: u64)
+    fn copy_texture_to_buffer(cmd: Cmd, dev: Device, t: Texture, b: Buffer)
+    fn end_pass(pass: Pass, dev: Device)
+    fn commit(cmd: Cmd)
+    fn wait(cmd: Cmd) fails { GpuError }
+    fn gpu_ms(cmd: Cmd) -> f64
+    /// Milliseconds for each timer of the last finished frame.
+    fn timers_ms(dev: Device, count: u64) -> Vec<f64>
+    fn release(cmd: Cmd)
+
+    fn new_denoiser(dev: Device, desc: DenoiserDesc) -> Denoiser fails { GpuError }
+    fn denoise(cmd: Cmd, dev: Device, d: Denoiser, frame: DenoiseFrame)
+    fn free_denoiser(d: Denoiser)
+}
