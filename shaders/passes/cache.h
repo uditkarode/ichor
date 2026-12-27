@@ -37,8 +37,7 @@ KERNEL(cache_trace) {
         ps[k] = s.p;
         ns[k] = s.ng;
         white[k] = s.white;
-        sun[k] = float3(0.0f);
-        if (F.sun_illuminance.x > 0.0f && dot(s.ng, F.sun_direction) > 0.0f && trace_open(F, origin, sun_sample(F, random2(rng)), 1e6f)) sun[k] = sun_on(F, s.p, s.n);
+        sun[k] = sun_shadowed(F, s.p, s.n, s.ng, rng);
         sunny[k] = sent_back(F, s, dir, float3(0.0f), sun[k]);
         lamps[k] = lamps_on(F, s.p, s.n, s.ng, 3, rng);
         count = k + 1;

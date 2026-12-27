@@ -66,9 +66,14 @@ float3 sun_sample(FRAME, float2 u) {
     return to_world(sample_cone(u, cos(SUN_RADIUS)), t, b, F.sun_direction);
 }
 
+// Whether the picture could show light. Moonlight in a street with lamps is too dim for that, and so is the sun behind thick
+// clouds.
+bool shows(FRAME, float3 light) { return max3(light) * F.state[0].exposure > 2e-4f; }
+
 float3 sun_shadowed(FRAME, float3 p, float3 n, float3 ng, INOUT(uint) rng) {
-    if (dot(ng, F.sun_direction) <= 0.0f || F.sun_illuminance.x <= 0.0f || !trace_open(F, offset_origin(p, ng), sun_sample(F, random2(rng)), 1e6f)) return float3(0.0f);
-    return sun_on(F, p, n);
+    if (dot(ng, F.sun_direction) <= 0.0f) return float3(0.0f);
+    float3 light = sun_on(F, p, n);
+    return shows(F, light) && trace_open(F, offset_origin(p, ng), sun_sample(F, random2(rng)), 1e6f) ? light : float3(0.0f);
 }
 
 // The chance to look whether light arrives, by how bright it would be in the picture. By day that spares most rays to lamps.

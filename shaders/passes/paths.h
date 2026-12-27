@@ -13,7 +13,8 @@ KERNEL_LINE(find_lamps) {
     Brdf m = pixel_brdf(F, x, v);
     Leg leg;
     float sum = 0.0f;
-    for (int i = 0; i < LIGHT_TRIES; i++) {
+    int tries = light_tries(F);
+    for (int i = 0; i < tries; i++) {
         float chance;
         Light l = F.lights[pick_light(F, random(rng), chance)];
         Reservoir c = no_path();
@@ -23,7 +24,7 @@ KERNEL_LINE(find_lamps) {
         c.light_pdf = chance / max(l.area, 1e-12f);
         c.flags = PATH_EXISTS | PATH_LIGHT;
         float3 f = path_light(F, x, v, m, c, leg);
-        float w = leg.g > 0.0f ? luminance(f) * leg.g / (c.light_pdf * float(LIGHT_TRIES)) : 0.0f;
+        float w = leg.g > 0.0f ? luminance(f) * leg.g / (c.light_pdf * float(tries)) : 0.0f;
         if (!(w > 0.0f)) continue;
         sum += w;
         if (random(rng) * sum < w) { r = c; light = f; }
