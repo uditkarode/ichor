@@ -84,11 +84,11 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 64] = [
+priv const KERNELS: [str; 65] = [
     "bend_figures", "sway_leaves", "sway_cloth", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
-    "see", "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "shade",
+    "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "shade",
     "find_fog", "smooth_fog", "cover_fog", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings",
     "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "note_exact", "seek",
@@ -133,6 +133,7 @@ priv const PENDING_BYTES: u64 = 32
 priv const NOTE_WORDS: u64 = 16
 priv const EXACT_WORDS: u64 = 1
 priv const SEEN_BYTES: u64 = 20
+priv const THROWN_PLACES: u64 = 65536
 priv const NEAR: f32 = 0.05
 /// Seconds in which the camera's automatics are sure to arrive.
 priv const A_WHILE: f32 = 1000.0
@@ -228,6 +229,7 @@ priv struct Store {
     lists: ichor.gpu.Buffer
     listed: ichor.gpu.Buffer
     seen: ichor.gpu.Buffer
+    thrown_places: ichor.gpu.Buffer
     met: ichor.gpu.Buffer
     pending: ichor.gpu.Buffer
     panes: ichor.gpu.Buffer
@@ -251,6 +253,7 @@ priv struct Store {
     camera_before: Camera
     frame: u32
     samples: u32
+    /// Whether the camera jumped, or everything is new. After a jump, places in the world still have the light that they had.
     reset: bool
     /// Whether the light has jumped, so that what earlier frames found is wrong.
     relight: bool
@@ -291,6 +294,9 @@ pub struct Renderer {
     priv store: Store
     priv denoiser: ichor.gpu.Denoiser
     priv interpolator: ichor.gpu.Interpolator
+    /// The last frame that the interpolator was given, and why there is none when it could not be made.
+    priv made_for: Option<u32>
+    priv no_between: Option<str>
     /// The scale that it began with, which its buffers have room for.
     pub finest: f32
     /// The denoisers of sizes that were in use before, by the traced width. Each works for one size only.
@@ -588,13 +594,17 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.uint("frame", m.frame)
     b.uint("sample_index", m.samples)
     b.uint("reset", if m.reset { 1 } else { 0 })
-    b.uint("relight", if m.reset || m.relight { 1 } else { 0 })
+    b.uint("relight", if m.relight { 1 } else { 0 })
     b.uint("light_count", w.light_count)
     b.uint("first_mover", w.first_mover)
     b.uint("first_figure", w.first_figure)
     b.uint("first_bent", w.first_bent)
     b.uint("first_blown", w.first_blown)
     b.uint("edges_map", w.edges_map)
+    let thrown = if look.sun_height > DUSK { throwing(w.pane_ways, sun) } else { [] }
+    b.buffer("uint", "thrown_places", s.thrown_places)
+    b.uint("thrown_suns", thrown.len().to_u32())
+    for k in 0..THROWN_SUNS { b.float3("throwing_$k", if k < thrown.len() { thrown[k] } else { math.Vec3.Y }) }
     b.float3("edges", math.Vec3.new(w.edges.0, w.edges.1, w.edges.2))
     b.uint("bone_count", w.bone_count)
     b.uint("cache_size", CACHE_CELLS)
@@ -705,6 +715,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         lists: ichor.gpu.Gpu.new_buffer(dev, LISTS * LIST_BYTES, .Private)?
         listed: ichor.gpu.Gpu.new_buffer(dev, n * (LISTS + 1) * 4, .Private)?
         seen: ichor.gpu.Gpu.new_buffer(dev, n * SEEN_BYTES, .Private)?
+        thrown_places: ichor.gpu.Gpu.new_filled_buffer(dev, std.Vec.filled(THROWN_PLACES, 0u32))?
         met: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
         pending: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
         panes: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
@@ -799,6 +810,8 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         shaders: shaders.clone()
         denoiser: new_denoiser(dev, settings, width, height)?
         interpolator: ichor.gpu.Interpolator {}
+        made_for: .None
+        no_between: .None
         finest: settings.upscale
         sizes: []
         resized: false
@@ -854,10 +867,13 @@ priv fn Renderer.land(mut r: Renderer, left: u64) needs { ichor.gpu.Gpu } fails 
     }
 }
 
+/// Waits until the graphics card can take the next frame. What is read after it, like the mouse, is on the screen sooner.
+pub fn Renderer.wait_turn(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } { r.land(FRAMES_ON_THEIR_WAY - 2)? }
+
 priv fn Renderer.start(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    r.land(FRAMES_ON_THEIR_WAY - 2)?
+    r.wait_turn()?
     let b = Block.new(false)
-    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset || r.cut, relight: r.relight, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, sky: r.clouds, drift: r.drift(), settles: r.settles }
+    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset || r.cut, relight: r.reset || r.relight, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, sky: r.clouds, drift: r.drift(), settles: r.settles }
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, m)
     let block = r.frame.to_u64() % RING * BLOCK_BYTES
     ichor.gpu.Gpu.write(r.blocks, block, b.view_words())
@@ -1154,6 +1170,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let bending = r.world.settle_figures(r.camera.eye, r.camera.fov_y)
     let fresh = r.clouds_are_old()
     r.aim_clouds(seconds, fresh)
+    let between = r.double && r.prepare_between() is .None
     r.world.settle_wind(mut bending, r.camera, r.settings.width.to_f32() / r.settings.height.to_f32(), street_wind(r.look), street_way(r.blown), r.time.to_f32(), seconds == 0.0)
     let w = r.start(seconds)?
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
@@ -1170,13 +1187,15 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         lights.push(light_rain(rain_begins))
         finds.push(Task { name: "find_roofs", push: [ROOF_PARTS, r.frame % ROOF_PARTS, 0, 0], over: .Threads { width: ROOF_SIDE, height: ROOF_SIDE / ROOF_PARTS } })
     }
+    let lamps: Vec<Task> = [task_list("look_at_lamps", LIST_LAMPS)]
+    if r.look.sun_height > DUSK && r.world.pane_ways.len() > 0 { lamps.push(task("catch_thrown_sun", width, height)) }
     let groups: Vec<Vec<Task>> = []
     if r.resized { groups.push([task("forget_pixels", width * height, 1)]) }
     groups.append_move([
         [task("see", width, height), task("cache_resolve", CACHE_CELLS, 1)]
         [task("primary", width, height)]
         move lights
-        [task_list("look_at_lamps", LIST_LAMPS)]
+        move lamps
         move finds
         [task_list("explore_paths", LIST_EXPLORE), task("cover_fog", width, height)]
         [task_list("look_before", LIST_LOOK)]
@@ -1192,7 +1211,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if r.averaging { r.step(w, "add_input", r.settings.width, r.settings.height) }
     r.finish_picture(w)
     r.paired = false
-    if r.double { r.make_up_between(w, seconds)? }
+    if between { r.make_up_between(w, seconds) }
     r.latest = (r.frame % 2).to_u64()
     r.pictured = .Some(r.frame)
     r.reset = false
@@ -1225,6 +1244,8 @@ pub fn Renderer.resize(mut r: Renderer, upscale: f32) needs { ichor.gpu.Gpu } fa
     r.sizes.retain({ s => s.0 != width })
     ichor.gpu.Gpu.free_interpolator(r.interpolator)
     r.interpolator = ichor.gpu.Interpolator {}
+    r.made_for = .None
+    r.no_between = .None
     r.store.resize(r.dev, r.settings.own_denoiser, width, height)?
     r.settings.upscale = scale
     r.input_width = width
@@ -1232,10 +1253,10 @@ pub fn Renderer.resize(mut r: Renderer, upscale: f32) needs { ichor.gpu.Gpu } fa
     r.resized = true
 }
 
-/// Makes up the picture halfway between this frame and the last.
-priv fn Renderer.make_up_between(mut r: Renderer, w: Work, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    let begins = r.interpolator.raw == 0
-    if begins {
+/// Makes what `double` needs, unless it is there. Returns why that does not work.
+pub fn Renderer.prepare_between(mut r: Renderer) -> Option<str> needs { ichor.gpu.Gpu } {
+    if r.interpolator.raw != 0 || r.no_between is .Some(_) { return r.no_between.clone() }
+    try {
         r.interpolator = ichor.gpu.Gpu.new_interpolator(r.dev, ichor.gpu.InterpolatorDesc {
             denoiser: r.denoiser
             color: .BGRA8
@@ -1244,8 +1265,15 @@ priv fn Renderer.make_up_between(mut r: Renderer, w: Work, seconds: f32) needs {
             output_width: r.settings.width
             output_height: r.settings.height
         })?
-    }
-    let follows = match r.pictured { .Some(n) => n + 1 == r.frame, .None => false }
+    } catch { ichor.gpu.GpuError { what } => { r.no_between = .Some(what) } }
+    r.no_between.clone()
+}
+
+/// Makes up the picture halfway between this frame and the last.
+priv fn Renderer.make_up_between(mut r: Renderer, w: Work, seconds: f32) needs { ichor.gpu.Gpu } {
+    // It learns from frames in a row. After a gap it starts anew, with a picture that nobody should see.
+    let follows = match r.pictured { .Some(n) => n + 1 == r.frame, .None => false } && match r.made_for { .Some(n) => n + 1 == r.frame, .None => false }
+    r.made_for = .Some(r.frame)
     let now = (r.frame % 2).to_u64()
     let (jx, jy) = jitter(r.frame)
     ichor.gpu.Gpu.interpolate(w.cmd, r.dev, r.interpolator, ichor.gpu.InterpolateFrame {
@@ -1262,9 +1290,9 @@ priv fn Renderer.make_up_between(mut r: Renderer, w: Work, seconds: f32) needs {
         fov_y: r.camera.fov_y
         aspect: r.settings.width.to_f32() / r.settings.height.to_f32()
         seconds
-        reset: begins || !follows || r.reset || r.resized || r.cut
+        reset: !follows || r.reset || r.resized || r.cut
     })
-    r.paired = follows && !begins && !r.reset && !r.cut
+    r.paired = follows && !r.reset && !r.resized && !r.cut
 }
 
 /// The shaders of `shaders/passes/denoise.h`, in their order.
@@ -1476,6 +1504,7 @@ pub fn Renderer.start_over(mut r: Renderer) needs { ichor.gpu.Gpu } fails { icho
     r.step(w, "clear_words", CACHE_CELLS * 8, 1)
     let _ = r.finish(w)?
     r.frame = 0
+    r.made_for = .None
     r.pictured = .None
     r.paired = false
     r.world.start_over()

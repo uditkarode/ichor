@@ -1,4 +1,4 @@
-// Leaves: each one has its own shade, and light shines through them.
+// Leaves and thin cloth: light shines through them. Each leaf has its own shade.
 
 #define DRY_LEAF float3(0.13f, 0.075f, 0.030f)
 
@@ -15,3 +15,13 @@ float3 leaf_color(float3 c, float3 p, float wide) {
 // What a leaf lets through of the light behind it, from what it reflects. Green leaves pass about as much as they reflect,
 // with less blue in it, so that they glow yellow-green against the sun.
 float3 leaf_through(float3 c) { return min(c * float3(1.25f, 1.20f, 1.1f * c.b / max3(c + 1e-4f)), 0.95f - c); }
+
+// The share of its light that thin cloth passes on to its other side.
+#define CLOTH_PASSES 0.45f
+
+// What a surface with these flags lets through, from what it reflects.
+float3 light_through(float3 diffuse, uint flags) {
+    if ((flags & MATERIAL_FOLIAGE) != 0u) return leaf_through(diffuse);
+    if ((flags & MATERIAL_CLOTH) != 0u) return diffuse * (CLOTH_PASSES / (1.0f - CLOTH_PASSES));
+    return float3(0.0f);
+}

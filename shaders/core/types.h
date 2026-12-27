@@ -84,7 +84,8 @@ struct Alias { float keep; uint other; float pdf; float other_pdf; };
 #define MATERIAL_CUTOUT 1u
 #define MATERIAL_BLEND 2u
 #define MATERIAL_METAL_ROUGH 4u
-#define MATERIAL_TWO_SIDED 8u
+// Thin cloth, which light shines through.
+#define MATERIAL_CLOTH 8u
 #define MATERIAL_GLASS 16u
 #define MATERIAL_FOLIAGE 32u
 // Set by `load_surface` where a person's skin is bare.
@@ -97,7 +98,11 @@ struct Alias { float keep; uint other; float pdf; float other_pdf; };
 #define MATERIAL_LANTERN 4096u
 // Glass that is not a thin pane, and what is in a glass.
 #define MATERIAL_SOLID 8192u
+#define MATERIAL_TWO_SIDED 16384u
 #define MATERIAL_SIGN 32768u
+
+// Light that arrives on one side of these also leaves from the other.
+#define MATERIAL_PASSES (MATERIAL_FOLIAGE | MATERIAL_CLOTH)
 
 // Set in `groups` where rays may pass a triangle.
 #define HAS_HOLES 0x80000000u
@@ -144,9 +149,13 @@ struct State {
 // A triangle whose cover `passes/cutouts.h` measures.
 struct CutoutWork { float u0, v0, u1, v1, u2, v2; uint material; uint pad; };
 
-// The flags of a material that a pixel keeps, and one that says that it still shows the light of the last frame.
-#define PIXEL_FLAGS (MATERIAL_FOLIAGE | MATERIAL_SKIN | MATERIAL_HAIR)
+// The flags of a material that a pixel keeps, one that says that it still shows the light of the last frame, and one for
+// surfaces that moved since then. Leaves don't have the last one, since rays between surfaces meet pieces that stand still.
+#define PIXEL_FLAGS (MATERIAL_PASSES | MATERIAL_SKIN | MATERIAL_HAIR)
 #define PIXEL_HELD 1u
+#define PIXEL_MOVED 2u
+// Meters.
+#define MOVED_LEAST 2e-5f
 
 // The surface behind a pixel, as reuse between pixels and frames needs it.
 struct Pixel {
@@ -221,7 +230,8 @@ struct List { uint count, groups, one, also_one; };
 #define PAST_OPEN_HERE 0x40000000u
 #define PAST_OPEN_THERE 0x80000000u
 
-// A first hit whose light is not known yet.
+// A first hit whose light is not known yet. `n` is on the side that gets the light, which PENDING_BEHIND says is the far one.
+#define PENDING_BEHIND 32u
 struct Pending { packed_float3 p; uint n; uint white; uint flags; uint sunny; uint rng; };
 // Where light enters skin that leaves it at a pixel, and how much of each color does.
 struct Entrance { packed_float3 p; uint n; uint weight; };
@@ -241,5 +251,8 @@ struct Found {
 #define FOUND_ACROSS 240u
 
 // A reflection in a pane of glass or in a smooth surface. The tag holds the frame in its lower half, then the roughness, and
-// whether it is of a surface.
+// whether it is of a surface. PANE_SUN is for flat glass, where the ray also shows the sun and the moon. `shade` adds them in
+// smooth surfaces, and `sun_in_glass` in curved glass.
+#define PANE_SURFACE (1u << 24)
+#define PANE_SUN (1u << 25)
 struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint tag; };

@@ -96,8 +96,11 @@ fn Session.run_script(mut s: Session, w: Words, mut j: std.json.Writer) needs { 
         _ => fail Refused { why: "run needs either file= or text=" }
     }
     let all = script_of(text)
+    let wide = s.wide_of(w)?
+    s.wide = wide
     let played = s.playing
     s.playing = false
+    s.chosen = .None
     s.in_script = true
     let wrong: Option<Refused> = .None
     j.key("answers")
@@ -117,7 +120,8 @@ fn Session.run_script(mut s: Session, w: Words, mut j: std.json.Writer) needs { 
     }
     j.end_array()
     s.in_script = false
-    s.playing = s.playing || (played && wrong is .None)
+    s.wide = 0
+    s.playing = s.chosen ?? (played && wrong is .None)
     if wrong is .Some(r) { fail r }
 }
 

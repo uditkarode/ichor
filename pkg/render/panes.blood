@@ -1,0 +1,58 @@
+/// Sunlight that windows throw back: the ways that the panes of a scene face, from which the mirrored suns follow.
+namespace ichor.render
+
+/// Square meters of glass that face one way, whichever of its sides.
+@derive(Copy) pub struct PaneWay { pub normal: math.Vec3, pub area: f32 }
+
+/// Mirrored suns that a frame sends light from.
+priv const THROWN_SUNS: u64 = 3
+/// Panes smaller than this throw no patch that one would see.
+priv const SMALLEST_PANE: f32 = 0.02
+/// The least cosine between the normals of panes that count as facing the same way.
+priv const SAME_WAY: f32 = 0.9998
+
+/// The ways that flat panes which stay in place face.
+pub fn pane_ways(s: ichor.scene.Scene) -> Vec<PaneWay> {
+    let out: Vec<PaneWay> = []
+    for i in s.instances {
+        let mesh = s.meshes[i.mesh.to_u64()]
+        let flags = s.materials[mesh.material.to_u64()].flags
+        if flags & ichor.scene.MATERIAL_GLASS == 0 || flags & ichor.scene.MATERIAL_SOLID != 0 { continue }
+        for t in 0..mesh.triangles.to_u64() {
+            let at = mesh.first_index.to_u64() + t * 3
+            let p: [math.Vec3; 3] = [math.Vec3.ZERO; 3]
+            for k in 0..3 { p[k] = i.to_world.transform_point3(s.position((s.indices[at + k] + mesh.first_vertex).to_u64())) }
+            let n = p[1].sub(p[0]).cross(p[2].sub(p[0]))
+            let area = n.length() * 0.5
+            if area < SMALLEST_PANE { continue }
+            n = n.scale(0.5 / area)
+            // Light that is mirrored on the back goes the same way as on the front.
+            if n.x + n.y * 0.01 + n.z * 0.001 < 0.0 { n = n.scale(-1.0) }
+            let known = false
+            for k in 0..out.len() {
+                if out[k].normal.dot(n) > SAME_WAY {
+                    out[k].area = out[k].area + area
+                    known = true
+                    break
+                }
+            }
+            if !known { out.push(PaneWay { normal: n, area }) }
+        }
+    }
+    out
+}
+
+/// The panes that throw the most light when it comes from `sun`: the ways they face.
+priv fn throwing(ways: [PaneWay], sun: math.Vec3) -> Vec<math.Vec3> {
+    let best: Vec<PaneWay> = []
+    for w in ways {
+        // Seen from the side, a pane catches less light and mirrors more of it.
+        let c = std.f32.abs(w.normal.dot(sun))
+        let much = w.area * c * (0.08 + 0.92 * std.f32.pow(1.0 - c, 5.0))
+        if much > 0.02 { best.push(PaneWay { normal: w.normal, area: much }) }
+    }
+    sort_by_area(mut best)
+    [best[k].normal for k in 0..std.num.min(best.len(), THROWN_SUNS)]
+}
+
+priv fn sort_by_area(mut ways: Vec<PaneWay>) { ways.sort_by { a, b => if a.area > b.area { Ordering.Less } else if a.area < b.area { Ordering.Greater } else { Ordering.Equal } } }
