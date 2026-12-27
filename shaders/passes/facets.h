@@ -54,7 +54,7 @@ KERNEL_LINE(build_facets) {
         rough = max(rough, 0.25f);
     }
     if (m.dust > 0.0f) {
-        float k = dust_on(F, m.dust, float3(F.positions[v.x]), area > 0.0f ? abs(n.y) / area : 1.0f);
+        float k = dust_on(F, m.dust, float3(F.positions[v.x]), area > 0.0f ? abs(n.y) / area : 1.0f, 0.5f);
         diffuse = mix(diffuse, DUST_COLOR, k);
         rough = mix(rough, 1.0f, k);
     }

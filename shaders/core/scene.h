@@ -130,11 +130,12 @@ float3 hit_lift(FRAME, Hit h) {
 float gloss_paint(float rough) { return max(rough * 0.45f, 0.1f); }
 
 // The share of a surface that dust hides. It lies on what faces up as a thin film with small spots, and little of it clings to
-// the sides. Rain takes it away.
+// the sides. Rain takes it away. `facing` is the cosine that it is seen at: a flat view goes through more of the film.
 #define DUST_COLOR float3(0.40f, 0.36f, 0.31f)
-float dust_on(FRAME, float dust, float3 p, float up) {
+float dust_on(FRAME, float dust, float3 p, float up, float facing) {
     float spots = 0.25f * noise4(p * float3(5.0f, 5.0f, 3.0f)).x + 0.35f * noise4(p * 40.0f).x + 0.4f * noise4(p * 210.0f).x;
-    return saturate(dust * (1.0f - saturate(F.wet)) * mix(0.15f, 1.0f, smoothstep(0.2f, 0.95f, up)) * (0.4f + 1.2f * spots));
+    float k = saturate(dust * (1.0f - saturate(F.wet)) * mix(0.15f, 1.0f, smoothstep(0.2f, 0.95f, up)) * (0.4f + 1.2f * spots));
+    return 1.0f - pow(1.0f - k, 1.0f / max(facing, 0.08f));
 }
 
 Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
@@ -243,7 +244,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         rough = max(rough, 0.25f);
     }
     if (m.dust > 0.0f) {
-        float k = dust_on(F, m.dust, float3(F.positions[v.x]) * wa + float3(F.positions[v.y]) * h.bary.x + float3(F.positions[v.z]) * h.bary.y, s.smooth_.y);
+        float k = dust_on(F, m.dust, float3(F.positions[v.x]) * wa + float3(F.positions[v.y]) * h.bary.x + float3(F.positions[v.z]) * h.bary.y, s.smooth_.y, abs(dot(s.smooth_, dir)));
         s.diffuse = mix(s.diffuse, DUST_COLOR, k);
         s.f0 = mix(s.f0, float3(0.04f), k);
         s.coat *= 1.0f - k;
