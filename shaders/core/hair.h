@@ -39,7 +39,7 @@ float3 hair_eval(Surface s, float3 v, float3 l, INOUT(uint) rng) {
         float2 u = random2(rng);
         comb_at(at, v, float2((float(i / 2) + u.x) / float(HAIR_PLACES / 2), (i & 1) != 0 ? 0.25f : 0.75f), random2(rng));
         float pdf;
-        sum += brdf_eval(make_brdf(at.n, at.smooth_, v, at.diffuse, at.f0, at.roughness, at.flags), v, l, pdf);
+        sum += brdf_eval(make_brdf(at.n, at.smooth_, v, at.diffuse, at.f0, at.roughness, at.flags, false), v, l, pdf);
     }
     return sum / float(HAIR_PLACES);
 }
