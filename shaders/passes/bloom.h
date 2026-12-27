@@ -4,11 +4,12 @@
 // As in `pkg/render/renderer.blood`.
 #define BLOOM_LEVELS 9u
 
-// The fourth number is the brightness without the light of lamps that `light_given_off` has kept.
+// The fourth number is the brightness with lamps at no more than `LAMP_SHOWN`.
 float4 bloom_from(FRAME, uint level, float2 uv) {
     if (level > 0u) return tex_clamp(F.bloom_levels[level - 1u].t, uv);
     float3 c = tex_clamp(F.linear, uv).rgb;
-    return float4(c, luminance(c));
+    float bright = max(max3(c) * F.state[0].exposure, 1e-9f);
+    return float4(c * min(LAMP_GLOWS / bright, 1.0f), luminance(c) * min(LAMP_SHOWN / bright, 1.0f));
 }
 float2 bloom_size(FRAME, uint level) { return level == 0u ? tex_size(F.linear) : tex_size(F.bloom_levels[level - 1u].t); }
 

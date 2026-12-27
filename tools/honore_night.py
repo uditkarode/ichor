@@ -79,9 +79,9 @@ AT_NIGHT = {
     "bus_lamps": {"shines": "dims"},
 }
 
-# Things of assets/props that shine at night, for `Scene.prop`: phones, and the heaters with their lamps.
+# Things of assets/props that shine at night, for `Scene.prop`: phones, and the fire of the heaters.
 PHONE = {"Wallpaper": {"glow": glow(6200, 60), "shines": "night"}}
-HEATER = {"heater_burner_grid": {"glow": glow(1200, 650), "shines": "night"}, "lamp_arm_opal": {"glow": glow(2600, 650), "shines": "night"}}
+HEATER = {"heater_burner_grid": {"glow": glow(1200, 650), "shines": "night"}}
 
 # How many of the homes and of the shops have light, and how bright white is in each of their pictures.
 # `EVENING` can be any number, and each gives light to other windows.

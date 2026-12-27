@@ -8,31 +8,6 @@ float shade_share(FRAME, float3 sun) {
     return rest / (rest + bright);
 }
 
-// The light of lamps that a smooth surface mirrors. A single ray in the direction of its mirror image meets small lamps only
-// by chance, so this one aims at them.
-float3 lamps_in_mirror(FRAME, Pixel x, float3 v, INOUT(uint) rng) {
-    Brdf m = whole_brdf(x, v);
-    m.specular_chance = 1.0f;
-    float3 light = float3(0.0f), lamp = float3(0.0f), ng = unpack_direction(x.ng);
-    float sum = 0.0f;
-    for (int i = 0; i < light_tries(F); i++) {
-        float chance, pdf;
-        Light l = F.lights[pick_light(F, random(rng), chance)];
-        LightSample s = light_from(F, l, light_point(l, random2(rng)) - float3(x.p), chance);
-        if (s.pdf <= 0.0f || dot(s.dir, ng) <= 0.0f) continue;
-        float3 f = brdf_eval_layer(m, v, s.dir, true, pdf);
-        float a = float(light_tries(F)) * s.pdf;
-        float3 e = f * s.radiance / (a + pdf);
-        float w = luminance(e);
-        if (!(w > 0.0f)) continue;
-        sum += w;
-        if (random(rng) * sum < w) { light = e / w; lamp = float3(x.p) + s.dir * s.distance; }
-    }
-    float keep = worth_a_ray(F, sum);
-    if (sum <= 0.0f || random(rng) > keep || !lamp_shows(F, x.p, ng, lamp)) return float3(0.0f);
-    return tame(F, light * (sum / keep));
-}
-
 // The distance that stands for a free way to the sun.
 #define SUN_OPEN 60000.0f
 float3 sun_from(FRAME, uint2 px) { return sun_sample(F, steady2(px, F.frame, 61u)); }
@@ -125,13 +100,8 @@ float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
     return min(light, 1.25f * second * (pixel_diffuse(x) + unpack_color(x.f0).rgb + 0.02f));
 }
 
-// How many times brighter than white a lamp is for the denoiser. A screen shows it as white from about there. Denoisers cut
-// each color of a brighter one off at about the same number, which would turn it blue.
-#define LAMP_SHOWN 10.0f
-// And at most how many times for the glow, as around the brightest street lamps in photographs.
-#define LAMP_GLOWS 500.0f
-
-// Keeps the light of lamps beyond that for the glow, averaged over time, and gives back the rest of what a pixel gives off.
+// What a pixel gives off, with lamps at no more than `LAMP_SHOWN`. The rest of their light is kept for the glow, averaged
+// over time.
 float3 light_given_off(FRAME, uint2 px) {
     float3 light = tex_read(F.base_both, px).rgb, more = float3(0.0f);
     float most = LAMP_SHOWN / max(F.state[0].exposure, 1e-9f), bright = max3(light);
@@ -140,8 +110,18 @@ float3 light_given_off(FRAME, uint2 px) {
         light *= most / bright;
         tex_write(F.base_both, px, float4(light, 1.0f));
     }
-    float2 was = (float2(px) + 0.5f) / F.size + tex_read(F.motion, px).xy;
-    if (F.reset == 0u && F.relight == 0u && F.resized == 0u && all(was > 0.0f) && all(was < 1.0f)) more = mix(tex_clamp(F.glare_before, was).rgb, more, 0.1f);
+    float2 motion = tex_read(F.motion, px).xy, was = (float2(px) + 0.5f) / F.size + motion;
+    if (F.reset == 0u && F.relight == 0u && F.resized == 0u && all(was > 0.0f) && all(was < 1.0f)) {
+        float3 past = tex_clamp(F.glare_before, was).rgb;
+        float keep = 0.9f;
+        if (bright <= most && max3(past) > 0.0f && length(motion * F.size) > 0.1f) {
+            // A lamp that has moved on takes its light along.
+            float around = 0.0f;
+            for (int i = 0; i < 9; i++) around = max(around, max3(tex_read(F.base_both, uint2(clamp(int2(px) + int2(i % 3 - 1, i / 3 - 1), int2(0), int2(F.size) - 1))).rgb));
+            if (around < 0.99f * most) keep = 0.3f;
+        }
+        more = mix(more, past, keep);
+    }
     tex_write(F.glare_out, px, float4(more, 1.0f));
     return light;
 }
@@ -159,7 +139,6 @@ KERNEL_HOLES(shade) {
         Pixel y = F.surfaces[at];
         if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(F, x, v) / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(WHITER_MOST));
         if (F.own_denoiser == 0u) light = paths_without_specks(F, px, x, light);
-        if (is_mirror(F, x) && F.light_count > 0u) light += lamps_in_mirror(F, x, v, rng);
         paths = light;
         float3 whole = sun_at(F, x.p), sun = whole;
         if (min(whole.x, min(whole.y, whole.z)) > 0.0f) {

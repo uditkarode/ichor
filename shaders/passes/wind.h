@@ -106,9 +106,10 @@ KERNEL_LINE(breathe) {
     put_blown(F, b, at, p, n, t);
 }
 
-// Vertices that stay where the last frame put them.
+// Vertices that stay where the last frame put them. `push.a` is the first one among those that the wind moves, or among
+// all that bend with 1 in `push.b`.
 KERNEL_LINE(hold_still) {
-    uint at = F.first_blown + push.a + px.x;
+    uint at = (push.b != 0u ? F.first_bent : F.first_blown) + push.a + px.x;
     F.positions_before[at - F.first_bent] = F.positions[at];
 }
 
