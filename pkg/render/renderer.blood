@@ -614,7 +614,7 @@ priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ic
     }
     ichor.gpu.Gpu.end_pass(pass, r.dev)
     let _ = r.finish(w)?
-    r.world.weigh_lights()
+    r.world.weigh_lights(r.dev)?
     let after = r.start(0.0)?
     r.world.settle(after.cmd, r.dev, after.block / BLOCK_BYTES)
     let _ = r.finish(after)?

@@ -166,6 +166,8 @@ pub service Gpu {
     fn language() -> str
 
     fn new_buffer(dev: Device, size: u64, memory: Memory) -> Buffer fails { GpuError }
+    /// A private buffer that starts out with these words.
+    fn new_filled_buffer(dev: Device, words: [u32]) -> Buffer fails { GpuError }
     fn write(b: Buffer, at: u64, words: [u32])
     fn write_bytes(b: Buffer, at: u64, bytes: [u8])
     fn read(b: Buffer, at: u64, mut words: [u32])

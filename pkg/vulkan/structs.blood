@@ -52,6 +52,8 @@ namespace ichor.vulkan
 @repr(C) @derive(Copy) priv struct AccelSizes { kind: u32 = 1000150020, next: u64 = 0, structure: u64 = 0, refit: u64 = 0, scratch: u64 = 0 }
 @repr(C) @derive(Copy) priv struct AccelInfo { kind: u32 = 1000150017, next: u64 = 0, flags: u32 = 0, buffer: u64, at: u64, size: u64, level: u32, address: u64 = 0 }
 @repr(C) @derive(Copy) priv struct AccelAddressInfo { kind: u32 = 1000150002, next: u64 = 0, structure: u64 }
+/// `mode` 1 leaves out the space that the structure turned out not to need.
+@repr(C) @derive(Copy) priv struct AccelCopy { kind: u32 = 1000150010, next: u64 = 0, from_: u64, to: u64, mode: u32 = 1 }
 @repr(C) @derive(Copy) priv struct BuildRange { triangles: u32, at: u32 = 0, first_vertex: u32 = 0, transform_at: u32 = 0 }
 @repr(C) @derive(Copy) priv struct BufferPart { from_: u64, to: u64, size: u64 }
 /// What `PLACE_INSTANCES` gets.

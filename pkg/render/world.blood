@@ -103,11 +103,7 @@ priv const NO_LIGHT: u32 = 0xffff_ffff
 /// Set on a group whose triangles rays may pass.
 priv const HAS_HOLES: u32 = 0x8000_0000
 
-priv fn upload(dev: ichor.gpu.Device, words: [u32]) -> ichor.gpu.Buffer needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    let b = ichor.gpu.Gpu.new_buffer(dev, words.len() * 4, .Shared)?
-    ichor.gpu.Gpu.write(b, 0, words)
-    b
-}
+priv fn upload(dev: ichor.gpu.Device, words: [u32]) -> ichor.gpu.Buffer needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } { ichor.gpu.Gpu.new_filled_buffer(dev, words)? }
 
 priv fn push_vec3(mut out: Vec<u32>, v: math.Vec3) {
     out.push(v.x.to_bits())
@@ -431,7 +427,8 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         facet_counts.push(triangles)
         facet_total += triangles
     }
-    let transform_buffer = upload(dev, transforms)?
+    let transform_buffer = ichor.gpu.Gpu.new_buffer(dev, transforms.len() * 4, .Host)?
+    ichor.gpu.Gpu.write(transform_buffer, 0, transforms)
     let geometries: Vec<ichor.gpu.TriangleGeometry> = Vec.with_capacity(order.len())
     for n in 0..first_mover {
         let mesh = s.meshes[s.instances[order[n]].mesh.to_u64()]
@@ -486,11 +483,11 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         materials
         textures
         light_refs: upload(dev, refs)?
-        lights: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * LIGHT_WORDS * 4, .Shared)?
+        lights: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * LIGHT_WORDS * 4, .Private)?
         facets: ichor.gpu.Gpu.new_buffer(dev, facet_total.to_u64() * 16, .Private)?
         first_facet: upload(dev, first_facet)?
         facet_counts
-        aliases: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * 16, .Shared)?
+        aliases: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * 16, .Private)?
         placements: placed
         groups: upload(dev, groups)?
         accel: ichor.gpu.Gpu.new_scene_accel(dev, meshes, placed, groups.len().to_u32())?
@@ -499,7 +496,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         light_count
         first_mover: first_mover.to_u32()
         mover_count: movers.len().to_u32()
-        before: ichor.gpu.Gpu.new_buffer(dev, std.num.max(movers.len(), 1) * TRANSFORM_WORDS * 4, .Shared)?
+        before: ichor.gpu.Gpu.new_buffer(dev, std.num.max(movers.len(), 1) * TRANSFORM_WORDS * 4, .Private)?
         waiting: ichor.gpu.Gpu.new_buffer(dev, (movers.len() * TRANSFORM_WORDS + mover_instances.len() + mover_placements.len() + bone_words) * 4 * FRAMES_ON_THEIR_WAY, .Shared)?
         mover_instances
         mover_placements
@@ -523,11 +520,14 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
 }
 
 /// Fills the table that picks lights by power, once the graphics card has worked out their colors.
-pub fn World.weigh_lights(w: World) needs { ichor.gpu.Gpu } {
+pub fn World.weigh_lights(w: World, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let n = w.light_count.to_u64()
     if n == 0 { return }
     let words: Vec<u32> = std.Vec.filled(n * LIGHT_WORDS, 0u32)
-    ichor.gpu.Gpu.read(w.lights, 0, mut words)
+    let copy = ichor.gpu.Gpu.new_buffer(dev, words.len() * 4, .Host)?
+    copy_now(dev, w.lights, copy)?
+    ichor.gpu.Gpu.read(copy, 0, mut words)
+    ichor.gpu.Gpu.free_buffer(dev, copy)
     let power: Vec<f64> = Vec.with_capacity(n)
     for i in 0..n {
         let at = i * LIGHT_WORDS
@@ -537,7 +537,18 @@ pub fn World.weigh_lights(w: World) needs { ichor.gpu.Gpu } {
         let p = (r * 0.2126 + g * 0.7152 + b * 0.0722) * f32.from_bits(words[at + 3])
         power.push(if p > 0.0 && p < 1.0e30 { p.to_f64() } else { 0.0 })
     }
-    ichor.gpu.Gpu.write(w.aliases, 0, alias_table(power))
+    let table = upload(dev, alias_table(power))?
+    copy_now(dev, table, w.aliases)?
+    ichor.gpu.Gpu.free_buffer(dev, table)
+}
+
+/// Copies a whole buffer, and waits for that.
+priv fn copy_now(dev: ichor.gpu.Device, from_: ichor.gpu.Buffer, to: ichor.gpu.Buffer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let cmd = ichor.gpu.Gpu.begin(dev)
+    ichor.gpu.Gpu.copy_buffers(cmd, dev, [ichor.gpu.BufferCopy { from_, from_at: 0, to, to_at: 0, size: from_.size }])
+    ichor.gpu.Gpu.commit(cmd)
+    ichor.gpu.Gpu.wait(cmd)?
+    ichor.gpu.Gpu.release(cmd)
 }
 
 /// Vose 1991. Four words for each entry: the chance to keep it, the other entry, and the share of both.

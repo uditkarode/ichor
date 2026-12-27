@@ -38,11 +38,16 @@ priv const SCENE: u32 = 0
 
 /// `VkBuildAccelerationStructureFlagsKHR`.
 priv const MAY_CHANGE: u32 = 1
+priv const MAY_SHRINK: u32 = 2
 priv const FAST_TRACE: u32 = 4
+/// `VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR`.
+priv const SHRUNK_SIZE: u32 = 1000150000
 
 /// An acceleration structure. `Accel.raw` is its address.
 @repr(C) @derive(Copy) priv struct Tree {
     structure: u64, address: u64
+    /// What holds it.
+    buffer: u64 = 0, memory: u64 = 0
     scratch: u64 = 0
     /// For a mesh that bends: its geometries, how many there are, and their `BuildRange`s.
     geometries: u64 = 0, ranges: u64 = 0
@@ -92,7 +97,41 @@ fn State.new_tree(s: State, mut d: Desk, level: u32, bytes: u64) -> Tree needs {
     let out = d.result()
     check(Call.c4(s.calls.new_accel, s.device, d.put(AccelInfo { buffer: b.buffer, at: 0, size: bytes, level }), 0, out), "an acceleration structure")?
     let structure: u64 = load(out)
-    Tree { structure, address: Call.address(s.calls.accel_address, s.device, d.put(AccelAddressInfo { structure })) }
+    Tree { structure, address: Call.address(s.calls.accel_address, s.device, d.put(AccelAddressInfo { structure })), buffer: b.buffer, memory: b.memory }
+}
+
+/// Copies of structures without the space that they turned out not to need. The originals go.
+fn State.shrink(s: State, trees: [Tree]) -> Vec<Tree> needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let d = s.desk()
+    let n = trees.len()
+    let out = d.result()
+    check(Call.c4(s.calls.new_queries, s.device, d.put(QueryPoolInfo { queries: SHRUNK_SIZE, count: n.to_u32() }), 0, out), "the sizes of acceleration structures")?
+    let queries: u64 = load(out)
+    let list = d.room(n * 8, 8)
+    for i in 0..n { store(list + i * 8, trees[i].structure) }
+    let commands = s.uploads(mut d)
+    let _ = Call.c4(s.calls.reset_queries, commands, queries, 0, n)
+    let _ = Call.c6(s.calls.measure_accels, commands, n, list, SHRUNK_SIZE.to_u64(), queries, 0)
+    s.flush(mut d)
+    let sizes = d.room(n * 8, 8)
+    // Sixty-four bits each, and wait for them.
+    let _ = Call.c8(s.calls.query_results, s.device, queries, 0, n, n * 8, sizes, 8, 3)
+    let small: Vec<Tree> = []
+    for i in 0..n {
+        let t = s.new_tree(mut d, MESH, load<u64>(sizes + i * 8))?
+        let _ = Call.c2(s.calls.copy_accel, s.uploads(mut d), d.put(AccelCopy { from_: trees[i].structure, to: t.structure }))
+        small.push(t)
+    }
+    let last = s.uploads(mut d)
+    s.barrier(mut d, last)
+    s.flush(mut d)
+    let _ = Call.c3(s.calls.delete_queries, s.device, queries, 0)
+    for t in trees {
+        let _ = Call.c3(s.calls.delete_accel, s.device, t.structure, 0)
+        let _ = Call.c3(s.calls.delete_buffer, s.device, t.buffer, 0)
+        let _ = Call.c3(s.calls.free, s.device, t.memory, 0)
+    }
+    small
 }
 
 fn State.build(s: State, mut d: Desk, commands: u64, p: Plan, t: Tree, scratch: u64) needs { Call, std.Unsafe } {
@@ -228,6 +267,24 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         ichor.gpu.Buffer { raw: record(h), address: h.address, size }
     }
 
+    fn new_filled_buffer(dev: ichor.gpu.Device, words: [u32]) -> ichor.gpu.Buffer fails { ichor.gpu.GpuError } {
+        let s: State = load(dev.raw)
+        let d = s.desk()
+        let h = s.buffer(mut d, words.len() * 4, [IN_CARD, 0], BUFFER_USES)?
+        h.state = dev.raw
+        let at: u64 = 0
+        while at < words.len() {
+            let n = std.num.min(words.len() - at, STAGING_BYTES / 4)
+            let from_ = s.stage(mut d, n * 4)
+            let _ = Sys.put_words(s.staging_at + from_, words[at..at + n], n * 4)
+            let _ = Call.c5(s.calls.copy, s.uploads(mut d), s.staging, h.buffer, 1, d.put(BufferPart { from_, to: at * 4, size: n * 4 }))
+            at += n
+        }
+        let commands = s.uploads(mut d)
+        s.barrier(mut d, commands)
+        ichor.gpu.Buffer { raw: record(h), address: h.address, size: words.len() * 4 }
+    }
+
     fn write(b: ichor.gpu.Buffer, at: u64, words: [u32]) {
         assert at + words.len() * 4 <= b.size
         let h: Held = load(b.raw)
@@ -351,7 +408,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let first: u64 = 0
         for n in parts {
             d = s.desk()
-            let p = s.plan_mesh(mut d, FAST_TRACE, geometries[first..first + n.to_u64()], turned.address + first * 48)
+            let p = s.plan_mesh(mut d, FAST_TRACE | MAY_SHRINK, geometries[first..first + n.to_u64()], turned.address + first * 48)
             trees.push(s.new_tree(mut d, MESH, p.sizes.structure)?)
             largest = std.num.max(largest, p.sizes.scratch)
             first += n.to_u64()
@@ -363,7 +420,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         first = 0
         for i in 0..parts.len() {
             d = s.desk()
-            let p = s.plan_mesh(mut d, FAST_TRACE, geometries[first..first + parts[i].to_u64()], turned.address + first * 48)
+            let p = s.plan_mesh(mut d, FAST_TRACE | MAY_SHRINK, geometries[first..first + parts[i].to_u64()], turned.address + first * 48)
             s.build(mut d, commands, p, trees[i], scratch_at)
             first += parts[i].to_u64()
         }
@@ -373,7 +430,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         s.drop_buffer(turned)
         let m: Moving = load(s.moving)
         check(m.trouble, "the acceleration structures")?
-        [ichor.gpu.Accel { raw: record(t), handle: t.address } for t in trees]
+        let small = s.shrink(trees)?
+        [ichor.gpu.Accel { raw: record(t), handle: t.address } for t in small]
     }
 
     fn new_bending_mesh(dev: ichor.gpu.Device, geometries: [ichor.gpu.TriangleGeometry]) -> ichor.gpu.Accel fails { ichor.gpu.GpuError } {

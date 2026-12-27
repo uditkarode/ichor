@@ -27,10 +27,10 @@ priv const CACHED: u32 = 8
     allocate: u64, free: u64, map: u64, bind_buffer: u64, bind_image: u64, buffer_needs: u64, image_needs: u64
     new_buffer: u64, delete_buffer: u64, buffer_address: u64, new_image: u64, delete_image: u64, new_view: u64, delete_view: u64
     update_sets: u64, new_module: u64, new_pipelines: u64
-    begin: u64, end: u64, submit: u64, wait_fences: u64, reset_fences: u64, wait_idle: u64, query_results: u64
+    begin: u64, end: u64, submit: u64, wait_fences: u64, reset_fences: u64, wait_idle: u64, new_queries: u64, delete_queries: u64, query_results: u64
     reset_queries: u64, stamp: u64, bind_pipeline: u64, bind_sets: u64, push: u64, dispatch: u64, dispatch_indirect: u64
     barrier: u64, fill: u64, copy: u64, clear: u64, copy_to_image: u64, copy_to_buffer: u64, blit: u64
-    accel_sizes: u64, new_accel: u64, accel_address: u64, build_accels: u64
+    accel_sizes: u64, new_accel: u64, delete_accel: u64, accel_address: u64, build_accels: u64, measure_accels: u64, copy_accel: u64
 }
 
 /// What stays the same while the device is open. `Device.raw` is its address.
@@ -121,6 +121,8 @@ priv fn load_calls(get: u64, dev: u64) -> Calls needs { Call } fails { ichor.gpu
         wait_fences: proc(get, dev, c"vkWaitForFences")?
         reset_fences: proc(get, dev, c"vkResetFences")?
         wait_idle: proc(get, dev, c"vkDeviceWaitIdle")?
+        new_queries: proc(get, dev, c"vkCreateQueryPool")?
+        delete_queries: proc(get, dev, c"vkDestroyQueryPool")?
         query_results: proc(get, dev, c"vkGetQueryPoolResults")?
         reset_queries: proc(get, dev, c"vkCmdResetQueryPool")?
         stamp: proc(get, dev, c"vkCmdWriteTimestamp")?
@@ -138,8 +140,11 @@ priv fn load_calls(get: u64, dev: u64) -> Calls needs { Call } fails { ichor.gpu
         blit: proc(get, dev, c"vkCmdBlitImage")?
         accel_sizes: proc(get, dev, c"vkGetAccelerationStructureBuildSizesKHR")?
         new_accel: proc(get, dev, c"vkCreateAccelerationStructureKHR")?
+        delete_accel: proc(get, dev, c"vkDestroyAccelerationStructureKHR")?
         accel_address: proc(get, dev, c"vkGetAccelerationStructureDeviceAddressKHR")?
         build_accels: proc(get, dev, c"vkCmdBuildAccelerationStructuresKHR")?
+        measure_accels: proc(get, dev, c"vkCmdWriteAccelerationStructuresPropertiesKHR")?
+        copy_accel: proc(get, dev, c"vkCmdCopyAccelerationStructureKHR")?
     }
 }
 

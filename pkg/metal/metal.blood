@@ -185,6 +185,12 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         ichor.gpu.Buffer { raw: b.raw, address: Mtl.address(b), size }
     }
 
+    fn new_filled_buffer(dev: ichor.gpu.Device, words: [u32]) -> ichor.gpu.Buffer fails { ichor.gpu.GpuError } {
+        let b = raw_buffer(dev, words.len() * 4, 0)?
+        let _ = Mtl.put_words(Mtl.contents(b), words, words.len() * 4)
+        ichor.gpu.Buffer { raw: b.raw, address: Mtl.address(b), size: words.len() * 4 }
+    }
+
     fn write(b: ichor.gpu.Buffer, at: u64, words: [u32]) {
         assert at + words.len() * 4 <= b.size
         let _ = Mtl.put_words(Mtl.contents(obj(b.raw)) + at, words, words.len() * 4)
