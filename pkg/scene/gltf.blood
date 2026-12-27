@@ -25,6 +25,8 @@ namespace ichor.scene
 }
 @derive(std.Json) priv struct GPrimitive { attributes: GAttributes, indices: Option<u64>, material: Option<u64>, mode: u64 = 4 }
 @derive(std.Json) priv struct GMesh { primitives: Vec<GPrimitive> }
+@derive(std.Json) priv struct GLod { ids: Vec<u64> = [] }
+@derive(std.Json) priv struct GNodeExtensions { @std.Json(rename: "MSFT_lod") lod: Option<GLod> }
 @derive(std.Json) priv struct GNode {
     name: str = ""
     mesh: Option<u64>
@@ -35,6 +37,7 @@ namespace ichor.scene
     rotation: Vec<f64> = []
     scale: Vec<f64> = []
     matrix: Vec<f64> = []
+    extensions: Option<GNodeExtensions>
 }
 @derive(std.Json) priv struct GScene { nodes: Vec<u64> = [] }
 @derive(std.Json) priv struct GTextureRef { index: u64 }
@@ -468,16 +471,20 @@ pub fn Scene.add_gltf(mut s: Scene, path: str) needs { std.sys.Fs } fails { std.
         let world = parent.mul(local(node))
         if node.mesh is .Some(m) && node.skin is .Some(k) {
             let (bones, slot) = skeleton(g, files, g.skins[k])
-            let (from_, to) = ranges[m]
+            let levels: Vec<u64> = [m]
+            if node.extensions is .Some(e) { if e.lod is .Some(l) { for other in l.ids { if g.nodes[other].mesh is .Some(x) { levels.push(x) } } } }
             let parts: Vec<RigPart> = []
-            for i in from_..to {
-                let .Some(where_) = attributes.get_view(i) else { continue }
-                let a = g.meshes[where_.to_owned() / 65536].primitives[where_.to_owned() % 65536].attributes
-                let .Some(j) = a.joints else { continue }
-                let .Some(w) = a.weights else { continue }
-                parts.push(RigPart { mesh: i.to_u32(), joints: renumber(joints(g, files, j), slot), weights: weights(g, files, w) })
+            for d in 0..levels.len() {
+                let (from_, to) = ranges[levels[d]]
+                for i in from_..to {
+                    let .Some(where_) = attributes.get_view(i) else { continue }
+                    let a = g.meshes[where_.to_owned() / 65536].primitives[where_.to_owned() % 65536].attributes
+                    let .Some(j) = a.joints else { continue }
+                    let .Some(w) = a.weights else { continue }
+                    parts.push(RigPart { mesh: i.to_u32(), detail: d.to_u32(), joints: renumber(joints(g, files, j), slot), weights: weights(g, files, w) })
+                }
             }
-            s.rigs.push(Rig { name: node.name.clone(), skeleton: bones, parts })
+            s.rigs.push(Rig { name: node.name.clone(), skeleton: bones, parts, details: levels.len().to_u32() })
         } else if node.mesh is .Some(m) {
             let object = match objects.get_view(owner) { .Some(v) => v.to_owned(), .None => s.add_object(g.nodes[owner].name, false) }
             objects.insert(owner, object)

@@ -38,6 +38,8 @@ sit_chair_idle_neutral_01 sit_chair_idle_look_around sit_table_idle_neutral_01 s
 drink_idle wave_01""".split()] + ["m_cell_phone_talk_01"]
 
 HEAD_TEXTURE, BODY_TEXTURE = 2048, 1024
+# How often the triangles of the head and of the rest are split, for people who are near, farther away, and far.
+DETAILS = ((2, 1), (1, 0), (0, 0))
 # Bones whose skin may be bare. The rest of the body counts as clothes.
 BARE = ("Head", "Neck", "Hand", "Finger", "Forearm", "UpperArm", "Clavicle", "Calf", "Thigh", "Foot", "Spine2")
 FPS = 30
@@ -298,7 +300,7 @@ def person(name, files):
     spots = np.clip((uv[on_cheeks] * [head_color.width, head_color.height]).astype(int), 0, head_color.width - 1)
     tone = np.median(lin[spots[:, 1], spots[:, 0]], axis=0)
 
-    g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []}], "extensionsUsed": ["MSFT_texture_dds"]}
+    g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []} for _ in DETAILS], "extensionsUsed": ["MSFT_texture_dds", "MSFT_lod"]}
 
     def texture(img, label, kind, srgb):
         to_dds(img, to / f"{label}.dds", kind, srgb)
@@ -348,11 +350,6 @@ def person(name, files):
             _, first, back = np.unique(key, axis=0, return_index=True, return_inverse=True)
             v = tuple(a[used][first] for a in flat)
             tris = back.ravel()[tris.ravel()].reshape(-1, 3)
-            for _ in range({"hair": 0, "head": 2}.get(part, 1)):
-                v, tris = smoothen(v, tris)
-            top = np.argsort(-v[3], 1)[:, :4]
-            w = np.take_along_axis(v[3], top, 1)
-            w /= np.maximum(w.sum(1, keepdims=True), 1e-9)
             made = {
                 "name": f"{name}_{part}",
                 "extras": {"layer": part},
@@ -365,28 +362,38 @@ def person(name, files):
             if part == "hair":
                 made |= {"alphaMode": "MASK", "doubleSided": True}
             g.g["materials"].append(made)
-            g.g["meshes"][0]["primitives"].append({
-                "attributes": {
-                    "POSITION": g.floats(v[0], "VEC3", {"min": v[0].min(0).tolist(), "max": v[0].max(0).tolist()}),
-                    "NORMAL": g.floats(v[1], "VEC3"),
-                    "TANGENT": g.floats(tangents(v[0], v[1], v[2], tris), "VEC4"),
-                    "TEXCOORD_0": g.floats(v[2], "VEC2"),
-                    "JOINTS_0": g.add(top.astype(np.uint16), "VEC4", 5123),
-                    "WEIGHTS_0": g.floats(w, "VEC4"),
-                },
-                "indices": g.add(tris.astype(np.uint32).ravel(), "SCALAR", 5125),
-                "material": len(g.g["materials"]) - 1,
-            })
+            plain = v, tris
+            for detail, (of_head, of_rest) in enumerate(DETAILS):
+                v, tris = plain
+                for _ in range(0 if part == "hair" else of_head if part == "head" else of_rest):
+                    v, tris = smoothen(v, tris)
+                top = np.argsort(-v[3], 1)[:, :4]
+                w = np.take_along_axis(v[3], top, 1)
+                w /= np.maximum(w.sum(1, keepdims=True), 1e-9)
+                g.g["meshes"][detail]["primitives"].append({
+                    "attributes": {
+                        "POSITION": g.floats(v[0], "VEC3", {"min": v[0].min(0).tolist(), "max": v[0].max(0).tolist()}),
+                        "NORMAL": g.floats(v[1], "VEC3"),
+                        "TANGENT": g.floats(tangents(v[0], v[1], v[2], tris), "VEC4"),
+                        "TEXCOORD_0": g.floats(v[2], "VEC2"),
+                        "JOINTS_0": g.add(top.astype(np.uint16), "VEC4", 5123),
+                        "WEIGHTS_0": g.floats(w, "VEC4"),
+                    },
+                    "indices": g.add(tris.astype(np.uint32).ravel(), "SCALAR", 5125),
+                    "material": len(g.g["materials"]) - 1,
+                })
 
     inverse = np.tile(np.eye(4, dtype=np.float64), (len(nodes), 1, 1))
     for c in mesh.skin_deformers[0].clusters:
         m = c.geometry_to_bone
         inverse[where[c.bone_node.name]] = to_geometry @ np.array([(*vec(m.c0), 0), (*vec(m.c1), 0), (*vec(m.c2), 0), (*vec(m.c3), 1)])
     g.g["skins"] = [{"joints": list(range(len(nodes))), "inverseBindMatrices": g.floats(inverse.reshape(-1, 16), "MAT4")}]
-    g.g["nodes"].append({"name": name, "mesh": 0, "skin": 0})
-    g.g["scenes"], g.g["scene"] = [{"nodes": [0, len(nodes)]}], 0
+    first = len(nodes)
+    g.g["nodes"].append({"name": name, "mesh": 0, "skin": 0, "extensions": {"MSFT_lod": {"ids": [first + d for d in range(1, len(DETAILS))]}}})
+    g.g["nodes"] += [{"name": f"{name}_{d}", "mesh": d, "skin": 0} for d in range(1, len(DETAILS))]
+    g.g["scenes"], g.g["scene"] = [{"nodes": [0, first]}], 0
     g.save(to / f"{name}.gltf")
-    made = sum(g.g["accessors"][p["indices"]]["count"] // 3 for p in g.g["meshes"][0]["primitives"])
+    made = [sum(g.g["accessors"][p["indices"]]["count"] // 3 for p in m["primitives"]) for m in g.g["meshes"]]
     return f"{name}: {made} triangles, {[m['extras']['layer'] for m in g.g['materials']]}, height {pos[:, 1].max():.2f}, skin tone {np.round(tone, 2)}"
 
 

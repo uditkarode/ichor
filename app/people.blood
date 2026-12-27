@@ -97,7 +97,7 @@ pub fn People.step(mut p: People, seconds: f32) {
 }
 
 /// Hands everyone's place and pose to the renderer.
-pub fn People.settle(p: People, mut w: ichor.render.World) needs { ichor.gpu.Gpu } {
+pub fn People.settle(p: People, mut w: ichor.render.World) {
     for i in 0..p.all.len() {
         let a = p.all[i]
         let k = p.kinds[a.kind]

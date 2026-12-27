@@ -318,6 +318,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.uint("first_mover", w.first_mover)
     b.uint("first_figure", w.first_figure)
     b.uint("first_bent", w.first_bent)
+    b.uint("bone_count", w.bone_count)
     b.uint("cache_size", CACHE_CELLS)
     b.uint("cache_memory", m.cache_memory)
     b.float("near", NEAR)
@@ -567,6 +568,18 @@ priv fn Renderer.finish_picture(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu 
     r.step(w, "tonemap", r.settings.width, r.settings.height)
 }
 
+/// Moves the figures' vertices, and fits the structures for rays to them.
+priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gpu } {
+    let .Some(kernel) = r.kernels.get_view("bend_figures") else { return }
+    let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "bend_figures", r.steps.len())
+    for v in b.vertices { ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [v.0, 0, 0, 0], v.1, 1) }
+    ichor.gpu.Gpu.end_pass(pass, r.dev)
+    r.steps.push("bend_figures")
+    // A structure that is only ever fitted gets worse as its figure moves away from its first pose.
+    let fresh = if r.frame % 8 == 0 { r.frame.to_u64() / 8 % b.meshes.len() } else { b.meshes.len() }
+    ichor.gpu.Gpu.bend_meshes(w.cmd, r.dev, b.meshes, fresh)
+}
+
 /// Draws the next frame, `seconds` after the last one. Returns the milliseconds that the graphics card worked.
 pub fn Renderer.draw(mut r: Renderer, seconds: f32) -> f64 needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let width = r.input_width
@@ -574,12 +587,10 @@ pub fn Renderer.draw(mut r: Renderer, seconds: f32) -> f64 needs { ichor.gpu.Gpu
     r.steady = if r.reset || light_differs(r.look, r.look_before) { 0 } else { std.num.min(r.steady + 1, CACHE_LONGEST) }
     r.relight = light_jumps(r.look, r.look_before)
     r.look_before = r.look
+    let bending = r.world.settle_figures(r.camera.eye, r.camera.fov_y)
     r.world.settle()
     let w = r.start(seconds)
-    if r.world.bent_count > 0 {
-        r.step(w, "bend_figures", r.world.bent_count, 1)
-        ichor.gpu.Gpu.bend_meshes(w.cmd, r.dev, r.world.bending, r.frame.to_u64() % r.world.bending.len())
-    }
+    if bending.vertices.len() > 0 { r.bend(w, bending) }
     if r.world.mover_count > 0 { ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel) }
     if r.sky_is_old() { r.draw_sky(w) }
     r.step(w, "prepare", 1, 1)
