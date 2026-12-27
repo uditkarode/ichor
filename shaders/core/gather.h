@@ -1,7 +1,7 @@
 // Light along rays between surfaces.
 
-// A surface that light bounces off. `white` is what it gives back of the light on it, both layers taken as matte, and
-// `through` what it passes on of the light on its other side.
+// A surface that light bounces off. `white` is what it gives back of the light on it, both layers taken as matte, `diffuse`
+// the lower layer's part of that, and `through` what it passes on of the light on its other side.
 struct Bounce {
     float3 p;
     float3 ng, n;
@@ -12,7 +12,14 @@ struct Bounce {
     uint light;
 };
 
-float3 matte(float3 diffuse, float3 f0) { return min(diffuse + f0 * 0.8f, float3(0.95f)); }
+// Splits the light that a surface gives back between its layers.
+void set_layers(INOUT(Bounce) b, float3 diffuse, float3 f0, float roughness) {
+    float3 mirrored = specular_mean(f0, roughness);
+    b.f0 = f0;
+    b.roughness = roughness;
+    b.diffuse = diffuse * (1.0f - mirrored);
+    b.white = min(b.diffuse + mirrored, float3(0.95f));
+}
 
 // Leaves and thin cloth give back light from both sides.
 bool is_thin(Bounce s) { return max3(s.through) > 0.0f; }
@@ -45,11 +52,8 @@ Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
     if (dot(b.ng, dir) > 0.0f) b.ng = -b.ng;
     b.n = b.ng;
     float4 diffuse = unpack_color(f.diffuse);
-    b.diffuse = diffuse.rgb;
-    b.f0 = f0.rgb;
-    b.white = matte(b.diffuse, b.f0);
+    set_layers(b, diffuse.rgb, f0.rgb, f0.a);
     b.through = light_through(b.diffuse, uint(diffuse.a * 255.0f + 0.5f));
-    b.roughness = f0.a;
     b.glow = float3(0.0f);
     b.light = f.light;
     return b;
@@ -65,11 +69,9 @@ Bounce sharp_bounce(FRAME, float3 dir, Hit h, float cone) {
     b.p = s.p;
     b.ng = s.ng;
     b.n = s.n;
-    b.diffuse = s.diffuse;
-    b.f0 = max(s.f0, float3(0.04f * s.coat));
-    b.white = matte(s.diffuse, b.f0);
-    b.through = light_through(s.diffuse, s.flags);
-    b.roughness = s.roughness;
+    under_varnish(s.f0, s.roughness, s.coat, s.coat_roughness);
+    set_layers(b, s.diffuse, s.f0, s.roughness);
+    b.through = light_through(b.diffuse, s.flags);
     b.glow = s.emissive;
     b.light = s.light;
     return b;
