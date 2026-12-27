@@ -29,7 +29,7 @@ BAYS = [(FIRST + (k + 0.5) * BAY - OPEN / 2, FIRST + (k + 0.5) * BAY + OPEN / 2)
 HOUSE = {
     "stone": ((STREET, CORNER), (0.0, -1.0), (-12.0, 130.0), 57.6, BAYS),
     "stone_near": ((STREET, CORNER), (0.0, -1.0), (-1.0, 27.0), 200.0, BAYS[:8]),
-    "stone_corner": ((STREET, CORNER), (-0.7448, 0.6673), (-1.0, 5.4), 200.0, [(0.98, 3.62)]),
+    "stone_corner": ((STREET, CORNER), (-0.7448, 0.6673), (-1.0, 5.4), 200.0, [(0.98, 3.13)]),
 }
 # The part of the sidewalk that has its own picture.
 WALK_ALONG, WALK_ACROSS = (-6.0, 26.0), (CURB, CURB + 8.0)
@@ -72,14 +72,16 @@ def standing(size, start=0.0):
 
 
 MATERIALS = {
-    "stone": {"rough": 0.9, "maps": {"color": "wall", "normal": "wall_normal"}, "project": on_wall("stone")},
-    "stone_near": {"rough": 0.9, "maps": {"color": "wall_near", "normal": "wall_near_normal"}, "project": on_wall("stone_near")},
+    "stone": {"color": (0.86, 0.96, 1.07), "rough": 0.9, "maps": {"color": "wall", "normal": "wall_normal"}, "project": on_wall("stone")},
+    "stone_near": {"color": (0.86, 0.96, 1.07), "rough": 0.9, "maps": {"color": "wall_near", "normal": "wall_near_normal"}, "project": on_wall("stone_near")},
     "stone_corner": {"rough": 0.9, "maps": {"color": "wall_corner", "normal": "wall_corner_normal"}, "project": on_wall("stone_corner")},
     "stone_far": {"color": (1.0, 0.94, 0.87), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
     "stone_front": {"color": (0.95, 1.05, 1.02), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
     "stone_haze": {"color": (1.12, 1.27, 1.45), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
     "roof_blue": {"color": (0.15, 0.23, 0.32), "rough": 0.5},
-    "stone_sun": {"color": (1.42, 1.33, 1.24), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
+    "stone_mild": {"color": (0.90, 0.95, 0.96), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
+    "stone_dim": {"color": (0.38, 0.46, 0.50), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
+    "stone_sun": {"color": (1.62, 1.54, 1.46), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
     "trim": {"color": (0.345, 0.31, 0.235), "rough": 0.9},
     "lead": {"color": (0.17, 0.165, 0.16), "rough": 0.6},
     "slate": {"color": (0.92, 1.08, 0.84), "rough": 0.55, "maps": {"color": "slate"}, "project": standing(3.0)},
@@ -88,6 +90,8 @@ MATERIALS = {
     "dormer": {"color": (0.150, 0.175, 0.185), "rough": 0.75},
     "iron": {"color": (0.022, 0.023, 0.028), "rough": 0.45},
     "sash": {"color": (0.30, 0.31, 0.32), "rough": 0.5},
+    "corbel": {"color": (0.27, 0.23, 0.18), "rough": 0.9},
+    "ledge": {"color": (0.235, 0.205, 0.170), "rough": 0.9},
     "trim_dark": {"color": (0.17, 0.15, 0.12), "rough": 0.9},
     "soot": {"color": (0.085, 0.072, 0.056), "rough": 0.9},
     # The inner panes of windows, with a dark room behind them, and what is behind the glass of a shop.
@@ -97,13 +101,14 @@ MATERIALS = {
     "tubelight": {"color": (0.8, 0.8, 0.8), "glow": (3.2, 3.3, 3.0)},
     "curtain": {"color": (0.38, 0.38, 0.35), "rough": 0.9},
     "shutter": {"color": (0.33, 0.35, 0.35), "rough": 0.35, "maps": {"color": "shutter"}, "size": 1.72},
-    "film": {"color": (0.50, 0.66, 0.70), "rough": 0.45, "maps": {"color": "film"}, "size": 2.1},
+    "film": {"color": (0.40, 0.66, 0.74), "rough": 0.45, "maps": {"color": "film"}, "size": 2.1},
     "film_ochre": {"color": (0.42, 0.26, 0.10), "rough": 0.45, "maps": {"color": "film"}, "size": 2.1},
     "plate": {"rough": 0.2, "maps": {"color": "plate"}},
     "lit_wall": {"color": (0.26, 0.18, 0.11), "rough": 0.8, "glow": (0.03, 0.022, 0.013)},
     "dark": {"color": (0.01, 0.01, 0.01), "rough": 0.9},
     "black": {"color": (0.012, 0.012, 0.013), "rough": 0.4},
-    "transom": {"color": (0.006, 0.006, 0.008), "rough": 0.5, "mirror": 0.004},
+    "drainpipe": {"color": (0.022, 0.022, 0.020), "rough": 0.6, "mirror": 0.02},
+    "transom": {"color": (0.004, 0.004, 0.005), "rough": 0.15, "mirror": 0.02},
     "lacquer": {"color": (0.008, 0.008, 0.009), "rough": 0.6, "metal": 1.0},
     "white": {"color": (0.72, 0.73, 0.74), "rough": 0.5},
     "road": {"rough": 0.95, "maps": {"color": "road", "normal": "road_normal"}, "project": flat_on_ground(4.0)},
@@ -113,7 +118,7 @@ MATERIALS = {
     "slabs_near": {"rough": 0.8, "mirror": 0.012, "maps": {"color": "walk_near", "normal": "walk_near_normal"}, "project": on_walk_part(1.0, 16 / 3, 16 / 3)},
     "slabs_mid": {"rough": 0.8, "mirror": 0.012, "maps": {"color": "walk_mid", "normal": "walk_mid_normal"}, "project": on_walk_part(1.0 + 16 / 3, 32 / 3, 8.0)},
     "slabs_far": {"rough": 0.9, "mirror": 0.012, "maps": {"color": "walk"}, "project": on_walk},
-    "frame": {"color": (1.25, 1.3, 1.25), "rough": 1.0, "coat": 0.3, "maps": {"color": "anodized", "shine": "anodized_shine"}, "size": 0.7},
+    "frame": {"color": (2.0, 2.05, 1.95), "rough": 1.0, "coat": 0.3, "maps": {"color": "anodized", "shine": "anodized_shine"}, "size": 0.7},
     "frame_side": {"color": (0.55, 0.58, 0.57), "rough": 1.0, "coat": 0.3, "maps": {"color": "anodized", "shine": "anodized_shine"}, "size": 0.7},
     "panel": {"color": (0.115, 0.128, 0.115), "rough": 0.45},
     "word_beer": {"color": (0.62, 0.16, 0.12), "rough": 0.35, "cut": True, "maps": {"color": "word_beer"}},
@@ -139,13 +144,12 @@ MATERIALS = {
     "canvas_tube": {"color": (0.60, 0.016, 0.022), "rough": 0.9, "mirror": 0.012, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
     "canvas_flank": {"color": (0.48, 0.012, 0.036), "rough": 0.9, "mirror": 0.012, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
     "seam": {"color": (0.060, 0.0046, 0.0092), "rough": 0.9, "thin": 0.25, "maps": {"color": "canvas"}, "size": 0.8},
-    "print_slope": {"color": (0.24, 0.008, 0.014), "rough": 0.9, "mirror": 0.008, "thin": 0.25, "cut": True, "maps": {"color": "print_slope"}},
     "print_hem": {"color": (0.85, 0.85, 0.84), "rough": 0.7, "thin": 0.25, "cut": True, "maps": {"color": "print_hem"}},
     "print_flank": {"color": (0.85, 0.85, 0.84), "rough": 0.7, "thin": 0.25, "cut": True, "maps": {"color": "print_flank"}},
     "ceiling": {"color": (0.06, 0.004, 0.005), "rough": 0.9},
     "rib": {"color": (0.045, 0.012, 0.013), "rough": 0.5},
     "roller": {"color": (0.10, 0.015, 0.018), "rough": 0.6},
-    "arm": {"color": (0.55, 0.52, 0.49), "rough": 0.5},
+    "arm": {"color": (0.70, 0.66, 0.62), "rough": 0.5},
     "rod": {"color": (0.7, 0.7, 0.7), "rough": 0.4},
     "pipe": {"color": (0.02, 0.018, 0.018), "rough": 0.5},
     "cable": {"color": (0.6, 0.6, 0.58), "rough": 0.5},
@@ -310,7 +314,7 @@ def house_wall(save, name, seed, material):
     # Dirt hangs below what sticks out, and gathers on what faces up.
     streak = noise(rng, (1, w), 0.16 * per, 3)[0] * 0.5 + noise(rng, (1, w), 1.0 * per, 3)[0] * 0.5
     dirt = np.zeros(size, np.float32)
-    for ledge, far, much in ((17.05, 0.5, 0.5), (14.1, 0.6, 0.55), (11.1, 0.45, 0.45), (6.0, 0.9, 0.35), (9.97, 0.3, 0.2)):
+    for ledge, far, much in ((17.05, 0.5, 0.6), (14.1, 0.6, 0.7), (11.1, 0.5, 0.6), (6.0, 0.9, 0.4), (9.97, 0.4, 0.35)):
         d = ledge - y
         length = far * np.clip(0.7 + 0.5 * streak, 0.15, 2.0)
         dirt += much * np.where(d[:, None] > 0, np.exp(-d[:, None] / length[None]), 0)
@@ -323,7 +327,7 @@ def house_wall(save, name, seed, material):
     low, mid = y < 4.0, (y >= 4.0) & (y < 6.0)
     light[low] = 1 + (light[low] - 1) * 0.6
     color[mid] *= np.array([0.60, 0.565, 0.53])
-    color[low] *= np.array([1.05, 1.02, 1.01])
+    color[low] *= np.array([0.92, 0.89, 0.885])
     groove[y < 6.0] = 0
     rows = np.zeros(h)
     for at, half in ((3.49, 0.014), *((3.49 - 0.47 * k, 0.004) for k in range(1, 7)), *((4.42 + 0.42 * k, 0.004) for k in range(4))):
@@ -342,7 +346,7 @@ def house_wall(save, name, seed, material):
         for k in range(8):
             row = (y > 0.67 + 0.47 * (k - 1)) & (y < 0.67 + 0.47 * k)
             light[np.ix_(row, inside)] *= 1 + 0.05 * rng.uniform(-1, 1)
-    light *= 1 - np.clip(dirt, 0, 0.55)
+    light *= 1 - np.clip(dirt, 0, 0.62)
     light *= 1 - 0.55 * groove
     light *= (1 - 0.35 * np.clip(1 - y / 0.7, 0, 1) ** 1.5)[:, None]
     save(name, picture(color * light[..., None]), "bc7", True)
@@ -438,7 +442,7 @@ def walk(save):
     q = (x + shift) / (long_ * stretch)
     col = np.floor(q).astype(int)
     ident = (np.sin(row * 127.1 + col * 311.7) * 43758.5453) % 1.0
-    wobble = 0.0022 * noise(rng, (h, w), 40, 3)
+    wobble = 0.0034 * noise(rng, (h, w), 40, 3)
     da = np.abs((a / size + 0.5) % 1.0 - 0.5) * size + wobble
     dx = np.abs((q + 0.5) % 1.0 - 0.5) * long_ * stretch + wobble
     near = np.minimum(da, dx)
@@ -463,7 +467,7 @@ def walk(save):
     t = ((ident * 5.7) % 1.0)[..., None]
     color = tone * (cool * t + warm * (1 - t)) * light[..., None]
     color *= np.where(curb[..., None], np.array([1.02, 0.98, 0.93]), 1.0)
-    color *= (1 - 0.22 * seam - 0.68 * crack - 0.16 * edge)[..., None]
+    color *= (1 - 0.22 * seam - 0.5 * crack - 0.16 * edge)[..., None]
     # Old chewing gum and spilled drinks.
     marks = np.zeros((h, w), np.float32)
     for _ in range(420):
@@ -549,7 +553,6 @@ def printed(save):
         white = Image.new("RGB", size, (232, 230, 224))
         save(name, Image.merge("RGBA", (*white.split(), im)), "bc3", True)
 
-    text((2048, 256), [((1024, 122), "LE MERLE BAVARD", font(210, "Arial Bold.ttf"))], "print_slope")
     text((2048, 256), [((1024, 122), "Le Merle Bavard", font(208, "Arial Black.ttf"))], "print_hem")
     f = font(140, "Arial.ttf")
     text((2048, 1408), [((1150, 896), "Salle au 1er Etage", f), ((1024, 1084), "Réception Privatisation", f), ((1100, 1272), "01 99 00 27 66", f)], "print_flank")
