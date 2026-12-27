@@ -1,0 +1,50 @@
+/// Measures sound, and writes it to files.
+namespace ichor.sound
+
+/// Loudness in LUFS of samples left and right in turn, after ITU-R BS.1770 without its gate.
+pub fn loudness(samples: [f32]) -> f32 {
+    let sum: f64 = 0.0
+    for ear in 0..2u64 {
+        let a = [0.0f64; 2]
+        let b = [0.0f64; 2]
+        for i in 0..samples.len() / 2 {
+            // A shelf for the head, and a high pass.
+            let x = samples[i * 2 + ear].to_f64()
+            let w = x + 1.69065929318241 * a[0] - 0.73248077421585 * a[1]
+            let y = 1.53512485958697 * w - 2.69169618940638 * a[0] + 1.19839281085285 * a[1]
+            a = [w, a[0]]
+            let v = y + 1.99004745483398 * b[0] - 0.99007225036621 * b[1]
+            let z = v - 2.0 * b[0] + b[1]
+            b = [v, b[0]]
+            sum += z * z
+        }
+    }
+    let mean = sum / std.num.max(samples.len() / 2, 1).to_f64()
+    -0.691 + 10.0 * std.f32.log10(std.f32.max(mean.to_f32(), 1.0e-12))
+}
+
+pub fn peak(samples: [f32]) -> f32 {
+    let p: f32 = 0.0
+    for x in samples { p = std.f32.max(p, x.abs()) }
+    p
+}
+
+/// A WAV file with 16 bits a sample, for samples left and right in turn.
+pub fn wav(samples: [f32]) -> Vec<u8> {
+    let bytes = samples.len() * 2
+    let b = std.bytes.Bytes.with_capacity(bytes + 44)
+    b.push_str("RIFF")
+    b.push_u32_le((bytes + 36).to_u32())
+    b.push_str("WAVEfmt ")
+    b.push_u32_le(16)
+    b.push_u16_le(1)
+    b.push_u16_le(2)
+    b.push_u32_le(RATE.to_u32())
+    b.push_u32_le(RATE.to_u32() * 4)
+    b.push_u16_le(4)
+    b.push_u16_le(16)
+    b.push_str("data")
+    b.push_u32_le(bytes.to_u32())
+    for x in samples { b.push_u16_le((std.f32.round(std.f32.clamp(x, -1.0, 1.0) * 32767.0).to_i32() & 0xffff).to_u16()) }
+    b.into_vec()
+}

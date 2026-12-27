@@ -1,0 +1,301 @@
+/// Sounds made by computation, one sample after the other.
+namespace ichor.sound
+
+@derive(Copy, Eq) priv enum Kind { Struck, Car, Talk, Tone }
+
+/// Tones that die away, four at a time.
+@derive(Copy) priv struct Tones { y1: simd<f32, 4>, y2: simd<f32, 4>, a1: simd<f32, 4>, a2: simd<f32, 4> }
+
+/// Something that makes a sound. What it uses of its fields depends on its kind.
+pub struct Maker {
+    priv kind: Kind
+    priv dice: Dice
+    priv tones: Vec<Tones> = []
+    /// Samples made ahead, which play once.
+    priv clip: Vec<f32> = []
+    priv at: u64 = 0
+    /// Samples until it is silent.
+    priv life: u64
+    priv level: f32 = 1.0
+    priv phase: f32 = 0.0
+    priv filters: [Svf; 4] = [Svf {}, Svf {}, Svf {}, Svf {}]
+    priv tunes: [SvfTune; 4] = [SvfTune { a1: 0.0, a2: 0.0, a3: 0.0, k: 1.0 }; 4]
+    priv pitch: f32 = 0.0
+    /// For someone who talks: where the tongue is and where it goes, how loud the voice is and shall be, and when both change.
+    priv shape: [f32; 3] = [500.0, 1500.0, 2500.0]
+    priv goal: [f32; 3] = [500.0, 1500.0, 2500.0]
+    priv open: f32 = 0.0
+    priv open_goal: f32 = 0.0
+    priv wait: u64 = 0
+    priv syllables: u32 = 0
+    priv voice: f32 = 120.0
+}
+
+/// One thing that meets another.
+@derive(Copy) pub struct Strike {
+    pub stuff: Stuff
+    pub against: Stuff = Stuff.Stone
+    /// The largest side in meters.
+    pub size: f32 = 0.5
+    pub mass: f32 = 5.0
+    /// Meters a second.
+    pub speed: f32 = 3.0
+    pub round: bool = false
+}
+
+/// How much higher the tones of a flat or a round thing are than its lowest one.
+priv const FLAT: [f32; 16] = [1.0, 1.58, 2.24, 2.55, 3.16, 3.61, 4.47, 5.0, 5.7, 6.4, 7.2, 8.1, 9.4, 11.0, 13.0, 15.5]
+priv const ROUND: [f32; 16] = [1.0, 1.51, 1.93, 2.41, 2.88, 3.37, 3.9, 4.45, 5.02, 5.6, 6.25, 6.9, 7.6, 8.8, 10.2, 12.0]
+
+priv fn joules(s: Strike) -> f32 { 0.5 * s.mass * s.speed * s.speed }
+
+/// The highest pressure of a strike at one meter, in pascals. Ten times the energy is 11 dB louder.
+priv fn strike_level(s: Strike) -> f32 { from_db(std.f32.min(61.0 + 11.0 * std.f32.log10(std.f32.max(joules(s), 0.01)), 104.0) - 94.0) }
+
+/// Modal synthesis: a struck thing rings in the tones of its size and material. A short noise for the touch goes with it.
+pub fn Maker.strike(s: Strike, seed: u32) -> Maker {
+    let dice = Dice { state: seed }
+    let own = s.stuff.ring()
+    let other = s.against.ring()
+    let level = strike_level(s)
+    // The softer of the two decides how long they touch, and faster things touch shorter.
+    let touch = (own.touch + other.touch) * 0.001 * std.f32.pow(std.f32.max(s.speed, 0.2) / 3.0, -0.2) * std.f32.sqrt(std.f32.max(s.size, 0.05) / 0.4)
+    let ratios = if s.round { ROUND } else { FLAT }
+    let base = own.base / std.f32.max(s.size, 0.03)
+    let tones: Vec<Tones> = []
+    let longest: f32 = 0.0
+    for g in 0..4u64 {
+        let y2: [f32; 4] = [0.0; 4]
+        let a1: [f32; 4] = [0.0; 4]
+        let a2: [f32; 4] = [0.0; 4]
+        for k in 0..4u64 {
+            let hz = base * ratios[g * 4 + k] * dice.between(0.97, 1.03)
+            if hz > 18000.0 { continue }
+            let fade = own.fade / (1.0 + hz / own.dull)
+            let w = std.f32.TAU * hz / RATE
+            let r = std.f32.exp(-6.91 / (fade * RATE))
+            let bright = 1.0 / (1.0 + std.f32.pow(hz * touch * 2.2, 2.0))
+            let a = level * own.level * bright * dice.between(0.35, 1.0) / std.f32.sqrt(1.0 + (g * 4 + k).to_f32()) * 0.8
+            let (sin, cos) = std.f32.sin_cos(w)
+            y2[k] = -a * sin / r
+            a1[k] = 2.0 * r * cos
+            a2[k] = r * r
+            longest = std.f32.max(longest, fade)
+        }
+        tones.push(Tones { y1: even(0.0), y2: std.simd.f32x4.from_array(y2), a1: std.simd.f32x4.from_array(a1), a2: std.simd.f32x4.from_array(a2) })
+    }
+    let clip = touch_noise(mut dice, level * 0.7 * other.level * (own.level + 0.3), touch, s.mass)
+    let life = std.num.max((longest * 1.4 * RATE).to_u64(), clip.len())
+    Maker { kind: .Struck, dice, tones, clip, life }
+}
+
+/// The scrape and the thud of a touch that lasts `touch` seconds.
+priv fn touch_noise(mut dice: Dice, level: f32, touch: f32, mass: f32) -> Vec<f32> {
+    let n = (0.12 * RATE).to_u64()
+    let low = Svf {}
+    let t = tune(std.f32.clamp(0.45 / touch, 120.0, 9000.0), 1.2)
+    let thud = std.f32.TAU * std.f32.clamp(120.0 / std.f32.pow(std.f32.max(mass, 0.5), 0.2), 45.0, 140.0) / RATE
+    let heavy = std.f32.clamp(mass / 20.0, 0.05, 1.0) * level * 0.8
+    let fast = 1.0 / (std.f32.max(touch * 6.0, 0.004) * RATE)
+    let slow = 1.0 / (0.022 * RATE)
+    let out: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        let x = i.to_f32()
+        let (l, _) = low.run(t, dice.swing())
+        out.push(l * level * std.f32.exp(-x * fast) + std.f32.sin(thud * x) * heavy * std.f32.exp(-x * slow))
+    }
+    out
+}
+
+/// One footstep: the heel and then the toes. `speed` is that of the walker, in meters a second.
+pub fn Maker.footstep(surface: Stuff, speed: f32, seed: u32) -> Maker {
+    let dice = Dice { state: seed }
+    let pace = std.f32.clamp(speed, 0.5, 5.0) / 1.3
+    let (bright, ring, hard): (f32, f32, f32) = match surface {
+        .Stone | .Brick | .Ceramic => (2600.0, 1.0, 1.0)
+        .Metal => (3200.0, 2.5, 1.3)
+        .Glass => (3000.0, 1.0, 1.0)
+        .Wood => (1100.0, 1.6, 1.1)
+        .Plaster | .Plastic => (1700.0, 0.6, 0.8)
+        .Rubber => (700.0, 0.3, 0.6)
+        .Cloth => (450.0, 0.1, 0.35)
+        .Plants => (3800.0, 0.0, 0.6)
+    }
+    let level = from_db(59.0 - 94.0) * std.f32.pow(pace, 1.3) * hard * dice.between(0.75, 1.2)
+    let n = (0.34 / std.f32.sqrt(pace) * RATE).to_u64() + 1200
+    let out: Vec<f32> = std.Vec.filled(n, 0.0f32)
+    // When, how loud, how bright, and how long.
+    let parts: [(f32, f32, f32, f32); 2] = [(0.0, 1.0, 1.0, 0.011), (0.115 / pace * dice.between(0.85, 1.15), 0.45, 0.75, 0.02)]
+    for p in parts {
+        let from_ = (p.0 * RATE).to_u64()
+        let f = Svf {}
+        let t = tune(bright * p.2 * dice.between(0.85, 1.15), 0.9)
+        let low = std.f32.TAU * dice.between(75.0, 95.0) / RATE
+        let tone = std.f32.TAU * bright * 0.42 * dice.between(0.9, 1.1) / RATE
+        for i in from_..n {
+            let x = (i - from_).to_f32() / RATE
+            let up = std.f32.min(x / 0.0012, 1.0)
+            let (_, m) = f.run(t, dice.swing())
+            let y = m * 1.6 * std.f32.exp(-x / p.3) + std.f32.sin(low * x * RATE) * 0.9 * std.f32.exp(-x / 0.028) + std.f32.sin(tone * x * RATE) * 0.22 * ring * std.f32.exp(-x / (0.007 * (1.0 + ring)))
+            out[i] = out[i] + y * up * p.1 * level
+        }
+    }
+    let life = out.len()
+    Maker { kind: .Struck, dice, clip: out, life }
+}
+
+/// A small thing on a table: a cup, a glass or a fork.
+pub fn Maker.clink(seed: u32) -> Maker {
+    let dice = Dice { state: seed }
+    let glass = dice.next() < 0.5
+    Maker.strike(Strike { stuff: if glass { .Glass } else { .Ceramic }, against: .Ceramic, size: dice.between(0.07, 0.16), mass: 0.2, speed: dice.between(0.12, 0.4), round: true }, dice.state)
+}
+
+/// A car that drives by. Its place has to be moved from outside.
+pub fn Maker.car(seed: u32) -> Maker {
+    let dice = Dice { state: seed }
+    Maker { kind: .Car, pitch: dice.between(28.0, 44.0), level: from_db(dice.between(80.0, 86.0) - 94.0), life: std.u64.MAX, dice }
+}
+
+/// A plain tone of `db` decibels at one meter.
+pub fn Maker.tone(hz: f32, db: f32) -> Maker { Maker { kind: .Tone, pitch: hz, level: from_db(db - 94.0) * 1.41421, life: std.u64.MAX, dice: Dice { state: 1 } } }
+
+/// Someone who talks without words, `high` as a woman's voice or not.
+pub fn Maker.talk(high: bool, seed: u32) -> Maker {
+    let dice = Dice { state: seed }
+    Maker { kind: .Talk, voice: if high { dice.between(180.0, 230.0) } else { dice.between(95.0, 135.0) }, level: from_db(dice.between(58.0, 63.0) - 94.0), life: std.u64.MAX, dice }
+}
+
+pub fn Maker.is_over(m: Maker) -> bool { m.at >= m.life }
+
+/// Stops a sound that has no end.
+pub fn Maker.stop(mut m: Maker) { m.life = m.at }
+
+/// Makes the next samples.
+pub fn Maker.fill(mut m: Maker, mut out: [f32]) {
+    match m.kind {
+        .Struck => m.fill_struck(mut out)
+        .Car => m.fill_car(mut out)
+        .Talk => m.fill_talk(mut out)
+        .Tone => {
+            for i in 0..out.len() {
+                out[i] = std.f32.sin(m.phase * std.f32.TAU) * m.level
+                m.phase += m.pitch / RATE
+                if m.phase >= 1.0 { m.phase -= 1.0 }
+            }
+        }
+    }
+    m.at = m.at.wrapping_add(out.len())
+}
+
+priv fn Maker.fill_struck(mut m: Maker, mut out: [f32]) {
+    for i in 0..out.len() { out[i] = 0.0 }
+    if m.at >= m.life { return }
+    for t in mut m.tones {
+        let y1 = t.y1
+        let y2 = t.y2
+        for i in 0..out.len() {
+            let y = less(times(t.a1, y1), times(t.a2, y2))
+            y2 = y1
+            y1 = y
+            out[i] = out[i] + std.simd.f32x4.reduce_add(y)
+        }
+        t.y1 = y1
+        t.y2 = y2
+    }
+    if m.at < m.clip.len() {
+        let n = std.num.min(out.len(), m.clip.len() - m.at)
+        for i in 0..n { out[i] = out[i] + m.clip[m.at + i] }
+    }
+}
+
+priv fn Maker.fill_car(mut m: Maker, mut out: [f32]) {
+    let roll = tune(750.0, 1.4)
+    let deep = tune(110.0, 0.8)
+    let step = m.pitch / RATE
+    let dice = m.dice
+    let phase = m.phase
+    let tyres = m.filters[0]
+    let engine = m.filters[1]
+    for i in 0..out.len() {
+        phase += step
+        if phase >= 1.0 { phase -= 1.0 }
+        let n = dice.swing()
+        let (l, b) = tyres.run(roll, n)
+        // Four strokes, not all alike.
+        let s = phase * 4.0
+        let pulse = (0.5 - (s - std.f32.floor(s))) * (if phase < 0.25 { 1.25 } else { 1.0 })
+        let (e, _) = engine.run(deep, pulse + n * 0.2)
+        out[i] = (b * 1.5 + l * 0.6 + e * 1.3) * m.level
+    }
+    m.dice = dice
+    m.phase = phase
+    m.filters[0] = tyres
+    m.filters[1] = engine
+}
+
+/// Peterson and Barney 1952: the three lowest resonances of the mouth for some vowels.
+priv const VOWELS: [[f32; 3]; 8] = [
+    [730.0, 1090.0, 2440.0], [530.0, 1840.0, 2480.0], [270.0, 2290.0, 3010.0], [570.0, 840.0, 2410.0]
+    [300.0, 870.0, 2240.0], [660.0, 1720.0, 2410.0], [490.0, 1350.0, 1690.0], [500.0, 1500.0, 2500.0]
+]
+/// Samples between changes of the mouth.
+priv const MOUTH_STEP: u64 = 64
+
+priv fn Maker.fill_talk(mut m: Maker, mut out: [f32]) {
+    let i: u64 = 0
+    while i < out.len() {
+        if m.wait == 0 { m.next_syllable() }
+        let n = std.num.min(std.num.min(MOUTH_STEP, m.wait), out.len() - i)
+        m.wait -= n
+        for k in 0..3 { m.shape[k] = m.shape[k] + (m.goal[k] - m.shape[k]) * 0.045 }
+        m.open += (m.open_goal - m.open) * 0.05
+        m.pitch += (m.dice.swing() * 3.0 - m.pitch) * 0.04
+        let sharp: [f32; 3] = [0.14, 0.09, 0.09]
+        let high: f32 = if m.voice > 160.0 { 1.15 } else { 1.0 }
+        for k in 0..3 { m.tunes[k] = tune(m.shape[k] * high, sharp[k]) }
+        let step = m.voice * (1.0 + 0.06 * m.pitch + 0.1 * m.open) / RATE
+        let dice = m.dice
+        let phase = m.phase
+        let a = m.filters[0]
+        let b = m.filters[1]
+        let c = m.filters[2]
+        let lips = m.filters[3]
+        let dark = tune(900.0, 1.4)
+        for k in i..i + n {
+            phase += step
+            if phase >= 1.0 { phase -= 1.0 }
+            // The folds of the voice open slowly and close at once.
+            let pulse = (if phase < 0.6 { phase * phase * (0.6 - phase) * 11.0 } else { 0.0 }) - 0.35
+            let (_, x) = lips.run(dark, pulse + dice.swing() * 0.05)
+            let (_, p) = a.run(m.tunes[0], x)
+            let (_, q) = b.run(m.tunes[1], x)
+            let (_, r) = c.run(m.tunes[2], x)
+            out[k] = (p + q * 0.55 + r * 0.3) * m.open * m.level
+        }
+        m.dice = dice
+        m.phase = phase
+        m.filters = [a, b, c, lips]
+        i += n
+    }
+}
+
+/// Four or five syllables a second, in phrases with pauses between them.
+priv fn Maker.next_syllable(mut m: Maker) {
+    if m.syllables == 0 {
+        m.syllables = m.dice.between(4.0, 16.0).to_u32()
+        m.open_goal = 0.0
+        m.wait = (m.dice.between(0.35, 2.6) * RATE).to_u64()
+        return
+    }
+    if m.open_goal > 0.0 && m.dice.next() < 0.75 {
+        // The mouth nearly closes between two vowels.
+        m.open_goal = m.dice.between(0.05, 0.25)
+        m.wait = (m.dice.between(0.03, 0.08) * RATE).to_u64()
+        return
+    }
+    m.syllables -= 1
+    m.goal = VOWELS[(m.dice.next() * 7.99).to_u64()]
+    m.open_goal = m.dice.between(0.45, 1.0)
+    m.wait = (m.dice.between(0.09, 0.2) * RATE).to_u64()
+}

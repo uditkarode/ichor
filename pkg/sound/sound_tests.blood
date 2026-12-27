@@ -1,0 +1,234 @@
+namespace ichor.sound
+
+priv const ORIGIN: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+priv const AHEAD: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: -1.0 }
+
+/// The inside of a box around the origin.
+priv fn in_box(half: math.Vec3, stuff: Stuff, p: math.Vec3, d: math.Vec3, far: f32) -> Option<Met> {
+    let best = far
+    let n = math.Vec3.ZERO
+    let at: [f32; 3] = [p.x, p.y, p.z]
+    let dir: [f32; 3] = [d.x, d.y, d.z]
+    let h: [f32; 3] = [half.x, half.y, half.z]
+    let axes: [math.Vec3; 3] = [math.Vec3.X, math.Vec3.Y, math.Vec3.Z]
+    for k in 0..3 {
+        if dir[k].abs() < 1.0e-9 { continue }
+        let side: f32 = if dir[k] > 0.0 { 1.0 } else { -1.0 }
+        let t = (h[k] * side - at[k]) / dir[k]
+        if t > 0.0 && t < best {
+            best = t
+            n = axes[k].scale(-side)
+        }
+    }
+    if best < far { .Some(Met { distance: best, normal: n, stuff }) } else { .None }
+}
+
+/// A wall in the plane z = 0 that reaches from x = -6 to 6 and up to y = 3.
+priv fn at_wall(p: math.Vec3, d: math.Vec3, far: f32) -> Option<Met> {
+    if d.z.abs() < 1.0e-9 { return .None }
+    let t = -p.z / d.z
+    let q = p.add(d.scale(t))
+    if t <= 0.0 || t >= far || q.x.abs() > 6.0 || q.y > 3.0 { return .None }
+    .Some(Met { distance: t, normal: math.Vec3.Z, stuff: .Stone })
+}
+
+priv fn nothing(_p: math.Vec3, _d: math.Vec3, _far: f32) -> Option<Met> { .None }
+
+/// Root of the mean square of one ear, without the first `skip` frames.
+priv fn level(out: [f32], ear: u64, skip: u64) -> f32 {
+    let sum: f32 = 0.0
+    for i in skip..out.len() / 2 { sum += out[i * 2 + ear] * out[i * 2 + ear] }
+    std.f32.sqrt(sum / (out.len() / 2 - skip).to_f32())
+}
+
+/// One quiet tone and nothing else.
+priv fn with_tone(hz: f32, at: math.Vec3) -> (Mixer, u64) {
+    let m = Mixer.new(7)
+    m.town = 0.0
+    m.wind = 0.0
+    let id = m.add("tone", Maker.tone(hz, 70.0), at)
+    (m, id)
+}
+
+priv fn heard(hz: f32, at: math.Vec3) -> Vec<f32> {
+    let (m, _) = with_tone(hz, at)
+    let out: Vec<f32> = []
+    m.render(Head { at: ORIGIN, forward: AHEAD }, Acoustics.new(1), mut out, 24000)
+    out
+}
+
+test "even gains pass a sound unchanged" {
+    let state = even(0.0)
+    let dice = Dice { state: 3 }
+    for _ in 0..200 {
+        let x = dice.swing()
+        assert (filter(mut state, std.simd.f32x4.from_array(FOLLOW), weights(even(0.5)), x) - x * 0.5).abs() < 1.0e-6
+    }
+}
+
+test "twice as far is six decibels less" {
+    let near = level(heard(500.0, math.Vec3.new(0.0, 0.0, -2.0)), 0, 12000)
+    let far = level(heard(500.0, math.Vec3.new(0.0, 0.0, -4.0)), 0, 12000)
+    let db = to_db(near / far)
+    assert db > 5.8 && db < 6.3
+}
+
+test "the far ear hears less, and least of high tones" {
+    let low = heard(150.0, math.Vec3.new(3.0, 0.0, 0.0))
+    let high = heard(7000.0, math.Vec3.new(3.0, 0.0, 0.0))
+    let low_db = to_db(level(low, 1, 12000) / level(low, 0, 12000))
+    let high_db = to_db(level(high, 1, 12000) / level(high, 0, 12000))
+    assert low_db > 0.0 && low_db < 4.0
+    assert high_db > 10.0
+    let ahead = heard(7000.0, math.Vec3.new(0.0, 0.0, -3.0))
+    assert to_db(level(ahead, 1, 12000) / level(ahead, 0, 12000)).abs() < 0.2
+}
+
+test "the far ear hears later" {
+    let out = heard(500.0, math.Vec3.new(3.0, 0.0, 0.0))
+    let first: [u64; 2] = [0, 0]
+    for ear in 0..2 { for i in 0..out.len() / 2 { if first[ear] == 0 && out[i * 2 + ear].abs() > 1.0e-4 { first[ear] = i } } }
+    let late = first[0].to_f32() - first[1].to_f32()
+    // 0.66 ms at most for a head of this size.
+    assert late > 24.0 && late < 40.0
+}
+
+test "a sound that comes closer is higher, and moves without clicks" {
+    let (m, id) = with_tone(440.0, math.Vec3.new(0.0, 0.0, -60.0))
+    let out: Vec<f32> = []
+    let a = Acoustics.new(1)
+    let z: f32 = -60.0
+    for i in 0..80u64 {
+        // Frames of a game are not all as long.
+        let n: u64 = 700 + (i * 37) % 200
+        z += 34.3 * n.to_f32() / RATE
+        m.move_to(id, math.Vec3.new(0.0, 0.0, z))
+        m.render(Head { at: ORIGIN, forward: AHEAD }, a, mut out, n)
+    }
+    let from_ = out.len() / 2 - 24000
+    let crossings: u64 = 0
+    let last_jump: f32 = out[from_ * 2 - 2] - out[from_ * 2 - 4]
+    let biggest: f32 = 0.0
+    for i in from_..out.len() / 2 {
+        let x = out[i * 2]
+        let before = out[i * 2 - 2]
+        if before <= 0.0 && x > 0.0 { crossings += 1 }
+        let jump = x - before
+        biggest = std.f32.max(biggest, (jump - last_jump).abs())
+        last_jump = jump
+    }
+    assert biggest < 0.01 * level(out, 0, from_)
+    crossings = 0
+    for i in from_..out.len() / 2 { if out[i * 2 - 2] <= 0.0 && out[i * 2] > 0.0 { crossings += 1 } }
+    let hz = crossings.to_f32() * 2.0
+    assert hz > 480.0 && hz < 492.0
+}
+
+test "a room lingers as long as Eyring says" {
+    let half = math.Vec3.new(5.0, 2.0, 4.0)
+    let a = Acoustics.new(5)
+    for _ in 0..30 { a.update(math.Vec3.new(1.0, 0.3, 0.5), [], 100, std.u64.MAX, { p, d, far => in_box(half, .Wood, p, d, far) }) }
+    let volume: f32 = 10.0 * 4.0 * 8.0
+    let area: f32 = 2.0 * (10.0 * 4.0 + 10.0 * 8.0 + 4.0 * 8.0)
+    for b in 0..3 {
+        let want = 0.161 * volume / (-area * std.f32.ln(1.0 - band(Stuff.Wood.absorption(), b)) + 4.0 * band(std.simd.f32x4.from_array(AIR), b) * volume)
+        let got = band(a.tail, b)
+        assert got > want * 0.75 && got < want * 1.35
+        // The energy of a diffuse field beside that at one meter.
+        let alpha = band(Stuff.Wood.absorption(), b)
+        let loud = 16.0 * std.f32.PI / (area * -std.f32.ln(1.0 - alpha))
+        let strength = band(a.strength, b)
+        assert strength > loud * 0.6 && strength < loud * 1.5
+    }
+    assert a.sky == 0.0
+}
+
+test "under the open sky nothing lingers" {
+    let a = Acoustics.new(5)
+    for _ in 0..5 { a.update(ORIGIN, [], 50, std.u64.MAX, { p, d, far => nothing(p, d, far) }) }
+    assert a.sky == 1.0
+    assert loudest(a.strength) == 0.0
+}
+
+test "a wall hides a source, and low sound comes around it" {
+    let a = Acoustics.new(9)
+    let ear = math.Vec3.new(0.0, 1.5, 4.0)
+    let places = [Place { id: 1, at: math.Vec3.new(0.0, 1.5, -4.0), weight: 1.0 }, Place { id: 2, at: math.Vec3.new(2.0, 1.5, 2.0), weight: 1.0 }]
+    for _ in 0..60 { a.update(ear, places, 8, std.u64.MAX, { p, d, far => at_wall(p, d, far) }) }
+    assert a.routes[0].open < 0.01
+    assert a.routes[1].open > 0.95
+    // Over the wall it is 2 (sqrt(16 + 2.25) - 4) = 0.54 m longer.
+    assert a.routes[0].detour > 0.5 && a.routes[0].detour < 0.8
+    let way = a.routes[0].arrivals(a.routes[0].at, ear)[0]
+    let g = std.simd.f32x4.to_array(way.gain)
+    assert g[0] > g[1] && g[1] > g[2] && g[2] > g[3]
+    let free = band(a.routes[1].arrivals(a.routes[1].at, ear)[0].gain, 0) * a.routes[1].arrivals(a.routes[1].at, ear)[0].far
+    assert to_db(free / (g[0] * way.far)) > 8.0
+    assert way.toward.y > 0.2
+}
+
+test "a wall mirrors a source" {
+    let a = Acoustics.new(11)
+    let ear = math.Vec3.new(-2.0, 1.0, 3.0)
+    let source = math.Vec3.new(2.0, 1.0, 3.0)
+    for _ in 0..60 {
+        a.update(ear, [Place { id: 1, at: source, weight: 1.0 }], 8, std.u64.MAX, { p, d, far => at_wall(p, d, far) })
+        a.fade(0.05)
+    }
+    let ways = a.routes[0].arrivals(a.routes[0].at, ear)
+    let found = false
+    for k in 1..5 {
+        if loudest(ways[k].gain) > 0.01 {
+            found = true
+            // The image is 6 m behind the source.
+            assert (ways[k].far - std.f32.sqrt(16.0 + 36.0)).abs() < 0.05
+            assert ways[k].toward.z < -0.7
+        }
+    }
+    assert found
+}
+
+test "the tanks give back the energy that the mixer counts on" {
+    let m = Mixer.new(3)
+    let tail = bands(1.2, 1.2, 1.2, 1.2)
+    let sums: [f32; 2] = [0.0; 2]
+    let dice = Dice { state: 4 }
+    let put: f32 = 0.0
+    for b in 0..400u64 {
+        for i in 0..BLOCK {
+            m.left[i] = 0.0
+            m.right[i] = 0.0
+            // The gains have settled by the second block.
+            m.bus[i] = if b >= 2 && b < 6 { dice.swing() } else { 0.0 }
+            put += m.bus[i] * m.bus[i]
+        }
+        m.linger(BLOCK, tail, 0.0)
+        for i in 0..BLOCK {
+            sums[0] = sums[0] + m.left[i] * m.left[i]
+            sums[1] = sums[1] + m.right[i] * m.right[i]
+        }
+    }
+    let want = band(ring_of(tail), 1)
+    for ear in 0..2 {
+        let got = sums[ear] / put
+        assert got > want * 0.7 && got < want * 1.4
+    }
+}
+
+test "the loudness of a full tone is that of the standard" {
+    let samples: Vec<f32> = []
+    for i in 0..48000 {
+        let x = std.f32.sin(i.to_f32() * std.f32.TAU * 997.0 / RATE)
+        samples.push(x)
+        samples.push(0.0)
+    }
+    assert (loudness(samples) + 3.01).abs() < 0.05
+}
+
+test "names of materials say what they are" {
+    assert Stuff.of_name("LMBR_0000001_Glass_Dirty_01") == .Glass
+    assert Stuff.of_name("roofing_metal_01") == .Metal
+    assert Stuff.of_name("Paris_Curbstones_01") == .Stone
+    assert Stuff.of_name("Paris_courtain_01a") == .Cloth
+    assert Stuff.from_index(Stuff.Plants.index().to_u64()) == .Plants
+}
