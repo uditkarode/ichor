@@ -16,6 +16,7 @@ For the masks the scan is drawn from many sides. A small network that Google tra
 Apache 2.0) labels each picture, all pictures vote for each point of the texture, and color settles the borders.
 """
 import io
+import json
 import pathlib
 import sys
 import urllib.request
@@ -35,6 +36,8 @@ from pack import tangents
 MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite"
 FACES = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
 TO = scans.MAPS
+# Those whom tools/seated.py seats have their joints there.
+JOINTS = scans.ROOT / "tools/joints.json"
 NEAR = "HSR0161-Body-012 HSR0040-Body-086 HSR0042-Body-008 HSR0028-Body-028".split()
 # Coats of nylon and of waxed cotton, and how much they shine.
 COATS = {"HSR0015-Body-009": 0.22, "HSR0015-Body-015": 0.22, "HSR0040-Body-012": 0.15}
@@ -474,7 +477,7 @@ def make(name):
 
 
 def main():
-    for name in sys.argv[1:] or sorted({*scans.PEOPLE, *NEAR}):
+    for name in sys.argv[1:] or sorted({*scans.PEOPLE, *json.loads(JOINTS.read_text())}):
         make(name)
 
 

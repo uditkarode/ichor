@@ -66,7 +66,7 @@ The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come 
 
 `tools/honore.py` builds this scene and makes its pictures. Some of them take details from scans of [Poly Haven](https://polyhaven.com), which are CC0: [Plastered Wall 03](https://polyhaven.com/a/plastered_wall_03) by Rob Tuytel, [Scuffed Cement](https://polyhaven.com/a/scuffed_cement) by Dimitrios Savva and Dario Barresi, [Concrete Floor Worn 001](https://polyhaven.com/a/concrete_floor_worn_001) by Dimitrios Savva and Rico Cilliers, and [Asphalt 04](https://polyhaven.com/a/asphalt_04) by Sergej Majboroda and Jenelle van Heerden. It also uses props from the table above, some in other colors.
 
-The people whom `tools/scans.py` puts there are scans of real people in their own clothes, who agreed to it: Digital Reality Lab, [HSRD-100: 100 High-Quality 3D Human Scans Dataset](https://huggingface.co/datasets/digitalrealitylab/HSRD-100), 2025, full repository at [humanscanrepository.com](https://humanscanrepository.com/), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The tool turns them, takes away the floor and some of their triangles, repairs and resizes their pictures, takes the light of the scanner's room out of them, and smooths what hair left on their skin. `tools/scan_maps.py` finds out where their skin, hair, eyes and clothes are with two networks of Google's [MediaPipe](https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter), which it downloads: the selfie multiclass segmenter and the face landmarker, both Apache 2.0.
+The people whom `tools/scans.py` and `tools/seated.py` put there are scans of real people in their own clothes, who agreed to it: Digital Reality Lab, [HSRD-100: 100 High-Quality 3D Human Scans Dataset](https://huggingface.co/datasets/digitalrealitylab/HSRD-100), 2025, full repository at [humanscanrepository.com](https://humanscanrepository.com/), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The tools turn them, take away the floor and some of their triangles, repair and resize their pictures, take the light of the scanner's room out of them, smooth what hair left on their skin, change the colors of some of the clothes, and bend those who sit into other poses. `tools/scan_maps.py` finds out where their skin, hair, eyes and clothes are with two networks of Google's [MediaPipe](https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter), which it downloads: the selfie multiclass segmenter and the face landmarker, both Apache 2.0.
 
 ## Packages
 
@@ -95,6 +95,8 @@ The player on foot follows the geometric character mover that [Box2D's documenta
 - McGuire et al. 2012, "A Reconstruction Filter for Plausible Motion Blur"
 - Gustafsson, "Bokeh depth of field in a single pass"
 - Karis 2013, "Tone mapping"
+- Roberts 2018, "The Unreasonable Effectiveness of Quasirandom Sequences"
+- Barry and Goldman 1988, "A Recursive Evaluation Algorithm for a Class of Catmull-Rom Splines"
 - Duff et al. 2017, "Building an Orthonormal Basis, Revisited"
 - Cigolle et al. 2014, "A Survey of Efficient Representations for Independent Unit Vectors"
 - Krisciunas and Schaefer 1991, "A model of the brightness of moonlight"
