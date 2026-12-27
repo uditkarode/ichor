@@ -1,7 +1,7 @@
 /// `ichor.gpu.Gpu` on Vulkan 1.3 with ray queries.
 ///
 /// Shaders reach buffers and acceleration structures by address and textures by their place in one table. All images
-/// stay in the general layout, and a barrier follows each dispatch, so work runs in the order it was given.
+/// stay in the general layout, and a barrier ends each pass.
 namespace ichor.vulkan
 
 /// `VkFormat`. No card writes to sRGB images, so those are kept as linear light in half floats.
@@ -541,7 +541,6 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         s.write_push(mut d, o.commands, frame.address + frame_at, push, width, height)
         let (w, h) = if height == 1 { ((width + 63) / 64, 1u32) } else { ((width + 7) / 8, (height + 7) / 8) }
         let _ = Call.c4(s.calls.dispatch, o.commands, w.to_u64(), h.to_u64(), 1)
-        s.barrier(mut d, o.commands)
     }
 
     fn dispatch_indirect(pass: ichor.gpu.Pass, pipeline: ichor.gpu.Pipeline, frame: ichor.gpu.Buffer, frame_at: u64, push: [u32], args: ichor.gpu.Buffer, args_at: u64) {
@@ -552,6 +551,12 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let _ = Call.c3(s.calls.bind_pipeline, o.commands, COMPUTE, pipeline.raw)
         s.write_push(mut d, o.commands, frame.address + frame_at, push, 0xffff_ffff, 0xffff_ffff)
         let _ = Call.c3(s.calls.dispatch_indirect, o.commands, h.buffer, args_at)
+    }
+
+    fn barrier(pass: ichor.gpu.Pass) {
+        let o: Order = load(pass.raw)
+        let s: State = load(o.state)
+        let d = s.desk()
         s.barrier(mut d, o.commands)
     }
 
@@ -582,6 +587,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     fn end_pass(pass: ichor.gpu.Pass, dev: ichor.gpu.Device) {
         let s: State = load(dev.raw)
         let o: Order = load(pass.raw)
+        let d = s.desk()
+        s.barrier(mut d, o.commands)
         if o.timer < ichor.gpu.TIMER_SLOTS / 2 { let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, o.timer * 2 + 1) }
     }
 

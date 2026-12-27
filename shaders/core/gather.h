@@ -1,7 +1,7 @@
 // Light along rays between surfaces.
 
 // A surface that light bounces off. `white` is what it gives back of the light on it, both layers taken as matte.
-struct Bounce { float3 p; float3 ng, n; float3 white; float roughness; uint light; };
+struct Bounce { float3 p; float3 ng, n; float3 white, diffuse, f0; float roughness; uint light; };
 
 float3 matte(float3 diffuse, float3 f0) { return min(diffuse + f0 * 0.8f, float3(0.95f)); }
 
@@ -17,7 +17,9 @@ Bounce rough_bounce(FRAME, float3 origin, float3 dir, Hit h) {
     else if (h.instance >= F.first_mover) b.ng = normalize(instance_normal(F.instances[h.instance], b.ng));
     if (dot(b.ng, dir) > 0.0f) b.ng = -b.ng;
     b.n = b.ng;
-    b.white = matte(unpack_color(f.diffuse).rgb, f0.rgb);
+    b.diffuse = unpack_color(f.diffuse).rgb;
+    b.f0 = f0.rgb;
+    b.white = matte(b.diffuse, b.f0);
     b.roughness = f0.a;
     b.light = f.light;
     return b;
@@ -32,6 +34,8 @@ Bounce sharp_bounce(FRAME, float3 dir, Hit h, float cone) {
     b.p = s.p;
     b.ng = s.ng;
     b.n = s.n;
+    b.diffuse = s.diffuse;
+    b.f0 = s.f0;
     b.white = matte(s.diffuse, s.f0);
     b.roughness = s.roughness;
     b.light = s.light;
@@ -52,6 +56,9 @@ float3 sun_shadowed(FRAME, float3 p, float3 n, float3 ng, INOUT(uint) rng) {
     return sun_on(F, n);
 }
 
+// The chance to look whether light arrives, by how bright it would be in the picture. By day that spares most rays to lamps.
+float worth_a_ray(FRAME, float light) { return clamp(light * F.state[0].exposure * 50.0f, 0.05f, 1.0f); }
+
 // Light of the scene's lamps on a white surface over pi, from one shadow ray to the best of a few of them.
 float3 lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng) {
     if (F.light_count == 0u) return float3(0.0f);
@@ -69,8 +76,20 @@ float3 lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng
         total += w;
         if (random(rng) * total < w) { best = target_; light = e; dir = s.dir; far_ = s.distance; }
     }
-    if (best <= 0.0f || !trace_open(F, offset_origin(p, ng), dir, far_ * 0.999f)) return float3(0.0f);
-    return light * (total / (best * float(tries)));
+    float keep = worth_a_ray(F, total / float(tries) * 0.5f);
+    if (best <= 0.0f || random(rng) > keep || !trace_open(F, offset_origin(p, ng), dir, far_ * 0.999f)) return float3(0.0f);
+    return light * (total / (best * float(tries) * keep));
+}
+
+// The light that a surface sends back along a ray `dir` towards it. `sun` is the part that comes from the sun: its mirrored
+// share is brightest on the far side, which is how sunny walls light the ground in front of them.
+float3 sent_back(FRAME, Bounce s, float3 dir, float3 sunless, float3 sun) {
+    float nol = dot(s.n, F.sun_direction), nov = max(-dot(s.n, dir), 0.05f);
+    if (nol <= 0.0f || max3(sun) <= 0.0f) return s.white * (sunless + sun);
+    float3 h = normalize(F.sun_direction - dir);
+    float a = sq(max(s.roughness, 0.25f)), a2 = a * a;
+    float3 mirrored = fresnel(s.f0, saturate(-dot(dir, h))) * min(PI * ggx_d(a2, saturate(dot(s.n, h))) * smith_v(a2, nol, nov), 16.0f);
+    return s.white * sunless + (s.diffuse + mirrored) * sun;
 }
 
 struct Arrival {
@@ -83,9 +102,10 @@ struct Arrival {
     // Whether the light depends little on the angle that it leaves at.
     bool matte;
     bool sky;
-    // Whether the light still has to be found with `explore`, for a surface with this `white`.
+    // Whether the light still has to be found with `explore`, for a surface with this `white`. `sunny` is what it gives back
+    // of light from the sun.
     bool open;
-    float3 white;
+    float3 white, sunny;
 };
 
 float brightest(FRAME) { return 40.0f / max(F.state[0].exposure, 1e-9f); }
@@ -103,7 +123,7 @@ float3 explore(FRAME, float3 p, float3 n, INOUT(uint) rng, OUT(float3) sun) {
     Hit h;
     if (!trace_bounce(F, origin, d, h)) return light + sky_radiance(F, d);
     Bounce s2 = rough_bounce(F, origin, d, h);
-    if (s2.light == NO_LIGHT && cache_light(F, s2.p, s2.ng, 1e6f, rng, all, sunless)) light += s2.white * all;
+    if (s2.light == NO_LIGHT && cache_light(F, s2.p, s2.ng, 1e6f, rng, all, sunless)) light += sent_back(F, s2, d, sunless, max(all - sunless, float3(0.0f)));
     return light;
 }
 
@@ -113,7 +133,7 @@ Arrival gather(FRAME, float3 origin, float3 dir, float cone, bool sharp, INOUT(u
     a.light_pdf = 0.0f;
     a.matte = true;
     a.open = false;
-    a.white = float3(0.0f);
+    a.white = a.sunny = float3(0.0f);
     a.n = -dir;
     Hit h;
     if (!trace_bounce(F, origin, dir, h)) {
@@ -141,7 +161,10 @@ Arrival gather(FRAME, float3 origin, float3 dir, float cone, bool sharp, INOUT(u
     bool known = cache_light(F, s.p, s.ng, h.t, rng, all, sunless);
     a.white = s.white;
     a.open = !known;
-    a.light = s.white * all;
-    if (known && sharp) a.light = s.white * (sunless + sun_shadowed(F, s.p, s.n, s.ng, rng));
+    if (known) a.light = sent_back(F, s, dir, sunless, sharp ? sun_shadowed(F, s.p, s.n, s.ng, rng) : max(all - sunless, float3(0.0f)));
+    else {
+        a.light = float3(0.0f);
+        a.sunny = sent_back(F, s, dir, float3(0.0f), float3(1.0f));
+    }
     return a;
 }

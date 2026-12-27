@@ -8,7 +8,9 @@ KERNEL(shade) {
     float3 color = tex_read(F.base, px).rgb, paths = float3(0.0f), all = float3(0.0f);
     if (x.t >= 0.0f) {
         uint rng = random_seed(px, F.frame, 61u);
-        float3 v = normalize(F.camera_position - float3(x.p)), light = max(float3(F.paths[at].color), float3(0.0f)), ng = unpack_direction(x.ng);
+        float3 v = normalize(F.camera_position - float3(x.p)), light = max(unpack_signed_light(F.paths[at].color), float3(0.0f)), ng = unpack_direction(x.ng);
+        Pixel y = F.surfaces[at];
+        if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(x, v) / pixel_white(y, normalize(F.camera_position - float3(y.p))), float3(2.0f));
         paths = light;
         if (F.sun_illuminance.x > 0.0f) {
             Brdf m = pixel_brdf(x, v);

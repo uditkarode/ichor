@@ -24,21 +24,23 @@ bool trace_closest(FRAME, Ray r, uint mask, INOUT(uint) rng, OUT(Hit) h) {
         h.primitive = x.primitive_id;
         h.bary = x.triangle_barycentric_coord;
         h.t = x.distance;
-        if ((group & HAS_HOLES) == 0u || alpha_stops(F, h.instance, h.primitive, h.bary, h.t, random(rng))) return true;
+        if ((group & HAS_HOLES) == 0u || alpha_stops(F, h.instance, h.primitive, h.bary, h.t, random(rng), mask == MASK_HOLES)) return true;
         r.t_min = h.t * 1.00001f + 1e-5f;
     }
     return false;
 }
 
-// Whether nothing solid is on the way, with every hole in every leaf.
+// Whether nothing solid is on the way, with every hole in every leaf. Solid things end most of these rays, and any of them
+// will do.
 bool trace_visible(FRAME, float3 origin, float3 dir, float t_max, INOUT(uint) rng) {
+    if (tracer(true).intersect(raytracing::ray(origin, dir, 0.0f, t_max), F.accel, MASK_SOLID).type != raytracing::intersection_type::none) return false;
     Ray r;
     r.origin = origin;
     r.dir = dir;
     r.t_min = 0.0f;
     r.t_max = t_max;
     Hit h;
-    return !trace_closest(F, r, MASK_SOLID | MASK_HOLES, rng, h);
+    return !trace_closest(F, r, MASK_HOLES, rng, h);
 }
 
 // The same questions for light between surfaces, where solid pieces stand for leaves.

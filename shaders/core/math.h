@@ -96,6 +96,18 @@ uint pack_light(float3 c) {
     return v.x | (v.y << 9) | (v.z << 18) | (uint(e) << 27);
 }
 float3 unpack_light(uint p) { return float3(float(p & 511u), float((p >> 9) & 511u), float((p >> 18) & 511u)) * exp2(float(int(p >> 27) - 24)); }
+// The same for numbers of any sign, with eight bits each. `u` picks one of the two nearest steps, so that averages stay right.
+uint pack_signed_light(float3 c, float u) {
+    c = clamp(c, float3(-32000.0f), float3(32000.0f));
+    int e = clamp(int(floor(log2(max(max3(abs(c)), 1e-12f)))) + 17, 0, 31);
+    float scale = exp2(float(24 - e));
+    uint3 v = uint3(clamp(floor(abs(c) * scale + u), float3(0.0f), float3(255.0f)));
+    return v.x | (v.y << 9) | (v.z << 18) | (uint(e) << 27) | (c.x < 0.0f ? 0x100u : 0u) | (c.y < 0.0f ? 0x20000u : 0u) | (c.z < 0.0f ? 0x4000000u : 0u);
+}
+float3 unpack_signed_light(uint p) {
+    float3 v = float3(float(p & 255u), float((p >> 9) & 255u), float((p >> 18) & 255u)) * exp2(float(int(p >> 27) - 24));
+    return float3((p & 0x100u) != 0u ? -v.x : v.x, (p & 0x20000u) != 0u ? -v.y : v.y, (p & 0x4000000u) != 0u ? -v.z : v.z);
+}
 
 // Colors between 0 and 1, with more steps for dark ones, and one byte beside them.
 uint pack_color(float3 c, float a) {

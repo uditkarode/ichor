@@ -19,7 +19,7 @@ Package {
             "count", "counterSets", "deltaX", "deltaY", "descriptor", "dispatchThreads:threadsPerThreadgroup:", "encodeToCommandBuffer:",
             "endEncoding", "error", "finishLaunching", "gpuAddress", "gpuResourceID", "height", "initWithContentRect:styleMask:backing:defer:",
             "isARepeat", "isKeyWindow", "isVisible", "keyCode", "layer", "length", "localizedDescription", "locationInWindow",
-            "makeKeyAndOrderFront:", "maxTotalThreadsPerThreadgroup", "modifierFlags", "name", "new", "newAccelerationStructureWithSize:",
+            "makeKeyAndOrderFront:", "maxTotalThreadsPerThreadgroup", "memoryBarrierWithScope:", "setDispatchType:", "modifierFlags", "name", "new", "newAccelerationStructureWithSize:",
             "newBufferWithLength:options:", "newCommandQueueWithMaxCommandBufferCount:", "newComputePipelineStateWithFunction:error:",
             "newCounterSampleBufferWithDescriptor:error:", "newFence", "newFunctionWithName:", "newLibraryWithSource:options:error:",
             "newResidencySetWithDescriptor:error:", "newTemporalDenoisedScalerWithDevice:", "newTextureWithDescriptor:", "nextDrawable",
