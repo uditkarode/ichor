@@ -61,11 +61,13 @@ namespace ichor.scene
     @std.Json(rename: "specularGlossinessTexture") specular_texture: Option<GTextureRef>
 }
 @derive(std.Json) priv struct GTransmission { @std.Json(rename: "transmissionFactor") factor: f64 = 0.0 }
+@derive(std.Json) priv struct GVolume { @std.Json(rename: "thicknessFactor") thickness: f64 = 0.0 }
 @derive(std.Json) priv struct GThin { @std.Json(rename: "diffuseTransmissionFactor") factor: f64 = 0.0 }
 @derive(std.Json) priv struct GStrength { @std.Json(rename: "emissiveStrength") strength: f64 = 1.0 }
 @derive(std.Json) priv struct GMaterialExtensions {
     @std.Json(rename: "KHR_materials_pbrSpecularGlossiness") spec_gloss: Option<GSpecGloss>
     @std.Json(rename: "KHR_materials_transmission") transmission: Option<GTransmission>
+    @std.Json(rename: "KHR_materials_volume") volume: Option<GVolume>
     @std.Json(rename: "KHR_materials_diffuse_transmission") thin: Option<GThin>
     @std.Json(rename: "KHR_materials_emissive_strength") strength: Option<GStrength>
 }
@@ -177,6 +179,7 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
             if t.factor > 0.0 {
                 out.transmission = t.factor.to_f32()
                 out.flags |= MATERIAL_GLASS
+                if e.volume is .Some(v) { if v.thickness > 0.0 { out.flags |= MATERIAL_SOLID } }
             }
         }
     }

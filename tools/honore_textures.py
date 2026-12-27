@@ -66,6 +66,7 @@ MATERIALS = {
     "poster": {"rough": 0.12, "maps": {"color": "arcades"}},
     "dark": {"color": (0.01, 0.01, 0.01), "rough": 0.9},
     "black": {"color": (0.012, 0.012, 0.013), "rough": 0.4},
+    "lacquer": {"color": (0.004, 0.004, 0.0045), "rough": 0.2},
     "white": {"color": (0.72, 0.73, 0.74), "rough": 0.5},
     "road": {"rough": 0.95, "maps": {"color": "road", "normal": "road_normal"}, "project": flat_on_ground(4.0)},
     "curb": {"color": (0.95, 0.95, 0.95), "rough": 0.85, "maps": {"color": "granite"}, "project": flat_on_ground(1.0)},
@@ -78,8 +79,9 @@ MATERIALS = {
     "room_floor": {"color": (0.06, 0.045, 0.035), "rough": 0.5},
     "wood": {"color": (0.05, 0.025, 0.012), "rough": 0.35},
     "bulb": {"color": (0.8, 0.8, 0.8), "glow": (14.0, 8.5, 4.0)},
-    "neon": {"color": (0.8, 0.8, 0.8), "glow": (30.0, 20.0, 4.0)},
-    "word_white": {"color": (0.9, 0.82, 0.84), "rough": 0.4, "cut": True, "maps": {"color": "word_white"}},
+    "neon": {"color": (0.8, 0.8, 0.8), "glow": (6.0, 4.2, 0.8)},
+    "bright": {"color": (0.75, 0.76, 0.78), "rough": 0.5, "glow": (1.2, 1.25, 1.3)},
+    "word_white": {"color": (0.9, 0.82, 0.84), "rough": 0.4, "glow": (1.1, 0.75, 0.85), "cut": True, "maps": {"color": "word_white"}},
     "word_gold": {"color": (0.55, 0.40, 0.07), "rough": 0.35, "cut": True, "maps": {"color": "word_gold"}},
     "terracotta": {"color": (0.36, 0.09, 0.04), "rough": 0.8},
     "leaf": {"color": (0.09, 0.16, 0.03), "rough": 0.6, "thin": 0.45},
@@ -93,9 +95,9 @@ MATERIALS = {
     "bike_red": {"color": (0.42, 0.008, 0.02), "rough": 0.18},
     "cardigan": {"color": (0.30, 0.29, 0.31), "rough": 0.95, "maps": {"normal": "knit_normal"}, "size": 0.12},
     "sweatshirt": {"rough": 0.95, "maps": {"color": "sweatshirt"}, "size": 0.5},
-    "canvas": {"color": (0.19, 0.25, 0.5), "rough": 0.9, "thin": 0.45, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
+    "canvas": {"color": (0.14, 0.2, 0.45), "rough": 0.9, "thin": 0.45, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
     "canvas_hem": {"color": (0.85, 1.0, 1.2), "rough": 0.9, "thin": 0.45, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
-    "canvas_flank": {"color": (1.9, 1.5, 3.0), "rough": 0.9, "thin": 0.45, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
+    "canvas_flank": {"color": (2.1, 1.7, 3.4), "rough": 0.9, "thin": 0.45, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
     "seam": {"color": (0.08, 0.1, 0.2), "rough": 0.9, "thin": 0.45, "maps": {"color": "canvas"}, "size": 0.8},
     "print": {"color": (0.85, 0.85, 0.84), "rough": 0.7, "thin": 0.45, "cut": True, "maps": {"color": "print_top"}},
     "print_hem": {"color": (0.85, 0.85, 0.84), "rough": 0.7, "cut": True, "maps": {"color": "print_hem"}},
@@ -128,15 +130,16 @@ MATERIALS = {
     "cane": {"rough": 0.32, "maps": {"color": "cane"}, "size": 0.12},
     "binding": {"color": (0.40, 0.36, 0.34), "rough": 0.4},
     "tie": {"color": (0.02, 0.018, 0.016), "rough": 0.4},
-    "weft": {"color": (0.42, 0.38, 0.33), "rough": 0.38},
+    "weft": {"color": (0.34, 0.31, 0.27), "rough": 0.38},
     "warp": {"color": (0.012, 0.012, 0.015), "rough": 0.3},
     "tabletop": {"color": (0.012, 0.012, 0.012), "rough": 0.1},
     "rim": {"color": (0.58, 0.57, 0.55), "rough": 0.3, "metal": 1.0},
     "castiron": {"color": (0.03, 0.03, 0.03), "rough": 0.5},
     "crystal": {"color": (0.97, 0.985, 0.98), "rough": 0.03, "glass": True},
-    "water": {"color": (0.96, 0.98, 0.98), "rough": 0.03, "glass": True},
-    "redwine": {"color": (0.12, 0.004, 0.008), "rough": 0.03, "glass": True},
-    "beer": {"color": (0.85, 0.42, 0.03), "rough": 0.03, "glass": True},
+    "solid": {"color": (0.98, 0.99, 0.985), "rough": 0.03, "glass": True, "solid": True},
+    "water": {"color": (0.98, 0.99, 0.99), "rough": 0.03, "glass": True, "solid": True},
+    "redwine": {"color": (0.30, 0.010, 0.022), "rough": 0.03, "glass": True, "solid": True},
+    "beer": {"color": (0.92, 0.62, 0.10), "rough": 0.03, "glass": True, "solid": True},
     "foam": {"color": (0.85, 0.80, 0.68), "rough": 0.9},
     "napkin": {"color": (0.80, 0.79, 0.77), "rough": 0.9},
     "papermat": {"rough": 0.8, "maps": {"color": "papermat"}},
@@ -247,7 +250,7 @@ def wall(save):
     big = noise(rng, (h, w), 260, 5)
     fine = noise(rng, (h, w), 14, 3)
     scanned = detail("plastered_wall_03", (h, w), 1.0)
-    base = np.array([0.35, 0.33, 0.315])
+    base = np.array([0.355, 0.342, 0.335])
     pink, gray = np.array([1.05, 0.97, 0.93]), np.array([0.95, 1.0, 1.03])
     t = (ident * 7.13 % 1.0)[..., None]
     light = 1 + 0.16 * (ident - 0.5) + 0.05 * big + 0.03 * fine + 0.35 * (scanned - 1)
@@ -367,7 +370,7 @@ def walk(save):
     worn = detail("concrete_floor_worn_001", (h, w))
     grit = noise(rng, (h, w), 2.2, 2)
     light = 1 + 0.30 * (ident - 0.5) + 0.10 * big + 0.05 * mid + 0.55 * (worn - 1) + 0.07 * grit
-    tone = np.array([0.052, 0.049, 0.048])
+    tone = np.array([0.044, 0.041, 0.041])
     cool, warm = np.array([0.97, 1.0, 1.05]), np.array([1.04, 1.0, 0.95])
     t = ((ident * 5.7) % 1.0)[..., None]
     color = tone * (cool * t + warm * (1 - t)) * light[..., None]
@@ -394,14 +397,14 @@ def anodized(save):
     rng = np.random.default_rng(13)
     n = 1024
     cloud, scuff = noise(rng, (n, n), 200, 5), detail("scuffed_cement", (n, n))
-    color = np.array([0.045, 0.042, 0.040]) * (1 + 0.10 * cloud + 0.35 * (scuff - 1))[..., None]
+    color = np.array([0.155, 0.150, 0.145]) * (1 + 0.10 * cloud + 0.35 * (scuff - 1))[..., None]
     im = Image.new("L", (n, n), 0)
     d = ImageDraw.Draw(im)
     for _ in range(90):
         x, y, a, r = rng.uniform(0, n), rng.uniform(0, n), rng.uniform(-0.4, 0.4) + (np.pi / 2 if rng.random() < 0.7 else 0), rng.uniform(5, 60)
         d.line([(x, y), (x + r * np.cos(a), y + r * np.sin(a))], fill=int(rng.uniform(40, 160)), width=1)
     scratch = np.asarray(im).astype(np.float32) / 255
-    save("anodized", picture(color + 0.06 * scratch[..., None]), "bc7", True)
+    save("anodized", picture(color + 0.10 * scratch[..., None]), "bc7", True)
     save("anodized_shine", shine(np.clip(0.40 + 0.07 * cloud + 0.25 * (scuff - 1) + 0.1 * scratch, 0.2, 0.8), np.zeros((n, n))), "bc7", False)
 
 
@@ -464,7 +467,7 @@ def plaster(save):
     a = np.tile(a, (2, 2))
     b = noise(rng, (n, n), 700, 6)
     run = noise(rng, (1, n), 40, 4)[0]
-    color = np.array([0.50, 0.42, 0.34]) * (1 + 0.6 * (a - 1) + 0.12 * b + 0.06 * run[None])[..., None]
+    color = np.array([0.62, 0.52, 0.44]) * (1 + 0.6 * (a - 1) + 0.12 * b + 0.06 * run[None])[..., None]
     crack = np.abs(noise(rng, (n, n), 500, 6))
     color *= (1 - 0.25 * np.clip(1 - crack / 0.012, 0, 1))[..., None]
     save("plaster", picture(color), "bc7", True)
@@ -489,7 +492,7 @@ def cane(save):
     fiber = noise(rng, (1, n), 4, 3)[0][None] + 0.5 * np.asarray(Image.fromarray(noise(rng, (64, n), 5, 3)).resize((n, n), Image.BICUBIC))
     y = np.arange(n) / n
     knot = np.exp(-(((y - 0.5) / 0.02) ** 2))[:, None]
-    color = np.array([0.43, 0.205, 0.062]) * (1 + 0.16 * fiber - 0.45 * knot + 0.12 * noise(rng, (n, n), 130, 3))[..., None]
+    color = np.array([0.34, 0.155, 0.045]) * (1 + 0.16 * fiber - 0.45 * knot + 0.12 * noise(rng, (n, n), 130, 3))[..., None]
     save("cane", picture(color), "bc7", True)
 
 

@@ -11,6 +11,7 @@
 #include "core/camera.h"
 #include "core/cache.h"
 #include "core/gather.h"
+#include "core/glass.h"
 #include "core/weather.h"
 #include "core/skin.h"
 #include "core/hair.h"

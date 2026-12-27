@@ -33,8 +33,8 @@ KERNEL(primary) {
     float3 diffuse = float3(0.0f), specular = float3(0.0f), n = -r.dir;
     float roughness = 1.0f, depth = 0.0f;
     float2 before;
-    bool found = false;
-    float3 was = float3(0.0f);
+    bool found = false, inside = false, bends = false;
+    float3 was = float3(0.0f), was_glass = float3(0.0f);
     Pane w;
     w.tag = F.frame & 0xffffu;
     float mirrors = 0.0f;
@@ -43,7 +43,7 @@ KERNEL(primary) {
         if (!trace_closest(F, r, mask_behind(pane), rng, h)) break;
         Surface s = load_surface(F, h, r.dir, pixel_footprint(F, r.dir, hit_normal(F, h), h.t + gone));
         if ((s.flags & MATERIAL_GLASS) != 0u) {
-            float one = fresnel_dielectric(saturate(-dot(s.n, r.dir)), 1.5f), both = 2.0f * one / (1.0f + one);
+            float both = glass_mirrors(s, r.dir, inside);
             // One pane shows its reflection for all of them. Its light comes back through the panes in front of it.
             float3 mirrored = through * through * both;
             float much = luminance(mirrored);
@@ -54,8 +54,14 @@ KERNEL(primary) {
                 w.weight = mirrored / much;
                 w.tag = F.frame & 0xffffu;
             }
+            base += through * sun_in_glass(F, h, s, r.dir, (h.t + gone) * F.pixel_angle, both, rng);
             through *= s.tint * (1.0f - both);
-            r.origin = offset_origin(s.p, -s.ng);
+            // What is behind solid glass moves in the picture as the glass does.
+            if ((s.flags & MATERIAL_SOLID) != 0u && !bends) {
+                bends = true;
+                was_glass = place_of_hit_before(F, h, s.p);
+            }
+            pass_glass(s, r, inside);
             gone += h.t;
             continue;
         }
@@ -115,7 +121,7 @@ KERNEL(primary) {
         list_add(F, LIST_PANES, at);
     }
     if (!found) base += through * min(sky_seen(F, r.dir), float3(brightest(F) * 4.0f));
-    before = place_before(F, found ? float4(was, 1.0f) : float4(r.dir, 0.0f));
+    before = place_before(F, bends ? float4(was_glass, 1.0f) : found ? float4(was, 1.0f) : float4(r.dir, 0.0f));
     // The pixel's center, not the jittered ray through it, is where the motion begins.
     float2 now = (float2(px) + 0.5f + F.jitter) / F.size;
     F.pixels[at] = x;

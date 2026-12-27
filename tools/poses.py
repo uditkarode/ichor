@@ -178,30 +178,37 @@ def start(clip, keys):
     return body
 
 
+def look(body, goal, tilt):
+    """Turns the head to a place, upright but for its own tilt."""
+    goal = unit(goal - head_at(body))
+    for name, part in (("Neck", 0.45), ("Head", 1.0)):
+        body.rotate(name, Rotation.from_rotvec(arc(body.facing("Head").apply([0, 1, 0]), goal).as_rotvec() * part))
+    now, up = body.facing("Head").apply([0, 1, 0]), body.facing("Head").apply([1, 0, 0])
+    level = unit([0, 1, 0] - now * now[:, 1:2])
+    roll = np.arctan2(dot(np.cross(up, level), now), dot(up, level))
+    body.rotate("Head", Rotation.from_rotvec(now * (roll * 0.8 + np.radians(tilt))))
+
+
 def shape(clip, keys, pose):
     point, way, _ = to_rig(pose)
-    twist = pose.get("twist", 0.0)
     lean = np.zeros(3)
+
+    def upper(body, lean):
+        bend(body, *lean, pose.get("twist", 0.0))
+        if "look" in pose:
+            look(body, point(pose["look"]), pose.get("tilt", 0.0))
+        return body
+
     if "head" in pose:
         goal = point(pose["head"])
 
         def miss(x):
-            b = start(clip, [len(clip.times) // 2])
-            bend(b, *x, twist)
+            b = upper(start(clip, [int(np.argmin(np.abs(clip.times - pose["time"])))]), x)
             return np.concatenate([head_at(b)[0] - goal, x * [0.0002, 0.0004, 0.0008]])
 
-        lean = least_squares(miss, [10.0, 0.0, 5.0], bounds=([-25, -35, 0], [75, 35, 32])).x
-    body = start(clip, keys)
-    bend(body, *lean, twist)
-    if "look" in pose:
-        goal = unit(point(pose["look"]) - head_at(body))
-        for name, part in (("Neck", 0.45), ("Head", 1.0)):
-            body.rotate(name, Rotation.from_rotvec(arc(body.facing("Head").apply([0, 1, 0]), goal).as_rotvec() * part))
-        # The head stays upright, but for its own tilt.
-        now, up = body.facing("Head").apply([0, 1, 0]), body.facing("Head").apply([1, 0, 0])
-        level = unit([0, 1, 0] - now * now[:, 1:2])
-        roll = np.arctan2(dot(np.cross(up, level), now), dot(up, level))
-        body.rotate("Head", Rotation.from_rotvec(now * (roll * 0.8 + np.radians(pose.get("tilt", 0.0)))))
+        found = [least_squares(miss, x, bounds=([-25, -35, 0], [75, 35, 40])) for x in ([10, 0, 5], [35, 0, 30], [55, 10, 5])]
+        lean = min(found, key=lambda f: f.cost).x
+    body = upper(start(clip, keys), lean)
     for side, key in (("L", "left"), ("R", "right")):
         hand = pose.get(key)
         if hand:
@@ -218,7 +225,7 @@ def shape(clip, keys, pose):
 
 
 def make(pose, clips, out):
-    """Writes the clip of a pose, and returns places of its first moment for a look at it."""
+    """Writes the clip of a pose, and returns places of the moment `time`, for which its head is where it should be."""
     clip = Clip(clips / f"{pose['base']}.gltf")
     body, lean = shape(clip, np.arange(0, len(clip.times), STEP), pose)
     g = people.Gltf()
@@ -240,5 +247,6 @@ def make(pose, clips, out):
     g.save(out)
     _, _, back = to_rig(pose)
     head = body.facing("Head")
-    places = {n: body[n][0] for n in body.index} | {"top": (body["Head"] + head.apply([0.22, 0, 0]))[0], "nose": (body["Head"] + head.apply([0.07, 0.13, 0]))[0]}
+    k = int(np.argmin(np.abs(times - pose["time"])))
+    places = {n: body[n][k] for n in body.index} | {"top": (body["Head"] + head.apply([0.22, 0, 0]))[k], "nose": (body["Head"] + head.apply([0.07, 0.13, 0]))[k], "middle": head_at(body)[k]}
     return {n: back(p) for n, p in places.items()}, lean

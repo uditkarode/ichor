@@ -88,6 +88,8 @@ struct Alias { float keep; uint other; float pdf; float other_pdf; };
 #define MATERIAL_HAIR 128u
 #define MATERIAL_PERSON 256u
 #define MATERIAL_EYE 512u
+// Glass that is not a thin pane, and what is in a glass.
+#define MATERIAL_SOLID 1024u
 
 // Set in `groups` where rays may pass a triangle.
 #define HAS_HOLES 0x80000000u

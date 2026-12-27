@@ -20,6 +20,8 @@ pub const MATERIAL_HAIR: u32 = 128
 pub const MATERIAL_PERSON: u32 = 256
 /// Eyes, which are wet.
 pub const MATERIAL_EYE: u32 = 512
+/// With `MATERIAL_GLASS`: a solid piece of glass, or a drink, with a closed surface that bends light.
+pub const MATERIAL_SOLID: u32 = 1024
 
 @derive(Copy) pub struct Material {
     pub base: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
