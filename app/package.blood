@@ -8,6 +8,8 @@ Package {
         Dep { name: "ichor_scene", caps: [.Fs] }
         Dep { name: "ichor_render", caps: [.Fs] }
         Dep { name: "ichor_motion", caps: [.Fs, .Scheduler] }
+        Dep { name: "ichor_sound" }
         Dep { name: "ichor_metal", allow_ffi: true }
+        Dep { name: "ichor_coreaudio", allow_ffi: true }
     ]
 }

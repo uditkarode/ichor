@@ -38,9 +38,12 @@ priv const NO_WALL: Wall = Wall { at: math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, norm
     /// The shortest way around what hides it: the meters it adds and the point it turns at. Not a number when none is known.
     priv detour: f32 = std.f32.NAN
     priv bend: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
-    /// The energy that lingers, beside that of the source at one meter.
+    /// The energy that walls scatter to the ear right after the straight sound, and the one that lingers, beside that of the
+    /// source at one meter.
+    pub early: simd<f32, 4> = even(0.0)
     pub late: simd<f32, 4>
-    priv got: simd<f32, 4> = even(0.0)
+    priv got_early: simd<f32, 4> = even(0.0)
+    priv got_late: simd<f32, 4> = even(0.0)
     priv paths: f32 = 40.0
     priv echoes: [Echo; 4] = [Echo { wall: NO_WALL }; 4]
 }
@@ -48,6 +51,8 @@ priv const NO_WALL: Wall = Wall { at: math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, norm
 /// Bins of time in which energy arrives.
 priv const BIN: f32 = 0.02
 priv const BINS: u64 = 100
+/// Meters that a sound can go farther than the straight way until the ear takes it for an echo. That is one bin.
+priv const FUSED: f32 = 6.86
 priv const BOUNCES: u64 = 40
 /// Paths end when less than this of their energy is left.
 priv const LEAST: f32 = 0.004
@@ -70,7 +75,7 @@ pub struct Acoustics {
     pub side: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     /// Seconds in which sound fades by 60 dB, for each band.
     pub tail: simd<f32, 4> = even(0.3)
-    /// The energy that comes back from a source at the ear, beside its own at one meter.
+    /// The energy that comes back from a source at the ear, beside its own at one meter, from 20 ms on.
     pub strength: simd<f32, 4> = even(0.0)
     pub routes: Vec<Route> = []
     priv walls: Vec<Wall> = []
@@ -106,7 +111,7 @@ pub fn Acoustics.update(mut a: Acoustics, ear: math.Vec3, places: [Place], round
     let keep = std.f32.exp(-moved * 0.6)
     a.paths *= keep
     for r in mut a.routes { r.paths = std.f32.max(r.paths * keep, 20.0) }
-    a.follow(places, ask)
+    a.follow(places, until, ask)
 
     let total: f32 = 0.0
     for r in a.routes { total += r.weight }
@@ -135,14 +140,16 @@ pub fn Acoustics.update(mut a: Acoustics, ear: math.Vec3, places: [Place], round
     if force > 0.0 { a.side = a.side.add(side.scale(1.0 / force).sub(a.side).scale(k)) }
     for r in mut a.routes {
         r.paths = std.f32.min(r.paths + done, MEMORY)
-        r.late = mixed(r.late, scaled(r.got, 1.0 / done), done / r.paths)
-        r.got = even(0.0)
+        r.early = mixed(r.early, scaled(r.got_early, 1.0 / done), done / r.paths)
+        r.late = mixed(r.late, scaled(r.got_late, 1.0 / done), done / r.paths)
+        r.got_early = even(0.0)
+        r.got_late = even(0.0)
     }
     a.measure()
 }
 
 /// Adds routes for new places, moves the others along, and forgets those that are gone.
-priv fn Acoustics.follow(mut a: Acoustics, places: [Place], ask: |math.Vec3, math.Vec3, f32| -> Option<Met>) {
+priv fn Acoustics.follow(mut a: Acoustics, places: [Place], until: u64, ask: |math.Vec3, math.Vec3, f32| -> Option<Met>) {
     a.routes.retain({ r =>
         let here = false
         for p in places { if p.id == r.id { here = true } }
@@ -162,21 +169,30 @@ priv fn Acoustics.follow(mut a: Acoustics, places: [Place], ask: |math.Vec3, mat
                 let old = a.routes[i]
                 a.routes.push(Route { id: p.id, at: p.at, weight: p.weight, ..old })
             } else {
-                a.routes.push(Route { id: p.id, at: p.at, weight: p.weight, open: 0.0, late: a.strength })
+                // Barron and Lee 1988: what lingers of a source is less by what fades while the straight sound is on its way.
+                let gone: [f32; 4] = [0.0; 4]
+                let tail = std.simd.f32x4.to_array(a.tail)
+                for b in 0..4 { gone[b] = std.f32.exp(-13.8 * p.at.distance(a.ear) / (SOUND_SPEED * tail[b])) }
+                a.routes.push(Route { id: p.id, at: p.at, weight: p.weight, open: 0.0, late: times(a.strength, std.simd.f32x4.from_array(gone)) })
             }
-            let n = a.routes.len() - 1
-            a.first_look(n, ask)
+            if near is .None {
+                let n = a.routes.len() - 1
+                a.first_look(n, std.perf.now_ns() < until, ask)
+            }
         }
     }
 }
 
-priv fn Acoustics.first_look(mut a: Acoustics, n: u64, ask: |math.Vec3, math.Vec3, f32| -> Option<Met>) {
+/// Looks for a new source at once. Without `time` it only finds out whether it can be seen.
+priv fn Acoustics.first_look(mut a: Acoustics, n: u64, time: bool, ask: |math.Vec3, math.Vec3, f32| -> Option<Met>) {
     let seen: f32 = 0.0
-    for _ in 0..4 {
+    let looks: u64 = if time { 4 } else { 1 }
+    for _ in 0..looks {
         a.rays += 1
-        if clear(a.ear, a.routes[n].at.add(a.dice.direction().scale(0.3)), ask) { seen += 0.25 }
+        if clear(a.ear, a.routes[n].at.add(a.dice.direction().scale(0.3)), ask) { seen += 1.0 / looks.to_f32() }
     }
     a.routes[n].open = seen
+    if !time { return }
     if seen < 1.0 { for _ in 0..10 { a.seek_detour(n, ask) } }
     for _ in 0..std.num.min(a.walls.len(), 6) { a.seek_echo(n, ask) }
     for k in 0..ECHOES { if a.routes[n].echoes[k].live { a.routes[n].echoes[k].shown = 1.0 } }
@@ -228,7 +244,7 @@ priv fn Acoustics.path(mut a: Acoustics, total: f32, ask: |math.Vec3, math.Vec3,
             if first || clear(p, to, ask) {
                 let e = scaled(times(left, through_air(r)), 4.0 * cos * share / (r * r * chance))
                 if route is .Some(i) {
-                    a.routes[i].got = plus(a.routes[i].got, e)
+                    if far + r - a.ear.distance(to) < FUSED { a.routes[i].got_early = plus(a.routes[i].got_early, e) } else { a.routes[i].got_late = plus(a.routes[i].got_late, e) }
                 } else {
                     let bin = ((far + r) / (SOUND_SPEED * BIN)).to_u64()
                     if bin < BINS { a.fresh[bin] = plus(a.fresh[bin], e) }
@@ -381,14 +397,15 @@ pub fn Route.arrivals(r: Route, at: math.Vec3, ear: math.Vec3) -> [Arrival; 5] {
     let around: [f32; 4] = [0.0; 4]
     for b in 0..4 { around[b] = (if r.detour.is_nan() { 0.3 } else { 1.0 }) / (3.0 + 40.0 * more * MIDDLES[b] / SOUND_SPEED) }
     let far = near + (if hidden > 0.02 && !r.detour.is_nan() { hidden * r.detour } else { 0.0 })
-    let energy = times(plus(even(r.open), scaled(std.simd.f32x4.from_array(around), hidden)), through_air(far))
+    let spread = std.f32.max(far, 0.5)
+    let energy = plus(scaled(times(plus(even(r.open), scaled(std.simd.f32x4.from_array(around), hidden)), through_air(far)), 1.0 / (spread * spread)), r.early)
     let straight = d.scale(1.0 / near)
     let bent = if r.detour.is_nan() { straight } else { r.bend.sub(ear).normalize_or_zero() }
     let out: [Arrival; 5] = [Arrival {}; 5]
     out[0] = Arrival {
         toward: straight.scale(r.open).add(bent.scale(hidden)).normalize_or_zero()
         far
-        gain: scaled(std.simd.f32x4.sqrt(energy), 1.0 / std.f32.max(far, 0.5))
+        gain: std.simd.f32x4.sqrt(energy)
     }
     for i in 0..ECHOES {
         let e = echo_of(ear, at, r.echoes[i].wall)
@@ -400,7 +417,7 @@ pub fn Route.arrivals(r: Route, at: math.Vec3, ear: math.Vec3) -> [Arrival; 5] {
 /// Reads the strength and the time of the lingering sound from how energy came in over time, after Schroeder 1965.
 priv fn Acoustics.measure(mut a: Acoustics) {
     let total = even(0.0)
-    for e in a.echo { total = plus(total, e) }
+    for e in a.echo[1..] { total = plus(total, e) }
     a.strength = total
     let all = std.simd.f32x4.to_array(total)
     let now = std.simd.f32x4.to_array(a.tail)
@@ -412,7 +429,7 @@ priv fn Acoustics.measure(mut a: Acoustics) {
         let left = all[b]
         let from_: f32 = -1.0
         let to: f32 = -1.0
-        for i in 0..BINS {
+        for i in 1..BINS {
             let next = left - band(a.echo[i], b)
             for level in 0..2u64 {
                 // From 5 to 15 dB below the start.

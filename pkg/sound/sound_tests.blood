@@ -226,9 +226,33 @@ test "the loudness of a full tone is that of the standard" {
 }
 
 test "names of materials say what they are" {
-    assert Stuff.of_name("LMBR_0000001_Glass_Dirty_01") == .Glass
-    assert Stuff.of_name("roofing_metal_01") == .Metal
-    assert Stuff.of_name("Paris_Curbstones_01") == .Stone
-    assert Stuff.of_name("Paris_courtain_01a") == .Cloth
+    assert Stuff.of_name("LMBR_0000001_Glass_Dirty_01") == .Some(.Glass)
+    assert Stuff.of_name("roofing_metal_01") == .Some(.Metal)
+    assert Stuff.of_name("Paris_Curbstones_01") == .Some(.Stone)
+    assert Stuff.of_name("Paris_courtain_01a") == .Some(.Cloth)
+    assert Stuff.of_name("LMBR_0000002_Mesh") is .None
+    assert Stuff.Wood.word() == "wood"
     assert Stuff.from_index(Stuff.Plants.index().to_u64()) == .Plants
+}
+
+/// The mean level in decibels over some seeds and seconds.
+priv fn level_of(make: |u32| -> Maker, seconds: u64) -> f32 {
+    let sum: f64 = 0.0
+    let block: Vec<f32> = std.Vec.filled(480, 0.0f32)
+    for seed in 1..9u32 {
+        let m = make(seed)
+        for _ in 0..seconds * 100 {
+            m.fill(mut block)
+            for x in block { sum += (x * x).to_f64() }
+        }
+    }
+    94.0 + 10.0 * std.f32.log10((sum / (8 * seconds * 48000).to_f64()).to_f32())
+}
+
+test "voices and cars are as loud as they are in life" {
+    // A meter away, with the pauses.
+    let voice = level_of({ seed => Maker.talk(seed % 2 == 0, seed) }, 20)
+    assert voice > 56.0 && voice < 62.0
+    let car = level_of({ seed => Maker.car(seed) }, 2)
+    assert car > 81.0 && car < 85.0
 }

@@ -1,0 +1,73 @@
+/// `ichor.sound.Speaker` with AVAudioEngine, asked from the frame loop.
+namespace ichor.coreaudio
+
+priv fn start(engine: Obj, player: Obj) needs { Av } fails { ichor.sound.SoundError } {
+    let err: Option<Obj> = .None
+    if !Av.start(engine, mut err) {
+        let why = match err { .Some(e) => Av.utf8(Av.describe(e)).to_str() ?? "?", .None => "no reason given" }
+        fail ichor.sound.SoundError { what: "the sound output does not start: $why" }
+    }
+    Av.play(player)
+}
+
+/// The samples that the player went through since it began.
+priv fn played(player: Obj) -> Option<i64> needs { Av } {
+    let .Some(now) = Av.node_time(player) else { return .None }
+    let .Some(t) = Av.player_time(player, now) else { return .None }
+    if Av.has_samples(t) { .Some(Av.samples(t)) } else { .None }
+}
+
+pub layer CoreAudio: ichor.sound.Speaker needs { Av } {
+    fn open_speaker(volume: f32) -> ichor.sound.Output fails { ichor.sound.SoundError } {
+        let pool = Av.pool_push()
+        defer Av.pool_pop(pool)
+        let engine = Av.new(Av.c_engine())
+        let player = Av.new(Av.c_player())
+        let .Some(format) = Av.format_init(Av.alloc(Av.c_format()), ichor.sound.RATE.to_f64(), 2) else { fail ichor.sound.SoundError { what: "there is no format of 48 kHz in stereo" } }
+        Av.attach(engine, player)
+        let mixer = Av.mixer(engine)
+        Av.connect(engine, player, mixer, format)
+        Av.set_volume(mixer, std.f32.clamp(volume, 0.0, 1.0))
+        Av.prepare(engine)
+        start(engine, player)?
+        ichor.sound.Output { engine: engine.raw, player: player.raw, format: format.raw }
+    }
+
+    fn waiting(mut o: ichor.sound.Output) -> u64 {
+        let pool = Av.pool_push()
+        defer Av.pool_pop(pool)
+        if !Av.is_running(obj(o.engine)) {
+            Av.stop(obj(o.player))
+            o.sent = 0
+            try { start(obj(o.engine), obj(o.player))? } catch { ichor.sound.SoundError { .. } => {} }
+        }
+        let gone = played(obj(o.player)) ?? 0
+        // After a pause the next samples begin now.
+        o.sent = std.num.max(o.sent, gone)
+        (o.sent - std.num.max(gone, 0)).to_u64()
+    }
+
+    fn play(mut o: ichor.sound.Output, samples: [f32]) {
+        let n = samples.len() / 2
+        if n == 0 || !Av.is_running(obj(o.engine)) { return }
+        let pool = Av.pool_push()
+        defer Av.pool_pop(pool)
+        let .Some(b) = Av.buffer_init(Av.alloc(Av.c_buffer()), obj(o.format), n.to_u32()) else { return }
+        Av.set_length(b, n.to_u32())
+        let to: [u64; 2] = [0, 0]
+        let _ = Av.get_words(mut to, Av.channels(b), 16)
+        for ear in 0..2 {
+            let one: Vec<f32> = [samples[i * 2 + ear] for i in 0..n]
+            let _ = Av.put_floats(to[ear], one, n * 4)
+        }
+        Av.schedule(obj(o.player), b, .None)
+        Av.release(b)
+        o.sent += n.to_i64()
+    }
+
+    fn close_speaker(o: ichor.sound.Output) {
+        Av.stop(obj(o.player))
+        Av.stop(obj(o.engine))
+        for x in [o.player, o.format, o.engine] { Av.release(obj(x)) }
+    }
+}

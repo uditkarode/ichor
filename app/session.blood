@@ -6,6 +6,7 @@ namespace ichor
 pub struct Session {
     pub r: ichor.render.Renderer
     pub motion: ichor.motion.Motion
+    pub hearing: Hearing
     /// Whether time runs by itself.
     pub playing: bool = false
     /// Seconds since the world began.
@@ -31,17 +32,17 @@ priv struct Moment { look: ichor.render.Look, camera: ichor.render.Camera, yaw: 
 /// Why a command did nothing.
 pub struct Refused { pub why: str, pub valid: Vec<str> = [] }
 
-const COMMANDS: [str; 22] = [
-    "help", "state", "list", "set", "undo", "go", "look", "press", "throw", "things", "push", "step", "play", "pause", "shot", "shots", "compare", "bench", "flicker", "reload", "source", "quit",
+const COMMANDS: [str; 23] = [
+    "help", "state", "list", "set", "undo", "go", "look", "press", "throw", "things", "push", "step", "play", "pause", "shot", "shots", "listen", "compare", "bench", "flicker", "reload", "source", "quit",
 ]
 const KEYS: [str; 7] = ["w", "a", "s", "d", "e", "q", "shift"]
 const RADIANS: f32 = 0.017453292519943295
 
-pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Motion) -> Session {
+pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Motion, move hearing: Hearing) -> Session {
     let f = r.camera.forward
     let yaw = std.f32.atan2(f.x, -f.z) / RADIANS
     let pitch = std.f32.asin(std.f32.clamp(f.y, -1.0, 1.0)) / RADIANS
-    Session { r: move r, motion: move motion, yaw, pitch }
+    Session { r: move r, motion: move motion, hearing: move hearing, yaw, pitch }
 }
 
 /// What `set` and `list` can name.
@@ -145,8 +146,18 @@ priv fn Session.is_down(s: Session, key: str) -> bool {
     false
 }
 
+pub fn Session.head(s: Session) -> ichor.sound.Head { ichor.sound.Head { at: s.r.camera.eye, forward: s.r.camera.forward } }
+
 /// Moves the world on by `seconds` and draws it.
 pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+    s.live(seconds)?
+    s.hearing.update(s.motion, s.r.camera.eye, seconds, 1000, TRACE_NS)
+    s.gpu_ms = s.r.draw(seconds)?
+    s.frames += 1
+}
+
+/// Moves the world on by `seconds`, without a picture.
+priv fn Session.live(mut s: Session, seconds: f32) fails { ichor.motion.MotionError } {
     let ahead: f32 = (if s.is_down("w") { 1.0 } else { 0.0 }) - (if s.is_down("s") { 1.0 } else { 0.0 })
     let side: f32 = (if s.is_down("d") { 1.0 } else { 0.0 }) - (if s.is_down("a") { 1.0 } else { 0.0 })
     let up: f32 = (if s.is_down("e") { 1.0 } else { 0.0 }) - (if s.is_down("q") { 1.0 } else { 0.0 })
@@ -159,8 +170,6 @@ pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fai
     s.held.retain({ h => h.until > now })
     s.motion.step(seconds)?
     for p in s.motion.places()? { s.r.world.place(p.mover, p.to_world, p.shown) }
-    s.gpu_ms = s.r.draw(seconds)?
-    s.frames += 1
 }
 
 priv struct Words { command: str, plain: Vec<str>, named: Vec<(str, str)> }
@@ -387,6 +396,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             s.shot(w.text("out"), w.text("view"), mut j)?
         }
         "shots" => s.shots_at_random(w, mut j)?
+        "listen" => s.listen(w, mut j)?
         "compare" => s.compare(w, mut j)?
         "bench" => s.bench(w, mut j)?
         "flicker" => s.flicker(w, mut j)?
@@ -404,7 +414,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
     }
 }
 
-const HELP: [str; 22] = [
+const HELP: [str; 23] = [
     "help",
     "state: size, frame, time and the graphics card's milliseconds for a frame",
     "list: everything that set can change, with its value",
@@ -421,6 +431,7 @@ const HELP: [str; 22] = [
     "pause",
     "shot out=file.png view=name frames=n: saves the picture as it is now, or after n more frames",
     "shots count=4 within=2 out=folder: pictures at random moments of the next seconds",
+    "listen seconds=2 out=file.wav: moves the world on and saves what is heard at the camera, with its loudness, the loudest sounds and the echo",
     "compare samples=200 frames=64 what=picture|input out=file.png: the difference to a slow exact image",
     "bench frames=60: milliseconds of each step",
     "flicker frames=16: how much a still picture changes from frame to frame",
@@ -495,6 +506,77 @@ priv fn Session.shot(mut s: Session, out: Option<str>, view_: Option<str>, mut j
     s.put_state(mut j)
     if s.last_shot.len() == p.len() { put_change(mut j, s.last_shot, p, s.r.settings.width.to_u64()) }
     s.last_shot = move p
+}
+
+/// The rounds of tracing for each step of `listen`, where the clock does not matter.
+const ROUNDS: u64 = 40
+const STEP: u64 = 800
+
+/// Renders the sound of the next seconds.
+priv fn Session.listen(mut s: Session, w: Words, mut j: std.json.Writer) needs { std.sys.Fs } fails { Refused, ichor.motion.MotionError, std.sys.IoError } {
+    w.only(["seconds", "out", "count"])?
+    let steps = std.num.clamp((w.number("seconds", 2.0)? * 60.0).to_u64(), 1, 3600)
+    let count = w.number("count", 8.0)?.to_u64()
+    let path = w.text("out") ?? "out/sound.wav"
+    let was_on = s.hearing.on
+    s.hearing.begin()
+    let forever = std.u64.MAX / 2
+    let out: Vec<f32> = []
+    if !was_on {
+        // The rays look around, and echoes build up, before the first sample counts.
+        for _ in 0..30 {
+            s.hearing.update(s.motion, s.r.camera.eye, 1.0 / 60.0, ROUNDS * 2, forever)
+            s.hearing.render(s.head(), mut out, STEP)
+        }
+        out.clear()
+    }
+    s.hearing.mixer.listen()
+    let trace: f64 = 0.0
+    let mix: f64 = 0.0
+    let rays = s.hearing.acoustics.rays
+    for _ in 0..steps {
+        s.live(1.0 / 60.0)?
+        s.hearing.update(s.motion, s.r.camera.eye, 1.0 / 60.0, ROUNDS, forever)
+        s.hearing.render(s.head(), mut out, STEP)
+        trace += s.hearing.trace_ms
+        mix += s.hearing.mix_ms
+    }
+    s.hearing.on = was_on
+    let folder = std.path.parent(path) ?? ""
+    if folder != "" { std.sys.Fs.make_dir_all(folder)? }
+    std.sys.Fs.write(path, ichor.sound.wav(out))?
+    j.field_str("path", path)
+    j.field_f64("lufs", round_to(ichor.sound.loudness(out).to_f64(), 10.0))
+    j.field_f64("peak_db", round_to(ichor.sound.to_db(ichor.sound.peak(out)).to_f64(), 10.0))
+    j.key("loudest")
+    j.begin_array()
+    let all = s.hearing.mixer.hearing()
+    for h in all[0..std.num.min(count, all.len())] {
+        j.begin_object()
+        j.field_str("name", h.name)
+        j.field_f64("db", round_to(h.db.to_f64(), 10.0))
+        j.field_f64("x", round_to(h.at.x.to_f64(), 10.0))
+        j.field_f64("y", round_to(h.at.y.to_f64(), 10.0))
+        j.field_f64("z", round_to(h.at.z.to_f64(), 10.0))
+        j.end_object()
+    }
+    j.end_array()
+    let a = s.hearing.acoustics
+    let tail = std.simd.f32x4.to_array(a.tail)
+    let strength = std.simd.f32x4.to_array(a.strength)
+    j.key("echo_seconds")
+    j.begin_array()
+    for t in tail { j.f64(round_to(t.to_f64(), 100.0)) }
+    j.end_array()
+    j.key("echo_db")
+    j.begin_array()
+    for e in strength { j.f64(round_to(ichor.sound.to_db(std.f32.sqrt(std.f32.max(e, 1.0e-9))).to_f64(), 10.0)) }
+    j.end_array()
+    j.field_f64("sky", round_to(a.sky.to_f64(), 1000.0))
+    j.field_f64("trace_ms", round_to(trace / steps.to_f64(), 1000.0))
+    j.field_f64("rays", round_to((a.rays - rays).to_f64() / steps.to_f64(), 10.0))
+    j.field_f64("mix_ms", round_to(mix / steps.to_f64(), 1000.0))
+    j.field_u64("sounds", s.hearing.mixer.voices.len())
 }
 
 priv fn Session.random(mut s: Session) -> f32 {

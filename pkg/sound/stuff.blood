@@ -17,12 +17,15 @@ priv const WORDS: [(str, Stuff); 58] = [
     ("stone", .Stone),
 ]
 
-/// Guesses from the name of a material. What says nothing about itself counts as stone.
-pub fn Stuff.of_name(name: str) -> Stuff {
+/// Guesses from the name of a material, if it says something.
+pub fn Stuff.of_name(name: str) -> Option<Stuff> {
     let n = std.text.ascii_lower_str(name)
-    for w in WORDS { if n.contains(w.0) { return w.1 } }
-    .Stone
+    for w in WORDS { if n.contains(w.0) { return .Some(w.1) } }
+    .None
 }
+
+/// As one says it, for people.
+pub fn Stuff.word(s: Stuff) -> str { std.text.ascii_lower_str("$s").split(".")[1].clone() }
 
 pub fn Stuff.index(s: Stuff) -> u8 {
     for i in 0..STUFFS.len() { if STUFFS[i] == s { return i.to_u8() } }
