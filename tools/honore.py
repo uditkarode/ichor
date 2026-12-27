@@ -1136,8 +1136,10 @@ class Scene:
             self.g.g["nodes"].append({"name": p["name"], "translation": [p["at"][0], 0.0, p["at"][1]], "rotation": [0.0, float(np.sin(a)), 0.0, float(np.cos(a))], "extras": extras})
 
     def scans(self):
+        """People out of scans. The engine lets bodies that are `alive` breathe and shift a little."""
         for name, (x, z), heading in honore_people.SCANNED:
             self.node(name, self.borrow(name, {}, "scans"), (x, 0, z), heading)
+            self.g.g["nodes"][-1]["extras"] = {"alive": 1}
 
     def save(self):
         OUT.mkdir(parents=True, exist_ok=True)
