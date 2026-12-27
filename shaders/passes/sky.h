@@ -71,7 +71,7 @@ KERNEL_LINE(prepare) {
     F.state[0].below = packed_float3(lit * (0.2f * INV_PI) + F.emission * 8e-5f);
     float sunny = 0.0f;
     for (int i = 0; i < 5; i++) sunny += 0.2f * cloud_shadow(F, F.camera_position + float3(i == 1 ? 25.0f : i == 2 ? -25.0f : 0.0f, 0.0f, i == 3 ? 25.0f : i == 4 ? -25.0f : 0.0f));
-    float change = F.delta_time > 0.0f && F.relight == 0u ? abs(sunny - F.state[0].sunny) / F.delta_time : 0.0f;
+    float change = F.delta_time > 0.0f && F.relight == 0u && F.reset == 0u ? abs(sunny - F.state[0].sunny) / F.delta_time : 0.0f;
     F.state[0].fading = max(change, F.state[0].fading * exp(-F.delta_time));
     F.state[0].sunny = sunny;
     tex_write(F.exposure_out, uint2(0u, 0u), float4(F.state[0].exposure * exp2(F.tune1)));

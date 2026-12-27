@@ -130,9 +130,9 @@ pub fn commands() -> Vec<Command> { [
     cmd("wait", "lets the world run on for some seconds of its own time", "wait seconds=2", [num("seconds", "how long, 1 by default")])
     cmd("play", "lets time run by itself, also without a window", "play", [])
     cmd("pause", "stops time", "pause", [])
-    cmd("shot", "saves the picture", "shot out=out/cafe.png", [
+    cmd("shot", "saves the picture of the world as it is now", "shot out=out/cafe.png", [
         text("out", "the PNG file to write"), num("wide", "the width of the saved picture in pixels, when it should be smaller than the display")
-        choice("view", views(), "what to show: the picture, or something that it is made of"), num("frames", "frames to draw first")
+        choice("view", views(), "what to show: the picture, or something that it is made of"), num("frames", "frames to draw first, in which the world runs on")
         num("between", "1 saves the picture that is made up before the last frame")
     ])
     cmd("shots", "saves pictures at random moments of the next seconds", "shots count=4 within=2 out=out/shots", [

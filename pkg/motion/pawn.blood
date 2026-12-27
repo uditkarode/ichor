@@ -9,7 +9,7 @@ pub struct Pawn {
     pub at: math.Vec3
     pub velocity: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     pub on_ground: bool = false
-    /// Meters a second at which the feet came down in the last step, or 0.
+    /// Meters a second at which the feet came down in the last call of `Motion.walk`, or 0.
     pub landed: f32 = 0.0
     /// What is at the sides, without the ground.
     pub touches: Vec<Touch> = []
@@ -98,7 +98,17 @@ priv fn meet(m: Motion, at: math.Vec3) -> Vec<Met> fails { bbox3d.WorldError } {
 
 /// Moves the pawn on by `seconds`. `goal` is how fast it should go over the ground, and `jump` how fast it should leave it.
 pub fn Motion.walk(mut m: Motion, mut p: Pawn, goal: math.Vec3, jump: f32, seconds: f32) fails { MotionError } {
-    if seconds > 0.0 { try { go(mut m, mut p, goal, jump, std.f32.min(seconds, 1.0 / 30.0))? } catch { e => fail told(e) } }
+    let hardest: f32 = 0.0
+    if seconds > 0.0 {
+        let (n, dt) = steps_of(seconds)
+        try {
+            for i in 0..n {
+                go(mut m, mut p, goal, if i == 0 { jump } else { 0.0 }, dt)?
+                hardest = std.f32.max(hardest, p.landed)
+            }
+        } catch { e => fail told(e) }
+    }
+    p.landed = hardest
 }
 
 priv fn go(mut m: Motion, mut p: Pawn, goal: math.Vec3, jump: f32, dt: f32) fails { bbox3d.WorldError } {
