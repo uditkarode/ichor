@@ -18,7 +18,7 @@ float3 film(FRAME, float3 c) {
     c = mix(max(c, float3(0.0f)), float3(luminance(c)), 0.1f);
     float3 each = pow(c, float3(steep));
     each = FILM_WHITE * each / (each + pow(0.18f, steep) * (FILM_WHITE / 0.18f - 1.0f));
-    each = each * each / (each + 0.001f);
+    each = each * each / (each + 0.0004f);
     // A curve for each color turns skin in the sun yellow. Warm colors keep half of their hue: the strongest and the weakest
     // of the three follow the curve, and the one between keeps its place. A blue sky drifts to cyan, as it does in photographs.
     float low = min(c.x, min(c.y, c.z)), wide = max(max3(c) - low, 1e-6f), dark = min(each.x, min(each.y, each.z));
@@ -65,7 +65,7 @@ KERNEL(add_input) {
     float4 before = F.sample_index == 0u ? float4(0.0f) : tex_read(F.accumulated, px);
     float4 fog = tex_read(F.overlay, at);
     float3 now = push.a == 1u ? tex_read(F.linear, px).rgb : (tex_read(F.color, at).rgb + tex_read(F.shine, at).rgb) * (1.0f - fog.a) + fog.rgb;
-    tex_write(F.accumulated, px, before + float4(now, 1.0f));
+    tex_write(F.accumulated, px, before + float4(now + tex_read(F.glare, at).rgb, 1.0f));
 }
 
 KERNEL_LINE(exposure_clear) { F.histogram[px.x] = 0u; }
@@ -93,7 +93,8 @@ float3 light_color(FRAME) {
         float4 guide = tex_clamp(F.diffuse, uv);
         float3 own = guide.rgb / max(guide.a, 1e-3f);
         if (min(own.x, min(own.y, own.z)) < 0.01f) continue;
-        float3 l = tex_clamp(F.bloom_levels[2].t, uv).rgb / own;
+        float4 c = tex_clamp(F.bloom_levels[2].t, uv);
+        float3 l = c.rgb * (c.a / max(luminance(c.rgb), 1e-9f)) / own;
         float bright = luminance(l);
         // Strong light counts more, after Finlayson and Trezzi 2004, "Shades of Gray". So the sun decides where it shines on
         // more than a few things, and else the shade. What would be far brighter than white is a lamp.
@@ -155,7 +156,7 @@ KERNEL_LINE(exposure_resolve) {
 // Brightens what lies among dark things and dims what lies among bright ones, as eyes do when they look around.
 float local_exposure(FRAME, float2 uv) {
     // Each level holds the mean of itself and of all smaller ones, so two of them give the mean of those between.
-    float around = (6.0f * luminance(tex_clamp(F.bloom_levels[3].t, uv).rgb) - 3.0f * luminance(tex_clamp(F.bloom_levels[6].t, uv).rgb)) / 3.0f;
+    float around = (6.0f * tex_clamp(F.bloom_levels[3].t, uv).a - 3.0f * tex_clamp(F.bloom_levels[6].t, uv).a) / 3.0f;
     return clamp(pow(max(around * F.state[0].exposure, 1e-6f) / 0.18f, -F.local), 0.4f, 2.0f);
 }
 
