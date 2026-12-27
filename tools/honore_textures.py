@@ -76,15 +76,19 @@ MATERIALS = {
     "stone_near": {"rough": 0.9, "maps": {"color": "wall_near", "normal": "wall_near_normal"}, "project": on_wall("stone_near")},
     "stone_corner": {"rough": 0.9, "maps": {"color": "wall_corner", "normal": "wall_corner_normal"}, "project": on_wall("stone_corner")},
     "stone_far": {"color": (1.0, 0.94, 0.87), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
+    "stone_front": {"color": (0.78, 0.82, 0.80), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
+    "stone_haze": {"color": (0.98, 1.0, 1.02), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
+    "roof_blue": {"color": (0.10, 0.19, 0.32), "rough": 0.5},
     "stone_sun": {"color": (1.42, 1.33, 1.24), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
     "trim": {"color": (0.345, 0.31, 0.235), "rough": 0.9},
     "lead": {"color": (0.11, 0.11, 0.115), "rough": 0.6},
-    "slate": {"rough": 0.55, "maps": {"color": "slate"}, "project": standing(3.0)},
+    "slate": {"color": (0.92, 1.08, 0.84), "rough": 0.55, "maps": {"color": "slate"}, "project": standing(3.0)},
     "zinc": {"color": (0.16, 0.18, 0.20), "rough": 0.6},
     "roof": {"color": (0.2, 0.2, 0.2), "rough": 0.9},
-    "dormer": {"color": (0.17, 0.19, 0.21), "rough": 0.75},
+    "dormer": {"color": (0.150, 0.175, 0.185), "rough": 0.75},
     "iron": {"color": (0.022, 0.023, 0.028), "rough": 0.45},
     "sash": {"color": (0.25, 0.255, 0.26), "rough": 0.5},
+    "trim_dark": {"color": (0.17, 0.15, 0.12), "rough": 0.9},
     "soot": {"color": (0.085, 0.072, 0.056), "rough": 0.9},
     # The inner panes of windows, with a dark room behind them, and what is behind the glass of a shop.
     "pane": {"color": (0.05, 0.056, 0.060), "rough": 0.03, "metal": 1.0},
@@ -109,9 +113,9 @@ MATERIALS = {
     "slabs_near": {"rough": 0.8, "mirror": 0.012, "maps": {"color": "walk_near", "normal": "walk_near_normal"}, "project": on_walk_part(1.0, 16 / 3, 16 / 3)},
     "slabs_mid": {"rough": 0.8, "mirror": 0.012, "maps": {"color": "walk_mid", "normal": "walk_mid_normal"}, "project": on_walk_part(1.0 + 16 / 3, 32 / 3, 8.0)},
     "slabs_far": {"rough": 0.9, "mirror": 0.012, "maps": {"color": "walk"}, "project": on_walk},
-    "frame": {"rough": 1.0, "coat": 0.3, "maps": {"color": "anodized", "shine": "anodized_shine"}, "size": 0.7},
+    "frame": {"color": (1.25, 1.3, 1.25), "rough": 1.0, "coat": 0.3, "maps": {"color": "anodized", "shine": "anodized_shine"}, "size": 0.7},
     "frame_side": {"color": (0.55, 0.58, 0.57), "rough": 1.0, "coat": 0.3, "maps": {"color": "anodized", "shine": "anodized_shine"}, "size": 0.7},
-    "panel": {"color": (0.062, 0.070, 0.066), "rough": 0.45},
+    "panel": {"color": (0.115, 0.128, 0.115), "rough": 0.45},
     "word_beer": {"color": (0.62, 0.16, 0.12), "rough": 0.35, "cut": True, "maps": {"color": "word_beer"}},
     "glass": {"color": (0.93, 0.95, 0.94), "rough": 0.03, "glass": True},
     "steel": {"color": (0.56, 0.55, 0.53), "rough": 0.3, "metal": 1.0},
@@ -129,9 +133,9 @@ MATERIALS = {
     "bus_glass": {"color": (0.012, 0.014, 0.015), "rough": 0.03},
     "bus_lamps": {"color": (0.02, 0.02, 0.02), "rough": 0.3, "glow": (22.0, 6.0, 0.4), "maps": {"glow": "destination"}},
     "bus_light": {"color": (0.7, 0.7, 0.7), "rough": 0.15},
-    "canvas": {"color": (0.090, 0.0060, 0.009), "rough": 0.9, "mirror": 0.012, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
+    "canvas": {"color": (0.140, 0.0060, 0.012), "rough": 0.9, "mirror": 0.012, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
     "canvas_hem": {"color": (1.35, 0.095, 0.105), "rough": 0.9, "mirror": 0.012, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
-    "canvas_lining": {"color": (1.5, 0.06, 0.08), "rough": 0.9, "mirror": 0.012, "thin": 0.25, "maps": {"color": "canvas"}, "size": 0.8},
+    "canvas_lining": {"color": (0.95, 0.03, 0.05), "rough": 0.9, "mirror": 0.012, "thin": 0.25, "maps": {"color": "canvas"}, "size": 0.8},
     "canvas_tube": {"color": (0.60, 0.016, 0.022), "rough": 0.9, "mirror": 0.012, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
     "canvas_flank": {"color": (0.44, 0.022, 0.042), "rough": 0.9, "mirror": 0.012, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
     "seam": {"color": (0.060, 0.0046, 0.0092), "rough": 0.9, "thin": 0.25, "maps": {"color": "canvas"}, "size": 0.8},
@@ -154,7 +158,7 @@ MATERIALS = {
     "shopglass": {"color": (0.03, 0.035, 0.035), "rough": 0.05},
     "cross_case": {"color": (0.003, 0.14, 0.06), "rough": 0.4},
     "cross_arm": {"color": (0.002, 0.25, 0.09), "rough": 0.4},
-    "cross": {"color": (0.01, 0.05, 0.01), "rough": 0.4, "glow": (0.6, 10.0, 0.6), "maps": {"glow": "cross"}},
+    "cross": {"color": (0.01, 0.05, 0.01), "rough": 0.4, "glow": (0.25, 17.0, 0.5), "maps": {"glow": "cross"}},
     "sign": {"rough": 0.4, "maps": {"color": "sign"}},
     "meter": {"rough": 0.4, "maps": {"color": "meter"}},
     "zone": {"rough": 0.4, "maps": {"color": "zone"}},
@@ -295,7 +299,7 @@ def house_wall(save, name, seed, material):
     patches = np.clip(shrunk(noise(rng, (h, w // 3 + 1), 0.7 * per, 5, 0.65), size) - 0.25, 0, 1.2)
     fine = noise(rng, size, max(0.025 * per, 1.5), 2)
     scanned = detail("plastered_wall_03", size, 1.0)
-    base = np.array([0.365, 0.314, 0.248])
+    base = np.array([0.385, 0.340, 0.284])
     warm = (ident * 7.13 % 1.0)[..., None]
     color = base * (1 + np.array([0.02, 0.0, -0.03]) * (2 * warm - 1))
     light = 1 + 0.26 * (ident - 0.5) + 0.08 * big + 0.012 * long + 0.06 * fine + 0.4 * (scanned - 1)
@@ -306,11 +310,11 @@ def house_wall(save, name, seed, material):
     # Dirt hangs below what sticks out, and gathers on what faces up.
     streak = noise(rng, (1, w), 0.16 * per, 3)[0] * 0.5 + noise(rng, (1, w), 1.0 * per, 3)[0] * 0.5
     dirt = np.zeros(size, np.float32)
-    for ledge, far, much in ((17.05, 0.5, 0.5), (14.1, 0.6, 0.55), (11.1, 0.45, 0.45), (6.0, 0.9, 0.35), (9.97, 0.3, 0.35)):
+    for ledge, far, much in ((17.05, 0.5, 0.5), (14.1, 0.6, 0.55), (11.1, 0.45, 0.45), (6.0, 0.9, 0.35), (9.97, 0.3, 0.2)):
         d = ledge - y
         length = far * np.clip(0.7 + 0.5 * streak, 0.15, 2.0)
         dirt += much * np.where(d[:, None] > 0, np.exp(-d[:, None] / length[None]), 0)
-    for ledge in (6.7, 11.37, 14.9, 10.5):
+    for ledge in (6.7, 11.37, 14.9):
         dirt += 0.25 * np.exp(-(((y - ledge) / 0.12) ** 2))[:, None]
     dirt = dirt * (0.75 + 0.25 * big) + 0.10 * patches * (y > 6.0)[:, None]
     groove = 0.45 * seam * (0.7 + 0.5 * np.clip(big, -1, 1))
@@ -454,7 +458,7 @@ def walk(save):
     # Grains of quartz and mica, light and dark.
     grain = noise(rng, (h, w), 3.4, 1)
     light += 0.35 * np.clip(grain - 0.75, 0, 1.2) - 0.20 * np.clip(-grain - 0.6, 0, 1.2) + 0.06 * noise(rng, (h, w), 7, 2) + 0.03 * noise(rng, (h, w), 16, 2)
-    tone = np.array([0.093, 0.078, 0.058])
+    tone = np.array([0.096, 0.081, 0.063])
     cool, warm = np.array([0.97, 1.0, 1.05]), np.array([1.04, 1.0, 0.95])
     t = ((ident * 5.7) % 1.0)[..., None]
     color = tone * (cool * t + warm * (1 - t)) * light[..., None]
@@ -573,11 +577,11 @@ def plaster(save):
     a = np.tile(a, (2, 2))
     b = noise(rng, (n, n), 700, 6)
     run = noise(rng, (1, n), 40, 4)[0]
-    color = np.array([0.96, 0.72, 0.45]) * (1 + 0.6 * (a - 1) + 0.12 * b + 0.06 * run[None])[..., None]
+    color = np.array([0.96, 0.72, 0.45]) * (1 + 0.4 * (a - 1) + 0.06 * b + 0.04 * run[None])[..., None]
     # Ochre from an old coat of paint, and gray where the rain washes it.
     old, wash = noise(rng, (n, n), 520, 6, 0.6), np.clip(noise(rng, (n, n // 6 + 1), 160, 5), -1, 1.5)
     color *= 1 + np.array([0.03, -0.02, -0.09]) * np.clip(old, -0.8, 1.4)[..., None]
-    color *= 1 - 0.16 * np.clip(shrunk(wash, (n, n)), 0, 1.2)[..., None]
+    color *= 1 - 0.08 * np.clip(shrunk(wash, (n, n)), 0, 1.2)[..., None]
     crack = np.abs(noise(rng, (n, n), 500, 6))
     color *= (1 - 0.25 * np.clip(1 - crack / 0.012, 0, 1))[..., None]
     save("plaster", picture(color), "bc7", True)

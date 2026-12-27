@@ -162,6 +162,12 @@ struct Arrival {
     float3 white, sunny;
 };
 
+// How many times brighter than white a lamp is for the denoiser. A screen shows it as white from about there. Denoisers cut
+// each color of a brighter one off at about the same number, which would turn it blue.
+#define LAMP_SHOWN 10.0f
+// And at most how many times for the glow, as around the brightest street lamps in photographs.
+#define LAMP_GLOWS 500.0f
+
 float brightest(FRAME) { return 160.0f / max(F.state[0].exposure, 1e-9f); }
 float3 tame(FRAME, float3 c) {
     float m = max3(c), limit = brightest(F);
