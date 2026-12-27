@@ -46,9 +46,9 @@ float4 texture_rgba(FRAME, uint index, Texels at) {
 // The share of light that a lock of hair stops. The rest finds its way through between the hairs.
 #define HAIR_STOPS 0.6f
 
-// Whether a ray stops at a triangle whose texture has holes, for a random number `u`. `light` is for rays that carry light
-// and do not look for what is seen. The level of detail assumes about 1000 texels to a meter.
-bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, float u, bool light) {
+// Whether a ray stops at a triangle whose texture has holes. `light` is for rays that carry light and do not look for what is
+// seen. The level of detail assumes about 1000 texels to a meter. A second call for the same hit gives the same answer.
+bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, bool light) {
     Instance i = F.instances[instance];
     Material m = F.materials[i.material];
     if (m.base_texture == NO_TEXTURE) return true;
@@ -57,7 +57,9 @@ bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, flo
     float2 uv = a + (b - a) * bary.x + (c - a) * bary.y;
     float alpha = tex_repeat(F.textures[m.base_texture].t, uv, log2(max(t, 1.0f))).a;
     if (light && (m.flags & MATERIAL_HAIR) != 0u) alpha *= HAIR_STOPS;
-    return (m.flags & (MATERIAL_BLEND | MATERIAL_HAIR)) != 0u ? alpha > u : alpha > m.cutoff;
+    if ((m.flags & (MATERIAL_BLEND | MATERIAL_HAIR)) == 0u) return alpha > m.cutoff;
+    uint rng = hash1(asuint(bary.x) + hash1(asuint(bary.y) + hash1(primitive + hash1(instance + hash1(F.frame)))));
+    return alpha > random(rng);
 }
 
 // Whether a person's material is what they wear. Heads have hair, and its strands.

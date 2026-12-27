@@ -121,7 +121,7 @@ float3 light_along(FRAME, float3 origin, float3 dir, float cone, bool sun, INOUT
 // Follows a ray through glass up to the first thing that is not glass, and gathers what all surfaces on the way mirror. `mask`
 // is for what is not glass, and `gone` is how far the ray has come already.
 #define GLASS_SURFACES 16
-GlassView look_along(FRAME, Ray r, uint mask, float gone, INOUT(uint) rng) {
+GlassView look_along(FRAME, HOLES, Ray r, uint mask, float gone, INOUT(uint) rng) {
     GlassView v;
     v.light = v.diffuse = v.specular = float3(0.0f);
     // One surface shows what it mirrors for all but the first piece of glass, whose own is the clearest. `air` is the ray's
@@ -132,7 +132,7 @@ GlassView look_along(FRAME, Ray r, uint mask, float gone, INOUT(uint) rng) {
     bool solid = false, mirror_sun = false;
     for (int i = 0; i < GLASS_SURFACES; i++) {
         Hit h;
-        if (!trace_closest(F, r, mask | (i < GLASS_SURFACES - 1 ? MASK_GLASS : 0u), rng, h)) {
+        if (!trace_closest(F, holes, r, mask | (i < GLASS_SURFACES - 1 ? MASK_GLASS : 0u), h)) {
             v.light += through * sky_radiance(F, r.dir);
             v.specular += through;
             break;

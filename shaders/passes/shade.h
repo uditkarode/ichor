@@ -13,7 +13,7 @@ float shade_share(FRAME, float3 sun) {
 float3 sun_from(FRAME, uint2 px) { return sun_sample(F, steady2(px, F.frame, 61u)); }
 
 // How far a ray to the sun gets from each pixel, or a negative number where none is sent.
-KERNEL(find_sun) {
+KERNEL_HOLES(find_sun) {
     Pixel x = F.pixels[pixel_index(F, px)];
     float far_ = -1.0f;
     if (x.t >= 0.0f && shows(F, sun_at(F, x.p))) {
@@ -24,7 +24,7 @@ KERNEL(find_sun) {
         else if (hair || (flags & MATERIAL_PASSES) != 0u || (front && faces) || (skin && (front || faces))) {
             float3 from_ = offset_origin(x.p, front || skin ? ng : -ng);
             if (hair) from_ += d * hair_depth(unpack_color(x.f0).rgb, random(rng));
-            far_ = trace_until(F, from_, d, SUN_OPEN, rng);
+            far_ = trace_until(F, holes, from_, d, SUN_OPEN);
         }
     }
     tex_write(F.sun_far_out, px, float4(far_));
@@ -94,7 +94,7 @@ float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
 }
 
 // Puts the light of a pixel together: what it gives off, the sun, and the paths.
-KERNEL(shade) {
+KERNEL_HOLES(shade) {
     uint at = pixel_index(F, px);
     Pixel x = F.pixels[at];
     float3 color = tex_read(F.base, px).rgb, paths = float3(0.0f), direct = float3(0.0f);
@@ -125,8 +125,8 @@ KERNEL(shade) {
                 Entrance e = F.entries[at];
                 float3 en = unpack_direction(e.n), film = open ? brdf_eval_layer(m, v, d, true, pdf) : float3(0.0f), there = float3(0.0f);
                 float3 here = open ? brdf_eval_layer(m, v, d, false, pdf) : float3(0.0f);
-                if (dot(d, en) > 0.0f && trace_visible(F, offset_origin(e.p, en), d, 1e6f, rng)) there = m.diffuse * (dot(d, en) * INV_PI);
-                else if (dot(d, en) < 0.3f) there = m.diffuse * skin_glow(F, e.p, en, d, rng);
+                if (dot(d, en) > 0.0f && trace_visible(F, holes, offset_origin(e.p, en), d, 1e6f)) there = m.diffuse * (dot(d, en) * INV_PI);
+                else if (dot(d, en) < 0.3f) there = m.diffuse * skin_glow(F, holes, e.p, en, d);
                 light = max(light + (film + here + unpack_light(e.weight) * (there - here)) * sun, float3(0.0f));
                 direct = light - paths;
                 given = 1.0f;
