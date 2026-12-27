@@ -467,10 +467,10 @@ def other_houses(b):
     b.profile("slate", right(-13.6, 0.2), [(12.3, 0.1), (15.3, -1.4)], (0, 30.0))
     arcade_house(b, (3.5, 14.5, -13.6), 0.0, 30.0, size=0.55, depth=1.5, glass=True)
     b.box("stone_sun", right(-34.0, 0.2), (0, 9.6), (0, 6.5), (-1.2, 0))
-    # The windows of the parked cars look at the shop next to the café.
+    # The windows of the parked cars look at the shop next to the café, whose painted front goes around the corner.
     shop, w = right(-13.6, 0.2), 5.4
-    wall(b, shop, (0, w), (0, 6.5), [(0.4, 2.55, 0, 3.6), (2.85, 5.0, 0, 3.6), (0.95, 2.0, 4.1, 6.3), (3.4, 4.45, 4.1, 6.3)], material="stone_sun")
-    b.box("stone_sun", shop, (w - 0.02, w), (0, 6.5), (-1.2, 0), skip="ahH")
+    wall(b, shop, (0, w), (0, 6.5), [(0.4, 2.55, 0, 3.6), (2.85, 5.0, 0, 3.6), (0.95, 2.0, 4.1, 6.3), (3.4, 4.45, 4.1, 6.3)], material="cladding")
+    b.box("cladding", shop, (w - 0.02, w), (0, 6.5), (-1.2, 0), skip="ahH")
     for x0, x1 in ((0.4, 2.55), (2.85, 5.0)):
         b.box("cladding", shop, (x0, x1), (3.0, 3.6), (-0.3, 0.04), skip="oH")
         b.box("shopglass", shop, (x0, x1), (0.5, 3.0), (-0.3, -0.28), skip="aAhHo")
