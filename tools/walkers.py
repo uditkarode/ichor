@@ -34,37 +34,33 @@ class Walker(Guest):
         self.gait, self.arms = gait, arms
 
 
-def dyed(color, parts=seated.UPPER, legs=None):
-    """Upper clothes in another color, and trousers too if `legs` is one."""
-
-    def dye(b, light):
-        light = recolored(light, cloth(b, parts), color)
-        return light if legs is None else recolored(light, cloth(b, ("L Calf", "R Calf", "L Thigh", "R Thigh")), legs)
-
-    return dye
+def olive_top(b, light):
+    """A top of orange and beige becomes olive."""
+    return recolored(light, cloth(b, seated.UPPER + ("L Thigh", "R Thigh")) & (light[..., 0] > 1.2 * light[..., 2]), (0.075, 0.070, 0.045))
 
 
 def dark_jeans(b, light):
     """Light jeans become dark."""
-    jeans = cloth(b, ("L Calf", "R Calf", "L Thigh", "R Thigh")) & (light[..., 2] > 1.15 * light[..., 0])
+    jeans = cloth(b, ("Pelvis", "L Calf", "R Calf", "L Thigh", "R Thigh")) & (light[..., 2] > 1.15 * light[..., 0])
     return recolored(light, jeans, (0.030, 0.034, 0.046))
 
 
 WALKERS = {
     "coat": Walker("HSR0081-Body-004", "walk_neutral_01", arms=4, armpit=0.5, hem=0.62, dye=dark_jeans),
     "suit": Walker("HSR0112-Body-062", "walk_neutral_02", arms=3, armpit=0.5, drops=HANDLE),
-    "sweater": Walker("HSR0040-Body-037", "walk_neutral_03", arms=4, armpit=0.5, dye=dyed((0.075, 0.070, 0.052), legs=(0.035, 0.037, 0.045))),
+    "sweater": Walker("HSR0040-Body-037", "walk_neutral_03", arms=4, armpit=0.5, drops=HANDLE, dye=dark_jeans),
     "hoodie": Walker("HSR0161-Body-006", "walk_neutral_02", arms=5, armpit=0.5),
     "bomber": Walker("HSR0042-Body-011", "walk_cool_01", arms=5, armpit=0.5, drops=HANDLE, dye=seated.jacket((0.085, 0.058, 0.042))),
     "scarf": Walker("HSR0027-Body-004", "walk_neutral_01", arms=5, armpit=0.5),
-    "curls": Walker("HSR0027-Body-053", "walk_self-assured", arms=4, armpit=0.6, drops=HANDLE, stub=0.03, dye=dyed((0.060, 0.058, 0.040))),
+    "curls": Walker("HSR0027-Body-053", "walk_self-assured", arms=4, armpit=0.6, drops=HANDLE, stub=0.03, dye=olive_top),
 }
 
 
 def sole(b, side):
     """The way up from the sole of a shoe, and how high the ankle is above it. The other foot of someone who was scanned in a
     stride may stand on its toes."""
-    p = b.pos[b.part == I(f"{side} Foot")]
+    used = np.unique(b.tris)
+    p = b.pos[used[b.part[used] == I(f"{side} Foot")]]
     hull = ConvexHull(p)
     a, c, d = np.moveaxis(p[hull.simplices], 1, 0)
     size, out = np.linalg.norm(np.cross(c - a, d - a), axis=1), hull.equations[:, :3]
@@ -75,13 +71,14 @@ def sole(b, side):
 
 
 def without_scraps(b):
-    """Takes away what is left of the scanner's floor beside a shoe: all that is flat on the ground and not below the shoe."""
-    bad = np.zeros(len(b.pos), bool)
+    """Takes away what is left of the scanner's floor beside a shoe and below its heel, which is in the air in a stride."""
+    bad, high = np.zeros(len(b.pos), bool), b.pos[:, 1]
     for s in "LR":
         shoe = b.part == I(f"{s} Foot")
-        high = b.pos[:, 1]
+        ahead = (b.bones.at[f"{s} Toe0"] - b.bones.at[f"{s} Foot"]) * [1, 0, 1]
+        along = b.pos @ unit(ahead)
         above = Delaunay(b.pos[shoe & (high > 0.015)][:, [0, 2]])
-        bad |= shoe & (high <= 0.015) & (above.find_simplex(b.pos[:, [0, 2]]) < 0)
+        bad |= shoe & (high <= 0.015) & ((above.find_simplex(b.pos[:, [0, 2]]) < 0) | (along < along[shoe].max() - 0.13))
     keep = ~bad[b.tris].any(1)
     b.tris, b.corners = b.tris[keep], b.corners[keep]
 
@@ -110,7 +107,12 @@ class Upright(seated.Pose):
         thigh, calf = (np.linalg.norm(now[f"L {a}"][0] - now[f"L {b}"][0]) for a, b in (("Thigh", "Calf"), ("Calf", "Foot")))
         self.legs = float((thigh * by["L Calf"] + calf * by["L Foot"]) / (thigh + calf))
         hips, ankle = now["Root"][0][1], now["L Foot"][0][1]
-        by["Root"] = float(((hips - ankle) * self.legs + np.mean(high)) / hips)
+        down = (hips - ankle) * self.legs
+        by["Root"] = float((down + np.mean(high)) / hips)
+        for s, above in zip("LR", high):
+            # Both soles are on the ground, though one ankle is higher above its sole.
+            for n in ("Calf", "Foot"):
+                by[f"{s} {n}"] *= float((down + np.mean(high) - above) / down)
         self.lengths = by
         self.take(resized(clip, by, b.guest.arms), 0, standing)
         for s in "LR":

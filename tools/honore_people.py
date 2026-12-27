@@ -99,7 +99,7 @@ def walker(name, woman, at, way, pace=1.0):
     """Someone of tools/walkers.py who goes along `way` again and again, and begins at `at`. `pace` is how fast they are
     beside the clip that they walk with."""
     who = name.split("_")[0]
-    figure = f"{'Female' if woman else 'Male'}_Adult_Scan_walks_{who}"
+    figure = f"{'Female' if woman else 'Male'}_Scan_walks_{who}"
     return {"name": name, "scan": who, "figure": figure, "stands": f"honore_{who}_stands", "walks": f"honore_{who}_walks", "at": at, "way": way, "pace": pace}
 
 
