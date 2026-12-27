@@ -259,8 +259,9 @@ class Body:
         self.covered = np.zeros(len(self.pos), bool)
         if self.guest.collar is not None:
             high = (self.pos - self.bones.at["Neck"]) @ self.bones.turns["Spine2"][:, 1]
-            self.covered = self.skin & np.isin(self.part, [I("Neck"), I("Spine2")]) & (high < self.guest.collar)
+            self.covered = (self.skin | self.hair) & np.isin(self.part, [I("Neck"), I("Spine2")]) & (high < self.guest.collar)
             self.skin &= ~self.covered
+            self.hair &= ~self.covered
 
     def tidy(self):
         """Small islands of a part go to the part around them."""
@@ -752,7 +753,7 @@ def gray_hoodie(b, light):
     """A black hoodie becomes dark gray, with a hood of light gray. The trousers get the light of their own cloth."""
     lum, all_ = light.mean(2), cloth(b, UPPER + ("L Thigh", "R Thigh", "L Calf", "R Calf"))
     shade = np.clip(lum / np.median(lum[all_]), 0.4, 2.0)
-    light = painted(light, all_, shade * flecks(WIDE, 0.35), (0.016, 0.016, 0.0175))
+    light = painted(light, all_, shade * flecks(WIDE, 0.35), (0.0125, 0.0125, 0.0138))
     light = sewn(b, light, all_)
     share = b.drawn(hood(b), WIDE, 6)[0]
     seam = 1 - 0.4 * np.exp(-(((share - 0.56) / 0.03) ** 2))
