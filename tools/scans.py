@@ -6,8 +6,8 @@
 
 Run it with: uv run tools/scans.py [ID ...]
 Each scan becomes assets/scans/ID/ID.gltf in meters, with its feet on the ground and its front towards -z.
-Downloads go to assets/cache/scans. Maps that tools/scan_maps.py puts into assets/cache/scans/maps before make skin, eyes
-and folds look better.
+Downloads go to assets/cache/scans. Maps that tools/scan_maps.py puts into assets/cache/scans/maps before make skin and
+cloth look better. ID/mask.png is green where hair is, for tools/hair.py.
 """
 import concurrent.futures as futures
 import io
@@ -19,7 +19,7 @@ import zipfile
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy import ndimage, sparse
-from scipy.sparse.csgraph import connected_components
+from scipy.sparse.csgraph import connected_components, dijkstra
 
 import props
 from pack import Gltf, put, tangents, to_dds
@@ -33,8 +33,8 @@ Image.MAX_IMAGE_PIXELS = None
 
 WIDE = 4096
 TRIANGLES = 60000
-PEOPLE = """HSR0015-Body-009 HSR0023-Body-017 HSR0027-Body-025 HSR0028-Body-010 HSR0040-Body-012 HSR0081-Body-004 HSR0102-Body-019
-HSR0112-Body-062 HSR0161-Body-015""".split()
+PEOPLE = """HSR0015-Body-009 HSR0027-Body-025 HSR0028-Body-010 HSR0040-Body-012 HSR0081-Body-004 HSR0102-Body-019 HSR0112-Body-062
+HSR0161-Body-015""".split()
 
 
 class Scan:
@@ -175,6 +175,103 @@ def filled(picture, uv, corners):
     return Image.fromarray(a[near[0], near[1]])
 
 
+def pieces(pos, tris, reach=0.25):
+    """Cuts a surface into about two hundred pieces that are nearly flat. Each has the triangles that are nearest to its middle,
+    where a turn of the surface counts as a way."""
+    count = len(tris)
+    p = pos[tris]
+    out = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+    e = np.sort(np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]]), 1)
+    order = np.lexsort(e.T)
+    e, face = e[order], np.tile(np.arange(count), 3)[order]
+    both = np.nonzero((e[1:] == e[:-1]).all(1))[0]
+    a, b = face[both], face[both + 1]
+    near = sparse.coo_matrix((np.ones(2 * len(a)), (np.r_[a, b], np.r_[b, a])), (count, count)).tocsr() + sparse.eye(count)
+    for _ in range(60):
+        out = near @ out
+    out, mid = props.unit(out), p.mean(1)
+    way = np.linalg.norm(mid[a] - mid[b], axis=1) + 0.1 * np.linalg.norm(out[a] - out[b], axis=1) + 1e-6
+    ways = sparse.coo_matrix((np.r_[way, way], (np.r_[a, b], np.r_[b, a])), (count, count)).tocsr()
+    far, piece, n = np.full(count, np.inf), np.zeros(count, int), 0
+    while far.max() > reach:
+        from_here = dijkstra(ways, indices=int(far.argmax()), limit=min(far.max(), 9.0))
+        nearer = from_here < far
+        far[nearer], piece[nearer], n = from_here[nearer], n, n + 1
+    return piece
+
+
+def packed(sizes, gap=16):
+    """Places for boxes in rows, inside a square as wide as 1, and by how much the boxes have to shrink for that."""
+    order = np.argsort(-sizes[:, 1])
+
+    def rows(scale):
+        at, x, y, row, gap_ = np.zeros_like(sizes), 0.0, 0.0, 0.0, gap / WIDE
+        for i in order:
+            w, h = sizes[i] * scale + gap_
+            if x + w > 1:
+                x, y, row = 0.0, y + row, 0.0
+            at[i] = x + gap_ / 2, y + gap_ / 2
+            x, row = x + w, max(row, h)
+        return at, y + row
+
+    lo, hi = 0.0, (1 - gap / WIDE) / sizes.max()
+    for _ in range(30):
+        middle = (lo + hi) / 2
+        lo, hi = (middle, hi) if rows(middle)[1] <= 1 else (lo, middle)
+    return rows(lo)[0], lo
+
+
+def laid_out(s):
+    """The scans come with thousands of tiny parts in their pictures, and those mix in the small versions of a picture. This
+    lays a scan out again in few large parts. Returns a function that brings pictures of the old layout into the new one."""
+    was = s.uv[s.corners]
+    piece, p = pieces(s.pos, s.tris), s.pos[s.tris]
+    out = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+    high, turned = np.zeros(len(p)), np.zeros(len(p), bool)
+    key, corners = np.unique(np.stack([np.repeat(piece, 3), s.tris.ravel()], 1), axis=0, return_inverse=True)
+    corners, flat, sizes = corners.reshape(-1, 3), np.zeros((len(key), 2)), np.zeros((piece.max() + 1, 2))
+    for i in range(len(sizes)):
+        mine, of = key[:, 0] == i, piece == i
+        axis = props.unit(out[of].sum(0))
+        high[of], turned[of] = p[of].mean(1) @ axis, out[of] @ axis < 0
+        q = s.pos[key[mine, 1]]
+        q = q - q.mean(0)
+        q = q - np.outer(q @ axis, axis)
+        long = np.linalg.svd(q, full_matrices=False)[2][0]
+        q = np.stack([q @ long, q @ np.cross(axis, long)], 1)
+        flat[mine], sizes[i] = q - q.min(0), np.ptp(q, 0)
+    at, scale = packed(sizes)
+    uv = flat * scale + at[key[:, 0]]
+
+    # Where a piece folds over itself, the outer side wins.
+    face = drawn(uv, corners, WIDE, np.lexsort([high, ~turned]))
+    y, x = np.nonzero(face >= 0)
+    ids = face[y, x]
+    a, b, c = np.moveaxis(uv[corners[ids]] * WIDE, 1, 0)
+    here, cross = np.stack([x, y], 1) + 0.5, lambda u, v: u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
+    whole = cross(b - a, c - a)
+    whole = np.where(np.abs(whole) < 1e-6, 1e-6, whole)
+    share = np.clip(np.stack([cross(b - here, c - here), cross(c - here, a - here), cross(a - here, b - here)], 1) / whole[:, None], 0, 1)
+    share /= np.maximum(share.sum(1, keepdims=True), 1e-6)
+    old = np.einsum("nk,nkd->nd", share, was[ids])
+    near = ndimage.distance_transform_edt(face < 0, return_distances=False, return_indices=True)
+
+    def carried(picture, first=None, colors=None):
+        """Triangles from the number `first` on get `colors` of vertices instead of what the picture has."""
+        a = np.asarray(picture).astype(np.float32)
+        spot = (old * [a.shape[1], a.shape[0]] - 0.5).T[::-1]
+        new = np.zeros((WIDE, WIDE, a.shape[2]), np.float32)
+        for k in range(a.shape[2]):
+            new[y, x, k] = ndimage.map_coordinates(a[..., k], spot, order=1, mode="nearest")
+        if colors is not None:
+            fresh = ids >= first
+            new[y[fresh], x[fresh]] = np.einsum("nk,nkd->nd", share[fresh], colors[s.tris[ids[fresh]]])
+        return Image.fromarray((new[near[0], near[1]] + 0.5).astype(np.uint8))
+
+    s.uv, s.corners = uv, corners
+    return carried
+
+
 def skin(picture):
     """How much each pixel looks like skin by its hue."""
     c = ndimage.gaussian_filter(props.linear(picture), (2, 2, 0))
@@ -210,15 +307,24 @@ def unlit(picture, light):
     return props.picture(c * (0.8 * lum**-0.15)[..., None], True)
 
 
+def with_darks(picture):
+    """Black is too black in the pictures. Even black cloth gives back about three hundredths of the light."""
+    a = props.linear(picture)
+    return props.picture(a + 0.01 * (1 - a), True)
+
+
 def make(name):
     s = prepared(name)
-    picture, light, gloss, normal = s.picture, map_of(name, "light"), map_of(name, "gloss"), map_of(name, "normal")
+    picture, light, gloss, mask = s.picture, *(map_of(name, kind) for kind in ("light", "gloss", "mask"))
     if light:
         picture = unlit(picture, light)
+    picture = with_darks(picture)
     if gloss is None:
         bare = skin(picture.resize((WIDE // 4, WIDE // 4), Image.LANCZOS))
         shine = np.full_like(bare, 0.1)
         gloss = props.picture(np.dstack([shine, bare, shine]))
+    carried = laid_out(s)
+    picture, gloss = carried(picture), carried(gloss).resize((WIDE // 2, WIDE // 2), Image.BOX)
 
     nor = props.normals(s.pos, s.tris)
     key, back = np.unique(np.stack([s.tris.ravel(), s.corners.ravel()], 1), axis=0, return_inverse=True)
@@ -230,12 +336,10 @@ def make(name):
     to.mkdir(parents=True, exist_ok=True)
     to_dds(picture, to / "color.dds", "bc7", True)
     to_dds(gloss, to / "gloss.dds", "bc5", False)
+    if mask:
+        carried(mask).resize((WIDE // 4, WIDE // 4), Image.BOX).save(to / "mask.png")
     files = ["color.dds", "gloss.dds"]
     look = {"name": f"{name}_body", "extras": {"layer": "body", "gloss": {"index": 1}}, "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0.0, "roughnessFactor": 0.8}}
-    if normal:
-        to_dds(normal, to / "normal.dds", "bc5", False)
-        files.append("normal.dds")
-        look["normalTexture"] = {"index": 2}
     g = Gltf("tools/scans.py")
     g.g |= {
         "extensionsUsed": ["MSFT_texture_dds"],
