@@ -65,6 +65,8 @@ pub struct World {
     priv calm: bool
     priv levels: Vec<Level>
     priv figures: Vec<Bender>
+    /// The level, the mesh and the figure of the structure that is built anew.
+    priv fresh_of: (u64, u64, u64)
     /// What the instances are called and where they were when the scene was loaded.
     pub names: Names
     /// The texture with the distance to curbs and walls, the corner that it begins at, and its share for each meter.
@@ -80,15 +82,45 @@ pub struct World {
 }
 
 /// One level of detail of a figure: its movers, those that move as one piece with their bone, its vertices among all that
-/// bend, and its structures.
-priv struct Level { movers: (u64, u64), stiff: Vec<(u64, u32)>, bent: (u32, u32), meshes: Vec<ichor.gpu.Accel> }
+/// bend, and its structures with the bones that each was built with.
+priv struct Level { movers: (u64, u64), stiff: Vec<(u64, u32)>, bent: (u32, u32), meshes: Vec<ichor.gpu.Accel>, built: Vec<Vec<u32>> }
 
-/// A figure with its levels as a range. `was` and `stood` are its bones and its place in the last frame.
-priv struct Bender { levels: (u64, u64), first_bone: u32, bones: Vec<u32>, was: Vec<u32>, to_world: math.Transform, stood: math.Transform, shown: bool, own: bool = false, level: u64 }
+/// A figure with its levels as a range. `bones` are those that it should have, `was` those that its vertices were bent with
+/// last, unless it is `stale`, and `stood` is its place in the last frame. `pivots` are where its bones begin in the pose
+/// that its mesh was made in.
+priv struct Bender { levels: (u64, u64), first_bone: u32, pivots: Vec<math.Vec3>, bones: Vec<u32>, was: Vec<u32>, stale: bool = true, moved: bool = false, to_world: math.Transform, stood: math.Transform, shown: bool, own: bool = false, level: u64 }
 
 /// What has to be bent for a frame: vertices of figures, as their first one and how many there are, meshes in the wind, and
-/// the structures around them, with those of figures first. `held` are vertices that moved in the last frame and rest now.
-pub struct Bending { pub vertices: Vec<(u32, u32)>, pub blown: Vec<ichor.scene.Blown>, pub held: Vec<(u32, u32)>, pub meshes: Vec<ichor.gpu.Accel>, pub figure_meshes: u64, pub lights_move: bool }
+/// the structures around them, of which the one at `fresh` is built anew. `rested` are vertices of figures that moved in the
+/// last frame and rest now, and `held` are such vertices in the wind.
+pub struct Bending { pub vertices: Vec<(u32, u32)>, pub rested: Vec<(u32, u32)>, pub blown: Vec<ichor.scene.Blown>, pub held: Vec<(u32, u32)>, pub meshes: Vec<ichor.gpu.Accel>, pub fresh: u64, pub lights_move: bool }
+
+/// Figures rest until a part of them has moved this far, in pixels of the picture. Four times as far when it is not in view.
+priv const UNSEEN_STEP: f32 = 0.4
+/// Meters from a bone to the skin around it.
+priv const FLESH: f32 = 0.12
+/// A structure that is only ever fitted gets worse as its figure moves away from the pose that it was built in. Beyond
+/// this many meters it is built anew, one in every few frames, and beyond the second number right away.
+priv const FITS_UP_TO: (f32, f32) = (0.12, 0.6)
+
+/// How far a figure moves at most between two sets of bones.
+priv fn farthest_step(pivots: [math.Vec3], a: [u32], b: [u32]) -> f32 {
+    let most: f32 = 0.0
+    if a.len() != b.len() { return 1.0e30 }
+    for i in 0..pivots.len() {
+        let p = bone_place(a, i.to_u32())
+        let q = bone_place(b, i.to_u32())
+        let turned = p.x_axis.distance(q.x_axis) + p.y_axis.distance(q.y_axis)
+        most = std.f32.max(most, p.transform_point3(pivots[i]).distance(q.transform_point3(pivots[i])) + turned * FLESH)
+    }
+    most
+}
+
+/// What the camera takes in: the cosine of half the angle between the picture's corners, and the tangent of half its height.
+priv fn view_cone(c: Camera, aspect: f32) -> (f32, f32) {
+    let zoom = std.f32.tan(c.fov_y * 0.5)
+    (1.0 / std.f32.sqrt(1.0 + zoom * zoom * (1.0 + aspect * aspect)), zoom)
+}
 
 /// Something that turns in the wind: its movers, and where each is at rest.
 priv struct Swinging { how: ichor.scene.Swinger, first_mover: u64, rest: Vec<math.Transform> }
@@ -284,7 +316,7 @@ pub fn World.place(mut w: World, mover: u64, to_world: math.Transform, shown: bo
 /// camera's own rays miss one that is its `own`, while light and mirrors meet it.
 pub fn World.place_figure(mut w: World, figure: u64, to_world: math.Transform, bones: [u32], shown: bool, own: bool) {
     if !w.figures[figure].shown || is_put(w.figures[figure].to_world, to_world) {
-        w.figures[figure].was = [b for b in bones]
+        w.figures[figure].stale = true
         w.figures[figure].stood = to_world
     }
     w.figures[figure].bones = [b for b in bones]
@@ -300,24 +332,50 @@ priv fn bone_place(words: [u32], bone: u32) -> math.Transform {
 }
 priv fn vec3_at(words: [u32], at: u64) -> math.Vec3 { math.Vec3.new(f32.from_bits(words[at]), f32.from_bits(words[at + 1]), f32.from_bits(words[at + 2])) }
 
-/// Picks the detail of each figure for a camera at `eye`, and returns what has to be bent.
-pub fn World.settle_figures(mut w: World, eye: math.Vec3, fov_y: f32) -> Bending {
-    let out = Bending { vertices: [], blown: [], held: [], meshes: [], figure_meshes: 0, lights_move: false }
+/// Picks the detail of each figure for a camera whose picture is `height` pixels high, and returns what has to be bent.
+pub fn World.settle_figures(mut w: World, c: Camera, aspect: f32, height: f32) -> Bending {
+    let out = Bending { vertices: [], rested: [], blown: [], held: [], meshes: [], fresh: 0xffff_ffff, lights_move: false }
     let all = w.all_bones.len() / 2
-    let zoom = std.f32.tan(fov_y * 0.5)
+    let (wide, zoom) = view_cone(c, aspect)
+    let forward = c.forward.normalize_or_zero()
+    // How far the worst structure is from the pose that it was built in.
+    let worst: f32 = FITS_UP_TO.0
     for i in 0..w.figures.len() {
         let (first, end) = w.figures[i].levels
         let had = w.figures[i].level
         let to_world = w.figures[i].to_world
         let stood = w.figures[i].stood
         let shown = w.figures[i].shown
-        let far_ = to_world.translation.add(math.Vec3.new(0.0, 1.2, 0.0)).distance(eye) * zoom
+        let d = to_world.translation.add(math.Vec3.new(0.0, 1.2, 0.0)).sub(c.eye)
+        let far_ = d.length() * zoom
         let level = first
         for d in 0..DETAIL_UP_TO.len() {
             if first + d + 1 < end && far_ > DETAIL_UP_TO[d] * (if had <= first + d { 1.1 } else { 1.0 }) { level = first + d + 1 }
         }
         let own = w.figures[i].own
         w.figures[i].level = level
+        if shown {
+            let step = UNSEEN_STEP * 2.0 * far_ / height * (if d.dot(forward) > d.length() * wide - 1.5 { 1.0 } else { 4.0 })
+            let due = w.figures[i].stale || level != had || farthest_step(w.figures[i].pivots, w.figures[i].bones, w.figures[i].was) > step
+            if due {
+                if w.figures[i].stale { w.figures[i].was = w.figures[i].bones.clone() }
+                w.figures[i].stale = false
+                out.vertices.push(w.levels[level].bent)
+                for m in 0..w.levels[level].meshes.len() {
+                    let off = farthest_step(w.figures[i].pivots, w.figures[i].bones, w.levels[level].built[m])
+                    if off > worst {
+                        worst = off
+                        out.fresh = out.meshes.len()
+                        w.fresh_of = (level, m, i)
+                    }
+                    out.meshes.push(w.levels[level].meshes[m])
+                }
+            } else {
+                if w.figures[i].moved { out.rested.push(w.levels[level].bent) }
+                w.figures[i].bones = w.figures[i].was.clone()
+            }
+            w.figures[i].moved = due
+        }
         for l in first..end {
             let (from_, to) = w.levels[l].movers
             for m in from_..to {
@@ -333,8 +391,6 @@ pub fn World.settle_figures(mut w: World, eye: math.Vec3, fov_y: f32) -> Bending
             }
         }
         if !shown { continue }
-        out.vertices.push(w.levels[level].bent)
-        for m in w.levels[level].meshes { out.meshes.push(m) }
         let at = w.figures[i].first_bone.to_u64() * ichor.scene.BONE_WORDS
         let bones = w.figures[i].bones.clone()
         for k in 0..bones.len() {
@@ -344,7 +400,11 @@ pub fn World.settle_figures(mut w: World, eye: math.Vec3, fov_y: f32) -> Bending
         w.figures[i].was = bones
         w.figures[i].stood = to_world
     }
-    out.figure_meshes = out.meshes.len()
+    if worst < FITS_UP_TO.1 && w.turns % 8 != 0 { out.fresh = 0xffff_ffff }
+    if out.fresh < out.meshes.len() {
+        let (level, mesh, figure) = w.fresh_of
+        w.levels[level].built[mesh] = w.figures[figure].bones.clone()
+    }
     out
 }
 
@@ -361,9 +421,7 @@ pub fn World.settle_wind(mut w: World, mut b: Bending, c: Camera, aspect: f32, w
         }
     }
     let calm = wind.length_sq() == 0.0
-    let zoom = std.f32.tan(c.fov_y * 0.5)
-    // The cosine of half the angle between the picture's corners.
-    let wide = 1.0 / std.f32.sqrt(1.0 + zoom * zoom * (1.0 + aspect * aspect))
+    let (wide, zoom) = view_cone(c, aspect)
     let forward = c.forward.normalize_or_zero()
     for i in 0..w.leafy.len() {
         let near: f32 = 1.0e30
@@ -399,6 +457,7 @@ pub fn World.place_of(w: World, instance: u32) -> u32 { w.places[instance.to_u64
 pub fn World.start_over(mut w: World) {
     w.turns = 0
     for i in 0..w.leafy.len() { w.leafy[i].stale = true }
+    for i in 0..w.figures.len() { w.figures[i].stale = true }
 }
 
 /// Hands the movers' places to the graphics card, as the first thing that a frame does. Frames that are on their way at
@@ -637,9 +696,9 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
                 level_of.push(levels.len())
                 soft_parts.push([s.instances[order[i]].mesh for i in from_..order.len()])
             }
-            levels.push(Level { movers: (first, movers.len()), stiff, bent: (low, high - low), meshes: [] })
+            levels.push(Level { movers: (first, movers.len()), stiff, bent: (low, high - low), meshes: [], built: [] })
         }
-        figures.push(Bender { levels: (first_level, levels.len()), first_bone: f.first_bone, bones: [], was: [], to_world: math.Transform.IDENTITY, stood: math.Transform.IDENTITY, shown: false, level: first_level })
+        figures.push(Bender { levels: (first_level, levels.len()), first_bone: f.first_bone, pivots: [m.inverse().translation for m in s.rigs[r].skeleton.inverse_bind], bones: [], was: [], to_world: math.Transform.IDENTITY, stood: math.Transform.IDENTITY, shown: false, level: first_level })
     }
 
     let instances: Vec<u32> = Vec.with_capacity(order.len() * INSTANCE_WORDS)
@@ -701,7 +760,10 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
     for n in 0..soft_parts.len() {
         let list = [own_geometry(s, m, positions, indices) for m in soft_parts[n]]
         let a = ichor.gpu.Gpu.new_bending_mesh(dev, list)?
-        if n < first_level_part { leafy[n].mesh = a } else { levels[level_of[n - first_level_part]].meshes.push(a) }
+        if n < first_level_part { leafy[n].mesh = a } else {
+            levels[level_of[n - first_level_part]].meshes.push(a)
+            levels[level_of[n - first_level_part]].built.push([])
+        }
         meshes.push(a)
     }
     ichor.gpu.Gpu.free_buffer(dev, transform_buffer)
@@ -765,6 +827,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         calm: false
         levels
         figures
+        fresh_of: (0, 0, 0)
         bone_count: std.num.max(s.bones, 1)
         names: names_of(s, order)
         edges_map: list.len().to_u32() - 1

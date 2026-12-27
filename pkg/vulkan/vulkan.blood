@@ -265,6 +265,15 @@ fn State.write_push(s: State, mut d: Desk, commands: u64, frame: u64, push: [u32
     let _ = Call.c6(s.calls.push, commands, s.layout, 32, 0, std.mem.size_of<PushData>(), data)
 }
 
+/// Writes the time at which a step begins or ends.
+fn State.stamp(s: State, order: u64, timer: u64, ends: bool) needs { Call, std.Unsafe } {
+    if timer >= ichor.gpu.TIMER_SLOTS / 2 { return }
+    let o: Order = load(order)
+    o.timed = o.timed | (1u64 << timer)
+    store(order, o)
+    let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, timer * 2 + (if ends { 1u64 } else { 0 }))
+}
+
 pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.sys.Process } {
     fn open() -> ichor.gpu.Device fails { ichor.gpu.GpuError } {
         let raw = record(open_device()?)
@@ -491,11 +500,12 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         ichor.gpu.Accel { raw: record(t), handle: t.address }
     }
 
-    fn bend_meshes(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], fresh: u64) {
+    fn bend_meshes(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], fresh: u64, timer: u64) {
         if meshes.len() == 0 { return }
         let s: State = load(dev.raw)
         let d = s.desk()
         let o: Order = load(cmd.raw)
+        s.stamp(cmd.raw, timer, false)
         let builds = d.room(meshes.len() * std.mem.size_of<AccelBuild>(), 8)
         let ranges = d.room(meshes.len() * 8, 8)
         for i in 0..meshes.len() {
@@ -509,6 +519,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         }
         let _ = Call.c4(s.calls.build_accels, o.commands, meshes.len(), builds, ranges)
         s.barrier(mut d, o.commands)
+        s.stamp(cmd.raw, timer, true)
     }
 
     fn new_scene_accel(dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], instances: ichor.gpu.Buffer, count: u32) -> ichor.gpu.Accel fails { ichor.gpu.GpuError } {
@@ -531,8 +542,9 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         ichor.gpu.Accel { raw: record(t), handle: t.address }
     }
 
-    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel) {
+    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel, timer: u64) {
         let s: State = load(dev.raw)
+        s.stamp(cmd.raw, timer, false)
         let d = s.desk()
         let t: Tree = load(scene.raw)
         let o: Order = load(cmd.raw)
@@ -544,6 +556,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let geometry = d.put(InstanceGeometryInfo { data: InstanceData { instances: t.rows } })
         let p = s.plan(mut d, SCENE, FAST_TRACE, geometry, [t.count])
         s.build(mut d, o.commands, p, t, t.scratch)
+        s.stamp(cmd.raw, timer, true)
     }
 
     fn begin(dev: ichor.gpu.Device) -> ichor.gpu.Cmd {
@@ -570,11 +583,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let s: State = load(dev.raw)
         let o: Order = load(cmd.raw)
         o.timer = timer
-        if timer < ichor.gpu.TIMER_SLOTS / 2 {
-            o.timed = o.timed | (1u64 << timer)
-            let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, timer * 2)
-        }
         store(cmd.raw, o)
+        s.stamp(cmd.raw, timer, false)
         ichor.gpu.Pass { raw: cmd.raw }
     }
 
@@ -634,7 +644,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let o: Order = load(pass.raw)
         let d = s.desk()
         s.barrier(mut d, o.commands)
-        if o.timer < ichor.gpu.TIMER_SLOTS / 2 { let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, o.timer * 2 + 1) }
+        s.stamp(pass.raw, o.timer, true)
     }
 
     fn commit(cmd: ichor.gpu.Cmd) {
