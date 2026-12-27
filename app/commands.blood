@@ -54,7 +54,7 @@ priv fn field_what(name: str) -> str {
         "sun.strength" => "sunlight above the air, in 1000 lux"
         "haze" => "dust in the air, 1 is a clear day"
         "clouds" => "how much of the sky clouds cover, from 0 to 1"
-        "wind" => "the pace of the wind, in meters a second"
+        "wind" => "the wind at the height of the clouds in meters a second: 9 is a light breeze in the street, 36 a strong one, and 0 holds all leaves still"
         "wind.heading" => "where the wind blows to, in degrees clockwise from north"
         "moon" => "how much of the moon is lit, from 0 to 1"
         "moon.height" => "the moon's degrees above the horizon"

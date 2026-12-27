@@ -290,7 +290,7 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         for g in geometries { Mtl.array_add(list, mesh_descriptor(g)) }
         let d = Mtl.retain(Mtl.descriptor(Mtl.c_mesh_desc()))
         Mtl.set_geometries(d, list)
-        Mtl.set_usage(d, ACCEL_REFIT)
+        Mtl.set_usage(d, ACCEL_REFIT | ACCEL_FAST_INTERSECTION)
         Mtl.release(list)
         let s = Mtl.accel_sizes(obj(dev.raw), d)
         let .Some(a) = Mtl.new_accel(obj(dev.raw), s.structure) else { fail ichor.gpu.GpuError { what: "out of graphics memory: a figure" } }
