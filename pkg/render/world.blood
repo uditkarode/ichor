@@ -16,6 +16,10 @@ pub struct World {
     /// Triangles of each instance.
     pub facet_counts: Vec<u32>
     pub aliases: ichor.gpu.Buffer
+    /// The lights again, as whole lamps: see `group_lamps`.
+    pub lamps: ichor.gpu.Buffer
+    pub lamp_parts: ichor.gpu.Buffer
+    pub lamp_count: u32
     pub placements: ichor.gpu.Buffer
     /// The first instance of each structure in `accel`. The geometries in it follow in order, and movers have one each.
     pub groups: ichor.gpu.Buffer
@@ -671,6 +675,9 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         first_facet: upload(dev, first_facet)?
         facet_counts
         aliases: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * 16, .Private)?
+        lamps: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * LAMP_WORDS * 4, .Private)?
+        lamp_parts: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * LAMP_PART_WORDS * 4, .Private)?
+        lamp_count: 0
         placements: placed
         groups: upload(dev, groups)?
         accel: ichor.gpu.Gpu.new_scene_accel(dev, meshes, placed, groups.len().to_u32())?
@@ -712,8 +719,8 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
     }
 }
 
-/// Fills the table that picks lights by power, once the graphics card has worked out their colors.
-pub fn World.weigh_lights(w: World, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+/// Fills the tables that pick lights by power, once the graphics card has worked out their colors.
+pub fn World.weigh_lights(mut w: World, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let n = w.light_count.to_u64()
     if n == 0 { return }
     let words: Vec<u32> = std.Vec.filled(n * LIGHT_WORDS, 0u32)
@@ -733,6 +740,19 @@ pub fn World.weigh_lights(w: World, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu
     let table = upload(dev, alias_table(power))?
     copy_now(dev, table, w.aliases)?
     ichor.gpu.Gpu.free_buffer(dev, table)
+
+    let list = group_lamps(words, power)
+    w.lamp_count = (list.lamps.len() / LAMP_WORDS).to_u32()
+    if w.lamp_count == 0 { return }
+    for i in 0..n {
+        words[i * LIGHT_WORDS + 11] = list.of[i].0
+        words[i * LIGHT_WORDS + 15] = list.of[i].1.to_bits()
+    }
+    for (data, to) in [(words, w.lights), (list.lamps, w.lamps), (list.parts, w.lamp_parts)] {
+        let from_ = upload(dev, data)?
+        copy_now(dev, from_, to)?
+        ichor.gpu.Gpu.free_buffer(dev, from_)
+    }
 }
 
 /// Copies a whole buffer, and waits for that.

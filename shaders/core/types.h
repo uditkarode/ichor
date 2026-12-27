@@ -59,10 +59,25 @@ struct Light {
     // The flags of its material.
     uint flags;
     packed_float3 e2;
-    uint pad0;
+    // Its lamp, and its share of the light that the whole lamp gives off.
+    uint lamp;
     packed_float3 radiance;
-    uint pad1;
+    float share;
 };
+
+// A whole lamp: triangles that touch each other and glow.
+struct Lamp {
+    // From the first corner of the light `light`, which moves with the lamp, to its middle.
+    packed_float3 middle;
+    float radius;
+    // Luminance times area.
+    float power;
+    uint light, flags;
+    uint first_part, parts;
+};
+
+// `upto` is the share of the lamp's light up to and with this one.
+struct LampPart { uint light; float upto; };
 
 struct LightRef { uint instance, primitive; };
 

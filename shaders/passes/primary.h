@@ -271,7 +271,7 @@ KERNEL_LINE(reflect_panes) {
     }
     if (sky && (w.tag & PANE_SUN) != 0u) a.light = sky_seen(F, dir);
     uint2 to = index_pixel(F, at);
-    if (a.light_pdf > 0.0f && (w.tag & (PANE_SURFACE | PANE_COAT)) == PANE_SURFACE) {
+    if (a.light_pdf > 0.0f && aims_at_lamps(F) && (w.tag & (PANE_SURFACE | PANE_COAT)) == PANE_SURFACE) {
         // `lamps_in_mirror` finds the same lamps in another way, and each way counts by how likely it is.
         Pixel x = F.pixels[at];
         float3 v = normalize(F.camera_position - float3(x.p));
@@ -279,7 +279,8 @@ KERNEL_LINE(reflect_panes) {
         m.specular_chance = 1.0f;
         float pdf;
         brdf_eval_layer(m, v, dir, true, pdf);
-        a.glow *= pdf / max(pdf + float(light_tries(F)) * a.light_pdf * a.t * a.t / max(abs(dot(a.n, dir)), 1e-4f), 1e-9f);
+        float aimed = mirrored_lamp_pdf(F, F.instances[h.instance].first_light + h.primitive, x.p, m.n, v, pixel_roughness(x));
+        a.glow *= pdf / max(pdf + aimed * a.t * a.t / max(abs(dot(a.n, dir)), 1e-4f), 1e-9f);
     }
     float3 light = finite_or_zero(tame(F, (a.light + a.glow) * float3(w.weight)));
     if (first && F.own_denoiser == 0u && rough < SHINE_ROUGHNESS) {
