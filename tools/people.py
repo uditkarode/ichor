@@ -44,6 +44,13 @@ DETAILS = ((2, 1), (1, 0), (0, 0))
 # Bones whose skin may be bare. The rest of the body counts as clothes.
 BARE = ("Head", "Neck", "Hand", "Finger", "Forearm", "UpperArm", "Clavicle", "Calf", "Thigh", "Foot", "Spine2")
 FPS = 30
+# What people wear above and below the waist, as shaders/core/fine.h numbers it: 1 is jersey, 2 twill or denim, 3 plain weave,
+# and 0 is leather, or knitwear that is in the textures already.
+CLOTH = {
+    "Business_Female_02": (3, 2), "Business_Male_04": (3, 2), "Business_Male_07": (3, 2), "Chef_Female_01": (2, 2),
+    "Female_Adult_01": (2, 2), "Female_Adult_02": (0, 2), "Female_Adult_07": (0, 2), "Female_Adult_15": (2, 2),
+    "Male_Adult_04": (3, 2), "Male_Adult_05": (2, 2), "Male_Adult_12": (2, 2), "Male_Adult_14": (3, 2),
+}
 # Normal maps whose green points down. In all others it points up.
 GREEN_DOWN = ("f008_head",)
 
@@ -119,6 +126,60 @@ def skin_mask(img, tone, allowed, face, hands):
     small[0] = False
     m = np.maximum(m, small[spots])
     return np.clip(ndimage.gaussian_filter(m, 2.0), 0, 1)
+
+
+def facing(nor, uv, faces, size):
+    """The normals of a mesh as a picture in the layout of its texture."""
+    k = (np.arange(24) + 0.5) / 24
+    a, b = (c[np.add.outer(k, k) < 1] for c in np.meshgrid(k, k))
+    w = np.stack([1 - a - b, a, b], 1)
+    at = np.clip((np.einsum("kc,fcd->fkd", w, uv[faces]).reshape(-1, 2) * size).astype(int), 0, size - 1)
+    out = np.zeros((size, size, 3), np.float32)
+    np.add.at(out, (at[:, 1], at[:, 0]), np.einsum("kc,fcd->fkd", w, nor[faces]).reshape(-1, 3))
+    near = ndimage.distance_transform_edt(~out.any(2), return_distances=False, return_indices=True)
+    out = ndimage.gaussian_filter(out[near[0], near[1]] / np.maximum(np.linalg.norm(out[near[0], near[1]], axis=2, keepdims=True), 1e-6), (6, 6, 0))
+    return out / np.maximum(np.linalg.norm(out, axis=2, keepdims=True), 1e-6)
+
+
+def unlit(img, skin, normals):
+    """Takes the light out of skin that is painted into its color: the part of its brightness that goes with the way it faces,
+    as nine spherical harmonics (Ramamoorthi and Hanrahan 2001)."""
+    c, small = linear(img), (normals.shape[1], normals.shape[0])
+    lum = np.log(np.asarray(Image.fromarray(c.mean(2)).resize(small, Image.BOX)) + 0.004)
+    m = np.asarray(Image.fromarray(skin.astype(np.float32)).resize(small, Image.BOX)) > 0.95
+    x, y, z = np.moveaxis(normals, 2, 0)
+    ways = np.stack([np.ones_like(x), x, y, z, x * y, y * z, x * z, x * x - y * y, 3 * z * z - 1], 2)
+    a, b, w = ways[m], lum[m], np.ones(m.sum())
+    for _ in range(12):
+        # Lips, brows and freckles are far off, and count little.
+        k = np.linalg.solve((a * w[:, None]).T @ a + np.eye(9) * 1e-3 * len(a), (a * w[:, None]).T @ b)
+        w = 1 / (1 + ((b - a @ k) / 0.12) ** 2)
+    light = ways @ k
+    light = 0.7 * np.clip(light - np.median(light[m]), -0.35, 0.35)
+    light = np.asarray(Image.fromarray(light.astype(np.float32)).resize(img.size, Image.BICUBIC)) * ndimage.gaussian_filter(skin, 12)
+    return Image.fromarray((np.clip(c * np.exp(-light)[..., None], 0, 1) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8))
+
+
+# Where the eye is in the textures of heads, as shares of their size: its middle, and where to stop changing it.
+EYE, EYE_WIDE = np.array([0.2637, 0.9325]), 0.045
+
+
+def clear_eyes(img):
+    """Paints over the windows and lashes that are mirrored in the photographed eye, with the clean part below its middle."""
+    a, size = np.asarray(img).astype(np.float32), img.width
+    r = int(EYE_WIDE * size)
+    cx, cy = (EYE * size).round().astype(int)
+    y, x = np.mgrid[-r : r + 1, -r : r + 1]
+    far, turn = np.hypot(x, y), np.degrees(np.arctan2(x, y))
+    turn = np.mod(turn + 60, 240)
+    turn = np.radians(np.where(turn < 120, turn - 60, 180 - turn))
+    at = [cy + far * np.cos(turn), cx + far * np.sin(turn)]
+    clean = np.dstack([ndimage.map_coordinates(a[..., k], at, order=1) for k in range(3)])
+    much = np.clip((r - far) / (0.3 * r), 0, 1)[..., None]
+    out = a.copy()
+    part = out[cy - r : cy + r + 1, cx - r : cx + r + 1]
+    part += (clean - part) * much
+    return Image.fromarray((out + 0.5).astype(np.uint8))
 
 
 def hanging(pos, uv, faces, size):
@@ -319,6 +380,8 @@ def person(name, files):
 
             rgb = color.convert("RGB").resize((size, size), Image.LANCZOS)
             mask = skin_mask(rgb, tone, region(bare), region(of_face), region(of_hands))
+            if is_head:
+                rgb = clear_eyes(unlit(rgb, mask, facing(nor, uv, picked, size // 4)))
             textures["base"] = texture(rgb, label + "_color", "bc7", True)
             if (n := picture(m, "NormalMap")) is not None:
                 n = n.convert("RGB").resize((size, size), Image.LANCZOS)
@@ -328,8 +391,12 @@ def person(name, files):
                 textures["normal"] = texture(n, label + "_normal", "bc5", False)
             shine = picture(m, "SpecularColor")
             shine = shine.convert("L").resize((size, size), Image.LANCZOS) if shine is not None else Image.new("L", (size, size), 128)
-            both = Image.merge("RGB", (shine, Image.fromarray((mask * 255).astype(np.uint8)), shine))
-            textures["gloss"] = texture(both, label + "_gloss", "bc5", False)
+            above, below = CLOTH.get(name, (1, 2))
+            feet = region(np.array([n.endswith(("Foot", "Toe0")) for n in names]))
+            legs = region(np.array([n.endswith(("Thigh", "Calf")) for n in names]))
+            cloth = np.where(feet + mask > 0.5, 0, np.where(legs > 0.5, below, above)) * (0 if is_head else 85)
+            both = Image.merge("RGB", (shine, *(Image.fromarray(a.astype(np.uint8)) for a in (mask * 255, cloth))))
+            textures["gloss"] = texture(both, label + "_gloss", "bc7", False)
             if is_head:
                 textures["strands"] = texture(strands(rgb, 1.0 - mask, hanging(pos, uv, picked, size), 0.5 if cropped else 1.0), label + "_strands", "bc5", False)
 
