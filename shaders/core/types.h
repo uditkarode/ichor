@@ -222,7 +222,8 @@ struct List { uint count, groups, one, also_one; };
 
 // A first hit whose light is not known yet.
 struct Pending { packed_float3 p; uint n; uint white; uint flags; uint sunny; uint rng; };
-// Where light enters skin that leaves it at a pixel, and how much of each color does.
+// Where light enters skin that leaves it at a pixel, and how much of each color does. For hair, `weight` is the share of the
+// sun's light that it gives back.
 struct Entrance { packed_float3 p; uint n; uint weight; };
 // What a new path's ray met: PATH_SKY and `p` is the ray's direction, or PATH_EXISTS and `p` is on that triangle, or no flags
 // if there was no ray to send. PATH_SPECULAR tells the layer that the direction was picked for.

@@ -192,6 +192,8 @@ priv struct Store {
     specular_distance: ichor.gpu.Texture
     copies: ichor.gpu.Texture
     color: ichor.gpu.Texture
+    /// Pixels that the denoiser only enlarges.
+    finished: ichor.gpu.Texture
     /// How far rays to the sun get.
     sun_far: ichor.gpu.Texture
     fog: [ichor.gpu.Texture; 2]
@@ -511,6 +513,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.image("copies_out", s.copies)
     b.texture("color", s.color)
     b.image("color_out", s.color)
+    b.texture("finished", s.finished)
+    b.image("finished_out", s.finished)
     b.texture("sun_far", s.sun_far)
     b.image("sun_far_out", s.sun_far)
     b.image("exposure_out", s.exposure)
@@ -671,6 +675,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         specular_distance: storage(dev, width, height, .R16F)?
         copies: storage(dev, width, height, .R8)?
         color: storage(dev, width, height, .RGBA16F)?
+        finished: storage(dev, width, height, .R8)?
         sun_far: storage(dev, width, height, .R16F)?
         exposure: storage(dev, 1, 1, .R16F)?
         fog: [storage(dev, fog_width, fog_height, .RGBA16F)?, storage(dev, fog_width, fog_height, .RGBA16F)?]
@@ -729,6 +734,7 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, own: bool, width: u32,
     s.specular_distance = again(dev, s.specular_distance, width, height)?
     s.copies = again(dev, s.copies, width, height)?
     s.color = again(dev, s.color, width, height)?
+    s.finished = again(dev, s.finished, width, height)?
     s.sun_far = again(dev, s.sun_far, width, height)?
     s.overlay = again(dev, s.overlay, width, height)?
     let fog_width = (width + 1) / 2
@@ -1312,6 +1318,7 @@ priv fn Renderer.denoise(r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
         specular_albedo: r.store.specular
         specular_distance: r.store.specular_distance
         exposure: r.store.exposure
+        finished: r.store.finished
         overlay: r.store.overlay
         output: r.store.linear[(r.frame % 2).to_u64()]
         jitter_x: -jx

@@ -113,6 +113,8 @@ pub struct Info {
     pub specular_albedo: Texture
     pub specular_distance: Texture
     pub exposure: Texture
+    /// 1 where the color has no noise and is only to be enlarged, and 0 elsewhere.
+    pub finished: Texture
     /// Light in front of the picture that is free of noise, and in alpha how much it hides.
     pub overlay: Texture
     pub output: Texture

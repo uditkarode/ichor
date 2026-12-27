@@ -30,7 +30,7 @@ Package {
             "sampleBufferAttachments", "scrollingDeltaY", "sendEvent:", "setAcceptsMouseMovedEvents:", "setActivationPolicy:",
             "setAllowDuplicateIntersectionFunctionInvocation:", "setAutoExposureEnabled:", "setBuffer:offset:atIndex:", "setBytes:length:atIndex:",
             "setColorTexture:", "setColorTextureFormat:", "setComputePipelineState:", "setContentsScale:", "setCounterSet:", "setDepthReversed:",
-            "setDepthTexture:", "setDepthTextureFormat:", "setDevice:", "setDiffuseAlbedoTexture:", "setDiffuseAlbedoTextureFormat:",
+            "setDepthTexture:", "setDenoiseStrengthMaskTexture:", "setDenoiseStrengthMaskTextureEnabled:", "setDenoiseStrengthMaskTextureFormat:", "setDepthTextureFormat:", "setDevice:", "setDiffuseAlbedoTexture:", "setDiffuseAlbedoTextureFormat:",
             "setDisplaySyncEnabled:", "setDrawableSize:", "setEndOfEncoderSampleIndex:", "setExposureTexture:", "setFence:", "setFramebufferOnly:",
             "setGeometryDescriptors:", "setIndexBuffer:", "setIndexBufferOffset:", "setIndexType:", "setInitialCapacity:", "setInputHeight:",
             "setInputWidth:", "setInstanceCount:", "setInstanceDescriptorBuffer:", "setInstancedAccelerationStructures:", "setJitterOffsetX:",

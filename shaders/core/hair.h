@@ -10,8 +10,7 @@ float3 hair_tint(float3 base) { return sqrt(max(base, float3(0.0f))); }
 float3 hair_f0(float3 base) { return float3(HAIR_WHITE) + HAIR_COLORED * hair_tint(base); }
 
 // Hair is thinner than a pixel, so where on it the ray lands is left to chance, and so is which highlight it shows.
-void comb(FRAME, INOUT(Surface) s, float3 v, INOUT(uint) rng) {
-    float2 u = random2(rng), w = random2(rng);
+void comb_at(INOUT(Surface) s, float3 v, float2 u, float2 w) {
     float spread = sqrt(-2.0f * log(max(w.x, 1e-6f))) * 0.07f, turn = TAU * w.y;
     float3 t, b;
     basis(s.strand, t, b);
@@ -25,4 +24,22 @@ void comb(FRAME, INOUT(Surface) s, float3 v, INOUT(uint) rng) {
     s.f0 = 2.0f * (colored ? HAIR_COLORED * hair_tint(s.tint) : float3(HAIR_WHITE));
     s.roughness = colored ? 0.36f : 0.28f;
     s.flags |= MATERIAL_HAIR;
+}
+void comb(FRAME, INOUT(Surface) s, float3 v, INOUT(uint) rng) {
+    float2 u = random2(rng);
+    comb_at(s, v, u, random2(rng));
+}
+
+// What hair gives back of light from `l`, averaged over places on it. One place alone is a speck or dark.
+#define HAIR_PLACES 8
+float3 hair_eval(Surface s, float3 v, float3 l, INOUT(uint) rng) {
+    float3 sum = float3(0.0f);
+    for (int i = 0; i < HAIR_PLACES; i++) {
+        Surface at = s;
+        float2 u = random2(rng);
+        comb_at(at, v, float2((float(i / 2) + u.x) / float(HAIR_PLACES / 2), (i & 1) != 0 ? 0.25f : 0.75f), random2(rng));
+        float pdf;
+        sum += brdf_eval(make_brdf(at.n, at.smooth_, v, at.diffuse, at.f0, at.roughness, at.flags), v, l, pdf);
+    }
+    return sum / float(HAIR_PLACES);
 }

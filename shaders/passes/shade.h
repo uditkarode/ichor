@@ -45,7 +45,8 @@ float sun_around(FRAME, uint2 px, Pixel x) {
     }
     if (!mixed) return open ? 1.0f : 0.0f;
     float spread = min(2.0f * SUN_RADIUS * (way / blocked) / (x.t * F.pixel_angle) * 0.4f, 3.0f);
-    if (spread < 0.3f) return open ? 1.0f : 0.0f;
+    if (F.tune0 >= 3.0f) spread *= 0.6f;
+    if (spread < (F.tune0 >= 3.0f ? F.tune0 * 0.2f : 0.3f)) return open ? 1.0f : 0.0f;
     // One over the depth changes evenly over the picture of a plane.
     float3 ng = unpack_direction(x.ng);
     float depth = tex_read(F.depth, px).x, away = dot(float3(x.p) - F.camera_position, ng);
@@ -102,7 +103,7 @@ KERNEL(shade) {
                 direct = light - paths;
                 given = 1.0f;
             } else {
-                direct = brdf_eval(m, v, d, pdf) * sun;
+                direct = ((pixel_flags(x) & MATERIAL_HAIR) != 0u ? unpack_light(F.entries[at].weight) : brdf_eval(m, v, d, pdf)) * sun;
                 if (open) light += direct;
                 given = around;
             }
@@ -114,8 +115,13 @@ KERNEL(shade) {
                 float4 a = tex_read(F.diffuse, px), b = tex_read(F.specular, px);
                 // What a mirror shows is about as bright as the shade, whether the sun is on it or not.
                 float mirror = max(smoothstep(0.45f, 0.2f, pixel_roughness(x)), smoothstep(0.3f, 1.0f, dark)), least = dark * saturate(max3(b.rgb) * 4.0f - 0.3f);
+                if (F.tune0 == 2.0f) r = (open ? 1.0f : 0.0f) * abs(dot(d, m.nd));
+                if (F.tune0 == 1.0f) dark = least = r = 1.0f;
                 float share = mix(dark, 1.0f, r);
-                tex_write(F.diffuse_out, px, float4(a.rgb * share, share));
+                a.rgb *= share;
+                // The highlights that the sun makes belong to what the picture shows as much as colors do.
+                if (F.tune3 == 2.0f && (pixel_flags(x) & MATERIAL_SKIN) == 0u) a.rgb += max(direct / max(sun, float3(1e-9f)) * PI - pixel_diffuse(x) * abs(dot(d, m.nd)), float3(0.0f)) * unpack_color(F.through[at]).rgb * (around * (1.0f - dark));
+                tex_write(F.diffuse_out, px, float4(saturate(a.rgb), share));
                 tex_write(F.specular_out, px, float4(b.rgb * mix(mix(least, 1.0f, r), dark, mirror), b.a));
             }
         }
@@ -126,5 +132,12 @@ KERNEL(shade) {
         tex_write(F.light_new_out, px, float4(finite_or_zero(paths * through / light_color(F, px)), given));
         tex_write(F.sun_new_out, px, float4(finite_or_zero(direct * through), 1.0f));
     }
+    float done = 0.0f;
+    if (F.tune2 == 1.0f) done = 1.0f;
+    if (F.tune2 == 2.0f && x.t >= 0.0f) done = given * luminance(direct) > 4.0f * luminance(paths) && (given == 1.0f) ? 1.0f : 0.0f;
+    if (F.tune2 == 3.0f) done = 0.5f;
+    if (F.tune2 == 4.0f && x.t >= 0.0f) done = given * luminance(direct) > 1.5f * luminance(paths) ? 1.0f : 0.0f;
+    if (F.tune2 == 5.0f && x.t < 0.0f) done = 1.0f;
+    tex_write(F.finished_out, px, float4(done));
     tex_write(F.color_out, px, float4(min(finite_or_zero(color), float3(60000.0f)), 1.0f));
 }

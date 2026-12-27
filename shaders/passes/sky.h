@@ -74,5 +74,5 @@ KERNEL_LINE(prepare) {
     float change = F.delta_time > 0.0f && F.relight == 0u ? abs(sunny - F.state[0].sunny) / F.delta_time : 0.0f;
     F.state[0].fading = max(change, F.state[0].fading * exp(-F.delta_time));
     F.state[0].sunny = sunny;
-    tex_write(F.exposure_out, uint2(0u, 0u), float4(F.state[0].exposure));
+    tex_write(F.exposure_out, uint2(0u, 0u), float4(F.state[0].exposure * exp2(F.tune1)));
 }

@@ -100,6 +100,11 @@ KERNEL(primary) {
         float rough = s.roughness;
         bool hair = dot(s.strand, s.strand) > 0.0f;
         if (hair) {
+            Entrance o;
+            o.p = s.p;
+            o.n = 0u;
+            o.weight = pack_light(hair_eval(s, -r.dir, F.sun_direction, rng));
+            F.entries[at] = o;
             comb(F, s, -r.dir, rng);
             seen = s.smooth_;
             f0 = hair_f0(s.tint);
