@@ -156,9 +156,6 @@ MATERIALS = {
     "poster_food": {"rough": 0.6, "coat": 0.03, "maps": {"color": "poster_food"}},
     "poster_care": {"rough": 0.6, "coat": 0.03, "maps": {"color": "poster_care"}},
     "shopglass": {"color": (0.03, 0.035, 0.035), "rough": 0.05},
-    "cross_case": {"color": (0.003, 0.14, 0.06), "rough": 0.4},
-    "cross_arm": {"color": (0.002, 0.25, 0.09), "rough": 0.4},
-    "cross": {"color": (0.01, 0.05, 0.01), "rough": 0.4, "glow": (0.25, 17.0, 0.5), "maps": {"glow": "cross"}},
     "sign": {"rough": 0.4, "maps": {"color": "sign"}},
     "meter": {"rough": 0.4, "maps": {"color": "meter"}},
     "zone": {"rough": 0.4, "maps": {"color": "zone"}},
@@ -168,11 +165,6 @@ MATERIALS = {
     "pole": {"rough": 0.45, "maps": {"color": "pole"}, "size": 1.0},
     "signback": {"color": (0.17, 0.155, 0.145), "rough": 0.6},
     "noentry": {"color": (0.45, 0.01, 0.015), "rough": 0.4},
-    "cane": {"rough": 1.0, "maps": {"color": "cane", "shine": "cane_shine", "normal": "cane_normal"}},
-    "binding": {"color": (0.36, 0.31, 0.285), "rough": 0.4},
-    "tie": {"color": (0.02, 0.018, 0.016), "rough": 0.4},
-    "weft": {"color": (0.25, 0.215, 0.18), "rough": 0.38},
-    "warp": {"color": (0.012, 0.012, 0.015), "rough": 0.3},
     "tabletop": {"color": (0.008, 0.008, 0.008), "rough": 0.06},
     "rim": {"rough": 1.0, "metal": 1.0, "color": (0.6, 0.6, 0.6), "maps": {"color": "brushed", "shine": "brushed_shine", "normal": "brushed_normal"}, "size": 0.25},
     "castiron": {"color": (0.03, 0.03, 0.03), "rough": 0.5},
@@ -588,25 +580,6 @@ def plaster(save):
     save("plaster_normal", normals(0.004 * a + 0.003 * noise(rng, (n, n), 60, 4), n / 12.0), "bc5", False)
 
 
-def cane(save):
-    """A meter of rattan: long fibers, knots here and there, and varnish that has come off where hands and feet rub it."""
-    rng = np.random.default_rng(17)
-    n = 1024
-    fiber = np.asarray(Image.fromarray(noise(rng, (48, n), 2.6, 3)).resize((n, n), Image.BICUBIC))
-    y = np.arange(n)[:, None] / n + 0.0015 * noise(rng, (n, n), 30, 2)
-    knots = [0.06, 0.27, 0.41, 0.68, 0.86]
-    ring = sum(np.exp(-(((y - k) / 0.0025) ** 2)) for k in knots)
-    near = sum(np.exp(-(((y - k - 0.006) / 0.012) ** 2)) for k in knots)
-    spots = noise(rng, (n, n), 90, 5)
-    color = np.array([0.34, 0.155, 0.055]) * (1 + 0.20 * fiber + 0.16 * spots - 0.55 * ring - 0.22 * near)[..., None]
-    bare = np.clip(1.6 * noise(rng, (n, n), 60, 5) - 1.0, 0, 1) + 0.8 * np.clip(3 * np.asarray(Image.fromarray(noise(rng, (n // 4, n), 5, 2)).resize((n, n), Image.BICUBIC)) - 3.6, 0, 1)
-    bare = np.clip(bare, 0, 1)
-    color = color * (1 - bare[..., None]) + np.array([0.48, 0.29, 0.14]) * (1 + 0.2 * fiber)[..., None] * bare[..., None]
-    save("cane", picture(color), "bc7", True)
-    save("cane_shine", shine(np.clip(0.32 + 0.35 * bare + 0.06 * spots, 0.2, 0.9), np.zeros((n, n))), "bc7", False)
-    save("cane_normal", normals(0.00012 * fiber + 0.0006 * near - 0.0008 * ring, n), "bc5", False)
-
-
 def posters(save):
     # Bowls with cream, herbs and slices, out of focus.
     rng = np.random.default_rng(21)
@@ -643,24 +616,6 @@ def posters(save):
     d.ellipse([120, 640, 420, 940], fill=(236, 240, 244))
     d.ellipse([160, 600, 380, 700], fill=(250, 250, 250))
     save("poster_care", im.filter(ImageFilter.GaussianBlur(1)), "bc7", True)
-
-
-def cross(save):
-    """The lamps of the pharmacy's sign, some of which are off."""
-    n, cells = 512, 34
-    y, x = np.mgrid[0:n, 0:n] / n * cells
-    dot = np.clip(1.5 - 3.4 * np.hypot(x % 1 - 0.5, y % 1 - 0.5), 0.02, 1)
-    side = n // cells
-    im = Image.new("L", (cells * side, cells * side), 255)
-    d = ImageDraw.Draw(im)
-    # Three strokes that lean like the figure 7, the outer ones with a bar.
-    for x0, y0, x1, y1 in ((18, 12, 18, 14), (17, 15, 17, 16), (16, 17, 16, 18), (15, 19, 15, 21), (7, 12, 12, 12), (12, 13, 12, 14), (11, 15, 11, 17), (9, 18, 9, 21), (20, 12, 25, 12), (25, 13, 25, 14), (24, 15, 24, 17), (22, 18, 22, 21)):
-        d.rectangle(((x0 - 0.15) * side, (y0 - 0.1) * side, (x1 + 1.15) * side, (y1 + 1.1) * side), fill=0)
-    # No two lamps are equally bright.
-    rng = np.random.default_rng(5)
-    level = rng.uniform(0.25, 1.0, (cells, cells)) * np.repeat(np.repeat(rng.uniform(0.55, 1.0, (cells // 2, cells // 2)), 2, 0), 2, 1)
-    on = level[y.astype(int), x.astype(int)] * (np.asarray(im.resize((n, n))).astype(np.float32) / 255)
-    save("cross", picture(np.repeat((dot * on)[..., None], 3, 2)), "bc7", True)
 
 
 def signs(save):
@@ -731,7 +686,7 @@ def papermat(save):
     save("papermat", im, "bc7", True)
 
 
-ALL = (wall, blocks, slate, shutter, film, plate, road, granite, walk, anodized, brushed, canvas, printed, knit, plaster, cane, posters, cross, signs, papermat)
+ALL = (wall, blocks, slate, shutter, film, plate, road, granite, walk, anodized, brushed, canvas, printed, knit, plaster, posters, signs, papermat)
 
 
 def make(folder, all_=ALL, only=()):

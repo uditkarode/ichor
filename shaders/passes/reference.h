@@ -1,4 +1,4 @@
-// A slow path tracer without shortcuts. Its average over many frames is the truth that the fast one is measured against.
+// A slow path tracer without shortcuts. The fast one is measured against its average over many frames.
 #define REFERENCE_BOUNCES 12
 
 // `first` is the part of the light that leaves the surface that is seen without another bounce.

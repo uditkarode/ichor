@@ -19,7 +19,7 @@ priv const CURB_LEAST: f32 = 0.07
 priv const CURB_MOST: f32 = 0.26
 /// Cells to the edge of the walkable ground are counted up to here.
 priv const ROOM_MOST: u8 = 12
-/// Cells from a curb to where it says nothing any more.
+/// Cells from a curb up to which it tells sidewalk from road.
 priv const CURB_REACH: u64 = 26
 priv const NO_FLOOR: u16 = 0xffff
 /// Cells of a floor that is large enough to be the ground.

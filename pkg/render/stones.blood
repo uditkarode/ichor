@@ -185,7 +185,8 @@ priv fn homes(of: [u32]) -> Vec<u32> {
     out
 }
 
-/// The map of a picture from how steep it is: a number for each stone in red, its home in green, and joints in blue.
+/// The map of a picture from how steep it is: a number for each stone in red, the tile where it begins in green, and joints
+/// in blue.
 fn find_stones(slopes: [f32]) -> Vec<u32> {
     let clean = without_specks(slopes)
     let usual = mean_around(clean, AROUND)

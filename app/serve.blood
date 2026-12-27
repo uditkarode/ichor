@@ -43,7 +43,7 @@ pub fn claim(path: str) -> Option<std.os.Fd> needs { std.sys.Fs } fails { std.sy
     .None
 }
 
-/// How long the world waits for a caller who has nothing to say, or who does not take the answer.
+/// How long the world waits for a caller that sends nothing, or that does not read the answer.
 const PATIENCE_NS: u64 = 500_000_000
 /// Bytes that a socket takes at once when it can be written to.
 const PIECE: u64 = 1024
@@ -240,7 +240,7 @@ pub fn ask(path: str, line: str) -> Option<str> needs { std.sys.Fs, std.sys.Unix
     .Some(std.text.from_utf8_lossy(b).trim())
 }
 
-/// Whether a caller who says nothing and takes nothing holds the world up for no longer than it has patience.
+/// Whether a caller that sends nothing and reads nothing stops the world for no longer than `PATIENCE_NS`.
 priv fn has_patience() -> bool needs { std.sys.Fs, std.sys.Unix, std.sys.Poll } fails { std.sys.IoError } {
     let (a, b) = std.sys.Unix.pair()?
     defer std.sys.Fs.close_quiet(move a)
