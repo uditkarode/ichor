@@ -231,7 +231,7 @@ def scarf():
 def sweatshirt():
     """A gray sweatshirt with red edges, thrown on a stool."""
     jersey, trim = woven("jersey", (0.165, 0.168, 0.176), 0.95, 13, fibers=0.20, creases=0.12), woven("trim", (0.36, 0.012, 0.024), 0.8, 14, creases=0.1)
-    wide, long = 0.54, 0.62
+    wide, long = 0.48, 0.56
 
     def looks(part, s, t):
         return np.where(t < 0.02, 1, 0) if part == "collar" else np.where(s < 0.012, 1, 0) if part == "front" else np.zeros(np.shape(s), int)
@@ -240,11 +240,11 @@ def sweatshirt():
         # It lies in long folds, with the sleeves back on top of it.
         a = np.radians(35)
         arm = np.clip(np.abs(x) - wide / 2, 0, None)
-        u, v = np.clip(x, -wide / 2, wide / 2) * 0.34 - np.sign(x) * arm * 0.05, (y - long / 2) * 0.88 + arm * 0.62
+        u, v = np.clip(x, -wide / 2, wide / 2) * 0.34 - np.sign(x) * arm * 0.05, (y - long / 2) * 0.88 + arm * 0.50 + 0.10
         up = 0.525 + 0.016 * z + 0.026 * (1 + np.sin(x * 44 + 3 * y)) + np.where(arm > 0, 0.070 + 0.012 * np.sin(arm * 22), 0)
         return np.stack([u * np.cos(a) - v * np.sin(a) - 0.05, up, u * np.sin(a) + v * np.cos(a) - 0.03], -1)
 
-    g = garment(place, wide, long, 0.56, 0.20, looks, collar=0.09, cuff=0.6, gather=0.85)
+    g = garment(place, wide, long, 0.48, 0.18, looks, collar=0.09, cuff=0.6, gather=0.85)
     g.fall(Solid(triangles(honore.stool_model())), 2.6, stiff=1.6, grip=1.1)
     return dressed(g, 0.0035, {0: (jersey, jersey), 1: (trim, trim)})
 

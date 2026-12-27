@@ -22,6 +22,9 @@ fn is_paint(name: str) -> bool { has_word(name, ["wood"]) && has_word(name, ["pa
 /// Names that mean wood as it grows or is cut.
 fn is_bare_wood(name: str) -> bool { has_word(name, ["wood", "bark", "branch", "trunk", "twig"]) && !has_word(name, ["paint", "polish", "blue", "varnish"]) }
 
+/// Names that mean wood under varnish.
+fn is_varnished(name: str) -> bool { has_word(name, ["wood_polished", "wood_brown", "bistro_main_door", "_doors"]) }
+
 /// Names that mean bulbs on strings.
 fn is_string_light(name: str) -> bool { has_word(name, ["stringlight"]) }
 

@@ -50,6 +50,8 @@ struct Material {
     float dye_keeps;
     // The index of refraction of solid glass over that of what is around it.
     float index;
+    // How much of a layer of clear varnish is on it, from 0 to 1, and how rough that is.
+    float coat, coat_roughness;
 };
 
 struct Light {
@@ -103,6 +105,9 @@ struct Alias { float keep; uint other; float pdf; float other_pdf; };
 #define MATERIAL_TWO_SIDED 16384u
 // Wood under gloss paint.
 #define MATERIAL_PAINT 32768u
+// Hair as ribbons, whose tangents run along the strands.
+#define MATERIAL_STRANDS 65536u
+#define MATERIAL_SIGN 131072u
 // Stone, plaster and cloth. Set for surfaces, from what the material and its textures say.
 #define SURFACE_MATTE 0x80000000u
 
@@ -160,6 +165,8 @@ struct CutoutWork { float u0, v0, u1, v1, u2, v2; uint material; uint pad; };
 #define PIXEL_HELD 1u
 #define PIXEL_MOVED 2u
 #define PIXEL_MATTE 4u
+// Its own relief keeps the sun away.
+#define PIXEL_IN_JOINT 16u
 // Meters.
 #define MOVED_LEAST 2e-5f
 
@@ -227,8 +234,10 @@ struct CellSum { uint r, g, b, sr, sg, sb, count, pad; };
 #define LIST_LOOK 3u
 #define LIST_LAMPS 4u
 #define LIST_GLASS 5u
+// Pixels that mirror more than one thing.
+#define LIST_REST 6u
 // The last one has room for each pixel twice.
-#define LIST_SHARE 6u
+#define LIST_SHARE 7u
 struct List { uint count, groups, one, also_one; };
 
 // The pixel of the last frame whose path a pixel takes over, and whether the way is open: to its path from here, and to the
@@ -264,7 +273,9 @@ struct Vessel { packed_float3 at; float radius; float height; uint frames; uint 
 
 // A reflection in a pane of glass or in a smooth surface. The tag holds the frame in its lower half, then the roughness, and
 // whether it is of a surface. PANE_SUN is for flat glass, where the ray also shows the sun and the moon. `shade` adds them in
-// smooth surfaces, and `sun_in_glass` in curved glass.
+// smooth surfaces, and `sun_in_glass` in curved glass. PANE_COAT is for the varnish on a surface, which `Pixel` holds
+// nothing of. The rest is the place on the triangle that mirrors.
 #define PANE_SURFACE (1u << 24)
 #define PANE_SUN (1u << 25)
-struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint tag; };
+#define PANE_COAT (1u << 26)
+struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint tag; uint instance, primitive; packed_float2 bary; };

@@ -806,7 +806,7 @@ def folding_bike():
         b.box("orange", Frame(bike(a, HUB) + out * 0.098, np.cross([1.0, 0, 0], out), (1, 0, 0), out), (-0.0105, 0.0105), (-0.034, 0.034), (-0.0045, 0.0045), edge=0.002)
     b.box("reflector", Frame(bike(lean(0.514) - 0.022, 0.514), (1, 0, 0), (0, 0, 1)), (-0.016, 0.016), (-0.010, 0.010), (0.0, 0.007), edge=0.002)
     return parts_of(b, {
-        "red": Finish("red", (0.205, 0.0045, 0.0140), 0.10), "alloy": Finish("alloy", (1, 1, 1), 1.0, 1.0, (0.21, 0.21), **scratched(31, (0.66, 0.655, 0.64), 0.26, 1.0, 0.21, 0.4)),
+        "red": Finish("red", (0.205, 0.0045, 0.0140), 0.35, coat=0.05), "alloy": Finish("alloy", (1, 1, 1), 1.0, 1.0, (0.21, 0.21), **scratched(31, (0.66, 0.655, 0.64), 0.26, 1.0, 0.21, 0.4)),
         "crank": Finish("crank", (0.56, 0.555, 0.54), 0.34, 0.5), "steel": Finish("steel", (0.72, 0.71, 0.69), 0.17, 1.0), "spoke": Finish("spoke", (0.68, 0.67, 0.65), 0.28, 1.0), "dark_steel": Finish("dark_steel", (0.075, 0.072, 0.07), 0.42, 0.7),
         "tire": Finish("tire", (1, 1, 1), 1.0, tile=(0.0709, 0.1430), **tread()), "line": Finish("line", (0.42, 0.42, 0.41), 0.5),
         "rubber": Finish("rubber", (0.017, 0.017, 0.018), 0.62), "plastic": Finish("plastic", (0.014, 0.014, 0.015), 0.38), "glossy": Finish("glossy", (0.012, 0.012, 0.014), 0.07),
