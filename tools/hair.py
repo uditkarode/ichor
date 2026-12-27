@@ -74,13 +74,13 @@ SCANS = {
     "HSR0081-Body-004": ("wavy", dict(back=0.35)),
     "HSR0102-Body-019": ("curly", dict(long=0.07, short=0.07, lift=0.02)),
     "HSR0112-Body-062": ("short", {}),
-    "Female_Scan_black": ("straight", dict(back=0.8)),
+    "Female_Scan_black": ("straight", dict(mess=0.08, loose=0.03, uneven=0.6)),
     "Female_Scan_blond": ("short", {}),
-    "Female_Scan_bun": ("wavy", dict(back=0.8)),
-    "Female_Scan_green": ("wavy", dict(back=0.8, wave=(0.004, 0.08))),
+    "Female_Scan_bun": ("wavy", {}),
+    "Female_Scan_green": ("wavy", dict(wave=(0.004, 0.08))),
     "Female_Scan_hat": ("straight", dict(back=0.35)),
     "Female_Scan_lady": ("short", {}),
-    "Female_Scan_long": ("straight", dict(back=0.8)),
+    "Female_Scan_long": ("straight", dict(mess=0.08, loose=0.03, uneven=0.6)),
     "Female_Scan_specs": ("curly", dict(long=0.09, short=0.09, lift=0.018, bends=True)),
     "Female_Scan_tail": ("curly", dict(long=0.09, short=0.09, lift=0.018, bends=True)),
     "Female_Scan_tank": ("straight", dict(long=0.14, short=0.14, back=0.35)),
@@ -134,6 +134,14 @@ class Surface:
         far, near = self.tree.query(self.pos, 24)
         self.nor = unit(spread_over(unit(self.nor), near, np.exp(-(far / 0.006) ** 2)))
         self.near = near
+        # The same over a wider area, and the way from the edge of the hair into it.
+        self.deep = self.hair
+        for _ in range(12):
+            self.deep = self.deep[near].mean(1)
+        self.inward = flat(np.einsum("ij,ijk->ik", self.deep[near] - self.deep[:, None], self.pos[near] - self.pos[:, None]), self.nor)
+        for _ in range(6):
+            self.inward = self.inward[near].mean(1)
+        self.inward = unit(self.inward) * smooth((0.95 - self.deep) / 0.3)[:, None]
         # How dark it is between hairs. Light goes through light hair and fills the gaps.
         self.gaps = 1 - 0.65 * float(smooth(np.median(img[self.pixels()][self.hair > 0.8]) / 0.22))
         hairy = self.pos[self.hair > 0.5]
@@ -181,6 +189,8 @@ class Surface:
             across = spread_over(across, self.near, np.exp(-(far / 0.007) ** 2) * (self.hair[self.near] + 0.02))
             across /= np.maximum(np.trace(across, axis1=1, axis2=2), 1e-12)[:, None, None]
         other = np.cross(self.nor, guess)
+        # The edge itself is a change of brightness that has no bearing on which way hair runs.
+        follow = follow * smooth((self.deep - 0.55) / 0.35)[:, None, None]
         across = across * follow + outer(other, other) * (1 - follow) + outer(self.nor, self.nor) * 4.0
         _, axes = np.linalg.eigh(across)
         d = axes[:, :, 0]
@@ -213,7 +223,8 @@ def guess_way(s, way, x):
         d = np.array([0.10, 0.0, -1.0]) * (0.35 + high) + DOWN * (1 - high) * smooth((0.05 - r[:, 2:]) / 0.12 + 0.15) * 1.3
     elif way == "down":
         side = np.where(r[:, :1] > x.get("part", 0.0), 1.0, -1.0)
-        d = DOWN + high * side * (1.0, 0, 0) + high * (0, 0, -x["back"])
+        face = smooth((r[:, 2:] + 0.02) / 0.03) * smooth((p[:, 1:2] - s.top + 0.17) / 0.04)
+        d = DOWN + high * side * (1.0, 0, 0) + high * (0, 0, -x["back"]) + 1.5 * max(x["back"] - 0.35, 0) * face * s.inward
     elif way == "tie":
         # To the place where it is tied together, and down from there.
         tie = s.middle + (0, x.get("tie", 0.03), -0.115)
