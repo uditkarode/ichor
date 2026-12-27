@@ -44,6 +44,8 @@ KERNEL(shade) {
             float seen = max3(f) > 0.0f ? saturate(luminance(light - before) / max(luminance(f * sun), 1e-9f)) : 0.0f;
             uint from = F.past[at] & PAST_PIXEL;
             float calm = from == PAST_PIXEL ? seen : mix(F.sunlit_before[from], seen, 0.15f), soft = saturate(min(calm, 1.0f - calm) * 5.0f);
+            // How deep a ray starts in hair is up to chance everywhere.
+            if (m.hair) soft = 1.0f;
             F.sunlit[at] = calm;
             seen = mix(seen, calm, soft);
             bool skin = (pixel_flags(x) & MATERIAL_SKIN) != 0u;

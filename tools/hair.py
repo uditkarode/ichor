@@ -37,12 +37,12 @@ MOST_STRANDS = 12000
 # the others. `back` is how far long hair is combed out of the face. At 0.3 it falls into it, as a fringe does. Hair that
 # `bends` hangs on more bones than that of the head.
 STYLES = {
-    "cropped": dict(way="whorl", dense=165000, points=4, long=0.016, short=0.009, lift=0.009, wide=0.0009, locks=0.010, clump=0.35, mess=0.35, stand=0.75),
-    "short": dict(way="whorl", dense=95000, points=7, long=0.050, short=0.028, lift=0.013, wide=0.0009, locks=0.013, clump=0.7, mess=0.30, stand=0.45),
-    "brushed": dict(way="back", dense=100000, points=7, long=0.062, short=0.016, lift=0.017, wide=0.0009, locks=0.012, clump=0.65, mess=0.16, stand=0.5),
-    "straight": dict(way="down", dense=35000, points=11, long=0.20, short=0.20, lift=0.008, wide=0.0011, locks=0.017, clump=0.7, mess=0.08, stand=0.2, back=2.0, bends=True),
-    "wavy": dict(way="down", dense=28000, points=14, long=0.16, short=0.16, lift=0.014, wide=0.0011, locks=0.020, clump=0.8, mess=0.2, stand=0.3, wave=(0.006, 0.055), back=2.0, bends=True),
-    "tied": dict(way="tie", dense=87000, points=9, long=0.09, short=0.08, lift=0.004, wide=0.0009, locks=0.012, clump=0.5, mess=0.06, stand=0.15, bends=True),
+    "cropped": dict(way="whorl", dense=125000, points=4, long=0.016, short=0.009, lift=0.009, wide=0.0011, locks=0.011, clump=0.45, mess=0.35, stand=0.75),
+    "short": dict(way="whorl", dense=75000, points=7, long=0.050, short=0.028, lift=0.013, wide=0.0012, locks=0.018, clump=0.86, mess=0.30, stand=0.45),
+    "brushed": dict(way="back", dense=78000, points=7, long=0.062, short=0.016, lift=0.017, wide=0.0012, locks=0.017, clump=0.82, mess=0.16, stand=0.5),
+    "straight": dict(way="down", dense=29000, points=11, long=0.20, short=0.20, lift=0.009, wide=0.0013, locks=0.022, clump=0.86, mess=0.08, stand=0.2, back=2.0, bends=True),
+    "wavy": dict(way="down", dense=25000, points=14, long=0.16, short=0.16, lift=0.014, wide=0.0013, locks=0.022, clump=0.86, mess=0.2, stand=0.3, wave=(0.006, 0.055), back=2.0, bends=True),
+    "tied": dict(way="tie", dense=68000, points=9, long=0.09, short=0.08, lift=0.004, wide=0.0011, locks=0.013, clump=0.7, mess=0.06, stand=0.15, bends=True),
     "curly": dict(way="out", dense=46000, points=16, long=0.10, short=0.07, lift=0.040, wide=0.0011, locks=0.013, clump=0.85, mess=0.6, stand=0.8, wave=(0.007, 0.024)),
 }
 # Whose hair is how, by the name of the figure. Whoever is not named here has none, or a hat over it.
@@ -170,14 +170,17 @@ class Surface:
         return spread_over(self.pos, i, w), unit(spread_over(self.nor, i, w)), i, w
 
 
+def whorl_of(s, x):
+    return x.get("whorl", s.middle + (0.012, 0.085, -0.055))
+
+
 def guess_way(s, way, x):
     """Which way hair is combed, from the shape of the head alone."""
     p, n = s.pos, s.nor
     r = p - s.middle
     high = smooth((p[:, 1] - s.top + 0.07) / 0.06)[:, None]
     if way == "whorl":
-        whorl = x.get("whorl", s.middle + (0.012, 0.085, -0.055))
-        d = unit(flat(p - whorl, n)) + 0.35 * DOWN
+        d = unit(flat(p - whorl_of(s, x), n)) + 0.35 * DOWN
     elif way == "back":
         d = np.array([0.10, 0.0, -1.0]) * (0.35 + high) + DOWN * (1 - high) * smooth((0.05 - r[:, 2:]) / 0.12 + 0.15) * 1.3
     elif way == "down":
@@ -221,10 +224,16 @@ def groom(s, style, change, rng):
     length = length * (0.55 + 0.45 * smooth((s.hair[roots] - 0.5) * 2.2))
     loose = rng.random(count) < x.get("loose", 0.035)
     layer = np.where(loose, rng.uniform(1.0, 2.2, count), rng.random(count) ** 0.7)
-    lift = x["lift"] * layer * (0.75 + 0.5 * rng.random(guides)[lock])
+    lift = x["lift"] * layer * (0.5 + 0.8 * rng.random(guides)[lock])
     if x["way"] in ("whorl", "back"):
         lift = lift * (0.4 + 0.6 * high)
-    turn = rng.normal(0, x["mess"], guides)[lock] + rng.normal(0, x["mess"] * 0.35, count) + np.where(loose, rng.normal(0, 0.4, count), 0)
+    if x["way"] == "whorl":
+        # Hair turns around the whorl and lies flat there.
+        whorl = smooth(1.2 - np.linalg.norm(p - whorl_of(s, x), axis=1) / 0.04)
+        lift = lift * (1 - 0.6 * whorl)
+    else:
+        whorl = 0.0
+    turn = whorl + rng.normal(0, x["mess"], guides)[lock] + rng.normal(0, x["mess"] * 0.35, count) + np.where(loose, rng.normal(0, min(0.4, 1.5 * x["mess"]), count), 0)
     curl = rng.uniform(0, 2 * np.pi, guides)[lock] + rng.normal(0, 0.35, count)
 
     def way_at(near, w, m):
@@ -270,6 +279,9 @@ def groom(s, style, change, rng):
     beside = (line[:, :1] - lead_line[:, :1]) * 0.32
     draw = (x["clump"] * smooth(steps * 1.3) * np.where(loose | lead, 0.0, rng.uniform(0.6, 1.0, count))[:, None])[..., None]
     line = line * (1 - draw) + (lead_line + beside) * draw
+    # Hairs of a lock shine as one, so its bands of light are wider than a strand.
+    along = unit(np.gradient(line, axis=1))
+    ways = unit(along + 1.6 * np.where(loose, 0.0, 1.0)[:, None, None] * along[chosen][lock])
     # Each lock is round.
     normals = unit(normals + 0.55 * (line - lead_line) / (0.3 * x["locks"]) * draw)
 
@@ -277,25 +289,25 @@ def groom(s, style, change, rng):
     img = s.img if s.img.shape[0] <= 1024 else ndimage.uniform_filter(s.img, (3, 3, 0))
     c = np.stack([img[s.pixels(s.uv[paints[:, k]])] for k in range(points)], 1)
     c = ndimage.uniform_filter1d(c, max(points // 3, 1), axis=1, mode="nearest")
-    c = c * (rng.lognormal(0, 0.13, guides)[lock] * rng.lognormal(0, 0.16, count))[:, None, None]
+    c = c * (rng.lognormal(0, 0.2, guides)[lock] * rng.lognormal(0, 0.08, count))[:, None, None]
     below = np.clip(1.0 - layer, 0, 1)[:, None] * (1 - 0.4 * steps)
-    c = c * (1 - x.get("deep", 0.55) * below - 0.25 * (1 - steps) ** 2)[..., None]
+    c = c * (1 - x.get("deep", 0.4) * below - 0.25 * (1 - steps) ** 2)[..., None]
 
     # Neighbors in the picture of colors are neighbors on the head, since a picture seen from afar mixes them.
     order = np.lexsort((rng.random(count), lock))
     rank = rng.permutation(count)
     wide = x["wide"] * rng.uniform(0.75, 1.25, count) * np.where(loose, 0.6, 1.0)
-    return dict(line=line[order], normals=normals[order], wide=wide[order], colors=c[order], roll=rng.uniform(-1.2, 1.2, count), from_=s.from_[from_][order], rank=rank)
+    return dict(line=line[order], ways=ways[order], normals=normals[order], wide=wide[order], colors=c[order], roll=rng.uniform(-1.2, 1.2, count), from_=s.from_[from_][order], rank=rank)
 
 
 def ribbons(strands, share, wider, fewer):
     """Two triangles for each piece of a strand, and one for its tip. Returns positions, normals, tangents, uv, the vertex of
     the surface that each vertex is nearest to, and triangles."""
     keep = np.flatnonzero(strands["rank"] < len(strands["rank"]) * share)
-    line, normals, from_ = (strands[k][keep] for k in ("line", "normals", "from_"))
+    line, ways, normals, from_ = (strands[k][keep] for k in ("line", "ways", "normals", "from_"))
     count, points = len(line), max(int(round(line.shape[1] * fewer)), 3)
     at = np.round(np.linspace(0, line.shape[1] - 1, points)).astype(int)
-    line, normals, from_ = line[:, at], normals[:, at], from_[:, at]
+    line, ways, normals, from_ = line[:, at], ways[:, at], normals[:, at], from_[:, at]
     along = unit(np.gradient(line, axis=1))
     side = unit(np.cross(along, normals))
     roll = strands["roll"][keep, None, None]
@@ -312,7 +324,7 @@ def ribbons(strands, share, wider, fewer):
     first = np.arange(points - 1) * 2
     quad = np.concatenate([np.column_stack([first, first + 1, first + 2]), np.column_stack([first + 1, first + 3, first + 2])[:-1]])
     tris = (np.arange(count)[:, None, None] * points * 2 + quad[None]).reshape(-1, 3)
-    return pos.reshape(-1, 3), pair(normals), pair(along), pair(uv), pair(from_[..., None])[:, 0], tris
+    return pos.reshape(-1, 3), pair(normals), pair(ways), pair(uv), pair(from_[..., None])[:, 0], tris
 
 
 def color_picture(strands):
