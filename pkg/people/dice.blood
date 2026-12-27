@@ -1,0 +1,56 @@
+/// Small helpers: dice, and curves over time.
+namespace ichor.people
+
+/// Dice of a person's own, so that the same seed gives the same behavior.
+@derive(Copy) pub struct Dice { state: u32 }
+
+pub fn Dice.new(seed: u32) -> Dice { Dice { state: seed.wrapping_mul(2654435769).wrapping_add(1) } }
+
+/// From 0 up to 1.
+pub fn Dice.next(mut d: Dice) -> f32 {
+    d.state = d.state.wrapping_mul(747796405).wrapping_add(2891336453)
+    let w = ((d.state >> ((d.state >> 28) + 4)) ^ d.state).wrapping_mul(277803737)
+    (((w >> 22) ^ w) >> 8).to_f32() / 16777216.0
+}
+
+pub fn Dice.between(mut d: Dice, low: f32, high: f32) -> f32 { low + (high - low) * d.next() }
+
+pub fn Dice.chance(mut d: Dice, part: f32) -> bool { d.next() < part }
+
+pub fn Dice.pick(mut d: Dice, count: u64) -> u64 { std.num.min((d.next() * count.to_f32()).to_u64(), count - 1) }
+
+/// From 0 to 1 with a soft start and end.
+fn soft(x: f32) -> f32 {
+    let t = std.f32.clamp(x, 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// The part of the way to a goal that is done after `dt` seconds, at `rate` a second.
+fn part(rate: f32, dt: f32) -> f32 { 1.0 - std.f32.exp(-rate * dt) }
+
+fn wrapped(a: f32) -> f32 { a - std.f32.round(a / std.f32.TAU) * std.f32.TAU }
+
+fn blend(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+/// Something heavy that goes to its goal without swinging past it.
+@derive(Copy) struct Spring { at: f32 = 0.0, speed: f32 = 0.0 }
+
+fn Spring.go(mut s: Spring, goal: f32, rate: f32, dt: f32) {
+    let steps = std.num.max(std.f32.ceil(dt * rate / 0.15).to_u64(), 1)
+    let h = dt / steps.to_f32()
+    for _ in 0..steps {
+        s.speed += (rate * rate * (goal - s.at) - 2.0 * rate * s.speed) * h
+        s.at += s.speed * h
+    }
+}
+
+test "a spring gets to its goal and stays there" {
+    let s = Spring {}
+    let most: f32 = 0.0
+    for _ in 0..120 {
+        s.go(1.0, 6.5, 1.0 / 60.0)
+        most = std.f32.max(most, s.at)
+    }
+    assert (s.at - 1.0).abs() < 0.001
+    assert most < 1.01
+}

@@ -38,6 +38,7 @@ const COMMANDS: [str; 24] = [
 ]
 const KEYS: [str; 7] = ["w", "a", "s", "d", "e", "q", "shift"]
 const RADIANS: f32 = 0.017453292519943295
+const DOINGS: [(str, ichor.people.Doing); 6] = [("walk", .Walk), ("stand", .Stand), ("talk", .Talk), ("listen", .Listen), ("phone", .Phone), ("drink", .Drink)]
 
 pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Motion, move people: People) -> Session {
     let f = r.camera.forward
@@ -161,7 +162,7 @@ pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fai
     s.held.retain({ h => h.until > now })
     s.motion.step(seconds)?
     for p in s.motion.places()? { s.r.world.place(p.mover, p.to_world, p.shown) }
-    s.people.step(seconds)
+    s.people.step(s.motion, s.r.camera.eye, seconds)
     s.people.settle(mut s.r.world)
     s.gpu_ms = s.r.draw(seconds)?
     s.frames += 1
@@ -376,20 +377,23 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
                 let a = s.people.all[i]
                 j.begin_object()
                 j.field_u64("index", i)
-                j.field_str("name", s.people.kinds[a.kind].name)
+                j.field_str("name", s.people.cast.kinds[a.kind].name)
                 j.field_bool("shown", a.shown)
-                j.field_f64("x", round_to(a.at.x.to_f64(), 100.0))
-                j.field_f64("y", round_to(a.at.y.to_f64(), 100.0))
-                j.field_f64("z", round_to(a.at.z.to_f64(), 100.0))
-                j.field_f64("heading", round_to((a.heading / RADIANS).to_f64(), 10.0))
-                j.field_str("clip", s.people.clips[a.clip].name)
+                j.field_f64("x", round_to(a.now.at.x.to_f64(), 100.0))
+                j.field_f64("y", round_to(a.now.at.y.to_f64(), 100.0))
+                j.field_f64("z", round_to(a.now.at.z.to_f64(), 100.0))
+                j.field_f64("heading", round_to((a.now.heading / RADIANS).to_f64(), 10.0))
+                j.field_f64("speed", round_to(a.now.speed.to_f64(), 100.0))
+                j.field_str("doing", "${a.now.doing}")
+                j.field_bool("sits", a.seat is .Some(_))
+                j.field_str("clip", s.people.cast.moves[a.clip].clip.name)
                 j.end_object()
             }
             j.end_array()
-            put_names(mut j, "clips", [c.name.clone() for c in s.people.clips])
+            put_names(mut j, "clips", [m.clip.name.clone() for m in s.people.cast.moves])
         }
         "person" => {
-            w.only(["x", "y", "z", "heading", "clip", "time"])?
+            w.only(["x", "y", "z", "heading", "clip", "time", "doing", "speed", "friend"])?
             if w.plain.len() != 1 { fail Refused { why: "person needs an index, as people tells it" } }
             let n = number("person", w.plain[0])?
             if n < 0.0 || n >= s.people.all.len().to_f32() { fail Refused { why: "there is no person ${w.plain[0]}" } }
@@ -397,19 +401,33 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             let a = s.people.all[i]
             let c = s.r.camera
             let ahead = c.eye.add(math.Vec3.new(c.forward.x, 0.0, c.forward.z).normalize_or_zero().scale(2.0))
-            let at = math.Vec3.new(w.number("x", if a.shown { a.at.x } else { ahead.x })?, a.at.y, w.number("z", if a.shown { a.at.z } else { ahead.z })?)
+            let at = math.Vec3.new(w.number("x", if a.shown { a.now.at.x } else { ahead.x })?, a.now.at.y, w.number("z", if a.shown { a.now.at.z } else { ahead.z })?)
             // Without a height they stand on what is below the height of the camera.
             at.y = if w.text("y") is .Some(_) { w.number("y", 0.0)? } else { s.motion.ground(math.Vec3.new(at.x, c.eye.y, at.z))? ?? 0.0 }
-            s.people.all[i].at = at
-            s.people.all[i].heading = w.number("heading", if a.shown { a.heading / RADIANS } else { s.yaw + 180.0 })? * RADIANS
-            s.people.all[i].shown = true
+            let heading = w.number("heading", if a.shown { a.now.heading / RADIANS } else { s.yaw + 180.0 })? * RADIANS
+            s.people.put(i, at, heading)
+            s.people.all[i].now.speed = w.number("speed", 0.0)?
+            if w.text("doing") is .Some(name) {
+                let found = false
+                for d in DOINGS {
+                    if d.0 == name {
+                        s.people.all[i].now.doing = d.1
+                        found = true
+                    }
+                }
+                if !found { fail Refused { why: "nobody can do $name", valid: [d.0.clone() for d in DOINGS] } }
+            }
+            if w.text("friend") is .Some(_) {
+                let f = w.number("friend", 0.0)?
+                if f < 0.0 || f >= s.people.all.len().to_f32() { fail Refused { why: "there is no person $f" } }
+                s.people.all[i].now.friend = .Some(s.people.all[f.to_u64()].eyes)
+            }
             if w.text("clip") is .Some(name) {
-                let .Some(k) = s.people.find(a.kind, name) else { fail Refused { why: "there is no clip $name", valid: [x.name.clone() for x in s.people.clips] } }
-                s.people.play(i, k)
+                let .Some(k) = s.people.cast.find(s.people.all[i].kind, name) else { fail Refused { why: "there is no clip $name", valid: [m.clip.name.clone() for m in s.people.cast.moves] } }
+                s.people.all[i].play(k)
             }
             if w.text("time") is .Some(_) {
-                s.people.all[i].time = w.number("time", 0.0)?
-                s.people.all[i].since = FADE
+                s.people.all[i].seek(w.number("time", 0.0)?)
             }
             j.field_f64("x", round_to(at.x.to_f64(), 100.0))
             j.field_f64("y", round_to(at.y.to_f64(), 100.0))
@@ -466,7 +484,7 @@ const HELP: [str; 24] = [
     "press key ... seconds=0.25: w a s d e q shift, as if held down",
     "throw NAME speed=12 up=0: throws a prop from the camera: ball, steel or crate. Or throw NAME x= y= z= to drop it there",
     "people: everyone, with where they are and what they do, and the names of all clips",
-    "person INDEX x= y= z= heading=degrees clip=NAME time=seconds: puts someone somewhere, in front of the camera to begin with",
+    "person INDEX x= y= z= heading=degrees doing=walk|stand|talk|listen|phone|drink speed= friend=INDEX clip=NAME time=seconds: takes someone out of the crowd and puts them somewhere, at first in front of the camera",
     "things count=10: the loose things nearest to the camera, with where they are and how fast they go",
     "push INDEX x= y= z=: changes the speed of a thing at once, in meters a second",
     "step frames=1 seconds=0.0167: draws frames one by one",

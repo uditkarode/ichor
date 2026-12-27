@@ -1,114 +1,172 @@
-/// People: figures that stand and walk in the world, each with a clip that moves them.
+/// People: figures that walk, stand, sit and talk in the world. The crowd says where most of them go, and
+/// `ichor.people` how they move.
 namespace ichor
 
-/// Seconds from one clip to the next.
-const FADE: f32 = 0.35
-
 pub struct People {
-    /// For each kind of person, their bones and whether clips for women fit them.
-    pub kinds: Vec<Kind>
-    pub clips: Vec<ichor.scene.Clip>
-    pub all: Vec<Someone>
+    pub cast: ichor.people.Cast
+    pub all: Vec<ichor.people.Actor>
+    /// One crowd, or none when there are no people.
+    priv crowds: Vec<ichor.crowd.Crowd>
+    /// For each person who they are in the crowd. Those who sit or were put somewhere are not in it.
+    priv walkers: Vec<Option<u64>>
+    priv pairs: Vec<Pair>
+    priv dice: ichor.people.Dice
+    /// For each person the bones of this moment.
+    priv bones: Vec<Vec<u32>>
+    priv first_rig: u64
 }
 
-pub struct Kind {
-    pub name: str
-    skeleton: ichor.scene.Skeleton
-    pub woman: bool
-    /// For each clip, which of its tracks moves each bone.
-    tracks: Vec<Vec<u32>>
-}
+/// Two who sit at a table and take turns to talk.
+@derive(Copy) priv struct Pair { a: u64, b: u64, left: f32 = 0.0 }
 
-@derive(Copy) pub struct Someone {
-    pub kind: u64
-    pub at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
-    /// Radians, clockwise from north.
-    pub heading: f32 = 0.0
-    pub shown: bool = false
-    pub clip: u64
-    pub time: f32 = 0.0
-    /// What they did before, which fades away.
-    was: u64
-    was_time: f32 = 0.0
-    since: f32 = 1.0e6
-}
+/// One in this many sits, if there are chairs.
+priv const SITS: u64 = 3
+/// Things that roll within this many meters of the camera make people step aside.
+priv const NOTICED: f32 = 25.0
 
-/// Adds `count` people from the folders in `folder` to a scene. They come last in it and wait out of sight.
+/// Reads `count` people from the folders in `folder`, seats some of them on chairs of the scene and lets the others walk
+/// around. Chairs with someone on them stay where they are. `People.enter` puts the figures into the scene.
 pub fn load_people(mut s: ichor.scene.Scene, folder: str, count: u64) -> People needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
-    let out = People { kinds: [], clips: [], all: [] }
+    let out = People { cast: ichor.people.Cast {}, all: [], crowds: [], walkers: [], pairs: [], dice: ichor.people.Dice.new(11), bones: [], first_rig: 0 }
     if count == 0 || !std.sys.Fs.exists(folder)? { return out }
     let names: Vec<str> = []
     for e in std.sys.Fs.list(folder)? { if std.sys.Fs.exists(std.path.join(folder, "${e.name}/${e.name}.gltf"))? { names.push(e.name.clone()) } }
     names.sort_by { a, b => a.cmp(b) }
     if names.len() == 0 { return out }
-    let clips = std.path.join(folder, "clips")
+    let clips: Vec<ichor.scene.Clip> = []
+    let from_ = std.path.join(folder, "clips")
     let files: Vec<str> = []
-    if std.sys.Fs.exists(clips)? { for e in std.sys.Fs.list(clips)? { if e.name.ends_with(".gltf") { files.push(e.name.clone()) } } }
+    if std.sys.Fs.exists(from_)? { for e in std.sys.Fs.list(from_)? { if e.name.ends_with(".gltf") { files.push(e.name.clone()) } } }
     files.sort_by { a, b => a.cmp(b) }
-    for f in files { out.clips.append_move(ichor.scene.load_clips(std.path.join(clips, f))?) }
-    if out.clips.len() == 0 { return out }
+    for f in files { clips.append_move(ichor.scene.load_clips(std.path.join(from_, f))?) }
+    if clips.len() == 0 { return out }
+    out.cast = ichor.people.Cast.new(move clips)
 
+    let things = ichor.people.Things.new(mut s)
     // Neighbors in the alphabet look alike, so the choice goes through the list in steps.
     let kinds = std.num.min(count, names.len())
     for i in 0..kinds {
         let name = names[i * 7 % names.len()]
         s.add_gltf(std.path.join(folder, "$name/$name.gltf"))?
-        let skeleton = s.rigs[s.rigs.len() - 1].skeleton.clone()
-        let tracks: Vec<Vec<u32>> = [skeleton.tracks(c) for c in out.clips]
-        out.kinds.push(Kind { name: name.clone(), skeleton, woman: name.contains("Female"), tracks })
+        let rig = s.rigs.len() - 1
+        things.give(mut s, rig)
+        out.cast.add(name, s.rigs[rig].skeleton)
     }
-    let first_rig = s.rigs.len() - kinds
+    out.first_rig = s.rigs.len() - kinds
     for i in 0..count {
-        let kind = i % kinds
-        let _ = s.add_figure((first_rig + kind).to_u32(), out.kinds[kind].name)
-        let rest = out.find(kind, "idle_neutral_01") ?? 0
-        out.all.push(Someone { kind, clip: rest, was: rest })
+        out.all.append_move([ichor.people.Actor.new(out.cast, i % kinds, i.to_u32() + 1)])
+        out.walkers.push(.None)
+        out.bones.push([])
     }
+
+    let start = s.view.eye
+    let seated = out.sit_down(mut s, start, count / SITS / 2)
+    let walkers: Vec<ichor.crowd.Walker> = [ichor.crowd.Walker { speed: out.all[i].walk_speed(out.cast) } for i in seated..count]
+    let crowd = ichor.crowd.Crowd.new(s, start, walkers, 7)
+    let sent = crowd.people().len()
+    for i in 0..sent {
+        out.walkers[seated + i] = .Some(i)
+        out.all[seated + i].shown = true
+    }
+    out.crowds.append_move([move crowd])
     out
 }
 
-/// The clip of that name for someone of this kind.
-pub fn People.find(p: People, kind: u64, name: str) -> Option<u64> {
-    let own = if p.kinds[kind].woman { "f_$name" } else { "m_$name" }
-    for i in 0..p.clips.len() { if p.clips[i].name == own || p.clips[i].name == name { return .Some(i) } }
-    .None
+/// Seats up to `pairs` pairs who face each other over a table, the nearest to `start` first. Returns how many people sit.
+priv fn People.sit_down(mut p: People, mut s: ichor.scene.Scene, start: math.Vec3, pairs: u64) -> u64 {
+    let seats = ichor.people.find_seats(s)
+    seats.sort_by { a, b => if a.at.distance(start) < b.at.distance(start) { Ordering.Less } else { Ordering.Greater } }
+    let taken: Vec<u32> = []
+    let who: u64 = 0
+    for a in seats {
+        if who >= pairs * 2 { break }
+        if !a.table || taken.contains(a.table_object) { continue }
+        for b in seats {
+            // Two chairs on one side of a table do not make a talk.
+            if b.object == a.object || !b.table || b.table_object != a.table_object || std.f32.cos(b.heading - a.heading) > 0.5 { continue }
+            taken.push(a.table_object)
+            p.pairs.push(Pair { a: who, b: who + 1 })
+            for seat in [a, b] {
+                s.objects[seat.object.to_u64()].moves = false
+                p.all[who].seat = .Some(seat)
+                p.all[who].now = ichor.people.State { at: seat.at, heading: seat.heading }
+                p.all[who].shown = true
+                who += 1
+            }
+            break
+        }
+    }
+    who
 }
 
-/// Lets someone begin a clip, unless they are in it already.
-pub fn People.play(mut p: People, who: u64, clip: u64) {
-    let a = p.all[who]
-    if a.clip == clip { return }
-    p.all[who].was = a.clip
-    p.all[who].was_time = a.time
-    p.all[who].clip = clip
-    p.all[who].since = 0.0
-    // Feet stay in step from one walk to another.
-    let both = p.clips[clip].speed > 0.0 && p.clips[a.clip].speed > 0.0
-    p.all[who].time = if both { a.time / p.clips[a.clip].seconds * p.clips[clip].seconds } else { 0.0 }
+/// Adds everyone's figure. They have to come last in the scene.
+pub fn People.enter(p: People, mut s: ichor.scene.Scene) { for a in p.all { let _ = s.add_figure((p.first_rig + a.kind).to_u32(), p.cast.kinds[a.kind].name) } }
+
+/// Takes someone out of the crowd or off their chair and puts them somewhere, where they stay.
+pub fn People.put(mut p: People, who: u64, at: math.Vec3, heading: f32) {
+    if p.walkers[who] is .Some(i) { for k in 0..p.crowds.len() { p.crowds[k].leave(i) } }
+    p.walkers[who] = .None
+    p.pairs.retain({ x => x.a != who && x.b != who })
+    let doing = if p.all[who].seat is .Some(_) || p.all[who].now.doing == .Walk { ichor.people.Doing.Stand } else { p.all[who].now.doing }
+    p.all[who].seat = .None
+    p.all[who].now = ichor.people.State { at, heading, speed: 0.0, doing, friend: .None }
+    p.all[who].shown = true
 }
 
-/// Moves everyone's clips on.
-pub fn People.step(mut p: People, seconds: f32) {
+/// Moves everyone on. `eye` is the camera, which people walk around and look at.
+pub fn People.step(mut p: People, m: ichor.motion.Motion, eye: math.Vec3, seconds: f32) {
+    for k in 0..p.crowds.len() {
+        let avoid = m.rolling(eye, NOTICED)
+        if eye.y - p.crowds[k].ground.height_at(eye.x, eye.z) < 2.5 { avoid.push(eye) }
+        p.crowds[k].step(seconds, avoid)
+        let people = p.crowds[k].people()
+        for i in 0..p.all.len() {
+            let .Some(w) = p.walkers[i] else { continue }
+            let b = people[w]
+            let friend: Option<math.Vec3> = .None
+            if p.crowds[k].partner(w) is .Some(o) { for j in 0..p.all.len() { if p.walkers[j] == .Some(o) { friend = .Some(p.all[j].eyes) } } }
+            p.all[i].now = ichor.people.State { at: b.at, heading: b.heading, speed: b.speed, doing: doing_of(b.doing), friend }
+        }
+    }
+    for i in 0..p.pairs.len() {
+        let x = p.pairs[i]
+        p.all[x.a].now.friend = .Some(p.all[x.b].eyes)
+        p.all[x.b].now.friend = .Some(p.all[x.a].eyes)
+        p.pairs[i].left -= seconds
+        if p.pairs[i].left > 0.0 { continue }
+        p.pairs[i].left = p.dice.between(2.5, 9.0)
+        let first = p.dice.chance(0.5)
+        p.all[x.a].now.doing = if first { .Talk } else { .Listen }
+        p.all[x.b].now.doing = if first { .Listen } else { .Talk }
+    }
     for i in 0..p.all.len() {
-        p.all[i].time += seconds
-        p.all[i].was_time += seconds
-        p.all[i].since += seconds
+        if !p.all[i].shown { continue }
+        // Someone who was put somewhere with a speed goes straight ahead.
+        if p.walkers[i] is .None && p.all[i].now.speed > 0.0 {
+            let a = p.all[i].now
+            let to = a.at.add(math.Vec3.new(std.f32.sin(a.heading), 0.0, -std.f32.cos(a.heading)).scale(a.speed * seconds))
+            to.y = m.floor(math.Vec3.new(to.x, to.y + 0.45, to.z)) ?? to.y
+            p.all[i].now.at = to
+        }
+        let poses = p.all[i].step(p.cast, eye, seconds, { at => m.floor(at) })
+        let k = p.cast.kinds[p.all[i].kind]
+        let bones: Vec<u32> = Vec.with_capacity(poses.len() * ichor.scene.BONE_WORDS)
+        k.skeleton.matrices(k.skeleton.places(poses), mut bones)
+        p.bones[i] = move bones
+    }
+}
+
+priv fn doing_of(d: ichor.crowd.Doing) -> ichor.people.Doing {
+    match d {
+        .Walk => .Walk
+        .Stand => .Stand
+        .Talk => .Talk
+        .Listen => .Listen
+        .Phone => .Phone
     }
 }
 
 /// Hands everyone's place and pose to the renderer.
 pub fn People.settle(p: People, mut w: ichor.render.World) needs { ichor.gpu.Gpu } {
-    for i in 0..p.all.len() {
-        let a = p.all[i]
-        let k = p.kinds[a.kind]
-        let poses = p.clips[a.clip].at(k.skeleton, k.tracks[a.clip], a.time)
-        if a.since < FADE {
-            let t = 1.0 - a.since / FADE
-            ichor.scene.mix_poses(mut poses, p.clips[a.was].at(k.skeleton, k.tracks[a.was], a.was_time), t * t * (3.0 - 2.0 * t))
-        }
-        let bones: Vec<u32> = Vec.with_capacity(poses.len() * ichor.scene.BONE_WORDS)
-        k.skeleton.matrices(k.skeleton.places(poses), mut bones)
-        // People are made to look towards +z.
-        w.place_figure(i, math.Transform.from_rotation_translation(math.Quat.from_rotation_y(std.f32.PI - a.heading), a.at), bones, a.shown)
-    }
+    for i in 0..p.all.len() { if p.bones[i].len() > 0 || !p.all[i].shown { w.place_figure(i, p.all[i].to_world(), p.bones[i], p.all[i].shown) } }
 }

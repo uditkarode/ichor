@@ -1,0 +1,131 @@
+/// Legs that reach the ground, and feet that stay where they stand.
+namespace ichor.people
+
+@derive(Copy) pub struct Leg { pub hip: math.Vec3, pub knee: math.Vec3, pub ankle: math.Vec3 }
+
+/// Bends a leg so that its ankle gets to `to`, or as near as the leg is long. The knee keeps the side that it points to,
+/// turned by `spin` around the leg, and a straight leg bends `forward`.
+pub fn Leg.reach(l: Leg, to: math.Vec3, spin: f32, forward: math.Vec3) -> Leg {
+    let thigh = l.hip.distance(l.knee)
+    let calf = l.knee.distance(l.ankle)
+    let was = l.ankle.sub(l.hip).normalize_or_zero()
+    let way = to.sub(l.hip)
+    if way.length() < 1.0e-4 { return l }
+    let dir = way.normalize_or_zero()
+    let d = std.f32.clamp(way.length(), (thigh - calf).abs() + 0.05, (thigh + calf) * 0.9995)
+    let out = l.knee.sub(l.hip)
+    out = out.sub(was.scale(out.dot(was))).add(forward.scale(0.002))
+    let side = math.Quat.from_rotation_arc(was, dir).mul_vec3(out)
+    side = math.Quat.from_axis_angle(dir, -spin).mul_vec3(side.sub(dir.scale(side.dot(dir))).normalize_or_zero())
+    let along = (thigh * thigh - calf * calf + d * d) / (2.0 * d)
+    let off = std.f32.sqrt(std.f32.max(thigh * thigh - along * along, 0.0))
+    Leg { hip: l.hip, knee: l.hip.add(dir.scale(along)).add(side.scale(off)), ankle: l.hip.add(dir.scale(d)) }
+}
+
+/// Farther than this from where the clip has it, a foot takes a step: for someone who stands, and for someone who walks.
+priv const STAND_OFF: f32 = 0.07
+priv const WALK_OFF: f32 = 0.13
+priv const TURN_OFF: f32 = 0.42
+priv const STEP_SECONDS: f32 = 0.3
+priv const STEP_HEIGHT: f32 = 0.05
+
+/// Keeps a foot in its place in the world while it carries weight.
+@derive(Copy) pub struct Foot {
+    /// Where the ball of the foot stays, and the heading that the person had then.
+    at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    heading: f32 = 0.0
+    stays: bool = false
+    /// How far the foot is from where the clip has it, in the world, and how far it is turned.
+    pub off: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub turned: f32 = 0.0
+    /// A step to where the clip has the foot: what it began with, and how much of it is done.
+    from_: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    from_turned: f32 = 0.0
+    step: f32 = 1.0
+    /// The ground under the foot, above the ground that the clip stands on, and how much it rises to the toes.
+    pub floor: f32 = 0.0
+    pub slope: f32 = 0.0
+}
+
+pub fn Foot.steps(f: Foot) -> bool { f.step < 1.0 }
+
+/// How far a step lifts the foot.
+pub fn Foot.lift(f: Foot) -> f32 { if f.steps() { STEP_HEIGHT * std.f32.sin(std.f32.PI * f.step) } else { 0.0 } }
+
+/// Forgets where the foot stood.
+pub fn Foot.reset(mut f: Foot) { f = Foot { floor: f.floor, slope: f.slope } }
+
+/// Moves on by `dt`. `ball` is where the clip has the ball of the foot in the world, `low` whether it touches the ground
+/// there, and `free` whether the other foot carries weight, so that this one can step.
+pub fn Foot.go(mut f: Foot, ball: math.Vec3, heading: f32, low: bool, walks: bool, free: bool, dt: f32) {
+    if f.steps() {
+        f.step = std.f32.min(f.step + dt / STEP_SECONDS, 1.0)
+        let rest = 1.0 - soft(f.step)
+        f.off = f.from_.scale(rest)
+        f.turned = f.from_turned * rest
+        f.stays = false
+        return
+    }
+    if !low {
+        f.stays = false
+        f.off = f.off.scale(1.0 - part(10.0, dt))
+        f.turned *= 1.0 - part(10.0, dt)
+        return
+    }
+    if !f.stays {
+        f.stays = true
+        f.at = ball.add(f.off)
+        f.heading = heading - f.turned
+    }
+    f.off = math.Vec3.new(f.at.x - ball.x, 0.0, f.at.z - ball.z)
+    f.turned = wrapped(heading - f.heading)
+    if f.off.length() > (if walks { WALK_OFF } else { STAND_OFF }) || f.turned.abs() > TURN_OFF {
+        if walks {
+            f.stays = false
+            f.off = f.off.scale(1.0 - part(10.0, dt))
+            f.turned *= 1.0 - part(10.0, dt)
+        } else if free {
+            f.from_ = f.off
+            f.from_turned = f.turned
+            f.step = 0.0
+            f.stays = false
+        }
+    }
+}
+
+test "a leg reaches a step and keeps its length" {
+    let l = Leg { hip: math.Vec3.new(0.1, 0.92, 0.0), knee: math.Vec3.new(0.1, 0.5, 0.03), ankle: math.Vec3.new(0.1, 0.1, 0.0) }
+    let to = math.Vec3.new(0.12, 0.25, 0.1)
+    let r = l.reach(to, 0.0, math.Vec3.Z)
+    assert r.ankle.distance(to) < 1.0e-4
+    assert (r.hip.distance(r.knee) - l.hip.distance(l.knee)).abs() < 1.0e-4
+    assert (r.knee.distance(r.ankle) - l.knee.distance(l.ankle)).abs() < 1.0e-4
+    // Knees bend forward.
+    assert r.knee.z > 0.15
+}
+
+test "a leg that is too short points at the goal, and a straight one can bend" {
+    let l = Leg { hip: math.Vec3.new(0.0, 0.9, 0.0), knee: math.Vec3.new(0.0, 0.5, 0.0), ankle: math.Vec3.new(0.0, 0.1, 0.0) }
+    let far = l.reach(math.Vec3.new(0.0, -0.4, 0.0), 0.0, math.Vec3.Z)
+    assert (far.hip.distance(far.ankle) - 0.8).abs() < 0.001
+    assert far.ankle.x.abs() < 1.0e-4
+    let bent = l.reach(math.Vec3.new(0.0, 0.4, 0.0), 0.0, math.Vec3.Z)
+    assert bent.ankle.distance(math.Vec3.new(0.0, 0.4, 0.0)) < 1.0e-4
+    assert bent.knee.z > 0.2
+    assert bent.knee.is_finite()
+}
+
+test "a foot stays while the body moves on, and steps after someone who turned" {
+    let f = Foot {}
+    f.go(math.Vec3.ZERO, 0.0, true, true, true, 0.016)
+    f.go(math.Vec3.new(0.05, 0.0, 0.0), 0.0, true, true, true, 0.016)
+    assert (f.off.x + 0.05).abs() < 1.0e-5
+    let g = Foot {}
+    g.go(math.Vec3.ZERO, 0.0, true, false, true, 0.016)
+    g.go(math.Vec3.ZERO, 0.6, true, false, false, 0.016)
+    assert !g.steps() && (g.turned - 0.6).abs() < 1.0e-5
+    g.go(math.Vec3.ZERO, 0.6, true, false, true, 0.016)
+    assert g.steps()
+    for _ in 0..30 { g.go(math.Vec3.ZERO, 0.6, true, false, true, 0.016) }
+    assert !g.steps() && g.turned.abs() < 1.0e-5
+}

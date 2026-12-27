@@ -1,0 +1,163 @@
+/// Things in hands: a phone and a paper cup, each on a bone of its own that hangs on the right hand.
+namespace ichor.people
+
+/// Meshes that all rigs share.
+pub struct Things { phone: Vec<u32>, cup: Vec<u32> }
+
+/// Collects the vertices and triangles of one mesh.
+@derive(Copy) priv struct Maker { first_vertex: u64, first_index: u64, low: math.Vec3, high: math.Vec3 }
+
+priv fn start(s: ichor.scene.Scene) -> Maker { Maker { first_vertex: s.vertex_count(), first_index: s.indices.len(), low: math.Vec3.splat(1.0e6), high: math.Vec3.splat(-1.0e6) } }
+
+priv fn Maker.vertex(mut m: Maker, mut s: ichor.scene.Scene, p: math.Vec3, n: math.Vec3) -> u32 {
+    let at = (s.vertex_count() - m.first_vertex).to_u32()
+    let along = if n.y.abs() < 0.9 { math.Vec3.Y.cross(n).normalize_or_zero() } else { math.Vec3.X }
+    s.add_vertex(p, n, along, 1.0, 0.5, 0.5)
+    m.low = math.Vec3.new(std.f32.min(m.low.x, p.x), std.f32.min(m.low.y, p.y), std.f32.min(m.low.z, p.z))
+    m.high = math.Vec3.new(std.f32.max(m.high.x, p.x), std.f32.max(m.high.y, p.y), std.f32.max(m.high.z, p.z))
+    at
+}
+
+priv fn Maker.end(m: Maker, mut s: ichor.scene.Scene, material: u32) -> u32 {
+    s.meshes.push(ichor.scene.Mesh {
+        first_vertex: m.first_vertex.to_u32()
+        vertices: (s.vertex_count() - m.first_vertex).to_u32()
+        first_index: m.first_index.to_u32()
+        triangles: ((s.indices.len() - m.first_index) / 3).to_u32()
+        material
+        bounds: math.Aabb.new(m.low, m.high)
+    })
+    (s.meshes.len() - 1).to_u32()
+}
+
+/// Turns a line around y. Each point is a radius and a height, from the bottom to the top.
+priv fn turned(mut s: ichor.scene.Scene, line: [(f32, f32)], material: u32) -> u32 {
+    let m = start(s)
+    let around: u32 = 40
+    for i in 1..line.len() {
+        let (r0, y0) = line[i - 1]
+        let (r1, y1) = line[i]
+        let slope = math.Vec3.new(y1 - y0, r0 - r1, 0.0).normalize_or_zero()
+        let first: u32 = 0
+        for k in 0..=around {
+            let a = k.to_f32() / around.to_f32() * std.f32.TAU
+            let c = std.f32.cos(a)
+            let d = std.f32.sin(a)
+            let n = math.Vec3.new(slope.x * c, slope.y, slope.x * d)
+            let v = m.vertex(mut s, math.Vec3.new(r0 * c, y0, r0 * d), n)
+            let _ = m.vertex(mut s, math.Vec3.new(r1 * c, y1, r1 * d), n)
+            if k == 0 { first = v }
+        }
+        for k in 0..around {
+            let a = first + k * 2
+            for v in [a, a + 1, a + 2, a + 2, a + 1, a + 3] { s.indices.push(v) }
+        }
+    }
+    m.end(mut s, material)
+}
+
+/// A plate with round corners between two heights, `inset` smaller at its faces. x is its width, z its length and y up.
+priv fn plate(mut s: ichor.scene.Scene, half_x: f32, half_z: f32, corner: f32, low: f32, high: f32, inset: f32, material: u32) -> u32 {
+    let m = start(s)
+    let edge: Vec<(math.Vec3, math.Vec3)> = []
+    for q in 0..4 {
+        let cx = (half_x - corner) * (if q == 0 || q == 3 { 1.0 } else { -1.0 })
+        let cz = (half_z - corner) * (if q < 2 { 1.0 } else { -1.0 })
+        for k in 0..=8 {
+            let a = (q.to_f32() + k.to_f32() / 8.0) * std.f32.PI * 0.5
+            let n = math.Vec3.new(std.f32.cos(a), 0.0, std.f32.sin(a))
+            edge.push((math.Vec3.new(cx + n.x * corner, 0.0, cz + n.z * corner), n))
+        }
+    }
+    let count = edge.len()
+    // The rings from the lower face over the edge to the upper face.
+    let rings: [(f32, f32, f32); 4] = [(low, inset, -0.7), (low + inset, 0.0, -0.2), (high - inset, 0.0, 0.2), (high, inset, 0.7)]
+    let first = m.first_vertex
+    for (y, back, up) in rings {
+        for e in edge {
+            let p = e.0.sub(e.1.scale(back))
+            let _ = m.vertex(mut s, math.Vec3.new(p.x, y, p.z), math.Vec3.new(e.1.x, up, e.1.z).normalize_or_zero())
+        }
+    }
+    for r in 0..3 {
+        for k in 0..count {
+            let a = (r * count + k).to_u32()
+            let b = (r * count + (k + 1) % count).to_u32()
+            let c = count.to_u32()
+            for v in [a, a + c, b, b, a + c, b + c] { s.indices.push(v) }
+        }
+    }
+    for face in 0..2 {
+        let n = if face == 0 { math.Vec3.new(0.0, -1.0, 0.0) } else { math.Vec3.Y }
+        let y = if face == 0 { low } else { high }
+        let at = m.vertex(mut s, math.Vec3.new(0.0, y, 0.0), n)
+        for e in edge {
+            let p = e.0.sub(e.1.scale(inset))
+            let _ = m.vertex(mut s, math.Vec3.new(p.x, y, p.z), n)
+        }
+        for k in 0..count {
+            let a = at + 1 + k.to_u32()
+            let b = at + 1 + ((k + 1) % count).to_u32()
+            for v in (if face == 0 { [at, a, b] } else { [at, b, a] }) { s.indices.push(v) }
+        }
+    }
+    assert first == m.first_vertex
+    m.end(mut s, material)
+}
+
+/// Makes the meshes and their materials.
+pub fn Things.new(mut s: ichor.scene.Scene) -> Things {
+    let shell = s.add_material("phone_shell", ichor.scene.Material { base: math.Vec3.new(0.035, 0.037, 0.042), specular: math.Vec3.splat(0.06), roughness: 0.35 })
+    let glass = s.add_material("phone_glass", ichor.scene.Material { base: math.Vec3.new(0.012, 0.014, 0.018), roughness: 0.06 })
+    let paper = s.add_material("cup_paper", ichor.scene.Material { base: math.Vec3.new(0.78, 0.76, 0.72), roughness: 0.55 })
+    let sleeve = s.add_material("cup_sleeve", ichor.scene.Material { base: math.Vec3.new(0.36, 0.22, 0.12), roughness: 0.9 })
+    let lid = s.add_material("cup_lid", ichor.scene.Material { base: math.Vec3.new(0.03, 0.028, 0.026), roughness: 0.38 })
+    Things {
+        phone: [plate(mut s, 0.0355, 0.0735, 0.0095, -0.0039, 0.0037, 0.0012, shell), plate(mut s, 0.0338, 0.0718, 0.0080, 0.0030, 0.0040, 0.0002, glass)]
+        cup: [
+            turned(mut s, [(0.0, 0.003), (0.0275, 0.003), (0.0280, 0.0), (0.0290, 0.0), (0.0395, 0.106)], paper)
+            turned(mut s, [(0.0322, 0.030), (0.0330, 0.030), (0.0378, 0.080), (0.0370, 0.080)], sleeve)
+            turned(mut s, [(0.0395, 0.103), (0.0412, 0.103), (0.0412, 0.109), (0.0390, 0.111), (0.0378, 0.118), (0.0345, 0.118), (0.0335, 0.114), (0.0, 0.114)], lid)
+        ]
+    }
+}
+
+/// Gives a rig a phone and a cup, out of sight until `Actor.step` shows one of them.
+pub fn Things.give(t: Things, mut s: ichor.scene.Scene, rig: u64) {
+    let hand = place_of(s.rigs[rig].skeleton, "R Hand")
+    let woman = s.rigs[rig].name.contains("Female")
+    // Across the fingers, with the screen away from the palm.
+    let phone = ichor.scene.Pose { at: if woman { math.Vec3.new(0.092, 0.026, 0.021) } else { math.Vec3.new(0.078, 0.026, 0.035) }, turn: math.Quat.from_rotation_y(std.f32.PI * 0.25) }
+    // The thumb is up, so the cup stands along z.
+    let cup = ichor.scene.Pose { at: math.Vec3.new(0.104, 0.050, -0.062), turn: math.Quat.from_rotation_x(std.f32.PI * 0.5) }
+    for (name, pose, meshes) in [("Phone", phone, [m for m in t.phone]), ("Cup", cup, [m for m in t.cup])] {
+        let bone = s.rigs[rig].skeleton.names.len().to_u32()
+        s.rigs[rig].skeleton.names.push(name.clone())
+        s.rigs[rig].skeleton.parents.push(hand.to_u32())
+        s.rigs[rig].skeleton.rest.push(pose)
+        s.rigs[rig].skeleton.inverse_bind.push(math.Transform.IDENTITY)
+        for m in meshes {
+            let count = s.meshes[m.to_u64()].vertices.to_u64()
+            s.rigs[rig].parts.push(ichor.scene.RigPart { mesh: m, joints: std.Vec.filled(count, bone), weights: std.Vec.filled(count, 255) })
+        }
+    }
+}
+
+test "a plate is closed and faces outward" {
+    let s = ichor.scene.Scene.new()
+    let t = Things.new(mut s)
+    for i in t.phone {
+        let m = s.meshes[i.to_u64()]
+        let volume: f32 = 0.0
+        for k in 0..m.triangles.to_u64() {
+            let p: [math.Vec3; 3] = [math.Vec3.ZERO; 3]
+            for c in 0..3 {
+                let v = (m.first_vertex + s.indices[m.first_index.to_u64() + k * 3 + c]).to_u64() * 3
+                p[c] = math.Vec3.new(f32.from_bits(s.positions[v]), f32.from_bits(s.positions[v + 1]), f32.from_bits(s.positions[v + 2]))
+            }
+            volume += p[0].dot(p[1].cross(p[2])) / 6.0
+        }
+        let size = m.bounds.max.sub(m.bounds.min)
+        assert volume > 0.85 * size.x * size.y * size.z
+    }
+}
