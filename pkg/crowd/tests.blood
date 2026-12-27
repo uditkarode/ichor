@@ -225,3 +225,12 @@ test "someone with a route goes along it, is away for a while and begins it agai
     }
     assert corner && rounds >= 2
 }
+
+test "whoever joins a crowd without ground to walk on stays where they stand" {
+    let c = Crowd.new(ichor.scene.Scene.new(), math.Vec3.ZERO, [], 1)
+    assert c.ground.spots.len() == 0
+    let at = math.Vec3.new(1.0, 0.0, 2.0)
+    let i = c.join(at, 0.0, Walker { speed: 1.3 })
+    for _ in 0..600 { c.step(1.0 / 30.0, []) }
+    assert c.minds[i].body.at == at
+}

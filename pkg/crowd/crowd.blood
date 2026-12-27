@@ -234,7 +234,7 @@ pub fn Crowd.is_away(c: Crowd, person: u64) -> bool { c.minds[person].away }
 
 /// Moves everyone on. `avoid` lists what else stands or walks around, like the player.
 pub fn Crowd.step(mut c: Crowd, seconds: f32, avoid: [math.Vec3]) {
-    if c.minds.len() == 0 || !(seconds > 0.0) { return }
+    if c.minds.len() == 0 || c.ground.spots.len() == 0 || !(seconds > 0.0) { return }
     let time = std.f32.min(seconds, 0.25)
     let steps = std.num.max(std.f32.ceil(time / LONGEST_STEP).to_u64(), 1)
     let dt = time / steps.to_f32()

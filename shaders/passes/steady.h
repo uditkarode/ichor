@@ -12,6 +12,11 @@ KERNEL(steady_picture) {
         float2 v = tex_read(F.motion, uint2(clamp(mid + int2(i % 3 - 1, i / 3 - 1), int2(0), last))).xy * F.size_out;
         fastest = max(fastest, dot(v, v));
     }
+    // What a mirror shows moves on its own.
+    if (tex_read(F.shine, uint2(clamp(mid, int2(0), last))).a > 0.0f) {
+        float2 v = tex_read(F.shine_motion, uint2(clamp(mid, int2(0), last))).xy * F.size_out;
+        fastest = max(fastest, dot(v, v));
+    }
     float share = F.reset != 0u ? 0.0f : STEADY_SHARE * (1.0f - smoothstep(0.1f, 0.7f, sqrt(fastest)));
     if (share > 0.0f) {
         // Where light changes, the past may not go beyond what is around now.
