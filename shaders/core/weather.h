@@ -82,7 +82,7 @@ float value_noise(float2 p) {
 
 // Rain makes what lies under the open sky darker and smoother, and fills hollows with water.
 void soak(FRAME, INOUT(Surface) s) {
-    if (F.wet <= 0.0f || s.ng.y < 0.3f || (s.flags & MATERIAL_FOLIAGE) != 0u) return;
+    if (F.wet <= 0.0f || s.ng.y < 0.3f || (s.flags & MATERIAL_PASSES) != 0u) return;
     if (!trace_open(F, offset_origin(s.p, s.ng), float3(0.0f, 1.0f, 0.0f), 100.0f)) return;
     float n = value_noise(s.p.xz * 0.45f) * 0.6f + value_noise(s.p.xz * 1.3f + 17.0f) * 0.3f + value_noise(s.p.xz * 5.0f + 31.0f) * 0.1f;
     float pool = smoothstep(0.0f, 0.06f, n - 1.0f + F.wet * 0.62f) * smoothstep(0.9f, 0.97f, s.ng.y);

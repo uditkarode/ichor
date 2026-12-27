@@ -11,10 +11,9 @@ struct Bounce {
     uint light;
 };
 
-// Leaves also pass light from behind them, which is a little less than what they get in front.
+// Leaves and thin cloth also pass light from behind them, which is a little less than what they get in front.
 float3 matte(float3 diffuse, float3 f0, uint flags) {
-    if ((flags & MATERIAL_FOLIAGE) != 0u) diffuse += 0.7f * leaf_through(diffuse);
-    return min(diffuse + f0 * 0.8f, float3(0.95f));
+    return min(diffuse + 0.7f * light_through(diffuse, flags) + f0 * 0.8f, float3(0.95f));
 }
 
 // From the short form of the triangle, with a single read.

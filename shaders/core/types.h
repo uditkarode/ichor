@@ -84,7 +84,8 @@ struct Alias { float keep; uint other; float pdf; float other_pdf; };
 #define MATERIAL_CUTOUT 1u
 #define MATERIAL_BLEND 2u
 #define MATERIAL_METAL_ROUGH 4u
-#define MATERIAL_TWO_SIDED 8u
+// Thin cloth, which light shines through.
+#define MATERIAL_CLOTH 8u
 #define MATERIAL_GLASS 16u
 #define MATERIAL_FOLIAGE 32u
 // Set by `load_surface` where a person's skin is bare.
@@ -97,6 +98,10 @@ struct Alias { float keep; uint other; float pdf; float other_pdf; };
 #define MATERIAL_LANTERN 4096u
 // Glass that is not a thin pane, and what is in a glass.
 #define MATERIAL_SOLID 8192u
+#define MATERIAL_TWO_SIDED 16384u
+
+// Light that arrives on one side of these also leaves from the other.
+#define MATERIAL_PASSES (MATERIAL_FOLIAGE | MATERIAL_CLOTH)
 
 // Set in `groups` where rays may pass a triangle.
 #define HAS_HOLES 0x80000000u
@@ -145,7 +150,7 @@ struct CutoutWork { float u0, v0, u1, v1, u2, v2; uint material; uint pad; };
 
 // The flags of a material that a pixel keeps, one that says that it still shows the light of the last frame, and one for
 // surfaces that moved since then. Leaves don't have the last one, since rays between surfaces meet pieces that stand still.
-#define PIXEL_FLAGS (MATERIAL_FOLIAGE | MATERIAL_SKIN | MATERIAL_HAIR)
+#define PIXEL_FLAGS (MATERIAL_PASSES | MATERIAL_SKIN | MATERIAL_HAIR)
 #define PIXEL_HELD 1u
 #define PIXEL_MOVED 2u
 // Meters.

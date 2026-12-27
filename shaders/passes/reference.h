@@ -116,7 +116,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
         float3 f = brdf_sample(m, v, u, random(rng), l, pdf, specular);
         if (max3(f) <= 0.0f) break;
         bool below = dot(l, s.ng) <= 0.0f;
-        if (below && (s.flags & MATERIAL_FOLIAGE) == 0u) break;
+        if (below && (s.flags & MATERIAL_PASSES) == 0u) break;
         through *= f;
         r.origin = left = below ? offset_origin(s.p, -s.ng) : out_;
         r.dir = l;
