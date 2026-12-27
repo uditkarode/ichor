@@ -188,6 +188,16 @@ test "a bone carries the bones and vertices that hang on it" {
 
 priv fn beside(x: f32) -> Pose { Pose { at: math.Vec3.new(x, 0.0, 0.0) } }
 
+test "a large part on one bone keeps its shape" {
+    let n = LEAST_STIFF
+    let on = RigPart { mesh: 0, detail: 0, joints: std.Vec.filled(n, 5u32), weights: std.Vec.filled(n, 255u32) }
+    assert on.stiff() == .Some(5)
+    let two = RigPart { mesh: 0, detail: 0, joints: std.Vec.filled(n, 5u32), weights: std.Vec.filled(n, 0x7f80u32) }
+    assert two.stiff() is .None
+    let small = RigPart { mesh: 0, detail: 0, joints: [5], weights: [255] }
+    assert small.stiff() is .None
+}
+
 test "a clip starts again at its end and finds bones by name" {
     let c = Clip { name: "c", seconds: 2.0, names: ["b", "a"], poses: [beside(0.0), beside(10.0), beside(1.0), beside(11.0), beside(2.0), beside(12.0)] }
     let s = Skeleton { names: ["a", "other"], parents: [NO_BONE, NO_BONE], rest: [beside(5.0), beside(7.0)] }

@@ -496,12 +496,12 @@ def shaded(img, s, much=0.42):
     return Image.fromarray((np.asarray(img) * (1 - much * smooth(covered * 1.6 - 0.6))[..., None]).astype(np.uint8))
 
 
-def main():
-    names = sys.argv[1:] or [n for n in PEOPLE if (FOLDER / n).exists()]
+def main(names=()):
+    names = [n for n in names or PEOPLE if n in PEOPLE and (FOLDER / n).exists()]
     with futures.ProcessPoolExecutor(6) as pool:
         for line in pool.map(grow, [FOLDER / n / f"{n}.gltf" for n in names], names):
             print(line, flush=True)
 
 
 if __name__ == "__main__":
-    main()
+    main(sys.argv[1:])
