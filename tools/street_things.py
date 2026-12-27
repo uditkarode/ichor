@@ -322,9 +322,9 @@ def heater_bars():
         # They lean outwards and meet the body where it is wider.
         lean = tilt((1, 0, 0), s * 7.5)
         turn, at = lean @ np.array([[1.0, 0, 0], [0, 0, 1.0], [0, -1.0, 0]]), lambda x, y, z=0.0: lean @ [x, y, s * z] + (0, 0.0085, s * 0.0420)
-        slab(b, "bare", board(0.0285, 0.178, 0.002, 3), -0.0016, 0.0016, 0.0005, turn, at(0, 0.089))
+        slab(b, "bare", board(0.0285, 0.162, 0.002, 3), -0.0016, 0.0016, 0.0005, turn, at(0, 0.081))
         for o in (-1, 1):
-            b.turned("gap", [(0.0052, 0.0), (0.0, 0.0001)], at(0.0015, 0.166, o * 0.00165), 20, turn=lean @ tilt((1, 0, 0), s * 90 * o))
+            b.turned("gap", [(0.0052, 0.0), (0.0, 0.0001)], at(0.0015, 0.150, o * 0.00165), 20, turn=lean @ tilt((1, 0, 0), s * 90 * o))
         bolt(b, "silver", at(0.0, 0.046, 0.0016), lean @ [0, 0, s], 0.0050, 0.0035)
         b.box("bare", Frame((0, 0, s * 0.036), (1, 0, 0), (0, 0, 1)), (-0.0142, 0.0142), (0.0085, 0.0115), (-0.007, 0.005), edge=0.0005)
     return parts_of(b, {
