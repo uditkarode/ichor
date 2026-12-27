@@ -156,7 +156,7 @@ MATERIALS = {
     "poster_food": {"rough": 0.6, "coat": 0.03, "maps": {"color": "poster_food"}},
     "poster_care": {"rough": 0.6, "coat": 0.03, "maps": {"color": "poster_care"}},
     "shopglass": {"color": (0.03, 0.035, 0.035), "rough": 0.05},
-    "shopfront": {"color": (0.035, 0.045, 0.043), "rough": 0.45},
+    "shopfront": {"color": (0.018, 0.023, 0.022), "rough": 0.6},
     "sign": {"rough": 0.4, "maps": {"color": "sign"}},
     "meter": {"rough": 0.4, "maps": {"color": "meter"}},
     "zone": {"rough": 0.4, "maps": {"color": "zone"}},
