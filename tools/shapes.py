@@ -1,4 +1,4 @@
-"""Shapes made of triangles, for scripts that build scenes: boxes, tubes, turned and swept lines, sheets and woven cane.
+"""Shapes made of triangles, for scripts that build scenes: boxes, tubes, turned and swept lines, and sheets.
 
 A `Bag` collects triangles by the name of their material. Lengths are in meters, y is up. Texture coordinates are in meters
 as well, unless a shape says otherwise, so that a material can say how large its picture is.
@@ -234,30 +234,3 @@ class Bag:
                 k = np.arange(1, sides - 1)
                 tris = np.stack([np.zeros_like(k), k, k + 1], 1)
                 self.add(material, ring, np.repeat((s * d[i])[None], len(ring), 0), np.zeros((len(ring), 2)), tris[:, ::s])
-
-    def weave(self, names, surface, cells, over, thick=0.0016, gap=0.06):
-        """Flat canes that cross each other. `surface(u, v)` gives points and normals for the middle of the weave, with u and v
-        from 0 to 1. `cells` is how many canes run each way, and `over(i, j)` says whether the cane that runs along u passes
-        above at a crossing. `names` are the materials of the canes along u and along v."""
-        nu, nv = cells
-        i, j = np.meshgrid(np.arange(nu), np.arange(nv), indexing="ij")
-        top = np.asarray(over(i, j), bool)
-        for way in (0, 1):
-            count, long = (nv, nu) if way == 0 else (nu, nv)
-            # Two points for each crossing, so that the cane bends between them.
-            s = (np.arange(long)[:, None] + np.array([0.22, 0.78])).ravel()
-            s = np.concatenate([[0.0], s, [float(long)]]) / long
-            up = (top.T if way == 0 else ~top) * 2.0 - 1.0
-            up = np.repeat(up, 2, axis=1)
-            up = np.concatenate([up[:, :1], up, up[:, -1:]], 1)
-            for k in range(count):
-                w = (np.array([gap, 0.3, 0.7, 1 - gap]) + k) / count
-                bow = np.array([-0.55, 0.0, 0.0, -0.55])
-                u, v = np.meshgrid(s, w, indexing="ij")
-                p, n = surface(u, v) if way == 0 else surface(v, u)
-                off = (up[k][:, None] * 0.55 + bow[None]) * thick
-                g = p + n * off[..., None]
-                if way == 0:
-                    g = g[:, ::-1]
-                uv = np.stack(np.broadcast_arrays(w[None] * count * 0.01, s[:, None] * long * 0.01 + k * 0.137), 2)
-                self.sheet(names[way], g, uv)

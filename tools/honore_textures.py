@@ -121,18 +121,11 @@ MATERIALS = {
     "poster_food": {"rough": 0.6, "coat": 0.03, "maps": {"color": "poster_food"}},
     "poster_care": {"rough": 0.6, "coat": 0.03, "maps": {"color": "poster_care"}},
     "shopglass": {"color": (0.03, 0.035, 0.035), "rough": 0.05},
-    "cross_case": {"color": (0.01, 0.03, 0.025), "rough": 0.4},
-    "cross_arm": {"color": (0.005, 0.09, 0.055), "rough": 0.4},
-    "cross": {"color": (0.01, 0.05, 0.01), "rough": 0.4, "glow": (0.3, 4.5, 0.35), "maps": {"glow": "cross"}},
     "sign": {"rough": 0.4, "maps": {"color": "sign"}},
     "meter": {"rough": 0.4, "maps": {"color": "meter"}},
     "pole": {"rough": 0.45, "maps": {"color": "pole"}, "size": 1.0},
     "signback": {"color": (0.27, 0.24, 0.22), "rough": 0.5},
     "noentry": {"color": (0.45, 0.01, 0.015), "rough": 0.4},
-    "cane": {"rough": 0.32, "maps": {"color": "cane"}, "size": 0.12},
-    "binding": {"color": (0.40, 0.36, 0.34), "rough": 0.4},
-    "tie": {"color": (0.02, 0.018, 0.016), "rough": 0.4},
-    "weft": {"color": (0.34, 0.31, 0.27), "rough": 0.38},
     "warp": {"color": (0.012, 0.012, 0.015), "rough": 0.3},
     "tabletop": {"color": (0.008, 0.008, 0.008), "rough": 0.06},
     "rim": {"color": (0.50, 0.49, 0.47), "rough": 0.22, "metal": 1.0},
@@ -484,17 +477,6 @@ def galvanized(save):
     save("galvanized_shine", shine(np.clip(0.52 + 0.06 * streaks + 0.10 * stain, 0.25, 0.9)), "bc7", False)
 
 
-def cane(save):
-    """Rattan with long fibers and darker knots."""
-    rng = np.random.default_rng(17)
-    n = 512
-    fiber = noise(rng, (1, n), 4, 3)[0][None] + 0.5 * np.asarray(Image.fromarray(noise(rng, (64, n), 5, 3)).resize((n, n), Image.BICUBIC))
-    y = np.arange(n) / n
-    knot = np.exp(-(((y - 0.5) / 0.02) ** 2))[:, None]
-    color = np.array([0.34, 0.155, 0.045]) * (1 + 0.16 * fiber - 0.45 * knot + 0.12 * noise(rng, (n, n), 130, 3))[..., None]
-    save("cane", picture(color), "bc7", True)
-
-
 def posters(save):
     w, h = 768, 880
     im = Image.new("RGB", (w, h), (196, 200, 196))
@@ -520,20 +502,6 @@ def posters(save):
     d.ellipse([120, 640, 420, 940], fill=(236, 240, 244))
     d.ellipse([160, 600, 380, 700], fill=(250, 250, 250))
     save("poster_care", im.filter(ImageFilter.GaussianBlur(1)), "bc7", True)
-
-
-def cross(save):
-    """The lamps of the pharmacy's sign, some of which are off."""
-    n, cells = 512, 48
-    y, x = np.mgrid[0:n, 0:n] / n * cells
-    dot = np.clip(1.25 - 2.2 * np.hypot(x % 1 - 0.5, y % 1 - 0.5), 0.05, 1)
-    im = Image.new("L", (cells, cells), 255)
-    d = ImageDraw.Draw(im)
-    for k in range(5):
-        d.line([(12 + k * 6, 30 - k), (15 + k * 6, 25 - k)], fill=30, width=1)
-        d.line([(9 + k * 7, 18 + k % 2), (13 + k * 7, 21)], fill=40, width=1)
-    on = np.asarray(im.resize((n, n), Image.NEAREST)).astype(np.float32) / 255
-    save("cross", picture(np.repeat((dot * on)[..., None], 3, 2)), "bc7", True)
 
 
 def signs(save):
@@ -575,7 +543,7 @@ def papermat(save):
     save("papermat", im, "bc7", True)
 
 
-ALL = (wall, blocks, slate, shutter, arcades, road, granite, walk, anodized, canvas, printed, sweatshirt, plaster, galvanized, cane, posters, cross, signs, papermat)
+ALL = (wall, blocks, slate, shutter, arcades, road, granite, walk, anodized, canvas, printed, sweatshirt, plaster, galvanized, posters, signs, papermat)
 
 
 def make(folder, all_=ALL, only=()):

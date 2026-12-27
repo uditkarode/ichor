@@ -16,10 +16,12 @@ import sys
 
 import numpy as np
 
+import chairs
 import glassware
 import honore_night
 import honore_people
 import honore_textures
+import pharmacy
 from pack import Gltf, tangents
 from honore_people import EYE, FOV, PITCH, ROLL, YAW
 from shapes import Bag, Frame, tilt, turn_y, unit
@@ -45,7 +47,7 @@ s = np.sin(np.radians(-2.66))
 c = np.cos(np.radians(-2.66))
 # Along the front of the café, away from the camera, and out of it towards the street.
 CAFE = Frame((2.45, 0, 0), (s, 0, -c), (-c, 0, -s))
-MATERIALS = honore_night.materials(honore_textures.MATERIALS)
+MATERIALS = honore_night.materials(honore_textures.MATERIALS | chairs.MATERIALS | pharmacy.MATERIALS)
 
 
 def bag():
@@ -513,16 +515,9 @@ def terrace(b):
     b.box("cladding", w, (1.45, 1.52), (0.0, 3.2), (0.02, 0.1), edge=0.004)
     b.box("cladding", w, (1.72, 1.84), (0.0, 3.2), (0.02, 0.1), edge=0.004)
     b.box("shopglass", w, (1.52, 1.72), (0.2, 3.1), (0.02, 0.03), skip="ho")
-    # The green cross of a pharmacy, and the arm that holds it.
     g = Frame((0, 0, -12.1), (1, 0, 0), (0, 0, 1))
-    x, y = -1.13, 4.93
-    r, t = 0.385, 0.165
-    for p0, p1, q0, q1 in ((-r, r, -t, t), (-t, t, t, r), (-t, t, -r, -t)):
-        b.box("cross_case", g, (x + p0, x + p1), (y + q0, y + q1), (-0.09, 0.05), edge=0.004)
-    i = 0.045
-    for p0, p1, q0, q1 in ((-r + i, r - i, -t + i, t - i), (-t + i, t - i, t - i, r - i), (-t + i, t - i, -r + i, -t + i)):
-        b.box("cross", g, (x + p0, x + p1), (y + q0, y + q1), (0.05, 0.056), skip="aAhHo", uv=lambda u, v, z: np.stack([(u - x) / (2 * r) + 0.5, 0.5 - (v - y) / (2 * r)], 1))
-    b.box("cross_arm", g, (x + r, -0.43), (y - 0.14, y + 0.12), (-0.07, 0.03), edge=0.004)
+    x, y = -1.145, 4.955
+    pharmacy.cross(b, g, (x, y), -0.43)
     # A purple sign farther up the street.
     n = Frame((-2.22, 0, -24.0), (1, 0, 0), (0, 0, 1))
     b.box("sign", n, (0, 0.95), (3.02, 3.66), (-0.04, 0.0), uv=lambda u, v, z: np.stack([u / 0.95, 1 - (v - 3.02) / 0.8], 1))
@@ -544,7 +539,7 @@ def terrace(b):
         p = w.at(rng.uniform(-0.24, 0.1), rng.uniform(5.64, 5.95), rng.uniform(0.0, 0.24))
         d, u = unit(rng.normal(size=3)) * 0.03, unit(rng.normal(size=3)) * 0.025
         b.quad("petal" if rng.random() < 0.25 else "leaf", p - d - u, p + d - u, p + d + u, p - d + u)
-    b.tube("cable", [(x, y + r, -12.12), (x + 0.4, y + 0.85, -12.2), (-0.44, 6.15, -12.3)], 0.005, 5)
+    b.tube("cable", [(x, y + pharmacy.HALF, -12.14), (x + 0.4, y + 0.85, -12.2), (-0.44, 6.15, -12.3)], 0.005, 5)
     # A machine for parking tickets.
     k = Frame((-0.62, 0, -13.7), (1, 0, 0), (0, 0, 1))
     b.box("meter", k, (0, 0.32), (0, 1.78), (-0.2, 0), edge=0.012, uv=lambda u, v, z: np.stack([u / 0.32, 1 - v / 1.78], 1))
@@ -590,114 +585,6 @@ def lantern(b, x, z, side):
 # --- What stands on the terrace
 
 
-def zigzag(period, run=3):
-    """Canes that go over and under `run` others, one farther in each row, and turn back every `period`."""
-
-    def over(i, j):
-        k = np.abs((i % (2 * period)) - period)
-        return ((k + j) % (2 * run)) < run
-
-    return over
-
-
-def chair_model():
-    """A bistro chair of rattan canes, whose seat and back are woven in a zigzag of black and white. It faces -z."""
-    b = Bag()
-    wide, deep, seat = 0.43, 0.41, 0.46
-    lean = np.radians(13)
-
-    def back(u, v):
-        """The plane of the back: u from the left to the right, v from the seat up."""
-        u, v = np.broadcast_arrays(np.asarray(u, float), v)
-        return np.stack([u, seat + v * np.cos(lean), 0.17 + 0.045 * (u / 0.2) ** 2 * -1 + v * np.sin(lean)], -1)
-
-    # The outer cane is one arch from one foot to the other.
-    t = np.linspace(0, 1, 41)
-
-    def arch(half, height, square=2.6):
-        a = np.pi * (1 - t)
-        x = half * np.sign(np.cos(a)) * np.abs(np.cos(a)) ** (2 / square)
-        y = height * np.abs(np.sin(a)) ** (2 / square)
-        return x, y
-
-    x, y = arch(0.205, 0.49)
-    line = back(x, y)
-    legs = [np.array([s * 0.19, 0.0, 0.25]) for s in (-1, 1)]
-    outer = np.concatenate([[legs[0], legs[0] * 0.5 + line[0] * 0.5 + (0, 0, -0.008)], line, [legs[1] * 0.5 + line[-1] * 0.5 + (0, 0, -0.008), legs[1]]])
-    b.tube("cane", outer, 0.0145, 12)
-    x, y = arch(0.172, 0.455)
-    inner = back(x, y)
-    b.tube("binding", inner - (0, 0, 0.004), 0.0095, 10)
-    x, y = arch(0.158, 0.44)
-    b.tube("binding", back(x, y) - (0, 0, 0.004), 0.007, 8)
-
-    def panel(u, v):
-        uu, vv = u * 2 - 1, v
-        h = 0.43 * vv
-        half = 0.155 * np.clip(1 - np.clip((h - 0.27) / 0.17, 0, 1) ** 2.6, 0, 1) ** (1 / 2.6) + 0.002
-        p = back(uu * half, h + 0.01)
-        n = np.broadcast_to([0, np.sin(lean), -np.cos(lean)], p.shape)
-        return p, n
-
-    b.weave(("weft", "warp"), panel, (30, 40), zigzag(7, 2), 0.0021)
-    # The seat: a rounded square with a rim.
-    a = np.linspace(0, 2 * np.pi, 49)
-    k = 3.2
-    ring = lambda r: np.stack([wide / 2 * r * np.sign(np.cos(a)) * np.abs(np.cos(a)) ** (2 / k), np.full_like(a, seat - 0.012), deep / 2 * r * np.sign(np.sin(a)) * np.abs(np.sin(a)) ** (2 / k)], 1)
-    b.tube("cane", ring(1.0)[:-1], 0.013, 10, closed=True)
-    b.tube("binding", ring(1.045)[:-1] + (0, 0.004, 0), 0.0085, 8, closed=True)
-
-    def disc(u, v):
-        x, z = u * 2 - 1, v * 2 - 1
-        half = np.clip(1 - np.abs(z) ** k, 0, 1) ** (1 / k)
-        p = np.stack([x * half * wide / 2 * 0.985, seat + 0.002 - 0.012 * (1 - x * x) * (1 - z * z), z * deep / 2 * 0.985], -1)
-        return p, np.broadcast_to([0.0, 1.0, 0.0], p.shape)
-
-    b.weave(("weft", "warp"), disc, (38, 36), zigzag(9, 2), 0.0021)
-    # Legs, and the bent canes that brace them.
-    for s in (-1, 1):
-        top, foot = np.array([s * 0.17, seat - 0.02, -0.165]), np.array([s * 0.185, 0.0, -0.19])
-        b.tube("cane", [foot, top], 0.0145, 12)
-        for y in (0.30, 0.31, 0.32, 0.33):
-            b.tube("tie", [foot + (top - foot) * y / seat + (0.0155 * np.cos(q), 0, 0.0155 * np.sin(q)) for q in np.linspace(0, 2 * np.pi, 12)[:-1]], 0.0028, 5, closed=True)
-        q = np.linspace(0, 1, 15)[:, None]
-        rear = np.array([s * 0.19, 0.2, 0.225])
-        front = np.array([s * 0.18, 0.2, -0.18])
-        b.tube("cane", front + (rear - front) * q + np.sin(np.pi * q) * (0, 0.19, 0), 0.0095, 8)
-    q = np.linspace(0, 1, 15)[:, None]
-    for z in (-0.18, 0.225):
-        l, r = np.array([-0.18, 0.2, z]), np.array([0.18, 0.2, z])
-        b.tube("cane", l + (r - l) * q + np.sin(np.pi * q) * (0, 0.19, 0), 0.0095, 8)
-    return b
-
-
-def stool_model():
-    """The same without a back, and round."""
-    b = Bag()
-    seat, r = 0.46, 0.185
-    a = np.linspace(0, 2 * np.pi, 49)[:-1]
-    b.tube("cane", np.stack([r * np.cos(a), np.full_like(a, seat - 0.014), r * np.sin(a)], 1), 0.013, 10, closed=True)
-    b.tube("binding", np.stack([(r + 0.008) * np.cos(a), np.full_like(a, seat - 0.006), (r + 0.008) * np.sin(a)], 1), 0.0095, 8, closed=True)
-
-    def disc(u, v):
-        x, z = u * 2 - 1, v * 2 - 1
-        half = np.sqrt(np.clip(1 - z * z, 0, 1))
-        p = np.stack([x * half * r * 0.99, seat + 0.003 - 0.008 * (1 - x * x) * (1 - z * z), z * r * 0.99], -1)
-        return p, np.broadcast_to([0.0, 1.0, 0.0], p.shape)
-
-    b.weave(("weft", "warp"), disc, (34, 34), zigzag(8, 2), 0.0021)
-    q = np.linspace(0, 1, 15)[:, None]
-    feet = [np.array([sx * 0.145, 0, sz * 0.145]) for sx, sz in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
-    for i, p in enumerate(feet):
-        top = p * 0.86 + (0, seat - 0.02, 0)
-        b.tube("cane", [p, top], 0.0145, 12)
-        for y in (0.30, 0.31, 0.32, 0.33):
-            b.tube("tie", [p + (top - p) * y / seat + (0.0155 * np.cos(t), 0, 0.0155 * np.sin(t)) for t in np.linspace(0, 2 * np.pi, 12)[:-1]], 0.0028, 5, closed=True)
-        o = feet[(i + 1) % 4]
-        b.tube("cane", p * 0.95 + (0, 0.2, 0) + (o - p) * 0.95 * q + np.sin(np.pi * q) * (0, 0.19, 0), 0.0095, 8)
-    return b
-
-
 def table_model():
     """A round table: a black top in a rim of steel on a foot of iron."""
     b = Bag()
@@ -734,25 +621,32 @@ def mat_model():
 TABLES = [(1.28, -3.90), (-0.74, -2.80), (-0.72, -4.50), (1.06, -5.20), (0.86, -8.35), (-0.78, -5.98), (1.40, -6.45)]
 
 # Chairs that nobody sits on, and stools: x, z and where they face, clockwise from the street.
-CHAIRS = [(0.74, -1.69, 4), (0.10, -7.6, -80), (1.6, -8.3, -90), (-1.3, -7.6, 85)]
+CHAIRS = [(0.69, -1.58, -2), (0.10, -7.6, -80), (1.6, -8.3, -90), (-1.3, -7.6, 85)]
 STOOLS = [(1.04, -3.52), (-0.98, -2.62), (0.47, -7.0), (0.55, -7.7)]
 
 
-def chairs():
+# Guests whose chair stands otherwise than straight below them.
+SEATS = {"hood": (-0.394, -2.183, -37.6)}
+
+
+def places():
+    """Where the chairs are and which way they face."""
     for p in honore_people.PLACED:
         if p["seat"] > 0:
             a = np.radians(p["heading"])
-            yield p["at"][0] + 0.02 * np.sin(a), p["at"][1] - 0.02 * np.cos(a), p["heading"]
+            yield SEATS.get(p["name"], (p["at"][0] + 0.02 * np.sin(a), p["at"][1] - 0.02 * np.cos(a), p["heading"]))
     yield from CHAIRS
 
 
 def furniture(s):
     for x, z in TABLES:
         s.add("table", table_model, (x, 0, z), 20)
-    for x, z, turn in chairs():
-        s.add("chair", chair_model, (x, 0, z), turn)
+    for i, (x, z, turn) in enumerate(places()):
+        kind = 0 if (x, z, turn) == CHAIRS[0] else (i + 1) % chairs.KINDS
+        s.add(f"chair_{kind}", lambda: chairs.chair(kind), (x, 0, z), turn)
     for i, (x, z) in enumerate(STOOLS):
-        s.add("stool", stool_model, (x, 0, z), 17 + 31 * i)
+        kind = i % chairs.STOOLS
+        s.add(f"stool_{kind}", lambda: chairs.stool(kind), (x, 0, z), 17 + 31 * i)
     y = 0.7315
     for x, z, turn in ((1.30, -3.80, 10), (1.27, -4.05, 190), (1.12, -5.12, 100), (-0.70, -4.45, 80)):
         s.add("mat", mat_model, (x, y, z), turn)
@@ -1063,7 +957,7 @@ class Scene:
 
 def main():
     if "plain" not in sys.argv:
-        honore_textures.make(OUT / "textures", (*honore_textures.ALL, *honore_night.ALL))
+        honore_textures.make(OUT / "textures", (*honore_textures.ALL, *honore_night.ALL, *chairs.ALL, *pharmacy.ALL))
         honore_people.make(OUT / "people")
     s = Scene()
     for name, make in (("long_house", long_house), ("houses", other_houses), ("ground", ground), ("cafe", cafe_front), ("awning", awning), ("terrace", terrace), ("signs", sign_pole), ("bus", bus), ("bicycle", bicycle)):
