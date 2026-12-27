@@ -578,6 +578,12 @@ def painted(light, where, shade, color):
     return light * (1 - share) + share * shade[..., None] * np.array(color, np.float32)
 
 
+def flecks(wide, much):
+    """Yarn that is spun out of lighter and darker fibers."""
+    a = ndimage.gaussian_filter(np.random.default_rng(1).normal(size=(wide, wide)).astype(np.float32), (1.1, 2.0))
+    return np.clip(1 + much * a / a.std(), 0.5, 1.6)
+
+
 # How far below the neck's joint the middle of a print is, in meters.
 PRINT = 0.23
 UPPER = TRUNK + ("Neck", "L UpperArm", "R UpperArm", "L Forearm", "R Forearm")
@@ -591,7 +597,7 @@ def gray_jacket(b, light):
     jacket = green | (without_gaps(green, 42) & cloth(b, UPPER))
     grain = ndimage.gaussian_filter(np.random.default_rng(0).normal(size=lum.shape).astype(np.float32), 1.0)
     shade = np.where(jacket & ~green, soft(lum, green, 24) * (1 + 0.5 * grain), lum) / np.median(lum[green])
-    return painted(light, jacket, np.clip(shade, 0.2, 2.2) ** 0.8, (0.036, 0.033, 0.039))
+    return painted(light, jacket, np.clip(shade, 0.2, 2.2) ** 0.8 * flecks(WIDE, 0.12), (0.036, 0.033, 0.039))
 
 
 def black_top(b, light):
@@ -647,7 +653,7 @@ def gray_hoodie(b, light):
     lum, all_ = light.mean(2), cloth(b, UPPER + ("L Thigh", "R Thigh", "L Calf", "R Calf"))
     shade = np.clip(lum / np.median(lum[all_]), 0.4, 2.0)
     light = painted(light, all_, shade**0.6, (0.014, 0.014, 0.016))
-    return painted(light, b.drawn(hood(b), WIDE, 6)[0] > 0.5, shade**0.5, (0.27, 0.27, 0.29))
+    return painted(light, b.drawn(hood(b), WIDE, 6)[0] > 0.5, shade**0.5 * flecks(WIDE, 0.2), (0.27, 0.27, 0.29))
 
 
 def slate_shirt(b, light):
