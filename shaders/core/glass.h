@@ -97,19 +97,18 @@ float3 coat_direction(Surface s, float3 dir, float3 n, float2 u) {
 // What a ray shows that goes through glass: its light, and the colors of what it meets for the denoiser.
 struct GlassView { float3 light, diffuse, specular; };
 
-// Light that a surface sends back along a ray, with what is known of the light around it. Leaves and thin cloth get it from both
-// of their sides: an image as clear as this one shows it when one of them is left to chance.
+// Light that a surface sends back along a ray, with what is known of the light around it.
 float3 light_off(FRAME, Bounce s, float3 dir, float t, INOUT(uint) rng) {
     float3 light = s.glow;
-    int sides = max3(s.through) > 0.0f ? 2 : 1;
-    for (int i = 0; i < sides; i++) {
-        if (i == 1) turn_over(s);
+    bool thin = is_thin(s);
+    for (int side = 0; ; side++) {
         float3 all, sunless, sun;
         if (cache_light(F, s.p, s.ng, t, rng, all, sunless)) sun = sun_shadowed(F, s.p, s.n, s.ng, rng);
         else sunless = explore(F, s.p, s.ng, rng, sun);
         light += sent_back(F, s, dir, sunless, sun);
+        if (!thin || side == 1) return light;
+        turn_over(s);
     }
-    return light;
 }
 
 // Light along a ray that a surface mirrors. `sun` says whether that shows the sun, too.

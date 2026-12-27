@@ -14,18 +14,18 @@ struct Bounce {
 
 float3 matte(float3 diffuse, float3 f0) { return min(diffuse + f0 * 0.8f, float3(0.95f)); }
 
-// Turns a leaf or thin cloth around: what it gives back of the light on its other side is what gets through.
+// Leaves and thin cloth give back light from both sides.
+bool is_thin(Bounce s) { return max3(s.through) > 0.0f; }
+// Turns a surface to its other side: `ng` and `n` are on the side whose light is asked for from then on.
 void turn_over(INOUT(Bounce) s) {
     s.ng = -s.ng;
     s.n = -s.n;
     s.white = s.diffuse = s.through;
     s.f0 = float3(0.0f);
 }
-
-// Leaves and thin cloth give back light from both sides. One of them is picked, which counts twice, and the surface turns to
-// it: `ng` and `n` are on the side whose light is asked for from then on.
+// Picks one of the sides, which counts twice.
 void pick_side(INOUT(Bounce) s, INOUT(uint) rng) {
-    if (max3(s.through) <= 0.0f) return;
+    if (!is_thin(s)) return;
     if (random(rng) < 0.5f) turn_over(s);
     s.white *= 2.0f;
     s.diffuse *= 2.0f;
