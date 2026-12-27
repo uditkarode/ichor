@@ -102,7 +102,7 @@ KERNEL(primary) {
             continue;
         }
         age(F, s, true);
-        soak(F, s);
+        soak(F, s, h.instance < F.first_mover);
         found = true;
         float3 seen = s.n, f0 = s.f0;
         float rough = s.roughness;
@@ -129,7 +129,7 @@ KERNEL(primary) {
             F.entries[at] = o;
             x.ng = pack_direction(skin_normal(s));
         }
-        x.diffuse = pack_color(s.diffuse, float((s.flags & PIXEL_FLAGS) | (moved ? PIXEL_MOVED : 0u)) / 255.0f);
+        x.diffuse = pack_color(s.diffuse, float((s.flags & PIXEL_FLAGS) | (moved ? PIXEL_MOVED : 0u) | ((s.flags & SURFACE_MATTE) != 0u ? PIXEL_MATTE : 0u)) / 255.0f);
         x.f0 = pack_color(s.f0, s.roughness);
         base += through * s.emissive;
         if (is_mirror(F, x)) {

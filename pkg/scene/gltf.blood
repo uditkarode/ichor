@@ -159,6 +159,7 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
     if m.alpha_mode == "MASK" && is_foliage(m.name) { out.flags |= MATERIAL_FOLIAGE }
     if m.alpha_mode == "OPAQUE" && is_wall(m.name) { out.flags |= MATERIAL_WALL }
     if m.alpha_mode != "BLEND" && is_ground(m.name) { out.flags |= MATERIAL_GROUND }
+    if is_paint(m.name) { out.flags |= MATERIAL_PAINT }
     out.normal_texture = use_texture(mut s, g, dir, m.normal, false)
     out.emissive_texture = use_texture(mut s, g, dir, m.emissive_texture, true)
     if m.extras is .Some(e) {
@@ -213,6 +214,7 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
         out.base = warm_stone(out.base)
         out.roughness = std.f32.max(out.roughness, 0.8)
     }
+    if is_bare_wood(m.name) { out.roughness = std.f32.max(out.roughness, 0.5) }
     if out.flags & MATERIAL_FOLIAGE != 0 {
         // Even the darkest leaves reflect a few hundredths of the light. The wax on them shines, but it is no mirror.
         out.base = out.base.max(math.Vec3.splat(DARKEST_LEAF))

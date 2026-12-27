@@ -9,7 +9,7 @@ priv fn put_place(mut j: std.json.Writer, at: math.Vec3) {
 
 /// Pixels of the display for each pixel of a picture that was saved `wide` pixels wide.
 priv fn Session.scale_of(s: Session, w: Words) -> f32 fails { Refused } {
-    let wide = w.count("wide", 0, WIDEST)?
+    let wide = s.wide_of(w)?
     if wide == 0 || wide >= s.r.settings.width.to_u64() { 1.0 } else { s.r.settings.width.to_f32() / wide.to_f32() }
 }
 

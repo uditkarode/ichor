@@ -972,8 +972,8 @@ class Scene:
             self.models[name] = self.borrow(model, paint)
         self.node(name, self.models[name], at, turn, size)
 
-    def borrow(self, model, paint):
-        folder = ROOT / "assets/props" / model
+    def borrow(self, model, paint, kind="props"):
+        folder = ROOT / "assets" / kind / model
         g = json.loads((folder / f"{model}.gltf").read_text())
         data = (folder / g["buffers"][0]["uri"]).read_bytes()
         mine = self.g.g
@@ -984,7 +984,7 @@ class Scene:
         mine["bufferViews"] += [v | {"byteOffset": v.get("byteOffset", 0) + start} for v in g["bufferViews"]]
         mine["accessors"] += [a | {"bufferView": a["bufferView"] + views} for a in g["accessors"]]
         for x in g.get("textures", []):
-            mine["images"].append({"uri": f"../props/{model}/" + g["images"][x["extensions"]["MSFT_texture_dds"]["source"]]["uri"]})
+            mine["images"].append({"uri": f"../{kind}/{model}/" + g["images"][x["extensions"]["MSFT_texture_dds"]["source"]]["uri"]})
             mine["textures"].append({"extensions": {"MSFT_texture_dds": {"source": len(mine["images"]) - 1}}})
         for m in g["materials"]:
             m = json.loads(json.dumps(m))
@@ -992,6 +992,8 @@ class Scene:
             for holder, key in ((pbr, "baseColorTexture"), (pbr, "metallicRoughnessTexture"), (m, "normalTexture"), (m, "emissiveTexture")):
                 if key in holder:
                     holder[key]["index"] += images
+            if "gloss" in m.get("extras", {}):
+                m["extras"]["gloss"]["index"] += images
             for key, x in paint.items():
                 if m["name"].endswith(key):
                     pbr["baseColorFactor"] = [*x.get("color", pbr["baseColorFactor"][:3]), 1.0]
@@ -1021,6 +1023,10 @@ class Scene:
             extras = {"person": p["figure"], "clip": p["clip"], "time": p.get("time", 0.0), "pace": p.get("pace", 0.0), "seat": p.get("seat", 0.0), "dye": list(p["dye"]), "keeps": p["keeps"], "hair": list(p["hair"])}
             self.g.g["nodes"].append({"name": p["name"], "translation": [p["at"][0], 0.0, p["at"][1]], "rotation": [0.0, float(np.sin(a)), 0.0, float(np.cos(a))], "extras": extras})
 
+    def scans(self):
+        for name, (x, z), heading in honore_people.SCANNED:
+            self.node(name, self.borrow(name, {}, "scans"), (x, 0, z), heading)
+
     def save(self):
         OUT.mkdir(parents=True, exist_ok=True)
         extras = {"settings": [{"name": k, "value": v} for k, v in SETTINGS.items()]}
@@ -1042,6 +1048,7 @@ def main():
     furniture(s)
     s.camera()
     s.people()
+    s.scans()
     s.save()
 
 
