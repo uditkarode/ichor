@@ -48,7 +48,7 @@ KERNEL(shade) {
         if (is_mirror(F, x) && F.light_count > 0u) light += lamps_in_mirror(F, x, v, rng);
         paths = light;
         float3 sun = sun_at(F, x.p);
-        if (max3(sun) > 0.0f) {
+        if (shows(F, sun)) {
             Brdf m = whole_brdf(x, v);
             float3 d = sun_sample(F, random2(rng));
             float pdf;
