@@ -128,6 +128,60 @@ def skin_mask(img, tone, allowed, face, hands):
     return np.clip(ndimage.gaussian_filter(m, 2.0), 0, 1)
 
 
+def facing(nor, uv, faces, size):
+    """The normals of a mesh as a picture in the layout of its texture."""
+    k = (np.arange(24) + 0.5) / 24
+    a, b = (c[np.add.outer(k, k) < 1] for c in np.meshgrid(k, k))
+    w = np.stack([1 - a - b, a, b], 1)
+    at = np.clip((np.einsum("kc,fcd->fkd", w, uv[faces]).reshape(-1, 2) * size).astype(int), 0, size - 1)
+    out = np.zeros((size, size, 3), np.float32)
+    np.add.at(out, (at[:, 1], at[:, 0]), np.einsum("kc,fcd->fkd", w, nor[faces]).reshape(-1, 3))
+    near = ndimage.distance_transform_edt(~out.any(2), return_distances=False, return_indices=True)
+    out = ndimage.gaussian_filter(out[near[0], near[1]] / np.maximum(np.linalg.norm(out[near[0], near[1]], axis=2, keepdims=True), 1e-6), (6, 6, 0))
+    return out / np.maximum(np.linalg.norm(out, axis=2, keepdims=True), 1e-6)
+
+
+def unlit(img, skin, normals):
+    """Takes the light out of skin that is painted into its color: the part of its brightness that goes with the way it faces,
+    as nine spherical harmonics (Ramamoorthi and Hanrahan 2001)."""
+    c, small = linear(img), (normals.shape[1], normals.shape[0])
+    lum = np.log(np.asarray(Image.fromarray(c.mean(2)).resize(small, Image.BOX)) + 0.004)
+    m = np.asarray(Image.fromarray(skin.astype(np.float32)).resize(small, Image.BOX)) > 0.95
+    x, y, z = np.moveaxis(normals, 2, 0)
+    ways = np.stack([np.ones_like(x), x, y, z, x * y, y * z, x * z, x * x - y * y, 3 * z * z - 1], 2)
+    a, b, w = ways[m], lum[m], np.ones(m.sum())
+    for _ in range(12):
+        # Lips, brows and freckles are far off, and count little.
+        k = np.linalg.solve((a * w[:, None]).T @ a + np.eye(9) * 1e-3 * len(a), (a * w[:, None]).T @ b)
+        w = 1 / (1 + ((b - a @ k) / 0.12) ** 2)
+    light = ways @ k
+    light = 0.7 * np.clip(light - np.median(light[m]), -0.35, 0.35)
+    light = np.asarray(Image.fromarray(light.astype(np.float32)).resize(img.size, Image.BICUBIC)) * ndimage.gaussian_filter(skin, 12)
+    return Image.fromarray((np.clip(c * np.exp(-light)[..., None], 0, 1) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8))
+
+
+# Where the eye is in the textures of heads, as shares of their size: its middle, and where to stop changing it.
+EYE, EYE_WIDE = np.array([0.2637, 0.9325]), 0.045
+
+
+def clear_eyes(img):
+    """Paints over the windows and lashes that are mirrored in the photographed eye, with the clean part below its middle."""
+    a, size = np.asarray(img).astype(np.float32), img.width
+    r = int(EYE_WIDE * size)
+    cx, cy = (EYE * size).round().astype(int)
+    y, x = np.mgrid[-r : r + 1, -r : r + 1]
+    far, turn = np.hypot(x, y), np.degrees(np.arctan2(x, y))
+    turn = np.mod(turn + 60, 240)
+    turn = np.radians(np.where(turn < 120, turn - 60, 180 - turn))
+    at = [cy + far * np.cos(turn), cx + far * np.sin(turn)]
+    clean = np.dstack([ndimage.map_coordinates(a[..., k], at, order=1) for k in range(3)])
+    much = np.clip((r - far) / (0.3 * r), 0, 1)[..., None]
+    out = a.copy()
+    part = out[cy - r : cy + r + 1, cx - r : cx + r + 1]
+    part += (clean - part) * much
+    return Image.fromarray((out + 0.5).astype(np.uint8))
+
+
 def hanging(pos, uv, faces, size):
     """Which way hair that hangs down would run in the texture, as `strands` gives it, and where the texture is in use."""
     out = [Image.new("F", (size, size), 0.0) for _ in range(3)]
@@ -326,6 +380,8 @@ def person(name, files):
 
             rgb = color.convert("RGB").resize((size, size), Image.LANCZOS)
             mask = skin_mask(rgb, tone, region(bare), region(of_face), region(of_hands))
+            if is_head:
+                rgb = clear_eyes(unlit(rgb, mask, facing(nor, uv, picked, size // 4)))
             textures["base"] = texture(rgb, label + "_color", "bc7", True)
             if (n := picture(m, "NormalMap")) is not None:
                 n = n.convert("RGB").resize((size, size), Image.LANCZOS)
