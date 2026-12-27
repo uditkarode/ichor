@@ -9,7 +9,8 @@ priv const HEAD_RADIUS: f32 = 0.0875
 priv const LINE: u64 = 32768
 pub const BLOCK: u64 = 256
 priv const WAYS: u64 = 5
-priv const QUIET: f32 = 3.0e-7
+/// Echoes with less than this share of the loudest way are left out.
+priv const MASKED: f32 = 0.01
 
 /// One way of a sound into both ears. Delays are in samples.
 @derive(Copy) priv struct Leg {
@@ -34,8 +35,9 @@ pub struct Voice {
     priv send: simd<f32, 4> = even(0.0)
     priv send_state: simd<f32, 4> = even(0.0)
     priv send_delay: f32 = 2.0
-    /// Samples since its sound ended.
+    /// Samples since its sound ended, and the ones that the last of it needs to arrive.
     priv ended: u64 = 0
+    priv under_way: u64 = 0
     /// The energy that reached the ears, for `Mixer.hearing`.
     priv heard: f64 = 0.0
 }
@@ -241,11 +243,16 @@ priv fn Voice.render(mut v: Voice, at: math.Vec3, h: Head, right_: math.Vec3, a:
         let far = std.f32.max(d.length(), 0.05)
         arrivals[0] = Arrival { toward: d.scale(1.0 / far), far, gain: scaled(std.simd.f32x4.sqrt(through_air(far)), 1.0 / std.f32.max(far, 0.5)) }
     }
+    let most: f32 = 0.0
+    for k in 0..WAYS { most = std.f32.max(most, loudest(arrivals[k].gain)) }
     let sum: f32 = 0.0
+    let longest: f32 = 0.0
     for k in 0..WAYS {
+        if loudest(arrivals[k].gain) < most * MASKED { arrivals[k].gain = even(0.0) }
         let next = leg_of(arrivals[k], h, right_)
         let w = v.ways[k]
         let silent = loudest(arrivals[k].gain) < 1.0e-6 && std.simd.f32x4.reduce_max(std.simd.f32x4.abs(w.leg.left_gain)) < 1.0e-6
+        if !silent { longest = std.f32.max(longest, std.f32.max(next.left, next.right)) }
         if silent {
             w.fresh = true
         } else if w.fresh {
@@ -266,7 +273,7 @@ priv fn Voice.render(mut v: Voice, at: math.Vec3, h: Head, right_: math.Vec3, a:
     // The lingering sound begins a little after the sound itself.
     let send = weights(std.simd.f32x4.sqrt(std.simd.f32x4.div(late, ring)))
     let delay = std.f32.min(arrivals[0].far / SOUND_SPEED * RATE + 300.0, (LINE - BLOCK - 8).to_f32())
-    if (delay - v.send_delay).abs() > JUMP * n.to_f32() { v.send_delay = delay }
+    let jumps = (delay - v.send_delay).abs() > JUMP * n.to_f32()
     let follow = std.simd.f32x4.from_array(FOLLOW)
     let g = v.send
     let dg = scaled(less(send, g), 1.0 / n.to_f32())
@@ -277,13 +284,16 @@ priv fn Voice.render(mut v: Voice, at: math.Vec3, h: Head, right_: math.Vec3, a:
     for i in 0..n {
         g = plus(g, dg)
         d += dd
-        let x = filter(mut state, follow, g, read(v.line, start + i, d))
+        let t = (i + 1).to_f32() / n.to_f32()
+        let y = if jumps { read(v.line, start + i, v.send_delay) * (1.0 - t) + read(v.line, start + i, delay) * t } else { read(v.line, start + i, d) }
+        let x = filter(mut state, follow, g, y)
         sent += x * x
         bus[i] = bus[i] + x
     }
     v.send = send
     v.send_delay = delay
     v.send_state = state
+    v.under_way = std.f32.max(longest, delay).to_u64() + BLOCK
     v.heard += (sum + sent * 2.0 * std.simd.f32x4.reduce_add(ring) * 0.25).to_f64()
 }
 
@@ -421,8 +431,8 @@ pub fn Mixer.render(mut m: Mixer, to: Head, a: Acoustics, mut out: Vec<f32>, fra
             m.voices[k].render(at, h, right, a, ring, mut m.dry[0..n], mut m.bus[0..n], mut m.left[0..n], mut m.right[0..n])
         }
         // Sound that is on its way, and echoes, still arrive after the end.
-        for v in m.voices { if v.ended >= LINE && m.gone.len() < 256 { m.gone.push((v.name.clone(), v.at, v.heard)) } }
-        m.voices.retain({ v => v.ended < LINE })
+        for v in m.voices { if v.ended > v.under_way && m.gone.len() < 256 { m.gone.push((v.name.clone(), v.at, v.heard)) } }
+        m.voices.retain({ v => v.ended <= v.under_way })
         m.linger(n, a.tail, std.f32.clamp(a.side.dot(right), -0.8, 0.8) * 0.6)
         m.breathe(n, a.sky)
         m.counted += n
@@ -438,12 +448,13 @@ priv fn Mixer.master(mut m: Mixer, n: u64, mut out: Vec<f32>) {
     let peak: f32 = 0.0
     for i in 0..n { peak = std.f32.max(peak, std.f32.max(m.left[i].abs(), m.right[i].abs())) }
     let goal = std.f32.min(1.0, 0.9 / std.f32.max(peak * k, 1.0e-9))
-    // Down within this block, and up again over a few hundred milliseconds.
+    // Down within a millisecond, and up again over a few hundred.
     let next = if goal < m.hold { goal } else { m.hold + (goal - m.hold) * 0.02 }
     let from_ = m.hold
     m.hold = next
+    let ramp: f32 = if next < from_ { std.f32.min(48.0, n.to_f32()) } else { n.to_f32() }
     for i in 0..n {
-        let g = k * std.f32.min(from_ + (next - from_) * std.f32.min(i.to_f32() / 48.0, 1.0), 1.0)
+        let g = k * std.f32.min(from_ + (next - from_) * std.f32.min((i + 1).to_f32() / ramp, 1.0), 1.0)
         out.push(std.f32.clamp(m.left[i] * g, -1.0, 1.0))
         out.push(std.f32.clamp(m.right[i] * g, -1.0, 1.0))
     }

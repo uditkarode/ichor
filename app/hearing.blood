@@ -7,8 +7,8 @@ const TRACE_NS: u64 = 600_000
 /// The samples that wait for the speaker, 64 ms. They have to last for the longest frame.
 const AHEAD: u64 = 3072
 const TALKERS: u64 = 6
-/// Knocks that sound at once. The quietest ones are left out.
-const MOST_KNOCKS: u64 = 24
+/// Sounds at once. Of many knocks, the weakest are left out.
+const MOST_SOUNDS: u64 = 40
 
 pub struct Hearing {
     pub mixer: ichor.sound.Mixer
@@ -94,11 +94,13 @@ pub fn surface_at(m: ichor.motion.Motion, at: math.Vec3) -> ichor.sound.Stuff {
 priv fn Hearing.knock(mut h: Hearing, m: ichor.motion.Motion) {
     let now = h.time
     h.struck.retain({ s => now - s.1 < 0.09 })
-    for k in m.knocks {
+    let knocks = m.knocks.clone()
+    knocks.sort_by { a, b => if a.mass * a.speed * a.speed > b.mass * b.speed * b.speed { Ordering.Less } else { Ordering.Greater } }
+    for k in knocks {
         // A thing that rattles strikes in many points at once, which is one sound.
         let again = false
         for s in h.struck { if s.0 == k.body && k.speed < s.2 * 1.6 { again = true } }
-        if again || h.struck.len() >= MOST_KNOCKS { continue }
+        if again || h.mixer.voices.len() >= MOST_SOUNDS { continue }
         h.struck.push((k.body, now, k.speed))
         let stuff = ichor.sound.Stuff.from_index(k.kind.to_u64())
         let against = ichor.sound.Stuff.from_index(k.against.to_u64())

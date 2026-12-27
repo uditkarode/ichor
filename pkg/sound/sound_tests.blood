@@ -188,8 +188,10 @@ test "a wall mirrors a source" {
     assert found
 }
 
-test "the tanks give back the energy that the mixer counts on" {
+test "the tanks give back the energy that the mixer counts on, and fade in time" {
     let m = Mixer.new(3)
+    let blocks: Vec<f32> = []
+    let smooth: f32 = 0.0
     let tail = bands(1.2, 1.2, 1.2, 1.2)
     let sums: [f32; 2] = [0.0; 2]
     let dice = Dice { state: 4 }
@@ -203,11 +205,20 @@ test "the tanks give back the energy that the mixer counts on" {
             put += m.bus[i] * m.bus[i]
         }
         m.linger(BLOCK, tail, 0.0)
+        let now: f32 = 0.0
         for i in 0..BLOCK {
             sums[0] = sums[0] + m.left[i] * m.left[i]
             sums[1] = sums[1] + m.right[i] * m.right[i]
+            now += m.left[i] * m.left[i] + m.right[i] * m.right[i]
         }
+        // Smoothed over a few blocks, since single ones differ by chance.
+        smooth += (now - smooth) * 0.2
+        blocks.push(smooth)
     }
+    // The blocks from 0.2 s to 0.8 s after the noise fade as fast as they were told to.
+    let falls = 10.0 * std.f32.log10(blocks[44] / blocks[156])
+    let seconds = (112 * BLOCK).to_f32() / RATE
+    assert (60.0 * seconds / falls - 1.2).abs() < 0.15
     let want = band(ring_of(tail), 1)
     for ear in 0..2 {
         let got = sums[ear] / put
@@ -285,4 +296,26 @@ test "walking out from behind a wall makes no clicks" {
         i += 2400
     }
     assert worst < 2.0
+}
+
+test "loud moments are held back without grit" {
+    let m = Mixer.new(7)
+    m.town = 0.0
+    m.wind = 0.0
+    let id = m.add("loud", Maker.tone(200.0, 100.0), math.Vec3.new(0.0, 0.0, -1.0))
+    let _ = m.add("soft", Maker.tone(200.0, 80.0), math.Vec3.new(0.0, 0.0, -1.0))
+    let a = Acoustics.new(1)
+    let out: Vec<f32> = []
+    m.render(Head { at: ORIGIN, forward: AHEAD }, a, mut out, 9600)
+    assert peak(out) <= 1.0 && peak(out) > 0.8
+    m.stop(id)
+    out.clear()
+    m.render(Head { at: ORIGIN, forward: AHEAD }, a, mut out, 4800)
+    out.clear()
+    // Only the soft tone is left, and the gain comes back.
+    m.render(Head { at: ORIGIN, forward: AHEAD }, a, mut out, 24000)
+    let step = std.f32.TAU * 200.0 / RATE
+    let bend: f32 = 0.0
+    for i in 1..23999u64 { bend = std.f32.max(bend, (out[i * 2 + 2] - out[i * 2] * 2.0 + out[i * 2 - 2]).abs()) }
+    assert bend < peak(out) * step * step * 1.1
 }
