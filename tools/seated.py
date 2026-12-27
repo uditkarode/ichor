@@ -21,6 +21,7 @@ import sys
 import numpy as np
 from PIL import Image
 from scipy import ndimage, sparse
+from scipy.interpolate import PchipInterpolator
 from scipy.sparse.csgraph import breadth_first_order, connected_components, maximum_flow
 from scipy.sparse.linalg import splu
 from scipy.spatial.transform import Rotation
@@ -29,7 +30,6 @@ import patches
 import poses
 import props
 import scans
-import wear
 from pack import Gltf, load_gltf, tangents, to_dds
 from poses import unit
 from raster import blend, raster
@@ -608,7 +608,7 @@ GUESTS = {
     "green": Guest("HSR0015-Body-032", drops=HANDLE),
     "blond": Guest("HSR0112-Body-065", hold={"R": "Head"}, drops=HANDLE),
     "gray": Guest("HSR0023-Body-042", armpit=0.62, drops=HANDLE),
-    "tank": Guest("HSR0027-Body-053", black_shirt, armpit=0.62, drops=HANDLE, stub=0.03),
+    "tank": Guest("HSR0027-Body-053", black_shirt, armpit=0.62, drops=HANDLE, stub=0.03, glasses=True),
     "specs": Guest("HSR0102-Body-042", gray_top, armpit=0.62, drops=HANDLE),
     "dark": Guest("HSR0042-Body-011", drops=HANDLE),
     "hat": Guest("HSR0015-Body-015", drops=HANDLE),
@@ -617,6 +617,22 @@ GUESTS = {
     "puffer": Guest("HSR0023-Body-017", navy, drops=HANDLE),
     "bun": Guest("HSR0081-Body-020", drops=HANDLE),
 }
+
+
+def shades():
+    """Dark glasses that bend around the face, as points from ear to ear and from the bottom up. The place
+    between the eyes is at 0."""
+    line = np.array([(-0.079, -0.090), (-0.077, -0.040), (-0.072, 0.004), (-0.058, 0.026), (-0.030, 0.036), (0.0, 0.037)])
+    line = np.concatenate([line, line[-2::-1] * (-1, 1)])
+    at = np.linspace(0, 1, len(line))
+    s = np.linspace(0, 1, 81)
+    x, z = (PchipInterpolator(at, line[:, k])(s) for k in (0, 1))
+    front = np.clip((0.068 - np.abs(x)) / 0.012, 0, 1)
+    bridge = np.exp(-((x / 0.009) ** 2))
+    low, high = -0.004 - 0.022 * front * (1 - 0.75 * bridge), 0.006 + 0.012 * front
+    v = np.linspace(0, 1, 7)[:, None]
+    y = low + (high - low) * v
+    return np.stack([np.broadcast_to(x, y.shape), y, z + 0.004 * np.sin(np.pi * v)], 2)
 
 
 def write(b, pos, pose, folder, name, given):
@@ -680,7 +696,7 @@ def write(b, pos, pose, folder, name, given):
     if b.guest.glasses:
         g.g["materials"].append({"name": "shades", "doubleSided": True, "pbrMetallicRoughness": {"baseColorFactor": [0.006, 0.008, 0.016, 1.0], "metallicFactor": 0.0, "roughnessFactor": 0.06}})
         sheet = Bag()
-        sheet.sheet("shades", wear.shades(np.zeros(3)))
+        sheet.sheet("shades", shades())
         at, nor, uv, tris = sheet.merged()["shades"]
         turn = pose.turns["Head"]
         eyes = pose.at["Head"] + turn @ b.bones.turns["Head"].T @ (b.bones.eyes - b.bones.at["Head"])

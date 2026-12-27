@@ -1052,6 +1052,8 @@ class Scene:
     def scans(self):
         for name, (x, z), heading in honore_people.SCANNED:
             self.node(name, self.borrow(name, {}, "scans"), (x, 0, z), heading)
+            # The engine lets them breathe and shift their weight a little.
+            self.g.g["nodes"][-1]["extras"] = {"alive": 1}
 
     def save(self):
         OUT.mkdir(parents=True, exist_ok=True)
