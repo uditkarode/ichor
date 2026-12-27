@@ -74,5 +74,5 @@ KERNEL(lay_shine) {
     float3 light = min(unsqueeze(F, max(from_ycocg(c), float3(0.0f))), float3(60000.0f));
     tex_write(F.mirrored_out, px, float4(light, worth));
     // Fog hides mirror images as it hides what they are on.
-    tex_write(F.linear_both, px, tex_read(F.linear_both, px) + float4(light * (1.0f - tex_clamp(F.overlay, uv).a), 0.0f));
+    tex_write(F.fresh_both, px, tex_read(F.fresh_both, px) + float4(light * (1.0f - tex_clamp(F.overlay, uv).a), 0.0f));
 }

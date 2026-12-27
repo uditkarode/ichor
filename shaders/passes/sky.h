@@ -51,6 +51,8 @@ KERNEL(sky_map) {
         if (down) c += through * sun_transmittance(F, p, sun) * light * (saturate(sun.y) * 0.2f * INV_PI);
     }
     float3 night = float3(0.35f, 0.55f, 1.0f) * mix(1.0f, 0.4f, saturate(d.y)) * F.night;
+    // The air above a city glows with its lamps, most of all near the roofs.
+    night += F.emission * (F.lanterns * 1.2e-5f * (1.0f + 5.0f * exp(-6.0f * saturate(d.y))));
     tex_write(F.sky_out, px, float4(min((c + (down ? 0.3f : 1.0f) * night) * SKY_SCALE, float3(60000.0f)), 1.0f));
 }
 

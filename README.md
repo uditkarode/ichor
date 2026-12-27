@@ -28,7 +28,7 @@ uv run tools/honore.py      # the café, 600 MB
 build/ichor open scene=assets/honore/honore.gltf size=1620x1080
 ```
 
-At night its lamps burn: `build/ichor do set look=night`, or `look=dusk`. `tools/honore_night.py` holds the lamps, the room behind the windows and the lights in the street.
+At night its lamps burn: `build/ichor do set look=night`, or `look=dusk`. `tools/honore_night.py` holds the lamps, the room behind the windows and the lights in the street. `tools/honore_rooms.py` makes the pictures of the rooms and shops that are seen in lit windows.
 
 ## Drive it from a script or an agent
 
