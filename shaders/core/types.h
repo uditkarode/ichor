@@ -93,6 +93,9 @@ struct Alias { float keep; uint other; float pdf; float other_pdf; };
 struct Ray { float3 origin; float3 dir; float t_min; float t_max; };
 struct Hit { uint instance; uint primitive; float2 bary; float t; };
 
+// What a camera ray meets first. `instance` is NO_HIT for the sky.
+struct Seen { uint instance, primitive; packed_float3 bary_t; };
+
 // What one frame leaves for the next.
 struct State {
     // Sunlight as it arrives at the ground.
@@ -173,8 +176,9 @@ struct CellSum { uint r, g, b, sr, sg, sb, count, pad; };
 #define LIST_PANES 1u
 #define LIST_PATHS 2u
 #define LIST_LOOK 3u
+#define LIST_LAMPS 4u
 // The last one has room for each pixel twice.
-#define LIST_SHARE 4u
+#define LIST_SHARE 5u
 struct List { uint count, groups, one, also_one; };
 
 // The pixel of the last frame whose path a pixel takes over, and whether the way is open: to its path from here, and to the

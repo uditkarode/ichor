@@ -13,13 +13,36 @@ KERNEL_LINE(size_list) {
 // Drops the last frame's surfaces, so that no pixel takes a path from there.
 KERNEL_LINE(forget_pixels) { F.surfaces_before[px.x].t = -1.0f; }
 
-KERNEL(primary) {
-    uint rng = random_seed(px, F.frame, 11u), at = pixel_index(F, px);
+Ray camera_ray(FRAME, uint2 px) {
     Ray r;
     r.origin = F.camera_position;
     r.dir = camera_direction(F, float2(px) + 0.5f + F.jitter, F.size);
     r.t_min = 0.0f;
     r.t_max = 1e6f;
+    return r;
+}
+
+#define MASK_CAMERA (MASK_SOLID | MASK_GLASS | MASK_HOLES | MASK_DECAL)
+
+KERNEL(see) {
+    uint rng = random_seed(px, F.frame, 10u);
+    Hit h;
+    Seen s;
+    s.instance = NO_HIT;
+    s.primitive = 0u;
+    s.bary_t = float3(0.0f);
+    if (trace_closest(F, camera_ray(F, px), MASK_CAMERA, rng, h)) {
+        s.instance = h.instance;
+        s.primitive = h.primitive;
+        s.bary_t = float3(h.bary, h.t);
+    }
+    F.seen[pixel_index(F, px)] = s;
+}
+
+KERNEL(primary) {
+    uint rng = random_seed(px, F.frame, 11u), at = pixel_index(F, px);
+    Ray r = camera_ray(F, px);
+    Seen first = F.seen[at];
     float3 through = float3(1.0f), base = float3(0.0f);
     Pixel x;
     x.p = r.dir;
@@ -33,7 +56,11 @@ KERNEL(primary) {
     float3 was = float3(0.0f);
     for (int pane = 0; pane < 5; pane++) {
         Hit h;
-        if (!trace_closest(F, r, MASK_SOLID | MASK_GLASS | MASK_HOLES | MASK_DECAL, rng, h)) break;
+        h.instance = first.instance;
+        h.primitive = first.primitive;
+        h.bary = float3(first.bary_t).xy;
+        h.t = float3(first.bary_t).z;
+        if (pane == 0 ? h.instance == NO_HIT : !trace_closest(F, r, MASK_CAMERA, rng, h)) break;
         Surface s = load_surface(F, h, r.dir, pixel_footprint(F, r.dir, hit_normal(F, h), h.t + gone));
         if ((s.flags & MATERIAL_GLASS) != 0u) {
             float one = fresnel_dielectric(saturate(-dot(s.n, r.dir)), 1.5f), both = 2.0f * one / (1.0f + one);
