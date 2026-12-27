@@ -7,13 +7,68 @@
 | The street | [niagara_bistro](https://github.com/zeux/niagara_bistro), an edit of NVIDIA's [rtxdi-assets](https://github.com/NVIDIAGameWorks/rtxdi-assets), after [Amazon Lumberyard Bistro](https://developer.nvidia.com/orca/amazon-lumberyard-bistro) in the Open Research Content Archive | MIT; the original is CC-BY 4.0 |
 | The people and their motion | [Microsoft Rocketbox](https://github.com/microsoft/Microsoft-Rocketbox) | MIT |
 
+## Things in the street
+
+`tools/props.py` downloads these models, takes away triangles, makes their pictures smaller and compresses them. It repaints `car_dark`, gives the cars other number plates, and leaves out parts of some scenes.
+The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come from Sketchfab by way of [Objaverse](https://huggingface.co/datasets/allenai/objaverse).
+
+| Prop | From | License |
+|---|---|---|
+| `fallen_a`, `fallen_b` | [Leaf Set 028](https://ambientcg.com/a/LeafSet028) by ambientCG | CC0 |
+| `knife`, `fork`, `spoon` | [Cutlery](https://sketchfab.com/3d-models/33c02fde9da04482b227b07c6e9aa91b) by 3DDomino | CC BY 4.0 |
+| `espresso` | [Coffee cup](https://sketchfab.com/3d-models/b00505c3fc5b488da2ec1aa7bcfc2bc0) by broccoletto | CC BY 4.0 |
+| `cappuccino` | [Coffee Cup](https://sketchfab.com/3d-models/88be308975644de6b6d188915294f5c2) by simonustal | CC BY 4.0 |
+| `vienna_coffee` | [Vienna coffee with Chantilly](https://sketchfab.com/3d-models/cd87fcf156eb4379b3f57e738d82d4f3) by alban | CC BY 4.0 |
+| `pizza` | [Pizza](https://sketchfab.com/3d-models/40d50989fec1460f8838b608d999ccd0) by rigsters | CC BY 4.0 |
+| `salad` | [Salad plate](https://sketchfab.com/3d-models/e2a3f48382574bfba83e1ae8ba52860a) by alban | CC BY 4.0 |
+| `burger` | [Home made burger by T & Q](https://sketchfab.com/3d-models/1c6f76f53e8a4f8ba29de91630e4cadc) by alban | CC BY 4.0 |
+| `quiche` | [Quiche Kake](https://sketchfab.com/3d-models/72265e59796a408b898456305da92b3f) by topfrank2013 | CC BY 4.0 |
+| `sandwich` | [Chicken Sandwich](https://sketchfab.com/3d-models/206269c3186c48ababd247d017a9fca6) by sdimaging | CC BY 4.0 |
+| `steak` | [Florence Steak - Fiorentina bistecca](https://sketchfab.com/3d-models/969285ae788c41cd914387cecf088708) by shahriyarshahrabi | CC BY 4.0 |
+| `oysters` | [Oysters](https://sketchfab.com/3d-models/4256cb215da54681bc63b2742be119be) by alban | CC BY 4.0 |
+| `cheese_board` | [Cheese board](https://sketchfab.com/3d-models/34f6a85cd5bf48c797f34199309f161e) by alban | CC BY 4.0 |
+| `apple_pie` | [Slice of apple pie on a coffee plate](https://sketchfab.com/3d-models/1e96b1fd3d3c42f3aef4f3cdb6051746) by alban | CC BY 4.0 |
+| `bread` | [Sliced Bread](https://sketchfab.com/3d-models/5e8f3d6175d24aab97266f0cad5f1b7f) by smallpoly | CC BY 4.0 |
+| `baguette` | [Baguette with paper](https://sketchfab.com/3d-models/f6ef41903e27424a9e5fab584e8db7e7) by alban | CC BY 4.0 |
+| `croissant` | [Croissant](https://polyhaven.com/a/croissant) by Greg Zaal, Dario Barresi | CC0 |
+| `phone` | [Apple iPhone 13 Pro Max](https://sketchfab.com/3d-models/4328dea00e47497dbeac73c556121bc9) by DatSketch | CC BY 4.0 |
+| `sunglasses` | [Aviator sunglasses](https://sketchfab.com/3d-models/00d1cb5aa82745228a3b764c97f867de) by Kimppo | CC BY 4.0 |
+| `lighter` | [Lighter (Game Model)](https://sketchfab.com/3d-models/d593d46b2ad240d5a482ad6944bc3db3) by makivic | CC BY 4.0 |
+| `keys` | [Door keys](https://sketchfab.com/3d-models/30afb0dd7d714f6bbbcd4acc891214da) by artemtem | CC BY 4.0 |
+| `salt_pepper` | [Salt And Pepper Shakers](https://sketchfab.com/3d-models/5f2adebdda754e40915d1330a61fa70c) by Yanez-Designs | CC BY 4.0 |
+| `newspaper` | [Newspaper](https://sketchfab.com/3d-models/84683791c7e74992b8f2baeb52595de6) by JeremyGrayson | CC BY 4.0 |
+| `cigarette_pack` | [Cigarette pack](https://polyhaven.com/a/cigarette_pack) by Ulrich Büch | CC0 |
+| `satchel` | [Leather Bag](https://sketchfab.com/3d-models/c1969377971847a5aa98aab13613d424) by maestronoov | CC BY 4.0 |
+| `handbag` | [Leather purse](https://sketchfab.com/3d-models/96b255f1a8844de18a97ccad657bc6ca) by kiarash8585 | CC BY 4.0 |
+| `travel_bag` | [Handbag](https://sketchfab.com/3d-models/0c32b5e717bd4a76a0420120f919e003) by Gold_Richman | CC BY 4.0 |
+| `backpack` | [Retreat Herschel bag](https://sketchfab.com/3d-models/3f5948f7f47343acb868072a7fe92ada) by alban | CC BY 4.0 |
+| `straw_hat` | [Hat - Cappello](https://sketchfab.com/3d-models/7934c5914213431d94272b50f8b82fcd) by topfrank2013 | CC BY 4.0 |
+| `coat_leather` | [Cheap Shearling Jacket #AgisoftClothesChallenge](https://sketchfab.com/3d-models/7a83e42df056449cae4465039a73a691) by nebulousflynn | CC BY 4.0 |
+| `coat_army` | [REAL Army Jacket](https://sketchfab.com/3d-models/730e9269cdb647f1898b2b87190d6b4e) by csheffield | CC BY 4.0 |
+| `coat_denim` | [Jeans Jacket #AgisoftClothesChallenge](https://sketchfab.com/3d-models/4348be24475c45dd9a5bdf6e62ba7ebc) by Sircher | CC BY 4.0 |
+| `car_red` | [Nissan Micra](https://sketchfab.com/3d-models/66aa00a8fd2c44498d1541c399df3673) by NissanFR | CC BY 4.0 |
+| `car_dark` | [Golf R32](https://sketchfab.com/3d-models/8171332b39be45e896a7fdf3c3e66354) by nickbroad | CC BY 4.0 |
+| `van_white` | [Suzuki Carry Minivan](https://sketchfab.com/3d-models/5c0007c0c6ed4d298b8c80646efa09d2) by ProPolyModels | CC BY 4.0 |
+| `bicycle` | [Bike Ardis Verona 28"](https://sketchfab.com/3d-models/99d6dce2e49e4ba185ac108ab044524d) by oksana_grym | CC BY 4.0 |
+| `racing_bicycle` | [Racing Bicycle](https://sketchfab.com/3d-models/223901fe94de4d55b6324e7d7e273469) by topfrank2013 | CC BY 4.0 |
+| `moped` | [Moped - Vespa Piaggio Bravo](https://sketchfab.com/3d-models/bb7549d851784b238b917ade58dad1c5) by kird3rf | CC BY 4.0 |
+| `scooter` | [Vespa px125](https://sketchfab.com/3d-models/d8d0022e70d048b4a87f7248655f73bf) by alban | CC BY 4.0 |
+| `hand_truck` | [Hand truck](https://polyhaven.com/a/hand_truck) by Mutanzom3D | CC0 |
+| `crate_red` | [Plastic crate 01](https://polyhaven.com/a/plastic_crate_01) by PierreB3D | CC0 |
+| `crate_orange` | [Plastic crate 02](https://polyhaven.com/a/plastic_crate_02) by Fabi_G | CC0 |
+| `crate_low` | [Plastic crate 03](https://polyhaven.com/a/plastic_crate_03) by Pacific Penguin | CC0 |
+| `box` | [Cardboard box 01](https://polyhaven.com/a/cardboard_box_01) by Rahul Chaudhary | CC0 |
+| `box_open` | [Cardboard Box](https://sketchfab.com/3d-models/c4e96709c1c9469bace0dceec55ae608) by ArtDmitriyK | CC BY 4.0 |
+| `bin_bag` | [Trashbag](https://polyhaven.com/a/trashbag) by Benny Weimer | CC0 |
+| the letters on `menu`, `receipt` and the posters | the fonts [Anton](https://fonts.google.com/specimen/Anton), [EB Garamond](https://fonts.google.com/specimen/EB+Garamond) and [Share Tech Mono](https://fonts.google.com/specimen/Share+Tech+Mono) | OFL 1.1 |
+
 ## Packages
 
 | What | License |
 |---|---|
 | [bbox3d](https://github.com/Joseluk/bbox3d), physics | MIT |
 | `image`, `jsonrpc`, `math` and `mcp` of [Blood](https://github.com/anomalyco/blood) | MIT |
-| [ufbx](https://github.com/ufbx/ufbx) and [etcpak](https://github.com/wolfpld/etcpak), used by `tools/people.py` | MIT; BSD-3-Clause |
+| [ufbx](https://github.com/ufbx/ufbx), [etcpak](https://github.com/wolfpld/etcpak) and [meshoptimizer](https://github.com/zeux/meshoptimizer), used by the tools | MIT; BSD-3-Clause; MIT |
 
 The player on foot follows the geometric character mover that [Box2D's documentation](https://box2d.org/documentation/md_character.html) describes, on top of the queries of bbox3d.
 

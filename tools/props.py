@@ -21,6 +21,7 @@ import struct
 import sys
 import urllib.parse
 import urllib.request
+import zipfile
 
 import meshoptimizer
 import numpy as np
@@ -428,12 +429,18 @@ def bumps(high, strength):
     return picture(n * 0.5 + 0.5)
 
 
-def page(wide, high, paper, lines):
-    """Prints `lines` of (text, x, y, size, ink, anchor, stroke) on paper. Places and sizes are shares of its width and height."""
-    img = Image.new("RGB", (wide, high), paper)
-    draw = ImageDraw.Draw(img)
-    for text, x, y, size, ink, anchor, stroke in lines:
-        draw.text((x * wide, y * high), text, ink, ImageFont.load_default(size * high), anchor, stroke_width=stroke)
+FONTS = "https://raw.githubusercontent.com/google/fonts/d50d12f162efc7bde4ce60f64b03949c56c9f317/ofl/"
+TITLE = ("anton/Anton-Regular.ttf", "a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab")
+BOOK = ("ebgaramond/EBGaramond%5Bwght%5D.ttf", "ef9512f92f6d579e5dc75af59a5a4b1b8b47d2eda89e00b954d44520e5369027")
+TILL = ("sharetechmono/ShareTechMono-Regular.ttf", "9ceab1f87414829af259c0f537573ae03ef7dd3147c0b27a36a1a0beb6732677")
+
+
+def print_on(img, font, lines):
+    """Prints lines of (text, x, y, size, ink, anchor), whose places and sizes are shares of the width and height."""
+    path, sha = font
+    file, draw = fetch(sha[:12], [(FONTS + path, "font.ttf")], sha)[0], ImageDraw.Draw(img)
+    for text, x, y, size, ink, anchor in lines:
+        draw.text((x * img.width, y * img.height), text, ink, ImageFont.truetype(file, size * img.height), anchor)
     return img
 
 
@@ -550,7 +557,8 @@ def crumpled(base, seed):
 
 def mat():
     ink = (120, 24, 28)
-    img = page(1024, 768, (238, 232, 219), [("Bon appétit", 0.5, 0.47, 0.085, ink, "mm", 1), ("CAFÉ  ·  BRASSERIE  ·  VINS", 0.5, 0.575, 0.026, ink, "mm", 0)])
+    img = Image.new("RGB", (1024, 768), (238, 232, 219))
+    print_on(img, BOOK, [("Bon appétit", 0.5, 0.46, 0.12, ink, "mm"), ("CAFÉ  ·  BRASSERIE  ·  VINS", 0.5, 0.58, 0.034, ink, "mm")])
     draw = ImageDraw.Draw(img)
     for inset, wide in ((26, 5), (38, 2)):
         draw.rectangle((inset, inset, 1023 - inset, 767 - inset), outline=ink, width=wide)
@@ -563,26 +571,27 @@ DISHES = [("Entrées", [("Soupe à l'oignon", "9,50"), ("Œuf mayonnaise", "6,00
 
 
 def menu():
-    ink, lines, y = (42, 34, 30), [("CARTE", 0.5, 0.07, 0.052, (122, 28, 30), "mm", 1)], 0.145
+    ink, red, y = (42, 34, 30), (122, 28, 30), 0.145
+    img, titles, lines = Image.new("RGB", (768, 1448), (240, 233, 216)), [("Carte", 0.5, 0.072, 0.07, red, "mm")], []
     for title, dishes in DISHES:
-        lines.append((title, 0.5, y, 0.027, (122, 28, 30), "mm", 1))
+        titles.append((title, 0.5, y, 0.036, red, "mm"))
         for dish, price in dishes:
             y += 0.036
-            lines += [(dish, 0.1, y, 0.02, ink, "lm", 0), (price, 0.9, y, 0.02, ink, "rm", 0)]
+            lines += [(dish, 0.1, y, 0.025, ink, "lm"), (price, 0.9, y, 0.025, ink, "rm")]
         y += 0.058
-    img = page(768, 1448, (240, 233, 216), lines)
-    ImageDraw.Draw(img).rectangle((24, 24, 743, 1423), outline=(122, 28, 30), width=3)
+    print_on(img, BOOK, titles + lines)
+    ImageDraw.Draw(img).rectangle((24, 24, 743, 1423), outline=red, width=3)
     return sheet(Look("card", (1, 1, 1), 0.35, color=img), 0.13, 0.245, lambda x, z: 0.0008 * z**2 + 0.0006 * x**2, 12, 0.0012)
 
 
 def receipt():
     ink = (70, 70, 84)
-    lines = [("CAFÉ BRASSERIE", 0.5, 0.06, 0.036, ink, "mm", 1), ("Table 7    2 couverts", 0.5, 0.115, 0.024, ink, "mm", 0)]
+    lines = [("CAFÉ BRASSERIE", 0.5, 0.06, 0.036, ink, "mm"), ("Table 7    2 couverts", 0.5, 0.115, 0.024, ink, "mm")]
     bought = [("2 VERRE BORDEAUX", "12,00"), ("1 CROQUE MONSIEUR", "12,00"), ("1 QUICHE DU JOUR", "13,50"), ("2 CAFE", "5,20")]
     for i, (what, price) in enumerate(bought):
-        lines += [(what, 0.07, 0.2 + i * 0.05, 0.024, ink, "lm", 0), (price, 0.93, 0.2 + i * 0.05, 0.024, ink, "rm", 0)]
-    lines += [("TOTAL EUR", 0.07, 0.44, 0.032, ink, "lm", 1), ("42,70", 0.93, 0.44, 0.032, ink, "rm", 1), ("TVA 10,00 %   3,88", 0.07, 0.5, 0.022, ink, "lm", 0), ("Service compris", 0.5, 0.6, 0.024, ink, "mm", 0), ("Merci de votre visite", 0.5, 0.65, 0.024, ink, "mm", 0)]
-    img = page(384, 1024, (244, 243, 238), lines)
+        lines += [(what, 0.07, 0.2 + i * 0.05, 0.024, ink, "lm"), (price, 0.93, 0.2 + i * 0.05, 0.024, ink, "rm")]
+    lines += [("TOTAL EUR", 0.07, 0.44, 0.032, ink, "lm"), ("42,70", 0.93, 0.44, 0.032, ink, "rm"), ("TVA 10,00 %   3,88", 0.07, 0.5, 0.022, ink, "lm"), ("Service compris", 0.5, 0.6, 0.024, ink, "mm"), ("Merci de votre visite", 0.5, 0.65, 0.024, ink, "mm")]
+    img = print_on(Image.new("RGB", (384, 1024), (244, 243, 238)), TILL, lines)
     return sheet(Look("paper", (1, 1, 1), 0.45, color=img, two=True), 0.058, 0.15, lambda x, z: 0.0003 + 0.016 * np.maximum(z - 0.1, 0) ** 2.2 + 0.006 * np.maximum(-z - 0.4, 0) ** 2 + 0.0008 * np.sin(4 * z + x), 20)
 
 
@@ -618,6 +627,81 @@ def butt():
         p.uv = np.stack([p.pos[:, 1] / 0.029 if at is None else np.full(len(p.pos), at), np.full(len(p.pos), 0.5)], 1)
         p.pos[:, 0] += 0.0035 * (p.pos[:, 1] / 0.029) ** 2
     return turned(parts, x=90)
+
+
+def poster(img, seed):
+    """Paper that was pasted on a wall and has dried. It stands upright, with its picture towards -z."""
+    rng = np.random.default_rng(seed)
+    n = 512
+    wet = noise(rng, n, 7) * 1.4 + np.abs(noise(rng, n, 5) - 0.5) * 3 + noise(rng, n, 60) * 0.15
+    grime = 1 - 0.22 * np.clip(noise(rng, n, 4) * 2.4 - 1.1, 0, 1) - 0.06 * noise(rng, n, 90)
+    faded = np.asarray(img.convert("RGB").resize((n * 2, n * 2), Image.LANCZOS)).astype(np.float32) / 255 * 0.86 + 0.06
+    img = Image.fromarray((faded * np.kron(grime, np.ones((2, 2)))[..., None] * 255).astype(np.uint8))
+    look = Look("paper", (1, 1, 1), 0.7, color=img, normal=bumps(wet, 5.0), two=True)
+    loose = sheet(look, 0.6, 0.8, lambda x, z: 0.05 * np.maximum(x - z - 1.55, 0) ** 1.6 + 0.03 * np.maximum(-x - z - 1.7, 0) ** 1.5, 20)
+    return turned(loose, x=90, y=180)
+
+
+def concert():
+    img = Image.new("RGB", (900, 1200), (16, 34, 74))
+    draw = ImageDraw.Draw(img)
+    for i, ink in enumerate(((228, 84, 44), (240, 170, 60), (244, 226, 190), (228, 84, 44), (16, 34, 74))):
+        r = 330 - i * 66
+        draw.ellipse((450 - r, 440 - r, 450 + r, 440 + r), fill=ink)
+    for i in range(9):
+        draw.rectangle((0, 830 + i * 12, 900, 832 + i * 12), fill=(228, 84, 44))
+    cream, gold = (244, 226, 190), (240, 170, 60)
+    print_on(img, TITLE, [("NUITS DE JAZZ", 0.5, 0.775, 0.115, cream, "mm"), ("DU 12 AU 28 MARS", 0.5, 0.912, 0.044, cream, "mm")])
+    print_on(img, BOOK, [("trio  ·  quartet  ·  grand orchestre", 0.5, 0.86, 0.036, gold, "mm"), ("tous les soirs à 20 h 30", 0.5, 0.957, 0.03, cream, "mm")])
+    return poster(img, 31)
+
+
+def market():
+    rng = np.random.default_rng(14)
+    img = Image.new("RGB", (900, 1200), (238, 228, 204))
+    draw = ImageDraw.Draw(img)
+    inks = ((196, 52, 60), (226, 128, 60), (232, 182, 74), (120, 70, 120), (210, 110, 130))
+    for _ in range(34):
+        x, y, r, turn = rng.uniform(40, 860), rng.uniform(330, 1010), rng.uniform(34, 88), rng.uniform(0, 7)
+        draw.line((x, y, x + rng.uniform(-40, 40), y + 260), fill=(58, 96, 66), width=7)
+        for k in range(7):
+            a = turn + k * 2 * math.pi / 7
+            px, py = x + math.cos(a) * r * 0.62, y + math.sin(a) * r * 0.62
+            draw.ellipse((px - r * 0.42, py - r * 0.42, px + r * 0.42, py + r * 0.42), fill=inks[_ % 5])
+        draw.ellipse((x - r * 0.3, y - r * 0.3, x + r * 0.3, y + r * 0.3), fill=(62, 44, 36))
+    draw.rectangle((0, 1040, 900, 1200), fill=(34, 74, 58))
+    print_on(img, TITLE, [("MARCHÉ", 0.5, 0.09, 0.12, (34, 74, 58), "mm"), ("AUX FLEURS", 0.5, 0.2, 0.082, (196, 52, 60), "mm")])
+    print_on(img, BOOK, [("place du quartier  ·  samedi et dimanche", 0.5, 0.905, 0.038, (238, 228, 204), "mm"), ("de 8 h à 19 h, entrée libre", 0.5, 0.95, 0.034, (232, 182, 74), "mm")])
+    return poster(img, 32)
+
+
+LEAVES = "e51d466f7a52b4f4ff3e964f6b03175fc3c1c89a3bd5b413eeefd6c1b20ca247"
+
+
+def leaves(count, wide, deep, seed):
+    """Leaves that fell off a maple, scattered around the origin."""
+    from scipy.ndimage import binary_dilation, find_objects, label
+
+    rng, name = np.random.default_rng(seed), "LeafSet028_1K-JPG"
+    with zipfile.ZipFile(fetch(LEAVES[:12], [(f"https://ambientcg.com/get?file={name}.zip", "leaves.zip")], LEAVES)[0]) as z:
+        color, cover, normal = (Image.open(io.BytesIO(z.read(f"{name}_{m}.jpg"))) for m in ("Color", "Opacity", "NormalGL"))
+    alpha = np.asarray(cover.convert("L"))
+    color = color.convert("RGB")
+    color.putalpha(Image.fromarray(alpha))
+    look = Look("maple", (0.8, 0.8, 0.8), 0.65, kind="holes", color=color, normal=normal, two=True)
+    all_ = [b for b in find_objects(label(binary_dilation(alpha > 128, iterations=2))[0]) if (b[0].stop - b[0].start) * (b[1].stop - b[1].start) > 4000]
+    parts = []
+    for _ in range(count):
+        v, u = all_[rng.integers(len(all_))]
+        w, h = u.stop - u.start, v.stop - v.start
+        size = rng.uniform(0.09, 0.13) / max(w, h)
+        curl, twist, up = rng.uniform(0.0, 0.016), rng.uniform(-0.008, 0.008), rng.uniform(0, 0.004)
+        leaf = sheet(look, w * size, h * size, lambda x, z: curl * (x**2 + 0.6 * z**2) + twist * x * z, 5)
+        leaf[0].uv = (leaf[0].uv * [w, h] + [u.start, v.start]) / alpha.shape[::-1]
+        leaf[0].pos[:, 1] += up - leaf[0].pos[:, 1].min()
+        at = rng.normal(0, 0.5, 2) * [wide / 2, deep / 2]
+        parts += moved(turned(leaf, x=rng.uniform(-6, 6), y=rng.uniform(0, 360)), at[0], 0.001, at[1])
+    return parts
 
 
 # --- The props that others made
@@ -731,6 +815,10 @@ PROPS = {
     "plate_used": used_plate,
     "crumbs": lambda: crumbs(BREAD, np.random.default_rng(4), 36, 0.075),
     "butt": butt,
+    "poster_concert": concert,
+    "poster_market": market,
+    "fallen_a": lambda: leaves(9, 1.3, 0.9, 1),
+    "fallen_b": lambda: leaves(16, 2.2, 0.3, 2),
     "knife": sketchfab("33c02fde9da04482b227b07c6e9aa91b", "000-112", "a84e659ae013f4e87df0bf7dd70568dfcf18f0361ddc35fee0b283d298e654ed", "3DDomino", "Cutlery", only="Steel(_6)?", looks={"Steel.*": STEEL}, size=0.205, turn=(0, -90, 0), triangles=1500),
     "fork": sketchfab("33c02fde9da04482b227b07c6e9aa91b", "000-112", "a84e659ae013f4e87df0bf7dd70568dfcf18f0361ddc35fee0b283d298e654ed", "3DDomino", "Cutlery", only="Steel_5", looks={"Steel.*": STEEL}, size=0.195, turn=(0, -90, 0), triangles=2500),
     "spoon": sketchfab("33c02fde9da04482b227b07c6e9aa91b", "000-112", "a84e659ae013f4e87df0bf7dd70568dfcf18f0361ddc35fee0b283d298e654ed", "3DDomino", "Cutlery", only="Steel_[12]", looks={"Steel.*": STEEL}, size=0.14, turn=(0, -90, 0), triangles=1500),
@@ -789,6 +877,8 @@ def make(name):
     else:
         size, count = write(name, prop(), 1024, None, 0.0)
         source = "made by tools/props.py"
+        if name.startswith("fallen"):
+            source = "CC0 | Leaf Set 028, by ambientCG, https://ambientcg.com/a/LeafSet028"
     return f"{name} | {' x '.join(f'{v:.3f}' for v in size)} | {count} | {source}"
 
 

@@ -41,7 +41,7 @@ pub fn People.lies(p: People, who: u64) -> bool { p.down.any(|d| d.who == who) |
 @derive(Copy) priv struct Pair { a: u64, b: u64, left: f32 = 0.0 }
 
 /// Of ten people this many sit, if there are chairs.
-priv const SIT: u64 = 7
+priv const SIT: u64 = 8
 /// Seconds that someone lies still before they get up, and the longest that they stay down.
 priv const RESTS: f32 = 1.6
 priv const LONGEST_DOWN: f32 = 9.0

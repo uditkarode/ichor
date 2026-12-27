@@ -3,7 +3,7 @@ namespace ichor
 
 const USAGE: str = """
     ichor open [name=main] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf] [loose=NAMES] [focus=1]
-                [props=assets/street.txt] [people=12] [frames=double] [budget=MILLISECONDS] [sound=0] [volume=1]
+                [props=assets/street.txt] [people=17] [frames=double] [budget=MILLISECONDS] [sound=0] [volume=1]
         Opens a scene in a window. Click to look around, w a s d e q to move, shift to run, scroll for the pace,
         escape to let the mouse go, command f for the full screen. Click again to throw a ball.
         f goes from flying to walking and back. Space jumps, v shows the player from behind, and b lets them be the next
@@ -25,6 +25,8 @@ priv fn option(args: [str], name: str) -> Option<str> {
     for a in args { if a.starts_with("$name=") { return .Some(a[name.len() + 1..].clone()) } }
     .None
 }
+
+const STREET: str = "assets/bistro/bistro.gltf"
 
 /// What `open`, `serve` and `mcp` take.
 const OPTIONS: [str; 14] = ["name", "size", "upscale", "textures", "scene", "loose", "props", "people", "focus", "folder", "frames", "budget", "sound", "volume"]
@@ -117,14 +119,16 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
     if upscale < 1.0 || upscale > 3.0 { fail Refused { why: "upscale goes from 1 to 3" } }
     let textures = number("textures", option(args, "textures") ?? "2048")?
     if textures < 16.0 || textures > 16384.0 { fail Refused { why: "textures goes from 16 to 16384" } }
-    let people = number("people", option(args, "people") ?? "12")?
+    let people = number("people", option(args, "people") ?? "17")?
     if people < 0.0 || people > 1000.0 { fail Refused { why: "people goes from 0 to 1000" } }
     let settings = ichor.render.Settings { width, height, upscale, texture_limit: textures.to_u32() }
     let taken = "a display named $name already runs. End it with: ichor do name=$name quit, or choose another name="
     if is_up(path) { return wrong(taken) }
-    let scene = option(args, "scene") ?? "assets/bistro/bistro.gltf"
+    let scene = option(args, "scene") ?? STREET
+    // The list names places in the street, so another scene brings its own.
+    let list = option(args, "props") ?? (if scene == STREET { "assets/street.txt" } else { "" })
     if !std.sys.Fs.exists(scene)? { fail Refused { why: "there is no scene $scene in ${std.path.resolve(".")?}. Start ichor in its own folder, or name that to ichor mcp with folder=" } }
-    let s = open_session(scene, option(args, "props") ?? "assets/street.txt", option(args, "loose") ?? LOOSE, people.to_u64(), move settings)?
+    let s = open_session(scene, list, option(args, "loose") ?? LOOSE, people.to_u64(), move settings)?
     // Another one may have come up while the scene was loading.
     if is_up(path) { return wrong(taken) }
     s.folder = std.path.resolve(".")?

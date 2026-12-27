@@ -180,14 +180,14 @@ racing_bicycle -10.35 0.2318 24.45 111 0 -9
 
 # A delivery, and what waits for the garbage truck
 hand_truck -7.9 0.23 -10 215 loose
-box -7.72 0.245 -10.2 215 loose
-crate_orange -10.35 0.2318 -8.95 40 loose
-crate_orange -10.33 0.4861 -8.97 43 loose
-crate_red -9.95 0.4921 -8.75 130 loose
+box -7.72 0.2438 -10.26 215 loose
+crate_orange -10.45 0.2318 -9 40 loose
+crate_orange -10.44 0.4861 -9.01 43 loose
+crate_red -10.46 0.4943 -8.98 38 loose
 bin_bag -8.05 0.2311 -10.55 20 loose
 bin_bag -10.05 0.2311 -9.6 200 loose
 box_open -10.75 0.231 -8.35 60 loose
-crate_low -9.85 0.2318 -8.35 40 loose
+crate_low -9.95 0.2318 -8.45 120 loose
 
 # Butts, paper and other litter
 butt -12.731 0.2315 8.193 117.8
@@ -233,3 +233,28 @@ receipt -7.9 0.2317 15.9 200
 napkin_used_white -9 0.2318 -9.35 40
 receipt -19.2 0.1752 14.6 310
 napkin_used_red -7.4 0.2318 17.1 80
+
+# Leaves in the gutters
+fallen_b -15.683 0.1577 1.911 311.1 -2.6 0
+fallen_b -13.588 0.1999 -0.451 131.1 26 -1.8
+fallen_b -13.607 0.163 4.267 131.3 -3.7 0.1
+fallen_b -11.678 0.1591 2.102 311.3 1.8 -0.1
+fallen_b -9.591 0.1983 -5.264 310.4 20.6 1
+fallen_b -8.05 0.1724 -7.012 310.4 12 -0.5
+fallen_b -13.003 0.1604 21.013 200.7 -8.3 0.7
+fallen_b -10.604 0.1701 21.911 20.7 4.2 0
+fallen_b -7.338 0.1684 23.165 200.7 -3.8 0.1
+fallen_b -10.498 0.1836 18.718 199.3 -37.5 -1.6
+fallen_b -7.896 0.2106 19.631 19.3 35.6 0
+fallen_b -5.712 0.2407 20.373 199.3 3.3 0.4
+fallen_a -13.2 0.2265 -2.2 40
+fallen_a -20.9 0.2269 15.6 150 1.4 0.1
+fallen_a -12.5 0.2265 16.9 20
+fallen_a -13.6 0.2265 22.6 200
+fallen_a -15.4 0.2266 11.4 90
+fallen_a -8.3 0.235 -10.2 10 2.8 1.5
+fallen_a -18.7 0.2266 20 300
+fallen_a -13 0.2304 9 240 -0.6 -0.5
+poster_concert -12.072 1.42 -8.252 132.5 0 1.2
+poster_market -12.512 1.47 -7.773 132.5 0 -1.4
+poster_market -18.893 1.62 20.874 49.2 0 -1.1
