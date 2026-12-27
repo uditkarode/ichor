@@ -19,7 +19,9 @@ pub struct World {
     /// The lights again, as whole lamps: see `group_lamps`.
     pub lamps: ichor.gpu.Buffer
     pub lamp_parts: ichor.gpu.Buffer
+    /// How many of them mirrors aim at, and how many the cells around the camera choose from. The strongest come first.
     pub lamp_count: u32
+    pub lamps_near: u32
     pub placements: ichor.gpu.Buffer
     /// The first instance of each structure in `accel`. The geometries in it follow in order, and movers have one each.
     pub groups: ichor.gpu.Buffer
@@ -818,6 +820,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         lamps: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * LAMP_WORDS * 4, .Private)?
         lamp_parts: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * LAMP_PART_WORDS * 4, .Private)?
         lamp_count: 0
+        lamps_near: 0
         placements: placed
         groups: upload(dev, groups)?
         accel: ichor.gpu.Gpu.new_scene_accel(dev, meshes, placed, groups.len().to_u32())?
@@ -887,7 +890,9 @@ pub fn World.weigh_lights(mut w: World, dev: ichor.gpu.Device) needs { ichor.gpu
     ichor.gpu.Gpu.free_buffer(dev, table)
 
     let list = group_lamps(words, power)
-    w.lamp_count = std.num.min((list.lamps.len() / LAMP_WORDS).to_u32(), LAMPS_AIMED_AT)
+    let lamps = (list.lamps.len() / LAMP_WORDS).to_u32()
+    w.lamp_count = std.num.min(lamps, LAMPS_AIMED_AT)
+    w.lamps_near = std.num.min(lamps, LAMPS_NEAR)
     if w.lamp_count == 0 { return }
     for i in 0..n {
         words[i * LIGHT_WORDS + 11] = list.of[i].0
