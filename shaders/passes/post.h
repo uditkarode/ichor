@@ -69,7 +69,7 @@ KERNEL(exposure_count) {
     float l = luminance(tex_clamp(F.linear, (float2(at) + 0.5f) / size).rgb);
     float2 c = (float2(at) + 0.5f) / size - 0.5f;
     float focus = F.state[0].focus, off = focus > 0.0f ? (tex_clamp(F.depth, c + 0.5f).x / F.near / focus - 1.0f) * 4.0f : 9.0f;
-    uint w = uint((4.0f + 6.0f * exp(-6.0f * dot(c, c))) * (1.0f + 5.0f * exp(-off * off)));
+    uint w = uint((4.0f + 6.0f * exp(-6.0f * dot(c, c))) * (1.0f + 2.5f * exp(-off * off)));
     int bin = clamp(int((log2(max(l, 1e-7f)) - EXPOSURE_MIN) / (EXPOSURE_MAX - EXPOSURE_MIN) * float(EXPOSURE_BINS)), 0, EXPOSURE_BINS - 1);
     atomic_add(F.histogram[bin], w);
 }
@@ -114,9 +114,9 @@ KERNEL_LINE(exposure_resolve) {
     // Cameras give flat scenes more contrast and hold it back between sun and shade.
     float steep = F.contrast * clamp(pow(2.8f / max(bright - ev, 1.0f), 0.35f), 0.95f, 1.25f), fast = 1.0f - exp(-F.delta_time * 2.0f);
     F.state[0].contrast = F.reset != 0u ? steep : mix(F.state[0].contrast, steep, fast);
-    float target_ = exp2(mix(-2.45f - ev, 0.3f - bright, 0.25f) + F.exposure_bias);
+    float target_ = exp2(mix(-2.7f - ev, 0.2f - bright, 0.25f) + F.exposure_bias);
     // Night stays darker than day: below the light of a lit street the target follows only in part.
-    target_ *= exp2(min(ev + 5.0f, 0.0f) * 0.2f);
+    target_ *= exp2(min(ev + 5.0f, 0.0f) * 0.15f);
     float now = F.state[0].exposure;
     if (F.fixed_exposure > 0.0f) { F.state[0].exposure = F.fixed_exposure; return; }
     float speed = F.reset != 0u || !(now > 0.0f) ? 1.0f : 1.0f - exp(-F.delta_time * (target_ < now ? 3.0f : 1.5f));
