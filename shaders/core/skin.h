@@ -50,7 +50,7 @@ Entry skin_entry(FRAME, Surface s, float pixel, INOUT(uint) rng) {
     ray.t_min = 0.0f;
     ray.t_max = 2.0f * above;
     Hit h;
-    if (!trace_closest(F, ray, MASK_SOLID, rng, h) || h.instance < F.first_figure) return e;
+    if (!trace_solid(F, ray, MASK_SOLID, h) || h.instance < F.first_figure) return e;
     float3 n = hit_normal(F, h);
     e.p = ray.origin + ray.dir * h.t;
     e.n = smooth_normal(F, h);
@@ -59,15 +59,15 @@ Entry skin_entry(FRAME, Surface s, float pixel, INOUT(uint) rng) {
 }
 
 // Sunlight that comes through thin parts from behind: ears, nostrils, fingers.
-float3 skin_glow(FRAME, float3 p, float3 n, float3 dir, INOUT(uint) rng) {
+float3 skin_glow(FRAME, HOLES, float3 p, float3 n, float3 dir) {
     Ray ray;
     ray.origin = offset_origin(p, -n);
     ray.dir = dir;
     ray.t_min = 2e-4f;
     ray.t_max = 0.03f;
     Hit h;
-    if (!trace_closest(F, ray, MASK_SOLID, rng, h) || h.instance < F.first_figure) return float3(0.0f);
+    if (!trace_solid(F, ray, MASK_SOLID, h) || h.instance < F.first_figure) return float3(0.0f);
     float c = abs(dot(hit_normal(F, h), dir));
-    if (!trace_visible(F, ray.origin + dir * (h.t + 5e-4f), dir, 1e6f, rng)) return float3(0.0f);
+    if (!trace_visible(F, holes, ray.origin + dir * (h.t + 5e-4f), dir, 1e6f)) return float3(0.0f);
     return exp(-h.t / (SKIN_REACH * 1.3f)) * (c * 0.5f * INV_PI);
 }

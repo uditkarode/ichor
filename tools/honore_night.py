@@ -78,12 +78,9 @@ AT_NIGHT = {
     "bus_lamps": {"shines": "dims"},
 }
 
-# Things of assets/props that shine at night, for `Scene.prop`: phones, and the heaters with their lamps.
+# Things of assets/props that shine at night, for `Scene.prop`: phones, and the lamps below the heaters.
 PHONE = {"Wallpaper": {"glow": glow(7500, 130), "shines": "night"}}
-HEATER = {
-    "heater_burner": {"glow": glow(1180, 420), "maps": {"glow": "burner_fire"}, "shines": "night"},
-    "lamp_arm_opal": {"glow": glow(2700, 1300), "shines": "night"},
-}
+GLOBE = {"lamp_arm_opal": {"glow": glow(2700, 1100), "shines": "night"}}
 
 # How many of the homes and of the shops have light, and how bright white is in each of their pictures.
 # `EVENING` can be any number, and each gives light to other windows.
@@ -482,17 +479,6 @@ def tiles(save):
     save("in_tiles", picture(light), "bc7", True)
 
 
-def fire(save):
-    """The metal net around the flames of a heater: its holes glow and its wires glow less, and it is hotter in some places."""
-    rng = np.random.default_rng(91)
-    n = 1024
-    y, x = np.mgrid[0:n, 0:n] / n * 60
-    r = np.hypot((x + 0.5 * (np.floor(y) % 2)) % 1 - 0.5, y % 1 - 0.5)
-    hot = np.clip(0.62 + 0.22 * noise(rng, (n, n), 90, 3) + 0.10 * np.sin(np.linspace(0, 16 * np.pi, n))[None, :], 0.25, 1.0)
-    light = np.where(r < 0.34, 1.0, 0.18) * hot
-    save("burner_fire", picture(light[..., None] * [1.0, 1.0, 1.0] * np.stack([np.ones_like(hot), 0.55 + 0.45 * hot, 0.35 + 0.65 * hot], 2)), "bc7", True)
-
-
 def lantern_glow(save):
     """The light on a pane of a lantern, brightest in front of the lamp."""
     n = 128
@@ -579,4 +565,4 @@ def lit_signs(save):
     honore_textures.signs(keep)
 
 
-ALL = (tiles, fire, lantern_glow, candle_glow, honore_rooms.homes, honore_rooms.shops, honore_rooms.pharmacy, bus_inside, menu, menu_case, lit_signs)
+ALL = (tiles, lantern_glow, candle_glow, honore_rooms.homes, honore_rooms.shops, honore_rooms.pharmacy, bus_inside, menu, menu_case, lit_signs)
