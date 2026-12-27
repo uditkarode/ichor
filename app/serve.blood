@@ -26,6 +26,7 @@ const LONG_AGO: f64 = 1.0e18
 priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool) -> bool needs { ichor.gpu.Screen } fails { ichor.motion.MotionError } {
     let holds = grabbed
     for i in ichor.gpu.Screen.input(w) {
+        s.stale = true
         match i {
             .Key { name, down } => {
                 if name == "escape" { holds = false }

@@ -18,7 +18,7 @@ priv const NO_GROUND: f32 = -1.0e30
 priv fn Scene.stands(s: Scene, i: Instance) -> bool {
     let mesh = s.meshes[i.mesh.to_u64()]
     let object = s.objects[i.object.to_u64()]
-    !mesh.proxy && !object.moves && !object.bends && s.materials[mesh.material.to_u64()].flags & (MATERIAL_CUTOUT | MATERIAL_BLEND | MATERIAL_FOLIAGE) == 0
+    !mesh.proxy && !object.moves && !object.bends && s.materials[mesh.material.to_u64()].flags & (MATERIAL_CUTOUT | MATERIAL_BLEND | MATERIAL_FOLIAGE | MATERIAL_CLOTH) == 0
 }
 
 pub fn Scene.find_edges(s: Scene) -> Edges {
