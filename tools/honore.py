@@ -857,7 +857,7 @@ def stool_model():
 def table_model():
     """A round table: a black top in a rim of steel on a foot of iron."""
     b = Bag()
-    r, y = 0.30, 0.73
+    r, y = 0.333, 0.73
     b.turned("tabletop", [(r - 0.012, y - 0.001), (0.0, y - 0.0008)], sides=64)
     # The rim is a flat band with round edges.
     rim = [(r - 0.02, y - 0.044), (r - 0.003, y - 0.044), (r, y - 0.043), (r + 0.002, y - 0.040), (r + 0.002, y - 0.005), (r, y - 0.0015), (r - 0.003, y - 0.0005), (r - 0.012, y), (r - 0.013, y - 0.004)]
@@ -930,16 +930,16 @@ def furniture(s):
         s.prop(name, (x, place, z), turn)
     for shape, drink, level, size, x, z in (
         ("wine_glass", "water", 0.147, 1.25, 1.270, -4.08), ("wine_glass", "water", 0.147, 1.25, 1.236, -3.87), ("wine_glass", "redwine", 0.144, 1.25, 1.336, -3.87), ("wine_glass", "redwine", 0.146, 1.25, 1.435, -4.06), ("bottle", "water", 0.150, 1.2, 1.52, -3.97),
-        ("bottle", "water", 0.093, 1.2, -0.918, -2.725), ("wine_glass", "water", 0.122, 1.2, -0.868, -2.612), ("wine_glass", "redwine", 0.128, 1.2, -0.80, -2.98), ("wine_glass", None, None, 1.2, -0.90, -2.90),
-        ("beer_glass", "beer", 0.121, 1.1, -0.90, -4.76), ("wine_glass", None, None, 1.2, -0.94, -4.55), ("wine_glass", None, None, 1.2, -0.98, -5.80), ("bottle", "water", 0.150, 1.15, -1.0, -5.92), ("beer_glass", "beer", 0.104, 1.1, -0.70, -6.05),
-        ("tumbler", "water", 0.055, 1.25, 1.24, -5.05), ("tumbler", None, None, 1.1, 1.05, -5.35), ("wine_glass", None, None, 1.2, 1.45, -6.6),
-        ("wine_glass", None, None, 1.2, 0.90, -8.2), ("wine_glass", None, None, 1.2, 0.97, -8.4), ("wine_glass", "redwine", 0.128, 1.2, 1.05, -8.3), ("wine_glass", None, None, 1.2, 0.8, -8.5), ("wine_glass", None, None, 1.2, 0.7, -8.15), ("bottle", "water", 0.165, 1.15, 1.02, -8.5),
-        ("ashtray", None, None, 1.0, -0.775, -2.565), ("ashtray", None, None, 1.0, 1.13, -4.11), ("ashtray", None, None, 1.0, -0.62, -4.72),
+        ("bottle", "water", 0.093, 1.2, -0.918, -2.725), ("wine_glass", "water", 0.122, 1.2, -0.868, -2.612), ("wine_glass", "redwine", 0.128, 1.2, -0.765, -3.00), ("wine_glass", None, None, 1.2, -0.86, -2.93),
+        ("beer_glass", "beer", 0.121, 1.1, -0.835, -4.725), ("wine_glass", None, None, 1.2, -0.94, -4.55), ("wine_glass", None, None, 1.2, -0.955, -5.80), ("bottle", "water", 0.120, 1.15, -0.895, -5.765), ("beer_glass", "beer", 0.060, 1.1, -0.80, -5.79),
+        ("tumbler", "water", 0.055, 1.4, 1.02, -5.33), ("wine_glass", None, None, 1.2, 1.45, -6.6),
+        ("wine_glass", None, None, 1.2, 0.80, -8.52), ("wine_glass", None, None, 1.2, 0.87, -8.45), ("wine_glass", "redwine", 0.128, 1.2, 0.95, -8.52), ("wine_glass", None, None, 1.2, 1.00, -8.44), ("wine_glass", None, None, 1.2, 0.93, -8.17), ("bottle", "water", 0.165, 1.15, 1.07, -8.36),
+        ("ashtray", None, None, 1.0, -0.775, -2.565), ("ashtray", None, None, 1.0, 1.15, -4.07), ("ashtray", None, None, 1.0, -0.62, -4.72),
     ):
         s.add(f"{shape}_{drink}_{level}_{size}", lambda: glass_model(shape, level, drink, size), (x, place, z), 0)
     for x, z, turn in ((1.087, -3.873, 172), (1.502, -3.756, 353)):
         s.prop("place_setting", (x, place, z), turn, size=1.2)
-    s.prop("mustard_pot", on_table(1546, 985), 40, name="jar_black", paint={"": {"color": (0.02, 0.02, 0.022)}})
+    s.prop("mustard_pot", (1.59, place, -3.915), 40, name="jar_black", paint={"": {"color": (0.02, 0.02, 0.022)}})
     s.prop("phone", on_table(1498, 978), 75, paint=honore_night.PHONE)
     s.prop("phone", tuple(honore_people.seen(1562, 972, -3.40)), 60, paint=honore_night.PHONE)
     # Clothes and bags, most of them on chairs.
