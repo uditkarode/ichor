@@ -25,7 +25,7 @@ from scipy import ndimage, sparse
 from scipy.interpolate import PchipInterpolator
 from scipy.sparse.csgraph import breadth_first_order, connected_components, maximum_flow
 from scipy.sparse.linalg import splu
-from scipy.spatial import ConvexHull
+from scipy.spatial import ConvexHull, cKDTree
 from scipy.spatial.transform import Rotation
 
 import hair
@@ -580,7 +580,22 @@ def creased(b, pos, sleeves, trunk):
     for _ in range(8):
         slack, along = mean @ slack, mean @ along
     folds = wrinkles.wrinkled(pos, b.tris, normals(pos, b.tris), b.pos, np.where(loose < 0.3, 0, loose), slack, along) - pos
-    return pos + folds + 0.6 * (mean @ folds - folds)
+    out = pos + folds + 0.6 * (mean @ folds - folds)
+    # Short sleeves stand off the arm.
+    return out + normals(out, b.tris) * (0.007 * np.clip(1 - sleeve_ends(b) / 0.05, 0, 1) * loose)[:, None]
+
+
+def sleeve_ends(b):
+    """How far each place on a sleeve is from the bare arm that comes out of it, up to a meter."""
+    out, mean = np.ones(len(b.pos)), mixer(b.tris, len(b.pos))
+    bare = b.skin.astype(float)
+    for _ in range(3):
+        bare = mean @ bare
+    for s in "LR":
+        arm = np.isin(b.part, [I(f"{s} UpperArm"), I(f"{s} Forearm")])
+        if (arm & (bare > 0.5)).sum() > 200:
+            out[arm & ~b.skin] = cKDTree(b.pos[arm & (bare > 0.5)]).query(b.pos[arm & ~b.skin])[0]
+    return out
 
 
 # --- Dyes. They change the light of a picture, which is linear.
@@ -612,6 +627,17 @@ def tinted(b, light, part, color):
     """A part, for example the hair, in another tone."""
     share = np.clip(b.drawn(part, WIDE, 6)[0], 0, 1)[..., None]
     return light * (1 - share + share * np.array(color, np.float32))
+
+
+def sewn(b, light, where):
+    """The dark lines of seams where sleeves join the trunk, and of the stitches 2 cm above their ends."""
+    mean = mixer(b.tris, len(b.pos))
+    for s in "LR":
+        sleeve = np.isin(b.part, [I(f"{s} UpperArm"), I(f"{s} Forearm")]).astype(float)
+        for _ in range(8):
+            sleeve = mean @ sleeve
+        light = light * (1 - 0.6 * np.exp(-(((b.drawn(sleeve, WIDE)[0] - 0.5) / 0.05) ** 2)) * where)[..., None]
+    return light * (1 - 0.5 * np.exp(-(((b.drawn(sleeve_ends(b), WIDE)[0] - 0.02) / 0.0012) ** 2)) * where)[..., None]
 
 
 def flecks(wide, much):
@@ -696,13 +722,7 @@ def gray_hoodie(b, light):
     lum, all_ = light.mean(2), cloth(b, UPPER + ("L Thigh", "R Thigh", "L Calf", "R Calf"))
     shade = np.clip(lum / np.median(lum[all_]), 0.4, 2.0)
     light = painted(light, all_, shade * flecks(WIDE, 0.35), (0.016, 0.016, 0.0175))
-    # Sleeves are sewn on.
-    mean = mixer(b.tris, len(b.pos))
-    for s in "LR":
-        sleeve = np.isin(b.part, [I(f"{s} UpperArm"), I(f"{s} Forearm")]).astype(float)
-        for _ in range(8):
-            sleeve = mean @ sleeve
-        light = light * (1 - 0.6 * np.exp(-(((b.drawn(sleeve, WIDE)[0] - 0.5) / 0.05) ** 2)) * all_)[..., None]
+    light = sewn(b, light, all_)
     share = b.drawn(hood(b), WIDE, 6)[0]
     seam = 1 - 0.4 * np.exp(-(((share - 0.56) / 0.03) ** 2))
     return painted(light, share > 0.5, shade**0.5 * flecks(WIDE, 0.2) * seam, HOOD)
@@ -728,7 +748,7 @@ def printed_shirt(b, light):
     around = ndimage.median_filter(lum, 15)
     folds = np.where(lum > 1.25 * around, around, lum)
     folds = np.where(b.drawn(b.covered, WIDE, 6)[0] > 0.3, 1, np.clip(folds / np.median(folds[shirt]), 0.4, 1.7) ** 0.8)
-    light = painted(light, shirt, folds, (0.053, 0.056, 0.062))
+    light = sewn(b, painted(light, shirt, folds, (0.053, 0.056, 0.062)), shirt)
     hair = b.drawn(b.hair, WIDE, 6)[0] > 0.5
     light = painted(light, hair, np.clip(lum / np.median(lum[hair]), 0.3, 2.5), (0.125, 0.072, 0.043))
 
@@ -792,7 +812,7 @@ def dark_bits(b):
 
 GUESTS = {
     "hood": Guest("HSR0161-Body-012", gray_hoodie, drops=dark_bits, folds=dict(sleeves=0.10, trunk=0.035), hooded=True),
-    "shirt": Guest("HSR0040-Body-086", printed_shirt, armpit=0.62, drops=HANDLE, glasses=True, folds=dict(sleeves=0.08, trunk=0.04), collar=-0.005),
+    "shirt": Guest("HSR0040-Body-086", printed_shirt, armpit=0.62, drops=HANDLE, glasses=True, folds=dict(sleeves=0.10, trunk=0.06), collar=-0.005),
     "cap": Guest("HSR0042-Body-008", gray_jacket, hold={"R": "Head"}),
     "black": Guest("HSR0028-Body-028", black_top, size=1.04, phone=("R", (-0.1134, 1.1391, 0.2346), (-0.381, 0.492, 0.783), (0.179, 0.87, -0.459)), wears=(1, 0)),
     "green": Guest("HSR0015-Body-032", drops=HANDLE),
