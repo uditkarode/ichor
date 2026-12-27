@@ -45,9 +45,7 @@ KERNEL_LINE(look_at_lamps) {
     if (px.x >= F.lists[LIST_LAMPS].count) return;
     uint at = list_get(F, LIST_LAMPS, px.x);
     Pixel x = F.pixels[at];
-    float3 d = float3(F.paths[at].p) - float3(x.p);
-    float far_ = length(d);
-    if (!path_open(F, x, d / far_, far_)) F.paths[at] = pack_path(no_path(), 0.0f);
+    if (!lamp_shows(F, x.p, unpack_direction(x.ng), F.paths[at].p)) F.paths[at] = pack_path(no_path(), 0.0f);
 }
 
 // Lets a new path compete with the ones that the pixel has, and settles the pixel's choice.
@@ -139,20 +137,26 @@ KERNEL_LINE(find_paths) {
         dir /= max(h.t, 1e-6f);
         brdf_eval_layer(m, v, dir, specular, pdf);
         Arrival a = arrive(F, sky, o.p, dir, h, specular ? max(rough * rough * 0.5f, F.pixel_angle) : 0.3f, specular && rough < 0.3f, rng);
-        uint flags = PATH_EXISTS | (a.sky ? PATH_SKY : 0u) | (specular ? PATH_SPECULAR : 0u) | (a.matte ? 0u : PATH_FIXED);
-        if (a.open) {
+        uint flags = PATH_EXISTS | (a.sky ? PATH_SKY : 0u) | (specular ? PATH_SPECULAR : 0u);
+        // The glow of a lamp is weighed against the rays that aim at lamps, and what it gives back is not. A path carries
+        // one of them. Where the cache does not know what a lamp gives back, that counts as nothing.
+        float shines = luminance(a.glow), gives = luminance(a.light), own = a.light_pdf <= 0.0f ? 0.0f : gives <= 0.0f ? 1.0f : clamp(shines / (shines + gives), 0.1f, 0.9f);
+        if (own > 0.0f && random(rng) < own) {
+            // It keeps its strength: its weight already leaves the bright cases to the rays that aim at lamps.
+            c = path_of(a.p, pack_direction(a.n), a.glow / own, a.light_pdf, flags);
+            a.open = false;
+        } else if (a.open) {
             Pending w;
             w.p = a.p;
             w.n = pack_direction(a.n);
             w.white = pack_color(a.white, 0.0f);
-            w.flags = flags;
+            w.flags = flags | (a.matte ? 0u : PATH_FIXED);
             w.sunny = pack_color(a.sunny * 0.25f, 0.0f);
             w.rng = rng;
             F.pending[at] = w;
             list_add(F, LIST_EXPLORE, at);
         } else {
-            // A lamp's own light keeps its strength: its weight already leaves the bright cases to the rays that aim at lamps.
-            c = path_of(a.p, pack_direction(a.n), a.light_pdf > 0.0f ? a.light : tame(F, a.light), a.light_pdf, flags);
+            c = path_of(a.p, pack_direction(a.n), tame(F, a.light) / (1.0f - own), 0.0f, flags | (a.matte ? 0u : PATH_FIXED));
         }
         if (a.open) pdf = -1.0f;
     }

@@ -39,7 +39,7 @@ float3 lamps_in_air(FRAME, float3 p, float3 dir, bool drops, int tries, float sh
         if (random(rng) * total < w) { best = target_; lamp = e; to = s.dir; far_ = s.distance; }
     }
     float keep = worth_a_ray(F, total * share);
-    if (best <= 0.0f || random(rng) >= keep || !trace_open(F, p, to, far_ * 0.999f)) return float3(0.0f);
+    if (best <= 0.0f || random(rng) >= keep || !trace_open(F, p, to, lamp_reach(far_))) return float3(0.0f);
     return tame(F, lamp * (total / (best * float(tries) * keep) * 10.0f)) * 0.1f;
 }
 
@@ -67,7 +67,7 @@ float3 fog_light(FRAME, float3 origin, float3 dir, float t, INOUT(uint) rng, OUT
     if (!trace_bounce(F, p, d, h)) light += sky_radiance(F, d) * turns;
     else {
         Bounce b = rough_bounce(F, p + d * h.t, d, h);
-        if (b.light == NO_LIGHT && cache_light(F, b.p, b.ng, 1e6f, rng, all, sunless)) light += b.white * all * turns;
+        if (cache_light(F, b.p, b.ng, 1e6f, rng, all, sunless)) light += b.white * all * turns;
     }
     return light * gone;
 }

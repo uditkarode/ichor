@@ -244,5 +244,8 @@ struct Found {
 #define FOUND_ACROSS 240u
 
 // A reflection in a pane of glass or in a smooth surface. The tag holds the frame in its lower half, then the roughness, and
-// whether it is of a surface.
+// whether it is of a surface. PANE_SUN is for flat glass, where the ray also shows the sun and the moon. `shade` adds them in
+// smooth surfaces, and `sun_in_glass` in curved glass.
+#define PANE_SURFACE (1u << 24)
+#define PANE_SUN (1u << 25)
 struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint tag; };

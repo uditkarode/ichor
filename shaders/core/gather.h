@@ -1,7 +1,15 @@
 // Light along rays between surfaces.
 
 // A surface that light bounces off. `white` is what it gives back of the light on it, both layers taken as matte.
-struct Bounce { float3 p; float3 ng, n; float3 white, diffuse, f0; float roughness; uint light; };
+struct Bounce {
+    float3 p;
+    float3 ng, n;
+    float3 white, diffuse, f0;
+    float roughness;
+    // What it gives off by itself, which only `sharp_bounce` fills in.
+    float3 glow;
+    uint light;
+};
 
 // Leaves also pass light from behind them, which is a little less than what they get in front.
 float3 matte(float3 diffuse, float3 f0, uint flags) {
@@ -26,6 +34,7 @@ Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
     b.f0 = f0.rgb;
     b.white = matte(b.diffuse, b.f0, uint(diffuse.a * 255.0f + 0.5f));
     b.roughness = f0.a;
+    b.glow = float3(0.0f);
     b.light = f.light;
     return b;
 }
@@ -44,6 +53,7 @@ Bounce sharp_bounce(FRAME, float3 dir, Hit h, float cone) {
     b.f0 = s.f0;
     b.white = matte(s.diffuse, s.f0, s.flags);
     b.roughness = s.roughness;
+    b.glow = s.emissive;
     b.light = s.light;
     return b;
 }
@@ -65,12 +75,21 @@ float3 sun_shadowed(FRAME, float3 p, float3 n, float3 ng, INOUT(uint) rng) {
 // The chance to look whether light arrives, by how bright it would be in the picture. By day that spares most rays to lamps.
 float worth_a_ray(FRAME, float light) { return clamp(light * F.state[0].exposure * 50.0f, 0.05f, 1.0f); }
 
+// Where a ray to a point on a lamp ends: just before it, so that the front of a bulb is in the way of its back.
+float lamp_reach(float far_) { return max(far_ * 0.998f, far_ - 0.002f); }
+
+// Whether a surface gets light from a point on a lamp that was just picked for it.
+bool lamp_shows(FRAME, float3 p, float3 ng, float3 lamp) {
+    float3 origin = offset_origin(p, dot(lamp - p, ng) > 0.0f ? ng : -ng), d = lamp - origin;
+    float far_ = length(d);
+    return trace_open(F, origin, d / far_, lamp_reach(far_));
+}
+
 // Light of the scene's lamps on a white surface over pi, from one shadow ray to the best of a few of them.
 float3 lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng) {
     if (F.light_count == 0u) return float3(0.0f);
     float total = 0.0f, best = 0.0f;
-    float3 light = float3(0.0f), dir = n;
-    float far_ = 0.0f;
+    float3 light = float3(0.0f), lamp = p;
     for (int i = 0; i < tries; i++) {
         float chance;
         Light l = F.lights[pick_light(F, random(rng), chance)];
@@ -80,10 +99,10 @@ float3 lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng
         if (s.pdf <= 0.0f || target_ <= 0.0f) continue;
         float w = target_ / s.pdf;
         total += w;
-        if (random(rng) * total < w) { best = target_; light = e; dir = s.dir; far_ = s.distance; }
+        if (random(rng) * total < w) { best = target_; light = e; lamp = p + s.dir * s.distance; }
     }
     float keep = worth_a_ray(F, total / float(tries) * 0.5f);
-    if (best <= 0.0f || random(rng) > keep || !trace_open(F, offset_origin(p, ng), dir, far_ * 0.999f)) return float3(0.0f);
+    if (best <= 0.0f || random(rng) > keep || !lamp_shows(F, p, ng, lamp)) return float3(0.0f);
     return light * (total / (best * float(tries) * keep));
 }
 
@@ -99,11 +118,15 @@ float3 sent_back(FRAME, Bounce s, float3 dir, float3 sunless, float3 sun) {
 }
 
 struct Arrival {
+    // What the surface gives back, or the sky.
     float3 light;
+    // What a lamp gives off.
+    float3 glow;
     // The point the light comes from, or the direction when it is the sky.
     float3 p;
     float3 n;
     float t;
+    // The chance per area to pick this point as a lamp, or zero.
     float light_pdf;
     // Whether the light depends little on the angle that it leaves at.
     bool matte;
@@ -121,6 +144,7 @@ float3 tame(FRAME, float3 c) {
 }
 
 // Light at a surface that the cache does not know, the sun apart: a lamp, and a path that ends where the cache knows more.
+// What the path meets counts for the light it gives back, since the lamps are asked for theirs at each surface.
 #define EXPLORE_BOUNCES 3
 float3 explore(FRAME, float3 p, float3 n, INOUT(uint) rng, OUT(float3) sun) {
     sun = sun_shadowed(F, p, n, n, rng);
@@ -131,7 +155,6 @@ float3 explore(FRAME, float3 p, float3 n, INOUT(uint) rng, OUT(float3) sun) {
         Hit h;
         if (!trace_bounce(F, origin, d, h)) return light + through * sky_radiance(F, d);
         Bounce s = rough_bounce(F, origin + d * h.t, d, h);
-        if (s.light != NO_LIGHT) break;
         if (cache_light(F, s.p, s.ng, 1e6f, rng, all, sunless)) return light + through * sent_back(F, s, d, sunless, max(all - sunless, float3(0.0f)));
         light += through * sent_back(F, s, d, lamps_on(F, s.p, s.ng, s.ng, 1, rng), sun_shadowed(F, s.p, s.ng, s.ng, rng));
         through *= s.white;
@@ -145,6 +168,7 @@ float3 explore(FRAME, float3 p, float3 n, INOUT(uint) rng, OUT(float3) sun) {
 Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sharp, INOUT(uint) rng) {
     Arrival a;
     a.light_pdf = 0.0f;
+    a.glow = float3(0.0f);
     a.matte = true;
     a.open = false;
     a.white = a.sunny = float3(0.0f);
@@ -165,9 +189,8 @@ Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sh
     a.n = s.ng;
     if (s.light != NO_LIGHT) {
         Light l = F.lights[s.light];
-        a.light = float3(l.radiance) * lamp_power(F, l.flags);
+        a.glow = sharp ? s.glow : float3(l.radiance) * lamp_power(F, l.flags);
         a.light_pdf = F.aliases[s.light].pdf / max(l.area, 1e-12f);
-        return a;
     }
     a.matte = !sharp;
     float3 all, sunless;
