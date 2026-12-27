@@ -6,7 +6,8 @@
 
 Run it with: uv run tools/scans.py [ID ...]
 Each scan becomes assets/scans/ID/ID.gltf in meters, with its feet on the ground and its front towards -z.
-Downloads go to assets/cache/scans.
+Downloads go to assets/cache/scans. Maps that tools/scan_maps.py puts into assets/cache/scans/maps before make skin, eyes
+and folds look better.
 """
 import concurrent.futures as futures
 import io
@@ -25,6 +26,7 @@ from pack import Gltf, tangents, to_dds
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CACHE = ROOT / "assets/cache/scans"
+MAPS = CACHE / "maps"
 OUT = ROOT / "assets/scans"
 SOURCE = "https://huggingface.co/datasets/digitalrealitylab/HSRD-100/resolve/30afa4d7d40a2096bd9394c1d62a27002928a381/data/"
 Image.MAX_IMAGE_PIXELS = None
@@ -104,7 +106,7 @@ def repaired(s):
         clash.append(np.stack([np.nonzero(other)[0], there[other]], 1))
     clash = np.concatenate(clash)
     if len(clash) < 40:
-        return 0
+        return
     shared = Image.new("L", (size, size), 0)
     pen = ImageDraw.Draw(shared)
     for t in np.unique(clash):
@@ -154,7 +156,6 @@ def repaired(s):
     off = np.max([np.abs(soft(is_[..., k].astype(np.float32)) - soft(should[..., k].astype(np.float32))) for k in range(3)], 0) / around
     paint = ndimage.binary_dilation((off > 14) & where, iterations=4) & where
     s.picture = Image.fromarray(np.where(paint[..., None], should, is_))
-    return paint.sum() / max(where.sum(), 1)
 
 
 def split(p):
@@ -182,15 +183,37 @@ def skin(picture):
     return ndimage.median_filter(like, 9)
 
 
-def make(name):
+def prepared(name):
+    """The scan with a picture `WIDE` across that has no faults."""
     s = read(name)
     s.picture = s.picture.resize((WIDE, WIDE), Image.LANCZOS)
     without_floor(s)
-    again = repaired(s)
-    picture = filled(s.picture.resize((WIDE, WIDE), Image.LANCZOS), s.uv, s.corners)
-    small = picture.resize((WIDE // 4, WIDE // 4), Image.LANCZOS)
-    mask = CACHE / "maps" / f"{name}_mask.png"
-    bare = np.asarray(Image.open(mask).convert("RGB").resize(small.size))[..., 0] / 255.0 if mask.exists() else skin(small)
+    repaired(s)
+    s.picture = filled(s.picture.resize((WIDE, WIDE), Image.LANCZOS), s.uv, s.corners)
+    return s
+
+
+def map_of(name, kind):
+    """A map that tools/scan_maps.py made of a scan, or None."""
+    path = MAPS / f"{name}_{kind}.png"
+    return Image.open(path).convert("RGB") if path.exists() else None
+
+
+def unlit(picture, light):
+    """The picture without the light of the room where the scan was made."""
+    light = np.maximum(np.asarray(light.resize(picture.size, Image.BICUBIC)).astype(np.float32) / 255.0, 0.05)
+    return props.picture(props.linear(picture) / light, True)
+
+
+def make(name):
+    s = prepared(name)
+    picture, light, gloss, normal = s.picture, map_of(name, "light"), map_of(name, "gloss"), map_of(name, "normal")
+    if light:
+        picture = unlit(picture, light)
+    if gloss is None:
+        bare = skin(picture.resize((WIDE // 4, WIDE // 4), Image.LANCZOS))
+        shine = np.full_like(bare, 0.1)
+        gloss = props.picture(np.dstack([shine, bare, shine]))
 
     nor = props.normals(s.pos, s.tris)
     key, back = np.unique(np.stack([s.tris.ravel(), s.corners.ravel()], 1), axis=0, return_inverse=True)
@@ -201,15 +224,19 @@ def make(name):
     to = OUT / name
     to.mkdir(parents=True, exist_ok=True)
     to_dds(picture, to / "color.dds", "bc7", True)
-    shine = np.full_like(bare, 0.1)
-    to_dds(props.picture(np.dstack([shine, bare, shine])), to / "gloss.dds", "bc5", False)
+    to_dds(gloss, to / "gloss.dds", "bc5", False)
+    files = ["color.dds", "gloss.dds"]
+    look = {"name": f"{name}_body", "extras": {"layer": "body", "gloss": {"index": 1}}, "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0.0, "roughnessFactor": 0.8}}
+    if normal:
+        to_dds(normal, to / "normal.dds", "bc5", False)
+        files.append("normal.dds")
+        look["normalTexture"] = {"index": 2}
     g = Gltf("tools/scans.py")
-    texture = lambda i: {"index": i}
     g.g |= {
         "extensionsUsed": ["MSFT_texture_dds"],
-        "images": [{"uri": "color.dds"}, {"uri": "gloss.dds"}],
-        "textures": [{"extensions": {"MSFT_texture_dds": {"source": i}}} for i in (0, 1)],
-        "materials": [{"name": f"{name}_body", "extras": {"layer": "body", "gloss": texture(1)}, "pbrMetallicRoughness": {"baseColorTexture": texture(0), "metallicFactor": 0.0, "roughnessFactor": 0.8}}],
+        "images": [{"uri": f} for f in files],
+        "textures": [{"extensions": {"MSFT_texture_dds": {"source": i}}} for i in range(len(files))],
+        "materials": [look],
         "nodes": [{"name": name, "mesh": 0}],
         "scenes": [{"nodes": [0]}],
         "scene": 0,
@@ -225,8 +252,7 @@ def make(name):
         "material": 0,
     }]}]
     g.save(to / f"{name}.gltf")
-    light = props.linear(small)
-    return f"{name}: {len(part.tris)} triangles, {part.pos[:, 1].max():.2f} m, {again:.0%} of shared places painted again, skin {bare.mean():.2f}, mean color {np.round(light.mean((0, 1)), 3)}"
+    return f"{name}: {len(part.tris)} triangles, {part.pos[:, 1].max():.2f} m high, mean color {np.round(props.linear(picture).mean((0, 1)), 3)}"
 
 
 def main():
