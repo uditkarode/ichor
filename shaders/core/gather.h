@@ -6,11 +6,11 @@ struct Bounce { float3 p; float3 ng, n; float3 white, diffuse, f0; float roughne
 float3 matte(float3 diffuse, float3 f0) { return min(diffuse + f0 * 0.8f, float3(0.95f)); }
 
 // From the short form of the triangle, with a single read.
-Bounce rough_bounce(FRAME, float3 origin, float3 dir, Hit h) {
+Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
     Facet f = F.facets[F.first_facet[h.instance] + h.primitive];
     float4 f0 = unpack_color(f.f0);
     Bounce b;
-    b.p = origin + dir * h.t;
+    b.p = p;
     b.ng = unpack_direction(f.normal);
     // The short forms of things that move are in their own space, and figures bend.
     if (h.instance >= F.first_figure) b.ng = hit_normal(F, h);
@@ -122,21 +122,20 @@ float3 explore(FRAME, float3 p, float3 n, INOUT(uint) rng, OUT(float3) sun) {
     float3 d = to_world(sample_cosine(random2(rng)), t, b, n), origin = offset_origin(p, n);
     Hit h;
     if (!trace_bounce(F, origin, d, h)) return light + sky_radiance(F, d);
-    Bounce s2 = rough_bounce(F, origin, d, h);
+    Bounce s2 = rough_bounce(F, origin + d * h.t, d, h);
     if (s2.light == NO_LIGHT && cache_light(F, s2.p, s2.ng, 1e6f, rng, all, sunless)) light += sent_back(F, s2, d, sunless, max(all - sunless, float3(0.0f)));
     return light;
 }
 
-// Follows a ray to the next surface and finds the light that comes back from there. `cone` is the ray's spread.
-Arrival gather(FRAME, float3 origin, float3 dir, float cone, bool sharp, INOUT(uint) rng) {
+// The light that comes back along a ray that met `h` at `p`, or the sky. `cone` is the ray's spread.
+Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sharp, INOUT(uint) rng) {
     Arrival a;
     a.light_pdf = 0.0f;
     a.matte = true;
     a.open = false;
     a.white = a.sunny = float3(0.0f);
     a.n = -dir;
-    Hit h;
-    if (!trace_bounce(F, origin, dir, h)) {
+    if (sky) {
         a.sky = true;
         a.p = dir;
         a.t = 1e6f;
@@ -147,7 +146,7 @@ Arrival gather(FRAME, float3 origin, float3 dir, float cone, bool sharp, INOUT(u
     a.t = h.t;
     Bounce s;
     if (sharp) s = sharp_bounce(F, dir, h, cone);
-    else s = rough_bounce(F, origin, dir, h);
+    else s = rough_bounce(F, p, dir, h);
     a.p = s.p;
     a.n = s.ng;
     if (s.light != NO_LIGHT) {
@@ -167,4 +166,11 @@ Arrival gather(FRAME, float3 origin, float3 dir, float cone, bool sharp, INOUT(u
         a.sunny = sent_back(F, s, dir, float3(0.0f), float3(1.0f));
     }
     return a;
+}
+
+// Follows a ray to the next surface and finds the light that comes back from there.
+Arrival gather(FRAME, float3 origin, float3 dir, float cone, bool sharp, INOUT(uint) rng) {
+    Hit h;
+    bool sky = !trace_bounce(F, origin, dir, h);
+    return arrive(F, sky, origin + dir * (sky ? 0.0f : h.t), dir, h, cone, sharp, rng);
 }

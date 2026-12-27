@@ -72,7 +72,8 @@ Reservoir path_of(float3 p, uint n, float3 light, float light_pdf, uint flags) {
     return c;
 }
 
-KERNEL_LINE(find_paths) {
+// Sends the rays of new paths.
+KERNEL_LINE(send_paths) {
     if (px.x >= F.lists[LIST_PATHS].count) return;
     uint at = list_get(F, LIST_PATHS, px.x), rng = random_seed(index_pixel(F, at), F.frame, 32u);
     Pixel x = F.pixels[at];
@@ -83,11 +84,52 @@ KERNEL_LINE(find_paths) {
     float3 dir = brdf_direction(m, v, float3(u, random(rng)), specular);
     float pdf, reach = 0.0f;
     brdf_eval_layer(m, v, dir, specular, pdf);
-    Reservoir c = no_path();
+    Met w;
+    w.p = dir;
+    w.instance = w.primitive = w.bary = w.flags = 0u;
+    w.rng = rng;
     if (pdf > 1e-9f && (dot(dir, ng) > 0.0f || m.back > 0.0f)) {
+        float3 origin = offset_origin(x.p, dot(dir, ng) > 0.0f ? ng : -ng);
+        Hit h;
+        w.flags = specular ? PATH_SPECULAR : 0u;
+        if (trace_bounce(F, origin, dir, h)) {
+            w.p = origin + dir * h.t;
+            w.instance = h.instance;
+            w.primitive = h.primitive;
+            w.bary = pack_half2(h.bary);
+            w.flags |= PATH_EXISTS;
+            reach = min(h.t, 60000.0f);
+        } else {
+            w.flags |= PATH_SKY;
+            reach = 60000.0f;
+        }
+    }
+    F.met[at] = w;
+    tex_write(F.specular_distance_out, index_pixel(F, at), float4(reach));
+}
+
+KERNEL_LINE(find_paths) {
+    if (px.x >= F.lists[LIST_PATHS].count) return;
+    uint at = list_get(F, LIST_PATHS, px.x);
+    Met o = F.met[at];
+    uint rng = o.rng;
+    Pixel x = F.pixels[at];
+    float3 v = normalize(F.camera_position - float3(x.p));
+    Brdf m = pixel_brdf(x, v);
+    float pdf = 0.0f;
+    Reservoir c = no_path();
+    if ((o.flags & (PATH_EXISTS | PATH_SKY)) != 0u) {
+        bool specular = (o.flags & PATH_SPECULAR) != 0u, sky = (o.flags & PATH_SKY) != 0u;
         float rough = pixel_roughness(x);
-        Arrival a = gather(F, offset_origin(x.p, dot(dir, ng) > 0.0f ? ng : -ng), dir, specular ? max(rough * rough * 0.5f, F.pixel_angle) : 0.3f, specular && rough < 0.3f, rng);
-        reach = a.t;
+        float3 dir = sky ? float3(o.p) : float3(o.p) - float3(x.p);
+        Hit h;
+        h.instance = o.instance;
+        h.primitive = o.primitive;
+        h.bary = unpack_half2(o.bary);
+        h.t = length(dir);
+        dir /= max(h.t, 1e-6f);
+        brdf_eval_layer(m, v, dir, specular, pdf);
+        Arrival a = arrive(F, sky, o.p, dir, h, specular ? max(rough * rough * 0.5f, F.pixel_angle) : 0.3f, specular && rough < 0.3f, rng);
         uint flags = PATH_EXISTS | (a.sky ? PATH_SKY : 0u) | (specular ? PATH_SPECULAR : 0u) | (a.matte ? 0u : PATH_FIXED);
         if (a.open) {
             Pending w;
@@ -101,9 +143,8 @@ KERNEL_LINE(find_paths) {
             list_add(F, LIST_EXPLORE, at);
         } else c = path_of(a.p, pack_direction(a.n), tame(F, a.light), a.light_pdf, flags);
         if (a.open) pdf = -1.0f;
-    } else pdf = 0.0f;
+    }
     if (pdf >= 0.0f) add_path(F, at, x, v, m, c, pdf, rng);
-    tex_write(F.specular_distance_out, index_pixel(F, at), float4(min(reach, 60000.0f)));
 }
 
 KERNEL_LINE(explore_paths) {
@@ -286,21 +327,33 @@ KERNEL(share_paths) {
     for (uint k = 0u; k < PAIRS; k++) {
         Shift s = none;
         uint j = x.t >= 0.0f ? partner(F, px, k) : NO_HIT;
-        // Where both have long pasts, one partner is enough.
-        if (k > 0u && j != NO_HIT && min(path_count(r), tag_count(F.paths_shared[j].tag)) >= RICH_PATHS) j = NO_HIT;
+        // Where both have long pasts, one partner every other frame is enough. Both have to come to the same answer.
+        bool rest = k > 0u || (j != NO_HIT && ((hash1(min(at, j)) + F.frame) & 1u) != 0u);
+        if (rest && j != NO_HIT && min(path_count(r), tag_count(F.paths_shared[j].tag)) >= RICH_PATHS) j = NO_HIT;
         if (j != NO_HIT && j != at) {
             Pixel y = F.surfaces[j];
             if (compatibility(x, y) > 0.05f) {
                 float3 vy = normalize(F.camera_position - float3(y.p));
                 float jacobian;
                 float3 light = path_shift(F, y, vy, pixel_brdf(y, vy), r, leg, may, BEND_FAR, jacobian);
-                if (jacobian > 0.0f && !path_open_from(F, y, r.p, r.flags)) { light = float3(0.0f); jacobian = 0.0f; }
+                if (jacobian > 0.0f) list_add(F, LIST_SHARE, at * PAIRS + k);
                 s.light = pack_light(light);
                 s.jacobian = jacobian;
             }
         }
         F.shifts[slot + 1u + k] = s;
     }
+}
+
+// Takes back the paths that something is in the way of at the partner.
+KERNEL_LINE(look_shared) {
+    if (px.x >= F.lists[LIST_SHARE].count) return;
+    uint entry = list_get(F, LIST_SHARE, px.x), at = entry / PAIRS, k = entry % PAIRS;
+    if (path_open_from(F, F.surfaces[partner(F, index_pixel(F, at), k)], F.paths_shared[at].p, F.paths_shared[at].tag)) return;
+    Shift s;
+    s.light = 0u;
+    s.jacobian = 0.0f;
+    F.shifts[at * (PAIRS + 1u) + 1u + k] = s;
 }
 
 KERNEL(merge_paths) {
