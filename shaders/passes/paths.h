@@ -8,6 +8,17 @@ uint pixel_lamp_cell(FRAME, uint at, Pixel x) {
     uint rng = random_seed(index_pixel(F, at), F.frame, 35u);
     return lamp_cell(F, x.p, float3(random2(rng), random(rng)));
 }
+// Whether light from `dir` finds its way to a strand between those around it. Light hair passes more of it on.
+bool hair_open(FRAME, Pixel x, float3 dir, INOUT(uint) rng) {
+    float3 tint = unpack_color(x.f0).rgb;
+    Ray r;
+    r.origin = float3(x.p) + dir * hair_depth(tint, random(rng));
+    r.dir = dir;
+    r.t_min = 0.0f;
+    r.t_max = 0.05f;
+    Hit h;
+    return random(rng) < luminance(tint) || !trace_solid(F, r, MASK_HOLES | MASK_SELF_HOLES, h);
+}
 
 // Each step writes the weight times its value, as long as other steps may still add to the choice.
 KERNEL_LINE(find_lamps) {
@@ -58,6 +69,10 @@ KERNEL_LINE(look_at_lamps) {
     Pixel x = F.pixels[at];
     bool arrives = lamp_shows(F, x.p, unpack_direction(x.ng), F.paths[at].p);
     note_lamp(F, pixel_lamp_cell(F, at, x), tag_id(F.paths[at].tag) - 1u, arrives);
+    if (arrives && (pixel_flags(x) & MATERIAL_HAIR) != 0u) {
+        uint rng = random_seed(index_pixel(F, at), F.frame, 63u);
+        arrives = hair_open(F, x, normalize(float3(F.paths[at].p) - float3(x.p)), rng);
+    }
     if (!arrives) F.paths[at] = pack_path(no_path(), 0.0f);
 }
 
@@ -108,7 +123,7 @@ KERNEL_LINE(send_paths) {
     w.p = dir;
     w.instance = w.primitive = w.bary = w.flags = 0u;
     w.rng = rng;
-    if (pdf > 1e-9f && (dot(dir, ng) > 0.0f || m.back > 0.0f)) {
+    if (pdf > 1e-9f && (dot(dir, ng) > 0.0f || m.back > 0.0f) && (!m.hair || hair_open(F, x, dir, rng))) {
         float3 origin = offset_origin(x.p, dot(dir, ng) > 0.0f ? ng : -ng);
         Hit h;
         w.flags = specular ? PATH_SPECULAR : 0u;
