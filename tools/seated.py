@@ -54,12 +54,13 @@ class Guest:
     go. `stub` is how much of the top of the head is only a stub, in meters, because the scanner saw little of it. `size`
     makes someone taller. `phone` is one whose screen the scanner could not see: the hand, the middle of its back, and where
     its long side and its screen point. `folds` says how loose a jacket or shirt is, as `creased` wants it. `collar` closes a
-    shirt that is open at the neck, up to that height over the joint of the neck, in meters."""
+    shirt that is open at the neck, up to that height over the joint of the neck, in meters. `wears` is the cloth above and
+    below the waist, as CLOTH in tools/people.py numbers it."""
 
-    def __init__(self, scan, dye=None, hold=None, armpit=0.42, drops=None, stub=0.0, glasses=False, size=1.0, phone=None, folds=None, collar=None):
+    def __init__(self, scan, dye=None, hold=None, armpit=0.42, drops=None, stub=0.0, glasses=False, size=1.0, phone=None, folds=None, collar=None, wears=(1, 2)):
         self.scan, self.dye, self.hold, self.armpit = scan, dye, hold or {}, armpit
         self.drops, self.stub, self.glasses, self.size, self.phone = drops, stub, glasses, size, phone
-        self.folds, self.collar = folds, collar
+        self.folds, self.collar, self.wears = folds, collar, wears
 
 
 # --- The parts of a body
@@ -790,7 +791,7 @@ GUESTS = {
     "hood": Guest("HSR0161-Body-012", gray_hoodie, drops=dark_bits, folds=dict(sleeves=0.10, trunk=0.035)),
     "shirt": Guest("HSR0040-Body-086", printed_shirt, armpit=0.62, drops=HANDLE, glasses=True, folds=dict(sleeves=0.08, trunk=0.04), collar=-0.005),
     "cap": Guest("HSR0042-Body-008", gray_jacket, hold={"R": "Head"}),
-    "black": Guest("HSR0028-Body-028", black_top, size=1.04, phone=("R", (-0.1134, 1.1391, 0.2346), (-0.381, 0.492, 0.783), (0.179, 0.87, -0.459))),
+    "black": Guest("HSR0028-Body-028", black_top, size=1.04, phone=("R", (-0.1134, 1.1391, 0.2346), (-0.381, 0.492, 0.783), (0.179, 0.87, -0.459)), wears=(1, 0)),
     "green": Guest("HSR0015-Body-032", drops=HANDLE),
     "blond": Guest("HSR0112-Body-065", hold={"R": "Head"}, drops=HANDLE),
     "gray": Guest("HSR0023-Body-042", armpit=0.62, drops=HANDLE),
@@ -800,9 +801,9 @@ GUESTS = {
     "hat": Guest("HSR0015-Body-015", drops=HANDLE),
     "long": Guest("HSR0028-Body-058", drops=HANDLE),
     "lady": Guest("HSR0112-Body-045", drops=HANDLE),
-    "puffer": Guest("HSR0023-Body-017", navy, drops=HANDLE),
+    "puffer": Guest("HSR0023-Body-017", navy, drops=HANDLE, wears=(0, 2)),
     "bun": Guest("HSR0081-Body-020", drops=HANDLE),
-    "back": Guest("HSR0023-Body-046", denim_shirt, drops=HANDLE),
+    "back": Guest("HSR0023-Body-046", denim_shirt, drops=HANDLE, wears=(2, 2)),
     "tail": Guest("HSR0102-Body-042", armpit=0.62, drops=HANDLE),
     "guest": Guest("HSR0042-Body-011", slate_shirt, drops=HANDLE),
 }
@@ -870,9 +871,12 @@ def write(b, pos, pose, folder, name, given):
     gloss, mask, relief = (scans.map_of(b.guest.scan, kind) for kind in ("gloss", "mask", "relief"))
     if b.covered.any():
         gloss, mask = (Image.fromarray(np.where(b.drawn(b.covered, m.width, 6)[0][..., None] > 0.5, np.array(cloth_, np.uint8), np.asarray(m))) for m, cloth_ in ((gloss, (8, 0, 8)), (mask, (0, 0, 0))))
+    above, below = (cloth(b, parts) for parts in (UPPER, ("L Thigh", "R Thigh", "L Calf", "R Calf")))
+    kinds = np.where(below, b.guest.wears[1], above * b.guest.wears[0])[:: WIDE // gloss.width, :: WIDE // gloss.width] * 85
+    gloss = Image.fromarray(np.dstack([np.asarray(gloss)[..., :2], kinds.astype(np.uint8)]))
     picture, gloss, mask, *relief = b.laid_out([m for m in (picture, gloss, mask, relief) if m])
     to_dds(picture, to / "color.dds", "bc7", True)
-    to_dds(gloss.resize((WIDE // 2, WIDE // 2), Image.BOX), to / "gloss.dds", "bc5", False)
+    to_dds(gloss.resize((WIDE // 2, WIDE // 2), Image.BOX), to / "gloss.dds", "bc7", False)
     mask.resize((WIDE // 4, WIDE // 4), Image.BOX).save(to / "mask.png")
     files = ["color.dds", "gloss.dds"]
     look = {"name": f"{name}_body", "doubleSided": True, "extras": {"layer": "body", "gloss": {"index": 1}}, "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}, "metallicFactor": 0.0, "roughnessFactor": 0.8}}
