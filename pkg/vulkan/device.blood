@@ -47,6 +47,8 @@ priv const CACHED: u32 = 8
     orders: u64
     staging: u64, staging_at: u64
     moving: u64
+    /// Slots of textures that were freed, `Moving.spares` of them.
+    spare: u64
     /// Milliseconds for each timer.
     timers: u64
     /// `VkPipelineCache`.
@@ -54,7 +56,7 @@ priv const CACHED: u32 = 8
 }
 
 /// `made` counts pipelines that are not in the file of the cache yet.
-@repr(C) @derive(Copy) priv struct Moving { next_texture: u32 = 1, uploading: u32 = 0, staged: u64 = 0, trouble: i32 = 0, made: u32 = 0 }
+@repr(C) @derive(Copy) priv struct Moving { next_texture: u32 = 1, uploading: u32 = 0, staged: u64 = 0, trouble: i32 = 0, made: u32 = 0, spares: u32 = 0 }
 
 /// A command buffer. `Cmd.raw` and `Pass.raw` are its address.
 @repr(C) @derive(Copy) priv struct Order {
@@ -271,6 +273,7 @@ priv fn open_device() -> State needs { Sys, Call, std.Unsafe } fails { ichor.gpu
         orders: new_orders(mut d, of_device, device, queues)?
         staging: 0, staging_at: 0
         moving: record(Moving {})
+        spare: Sys.allocate(MAX_TEXTURES.to_u64(), 4)
         timers: Sys.allocate(ichor.gpu.TIMER_SLOTS, 8)
     }
     let staging = s.buffer(mut d, STAGING_BYTES, [FOR_HOST], BUFFER_USES)?
@@ -454,7 +457,10 @@ fn State.flush(s: State, mut d: Desk) needs { Sys, Call, std.Unsafe } {
     s.send(mut d, s.uploader())
     s.finish(mut d, s.uploader())
     let o: Order = load(s.uploader())
-    store(s.moving, Moving { next_texture: m.next_texture, trouble: if m.trouble != 0 { m.trouble } else { o.trouble } })
+    m.uploading = 0
+    m.staged = 0
+    if m.trouble == 0 { m.trouble = o.trouble }
+    store(s.moving, m)
 }
 
 /// Room in the staging buffer for so many bytes: where it starts.

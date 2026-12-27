@@ -86,6 +86,8 @@ KERNEL_LINE(cache_resolve) {
 }
 
 KERNEL_LINE(clear_words) {
-    ((DEVICE_PTR(uint))F.cells)[px.x] = 0u;
-    ((DEVICE_PTR(uint))F.sums)[px.x] = 0u;
+    for (uint k = 0u; k < 2u; k++) {
+        ((DEVICE_PTR(uint))F.cells)[px.x * 2u + k] = 0u;
+        ((DEVICE_PTR(uint))F.sums)[px.x * 2u + k] = 0u;
+    }
 }

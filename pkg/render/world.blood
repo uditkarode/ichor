@@ -299,6 +299,16 @@ priv fn push_transform(mut out: Vec<u32>, t: math.Transform) {
     push_vec3(mut out, t.translation)
 }
 
+/// Writes a transform over the words from `at` on.
+priv fn put_transform(mut to: Vec<u32>, at: u64, t: math.Transform) {
+    let columns: [math.Vec3; 4] = [t.x_axis, t.y_axis, t.z_axis, t.translation]
+    for k in 0..4 {
+        to[at + k * 3] = columns[k].x.to_bits()
+        to[at + k * 3 + 1] = columns[k].y.to_bits()
+        to[at + k * 3 + 2] = columns[k].z.to_bits()
+    }
+}
+
 /// As `ichor.gpu.Gpu.new_scene_accel` reads it.
 priv fn push_placement(mut out: Vec<u32>, t: math.Transform, mask: u32, mesh: u32) {
     push_transform(mut out, t)
@@ -368,7 +378,7 @@ pub fn World.settle_figures(mut w: World, c: Camera, aspect: f32, height: f32) -
             if due {
                 if w.figures[i].stale { w.figures[i].was = w.figures[i].bones.clone() }
                 w.figures[i].stale = false
-                out.vertices.push(w.levels[level].bent)
+                if w.levels[level].bent.1 > 0 { out.vertices.push(w.levels[level].bent) }
                 for m in 0..w.levels[level].meshes.len() {
                     let off = farthest_step(w.figures[i].pivots, w.figures[i].bones, w.levels[level].built[m])
                     if off > worst {
@@ -379,7 +389,7 @@ pub fn World.settle_figures(mut w: World, c: Camera, aspect: f32, height: f32) -
                     out.meshes.push(w.levels[level].meshes[m])
                 }
             } else {
-                if w.figures[i].moved { out.rested.push(w.levels[level].bent) }
+                if w.figures[i].moved && w.levels[level].bent.1 > 0 { out.rested.push(w.levels[level].bent) }
                 w.figures[i].bones = w.figures[i].was.clone()
             }
             w.figures[i].moved = due
@@ -465,7 +475,10 @@ pub fn World.place_of(w: World, instance: u32) -> u32 { w.places[instance.to_u64
 pub fn World.start_over(mut w: World) {
     w.turns = 0
     for i in 0..w.leafy.len() { w.leafy[i].stale = true }
-    for i in 0..w.figures.len() { w.figures[i].stale = true }
+    for i in 0..w.figures.len() {
+        w.figures[i].stale = true
+        w.figures[i].level = w.figures[i].levels.0
+    }
 }
 
 /// Hands the movers' places to the graphics card, as the first thing that a frame does. Frames that are on their way at
@@ -477,16 +490,12 @@ pub fn World.settle(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, tur
     for i in 0..n {
         let m = w.movers[i]
         push_transform(mut words, m.was)
-        let now: Vec<u32> = Vec.with_capacity(TRANSFORM_WORDS)
-        push_transform(mut now, m.now)
-        for k in 0..TRANSFORM_WORDS { w.mover_instances[i * INSTANCE_WORDS + k] = now[k] }
+        put_transform(mut w.mover_instances, i * INSTANCE_WORDS, m.now)
         w.movers[i].was = m.now
     }
     for g in 0..w.group_movers.len() {
         let m = w.movers[w.group_movers[g]]
-        let now: Vec<u32> = Vec.with_capacity(TRANSFORM_WORDS)
-        push_transform(mut now, m.now)
-        for k in 0..TRANSFORM_WORDS { w.mover_placements[g * PLACEMENT_WORDS + k] = now[k] }
+        put_transform(mut w.mover_placements, g * PLACEMENT_WORDS, m.now)
         w.mover_placements[g * PLACEMENT_WORDS + MASK_WORD] = if !m.shown { 0 } else if m.own { m.mask << MASK_SELF_SHIFT } else { m.mask }
     }
     let start = turn * w.waiting.size / FRAMES_ON_THEIR_WAY
@@ -704,7 +713,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
                 level_of.push(levels.len())
                 soft_parts.push([s.instances[order[i]].mesh for i in from_..order.len()])
             }
-            levels.push(Level { movers: (first, movers.len()), stiff, bent: (low, high - low), meshes: [], built: [] })
+            levels.push(Level { movers: (first, movers.len()), stiff, bent: if high > low { (low, high - low) } else { (0, 0) }, meshes: [], built: [] })
         }
         figures.push(Bender { levels: (first_level, levels.len()), first_bone: f.first_bone, pivots: [m.inverse().translation for m in s.rigs[r].skeleton.inverse_bind], bones: [], was: [], to_world: math.Transform.IDENTITY, stood: math.Transform.IDENTITY, shown: false, level: first_level })
     }
