@@ -737,8 +737,16 @@ def denim_shirt(b, light):
 
 # The bright green handles that people hold for the scanner.
 HANDLE = lambda b: b.color[:, 1] > 1.1 * b.color[:, 0]
+
+
+def dark_bits(b):
+    """What the scanner saw of a dark phone, between the fingers."""
+    wrists = np.minimum(*(np.linalg.norm(b.pos - b.bones.at[f"{s} Hand"], axis=1) for s in "LR"))
+    return (wrists > 0.06) & (b.color.max(1) < 0.08) & (b.color[:, 0] < 1.5 * b.color[:, 2])
+
+
 GUESTS = {
-    "hood": Guest("HSR0161-Body-012", gray_hoodie),
+    "hood": Guest("HSR0161-Body-012", gray_hoodie, drops=dark_bits),
     "shirt": Guest("HSR0040-Body-086", printed_shirt, armpit=0.62, drops=HANDLE, glasses=True),
     "cap": Guest("HSR0042-Body-008", gray_jacket, hold={"R": "Head"}),
     "black": Guest("HSR0028-Body-028", black_top, size=1.04, phone=("R", (-0.1134, 1.1391, 0.2346), (-0.381, 0.492, 0.783), (0.179, 0.87, -0.459))),
