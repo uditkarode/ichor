@@ -43,6 +43,7 @@ def clear(folder, person, place, space=0.006):
     near = (np.abs(across) < 0.15) & (up > -0.26) & (up < 0.17)
     if not near.any():
         return place
-    back = float(np.clip(behind[near].max() - chairs.FRONT + space, 0, 0.16))
+    # A few points of loose cloth may touch the weave.
+    back = float(np.clip(np.quantile(behind[near], 0.998) - chairs.FRONT + space, 0, 0.16))
     a = np.radians(turn)
     return x - back * np.sin(a), z + back * np.cos(a), turn
