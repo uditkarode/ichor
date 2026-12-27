@@ -75,13 +75,14 @@ KERNEL(primary) {
             float3 mirrored = within ? float3(0.0f) : through * through * both;
             float much = luminance(mirrored);
             mirrors += much;
+            bool flat_;
+            base += through * sun_in_glass(F, h, s, r.dir, (h.t + gone) * F.pixel_angle, both, rng, flat_);
             if (random(rng) * mirrors < much) {
                 w.p = offset_origin(s.p, s.ng);
                 w.dir = pack_direction(reflect(r.dir, s.n));
                 w.weight = mirrored / much;
-                w.tag = F.frame & 0xffffu;
+                w.tag = (F.frame & 0xffffu) | (flat_ ? PANE_SUN : 0u);
             }
-            base += through * sun_in_glass(F, h, s, r.dir, (h.t + gone) * F.pixel_angle, both, rng);
             // Where nothing gets out, all of the light goes on inside.
             through *= glass_tint(s, h.t, within) * (within && both >= 1.0f ? 1.0f : 1.0f - both);
             gone += h.t;
@@ -137,7 +138,7 @@ KERNEL(primary) {
                 w.p = offset_origin(s.p, s.ng);
                 w.dir = pack_direction(to);
                 w.weight = mirrored / much;
-                w.tag = (F.frame & 0xffffu) | ((x.f0 >> 24) << 16) | (1u << 24);
+                w.tag = (F.frame & 0xffffu) | ((x.f0 >> 24) << 16) | PANE_SURFACE;
             }
         }
         diffuse = s.diffuse;
@@ -178,11 +179,12 @@ KERNEL_LINE(reflect_panes) {
     float rough = float((w.tag >> 16) & 0xffu) / 255.0f;
     Arrival a = gather(F, float3(w.p), unpack_direction(w.dir), max(rough * rough * 0.5f, F.pixel_angle), true, rng);
     if (a.open) {
-        float3 sun, rest = explore(F, a.p, a.n, rng, sun);
+        float3 sun, rest = explore(F, a.p, a.lit, rng, sun);
         a.light = a.white * rest + a.sunny * sun;
     }
-    float3 light = tame(F, a.light * float3(w.weight));
+    if (a.sky && (w.tag & PANE_SUN) != 0u) a.light = sky_seen(F, unpack_direction(w.dir));
+    float3 light = tame(F, (a.light + a.glow) * float3(w.weight));
     uint2 to = index_pixel(F, at);
-    if ((w.tag >> 24) != 0u) tex_write(F.specular_distance_out, to, float4(min(a.t, 60000.0f)));
+    if ((w.tag & PANE_SURFACE) != 0u) tex_write(F.specular_distance_out, to, float4(min(a.t, 60000.0f)));
     tex_write(F.base_both, to, tex_read(F.base_both, to) + float4(light, 0.0f));
 }

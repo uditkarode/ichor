@@ -253,6 +253,7 @@ priv struct Store {
     camera_before: Camera
     frame: u32
     samples: u32
+    /// Whether the camera jumped, or everything is new. After a jump, places in the world still have the light that they had.
     reset: bool
     /// Whether the light has jumped, so that what earlier frames found is wrong.
     relight: bool
@@ -590,7 +591,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.uint("frame", m.frame)
     b.uint("sample_index", m.samples)
     b.uint("reset", if m.reset { 1 } else { 0 })
-    b.uint("relight", if m.reset || m.relight { 1 } else { 0 })
+    b.uint("relight", if m.relight { 1 } else { 0 })
     b.uint("light_count", w.light_count)
     b.uint("first_mover", w.first_mover)
     b.uint("first_figure", w.first_figure)
@@ -864,7 +865,7 @@ priv fn Renderer.land(mut r: Renderer, left: u64) needs { ichor.gpu.Gpu } fails 
 priv fn Renderer.start(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.land(FRAMES_ON_THEIR_WAY - 2)?
     let b = Block.new(false)
-    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset || r.cut, relight: r.relight, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, sky: r.clouds, drift: r.drift(), settles: r.settles }
+    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset || r.cut, relight: r.reset || r.relight, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, sky: r.clouds, drift: r.drift(), settles: r.settles }
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, m)
     let block = r.frame.to_u64() % RING * BLOCK_BYTES
     ichor.gpu.Gpu.write(r.blocks, block, b.view_words())

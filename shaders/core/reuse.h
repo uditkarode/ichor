@@ -4,8 +4,8 @@
 // A path is moved to another pixel by connecting that pixel's surface to the path's first hit. Direct light, light from
 // further bounces and the sky all travel as such paths.
 
-// Lamps that each pixel considers.
-#define LIGHT_TRIES 8
+// How many lamps each pixel considers. In the sun they hardly count.
+int light_tries(FRAME) { return F.state[0].exposure < 0.1f ? 2 : 8; }
 #define MIN_CONNECT_ROUGHNESS 0.25f
 
 uint pixel_flags(Pixel x) { return x.diffuse >> 24; }
@@ -131,14 +131,14 @@ float3 path_light(FRAME, Pixel x, float3 v, Brdf m, Reservoir r, OUT(Leg) leg) {
     float3 f;
     if ((r.flags & PATH_LIGHT) != 0u) {
         f = brdf_eval(m, v, leg.dir, leg.pdf);
-        float a = float(LIGHT_TRIES) * r.light_pdf / leg.g;
+        float a = float(light_tries(F)) * r.light_pdf / leg.g;
         w = a / (a + leg.pdf);
     } else {
         float all;
         f = brdf_eval_layer(m, v, leg.dir, (r.flags & PATH_SPECULAR) != 0u, leg.pdf);
         if (r.light_pdf > 0.0f) {
             brdf_eval(m, v, leg.dir, all);
-            w = all / (all + float(LIGHT_TRIES) * r.light_pdf / leg.g);
+            w = all / (all + float(light_tries(F)) * r.light_pdf / leg.g);
         }
     }
     return f * unpack_light(r.light) * w;

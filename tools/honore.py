@@ -909,7 +909,7 @@ def vehicles(s):
 
 class Scene:
     def __init__(self):
-        self.g = people.Gltf()
+        self.g = people.Gltf("tools/honore.py")
         self.g.g |= {"meshes": [], "nodes": [], "materials": [], "textures": [], "images": [], "cameras": [], "extensionsUsed": ["MSFT_texture_dds"]}
         self.materials, self.models = {}, {}
 
