@@ -78,7 +78,7 @@ PLACED = [
         left=hand((0.62, 0.92, -6.42), (0.95, 1.0, -6.3), (-1, -0.3, 0)), right=hand((0.60, 0.92, -6.85), (0.95, 1.0, -7.0), (-1, -0.3, 0))),
     someone("bun", "Female_Party_02", (2.0, -5.95), -80, dye=(6.0, 5.4, 5.4), keeps=0.0, head=seen(1432, 768, -5.95), look=(0.8, 1.0, -6.2)),
     # Guests at the tables behind.
-    someone("back", "Male_Adult_02", (1.78, -5.02), 205, dye=(0.34, 0.40, 0.50), keeps=0.3, head=seen(1440, 772, -4.75), look=(1.45, 0.8, -4.2)),
+    someone("back", "Male_Adult_02", (1.62, -4.95), 15, dye=(0.24, 0.29, 0.38), keeps=0.3, head=seen(1408, 790, -5.0), look=(1.75, 0.95, -5.9)),
     someone("tail", "Female_Adult_04", (1.55, -7.35), 150, dye=(0.05, 0.05, 0.06), keeps=0.0, hair=(0.3, 0.25, 0.25), head=seen(1236, 745, -7.2), look=(1.0, 0.9, -8.0)),
     someone("guest", "Male_Adult_16", (1.35, -8.75), -95, dye=(0.40, 0.42, 0.50), keeps=0.2, look=(0.4, 1.1, -8.4)),
     someone("friend", "Female_Adult_13", (0.62, -9.25), 160, dye=(1.6, 0.5, 0.5), keeps=0.2, look=(0.9, 0.9, -8.4)),

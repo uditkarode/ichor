@@ -132,9 +132,10 @@ def wall(b, f, a, h, holes, o=0.0, material="stone"):
 SHOP_TOP, SLAB, STRING, SLAB2, CORNICE = 5.72, 6.52, 11.37, 14.9, 17.1
 
 
-def bay(b, f, a, rng, near=True, opening=OPEN / 2, wide=0.60, shop="film", door=False, before=0.0, miter=(0.0, 0.0)):
+def bay(b, f, a, rng, near=True, opening=OPEN / 2, wide=0.60, shop="film", door=False, before=0.0, miter=(0.0, 0.0), turned=0.0):
     """One bay of the long house, `a` from its start to its end. What stands out begins `before` it, and `miter` is for
-    corners as in `Bag.profile`."""
+    corners as in `Bag.profile`. With `turned` the pane of the shop stands across the opening, and comes this much nearer for
+    each meter that it goes in."""
     a0, a1 = a
     whole = (a0 - before, a1)
     ends = lambda o: (a0 - before - o * miter[0], a1 + o * miter[1])
@@ -154,6 +155,11 @@ def bay(b, f, a, rng, near=True, opening=OPEN / 2, wide=0.60, shop="film", door=
         b.box("lit_wall", f, (q0 + 0.5, q1), (0.0, 2.45), (g - 0.7, g - 0.68), skip="aAhHo")
         for x0, x1, y0, y1 in ((q0, q0 + 0.16, 0, 2.7), (q1 - 0.16, q1, 0, 2.7), (q0 + 0.16, q1 - 0.16, 2.4, 2.7), (q0 + 0.62, q0 + 0.70, 0, 2.4)):
             b.box("black", f, (x0, x1), (y0, y1), (g - 0.06, g + 0.03), skip="o")
+    elif turned:
+        deep = -1.18
+        t = q1 - turned * (g - deep)
+        b.quad("display", f.at(t, 0.35, deep), f.at(q1, 0.35, g), f.at(q1, 2.75, g), f.at(t, 2.75, deep))
+        b.box("black", Frame(f.at(t, 0, deep), unit(f.at(q1, 0, g) - f.at(t, 0, deep)), np.cross(unit(f.at(q1, 0, g) - f.at(t, 0, deep)), [0, 1, 0])), (0, 1.3), (2.02, 2.08), (0.0, 0.03), skip="aAo")
     else:
         b.box("display", f, (q0, q1), (0.35, 2.75), (g - 0.02, g), skip="aAhHo")
         b.box("black", f, (q0, q1), (2.02, 2.08), (g - 0.02, g + 0.03), skip="aAo")
@@ -170,25 +176,27 @@ def bay(b, f, a, rng, near=True, opening=OPEN / 2, wide=0.60, shop="film", door=
     for k in range(n):
         x = a0 + (a1 - a0) * (k + 0.5) / n
         corbel = [(5.90, 0.0), (5.91, 0.13), (5.97, 0.2), (6.06, 0.23), (6.13, 0.24), (6.17, 0.32), (6.24, 0.45), (6.33, 0.54), (6.42, 0.58), (6.42, 0.0)]
-        b.profile("stone", f, corbel, (x - 0.095, x + 0.095), caps=True)
-        b.box("stone", f, (x - 0.12, x + 0.12), (6.42, 6.52), (0, 0.63), skip="oH")
+        b.profile("trim", f, corbel, (x - 0.095, x + 0.095), caps=True)
+        b.box("trim", f, (x - 0.12, x + 0.12), (6.42, 6.52), (0, 0.63), skip="oH")
     b.profile("stone", f, [(6.52, 0.0), (6.52, 0.72), (6.57, 0.74), (6.6, 0.8), (6.74, 0.82), (6.74, 0.0)], whole, miter=miter)
     rail(b, f, ends(0.74), 6.74, 0.74, every=0.125 if near else 0.25, both=miter[1] > 0)
     # The first floor, with a small roof above each window.
     w0, w1 = mid - wide, mid + wide
     window(b, f, (w0, w1), (6.76, 9.64), blind=rng.choice([0, 0, 0.3, 0.9]))
     surround(b, f, (w0, w1), (6.76, 9.64))
-    b.profile("stone", f, [(9.97, 0.0), (10.04, 0.05), (10.12, 0.08), (10.22, 0.1), (10.25, 0.26), (10.34, 0.28), (10.38, 0.33), (10.42, 0.33), (10.52, 0.0)], (w0 - 0.38, w1 + 0.38), caps=True)
+    b.profile("stone", f, [(9.97, 0.0), (10.04, 0.05), (10.12, 0.08), (10.22, 0.1), (10.25, 0.26), (10.34, 0.28), (10.38, 0.33), (10.42, 0.33)], (w0 - 0.38, w1 + 0.38), caps=True)
+    b.profile("lead", f, [(10.42, 0.35), (10.445, 0.35), (10.54, 0.0)], (w0 - 0.40, w1 + 0.40), caps=True)
     # The second floor on its string course.
-    b.profile("stone", f, [(11.05, 0.0), (11.11, 0.04), (11.2, 0.05), (11.24, 0.12), (11.33, 0.14), (11.37, 0.0)], whole, miter=miter)
+    b.profile("stone", f, [(11.05, 0.0), (11.11, 0.04), (11.2, 0.05), (11.24, 0.12), (11.32, 0.14)], whole, miter=miter)
+    b.profile("lead", f, [(11.32, 0.155), (11.34, 0.155), (11.39, 0.0)], whole, miter=miter)
     window(b, f, (w0, w1), (11.42, 13.77), rows=(), rail_height=0.45, blind=rng.choice([0, 0, 0.25, 0.6]))
     surround(b, f, (w0, w1), (11.42, 13.77), 0.15)
     # The cornice below the upper balcony, with its teeth.
     b.profile("stone", f, [(14.06, 0.0), (14.13, 0.05), (14.22, 0.08), (14.26, 0.12), (14.5, 0.12)], whole, miter=miter)
-    n = round((a1 - a0) / 0.26)
+    n = round((a1 - a0) / 0.19)
     for k in range(n):
         x = a0 + (a1 - a0) * (k + 0.5) / n
-        b.box("stone", f, (x - 0.07, x + 0.07), (14.37, 14.52), (0.1, 0.33), skip="oH")
+        b.box("trim", f, (x - 0.052, x + 0.052), (14.385, 14.52), (0.1, 0.30), skip="oH")
     b.profile("stone", f, [(14.5, 0.0), (14.5, 0.46), (14.62, 0.5), (14.68, 0.56), (14.86, 0.6), (14.9, 0.6), (14.9, 0.0)], whole, miter=miter)
     rail(b, f, ends(0.52), 14.95, 0.52, every=0.125 if near else 0.25, both=miter[1] > 0)
     window(b, f, (w0, w1), (15.0, 16.57), rows=(), blind=rng.choice([0, 0.2]))
@@ -239,7 +247,7 @@ def long_house(b):
     turn = (0.447, 0.382)
     for k in range(len(honore_textures.BAYS)):
         one = Bag()
-        bay(one, f, (first + k * BAY, first + (k + 1) * BAY), rng, near=k < 14, shop="film_ochre" if k == 0 else "film", door=k == 1, before=0.0 if k else first, miter=(0.0 if k else turn[0], 0.0))
+        bay(one, f, (first + k * BAY, first + (k + 1) * BAY), rng, near=k < 14, shop="film_ochre" if k == 0 else "film", door=k % 2 == 1 and k < 12, turned={0: 0.915, 2: 0.86}.get(k, 0.0), before=0.0 if k else first, miter=(0.0 if k else turn[0], 0.0))
         b.take(one, names={"stone": "stone_near"} if k < 8 else {})
     end = first + len(honore_textures.BAYS) * BAY
     b.box("stone", f, (end, end + 0.4), (0, 17.5), (-6, 0.05), skip="oh")
@@ -296,9 +304,9 @@ def plain_house(b, f, length, floors, rng, stone="stone_far", height=3.2, bay_wi
         b.box(stone, f, (a - 0.01, a + 0.01), (0, top), (-depth, 0), skip=side)
 
 
-def arcade_house(b, origin, heading, length, rng, size=1.0, width=3.1):
+def arcade_house(b, origin, heading, length, rng, size=1.0, width=3.1, near=True, depth=9.0):
     """A long house with arches, whose front runs from `origin` along `heading`, clockwise from the street, with the house
-    on the right. The shop windows across the street mirror it."""
+    on the right. The shop windows across the street mirror it. Without `near` its windows are plain."""
     whole, b = b, Bag()
     f = Frame((0, 0, 0), (0, 0, -1), (-1, 0, 0))
     length /= size
@@ -322,18 +330,24 @@ def arcade_house(b, origin, heading, length, rng, size=1.0, width=3.1):
         wall(b, f, (a0, a1), (top, 15.3), holes, material="stone_sun")
         part = Bag()
         for q in holes:
-            window(part, f, q[:2], q[2:], blind=rng.choice([0, 0, 0.4]))
-            surround(part, f, q[:2], q[2:])
+            if near:
+                window(part, f, q[:2], q[2:], blind=rng.choice([0, 0, 0.4]))
+                surround(part, f, q[:2], q[2:])
+            else:
+                part.box("pane", f, q[:2], q[2:], (-0.22, -0.2), skip="aAhHo")
         b.take(part, names={"stone": "stone_sun"})
     along = (0, length)
     b.profile("stone_sun", f, [(top, 0.0), (top, 0.08), (5.3, 0.1), (5.36, 0.3), (5.5, 0.5), (5.8, 0.75), (5.95, 0.75), (5.95, 0.0)], along)
-    rail(b, f, along, 5.95, 0.68, 0.95, every=0.2)
+    if near:
+        rail(b, f, along, 5.95, 0.68, 0.95, every=0.2)
+    else:
+        b.box("dark", f, along, (5.95, 6.8), (0.66, 0.68), skip="aAhHo")
     b.profile("stone_sun", f, [(9.05, 0.0), (9.05, 0.1), (9.2, 0.25), (9.3, 0.25), (9.35, 0.0)], along)
     b.profile("stone_sun", f, [(15.0, 0.0), (15.0, 0.1), (15.2, 0.4), (15.4, 0.5), (15.4, 0.0)], along)
-    b.profile("slate", f, [(15.4, 0.1), (18.6, -1.5), (19.2, -6.0)], along)
+    b.profile("slate", f, [(15.4, 0.1), (18.6, -min(1.5, depth)), (19.2, -min(6.0, depth))], along)
     for a, side in ((0, "Ah"), (length, "ah")):
-        b.box("stone_sun", f, (a - 0.01, a + 0.01), (0, 15.4), (-9, 0), skip=side)
-    b.box("stone_sun", f, along, (0, 15.4), (-9, -8.9), skip="o")
+        b.box("stone_sun", f, (a - 0.01, a + 0.01), (0, 15.4), (-depth, 0), skip=side)
+    b.box("stone_sun", f, along, (0, 15.4), (-depth, 0.1 - depth), skip="o")
     whole.take(b, turn_y(heading), origin, size)
 
 
@@ -342,15 +356,19 @@ def other_houses(b):
     # Across the street and nearer than the corner. The sun comes through the gaps between them.
     left = lambda z: Frame((STREET, 0, z), (0, 0, -1), (1, 0, 0))
     plain_house(b, left(62.0), 59.0, 5, rng)
-    # On this side, above the café and farther up the street.
+    # On this side, farther up the street.
     side = Frame((2.45, 0, 14.0), CAFE.along, CAFE.out)
-    up = Frame(side.at(0, 4.3, 0), side.along, side.out)
-    plain_house(b, up, 26.0, 4, rng, stone="stone_sun", first=0.3)
     right = lambda z, x: Frame((x, 0, z), (0, 0, -1), (-1, 0, 0))
-    plain_house(b, right(-12.6, -0.42), 4.0, 5, rng, stone="stone_sun", depth=3.5)
-    plain_house(b, right(-31.0, -0.42), 42.0, 5, rng, stone="stone_sun")
-    arcade_house(b, (48.4, 0, 14.9), 308.1, 62.0, rng, size=0.73)
-    arcade_house(b, (-0.9, 0, -74.0), 24.2, 150.0, rng)
+    plain_house(b, right(-44.0, -0.42), 29.0, 5, rng, stone="stone_sun")
+    # Sunny fronts that stand behind each other, one for each of the panes that look this way.
+    arcade_house(b, (48.4, 0, 14.9), 308.1, 62.0, rng, size=0.73, depth=1.5)
+    for z in (-4.1, -11.6):
+        arcade_house(b, (32.6, 0, z), 308.1, 42.0, rng, size=0.73, near=False, depth=1.5)
+    # Above them a taller one, for the windows of the upper floors.
+    a = np.radians(308.1)
+    along, out = np.array([np.sin(a), 0, -np.cos(a)]), np.array([-np.cos(a), 0, -np.sin(a)])
+    plain_house(b, Frame(np.array([48.4, 0, 14.9]) - 3.0 * out - 60.0 * along, along, out), 120.0, 9, rng, stone="stone_sun", depth=1.5)
+    arcade_house(b, (-0.42, 0, -74.0), 0.0, 100.0, rng, near=False)
     # Where the street ends, a square and a house across it.
     for f, n in ((Frame((-13.25, 0, -182.0), (1, 0, 0), (0, 0, 1)), 3), (Frame((-3.5, 0, -182.0), (0.42, 0, -0.9075), (-0.9075, 0, -0.42)), 8)):
         one = Bag()
@@ -363,7 +381,7 @@ def other_houses(b):
     plain_house(b, Frame((8.0, 0, 62.0), (-1, 0, 0), (0, 0, -1)), 30.0, 5, rng)
     b.box("stone_far", side, (0, 8.0), (0, 4.3), (-9, 0), skip="o")
     plain_house(b, Frame((STREET, 0, 3.0), (-1, 0, 0), (0, 0, -1)), 34.0, 5, rng)
-    plain_house(b, Frame((STREET - 20.0, 0, -15.5), (1, 0, 0), (0, 0, 1)), 20.0, 5, rng)
+    plain_house(b, Frame((STREET - 44.0, 0, -15.5), (1, 0, 0), (0, 0, 1)), 20.0, 5, rng)
     plain_house(b, Frame((-105.0, 0, 30.0), (0, 0, -1), (1, 0, 0)), 80.0, 4, rng)
 
 
@@ -558,15 +576,15 @@ def terrace(b):
         heater(b, (x, z), globes)
     # A screen of glass closes the terrace at the far end.
     e = Frame((0, 0, -9.92), (1, 0, 0), (0, 0, 1))
-    for x0, x1, m in ((0.31, 0.37, "frame"), (1.0, 1.14, "frame"), (1.72, 2.06, "black")):
+    for x0, x1, m in ((0.31, 0.37, "frame_side"), (1.0, 1.14, "frame_side"), (1.72, 2.06, "black")):
         b.box(m, e, (x0, x1), (0, 2.4), (-0.03, 0.03), edge=0.004, skip="hH")
-    b.box("frame", e, (0.31, 2.06), (2.31, 2.4), (-0.032, 0.032), edge=0.004)
-    b.box("frame", e, (0.37, 1.72), (0.0, 0.3), (-0.025, 0.025), edge=0.004)
+    b.box("frame_side", e, (0.31, 2.06), (2.31, 2.4), (-0.032, 0.032), edge=0.004)
+    b.box("frame_side", e, (0.37, 1.72), (0.0, 0.3), (-0.025, 0.025), edge=0.004)
     for x0, x1 in ((0.37, 1.0), (1.14, 1.72)):
         b.box("glass", e, (x0, x1), (0.3, 2.31), (-0.003, 0.003), skip="aAhHo")
     # The house after it stands farther out: a wall with old plaster above a shop.
     w = Frame((-0.44, 0, -12.4), (1, 0, 0), (0, 0, 1))
-    b.box("plaster", w, (0, 3.2), (4.55, 16.0), (-0.2, 0), skip="o")
+    b.box("plaster", w, (0, 3.2), (4.55, 16.0), (-1.1, 0))
     b.box("plaster", w, (0, 0.21), (0, 4.55), (-0.2, 0.0), skip="oH")
     b.box("cladding", w, (0.21, 1.38), (0.0, 4.55), (-0.2, 0.02), skip="o")
     b.box("cladding", w, (0.14, 0.62), (3.9, 4.0), (0.02, 0.22), edge=0.01)
@@ -588,6 +606,7 @@ def terrace(b):
     b.box("cladding", w, (1.70, 2.02), (0.0, 4.55), (-0.2, 0.02), skip="o")
     b.box("white", w, (2.02, 2.08), (0.0, 4.55), (-0.7, 0.0), edge=0.004, skip="o")
     b.box("bright", w, (2.08, 2.8), (0.3, 3.0), (-0.7, -0.66), skip="aAhHo")
+    b.box("cladding", w, (0.0, 3.2), (0.0, 4.6), (-1.1, -1.05), skip="aAhH")
     b.box("black", w, (2.22, 2.50), (1.0, 1.95), (-0.66, -0.65), skip="aAhHo")
     b.box("cladding", w, (2.02, 3.0), (3.0, 4.55), (-0.7, 0.02), skip="o")
     for x, o in ((1.36, e + 0.03), (2.12, -0.62)):
@@ -626,7 +645,7 @@ def terrace(b):
     # A string of small lamps behind a pane.
     for k in range(34):
         b.ball("neon", honore_people.seen(1712 + 4.7 * k, 400 + 0.0011 * (4.7 * k) * (160 - 4.7 * k) + 4 * (-1) ** k, -4.75), 0.006, 6)
-    b.quad("word_gold", (0.42, 1.52, -9.9), (0.96, 1.52, -9.9), (0.96, 1.62, -9.9), (0.42, 1.62, -9.9), [(0, 1), (1, 1), (1, 0), (0, 0)])
+    b.quad("word_gold", (0.41, 1.50, -9.9), (0.97, 1.50, -9.9), (0.97, 1.63, -9.9), (0.41, 1.63, -9.9), [(1, 1), (0, 1), (0, 0), (1, 0)])
     # A window box on the wall, and the cable of the cross.
     rng = np.random.default_rng(4)
     b.box("terracotta", w, (-0.16, 0.06), (5.52, 5.68), (0.02, 0.2), edge=0.01)
@@ -724,8 +743,8 @@ def chair_model():
     for s in (-1, 1):
         for k in range(6):
             q = np.linspace(0, 2 * np.pi, 15)[:-1]
-            c = back(s * 0.193, 0.360 + 0.0052 * k, 0.0)
-            b.tube("tie", c + np.stack([0.036 * np.cos(q), np.zeros(14), 0.017 * np.sin(q)], 1), 0.0026, 5, closed=True)
+            c = back(s * 0.196, 0.360 + 0.0052 * k, 0.0)
+            b.tube("tie", c + np.stack([0.030 * np.cos(q), np.zeros(14), 0.016 * np.sin(q)], 1), 0.0026, 5, closed=True)
 
     def panel(u, v):
         """Canes end where the frame is: what is beyond it lies on its middle line."""

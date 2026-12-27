@@ -69,8 +69,10 @@ MATERIALS = {
     "stone": {"rough": 0.9, "maps": {"color": "wall", "normal": "wall_normal"}, "project": on_wall("stone")},
     "stone_near": {"rough": 0.9, "maps": {"color": "wall_near", "normal": "wall_near_normal"}, "project": on_wall("stone_near")},
     "stone_corner": {"rough": 0.9, "maps": {"color": "wall_corner", "normal": "wall_corner_normal"}, "project": on_wall("stone_corner")},
-    "stone_far": {"rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
+    "stone_far": {"color": (1.0, 0.90, 0.80), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
     "stone_sun": {"color": (1.4, 1.36, 1.28), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
+    "trim": {"color": (0.37, 0.333, 0.305), "rough": 0.9},
+    "lead": {"color": (0.11, 0.11, 0.115), "rough": 0.6},
     "slate": {"rough": 0.55, "maps": {"color": "slate"}, "project": standing(3.0)},
     "zinc": {"color": (0.16, 0.18, 0.20), "rough": 0.6},
     "roof": {"color": (0.2, 0.2, 0.2), "rough": 0.9},
@@ -82,8 +84,8 @@ MATERIALS = {
     "display": {"color": (0.085, 0.095, 0.09), "rough": 0.02, "metal": 1.0},
     "curtain": {"color": (0.22, 0.225, 0.21), "rough": 0.05},
     "shutter": {"rough": 0.06, "maps": {"color": "shutter"}, "size": 1.72},
-    "film": {"color": (0.72, 0.85, 0.86), "rough": 0.06, "maps": {"color": "film"}, "size": 2.1},
-    "film_ochre": {"color": (0.95, 0.58, 0.22), "rough": 0.06, "maps": {"color": "film"}, "size": 2.1},
+    "film": {"color": (0.42, 0.52, 0.54), "rough": 0.45, "maps": {"color": "film"}, "size": 2.1},
+    "film_ochre": {"color": (0.80, 0.49, 0.18), "rough": 0.45, "maps": {"color": "film"}, "size": 2.1},
     "plate": {"rough": 0.2, "maps": {"color": "plate"}},
     "lit_wall": {"color": (0.40, 0.33, 0.24), "rough": 0.8, "glow": (0.05, 0.04, 0.026)},
     "dark": {"color": (0.01, 0.01, 0.01), "rough": 0.9},
@@ -95,7 +97,7 @@ MATERIALS = {
     "slabs": {"rough": 1.0, "maps": {"color": "walk", "normal": "walk_normal", "shine": "walk_shine"}, "project": on_walk},
     "slabs_far": {"rough": 0.9, "maps": {"color": "walk"}, "project": on_walk},
     "frame": {"rough": 1.0, "maps": {"color": "anodized", "shine": "anodized_shine"}, "size": 0.7},
-    "frame_side": {"color": (0.45, 0.45, 0.46), "rough": 1.0, "maps": {"color": "anodized", "shine": "anodized_shine"}, "size": 0.7},
+    "frame_side": {"color": (0.35, 0.37, 0.37), "rough": 1.0, "maps": {"color": "anodized", "shine": "anodized_shine"}, "size": 0.7},
     "hose": {"color": (0.42, 0.14, 0.11), "rough": 0.5},
     "word_beer": {"color": (0.62, 0.16, 0.12), "rough": 0.35, "cut": True, "maps": {"color": "word_beer"}},
     "glass": {"color": (0.93, 0.95, 0.94), "rough": 0.03, "glass": True},
@@ -107,7 +109,7 @@ MATERIALS = {
     "neon": {"color": (0.8, 0.8, 0.8), "glow": (6.0, 4.2, 0.8)},
     "bright": {"color": (0.75, 0.76, 0.78), "rough": 0.5, "glow": (2.6, 2.7, 2.75)},
     "word_white": {"color": (0.9, 0.82, 0.84), "rough": 0.4, "glow": (2.6, 1.7, 2.0), "cut": True, "maps": {"color": "word_white"}},
-    "word_gold": {"color": (0.55, 0.40, 0.07), "rough": 0.35, "cut": True, "maps": {"color": "word_gold"}},
+    "word_gold": {"color": (0.85, 0.60, 0.08), "rough": 0.35, "cut": True, "maps": {"color": "word_gold"}},
     "terracotta": {"color": (0.36, 0.09, 0.04), "rough": 0.8},
     "leaf": {"color": (0.09, 0.16, 0.03), "rough": 0.6, "thin": 0.45},
     "petal": {"color": (0.6, 0.05, 0.08), "rough": 0.6, "thin": 0.45},
@@ -120,10 +122,10 @@ MATERIALS = {
     "bike_red": {"color": (0.42, 0.008, 0.02), "rough": 0.18},
     "cardigan": {"color": (0.30, 0.29, 0.31), "rough": 0.95, "maps": {"normal": "knit_normal"}, "size": 0.12},
     "sweatshirt": {"rough": 0.95, "maps": {"color": "sweatshirt"}, "size": 0.5},
-    "canvas": {"color": (0.036, 0.0036, 0.0039), "rough": 0.9, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
-    "canvas_hem": {"color": (0.45, 0.075, 0.07), "rough": 0.9, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
-    "canvas_flank": {"color": (0.22, 0.024, 0.026), "rough": 0.9, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
-    "seam": {"color": (0.022, 0.0022, 0.0025), "rough": 0.9, "thin": 0.25, "maps": {"color": "canvas"}, "size": 0.8},
+    "canvas": {"color": (0.056, 0.0060, 0.011), "rough": 0.9, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
+    "canvas_hem": {"color": (0.60, 0.060, 0.060), "rough": 0.9, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
+    "canvas_flank": {"color": (0.36, 0.034, 0.060), "rough": 0.9, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
+    "seam": {"color": (0.034, 0.0036, 0.007), "rough": 0.9, "thin": 0.25, "maps": {"color": "canvas"}, "size": 0.8},
     "print_hem": {"color": (0.85, 0.85, 0.84), "rough": 0.7, "cut": True, "maps": {"color": "print_hem"}},
     "print_flank": {"color": (0.85, 0.85, 0.84), "rough": 0.7, "thin": 0.25, "cut": True, "maps": {"color": "print_flank"}},
     "ceiling": {"color": (0.06, 0.004, 0.005), "rough": 0.9},
@@ -289,8 +291,10 @@ def house_wall(save, name, seed, material):
     base = np.array([0.385, 0.348, 0.318])
     warm = (ident * 7.13 % 1.0)[..., None]
     color = base * (1 + np.array([0.02, 0.0, -0.03]) * (2 * warm - 1))
-    light = 1 + 0.17 * (ident - 0.5) + 0.04 * big + 0.045 * long + 0.05 * fine + 0.4 * (scanned - 1)
-    light = np.where(ident > 0.97, light * 1.10, light)
+    light = 1 + 0.20 * (ident - 0.5) + 0.05 * big + 0.022 * long + 0.06 * fine + 0.4 * (scanned - 1)
+    light = np.where(ident > 0.93, light * 1.08, light)
+    # Rust and old paint make some parts warmer.
+    color = color * (1 + np.array([0.03, 0.0, -0.075]) * np.clip(noise(rng, size, 1.6 * per, 4), -1, 1)[..., None])
     # Dirt hangs below what sticks out, and gathers on what faces up.
     streak = noise(rng, (1, w), 0.16 * per, 3)[0] * 0.5 + noise(rng, (1, w), 1.0 * per, 3)[0] * 0.5
     dirt = np.zeros(size, np.float32)
@@ -327,7 +331,7 @@ def house_wall(save, name, seed, material):
             row = (y > 0.67 + 0.47 * (k - 1)) & (y < 0.67 + 0.47 * k)
             light[np.ix_(row, inside)] *= 1 + 0.05 * rng.uniform(-1, 1)
     light *= 1 - np.clip(dirt, 0, 0.55)
-    light *= 1 - 0.48 * groove
+    light *= 1 - 0.55 * groove
     light *= (1 - 0.35 * np.clip(1 - y / 0.7, 0, 1) ** 1.5)[:, None]
     save(name, picture(color * light[..., None]), "bc7", True)
     save(f"{name}_normal", normals(-0.007 * groove + 0.0010 * fine + 0.0012 * long + 0.002 * (scanned - 1), per), "bc5", False)
@@ -436,12 +440,12 @@ def walk(save):
     light = 1 + 0.22 * (ident - 0.5) + 0.10 * big + 0.05 * mid + 0.45 * (worn - 1) + 0.13 * grit + 0.10 * noise(rng, (h, w), 4.5, 2)
     # Grains of quartz and mica, light and dark.
     grain = noise(rng, (h, w), 3.4, 1)
-    light += 0.55 * np.clip(grain - 0.75, 0, 1.2) - 0.32 * np.clip(-grain - 0.6, 0, 1.2)
-    tone = np.array([0.043, 0.0415, 0.042])
+    light += 0.55 * np.clip(grain - 0.75, 0, 1.2) - 0.32 * np.clip(-grain - 0.6, 0, 1.2) + 0.16 * noise(rng, (h, w), 7, 2) + 0.09 * noise(rng, (h, w), 16, 2)
+    tone = np.array([0.048, 0.0455, 0.0455])
     cool, warm = np.array([0.97, 1.0, 1.05]), np.array([1.04, 1.0, 0.95])
     t = ((ident * 5.7) % 1.0)[..., None]
     color = tone * (cool * t + warm * (1 - t)) * light[..., None]
-    color *= (1 - 0.12 * seam - 0.62 * crack - 0.10 * edge)[..., None]
+    color *= (1 - 0.22 * seam - 0.68 * crack - 0.16 * edge)[..., None]
     # Old chewing gum and spilled drinks.
     marks = np.zeros((h, w), np.float32)
     for _ in range(420):
@@ -506,7 +510,7 @@ def printed(save):
     f = font(140, "Arial.ttf")
     text((2048, 1408), [((1150, 896), "Salle au 1er Etage", f), ((1024, 1084), "Réception Privatisation", f), ((1100, 1272), "01 99 00 27 66", f)], "print_flank")
     text((1024, 320), [((512, 160), "Cocktails", font(270, "SnellRoundhand.ttc"))], "word_white")
-    text((1024, 160), [((512, 78), "Vins & Liqueurs", font(140, "Brush Script.ttf"))], "word_gold")
+    text((1024, 160), [((512, 78), "Vins & Liqueurs", font(158, "Brush Script.ttf"))], "word_gold")
     text((512, 128), [((256, 64), "BIÈRES", font(112, "Times New Roman Bold.ttf"))], "word_beer")
     im = Image.new("L", (256, 48), 0)
     ImageDraw.Draw(im).text((128, 24), "72 PLACE BAVARDE", fill=255, font=font(24, "Arial Bold.ttf"), anchor="mm")
@@ -559,7 +563,7 @@ def cane(save):
     fiber = noise(rng, (1, n), 4, 3)[0][None] + 0.5 * np.asarray(Image.fromarray(noise(rng, (64, n), 5, 3)).resize((n, n), Image.BICUBIC))
     y = np.arange(n) / n
     knot = np.exp(-(((y - 0.5) / 0.02) ** 2))[:, None]
-    color = np.array([0.28, 0.150, 0.075]) * (1 + 0.16 * fiber - 0.45 * knot + 0.12 * noise(rng, (n, n), 130, 3))[..., None]
+    color = np.array([0.30, 0.155, 0.066]) * (1 + 0.16 * fiber - 0.45 * knot + 0.12 * noise(rng, (n, n), 130, 3))[..., None]
     save("cane", picture(color), "bc7", True)
 
 
@@ -615,33 +619,35 @@ def signs(save):
     w, h = 256, 1408
     im = Image.new("RGB", (w, h), (206, 208, 212))
     d = ImageDraw.Draw(im)
-    d.rectangle([14, 26, 242, 150], fill=(112, 146, 176))
-    d.rectangle([20, 32, 118, 144], fill=(52, 104, 62))
-    d.rectangle([128, 42, 232, 92], fill=(196, 210, 214))
-    d.rectangle([120, 190, 226, 330], fill=(44, 58, 104))
-    d.rectangle([128, 198, 218, 262], fill=(96, 126, 122))
-    for k in range(9):
-        c = ((206, 92, 56), (156, 52, 92), (214, 116, 54), (72, 132, 184), (58, 104, 166), (82, 92, 124), (190, 60, 60), (92, 140, 90), (60, 66, 90))[k]
-        y = 372 + k * 72
-        d.rectangle([26, y, 124, y + 44], fill=c)
-        d.rectangle([34, y + 8, 84, y + 15], fill=(236, 236, 238))
-        d.rectangle([34, y + 24, 108, y + 29], fill=(222, 222, 226))
-        d.ellipse([152, y + 2, 192, y + 42], fill=(226, 228, 232), outline=(76, 80, 96), width=6)
-        d.line([(206, y + 14), (232, y + 14)], fill=(120, 124, 136), width=4)
-        d.line([(206, y + 28), (226, y + 28)], fill=(120, 124, 136), width=4)
-    d.rectangle([60, 1060, 196, 1130], fill=(28, 30, 34))
+    d.rectangle([26, 18, 200, 88], fill=(40, 44, 50))
+    d.rectangle([26, 18, 104, 60], fill=(214, 216, 220))
+    d.line([(32, 30), (98, 30)], fill=(40, 42, 48), width=8)
+    d.line([(32, 46), (84, 46)], fill=(40, 42, 48), width=8)
+    d.rectangle([108, 22, 196, 82], fill=(52, 104, 150))
+    d.ellipse([116, 28, 160, 76], fill=(70, 150, 80))
+    d.rectangle([190, 106, 224, 185], fill=(44, 58, 104))
+    d.line([(62, 146), (134, 146)], fill=(150, 152, 158), width=5)
+    for k in range(5):
+        c = ((214, 96, 60), (168, 56, 96), (216, 118, 56), (72, 132, 184), (62, 118, 176))[k]
+        y = 177 + k * 55
+        d.rectangle([62, y, 129, y + 42], fill=c)
+        d.line([(68, y + 14), (110, y + 14)], fill=(240, 240, 240), width=6)
+        d.line([(68, y + 28), (122, y + 28)], fill=(226, 226, 230), width=4)
+        d.ellipse([202, y + 12, 222, y + 32], outline=(76, 80, 96), width=5)
+    d.rectangle([22, 470, 88, 506], fill=(60, 62, 68))
+    d.rectangle([100, 470, 164, 506], fill=(168, 172, 178))
+    d.rectangle([178, 456, 238, 518], fill=(92, 70, 56))
+    d.rectangle([60, 700, 196, 770], fill=(28, 30, 34))
     d.line([(14, 1180), (242, 1180)], fill=(120, 122, 128), width=5)
     save("meter", im.filter(ImageFilter.GaussianBlur(1.0)), "bc7", True)
     w, h = 512, 640
     im = Image.new("RGB", (w, h), (222, 222, 218))
     d = ImageDraw.Draw(im)
-    d.rectangle([14, 14, w - 14, h - 14], outline=(52, 52, 56), width=8)
-    d.text((w / 2, 110), "ZONE", font=font(96, "Arial Bold.ttf"), fill=(36, 36, 40), anchor="mm")
-    d.ellipse([116, 180, 396, 460], fill=(222, 222, 218), outline=(120, 118, 118), width=34)
-    d.text((w / 2, 322), "30", font=font(150, "Arial Bold.ttf"), fill=(70, 70, 74), anchor="mm")
-    d.text((w / 2, 545), "FIN", font=font(84, "Arial Bold.ttf"), fill=(36, 36, 40), anchor="mm")
-    for k in range(-2, 3):
-        d.line([(110 + k * 14, 500 + k * 10), (402 + k * 14, 140 + k * 10)], fill=(58, 58, 62), width=6)
+    d.rectangle([12, 12, w - 12, h - 12], outline=(40, 40, 44), width=14)
+    d.text((w / 2, 74), "FIN DE ZONE", font=font(62, "Arial Bold.ttf"), fill=(36, 36, 40), anchor="mm")
+    d.line([(60, 585), (452, 150)], fill=(30, 30, 34), width=70)
+    d.ellipse([106, 210, 406, 510], fill=(206, 206, 204), outline=(84, 84, 90), width=46)
+    d.text((w / 2, 360), "30", font=font(170, "Arial Bold.ttf"), fill=(34, 34, 38), anchor="mm")
     save("zone", im, "bc7", True)
     w, h = 512, 288
     im = Image.new("RGB", (w, h), (17, 20, 24))
