@@ -98,7 +98,8 @@ struct State {
     float exposure;
     // What the eye takes for white.
     packed_float3 white;
-    float pad;
+    // One over the distance that the lens is focused on.
+    float focus;
 };
 
 // A triangle whose cover `passes/cutouts.h` measures.

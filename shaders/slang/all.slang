@@ -22,5 +22,6 @@
 #include "passes/paths.h"
 #include "passes/shade.h"
 #include "passes/fog.h"
+#include "passes/lens.h"
 #include "passes/bloom.h"
 #include "passes/post.h"

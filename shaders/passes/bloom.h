@@ -1,8 +1,8 @@
 // The glow around bright things, as a lens and an eye spread their light. Jimenez 2014, "Next Generation Post
 // Processing in Call of Duty: Advanced Warfare".
 
-float3 bloom_from(FRAME, uint level, float2 uv) { return level == 0u ? tex_clamp(F.linear, uv).rgb : tex_clamp(F.bloom_levels[level - 1u].t, uv).rgb; }
-float2 bloom_size(FRAME, uint level) { return level == 0u ? tex_size(F.linear) : tex_size(F.bloom_levels[level - 1u].t); }
+float3 bloom_from(FRAME, uint level, float2 uv) { return level == 0u ? tex_clamp(F.picture, uv).rgb : tex_clamp(F.bloom_levels[level - 1u].t, uv).rgb; }
+float2 bloom_size(FRAME, uint level) { return level == 0u ? tex_size(F.picture) : tex_size(F.bloom_levels[level - 1u].t); }
 
 // Fills level `push.a` from the one above it.
 KERNEL(bloom_down) {
