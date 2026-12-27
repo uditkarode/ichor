@@ -1,7 +1,7 @@
 // From light to a picture: exposure, tone mapping and grading.
 
 #define EXPOSURE_BINS 128
-#define EXPOSURE_MIN -16.0f
+#define EXPOSURE_MIN -20.0f
 #define EXPOSURE_MAX 14.0f
 
 // AgX by Troy Sobotka, in the fit by Benjamin Wrensch (MIT).
@@ -98,8 +98,8 @@ KERNEL_LINE(exposure_resolve) {
         weight += take;
     }
     float ev = weight > 0.0f ? sum / weight : 0.0f;
-    // Eyes keep some of the night dark: the target follows the scene only in part.
-    float target_ = 0.15f * exp2(-ev * 0.8f + F.exposure_bias);
+    // Eyes keep some of the night dark: the target follows the scene only in part, down to where they are fully used to it.
+    float target_ = 0.15f * exp2(-max(ev, -7.0f) * 0.8f - min(ev + 7.0f, 0.0f) * 0.96f + F.exposure_bias);
     float now = F.state[0].exposure;
     if (F.fixed_exposure > 0.0f) { F.state[0].exposure = F.fixed_exposure; return; }
     float speed = F.reset != 0u || !(now > 0.0f) ? 1.0f : 1.0f - exp(-F.delta_time * (target_ < now ? 3.0f : 1.5f));

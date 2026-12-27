@@ -11,8 +11,6 @@
 #define WEATHER_TILE 48.0f
 #define SHAPE_TILE 6.0f
 #define DETAIL_TILE 0.8f
-// Where clouds are too far to tell them from haze.
-#define CLOUD_FAR 90.0f
 #define CLOUD_MAP_SIDE 2048u
 // How much of its size a frame fills in, along one side.
 #define CLOUD_MAP_SHARE 8u
@@ -40,7 +38,7 @@ float cloud_extinction(FRAME, float2 at, float height, bool fine) {
     if (u >= 1.0f) return 0.0f;
     float full = mix(cover, 1.0f, layer) * smoothstep(0.0f, 0.1f, u) * (1.0f - smoothstep(0.4f, 1.0f, u) * mix(0.85f, 0.4f, layer));
     float3 p = float3(at.x, height, at.y);
-    float d = saturate((volume_repeat(F.cloud_shape, p / SHAPE_TILE).x - 1.0f + full * 0.85f) / 0.5f);
+    float d = saturate((volume_repeat(F.cloud_shape, p / SHAPE_TILE).x - 1.0f + full * mix(0.85f, 1.25f, layer)) / 0.5f);
     if (d <= 0.0f) return 0.0f;
     if (fine) {
         float n = volume_repeat(F.cloud_detail, p / DETAIL_TILE).x;
@@ -79,7 +77,7 @@ float3 cloud_glow(FRAME, float3 beam, float phase, float depth, float extinction
     // Deep inside, light that scattered many times adds up to a few times the beam. Thin wisps hold less of it.
     float held = mix(0.8f, 2.8f, 1.0f - exp(-extinction * 0.06f));
     float3 light = beam * (phase * exp(-depth) + held * INV_PI * 0.25f * diffused(depth));
-    return light + float3(F.state[0].above) * mix(0.35f, 0.75f, u) + float3(F.state[0].below) * mix(0.65f, 0.25f, u);
+    return light + float3(F.state[0].above) * mix(0.35f, 0.75f, u) + float3(F.state[0].below) * (mix(0.65f, 0.2f, u) * mix(1.0f, 0.55f, saturate(extinction / 40.0f)));
 }
 
 // The light of the clouds in a direction with the air before them, and in `a` the share of the sky behind that is left.
@@ -88,17 +86,17 @@ float4 cloud_view(FRAME, float3 d, float2 shift, float jitter) {
     float phase = phase_cloud(dot(d, sun)), through = 1.0f, near_ = reach_height(d, 0.9f), far_ = reach_height(d, CLOUD_TOP);
     // The air under a closed cover lies in its shadow.
     float3 air_sun = F.cloud_sun_illuminance * mix(1.0f, 0.3f, smoothstep(0.5f, 1.0f, F.clouds));
-    if (near_ < CLOUD_FAR) {
+    {
         far_ = min(far_, near_ + 40.0f);
         // Wide steps look for a cloud, and narrow ones go through it.
         float wide = (far_ - near_) / 64.0f, narrow = max(wide * 0.3f, 0.016f), dt = wide, t = near_ + jitter * narrow;
-        float fade = smoothstep(CLOUD_FAR, CLOUD_FAR * 0.4f, near_), sum = 0.0f;
+        float sum = 0.0f;
         int empty = 0;
         float3 low = sun_transmittance(F, above_ground(d * near_), sun) * F.cloud_sun_illuminance;
         float3 high = sun_transmittance(F, above_ground(d * far_), sun) * F.cloud_sun_illuminance;
         for (int i = 0; i < 160 && through > 0.01f && t < far_; i++, t += dt) {
             float3 p = d * t;
-            float h = height_above(p), s = cloud_extinction(F, p.xz + shift, h, dt == narrow && narrow < 0.4f) * fade;
+            float h = height_above(p), s = cloud_extinction(F, p.xz + shift, h, dt == narrow && narrow < 0.4f);
             if (s < 0.05f) {
                 if (dt == narrow && ++empty > 5) dt = wide;
                 continue;
@@ -124,8 +122,8 @@ float4 cloud_view(FRAME, float3 d, float2 shift, float jitter) {
         }
     }
     float t = reach_height(d, CIRRUS_HEIGHT);
-    if (t < CLOUD_FAR * 3.0f && through > 0.0f) {
-        float depth = cirrus_depth(F, d.xz * t + shift) * smoothstep(CLOUD_FAR * 3.0f, CLOUD_FAR, t) / max(d.y, 0.12f), gone = 1.0f - exp(-depth);
+    if (through > 0.0f) {
+        float depth = cirrus_depth(F, d.xz * t + shift) / max(d.y, 0.12f), gone = 1.0f - exp(-depth);
         if (gone > 1e-3f) {
             float3 beam = sun_transmittance(F, above_ground(d * t), sun) * F.cloud_sun_illuminance;
             float3 air = scatter_air(F, above_ground(float3(0.0f, 0.05f, 0.0f)), d, sun, t, 6, passes) * air_sun;
@@ -149,7 +147,10 @@ float2 cloud_uv(float3 d, float2 since) {
     return float2(p.x + p.y, p.x - p.y) * 0.5f + 0.5f;
 }
 float4 clouds_over(FRAME, float3 d) {
-    if (F.clouds <= 0.0f || d.y <= 0.0f) return float4(0.0f, 0.0f, 0.0f, 1.0f);
+    if (F.clouds <= 0.0f) return float4(0.0f, 0.0f, 0.0f, 1.0f);
+    // The horizon lies a little below the level. Beyond it is the ground, which clouds darken.
+    if (d.y <= -0.004f) return float4(0.0f, 0.0f, 0.0f, 1.0f - 0.7f * F.clouds * F.clouds);
+    d.y = max(d.y, 0.0f);
     return mix(tex_clamp(F.clouds_old, cloud_uv(d, F.cloud_since_old)), tex_clamp(F.clouds_new, cloud_uv(d, F.cloud_since_new)), F.cloud_blend);
 }
 
@@ -161,10 +162,13 @@ float cloud_shadow(FRAME, float3 p) {
 }
 float3 sun_at(FRAME, float3 p) { return float3(F.state[0].sun) * cloud_shadow(F, p); }
 
+// Small numbers have too few steps for the night in 16 bits, so the map holds larger ones.
+#define SKY_SCALE 256.0f
+float3 clear_sky(FRAME, float3 d) { return tex_clamp(F.sky, sky_uv(d)).rgb * (1.0f / SKY_SCALE); }
 // The sky without the sun, the moon and the stars.
 float3 sky_radiance(FRAME, float3 d) {
     float4 c = clouds_over(F, d);
-    return tex_clamp(F.sky, sky_uv(d)).rgb * c.a + c.rgb;
+    return clear_sky(F, d) * c.a + c.rgb;
 }
 
 float3 sun_disk(FRAME, float3 d) {
@@ -198,7 +202,10 @@ float3 moon_disk(FRAME, float3 d) {
     float3 p = float3(x, y, z) * 1.7f + 3.0f;
     float seas = smooth_value(p) * 0.6f + smooth_value(p * 2.3f) * 0.27f + smooth_value(p * 5.0f) * 0.13f;
     // The lit crescent, and sunlight from the earth on the rest.
-    return F.moon_full / (PI * SUN_RADIUS * SUN_RADIUS) * (law * mix(1.25f, 0.55f, smoothstep(0.42f, 0.62f, seas)) + 1e-4f);
+    float3 bright = F.moon_full / (PI * SUN_RADIUS * SUN_RADIUS);
+    // An eye makes out the seas even at night, when a camera would show a white spot.
+    bright *= min(1.0f, 2.0f / (luminance(bright) * F.state[0].exposure));
+    return bright * (law * mix(1.25f, 0.5f, smoothstep(0.42f, 0.62f, seas)) + 1e-4f);
 }
 
 // Stars down to what an eye can make out, with their numbers and their light as in the real sky, and the glow of the Milky Way.
@@ -214,17 +221,19 @@ float3 star_light(FRAME, float3 d) {
         float3 color = heat < 0.6f ? mix(float3(0.75f, 0.85f, 1.25f), float3(1.0f), heat / 0.6f) : mix(float3(1.0f), float3(1.35f, 0.95f, 0.6f), (heat - 0.6f) / 0.4f);
         light = color * (2.54e-9f * exp2(-1.3288f * magnitude) / (TAU * width * width) * exp(-0.5f * dot(off, off) / (width * width)));
     }
-    // The galaxy's plane, with dust in front of its middle.
-    const float3 pole = float3(0.46f, 0.36f, -0.812f);
-    float away = dot(d, pole), n = smooth_value(d * 5.0f) * 0.5f + smooth_value(d * 11.0f) * 0.3f + smooth_value(d * 26.0f) * 0.2f;
-    float band = exp(-sq(away / 0.16f)) * (0.35f + 0.9f * n), dust = exp(-sq((away + (n - 0.5f) * 0.12f) / 0.045f)) * smoothstep(0.35f, 0.65f, n);
-    return (light + float3(1.0f, 0.93f, 0.85f) * (1.6e-6f * band * (1.0f - 0.75f * dust))) * F.stars;
+    // The galaxy's plane, wide and bright towards its middle, with dust in front of it.
+    const float3 pole = float3(0.46f, 0.36f, -0.812f), middle = float3(0.735f, 0.36f, 0.576f);
+    float away = dot(d, pole), inner = sq(saturate(dot(d, middle) * 0.5f + 0.5f)), n = 0.0f, k = 0.5f, f = 6.0f;
+    for (int i = 0; i < 5; i++) { n += smooth_value(d * f + 7.0f) * k; k *= 0.5f; f *= 2.1f; }
+    float band = exp(-abs(away) / mix(0.045f, 0.13f, inner)) * mix(0.35f, 1.5f, inner) * (0.3f + 1.4f * n);
+    float dust = exp(-sq((away + (n - 0.48f) * 0.25f) / 0.04f)) * smoothstep(0.35f, 0.6f, n);
+    return (light + mix(float3(0.85f, 0.95f, 1.15f), float3(1.1f, 0.95f, 0.75f), inner) * (1.6e-6f * band * (1.0f - 0.8f * dust))) * F.stars;
 }
 
 // All that a camera finds behind the scene.
 float3 sky_seen(FRAME, float3 d) {
     float4 c = clouds_over(F, d);
-    float3 light = tex_clamp(F.sky, sky_uv(d)).rgb * c.a + c.rgb;
+    float3 light = clear_sky(F, d) * c.a + c.rgb;
     if (d.y <= 0.0f || c.a <= 0.0f) return light;
     float3 beyond = sun_disk(F, d) + moon_disk(F, d);
     if (F.day_direction.y < 0.05f && F.stars > 0.0f && max3(beyond) <= 0.0f) beyond += star_light(F, d);

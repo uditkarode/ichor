@@ -50,7 +50,7 @@ KERNEL(sky_map) {
         if (down) c += through * sun_transmittance(F, p, sun) * light * (saturate(sun.y) * 0.2f * INV_PI);
     }
     float3 night = float3(0.35f, 0.55f, 1.0f) * mix(1.0f, 0.4f, saturate(d.y)) * F.night;
-    tex_write(F.sky_out, px, float4(min(c + (down ? 0.3f : 1.0f) * night, float3(60000.0f)), 1.0f));
+    tex_write(F.sky_out, px, float4(min((c + (down ? 0.3f : 1.0f) * night) * SKY_SCALE, float3(60000.0f)), 1.0f));
 }
 
 // Values that all pixels share: the sun as it arrives at the ground, what clouds need to know, and empty lists.
@@ -61,12 +61,12 @@ KERNEL_LINE(prepare) {
     float3 up = float3(0.0f);
     for (int i = 0; i < 32; i++) {
         float z = (float(i) + 0.5f) / 32.0f, r = sqrt(1.0f - z * z), phi = float(i) * 2.39996323f;
-        up += tex_clamp(F.sky, sky_uv(float3(r * cos(phi), z, r * sin(phi)))).rgb / 32.0f;
+        up += clear_sky(F, float3(r * cos(phi), z, r * sin(phi))) / 32.0f;
     }
     F.state[0].above = packed_float3(up);
     // The ground gives back a fifth of its light. At night it glows with the lamps of the city.
     float3 lit = float3(F.state[0].sun) * (max(F.sun_direction.y, 0.0f) * (1.0f - 0.85f * F.clouds)) + PI * up;
-    F.state[0].below = packed_float3(lit * (0.2f * INV_PI) + F.emission * 2e-4f);
+    F.state[0].below = packed_float3(lit * (0.2f * INV_PI) + F.emission * 8e-5f);
     float sunny = 0.0f;
     for (int i = 0; i < 5; i++) sunny += 0.2f * cloud_shadow(F, F.camera_position + float3(i == 1 ? 25.0f : i == 2 ? -25.0f : 0.0f, 0.0f, i == 3 ? 25.0f : i == 4 ? -25.0f : 0.0f));
     float change = F.delta_time > 0.0f && F.relight == 0u ? abs(sunny - F.state[0].sunny) / F.delta_time : 0.0f;

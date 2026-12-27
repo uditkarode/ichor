@@ -45,7 +45,7 @@ float3 fog_light(FRAME, float3 origin, float3 dir, float t, INOUT(uint) rng, OUT
         total += w;
         if (random(rng) * total < w) { best = target_; lamp = e; to = s.dir; far_ = s.distance; }
     }
-    if (best > 0.0f && trace_open(F, p, to, far_ * 0.999f)) light += tame(F, lamp * (total / (best * 6.0f)));
+    if (best > 0.0f && trace_open(F, p, to, far_ * 0.999f)) light += tame(F, lamp * (total / (best * 0.6f))) * 0.1f;
 
     // Light from all around, from the sky or out of the cache.
     float z = 1.0f - 2.0f * random(rng), s = sqrt(max(0.0f, 1.0f - z * z)), phi = TAU * random(rng);

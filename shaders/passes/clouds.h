@@ -64,7 +64,8 @@ KERNEL(bake_weather) {
     float2 bent = p.xy + 0.03f * float2(layered(p, 6, 3, 51u), layered(p, 6, 3, 52u));
     float along = bent.x * 0.8f + bent.y * 0.6f;
     float patch_ = smoothstep(-0.05f, 0.45f, layered(p, 5, 4, 61u));
-    float streak = layered(float3(bent.x * 1.0f, bent.y, 0.5f), 12, 5, 71u) * 0.6f + 0.5f + 0.25f * sin(along * TAU * 40.0f + layered(p, 20, 3, 81u) * 9.0f) * 0.35f;
+    float ripples = sin(along * TAU * 40.0f + layered(p, 16, 4, 81u) * 14.0f) * smoothstep(0.0f, 0.5f, layered(p, 9, 3, 82u));
+    float streak = layered(float3(bent, 0.5f), 12, 5, 71u) * 0.9f + 0.5f + 0.08f * ripples;
     tex_write(F.weather_out, px, float4(saturate(even), tall, patch_ * sq(saturate(streak)), 0.0f));
 }
 
