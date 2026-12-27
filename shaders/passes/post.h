@@ -14,9 +14,10 @@ float3 linear_to_screen(float3 c) {
 float3 film(FRAME, float3 c) {
     // Strong colors take part of their light over to the other two, so that bright lamps go to white and not to a flat color.
     float gray = luminance(c);
-    c = pow(mix(max(c, float3(0.0f)), float3(gray), 0.06f), float3(F.contrast));
-    c = c / (c + pow(0.18f, F.contrast) * (1.0f / 0.18f - 1.0f));
-    c = mix(float3(luminance(c)), c, F.saturation / 0.94f);
+    float steep = F.state[0].contrast;
+    c = pow(mix(max(c, float3(0.0f)), float3(gray), 0.1f), float3(steep));
+    c = c / (c + pow(0.18f, steep) * (1.0f / 0.18f - 1.0f));
+    c = mix(float3(luminance(c)), c, F.saturation / 0.9f);
     return linear_to_screen(saturate(c));
 }
 float3 develop(FRAME, float3 c) { return film(F, c / float3(F.state[0].white) * F.state[0].exposure); }
@@ -62,9 +63,9 @@ KERNEL_LINE(exposure_clear) { F.histogram[px.x] = 0u; }
 KERNEL(exposure_count) {
     // Every fourth pixel in both directions, with somewhat more weight in the middle of the picture.
     uint2 at = px * 4u + 1u;
-    float2 size = tex_size(F.picture);
+    float2 size = tex_size(F.linear);
     if (any(float2(at) >= size)) return;
-    float l = luminance(tex_clamp(F.picture, (float2(at) + 0.5f) / size).rgb);
+    float l = luminance(tex_clamp(F.linear, (float2(at) + 0.5f) / size).rgb);
     float2 c = (float2(at) + 0.5f) / size - 0.5f;
     uint w = uint(4.0f + 6.0f * exp(-6.0f * dot(c, c)));
     int bin = clamp(int((log2(max(l, 1e-7f)) - EXPOSURE_MIN) / (EXPOSURE_MAX - EXPOSURE_MIN) * float(EXPOSURE_BINS)), 0, EXPOSURE_BINS - 1);
@@ -108,6 +109,9 @@ KERNEL_LINE(exposure_resolve) {
         if (take > 0.0f) bright = stop;
     }
     float ev = weight > 0.0f ? sum / weight : 0.0f;
+    // Cameras give flat scenes more contrast and hold it back between sun and shade.
+    float steep = F.contrast * clamp(pow(2.8f / max(bright - ev, 1.0f), 0.35f), 0.85f, 1.25f), fast = 1.0f - exp(-F.delta_time * 2.0f);
+    F.state[0].contrast = F.reset != 0u ? steep : mix(F.state[0].contrast, steep, fast);
     float target_ = exp2(mix(-2.45f - ev, 0.3f - bright, 0.25f) + F.exposure_bias);
     // Night stays darker than day: below the light of a lit street the target follows only in part.
     target_ *= exp2(min(ev + 5.0f, 0.0f) * 0.2f);
@@ -124,19 +128,20 @@ float local_exposure(FRAME, float2 uv) {
 }
 
 KERNEL(tonemap) {
-    float2 size = tex_size(F.picture), uv = (float2(px) + 0.5f) / size, from_middle = (uv - 0.5f) * 2.0f;
+    float2 size = tex_size(F.linear), uv = (float2(px) + 0.5f) / size, from_middle = (uv - 0.5f) * 2.0f;
     float gain = F.state[0].exposure * local_exposure(F, uv);
     // The camera turns up the amplifier once a sixtieth of a second at an open lens is not enough light. The noise that
     // comes with it makes it sharpen less.
-    float amplify = clamp(gain / 3.0f, 1.0f, 16.0f);
+    float amplify = clamp(gain / 3.0f, 1.0f, 8.0f);
     // Glass blurs the finest detail and cameras sharpen it again. Four reads between pixels are a blur of three by three;
     // the difference to it is taken in about the steps of a screen, so that bright edges get no dark lines.
     float2 d = float2(0.4f) / size, e = float2(d.x, -d.y);
-    float3 c = tex_read(F.picture, px).rgb;
-    if (F.sharpness != 0.0f) {
-        float3 soft = (tex_clamp(F.picture, uv + d).rgb + tex_clamp(F.picture, uv - d).rgb + tex_clamp(F.picture, uv + e).rgb + tex_clamp(F.picture, uv - e).rgb) * 0.25f;
+    float4 seen = through_lens(F, px, uv);
+    float3 c = seen.rgb;
+    if (F.sharpness != 0.0f && seen.a < 1.0f) {
+        float3 soft = (tex_clamp(F.linear, uv + d).rgb + tex_clamp(F.linear, uv - d).rgb + tex_clamp(F.linear, uv + e).rgb + tex_clamp(F.linear, uv - e).rgb) * 0.25f;
         float middle = 0.18f / F.state[0].exposure, now = sqrt(luminance(c) / middle), around = sqrt(luminance(soft) / middle);
-        float step_ = clamp((now - around) * F.sharpness * 2.0f / sqrt(amplify), -0.15f, 0.15f) * max(around, 0.05f) / (max(around, 0.05f) + 0.1f);
+        float step_ = clamp((now - around) * F.sharpness * 2.0f * (1.0f - seen.a) / sqrt(amplify), -0.15f, 0.15f) * max(around, 0.05f) / (max(around, 0.05f) + 0.1f);
         float target_ = max(now + step_, 0.3f * now);
         c = F.sharpness > 0.0f ? c * (target_ * target_ / max(now * now, 1e-6f)) : mix(c, soft, -F.sharpness);
     }

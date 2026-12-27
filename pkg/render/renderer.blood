@@ -35,7 +35,7 @@ pub struct Settings {
     /// The light that is taken for white, or black to follow what the camera sees.
     pub fixed_white: math.Vec3 = math.Vec3.ZERO
     pub contrast: f32 = 1.4
-    pub saturation: f32 = 1.2
+    pub saturation: f32 = 1.3
     /// How far bright and dark parts of the picture are exposed on their own, from 0 to 1.
     pub local: f32 = 0.2
     /// How far the camera takes the color of the light for white, from 0 to 1.
@@ -63,11 +63,11 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 40] = [
+priv const KERNELS: [str; 39] = [
     "bend_figures",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words",
     "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "find_paths", "reuse_before", "share_paths", "merge_paths", "count_copies", "shade",
-    "find_fog", "smooth_fog", "cover_fog", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture", "open_shutter", "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input",
+    "find_fog", "smooth_fog", "cover_fog", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture", "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input",
 ]
 
 priv const RING: u64 = 3
@@ -129,7 +129,6 @@ priv struct Store {
     reach: ichor.gpu.Texture
     sharp: ichor.gpu.Texture
     blurred: ichor.gpu.Texture
-    picture: ichor.gpu.Texture
     display: ichor.gpu.Texture
     state: ichor.gpu.Buffer
     histogram: ichor.gpu.Buffer
@@ -328,8 +327,6 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.image("sharp_out", s.sharp)
     b.texture("blurred", s.blurred)
     b.image("blurred_out", s.blurred)
-    b.texture("picture", if look.has_lens() { s.picture } else { s.linear })
-    b.image("picture_out", s.picture)
     b.image("display_out", s.display)
 
     b.float3("camera_position", m.camera.eye)
@@ -427,7 +424,6 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
         reach: storage(dev, (set.width + LENS_TILE - 1) / LENS_TILE, (set.height + LENS_TILE - 1) / LENS_TILE, .RGBA16F)?
         sharp: storage(dev, (set.width + 1) / 2, (set.height + 1) / 2, .RGBA16F)?
         blurred: storage(dev, (set.width + 1) / 2, (set.height + 1) / 2, .RGBA16F)?
-        picture: storage(dev, set.width, set.height, .RGBA16F)?
         display: storage(dev, set.width, set.height, .BGRA8)?
         state: ichor.gpu.Gpu.new_buffer(dev, 256, .Shared)?
         histogram: ichor.gpu.Gpu.new_buffer(dev, EXPOSURE_BINS.to_u64() * 4, .Shared)?
@@ -461,7 +457,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
     let store = new_store(dev, settings, width, height)?
     // Something to begin with, until the first frame has measured the light.
     let one = (1.0f32).to_bits()
-    let state: [u32; 8] = [0, 0, 0, (0.05f32).to_bits(), one, one, one, 0]
+    let state: [u32; 12] = [0, 0, 0, (0.05f32).to_bits(), one, one, one, 0, one, 0, 0, 0]
     ichor.gpu.Gpu.write(store.state, 0, state)
     let camera = Camera { eye: view_.eye, forward: view_.forward, fov_y: view_.fov_y }
     let b = Block.new(true)
@@ -617,7 +613,6 @@ priv fn Renderer.steps_lens(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     r.step(w, "spread_tiles", across, down)
     r.step(w, "shrink_picture", r.store.sharp.width, r.store.sharp.height)
     r.step(w, "open_aperture", r.store.sharp.width, r.store.sharp.height)
-    r.step(w, "open_shutter", r.settings.width, r.settings.height)
 }
 
 priv fn Renderer.finish_picture(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {

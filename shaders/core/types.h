@@ -100,6 +100,9 @@ struct State {
     packed_float3 white;
     // One over the distance that the lens is focused on.
     float focus;
+    // The steepness of the curve from light to picture.
+    float contrast;
+    float pad_a, pad_b, pad_c;
 };
 
 // A triangle whose cover `passes/cutouts.h` measures.

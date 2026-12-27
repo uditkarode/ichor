@@ -472,7 +472,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
 const HELP: [str; 24] = [
     "help",
     "state: size, frame, time and the graphics card's milliseconds for a frame",
-    "list: everything that set can change, with its value",
+    "list: everything that set can change, with its value. At 0 these are off: aperture, shutter, sharpness, vignette, grain, bloom, local, balance",
     "set name=value ...: for example set sun.height=5 sun.heading=120",
     "undo: takes back the last set, go or look",
     "go forward=m right=m up=m",
