@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12,<3.14"
-# dependencies = ["ufbx==0.0.13", "etcpak==0.9.15", "pillow", "numpy", "scipy"]
+# dependencies = ["ufbx==0.0.13", "etcpak==0.9.15", "pillow", "numpy", "scipy", "numba"]
 # ///
 """Builds a sidewalk café in the Rue Saint-Honoré in Paris on an autumn afternoon, in assets/honore.
 

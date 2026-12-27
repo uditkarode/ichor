@@ -8,28 +8,16 @@ import zlib
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
 
+import honore_rooms
 import honore_textures
 from honore_people import someone
+from honore_rooms import heat
 from honore_textures import CURB, STREET, font, noise, picture
 from shapes import Bag, Frame, tilt, unit
 
 # The engine takes this much green and blue out of all lamps, for the orange of old street lamps.
 WARMTH = 0.85
 TINT = 1 - WARMTH * np.array([0.0, 0.3, 0.62])
-
-
-def heat(kelvin):
-    """The color of something that glows from heat, as linear light with a luminance of one. After Wyman, Sloan and Shirley
-    2013, "Simple Analytic Approximations to the CIE XYZ Color Matching Functions"."""
-    w = np.arange(380, 781, 5.0)
-    e = w**-5 / (np.exp(1.4388e7 / (w * kelvin)) - 1)
-    lobe = lambda m, a, b: np.exp(-0.5 * ((w - m) / np.where(w < m, a, b)) ** 2)
-    x = 1.056 * lobe(599.8, 37.9, 31.0) + 0.362 * lobe(442.0, 16.0, 26.7) - 0.065 * lobe(501.1, 20.4, 26.2)
-    y = 0.821 * lobe(568.8, 46.9, 40.5) + 0.286 * lobe(530.9, 16.3, 31.1)
-    z = 1.217 * lobe(437.0, 11.8, 36.0) + 0.681 * lobe(459.0, 26.0, 13.8)
-    m = np.array([[3.2406, -1.5372, -0.4986], [-0.9689, 1.8758, 0.0415], [0.0557, -0.2040, 1.0570]])
-    rgb = np.clip(m @ np.array([(e * x).sum(), (e * y).sum(), (e * z).sum()]), 0, None)
-    return rgb / (rgb @ [0.2126, 0.7152, 0.0722])
 
 
 def glow(color, strength):
@@ -92,8 +80,10 @@ AT_NIGHT = {
 PHONE = {"Wallpaper": {"glow": glow(7500, 130), "shines": "night"}}
 
 # How many of the homes and of the shops have light, how many pictures of each there are, and how bright white is in them.
-HOMES, SHOPS = (0.27, 4, 110), (0.72, 4, 130)
-BLINDS = {"curtain_lit": glow(2500, 45), "curtain_dim": glow(2700, 14)}
+HOMES, SHOPS = (0.36, 4, 60), (0.72, 4, 75)
+BLINDS = {"curtain_lit": glow(2500, 32), "curtain_dim": glow(2700, 12)}
+# Milky glass above shop windows, with the light of the shop behind it.
+BANDS = {"film": glow(3000, 34), "film_ochre": glow(2900, 40), "shutter": glow(3100, 22)}
 
 
 def materials(all_):
@@ -115,6 +105,10 @@ def materials(all_):
     for name, light in BLINDS.items():
         out[name] = all_["curtain"] | {"glow": light, "shines": "night"}
     out["blind"] = all_["curtain"]
+    for name, light in BANDS.items():
+        if name in all_:
+            maps = all_[name].get("maps", {})
+            out[f"{name}_lit"] = all_[name] | {"glow": light, "maps": maps | ({"glow": maps["color"]} if "color" in maps else {}), "shines": "night"}
     return out
 
 
@@ -148,6 +142,11 @@ def light_windows(b):
             if np.hypot(*(at - middle)[[0, 2]]) < 0.3 and abs(at[1] - middle[1]) < tall / 2:
                 name = "curtain_lit" if much < 0.6 else "curtain_dim"
         b.parts.setdefault(name, []).append(part)
+    for name in BANDS:
+        for part in b.parts.pop(name, []):
+            middle = (part[0].min(0) + part[0].max(0)) / 2
+            below = any(at[1] < 3.3 and np.hypot(*(at - middle)[[0, 2]]) < 0.8 for at, _, _ in lit)
+            b.parts.setdefault(f"{name}_lit" if below else name, []).append(part)
     return b
 
 
@@ -498,71 +497,6 @@ def candle_glow(save):
     save("candle_glow", picture(np.broadcast_to(light, (n, n, 3))), "bc7", True)
 
 
-def homes(save):
-    """Rooms as they look from the street below: a ceiling with its lamp, curtains, and the tops of furniture."""
-    for k, (wall, cloth, warm) in enumerate((((0.62, 0.50, 0.34), (0.75, 0.62, 0.42), 2600), ((0.55, 0.56, 0.50), (0.62, 0.30, 0.18), 2900), ((0.70, 0.60, 0.46), (0.80, 0.74, 0.62), 2700), ((0.42, 0.44, 0.48), (0.34, 0.36, 0.42), 3400))):
-        rng = np.random.default_rng(40 + k)
-        h, w = 512, 256
-        y, x = np.mgrid[0:h, 0:w]
-        u, v = x / w, y / h
-        lx, ly = rng.uniform(0.35, 0.65), rng.uniform(0.14, 0.24)
-        pool = 1 / (1 + ((u - lx) ** 2 * 0.5 + (v - ly) ** 2 * 3.0) * 7)
-        im = Image.new("L", (w, h), 255)
-        d = ImageDraw.Draw(im)
-        # Pictures and shelves on the wall, and furniture in front of it.
-        for _ in range(3):
-            a, c = rng.uniform(0.2, 0.7) * w, rng.uniform(0.38, 0.6) * h
-            d.rectangle([a, c, a + rng.uniform(20, 60), c + rng.uniform(24, 70)], fill=int(rng.uniform(40, 170)))
-        top = rng.uniform(0.70, 0.82) * h
-        d.rectangle([rng.uniform(0.1, 0.4) * w, top, rng.uniform(0.6, 0.95) * w, h], fill=60)
-        d.ellipse([0.3 * w, top - 26, 0.52 * w, top + 60], fill=50)
-        things = np.asarray(im.filter(ImageFilter.GaussianBlur(2))).astype(np.float32) / 255
-        light = np.array(wall) * (pool * things * np.where(v < 0.1, 1.25, 1.0))[..., None]
-        # The curtains at both sides hang in folds.
-        side = np.minimum(u, 1 - u)
-        fold = 0.55 + 0.45 * np.sin(u * w * 0.33 + 1.5 * np.sin(v * 3))
-        light = np.where((side < 0.17 + 0.03 * np.sin(v * 5))[..., None], np.array(cloth) * (0.5 * pool * fold)[..., None], light)
-        lamp = np.exp(-(((u - lx) * w) ** 2 + ((v - ly) * h) ** 2) / 11.0**2)
-        light = (light * 0.75 + 2.5 * lamp[..., None]) * heat(warm)
-        save(f"home_{k}", picture(light), "bc7", True)
-
-
-def shops(save):
-    """Shop windows from the street: goods on shelves or on dolls, below spots."""
-    goods = [(0.7, 0.5, 0.3), (0.3, 0.05, 0.06), (0.08, 0.12, 0.25), (0.6, 0.55, 0.45), (0.05, 0.05, 0.06), (0.5, 0.3, 0.1), (0.2, 0.25, 0.12)]
-    for k, warm in enumerate((3000, 3300, 2700, 3900)):
-        rng = np.random.default_rng(60 + k)
-        n = 512
-        y, x = np.mgrid[0:n, 0:n] / n
-        im = Image.new("RGB", (n, n), (188, 180, 168))
-        d = ImageDraw.Draw(im)
-        color = lambda: tuple(int(255 * v ** (1 / 2.2)) for v in np.array(goods[rng.integers(len(goods))]) * rng.uniform(0.7, 1.2))
-        d.rectangle([0, 400, n, n], fill=(120, 100, 80))
-        if k in (1, 2):
-            for row in range(4):
-                top = 70 + 88 * row
-                d.rectangle([20, top + 66, n - 20, top + 72], fill=(90, 74, 60))
-                a = 28
-                while a < n - 50:
-                    wide, tall = rng.uniform(12, 44) if k == 1 else rng.uniform(26, 50), rng.uniform(26, 58)
-                    d.rectangle([a, top + 66 - tall, a + wide, top + 66], fill=color())
-                    a += wide + rng.uniform(2, 14)
-        else:
-            d.rectangle([60, 60, 230, 380], fill=(150, 140, 130))
-            for a in (130, 270, 400):
-                c = color()
-                d.ellipse([a - 13, 120, a + 13, 156], fill=(214, 202, 190))
-                d.polygon([(a - 34, 170), (a + 34, 170), (a + 24, 270), (a + 40, 400), (a - 40, 400), (a - 24, 270)], fill=c)
-                d.rectangle([a - 14, 400, a + 14, 450], fill=(60, 50, 46))
-        base = (np.asarray(im.filter(ImageFilter.GaussianBlur(1.2))).astype(np.float32) / 255) ** 2.2
-        light = 0.22 + 0.25 * (1 - y)
-        spots = np.zeros((n, n))
-        for a in np.linspace(0.12, 0.88, 5):
-            light = light + 0.55 * np.exp(-((x - a) ** 2) / 0.006 * (0.25 / (0.1 + y)) ** 1.2) * np.exp(-y * 1.1)
-            spots += np.exp(-(((x - a) * n) ** 2 + ((y - 0.045) * n) ** 2) / 5.0**2)
-        save(f"shop_{k}", picture((base * light[..., None] * 1.1 + 2.0 * spots[..., None]) * heat(warm)), "bc7", True)
-
-
 def bus_inside(save):
     """The front window of a bus: lamps below its ceiling, bars, seats and the driver."""
     w, h = 512, 300
@@ -630,4 +564,4 @@ def lit_signs(save):
     honore_textures.signs(keep)
 
 
-ALL = (tiles, grid, lantern_glow, candle_glow, homes, shops, bus_inside, menu, menu_case, lit_signs)
+ALL = (tiles, grid, lantern_glow, candle_glow, honore_rooms.homes, honore_rooms.shops, bus_inside, menu, menu_case, lit_signs)
