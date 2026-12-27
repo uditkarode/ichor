@@ -143,10 +143,11 @@ pub fn Scene.add_figure(mut s: Scene, rig: u32, name: str, dye: Option<Dye>) -> 
             s.bent.push(s.bones)
         }
         let material = from_.material
-        if dye is .Some(d) && s.materials[material.to_u64()].flags & MATERIAL_PERSON != 0 {
+        let hair = s.materials[material.to_u64()].strand_texture != NO_TEXTURE
+        if dye is .Some(d) && (hair || s.materials[material.to_u64()].flags & MATERIAL_PERSON != 0) {
             if dyed.lookup(material) is .None {
                 let own = s.materials[material.to_u64()]
-                own.dye = d
+                own.dye = if hair { Dye { color: d.hair } } else { d }
                 let own_name = s.material_names[material.to_u64()].clone()
                 dyed.insert(material, s.add_material(own_name, own))
             }

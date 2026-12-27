@@ -42,7 +42,7 @@ struct Material {
     uint flags;
     // Which way hair runs: the cosine and sine of twice the angle, and shorter where that is less clear.
     uint strand_texture;
-    // What clothes are dyed with: a factor for each color as `dye_of` reads it, and how much of their own color stays.
+    // What clothes or hair are dyed with: a factor for each color as `dye_of` reads it, and how much of their own color stays.
     uint dye;
     float dye_keeps;
 };

@@ -39,8 +39,13 @@ pub const MATERIAL_EYE: u32 = 512
     pub dye: Dye = Dye {}
 }
 
-/// What the clothes of a person are dyed with: a factor for each color up to 4, and how much of their own color stays.
-@derive(Copy) pub struct Dye { pub color: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }, pub keeps: f32 = 1.0 }
+/// What the clothes and the hair of a person are dyed with: factors for each color up to 4, and how much of their own color
+/// clothes keep.
+@derive(Copy) pub struct Dye {
+    pub color: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    pub keeps: f32 = 1.0
+    pub hair: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+}
 
 pub fn Material.glows(m: Material) -> bool { m.emissive.x + m.emissive.y + m.emissive.z > 0.0 }
 

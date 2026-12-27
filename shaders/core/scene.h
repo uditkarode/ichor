@@ -122,7 +122,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         else if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) { rough *= x.g; spec.x *= x.b; }
         else { spec *= x.rgb; rough = 1.0f - (1.0f - rough) * x.a; }
     }
-    if (is_worn(m)) base = mix(mix(float3(luminance(base)), base, m.dye_keeps) * dye_of(m.dye), base, skin);
+    if (is_worn(m) || m.strand_texture != NO_TEXTURE) base = mix(mix(float3(luminance(base)), base, m.dye_keeps) * dye_of(m.dye), base, skin);
     if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) {
         float metal = spec.x;
         s.diffuse = base * (1.0f - metal);

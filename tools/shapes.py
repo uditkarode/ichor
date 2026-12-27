@@ -123,9 +123,10 @@ class Bag:
                     n[i], n[j] = si, sj
                     face(pts, n)
 
-    def profile(self, material, frame, line, a, caps=False, v0=0.0):
+    def profile(self, material, frame, line, a, caps=False, v0=0.0, miter=(0.0, 0.0)):
         """A line of (h, o) points swept along a frame between two values, like a cornice. The line goes from the bottom to
-        the top. Neighboring segments keep a hard edge between them."""
+        the top. Neighboring segments keep a hard edge between them. `miter` is how much longer each end gets for each meter
+        that it stands out, so that two profiles meet at a corner."""
         a0, a1 = a
         line = np.asarray(line, np.float64)
         length = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))])
@@ -133,7 +134,7 @@ class Bag:
         for i in range(len(line) - 1):
             (h0, o0), (h1, o1) = line[i], line[i + 1]
             n = unit((h1 - h0) * frame.out + (o0 - o1) * frame.up)
-            p = [frame.at(a0, h0, o0), frame.at(a1, h0, o0), frame.at(a1, h1, o1), frame.at(a0, h1, o1)]
+            p = [frame.at(a0 - o0 * miter[0], h0, o0), frame.at(a1 + o0 * miter[1], h0, o0), frame.at(a1 + o1 * miter[1], h1, o1), frame.at(a0 - o1 * miter[0], h1, o1)]
             t = [(0, 1, 2), (0, 2, 3)]
             v = [(a0, v0 - length[i]), (a1, v0 - length[i]), (a1, v0 - length[i + 1]), (a0, v0 - length[i + 1])]
             self.add(material, p, np.repeat(n[None], 4, 0), v, [x[::-1] for x in t] if flip else t)
