@@ -21,6 +21,8 @@ pub enum Input {
     Mouse { x: f32, y: f32 }
     Click
     Scroll { by: f32 }
+    /// Whether the keyboard belongs to the window. It comes with every call.
+    Focus { on: bool }
     Close
 }
 
@@ -28,6 +30,8 @@ pub service Screen {
     fn open_window(dev: Device, title: str, desc: WindowDesc) -> Window fails { GpuError }
     /// All input since the last call. The system takes a program for stuck when this is not called often.
     fn input(w: Window) -> Vec<Input>
+    /// Whether anyone can see the window, which is not so while it is minimized or its program is hidden.
+    fn is_shown(w: Window) -> bool
     /// Hides the pointer and keeps it in its place, so the mouse can turn a camera without end.
     fn grab_mouse(w: Window, yes: bool)
     /// Shows a `BGRA8` texture of the size that the window was opened for, once the picture before it was there for

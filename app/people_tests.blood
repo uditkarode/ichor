@@ -1,0 +1,141 @@
+/// A small group on an empty square, for tests that need no files.
+namespace ichor
+
+/// Someone of 1.7 meters who stands, with bones that have the axes of the figure.
+priv fn someone() -> ichor.scene.Skeleton {
+    let middle: [(str, str, math.Vec3); 11] = [
+        ("Root", "", math.Vec3.new(0.0, 0.895, 0.0)), ("Pelvis", "Root", math.Vec3.new(0.0, 0.895, 0.0)), ("Spine", "Pelvis", math.Vec3.new(0.0, 1.015, 0.0))
+        ("Spine1", "Spine", math.Vec3.new(0.0, 1.168, -0.01)), ("Spine2", "Spine1", math.Vec3.new(0.0, 1.321, -0.02)), ("Neck", "Spine2", math.Vec3.new(0.0, 1.521, -0.01))
+        ("Head", "Neck", math.Vec3.new(0.0, 1.587, 0.01)), ("MJaw", "Head", math.Vec3.new(0.0, 1.6, 0.05)), ("LEye", "Head", math.Vec3.new(0.03, 1.65, 0.08)), ("REye", "Head", math.Vec3.new(-0.03, 1.65, 0.08))
+        ("Phone", "Head", math.Vec3.new(0.0, 1.6, 0.0))
+    ]
+    let sides: [(str, str, math.Vec3); 8] = [
+        ("Clavicle", "Neck", math.Vec3.new(0.07, 1.459, -0.02)), ("UpperArm", "Clavicle", math.Vec3.new(0.2, 1.428, -0.02)), ("Forearm", "UpperArm", math.Vec3.new(0.4, 1.23, -0.02)), ("Hand", "Forearm", math.Vec3.new(0.58, 1.046, 0.08))
+        ("Thigh", "Spine", math.Vec3.new(0.088, 0.895, 0.0)), ("Calf", "Thigh", math.Vec3.new(0.1, 0.497, 0.016)), ("Foot", "Calf", math.Vec3.new(0.11, 0.102, -0.015)), ("Toe0", "Foot", math.Vec3.new(0.12, 0.01, 0.12))
+    ]
+    let all: Vec<(str, str, math.Vec3)> = [(b.0.clone(), b.1.clone(), b.2) for b in middle]
+    for (mark, out) in [("L", 1.0f32), ("R", -1.0f32)] {
+        for b in sides { all.push(("$mark ${b.0}", if b.1 == "Neck" || b.1 == "Spine" { b.1.clone() } else { "$mark ${b.1}" }, math.Vec3.new(b.2.x * out, b.2.y, b.2.z))) }
+    }
+    let s = ichor.scene.Skeleton {}
+    for b in all {
+        let up = ichor.scene.NO_BONE
+        let from_ = math.Vec3.ZERO
+        for i in 0..s.names.len() {
+            if s.names[i] != b.1 { continue }
+            up = i.to_u32()
+            from_ = all[i].2
+        }
+        s.names.push(b.0.clone())
+        s.parents.push(up)
+        s.rest.push(ichor.scene.Pose { at: b.2.sub(from_) })
+        s.inverse_bind.push(math.Transform.IDENTITY)
+    }
+    s
+}
+
+/// `pairs` pairs who sit at tables and `walkers` who walk around, on a square of 40 meters.
+priv fn group(pairs: u64, walkers: u64) -> (People, ichor.motion.Motion) fails { ichor.motion.MotionError } {
+    let s = ichor.scene.Scene.new()
+    let stone = s.add_material("stone", ichor.scene.Material {})
+    let floor = s.add_box(math.Vec3.new(20.0, 0.5, 20.0), stone)
+    s.instances.push(ichor.scene.Instance { mesh: floor, object: s.add_object("floor", false), to_world: math.Transform.from_translation(math.Vec3.new(0.0, -0.5, 0.0)) })
+    let ball = s.add_ball(0.3, stone)
+    s.instances.push(ichor.scene.Instance { mesh: ball, object: s.add_object("steel", true), to_world: math.Transform.IDENTITY })
+    let m = ichor.motion.Motion.new(s, [("steel", 1, .Ball { radius: 0.3 })], [0])?
+    m.host(pairs * 2 + walkers)?
+
+    let body = someone()
+    let clips: Vec<ichor.scene.Clip> = []
+    for (name, speed) in [("m_idle_neutral_01", 0.0f32), ("m_walk_neutral_01", 1.3)] { clips.push(ichor.scene.Clip { name: name.clone(), seconds: 1.0, speed, names: [n.clone() for n in body.names], poses: [x for x in body.rest] }) }
+    let p = People { cast: ichor.people.Cast.new(move clips), all: [], crowds: [], walkers: [], pairs: [], dice: ichor.people.Dice.new(11), bones: [], first_rig: 0, seats: [], placed: [], plans: [] }
+    p.cast.add("Male_Someone", body)
+    p.plans.append_move([ichor.motion.DollPlan.new(body)])
+    for i in 0..pairs * 2 {
+        let north = i % 2 == 1
+        p.seats.push(ichor.people.Seat { object: 0, at: math.Vec3.new((i / 2).to_f32() * 3.0 - 12.0, 0.0, if north { -0.6 } else { 0.6 }), heading: if north { std.f32.PI } else { 0.0 }, height: 0.46, table: true })
+    }
+    p.crowds.append_move([ichor.crowd.Crowd.new(s, math.Vec3.new(0.0, 1.7, 0.0), [], 0)])
+    for _ in 0..pairs * 2 + walkers { p.bones.push([]) }
+    p.restart()
+    (move p, move m)
+}
+
+priv const FAR_AWAY: math.Vec3 = math.Vec3 { x: 90.0, y: 40.0, z: 90.0 }
+priv const TICK: f32 = 1.0 / 60.0
+
+/// Lets time go by as a session does.
+priv fn go_on(mut p: People, mut m: ichor.motion.Motion, frames: u64) fails { ichor.motion.MotionError } {
+    for _ in 0..frames {
+        p.brace(mut m, TICK)?
+        m.step(TICK)?
+        p.step(mut m, FAR_AWAY, TICK)?
+    }
+}
+
+test "someone who is pushed before their first step falls where they are" {
+    for who in [0u64, 3] {
+        let (p, m) = group(1, 2)?
+        let at = p.all[who].now.at
+        assert who == 0 || at.length() > 0.1
+        p.knock_down(mut m, who, math.Vec3.new(1.0, 0.0, 0.0))?
+        go_on(mut p, mut m, 60)?
+        assert p.lies(who) && p.all[who].now.at.distance(at) < 2.0
+    }
+}
+
+test "someone who was put somewhere falls there and not across the street" {
+    for wait in [0u64, 1] {
+        let (p, m) = group(1, 2)?
+        go_on(mut p, mut m, 30)?
+        let to = math.Vec3.new(9.0, 0.0, 9.0)
+        p.put(mut m, 2, to, 1.0)?
+        go_on(mut p, mut m, wait)?
+        p.knock_down(mut m, 2, math.Vec3.new(0.5, 0.0, 0.0))?
+        go_on(mut p, mut m, 60)?
+        assert p.all[2].now.at.distance(to) < 1.5
+    }
+}
+
+test "whoever is left at a table stops talking" {
+    let (p, m) = group(1, 0)?
+    go_on(mut p, mut m, 5)?
+    assert p.all[1].now.friend is .Some(_) && p.all[1].now.doing != .Stand
+    p.knock_down(mut m, 0, math.Vec3.new(0.0, 0.0, 2.0))?
+    go_on(mut p, mut m, 5)?
+    assert p.all[1].now.friend is .None && p.all[1].now.doing == .Stand
+}
+
+test "whoever gets up is in the way, and is not in the crowd's way twice" {
+    let (p, m) = group(0, 1)?
+    p.put(mut m, 0, math.Vec3.ZERO, 0.0)?
+    go_on(mut p, mut m, 2)?
+    assert p.is_apart(0)
+    p.knock_down(mut m, 0, math.Vec3.ZERO)?
+    for _ in 0..900 { if p.rising.len() == 0 { go_on(mut p, mut m, 1)? } }
+    go_on(mut p, mut m, 20)?
+    assert p.rising.len() == 1 && p.is_apart(0)
+    let at = p.all[0].now.at
+    let w = ichor.motion.Pawn.new(at.add(math.Vec3.new(-1.2, 0.0, 0.0)))
+    let met = false
+    for _ in 0..60 {
+        m.walk(mut w, math.Vec3.new(1.6, 0.0, 0.0), 0.0, TICK)?
+        go_on(mut p, mut m, 1)?
+        met = met || w.touches.any(|t| t.person == .Some(0))
+    }
+    assert met && w.at.x < at.x
+    go_on(mut p, mut m, 200)?
+    assert !p.lies(0) && !p.is_apart(0)
+}
+
+test "a body that the player leaves stands beside them" {
+    let (p, m) = group(0, 2)?
+    let at = math.Vec3.new(2.0, 0.0, 3.0)
+    p.take(mut m, 0, at, 0.5)?
+    go_on(mut p, mut m, 3)?
+    p.take(mut m, 1, at, 0.5)?
+    assert p.all[1].now.at == at
+    assert (p.all[0].now.at.distance(at) - APART).abs() < 0.01
+    go_on(mut p, mut m, 3)?
+    assert p.all[0].now.at.distance(at) > 0.6
+}

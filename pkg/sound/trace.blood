@@ -42,6 +42,8 @@ priv const NO_WALL: Wall = Wall { at: math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, norm
     /// source at one meter.
     pub early: simd<f32, 4> = even(0.0)
     pub late: simd<f32, 4>
+    /// `late` without the jumps of single paths, for the ear.
+    pub late_shown: simd<f32, 4>
     priv got_early: simd<f32, 4> = even(0.0)
     priv got_late: simd<f32, 4> = even(0.0)
     priv paths: f32 = 40.0
@@ -173,7 +175,8 @@ priv fn Acoustics.follow(mut a: Acoustics, places: [Place], until: u64, ask: |ma
                 let gone: [f32; 4] = [0.0; 4]
                 let tail = std.simd.f32x4.to_array(a.tail)
                 for b in 0..4 { gone[b] = std.f32.exp(-13.8 * p.at.distance(a.ear) / (SOUND_SPEED * tail[b])) }
-                a.routes.push(Route { id: p.id, at: p.at, weight: p.weight, open: 0.0, late: times(a.strength, std.simd.f32x4.from_array(gone)) })
+                let late = times(a.strength, std.simd.f32x4.from_array(gone))
+                a.routes.push(Route { id: p.id, at: p.at, weight: p.weight, open: 0.0, late, late_shown: late })
             }
             if near is .None {
                 let n = a.routes.len() - 1
@@ -223,14 +226,16 @@ priv fn Acoustics.path(mut a: Acoustics, total: f32, ask: |math.Vec3, math.Vec3,
         let route: Option<u64> = .None
         let chance = own
         if a.dice.next() >= own {
-            let u = a.dice.next() * total
+            // Half of the time each is as likely as the others. A far one that is hardly ever chosen would be heard in jumps.
+            let u = a.dice.next()
             for i in 0..a.routes.len() {
                 if route is .None {
-                    u -= a.routes[i].weight
+                    let share_of = 0.5 * a.routes[i].weight / total + 0.5 / a.routes.len().to_f32()
+                    u -= share_of
                     if u <= 0.0 || i + 1 == a.routes.len() {
                         route = .Some(i)
                         to = a.routes[i].at
-                        chance = (1.0 - own) * a.routes[i].weight / total
+                        chance = (1.0 - own) * share_of
                     }
                 }
             }
@@ -376,10 +381,12 @@ priv fn echo_of(ear: math.Vec3, source: math.Vec3, w: Wall) -> Arrival {
     Arrival { toward: d.scale(1.0 / far), far, gain: scaled(std.simd.f32x4.sqrt(energy), 1.0 / far) }
 }
 
-/// Lets the echoes fade in and out, `seconds` further.
+/// Lets the echoes fade in and out, `seconds` further, and the lingering sound come to its level.
 pub fn Acoustics.fade(mut a: Acoustics, seconds: f32) {
     let k = 1.0 - std.f32.exp(-seconds / 0.08)
+    let slow = 1.0 - std.f32.exp(-seconds / 0.3)
     for r in mut a.routes {
+        r.late_shown = mixed(r.late_shown, r.late, slow)
         for i in 0..ECHOES {
             let goal: f32 = if r.echoes[i].live { 1.0 } else { 0.0 }
             r.echoes[i].shown += (goal - r.echoes[i].shown) * k
