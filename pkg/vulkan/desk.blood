@@ -1,0 +1,41 @@
+/// Memory outside of Blood's care, where structures for C are put together and where this backend keeps its state.
+namespace ichor.vulkan
+
+priv fn load<T: std.Copy>(at: u64) -> T needs { std.Unsafe } { std.ffi.Ptr.from_raw<T>(at).read() }
+priv fn store<T: std.Copy>(at: u64, move v: T) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<T>(at).write(move v) }
+
+/// Space for the structures of one call. It starts over with the next.
+struct Desk { at: u64, used: u64 = 0, size: u64 }
+
+fn Desk.room(mut d: Desk, bytes: u64, align: u64) -> u64 {
+    d.used = (d.used + align - 1) / align * align
+    assert d.used + bytes <= d.size
+    let at = d.at + d.used
+    d.used += bytes
+    at
+}
+
+/// Puts down a value and returns its address. Values of one kind that follow each other form an array.
+fn Desk.put<T: std.Copy>(mut d: Desk, move v: T) -> u64 needs { std.Unsafe } {
+    let at = d.room(std.mem.size_of<T>(), std.mem.align_of<T>())
+    store(at, move v)
+    at
+}
+
+fn Desk.text(mut d: Desk, s: str) -> u64 needs { Sys, std.Unsafe } {
+    let at = d.room(s.len() + 1, 1)
+    let _ = Sys.put_bytes(at, s, s.len())
+    store(at + s.len(), 0u8)
+    at
+}
+
+/// A text that C ends with a zero.
+priv fn c_text(at: u64, longest: u64) -> str needs { std.Unsafe } {
+    let b = std.bytes.Bytes.new()
+    for i in 0..longest {
+        let c: u8 = load(at + i)
+        if c == 0 { break }
+        b.push_byte(c)
+    }
+    std.text.from_utf8_lossy(b)
+}

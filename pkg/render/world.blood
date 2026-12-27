@@ -295,7 +295,8 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
     for i in 0..movers.len() { push_placement(mut placements, movers[i].now, movers[i].mask, mover_part[i]) }
     let light_count = (refs.len() / 2).to_u32()
     if refs.len() == 0 { refs.push(0) }
-    let placed = upload(dev, placements)?
+    let placed = ichor.gpu.Gpu.new_buffer(dev, placements.len() * 4, .Host)?
+    ichor.gpu.Gpu.write(placed, 0, placements)
     World {
         positions
         vertices: upload(dev, s.attributes)?

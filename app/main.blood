@@ -18,16 +18,22 @@ priv fn option(args: [str], name: str) -> Option<str> {
     .None
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Clock } {
+pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Clock } {
     let args = std.os.args()
-    provide { ichor.metal.Mtl, ichor.metal.Metal, ichor.metal.Window } {
-        try { start(args)? } catch {
-            ichor.gpu.GpuError { what } => { say(what); 1 }
-            ichor.motion.MotionError { what } => { say(what); 1 }
-            ichor.scene.BadFile { path, why } => { say("$path: $why"); 1 }
-            std.sys.IoError { path, kind } => { say("$path: $kind"); 1 }
-            std.Malformed { .. } => { say("a number or a file could not be read"); 1 }
-        }
+    if std.os.target() is .MacOs {
+        provide { ichor.metal.Mtl, ichor.metal.Metal, ichor.metal.Window } { report(args) }
+    } else {
+        provide { std.Unsafe } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Vulkan, ichor.vulkan.NoWindows } { report(args) } }
+    }
+}
+
+priv fn report(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Clock } {
+    try { start(args)? } catch {
+        ichor.gpu.GpuError { what } => { say(what); 1 }
+        ichor.motion.MotionError { what } => { say(what); 1 }
+        ichor.scene.BadFile { path, why } => { say("$path: $why"); 1 }
+        std.sys.IoError { path, kind } => { say("$path: $kind"); 1 }
+        std.Malformed { .. } => { say("a number or a file could not be read"); 1 }
     }
 }
 

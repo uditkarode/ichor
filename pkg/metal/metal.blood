@@ -175,6 +175,8 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         }
     }
 
+    fn language() -> str { "metal" }
+
     fn new_buffer(dev: ichor.gpu.Device, size: u64, memory: ichor.gpu.Memory) -> ichor.gpu.Buffer fails { ichor.gpu.GpuError } {
         let b = raw_buffer(dev, size, if memory is .Private { OPTION_PRIVATE } else { 0 })?
         ichor.gpu.Buffer { raw: b.raw, address: Mtl.address(b), size }
