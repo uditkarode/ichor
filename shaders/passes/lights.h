@@ -12,7 +12,8 @@ KERNEL_LINE(build_lights) {
     l.e1 = e1;
     l.e2 = e2;
     l.area = 0.5f * length(cross(e1, e2));
-    l.pad0 = l.pad1 = 0u;
+    l.lamp = 0u;
+    l.share = 0.0f;
     l.flags = m.flags;
     float3 c = m.emissive;
     if (m.emissive_texture != NO_TEXTURE) {
@@ -44,8 +45,8 @@ KERNEL_LINE(weigh_lamps) {
     float others = 0.0f;
     for (uint i = 0u; i < F.lamp_count; i++) {
         Lamp l = F.lamps[i];
-        float3 d = float3(l.center) - p;
-        float w = l.share * luminance(lamp_power(F, l.flags)) / (dot(d, d) + sq(0.5f * size + l.radius));
+        float3 d = float3(F.lights[l.light].p) + float3(l.middle) - p;
+        float w = l.power * luminance(lamp_power(F, l.flags)) / (dot(d, d) + sq(0.5f * size + l.radius));
         if (!(w > 0.0f)) continue;
         if (kept < LAMPS_KEPT) {
             lamps[kept] = i;

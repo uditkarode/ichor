@@ -57,10 +57,10 @@ LampPick pick_lamp(FRAME, uint cell, float u, float v) {
         o.chance = o.common * rest;
         o.seen = LAMP_UNKNOWN;
         if (cell == NO_HIT) return o;
-        uint lamp = F.lamp_of[o.light];
+        uint lamp = F.lights[o.light].lamp;
         for (uint i = 0u; i < LAMPS_KEPT; i++) {
             if ((F.lamp_cells[cell].lamps[i] & LAMP_INDEX) != lamp) continue;
-            o.chance += o.common / F.lamps[lamp].share * (F.lamp_cells[cell].upto[i] - (i > 0u ? F.lamp_cells[cell].upto[i - 1u] : rest));
+            o.chance += F.lights[o.light].share * (F.lamp_cells[cell].upto[i] - (i > 0u ? F.lamp_cells[cell].upto[i - 1u] : rest));
             o.seen = lamp_seen(F, cell, i);
             break;
         }
@@ -71,14 +71,10 @@ LampPick pick_lamp(FRAME, uint cell, float u, float v) {
     u = min(u, 0.9999999f);
     for (uint step_ = LAMPS_KEPT / 2u; step_ > 0u; step_ /= 2u) if (u >= F.lamp_cells[cell].upto[slot + step_ - 1u]) slot += step_;
     Lamp l = F.lamps[F.lamp_cells[cell].lamps[slot] & LAMP_INDEX];
-    float x = v * float(l.count), chance = F.lamp_cells[cell].upto[slot] - (slot > 0u ? F.lamp_cells[cell].upto[slot - 1u] : rest);
-    uint i = min(uint(x), l.count - 1u);
-    LampPart p = F.lamp_parts[l.first + i];
-    bool own = x - float(i) < p.keep;
-    float share = own ? p.own_share : p.other_share;
-    o.light = own ? p.own : p.other;
-    o.common = share * l.share;
-    o.chance = share * chance + o.common * rest;
+    float chance = F.lamp_cells[cell].upto[slot] - (slot > 0u ? F.lamp_cells[cell].upto[slot - 1u] : rest);
+    o.light = part_of_lamp(F, l, v);
+    o.common = F.aliases[o.light].pdf;
+    o.chance = F.lights[o.light].share * chance + o.common * rest;
     o.seen = lamp_seen(F, cell, slot);
     o.slot = slot;
     return o;

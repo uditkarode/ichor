@@ -8,37 +8,6 @@ float shade_share(FRAME, float3 sun) {
     return rest / (rest + bright);
 }
 
-// The light of lamps that a smooth surface mirrors. A single ray in the direction of its mirror image meets small lamps only
-// by chance, so this one aims at them.
-float3 lamps_in_mirror(FRAME, Pixel x, float3 v, INOUT(uint) rng) {
-    Brdf m = whole_brdf(x, v);
-    m.specular_chance = 1.0f;
-    float3 light = float3(0.0f), lamp = float3(0.0f), ng = unpack_direction(x.ng);
-    float sum = 0.0f, tries = float(light_tries(F));
-    uint cell = lamp_cell(F, x.p, float3(random2(rng), random(rng))), slot = NO_HIT;
-    for (float i = 0.0f; i < tries; i++) {
-        float pdf;
-        LampPick k = pick_lamp(F, cell, (i + random(rng)) / tries, random(rng));
-        Light l = F.lights[k.light];
-        LightSample s = light_from(F, l, light_point(l, random2(rng)) - float3(x.p), k.chance);
-        if (s.pdf <= 0.0f || dot(s.dir, ng) <= 0.0f) continue;
-        float3 f = brdf_eval_layer(m, v, s.dir, true, pdf);
-        // The ray that meets lamps by chance is weighed against the chance that a lamp has everywhere.
-        float a = tries * s.pdf * (k.common / k.chance);
-        float3 e = f * s.radiance * (a / ((a + pdf) * tries * s.pdf));
-        float w = luminance(e) * k.seen;
-        if (!(w > 0.0f)) continue;
-        sum += w;
-        if (random(rng) * sum < w) { light = e / w; lamp = float3(x.p) + s.dir * s.distance; slot = k.slot; }
-    }
-    float keep = worth_a_ray(F, sum);
-    if (sum <= 0.0f || random(rng) > keep) return float3(0.0f);
-    bool arrives = lamp_shows(F, x.p, ng, lamp);
-    note_lamp(F, cell, slot, arrives);
-    if (!arrives) return float3(0.0f);
-    return tame(F, light * (sum / keep));
-}
-
 // The distance that stands for a free way to the sun.
 #define SUN_OPEN 60000.0f
 float3 sun_from(FRAME, uint2 px) { return sun_sample(F, steady2(px, F.frame, 61u)); }
@@ -170,7 +139,6 @@ KERNEL_HOLES(shade) {
         Pixel y = F.surfaces[at];
         if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(F, x, v) / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(WHITER_MOST));
         if (F.own_denoiser == 0u) light = paths_without_specks(F, px, x, light);
-        if (is_mirror(F, x) && F.light_count > 0u) light += lamps_in_mirror(F, x, v, rng);
         paths = light;
         float3 whole = sun_at(F, x.p), sun = whole;
         if (min(whole.x, min(whole.y, whole.z)) > 0.0f) {

@@ -52,6 +52,8 @@ struct Material {
     float index;
     // How much of a layer of clear varnish is on it, from 0 to 1, and how rough that is.
     float coat, coat_roughness;
+    // The share of it that dust covers where it faces up.
+    float dust;
 };
 
 struct Light {
@@ -61,10 +63,27 @@ struct Light {
     // The flags of its material.
     uint flags;
     packed_float3 e2;
-    uint pad0;
+    // Its lamp, and its share of the light that the whole lamp gives off.
+    uint lamp;
     packed_float3 radiance;
-    uint pad1;
+    float share;
 };
+
+// A whole lamp: triangles that touch each other and glow.
+struct Lamp {
+    // From the first corner of the light `light`, which moves with the lamp, to its middle.
+    packed_float3 middle;
+    float radius;
+    // Luminance times area.
+    float power;
+    uint light, flags;
+    uint first_part, parts;
+    // Whether it has no open edges, as a bulb.
+    uint closed;
+};
+
+// `upto` is the share of the lamp's light up to and with this one.
+struct LampPart { uint light; float upto; };
 
 struct LightRef { uint instance, primitive; };
 
@@ -80,11 +99,6 @@ struct Facet {
 
 // One slot of the alias table: keep this light with chance `keep`, else take `other`.
 struct Alias { float keep; uint other; float pdf; float other_pdf; };
-
-// Glowing triangles that are close together: a bulb, or a part of a sign. `share` is that of the scene's light.
-struct Lamp { packed_float3 center; float radius; float share; uint first, count, flags; };
-// One slot of a lamp's own alias table, with the shares of both triangles in the lamp's light.
-struct LampPart { float keep; uint own, other; float own_share, other_share; };
 
 // The lamps that shine the most on a cell of space: see `core/lamps.h`.
 #define LAMPS_KEPT 32u

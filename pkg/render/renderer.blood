@@ -492,6 +492,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("LightRef", "light_refs", w.light_refs)
     b.buffer("Light", "lights", w.lights)
     b.buffer("Alias", "aliases", w.aliases)
+    b.buffer("Lamp", "lamps", w.lamps)
+    b.buffer("LampPart", "lamp_parts", w.lamp_parts)
     b.buffer("Facet", "facets", w.facets)
     b.buffer("uint", "first_facet", w.first_facet)
 
@@ -515,9 +517,6 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("uint", "past", s.past)
     b.buffer("Cell", "cells", s.cells)
     b.buffer("CellSum", "sums", s.sums)
-    b.buffer("Lamp", "lamps", w.lamps)
-    b.buffer("LampPart", "lamp_parts", w.lamp_parts)
-    b.buffer("uint", "lamp_of", w.lamp_of)
     b.buffer("LampCell", "lamp_cells", s.lamp_cells)
     b.buffer("uint", "pairs", s.pairs)
     b.buffer("uint", "pair_first", s.pair_first)
