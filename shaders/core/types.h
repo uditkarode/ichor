@@ -157,5 +157,17 @@ struct List { uint count, groups, one, also_one; };
 
 // A first hit whose light is not known yet.
 struct Pending { packed_float3 p; uint n; uint white; uint flags; float t; uint rng; };
+// What is behind a point of the picture: the first thing that is not glass, or nothing when `t` is below zero.
+struct Found {
+    packed_float3 p;
+    float t;
+    uint instance;
+    // The first pane of glass in front of it, or NO_HIT.
+    uint pane;
+    uint normal;
+    uint pad;
+};
+#define FOUND_ACROSS 240u
+
 // A reflection in a pane of glass.
 struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint pad; };

@@ -1,0 +1,110 @@
+/// Saves and loads a session, and runs lists of commands, so that the same can happen again.
+namespace ichor
+
+/// The session as text. Loading it gives the same world each time, to the last bit.
+priv fn Session.saved(mut s: Session) -> str fails { std.Malformed } {
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_u64("ichor", 1)
+    j.field_u64("frame", s.frames)
+    j.field_f64("time", s.time)
+    j.key("values")
+    j.begin_object()
+    for f in FIELDS { if s.get(f) is .Some(v) { j.field_f64(f, v.to_f64()) } }
+    j.end_object()
+    j.field_str("things", base64(s.motion.save())?)
+    j.end_object()
+    j.finish()
+}
+
+fn base64(bytes: [u8]) -> str fails { std.Malformed } {
+    let out: Vec<u8> = std.Vec.filled(std.enc.base64_encoded_len(bytes.len(), .Standard), 0u8)
+    let _ = std.enc.base64_encode_into(bytes, .Standard, mut out)
+    std.text.from_utf8(out)?
+}
+
+priv fn broken(file: str) -> Refused { Refused { why: "$file was not written by save", example: "save file=out/before.json" } }
+
+priv fn Session.go_back(mut s: Session, text: [u8], file: str) needs { ichor.gpu.Gpu } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+    let v = try { std.json.Value.parse_bytes(text)? } catch { std.json.Bad { .. } => fail broken(file) }
+    let .Some(values) = v.get_view("values") else { fail broken(file) }
+    let .Some(things) = v.get_view("things") else { fail broken(file) }
+    let bytes = try { std.enc.base64_decode_vec(std.bytes.of_str(things.as_str() ?? ""), .Standard)? } catch { std.Malformed { .. } => fail broken(file) }
+    s.motion.load(bytes)?
+    s.remember()
+    for f in FIELDS {
+        let .Some(x) = values.get_view(f) else { continue }
+        if x.as_f64() is .Some(n) { s.put(f, n.to_f32()) }
+    }
+    if v.get_view("time") is .Some(t) { s.time = t.as_f64() ?? 0.0 }
+    if v.get_view("frame") is .Some(f) { s.frames = f.as_u64() ?? 0 }
+    s.forget_all()?
+}
+
+/// Remembers how the scene is now, for `restart`.
+pub fn Session.mark_beginning(mut s: Session) fails { std.Malformed } { s.beginning = std.bytes.of_str(s.saved()?) }
+
+fn Session.save(mut s: Session, file: str, mut j: std.json.Writer) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let folder = std.path.parent(file) ?? ""
+    if folder != "" { std.sys.Fs.make_dir_all(folder)? }
+    let text = s.saved()?
+    j.field_u64("bytes", text.len())
+    std.sys.Fs.write(file, std.bytes.of_str(text))?
+    j.field_str("path", file)
+}
+
+fn Session.load(mut s: Session, file: str, mut j: std.json.Writer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
+    if !std.sys.Fs.exists(file)? { fail Refused { why: "there is no file $file" } }
+    s.go_back(std.sys.Fs.read(file)?, file)?
+    s.put_state(mut j)
+}
+
+fn Session.restart(mut s: Session, mut j: std.json.Writer) needs { ichor.gpu.Gpu } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+    let text = s.beginning.clone()
+    s.go_back(text, "the beginning")?
+    s.put_state(mut j)
+}
+
+/// Runs commands one after the other. Time only moves with the commands, so that nothing depends on the clock.
+fn Session.run_script(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
+    if s.in_script { fail Refused { why: "a script cannot run another one" } }
+    let text = match (w.text("text"), w.text("file")) {
+        (.Some(t), .None) => t
+        (.None, .Some(f)) => {
+            if !std.sys.Fs.exists(f)? { fail Refused { why: "there is no file $f" } }
+            std.sys.Fs.read_text(f)?
+        }
+        _ => fail Refused { why: "run needs either file= or text=" }
+    }
+    let all = script_of(text)
+    let played = s.playing
+    s.playing = false
+    s.in_script = true
+    let wrong: Option<Refused> = .None
+    j.key("answers")
+    j.begin_array()
+    for k in 0..all.len() {
+        let answer = s.run(all[k].1)
+        if answer.starts_with("{\"ok\":false") {
+            wrong = .Some(Refused { why: "line ${all[k].0}, ${all[k].1}: ${error_of(answer)}. $k of ${all.len()} commands ran" })
+            break
+        }
+        j.begin_object()
+        j.field_str("command", all[k].1)
+        j.key("answer")
+        j.raw(answer) ?? j.null()
+        j.end_object()
+        if s.quit { break }
+    }
+    j.end_array()
+    s.in_script = false
+    s.playing = s.playing || (played && wrong is .None)
+    if wrong is .Some(r) { fail r }
+}
+
+/// The error in an answer.
+fn error_of(answer: str) -> str {
+    let v = try { std.json.Value.parse(answer)? } catch { std.json.Bad { .. } => return answer.clone() }
+    let .Some(e) = v.get_view("error") else { return answer.clone() }
+    e.as_str() ?? answer.clone()
+}

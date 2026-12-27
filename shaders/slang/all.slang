@@ -23,3 +23,4 @@
 #include "passes/fog.h"
 #include "passes/bloom.h"
 #include "passes/post.h"
+#include "passes/seek.h"

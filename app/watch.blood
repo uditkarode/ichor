@@ -1,0 +1,102 @@
+/// Saves pictures when something happens.
+namespace ichor
+
+/// Meters a second above which a loose thing counts as moving, and below which it counts as still.
+const MOVES_ABOVE: f32 = 0.25
+const RESTS_BELOW: f32 = 0.05
+/// Frames that a thing has to be still for, and frames from one picture to the next.
+const REST_FRAMES: u64 = 15
+const PICTURE_GAP: u64 = 15
+/// Two colors differ when their channels do by more than this in sum, which grain does not reach.
+const COLOR_STEP: u64 = 48
+
+@derive(Copy) priv struct Watched { moving: bool, still: u64 }
+
+/// One thing that started or stopped.
+priv struct Event { index: u64, name: str, started: bool }
+
+/// Follows which things move. Returns those that started or stopped with this frame.
+priv fn events(mut known: Map<u64, Watched>, things: [ichor.motion.Seen]) -> Vec<Event> {
+    let out: Vec<Event> = []
+    for t in things {
+        let k = match known.get_view(t.index) { .Some(v) => v.to_owned(), .None => Watched { moving: false, still: 0 } }
+        let still = if t.speed < RESTS_BELOW { k.still + 1 } else { 0 }
+        let moving = if k.moving { still < REST_FRAMES } else { t.speed > MOVES_ABOVE }
+        if moving != k.moving { out.push(Event { index: t.index, name: t.name.clone(), started: moving }) }
+        known.insert(t.index, Watched { moving, still })
+    }
+    out
+}
+
+/// The share of pixels that differ.
+priv fn share_changed(a: [u32], b: [u32]) -> f32 {
+    let n: u64 = 0
+    for i in 0..a.len() { if distance(a[i], b[i]) > COLOR_STEP { n += 1 } }
+    n.to_f32() / std.num.max(a.len(), 1).to_f32()
+}
+
+fn Session.watch(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
+    let frames = s.frames_in(w.number("within", 5.0)?)?
+    let most = std.num.clamp(w.count("count", 4, 64)?, 1, 64)
+    let change = w.number("change", 0.1)?
+    if change < 0.0 || change > 1.0 { fail Refused { why: "change is a share from 0 to 1", example: "watch within=5 change=0.1" } }
+    let things = (w.text("things") ?? "yes") == "yes"
+    let folder = w.text("out") ?? "out/watch"
+    let wide = w.count("wide", 0, WIDEST)?
+    if s.frames == 0 { s.advance(1.0 / 60.0)? }
+    let last = s.r.picture()?
+    let known: Map<u64, Watched> = Map.new()
+    for t in s.motion.look(s.r.camera.eye)? { known.insert(t.index, Watched { moving: t.speed > MOVES_ABOVE, still: 0 }) }
+    let news: Vec<Event> = []
+    let since = PICTURE_GAP
+    let taken: u64 = 0
+    j.key("pictures")
+    j.begin_array()
+    for _ in 0..frames {
+        if taken == most { break }
+        s.advance(1.0 / 60.0)?
+        since += 1
+        if things { news.append_move(events(mut known, s.motion.look(s.r.camera.eye)?)) }
+        if since < PICTURE_GAP { continue }
+        let share: f32 = 0.0
+        // Every fourth frame is enough to notice that the picture has changed.
+        if change > 0.0 && news.len() == 0 {
+            if since % 4 != 0 { continue }
+            share = share_changed(s.r.picture()?, last)
+        }
+        if news.len() == 0 && (change == 0.0 || share < change) { continue }
+        taken += 1
+        since = 0
+        last = s.r.picture()?
+        j.begin_object()
+        if news.len() > 0 {
+            for started in [true, false] {
+                let names: Vec<str> = ["${e.index} ${e.name}" for e in news if e.started == started]
+                if names.len() > 0 { put_names(mut j, if started { "started" } else { "stopped" }, names[0..std.num.min(names.len(), 8)]) }
+            }
+        } else { j.field_f64("share_changed", round_to(share.to_f64(), 1000.0)) }
+        s.shot(.Some(std.path.join(folder, "frame-${s.frames}.png")), .None, wide, mut j)?
+        j.end_object()
+        news.clear()
+    }
+    j.end_array()
+    s.put_state(mut j)
+}
+
+priv fn ball_at(speed: f32) -> Vec<ichor.motion.Seen> { [ichor.motion.Seen { index: 3, name: "ball", at: math.Vec3.ZERO, speed, awake: true }] }
+
+test "a thing starts at once and stops when it has been still for a while" {
+    let known: Map<u64, Watched> = Map.new()
+    assert events(mut known, ball_at(0.1)).len() == 0
+    let a = events(mut known, ball_at(2.0))
+    assert a.len() == 1 && a[0].started
+    for _ in 0..14 { assert events(mut known, ball_at(0.0)).len() == 0 }
+    let b = events(mut known, ball_at(0.0))
+    assert b.len() == 1 && !b[0].started
+}
+
+test "grain is no change" {
+    let a: [u32; 4] = [0x00101010, 0x00101010, 0x00ffffff, 0]
+    let b: [u32; 4] = [0x00181812, 0x00909090, 0x00ffffff, 0]
+    assert share_changed(a, b) == 0.25
+}

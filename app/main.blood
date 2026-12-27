@@ -18,6 +18,15 @@ priv fn option(args: [str], name: str) -> Option<str> {
     .None
 }
 
+/// Whether `do` says which display it is for. That comes before the command, since commands may take a name too.
+priv fn names_display(args: [str]) -> bool { args.len() > 1 && args[1].starts_with("name=") }
+
+/// An argument of the shell as one word of a command.
+fn quote_arg(a: str) -> str {
+    let parts = a.splitn("=", 2)
+    if parts.len() == 2 { "${parts[0]}=${quote(parts[1])}" } else { quote(a) }
+}
+
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Clock } {
     let args = std.os.args()
     provide { ichor.metal.Mtl, ichor.metal.Metal, ichor.metal.Window } {
@@ -33,10 +42,11 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix
 
 priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Clock } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     let command = if args.len() > 0 { args[0].clone() } else { "" }
-    let path = socket_path(option(args, "name") ?? "main")
+    let path = socket_path(if command == "do" { if names_display(args) { args[1][5..].clone() } else { "main" } } else { option(args, "name") ?? "main" })
     if command == "do" {
         let line = ""
-        for i in 1..args.len() { if !args[i].starts_with("name=") { line.push("${args[i]} ") } }
+        let first: u64 = if names_display(args) { 2 } else { 1 }
+        for i in first..args.len() { line.push("${quote_arg(args[i])} ") }
         let reply = ask(path, line)?
         say(reply)
         return if reply.starts_with("{\"ok\":false") { 1 } else { 0 }
@@ -105,5 +115,7 @@ priv fn open_session(scene: str, loose: str, move settings: ichor.render.Setting
     let view_ = s.view
     let dev = ichor.gpu.Gpu.open()?
     let world = ichor.render.World.load(dev, move s, settings.texture_limit, "shaders")?
-    Session.new(ichor.render.Renderer.new(dev, move world, view_, move settings, "shaders")?, move motion)
+    let session = Session.new(ichor.render.Renderer.new(dev, move world, view_, move settings, "shaders")?, move motion)
+    session.mark_beginning()?
+    session
 }

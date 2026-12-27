@@ -31,8 +31,29 @@ pub struct World {
     priv movers: Vec<Mover>
     /// The first structure in `accel` that belongs to a mover.
     priv first_group: u64
+    /// What the instances are called and where they were when the scene was loaded.
+    pub names: Names
     priv texture_list: Vec<ichor.gpu.Texture>
     priv meshes: Vec<ichor.gpu.Accel>
+}
+
+/// `object` and `material` say what each instance belongs to and is made of, by their index in the scene.
+pub struct Names {
+    pub objects: Vec<ichor.scene.Object>
+    pub materials: Vec<str>
+    pub object: Vec<u32>
+    pub material: Vec<u32>
+    pub bounds: Vec<math.Aabb>
+}
+
+priv fn names_of(s: ichor.scene.Scene, order: [u64]) -> Names {
+    Names {
+        objects: [ichor.scene.Object { name: o.name.clone(), moves: o.moves } for o in s.objects]
+        materials: [m.clone() for m in s.material_names]
+        object: [s.instances[n].object for n in order]
+        material: [s.meshes[s.instances[n].mesh.to_u64()].material for n in order]
+        bounds: [s.bounds(s.instances[n]) for n in order]
+    }
 }
 
 /// `was` is where it was in the last frame.
@@ -320,6 +341,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         before: ichor.gpu.Gpu.new_buffer(dev, std.num.max(movers.len(), 1) * TRANSFORM_WORDS * 4, .Shared)?
         movers
         first_group
+        names: names_of(s, order)
         texture_list: list
         meshes
     }
