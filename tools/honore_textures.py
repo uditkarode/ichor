@@ -75,7 +75,7 @@ MATERIALS = {
     "stone": {"rough": 0.9, "maps": {"color": "wall", "normal": "wall_normal"}, "project": on_wall("stone")},
     "stone_near": {"rough": 0.9, "maps": {"color": "wall_near", "normal": "wall_near_normal"}, "project": on_wall("stone_near")},
     "stone_corner": {"rough": 0.9, "maps": {"color": "wall_corner", "normal": "wall_corner_normal"}, "project": on_wall("stone_corner")},
-    "stone_far": {"color": (1.05, 0.90, 0.72), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
+    "stone_far": {"color": (1.0, 0.94, 0.87), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
     "stone_sun": {"color": (1.42, 1.33, 1.24), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
     "trim": {"color": (0.345, 0.31, 0.235), "rough": 0.9},
     "lead": {"color": (0.11, 0.11, 0.115), "rough": 0.6},
@@ -637,9 +637,9 @@ def signs(save):
     w, h = 512, 430
     im = Image.new("RGB", (w, h), (58, 18, 62))
     d = ImageDraw.Draw(im)
-    d.text((w / 2, 130), "Chez Odile", font=font(98, "Brush Script.ttf"), fill=(214, 206, 214), anchor="mm")
-    d.text((w / 2, 250), "Restaurant", font=font(58, "Arial.ttf"), fill=(180, 168, 184), anchor="mm")
-    d.text((w / 2, 335), "Bar à Tisanes", font=font(58, "Arial.ttf"), fill=(180, 168, 184), anchor="mm")
+    d.text((w / 2, 150), "Chez Odile", font=font(140, "Brush Script.ttf"), fill=(214, 206, 214), anchor="mm")
+    d.text((w / 2, 260), "Restaurant", font=font(70, "Arial.ttf"), fill=(196, 184, 200), anchor="mm")
+    d.text((w / 2, 350), "Bar à Tisanes", font=font(66, "Arial.ttf"), fill=(196, 184, 200), anchor="mm")
     save("sign", im, "bc7", True)
     w, h = 256, 1408
     im = Image.new("RGB", (w, h), (206, 208, 212))

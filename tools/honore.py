@@ -785,8 +785,8 @@ def chair_model():
     for s in (-1, 1):
         for k in range(6):
             q = np.linspace(0, 2 * np.pi, 15)[:-1]
-            c = back(s * 0.196, 0.360 + 0.0052 * k, 0.0)
-            b.tube("tie", c + np.stack([0.030 * np.cos(q), np.zeros(14), 0.016 * np.sin(q)], 1), 0.0026, 5, closed=True)
+            c = back(s * 0.184, 0.285 + 0.0052 * k, 0.0)
+            b.tube("tie", c + np.stack([0.026 * np.cos(q), np.zeros(14), 0.016 * np.sin(q)], 1), 0.0026, 5, closed=True)
 
     def panel(u, v):
         """Canes end where the frame is: what is beyond it lies on its middle line."""
@@ -795,7 +795,7 @@ def chair_model():
         p = back(x, np.minimum(h, top), -0.004)
         return p, np.broadcast_to([0, -np.sin(lean), np.cos(lean)], p.shape)
 
-    b.weave((PAIRS, PAIRS), panel, (50, 74), steps(12, 14), 0.0018)
+    b.weave((PAIRS, PAIRS), panel, (62, 92), steps(15, 17), 0.0018)
     # The seat: a rounded square with a rim.
     a = np.linspace(0, 2 * np.pi, 49)
     k = 3.2
@@ -958,6 +958,7 @@ def bus(b):
     f = Frame((-7.1, ROAD, -37.0), (1, 0, 0), (0, 0, 1))
     b.box("bus_green", f, (0, 2.5), (0.3, 1.05), (-11, 0), edge=0.1)
     b.box("bus_white", f, (0, 2.5), (1.0, 2.85), (-11, -0.02), edge=0.14)
+    b.box("bus_green", f, (2.5, 2.515), (2.40, 2.72), (-10.9, -0.3), skip="ahHoO")
     b.box("bus_glass", f, (0.08, 2.42), (1.05, 2.42), (-0.05, 0.02), edge=0.03)
     b.box("bus_glass", f, (2.44, 2.52), (1.2, 2.3), (-10.5, -0.4), skip="ahHoO")
     b.box("bus_lamps", f, (0.7, 1.8), (2.18, 2.36), (0.0, 0.03), uv=lambda x, y, z: np.stack([(x - 0.7) / 1.1, 1 - (y - 2.18) / 0.18], 1))
