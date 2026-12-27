@@ -7,6 +7,8 @@ pub struct Session {
     pub r: ichor.render.Renderer
     pub motion: ichor.motion.Motion
     pub people: People
+    /// Milliseconds of the processor that the last frame took to move them.
+    pub people_ms: f64 = 0.0
     pub hearing: Hearing
     /// Whether time runs by itself.
     pub playing: bool = false
@@ -244,7 +246,9 @@ fn Session.live(mut s: Session, seconds: f32) fails { ichor.motion.MotionError }
     s.held.retain({ h => h.until > now })
     s.motion.step(seconds)?
     for p in s.motion.places()? { s.r.world.place(p.mover, p.to_world, p.shown) }
+    let began = std.perf.now_ns()
     s.people.step(s.motion, s.r.camera.eye, seconds)
+    s.people_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     s.people.settle(mut s.r.world)
     if s.hearing.on {
         for a in s.people.all {
@@ -343,6 +347,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             j.field_u64("lamps", s.r.world.light_count.to_u64())
             j.field_bool("doubles", s.r.double)
             j.field_u64("shown", s.shown)
+            j.field_f64("people_ms", round_to(s.people_ms, 1000.0))
             j.field_str("things_at", hex(s.motion.fingerprint()?))
             if s.hearing.on {
                 j.key("sound")
