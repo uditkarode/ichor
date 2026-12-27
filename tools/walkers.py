@@ -42,7 +42,7 @@ def olive_top(b, light):
 
 def dark_jeans(b, light):
     """Light jeans become dark."""
-    jeans = cloth(b, ("Pelvis", "L Calf", "R Calf", "L Thigh", "R Thigh")) & (light[..., 2] > 1.15 * light[..., 0])
+    jeans = cloth(b, ("Pelvis", "L Thigh", "R Thigh", "L Calf", "R Calf", "L Foot", "R Foot")) & (light[..., 2] > 1.15 * light[..., 0])
     return recolored(light, jeans, (0.030, 0.034, 0.046))
 
 
@@ -124,13 +124,20 @@ class Upright(seated.Pose):
             by[f"L {n}"] = by[f"R {n}"] = (by[f"L {n}"] + by[f"R {n}"]) / 2
         thigh, calf = (np.linalg.norm(now[f"L {a}"][0] - now[f"L {b}"][0]) for a, b in (("Thigh", "Calf"), ("Calf", "Foot")))
         self.legs = float((thigh * by["L Calf"] + calf * by["L Foot"]) / (thigh + calf))
-        hips, ankle = now["Root"][0][1], now["L Foot"][0][1]
-        down = (hips - ankle) * self.legs
-        by["Root"] = float((down + np.mean(high)) / hips)
-        for s, above in zip("LR", high):
+        hips, drops = now["Root"][0][1], []
+        for s in "LR":
+            n, drop = f"{s} Foot", {}
+            while n != "Root":
+                up = clip.names[clip.parents[clip.names.index(n)]]
+                drop[n], n = (now[up][0][1] - now[n][0][1]) * by.get(n, 1.0), up
+            drops.append(drop)
+        ground = np.mean([sum(d.values()) for d in drops]) + np.mean(high)
+        by["Root"] = float(ground / hips)
+        for s, above, drop in zip("LR", high, drops):
             # Both soles are on the ground, though one ankle is higher above its sole.
+            leg = drop[f"{s} Calf"] + drop[f"{s} Foot"]
             for n in ("Calf", "Foot"):
-                by[f"{s} {n}"] *= float((down + np.mean(high) - above) / down)
+                by[f"{s} {n}"] *= float((ground - above - sum(drop.values()) + leg) / leg)
         self.lengths = by
         self.take(resized(clip, by, b.guest.arms), 0, standing)
         for s in "LR":
