@@ -134,6 +134,8 @@ priv const NOTE_WORDS: u64 = 16
 priv const EXACT_WORDS: u64 = 1
 priv const SEEN_BYTES: u64 = 20
 priv const NEAR: f32 = 0.05
+/// Seconds in which the camera's automatics are sure to arrive.
+priv const A_WHILE: f32 = 1000.0
 /// The most that the denoiser enlarges, along one side.
 priv const COARSEST: f32 = 3.0
 priv const FOUND_WORDS: u64 = 8
@@ -259,6 +261,7 @@ priv struct Store {
     tune: [f32; 4]
     sky: Clouds
     drift: (f32, f32)
+    settles: bool = false
 }
 
 /// Pictures of the clouds. While a new one is being drawn, the last one fades in over the one before it. A picture shows
@@ -331,6 +334,8 @@ pub struct Renderer {
     priv paired: bool
     /// Seconds since the world began.
     pub time: f64
+    /// Whether exposure, white, contrast and focus arrive at once, also in a frame without time.
+    pub settles: bool
     /// Whether every shader runs as a step of its own, for timing.
     pub apart: bool
     /// Set while frames write down what the denoiser gets.
@@ -609,7 +614,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float("rain_open", if m.seconds > 0.0 { std.f32.min(look.shutter, m.seconds) } else { look.shutter })
     b.float3("rain_way", rain_way(look))
     b.float("bloom", look.bloom)
-    b.float("delta_time", m.seconds)
+    b.float("delta_time", if m.settles { A_WHILE } else { m.seconds })
     b.float("time", m.time.to_f32())
     b.float3("wind", street_wind(look))
     b.float3("wind_way", street_way(m.blown))
@@ -820,6 +825,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         reset: true
         averaging: false
         time: 0.0
+        settles: false
         apart: false
         noting: false
         tune: [0.0; 4]
@@ -851,7 +857,7 @@ priv fn Renderer.land(mut r: Renderer, left: u64) needs { ichor.gpu.Gpu } fails 
 priv fn Renderer.start(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.land(FRAMES_ON_THEIR_WAY - 2)?
     let b = Block.new(false)
-    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset || r.cut, relight: r.relight, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, sky: r.clouds, drift: r.drift() }
+    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset || r.cut, relight: r.relight, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, sky: r.clouds, drift: r.drift(), settles: r.settles }
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, m)
     let block = r.frame.to_u64() % RING * BLOCK_BYTES
     ichor.gpu.Gpu.write(r.blocks, block, b.view_words())
@@ -1435,6 +1441,7 @@ pub const VIEWS: [str; 10] = ["input", "depth", "normal", "diffuse", "specular",
 /// Puts the view of that name in the place of the picture, until the next frame.
 pub fn Renderer.show(mut r: Renderer, view_: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.land(0)?
+    if r.frame == 0 { fail ichor.gpu.GpuError { what: "no frame was drawn yet" } }
     // The views belong to the frame that was drawn last.
     r.frame -= 1
     let before = r.camera_before
@@ -1469,6 +1476,8 @@ pub fn Renderer.start_over(mut r: Renderer) needs { ichor.gpu.Gpu } fails { icho
     r.step(w, "clear_words", CACHE_CELLS * 8, 1)
     let _ = r.finish(w)?
     r.frame = 0
+    r.pictured = .None
+    r.paired = false
     r.world.start_over()
     r.forget()
 }
@@ -1499,6 +1508,9 @@ pub fn Renderer.exposure(r: Renderer) -> (f32, math.Vec3) needs { ichor.gpu.Gpu 
 
 /// The picture as it is now: one word for each pixel, red in the lowest byte.
 pub fn Renderer.picture(mut r: Renderer) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } { r.pixels_of(r.store.display[r.latest])? }
+
+/// Whether `picture` is that of a frame, and not a view or an exact image that took its place.
+pub fn Renderer.shows_frame(r: Renderer) -> bool { r.pictured is .Some(_) }
 
 /// Whether the picture between the last two is there.
 pub fn Renderer.has_between(r: Renderer) -> bool { r.paired }

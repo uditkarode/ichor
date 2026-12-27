@@ -19,9 +19,9 @@ priv fn Session.thing_of(s: Session, instance: u64) -> Option<u64> {
     if instance < first { .None } else { s.motion.body_of(instance - first) }
 }
 
-/// What is at a point of the picture as it was drawn last.
+/// What is at a point of the picture.
 fn Session.pick(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
-    if s.frames == 0 { s.advance(1.0 / 60.0)? }
+    s.refresh()?
     let scale = s.scale_of(w)?
     let width = s.r.settings.width.to_f32()
     let height = s.r.settings.height.to_f32()
@@ -80,7 +80,7 @@ priv fn neighbors(owner: [u64], row: u64, i: u64) -> u64 {
 }
 
 fn Session.find(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
-    if s.frames == 0 { s.advance(1.0 / 60.0)? }
+    s.refresh()?
     let scale = s.scale_of(w)?
     let word = std.text.ascii_lower_str(w.text("name") ?? "")
     if word == "" { fail Refused { why: "name needs a word", example: "find name=table" } }
