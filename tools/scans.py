@@ -22,7 +22,7 @@ from scipy import ndimage, sparse
 from scipy.sparse.csgraph import connected_components, dijkstra
 
 import props
-from pack import Gltf, tangents, to_dds
+from pack import Gltf, put, tangents, to_dds
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CACHE = ROOT / "assets/cache/scans"
@@ -50,7 +50,7 @@ def read(name):
         path.parent.mkdir(parents=True, exist_ok=True)
         url = f"{SOURCE}{name.split('-')[0]}/{name}/scans/{name}-Scan-LOD1.zip"
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "asset-fetch/1.0"}), timeout=600) as r:
-            path.write_bytes(r.read())
+            put(path, r.read())
     with zipfile.ZipFile(path) as z:
         lines = z.read(f"{name}_LOD1.obj").decode().splitlines()
         picture = Image.open(io.BytesIO(z.read(f"{name}_LOD1_u0_v0_diffuse.png"))).convert("RGB")

@@ -33,6 +33,13 @@ def picture(path):
     return Image.open(io.BytesIO(bytes(raw)))
 
 
+def put(path, data):
+    """Writes a file that gets its name once it is complete, so that a stop in the middle leaves none that looks whole."""
+    part = path.with_name(path.name + ".part")
+    part.write_bytes(data)
+    part.replace(path)
+
+
 def to_dds(img, path, kind, srgb):
     """`kind` is bc7 for solid colors, bc3 for colors with alpha, or bc5 for two channels."""
     levels, a = [], np.asarray(img.convert("RGBA")).astype(np.float32) / 255.0
@@ -59,7 +66,7 @@ def to_dds(img, path, kind, srgb):
     dxgi = {"bc3": 77, "bc5": 83, "bc7": 98}[kind] + (1 if srgb else 0)
     head = struct.pack("<4s7I44x", b"DDS ", 124, 0xA1007, h0, w0, len(levels[0]), 0, len(levels))
     head += struct.pack("<2I4s5I", 32, 4, b"DX10", 0, 0, 0, 0, 0) + struct.pack("<5I", 0x401008, 0, 0, 0, 0)
-    path.write_bytes(head + struct.pack("<5I", dxgi, 3, 0, 1, 0) + b"".join(levels))
+    put(path, head + struct.pack("<5I", dxgi, 3, 0, 1, 0) + b"".join(levels))
 
 
 def tangents(pos, nor, uv, tris):
@@ -100,6 +107,6 @@ class Gltf:
         return self.add(np.asarray(a, np.float32), kind, 5126, extra)
 
     def save(self, path):
-        path.with_suffix(".bin").write_bytes(self.data)
+        put(path.with_suffix(".bin"), self.data)
         self.g["buffers"] = [{"uri": path.with_suffix(".bin").name, "byteLength": len(self.data)}]
-        path.write_text(json.dumps(self.g))
+        put(path, json.dumps(self.g).encode())

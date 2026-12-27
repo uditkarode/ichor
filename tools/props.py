@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12,<3.14"
-# dependencies = ["etcpak==0.9.15", "meshoptimizer==0.2.30a0", "pillow", "numpy", "scipy"]
+# dependencies = ["etcpak==0.9.15", "meshoptimizer==0.2.30a0", "numba", "ufbx==0.0.13", "pillow", "numpy", "scipy"]
 # ///
 """Collects the things that people leave on tables and in streets, in assets/props.
 
@@ -12,6 +12,7 @@ is not the one listed here is refused.
 import concurrent.futures as futures
 import ctypes
 import hashlib
+import importlib
 import io
 import json
 import math
@@ -31,7 +32,7 @@ from scipy import ndimage, stats
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 import glassware  # noqa: E402
-from pack import Gltf, tangents, to_dds  # noqa: E402
+from pack import Gltf, put, tangents, to_dds  # noqa: E402
 
 CACHE = ROOT / "assets/cache/props"
 OUT = ROOT / "assets/props"
@@ -46,11 +47,13 @@ CC0, CC_BY = "CC0", "CC BY 4.0"
 class Look:
     """What a part is made of. `kind` is solid, holes, cover (a coverage, for decals) or glass. Glass is a thin pane, unless
     `depth` says how many meters of it give light its color. `index` is its index of refraction, and `around` that of what is
-    on the other side of its surface. `coat` is the roughness of a layer of clear varnish on top."""
+    on the other side of its surface. `coat` is the roughness of a layer of clear varnish on top. `thin` lets light through
+    to the other side, as cloth and opal glass do, and `glow` is the light of a lamp behind it."""
 
-    def __init__(self, name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, kind="solid", color=None, orm=None, normal=None, two=False, depth=0.0, index=1.5, around=1.0, coat=None):
+    def __init__(self, name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, kind="solid", color=None, orm=None, normal=None, two=False, depth=0.0, index=1.5, around=1.0, coat=None, thin=0.0, glow=None):
         self.name, self.base, self.rough, self.metal, self.kind = name, tuple(base), rough, metal, kind
         self.color, self.orm, self.normal, self.two, self.depth, self.index, self.around, self.coat = color, orm, normal, two, depth, index, around, coat
+        self.thin, self.glow = thin, glow
 
 
 class Part:
@@ -68,7 +71,7 @@ def fetch(name, urls, sha):
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
             with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "asset-fetch/1.0"}), timeout=600) as r:
-                path.write_bytes(r.read())
+                put(path, r.read())
         paths.append(path)
     got = hashlib.sha256(b"".join(p.read_bytes() for p in paths)).hexdigest()
     if sha != got:
@@ -290,10 +293,10 @@ def fitted(img, most):
     return img if list(img.size) == size else img.resize(size, Image.LANCZOS)
 
 
-def write(name, parts, most, triangles, most_off):
-    lo, hi = bounds(parts)
-    for p in parts:
-        p.pos = p.pos - [(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2]
+def write(name, parts, most, triangles, most_off, centered=True):
+    if centered:
+        lo, hi = bounds(parts)
+        parts = moved(parts, -(lo[0] + hi[0]) / 2, -lo[1], -(lo[2] + hi[2]) / 2)
     parts = merged(parts)
     count = sum(len(p.tris) for p in parts)
     if triangles:
@@ -301,7 +304,7 @@ def write(name, parts, most, triangles, most_off):
     to = OUT / name
     to.mkdir(parents=True, exist_ok=True)
     g = Gltf("tools/props.py")
-    g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []}], "extensionsUsed": ["MSFT_texture_dds", "KHR_materials_clearcoat", "KHR_materials_ior", "KHR_materials_transmission", "KHR_materials_volume"]}
+    g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []}], "extensionsUsed": ["MSFT_texture_dds", "KHR_materials_clearcoat", "KHR_materials_diffuse_transmission", "KHR_materials_ior", "KHR_materials_transmission", "KHR_materials_volume"]}
     known = {}
 
     def texture(img, label, kind, srgb):
@@ -335,6 +338,10 @@ def write(name, parts, most, triangles, most_off):
             made["alphaMode"] = {"holes": "MASK", "cover": "BLEND"}[k.kind]
         if k.two:
             made["doubleSided"] = True
+        if k.thin:
+            made.setdefault("extensions", {})["KHR_materials_diffuse_transmission"] = {"diffuseTransmissionFactor": k.thin}
+        if k.glow:
+            made["emissiveFactor"] = list(k.glow)
         g.g["materials"].append(made)
         g.g["meshes"][0]["primitives"].append({
             "attributes": {
@@ -787,6 +794,18 @@ def poly_haven(name, bin_, maps, sha, by, **more):
     return Model(name.replace("_", " "), by, f"https://polyhaven.com/a/{name}", files, sha, CC0, **more)
 
 
+class Made:
+    """A prop that a function of another module makes. `uses` names the props that it has parts of. One that is `placed` keeps
+    its origin, which for clothes is that of the chair or the stool that they belong to."""
+
+    def __init__(self, module, triangles=None, uses=(), placed=False):
+        self.module, self.triangles, self.uses, self.placed = module, triangles, uses, placed
+
+    def source(self):
+        said = dict.fromkeys(f"{m.title}, by {m.by}, {m.url}" for m in (PROPS[n] for n in self.uses))
+        return f"{CC_BY} | made by tools/props.py with {'; '.join(said)}" if said else "made by tools/props.py"
+
+
 # --- The list
 
 MAPS = ("diff", "nor_gl", "arm")
@@ -863,6 +882,33 @@ PROPS = {
     "box": poly_haven("cardboard_box_01", "4k", MAPS, "0896669db1c39e463a9c7b604541662dec293b7e89208a558f999c58c25b842f", "Rahul Chaudhary"),
     "box_open": sketchfab("c4e96709c1c9469bace0dceec55ae608", "000-079", "d355b00d192b0afdb0f69c1ab4b8bd6c02443c86dc5085682f80fa396ac0bf57", "ArtDmitriyK", "Cardboard Box", size=0.48, triangles=1500),
     "bin_bag": poly_haven("trashbag", "8k", MAPS, "6ecc9cbd8c0df34087f1cc045267fe0a86dee4fcfd3ada751e2d46ab45dc871c", "Benny Weimer"),
+    "bread_basket": Made("tableware", 24000, ("bread",)),
+    "pizza_eaten": Made("tableware", uses=("pizza",)),
+    "pizza_plate": Made("tableware", uses=("pizza", "fork")),
+    "steak_frites": Made("tableware", uses=("steak", "fork")),
+    "place_setting": Made("tableware", uses=("fork",)),
+    "ashtray": Made("tableware"),
+    "mustard_pot": Made("tableware", uses=("spoon",)),
+    "sauce_jar": Made("tableware"),
+    "pepper_mill": Made("tableware"),
+    "bill": Made("tableware"),
+    "tray": Made("tableware"),
+    "tray_used": Made("tableware", uses=("espresso", "cappuccino")),
+    "sunglasses_folded": Made("tableware", uses=("sunglasses",)),
+    "bag_suede": Made("clothes", 14000),
+    "bag_canvas": Made("clothes", 16000),
+    "cardigan": Made("clothes", 36000, placed=True),
+    "jacket_navy": Made("clothes", 36000, placed=True),
+    "jacket_beige": Made("clothes", 30000, placed=True),
+    "coat_wool": Made("clothes", 32000, placed=True),
+    "scarf": Made("clothes", 20000, placed=True),
+    "sweatshirt": Made("clothes", 32000, placed=True),
+    "heater": Made("street_things", placed=True),
+    "heater_bars": Made("street_things", placed=True),
+    "lamp_arm": Made("street_things", placed=True),
+    "lamp_arm_bare": Made("street_things", placed=True),
+    "sign_post": Made("street_things", placed=True),
+    "folding_bike": Made("street_things", placed=True),
 }
 
 
@@ -871,6 +917,10 @@ def make(name):
     if isinstance(prop, Model):
         size, count = write(name, prop.parts(), prop.most, prop.triangles, prop.off)
         source = f"{prop.license} | {prop.title}, by {prop.by}, {prop.url}"
+    elif isinstance(prop, Made):
+        parts = getattr(importlib.import_module(prop.module), name)()
+        size, count = write(name, parts, 1024, prop.triangles, 0.0015, not prop.placed)
+        source = prop.source()
     else:
         size, count = write(name, prop(), 1024, None, 0.0)
         source = PICTURES.get(name, "made by tools/props.py")

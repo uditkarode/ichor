@@ -74,7 +74,7 @@ for name, tool in tools.items():
         assert re.fullmatch(r"[a-zA-Z0-9_.-]{1,64}", key) and value["type"] in ("string", "number", "array"), (name, key)
     assert set(schema.get("required", [])) <= set(schema["properties"])
 assert "sun.height" in tools["set"]["inputSchema"]["properties"]
-assert tools["push"]["inputSchema"]["required"] == ["index"]
+assert tools["person"]["inputSchema"]["required"] == ["index"]
 
 # A wrong call is told apart before any display starts.
 wrong, _ = s.call("shot", view="blue")
