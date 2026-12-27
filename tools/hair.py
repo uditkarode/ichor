@@ -88,7 +88,7 @@ SCANS = {
     "Female_Scan_tail": ("curly", dict(long=0.09, short=0.09, lift=0.018, bends=True)),
     "Female_Scan_tank": ("straight", dict(long=0.14, short=0.14, back=0.35, color=(0.230, 0.115, 0.055))),
     "Female_Scan_walks_coat": ("wavy", dict(back=0.35)),
-    "Female_Scan_walks_curls": ("straight", dict(long=0.14, short=0.14, back=0.35)),
+    "Female_Scan_walks_curls": ("straight", dict(long=0.10, short=0.14, back=0.35)),
     "Female_Scan_walks_suit": ("short", {}),
     "Male_Scan_back": ("cropped", dict(way="back", long=0.030, short=0.012, color=(0.080, 0.050, 0.033))),
     "Male_Scan_gray": ("cropped", dict(way="back", long=0.030, short=0.012)),
