@@ -9,7 +9,7 @@
 
 ## Things in the street
 
-`tools/props.py` downloads these models, takes away triangles, makes their pictures smaller and compresses them. It repaints `car_dark`, gives the cars other number plates, leaves out parts of some scenes, and makes other props out of parts of some models: a slice of bread in a basket, a piece of a pizza on a plate.
+`tools/props.py` downloads these models, takes away triangles, makes their pictures smaller and compresses them. It repaints `car_dark` and puts it on the wheels of `car_red`, gives the cars other number plates, leaves out parts of some scenes, and makes other props out of parts of some models: a slice of bread in a basket, a piece of a pizza on a plate.
 The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come from Sketchfab by way of [Objaverse](https://huggingface.co/datasets/allenai/objaverse).
 
 | Prop | From | License |

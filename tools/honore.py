@@ -1082,16 +1082,17 @@ def bus(b):
 
 
 def vehicles(s):
+    """The parked cars stand a hand's breadth from the curb, and half a step from each other."""
     s.prop("folding_bike", (-2.60, 0, -4.515), 178)
-    s.prop("car_dark", (-3.80, ROAD, -5.86), 180.5, name="car_black", paint={"Paint2": {"color": (0.015, 0.016, 0.019)}})
-    s.prop("car_red", (-3.86, ROAD, -9.55), 179.0, paint={"_material": {"color": (0.36, 0.008, 0.022)}})
-    s.prop("car_dark", (-3.95, ROAD, -14.4), 180.0, name="car_silver", paint={"Paint2": {"color": (0.50, 0.52, 0.55), "metal": 0.8, "rough": 0.42}})
+    s.prop("car_dark", (-3.99, ROAD, -6.1), 180.5, name="car_black", paint={"Paint2": {"color": (0.015, 0.016, 0.019)}, "_Glass": {"color": (0.42, 0.45, 0.43)}, "_GlassTinted": {"color": (0.14, 0.15, 0.145)}})
+    s.prop("car_red", (-3.95, ROAD, -10.4), 179.0, paint={"_material": {"color": (0.36, 0.008, 0.022)}}, size=0.92)
+    s.prop("car_dark", (-4.02, ROAD, -14.75), 180.0, name="car_silver", paint={"Paint2": {"color": (0.50, 0.52, 0.55), "metal": 0.8, "rough": 0.42}})
     s.prop("car_dark", (-12.6, ROAD, -27.0), 95.0)
     s.prop("van_white", (-3.95, ROAD, -20.0), 180.0)
     s.prop("scooter", (-13.0, 0.0, -40.0), 70.0)
     s.prop("car_dark", (-9.9, ROAD, -47.0), 180.0)
     for k, z in enumerate((-46.0, -52.5, -59.0, -66.0)):
-        s.prop(("car_red", "car_dark")[k % 2], (-3.9, ROAD, z), 180.0)
+        s.prop(("car_red", "car_dark")[k % 2], (-4.02, ROAD, z), 180.0)
 
 
 # --- The file

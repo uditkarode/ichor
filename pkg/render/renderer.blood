@@ -485,6 +485,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("LightRef", "light_refs", w.light_refs)
     b.buffer("Light", "lights", w.lights)
     b.buffer("Alias", "aliases", w.aliases)
+    b.buffer("Lamp", "lamps", w.lamps)
+    b.buffer("LampPart", "lamp_parts", w.lamp_parts)
     b.buffer("Facet", "facets", w.facets)
     b.buffer("uint", "first_facet", w.first_facet)
 
@@ -646,6 +648,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.uint("relight", if m.relight { 1 } else { 0 })
     b.uint("resized", if m.resized { 1 } else { 0 })
     b.uint("light_count", w.light_count)
+    b.uint("lamp_count", w.lamp_count)
     b.uint("first_mover", w.first_mover)
     b.uint("first_figure", w.first_figure)
     b.uint("first_bent", w.first_bent)

@@ -250,9 +250,10 @@ def sweatshirt():
     return dressed(g, 0.0035, {0: (jersey, jersey), 1: (trim, trim)})
 
 
-def bag(name, rgb, rough, wide, high, strap, contents, seed):
+def bag(name, rgb, rough, wide, high, strap, contents, seed, stiff=5.0):
     """A soft bag on the ground that sinks onto what is in it, with a strap that falls to the side."""
     hide = woven(name, rgb, rough, seed, tile=0.10, fibers=0.22, creases=0.9)
+    binding = woven(name + "_binding", np.multiply(rgb, 0.45), 0.6, seed + 40, tile=0.05, creases=0.6)
     c = Cloth()
     n = round(wide / STEP)
     wide = n * STEP
@@ -264,8 +265,9 @@ def bag(name, rgb, rough, wide, high, strap, contents, seed):
 
         return place
 
-    none = lambda s, t: np.zeros(np.shape(s), int)
-    front, back = c.piece(wide, high, wall(-1), none), c.piece(wide, high, wall(1), none, flip=True)
+    # Its seams and the strap are bound with a darker band.
+    bound = lambda s, t: ((s < 0.011) | (s > wide - 0.011) | (t < 0.011)).astype(int)
+    front, back = c.piece(wide, high, wall(-1), bound), c.piece(wide, high, wall(1), bound, flip=True)
     for i in (0, -1):
         c.sew(front.index[i], back.index[i])
     c.sew(front.index[:, -1], back.index[:, -1])
@@ -274,16 +276,16 @@ def bag(name, rgb, rough, wide, high, strap, contents, seed):
         a = np.pi * t / (round(strap / STEP) * STEP)
         return np.stack([-np.cos(a) * wide / 2, high + np.sin(a) * strap * 0.32, (s - STEP) * 1.0 - 0.04 * np.sin(a)], -1)
 
-    band = c.piece(2 * STEP, strap, loop, none)
+    band = c.piece(2 * STEP, strap, loop, lambda s, t: np.ones(np.shape(s), int))
     for end, i in ((0, 0), (-1, -1)):
         near = 1 if i == 0 else -2
         c.sew(band.index[:, end], [front.index[near, 0], front.index[i, 0], back.index[near, 0]])
-    c.fall(Solid(np.concatenate([capsule(a, b, r) for a, b, r in contents])), 2.5, stiff=5.0, thick=0.004, grip=1.0)
-    return dressed(c, 0.0032, {0: (hide, hide)})
+    c.fall(Solid(np.concatenate([capsule(a, b, r) for a, b, r in contents])), 2.5, stiff=stiff, thick=0.004, grip=1.0)
+    return dressed(c, 0.0032, {0: (hide, hide), 1: (binding, binding)})
 
 
 def bag_suede():
-    return bag("suede", (0.088, 0.036, 0.017), 0.95, 0.34, 0.27, 0.72, [((-0.09, 0.055, 0.0), (0.08, 0.05, 0.01), 0.048), ((-0.04, 0.11, 0.01), (0.07, 0.12, -0.01), 0.032)], 15)
+    return bag("suede", (0.062, 0.0165, 0.0070), 0.90, 0.34, 0.27, 0.72, [((-0.09, 0.055, 0.0), (0.08, 0.05, 0.01), 0.048), ((-0.04, 0.11, 0.01), (0.07, 0.12, -0.01), 0.032)], 15, stiff=2.6)
 
 
 def bag_canvas():

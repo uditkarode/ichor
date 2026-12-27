@@ -9,7 +9,8 @@ For each scan it writes to assets/cache/scans/maps, in the layout of the color t
 ID_mask.png    red is skin, green is hair, blue is leather and rubber, and black is cloth
 ID_gloss.png   red is the shine and green the skin of `person_roughness` in shaders/core/scene.h
 ID_light.png   how much light of the scanner's room is painted into the color, to be divided out
-ID_normal.png  the relief of the scan's finest mesh, and threads out of its color, for those in NEAR
+ID_relief.png  how the surface leans between the vertices, out of the scan's finest mesh, and threads out of its color, for
+               those in NEAR. It is a direction in the axes of tools/scans.py, so it fits any layout.
 ID_shape.npy   the places of its vertices without the spikes that hair on arms, chests and brows leaves on the skin
 
 For the masks the scan is drawn from many sides. A small network that Google trained on photographs (MediaPipe's segmenter,
@@ -290,8 +291,8 @@ def fine_heights(color, used, scale):
 
 
 def relief(v, f, vt, ft, fine_v, fine_f, color, shaved_, size=4096, reach=0.006):
-    """A normal map, with green up, for a scan's coarse mesh: the shape of its fine mesh, except where that was shaved, and
-    threads out of its color."""
+    """How much the surface leans, and which way, between the vertices of a scan's coarse mesh: the shape of its fine mesh,
+    except where that was shaved, and threads out of its color. Gray is a surface that does not lean."""
     t, w = unfold(vt, ft, size)
     used = t >= 0
     t, w = t[used], w[used]
@@ -322,9 +323,10 @@ def relief(v, f, vt, ft, fine_v, fine_f, color, shaved_, size=4096, reach=0.006)
     fine = fine_heights(np.asarray(Image.fromarray(color).resize((size, size), Image.LANCZOS)), used, scale)
     slope[..., 0] -= ndimage.sobel(fine, 1) / 8 / scale
     slope[..., 1] += ndimage.sobel(fine, 0) / 8 / scale
-    out = np.dstack([slope, np.ones((size, size), np.float32)])
-    out /= np.linalg.norm(out, axis=2, keepdims=True)
-    return Image.fromarray(((out * 0.5 + 0.5) * 255 + 0.5).astype(np.uint8))
+    lean = np.zeros((size, size, 3), np.float32)
+    lean[used] = x * slope[used][:, :1] + y * slope[used][:, 1:]
+    lean = lean[gap[0], gap[1]] @ np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], np.float32)
+    return Image.fromarray((np.clip(lean * 0.5 + 0.5, 0, 1) * 255 + 0.5).astype(np.uint8))
 
 
 # Points of MediaPipe's face mesh around the eyes and the lips.
@@ -472,7 +474,7 @@ def make(name):
     np.save(TO / f"{name}_shape.npy", np.stack([v[:, 0], v[:, 2], -v[:, 1]], 1).astype(np.float32))
     painted_light(v, f, vt, ft, mask, small).save(TO / f"{name}_light.png")
     if name in NEAR:
-        relief(v, f, vt, ft, *fine_mesh(name), color, spikes).save(TO / f"{name}_normal.png")
+        relief(v, f, vt, ft, *fine_mesh(name), color, spikes).save(TO / f"{name}_relief.png")
     print(f"{name}: skin {mask[..., 0].mean():.2f}, hair {mask[..., 1].mean():.2f}, leather {mask[..., 2].mean():.2f}", flush=True)
 
 
