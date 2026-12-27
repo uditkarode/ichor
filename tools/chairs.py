@@ -38,7 +38,7 @@ KNOTS = knots()
 
 MATERIALS = {
     "rattan": {"rough": 1.0, "maps": {"color": "rattan", "normal": "rattan_normal", "shine": "rattan_shine"}},
-    "strip_gray": {"rough": 1.0, "thin": 0.05, "maps": {"color": "strip", "normal": "strip_normal", "shine": "strip_shine"}},
+    "strip_gray": {"rough": 1.0, "maps": {"color": "strip", "normal": "strip_normal", "shine": "strip_shine"}},
     "strip_black": {"color": (0.045, 0.043, 0.045), "rough": 0.9, "maps": {"color": "strip", "normal": "strip_normal", "shine": "strip_shine"}},
     "seat_cord": {"rough": 1.0, "maps": {"color": "seat_cord", "normal": "seat_cord_normal", "shine": "seat_cord_shine"}},
     "wrap": {"color": (0.012, 0.011, 0.011), "rough": 0.34},
@@ -351,7 +351,7 @@ def weave(b, outline, radius, side, place, over, cell, around, seed):
                 keep = (s > a + 0.0008) & (s < c - 0.0008)
                 h = np.concatenate([[np.interp(a, s, h)], h[keep], [np.interp(c, s, h)]]) * RISE + rng.normal(0, 0.00008)
                 s = np.concatenate([[a], s[keep], [c]])
-                half = pitch / STRANDS * 0.491
+                half = pitch / STRANDS * 0.455
                 q = np.zeros((len(s) * 2, 2))
                 q[:, way] = np.repeat(s, 2)
                 q[:, 1 - way] = at + np.tile([-half, half], len(s))

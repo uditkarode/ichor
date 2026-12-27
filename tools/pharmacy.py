@@ -12,11 +12,11 @@ RIM, FRAME = 0.021, 0.057
 LAMPS = 32
 
 MATERIALS = {
-    "cross_case": {"color": (0.004, 0.170, 0.115), "rough": 0.75},
-    "cross_frame": {"color": (0.050, 0.056, 0.060), "rough": 0.7},
-    "cross_arm": {"color": (0.001, 0.195, 0.098), "rough": 0.75},
+    "cross_case": {"color": (0.003, 0.185, 0.108), "rough": 0.75},
+    "cross_frame": {"color": (0.046, 0.058, 0.052), "rough": 0.7},
+    "cross_arm": {"color": (0.0, 0.210, 0.076), "rough": 0.75},
     "cross_post": {"color": (0.72, 0.70, 0.68), "rough": 0.6},
-    "cross": {"color": (0.006, 0.010, 0.006), "rough": 0.9, "glow": (9.5, 9.5, 9.5), "maps": {"glow": "cross"}},
+    "cross": {"color": (0.006, 0.010, 0.006), "rough": 0.9, "glow": (7.5, 11.0, 9.0), "maps": {"glow": "cross"}},
 }
 
 

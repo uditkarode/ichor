@@ -321,7 +321,7 @@ def room(b, f):
 def front(b, f):
     """The windows on this side of the pillar that is beside the camera, like those beyond it."""
     top = 2.98
-    b.box("lacquer", f, (2.86, 3.16), (0, 4.4), (-0.1, 0.12), edge=0.006, skip="hH")
+    b.box("lacquer", f, (2.86, 3.105), (0, 4.4), (-0.1, 0.05), edge=0.006, skip="hH")
     b.box("lacquer", f, (-6.25, -5.9), (0, 4.4), (-0.1, 0.12), edge=0.006, skip="hH")
     # The menu for those who pass by, in a case with a lamp.
     b.box("in_brass", f, (-6.24, -5.92), (1.22, 1.76), (0.12, 0.16), edge=0.008, skip="o")
