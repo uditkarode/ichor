@@ -150,6 +150,7 @@ KERNEL(tonemap) {
         float target_ = max(now + step_, 0.3f * now);
         c = F.sharpness > 0.0f ? c * (target_ * target_ / max(now * now, 1e-6f)) : mix(c, soft, -F.sharpness);
     }
+    if (F.rain > 0.0f) c = lay_rain(F, px, c);
     c = mix(c, tex_clamp(F.bloom_levels[0].t, uv).rgb, F.bloom);
     // The fourth power of the cosine to the axis.
     float3 along = F.camera_right * from_middle.x - F.camera_up * from_middle.y;
