@@ -65,12 +65,12 @@ Landing last_landing(FRAME, int2 cell, float size) {
 #define RING_CELL 0.16f
 #define RING_LASTS 0.6f
 #define RING_SPEED 0.28f
-#define RING_WAVE 0.028f
+#define RING_WAVE 0.04f
 // The mean square of the water's slope under rain as strong as it gets.
 #define RAIN_SLOPES 0.002f
 
 // How steep the water is at the distance `r` from where a drop landed, along the way from there.
 float ring_slope(float r, float age) {
-    float behind = age * RING_SPEED - r, crest = exp(-sq((behind - RING_WAVE * 0.5f) / (RING_WAVE * 0.9f)) - 5.0f * age);
-    return 0.17f * sin(TAU / RING_WAVE * behind) * crest * smoothstep(0.0f, 0.01f, r);
+    float behind = age * RING_SPEED - r, crest = exp(-sq((behind - RING_WAVE * 0.5f) / (RING_WAVE * 0.9f)) - 3.5f * age);
+    return 0.12f * sin(TAU / RING_WAVE * behind) * crest * smoothstep(0.015f, 0.06f, r);
 }

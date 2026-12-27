@@ -233,6 +233,7 @@ float water_share(float roughness) { return smoothstep(0.4f, 0.25f, roughness); 
 
 // Rings on water bend what it mirrors: where the slope turns the mirrored ray to, the picture beside it shows already. That
 // is read from a small copy, without the grain of the ground. Runs over the traced pixels.
+#define RING_TURNS 0.05f
 KERNEL(draw_rings) {
     float water = water_share(tex_read(F.roughness, px).x), z = F.near / max(tex_read(F.depth, px).x, 1e-6f);
     // The size of a pixel on the water, across the view and along it. Waves finer than that are part of the roughness of the
@@ -261,23 +262,26 @@ KERNEL(draw_rings) {
     for (uint y = from.y; y < to.y; y++) {
         for (uint x = from.x; x < to.x; x++) {
             float3 change = float3(0.0f);
-            // The upper and the lower half of the pixel, since the view is flat and the rings are thin.
-            for (int half_ = 0; half_ < 2; half_++) {
-                float2 on = float2(float(x) + 0.5f, float(y) + 0.25f + 0.5f * float(half_)), slope = float2(0.0f);
+            // Places all over the pixel, since the view is flat, the rings are thin and a small slope turns the ray far.
+            for (int part = 0; part < 4; part++) {
+                float2 on = float2(float(x), float(y)) + float2(0.125f + 0.25f * float(part), 0.375f + 0.5f * float(part & 1) - 0.25f * float(part >> 1)), slope = float2(0.0f);
                 dir = camera_direction(F, on, F.size_out);
                 float2 q = F.camera_position.xz + dir.xz * (way.y / min(dir.y, -1e-3f));
                 for (int i = 0; i < count; i++) {
                     float2 d = q - near_[i].xy;
                     float r = length(d), in_line = dot(d, ahead) / max(r, 1e-4f), pixel = sqrt(sq(deep * in_line) + sq(wide) * (1.0f - in_line * in_line) + sq(wide * moved));
-                    slope += d * (ring_slope(r, near_[i].z) * saturate(1.7f - 3.0f * pixel / RING_WAVE) / max(r, 1e-4f));
+                    slope += d * (ring_slope(r, near_[i].z) * saturate(1.7f - 4.0f * pixel / RING_WAVE) / max(r, 1e-4f));
                 }
                 float3 other = reflect(dir, normalize(float3(-slope.x, 1.0f, -slope.y)));
                 other.y = min(-abs(other.y), -0.02f);
-                float2 there = rain_on_picture(F, F.camera_position + other).xy;
-                if (dot(slope, slope) < 4e-6f || any(there < 0.0f) || any(there >= F.size_out)) continue;
-                change += (rain_code(tex_clamp(F.bloom_levels[1].t, there / F.size_out).rgb * k) - rain_code(tex_clamp(F.bloom_levels[1].t, on / F.size_out).rgb * k)) * water_share(tex_read(F.roughness, uint2(there * F.detail)).x);
+                // The ground far from here shows other things than the water would, so that steep waves turn it no further.
+                float2 here = on / F.size_out, away_ = rain_on_picture(F, F.camera_position + other).xy / F.size_out - here, there = here + away_ * min(1.0f, RING_TURNS / max(length(away_), 1e-5f));
+                float inside = min(min(there.x, there.y), min(1.0f - there.x, 1.0f - there.y));
+                if (dot(slope, slope) < 4e-6f || inside <= 0.0f) continue;
+                float seen = smoothstep(0.0f, 0.06f, inside) * water_share(tex_read(F.roughness, uint2(there * F.size)).x);
+                change += (rain_code(tex_clamp(F.bloom_levels[2].t, there).rgb * k) - rain_code(tex_clamp(F.bloom_levels[2].t, here).rgb * k)) * seen;
             }
-            uint sum = pack_rain(change * (0.5f * water), random(rng));
+            uint sum = pack_rain(change * (0.16f * water), random(rng));
             if (sum != 0u) atomic_add(F.rain_sum[y * uint(F.size_out.x) + x], sum);
         }
     }
