@@ -19,6 +19,9 @@ float4 past_shine(FRAME, float2 uv) {
     return float4(max(c.rgb / sum, float3(0.0f)), worth);
 }
 
+// A past that is worth less than so many frames says little.
+#define SHORT_PAST 4.0f
+
 KERNEL(lay_shine) {
     float2 uv = (float2(px) + 0.5f) / F.size_out, at = uv * F.size - F.jitter - 0.5f;
     int2 mid = int2(floor(at + 0.5f)), nearest = mid;
@@ -71,8 +74,19 @@ KERNEL(lay_shine) {
         tex_write(F.fresh_both, px, tex_read(F.fresh_both, px) + float4(o.rgb * (1.0f - tex_clamp(F.overlay, uv).a), 0.0f));
         return;
     }
-    // Without a past, the pixels around tell more of what is mirrored than the nearest ones.
-    float3 c = mix(wide, mean, 0.7f);
+    if (past.a < SHORT_PAST) {
+        // More pixels around tell what has just come into view.
+        float3 sum = wide;
+        float count = 1.0f;
+        for (int k = 0; k < 25; k++) {
+            float4 x = tex_read(F.shine, uint2(clamp(mid + int2(k % 5 - 2, k / 5 - 2), int2(0), int2(F.size) - 1)));
+            if (x.a <= 0.0f) continue;
+            sum += to_ycocg(squeeze(F, x.rgb));
+            count += 1.0f;
+        }
+        sharp = mix(sum / count, sharp, past.a / SHORT_PAST);
+    }
+    float3 c = sharp;
     float worth = 0.3f;
     if (past.a > 0.0f) {
         float3 h = to_ycocg(squeeze(F, past.rgb));
