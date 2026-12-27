@@ -12,7 +12,8 @@ KERNEL_LINE(build_lights) {
     l.e1 = e1;
     l.e2 = e2;
     l.area = 0.5f * length(cross(e1, e2));
-    l.pad0 = l.pad1 = 0u;
+    l.lamp = 0u;
+    l.share = 0.0f;
     l.flags = m.flags;
     float3 c = m.emissive;
     if (m.emissive_texture != NO_TEXTURE) {

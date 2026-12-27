@@ -34,3 +34,112 @@ LightSample light_from(FRAME, Light l, float3 to_point, float chance) {
     s.radiance = c > 1e-5f ? float3(l.radiance) * lamp_power(F, l.flags) : float3(0.0f);
     return s;
 }
+
+// Where a ray to a point on a lamp ends: just before it, so that the front of a bulb is in the way of its back.
+float lamp_reach(float far_) { return max(far_ * 0.998f, far_ - 0.002f); }
+
+// Whether smooth surfaces aim rays at lamps. By day the lamps that rays meet by chance are too dim to stand out.
+bool aims_at_lamps(FRAME) { return F.lamp_count > 0u && F.state[0].exposure > 0.1f; }
+
+// A place that mirrors, seen from `v`. `alpha` holds its roughness and how far it is bent within the pixel, and `rough` is the
+// share of the first in its square.
+struct Gloss { float3 p, n, v; float alpha, rough; };
+
+// The chance per solid angle that light from `dir` is mirrored to the eye.
+float gloss_towards(Gloss g, float3 dir) {
+    // The difference of the normals keeps more digits than their cosine.
+    float3 h = normalize(g.v + dir);
+    float a2 = sq(g.alpha), c = saturate(dot(h, g.n)), nov = max(dot(g.n, g.v), 1e-3f);
+    float3 off = h - g.n * c;
+    float s2 = dot(off, off), c2 = max(c * c, 1e-6f), d = s2 + c2 * a2;
+    // Roughness sends a little light far off, and what is only bent does not.
+    float normals = mix(exp(-s2 / (c2 * a2)) / (PI * a2 * c2 * c2), a2 / (PI * d * d), g.rough);
+    return normals / (2.0f * (nov + sqrt(a2 + (1.0f - a2) * nov * nov)));
+}
+
+// Lamps that look much larger to a mirror than the spot that it blurs a point to are left to the mirror's own ray.
+bool aims_at(Lamp l, Gloss g, float3 to) { return sq(l.radius) < sq(8.0f * g.alpha) * dot(to, to); }
+
+// A light of the lamp, by its share of the lamp's light.
+uint part_of_lamp(FRAME, Lamp l, float u) {
+    uint low = l.first_part, high = l.first_part + l.parts - 1u;
+    while (low < high) {
+        uint mid = (low + high) / 2u;
+        if (F.lamp_parts[mid].upto < u) low = mid + 1u; else high = mid;
+    }
+    return F.lamp_parts[low].light;
+}
+
+// The density of rays that `aim_at_lamp` sends towards a point of a light, for a lamp that it picks with this chance. A line
+// through a closed lamp meets its surface twice, and either point stands for it.
+float aimed_pdf(Lamp l, Light at, float3 to_point, float chance) {
+    float3 n = cross(float3(at.e1), float3(at.e2));
+    float d2 = dot(to_point, to_point), c = abs(dot(n, to_point)) / max(length(n) * sqrt(d2), 1e-20f);
+    return c > 1e-5f ? (l.closed != 0u ? 2.0f : 1.0f) * chance * at.share * d2 / (c * at.area) : 0.0f;
+}
+
+// How many points of a lamp share one shadow ray.
+#define LAMP_POINTS 4
+
+struct LampLight {
+    // Light that the mirror sends on to the eye, if nothing is in the way of a ray along `dir` up to `reach`.
+    float3 light;
+    float3 dir;
+    float reach;
+    // What the light of a lamp still counts that the mirror's own ray meets.
+    float by_chance;
+};
+
+// Light of one of the lamps, each picked by about how much of it is mirrored. `met` is the light that the mirror's own ray
+// meets along `dir` at the distance `t`, or `NO_LIGHT`. Each lamp can be found in both ways, which count by how likely they are:
+// Veach and Guibas 1995.
+LampLight aim_at_lamp(FRAME, Gloss g, uint met, float3 dir, float t, INOUT(uint) rng) {
+    LampLight r;
+    r.light = float3(0.0f);
+    r.dir = g.n;
+    r.reach = 0.0f;
+    r.by_chance = 1.0f;
+    // By how much plain lamps, lanterns and signs are brighter than their material says.
+    float plain = luminance(lamp_power(F, 0u)), lantern = luminance(lamp_power(F, MATERIAL_LANTERN)), sign_ = luminance(lamp_power(F, MATERIAL_SIGN));
+    float u = random(rng), all_ = 0.0f, best = 0.0f, of_met = 0.0f;
+    uint lamp = 0u, met_lamp = met != NO_LIGHT && F.lights[met].share > 0.0f ? F.lights[met].lamp : NO_LIGHT;
+    for (uint i = 0u; i < F.lamp_count; i++) {
+        Lamp l = F.lamps[i];
+        float3 to = float3(F.lights[l.light].p) + float3(l.middle) - g.p;
+        if (!aims_at(l, g, to) || dot(to, g.n) <= -l.radius) continue;
+        // As if the mirror were rougher by the size of the lamp, some of which may be mirrored where its middle is not.
+        float d2 = dot(to, to);
+        Gloss wide = g;
+        wide.alpha = sqrt(sq(g.alpha) + 0.25f * sq(l.radius) / d2);
+        float w = l.power * ((l.flags & MATERIAL_LANTERN) != 0u ? lantern : (l.flags & MATERIAL_SIGN) != 0u ? sign_ : plain) * gloss_towards(wide, to / sqrt(d2)) / d2;
+        if (!(w > 0.0f)) continue;
+        all_ += w;
+        if (i == met_lamp) of_met = w;
+        float q = w / all_;
+        if (u < q) { u /= q; lamp = i; best = w; } else u = (u - q) / (1.0f - q);
+    }
+    if (best <= 0.0f) return r;
+    if (of_met > 0.0f) {
+        float mirrored = gloss_towards(g, dir), aimed = float(LAMP_POINTS) * aimed_pdf(F.lamps[met_lamp], F.lights[met], dir * t, of_met / all_);
+        r.by_chance = mirrored / max(mirrored + aimed, 1e-20f);
+    }
+    Lamp l = F.lamps[lamp];
+    float total = 0.0f;
+    for (int i = 0; i < LAMP_POINTS; i++) {
+        Light at = F.lights[part_of_lamp(F, l, random(rng))];
+        float3 to = light_point(at, random2(rng)) - g.p;
+        float d = length(to), pdf = aimed_pdf(l, at, to, best / all_);
+        if (pdf <= 0.0f || dot(to, g.n) <= 0.0f) continue;
+        float mirrored = gloss_towards(g, to / d), w = mirrored / (float(LAMP_POINTS) * pdf + mirrored);
+        r.light += float3(at.radiance) * lamp_power(F, at.flags) * w;
+        // The ray goes to one of the points, picked by its share of the light.
+        total += w;
+        if (random(rng) * total <= w) {
+            r.dir = to / d;
+            // A closed lamp does not stand in its own way.
+            float near_ = length(float3(F.lights[l.light].p) + float3(l.middle) - g.p) - l.radius;
+            r.reach = l.closed != 0u ? min(lamp_reach(d), max(near_ * 0.998f, 0.0f)) : lamp_reach(d);
+        }
+    }
+    return r;
+}
