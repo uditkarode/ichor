@@ -76,6 +76,8 @@ struct Brdf {
     float specular_chance;
     // The chance of the other side to be sampled for the diffuse layer.
     float back;
+    // Then `n` is the way that hair runs and `f0` its color.
+    bool hair;
 };
 
 #define MIN_ALPHA 0.0016f
@@ -84,6 +86,18 @@ Brdf make_brdf(float3 n, float3 nd, float3 v, float3 diffuse, float3 f0, float r
     Brdf m;
     m.n = n;
     m.nd = nd;
+    m.hair = (flags & MATERIAL_HAIR) != 0u;
+    if (m.hair) {
+        m.nov = 1.0f;
+        m.alpha = 1.0f;
+        m.f0 = f0;
+        m.gain = float3(1.0f);
+        m.diffuse = m.through = diffuse * 0.9f;
+        float shine = 0.06f + 0.2f * luminance(f0);
+        m.specular_chance = clamp(shine / (shine + luminance(m.diffuse)), 0.1f, 0.95f);
+        m.back = 0.5f;
+        return m;
+    }
     m.nov = max(abs(dot(n, v)), 1e-4f);
     m.alpha = max(roughness * roughness, MIN_ALPHA);
     float3 spec = specular_albedo(f0, roughness, m.nov);
@@ -97,10 +111,22 @@ Brdf make_brdf(float3 n, float3 nd, float3 v, float3 diffuse, float3 f0, float r
     m.back = t / max(d, 1e-6f);
     return m;
 }
-Brdf surface_brdf(Surface s, float3 v) { return make_brdf(s.n, s.n, v, s.diffuse, s.f0, s.roughness, s.flags); }
+Brdf surface_brdf(Surface s, float3 v) {
+    if (dot(s.strand, s.strand) > 0.0f) return make_brdf(s.strand, s.smooth_, v, s.diffuse, s.tint, s.roughness, s.flags | MATERIAL_HAIR);
+    return make_brdf(s.n, s.n, v, s.diffuse, s.f0, s.roughness, s.flags & ~MATERIAL_HAIR);
+}
+
+// Light that went from hair to hair until it came out again. It leaves all around, most of it on the side of the light.
+float hair_spread(float3 n, float3 l) { return (1.0f + dot(n, l)) * (0.25f * INV_PI); }
 
 // The reflected share of light from `l`, times its cosine. `pdf` is that of `brdf_sample`.
 float3 brdf_eval(Brdf m, float3 v, float3 l, OUT(float) pdf) {
+    if (m.hair) {
+        float shine, spread = hair_spread(m.nd, l);
+        float3 f = hair_mirrors(m.n, m.f0, v, l, shine) + m.diffuse * spread;
+        pdf = mix(spread, shine, m.specular_chance);
+        return f;
+    }
     float nol = dot(m.n, l), nod = dot(m.nd, l);
     float under = abs(nod) * INV_PI;
     float3 f = (nod > 0.0f ? m.diffuse : m.through) * under;
@@ -112,27 +138,15 @@ float3 brdf_eval(Brdf m, float3 v, float3 l, OUT(float) pdf) {
     return f + fresnel(m.f0, dot(v, h)) * m.gain * (ggx_d(a2, noh) * smith_v(a2, nol, m.nov) * nol);
 }
 
-// Picks a direction. Returns the reflected share over the chance, or zero when there is no light to gather.
-float3 brdf_sample(Brdf m, float3 v, float3 u, float pick, OUT(float3) l, OUT(float) pdf, OUT(bool) specular) {
-    float3 t, b;
-    specular = pick < m.specular_chance;
-    basis(specular ? m.n : m.nd, t, b);
-    if (specular) {
-        float3 lv = to_local(v, t, b, m.n);
-        lv.z = max(lv.z, 1e-4f);
-        float3 h = to_world(sample_visible_normal(normalize(lv), m.alpha, u.xy), t, b, m.n);
-        l = normalize(2.0f * dot(v, h) * h - v);
-        if (dot(m.n, l) <= 0.0f) { pdf = 0.0f; return float3(0.0f); }
-    } else {
-        l = to_world(sample_cosine(u.xy), t, b, m.nd);
-        if (u.z < m.back) l = l - 2.0f * dot(l, m.nd) * m.nd;
-    }
-    float3 f = brdf_eval(m, v, l, pdf);
-    return pdf > 1e-9f ? f / pdf : float3(0.0f);
-}
-
 // One layer alone, for paths that remember which one they follow. `pdf` is that of picking the layer and the direction.
 float3 brdf_eval_layer(Brdf m, float3 v, float3 l, bool specular, OUT(float) pdf) {
+    if (m.hair) {
+        float3 f;
+        if (specular) f = hair_mirrors(m.n, m.f0, v, l, pdf);
+        else { pdf = hair_spread(m.nd, l); f = m.diffuse * pdf; }
+        pdf *= specular ? m.specular_chance : 1.0f - m.specular_chance;
+        return f;
+    }
     float nol = dot(specular ? m.n : m.nd, l);
     if (specular) {
         if (nol <= 0.0f) { pdf = 0.0f; return float3(0.0f); }
@@ -146,6 +160,7 @@ float3 brdf_eval_layer(Brdf m, float3 v, float3 l, bool specular, OUT(float) pdf
     return (nol > 0.0f ? m.diffuse : m.through) * under;
 }
 float3 brdf_direction(Brdf m, float3 v, float3 u, bool specular) {
+    if (m.hair && specular) return hair_direction(m.n, m.f0, v, u);
     float3 t, b;
     basis(specular ? m.n : m.nd, t, b);
     if (specular) {
@@ -154,6 +169,35 @@ float3 brdf_direction(Brdf m, float3 v, float3 u, bool specular) {
         float3 h = to_world(sample_visible_normal(normalize(lv), m.alpha, u.xy), t, b, m.n);
         return normalize(2.0f * dot(v, h) * h - v);
     }
+    if (m.hair) {
+        float z = 2.0f * sqrt(u.x) - 1.0f, r = sqrt(max(1.0f - z * z, 0.0f)), phi = TAU * u.y;
+        return to_world(float3(r * cos(phi), r * sin(phi), z), t, b, m.nd);
+    }
     float3 l = to_world(sample_cosine(u.xy), t, b, m.nd);
     return u.z < m.back ? l - 2.0f * dot(l, m.nd) * m.nd : l;
+}
+
+// Picks a direction. Returns the reflected share over the chance, or zero when there is no light to gather.
+float3 brdf_sample(Brdf m, float3 v, float3 u, float pick, OUT(float3) l, OUT(float) pdf, OUT(bool) specular) {
+    float3 t, b;
+    specular = pick < m.specular_chance;
+    if (m.hair) {
+        l = brdf_direction(m, v, u, specular);
+        if (dot(l, l) == 0.0f) { pdf = 0.0f; return l; }
+        float3 f = brdf_eval(m, v, l, pdf);
+        return pdf > 1e-9f ? f / pdf : float3(0.0f);
+    }
+    basis(specular ? m.n : m.nd, t, b);
+    if (specular) {
+        float3 lv = to_local(v, t, b, m.n);
+        lv.z = max(lv.z, 1e-4f);
+        float3 h = to_world(sample_visible_normal(normalize(lv), m.alpha, u.xy), t, b, m.n);
+        l = normalize(2.0f * dot(v, h) * h - v);
+        if (dot(m.n, l) <= 0.0f) { pdf = 0.0f; return float3(0.0f); }
+    } else {
+        l = to_world(sample_cosine(u.xy), t, b, m.nd);
+        if (u.z < m.back) l = l - 2.0f * dot(l, m.nd) * m.nd;
+    }
+    float3 f = brdf_eval(m, v, l, pdf);
+    return pdf > 1e-9f ? f / pdf : float3(0.0f);
 }

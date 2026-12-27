@@ -951,6 +951,7 @@ priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ic
     let first: u32 = 0
     for i in 0..r.world.facet_counts.len() {
         let n = r.world.facet_counts[i]
+        if n == 0 { continue }
         let push: [u32; 4] = [i.to_u32(), first, 0, 0]
         ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, push, n, 1)
         first += n

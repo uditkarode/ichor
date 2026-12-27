@@ -97,6 +97,8 @@ struct Alias { float keep; uint other; float pdf; float other_pdf; };
 #define MATERIAL_LANTERN 4096u
 // Glass that is not a thin pane, and what is in a glass.
 #define MATERIAL_SOLID 8192u
+// Hair as ribbons, whose tangents run along the strands.
+#define MATERIAL_STRANDS 65536u
 
 // Set in `groups` where rays may pass a triangle.
 #define HAS_HOLES 0x80000000u

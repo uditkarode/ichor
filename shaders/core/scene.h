@@ -132,7 +132,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         else if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) { rough *= x.g; spec.x *= x.b; }
         else { spec *= x.rgb; rough = 1.0f - (1.0f - rough) * x.a; }
     }
-    if (is_worn(m) || m.strand_texture != NO_TEXTURE) base = mix(mix(float3(luminance(base)), base, m.dye_keeps) * dye_of(m.dye), base, skin);
+    if (is_worn(m) || m.strand_texture != NO_TEXTURE || (m.flags & MATERIAL_STRANDS) != 0u) base = mix(mix(float3(luminance(base)), base, m.dye_keeps) * dye_of(m.dye), base, skin);
     if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) {
         float metal = spec.x;
         s.diffuse = base * (1.0f - metal);
@@ -184,7 +184,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         if (m.emissive_texture != NO_TEXTURE && (m.flags & MATERIAL_LANTERN) != 0u) s.emissive *= exp2(4.0f * (noise4(s.p * float3(1.1f, 0.7f, 1.1f)).x - 0.55f));
         s.light = i.first_light + h.primitive;
     }
-    s.strand = float3(0.0f);
+    s.strand = (m.flags & MATERIAL_STRANDS) != 0u ? normalize(t) : float3(0.0f);
     if (m.strand_texture != NO_TEXTURE && fp.width == 0.0f && skin < 0.5f) {
         float2 x = texture_rgb(F, m.strand_texture, at).xy * 2.0f - 1.0f;
         float clear_ = length(x);

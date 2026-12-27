@@ -100,7 +100,9 @@ KERNEL(primary) {
         float rough = s.roughness;
         bool hair = dot(s.strand, s.strand) > 0.0f;
         if (hair) {
-            comb(F, s, -r.dir, rng);
+            s.n = s.strand;
+            s.f0 = s.tint;
+            s.roughness = 0.4f;
             seen = s.smooth_;
             f0 = hair_f0(s.tint);
             rough = 0.4f;
@@ -120,7 +122,7 @@ KERNEL(primary) {
             F.entries[at] = o;
             x.ng = pack_direction(skin_normal(s));
         }
-        x.diffuse = pack_color(s.diffuse, float(s.flags & PIXEL_FLAGS) / 255.0f);
+        x.diffuse = pack_color(s.diffuse, float(((s.flags & ~MATERIAL_HAIR) | (hair ? MATERIAL_HAIR : 0u)) & PIXEL_FLAGS) / 255.0f);
         x.f0 = pack_color(s.f0, s.roughness);
         base += through * s.emissive;
         if (is_mirror(F, x)) {

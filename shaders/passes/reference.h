@@ -56,7 +56,6 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
         age(F, s, bounce == 0);
         if (bounce == 0) {
             soak(F, s);
-            if (dot(s.strand, s.strand) > 0.0f) comb(F, s, v, rng);
         }
         if (s.light != NO_LIGHT) {
             float w = 1.0f;
@@ -68,7 +67,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
         }
 
         Brdf m = surface_brdf(s, v);
-        if ((s.flags & MATERIAL_HAIR) != 0u) s.ng = m.nd = s.smooth_;
+        if (m.hair) s.ng = s.smooth_;
         float glow = 0.0f;
         if (bounce == 0 && (s.flags & MATERIAL_SKIN) != 0u) {
             // One of the two layers, since each gets its light at a point of its own.
@@ -86,14 +85,14 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
             }
         }
         float3 out_ = offset_origin(s.p, s.ng);
-        float pdf;
+        float pdf, deep = m.hair ? hair_depth(m.f0, random(rng)) : 0.0f;
         if (F.sun_illuminance.x > 0.0f) {
             float3 t, b;
             basis(F.sun_direction, t, b);
             float3 d = to_world(sample_cone(random2(rng), cos(SUN_RADIUS)), t, b, F.sun_direction);
             float3 f = brdf_eval(m, v, d, pdf);
             if (glow > 0.0f && dot(d, s.ng) < 0.0f) light += through * m.diffuse * skin_glow(F, s.p, s.ng, d, rng) * sun_at(F, s.p);
-            if (max3(f) > 0.0f && trace_visible(F, dot(d, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng), d, 1e6f, rng)) light += through * f * sun_at(F, s.p);
+            if (max3(f) > 0.0f && trace_visible(F, (dot(d, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng)) + d * deep, d, 1e6f, rng)) light += through * f * sun_at(F, s.p);
         }
         if (F.light_count > 0u) {
             float chance;
@@ -102,7 +101,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
             LightSample ls = light_from(F, l, light_point(l, random2(rng)) - s.p, chance);
             float3 f = brdf_eval(m, v, ls.dir, pdf);
             if (ls.pdf > 0.0f && max3(f) > 0.0f) {
-                if (trace_visible(F, dot(ls.dir, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng), ls.dir, ls.distance * 0.999f, rng))
+                if (trace_visible(F, (dot(ls.dir, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng)) + ls.dir * deep, ls.dir, ls.distance * 0.999f - deep, rng))
                     light += through * f * ls.radiance / ls.pdf * mis(ls.pdf, pdf);
             }
         }
@@ -112,9 +111,9 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
         float3 f = brdf_sample(m, v, u, random(rng), l, pdf, specular);
         if (max3(f) <= 0.0f) break;
         bool below = dot(l, s.ng) <= 0.0f;
-        if (below && (s.flags & MATERIAL_FOLIAGE) == 0u) break;
+        if (below && m.back == 0.0f) break;
         through *= f;
-        r.origin = below ? offset_origin(s.p, -s.ng) : out_;
+        r.origin = (below ? offset_origin(s.p, -s.ng) : out_) + l * deep;
         r.dir = l;
         chosen = pdf;
         spread = max(spread, specular ? s.roughness * s.roughness * 0.5f : 0.3f);

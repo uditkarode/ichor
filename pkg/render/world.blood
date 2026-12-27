@@ -74,8 +74,9 @@ pub struct World {
     priv meshes: Vec<ichor.gpu.Accel>
 }
 
-/// One level of detail of a figure: its movers, its vertices among all that bend, and its structures.
-priv struct Level { movers: (u64, u64), bent: (u32, u32), meshes: Vec<ichor.gpu.Accel> }
+/// One level of detail of a figure: its movers, those that move as one piece with their bone, its vertices among all that
+/// bend, and its structures.
+priv struct Level { movers: (u64, u64), stiff: Vec<(u64, u32)>, bent: (u32, u32), meshes: Vec<ichor.gpu.Accel> }
 
 /// A figure with its levels as a range. `was` and `stood` are its bones and its place in the last frame.
 priv struct Bender { levels: (u64, u64), first_bone: u32, bones: Vec<u32>, was: Vec<u32>, to_world: math.Transform, stood: math.Transform, shown: bool, own: bool = false, level: u64 }
@@ -209,9 +210,9 @@ priv fn load_texture(dev: ichor.gpu.Device, file: ichor.scene.TextureFile, limit
 }
 
 /// Instances that stay where they are get merged by what rays do with them, which spares rays the many overlapping boxes of a scene.
-@derive(Copy, Eq) priv enum Kind { Solid, Glass, Holes, Proxy, Decal }
+@derive(Copy, Eq) priv enum Kind { Solid, Glass, Holes, Proxy, Decal, Strands }
 
-priv const KINDS: [Kind; 5] = [.Solid, .Glass, .Holes, .Proxy, .Decal]
+priv const KINDS: [Kind; 6] = [.Solid, .Glass, .Holes, .Proxy, .Decal, .Strands]
 
 /// As in `shaders/core/types.h`.
 priv fn Kind.mask(k: Kind) -> u32 {
@@ -221,6 +222,8 @@ priv fn Kind.mask(k: Kind) -> u32 {
         .Holes => 4
         .Proxy => 8
         .Decal => 16
+        // Like leaves, they are not there for light that bounces between surfaces.
+        .Strands => 4
     }
 }
 
@@ -231,6 +234,7 @@ priv fn kind_of(s: ichor.scene.Scene, mesh: ichor.scene.Mesh) -> Kind {
     if mesh.proxy { return .Proxy }
     if m.flags & ichor.scene.MATERIAL_GLASS != 0 { return .Glass }
     if m.flags & ichor.scene.MATERIAL_BLEND != 0 { return .Decal }
+    if m.flags & ichor.scene.MATERIAL_STRANDS != 0 { return .Strands }
     if m.flags & ichor.scene.MATERIAL_CUTOUT != 0 { return .Holes }
     .Solid
 }
@@ -271,6 +275,13 @@ pub fn World.place_figure(mut w: World, figure: u64, to_world: math.Transform, b
     w.figures[figure].own = own
 }
 
+/// The place of one of the bones that `ichor.scene.Skeleton.matrices` wrote.
+priv fn bone_place(words: [u32], bone: u32) -> math.Transform {
+    let at = bone.to_u64() * ichor.scene.BONE_WORDS
+    math.Transform.from_cols(vec3_at(words, at), vec3_at(words, at + 3), vec3_at(words, at + 6), vec3_at(words, at + 9))
+}
+priv fn vec3_at(words: [u32], at: u64) -> math.Vec3 { math.Vec3.new(f32.from_bits(words[at]), f32.from_bits(words[at + 1]), f32.from_bits(words[at + 2])) }
+
 /// Picks the detail of each figure for a camera at `eye`, and returns what has to be bent.
 pub fn World.settle_figures(mut w: World, eye: math.Vec3, fov_y: f32) -> Bending {
     let out = Bending { vertices: [], blown: [], held: [], meshes: [], figure_meshes: 0, lights_move: false }
@@ -296,6 +307,11 @@ pub fn World.settle_figures(mut w: World, eye: math.Vec3, fov_y: f32) -> Bending
                 w.movers[m].was = stood
                 w.movers[m].shown = shown && l == level
                 w.movers[m].own = own
+            }
+            if !shown || l != level { continue }
+            for (m, bone) in w.levels[l].stiff {
+                w.movers[m].now = to_world.mul(bone_place(w.figures[i].bones, bone))
+                w.movers[m].was = stood.mul(bone_place(w.figures[i].was, bone))
             }
         }
         if !shown { continue }
@@ -543,7 +559,8 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         swingers.push(Swinging { how: ichor.scene.Swinger { instances: [i for i in b.instances], ..b }, first_mover: first, rest: [movers[m].now for m in first..movers.len()] })
     }
 
-    // Each figure has one structure for its solid parts and one for its hair.
+    // Each figure has one structure for its solid parts and one for its hair. Parts that move as one piece share theirs with
+    // all other figures of the same rig.
     let first_figure = order.len()
     let levels: Vec<Level> = []
     let first_level_part = soft_parts.len()
@@ -556,10 +573,31 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
             let first = movers.len()
             let low: u32 = 0xffff_ffff
             let high: u32 = 0
+            let stiff: Vec<(u64, u32)> = []
+            for p in 0..s.rigs[r].parts.len() {
+                if s.rigs[r].parts[p].detail != d { continue }
+                let .Some(bone) = s.rigs[r].parts[p].stiff() else { continue }
+                let n = f.first_instance.to_u64() + p
+                let mesh = s.instances[n].mesh
+                let original = s.rigs[r].parts[p].mesh
+                let kind = kind_of(s, s.meshes[mesh.to_u64()])
+                let part = match part_of.get_view(original) { .Some(v) => v.to_owned(), .None => parts.len().to_u32() }
+                if part.to_u64() == parts.len() {
+                    parts.push(1)
+                    moving_meshes.push([original])
+                    part_of.insert(original, part)
+                }
+                groups.push(order.len().to_u32() | (if kind.has_holes() { HAS_HOLES } else { 0 }))
+                mover_part.push(Structure { soft: false, index: part })
+                group_movers.push(movers.len())
+                stiff.push((movers.len(), bone))
+                movers.push(Mover { now: math.Transform.IDENTITY, was: math.Transform.IDENTITY, mask: kind.mask(), shown: false })
+                order.push(n)
+            }
             for k in KINDS {
                 let from_ = order.len()
                 for p in 0..s.rigs[r].parts.len() {
-                    if s.rigs[r].parts[p].detail != d { continue }
+                    if s.rigs[r].parts[p].detail != d || s.rigs[r].parts[p].stiff() is .Some(_) { continue }
                     let n = f.first_instance.to_u64() + p
                     let mesh = s.meshes[s.instances[n].mesh.to_u64()]
                     if kind_of(s, mesh) != k { continue }
@@ -575,7 +613,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
                 level_of.push(levels.len())
                 soft_parts.push([s.instances[order[i]].mesh for i in from_..order.len()])
             }
-            levels.push(Level { movers: (first, movers.len()), bent: (low, high - low), meshes: [] })
+            levels.push(Level { movers: (first, movers.len()), stiff, bent: (low, high - low), meshes: [] })
         }
         figures.push(Bender { levels: (first_level, levels.len()), first_bone: f.first_bone, bones: [], was: [], to_world: math.Transform.IDENTITY, stood: math.Transform.IDENTITY, shown: false, level: first_level })
     }
@@ -611,7 +649,9 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
     let first_facet: Vec<u32> = Vec.with_capacity(order.len())
     let facet_total: u32 = 0
     for n in order {
-        let triangles = s.meshes[s.instances[n].mesh.to_u64()].triangles
+        // No light bounces off strands.
+        let mesh = s.meshes[s.instances[n].mesh.to_u64()]
+        let triangles = if kind_of(s, mesh) == .Strands { 0 } else { mesh.triangles }
         first_facet.push(facet_total)
         facet_counts.push(triangles)
         facet_total += triangles

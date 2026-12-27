@@ -161,6 +161,7 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
     out.emissive_texture = use_texture(mut s, g, dir, m.emissive_texture, true)
     if m.extras is .Some(e) {
         if e.layer == "hair" { out.flags |= MATERIAL_HAIR }
+        if e.layer == "strands" { out.flags |= MATERIAL_HAIR | MATERIAL_STRANDS }
         if e.layer == "eyes" { out.flags |= MATERIAL_EYE }
         out.strand_texture = use_texture(mut s, g, dir, e.strands, false)
         if e.layer == "head" || e.layer == "body" { out.flags |= MATERIAL_PERSON }

@@ -28,6 +28,8 @@ pub const MATERIAL_GROUND: u32 = 2048
 pub const MATERIAL_LANTERN: u32 = 4096
 /// With `MATERIAL_GLASS`: a solid piece of glass, or a drink, with a closed surface that bends light.
 pub const MATERIAL_SOLID: u32 = 8192
+/// Hair as ribbons, whose tangents run along the strands. It is `MATERIAL_HAIR` as well.
+pub const MATERIAL_STRANDS: u32 = 65536
 
 @derive(Copy) pub struct Material {
     pub base: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
