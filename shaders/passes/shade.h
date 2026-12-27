@@ -66,7 +66,7 @@ KERNEL(shade) {
                 if (dot(d, en) > 0.0f && trace_visible(F, offset_origin(e.p, en), d, 1e6f, rng)) there = m.diffuse * (dot(d, en) * INV_PI);
                 else if (dot(d, en) < 0.3f) there = m.diffuse * skin_glow(F, e.p, en, d, rng);
                 light = max(light + (film + here + unpack_light(e.weight) * (there - here)) * sun, float3(0.0f));
-            } else if ((front || m.back > 0.0f) && max3(f) > 0.0f && trace_visible(F, offset_origin(x.p, front ? ng : -ng) + d * (m.hair ? hair_depth(m.f0, random(rng)) : 0.0f), d, 1e6f, rng)) light += f * sun;
+            } else if ((front || m.back > 0.0f) && (pixel_flags(x) & PIXEL_IN_JOINT) == 0u && max3(f) > 0.0f && trace_visible(F, offset_origin(x.p, front ? ng : -ng) + d * (m.hair ? hair_depth(m.f0, random(rng)) : 0.0f), d, 1e6f, rng)) light += f * sun;
             // In the soft edge of a shadow a ray meets the sun by chance. There its average over the last frames is used.
             float seen = max3(f) > 0.0f ? saturate(luminance(light - before) / max(luminance(f * sun), 1e-9f)) : 0.0f;
             uint from = F.past[at] & PAST_PIXEL;
