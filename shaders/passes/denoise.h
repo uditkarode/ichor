@@ -31,6 +31,32 @@ float3 without_specks(FRAME, uint2 px) {
     return l > most ? c * (most / l) : c;
 }
 
+// Where a pixel was in the last frame, in pixels, and which of the four pixels around that place show the same surface.
+struct Past { float2 at; uint open; };
+
+Past find_past(FRAME, uint2 px, Pixel x) {
+    Past w;
+    w.at = pixel_before(F, px, tex_read(F.motion, px).xy) - 0.5f;
+    w.open = 0u;
+    if (x.t < 0.0f || F.reset != 0u || F.relight != 0u) return w;
+    // Mirror images move with what they show, which lies behind the surface.
+    float reach = tex_read(F.specular_distance, px).x;
+    if (reach > 0.0f && mirror_share(F, px, x) > 0.5f) {
+        float3 to = normalize(float3(x.p) - F.camera_position);
+        w.at += (place_before(F, float4(float3(x.p) + to * reach, 1.0f)) - (float2(px) + 0.5f + F.jitter) / F.size - tex_read(F.motion, px).xy) * F.size;
+    }
+    int2 base = int2(floor(w.at + 0.001f));
+    float3 n = unpack_direction(x.ng);
+    for (uint i = 0u; i < 4u; i++) {
+        int2 q = base + int2(int(i & 1u), int(i >> 1));
+        if (!inside(F, q)) continue;
+        Pixel y = F.surfaces_before[pixel_index(F, uint2(q))];
+        if (y.t < 0.0f || abs(dot(float3(y.p) - float3(x.p), n)) > 0.01f * x.t + 0.02f || dot(unpack_direction(y.ng), n) < 0.7f) continue;
+        w.open |= 1u << i;
+    }
+    return w;
+}
+
 // Adds the new light of each pixel to what its place had before.
 KERNEL(gather_light) {
     uint at = pixel_index(F, px);
@@ -41,35 +67,23 @@ KERNEL(gather_light) {
         tex_write(F.spread_out, px, float4(0.0f));
         return;
     }
-    float3 c = without_specks(F, px), n = unpack_direction(x.ng);
+    float3 c = without_specks(F, px);
     float l = luminance(c);
-
-    // Mirror images move with what they show, which lies behind the surface.
-    float2 p = pixel_before(F, px, tex_read(F.motion, px).xy) - 0.5f;
-    float reach = tex_read(F.specular_distance, px).x;
-    if (reach > 0.0f && mirror_share(F, px, x) > 0.5f) {
-        float3 to = normalize(float3(x.p) - F.camera_position);
-        p += (place_before(F, float4(float3(x.p) + to * reach, 1.0f)) - (float2(px) + 0.5f + F.jitter) / F.size - tex_read(F.motion, px).xy) * F.size;
-    }
-
+    Past past = find_past(F, px, x);
     float3 slow = float3(0.0f), quick = float3(0.0f);
     float spread = 0.0f, frames = 0.0f, weight = 0.0f;
-    if (F.reset == 0u && F.relight == 0u) {
-        int2 base = int2(floor(p + 0.001f));
-        float2 u = saturate(p - float2(base));
-        for (int i = 0; i < 4; i++) {
-            int2 q = base + int2(i & 1, i >> 1);
-            float w = ((i & 1) != 0 ? u.x : 1.0f - u.x) * ((i >> 1) != 0 ? u.y : 1.0f - u.y);
-            if (w < 0.002f || !inside(F, q)) continue;
-            Pixel y = F.surfaces_before[pixel_index(F, uint2(q))];
-            if (y.t < 0.0f || abs(dot(float3(y.p) - float3(x.p), n)) > 0.01f * x.t + 0.02f || dot(unpack_direction(y.ng), n) < 0.7f) continue;
-            float4 k = tex_read(F.quick_before, uint2(q));
-            slow += tex_read(F.light_before, uint2(q)).rgb * w;
-            quick += k.rgb * w;
-            frames += k.a * w;
-            spread += tex_read(F.spread_before, uint2(q)).x * w;
-            weight += w;
-        }
+    int2 base = int2(floor(past.at + 0.001f));
+    float2 u = saturate(past.at - float2(base));
+    for (int i = 0; i < 4; i++) {
+        float w = ((i & 1) != 0 ? u.x : 1.0f - u.x) * ((i >> 1) != 0 ? u.y : 1.0f - u.y);
+        if (w < 0.002f || (past.open >> uint(i) & 1u) == 0u) continue;
+        uint2 q = uint2(base + int2(i & 1, i >> 1));
+        float4 k = tex_read(F.quick_before, q);
+        slow += tex_read(F.light_before, q).rgb * w;
+        quick += k.rgb * w;
+        frames += k.a * w;
+        spread += tex_read(F.spread_before, q).x * w;
+        weight += w;
     }
     if (weight > 0.01f) {
         slow /= weight;
@@ -177,7 +191,7 @@ KERNEL(soften_b) { tex_write(F.soft_b_out, px, soften(F, F.soft_a, px, int(push.
 
 // Puts the picture together again, with the fog in front of it.
 KERNEL(join_light) {
-    float3 c = tex_read(F.base, px).rgb + tex_read(F.sun_new, px).rgb + tex_read(F.soft_b, px).rgb * light_color(F, px);
+    float3 c = tex_read(F.base, px).rgb + tex_read(F.sun_new, px).rgb * tex_read(F.light_new, px).a + tex_read(F.soft_b, px).rgb * light_color(F, px);
     float4 fog = tex_read(F.overlay, px);
     tex_write(F.clean_out, px, float4(min(finite_or_zero(c * (1.0f - fog.a) + fog.rgb), float3(60000.0f)), 1.0f));
 }

@@ -47,12 +47,12 @@ pub struct Settings {
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 45] = [
+priv const KERNELS: [str; 47] = [
     "bend_figures",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
     "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "merge_paths", "count_copies", "shade",
     "find_fog", "smooth_fog", "cover_fog", "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "seek",
-    "gather_light", "limit_light", "soften_first", "soften_a", "soften_b", "join_light", "enlarge",
+    "gather_light", "limit_light", "soften_first", "soften_a", "soften_b", "join_light", "enlarge", "note_input", "note_exact",
 ]
 
 priv const RING: u64 = FRAMES_ON_THEIR_WAY
@@ -80,6 +80,9 @@ priv const LIST_LOOK: u32 = 3
 priv const LISTS: u64 = 4
 priv const LIST_BYTES: u64 = 16
 priv const PENDING_BYTES: u64 = 32
+/// Words that a frame writes down for each traced pixel, and for each pixel of the picture. As in `shaders/passes/record.h`.
+priv const NOTE_WORDS: u64 = 16
+priv const EXACT_WORDS: u64 = 1
 priv const NEAR: f32 = 0.05
 /// The most that the denoiser enlarges, along one side.
 priv const COARSEST: f32 = 3.0
@@ -138,6 +141,8 @@ priv struct Store {
     pairs: ichor.gpu.Buffer
     pair_first: ichor.gpu.Buffer
     pair_side: ichor.gpu.Buffer
+    /// What frames write down for `Renderer.record`.
+    notes: ichor.gpu.Buffer
     found: ichor.gpu.Buffer
 }
 
@@ -211,6 +216,8 @@ pub struct Renderer {
     priv paired: bool
     /// Whether every shader runs as a step of its own, for timing.
     pub apart: bool
+    /// Set while frames write down what the denoiser gets.
+    noting: bool
     /// Numbers to try things out with: `F.tune0` and on in the shaders.
     pub tune: [f32; 4]
 }
@@ -299,6 +306,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("uint", "pair_first", s.pair_first)
     b.buffer("uint", "pair_side", s.pair_side)
     b.buffer("Found", "found", s.found)
+    b.buffer("uint", "notes", s.notes)
 
     b.texture("sky_transmittance", s.sky_transmittance)
     b.image("sky_transmittance_out", s.sky_transmittance)
@@ -449,6 +457,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
         pairs: upload(dev, tables)?
         pair_first: upload(dev, first)?
         pair_side: upload(dev, PAIR_SIDES)?
+        notes: ichor.gpu.Gpu.new_buffer(dev, 16, .Host)?
         found: ichor.gpu.Gpu.new_buffer(dev, FOUND_ACROSS.to_u64() * FOUND_DOWN.to_u64() * FOUND_WORDS * 4, .Shared)?
     }
 }
@@ -546,6 +555,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         reset: true
         averaging: false
         apart: false
+        noting: false
         tune: [0.0; 4]
         store: move store
         settings: move settings
@@ -777,6 +787,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         [task("shade", width, height), task("count_copies", width, height)]
     ])
     r.run(w, "trace", groups)
+    if r.noting { r.step(w, "note_input", width, height) }
     if r.tune[3] != 1.0 { if r.settings.own_denoiser { r.clean(w) } else { r.denoise(w) } }
     if r.averaging { r.step(w, "add_input", r.settings.width, r.settings.height) }
     r.finish_picture(w)
@@ -916,6 +927,48 @@ pub fn Renderer.reference_frame(mut r: Renderer) -> f64 needs { ichor.gpu.Gpu } 
     let ms = r.finish(w)?
     r.samples += 1
     ms
+}
+
+/// Draws the next frame and adds to `out` what the denoiser got, then what an exact image of `samples` paths shows from
+/// there. Without `samples` it only draws. Needs our own denoiser.
+///
+/// A frame has 16 numbers first: the jitter, the exposure, the near plane, and the camera's axes. Then come the words of the traced
+/// pixels, and those of the exact picture.
+pub fn Renderer.record(mut r: Renderer, seconds: f32, samples: u32, mut out: std.bytes.Bytes) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let traced = r.input_width.to_u64() * r.input_height.to_u64() * NOTE_WORDS
+    let whole = r.settings.width.to_u64() * r.settings.height.to_u64() * EXACT_WORDS
+    if samples > 0 && r.store.notes.size < std.num.max(traced, whole) * 4 {
+        r.land(0)?
+        ichor.gpu.Gpu.free_buffer(r.dev, r.store.notes)
+        r.store.notes = ichor.gpu.Gpu.new_buffer(r.dev, std.num.max(traced, whole) * 4, .Host)?
+    }
+    let (jx, jy) = jitter(r.frame)
+    let c = axes(r.camera, r.settings.width.to_f32() / r.settings.height.to_f32())
+    let head: [f32; 16] = [jx, jy, r.exposure(), NEAR, c.0.x, c.0.y, c.0.z, c.1.x, c.1.y, c.1.z, c.2.x, c.2.y, c.2.z, 0.0, 0.0, 0.0]
+    r.noting = samples > 0
+    let _ = r.draw(seconds)?
+    r.noting = false
+    if samples == 0 { return }
+    for v in head { out.push_u32_le(v.to_bits()) }
+    r.put_notes(traced, mut out)
+
+    // The exact image counts frames too, and the next one has to follow on this one.
+    let frame = r.frame
+    let before = r.samples
+    r.samples = 0
+    for _ in 0..samples { let _ = r.reference_frame()? }
+    let w = r.start(0.0)?
+    r.step(w, "note_exact", r.settings.width, r.settings.height)
+    let _ = r.finish(w)?
+    r.put_notes(whole, mut out)
+    r.samples = before
+    r.frame = frame
+}
+
+priv fn Renderer.put_notes(r: Renderer, count: u64, mut out: std.bytes.Bytes) needs { ichor.gpu.Gpu } {
+    let words: Vec<u32> = std.Vec.filled(count, 0u32)
+    ichor.gpu.Gpu.read(r.store.notes, 0, mut words)
+    for x in words { out.push_u32_le(x) }
 }
 
 /// Turns the reference image into the picture.

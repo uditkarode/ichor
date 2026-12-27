@@ -548,6 +548,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         "compare" => s.compare(w, mut j)?
         "bench" => s.bench(w, mut j)?
         "flicker" => s.flicker(w, mut j)?
+        "record" => s.record(w, mut j)?
         "reload" => s.r.reload()?
         "source" => {
             let language = w.text("language") ?? "metal"
@@ -733,6 +734,39 @@ priv fn Session.flicker(mut s: Session, w: Words, mut j: std.json.Writer) needs 
         before = move p
     }
     j.field_f64("flicker", round_to(sum.to_f64() / (n * before.len() * 3).to_f64(), 10000.0))
+}
+
+/// Writes down frames with what the denoiser got and what it should have made of it, along a move of the camera.
+priv fn Session.record(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
+    if !s.r.settings.own_denoiser { fail Refused { why: "record needs denoiser=own" } }
+    let path = w.text("out") ?? "out/record.bin"
+    let frames = std.num.max(w.count("frames", 16, MOST_FRAMES)?, 1)
+    let lead = w.count("lead", 16, MOST_FRAMES)?
+    let samples = std.num.max(w.count("samples", 64, 100000)?.to_u32(), 1)
+    let forward = w.number("forward", 0.0)?
+    let right = w.number("right", 0.0)?
+    let up = w.number("up", 0.0)?
+    let turn = w.number("turn", 0.0)?
+    let tilt = w.number("tilt", 0.0)?
+    let step: f32 = 1.0 / 60.0
+    let out = std.bytes.Bytes.new()
+    for v in [0x52484349u32, s.r.input_width, s.r.input_height, s.r.settings.width, s.r.settings.height, frames.to_u32(), samples, 0] { out.push_u32_le(v) }
+    s.r.forget()
+    for i in 0..lead + frames {
+        let a = s.yaw * RADIANS
+        let along = math.Vec3.new(std.f32.sin(a), 0.0, -std.f32.cos(a)).scale(forward).add(math.Vec3.new(std.f32.cos(a), 0.0, std.f32.sin(a)).scale(right))
+        s.r.camera.eye = s.r.camera.eye.add(along.add(math.Vec3.new(0.0, up, 0.0)).scale(step))
+        s.yaw += turn * step
+        s.pitch += tilt * step
+        s.aim()
+        s.live(step)?
+        s.frames += 1
+        s.r.record(step, if i < lead { 0 } else { samples }, mut out)?
+    }
+    let folder = std.path.parent(path) ?? ""
+    if folder != "" { std.sys.Fs.make_dir_all(folder)? }
+    std.sys.Fs.write(path, out.into_vec())?
+    j.field_str("path", std.path.join(s.folder, path))
 }
 
 /// The exact image of what the camera looks at, from a file when it was made before.

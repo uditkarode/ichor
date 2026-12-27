@@ -8,7 +8,8 @@ float3 light_color(FRAME, uint2 px) { return max(tex_read(F.diffuse, px).rgb + t
 KERNEL(shade) {
     uint at = pixel_index(F, px);
     Pixel x = F.pixels[at];
-    float3 color = tex_read(F.base, px).rgb, paths = float3(0.0f), all = float3(0.0f);
+    float3 color = tex_read(F.base, px).rgb, paths = float3(0.0f), sun = float3(0.0f);
+    float seen = 0.0f;
     if (x.t >= 0.0f) {
         uint rng = random_seed(px, F.frame, 61u);
         float3 v = normalize(F.camera_position - float3(x.p)), light = max(unpack_signed_light(F.paths[at].color), float3(0.0f)), ng = unpack_direction(x.ng);
@@ -31,6 +32,9 @@ KERNEL(shade) {
                 if (max3(film) > 1e-4f && trace_visible(F, offset_origin(x.p, ng), d, 1e6f, rng)) sum += film;
                 light += sum * float3(F.state[0].sun);
             } else if ((front || m.back > 0.0f) && max3(f) > 0.0f && trace_visible(F, offset_origin(x.p, front ? ng : -ng), d, 1e6f, rng)) light += f * float3(F.state[0].sun);
+            // All that the sun could give, and whether it does.
+            seen = luminance(light - before) > 0.0f ? 1.0f : 0.0f;
+            sun = seen > 0.0f ? light - before : front ? f * float3(F.state[0].sun) : float3(0.0f);
             if (F.own_denoiser == 0u) {
                 // The denoiser keeps edges that its guides have. With the sun's visibility in them, thin shadows stay sharp, and
                 // what is in the shade keeps its grain.
@@ -42,13 +46,11 @@ KERNEL(shade) {
             }
         }
         color += light * unpack_color(F.through[at]).rgb;
-        all = light;
     }
     if (F.own_denoiser != 0u) {
-        // The sun has next to no noise, so it goes around the filters.
         float3 through = unpack_color(F.through[at]).rgb;
-        tex_write(F.light_new_out, px, float4(finite_or_zero(paths * through / light_color(F, px)), 1.0f));
-        tex_write(F.sun_new_out, px, float4(finite_or_zero((all - paths) * through), 1.0f));
+        tex_write(F.light_new_out, px, float4(finite_or_zero(paths * through / light_color(F, px)), seen));
+        tex_write(F.sun_new_out, px, float4(finite_or_zero(sun * through), 1.0f));
     }
     tex_write(F.color_out, px, float4(min(finite_or_zero(color), float3(60000.0f)), 1.0f));
 }
