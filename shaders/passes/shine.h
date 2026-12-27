@@ -19,6 +19,28 @@ float4 past_shine(FRAME, float2 uv) {
     return float4(max(c.rgb / sum, float3(0.0f)), worth);
 }
 
+// Rays miss a lamp that is smaller than a pixel in some frames, so its light is averaged over the frames with and without it.
+// Alpha below zero marks such a lamp in the past picture, and holds its depth.
+bool lamp_at(FRAME, int2 p) { return tex_read(F.shine, uint2(clamp(p, int2(0), int2(F.size) - 1))).a > 1.0f; }
+// The depth of a lamp around `mid` that is thinner than two pixels, or zero.
+float thin_lamp(FRAME, int2 mid) {
+    float depth = 0.0f;
+    for (int y = -2; y <= 2; y++) {
+        for (int x = -2; x <= 2; x++) {
+            int2 p = mid + int2(x, y);
+            if (!lamp_at(F, p)) continue;
+            if (lamp_at(F, p + int2(1, 0)) && lamp_at(F, p + int2(0, 1)) && lamp_at(F, p + int2(1, 1))) return 0.0f;
+            depth = max(depth, tex_read(F.depth, uint2(clamp(p, int2(0), int2(F.size) - 1))).x);
+        }
+    }
+    return depth;
+}
+// Whether all that is around `mid` is nearer than `depth`.
+bool hides(FRAME, int2 mid, float depth) {
+    for (int i = 0; i < 9; i++) if (tex_read(F.depth, uint2(clamp(mid + int2(i % 3, i / 3) - 1, int2(0), int2(F.size) - 1))).x <= depth * 1.05f) return false;
+    return true;
+}
+
 // A past that is worth less than so many frames says little.
 #define SHORT_PAST 4.0f
 
@@ -28,16 +50,23 @@ KERNEL(lay_shine) {
     float ratio = F.size_out.x / F.size.x, tight = 0.5f * ratio * ratio / 0.3f, weight = 0.0f, all_ = 0.0f, confident = 0.0f;
     float3 sharp = float3(0.0f), wide = float3(0.0f), mean = float3(0.0f), square = float3(0.0f), low = float3(1e9f), high = float3(-1e9f);
     bool any_ = false, lamp = false;
+    // The pixel with a lamp that is closest.
+    int2 lit = mid;
+    float closest = 1e9f;
     float3 even = float3(0.0f), top = float3(0.0f);
     for (int j = -1; j <= 1; j++) {
         for (int i = -1; i <= 1; i++) {
             int2 q = clamp(mid + int2(i, j), int2(0), int2(F.size) - 1);
             float4 x = tex_read(F.shine, uint2(q));
             if (x.a > 0.0f) any_ = true;
-            if (x.a > 1.0f) lamp = true;
             float3 c = to_ycocg(squeeze(F, x.rgb));
             float2 d = float2(mid + int2(i, j)) - at;
-            float d2 = dot(d, d), w = exp(-d2 * tight), v = exp(-d2 * 2.0f);
+            float d2 = dot(d, d);
+            if (x.a > 1.0f) {
+                lamp = true;
+                if (d2 < closest) { closest = d2; lit = q; }
+            }
+            float w = exp(-d2 * tight), v = exp(-d2 * 2.0f);
             sharp += c * w;
             weight += w;
             confident = max(confident, w);
@@ -51,7 +80,25 @@ KERNEL(lay_shine) {
             high = max(high, c);
         }
     }
-    if (!any_) { tex_write(F.mirrored_out, px, float4(0.0f)); return; }
+    int2 own = clamp(mid, int2(0), int2(F.size) - 1);
+    float2 behind = uv + (lamp ? tex_read(F.shine_motion, uint2(lit)).xy : tex_read(F.motion, uint2(own)).xy);
+    float thin = 0.0f;
+    if (F.reset == 0u && all(behind > 0.0f) && all(behind < 1.0f)) thin = max(-tex_read(F.mirrored_before, uint2(behind * F.size_out)).a, 0.0f);
+    // Without a ray to it, a lamp moves like what is behind it, as long as that is not much farther away.
+    float strays = lamp ? 0.0f : length(F.camera_position - F.camera_position_before) * abs(tex_read(F.depth, uint2(own)).x - thin) / (F.near * F.pixel_angle) * ratio;
+    bool stays = thin > 0.0f && strays < 0.7f && !hides(F, mid, thin);
+    if (!any_ && !stays) { tex_write(F.mirrored_out, px, float4(0.0f)); return; }
+    float now_thin = lamp ? thin_lamp(F, mid) : 0.0f;
+    if (now_thin > 0.0f || (stays && !lamp)) {
+        float keep = !stays ? 0.0f : length((behind - uv) * F.size_out) > 0.5f ? 0.75f : 0.94f;
+        float3 o = even / all_;
+        if (stays) o = min(mix(o, past_shine(F, behind).rgb, keep), float3(60000.0f));
+        // Once it is too dim to show, it is forgotten.
+        float depth = now_thin > 0.0f ? now_thin : max3(o) * F.state[0].exposure > 0.01f ? thin : 0.0f;
+        tex_write(F.mirrored_out, px, float4(o, -depth));
+        tex_write(F.fresh_both, px, tex_read(F.fresh_both, px) + float4(o * (1.0f - tex_clamp(F.overlay, uv).a), 0.0f));
+        return;
+    }
     wide /= all_;
     sharp = weight > 1e-3f ? sharp / weight : wide;
     mean /= 9.0f;
@@ -71,6 +118,7 @@ KERNEL(lay_shine) {
     float moved = length(motion * F.size_out);
     float4 past = float4(0.0f);
     if (F.reset == 0u && was.x > 0.0f && was.y > 0.0f && was.x < 1.0f && was.y < 1.0f) past = past_shine(F, was);
+    past.a = max(past.a, 0.0f);
     if (lamp) {
         // Lamps have no noise, and keep all of their light, so that they glow like those in a photo.
         float n = min(past.a, 24.0f);

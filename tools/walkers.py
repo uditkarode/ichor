@@ -23,7 +23,7 @@ from poses import unit
 from seated import CLIPS, HANDLE, ROOT, Guest, I, axes, cloth, recolored
 
 # Those who walk are seldom near the camera: shares of the triangles for up to 3.7 m, up to 11.5 m and beyond.
-LEVELS = ((0.6, 0.001), (0.15, 0.004), (0.035, 0.012))
+LEVELS = ((0.38, 0.001), (0.10, 0.004), (0.03, 0.012))
 WIDE = 2048
 
 
@@ -41,16 +41,21 @@ def olive_top(b, light):
     return recolored(light, cloth(b, seated.UPPER + ("L Thigh", "R Thigh")) & (light[..., 0] > 1.2 * light[..., 2]), (0.075, 0.070, 0.045))
 
 
-def dark_jeans(b, light):
-    """Light jeans become dark."""
-    jeans = cloth(b, ("Pelvis", "L Thigh", "R Thigh", "L Calf", "R Calf", "L Foot", "R Foot")) & (light[..., 2] > 1.15 * light[..., 0])
-    return recolored(light, jeans, (0.030, 0.034, 0.046))
+def dark_jeans(waist, blue):
+    """Light jeans become dark: cloth of the legs below the height `waist` that is `blue` times as blue as it is red."""
+
+    def dye(b, light):
+        low = b.drawn(b.pos[:, 1] < waist, len(light), 6)[0] > 0.5
+        legs, feet = (cloth(b, parts) & (light[..., 2] > much * light[..., 0]) for parts, much in ((("Pelvis", "L Thigh", "R Thigh", "L Calf", "R Calf"), blue), (("L Foot", "R Foot"), 1.15)))
+        return recolored(light, low & (legs | feet), (0.030, 0.034, 0.046))
+
+    return dye
 
 
 WALKERS = {
-    "coat": Walker("HSR0081-Body-004", "walk_neutral_01", lifted={"R": 14}, arms=4, armpit=0.5, hem=0.62, dye=dark_jeans),
+    "coat": Walker("HSR0081-Body-004", "walk_neutral_01", lifted={"R": 14}, arms=4, armpit=0.5, hem=0.62, dye=dark_jeans(0.8, 0.95)),
     "suit": Walker("HSR0112-Body-062", "walk_neutral_02", lifted={"R": 9}, arms=3, armpit=0.5, drops=HANDLE),
-    "sweater": Walker("HSR0040-Body-037", "walk_neutral_01", lifted={"L": 13}, arms=4, armpit=0.5, drops=HANDLE, dye=dark_jeans),
+    "sweater": Walker("HSR0040-Body-037", "walk_neutral_01", lifted={"L": 13}, arms=4, armpit=0.5, drops=HANDLE, dye=dark_jeans(0.96, 1.15)),
     "hoodie": Walker("HSR0161-Body-006", "walk_neutral_02", lifted={"R": 15}, arms=5, armpit=0.5),
     "bomber": Walker("HSR0042-Body-011", "walk_cool_01", arms=5, armpit=0.5, drops=HANDLE, dye=seated.jacket((0.085, 0.058, 0.042))),
     "scarf": Walker("HSR0027-Body-004", "walk_neutral_01", arms=5, armpit=0.5),

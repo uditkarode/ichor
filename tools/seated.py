@@ -850,9 +850,15 @@ def black_shirt(b, light):
 
 
 def gray_top(b, light):
-    """A purple top becomes gray."""
+    """A purple top becomes gray, and a headband with flowers plain and dark."""
     red, green, blue = np.moveaxis(light, 2, 0)
-    return recolored(light, (blue > 1.6 * green) & (red > 1.15 * green) & (blue > 0.1), (0.09, 0.10, 0.13))
+    light = recolored(light, (blue > 1.6 * green) & (red > 1.15 * green) & (blue > 0.1), (0.09, 0.10, 0.13))
+    band = (b.in_head()[:, 1] > 0.12) & ~b.skin & ~b.hair
+    # Small pieces are hair.
+    piece = pieces(edges(b.tris[band[b.tris].all(1)]), len(band))
+    band &= np.bincount(piece)[piece] > 40
+    band = b.drawn(band, WIDE, 6)[0] > 0.1
+    return painted(light, band, np.clip(soft(light.mean(2), band, 4) / 0.2, 0.5, 1.5), (0.02, 0.022, 0.035))
 
 
 def navy(b, light):
