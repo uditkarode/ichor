@@ -113,10 +113,10 @@ WALKING = [
     walker("curls", True, (-14.8, -31.0), ACROSS[::-1]),
     # Who follows when those above have passed the camera, far from the one of the same figure.
     walker("suit_2", True, (-1.45, -36.0), ALONG, 1.05),
-    walker("scarf_2", True, (-1.65, -47.0), ALONG),
+    walker("bomber_2", False, (-1.65, -47.0), ALONG),
     walker("hoodie_2", False, (-14.6, -44.0), ACROSS, 0.95),
     walker("sweater_2", False, (-15.0, -19.0), ACROSS[::-1]),
-    walker("bomber_2", False, (-15.0, -52.0), ACROSS, 0.95),
+    walker("curls_2", True, (-15.0, -52.0), ACROSS, 0.95),
 ]
 
 # People who stand as they were scanned by tools/scans.py, across the street where nobody can see that they stand still: where,
