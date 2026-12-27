@@ -90,7 +90,8 @@ struct State {
     float exposure;
     // What the eye takes for white.
     packed_float3 white;
-    float pad;
+    // The exposure of the last frame, which scales what the light cache was given in it.
+    float exposure_before;
 };
 
 // A triangle whose cover `passes/cutouts.h` measures.

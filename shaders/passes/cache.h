@@ -46,14 +46,15 @@ KERNEL_LINE(cache_resolve) {
     uint at = px.x;
     Cell c = F.cells[at];
     if (c.key == 0u) return;
-    if (F.relight != 0u) c.count = 0u;
     CellSum s = F.sums[at];
+    // What was gathered under another light is wrong now.
+    if (F.relight != 0u) { c.count = s.count = 0u; F.sums[at].r = F.sums[at].g = F.sums[at].b = F.sums[at].sr = F.sums[at].sg = F.sums[at].sb = F.sums[at].count = 0u; }
     uint have = c.count & 0xffffu, age = c.count >> 16;
     if (s.count == 0u) {
         age++;
         if (age > 180u) c.key = have = age = 0u;
     } else {
-        float k = 1.0f / (CELL_UNIT * float(s.count) * max(F.state[0].exposure, 1e-9f));
+        float k = 1.0f / (CELL_UNIT * float(s.count) * max(F.state[0].exposure_before, 1e-9f));
         have = min(have + s.count, F.cache_memory);
         float w = max(float(s.count) / float(have), 0.0f);
         c.light = mix(float3(c.light), float3(float(s.r), float(s.g), float(s.b)) * k, min(w, 1.0f));

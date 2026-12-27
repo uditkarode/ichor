@@ -122,7 +122,7 @@ pub struct Info {
 
 @derive(Show) pub struct GpuError { pub what: str }
 
-pub const TIMER_SLOTS: u64 = 64
+pub const TIMER_SLOTS: u64 = 128
 
 pub service Gpu {
     fn open() -> Device fails { GpuError }
@@ -150,11 +150,14 @@ pub service Gpu {
 
     /// Commands end in the order opposite to the one they began in.
     fn begin(dev: Device) -> Cmd
-    /// Work inside a pass runs in order. `timer` measures the pass when it is below `TIMER_SLOTS / 2`.
+    /// Dispatches inside a pass may overlap, except across a `barrier`. `timer` measures the pass when it is below
+    /// `TIMER_SLOTS / 2`.
     fn begin_pass(cmd: Cmd, dev: Device, label: str, timer: u64) -> Pass
     fn dispatch(pass: Pass, pipeline: Pipeline, frame: Buffer, frame_at: u64, push: [u32], width: u32, height: u32)
     /// Runs groups of 64 threads. Their number is the word at `args_at`, which is followed by two ones.
     fn dispatch_indirect(pass: Pass, pipeline: Pipeline, frame: Buffer, frame_at: u64, push: [u32], args: Buffer, args_at: u64)
+    /// What follows in the pass begins when what came before it is done.
+    fn barrier(pass: Pass)
     fn copy_texture_to_buffer(cmd: Cmd, dev: Device, t: Texture, b: Buffer)
     fn end_pass(pass: Pass, dev: Device)
     fn commit(cmd: Cmd)

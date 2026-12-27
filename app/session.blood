@@ -528,12 +528,20 @@ priv fn Session.bench(mut s: Session, w: Words, mut j: std.json.Writer) needs { 
     let n = std.num.max(w.number("frames", 60.0)?.to_u64(), 1)
     let all: Vec<f64> = []
     let sums: Vec<f64> = []
+    let names: Vec<str> = []
     for _ in 0..n {
         s.advance(1.0 / 60.0)?
         all.push(s.gpu_ms)
+    }
+    // Then once more with a step for each shader, which takes longer than the frame does, since steps cannot overlap.
+    s.r.apart = true
+    defer s.r.apart = false
+    for _ in 0..n {
+        s.advance(1.0 / 60.0)?
         let t = ichor.gpu.Gpu.timers_ms(s.r.dev, s.r.steps.len())
-        if sums.len() != t.len() { sums = std.Vec.filled(t.len(), 0.0f64) }
-        for i in 0..t.len() { sums[i] = sums[i] + t[i] }
+        if names.len() == 0 { for x in s.r.steps { if !holds(names, x) { names.push(x.clone()) } } }
+        if sums.len() == 0 { sums = std.Vec.filled(names.len(), 0.0f64) }
+        for i in 0..t.len() { for k in 0..names.len() { if names[k] == s.r.steps[i] { sums[k] = sums[k] + t[i] } } }
     }
     all.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
     let total: f64 = 0.0
@@ -543,7 +551,7 @@ priv fn Session.bench(mut s: Session, w: Words, mut j: std.json.Writer) needs { 
     j.field_f64("worst_ms", round_to(all[n - 1], 100.0))
     j.key("steps")
     j.begin_object()
-    for i in 0..sums.len() { j.field_f64(s.r.steps[i], round_to(sums[i] / n.to_f64(), 1000.0)) }
+    for i in 0..sums.len() { j.field_f64(names[i], round_to(sums[i] / n.to_f64(), 1000.0)) }
     j.end_object()
 }
 

@@ -109,6 +109,8 @@ pub shareable extern service Mtl {
     @objc("waitForFence:") fn wait_fence(e: Obj, f: Obj)
     @objc("updateFence:") fn update_fence(e: Obj, f: Obj)
     @objc("computePassDescriptor") fn pass_desc(c: Cls) -> Obj
+    @objc("setDispatchType:") fn set_dispatch_type(o: Obj, t: u64)
+    @objc("memoryBarrierWithScope:") fn memory_barrier(e: Obj, scope: u64)
     @objc("sampleBufferAttachments") fn sample_slots(o: Obj) -> Obj
     @objc("objectAtIndexedSubscript:") fn slot(o: Obj, i: u64) -> Obj
     @objc("setSampleBuffer:") fn set_sample_buffer(o: Obj, b: Obj)
