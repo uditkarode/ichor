@@ -83,7 +83,7 @@ PHONE = {"Wallpaper": {"glow": glow(7500, 130), "shines": "night"}}
 HOMES, SHOPS = (0.36, 4, 60), (0.72, 4, 75)
 BLINDS = {"curtain_lit": glow(2500, 32), "curtain_dim": glow(2700, 12)}
 # Milky glass above shop windows, with the light of the shop behind it.
-BANDS = {"film": glow(3000, 34), "film_ochre": glow(2900, 40), "shutter": glow(3100, 22)}
+BANDS = {"film": glow(2800, 13), "film_ochre": glow(2700, 18), "shutter": glow(2900, 9)}
 
 
 def materials(all_):
