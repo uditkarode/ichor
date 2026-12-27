@@ -1,6 +1,6 @@
 # /// script
 # requires-python = ">=3.12,<3.14"
-# dependencies = ["ufbx==0.0.13", "etcpak==0.9.15", "pillow", "numpy", "scipy"]
+# dependencies = ["ufbx==0.0.13", "etcpak==0.9.15", "meshoptimizer==0.2.30a0", "numba", "pillow", "numpy", "scipy"]
 # ///
 """Builds a sidewalk café in the Rue Saint-Honoré in Paris on an autumn afternoon, in assets/honore.
 
@@ -418,6 +418,8 @@ def other_houses(b):
 
 
 def ground(b):
+    # Earth below all of it, for what looks through the joints.
+    b.box("black", Frame((0, 0, 0), (0, 0, -1), (1, 0, 0)), (-190, 260), (-0.31, -0.3), (-80, 260), skip="aAhoO")
     b.box("road", Frame((0, 0, 0), (0, 0, -1), (1, 0, 0)), (-50, 260), (ROAD - 0.1, ROAD), (STREET + 2.6, CURB - 0.29), skip="aAhoO")
     f = Frame((0, 0, 0), (0, 0, -1), (1, 0, 0))
     b.box("gutter", f, (-50, 170), (ROAD - 0.1, ROAD + 0.002), (CURB - 0.55, CURB - 0.29), skip="aAhoO")
@@ -595,7 +597,7 @@ HEATERS = (
 def heaters(s):
     for x, z, more in HEATERS:
         for name, turn in (("heater", 0), *more):
-            s.prop(name, (x * HEATER_SIZE, EYE + (HEATER_BASE - EYE) * HEATER_SIZE, z * HEATER_SIZE), turn, size=HEATER_SIZE)
+            s.prop(name, (x * HEATER_SIZE, EYE + (HEATER_BASE - EYE) * HEATER_SIZE, z * HEATER_SIZE), turn, paint=honore_night.HEATER, size=HEATER_SIZE)
 
 
 def terrace(b):
@@ -640,7 +642,7 @@ def terrace(b):
     b.box("white", w, (1.70, 1.76), (0.0, 4.55), (e, 0.0), edge=0.004, skip="o")
     b.box("cladding", w, (1.70, 2.02), (0.0, 4.55), (-0.2, 0.02), skip="o")
     b.box("white", w, (2.02, 2.08), (0.0, 4.55), (-0.7, 0.0), edge=0.004, skip="o")
-    b.box("bright", w, (2.08, 2.8), (0.3, 3.0), (-0.7, -0.66), skip="aAhHo")
+    b.box("bright", w, (2.08, 2.8), (0.3, 3.0), (-0.7, -0.66), skip="aAhHo", uv=lambda x, y, z: np.stack([(x - 2.08) / 0.72, 1 - (y - 0.3) / 2.7], 1))
     b.box("cladding", w, (0.0, 3.2), (0.0, 4.6), (-1.1, -1.05), skip="aAhH")
     b.box("black", w, (2.22, 2.50), (1.0, 1.95), (-0.66, -0.65), skip="aAhHo")
     b.box("cladding", w, (2.02, 3.0), (3.0, 4.55), (-0.7, 0.02), skip="o")
