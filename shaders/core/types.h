@@ -153,7 +153,14 @@ struct CellSum { uint r, g, b, sr, sg, sb, count, pad; };
 #define LIST_EXPLORE 0u
 #define LIST_PANES 1u
 #define LIST_PATHS 2u
+#define LIST_LOOK 3u
 struct List { uint count, groups, one, also_one; };
+
+// The pixel of the last frame whose path a pixel takes over, and whether the way is open: to its path from here, and to the
+// path from here at its place.
+#define PAST_PIXEL 0x3fffffffu
+#define PAST_OPEN_HERE 0x40000000u
+#define PAST_OPEN_THERE 0x80000000u
 
 // A first hit whose light is not known yet.
 struct Pending { packed_float3 p; uint n; uint white; uint flags; float t; uint rng; };

@@ -126,28 +126,29 @@ float3 pixel_white(Pixel x, float3 v) {
     return max(unpack_color(x.diffuse).rgb + specular_albedo(f.rgb, f.a, max(abs(dot(unpack_direction(x.n), v)), 1e-3f)), float3(0.01f));
 }
 
-// A path of one pixel, which is `from` there, at another pixel. `seen` says that nothing can be in the way.
-float3 path_shift(FRAME, Pixel to, float3 v, Brdf m, Reservoir r, Leg from, bool may, bool seen, float bend, OUT(float) jacobian) {
+// A path of one pixel, which is `from` there, at another pixel, if nothing is in the way.
+float3 path_shift(FRAME, Pixel to, float3 v, Brdf m, Reservoir r, Leg from, bool may, float bend, OUT(float) jacobian) {
     jacobian = 0.0f;
     if (!may) return float3(0.0f);
     Leg leg;
     float3 f = path_light(F, to, v, m, r, leg);
-    if (!(luminance(f) > 0.0f) || !may_connect(to, v, r.flags, leg.pdf, leg.g, bend) || (!seen && !path_open(F, to, leg.dir, leg.far_))) return float3(0.0f);
+    if (!(luminance(f) > 0.0f) || !may_connect(to, v, r.flags, leg.pdf, leg.g, bend)) return float3(0.0f);
     jacobian = leg.g / from.g;
     return f;
 }
 
-KERNEL(reuse_before) {
+// Picks the pixel of the last frame that each one goes on from.
+KERNEL(pick_before) {
     uint at = pixel_index(F, px);
     Pixel x = F.pixels[at];
-    Reservoir r = F.paths[at];
-    if (x.t < 0.0f || F.relight != 0u) { F.paths_shared[at] = r; return; }
+    F.past[at] = PAST_PIXEL;
+    if (x.t < 0.0f || F.relight != 0u) return;
     uint rng = random_seed(px, F.frame, 41u);
 
     // Of a few places around where this surface was, the one that suits it best is the likeliest.
     float2 was = pixel_before(F, px, tex_read(F.motion, px).xy);
     float sum = 0.0f;
-    uint from = NO_HIT;
+    uint from = PAST_PIXEL;
     for (int i = 0; i < 5; i++) {
         float2 p = was + (i == 0 ? float2(0.0f) : (random2(rng) - 0.5f) * (i < 3 ? 3.0f : 24.0f));
         if (any(p < 0.0f) || any(p >= F.size)) continue;
@@ -159,7 +160,45 @@ KERNEL(reuse_before) {
         if (random(rng) * sum < w) from = j;
         if (i == 0 && w > 16.0f * SAME_PLACE * 0.99f) break;
     }
-    if (from == NO_HIT) { F.paths_shared[at] = r; return; }
+    if (from == PAST_PIXEL) return;
+
+    // Both ways are known to be open where the pixel shows the same place as before. A quarter of the picture looks again,
+    // since things move.
+    float3 v = normalize(F.camera_position - float3(x.p));
+    bool same = length(float3(x.p) - float3(F.pixels_before[from].p)) < 2.0f * x.t * F.pixel_angle / max(dot(unpack_direction(x.ng), v), 0.1f);
+    if (same && random(rng) > 0.25f) from |= PAST_OPEN_HERE | PAST_OPEN_THERE;
+    else list_add(F, LIST_LOOK, at);
+    F.past[at] = from;
+}
+
+// Whether a path could go on from a surface: it exists, may move, leaves on the right side, and nothing is in the way.
+bool path_open_from(FRAME, Pixel x, Reservoir r) {
+    if ((r.flags & (PATH_EXISTS | PATH_FIXED)) != PATH_EXISTS) return false;
+    float3 dir = r.p;
+    float far_ = 1e6f;
+    if ((r.flags & PATH_SKY) == 0u) {
+        dir -= float3(x.p);
+        far_ = length(dir);
+        dir /= max(far_, 1e-6f);
+    }
+    if (dot(dir, unpack_direction(x.ng)) <= 0.0f && (uint(unpack_color(x.diffuse).a * 255.0f + 0.5f) & MATERIAL_FOLIAGE) == 0u) return false;
+    return path_open(F, x, dir, far_);
+}
+
+KERNEL_LINE(look_before) {
+    if (px.x >= F.lists[LIST_LOOK].count) return;
+    uint at = list_get(F, LIST_LOOK, px.x), from = F.past[at], open = 0u;
+    if (path_open_from(F, F.pixels[at], F.paths_before[from])) open |= PAST_OPEN_HERE;
+    if (path_open_from(F, F.pixels_before[from], F.paths[at])) open |= PAST_OPEN_THERE;
+    F.past[at] = from | open;
+}
+
+KERNEL(reuse_before) {
+    uint at = pixel_index(F, px), past = F.past[at], from = past & PAST_PIXEL;
+    Reservoir r = F.paths[at];
+    if (from == PAST_PIXEL) { F.paths_shared[at] = r; return; }
+    uint rng = random_seed(px, F.frame, 42u);
+    Pixel x = F.pixels[at];
 
     Pixel y = F.pixels_before[from];
     Reservoir q = F.paths_before[from];
@@ -168,13 +207,9 @@ KERNEL(reuse_before) {
     Leg lx, ly;
     float jxy, jyx;
     float3 xx = path_light(F, x, v, m, r, lx), yy = path_light(F, y, vy, my, q, ly);
-    // Both ways are known to be open where the pixel shows the same place as before. A quarter of the picture looks again,
-    // since things move, in tiles so that whole groups of threads can skip the rays.
-    bool same = length(float3(x.p) - float3(y.p)) < 2.0f * x.t * F.pixel_angle / max(dot(unpack_direction(x.ng), v), 0.1f);
-    same = same && ((hash1((px.x >> 3) + (px.y >> 3) * 1024u) + F.frame) & 3u) != 0u;
     float apart = length(float3(x.p) - float3(y.p)) / (x.t * F.pixel_angle), bend = apart < 3.0f ? BEND_NEAR : BEND_FAR;
-    float3 yx = path_shift(F, x, v, m, q, ly, may_connect(y, vy, q.flags, ly.pdf, ly.g, bend), same, bend, jyx);
-    float3 xy = path_shift(F, y, vy, my, r, lx, may_connect(x, v, r.flags, lx.pdf, lx.g, bend), same, bend, jxy);
+    float3 yx = path_shift(F, x, v, m, q, ly, (past & PAST_OPEN_HERE) != 0u && may_connect(y, vy, q.flags, ly.pdf, ly.g, bend), bend, jyx);
+    float3 xy = path_shift(F, y, vy, my, r, lx, (past & PAST_OPEN_THERE) != 0u && may_connect(x, v, r.flags, lx.pdf, lx.g, bend), bend, jxy);
 
     float mx = float(path_count(r)), mq = history_worth(F, from, q);
     float a = luminance(xx), b = luminance(xy) * jxy, c = luminance(yy), d = luminance(yx) * jyx;
@@ -241,7 +276,8 @@ KERNEL(share_paths) {
             if (compatibility(x, y) > 0.05f) {
                 float3 vy = normalize(F.camera_position - float3(y.p));
                 float jacobian;
-                s.light = path_shift(F, y, vy, pixel_brdf(y, vy), r, leg, may, false, BEND_FAR, jacobian);
+                s.light = path_shift(F, y, vy, pixel_brdf(y, vy), r, leg, may, BEND_FAR, jacobian);
+                if (jacobian > 0.0f && !path_open_from(F, y, r)) { s.light = float3(0.0f); jacobian = 0.0f; }
                 s.jacobian = jacobian;
             }
         }

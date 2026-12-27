@@ -32,13 +32,15 @@ bool trace_closest(FRAME, Ray r, uint mask, INOUT(uint) rng, OUT(Hit) h) {
 }
 
 bool trace_visible(FRAME, float3 origin, float3 dir, float t_max, INOUT(uint) rng) {
+    Hit h;
+    uint group;
+    if (query_ray(F, origin, dir, 0.0f, t_max, MASK_SOLID, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, h, group)) return false;
     Ray r;
     r.origin = origin;
     r.dir = dir;
     r.t_min = 0.0f;
     r.t_max = t_max;
-    Hit h;
-    return !trace_closest(F, r, MASK_SOLID | MASK_HOLES, rng, h);
+    return !trace_closest(F, r, MASK_HOLES, rng, h);
 }
 
 bool trace_bounce(FRAME, float3 origin, float3 dir, OUT(Hit) h) {
