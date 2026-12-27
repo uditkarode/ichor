@@ -575,7 +575,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let o: Order = load(cmd.raw)
         o.timer = timer
         if timer < ichor.gpu.TIMER_SLOTS / 2 {
-            o.timed = o.timed | (1u64 << timer)
+            o.timed = std.num.max(o.timed, timer + 1)
             let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, timer * 2)
         }
         store(cmd.raw, o)

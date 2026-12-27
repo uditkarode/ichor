@@ -64,7 +64,7 @@ priv const CACHED: u32 = 8
     sent: u32 = 0
     trouble: i32 = 0
     timer: u64 = 0
-    /// A bit for each timer that this order sets.
+    /// How many timers this order sets, from the first one on.
     timed: u64 = 0
     /// When it ran, in seconds.
     began: f64 = 0.0
@@ -425,7 +425,7 @@ fn State.finish(s: State, mut d: Desk, at: u64) needs { Sys, Call, std.Unsafe } 
         let _ = Call.c8(s.calls.query_results, s.device, o.queries, 0, QUERIES.to_u64(), QUERIES.to_u64() * 16, times, 16, 5)
         o.began = s.seconds(times, QUERY_START)
         o.ended = s.seconds(times, QUERY_START + 1)
-        if o.timed != 0 { for i in 0..QUERY_START / 2 { store(s.timers + i * 8, if (o.timed >> i) & 1 == 1 { (s.seconds(times, i * 2 + 1) - s.seconds(times, i * 2)) * 1000.0 } else { 0.0 }) } }
+        if o.timed != 0 { for i in 0..QUERY_START / 2 { store(s.timers + i * 8, if i < o.timed { (s.seconds(times, i * 2 + 1) - s.seconds(times, i * 2)) * 1000.0 } else { 0.0 }) } }
     }
     store(at, o)
 }
