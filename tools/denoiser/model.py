@@ -7,7 +7,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as fn
 
-INPUTS = 26  # numbers that the network gets for a traced pixel
+INPUTS = 28  # numbers that the network gets for a traced pixel
 GUIDES = 10  # those among them that say what the surface is
 HIDDEN = 16  # what it remembers for four traced pixels
 FEATURES = 8  # what pixels can have in common
@@ -23,6 +23,7 @@ COUNTS_SUN = COUNTS + 4
 OWN = COUNTS_SUN + 2
 WORTH = OWN + 1
 ROOM = WORTH + 4
+HOLD = SAID - 1
 
 
 def squeeze(c, exposure):
@@ -216,14 +217,15 @@ class Denoiser(nn.Module):
         return torch.cat([light / weight.clamp(min=1e-6), seen / weight_seen], 1)
 
     def last_picture(self, f, state, exposure):
-        """What the last picture shows where each traced pixel was."""
+        """What the last picture shows where each traced pixel was, how far away that is, and whether it is in the picture."""
         h, w = f["light"].shape[2:]
         y, x = grid(h, w, f["light"].device)
         at = torch.stack([(x + 0.5 + f["motion"][:, 0]) / w * 2 - 1, (y + 0.5 + f["motion"][:, 1]) / h * 2 - 1], -1)
         v = fn.grid_sample(state["picture"], at, mode="bilinear", padding_mode="zeros", align_corners=False)
-        return squeeze(v[:, :3], exposure) * (v[:, 3:4] > 0)
+        found = (v[:, 3:4] > 0).float()
+        return torch.cat([squeeze(v[:, :3], exposure) * found, to_log(f["motion"].norm(dim=1, keepdim=True)), found], 1)
 
-    def enlarge(self, f, state, clean, worth, room, exposure):
+    def enlarge(self, f, state, clean, worth, room, hold, exposure):
         """The finished picture: the clean one, laid into the last picture."""
         b, _, h, w = clean.shape
         y, x = grid(h * 2, w * 2, clean.device)
@@ -254,8 +256,8 @@ class Denoiser(nn.Module):
         bx, by = x + 0.5 + nearest[:, 1] * 2, y + 0.5 + nearest[:, 2] * 2
         past, held_before = past_picture(state["picture"], bx, by)
         found = ((bx > 0) & (by > 0) & (bx < w * 2) & (by < h * 2)).unsqueeze(1) & (held_before > 0)
-        room = fn.interpolate(room, scale_factor=2, mode="nearest")
-        span, edge = deviation * room + 0.002, deviation * 0.5 * room
+        room, hold = (fn.interpolate(v, scale_factor=2, mode="nearest") for v in (room, hold))
+        span, edge = deviation * room + hold, deviation * 0.5 * room + hold
         held = torch.maximum(to_ycocg(squeeze(past, exposure)), torch.maximum(mean - span, low - edge))
         held = torch.minimum(held, torch.minimum(mean + span, high + edge))
         # Each traced pixel says something about the four of the picture in it.
@@ -302,10 +304,10 @@ class Denoiser(nn.Module):
         c = past * (1 - share) + now * share
         alike, own = said[:, ALIKE : ALIKE + FEATURES] + self.net.likeness(guides), says(OWN, 1, -8, 3)
         for i in range(STEPS):
-            c = self.soften(c, alike, says(COUNTS + min(i, 3), 1, -8, 8), says(COUNTS_SUN + i, 1, -8, 8, 2.0) if i < 2 else None, own, near[i], 1 << i)
+            c = self.soften(c, alike, says(COUNTS + min(i, 3), 1, -8, 8), says(COUNTS_SUN, 1, -8, 8, 2.0) if i < 2 else None, own, near[i], 1 << i)
         c = c * solid
         clean = put_together(c)
-        picture = self.enlarge(f, state, clean, says(WORTH, 4, -6, 4), says(ROOM, 1, -4, 4), exposure)
+        picture = self.enlarge(f, state, clean, says(WORTH, 4, -6, 4), says(ROOM, 1, -4, 4), says(HOLD, 1, -4, 6, -6.0), exposure)
         return picture[:, :3], {"light": c, "frames": frames, "hidden": hidden, "picture": picture}, clean
 
 

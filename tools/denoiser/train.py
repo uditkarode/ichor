@@ -114,7 +114,7 @@ def losses(model, batch):
         change = ((made - before[0]) - (goal - before[1])).abs().mean() if before else off.new_zeros(())
         before = made, goal
         # Most of what one looks at has been in view for a while.
-        total = total + min(0.4 + 0.1 * t, 1.2) * (off + 0.3 * off_clean + 0.25 * off_edges + 0.5 * change)
+        total = total + min(0.4 + 0.1 * t, 1.2) * (off + 0.3 * off_clean + 0.5 * off_edges + 0.5 * change)
         info.append((off.detach(), change.detach()))
     return total / n, info
 

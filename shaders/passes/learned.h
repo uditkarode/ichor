@@ -78,7 +78,8 @@ KERNEL(learn_tell) {
     float3 raw = put_together(F, q, now) * e;
     float2 there = (float2(q) + 0.5f) / F.size + tex_read(F.motion, q).xy;
     float4 past = F.reset == 0u && all(there > 0.0f) && all(there < 1.0f) ? tex_clamp(F.linear_before, there) : float4(0.0f);
-    past = past.a > 0.0f ? past * e : float4(0.0f);
+    float found = past.a > 0.0f ? 1.0f : 0.0f;
+    past *= found * e;
     half4 a = to_log(float4(now.rgb * e, 0.0f)), b = to_log(float4(was.rgb * e, clamp(tex_read(F.specular_distance, q).x, 0.0f, 1000.0f)));
     raw /= 1.0f + max3(raw);
     past.rgb /= 1.0f + max3(past.rgb);
@@ -89,7 +90,7 @@ KERNEL(learn_tell) {
     told[3] = half4(g.a.w, g.b.xyz);
     told[4] = half4(g.b.w, g.c.xy, b.w);
     told[5] = half4(half3(raw), half(past.r));
-    told[6] = half4(half2(past.gb), half2(float2(0.0f)));
+    told[6] = half4(half2(past.gb), half2(float2(log2(1.0f + length(tex_read(F.motion, q).xy * F.size)) * 0.25f, found)));
     half4 alike[2], kept[KEPT];
     UNROLL for (int o = 0; o < 2; o++) {
         uint k = push.a + uint(o * 12);
@@ -226,8 +227,8 @@ RISE(rise_48_32, 12, 8)
 // that the network wrote last.
 //
 // Of the six groups for a pixel the first two are what it has in common with others, behind the shares of the new light. Then
-// come how much that counts in the steps of the filter, the same for the sun's visibility in the first two, the pixel's own share,
-// the worth of the past picture in each quarter of the pixel, and the room for it.
+// come how much that counts in the steps of the filter, the same for the sun's visibility, the pixel's own share, the worth of the
+// past picture in each quarter of the pixel, and the room for it: as a part of how much the new pixels differ, and as such.
 KERNEL(learn_heed) {
     int2 size = level_size(F, 0u), here = int2(px) / 2;
     int part = int(px.x & 1u) + int(px.y & 1u) * 2;
@@ -241,7 +242,7 @@ KERNEL(learn_heed) {
     store_half4(F.alike, at * 2u, load_half4(F.alike, at * 2u) + half4(s[0].zw, s[1].xy));
     store_half4(F.alike, at * 2u + 1u, load_half4(F.alike, at * 2u + 1u) + half4(s[1].zw, s[2].xy));
     store_half4(F.said, to, exp(clamp(half4(s[2].zw, s[3].xy), half4(-8.0f), half4(8.0f))));
-    store_half4(F.said, to + 1u, exp(half4(clamp(s[3].zw, half2(-8.0f), half2(8.0f)) + half2(2.0f), clamp(s[4].x, half(-8.0f), half(3.0f)), clamp(s[5].y, half(-4.0f), half(4.0f)))));
+    store_half4(F.said, to + 1u, exp(half4(clamp(s[3].z, half(-8.0f), half(8.0f)) + half(2.0f), clamp(s[5].w, half(-4.0f), half(6.0f)) - half(6.0f), clamp(s[4].x, half(-8.0f), half(3.0f)), clamp(s[5].y, half(-4.0f), half(4.0f)))));
     store_half4(F.said, to + 2u, exp(clamp(half4(s[4].yzw, s[5].x), half4(-6.0f), half4(4.0f))));
     float frames = tex_read(F.spread, px).x;
     float2 share = float2(1.0f);
@@ -261,7 +262,7 @@ KERNEL(learned_soften) {
         uint at = pixel_index(F, px);
         Pair own_alike = load_pair(alike, at * 2u);
         float4 counts = float4(load_half4(F.said, at * 3u)), more = float4(load_half4(F.said, at * 3u + 1u));
-        float count = push.a == 0u ? counts.x : push.a == 1u ? counts.y : push.a == 2u ? counts.z : counts.w, count_seen = push.a == 0u ? more.x : more.y;
+        float count = push.a == 0u ? counts.x : push.a == 1u ? counts.y : push.a == 2u ? counts.z : counts.w;
         float3 n = tex_read(F.normal, px).xyz, p = place_at(F, float2(px), depth);
         float wide = 1.0f / ((F.near / depth * F.pixel_angle * 2.0f + 0.001f) * float(far_));
         float3 sum = own.rgb * more.z;
@@ -279,7 +280,7 @@ KERNEL(learned_soften) {
             sum += c.rgb * wl;
             weight += wl;
             if (push.a < 2u) {
-                float ws = w * exp(-off * off - apart * count_seen);
+                float ws = w * exp(-off * off - apart * more.x);
                 seen += c.a * ws;
                 weight_seen += ws;
             }
@@ -299,14 +300,14 @@ KERNEL(learned_enlarge) {
     Around c = look_around(F, traced - F.jitter - 0.5f);
     uint2 in_ = min(uint2(traced), uint2(F.size) - 1u), part = uint2(fract(traced) * 2.0f);
     uint at = pixel_index(F, in_) * 3u;
-    float4 worths = float4(load_half4(F.said, at + 2u));
-    float worth = part.y == 0u ? (part.x == 0u ? worths.x : worths.y) : (part.x == 0u ? worths.z : worths.w), slack = float(load_half4(F.said, at + 1u).w);
+    float4 worths = float4(load_half4(F.said, at + 2u)), more = float4(load_half4(F.said, at + 1u));
+    float worth = part.y == 0u ? (part.x == 0u ? worths.x : worths.y) : (part.x == 0u ? worths.z : worths.w);
     float2 was = uv + tex_read(F.motion, uint2(c.nearest)).xy;
     float4 past = float4(0.0f);
     if (F.reset == 0u && all(was > 0.0f) && all(was < 1.0f)) past = past_picture(F, was);
     float3 out_ = c.wide;
     if (past.a > 0.0f) {
-        float3 room = c.deviation * slack + 0.002f, edge = c.deviation * 0.5f * slack;
+        float3 room = c.deviation * more.w + more.y, edge = c.deviation * 0.5f * more.w + more.y;
         float3 held = min(max(to_ycocg(squeeze(F, past.rgb)), max(c.mean - room, c.low - edge)), min(c.mean + room, c.high + edge));
         out_ = mix(held, c.sharp, c.confident / (worth + c.confident));
     }
