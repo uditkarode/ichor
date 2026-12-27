@@ -48,6 +48,8 @@ struct Material {
     // What clothes or hair are dyed with: a factor for each color as `dye_of` reads it, and how much of their own color stays.
     uint dye;
     float dye_keeps;
+    // The index of refraction of solid glass over that of what is around it.
+    float index;
 };
 
 struct Light {
@@ -224,8 +226,9 @@ struct CellSum { uint r, g, b, sr, sg, sb, count, pad; };
 #define LIST_PATHS 2u
 #define LIST_LOOK 3u
 #define LIST_LAMPS 4u
+#define LIST_GLASS 5u
 // The last one has room for each pixel twice.
-#define LIST_SHARE 5u
+#define LIST_SHARE 6u
 struct List { uint count, groups, one, also_one; };
 
 // The pixel of the last frame whose path a pixel takes over, and whether the way is open: to its path from here, and to the
@@ -253,6 +256,11 @@ struct Found {
     uint pad;
 };
 #define FOUND_ACROSS 240u
+
+// A bottle or a glass near the camera: the middle of its bottom, half of its width, its height, and for how many frames its
+// light has been gathered. Half of the width is zero where there is none. See `pkg/render/vessels.blood`.
+struct Vessel { packed_float3 at; float radius; float height; uint frames; uint pad0, pad1; };
+#define VESSELS 24
 
 // A reflection in a pane of glass or in a smooth surface. The tag holds the frame in its lower half, then the roughness, and
 // whether it is of a surface. PANE_SUN is for flat glass, where the ray also shows the sun and the moon. `shade` adds them in

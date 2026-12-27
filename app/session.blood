@@ -210,7 +210,7 @@ fn Session.put(mut s: Session, name: str, v: f32) {
         "aperture" => { s.r.look.aperture = std.f32.clamp(v, 0.0, 64.0) }
         "focus" => { s.r.look.focus = std.f32.max(v, 0.0) }
         "shutter" => { s.r.look.shutter = std.f32.clamp(v, 0.0, 1.0) }
-        "sharpness" => { s.r.look.sharpness = std.f32.clamp(v, -1.0, 1.0) }
+        "sharpness" => { s.r.look.sharpness = std.f32.clamp(v, 0.0, 1.0) }
         "vignette" => { s.r.look.vignette = std.f32.clamp(v, 0.0, 1.0) }
         "grain" => { s.r.look.grain = std.f32.clamp(v, 0.0, 10.0) }
         "speed" => { s.r.speed = v }
@@ -493,6 +493,12 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
                 j.field_f64("player_ms", round_to(s.player.ms, 1000.0))
                 s.put_player(mut j)
             }
+            let (exposure, white) = s.r.exposure()
+            j.field_f64("exposed", exposure.to_f64())
+            j.key("white")
+            j.begin_array()
+            for x in [white.x, white.y, white.z] { j.f64(round_to(x.to_f64(), 1000.0)) }
+            j.end_array()
             j.field_str("things_at", hex(s.motion.fingerprint()?))
             if s.hearing.on {
                 j.key("sound")
