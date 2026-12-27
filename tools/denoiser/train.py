@@ -29,6 +29,7 @@ import data
 from model import Denoiser, luminance, squeeze
 
 WARM_UP = 300  # steps
+WIDE = 8, 32  # pixels of the areas whose brightness should be right
 
 
 class Recordings:
@@ -108,7 +109,8 @@ def edges(c):
 
 
 def losses(model, batch, ratio):
-    """What to make small, and for each frame how far the picture is off and how much more or less than the exact one it changes.
+    """What to make small, and for each frame how far the picture is off, how far wide areas are, and how much more or less than the
+    exact one it changes.
     The recordings are of pictures of twice the traced size, which also show what one of the same size looks like."""
     f, _ = frame(batch, 0)
     state, total, info, before, n = model.start(f, ratio), 0, [], None, batch[1].shape[1]
@@ -118,17 +120,20 @@ def losses(model, batch, ratio):
         if ratio == 1:
             exact = fn.avg_pool2d(exact, 2)
         with torch.no_grad():
-            goal = tone(level(f, exact, exposure), exposure)
+            exact = level(f, exact, exposure)
+            goal = tone(exact, exposure)
         picture, state, clean = model.forward(f, state)
         made = tone(picture, exposure)
         off = (made - goal).abs().mean()
         off_clean = (tone(clean, exposure) - to_traced(goal, clean)).abs().mean()
         off_edges = sum((a - b).abs().mean() for a, b in zip(edges(made), edges(goal)))
+        # Single pixels are too noisy to tell how bright an area should be: what is right for most of them leaves out the few bright ones.
+        off_wide = sum((tone(fn.avg_pool2d(picture, n), exposure) - tone(fn.avg_pool2d(exact, n), exposure)).abs().mean() for n in WIDE)
         change = ((made - before[0]) - (goal - before[1])).abs().mean() if before else off.new_zeros(())
         before = made, goal
         # Most of what one looks at has been in view for a while.
-        total = total + min(0.4 + 0.1 * t, 1.2) * (off + 0.3 * off_clean + 0.5 * off_edges + 0.5 * change)
-        info.append((off.detach(), change.detach()))
+        total = total + min(0.4 + 0.1 * t, 1.2) * (off + 0.3 * off_clean + 0.5 * off_edges + 0.5 * change + off_wide)
+        info.append((off.detach(), off_wide.detach(), change.detach()))
     return total / n, info
 
 
@@ -143,7 +148,7 @@ def measure(model, recordings, device, ratio):
             high, wide = h // 16 * 16, w // 16 * 16
             batch[1], batch[2] = batch[1][:, :, :high, :wide], batch[2][:, :, : 2 * high, : 2 * wide]
             _, info = losses(model, batch, ratio)
-            out.append([sum(v[i].item() for v in info[n // 2 :]) / (n - n // 2) for i in range(2)])
+            out.append([sum(v[i].item() for v in info[n // 2 :]) / (n - n // 2) for i in range(3)])
     return np.mean(out, 0)
 
 
@@ -208,7 +213,7 @@ def main():
         if step % a.save == 0 or done == 1:
             torch.save({"model": calm.state_dict()}, a.model)
             for ratio in (2, 1):
-                print("held back, %d times the traced size: off by %.5f, changes by %.5f" % (ratio, *measure(calm, recordings, device, ratio)), flush=True)
+                print("held back, %d times the traced size: off by %.5f, wide areas by %.5f, changes by %.5f" % (ratio, *measure(calm, recordings, device, ratio)), flush=True)
             since = time.time()
 
 
