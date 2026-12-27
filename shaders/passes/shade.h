@@ -1,6 +1,9 @@
 // What surfaces give back of the light, as the picture shows it.
 float3 light_color(FRAME, uint2 px) { return max(tex_read(F.diffuse, px).rgb + tex_read(F.specular, px).rgb, float3(0.01f)); }
 
+// How bright the shade is in the denoiser's guides, beside the sun.
+#define SHADE_GUIDE 0.25f
+
 // Puts the light of a pixel together: what it gives off, the sun, and the paths.
 KERNEL(shade) {
     uint at = pixel_index(F, px);
@@ -28,10 +31,14 @@ KERNEL(shade) {
                 if (max3(film) > 1e-4f && trace_visible(F, offset_origin(x.p, ng), d, 1e6f, rng)) sum += film;
                 light += sum * float3(F.state[0].sun);
             } else if ((front || m.back > 0.0f) && max3(f) > 0.0f && trace_visible(F, offset_origin(x.p, front ? ng : -ng), d, 1e6f, rng)) light += f * float3(F.state[0].sun);
-            if (F.tune0 > 0.0f && F.own_denoiser == 0u) {
-                float r = max3(f) > 0.0f ? luminance(light - before) / max(luminance(f * float3(F.state[0].sun)), 1e-9f) * abs(dot(d, m.nd)) : 0.0f;
-                float4 g = tex_read(F.diffuse, px);
-                tex_write(F.diffuse_out, px, float4(g.rgb * mix(F.tune0, 1.0f, saturate(r)), g.a));
+            if (F.own_denoiser == 0u) {
+                // The denoiser keeps edges that its guides have. With the sun's visibility in them, thin shadows stay sharp, and
+                // what is in the shade keeps its grain.
+                float r = max3(f) > 0.0f ? saturate(luminance(light - before) / max(luminance(f * float3(F.state[0].sun)), 1e-9f) * abs(dot(d, m.nd))) : 0.0f;
+                float4 a = tex_read(F.diffuse, px), b = tex_read(F.specular, px);
+                float least = max(smoothstep(0.45f, 0.2f, pixel_roughness(x)), SHADE_GUIDE * saturate(max3(b.rgb) * 4.0f - 0.3f));
+                tex_write(F.diffuse_out, px, float4(a.rgb * mix(SHADE_GUIDE, 1.0f, r), a.a));
+                tex_write(F.specular_out, px, float4(b.rgb * mix(least, 1.0f, r), b.a));
             }
         }
         color += light * unpack_color(F.through[at]).rgb;

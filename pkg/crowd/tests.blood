@@ -169,3 +169,26 @@ test "a crowd is the same each time, stays on open ground, and talks face to fac
     assert talks > 0
     assert moved > 100.0
 }
+
+test "someone who leaves is no longer in the way, and whoever talked with them goes on" {
+    let c = Crowd.on(Ground.new(square(), EYE), EYE, [Walker { speed: 1.2 } for _ in 0..2], 3)
+    c.minds[0].body.at = math.Vec3.new(0.0, 0.0, 0.0)
+    c.minds[1].body.at = math.Vec3.new(1.0, 0.0, 0.0)
+    for i in 0..2 {
+        c.minds[i].way = []
+        c.minds[i].asked = false
+    }
+    c.orders = []
+    c.busy = false
+    c.meet(0, 1)
+    assert c.partner(0) == .Some(1)
+    c.leave(0)
+    assert c.partner(1) is .None
+    c.minds[1] = walker(math.Vec3.new(-4.0, 0.0, 0.0), math.Vec3.new(4.0, 0.0, 0.0), 1.2)
+    for _ in 0..180 {
+        c.step(1.0 / 60.0, [])
+        assert c.people()[1].at.z.abs() < 0.05
+    }
+    assert c.people()[1].at.x > -1.0
+    assert c.people()[0].at.x == 0.0
+}

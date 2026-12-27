@@ -91,9 +91,10 @@ pub fn commands() -> Vec<Command> { [
     cmd("things", "the loose things nearest to the camera: where they are and how fast they go", "things count=5", [num("count", "how many, 10 by default")])
     takes(cmd("push", "changes the speed of a loose thing at once, in meters a second", "push 114 y=3 x=2", [num("x", "east"), num("y", "up"), num("z", "south")]), needed(num("index", "the thing's index, as things, pick and find tell it")), false)
     cmd("people", "everyone, with where they are and what they do, and the names of all clips", "people", [])
-    takes(cmd("person", "puts someone somewhere, in front of the camera to begin with", "person 0 clip=idle_neutral_01", [
+    takes(cmd("person", "takes someone out of the crowd or off their chair and puts them somewhere, at first in front of the camera. After load and restart everyone is back where they began", "person 0 doing=phone", [
         num("x", "of the place where they stand"), num("y", "the height of the ground, found by itself when it is left out"), num("z", "of the place where they stand")
-        num("heading", "where they look, in degrees clockwise from north"), text("clip", "what they do, as people lists it"), num("time", "seconds into the clip")
+        num("heading", "where they look, in degrees clockwise from north"), choice("doing", [d.0.clone() for d in DOINGS], "what they do")
+        num("speed", "meters a second that they go straight ahead"), num("friend", "the index of the one they talk with"), text("clip", "one clip to play again and again, as people lists it"), num("time", "seconds into the clip")
     ]), needed(num("index", "the person's index, as people tells it")), false)
     cmd("pick", "what is at a point of the picture: its object and material, its place in the world, its distance, and whether it can move", "pick x=960 y=540", [
         num("x", "pixels from the left, the middle by default"), num("y", "pixels from the top, the middle by default")

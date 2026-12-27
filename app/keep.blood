@@ -31,6 +31,7 @@ priv fn Session.go_back(mut s: Session, text: [u8], file: str) needs { ichor.gpu
     let .Some(things) = v.get_view("things") else { fail broken(file) }
     let bytes = try { std.enc.base64_decode_vec(std.bytes.of_str(things.as_str() ?? ""), .Standard)? } catch { std.Malformed { .. } => fail broken(file) }
     s.motion.load(bytes)?
+    s.people.restart()
     s.remember()
     for f in FIELDS {
         let .Some(x) = values.get_view(f) else { continue }
