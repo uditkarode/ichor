@@ -72,17 +72,16 @@ def standing(size, start=0.0):
 
 
 MATERIALS = {
-    "stone": {"color": (0.92, 0.94, 0.97), "rough": 0.9, "maps": {"color": "wall", "normal": "wall_normal"}, "project": on_wall("stone")},
+    "stone": {"color": (0.80, 0.87, 0.95), "rough": 0.9, "maps": {"color": "wall", "normal": "wall_normal"}, "project": on_wall("stone")},
     "stone_near": {"color": (1.03, 0.98, 0.93), "rough": 0.9, "maps": {"color": "wall_near", "normal": "wall_near_normal"}, "project": on_wall("stone_near")},
     "stone_corner": {"color": (1.17, 1.05, 0.93), "rough": 0.9, "maps": {"color": "wall_corner", "normal": "wall_corner_normal"}, "project": on_wall("stone_corner")},
     "stone_far": {"color": (0.85, 0.93, 0.95), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
     "stone_front": {"color": (0.95, 1.05, 1.02), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
-    "stone_haze": {"color": (1.12, 1.27, 1.45), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
+    "stone_haze": {"color": (0.98, 1.15, 1.34), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
     "roof_blue": {"color": (0.15, 0.23, 0.32), "rough": 0.5},
     "stone_mild": {"color": (0.66, 0.74, 0.76), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
     "stone_dim": {"color": (0.16, 0.22, 0.25), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
     "stone_sun": {"color": (1.62, 1.54, 1.46), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
-    "trim": {"color": (0.345, 0.31, 0.235), "rough": 0.9},
     "lead": {"color": (0.17, 0.165, 0.16), "rough": 0.6},
     "slate": {"color": (0.92, 1.08, 0.84), "rough": 0.55, "maps": {"color": "slate"}, "project": standing(3.0)},
     "zinc": {"color": (0.16, 0.18, 0.20), "rough": 0.6},
@@ -138,12 +137,12 @@ MATERIALS = {
     "bus_glass": {"color": (0.012, 0.014, 0.015), "rough": 0.03},
     "bus_lamps": {"color": (0.02, 0.02, 0.02), "rough": 0.3, "glow": (22.0, 6.0, 0.4), "maps": {"glow": "destination"}},
     "bus_light": {"color": (0.7, 0.7, 0.7), "rough": 0.15},
-    "canvas": {"color": (0.140, 0.0060, 0.012), "rough": 0.9, "mirror": 0.012, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
+    "canvas": {"color": (0.118, 0.0052, 0.0105), "rough": 0.9, "mirror": 0.012, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
     "canvas_hem": {"color": (1.35, 0.095, 0.105), "rough": 0.9, "mirror": 0.012, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
     "canvas_lining": {"color": (0.95, 0.03, 0.05), "rough": 0.9, "mirror": 0.012, "thin": 0.25, "maps": {"color": "canvas"}, "size": 0.8},
     "canvas_tube": {"color": (0.95, 0.024, 0.033), "rough": 0.9, "mirror": 0.012, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
     "canvas_flank": {"color": (0.48, 0.012, 0.036), "rough": 0.9, "mirror": 0.012, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
-    "seam": {"color": (0.060, 0.0046, 0.0092), "rough": 0.9, "thin": 0.25, "maps": {"color": "canvas"}, "size": 0.8},
+    "seam": {"color": (0.050, 0.0040, 0.0080), "rough": 0.9, "thin": 0.25, "maps": {"color": "canvas"}, "size": 0.8},
     "hem_front": {"color": (1.35, 1.35, 1.35), "rough": 0.9, "mirror": 0.012, "thin": 0.25, "maps": {"color": "hem_front"}},
     "print_hem": {"color": (0.85, 0.85, 0.84), "rough": 0.7, "thin": 0.25, "cut": True, "maps": {"color": "print_hem"}},
     "print_flank": {"color": (0.85, 0.85, 0.84), "rough": 0.7, "thin": 0.25, "cut": True, "maps": {"color": "print_flank"}},
@@ -156,7 +155,7 @@ MATERIALS = {
     "cable": {"color": (0.6, 0.6, 0.58), "rough": 0.5},
     "plaster": {"rough": 0.95, "maps": {"color": "plaster", "normal": "plaster_normal"}, "project": standing(12.0, 5.0)},
     "render": {"color": (0.215, 0.205, 0.18), "rough": 0.9},
-    "cladding": {"color": (0.235, 0.285, 0.29), "rough": 0.5},
+    "cladding": {"color": (0.200, 0.235, 0.235), "rough": 0.5},
     "boards": {"color": (0.78, 0.74, 0.62), "rough": 0.5},
     "poster_food": {"rough": 0.6, "coat": 0.03, "maps": {"color": "poster_food"}},
     "poster_care": {"rough": 0.6, "coat": 0.03, "maps": {"color": "poster_care"}},
@@ -572,14 +571,6 @@ def printed(save):
     save("destination", im.convert("RGB"), "bc7", True)
 
 
-def knit(save):
-    """The ribs of knitted cloth."""
-    n = 512
-    y, x = np.mgrid[0:n, 0:n] / n
-    ribs = np.abs(np.sin(x * np.pi * 12)) ** 0.6 + 0.25 * np.abs(np.sin(y * np.pi * 24 + 0.6 * np.sin(x * np.pi * 24)))
-    save("knit_normal", normals(0.0022 * ribs, n / 0.12), "bc5", False)
-
-
 def plaster(save):
     """Old plaster on the side of a house, darker where water runs down."""
     rng = np.random.default_rng(15)
@@ -705,7 +696,7 @@ def papermat(save):
     save("papermat", im, "bc7", True)
 
 
-ALL = (wall, blocks, slate, shutter, film, plate, road, granite, walk, anodized, brushed, canvas, printed, knit, plaster, posters, signs, papermat)
+ALL = (wall, blocks, slate, shutter, film, plate, road, granite, walk, anodized, brushed, canvas, printed, plaster, posters, signs, papermat)
 
 
 def make(folder, all_=ALL, only=()):

@@ -59,12 +59,13 @@ class Guest:
     shirt that is open at the neck, up to that height over the joint of the neck, in meters, with a ribbed band. `wears` is the cloth above and
     below the waist, as CLOTH in tools/people.py numbers it. `hooded` hangs a hood of tools/hoods.py from the collar. `hem` is
     how high above the ground the hem of a coat is that goes around both legs. `dotted` tells of a print above the waist that
-    the relief took for bumps."""
+    the relief took for bumps. `hat` has places from the joint of the head where the scan of a hat's brim has holes. `combed` is how often lumps in the hair
+    are evened out."""
 
-    def __init__(self, scan, dye=None, hold=None, armpit=0.42, drops=None, stub=0.0, glasses=False, size=1.0, phone=None, folds=None, collar=None, wears=(1, 2), hooded=False, hem=None, dotted=False):
+    def __init__(self, scan, dye=None, hold=None, armpit=0.42, drops=None, stub=0.0, glasses=False, size=1.0, phone=None, folds=None, collar=None, wears=(1, 2), hooded=False, hem=None, dotted=False, hat=(), combed=0):
         self.scan, self.dye, self.hold, self.armpit = scan, dye, hold or {}, armpit
         self.drops, self.stub, self.glasses, self.size, self.phone = drops, stub, glasses, size, phone
-        self.folds, self.collar, self.wears, self.hooded, self.hem, self.dotted = folds, collar, wears, hooded, hem, dotted
+        self.folds, self.collar, self.wears, self.hooded, self.hem, self.dotted, self.hat, self.combed = folds, collar, wears, hooded, hem, dotted, hat, combed
 
 
 # --- The parts of a body
@@ -591,6 +592,28 @@ def on_seat(p, height):
     return p + np.stack([0 * off, np.where(off < 0.05, share * ((off + np.sqrt(off * off + 0.012**2)) / 2 - off), 0), 0 * off], 1)
 
 
+def slim(b, pos, pose, wide=0.038, keep=0.35):
+    """The bent body with sleeves that hang close to its arms: `keep` is the share of what they are wider than `wide`."""
+    move, mean = np.zeros_like(pos), mixer(b.tris, len(pos))
+    for s in "LR":
+        arm = np.isin(b.part, [I(f"{s} UpperArm"), I(f"{s} Forearm")]) & ~b.skin
+        best, way = np.full(arm.sum(), 9.0), np.zeros((arm.sum(), 3))
+        for n, to in (("UpperArm", "Forearm"), ("Forearm", "Hand")):
+            a, z = pose.at[f"{s} {n}"], pose.at[f"{s} {to}"]
+            t = np.clip((pos[arm] - a) @ (z - a) / ((z - a) @ (z - a)), 0, 1)
+            q = pos[arm] - a - t[:, None] * (z - a)
+            far = np.linalg.norm(q, axis=1)
+            near = far < best
+            # The shoulder keeps its shape.
+            share = smoothstep(0.35, 0.75, t) if n == "UpperArm" else 1 - smoothstep(0.6, 0.9, t)
+            way[near] = (-q * (np.maximum(far - wide, 0) * (1 - keep) / np.maximum(far, 1e-6) * share)[:, None])[near]
+            best = np.where(near, far, best)
+        move[arm] = np.where((best < 0.13)[:, None], way, 0)
+    for _ in range(12):
+        move = mean @ move
+    return pos + move
+
+
 def creased(b, pos, sleeves, trunk):
     """The bent body with folds in its jacket or shirt, whose sleeves and trunk are longer than the body by these shares."""
     arms = [f"{s} {n}" for s in "LR" for n in ("UpperArm", "Forearm")]
@@ -607,6 +630,16 @@ def creased(b, pos, sleeves, trunk):
         slack, along = mean @ slack, mean @ along
     folds = wrinkles.wrinkled(pos, b.tris, normals(pos, b.tris), b.pos, np.where(loose < 0.3, 0, loose), slack, along) - pos
     out = pos + folds + 0.6 * (mean @ folds - folds)
+    # At the seams and in the bends of sleeves cloth lies even.
+    even = np.zeros(len(pos))
+    for s in "LR":
+        for part in ("UpperArm", "Forearm"):
+            share = np.isin(b.part, [I(f"{s} UpperArm"), I(f"{s} Forearm")] if part == "UpperArm" else [I(f"{s} Forearm")]).astype(float)
+            for _ in range(5):
+                share = mean @ share
+            even = np.maximum(even, np.clip(4 * share * (1 - share), 0, 1))
+    for _ in range(6):
+        out = out + (0.6 * even * loose)[:, None] * (mean @ out - out)
     # Short sleeves stand off the arm.
     return out + normals(out, b.tris) * (0.007 * np.clip(1 - sleeve_ends(b) / 0.05, 0, 1) * loose)[:, None]
 
@@ -705,8 +738,8 @@ def black_top(b, light):
     folds = soft(ndimage.grey_closing(np.where(top, lum, np.median(lum[top])), 41), top, 6)
     grain = np.where(lum > 0.7 * folds, np.clip(lum / np.maximum(ndimage.gaussian_filter(lum, 3), 1e-3), 0.8, 1.25), 1)
     legs = cloth(b, ("Pelvis", "L Thigh", "R Thigh", "L Calf", "R Calf"))[..., None]
-    glitter = ndimage.maximum_filter(np.random.default_rng(3).random(lum.shape, np.float32) > 0.9965, 2)[..., None]
-    light = np.where(legs, light * 0.35 + glitter * 0.3, light)
+    glitter = (np.random.default_rng(3).random(lum.shape, np.float32) > 0.992)[..., None]
+    light = np.where(legs, light * 0.22 + glitter * 0.3, light)
     light = painted(light, top, np.clip(folds / np.median(folds[top]), 0.25, 1.5) ** 1.6 * grain, (0.011, 0.012, 0.0155))
     return tinted(b, light, b.hair, (0.42, 0.38, 0.40))
 
@@ -785,7 +818,7 @@ def printed_shirt(b, light):
     folds = np.where(b.drawn(b.covered, WIDE, 6)[0] > 0.3, 1, np.clip(folds / np.median(folds[shirt]), 0.4, 1.7) ** 0.8)
     light = sewn(b, painted(light, shirt, folds, SHIRT), shirt)
     hair = b.drawn(b.hair, WIDE, 6)[0] > 0.5
-    light = painted(light, hair, np.clip(lum / np.median(lum[hair]), 0.3, 2.5), (0.125, 0.072, 0.043))
+    light = painted(light, hair, np.clip(lum / np.median(lum[hair]), 0.3, 2.5), (0.050, 0.026, 0.016))
     light = tinted(b, light, b.skin, (1.0, 0.92, 0.86))
 
     at = (b.pos - b.bones.at["Neck"]) @ b.bones.turns["Spine2"]
@@ -817,9 +850,15 @@ def black_shirt(b, light):
 
 
 def gray_top(b, light):
-    """A purple top becomes gray."""
+    """A purple top becomes gray, and a headband with flowers plain and dark."""
     red, green, blue = np.moveaxis(light, 2, 0)
-    return recolored(light, (blue > 1.6 * green) & (red > 1.15 * green) & (blue > 0.1), (0.09, 0.10, 0.13))
+    light = recolored(light, (blue > 1.6 * green) & (red > 1.15 * green) & (blue > 0.1), (0.09, 0.10, 0.13))
+    band = (b.in_head()[:, 1] > 0.12) & ~b.skin & ~b.hair
+    # Small pieces are hair.
+    piece = pieces(edges(b.tris[band[b.tris].all(1)]), len(band))
+    band &= np.bincount(piece)[piece] > 40
+    band = b.drawn(band, WIDE, 6)[0] > 0.1
+    return painted(light, band, np.clip(soft(light.mean(2), band, 4) / 0.2, 0.5, 1.5), (0.02, 0.022, 0.035))
 
 
 def navy(b, light):
@@ -847,8 +886,8 @@ def dark_bits(b):
 
 
 GUESTS = {
-    "hood": Guest("HSR0161-Body-012", gray_hoodie, drops=dark_bits, folds=dict(sleeves=0.10, trunk=0.035), hooded=True),
-    "shirt": Guest("HSR0040-Body-086", printed_shirt, armpit=0.62, drops=HANDLE, glasses=True, folds=dict(sleeves=0.10, trunk=0.06), collar=-0.005, dotted=True),
+    "hood": Guest("HSR0161-Body-012", gray_hoodie, drops=dark_bits, folds=dict(sleeves=0.10, trunk=0.035), hooded=True, hat=((0.1134, 0.1309, -0.0187),)),
+    "shirt": Guest("HSR0040-Body-086", printed_shirt, armpit=0.62, drops=HANDLE, glasses=True, folds=dict(sleeves=0.10, trunk=0.06), collar=-0.005, dotted=True, combed=60),
     "cap": Guest("HSR0042-Body-008", jacket((0.028, 0.026, 0.030), trousers=(0.017, 0.026, 0.046)), hold={"R": "Head"}),
     "black": Guest("HSR0028-Body-028", black_top, size=1.04, phone=("R", (-0.1134, 1.1391, 0.2346), (-0.381, 0.492, 0.783), (0.179, 0.87, -0.459)), wears=(1, 0), dotted=True),
     "green": Guest("HSR0015-Body-032", drops=HANDLE),
@@ -884,6 +923,51 @@ def shades():
     return np.stack([np.broadcast_to(x, y.shape), y, z + 0.004 * np.sin(np.pi * v)], 2)
 
 
+FELT = (0.034, 0.035, 0.034)
+
+
+def hat(b):
+    """Patches for the holes in the brim of a hat, and a ribbon around its crown, from the joint of the head."""
+    turn = b.bones.turns["Head"]
+    q, n = (b.pos - b.bones.at["Head"]) @ turn, np.nan_to_num(normals(b.pos, b.tris)) @ turn
+    felt = (b.part == I("Head")) & ~b.skin
+    s, t = np.meshgrid(np.linspace(0, 1, 15), np.linspace(0, 2 * np.pi, 49), indexing="ij")
+    i = np.arange(s.size).reshape(s.shape)
+    c = [i[:-1, :-1].ravel(), i[:-1, 1:].ravel(), i[1:, 1:].ravel(), i[1:, :-1].ravel()]
+    disc = np.concatenate([np.stack([c[0], c[2], c[1]], 1), np.stack([c[0], c[3], c[2]], 1)])
+    for place in b.guest.hat:
+        d = q - place
+        # The brim is seen from outside and below.
+        near = felt & (np.linalg.norm(d, axis=1) < 0.045) & (n @ unit(unit(np.array(place) * [1, 0, 1]) - [0, 1, 0]) > 0.6)
+        out = unit(n[near].mean(0))
+        along = unit(np.cross([0, 1, 0], out))
+        across = np.cross(out, along)
+        u, v, h = d[near] @ along, d[near] @ across, d[near] @ out
+        terms = lambda u, v: np.stack([np.ones_like(u), u, v, u * u, u * v, v * v], -1)
+        w = np.ones(len(h))
+        for _ in range(12):
+            fit = np.linalg.lstsq(terms(u, v) * w[:, None], h * w, rcond=None)[0]
+            w = 1 / np.sqrt(np.maximum(np.abs(h - terms(u, v) @ fit), 5e-4))
+        u, v = 0.018 * s * np.cos(t), 0.012 * s * np.sin(t)
+        p = np.array(place) + u[..., None] * along + v[..., None] * across + (terms(u, v) @ fit + 0.0008 - 0.002 * s**4)[..., None] * out
+        yield "felt", p.reshape(-1, 3), normals(p.reshape(-1, 3), disc), np.stack([s, t], 2).reshape(-1, 2), disc
+
+    around = lambda p: np.arctan2(p[:, 0], p[:, 2])
+    crown = felt & (np.abs(n[:, 1]) < 0.5) & (q[:, 1] > 0.15) & (q[:, 1] < 0.21) & (np.sum(n * q * [1, 0, 1], 1) > 0)
+    middle = np.array([np.median(q[crown, 0]), 0, np.median(q[crown, 2])])
+    wall, brim = q[crown] - middle, q[felt & (q[:, 1] > 0.09)] - middle
+    lean = np.polyfit(wall[:, 1], np.hypot(wall[:, 0], wall[:, 2]), 1)[0]
+    a, rim = np.linspace(-np.pi, np.pi, 41)[:-1], []
+    for x in a:
+        side = lambda p: np.cos(around(p) - x) > 0.96
+        r, y = np.hypot(wall[:, 0], wall[:, 2]) - lean * (wall[:, 1] - 0.17), brim[side(brim)]
+        far = np.hypot(y[:, 0], y[:, 2])
+        top = np.median(y[far > np.quantile(far, 0.8), 1]) + 0.020
+        r = np.median(r[side(wall)]) + lean * (top - 0.17)
+        rim.append(middle + [r * np.sin(x), top, r * np.cos(x)])
+    yield "ribbon", *hoods.band(np.array(rim), np.array([0.0, 1.0, 0.0]), wide=0.030, thick=0.005, rib=0.002)
+
+
 def things(b):
     """What someone wears or holds that the scan lacks, in the space of the scan: its material, the bone that moves it, and its
     mesh."""
@@ -893,6 +977,10 @@ def things(b):
         sheet.sheet("shades", shades())
         at, nor, uv, tris = sheet.merged()["shades"]
         yield plain("shades", (0.006, 0.008, 0.016), 0.06), "Head", (at @ b.bones.turns["Head"].T + b.bones.eyes, nor @ b.bones.turns["Head"].T, uv, tris)
+    if b.guest.hat:
+        turn = b.bones.turns["Head"]
+        for part, at, nor, uv, tris in hat(b):
+            yield plain(part, FELT if part == "felt" else (0.008, 0.008, 0.009), 0.8), "Head", (at @ turn.T + b.bones.at["Head"], nor @ turn.T, uv, tris)
     if b.guest.phone:
         from honore_night import PHONE
 
@@ -961,6 +1049,9 @@ def write(b, pos, pose, folder, name, given, levels=LEVELS, wide=WIDE):
     above, below = (cloth(b, parts) for parts in (UPPER, ("L Thigh", "R Thigh", "L Calf", "R Calf")))
     kinds = np.where(below, b.guest.wears[1], above * b.guest.wears[0])[:: WIDE // gloss.width, :: WIDE // gloss.width] * 85
     gloss = Image.fromarray(np.dstack([np.asarray(gloss)[..., :2], kinds.astype(np.uint8)]))
+    if b.guest.combed:
+        locks = b.drawn(b.hair, WIDE, 6)[0][..., None]
+        relief = Image.fromarray((np.asarray(relief) * (1 - 0.8 * locks) + 127.5 * 0.8 * locks + 0.5).astype(np.uint8))
     if b.guest.dotted:
         top, lean = cloth(b, UPPER + ("L Thigh", "R Thigh")), np.asarray(relief)
         relief = Image.fromarray(np.dstack([np.where(top, soft(lean[..., k], top, 14), lean[..., k]) for k in range(3)]).astype(np.uint8))
@@ -1068,8 +1159,15 @@ def seat(p, folder):
     given, standing = rig(p["figure"])
     pose = posed(b, p["pose"], standing)
     pos = b.bent(pose.at, pose.turns)
+    if guest.combed:
+        share, mean = b.hair.astype(float), mixer(b.tris, len(pos))
+        for _ in range(2):
+            share = np.minimum(share, mean @ share)
+        # The second step takes back what the first one shrinks: Taubin 1995.
+        for much in (0.6, -0.62) * guest.combed:
+            pos = pos + (much * share)[:, None] * (mean @ pos - pos)
     if guest.folds:
-        pos = creased(b, pos, **guest.folds)
+        pos = creased(b, slim(b, pos, pose) if guest.hooded else pos, **guest.folds)
     if p["seat"] > 0:
         pos = on_seat(pos, poses.SEATS[p["pose"]["base"][0]])
     counts = write(b, pos, pose, folder, p["figure"], given)
