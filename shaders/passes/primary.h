@@ -177,7 +177,11 @@ KERNEL(primary) {
         n = seen;
         roughness = rough;
         depth = F.near / max(t * dot(r.dir, F.camera_forward), F.near);
-        if (max3(s.emissive) > 0.0f) diffuse = specular = float3(1.0f);
+        // What glows shows a picture in its light, and the denoiser keeps the picture sharp when it finds it in the color.
+        if (max3(s.emissive) > 0.0f) {
+            float3 glow = s.emissive * F.state[0].exposure;
+            diffuse = max(diffuse, glow / (1.0f + glow));
+        }
         break;
     }
     if (solid) list_add(F, LIST_GLASS, at);
