@@ -1,0 +1,53 @@
+# Ichor
+
+A game engine that lights everything with path tracing, in real time. It is written in [Blood](https://github.com/anomalyco/blood) and runs on Metal. A Vulkan backend draws the same pictures on NVIDIA cards and still lacks a window.
+
+## Run
+
+It needs a Mac with Apple silicon, Blood 0.0.25 and [uv](https://docs.astral.sh/uv/).
+
+```sh
+tools/fetch_bistro.sh       # the street, 2.3 GB
+uv run tools/people.py      # the people, 700 MB
+blood build ichor.main --release -o build/ichor
+build/ichor open
+```
+
+Click to look around, `w a s d e q` to move, shift to run, and click again to throw a ball. `build/ichor` lists the options.
+
+## Drive it from a script or an agent
+
+`ichor serve` loads the street onto a virtual display without a window. `ichor do` sends it commands, and each answer is a line of JSON.
+
+```sh
+build/ichor serve &
+build/ichor do set look=rain
+build/ichor do look x=-14 y=1.2 z=12
+build/ichor do throw crate speed=16
+build/ichor do shots count=4 within=2 out=shots    # pictures at random moments
+build/ichor do compare samples=600 out=compare.png # against a slow exact picture
+build/ichor do help
+```
+
+`ichor mcp` offers the same commands as tools of the Model Context Protocol.
+
+## What is in it
+
+- Light: ReSTIR PT with reuse over time and between pixels, a world space light cache, and MetalFX for denoising and upscaling
+- Surfaces: skin with light that passes through it, hair, glass, wet ground, leaves
+- Sky: air, clouds, moon and stars
+- Camera: metering, white balance, depth of field, motion blur, grain
+- People who walk, talk, sit and look around, with physics for what they bump into
+- Sound that is traced through the street
+
+## Where things are
+
+| | |
+|---|---|
+| `app` | the program, its commands and the MCP server |
+| `pkg/render` | the frame, the scene on the graphics card |
+| `pkg/gpu` | what a graphics backend offers; `pkg/metal` and `pkg/vulkan` are the backends |
+| `pkg/scene`, `pkg/motion`, `pkg/crowd`, `pkg/people`, `pkg/sound` | files, physics, where people go, how they move, sound |
+| `shaders` | one source for Metal and Slang |
+
+Papers and the work of others are in [THIRD_PARTY.md](THIRD_PARTY.md).

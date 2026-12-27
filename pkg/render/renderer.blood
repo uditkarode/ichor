@@ -16,10 +16,23 @@ pub struct Settings {
 @derive(Copy) pub struct Look {
     /// Radians above the horizon, and clockwise from north, which is -z.
     pub sun_height: f32 = 0.6
-    pub sun_heading: f32 = 2.4
+    pub sun_heading: f32 = 5.06
     pub sun: f32 = 120.0
     pub haze: f32 = 1.0
     pub night: f32 = 0.00002
+    /// The share of the sky that clouds cover, from 0 to 1.
+    pub clouds: f32 = 0.35
+    /// Meters a second at the height of the clouds, and where it blows to, clockwise from north.
+    pub wind: f32 = 9.0
+    pub wind_heading: f32 = 1.1
+    /// The share of the moon that is lit, from 0 to 1, and where it stands.
+    pub moon: f32 = 0.93
+    pub moon_height: f32 = 0.66
+    pub moon_heading: f32 = 1.9
+    /// What a full moon shines with.
+    pub moon_strength: f32 = 0.0003
+    /// 1 for stars as bright as they are.
+    pub stars: f32 = 1.0
     /// The share of light that a meter of fog scatters at the ground.
     pub fog: f32 = 0.0003
     /// How much rain there was, from 0 to 1.
@@ -29,16 +42,34 @@ pub struct Settings {
     /// Radiance of a glowing material whose color is one.
     pub emission: f32 = 1.0
     /// From 0 for lamps as they were made to 1 for the light of old street lamps.
-    pub warmth: f32 = 0.6
+    pub warmth: f32 = 0.85
     /// Stops.
     pub exposure: f32 = 0.0
     /// The factor from light to picture, or 0 to follow what the camera sees.
     pub fixed_exposure: f32 = 0.0
-    pub contrast: f32 = 1.2
-    pub saturation: f32 = 1.15
+    /// The light that is taken for white, or black to follow what the camera sees.
+    pub fixed_white: math.Vec3 = math.Vec3.ZERO
+    pub contrast: f32 = 1.4
+    pub saturation: f32 = 1.2
     /// How far bright and dark parts of the picture are exposed on their own, from 0 to 1.
-    pub local: f32 = 0.3
+    pub local: f32 = 0.2
+    /// How far the camera takes the color of the light for white, from 0 to 1.
+    pub balance: f32 = 0.9
+    /// The lens as its f-number on a sensor of 24 mm height, or 0 for one that has all in focus.
+    pub aperture: f32 = 2.8
+    /// Meters, or 0 to focus on what is in the middle.
+    pub focus: f32 = 0.0
+    /// For how many seconds each picture takes in light.
+    pub shutter: f32 = 0.008
+    /// How much the camera sharpens the finest detail, or below zero how much the glass softens it. From -1 to 1.
+    pub sharpness: f32 = 0.3
+    /// How much of the natural darkening towards the corners is left.
+    pub vignette: f32 = 0.25
+    /// The noise of the sensor, 1 for that of a small one.
+    pub grain: f32 = 1.0
 }
+
+priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 
 @derive(Copy) pub struct Camera {
     pub eye: math.Vec3
@@ -47,11 +78,13 @@ pub struct Settings {
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 47] = [
-    "bend_figures",
+priv const KERNELS: [str; 64] = [
+    "bend_figures", "sway_leaves", "sway_cloth", "hold_still", "move_lights",
+    "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
-    "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "merge_paths", "count_copies", "shade",
-    "find_fog", "smooth_fog", "cover_fog", "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "seek",
+    "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "shade",
+    "find_fog", "smooth_fog", "cover_fog", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture", "open_shutter",
+    "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "seek",
     "gather_light", "limit_light", "soften_first", "soften_a", "soften_b", "join_light", "enlarge", "note_input", "note_exact",
 ]
 
@@ -77,7 +110,8 @@ priv const LIST_EXPLORE: u32 = 0
 priv const LIST_PANES: u32 = 1
 priv const LIST_PATHS: u32 = 2
 priv const LIST_LOOK: u32 = 3
-priv const LISTS: u64 = 4
+priv const LIST_SHARE: u32 = 4
+priv const LISTS: u64 = 5
 priv const LIST_BYTES: u64 = 16
 priv const PENDING_BYTES: u64 = 32
 /// Words that a frame writes down for each traced pixel, and for each pixel of the picture. As in `shaders/passes/record.h`.
@@ -92,12 +126,28 @@ pub const FOUND_ACROSS: u32 = 240
 pub const FOUND_DOWN: u32 = 135
 priv const BLOOM_LEVELS: u32 = 6
 priv const JITTERS: u32 = 64
+/// Output pixels along the side of a tile, as in `shaders/passes/lens.h`.
+priv const LENS_TILE: u32 = 16
+/// Meters.
+priv const SENSOR_HEIGHT: f32 = 0.024
+/// As in `shaders/core/clouds.h`. A frame fills one of so many parts of the cloud map.
+priv const CLOUD_MAP_SIDE: u32 = 2048
+priv const CLOUD_MAP_SHARE: u32 = 8
+priv const CLOUD_MAP_PARTS: u32 = 64
+priv const CLOUD_SHADOW_SIDE: u32 = 256
+/// Meters from one pixel of the shadow map to the next.
+priv const CLOUD_SHADOW_STEP: f32 = 16.0
 
 /// Textures and buffers of the renderer itself.
 priv struct Store {
     sky_transmittance: ichor.gpu.Texture
     sky_multiple: ichor.gpu.Texture
     sky: ichor.gpu.Texture
+    weather: ichor.gpu.Texture
+    cloud_shape: ichor.gpu.Texture
+    cloud_detail: ichor.gpu.Texture
+    cloud_shadow: ichor.gpu.Texture
+    clouds: [ichor.gpu.Texture; 3]
     base: ichor.gpu.Texture
     depth: ichor.gpu.Texture
     motion: ichor.gpu.Texture
@@ -118,6 +168,11 @@ priv struct Store {
     /// Light at the size of the picture, of this frame and the one before for our own denoiser. The same one otherwise.
     linear: [ichor.gpu.Texture; 2]
     cleaning: Cleaning
+    tiles: ichor.gpu.Texture
+    reach: ichor.gpu.Texture
+    sharp: ichor.gpu.Texture
+    blurred: ichor.gpu.Texture
+    picture: ichor.gpu.Texture
     /// The pictures of the last frames, by whether their number is odd.
     display: [ichor.gpu.Texture; 2]
     /// The made-up picture between those two.
@@ -133,6 +188,7 @@ priv struct Store {
     entries: ichor.gpu.Buffer
     lists: ichor.gpu.Buffer
     listed: ichor.gpu.Buffer
+    met: ichor.gpu.Buffer
     pending: ichor.gpu.Buffer
     panes: ichor.gpu.Buffer
     past: ichor.gpu.Buffer
@@ -157,9 +213,19 @@ priv struct Store {
     /// Whether the light has jumped, so that what earlier frames found is wrong.
     relight: bool
     seconds: f32
+    time: f64
+    blown: (f64, f64)
     cache_memory: u32
     tune: [f32; 4]
+    sky: Clouds
+    drift: (f32, f32)
 }
+
+/// Pictures of the clouds. While a new one is being drawn, the last one fades in over the one before it. A picture shows
+/// the clouds at one moment, `shift` being how far they had drifted, in kilometers.
+@derive(Copy) priv struct Clouds { old: u64, new: u64, out: u64, part: u32, shift: [(f32, f32); 3] }
+
+priv fn no_clouds() -> Clouds { Clouds { old: 0, new: 0, out: 0, part: 0, shift: [(0.0, 0.0); 3] } }
 
 pub struct Renderer {
     pub dev: ichor.gpu.Device
@@ -192,6 +258,11 @@ pub struct Renderer {
     priv readback: ichor.gpu.Buffer
     priv camera_before: Camera
     priv sky_of: Option<Look>
+    /// Whether the patterns that clouds are made of are there.
+    priv baked: bool
+    priv clouds: Clouds
+    /// How far the wind has carried the clouds, in kilometers.
+    pub blown: (f64, f64)
     /// Frames since the light last changed.
     priv steady: u32
     priv relight: bool
@@ -214,6 +285,8 @@ pub struct Renderer {
     priv latest: u64
     /// Whether the picture between the last two is there.
     priv paired: bool
+    /// Seconds since the world began.
+    pub time: f64
     /// Whether every shader runs as a step of its own, for timing.
     pub apart: bool
     /// Set while frames write down what the denoiser gets.
@@ -222,10 +295,28 @@ pub struct Renderer {
     pub tune: [f32; 4]
 }
 
-pub fn sun_direction(l: Look) -> math.Vec3 {
-    let c = std.f32.cos(l.sun_height)
-    math.Vec3.new(c * std.f32.sin(l.sun_heading), std.f32.sin(l.sun_height), -c * std.f32.cos(l.sun_heading))
+priv fn towards(height: f32, heading: f32) -> math.Vec3 {
+    let c = std.f32.cos(height)
+    math.Vec3.new(c * std.f32.sin(heading), std.f32.sin(height), -c * std.f32.cos(heading))
 }
+
+/// The wind between houses, as a share of that at the height of the clouds.
+priv const STREET_WIND: f32 = 0.3
+
+/// The wind in the street in meters a second, and how far it has carried the gusts.
+priv fn street_wind(l: Look) -> math.Vec3 { towards(0.0, l.wind_heading).scale(l.wind * STREET_WIND) }
+priv fn street_way(blown: (f64, f64)) -> math.Vec3 { math.Vec3.new((blown.0 * 1000.0).to_f32() * STREET_WIND, 0.0, (blown.1 * 1000.0).to_f32() * STREET_WIND) }
+
+/// The light of the moon against that of a full one, after Krisciunas and Schaefer 1991. It fades much faster than its lit
+/// part shrinks.
+priv fn moon_share(lit: f32) -> f32 {
+    let a = std.f32.acos(std.f32.clamp(lit * 2.0 - 1.0, -1.0, 1.0)) * 57.29578
+    std.f32.pow(10.0, -0.4 * (0.026 * a + 4.0e-9 * a * a * a * a))
+}
+
+/// The heights below which the moon takes over from the sun, on the ground and among the clouds.
+priv const DUSK: f32 = -0.009
+priv const DUSK_ABOVE: f32 = -0.05
 
 priv fn storage(dev: ichor.gpu.Device, width: u32, height: u32, format: ichor.gpu.Format) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width, height, format, storage: true })?
@@ -274,6 +365,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("uint", "groups", w.groups)
     b.buffer("Placement", "placements_before", w.before)
     b.buffer("Bent", "bent", w.bent)
+    b.buffer("Blown", "blown", w.blown)
     b.buffer("Placement", "bones", w.bones)
     b.buffer("packed_float3", "positions_before", w.positions_before)
     b.buffer("Material", "materials", w.materials)
@@ -297,6 +389,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("packed_float3", "entries", s.entries)
     b.buffer("List", "lists", s.lists)
     b.buffer("uint", "listed", s.listed)
+    b.buffer("Met", "met", s.met)
     b.buffer("Pending", "pending", s.pending)
     b.buffer("Pane", "panes", s.panes)
     b.buffer("uint", "past", s.past)
@@ -314,6 +407,17 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.image("sky_multiple_out", s.sky_multiple)
     b.texture("sky", s.sky)
     b.image("sky_out", s.sky)
+    b.texture("weather", s.weather)
+    b.image("weather_out", s.weather)
+    b.volume("cloud_shape", s.cloud_shape)
+    b.volume_out("cloud_shape_out", s.cloud_shape)
+    b.volume("cloud_detail", s.cloud_detail)
+    b.volume_out("cloud_detail_out", s.cloud_detail)
+    b.texture("cloud_shadow", s.cloud_shadow)
+    b.image("cloud_shadow_out", s.cloud_shadow)
+    b.texture("clouds_old", s.clouds[m.sky.old])
+    b.texture("clouds_new", s.clouds[m.sky.new])
+    b.image("clouds_out", s.clouds[m.sky.out])
     b.texture("base", s.base)
     b.image("base_out", s.base)
     b.read_write("base_both", s.base)
@@ -350,6 +454,16 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.texture("linear_before", s.linear[1 - now])
     b.texture("overlay", s.overlay)
     s.cleaning.write(mut b, set.own_denoiser, now)
+    b.texture("tiles", s.tiles)
+    b.image("tiles_out", s.tiles)
+    b.texture("reach", s.reach)
+    b.image("reach_out", s.reach)
+    b.texture("sharp", s.sharp)
+    b.image("sharp_out", s.sharp)
+    b.texture("blurred", s.blurred)
+    b.image("blurred_out", s.blurred)
+    b.texture("picture", if look.has_lens() { s.picture } else { s.linear[now] })
+    b.image("picture_out", s.picture)
     b.image("display_out", s.display[now])
 
     b.float3("camera_position", m.camera.eye)
@@ -360,8 +474,32 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float3("camera_forward_before", forward_before)
     b.float3("camera_right_before", right_before)
     b.float3("camera_up_before", up_before)
-    b.float3("sun_direction", sun_direction(look))
-    b.float3("sun_illuminance", math.Vec3.splat(look.sun))
+    // The light that casts shadows is the sun by day and the moon by night.
+    let sun = towards(look.sun_height, look.sun_heading)
+    let moon = towards(look.moon_height, look.moon_heading)
+    let sunlight = math.Vec3.splat(look.sun)
+    let moonlight = math.Vec3.new(1.0, 0.94, 0.86).scale(look.moon_strength * moon_share(look.moon))
+    b.float3("sun_direction", if look.sun_height > DUSK { sun } else { moon })
+    b.float3("sun_illuminance", if look.sun_height > DUSK { sunlight } else { moonlight })
+    b.float3("cloud_sun_direction", if look.sun_height > DUSK_ABOVE { sun } else { moon })
+    b.float3("cloud_sun_illuminance", if look.sun_height > DUSK_ABOVE { sunlight } else { moonlight })
+    b.float3("day_direction", sun)
+    b.float3("day_illuminance", sunlight)
+    b.float3("moon_direction", moon)
+    b.float3("moon_illuminance", moonlight)
+    b.float3("moon_full", math.Vec3.new(1.0, 0.94, 0.86).scale(look.moon_strength))
+    b.float("moon", look.moon)
+    b.float("stars", look.stars)
+    b.float("clouds", look.clouds)
+    b.float("cloud_blend", m.sky.part.to_f32() / CLOUD_MAP_PARTS.to_f32())
+    let old = m.sky.shift[m.sky.old]
+    let new = m.sky.shift[m.sky.new]
+    let out = m.sky.shift[m.sky.out]
+    b.float2("cloud_shift", m.drift.0, m.drift.1)
+    b.float2("cloud_shift_out", out.0, out.1)
+    b.float2("cloud_since_old", m.drift.0 - old.0, m.drift.1 - old.1)
+    b.float2("cloud_since_new", m.drift.0 - new.0, m.drift.1 - new.1)
+    b.float2("cloud_shadow_center", std.f32.round(m.camera.eye.x / CLOUD_SHADOW_STEP) * CLOUD_SHADOW_STEP, std.f32.round(m.camera.eye.z / CLOUD_SHADOW_STEP) * CLOUD_SHADOW_STEP)
     b.float2("size", width.to_f32(), height.to_f32())
     b.float2("size_out", set.width.to_f32(), set.height.to_f32())
     b.float2("jitter", jx, jy)
@@ -373,6 +511,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.uint("first_mover", w.first_mover)
     b.uint("first_figure", w.first_figure)
     b.uint("first_bent", w.first_bent)
+    b.uint("first_blown", w.first_blown)
     b.uint("bone_count", w.bone_count)
     b.uint("cache_size", CACHE_CELLS)
     b.uint("cache_memory", m.cache_memory)
@@ -386,12 +525,25 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float("wet", look.wet)
     b.float("bloom", look.bloom)
     b.float("delta_time", m.seconds)
+    b.float("time", m.time.to_f32())
+    b.float3("wind", street_wind(look))
+    b.float3("wind_way", street_way(m.blown))
     b.float("exposure_bias", look.exposure)
     b.float("fixed_exposure", look.fixed_exposure)
+    b.float3("fixed_white", look.fixed_white)
     b.float("contrast", look.contrast)
     b.float("local", look.local)
     for i in 0..4 { b.float("tune$i", m.tune[i]) }
     b.float("saturation", look.saturation)
+    b.float("balance", look.balance)
+    let focal = SENSOR_HEIGHT * 0.5 / std.f32.tan(m.camera.fov_y * 0.5)
+    b.float("lens_focal", focal)
+    b.float("lens_open", if look.aperture > 0.0 { focal * focal / look.aperture / SENSOR_HEIGHT * set.height.to_f32() * 0.5 } else { 0.0 })
+    b.float("focus", look.focus)
+    b.float("shutter", if m.seconds > 0.0 { std.f32.min(look.shutter / m.seconds, 1.0) } else { 0.0 })
+    b.float("sharpness", look.sharpness)
+    b.float("vignette", look.vignette)
+    b.float("grain", look.grain)
 }
 
 priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32) -> Store needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
@@ -417,6 +569,11 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
         sky_transmittance: storage(dev, 256, 64, .RGBA16F)?
         sky_multiple: storage(dev, 32, 32, .RGBA16F)?
         sky: storage(dev, 512, 512, .RGBA16F)?
+        weather: storage(dev, 512, 512, .RGBA16F)?
+        cloud_shape: ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: 128, height: 128, depth: 128, format: .R8, storage: true })?
+        cloud_detail: ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: 64, height: 64, depth: 64, format: .R8, storage: true })?
+        cloud_shadow: storage(dev, CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE, .R16F)?
+        clouds: [storage(dev, CLOUD_MAP_SIDE, CLOUD_MAP_SIDE, .RGBA16F)?, storage(dev, CLOUD_MAP_SIDE, CLOUD_MAP_SIDE, .RGBA16F)?, storage(dev, CLOUD_MAP_SIDE, CLOUD_MAP_SIDE, .RGBA16F)?]
         base: storage(dev, width, height, .RGBA16F)?
         depth: storage(dev, width, height, .R32F)?
         motion: storage(dev, width, height, .RG16F)?
@@ -436,6 +593,11 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
         accumulated: storage(dev, set.width, set.height, .RGBA32F)?
         linear: [linear, if set.own_denoiser { storage(dev, set.width, set.height, .RGBA16F)? } else { linear }]
         cleaning: new_cleaning(dev, set.own_denoiser, width, height)?
+        tiles: storage(dev, (set.width + LENS_TILE - 1) / LENS_TILE, (set.height + LENS_TILE - 1) / LENS_TILE, .RGBA16F)?
+        reach: storage(dev, (set.width + LENS_TILE - 1) / LENS_TILE, (set.height + LENS_TILE - 1) / LENS_TILE, .RGBA16F)?
+        sharp: storage(dev, (set.width + 1) / 2, (set.height + 1) / 2, .RGBA16F)?
+        blurred: storage(dev, (set.width + 1) / 2, (set.height + 1) / 2, .RGBA16F)?
+        picture: storage(dev, set.width, set.height, .RGBA16F)?
         display: [storage(dev, set.width, set.height, .BGRA8)?, storage(dev, set.width, set.height, .BGRA8)?]
         between: storage(dev, set.width, set.height, .BGRA8)?
         state: ichor.gpu.Gpu.new_buffer(dev, 256, .Shared)?
@@ -448,7 +610,8 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
         through: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?
         entries: ichor.gpu.Gpu.new_buffer(dev, n * 12, .Private)?
         lists: ichor.gpu.Gpu.new_buffer(dev, LISTS * LIST_BYTES, .Private)?
-        listed: ichor.gpu.Gpu.new_buffer(dev, n * LISTS * 4, .Private)?
+        listed: ichor.gpu.Gpu.new_buffer(dev, n * (LISTS + 1) * 4, .Private)?
+        met: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
         pending: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
         panes: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
         past: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?
@@ -520,7 +683,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
     write_first_state(store)
     let camera = Camera { eye: view_.eye, forward: view_.forward, fov_y: view_.fov_y }
     let b = Block.new(true)
-    write_frame(mut b, settings, width, height, world, store, Moment { look: Look {}, camera, camera_before: camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, cache_memory: 1, tune: [0.0; 4] })
+    write_frame(mut b, settings, width, height, world, store, Moment { look: Look {}, camera, camera_before: camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, time: 0.0, blown: (0.0, 0.0), cache_memory: 1, tune: [0.0; 4], sky: no_clouds(), drift: (0.0, 0.0) })
     let r = Renderer {
         dev
         input_width: width
@@ -548,12 +711,16 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         readback: ichor.gpu.Gpu.new_buffer(dev, settings.width.to_u64() * settings.height.to_u64() * 16, .Host)?
         camera_before: camera
         sky_of: .None
+        baked: false
+        clouds: no_clouds()
+        blown: (0.0, 0.0)
         steady: 0
         relight: false
         look_before: Look {}
         frame: 0
         reset: true
         averaging: false
+        time: 0.0
         apart: false
         noting: false
         tune: [0.0; 4]
@@ -585,7 +752,7 @@ priv fn Renderer.land(mut r: Renderer, left: u64) needs { ichor.gpu.Gpu } fails 
 priv fn Renderer.start(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.land(FRAMES_ON_THEIR_WAY - 2)?
     let b = Block.new(false)
-    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset, relight: r.relight, seconds, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune }
+    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset, relight: r.relight, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, sky: r.clouds, drift: r.drift() }
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, m)
     let block = r.frame.to_u64() % RING * BLOCK_BYTES
     ichor.gpu.Gpu.write(r.blocks, block, b.view_words())
@@ -674,7 +841,6 @@ priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ic
     let w = r.start(0.0)?
     ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel)
     r.step(w, "clear_words", CACHE_CELLS * 8, 1)
-    if r.world.light_count > 0 { r.step(w, "build_lights", r.world.light_count, 1) }
     let .Some(kernel) = r.kernels.get_view("build_facets") else { return }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "build_facets", ichor.gpu.TIMER_SLOTS)
     let first: u32 = 0
@@ -686,10 +852,11 @@ priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ic
     }
     ichor.gpu.Gpu.end_pass(pass, r.dev)
     let _ = r.finish(w)?
-    r.world.weigh_lights(r.dev)?
     let after = r.start(0.0)?
     r.world.settle(after.cmd, r.dev, after.block / BLOCK_BYTES)
+    if r.world.light_count > 0 { r.step(after, "build_lights", r.world.light_count, 1) }
     let _ = r.finish(after)?
+    r.world.weigh_lights(r.dev)?
 }
 
 priv fn Renderer.draw_sky(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
@@ -704,19 +871,96 @@ priv fn Renderer.sky_is_old(r: Renderer) -> bool {
     sky_differs(l, r.look)
 }
 
-priv fn sky_differs(a: Look, b: Look) -> bool { a.sun_height != b.sun_height || a.sun_heading != b.sun_heading || a.sun != b.sun || a.haze != b.haze || a.night != b.night }
+/// How far the clouds have moved over the camera, by the wind or by its own way.
+priv fn Renderer.drift(r: Renderer) -> (f32, f32) { ((r.camera.eye.x.to_f64() * 0.001 - r.blown.0).to_f32(), (r.camera.eye.z.to_f64() * 0.001 - r.blown.1).to_f32()) }
+
+/// How far the wind has carried the clouds, in kilometers.
+pub fn Renderer.wind_east(r: Renderer) -> f32 { r.blown.0.to_f32() }
+pub fn Renderer.wind_south(r: Renderer) -> f32 { r.blown.1.to_f32() }
+
+/// Whether the pictures of the clouds show another sky than this one.
+priv fn Renderer.clouds_are_old(r: Renderer) -> bool {
+    let new = r.clouds.shift[r.clouds.new]
+    let now = r.drift()
+    r.reset || r.relight || r.sky_of is .None || (new.0 - now.0).abs() + (new.1 - now.1).abs() > 0.5
+}
+
+/// Moves the wind on and says which picture of the clouds the next frame draws. All of it when `fresh`.
+priv fn Renderer.aim_clouds(mut r: Renderer, seconds: f32, fresh: bool) {
+    let way = towards(0.0, r.look.wind_heading).scale(r.look.wind * seconds * 0.001)
+    r.blown = (r.blown.0 + way.x.to_f64(), r.blown.1 + way.z.to_f64())
+    if fresh { r.clouds = no_clouds() }
+    if r.clouds.part == 0 { r.clouds.shift[r.clouds.out] = r.drift() }
+}
+
+/// Draws the clouds' shadows before `prepare`, and their picture after it.
+priv fn Renderer.draw_clouds(mut r: Renderer, w: Work, fresh: bool) needs { ichor.gpu.Gpu } {
+    if r.look.clouds <= 0.0 { return }
+    let .Some(kernel) = r.kernels.get_view("draw_clouds") else { return }
+    let parts: u32 = if fresh { CLOUD_MAP_PARTS } else if r.steady < CLOUD_MAP_PARTS { 4 } else { 1 }
+    let side = CLOUD_MAP_SIDE / CLOUD_MAP_SHARE
+    let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "draw_clouds", r.steps.len())
+    for i in 0..parts { ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [r.clouds.part + i, 0, 0, 0], side, side) }
+    ichor.gpu.Gpu.end_pass(pass, r.dev)
+    r.steps.push("draw_clouds")
+    r.clouds.part += parts
+    if r.clouds.part >= CLOUD_MAP_PARTS {
+        let c = r.clouds
+        let old = if fresh { c.out } else { c.new }
+        let next: u64 = 0
+        while next == old || next == c.out { next += 1 }
+        r.clouds = Clouds { old, new: c.out, out: next, part: 0, shift: c.shift }
+    }
+}
+
+priv fn sky_differs(a: Look, b: Look) -> bool {
+    a.moon != b.moon || a.moon_height != b.moon_height || a.moon_heading != b.moon_heading || a.moon_strength != b.moon_strength || a.sun_height != b.sun_height || a.sun_heading != b.sun_heading || a.sun != b.sun || a.haze != b.haze || a.night != b.night
+}
 priv fn is_far(a: f32, b: f32) -> bool { std.f32.max(a, b) > std.f32.min(a, b) * 1.1 }
 
 /// Whether the light changed too much in one frame to fade from one to the other.
 priv fn light_jumps(a: Look, b: Look) -> bool {
-    (a.sun_height - b.sun_height).abs() > 0.01 || (a.sun_heading - b.sun_heading).abs() > 0.03 || (a.warmth - b.warmth).abs() > 0.05 ||
+    (a.clouds - b.clouds).abs() > 0.02 || (a.moon - b.moon).abs() > 0.05 || (a.moon_height - b.moon_height).abs() > 0.03 || is_far(a.moon_strength, b.moon_strength) ||
+        (a.sun_height - b.sun_height).abs() > 0.01 || (a.sun_heading - b.sun_heading).abs() > 0.03 || (a.warmth - b.warmth).abs() > 0.05 ||
         is_far(a.sun, b.sun) || is_far(a.haze, b.haze) || is_far(a.night, b.night) || is_far(a.emission, b.emission)
 }
 
-priv fn light_differs(a: Look, b: Look) -> bool { sky_differs(a, b) || a.emission != b.emission || a.warmth != b.warmth }
+priv fn light_differs(a: Look, b: Look) -> bool { sky_differs(a, b) || a.emission != b.emission || a.warmth != b.warmth || a.clouds != b.clouds }
+
+/// Brings the sky up to date, and what the frame needs to know about it.
+priv fn Renderer.steps_sky(mut r: Renderer, w: Work, fresh: bool) needs { ichor.gpu.Gpu } {
+    if r.sky_is_old() { r.draw_sky(w) }
+    if r.look.clouds > 0.0 {
+        if !r.baked {
+            r.step(w, "bake_weather", 512, 512)
+            r.step(w, "bake_cloud_shape", 128, 128 * 128)
+            r.step(w, "bake_cloud_detail", 64, 64 * 64)
+            r.baked = true
+        }
+        r.step(w, "cast_cloud_shadows", CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE)
+    }
+    r.step(w, "prepare", 1, 1)
+    r.draw_clouds(w, fresh)
+}
+
+/// Blurs what is out of focus or moves.
+priv fn Renderer.open_lens(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+    let across = r.store.tiles.width
+    let down = r.store.tiles.height
+    let half = (r.store.sharp.width, r.store.sharp.height)
+    let groups: Vec<Vec<Task>> = [
+        [task("find_focus", 1, 1)]
+        [task("lens_tiles", across, down), task("shrink_picture", half.0, half.1)]
+        [task("spread_tiles", across, down)]
+        [task("open_aperture", half.0, half.1)]
+        [task("open_shutter", r.settings.width, r.settings.height)]
+    ]
+    r.run(w, "lens", groups)
+}
 
 /// Spreads bright light over ever smaller pictures and back, measures the light, and makes the picture.
 priv fn Renderer.finish_picture(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+    if r.look.has_lens() { r.open_lens(w) }
     let groups: Vec<Vec<Task>> = []
     for i in 0..BLOOM_LEVELS {
         let t = r.store.bloom[i.to_u64()]
@@ -728,21 +972,29 @@ priv fn Renderer.finish_picture(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu 
         groups.push([task_with("bloom_up", i, t.width, t.height)])
     }
     groups[0].push(task("exposure_clear", EXPOSURE_BINS, 1))
-    groups[1].push(task("exposure_count", r.settings.width / 2, r.settings.height / 2))
+    groups[1].push(task("exposure_count", r.settings.width / 4, r.settings.height / 4))
     groups[BLOOM_LEVELS.to_u64()].push(task("exposure_resolve", 1, 1))
     groups.push([task("tonemap", r.settings.width, r.settings.height)])
     r.run(w, "picture", groups)
 }
 
-/// Moves the figures' vertices, and fits the structures for rays to them.
+/// Moves the vertices of figures and of leaves, and fits the structures for rays to them.
 priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gpu } {
-    let .Some(kernel) = r.kernels.get_view("bend_figures") else { return }
-    let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "bend_figures", r.steps.len())
-    for v in b.vertices { ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [v.0, 0, 0, 0], v.1, 1) }
+    let .Some(figures) = r.kernels.get_view("bend_figures") else { return }
+    let .Some(leaves) = r.kernels.get_view("sway_leaves") else { return }
+    let .Some(cloth) = r.kernels.get_view("sway_cloth") else { return }
+    let .Some(hold) = r.kernels.get_view("hold_still") else { return }
+    let .Some(lights) = r.kernels.get_view("move_lights") else { return }
+    let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "bend", r.steps.len())
+    for v in b.vertices { ichor.gpu.Gpu.dispatch(pass, figures, r.blocks, w.block, [v.0, 0, 0, 0], v.1, 1) }
+    for v in b.blown { ichor.gpu.Gpu.dispatch(pass, if v.cloth { cloth } else { leaves }, r.blocks, w.block, [v.first, r.world.place_of(v.instance), if v.alone { 1 } else { 0 }, 0], v.vertices, 1) }
+    for v in b.held { ichor.gpu.Gpu.dispatch(pass, hold, r.blocks, w.block, [v.0, 0, 0, 0], v.1, 1) }
+    if b.lights_move { ichor.gpu.Gpu.dispatch(pass, lights, r.blocks, w.block, [r.world.first_loose_light, 0, 0, 0], r.world.light_count - r.world.first_loose_light, 1) }
     ichor.gpu.Gpu.end_pass(pass, r.dev)
-    r.steps.push("bend_figures")
+    r.steps.push("bend")
+    if b.meshes.len() == 0 { return }
     // A structure that is only ever fitted gets worse as its figure moves away from its first pose.
-    let fresh = if r.frame % 8 == 0 { r.frame.to_u64() / 8 % b.meshes.len() } else { b.meshes.len() }
+    let fresh = if r.frame % 8 == 0 && b.figure_meshes > 0 { r.frame.to_u64() / 8 % b.figure_meshes } else { b.meshes.len() }
     ichor.gpu.Gpu.bend_meshes(w.cmd, r.dev, b.meshes, fresh)
 }
 
@@ -765,24 +1017,28 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.relight = light_jumps(r.look, r.look_before)
     r.look_before = r.look
     let bending = r.world.settle_figures(r.camera.eye, r.camera.fov_y)
+    let fresh = r.clouds_are_old()
+    r.aim_clouds(seconds, fresh)
+    r.world.settle_wind(mut bending, r.camera, r.settings.width.to_f32() / r.settings.height.to_f32(), street_wind(r.look), street_way(r.blown), r.time.to_f32(), seconds == 0.0)
     let w = r.start(seconds)?
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
-    if bending.vertices.len() > 0 { r.bend(w, bending) }
+    if bending.vertices.len() + bending.blown.len() + bending.held.len() > 0 || bending.lights_move { r.bend(w, bending) }
     if r.world.mover_count > 0 { ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel) }
-    if r.sky_is_old() { r.draw_sky(w) }
-    let groups: Vec<Vec<Task>> = [[task("prepare", 1, 1)]]
+    r.steps_sky(w, fresh)
+    let groups: Vec<Vec<Task>> = []
     if r.resized { groups.push([task("forget_pixels", width * height, 1)]) }
     groups.append_move([
         [task("primary", width, height), task("cache_resolve", CACHE_CELLS, 1)]
         [
             task_list("reflect_panes", LIST_PANES), task("cache_trace", (width + 7) / 8, (height + 7) / 8), task_list("find_lamps", LIST_PATHS)
-            task("find_fog", (width + 1) / 2, (height + 1) / 2), task("pick_before", width, height)
+            task("find_fog", (width + 1) / 2, (height + 1) / 2), task("pick_before", width, height), task_list("send_paths", LIST_PATHS)
         ]
         [task_list("find_paths", LIST_PATHS), task("smooth_fog", (width + 1) / 2, (height + 1) / 2)]
         [task_list("explore_paths", LIST_EXPLORE), task("cover_fog", width, height)]
         [task_list("look_before", LIST_LOOK)]
         [task("reuse_before", width, height)]
         [task("share_paths", width, height)]
+        [task_list("look_shared", LIST_SHARE)]
         [task("merge_paths", width, height)]
         [task("shade", width, height), task("count_copies", width, height)]
     ])
@@ -900,7 +1156,7 @@ priv fn Renderer.denoise(r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
         height: r.input_height
         world_to_view: columns(math.Mat4.look_to_rh(c.eye, c.forward.normalize_or_zero(), math.Vec3.new(0.0, 1.0, 0.0)))
         view_to_clip: columns(math.Mat4.perspective_infinite_reverse_rh(c.fov_y, aspect, NEAR))
-        reset: r.reset || r.resized
+        reset: r.reset || r.resized || r.relight
     })
 }
 
@@ -920,9 +1176,10 @@ pub fn Renderer.forget(mut r: Renderer) {
 
 /// Adds one sample for each pixel to the reference image. Returns the milliseconds it took.
 pub fn Renderer.reference_frame(mut r: Renderer) -> f64 needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let fresh = r.samples == 0 || r.sky_is_old()
+    if fresh { r.aim_clouds(0.0, true) }
     let w = r.start(0.0)?
-    if r.sky_is_old() { r.draw_sky(w) }
-    r.step(w, "prepare", 1, 1)
+    if fresh { r.steps_sky(w, true) } else { r.step(w, "prepare", 1, 1) }
     r.step(w, "reference", r.settings.width, r.settings.height)
     let ms = r.finish(w)?
     r.samples += 1
@@ -944,7 +1201,7 @@ pub fn Renderer.record(mut r: Renderer, seconds: f32, samples: u32, mut out: std
     }
     let (jx, jy) = jitter(r.frame)
     let c = axes(r.camera, r.settings.width.to_f32() / r.settings.height.to_f32())
-    let head: [f32; 16] = [jx, jy, r.exposure(), NEAR, c.0.x, c.0.y, c.0.z, c.1.x, c.1.y, c.1.z, c.2.x, c.2.y, c.2.z, 0.0, 0.0, 0.0]
+    let head: [f32; 16] = [jx, jy, r.exposure().0, NEAR, c.0.x, c.0.y, c.0.z, c.1.x, c.1.y, c.1.z, c.2.x, c.2.y, c.2.z, 0.0, 0.0, 0.0]
     r.noting = samples > 0
     let _ = r.draw(seconds)?
     r.noting = false
@@ -977,6 +1234,9 @@ pub fn Renderer.develop(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.g
     r.reset = true
     let w = r.start(0.0)?
     r.replace_picture()
+    // The lens and the camera go by the depth and the colors of the surfaces.
+    r.step(w, "prepare", 1, 1)
+    r.step(w, "primary", r.input_width, r.input_height)
     r.step(w, "reference_resolve", r.settings.width, r.settings.height)
     r.finish_picture(w)
     let _ = r.finish(w)?
@@ -1030,30 +1290,32 @@ pub fn Renderer.start_over(mut r: Renderer) needs { ichor.gpu.Gpu } fails { icho
     r.step(w, "clear_words", CACHE_CELLS * 8, 1)
     let _ = r.finish(w)?
     r.frame = 0
+    r.world.start_over()
     r.forget()
 }
 
 /// All shaders of a frame as one text in the language of a backend: "metal", or "slang" for Vulkan and Direct3D.
 pub fn Renderer.source(r: Renderer, language: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let b = Block.new(true)
-    write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, cache_memory: 1, tune: r.tune })
+    write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, time: r.time, blown: r.blown, cache_memory: 1, tune: r.tune, sky: r.clouds, drift: r.drift() })
     shader_source(r.shaders, "$language/all.$language", b.declaration())?
 }
 
 /// Reads the shaders again. The scene stays as it is.
 pub fn Renderer.reload(mut r: Renderer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let b = Block.new(true)
-    write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, cache_memory: 1, tune: r.tune })
+    write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, time: r.time, blown: r.blown, cache_memory: 1, tune: r.tune, sky: r.clouds, drift: r.drift() })
     r.kernels = load_kernels(r.dev, r.shaders, b.declaration())?
     r.sky_of = .None
+    r.baked = false
     r.forget()
 }
 
-/// The factor from light to picture that the last frame used.
-pub fn Renderer.exposure(r: Renderer) -> f32 needs { ichor.gpu.Gpu } {
-    let words: [u32; 4] = [0; 4]
+/// The factor from light to picture that the last frame used, and the light it took for white.
+pub fn Renderer.exposure(r: Renderer) -> (f32, math.Vec3) needs { ichor.gpu.Gpu } {
+    let words: [u32; 8] = [0; 8]
     ichor.gpu.Gpu.read(r.store.state, 0, mut words)
-    f32.from_bits(words[3])
+    (f32.from_bits(words[3]), math.Vec3.new(f32.from_bits(words[4]), f32.from_bits(words[5]), f32.from_bits(words[6])))
 }
 
 /// The picture as it is now: one word for each pixel, red in the lowest byte.

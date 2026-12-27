@@ -20,6 +20,8 @@ using namespace metal;
 #define TEXTURE texture2d<float, access::sample>
 #define IMAGE texture2d<float, access::write>
 #define IMAGE_RW texture2d<float, access::read_write>
+#define VOLUME texture3d<float, access::sample>
+#define VOLUME_OUT texture3d<float, access::write>
 #define ACCEL raytracing::instance_acceleration_structure
 
 struct Push { uint a, b, c, d; };
@@ -40,6 +42,8 @@ constexpr sampler s_clamp(filter::linear, mip_filter::linear, address::clamp_to_
 #define tex_aniso(t, uv, dx, dy) (t).sample(s_aniso, (uv), gradient2d((dx), (dy)))
 #define tex_clamp(t, uv) (t).sample(s_clamp, (uv), metal::level(0.0f))
 #define tex_clamp_lod(t, uv, l) (t).sample(s_clamp, (uv), metal::level(l))
+#define volume_repeat(t, uvw) (t).sample(s_repeat, (uvw), metal::level(0.0f))
+#define volume_write(t, p, v) (t).write((v), uint3(p))
 #define tex_size(t) float2((t).get_width(), (t).get_height())
 
 #define atomic_add(p, v) atomic_fetch_add_explicit((device atomic_uint*)&(p), (v), memory_order_relaxed)

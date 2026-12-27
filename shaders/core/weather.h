@@ -34,7 +34,7 @@ float3 fog_light(FRAME, float3 origin, float3 dir, float t, INOUT(uint) rng, OUT
     float turns = day ? 2.0f : 1.0f;
     if (sun) {
         float3 d = sun_sample(F, random2(rng));
-        if (trace_open(F, p, d, 1e6f)) light += float3(F.state[0].sun) * (turns * phase_mie(dot(dir, d), FOG_FORWARD));
+        if (trace_open(F, p, d, 1e6f)) light += sun_at(F, p) * (turns * phase_mie(dot(dir, d), FOG_FORWARD));
     }
 
     float total = 0.0f, best = 0.0f, far_ = 0.0f;
@@ -50,7 +50,7 @@ float3 fog_light(FRAME, float3 origin, float3 dir, float t, INOUT(uint) rng, OUT
         if (random(rng) * total < w) { best = target_; lamp = e; to = s.dir; far_ = s.distance; }
     }
     float keep = worth_a_ray(F, total * gone);
-    if (best > 0.0f && random(rng) < keep && trace_open(F, p, to, far_ * 0.999f)) light += tame(F, lamp * (total / (best * float(FOG_TRIES) * keep)));
+    if (best > 0.0f && random(rng) < keep && trace_open(F, p, to, far_ * 0.999f)) light += tame(F, lamp * (total / (best * float(FOG_TRIES) * keep) * 10.0f)) * 0.1f;
 
     // Light from all around, from the sky or out of the cache.
     if (sun) return light * gone;
@@ -59,7 +59,7 @@ float3 fog_light(FRAME, float3 origin, float3 dir, float t, INOUT(uint) rng, OUT
     Hit h;
     if (!trace_bounce(F, p, d, h)) light += sky_radiance(F, d) * turns;
     else {
-        Bounce b = rough_bounce(F, p, d, h);
+        Bounce b = rough_bounce(F, p + d * h.t, d, h);
         if (b.light == NO_LIGHT && cache_light(F, b.p, b.ng, 1e6f, rng, all, sunless)) light += b.white * all * turns;
     }
     return light * gone;

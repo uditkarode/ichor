@@ -82,6 +82,16 @@ pub fn Block.read_write(mut b: Block, name: str, t: ichor.gpu.Texture) {
     b.long(t.handle)
 }
 
+/// A volume for sampling, and one for writing.
+pub fn Block.volume(mut b: Block, name: str, t: ichor.gpu.Texture) {
+    b.field("VOLUME", name, 2)
+    b.long(t.handle)
+}
+pub fn Block.volume_out(mut b: Block, name: str, t: ichor.gpu.Texture) {
+    b.field("VOLUME_OUT", name, 2)
+    b.long(t.handle)
+}
+
 pub fn Block.accel(mut b: Block, name: str, a: ichor.gpu.Accel) {
     b.field("ACCEL", name, 2)
     b.long(a.handle)

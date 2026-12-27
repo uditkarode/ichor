@@ -320,7 +320,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let what = "a texture of ${desc.width}x${desc.height}"
         let format = image_format(desc.format, desc.storage)
         let out = d.result()
-        let info = d.put(ImageInfo { format, width: desc.width, height: desc.height, mips: desc.mips, usage: if desc.storage { IMAGE_READ | IMAGE_WRITE } else { IMAGE_READ } })
+        let info = d.put(ImageInfo { format, width: desc.width, height: desc.height, mips: desc.mips, depth: desc.depth, dimensions: if desc.depth > 1 { 2 } else { 1 }, usage: if desc.storage { IMAGE_READ | IMAGE_WRITE } else { IMAGE_READ } })
         check(Call.c4(s.calls.new_image, s.device, info, 0, out), what)?
         let image: u64 = load(out)
         let requirements = d.room(24, 8)
@@ -328,7 +328,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let .Some(memory) = s.allocate(mut d, requirements, [IN_CARD, 0]) else { fail failed(what, -2) }
         check(Call.c4(s.calls.bind_image, s.device, image, memory, 0), what)?
         let range = Range { mips: desc.mips }
-        check(Call.c4(s.calls.new_view, s.device, d.put(ViewInfo { image, format, range }), 0, out), what)?
+        check(Call.c4(s.calls.new_view, s.device, d.put(ViewInfo { image, format, range, dimensions: if desc.depth > 1 { 2 } else { 1 } }), 0, out), what)?
         let view_: u64 = load(out)
 
         let commands = s.uploads(mut d)
