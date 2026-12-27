@@ -182,6 +182,7 @@ priv fn open_session(scene: str, loose: str, count: u64, move settings: ichor.re
     let s = ichor.scene.load_gltf(scene)?
     let _ = s.settle_ground()
     let _ = s.light_lanterns()
+    let _ = s.light_spots()
     let _ = s.light_windows()
     let _ = s.loosen([x.clone() for x in loose.split(",")], LARGEST_LOOSE)
     let people = load_people(mut s, "assets/people", count)?
