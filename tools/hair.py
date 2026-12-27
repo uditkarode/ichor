@@ -335,7 +335,7 @@ def groom(s, style, change, rng):
     c = np.stack([img[s.pixels(s.uv[paints[:, k]])] for k in range(points)], 1)
     c = ndimage.uniform_filter1d(c, max(points // 3, 1), axis=1, mode="nearest")
     c = c * (rng.lognormal(0, 0.2, guides)[lock] * rng.lognormal(0, 0.15, wisps)[wisp] * rng.lognormal(0, 0.08, count))[:, None, None]
-    c = np.where((rng.random(count) < x.get("white", 0.0))[:, None, None], 0.5 * c + 0.22, c)
+    c = np.where((rng.random(count) < x.get("white", 0.0))[:, None, None], 0.5 * c + 0.15, c)
     below = np.clip(1.0 - layer, 0, 1)[:, None] * (1 - 0.4 * steps)
     c = c * (1 - x.get("deep", 0.4) * below - 0.25 * (1 - steps) ** 2)[..., None]
 
