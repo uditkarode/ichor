@@ -76,28 +76,35 @@ float3 leaf_place(FRAME, Instance i, uint instance, uint3 v, float2 bary) {
     return p * length(float3(i.x)) + dice4(hash1(instance)).xyz * 97.0f;
 }
 
-// The slope of threads, or of pores where `cloth` is zero. They belong to a place on a person in the pose in which they were
-// modeled, and move with it. `shade` is how much light the threads there get between their neighbors.
-float3 fine_slope(FRAME, uint3 v, float2 bary, float3 e1, float3 e2, uint cloth, OUT(float) shade) {
+// The slope of threads, or of pores where `cloth` is zero, for a pixel `wide` meters wide. They belong to a place on a person
+// in the pose in which they were modeled, and move with it. `shade` is how much light the threads there reflect, and `seen`
+// how much of the relief is large enough for the pixel.
+float3 fine_slope(FRAME, uint3 v, float2 bary, float3 e1, float3 e2, uint cloth, float wide, OUT(float) shade, OUT(float) seen) {
+    seen = cloth == 0u ? saturate(1.5f - wide * PORES * 0.8f) : saturate(1.6f - wide * (cloth == JERSEY ? 2.6f : 1.1f) / thread_width(cloth));
+    shade = 1.0f;
+    float flecks = cloth == 0u ? 0.0f : shown(0.004f, wide);
+    if (seen + flecks <= 0.0f) return float3(0.0f);
     if (v.x >= F.first_bent) v = uint3(F.bent[v.x - F.first_bent].from_, F.bent[v.y - F.first_bent].from_, F.bent[v.z - F.first_bent].from_);
     float3 p = F.positions[v.x], r1 = float3(F.positions[v.y]) - p, r2 = float3(F.positions[v.z]) - p, slope;
     p += r1 * bary.x + r2 * bary.y;
-    shade = 1.0f;
     if (cloth == 0u) slope = pores(p * PORES) * PORE_SLOPE;
     else {
         // Cloth is cut so that its threads run along the body and, always the same way, around it.
         float3 n = cross(r1, r2);
         bool top = abs(n.y) > max(abs(n.x), abs(n.z)), flank = abs(n.x) > abs(n.z);
-        float per = 1.0f / thread_width(cloth), round_ = (top ? false : flank ? n.x > 0.0f : n.z < 0.0f) ? -1.0f : 1.0f;
-        float2 q = (top ? p.xz : flank ? p.zy : p.xy) * float2(round_, 1.0f) * per;
+        float round_ = (top ? false : flank ? n.x > 0.0f : n.z < 0.0f) ? -1.0f : 1.0f;
+        float2 at = (top ? p.xz : flank ? p.zy : p.xy) * float2(round_, 1.0f), q = at / thread_width(cloth);
         float h = thread_height(cloth, q), step_ = 0.08f;
         float2 d = (h - float2(thread_height(cloth, q + float2(step_, 0.0f)), thread_height(cloth, q + float2(0.0f, step_)))) * (0.22f / step_);
         d.x *= round_;
         slope = top ? float3(d.x, 0.0f, d.y) : flank ? float3(0.0f, d.y, d.x) : float3(d, 0.0f);
-        shade = 0.55f + 0.9f * h;
+        shade = mix(1.0f, 0.55f + 0.9f * h, seen);
+        // Fibers take up dye unevenly, which shows as flecks along the yarn.
+        float4 a = noise4(float3(at.x * 620.0f, at.y * 130.0f, float(cloth))), b = noise4(float3(at.x * 210.0f, at.y * 40.0f, float(cloth) + 0.5f));
+        shade *= 1.0f + flecks * (0.55f * (a.x - 0.5f) + 0.35f * (b.x - 0.5f));
     }
     // The same mix of the triangle's edges as it is now.
-    float a = dot(r1, r1), b = dot(r1, r2), c = dot(r2, r2), x = dot(slope, r1), y = dot(slope, r2), k = 1.0f / max(a * c - b * b, 1e-20f);
+    float a = dot(r1, r1), b = dot(r1, r2), c = dot(r2, r2), x = dot(slope, r1), y = dot(slope, r2), k = seen / max(a * c - b * b, 1e-20f);
     return e1 * ((x * c - y * b) * k) + e2 * ((y * a - x * b) * k);
 }
 
@@ -210,13 +217,10 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     }
     s.wide = fp.width > 0.0f ? fp.width : max(length(fp.dx), length(fp.dy));
     if (skin > 0.5f || cloth != 0u) {
+        float shade, seen;
+        n = normalize(n + fine_slope(F, v, h.bary, e1, e2, cloth, s.wide, shade, seen));
+        s.diffuse *= shade;
         // What is too small for the pixel makes the surface rougher.
-        float seen = skin > 0.5f ? saturate(1.5f - s.wide * PORES * 0.8f) : saturate(1.6f - s.wide * (cloth == JERSEY ? 2.6f : 1.1f) / thread_width(cloth));
-        if (seen > 0.0f) {
-            float shade;
-            n = normalize(n + fine_slope(F, v, h.bary, e1, e2, cloth, shade) * seen);
-            s.diffuse *= mix(1.0f, shade, seen);
-        }
         rough = sqrt(sqrt(sq(sq(rough)) + sq(skin > 0.5f ? PORE_SLOPE * 0.16f : 0.2f) * (1.0f - seen)));
     }
     s.coat = m.coat;

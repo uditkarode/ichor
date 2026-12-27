@@ -2,7 +2,7 @@
 // Reflectance Profiles for Efficient Subsurface Scattering", give how far apart the two are.
 
 // How far light of each color gets in skin, in meters, after Jensen et al. 2001.
-#define SKIN_REACH (float3(3.67e-3f, 1.37e-3f, 0.68e-3f) * 1.3f)
+#define SKIN_REACH float3(3.67e-3f, 1.37e-3f, 0.68e-3f)
 
 // Where light enters, and how much of it leaves at the point that is seen.
 struct Entry { float3 p; float3 n; float3 weight; };
@@ -30,7 +30,7 @@ float3 smooth_normal(FRAME, Hit h) {
 }
 
 // The normal for light that goes into skin, which blurs the detail of the surface.
-float3 skin_normal(Surface s) { return normalize(mix(s.n, s.smooth_, 0.6f)); }
+float3 skin_normal(Surface s) { return normalize(mix(s.n, s.smooth_, 0.3f)); }
 
 // Picks a point where light enters that leaves at `s`. A pixel wider than the light's way does not need one.
 Entry skin_entry(FRAME, Surface s, float pixel, INOUT(uint) rng) {
