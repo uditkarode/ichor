@@ -1,7 +1,7 @@
 // Light along rays between surfaces.
 
-// A surface that light bounces off. `white` is what it gives back of the light on it, both layers taken as matte, and
-// `through` what it passes on of the light on its other side.
+// A surface that light bounces off. `white` is what it gives back of the light on it, both layers taken as matte, `diffuse`
+// the lower layer's part of that, and `through` what it passes on of the light on its other side.
 struct Bounce {
     float3 p;
     float3 ng, n;
@@ -12,7 +12,14 @@ struct Bounce {
     uint light;
 };
 
-float3 matte(float3 diffuse, float3 f0) { return min(diffuse + f0 * 0.8f, float3(0.95f)); }
+// Splits the light that a surface gives back between its layers.
+void set_layers(INOUT(Bounce) b, float3 diffuse, float3 f0, float roughness) {
+    float3 mirrored = specular_mean(f0, roughness);
+    b.f0 = f0;
+    b.roughness = roughness;
+    b.diffuse = diffuse * (1.0f - mirrored);
+    b.white = min(b.diffuse + mirrored, float3(0.95f));
+}
 
 // Leaves and thin cloth give back light from both sides.
 bool is_thin(Bounce s) { return max3(s.through) > 0.0f; }
@@ -45,11 +52,8 @@ Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
     if (dot(b.ng, dir) > 0.0f) b.ng = -b.ng;
     b.n = b.ng;
     float4 diffuse = unpack_color(f.diffuse);
-    b.diffuse = diffuse.rgb;
-    b.f0 = f0.rgb;
-    b.white = matte(b.diffuse, b.f0);
+    set_layers(b, diffuse.rgb, f0.rgb, f0.a);
     b.through = light_through(b.diffuse, uint(diffuse.a * 255.0f + 0.5f));
-    b.roughness = f0.a;
     b.glow = float3(0.0f);
     b.light = f.light;
     return b;
@@ -65,11 +69,9 @@ Bounce sharp_bounce(FRAME, float3 dir, Hit h, float cone) {
     b.p = s.p;
     b.ng = s.ng;
     b.n = s.n;
-    b.diffuse = s.diffuse;
-    b.f0 = max(s.f0, float3(0.04f * s.coat));
-    b.white = matte(s.diffuse, b.f0);
-    b.through = light_through(s.diffuse, s.flags);
-    b.roughness = s.roughness;
+    under_varnish(s.f0, s.roughness, s.coat, s.coat_roughness);
+    set_layers(b, s.diffuse, s.f0, s.roughness);
+    b.through = light_through(b.diffuse, s.flags);
     b.glow = s.emissive;
     b.light = s.light;
     return b;
@@ -97,9 +99,6 @@ float3 sun_shadowed(FRAME, float3 p, float3 n, float3 ng, INOUT(uint) rng) {
 // The chance to look whether light arrives, by how bright it would be in the picture. By day that spares most rays to lamps.
 float worth_a_ray(FRAME, float light) { return clamp(light * F.state[0].exposure * 50.0f, 0.05f, 1.0f); }
 
-// Where a ray to a point on a lamp ends: just before it, so that the front of a bulb is in the way of its back.
-float lamp_reach(float far_) { return max(far_ * 0.998f, far_ - 0.002f); }
-
 // Whether a surface gets light from a point on a lamp that was just picked for it.
 bool lamp_shows(FRAME, float3 p, float3 ng, float3 lamp) {
     float3 origin = offset_origin(p, dot(lamp - p, ng) > 0.0f ? ng : -ng), d = lamp - origin;
@@ -112,19 +111,23 @@ float3 lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng
     if (F.light_count == 0u) return float3(0.0f);
     float total = 0.0f, best = 0.0f;
     float3 light = float3(0.0f), lamp = p;
+    uint cell = lamp_cell(F, p, float3(random2(rng), random(rng))), slot = NO_HIT;
     for (int i = 0; i < tries; i++) {
-        float chance;
-        Light l = F.lights[pick_light(F, random(rng), chance)];
-        LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, chance);
+        LampPick x = pick_lamp(F, cell, (float(i) + random(rng)) / float(tries), random(rng));
+        Light l = F.lights[x.light];
+        LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, x.chance);
         float3 e = s.radiance * (saturate(dot(n, s.dir)) * INV_PI);
-        float target_ = luminance(e);
+        float target_ = luminance(e) * x.seen;
         if (s.pdf <= 0.0f || target_ <= 0.0f) continue;
         float w = target_ / s.pdf;
         total += w;
-        if (random(rng) * total < w) { best = target_; light = e; lamp = p + s.dir * s.distance; }
+        if (random(rng) * total < w) { best = target_; light = e; lamp = p + s.dir * s.distance; slot = x.slot; }
     }
     float keep = worth_a_ray(F, total / float(tries) * 0.5f);
-    if (best <= 0.0f || random(rng) > keep || !lamp_shows(F, p, ng, lamp)) return float3(0.0f);
+    if (best <= 0.0f || random(rng) > keep) return float3(0.0f);
+    bool arrives = lamp_shows(F, p, ng, lamp);
+    note_lamp(F, cell, slot, arrives);
+    if (!arrives) return float3(0.0f);
     return light * (total / (best * float(tries) * keep));
 }
 
@@ -154,7 +157,6 @@ struct Arrival {
     float light_pdf;
     // Whether the light depends little on the angle that it leaves at.
     bool matte;
-    bool thin;
     bool sky;
     // Whether the light still has to be found with `explore`, for a surface with this `white`. `sunny` is what it gives back
     // of light from the sun.
@@ -174,7 +176,7 @@ float3 tame(FRAME, float3 c) {
     return m > limit ? c * (limit / m) : c;
 }
 
-// Light at a surface that the cache does not know, the sun apart: a lamp, and a path that ends where the cache knows more.
+// Light at a surface that the cache has no entry for, the sun apart: a lamp, and a path that ends where the cache has one.
 // What the path meets counts for the light it gives back, since the lamps are asked for theirs at each surface.
 #define EXPLORE_BOUNCES 3
 float3 explore(FRAME, float3 p, float3 n, INOUT(uint) rng, OUT(float3) sun) {
@@ -196,14 +198,24 @@ float3 explore(FRAME, float3 p, float3 n, INOUT(uint) rng, OUT(float3) sun) {
     return light;
 }
 
-// The light that comes back along a ray that met `h` at `p`, or the sky. `cone` is the ray's spread. Of something thin that is
-// light from one side.
-#define FRONT 0u
-#define BACK 1u
-#define ANY_SIDE 2u
-Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sharp, uint side, INOUT(uint) rng) {
+// Light that a surface sends back along a ray of a mirror, with what is known of the light around it. Leaves and thin cloth get
+// it from both sides: an image this clear shows it when one of them is left to chance.
+float3 light_in_mirror(FRAME, Bounce s, float3 dir, float t, INOUT(uint) rng) {
+    float3 light = s.glow;
+    int sides = is_thin(s) ? 2 : 1;
+    for (int i = 0; i < sides; i++) {
+        if (i == 1) turn_over(s);
+        float3 all, sunless, sun;
+        if (cache_light(F, s.p, s.ng, t, rng, all, sunless)) sun = sun_shadowed(F, s.p, s.n, s.ng, rng);
+        else sunless = explore(F, s.p, s.ng, rng, sun);
+        light += sent_back(F, s, dir, sunless, sun);
+    }
+    return light;
+}
+
+// The light that comes back along a ray that met `h` at `p`, or the sky. `cone` is the ray's spread.
+Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sharp, INOUT(uint) rng) {
     Arrival a;
-    a.thin = false;
     a.light_pdf = 0.0f;
     a.glow = float3(0.0f);
     a.matte = true;
@@ -224,9 +236,7 @@ Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sh
     else s = rough_bounce(F, p, dir, h);
     a.p = s.p;
     a.n = s.ng;
-    a.thin = is_thin(s);
-    if (side == ANY_SIDE) pick_side(s, rng);
-    else if (side == BACK) turn_over(s);
+    pick_side(s, rng);
     a.lit = s.ng;
     if (s.light != NO_LIGHT) {
         Light l = F.lights[s.light];

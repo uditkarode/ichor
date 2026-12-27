@@ -72,18 +72,24 @@ Pane image_of(FRAME, Hit h, Surface s, float3 to, float3 weight, float roughness
     return w;
 }
 
+// The brightest light of a lamp that the denoiser gets, over the exposure. It takes the color out of anything brighter, and
+// makes small lamps dim.
+#define DENOISED_MOST 4.0f
+
 KERNEL_HOLES(primary) {
     uint rng = random_seed(px, F.frame, 11u), at = pixel_index(F, px);
     Ray r = camera_ray(F, px);
     Seen first = F.seen[at];
-    float3 through = float3(1.0f), base = float3(0.0f);
+    // `lamp` is what the denoiser does not get, which is laid over the clean picture.
+    float3 through = float3(1.0f), base = float3(0.0f), lamp = float3(0.0f);
     Pixel x;
     x.p = r.dir;
     x.t = -1.0f;
     x.ng = x.n = x.diffuse = x.f0 = 0u;
     float gone = 0.0f;
     float3 diffuse = float3(0.0f), specular = float3(0.0f), n = -r.dir;
-    float roughness = 1.0f, depth = 0.0f;
+    // `settled` is the share of a pixel that the denoiser leaves as it is.
+    float roughness = 1.0f, depth = 0.0f, settled = 0.0f;
     float2 before;
     // Whether something is there, and whether it is solid glass, for which `look_through_glass` does the rest.
     bool found = false, solid = false;
@@ -163,7 +169,10 @@ KERNEL_HOLES(primary) {
         bool joint = F.sun_illuminance.x > 0.0f && random(rng) >= relief_open(F, h, s, sun_sample(F, random2(rng)), rng);
         x.diffuse = pack_color(s.diffuse, float((((s.flags & ~MATERIAL_HAIR) | (hair ? MATERIAL_HAIR : 0u)) & PIXEL_FLAGS) | (moved ? PIXEL_MOVED : 0u) | ((s.flags & SURFACE_MATTE) != 0u ? PIXEL_MATTE : 0u) | (joint ? PIXEL_IN_JOINT : 0u)) / 255.0f);
         x.f0 = pack_color(s.f0, s.roughness);
-        base += through * s.emissive;
+        float3 glow = through * s.emissive;
+        float bright = max3(glow) * F.state[0].exposure;
+        if (F.own_denoiser == 0u && bright > DENOISED_MOST) lamp = glow * (1.0f - DENOISED_MOST / bright);
+        base += glow - lamp;
         if (is_mirror(F, x)) {
             Brdf m = whole_brdf(x, -r.dir);
             m.specular_chance = 1.0f;
@@ -181,6 +190,8 @@ KERNEL_HOLES(primary) {
             // that the exposure aims for.
             diffuse += s.emissive * (F.state[0].exposure / 0.18f);
             diffuse /= max(max3(diffuse), 1.0f);
+            // Light that is given off has no noise. The denoiser would blend small lamps, and smear a pattern that moves.
+            if ((s.flags & MATERIAL_RUNS) != 0u) settled = 1.0f;
         }
         break;
     }
@@ -208,7 +219,9 @@ KERNEL_HOLES(primary) {
     F.through[at] = pack_color(through, 0.0f);
     F.paths[at] = pack_path(no_path(), 0.0f);
     tex_write(F.specular_distance_out, px, float4(0.0f));
-    tex_write(F.shine_out, px, float4(0.0f));
+    // Two in alpha marks a lamp.
+    tex_write(F.shine_out, px, float4(lamp, max3(lamp) > 0.0f ? 2.0f : 0.0f));
+    if (max3(lamp) > 0.0f) tex_write(F.shine_motion_out, px, float4(before - now, 0.0f, 0.0f));
     if (found && !solid && paths_are_due(F, px, x, before - now)) list_add(F, LIST_PATHS, at);
     tex_write(F.base_out, px, float4(base, 1.0f));
     tex_write(F.depth_out, px, float4(depth));
@@ -216,7 +229,7 @@ KERNEL_HOLES(primary) {
     tex_write(F.normal_out, px, float4(n, 0.0f));
     // MetalFX leaves blotches on surfaces whose roughness is close to one.
     tex_write(F.roughness_out, px, float4(F.own_denoiser == 0u && found ? min(roughness, 0.5f) : roughness));
-    tex_write(F.settled_out, px, float4(0.0f));
+    tex_write(F.settled_out, px, float4(settled));
     tex_write(F.diffuse_out, px, float4(diffuse * through, 1.0f));
     tex_write(F.specular_out, px, float4(specular * through, 1.0f));
 }
@@ -266,6 +279,30 @@ float2 mirrored_motion(FRAME, uint2 px, Pane w, bool sky, float3 q, float3 q_bef
     return place_before(F, float4(at, 1.0f)) - (float2(px) + 0.5f + F.jitter) / F.size;
 }
 
+// What mirrors the image `w`, for lamps.
+Gloss gloss_of(FRAME, uint at, Pane w, float rough) {
+    Gloss g;
+    g.p = w.p;
+    float t = length(F.camera_position - g.p);
+    g.v = (F.camera_position - g.p) / t;
+    // Normals that are spread evenly over a pixel of the full picture, as a bell curve that is as wide.
+    float width = t * F.pixel_angle * F.size.y / F.size_out.y;
+    float own = sq(max(sq(rough), VARNISH_ALPHA)), all_ = own + sq(bent_within(F, w.instance, w.primitive, width)) / 6.0f;
+    g.alpha = min(sqrt(all_), 0.3f);
+    g.rough = own / all_;
+    if ((w.tag & PANE_COAT) == 0u) {
+        g.n = unpack_direction(F.pixels[at].n);
+        return g;
+    }
+    // Varnish is flat over the bumps of what it covers.
+    Instance i = F.instances[w.instance];
+    uint3 v = triangle_vertices(F, i, w.primitive);
+    float2 b = w.bary;
+    g.n = normalize(instance_normal(i, unpack_direction(F.vertices[v.x].normal) * (1.0f - b.x - b.y) + unpack_direction(F.vertices[v.y].normal) * b.x + unpack_direction(F.vertices[v.z].normal) * b.y));
+    if (dot(g.n, g.v) < 0.0f) g.n = -g.n;
+    return g;
+}
+
 // Finds the light of the mirror images in the list `push.a`.
 KERNEL_LINE_HOLES(reflect_panes) {
     if (px.x >= F.lists[push.a].count) return;
@@ -282,52 +319,49 @@ KERNEL_LINE_HOLES(reflect_panes) {
     Hit h;
     // Mirrors show leaves and letters with their true outline.
     bool sky = !trace_closest(F, holes, r, MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES | MASK_DECAL, h);
-    Arrival a;
-    float3 sides = float3(0.0f);
-    for (uint side = FRONT; side <= BACK; side++) {
-        a = arrive(F, sky, float3(w.p) + dir * (sky ? 0.0f : h.t), dir, h, max(rough * rough * 0.5f, F.pixel_angle), true, side, rng);
-        if (a.open) {
-            float3 sun, rest = explore(F, a.p, a.lit, rng, sun);
-            a.light = a.white * rest + a.sunny * sun;
-        }
-        sides += a.light;
-        if (!a.thin) break;
-    }
-    a.light = sides;
-    if (sky && (w.tag & PANE_SUN) != 0u) a.light = sky_seen(F, dir);
     uint2 to = index_pixel(F, at);
-    if (a.light_pdf > 0.0f && (w.tag & (PANE_SURFACE | PANE_COAT)) == PANE_SURFACE) {
-        // `lamps_in_mirror` finds the same lamps in another way, and each way counts by how likely it is.
-        Pixel x = F.pixels[at];
-        float3 v = normalize(F.camera_position - float3(x.p));
-        Brdf m = whole_brdf(x, v);
-        m.specular_chance = 1.0f;
-        float pdf;
-        brdf_eval_layer(m, v, dir, true, pdf);
-        a.glow *= pdf / max(pdf + float(light_tries(F)) * a.light_pdf * a.t * a.t / max(abs(dot(a.n, dir)), 1e-4f), 1e-9f);
+    float3 light, lamps = float3(0.0f);
+    bool surface = (w.tag & PANE_SURFACE) != 0u, aims = surface && aims_at_lamps(F);
+    float by_chance = 1.0f;
+    if (aims) {
+        Gloss g = gloss_of(F, at, w, rough);
+        uint met = sky ? NO_LIGHT : F.instances[h.instance].first_light;
+        if (met != NO_LIGHT) met += h.primitive;
+        LampLight l = aim_at_lamp(F, g, met, dir, h.t, rng);
+        by_chance = l.by_chance;
+        lamps = l.light * float3(w.weight);
+        float keep = worth_a_ray(F, luminance(lamps));
+        if (!(max3(lamps) > 0.0f) || random(rng) > keep || !trace_open(F, offset_origin(g.p, g.n), l.dir, l.reach)) lamps = float3(0.0f);
+        lamps = finite_or_zero(tame(F, lamps / keep));
     }
-    if ((w.tag & PANE_SURFACE) != 0u && rough < 0.2f && near_vessel(F, r.origin)) {
+    Hit glass;
+    r.t_max = sky ? 1.0f : min(h.t, 1.0f);
+    if (surface && rough < 0.2f && near_vessel(F, r.origin) && trace_solid(F, r, MASK_GLASS, glass)) {
         // Bottles and glasses are seen in the table that they stand on.
-        Hit glass;
-        r.t_max = min(a.t, 1.0f);
-        if (trace_solid(F, r, MASK_GLASS, glass)) {
-            r.t_max = 1e6f;
-            a.light = look_along(F, holes, r, glass, MASK_SOLID | MASK_PROXY | MASK_SELF, length(r.origin - F.camera_position), false, rng).light;
-            a.glow = float3(0.0f);
-            a.t = glass.t;
-            a.p = r.origin + dir * glass.t;
-            h = glass;
-            sky = false;
-        }
+        r.t_max = 1e6f;
+        light = look_along(F, holes, r, glass, MASK_SOLID | MASK_PROXY | MASK_SELF, length(r.origin - F.camera_position), false, rng).light;
+        h = glass;
+        sky = false;
+    } else if (sky) {
+        light = (w.tag & PANE_SUN) != 0u ? sky_seen(F, dir) : sky_radiance(F, dir);
+    } else {
+        Bounce s = sharp_bounce(F, dir, h, max(rough * rough * 0.5f, F.pixel_angle));
+        s.glow *= by_chance;
+        light = light_in_mirror(F, s, dir, h.t, rng);
     }
-    float3 light = finite_or_zero(tame(F, (a.light + a.glow) * float3(w.weight)));
-    if (first && F.own_denoiser == 0u && rough < SHINE_ROUGHNESS) {
-        float2 motion = mirrored_motion(F, to, w, sky, sky ? dir : a.p, sky ? dir : place_of_hit_before(F, h, a.p));
-        tex_write(F.shine_out, to, float4(light, 1.0f));
-        tex_write(F.shine_motion_out, to, float4(motion, 0.0f, 0.0f));
-        return;
-    }
-    if (first && (w.tag & PANE_SURFACE) != 0u) tex_write(F.specular_distance_out, to, float4(min(a.t, 60000.0f)));
+    light = finite_or_zero(tame(F, light * float3(w.weight)));
+    bool image = rough < SHINE_ROUGHNESS;
+    if (first && F.own_denoiser == 0u && (image || aims)) {
+        // Lamps are small and bright in a mirror, and stay sharp apart from other light. On a surface that is too rough for a
+        // mirror image they are glints on its bumps, which move along with it.
+        float3 p = float3(w.p) + dir * h.t;
+        float2 motion = image ? mirrored_motion(F, to, w, sky, sky ? dir : p, sky ? dir : place_of_hit_before(F, h, p)) : tex_read(F.motion, to).xy;
+        float4 lamp = tex_read(F.shine_both, to);
+        tex_write(F.shine_both, to, float4(lamp.rgb + (image ? light + lamps : lamps), max(lamp.a, 1.0f)));
+        if (lamp.a == 0.0f) tex_write(F.shine_motion_out, to, float4(motion, 0.0f, 0.0f));
+        if (image) return;
+    } else light += lamps;
+    if (first && (w.tag & PANE_SURFACE) != 0u) tex_write(F.specular_distance_out, to, float4(sky ? 60000.0f : h.t));
     tex_write(F.base_both, to, tex_read(F.base_both, to) + float4(light, 0.0f));
 }
 

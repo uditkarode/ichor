@@ -4,8 +4,8 @@
 // A path is moved to another pixel by connecting that pixel's surface to the path's first hit. Direct light, light from
 // further bounces and the sky all travel as such paths.
 
-// How many lamps each pixel considers. In the sun they hardly count.
-int light_tries(FRAME) { return F.state[0].exposure < 0.1f ? 2 : 8; }
+// How many lamps each pixel considers.
+int light_tries(FRAME) { return lamps_matter(F) ? 8 : 2; }
 #define MIN_CONNECT_ROUGHNESS 0.25f
 
 uint pixel_flags(Pixel x) { return x.diffuse >> 24; }
@@ -17,8 +17,8 @@ Brdf whole_brdf(Pixel x, float3 v) {
     return make_brdf(n, (flags & (MATERIAL_SKIN | MATERIAL_HAIR)) != 0u ? unpack_direction(x.ng) : n, v, pixel_diffuse(x), f.rgb, f.a, flags, (flags & PIXEL_MATTE) != 0u);
 }
 float pixel_roughness(Pixel x) { return float(x.f0 >> 24) / 255.0f; }
-// Smooth surfaces show what they mirror with a ray of its own in each frame, as panes of glass do. A path that is moved
-// could not show it, and a path that picks between both layers brings noise.
+// Smooth surfaces show what they mirror with a ray of its own in each frame, as panes of glass do. The image then
+// belongs to this pixel and has no noise from a choice between both layers.
 // Water that rain ruffles is too rough for that: one ray would miss most of the lamps in it.
 bool is_mirror(FRAME, Pixel x) { return pixel_roughness(x) < (F.rain > 0.0f ? 0.1f : MIN_CONNECT_ROUGHNESS) && (pixel_flags(x) & (MATERIAL_SKIN | MATERIAL_HAIR)) == 0u; }
 // Below this roughness what a surface mirrors is a clear image, which `passes/shine.h` puts together.

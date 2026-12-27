@@ -21,6 +21,7 @@ from PIL import Image, ImageDraw
 from scipy import ndimage, sparse
 from scipy.sparse.csgraph import connected_components, dijkstra
 
+import hair
 import props
 from pack import Gltf, put, tangents, to_dds
 
@@ -84,7 +85,7 @@ def without_floor(s):
     shoes = ndimage.binary_erosion(ndimage.binary_fill_holes(ndimage.binary_closing(shoes, iterations=6)), iterations=1)
     keep = (s.pos[s.tris][:, :, 1].max(1) > 0.02) | shoes[at[:, 0], at[:, 1]]
     s.tris, s.corners = s.tris[keep], s.corners[keep]
-    # Whatever hangs on nothing now goes as well.
+    # Small pieces that this cut off go as well.
     n = len(s.pos)
     pairs = np.concatenate([s.tris[:, [0, 1]], s.tris[:, [1, 2]]])
     _, piece = connected_components(sparse.coo_matrix((np.ones(len(pairs)), pairs.T), (n, n)), False)
@@ -307,10 +308,38 @@ def unlit(picture, light):
     return props.picture(c * (0.8 * lum**-0.15)[..., None], True)
 
 
+def normal_map(relief, pos, tris, uv, corners):
+    """The normal map, with green up, that a relief of tools/scan_maps.py is in a layout. `pos` stands as it was scanned."""
+    key, back = np.unique(np.stack([tris.ravel(), corners.ravel()], 1), axis=0, return_inverse=True)
+    faces, n = back.reshape(-1, 3), props.normals(pos, tris)[key[:, 0]]
+    along = tangents(pos[key[:, 0]], n, uv[key[:, 1]], faces)[faces].mean(1)
+    out = props.unit(n[faces].mean(1))
+    x = props.unit(along[:, :3] - out * np.sum(along[:, :3] * out, 1, keepdims=True))
+    y = np.cross(out, x) * np.where(along[:, 3:] < 0, -1, 1)
+    face = drawn(uv, corners, relief.width, range(len(tris)))
+    at = face >= 0
+    lean, ids = np.asarray(relief)[at].astype(np.float32) / 127.5 - 1, face[at]
+    slope = np.zeros((*face.shape, 3), np.float32)
+    slope[at] = props.unit(np.stack([np.sum(lean * x[ids], 1), np.sum(lean * y[ids], 1), np.ones(len(ids))], 1))
+    near = ndimage.distance_transform_edt(~at, return_distances=False, return_indices=True)
+    return props.picture(slope[near[0], near[1]] * 0.5 + 0.5)
+
+
 def with_darks(picture):
     """Black is too black in the pictures. Even black cloth gives back about three hundredths of the light."""
     a = props.linear(picture)
     return props.picture(a + 0.01 * (1 - a), True)
+
+
+def tanned(picture, mask):
+    """The picture with skin as dark and as warm as in photos of people in the evening sun. The scanner's soft light from all
+    sides makes skin paler than it is, light skin more so than dark skin."""
+    a, bare = props.linear(picture), np.asarray(mask.resize(picture.size, Image.BICUBIC))[..., 0].astype(np.float32) / 255
+    if not (bare > 0.9).any():
+        return picture
+    light = np.median(a[bare > 0.9], 0) @ [0.2126, 0.7152, 0.0722]
+    tone = 0.56 * (light / 0.39) ** -0.2 * np.array([1, 0.85, 0.97], np.float32)
+    return props.picture(a * (1 + bare[..., None] * (tone - 1)), True)
 
 
 def make(name):
@@ -319,6 +348,8 @@ def make(name):
     if light:
         picture = unlit(picture, light)
     picture = with_darks(picture)
+    if mask:
+        picture = tanned(picture, mask)
     if gloss is None:
         bare = skin(picture.resize((WIDE // 4, WIDE // 4), Image.LANCZOS))
         shine = np.full_like(bare, 0.1)
@@ -361,6 +392,8 @@ def make(name):
         "material": 0,
     }]}]
     g.save(to / f"{name}.gltf")
+    if name in hair.SCANS:
+        hair.grow_scan(to / f"{name}.gltf")
     return f"{name}: {len(part.tris)} triangles, {part.pos[:, 1].max():.2f} m high, mean color {np.round(props.linear(picture).mean((0, 1)), 3)}"
 
 

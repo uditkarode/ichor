@@ -4,7 +4,8 @@
 # ///
 """Builds a sidewalk café in the Rue Saint-Honoré in Paris on an autumn afternoon, in assets/honore.
 
-Run it with: uv run tools/honore.py, after tools/people.py and tools/props.py
+Run it with: uv run tools/honore.py, after tools/people.py, tools/props.py, tools/scan_maps.py and tools/scans.py
+It makes the guests with tools/seated.py.
 Then: build/ichor serve scene=assets/honore/honore.gltf size=1620x1080
 
 Places are in meters. The street runs along -z, x goes to the right and y up. The camera is above the origin. The front of
@@ -16,10 +17,13 @@ import sys
 
 import numpy as np
 
+import chairs
 import glassware
 import honore_night
 import honore_people
 import honore_textures
+import pharmacy
+import seats
 from honore_people import EYE, FOV, PITCH, ROLL, YAW
 from honore_textures import BAY, FIRST, OPEN
 from pack import Gltf, tangents
@@ -30,7 +34,7 @@ OUT = ROOT / "assets/honore"
 
 # The start of a session. The sun is that of 30 October 2016 at 14:51 in Paris, clockwise from the street.
 SETTINGS = {
-    "sun.height": 20.6, "sun.heading": 278.7, "clouds": 0.0, "wind": 5.0, "haze": 1.5, "fog": 0.00004,
+    "sun.height": 20.6, "sun.heading": 278.7, "clouds": 0.0, "wind": 5.0, "haze": 1.5, "fog": 0.00012,
     "aperture": 12.2, "focus": 3.4, "shutter": 0.004,
     "exposure": -0.46, "local": 0.0, "balance": 0.7,
 }
@@ -44,7 +48,7 @@ s = np.sin(np.radians(-2.66))
 c = np.cos(np.radians(-2.66))
 # Along the front of the café, away from the camera, and out of it towards the street.
 CAFE = Frame((2.45, 0, 0), (s, 0, -c), (-c, 0, -s))
-MATERIALS = honore_night.materials(honore_textures.MATERIALS)
+MATERIALS = honore_night.materials(honore_textures.MATERIALS | chairs.MATERIALS | pharmacy.MATERIALS)
 
 
 def bag():
@@ -157,7 +161,7 @@ def wall(b, f, a, h, holes, o=0.0, material="stone"):
 
 def shop_pane(b, f, a, o, near):
     """The window of a shop, with a bar across it."""
-    glazing(b, f, a, (0.35, 2.75), o, 0.0008, 0.0002, fine=near)
+    glazing(b, f, a, (0.35, 2.75), o, 0.0008, 0.00005, fine=near)
     b.box("display", f, a, (0.35, 2.75), (o - 0.05, o - 0.04), skip="aAhHo")
     b.box("black", f, a, (2.02, 2.08), (o - 0.02, o + 0.03), skip="aAo")
 
@@ -166,9 +170,9 @@ def shop_pane(b, f, a, o, near):
 SHOP_TOP, SLAB, STRING, SLAB2, CORNICE = 5.72, 6.52, 11.37, 14.9, 17.1
 
 
-def bay(b, f, a, rng, near=True, opening=OPEN / 2, shop_at=None, wide=0.60, shop="film", door=False, before=0.0, miter=(0.0, 0.0), turned=0.0):
+def bay(b, f, a, rng, near=True, opening=OPEN / 2, shop_at=None, wide=0.60, shop="film", door=False, before=0.0, miter=(0.0, 0.0), turned=0.0, close=False):
     """One bay of the long house, `a` from its start to its end. What stands out begins `before` it, and `miter` is for
-    corners as in `Bag.profile`. With `turned` the pane of the shop stands across the opening, and comes this much nearer for
+    corners as in `Bag.profile`. The brackets of its balconies are fewer and wider if it is not `close`. With `turned` the pane of the shop stands across the opening, and comes this much nearer for
     each meter that it goes in."""
     a0, a1 = a
     whole = (a0 - before, a1)
@@ -205,13 +209,14 @@ def bay(b, f, a, rng, near=True, opening=OPEN / 2, shop_at=None, wide=0.60, shop
     # The balcony on its corbels.
     b.profile("stone", f, [(5.80, -0.05), (5.90, 0.03), (5.95, 0.05), (6.0, 0.05)], whole, miter=miter)
     b.box("soot", f, (a0, a1), (6.0, 6.52), (-0.1, 0.0), skip="oaAhH")
-    b.box("soot", f, (a0, a1), (6.50, 6.515), (0.0, 0.62), skip="oaAH")
-    n = round((a1 - a0) / 0.47)
+    b.box("soot", f, (a0, a1), (6.50, 6.515), (0.0, 0.70), skip="oaAH")
+    n = round((a1 - a0) / (0.47 if close else 0.94))
+    half = 0.095 if close else 0.19
     for k in range(n):
         x = a0 + (a1 - a0) * (k + 0.5) / n
-        corbel = [(5.90, 0.0), (5.91, 0.13), (5.97, 0.2), (6.06, 0.23), (6.13, 0.24), (6.17, 0.32), (6.24, 0.45), (6.33, 0.54), (6.42, 0.58), (6.42, 0.0)]
-        b.profile("corbel", f, corbel, (x - 0.095, x + 0.095), caps=True)
-        b.box("corbel", f, (x - 0.12, x + 0.12), (6.42, 6.52), (0, 0.63), skip="oH")
+        bracket = [(6.06, 0.0), (6.07, 0.11), (6.11, 0.17), (6.18, 0.20), (6.24, 0.27), (6.30, 0.37), (6.36, 0.44), (6.42, 0.47), (6.42, 0.0)]
+        b.profile("corbel", f, bracket, (x - half, x + half), caps=True)
+        b.box("corbel", f, (x - half - 0.025, x + half + 0.025), (6.42, 6.505), (0, 0.51), skip="oH")
     b.profile("ledge", f, [(6.52, 0.0), (6.52, 0.72), (6.57, 0.74), (6.6, 0.8), (6.70, 0.82)], whole, miter=miter)
     b.profile("lead", f, [(6.70, 0.835), (6.74, 0.835), (6.74, 0.0)], whole, miter=miter)
     rail(b, f, ends(0.74), 6.74, 0.74, every=0.125 if near else 0.25, both=miter[1] > 0)
@@ -230,10 +235,11 @@ def bay(b, f, a, rng, near=True, opening=OPEN / 2, shop_at=None, wide=0.60, shop
     surround(b, f, (w0, w1), (11.42, 13.77), 0.15)
     # The cornice below the upper balcony, with its teeth.
     b.profile("stone", f, [(14.06, 0.0), (14.13, 0.05), (14.22, 0.08), (14.26, 0.12), (14.64, 0.12)], whole, miter=miter)
-    n = round((a1 - a0) / 0.19)
+    n = round((a1 - a0) / (0.25 if close else 0.5))
+    half = 0.065 if close else 0.13
     for k in range(n):
         x = a0 + (a1 - a0) * (k + 0.5) / n
-        b.box("trim", f, (x - 0.052, x + 0.052), (14.40, 14.66), (0.1, 0.40), skip="oH")
+        b.box("corbel", f, (x - half, x + half), (14.44, 14.66), (0.1, 0.36), skip="oH")
     b.profile("ledge", f, [(14.64, 0.0), (14.64, 0.48), (14.70, 0.5), (14.74, 0.57), (14.86, 0.6)], whole, miter=miter)
     b.profile("lead", f, [(14.86, 0.61), (14.9, 0.61), (14.9, 0.0)], whole, miter=miter)
     rail(b, f, ends(0.52), 14.95, 0.52, every=0.125 if near else 0.25, both=miter[1] > 0)
@@ -285,7 +291,7 @@ def long_house(b):
     turn = (0.447, 0.382)
     for k in range(len(honore_textures.BAYS)):
         one = Bag()
-        bay(one, f, (first + k * BAY, first + (k + 1) * BAY), rng, near=k < 14, shop="film_ochre" if k == 0 else "film", door=k % 2 == 1 and k < 12, turned={0: 0.802, 2: 0.766}.get(k, 0.0), before=0.0 if k else first, miter=(0.0 if k else turn[0], 0.0))
+        bay(one, f, (first + k * BAY, first + (k + 1) * BAY), rng, near=k < 14, close=k < 5, shop="film_ochre" if k == 0 else "film", door=k % 2 == 1 and k < 12, turned={0: 0.802, 2: 0.766}.get(k, 0.0), before=0.0 if k else first, miter=(0.0 if k else turn[0], 0.0))
         b.take(one, names={"stone": "stone_near"} if k < 8 else {})
     end = first + len(honore_textures.BAYS) * BAY
     b.box("stone", f, (end, end + 0.4), (0, 17.5), (-6, 0.05), skip="oh")
@@ -299,7 +305,7 @@ def long_house(b):
     if g.out[0] < 0:
         g.out = -g.out
     one = Bag()
-    bay(one, g, (0.0, 4.6), rng, opening=1.075, shop_at=2.055, wide=0.63, shop="shutter", miter=turn)
+    bay(one, g, (0.0, 4.6), rng, close=True, opening=1.075, shop_at=2.055, wide=0.63, shop="shutter", miter=turn)
     # Lamps on the ceiling of an office on the first floor, between the two panes of its window.
     for a, wide, h in ((1.87, 0.37, 9.04), (1.87, 0.37, 8.67), (2.36, 0.12, 8.67), (2.50, 0.38, 8.08), (1.87, 0.37, 7.84), (2.36, 0.52, 7.80), (1.87, 0.37, 7.71), (2.36, 0.52, 7.67), (2.60, 0.28, 7.12)):
         one.box("tubelight", g, (a, a + wide), (h, h + 0.018), (-0.29, -0.28), skip="aAhHo")
@@ -461,18 +467,19 @@ def other_houses(b):
     side = Frame((2.45, 0, 14.0), CAFE.along, CAFE.out)
     right = lambda z, x: Frame((x, 0, z), (0, 0, -1), (-1, 0, 0))
     plain_house(b, right(-44.0, -0.42), 29.0, 6, rng, stone="stone_sun", height=3.4, glass=True)
-    # A sunny front for the shop windows that look this way. They see it from so far to the side that its bays have to be wide.
+    # A sunny front that the shop windows facing this way mirror. They show it from so far to the side that its bays have to be
+    # wide.
     start, end = np.array([176.0, 0, 107.0]), np.array([35.6, 0, -1.9])
     way = unit(end - start)
     arcade_house(b, start, np.degrees(np.arctan2(way[0], -way[2])) % 360, np.linalg.norm(end - start), size=0.8, width=11.5, depth=1.5, open_=0.41, rise=1.3, stone="stone_front")
     arcade_house(b, (-0.42, 0, -74.0), 0.0, 100.0, size=1.4, glass=True)
     # The upper floors of the houses next to the café, which the windows at the cut corner mirror: one with a dark roof, and a
-    # higher one behind it. The shop at the corner looks at the sunny front through the gap below them.
+    # higher one behind it. The shop at the corner mirrors the sunny front through the gap below them.
     arcade_house(b, (0.2, 6.5, -13.6), 0.0, 30.0, size=0.38, depth=1.5, glass=True, stone="stone_dim")
     b.profile("slate", right(-13.6, 0.2), [(12.3, 0.1), (15.3, -1.4)], (0, 30.0))
     arcade_house(b, (3.5, 14.5, -13.6), 0.0, 30.0, size=0.55, depth=1.5, glass=True, stone="stone_mild")
     b.box("stone_sun", right(-34.0, 0.2), (0, 9.6), (0, 6.5), (-1.2, 0))
-    # The windows of the parked cars look at the shop next to the café.
+    # The windows of the parked cars mirror the shop next to the café.
     shop, w = right(-13.6, 0.2), 5.4
     wall(b, shop, (0, w), (0, 6.5), [(0.4, 2.55, 0, 3.6), (2.85, 5.0, 0, 3.6), (0.95, 2.0, 4.1, 6.3), (3.4, 4.45, 4.1, 6.3)], material="stone_sun")
     b.box("stone_sun", shop, (w - 0.02, w), (0, 6.5), (-1.2, 0), skip="ahH")
@@ -534,8 +541,8 @@ def profile(b, f, a, h, o, skip="hH"):
     (a0, a1), (o0, o1) = a, o
     m = a0 + 0.36 * (a1 - a0)
     b.box("black", f, (a0 + 0.004, a1 - 0.004), h, (o0, o1 - 0.009), skip=skip + "aAo")
-    for x0, x1 in ((a0, m - 0.003), (m + 0.003, a1)):
-        b.box("frame", f, (x0, x1), h, o, edge=0.0025, skip=skip)
+    for x0, x1 in ((a0, m - 0.0005), (m + 0.0005, a1)):
+        b.box("frame", f, (x0, x1), h, o, edge=0.0015, skip=skip)
 
 
 def cafe_front(b):
@@ -574,7 +581,7 @@ def cafe_front(b):
     # The edge of the wall beside the camera, which the sun catches, and leaves of the door that are folded up behind it.
     b.box("frame", f, (3.135, 3.163), (0, top), (-0.3, 0.096), edge=0.004, skip="hH")
     b.tube("drainpipe", [f.at(3.06, 0, 0.055), f.at(3.06, 3.4, 0.055)], 0.03, 20)
-    b.box("frame", f, (3.3035, 3.312), (0, top), (-0.3, 0.165), edge=0.002, skip="hH")
+    b.box("frame", f, (3.3035, 3.3155), (0, top), (-0.3, 0.165), edge=0.002, skip="hH")
     b.box("panel", f, (3.3005, 3.3045), (0, top), (-0.3, 0.162), skip="hH")
     for o0, o1 in ((-0.02, 0.03), (0.034, 0.084), (0.088, 0.119), (0.123, 0.157)):
         b.box("panel", f, (3.297, 3.3005), (0, top), (o0, o1), skip="hH")
@@ -621,7 +628,7 @@ def awning(b):
     b.sheet("canvas_lining", f.at(a, 3.38 - 0.52 * v, bar[1] + 0.032 + wave(a, v)))
     for x in np.arange(a1 - 0.1, a0 + 2.4, -2.45):
         i, j = np.linspace(x, x - 2.3, 60)[None], np.linspace(0.06, 0.96, 12)[:, None]
-        b.sheet("print_hem", f.at(i, 3.38 - 0.52 * j, bar[1] + 0.038 + wave(i, j)), grid01(12, 60))
+        b.sheet("hem_front", f.at(i, 3.38 - 0.52 * j, bar[1] + 0.038 + wave(i, j)), grid01(12, 60))
     b.tube("canvas_tube", f.at(np.linspace(a0, a1, 60), 3.43, bar[1] + 0.02), 0.045, 14)
     # The ceiling between the canvas and the house, which lets no light through.
     b.box("ceiling", f, (a0, a1), (3.87, 3.9), (0.0, 1.02), skip="aA")
@@ -646,19 +653,21 @@ def awning(b):
         b.tube("black", [q - (0, 0.045, 0), q + (0, 0.045, 0)], 0.043, 16)
     # The flank of the neighbor's awning, with its own hem.
     e = Frame(f.at(9.72, 0, 0), f.out, -f.along)
-    nx, ny = 90, 40
+    nx, ny = 280, 60
     x = np.linspace(-0.05, 2.72, nx)[None]
     y = np.linspace(0, 1, ny)[:, None]
     top = 3.0 + (2.72 - x) * 0.74
     low = 2.53
-    z = 0.02 * np.sin(x * 2.2) * np.sin(np.pi * y) + 0.006 * np.sin(x * 26 + 5 * y) * (1 - y) ** 2
+    # Puckers where it is sewn to the frame above and to its hem below.
+    pucker = lambda x, up, down: 0.0035 * np.sin(x * 71 + 2.5 * np.sin(x * 9)) * np.exp(-up / 0.10) + 0.003 * np.sin(x * 88 + 3 * np.sin(x * 7)) * np.exp(-down / 0.12)
+    z = 0.02 * np.sin(x * 2.2) * np.sin(np.pi * y) + 0.006 * np.sin(x * 26 + 5 * y) * (1 - y) ** 2 + pucker(x, (top - low) * (1 - y), (top - low) * y)
     b.sheet("canvas_flank", e.at(x, low + (top - low) * y, z))
     j = np.linspace(0, 0.5, 20)[:, None]
     i = np.linspace(0.0, 2.72, nx)[None]
     y2 = j * 1.87 / (3.0 + (2.72 - i) * 0.74 - low)
-    b.sheet("print_flank", e.at(i, low + j * 1.87, 0.02 * np.sin(i * 2.2) * np.sin(np.pi * y2) + 0.006 * np.sin(i * 26 + 5 * y2) * (1 - y2) ** 2 - 0.003), np.stack(np.broadcast_arrays(i / 2.72, 1 - j), 2))
-    hang = lambda x, y: 0.02 * (1 - y) * np.sin(x * 9) + 0.006 * np.sin(x * 23) * (1 - y) + 0.02
-    b.sheet("canvas_flank", e.at(x, 2.24 + 0.31 * y, hang(x, y)))
+    b.sheet("print_flank", e.at(i, low + j * 1.87, 0.02 * np.sin(i * 2.2) * np.sin(np.pi * y2) + 0.006 * np.sin(i * 26 + 5 * y2) * (1 - y2) ** 2 + pucker(i, 9.0, j * 1.87) - 0.004), np.stack(np.broadcast_arrays(i / 2.72, 1 - j), 2))
+    hang = lambda x, y: 0.028 * (1 - y) * np.sin(x * 9) + 0.010 * np.sin(x * 23) * (1 - y) + 0.02 + 0.003 * np.sin(x * 76 + 2 * np.sin(x * 8)) * y ** 2
+    b.sheet("canvas_flank", e.at(x, 2.24 + 0.31 * y + 0.006 * np.sin(x * 9 + 1) * (1 - y), hang(x, y)))
     i, j = np.linspace(0.25, 2.3, 60)[None], np.linspace(0.04, 0.96, 10)[:, None]
     b.sheet("print_hem", e.at(i, 2.24 + 0.31 * j, hang(i, j) - 0.003), np.stack(np.broadcast_arrays((i - 0.25) / 2.05, 1 - (j - 0.04) / 0.92), 2))
     b.box("roller", e, (-0.05, 2.73), (2.5, 2.56), (-0.02, 0.03), edge=0.01)
@@ -756,19 +765,8 @@ def terrace(b):
     b.take(lectern, m, (0.31, 1.24, -9.0))
     b.tube("black", [(0.33, 0, -9.0), (0.33, 1.22, -9.0)], 0.022, 12)
     b.turned("black", [(0.0, 0.0), (0.2, 0.0), (0.2, 0.02), (0.0, 0.03)], (0.33, 0, -9.0), 24)
-    # The green cross of a pharmacy, and the arm that holds it.
-    g = Frame((0, 0, -12.1), (1, 0, 0), (0, 0, 1))
-    x, y = -1.13, 4.93
-    r, t = 0.385, 0.165
-    for p0, p1, q0, q1 in ((-r, r, -t, t), (-t, t, t, r), (-t, t, -r, -t)):
-        b.box("cross_case", g, (x + p0, x + p1), (y + q0, y + q1), (-0.02, 0.05), edge=0.004)
-    i = 0.018
-    for p0, p1, q0, q1 in ((-r + i, r - i, -t + i, t - i), (-t + i, t - i, t - i, r - i), (-t + i, t - i, -r + i, -t + i)):
-        b.box("black", g, (x + p0, x + p1), (y + q0, y + q1), (0.05, 0.053), skip="aAhHo")
-    i = 0.052
-    for p0, p1, q0, q1 in ((-r + i, r - i, -t + i, t - i), (-t + i, t - i, t - i, r - i), (-t + i, t - i, -r + i, -t + i)):
-        b.box("cross", g, (x + p0, x + p1), (y + q0, y + q1), (0.05, 0.056), skip="aAhHo", uv=lambda u, v, z: np.stack([(u - x) / (2 * r) + 0.5, 0.5 - (v - y) / (2 * r)], 1))
-    b.box("cross_arm", g, (x + r, -0.43), (y - 0.14, y + 0.12), (-0.07, 0.03), edge=0.004)
+    x, y = -1.145, 4.979
+    pharmacy.cross(b, Frame((0, 0, -12.1), (1, 0, 0), (0, 0, 1)), (x, y), -0.43)
     # A purple sign farther up the street.
     n = Frame((-2.22, 0, -24.0), (1, 0, 0), (0, 0, 1))
     i, j = np.linspace(0, 1, 25)[None], np.linspace(0, 1, 3)[:, None]
@@ -798,7 +796,7 @@ def terrace(b):
         size = rng.uniform(0.007, 0.013) if petal else rng.uniform(0.008, 0.018)
         d, u = unit(rng.normal(size=3)) * size, unit(rng.normal(size=3)) * size
         b.quad("petal" if petal else "leaf", p - d - u, p + d - u, p + d + u, p - d + u)
-    b.tube("cable", [(x, y + r, -12.12), (x + 0.35, y + 0.62, -12.2), (-0.44, 5.76, -12.3)], 0.005, 5)
+    b.tube("cable", [(x, y + pharmacy.HALF, -12.14), (x + 0.4, y + 0.85, -12.2), (-0.44, 6.15, -12.3)], 0.005, 5)
     # A machine for parking tickets.
     k = Frame((-0.60, 0, -12.1), (1, 0, 0), (0, 0, 1))
     b.box("meter", k, (0, 0.29), (0, 1.70), (-0.2, 0), edge=0.012, uv=lambda u, v, z: np.stack([u / 0.29, 1 - v / 1.70], 1))
@@ -844,119 +842,6 @@ def lantern(b, x, z, side):
 # --- What stands on the terrace
 
 
-# Canes lie in pairs of one color. With pairs that go over two and under two, the light ones join to steps.
-PAIRS = ("weft", "weft", "warp", "warp")
-
-
-def steps(middle, turns):
-    """Steps of light and dark pairs that climb to both sides of the pair `middle`, and turn around after `turns` pairs."""
-
-    def over(i, j):
-        k, m = np.abs(i // 2 - middle), np.abs((j // 2 - 8) % (2 * turns) - turns)
-        return (k + m) % 4 < 2
-
-    return over
-
-
-def chair_model():
-    """A bistro chair of rattan canes, whose seat and back are woven in steps of black and white. It faces -z."""
-    b = Bag()
-    wide, deep, seat = 0.43, 0.41, 0.46
-    lean = np.radians(13)
-
-    def back(u, v, o=0.0):
-        """The plane of the back: u from the left to the right, v from the seat up, o to the rear."""
-        u, v = np.broadcast_arrays(np.asarray(u, float), v)
-        return np.stack([u, seat + v * np.cos(lean) - o * np.sin(lean), 0.17 - 0.030 * (u / 0.2) ** 2 + v * np.sin(lean) + o * np.cos(lean)], -1)
-
-    def arch(half, height, square, count=41):
-        a = np.pi * (1 - np.linspace(0, 1, count))
-        x = half * np.sign(np.cos(a)) * np.abs(np.cos(a)) ** (2 / square)
-        y = height * np.abs(np.sin(a)) ** (2 / square) * (1 - 0.10 * (x / 0.17) ** 2)
-        return x, y
-
-    # The outer cane is one hoop from one foot to the other, wider than the frame of the back that hangs in it.
-    x, y = arch(0.222, 0.505, 2.35)
-    line = back(x, y / (1 - 0.10 * (x / 0.17) ** 2) * (1 - 0.03 * (x / 0.17) ** 2))
-    legs = [np.array([s * 0.19, 0.0, 0.25]) for s in (-1, 1)]
-    outer = np.concatenate([[legs[0], legs[0] * 0.5 + line[0] * 0.5 + (0, 0, -0.008)], line, [legs[1] * 0.5 + line[-1] * 0.5 + (0, 0, -0.008), legs[1]]])
-    b.tube("cane", outer, 0.0135, 14)
-    for half, height, o, r, name in ((0.176, 0.481, 0.006, 0.0068, "binding"), (0.163, 0.468, 0.009, 0.0068, "binding"), (0.150, 0.455, -0.004, 0.0115, "cane")):
-        x, y = arch(half, height, 5.5, 61)
-        b.tube(name, back(x, y, o), r, 10)
-    # Black cord ties the frame to the hoop.
-    for s in (-1, 1):
-        for k in range(6):
-            q = np.linspace(0, 2 * np.pi, 15)[:-1]
-            c = back(s * 0.184, 0.285 + 0.0052 * k, 0.0)
-            b.tube("tie", c + np.stack([0.026 * np.cos(q), np.zeros(14), 0.016 * np.sin(q)], 1), 0.0026, 5, closed=True)
-
-    def panel(u, v):
-        """Canes end where the frame is: what is beyond it lies on its middle line."""
-        x, h = (1 - u * 2) * 0.150, v * 0.455
-        top = 0.455 * np.clip(1 - np.abs(x / 0.1501) ** 5.5, 0, 1) ** (1 / 5.5) * (1 - 0.10 * (x / 0.17) ** 2)
-        p = back(x, np.minimum(h, top), -0.004)
-        return p, np.broadcast_to([0, -np.sin(lean), np.cos(lean)], p.shape)
-
-    b.weave((PAIRS, PAIRS), panel, (62, 92), steps(15, 17), 0.0018)
-    # The seat: a rounded square with a rim.
-    a = np.linspace(0, 2 * np.pi, 49)
-    k = 3.2
-    ring = lambda r: np.stack([wide / 2 * r * np.sign(np.cos(a)) * np.abs(np.cos(a)) ** (2 / k), np.full_like(a, seat - 0.012), deep / 2 * r * np.sign(np.sin(a)) * np.abs(np.sin(a)) ** (2 / k)], 1)
-    b.tube("cane", ring(1.0)[:-1], 0.013, 10, closed=True)
-    b.tube("binding", ring(1.045)[:-1] + (0, 0.004, 0), 0.0085, 8, closed=True)
-
-    def disc(u, v):
-        x, z = u * 2 - 1, v * 2 - 1
-        half = np.clip(1 - np.abs(z) ** k, 0, 1) ** (1 / k)
-        p = np.stack([x * half * wide / 2 * 0.985, seat + 0.002 - 0.012 * (1 - x * x) * (1 - z * z), z * deep / 2 * 0.985], -1)
-        return p, np.broadcast_to([0.0, 1.0, 0.0], p.shape)
-
-    b.weave((PAIRS, PAIRS), disc, (60, 58), steps(15, 14), 0.0018)
-    # Legs, and the bent canes that brace them.
-    for s in (-1, 1):
-        top, foot = np.array([s * 0.17, seat - 0.02, -0.165]), np.array([s * 0.185, 0.0, -0.19])
-        b.tube("cane", [foot, top], 0.0145, 12)
-        for y in (0.30, 0.31, 0.32, 0.33):
-            b.tube("tie", [foot + (top - foot) * y / seat + (0.0155 * np.cos(q), 0, 0.0155 * np.sin(q)) for q in np.linspace(0, 2 * np.pi, 12)[:-1]], 0.0028, 5, closed=True)
-        q = np.linspace(0, 1, 15)[:, None]
-        rear = np.array([s * 0.19, 0.2, 0.225])
-        front = np.array([s * 0.18, 0.2, -0.18])
-        b.tube("cane", front + (rear - front) * q + np.sin(np.pi * q) * (0, 0.19, 0), 0.0095, 8)
-    q = np.linspace(0, 1, 15)[:, None]
-    for z in (-0.18, 0.225):
-        l, r = np.array([-0.18, 0.2, z]), np.array([0.18, 0.2, z])
-        b.tube("cane", l + (r - l) * q + np.sin(np.pi * q) * (0, 0.19, 0), 0.0095, 8)
-    return b
-
-
-def stool_model():
-    """The same without a back, and round."""
-    b = Bag()
-    seat, r = 0.46, 0.185
-    a = np.linspace(0, 2 * np.pi, 49)[:-1]
-    b.tube("cane", np.stack([r * np.cos(a), np.full_like(a, seat - 0.014), r * np.sin(a)], 1), 0.013, 10, closed=True)
-    b.tube("binding", np.stack([(r + 0.008) * np.cos(a), np.full_like(a, seat - 0.006), (r + 0.008) * np.sin(a)], 1), 0.0095, 8, closed=True)
-
-    def disc(u, v):
-        x, z = u * 2 - 1, v * 2 - 1
-        half = np.sqrt(np.clip(1 - z * z, 0, 1))
-        p = np.stack([x * half * r * 0.99, seat + 0.003 - 0.008 * (1 - x * x) * (1 - z * z), z * r * 0.99], -1)
-        return p, np.broadcast_to([0.0, 1.0, 0.0], p.shape)
-
-    b.weave((PAIRS, PAIRS), disc, (54, 54), steps(13, 13), 0.0018)
-    q = np.linspace(0, 1, 15)[:, None]
-    feet = [np.array([sx * 0.145, 0, sz * 0.145]) for sx, sz in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
-    for i, p in enumerate(feet):
-        top = p * 0.86 + (0, seat - 0.02, 0)
-        b.tube("cane", [p, top], 0.0145, 12)
-        for y in (0.30, 0.31, 0.32, 0.33):
-            b.tube("tie", [p + (top - p) * y / seat + (0.0155 * np.cos(t), 0, 0.0155 * np.sin(t)) for t in np.linspace(0, 2 * np.pi, 12)[:-1]], 0.0028, 5, closed=True)
-        o = feet[(i + 1) % 4]
-        b.tube("cane", p * 0.95 + (0, 0.2, 0) + (o - p) * 0.95 * q + np.sin(np.pi * q) * (0, 0.19, 0), 0.0095, 8)
-    return b
-
-
 def table_model():
     """A round table: a black top in a rim of steel on a foot of iron."""
     b = Bag()
@@ -994,15 +879,20 @@ def mat_model():
 TABLES = [(1.28, -3.90), (-0.74, -2.80), (-0.72, -4.50), (1.06, -5.20), (0.86, -8.35), (-0.78, -5.98), (1.40, -6.45)]
 
 # Chairs that nobody sits on, and stools: x, z and where they face, clockwise from the street.
-CHAIRS = [(0.705, -1.545, 4), (0.10, -7.6, -80), (1.6, -8.3, -90), (-1.3, -7.6, 85)]
+CHAIRS = [(0.69, -1.60, -2), (0.10, -7.6, -80), (1.6, -8.3, -90), (-1.3, -7.6, 85)]
 STOOLS = [(1.04, -3.52), (-0.98, -2.62), (0.47, -7.0), (0.55, -7.7)]
 
 
-def chairs():
+# Guests whose chair stands otherwise than straight below them.
+SEATS = {"hood": (-0.377, -2.076, -37.6), "black": (1.80, -3.44, -73)}
+
+
+def places():
+    """Where the chairs are and which way they face."""
     for p in honore_people.PLACED:
         if p["seat"] > 0:
             a = np.radians(p["heading"])
-            yield p["at"][0] + 0.02 * np.sin(a), p["at"][1] - 0.02 * np.cos(a), p["heading"]
+            yield seats.clear(OUT / "people", p, SEATS.get(p["name"], (p["at"][0] + 0.02 * np.sin(a), p["at"][1] - 0.02 * np.cos(a), p["heading"])))
     yield from CHAIRS
 
 
@@ -1013,13 +903,21 @@ def on_table(u, v):
     return tuple(eye + way * (0.733 - EYE) / way[1])
 
 
+# Chairs that are farther away than this have fewer triangles.
+FAR = 4.0
+
+
 def furniture(s):
     for x, z in TABLES:
         s.add("table", table_model, (x, 0, z), 20)
-    for x, z, turn in chairs():
-        s.add("chair", chair_model, (x, 0, z), turn)
+    for i, (x, z, turn) in enumerate(places()):
+        kind = 0 if (x, z, turn) == CHAIRS[0] else (i + 1) % chairs.KINDS
+        far = np.hypot(x, z) > FAR
+        s.add(f"chair_{kind}{'_far' if far else ''}", lambda: chairs.chair(kind, far), (x, 0, z), turn)
     for i, (x, z) in enumerate(STOOLS):
-        s.add("stool", stool_model, (x, 0, z), 17 + 31 * i)
+        kind = i % chairs.STOOLS
+        far = np.hypot(x, z) > FAR
+        s.add(f"stool_{kind}{'_far' if far else ''}", lambda: chairs.stool(kind, far), (x, 0, z), 17 + 31 * i)
     y = 0.7315
     for x, z, turn in ((1.30, -3.80, 10), (1.27, -4.05, 190), (1.12, -5.12, 100), (-0.70, -4.45, 80)):
         s.add("mat", mat_model, (x, y, z), turn)
@@ -1085,16 +983,17 @@ def bus(b):
 
 
 def vehicles(s):
+    """The parked cars stand a hand's breadth from the curb, and half a step from each other."""
     s.prop("folding_bike", (-2.60, 0, -4.515), 178)
-    s.prop("car_dark", (-3.80, ROAD, -5.86), 180.5, name="car_black", paint={"Paint2": {"color": (0.015, 0.016, 0.019)}})
-    s.prop("car_red", (-3.86, ROAD, -9.55), 179.0, paint={"_material": {"color": (0.36, 0.008, 0.022)}})
-    s.prop("car_dark", (-3.95, ROAD, -14.4), 180.0, name="car_silver", paint={"Paint2": {"color": (0.50, 0.52, 0.55), "metal": 0.8, "rough": 0.42}})
+    s.prop("car_dark", (-3.99, ROAD, -6.1), 180.5, name="car_black", paint={"Paint2": {"color": (0.015, 0.016, 0.019)}, "_Glass": {"color": (0.42, 0.45, 0.43)}, "_GlassTinted": {"color": (0.14, 0.15, 0.145)}})
+    s.prop("car_red", (-3.95, ROAD, -10.4), 179.0, paint={"_material": {"color": (0.36, 0.008, 0.022)}}, size=0.92)
+    s.prop("car_dark", (-4.02, ROAD, -14.75), 180.0, name="car_silver", paint={"Paint2": {"color": (0.50, 0.52, 0.55), "metal": 0.8, "rough": 0.42}})
     s.prop("car_dark", (-12.6, ROAD, -27.0), 95.0)
     s.prop("van_white", (-3.95, ROAD, -20.0), 180.0)
     s.prop("scooter", (-13.0, 0.0, -40.0), 70.0)
     s.prop("car_dark", (-9.9, ROAD, -47.0), 180.0)
     for k, z in enumerate((-46.0, -52.5, -59.0, -66.0)):
-        s.prop(("car_red", "car_dark")[k % 2], (-3.9, ROAD, z), 180.0)
+        s.prop(("car_red", "car_dark")[k % 2], (-4.02, ROAD, z), 180.0)
 
 
 # --- The file
@@ -1273,7 +1172,7 @@ class Scene:
 
 def main():
     if "plain" not in sys.argv:
-        honore_textures.make(OUT / "textures", (*honore_textures.ALL, *honore_night.ALL))
+        honore_textures.make(OUT / "textures", (*honore_textures.ALL, *honore_night.ALL, *chairs.ALL, *pharmacy.ALL))
         honore_people.make(OUT / "people")
     s = Scene()
     for name, make in (("long_house", long_house), ("houses", other_houses), ("ground", ground), ("cafe", cafe_front), ("awning", awning), ("terrace", terrace), ("street_things", street_things), ("bus", bus)):

@@ -43,16 +43,9 @@ void basis(float3 n, OUT(float3) t, OUT(float3) b) {
 float3 to_local(float3 v, float3 t, float3 b, float3 n) { return float3(dot(v, t), dot(v, b), dot(v, n)); }
 float3 to_world(float3 v, float3 t, float3 b, float3 n) { return t * v.x + b * v.y + n * v.z; }
 
-// Wächter and Binder, Ray Tracing Gems chapter 6: moves a point off its surface by an amount that grows with the point's
-// distance from the origin, so a ray that begins there does not hit the same surface again.
+// Moves a point off its surface, farther the farther it is from the origin, since floats get coarser there.
 float3 offset_origin(float3 p, float3 n) {
-    int3 of = int3(256.0f * n);
-    float3 far_ = float3(
-        asfloat(asint(p.x) + (p.x < 0.0f ? -of.x : of.x)),
-        asfloat(asint(p.y) + (p.y < 0.0f ? -of.y : of.y)),
-        asfloat(asint(p.z) + (p.z < 0.0f ? -of.z : of.z)));
-    float3 near_ = p + n * (1.0f / 65536.0f);
-    return float3(abs(p.x) < 0.03125f ? near_.x : far_.x, abs(p.y) < 0.03125f ? near_.y : far_.y, abs(p.z) < 0.03125f ? near_.z : far_.z);
+    return p + n * max(abs(p) * (1.0f / 32768.0f), float3(1.0f / 65536.0f));
 }
 
 // O'Neill 2014, PCG.

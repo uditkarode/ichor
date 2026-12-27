@@ -1,4 +1,4 @@
-// The layout of the scene's buffers. `pkg/render/upload.blood` writes them.
+// The layout of the scene's buffers. `pkg/render/world.blood` writes them.
 
 struct Vertex {
     uint normal;
@@ -52,6 +52,8 @@ struct Material {
     float index;
     // How much of a layer of clear varnish is on it, from 0 to 1, and how rough that is.
     float coat, coat_roughness;
+    // The share of it that dust covers where it faces up.
+    float dust;
 };
 
 struct Light {
@@ -61,10 +63,27 @@ struct Light {
     // The flags of its material.
     uint flags;
     packed_float3 e2;
-    uint pad0;
+    // Its lamp, and its share of the light that the whole lamp gives off.
+    uint lamp;
     packed_float3 radiance;
-    uint pad1;
+    float share;
 };
+
+// A whole lamp: triangles that touch each other and glow.
+struct Lamp {
+    // From the first corner of the light `light`, which moves with the lamp, to its middle.
+    packed_float3 middle;
+    float radius;
+    // Luminance times area.
+    float power;
+    uint light, flags;
+    uint first_part, parts;
+    // Whether it has no open edges, as a bulb.
+    uint closed;
+};
+
+// `upto` is the share of the lamp's light up to and with this one.
+struct LampPart { uint light; float upto; };
 
 struct LightRef { uint instance, primitive; };
 
@@ -80,6 +99,22 @@ struct Facet {
 
 // One slot of the alias table: keep this light with chance `keep`, else take `other`.
 struct Alias { float keep; uint other; float pdf; float other_pdf; };
+
+// The lamps that shine the most on a cell of space: see `core/lamps.h`.
+#define LAMPS_KEPT 32u
+#define LAMP_INDEX 0xffffffu
+struct LampCell {
+    // Where the cell is, or zero for one that is not ready.
+    uint place;
+    // The chance to pick any lamp of the scene, by power.
+    float rest;
+    // The lamp, and how often its light arrived in the last byte.
+    uint lamps[32];
+    // The sum of the chances up to each lamp, the rest first.
+    float upto[32];
+    // How often a ray looked for the lamp since the last time, and how often it arrived in the upper half.
+    uint tried[32];
+};
 
 #define NO_TEXTURE 0xffffffffu
 #define NO_LIGHT 0xffffffffu
@@ -108,6 +143,9 @@ struct Alias { float keep; uint other; float pdf; float other_pdf; };
 // Hair as ribbons, whose tangents run along the strands.
 #define MATERIAL_STRANDS 65536u
 #define MATERIAL_SIGN 131072u
+// A sign of small lamps. Every eight seconds its pattern runs once across it, in steps.
+#define MATERIAL_RUNS 262144u
+#define SIGN_STEPS 8.0f
 // Stone, plaster and cloth. Set for surfaces, from what the material and its textures say.
 #define SURFACE_MATTE 0x80000000u
 

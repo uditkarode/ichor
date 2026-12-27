@@ -19,17 +19,22 @@ float4 past_shine(FRAME, float2 uv) {
     return float4(max(c.rgb / sum, float3(0.0f)), worth);
 }
 
+// A past that is worth less than so many frames says little.
+#define SHORT_PAST 4.0f
+
 KERNEL(lay_shine) {
     float2 uv = (float2(px) + 0.5f) / F.size_out, at = uv * F.size - F.jitter - 0.5f;
-    int2 mid = int2(floor(at + 0.5f)), nearest = mid;
-    float ratio = F.size_out.x / F.size.x, tight = 0.5f * ratio * ratio / 0.3f, front = -1.0f, weight = 0.0f, all_ = 0.0f, confident = 0.0f;
+    int2 mid = int2(floor(at + 0.5f));
+    float ratio = F.size_out.x / F.size.x, tight = 0.5f * ratio * ratio / 0.3f, weight = 0.0f, all_ = 0.0f, confident = 0.0f;
     float3 sharp = float3(0.0f), wide = float3(0.0f), mean = float3(0.0f), square = float3(0.0f), low = float3(1e9f), high = float3(-1e9f);
-    bool any_ = false;
+    bool any_ = false, lamp = false;
+    float3 even = float3(0.0f), top = float3(0.0f);
     for (int j = -1; j <= 1; j++) {
         for (int i = -1; i <= 1; i++) {
             int2 q = clamp(mid + int2(i, j), int2(0), int2(F.size) - 1);
             float4 x = tex_read(F.shine, uint2(q));
             if (x.a > 0.0f) any_ = true;
+            if (x.a > 1.0f) lamp = true;
             float3 c = to_ycocg(squeeze(F, x.rgb));
             float2 d = float2(mid + int2(i, j)) - at;
             float d2 = dot(d, d), w = exp(-d2 * tight), v = exp(-d2 * 2.0f);
@@ -37,13 +42,13 @@ KERNEL(lay_shine) {
             weight += w;
             confident = max(confident, w);
             wide += c * v;
+            even += x.rgb * v;
+            top = max(top, x.rgb);
             all_ += v;
             mean += c;
             square += c * c;
             low = min(low, c);
             high = max(high, c);
-            float depth = tex_read(F.depth, uint2(q)).x;
-            if (depth > front) { front = depth; nearest = q; }
         }
     }
     if (!any_) { tex_write(F.mirrored_out, px, float4(0.0f)); return; }
@@ -52,14 +57,41 @@ KERNEL(lay_shine) {
     mean /= 9.0f;
     float3 deviation = sqrt(max(square / 9.0f - mean * mean, float3(0.0f)));
 
-    // At an outline the thing in front says how the picture moves.
-    int2 own = clamp(mid, int2(0), int2(F.size) - 1);
-    if (tex_read(F.shine, uint2(own)).a > 0.0f) nearest = own;
+    // Next to the outline of a mirror its image moves on, or what is in front of it.
+    int2 nearest = clamp(mid, int2(0), int2(F.size) - 1);
+    if (tex_read(F.shine, uint2(nearest)).a == 0.0f) {
+        float front = -1.0f;
+        for (int k = 0; k < 9; k++) {
+            int2 q = clamp(mid + int2(k % 3, k / 3) - 1, int2(0), int2(F.size) - 1);
+            float depth = tex_read(F.depth, uint2(q)).x;
+            if (depth > front) { front = depth; nearest = q; }
+        }
+    }
     float2 motion = tex_read(F.shine, uint2(nearest)).a > 0.0f ? tex_read(F.shine_motion, uint2(nearest)).xy : tex_read(F.motion, uint2(nearest)).xy, was = uv + motion;
     float moved = length(motion * F.size_out);
     float4 past = float4(0.0f);
     if (F.reset == 0u && was.x > 0.0f && was.y > 0.0f && was.x < 1.0f && was.y < 1.0f) past = past_shine(F, was);
-    float3 c = wide;
+    if (lamp) {
+        // Lamps have no noise, and keep all of their light, so that they glow like those in a photo.
+        float n = min(past.a, 24.0f);
+        float4 o = float4(min((min(past.rgb, top) * n + even / all_) / (n + 1.0f), float3(60000.0f)), n + 1.0f);
+        tex_write(F.mirrored_out, px, o);
+        tex_write(F.fresh_both, px, tex_read(F.fresh_both, px) + float4(o.rgb * (1.0f - tex_clamp(F.overlay, uv).a), 0.0f));
+        return;
+    }
+    if (past.a < SHORT_PAST) {
+        // More pixels around tell what has just come into view.
+        float3 sum = wide;
+        float count = 1.0f;
+        for (int k = 0; k < 25; k++) {
+            float4 x = tex_read(F.shine, uint2(clamp(mid + int2(k % 5 - 2, k / 5 - 2), int2(0), int2(F.size) - 1)));
+            if (x.a <= 0.0f) continue;
+            sum += to_ycocg(squeeze(F, x.rgb));
+            count += 1.0f;
+        }
+        sharp = mix(sum / count, sharp, past.a / SHORT_PAST);
+    }
+    float3 c = sharp;
     float worth = 0.3f;
     if (past.a > 0.0f) {
         float3 h = to_ycocg(squeeze(F, past.rgb));

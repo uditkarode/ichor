@@ -28,7 +28,7 @@ pub enum Input {
 
 pub service Screen {
     fn open_window(dev: Device, title: str, desc: WindowDesc) -> Window fails { GpuError }
-    /// All input since the last call. The system takes a program for stuck when this is not called often.
+    /// All input since the last call. The system marks a program as not responding when this is not called often.
     fn input(w: Window) -> Vec<Input>
     /// Whether anyone can see the window, which is not so while it is minimized or its program is hidden.
     fn is_shown(w: Window) -> bool
