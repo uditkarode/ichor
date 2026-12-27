@@ -11,6 +11,8 @@ pub struct Session {
     /// Seconds since the world began.
     pub time: f64 = 0.0
     pub quit: bool = false
+    /// Where the names of files start from. Answers give the whole path, since a caller may run somewhere else.
+    pub folder: str = ""
     /// Degrees. `yaw` turns clockwise from north, which is -z.
     pub yaw: f32
     pub pitch: f32
@@ -194,23 +196,26 @@ pub fn Session.run(mut s: Session, line: str) -> str needs { ichor.gpu.Gpu, std.
         image.Error.Malformed | image.Error.Unsupported => .Some(Refused { why: "the picture could not be encoded" })
         image.Error.PixelLimit { w, h } => .Some(Refused { why: "a picture of $w by $h pixels is too large" })
     }
-    match why {
-        .None => {
-            j.field_bool("ok", true)
-            j.field_f64("ms", round_to((std.perf.now_ns() - started).to_f64() / 1000000.0, 10.0))
-        }
-        .Some(x) => {
-            j = std.json.Writer.new()
-            j.begin_object()
-            j.field_bool("ok", false)
-            j.field_str("error", x.why)
-            if x.valid.len() > 0 { put_names(mut j, "valid", x.valid) }
-            if x.example != "" { j.field_str("example", x.example) }
-        }
-    }
+    if why is .Some(x) { return x.answer() }
+    j.field_bool("ok", true)
+    j.field_f64("ms", round_to((std.perf.now_ns() - started).to_f64() / 1000000.0, 10.0))
     j.end_object()
     j.finish()
 }
+
+/// The answer to a command that did nothing.
+pub fn Refused.answer(x: Refused) -> str {
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_bool("ok", false)
+    j.field_str("error", x.why)
+    if x.valid.len() > 0 { put_names(mut j, "valid", x.valid) }
+    if x.example != "" { j.field_str("example", x.example) }
+    j.end_object()
+    j.finish()
+}
+
+pub fn is_refusal(answer: str) -> bool { answer.starts_with("{\"ok\":false") }
 
 fn put_names(mut j: std.json.Writer, name: str, names: [str]) {
     j.key(name)
@@ -295,11 +300,11 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             j.field_f64("pitch", round_to(s.pitch.to_f64(), 100.0))
         }
         "press" => {
-            if w.plain.len() == 0 { fail Refused { why: "press needs a key", valid: [k.clone() for k in KEYS], example: "press w seconds=1" } }
-            let seconds = std.f32.clamp(w.number("seconds", 0.25)?, 0.0, LONGEST_WAIT)
+            let seconds = w.number("seconds", 0.25)?
+            let frames = s.frames_in(seconds)?
             for k in w.plain { s.hold(k, s.time + seconds.to_f64()) }
             // A world that stands still moves on for as long as the keys are down.
-            if !s.playing { for _ in 0..(seconds * 60.0).to_u64() { s.advance(1.0 / 60.0)? } }
+            if !s.playing { for _ in 0..frames { s.advance(1.0 / 60.0)? } }
             for n in ["eye.x", "eye.y", "eye.z"] { if s.get(n) is .Some(v) { j.field_f64(n, round_to(v.to_f64(), 1000.0)) } }
         }
         "throw" => {
@@ -376,7 +381,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             let language = w.text("language") ?? "metal"
             let path = w.text("out") ?? "out/all.$language"
             std.sys.Fs.write(path, std.bytes.of_str(s.r.source(language)?))?
-            j.field_str("path", path)
+            j.field_str("path", std.path.join(s.folder, path))
         }
         "quit" => { s.quit = true }
         _ => fail Refused { why: "there is no command \"${w.command}\"" }
@@ -476,7 +481,7 @@ fn Session.shot(mut s: Session, out: Option<str>, view_: Option<str>, wide: u64,
     }
     let p = s.r.picture()?
     let (w, h) = save_png(path, s.r.settings.width, s.r.settings.height, p, wide)?
-    j.field_str("path", path)
+    j.field_str("path", std.path.join(s.folder, path))
     j.field_u64("width", w.to_u64())
     j.field_u64("height", h.to_u64())
     s.put_state(mut j)
@@ -646,7 +651,7 @@ priv fn Session.compare(mut s: Session, w: Words, mut j: std.json.Writer) needs 
         }
         let _ = save_png(path, s.r.settings.width, s.r.settings.height, p, 0)?
         let _ = save_png("$path.diff.png", s.r.settings.width, s.r.settings.height, d, 0)?
-        j.field_str("path", path)
-        j.field_str("difference", "$path.diff.png")
+        j.field_str("path", std.path.join(s.folder, path))
+        j.field_str("difference", std.path.join(s.folder, "$path.diff.png"))
     }
 }

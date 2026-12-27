@@ -50,7 +50,7 @@ fn Session.save(mut s: Session, file: str, mut j: std.json.Writer) needs { std.s
     let text = s.saved()?
     j.field_u64("bytes", text.len())
     std.sys.Fs.write(file, std.bytes.of_str(text))?
-    j.field_str("path", file)
+    j.field_str("path", std.path.join(s.folder, file))
 }
 
 fn Session.load(mut s: Session, file: str, mut j: std.json.Writer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
@@ -85,7 +85,7 @@ fn Session.run_script(mut s: Session, w: Words, mut j: std.json.Writer) needs { 
     j.begin_array()
     for k in 0..all.len() {
         let answer = s.run(all[k].1)
-        if answer.starts_with("{\"ok\":false") {
+        if is_refusal(answer) {
             wrong = .Some(Refused { why: "line ${all[k].0}, ${all[k].1}: ${error_of(answer)}. $k of ${all.len()} commands ran" })
             break
         }

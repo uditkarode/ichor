@@ -9,6 +9,8 @@ const REST_FRAMES: u64 = 15
 const PICTURE_GAP: u64 = 15
 /// Two colors differ when their channels do by more than this in sum, which grain does not reach.
 const COLOR_STEP: u64 = 48
+/// The picture of a new world takes this many frames to come together, and until then its changes mean little.
+const SETTLED: u64 = 30
 
 @derive(Copy) priv struct Watched { moving: bool, still: u64 }
 
@@ -62,6 +64,10 @@ fn Session.watch(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor
         // Every fourth frame is enough to notice that the picture has changed.
         if change > 0.0 && news.len() == 0 {
             if since % 4 != 0 { continue }
+            if s.frames <= SETTLED {
+                last = s.r.picture()?
+                continue
+            }
             share = share_changed(s.r.picture()?, last)
         }
         if news.len() == 0 && (change == 0.0 || share < change) { continue }

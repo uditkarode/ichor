@@ -80,7 +80,7 @@ pub fn commands() -> Vec<Command> { [
     cmd("look", "turns the camera by degrees, or to face a point of the world", "look x=-14 y=1.2 z=12", [
         num("right", "degrees to the right"), num("up", "degrees up"), num("x", "of the point to face"), num("y", "of the point to face"), num("z", "of the point to face")
     ])
-    takes(cmd("press", "holds keys down for a while, as someone at the window would", "press w shift seconds=1.5", [num("seconds", "how long, 0.25 by default")]), choice("keys", KEYS, "the keys, and shift to run"), true)
+    takes(cmd("press", "holds keys down for a while, as someone at the window would", "press w shift seconds=1.5", [num("seconds", "how long, 0.25 by default")]), needed(choice("keys", KEYS, "one or more of w a s d e q, and shift to run")), true)
     takes(cmd("throw", "throws a prop from the camera, or drops it at a point of the world", "throw crate speed=16 up=2", [
         num("speed", "meters a second along the view, 12 by default"), num("up", "meters a second upwards on top of it")
         num("x", "of the point to drop it at"), num("y", "of the point to drop it at"), num("z", "of the point to drop it at")
@@ -142,7 +142,8 @@ priv fn views() -> Vec<str> {
 /// A command as it came in.
 pub struct Words { pub command: str, pub plain: Vec<str>, pub named: Vec<(str, str)> }
 
-/// Splits at spaces. What stands between double quotes stays together, and a backslash there keeps the next letter as it is.
+/// Splits at spaces. What stands between double quotes stays together. There `\\n` is a new line, and a backslash keeps any
+/// other letter as it is.
 pub fn words_of(line: str) -> Words {
     let w = Words { command: "", plain: [], named: [] }
     let word = std.bytes.Bytes.new()
@@ -156,7 +157,7 @@ pub fn words_of(line: str) -> Words {
         i += 1
         if quoted && i <= line.len() {
             if c == '"' { quoted = false } else if c == '\\' && i < line.len() {
-                word.push_byte(line.byte(i))
+                word.push_byte(if line.byte(i) == 'n' { '\n' } else { line.byte(i) })
                 i += 1
             } else { word.push_byte(c) }
             continue
@@ -185,12 +186,20 @@ pub fn words_of(line: str) -> Words {
     w
 }
 
+/// The command as one line, which `words_of` takes apart again.
+pub fn Words.line(w: Words) -> str {
+    let out = w.command.clone()
+    for p in w.plain { out.push(" ${quote(p)}") }
+    for n in w.named { out.push(" ${n.0}=${quote(n.1)}") }
+    out
+}
+
 /// A word as `words_of` takes it apart again.
 pub fn quote(word: str) -> str {
     let plain = word.len() > 0
     for i in 0..word.len() { if holds_byte(" \t\r\n\"\\;", word.byte(i)) { plain = false } }
     if plain { return word.clone() }
-    "\"${word.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+    "\"${word.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")}\""
 }
 
 priv fn holds_byte(set: str, b: u8) -> bool {
@@ -300,7 +309,7 @@ test "words keep what is quoted together" {
 }
 
 test "a quoted word comes back" {
-    for x in ["plain", "two words", "a\"b\\c", "", "x;y"] { assert words_of("say value=${quote(x)}").text("value") == .Some(x.clone()) }
+    for x in ["plain", "two words", "a\"b\\c", "", "x;y", "two\nlines", "C:\\new"] { assert words_of("say value=${quote(x)}").text("value") == .Some(x.clone()) }
 }
 
 test "every example is a command that works" {
