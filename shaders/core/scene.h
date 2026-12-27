@@ -96,12 +96,12 @@ float3 leaf_place(FRAME, Instance i, uint instance, uint3 v, float2 bary) {
 
 float gloss_paint(float rough) { return max(rough * 0.45f, 0.1f); }
 
-// The share of a surface that dust hides. It lies on what faces up, in spots of all sizes, and little of it clings to the
-// sides. Rain takes it away.
+// The share of a surface that dust hides. It lies on what faces up as a thin film with small spots, and little of it clings to
+// the sides. Rain takes it away.
 #define DUST_COLOR float3(0.40f, 0.36f, 0.31f)
 float dust_on(FRAME, float dust, float3 p, float up) {
-    float spots = 0.5f * noise4(p * float3(7.0f, 7.0f, 4.0f)).x + 0.3f * noise4(p * 31.0f).x + 0.2f * noise4(p * 170.0f).x;
-    return saturate(dust * (1.0f - saturate(F.wet)) * mix(0.15f, 1.0f, smoothstep(0.2f, 0.95f, up)) * (0.2f + 1.6f * spots));
+    float spots = 0.25f * noise4(p * float3(5.0f, 5.0f, 3.0f)).x + 0.35f * noise4(p * 40.0f).x + 0.4f * noise4(p * 210.0f).x;
+    return saturate(dust * (1.0f - saturate(F.wet)) * mix(0.15f, 1.0f, smoothstep(0.2f, 0.95f, up)) * (0.4f + 1.2f * spots));
 }
 
 Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
