@@ -76,14 +76,19 @@ PLACED = [
     someone("puffer", "Male", (0.98, -6.72), -80, seat=0.0, base="idle_neutral_01", head=seen(1098, 697, -6.6), look=(0.2, 0.9, -6.4),
         left=hand((0.62, 0.92, -6.42), (0.95, 1.0, -6.3), (-1, -0.3, 0)), right=hand((0.60, 0.92, -6.85), (0.95, 1.0, -7.0), (-1, -0.3, 0))),
     someone("bun", "Female", (2.0, -5.95), -80, head=seen(1432, 768, -5.95), look=(1.30, 0.80, -6.35)),
+    # Guests at the tables behind.
+    someone("back", "Male", (1.62, -4.95), 15, head=seen(1408, 790, -5.0), look=(1.75, 0.95, -5.9)),
+    someone("tail", "Female", (1.55, -7.35), 150, head=seen(1236, 745, -7.2), look=(1.30, 0.85, -6.5),
+        left=hand((1.58, 0.77, -6.72), (1.80, 0.72, -7.0), (-0.2, 0, 1)), right=hand((1.32, 0.77, -6.72), (1.15, 0.72, -7.0), (0.2, 0, 1))),
+    someone("guest", "Male", (1.35, -8.75), -95, look=(0.4, 1.1, -8.4)),
 ]
 for _p in PLACED:
     _p["figure"] += f"_Scan_{_p['name']}"
 
 # People who stand and walk as they were scanned by tools/scans.py: where, and which way they face.
 SCANNED = [
-    ("HSR0081-Body-004", (-1.86, -9.0), 170),
-    ("HSR0161-Body-015", (-1.42, -9.7), 176),
+    ("HSR0081-Body-004", (-2.02, -9.75), 170),
+    ("HSR0161-Body-015", (-1.56, -10.6), 176),
     ("HSR0027-Body-025", (-1.62, -13.0), 172),
     ("HSR0040-Body-012", (-1.05, -13.8), 186),
     ("HSR0015-Body-009", (-2.10, -19.5), 175),

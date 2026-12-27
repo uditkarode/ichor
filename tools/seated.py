@@ -596,6 +596,13 @@ def navy(b, light):
     return recolored(light, (light[..., 2] > 1.25 * light[..., 0]) & (light[..., 2] > 0.03), (0.035, 0.055, 0.13))
 
 
+def denim_shirt(b, light):
+    """A shirt with stripes becomes a plain one of blue denim, and white trousers dark ones."""
+    top, lum = ndimage.binary_opening(cloth(b, UPPER), iterations=2), light.mean(2)
+    light = np.where(cloth(b, ("Pelvis", "L Thigh", "R Thigh", "L Calf", "R Calf"))[..., None], light * 0.06, light)
+    return painted(light, top, np.clip(lum / np.median(lum[top]), 0.1, 2.0) ** 0.25, (0.10, 0.135, 0.20))
+
+
 # --- Who sits where
 
 # The bright green handles that people hold for the scanner.
@@ -616,6 +623,9 @@ GUESTS = {
     "lady": Guest("HSR0112-Body-045", drops=HANDLE),
     "puffer": Guest("HSR0023-Body-017", navy, drops=HANDLE),
     "bun": Guest("HSR0081-Body-020", drops=HANDLE),
+    "back": Guest("HSR0023-Body-046", denim_shirt, drops=HANDLE),
+    "tail": Guest("HSR0102-Body-042", armpit=0.62, drops=HANDLE),
+    "guest": Guest("HSR0042-Body-011", slate_shirt, drops=HANDLE),
 }
 
 

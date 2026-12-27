@@ -11,7 +11,7 @@ import numpy as np
 from scipy.optimize import least_squares
 from scipy.spatial.transform import Rotation
 
-import people
+from pack import Gltf
 
 # The seat below the middle of a figure in the clips that sit, as in pkg/people/actor.blood.
 SEATS = {"f": 0.455, "m": 0.442}
@@ -237,7 +237,7 @@ def make(pose, clips, out, lengths=None):
     """Writes the clip of a pose, and returns places of the moment `time`, for which its head is where it should be."""
     clip = Clip(clips / f"{pose['base']}.gltf")
     body, lean = shape(clip, np.arange(0, len(clip.times), STEP), pose, lengths)
-    g = people.Gltf("tools/poses.py")
+    g = Gltf("tools/poses.py")
     g.g["nodes"] = [{k: v for k, v in n.items() if k != "mesh"} for n in clip.nodes]
     times = np.linspace(0, clip.times[-1], body.at.shape[1])
     at = g.floats(times, "SCALAR", {"min": [0.0], "max": [float(times[-1])]})
