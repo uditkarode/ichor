@@ -211,6 +211,7 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
         }
     }
     let shines = if m.extras is .Some(e) { e.shines.clone() } else { "" }
+    if shines == "" { out.emissive = warm_light(out.emissive) }
     if shines == "dims" { out.flags |= MATERIAL_SIGN }
     if shines == "runs" { out.flags |= MATERIAL_SIGN | MATERIAL_RUNS }
     if shines == "night" { out.flags |= MATERIAL_LANTERN } else { out.emissive = out.emissive.scale(lamp_gain(m.name, out.emissive_texture != NO_TEXTURE)) }
@@ -255,6 +256,7 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
         out.base = STRING_GLASS
         out.emissive = STRING_LIGHT
     }
+    if is_cross(m.name) { out.emissive = CROSS_LIGHT }
     out
 }
 
