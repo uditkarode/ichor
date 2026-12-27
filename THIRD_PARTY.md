@@ -89,6 +89,7 @@ The player on foot follows the geometric character mover that [Box2D's documenta
 - Hillaire 2016, "Physically Based Sky, Atmosphere and Cloud Rendering in Frostbite"
 - Schneider and Vos 2015, "The Real-time Volumetric Cloudscapes of Horizon Zero Dawn"
 - Marschner et al. 2003, "Light Scattering from Human Hair Fibers"
+- d'Eon et al. 2011, "An Energy-Conserving Hair Reflectance Model"
 - Jensen et al. 2001, "A Practical Model for Subsurface Light Transport"
 - McGuire et al. 2012, "A Reconstruction Filter for Plausible Motion Blur"
 - Gustafsson, "Bokeh depth of field in a single pass"
