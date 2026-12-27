@@ -7,8 +7,8 @@ priv const WAIST: f32 = 0.2
 /// Newton seconds of a thing that knock someone over, and meters a second that it needs at least.
 priv const HARD: f32 = 75.0
 priv const FAST: f32 = 2.5
-/// Meters around someone in which things that come near are looked at.
-priv const AROUND: f32 = 0.4
+/// Meters a second of the fastest things that are looked at before they hit someone.
+priv const FASTEST_THING: f32 = 60.0
 
 priv fn outline_of(sits: bool) -> bbox3d.Capsule {
     let (low, high): (f32, f32) = if sits { (0.62, 1.12) } else { (0.3, 1.5) }
@@ -51,7 +51,7 @@ priv fn draw(mut m: Motion, who: u64, at: Option<math.Vec3>, sits: bool, seconds
         m.outlines[who].on = true
         m.world.set_transform(body, pos(to), bbox3d.Quat.IDENTITY)?
         m.world.set_linear_velocity(body, bbox3d.Vec3 {})?
-    } else if seconds > 0.0 { m.world.set_target_transform(body, bbox3d.WorldTransform { p: pos(to), q: bbox3d.Quat.IDENTITY }, seconds, true)? }
+    } else if seconds > 0.0 { m.world.set_target_transform(body, bbox3d.WorldTransform { p: pos(to), q: bbox3d.Quat.IDENTITY }, std.f32.min(seconds, LONGEST), true)? }
 }
 
 /// Whether a thing will hit someone hard within the next `seconds`.
@@ -61,10 +61,11 @@ priv fn strikes(m: Motion, who: u64, seconds: f32) -> bool fails { bbox3d.WorldE
     let o = m.outlines[who]
     if !o.on { return false }
     let own = from3(m.world.body_linear_velocity(o.body)?)
-    let near = bbox3d.Capsule { radius: WAIST + AROUND, ..outline_of(o.sits) }
+    let around = FASTEST_THING * std.f32.min(seconds, LONGEST)
+    let near = bbox3d.Capsule { radius: WAIST + around, ..outline_of(o.sits) }
     let found: Vec<(bbox3d.ShapeId, math.Vec3, f32)> = []
     m.world.collide_mover(m.world.body_position(o.body)?, near, bbox3d.QueryFilter { mask_bits: LOOSE }, { shape, planes =>
-        for x in planes { found.push((shape, from3(x.plane.normal), AROUND - x.plane.offset)) }
+        for x in planes { found.push((shape, from3(x.plane.normal), around - x.plane.offset)) }
         true
     })?
     for (shape, toward, gap) in found {
