@@ -52,6 +52,7 @@ KERNEL(primary) {
             gone += h.t;
             continue;
         }
+        age(F, s, true);
         soak(F, s);
         found = true;
         float3 seen = s.n, f0 = s.f0;

@@ -1,0 +1,118 @@
+/// Makes the lamps of a scene shine as those of a city do.
+namespace ichor.scene
+
+/// Lanterns are glass boxes of up to so many meters, and at least so many, with something in them that glows.
+priv const LARGEST_LANTERN: f32 = 1.0
+priv const THINNEST_LANTERN: f32 = 0.08
+/// How much light leaves the frosted glass for that of the bulb in the file. A street lamp gives about 9000 lumens.
+priv const LANTERN_GAIN: f32 = 2.0
+/// Lights on strings are for show. Each has about a tenth of the light of a lamp in a room.
+const STRING_GAIN: f32 = 0.1
+
+priv struct Bulb { instance: u64, middle: math.Vec3, flux: math.Vec3 }
+
+/// The surface of an instance in the world.
+priv fn Scene.area(s: Scene, i: Instance) -> f32 {
+    let m = s.meshes[i.mesh.to_u64()]
+    let points = s.points(i)
+    let sum: f32 = 0.0
+    for t in 0..m.triangles.to_u64() {
+        let at = m.first_index.to_u64() + t * 3
+        let a = points[s.indices[at].to_u64()]
+        sum += 0.5 * points[s.indices[at + 1].to_u64()].sub(a).cross(points[s.indices[at + 2].to_u64()].sub(a)).length()
+    }
+    sum
+}
+
+/// A copy of a mesh with only the outermost one of panes that lie behind each other.
+priv fn Scene.outer_shell(mut s: Scene, from_: Mesh, material: u32) -> u32 {
+    let middle = from_.bounds.min.add(from_.bounds.max).scale(0.5)
+    let planes: Vec<(math.Vec3, f32)> = []
+    let far: f32 = 0.0
+    for t in 0..from_.triangles.to_u64() {
+        let at = from_.first_index.to_u64() + t * 3
+        let k: Vec<math.Vec3> = [s.position((from_.first_vertex + s.indices[at + n]).to_u64()).sub(middle) for n in 0..3u64]
+        let n = k[1].sub(k[0]).cross(k[2].sub(k[0])).normalize_or_zero()
+        let away = n.dot(k[0])
+        planes.push(if away < 0.0 { (n.scale(-1.0), -away) } else { (n, away) })
+        far = std.f32.max(far, away.abs())
+    }
+    let first_index = s.indices.len()
+    for t in 0..planes.len() {
+        let (n, away) = planes[t]
+        let covered = false
+        for p in planes { if p.0.dot(n) > 0.97 && p.1 > away + 0.003 * far { covered = true } }
+        if covered { continue }
+        for k in 0..3u64 { s.indices.push(s.indices[from_.first_index.to_u64() + t * 3 + k]) }
+    }
+    s.meshes.push(Mesh { first_index: first_index.to_u32(), triangles: ((s.indices.len() - first_index) / 3).to_u32(), material, ..from_ })
+    (s.meshes.len() - 1).to_u32()
+}
+
+/// Turns the clear glass around the bulbs of street lamps into frosted glass that glows all over. Returns how many lanterns
+/// there are.
+pub fn Scene.light_lanterns(mut s: Scene) -> u64 {
+    let bulbs: Vec<Bulb> = []
+    for n in 0..s.instances.len() {
+        let i = s.instances[n]
+        let m = s.materials[s.meshes[i.mesh.to_u64()].material.to_u64()]
+        let b = s.bounds(i)
+        if !m.glows() || b.min.distance(b.max) > LARGEST_LANTERN { continue }
+        bulbs.push(Bulb { instance: n, middle: b.min.add(b.max).scale(0.5), flux: m.emissive.scale(s.area(i) * std.f32.PI) })
+    }
+    // For each mesh of glass, the mesh that shines.
+    let shining: Map<u32, u32> = Map.new()
+    let hidden: Vec<bool> = std.Vec.filled(s.instances.len(), false)
+    let count: u64 = 0
+    for n in 0..s.instances.len() {
+        let i = s.instances[n]
+        let mesh = s.meshes[i.mesh.to_u64()]
+        let glass = s.materials[mesh.material.to_u64()]
+        if glass.flags & MATERIAL_GLASS == 0 { continue }
+        let b = s.bounds(i)
+        let size = b.max.sub(b.min)
+        if std.f32.max(std.f32.max(size.x, size.y), size.z) > LARGEST_LANTERN || std.f32.min(std.f32.min(size.x, size.y), size.z) < THINNEST_LANTERN { continue }
+        let flux = math.Vec3.ZERO
+        for x in bulbs {
+            let p = x.middle
+            if p.x < b.min.x || p.y < b.min.y || p.z < b.min.z || p.x > b.max.x || p.y > b.max.y || p.z > b.max.z { continue }
+            flux = flux.add(x.flux)
+            hidden[x.instance] = true
+        }
+        if flux == math.Vec3.ZERO { continue }
+        let shell = shining.lookup(i.mesh) ?? NO_TEXTURE
+        if shell == NO_TEXTURE {
+            let name = "${s.material_names[mesh.material.to_u64()]}_frosted"
+            let material = s.add_material(name, Material { base: math.Vec3.splat(0.6), roughness: 0.6, flags: MATERIAL_TWO_SIDED | MATERIAL_LANTERN })
+            shell = s.outer_shell(mesh, material)
+            shining.insert(i.mesh, shell)
+            s.materials[material.to_u64()].emissive = flux.scale(LANTERN_GAIN / (std.f32.PI * s.area(Instance { mesh: shell, ..i })))
+        }
+        s.instances[n].mesh = shell
+        count += 1
+    }
+    let shown: Vec<Instance> = []
+    for n in 0..hidden.len() { if !hidden[n] { shown.push(s.instances[n]) } }
+    s.instances = shown
+    count
+}
+
+test "the glass around a bulb shines in its place" {
+    let s = Scene.new()
+    let glass = s.add_material("glass", Material { flags: MATERIAL_GLASS })
+    let wire = s.add_material("bulb", Material { emissive: math.Vec3.splat(60.0) })
+    let object = s.add_object("lamp", false)
+    let box = s.add_box(math.Vec3.splat(0.15), glass)
+    let bulb = s.add_box(math.Vec3.splat(0.02), wire)
+    let pane = s.add_box(math.Vec3.new(0.4, 0.4, 0.01), glass)
+    let at = math.Transform.from_translation(math.Vec3.new(3.0, 4.0, 5.0))
+    for mesh in [box, bulb, pane] { s.instances.push(Instance { mesh, object, to_world: at }) }
+    assert s.light_lanterns() == 1
+    assert s.instances.len() == 2
+    let m = s.materials[s.meshes[s.instances[0].mesh.to_u64()].material.to_u64()]
+    assert m.flags & MATERIAL_LANTERN != 0
+    // The same light from a surface so many times as large.
+    let ratio: f32 = 15.0 * 15.0 / 4.0
+    assert (m.emissive.x - 60.0 * LANTERN_GAIN / ratio).abs() < 0.01
+    assert s.meshes[s.instances[1].mesh.to_u64()].material == glass
+}

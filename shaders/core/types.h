@@ -42,18 +42,21 @@ struct Material {
     uint flags;
     // Which way hair runs: the cosine and sine of twice the angle, and shorter where that is less clear.
     uint strand_texture;
-    uint pad0, pad1;
+    // Where the single stones of a wall or of paving are: see `pkg/render/stones.blood`.
+    uint stones;
+    uint pad;
 };
 
 struct Light {
     packed_float3 p;
     float area;
     packed_float3 e1;
-    uint pad0;
+    // The flags of its material.
+    uint flags;
     packed_float3 e2;
-    uint pad1;
+    uint pad0;
     packed_float3 radiance;
-    uint pad2;
+    uint pad1;
 };
 
 struct LightRef { uint instance, primitive; };
@@ -86,6 +89,9 @@ struct Alias { float keep; uint other; float pdf; float other_pdf; };
 #define MATERIAL_HAIR 128u
 #define MATERIAL_PERSON 256u
 #define MATERIAL_EYE 512u
+#define MATERIAL_WALL 1024u
+#define MATERIAL_GROUND 2048u
+#define MATERIAL_LANTERN 4096u
 
 // Set in `groups` where rays may pass a triangle.
 #define HAS_HOLES 0x80000000u

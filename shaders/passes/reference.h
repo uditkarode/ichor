@@ -52,6 +52,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
             continue;
         }
 
+        age(F, s, bounce == 0);
         if (bounce == 0) {
             soak(F, s);
             if (dot(s.strand, s.strand) > 0.0f) comb(F, s, v, rng);

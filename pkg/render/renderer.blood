@@ -309,6 +309,9 @@ priv fn moon_share(lit: f32) -> f32 {
 priv const DUSK: f32 = -0.009
 priv const DUSK_ABOVE: f32 = -0.05
 
+/// How bright street lamps burn, from 0 by day to 1. They come on around sunset.
+priv fn lanterns_at(sun_height: f32) -> f32 { std.f32.clamp(0.5 - sun_height / 0.07, 0.0, 1.0) }
+
 priv fn storage(dev: ichor.gpu.Device, width: u32, height: u32, format: ichor.gpu.Format) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width, height, format, storage: true })?
 }
@@ -499,6 +502,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.uint("first_figure", w.first_figure)
     b.uint("first_bent", w.first_bent)
     b.uint("first_blown", w.first_blown)
+    b.uint("edges_map", w.edges_map)
+    b.float3("edges", math.Vec3.new(w.edges.0, w.edges.1, w.edges.2))
     b.uint("bone_count", w.bone_count)
     b.uint("cache_size", CACHE_CELLS)
     b.uint("cache_memory", m.cache_memory)
@@ -506,6 +511,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float("pixel_angle", 2.0 * std.f32.tan(m.camera.fov_y * 0.5) / height.to_f32())
     b.float("detail", 1.0 / set.upscale)
     b.float3("emission", math.Vec3.new(1.0, 1.0 - 0.3 * look.warmth, 1.0 - 0.62 * look.warmth).scale(look.emission))
+    b.float("lanterns", lanterns_at(look.sun_height))
     b.float("haze", look.haze)
     b.float("night", look.night)
     b.float("fog", look.fog)

@@ -30,6 +30,7 @@ Bounce sharp_bounce(FRAME, float3 dir, Hit h, float cone) {
     fp.width = max(cone * h.t, 1e-4f);
     fp.dx = fp.dy = float3(0.0f);
     Surface s = load_surface(F, h, dir, fp);
+    age(F, s, false);
     Bounce b;
     b.p = s.p;
     b.ng = s.ng;
@@ -151,7 +152,7 @@ Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sh
     a.n = s.ng;
     if (s.light != NO_LIGHT) {
         Light l = F.lights[s.light];
-        a.light = float3(l.radiance) * F.emission;
+        a.light = float3(l.radiance) * lamp_power(F, l.flags);
         a.light_pdf = F.aliases[s.light].pdf / max(l.area, 1e-12f);
         return a;
     }

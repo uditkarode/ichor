@@ -90,15 +90,15 @@ priv fn bounded(angle: f32) -> f32 { angle / (1.0 + 1.6 * angle.abs()) }
 /// A key for the cube of that size that a point is in.
 priv fn cell_of(p: math.Vec3, size: f32) -> u64 { cell_key(whole(p.x / size), whole(p.y / size), whole(p.z / size)) }
 
-priv fn whole(x: f32) -> i32 { std.f32.floor(x).to_i32() }
+fn whole(x: f32) -> i32 { std.f32.floor(x).to_i32() }
 
-priv fn cell_key(x: i32, y: i32, z: i32) -> u64 { key_part(x) | (key_part(y) << 21) | (key_part(z) << 42) }
+fn cell_key(x: i32, y: i32, z: i32) -> u64 { key_part(x) | (key_part(y) << 21) | (key_part(z) << 42) }
 priv fn key_part(v: i32) -> u64 { (v + 1048576).to_u64() & 0x1f_ffff }
 
-priv fn Scene.position(s: Scene, v: u64) -> math.Vec3 { math.Vec3.new(f32.from_bits(s.positions[v * 3]), f32.from_bits(s.positions[v * 3 + 1]), f32.from_bits(s.positions[v * 3 + 2])) }
+fn Scene.position(s: Scene, v: u64) -> math.Vec3 { math.Vec3.new(f32.from_bits(s.positions[v * 3]), f32.from_bits(s.positions[v * 3 + 1]), f32.from_bits(s.positions[v * 3 + 2])) }
 
 /// The vertices of a mesh in the world, as one of its instances has them.
-priv fn Scene.points(s: Scene, i: Instance) -> Vec<math.Vec3> {
+fn Scene.points(s: Scene, i: Instance) -> Vec<math.Vec3> {
     let m = s.meshes[i.mesh.to_u64()]
     [i.to_world.transform_point3(s.position(m.first_vertex.to_u64() + v)) for v in 0..m.vertices.to_u64()]
 }
@@ -119,11 +119,11 @@ priv fn join(mut up: Vec<u32>, a: u32, b: u32) {
 }
 
 /// Vertices that hang together, and the box around them.
-priv struct Piece { vertices: Vec<u32>, middle: math.Vec3, low: math.Vec3, high: math.Vec3 }
+struct Piece { vertices: Vec<u32>, middle: math.Vec3, low: math.Vec3, high: math.Vec3 }
 
 /// The pieces of a mesh that are not connected. Small ones that are within the same cube of `lump` meters count as one,
 /// such as the petals of a flower.
-priv fn Scene.pieces(s: Scene, mesh: Mesh, points: [math.Vec3], lump: f32) -> Vec<Piece> {
+fn Scene.pieces(s: Scene, mesh: Mesh, points: [math.Vec3], lump: f32) -> Vec<Piece> {
     let up: Vec<u32> = [v.to_u32() for v in 0..points.len()]
     let same: Map<u64, u32> = Map.with_capacity(points.len())
     for v in 0..points.len() {

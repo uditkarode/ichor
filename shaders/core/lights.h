@@ -31,6 +31,6 @@ LightSample light_from(FRAME, Light l, float3 to_point, float chance) {
     float3 n = cross(float3(l.e1), float3(l.e2));
     float c = abs(dot(n, s.dir)) / max(length(n), 1e-20f);
     s.pdf = c > 1e-5f ? chance * d2 / (c * l.area) : 0.0f;
-    s.radiance = c > 1e-5f ? float3(l.radiance) * F.emission : float3(0.0f);
+    s.radiance = c > 1e-5f ? float3(l.radiance) * lamp_power(F, l.flags) : float3(0.0f);
     return s;
 }
