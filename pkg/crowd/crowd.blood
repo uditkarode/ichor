@@ -1,0 +1,539 @@
+/// People who walk, stop, look at their phones and talk to each other.
+///
+/// A person moves the way they face, so their feet can follow from the speed alone. Same start, same seed and same steps
+/// give the same crowd.
+namespace ichor.crowd
+
+@derive(Copy) pub struct Walker {
+    /// Meters a second of an easy walk.
+    pub speed: f32
+}
+
+@derive(Copy, Eq, Show) pub enum Doing { Walk, Stand, Talk, Listen, Phone }
+
+@derive(Copy) pub struct Person {
+    /// On the ground.
+    pub at: math.Vec3
+    /// Radians clockwise from north, which is -z.
+    pub heading: f32
+    /// Meters a second right now.
+    pub speed: f32
+    pub doing: Doing
+}
+
+priv struct Mind {
+    body: Person
+    pace: f32
+    /// Radians a second.
+    turning: f32 = 0.0
+    /// Corners of the way, and which of them comes next.
+    way: Vec<math.Vec3> = []
+    leg: u64 = 0
+    /// Whether a way is on order.
+    asked: bool = false
+    /// Whether the way ends in a stop, or goes on somewhere else.
+    stops: bool = true
+    /// Seconds left of what a standing person does.
+    clock: f32 = 0.0
+    /// Seconds until the other one talks.
+    turn_clock: f32 = 0.0
+    partner: Option<u64> = .None
+    /// The way that a standing person turns to.
+    face: Option<f32> = .None
+    /// How far to the side of the way the person walks to get around others, in radians.
+    dodge: f32 = 0.0
+    stuck: f32 = 0.0
+    /// Whether the way ahead did not work out, so that the next one leads back.
+    back: bool = false
+}
+
+/// Someone or something to keep away from, on the plane.
+@derive(Copy) priv struct Neighbor { x: f32, z: f32, vx: f32, vz: f32, radius: f32 }
+
+pub struct Crowd {
+    pub ground: Ground
+    priv minds: Vec<Mind>
+    priv start: math.Vec3
+    priv search: Search
+    /// Who waits for a way to which cell.
+    priv orders: Vec<(u64, u32)> = []
+    priv busy: bool = false
+    priv dice: u32
+    priv avoid_before: Vec<math.Vec3> = []
+}
+
+/// Cells that the search for ways looks at in one step.
+priv const SEARCH_CELLS: u64 = 3000
+priv const LONGEST_STEP: f32 = 0.034
+/// Meters that people keep to the start.
+priv const STAY_WITHIN: f32 = 48.0
+/// Two bodies and some air between them.
+priv const BESIDE: f32 = 0.62
+priv const TALK_APART: f32 = 1.0
+/// Seconds that people look ahead for others in their way.
+priv const FORESIGHT: f32 = 3.0
+priv const TURN_MOST: f32 = 2.4
+priv const TURN_GAIN: f32 = 9.0
+priv const SPEED_UP: f32 = 1.3
+priv const SLOW_DOWN: f32 = 2.2
+priv const SOFT_STOP: f32 = 0.8
+
+priv fn wrapped(a: f32) -> f32 { a - std.f32.round(a / std.f32.TAU) * std.f32.TAU }
+priv fn heading_of(dx: f32, dz: f32) -> f32 { std.f32.atan2(dx, -dz) }
+priv fn flat_distance(a: math.Vec3, b: math.Vec3) -> f32 { std.f32.sqrt((a.x - b.x) * (a.x - b.x) + (a.z - b.z) * (a.z - b.z)) }
+
+priv fn Crowd.random(mut c: Crowd) -> f32 {
+    c.dice = c.dice.wrapping_mul(747796405).wrapping_add(2891336453)
+    let w = ((c.dice >> ((c.dice >> 28) + 4)) ^ c.dice).wrapping_mul(277803737)
+    (((w >> 22) ^ w) >> 8).to_f32() / 16777216.0
+}
+priv fn Crowd.between(mut c: Crowd, low: f32, high: f32) -> f32 { low + (high - low) * c.random() }
+priv fn Crowd.spot(mut c: Crowd) -> u32 {
+    let n = c.ground.spots.len()
+    c.ground.spots[std.num.min((c.random() * n.to_f32()).to_u64(), n - 1)]
+}
+
+/// Sends out one person for each walker. `start` is a place above the ground that everyone stays around.
+pub fn Crowd.new(s: ichor.scene.Scene, start: math.Vec3, walkers: [Walker], seed: u32) -> Crowd { Crowd.on(Ground.new(s, start), start, walkers, seed) }
+
+/// The same on ground that is known already.
+pub fn Crowd.on(move ground: Ground, start: math.Vec3, walkers: [Walker], seed: u32) -> Crowd {
+    let c = Crowd { ground: move ground, minds: [], start, search: Search.new(), dice: seed.wrapping_mul(2654435769).wrapping_add(1) }
+    if c.ground.spots.len() == 0 { return c }
+    let i: u64 = 0
+    while i < walkers.len() {
+        let at = c.free_spot()
+        let heading = c.between(-std.f32.PI, std.f32.PI)
+        c.minds.push(Mind { body: Person { at, heading, speed: 0.0, doing: .Stand }, pace: walkers[i].speed })
+        i += 1
+        let what = c.random()
+        if what < 0.2 && i < walkers.len() {
+            // Two who already talk.
+            if c.place_beside(i - 1) is .Some(cell) {
+                let there = c.ground.place(cell)
+                c.minds.push(Mind { body: Person { at: there, heading: 0.0, speed: 0.0, doing: .Stand }, pace: walkers[i].speed })
+                c.meet(i, i - 1)
+                for k in i - 1..=i { if c.minds[k].face is .Some(h) { c.minds[k].body.heading = h } }
+                c.minds[i].clock = c.between(5.0, 50.0)
+                i += 1
+            }
+        } else if what < 0.4 {
+            c.minds[i - 1].body.doing = if c.random() < 0.5 { .Phone } else { .Stand }
+            c.minds[i - 1].clock = c.between(0.0, 15.0)
+        } else {
+            c.go_somewhere(i - 1)
+            while c.orders.len() > 0 { c.find_ways(100000) }
+            if c.minds[i - 1].way.len() > 1 {
+                let next = c.minds[i - 1].way[1]
+                c.minds[i - 1].body.heading = heading_of(next.x - at.x, next.z - at.z)
+                c.minds[i - 1].body.speed = walkers[i - 1].speed
+            }
+        }
+    }
+    c
+}
+
+/// A spot near the start with nobody around it.
+priv fn Crowd.free_spot(mut c: Crowd) -> math.Vec3 {
+    let at = c.ground.place(c.spot())
+    for _ in 0..40 {
+        let ok = flat_distance(at, c.start) < STAY_WITHIN
+        for m in c.minds { ok = ok && flat_distance(m.body.at, at) > 1.5 }
+        if ok { break }
+        at = c.ground.place(c.spot())
+    }
+    at
+}
+
+pub fn Crowd.people(c: Crowd) -> Vec<Person> { [m.body for m in c.minds] }
+
+/// The rest of the way of a person, corner by corner.
+pub fn Crowd.way(c: Crowd, person: u64) -> Vec<math.Vec3> { let m = c.minds[person]; [m.way[k] for k in m.leg..m.way.len()] }
+
+/// Moves everyone on. `avoid` lists what else stands or walks around, like the player.
+pub fn Crowd.step(mut c: Crowd, seconds: f32, avoid: [math.Vec3]) {
+    if c.minds.len() == 0 || !(seconds > 0.0) { return }
+    let time = std.f32.min(seconds, 0.25)
+    let steps = std.num.max(std.f32.ceil(time / LONGEST_STEP).to_u64(), 1)
+    let dt = time / steps.to_f32()
+    let others: Vec<Neighbor> = []
+    for i in 0..avoid.len() {
+        let was = if c.avoid_before.len() == avoid.len() { c.avoid_before[i] } else { avoid[i] }
+        let vx = (avoid[i].x - was.x) / time
+        let vz = (avoid[i].z - was.z) / time
+        // A jump is not a movement.
+        let still = vx * vx + vz * vz > 100.0
+        others.push(Neighbor { x: avoid[i].x, z: avoid[i].z, vx: if still { 0.0 } else { vx }, vz: if still { 0.0 } else { vz }, radius: BESIDE + 0.15 })
+    }
+    c.avoid_before = [a for a in avoid]
+    for _ in 0..steps {
+        c.find_ways(SEARCH_CELLS)
+        for i in 0..c.minds.len() { c.decide(i, dt) }
+        let around: Vec<Neighbor> = [o for o in others]
+        for m in c.minds {
+            around.push(Neighbor {
+                x: m.body.at.x
+                z: m.body.at.z
+                vx: std.f32.sin(m.body.heading) * m.body.speed
+                vz: -std.f32.cos(m.body.heading) * m.body.speed
+                radius: BESIDE
+            })
+        }
+        for i in 0..c.minds.len() { move_on(mut c.minds[i], c.ground, around, others.len() + i, dt) }
+    }
+}
+
+// --- What to do next
+
+priv fn Crowd.ask(mut c: Crowd, i: u64, cell: u32) {
+    c.minds[i].asked = true
+    c.orders.push((i, cell))
+}
+
+/// Where a person will be when their way ends.
+priv fn Crowd.end_of(c: Crowd, i: u64) -> math.Vec3 { let m = c.minds[i]; if m.way.len() > 0 { m.way[m.way.len() - 1] } else { m.body.at } }
+
+/// Works on the first order.
+priv fn Crowd.find_ways(mut c: Crowd, cells: u64) {
+    if c.orders.len() == 0 { return }
+    let (i, to) = c.orders[0]
+    if !c.busy {
+        let from = c.end_of(i)
+        c.search.begin(c.ground.open_near(from), to)
+        c.busy = true
+    }
+    let found = c.search.run(c.ground, cells)
+    if found is .Looking { return }
+    c.busy = false
+    let _ = try c.orders.remove(0)
+    c.minds[i].asked = false
+    if found is .Nowhere {
+        c.part(i)
+        c.minds[i].clock = 2.0
+        return
+    }
+    let way = c.search.way(c.ground)
+    let m = c.minds[i]
+    // The new way begins where the person is, or where the way that they are on ends.
+    let all: Vec<math.Vec3> = if m.way.len() == 0 { [m.body.at] } else { [m.way[k] for k in m.leg - 1..m.way.len()] }
+    for k in 1..way.len() { all.push(way[k]) }
+    let stops = m.partner is .Some(_) || c.random() < 0.5
+    c.minds[i].stops = stops
+    c.minds[i].leg = 1
+    c.minds[i].face = .None
+    c.minds[i].way = if all.len() > 1 { move all } else { [] }
+}
+
+/// Orders a way to some place that is not close, and rather ahead than behind.
+priv fn Crowd.go_somewhere(mut c: Crowd, i: u64) {
+    let from = c.end_of(i)
+    let m = c.minds[i]
+    let heading = m.body.heading
+    if m.way.len() > 1 {
+        let before = m.way[m.way.len() - 2]
+        heading = heading_of(from.x - before.x, from.z - before.z)
+    }
+    if m.back { heading += std.f32.PI }
+    c.minds[i].back = false
+    let best = c.spot()
+    let least: f32 = 1.0e9
+    for _ in 0..12 {
+        let cell = c.spot()
+        let to = c.ground.place(cell)
+        let far_ = flat_distance(from, to)
+        let score = std.f32.max(12.0 - far_, 0.0) + std.f32.max(far_ - 40.0, 0.0) + std.f32.max(flat_distance(to, c.start) - STAY_WITHIN, 0.0) * 3.0
+        score += wrapped(heading_of(to.x - from.x, to.z - from.z) - heading).abs() * 2.0
+        if score < least {
+            least = score
+            best = cell
+        }
+    }
+    c.ask(i, best)
+}
+
+/// A cell from which to talk to a person, best right in front of them.
+priv fn Crowd.place_beside(c: Crowd, i: u64) -> Option<u32> {
+    let b = c.minds[i].body
+    for k in [0i32, 1, -1, 2, -2, 3, -3, 4] {
+        let h = b.heading + k.to_f32() * std.f32.PI / 4.0
+        let x = b.at.x + std.f32.sin(h) * TALK_APART
+        let z = b.at.z - std.f32.cos(h) * TALK_APART
+        if !c.ground.is_open(x, z) || !c.ground.sees(b.at.x, b.at.z, x, z) { continue }
+        let free = true
+        for j in 0..c.minds.len() { if j != i && flat_distance(c.minds[j].body.at, math.Vec3.new(x, 0.0, z)) < BESIDE { free = false } }
+        if free { return .Some(c.ground.cell(x, z)) }
+    }
+    .None
+}
+
+/// Someone who stands around alone not far away.
+priv fn Crowd.lonely(c: Crowd, i: u64) -> Option<u64> {
+    let best: Option<u64> = .None
+    let least: f32 = 22.0
+    for j in 0..c.minds.len() {
+        let m = c.minds[j]
+        if j == i || m.way.len() > 0 || m.asked || m.partner is .Some(_) { continue }
+        let d = flat_distance(m.body.at, c.minds[i].body.at)
+        if d < least {
+            least = d
+            best = .Some(j)
+        }
+    }
+    best
+}
+
+/// Both turn to each other, and `i` begins to talk.
+priv fn Crowd.meet(mut c: Crowd, i: u64, j: u64) {
+    let a = c.minds[i].body.at
+    let b = c.minds[j].body.at
+    c.minds[i].partner = .Some(j)
+    c.minds[j].partner = .Some(i)
+    c.minds[i].face = .Some(heading_of(b.x - a.x, b.z - a.z))
+    c.minds[j].face = .Some(heading_of(a.x - b.x, a.z - b.z))
+    c.minds[i].body.doing = .Talk
+    c.minds[j].body.doing = .Listen
+    let first = std.num.min(i, j)
+    c.minds[first].turn_clock = c.between(2.0, 6.0)
+    let long = c.between(18.0, 60.0)
+    c.minds[i].clock = long
+    c.minds[j].clock = long
+}
+
+/// Ends what a person has with another one. The other one stands a little longer.
+priv fn Crowd.part(mut c: Crowd, i: u64) {
+    let .Some(j) = c.minds[i].partner else { return }
+    for k in [i, j] {
+        c.minds[k].partner = .None
+        if c.minds[k].way.len() == 0 { c.minds[k].body.doing = .Stand }
+    }
+    c.minds[j].clock = c.between(1.5, 8.0)
+}
+
+priv fn Crowd.decide(mut c: Crowd, i: u64, dt: f32) {
+    if c.minds[i].way.len() > 0 {
+        let m = c.minds[i]
+        if m.stuck > 2.5 {
+            c.minds[i].way = []
+            c.minds[i].stuck = 0.0
+            c.minds[i].body.doing = .Stand
+            c.minds[i].back = true
+            c.minds[i].clock = c.between(0.1, 1.5)
+            c.part(i)
+            return
+        }
+        // The next way is ready before this one ends, so that nobody halts in between.
+        if !m.stops && !m.asked && m.left() < 6.0 { c.go_somewhere(i) }
+        return
+    }
+    let body = c.minds[i].body
+    if body.doing == .Walk {
+        // Just arrived.
+        if c.minds[i].partner is .Some(j) {
+            if flat_distance(body.at, c.minds[j].body.at) < TALK_APART * 1.7 { c.meet(i, j) } else { c.part(i) }
+        } else {
+            c.minds[i].body.doing = if c.random() < 0.4 { .Phone } else { .Stand }
+            c.minds[i].clock = c.between(4.0, 22.0)
+        }
+        return
+    }
+    if c.minds[i].asked { return }
+    let clock = c.minds[i].clock - dt
+    c.minds[i].clock = clock
+    if c.minds[i].partner is .Some(j) {
+        let talks = body.doing == .Talk || body.doing == .Listen
+        if talks && i < j {
+            c.minds[i].turn_clock = c.minds[i].turn_clock - dt
+            if c.minds[i].turn_clock < 0.0 {
+                let other = c.minds[j].body.doing
+                c.minds[j].body.doing = body.doing
+                c.minds[i].body.doing = other
+                c.minds[i].turn_clock = c.between(2.5, 9.0)
+            }
+        }
+        if !talks {
+            // Someone is on the way over.
+            let to = c.minds[j].body.at
+            if flat_distance(to, body.at) < 4.0 {
+                c.minds[i].face = .Some(heading_of(to.x - body.at.x, to.z - body.at.z))
+                c.minds[i].body.doing = .Stand
+            }
+        }
+        if clock < 0.0 {
+            c.part(i)
+            c.minds[i].clock = c.between(0.2, 1.5)
+        }
+        return
+    }
+    if clock > 0.0 { return }
+    if !c.minds[i].back && c.random() < 0.45 {
+        if c.lonely(i) is .Some(j) {
+            if c.place_beside(j) is .Some(cell) {
+                c.minds[i].partner = .Some(j)
+                c.minds[j].partner = .Some(i)
+                c.minds[j].clock = 45.0
+                c.ask(i, cell)
+                return
+            }
+        }
+    }
+    c.go_somewhere(i)
+}
+
+// --- Walking
+
+priv fn Mind.left(m: Mind) -> f32 {
+    let at = m.body.at
+    let sum: f32 = 0.0
+    for k in m.leg..m.way.len() {
+        sum += flat_distance(at, m.way[k])
+        at = m.way[k]
+    }
+    sum
+}
+
+/// The point on the way that is `ahead` meters on from the person.
+priv fn Mind.carrot(m: Mind, ahead: f32) -> math.Vec3 {
+    let a = m.way[m.leg - 1]
+    let b = m.way[m.leg]
+    let dx = b.x - a.x
+    let dz = b.z - a.z
+    let long = std.f32.max(dx * dx + dz * dz, 1.0e-9)
+    let t = std.f32.clamp(((m.body.at.x - a.x) * dx + (m.body.at.z - a.z) * dz) / long, 0.0, 1.0)
+    let at = a.lerp(b, t)
+    let rest = ahead
+    for k in m.leg..m.way.len() {
+        let d = flat_distance(at, m.way[k])
+        if d >= rest { return at.lerp(m.way[k], rest / std.f32.max(d, 1.0e-6)) }
+        rest -= d
+        at = m.way[k]
+    }
+    at
+}
+
+/// How bad it is to walk with this speed, seen from everyone around: the sooner a bump, the worse. `wide` scales how much
+/// room everyone gets.
+priv fn bumps(b: Person, vx: f32, vz: f32, around: [Neighbor], self_: u64, wide: f32) -> f32 {
+    let sum: f32 = 0.0
+    for k in 0..around.len() {
+        if k == self_ { continue }
+        let o = around[k]
+        let px = o.x - b.at.x
+        let pz = o.z - b.at.z
+        let d2 = px * px + pz * pz
+        if d2 > 49.0 { continue }
+        let wx = vx - o.vx
+        let wz = vz - o.vz
+        let closing = px * wx + pz * wz
+        if closing <= 0.0 { continue }
+        let over = d2 - o.radius * o.radius * wide * wide
+        if over <= 0.0 {
+            sum += 3.0 + closing
+            continue
+        }
+        let fast = wx * wx + wz * wz
+        let disc = closing * closing - fast * over
+        if disc <= 0.0 || fast < 1.0e-6 { continue }
+        let t = (closing - std.f32.sqrt(disc)) / fast
+        if t < FORESIGHT { sum += 2.6 * (1.0 - t / FORESIGHT) }
+    }
+    sum
+}
+
+priv const SIDES: [f32; 11] = [0.0, 0.18, -0.18, 0.38, -0.38, 0.65, -0.65, 1.0, -1.0, 1.45, -1.45]
+priv const PACES: [f32; 3] = [1.0, 0.65, 0.35]
+
+/// The heading and the speed that get the person along the way and past others. Also returns how far off the way that is.
+priv fn choose(m: Mind, g: Ground, around: [Neighbor], self_: u64, heading: f32, speed: f32) -> (f32, f32, f32) {
+    let b = m.body
+    // To stand still is a choice too.
+    let best: (f32, f32, f32) = (heading, 0.0, 0.0)
+    // Who cannot get through squeezes past.
+    let wide: f32 = if m.stuck > 1.0 { 0.72 } else { 1.0 }
+    let least: f32 = 1.5 + bumps(b, 0.0, 0.0, around, self_, wide) * 0.5
+    for side in SIDES {
+        let h = heading + side
+        let sx = std.f32.sin(h)
+        let sz = -std.f32.cos(h)
+        let walls: f32 = 0.0
+        // The way itself goes around walls already.
+        if side != 0.0 {
+            if !g.is_free(b.at.x + sx * 0.3, b.at.z + sz * 0.3) { walls += 2.5 }
+            if !g.is_free(b.at.x + sx * 0.65, b.at.z + sz * 0.65) { walls += 0.9 }
+            if !g.is_free(b.at.x + sx * 1.0, b.at.z + sz * 1.0) { walls += 0.35 }
+        }
+        // People pass each other on the right.
+        let way_off = side.abs() * 0.8 + (side - m.dodge).abs() * 0.3 + (if side < 0.0 { 0.08 } else { 0.0 })
+        for pace in PACES {
+            let v = speed * pace
+            let score = way_off + walls + (1.0 - pace) * 0.9 + bumps(b, sx * v, sz * v, around, self_, wide)
+            if score < least {
+                least = score
+                best = (h, v, side)
+            }
+        }
+    }
+    best
+}
+
+priv fn move_on(mut m: Mind, g: Ground, around: [Neighbor], self_: u64, dt: f32) {
+    let b = m.body
+    let heading = m.face ?? b.heading
+    let speed: f32 = 0.0
+    if m.way.len() > 0 {
+        while m.leg < m.way.len() {
+            let a = m.way[m.leg - 1]
+            let c = m.way[m.leg]
+            let past = (b.at.x - c.x) * (c.x - a.x) + (b.at.z - c.z) * (c.z - a.z) >= 0.0
+            if !past && flat_distance(b.at, c) > (if m.leg + 1 < m.way.len() { 0.3 } else { 0.1 }) { break }
+            m.leg += 1
+        }
+        if m.leg >= m.way.len() {
+            m.way = []
+            m.stuck = 0.0
+        } else {
+            let ahead = 0.5 + b.speed * 0.7
+            let to = m.carrot(ahead)
+            for _ in 0..3 {
+                if g.sees(b.at.x, b.at.z, to.x, to.z) { break }
+                ahead *= 0.5
+                to = m.carrot(ahead)
+            }
+            speed = m.pace
+            if m.stops || m.asked || m.left() < 1.0 { speed = std.f32.min(speed, std.f32.sqrt(2.0 * SOFT_STOP * m.left()) + 0.08) }
+            let (h, v, side) = choose(m, g, around, self_, heading_of(to.x - b.at.x, to.z - b.at.z), speed)
+            heading = h
+            speed = v
+            m.dodge = side
+            m.body.doing = .Walk
+            m.stuck = if b.speed < 0.12 { m.stuck + dt } else { 0.0 }
+        }
+    }
+
+    let off = wrapped(heading - b.heading)
+    let turn = std.f32.clamp(off * 3.5, -TURN_MOST, TURN_MOST)
+    m.turning += std.f32.clamp(turn - m.turning, -TURN_GAIN * dt, TURN_GAIN * dt)
+    m.body.heading = wrapped(b.heading + m.turning * dt)
+    // Someone who has to turn far does that first and walks after.
+    speed *= std.f32.clamp((1.5 - off.abs()) / 0.9, 0.0, 1.0)
+    m.body.speed = b.speed + std.f32.clamp(speed - b.speed, -SLOW_DOWN * dt, SPEED_UP * dt)
+    if m.body.speed < 0.002 && speed == 0.0 { m.body.speed = 0.0 }
+
+    let dx = std.f32.sin(m.body.heading) * m.body.speed * dt
+    let dz = -std.f32.cos(m.body.heading) * m.body.speed * dt
+    if !g.is_free(b.at.x + dx, b.at.z + dz) && g.is_free(b.at.x, b.at.z) {
+        // Along the edge, as far as that goes.
+        if dx.abs() > dz.abs() && g.is_free(b.at.x + dx, b.at.z) { dz = 0.0 }
+        else if g.is_free(b.at.x, b.at.z + dz) { dx = 0.0 }
+        else if g.is_free(b.at.x + dx, b.at.z) { dz = 0.0 }
+        else {
+            dx = 0.0
+            dz = 0.0
+        }
+        m.body.speed = std.f32.max(b.speed - 4.0 * SLOW_DOWN * dt, std.f32.min(std.f32.sqrt(dx * dx + dz * dz) / dt, m.body.speed))
+    }
+    let x = b.at.x + dx
+    let z = b.at.z + dz
+    // Curbs turn into short ramps.
+    let y = b.at.y + (g.height_at(x, z) - b.at.y) * (1.0 - std.f32.exp(-14.0 * dt))
+    m.body.at = math.Vec3.new(x, y, z)
+}
