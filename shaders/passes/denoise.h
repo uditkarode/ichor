@@ -61,7 +61,7 @@ KERNEL(gather_light) {
             int2 q = base + int2(i & 1, i >> 1);
             float w = ((i & 1) != 0 ? u.x : 1.0f - u.x) * ((i >> 1) != 0 ? u.y : 1.0f - u.y);
             if (w < 0.002f || !inside(F, q)) continue;
-            Pixel y = F.pixels_before[pixel_index(F, uint2(q))];
+            Pixel y = F.surfaces_before[pixel_index(F, uint2(q))];
             if (y.t < 0.0f || abs(dot(float3(y.p) - float3(x.p), n)) > 0.01f * x.t + 0.02f || dot(unpack_direction(y.ng), n) < 0.7f) continue;
             float4 k = tex_read(F.quick_before, uint2(q));
             slow += tex_read(F.light_before, uint2(q)).rgb * w;
