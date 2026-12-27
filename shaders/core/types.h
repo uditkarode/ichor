@@ -32,7 +32,9 @@ struct Material {
     float transmission;
     uint base_texture, specular_texture, normal_texture, emissive_texture;
     uint flags;
-    uint pad0, pad1, pad2;
+    // Which way hair runs: the cosine and sine of twice the angle, and shorter where that is less clear.
+    uint strand_texture;
+    uint pad0, pad1;
 };
 
 struct Light {

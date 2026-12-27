@@ -99,7 +99,8 @@ priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
         out.push(m.normal_texture)
         out.push(m.emissive_texture)
         out.push(m.flags)
-        for _ in 0..3 { out.push(0) }
+        out.push(m.strand_texture)
+        for _ in 0..2 { out.push(0) }
     }
     out
 }

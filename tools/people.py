@@ -114,9 +114,10 @@ def to_dds(img, path, kind, srgb):
 
 
 def spread(img):
-    """Fills what cannot be seen with the color of what is next to it, so that it does not bleed in at the edges."""
+    """Fills what cannot be seen, or was left without paint, with the color of what is next to it."""
     a = np.asarray(img)
-    near = ndimage.distance_transform_edt(a[..., 3] < 64, return_distances=False, return_indices=True)
+    bare = ndimage.binary_dilation(ndimage.binary_opening(a[..., :3].max(2) < 10, iterations=2), iterations=6)
+    near = ndimage.distance_transform_edt((a[..., 3] < 64) | bare, return_distances=False, return_indices=True)
     return Image.fromarray(np.dstack([a[near[0], near[1], :3], a[..., 3]]))
 
 
@@ -134,6 +135,43 @@ def skin_mask(img, tone, allowed, face):
     m = ((off < 0.3) & (ratio > 0.3) & (ratio < 2.6)) | ((off < 0.75) & (ratio > 0.2) & (face > 0.5))
     m = ndimage.median_filter(m.astype(np.float32), 7) * allowed
     return np.clip(ndimage.gaussian_filter(m, 2.0), 0, 1)
+
+
+def hanging(pos, uv, faces, size):
+    """Which way hair that hangs down would run in the texture, as `strands` gives it, and where the texture is in use."""
+    out = [Image.new("F", (size, size), 0.0) for _ in range(3)]
+    pens = [ImageDraw.Draw(o) for o in out]
+    for f in faces:
+        e1, e2, d1, d2 = pos[f[1]] - pos[f[0]], pos[f[2]] - pos[f[0]], uv[f[1]] - uv[f[0]], uv[f[2]] - uv[f[0]]
+        g = np.array([[e1 @ e1, e1 @ e2], [e1 @ e2, e2 @ e2]])
+        if np.linalg.det(g) < 1e-16:
+            continue
+        a, b = np.linalg.solve(g, [-e1[1], -e2[1]])
+        x, y = a * d1 + b * d2
+        angle = 2.0 * np.arctan2(y, x)
+        for pen, v in zip(pens, (np.cos(angle), np.sin(angle), 1.0)):
+            pen.polygon([tuple(uv[c] * size) for c in f], fill=float(v), outline=float(v))
+    c, s, used = (np.asarray(o) for o in out)
+    near = np.maximum(ndimage.gaussian_filter(used, size / 128), 1e-3)
+    return ndimage.gaussian_filter(c, size / 128) / near, ndimage.gaussian_filter(s, size / 128) / near, ndimage.grey_erosion(used, 7)
+
+
+def strands(img, hair, hangs, everywhere=False):
+    """Which way hair runs in a texture, as the cosine and sine of twice the angle, out of how its brightness changes. Where
+    that says little, it is the way that hair hangs."""
+    seen = hair * hangs[2]
+    near = np.maximum(ndimage.gaussian_filter(seen, 14.0), 1e-3)
+    lum = np.log(linear(img).mean(2) + 0.01)
+    lum = lum - ndimage.gaussian_filter(lum, 6.0)
+    y, x = ndimage.gaussian_filter1d(lum, 1.0, axis=0, order=1), ndimage.gaussian_filter1d(lum, 1.0, axis=1, order=1)
+    xx, yy, xy = (ndimage.gaussian_filter(a * seen, 14.0) / near for a in (x * x, y * y, x * y))
+    # Brightness changes across hair, so hair runs at a right angle to that.
+    c, s, both = yy - xx, -2.0 * xy, xx + yy + 1e-6
+    sure = (c * c + s * s) / (both * both) * np.minimum(both / 0.004, 1.0)
+    c, s = c / both * sure + hangs[0] * 0.25, s / both * sure + hangs[1] * 0.25
+    size = np.maximum(np.sqrt(c * c + s * s), 1e-6)
+    out = np.dstack([c / size, s / size, np.zeros_like(c)]) * (1.0 if everywhere else hair[..., None])
+    return Image.fromarray(((np.clip(out, -1, 1) * 0.5 + 0.5) * 255 + 0.5).astype(np.uint8))
 
 
 # --- Meshes
@@ -322,6 +360,9 @@ def person(name, files):
         textures = {}
         if holes:
             textures["base"] = texture(spread(color.convert("RGBA")).resize((size, size), Image.LANCZOS), label + "_color", "bc3", True)
+            solid = (np.asarray(color.convert("RGBA").getchannel("A").resize((size, size), Image.LANCZOS)) > 96).astype(np.float32)
+            filled = spread(color.convert("RGBA")).convert("RGB").resize((size, size), Image.LANCZOS)
+            textures["strands"] = texture(strands(filled, solid, hanging(pos, uv, picked, size), True), label + "_strands", "bc5", False)
         else:
             def region(bones):
                 drawn = Image.new("L", (size, size), 0)
@@ -340,6 +381,8 @@ def person(name, files):
             shine = shine.convert("L").resize((size, size), Image.LANCZOS) if shine is not None else Image.new("L", (size, size), 128)
             both = Image.merge("RGB", (shine, Image.fromarray((mask * 255).astype(np.uint8)), shine))
             textures["gloss"] = texture(both, label + "_gloss", "bc5", False)
+            if is_head:
+                textures["strands"] = texture(strands(rgb, 1.0 - mask, hanging(pos, uv, picked, size)), label + "_strands", "bc5", False)
 
         of_eyes = np.array([all(all_weights[index[c]][eyes].sum() > 0.6 for c in f) for f in picked])
         for part, chosen in (("hair" if holes else "head" if is_head else "body", ~of_eyes), ("eyes", of_eyes)):
@@ -357,6 +400,8 @@ def person(name, files):
             }
             if "normal" in textures and part != "eyes":
                 made["normalTexture"] = textures["normal"]
+            if "strands" in textures and part != "eyes":
+                made["extras"]["strands"] = textures["strands"]
             if "gloss" in textures:
                 made["extras"]["gloss"] = textures["gloss"]
             if part == "hair":

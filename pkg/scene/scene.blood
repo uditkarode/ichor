@@ -33,6 +33,8 @@ pub const MATERIAL_EYE: u32 = 512
     pub specular_texture: u32 = NO_TEXTURE
     pub normal_texture: u32 = NO_TEXTURE
     pub emissive_texture: u32 = NO_TEXTURE
+    /// Which way hair runs, as the cosine and sine of twice the angle.
+    pub strand_texture: u32 = NO_TEXTURE
     pub flags: u32 = 0
 }
 
