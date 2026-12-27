@@ -19,7 +19,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
         if (!trace_closest(F, r, MASK_SOLID | MASK_GLASS | MASK_HOLES | (bounce == 0 ? MASK_DECAL : 0u) | (primary ? 0u : MASK_SELF | MASK_SELF_HOLES), rng, h)) {
             if (primary) {
                 float passes;
-                light += fog_light(F, r.origin, r.dir, FOG_REACH, rng, passes);
+                light += fog_light(F, r.origin, r.dir, FOG_REACH, true, rng, passes);
                 through *= passes;
             }
             light += through * min(chosen == 0.0f ? sky_seen(F, r.dir) : sky_radiance(F, r.dir), float3(60000.0f));
@@ -29,7 +29,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
         // The fog's light from all around comes out of the cache, as in the fast picture.
         if (primary) {
             float passes;
-            light += through * fog_light(F, r.origin, r.dir, h.t, rng, passes);
+            light += through * fog_light(F, r.origin, r.dir, h.t, true, rng, passes);
             through *= passes;
         }
         Footprint fp;
@@ -57,6 +57,17 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
         age(F, s, bounce == 0);
         if (bounce == 0) {
             soak(F, s, h.instance < F.first_mover);
+        }
+        if (s.coat > 0.0f) {
+            float3 n;
+            if (random(rng) < coat_mirrors(s, r.dir, n)) {
+                r.dir = coat_direction(s, r.dir, n, random2(rng));
+                r.origin = offset_origin(s.p, s.ng);
+                primary = false;
+                chosen = 0.0f;
+                if (++panes > 16) break;
+                continue;
+            }
         }
         if (s.light != NO_LIGHT) {
             float w = 1.0f;

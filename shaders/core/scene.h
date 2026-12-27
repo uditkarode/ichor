@@ -15,7 +15,13 @@ uint3 triangle_vertices(FRAME, Instance i, uint primitive) {
 }
 
 // What scales the light of a material with these flags.
-float3 lamp_power(FRAME, uint flags) { return (flags & MATERIAL_LANTERN) != 0u ? F.emission * F.lanterns : F.emission; }
+// Signs that dim themselves have so much of their light left at night.
+#define SIGN_AT_NIGHT 0.025f
+
+float3 lamp_power(FRAME, uint flags) {
+    if ((flags & MATERIAL_LANTERN) != 0u) return F.emission * F.lanterns;
+    return (flags & MATERIAL_SIGN) != 0u ? F.emission * mix(1.0f, SIGN_AT_NIGHT, F.lanterns) : F.emission;
+}
 
 // The part of a surface that a ray stands for, for choosing texture detail.
 struct Footprint {
@@ -179,6 +185,14 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
             n = normalize(tt * xy.x + bn * xy.y + n * sqrt(saturate(1.0f - dot(xy, xy))));
         }
     }
+    s.coat = m.coat;
+    s.coat_roughness = m.coat_roughness;
+    if (s.coat > 0.0f) {
+        // Paint has no surface of its own below varnish of the same density, but flakes of metal still shine.
+        float3 below = (m.flags & MATERIAL_METAL_ROUGH) != 0u ? base * spec.x : s.f0 * smoothstep(0.06f, 0.2f, max3(s.f0));
+        s.f0 = mix(s.f0, below, s.coat);
+        rough = max(rough, 0.25f);
+    }
     s.roughness = clamp(sqrt(sqrt(sq(sq(rough)) + s.relief)), 0.03f, 1.0f);
     // A shading normal that faces away from the viewer would show black edges, so it is bent back.
     float facing = -dot(n, dir);
@@ -193,7 +207,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         s.emissive = float3(m.emissive) * lamp_power(F, m.flags);
         if (m.emissive_texture != NO_TEXTURE) s.emissive *= texture_rgb(F, m.emissive_texture, at);
         // Curtains are brighter where a lamp is near behind them.
-        if (m.emissive_texture != NO_TEXTURE && (m.flags & MATERIAL_LANTERN) != 0u) s.emissive *= exp2(4.0f * (noise4(s.p * float3(1.1f, 0.7f, 1.1f)).x - 0.55f));
+        if (m.emissive_texture != NO_TEXTURE && m.emissive_texture == m.base_texture && (m.flags & MATERIAL_LANTERN) != 0u) s.emissive *= exp2(4.0f * (noise4(s.p * float3(1.1f, 0.7f, 1.1f)).x - 0.55f));
         s.light = i.first_light + h.primitive;
     }
     s.strand = (m.flags & MATERIAL_STRANDS) != 0u ? normalize(t) : float3(0.0f);
