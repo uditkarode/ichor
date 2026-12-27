@@ -72,7 +72,7 @@ AT_NIGHT = {
     "poster_shop": {"glow": glow((1, 0.95, 0.88), 12), "shines": "night"},
     "sign": {"glow": glow((1, 1, 1), 15), "shines": "night"},
     "bright": {"glow": (3.4, 3.5, 3.6), "maps": {"glow": "bright"}, "shines": "dims"},
-    "cross": {"shines": "dims"},
+    "cross": {"shines": "runs"},
     "word_white": {"shines": "dims"},
     "bus_lamps": {"shines": "dims"},
 }

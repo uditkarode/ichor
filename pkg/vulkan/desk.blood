@@ -1,4 +1,4 @@
-/// Memory outside of Blood's care, where structures for C are put together and where this backend keeps its state.
+/// Memory that Blood does not manage, where structures for C are put together and where this backend keeps its state.
 namespace ichor.vulkan
 
 priv fn load<T: std.Copy>(at: u64) -> T needs { std.Unsafe } { std.ffi.Ptr.from_raw<T>(at).read() }

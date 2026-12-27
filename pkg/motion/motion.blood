@@ -216,8 +216,8 @@ priv fn cut(piece: [math.Vec3], normal: math.Vec3, from_: f32) -> Vec<math.Vec3>
     out
 }
 
-/// The solid shape of a chair beside `center`: up to its seat, its back and its arms. One shape around all of them would
-/// fill the room of whoever sits there.
+/// The solid shape of a chair beside `center`: up to its seat, its back and its arms, so that the room of whoever
+/// sits there stays free.
 priv fn parts_of(s: ichor.scene.Scene, instances: [u32], center: math.Vec3, chair: Chair) -> Vec<bbox3d.Hull> {
     let front = math.Vec3.new(std.f32.sin(chair.heading), 0.0, -std.f32.cos(chair.heading))
     let side = front.cross(math.Vec3.Y)

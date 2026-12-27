@@ -9,7 +9,7 @@
 
 ## Things in the street
 
-`tools/props.py` downloads these models, takes away triangles, makes their pictures smaller and compresses them. It repaints `car_dark` and puts it on the wheels of `car_red`, gives the cars other number plates, leaves out parts of some scenes, and makes other props out of parts of some models: a slice of bread in a basket, a piece of a pizza on a plate.
+`tools/props.py` downloads these models, takes away triangles, makes their pictures smaller and compresses them. It repaints the cars, puts `car_dark` on the wheels of `car_red`, gives `car_dark` and `van_white` other number plates, leaves out parts of some scenes, and makes other props out of parts of some models: a slice of bread in a basket, a piece of a pizza on a plate.
 The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come from Sketchfab by way of [Objaverse](https://huggingface.co/datasets/allenai/objaverse).
 
 | Prop | From | License |
@@ -46,7 +46,7 @@ The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come 
 | `coat_leather` | [Cheap Shearling Jacket #AgisoftClothesChallenge](https://sketchfab.com/3d-models/7a83e42df056449cae4465039a73a691) by nebulousflynn | CC BY 4.0 |
 | `coat_army` | [REAL Army Jacket](https://sketchfab.com/3d-models/730e9269cdb647f1898b2b87190d6b4e) by csheffield | CC BY 4.0 |
 | `coat_denim` | [Jeans Jacket #AgisoftClothesChallenge](https://sketchfab.com/3d-models/4348be24475c45dd9a5bdf6e62ba7ebc) by Sircher | CC BY 4.0 |
-| `car_red` | [Nissan Micra](https://sketchfab.com/3d-models/66aa00a8fd2c44498d1541c399df3673) by NissanFR | CC BY 4.0 |
+| `car_red`, the wheels of `car_dark` | [Nissan Micra](https://sketchfab.com/3d-models/66aa00a8fd2c44498d1541c399df3673) by NissanFR | CC BY 4.0 |
 | `car_dark` | [Golf R32](https://sketchfab.com/3d-models/8171332b39be45e896a7fdf3c3e66354) by nickbroad | CC BY 4.0 |
 | `van_white` | [Suzuki Carry Minivan](https://sketchfab.com/3d-models/5c0007c0c6ed4d298b8c80646efa09d2) by ProPolyModels | CC BY 4.0 |
 | `bicycle` | [Bike Ardis Verona 28"](https://sketchfab.com/3d-models/99d6dce2e49e4ba185ac108ab044524d) by oksana_grym | CC BY 4.0 |
@@ -64,9 +64,9 @@ The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come 
 
 ## The café
 
-`tools/honore.py` builds this scene and makes its pictures. Some of them take details from scans of [Poly Haven](https://polyhaven.com), which are CC0: [Plastered Wall 03](https://polyhaven.com/a/plastered_wall_03) by Rob Tuytel, [Scuffed Cement](https://polyhaven.com/a/scuffed_cement) by Dimitrios Savva and Dario Barresi, [Concrete Floor Worn 001](https://polyhaven.com/a/concrete_floor_worn_001) by Dimitrios Savva and Rico Cilliers, and [Asphalt 04](https://polyhaven.com/a/asphalt_04) by Sergej Majboroda and Jenelle van Heerden. It also uses props from the table above, some in other colors.
+`tools/honore.py` builds this scene and makes its pictures. Some of them take details from scans of [Poly Haven](https://polyhaven.com), which are CC0: [Plastered Wall 03](https://polyhaven.com/a/plastered_wall_03) by Rob Tuytel, [Scuffed Cement](https://polyhaven.com/a/scuffed_cement) by Dimitrios Savva and Dario Barresi, [Concrete Floor Worn 001](https://polyhaven.com/a/concrete_floor_worn_001) by Dimitrios Savva and Rico Cilliers, and [Asphalt 04](https://polyhaven.com/a/asphalt_04) by Sergej Majboroda and Jenelle van Heerden. It also uses props from the table above, some in other colors. Its letters are drawn with fonts that come with macOS: Georgia, Arial, Times New Roman, Brush Script, Snell Roundhand, Didot and Chalkduster.
 
-The people whom `tools/scans.py` and `tools/seated.py` put there are scans of real people in their own clothes, who agreed to it: Digital Reality Lab, [HSRD-100: 100 High-Quality 3D Human Scans Dataset](https://huggingface.co/datasets/digitalrealitylab/HSRD-100), 2025, full repository at [humanscanrepository.com](https://humanscanrepository.com/), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The tools turn them, take away the floor and some of their triangles, repair and resize their pictures, take the light of the scanner's room out of them, smooth what hair left on their skin, grow strands of hair where they have hair, change the colors of some of the clothes, and bend those who sit into other poses. `tools/scan_maps.py` finds out where their skin, hair, eyes and clothes are with two networks of Google's [MediaPipe](https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter), which it downloads: the selfie multiclass segmenter and the face landmarker, both Apache 2.0.
+The people whom `tools/scans.py` and `tools/seated.py` put there are scans of real people in their own clothes, who agreed to it: Digital Reality Lab, [HSRD-100: 100 High-Quality 3D Human Scans Dataset](https://huggingface.co/datasets/digitalrealitylab/HSRD-100), 2025, full repository at [humanscanrepository.com](https://humanscanrepository.com/), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The tools turn them, take away the floor and some of their triangles, repair and resize their pictures, take the light of the scanner's room out of them, smooth what hair left on their skin, grow strands of hair where they have hair, change the colors of some of the clothes, hair and skin, put a print on one shirt, add glasses and a phone, and bend those who sit into other poses. `tools/scan_maps.py` finds out where their skin, hair, eyes and clothes are with two networks of Google's [MediaPipe](https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter), which it downloads: the selfie multiclass segmenter and the face landmarker. `tools/joints.py` finds their joints with two more, the pose landmarker and the hand landmarker, and writes them to `tools/joints.json`. All of these networks are Apache 2.0.
 
 ## Packages
 
@@ -75,11 +75,15 @@ The people whom `tools/scans.py` and `tools/seated.py` put there are scans of re
 | [bbox3d](https://github.com/Joseluk/bbox3d), physics | MIT |
 | `image`, `jsonrpc`, `math` and `mcp` of [Blood](https://github.com/anomalyco/blood) | MIT |
 | [ufbx](https://github.com/ufbx/ufbx), [etcpak](https://github.com/wolfpld/etcpak) and [meshoptimizer](https://github.com/zeux/meshoptimizer), used by the tools | MIT; BSD-3-Clause; MIT |
-| [Numba](https://github.com/numba/numba), used by `tools/cloth.py` | BSD-2-Clause |
+| [Numba](https://github.com/numba/numba), used by the tools | BSD-2-Clause |
+| [NumPy](https://github.com/numpy/numpy), [SciPy](https://github.com/scipy/scipy) and [Pillow](https://github.com/python-pillow/Pillow), used by the tools | BSD-3-Clause; BSD-3-Clause; MIT-CMU |
+| [MediaPipe](https://github.com/google-ai-edge/mediapipe), used by `tools/scan_maps.py` and `tools/joints.py` | Apache 2.0 |
+| [Open3D](https://github.com/isl-org/Open3D), used by `tools/scan_maps.py` | MIT |
+| [PyTorch](https://github.com/pytorch/pytorch), used by `tools/denoiser` | BSD-3-Clause |
 
 The player on foot follows the geometric character mover that [Box2D's documentation](https://box2d.org/documentation/md_character.html) describes, on top of the queries of bbox3d.
 
-## Papers that the shaders follow
+## Papers that the code follows
 
 - Lin et al. 2022, "Generalized Resampled Importance Sampling: Foundations of ReSTIR"
 - Lin et al. 2026, "ReSTIR PT Enhanced"
@@ -106,10 +110,42 @@ The player on foot follows the geometric character mover that [Box2D's documenta
 - Duff et al. 2017, "Building an Orthonormal Basis, Revisited"
 - Cigolle et al. 2014, "A Survey of Efficient Representations for Independent Unit Vectors"
 - Krisciunas and Schaefer 1991, "A model of the brightness of moonlight"
-- Garg and Nayar 2007, "Vision and Rain"
 - Marshall and Palmer 1948, "The distribution of raindrops with size"; Atlas et al. 1973, "Doppler radar characteristics of precipitation at vertical incidence"; Rayleigh 1879, "On the capillary phenomena of jets"
 - Coakley and Chylek 1975, "The two-stream approximation in radiative transfer"
 - Shettle and Weinman 1970, "The transfer of solar irradiance through inhomogeneous turbid atmospheres"
 - Worley 1996, "A cellular texture basis function"; Perlin 2002, "Improving noise"
 - Schroeder 1965, "New method of measuring reverberation time"
 - Vincent and Soille 1991, "Watersheds in Digital Spaces", for the stones in normal maps
+- Jimenez 2014, "Next Generation Post Processing in Call of Duty: Advanced Warfare"
+- King 1971, "The Profile of a Star Image"
+- Karis 2014, "Physically Based Shading on Mobile"
+- Heitz 2014, "Understanding the Masking-Shadowing Function in Microfacet-Based BRDFs"
+- Dupuy and Benyoub 2023, "Sampling Visible GGX Normals with Spherical Caps"
+- Portsmouth et al. 2025, "EON: A Practical Energy-Preserving Rough Diffuse BRDF"
+- Turquin 2019, "Practical multiple scattering compensation for microfacet models"
+- Christensen and Burley 2015, "Approximate Reflectance Profiles for Efficient Subsurface Scattering"
+- Cornette and Shanks 1992, "Physically reasonable analytic expression for the single-scattering phase function"
+- Hanika 2021, "Hacking the Shadow Terminator"
+- Banerjee et al. 2005, "Clustering on the Unit Hypersphere using von Mises-Fisher Distributions"; Toksvig 2005, "Mipmapping Normal Maps"
+- Finlayson and Trezzi 2004, "Shades of Gray and Colour Constancy"
+- Veach and Guibas 1995, "Optimally Combining Sampling Techniques for Monte Carlo Rendering"
+- O'Neill 2014, "PCG: A Family of Simple Fast Space-Efficient Statistically Good Algorithms for Random Number Generation"
+- Vose 1991, "A linear algorithm for generating random numbers with a given distribution"
+- Hart, Nilsson and Raphael 1968, "A Formal Basis for the Heuristic Determination of Minimum Cost Paths"
+- Curle 1955, "The influence of solid boundaries upon aerodynamic sound"
+- Jot and Chaigne 1991, "Digital delay networks for designing artificial reverberators"
+- Brown and Duda 1998, "A structural model for binaural sound synthesis"
+- Barron and Lee 1988, "Energy relations in concert auditoriums. I"
+- Maekawa 1968, "Noise reduction by screens"
+- Simper 2013, "Solving the continuous SVF equations using trapezoidal integration and equivalent currents"
+- Peterson and Barney 1952, "Control Methods Used in a Study of the Vowels"
+- ISO 9613-1, on the absorption of sound by the atmosphere; ITU-R BS.1770, on the loudness of audio programmes
+- Taubin 1995, "A signal processing approach to fair surface design"
+- Mancewicz et al. 2014, "Delta Mush"
+- Boubekeur and Alexa 2008, "Phong Tessellation"
+- Ramamoorthi and Hanrahan 2001, "An efficient representation for irradiance environment maps"
+- Barequet and Sharir 1995, "Filling gaps in the boundary of a polyhedron"
+- Fisher 1936, "The use of multiple measurements in taxonomic problems"
+- Wyman, Sloan and Shirley 2013, "Simple Analytic Approximations to the CIE XYZ Color Matching Functions"
+
+The light cache follows the idea of NVIDIA's SHaRC, with code of its own.

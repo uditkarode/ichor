@@ -234,7 +234,7 @@ def heater():
     metal = spun([far[6] / far[-1], far[13] / far[-1]], far[8] / far[-1])
     b.turned("dish", under, sides=128, smooth=70)
     b.turned("dish_top", [(0.3990, 0.5150), (0.3960, 0.5170), (0.386, 0.5190), (0.352, 0.5310), (0.31, 0.5415), (0.18, 0.5725), (0.09, 0.5940), (0.045, 0.6000)], sides=128, smooth=70)
-    # It is not quite round any more.
+    # Small bends and dents in the dish.
     for m in ("dish", "dish_top"):
         for p, *_ in b.parts[m]:
             r, a = np.hypot(p[:, 0], p[:, 2]) / 0.4, np.arctan2(p[:, 2], p[:, 0])
