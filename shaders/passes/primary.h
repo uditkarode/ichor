@@ -297,49 +297,45 @@ KERNEL_LINE(reflect_panes) {
     Hit h;
     // Mirrors show leaves and letters with their true outline.
     bool sky = !trace_closest(F, r, MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES | MASK_DECAL, rng, h);
-    Arrival a = arrive(F, sky, float3(w.p) + dir * (sky ? 0.0f : h.t), dir, h, max(rough * rough * 0.5f, F.pixel_angle), true, rng);
-    if (a.open) {
-        float3 sun, rest = explore(F, a.p, a.lit, rng, sun);
-        a.light = a.white * rest + a.sunny * sun;
-    }
-    if (sky && (w.tag & PANE_SUN) != 0u) a.light = sky_seen(F, dir);
     uint2 to = index_pixel(F, at);
-    float3 lamps = float3(0.0f);
-    bool aims = (w.tag & PANE_SURFACE) != 0u && aims_at_lamps(F);
+    float3 light, lamps = float3(0.0f);
+    bool surface = (w.tag & PANE_SURFACE) != 0u, aims = surface && aims_at_lamps(F);
+    Gloss g;
     if (aims) {
-        Gloss g = gloss_of(F, at, w, rough);
-        if (a.light_pdf > 0.0f && is_small_lamp(F, F.instances[h.instance].first_light + h.primitive, g)) a.glow = float3(0.0f);
-        LightSample s = aim_at_lamp(F, g, rng);
-        lamps = s.radiance * float3(w.weight);
+        g = gloss_of(F, at, w, rough);
+        LightSample l = aim_at_lamp(F, g, rng);
+        lamps = l.radiance * float3(w.weight);
         float keep = worth_a_ray(F, luminance(lamps));
-        if (!(max3(lamps) > 0.0f) || random(rng) > keep || !lamp_shows(F, g.p, g.n, g.p + s.dir * s.distance)) lamps = float3(0.0f);
+        if (!(max3(lamps) > 0.0f) || random(rng) > keep || !lamp_shows(F, g.p, g.n, g.p + l.dir * l.distance)) lamps = float3(0.0f);
         lamps = finite_or_zero(tame(F, lamps / keep));
     }
-    if ((w.tag & PANE_SURFACE) != 0u && rough < 0.2f && near_vessel(F, r.origin)) {
+    Hit glass;
+    r.t_max = sky ? 1.0f : min(h.t, 1.0f);
+    if (surface && rough < 0.2f && near_vessel(F, r.origin) && trace_closest(F, r, MASK_GLASS, rng, glass)) {
         // Bottles and glasses are seen in the table that they stand on.
-        Hit glass;
-        r.t_max = min(a.t, 1.0f);
-        if (trace_closest(F, r, MASK_GLASS, rng, glass)) {
-            r.t_max = 1e6f;
-            a.light = look_along(F, r, MASK_SOLID | MASK_PROXY | MASK_SELF, length(r.origin - F.camera_position), rng).light;
-            a.glow = float3(0.0f);
-            a.t = glass.t;
-            a.p = r.origin + dir * glass.t;
-            h = glass;
-            sky = false;
-        }
+        r.t_max = 1e6f;
+        light = look_along(F, r, MASK_SOLID | MASK_PROXY | MASK_SELF, length(r.origin - F.camera_position), rng).light;
+        h = glass;
+        sky = false;
+    } else if (sky) {
+        light = (w.tag & PANE_SUN) != 0u ? sky_seen(F, dir) : sky_radiance(F, dir);
+    } else {
+        Bounce s = sharp_bounce(F, dir, h, max(rough * rough * 0.5f, F.pixel_angle));
+        if (aims && s.light != NO_LIGHT && is_small_lamp(F, s.light, g)) s.glow = float3(0.0f);
+        light = light_off(F, s, dir, h.t, rng);
     }
-    float3 light = finite_or_zero(tame(F, (a.light + a.glow) * float3(w.weight)));
+    light = finite_or_zero(tame(F, light * float3(w.weight)));
     bool image = rough < SHINE_ROUGHNESS;
     if (first && F.own_denoiser == 0u && (image || aims)) {
         // Lamps are small and bright in a mirror, and stay sharp apart from other light. On a surface that is too rough for a
         // mirror image they are glints on its bumps, which move along with it.
-        float2 motion = image ? mirrored_motion(F, to, w, sky, sky ? dir : a.p, sky ? dir : place_of_hit_before(F, h, a.p)) : tex_read(F.motion, to).xy;
+        float3 p = float3(w.p) + dir * h.t;
+        float2 motion = image ? mirrored_motion(F, to, w, sky, sky ? dir : p, sky ? dir : place_of_hit_before(F, h, p)) : tex_read(F.motion, to).xy;
         tex_write(F.shine_out, to, float4(image ? light + lamps : lamps, 1.0f));
         tex_write(F.shine_motion_out, to, float4(motion, 0.0f, 0.0f));
         if (image) return;
     } else light += lamps;
-    if (first && (w.tag & PANE_SURFACE) != 0u) tex_write(F.specular_distance_out, to, float4(min(a.t, 60000.0f)));
+    if (first && (w.tag & PANE_SURFACE) != 0u) tex_write(F.specular_distance_out, to, float4(sky ? 60000.0f : h.t));
     tex_write(F.base_both, to, tex_read(F.base_both, to) + float4(light, 0.0f));
 }
 
