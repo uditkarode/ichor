@@ -887,7 +887,7 @@ pub fn World.weigh_lights(mut w: World, dev: ichor.gpu.Device) needs { ichor.gpu
     ichor.gpu.Gpu.free_buffer(dev, table)
 
     let list = group_lamps(words, power)
-    w.lamp_count = (list.lamps.len() / LAMP_WORDS).to_u32()
+    w.lamp_count = std.num.min((list.lamps.len() / LAMP_WORDS).to_u32(), LAMPS_AIMED_AT)
     if w.lamp_count == 0 { return }
     for i in 0..n {
         words[i * LIGHT_WORDS + 11] = list.of[i].0

@@ -16,7 +16,8 @@ float3 sun_from(FRAME, uint2 px) { return sun_sample(F, steady2(px, F.frame, 61u
 KERNEL_HOLES(find_sun) {
     Pixel x = F.pixels[pixel_index(F, px)];
     float far_ = -1.0f;
-    if (x.t >= 0.0f && shows(F, sun_at(F, x.p))) {
+    // Solid glass gives back no light of its own.
+    if (x.t >= 0.0f && ((x.diffuse | x.f0) & 0xffffffu) != 0u && shows(F, sun_at(F, x.p))) {
         uint flags = pixel_flags(x), rng = random_seed(px, F.frame, 61u);
         float3 d = sun_from(F, px), ng = unpack_direction(x.ng);
         bool front = dot(d, ng) > 0.0f, faces = dot(d, unpack_direction(x.n)) > 0.0f, skin = (flags & MATERIAL_SKIN) != 0u, hair = (flags & MATERIAL_HAIR) != 0u;
@@ -120,10 +121,10 @@ float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
 // What a pixel gives off, with lamps at no more than `LAMP_SHOWN`. The rest of their light is kept for the glow, averaged
 // over time.
 float3 light_given_off(FRAME, uint2 px) {
-    float3 light = tex_read(F.base_both, px).rgb, more = float3(0.0f);
+    float3 light = min(tex_read(F.base_both, px).rgb, float3(60000.0f)), more = float3(0.0f);
     float most = LAMP_SHOWN / max(F.state[0].exposure, 1e-9f), bright = max3(light);
     if (bright > most) {
-        more = light * (1.0f - most / bright) * min(LAMP_GLOWS / LAMP_SHOWN * most / bright, 1.0f);
+        more = light * ((1.0f - most / bright) * min(LAMP_GLOWS / LAMP_SHOWN * most / bright, 1.0f) * (1.0f - tex_read(F.overlay, px).a));
         light *= most / bright;
         tex_write(F.base_both, px, float4(light, 1.0f));
     }
@@ -145,7 +146,7 @@ float3 light_given_off(FRAME, uint2 px) {
 
 // The light of a pixel's paths on hair. Strands are finer than pixels and mirror light from all sides, so a pixel's own paths are
 // noise that the denoiser keeps. Other light than the sun's changes little from one strand to the next, so the pixels around
-// share theirs. The brightest ones count no more than the fourth.
+// share theirs. The brightest ones count no more than the fourth, or the last that has light.
 float3 paths_on_hair(FRAME, uint2 px, Pixel x) {
     Combed c = combed(F, x);
     float4 light[25];
@@ -165,7 +166,8 @@ float3 paths_on_hair(FRAME, uint2 px, Pixel x) {
         else most.w = max(most.w, bright);
     }
     float4 sum = float4(0.0f);
-    for (int k = 0; k < 25; k++) sum += float4(light[k].rgb * min(1.0f, most.w / max(luminance(light[k].rgb), 1e-9f)), 1.0f) * light[k].w;
+    float cap = most.w > 0.0f ? most.w : most.z > 0.0f ? most.z : most.y > 0.0f ? most.y : most.x;
+    for (int k = 0; k < 25; k++) sum += float4(light[k].rgb * min(1.0f, cap / max(luminance(light[k].rgb), 1e-9f)), 1.0f) * light[k].w;
     return sum.rgb / max(sum.w, 1e-6f) * (pixel_diffuse(x) + unpack_color(x.f0).rgb + 0.02f);
 }
 
@@ -191,7 +193,7 @@ KERNEL_HOLES(shade) {
             float pdf;
             bool open = tex_read(F.sun_far, px).x >= SUN_OPEN;
             float around = sun_around(F, px, x);
-            if (open) {
+            if (around > 0.0f) {
                 float3 from_ = unpack_direction(x.ng);
                 if (dot(d, from_) <= 0.0f) from_ = -from_;
                 sun *= sun_past_glass(F, x.p, from_, offset_origin(x.p, from_), d, 14);
@@ -237,7 +239,7 @@ KERNEL_HOLES(shade) {
     if (F.own_denoiser != 0u) {
         float3 through = unpack_color(F.through[at]).rgb;
         tex_write(F.light_new_out, px, float4(finite_or_zero(paths * through / light_color(F, px)), given));
-        tex_write(F.sun_new_out, px, float4(finite_or_zero(direct * through), 1.0f));
+        tex_write(F.sun_new_out, px, float4(finite_or_zero(max(direct, float3(0.0f)) * through), 1.0f));
     }
     tex_write(F.color_out, px, float4(min(finite_or_zero(color), float3(60000.0f)), 1.0f));
 }

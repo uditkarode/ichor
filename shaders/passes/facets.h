@@ -35,6 +35,8 @@ KERNEL_LINE(build_facets) {
         gloss = s.a;
     }
     base *= m.base;
+    float skin = (m.flags & MATERIAL_PERSON) != 0u && m.specular_texture != NO_TEXTURE ? spec.g : 0.0f;
+    base = dyed(m, base, skin);
     float3 diffuse, f0;
     float rough = m.roughness;
     if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) {

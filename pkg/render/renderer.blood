@@ -1291,7 +1291,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     }
     let begins: Vec<Task> = [task("see", width, height), task("cache_resolve", CACHE_CELLS, 1)]
     if r.world.vessels_due > 0 {
-        begins.push(task("cast_light", VESSEL_RAYS, r.world.vessels_due))
+        begins.push(task("cast_light", VESSEL_RAYS * r.world.vessels_due, 1))
         lights.push(task("gather_caustics", r.world.vessels_due * VESSEL_TEXELS, 1))
     }
     let lamps: Vec<Task> = [task_list("look_at_lamps", LIST_LAMPS)]

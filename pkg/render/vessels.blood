@@ -55,7 +55,7 @@ fn World.settle_vessels(mut w: World, eye: math.Vec3, frame: u64, fresh: bool, c
         let i = near[k].1
         if k >= VESSELS { w.vessels[i].slot = .None }
         if w.vessels[i].slot is .Some(slot) { holds[slot] = .Some(i) }
-        if fresh { w.vessels[i].frames = 0 }
+        if fresh && casts { w.vessels[i].frames = 0 }
     }
     let free: u64 = 0
     for k in 0..std.num.min(near.len(), VESSELS) {
