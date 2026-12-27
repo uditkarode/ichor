@@ -301,14 +301,17 @@ class Outline:
         return self.p[k] + self.d[k] * slide[:, None], self.out[k], -(off * self.out[k]).sum(1)
 
 
-def bent(outline, radius, q, lift):
-    """Where a point of the weave is: its place in the plane and its height above it. The weave lies on a cane of a radius
-    along the outline, and bends down around its outer side."""
+def bent(outline, radius, side, q, lift):
+    """Where a point of the weave is: its place in the plane and its height above the middle of the cane along the outline.
+    From the plane the weave bends around the outer side of a cane, goes straight down by `side`, and bends in below it."""
     c, out, inside = outline.near(q)
-    turn = np.clip(-inside / radius, 0, None)
+    s = np.clip(-inside, 0, None)
+    quarter = radius * np.pi / 2
+    down = np.clip(s - quarter, 0, side)
+    turn = (s - down) / radius
     flat = inside >= 0
     p = np.where(flat[:, None], q, c + out * ((radius + lift) * np.sin(turn))[:, None])
-    return p, np.where(flat, radius + lift, (radius + lift) * np.cos(turn))
+    return p, np.where(flat, radius + lift, (radius + lift) * np.cos(turn)) + side - down
 
 
 def zigzag(row, column, turn=None):
@@ -318,11 +321,12 @@ def zigzag(row, column, turn=None):
     return (row + np.abs(column) + 1) % 4 < 2
 
 
-def weave(b, outline, radius, place, over, cell, around, seed):
+def weave(b, outline, radius, side, place, over, cell, around, seed):
     """Strips in both directions inside an outline and around the cane along it, by an angle `around`. `place(p, h)` puts a
     point of the plane at a height above it into the world. Strips are gray and black in turns, black in the middle."""
     rng = np.random.default_rng(seed)
-    lo, hi = outline.p.min(0) - radius * around, outline.p.max(0) + radius * around
+    beyond = radius * around + side
+    lo, hi = outline.p.min(0) - beyond, outline.p.max(0) + beyond
     for way in (0, 1):
         pitch, long = cell[1 - way], cell[way]
         first, last = int(np.floor(lo[1 - way] / pitch + 0.5)), int(np.ceil(hi[1 - way] / pitch - 0.5))
@@ -333,7 +337,7 @@ def weave(b, outline, radius, place, over, cell, around, seed):
                 probe = np.arange(lo[way], hi[way], 0.0015)
                 q = np.zeros((len(probe), 2))
                 q[:, way], q[:, 1 - way] = probe, at
-                ok = np.flatnonzero(outline.near(q)[2] > -radius * around)
+                ok = np.flatnonzero(outline.near(q)[2] > -beyond)
                 if len(ok) < 6:
                     continue
                 a, c = probe[ok[0]], probe[ok[-1]]
@@ -351,7 +355,7 @@ def weave(b, outline, radius, place, over, cell, around, seed):
                 q = np.zeros((len(s) * 2, 2))
                 q[:, way] = np.repeat(s, 2)
                 q[:, 1 - way] = at + np.tile([-half, half], len(s))
-                p, height = bent(outline, radius, q, np.repeat(h, 2))
+                p, height = bent(outline, radius, side, q, np.repeat(h, 2))
                 grid = place(p, height).reshape(len(s), 2, 3)
                 slot = rng.integers(SLOTS)
                 v = s / STRAND_LENGTH + rng.uniform(0, 1)
@@ -417,7 +421,7 @@ def seat(b, line, height, sag, seed):
         return np.stack([p[:, 0], height - r + h - sag * inside, -p[:, 1]], 1)
 
     b.tube("covered", np.c_[line[:, 0], np.full(len(line), height - r), line[:, 1]][::4], r - 0.0008, 8, closed=True)
-    weave(b, outline, r, place, zigzag, (ACROSS, ACROSS), 2.1, seed)
+    weave(b, outline, r, 0.0, place, zigzag, (ACROSS, ACROSS), 2.1, seed)
     for turn, start in ((1.72, 0.1), (2.55, 0.6)):
         p, h = around_line(outline, turn, r + 0.0048)
         cord(b, np.c_[p[:, 0], height - r + h, -p[:, 1]][::4], 0.0044, start, 8, closed=True)
@@ -446,7 +450,7 @@ def chair(kind):
     bottom = np.stack([np.linspace(line[-1, 0], line[0, 0], 60), np.full(60, line[0, 1])], 1)[1:-1]
     outline = Outline(np.concatenate([line, bottom]))
     place = lambda p, h: on_back(p[:, 0], p[:, 1], -h)
-    weave(b, outline, FRAME_RADIUS + 0.001, place, lambda i, j: ~zigzag(i, j, 22), (ACROSS, UP), 2.15, 10 + kind)
+    weave(b, outline, FRAME_RADIUS + 0.001, 0.010, place, lambda i, j: ~zigzag(i, j, 22), (ACROSS, UP), 2.15, 10 + kind)
     end = np.array([[0.1255, SEAT - 0.02, 0.196], [0.142, 0.25, 0.222], [0.163, 0.0, 0.258]])
     upright = on_back(line[:, 0], line[:, 1], 0.0)
     hind = np.concatenate([end[::-1], upright[4:-4:6], end * (-1, 1, 1)])

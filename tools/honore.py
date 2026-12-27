@@ -772,7 +772,7 @@ STOOLS = [(1.04, -3.52), (-0.98, -2.62), (0.47, -7.0), (0.55, -7.7)]
 
 
 # Guests whose chair stands otherwise than straight below them.
-SEATS = {"hood": (-0.394, -2.183, -37.6)}
+SEATS = {"hood": (-0.394, -2.183, -37.6), "black": (1.80, -3.44, -73)}
 
 
 def places():
