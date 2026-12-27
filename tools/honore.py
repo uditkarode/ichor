@@ -30,9 +30,9 @@ OUT = ROOT / "assets/honore"
 
 # The start of a session. The sun is that of 30 October 2016 at 14:51 in Paris, clockwise from the street.
 SETTINGS = {
-    "sun.height": 20.6, "sun.heading": 278.7, "clouds": 0.0, "wind": 5.0, "haze": 3.0, "fog": 0.0001,
+    "sun.height": 20.6, "sun.heading": 278.7, "clouds": 0.0, "wind": 5.0, "haze": 3.0, "fog": 0.00004,
     "aperture": 12.2, "focus": 3.4, "shutter": 0.004,
-    "exposure": -0.55, "local": 0.0, "balance": 0.7,
+    "exposure": -0.46, "local": 0.0, "balance": 0.7,
 }
 
 STREET = -16.2  # the houses across the street
@@ -415,7 +415,8 @@ def end_house(b, rng):
                 b.box("dark", f, (x0, x1), (y0, y1), (-0.3, -0.27), skip="aAhHo")
                 if i:
                     for x in (x0, x1 - 0.12, mid - 0.07):
-                        b.box("sash", f, (x, x + 0.14), (y0, y1), (-0.25, -0.2), skip="hHo")
+                        b.box("white", f, (x, x + 0.14), (y0, y1), (-0.25, -0.2), skip="hHo")
+                    b.box("white", f, (x0, x1), (y0 + (y1 - y0) * 0.7, y0 + (y1 - y0) * 0.7 + 0.1), (-0.25, -0.2), skip="aAo")
                     if rng.random() < 0.5:
                         b.box("curtain", f, (x0, x1), (y0 + (y1 - y0) * rng.uniform(0.2, 0.7), y1), (-0.24, -0.23), skip="aAhHo")
                 b.box("stone_haze", f, (x0 - 0.16, x1 + 0.16), (y1, y1 + 0.16), (0, 0.08), skip="o")
@@ -1048,7 +1049,7 @@ def furniture(s):
     ):
         s.prop(name, at, turn)
     s.prop("sweatshirt", (-1.05, 0.46 * 0.28, -2.62), 48, size=0.72)
-    s.prop("sign_post", (-2.585, 0, -9.14), 0, paint={"back": {"color": (1.8, 1.5, 1.05)}})
+    s.prop("sign_post", (-2.585, 0, -9.14), 0, paint={"back": {"color": (1.6, 1.4, 1.05)}})
     litter(s)
 
 

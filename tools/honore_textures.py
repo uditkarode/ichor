@@ -76,23 +76,23 @@ MATERIALS = {
     "stone_near": {"rough": 0.9, "maps": {"color": "wall_near", "normal": "wall_near_normal"}, "project": on_wall("stone_near")},
     "stone_corner": {"rough": 0.9, "maps": {"color": "wall_corner", "normal": "wall_corner_normal"}, "project": on_wall("stone_corner")},
     "stone_far": {"color": (1.0, 0.94, 0.87), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
-    "stone_front": {"color": (0.78, 0.82, 0.80), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
-    "stone_haze": {"color": (0.98, 1.0, 1.02), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
-    "roof_blue": {"color": (0.10, 0.19, 0.32), "rough": 0.5},
+    "stone_front": {"color": (0.95, 1.05, 1.02), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
+    "stone_haze": {"color": (1.12, 1.27, 1.45), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
+    "roof_blue": {"color": (0.15, 0.23, 0.32), "rough": 0.5},
     "stone_sun": {"color": (1.42, 1.33, 1.24), "rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
     "trim": {"color": (0.345, 0.31, 0.235), "rough": 0.9},
-    "lead": {"color": (0.11, 0.11, 0.115), "rough": 0.6},
+    "lead": {"color": (0.17, 0.165, 0.16), "rough": 0.6},
     "slate": {"color": (0.92, 1.08, 0.84), "rough": 0.55, "maps": {"color": "slate"}, "project": standing(3.0)},
     "zinc": {"color": (0.16, 0.18, 0.20), "rough": 0.6},
     "roof": {"color": (0.2, 0.2, 0.2), "rough": 0.9},
     "dormer": {"color": (0.150, 0.175, 0.185), "rough": 0.75},
     "iron": {"color": (0.022, 0.023, 0.028), "rough": 0.45},
-    "sash": {"color": (0.25, 0.255, 0.26), "rough": 0.5},
+    "sash": {"color": (0.30, 0.31, 0.32), "rough": 0.5},
     "trim_dark": {"color": (0.17, 0.15, 0.12), "rough": 0.9},
     "soot": {"color": (0.085, 0.072, 0.056), "rough": 0.9},
     # The inner panes of windows, with a dark room behind them, and what is behind the glass of a shop.
     "pane": {"color": (0.05, 0.056, 0.060), "rough": 0.03, "metal": 1.0},
-    "display": {"color": (0.030, 0.036, 0.034), "rough": 0.4},
+    "display": {"color": (0.008, 0.010, 0.010), "rough": 0.6, "mirror": 0.01},
     "windowpane": {"color": (0.88, 0.92, 0.90), "rough": 0.03, "glass": True},
     "tubelight": {"color": (0.8, 0.8, 0.8), "glow": (3.2, 3.3, 3.0)},
     "curtain": {"color": (0.38, 0.38, 0.35), "rough": 0.9},
@@ -126,7 +126,7 @@ MATERIALS = {
     "terracotta": {"color": (0.36, 0.09, 0.04), "rough": 0.8},
     "leaf": {"color": (0.09, 0.16, 0.03), "rough": 0.6, "thin": 0.45},
     "petal": {"color": (0.6, 0.05, 0.08), "rough": 0.6, "thin": 0.45},
-    "flag_blue": {"color": (0.02, 0.06, 0.30), "rough": 0.8, "thin": 0.25},
+    "flag_blue": {"color": (0.05, 0.13, 0.36), "rough": 0.8, "thin": 0.25},
     "flag_red": {"color": (0.55, 0.02, 0.03), "rough": 0.8, "thin": 0.25},
     "bus_green": {"color": (0.03, 0.22, 0.17), "rough": 0.5, "coat": 0.05},
     "bus_white": {"color": (0.55, 0.58, 0.58), "rough": 0.5, "coat": 0.05},
@@ -137,9 +137,9 @@ MATERIALS = {
     "canvas_hem": {"color": (1.35, 0.095, 0.105), "rough": 0.9, "mirror": 0.012, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
     "canvas_lining": {"color": (0.95, 0.03, 0.05), "rough": 0.9, "mirror": 0.012, "thin": 0.25, "maps": {"color": "canvas"}, "size": 0.8},
     "canvas_tube": {"color": (0.60, 0.016, 0.022), "rough": 0.9, "mirror": 0.012, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
-    "canvas_flank": {"color": (0.44, 0.022, 0.042), "rough": 0.9, "mirror": 0.012, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
+    "canvas_flank": {"color": (0.48, 0.012, 0.036), "rough": 0.9, "mirror": 0.012, "thin": 0.25, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
     "seam": {"color": (0.060, 0.0046, 0.0092), "rough": 0.9, "thin": 0.25, "maps": {"color": "canvas"}, "size": 0.8},
-    "print_slope": {"color": (0.15, 0.006, 0.010), "rough": 0.9, "mirror": 0.008, "thin": 0.25, "cut": True, "maps": {"color": "print_slope"}},
+    "print_slope": {"color": (0.24, 0.008, 0.014), "rough": 0.9, "mirror": 0.008, "thin": 0.25, "cut": True, "maps": {"color": "print_slope"}},
     "print_hem": {"color": (0.85, 0.85, 0.84), "rough": 0.7, "thin": 0.25, "cut": True, "maps": {"color": "print_hem"}},
     "print_flank": {"color": (0.85, 0.85, 0.84), "rough": 0.7, "thin": 0.25, "cut": True, "maps": {"color": "print_flank"}},
     "ceiling": {"color": (0.06, 0.004, 0.005), "rough": 0.9},
@@ -299,7 +299,7 @@ def house_wall(save, name, seed, material):
     patches = np.clip(shrunk(noise(rng, (h, w // 3 + 1), 0.7 * per, 5, 0.65), size) - 0.25, 0, 1.2)
     fine = noise(rng, size, max(0.025 * per, 1.5), 2)
     scanned = detail("plastered_wall_03", size, 1.0)
-    base = np.array([0.385, 0.340, 0.284])
+    base = np.array([0.378, 0.341, 0.298])
     warm = (ident * 7.13 % 1.0)[..., None]
     color = base * (1 + np.array([0.02, 0.0, -0.03]) * (2 * warm - 1))
     light = 1 + 0.26 * (ident - 0.5) + 0.08 * big + 0.012 * long + 0.06 * fine + 0.4 * (scanned - 1)
@@ -577,7 +577,7 @@ def plaster(save):
     a = np.tile(a, (2, 2))
     b = noise(rng, (n, n), 700, 6)
     run = noise(rng, (1, n), 40, 4)[0]
-    color = np.array([0.96, 0.72, 0.45]) * (1 + 0.4 * (a - 1) + 0.06 * b + 0.04 * run[None])[..., None]
+    color = np.array([1.12, 0.85, 0.55]) * (1 + 0.4 * (a - 1) + 0.06 * b + 0.04 * run[None])[..., None]
     # Ochre from an old coat of paint, and gray where the rain washes it.
     old, wash = noise(rng, (n, n), 520, 6, 0.6), np.clip(noise(rng, (n, n // 6 + 1), 160, 5), -1, 1.5)
     color *= 1 + np.array([0.03, -0.02, -0.09]) * np.clip(old, -0.8, 1.4)[..., None]
