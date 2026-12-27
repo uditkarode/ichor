@@ -12,7 +12,7 @@ pub const MATERIAL_METAL_ROUGH: u32 = 4
 pub const MATERIAL_TWO_SIDED: u32 = 8
 /// A thin pane: light goes straight through, tinted by the base color.
 pub const MATERIAL_GLASS: u32 = 16
-/// Leaves: light that arrives on one side also leaves from the other.
+/// Leaves and thin cloth: light that arrives on one side also leaves from the other.
 pub const MATERIAL_FOLIAGE: u32 = 32
 /// Hair on strips of texture, whose alpha says how much of the light passes.
 pub const MATERIAL_HAIR: u32 = 128
@@ -64,6 +64,23 @@ pub struct TextureFile { pub path: str, pub srgb: bool }
     pub eye: math.Vec3 = math.Vec3 { x: 0.0, y: 1.6, z: 4.0 }
     pub forward: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: -1.0 }
     pub fov_y: f32 = 0.9
+    /// Radians that it leans to the right.
+    pub roll: f32 = 0.0
+}
+
+/// Someone whom the scene puts somewhere, by the name of their figure and of a clip.
+pub struct Placed {
+    pub name: str
+    pub clip: str
+    /// Seconds into the clip, and how fast it runs from there. At 0 they hold that pose.
+    pub time: f32
+    pub pace: f32
+    /// From the floor to the top of what they sit on, or 0 for someone who stands.
+    pub seat: f32
+    /// On the floor.
+    pub at: math.Vec3
+    /// The way they face, in radians clockwise from north.
+    pub heading: f32
 }
 
 pub struct Scene {
@@ -87,6 +104,9 @@ pub struct Scene {
     /// Bones of all figures together.
     pub bones: u32 = 0
     pub view: View = View {}
+    /// Values that a session starts with, by the names that the command `set` has for them.
+    pub settings: Vec<(str, f32)> = []
+    pub people: Vec<Placed> = []
 }
 
 pub const ATTRIBUTE_WORDS: u64 = 4

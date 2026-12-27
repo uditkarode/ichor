@@ -24,6 +24,8 @@ pub struct Actor {
     pub seat: Option<Seat> = .None
     pub clip: u64
     pub time: f32 = 0.0
+    /// How fast a clip that they were told to play runs.
+    pub pace_of_clip: f32 = 1.0
     /// Where their eyes are in the world, for others to look at.
     pub eyes: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     priv dice: Dice
@@ -163,7 +165,7 @@ priv fn Actor.choices(a: Actor, c: Cast, d: Doing) -> Vec<u64> {
 /// Takes the next clip when someone does something else, or when the last one ends.
 priv fn Actor.choose(mut a: Actor, c: Cast, dt: f32) {
     let long = c.moves[a.clip].clip.seconds
-    a.time += dt * (if a.now.doing == .Own { 1.0 } else { a.tempo })
+    a.time += dt * (if a.now.doing == .Own { a.pace_of_clip } else { a.tempo })
     a.since += dt
     let first = a.doing is .None
     let other = a.doing != .Some(a.now.doing)
@@ -371,17 +373,21 @@ priv fn Actor.look(mut a: Actor, c: Cast, f: Frames, shift: math.Vec3, mut poses
 
     let talks = a.now.doing == .Talk
     let listens = a.now.doing == .Listen
-    let sights = Sights { talks, walks: a.pace > 0.3 }
+    // A clip that they were told to play has its own place to look at.
+    let sights = Sights { talks, walks: a.pace > 0.3, own: a.now.doing == .Own && a.now.friend is .None }
     if a.now.friend is .Some(p) { sights.friend = .Some(back.mul_vec3(p.sub(origin))) }
     let to_eye = back.mul_vec3(eye.sub(origin))
     if to_eye.distance(eyes) < NEAR && to_eye.distance(eyes) > 0.25 && yaw_of(to_eye.sub(eyes)).abs() < 1.35 { sights.camera = .Some(to_eye) }
     if a.phone > 0.5 && c.moves[a.clip].clip.name.contains("text") { sights.thing = .Some(f.at[b.hand].add(shift).add(f.turns[b.hand].mul_vec3(math.Vec3.new(0.09, 0.03, 0.02)))) }
-    let (yaw, pitch, fresh) = a.gaze.aim(mut a.dice, sights, eyes, dt)
-    if fresh && a.dice.chance(0.4) { a.blink.ask() }
-
     let clip_way = f.turns[b.head].mul_vec3(k.ahead)
     let clip_yaw = yaw_of(clip_way)
     let clip_pitch = pitch_of(clip_way)
+    let (yaw, pitch, fresh) = a.gaze.aim(mut a.dice, sights, eyes, dt)
+    if sights.own {
+        yaw += clip_yaw
+        pitch += clip_pitch
+    }
+    if fresh && a.dice.chance(0.4) { a.blink.ask() }
     let (more_yaw, more_pitch, roll) = a.gaze.head(mut a.dice, clip_yaw, clip_pitch, yaw, pitch, listens, dt)
     a.nod += dt
     a.nod_left -= dt

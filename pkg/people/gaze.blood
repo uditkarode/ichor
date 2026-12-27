@@ -15,6 +15,8 @@ namespace ichor.people
     pub thing: Option<math.Vec3> = .None
     pub talks: bool = false
     pub walks: bool = false
+    /// Whether they look where their clip turns the head.
+    pub own: bool = false
 }
 
 /// As far as a neck turns and tilts, and as far as eyes do in the head.
@@ -67,6 +69,11 @@ pub fn head_part(off: f32) -> f32 {
 
 fn Gaze.choose(mut g: Gaze, mut d: Dice, s: Sights) {
     let friend: f32 = if s.talks { 0.62 } else { 0.84 }
+    if s.own {
+        g.goal = .Ahead
+        g.left = 1.0
+        return
+    }
     if s.thing is .Some(_) && d.chance(0.86) {
         g.goal = .Thing
         g.left = d.between(2.0, 7.0)
@@ -104,7 +111,7 @@ fn Gaze.aim(mut g: Gaze, mut d: Dice, s: Sights, eyes: math.Vec3, dt: f32) -> (f
     g.left -= dt
     if g.left <= 0.0 || !has(s, g.goal) { g.choose(mut d, s) }
     // Someone who steps in front of them gets a look soon.
-    if s.camera is .Some(_) && s.friend is .None && s.thing is .None && g.goal != .Camera { g.left = std.f32.min(g.left, 1.2) }
+    if s.camera is .Some(_) && s.friend is .None && s.thing is .None && g.goal != .Camera && !s.own { g.left = std.f32.min(g.left, 1.2) }
     g.jump_left -= dt
     let face = g.goal == .Friend || g.goal == .Camera
     if g.jump_left <= 0.0 {

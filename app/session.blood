@@ -71,8 +71,8 @@ pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Moti
 }
 
 /// What `set` and `list` can name.
-const FIELDS: [str; 45] = [
-    "eye.x", "eye.y", "eye.z", "yaw", "pitch", "fov",
+const FIELDS: [str; 46] = [
+    "eye.x", "eye.y", "eye.z", "yaw", "pitch", "roll", "fov",
     "sun.height", "sun.heading", "sun.strength", "haze", "clouds", "wind", "wind.heading", "night", "moon", "moon.height", "moon.heading", "moon.strength", "stars", "lamps", "warmth", "fog", "wet", "bloom",
     "exposure", "exposure.fixed", "contrast", "saturation", "local", "balance", "aperture", "focus", "shutter", "sharpness", "vignette", "grain",
     "speed", "tune0", "tune1", "tune2", "tune3", "average", "double", "upscale", "budget",
@@ -106,6 +106,7 @@ fn Session.get(s: Session, name: str) -> Option<f32> {
         "eye.z" => .Some(c.eye.z)
         "yaw" => .Some(s.yaw)
         "pitch" => .Some(s.pitch)
+        "roll" => .Some(c.roll / RADIANS)
         "fov" => .Some(c.fov_y / RADIANS)
         "sun.height" => .Some(l.sun_height / RADIANS)
         "sun.heading" => .Some(l.sun_heading / RADIANS)
@@ -157,6 +158,7 @@ fn Session.put(mut s: Session, name: str, v: f32) {
         "eye.z" => { s.r.camera.eye.z = v }
         "yaw" => { s.yaw = v }
         "pitch" => { s.pitch = std.f32.clamp(v, -89.0, 89.0) }
+        "roll" => { s.r.camera.roll = v * RADIANS }
         "fov" => { s.r.camera.fov_y = std.f32.clamp(v, 5.0, 140.0) * RADIANS }
         "sun.height" => { s.r.look.sun_height = v * RADIANS }
         "sun.heading" => { s.r.look.sun_heading = v * RADIANS }
@@ -794,7 +796,7 @@ priv fn Session.flicker(mut s: Session, w: Words, mut j: std.json.Writer) needs 
 priv fn Session.exact(mut s: Session, samples: u32, fresh: bool) -> (Vec<u32>, f32, math.Vec3) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, image.Error } {
     let c = s.r.camera
     let l = s.r.look
-    let of: Vec<f32> = [c.eye.x, c.eye.y, c.eye.z, s.yaw, s.pitch, c.fov_y, l.sun_height, l.sun_heading, l.sun, l.haze, l.night, l.clouds, l.moon, l.moon_height, l.moon_heading, l.moon_strength, l.stars, l.wind, l.wind_heading, if l.wind > 0.0 { s.time.to_f32() } else { 0.0 }, s.r.wind_east(), s.r.wind_south(), l.emission, l.warmth, l.fog, l.wet, l.bloom, l.exposure, l.contrast, l.saturation, l.local, l.balance, l.aperture, l.focus, l.sharpness, l.vignette]
+    let of: Vec<f32> = [c.eye.x, c.eye.y, c.eye.z, s.yaw, s.pitch, c.roll, c.fov_y, l.sun_height, l.sun_heading, l.sun, l.haze, l.night, l.clouds, l.moon, l.moon_height, l.moon_heading, l.moon_strength, l.stars, l.wind, l.wind_heading, if l.wind > 0.0 { s.time.to_f32() } else { 0.0 }, s.r.wind_east(), s.r.wind_south(), l.emission, l.warmth, l.fog, l.wet, l.bloom, l.exposure, l.contrast, l.saturation, l.local, l.balance, l.aperture, l.focus, l.sharpness, l.vignette]
     let h: u64 = 14695981039346656037
     for v in of { h = (h ^ v.to_bits().to_u64()).wrapping_mul(1099511628211) }
     let path = "out/exact/${s.r.settings.width}x${s.r.settings.height}-$samples-$h.white.bin"
