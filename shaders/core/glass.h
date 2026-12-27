@@ -132,7 +132,7 @@ float3 light_off(FRAME, Bounce s, float3 dir, float gone, bool ask, bool shaded,
         }
         cache_add(F, s.p, s.ng, sunless + sun, sunless, rng);
     }
-    if (shaded && max3(sun) > 0.0f && behind_vessel(F, s.p)) sun *= sun_past_glass(F, s.p, s.ng, offset_origin(s.p, s.ng), sun_sample(F, random2(rng)), rng);
+    if (shaded && max3(sun) > 0.0f && behind_vessel(F, s.p)) sun *= sun_past_glass(F, s.p, s.ng, offset_origin(s.p, s.ng), sun_sample(F, random2(rng)), 4);
     return s.glow + sent_back(F, s, dir, sunless, sun);
 }
 

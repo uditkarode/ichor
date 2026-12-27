@@ -65,8 +65,9 @@ float way_out(Vessel v, float3 origin, float3 dir) {
 }
 
 // What is left of sunlight that comes to a surface at `p` through glass. Light that goes straight on is dimmed and colored by
-// what is in its way. What stands on the same table as a bottle or a glass gets what that throws there in its place.
-float3 sun_past_glass(FRAME, float3 p, float3 n, float3 origin, float3 dir, INOUT(uint) rng) {
+// what is in its way, up to a number of `surfaces`. What stands on the same table as a bottle or a glass gets what that throws
+// there in its place.
+float3 sun_past_glass(FRAME, float3 p, float3 n, float3 origin, float3 dir, int surfaces) {
     float3 left = float3(1.0f), thrown = float3(0.0f);
     uint mapped = 0u;
     Ray r;
@@ -75,7 +76,7 @@ float3 sun_past_glass(FRAME, float3 p, float3 n, float3 origin, float3 dir, INOU
     r.t_min = 0.0f;
     r.t_max = 1e6f;
     float before = 0.0f, beyond = 0.0f;
-    for (int i = 0; i < 14; i++) {
+    for (int i = 0; i < surfaces; i++) {
         Hit h;
         if (!trace_solid(F, r, MASK_GLASS, h)) break;
         Material m = F.materials[F.instances[h.instance].material];
