@@ -573,6 +573,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             if w.text("person") is .Some(name) {
                 let .Some(who) = s.people.named(name) else { fail Refused { why: "there is no person $name. The command people lists them", example: "push person=3" } }
                 if s.player.body == .Some(who) { fail Refused { why: "person $who is the player's body", example: "walk body=none" } }
+                if !s.people.all[who].shown { fail Refused { why: "person $who is not in the street. The command person puts them there", example: "person $who" } }
                 // Without a direction it goes away from the camera.
                 let f = s.r.camera.forward
                 if v.length_sq() == 0.0 { v = math.Vec3.new(f.x, 0.0, f.z).normalize_or_zero().scale(3.0) }

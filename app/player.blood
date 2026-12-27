@@ -124,7 +124,7 @@ pub fn Session.set_body(mut s: Session, body: Option<u64>) fails { ichor.motion.
             s.player.tall = s.people.cast.kinds[s.people.all[who].kind].eyes() - 0.03
         }
         .None => {
-            s.people.let_go()
+            s.people.let_go(s.motion)
             s.player.behind = false
         }
     }
