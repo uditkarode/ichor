@@ -89,6 +89,7 @@ The player on foot follows the geometric character mover that [Box2D's documenta
 - Lin et al. 2026, "ReSTIR PT Enhanced"
 - Junkins et al. 2026, on the compatibility of paths between pixels
 - Shi et al. 2026, on the light of a pixel gathered over space and time
+- Boksansky et al. 2021, "Rendering Many Lights with Grid-Based Reservoirs"
 - Binder et al. 2018, "Fast Path Space Filtering by Jittered Spatial Hashing"
 - Hillaire 2020, "A Scalable and Production Ready Sky and Atmosphere Rendering Technique"
 - Hillaire 2016, "Physically Based Sky, Atmosphere and Cloud Rendering in Frostbite"
