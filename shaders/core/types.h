@@ -48,6 +48,8 @@ struct Material {
     // What clothes or hair are dyed with: a factor for each color as `dye_of` reads it, and how much of their own color stays.
     uint dye;
     float dye_keeps;
+    // The index of refraction of solid glass over that of what is around it.
+    float index;
 };
 
 struct Light {
@@ -210,8 +212,9 @@ struct CellSum { uint r, g, b, sr, sg, sb, count, pad; };
 #define LIST_PATHS 2u
 #define LIST_LOOK 3u
 #define LIST_LAMPS 4u
+#define LIST_GLASS 5u
 // The last one has room for each pixel twice.
-#define LIST_SHARE 5u
+#define LIST_SHARE 6u
 struct List { uint count, groups, one, also_one; };
 
 // The pixel of the last frame whose path a pixel takes over, and whether the way is open: to its path from here, and to the
@@ -240,5 +243,6 @@ struct Found {
 #define FOUND_ACROSS 240u
 
 // A reflection in a pane of glass or in a smooth surface. The tag holds the frame in its lower half, then the roughness, and
-// whether it is of a surface.
+// whether it is of a surface. Behind those of all pixels come two more for each: of a pixel with solid glass the first one is
+// what its front mirrors, the second what everything behind that does, and the third is what is seen through all of it.
 struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint tag; };

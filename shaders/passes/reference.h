@@ -12,7 +12,6 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
     float chosen = 0.0f, cone = 0.0f, spread = F.pixel_angle;
     bool primary = true;
     int panes = 0;
-    bool inside = false;
     for (int bounce = 0; bounce < REFERENCE_BOUNCES; ) {
         Hit h;
         if (!trace_closest(F, r, MASK_SOLID | MASK_GLASS | MASK_HOLES | (bounce == 0 ? MASK_DECAL : 0u) | (primary ? 0u : MASK_SELF | MASK_SELF_HOLES), rng, h)) {
@@ -38,18 +37,18 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
         float3 v = -r.dir;
 
         if ((s.flags & MATERIAL_GLASS) != 0u) {
-            float3 tint = glass_tint(s, h.t, inside);
-            if (random(rng) < glass_mirrors(s, r.dir, inside)) {
-                if (inside && s.depth > 0.0f) through *= tint;
+            Crossing c = cross_glass(F, h, s, r.dir);
+            if (c.solid) through *= c.tint;
+            if (random(rng) < c.mirrors) {
                 r.dir = reflect(r.dir, s.n);
                 r.origin = offset_origin(s.p, s.ng);
-                primary = primary && inside;
+                primary = primary && c.leaves;
                 chosen = 0.0f;
             } else {
-                through *= tint;
-                pass_glass(s, r, inside);
+                if (!c.solid) through *= c.tint;
+                pass_glass(s, c, r);
             }
-            if (++panes > 16) break;
+            if (++panes > 24) break;
             continue;
         }
 
@@ -93,7 +92,8 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
             float3 d = to_world(sample_cone(random2(rng), cos(SUN_RADIUS)), t, b, F.sun_direction);
             float3 f = brdf_eval(m, v, d, pdf);
             if (glow > 0.0f && dot(d, s.ng) < 0.0f) light += through * m.diffuse * skin_glow(F, s.p, s.ng, d, rng) * sun_at(F, s.p);
-            if (max3(f) > 0.0f && trace_visible(F, dot(d, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng), d, 1e6f, rng)) light += through * f * sun_at(F, s.p);
+            float3 from_ = dot(d, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng);
+            if (max3(f) > 0.0f && trace_visible(F, from_, d, 1e6f, rng)) light += through * f * sun_at(F, s.p) * light_past_glass(F, from_, d, 1e6f, rng);
         }
         if (F.light_count > 0u) {
             float chance;

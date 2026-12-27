@@ -15,8 +15,8 @@ import pathlib
 import sys
 
 import numpy as np
-from scipy.interpolate import PchipInterpolator
 
+import glassware
 import honore_people
 import honore_textures
 import people
@@ -693,45 +693,16 @@ def table_model():
     return b
 
 
-def glass_model(kind, drink=None, size=1.0):
-    """Walls of glasses are thin panes. Stems, thick bottoms and drinks are solid pieces with closed surfaces."""
+def glass_model(shape, level=None, drink=None, size=1.0):
+    """A shape of `glassware`, with a drink in it. Beer has foam on it."""
     b = Bag()
-    turned = lambda m, line, sides=48: b.turned(m, np.asarray(line) * size, sides=sides, smooth=50)
-    if kind == "wine":
-        bowl = np.array([(0.004, 0.0850), (0.018, 0.0915), (0.030, 0.1075), (0.0350, 0.1260), (0.0355, 0.1360), (0.0335, 0.1560), (0.0290, 0.1850)])
-        turned("crystal", smoothed(bowl, 24))
-        turned("solid", [(0.0, 0.0), (0.0300, 0.0), (0.0315, 0.0010), (0.0300, 0.0022), (0.0140, 0.0045), (0.0060, 0.0110), (0.0038, 0.0280), (0.0036, 0.0600), (0.0048, 0.0800), (0.0090, 0.0868), (0.0, 0.0872)])
-        if drink:
-            inner = smoothed(bowl, 24) - (0.0006, 0.0)
-            inner = inner[(inner[:, 1] > 0.0885) & (inner[:, 1] < 0.137)]
-            turned(drink, [(0.0, 0.0882), *inner, (0.0, inner[-1, 1])])
-    elif kind == "bottle":
-        line = smoothed(np.array([(0.0370, 0.008), (0.0370, 0.10), (0.0370, 0.17), (0.0340, 0.195), (0.0220, 0.222), (0.0150, 0.245), (0.0140, 0.29)]), 40)
-        turned("crystal", line)
-        turned("solid", [(0.0, 0.004), (0.0300, 0.0), (0.0350, 0.001), (0.0369, 0.007), (0.0366, 0.012), (0.0, 0.013)])
-        turned("solid", [(0.0125, 0.288), (0.0165, 0.289), (0.0170, 0.294), (0.0165, 0.302), (0.0135, 0.304), (0.0125, 0.300), (0.0125, 0.288)])
-        if drink:
-            inner = line[line[:, 1] < 0.165] - (0.0007, 0.0)
-            turned(drink, [(0.0, 0.0135), (inner[0, 0], 0.0135), *inner[1:], (0.0, inner[-1, 1])])
-    elif kind == "tumbler":
-        wall = np.array([(0.0300, 0.008), (0.0320, 0.05), (0.0350, 0.12)])
-        turned("crystal", wall)
-        turned("solid", [(0.0, 0.0), (0.0290, 0.0), (0.0300, 0.002), (0.0298, 0.009), (0.0, 0.0085)])
-        if drink:
-            turned(drink, [(0.0, 0.0095), (0.0292, 0.0095), (0.0313, 0.05), (0.0322, 0.07), (0.0, 0.0701)])
-    elif kind == "beer":
-        turned("crystal", [(0.0330, 0.008), (0.0370, 0.06), (0.0400, 0.15)])
-        turned("solid", [(0.0, 0.0), (0.0320, 0.0), (0.0330, 0.002), (0.0328, 0.009), (0.0, 0.0085)])
-        turned("beer", [(0.0, 0.0095), (0.0322, 0.0095), (0.0362, 0.06), (0.0382, 0.108), (0.0, 0.1081)])
-        turned("foam", [(0.0384, 0.1085), (0.0390, 0.124), (0.0, 0.126)])
+    parts = getattr(glassware, shape)(level)
+    if drink == "beer":
+        parts["foam"] = glassware.foam(level)
+    names = {"glass": "crystal", "wet": f"{drink}_wet", "top": drink}
+    for k, (p, n, uv, t) in parts.items():
+        b.add(names.get(k, k), p * size, n, uv, t)
     return b
-
-
-def smoothed(line, count):
-    """More points on a line of (radius, height), along a curve through those that it has."""
-    line = np.asarray(line, np.float64)
-    at = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))])
-    return PchipInterpolator(at, line)(np.linspace(0, at[-1], count))
 
 
 def mat_model():
@@ -774,14 +745,14 @@ def furniture(s):
         ("napkin_red", 1.02, -5.05, 20), ("steak", -0.80, -6.20, 0), ("salad", 0.75, -8.3, 0), ("espresso", 1.30, -6.35, 0),
     ):
         s.prop(name, (x, place, z), turn)
-    for kind, drink, size, x, z in (
-        ("wine", "water", 1.25, 1.270, -4.08), ("wine", "water", 1.25, 1.236, -3.87), ("wine", "redwine", 1.25, 1.336, -3.87), ("wine", "redwine", 1.25, 1.435, -4.06), ("bottle", "water", 1.2, 1.52, -3.97),
-        ("bottle", "water", 1.15, -0.886, -2.62), ("wine", "water", 1.25, -0.80, -2.60), ("wine", "redwine", 1.2, -0.80, -2.98), ("wine", None, 1.2, -0.90, -2.90),
-        ("beer", None, 1.1, -0.90, -4.76), ("wine", None, 1.2, -0.94, -4.55), ("wine", None, 1.2, -0.98, -5.80), ("bottle", "water", 1.15, -1.0, -5.92), ("beer", None, 1.1, -0.70, -6.05),
-        ("tumbler", "water", 1.25, 1.24, -5.05), ("tumbler", None, 1.1, 1.05, -5.35), ("wine", None, 1.2, 1.45, -6.6),
-        ("wine", None, 1.2, 0.90, -8.2), ("wine", None, 1.2, 0.97, -8.4), ("wine", "redwine", 1.2, 1.05, -8.3), ("wine", None, 1.2, 0.8, -8.5), ("wine", None, 1.2, 0.7, -8.15), ("bottle", "water", 1.15, 1.02, -8.5),
+    for shape, drink, level, size, x, z in (
+        ("wine_glass", "water", 0.147, 1.25, 1.270, -4.08), ("wine_glass", "water", 0.147, 1.25, 1.236, -3.87), ("wine_glass", "redwine", 0.144, 1.25, 1.336, -3.87), ("wine_glass", "redwine", 0.146, 1.25, 1.435, -4.06), ("bottle", "water", 0.150, 1.2, 1.52, -3.97),
+        ("bottle", "water", 0.093, 1.15, -0.886, -2.62), ("wine_glass", "water", 0.130, 1.25, -0.80, -2.60), ("wine_glass", "redwine", 0.128, 1.2, -0.80, -2.98), ("wine_glass", None, None, 1.2, -0.90, -2.90),
+        ("beer_glass", "beer", 0.121, 1.1, -0.90, -4.76), ("wine_glass", None, None, 1.2, -0.94, -4.55), ("wine_glass", None, None, 1.2, -0.98, -5.80), ("bottle", "water", 0.150, 1.15, -1.0, -5.92), ("beer_glass", "beer", 0.104, 1.1, -0.70, -6.05),
+        ("tumbler", "water", 0.055, 1.25, 1.24, -5.05), ("tumbler", None, None, 1.1, 1.05, -5.35), ("wine_glass", None, None, 1.2, 1.45, -6.6),
+        ("wine_glass", None, None, 1.2, 0.90, -8.2), ("wine_glass", None, None, 1.2, 0.97, -8.4), ("wine_glass", "redwine", 0.128, 1.2, 1.05, -8.3), ("wine_glass", None, None, 1.2, 0.8, -8.5), ("wine_glass", None, None, 1.2, 0.7, -8.15), ("bottle", "water", 0.165, 1.15, 1.02, -8.5),
     ):
-        s.add(f"{drink or 'empty'}_{kind}_{size}", lambda: glass_model(kind, drink, size), (x, place, z), 0)
+        s.add(f"{shape}_{drink}_{level}_{size}", lambda: glass_model(shape, level, drink, size), (x, place, z), 0)
     s.prop("satchel", (1.47, 0.57, -3.36), 80, paint={"": {"color": (0.45, 0.36, 0.32)}}, size=0.62)
     s.prop("phone", tuple(honore_people.seen(1562, 972, -3.40)), 60)
     s.prop("coat_leather", (0.25, 0.24, -3.04), 68, name="coat_black", paint={"": {"color": (0.05, 0.05, 0.06)}}, size=0.75)
@@ -909,7 +880,7 @@ def vehicles(s):
 
 class Scene:
     def __init__(self):
-        self.g = people.Gltf()
+        self.g = people.Gltf("tools/honore.py")
         self.g.g |= {"meshes": [], "nodes": [], "materials": [], "textures": [], "images": [], "cameras": [], "extensionsUsed": ["MSFT_texture_dds"]}
         self.materials, self.models = {}, {}
 
@@ -940,8 +911,10 @@ class Scene:
         e = {}
         if x.get("glass"):
             e["KHR_materials_transmission"] = {"transmissionFactor": 1.0}
-        if x.get("solid"):
-            e["KHR_materials_volume"] = {"thicknessFactor": 0.01}
+        if "depth" in x:
+            e["KHR_materials_volume"] = {"thicknessFactor": 1.0, "attenuationDistance": x["depth"], "attenuationColor": list(x["color"])}
+            e["KHR_materials_ior"] = {"ior": x["index"]}
+            m["extras"] = {"around": x.get("around", 1.0)}
         if x.get("thin"):
             e["KHR_materials_diffuse_transmission"] = {"diffuseTransmissionFactor": x["thin"]}
         if e:

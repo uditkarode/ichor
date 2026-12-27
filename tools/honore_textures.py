@@ -10,6 +10,7 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 from scipy import ndimage
 
+import glassware
 from people import to_dds
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -133,15 +134,15 @@ MATERIALS = {
     "tabletop": {"color": (0.012, 0.012, 0.012), "rough": 0.1},
     "rim": {"color": (0.58, 0.57, 0.55), "rough": 0.3, "metal": 1.0},
     "castiron": {"color": (0.03, 0.03, 0.03), "rough": 0.5},
-    "crystal": {"color": (0.97, 0.985, 0.98), "rough": 0.03, "glass": True},
-    "solid": {"color": (0.98, 0.99, 0.985), "rough": 0.03, "glass": True, "solid": True},
-    "water": {"color": (0.98, 0.99, 0.99), "rough": 0.03, "glass": True, "solid": True},
-    "redwine": {"color": (0.30, 0.010, 0.022), "rough": 0.03, "glass": True, "solid": True},
-    "beer": {"color": (0.92, 0.62, 0.10), "rough": 0.03, "glass": True, "solid": True},
+    "crystal": {"color": glassware.TINT[0], "depth": glassware.TINT[1], "index": glassware.GLASS, "rough": 0.03, "glass": True},
     "foam": {"color": (0.85, 0.80, 0.68), "rough": 0.9},
     "papermat": {"rough": 0.8, "maps": {"color": "papermat"}},
     "china": {"color": (0.75, 0.74, 0.72), "rough": 0.12},
 }
+# A drink meets the air at its top and glass everywhere else.
+for name, (_, tint, depth, index) in {"water": glassware.WATER, "redwine": glassware.RED_WINE, "beer": glassware.BEER}.items():
+    MATERIALS[name] = {"color": tint, "depth": depth, "index": index, "rough": 0.03, "glass": True}
+    MATERIALS[f"{name}_wet"] = MATERIALS[name] | {"around": glassware.GLASS}
 
 
 # --- Helpers

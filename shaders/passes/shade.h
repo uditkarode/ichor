@@ -28,6 +28,7 @@ KERNEL(shade) {
             float pdf;
             float3 f = brdf_eval(m, v, d, pdf);
             bool front = dot(d, ng) > 0.0f;
+            if ((front || m.back > 0.0f) && max3(f) > 0.0f) sun *= light_past_glass(F, offset_origin(x.p, front ? ng : -ng), d, 1e6f, rng);
             float3 before = light;
             if ((pixel_flags(x) & MATERIAL_SKIN) != 0u) {
                 // The oil on skin and the skin under it get their light at different points. Where the light enters is up to

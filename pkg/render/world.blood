@@ -147,7 +147,7 @@ priv fn push_vec3(mut out: Vec<u32>, v: math.Vec3) {
 }
 
 priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
-    let out: Vec<u32> = Vec.with_capacity(materials.len() * 21)
+    let out: Vec<u32> = Vec.with_capacity(materials.len() * 22)
     for m in materials {
         push_vec3(mut out, m.base)
         out.push(m.cutoff.to_bits())
@@ -164,6 +164,7 @@ priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
         out.push(m.stones)
         out.push(dye_word(m.dye.color))
         out.push(m.dye.keeps.to_bits())
+        out.push(m.index.to_bits())
     }
     out
 }
