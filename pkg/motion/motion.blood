@@ -17,6 +17,11 @@ priv struct Body {
     name: str
     id: bbox3d.BodyId
     parts: Vec<Part>
+    kind: u8
+    /// The meters from end to end.
+    size: f32
+    mass: f32
+    round: bool = false
     shown: bool = true
 }
 
@@ -30,6 +35,24 @@ priv struct Shelf { name: str, first: u64, count: u64, next: u64, shape: PropSha
 
 /// What can be told about a body.
 pub struct Seen { pub index: u64, pub name: str, pub at: math.Vec3, pub speed: f32, pub awake: bool }
+
+/// A body that struck something in the last step. When two bodies meet, both have one.
+@derive(Copy) pub struct Knock {
+    pub body: u64
+    pub at: math.Vec3
+    /// Meters a second, at which they met.
+    pub speed: f32
+    /// What it and the other thing are made of, as given to `Motion.new`.
+    pub kind: u8
+    pub against: u8
+    pub size: f32
+    /// In kilograms.
+    pub mass: f32
+    pub round: bool
+}
+
+/// The first solid thing on a straight way.
+@derive(Copy) pub struct Hit { pub distance: f32, pub normal: math.Vec3, pub kind: u8 }
 
 @derive(Show) pub struct MotionError { pub what: str }
 
@@ -45,6 +68,8 @@ pub struct Motion {
     priv world: bbox3d.World
     priv bodies: Vec<Body>
     priv shelves: Vec<Shelf>
+    /// What struck what in the last step.
+    pub knocks: Vec<Knock> = []
     pub solid_triangles: u64
     /// The solid shapes of all saved states, which are too large to save with each.
     priv shapes: bbox3d.GeometryTable
@@ -59,9 +84,10 @@ priv fn frame_of(t: bbox3d.WorldTransform) -> math.Transform {
 
 priv fn position(s: ichor.scene.Scene, i: u64) -> math.Vec3 { math.Vec3.new(f32.from_bits(s.positions[i * 3]), f32.from_bits(s.positions[i * 3 + 1]), f32.from_bits(s.positions[i * 3 + 2])) }
 
-/// The scenery's triangles near the start, as one mesh.
-priv fn scenery(s: ichor.scene.Scene) -> Option<bbox3d.Mesh> {
+/// The scenery's triangles near the start, as one mesh. Its materials are the kinds.
+priv fn scenery(s: ichor.scene.Scene, kinds: [u8]) -> Option<bbox3d.Mesh> {
     let points: Vec<bbox3d.Vec3> = []
+    let of: Vec<u8> = []
     let indices: Vec<u32> = []
     for i in s.instances {
         let o = i.object.to_u64()
@@ -79,21 +105,29 @@ priv fn scenery(s: ichor.scene.Scene) -> Option<bbox3d.Mesh> {
         let first = points.len().to_u32()
         for k in 0..mesh.vertices.to_u64() { points.push(vec3(i.to_world.transform_point3(position(s, mesh.first_vertex.to_u64() + k)))) }
         for k in 0..mesh.triangles.to_u64() * 3 { indices.push(first + s.indices[mesh.first_index.to_u64() + k]) }
+        for _ in 0..mesh.triangles.to_u64() { of.push(kinds[mesh.material.to_u64()]) }
     }
-    bbox3d.Mesh.from_triangles(points, indices, bbox3d.MeshOptions { use_median_split: true })
+    bbox3d.Mesh.from_triangles(points, indices, bbox3d.MeshOptions { material_indices: move of, use_median_split: true })
 }
 
 /// Solid shapes for everything in the scene. `props` says how many of the last loose objects are props, by name, count
-/// and shape.
-pub fn Motion.new(s: ichor.scene.Scene, props: [(str, u64, PropShape)]) -> Motion fails { MotionError } { try { build(s, props)? } catch { e => fail told(e) } }
+/// and shape. `kinds` is a small number for each material of the scene, which knocks and rays give back.
+pub fn Motion.new(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8]) -> Motion fails { MotionError } { try { build(s, props, kinds)? } catch { e => fail told(e) } }
 
-priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)]) -> Motion fails { bbox3d.WorldError } {
-    let w = bbox3d.World.new(bbox3d.WorldDef { gravity: bbox3d.Vec3 { x: 0.0, y: -9.81, z: 0.0 } })?
+priv fn surface(kind: u8) -> bbox3d.SurfaceMaterial { bbox3d.SurfaceMaterial { user_material_id: kind.to_u64() } }
+
+/// Knocks slower than this are not heard.
+priv const KNOCKS_FROM: f32 = 0.35
+
+priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8]) -> Motion fails { bbox3d.WorldError } {
+    let w = bbox3d.World.new(bbox3d.WorldDef { gravity: bbox3d.Vec3 { x: 0.0, y: -9.81, z: 0.0 }, hit_event_threshold: KNOCKS_FROM })?
     let triangles: u64 = 0
-    if scenery(s) is .Some(mesh) {
+    if scenery(s, kinds) is .Some(mesh) {
+        let most: u8 = 0
+        for k in kinds { most = std.num.max(most, k) }
         triangles = mesh.triangle_count()
         let ground = w.create_body(bbox3d.BodyDef {})?
-        let _ = w.create_mesh(ground, bbox3d.ShapeDef {}, mesh, bbox3d.Vec3 { x: 1.0, y: 1.0, z: 1.0 })?
+        let _ = w.create_mesh(ground, bbox3d.ShapeDef { materials: [surface(k.to_u8()) for k in 0..most.to_u64() + 1] }, mesh, bbox3d.Vec3 { x: 1.0, y: 1.0, z: 1.0 })?
     }
 
     let of_object: Map<u32, u64> = Map.new()
@@ -136,12 +170,16 @@ priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)]) -> Motion fa
         let hull = bbox3d.Hull.from_points(points, HULL_CORNERS) ?? bbox3d.Hull.from_box(std.f32.max(half.x, 0.02), std.f32.max(half.y, 0.02), std.f32.max(half.z, 0.02))
         // They rest until something touches them, since not all of them stand on the ground.
         let id = w.create_body(bbox3d.BodyDef { body_type: .Dynamic, position: pos(center), is_awake: false, angular_damping: 0.2 })?
-        let _ = w.create_hull(id, bbox3d.ShapeDef { density: 120.0 }, hull)?
+        let kind = kinds[s.meshes[first.mesh.to_u64()].material.to_u64()]
+        let _ = w.create_hull(id, bbox3d.ShapeDef { density: 120.0, material: surface(kind), user_data: at + 1, enable_hit_events: true }, hull)?
         let back = math.Transform.from_translation(center.scale(-1.0))
         bodies.push(Body {
             name: s.objects[first.object.to_u64()].name.clone()
             id
             parts: [Part { mover: k, offset: back.mul(s.instances[movers[k].to_u64()].to_world) } for k in lists[at]]
+            kind
+            size: half.length() * 2.0
+            mass: w.body_mass(id)?
         })
     }
 
@@ -152,7 +190,12 @@ priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)]) -> Motion fa
             let at = bodies.len()
             // A body without a shape falls nowhere, since it is off until it is thrown.
             let id = w.create_body(bbox3d.BodyDef { body_type: .Dynamic, is_enabled: false, is_bullet: true, angular_damping: 0.1 })?
-            let def = bbox3d.ShapeDef { density: 250.0, material: bbox3d.SurfaceMaterial { friction: 0.6, restitution: 0.35, rolling_resistance: 0.02 } }
+            let kind = kinds[s.meshes[s.instances[movers[lists[at][0]].to_u64()].mesh.to_u64()].material.to_u64()]
+            let def = bbox3d.ShapeDef {
+                density: 250.0, material: bbox3d.SurfaceMaterial { friction: 0.6, restitution: 0.35, rolling_resistance: 0.02, ..surface(kind) }
+                user_data: at + 1, enable_hit_events: true
+            }
+            let (size, round) = match p.2 { .Ball { radius } => (radius * 2.0, true), .Box { half } => (half.length() * 2.0, false) }
             match p.2 {
                 .Ball { radius } => { let _ = w.create_sphere(id, def, bbox3d.Sphere { center: bbox3d.Vec3 {}, radius })? }
                 .Box { half } => { let _ = w.create_hull(id, def, bbox3d.Hull.from_box(half.x, half.y, half.z))? }
@@ -161,6 +204,10 @@ priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)]) -> Motion fa
                 name: p.0.clone()
                 id
                 parts: [Part { mover: k, offset: math.Transform.IDENTITY } for k in lists[at]]
+                kind
+                size
+                mass: w.body_mass(id)?
+                round
                 shown: false
             })
         }
@@ -170,8 +217,34 @@ priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)]) -> Motion fa
 
 /// Moves all bodies on by `seconds`.
 pub fn Motion.step(mut m: Motion, seconds: f32) fails { MotionError } {
-    if seconds > 0.0 { try { m.world.step(std.f32.min(seconds, 1.0 / 30.0), 4)? } catch { e => fail told(e) } }
+    m.knocks.clear()
+    if seconds > 0.0 { try { forward(mut m, std.f32.min(seconds, 1.0 / 30.0))? } catch { e => fail told(e) } }
 }
+
+priv fn forward(mut m: Motion, seconds: f32) fails { bbox3d.WorldError } {
+    m.world.step(seconds, 4)?
+    for e in m.world.contact_hit_events() {
+        let of: [u64; 2] = [m.world.shape_user_data(e.shape_a)?, m.world.shape_user_data(e.shape_b)?]
+        let kinds: [u8; 2] = [e.user_material_id_a.to_u8(), e.user_material_id_b.to_u8()]
+        for k in 0..2 {
+            if of[k] == 0 { continue }
+            let b = m.bodies[of[k] - 1]
+            m.knocks.push(Knock {
+                body: of[k] - 1, at: math.Vec3.new(e.point.x, e.point.y, e.point.z), speed: e.approach_speed
+                kind: b.kind, against: kinds[1 - k], size: b.size, mass: b.mass, round: b.round
+            })
+        }
+    }
+}
+
+/// The first solid thing from `from` along the unit vector `direction`, up to `reach` meters away.
+pub fn Motion.ray(m: Motion, from: math.Vec3, direction: math.Vec3, reach: f32) -> Option<Hit> {
+    let .Some(h) = (m.world.cast_ray_closest(pos(from), vec3(direction.scale(reach)), bbox3d.QueryFilter {}) ?? .None) else { return .None }
+    .Some(Hit { distance: h.fraction * reach, normal: math.Vec3.new(h.normal.x, h.normal.y, h.normal.z), kind: h.user_material_id.to_u8() })
+}
+
+/// The name of a body.
+pub fn Motion.name(m: Motion, body: u64) -> str { m.bodies[body].name.clone() }
 
 /// Where every mover is.
 pub fn Motion.places(m: Motion) -> Vec<Placed> fails { MotionError } { try { places_of(m)? } catch { e => fail told(e) } }

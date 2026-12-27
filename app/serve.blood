@@ -48,7 +48,7 @@ priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool) -> bool needs
 }
 
 /// Runs the session until someone says quit.
-pub fn serve(mut s: Session, path: str, window: Option<ichor.gpu.Window>) needs { ichor.gpu.Gpu, ichor.gpu.Screen, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
+pub fn serve(mut s: Session, path: str, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>) needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
     if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
     let listener = std.sys.Unix.listen_with_mode(path, 16, 0o600)?
     defer std.sys.Fs.close_quiet(move listener)
@@ -58,6 +58,7 @@ pub fn serve(mut s: Session, path: str, window: Option<ichor.gpu.Window>) needs 
     // Seconds from one drawn frame to the next, averaged.
     let rhythm: f64 = 0.0
     let grabbed = false
+    let samples: Vec<f32> = []
     while !s.quit {
         if window is .Some(w) { grabbed = follow(mut s, w, grabbed) }
         // A window's screen sets the pace, since showing a picture waits for it.
@@ -92,7 +93,16 @@ pub fn serve(mut s: Session, path: str, window: Option<ichor.gpu.Window>) needs 
             }
             .None => if s.playing { s.advance(seconds)? }
         }
+        for o in mut speakers {
+            let ready = ichor.sound.Speaker.waiting(mut o)
+            if ready >= AHEAD { continue }
+            if ready == 0 { s.hearing.gaps += 1 }
+            samples.clear()
+            s.hearing.render(s.head(), mut samples, AHEAD - ready)
+            ichor.sound.Speaker.play(mut o, samples)
+        }
     }
+    for o in speakers { ichor.sound.Speaker.close_speaker(o) }
     if window is .Some(w) {
         if grabbed { ichor.gpu.Screen.grab_mouse(w, false) }
         ichor.gpu.Screen.close_window(w)

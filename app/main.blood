@@ -3,7 +3,7 @@ namespace ichor
 
 const USAGE: str = """
     ichor open [name=main] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf] [loose=NAMES] [focus=1]
-                [people=12] [frames=double] [budget=MILLISECONDS]
+                [people=12] [frames=double] [budget=MILLISECONDS] [sound=0] [volume=1]
         Opens a scene in a window. Click to look around, w a s d e q to move, shift to run, scroll for the pace,
         escape to let the mouse go, command f for the full screen. Click again to throw a ball.
         frames=double shows a made-up picture between every two drawn ones. With a budget, the traced size follows
@@ -25,7 +25,7 @@ priv fn option(args: [str], name: str) -> Option<str> {
 }
 
 /// What `open`, `serve` and `mcp` take.
-const OPTIONS: [str; 11] = ["name", "size", "upscale", "textures", "scene", "loose", "people", "focus", "folder", "frames", "budget"]
+const OPTIONS: [str; 13] = ["name", "size", "upscale", "textures", "scene", "loose", "people", "focus", "folder", "frames", "budget", "sound", "volume"]
 
 /// Refuses what is no option, so that a typo does not go unnoticed.
 fn check_options(args: [str]) fails { Refused } {
@@ -56,10 +56,11 @@ fn quote_arg(a: str) -> str {
 
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process } {
     let args = std.os.args()
-    provide { ichor.metal.Mtl, ichor.metal.Metal, ichor.metal.Window } {
+    provide { ichor.metal.Mtl, ichor.metal.Metal, ichor.metal.Window, ichor.coreaudio.Av, ichor.coreaudio.CoreAudio } {
         try { start(args)? } catch {
             ichor.gpu.GpuError { what } => wrong(what)
             ichor.motion.MotionError { what } => wrong(what)
+            ichor.sound.SoundError { what } => wrong(what)
             ichor.scene.BadFile { path, why } => wrong("$path: $why")
             std.sys.IoError { path, kind } => wrong("$path: $kind")
             std.Malformed { .. } => wrong("a number or a file could not be read")
@@ -75,7 +76,7 @@ priv fn wrong(what: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, Refused, mcp.Error, mcp.stdio.Error } {
+priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, ichor.sound.SoundError, std.sys.IoError, std.Malformed, Refused, mcp.Error, mcp.stdio.Error } {
     let command = if args.len() > 0 { args[0].clone() } else { "" }
     let name = if command == "do" { if names_display(args) { args[1][5..].clone() } else { "main" } } else { option(args, "name") ?? "main" }
     let path = socket_path(name)
@@ -134,8 +135,13 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, std.sy
         })?)
         s.playing = true
     }
+    let speakers: Vec<ichor.sound.Output> = []
+    if command == "open" && (option(args, "sound") ?? "0") != "0" {
+        s.hearing.begin()
+        speakers.push(ichor.sound.Speaker.open_speaker(number("volume", option(args, "volume") ?? "1")?)?)
+    }
     say("{\"ok\":true,\"listening\":\"$path\"}")?
-    serve(mut s, path, window)?
+    serve(mut s, path, window, mut speakers)?
     0
 }
 
@@ -169,11 +175,12 @@ priv fn open_session(scene: str, loose: str, count: u64, move settings: ichor.re
     let _ = s.loosen([x.clone() for x in loose.split(",")], LARGEST_LOOSE)
     let props = add_props(mut s)
     let people = load_people(mut s, "assets/people", count)?
-    let motion = ichor.motion.Motion.new(s, props)?
+    let motion = ichor.motion.Motion.new(s, props, kinds_of(s))?
     let view_ = s.view
+    let hearing = Hearing.new(tables_of(s, "_Paris_Table_cloth_01"))
     let dev = ichor.gpu.Gpu.open()?
     let world = ichor.render.World.load(dev, move s, settings.texture_limit, "shaders")?
-    let session = Session.new(ichor.render.Renderer.new(dev, move world, view_, move settings, "shaders")?, move motion, move people)
+    let session = Session.new(ichor.render.Renderer.new(dev, move world, view_, move settings, "shaders")?, move motion, move people, move hearing)
     session.mark_beginning()?
     session
 }

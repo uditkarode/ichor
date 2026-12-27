@@ -116,6 +116,9 @@ pub fn commands() -> Vec<Command> { [
         num("count", "how many, 4 by default"), num("within", "seconds, 2 by default"), text("out", "the folder"), num("seed", "another number gives other moments")
         num("wide", "the width of the saved pictures in pixels, when they should be smaller than the display")
     ])
+    cmd("listen", "moves the world on and saves what is heard at the camera, with its loudness, the loudest sounds and the echo", "listen seconds=2 out=out/street.wav", [
+        num("seconds", "how long, 2 by default"), text("out", "the WAV file to write"), num("count", "how many of the loudest sounds to name, 8 by default")
+    ])
     cmd("watch", "lets the world run and saves a picture whenever something happens: a loose thing starts or stops moving, or much of the picture changes", "watch within=5 change=0.1", [
         num("within", "seconds to watch, 5 by default"), num("count", "pictures at most, 4 by default")
         num("change", "the share of the picture that has to change, 0.1 by default, or 0 to leave this out")

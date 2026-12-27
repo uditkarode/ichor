@@ -1,0 +1,165 @@
+/// What the camera hears: things that strike each other, steps, the café and the cars of the town, through the acoustics of
+/// the world.
+namespace ichor
+
+/// Nanoseconds of a frame for tracing sound.
+const TRACE_NS: u64 = 600_000
+/// The samples that wait for the speaker, 64 ms. They have to last for the longest frame.
+const AHEAD: u64 = 3072
+const TALKERS: u64 = 6
+/// Sounds at once. Of many knocks, the weakest are left out.
+const MOST_SOUNDS: u64 = 40
+
+pub struct Hearing {
+    pub mixer: ichor.sound.Mixer
+    pub acoustics: ichor.sound.Acoustics
+    /// Whether anyone listens. No sound is made otherwise.
+    pub on: bool = false
+    /// Milliseconds that the last frame took to trace its sound and to mix it.
+    pub trace_ms: f64 = 0.0
+    pub mix_ms: f64 = 0.0
+    /// The most that tracing took in one frame, and how often the speaker ran dry, since `begin`.
+    pub worst_trace_ms: f64 = 0.0
+    pub gaps: u64 = 0
+    priv tables: Vec<math.Vec3>
+    priv cars: Vec<Drive> = []
+    priv until_car: f32 = 3.0
+    priv until_clink: f32 = 1.0
+    priv time: f32 = 0.0
+    /// Bodies that knocked a moment ago, with the time and the speed.
+    priv struck: Vec<(u64, f32, f32)> = []
+}
+
+/// A car on a straight street.
+@derive(Copy) priv struct Drive { id: u64, at: math.Vec3, velocity: math.Vec3, left: f32 }
+
+/// What the materials of a scene are made of, for `ichor.motion.Motion.new`. Loose things that say nothing about themselves
+/// count as wood, and other things as stone.
+fn kinds_of(s: ichor.scene.Scene) -> Vec<u8> {
+    let loose: Vec<bool> = std.Vec.filled(s.materials.len(), false)
+    for i in s.instances { if s.objects[i.object.to_u64()].moves { loose[s.meshes[i.mesh.to_u64()].material.to_u64()] = true } }
+    [(ichor.sound.Stuff.of_name(s.material_names[m]) ?? (if loose[m] { ichor.sound.Stuff.Wood } else { ichor.sound.Stuff.Stone })).index() for m in 0..s.materials.len()]
+}
+
+/// Where people sit: the middles of things with a material whose name ends with `name`, as one when they are close.
+fn tables_of(s: ichor.scene.Scene, name: str) -> Vec<math.Vec3> {
+    let out: Vec<math.Vec3> = []
+    for i in s.instances {
+        if !s.material_names[s.meshes[i.mesh.to_u64()].material.to_u64()].ends_with(name) { continue }
+        let at = s.bounds(i).center()
+        let known = false
+        for o in out { if o.distance(at) < 1.5 { known = true } }
+        if !known { out.push(at) }
+    }
+    out
+}
+
+pub fn Hearing.new(tables: Vec<math.Vec3>) -> Hearing { Hearing { mixer: ichor.sound.Mixer.new(1), acoustics: ichor.sound.Acoustics.new(1), tables: tables.clone() } }
+
+/// Begins to make sound, with the people in the café.
+pub fn Hearing.begin(mut h: Hearing) {
+    if h.on { return }
+    h.on = true
+    let (volume, town, wind) = (h.mixer.volume, h.mixer.town, h.mixer.wind)
+    h.mixer = ichor.sound.Mixer.new(h.mixer.seed())
+    h.mixer.volume = volume
+    h.mixer.town = town
+    h.mixer.wind = wind
+    h.cars.clear()
+    h.struck.clear()
+    h.worst_trace_ms = 0.0
+    h.gaps = 0
+    if h.tables.len() == 0 { return }
+    for k in 0..TALKERS {
+        let around = k.to_f32() * 2.4
+        let at = h.tables[k * h.tables.len() / TALKERS].add(math.Vec3.new(std.f32.cos(around) * 0.6, 0.1, std.f32.sin(around) * 0.6))
+        let seed = h.mixer.seed()
+        let _ = h.mixer.add("a voice in the café", ichor.sound.Maker.talk(k % 2 == 0, seed), at)
+    }
+}
+
+/// A foot comes down at `at`. `speed` is that of the walker in meters a second.
+pub fn Hearing.footstep(mut h: Hearing, name: str, at: math.Vec3, surface: ichor.sound.Stuff, speed: f32) {
+    if !h.on { return }
+    let seed = h.mixer.seed()
+    let _ = h.mixer.add("steps of $name", ichor.sound.Maker.footstep(surface, speed, seed), at)
+}
+
+/// What the ground below `at` is made of.
+pub fn surface_at(m: ichor.motion.Motion, at: math.Vec3) -> ichor.sound.Stuff {
+    let .Some(hit) = m.ray(at.add(math.Vec3.new(0.0, 0.4, 0.0)), math.Vec3.new(0.0, -1.0, 0.0), 1.2) else { return .Stone }
+    ichor.sound.Stuff.from_index(hit.kind.to_u64())
+}
+
+priv fn Hearing.knock(mut h: Hearing, m: ichor.motion.Motion) {
+    let now = h.time
+    h.struck.retain({ s => now - s.1 < 0.09 })
+    let knocks = m.knocks.clone()
+    knocks.sort_by { a, b => if a.mass * a.speed * a.speed > b.mass * b.speed * b.speed { Ordering.Less } else { Ordering.Greater } }
+    for k in knocks {
+        // A thing that rattles strikes in many points at once, which is one sound.
+        let again = false
+        for s in h.struck { if s.0 == k.body && k.speed < s.2 * 1.6 { again = true } }
+        if again || h.mixer.voices.len() >= MOST_SOUNDS { continue }
+        h.struck.push((k.body, now, k.speed))
+        let stuff = ichor.sound.Stuff.from_index(k.kind.to_u64())
+        let against = ichor.sound.Stuff.from_index(k.against.to_u64())
+        let seed = h.mixer.seed()
+        let strike = ichor.sound.Strike { stuff, against, size: k.size, mass: k.mass, speed: k.speed, round: k.round }
+        let _ = h.mixer.add("${m.name(k.body)}, ${stuff.word()} on ${against.word()}", ichor.sound.Maker.strike(strike, seed), k.at)
+    }
+}
+
+/// Cars that pass at a distance, and things on tables.
+priv fn Hearing.town(mut h: Hearing, ear: math.Vec3, seconds: f32) {
+    let dice = ichor.sound.Dice { state: h.mixer.seed() }
+    h.until_car -= seconds
+    if h.until_car <= 0.0 && h.cars.len() < 3 {
+        h.until_car = dice.between(8.0, 25.0)
+        let a = dice.between(0.0, std.f32.TAU)
+        let along = math.Vec3.new(std.f32.cos(a), 0.0, std.f32.sin(a))
+        let aside = math.Vec3.new(-along.z, 0.0, along.x).scale(dice.between(30.0, 85.0) * (if dice.next() < 0.5 { 1.0 } else { -1.0 }))
+        let at = ear.add(aside).sub(along.scale(140.0)).sub(math.Vec3.new(0.0, 1.0, 0.0))
+        let speed = dice.between(9.0, 14.0)
+        let id = h.mixer.add("a car", ichor.sound.Maker.car(dice.state), at)
+        h.cars.push(Drive { id, at, velocity: along.scale(speed), left: 280.0 / speed })
+    }
+    for c in mut h.cars {
+        c.at = c.at.add(c.velocity.scale(seconds))
+        c.left -= seconds
+        h.mixer.move_to(c.id, c.at)
+        if c.left <= 0.0 { h.mixer.stop(c.id) }
+    }
+    h.cars.retain({ c => c.left > 0.0 })
+    h.until_clink -= seconds
+    if h.until_clink <= 0.0 && h.tables.len() > 0 {
+        h.until_clink = dice.between(0.3, 4.0)
+        let at = h.tables[(dice.next() * h.tables.len().to_f32() * 0.999).to_u64()]
+        let _ = h.mixer.add("a cup in the café", ichor.sound.Maker.clink(dice.state), at)
+    }
+}
+
+/// Moves the sounds on by `seconds` and traces up to `rounds` rounds of their acoustics, as long as the clock allows.
+pub fn Hearing.update(mut h: Hearing, m: ichor.motion.Motion, ear: math.Vec3, seconds: f32, rounds: u64, budget_ns: u64) {
+    if !h.on { return }
+    h.time += seconds
+    h.knock(m)
+    h.town(ear, seconds)
+    let began = std.perf.now_ns()
+    let places = h.mixer.places(ear)
+    h.acoustics.update(ear, places, rounds, began + budget_ns, { from, toward, reach =>
+        match m.ray(from, toward, reach) {
+            .Some(hit) => .Some(ichor.sound.Met { distance: hit.distance, normal: hit.normal, stuff: ichor.sound.Stuff.from_index(hit.kind.to_u64()) })
+            .None => .None
+        }
+    })
+    h.acoustics.fade(seconds)
+    h.trace_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
+    h.worst_trace_ms = std.f64.max(h.worst_trace_ms, h.trace_ms)
+}
+
+pub fn Hearing.render(mut h: Hearing, head: ichor.sound.Head, mut out: Vec<f32>, frames: u64) {
+    let began = std.perf.now_ns()
+    h.mixer.render(head, h.acoustics, mut out, frames)
+    h.mix_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
+}

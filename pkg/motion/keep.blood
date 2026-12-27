@@ -73,7 +73,7 @@ priv fn small_world() -> Motion fails { MotionError } {
         let object = s.add_object("ball", true)
         s.instances.push(ichor.scene.Instance { mesh: ball, object, to_world: math.Transform.IDENTITY })
     }
-    Motion.new(s, [("ball", 2, PropShape.Ball { radius: 0.2 })])?
+    Motion.new(s, [("ball", 2, PropShape.Ball { radius: 0.2 })], [0, 0, 0, 0])?
 }
 
 test "a saved world goes on the same way" {

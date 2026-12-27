@@ -1,0 +1,44 @@
+/// The messages of AVFAudio that the engine sends, checked by the compiler.
+namespace ichor.coreaudio
+
+/// Any Objective-C object. Copying it does not retain the object.
+@derive(Copy, Eq) @repr(transparent) pub struct Obj { priv raw: u64 }
+@derive(Copy) @repr(transparent) pub struct Cls { priv raw: u64 }
+
+priv fn obj(raw: u64) -> Obj { Obj { raw } }
+
+pub shareable extern service Av {
+    fn pool_push() -> u64 = "objc_autoreleasePoolPush"
+    fn pool_pop(token: u64) = "objc_autoreleasePoolPop"
+    fn retain(o: Obj) -> Obj = "objc_retain"
+    fn release(o: Obj) = "objc_release"
+    fn get_words(@ptr mut to: [u64], from_: u64, bytes: u64) -> u64 = "memcpy"
+    fn put_floats(to: u64, @ptr from_: [f32], bytes: u64) -> u64 = "memcpy"
+
+    @objc_class("AVAudioEngine") fn c_engine() -> Cls
+    @objc_class("AVAudioPlayerNode") fn c_player() -> Cls
+    @objc_class("AVAudioFormat") fn c_format() -> Cls
+    @objc_class("AVAudioPCMBuffer") fn c_buffer() -> Cls
+    @objc("new") fn new(c: Cls) -> Obj
+    @objc("alloc") fn alloc(c: Cls) -> Obj
+    @objc("UTF8String") fn utf8(s: Obj) -> std.ffi.CStr
+    @objc("localizedDescription") fn describe(o: Obj) -> Obj
+    @objc("initStandardFormatWithSampleRate:channels:") fn format_init(o: Obj, rate: f64, channels: u32) -> Option<Obj>
+    @objc("attachNode:") fn attach(engine: Obj, node: Obj)
+    @objc("mainMixerNode") fn mixer(engine: Obj) -> Obj
+    @objc("connect:to:format:") fn connect(engine: Obj, from_: Obj, to: Obj, format: Obj)
+    @objc("setOutputVolume:") fn set_volume(mixer: Obj, v: f32)
+    @objc("prepare") fn prepare(engine: Obj)
+    @objc("startAndReturnError:") fn start(engine: Obj, mut err: Option<Obj>) -> bool
+    @objc("isRunning") fn is_running(engine: Obj) -> bool
+    @objc("stop") fn stop(o: Obj)
+    @objc("play") fn play(player: Obj)
+    @objc("lastRenderTime") fn node_time(player: Obj) -> Option<Obj>
+    @objc("playerTimeForNodeTime:") fn player_time(player: Obj, t: Obj) -> Option<Obj>
+    @objc("isSampleTimeValid") fn has_samples(t: Obj) -> bool
+    @objc("sampleTime") fn samples(t: Obj) -> i64
+    @objc("initWithPCMFormat:frameCapacity:") fn buffer_init(o: Obj, format: Obj, frames: u32) -> Option<Obj>
+    @objc("setFrameLength:") fn set_length(b: Obj, frames: u32)
+    @objc("floatChannelData") fn channels(b: Obj) -> u64
+    @objc("scheduleBuffer:completionHandler:") fn schedule(player: Obj, b: Obj, handler: Option<Obj>)
+}

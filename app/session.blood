@@ -7,6 +7,7 @@ pub struct Session {
     pub r: ichor.render.Renderer
     pub motion: ichor.motion.Motion
     pub people: People
+    pub hearing: Hearing
     /// Whether time runs by itself.
     pub playing: bool = false
     /// Seconds since the world began.
@@ -56,12 +57,12 @@ const MOST_FRAMES: u64 = 100000
 const LONGEST_WAIT: f32 = 600.0
 const WIDEST: u64 = 16384
 
-pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Motion, move people: People) -> Session {
+pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Motion, move people: People, move hearing: Hearing) -> Session {
     let f = r.camera.forward
     let yaw = std.f32.atan2(f.x, -f.z) / RADIANS
     let pitch = std.f32.asin(std.f32.clamp(f.y, -1.0, 1.0)) / RADIANS
     let upscale = r.settings.upscale
-    Session { r: move r, motion: move motion, people: move people, yaw, pitch, upscale }
+    Session { r: move r, motion: move motion, people: move people, hearing: move hearing, yaw, pitch, upscale }
 }
 
 /// What `set` and `list` can name.
@@ -171,9 +172,13 @@ priv fn Session.is_down(s: Session, key: str) -> bool {
     false
 }
 
+pub fn Session.head(s: Session) -> ichor.sound.Head { ichor.sound.Head { at: s.r.camera.eye, forward: s.r.camera.forward } }
+
 /// Moves the world on by `seconds` and draws it.
 pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.live(seconds)?
+    s.hearing.update(s.motion, s.r.camera.eye, seconds, 1000, TRACE_NS)
+    s.frames += 1
     s.fit()?
     s.r.double = s.double
     s.gpu_ms = s.r.draw(seconds)?
@@ -183,6 +188,8 @@ pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fai
 /// Like `advance`, for a window whose screen shows `rate` pictures a second: it does not wait for the graphics card.
 pub fn Session.flow(mut s: Session, seconds: f32, rate: f64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.live(seconds)?
+    s.hearing.update(s.motion, s.r.camera.eye, seconds, 1000, TRACE_NS)
+    s.frames += 1
     s.fit()?
     // Where drawn frames alone come about as fast as the screen shows them, made-up ones would only take their place.
     let refresh = 1000.0 / rate
@@ -220,7 +227,8 @@ priv fn Session.fit(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.gpu.Gp
     }
 }
 
-priv fn Session.live(mut s: Session, seconds: f32) fails { ichor.motion.MotionError } {
+/// Moves the world on by `seconds`, without a picture.
+fn Session.live(mut s: Session, seconds: f32) fails { ichor.motion.MotionError } {
     let ahead: f32 = (if s.is_down("w") { 1.0 } else { 0.0 }) - (if s.is_down("s") { 1.0 } else { 0.0 })
     let side: f32 = (if s.is_down("d") { 1.0 } else { 0.0 }) - (if s.is_down("a") { 1.0 } else { 0.0 })
     let up: f32 = (if s.is_down("e") { 1.0 } else { 0.0 }) - (if s.is_down("q") { 1.0 } else { 0.0 })
@@ -235,7 +243,6 @@ priv fn Session.live(mut s: Session, seconds: f32) fails { ichor.motion.MotionEr
     for p in s.motion.places()? { s.r.world.place(p.mover, p.to_world, p.shown) }
     s.people.step(seconds)
     s.people.settle(mut s.r.world)
-    s.frames += 1
 }
 
 /// Forgets what the picture was made of, so that the next frames only depend on what the world is now.
@@ -328,6 +335,16 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             j.field_bool("doubles", s.r.double)
             j.field_u64("shown", s.shown)
             j.field_str("things_at", hex(s.motion.fingerprint()?))
+            if s.hearing.on {
+                j.key("sound")
+                j.begin_object()
+                j.field_u64("sounds", s.hearing.mixer.voices.len())
+                j.field_f64("trace_ms", round_to(s.hearing.trace_ms, 1000.0))
+                j.field_f64("worst_trace_ms", round_to(s.hearing.worst_trace_ms, 1000.0))
+                j.field_f64("mix_ms", round_to(s.hearing.mix_ms, 1000.0))
+                j.field_u64("gaps", s.hearing.gaps)
+                j.end_object()
+            }
         }
         "list" => for f in FIELDS { if s.get(f) is .Some(v) { j.field_f64(f, round_to(v.to_f64(), 100000.0)) } }
         "set" => {
@@ -496,6 +513,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             s.shot(w.text("out"), w.text("view"), w.count("wide", 0, WIDEST)?, between, mut j)?
         }
         "shots" => s.shots_at_random(w, mut j)?
+        "listen" => s.listen(w, mut j)?
         "compare" => s.compare(w, mut j)?
         "bench" => s.bench(w, mut j)?
         "flicker" => s.flicker(w, mut j)?
