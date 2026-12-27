@@ -857,7 +857,7 @@ def stool_model():
 def table_model():
     """A round table: a black top in a rim of steel on a foot of iron."""
     b = Bag()
-    r, y = 0.30, 0.73
+    r, y = 0.333, 0.73
     b.turned("tabletop", [(r - 0.012, y - 0.001), (0.0, y - 0.0008)], sides=64)
     # The rim is a flat band with round edges.
     rim = [(r - 0.02, y - 0.044), (r - 0.003, y - 0.044), (r, y - 0.043), (r + 0.002, y - 0.040), (r + 0.002, y - 0.005), (r, y - 0.0015), (r - 0.003, y - 0.0005), (r - 0.012, y), (r - 0.013, y - 0.004)]
@@ -939,7 +939,7 @@ def furniture(s):
         s.add(f"{shape}_{drink}_{level}_{size}", lambda: glass_model(shape, level, drink, size), (x, place, z), 0)
     for x, z, turn in ((1.087, -3.873, 172), (1.502, -3.756, 353)):
         s.prop("place_setting", (x, place, z), turn, size=1.2)
-    s.prop("mustard_pot", on_table(1546, 985), 40, name="jar_black", paint={"": {"color": (0.02, 0.02, 0.022)}})
+    s.prop("mustard_pot", (1.59, place, -3.915), 40, name="jar_black", paint={"": {"color": (0.02, 0.02, 0.022)}})
     s.prop("phone", on_table(1498, 978), 75, paint=honore_night.PHONE)
     s.prop("phone", tuple(honore_people.seen(1562, 972, -3.40)), 60, paint=honore_night.PHONE)
     # Clothes and bags, most of them on chairs.

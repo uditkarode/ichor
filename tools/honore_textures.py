@@ -162,11 +162,11 @@ MATERIALS = {
     "weft": {"color": (0.32, 0.265, 0.195), "rough": 0.38},
     "warp": {"color": (0.012, 0.012, 0.015), "rough": 0.3},
     "tabletop": {"color": (0.008, 0.008, 0.008), "rough": 0.06},
-    "rim": {"rough": 1.0, "metal": 1.0, "maps": {"color": "brushed", "shine": "brushed_shine", "normal": "brushed_normal"}, "size": 0.25},
+    "rim": {"rough": 1.0, "metal": 1.0, "color": (0.6, 0.6, 0.6), "maps": {"color": "brushed", "shine": "brushed_shine", "normal": "brushed_normal"}, "size": 0.25},
     "castiron": {"color": (0.03, 0.03, 0.03), "rough": 0.5},
     "crystal": {"color": glassware.TINT[0], "depth": glassware.TINT[1], "index": glassware.GLASS, "rough": 0.03, "glass": True},
     "foam": {"color": (0.85, 0.80, 0.68), "rough": 0.9},
-    "papermat": {"rough": 0.22, "color": (0.55, 0.55, 0.55), "maps": {"color": "papermat"}},
+    "papermat": {"rough": 0.1, "color": (0.55, 0.55, 0.55), "maps": {"color": "papermat"}},
     "china": {"color": (0.75, 0.74, 0.72), "rough": 0.6, "coat": 0.04},
 }
 # A drink meets the air at its top and glass everywhere else.
