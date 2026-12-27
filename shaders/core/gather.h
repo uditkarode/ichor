@@ -186,6 +186,21 @@ float3 explore(FRAME, float3 p, float3 n, INOUT(uint) rng, OUT(float3) sun) {
     return light;
 }
 
+// Light that a surface sends back along a ray of a mirror, with what is known of the light around it. Leaves and thin cloth get
+// it from both sides: an image this clear shows it when one of them is left to chance.
+float3 light_in_mirror(FRAME, Bounce s, float3 dir, float t, INOUT(uint) rng) {
+    float3 light = s.glow;
+    int sides = is_thin(s) ? 2 : 1;
+    for (int i = 0; i < sides; i++) {
+        if (i == 1) turn_over(s);
+        float3 all, sunless, sun;
+        if (cache_light(F, s.p, s.ng, t, rng, all, sunless)) sun = sun_shadowed(F, s.p, s.n, s.ng, rng);
+        else sunless = explore(F, s.p, s.ng, rng, sun);
+        light += sent_back(F, s, dir, sunless, sun);
+    }
+    return light;
+}
+
 // The light that comes back along a ray that met `h` at `p`, or the sky. `cone` is the ray's spread.
 Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sharp, INOUT(uint) rng) {
     Arrival a;

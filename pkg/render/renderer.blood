@@ -944,7 +944,7 @@ priv fn Renderer.start(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.
     let block = r.frame.to_u64() % RING * BLOCK_BYTES
     ichor.gpu.Gpu.write(r.blocks, block, b.view_words())
     r.steps.clear()
-    let vessels = r.world.settle_vessels(r.camera.eye, r.reset || r.relight)
+    let vessels = r.world.settle_vessels(r.camera.eye, r.frame.to_u64(), r.reset || r.relight)
     ichor.gpu.Gpu.write(r.world.vessel_words, r.frame.to_u64() % RING * VESSELS * VESSEL_WORDS * 4, vessels)
     Work { cmd: ichor.gpu.Gpu.begin(r.dev), block }
 }
@@ -1265,9 +1265,9 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         finds.push(Task { name: "find_roofs", push: [ROOF_PARTS, r.frame % ROOF_PARTS, 0, 0], over: .Threads { width: ROOF_SIDE, height: ROOF_SIDE / ROOF_PARTS } })
     }
     let begins: Vec<Task> = [task("see", width, height), task("cache_resolve", CACHE_CELLS, 1)]
-    if r.world.has_vessels() {
-        begins.push(task("cast_light", VESSEL_RAYS, VESSELS.to_u32()))
-        lights.push(task("gather_caustics", VESSELS.to_u32() * VESSEL_TEXELS, 1))
+    if r.world.vessels_due > 0 {
+        begins.push(task("cast_light", VESSEL_RAYS, r.world.vessels_due))
+        lights.push(task("gather_caustics", r.world.vessels_due * VESSEL_TEXELS, 1))
     }
     let lamps: Vec<Task> = [task_list("look_at_lamps", LIST_LAMPS)]
     if r.look.sun_height > DUSK && r.world.pane_ways.len() > 0 { lamps.push(task("catch_thrown_sun", width, height)) }

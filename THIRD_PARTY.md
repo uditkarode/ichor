@@ -95,6 +95,8 @@ The player on foot follows the geometric character mover that [Box2D's documenta
 - McGuire et al. 2012, "A Reconstruction Filter for Plausible Motion Blur"
 - Gustafsson, "Bokeh depth of field in a single pass"
 - Karis 2013, "Tone mapping"
+- Roberts 2018, "The Unreasonable Effectiveness of Quasirandom Sequences"
+- Barry and Goldman 1988, "A Recursive Evaluation Algorithm for a Class of Catmull-Rom Splines"
 - Duff et al. 2017, "Building an Orthonormal Basis, Revisited"
 - Cigolle et al. 2014, "A Survey of Efficient Representations for Independent Unit Vectors"
 - Krisciunas and Schaefer 1991, "A model of the brightness of moonlight"

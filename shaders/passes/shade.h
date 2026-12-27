@@ -124,7 +124,7 @@ KERNEL_HOLES(shade) {
             if (open) {
                 float3 from_ = unpack_direction(x.ng);
                 if (dot(d, from_) <= 0.0f) from_ = -from_;
-                sun *= sun_past_glass(F, x.p, from_, offset_origin(x.p, from_), d, rng);
+                sun *= sun_past_glass(F, x.p, from_, offset_origin(x.p, from_), d, 14);
             }
             if ((pixel_flags(x) & MATERIAL_SKIN) != 0u) {
                 // The oil on skin and the skin under it get their light at different points. Where the light enters is up to
