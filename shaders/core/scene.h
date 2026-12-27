@@ -211,7 +211,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     s.wide = fp.width > 0.0f ? fp.width : max(length(fp.dx), length(fp.dy));
     if (skin > 0.5f || cloth != 0u) {
         // What is too small for the pixel makes the surface rougher.
-        float seen = skin > 0.5f ? saturate(1.5f - s.wide * PORES * 0.8f) : saturate(1.6f - s.wide * (cloth == JERSEY ? 1.8f : 1.1f) / thread_width(cloth));
+        float seen = skin > 0.5f ? saturate(1.5f - s.wide * PORES * 0.8f) : saturate(1.6f - s.wide * (cloth == JERSEY ? 2.6f : 1.1f) / thread_width(cloth));
         if (seen > 0.0f) {
             float shade;
             n = normalize(n + fine_slope(F, v, h.bary, e1, e2, cloth, shade) * seen);
