@@ -69,6 +69,8 @@ pub struct World {
     pub names: Names
     /// The texture with the distance to curbs and walls, the corner that it begins at, and its share for each meter.
     pub edges_map: u32
+    /// The ways that panes of glass face.
+    pub pane_ways: Vec<PaneWay>
     pub edges: (f32, f32, f32)
     priv texture_list: Vec<ichor.gpu.Texture>
     priv meshes: Vec<ichor.gpu.Accel>
@@ -420,6 +422,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         list.push(t)
     }
     if handles.len() == 0 { handles.push(0) }
+    let ways = pane_ways(s)
     let bake = bake_shaders(dev, shaders)?
     let first_textures = upload(dev, handles)?
     let maps: Map<u32, u32> = Map.new()
@@ -709,6 +712,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         bone_count: std.num.max(s.bones, 1)
         names: names_of(s, order)
         edges_map: list.len().to_u32() - 1
+        pane_ways: ways
         edges: (edges.x, edges.z, 1.0 / (edges.step * ichor.scene.EDGES_SIDE.to_f32()))
         texture_list: list
         meshes
