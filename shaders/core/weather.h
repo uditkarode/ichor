@@ -3,7 +3,7 @@
 #define FOG_HEIGHT 25.0f
 #define FOG_REACH 400.0f
 #define FOG_FORWARD 0.55f
-#define FOG_TRIES 3
+#define FOG_TRIES 8
 
 // The fog along a ray up to `t`: its density at the origin, and how fast it thins out along the way.
 struct FogRay { float density; float thinning; float depth; };
@@ -23,8 +23,8 @@ float fog_distance(FogRay r, float depth) {
 }
 
 // Light of the scene's lamps that fog or drops at `p` send back along `dir`, from one shadow ray to the best of a few of them.
-// `share` is how much of it the picture shows.
-float3 lamps_in_air(FRAME, float3 p, float3 dir, bool drops, int tries, float share, INOUT(uint) rng) {
+// `share` is how much of it the picture shows. Rare bright samples are cut off, unless the answer has to be `exact`.
+float3 lamps_in_air(FRAME, float3 p, float3 dir, bool drops, int tries, float share, bool exact, INOUT(uint) rng) {
     float total = 0.0f, best = 0.0f, far_ = 0.0f;
     float3 lamp = float3(0.0f), to = dir;
     for (int i = 0; i < tries && F.light_count > 0u; i++) {
@@ -38,13 +38,14 @@ float3 lamps_in_air(FRAME, float3 p, float3 dir, bool drops, int tries, float sh
         total += w;
         if (random(rng) * total < w) { best = target_; lamp = e; to = s.dir; far_ = s.distance; }
     }
-    float keep = worth_a_ray(F, total * share);
+    float keep = worth_a_ray(F, total / float(tries) * share);
     if (best <= 0.0f || random(rng) >= keep || !trace_open(F, p, to, lamp_reach(far_))) return float3(0.0f);
-    return tame(F, lamp * (total / (best * float(tries) * keep) * 10.0f)) * 0.1f;
+    lamp *= total / (best * float(tries) * keep);
+    return exact ? lamp : tame(F, lamp * 10.0f) * 0.1f;
 }
 
 // Light that the fog up to `t` sends back along the ray, from one point in it. `through` is what still passes.
-float3 fog_light(FRAME, float3 origin, float3 dir, float t, INOUT(uint) rng, OUT(float) through) {
+float3 fog_light(FRAME, float3 origin, float3 dir, float t, bool exact, INOUT(uint) rng, OUT(float) through) {
     FogRay r = fog_ray(F, origin, dir, min(t, FOG_REACH));
     through = exp(-r.depth);
     float gone = 1.0f - through;
@@ -59,7 +60,7 @@ float3 fog_light(FRAME, float3 origin, float3 dir, float t, INOUT(uint) rng, OUT
         float keep = worth_a_ray(F, luminance(e) * gone);
         if (random(rng) < keep && trace_open(F, p, d, 1e6f)) light += e / keep;
     }
-    light += lamps_in_air(F, p, dir, false, FOG_TRIES, gone, rng);
+    light += lamps_in_air(F, p, dir, false, FOG_TRIES, 3.0f * gone, exact, rng);
 
     // Light from all around, from the sky or out of the cache. It is about as bright as the sky or as the picture.
     float keep = sun ? 0.0f : worth_a_ray(F, max(luminance(float3(F.state[0].above)), 0.18f / max(F.state[0].exposure, 1e-9f)) * turns * gone);
@@ -85,14 +86,18 @@ float value_noise(float2 p) {
 }
 
 // Rain makes what lies under the open sky darker and smoother, and fills hollows with water.
-void soak(FRAME, INOUT(Surface) s) {
-    if (F.wet <= 0.0f || s.ng.y < 0.3f || (s.flags & MATERIAL_PASSES) != 0u) return;
+void soak(FRAME, INOUT(Surface) s, bool still) {
+    float open_ = F.wet * smoothstep(0.25f, 0.65f, s.smooth_.y);
+    if (open_ <= 0.0f || (s.flags & MATERIAL_PASSES) != 0u) return;
     if (!trace_open(F, offset_origin(s.p, s.ng), float3(0.0f, 1.0f, 0.0f), 100.0f)) return;
     float n = value_noise(s.p.xz * 0.45f) * 0.6f + value_noise(s.p.xz * 1.3f + 17.0f) * 0.3f + value_noise(s.p.xz * 5.0f + 31.0f) * 0.1f;
-    float pool = smoothstep(0.0f, 0.06f, n - 1.0f + F.wet * 0.62f) * smoothstep(0.9f, 0.97f, s.ng.y);
-    s.diffuse *= mix(mix(1.0f, 0.6f, F.wet), 0.4f, pool);
-    s.roughness = mix(mix(s.roughness, max(s.roughness * 0.45f, 0.08f), F.wet), 0.03f, pool);
-    s.f0 = mix(s.f0, float3(0.025f), max(pool, F.wet * 0.5f));
+    // Water runs off metal, and off all that moves.
+    float metal = smoothstep(0.08f, 0.25f, max3(s.f0)), pores = (s.flags & SURFACE_MATTE) != 0u ? 1.0f : (s.flags & MATERIAL_SKIN) != 0u ? 0.0f : 0.3f;
+    float pool = still ? smoothstep(0.0f, 0.06f, n - 1.0f + F.wet * 0.62f) * smoothstep(0.9f, 0.97f, s.ng.y) * (1.0f - metal) : 0.0f;
+    float dry = sqrt(sqrt(max(sq(sq(s.roughness)) - s.relief, 1e-6f)));
+    s.diffuse *= mix(1.0f, mix(mix(1.0f, 0.6f, open_), 0.4f, pool), pores);
+    dry = mix(mix(dry, max(dry * 0.45f, min(dry, 0.08f)), open_), 0.03f, pool);
+    s.f0 = mix(s.f0, float3(0.025f), max(pool, open_ * 0.5f) * (1.0f - metal));
     s.n = normalize(mix(s.n, s.ng, pool * 0.985f));
-    s.roughness = sqrt(sqrt(sq(sq(s.roughness)) + 2.0f * RAIN_SLOPES * F.rain * sq(max(pool, F.wet * 0.3f))));
+    s.roughness = min(sqrt(sqrt(sq(sq(dry)) + s.relief * (1.0f - pool) + 2.0f * RAIN_SLOPES * F.rain * sq(max(pool, open_ * 0.3f)))), 1.0f);
 }

@@ -40,6 +40,7 @@ struct Image { IMAGE_RW t; };
 #define KERNEL_HOLES(name) kernel void name(constant Frame& F [[buffer(0)]], constant Push& push [[buffer(1)]], constant Holes& holes [[buffer(2)]], uint2 px [[thread_position_in_grid]])
 // For work along a line or a list, which only uses `px.x`.
 #define KERNEL_LINE(name) KERNEL(name)
+#define KERNEL_LINE_HOLES(name) KERNEL_HOLES(name)
 
 constexpr sampler s_repeat(filter::linear, mip_filter::linear, address::repeat, max_anisotropy(1));
 constexpr sampler s_aniso(filter::linear, mip_filter::linear, address::repeat, max_anisotropy(8));

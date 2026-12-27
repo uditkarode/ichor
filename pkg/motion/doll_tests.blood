@@ -102,3 +102,19 @@ test "a fast steel ball knocks someone over, a slow one bounces off" {
         assert farthest < 0.0
     }
 }
+
+test "someone who falls against another one does not go through them" {
+    let m = yard()?
+    let s = person()
+    let plan = DollPlan.new(s)
+    let bones = s.bones(s.rest)
+    let other = math.Vec3.new(0.9, 0.0, 0.0)
+    m.outline(1, .Some(other), false, 1.0 / 60.0)?
+    m.fall(0, plan, bones, bones, 0.0, math.Vec3.new(2.0, 0.0, 0.0))?
+    for _ in 0..180 {
+        m.outline(1, .Some(other), false, 1.0 / 60.0)?
+        m.step(1.0 / 60.0)?
+        let .Some((all, _)) = m.fallen(0) else { assert false; return }
+        for (_, p) in all { assert math.Vec3.new(p.at.x - other.x, 0.0, p.at.z - other.z).length() > 0.1 || p.at.y < 0.1 || p.at.y > 1.7 }
+    }
+}

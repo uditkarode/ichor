@@ -17,6 +17,9 @@ priv fn played(player: Obj) -> Option<i64> needs { Av } {
     if Av.has_samples(t) { .Some(Av.samples(t)) } else { .None }
 }
 
+/// Nanoseconds between two tries to begin again.
+priv const RETRY_NS: u64 = 1_000_000_000
+
 pub layer CoreAudio: ichor.sound.Speaker needs { Av } {
     fn open_speaker(volume: f32) -> ichor.sound.Output fails { ichor.sound.SoundError } {
         let pool = Av.pool_push()
@@ -33,18 +36,24 @@ pub layer CoreAudio: ichor.sound.Speaker needs { Av } {
         ichor.sound.Output { engine: engine.raw, player: player.raw, format: format.raw }
     }
 
-    fn waiting(mut o: ichor.sound.Output) -> u64 {
+    fn waiting(mut o: ichor.sound.Output) -> Option<u64> {
         let pool = Av.pool_push()
         defer Av.pool_pop(pool)
         if !Av.is_running(obj(o.engine)) {
+            if std.perf.now_ns() < o.retry_at { return .None }
             Av.stop(obj(o.player))
             o.sent = 0
-            try { start(obj(o.engine), obj(o.player))? } catch { ichor.sound.SoundError { .. } => {} }
+            try { start(obj(o.engine), obj(o.player))? } catch { ichor.sound.SoundError { what } => {
+                o.wrong = what
+                o.retry_at = std.perf.now_ns() + RETRY_NS
+                return .None
+            } }
         }
+        o.wrong = ""
         let gone = played(obj(o.player)) ?? 0
         // After a pause the next samples begin now.
         o.sent = std.num.max(o.sent, gone)
-        (o.sent - std.num.max(gone, 0)).to_u64()
+        .Some((o.sent - std.num.max(gone, 0)).to_u64())
     }
 
     fn play(mut o: ichor.sound.Output, samples: [f32]) {

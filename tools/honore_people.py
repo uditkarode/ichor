@@ -2,6 +2,7 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+import hair
 import people
 import poses
 import wear
@@ -74,13 +75,20 @@ PLACED = [
     someone("long", "Female_Adult_15", (0.12, -6.45), -80, dye=(0.5, 0.28, 0.17), keeps=0.0, hair=(1.5, 1.4, 1.1), head=seen(918, 783, -6.4), look=(-1.2, 1.1, -6.3)),
     someone("lady", "Female_Adult_09", (0.25, -8.40), 88, dye=(6.0, 5.1, 4.8), keeps=0.2, hair=(5.0, 4.6, 4.4), head=seen(987, 787, -8.3), look=(1.2, 0.9, -8.3),
         right=hand(seen(1018, 828, -8.15), (0.4, 0.75, -8.0), (1, 0.1, 0)), left=hand(seen(1034, 834, -8.5), (0.5, 0.75, -8.75), (1, 0.1, 0))),
-    someone("puffer", "Male_Adult_14", (0.98, -6.72), -80, seat=0.0, base="idle_neutral_01", dye=(0.035, 0.06, 0.15), keeps=0.0, head=seen(1098, 697, -6.6), look=(0.2, 0.9, -6.4),
-        left=hand((0.62, 0.92, -6.42), (0.95, 1.0, -6.3), (-1, -0.3, 0)), right=hand((0.60, 0.92, -6.85), (0.95, 1.0, -7.0), (-1, -0.3, 0))),
     someone("bun", "Female_Party_02", (2.0, -5.95), -80, dye=(6.0, 5.4, 5.4), keeps=0.0, head=seen(1432, 768, -5.95), look=(0.8, 1.0, -6.2)),
-    someone("curls", "Female_Adult_04", (-1.86, -9.0), 170, "walk_neutral_01", 0.0, dye=(1.5, 1.5, 1.3), keeps=0.5),
-    someone("vest", "Business_Male_04", (-1.55, -9.7), 172, "walk_neutral_01", 0.0, 0.3),
-    someone("brown", "Male_Adult_16", (-1.52, -13.0), 175, "walk_neutral_02", 0.0, dye=(0.22, 0.17, 0.13), keeps=0.2),
-    someone("orange", "Male_Adult_05", (-1.10, -13.6), 178, "walk_neutral_01", 0.0, 0.8, dye=(0.12, 0.10, 0.10), keeps=0.5),
+]
+
+# People who stand and walk as they were scanned by tools/scans.py: where, and which way they face.
+SCANNED = [
+    ("HSR0023-Body-017", (0.92, -6.75), -95),
+    ("HSR0081-Body-004", (-1.86, -9.0), 170),
+    ("HSR0161-Body-015", (-1.42, -9.7), 176),
+    ("HSR0027-Body-025", (-1.62, -13.0), 172),
+    ("HSR0040-Body-012", (-1.05, -13.8), 186),
+    ("HSR0015-Body-009", (-2.10, -19.5), 175),
+    ("HSR0102-Body-019", (-0.70, -23.0), 150),
+    ("HSR0112-Body-062", (-1.75, -27.0), 182),
+    ("HSR0028-Body-010", (-1.20, -34.0), 178),
 ]
 
 
@@ -99,6 +107,7 @@ def make(folder):
     for p in PLACED:
         if p["wears"]:
             wear.dress(folder, p["figure"], p["source"], **p["wears"])
+    hair.main([p["figure"] for p in PLACED if (folder / p["figure"]).exists()])
     out = {}
     for p in PLACED:
         if p["pose"]:

@@ -11,6 +11,7 @@
 #define UNROLL [unroll]
 
 typealias packed_float3 = float3;
+typealias packed_float2 = float2;
 
 float mix(float a, float b, float k) { return lerp(a, b, k); }
 float3 mix(float3 a, float3 b, float k) { return lerp(a, b, float3(k)); }
@@ -50,11 +51,13 @@ struct Constants { Frame* frame; uint a, b, c, d; uint width, height; };
     } \
     void name##_at(Frame* F, Push push, uint2 px)
 #define KERNEL(name) KERNEL_GROUP(name, 8, 8)
-#define KERNEL_HOLES(name) \
-    void name##_holes(Frame* F, Push push, Holes holes, uint2 px); \
-    KERNEL(name) { Holes holes = {}; name##_holes(F, push, holes, px); } \
-    void name##_holes(Frame* F, Push push, Holes holes, uint2 px)
 #define KERNEL_LINE(name) KERNEL_GROUP(name, 64, 1)
+#define KERNEL_GROUP_HOLES(name, w, h) \
+    void name##_holes(Frame* F, Push push, Holes holes, uint2 px); \
+    KERNEL_GROUP(name, w, h) { Holes holes = {}; name##_holes(F, push, holes, px); } \
+    void name##_holes(Frame* F, Push push, Holes holes, uint2 px)
+#define KERNEL_HOLES(name) KERNEL_GROUP_HOLES(name, 8, 8)
+#define KERNEL_LINE_HOLES(name) KERNEL_GROUP_HOLES(name, 64, 1)
 
 [[vk::binding(0, 1)]] SamplerState s_repeat;
 [[vk::binding(1, 1)]] SamplerState s_aniso;

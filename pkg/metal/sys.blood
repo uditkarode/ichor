@@ -24,6 +24,7 @@ pub shareable extern service Mtl {
     fn release(o: Obj) = "objc_release"
     fn hold_pointer(follow: bool) -> i32 = "CGAssociateMouseAndMouseCursorPosition"
     fn hide_pointer(display: u32) -> i32 = "CGDisplayHideCursor"
+    fn color_space(name: Obj) -> Option<Obj> = "CGColorSpaceCreateWithName"
     fn show_pointer(display: u32) -> i32 = "CGDisplayShowCursor"
     fn put_words(to: u64, @ptr from_: [u32], bytes: u64) -> u64 = "memcpy"
     fn put_bytes(to: u64, @ptr from_: [u8], bytes: u64) -> u64 = "memcpy"
@@ -180,6 +181,9 @@ pub shareable extern service Mtl {
     @objc("setNormalTexture:") fn fx_normal(o: Obj, t: Obj)
     @objc("setRoughnessTexture:") fn fx_roughness(o: Obj, t: Obj)
     @objc("setSpecularHitDistanceTexture:") fn fx_distance(o: Obj, t: Obj)
+    @objc("setDenoiseStrengthMaskTextureFormat:") fn fx_settled_format(o: Obj, f: u64)
+    @objc("setDenoiseStrengthMaskTextureEnabled:") fn fx_settled_on(o: Obj, yes: bool)
+    @objc("setDenoiseStrengthMaskTexture:") fn fx_settled(o: Obj, t: Obj)
     @objc("setTransparencyOverlayTextureFormat:") fn fx_overlay_format(o: Obj, f: u64)
     @objc("setTransparencyOverlayTextureEnabled:") fn fx_overlay_on(o: Obj, yes: bool)
     @objc("setTransparencyOverlayTexture:") fn fx_overlay(o: Obj, t: Obj)
@@ -214,6 +218,8 @@ pub shareable extern service Mtl {
     @objc("makeKeyAndOrderFront:") fn window_front(w: Obj, sender: Option<Obj>)
     @objc("isVisible") fn window_visible(w: Obj) -> bool
     @objc("isKeyWindow") fn window_key(w: Obj) -> bool
+    @objc("isMiniaturized") fn window_small(w: Obj) -> bool
+    @objc("isHidden") fn app_hidden(a: Obj) -> bool
     @objc("close") fn window_close(w: Obj)
     @objc("orderFrontRegardless") fn window_show(w: Obj)
     @objc("setContentAspectRatio:") fn window_aspect(w: Obj, move s: Extent)
@@ -229,6 +235,7 @@ pub shareable extern service Mtl {
     @objc("layer") fn layer(c: Cls) -> Obj
     @objc("setDevice:") fn layer_device(l: Obj, d: Obj)
     @objc("setPixelFormat:") fn layer_format(l: Obj, f: u64)
+    @objc("setColorspace:") fn layer_colors(l: Obj, space: Obj)
     @objc("setFramebufferOnly:") fn layer_framebuffer_only(l: Obj, yes: bool)
     @objc("setDrawableSize:") fn layer_size(l: Obj, move s: Extent)
     @objc("setContentsScale:") fn layer_scale(l: Obj, v: f64)

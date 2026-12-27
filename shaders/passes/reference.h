@@ -14,13 +14,12 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng) {
     float3 left = r.origin;
     bool primary = true;
     int panes = 0;
-    bool inside = false;
     for (int bounce = 0; bounce < REFERENCE_BOUNCES; ) {
         Hit h;
         if (!trace_closest(F, holes, r, MASK_SOLID | MASK_GLASS | MASK_HOLES | (bounce == 0 ? MASK_DECAL : 0u) | (primary ? 0u : MASK_SELF | MASK_SELF_HOLES), h)) {
             if (primary) {
                 float passes;
-                light += fog_light(F, r.origin, r.dir, FOG_REACH, rng, passes);
+                light += fog_light(F, r.origin, r.dir, FOG_REACH, true, rng, passes);
                 through *= passes;
             }
             light += through * min(chosen == 0.0f ? sky_seen(F, r.dir) : sky_radiance(F, r.dir), float3(60000.0f));
@@ -30,7 +29,7 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng) {
         // The fog's light from all around comes out of the cache, as in the fast picture.
         if (primary) {
             float passes;
-            light += through * fog_light(F, r.origin, r.dir, h.t, rng, passes);
+            light += through * fog_light(F, r.origin, r.dir, h.t, true, rng, passes);
             through *= passes;
         }
         Footprint fp;
@@ -40,25 +39,35 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng) {
         float3 v = -r.dir;
 
         if ((s.flags & MATERIAL_GLASS) != 0u) {
-            float3 tint = glass_tint(s, h.t, inside);
-            if (random(rng) < glass_mirrors(s, r.dir, inside)) {
-                if (inside && s.depth > 0.0f) through *= tint;
+            Crossing c = cross_glass(F, h, s, r.dir);
+            if (c.solid) through *= c.tint;
+            if (random(rng) < c.mirrors) {
                 r.dir = reflect(r.dir, s.n);
                 r.origin = offset_origin(s.p, s.ng);
-                primary = primary && inside;
+                primary = primary && c.leaves;
                 chosen = 0.0f;
             } else {
-                through *= tint;
-                pass_glass(s, r, inside);
+                if (!c.solid) through *= c.tint;
+                pass_glass(s, c, r);
             }
-            if (++panes > 16) break;
+            if (++panes > 24) break;
             continue;
         }
 
         age(F, s, bounce == 0);
         if (bounce == 0) {
-            soak(F, s);
-            if (dot(s.strand, s.strand) > 0.0f) comb(F, s, v, rng);
+            soak(F, s, h.instance < F.first_mover);
+        }
+        if (s.coat > 0.0f) {
+            float3 n;
+            if (random(rng) < coat_mirrors(s, r.dir, n)) {
+                r.dir = coat_direction(s, r.dir, n, random2(rng));
+                r.origin = offset_origin(s.p, s.ng);
+                primary = false;
+                chosen = 0.0f;
+                if (++panes > 16) break;
+                continue;
+            }
         }
         if (s.light != NO_LIGHT) {
             float w = 1.0f;
@@ -70,7 +79,7 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng) {
         }
 
         Brdf m = surface_brdf(s, v);
-        if ((s.flags & MATERIAL_HAIR) != 0u) s.ng = m.nd = s.smooth_;
+        if (m.hair) s.ng = s.smooth_;
         float glow = 0.0f;
         if (bounce == 0 && (s.flags & MATERIAL_SKIN) != 0u) {
             // One of the two layers, since each gets its light at a point of its own.
@@ -88,14 +97,15 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng) {
             }
         }
         float3 out_ = offset_origin(s.p, s.ng);
-        float pdf;
+        float pdf, deep = m.hair ? hair_depth(m.f0, random(rng)) : 0.0f;
         if (F.sun_illuminance.x > 0.0f) {
             float3 t, b;
             basis(F.sun_direction, t, b);
             float3 d = to_world(sample_cone(random2(rng), cos(SUN_RADIUS)), t, b, F.sun_direction);
             float3 f = brdf_eval(m, v, d, pdf);
             if (glow > 0.0f && dot(d, s.ng) < 0.0f) light += through * m.diffuse * skin_glow(F, holes, s.p, s.ng, d) * sun_at(F, s.p);
-            if (max3(f) > 0.0f && trace_visible(F, holes, dot(d, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng), d, 1e6f)) light += through * f * sun_at(F, s.p);
+            float3 from_ = dot(d, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng);
+            if (max3(f) > 0.0f && random(rng) < (bounce == 0 ? relief_open(F, h, s, d, rng) : 1.0f) && trace_visible(F, holes, from_ + d * deep, d, 1e6f)) light += through * f * sun_at(F, s.p) * sun_past_glass(F, s.p, dot(d, s.ng) > 0.0f ? s.ng : -s.ng, from_, d, rng);
         }
         if (F.light_count > 0u) {
             float chance;
@@ -104,7 +114,7 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng) {
             LightSample ls = light_from(F, l, light_point(l, random2(rng)) - s.p, chance);
             float3 f = brdf_eval(m, v, ls.dir, pdf);
             if (ls.pdf > 0.0f && max3(f) > 0.0f) {
-                float3 from = dot(ls.dir, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng), way = s.p + ls.dir * ls.distance - from;
+                float3 from = (dot(ls.dir, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng)) + ls.dir * deep, way = s.p + ls.dir * ls.distance - from;
                 float far_ = length(way);
                 if (trace_visible(F, holes, from, way / far_, lamp_reach(far_)))
                     light += through * f * ls.radiance / ls.pdf * mis(ls.pdf, pdf);
@@ -116,9 +126,9 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng) {
         float3 f = brdf_sample(m, v, u, random(rng), l, pdf, specular);
         if (max3(f) <= 0.0f) break;
         bool below = dot(l, s.ng) <= 0.0f;
-        if (below && (s.flags & MATERIAL_PASSES) == 0u) break;
+        if (below && m.back == 0.0f) break;
         through *= f;
-        r.origin = left = below ? offset_origin(s.p, -s.ng) : out_;
+        r.origin = left = (below ? offset_origin(s.p, -s.ng) : out_) + l * deep;
         r.dir = l;
         chosen = pdf;
         spread = max(spread, specular ? s.roughness * s.roughness * 0.5f : 0.3f);

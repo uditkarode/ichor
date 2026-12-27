@@ -17,7 +17,7 @@ KERNEL(find_roofs) {
 
 // Light that drops at `p` send back along `dir`.
 float3 light_in_drops(FRAME, float3 p, float3 dir, INOUT(uint) rng) {
-    float3 light = lamps_in_air(F, p, dir, true, 8, 1.0f, rng);
+    float3 light = lamps_in_air(F, p, dir, true, 8, 8.0f, false, rng);
     float3 sun = sun_at(F, p) * drop_shine(dot(dir, F.sun_direction));
     float keep = max3(sun) > 0.0f ? worth_a_ray(F, luminance(sun)) : 0.0f;
     if (random(rng) < keep && trace_open(F, p, sun_sample(F, random2(rng)), 1e6f)) light += sun / keep;

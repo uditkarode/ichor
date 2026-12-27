@@ -66,6 +66,8 @@ The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come 
 
 `tools/honore.py` builds this scene and makes its pictures. Some of them take details from scans of [Poly Haven](https://polyhaven.com), which are CC0: [Plastered Wall 03](https://polyhaven.com/a/plastered_wall_03) by Rob Tuytel, [Scuffed Cement](https://polyhaven.com/a/scuffed_cement) by Dimitrios Savva and Dario Barresi, [Concrete Floor Worn 001](https://polyhaven.com/a/concrete_floor_worn_001) by Dimitrios Savva and Rico Cilliers, and [Asphalt 04](https://polyhaven.com/a/asphalt_04) by Sergej Majboroda and Jenelle van Heerden. It also uses props from the table above, some in other colors.
 
+The people whom `tools/scans.py` puts there are scans of real people in their own clothes, who agreed to it: Digital Reality Lab, [HSRD-100: 100 High-Quality 3D Human Scans Dataset](https://huggingface.co/datasets/digitalrealitylab/HSRD-100), 2025, full repository at [humanscanrepository.com](https://humanscanrepository.com/), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The tool turns them, takes away the floor and some of their triangles, repairs and resizes their pictures, and finds out where their skin is.
+
 ## Packages
 
 | What | License |
@@ -87,6 +89,7 @@ The player on foot follows the geometric character mover that [Box2D's documenta
 - Hillaire 2016, "Physically Based Sky, Atmosphere and Cloud Rendering in Frostbite"
 - Schneider and Vos 2015, "The Real-time Volumetric Cloudscapes of Horizon Zero Dawn"
 - Marschner et al. 2003, "Light Scattering from Human Hair Fibers"
+- d'Eon et al. 2011, "An Energy-Conserving Hair Reflectance Model"
 - Jensen et al. 2001, "A Practical Model for Subsurface Light Transport"
 - McGuire et al. 2012, "A Reconstruction Filter for Plausible Motion Blur"
 - Gustafsson, "Bokeh depth of field in a single pass"
