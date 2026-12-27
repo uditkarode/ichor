@@ -7,8 +7,8 @@
 #define CELL_SMALLEST 0.1f
 #define CELL_GROWTH 0.02f
 // Light in the sums is in units of this over the exposure.
-#define CELL_UNIT 4096.0f
-#define CELL_BRIGHTEST 64.0f
+#define CELL_UNIT 1024.0f
+#define CELL_BRIGHTEST 256.0f
 
 // Cells grow in steps with the distance from the camera, which `blur` spreads.
 int cell_level(FRAME, float3 p, float blur) {

@@ -16,6 +16,16 @@ build/ichor open
 
 Click to look around, `w a s d e q` to move, shift to run, and click again to throw a ball. `f` puts you on the ground: space jumps, `v` shows you from behind, and `b` lets you be the next one of the people. `build/ichor` lists the options.
 
+### The café
+
+A sidewalk café in Paris, built after a photograph. Its file sets the camera, the lens, the sun and the people.
+
+```sh
+uv run tools/props.py       # cars, food and other things
+uv run tools/honore.py      # the café, 600 MB
+build/ichor open scene=assets/honore/honore.gltf size=1620x1080
+```
+
 ## Drive it from a script or an agent
 
 `ichor serve` loads the street onto a virtual display without a window. `ichor do` sends it commands, and each answer is a line of JSON.
@@ -37,8 +47,8 @@ build/ichor do help
 ## What is in it
 
 - Light: ReSTIR PT with reuse over time and between pixels, a world space light cache, and MetalFX for denoising and upscaling
-- Surfaces: skin with light that passes through it, hair, glass, wet ground, leaves
-- Sky: air, clouds, moon and stars
+- Surfaces: skin with light that passes through it, hair, glass, wet ground, leaves, stone and streets that show their age
+- Sky: air, clouds, moon and stars, and rain that falls in streaks, splashes and drips
 - Camera: metering, white balance, depth of field, motion blur, grain
 - People who walk, talk, sit and look around, with physics for what they bump into. They fall when something hits them hard, and get up again
 - A player on foot who climbs steps, jumps, kicks things and can have one of the people as a body

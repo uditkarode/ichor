@@ -15,3 +15,17 @@ KERNEL_LINE(measure_cover) {
     }
     F.cover[px.x] = sum / 91.0f;
 }
+
+// How steep the normal map `push.a` is, for each cell of a grid with `push.b` cells to a side.
+KERNEL(measure_slopes) {
+    float2 size = tex_size(F.textures[push.a].t);
+    uint2 texels = max(uint2(size) / push.b, uint2(1u, 1u)), first = px * texels;
+    float sum = 0.0f;
+    for (uint y = 0u; y < texels.y; y++) {
+        for (uint x = 0u; x < texels.x; x++) {
+            float2 xy = tex_read(F.textures[push.a].t, min(first + uint2(x, y), uint2(size) - 1u)).xy * 2.0f - 1.0f;
+            sum += dot(xy, xy);
+        }
+    }
+    F.cover[px.y * push.b + px.x] = sqrt(sum / float(texels.x * texels.y));
+}

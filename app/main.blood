@@ -29,7 +29,7 @@ priv fn option(args: [str], name: str) -> Option<str> {
 const STREET: str = "assets/bistro/bistro.gltf"
 
 /// What `open`, `serve` and `mcp` take.
-const OPTIONS: [str; 14] = ["name", "size", "upscale", "textures", "scene", "loose", "props", "people", "focus", "folder", "frames", "budget", "sound", "volume"]
+const OPTIONS: [str; 15] = ["name", "size", "upscale", "textures", "scene", "loose", "props", "people", "focus", "folder", "frames", "budget", "sound", "volume", "denoiser"]
 
 /// Refuses what is no option, so that a typo does not go unnoticed.
 fn check_options(args: [str]) fails { Refused } {
@@ -121,7 +121,8 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
     if textures < 16.0 || textures > 16384.0 { fail Refused { why: "textures goes from 16 to 16384" } }
     let people = number("people", option(args, "people") ?? "17")?
     if people < 0.0 || people > 1000.0 { fail Refused { why: "people goes from 0 to 1000" } }
-    let settings = ichor.render.Settings { width, height, upscale, texture_limit: textures.to_u32() }
+    let cleaner = option(args, "denoiser") ?? ""
+    let settings = ichor.render.Settings { width, height, upscale, texture_limit: textures.to_u32(), own_denoiser: cleaner == "own" || cleaner == "learned", learned: cleaner == "learned" }
     let taken = "a display named $name already runs. End it with: ichor do name=$name quit, or choose another name="
     if is_up(path) { return wrong(taken) }
     let scene = option(args, "scene") ?? STREET
@@ -184,18 +185,27 @@ priv fn add_props(mut s: ichor.scene.Scene) -> Vec<(str, u64, ichor.motion.PropS
 
 priv fn open_session(scene: str, list: str, loose: str, count: u64, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     let s = ichor.scene.load_gltf(scene)?
+    let _ = s.settle_ground()
+    let _ = s.light_lanterns()
+    let _ = s.light_spots()
+    let _ = s.light_windows()
     let _ = s.add_props(list, "assets/props")?
     let _ = s.loosen([x.clone() for x in loose.split(",")], LARGEST_LOOSE)
-    let people = load_people(mut s, "assets/people", count)?
+    let people = load_people(mut s, ["assets/people", std.path.join(std.path.parent(scene) ?? ".", "people")], count)?
     let props = add_props(mut s)
     people.enter(mut s)
     let motion = ichor.motion.Motion.new(s, props, kinds_of(s))?
     motion.host(people.all.len())?
     let view_ = s.view
+    let settings_ = [(x.0.clone(), x.1) for x in s.settings]
     let hearing = Hearing.new(tables_of(s, "_Paris_Table_cloth_01"))
     let dev = ichor.gpu.Gpu.open()?
     let world = ichor.render.World.load(dev, move s, settings.texture_limit, "shaders")?
     let session = Session.new(ichor.render.Renderer.new(dev, move world, view_, move settings, "shaders")?, move motion, move people, move hearing)
+    for x in settings_ {
+        if session.get(x.0) is .None { fail ichor.scene.BadFile { path: scene.clone(), why: "it sets ${x.0}, which is unknown" } }
+        session.put(x.0, x.1)
+    }
     session.mark_beginning()?
     session
 }

@@ -8,11 +8,8 @@
 #define LIGHT_TRIES 8
 #define MIN_CONNECT_ROUGHNESS 0.25f
 
-// Skin can give back more light than arrives where it is seen, so its color is kept as a quarter.
-#define SKIN_SCALE 4.0f
-
 uint pixel_flags(Pixel x) { return x.diffuse >> 24; }
-float3 pixel_diffuse(Pixel x) { return unpack_color(x.diffuse).rgb * ((pixel_flags(x) & MATERIAL_SKIN) != 0u ? SKIN_SCALE : 1.0f); }
+float3 pixel_diffuse(Pixel x) { return unpack_color(x.diffuse).rgb; }
 Brdf whole_brdf(Pixel x, float3 v) {
     float4 f = unpack_color(x.f0);
     uint flags = pixel_flags(x);
@@ -22,11 +19,12 @@ Brdf whole_brdf(Pixel x, float3 v) {
 float pixel_roughness(Pixel x) { return float(x.f0 >> 24) / 255.0f; }
 // Smooth surfaces show what they mirror with a ray of its own in each frame, as panes of glass do. A path that is moved
 // could not show it, and a path that picks between both layers brings noise.
-bool is_mirror(Pixel x) { return pixel_roughness(x) < MIN_CONNECT_ROUGHNESS && (pixel_flags(x) & (MATERIAL_SKIN | MATERIAL_HAIR)) == 0u; }
+// Water that rain ruffles is too rough for that: one ray would miss most of the lamps in it.
+bool is_mirror(FRAME, Pixel x) { return pixel_roughness(x) < (F.rain > 0.0f ? 0.1f : MIN_CONNECT_ROUGHNESS) && (pixel_flags(x) & (MATERIAL_SKIN | MATERIAL_HAIR)) == 0u; }
 // What the paths of a pixel reflect off.
-Brdf pixel_brdf(Pixel x, float3 v) {
+Brdf pixel_brdf(FRAME, Pixel x, float3 v) {
     Brdf m = whole_brdf(x, v);
-    if (is_mirror(x)) {
+    if (is_mirror(F, x)) {
         m.f0 = float3(0.0f);
         m.specular_chance = 0.0f;
     }
@@ -166,7 +164,7 @@ float history_worth(FRAME, uint at, uint count) {
 // Whether a pixel gets new paths in this frame. Where the past is worth a lot, every other frame is enough. In between, a
 // pixel holds on to the light it had, together with the surface that this light was found for.
 bool paths_are_due(FRAME, uint2 px, Pixel x, float2 motion) {
-    bool mirror = is_mirror(x);
+    bool mirror = is_mirror(F, x);
     if (mirror && (x.diffuse & 0xffffffu) == 0u) return false;
     if (F.relight != 0u || ((px.x + px.y + F.frame) & 1u) != 0u || (!mirror && pixel_roughness(x) < MIN_CONNECT_ROUGHNESS)) return true;
     float2 p = pixel_before(F, px, motion);

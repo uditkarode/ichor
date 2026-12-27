@@ -12,6 +12,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
     float chosen = 0.0f, cone = 0.0f, spread = F.pixel_angle;
     bool primary = true;
     int panes = 0;
+    bool inside = false;
     for (int bounce = 0; bounce < REFERENCE_BOUNCES; ) {
         Hit h;
         if (!trace_closest(F, r, MASK_SOLID | MASK_GLASS | MASK_HOLES | (bounce == 0 ? MASK_DECAL : 0u) | (primary ? 0u : MASK_SELF | MASK_SELF_HOLES), rng, h)) {
@@ -37,25 +38,22 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
         float3 v = -r.dir;
 
         if ((s.flags & MATERIAL_GLASS) != 0u) {
-            // A thin pane reflects at both of its faces.
-            bool thick = s.depth > 0.0f, leaves = thick && dot(hit_normal(F, h), r.dir) > 0.0f;
-            float index = !thick ? 1.5f : leaves ? 1.0f / THICK_INDEX : THICK_INDEX;
-            float c = saturate(dot(s.n, v)), one = fresnel_dielectric(c, index), both = thick ? one : 2.0f * one / (1.0f + one);
-            if (leaves) through *= pow(s.tint, float3(h.t / s.depth));
-            if (random(rng) < both) {
+            float3 tint = glass_tint(s, h.t, inside);
+            if (random(rng) < glass_mirrors(s, r.dir, inside)) {
+                if (inside && s.depth > 0.0f) through *= tint;
                 r.dir = reflect(r.dir, s.n);
                 r.origin = offset_origin(s.p, s.ng);
-                primary = primary && leaves;
+                primary = primary && inside;
                 chosen = 0.0f;
             } else {
-                if (thick) r.dir = refract(r.dir, s.n, 1.0f / index);
-                else through *= s.tint;
-                r.origin = offset_origin(s.p, -s.ng);
+                through *= tint;
+                pass_glass(s, r, inside);
             }
             if (++panes > 16) break;
             continue;
         }
 
+        age(F, s, bounce == 0);
         if (bounce == 0) {
             soak(F, s);
             if (dot(s.strand, s.strand) > 0.0f) comb(F, s, v, rng);

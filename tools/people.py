@@ -96,13 +96,19 @@ def linear(img):
     return (np.asarray(img.convert("RGB")).astype(np.float32) / 255.0) ** 2.2
 
 
-def skin_mask(img, tone, allowed, face):
-    """Where a color texture shows skin: colors near `tone` on parts of the body that may be bare. On the face, lips and
-    stubble count too."""
+def skin_mask(img, tone, allowed, face, hands):
+    """Where a color texture shows skin: colors near `tone`, or near that of bare hands, on parts of the body that may be
+    bare. On the face, lips and stubble count too."""
     c = ndimage.gaussian_filter(linear(img), (1.5, 1.5, 0))
-    lum, tone_lum = c.mean(2) + 1e-4, tone.mean() + 1e-4
-    off = np.linalg.norm(c / lum[..., None] - tone / tone_lum, axis=2)
-    ratio = lum / tone_lum
+    lum = c.mean(2) + 1e-4
+    away = lambda t: np.linalg.norm(c / lum[..., None] - t / (t.mean() + 1e-4), axis=2)
+    off = away(tone)
+    # Cheeks are redder than arms. Gloves have another hue than any skin.
+    if (hands > 0.5).any():
+        palm = np.median(c[hands > 0.5], axis=0)
+        if np.linalg.norm(palm / palm.mean() - tone / tone.mean()) < 0.75 and palm[0] > palm[1] > palm[2]:
+            off = np.minimum(off, away(palm))
+    ratio = lum / (tone.mean() + 1e-4)
     m = ((off < 0.3) & (ratio > 0.3) & (ratio < 2.6)) | ((off < 0.75) & (ratio > 0.2) & (face > 0.5))
     m = ndimage.median_filter(m.astype(np.float32), 7) * allowed
     # Small dark spots, like nostrils and the shadow above the lips, are skin as well.
@@ -253,6 +259,8 @@ def person(name, files):
     eyes = [names.index(n) for n in ("LEye", "REye")]
     bare = np.array([any(n.split()[-1].startswith(b) or b in n for b in BARE) or n[1:] in ("Cheek", "Masseter") or n.startswith("M") or "Eye" in n or "Mouth" in n for n in names])
 
+    of_hands = np.array(["Hand" in n or "Finger" in n for n in names])
+
     # The face's own color says what skin looks like on this person.
     kinds = [m.name for m in mesh.materials]
     head = next(i for i, k in enumerate(kinds) if "head" in k)
@@ -308,7 +316,7 @@ def person(name, files):
                 return ndimage.grey_dilation(np.asarray(drawn), 5).astype(np.float32) / 255.0
 
             rgb = color.convert("RGB").resize((size, size), Image.LANCZOS)
-            mask = skin_mask(rgb, tone, region(bare), region(of_face))
+            mask = skin_mask(rgb, tone, region(bare), region(of_face), region(of_hands))
             textures["base"] = texture(rgb, label + "_color", "bc7", True)
             if (n := picture(m, "NormalMap")) is not None:
                 textures["normal"] = texture(n.convert("RGB").resize((size, size), Image.LANCZOS), label + "_normal", "bc5", False)

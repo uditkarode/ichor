@@ -74,9 +74,9 @@ pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Moti
 }
 
 /// What `set` and `list` can name.
-const FIELDS: [str; 45] = [
-    "eye.x", "eye.y", "eye.z", "yaw", "pitch", "fov",
-    "sun.height", "sun.heading", "sun.strength", "haze", "clouds", "wind", "wind.heading", "night", "moon", "moon.height", "moon.heading", "moon.strength", "stars", "lamps", "warmth", "fog", "wet", "bloom",
+const FIELDS: [str; 47] = [
+    "eye.x", "eye.y", "eye.z", "yaw", "pitch", "roll", "fov",
+    "sun.height", "sun.heading", "sun.strength", "haze", "clouds", "wind", "wind.heading", "night", "moon", "moon.height", "moon.heading", "moon.strength", "stars", "lamps", "warmth", "fog", "wet", "rain", "bloom",
     "exposure", "exposure.fixed", "contrast", "saturation", "local", "balance", "aperture", "focus", "shutter", "sharpness", "vignette", "grain",
     "speed", "tune0", "tune1", "tune2", "tune3", "average", "double", "upscale", "budget",
 ]
@@ -90,12 +90,12 @@ priv fn look_named(name: str) -> Vec<(str, f32)> fails { Refused } {
         "noon" => [("sun.height", 58.0), ("sun.heading", 215.0), ("clouds", 0.35), ("fog", 0.0003)]
         "golden" => [("sun.height", 23.0), ("sun.heading", 300.0), ("haze", 2.0), ("clouds", 0.3), ("fog", 0.0008)]
         "dusk" => [("sun.height", -4.0), ("sun.heading", 285.0), ("clouds", 0.35), ("fog", 0.0006)]
-        "night" => [("sun.height", -25.0), ("sun.heading", 330.0), ("clouds", 0.3), ("moon.height", 34.0), ("moon.heading", 290.0), ("fog", 0.0003)]
+        "night" => [("sun.height", -25.0), ("sun.heading", 330.0), ("clouds", 0.3), ("moon.height", 34.0), ("moon.heading", 290.0), ("fog", 0.0003), ("exposure", 0.33)]
         "overcast" => [("sun.height", 42.0), ("sun.heading", 290.0), ("clouds", 1.0), ("fog", 0.0006)]
-        "rain" => [("sun.height", -3.0), ("sun.heading", 285.0), ("clouds", 1.0), ("wet", 1.0), ("fog", 0.002)]
+        "rain" => [("sun.height", -3.0), ("sun.heading", 285.0), ("clouds", 1.0), ("wet", 1.0), ("rain", 0.6), ("fog", 0.002), ("shutter", 0.0167)]
         _ => fail Refused { why: "there is no look $name", valid: [x.clone() for x in LOOKS] }
     }
-    let common: Vec<(str, f32)> = [("haze", 1.0), ("wind", 9.0), ("wet", 0.0), ("night", 0.00002), ("moon", 0.93), ("stars", 1.0), ("exposure", 0.0)]
+    let common: Vec<(str, f32)> = [("haze", 1.0), ("wind", 9.0), ("wet", 0.0), ("rain", 0.0), ("night", 0.00002), ("moon", 0.93), ("stars", 1.0), ("exposure", 0.0), ("shutter", 0.008)]
     out.append_move(common)
     out
 }
@@ -109,6 +109,7 @@ fn Session.get(s: Session, name: str) -> Option<f32> {
         "eye.z" => .Some(c.eye.z)
         "yaw" => .Some(s.yaw)
         "pitch" => .Some(s.pitch)
+        "roll" => .Some(c.roll / RADIANS)
         "fov" => .Some(c.fov_y / RADIANS)
         "sun.height" => .Some(l.sun_height / RADIANS)
         "sun.heading" => .Some(l.sun_heading / RADIANS)
@@ -127,6 +128,7 @@ fn Session.get(s: Session, name: str) -> Option<f32> {
         "warmth" => .Some(l.warmth)
         "fog" => .Some(l.fog)
         "wet" => .Some(l.wet)
+        "rain" => .Some(l.rain)
         "bloom" => .Some(l.bloom)
         "exposure" => .Some(l.exposure)
         "exposure.fixed" => .Some(l.fixed_exposure)
@@ -160,6 +162,7 @@ fn Session.put(mut s: Session, name: str, v: f32) {
         "eye.z" => { s.r.camera.eye.z = v }
         "yaw" => { s.yaw = v }
         "pitch" => { s.pitch = std.f32.clamp(v, -89.0, 89.0) }
+        "roll" => { s.r.camera.roll = v * RADIANS }
         "fov" => { s.r.camera.fov_y = std.f32.clamp(v, 5.0, 140.0) * RADIANS }
         "sun.height" => { s.r.look.sun_height = v * RADIANS }
         "sun.heading" => { s.r.look.sun_heading = v * RADIANS }
@@ -178,6 +181,7 @@ fn Session.put(mut s: Session, name: str, v: f32) {
         "warmth" => { s.r.look.warmth = std.f32.clamp(v, 0.0, 1.0) }
         "fog" => { s.r.look.fog = std.f32.max(v, 0.0) }
         "wet" => { s.r.look.wet = std.f32.clamp(v, 0.0, 1.0) }
+        "rain" => { s.r.look.rain = std.f32.clamp(v, 0.0, 1.0) }
         "bloom" => { s.r.look.bloom = std.f32.clamp(v, 0.0, 1.0) }
         "exposure" => { s.r.look.exposure = v }
         "exposure.fixed" => { s.r.look.fixed_exposure = std.f32.max(v, 0.0) }
@@ -657,6 +661,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         "compare" => s.compare(w, mut j)?
         "bench" => s.bench(w, mut j)?
         "flicker" => s.flicker(w, mut j)?
+        "record" => s.record(w, mut j)?
         "reload" => s.r.reload()?
         "source" => {
             let language = w.text("language") ?? "metal"
@@ -844,44 +849,96 @@ priv fn Session.flicker(mut s: Session, w: Words, mut j: std.json.Writer) needs 
     j.field_f64("flicker", round_to(sum.to_f64() / (n * before.len() * 3).to_f64(), 10000.0))
 }
 
+/// Writes down frames with what the denoiser got and what it should have made of it, along a move of the camera.
+priv fn Session.record(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
+    if !s.r.settings.own_denoiser { fail Refused { why: "record needs denoiser=own" } }
+    let path = w.text("out") ?? "out/record.bin"
+    let frames = std.num.max(w.count("frames", 16, MOST_FRAMES)?, 1)
+    let lead = w.count("lead", 16, MOST_FRAMES)?
+    let samples = w.count("samples", 64, 100000)?.to_u32()
+    let forward = w.number("forward", 0.0)?
+    let right = w.number("right", 0.0)?
+    let up = w.number("up", 0.0)?
+    let turn = w.number("turn", 0.0)?
+    let tilt = w.number("tilt", 0.0)?
+    let step: f32 = 1.0 / 60.0
+    let out = std.bytes.Bytes.new()
+    for v in [0x52484349u32, s.r.input_width, s.r.input_height, s.r.settings.width, s.r.settings.height, frames.to_u32(), samples, 0] { out.push_u32_le(v) }
+    s.r.forget()
+    for i in 0..lead + frames {
+        let a = s.yaw * RADIANS
+        let along = math.Vec3.new(std.f32.sin(a), 0.0, -std.f32.cos(a)).scale(forward).add(math.Vec3.new(std.f32.cos(a), 0.0, std.f32.sin(a)).scale(right))
+        s.r.camera.eye = s.r.camera.eye.add(along.add(math.Vec3.new(0.0, up, 0.0)).scale(step))
+        s.yaw += turn * step
+        s.pitch += tilt * step
+        s.aim()
+        s.live(step)?
+        s.frames += 1
+        s.r.record(step, if i < lead { .None } else { .Some(samples) }, mut out)?
+    }
+    let folder = std.path.parent(path) ?? ""
+    if folder != "" { std.sys.Fs.make_dir_all(folder)? }
+    std.sys.Fs.write(path, out.into_vec())?
+    j.field_str("path", std.path.join(s.folder, path))
+}
+
 /// The exact image of what the camera looks at, from a file when it was made before.
-priv fn Session.exact(mut s: Session, samples: u32, fresh: bool) -> (Vec<u32>, f32, math.Vec3) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, image.Error } {
+priv fn Session.exact(mut s: Session, samples: u32, fresh: bool) -> (Vec<u32>, f32, math.Vec3, Vec<u32>) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, image.Error } {
     let c = s.r.camera
     let l = s.r.look
-    let of: Vec<f32> = [c.eye.x, c.eye.y, c.eye.z, s.yaw, s.pitch, c.fov_y, l.sun_height, l.sun_heading, l.sun, l.haze, l.night, l.clouds, l.moon, l.moon_height, l.moon_heading, l.moon_strength, l.stars, l.wind, l.wind_heading, if l.wind > 0.0 { s.time.to_f32() } else { 0.0 }, s.r.wind_east(), s.r.wind_south(), l.emission, l.warmth, l.fog, l.wet, l.bloom, l.exposure, l.contrast, l.saturation, l.local, l.balance, l.aperture, l.focus, l.sharpness, l.vignette]
+    let of: Vec<f32> = [c.eye.x, c.eye.y, c.eye.z, s.yaw, s.pitch, c.roll, c.fov_y, l.sun_height, l.sun_heading, l.sun, l.haze, l.night, l.clouds, l.moon, l.moon_height, l.moon_heading, l.moon_strength, l.stars, l.wind, l.wind_heading, if l.wind > 0.0 || l.rain > 0.0 { s.time.to_f32() } else { 0.0 }, s.r.wind_east(), s.r.wind_south(), l.emission, l.warmth, l.fog, l.wet, l.rain, l.bloom, l.exposure, l.contrast, l.saturation, l.local, l.balance, l.aperture, l.focus, l.sharpness, l.vignette]
     let h: u64 = 14695981039346656037
     for v in of { h = (h ^ v.to_bits().to_u64()).wrapping_mul(1099511628211) }
-    let path = "out/exact/${s.r.settings.width}x${s.r.settings.height}-$samples-$h.white.bin"
+    let path = "out/exact/${s.r.settings.width}x${s.r.settings.height}-$samples-$h.light.bin"
     let n = s.r.settings.width.to_u64() * s.r.settings.height.to_u64()
     if !fresh && std.sys.Fs.exists(path)? {
         let b = std.sys.Fs.read(path)?
         let p: Vec<u32> = [std.bytes.load_u32_le(b, i * 4) for i in 0..n]
         let last: Vec<f32> = [f32.from_bits(std.bytes.load_u32_le(b, (n + i) * 4)) for i in 0..4]
-        return (p, last[0], math.Vec3.new(last[1], last[2], last[3]))
+        let light: Vec<u32> = [std.bytes.load_u32_le(b, (n + 4 + i) * 4) for i in 0..n]
+        return (p, last[0], math.Vec3.new(last[1], last[2], last[3]), light)
     }
     s.r.look.fixed_exposure = 0.0
     s.r.look.grain = 0.0
     s.r.forget()
     for _ in 0..samples { let _ = s.r.reference_frame()? }
+    let light = s.r.light_added()?
     s.r.develop()?
     let p = s.r.picture()?
     let (e, white) = s.r.exposure()
     s.r.look = l
     s.r.forget()
-    let b = std.bytes.Bytes.with_capacity(n * 4 + 16)
+    let b = std.bytes.Bytes.with_capacity(n * 8 + 16)
     for x in p { b.push_u32_le(x) }
     for x in [e, white.x, white.y, white.z] { b.push_u32_le(x.to_bits()) }
+    for x in light { b.push_u32_le(x) }
     std.sys.Fs.make_dir_all("out/exact")?
     std.sys.Fs.write(path, b.into_vec())?
     let _ = save_png("$path.png", s.r.settings.width, s.r.settings.height, p, 0)?
-    (p, e, white)
+    (p, e, white, light)
+}
+
+/// The light in blocks of 16 pixels of what `Renderer.light_added` gives, with a weight for each color as eyes have it.
+priv fn light_of_blocks(light: Vec<u32>, width: u64, height: u64) -> Vec<f64> {
+    let wide = width / 16
+    let blocks: Vec<f64> = std.Vec.filled(wide * (height / 16), 0.0f64)
+    for y in 0..height / 16 * 16 {
+        for x in 0..wide * 16 {
+            let v = light[y * width + x]
+            let c = (v & 511).to_f64() * 0.2126 + (v >> 9 & 511).to_f64() * 0.7152 + (v >> 18 & 511).to_f64() * 0.0722
+            blocks[y / 16 * wide + x / 16] += c * std.f64.exp2((v >> 27).to_f64() - 24.0)
+        }
+    }
+    blocks
 }
 
 priv fn Session.compare(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
     let samples = std.num.max(w.count("samples", 200, 100000)?.to_u32(), 1)
     let frames = std.num.max(w.count("frames", 64, MOST_FRAMES)?, 1)
     let input = (w.text("what") ?? "picture") == "input"
-    let (exact, e, white) = s.exact(samples, w.text("fresh") is .Some(_))?
+    // People are where the last frame put them.
+    if s.frames == 0 { s.advance(1.0 / 60.0)? }
+    let (exact, e, white, exact_light) = s.exact(samples, w.text("fresh") is .Some(_))?
     let look = s.r.look
     s.r.look.fixed_exposure = e
     s.r.look.fixed_white = white
@@ -893,9 +950,34 @@ priv fn Session.compare(mut s: Session, w: Words, mut j: std.json.Writer) needs 
         s.r.averaging = true
         s.r.samples = 0
     }
-    for _ in 0..frames { s.advance(1.0 / 60.0)? }
+    let moving = w.number("moving", 0.0)?
+    let eye = s.r.camera.eye
+    let yaw = s.yaw
+    for i in 0..frames {
+        if moving != 0.0 {
+            // Slides and turns so that the last frame ends where the exact image looks from.
+            let left = (frames - 1 - i).to_f32() / 60.0
+            let a = yaw * RADIANS
+            s.r.camera.eye = eye.sub(math.Vec3.new(std.f32.cos(a), 0.0, std.f32.sin(a)).scale(moving * left))
+            s.yaw = yaw - 8.0 * moving * left
+            s.aim()
+        }
+        s.advance(1.0 / 60.0)?
+    }
     if input {
         s.r.averaging = false
+        let ours = light_of_blocks(s.r.light_added()?, s.r.settings.width.to_u64(), s.r.settings.height.to_u64())
+        let theirs = light_of_blocks(exact_light, s.r.settings.width.to_u64(), s.r.settings.height.to_u64())
+        let shares: Vec<f64> = [ours[i] / std.f64.max(theirs[i], 1e-9) for i in 0..ours.len()]
+        shares.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
+        let of_ours: f64 = 0.0
+        let of_theirs: f64 = 0.0
+        for i in 0..ours.len() { of_ours += ours[i]; of_theirs += theirs[i] }
+        j.field_f64("light", round_to(of_ours / of_theirs, 1000.0))
+        j.key("light_of_blocks")
+        j.begin_array()
+        for k in [10u64, 50, 90] { j.f64(round_to(shares[shares.len() * k / 100], 1000.0)) }
+        j.end_array()
         s.r.show(9)?
     }
     let p = s.r.picture()?

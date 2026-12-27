@@ -37,24 +37,29 @@ struct Material {
     packed_float3 specular;
     float roughness;
     packed_float3 emissive;
-    // How many meters of glass it takes to get its color, or zero for a thin pane.
+    // How many meters of solid glass it takes to give light its color, or zero where each surface does.
     float depth;
     uint base_texture, specular_texture, normal_texture, emissive_texture;
     uint flags;
     // Which way hair runs: the cosine and sine of twice the angle, and shorter where that is less clear.
     uint strand_texture;
-    uint pad0, pad1;
+    // Where the single stones of a wall or of paving are: see `pkg/render/stones.blood`.
+    uint stones;
+    // What clothes or hair are dyed with: a factor for each color as `dye_of` reads it, and how much of their own color stays.
+    uint dye;
+    float dye_keeps;
 };
 
 struct Light {
     packed_float3 p;
     float area;
     packed_float3 e1;
-    uint pad0;
+    // The flags of its material.
+    uint flags;
     packed_float3 e2;
-    uint pad1;
+    uint pad0;
     packed_float3 radiance;
-    uint pad2;
+    uint pad1;
 };
 
 struct LightRef { uint instance, primitive; };
@@ -87,6 +92,11 @@ struct Alias { float keep; uint other; float pdf; float other_pdf; };
 #define MATERIAL_HAIR 128u
 #define MATERIAL_PERSON 256u
 #define MATERIAL_EYE 512u
+#define MATERIAL_WALL 1024u
+#define MATERIAL_GROUND 2048u
+#define MATERIAL_LANTERN 4096u
+// Glass that is not a thin pane, and what is in a glass.
+#define MATERIAL_SOLID 8192u
 
 // Set in `groups` where rays may pass a triangle.
 #define HAS_HOLES 0x80000000u
@@ -104,6 +114,9 @@ struct Alias { float keep; uint other; float pdf; float other_pdf; };
 
 struct Ray { float3 origin; float3 dir; float t_min; float t_max; };
 struct Hit { uint instance; uint primitive; float2 bary; float t; };
+
+// What a camera ray meets first. `instance` is NO_HIT for the sky.
+struct Seen { uint instance, primitive; packed_float3 bary_t; };
 
 // What one frame leaves for the next.
 struct State {
@@ -196,8 +209,9 @@ struct CellSum { uint r, g, b, sr, sg, sb, count, pad; };
 #define LIST_PANES 1u
 #define LIST_PATHS 2u
 #define LIST_LOOK 3u
+#define LIST_LAMPS 4u
 // The last one has room for each pixel twice.
-#define LIST_SHARE 4u
+#define LIST_SHARE 5u
 struct List { uint count, groups, one, also_one; };
 
 // The pixel of the last frame whose path a pixel takes over, and whether the way is open: to its path from here, and to the
@@ -208,6 +222,8 @@ struct List { uint count, groups, one, also_one; };
 
 // A first hit whose light is not known yet.
 struct Pending { packed_float3 p; uint n; uint white; uint flags; uint sunny; uint rng; };
+// Where light enters skin that leaves it at a pixel, and how much of each color does.
+struct Entrance { packed_float3 p; uint n; uint weight; };
 // What a new path's ray met: PATH_SKY and `p` is the ray's direction, or PATH_EXISTS and `p` is on that triangle, or no flags
 // if there was no ray to send. PATH_SPECULAR tells the layer that the direction was picked for.
 struct Met { packed_float3 p; uint instance; uint primitive; uint bary; uint flags; uint rng; };

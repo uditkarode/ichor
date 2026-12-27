@@ -12,7 +12,7 @@ pub const MATERIAL_METAL_ROUGH: u32 = 4
 pub const MATERIAL_TWO_SIDED: u32 = 8
 /// A thin pane: light goes straight through, tinted by the base color.
 pub const MATERIAL_GLASS: u32 = 16
-/// Leaves: light that arrives on one side also leaves from the other.
+/// Leaves and thin cloth: light that arrives on one side also leaves from the other.
 pub const MATERIAL_FOLIAGE: u32 = 32
 /// Hair on strips of texture, whose alpha says how much of the light passes.
 pub const MATERIAL_HAIR: u32 = 128
@@ -20,6 +20,14 @@ pub const MATERIAL_HAIR: u32 = 128
 pub const MATERIAL_PERSON: u32 = 256
 /// Eyes, which are wet.
 pub const MATERIAL_EYE: u32 = 512
+/// Walls of stone, brick and plaster, which rain and soot leave their traces on.
+pub const MATERIAL_WALL: u32 = 1024
+/// Streets and pavements.
+pub const MATERIAL_GROUND: u32 = 2048
+/// The glass of street lamps, which burn from dusk to dawn.
+pub const MATERIAL_LANTERN: u32 = 4096
+/// With `MATERIAL_GLASS`: a solid piece of glass, or a drink, with a closed surface that bends light.
+pub const MATERIAL_SOLID: u32 = 8192
 
 @derive(Copy) pub struct Material {
     pub base: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
@@ -28,7 +36,7 @@ pub const MATERIAL_EYE: u32 = 512
     pub specular: math.Vec3 = math.Vec3 { x: 0.04, y: 0.04, z: 0.04 }
     pub roughness: f32 = 1.0
     pub emissive: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
-    /// For glass: how many meters of it give light its color, or zero for a thin pane, which gives it all of it.
+    /// For solid glass: how many meters of it give light its color, or zero where each surface does.
     pub depth: f32 = 0.0
     pub base_texture: u32 = NO_TEXTURE
     pub specular_texture: u32 = NO_TEXTURE
@@ -36,7 +44,18 @@ pub const MATERIAL_EYE: u32 = 512
     pub emissive_texture: u32 = NO_TEXTURE
     /// Which way hair runs, as the cosine and sine of twice the angle.
     pub strand_texture: u32 = NO_TEXTURE
+    /// Where the single stones are, which `ichor.render.World.load` finds out.
+    pub stones: u32 = NO_TEXTURE
     pub flags: u32 = 0
+    pub dye: Dye = Dye {}
+}
+
+/// What the clothes and the hair of a person are dyed with: factors for each color up to 4, and how much of their own color
+/// clothes keep.
+@derive(Copy) pub struct Dye {
+    pub color: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
+    pub keeps: f32 = 1.0
+    pub hair: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
 }
 
 pub fn Material.glows(m: Material) -> bool { m.emissive.x + m.emissive.y + m.emissive.z > 0.0 }
@@ -65,6 +84,24 @@ pub struct TextureFile { pub path: str, pub srgb: bool }
     pub eye: math.Vec3 = math.Vec3 { x: 0.0, y: 1.6, z: 4.0 }
     pub forward: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: -1.0 }
     pub fov_y: f32 = 0.9
+    /// Radians that it leans to the right.
+    pub roll: f32 = 0.0
+}
+
+/// Someone whom the scene puts somewhere, by the name of their figure and of a clip.
+pub struct Placed {
+    pub name: str
+    pub clip: str
+    /// Seconds into the clip, and how fast it runs from there. At 0 they hold that pose.
+    pub time: f32
+    pub pace: f32
+    /// From the floor to the top of what they sit on, or 0 for someone who stands.
+    pub seat: f32
+    /// On the floor.
+    pub at: math.Vec3
+    /// The way they face, in radians clockwise from north.
+    pub heading: f32
+    pub dye: Dye
 }
 
 pub struct Scene {
@@ -88,6 +125,9 @@ pub struct Scene {
     /// Bones of all figures together.
     pub bones: u32 = 0
     pub view: View = View {}
+    /// Values that a session starts with, by the names that the command `set` has for them.
+    pub settings: Vec<(str, f32)> = []
+    pub people: Vec<Placed> = []
 }
 
 pub const ATTRIBUTE_WORDS: u64 = 4

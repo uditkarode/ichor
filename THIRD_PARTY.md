@@ -62,6 +62,10 @@ The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come 
 | `bin_bag` | [Trashbag](https://polyhaven.com/a/trashbag) by Benny Weimer | CC0 |
 | the letters on `menu`, `receipt` and the posters | the fonts [Anton](https://fonts.google.com/specimen/Anton), [EB Garamond](https://fonts.google.com/specimen/EB+Garamond) and [Share Tech Mono](https://fonts.google.com/specimen/Share+Tech+Mono) | OFL 1.1 |
 
+## The café
+
+`tools/honore.py` builds this scene and makes its pictures. Some of them take details from scans of [Poly Haven](https://polyhaven.com), which are CC0: [Plastered Wall 03](https://polyhaven.com/a/plastered_wall_03) by Rob Tuytel, [Scuffed Cement](https://polyhaven.com/a/scuffed_cement) by Dimitrios Savva and Dario Barresi, [Concrete Floor Worn 001](https://polyhaven.com/a/concrete_floor_worn_001) by Dimitrios Savva and Rico Cilliers, and [Asphalt 04](https://polyhaven.com/a/asphalt_04) by Sergej Majboroda and Jenelle van Heerden. It also uses props from the table above, some in other colors.
+
 ## Packages
 
 | What | License |
@@ -90,7 +94,10 @@ The player on foot follows the geometric character mover that [Box2D's documenta
 - Duff et al. 2017, "Building an Orthonormal Basis, Revisited"
 - Cigolle et al. 2014, "A Survey of Efficient Representations for Independent Unit Vectors"
 - Krisciunas and Schaefer 1991, "A model of the brightness of moonlight"
+- Garg and Nayar 2007, "Vision and Rain"
+- Marshall and Palmer 1948, "The distribution of raindrops with size"; Atlas et al. 1973, "Doppler radar characteristics of precipitation at vertical incidence"; Rayleigh 1879, "On the capillary phenomena of jets"
 - Coakley and Chylek 1975, "The two-stream approximation in radiative transfer"
 - Shettle and Weinman 1970, "The transfer of solar irradiance through inhomogeneous turbid atmospheres"
 - Worley 1996, "A cellular texture basis function"; Perlin 2002, "Improving noise"
 - Schroeder 1965, "New method of measuring reverberation time"
+- Vincent and Soille 1991, "Watersheds in Digital Spaces", for the stones in normal maps

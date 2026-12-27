@@ -61,7 +61,8 @@ KERNEL(show_view) {
 KERNEL(add_input) {
     uint2 at = min(uint2((float2(px) + 0.5f) / F.size_out * F.size), uint2(F.size) - 1u);
     float4 before = F.sample_index == 0u ? float4(0.0f) : tex_read(F.accumulated, px);
-    tex_write(F.accumulated, px, before + float4(tex_read(F.color, at).rgb, 1.0f));
+    float4 fog = tex_read(F.overlay, at);
+    tex_write(F.accumulated, px, before + float4(tex_read(F.color, at).rgb * (1.0f - fog.a) + fog.rgb, 1.0f));
 }
 
 KERNEL_LINE(exposure_clear) { F.histogram[px.x] = 0u; }
@@ -164,6 +165,7 @@ KERNEL(tonemap) {
         float target_ = max(now + step_, 0.3f * now);
         c = F.sharpness > 0.0f ? c * (target_ * target_ / max(now * now, 1e-6f)) : mix(c, soft, -F.sharpness);
     }
+    if (F.rain > 0.0f) c = lay_rain(F, px, c);
     c = mix(c, tex_clamp(F.bloom_levels[0].t, uv).rgb, F.bloom);
     // The fourth power of the cosine to the axis.
     float3 along = F.camera_right * from_middle.x - F.camera_up * from_middle.y;

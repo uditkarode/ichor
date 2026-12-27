@@ -38,8 +38,13 @@ namespace ichor.scene
     scale: Vec<f64> = []
     matrix: Vec<f64> = []
     extensions: Option<GNodeExtensions>
+    extras: Option<GNodeExtras>
 }
-@derive(std.Json) priv struct GScene { nodes: Vec<u64> = [] }
+/// Someone who sits or stands at a node and looks along its -z, as `Placed` has it.
+@derive(std.Json) priv struct GNodeExtras { person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, seat: f64 = 0.0, dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [] }
+@derive(std.Json) priv struct GSetting { name: str, value: f64 }
+@derive(std.Json) priv struct GSceneExtras { settings: Vec<GSetting> = [] }
+@derive(std.Json) priv struct GScene { nodes: Vec<u64> = [], extras: Option<GSceneExtras> }
 @derive(std.Json) priv struct GTextureRef { index: u64 }
 @derive(std.Json) priv struct GMetalRough {
     @std.Json(rename: "baseColorFactor") base: Vec<f64> = []
@@ -56,12 +61,17 @@ namespace ichor.scene
     @std.Json(rename: "specularGlossinessTexture") specular_texture: Option<GTextureRef>
 }
 @derive(std.Json) priv struct GTransmission { @std.Json(rename: "transmissionFactor") factor: f64 = 0.0 }
-@derive(std.Json) priv struct GVolume { @std.Json(rename: "attenuationDistance") distance: f64 = 0.0 }
+@derive(std.Json) priv struct GVolume {
+    @std.Json(rename: "thicknessFactor") thickness: f64 = 0.0
+    @std.Json(rename: "attenuationDistance") distance: f64 = 0.0
+}
+@derive(std.Json) priv struct GThin { @std.Json(rename: "diffuseTransmissionFactor") factor: f64 = 0.0 }
 @derive(std.Json) priv struct GStrength { @std.Json(rename: "emissiveStrength") strength: f64 = 1.0 }
 @derive(std.Json) priv struct GMaterialExtensions {
     @std.Json(rename: "KHR_materials_pbrSpecularGlossiness") spec_gloss: Option<GSpecGloss>
     @std.Json(rename: "KHR_materials_transmission") transmission: Option<GTransmission>
     @std.Json(rename: "KHR_materials_volume") volume: Option<GVolume>
+    @std.Json(rename: "KHR_materials_diffuse_transmission") thin: Option<GThin>
     @std.Json(rename: "KHR_materials_emissive_strength") strength: Option<GStrength>
 }
 @derive(std.Json) priv struct GMaterial {
@@ -109,6 +119,9 @@ namespace ichor.scene
 /// A file with its buffers.
 priv struct Opened { g: GFile, files: Vec<std.bytes.Bytes>, dir: str }
 
+/// The least that the base color of leaves is scaled by.
+priv const DARKEST_LEAF: f32 = 0.22
+
 priv const COMPONENT_U8: u64 = 5121
 priv const COMPONENT_U16: u64 = 5123
 priv const COMPONENT_U32: u64 = 5125
@@ -136,18 +149,14 @@ priv fn use_texture(mut s: Scene, g: GFile, dir: str, r: Option<GTextureRef>, sr
     if g.images[image].uri.ends_with(".dds") { s.add_texture(std.path.join(dir, g.images[image].uri), srgb) } else { NO_TEXTURE }
 }
 
-/// Names that mean leaves in the scenes that artists make.
-priv fn is_foliage(name: str) -> bool {
-    let n = std.text.ascii_lower_str(name)
-    n.contains("leaf") || n.contains("leaves") || n.contains("foliage") || n.contains("ivy") || n.contains("grass") || n.contains("flower") || n.contains("plant")
-}
-
 priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
     let out = Material { cutoff: m.cutoff.to_f32(), emissive: vec3_or(m.emissive, math.Vec3.ZERO) }
     if m.alpha_mode == "MASK" { out.flags |= MATERIAL_CUTOUT }
     if m.alpha_mode == "BLEND" { out.flags |= MATERIAL_BLEND }
     if m.two_sided { out.flags |= MATERIAL_TWO_SIDED }
     if m.alpha_mode == "MASK" && is_foliage(m.name) { out.flags |= MATERIAL_FOLIAGE }
+    if m.alpha_mode == "OPAQUE" && is_wall(m.name) { out.flags |= MATERIAL_WALL }
+    if m.alpha_mode != "BLEND" && is_ground(m.name) { out.flags |= MATERIAL_GROUND }
     out.normal_texture = use_texture(mut s, g, dir, m.normal, false)
     out.emissive_texture = use_texture(mut s, g, dir, m.emissive_texture, true)
     if m.extras is .Some(e) {
@@ -166,12 +175,19 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
             out.base_texture = use_texture(mut s, g, dir, p.diffuse_texture, true)
             out.specular_texture = use_texture(mut s, g, dir, p.specular_texture, true)
         }
+        if e.thin is .Some(x) { if x.factor > 0.0 { out.flags |= MATERIAL_FOLIAGE } }
         if e.strength is .Some(x) { out.emissive = out.emissive.scale(x.strength.to_f32()) }
         if e.transmission is .Some(t) {
-            if t.factor > 0.0 { out.flags |= MATERIAL_GLASS }
-            if e.volume is .Some(v) { out.depth = v.distance.to_f32() }
+            if t.factor > 0.0 {
+                out.flags |= MATERIAL_GLASS
+                if e.volume is .Some(v) {
+                    if v.thickness > 0.0 { out.flags |= MATERIAL_SOLID }
+                    out.depth = v.distance.to_f32()
+                }
+            }
         }
     }
+    out.emissive = out.emissive.scale(lamp_gain(m.name, out.emissive_texture != NO_TEXTURE))
     if !spec_gloss {
         let p = m.metal_rough ?? GMetalRough {}
         out.flags |= MATERIAL_METAL_ROUGH
@@ -189,8 +205,15 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
         }
     }
     if out.flags & MATERIAL_HAIR != 0 { out.roughness = 0.4 }
-    // The wax on leaves shines, but it is no mirror.
-    if out.flags & MATERIAL_FOLIAGE != 0 { out.roughness = std.f32.max(out.roughness, 0.45) }
+    if out.flags & MATERIAL_WALL != 0 {
+        out.base = warm_stone(out.base)
+        out.roughness = std.f32.max(out.roughness, 0.8)
+    }
+    if out.flags & MATERIAL_FOLIAGE != 0 {
+        // Even the darkest leaves reflect a few hundredths of the light. The wax on them shines, but it is no mirror.
+        out.base = out.base.max(math.Vec3.splat(DARKEST_LEAF))
+        out.roughness = std.f32.max(out.roughness, 0.45)
+    }
     out
 }
 
@@ -469,7 +492,10 @@ pub fn Scene.add_gltf(mut s: Scene, path: str) needs { std.sys.Fs } fails { std.
     let above: Map<u64, u64> = Map.new()
     for i in 0..g.nodes.len() { for c in g.nodes[i].children { above.insert(c, i) } }
     let todo: Vec<(u64, math.Transform, u64)> = []
-    if g.scene < g.scenes.len() { for n in g.scenes[g.scene].nodes { todo.push((n, math.Transform.IDENTITY, n)) } }
+    if g.scene < g.scenes.len() {
+        for n in g.scenes[g.scene].nodes { todo.push((n, math.Transform.IDENTITY, n)) }
+        if g.scenes[g.scene].extras is .Some(e) { for x in e.settings { s.settings.push((x.name.clone(), x.value.to_f32())) } }
+    }
     while (try todo.pop()).ok() is .Some(next) {
         let (index, parent, owner) = next
         let node = g.nodes[index]
@@ -500,7 +526,18 @@ pub fn Scene.add_gltf(mut s: Scene, path: str) needs { std.sys.Fs } fails { std.
         if node.camera is .Some(c) {
             s.view.eye = world.translation
             s.view.forward = world.transform_vector3(math.Vec3.NEG_Z).normalize_or_zero()
+            let right = s.view.forward.cross(math.Vec3.Y).normalize_or_zero()
+            s.view.roll = std.f32.asin(std.f32.clamp(world.transform_vector3(math.Vec3.Y).normalize_or_zero().dot(right), -1.0, 1.0))
             if g.cameras[c].perspective is .Some(p) { s.view.fov_y = p.yfov.to_f32() }
+        }
+        if node.extras is .Some(e) {
+            if e.person != "" {
+                let to = world.transform_vector3(math.Vec3.NEG_Z)
+                s.people.push(Placed {
+                    name: e.person.clone(), clip: e.clip.clone(), time: e.time.to_f32(), pace: e.pace.to_f32(), seat: e.seat.to_f32()
+                    at: world.translation, heading: std.f32.atan2(to.x, -to.z), dye: Dye { color: vec3_or(e.dye, math.Vec3.ONE), keeps: e.keeps.to_f32(), hair: vec3_or(e.hair, math.Vec3.ONE) }
+                })
+            }
         }
         for c in node.children { todo.push((c, world, index)) }
     }

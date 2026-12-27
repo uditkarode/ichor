@@ -1,0 +1,49 @@
+/// What a material is by its name, for the traces of weather and use that the shaders add to it.
+namespace ichor.scene
+
+priv fn has_word(name: str, words: [str]) -> bool {
+    let n = std.text.ascii_lower_str(name)
+    for w in words { if n.contains(w) { return true } }
+    false
+}
+
+/// Names that mean leaves in the scenes that artists make.
+fn is_foliage(name: str) -> bool { has_word(name, ["leaf", "leaves", "foliage", "ivy", "grass", "flower", "plant"]) }
+
+/// Names that mean what streets and pavements are made of.
+fn is_ground(name: str) -> bool { has_word(name, ["cobble", "pavement", "curbstone", "ground", "asphalt", "sidewalk", "manhole"]) }
+
+/// Names that mean walls of stone, brick and plaster.
+fn is_wall(name: str) -> bool { !is_ground(name) && has_word(name, ["concrete", "plaster", "brick", "cornice", "limestone", "stucco", "edge_decals"]) }
+
+/// Names that mean bulbs on strings.
+fn is_string_light(name: str) -> bool { has_word(name, ["stringlight"]) }
+
+/// Names that mean lamps.
+fn is_lamp(name: str) -> bool { has_word(name, ["lamp", "lantern", "light", "bulb"]) }
+
+fn is_curtain(name: str) -> bool { has_word(name, ["curtain"]) }
+
+/// Gray stone and plaster in the color of the limestone that Paris is built of. Photographs of it have about 1.2 times as
+/// much red as blue. What has a color of its own keeps it.
+fn warm_stone(base: math.Vec3) -> math.Vec3 {
+    let most = std.f32.max(std.f32.max(base.x, base.y), base.z)
+    let least = std.f32.min(std.f32.min(base.x, base.y), base.z)
+    if most - least > 0.15 * most { return base }
+    // Artists have darkened some of it to less than old stone sends back.
+    let light = base.scale((0.35 + 0.65 * most) / std.f32.max(most, 0.01))
+    math.Vec3.new(light.x * 1.08, light.y, light.z * 0.91)
+}
+
+test "stone is warm and paint keeps its color" {
+    let gray = warm_stone(math.Vec3.splat(0.5))
+    assert gray.x > gray.y && gray.y > gray.z && gray.y > 0.5
+    let yellow = math.Vec3.new(0.9, 0.69, 0.27)
+    assert warm_stone(yellow) == yellow
+}
+
+test "names say what a material is" {
+    assert is_wall("LMBR_0000015_concrete_smooth_03") && !is_wall("LMBR_0000163_Cobblestone_02_Wet")
+    assert is_ground("LMBR_0000161_Pavement_Brick_01") && !is_wall("LMBR_0000161_Pavement_Brick_01")
+    assert is_foliage("LMBR_00000aa_Leaves") && !is_foliage("LMBR_00000a9_Bark")
+}
