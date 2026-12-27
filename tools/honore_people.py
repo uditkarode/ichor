@@ -112,9 +112,9 @@ WALKING = [
     walker("scarf", True, (-1.20, -25.0), PASSAGE[::-1]),
     walker("curls", True, (-14.8, -31.0), ACROSS[::-1]),
     # Who follows when those above have passed the camera, far from the one of the same figure.
-    walker("curls_2", True, (-1.45, -36.0), ALONG, 1.05),
+    walker("suit_2", True, (-1.45, -36.0), ALONG, 1.05),
     walker("scarf_2", True, (-1.65, -47.0), ALONG),
-    walker("suit_2", True, (-14.6, -44.0), ACROSS, 0.95),
+    walker("hoodie_2", False, (-14.6, -44.0), ACROSS, 0.95),
     walker("sweater_2", False, (-15.0, -19.0), ACROSS[::-1]),
     walker("bomber_2", False, (-15.0, -52.0), ACROSS, 0.95),
 ]
