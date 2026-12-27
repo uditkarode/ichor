@@ -578,6 +578,12 @@ def painted(light, where, shade, color):
     return light * (1 - share) + share * shade[..., None] * np.array(color, np.float32)
 
 
+def tinted(b, light, part, color):
+    """The skin or the hair in another tone."""
+    share = np.clip(b.drawn(part, WIDE, 6)[0], 0, 1)[..., None]
+    return light * (1 - share + share * np.array(color, np.float32))
+
+
 def flecks(wide, much):
     """Yarn that is spun out of lighter and darker fibers."""
     a = ndimage.gaussian_filter(np.random.default_rng(1).normal(size=(wide, wide)).astype(np.float32), (1.1, 2.0))
@@ -603,7 +609,7 @@ def gray_jacket(b, light):
 
 
 def black_top(b, light):
-    """A white top with dark spots becomes black, and brown hair and gray leggings darker. The leggings glitter."""
+    """A white top with dark spots becomes black, and hair, skin and leggings darker. The leggings glitter."""
     lum, part = light.mean(2), np.where(b.part < 0, I("Spine2"), b.part)
     trunk = np.isin(part, [I(n) for n in UPPER + ("L Hand", "R Hand", "L Thigh", "R Thigh") if n != "Neck"])
     pale = (b.drawn(trunk & ~b.skin, WIDE, 6)[0] > 0.5) & (lum > 0.12) & (light.max(2) < 1.6 * light.min(2))
@@ -613,9 +619,8 @@ def black_top(b, light):
     legs = cloth(b, ("Pelvis", "L Thigh", "R Thigh", "L Calf", "R Calf"))[..., None]
     glitter = ndimage.maximum_filter(np.random.default_rng(3).random(lum.shape, np.float32) > 0.9965, 2)[..., None]
     light = np.where(legs, light * 0.35 + glitter * 0.3, light)
-    light = painted(light, top, np.clip(folds / np.median(folds[top]), 0.25, 1.5) ** 1.6 * grain, (0.011, 0.011, 0.013))
-    share = b.drawn(b.hair, WIDE, 6)[0][..., None]
-    return light * (1 - share * (1 - np.array((0.42, 0.38, 0.40), np.float32)))
+    light = painted(light, top, np.clip(folds / np.median(folds[top]), 0.25, 1.5) ** 1.6 * grain, (0.011, 0.012, 0.0155))
+    return tinted(b, tinted(b, light, b.hair, (0.42, 0.38, 0.40)), b.skin, (0.86, 0.72, 0.66))
 
 
 def hood(b):
@@ -673,7 +678,7 @@ def slate_shirt(b, light):
 
 def printed_shirt(b, light):
     """A blue shirt with white dots becomes a plain one of faded black, with a worn print on the chest: a pale sun behind
-    mountains, over red water. Light jeans become dark, and gray hair brown."""
+    mountains, over red water. Light jeans become dark, gray hair brown and skin ruddy."""
     lum, high = light.mean(2), b.drawn(b.pos[:, 1], WIDE)[0]
     worn = cloth(b, UPPER + ("L Thigh", "R Thigh"))
     # Around its hem the shirt is darker than the jeans.
@@ -686,6 +691,8 @@ def printed_shirt(b, light):
     light = painted(light, shirt, folds, (0.053, 0.056, 0.062))
     hair = b.drawn(b.hair, WIDE, 6)[0] > 0.5
     light = painted(light, hair, np.clip(lum / np.median(lum[hair]), 0.3, 2.5), (0.125, 0.072, 0.043))
+
+    light = tinted(b, light, b.skin, (0.96, 0.84, 0.83))
 
     at = (b.pos - b.bones.at["Neck"]) @ b.bones.turns["Spine2"]
     chest = shirt & (b.drawn((at[:, 2] > 0) & np.isin(b.part, [I("Spine1"), I("Spine2")]), WIDE)[0] > 0.5)
