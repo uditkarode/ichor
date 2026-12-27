@@ -922,7 +922,7 @@ def furniture(s):
         s.add("mat", mat_model, (x, y, z), turn)
     place = y + 0.0015
     for name, x, z, turn in (
-        ("place_setting", 1.08, -3.88, 60), ("place_setting", 1.45, -3.78, 65), ("place_setting", 1.33, -5.30, -100),
+        ("place_setting", 1.33, -5.30, -100),
         ("bread_basket", -0.98, -2.86, 0), ("salad", -0.62, -2.74, 40), ("sunglasses_folded", -0.60, -2.78, 30), ("sauce_jar", -0.63, -2.98, 200),
         ("pizza_plate", -0.62, -4.52, -90), ("plate_used", -0.84, -4.28, 0), ("steak_frites", 1.16, -5.15, 120), ("napkin_red", 0.98, -4.99, 20),
         ("steak", -0.80, -6.20, 0), ("bill", -0.74, -5.95, 60), ("salad", 0.75, -8.3, 0), ("pepper_mill", 0.80, -8.28, 0), ("espresso", 1.30, -6.35, 0),
@@ -937,6 +937,8 @@ def furniture(s):
         ("ashtray", None, None, 1.0, -0.775, -2.565), ("ashtray", None, None, 1.0, 1.13, -4.11), ("ashtray", None, None, 1.0, -0.62, -4.72),
     ):
         s.add(f"{shape}_{drink}_{level}_{size}", lambda: glass_model(shape, level, drink, size), (x, place, z), 0)
+    for x, z, turn in ((1.087, -3.873, 172), (1.502, -3.756, 353)):
+        s.prop("place_setting", (x, place, z), turn, size=1.2)
     s.prop("mustard_pot", on_table(1546, 985), 40, name="jar_black", paint={"": {"color": (0.02, 0.02, 0.022)}})
     s.prop("phone", on_table(1498, 978), 75, paint=honore_night.PHONE)
     s.prop("phone", tuple(honore_people.seen(1562, 972, -3.40)), 60, paint=honore_night.PHONE)
