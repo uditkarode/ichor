@@ -28,7 +28,7 @@ KERNEL(cache_trace) {
         ns[k] = s.ng;
         white[k] = s.white;
         sun[k] = float3(0.0f);
-        if (F.sun_illuminance.x > 0.0f && dot(s.ng, F.sun_direction) > 0.0f && trace_open(F, origin, sun_sample(F, random2(rng)), 1e6f)) sun[k] = sun_on(F, s.n);
+        if (F.sun_illuminance.x > 0.0f && dot(s.ng, F.sun_direction) > 0.0f && trace_open(F, origin, sun_sample(F, random2(rng)), 1e6f)) sun[k] = sun_on(F, s.p, s.n);
         lamps[k] = lamps_on(F, s.p, s.n, s.ng, 3, rng);
         count = k + 1;
         basis(s.n, t, b);
@@ -49,6 +49,11 @@ KERNEL_LINE(cache_resolve) {
     if (F.relight != 0u) c.count = 0u;
     CellSum s = F.sums[at];
     uint have = c.count & 0xffffu, age = c.count >> 16;
+    // What a cell holds is worth less when a cloud has moved across the sun since.
+    if (F.state[0].fading > 0.01f && have > 4u) {
+        uint rng = random_seed(uint2(at, 0u), F.frame, 22u);
+        have = max(uint(float(have) * exp(-F.delta_time * min(F.state[0].fading * 8.0f, 1.5f)) + random(rng)), 4u);
+    }
     if (s.count == 0u) {
         age++;
         if (age > 180u) c.key = have = age = 0u;

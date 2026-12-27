@@ -82,6 +82,9 @@ KERNEL(exposure_count) {
 KERNEL_LINE(exposure_resolve) {
     // Eyes get used to the color of the light, but only in part.
     float3 mean = max(tex_clamp(F.bloom_levels[5].t, float2(0.5f)).rgb, float3(1e-7f));
+    // By day the light itself says what is white, however much blue sky or brick is in the picture.
+    float3 day = float3(F.state[0].sun) * max(F.sun_direction.y, 0.0f) * F.state[0].sunny + PI * float3(F.state[0].above);
+    mean = mix(mean, day * (luminance(mean) / luminance(day)), 0.7f * saturate(luminance(day) * 0.1f / luminance(mean)));
     float3 white = clamp(pow(mean / luminance(mean), float3(0.3f)), float3(0.6f), float3(1.6f));
     white /= luminance(white);
     F.state[0].white = packed_float3(F.reset != 0u ? white : mix(float3(F.state[0].white), white, 1.0f - exp(-F.delta_time * 2.0f)));

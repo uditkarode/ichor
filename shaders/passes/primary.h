@@ -68,7 +68,7 @@ KERNEL(primary) {
         if (s.light != NO_LIGHT) diffuse = specular = float3(1.0f);
         break;
     }
-    if (!found) base += through * min(sky_radiance(F, r.dir) + sun_disk(F, r.dir) * (float3(F.state[0].sun) / max(F.sun_illuminance, float3(1e-6f))), float3(brightest(F) * 4.0f));
+    if (!found) base += through * min(sky_seen(F, r.dir), float3(brightest(F) * 4.0f));
     before = place_before(F, found ? float4(was, 1.0f) : float4(r.dir, 0.0f));
     // The pixel's center, not the jittered ray through it, is where the motion begins.
     float2 now = (float2(px) + 0.5f + F.jitter) / F.size;

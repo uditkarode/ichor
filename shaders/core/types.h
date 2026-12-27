@@ -90,6 +90,12 @@ struct State {
     float exposure;
     // What the eye takes for white.
     packed_float3 white;
+    // How fast clouds change the sunlight around the camera, as a share in a second.
+    float fading;
+    // The mean light from the sky without clouds, and from the ground, for clouds.
+    packed_float3 above;
+    float sunny;
+    packed_float3 below;
     float pad;
 };
 

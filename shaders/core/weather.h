@@ -30,7 +30,7 @@ float3 fog_light(FRAME, float3 origin, float3 dir, float t, INOUT(uint) rng, OUT
     float3 p = origin + dir * fog_distance(r, -log(1.0f - random(rng) * gone)), light = float3(0.0f);
     if (F.sun_illuminance.x > 0.0f && F.sun_direction.y > -0.02f) {
         float3 d = sun_sample(F, random2(rng));
-        if (trace_open(F, p, d, 1e6f)) light += float3(F.state[0].sun) * phase_mie(dot(dir, d), FOG_FORWARD);
+        if (trace_open(F, p, d, 1e6f)) light += sun_at(F, p) * phase_mie(dot(dir, d), FOG_FORWARD);
     }
 
     float total = 0.0f, best = 0.0f, far_ = 0.0f;

@@ -20,8 +20,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
                 light += fog_light(F, r.origin, r.dir, FOG_REACH, rng, passes);
                 through *= passes;
             }
-            light += through * sky_radiance(F, r.dir);
-            if (chosen == 0.0f) light += through * min(sun_disk(F, r.dir) * (float3(F.state[0].sun) / max(F.sun_illuminance, float3(1e-6f))), float3(60000.0f));
+            light += through * min(chosen == 0.0f ? sky_seen(F, r.dir) : sky_radiance(F, r.dir), float3(60000.0f));
             break;
         }
         cone += spread * h.t;
@@ -71,7 +70,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
             basis(F.sun_direction, t, b);
             float3 d = to_world(sample_cone(random2(rng), cos(SUN_RADIUS)), t, b, F.sun_direction);
             float3 f = brdf_eval(m, v, d, pdf);
-            if (max3(f) > 0.0f && trace_visible(F, dot(d, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng), d, 1e6f, rng)) light += through * f * float3(F.state[0].sun);
+            if (max3(f) > 0.0f && trace_visible(F, dot(d, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng), d, 1e6f, rng)) light += through * f * sun_at(F, s.p);
         }
         if (F.light_count > 0u) {
             float chance;

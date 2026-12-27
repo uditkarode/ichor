@@ -19,6 +19,8 @@ float2 unpack_half2(uint v) { return float2(f16tof32(v & 0xffffu), f16tof32(v >>
 #define TEXTURE DescriptorHandle<Texture2D<float4>>
 #define IMAGE DescriptorHandle<RWTexture2D<float4>>
 #define IMAGE_RW DescriptorHandle<RWTexture2D<float4>>
+#define VOLUME DescriptorHandle<Texture3D<float4>>
+#define VOLUME_OUT DescriptorHandle<RWTexture3D<float4>>
 #define ACCEL DescriptorHandle<RaytracingAccelerationStructure>
 
 struct Push { uint a, b, c, d; };
@@ -53,6 +55,8 @@ float2 size_of_texture(TEXTURE t) { uint w, h; t.GetDimensions(w, h); return flo
 #define tex_aniso(t, uv, dx, dy) (t).SampleGrad(s_aniso, (uv), (dx), (dy))
 #define tex_clamp(t, uv) (t).SampleLevel(s_clamp, (uv), 0.0f)
 #define tex_clamp_lod(t, uv, l) (t).SampleLevel(s_clamp, (uv), (l))
+#define volume_repeat(t, uvw) (t).SampleLevel(s_repeat, (uvw), 0.0f)
+#define volume_write(t, p, v) (t).Store(uint3(p), (v))
 #define tex_size(t) size_of_texture(t)
 
 uint atomic_add_at(uint* p, uint v) { uint before; InterlockedAdd(*p, v, before); return before; }

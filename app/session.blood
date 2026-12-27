@@ -45,9 +45,9 @@ pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Moti
 }
 
 /// What `set` and `list` can name.
-const FIELDS: [str; 27] = [
+const FIELDS: [str; 35] = [
     "eye.x", "eye.y", "eye.z", "yaw", "pitch", "fov",
-    "sun.height", "sun.heading", "sun.strength", "haze", "night", "lamps", "warmth", "fog", "wet", "bloom",
+    "sun.height", "sun.heading", "sun.strength", "haze", "clouds", "wind", "wind.heading", "night", "moon", "moon.height", "moon.heading", "moon.strength", "stars", "lamps", "warmth", "fog", "wet", "bloom",
     "exposure", "exposure.fixed", "contrast", "saturation", "local", "speed", "tune0", "tune1", "tune2", "tune3", "average",
 ]
 
@@ -66,6 +66,14 @@ priv fn Session.get(s: Session, name: str) -> Option<f32> {
         "sun.strength" => .Some(l.sun)
         "haze" => .Some(l.haze)
         "night" => .Some(l.night)
+        "clouds" => .Some(l.clouds)
+        "wind" => .Some(l.wind)
+        "wind.heading" => .Some(l.wind_heading / RADIANS)
+        "moon" => .Some(l.moon)
+        "moon.height" => .Some(l.moon_height / RADIANS)
+        "moon.heading" => .Some(l.moon_heading / RADIANS)
+        "moon.strength" => .Some(l.moon_strength)
+        "stars" => .Some(l.stars)
         "lamps" => .Some(l.emission)
         "warmth" => .Some(l.warmth)
         "fog" => .Some(l.fog)
@@ -99,6 +107,14 @@ priv fn Session.put(mut s: Session, name: str, v: f32) {
         "sun.strength" => { s.r.look.sun = std.f32.max(v, 0.0) }
         "haze" => { s.r.look.haze = std.f32.max(v, 0.0) }
         "night" => { s.r.look.night = std.f32.max(v, 0.0) }
+        "clouds" => { s.r.look.clouds = std.f32.clamp(v, 0.0, 1.0) }
+        "wind" => { s.r.look.wind = std.f32.clamp(v, 0.0, 100.0) }
+        "wind.heading" => { s.r.look.wind_heading = v * RADIANS }
+        "moon" => { s.r.look.moon = std.f32.clamp(v, 0.0, 1.0) }
+        "moon.height" => { s.r.look.moon_height = v * RADIANS }
+        "moon.heading" => { s.r.look.moon_heading = v * RADIANS }
+        "moon.strength" => { s.r.look.moon_strength = std.f32.max(v, 0.0) }
+        "stars" => { s.r.look.stars = std.f32.max(v, 0.0) }
         "lamps" => { s.r.look.emission = std.f32.max(v, 0.0) }
         "warmth" => { s.r.look.warmth = std.f32.clamp(v, 0.0, 1.0) }
         "fog" => { s.r.look.fog = std.f32.max(v, 0.0) }

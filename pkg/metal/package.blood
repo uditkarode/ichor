@@ -31,7 +31,7 @@ Package {
             "setDisplaySyncEnabled:", "setDrawableSize:", "setEndOfEncoderSampleIndex:", "setExposureTexture:", "setFence:", "setFramebufferOnly:",
             "setGeometryDescriptors:", "setIndexBuffer:", "setIndexBufferOffset:", "setIndexType:", "setInitialCapacity:", "setInputHeight:",
             "setInputWidth:", "setInstanceCount:", "setInstanceDescriptorBuffer:", "setInstancedAccelerationStructures:", "setJitterOffsetX:",
-            "setJitterOffsetY:", "setLabel:", "setLanguageVersion:", "setLayer:", "setMathMode:", "setMaximumDrawableCount:", "setMipmapLevelCount:",
+            "setJitterOffsetY:", "setLabel:", "setLanguageVersion:", "setLayer:", "setMathMode:", "setMaximumDrawableCount:", "setMipmapLevelCount:", "setTextureType:", "setDepth:",
             "setMotionTexture:", "setMotionTextureFormat:", "setMotionVectorScaleX:", "setMotionVectorScaleY:", "setNormalTexture:",
             "setNormalTextureFormat:", "setOpaque:", "dispatchThreadgroupsWithIndirectBuffer:indirectBufferOffset:threadsPerThreadgroup:", "setTransformationMatrixBuffer:", "setTransformationMatrixBufferOffset:", "setOutputHeight:", "setOutputTexture:", "setOutputTextureFormat:", "setOutputWidth:",
             "setPixelFormat:", "setReleasedWhenClosed:", "setRequiresSynchronousInitialization:", "setRoughnessTexture:",

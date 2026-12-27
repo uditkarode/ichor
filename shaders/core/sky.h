@@ -79,13 +79,3 @@ float3 scatter_air(FRAME, float3 origin, float3 dir, float3 sun, float t_max, in
 
 float2 sky_uv(float3 d) { return direction_octahedron(d.xzy) * 0.5f + 0.5f; }
 float3 sky_direction(float2 uv) { return octahedron_direction(uv * 2.0f - 1.0f).xzy; }
-
-// The sky without the sun's disk.
-float3 sky_radiance(FRAME, float3 d) { return tex_clamp(F.sky, sky_uv(d)).rgb; }
-float3 sun_disk(FRAME, float3 d) {
-    float c = dot(d, F.sun_direction), edge = cos(SUN_RADIUS);
-    if (c < edge) return float3(0.0f);
-    // Limb darkening.
-    float r = saturate((1.0f - c) / (1.0f - edge));
-    return F.sun_illuminance / (PI * SUN_RADIUS * SUN_RADIUS) * (1.0f - 0.6f * (1.0f - sqrt(1.0f - r)));
-}
