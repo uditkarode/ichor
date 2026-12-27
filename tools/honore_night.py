@@ -68,7 +68,7 @@ MATERIALS = {
     "uplight": {"color": (0.35, 0.35, 0.35), "glow": glow(2800, 90000), "shines": "night"},
     "menu_case": {"color": (0.7, 0.68, 0.6), "rough": 0.3, "maps": {"color": "menu_case", "glow": "menu_case_lit"}, "glow": glow(3000, 50), "shines": "night"},
     "neon_red": {"color": (0.55, 0.35, 0.33), "rough": 0.2, "glow": glow((3.2, 0.10, 0.09), 2200), "shines": "night"},
-    "candle_glass": {"color": (0.30, 0.13, 0.05), "rough": 0.12, "glow": glow(1900, 260), "maps": {"glow": "candle_glow"}, "size": 0.1, "shines": "night"},
+    "candle_glass": {"color": (0.30, 0.13, 0.05), "rough": 0.12, "glow": glow(1900, 95), "maps": {"glow": "candle_glow"}, "size": 0.1, "shines": "night"},
     "flame": {"color": (0.8, 0.7, 0.5), "glow": glow(1950, 7000), "shines": "night"},
     # The street.
     "lantern_glass": {"color": (0.45, 0.46, 0.44), "rough": 0.12, "glow": glow(3200, 18000), "maps": {"glow": "lantern_glow"}, "shines": "night"},
@@ -79,9 +79,9 @@ MATERIALS = {
 # Materials of tools/honore_textures.py that shine at night as well, and those that are signs and dim themselves.
 AT_NIGHT = {
     "bus_glass": {"glow": glow((1, 1, 1), 260), "maps": {"glow": "bus_inside"}, "shines": "night"},
-    "poster_food": {"glow": glow((1, 0.94, 0.84), 45), "shines": "night"},
-    "poster_care": {"glow": glow((1, 1, 1), 55), "shines": "night"},
-    "sign": {"glow": glow((1, 1, 1), 90), "shines": "night"},
+    "poster_food": {"glow": glow((1, 0.94, 0.84), 24), "shines": "night"},
+    "poster_care": {"glow": glow((1, 1, 1), 36), "shines": "night"},
+    "sign": {"glow": glow((1, 1, 1), 34), "shines": "night"},
     "bright": {"shines": "dims"},
     "cross": {"shines": "dims"},
     "word_white": {"shines": "dims"},
