@@ -344,29 +344,31 @@ def plain_house(b, f, length, floors, rng, stone="stone_far", height=3.2, bay_wi
         b.box(stone, f, (a - 0.01, a + 0.01), (0, top), (-depth, 0), skip=side)
 
 
-def arcade_house(b, origin, heading, length, size=1.0, width=3.1, depth=9.0, glass=False):
+def arcade_house(b, origin, heading, length, size=1.0, width=3.1, depth=9.0, glass=False, open_=0.3226, rise=None, stone="stone_sun"):
     """A long house with arches, whose front runs from `origin` along `heading`, clockwise from the street, with the house
     on the right. It is only mirrored, by panes that look along it, so its openings are flat and still show from the side.
-    `glass` is as for `plain_house`."""
+    `open_` is half the width of an arch as a share of its bay, `rise` its height above the piers, and `glass` is as for
+    `plain_house`."""
     whole, b = b, Bag()
     f = Frame((0, 0, 0), (0, 0, -1), (-1, 0, 0))
     length /= size
     n = int(length / width)
     width = length / n
-    r, half, top = 0.3226 * width, 0.187 * width, 5.1
-    spring = top - 0.55 - r
+    r, half, top = open_ * width, 0.187 * width, 5.1
+    rise = rise or r
+    spring = top - 0.55 - rise
     for k in range(n):
         a0, a1 = k * width, (k + 1) * width
         mid = (a0 + a1) / 2
         t = np.linspace(np.pi, 0, 13)
-        x, y = mid + r * np.cos(t), spring + r * np.sin(t)
+        x, y = mid + r * np.cos(t), spring + rise * np.sin(t)
         for x0, x1 in ((a0, mid - r), (mid + r, a1)):
             b.box("stone_sun", f, (x0, x1), (0, spring), (-0.03, 0), skip="ohH")
             b.quad("stone_sun", f.at(x0, spring), f.at(x1, spring), f.at(x1, top), f.at(x0, top))
             b.box("stone_sun", f, (x0, x1), (spring - 0.16, spring), (-0.5, 0.06), skip="o")
         for i in range(12):
             b.quad("stone_sun", f.at(x[i], y[i]), f.at(x[i + 1], y[i + 1]), f.at(x[i + 1], top), f.at(x[i], top))
-        b.box("dark", f, (mid - r, mid + r), (0, spring + r), (-0.08, -0.04), skip="aAhHo")
+        b.box("dark", f, (mid - r, mid + r), (0, spring + rise), (-0.08, -0.04), skip="aAhHo")
         holes = [(mid - half, mid + half, h0, h1) for h0, h1 in ((6.0, 8.75), (9.75, 12.0), (13.0, 14.7))]
         wall(b, f, (a0, a1), (top, 15.3), holes, material="stone_sun")
         for q in holes:
@@ -388,7 +390,7 @@ def arcade_house(b, origin, heading, length, size=1.0, width=3.1, depth=9.0, gla
     for a, side in ((0, "Ah"), (length, "ah")):
         b.box("stone_sun", f, (a - 0.01, a + 0.01), (0, 15.4), (-depth, 0), skip=side)
     b.box("stone_sun", f, along, (0, 15.4), (-depth, 0.1 - depth), skip="o")
-    whole.take(b, turn_y(heading), origin, size)
+    whole.take(b, turn_y(heading), origin, size, names={"stone_sun": stone})
 
 
 def end_house(b, rng):
@@ -454,10 +456,10 @@ def other_houses(b):
     side = Frame((2.45, 0, 14.0), CAFE.along, CAFE.out)
     right = lambda z, x: Frame((x, 0, z), (0, 0, -1), (-1, 0, 0))
     plain_house(b, right(-44.0, -0.42), 29.0, 6, rng, stone="stone_sun", height=3.4, glass=True)
-    # A sunny front for the shop windows that look this way.
-    start, end = np.array([193.6, 0, 132.3]), np.array([61.5, 0, 10.0])
+    # A sunny front for the shop windows that look this way. They see it from so far to the side that its bays have to be wide.
+    start, end = np.array([176.0, 0, 107.0]), np.array([35.6, 0, -1.9])
     way = unit(end - start)
-    arcade_house(b, start, np.degrees(np.arctan2(way[0], -way[2])) % 360, np.linalg.norm(end - start), width=6.8, depth=1.5)
+    arcade_house(b, start, np.degrees(np.arctan2(way[0], -way[2])) % 360, np.linalg.norm(end - start), size=0.8, width=11.5, depth=1.5, open_=0.41, rise=1.3, stone="stone_front")
     arcade_house(b, (-0.42, 0, -74.0), 0.0, 100.0, size=1.4, glass=True)
     # The upper floors of the houses next to the café, which the windows at the cut corner mirror: one with a dark roof, and a
     # higher one behind it. The shop at the corner looks at the sunny front through the gap below them.
