@@ -124,6 +124,9 @@ namespace ichor.scene
 /// A file with its buffers.
 priv struct Opened { g: GFile, files: Vec<std.bytes.Bytes>, dir: str }
 
+/// How rough varnish and gloss paint are that a brush has laid on wood.
+priv const VARNISH_ROUGHNESS: f32 = 0.07
+
 /// The least that the base color of leaves is scaled by.
 priv const DARKEST_LEAF: f32 = 0.22
 
@@ -197,6 +200,10 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
         }
     }
     out.emissive = out.emissive.scale(lamp_gain(m.name, out.emissive_texture != NO_TEXTURE))
+    if is_varnished(m.name) {
+        out.coat = 1.0
+        out.coat_roughness = VARNISH_ROUGHNESS
+    }
     if !spec_gloss {
         let p = m.metal_rough ?? GMetalRough {}
         out.flags |= MATERIAL_METAL_ROUGH

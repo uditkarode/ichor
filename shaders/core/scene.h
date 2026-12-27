@@ -171,7 +171,8 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     s.coat_roughness = m.coat_roughness;
     if (s.coat > 0.0f) {
         // Paint has no surface of its own below varnish of the same density, but flakes of metal still shine.
-        if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) s.f0 = mix(s.f0, base * spec.x, s.coat);
+        float3 below = (m.flags & MATERIAL_METAL_ROUGH) != 0u ? base * spec.x : s.f0 * smoothstep(0.06f, 0.2f, max3(s.f0));
+        s.f0 = mix(s.f0, below, s.coat);
         rough = max(rough, 0.25f);
     }
     s.roughness = clamp(rough, 0.03f, 1.0f);

@@ -109,7 +109,7 @@ KERNEL(primary) {
                 w.p = offset_origin(s.p, s.ng);
                 w.dir = pack_direction(coat_direction(s, r.dir, c.n, random2(rng)));
                 w.weight = mirrored / much;
-                w.tag = (F.frame & 0xffffu) | (uint(saturate(s.coat_roughness) * 255.0f) << 16) | PANE_SURFACE | (bent ? PANE_BENT : 0u);
+                w.tag = (F.frame & 0xffffu) | (uint(saturate(s.coat_roughness) * 255.0f) << 16) | PANE_SURFACE | PANE_COAT | (bent ? PANE_BENT : 0u);
                 w.instance = h.instance;
                 w.primitive = h.primitive;
                 w.bary = h.bary;
@@ -258,8 +258,18 @@ KERNEL_LINE(reflect_panes) {
         float3 sun, rest = explore(F, a.p, a.n, rng, sun);
         a.light = a.white * rest + a.sunny * sun;
     }
-    float3 light = finite_or_zero(tame(F, a.light * float3(w.weight)));
     uint2 to = index_pixel(F, at);
+    if (a.light_pdf > 0.0f && (w.tag & (PANE_SURFACE | PANE_COAT)) == PANE_SURFACE) {
+        // `lamps_in_mirror` finds the same lamps in another way, and each way counts by how likely it is.
+        Pixel x = F.pixels[at];
+        float3 v = normalize(F.camera_position - float3(x.p));
+        Brdf m = whole_brdf(x, v);
+        m.specular_chance = 1.0f;
+        float pdf;
+        brdf_eval_layer(m, v, dir, true, pdf);
+        a.light *= pdf / max(pdf + float(LIGHT_TRIES) * a.light_pdf * a.t * a.t / max(abs(dot(a.n, dir)), 1e-4f), 1e-9f);
+    }
+    float3 light = finite_or_zero(tame(F, a.light * float3(w.weight)));
     if (F.own_denoiser == 0u && rough < SHINE_ROUGHNESS) {
         tex_write(F.shine_out, to, float4(light, 1.0f));
         float2 motion = (w.tag & PANE_BENT) != 0u ? tex_read(F.motion, to).xy : mirrored_motion(F, to, w, sky, sky ? dir : a.p, sky ? dir : place_of_hit_before(F, h, a.p));

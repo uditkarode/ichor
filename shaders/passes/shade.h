@@ -8,6 +8,31 @@ float shade_share(FRAME, float3 sun) {
     return rest / (rest + bright);
 }
 
+// The light of lamps that a smooth surface mirrors. A single ray in the direction of its mirror image meets small lamps only
+// by chance, so this one aims at them.
+float3 lamps_in_mirror(FRAME, Pixel x, float3 v, INOUT(uint) rng) {
+    Brdf m = whole_brdf(x, v);
+    m.specular_chance = 1.0f;
+    float3 light = float3(0.0f), dir = v, ng = unpack_direction(x.ng);
+    float sum = 0.0f, far_ = 0.0f;
+    for (int i = 0; i < LIGHT_TRIES; i++) {
+        float chance, pdf;
+        Light l = F.lights[pick_light(F, random(rng), chance)];
+        LightSample s = light_from(F, l, light_point(l, random2(rng)) - float3(x.p), chance);
+        if (s.pdf <= 0.0f || dot(s.dir, ng) <= 0.0f) continue;
+        float3 f = brdf_eval_layer(m, v, s.dir, true, pdf);
+        float a = float(LIGHT_TRIES) * s.pdf;
+        float3 e = f * s.radiance / (a + pdf);
+        float w = luminance(e);
+        if (!(w > 0.0f)) continue;
+        sum += w;
+        if (random(rng) * sum < w) { light = e / w; dir = s.dir; far_ = s.distance; }
+    }
+    float keep = worth_a_ray(F, sum);
+    if (sum <= 0.0f || random(rng) > keep || !trace_open(F, offset_origin(x.p, ng), dir, far_ * 0.999f)) return float3(0.0f);
+    return tame(F, light * (sum / keep));
+}
+
 // Puts the light of a pixel together: what it gives off, the sun, and the paths.
 KERNEL(shade) {
     uint at = pixel_index(F, px);
@@ -20,6 +45,7 @@ KERNEL(shade) {
         float3 v = normalize(F.camera_position - float3(x.p)), light = max(unpack_signed_light(F.paths[at].color), float3(0.0f)), ng = unpack_direction(x.ng);
         Pixel y = F.surfaces[at];
         if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(F, x, v) / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(2.0f));
+        if (is_mirror(F, x) && F.light_count > 0u) light += lamps_in_mirror(F, x, v, rng);
         paths = light;
         float3 sun = sun_at(F, x.p);
         if (max3(sun) > 0.0f) {

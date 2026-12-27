@@ -16,6 +16,9 @@ fn is_ground(name: str) -> bool { has_word(name, ["cobble", "pavement", "curbsto
 /// Names that mean walls of stone, brick and plaster.
 fn is_wall(name: str) -> bool { !is_ground(name) && has_word(name, ["concrete", "plaster", "brick", "cornice", "limestone", "stucco", "edge_decals"]) }
 
+/// Names that mean wood under varnish or gloss paint.
+fn is_varnished(name: str) -> bool { has_word(name, ["wood_painted", "painted_wood", "wood_polished", "wood_brown", "bistro_main_door", "_doors"]) }
+
 /// Names that mean bulbs on strings.
 fn is_string_light(name: str) -> bool { has_word(name, ["stringlight"]) }
 

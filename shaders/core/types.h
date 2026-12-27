@@ -246,5 +246,7 @@ struct Found {
 struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint tag; uint instance, primitive; packed_float2 bary; };
 // It is of a surface, not of glass.
 #define PANE_SURFACE 0x1000000u
+// It is of the varnish on a surface, which has no part in `Pixel`.
+#define PANE_COAT 0x4000000u
 // Solid glass in front of it bends the ray.
 #define PANE_BENT 0x2000000u
