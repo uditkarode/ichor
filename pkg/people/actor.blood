@@ -186,6 +186,13 @@ pub fn Actor.to_world(a: Actor) -> math.Transform { math.Transform.from_rotation
 priv fn Actor.turn(a: Actor) -> math.Quat { math.Quat.from_rotation_y(std.f32.PI - a.now.heading) }
 priv fn Actor.origin(a: Actor) -> math.Vec3 { math.Vec3.new(a.now.at.x, a.base, a.now.at.z) }
 
+/// Where their feet came down in the last step of time.
+pub fn Actor.landings(a: Actor) -> Vec<math.Vec3> {
+    let out: Vec<math.Vec3> = []
+    for f in a.feet { if f.landed { out.push(math.Vec3.new(f.at.x, a.base + f.floor.at, f.at.z)) } }
+    out
+}
+
 /// Moves someone on by `dt` seconds and returns their pose. `eye` is the camera, and `ground` tells the height of the
 /// ground below a place.
 pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.Vec3 -> Option<f32>) -> Vec<ichor.scene.Pose> {

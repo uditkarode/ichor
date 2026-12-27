@@ -38,6 +38,8 @@ sit_chair_idle_neutral_01 sit_chair_idle_look_around sit_table_idle_neutral_01 s
 drink_idle wave_01""".split()] + ["m_cell_phone_talk_01"]
 
 HEAD_TEXTURE, BODY_TEXTURE = 2048, 1024
+# How often the triangles of the head and of the rest are split, for people who are near, farther away, and far.
+DETAILS = ((2, 1), (1, 0), (0, 0))
 # Bones whose skin may be bare. The rest of the body counts as clothes.
 BARE = ("Head", "Neck", "Hand", "Finger", "Forearm", "UpperArm", "Clavicle", "Calf", "Thigh", "Foot", "Spine2")
 FPS = 30
@@ -112,9 +114,10 @@ def to_dds(img, path, kind, srgb):
 
 
 def spread(img):
-    """Fills what cannot be seen with the color of what is next to it, so that it does not bleed in at the edges."""
+    """Fills what cannot be seen, or was left without paint, with the color of what is next to it."""
     a = np.asarray(img)
-    near = ndimage.distance_transform_edt(a[..., 3] < 64, return_distances=False, return_indices=True)
+    bare = ndimage.binary_dilation(ndimage.binary_opening(a[..., :3].max(2) < 10, iterations=2), iterations=6)
+    near = ndimage.distance_transform_edt((a[..., 3] < 64) | bare, return_distances=False, return_indices=True)
     return Image.fromarray(np.dstack([a[near[0], near[1], :3], a[..., 3]]))
 
 
@@ -132,6 +135,43 @@ def skin_mask(img, tone, allowed, face):
     m = ((off < 0.3) & (ratio > 0.3) & (ratio < 2.6)) | ((off < 0.75) & (ratio > 0.2) & (face > 0.5))
     m = ndimage.median_filter(m.astype(np.float32), 7) * allowed
     return np.clip(ndimage.gaussian_filter(m, 2.0), 0, 1)
+
+
+def hanging(pos, uv, faces, size):
+    """Which way hair that hangs down would run in the texture, as `strands` gives it, and where the texture is in use."""
+    out = [Image.new("F", (size, size), 0.0) for _ in range(3)]
+    pens = [ImageDraw.Draw(o) for o in out]
+    for f in faces:
+        e1, e2, d1, d2 = pos[f[1]] - pos[f[0]], pos[f[2]] - pos[f[0]], uv[f[1]] - uv[f[0]], uv[f[2]] - uv[f[0]]
+        g = np.array([[e1 @ e1, e1 @ e2], [e1 @ e2, e2 @ e2]])
+        if np.linalg.det(g) < 1e-16:
+            continue
+        a, b = np.linalg.solve(g, [-e1[1], -e2[1]])
+        x, y = a * d1 + b * d2
+        angle = 2.0 * np.arctan2(y, x)
+        for pen, v in zip(pens, (np.cos(angle), np.sin(angle), 1.0)):
+            pen.polygon([tuple(uv[c] * size) for c in f], fill=float(v), outline=float(v))
+    c, s, used = (np.asarray(o) for o in out)
+    near = np.maximum(ndimage.gaussian_filter(used, size / 128), 1e-3)
+    return ndimage.gaussian_filter(c, size / 128) / near, ndimage.gaussian_filter(s, size / 128) / near, ndimage.grey_erosion(used, 7)
+
+
+def strands(img, hair, hangs, everywhere=False):
+    """Which way hair runs in a texture, as the cosine and sine of twice the angle, out of how its brightness changes. Where
+    that says little, it is the way that hair hangs."""
+    seen = hair * hangs[2]
+    near = np.maximum(ndimage.gaussian_filter(seen, 14.0), 1e-3)
+    lum = np.log(linear(img).mean(2) + 0.01)
+    lum = lum - ndimage.gaussian_filter(lum, 6.0)
+    y, x = ndimage.gaussian_filter1d(lum, 1.0, axis=0, order=1), ndimage.gaussian_filter1d(lum, 1.0, axis=1, order=1)
+    xx, yy, xy = (ndimage.gaussian_filter(a * seen, 14.0) / near for a in (x * x, y * y, x * y))
+    # Brightness changes across hair, so hair runs at a right angle to that.
+    c, s, both = yy - xx, -2.0 * xy, xx + yy + 1e-6
+    sure = (c * c + s * s) / (both * both) * np.minimum(both / 0.004, 1.0)
+    c, s = c / both * sure + hangs[0] * 0.25, s / both * sure + hangs[1] * 0.25
+    size = np.maximum(np.sqrt(c * c + s * s), 1e-6)
+    out = np.dstack([c / size, s / size, np.zeros_like(c)]) * (1.0 if everywhere else hair[..., None])
+    return Image.fromarray(((np.clip(out, -1, 1) * 0.5 + 0.5) * 255 + 0.5).astype(np.uint8))
 
 
 # --- Meshes
@@ -298,7 +338,7 @@ def person(name, files):
     spots = np.clip((uv[on_cheeks] * [head_color.width, head_color.height]).astype(int), 0, head_color.width - 1)
     tone = np.median(lin[spots[:, 1], spots[:, 0]], axis=0)
 
-    g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []}], "extensionsUsed": ["MSFT_texture_dds"]}
+    g.g |= {"materials": [], "textures": [], "images": [], "meshes": [{"primitives": []} for _ in DETAILS], "extensionsUsed": ["MSFT_texture_dds", "MSFT_lod"]}
 
     def texture(img, label, kind, srgb):
         to_dds(img, to / f"{label}.dds", kind, srgb)
@@ -320,6 +360,9 @@ def person(name, files):
         textures = {}
         if holes:
             textures["base"] = texture(spread(color.convert("RGBA")).resize((size, size), Image.LANCZOS), label + "_color", "bc3", True)
+            solid = (np.asarray(color.convert("RGBA").getchannel("A").resize((size, size), Image.LANCZOS)) > 96).astype(np.float32)
+            filled = spread(color.convert("RGBA")).convert("RGB").resize((size, size), Image.LANCZOS)
+            textures["strands"] = texture(strands(filled, solid, hanging(pos, uv, picked, size), True), label + "_strands", "bc5", False)
         else:
             def region(bones):
                 drawn = Image.new("L", (size, size), 0)
@@ -338,6 +381,8 @@ def person(name, files):
             shine = shine.convert("L").resize((size, size), Image.LANCZOS) if shine is not None else Image.new("L", (size, size), 128)
             both = Image.merge("RGB", (shine, Image.fromarray((mask * 255).astype(np.uint8)), shine))
             textures["gloss"] = texture(both, label + "_gloss", "bc5", False)
+            if is_head:
+                textures["strands"] = texture(strands(rgb, 1.0 - mask, hanging(pos, uv, picked, size)), label + "_strands", "bc5", False)
 
         of_eyes = np.array([all(all_weights[index[c]][eyes].sum() > 0.6 for c in f) for f in picked])
         for part, chosen in (("hair" if holes else "head" if is_head else "body", ~of_eyes), ("eyes", of_eyes)):
@@ -348,11 +393,6 @@ def person(name, files):
             _, first, back = np.unique(key, axis=0, return_index=True, return_inverse=True)
             v = tuple(a[used][first] for a in flat)
             tris = back.ravel()[tris.ravel()].reshape(-1, 3)
-            for _ in range({"hair": 0, "head": 2}.get(part, 1)):
-                v, tris = smoothen(v, tris)
-            top = np.argsort(-v[3], 1)[:, :4]
-            w = np.take_along_axis(v[3], top, 1)
-            w /= np.maximum(w.sum(1, keepdims=True), 1e-9)
             made = {
                 "name": f"{name}_{part}",
                 "extras": {"layer": part},
@@ -360,33 +400,45 @@ def person(name, files):
             }
             if "normal" in textures and part != "eyes":
                 made["normalTexture"] = textures["normal"]
+            if "strands" in textures and part != "eyes":
+                made["extras"]["strands"] = textures["strands"]
             if "gloss" in textures:
                 made["extras"]["gloss"] = textures["gloss"]
             if part == "hair":
                 made |= {"alphaMode": "MASK", "doubleSided": True}
             g.g["materials"].append(made)
-            g.g["meshes"][0]["primitives"].append({
-                "attributes": {
-                    "POSITION": g.floats(v[0], "VEC3", {"min": v[0].min(0).tolist(), "max": v[0].max(0).tolist()}),
-                    "NORMAL": g.floats(v[1], "VEC3"),
-                    "TANGENT": g.floats(tangents(v[0], v[1], v[2], tris), "VEC4"),
-                    "TEXCOORD_0": g.floats(v[2], "VEC2"),
-                    "JOINTS_0": g.add(top.astype(np.uint16), "VEC4", 5123),
-                    "WEIGHTS_0": g.floats(w, "VEC4"),
-                },
-                "indices": g.add(tris.astype(np.uint32).ravel(), "SCALAR", 5125),
-                "material": len(g.g["materials"]) - 1,
-            })
+            plain = v, tris
+            for detail, (of_head, of_rest) in enumerate(DETAILS):
+                v, tris = plain
+                for _ in range(0 if part == "hair" else of_head if part == "head" else of_rest):
+                    v, tris = smoothen(v, tris)
+                top = np.argsort(-v[3], 1)[:, :4]
+                w = np.take_along_axis(v[3], top, 1)
+                w /= np.maximum(w.sum(1, keepdims=True), 1e-9)
+                g.g["meshes"][detail]["primitives"].append({
+                    "attributes": {
+                        "POSITION": g.floats(v[0], "VEC3", {"min": v[0].min(0).tolist(), "max": v[0].max(0).tolist()}),
+                        "NORMAL": g.floats(v[1], "VEC3"),
+                        "TANGENT": g.floats(tangents(v[0], v[1], v[2], tris), "VEC4"),
+                        "TEXCOORD_0": g.floats(v[2], "VEC2"),
+                        "JOINTS_0": g.add(top.astype(np.uint16), "VEC4", 5123),
+                        "WEIGHTS_0": g.floats(w, "VEC4"),
+                    },
+                    "indices": g.add(tris.astype(np.uint32).ravel(), "SCALAR", 5125),
+                    "material": len(g.g["materials"]) - 1,
+                })
 
     inverse = np.tile(np.eye(4, dtype=np.float64), (len(nodes), 1, 1))
     for c in mesh.skin_deformers[0].clusters:
         m = c.geometry_to_bone
         inverse[where[c.bone_node.name]] = to_geometry @ np.array([(*vec(m.c0), 0), (*vec(m.c1), 0), (*vec(m.c2), 0), (*vec(m.c3), 1)])
     g.g["skins"] = [{"joints": list(range(len(nodes))), "inverseBindMatrices": g.floats(inverse.reshape(-1, 16), "MAT4")}]
-    g.g["nodes"].append({"name": name, "mesh": 0, "skin": 0})
-    g.g["scenes"], g.g["scene"] = [{"nodes": [0, len(nodes)]}], 0
+    first = len(nodes)
+    g.g["nodes"].append({"name": name, "mesh": 0, "skin": 0, "extensions": {"MSFT_lod": {"ids": [first + d for d in range(1, len(DETAILS))]}}})
+    g.g["nodes"] += [{"name": f"{name}_{d}", "mesh": d, "skin": 0} for d in range(1, len(DETAILS))]
+    g.g["scenes"], g.g["scene"] = [{"nodes": [0, first]}], 0
     g.save(to / f"{name}.gltf")
-    made = sum(g.g["accessors"][p["indices"]]["count"] // 3 for p in g.g["meshes"][0]["primitives"])
+    made = [sum(g.g["accessors"][p["indices"]]["count"] // 3 for p in m["primitives"]) for m in g.g["meshes"]]
     return f"{name}: {made} triangles, {[m['extras']['layer'] for m in g.g['materials']]}, height {pos[:, 1].max():.2f}, skin tone {np.round(tone, 2)}"
 
 

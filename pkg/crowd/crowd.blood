@@ -100,8 +100,20 @@ pub fn Crowd.new(s: ichor.scene.Scene, start: math.Vec3, walkers: [Walker], seed
 
 /// The same on ground that is known already.
 pub fn Crowd.on(move ground: Ground, start: math.Vec3, walkers: [Walker], seed: u32) -> Crowd {
-    let c = Crowd { ground: move ground, minds: [], start, search: Search.new(), dice: seed.wrapping_mul(2654435769).wrapping_add(1) }
-    if c.ground.spots.len() == 0 { return c }
+    let c = Crowd { ground: move ground, minds: [], start, search: Search.new(), dice: 0 }
+    c.restart(walkers, seed)
+    c
+}
+
+/// Begins again, as `Crowd.new` did with the same walkers and the same seed.
+pub fn Crowd.restart(mut c: Crowd, walkers: [Walker], seed: u32) {
+    c.minds = []
+    c.search = Search.new()
+    c.orders = []
+    c.busy = false
+    c.avoid_before = []
+    c.dice = seed.wrapping_mul(2654435769).wrapping_add(1)
+    if c.ground.spots.len() == 0 { return }
     let i: u64 = 0
     while i < walkers.len() {
         let at = c.free_spot()
@@ -132,7 +144,6 @@ pub fn Crowd.on(move ground: Ground, start: math.Vec3, walkers: [Walker], seed: 
             }
         }
     }
-    c
 }
 
 /// A spot near the start with nobody around it.

@@ -13,6 +13,8 @@ struct Surface {
     float3 tint;
     uint flags;
     uint light;
+    // Which way hair runs, or zero.
+    float3 strand;
 };
 
 float3 fresnel(float3 f0, float u) {

@@ -10,6 +10,9 @@ KERNEL_LINE(size_list) {
     F.lists[push.a].one = F.lists[push.a].also_one = 1u;
 }
 
+// Drops the last frame's surfaces, so that no pixel takes a path from there.
+KERNEL_LINE(forget_pixels) { F.pixels_before[px.x].t = -1.0f; }
+
 KERNEL(primary) {
     uint rng = random_seed(px, F.frame, 11u), at = pixel_index(F, px);
     Ray r;
@@ -51,11 +54,20 @@ KERNEL(primary) {
         }
         soak(F, s);
         found = true;
+        float3 seen = s.n, f0 = s.f0;
+        float rough = s.roughness;
+        bool hair = dot(s.strand, s.strand) > 0.0f;
+        if (hair) {
+            comb(F, s, -r.dir, rng);
+            seen = s.smooth_;
+            f0 = hair_f0(s.tint);
+            rough = 0.4f;
+        }
         float t = h.t + gone;
         x.p = s.p;
         x.t = t;
         was = place_of_hit_before(F, h, s.p);
-        x.ng = pack_direction(s.ng);
+        x.ng = pack_direction(hair ? s.smooth_ : s.ng);
         x.n = pack_direction(s.n);
         float3 under = s.diffuse;
         if ((s.flags & MATERIAL_SKIN) != 0u) {
@@ -68,9 +80,9 @@ KERNEL(primary) {
         x.f0 = pack_color(s.f0, s.roughness);
         base += through * s.emissive;
         diffuse = s.diffuse;
-        specular = specular_albedo(s.f0, s.roughness, max(-dot(s.n, r.dir), 1e-3f));
-        n = s.n;
-        roughness = s.roughness;
+        specular = specular_albedo(f0, rough, max(-dot(seen, r.dir), 1e-3f));
+        n = seen;
+        roughness = rough;
         depth = F.near / max(t * dot(r.dir, F.camera_forward), F.near);
         if (s.light != NO_LIGHT) diffuse = specular = float3(1.0f);
         break;

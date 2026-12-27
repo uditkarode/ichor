@@ -27,8 +27,10 @@ pub struct Skeleton {
 }
 
 /// A mesh with a skeleton, to make figures from. `joints` and `weights` hold four bytes for each vertex.
-pub struct Rig { pub name: str, pub skeleton: Skeleton, pub parts: Vec<RigPart> }
-pub struct RigPart { pub mesh: u32, pub joints: Vec<u32>, pub weights: Vec<u32> }
+///
+/// Parts of detail 0 are for a figure that is near, and those of higher numbers for one farther away.
+pub struct Rig { pub name: str, pub skeleton: Skeleton, pub parts: Vec<RigPart>, pub details: u32 = 1 }
+pub struct RigPart { pub mesh: u32, pub detail: u32, pub joints: Vec<u32>, pub weights: Vec<u32> }
 
 /// A copy of a rig in the world.
 @derive(Copy) pub struct Figure {

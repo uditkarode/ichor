@@ -1,0 +1,357 @@
+/// The commands that a session takes: what they are for, their values, and an example of each. `help`, the checks of what
+/// comes in and the tools of `ichor mcp` all come from here.
+namespace ichor
+
+pub enum ArgKind { Number, Text, Choice { of: Vec<str> } }
+
+pub struct Arg {
+    pub name: str
+    pub kind: ArgKind
+    pub what: str
+    pub needed: bool = false
+}
+
+pub struct Command {
+    pub name: str
+    pub what: str
+    pub args: Vec<Arg> = []
+    /// What it takes without a name in front, like the ball in `throw ball`.
+    pub plain: Option<Arg> = .None
+    /// Whether it takes several of those.
+    pub many: bool = false
+    pub example: str
+}
+
+priv fn num(name: str, what: str) -> Arg { Arg { name: name.clone(), kind: .Number, what: what.clone() } }
+priv fn text(name: str, what: str) -> Arg { Arg { name: name.clone(), kind: .Text, what: what.clone() } }
+priv fn choice(name: str, of: [str], what: str) -> Arg { Arg { name: name.clone(), kind: .Choice { of: [x.clone() for x in of] }, what: what.clone() } }
+priv fn needed(move a: Arg) -> Arg {
+    a.needed = true
+    a
+}
+
+priv fn cmd(name: str, what: str, example: str, move args: Vec<Arg>) -> Command { Command { name: name.clone(), what: what.clone(), args, example: example.clone() } }
+priv fn takes(move c: Command, move plain: Arg, many: bool) -> Command {
+    c.plain = .Some(move plain)
+    c.many = many
+    c
+}
+
+priv fn picture_args() -> Vec<Arg> { [
+    text("out", "the PNG file to write")
+    num("wide", "the width of the saved picture in pixels, when it should be smaller than the display")
+] }
+
+/// What `set` can change, in words.
+priv fn field_what(name: str) -> str {
+    match name {
+        "eye.x" | "eye.y" | "eye.z" => "the camera's place in meters, y is up"
+        "yaw" => "where the camera looks, in degrees clockwise from north, which is -z"
+        "pitch" => "where the camera looks, in degrees above the horizon"
+        "fov" => "how much the camera takes in from top to bottom, in degrees"
+        "sun.height" => "the sun's degrees above the horizon, below zero at night"
+        "sun.heading" => "the sun's degrees clockwise from north"
+        "sun.strength" => "sunlight above the air, in 1000 lux"
+        "haze" => "dust in the air, 1 is a clear day"
+        "night" => "the light of a night sky"
+        "lamps" => "the strength of all lamps, 1 is as they were made"
+        "warmth" => "from 0 for lamps as they were made to 1 for the orange of old street lamps"
+        "fog" => "the share of light that a meter of fog scatters, 0.0003 is a clear day and 0.02 is thick"
+        "wet" => "how much it rained, from 0 to 1"
+        "bloom" => "the glow around bright things, from 0 to 1"
+        "exposure" => "brighter or darker, in stops"
+        "exposure.fixed" => "a fixed factor from light to picture, or 0 to follow the scene"
+        "contrast" => "1 is neutral"
+        "saturation" => "1 is neutral"
+        "local" => "how far bright and dark parts are exposed on their own, from 0 to 1"
+        "speed" => "the pace of the camera, in meters a second"
+        "average" => "1 adds frames up in the view average"
+        "double" => "1 makes up a picture between every two drawn ones"
+        "upscale" => "how many times wider the picture is than what is traced, from 1 to 3"
+        "budget" => "milliseconds that a frame may take the graphics card, which picks upscale, or 0"
+        _ => ""
+    }
+}
+
+pub fn commands() -> Vec<Command> { [
+    takes(cmd("help", "lists the commands, or explains one", "help throw", []), text("command", "the command to explain"), false)
+    cmd("state", "the size, the frame, the time, the graphics card's milliseconds for a frame, and a number for where all things are", "state", [])
+    cmd("list", "everything that set can change, with its value", "list", [])
+    cmd("set", "changes the camera, the light or the look", "set sun.height=5 sun.heading=120", [num(f, field_what(f)) for f in FIELDS])
+    cmd("undo", "takes back the last set, go, look or load, except for where things are", "undo", [])
+    cmd("go", "moves the camera, in meters", "go forward=3 right=-1", [num("forward", "along the view"), num("right", "to the right"), num("up", "straight up")])
+    cmd("look", "turns the camera by degrees, or to face a point of the world", "look x=-14 y=1.2 z=12", [
+        num("right", "degrees to the right"), num("up", "degrees up"), num("x", "of the point to face"), num("y", "of the point to face"), num("z", "of the point to face")
+    ])
+    takes(cmd("press", "holds keys down for a while, as someone at the window would", "press w shift seconds=1.5", [num("seconds", "how long, 0.25 by default")]), needed(choice("keys", KEYS, "one or more of w a s d e q, and shift to run")), true)
+    takes(cmd("throw", "throws a prop from the camera, or drops it at a point of the world", "throw crate speed=16 up=2", [
+        num("speed", "meters a second along the view, 12 by default"), num("up", "meters a second upwards on top of it")
+        num("x", "of the point to drop it at"), num("y", "of the point to drop it at"), num("z", "of the point to drop it at")
+    ]), text("prop", "ball, steel or crate"), false)
+    cmd("things", "the loose things nearest to the camera: where they are and how fast they go", "things count=5", [num("count", "how many, 10 by default")])
+    takes(cmd("push", "changes the speed of a loose thing at once, in meters a second", "push 114 y=3 x=2", [num("x", "east"), num("y", "up"), num("z", "south")]), needed(num("index", "the thing's index, as things, pick and find tell it")), false)
+    cmd("people", "everyone, with where they are and what they do, and the names of all clips", "people", [])
+    takes(cmd("person", "takes someone out of the crowd or off their chair and puts them somewhere, at first in front of the camera. After load and restart everyone is back where they began", "person 0 doing=phone", [
+        num("x", "of the place where they stand"), num("y", "the height of the ground, found by itself when it is left out"), num("z", "of the place where they stand")
+        num("heading", "where they look, in degrees clockwise from north"), choice("doing", [d.0.clone() for d in DOINGS], "what they do")
+        num("speed", "meters a second that they go straight ahead"), num("friend", "the index of the one they talk with"), text("clip", "one clip to play again and again, as people lists it"), num("time", "seconds into the clip")
+    ]), needed(num("index", "the person's index, as people tells it")), false)
+    cmd("pick", "what is at a point of the picture: its object and material, its place in the world, its distance, and whether it can move", "pick x=960 y=540", [
+        num("x", "pixels from the left, the middle by default"), num("y", "pixels from the top, the middle by default")
+        num("wide", "the width of the picture that x and y come from, when it was saved smaller than the display")
+    ])
+    cmd("find", "objects whose name or material has a word in it: where they are in the world and in the picture", "find name=vespa", [
+        needed(text("name", "the word, in small or large letters")), num("count", "how many at most, 10 by default")
+        num("wide", "the width of the picture that places in it are for, when it was saved smaller than the display")
+    ])
+    cmd("step", "draws frames one by one", "step frames=30", [num("frames", "how many, 1 by default"), num("seconds", "of world time for each, 1/60 by default")])
+    cmd("wait", "lets the world run on for some seconds of its own time", "wait seconds=2", [num("seconds", "how long, 1 by default")])
+    cmd("play", "lets time run by itself, also without a window", "play", [])
+    cmd("pause", "stops time", "pause", [])
+    cmd("shot", "saves the picture", "shot out=out/cafe.png", [
+        text("out", "the PNG file to write"), num("wide", "the width of the saved picture in pixels, when it should be smaller than the display")
+        choice("view", views(), "what to show: the picture, or something that it is made of"), num("frames", "frames to draw first")
+        num("between", "1 saves the picture that is made up before the last frame")
+    ])
+    cmd("shots", "saves pictures at random moments of the next seconds", "shots count=4 within=2 out=out/shots", [
+        num("count", "how many, 4 by default"), num("within", "seconds, 2 by default"), text("out", "the folder"), num("seed", "another number gives other moments")
+        num("wide", "the width of the saved pictures in pixels, when they should be smaller than the display")
+    ])
+    cmd("listen", "moves the world on and saves what is heard at the camera, with its loudness, the loudest sounds and the echo", "listen seconds=2 out=out/street.wav", [
+        num("seconds", "how long, 2 by default"), text("out", "the WAV file to write"), num("count", "how many of the loudest sounds to name, 8 by default")
+    ])
+    cmd("watch", "lets the world run and saves a picture whenever something happens: a loose thing starts or stops moving, or much of the picture changes", "watch within=5 change=0.1", [
+        num("within", "seconds to watch, 5 by default"), num("count", "pictures at most, 4 by default")
+        num("change", "the share of the picture that has to change, 0.1 by default, or 0 to leave this out")
+        choice("things", ["yes", "no"], "whether loose things count, yes by default"), text("out", "the folder")
+        num("wide", "the width of the saved pictures in pixels, when they should be smaller than the display")
+    ])
+    cmd("run", "runs a list of commands, one to a line, up to the first that fails. The same commands after the same restart or load give the same world", "run text=\"restart; throw ball; wait seconds=1; state\"", [
+        text("file", "a text file with the commands. Lines that begin with # are notes"), text("text", "the commands themselves, with a ; between them")
+    ])
+    cmd("save", "writes the camera, the look and where all things are to a file", "save file=out/before.json", [needed(text("file", "the file to write"))])
+    cmd("load", "goes back to what save wrote, in the same scene", "load file=out/before.json", [needed(text("file", "a file that save wrote"))])
+    cmd("restart", "puts everything back to how it was when the scene was loaded", "restart", [])
+    cmd("compare", "the difference between the picture and a slow exact one", "compare samples=200 out=out/compare.png", [
+        num("samples", "paths for each pixel of the exact image, 200 by default"), num("frames", "frames to draw first, 64 by default")
+        choice("what", ["picture", "input"], "the finished picture, or the light before the denoiser"), text("out", "a PNG file for the picture. The exact one and the difference are saved beside it")
+        num("fresh", "1 makes the exact image again")
+    ])
+    cmd("bench", "the milliseconds of each step of a frame", "bench frames=30", [num("frames", "to average, 60 by default")])
+    cmd("flicker", "how much a still picture changes from frame to frame, of 255", "flicker", [num("frames", "to average, 16 by default")])
+    cmd("reload", "reads the shaders again", "reload", [])
+    cmd("source", "writes all shaders of a frame into one file", "source language=slang out=out/all.slang", [
+        choice("language", ["metal", "slang"], "metal by default"), text("out", "the file to write")
+    ])
+    cmd("quit", "ends the engine", "quit", [])
+] }
+
+priv fn views() -> Vec<str> {
+    let out: Vec<str> = ["picture"]
+    for v in ichor.render.VIEWS { out.push(v.clone()) }
+    out
+}
+
+/// A command as it came in.
+pub struct Words { pub command: str, pub plain: Vec<str>, pub named: Vec<(str, str)> }
+
+/// Splits at spaces. What stands between double quotes stays together. There `\\n` is a new line, and a backslash keeps any
+/// other letter as it is.
+pub fn words_of(line: str) -> Words {
+    let w = Words { command: "", plain: [], named: [] }
+    let word = std.bytes.Bytes.new()
+    // Where the name ends, if there is one.
+    let name_end: Option<u64> = .None
+    let any = false
+    let quoted = false
+    let i: u64 = 0
+    while i <= line.len() {
+        let c: u8 = if i < line.len() { line.byte(i) } else { ' ' }
+        i += 1
+        if quoted && i <= line.len() {
+            if c == '"' { quoted = false } else if c == '\\' && i < line.len() {
+                word.push_byte(if line.byte(i) == 'n' { '\n' } else { line.byte(i) })
+                i += 1
+            } else { word.push_byte(c) }
+            continue
+        }
+        if c == '"' {
+            quoted = true
+            any = true
+        } else if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+            if any {
+                let all = std.text.from_utf8_lossy(word)
+                match name_end {
+                    .Some(at) => w.named.push((all[0..at].clone(), all[at..].clone()))
+                    .None => if w.command == "" { w.command = all } else { w.plain.push(all) }
+                }
+            }
+            word.clear()
+            name_end = .None
+            any = false
+        } else if c == '=' && name_end is .None && w.command != "" {
+            name_end = .Some(word.len())
+        } else {
+            word.push_byte(c)
+            any = true
+        }
+    }
+    w
+}
+
+/// The command as one line, which `words_of` takes apart again.
+pub fn Words.line(w: Words) -> str {
+    let out = w.command.clone()
+    for p in w.plain { out.push(" ${quote(p)}") }
+    for n in w.named { out.push(" ${n.0}=${quote(n.1)}") }
+    out
+}
+
+/// A word as `words_of` takes it apart again.
+pub fn quote(word: str) -> str {
+    let plain = word.len() > 0
+    for i in 0..word.len() { if holds_byte(" \t\r\n\"\\;", word.byte(i)) { plain = false } }
+    if plain { return word.clone() }
+    "\"${word.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "\\n")}\""
+}
+
+priv fn holds_byte(set: str, b: u8) -> bool {
+    for i in 0..set.len() { if set.byte(i) == b { return true } }
+    false
+}
+
+pub fn Words.text(w: Words, name: str) -> Option<str> {
+    for n in w.named { if n.0 == name { return .Some(n.1.clone()) } }
+    .None
+}
+
+pub fn number(name: str, text: str) -> f32 fails { Refused } {
+    let v = std.num.parse_f32(text) ?? std.f32.NAN
+    if v.is_nan() || v.abs() > 1.0e30 { fail Refused { why: "$name needs a number, and \"$text\" is none" } }
+    v
+}
+
+pub fn Words.number(w: Words, name: str, otherwise: f32) -> f32 fails { Refused } {
+    let .Some(t) = w.text(name) else { return otherwise }
+    number(name, t)?
+}
+
+/// A number that counts something.
+pub fn Words.count(w: Words, name: str, otherwise: u64, most: u64) -> u64 fails { Refused } {
+    let v = w.number(name, otherwise.to_f32())?
+    if v < 0.0 || v > most.to_f32() { fail Refused { why: "$name goes from 0 to $most" } }
+    v.to_u64()
+}
+
+pub fn holds(names: [str], name: str) -> bool {
+    for n in names { if n == name { return true } }
+    false
+}
+
+/// Whether a word is what an argument takes.
+priv fn Arg.check(a: Arg, value: str) fails { Refused } {
+    match a.kind {
+        .Number => { let _ = number(a.name, value)? }
+        .Text => {}
+        .Choice { of } => if !holds(of, value) { fail Refused { why: "${a.name} cannot be \"$value\"", valid: [x.clone() for x in of] } }
+    }
+}
+
+/// Finds the command and refuses what it does not take, so that a typo does not go unnoticed.
+pub fn check(w: Words, all: [Command]) -> u64 fails { Refused } {
+    let at: Option<u64> = .None
+    for i in 0..all.len() { if all[i].name == w.command { at = .Some(i) } }
+    let .Some(i) = at else { fail Refused { why: if w.command == "" { "a command is needed" } else { "there is no command \"${w.command}\"" }, valid: [c.name.clone() for c in all] } }
+    try { all[i].fits(w)? } catch { Refused { why, valid, .. } => fail Refused { why, valid, example: all[i].example.clone() } }
+    i
+}
+
+priv fn Command.fits(c: Command, w: Words) fails { Refused } {
+    let names: Vec<str> = [a.name.clone() for a in c.args]
+    for n in w.named {
+        let known = false
+        for a in c.args {
+            if a.name != n.0 { continue }
+            known = true
+            a.check(n.1)?
+        }
+        if !known { fail Refused { why: if names.len() == 0 { "${c.name} takes no values" } else { "${c.name} does not take ${n.0}" }, valid: names } }
+    }
+    for a in c.args { if a.needed && w.text(a.name) is .None { fail Refused { why: "${c.name} needs ${a.name}=, ${a.what}" } } }
+    match c.plain {
+        .Some(a) => {
+            if a.needed && w.plain.len() == 0 { fail Refused { why: "${c.name} needs ${a.what}" } }
+            if !c.many && w.plain.len() > 1 { fail Refused { why: "${c.name} takes one ${a.name}, and \"${w.plain[1]}\" is too much" } }
+            for p in w.plain { a.check(p)? }
+        }
+        .None => if w.plain.len() > 0 { fail Refused { why: "${c.name} does not take \"${w.plain[0]}\"${if names.len() > 0 { ". Values need their name in front" } else { "" }}", valid: names } }
+    }
+}
+
+/// The commands of a script with the number of the line that each is on. They end at a line's end or a `;`, and a line that
+/// begins with `#` is a note.
+pub fn script_of(text: str) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    let line: u64 = 0
+    for l in text.lines() {
+        line += 1
+        if l.trim().starts_with("#") { continue }
+        let from_: u64 = 0
+        let quoted = false
+        let i: u64 = 0
+        while i <= l.len() {
+            let c: u8 = if i < l.len() { l.byte(i) } else { ';' }
+            if quoted && c == '\\' { i += 1 } else if c == '"' { quoted = !quoted } else if c == ';' && (!quoted || i >= l.len()) {
+                let part = l[from_..std.num.min(i, l.len())].trim()
+                if part.len() > 0 { out.push((line, part.clone())) }
+                from_ = i + 1
+            }
+            i += 1
+        }
+    }
+    out
+}
+
+test "words keep what is quoted together" {
+    let w = words_of("shot out=\"my \\\"best\\\" picture.png\" wide=640  now")
+    assert w.command == "shot"
+    assert w.text("out") == .Some("my \"best\" picture.png")
+    assert w.text("wide") == .Some("640")
+    assert w.plain == ["now"]
+    assert words_of("  ").command == ""
+}
+
+test "a quoted word comes back" {
+    for x in ["plain", "two words", "a\"b\\c", "", "x;y", "two\nlines", "C:\\new"] { assert words_of("say value=${quote(x)}").text("value") == .Some(x.clone()) }
+}
+
+test "every example is a command that works" {
+    let all = commands()
+    for c in all {
+        let w = words_of(c.example)
+        assert w.command == c.name
+        let ok = try { let _ = check(w, all)?; true } catch { Refused { why, .. } => { std.test.fail_msg("${c.example}: $why"); false } }
+        assert ok
+    }
+}
+
+test "wrong commands are told apart" {
+    let all = commands()
+    let told: [(str, str); 7] = [
+        ("dance", "there is no command \"dance\""), ("step count=4", "step does not take count"), ("step 5", "step does not take \"5\". Values need their name in front")
+        ("push", "push needs the thing's index, as things, pick and find tell it"), ("push lamp", "index needs a number, and \"lamp\" is none")
+        ("shot view=blue", "view cannot be \"blue\""), ("save", "save needs file=, the file to write")
+    ]
+    for t in told {
+        let why = try { let _ = check(words_of(t.0), all)?; "nothing" } catch { Refused { why, .. } => why }
+        assert why == t.1
+    }
+}
+
+test "a script falls into its commands" {
+    let s = script_of("# a note\nrestart; throw ball\n\nshot out=\"a;b.png\"\n")
+    assert s.len() == 3
+    assert s[0].1 == "restart"
+    assert s[1].0 == 2 && s[1].1 == "throw ball"
+    assert s[2].0 == 4 && s[2].1 == "shot out=\"a;b.png\""
+}

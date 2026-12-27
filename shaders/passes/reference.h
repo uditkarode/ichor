@@ -53,7 +53,10 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
             continue;
         }
 
-        if (bounce == 0) soak(F, s);
+        if (bounce == 0) {
+            soak(F, s);
+            if (dot(s.strand, s.strand) > 0.0f) comb(F, s, v, rng);
+        }
         if (s.light != NO_LIGHT) {
             float w = 1.0f;
             if (chosen > 0.0f) {
@@ -64,6 +67,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
         }
 
         Brdf m = surface_brdf(s, v);
+        if ((s.flags & MATERIAL_HAIR) != 0u) s.ng = m.nd = s.smooth_;
         float glow = 0.0f;
         if (bounce == 0 && (s.flags & MATERIAL_SKIN) != 0u) {
             // One of the two layers, since each gets its light at a point of its own.

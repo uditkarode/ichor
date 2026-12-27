@@ -30,7 +30,10 @@ pub service Screen {
     fn input(w: Window) -> Vec<Input>
     /// Hides the pointer and keeps it in its place, so the mouse can turn a camera without end.
     fn grab_mouse(w: Window, yes: bool)
-    /// Shows a `BGRA8` texture of the size that the window was opened for. Waits for the screen when it is behind.
-    fn present(dev: Device, w: Window, t: Texture)
+    /// Shows a `BGRA8` texture of the size that the window was opened for, once the picture before it was there for
+    /// `hold` seconds. Waits for the screen when it is behind.
+    fn present(dev: Device, w: Window, t: Texture, hold: f64)
+    /// Pictures a second that the window's screen can show.
+    fn screen_rate(w: Window) -> f64
     fn close_window(w: Window)
 }

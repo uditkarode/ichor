@@ -1,24 +1,35 @@
-// Moves the vertices of figures to where their bones are, and keeps where they were for the motion on the image.
-KERNEL_LINE(bend_figures) {
-    Bent b = F.bent[px.x];
-    uint at = F.first_bent + px.x;
+// Moves the vertices of figures to where their bones are, and to where the bones were for the motion on the image.
+
+struct Turned { float3 p, n, t; };
+
+Turned bend(FRAME, Bent b, uint first_bone) {
     float3 p = F.positions[b.from_];
     Vertex v = F.vertices[b.from_];
     float3 n = unpack_direction(v.normal), t = unpack_direction(v.tangent & 0xfffeffffu);
-    float3 to = float3(0.0f), nn = float3(0.0f), tt = float3(0.0f);
+    Turned r;
+    r.p = r.n = r.t = float3(0.0f);
     float sum = 0.0f;
     for (uint k = 0u; k < 4u; k++) {
         float w = float((b.weights >> (k * 8u)) & 255u);
         if (w == 0.0f) continue;
-        Placement a = F.bones[b.first_bone + ((b.joints >> (k * 8u)) & 255u)];
+        Placement a = F.bones[first_bone + ((b.joints >> (k * 8u)) & 255u)];
         float3 x = a.x, y = a.y, z = a.z;
-        to += (x * p.x + y * p.y + z * p.z + float3(a.at)) * w;
-        nn += (x * n.x + y * n.y + z * n.z) * w;
-        tt += (x * t.x + y * t.y + z * t.z) * w;
+        r.p += (x * p.x + y * p.y + z * p.z + float3(a.at)) * w;
+        r.n += (x * n.x + y * n.y + z * n.z) * w;
+        r.t += (x * t.x + y * t.y + z * t.z) * w;
         sum += w;
     }
-    F.positions_before[px.x] = F.positions[at];
-    F.positions[at] = packed_float3(to / max(sum, 1.0f));
-    F.vertices[at].normal = pack_direction(normalize(nn));
-    F.vertices[at].tangent = (pack_direction(normalize(tt)) & 0xfffeffffu) | (v.tangent & 0x10000u);
+    r.p /= max(sum, 1.0f);
+    return r;
+}
+
+// `push.a` is the first vertex among those that bend.
+KERNEL_LINE(bend_figures) {
+    uint i = push.a + px.x, at = F.first_bent + i;
+    Bent b = F.bent[i];
+    Turned now = bend(F, b, b.first_bone), was = bend(F, b, b.first_bone + F.bone_count);
+    F.positions[at] = packed_float3(now.p);
+    F.positions_before[i] = packed_float3(was.p);
+    F.vertices[at].normal = pack_direction(normalize(now.n));
+    F.vertices[at].tangent = (pack_direction(normalize(now.t)) & 0xfffeffffu) | (F.vertices[b.from_].tangent & 0x10000u);
 }

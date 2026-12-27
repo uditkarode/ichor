@@ -138,9 +138,11 @@ pub fn Things.give(t: Things, mut s: ichor.scene.Scene, rig: u64) {
         s.rigs[rig].skeleton.inverse_bind.push(math.Transform.IDENTITY)
         for m in meshes {
             let count = s.meshes[m.to_u64()].vertices.to_u64()
-            s.rigs[rig].parts.push(ichor.scene.RigPart { mesh: m, joints: std.Vec.filled(count, bone), weights: std.Vec.filled(count, 255) })
+            for detail in 0..s.rigs[rig].details { s.rigs[rig].parts.push(ichor.scene.RigPart { mesh: m, detail, joints: std.Vec.filled(count, bone), weights: std.Vec.filled(count, 255) }) }
         }
     }
+    // The parts of one detail stay together, since a figure bends all vertices from its first part to its last one.
+    s.rigs[rig].parts.sort_by { a, b => a.detail.cmp(b.detail) }
 }
 
 test "a plate is closed and faces outward" {

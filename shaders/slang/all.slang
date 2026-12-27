@@ -12,6 +12,7 @@
 #include "core/gather.h"
 #include "core/weather.h"
 #include "core/skin.h"
+#include "core/hair.h"
 #include "core/reuse.h"
 #include "passes/sky.h"
 #include "passes/lights.h"
@@ -25,3 +26,4 @@
 #include "passes/fog.h"
 #include "passes/bloom.h"
 #include "passes/post.h"
+#include "passes/seek.h"

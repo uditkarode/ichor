@@ -67,6 +67,9 @@ priv const STEP_HEIGHT: f32 = 0.05
     /// The ground under the foot, above the ground that the clip stands on, and how much it rises to the toes.
     pub floor: Spring = Spring {}
     pub slope: Spring = Spring {}
+    /// Whether the foot is in the air, and whether it came down just now.
+    up: bool = false
+    pub landed: bool = false
 }
 
 pub fn Foot.steps(f: Foot) -> bool { f.step < 1.0 }
@@ -80,6 +83,8 @@ pub fn Foot.reset(mut f: Foot) { f = Foot { floor: f.floor, slope: f.slope } }
 /// Moves on by `dt`. `ball` is where the clip has the ball of the foot in the world, `low` whether it touches the ground
 /// there, and `free` whether the other foot carries weight, so that this one can step.
 pub fn Foot.go(mut f: Foot, ball: math.Vec3, heading: f32, low: bool, walks: bool, free: bool, dt: f32) {
+    f.landed = (low && f.up) || (f.steps() && f.step + dt / STEP_SECONDS >= 1.0)
+    f.up = !low
     if f.steps() {
         f.step = std.f32.min(f.step + dt / STEP_SECONDS, 1.0)
         let rest = 1.0 - soft(f.step)

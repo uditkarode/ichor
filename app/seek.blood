@@ -1,0 +1,192 @@
+/// Answers what is where: in the picture and in the world.
+namespace ichor
+
+priv fn put_place(mut j: std.json.Writer, at: math.Vec3) {
+    j.field_f64("x", round_to(at.x.to_f64(), 1000.0))
+    j.field_f64("y", round_to(at.y.to_f64(), 1000.0))
+    j.field_f64("z", round_to(at.z.to_f64(), 1000.0))
+}
+
+/// Pixels of the display for each pixel of a picture that was saved `wide` pixels wide.
+priv fn Session.scale_of(s: Session, w: Words) -> f32 fails { Refused } {
+    let wide = w.count("wide", 0, WIDEST)?
+    if wide == 0 || wide >= s.r.settings.width.to_u64() { 1.0 } else { s.r.settings.width.to_f32() / wide.to_f32() }
+}
+
+/// The loose thing that an instance belongs to.
+priv fn Session.thing_of(s: Session, instance: u64) -> Option<u64> {
+    let first = s.r.world.first_mover.to_u64()
+    if instance < first { .None } else { s.motion.body_of(instance - first) }
+}
+
+/// What is at a point of the picture as it was drawn last.
+fn Session.pick(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+    if s.frames == 0 { s.advance(1.0 / 60.0)? }
+    let scale = s.scale_of(w)?
+    let width = s.r.settings.width.to_f32()
+    let height = s.r.settings.height.to_f32()
+    let x = w.number("x", width * 0.5 / scale)?
+    let y = w.number("y", height * 0.5 / scale)?
+    if x < 0.0 || y < 0.0 || x * scale >= width || y * scale >= height {
+        fail Refused { why: "the picture goes from 0 to ${(width / scale).to_u64()} in x and from 0 to ${(height / scale).to_u64()} in y" }
+    }
+    let f = s.r.pick((x + 0.5) * scale, (y + 0.5) * scale)?
+    let names = s.r.world.names
+    if f.pane is .Some(p) { j.field_str("through_glass", names.materials[names.material[p].to_u64()]) }
+    if f.distance < 0.0 {
+        j.field_str("what", "sky")
+        return
+    }
+    let object = names.object[f.instance].to_u64()
+    j.field_str("what", "object")
+    j.field_str("object", names.objects[object].name)
+    j.field_u64("object_index", object)
+    j.field_str("material", names.materials[names.material[f.instance].to_u64()])
+    put_place(mut j, f.at)
+    j.field_f64("distance", round_to(f.distance.to_f64(), 1000.0))
+    j.key("normal")
+    j.begin_array()
+    for v in [f.normal.x, f.normal.y, f.normal.z] { j.f64(round_to(v.to_f64(), 1000.0)) }
+    j.end_array()
+    let thing = s.thing_of(f.instance)
+    j.field_bool("can_move", thing is .Some(_))
+    if thing is .Some(t) { j.field_u64("thing", t) }
+}
+
+/// What `find` gathers about an object. `across` and `down` add up where its points are in the picture. `middle` is
+/// the one to aim at: near their mean, and with others of them all around it.
+priv struct Match {
+    object: u64
+    materials: Vec<u64>
+    box_: math.Aabb
+    thing: Option<u64>
+    points: u64 = 0
+    across: f32 = 0.0
+    down: f32 = 0.0
+    middle: u64 = 0
+    around: u64 = 0
+    off: f32 = 1.0e30
+}
+
+/// How many of the eight points around one belong to the same.
+priv fn neighbors(owner: [u64], row: u64, i: u64) -> u64 {
+    let n: u64 = 0
+    let x = i % row
+    let y = i / row
+    for v in std.num.max(y, 1) - 1..std.num.min(y + 2, owner.len() / row) {
+        for u in std.num.max(x, 1) - 1..std.num.min(x + 2, row) { if (u != x || v != y) && owner[v * row + u] == owner[i] { n += 1 } }
+    }
+    n
+}
+
+fn Session.find(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+    if s.frames == 0 { s.advance(1.0 / 60.0)? }
+    let scale = s.scale_of(w)?
+    let word = std.text.ascii_lower_str(w.text("name") ?? "")
+    if word == "" { fail Refused { why: "name needs a word", example: "find name=table" } }
+    let names = s.r.world.names
+    let by_name: Vec<bool> = [std.text.ascii_lower_str(o.name).contains(word) for o in names.objects]
+    let by_material: Vec<bool> = [std.text.ascii_lower_str(m).contains(word) for m in names.materials]
+    // A thing that moves counts as a whole. Scenery is often merged into large objects, of which only the parts that match count.
+    let whole: Vec<bool> = std.Vec.filled(names.objects.len(), false)
+    for i in 0..names.object.len() {
+        let o = names.object[i].to_u64()
+        if by_name[o] || (names.objects[o].moves && by_material[names.material[i].to_u64()]) { whole[o] = true }
+    }
+    let hits: Vec<bool> = [whole[names.object[i].to_u64()] || by_material[names.material[i].to_u64()] for i in 0..names.object.len()]
+
+    let slot: Vec<Option<u64>> = [.None for _ in 0..names.objects.len()]
+    let found: Vec<Match> = []
+    for i in 0..names.object.len() {
+        if !hits[i] { continue }
+        let o = names.object[i].to_u64()
+        let m = names.material[i].to_u64()
+        match slot[o] {
+            .Some(k) => {
+                let b = names.bounds[i]
+                found[k].box_ = found[k].box_.expand(b.min).expand(b.max)
+                if !found[k].materials.contains(m) { found[k].materials.push(m) }
+            }
+            .None => {
+                slot[o] = .Some(found.len())
+                found.push(Match { object: o, materials: [m], box_: names.bounds[i], thing: s.thing_of(i) })
+            }
+        }
+    }
+
+    let points = s.r.survey()?
+    let row = ichor.render.FOUND_ACROSS.to_u64()
+    let owner: Vec<u64> = std.Vec.filled(points.len(), found.len())
+    for i in 0..points.len() {
+        if points[i].distance < 0.0 || !hits[points[i].instance] { continue }
+        let .Some(k) = slot[s.r.world.names.object[points[i].instance].to_u64()] else { continue }
+        owner[i] = k
+        found[k].points += 1
+        found[k].across += (i % row).to_f32()
+        found[k].down += (i / row).to_f32()
+    }
+    for i in 0..owner.len() {
+        let k = owner[i]
+        if k == found.len() { continue }
+        let n = found[k].points.to_f32()
+        let around = neighbors(owner, row, i)
+        let x = (i % row).to_f32() - found[k].across / n
+        let y = (i / row).to_f32() - found[k].down / n
+        if around > found[k].around || (around == found[k].around && x * x + y * y < found[k].off) {
+            found[k].around = around
+            found[k].off = x * x + y * y
+            found[k].middle = i
+        }
+    }
+
+    // Loose things have moved since the scene was loaded, and props that nobody threw are nowhere.
+    let eye = s.r.camera.eye
+    let places: Map<u64, math.Vec3> = Map.new()
+    for t in s.motion.look(eye)? { places.insert(t.index, t.at) }
+    let shown: Vec<(Match, math.Vec3)> = []
+    for m in move found {
+        let at = m.box_.center()
+        if m.thing is .Some(t) {
+            let .Some(p) = places.get_view(t) else { continue }
+            at = p.to_owned()
+        }
+        shown.push((move m, at))
+    }
+    shown.sort_by { a, b =>
+        if a.0.points != b.0.points { if a.0.points > b.0.points { Ordering.Less } else { Ordering.Greater } }
+        else if a.1.distance(eye) < b.1.distance(eye) { Ordering.Less } else { Ordering.Greater }
+    }
+
+    let names = s.r.world.names
+    j.field_u64("total", shown.len())
+    j.key("found")
+    j.begin_array()
+    for f in shown[0..std.num.min(w.count("count", 10, 100000)?, shown.len())] {
+        let m = f.0
+        j.begin_object()
+        j.field_str("object", names.objects[m.object].name)
+        j.field_u64("object_index", m.object)
+        put_names(mut j, "materials", [names.materials[k].clone() for k in m.materials[0..std.num.min(m.materials.len(), 4)]])
+        put_place(mut j, f.1)
+        let size = m.box_.max.sub(m.box_.min)
+        j.field_f64("size", round_to(std.f32.max(std.f32.max(size.x, size.y), size.z).to_f64(), 100.0))
+        j.field_f64("distance", round_to(f.1.distance(eye).to_f64(), 100.0))
+        j.field_bool("can_move", m.thing is .Some(_))
+        if m.thing is .Some(t) { j.field_u64("thing", t) }
+        j.field_bool("in_picture", m.points > 0)
+        if m.points > 0 {
+            j.field_f64("share", round_to(m.points.to_f64() / points.len().to_f64(), 100000.0))
+            j.field_u64("picture_x", (((m.middle % row).to_f32() + 0.5) * s.r.settings.width.to_f32() / ichor.render.FOUND_ACROSS.to_f32() / scale).to_u64())
+            j.field_u64("picture_y", (((m.middle / row).to_f32() + 0.5) * s.r.settings.height.to_f32() / ichor.render.FOUND_DOWN.to_f32() / scale).to_u64())
+        }
+        j.end_object()
+    }
+    j.end_array()
+}
+
+test "neighbors stop at the border" {
+    let owner: [u64; 9] = [1, 1, 0, 1, 1, 0, 1, 0, 0]
+    assert neighbors(owner, 3, 4) == 4
+    assert neighbors(owner, 3, 0) == 3
+    assert neighbors(owner, 3, 8) == 2
+}

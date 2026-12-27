@@ -156,6 +156,24 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         if (m.emissive_texture != NO_TEXTURE) s.emissive *= texture_rgb(F, m.emissive_texture, at);
         s.light = i.first_light + h.primitive;
     }
+    s.strand = float3(0.0f);
+    if (m.strand_texture != NO_TEXTURE && fp.width == 0.0f && skin < 0.5f) {
+        float2 x = texture_rgb(F, m.strand_texture, at).xy * 2.0f - 1.0f;
+        float clear_ = length(x);
+        if (clear_ > 0.2f) {
+            float turn = 0.5f * atan2(x.y, x.x), cu = cos(turn), cv = sin(turn);
+            float3 along = (e1 * (cu * du2.y - cv * du2.x) + e2 * (cv * du1.x - cu * du1.y)) * (du1.x * du2.y - du1.y * du2.x < 0.0f ? -1.0f : 1.0f);
+            float far_ = length(along);
+            // Most hair hangs, so the lower end is the tip.
+            if (far_ > 1e-12f) s.strand = along * ((along.y > 0.0f ? -1.0f : 1.0f) / far_);
+            // Strands lie at slightly different angles, and those that differ in color differ in that too.
+            Texels wide = at;
+            wide.dx = at.dx * 6.0f + float2(0.004f, 0.0f);
+            wide.dy = at.dy * 6.0f + float2(0.0f, 0.004f);
+            float apart = log2((luminance(texture_rgb(F, m.base_texture, at)) + 0.004f) / (luminance(texture_rgb(F, m.base_texture, wide)) + 0.004f));
+            s.strand = normalize(s.strand + s.smooth_ * clamp(apart * 0.25f, -0.3f, 0.3f));
+        }
+    }
     s.transmission = m.transmission;
     s.tint = base;
     s.flags = m.flags | (skin > 0.5f ? MATERIAL_SKIN : 0u);
