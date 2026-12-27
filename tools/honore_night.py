@@ -77,9 +77,9 @@ AT_NIGHT = {
     "bus_lamps": {"shines": "dims"},
 }
 
-# Things of assets/props that shine at night, for `Scene.prop`: phones, and the heaters with their lamps.
+# Things of assets/props that shine at night, for `Scene.prop`: phones, and the fire of the heaters.
 PHONE = {"Wallpaper": {"glow": glow(7500, 130), "shines": "night"}}
-HEATER = {"heater_burner_grid": {"glow": glow(1180, 190), "shines": "night"}, "lamp_arm_opal": {"glow": glow(2700, 1100), "shines": "night"}}
+HEATER = {"heater_burner_grid": {"glow": glow(1180, 190), "shines": "night"}}
 
 # How many of the homes and of the shops have light, and how bright white is in each of their pictures.
 # `EVENING` can be any number, and each gives light to other windows.
@@ -321,7 +321,7 @@ def room(b, f):
 def front(b, f):
     """The windows on this side of the pillar that is beside the camera, like those beyond it."""
     top = 2.98
-    b.box("lacquer", f, (2.86, 3.16), (0, 4.4), (-0.1, 0.12), edge=0.006, skip="hH")
+    b.box("lacquer", f, (2.86, 3.105), (0, 4.4), (-0.1, 0.05), edge=0.006, skip="hH")
     b.box("lacquer", f, (-6.25, -5.9), (0, 4.4), (-0.1, 0.12), edge=0.006, skip="hH")
     # The menu for those who pass by, in a case with a lamp.
     b.box("in_brass", f, (-6.24, -5.92), (1.22, 1.76), (0.12, 0.16), edge=0.008, skip="o")

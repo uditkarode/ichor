@@ -6,7 +6,7 @@ Package {
         symbols: [
             "MTLCreateSystemDefaultDevice", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "objc_retain", "objc_release", "memcpy",
             "CGAssociateMouseAndMouseCursorPosition", "CGDisplayHideCursor", "CGDisplayShowCursor", "CGColorSpaceCreateWithName", "CAMetalLayer",
-            "MTLAccelerationStructureTriangleGeometryDescriptor", "MTLCompileOptions", "MTLComputePassDescriptor",
+            "MTLAccelerationStructureTriangleGeometryDescriptor", "MTLCompileOptions", "MTLComputePassDescriptor", "MTLAccelerationStructurePassDescriptor", "accelerationStructurePassDescriptor", "accelerationStructureCommandEncoderWithDescriptor:",
             "MTLCounterSampleBufferDescriptor", "MTLFXFrameInterpolatorDescriptor", "MTLFXTemporalDenoisedScalerDescriptor", "MTLInstanceAccelerationStructureDescriptor",
             "MTLPrimitiveAccelerationStructureDescriptor", "MTLResidencySetDescriptor", "MTLTextureDescriptor", "NSApplication", "NSDate",
             "NSMutableArray", "NSString", "NSWindow", "GPUEndTime", "GPUStartTime", "UTF8String", "accelerationStructureCommandEncoder",

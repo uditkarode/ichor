@@ -33,7 +33,8 @@ namespace ichor.vulkan
 @repr(C) @derive(Copy) priv struct PoolSize { kind: u32, count: u32 }
 @repr(C) @derive(Copy) priv struct PoolInfo { kind: u32 = 33, next: u64 = 0, flags: u32 = 2, sets: u32, count: u32, sizes: u64 }
 @repr(C) @derive(Copy) priv struct SetsInfo { kind: u32 = 34, next: u64 = 0, pool: u64, count: u32, layouts: u64 }
-@repr(C) @derive(Copy) priv struct SetWrite { kind: u32 = 35, next: u64 = 0, set: u64, binding: u32, element: u32, count: u32 = 1, resource: u32, images: u64, buffers: u64 = 0, texels: u64 = 0 }
+@repr(C) @derive(Copy) priv struct SetWrite { kind: u32 = 35, next: u64 = 0, set: u64, binding: u32, element: u32, count: u32 = 1, resource: u32, images: u64 = 0, buffers: u64 = 0, texels: u64 = 0 }
+@repr(C) @derive(Copy) priv struct BufferRef { buffer: u64, at: u64, size: u64 }
 @repr(C) @derive(Copy) priv struct ImageRef { sampler: u64 = 0, view_: u64, layout: u32 = 1 }
 @repr(C) @derive(Copy) priv struct PushRange { stages: u32 = 32, at: u32 = 0, size: u32 }
 @repr(C) @derive(Copy) priv struct LayoutInfo { kind: u32 = 30, next: u64 = 0, flags: u32 = 0, set_count: u32, sets: u64, range_count: u32 = 1, ranges: u64 }
@@ -59,5 +60,5 @@ namespace ichor.vulkan
 /// What `PLACE_INSTANCES` gets.
 @repr(C) @derive(Copy) priv struct PlaceData { placements: u64, rows: u64, meshes: u64, count: u32, pad: u32 = 0 }
 /// What every shader gets besides the frame block. As `Constants` in `shaders/slang/platform.h`.
-@repr(C) @derive(Copy) priv struct PushData { frame: u64, a: u32, b: u32, c: u32, d: u32, width: u32, height: u32 }
+@repr(C) @derive(Copy) priv struct PushData { a: u32, b: u32, c: u32, d: u32, width: u32, height: u32 }
 @repr(C) @derive(Copy) priv struct PipelineCacheInfo { kind: u32 = 17, next: u64 = 0, flags: u32 = 0, size: u64, data: u64 }

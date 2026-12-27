@@ -61,6 +61,8 @@ pub const MATERIAL_SIGN: u32 = 131072
     /// How much of a layer of clear varnish is on it, from 0 to 1, and how rough that is.
     pub coat: f32 = 0.0
     pub coat_roughness: f32 = 0.0
+    /// The share of it that dust covers where it faces up.
+    pub dust: f32 = 0.0
 }
 
 /// What the clothes and the hair of a person are dyed with: factors for each color up to 4, and how much of their own color

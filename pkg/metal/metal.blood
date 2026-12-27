@@ -79,6 +79,21 @@ priv fn raw_buffer(dev: ichor.gpu.Device, size: u64, options: u64) -> Obj needs 
     b
 }
 
+/// Has a pass write the time of its begin and its end.
+priv fn set_timer(dev: ichor.gpu.Device, pass: Obj, timer: u64) needs { Mtl } {
+    if dev.timers == 0 || timer >= ichor.gpu.TIMER_SLOTS / 2 { return }
+    let s = Mtl.slot(Mtl.sample_slots(pass), 0)
+    Mtl.set_sample_buffer(s, obj(dev.timers))
+    Mtl.set_sample_start(s, timer * 2)
+    Mtl.set_sample_end(s, timer * 2 + 1)
+}
+
+priv fn timed_accel_encoder(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, timer: u64) -> Obj needs { Mtl } {
+    let d = Mtl.accel_pass_desc(Mtl.c_accel_pass_desc())
+    set_timer(dev, d, timer)
+    Mtl.accel_encoder_with(obj(cmd.raw), d)
+}
+
 priv fn new_timers(d: Obj) -> u64 needs { Mtl } {
     let .Some(sets) = Mtl.counter_sets(d) else { return 0 }
     for i in 0..Mtl.array_len(sets) {
@@ -344,23 +359,25 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         let s = Mtl.accel_sizes(obj(dev.raw), d)
         let .Some(a) = Mtl.new_accel(obj(dev.raw), s.structure) else { fail ichor.gpu.GpuError { what: "out of graphics memory: a figure" } }
         keep(dev, a)
-        let scratch = raw_buffer(dev, std.num.max(s.scratch, s.refit), OPTION_PRIVATE)?
+        let scratch = raw_buffer(dev, s.refit, OPTION_PRIVATE)?
+        let room = raw_buffer(dev, s.scratch, OPTION_PRIVATE)?
         Mtl.commit(obj(dev.residency))
         let cmd = Mtl.command_buffer(obj(dev.queue))
         let e = Mtl.accel_encoder(cmd)
-        Mtl.accel_build(e, a, d, scratch, 0)
+        Mtl.accel_build(e, a, d, room, 0)
         Mtl.end(e)
         Mtl.commit(cmd)
         wait_for(cmd, "the graphics card could not build a figure")?
-        ichor.gpu.Accel { raw: a.raw, handle: Mtl.handle(a), scratch: scratch.raw, descriptor: d.raw }
+        forget(dev, room)
+        ichor.gpu.Accel { raw: a.raw, handle: Mtl.handle(a), scratch: scratch.raw, descriptor: d.raw, room: s.scratch }
     }
 
-    fn bend_meshes(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], fresh: u64) {
-        let e = Mtl.accel_encoder(obj(cmd.raw))
+    fn bend_meshes(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], fresh: u64, room: ichor.gpu.Buffer, timer: u64) {
+        let e = timed_accel_encoder(cmd, dev, timer)
         Mtl.wait_fence(e, obj(dev.fence))
         for i in 0..meshes.len() {
             let m = meshes[i]
-            if i == fresh { Mtl.accel_build(e, obj(m.raw), obj(m.descriptor), obj(m.scratch), 0) } else { Mtl.accel_refit(e, obj(m.raw), obj(m.descriptor), obj(m.raw), obj(m.scratch), 0) }
+            if i == fresh { Mtl.accel_build(e, obj(m.raw), obj(m.descriptor), obj(room.raw), 0) } else { Mtl.accel_refit(e, obj(m.raw), obj(m.descriptor), obj(m.raw), obj(m.scratch), 0) }
         }
         Mtl.update_fence(e, obj(dev.fence))
         Mtl.end(e)
@@ -382,8 +399,8 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         ichor.gpu.Accel { raw: a.raw, handle: Mtl.handle(a), scratch: scratch.raw, descriptor: d.raw }
     }
 
-    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel) {
-        let e = Mtl.accel_encoder(obj(cmd.raw))
+    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel, timer: u64) {
+        let e = timed_accel_encoder(cmd, dev, timer)
         Mtl.wait_fence(e, obj(dev.fence))
         Mtl.accel_build(e, obj(scene.raw), obj(scene.descriptor), obj(scene.scratch), 0)
         Mtl.update_fence(e, obj(dev.fence))
@@ -399,12 +416,7 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
     fn begin_pass(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, label: str, timer: u64) -> ichor.gpu.Pass {
         let d = Mtl.pass_desc(Mtl.c_pass_desc())
         Mtl.set_dispatch_type(d, DISPATCH_CONCURRENT)
-        if dev.timers != 0 && timer < ichor.gpu.TIMER_SLOTS / 2 {
-            let s = Mtl.slot(Mtl.sample_slots(d), 0)
-            Mtl.set_sample_buffer(s, obj(dev.timers))
-            Mtl.set_sample_start(s, timer * 2)
-            Mtl.set_sample_end(s, timer * 2 + 1)
-        }
+        set_timer(dev, d, timer)
         let e = Mtl.compute_encoder(obj(cmd.raw), d)
         Mtl.set_label(e, text(label))
         Mtl.wait_fence(e, obj(dev.fence))
