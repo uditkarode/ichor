@@ -659,7 +659,7 @@ def gray_jacket(b, light):
     jacket = green | (without_gaps(green, 42) & cloth(b, UPPER))
     grain = ndimage.gaussian_filter(np.random.default_rng(0).normal(size=lum.shape).astype(np.float32), 1.0)
     shade = np.where(jacket & ~green, soft(lum, green, 24) * (1 + 0.5 * grain), lum) / np.median(lum[green])
-    light = painted(light, jacket, np.clip(shade, 0.2, 2.2) ** 0.8 * flecks(WIDE, 0.12), (0.036, 0.033, 0.039))
+    light = painted(light, jacket, np.clip(shade, 0.2, 2.2) ** 0.8 * flecks(WIDE, 0.12), (0.028, 0.026, 0.030))
     jeans = cloth(b, ("Pelvis", "L Thigh", "R Thigh", "L Calf", "R Calf")) & ~jacket
     return painted(light, jeans, np.clip(lum / np.median(lum[jeans]), 0.4, 2.0), (0.017, 0.026, 0.046))
 
@@ -714,7 +714,7 @@ def hood(b):
     return share
 
 
-HOOD = (0.27, 0.27, 0.29)
+HOOD = (0.23, 0.23, 0.236)
 
 
 def gray_hoodie(b, light):

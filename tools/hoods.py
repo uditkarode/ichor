@@ -10,7 +10,7 @@ from raster import blend, raster
 
 MIDDLE = np.array([0.0, -0.14, 0.03])  # of the chart, from the joint of the neck: across, up and to the front
 STEP, SIDE, LOW, HIGH = 0.5, 100.0, -60.0, 60.0  # degrees
-ENDS, DEEP = 76.0, -40.0  # where the hood ends to the sides, and below
+ENDS, DEEP = 76.0, -45.0  # where the hood ends to the sides, and below
 BAND, THICK = 0.027, 0.011  # meters
 # How far up the hood a fold is, how high in meters, how much it slants, and where its waves begin.
 FOLDS = ((0.27, 0.011, 0.10, 0.9), (0.50, 0.019, -0.12, 2.1), (0.76, 0.015, 0.07, 0.2))
