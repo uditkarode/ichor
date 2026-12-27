@@ -37,7 +37,7 @@ pub struct Settings {
     /// How far bright and dark parts of the picture are exposed on their own, from 0 to 1.
     pub local: f32 = 0.3
     /// How far the camera takes the color of the light for white, from 0 to 1.
-    pub balance: f32 = 0.8
+    pub balance: f32 = 0.9
     /// The lens as its f-number on a sensor of 24 mm height, or 0 for one that has all in focus.
     pub aperture: f32 = 2.8
     /// Meters, or 0 to focus on what is in the middle.
@@ -607,24 +607,21 @@ priv fn Renderer.steps_bloom(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
 
 /// Blurs what is out of focus or moves.
 priv fn Renderer.steps_lens(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
-    let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "lens", r.steps.len())
-    let none: [u32; 4] = [0; 4]
-    let tiles = r.store.tiles
-    let half = r.store.sharp
-    let run: Vec<(str, u32, u32)> = [("find_focus", 1, 1), ("lens_tiles", tiles.width, tiles.height), ("spread_tiles", tiles.width, tiles.height), ("shrink_picture", half.width, half.height), ("open_aperture", half.width, half.height), ("open_shutter", r.settings.width, r.settings.height)]
-    for (name, width, height) in run {
-        let .Some(kernel) = r.kernels.get_view(name) else { continue }
-        ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, none, width, height)
-    }
-    ichor.gpu.Gpu.end_pass(pass, r.dev)
-    r.steps.push("lens")
+    let across = r.store.tiles.width
+    let down = r.store.tiles.height
+    r.step(w, "find_focus", 1, 1)
+    r.step(w, "lens_tiles", across, down)
+    r.step(w, "spread_tiles", across, down)
+    r.step(w, "shrink_picture", r.store.sharp.width, r.store.sharp.height)
+    r.step(w, "open_aperture", r.store.sharp.width, r.store.sharp.height)
+    r.step(w, "open_shutter", r.settings.width, r.settings.height)
 }
 
 priv fn Renderer.finish_picture(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     if r.look.has_lens() { r.steps_lens(w) }
     r.steps_bloom(w)
     r.step(w, "exposure_clear", EXPOSURE_BINS, 1)
-    r.step(w, "exposure_count", r.settings.width / 2, r.settings.height / 2)
+    r.step(w, "exposure_count", r.settings.width / 4, r.settings.height / 4)
     r.step(w, "exposure_resolve", 1, 1)
     r.step(w, "tonemap", r.settings.width, r.settings.height)
 }

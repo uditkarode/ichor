@@ -121,8 +121,11 @@ def measure(a):
 
 
 def main():
-    assert sys.argv[1] == "photos", __doc__
+    if len(sys.argv) < 3 or sys.argv[1] != "photos":
+        sys.exit(__doc__)
     photos = [measure(load(p)) for p in sorted(glob.glob(sys.argv[2]))]
+    if not photos:
+        sys.exit(f"no photos at {sys.argv[2]}")
     ours = [measure(load(p)) for p in sys.argv[3:]]
     print(f"{len(photos)} photos".ljust(26), "  p10    p50    p90 ", " ".join(p.split("/")[-1][:14].rjust(16) for p in sys.argv[3:]))
     for k in photos[0]:

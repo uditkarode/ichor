@@ -60,13 +60,13 @@ KERNEL(add_input) {
 KERNEL_LINE(exposure_clear) { F.histogram[px.x] = 0u; }
 
 KERNEL(exposure_count) {
-    // Every second pixel in both directions, weighted towards the middle of the picture.
-    uint2 at = px * 2u;
+    // Every fourth pixel in both directions, with somewhat more weight in the middle of the picture.
+    uint2 at = px * 4u + 1u;
     float2 size = tex_size(F.picture);
     if (any(float2(at) >= size)) return;
     float l = luminance(tex_clamp(F.picture, (float2(at) + 0.5f) / size).rgb);
     float2 c = (float2(at) + 0.5f) / size - 0.5f;
-    uint w = uint(1.0f + 7.0f * exp(-6.0f * dot(c, c)));
+    uint w = uint(4.0f + 6.0f * exp(-6.0f * dot(c, c)));
     int bin = clamp(int((log2(max(l, 1e-7f)) - EXPOSURE_MIN) / (EXPOSURE_MAX - EXPOSURE_MIN) * float(EXPOSURE_BINS)), 0, EXPOSURE_BINS - 1);
     atomic_add(F.histogram[bin], w);
 }
@@ -80,14 +80,15 @@ float3 light_color(FRAME) {
         if (min(own.x, min(own.y, own.z)) < 0.03f) continue;
         float3 l = tex_clamp(F.bloom_levels[2].t, uv).rgb / own;
         float bright = luminance(l);
-        // Between the count of surfaces and the count of light.
-        if (bright > 0.0f) sum += l / sqrt(bright);
+        // Every surface counts the same, however much light is on it, so a picture mostly of shade is balanced for shade.
+        if (bright > 0.0f) sum += l / bright;
     }
     float bright = luminance(sum);
     return bright > 0.0f ? sum / bright : float3(1.0f);
 }
 
-// Exposes for the picture as a whole, as the meters of cameras do, and holds back where much of it would go to white.
+// Exposes in part for the average of the picture and in part for its light parts, which in photographs of streets are about
+// equally bright, by day, in shade and in rain.
 KERNEL_LINE(exposure_resolve) {
     float3 light = light_color(F);
     // The light of lamps stays warm in pictures, daylight and shade are taken for white.
@@ -106,9 +107,9 @@ KERNEL_LINE(exposure_resolve) {
         if (take > 0.0f) bright = stop;
     }
     float ev = weight > 0.0f ? sum / weight : 0.0f;
+    float target_ = exp2(mix(-2.5f - ev, 0.3f - bright, 0.45f) + F.exposure_bias);
     // Night stays darker than day: below the light of a lit street the target follows only in part.
-    float key = 0.2f * exp2(min(ev + 5.0f, 0.0f) * 0.25f + F.exposure_bias);
-    float target_ = min(key * exp2(-ev), 3.5f * exp2(F.exposure_bias - bright));
+    target_ *= exp2(min(ev + 5.0f, 0.0f) * 0.2f);
     float now = F.state[0].exposure;
     if (F.fixed_exposure > 0.0f) { F.state[0].exposure = F.fixed_exposure; return; }
     float speed = F.reset != 0u || !(now > 0.0f) ? 1.0f : 1.0f - exp(-F.delta_time * (target_ < now ? 3.0f : 1.5f));

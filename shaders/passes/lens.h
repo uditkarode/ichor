@@ -71,7 +71,7 @@ KERNEL(spread_tiles) {
 // The picture at half the size with the blur of each pixel.
 KERNEL(shrink_picture) {
     if (tex_read(F.reach, px / uint(TILE / 2.0f)).z < 1.0f) return;
-    float2 uv = (float2(px) + 0.5f) / tex_size(F.sharp_out);
+    float2 uv = (float2(px) + 0.5f) * 2.0f / F.size_out;
     tex_write(F.sharp_out, px, float4(tex_clamp(F.linear, uv).rgb, blur_radius(F, tex_read(F.depth, min(uint2(uv * F.size), uint2(F.size) - 1u)).x)));
 }
 
@@ -108,7 +108,13 @@ KERNEL(open_shutter) {
     float3 c = tex_read(F.linear, px).rgb;
     float4 soft = float4(0.0f);
     if (reach.z >= 1.0f) {
-        soft = tex_clamp(F.blurred, uv);
+        // Neighbors have turned their spirals differently. Four reads between them average that away.
+        float2 d = 1.6f / F.size_out;
+        for (int i = 0; i < 4; i++) {
+            float4 b = tex_clamp(F.blurred, uv + float2((i & 1) != 0 ? d.x : -d.x, (i & 2) != 0 ? d.y : -d.y));
+            soft += float4(b.rgb * (b.a + 1e-4f), b.a + 1e-4f);
+        }
+        soft = float4(soft.rgb / soft.a, saturate(soft.a * 0.25f));
         // Blur too small for the picture of half the size.
         float r = min(abs(blur_radius(F, tex_clamp(F.depth, uv).x)), 2.0f) * 0.6f;
         if (r > 0.2f && soft.a < 1.0f) {
