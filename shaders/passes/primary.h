@@ -10,6 +10,9 @@ KERNEL_LINE(size_list) {
     F.lists[push.a].one = F.lists[push.a].also_one = 1u;
 }
 
+// Drops the last frame's surfaces, so that no pixel takes a path from there.
+KERNEL_LINE(forget_pixels) { F.pixels_before[px.x].t = -1.0f; }
+
 KERNEL(primary) {
     uint rng = random_seed(px, F.frame, 11u), at = pixel_index(F, px);
     Ray r;
