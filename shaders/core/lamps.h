@@ -11,6 +11,9 @@ SHARED_CONST int3 LAMP_SIDES = int3(32, 16, 32);
 // The least chance of a lamp whose light never arrived, beside that of one whose light always does.
 #define LAMP_HIDDEN 0.08f
 
+// In the sun lamps hardly count.
+bool lamps_matter(FRAME) { return F.state[0].exposure >= 0.1f; }
+
 uint lamp_place(int3 c) { return uint(c.x & 0x7ff) | (uint(c.y & 0x1ff) << 11) | (uint(c.z & 0x7ff) << 20) | 0x80000000u; }
 int3 lamp_corner(FRAME, float size) { return int3(floor(F.camera_position / size)) - LAMP_SIDES / 2; }
 

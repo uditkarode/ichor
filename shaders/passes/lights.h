@@ -31,6 +31,7 @@ KERNEL_LINE(build_lights) {
 // Finds the lamps that matter to a cell, `push.a` cells further on in the grid. What rays found out stays with a cell for as
 // long as it is around the camera, unless `push.b` says to begin anew.
 KERNEL_LINE(weigh_lamps) {
+    if (!lamps_matter(F) && push.b == 0u) return;
     uint at = push.a + px.x, level = at / LAMP_CELLS;
     float size = LAMP_CELL * float(1u << level);
     int3 corner = lamp_corner(F, size), way = int3(int(at & 31u), int((at >> 10) & 15u), int((at >> 5) & 31u)) - corner;

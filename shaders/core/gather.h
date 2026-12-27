@@ -14,20 +14,22 @@ struct Bounce {
 
 float3 matte(float3 diffuse, float3 f0) { return min(diffuse + f0 * 0.8f, float3(0.95f)); }
 
-// Leaves and thin cloth give back light from both sides. One of them is picked, which counts twice, and the surface turns to
-// it: `ng` and `n` are on the side whose light is asked for from then on.
+// Leaves and thin cloth give back light from both sides.
+bool is_thin(Bounce s) { return max3(s.through) > 0.0f; }
+// Turns a surface to its other side: `ng` and `n` are on the side whose light is asked for from then on.
+void turn_over(INOUT(Bounce) s) {
+    s.ng = -s.ng;
+    s.n = -s.n;
+    s.white = s.diffuse = s.through;
+    s.f0 = float3(0.0f);
+}
+// Picks one of the sides, which counts twice.
 void pick_side(INOUT(Bounce) s, INOUT(uint) rng) {
-    if (max3(s.through) <= 0.0f) return;
-    if (random(rng) < 0.5f) {
-        s.ng = -s.ng;
-        s.n = -s.n;
-        s.white = s.diffuse = 2.0f * s.through;
-        s.f0 = float3(0.0f);
-    } else {
-        s.white *= 2.0f;
-        s.diffuse *= 2.0f;
-        s.f0 *= 2.0f;
-    }
+    if (!is_thin(s)) return;
+    if (random(rng) < 0.5f) turn_over(s);
+    s.white *= 2.0f;
+    s.diffuse *= 2.0f;
+    s.f0 *= 2.0f;
 }
 
 // From the short form of the triangle, with a single read.
@@ -156,6 +158,7 @@ struct Arrival {
     float light_pdf;
     // Whether the light depends little on the angle that it leaves at.
     bool matte;
+    bool thin;
     bool sky;
     // Whether the light still has to be found with `explore`, for a surface with this `white`. `sunny` is what it gives back
     // of light from the sun.
@@ -191,9 +194,14 @@ float3 explore(FRAME, float3 p, float3 n, INOUT(uint) rng, OUT(float3) sun) {
     return light;
 }
 
-// The light that comes back along a ray that met `h` at `p`, or the sky. `cone` is the ray's spread.
-Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sharp, INOUT(uint) rng) {
+// The light that comes back along a ray that met `h` at `p`, or the sky. `cone` is the ray's spread. Of something thin that is
+// light from one side.
+#define FRONT 0u
+#define BACK 1u
+#define ANY_SIDE 2u
+Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sharp, uint side, INOUT(uint) rng) {
     Arrival a;
+    a.thin = false;
     a.light_pdf = 0.0f;
     a.glow = float3(0.0f);
     a.matte = true;
@@ -214,7 +222,9 @@ Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sh
     else s = rough_bounce(F, p, dir, h);
     a.p = s.p;
     a.n = s.ng;
-    pick_side(s, rng);
+    a.thin = is_thin(s);
+    if (side == ANY_SIDE) pick_side(s, rng);
+    else if (side == BACK) turn_over(s);
     a.lit = s.ng;
     if (s.light != NO_LIGHT) {
         Light l = F.lights[s.light];

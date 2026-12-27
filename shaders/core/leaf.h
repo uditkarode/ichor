@@ -17,7 +17,7 @@ float3 leaf_color(float3 c, float3 p, float wide) {
 float3 leaf_through(float3 c) { return min(c * float3(1.25f, 1.20f, 1.1f * c.b / max3(c + 1e-4f)), 0.95f - c); }
 
 // The share of its light that thin cloth passes on to its other side.
-#define CLOTH_PASSES 0.45f
+#define CLOTH_PASSES 0.3f
 
 // What a surface with these flags lets through, from what it reflects.
 float3 light_through(float3 diffuse, uint flags) {

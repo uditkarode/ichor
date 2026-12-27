@@ -41,7 +41,7 @@ namespace ichor.scene
     extras: Option<GNodeExtras>
 }
 /// Someone who sits or stands at a node and looks along its -z, as `Placed` has it.
-@derive(std.Json) priv struct GNodeExtras { person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, seat: f64 = 0.0, dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [] }
+@derive(std.Json) priv struct GNodeExtras { person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, seat: f64 = 0.0, dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [], alive: f64 = 0.0 }
 @derive(std.Json) priv struct GSetting { name: str, value: f64 }
 @derive(std.Json) priv struct GSceneExtras { settings: Vec<GSetting> = [] }
 @derive(std.Json) priv struct GScene { nodes: Vec<u64> = [], extras: Option<GSceneExtras> }
@@ -261,17 +261,15 @@ priv fn vertices(mut s: Scene, g: GFile, files: [std.bytes.Bytes], a: GAttribute
     let (pb, pa, ps) = place(g, a.position, 12)
     let (nb, na, ns) = if a.normal is .Some(i) { place(g, i, 12) } else { (0u64, 0u64, 0u64) }
     let (tb, ta, ts) = if a.tangent is .Some(i) { place(g, i, 16) } else { (0u64, 0u64, 0u64) }
-    let (ub, ua, us) = if a.uv is .Some(i) { place(g, i, 8) } else { (0u64, 0u64, 0u64) }
+    let coords: Vec<f32> = if a.uv is .Some(i) { numbers(g, files, i, 2) } else { [] }
     let p = files[pb].view_of()
     let nn = files[nb].view_of()
     let tt = files[tb].view_of()
-    let uu = files[ub].view_of()
     for i in 0..n {
         let normal = if ns == 0 { math.Vec3.Y } else { math.Vec3.new(f(nn, na + i * ns), f(nn, na + i * ns + 4), f(nn, na + i * ns + 8)) }
         let tangent = if ts == 0 { math.Vec3.X } else { math.Vec3.new(f(tt, ta + i * ts), f(tt, ta + i * ts + 4), f(tt, ta + i * ts + 8)) }
         let side = if ts == 0 { 1.0 } else { f(tt, ta + i * ts + 12) }
-        let u = if us == 0 { 0.0 } else { f(uu, ua + i * us) }
-        let v = if us == 0 { 0.0 } else { f(uu, ua + i * us + 4) }
+        let (u, v): (f32, f32) = if coords.len() == 0 { (0.0, 0.0) } else { (coords[i * 2], coords[i * 2 + 1]) }
         s.add_vertex(math.Vec3.new(f(p, pa + i * ps), f(p, pa + i * ps + 4), f(p, pa + i * ps + 8)), normal, tangent, side, u, v)
     }
 }
@@ -549,6 +547,7 @@ pub fn Scene.add_gltf(mut s: Scene, path: str) needs { std.sys.Fs } fails { std.
         } else if node.mesh is .Some(m) {
             let object = match objects.get_view(owner) { .Some(v) => v.to_owned(), .None => s.add_object(g.nodes[owner].name, false) }
             objects.insert(owner, object)
+            if node.extras is .Some(e) { if e.alive != 0.0 { s.objects[object.to_u64()].alive = true } }
             if above.lookup(owner) is .Some(a) { s.objects[object.to_u64()].within = g.nodes[a].name.clone() }
             let (from_, to) = ranges[m]
             for k in from_..to { s.instances.push(Instance { mesh: k.to_u32(), object, to_world: world }) }
@@ -571,6 +570,17 @@ pub fn Scene.add_gltf(mut s: Scene, path: str) needs { std.sys.Fs } fails { std.
         }
         for c in node.children { todo.push((c, world, index)) }
     }
+}
+
+test "texture coordinates may be shorts" {
+    let b = std.bytes.Bytes.new()
+    for x in [1.0f32, 2.0, 3.0, 4.0, 5.0, 6.0] { b.push_u32_le(x.to_bits()) }
+    for x in [0u16, 65535, 13107, 52428] { b.push_u16_le(x) }
+    let g = GFile { views: [GView { buffer: 0 }, GView { buffer: 0, offset: 24 }], accessors: [GAccessor { view: 0, component: 5126, count: 2 }, GAccessor { view: 1, component: COMPONENT_U16, count: 2 }] }
+    let s = Scene.new()
+    vertices(mut s, g, [b], GAttributes { position: 0, normal: .None, tangent: .None, uv: .Some(1), joints: .None, weights: .None })
+    let c: Vec<f32> = [f32.from_bits(s.attributes[i]) for i in [2u64, 3, 6, 7]]
+    assert c[0] == 0.0 && c[1] == 1.0 && (c[2] - 0.2).abs() < 1.0e-5 && (c[3] - 0.8).abs() < 1.0e-5
 }
 
 test "a light says when it shines, and strings have warm white bulbs" {
