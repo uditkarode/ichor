@@ -167,6 +167,13 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
             n = normalize(tt * xy.x + bn * xy.y + n * sqrt(saturate(1.0f - dot(xy, xy))));
         }
     }
+    s.coat = m.coat;
+    s.coat_roughness = m.coat_roughness;
+    if (s.coat > 0.0f) {
+        // Paint has no surface of its own below varnish of the same density, but flakes of metal still shine.
+        if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) s.f0 = mix(s.f0, base * spec.x, s.coat);
+        rough = max(rough, 0.25f);
+    }
     s.roughness = clamp(rough, 0.03f, 1.0f);
     // A shading normal that faces away from the viewer would show black edges, so it is bent back.
     float facing = -dot(n, dir);

@@ -9,6 +9,8 @@ struct Surface {
     float3 diffuse, f0;
     float3 emissive;
     float roughness;
+    // The varnish on top of all that.
+    float coat, coat_roughness;
     float depth;
     float3 tint;
     uint flags;

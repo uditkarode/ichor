@@ -65,6 +65,10 @@ namespace ichor.scene
     @std.Json(rename: "thicknessFactor") thickness: f64 = 0.0
     @std.Json(rename: "attenuationDistance") distance: f64 = 0.0
 }
+@derive(std.Json) priv struct GCoat {
+    @std.Json(rename: "clearcoatFactor") factor: f64 = 0.0
+    @std.Json(rename: "clearcoatRoughnessFactor") roughness: f64 = 0.0
+}
 @derive(std.Json) priv struct GThin { @std.Json(rename: "diffuseTransmissionFactor") factor: f64 = 0.0 }
 @derive(std.Json) priv struct GStrength { @std.Json(rename: "emissiveStrength") strength: f64 = 1.0 }
 @derive(std.Json) priv struct GMaterialExtensions {
@@ -72,6 +76,7 @@ namespace ichor.scene
     @std.Json(rename: "KHR_materials_transmission") transmission: Option<GTransmission>
     @std.Json(rename: "KHR_materials_volume") volume: Option<GVolume>
     @std.Json(rename: "KHR_materials_diffuse_transmission") thin: Option<GThin>
+    @std.Json(rename: "KHR_materials_clearcoat") coat: Option<GCoat>
     @std.Json(rename: "KHR_materials_emissive_strength") strength: Option<GStrength>
 }
 @derive(std.Json) priv struct GMaterial {
@@ -177,6 +182,10 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
         }
         if e.thin is .Some(x) { if x.factor > 0.0 { out.flags |= MATERIAL_FOLIAGE } }
         if e.strength is .Some(x) { out.emissive = out.emissive.scale(x.strength.to_f32()) }
+        if e.coat is .Some(x) {
+            out.coat = x.factor.to_f32()
+            out.coat_roughness = x.roughness.to_f32()
+        }
         if e.transmission is .Some(t) {
             if t.factor > 0.0 {
                 out.flags |= MATERIAL_GLASS

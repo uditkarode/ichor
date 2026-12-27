@@ -73,23 +73,47 @@ def rail(b, f, a, h, o, height=0.92, every=0.125, panel=0.42):
             b.tube("iron", f.at(mid + r * np.cos(t[:-1]), y + r * np.sin(t[:-1]), o), 0.009, 4, closed=True)
 
 
-def window(b, f, a, h, depth=0.34, rows=(0.72,), rail_height=0.0, blind=0.0):
-    """A tall window behind the wall: reveals, a frame in two wings, and dark glass."""
+def glazing(b, f, a, h, o, slope=0.006, lean=0.004, cells=(4, 6)):
+    """One pane of glass. No pane hangs quite straight, and old glass is a little wavy, so each shows what is across the
+    street in its own way: `lean` and `slope` are how far its normals turn, in radians."""
+    (a0, a1), (h0, h1) = a, h
+    # The same place gets the same pane, whatever else is built.
+    rng = np.random.default_rng([int(v) for v in np.abs(np.round(f.at(a0, h0, o) * 1000))])
+    nx, ny = cells
+    x, y = np.meshgrid(np.linspace(a0, a1, nx + 1), np.linspace(h0, h1, ny + 1))
+    turn = rng.normal(0, lean, 2)[:, None, None] + rng.normal(0, slope, (2, ny + 1, nx + 1))
+    normal = unit(np.asarray(f.out)[None, None] + turn[0][..., None] * np.asarray(f.along) + turn[1][..., None] * np.asarray(f.up))
+    b.sheet("windowpane", np.stack([f.at(p, q, o) for p, q in zip(x.ravel(), y.ravel())]).reshape(ny + 1, nx + 1, 3), normals=normal)
+
+
+def room(b, f, a, h, o, deep=3.5):
+    """What is behind a window: a room without a front."""
+    b.box("inside", f, a, h, (o - deep, o), skip="Oh")
+    b.box("inside_floor", f, a, (h[0] - 0.01, h[0]), (o - deep, o), skip="aAhoO")
+
+
+def window(b, f, a, h, depth=0.34, rows=(0.72,), rail_height=0.0, blind=0.0, near=True, deep=3.5):
+    """A tall window behind the wall: reveals, a frame in two wings with a pane in each, and a room behind them."""
     (a0, a1), (h0, h1) = a, h
     b.box("stone", f, (a0 - 0.001, a0), (h0, h1), (-depth, 0), skip="ahHoO")
     b.box("stone", f, (a1, a1 + 0.001), (h0, h1), (-depth, 0), skip="AhHoO")
     b.box("stone", f, (a0, a1), (h1, h1 + 0.001), (-depth, 0), skip="aAHoO")
     b.box("stone", f, (a0, a1), (h0 - 0.001, h0), (-depth, 0.0), skip="aAhoO")
     g = -depth + 0.03
-    b.box("pane", f, (a0, a1), (h0, h1), (g - 0.001, g), skip="aAhHo")
     w = 0.055
     mid = (a0 + a1) / 2
+    levels = [h0, *(h0 + (h1 - h0) * r for r in rows), h1]
+    for x0, x1 in ((a0, mid), (mid, a1)):
+        for y0, y1 in zip(levels[:-1], levels[1:]):
+            glazing(b, f, (x0, x1), (y0, y1), g, cells=(3, max(round((y1 - y0) / 0.3), 1)) if near else (1, 1))
+    side = min(0.5, deep / 3)
+    room(b, f, (a0 - side, a1 + side), (h0 - 0.05, h1 + 0.25), g - 0.06, deep)
     for x0, x1 in ((a0, a0 + w), (a1 - w, a1), (mid - 0.06, mid + 0.06)):
         b.box("sash", f, (x0, x1), (h0, h1), (g, g + 0.06), skip="hHo")
     for y in (h0, h1 - 0.07, *(h0 + (h1 - h0) * r for r in rows)):
         b.box("sash", f, (a0 + w, a1 - w), (y, y + 0.07), (g, g + 0.05), skip="aAo")
     if blind > 0:
-        b.box("curtain", f, (a0 + w, a1 - w), (h1 - (h1 - h0) * blind, h1), (g + 0.001, g + 0.004), skip="aAhHo")
+        b.box("curtain", f, (a0 + w, a1 - w), (h1 - (h1 - h0) * blind, h1), (g - 0.045, g - 0.042), skip="aAhH")
     if rail_height > 0:
         o = -0.05
         b.box("iron", f, (a0, a1), (h0 + rail_height - 0.03, h0 + rail_height), (o - 0.02, o + 0.02))
@@ -141,7 +165,8 @@ def bay(b, f, a, rng, near=True, opening=1.05, wide=0.61, posters=True, before=0
         b.box("stone", f, (x0, x1), (4.0, SHOP_TOP), (-d, -0.05), skip="oH")
         b.box("stone", f, (x0, x1), (3.96, 4.04), (-0.02, 0.012), skip="o", edge=0.008)
     b.box("stone", f, (a0, a1), (SHOP_TOP, 5.86), (-d, -0.05), skip="oaA")
-    b.box("pane", f, (q0, q1), (0.35, 2.75), (-0.62, -0.6), skip="aAhHo")
+    glazing(b, f, (q0, q1), (0.35, 2.75), -0.6, 0.0012, 0.003, (5, 6) if near else (1, 1))
+    room(b, f, (a0 + 0.1, a1 - 0.1), (0.05, 3.9), -0.66, 4.0)
     if near and posters:
         b.box("poster", f, (q0 + 0.05, q1 - 0.05), (0.4, 2.7), (-0.6, -0.597), skip="aAhHo", uv=lambda x, y, z: np.stack([(x - q0) / (q1 - q0), 1 - (y - 0.4) / 2.3], 1))
     b.box("dark", f, (q0, q1), (2.72, 4.0), (-0.58, -0.52), skip="aAo")
@@ -162,12 +187,12 @@ def bay(b, f, a, rng, near=True, opening=1.05, wide=0.61, posters=True, before=0
     rail(b, f, ends(0.74), 6.74, 0.74, every=0.125 if near else 0.25)
     # The first floor, with a small roof above each window.
     w0, w1 = mid - wide, mid + wide
-    window(b, f, (w0, w1), (6.76, 9.64), blind=rng.choice([0, 0, 0.3, 0.9]))
+    window(b, f, (w0, w1), (6.76, 9.64), blind=rng.choice([0, 0, 0.3, 0.9]), near=near)
     surround(b, f, (w0, w1), (6.76, 9.64))
     b.profile("stone", f, [(10.02, 0.0), (10.02, 0.05), (10.12, 0.08), (10.22, 0.1), (10.25, 0.26), (10.34, 0.28), (10.38, 0.33), (10.42, 0.33), (10.52, 0.0)], (w0 - 0.38, w1 + 0.38), caps=True)
     # The second floor on its string course.
     b.profile("stone", f, [(11.1, 0.0), (11.1, 0.04), (11.2, 0.05), (11.24, 0.12), (11.33, 0.14), (11.37, 0.0)], whole, miter=miter)
-    window(b, f, (w0, w1), (11.42, 13.77), rows=(), rail_height=0.45, blind=rng.choice([0, 0, 0.25, 0.6]))
+    window(b, f, (w0, w1), (11.42, 13.77), rows=(), rail_height=0.45, blind=rng.choice([0, 0, 0.25, 0.6]), near=near)
     surround(b, f, (w0, w1), (11.42, 13.77), 0.15)
     # The cornice below the upper balcony, with its teeth.
     b.profile("stone", f, [(14.12, 0.0), (14.12, 0.05), (14.22, 0.08), (14.26, 0.12), (14.5, 0.12)], whole, miter=miter)
@@ -177,7 +202,7 @@ def bay(b, f, a, rng, near=True, opening=1.05, wide=0.61, posters=True, before=0
         b.box("stone", f, (x - 0.065, x + 0.065), (14.34, 14.52), (0.1, 0.42), skip="oH")
     b.profile("stone", f, [(14.5, 0.0), (14.5, 0.46), (14.62, 0.5), (14.68, 0.56), (14.86, 0.6), (14.9, 0.6), (14.9, 0.0)], whole, miter=miter)
     rail(b, f, ends(0.52), 14.95, 0.52, every=0.125 if near else 0.25)
-    window(b, f, (w0, w1), (15.0, 16.57), rows=(), blind=rng.choice([0, 0.2]))
+    window(b, f, (w0, w1), (15.0, 16.57), rows=(), blind=rng.choice([0, 0.2]), near=near)
     surround(b, f, (w0, w1), (15.0, 16.57), 0.14)
     b.profile("stone", f, [(17.05, 0.0), (17.1, 0.05), (17.18, 0.06), (17.24, 0.16), (17.38, 0.2), (17.42, 0.36), (17.5, 0.4)], whole, miter=miter)
     b.profile("zinc", f, [(17.5, 0.4), (17.58, 0.42), (17.58, -0.5), (17.6, -0.5)], whole, miter=miter)
@@ -189,7 +214,7 @@ def bay(b, f, a, rng, near=True, opening=1.05, wide=0.61, posters=True, before=0
     e0, e1 = mid - 0.62, mid + 0.62
     face = -0.42
     wall(b, f, (e0, e1), (17.7, 19.35), [(mid - 0.42, mid + 0.42, 17.75, 19.15)], face, "dormer")
-    window(b, Frame(f.at(0, 0, face), f.along, f.out), (mid - 0.42, mid + 0.42), (17.75, 19.15), 0.12, rows=(), blind=rng.choice([0, 0.5, 1.0]))
+    window(b, Frame(f.at(0, 0, face), f.along, f.out), (mid - 0.42, mid + 0.42), (17.75, 19.15), 0.12, rows=(), blind=rng.choice([0, 0.5, 1.0]), near=near, deep=1.0)
     for x, side in ((e0, "oAhH"), (e1, "oahH")):
         b.box("slate", f, (x - 0.01, x + 0.01), (17.7, 19.35), (-1.6, face), skip=side)
     b.profile("dormer", f, [(19.3, face - 0.02), (19.32, face + 0.12), (19.42, face + 0.16), (19.44, face + 0.16)], (e0 - 0.14, e1 + 0.14), caps=True)
@@ -203,7 +228,6 @@ def bay(b, f, a, rng, near=True, opening=1.05, wide=0.61, posters=True, before=0
     # The thin walls between the bays' windows.
     holes = [(w0, w1, 6.76, 9.64), (w0, w1, 11.42, 13.77), (w0, w1, 15.0, 16.57)]
     wall(b, f, (a0, a1), (6.5, 17.1), holes)
-    b.box("dark", f, (a0, a1), (0, 6.0), (-1.2, -1.19), skip="aAhHo")
     # One window in ten has something on the balcony on the roof.
     if rng.random() < 0.6:
         b.box("iron", f, (mid - 0.5, mid + 0.5), (19.95, 19.98), (face - 0.5, face - 0.46))
@@ -245,7 +269,7 @@ def plain_house(b, f, length, floors, rng, stone="stone_far", height=3.2, bay_wi
         holes = [(mid - 0.95, mid + 0.95, 0.4, first - 0.5)] + [(mid - 0.52, mid + 0.52, first + i * height + 0.35, first + i * height + 2.45) for i in range(floors)]
         wall(b, f, (a0, a0 + w), (0, top), holes, material=stone)
         for i, q in enumerate(holes):
-            b.box("pane", f, q[:2], q[2:], (-0.26, -0.25), skip="aAhHo")
+            glazing(b, f, q[:2], q[2:], -0.25, cells=(1, 1))
             for x in (q[0], q[1] - 0.05, mid - 0.04):
                 b.box("sash", f, (x, x + 0.06), q[2:], (-0.25, -0.2), skip="hHo")
             b.box(stone, f, (q[0] - 0.001, q[0]), q[2:], (-0.26, 0), skip="ahHoO")
@@ -256,6 +280,8 @@ def plain_house(b, f, length, floors, rng, stone="stone_far", height=3.2, bay_wi
                 for x in np.arange(q[0] - 0.08, q[1] + 0.1, 0.15):
                     b.box("iron", f, (x, x + 0.018), (q[2] - 0.05, q[2] + 0.82), (0.09, 0.108), skip="hH")
                 b.box(stone, f, (q[0] - 0.15, q[1] + 0.15), (q[2] - 0.16, q[2] - 0.05), (0, 0.18), skip="o")
+    for y0, y1 in ((0.02, first - 0.1), *((first + i * height + 0.05, first + (i + 1) * height - 0.15) for i in range(floors))):
+        room(b, f, (0.02, length - 0.02), (y0, y1), -0.3, 4.0)
     b.box(stone, f, (0, length), (first - 0.1, first + 0.05), (0, 0.14), skip="o")
     b.box(stone, f, (0, length), (top - 0.35, top), (0, 0.4), skip="o")
     if roof:
@@ -896,7 +922,7 @@ def clothes(b):
 def vehicles(s):
     s.prop("car_dark", (-3.80, ROAD, -5.86), 180.5, name="car_black", paint={"Paint2": {"color": (0.015, 0.016, 0.019)}})
     s.prop("car_red", (-3.86, ROAD, -9.55), 179.0, paint={"_material": {"color": (0.36, 0.008, 0.022)}})
-    s.prop("car_dark", (-3.95, ROAD, -14.4), 180.0, name="car_silver", paint={"Paint2": {"color": (0.42, 0.44, 0.47), "metal": 0.0, "rough": 0.16}})
+    s.prop("car_dark", (-3.95, ROAD, -14.4), 180.0, name="car_silver", paint={"Paint2": {"color": (0.50, 0.52, 0.55), "metal": 0.8, "rough": 0.42}})
     s.prop("car_dark", (-12.6, ROAD, -27.0), 95.0)
     s.prop("van_white", (-3.95, ROAD, -20.0), 180.0)
     s.prop("scooter", (-13.0, 0.0, -40.0), 70.0)
@@ -909,7 +935,7 @@ def vehicles(s):
 
 class Scene:
     def __init__(self):
-        self.g = people.Gltf()
+        self.g = people.Gltf("tools/honore.py")
         self.g.g |= {"meshes": [], "nodes": [], "materials": [], "textures": [], "images": [], "cameras": [], "extensionsUsed": ["MSFT_texture_dds"]}
         self.materials, self.models = {}, {}
 
@@ -942,6 +968,8 @@ class Scene:
             e["KHR_materials_transmission"] = {"transmissionFactor": 1.0}
         if x.get("solid"):
             e["KHR_materials_volume"] = {"thicknessFactor": 0.01}
+        if "coat" in x:
+            e["KHR_materials_clearcoat"] = {"clearcoatFactor": 1.0, "clearcoatRoughnessFactor": x["coat"]}
         if x.get("thin"):
             e["KHR_materials_diffuse_transmission"] = {"diffuseTransmissionFactor": x["thin"]}
         if e:

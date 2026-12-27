@@ -48,6 +48,8 @@ struct Material {
     // What clothes or hair are dyed with: a factor for each color as `dye_of` reads it, and how much of their own color stays.
     uint dye;
     float dye_keeps;
+    // How much of a layer of clear varnish is on it, from 0 to 1, and how rough that is.
+    float coat, coat_roughness;
 };
 
 struct Light {

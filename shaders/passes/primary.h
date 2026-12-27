@@ -84,7 +84,7 @@ KERNEL(primary) {
                 w.primitive = h.primitive;
                 w.bary = h.bary;
             }
-            base += through * sun_in_glass(F, h, s, r.dir, (h.t + gone) * F.pixel_angle, both, rng);
+            base += through * sun_in_glass(F, h, s, r.dir, (h.t + gone) * F.pixel_angle, 0.0f, both, rng);
             // Where nothing gets out, all of the light goes on inside.
             through *= glass_tint(s, h.t, within) * (within && both >= 1.0f ? 1.0f : 1.0f - both);
             gone += h.t;
@@ -99,6 +99,24 @@ KERNEL(primary) {
         age(F, s, true);
         soak(F, s);
         found = true;
+        if (s.coat > 0.0f) {
+            Surface c = s;
+            float share = coat_mirrors(s, r.dir, c.n);
+            float3 mirrored = through * share;
+            float much = luminance(mirrored);
+            mirrors += much;
+            if (random(rng) * mirrors < much) {
+                w.p = offset_origin(s.p, s.ng);
+                w.dir = pack_direction(coat_direction(s, r.dir, c.n, random2(rng)));
+                w.weight = mirrored / much;
+                w.tag = (F.frame & 0xffffu) | (uint(saturate(s.coat_roughness) * 255.0f) << 16) | PANE_SURFACE | (bent ? PANE_BENT : 0u);
+                w.instance = h.instance;
+                w.primitive = h.primitive;
+                w.bary = h.bary;
+            }
+            base += through * sun_in_glass(F, h, c, r.dir, (h.t + gone) * F.pixel_angle, sq(s.coat_roughness), share, rng);
+            through *= 1.0f - share;
+        }
         float3 seen = s.n, f0 = s.f0;
         float rough = s.roughness;
         bool hair = dot(s.strand, s.strand) > 0.0f;
@@ -226,9 +244,15 @@ KERNEL_LINE(reflect_panes) {
     uint at = list_get(F, LIST_PANES, px.x), rng = random_seed(uint2(at, 0u), F.frame, 12u);
     Pane w = F.panes[at];
     float rough = float((w.tag >> 16) & 0xffu) / 255.0f;
-    float3 dir = unpack_direction(w.dir);
+    Ray r;
+    r.origin = w.p;
+    r.dir = unpack_direction(w.dir);
+    r.t_min = 0.0f;
+    r.t_max = 1e6f;
+    float3 dir = r.dir;
     Hit h;
-    bool sky = !trace_bounce(F, w.p, dir, h);
+    // As sharp as mirrors are, leaves and letters need their true outline.
+    bool sky = !trace_closest(F, r, MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES, rng, h);
     Arrival a = arrive(F, sky, float3(w.p) + dir * (sky ? 0.0f : h.t), dir, h, max(rough * rough * 0.5f, F.pixel_angle), true, rng);
     if (a.open) {
         float3 sun, rest = explore(F, a.p, a.n, rng, sun);

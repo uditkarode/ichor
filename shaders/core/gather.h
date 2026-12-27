@@ -41,8 +41,8 @@ Bounce sharp_bounce(FRAME, float3 dir, Hit h, float cone) {
     b.ng = s.ng;
     b.n = s.n;
     b.diffuse = s.diffuse;
-    b.f0 = s.f0;
-    b.white = matte(s.diffuse, s.f0, s.flags);
+    b.f0 = max(s.f0, float3(0.04f * s.coat));
+    b.white = matte(s.diffuse, b.f0, s.flags);
     b.roughness = s.roughness;
     b.light = s.light;
     return b;

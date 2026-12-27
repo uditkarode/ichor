@@ -58,6 +58,17 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
             soak(F, s);
             if (dot(s.strand, s.strand) > 0.0f) comb(F, s, v, rng);
         }
+        if (s.coat > 0.0f) {
+            float3 n;
+            if (random(rng) < coat_mirrors(s, r.dir, n)) {
+                r.dir = coat_direction(s, r.dir, n, random2(rng));
+                r.origin = offset_origin(s.p, s.ng);
+                primary = false;
+                chosen = 0.0f;
+                if (++panes > 16) break;
+                continue;
+            }
+        }
         if (s.light != NO_LIGHT) {
             float w = 1.0f;
             if (chosen > 0.0f) {
