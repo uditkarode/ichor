@@ -92,9 +92,9 @@ priv const KERNELS: [str; 54] = [
 priv const CLEANING: [str; 10] = [
     "gather_light", "limit_light", "soften_first", "soften_a", "soften_b", "join_light", "enlarge", "note_input", "note_exact", "note_own"
 ]
-priv const LEARNING: [str; 16] = [
-    "recall_light", "learn_first", "learn_32_32", "learn_32_48", "learn_48_48", "learn_48_64", "learn_64_64", "learn_64_80", "learn_80_80"
-    "rise_80_64", "rise_64_48", "rise_48_32", "learn_last", "learned_soften", "learned_join", "learned_enlarge"
+priv const LEARNING: [str; 18] = [
+    "recall_light", "learn_tell", "learn_first", "learn_32_32", "learn_32_48", "learn_48_48", "learn_48_64", "learn_64_64", "learn_64_80", "learn_80_80"
+    "rise_80_64", "rise_64_48", "rise_48_32", "learn_last", "learn_heed", "learned_soften", "learned_join", "learned_enlarge"
 ]
 
 priv const RING: u64 = FRAMES_ON_THEIR_WAY
@@ -793,15 +793,21 @@ priv fn task_with(name: str, push: u32, width: u32, height: u32) -> Task { Task 
 priv fn task_list(name: str, list: u32) -> Task { Task { name: name.clone(), push: [list, 0, 0, 0], over: .List { id: list } } }
 
 /// Runs groups of shaders one after another. Those of a group may overlap on the graphics card, unless `apart` is set, which
-/// makes each one a step of its own to time it.
+/// makes each shader a step of its own to time it.
 priv fn Renderer.run(mut r: Renderer, w: Work, label: str, groups: [Vec<Task>]) needs { ichor.gpu.Gpu } {
     if r.apart {
-        for g in groups { for i in 0..g.len() {
-            let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, g[i].name, r.steps.len())
-            r.dispatch(w, pass, g[i..i + 1])
-            ichor.gpu.Gpu.end_pass(pass, r.dev)
-            r.steps.push(g[i].name.clone())
-        } }
+        for g in groups {
+            let first: u64 = 0
+            while first < g.len() {
+                let end = first + 1
+                while end < g.len() && g[end].name == g[first].name { end += 1 }
+                let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, g[first].name, r.steps.len())
+                r.dispatch(w, pass, g[first..end])
+                ichor.gpu.Gpu.end_pass(pass, r.dev)
+                r.steps.push(g[first].name.clone())
+                first = end
+            }
+        }
         return
     }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, label, r.steps.len())
@@ -1160,20 +1166,27 @@ priv fn Renderer.clean(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
 priv fn Renderer.clean_as_learned(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     let width = r.input_width
     let height = r.input_height
-    let groups: Vec<Vec<Task>> = [[task("recall_light", width, height)]]
     let places = map_places(width, height)
-    let weights: u64 = 0
-    let all: u64 = 0
-    for l in layers() { all += l.groups }
+    let notes = places[NOTES].to_u32()
+    // Four traced pixels fold into one, also at an odd edge.
+    let whole: Over = .Threads { width: (width + 1) / 2 * 2, height: (height + 1) / 2 * 2 }
+    let groups: Vec<Vec<Task>> = [
+        [task("recall_light", width, height)]
+        [Task { name: "learn_tell", push: [0, 0, notes, 0], over: whole }]
+    ]
+    let weights = GUIDE_GROUPS
     for l in layers() {
         let (across, down) = level_size(width, height, l.level.to_u64())
-        // The last layer also needs the weights of the guides.
-        let to = if l.name == "learn_last" { all } else { places[l.to] }
-        let push = [weights.to_u32(), places[l.from_].to_u32(), to.to_u32(), l.level]
-        groups.push([Task { name: l.name.clone(), push, over: .Threads { width: (across + l.tile - 1) / l.tile * l.parts, height: (down + l.tile - 1) / l.tile } }])
-        weights += l.groups
+        let over: Over = .Threads { width: (across + l.tile - 1) / l.tile, height: (down + l.tile - 1) / l.tile }
+        let own: Vec<Task> = []
+        for part in 0..l.parts {
+            own.push(Task { name: l.name.clone(), push: [weights.to_u32(), places[l.from_].to_u32(), places[l.to].to_u32(), l.level | part << 8], over })
+            weights += l.groups / l.parts.to_u64()
+        }
+        groups.push(own)
     }
-    for i in 0..4u32 { groups.push([task_with("learned_soften", i, width, height)]) }
+    groups.push([Task { name: "learn_heed", push: [0, notes, 0, 0], over: .Threads { width, height } }])
+    for i in 0..5u32 { groups.push([task_with("learned_soften", i, width, height)]) }
     groups.append_move([[task("learned_join", width, height)], [task("learned_enlarge", r.settings.width, r.settings.height)]])
     r.run(w, "clean", groups)
 }

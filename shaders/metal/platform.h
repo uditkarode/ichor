@@ -10,6 +10,10 @@ using namespace metal;
 #define DEVICE_PTR(T) device T*
 #define PAD(name)
 #define UNROLL _Pragma("clang loop unroll(full)")
+inline half4 load_half4(const device half4* p, uint i) { return p[i]; }
+inline void store_half4(device half4* p, uint i, half4 v) { p[i] = v; }
+struct Pair { half4 a, b; };
+inline Pair load_pair(const device half4* p, uint i) { return *(const device Pair*)(p + i); }
 
 #define asuint(x) as_type<uint>(x)
 #define asfloat(x) as_type<float>(x)

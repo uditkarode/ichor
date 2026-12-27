@@ -8,7 +8,7 @@ priv const STAGING_BYTES: u64 = 134217728
 priv const DESK_BYTES: u64 = 67108864
 priv const FOREVER: u64 = 0xffff_ffff_ffff_ffff
 /// Every use that a buffer can have, apart from holding an acceleration structure.
-priv const BUFFER_USES: u32 = 0xa_0123
+priv const BUFFER_USES: u32 = 0xa_0133
 priv const STRUCTURE_USES: u32 = 0x12_0000
 priv const LAYOUT_GENERAL: u64 = 1
 priv const STAGE_TOP: u64 = 0x1
@@ -28,7 +28,7 @@ priv const CACHED: u32 = 8
     new_buffer: u64, delete_buffer: u64, buffer_address: u64, new_image: u64, delete_image: u64, new_view: u64, delete_view: u64
     update_sets: u64, new_module: u64, new_pipelines: u64, new_pipeline_cache: u64, pipeline_cache_data: u64
     begin: u64, end: u64, submit: u64, wait_fences: u64, reset_fences: u64, wait_idle: u64, new_queries: u64, delete_queries: u64, query_results: u64
-    reset_queries: u64, stamp: u64, bind_pipeline: u64, bind_sets: u64, push: u64, dispatch: u64, dispatch_indirect: u64
+    reset_queries: u64, stamp: u64, bind_pipeline: u64, bind_sets: u64, push: u64, push_set: u64, dispatch: u64, dispatch_indirect: u64
     barrier: u64, fill: u64, copy: u64, clear: u64, copy_to_image: u64, copy_to_buffer: u64, blit: u64
     accel_sizes: u64, new_accel: u64, delete_accel: u64, accel_address: u64, build_accels: u64, measure_accels: u64, copy_accel: u64
 }
@@ -134,6 +134,7 @@ priv fn load_calls(get: u64, dev: u64) -> Calls needs { Call } fails { ichor.gpu
         bind_pipeline: proc(get, dev, c"vkCmdBindPipeline")?
         bind_sets: proc(get, dev, c"vkCmdBindDescriptorSets")?
         push: proc(get, dev, c"vkCmdPushConstants")?
+        push_set: proc(get, dev, c"vkCmdPushDescriptorSetKHR")?
         dispatch: proc(get, dev, c"vkCmdDispatch")?
         dispatch_indirect: proc(get, dev, c"vkCmdDispatchIndirect")?
         barrier: proc(get, dev, c"vkCmdPipelineBarrier")?
@@ -240,7 +241,7 @@ priv fn open_device() -> State needs { Sys, Call, std.Unsafe } fails { ichor.gpu
         if flags & 3 == 3 && family is .None { family = .Some(i) }
     }
     let .Some(queues) = family else { fail ichor.gpu.GpuError { what: "the graphics card has no queue for graphics and compute" } }
-    let names: Vec<u64> = [d.text("VK_KHR_deferred_host_operations"), d.text("VK_KHR_acceleration_structure"), d.text("VK_KHR_ray_query")]
+    let names: Vec<u64> = [d.text("VK_KHR_deferred_host_operations"), d.text("VK_KHR_acceleration_structure"), d.text("VK_KHR_ray_query"), d.text("VK_KHR_push_descriptor")]
     let extensions = d.room(names.len() * 8, 8)
     for i in 0..names.len() { store(extensions + i * 8, names[i]) }
     let priorities = d.put(1.0f32)
@@ -292,7 +293,7 @@ priv fn new_tables(mut d: Desk, get: u64, device: u64) -> (u64, u64, u64) needs 
     let kinds: [SamplerInfo; 3] = [sampler(true, 1.0), sampler(true, 8.0), sampler(false, 1.0)]
     for i in 0..kinds.len() { check(Call.c4(new_sampler, device, d.put(kinds[i]), 0, samplers + i * 8), "no sampler")? }
 
-    let layouts = d.room(16, 8)
+    let layouts = d.room(24, 8)
     let images = d.put(Binding { binding: 2, kind: 2, count: MAX_TEXTURES })
     let _ = d.put(Binding { binding: 3, kind: 3, count: MAX_TEXTURES })
     // Written at any time, and with places that hold no texture.
@@ -303,6 +304,9 @@ priv fn new_tables(mut d: Desk, get: u64, device: u64) -> (u64, u64, u64) needs 
     let first = d.put(Binding { binding: 0, kind: 0, count: 1, samplers })
     for i in 1..kinds.len() { let _ = d.put(Binding { binding: i.to_u32(), kind: 0, count: 1, samplers: samplers + i * 8 }) }
     check(Call.c4(new_set_layout, device, d.put(SetLayoutInfo { flags: 0, count: 3, bindings: first }), 0, layouts + 8), "no table of samplers")?
+    // The frame block comes with the commands.
+    let block = d.put(Binding { binding: 0, kind: 6, count: 1 })
+    check(Call.c4(new_set_layout, device, d.put(SetLayoutInfo { flags: 1, count: 1, bindings: block }), 0, layouts + 16), "no place for the frame block")?
 
     let sizes = d.put(PoolSize { kind: 2, count: MAX_TEXTURES })
     let _ = d.put(PoolSize { kind: 3, count: MAX_TEXTURES })
@@ -312,7 +316,7 @@ priv fn new_tables(mut d: Desk, get: u64, device: u64) -> (u64, u64, u64) needs 
     check(Call.c3(proc(get, device, c"vkAllocateDescriptorSets")?, device, d.put(SetsInfo { pool: load(out), count: 2, layouts }), sets), "no room for textures")?
 
     let ranges = d.put(PushRange { size: std.mem.size_of<PushData>().to_u32() })
-    check(Call.c4(proc(get, device, c"vkCreatePipelineLayout")?, device, d.put(LayoutInfo { set_count: 2, sets: layouts, ranges }), 0, out), "no pipeline layout")?
+    check(Call.c4(proc(get, device, c"vkCreatePipelineLayout")?, device, d.put(LayoutInfo { set_count: 3, sets: layouts, ranges }), 0, out), "no pipeline layout")?
     (load(out), load(sets), sets)
 }
 
