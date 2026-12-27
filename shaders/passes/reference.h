@@ -57,7 +57,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
 
         age(F, s, bounce == 0);
         if (bounce == 0) {
-            soak(F, s);
+            soak(F, s, h.instance < F.first_mover);
             if (dot(s.strand, s.strand) > 0.0f) comb(F, s, v, rng);
         }
         if (s.light != NO_LIGHT) {
