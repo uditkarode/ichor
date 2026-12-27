@@ -91,7 +91,7 @@ KERNEL_LINE(send_paths) {
     bool specular = random(rng) < m.specular_chance;
     float2 u = random2(rng);
     float3 dir = brdf_direction(m, v, float3(u, random(rng)), specular);
-    float pdf, reach = 0.0f;
+    float pdf;
     brdf_eval_layer(m, v, dir, specular, pdf);
     Met w;
     w.p = dir;
@@ -107,14 +107,9 @@ KERNEL_LINE(send_paths) {
             w.primitive = h.primitive;
             w.bary = pack_half2(h.bary);
             w.flags |= PATH_EXISTS;
-            reach = min(h.t, 60000.0f);
-        } else {
-            w.flags |= PATH_SKY;
-            reach = 60000.0f;
-        }
+        } else w.flags |= PATH_SKY;
     }
     F.met[at] = w;
-    if (!is_mirror(F, x)) tex_write(F.specular_distance_out, index_pixel(F, at), float4(reach));
 }
 
 KERNEL_LINE(find_paths) {

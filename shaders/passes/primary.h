@@ -79,7 +79,10 @@ KERNEL(primary) {
                 w.p = offset_origin(s.p, s.ng);
                 w.dir = pack_direction(reflect(r.dir, s.n));
                 w.weight = mirrored / much;
-                w.tag = F.frame & 0xffffu;
+                w.tag = (F.frame & 0xffffu) | (bent ? PANE_BENT : 0u);
+                w.instance = h.instance;
+                w.primitive = h.primitive;
+                w.bary = h.bary;
             }
             base += through * sun_in_glass(F, h, s, r.dir, (h.t + gone) * F.pixel_angle, both, rng);
             // Where nothing gets out, all of the light goes on inside.
@@ -135,7 +138,10 @@ KERNEL(primary) {
                 w.p = offset_origin(s.p, s.ng);
                 w.dir = pack_direction(to);
                 w.weight = mirrored / much;
-                w.tag = (F.frame & 0xffffu) | ((x.f0 >> 24) << 16) | (1u << 24);
+                w.tag = (F.frame & 0xffffu) | ((x.f0 >> 24) << 16) | PANE_SURFACE | (bent ? PANE_BENT : 0u);
+                w.instance = h.instance;
+                w.primitive = h.primitive;
+                w.bary = h.bary;
             }
         }
         diffuse = s.diffuse;
@@ -158,8 +164,9 @@ KERNEL(primary) {
     F.pixels[at] = x;
     F.through[at] = pack_color(through, 0.0f);
     F.paths[at] = pack_path(no_path(), 0.0f);
-    if (!found) tex_write(F.specular_distance_out, px, float4(0.0f));
-    else if (paths_are_due(F, px, x, before - now)) list_add(F, LIST_PATHS, at);
+    tex_write(F.specular_distance_out, px, float4(0.0f));
+    tex_write(F.shine_out, px, float4(0.0f));
+    if (found && paths_are_due(F, px, x, before - now)) list_add(F, LIST_PATHS, at);
     tex_write(F.base_out, px, float4(base, 1.0f));
     tex_write(F.depth_out, px, float4(depth));
     tex_write(F.motion_out, px, float4(before - now, 0.0f, 0.0f));
@@ -169,18 +176,72 @@ KERNEL(primary) {
     tex_write(F.specular_out, px, float4(specular * through, 1.0f));
 }
 
+// Where the last frame showed the place that a mirror shows now, relative to where it is now. `q` and `q_before` are the
+// place and where it was, or its direction for the sky.
+float2 mirrored_motion(FRAME, uint2 px, Pane w, bool sky, float3 q, float3 q_before) {
+    Hit m;
+    m.instance = w.instance;
+    m.primitive = w.primitive;
+    m.bary = w.bary;
+    m.t = 0.0f;
+    float3 p = w.p, to = sky ? q : normalize(q - p), t, b;
+    float3 n = normalize(normalize(F.camera_position - p) + to);
+    basis(n, t, b);
+
+    // How the normal turns along the surface, from the corners of the triangle.
+    Instance i = F.instances[w.instance];
+    uint3 v = triangle_vertices(F, i, w.primitive);
+    float3 a = F.positions[v.x], e1 = instance_vector(i, float3(F.positions[v.y]) - a), e2 = instance_vector(i, float3(F.positions[v.z]) - a);
+    float3 na = normalize(instance_normal(i, unpack_direction(F.vertices[v.x].normal)));
+    float side = dot(na, n) < 0.0f ? -1.0f : 1.0f;
+    float3 d1 = (normalize(instance_normal(i, unpack_direction(F.vertices[v.y].normal))) - na) * side, d2 = (normalize(instance_normal(i, unpack_direction(F.vertices[v.z].normal))) - na) * side;
+    float4 e = float4(dot(e1, t), dot(e2, t), dot(e1, b), dot(e2, b));
+    float det = e.x * e.w - e.y * e.z;
+    // The change of the normal along `t` for steps along `t` and `b`, then that along `b`.
+    float4 turn = float4(0.0f);
+    if (abs(det) > 1e-12f) turn = float4(dot(d1, t) * e.w - dot(d2, t) * e.z, dot(d2, t) * e.x - dot(d1, t) * e.y, dot(d1, b) * e.w - dot(d2, b) * e.z, dot(d2, b) * e.x - dot(d1, b) * e.y) / det;
+
+    // The place on the mirror from which the last eye saw it there: the normal has to be halfway between both directions.
+    float3 p_before = place_of_hit_before(F, m, p), at = p_before;
+    float2 step_ = float2(0.0f);
+    for (int k = 0; k < 2; k++) {
+        float3 eye = F.camera_position_before - at, there = sky ? q_before : q_before - at;
+        float la = length(eye), lb = sky ? 1e9f : max(length(there), 1e-3f);
+        float3 u = eye / la, o = sky ? there : there / lb, h = u + o, n_at = normalize(n + t * (turn.x * step_.x + turn.y * step_.y) + b * (turn.z * step_.x + turn.w * step_.y));
+        float2 off = float2(dot(h - n_at * dot(h, n_at), t), dot(h - n_at * dot(h, n_at), b)), ut = float2(dot(u, t), dot(u, b)), ot = float2(dot(o, t), dot(o, b));
+        float c = dot(h, n_at);
+        float4 k_ = float4(1.0f - ut.x * ut.x, -ut.x * ut.y, -ut.x * ut.y, 1.0f - ut.y * ut.y) / la + float4(1.0f - ot.x * ot.x, -ot.x * ot.y, -ot.x * ot.y, 1.0f - ot.y * ot.y) / lb + turn * c;
+        float d = k_.x * k_.w - k_.y * k_.z;
+        // Hollow mirrors near their focus have no such place.
+        if (!(d > 1e-6f)) { at = p_before; break; }
+        step_ += float2(k_.w * off.x - k_.y * off.y, k_.x * off.y - k_.z * off.x) / d;
+        if (!(dot(step_, step_) < 0.04f * la * la)) { at = p_before; break; }
+        at = p_before + t * step_.x + b * step_.y;
+    }
+    return place_before(F, float4(at, 1.0f)) - (float2(px) + 0.5f + F.jitter) / F.size;
+}
+
 KERNEL_LINE(reflect_panes) {
     if (px.x >= F.lists[LIST_PANES].count) return;
     uint at = list_get(F, LIST_PANES, px.x), rng = random_seed(uint2(at, 0u), F.frame, 12u);
     Pane w = F.panes[at];
     float rough = float((w.tag >> 16) & 0xffu) / 255.0f;
-    Arrival a = gather(F, float3(w.p), unpack_direction(w.dir), max(rough * rough * 0.5f, F.pixel_angle), true, rng);
+    float3 dir = unpack_direction(w.dir);
+    Hit h;
+    bool sky = !trace_bounce(F, w.p, dir, h);
+    Arrival a = arrive(F, sky, float3(w.p) + dir * (sky ? 0.0f : h.t), dir, h, max(rough * rough * 0.5f, F.pixel_angle), true, rng);
     if (a.open) {
         float3 sun, rest = explore(F, a.p, a.n, rng, sun);
         a.light = a.white * rest + a.sunny * sun;
     }
-    float3 light = tame(F, a.light * float3(w.weight));
+    float3 light = finite_or_zero(tame(F, a.light * float3(w.weight)));
     uint2 to = index_pixel(F, at);
-    if ((w.tag >> 24) != 0u) tex_write(F.specular_distance_out, to, float4(min(a.t, 60000.0f)));
+    if (F.own_denoiser == 0u && rough < SHINE_ROUGHNESS) {
+        tex_write(F.shine_out, to, float4(light, 1.0f));
+        float2 motion = (w.tag & PANE_BENT) != 0u ? tex_read(F.motion, to).xy : mirrored_motion(F, to, w, sky, sky ? dir : a.p, sky ? dir : place_of_hit_before(F, h, a.p));
+        tex_write(F.shine_motion_out, to, float4(motion, 0.0f, 0.0f));
+        return;
+    }
+    if ((w.tag & PANE_SURFACE) != 0u) tex_write(F.specular_distance_out, to, float4(min(a.t, 60000.0f)));
     tex_write(F.base_both, to, tex_read(F.base_both, to) + float4(light, 0.0f));
 }

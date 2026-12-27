@@ -240,5 +240,9 @@ struct Found {
 #define FOUND_ACROSS 240u
 
 // A reflection in a pane of glass or in a smooth surface. The tag holds the frame in its lower half, then the roughness, and
-// whether it is of a surface.
-struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint tag; };
+// the PANE_* flags. The rest tells the place on the triangle that mirrors.
+struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint tag; uint instance, primitive; packed_float2 bary; };
+// It is of a surface, not of glass.
+#define PANE_SURFACE 0x1000000u
+// Solid glass in front of it bends the ray.
+#define PANE_BENT 0x2000000u
