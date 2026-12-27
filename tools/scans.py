@@ -337,7 +337,7 @@ def tanned(picture, mask):
     if not (bare > 0.9).any():
         return picture
     light = np.median(a[bare > 0.9], 0) @ [0.2126, 0.7152, 0.0722]
-    tone = 0.54 * (light / 0.39) ** -0.22 * np.array([1, 0.85, 0.8], np.float32)
+    tone = 0.64 * (light / 0.39) ** -0.15 * np.array([1, 0.86, 0.81], np.float32)
     return props.picture(a * (1 + bare[..., None] * (tone - 1)), True)
 
 
