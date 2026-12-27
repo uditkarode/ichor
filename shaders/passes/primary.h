@@ -138,7 +138,9 @@ KERNEL(primary) {
         float rough = s.roughness;
         bool hair = dot(s.strand, s.strand) > 0.0f;
         if (hair) {
-            comb(F, s, -r.dir, rng);
+            s.n = s.strand;
+            s.f0 = s.tint;
+            s.roughness = 0.4f;
             seen = s.smooth_;
             f0 = hair_f0(s.tint);
             rough = 0.4f;
@@ -160,7 +162,7 @@ KERNEL(primary) {
             x.ng = pack_direction(skin_normal(s));
         }
         bool joint = F.sun_illuminance.x > 0.0f && random(rng) >= relief_open(F, h, s, sun_sample(F, random2(rng)), rng);
-        x.diffuse = pack_color(s.diffuse, float((s.flags & PIXEL_FLAGS) | (moved ? PIXEL_MOVED : 0u) | ((s.flags & SURFACE_MATTE) != 0u ? PIXEL_MATTE : 0u) | (joint ? PIXEL_IN_JOINT : 0u)) / 255.0f);
+        x.diffuse = pack_color(s.diffuse, float((((s.flags & ~MATERIAL_HAIR) | (hair ? MATERIAL_HAIR : 0u)) & PIXEL_FLAGS) | (moved ? PIXEL_MOVED : 0u) | ((s.flags & SURFACE_MATTE) != 0u ? PIXEL_MATTE : 0u) | (joint ? PIXEL_IN_JOINT : 0u)) / 255.0f);
         x.f0 = pack_color(s.f0, s.roughness);
         base += through * s.emissive;
         if (is_mirror(F, x)) {
