@@ -18,13 +18,37 @@ pub struct People {
     priv seats: Vec<ichor.people.Seat>
     /// Everyone's place and kind, when the scene says who is where. There is no crowd then.
     priv placed: Vec<(ichor.scene.Placed, u64)>
+    /// The one who is the player's body.
+    pub led: Option<Led> = .None
+    /// How the people of each kind fall.
+    priv plans: Vec<ichor.motion.DollPlan>
+    priv down: Vec<Down> = []
+    /// Those who get up.
+    priv rising: Vec<u64> = []
+    /// How long the last step was.
+    priv tick: f32 = 0.0
 }
+
+/// Whether someone fell and has not got up yet.
+pub fn People.lies(p: People, who: u64) -> bool { p.down.any(|d| d.who == who) || p.rising.any(|x| x == who) }
+
+/// Someone who lies on the ground: for how many seconds, and how long nothing of them has moved.
+@derive(Copy) priv struct Down { who: u64, seconds: f32 = 0.0, still: f32 = 0.0 }
+
+/// Someone who goes where the player goes. `looks` is a place that they look at, and `own` whether the camera is in their
+/// eyes. `walk` is how they walked before.
+@derive(Copy) pub struct Led { pub who: u64, pub looks: math.Vec3, pub own: bool, walk: u64 }
 
 /// Two who sit at a table and take turns to talk.
 @derive(Copy) priv struct Pair { a: u64, b: u64, left: f32 = 0.0 }
 
 /// One in this many sits, if there are chairs.
 priv const SITS: u64 = 3
+/// Seconds that someone lies still before they get up, and the longest that they stay down.
+priv const RESTS: f32 = 1.6
+priv const LONGEST_DOWN: f32 = 9.0
+/// Slower than this, in meters a second, limbs lie still.
+priv const STILL: f32 = 0.18
 /// Things that roll within this many meters of the camera make people step aside.
 priv const NOTICED: f32 = 25.0
 
@@ -52,7 +76,7 @@ priv fn figure_file(folders: [str], name: str) -> Option<str> needs { std.sys.Fs
 /// from the first folder, seats some of them on chairs of the scene and lets the others walk around. Chairs with someone on
 /// them stay where they are. `People.enter` puts the figures into the scene.
 pub fn load_people(mut s: ichor.scene.Scene, folders: [str], count: u64) -> People needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
-    let out = People { cast: ichor.people.Cast {}, all: [], crowds: [], walkers: [], pairs: [], dice: ichor.people.Dice.new(11), bones: [], first_rig: 0, seats: [], placed: [] }
+    let out = People { cast: ichor.people.Cast {}, all: [], crowds: [], walkers: [], pairs: [], dice: ichor.people.Dice.new(11), bones: [], first_rig: 0, seats: [], placed: [], plans: [] }
     if count == 0 { return out }
     if s.people.len() > 0 {
         out.place_all(mut s, folders)?
@@ -77,6 +101,7 @@ pub fn load_people(mut s: ichor.scene.Scene, folders: [str], count: u64) -> Peop
         let rig = s.rigs.len() - 1
         things.give(mut s, rig)
         out.cast.add(name, s.rigs[rig].skeleton)
+        out.plans.append_move([ichor.motion.DollPlan.new(s.rigs[rig].skeleton)])
     }
     out.first_rig = s.rigs.len() - kinds
     let start = s.view.eye
@@ -105,6 +130,7 @@ priv fn People.place_all(mut p: People, mut s: ichor.scene.Scene, folders: [str]
             let rig = s.rigs.len() - 1
             things.give(mut s, rig)
             p.cast.add(x.name, s.rigs[rig].skeleton)
+            p.plans.append_move([ichor.motion.DollPlan.new(s.rigs[rig].skeleton)])
         }
         if p.cast.find(kind, x.clip) is .None { fail ichor.scene.BadFile { path: x.clip.clone(), why: "the scene has ${x.name} play this clip, which is in no file" } }
         p.placed.push((x.clone(), kind))
@@ -132,6 +158,10 @@ pub fn People.restart(mut p: People) {
     p.all = []
     p.walkers = []
     p.pairs = []
+    p.led = .None
+    p.down = []
+    p.rising = []
+    p.tick = 0.0
     if p.placed.len() > 0 {
         for i in 0..p.placed.len() {
             p.all.append_move([placed_actor(p.cast, p.placed[i].0, p.placed[i].1, i.to_u32() + 1)])
@@ -182,24 +212,156 @@ priv fn choose_seats(s: ichor.scene.Scene, start: math.Vec3, pairs: u64) -> Vec<
 }
 
 /// Adds everyone's figure. They have to come last in the scene.
-pub fn People.enter(p: People, mut s: ichor.scene.Scene) { for a in p.all { let _ = s.add_figure((p.first_rig + a.kind).to_u32(), p.cast.kinds[a.kind].name) } }
+pub fn People.enter(p: People, mut s: ichor.scene.Scene) {
+    for i in 0..p.all.len() {
+        let dye: Option<ichor.scene.Dye> = if i < p.placed.len() { .Some(p.placed[i].0.dye) } else { .None }
+        let kind = p.all[i].kind
+        let _ = s.add_figure((p.first_rig + kind).to_u32(), p.cast.kinds[kind].name, dye)
+    }
+}
 
-/// Takes someone out of the crowd or off their chair and puts them somewhere, where they stay.
-pub fn People.put(mut p: People, who: u64, at: math.Vec3, heading: f32) {
+/// Takes someone out of the crowd and out of their talk.
+priv fn People.part(mut p: People, who: u64) {
     if p.walkers[who] is .Some(i) { for k in 0..p.crowds.len() { p.crowds[k].leave(i) } }
     p.walkers[who] = .None
     p.pairs.retain({ x => x.a != who && x.b != who })
+}
+
+/// Lets someone fall, with a push in meters a second on top of how they move. Whoever lies already is only pushed.
+pub fn People.knock_down(mut p: People, mut m: ichor.motion.Motion, who: u64, push: math.Vec3) fails { ichor.motion.MotionError } {
+    for d in mut p.down {
+        if d.who == who {
+            d.seconds = 0.0
+            d.still = 0.0
+            m.shove(who, push)?
+            return
+        }
+    }
+    p.part(who)
+    p.rising.retain({ x => x != who })
+    m.outline(who, .None, false, 0.0)?
+    let (now, before) = p.all[who].bones(p.cast)
+    m.fall(who, p.plans[p.all[who].kind], now, before, p.tick, push)?
+    p.all[who].seat = .None
+    p.all[who].now = ichor.people.State { at: p.all[who].now.at, heading: p.all[who].now.heading }
+    p.down.push(Down { who })
+}
+
+/// Tells the world of things where everyone is, and lets those fall whom something hits hard. It comes before the things
+/// move.
+pub fn People.brace(mut p: People, mut m: ichor.motion.Motion, seconds: f32) fails { ichor.motion.MotionError } {
+    if seconds <= 0.0 { return }
+    for who in 0..p.all.len() {
+        let a = p.all[who]
+        let led = if p.led is .Some(l) { l.who == who } else { false }
+        let there = a.shown && !led && !p.down.any(|d| d.who == who) && !p.rising.any(|x| x == who)
+        let at: Option<math.Vec3> = if there { .Some(a.now.at) } else { .None }
+        m.outline(who, at, a.seat is .Some(_), seconds)?
+        if there { if m.is_struck(who, seconds)? { p.knock_down(mut m, who, math.Vec3.ZERO)? } }
+    }
+}
+
+/// Moves someone who lies, and lets them get up once they have lain still for a while.
+priv fn People.lie(mut p: People, mut m: ichor.motion.Motion, n: u64, seconds: f32) -> Vec<ichor.scene.Pose> fails { ichor.motion.MotionError } {
+    let d = p.down[n]
+    let .Some((held, fastest)) = m.fallen(d.who) else { return [] }
+    let poses = p.all[d.who].lie(p.cast, held, seconds)
+    let still: f32 = if fastest < STILL { d.still + seconds } else { 0.0 }
+    p.down[n] = Down { who: d.who, seconds: d.seconds + seconds, still }
+    if still < RESTS && d.seconds < LONGEST_DOWN { return poses }
+    m.rise(d.who)?
+    let stand = p.stand_near(m, p.all[d.who].above_feet(p.cast))
+    p.down.retain({ x => x.who != d.who })
+    p.rising.push(d.who)
+    p.all[d.who].get_up(p.cast, stand)
+}
+
+/// Where someone can stand near a place.
+priv fn People.stand_near(p: People, m: ichor.motion.Motion, at: math.Vec3) -> math.Vec3 {
+    let out = at
+    if p.crowds.len() > 0 {
+        let g = p.crowds[0].ground
+        if !g.is_open(at.x, at.z) {
+            let near = g.place(g.open_near(at))
+            if math.Vec3.new(near.x - at.x, 0.0, near.z - at.z).length() < 1.5 { out = near }
+        }
+    }
+    out.y = m.floor(math.Vec3.new(out.x, at.y + 0.5, out.z)) ?? at.y
+    out
+}
+
+/// Takes someone out of the crowd or off their chair and puts them somewhere, where they stay.
+pub fn People.put(mut p: People, mut m: ichor.motion.Motion, who: u64, at: math.Vec3, heading: f32) fails { ichor.motion.MotionError } {
+    m.rise(who)?
+    p.down.retain({ d => d.who != who })
+    p.rising.retain({ x => x != who })
+    p.all[who].stop_getting_up()
+    p.part(who)
     let doing = if p.all[who].seat is .Some(_) || p.all[who].now.doing == .Walk { ichor.people.Doing.Stand } else { p.all[who].now.doing }
     p.all[who].seat = .None
     p.all[who].now = ichor.people.State { at, heading, speed: 0.0, doing, friend: .None }
     p.all[who].shown = true
 }
 
-/// Moves everyone on. `eye` is the camera, which people walk around and look at.
-pub fn People.step(mut p: People, m: ichor.motion.Motion, eye: math.Vec3, seconds: f32) {
+/// The person with that index or that name.
+pub fn People.named(p: People, name: str) -> Option<u64> {
+    let n = std.num.parse_f32(name) ?? -1.0
+    if n >= 0.0 && n < p.all.len().to_f32() { return .Some(n.to_u64()) }
+    for i in 0..p.all.len() { if p.cast.kinds[p.all[i].kind].name == name { return .Some(i) } }
+    .None
+}
+
+/// Makes someone the player's body, at `at`. `People.lead` moves them from then on.
+pub fn People.take(mut p: People, mut m: ichor.motion.Motion, who: u64, at: math.Vec3, heading: f32) fails { ichor.motion.MotionError } {
+    p.let_go()
+    p.put(mut m, who, at, heading)?
+    let walk = p.all[who].walk
+    p.all[who].now.doing = .Stand
+    if p.cast.find(p.all[who].kind, "walk_fast_01") is .Some(w) { p.all[who].walk = w }
+    p.led = .Some(Led { who, looks: at, own: false, walk })
+}
+
+/// Gives the player's body back to the crowd.
+pub fn People.let_go(mut p: People) {
+    let .Some(l) = p.led else { return }
+    p.led = .None
+    p.all[l.who].walk = l.walk
+    p.all[l.who].now.aloft = false
+    p.rejoin(l.who)
+}
+
+/// Lets someone who stands around be one of the crowd again.
+fn People.rejoin(mut p: People, who: u64) {
+    let a = p.all[who].now
+    let speed = p.all[who].walk_speed(p.cast)
+    for k in 0..p.crowds.len() { p.walkers[who] = .Some(p.crowds[k].join(a.at, a.heading, ichor.crowd.Walker { speed })) }
+}
+
+/// Tells the player's body where it is, where it looks, and whether the camera is in its eyes.
+pub fn People.lead(mut p: People, now: ichor.people.State, looks: math.Vec3, own: bool) {
+    let .Some(l) = p.led else { return }
+    p.all[l.who].now = now
+    p.led = .Some(Led { looks, own, ..l })
+}
+
+/// The corners of a way over open ground, or the straight way in a scene without a crowd.
+pub fn People.way(p: People, from: math.Vec3, to: math.Vec3) -> Vec<math.Vec3> {
+    if p.crowds.len() == 0 { return [to] }
+    let g = p.crowds[0].ground
+    let out = g.way(from, to)
+    // The grid's last corner is the middle of a cell.
+    if out.len() > 0 && g.is_open(to.x, to.z) { out[out.len() - 1] = to }
+    if out.len() > 1 { out.slice(1, out.len()) } else { out }
+}
+
+/// Moves everyone on. `eye` is the camera or the player's eyes, which people walk around and look at.
+pub fn People.step(mut p: People, mut m: ichor.motion.Motion, eye: math.Vec3, seconds: f32) fails { ichor.motion.MotionError } {
+    if seconds > 0.0 { p.tick = seconds }
     for k in 0..p.crowds.len() {
         let avoid = m.rolling(eye, NOTICED)
         if eye.y - p.crowds[k].ground.height_at(eye.x, eye.z) < 2.5 { avoid.push(eye) }
+        for d in p.down { avoid.push(p.all[d.who].now.at) }
+        for who in p.rising { avoid.push(p.all[who].now.at) }
         p.crowds[k].step(seconds, avoid)
         let people = p.crowds[k].people()
         for i in 0..p.all.len() {
@@ -223,19 +385,26 @@ pub fn People.step(mut p: People, m: ichor.motion.Motion, eye: math.Vec3, second
     }
     for i in 0..p.all.len() {
         if !p.all[i].shown { continue }
+        let lies: Option<u64> = .None
+        for n in 0..p.down.len() { if p.down[n].who == i { lies = .Some(n) } }
         // Someone who was put somewhere with a speed goes straight ahead.
-        if p.walkers[i] is .None && p.all[i].now.speed > 0.0 {
+        let led = if p.led is .Some(l) { l.who == i } else { false }
+        if p.walkers[i] is .None && !led && lies is .None && p.all[i].now.speed > 0.0 {
             let a = p.all[i].now
             let to = a.at.add(math.Vec3.new(std.f32.sin(a.heading), 0.0, -std.f32.cos(a.heading)).scale(a.speed * seconds))
             to.y = m.floor(math.Vec3.new(to.x, to.y + 0.45, to.z)) ?? to.y
             p.all[i].now.at = to
         }
-        let poses = p.all[i].step(p.cast, eye, seconds, { at => m.floor(at) })
+        let looks = if p.led is .Some(l) { if led { l.looks } else { eye } } else { eye }
+        let poses = if lies is .Some(n) { p.lie(mut m, n, seconds)? } else { p.all[i].step(p.cast, looks, seconds, { at => if led { m.ground(at) } else { m.floor(at) } }) }
         let k = p.cast.kinds[p.all[i].kind]
         let bones: Vec<u32> = Vec.with_capacity(poses.len() * ichor.scene.BONE_WORDS)
         k.skeleton.matrices(k.skeleton.places(poses), mut bones)
         p.bones[i] = move bones
     }
+    let up = [who for who in p.rising if !p.all[who].gets_up()]
+    for who in up { p.rejoin(who) }
+    p.rising.retain({ who => p.all[who].gets_up() })
 }
 
 priv fn doing_of(d: ichor.crowd.Doing) -> ichor.people.Doing {
@@ -250,5 +419,8 @@ priv fn doing_of(d: ichor.crowd.Doing) -> ichor.people.Doing {
 
 /// Hands everyone's place and pose to the renderer.
 pub fn People.settle(p: People, mut w: ichor.render.World) {
-    for i in 0..p.all.len() { if p.bones[i].len() > 0 || !p.all[i].shown { w.place_figure(i, p.all[i].to_world(), p.bones[i], p.all[i].shown) } }
+    for i in 0..p.all.len() {
+        let own = if p.led is .Some(l) { l.who == i && l.own } else { false }
+        if p.bones[i].len() > 0 || !p.all[i].shown { w.place_figure(i, p.all[i].to_world(), p.bones[i], p.all[i].shown, own) }
+    }
 }

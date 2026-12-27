@@ -41,7 +41,7 @@ namespace ichor.scene
     extras: Option<GNodeExtras>
 }
 /// Someone who sits or stands at a node and looks along its -z, as `Placed` has it.
-@derive(std.Json) priv struct GNodeExtras { person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, seat: f64 = 0.0 }
+@derive(std.Json) priv struct GNodeExtras { person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, seat: f64 = 0.0, dye: Vec<f64> = [], keeps: f64 = 1.0 }
 @derive(std.Json) priv struct GSetting { name: str, value: f64 }
 @derive(std.Json) priv struct GSceneExtras { settings: Vec<GSetting> = [] }
 @derive(std.Json) priv struct GScene { nodes: Vec<u64> = [], extras: Option<GSceneExtras> }
@@ -520,7 +520,7 @@ pub fn Scene.add_gltf(mut s: Scene, path: str) needs { std.sys.Fs } fails { std.
                 let to = world.transform_vector3(math.Vec3.NEG_Z)
                 s.people.push(Placed {
                     name: e.person.clone(), clip: e.clip.clone(), time: e.time.to_f32(), pace: e.pace.to_f32(), seat: e.seat.to_f32()
-                    at: world.translation, heading: std.f32.atan2(to.x, -to.z)
+                    at: world.translation, heading: std.f32.atan2(to.x, -to.z), dye: Dye { color: vec3_or(e.dye, math.Vec3.ONE), keeps: e.keeps.to_f32() }
                 })
             }
         }

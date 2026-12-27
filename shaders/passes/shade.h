@@ -17,7 +17,7 @@ KERNEL(shade) {
         if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(x, v) / pixel_white(y, normalize(F.camera_position - float3(y.p))), float3(2.0f));
         float3 sun = sun_at(F, x.p);
         if (max3(sun) > 0.0f) {
-            Brdf m = pixel_brdf(x, v);
+            Brdf m = whole_brdf(x, v);
             float3 d = sun_sample(F, random2(rng));
             float pdf;
             float3 f = brdf_eval(m, v, d, pdf);

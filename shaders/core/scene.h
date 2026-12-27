@@ -51,8 +51,14 @@ bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, flo
     return (m.flags & (MATERIAL_BLEND | MATERIAL_HAIR)) != 0u ? alpha > u : alpha > m.cutoff;
 }
 
-// Skin carries a film of oil. `gloss` comes from the texture, and `other` is the roughness of cloth or hair.
-float person_roughness(float gloss, float skin, float other) { return mix(other - 0.25f * gloss, 0.5f - 0.3f * gloss, skin); }
+// Whether a person's material is what they wear. Heads have hair, and its strands.
+bool is_worn(Material m) { return (m.flags & MATERIAL_PERSON) != 0u && m.strand_texture == NO_TEXTURE; }
+float3 dye_of(uint x) { return float3(float(x & 1023u), float((x >> 10) & 1023u), float((x >> 20) & 1023u)) / 256.0f; }
+// Skin carries a film of oil, and cloth is matte next to leather. `gloss` comes from the texture.
+float person_roughness(Material m, float gloss, float skin) {
+    float other = is_worn(m) ? max(0.95f - 2.0f * gloss, 0.3f) : m.roughness - 0.25f * gloss;
+    return mix(other, 0.5f - 0.3f * gloss, skin);
+}
 
 // The slope of skin between its pores, which are about a millimeter apart: after Worley 1996.
 float2 pores(float2 p) {
@@ -112,10 +118,11 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     if (m.base_texture != NO_TEXTURE) base *= texture_rgb(F, m.base_texture, at);
     if (m.specular_texture != NO_TEXTURE) {
         float4 x = texture_rgba(F, m.specular_texture, at);
-        if ((m.flags & MATERIAL_PERSON) != 0u) { skin = x.g; rough = person_roughness(x.r, skin, m.roughness); }
+        if ((m.flags & MATERIAL_PERSON) != 0u) { skin = x.g; rough = person_roughness(m, x.r, skin); }
         else if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) { rough *= x.g; spec.x *= x.b; }
         else { spec *= x.rgb; rough = 1.0f - (1.0f - rough) * x.a; }
     }
+    if (is_worn(m)) base = mix(mix(float3(luminance(base)), base, m.dye_keeps) * dye_of(m.dye), base, skin);
     if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) {
         float metal = spec.x;
         s.diffuse = base * (1.0f - metal);
@@ -153,6 +160,8 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     float facing = -dot(n, dir);
     if (facing < 0.02f) n = normalize(n + dir * (facing - 0.02f));
     s.n = n;
+    // Fibers that stand off cloth catch light where it is seen from the side.
+    if (is_worn(m) && skin < 0.5f) s.diffuse += (s.diffuse * 0.5f + 0.05f) * (saturate(rough * 2.0f - 1.0f) * pow(saturate(1.0f + dot(n, dir)), 3.0f));
 
     s.emissive = float3(0.0f);
     s.light = NO_LIGHT;
@@ -176,7 +185,9 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
             wide.dx = at.dx * 6.0f + float2(0.004f, 0.0f);
             wide.dy = at.dy * 6.0f + float2(0.0f, 0.004f);
             float apart = log2((luminance(texture_rgb(F, m.base_texture, at)) + 0.004f) / (luminance(texture_rgb(F, m.base_texture, wide)) + 0.004f));
-            s.strand = normalize(s.strand + s.smooth_ * clamp(apart * 0.25f, -0.3f, 0.3f));
+            // Cropped hair stands up. The highlight then shows at the outline of the head, and what is seen from the front is
+            // the gaps between hairs.
+            s.strand = normalize(s.strand + s.smooth_ * (clamp(apart * 0.25f, -0.3f, 0.3f) + (clear_ < 0.75f ? 1.4f : 0.0f)));
         }
     }
     s.transmission = m.transmission;

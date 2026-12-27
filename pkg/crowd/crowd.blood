@@ -169,11 +169,22 @@ pub fn Crowd.partner(c: Crowd, person: u64) -> Option<u64> {
     if doing == .Talk || doing == .Listen { c.minds[person].partner } else { .None }
 }
 
-/// Takes a person out for good. The others keep their places in `Crowd.people`.
+/// Takes a person out. The others keep their places in `Crowd.people`.
 pub fn Crowd.leave(mut c: Crowd, person: u64) {
     c.part(person)
+    if c.orders.len() > 0 && c.orders[0].0 == person { c.busy = false }
+    c.orders.retain({ o => o.0 != person })
     c.minds[person].way = []
     c.minds[person].gone = true
+}
+
+/// Lets someone in who stands at `at`, and returns their place in `Crowd.people`.
+pub fn Crowd.join(mut c: Crowd, at: math.Vec3, heading: f32, walker: Walker) -> u64 {
+    let place = c.minds.len()
+    for i in 0..c.minds.len() { if c.minds[i].gone && place == c.minds.len() { place = i } }
+    let m = Mind { body: Person { at, heading, speed: 0.0, doing: .Stand }, pace: walker.speed, clock: c.between(1.0, 5.0) }
+    if place == c.minds.len() { c.minds.push(move m) } else { c.minds[place] = move m }
+    place
 }
 
 /// Moves everyone on. `avoid` lists what else stands or walks around, like the player.

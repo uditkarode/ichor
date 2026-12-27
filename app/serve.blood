@@ -23,19 +23,19 @@ const TURN: f32 = 0.12
 const LONG_AGO: f64 = 1.0e18
 
 /// Passes what someone does at the window on to the world. Returns whether the mouse still belongs to the camera.
-priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool) -> bool needs { ichor.gpu.Screen, std.sys.Stdio } {
+priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool) -> bool needs { ichor.gpu.Screen } fails { ichor.motion.MotionError } {
     let holds = grabbed
     for i in ichor.gpu.Screen.input(w) {
         match i {
             .Key { name, down } => {
                 if name == "escape" { holds = false }
-                if down { s.hold(name, LONG_AGO) } else { s.let_go(name) }
+                if down { s.hold(name, LONG_AGO)? } else { s.let_go(name) }
             }
             .Mouse { x, y } => if holds { s.turn(x * TURN, -y * TURN) }
             .Click => {
                 if holds {
                     let at = s.r.camera.eye.add(s.r.camera.forward.scale(0.6))
-                    try { let _ = s.motion.throw("ball", at, s.r.camera.forward.scale(14.0))? } catch { ichor.motion.MotionError { what } => std.sys.Stdio.eprintln(what) }
+                    let _ = s.motion.throw("ball", at, s.r.camera.forward.scale(14.0))?
                 }
                 holds = true
             }
@@ -60,7 +60,7 @@ pub fn serve(mut s: Session, path: str, window: Option<ichor.gpu.Window>, mut sp
     let grabbed = false
     let samples: Vec<f32> = []
     while !s.quit {
-        if window is .Some(w) { grabbed = follow(mut s, w, grabbed) }
+        if window is .Some(w) { grabbed = follow(mut s, w, grabbed)? }
         // A window's screen sets the pace, since showing a picture waits for it.
         let shortest = if s.playing && window is .Some(_) { FRAME_NS / 4 } else { FRAME_NS }
         let events: Vec<std.sys.PollEvent> = []

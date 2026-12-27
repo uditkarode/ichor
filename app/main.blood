@@ -6,6 +6,8 @@ const USAGE: str = """
                 [people=12] [frames=double] [budget=MILLISECONDS] [sound=0] [volume=1]
         Opens a scene in a window. Click to look around, w a s d e q to move, shift to run, scroll for the pace,
         escape to let the mouse go, command f for the full screen. Click again to throw a ball.
+        f goes from flying to walking and back. Space jumps, v shows the player from behind, and b lets them be the next
+        one of the people.
         frames=double shows a made-up picture between every two drawn ones. With a budget, the traced size follows
         the time that a frame may take the graphics card.
     ichor serve [name=main] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf]
@@ -183,6 +185,7 @@ priv fn open_session(scene: str, loose: str, count: u64, move settings: ichor.re
     let props = add_props(mut s)
     people.enter(mut s)
     let motion = ichor.motion.Motion.new(s, props, kinds_of(s))?
+    motion.host(people.all.len())?
     let view_ = s.view
     let settings_ = [(x.0.clone(), x.1) for x in s.settings]
     let hearing = Hearing.new(tables_of(s, "_Paris_Table_cloth_01"))
