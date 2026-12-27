@@ -5,7 +5,7 @@
 """Builds a sidewalk café in the Rue Saint-Honoré in Paris on an autumn afternoon, in assets/honore.
 
 Run it with: uv run tools/honore.py, after tools/people.py, tools/props.py, tools/scan_maps.py and tools/scans.py
-It makes the guests with tools/seated.py.
+It makes the guests with tools/seated.py and those who walk by with tools/walkers.py.
 Then: build/ichor serve scene=assets/honore/honore.gltf size=1620x1080
 
 Places are in meters. The street runs along -z, x goes to the right and y up. The camera is above the origin. The front of
@@ -1147,6 +1147,12 @@ class Scene:
             extras = {"person": p["figure"], "clip": p["clip"], "time": p.get("time", 0.0), "pace": p.get("pace", 0.0), "seat": p.get("seat", 0.0), "dye": list(p["dye"]), "keeps": p["keeps"], "hair": list(p["hair"])}
             self.g.g["nodes"].append({"name": p["name"], "translation": [p["at"][0], 0.0, p["at"][1]], "rotation": [0.0, float(np.sin(a)), 0.0, float(np.cos(a))], "extras": extras})
 
+    def walkers(self):
+        """People who go along a way. They begin where the picture has them."""
+        for p in honore_people.WALKING:
+            extras = {"person": p["figure"], "clip": p["stands"], "walk": p["walks"], "pace": p["pace"], "way": [float(v) for corner in p["way"] for v in corner]}
+            self.g.g["nodes"].append({"name": p["name"], "translation": [p["at"][0], 0.0, p["at"][1]], "extras": extras})
+
     def scans(self):
         """People out of scans. The engine lets bodies that are `alive` breathe and shift a little."""
         for name, (x, z), heading in honore_people.SCANNED:
@@ -1181,6 +1187,7 @@ def main():
     furniture(s)
     s.camera()
     s.people()
+    s.walkers()
     s.scans()
     s.save()
 

@@ -331,7 +331,12 @@ KERNEL_LINE_HOLES(reflect_panes) {
         by_chance = l.by_chance;
         lamps = l.light * float3(w.weight);
         float keep = worth_a_ray(F, luminance(lamps));
-        if (!(max3(lamps) > 0.0f) || random(rng) > keep || !trace_open(F, offset_origin(g.p, g.n), l.dir, l.reach)) lamps = float3(0.0f);
+        Ray q = r;
+        Hit vessel;
+        q.dir = l.dir;
+        q.t_max = min(l.reach, 1.0f);
+        // Lamps behind bottles and glasses are left to the mirror's own ray.
+        if (!(max3(lamps) > 0.0f) || random(rng) > keep || (rough < 0.2f && near_vessel(F, r.origin) && trace_solid(F, q, MASK_GLASS, vessel)) || !trace_open(F, offset_origin(g.p, g.n), l.dir, l.reach)) lamps = float3(0.0f);
         lamps = finite_or_zero(tame(F, lamps / keep));
     }
     Hit glass;

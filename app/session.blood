@@ -945,8 +945,11 @@ priv fn Session.bench(mut s: Session, w: Words, mut j: std.json.Writer) needs { 
     for _ in 0..n {
         s.advance(1.0 / 60.0)?
         let t = ichor.gpu.Gpu.timers_ms(s.r.dev, s.r.steps.len())
-        if names.len() == 0 { for x in s.r.steps { if !holds(names, x) { names.push(x.clone()) } } }
-        if sums.len() == 0 { sums = std.Vec.filled(names.len(), 0.0f64) }
+        for x in s.r.steps {
+            if holds(names, x) { continue }
+            names.push(x.clone())
+            sums.push(0.0)
+        }
         for i in 0..t.len() { for k in 0..names.len() { if names[k] == s.r.steps[i] { sums[k] = sums[k] + t[i] } } }
     }
     all.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
@@ -1028,6 +1031,7 @@ priv fn Session.exact(mut s: Session, samples: u32, fresh: bool) -> (Vec<u32>, f
         return (p, last[0], math.Vec3.new(last[1], last[2], last[3]), light)
     }
     s.r.look.fixed_exposure = 0.0
+    s.r.look.fixed_white = math.Vec3.ZERO
     s.r.look.grain = 0.0
     s.r.forget()
     for _ in 0..samples { let _ = s.r.reference_frame()? }
@@ -1070,6 +1074,8 @@ priv fn Session.compare(mut s: Session, w: Words, mut j: std.json.Writer) needs 
     s.draw_still()?
     let (exact, e, white, exact_light) = s.exact(samples, w.number("fresh", 0.0)? != 0.0)?
     let look = s.r.look
+    defer s.r.look = look
+    defer s.stale = true
     s.r.look.fixed_exposure = e
     s.r.look.fixed_white = white
     s.r.look.grain = 0.0
@@ -1121,8 +1127,6 @@ priv fn Session.compare(mut s: Session, w: Words, mut j: std.json.Writer) needs 
         s.r.show(9)?
     }
     let p = s.r.picture()?
-    s.r.look = look
-    s.stale = true
     let width = s.r.settings.width.to_u64()
     let height = s.r.settings.height.to_u64()
     let sum: u64 = 0

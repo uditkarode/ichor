@@ -334,8 +334,8 @@ pub struct Renderer {
     priv no_between: Option<str>
     /// The scale that it began with, which its buffers have room for.
     pub finest: f32
-    /// The denoisers of sizes that were in use before, by the traced width. Each works for one size only.
-    priv sizes: Vec<(u32, ichor.gpu.Denoiser)>
+    /// The denoisers of sizes that were in use before, by the traced size. Each works for one size only.
+    priv sizes: Vec<((u32, u32), ichor.gpu.Denoiser)>
     /// Whether the last frame had another size than the next.
     priv resized: bool
     priv blocks: ichor.gpu.Buffer
@@ -805,7 +805,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
 /// Makes the pictures of the traced size again at another size. The buffers stay, so it must be no larger than the first one.
 priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, own: bool, width: u32, height: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     s.base = again(dev, s.base, width, height)?
-    s.glare = [again(dev, s.glare[0], width, height)?, again(dev, s.glare[1], width, height)?]
+    for i in 0..2 { s.glare[i] = again(dev, s.glare[i], width, height)? }
     s.depth = again(dev, s.depth, width, height)?
     s.motion = again(dev, s.motion, width, height)?
     s.normal = again(dev, s.normal, width, height)?
@@ -822,7 +822,7 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, own: bool, width: u32,
     s.overlay = again(dev, s.overlay, width, height)?
     let fog_width = (width + 1) / 2
     let fog_height = (height + 1) / 2
-    s.fog = [again(dev, s.fog[0], fog_width, fog_height)?, again(dev, s.fog[1], fog_width, fog_height)?]
+    for i in 0..2 { s.fog[i] = again(dev, s.fog[i], fog_width, fog_height)? }
     s.fog_smooth = again(dev, s.fog_smooth, fog_width, fog_height)?
     if own {
         s.cleaning.free(dev)
@@ -837,8 +837,9 @@ priv fn metalfx_picture(dev: ichor.gpu.Device, set: Settings) -> ichor.gpu.Textu
 }
 
 priv fn again(dev: ichor.gpu.Device, t: ichor.gpu.Texture, width: u32, height: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let new = storage(dev, width, height, t.format)?
     ichor.gpu.Gpu.free_texture(dev, t)
-    storage(dev, width, height, t.format)?
+    new
 }
 
 /// The size to trace for a picture of `width` by `height`.
@@ -958,7 +959,8 @@ priv fn Renderer.land(mut r: Renderer, left: u64) needs { ichor.gpu.Gpu } fails 
 /// Waits until the graphics card can take the next frame. What is read after it, like the mouse, is on the screen sooner.
 pub fn Renderer.wait_turn(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } { r.land(FRAMES_ON_THEIR_WAY - 2)? }
 
-priv fn Renderer.start(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+/// `casts` tells whether this frame gathers light behind glasses.
+priv fn Renderer.start(mut r: Renderer, seconds: f32, casts: bool) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.wait_turn()?
     let b = Block.new(false)
     let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, noise: r.noise, reset: r.reset || r.cut, relight: r.reset || r.relight, resized: r.resized, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, photo: r.photo, sky: r.clouds, drift: r.drift(), settles: r.settles }
@@ -966,7 +968,7 @@ priv fn Renderer.start(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.
     let block = r.frame.to_u64() % RING * BLOCK_BYTES
     ichor.gpu.Gpu.write(r.blocks, block, b.view_words())
     r.steps.clear()
-    let vessels = r.world.settle_vessels(r.camera.eye, r.frame.to_u64(), r.reset || r.relight)
+    let vessels = r.world.settle_vessels(r.camera.eye, r.frame.to_u64(), r.reset || r.relight, casts)
     ichor.gpu.Gpu.write(r.world.vessel_words, r.frame.to_u64() % RING * VESSELS * VESSEL_WORDS * 4, vessels)
     Work { cmd: ichor.gpu.Gpu.begin(r.dev), block }
 }
@@ -1055,9 +1057,9 @@ priv fn Renderer.finish(mut r: Renderer, w: Work) -> f64 needs { ichor.gpu.Gpu }
 }
 
 priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    let w = r.start(0.0)?
+    let w = r.start(0.0, false)?
     ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, ichor.gpu.TIMER_SLOTS)
-    r.step(w, "clear_words", CACHE_CELLS * 8, 1)
+    r.step(w, "clear_words", CACHE_CELLS * 4, 1)
     let .Some(kernel) = r.kernels.get_view("build_facets") else { return }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "build_facets", ichor.gpu.TIMER_SLOTS)
     let first: u32 = 0
@@ -1070,7 +1072,7 @@ priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ic
     }
     ichor.gpu.Gpu.end_pass(pass, r.dev)
     let _ = r.finish(w)?
-    let after = r.start(0.0)?
+    let after = r.start(0.0, false)?
     r.world.settle(after.cmd, r.dev, after.block / BLOCK_BYTES)
     if r.world.light_count > 0 { r.step(after, "build_lights", r.world.light_count, 1) }
     let _ = r.finish(after)?
@@ -1170,7 +1172,7 @@ priv fn Renderer.begin_rain(mut r: Renderer, w: Work) -> bool needs { ichor.gpu.
     let way = rain_way(r.look)
     let fresh = r.reset || r.relight || r.cut
     if r.rained is .Some(x) { fresh = fresh || x != way } else {
-        r.step(w, "dry_picture", r.settings.width * r.settings.height, 1)
+        r.step(w, "dry_picture", r.settings.width, r.settings.height)
         fresh = true
     }
     r.rained = .Some(way)
@@ -1288,7 +1290,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.aim_clouds(seconds, fresh)
     let between = r.double && r.prepare_between() is .None
     r.world.settle_wind(mut bending, r.camera, aspect, street_wind(r.look), street_way(r.blown), r.time.to_f32(), seconds == 0.0)
-    let w = r.start(seconds)?
+    let w = r.start(seconds, true)?
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
     if bending.vertices.len() + bending.rested.len() + bending.blown.len() + bending.held.len() > 0 || bending.lights_move { r.bend(w, bending) }
     if r.world.mover_count > 0 {
@@ -1308,7 +1310,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     }
     let begins: Vec<Task> = [task("see", width, height), task("cache_resolve", CACHE_CELLS, 1), r.weigh_lamps()]
     if r.world.vessels_due > 0 {
-        begins.push(task("cast_light", VESSEL_RAYS, r.world.vessels_due))
+        begins.push(task("cast_light", VESSEL_RAYS * r.world.vessels_due, 1))
         lights.push(task("gather_caustics", r.world.vessels_due * VESSEL_TEXELS, 1))
     }
     let lamps: Vec<Task> = [task_list("look_at_lamps", LIST_LAMPS)]
@@ -1365,11 +1367,11 @@ pub fn Renderer.resize(mut r: Renderer, upscale: f32) needs { ichor.gpu.Gpu } fa
     let (width, height) = traced_size(r.settings.width, r.settings.height, scale)
     if width == r.input_width && height == r.input_height { return }
     r.land(0)?
-    r.sizes.push((r.input_width, r.denoiser))
+    r.sizes.push(((r.input_width, r.input_height), r.denoiser))
     let old: Option<ichor.gpu.Denoiser> = .None
-    for s in r.sizes { if s.0 == width { old = .Some(s.1) } }
+    for s in r.sizes { if s.0 == (width, height) { old = .Some(s.1) } }
     r.denoiser = match old { .Some(d) => d, .None => new_denoiser(r.dev, r.settings, width, height)? }
-    r.sizes.retain({ s => s.0 != width })
+    r.sizes.retain({ s => s.0 != (width, height) })
     ichor.gpu.Gpu.free_interpolator(r.interpolator)
     r.interpolator = ichor.gpu.Interpolator {}
     r.made_for = .None
@@ -1508,7 +1510,7 @@ pub fn Renderer.forget(mut r: Renderer) {
 pub fn Renderer.reference_frame(mut r: Renderer) -> f64 needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let fresh = r.samples == 0 || r.sky_is_old()
     if fresh { r.aim_clouds(0.0, true) }
-    let w = r.start(0.0)?
+    let w = r.start(0.0, false)?
     if fresh { r.steps_sky(w, true) } else { r.step(w, "prepare", 1, 1) }
     if fresh { let _ = r.begin_rain(w) }
     r.step(w, "reference", r.settings.width, r.settings.height)
@@ -1543,7 +1545,7 @@ pub fn Renderer.record(mut r: Renderer, seconds: f32, samples: Option<u32>, mut 
     r.noise = frame
     for _ in 0..count { let _ = r.reference_frame()? }
     r.noise = 0
-    let w = r.start(0.0)?
+    let w = r.start(0.0, false)?
     r.step(w, if count > 0 { "note_exact" } else { "note_own" }, r.settings.width, r.settings.height)
     let _ = r.finish(w)?
     r.put_notes(whole, mut out)
@@ -1563,7 +1565,7 @@ priv fn Renderer.make_notes(mut r: Renderer, words: u64) needs { ichor.gpu.Gpu }
 pub fn Renderer.light_added(mut r: Renderer) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let whole = r.settings.width.to_u64() * r.settings.height.to_u64() * EXACT_WORDS
     r.make_notes(whole)?
-    let w = r.start(0.0)?
+    let w = r.start(0.0, false)?
     r.step(w, "note_exact", r.settings.width, r.settings.height)
     let _ = r.finish(w)?
     let words: Vec<u32> = std.Vec.filled(whole, 0u32)
@@ -1581,7 +1583,7 @@ priv fn Renderer.put_notes(r: Renderer, count: u64, mut out: std.bytes.Bytes) ne
 pub fn Renderer.develop(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let reset = r.reset
     r.reset = true
-    let w = r.start(0.0)?
+    let w = r.start(0.0, false)?
     r.replace_picture()
     // The lens and the camera go by the depth and the colors of the surfaces.
     r.step(w, "prepare", 1, 1)
@@ -1611,7 +1613,7 @@ pub fn Renderer.show(mut r: Renderer, view_: u32) needs { ichor.gpu.Gpu } fails 
     // The views belong to the frame that was drawn last.
     r.frame -= 1
     let before = r.camera_before
-    let w = r.start(0.0)?
+    let w = r.start(0.0, false)?
     r.replace_picture()
     let push: [u32; 4] = [view_, 0, 0, 0]
     r.step_with(w, "show_view", push, r.settings.width, r.settings.height)
@@ -1623,7 +1625,7 @@ pub fn Renderer.show(mut r: Renderer, view_: u32) needs { ichor.gpu.Gpu } fails 
 pub fn Renderer.trace_points(mut r: Renderer, push: [u32], across: u32, down: u32) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let camera = r.camera
     r.camera = r.camera_before
-    let w = r.start(0.0)?
+    let w = r.start(0.0, false)?
     r.camera = camera
     r.step_with(w, "seek", push, across, down)
     ichor.gpu.Gpu.commit(w.cmd)
@@ -1638,8 +1640,8 @@ pub fn Renderer.trace_points(mut r: Renderer, push: [u32], across: u32, down: u3
 pub fn Renderer.start_over(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.land(0)?
     write_first_state(r.store)
-    let w = r.start(0.0)?
-    r.step(w, "clear_words", CACHE_CELLS * 8, 1)
+    let w = r.start(0.0, false)?
+    r.step(w, "clear_words", CACHE_CELLS * 4, 1)
     let _ = r.finish(w)?
     r.frame = 0
     r.made_for = .None

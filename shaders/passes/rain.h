@@ -79,7 +79,7 @@ float3 unpack_rain(uint p) {
     return float3(float(r), float(g), float(int(p << 22) >> 22)) / RAIN_STEPS;
 }
 
-KERNEL_LINE(dry_picture) { F.rain_sum[px.x] = 0u; }
+KERNEL(dry_picture) { F.rain_sum[px.y * uint(F.size_out.x) + px.x] = 0u; }
 
 // Lays the drops over a pixel of the picture.
 float3 lay_rain(FRAME, uint2 px, float3 c) {
