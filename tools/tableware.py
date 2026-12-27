@@ -4,6 +4,7 @@ import math
 import numpy as np
 from PIL import Image, ImageDraw
 from scipy.interpolate import griddata
+from scipy.ndimage import gaussian_filter
 
 import props
 from props import BOOK, BREAD, TITLE, WHITE, Look, Part, bounds, bumps, crumbs, curve, lathe, moved, napkin, noise, normals, picture, print_on, simplified, turned
@@ -217,15 +218,46 @@ def steak_frites():
 # --- For the table
 
 
+def folded(look, edges, deep, rng, high=0.0022):
+    """A paper napkin that was folded back and forth: `edges` are where the folds are across, from the lowest layer up. Its
+    layers come apart at the end towards +z."""
+    path, layer = [], []
+    for k, (a, b) in enumerate(zip(edges[:-1], edges[1:])):
+        path += [(x, k) for x in np.linspace(a, b, 26)]
+        layer += [k] * 26
+        if k < len(edges) - 2:
+            q = np.linspace(0, np.pi, 8)[1:-1]
+            path += [(b + np.sign(b - a) * high / 2 * np.sin(v), k + (1 - np.cos(v)) / 2) for v in q]
+            layer += [k] * len(q)
+    path, layer = np.array(path), np.array(layer)
+    z = np.linspace(-1, 1, 49)
+    rows, cols = len(path), len(z)
+    soft = gaussian_filter(rng.standard_normal((rows, cols)), (9, 5), mode="nearest")
+    fine = gaussian_filter(rng.standard_normal((rows, cols)), (3, 2.2), mode="nearest")
+    ends = gaussian_filter(rng.standard_normal((rows, 2)), (4, 0), mode="nearest") * 0.006 + np.where(layer % 2, 0.0025, -0.0015)[:, None] * [1, -1]
+    apart = np.exp(-(((z - 1) / 0.28) ** 2))
+    y = 0.0006 + path[:, 1:] * high * (1 + 1.5 * apart) + (0.0009 * np.clip(soft / soft.std(), -1.5, 1.5) + 0.0004 * np.clip(fine / fine.std(), -2, 2)) * np.clip(path[:, 1:], 0.15, 2) * (0.7 + 0.8 * apart)
+    x = np.repeat(path[:, :1], cols, 1) + 0.0012 * np.sin(2.1 * z + layer[:, None])
+    # No layer goes through the one below.
+    for k in range(1, layer.max() + 1):
+        above, below = np.where(layer == k)[0][:26], np.where(layer == k - 1)[0][:26]
+        below = below[np.argsort(path[below, 0])]
+        for c in range(cols):
+            y[above, c] = np.maximum(y[above, c], np.interp(path[above, 0], path[below, 0], y[below, c]) + 0.0007)
+    along = z[None] * deep / 2 + ends[:, :1] * np.clip(-z, 0, 1) ** 4 + ends[:, 1:] * np.clip(z, 0, 1) ** 4
+    pos = np.stack([x, y, along], 2).reshape(-1, 3)
+    far = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(path * [1, high], axis=0), axis=1))])
+    uv = np.stack([np.repeat(far[:, None] / 0.12, cols, 1), np.repeat(z[None] * deep / 0.24, rows, 0)], 2).reshape(-1, 2)
+    tris = props.grid(rows - 1, cols - 1)
+    return [Part(look, pos, normals(pos, tris), uv, tris)]
+
+
 def place_setting():
-    """A folded paper napkin with a fork and a knife on it."""
-    rng = np.random.default_rng(14)
-    paper = props.paper_look("paper", WHITE)
-    parts = []
-    for i, (wide, deep, turn) in enumerate(((0.118, 0.205, 0.8), (0.116, 0.203, -0.6))):
-        soft = noise(rng, 25, 2.2).ravel()
-        parts += turned(props.sheet(paper, wide, deep, lambda x, z: 0.0010 + 0.0016 * i + 0.0022 * soft * i * (0.3 + np.maximum(x, 0) ** 2) + 0.0014 * i * np.exp(-(((x + 1) / 0.12) ** 2)), 24, 0.0009), y=turn)
-    return parts + fork_and_knife((0.0, 0.004), 0, 0.0042, 9, 0.018)
+    """A folded paper napkin with a fork and a knife on it, which reach beyond its end."""
+    paper = folded(props.paper_look("paper", WHITE), (-0.058, 0.060, -0.041, 0.056, -0.047), 0.205, np.random.default_rng(14))
+    p = paper[0].pos
+    top = float(np.percentile(p[(np.abs(p[:, 0]) < 0.03) & (np.abs(p[:, 2]) < 0.06), 1], 97))
+    return paper + fork_and_knife((0.002, -0.040), 5, top - 0.0008, 9, 0.016)
 
 
 def ashtray():

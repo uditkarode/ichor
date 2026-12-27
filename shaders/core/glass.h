@@ -82,7 +82,7 @@ Film film_on_glass(FRAME, Hit h, Surface s, Crossing c, float3 dir, INOUT(float)
     uint3 v = triangle_vertices(F, F.instances[h.instance], h.primitive);
     float3 a = F.positions[v.x], p = a + (float3(F.positions[v.y]) - a) * h.bary.x + (float3(F.positions[v.z]) - a) * h.bary.y;
     float marks = smoothstep(0.4f, 0.9f, noise4(p * 55.0f).x * 0.6f + noise4(p * 140.0f).x * 0.4f);
-    f.share = min((0.004f + 0.012f * marks) / max(-dot(s.n, dir), 0.1f), 0.3f);
+    f.share = min((0.003f + 0.008f * marks) / max(-dot(s.n, dir), 0.1f), 0.3f);
     float facing = dot(s.ng, F.sun_direction);
     float3 sun = sun_at(F, s.p) * (abs(facing) * INV_PI);
     if (!shows(F, sun * f.share)) return f;

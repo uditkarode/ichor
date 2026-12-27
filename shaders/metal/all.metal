@@ -8,6 +8,7 @@
 #include "core/brdf.h"
 #include "core/sky.h"
 #include "core/clouds.h"
+#include "core/fine.h"
 #include "core/scene.h"
 #include "core/relief.h"
 #include "core/lights.h"
