@@ -750,8 +750,10 @@ def folding_bike():
     b.tube("red", [c(0, 0, -0.034), c(0, 0, 0.034)], 0.0210, 24)
     b.tube("dark_steel", [c(0, 0, -0.062), c(0, 0, 0.062)], 0.0080, 14)
     for s, da, dy in ((-1, -0.014, -0.164), (1, 0.014, 0.164)):
-        b.tube("crank", smooth_line([c(-da * 0.08, -dy * 0.08, s * 0.064), c(da * 0.25, dy * 0.25, s * 0.066), c(da * 0.7, dy * 0.7, s * 0.074), c(da * 1.06, dy * 1.06, s * 0.078)], 14), np.interp(np.linspace(0, 1, 14), [0, 0.12, 0.5, 1], [0.0190, 0.0205, 0.0155, 0.0170]), 14, squash=0.62)
-        b.turned("steel", [(0.0120, 0.0), (0.0110, 0.0025), (0.0, 0.0030)], c(0, 0, s * 0.072), 24, turn=AXLE if s < 0 else -AXLE @ np.diag([1, 1, -1]))
+        b.tube("crank", smooth_line([c(-da * 0.08, -dy * 0.08, s * 0.064), c(da * 0.25, dy * 0.25, s * 0.066), c(da * 0.7, dy * 0.7, s * 0.074), c(da * 1.06, dy * 1.06, s * 0.078)], 14), np.interp(np.linspace(0, 1, 14), [0, 0.12, 0.5, 1], [0.0190, 0.0205, 0.0155, 0.0170]), 24, squash=0.62)
+        for w, r in ((0.0, 0.0195), (1.0, 0.0165)):
+            b.turned("crank", [(r, -0.0085), (r + 0.0012, -0.0070), (r + 0.0012, 0.0070), (r, 0.0085), (0.0, 0.0090)], c(da * w, dy * w, s * (0.066 + 0.011 * w)), 32, turn=AXLE if s > 0 else AXLE @ np.diag([1, -1, -1]), smooth=60)
+        b.turned("steel", [(0.0120, 0.0), (0.0110, 0.0025), (0.0, 0.0030)], c(0, 0, s * 0.0755), 24, turn=AXLE if s > 0 else AXLE @ np.diag([1, -1, -1]))
         b.tube("steel", [c(da, dy, s * 0.076), c(da, dy, s * 0.090)], 0.0075, 12)
         pedal(b, c(da, dy, s * 0.137), 62 * s)
     teeth = np.linspace(0, 2 * np.pi, 46 * 4 + 1)[:-1]
@@ -806,7 +808,7 @@ def folding_bike():
         b.box("orange", Frame(bike(a, HUB) + out * 0.098, np.cross([1.0, 0, 0], out), (1, 0, 0), out), (-0.0105, 0.0105), (-0.034, 0.034), (-0.0045, 0.0045), edge=0.002)
     return parts_of(b, {
         "red": Finish("red", (0.205, 0.0045, 0.0140), 0.35, coat=0.05), "alloy": Finish("alloy", (1, 1, 1), 1.0, 1.0, (0.21, 0.21), **scratched(31, (0.66, 0.655, 0.64), 0.26, 1.0, 0.21, 0.4)),
-        "crank": Finish("crank", (0.56, 0.555, 0.54), 0.34, 0.5), "steel": Finish("steel", (0.72, 0.71, 0.69), 0.17, 1.0), "spoke": Finish("spoke", (0.68, 0.67, 0.65), 0.28, 1.0), "dark_steel": Finish("dark_steel", (0.075, 0.072, 0.07), 0.42, 0.7),
+        "crank": Finish("crank", (0.66, 0.655, 0.64), 0.30, 0.9), "steel": Finish("steel", (0.72, 0.71, 0.69), 0.17, 1.0), "spoke": Finish("spoke", (0.68, 0.67, 0.65), 0.28, 1.0), "dark_steel": Finish("dark_steel", (0.075, 0.072, 0.07), 0.42, 0.7),
         "tire": Finish("tire", (1, 1, 1), 1.0, tile=(0.0709, 0.1430), **tread()), "line": Finish("line", (0.42, 0.42, 0.41), 0.5),
         "rubber": Finish("rubber", (0.017, 0.017, 0.018), 0.62), "plastic": Finish("plastic", (0.014, 0.014, 0.015), 0.38), "glossy": Finish("glossy", (0.012, 0.012, 0.014), 0.07),
         "vinyl": Finish("vinyl", (1, 1, 1), 1.0, tile=(0.09, 0.09), **grained()), "orange": Finish("orange", (0.80, 0.20, 0.012), 0.16),
