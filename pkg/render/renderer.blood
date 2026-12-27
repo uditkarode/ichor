@@ -377,7 +377,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Path", "paths_shared", s.paths_shared)
     b.buffer("Shift", "shifts", s.shifts)
     b.buffer("uint", "through", s.through)
-    b.buffer("packed_float3", "entries", s.entries)
+    b.buffer("Entrance", "entries", s.entries)
     b.buffer("List", "lists", s.lists)
     b.buffer("uint", "listed", s.listed)
     b.buffer("Met", "met", s.met)
@@ -592,7 +592,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
         paths_shared: ichor.gpu.Gpu.new_buffer(dev, n * PATH_BYTES, .Private)?
         shifts: ichor.gpu.Gpu.new_buffer(dev, n * (PAIRS + 1) * SHIFT_BYTES, .Private)?
         through: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?
-        entries: ichor.gpu.Gpu.new_buffer(dev, n * 12, .Private)?
+        entries: ichor.gpu.Gpu.new_buffer(dev, n * 20, .Private)?
         lists: ichor.gpu.Gpu.new_buffer(dev, LISTS * LIST_BYTES, .Private)?
         listed: ichor.gpu.Gpu.new_buffer(dev, n * (LISTS + 1) * 4, .Private)?
         met: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?

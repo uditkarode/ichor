@@ -24,13 +24,15 @@ KERNEL(shade) {
             bool front = dot(d, ng) > 0.0f;
             float3 before = light;
             if ((pixel_flags(x) & MATERIAL_SKIN) != 0u) {
-                // The two layers of skin get their light at different points.
-                float3 at_ = F.entries[at], sum = float3(0.0f);
-                float3 under = brdf_eval_layer(m, v, d, false, pdf), film = brdf_eval_layer(m, v, d, true, pdf);
-                if (front && trace_visible(F, offset_origin(at_, ng), d, 1e6f, rng)) sum += under;
-                else if (dot(d, ng) < 0.3f) sum += m.diffuse * skin_glow(F, at_, ng, d, rng);
-                if (max3(film) > 1e-4f && trace_visible(F, offset_origin(x.p, ng), d, 1e6f, rng)) sum += film;
-                light += sum * sun;
+                // The oil on skin and the skin under it get their light at different points. Where the light enters is up to
+                // chance and differs by color, so only what it changes against light that enters here is weighted by that.
+                Entrance e = F.entries[at];
+                float3 en = unpack_direction(e.n), here = float3(0.0f), there = float3(0.0f), film = brdf_eval_layer(m, v, d, true, pdf);
+                if ((front || max3(film) > 1e-4f) && trace_visible(F, offset_origin(x.p, ng), d, 1e6f, rng)) here = brdf_eval_layer(m, v, d, false, pdf);
+                else film = float3(0.0f);
+                if (dot(d, en) > 0.0f && trace_visible(F, offset_origin(e.p, en), d, 1e6f, rng)) there = m.diffuse * (dot(d, en) * INV_PI);
+                else if (dot(d, en) < 0.3f) there = m.diffuse * skin_glow(F, e.p, en, d, rng);
+                light = max(light + (film + here + unpack_light(e.weight) * (there - here)) * sun, float3(0.0f));
             } else if ((front || m.back > 0.0f) && max3(f) > 0.0f && trace_visible(F, offset_origin(x.p, front ? ng : -ng), d, 1e6f, rng)) light += f * sun;
             // In the soft edge of a shadow a ray meets the sun by chance. There its average over the last frames is used.
             float seen = max3(f) > 0.0f ? saturate(luminance(light - before) / max(luminance(f * sun), 1e-9f)) : 0.0f;

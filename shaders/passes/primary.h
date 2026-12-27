@@ -76,14 +76,16 @@ KERNEL(primary) {
         was = place_of_hit_before(F, h, s.p);
         x.ng = pack_direction(hair ? s.smooth_ : s.ng);
         x.n = pack_direction(s.n);
-        float3 under = s.diffuse;
         if ((s.flags & MATERIAL_SKIN) != 0u) {
             Entry e = skin_entry(F, s, t * F.pixel_angle, rng);
-            F.entries[at] = e.p;
-            x.ng = pack_direction(e.n);
-            under *= e.weight / SKIN_SCALE;
+            Entrance o;
+            o.p = e.p;
+            o.n = pack_direction(e.n);
+            o.weight = pack_light(e.weight);
+            F.entries[at] = o;
+            x.ng = pack_direction(skin_normal(s));
         }
-        x.diffuse = pack_color(under, float(s.flags & PIXEL_FLAGS) / 255.0f);
+        x.diffuse = pack_color(s.diffuse, float(s.flags & PIXEL_FLAGS) / 255.0f);
         x.f0 = pack_color(s.f0, s.roughness);
         base += through * s.emissive;
         if (is_mirror(x)) {
