@@ -106,7 +106,7 @@ GlassView look_along(FRAME, Ray r, uint mask, float gone, INOUT(uint) rng) {
             break;
         }
         Footprint fp;
-        fp.width = max(gone * F.pixel_angle, 1e-5f);
+        fp.width = max((gone + h.t) * F.pixel_angle, 1e-5f);
         fp.dx = fp.dy = float3(0.0f);
         if ((F.materials[F.instances[h.instance].material].flags & MATERIAL_GLASS) == 0u) {
             Bounce s = sharp_bounce(F, r.dir, h, fp.width / max(h.t, 1e-3f));

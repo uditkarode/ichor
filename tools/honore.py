@@ -752,6 +752,7 @@ def furniture(s):
         ("beer_glass", "beer", 0.121, 1.1, -0.90, -4.76), ("wine_glass", None, None, 1.2, -0.94, -4.55), ("wine_glass", None, None, 1.2, -0.98, -5.80), ("bottle", "water", 0.150, 1.15, -1.0, -5.92), ("beer_glass", "beer", 0.104, 1.1, -0.70, -6.05),
         ("tumbler", "water", 0.055, 1.25, 1.24, -5.05), ("tumbler", None, None, 1.1, 1.05, -5.35), ("wine_glass", None, None, 1.2, 1.45, -6.6),
         ("wine_glass", None, None, 1.2, 0.90, -8.2), ("wine_glass", None, None, 1.2, 0.97, -8.4), ("wine_glass", "redwine", 0.128, 1.2, 1.05, -8.3), ("wine_glass", None, None, 1.2, 0.8, -8.5), ("wine_glass", None, None, 1.2, 0.7, -8.15), ("bottle", "water", 0.165, 1.15, 1.02, -8.5),
+        ("ashtray", None, None, 1.0, -0.775, -2.565), ("ashtray", None, None, 1.0, 1.13, -4.11), ("ashtray", None, None, 1.0, -0.62, -4.72),
     ):
         s.add(f"{shape}_{drink}_{level}_{size}", lambda: glass_model(shape, level, drink, size), (x, place, z), 0)
     s.prop("satchel", (1.47, 0.57, -3.36), 80, paint={"": {"color": (0.45, 0.36, 0.32)}}, size=0.62)

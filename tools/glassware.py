@@ -130,6 +130,12 @@ def beer_glass(level=None):
     return vessel(out, into, level, open_top=True)
 
 
+def ashtray(level=None):
+    out = curve([(0, 0.0016), (0.0300, 0.0012), (0.0390, 0.0004), (0.0425, 0.0020), (0.0450, 0.0100), (0.0475, 0.0220), (0.0480, 0.0275), (0.0465, 0.0300), (0.0445, 0.0303)])
+    into = curve([(0.0420, 0.0290), (0.0385, 0.0180), (0.0350, 0.0110), (0.0290, 0.0082), (0.0150, 0.0076), (0, 0.0075)])
+    return vessel(out, into, level)
+
+
 def foam(level, high=0.014):
     """The head of a beer in `beer_glass`, which goes up from the drink's surface."""
     r = np.interp(level + high * 0.5, [0.017, 0.04, 0.085, 0.12, 0.147], [0.0266, 0.0281, 0.0305, 0.0326, 0.0341]) - 0.0002
