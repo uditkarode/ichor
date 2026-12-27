@@ -300,7 +300,7 @@ fn Session.walk_to(mut s: Session, x: f32, z: f32, runs: bool) needs { ichor.gpu
     }
     s.player.way = []
     // Until they stand.
-    for _ in 0..20 { s.advance(1.0 / 60.0)? }
+    s.run_on(20, 1.0 / 60.0)?
 }
 
 /// Frames.

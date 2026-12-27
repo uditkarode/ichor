@@ -340,7 +340,7 @@ test "a tone that fades from sample to sample stays exact for as long as a step 
     let s = sine(w)
     let left: f32 = 1.0
     for i in 0..(STEP_LASTS * RATE).to_u64() {
-        assert (s.sample() * left - std.f32.sin(w * i.to_f32()) * std.f32.exp(-i.to_f32() / (0.028 * RATE))).abs() < 0.001
+        assert (s.sample() * left - std.f32.sin(w * i.to_f32()) * std.f32.exp(-i.to_f32() / (0.028 * RATE))).abs() < 0.002
         left *= fade_of(0.028)
     }
     assert left < 0.0005

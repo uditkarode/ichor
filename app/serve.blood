@@ -5,7 +5,43 @@ const FRAME_NS: u64 = 16_666_667
 const LONGEST_LINE: u64 = 65536
 
 /// Where the display of that name listens. Only this user can reach it.
-pub fn socket_path(name: str) -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "ichor-$name.sock") }
+pub fn socket_path(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let folder = std.sys.Env.var("TMPDIR") ?? std.sys.Env.var("XDG_RUNTIME_DIR") ?? own_folder()?
+    std.path.join(folder, "ichor-$name.sock")
+}
+
+/// A folder in /tmp that only this user can enter.
+priv fn own_folder() -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+    let folder = "/tmp/ichor-${std.os.current_euid() ?? 0}"
+    if !std.sys.Fs.exists(folder)? { try { std.sys.Fs.create_dir_mode(folder, 0o700)? } catch { std.sys.IoError { kind: .Exists, .. } => {}, _ => ? } }
+    if !is_closed(folder)? { fail Refused { why: "others can enter $folder. Remove it, or name another folder with TMPDIR" } }
+    folder
+}
+
+/// Whether a path is a folder, and no link to one, that only its owner can enter.
+priv fn is_closed(folder: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let s = std.sys.Fs.stat(folder)?
+    s.kind is .Dir && s.mode & 0o777 == 0o700
+}
+
+/// The right to run the display of that path, which one program has at a time and loses when it ends. Returns none while
+/// another one has it.
+pub fn claim(path: str) -> Option<std.os.Fd> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open("$path.lock", .ReadWriteCreateNoFollow)?
+    let mine = try {
+        std.sys.Fs.lock(fd, .ExclusiveNonBlocking)?
+        true
+    } catch {
+        std.sys.IoError { kind: .WouldBlock, .. } => false
+        std.sys.IoError { path: at, kind } => {
+            std.sys.Fs.close_quiet(move fd)
+            fail std.sys.IoError { path: at, kind }
+        }
+    }
+    if mine { return .Some(fd) }
+    std.sys.Fs.close_quiet(move fd)
+    .None
+}
 
 /// How long the world waits for a caller who has nothing to say, or who does not take the answer.
 const PATIENCE_NS: u64 = 500_000_000
@@ -66,7 +102,7 @@ priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool, mut focused: 
             .Click => {
                 s.stale = true
                 if holds {
-                    let at = s.r.camera.eye.add(s.r.camera.forward.scale(0.6))
+                    let at = s.throws_from()
                     let _ = s.motion.throw("ball", at, s.r.camera.forward.scale(14.0))?
                 }
                 holds = true
@@ -87,13 +123,20 @@ priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool, mut focused: 
     holds
 }
 
-/// Runs the session until someone says quit.
-pub fn serve(mut s: Session, path: str, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>) needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
+/// Which of the two a poll is about: a caller at the socket, or the one who started this display.
+const CALLER: std.sys.Token = std.sys.Token { raw: 1 }
+const PARENT: std.sys.Token = std.sys.Token { raw: 2 }
+
+/// Runs the session until someone says quit. `claimed` is what `claim` gave for the path. With `parent`, stdin belongs to the
+/// program that started this one, and the display ends with it.
+pub fn serve(mut s: Session, path: str, claimed: std.os.Fd, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>) needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
     if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
-    let listener = std.sys.Unix.listen_with_mode(path, 16, 0o600)?
+    let listener = std.sys.Unix.listen_with_mode(path, 128, 0o600)?
     defer std.sys.Fs.close_quiet(move listener)
     let poller = std.sys.Poll.open()?
-    std.sys.Poll.register_fd(mut poller, listener.borrow(), std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    std.sys.Poll.register_fd(mut poller, listener.borrow(), CALLER, std.sys.Interest.of(.Readable))?
+    if parent { std.sys.Poll.register(mut poller, 0, PARENT, std.sys.Interest.of(.Readable))? }
+    let listens = true
     let last = std.perf.now_ns()
     // Seconds from one drawn frame to the next, averaged.
     let rhythm: f64 = 0.0
@@ -113,8 +156,9 @@ pub fn serve(mut s: Session, path: str, window: Option<ichor.gpu.Window>, mut sp
             wait = .Some(if gone >= shortest { 0 } else { shortest - gone })
         }
         let _ = std.sys.Poll.wait(mut poller, mut events, wait)?
-        if events.len() > 0 {
-            try { answer(mut s, listener, path)? } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("a caller left before its answer: $kind") }
+        if events.any(|e| e.token == PARENT) && std.sys.Stdio.read_in(mut std.bytes.Bytes.new())? == 0 { s.quit = true }
+        if events.any(|e| e.token == CALLER) {
+            try { answer(mut s, listener, path, claimed, mut listens)? } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("a caller left before its answer: $kind") }
         }
         let now = std.perf.now_ns()
         if now - last < shortest { continue }
@@ -158,35 +202,42 @@ pub fn serve(mut s: Session, path: str, window: Option<ichor.gpu.Window>, mut sp
         ichor.gpu.Screen.close_window(w)
     }
     std.sys.Poll.close(mut poller)?
-    if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+    if listens { give_up(path, claimed)? }
 }
 
-priv fn answer(mut s: Session, listener: std.os.Fd, path: str) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Unix, std.sys.Poll } fails { std.sys.IoError } {
+/// Lets another display have the path.
+priv fn give_up(path: str, claimed: std.os.Fd) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.remove(path)?
+    std.sys.Fs.lock(claimed, .Unlock)?
+}
+
+priv fn answer(mut s: Session, listener: std.os.Fd, path: str, claimed: std.os.Fd, mut listens: bool) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Unix, std.sys.Poll } fails { std.sys.IoError } {
     let fd = std.sys.Unix.accept(listener)?
     defer std.sys.Fs.close_quiet(move fd)
     let .Some(line) = read_line(fd)? else { return }
     let reply = if line.len() < LONGEST_LINE { s.run(line) } else { Refused { why: "a command has at most $LONGEST_LINE letters. Longer lists go into a file, for run file=" }.answer() }
     // Whoever hears that the display ended may start another one of the same name at once.
-    if s.quit { std.sys.Fs.remove(path)? }
+    if s.quit && listens {
+        listens = false
+        give_up(path, claimed)?
+    }
     send(fd, "$reply\n")?
 }
 
-/// Whether a display listens there.
-pub fn is_up(path: str) -> bool needs { std.sys.Fs, std.sys.Unix } {
-    try {
-        std.sys.Fs.close_quiet(std.sys.Unix.connect(path)?)
-        true
-    } catch { std.sys.IoError { .. } => false }
-}
-
-/// Sends one command to a display and returns its answer. That is empty when the display ends before it answers.
-pub fn ask(path: str, line: str) -> str needs { std.sys.Fs, std.sys.Unix } fails { std.sys.IoError } {
-    let fd = std.sys.Unix.connect(path)?
+/// Sends one command to the display that listens at a path, and returns its answer. That is empty when the display ends
+/// before it answers. Returns none when no display listens there.
+pub fn ask(path: str, line: str) -> Option<str> needs { std.sys.Fs, std.sys.Unix } fails { Refused, std.sys.IoError } {
+    let fd = try { std.sys.Unix.connect(path)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None
+        std.sys.IoError { kind: .Other { code }, .. } if code == std.os.ECONNREFUSED => return .None
+        _ => ?
+    }
     defer std.sys.Fs.close_quiet(move fd)
+    if std.os.current_euid() != .Some(std.sys.Unix.peer(fd)?.uid()) { fail Refused { why: "the display at $path belongs to someone else" } }
     std.sys.Fs.write_all(fd, "$line\n")?
     let b = std.bytes.Bytes.new()
     while std.sys.Fs.read_some(fd, mut b)? > 0 {}
-    std.text.from_utf8_lossy(b).trim()
+    .Some(std.text.from_utf8_lossy(b).trim())
 }
 
 /// Whether a caller who says nothing and takes nothing holds the world up for no longer than it has patience.
@@ -204,3 +255,44 @@ priv fn has_patience() -> bool needs { std.sys.Fs, std.sys.Unix, std.sys.Poll } 
 }
 
 test "a caller who stays silent or does not listen holds nobody up" { provide { std.sys.Host } { assert has_patience()? } }
+
+/// A path for a display of a test, which no other test uses.
+priv fn test_path(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("out")?
+    "out/$name-${std.perf.now_ns()}.sock"
+}
+
+/// Whether one display at a time has a path, and the next one can have it when the first gives it up.
+priv fn is_claimed_once() -> bool needs { std.sys.Fs, std.sys.Unix } fails { Refused, std.sys.IoError } {
+    let path = test_path("claim")?
+    defer { let _ = try { std.sys.Fs.remove("$path.lock")? } }
+    let .Some(first) = claim(path)? else { return false }
+    defer std.sys.Fs.close_quiet(move first)
+    if claim(path)? is .Some(second) {
+        std.sys.Fs.close_quiet(move second)
+        return false
+    }
+    let listener = std.sys.Unix.listen_with_mode(path, 1, 0o600)?
+    std.sys.Fs.close_quiet(move listener)
+    let silent = ask(path, "state")? is .None
+    give_up(path, first)?
+    let .Some(third) = claim(path)? else { return false }
+    std.sys.Fs.close_quiet(move third)
+    silent && ask(path, "state")? is .None
+}
+
+test "one display at a time has a name" { provide { std.sys.Host } { assert is_claimed_once()? } }
+
+/// Whether folders are told apart by who can enter them.
+priv fn knows_closed_folders() -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = test_path("folder")?
+    let open = test_path("open")?
+    std.sys.Fs.create_dir_mode(folder, 0o700)?
+    std.sys.Fs.create_dir_mode(open, 0o755)?
+    let right = is_closed(folder)? && !is_closed(open)?
+    std.sys.Fs.remove_tree(folder)?
+    std.sys.Fs.remove_tree(open)?
+    right
+}
+
+test "a folder that others can enter is not closed" { provide { std.sys.Host } { assert knows_closed_folders()? } }
