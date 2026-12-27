@@ -1,8 +1,7 @@
 // Tells what is behind points of the picture, for whoever asks. `push.a` and `push.b` are the first point, and `push.c` and
 // `push.d` the steps from one point to the next, in pixels of the picture and as bits.
-KERNEL(seek) {
+KERNEL_HOLES(seek) {
     float2 at = float2(asfloat(push.a), asfloat(push.b)) + float2(px) * float2(asfloat(push.c), asfloat(push.d));
-    uint rng = random_seed(px, 0u, 91u);
     Ray r;
     r.origin = F.camera_position;
     r.dir = camera_direction(F, at, F.size_out);
@@ -16,7 +15,7 @@ KERNEL(seek) {
     float gone = 0.0f;
     for (int pane = 0; pane < PANES_SEEN; pane++) {
         Hit h;
-        if (!trace_closest(F, r, mask_behind(pane), rng, h)) break;
+        if (!trace_closest(F, holes, r, mask_behind(pane), h)) break;
         float3 p = r.origin + r.dir * h.t, n = hit_normal(F, h);
         if (dot(n, r.dir) > 0.0f) n = -n;
         gone += h.t;

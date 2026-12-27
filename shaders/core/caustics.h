@@ -60,7 +60,7 @@ float3 sun_past_glass(FRAME, float3 p, float3 n, float3 origin, float3 dir, INOU
     float before = 0.0f;
     for (int i = 0; i < 14; i++) {
         Hit h;
-        if (!trace_closest(F, r, MASK_GLASS, rng, h)) break;
+        if (!trace_solid(F, r, MASK_GLASS, h)) break;
         Material m = F.materials[F.instances[h.instance].material];
         float facing = abs(dot(hit_normal(F, h), dir));
         if ((m.flags & MATERIAL_SOLID) != 0u) {
