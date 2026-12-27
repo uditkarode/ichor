@@ -15,8 +15,8 @@ priv fn outline_of(sits: bool) -> bbox3d.Capsule {
     bbox3d.Capsule { center1: bbox3d.Vec3 { x: 0.0, y: low, z: 0.0 }, center2: bbox3d.Vec3 { x: 0.0, y: high, z: 0.0 }, radius: WAIST }
 }
 
-/// Chairs and tables stay where they are around someone who sits.
-priv fn filter_of(sits: bool) -> bbox3d.Filter { bbox3d.Filter { category_bits: PERSON, mask_bits: if sits { PROP } else { LOOSE } } }
+/// Chairs and tables stay where they are around someone who sits. Whoever falls against someone does not go through them.
+priv fn filter_of(sits: bool) -> bbox3d.Filter { bbox3d.Filter { category_bits: PERSON, mask_bits: DOLL | (if sits { PROP } else { LOOSE }) } }
 
 /// Makes room for this many people. Nobody has an outline until `Motion.outline` says where they are.
 pub fn Motion.host(mut m: Motion, people: u64) fails { MotionError } {
