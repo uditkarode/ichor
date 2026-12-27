@@ -783,7 +783,7 @@ def write(b, pos, pose, folder, name, given):
         light = b.guest.dye(b, (np.asarray(picture).astype(np.float32) / 255) ** 2.2)
         picture = Image.fromarray((np.clip(light, 0, 1) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8))
     gloss, mask = (scans.map_of(b.guest.scan, kind) for kind in ("gloss", "mask"))
-    picture, gloss, mask = b.laid_out((picture, gloss, mask))
+    picture, gloss, mask = b.laid_out((scans.tanned(picture, mask), gloss, mask))
     to_dds(picture, to / "color.dds", "bc7", True)
     to_dds(gloss.resize((WIDE // 2, WIDE // 2), Image.BOX), to / "gloss.dds", "bc5", False)
     mask.resize((WIDE // 4, WIDE // 4), Image.BOX).save(to / "mask.png")

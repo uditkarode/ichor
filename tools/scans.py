@@ -313,12 +313,25 @@ def with_darks(picture):
     return props.picture(a + 0.01 * (1 - a), True)
 
 
+def tanned(picture, mask):
+    """The picture with skin as dark and as warm as in photos of people in the evening sun. The scanner's soft light from all
+    sides makes skin paler than it is, light skin more so than dark skin."""
+    a, bare = props.linear(picture), np.asarray(mask.resize(picture.size, Image.BICUBIC))[..., 0].astype(np.float32) / 255
+    if not (bare > 0.9).any():
+        return picture
+    light = np.median(a[bare > 0.9], 0) @ [0.2126, 0.7152, 0.0722]
+    tone = 0.54 * (light / 0.39) ** -0.22 * np.array([1, 0.85, 0.8], np.float32)
+    return props.picture(a * (1 + bare[..., None] * (tone - 1)), True)
+
+
 def make(name):
     s = prepared(name)
     picture, light, gloss, mask = s.picture, *(map_of(name, kind) for kind in ("light", "gloss", "mask"))
     if light:
         picture = unlit(picture, light)
     picture = with_darks(picture)
+    if mask:
+        picture = tanned(picture, mask)
     if gloss is None:
         bare = skin(picture.resize((WIDE // 4, WIDE // 4), Image.LANCZOS))
         shine = np.full_like(bare, 0.1)
