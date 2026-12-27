@@ -298,7 +298,7 @@ def long_house(b):
     b.box("stone_near", f, (0, first), (0, 4.0), (-1, 0.0), skip="ohA")
     b.box("stone_near", f, (0, first), (4.0, SHOP_TOP + 0.14), (-1, -0.05), skip="ohA")
     b.box("stone_near", f, (0, first), (SHOP_TOP + 0.14, 17.1), (-1, 0.0), skip="ohA")
-    b.box("plate", f, (0.10, 0.44), (2.02, 2.47), (0.0, 0.012), skip="o", uv=lambda x, y, z: np.stack([(x - 0.10) / 0.34, 1 - (y - 2.02) / 0.45], 1))
+    b.box("plate", f, (0.27, 0.67), (2.0, 2.52), (0.0, 0.012), skip="o", uv=lambda x, y, z: np.stack([(x - 0.27) / 0.40, 1 - (y - 2.0) / 0.52], 1))
     # The cut corner.
     along = unit(np.array([-19.04 - -16.16, 0, -32.72 - -35.3]))
     g = Frame((STREET, 0, CORNER), along, (-along[2], 0, along[0]))
@@ -554,7 +554,7 @@ def cafe_front(b):
     # The windows above, and the dark ceiling of the terrace.
     b.box("glass", f, (-6, 9.75), (upper, 4.05), (-0.02, -0.015), skip="aAhHo")
     b.box("frame", f, (-6, 9.75), (4.05, 4.4), (-0.1, 0.06), skip="aAo")
-    posts = [3.41, 4.33, 5.43, 6.5, 7.5, 8.46, 9.66]
+    posts = [3.41, 4.476, 5.43, 6.5, 7.5, 8.46, 9.66]
     for i, a in enumerate(posts):
         profile(b, f, (a - 0.022, a + 0.022), (0, top), (-0.05, 0.07))
         b.box("frame", f, (a - 0.03, a + 0.03), (upper, 4.05), (-0.04, 0.04), edge=0.003, skip="hH")
@@ -566,7 +566,7 @@ def cafe_front(b):
             for y0, y1 in ((0.02, 0.22), (top - 0.1, top - 0.035)):
                 b.box("frame", f, (a + 0.04 + m, q - 0.04 - m), (y0, y1), (-0.03, 0.035), edge=0.004, skip="aA")
             b.box("glass", f, (a + 0.1, q - 0.1), (0.22, top - 0.1), (0.0, 0.005), skip="aAhHo")
-            b.box("frame", f, (a + 0.115, a + 0.14), (1.35, 1.62), (0.05, 0.075), edge=0.004)
+            b.box("panel", f, (a + 0.115, a + 0.14), (1.35, 1.62), (0.05, 0.075), edge=0.004)
     # Doors that are folded back stand in front of each other.
     for k, (a0, a1, o, wide) in enumerate(((3.398, 4.083, 0.265, 0.057), (3.454, 4.15, 0.155, 0.014), (3.374, 4.055, 0.21, 0.014))):
         h = 2.48 - (0.03 if k else 0)
@@ -644,7 +644,7 @@ def awning(b):
         p = f.at(front_at, 3.37, 2.06)
         q = f.at(*elbow)
         r = f.at(*root)
-        for s, e, size in ((p, q, 0.034), (q, r, 0.038)):
+        for s, e, size in ((p, q, 0.040), (q, r, 0.040)):
             d = unit(e - s)
             b.tube("arm", [s, e], size * 0.85, 14)
             for end, way in ((s, d), (e, -d)):
@@ -722,7 +722,8 @@ def terrace(b):
     # The house after it stands farther out: a wall with old plaster above a shop.
     w = Frame((-0.44, 0, -12.4), (1, 0, 0), (0, 0, 1))
     b.box("plaster", w, (0, 3.2), (4.55, 16.0), (-1.1, 0))
-    b.box("render", w, (0, 0.21), (0, 4.55), (-0.2, 0.0), skip="oH")
+    b.box("render", w, (0, 0.21), (0, 3.3), (-0.2, 0.0), skip="oH")
+    b.box("plaster", w, (0, 0.21), (3.3, 4.55), (-0.2, 0.0), skip="ohH")
     b.box("cladding", w, (0.21, 1.38), (0.0, 4.55), (-0.2, 0.02), skip="o")
     b.box("cladding", w, (0.14, 0.62), (3.9, 4.0), (0.02, 0.22), edge=0.01)
     # Painted boards above the shop, with a window, a rail along the top and a cable that hangs from it.
