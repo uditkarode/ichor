@@ -72,6 +72,9 @@ pub struct World {
     /// The ways that panes of glass face.
     pub pane_ways: Vec<PaneWay>
     pub edges: (f32, f32, f32)
+    /// Bottles and glasses, and their words for the shaders of each frame on its way.
+    vessels: Vec<Vessel>
+    vessel_words: ichor.gpu.Buffer
     priv texture_list: Vec<ichor.gpu.Texture>
     priv meshes: Vec<ichor.gpu.Accel>
 }
@@ -149,7 +152,7 @@ priv fn push_vec3(mut out: Vec<u32>, v: math.Vec3) {
 }
 
 priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
-    let out: Vec<u32> = Vec.with_capacity(materials.len() * 21)
+    let out: Vec<u32> = Vec.with_capacity(materials.len() * 24)
     for m in materials {
         push_vec3(mut out, m.base)
         out.push(m.cutoff.to_bits())
@@ -166,6 +169,9 @@ priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
         out.push(m.stones)
         out.push(dye_word(m.dye.color))
         out.push(m.dye.keeps.to_bits())
+        out.push(m.index.to_bits())
+        out.push(m.coat.to_bits())
+        out.push(m.coat_roughness.to_bits())
     }
     out
 }
@@ -719,6 +725,8 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         bone_count: std.num.max(s.bones, 1)
         names: names_of(s, order)
         edges_map: list.len().to_u32() - 1
+        vessels: find_vessels(s, order, first_mover, s.movers().len())
+        vessel_words: ichor.gpu.Gpu.new_buffer(dev, FRAMES_ON_THEIR_WAY * VESSELS * VESSEL_WORDS * 4, .Shared)?
         pane_ways: ways
         edges: (edges.x, edges.z, 1.0 / (edges.step * ichor.scene.EDGES_SIDE.to_f32()))
         texture_list: list

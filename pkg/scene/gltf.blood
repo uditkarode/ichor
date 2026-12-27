@@ -65,13 +65,20 @@ namespace ichor.scene
     @std.Json(rename: "thicknessFactor") thickness: f64 = 0.0
     @std.Json(rename: "attenuationDistance") distance: f64 = 0.0
 }
+@derive(std.Json) priv struct GCoat {
+    @std.Json(rename: "clearcoatFactor") factor: f64 = 0.0
+    @std.Json(rename: "clearcoatRoughnessFactor") roughness: f64 = 0.0
+}
+@derive(std.Json) priv struct GIndex { ior: f64 = 1.5 }
 @derive(std.Json) priv struct GThin { @std.Json(rename: "diffuseTransmissionFactor") factor: f64 = 0.0 }
 @derive(std.Json) priv struct GStrength { @std.Json(rename: "emissiveStrength") strength: f64 = 1.0 }
 @derive(std.Json) priv struct GMaterialExtensions {
     @std.Json(rename: "KHR_materials_pbrSpecularGlossiness") spec_gloss: Option<GSpecGloss>
     @std.Json(rename: "KHR_materials_transmission") transmission: Option<GTransmission>
     @std.Json(rename: "KHR_materials_volume") volume: Option<GVolume>
+    @std.Json(rename: "KHR_materials_ior") index: Option<GIndex>
     @std.Json(rename: "KHR_materials_diffuse_transmission") thin: Option<GThin>
+    @std.Json(rename: "KHR_materials_clearcoat") coat: Option<GCoat>
     @std.Json(rename: "KHR_materials_emissive_strength") strength: Option<GStrength>
 }
 @derive(std.Json) priv struct GMaterial {
@@ -86,8 +93,9 @@ namespace ichor.scene
     extensions: Option<GMaterialExtensions>
     extras: Option<GMaterialExtras>
 }
-/// What `tools/people.py` says about the materials of people.
-@derive(std.Json) priv struct GMaterialExtras { layer: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef> }
+/// What `tools/people.py` says about the materials of people, when something shines ("night" for from dusk to dawn, and
+/// "dims" for what has less light then), and the index of refraction of what is around solid glass.
+@derive(std.Json) priv struct GMaterialExtras { layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0 }
 @derive(std.Json) priv struct GSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices") inverse_bind: Option<u64> }
 @derive(std.Json) priv struct GTarget { node: Option<u64>, path: str }
 @derive(std.Json) priv struct GChannel { sampler: u64, target: GTarget }
@@ -118,6 +126,9 @@ namespace ichor.scene
 
 /// A file with its buffers.
 priv struct Opened { g: GFile, files: Vec<std.bytes.Bytes>, dir: str }
+
+/// How rough varnish and gloss paint are that a brush has laid on wood.
+priv const VARNISH_ROUGHNESS: f32 = 0.07
 
 /// The least that the base color of leaves is scaled by.
 priv const DARKEST_LEAF: f32 = 0.22
@@ -157,6 +168,7 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
     if m.alpha_mode == "MASK" && is_foliage(m.name) { out.flags |= MATERIAL_FOLIAGE }
     if m.alpha_mode == "OPAQUE" && is_wall(m.name) { out.flags |= MATERIAL_WALL }
     if m.alpha_mode != "BLEND" && is_ground(m.name) { out.flags |= MATERIAL_GROUND }
+    if is_paint(m.name) { out.flags |= MATERIAL_PAINT }
     out.normal_texture = use_texture(mut s, g, dir, m.normal, false)
     out.emissive_texture = use_texture(mut s, g, dir, m.emissive_texture, true)
     if m.extras is .Some(e) {
@@ -177,6 +189,10 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
         }
         if e.thin is .Some(x) { if x.factor > 0.0 { out.flags |= MATERIAL_CLOTH } }
         if e.strength is .Some(x) { out.emissive = out.emissive.scale(x.strength.to_f32()) }
+        if e.coat is .Some(x) {
+            out.coat = x.factor.to_f32()
+            out.coat_roughness = x.roughness.to_f32()
+        }
         if e.transmission is .Some(t) {
             if t.factor > 0.0 {
                 out.flags |= MATERIAL_GLASS
@@ -184,10 +200,18 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
                     if v.thickness > 0.0 { out.flags |= MATERIAL_SOLID }
                     out.depth = v.distance.to_f32()
                 }
+                if e.index is .Some(x) { out.index = x.ior.to_f32() }
+                if m.extras is .Some(x) { out.index /= x.around.to_f32() }
             }
         }
     }
-    out.emissive = out.emissive.scale(lamp_gain(m.name, out.emissive_texture != NO_TEXTURE))
+    let shines = if m.extras is .Some(e) { e.shines.clone() } else { "" }
+    if shines == "dims" { out.flags |= MATERIAL_SIGN }
+    if shines == "night" { out.flags |= MATERIAL_LANTERN } else { out.emissive = out.emissive.scale(lamp_gain(m.name, out.emissive_texture != NO_TEXTURE)) }
+    if is_varnished(m.name) {
+        out.coat = 1.0
+        out.coat_roughness = VARNISH_ROUGHNESS
+    }
     if !spec_gloss {
         let p = m.metal_rough ?? GMetalRough {}
         out.flags |= MATERIAL_METAL_ROUGH
@@ -209,10 +233,15 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
         out.base = warm_stone(out.base)
         out.roughness = std.f32.max(out.roughness, 0.8)
     }
+    if is_bare_wood(m.name) { out.roughness = std.f32.max(out.roughness, 0.5) }
     if out.flags & MATERIAL_FOLIAGE != 0 {
         // Even the darkest leaves reflect a few hundredths of the light. The wax on them shines, but it is no mirror.
         out.base = out.base.max(math.Vec3.splat(DARKEST_LEAF))
         out.roughness = std.f32.max(out.roughness, 0.45)
+    }
+    if is_string_light(m.name) {
+        out.base = STRING_GLASS
+        out.emissive = STRING_LIGHT
     }
     out
 }
@@ -550,4 +579,15 @@ test "texture coordinates may be shorts" {
     vertices(mut s, g, [b], GAttributes { position: 0, normal: .None, tangent: .None, uv: .Some(1), joints: .None, weights: .None })
     let c: Vec<f32> = [f32.from_bits(s.attributes[i]) for i in [2u64, 3, 6, 7]]
     assert c[0] == 0.0 && c[1] == 1.0 && (c[2] - 0.2).abs() < 1.0e-5 && (c[3] - 0.8).abs() < 1.0e-5
+}
+
+test "a light says when it shines, and strings have warm white bulbs" {
+    let s = Scene.new()
+    let g = std.json.decode<GFile>("{\"materials\":[{\"name\":\"shop\",\"emissiveFactor\":[2,1,0.5],\"extras\":{\"shines\":\"night\"}},{\"name\":\"shop\",\"emissiveFactor\":[2,1,0.5],\"extras\":{\"shines\":\"dims\"}},{\"name\":\"StringLights_Blue\",\"emissiveFactor\":[0,4,9]}]}")?
+    let m = [material(mut s, g, "", x) for x in g.materials]
+    assert m[0].flags & MATERIAL_LANTERN != 0 && m[0].flags & MATERIAL_SIGN == 0
+    assert m[1].flags & MATERIAL_SIGN != 0 && m[1].flags & MATERIAL_LANTERN == 0
+    assert m[0].emissive == math.Vec3.new(2.0, 1.0, 0.5)
+    assert m[1].emissive == m[0].emissive.scale(lamp_gain("shop", false))
+    assert m[2].emissive == STRING_LIGHT
 }

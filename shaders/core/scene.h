@@ -15,7 +15,13 @@ uint3 triangle_vertices(FRAME, Instance i, uint primitive) {
 }
 
 // What scales the light of a material with these flags.
-float3 lamp_power(FRAME, uint flags) { return (flags & MATERIAL_LANTERN) != 0u ? F.emission * F.lanterns : F.emission; }
+// Signs that dim themselves have so much of their light left at night.
+#define SIGN_AT_NIGHT 0.025f
+
+float3 lamp_power(FRAME, uint flags) {
+    if ((flags & MATERIAL_LANTERN) != 0u) return F.emission * F.lanterns;
+    return (flags & MATERIAL_SIGN) != 0u ? F.emission * mix(1.0f, SIGN_AT_NIGHT, F.lanterns) : F.emission;
+}
 
 // The part of a surface that a ray stands for, for choosing texture detail.
 struct Footprint {
@@ -88,6 +94,8 @@ float3 leaf_place(FRAME, Instance i, uint instance, uint3 v, float2 bary) {
     return p * length(float3(i.x)) + dice4(hash1(instance)).xyz * 97.0f;
 }
 
+float gloss_paint(float rough) { return max(rough * 0.45f, 0.1f); }
+
 Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     Instance i = F.instances[h.instance];
     Material m = F.materials[i.material];
@@ -146,12 +154,22 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     if (is_worn(m)) s.f0 *= mix(0.3f, 1.0f, saturate(luminance(s.diffuse) * 4.0f));
     if (skin > 0.0f) s.f0 = mix(s.f0, float3(0.028f), skin);
     if ((m.flags & MATERIAL_EYE) != 0u) rough = 0.06f;
+    if ((m.flags & MATERIAL_PAINT) != 0u) { rough = gloss_paint(rough); s.f0 = max(s.f0, float3(0.04f)); }
+
+    bool matte = is_worn(m) ? skin < 0.5f : rough >= 0.75f && max3(s.f0) < 0.1f && (m.flags & (MATERIAL_PERSON | MATERIAL_FOLIAGE | MATERIAL_HAIR)) == 0u;
+    s.relief = 0.0f;
 
     // Both normals turn to the side that is seen.
     if (dot(n, s.ng) < 0.0f) n = -n;
     s.smooth_ = n;
     if (m.normal_texture != NO_TEXTURE) {
-        float2 xy = texture_rgb(F, m.normal_texture, at).xy * 2.0f - 1.0f;
+        float3 mean = texture_rgb(F, m.normal_texture, at) * 2.0f - 1.0f;
+        float2 xy = mean.xy;
+        if ((m.flags & (MATERIAL_PERSON | MATERIAL_FOLIAGE)) == 0u && mean.z > 0.0f) {
+            // Normals that differ within the pixel average to a shorter one: Banerjee et al. 2005 and Toksvig 2005.
+            float l = min(length(mean), 1.0f);
+            s.relief = clamp(2.0f * (1.0f - l * l) / max(l * (3.0f - l * l), 1e-3f) - 0.01f, 0.0f, 0.15f);
+        }
         if (skin > 0.5f) {
             // Pores too small for the pixel make the surface rougher.
             float per_meter = sqrt(max(at.density, 1e-6f)), wide = fp.width > 0.0f ? fp.width : length(at.dy) / per_meter;
@@ -167,7 +185,15 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
             n = normalize(tt * xy.x + bn * xy.y + n * sqrt(saturate(1.0f - dot(xy, xy))));
         }
     }
-    s.roughness = clamp(rough, 0.03f, 1.0f);
+    s.coat = m.coat;
+    s.coat_roughness = m.coat_roughness;
+    if (s.coat > 0.0f) {
+        // Paint has no surface of its own below varnish of the same density, but flakes of metal still shine.
+        float3 below = (m.flags & MATERIAL_METAL_ROUGH) != 0u ? base * spec.x : s.f0 * smoothstep(0.06f, 0.2f, max3(s.f0));
+        s.f0 = mix(s.f0, below, s.coat);
+        rough = max(rough, 0.25f);
+    }
+    s.roughness = clamp(sqrt(sqrt(sq(sq(rough)) + s.relief)), 0.03f, 1.0f);
     // A shading normal that faces away from the viewer would show black edges, so it is bent back.
     float facing = -dot(n, dir);
     if (facing < 0.02f) n = normalize(n + dir * (facing - 0.02f));
@@ -181,7 +207,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         s.emissive = float3(m.emissive) * lamp_power(F, m.flags);
         if (m.emissive_texture != NO_TEXTURE) s.emissive *= texture_rgb(F, m.emissive_texture, at);
         // Curtains are brighter where a lamp is near behind them.
-        if (m.emissive_texture != NO_TEXTURE && (m.flags & MATERIAL_LANTERN) != 0u) s.emissive *= exp2(4.0f * (noise4(s.p * float3(1.1f, 0.7f, 1.1f)).x - 0.55f));
+        if (m.emissive_texture != NO_TEXTURE && m.emissive_texture == m.base_texture && (m.flags & MATERIAL_LANTERN) != 0u) s.emissive *= exp2(4.0f * (noise4(s.p * float3(1.1f, 0.7f, 1.1f)).x - 0.55f));
         s.light = i.first_light + h.primitive;
     }
     s.strand = float3(0.0f);
@@ -215,6 +241,6 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     }
     s.depth = m.depth;
     s.tint = base;
-    s.flags = m.flags | (skin > 0.5f ? MATERIAL_SKIN : 0u);
+    s.flags = m.flags | (skin > 0.5f ? MATERIAL_SKIN : 0u) | (matte ? SURFACE_MATTE : 0u);
     return s;
 }
