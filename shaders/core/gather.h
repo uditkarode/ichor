@@ -3,7 +3,11 @@
 // A surface that light bounces off. `white` is what it gives back of the light on it, both layers taken as matte.
 struct Bounce { float3 p; float3 ng, n; float3 white, diffuse, f0; float roughness; uint light; };
 
-float3 matte(float3 diffuse, float3 f0) { return min(diffuse + f0 * 0.8f, float3(0.95f)); }
+// Leaves also pass light from behind them, which is a little less than what they get in front.
+float3 matte(float3 diffuse, float3 f0, uint flags) {
+    if ((flags & MATERIAL_FOLIAGE) != 0u) diffuse += 0.7f * leaf_through(diffuse);
+    return min(diffuse + f0 * 0.8f, float3(0.95f));
+}
 
 // From the short form of the triangle, with a single read.
 Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
@@ -17,9 +21,10 @@ Bounce rough_bounce(FRAME, float3 p, float3 dir, Hit h) {
     else if (h.instance >= F.first_mover) b.ng = normalize(instance_normal(F.instances[h.instance], b.ng));
     if (dot(b.ng, dir) > 0.0f) b.ng = -b.ng;
     b.n = b.ng;
-    b.diffuse = unpack_color(f.diffuse).rgb;
+    float4 diffuse = unpack_color(f.diffuse);
+    b.diffuse = diffuse.rgb;
     b.f0 = f0.rgb;
-    b.white = matte(b.diffuse, b.f0);
+    b.white = matte(b.diffuse, b.f0, uint(diffuse.a * 255.0f + 0.5f));
     b.roughness = f0.a;
     b.light = f.light;
     return b;
@@ -30,13 +35,14 @@ Bounce sharp_bounce(FRAME, float3 dir, Hit h, float cone) {
     fp.width = max(cone * h.t, 1e-4f);
     fp.dx = fp.dy = float3(0.0f);
     Surface s = load_surface(F, h, dir, fp);
+    age(F, s, false);
     Bounce b;
     b.p = s.p;
     b.ng = s.ng;
     b.n = s.n;
     b.diffuse = s.diffuse;
     b.f0 = s.f0;
-    b.white = matte(s.diffuse, s.f0);
+    b.white = matte(s.diffuse, s.f0, s.flags);
     b.roughness = s.roughness;
     b.light = s.light;
     return b;
@@ -159,7 +165,7 @@ Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sh
     a.n = s.ng;
     if (s.light != NO_LIGHT) {
         Light l = F.lights[s.light];
-        a.light = float3(l.radiance) * F.emission;
+        a.light = float3(l.radiance) * lamp_power(F, l.flags);
         a.light_pdf = F.aliases[s.light].pdf / max(l.area, 1e-12f);
         return a;
     }

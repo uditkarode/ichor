@@ -107,6 +107,9 @@ namespace ichor.scene
 /// A file with its buffers.
 priv struct Opened { g: GFile, files: Vec<std.bytes.Bytes>, dir: str }
 
+/// The least that the base color of leaves is scaled by.
+priv const DARKEST_LEAF: f32 = 0.22
+
 priv const COMPONENT_U8: u64 = 5121
 priv const COMPONENT_U16: u64 = 5123
 priv const COMPONENT_U32: u64 = 5125
@@ -134,18 +137,14 @@ priv fn use_texture(mut s: Scene, g: GFile, dir: str, r: Option<GTextureRef>, sr
     if g.images[image].uri.ends_with(".dds") { s.add_texture(std.path.join(dir, g.images[image].uri), srgb) } else { NO_TEXTURE }
 }
 
-/// Names that mean leaves in the scenes that artists make.
-priv fn is_foliage(name: str) -> bool {
-    let n = std.text.ascii_lower_str(name)
-    n.contains("leaf") || n.contains("leaves") || n.contains("foliage") || n.contains("ivy") || n.contains("grass") || n.contains("flower") || n.contains("plant")
-}
-
 priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
     let out = Material { cutoff: m.cutoff.to_f32(), emissive: vec3_or(m.emissive, math.Vec3.ZERO) }
     if m.alpha_mode == "MASK" { out.flags |= MATERIAL_CUTOUT }
     if m.alpha_mode == "BLEND" { out.flags |= MATERIAL_BLEND }
     if m.two_sided { out.flags |= MATERIAL_TWO_SIDED }
     if m.alpha_mode == "MASK" && is_foliage(m.name) { out.flags |= MATERIAL_FOLIAGE }
+    if m.alpha_mode == "OPAQUE" && is_wall(m.name) { out.flags |= MATERIAL_WALL }
+    if m.alpha_mode != "BLEND" && is_ground(m.name) { out.flags |= MATERIAL_GROUND }
     out.normal_texture = use_texture(mut s, g, dir, m.normal, false)
     out.emissive_texture = use_texture(mut s, g, dir, m.emissive_texture, true)
     if m.extras is .Some(e) {
@@ -172,6 +171,7 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
             }
         }
     }
+    out.emissive = out.emissive.scale(lamp_gain(m.name, out.emissive_texture != NO_TEXTURE))
     if !spec_gloss {
         let p = m.metal_rough ?? GMetalRough {}
         out.flags |= MATERIAL_METAL_ROUGH
@@ -189,8 +189,15 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
         }
     }
     if out.flags & MATERIAL_HAIR != 0 { out.roughness = 0.4 }
-    // The wax on leaves shines, but it is no mirror.
-    if out.flags & MATERIAL_FOLIAGE != 0 { out.roughness = std.f32.max(out.roughness, 0.45) }
+    if out.flags & MATERIAL_WALL != 0 {
+        out.base = warm_stone(out.base)
+        out.roughness = std.f32.max(out.roughness, 0.8)
+    }
+    if out.flags & MATERIAL_FOLIAGE != 0 {
+        // Even the darkest leaves reflect a few hundredths of the light. The wax on them shines, but it is no mirror.
+        out.base = out.base.max(math.Vec3.splat(DARKEST_LEAF))
+        out.roughness = std.f32.max(out.roughness, 0.45)
+    }
     out
 }
 

@@ -43,7 +43,39 @@ priv fn write_bake_block(mut b: Block, textures: ichor.gpu.Buffer, materials: ic
     b.buffer("float", "cover", cover)
 }
 
-priv fn measure(dev: ichor.gpu.Device, kernel: ichor.gpu.Pipeline, s: ichor.scene.Scene, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, pieces: [Piece]) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+/// The shaders that prepare a scene once.
+fn bake_shaders(dev: ichor.gpu.Device, shaders: str) -> ichor.gpu.Shaders needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    let d = Block.new(true)
+    let nothing = ichor.gpu.Buffer {}
+    write_bake_block(mut d, nothing, nothing, nothing, nothing)
+    let language = ichor.gpu.Gpu.language()
+    ichor.gpu.Gpu.compile(dev, shader_source(shaders, "$language/bake.$language", d.declaration())?)?
+}
+
+/// Runs one of them, and returns the word that it has written for each of `width` times `height` places.
+fn run_bake(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders, name: str, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, work: ichor.gpu.Buffer, push: [u32; 4], width: u32, height: u32) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let kernel = ichor.gpu.Gpu.new_pipeline(dev, bake, name)?
+    let n = width.to_u64() * height.to_u64()
+    let found = ichor.gpu.Gpu.new_buffer(dev, n * 4, .Host)?
+    let b = Block.new(false)
+    write_bake_block(mut b, textures, materials, work, found)
+    let block = upload(dev, b.view_words())?
+    let cmd = ichor.gpu.Gpu.begin(dev)
+    let pass = ichor.gpu.Gpu.begin_pass(cmd, dev, name, ichor.gpu.TIMER_SLOTS)
+    ichor.gpu.Gpu.dispatch(pass, kernel, block, 0, push, width, height)
+    ichor.gpu.Gpu.end_pass(pass, dev)
+    ichor.gpu.Gpu.commit(cmd)
+    ichor.gpu.Gpu.wait(cmd)?
+    ichor.gpu.Gpu.release(cmd)
+    let out: Vec<u32> = std.Vec.filled(n, 0u32)
+    ichor.gpu.Gpu.read(found, 0, mut out)
+    ichor.gpu.Gpu.free_buffer(dev, found)
+    ichor.gpu.Gpu.free_buffer(dev, block)
+    out
+}
+
+/// How much of each piece its texture leaves standing, as bits.
+priv fn measure(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders, s: ichor.scene.Scene, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, pieces: [Piece]) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let words: Vec<u32> = Vec.with_capacity(pieces.len() * WORK_WORDS)
     for p in pieces {
         let corners: [u32; 3] = [p.a, p.b, p.c]
@@ -55,28 +87,14 @@ priv fn measure(dev: ichor.gpu.Device, kernel: ichor.gpu.Pipeline, s: ichor.scen
         words.push(0)
     }
     let work = upload(dev, words)?
-    let cover = ichor.gpu.Gpu.new_buffer(dev, pieces.len() * 4, .Host)?
-    let b = Block.new(false)
-    write_bake_block(mut b, textures, materials, work, cover)
-    let block = upload(dev, b.view_words())?
     let none: [u32; 4] = [0; 4]
-    let cmd = ichor.gpu.Gpu.begin(dev)
-    let pass = ichor.gpu.Gpu.begin_pass(cmd, dev, "cover", ichor.gpu.TIMER_SLOTS)
-    ichor.gpu.Gpu.dispatch(pass, kernel, block, 0, none, pieces.len().to_u32(), 1)
-    ichor.gpu.Gpu.end_pass(pass, dev)
-    ichor.gpu.Gpu.commit(cmd)
-    ichor.gpu.Gpu.wait(cmd)?
-    ichor.gpu.Gpu.release(cmd)
-    let out: Vec<u32> = std.Vec.filled(pieces.len(), 0u32)
-    ichor.gpu.Gpu.read(cover, 0, mut out)
+    let out = run_bake(dev, bake, "measure_cover", textures, materials, work, none, pieces.len().to_u32(), 1)?
     ichor.gpu.Gpu.free_buffer(dev, work)
-    ichor.gpu.Gpu.free_buffer(dev, cover)
-    ichor.gpu.Gpu.free_buffer(dev, block)
     out
 }
 
 /// Adds a mesh of solid pieces for each mesh with holes, and an instance of it beside each instance.
-pub fn add_proxies(dev: ichor.gpu.Device, mut s: ichor.scene.Scene, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, shaders: str) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+pub fn add_proxies(dev: ichor.gpu.Device, mut s: ichor.scene.Scene, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, bake: ichor.gpu.Shaders) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let pieces: Vec<Piece> = []
     let count = s.meshes.len()
     for m in 0..count {
@@ -95,12 +113,7 @@ pub fn add_proxies(dev: ichor.gpu.Device, mut s: ichor.scene.Scene, textures: ic
     if pieces.len() == 0 { return }
     for _ in 0..SPLITS { pieces = split(mut s, pieces) }
 
-    let d = Block.new(true)
-    let nothing = ichor.gpu.Buffer {}
-    write_bake_block(mut d, nothing, nothing, nothing, nothing)
-    let language = ichor.gpu.Gpu.language()
-    let library = ichor.gpu.Gpu.compile(dev, shader_source(shaders, "$language/bake.$language", d.declaration())?)?
-    let cover = measure(dev, ichor.gpu.Gpu.new_pipeline(dev, library, "measure_cover")?, s, textures, materials, pieces)?
+    let cover = measure(dev, bake, s, textures, materials, pieces)?
 
     // The pieces of a mesh follow each other, so each run of them becomes one mesh.
     let proxy: Vec<Option<u32>> = [.None for _ in 0..count]

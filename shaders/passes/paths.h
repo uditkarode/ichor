@@ -19,7 +19,7 @@ KERNEL_LINE(find_lamps) {
         Reservoir c = no_path();
         c.p = light_point(l, random2(rng));
         c.n = pack_direction(normalize(cross(float3(l.e1), float3(l.e2))));
-        c.light = pack_light(float3(l.radiance) * F.emission);
+        c.light = pack_light(float3(l.radiance) * lamp_power(F, l.flags));
         c.light_pdf = chance / max(l.area, 1e-12f);
         c.flags = PATH_EXISTS | PATH_LIGHT;
         float3 f = path_light(F, x, v, m, c, leg);

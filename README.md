@@ -36,7 +36,7 @@ build/ichor do help
 ## What is in it
 
 - Light: ReSTIR PT with reuse over time and between pixels, a world space light cache, and MetalFX for denoising and upscaling
-- Surfaces: skin with light that passes through it, hair, glass, wet ground, leaves
+- Surfaces: skin with light that passes through it, hair, glass, wet ground, leaves, stone and streets that show their age
 - Sky: air, clouds, moon and stars, and rain that falls in streaks, splashes and drips
 - Camera: metering, white balance, depth of field, motion blur, grain
 - People who walk, talk, sit and look around, with physics for what they bump into. They fall when something hits them hard, and get up again

@@ -15,6 +15,9 @@ struct Surface {
     uint light;
     // Which way hair runs, or zero.
     float3 strand;
+    // The stone of a wall or of paving, and the meters that the pixel covers.
+    Stone stone;
+    float wide;
 };
 
 float3 fresnel(float3 f0, float u) {
@@ -62,6 +65,8 @@ struct Brdf {
     // The normal of the diffuse layer, which differs from `n` for skin.
     float3 nd;
     float3 diffuse;
+    // What the diffuse layer passes to its other side.
+    float3 through;
     float3 f0;
     // What light that bounces between microfacets adds back, Turquin 2019.
     float3 gain;
@@ -69,10 +74,10 @@ struct Brdf {
     float nov;
     // The chance to sample the specular layer.
     float specular_chance;
+    // The chance of the other side to be sampled for the diffuse layer.
     float back;
 };
 
-#define FOLIAGE_BACK 0.45f
 #define MIN_ALPHA 0.0016f
 
 Brdf make_brdf(float3 n, float3 nd, float3 v, float3 diffuse, float3 f0, float roughness, uint flags) {
@@ -86,9 +91,10 @@ Brdf make_brdf(float3 n, float3 nd, float3 v, float3 diffuse, float3 f0, float r
     m.f0 = f0;
     m.gain = float3(1.0f) + f0 * (1.0f / max(ab.x + ab.y, 0.1f) - 1.0f);
     m.diffuse = diffuse * (float3(1.0f) - spec);
-    float s = luminance(spec), d = luminance(m.diffuse);
+    m.through = (flags & MATERIAL_FOLIAGE) != 0u ? leaf_through(diffuse) * (float3(1.0f) - spec) : float3(0.0f);
+    float s = luminance(spec), t = luminance(m.through), d = luminance(m.diffuse) + t;
     m.specular_chance = d < 1e-4f ? 1.0f : clamp(s / max(s + d, 1e-6f), 0.1f, 0.95f);
-    m.back = (flags & MATERIAL_FOLIAGE) != 0u ? FOLIAGE_BACK : 0.0f;
+    m.back = t / max(d, 1e-6f);
     return m;
 }
 Brdf surface_brdf(Surface s, float3 v) { return make_brdf(s.n, s.n, v, s.diffuse, s.f0, s.roughness, s.flags); }
@@ -96,9 +102,9 @@ Brdf surface_brdf(Surface s, float3 v) { return make_brdf(s.n, s.n, v, s.diffuse
 // The reflected share of light from `l`, times its cosine. `pdf` is that of `brdf_sample`.
 float3 brdf_eval(Brdf m, float3 v, float3 l, OUT(float) pdf) {
     float nol = dot(m.n, l), nod = dot(m.nd, l);
-    float under = (nod > 0.0f ? 1.0f - m.back : m.back) * abs(nod) * INV_PI;
-    float3 f = m.diffuse * under;
-    pdf = (1.0f - m.specular_chance) * under;
+    float under = abs(nod) * INV_PI;
+    float3 f = (nod > 0.0f ? m.diffuse : m.through) * under;
+    pdf = (1.0f - m.specular_chance) * (nod > 0.0f ? 1.0f - m.back : m.back) * under;
     if (nol <= 0.0f) return f;
     float3 h = normalize(v + l);
     float noh = saturate(dot(m.n, h)), a2 = m.alpha * m.alpha;
@@ -135,9 +141,9 @@ float3 brdf_eval_layer(Brdf m, float3 v, float3 l, bool specular, OUT(float) pdf
         pdf = m.specular_chance * visible_normal_pdf(a2, noh, m.nov);
         return fresnel(m.f0, dot(v, h)) * m.gain * (ggx_d(a2, noh) * smith_v(a2, nol, m.nov) * nol);
     }
-    float share = nol > 0.0f ? 1.0f - m.back : m.back;
-    pdf = (1.0f - m.specular_chance) * share * abs(nol) * INV_PI;
-    return m.diffuse * (share * abs(nol) * INV_PI);
+    float under = abs(nol) * INV_PI;
+    pdf = (1.0f - m.specular_chance) * (nol > 0.0f ? 1.0f - m.back : m.back) * under;
+    return (nol > 0.0f ? m.diffuse : m.through) * under;
 }
 float3 brdf_direction(Brdf m, float3 v, float3 u, bool specular) {
     float3 t, b;
