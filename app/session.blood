@@ -21,6 +21,12 @@ pub struct Session {
     priv dice: u32 = 1
     /// Whether a picture is made up between every two drawn ones.
     pub double: bool = false
+    /// Milliseconds that a frame may take the graphics card, or 0 to keep the traced size as it is.
+    pub budget: f64 = 0.0
+    /// The scale from the traced size to the picture that was asked for.
+    priv upscale: f32
+    /// Frames since the traced size last changed.
+    priv settled: u32 = 0
     /// Pictures that a window has shown.
     pub shown: u64 = 0
     priv gpu_ms: f64 = 0.0
@@ -47,14 +53,15 @@ pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Moti
     let f = r.camera.forward
     let yaw = std.f32.atan2(f.x, -f.z) / RADIANS
     let pitch = std.f32.asin(std.f32.clamp(f.y, -1.0, 1.0)) / RADIANS
-    Session { r: move r, motion: move motion, yaw, pitch }
+    let upscale = r.settings.upscale
+    Session { r: move r, motion: move motion, yaw, pitch, upscale }
 }
 
 /// What `set` and `list` can name.
-const FIELDS: [str; 28] = [
+const FIELDS: [str; 30] = [
     "eye.x", "eye.y", "eye.z", "yaw", "pitch", "fov",
     "sun.height", "sun.heading", "sun.strength", "haze", "night", "lamps", "warmth", "fog", "wet", "bloom",
-    "exposure", "exposure.fixed", "contrast", "saturation", "local", "speed", "tune0", "tune1", "tune2", "tune3", "average", "double",
+    "exposure", "exposure.fixed", "contrast", "saturation", "local", "speed", "tune0", "tune1", "tune2", "tune3", "average", "double", "upscale", "budget",
 ]
 
 priv fn Session.get(s: Session, name: str) -> Option<f32> {
@@ -84,6 +91,8 @@ priv fn Session.get(s: Session, name: str) -> Option<f32> {
         "local" => .Some(l.local)
         "speed" => .Some(s.r.speed)
         "double" => .Some(if s.double { 1.0 } else { 0.0 })
+        "upscale" => .Some(s.upscale)
+        "budget" => .Some(s.budget.to_f32())
         "tune0" => .Some(s.r.tune[0])
         "tune1" => .Some(s.r.tune[1])
         "tune2" => .Some(s.r.tune[2])
@@ -122,6 +131,8 @@ priv fn Session.put(mut s: Session, name: str, v: f32) {
         "tune2" => { s.r.tune[2] = v }
         "tune3" => { s.r.tune[3] = v }
         "double" => { s.double = v != 0.0 }
+        "upscale" => { s.upscale = std.f32.clamp(v, s.r.finest, SCALES[SCALES.len() - 1]) }
+        "budget" => { s.budget = std.f64.max(v.to_f64(), 0.0) }
         "average" => { s.r.averaging = v != 0.0; s.r.samples = 0 }
         _ => {}
     }
@@ -156,20 +167,50 @@ priv fn Session.is_down(s: Session, key: str) -> bool {
 /// Moves the world on by `seconds` and draws it.
 pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.live(seconds)?
+    s.fit()?
     s.r.double = s.double
     s.gpu_ms = s.r.draw(seconds)?
-    s.load = s.gpu_ms
+    s.load += (s.gpu_ms - s.load) * (if s.settled == 0 { 1.0 } else { 0.1 })
 }
 
 /// Like `advance`, for a window whose screen shows `rate` pictures a second: it does not wait for the graphics card.
 pub fn Session.flow(mut s: Session, seconds: f32, rate: f64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.live(seconds)?
+    s.fit()?
     // Where drawn frames alone come about as fast as the screen shows them, made-up ones would only take their place.
     let refresh = 1000.0 / rate
     s.r.double = s.double && s.load > refresh * (if s.r.double { 1.1 } else { 1.2 })
     s.r.draw_ahead(seconds)?
     s.gpu_ms = s.r.gpu_ms
     s.load += (s.gpu_ms - s.load) * 0.1
+}
+
+/// The scales that `fit` chooses from.
+const SCALES: [f32; 5] = [1.5, 2.0, 2.25, 2.5, 3.0]
+/// Frames to wait between two changes of the traced size, since pixels lose their history with each.
+const SETTLE: u32 = 60
+
+/// Sets the traced size: as asked for, or as large as the budget allows.
+priv fn Session.fit(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    s.settled += 1
+    if s.budget > 0.0 && s.settled > SETTLE {
+        let now = s.r.settings.upscale
+        let finer: Option<f32> = .None
+        let coarser: Option<f32> = .None
+        for x in SCALES {
+            if x < now && x >= s.r.finest { finer = .Some(x) }
+            if x > now && coarser is .None { coarser = .Some(x) }
+        }
+        if finer is .None && now > s.r.finest { finer = .Some(s.r.finest) }
+        // The cost grows by less than the number of pixels, since a part of it is the same for every size.
+        if s.load > s.budget * 1.03 { s.upscale = coarser ?? now }
+        else if finer is .Some(x) { if s.load * (now / x * (now / x)).to_f64() < s.budget * 0.97 { s.upscale = x } }
+    }
+    if s.upscale != s.r.settings.upscale {
+        s.r.resize(s.upscale)?
+        s.upscale = s.r.settings.upscale
+        s.settled = 0
+    }
 }
 
 priv fn Session.live(mut s: Session, seconds: f32) fails { ichor.motion.MotionError } {

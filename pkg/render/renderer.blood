@@ -45,8 +45,8 @@ pub struct Settings {
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 33] = [
-    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words",
+priv const KERNELS: [str; 34] = [
+    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
     "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "find_paths", "reuse_before", "share_paths", "merge_paths", "count_copies", "shade",
     "find_fog", "smooth_fog", "cover_fog", "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input",
 ]
@@ -76,6 +76,8 @@ priv const LISTS: u64 = 3
 priv const LIST_BYTES: u64 = 16
 priv const PENDING_BYTES: u64 = 32
 priv const NEAR: f32 = 0.05
+/// The most that the denoiser enlarges, along one side.
+priv const COARSEST: f32 = 3.0
 priv const BLOOM_LEVELS: u32 = 6
 priv const JITTERS: u32 = 64
 
@@ -160,6 +162,12 @@ pub struct Renderer {
     priv store: Store
     priv denoiser: ichor.gpu.Denoiser
     priv interpolator: ichor.gpu.Interpolator
+    /// The scale that it began with, which its buffers have room for.
+    pub finest: f32
+    /// The denoisers of sizes that were in use before, by the traced width. Each works for one size only.
+    priv sizes: Vec<(u32, ichor.gpu.Denoiser)>
+    /// Whether the last frame had another size than the next.
+    priv resized: bool
     priv blocks: ichor.gpu.Buffer
     priv readback: ichor.gpu.Buffer
     priv camera_before: Camera
@@ -409,6 +417,37 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
     }
 }
 
+/// Makes the pictures of the traced size again at another size. The buffers stay, so it must be no larger than the first one.
+priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, width: u32, height: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    s.base = again(dev, s.base, width, height)?
+    s.depth = again(dev, s.depth, width, height)?
+    s.motion = again(dev, s.motion, width, height)?
+    s.normal = again(dev, s.normal, width, height)?
+    s.roughness = again(dev, s.roughness, width, height)?
+    s.diffuse = again(dev, s.diffuse, width, height)?
+    s.specular = again(dev, s.specular, width, height)?
+    s.specular_distance = again(dev, s.specular_distance, width, height)?
+    s.copies = again(dev, s.copies, width, height)?
+    s.color = again(dev, s.color, width, height)?
+    s.overlay = again(dev, s.overlay, width, height)?
+    let fog_width = (width + 1) / 2
+    let fog_height = (height + 1) / 2
+    s.fog = [again(dev, s.fog[0], fog_width, fog_height)?, again(dev, s.fog[1], fog_width, fog_height)?]
+    s.fog_smooth = again(dev, s.fog_smooth, fog_width, fog_height)?
+}
+
+priv fn again(dev: ichor.gpu.Device, t: ichor.gpu.Texture, width: u32, height: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    ichor.gpu.Gpu.free_texture(dev, t)
+    storage(dev, width, height, t.format)?
+}
+
+/// The size to trace for a picture of `width` by `height`.
+priv fn traced_size(width: u32, height: u32, upscale: f32) -> (u32, u32) { ((width.to_f32() / upscale).to_u32(), (height.to_f32() / upscale).to_u32()) }
+
+priv fn new_denoiser(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32) -> ichor.gpu.Denoiser needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    ichor.gpu.Gpu.new_denoiser(dev, ichor.gpu.DenoiserDesc { input_width: width, input_height: height, output_width: set.width, output_height: set.height })?
+}
+
 priv fn load_kernels(dev: ichor.gpu.Device, shaders: str, declaration: str) -> Map<str, ichor.gpu.Pipeline> needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let compiled = ichor.gpu.Gpu.compile(dev, shader_source(shaders, "metal/all.metal", declaration)?)?
     let out: Map<str, ichor.gpu.Pipeline> = Map.new()
@@ -417,8 +456,7 @@ priv fn load_kernels(dev: ichor.gpu.Device, shaders: str, declaration: str) -> M
 }
 
 pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene.View, move settings: Settings, shaders: str) -> Renderer needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
-    let width = (settings.width.to_f32() / settings.upscale).to_u32()
-    let height = (settings.height.to_f32() / settings.upscale).to_u32()
+    let (width, height) = traced_size(settings.width, settings.height, settings.upscale)
     let store = new_store(dev, settings, width, height)?
     // Something to begin with, until the first frame has measured the light.
     let one = (1.0f32).to_bits()
@@ -438,8 +476,11 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         steps: []
         kernels: load_kernels(dev, shaders, b.declaration())?
         shaders: shaders.clone()
-        denoiser: ichor.gpu.Gpu.new_denoiser(dev, ichor.gpu.DenoiserDesc { input_width: width, input_height: height, output_width: settings.width, output_height: settings.height })?
+        denoiser: new_denoiser(dev, settings, width, height)?
         interpolator: ichor.gpu.Interpolator {}
+        finest: settings.upscale
+        sizes: []
+        resized: false
         double: false
         gpu_ms: 0.0
         ended: 0.0
@@ -629,6 +670,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if r.world.mover_count > 0 { ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel) }
     if r.sky_is_old() { r.draw_sky(w) }
     r.step(w, "prepare", 1, 1)
+    if r.resized { r.step(w, "forget_pixels", width * height, 1) }
     r.step(w, "primary", width, height)
     r.step_list(w, "reflect_panes", LIST_PANES)
     r.step(w, "cache_trace", (width + 5) / 6, (height + 5) / 6)
@@ -652,8 +694,40 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.latest = (r.frame % 2).to_u64()
     r.pictured = .Some(r.frame)
     r.reset = false
+    r.resized = false
     if r.averaging { r.samples += 1 }
     w
+}
+
+/// Makes the first change to each of these scales quick. The system compiles the denoiser of a size once, which takes a
+/// second or two, and keeps it.
+pub fn Renderer.warm_up(r: Renderer, scales: [f32]) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    for x in scales {
+        if x <= r.finest { continue }
+        let (width, height) = traced_size(r.settings.width, r.settings.height, x)
+        ichor.gpu.Gpu.free_denoiser(new_denoiser(r.dev, r.settings, width, height)?)
+    }
+}
+
+/// Traces frames of another size from now on, between `finest` and a third of the picture. The light cache stays, while
+/// the history of each pixel and that of the denoiser begin anew.
+pub fn Renderer.resize(mut r: Renderer, upscale: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let scale = std.f32.clamp(upscale, r.finest, COARSEST)
+    let (width, height) = traced_size(r.settings.width, r.settings.height, scale)
+    if width == r.input_width && height == r.input_height { return }
+    r.land(0)?
+    r.sizes.push((r.input_width, r.denoiser))
+    let old: Option<ichor.gpu.Denoiser> = .None
+    for s in r.sizes { if s.0 == width { old = .Some(s.1) } }
+    r.denoiser = match old { .Some(d) => d, .None => new_denoiser(r.dev, r.settings, width, height)? }
+    r.sizes.retain({ s => s.0 != width })
+    ichor.gpu.Gpu.free_interpolator(r.interpolator)
+    r.interpolator = ichor.gpu.Interpolator {}
+    r.store.resize(r.dev, width, height)?
+    r.settings.upscale = scale
+    r.input_width = width
+    r.input_height = height
+    r.resized = true
 }
 
 /// Makes up the picture halfway between this frame and the last.
@@ -686,7 +760,7 @@ priv fn Renderer.make_up_between(mut r: Renderer, w: Work, seconds: f32) needs {
         fov_y: r.camera.fov_y
         aspect: r.settings.width.to_f32() / r.settings.height.to_f32()
         seconds
-        reset: begins || !follows || r.reset
+        reset: begins || !follows || r.reset || r.resized
     })
     r.paired = follows && !begins && !r.reset
 }
@@ -714,7 +788,7 @@ priv fn Renderer.denoise(r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
         height: r.input_height
         world_to_view: columns(math.Mat4.look_to_rh(c.eye, c.forward.normalize_or_zero(), math.Vec3.new(0.0, 1.0, 0.0)))
         view_to_clip: columns(math.Mat4.perspective_infinite_reverse_rh(c.fov_y, aspect, NEAR))
-        reset: r.reset
+        reset: r.reset || r.resized
     })
 }
 
