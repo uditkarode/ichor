@@ -31,6 +31,16 @@ Brdf pixel_brdf(FRAME, Pixel x, float3 v) {
     return m;
 }
 
+// The share of light that a surface gives back, for scaling the light of one pixel to another.
+float3 pixel_white(FRAME, Pixel x, float3 v) {
+    if ((pixel_flags(x) & MATERIAL_HAIR) != 0u) return pixel_diffuse(x) + 0.1f;
+    if (is_mirror(F, x)) return max(pixel_diffuse(x), float3(0.01f));
+    float4 f = unpack_color(x.f0);
+    return max(pixel_diffuse(x) + specular_albedo(f.rgb, f.a, max(abs(dot(unpack_direction(x.n), v)), 1e-3f)), float3(0.01f));
+}
+// The most that this scaling makes light brighter.
+#define WHITER_MOST 2.0f
+
 uint path_count(Reservoir r) { return r.flags >> 16; }
 uint tag_count(uint tag) { return (tag >> 5) & 63u; }
 uint tag_id(uint tag) { return (tag >> 11) & 1023u; }
@@ -162,14 +172,16 @@ float history_worth(FRAME, uint at, uint count) {
 }
 
 // Whether a pixel gets new paths in this frame. Where the past is worth a lot, every other frame is enough. In between, a
-// pixel holds on to the light it had, together with the surface that this light was found for.
+// pixel holds on to the light it had, together with the surface that this light was found for. That surface has to be where
+// it was, and not much darker than the one that the pixel shows now.
 bool paths_are_due(FRAME, uint2 px, Pixel x, float2 motion) {
     bool mirror = is_mirror(F, x);
     if (mirror && (x.diffuse & 0xffffffu) == 0u) return false;
-    if (F.relight != 0u || ((px.x + px.y + F.frame) & 1u) != 0u || (!mirror && pixel_roughness(x) < MIN_CONNECT_ROUGHNESS)) return true;
+    if (F.relight != 0u || ((px.x + px.y + F.frame) & 1u) != 0u || (pixel_flags(x) & PIXEL_MOVED) != 0u || (!mirror && pixel_roughness(x) < MIN_CONNECT_ROUGHNESS)) return true;
     float2 p = pixel_before(F, px, motion);
     if (any(p < 0.0f) || any(p >= F.size)) return true;
     uint j = pixel_index(F, uint2(p));
     Pixel y = F.surfaces_before[j];
-    return (pixel_flags(y) & PIXEL_HELD) != 0u || compatibility(x, y) < SAME_PLACE || history_worth(F, j, tag_count(F.paths_before[j].tag)) < MOST_PATHS * 0.4f;
+    if ((pixel_flags(y) & PIXEL_HELD) != 0u || compatibility(x, y) < SAME_PLACE || history_worth(F, j, tag_count(F.paths_before[j].tag)) < MOST_PATHS * 0.4f) return true;
+    return any(pixel_white(F, x, normalize(F.camera_position - float3(x.p))) > WHITER_MOST * pixel_white(F, y, normalize(F.camera_position - float3(y.p))));
 }
