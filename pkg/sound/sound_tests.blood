@@ -254,5 +254,35 @@ test "voices and cars are as loud as they are in life" {
     let voice = level_of({ seed => Maker.talk(seed % 2 == 0, seed) }, 20)
     assert voice > 56.0 && voice < 62.0
     let car = level_of({ seed => Maker.car(seed) }, 2)
-    assert car > 81.0 && car < 85.0
+    assert car > 82.0 && car < 90.0
+}
+
+test "walking out from behind a wall makes no clicks" {
+    let (m, _) = with_tone(440.0, math.Vec3.new(0.0, 1.5, -4.0))
+    let a = Acoustics.new(13)
+    let out: Vec<f32> = []
+    for i in 0..180u64 {
+        let ear = math.Vec3.new(i.to_f32() / 60.0 * 6.0, 1.5, 4.0)
+        a.update(ear, m.places(ear), 12, std.u64.MAX, { p, d, far => at_wall(p, d, far) })
+        a.fade(1.0 / 60.0)
+        m.render(Head { at: ear, forward: AHEAD }, a, mut out, 800)
+    }
+    let hidden = level(out[0..96000], 0, 24000)
+    let free = level(out, 0, 130000)
+    assert free > hidden * 3.0
+    // A tone bends by the square of its step at most. A click would bend it much more.
+    let step = std.f32.TAU * 440.0 / RATE
+    let worst: f32 = 0.0
+    let i: u64 = 4800
+    while i + 2400 < out.len() / 2 {
+        let high: f32 = 0.0
+        let bend: f32 = 0.0
+        for k in i..i + 2400 {
+            high = std.f32.max(high, out[k * 2].abs())
+            bend = std.f32.max(bend, (out[k * 2 + 2] - out[k * 2] * 2.0 + out[k * 2 - 2]).abs())
+        }
+        worst = std.f32.max(worst, bend / (high * step * step))
+        i += 2400
+    }
+    assert worst < 2.0
 }

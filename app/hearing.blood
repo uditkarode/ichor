@@ -18,6 +18,9 @@ pub struct Hearing {
     /// Milliseconds that the last frame took to trace its sound and to mix it.
     pub trace_ms: f64 = 0.0
     pub mix_ms: f64 = 0.0
+    /// The most that tracing took in one frame, and how often the speaker ran dry, since `begin`.
+    pub worst_trace_ms: f64 = 0.0
+    pub gaps: u64 = 0
     priv tables: Vec<math.Vec3>
     priv cars: Vec<Drive> = []
     priv until_car: f32 = 3.0
@@ -64,6 +67,8 @@ pub fn Hearing.begin(mut h: Hearing) {
     h.mixer.wind = wind
     h.cars.clear()
     h.struck.clear()
+    h.worst_trace_ms = 0.0
+    h.gaps = 0
     if h.tables.len() == 0 { return }
     for k in 0..TALKERS {
         let around = k.to_f32() * 2.4
@@ -111,7 +116,7 @@ priv fn Hearing.town(mut h: Hearing, ear: math.Vec3, seconds: f32) {
         h.until_car = dice.between(8.0, 25.0)
         let a = dice.between(0.0, std.f32.TAU)
         let along = math.Vec3.new(std.f32.cos(a), 0.0, std.f32.sin(a))
-        let aside = math.Vec3.new(-along.z, 0.0, along.x).scale(dice.between(60.0, 110.0))
+        let aside = math.Vec3.new(-along.z, 0.0, along.x).scale(dice.between(30.0, 85.0) * (if dice.next() < 0.5 { 1.0 } else { -1.0 }))
         let at = ear.add(aside).sub(along.scale(140.0)).sub(math.Vec3.new(0.0, 1.0, 0.0))
         let speed = dice.between(9.0, 14.0)
         let id = h.mixer.add("a car", ichor.sound.Maker.car(dice.state), at)
@@ -148,6 +153,7 @@ pub fn Hearing.update(mut h: Hearing, m: ichor.motion.Motion, ear: math.Vec3, se
     })
     h.acoustics.fade(seconds)
     h.trace_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
+    h.worst_trace_ms = std.f64.max(h.worst_trace_ms, h.trace_ms)
 }
 
 pub fn Hearing.render(mut h: Hearing, head: ichor.sound.Head, mut out: Vec<f32>, frames: u64) {

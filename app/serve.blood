@@ -72,6 +72,7 @@ pub fn serve(mut s: Session, path: str, window: Option<ichor.gpu.Window>, mut sp
         for o in mut speakers {
             let ready = ichor.sound.Speaker.waiting(mut o)
             if ready >= AHEAD { continue }
+            if ready == 0 { s.hearing.gaps += 1 }
             samples.clear()
             s.hearing.render(s.head(), mut samples, AHEAD - ready)
             ichor.sound.Speaker.play(mut o, samples)

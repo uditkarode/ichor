@@ -278,6 +278,16 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             j.field_u64("traced_height", s.r.input_height.to_u64())
             j.field_u64("triangles", s.r.world.triangles)
             j.field_u64("lamps", s.r.world.light_count.to_u64())
+            if s.hearing.on {
+                j.key("sound")
+                j.begin_object()
+                j.field_u64("sounds", s.hearing.mixer.voices.len())
+                j.field_f64("trace_ms", round_to(s.hearing.trace_ms, 1000.0))
+                j.field_f64("worst_trace_ms", round_to(s.hearing.worst_trace_ms, 1000.0))
+                j.field_f64("mix_ms", round_to(s.hearing.mix_ms, 1000.0))
+                j.field_u64("gaps", s.hearing.gaps)
+                j.end_object()
+            }
         }
         "list" => for f in FIELDS { if s.get(f) is .Some(v) { j.field_f64(f, round_to(v.to_f64(), 100000.0)) } }
         "set" => {
@@ -416,7 +426,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
 
 const HELP: [str; 23] = [
     "help",
-    "state: size, frame, time and the graphics card's milliseconds for a frame",
+    "state: size, frame, time, the graphics card's milliseconds for a frame, and what sound costs while it plays",
     "list: everything that set can change, with its value",
     "set name=value ...: for example set sun.height=5 sun.heading=120",
     "undo: takes back the last set, go or look",

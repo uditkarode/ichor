@@ -18,7 +18,7 @@ pub struct Maker {
     priv life: u64
     priv level: f32 = 1.0
     priv phase: f32 = 0.0
-    priv filters: [Svf; 4] = [Svf {}, Svf {}, Svf {}, Svf {}]
+    priv filters: [Svf; 5] = [Svf {}, Svf {}, Svf {}, Svf {}, Svf {}]
     priv tunes: [SvfTune; 4] = [SvfTune { a1: 0.0, a2: 0.0, a3: 0.0, k: 1.0 }; 4]
     priv pitch: f32 = 0.0
     /// For someone who talks: where the tongue is and where it goes, how loud the voice is and shall be, and when both change.
@@ -28,6 +28,11 @@ pub struct Maker {
     priv open_goal: f32 = 0.0
     priv wait: u64 = 0
     priv syllables: u32 = 0
+    /// How far the voice is above its own height, as a share of it, and how much it hisses, both with their goals.
+    priv rise: f32 = 0.0
+    priv rise_goal: f32 = 0.0
+    priv hiss: f32 = 0.0
+    priv hiss_goal: f32 = 0.0
     priv voice: f32 = 120.0
 }
 
@@ -148,13 +153,13 @@ pub fn Maker.footstep(surface: Stuff, speed: f32, seed: u32) -> Maker {
 pub fn Maker.clink(seed: u32) -> Maker {
     let dice = Dice { state: seed }
     let glass = dice.next() < 0.5
-    Maker.strike(Strike { stuff: if glass { .Glass } else { .Ceramic }, against: .Ceramic, size: dice.between(0.07, 0.16), mass: 0.2, speed: dice.between(0.12, 0.4), round: true }, dice.state)
+    Maker.strike(Strike { stuff: if glass { .Glass } else { .Ceramic }, against: .Ceramic, size: dice.between(0.07, 0.16), mass: 0.2, speed: dice.between(1.2, 3.0), round: true }, dice.state)
 }
 
 /// A car that drives by. Its place has to be moved from outside.
 pub fn Maker.car(seed: u32) -> Maker {
     let dice = Dice { state: seed }
-    Maker { kind: .Car, pitch: dice.between(28.0, 44.0), level: from_db(dice.between(80.0, 86.0) - 94.0), life: std.u64.MAX, dice }
+    Maker { kind: .Car, pitch: dice.between(28.0, 44.0), level: from_db(dice.between(81.0, 91.0) - 94.0), life: std.u64.MAX, dice }
 }
 
 /// A plain tone of `db` decibels at one meter.
@@ -254,7 +259,12 @@ priv fn Maker.fill_talk(mut m: Maker, mut out: [f32]) {
         let sharp: [f32; 3] = [0.14, 0.09, 0.09]
         let high: f32 = if m.voice > 160.0 { 1.15 } else { 1.0 }
         for k in 0..3 { m.tunes[k] = tune(m.shape[k] * high, sharp[k]) }
-        let step = m.voice * (1.0 + 0.06 * m.pitch + 0.1 * m.open) / RATE
+        m.rise += (m.rise_goal - m.rise) * 0.02
+        m.hiss += (m.hiss_goal - m.hiss) * 0.12
+        let step = m.voice * (1.0 + 0.03 * m.pitch + 0.05 * m.open + m.rise) / RATE
+        let sharp_noise = tune(m.shape[2] * 1.9, 0.8)
+        let breath = m.filters[4]
+        let hiss = m.hiss * 0.35
         let dice = m.dice
         let phase = m.phase
         let a = m.filters[0]
@@ -272,10 +282,12 @@ priv fn Maker.fill_talk(mut m: Maker, mut out: [f32]) {
             let (_, q) = b.run(m.tunes[1], x)
             let (_, r) = c.run(m.tunes[2], x)
             out[k] = (p * 42.0 + q * 23.0 + r * 13.0) * m.open * m.level
+            let (_, h) = breath.run(sharp_noise, dice.swing())
+            out[k] = out[k] + h * hiss * m.level
         }
         m.dice = dice
         m.phase = phase
-        m.filters = [a, b, c, lips]
+        m.filters = [a, b, c, lips, breath]
         i += n
     }
 }
@@ -285,6 +297,7 @@ priv fn Maker.next_syllable(mut m: Maker) {
     if m.syllables == 0 {
         m.syllables = m.dice.between(4.0, 16.0).to_u32()
         m.open_goal = 0.0
+        m.hiss_goal = 0.0
         m.wait = (m.dice.between(0.35, 2.6) * RATE).to_u64()
         return
     }
@@ -292,9 +305,20 @@ priv fn Maker.next_syllable(mut m: Maker) {
         // The mouth nearly closes between two vowels.
         m.open_goal = m.dice.between(0.05, 0.25)
         m.wait = (m.dice.between(0.03, 0.08) * RATE).to_u64()
+        if m.dice.next() < 0.4 {
+            // An s, an f or a t.
+            m.open_goal = 0.0
+            m.hiss_goal = m.dice.between(0.3, 1.0)
+            m.wait = (m.dice.between(0.05, 0.11) * RATE).to_u64()
+        }
         return
     }
     m.syllables -= 1
+    m.hiss_goal = 0.0
+    // A phrase begins high and ends low, or high when it is a question.
+    let left = std.f32.min(m.syllables.to_f32() / 10.0, 1.0)
+    m.rise_goal = 0.22 * left - 0.1 + m.dice.between(-0.09, 0.11)
+    if m.syllables == 0 && m.dice.next() < 0.3 { m.rise_goal = 0.3 }
     m.goal = VOWELS[(m.dice.next() * 7.99).to_u64()]
     m.open_goal = m.dice.between(0.45, 1.0)
     m.wait = (m.dice.between(0.09, 0.2) * RATE).to_u64()
