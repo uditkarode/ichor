@@ -3,6 +3,18 @@
 #define PAIRS 2
 #define RICH_PATHS 10u
 
+// Whether light from `dir` finds its way to a strand between those around it. Light hair passes more of it on.
+bool hair_open(FRAME, Pixel x, float3 dir, INOUT(uint) rng) {
+    float3 tint = unpack_color(x.f0).rgb;
+    Ray r;
+    r.origin = float3(x.p) + dir * hair_depth(tint, random(rng));
+    r.dir = dir;
+    r.t_min = 0.0f;
+    r.t_max = 0.05f;
+    Hit h;
+    return random(rng) < luminance(tint) || !trace_closest(F, r, MASK_HOLES | MASK_SELF_HOLES, rng, h);
+}
+
 // Each step writes the weight times its value, as long as other steps may still add to the choice.
 KERNEL_LINE(find_lamps) {
     if (px.x >= F.lists[LIST_PATHS].count || F.light_count == 0u) return;
@@ -46,7 +58,12 @@ KERNEL_LINE(look_at_lamps) {
     if (px.x >= F.lists[LIST_LAMPS].count) return;
     uint at = list_get(F, LIST_LAMPS, px.x);
     Pixel x = F.pixels[at];
-    if (!lamp_shows(F, x.p, unpack_direction(x.ng), F.paths[at].p)) F.paths[at] = pack_path(no_path(), 0.0f);
+    bool shows_ = lamp_shows(F, x.p, unpack_direction(x.ng), F.paths[at].p);
+    if (shows_ && (pixel_flags(x) & MATERIAL_HAIR) != 0u) {
+        uint rng = random_seed(index_pixel(F, at), F.frame, 63u);
+        shows_ = hair_open(F, x, normalize(float3(F.paths[at].p) - float3(x.p)), rng);
+    }
+    if (!shows_) F.paths[at] = pack_path(no_path(), 0.0f);
 }
 
 // Lets a new path compete with the ones that the pixel has, and settles the pixel's choice.
@@ -96,7 +113,7 @@ KERNEL_LINE(send_paths) {
     w.p = dir;
     w.instance = w.primitive = w.bary = w.flags = 0u;
     w.rng = rng;
-    if (pdf > 1e-9f && (dot(dir, ng) > 0.0f || m.back > 0.0f)) {
+    if (pdf > 1e-9f && (dot(dir, ng) > 0.0f || m.back > 0.0f) && (!m.hair || hair_open(F, x, dir, rng))) {
         float3 origin = offset_origin(x.p, dot(dir, ng) > 0.0f ? ng : -ng);
         Hit h;
         w.flags = specular ? PATH_SPECULAR : 0u;
