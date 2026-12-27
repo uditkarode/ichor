@@ -477,6 +477,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             if w.text("look") is .Some(look) {
                 for c in look_named(look)? { if !changes.any(|x| x.0 == c.0) { changes.push((c.0.clone(), c.1)) } }
             }
+            if changes.any(|c| c.0 == "double" && c.1 != 0.0) { s.need_between()? }
             s.remember()
             for c in changes { s.put(c.0, c.1) }
             for c in changes { if s.get(c.0) is .Some(v) { j.field_f64(c.0, round_to(v.to_f64(), 100000.0)) } }
@@ -685,12 +686,13 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             let between = w.number("between", 0.0)? != 0.0
             let n = w.count("frames", 0, MOST_FRAMES)?
             let double = s.double
+            defer s.double = double
             if between {
+                s.need_between()?
                 s.double = true
                 if s.stale || !s.r.has_between() { n = std.num.max(n, 2) }
             }
             for _ in 0..n { s.advance(1.0 / 60.0)? }
-            s.double = double
             s.shot(w.text("out"), w.text("view"), w.count("wide", 0, WIDEST)?, between, mut j)?
         }
         "shots" => s.shots_at_random(w, mut j)?
@@ -710,6 +712,9 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         _ => fail Refused { why: "there is no command \"${w.command}\"" }
     }
 }
+
+/// Refuses where pictures between others cannot be made up.
+priv fn Session.need_between(mut s: Session) needs { ichor.gpu.Gpu } fails { Refused } { if s.r.prepare_between() is .Some(why) { fail Refused { why } } }
 
 /// What a command is for and what it takes.
 priv fn explain(name: str, mut j: std.json.Writer) fails { Refused } {
