@@ -304,13 +304,16 @@ KERNEL_LINE_HOLES(reflect_panes) {
     uint2 to = index_pixel(F, at);
     float3 light, lamps = float3(0.0f);
     bool surface = (w.tag & PANE_SURFACE) != 0u, aims = surface && aims_at_lamps(F);
-    Gloss g;
+    float by_chance = 1.0f;
     if (aims) {
-        g = gloss_of(F, at, w, rough);
-        LightSample l = aim_at_lamp(F, g, rng);
-        lamps = l.radiance * float3(w.weight);
+        Gloss g = gloss_of(F, at, w, rough);
+        uint met = sky ? NO_LIGHT : F.instances[h.instance].first_light;
+        if (met != NO_LIGHT) met += h.primitive;
+        LampLight l = aim_at_lamp(F, g, met, dir, h.t, rng);
+        by_chance = l.by_chance;
+        lamps = l.light * float3(w.weight);
         float keep = worth_a_ray(F, luminance(lamps));
-        if (!(max3(lamps) > 0.0f) || random(rng) > keep || !lamp_shows(F, g.p, g.n, g.p + l.dir * l.distance)) lamps = float3(0.0f);
+        if (!(max3(lamps) > 0.0f) || random(rng) > keep || !trace_open(F, offset_origin(g.p, g.n), l.dir, l.reach)) lamps = float3(0.0f);
         lamps = finite_or_zero(tame(F, lamps / keep));
     }
     Hit glass;
@@ -325,7 +328,7 @@ KERNEL_LINE_HOLES(reflect_panes) {
         light = (w.tag & PANE_SUN) != 0u ? sky_seen(F, dir) : sky_radiance(F, dir);
     } else {
         Bounce s = sharp_bounce(F, dir, h, max(rough * rough * 0.5f, F.pixel_angle));
-        if (aims && s.light != NO_LIGHT && is_small_lamp(F, s.light, g)) s.glow = float3(0.0f);
+        s.glow *= by_chance;
         light = light_off(F, s, dir, h.t, rng);
     }
     light = finite_or_zero(tame(F, light * float3(w.weight)));

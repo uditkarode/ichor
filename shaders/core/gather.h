@@ -97,9 +97,6 @@ float3 sun_shadowed(FRAME, float3 p, float3 n, float3 ng, INOUT(uint) rng) {
 // The chance to look whether light arrives, by how bright it would be in the picture. By day that spares most rays to lamps.
 float worth_a_ray(FRAME, float light) { return clamp(light * F.state[0].exposure * 50.0f, 0.05f, 1.0f); }
 
-// Where a ray to a point on a lamp ends: just before it, so that the front of a bulb is in the way of its back.
-float lamp_reach(float far_) { return max(far_ * 0.998f, far_ - 0.002f); }
-
 // Whether a surface gets light from a point on a lamp that was just picked for it.
 bool lamp_shows(FRAME, float3 p, float3 ng, float3 lamp) {
     float3 origin = offset_origin(p, dot(lamp - p, ng) > 0.0f ? ng : -ng), d = lamp - origin;

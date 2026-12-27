@@ -78,6 +78,8 @@ struct Lamp {
     float power;
     uint light, flags;
     uint first_part, parts;
+    // Whether it has no open edges, as a bulb.
+    uint closed;
 };
 
 // `upto` is the share of the lamp's light up to and with this one.
