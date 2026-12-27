@@ -141,6 +141,7 @@ The player on foot follows the geometric character mover that [Box2D's documenta
 - Peterson and Barney 1952, "Control Methods Used in a Study of the Vowels"
 - ISO 9613-1, on the absorption of sound by the atmosphere; ITU-R BS.1770, on the loudness of audio programmes
 - Taubin 1995, "A signal processing approach to fair surface design"
+- Macklin et al. 2016, "XPBD: Position-Based Simulation of Compliant Constrained Dynamics"
 - Mancewicz et al. 2014, "Delta Mush"
 - Boubekeur and Alexa 2008, "Phong Tessellation"
 - Ramamoorthi and Hanrahan 2001, "An efficient representation for irradiance environment maps"
