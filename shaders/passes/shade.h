@@ -28,6 +28,7 @@ KERNEL(shade) {
             float pdf;
             float3 f = brdf_eval(m, v, d, pdf);
             bool front = dot(d, ng) > 0.0f;
+            if ((front || m.back > 0.0f) && max3(f) > 0.0f) sun *= sun_past_glass(F, x.p, front ? ng : -ng, offset_origin(x.p, front ? ng : -ng), d, rng);
             float3 before = light;
             if ((pixel_flags(x) & MATERIAL_SKIN) != 0u) {
                 // The oil on skin and the skin under it get their light at different points. Where the light enters is up to
@@ -58,7 +59,9 @@ KERNEL(shade) {
                 float4 a = tex_read(F.diffuse, px), b = tex_read(F.specular, px);
                 // What a mirror shows is about as bright as the shade, whether the sun is on it or not.
                 float mirror = max(smoothstep(0.45f, 0.2f, pixel_roughness(x)), smoothstep(0.3f, 1.0f, dark)), least = dark * saturate(max3(b.rgb) * 4.0f - 0.3f);
-                tex_write(F.diffuse_out, px, float4(a.rgb * mix(dark, 1.0f, r), a.a));
+                // The fourth number lets the white balance take that back.
+                float share = mix(dark, 1.0f, r);
+                tex_write(F.diffuse_out, px, float4(a.rgb * share, share));
                 tex_write(F.specular_out, px, float4(b.rgb * mix(mix(least, 1.0f, r), dark, mirror), b.a));
             }
         }

@@ -15,8 +15,9 @@ import pathlib
 import sys
 
 import numpy as np
-from scipy.interpolate import PchipInterpolator
 
+import glassware
+import honore_night
 import honore_people
 import honore_textures
 from honore_people import EYE, FOV, PITCH, ROLL, YAW
@@ -31,7 +32,7 @@ OUT = ROOT / "assets/honore"
 SETTINGS = {
     "sun.height": 20.6, "sun.heading": 278.7, "clouds": 0.0, "wind": 5.0, "haze": 3.0, "fog": 0.0001,
     "aperture": 12.2, "focus": 3.4, "shutter": 0.004,
-    "exposure.fixed": 0.56, "contrast": 1.5, "local": 0.0, "saturation": 1.15, "balance": 1.0,
+    "exposure": -0.1, "local": 0.0, "balance": 1.0,
 }
 
 STREET = -16.2  # the houses across the street
@@ -43,6 +44,7 @@ s = np.sin(np.radians(-2.66))
 c = np.cos(np.radians(-2.66))
 # Along the front of the café, away from the camera, and out of it towards the street.
 CAFE = Frame((2.45, 0, 0), (s, 0, -c), (-c, 0, -s))
+MATERIALS = honore_night.materials(honore_textures.MATERIALS)
 
 
 def bag():
@@ -439,22 +441,8 @@ def cafe_front(b):
     b.split("frame", "frame_side", lambda n: n @ f.out < 0.6)
     # The dark pillar beside the camera.
     b.box("lacquer", f, (3.16, 3.3), (0, top), (-0.1, 0.16), edge=0.006, skip="hH")
-    b.box("lacquer", f, (-1.0, 3.16), (0, 4.4), (-0.1, 0.12), edge=0.006, skip="hH")
     b.box("lacquer", f, (2.95, 3.1), (0, top), (0.1, 0.2), edge=0.006, skip="hH")
     b.tube("steel", [f.at(3.05, 1.98, 0.2), f.at(3.05, 1.98, 0.26)], 0.02)
-    # The room behind: floor, ceiling, walls, a bar with bottles, and a few lamps.
-    b.box("room_floor", f, (-2, 12), (-0.02, 0.0), (-7, 0), skip="aAhoO")
-    b.box("room", f, (-2, 12), (4.3, 4.35), (-7, -0.1), skip="aAHoO")
-    b.box("room", f, (-2, 12), (0, 4.3), (-7.05, -7), skip="aAhHo")
-    b.box("room", f, (9.8, 9.85), (0, 4.3), (-7, -0.1), skip="AhHoO")
-    b.box("room", f, (-2.05, -2), (0, 4.3), (-7, -0.1), skip="ahHoO")
-    b.box("wood", f, (1.5, 8.0), (0, 1.12), (-4.6, -4.0), edge=0.01)
-    b.box("wood", f, (1.5, 8.0), (1.12, 1.17), (-4.7, -3.92), edge=0.01)
-    for h in (1.5, 1.9, 2.3):
-        b.box("wood", f, (1.5, 8.0), (h, h + 0.03), (-6.95, -6.65))
-    for k in range(8):
-        a = 1.2 + k * 1.15
-        b.ball("bulb", f.at(a, 2.9 + 0.1 * (k % 2), -2.4 - 0.8 * (k % 3)), 0.06, 12)
 
 
 def grid01(rows, cols):
@@ -536,7 +524,7 @@ def heater(b, at, globes):
     hood = [(0.02, 0.622), (0.05, 0.62), (0.11, 0.607), (0.2, 0.585), (0.36, 0.54), (0.395, 0.528), (0.403, 0.516), (0.398, 0.507), (0.384, 0.514), (0.2, 0.562), (0.12, 0.578)]
     b.turned("galvanized", hood[::-1], c, 72, smooth=80)
     b.turned("black", [(0.0, 0.665), (0.08, 0.665), (0.085, 0.635), (0.05, 0.622)][::-1], c, 24)
-    b.turned("burner", [(0.115, 0.42), (0.118, 0.425), (0.118, 0.575), (0.11, 0.58)], c, 48)
+    b.turned("burner_grid", [(0.115, 0.42), (0.118, 0.425), (0.118, 0.575), (0.11, 0.58)], c, 48)
     for y in (0.425, 0.448, 0.471, 0.494, 0.517):
         b.turned("burner", [(0.118, y), (0.123, y + 0.004), (0.123, y + 0.011), (0.118, y + 0.015)], c, 48)
     cup = [(0.026, 0.02), (0.026, 0.045), (0.034, 0.06), (0.053, 0.1), (0.055, 0.108), (0.047, 0.114), (0.049, 0.13), (0.066, 0.18), (0.083, 0.22), (0.090, 0.24)]
@@ -689,6 +677,10 @@ def sign_pole(b):
     b.box("white", Frame((-7.35, 1.9, -27.93), (1, 0, 0), (0, 0, 1)), (-0.13, 0.13), (-0.025, 0.025), (0, 0.004))
 
 
+# Along the houses across the street.
+LAMPS = (-51.0, -72.0, -95.0, -120.0, -145.0)
+
+
 def lantern(b, x, z, side):
     """A tall street lamp with a flat head on a bent arm."""
     p = [(x, 0, z), (x, 6.6, z), (x + side * 0.1, 6.95, z), (x + side * 0.4, 7.1, z), (x + side * 0.85, 7.0, z)]
@@ -826,45 +818,16 @@ def table_model():
     return b
 
 
-def glass_model(kind, drink=None, size=1.0):
-    """Walls of glasses are thin panes. Stems, thick bottoms and drinks are solid pieces with closed surfaces."""
+def glass_model(shape, level=None, drink=None, size=1.0):
+    """A shape of `glassware`, with a drink in it. Beer has foam on it."""
     b = Bag()
-    turned = lambda m, line, sides=48: b.turned(m, np.asarray(line) * size, sides=sides, smooth=50)
-    if kind == "wine":
-        bowl = np.array([(0.004, 0.0850), (0.018, 0.0915), (0.030, 0.1075), (0.0350, 0.1260), (0.0355, 0.1360), (0.0335, 0.1560), (0.0290, 0.1850)])
-        turned("crystal", smoothed(bowl, 24))
-        turned("solid", [(0.0, 0.0), (0.0300, 0.0), (0.0315, 0.0010), (0.0300, 0.0022), (0.0140, 0.0045), (0.0060, 0.0110), (0.0038, 0.0280), (0.0036, 0.0600), (0.0048, 0.0800), (0.0090, 0.0868), (0.0, 0.0872)])
-        if drink:
-            inner = smoothed(bowl, 24) - (0.0006, 0.0)
-            inner = inner[(inner[:, 1] > 0.0885) & (inner[:, 1] < 0.137)]
-            turned(drink, [(0.0, 0.0882), *inner, (0.0, inner[-1, 1])])
-    elif kind == "bottle":
-        line = smoothed(np.array([(0.0370, 0.008), (0.0370, 0.10), (0.0370, 0.17), (0.0340, 0.195), (0.0220, 0.222), (0.0150, 0.245), (0.0140, 0.29)]), 40)
-        turned("crystal", line)
-        turned("solid", [(0.0, 0.004), (0.0300, 0.0), (0.0350, 0.001), (0.0369, 0.007), (0.0366, 0.012), (0.0, 0.013)])
-        turned("solid", [(0.0125, 0.288), (0.0165, 0.289), (0.0170, 0.294), (0.0165, 0.302), (0.0135, 0.304), (0.0125, 0.300), (0.0125, 0.288)])
-        if drink:
-            inner = line[line[:, 1] < 0.165] - (0.0007, 0.0)
-            turned(drink, [(0.0, 0.0135), (inner[0, 0], 0.0135), *inner[1:], (0.0, inner[-1, 1])])
-    elif kind == "tumbler":
-        wall = np.array([(0.0300, 0.008), (0.0320, 0.05), (0.0350, 0.12)])
-        turned("crystal", wall)
-        turned("solid", [(0.0, 0.0), (0.0290, 0.0), (0.0300, 0.002), (0.0298, 0.009), (0.0, 0.0085)])
-        if drink:
-            turned(drink, [(0.0, 0.0095), (0.0292, 0.0095), (0.0313, 0.05), (0.0322, 0.07), (0.0, 0.0701)])
-    elif kind == "beer":
-        turned("crystal", [(0.0330, 0.008), (0.0370, 0.06), (0.0400, 0.15)])
-        turned("solid", [(0.0, 0.0), (0.0320, 0.0), (0.0330, 0.002), (0.0328, 0.009), (0.0, 0.0085)])
-        turned("beer", [(0.0, 0.0095), (0.0322, 0.0095), (0.0362, 0.06), (0.0382, 0.108), (0.0, 0.1081)])
-        turned("foam", [(0.0384, 0.1085), (0.0390, 0.124), (0.0, 0.126)])
+    parts = getattr(glassware, shape)(level)
+    if drink == "beer":
+        parts["foam"] = glassware.foam(level)
+    names = {"glass": "crystal", "wet": f"{drink}_wet", "top": drink}
+    for k, (p, n, uv, t) in parts.items():
+        b.add(names.get(k, k), p * size, n, uv, t)
     return b
-
-
-def smoothed(line, count):
-    """More points on a line of (radius, height), along a curve through those that it has."""
-    line = np.asarray(line, np.float64)
-    at = np.concatenate([[0], np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))])
-    return PchipInterpolator(at, line)(np.linspace(0, at[-1], count))
 
 
 def mat_model():
@@ -906,17 +869,19 @@ def furniture(s):
         ("salad", -0.62, -2.74, 40), ("pizza", -0.62, -4.40, 30), ("plate_used", -0.84, -4.28, 0), ("fork", -0.52, -4.62, 80),
         ("napkin_red", 1.02, -5.05, 20), ("steak", -0.80, -6.20, 0), ("salad", 0.75, -8.3, 0), ("espresso", 1.30, -6.35, 0),
     ):
-        s.prop(name, (x, place, z), turn)
-    for kind, drink, size, x, z in (
-        ("wine", "water", 1.25, 1.270, -4.08), ("wine", "water", 1.25, 1.236, -3.87), ("wine", "redwine", 1.25, 1.336, -3.87), ("wine", "redwine", 1.25, 1.435, -4.06), ("bottle", "water", 1.2, 1.52, -3.97),
-        ("bottle", "water", 1.15, -0.886, -2.62), ("wine", "water", 1.25, -0.80, -2.60), ("wine", "redwine", 1.2, -0.80, -2.98), ("wine", None, 1.2, -0.90, -2.90),
-        ("beer", None, 1.1, -0.90, -4.76), ("wine", None, 1.2, -0.94, -4.55), ("wine", None, 1.2, -0.98, -5.80), ("bottle", "water", 1.15, -1.0, -5.92), ("beer", None, 1.1, -0.70, -6.05),
-        ("tumbler", "water", 1.25, 1.24, -5.05), ("tumbler", None, 1.1, 1.05, -5.35), ("wine", None, 1.2, 1.45, -6.6),
-        ("wine", None, 1.2, 0.90, -8.2), ("wine", None, 1.2, 0.97, -8.4), ("wine", "redwine", 1.2, 1.05, -8.3), ("wine", None, 1.2, 0.8, -8.5), ("wine", None, 1.2, 0.7, -8.15), ("bottle", "water", 1.15, 1.02, -8.5),
+        # Knives and forks lie on napkins.
+        s.prop(name, (x, place + (0.0045 if name in ("fork", "knife") else 0.0), z), turn)
+    for shape, drink, level, size, x, z in (
+        ("wine_glass", "water", 0.147, 1.25, 1.270, -4.08), ("wine_glass", "water", 0.147, 1.25, 1.236, -3.87), ("wine_glass", "redwine", 0.144, 1.25, 1.336, -3.87), ("wine_glass", "redwine", 0.146, 1.25, 1.435, -4.06), ("bottle", "water", 0.150, 1.2, 1.52, -3.97),
+        ("bottle", "water", 0.093, 1.2, -0.918, -2.725), ("wine_glass", "water", 0.122, 1.2, -0.868, -2.612), ("wine_glass", "redwine", 0.128, 1.2, -0.80, -2.98), ("wine_glass", None, None, 1.2, -0.90, -2.90),
+        ("beer_glass", "beer", 0.121, 1.1, -0.90, -4.76), ("wine_glass", None, None, 1.2, -0.94, -4.55), ("wine_glass", None, None, 1.2, -0.98, -5.80), ("bottle", "water", 0.150, 1.15, -1.0, -5.92), ("beer_glass", "beer", 0.104, 1.1, -0.70, -6.05),
+        ("tumbler", "water", 0.055, 1.25, 1.24, -5.05), ("tumbler", None, None, 1.1, 1.05, -5.35), ("wine_glass", None, None, 1.2, 1.45, -6.6),
+        ("wine_glass", None, None, 1.2, 0.90, -8.2), ("wine_glass", None, None, 1.2, 0.97, -8.4), ("wine_glass", "redwine", 0.128, 1.2, 1.05, -8.3), ("wine_glass", None, None, 1.2, 0.8, -8.5), ("wine_glass", None, None, 1.2, 0.7, -8.15), ("bottle", "water", 0.165, 1.15, 1.02, -8.5),
+        ("ashtray", None, None, 1.0, -0.775, -2.565), ("ashtray", None, None, 1.0, 1.13, -4.11), ("ashtray", None, None, 1.0, -0.62, -4.72),
     ):
-        s.add(f"{drink or 'empty'}_{kind}_{size}", lambda: glass_model(kind, drink, size), (x, place, z), 0)
+        s.add(f"{shape}_{drink}_{level}_{size}", lambda: glass_model(shape, level, drink, size), (x, place, z), 0)
     s.prop("satchel", (1.47, 0.57, -3.36), 80, paint={"": {"color": (0.45, 0.36, 0.32)}}, size=0.62)
-    s.prop("phone", tuple(honore_people.seen(1562, 972, -3.40)), 60)
+    s.prop("phone", tuple(honore_people.seen(1562, 972, -3.40)), 60, paint=honore_night.PHONE)
     s.prop("coat_leather", (0.25, 0.24, -3.04), 68, name="coat_black", paint={"": {"color": (0.05, 0.05, 0.06)}}, size=0.75)
     s.prop("coat_denim", (0.40, 0.18, -5.20), 72, name="coat_navy", paint={"": {"color": (0.10, 0.13, 0.32)}})
 
@@ -1033,6 +998,7 @@ def vehicles(s):
     s.prop("car_dark", (-12.6, ROAD, -27.0), 95.0)
     s.prop("van_white", (-3.95, ROAD, -20.0), 180.0)
     s.prop("scooter", (-13.0, 0.0, -40.0), 70.0)
+    s.prop("car_dark", (-9.9, ROAD, -47.0), 180.0)
     for k, z in enumerate((-46.0, -52.5, -59.0, -66.0)):
         s.prop(("car_red", "car_dark")[k % 2], (-3.9, ROAD, z), 180.0)
 
@@ -1057,7 +1023,7 @@ class Scene:
     def material(self, name):
         if name in self.materials:
             return self.materials[name]
-        x = honore_textures.MATERIALS[name]
+        x = MATERIALS[name]
         m = {"name": name, "pbrMetallicRoughness": {"baseColorFactor": [*x.get("color", (1, 1, 1)), 1.0], "metallicFactor": x.get("metal", 0.0), "roughnessFactor": x.get("rough", 0.6)}}
         maps = x.get("maps", {})
         if "color" in maps:
@@ -1073,14 +1039,18 @@ class Scene:
         e = {}
         if x.get("glass"):
             e["KHR_materials_transmission"] = {"transmissionFactor": 1.0}
-        if x.get("solid"):
-            e["KHR_materials_volume"] = {"thicknessFactor": 0.01}
+        if "depth" in x:
+            e["KHR_materials_volume"] = {"thicknessFactor": 1.0, "attenuationDistance": x["depth"], "attenuationColor": list(x["color"])}
+            e["KHR_materials_ior"] = {"ior": x["index"]}
+            m["extras"] = {"around": x.get("around", 1.0)}
         if x.get("thin"):
             e["KHR_materials_diffuse_transmission"] = {"diffuseTransmissionFactor": x["thin"]}
         if e:
             m["extensions"] = e
         if x.get("cut"):
             m["alphaMode"] = "MASK"
+        if "shines" in x:
+            m["extras"] = {"shines": x["shines"]}
         self.g.g["materials"].append(m)
         self.materials[name] = len(self.g.g["materials"]) - 1
         return self.materials[name]
@@ -1088,7 +1058,7 @@ class Scene:
     def mesh(self, bag):
         out = []
         for name, (pos, nor, uv, tris) in bag.merged().items():
-            x = honore_textures.MATERIALS[name]
+            x = MATERIALS[name]
             uv = x["project"](pos, nor) if "project" in x else uv / x.get("size", 1.0)
             keep = np.linalg.norm(np.cross(pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]]), axis=1) > 1e-12
             tris = tris[keep]
@@ -1112,6 +1082,7 @@ class Scene:
     def build(self, name, make):
         b = Bag()
         make(b)
+        honore_night.light_windows(b)
         self.node(name, self.mesh(b))
         print(f"{name}: {b.triangles()} triangles", flush=True)
 
@@ -1156,6 +1127,8 @@ class Scene:
                 if m["name"].endswith(key):
                     pbr["baseColorFactor"] = [*x.get("color", pbr["baseColorFactor"][:3]), 1.0]
                     pbr["metallicFactor"], pbr["roughnessFactor"] = x.get("metal", pbr["metallicFactor"]), x.get("rough", pbr["roughnessFactor"])
+                    if "glow" in x:
+                        m |= {"emissiveFactor": list(x["glow"]), "extras": {"shines": x["shines"]}}
             mine["materials"].append(m)
         mesh = json.loads(json.dumps(g["meshes"][g["nodes"][0]["mesh"]]))
         for p in mesh["primitives"]:
@@ -1176,7 +1149,7 @@ class Scene:
         self.g.g["nodes"].append({"name": "camera", "camera": 0, "matrix": full.T.ravel().tolist()})
 
     def people(self):
-        for p in honore_people.PLACED:
+        for p in (*honore_people.PLACED, *honore_night.guests(CAFE)):
             a = -np.radians(p["heading"]) / 2
             extras = {"person": p["figure"], "clip": p["clip"], "time": p.get("time", 0.0), "pace": p.get("pace", 0.0), "seat": p.get("seat", 0.0), "dye": list(p["dye"]), "keeps": p["keeps"], "hair": list(p["hair"])}
             self.g.g["nodes"].append({"name": p["name"], "translation": [p["at"][0], 0.0, p["at"][1]], "rotation": [0.0, float(np.sin(a)), 0.0, float(np.cos(a))], "extras": extras})
@@ -1195,12 +1168,17 @@ class Scene:
 
 def main():
     if "plain" not in sys.argv:
-        honore_textures.make(OUT / "textures")
+        honore_textures.make(OUT / "textures", (*honore_textures.ALL, *honore_night.ALL))
         honore_people.make(OUT / "people")
     s = Scene()
     for name, make in (("long_house", long_house), ("houses", other_houses), ("ground", ground), ("cafe", cafe_front), ("awning", awning), ("terrace", terrace), ("signs", sign_pole), ("bus", bus), ("bicycle", bicycle)):
         s.build(name, make)
-    s.build("lanterns", lambda b: [lantern(b, STREET + 2.9, z, 1) for z in (-51.0, -72, -95, -120, -145)])
+    s.build("lanterns", lambda b: [lantern(b, STREET + 2.9, z, 1) for z in LAMPS])
+    s.build("night_room", lambda b: honore_night.room(b, CAFE))
+    s.build("night_front", lambda b: (honore_night.front(b, CAFE), honore_night.outside(b, CAFE)))
+    s.build("night_street", lambda b: honore_night.street(b, [(STREET + 3.85, 6.98, z) for z in LAMPS]))
+    s.build("night_cars", lambda b: honore_night.headlights(b, [((-9.9, ROAD, -47.0), 0.62, 0.62, 2.03), ((-5.85, ROAD, -37.0), 0.635, 0.90, 0.045)]))
+    honore_night.furnish(s, CAFE, table_model)
     s.build("clothes", clothes)
     vehicles(s)
     furniture(s)

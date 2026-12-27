@@ -65,12 +65,14 @@ namespace ichor.scene
     @std.Json(rename: "thicknessFactor") thickness: f64 = 0.0
     @std.Json(rename: "attenuationDistance") distance: f64 = 0.0
 }
+@derive(std.Json) priv struct GIndex { ior: f64 = 1.5 }
 @derive(std.Json) priv struct GThin { @std.Json(rename: "diffuseTransmissionFactor") factor: f64 = 0.0 }
 @derive(std.Json) priv struct GStrength { @std.Json(rename: "emissiveStrength") strength: f64 = 1.0 }
 @derive(std.Json) priv struct GMaterialExtensions {
     @std.Json(rename: "KHR_materials_pbrSpecularGlossiness") spec_gloss: Option<GSpecGloss>
     @std.Json(rename: "KHR_materials_transmission") transmission: Option<GTransmission>
     @std.Json(rename: "KHR_materials_volume") volume: Option<GVolume>
+    @std.Json(rename: "KHR_materials_ior") index: Option<GIndex>
     @std.Json(rename: "KHR_materials_diffuse_transmission") thin: Option<GThin>
     @std.Json(rename: "KHR_materials_emissive_strength") strength: Option<GStrength>
 }
@@ -86,8 +88,9 @@ namespace ichor.scene
     extensions: Option<GMaterialExtensions>
     extras: Option<GMaterialExtras>
 }
-/// What `tools/people.py` says about the materials of people.
-@derive(std.Json) priv struct GMaterialExtras { layer: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef> }
+/// What `tools/people.py` says about the materials of people, when something shines ("night" for from dusk to dawn, and
+/// "dims" for what has less light then), and the index of refraction of what is around solid glass.
+@derive(std.Json) priv struct GMaterialExtras { layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0 }
 @derive(std.Json) priv struct GSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices") inverse_bind: Option<u64> }
 @derive(std.Json) priv struct GTarget { node: Option<u64>, path: str }
 @derive(std.Json) priv struct GChannel { sampler: u64, target: GTarget }
@@ -185,10 +188,14 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
                     if v.thickness > 0.0 { out.flags |= MATERIAL_SOLID }
                     out.depth = v.distance.to_f32()
                 }
+                if e.index is .Some(x) { out.index = x.ior.to_f32() }
+                if m.extras is .Some(x) { out.index /= x.around.to_f32() }
             }
         }
     }
-    out.emissive = out.emissive.scale(lamp_gain(m.name, out.emissive_texture != NO_TEXTURE))
+    let shines = if m.extras is .Some(e) { e.shines.clone() } else { "" }
+    if shines == "dims" { out.flags |= MATERIAL_SIGN }
+    if shines == "night" { out.flags |= MATERIAL_LANTERN } else { out.emissive = out.emissive.scale(lamp_gain(m.name, out.emissive_texture != NO_TEXTURE)) }
     if !spec_gloss {
         let p = m.metal_rough ?? GMetalRough {}
         out.flags |= MATERIAL_METAL_ROUGH
@@ -215,6 +222,10 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
         // Even the darkest leaves reflect a few hundredths of the light. The wax on them shines, but it is no mirror.
         out.base = out.base.max(math.Vec3.splat(DARKEST_LEAF))
         out.roughness = std.f32.max(out.roughness, 0.45)
+    }
+    if is_string_light(m.name) {
+        out.base = STRING_GLASS
+        out.emissive = STRING_LIGHT
     }
     out
 }
@@ -543,4 +554,15 @@ pub fn Scene.add_gltf(mut s: Scene, path: str) needs { std.sys.Fs } fails { std.
         }
         for c in node.children { todo.push((c, world, index)) }
     }
+}
+
+test "a light says when it shines, and strings have warm white bulbs" {
+    let s = Scene.new()
+    let g = std.json.decode<GFile>("{\"materials\":[{\"name\":\"shop\",\"emissiveFactor\":[2,1,0.5],\"extras\":{\"shines\":\"night\"}},{\"name\":\"shop\",\"emissiveFactor\":[2,1,0.5],\"extras\":{\"shines\":\"dims\"}},{\"name\":\"StringLights_Blue\",\"emissiveFactor\":[0,4,9]}]}")?
+    let m = [material(mut s, g, "", x) for x in g.materials]
+    assert m[0].flags & MATERIAL_LANTERN != 0 && m[0].flags & MATERIAL_SIGN == 0
+    assert m[1].flags & MATERIAL_SIGN != 0 && m[1].flags & MATERIAL_LANTERN == 0
+    assert m[0].emissive == math.Vec3.new(2.0, 1.0, 0.5)
+    assert m[1].emissive == m[0].emissive.scale(lamp_gain("shop", false))
+    assert m[2].emissive == STRING_LIGHT
 }
