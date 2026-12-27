@@ -80,7 +80,7 @@ AT_NIGHT = {
 }
 
 # Things of assets/props that shine at night, for `Scene.prop`: phones, and the heaters with their lamps.
-PHONE = {"Wallpaper": {"glow": glow(7500, 130), "shines": "night"}}
+PHONE = {"Wallpaper": {"glow": glow(6200, 60), "shines": "night"}}
 HEATER = {"heater_burner_grid": {"glow": glow(1200, 650), "shines": "night"}, "lamp_arm_opal": {"glow": glow(2600, 650), "shines": "night"}}
 
 # How many of the homes and of the shops have light, and how bright white is in each of their pictures.

@@ -9,10 +9,10 @@ priv const LANTERN_GAIN: f32 = 0.24
 /// Artists make lamps that go with a picture that is exposed for all of them. What they give is raised so that spots on
 /// facades and rooms stand out against the street as in photographs.
 priv const LAMP_GAIN: f32 = 3.0
-/// What a white lamp is multiplied by to look like a bulb of about 2900 kelvin under the tint that all lamps get, and what
-/// street lamps are, for the 2300 kelvin of sodium lamps. Both keep the brightness.
-priv const BULB_COLOR: math.Vec3 = math.Vec3 { x: 1.41, y: 0.875, z: 0.40 }
-priv const LANTERN_COLOR: math.Vec3 = math.Vec3 { x: 1.71, y: 0.77, z: 0.145 }
+/// What white lamps are multiplied by to have about 3400 kelvin under the tint that all lamps get, and the color of street
+/// lamps, of about 2900 kelvin. Both keep the brightness.
+priv const BULB_COLOR: math.Vec3 = math.Vec3 { x: 1.24, y: 0.925, z: 0.62 }
+priv const LANTERN_COLOR: math.Vec3 = math.Vec3 { x: 1.41, y: 0.875, z: 0.40 }
 /// What bulbs on strings shine with: warm white, as over most streets. They are for show, and each has about a tenth of the
 /// light of a lamp in a room.
 const STRING_LIGHT: math.Vec3 = math.Vec3 { x: 0.95, y: 0.52, z: 0.22 }
@@ -32,12 +32,13 @@ priv const ROOM_LIGHT: [math.Vec3; 3] = [
 /// Curtains closer than so many meters hang in the same window.
 priv const SAME_WINDOW: f32 = 0.6
 
-/// The light of a material that a scene gives as `light`. Signs, whose light has a picture, stay as they are, and lamps that
-/// artists have left white become warm.
-fn lamp_light(name: str, pictured: bool, light: math.Vec3) -> math.Vec3 {
-    if pictured && !is_lamp(name) { return light }
-    let white = std.f32.min(std.f32.min(light.x, light.y), light.z) > 0.68 * std.f32.max(std.f32.max(light.x, light.y), light.z)
-    (if white { light.mul(BULB_COLOR) } else { light }).scale(LAMP_GAIN)
+/// What to scale the light of a material by. Signs, whose light has a picture, stay as they are.
+fn lamp_gain(name: str, pictured: bool) -> f32 { if pictured && !is_lamp(name) { 1.0 } else { LAMP_GAIN } }
+
+/// The light of lamps, where white ones become warm.
+fn warm_light(light: math.Vec3) -> math.Vec3 {
+    let most = std.f32.max(std.f32.max(light.x, light.y), light.z)
+    if std.f32.min(std.f32.min(light.x, light.y), light.z) < 0.68 * most { light } else { light.mul(BULB_COLOR) }
 }
 
 /// Meters from the bulb of a spotlight to its pane.

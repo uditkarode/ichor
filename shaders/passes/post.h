@@ -110,9 +110,10 @@ float3 camera_white(float3 light, float balance, float day) {
     float3 l = log(light);
     float warm = 0.5f * (l.x - l.z), full = min(warm, DAYLIGHT_WARM * day), taken = balance * (full + 0.4f * (warm - full));
     // The green that daylight and glowing things have, over the root of their red times their blue. What is found beyond that
-    // is mostly the color of the things around.
+    // is by day mostly the color of the things around. At night it is also what sky and lamps lack together.
     float green = mix(warm > 0.0f ? 0.21f * warm * warm : 0.25f * warm, 0.3f * warm, day);
-    green += clamp(l.y - 0.5f * (l.x + l.z) - green, -0.05f, 0.05f);
+    float beyond = mix(0.2f, 0.05f, day);
+    green += clamp(l.y - 0.5f * (l.x + l.z) - green, -beyond, beyond);
     // Grays in photographs lean a little to magenta.
     return exp(float3(taken, green * balance + 0.04f, -taken));
 }
