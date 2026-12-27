@@ -105,6 +105,7 @@ struct Alias { float keep; uint other; float pdf; float other_pdf; };
 #define MATERIAL_TWO_SIDED 16384u
 // Wood under gloss paint.
 #define MATERIAL_PAINT 32768u
+#define MATERIAL_SIGN 131072u
 // Stone, plaster and cloth. Set for surfaces, from what the material and its textures say.
 #define SURFACE_MATTE 0x80000000u
 

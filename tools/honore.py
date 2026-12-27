@@ -17,9 +17,10 @@ import sys
 import numpy as np
 
 import glassware
+import honore_night
 import honore_people
 import honore_textures
-import people
+from pack import Gltf, tangents
 from honore_people import EYE, FOV, PITCH, ROLL, YAW
 from shapes import Bag, Frame, tilt, turn_y, unit
 
@@ -30,7 +31,7 @@ OUT = ROOT / "assets/honore"
 SETTINGS = {
     "sun.height": 20.6, "sun.heading": 278.7, "clouds": 0.0, "wind": 5.0, "haze": 3.0, "fog": 0.0001,
     "aperture": 12.2, "focus": 3.4, "shutter": 0.004,
-    "exposure.fixed": 0.56, "contrast": 1.5, "local": 0.0, "saturation": 1.15, "balance": 1.0,
+    "exposure": -0.1, "local": 0.0, "balance": 1.0,
 }
 
 STREET = -16.2  # the houses across the street
@@ -44,6 +45,7 @@ s = np.sin(np.radians(-2.66))
 c = np.cos(np.radians(-2.66))
 # Along the front of the café, away from the camera, and out of it towards the street.
 CAFE = Frame((2.45, 0, 0), (s, 0, -c), (-c, 0, -s))
+MATERIALS = honore_night.materials(honore_textures.MATERIALS)
 
 
 def bag():
@@ -372,22 +374,8 @@ def cafe_front(b):
         b.box("glass", f, (a0 + 0.075, a1 - 0.075), (0.2, h - 0.085), (o - 0.003, o + 0.003), skip="aAhHo")
     # The dark pillar beside the camera.
     b.box("lacquer", f, (3.16, 3.3), (0, top), (-0.1, 0.16), edge=0.006, skip="hH")
-    b.box("lacquer", f, (-1.0, 3.16), (0, 4.4), (-0.1, 0.12), edge=0.006, skip="hH")
     b.box("lacquer", f, (2.95, 3.1), (0, top), (0.1, 0.2), edge=0.006, skip="hH")
     b.tube("steel", [f.at(3.05, 1.98, 0.2), f.at(3.05, 1.98, 0.26)], 0.02)
-    # The room behind: floor, ceiling, walls, a bar with bottles, and a few lamps.
-    b.box("room_floor", f, (-2, 12), (-0.02, 0.0), (-7, 0), skip="aAhoO")
-    b.box("room", f, (-2, 12), (4.3, 4.35), (-7, -0.1), skip="aAHoO")
-    b.box("room", f, (-2, 12), (0, 4.3), (-7.05, -7), skip="aAhHo")
-    b.box("room", f, (9.8, 9.85), (0, 4.3), (-7, -0.1), skip="AhHoO")
-    b.box("room", f, (-2.05, -2), (0, 4.3), (-7, -0.1), skip="ahHoO")
-    b.box("wood", f, (1.5, 8.0), (0, 1.12), (-4.6, -4.0), edge=0.01)
-    b.box("wood", f, (1.5, 8.0), (1.12, 1.17), (-4.7, -3.92), edge=0.01)
-    for h in (1.5, 1.9, 2.3):
-        b.box("wood", f, (1.5, 8.0), (h, h + 0.03), (-6.95, -6.65))
-    for k in range(8):
-        a = 1.2 + k * 1.15
-        b.ball("bulb", f.at(a, 2.9 + 0.1 * (k % 2), -2.4 - 0.8 * (k % 3)), 0.06, 12)
 
 
 def grid01(rows, cols):
@@ -469,7 +457,7 @@ def heater(b, at, globes):
     hood = [(0.02, 0.622), (0.05, 0.62), (0.11, 0.607), (0.2, 0.585), (0.36, 0.54), (0.395, 0.528), (0.403, 0.516), (0.398, 0.507), (0.384, 0.514), (0.2, 0.562), (0.12, 0.578)]
     b.turned("galvanized", hood[::-1], c, 72, smooth=80)
     b.turned("black", [(0.0, 0.665), (0.08, 0.665), (0.085, 0.635), (0.05, 0.622)][::-1], c, 24)
-    b.turned("burner", [(0.115, 0.42), (0.118, 0.425), (0.118, 0.575), (0.11, 0.58)], c, 48)
+    b.turned("burner_grid", [(0.115, 0.42), (0.118, 0.425), (0.118, 0.575), (0.11, 0.58)], c, 48)
     for y in (0.425, 0.448, 0.471, 0.494, 0.517):
         b.turned("burner", [(0.118, y), (0.123, y + 0.004), (0.123, y + 0.011), (0.118, y + 0.015)], c, 48)
     cup = [(0.026, 0.02), (0.026, 0.045), (0.034, 0.06), (0.053, 0.1), (0.055, 0.108), (0.047, 0.114), (0.049, 0.13), (0.066, 0.18), (0.083, 0.22), (0.090, 0.24)]
@@ -585,6 +573,10 @@ def sign_pole(b):
     b.tube("pole", [(-7.35, ROAD, -28), (-7.35, 2.1, -28)], 0.03, 10)
     b.turned("noentry", [(0.0, 0.0), (0.19, 0.0), (0.195, 0.006), (0.0, 0.01)][::-1], (-7.35, 1.9, -27.95), 32, turn=tilt((1, 0, 0), 90))
     b.box("white", Frame((-7.35, 1.9, -27.93), (1, 0, 0), (0, 0, 1)), (-0.13, 0.13), (-0.025, 0.025), (0, 0.004))
+
+
+# Along the houses across the street.
+LAMPS = (-51.0, -72.0, -95.0, -120.0, -145.0)
 
 
 def lantern(b, x, z, side):
@@ -782,7 +774,7 @@ def furniture(s):
     ):
         s.add(f"{shape}_{drink}_{level}_{size}", lambda: glass_model(shape, level, drink, size), (x, place, z), 0)
     s.prop("satchel", (1.47, 0.57, -3.36), 80, paint={"": {"color": (0.45, 0.36, 0.32)}}, size=0.62)
-    s.prop("phone", tuple(honore_people.seen(1562, 972, -3.40)), 60)
+    s.prop("phone", tuple(honore_people.seen(1562, 972, -3.40)), 60, paint=honore_night.PHONE)
     s.prop("coat_leather", (0.25, 0.24, -3.04), 68, name="coat_black", paint={"": {"color": (0.05, 0.05, 0.06)}}, size=0.75)
     s.prop("coat_denim", (0.40, 0.18, -5.20), 72, name="coat_navy", paint={"": {"color": (0.10, 0.13, 0.32)}})
 
@@ -899,6 +891,7 @@ def vehicles(s):
     s.prop("car_dark", (-12.6, ROAD, -27.0), 95.0)
     s.prop("van_white", (-3.95, ROAD, -20.0), 180.0)
     s.prop("scooter", (-13.0, 0.0, -40.0), 70.0)
+    s.prop("car_dark", (-9.9, ROAD, -47.0), 180.0)
     for k, z in enumerate((-46.0, -52.5, -59.0, -66.0)):
         s.prop(("car_red", "car_dark")[k % 2], (-3.9, ROAD, z), 180.0)
 
@@ -908,7 +901,7 @@ def vehicles(s):
 
 class Scene:
     def __init__(self):
-        self.g = people.Gltf("tools/honore.py")
+        self.g = Gltf("tools/honore.py")
         self.g.g |= {"meshes": [], "nodes": [], "materials": [], "textures": [], "images": [], "cameras": [], "extensionsUsed": ["MSFT_texture_dds"]}
         self.materials, self.models = {}, {}
 
@@ -923,7 +916,7 @@ class Scene:
     def material(self, name):
         if name in self.materials:
             return self.materials[name]
-        x = honore_textures.MATERIALS[name]
+        x = MATERIALS[name]
         m = {"name": name, "pbrMetallicRoughness": {"baseColorFactor": [*x.get("color", (1, 1, 1)), 1.0], "metallicFactor": x.get("metal", 0.0), "roughnessFactor": x.get("rough", 0.6)}}
         maps = x.get("maps", {})
         if "color" in maps:
@@ -951,6 +944,8 @@ class Scene:
             m["extensions"] = e
         if x.get("cut"):
             m["alphaMode"] = "MASK"
+        if "shines" in x:
+            m["extras"] = {"shines": x["shines"]}
         self.g.g["materials"].append(m)
         self.materials[name] = len(self.g.g["materials"]) - 1
         return self.materials[name]
@@ -958,7 +953,7 @@ class Scene:
     def mesh(self, bag):
         out = []
         for name, (pos, nor, uv, tris) in bag.merged().items():
-            x = honore_textures.MATERIALS[name]
+            x = MATERIALS[name]
             uv = x["project"](pos, nor) if "project" in x else uv / x.get("size", 1.0)
             keep = np.linalg.norm(np.cross(pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]]), axis=1) > 1e-12
             tris = tris[keep]
@@ -966,7 +961,7 @@ class Scene:
                 "attributes": {
                     "POSITION": self.g.floats(pos, "VEC3", {"min": pos.min(0).tolist(), "max": pos.max(0).tolist()}),
                     "NORMAL": self.g.floats(nor, "VEC3"),
-                    "TANGENT": self.g.floats(people.tangents(pos, nor, uv, tris), "VEC4"),
+                    "TANGENT": self.g.floats(tangents(pos, nor, uv, tris), "VEC4"),
                     "TEXCOORD_0": self.g.floats(uv, "VEC2"),
                 },
                 "indices": self.g.add(tris.astype(np.uint32).ravel(), "SCALAR", 5125),
@@ -982,6 +977,7 @@ class Scene:
     def build(self, name, make):
         b = Bag()
         make(b)
+        honore_night.light_windows(b)
         self.node(name, self.mesh(b))
         print(f"{name}: {b.triangles()} triangles", flush=True)
 
@@ -1026,6 +1022,8 @@ class Scene:
                 if m["name"].endswith(key):
                     pbr["baseColorFactor"] = [*x.get("color", pbr["baseColorFactor"][:3]), 1.0]
                     pbr["metallicFactor"], pbr["roughnessFactor"] = x.get("metal", pbr["metallicFactor"]), x.get("rough", pbr["roughnessFactor"])
+                    if "glow" in x:
+                        m |= {"emissiveFactor": list(x["glow"]), "extras": {"shines": x["shines"]}}
             mine["materials"].append(m)
         mesh = json.loads(json.dumps(g["meshes"][g["nodes"][0]["mesh"]]))
         for p in mesh["primitives"]:
@@ -1046,7 +1044,7 @@ class Scene:
         self.g.g["nodes"].append({"name": "camera", "camera": 0, "matrix": full.T.ravel().tolist()})
 
     def people(self):
-        for p in honore_people.PLACED:
+        for p in (*honore_people.PLACED, *honore_night.guests(CAFE)):
             a = -np.radians(p["heading"]) / 2
             extras = {"person": p["figure"], "clip": p["clip"], "time": p.get("time", 0.0), "pace": p.get("pace", 0.0), "seat": p.get("seat", 0.0), "dye": list(p["dye"]), "keeps": p["keeps"], "hair": list(p["hair"])}
             self.g.g["nodes"].append({"name": p["name"], "translation": [p["at"][0], 0.0, p["at"][1]], "rotation": [0.0, float(np.sin(a)), 0.0, float(np.cos(a))], "extras": extras})
@@ -1065,12 +1063,17 @@ class Scene:
 
 def main():
     if "plain" not in sys.argv:
-        honore_textures.make(OUT / "textures")
+        honore_textures.make(OUT / "textures", (*honore_textures.ALL, *honore_night.ALL))
         honore_people.make(OUT / "people")
     s = Scene()
     for name, make in (("long_house", long_house), ("houses", other_houses), ("ground", ground), ("cafe", cafe_front), ("awning", awning), ("terrace", terrace), ("signs", sign_pole), ("bus", bus), ("bicycle", bicycle)):
         s.build(name, make)
-    s.build("lanterns", lambda b: [lantern(b, STREET + 2.9, z, 1) for z in (-51.0, -72, -95, -120, -145)])
+    s.build("lanterns", lambda b: [lantern(b, STREET + 2.9, z, 1) for z in LAMPS])
+    s.build("night_room", lambda b: honore_night.room(b, CAFE))
+    s.build("night_front", lambda b: (honore_night.front(b, CAFE), honore_night.outside(b, CAFE)))
+    s.build("night_street", lambda b: honore_night.street(b, [(STREET + 3.85, 6.98, z) for z in LAMPS]))
+    s.build("night_cars", lambda b: honore_night.headlights(b, [((-9.9, ROAD, -47.0), 0.62, 0.62, 2.03), ((-5.85, ROAD, -37.0), 0.635, 0.90, 0.045)]))
+    honore_night.furnish(s, CAFE, table_model)
     s.build("clothes", clothes)
     vehicles(s)
     furniture(s)

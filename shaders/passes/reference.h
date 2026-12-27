@@ -19,7 +19,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
         if (!trace_closest(F, r, MASK_SOLID | MASK_GLASS | MASK_HOLES | (bounce == 0 ? MASK_DECAL : 0u) | (primary ? 0u : MASK_SELF | MASK_SELF_HOLES), rng, h)) {
             if (primary) {
                 float passes;
-                light += fog_light(F, r.origin, r.dir, FOG_REACH, rng, passes);
+                light += fog_light(F, r.origin, r.dir, FOG_REACH, true, rng, passes);
                 through *= passes;
             }
             light += through * min(chosen == 0.0f ? sky_seen(F, r.dir) : sky_radiance(F, r.dir), float3(60000.0f));
@@ -29,7 +29,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
         // The fog's light from all around comes out of the cache, as in the fast picture.
         if (primary) {
             float passes;
-            light += through * fog_light(F, r.origin, r.dir, h.t, rng, passes);
+            light += through * fog_light(F, r.origin, r.dir, h.t, true, rng, passes);
             through *= passes;
         }
         Footprint fp;
