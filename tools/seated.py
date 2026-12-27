@@ -590,25 +590,29 @@ UPPER = TRUNK + ("Neck", "L UpperArm", "R UpperArm", "L Forearm", "R Forearm")
 
 
 def gray_jacket(b, light):
-    """A green jacket becomes gray, without the letters on it."""
+    """A green jacket becomes gray, without the letters on it, and black trousers dark blue."""
     lum = light.mean(2)
     green = cloth(b, UPPER + ("L Thigh", "R Thigh")) & (light[..., 1] > 1.25 * light[..., 0]) & (lum > 0.006)
     green = ndimage.binary_opening(green, iterations=3)
     jacket = green | (without_gaps(green, 42) & cloth(b, UPPER))
     grain = ndimage.gaussian_filter(np.random.default_rng(0).normal(size=lum.shape).astype(np.float32), 1.0)
     shade = np.where(jacket & ~green, soft(lum, green, 24) * (1 + 0.5 * grain), lum) / np.median(lum[green])
-    return painted(light, jacket, np.clip(shade, 0.2, 2.2) ** 0.8 * flecks(WIDE, 0.12), (0.036, 0.033, 0.039))
+    light = painted(light, jacket, np.clip(shade, 0.2, 2.2) ** 0.8 * flecks(WIDE, 0.12), (0.036, 0.033, 0.039))
+    jeans = cloth(b, ("Pelvis", "L Thigh", "R Thigh", "L Calf", "R Calf")) & ~jacket
+    return painted(light, jeans, np.clip(lum / np.median(lum[jeans]), 0.4, 2.0), (0.017, 0.026, 0.046))
 
 
 def black_top(b, light):
-    """A white top with dark spots becomes black, and brown hair and gray leggings darker."""
+    """A white top with dark spots becomes black, and brown hair and gray leggings darker. The leggings glitter."""
     lum, part = light.mean(2), np.where(b.part < 0, I("Spine2"), b.part)
     trunk = np.isin(part, [I(n) for n in UPPER + ("L Hand", "R Hand", "L Thigh", "R Thigh") if n != "Neck"])
     pale = (b.drawn(trunk & ~b.skin, WIDE, 6)[0] > 0.5) & (lum > 0.12) & (light.max(2) < 1.6 * light.min(2))
     top = cloth(b, UPPER) | ndimage.binary_dilation(pale, iterations=2)
     folds = soft(ndimage.grey_closing(np.where(top, lum, np.median(lum[top])), 41), top, 6)
     grain = np.where(lum > 0.7 * folds, np.clip(lum / np.maximum(ndimage.gaussian_filter(lum, 3), 1e-3), 0.8, 1.25), 1)
-    light = np.where(cloth(b, ("Pelvis", "L Thigh", "R Thigh", "L Calf", "R Calf"))[..., None], light * 0.35, light)
+    legs = cloth(b, ("Pelvis", "L Thigh", "R Thigh", "L Calf", "R Calf"))[..., None]
+    glitter = ndimage.maximum_filter(np.random.default_rng(3).random(lum.shape, np.float32) > 0.9965, 2)[..., None]
+    light = np.where(legs, light * 0.35 + glitter * 0.3, light)
     light = painted(light, top, np.clip(folds / np.median(folds[top]), 0.25, 1.5) ** 1.6 * grain, (0.011, 0.011, 0.013))
     share = b.drawn(b.hair, WIDE, 6)[0][..., None]
     return light * (1 - share * (1 - np.array((0.42, 0.38, 0.40), np.float32)))
