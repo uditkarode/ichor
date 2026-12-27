@@ -16,11 +16,13 @@ float spots(float2 p, float share, float least, float most, float soft) {
 }
 
 void walk_on(FRAME, INOUT(float3) c, INOUT(float) rough, float3 p, float3 n, Stone stone, float wide) {
-    float4 broad = noise4(p * 0.45f), patchy = noise4(p * 2.3f + 11.0f), fine = noise4(p * 13.0f + 5.0f), grit = noise4(p * 230.0f);
+    float4 broad = noise4(p * 0.45f), patchy = noise4(p * 2.3f + 11.0f), fine = noise4(p * 13.0f + 5.0f), grit = float4(0.5f);
     broad = mix(float4(0.5f), broad, shown(2.2f, wide));
     patchy = mix(float4(0.5f), patchy, shown(0.43f, wide));
     fine = mix(float4(0.5f), fine, shown(0.07f, wide));
-    grit = mix(float4(0.5f), grit, shown(0.005f, wide));
+    float grainy = shown(0.005f, wide), gum = shown(0.02f, wide);
+    if (grainy > 0.0f) grit = mix(grit, noise4(p * 230.0f), grainy);
+    if (gum > 0.0f) gum *= spots(p.xz / 0.37f, 0.3f, 0.02f, 0.055f, 0.15f);
     float near_ = shown(0.12f, wide), edge = n.y > 0.7f ? edge_distance(F, p) : 1.0f, solid = 1.0f - stone.joint;
 
     // Each stone has a shade of its own. Most are gray with a trace of brown.
@@ -35,7 +37,7 @@ void walk_on(FRAME, INOUT(float3) c, INOUT(float) rough, float3 p, float3 n, Sto
 
     // Drops of oil and old chewing gum.
     float2 bent = p.xz + 0.10f * (patchy.zw - 0.5f) + 0.03f * (fine.zw - 0.5f);
-    c *= 1.0f - 0.38f * spots(bent / 1.7f, 0.35f, 0.03f, 0.13f, 0.6f) - 0.45f * shown(0.02f, wide) * spots(p.xz / 0.37f, 0.3f, 0.02f, 0.055f, 0.15f);
+    c *= 1.0f - 0.38f * spots(bent / 1.7f, 0.35f, 0.03f, 0.13f, 0.6f) - 0.45f * gum;
 
     // Dirt fills the joints and gathers along edges, with sand on top of it.
     float dirt = stone.joint * (0.25f + 0.65f * patchy.z) + 0.24f * smoothstep(0.45f, 0.85f, 0.5f * broad.z + 0.3f * patchy.z + 0.2f * fine.y);
