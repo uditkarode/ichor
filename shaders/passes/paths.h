@@ -165,11 +165,11 @@ KERNEL(pick_before) {
     }
     if (from == PAST_PIXEL) return;
 
-    // Both ways are known to be open where the pixel shows the same place as before. A quarter of the picture looks again,
-    // since things move.
+    // Both ways are known to be open where the pixel shows the same place as before. One pixel in eight looks again, since
+    // things move.
     float3 v = normalize(F.camera_position - float3(x.p));
     bool same = length(float3(x.p) - float3(F.pixels_before[from].p)) < 2.0f * x.t * F.pixel_angle / max(dot(unpack_direction(x.ng), v), 0.1f);
-    if (same && random(rng) > 0.25f) from |= PAST_OPEN_HERE | PAST_OPEN_THERE;
+    if (same && random(rng) > 0.125f) from |= PAST_OPEN_HERE | PAST_OPEN_THERE;
     else list_add(F, LIST_LOOK, at);
     F.past[at] = from;
 }

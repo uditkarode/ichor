@@ -609,7 +609,7 @@ pub fn Renderer.draw(mut r: Renderer, seconds: f32) -> f64 needs { ichor.gpu.Gpu
         [task("prepare", 1, 1)]
         [task("primary", width, height), task("cache_resolve", CACHE_CELLS, 1)]
         [
-            task_list("reflect_panes", LIST_PANES), task("cache_trace", (width + 5) / 6, (height + 5) / 6), task_list("find_lamps", LIST_PATHS)
+            task_list("reflect_panes", LIST_PANES), task("cache_trace", (width + 7) / 8, (height + 7) / 8), task_list("find_lamps", LIST_PATHS)
             task("find_fog", (width + 1) / 2, (height + 1) / 2), task("pick_before", width, height)
         ]
         [task_list("find_paths", LIST_PATHS), task("smooth_fog", (width + 1) / 2, (height + 1) / 2)]

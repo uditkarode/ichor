@@ -1,7 +1,7 @@
 // Fills the light cache with a few long paths, and averages what they bring over time.
 
 #define CACHE_BOUNCES 3
-#define CACHE_SPREAD 6u
+#define CACHE_SPREAD 8u
 
 KERNEL(cache_trace) {
     uint rng = random_seed(px, F.frame, 21u);
