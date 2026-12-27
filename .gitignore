@@ -1,4 +1,6 @@
 /build
 /out
 /assets/bistro
+/assets/cache
+/assets/people
 .DS_Store
