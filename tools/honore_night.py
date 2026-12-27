@@ -52,7 +52,6 @@ MATERIALS = {
     "kitchen": {"color": (0.7, 0.7, 0.68), "rough": 0.6, "glow": glow(3400, 14)},
     # What burns on the terrace and above it.
     "downlight": {"color": (0.35, 0.35, 0.35), "glow": glow(2700, 7000), "shines": "night"},
-    "uplight": {"color": (0.35, 0.35, 0.35), "glow": glow(2800, 90000), "shines": "night"},
     "menu_case": {"color": (0.7, 0.68, 0.6), "rough": 0.3, "maps": {"color": "menu_case", "glow": "menu_case_lit"}, "glow": glow(3000, 50), "shines": "night"},
     "neon_red": {"color": (0.55, 0.35, 0.33), "rough": 0.2, "glow": glow((3.2, 0.10, 0.09), 2200), "shines": "night"},
     "candle_cup": {"color": (0.018, 0.018, 0.020), "rough": 0.3},
@@ -385,12 +384,8 @@ def furnish(s, f, table):
 
 # --- On the front of the café
 
-# How far the wall above the awning stands out from the windows below it.
-WALL = 0.65
-
-
 def outside(b, f):
-    """Lamps in the ceiling of the terrace, a red tube above the canvas, and lamps that shine up the wall."""
+    """Lamps in the ceiling of the terrace, and a red tube above the canvas."""
     for a in np.arange(-3.0, 9.5, 1.35):
         c = f.at(a, 3.866, 0.84)
         b.turned("black", [(0.036, 0.0), (0.05, 0.0), (0.052, 0.006)], c - (0, 0.006, 0), 20)
@@ -398,11 +393,6 @@ def outside(b, f):
     for a in np.arange(-3.9, 9.6, 1.5):
         b.tube("neon_red", [f.at(a, 3.98, 0.9), f.at(min(a + 1.46, 9.65), 3.98, 0.9)], 0.008, 6)
         b.box("black", f, (a - 0.01, a + 0.01), (3.9, 3.985), (0.88, 0.92))
-    for a in (-5.32, -2.43, 0.46, 3.35, 6.24, 9.12):
-        c = f.at(a, 4.86, WALL + 0.24)
-        b.box("black", f, (a - 0.09, a + 0.09), (4.76, 4.85), (WALL + 0.16, WALL + 0.32), edge=0.01, skip="H")
-        b.box("black", f, (a - 0.02, a + 0.02), (4.79, 4.82), (WALL, WALL + 0.17))
-        b.quad("uplight", c + (0.0, 0, 0.05), c + (0.05, 0, 0.0), c - (0.0, 0, 0.05), c - (0.05, 0, 0.0))
 
 
 # --- The street
