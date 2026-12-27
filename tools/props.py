@@ -711,7 +711,7 @@ def pane(base):
 
 
 FLIP, MIRROR = Image.Transpose.FLIP_TOP_BOTTOM, Image.Transpose.FLIP_LEFT_RIGHT
-STEEL = paint((0.62, 0.6, 0.57), 0.28, 1.0)
+STEEL = paint((0.60, 0.58, 0.55), 0.17, 1.0)
 
 
 class Model:

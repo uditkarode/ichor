@@ -744,10 +744,11 @@ def furniture(s):
         ("salad", -0.62, -2.74, 40), ("pizza", -0.62, -4.40, 30), ("plate_used", -0.84, -4.28, 0), ("fork", -0.52, -4.62, 80),
         ("napkin_red", 1.02, -5.05, 20), ("steak", -0.80, -6.20, 0), ("salad", 0.75, -8.3, 0), ("espresso", 1.30, -6.35, 0),
     ):
-        s.prop(name, (x, place, z), turn)
+        # Knives and forks lie on napkins.
+        s.prop(name, (x, place + (0.0045 if name in ("fork", "knife") else 0.0), z), turn)
     for shape, drink, level, size, x, z in (
         ("wine_glass", "water", 0.147, 1.25, 1.270, -4.08), ("wine_glass", "water", 0.147, 1.25, 1.236, -3.87), ("wine_glass", "redwine", 0.144, 1.25, 1.336, -3.87), ("wine_glass", "redwine", 0.146, 1.25, 1.435, -4.06), ("bottle", "water", 0.150, 1.2, 1.52, -3.97),
-        ("bottle", "water", 0.093, 1.15, -0.886, -2.62), ("wine_glass", "water", 0.130, 1.25, -0.80, -2.60), ("wine_glass", "redwine", 0.128, 1.2, -0.80, -2.98), ("wine_glass", None, None, 1.2, -0.90, -2.90),
+        ("bottle", "water", 0.093, 1.2, -0.918, -2.725), ("wine_glass", "water", 0.122, 1.2, -0.868, -2.612), ("wine_glass", "redwine", 0.128, 1.2, -0.80, -2.98), ("wine_glass", None, None, 1.2, -0.90, -2.90),
         ("beer_glass", "beer", 0.121, 1.1, -0.90, -4.76), ("wine_glass", None, None, 1.2, -0.94, -4.55), ("wine_glass", None, None, 1.2, -0.98, -5.80), ("bottle", "water", 0.150, 1.15, -1.0, -5.92), ("beer_glass", "beer", 0.104, 1.1, -0.70, -6.05),
         ("tumbler", "water", 0.055, 1.25, 1.24, -5.05), ("tumbler", None, None, 1.1, 1.05, -5.35), ("wine_glass", None, None, 1.2, 1.45, -6.6),
         ("wine_glass", None, None, 1.2, 0.90, -8.2), ("wine_glass", None, None, 1.2, 0.97, -8.4), ("wine_glass", "redwine", 0.128, 1.2, 1.05, -8.3), ("wine_glass", None, None, 1.2, 0.8, -8.5), ("wine_glass", None, None, 1.2, 0.7, -8.15), ("bottle", "water", 0.165, 1.15, 1.02, -8.5),

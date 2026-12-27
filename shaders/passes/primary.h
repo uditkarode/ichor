@@ -188,9 +188,22 @@ KERNEL_LINE(reflect_panes) {
         float3 sun, rest = explore(F, a.p, a.n, rng, sun);
         a.light = a.white * rest + a.sunny * sun;
     }
-    float3 light = tame(F, a.light * float3(w.weight));
     uint2 to = index_pixel(F, at);
-    if ((w.tag >> 24) != 0u) tex_write(F.specular_distance_out, to, float4(min(a.t, 60000.0f)));
+    if ((w.tag >> 24) != 0u) {
+        tex_write(F.specular_distance_out, to, float4(min(a.t, 60000.0f)));
+        // Bottles and glasses are seen in the table that they stand on.
+        Ray r;
+        r.origin = w.p;
+        r.dir = unpack_direction(w.dir);
+        r.t_min = 0.0f;
+        r.t_max = min(a.t, 1.0f);
+        Hit h;
+        if (rough < 0.2f && near_vessel(F, r.origin) && trace_closest(F, r, MASK_GLASS, rng, h)) {
+            r.t_max = 1e6f;
+            a.light = look_along(F, r, MASK_SOLID | MASK_PROXY | MASK_SELF, length(r.origin - F.camera_position), rng).light;
+        }
+    }
+    float3 light = tame(F, a.light * float3(w.weight));
     tex_write(F.base_both, to, tex_read(F.base_both, to) + float4(light, 0.0f));
 }
 

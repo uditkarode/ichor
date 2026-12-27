@@ -39,6 +39,14 @@ uint vessel_at(FRAME, float3 p) {
     return uint(VESSELS);
 }
 
+bool near_vessel(FRAME, float3 p) {
+    for (uint i = 0u; i < uint(VESSELS); i++) {
+        float3 d = p - float3(F.vessels[i].at);
+        if (F.vessels[i].radius > 0.0f && dot(d, d) < 0.5f) return true;
+    }
+    return false;
+}
+
 // What is left of sunlight that comes to a surface at `p` through glass. Light that goes straight on is dimmed and colored by
 // what is in its way. What stands on the same table as a bottle or a glass gets what that throws there in its place.
 float3 sun_past_glass(FRAME, float3 p, float3 n, float3 origin, float3 dir, INOUT(uint) rng) {
