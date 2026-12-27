@@ -201,8 +201,10 @@ priv fn gpu_format(f: ichor.scene.TextureFormat, srgb: bool) -> ichor.gpu.Format
 
 /// Loads a DDS file without the mips above `limit` pixels.
 priv fn load_texture(dev: ichor.gpu.Device, file: ichor.scene.TextureFile, limit: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, ichor.scene.BadFile } {
-    let bytes = std.sys.Fs.read(file.path)?
-    let h = ichor.scene.read_dds_header(file.path, bytes)?
+    let fd = std.sys.Fs.open(file.path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.size(fd)?
+    let h = ichor.scene.read_dds_header(file.path, std.sys.Fs.read_exact_at(fd, 0, std.num.min(size, 148))?)?
     let first: u32 = 0
     while first + 1 < h.mips && std.num.max(h.width >> first, h.height >> first) > limit { first += 1 }
     let t = ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc {
@@ -211,11 +213,16 @@ priv fn load_texture(dev: ichor.gpu.Device, file: ichor.scene.TextureFile, limit
         format: gpu_format(h.format, file.srgb)
         mips: h.mips - first
     })?
-    let at = h.data_at
-    for i in 0..h.mips {
-        let n = ichor.scene.mip_bytes(h.format, ichor.gpu.mip_size(h.width, i), ichor.gpu.mip_size(h.height, i))
-        if at + n > bytes.len() { fail ichor.scene.BadFile { path: file.path.clone(), why: "it ends too early" } }
-        if i >= first { ichor.gpu.Gpu.write_texture(t, i - first, bytes[at..at + n]) }
+    let mips: Vec<u64> = [ichor.scene.mip_bytes(h.format, ichor.gpu.mip_size(h.width, i), ichor.gpu.mip_size(h.height, i)) for i in 0..h.mips]
+    let start = h.data_at
+    let need: u64 = 0
+    for i in 0..mips.len() { if i < first.to_u64() { start += mips[i] } else { need += mips[i] } }
+    if start + need > size { fail ichor.scene.BadFile { path: file.path.clone(), why: "it ends too early" } }
+    let bytes = std.sys.Fs.read_exact_at(fd, start, need)?
+    let at: u64 = 0
+    for i in first..h.mips {
+        let n = mips[i.to_u64()]
+        ichor.gpu.Gpu.write_texture(t, i - first, bytes[at..at + n])
         at += n
     }
     t

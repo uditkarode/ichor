@@ -88,7 +88,7 @@ priv fn failed(what: str, code: i32) -> ichor.gpu.GpuError {
         -9 => "the driver is too old"
         _ => "Vulkan answers $code"
     }
-    ichor.gpu.GpuError { what: "$what: $why" }
+    ichor.gpu.GpuError { what: "$what: $why", lost: code == -4 }
 }
 
 priv fn check(code: i32, what: str) fails { ichor.gpu.GpuError } { if code < 0 { fail failed(what, code) } }
