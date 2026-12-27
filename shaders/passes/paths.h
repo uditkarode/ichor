@@ -12,7 +12,7 @@ bool hair_open(FRAME, Pixel x, float3 dir, INOUT(uint) rng) {
     r.t_min = 0.0f;
     r.t_max = 0.05f;
     Hit h;
-    return random(rng) < luminance(tint) || !trace_closest(F, r, MASK_HOLES | MASK_SELF_HOLES, rng, h);
+    return random(rng) < luminance(tint) || !trace_solid(F, r, MASK_HOLES | MASK_SELF_HOLES, h);
 }
 
 // Each step writes the weight times its value, as long as other steps may still add to the choice.
