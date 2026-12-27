@@ -16,6 +16,11 @@ pub struct World {
     /// Triangles of each instance.
     pub facet_counts: Vec<u32>
     pub aliases: ichor.gpu.Buffer
+    /// Lamps, which are lights close together, with an alias table for the lights of each, and the lamp of each light.
+    pub lamps: ichor.gpu.Buffer
+    pub lamp_parts: ichor.gpu.Buffer
+    pub lamp_of: ichor.gpu.Buffer
+    pub lamp_count: u32
     pub placements: ichor.gpu.Buffer
     /// The first instance of each structure in `accel`. The geometries in it follow in order, and movers have one each.
     pub groups: ichor.gpu.Buffer
@@ -677,6 +682,10 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         first_facet: upload(dev, first_facet)?
         facet_counts
         aliases: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * 16, .Private)?
+        lamps: ichor.gpu.Buffer {}
+        lamp_parts: ichor.gpu.Buffer {}
+        lamp_of: ichor.gpu.Buffer {}
+        lamp_count: 0
         placements: placed
         groups: upload(dev, groups)?
         accel: ichor.gpu.Gpu.new_scene_accel(dev, meshes, placed, groups.len().to_u32())?
@@ -719,8 +728,84 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
     }
 }
 
-/// Fills the table that picks lights by power, once the graphics card has worked out their colors.
-pub fn World.weigh_lights(w: World, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+/// Lights whose middles are at most this far from the first one of a lamp belong to it.
+priv const LAMP_REACH: f32 = 0.35
+/// How many of the lamps before are asked whether a light belongs to them.
+priv const LAMPS_ASKED: u64 = 64
+
+@derive(Copy) priv struct Glow { middle: math.Vec3, power: f64, flags: u32 }
+
+priv fn vec3_at(words: [u32], at: u64) -> math.Vec3 { math.Vec3.new(f32.from_bits(words[at]), f32.from_bits(words[at + 1]), f32.from_bits(words[at + 2])) }
+
+/// Puts lights together that are close to each other. Returns the lamp of each light, and how many lamps there are.
+priv fn gather_lamps(lights: [Glow]) -> (Vec<u32>, u64) {
+    let of: Vec<u32> = Vec.with_capacity(lights.len())
+    let first: Vec<u64> = []
+    for i in 0..lights.len() {
+        let mine = first.len()
+        for k in 0..std.num.min(first.len(), LAMPS_ASKED) {
+            let l = first.len() - 1 - k
+            let other = lights[first[l]]
+            if other.flags == lights[i].flags && other.middle.distance(lights[i].middle) < LAMP_REACH {
+                mine = l
+                break
+            }
+        }
+        if mine == first.len() { first.push(i) }
+        of.push(mine.to_u32())
+    }
+    (of, first.len())
+}
+
+/// The words of all lamps, and of the tables that pick a light of each.
+priv fn lamp_words(lights: [Glow], of: [u32], count: u64) -> (Vec<u32>, Vec<u32>) {
+    let total: f64 = 0.0
+    let members: Vec<Vec<u64>> = [[] for _ in 0..count]
+    for i in 0..lights.len() {
+        total += lights[i].power
+        members[of[i].to_u64()].push(i)
+    }
+    let lamps: Vec<u32> = []
+    let parts: Vec<u32> = []
+    for m in members {
+        let power: f64 = 0.0
+        let middle = math.Vec3.ZERO
+        for i in m {
+            power += lights[i].power
+            middle = middle.add(lights[i].middle.scale(1.0 / m.len().to_f32()))
+        }
+        let radius: f32 = 0.0
+        for i in m { radius = std.f32.max(radius, lights[i].middle.distance(middle)) }
+        let first = parts.len() / 5
+        let table = alias_table([lights[i].power for i in m])
+        for k in 0..m.len() {
+            parts.push(table[k * 4])
+            parts.push(m[k].to_u32())
+            parts.push(m[table[k * 4 + 1].to_u64()].to_u32())
+            parts.push(table[k * 4 + 2])
+            parts.push(table[k * 4 + 3])
+        }
+        for x in [middle.x, middle.y, middle.z, radius, if total > 0.0 { (power / total).to_f32() } else { 0.0 }] { lamps.push(x.to_bits()) }
+        for x in [first.to_u32(), m.len().to_u32(), lights[m[0]].flags] { lamps.push(x) }
+    }
+    (lamps, parts)
+}
+
+test "lights close together are one lamp" {
+    let at = { x: f32, power: f64 => Glow { middle: math.Vec3.new(x, 0.0, 0.0), power, flags: 0 } }
+    let lights = [at(0.0, 1.0), at(5.0, 2.0), at(0.1, 3.0), at(5.2, 2.0)]
+    let (of, count) = gather_lamps(lights)
+    assert count == 2
+    assert of == [0, 1, 0, 1]
+    let (lamps, parts) = lamp_words(lights, of, count)
+    assert lamps.len() == 16 && parts.len() == 20
+    assert (f32.from_bits(lamps[4]) - 0.5).abs() < 1.0e-6
+    assert (f32.from_bits(parts[3]) - 0.25).abs() < 1.0e-6
+    assert parts[11] == 1 && parts[16] == 3
+}
+
+/// Fills the tables that pick lights, once the graphics card has worked out their colors.
+pub fn World.weigh_lights(mut w: World, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let n = w.light_count.to_u64()
     if n == 0 { return }
     let words: Vec<u32> = std.Vec.filled(n * LIGHT_WORDS, 0u32)
@@ -729,6 +814,7 @@ pub fn World.weigh_lights(w: World, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu
     ichor.gpu.Gpu.read(copy, 0, mut words)
     ichor.gpu.Gpu.free_buffer(dev, copy)
     let power: Vec<f64> = Vec.with_capacity(n)
+    let glows: Vec<Glow> = Vec.with_capacity(n)
     for i in 0..n {
         let at = i * LIGHT_WORDS
         let r = f32.from_bits(words[at + 12])
@@ -736,10 +822,17 @@ pub fn World.weigh_lights(w: World, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu
         let b = f32.from_bits(words[at + 14])
         let p = (r * 0.2126 + g * 0.7152 + b * 0.0722) * f32.from_bits(words[at + 3])
         power.push(if p > 0.0 && p < 1.0e30 { p.to_f64() } else { 0.0 })
+        glows.push(Glow { middle: vec3_at(words, at).add(vec3_at(words, at + 4).add(vec3_at(words, at + 8)).scale(1.0 / 3.0)), power: power[i], flags: words[at + 7] })
     }
     let table = upload(dev, alias_table(power))?
     copy_now(dev, table, w.aliases)?
     ichor.gpu.Gpu.free_buffer(dev, table)
+    let (of, count) = gather_lamps(glows)
+    let (lamps, parts) = lamp_words(glows, of, count)
+    w.lamps = upload(dev, lamps)?
+    w.lamp_parts = upload(dev, parts)?
+    w.lamp_of = upload(dev, of)?
+    w.lamp_count = count.to_u32()
 }
 
 /// Copies a whole buffer, and waits for that.
