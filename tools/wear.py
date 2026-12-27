@@ -1,5 +1,4 @@
 """Changes what a figure wears: glasses and hats out of assets/props, sleeves, and a hood."""
-import json
 import pathlib
 
 import numpy as np
@@ -8,25 +7,10 @@ from scipy import ndimage
 from scipy.interpolate import PchipInterpolator
 
 import people
+from pack import load_gltf
 from shapes import Bag
 
 ROOT = people.ROOT
-KINDS = {5126: np.float32, 5125: np.uint32, 5123: np.uint16}
-SIZES = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
-
-
-def load(path):
-    g = json.loads(path.read_text())
-    data = path.with_suffix(".bin").read_bytes()
-
-    def read(i):
-        a = g["accessors"][i]
-        v = g["bufferViews"][a["bufferView"]]
-        n = SIZES[a["type"]]
-        return np.frombuffer(data, KINDS[a["componentType"]], a["count"] * n, v.get("byteOffset", 0) + a.get("byteOffset", 0)).reshape(-1, n)
-
-    return g, data, read
-
 
 def sleeves(g, read, source, to, names):
     """Paints the bare arms of a figure as cloth of the color of its chest, and says that they are no skin."""
@@ -104,7 +88,7 @@ def dress(folder, name, figure, props=(), long_sleeves=False, hood_color=None, h
     goes, how far it is moved from there, its size, and a color or None. `hood_knit` is a picture of normals and its width in
     meters."""
     source = next(p for p in (folder / figure, ROOT / "assets/people" / figure) if p.exists())
-    g, data, read = load(source / f"{figure}.gltf")
+    g, data, read = load_gltf(source / f"{figure}.gltf")
     to = folder / name
     to.mkdir(parents=True, exist_ok=True)
     out = people.Gltf("tools/wear.py")
@@ -145,7 +129,7 @@ def dress(folder, name, figure, props=(), long_sleeves=False, hood_color=None, h
     # Props face -z, and figures at rest face z.
     turn = np.diag([-1.0, 1.0, -1.0])
     for prop, where, move, size, paint in props:
-        p, _, take = load(ROOT / "assets/props" / prop / f"{prop}.gltf")
+        p, _, take = load_gltf(ROOT / "assets/props" / prop / f"{prop}.gltf")
         images, first = len(g["textures"]), len(g["materials"])
         for x in p.get("textures", []):
             g["images"].append({"uri": f"../../../props/{prop}/" + p["images"][x["extensions"]["MSFT_texture_dds"]["source"]]["uri"]})

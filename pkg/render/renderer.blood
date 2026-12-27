@@ -84,11 +84,11 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 68] = [
+priv const KERNELS: [str; 69] = [
     "bend_figures", "sway_leaves", "sway_cloth", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
-    "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "shade",
+    "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "shade", "lay_shine",
     "find_fog", "smooth_fog", "cover_fog", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings",
     "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "note_exact", "seek",
@@ -126,10 +126,12 @@ priv const LIST_PATHS: u32 = 2
 priv const LIST_LOOK: u32 = 3
 priv const LIST_LAMPS: u32 = 4
 priv const LIST_GLASS: u32 = 5
-priv const LIST_SHARE: u32 = 6
-priv const LISTS: u64 = 7
+priv const LIST_REST: u32 = 6
+priv const LIST_SHARE: u32 = 7
+priv const LISTS: u64 = 8
 priv const LIST_BYTES: u64 = 16
 priv const PENDING_BYTES: u64 = 32
+priv const PANE_BYTES: u64 = 48
 /// Words that a frame writes down for each traced pixel, and for each pixel of the picture. As in `shaders/passes/record.h`.
 priv const NOTE_WORDS: u64 = 16
 priv const EXACT_WORDS: u64 = 1
@@ -195,6 +197,11 @@ priv struct Store {
     diffuse: ichor.gpu.Texture
     specular: ichor.gpu.Texture
     specular_distance: ichor.gpu.Texture
+    /// What smooth surfaces and panes mirror, and where the last frame had it. Then the same at the size of the picture,
+    /// gathered over time, for this frame and the one before.
+    shine: ichor.gpu.Texture
+    shine_motion: ichor.gpu.Texture
+    mirrored: [ichor.gpu.Texture; 2]
     copies: ichor.gpu.Texture
     color: ichor.gpu.Texture
     fog: [ichor.gpu.Texture; 2]
@@ -529,6 +536,12 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.image("specular_out", s.specular)
     b.texture("specular_distance", s.specular_distance)
     b.image("specular_distance_out", s.specular_distance)
+    b.texture("shine", s.shine)
+    b.image("shine_out", s.shine)
+    b.texture("shine_motion", s.shine_motion)
+    b.image("shine_motion_out", s.shine_motion)
+    b.texture("mirrored_before", s.mirrored[1 - now])
+    b.image("mirrored_out", s.mirrored[now])
     b.texture("copies", s.copies)
     b.image("copies_out", s.copies)
     b.texture("color", s.color)
@@ -552,6 +565,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("uint", "rain_sum", s.rain_sum)
     b.texture("linear", s.linear[now])
     b.image("linear_out", s.linear[now])
+    b.read_write("linear_both", s.linear[now])
     b.texture("linear_before", s.linear[1 - now])
     b.texture("overlay", s.overlay)
     s.cleaning.write(mut b, set.own_denoiser, now)
@@ -696,6 +710,9 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         diffuse: storage(dev, width, height, .RGBA8Srgb)?
         specular: storage(dev, width, height, .RGBA8Srgb)?
         specular_distance: storage(dev, width, height, .R16F)?
+        shine: storage(dev, width, height, .RGBA16F)?
+        shine_motion: storage(dev, width, height, .RG16F)?
+        mirrored: [mirrored_picture(dev, set)?, mirrored_picture(dev, set)?]
         copies: storage(dev, width, height, .R8)?
         color: storage(dev, width, height, .RGBA16F)?
         exposure: storage(dev, 1, 1, .R16F)?
@@ -733,7 +750,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         thrown_places: ichor.gpu.Gpu.new_filled_buffer(dev, std.Vec.filled(THROWN_PLACES, 0u32))?
         met: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
         pending: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
-        panes: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
+        panes: ichor.gpu.Gpu.new_buffer(dev, n * 2 * PANE_BYTES, .Private)?
         past: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?
         sunlit: [ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?, ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?]
         cells: ichor.gpu.Gpu.new_buffer(dev, CACHE_CELLS.to_u64() * CELL_BYTES, .Private)?
@@ -758,6 +775,8 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, own: bool, width: u32,
     s.diffuse = again(dev, s.diffuse, width, height)?
     s.specular = again(dev, s.specular, width, height)?
     s.specular_distance = again(dev, s.specular_distance, width, height)?
+    s.shine = again(dev, s.shine, width, height)?
+    s.shine_motion = again(dev, s.shine_motion, width, height)?
     s.copies = again(dev, s.copies, width, height)?
     s.color = again(dev, s.color, width, height)?
     s.settled = again(dev, s.settled, width, height)?
@@ -771,6 +790,11 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, own: bool, width: u32,
         s.cleaning = new_cleaning(dev, own, width, height)?
         s.learned.past_place = again(dev, s.learned.past_place, if s.learned.past_place.width > 1 { width } else { 1 }, if s.learned.past_place.height > 1 { height } else { 1 })?
     }
+}
+
+/// Our own denoiser gets mirror images with all other light, so it needs none of these.
+priv fn mirrored_picture(dev: ichor.gpu.Device, set: Settings) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    storage(dev, if set.own_denoiser { 1 } else { set.width }, if set.own_denoiser { 1 } else { set.height }, .RGBA16F)?
 }
 
 priv fn again(dev: ichor.gpu.Device, t: ichor.gpu.Texture, width: u32, height: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
@@ -987,6 +1011,7 @@ priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ic
     let first: u32 = 0
     for i in 0..r.world.facet_counts.len() {
         let n = r.world.facet_counts[i]
+        if n == 0 { continue }
         let push: [u32; 4] = [i.to_u32(), first, 0, 0]
         ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, push, n, 1)
         first += n
@@ -1203,15 +1228,15 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         task_list("reflect_panes", LIST_PANES), task_list("look_through_glass", LIST_GLASS), task("cache_trace", (width + 7) / 8, (height + 7) / 8), task_list("find_lamps", LIST_PATHS)
         task("find_fog", (width + 1) / 2, (height + 1) / 2), task("pick_before", width, height), task_list("send_paths", LIST_PATHS)
     ]
-    let finds: Vec<Task> = [task_list("find_paths", LIST_PATHS), task("smooth_fog", (width + 1) / 2, (height + 1) / 2)]
+    let finds: Vec<Task> = [task_list("find_paths", LIST_PATHS), task_list("reflect_panes", LIST_REST), task("smooth_fog", (width + 1) / 2, (height + 1) / 2)]
     if r.look.rain > 0.0 {
         lights.push(light_rain(rain_begins))
         finds.push(Task { name: "find_roofs", push: [ROOF_PARTS, r.frame % ROOF_PARTS, 0, 0], over: .Threads { width: ROOF_SIDE, height: ROOF_SIDE / ROOF_PARTS } })
     }
     let begins: Vec<Task> = [task("see", width, height), task("cache_resolve", CACHE_CELLS, 1)]
-    if r.world.has_vessels() {
-        begins.push(task("cast_light", VESSEL_RAYS, VESSELS.to_u32()))
-        lights.push(task("gather_caustics", VESSELS.to_u32() * VESSEL_TEXELS, 1))
+    if r.world.vessels_due > 0 {
+        begins.push(task("cast_light", VESSEL_RAYS, r.world.vessels_due))
+        lights.push(task("gather_caustics", r.world.vessels_due * VESSEL_TEXELS, 1))
     }
     let lamps: Vec<Task> = [task_list("look_at_lamps", LIST_LAMPS)]
     if r.look.sun_height > DUSK && r.world.pane_ways.len() > 0 { lamps.push(task("catch_thrown_sun", width, height)) }
@@ -1233,7 +1258,10 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     ])
     r.run(w, "trace", groups)
     if r.noting { r.step(w, "note_input", width, height) }
-    if r.tune[3] != 1.0 { if r.settings.learned { r.clean_as_learned(w) } else if r.settings.own_denoiser { r.clean(w) } else { r.denoise(w) } }
+    if r.tune[3] != 1.0 { if r.settings.learned { r.clean_as_learned(w) } else if r.settings.own_denoiser { r.clean(w) } else {
+        r.denoise(w)
+        r.step(w, "lay_shine", r.settings.width, r.settings.height)
+    } }
     if r.averaging { r.step(w, "add_input", r.settings.width, r.settings.height) }
     r.finish_picture(w)
     r.paired = false

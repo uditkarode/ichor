@@ -47,10 +47,10 @@ void pass_glass(Surface s, Crossing c, INOUT(Ray) r) {
     r.origin = offset_origin(s.p, s.ng);
 }
 
-// The sun in curved glass, where its image is much smaller than a pixel: as on a rough surface whose normals vary as much as
-// those of the glass do within `width`. `flat_` says that this is too flat for that, so that the ray that shows what is
-// mirrored shows the sun too.
-float3 sun_in_glass(FRAME, Hit h, Surface s, float3 dir, float width, float mirrors, INOUT(uint) rng, OUT(bool) flat_) {
+// The sun in curved glass or varnish, where its image is much smaller than a pixel: as on a rough surface whose normals vary
+// as much as those of the glass do within `width`. `alpha` is the square of its own roughness. `flat_` says that this is too
+// flat and smooth for that, so that the ray that shows what is mirrored shows the sun too.
+float3 sun_in_glass(FRAME, Hit h, Surface s, float3 dir, float width, float alpha, float mirrors, INOUT(uint) rng, OUT(bool) flat_) {
     flat_ = true;
     float nol = dot(s.n, F.sun_direction), nov = -dot(s.n, dir);
     if (nol <= 0.0f || nov <= 0.01f || F.sun_illuminance.x <= 0.0f) return float3(0.0f);
@@ -59,20 +59,22 @@ float3 sun_in_glass(FRAME, Hit h, Surface s, float3 dir, float width, float mirr
     float3 a = unpack_direction(F.vertices[v.x].normal), b = unpack_direction(F.vertices[v.y].normal), c = unpack_direction(F.vertices[v.z].normal);
     float3 p = F.positions[v.x], e1 = instance_vector(i, float3(F.positions[v.y]) - p), e2 = instance_vector(i, float3(F.positions[v.z]) - p);
     float bent = max(length(b - a) / max(length(e1), 1e-6f), length(c - a) / max(length(e2), 1e-6f)) * width;
-    if (bent < SUN_RADIUS) return float3(0.0f);
+    if (max(bent, alpha) < SUN_RADIUS) return float3(0.0f);
     flat_ = false;
     // Normals spread evenly over the pixel and the sun's disk, as a bell curve that is as wide as both.
-    float a2 = min(bent * bent / 6.0f + SUN_RADIUS * SUN_RADIUS / 8.0f, 0.1f);
-    float noh = max(dot(s.n, normalize(F.sun_direction - dir)), 1e-3f), cos2 = noh * noh, d = exp((cos2 - 1.0f) / (cos2 * a2)) / (PI * a2 * cos2 * cos2);
+    float a2 = min(bent * bent / 6.0f + SUN_RADIUS * SUN_RADIUS / 8.0f + sq(alpha), 0.1f);
+    float noh = max(dot(s.n, normalize(F.sun_direction - dir)), 1e-3f), cos2 = noh * noh;
+    float d = alpha > 0.0f ? ggx_d(a2, noh) : exp((cos2 - 1.0f) / (cos2 * a2)) / (PI * a2 * cos2 * cos2);
     if (d * mirrors < 0.02f || !trace_open(F, offset_origin(s.p, s.ng), sun_sample(F, random2(rng)), 1e6f)) return float3(0.0f);
     return min(sun_at(F, s.p) * (mirrors * d * smith_v(a2, nol, nov) * nol), float3(brightest(F)));
 }
 
 // Dust and the marks of fingers on glass. They are bright where the sun is on them, most of all
-// against it. `share` is how much of the light behind them they hide.
+// against it. `share` is how much of the light behind them they hide. `sunny` is whether the sun is on this glass, or below
+// zero while that is not known.
 struct Film { float3 light; float share; };
 
-Film film_on_glass(FRAME, Hit h, Surface s, Crossing c, float3 dir, INOUT(uint) rng) {
+Film film_on_glass(FRAME, Hit h, Surface s, Crossing c, float3 dir, INOUT(float) sunny, INOUT(uint) rng) {
     Film f;
     f.light = float3(0.0f);
     f.share = 0.0f;
@@ -83,9 +85,27 @@ Film film_on_glass(FRAME, Hit h, Surface s, Crossing c, float3 dir, INOUT(uint) 
     f.share = min((0.004f + 0.012f * marks) / max(-dot(s.n, dir), 0.1f), 0.3f);
     float facing = dot(s.ng, F.sun_direction);
     float3 sun = sun_at(F, s.p) * (abs(facing) * INV_PI);
-    if (!shows(F, sun * f.share) || !trace_open(F, offset_origin(s.p, facing > 0.0f ? s.ng : -s.ng), sun_sample(F, random2(rng)), 1e6f)) return f;
-    f.light = sun * (f.share * (0.7f + 3.0f * sq(sq(saturate(dot(dir, F.sun_direction))))));
+    if (!shows(F, sun * f.share)) return f;
+    if (sunny < 0.0f) sunny = trace_open(F, offset_origin(s.p, facing > 0.0f ? s.ng : -s.ng), sun_sample(F, random2(rng)), 1e6f) ? 1.0f : 0.0f;
+    f.light = sun * (sunny * f.share * (0.7f + 3.0f * sq(sq(saturate(dot(dir, F.sun_direction))))));
     return f;
+
+// Varnish mirrors as a pane does that lies on the surface, by this share of the light. `n` is its normal, which does not
+// follow the grain or the flakes below it.
+float coat_mirrors(Surface s, float3 dir, OUT(float3) n) {
+    n = s.smooth_;
+    float facing = -dot(n, dir);
+    if (facing < 0.02f) n = normalize(n + dir * (facing - 0.02f));
+    return s.coat * fresnel_dielectric(saturate(-dot(n, dir)), 1.5f);
+}
+float3 coat_direction(Surface s, float3 dir, float3 n, float2 u) {
+    float3 t, b;
+    basis(n, t, b);
+    float3 v = to_local(-dir, t, b, n);
+    v.z = max(v.z, 1e-4f);
+    float3 to = reflect(dir, to_world(sample_visible_normal(normalize(v), max(sq(s.coat_roughness), 1e-4f), u), t, b, n));
+    float below = dot(to, s.ng);
+    return below > 0.0f ? to : normalize(to + s.ng * (0.01f - below));
 }
 
 // What a ray shows that goes through glass: its light, and the colors of what it meets for the denoiser.
@@ -96,7 +116,7 @@ struct GlassView { float3 light, diffuse, specular; };
 float3 light_off(FRAME, Bounce s, float3 dir, float gone, INOUT(uint) rng) {
     float3 all, sunless, sun;
     pick_side(s, rng);
-    if (random(rng) > 0.05f && cache_light(F, s.p, s.ng, gone, rng, all, sunless)) sun = sun_shadowed(F, s.p, s.n, s.ng, rng);
+    if (random(rng) > 0.03f && cache_light(F, s.p, s.ng, gone, rng, all, sunless)) sun = sun_shadowed(F, s.p, s.n, s.ng, rng);
     else {
         sunless = explore(F, s.p, s.ng, rng, sun);
         cache_add(F, s.p, s.ng, sunless + sun, sunless, rng);
@@ -106,7 +126,7 @@ float3 light_off(FRAME, Bounce s, float3 dir, float gone, INOUT(uint) rng) {
 }
 
 // Light along a ray that a surface mirrors, which may be inside glass or a drink. `sun` says whether that shows the sun, too.
-#define GLASS_BEHIND 8
+#define GLASS_BEHIND 6
 float3 light_along(FRAME, float3 origin, float3 dir, float cone, float gone, bool sun, INOUT(uint) rng) {
     Ray r;
     r.origin = origin;
@@ -125,92 +145,88 @@ float3 light_along(FRAME, float3 origin, float3 dir, float cone, float gone, boo
         Surface s = load_surface(F, h, r.dir, fp);
         Crossing c = cross_glass(F, h, s, r.dir);
         through *= c.tint * (c.mirrors < 1.0f ? 1.0f - c.mirrors : 1.0f);
-        if (max3(through) < 0.01f) return float3(0.0f);
+        if (max3(through) < 0.05f) return float3(0.0f);
         pass_glass(s, c, r);
     }
     return float3(0.0f);
 }
 
-// Follows a ray through glass up to the first thing that is not glass, and gathers what all surfaces on the way mirror. `mask`
-// is for what is not glass, and `gone` is how far the ray has come already.
-#define GLASS_SURFACES 16
+// Follows a ray through glass up to the first thing that is not glass. One of the surfaces on the way shows what it mirrors for
+// all of them. `mask` is for what is not glass, and `gone` is how far the ray has come already.
+#define GLASS_SURFACES 14
+// A ray with less than this share of its light left ends.
+#define GLASS_DARK 0.02f
 GlassView look_along(FRAME, Ray r, uint mask, float gone, INOUT(uint) rng) {
     GlassView v;
     v.light = v.diffuse = v.specular = float3(0.0f);
-    // One surface shows what it mirrors for all but the first piece of glass, whose own is the clearest. `air` is the ray's
-    // direction before the piece that it is in, and `pieces` how many it is in at once.
+    // `air` is the ray's direction before the piece of glass that it is in, and `pieces` how many it is in at once.
     float3 through = float3(1.0f), air = r.dir, mirror_p = float3(0.0f), mirror_dir = r.dir, mirror_color = float3(0.0f);
-    float mirrors = 0.0f, mirror_cone = F.pixel_angle;
+    float mirrors = 0.0f, mirror_cone = F.pixel_angle, sunny = -1.0f;
     int pieces = 0;
-    bool solid = false, wet = false, mirror_sun = false;
-    for (int i = 0; i < GLASS_SURFACES; i++) {
+    bool wet = false, mirror_sun = false;
+    for (int i = 0; i < GLASS_SURFACES && max3(through) > GLASS_DARK; i++) {
         Hit h;
         if (!trace_closest(F, r, mask | (i < GLASS_SURFACES - 1 ? MASK_GLASS : 0u), rng, h)) {
             v.light += through * sky_radiance(F, r.dir);
             v.specular += through;
             break;
         }
+        gone += h.t;
         Footprint fp;
-        fp.width = max((gone + h.t) * F.pixel_angle, 1e-5f);
+        fp.width = max(gone * F.pixel_angle, 1e-5f);
         fp.dx = fp.dy = float3(0.0f);
-        if ((F.materials[F.instances[h.instance].material].flags & MATERIAL_GLASS) == 0u) {
+        // What this surface mirrors, in which direction, and how much the ray widens there.
+        float3 mirrored = float3(0.0f), p, to;
+        float cone = F.pixel_angle;
+        bool flat_ = false, ends = (F.materials[F.instances[h.instance].material].flags & MATERIAL_GLASS) == 0u;
+        if (ends) {
             Bounce s = sharp_bounce(F, r.dir, h, fp.width / max(h.t, 1e-3f));
             v.diffuse += through * s.diffuse;
             float3 shine = specular_albedo(s.f0, s.roughness, max(-dot(s.n, r.dir), 1e-3f));
             v.specular += through * shine;
+            p = offset_origin(s.p, s.ng);
+            to = reflect(r.dir, s.n);
             if (s.roughness < 0.25f && s.light == NO_LIGHT) {
-                float much = luminance(through * shine);
-                mirrors += much;
-                if (random(rng) * mirrors < much) {
-                    mirror_p = offset_origin(s.p, s.ng);
-                    mirror_dir = reflect(r.dir, s.n);
-                    mirror_color = through * shine / much;
-                    mirror_cone = max(s.roughness * s.roughness * 0.5f, F.pixel_angle);
-                    mirror_sun = false;
-                }
+                mirrored = through * shine;
+                cone = max(s.roughness * s.roughness * 0.5f, F.pixel_angle);
                 s.f0 = float3(0.0f);
                 s.white = s.diffuse;
             }
-            v.light += through * light_off(F, s, r.dir, gone + h.t, rng);
-            break;
-        }
-        Surface s = load_surface(F, h, r.dir, fp);
-        Crossing c = cross_glass(F, h, s, r.dir);
-        gone += h.t;
-        if (c.solid) through *= c.tint;
-        Film film = film_on_glass(F, h, s, c, r.dir, rng);
-        v.light += through * film.light;
-        v.diffuse += through * film.share;
-        through *= 1.0f - film.share;
-        if (c.mirrors < 1.0f) {
-            bool flat_;
-            float3 mirrored = through * c.mirrors, p = offset_origin(s.p, s.ng), to = reflect(r.dir, s.n);
-            // The sun comes into a piece of glass about as if its wall were not there. A drink bends it too much for that.
-            if (wet) flat_ = false;
-            else v.light += through * sun_in_glass(F, h, s, pieces > 0 ? air : r.dir, gone * F.pixel_angle, c.mirrors, rng, flat_);
-            wet = wet || (c.solid && c.ratio > 0.7f && c.ratio < 1.4f);
-            v.specular += mirrored;
-            if (c.solid && !solid) {
-                solid = true;
-                v.light += tame(F, mirrored * light_along(F, p, to, F.pixel_angle, gone, flat_, rng));
-            } else {
-                float much = luminance(mirrored);
-                mirrors += much;
-                if (random(rng) * mirrors < much) {
-                    mirror_p = p;
-                    mirror_dir = to;
-                    mirror_color = mirrored / much;
-                    mirror_cone = F.pixel_angle;
-                    mirror_sun = flat_;
-                }
+            v.light += through * light_off(F, s, r.dir, gone, rng);
+        } else {
+            Surface s = load_surface(F, h, r.dir, fp);
+            Crossing c = cross_glass(F, h, s, r.dir);
+            if (c.solid) through *= c.tint;
+            Film film = film_on_glass(F, h, s, c, r.dir, sunny, rng);
+            v.light += through * film.light;
+            v.diffuse += through * film.share;
+            through *= 1.0f - film.share;
+            p = offset_origin(s.p, s.ng);
+            to = reflect(r.dir, s.n);
+            if (c.mirrors < 1.0f) {
+                // The sun comes into a piece of glass about as if its wall were not there. A drink bends it too much for that.
+                if (!wet) v.light += through * sun_in_glass(F, h, s, pieces > 0 ? air : r.dir, gone * F.pixel_angle, 0.0f, c.mirrors, rng, flat_);
+                wet = wet || (c.solid && c.ratio > 0.7f && c.ratio < 1.4f);
+                mirrored = through * c.mirrors;
+                v.specular += mirrored;
+                if (!c.solid) through *= c.tint;
+                through *= 1.0f - c.mirrors;
+                if (c.solid && !c.leaves && pieces == 0) air = r.dir;
+                if (c.solid) pieces = max(pieces + (c.leaves ? -1 : 1), 0);
             }
-            if (!c.solid) through *= c.tint;
-            through *= 1.0f - c.mirrors;
-            if (c.solid && !c.leaves && pieces == 0) air = r.dir;
-            if (c.solid) pieces = max(pieces + (c.leaves ? -1 : 1), 0);
+            pass_glass(s, c, r);
         }
-        pass_glass(s, c, r);
+        float much = luminance(mirrored);
+        mirrors += much;
+        if (random(rng) * mirrors < much) {
+            mirror_p = p;
+            mirror_dir = to;
+            mirror_color = mirrored / much;
+            mirror_cone = cone;
+            mirror_sun = flat_;
+        }
+        if (ends) break;
     }
-    if (mirrors > 0.0f) v.light += tame(F, mirror_color * mirrors * light_along(F, mirror_p, mirror_dir, mirror_cone, gone, mirror_sun, rng));
+    if (mirrors > 0.004f) v.light += tame(F, mirror_color * mirrors * light_along(F, mirror_p, mirror_dir, mirror_cone, gone, mirror_sun, rng));
     return v;
 }

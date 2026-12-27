@@ -9,9 +9,11 @@ priv const VESSEL_WORDS: u64 = 8
 /// Rays from the sun for each of them, and the numbers of the map of its light.
 priv const VESSEL_RAYS: u32 = 2048
 priv const VESSEL_TEXELS: u32 = 192 * 96
-/// After so many frames a vessel's light is known well, and it has rays in one of so many frames only.
+/// After so many frames with rays a vessel's light is known well.
 priv const VESSEL_SETTLED: u32 = 48
-priv const VESSEL_REST: u64 = 4
+/// How many vessels have rays in a frame, and how many of them may be known well.
+priv const VESSELS_AT_ONCE: u64 = 6
+priv const SETTLED_AT_ONCE: u64 = 2
 
 /// Something of solid glass: the box around it in its own space, its mover or none, and its place while it has none. `slot`
 /// is where its light is, and `frames` for how long it has gathered.
@@ -38,7 +40,6 @@ priv fn find_vessels(s: ichor.scene.Scene, order: [u64], first_mover: u64, mover
 /// Gives the vessels nearest to the camera a slot each, and returns their words for the shaders. Light that has changed, for
 /// all of them with `fresh`, is gathered anew.
 fn World.settle_vessels(mut w: World, eye: math.Vec3, frame: u64, fresh: bool) -> Vec<u32> {
-    let words: Vec<u32> = std.Vec.filled(VESSELS * VESSEL_WORDS, 0u32)
     let near: Vec<(f32, u64)> = []
     for i in 0..w.vessels.len() {
         if w.vessels[i].mover is .Some(m) {
@@ -49,28 +50,40 @@ fn World.settle_vessels(mut w: World, eye: math.Vec3, frame: u64, fresh: bool) -
         if far_ < VESSELS_UP_TO { near.push((far_, i)) } else { w.vessels[i].slot = .None }
     }
     near.sort_by { a, b => if a.0 < b.0 { Ordering.Less } else { Ordering.Greater } }
-    let used: Vec<bool> = std.Vec.filled(VESSELS, false)
+    let holds: Vec<Option<u64>> = std.Vec.filled(VESSELS, Option<u64>.None)
     for k in 0..near.len() {
         let i = near[k].1
         if k >= VESSELS { w.vessels[i].slot = .None }
-        if w.vessels[i].slot is .Some(slot) { used[slot] = true }
+        if w.vessels[i].slot is .Some(slot) { holds[slot] = .Some(i) }
+        if fresh { w.vessels[i].frames = 0 }
     }
     let free: u64 = 0
     for k in 0..std.num.min(near.len(), VESSELS) {
         let i = near[k].1
-        let slot = match w.vessels[i].slot {
-            .Some(had) => had
-            .None => {
-                while used[free] { free += 1 }
-                used[free] = true
-                w.vessels[i].slot = .Some(free)
-                w.vessels[i].frames = 0
-                free
-            }
-        }
-        if fresh { w.vessels[i].frames = 0 }
-        let turn = w.vessels[i].frames < VESSEL_SETTLED || (slot + frame) % VESSEL_REST == 0
-        if turn { w.vessels[i].frames += 1 }
+        if w.vessels[i].slot is .Some(_) { continue }
+        while holds[free] is .Some(_) { free += 1 }
+        holds[free] = .Some(i)
+        w.vessels[i].slot = .Some(free)
+        w.vessels[i].frames = 0
+    }
+    // Whose light is known least goes first.
+    let due: Vec<u64> = []
+    for k in 0..VESSELS {
+        let slot = (frame + k) % VESSELS
+        if due.len() < VESSELS_AT_ONCE && holds[slot] is .Some(i) && w.vessels[i].frames < VESSEL_SETTLED { due.push(slot) }
+    }
+    for k in 0..SETTLED_AT_ONCE {
+        let slot = (frame * SETTLED_AT_ONCE + k) % VESSELS
+        if due.len() < VESSELS_AT_ONCE && holds[slot] is .Some(i) && w.vessels[i].frames >= VESSEL_SETTLED { due.push(slot) }
+    }
+    w.vessels_due = due.len().to_u32()
+    let words: Vec<u32> = std.Vec.filled(VESSELS * VESSEL_WORDS, 0u32)
+    for k in 0..due.len() {
+        words[k * VESSEL_WORDS + 6] = due[k].to_u32()
+        if holds[due[k]] is .Some(i) { w.vessels[i].frames += 1 }
+    }
+    for slot in 0..VESSELS {
+        let i = match holds[slot] { .Some(i) => i, .None => { continue } }
         let v = w.vessels[i]
         let first = v.to_world.transform_point3(v.box.min)
         let box = math.Aabb.new(first, first)
@@ -89,13 +102,6 @@ fn World.settle_vessels(mut w: World, eye: math.Vec3, frame: u64, fresh: bool) -
         words[at + 3] = (std.f32.max(box.max.x - box.min.x, box.max.z - box.min.z) * 0.5 + 0.001).to_bits()
         words[at + 4] = (box.max.y - box.min.y).to_bits()
         words[at + 5] = v.frames
-        words[at + 6] = if turn { 1 } else { 0 }
     }
     words
-}
-
-/// Whether any are near enough to the camera to have light of their own.
-fn World.has_vessels(w: World) -> bool {
-    for v in w.vessels { if v.slot is .Some(_) { return true } }
-    false
 }
