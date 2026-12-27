@@ -43,7 +43,7 @@ KERNEL_LINE(weigh_lamps) {
     float weights[LAMPS_KEPT];
     uint kept = 0u, least = 0u;
     float others = 0.0f;
-    for (uint i = 0u; i < F.lamp_count; i++) {
+    for (uint i = 0u; i < F.lamps_near; i++) {
         Lamp l = F.lamps[i];
         float3 d = float3(F.lights[l.light].p) + float3(l.middle) - p;
         float w = l.power * luminance(lamp_power(F, l.flags)) / (dot(d, d) + sq(0.5f * size + l.radius));
