@@ -67,8 +67,8 @@ KERNEL(add_input) {
 KERNEL_LINE(exposure_clear) { F.histogram[px.x] = 0u; }
 
 KERNEL(exposure_count) {
-    // Every second pixel in both directions, weighted towards the middle of the picture.
-    uint2 at = px * 2u;
+    // Every fourth pixel in both directions, weighted towards the middle of the picture.
+    uint2 at = px * 4u;
     float2 size = tex_size(F.linear);
     if (any(float2(at) >= size)) return;
     float l = luminance(tex_clamp(F.linear, (float2(at) + 0.5f) / size).rgb);

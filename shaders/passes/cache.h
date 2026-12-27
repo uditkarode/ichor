@@ -43,8 +43,10 @@ KERNEL(cache_trace) {
     }
 }
 
+// Each cell has its turn every other frame.
 KERNEL_LINE(cache_resolve) {
     uint at = px.x;
+    if (F.relight == 0u && (at >= F.cache_size / 2u) != ((F.frame & 1u) != 0u)) return;
     Cell c = F.cells[at];
     if (c.key == 0u) return;
     CellSum s = F.sums[at];
@@ -53,7 +55,7 @@ KERNEL_LINE(cache_resolve) {
     uint have = c.count & 0xffffu, age = c.count >> 16;
     if (s.count == 0u) {
         age++;
-        if (age > 180u) c.key = have = age = 0u;
+        if (age > 90u) c.key = have = age = 0u;
     } else {
         float k = 1.0f / (CELL_UNIT * float(s.count) * max(F.state[0].exposure_before, 1e-9f));
         have = min(have + s.count, F.cache_memory);

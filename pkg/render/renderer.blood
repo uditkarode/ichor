@@ -711,7 +711,7 @@ priv fn Renderer.finish_picture(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu 
         groups.push([task_with("bloom_up", i, t.width, t.height)])
     }
     groups[0].push(task("exposure_clear", EXPOSURE_BINS, 1))
-    groups[1].push(task("exposure_count", r.settings.width / 2, r.settings.height / 2))
+    groups[1].push(task("exposure_count", r.settings.width / 4, r.settings.height / 4))
     groups[BLOOM_LEVELS.to_u64()].push(task("exposure_resolve", 1, 1))
     groups.push([task("tonemap", r.settings.width, r.settings.height)])
     r.run(w, "picture", groups)
