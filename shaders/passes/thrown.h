@@ -56,28 +56,32 @@ float thrown_sun(FRAME, float3 p, float3 ng, float3 n, float3 sun, OUT(float3) d
     return 2.0f * one / (1.0f + one) * min(1.0f / max(abs(det), 1e-3f), 4.0f);
 }
 
-// The patches cover little of what is seen. So one pixel in 32 looks for them in each frame, and leaves a mark for the place
-// and the mirrored sun where it finds one. The others only send rays where there is a mark from the last seconds.
+// The patches cover little of what is seen. So one tile in 32 looks for them in each frame, and leaves a mark for the place and
+// the mirrored sun where it finds one. The others only send rays where there is a mark from the last seconds.
 #define THROWN_PLACES 65536u
 #define THROWN_PLACE_SIZE 0.25f
+#define THROWN_TILES 32u
 #define THROWN_MARK_LASTS 120u
 
-uint thrown_place(float3 p, uint k) {
+// The high half tells which place it is, the low half when a patch was found there.
+uint thrown_mark(FRAME, float3 p, uint k, OUT(uint) place) {
     int3 at = int3(floor(p / THROWN_PLACE_SIZE));
-    return hash_combine(hash_combine(hash_combine(uint(at.x), uint(at.y)), uint(at.z)), k) % THROWN_PLACES;
+    uint h = hash_combine(hash_combine(hash_combine(uint(at.x), uint(at.y)), uint(at.z)), k);
+    place = h % THROWN_PLACES;
+    return (hash1(h) & 0xFFFF0000u) | (F.frame & 0xFFFFu);
 }
 
 KERNEL(catch_thrown_sun) {
-    uint at = pixel_index(F, px), rng = random_seed(px, F.frame, 71u);
+    uint at = pixel_index(F, px), rng = random_seed(px, F.frame, 71u), place;
     Pixel x = F.pixels[at];
     if (x.t < 0.0f) return;
-    bool looks = random(rng) < 1.0f / 32.0f;
+    bool looks = (hash_combine(px.x / 8u, px.y / 8u) + F.frame) % THROWN_TILES == 0u;
     // From a point beside it, so that marks reach a little further than the pixels that made them.
     float3 beside = float3(x.p) + (float3(random2(rng), random(rng)) - 0.5f) * THROWN_PLACE_SIZE;
     uint go = 0u;
     for (uint k = 0u; k < F.thrown_suns; k++) {
-        uint mark = looks ? 0u : F.thrown_places[thrown_place(beside, k)];
-        if (looks || (mark != 0u && F.frame - mark < THROWN_MARK_LASTS)) go |= 1u << k;
+        uint now = thrown_mark(F, beside, k, place), mark = F.thrown_places[place];
+        if (looks || ((mark ^ now) < 0x10000u && ((now - mark) & 0xFFFFu) < THROWN_MARK_LASTS)) go |= 1u << k;
     }
     if (go == 0u) return;
     float3 v = normalize(F.camera_position - float3(x.p)), light = sun_at(F, x.p), ng = unpack_direction(x.ng), sum = float3(0.0f), dir;
@@ -88,7 +92,8 @@ KERNEL(catch_thrown_sun) {
         if (share <= 0.0f) continue;
         float pdf;
         sum += brdf_eval(m, v, dir, pdf) * light * share;
-        F.thrown_places[thrown_place(x.p, k)] = max(F.frame, 1u);
+        uint mark = thrown_mark(F, x.p, k, place);
+        F.thrown_places[place] = mark;
     }
     if (max3(sum) <= 0.0f) return;
     tex_write(F.base_both, px, tex_read(F.base_both, px) + float4(tame(F, sum) * unpack_color(F.through[at]).rgb, 0.0f));
