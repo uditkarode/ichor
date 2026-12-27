@@ -3,6 +3,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 import seated
+import walkers
 
 EYE = 1.42
 # Degrees: where the camera looks, clockwise from the street, up, and how far it leans to the right.
@@ -85,19 +86,36 @@ PLACED = [
 for _p in PLACED:
     _p["figure"] += f"_Scan_{_p['name']}"
 
-# People who stand and walk as they were scanned by tools/scans.py: where, and which way they face.
-SCANNED = [
-    ("HSR0081-Body-004", (-2.02, -9.75), 170),
-    ("HSR0161-Body-015", (-1.56, -10.6), 176),
-    ("HSR0027-Body-025", (-1.62, -13.0), 172),
-    ("HSR0040-Body-012", (-1.05, -13.8), 186),
-    ("HSR0015-Body-009", (-2.10, -19.5), 175),
-    ("HSR0102-Body-019", (-0.70, -23.0), 150),
-    ("HSR0112-Body-062", (-1.75, -27.0), 182),
-    ("HSR0028-Body-010", (-1.20, -34.0), 178),
+# Corners of ways through the street: from a passage beside the shops along the café, from the far end of the street, on the
+# sidewalk across the street, and over the street behind the parked cars. All of them end behind the camera.
+CAFE = [(-1.55, -16.0), (-1.95, -9.6), (-1.95, -4.4), (-1.60, 2.0), (-1.0, 26.0)]
+PASSAGE = [(3.2, -22.6), (-0.7, -21.6), *CAFE]
+ALONG = [(-1.5, -56.0), (-1.6, -30.0), *CAFE]
+ACROSS = [(-14.8, -56.0), (-14.8, -34.0), (-14.8, -14.0), (-14.8, 26.0)]
+OVER = [(-14.8, -56.0), (-14.6, -35.0), (-5.6, -27.0), (-1.8, -25.0), *CAFE]
+
+
+def walker(name, woman, at, way, pace=1.0):
+    """Someone of tools/walkers.py who goes along `way` again and again, and begins at `at`. `pace` is how fast they are
+    beside the clip that they walk with."""
+    who = name.split("_")[0]
+    figure = f"{'Female' if woman else 'Male'}_Adult_Scan_walks_{who}"
+    return {"name": name, "scan": who, "figure": figure, "stands": f"honore_{who}_stands", "walks": f"honore_{who}_walks", "at": at, "way": way, "pace": pace}
+
+
+WALKING = [
+    walker("coat", True, (-2.02, -9.75), PASSAGE),
+    walker("sweater", False, (-1.56, -10.6), ALONG, 0.95),
+    walker("bomber", False, (-1.62, -13.0), OVER),
+    walker("suit", True, (-1.05, -13.8), ALONG),
+    walker("hoodie", False, (-1.90, -18.5), ALONG[::-1]),
+    walker("scarf", True, (-1.20, -25.0), PASSAGE[::-1]),
+    walker("curls", True, (-14.8, -31.0), ACROSS[::-1]),
 ]
 
 
 def make(folder):
-    """Makes who is not there yet. After a change, tools/seated.py makes people again by their names."""
-    seated.make([p for p in PLACED if not (folder / p["figure"] / f"{p['figure']}.gltf").exists()], folder)
+    """Makes who is not there yet. After a change, tools/seated.py and tools/walkers.py make people again by their names."""
+    missing = lambda people: list({p["figure"]: p for p in people if not (folder / p["figure"] / f"{p['figure']}.gltf").exists()}.values())
+    seated.make(missing(PLACED), folder)
+    walkers.make(missing(WALKING), folder)

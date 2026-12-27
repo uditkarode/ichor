@@ -1,0 +1,159 @@
+# /// script
+# requires-python = ">=3.12,<3.14"
+# dependencies = ["etcpak==0.9.15", "meshoptimizer==0.2.30a0", "numba", "pillow", "numpy", "scipy", "ufbx==0.0.13"]
+# ///
+"""Gives scanned people bones to walk with: it writes scans of tools/scans.py as figures, each with a clip that stands and one
+that walks, for the walkers of tools/honore_people.py.
+
+Run it with: uv run tools/walkers.py [NAME ...], after tools/people.py. NAME is that of a walker in WALKERS.
+
+It works like tools/seated.py, with an upright pose. The clips are those of assets/people, for limbs as long as those of the scan.
+"""
+import concurrent.futures as futures
+import sys
+
+import numpy as np
+from scipy.spatial import ConvexHull, Delaunay
+from scipy.spatial.transform import Rotation
+
+import poses
+import seated
+from poses import unit
+from seated import CLIPS, HANDLE, ROOT, Guest, I, axes, cloth, recolored
+
+# Those who walk are seldom near the camera: shares of the triangles for up to 3.7 m, up to 11.5 m and beyond.
+LEVELS = ((0.6, 0.001), (0.15, 0.004), (0.035, 0.012))
+WIDE = 2048
+
+
+class Walker(Guest):
+    """`gait` is the clip that they walk with, and `arms` how many degrees their arms are farther from the trunk than in it."""
+
+    def __init__(self, scan, gait="walk_neutral_02", arms=0.0, **more):
+        super().__init__(scan, **more)
+        self.gait, self.arms = gait, arms
+
+
+def dyed(color, parts=seated.UPPER, legs=None):
+    """Upper clothes in another color, and trousers too if `legs` is one."""
+
+    def dye(b, light):
+        light = recolored(light, cloth(b, parts), color)
+        return light if legs is None else recolored(light, cloth(b, ("L Calf", "R Calf", "L Thigh", "R Thigh")), legs)
+
+    return dye
+
+
+def dark_jeans(b, light):
+    """Light jeans become dark."""
+    jeans = cloth(b, ("L Calf", "R Calf", "L Thigh", "R Thigh")) & (light[..., 2] > 1.15 * light[..., 0])
+    return recolored(light, jeans, (0.030, 0.034, 0.046))
+
+
+WALKERS = {
+    "coat": Walker("HSR0081-Body-004", "walk_neutral_01", arms=4, armpit=0.5, hem=0.62, dye=dark_jeans),
+    "suit": Walker("HSR0112-Body-062", "walk_neutral_02", arms=3, armpit=0.5, drops=HANDLE),
+    "sweater": Walker("HSR0040-Body-037", "walk_neutral_03", arms=4, armpit=0.5, dye=dyed((0.075, 0.070, 0.052), legs=(0.035, 0.037, 0.045))),
+    "hoodie": Walker("HSR0161-Body-006", "walk_neutral_02", arms=5, armpit=0.5),
+    "bomber": Walker("HSR0042-Body-011", "walk_cool_01", arms=5, armpit=0.5, drops=HANDLE, dye=seated.jacket((0.085, 0.058, 0.042))),
+    "scarf": Walker("HSR0027-Body-004", "walk_neutral_01", arms=5, armpit=0.5),
+    "curls": Walker("HSR0027-Body-053", "walk_self-assured", arms=4, armpit=0.6, drops=HANDLE, stub=0.03, dye=dyed((0.060, 0.058, 0.040))),
+}
+
+
+def sole(b, side):
+    """The way up from the sole of a shoe, and how high the ankle is above it. The other foot of someone who was scanned in a
+    stride may stand on its toes."""
+    p = b.pos[b.part == I(f"{side} Foot")]
+    hull = ConvexHull(p)
+    a, c, d = np.moveaxis(p[hull.simplices], 1, 0)
+    size, out = np.linalg.norm(np.cross(c - a, d - a), axis=1), hull.equations[:, :3]
+    alike = (out @ out.T > np.cos(np.radians(7))) * size
+    best = int(np.argmax(np.where(out[:, 1] < -0.5, alike.sum(1), 0)))
+    down = unit(alike[best] @ out)
+    return -down, float((p @ down).max() - b.bones.at[f"{side} Foot"] @ down)
+
+
+def without_scraps(b):
+    """Takes away what is left of the scanner's floor beside a shoe: all that is flat on the ground and not below the shoe."""
+    bad = np.zeros(len(b.pos), bool)
+    for s in "LR":
+        shoe = b.part == I(f"{s} Foot")
+        high = b.pos[:, 1]
+        above = Delaunay(b.pos[shoe & (high > 0.015)][:, [0, 2]])
+        bad |= shoe & (high <= 0.015) & (above.find_simplex(b.pos[:, [0, 2]]) < 0)
+    keep = ~bad[b.tris].any(1)
+    b.tris, b.corners = b.tris[keep], b.corners[keep]
+
+
+class Upright(seated.Pose):
+    """Someone who stands with their feet flat on the ground. `legs` is how long their legs are beside those of the clips."""
+
+    def __init__(self, b, clip, standing):
+        now, bones, high = poses.Body(clip, [0]), b.bones, []
+        flat = {}
+        for s in "LR":
+            foot, toe = f"{s} Foot", f"{s} Toe0"
+            ankle, ball = now[foot][0], now[toe][0]
+            ahead = ball - ankle
+            flat[s] = now.facing(foot).as_matrix()[0].T @ axes(ahead, np.cross(ahead, [0, 1, 0]))
+            up, above = sole(b, s)
+            high.append(above)
+            # The joint of the toes comes to where it is in the clips when the shoe is flat.
+            way = bones.at[toe] - bones.at[foot]
+            way = unit(way - up * (way @ up)) * np.hypot(ahead[0], ahead[2]) / -ahead[1] - up
+            bones.at[toe] = bones.at[foot] + way * (above - ball[1])
+            bones.turns[foot] = axes(way, np.cross(way, up))
+        self.pose, by = None, seated.lengths(bones, now)
+        for n in ("Clavicle", "UpperArm", "Forearm", "Hand", "Calf", "Foot"):
+            by[f"L {n}"] = by[f"R {n}"] = (by[f"L {n}"] + by[f"R {n}"]) / 2
+        thigh, calf = (np.linalg.norm(now[f"L {a}"][0] - now[f"L {b}"][0]) for a, b in (("Thigh", "Calf"), ("Calf", "Foot")))
+        self.legs = float((thigh * by["L Calf"] + calf * by["L Foot"]) / (thigh + calf))
+        hips, ankle = now["Root"][0][1], now["L Foot"][0][1]
+        by["Root"] = float(((hips - ankle) * self.legs + np.mean(high)) / hips)
+        self.lengths = by
+        self.take(resized(clip, by, b.guest.arms), 0, standing)
+        for s in "LR":
+            self.turns[f"{s} Foot"] = self.body.facing(f"{s} Foot").as_matrix()[0] @ flat[s]
+
+
+def resized(clip, by, arms):
+    """A clip in place, for bones that are longer by the factors `by`, with arms that are `arms` degrees farther out."""
+    for name, times in by.items():
+        clip.move[:, clip.names.index(name)] *= times
+    root = clip.move[:, clip.names.index("Root")]
+    root -= (root[-1] - root[0]) * [1, 0, 1] * np.linspace(0, 1, len(root))[:, None]
+    body = poses.Body(clip, np.arange(len(clip.times)))
+    for s, out in (("L", 1), ("R", -1)):
+        body.rotate(f"{s} UpperArm", Rotation.from_rotvec([0, 0, np.radians(arms) * out]))
+    return body
+
+
+def walk(p, folder):
+    """Makes the figure and the clips of one of the walkers of tools/honore_people.py."""
+    guest, first = WALKERS[p["scan"]], "f" if "Female" in p["figure"] else "m"
+    b = seated.Body(guest)
+    b.find_parts()
+    without_scraps(b)
+    b.cut()
+    b.weigh()
+    given, standing = seated.rig(p["figure"])
+    clips = {kind: poses.Clip(CLIPS / f"{first}_{name}.gltf") for kind, name in (("stands", "idle_neutral_01"), ("walks", guest.gait))}
+    pose = Upright(b, clips["stands"], standing)
+    counts = seated.write(b, b.bent(pose.at, pose.turns), pose, folder, p["figure"], given, LEVELS, WIDE)
+    walks = resized(clips["walks"], pose.lengths, guest.arms)
+    for (kind, clip), body in zip(clips.items(), (pose.body, walks)):
+        poses.save(clip, clip.times, body.move, [r.as_quat() for r in body.local], folder / "clips" / f"{p[kind]}.gltf", clip.speed * pose.legs)
+    return f"walks {p['scan']}: {counts} triangles of {guest.scan}, legs {pose.legs:.2f}, {clips['walks'].speed * pose.legs:.2f} m/s"
+
+
+def make(people, folder):
+    with futures.ProcessPoolExecutor(4) as pool:
+        for line in pool.map(walk, people, [folder] * len(people)):
+            print(line, flush=True)
+
+
+if __name__ == "__main__":
+    from honore_people import WALKING
+
+    make(list({p["scan"]: p for p in WALKING if p["scan"] in (sys.argv[1:] or WALKERS)}.values()), ROOT / "assets/honore/people")
