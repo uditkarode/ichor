@@ -46,7 +46,7 @@ build/ichor do help
 
 ## What is in it
 
-- Light: ReSTIR PT with reuse over time and between pixels, a world space light cache, and MetalFX for denoising and upscaling
+- Light: ReSTIR PT with reuse over time and between pixels, a world space light cache, and MetalFX for denoising and upscaling. The engine has a denoiser of its own too, steered by a small network that learned from its exact pictures: `denoiser=learned`. `tools/denoiser` trains it
 - Surfaces: skin with light that passes through it, hair, glass, wet ground, leaves, stone and streets that show their age
 - Sky: air, clouds, moon and stars, and rain that falls in streaks, splashes and drips
 - Camera: metering, white balance, depth of field, motion blur, grain
