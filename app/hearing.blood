@@ -166,8 +166,8 @@ const QUIET_WIND: f32 = 9.0
 pub fn Hearing.update(mut h: Hearing, m: ichor.motion.Motion, ear: math.Vec3, wind: f32, seconds: f32, rounds: u64, budget_ns: u64) {
     if !h.on { return }
     h.time += seconds
-    // The pressure of moving air grows with the square of its speed.
-    h.mixer.wind = std.f32.min(wind * wind / (QUIET_WIND * QUIET_WIND), 16.0)
+    // Curle 1955: the sound that wind makes at edges and branches has a pressure that grows with the cube of its speed.
+    h.mixer.wind = std.f32.pow(std.f32.clamp(wind / QUIET_WIND, 0.0, 4.0), 3.0)
     h.knock(m)
     h.town(ear, seconds)
     let began = std.perf.now_ns()
