@@ -20,8 +20,6 @@ from scipy.spatial import cKDTree
 from pack import Gltf, load_gltf, picture, to_dds
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-# Pictures that are green where a scan has hair, from tools/scan_maps.py.
-MASKS = ROOT / "assets/cache/scans/maps"
 DOWN = np.array([0.0, -1.0, 0.0])
 
 # For people who are near, farther away, and far: which share of the strands there is, how much wider those are, and the
@@ -73,16 +71,26 @@ PEOPLE = {
     "Male_Adult_10_hood": ("short", {}),
     "Male_Adult_11_shirt": ("cropped", dict(long=0.020, short=0.010)),
 }
-# The same for scans, and which of the details they get.
+# The same for scans.
 SCANS = {
-    "HSR0015-Body-009": ("wavy", dict(back=0.35), 1),
-    "HSR0023-Body-017": ("cropped", dict(way="back", long=0.026, short=0.012), 1),
-    "HSR0027-Body-025": ("straight", dict(long=0.12, short=0.10, back=0.35), 1),
-    "HSR0028-Body-010": ("straight", dict(back=0.35), 1),
-    "HSR0040-Body-012": ("short", dict(long=0.035, short=0.015), 1),
-    "HSR0081-Body-004": ("wavy", dict(back=0.35), 1),
-    "HSR0102-Body-019": ("curly", dict(long=0.07, short=0.07, lift=0.02), 1),
-    "HSR0112-Body-062": ("short", {}, 1),
+    "HSR0015-Body-009": ("wavy", dict(back=0.35)),
+    "HSR0023-Body-017": ("cropped", dict(way="back", long=0.026, short=0.012)),
+    "HSR0027-Body-025": ("straight", dict(long=0.12, short=0.10, back=0.35)),
+    "HSR0028-Body-010": ("straight", dict(back=0.35)),
+    "HSR0040-Body-012": ("short", dict(long=0.035, short=0.015)),
+    "HSR0081-Body-004": ("wavy", dict(back=0.35)),
+    "HSR0102-Body-019": ("curly", dict(long=0.07, short=0.07, lift=0.02)),
+    "HSR0112-Body-062": ("short", {}),
+    "Female_Scan_blond": ("short", {}),
+    "Female_Scan_bun": ("wavy", {}),
+    "Female_Scan_green": ("wavy", dict(back=0.8, wave=(0.004, 0.08))),
+    "Female_Scan_hat": ("straight", dict(back=0.35)),
+    "Female_Scan_lady": ("short", {}),
+    "Female_Scan_long": ("straight", dict(back=0.8)),
+    "Female_Scan_specs": ("curly", dict(long=0.09, short=0.09, lift=0.018, bends=True)),
+    "Female_Scan_tank": ("straight", dict(long=0.14, short=0.14, back=0.35)),
+    "Male_Scan_gray": ("cropped", dict(way="back", long=0.030, short=0.012)),
+    "Male_Scan_puffer": ("cropped", dict(way="back", long=0.030, short=0.012)),
 }
 
 
@@ -487,6 +495,16 @@ def strands_of(out, level):
     }
 
 
+def hung(out, from_, part, read, bone):
+    """The attributes that let strands move with one bone, or with the surface below them when there is none."""
+    joints, weights = np.zeros((len(from_), 4), np.uint16), np.tile([1.0, 0, 0, 0], (len(from_), 1))
+    if bone is None:
+        joints, weights = (read(part["attributes"][k])[from_] for k in ("JOINTS_0", "WEIGHTS_0"))
+    else:
+        joints[:, 0] = bone
+    return {"JOINTS_0": out.add(joints.astype(np.uint16), "VEC4", 5123), "WEIGHTS_0": out.floats(weights, "VEC4")}
+
+
 def grow(path):
     """Gives the figure in a `.gltf` file its hair."""
     g, data, read = load_gltf(path)
@@ -495,7 +513,7 @@ def grow(path):
     rest = np.linalg.inv(read(g["skins"][0]["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1).astype(np.float64))
     eyes = np.array([rest[names.index(n), :3, 3] for n in ("LEye", "REye")])
     part = next(p for p in g["meshes"][1]["primitives"] if layer_of(g, p) == "head")
-    pos, nor, uv, joints, weights = (read(part["attributes"][k]).astype(np.float64) for k in ("POSITION", "NORMAL", "TEXCOORD_0", "JOINTS_0", "WEIGHTS_0"))
+    pos, nor, uv = (read(part["attributes"][k]).astype(np.float64) for k in ("POSITION", "NORMAL", "TEXCOORD_0"))
     tris = read(part["indices"]).reshape(-1, 3).astype(np.int64)
     img = picture(path.parent / image_of(g, part["material"])["uri"]).convert("RGB")
     style, change = PEOPLE[path.stem]
@@ -503,13 +521,8 @@ def grow(path):
     colors, levels, scalp = cover(pos, nor, uv, tris, img, where, style, change, sum(path.stem.encode()))
     out = put_on(g, data, path, part, (colors, scalp))
     for detail, level in enumerate(levels):
-        from_ = level[5]
-        j, w = np.zeros((len(from_), 4), np.uint16), np.tile([1.0, 0, 0, 0], (len(from_), 1))
-        j[:, 0] = names.index("Head")
-        if (STYLES[style] | change).get("bends", False):
-            j, w = joints[from_].astype(np.uint16), weights[from_]
         strands = strands_of(out, level)
-        strands["attributes"] |= {"JOINTS_0": out.add(j, "VEC4", 5123), "WEIGHTS_0": out.floats(w, "VEC4")}
+        strands["attributes"] |= hung(out, level[5], part, read, None if (STYLES[style] | change).get("bends", False) else names.index("Head"))
         g["meshes"][detail]["primitives"].append(strands)
         # Painted strips make room, apart from lashes and glasses.
         for q in g["meshes"][detail]["primitives"]:
@@ -527,26 +540,29 @@ def grow(path):
 
 
 def grow_scan(path):
-    """Gives a scan that tools/scans.py made its hair, where its mask says that there is some."""
-    mask = MASKS / f"{path.stem}_mask.png"
-    if not mask.exists():
-        return f"{path.stem}: there is no {mask}"
+    """Gives a scan its hair, where the picture mask.png beside it is green."""
     g, data, read = load_gltf(path)
     data = data[:shave(g)]
     part = g["meshes"][0]["primitives"][0]
-    # Scans face -z.
-    turn = np.array([-1.0, 1.0, -1.0])
+    # Scans that stand face -z, and those that have a skeleton face z.
+    turn = np.array([1.0, 1.0, 1.0] if "skins" in g else [-1.0, 1.0, -1.0])
     pos, nor, uv = (read(part["attributes"][k]).astype(np.float64) for k in ("POSITION", "NORMAL", "TEXCOORD_0"))
-    green = ndimage.uniform_filter(np.asarray(Image.open(mask).convert("RGB"))[..., 1] / 255.0, 5)
+    green = np.asarray(Image.open(path.parent / "mask.png").convert("RGB"))[..., 1] / 255.0
+    green = ndimage.uniform_filter(green, 2 * (green.shape[0] // 1024) + 1)
     at = np.clip((uv % 1 * green.shape[::-1]).astype(int), 0, np.array(green.shape[::-1]) - 1)
     img = picture(path.parent / image_of(g, part["material"])["uri"]).convert("RGB")
-    style, change, detail = SCANS[path.stem]
-    colors, (level,), scalp = cover(pos * turn, nor * turn, uv, read(part["indices"]).reshape(-1, 3).astype(np.int64), img, green[at[:, 1], at[:, 0]], style, change, sum(path.stem.encode()), DETAILS[detail : detail + 1])
+    style, change = SCANS[path.stem]
+    # A scan without a skeleton is some way off, and has one mesh for all distances.
+    details = DETAILS if "skins" in g else DETAILS[1:2]
+    colors, levels, scalp = cover(pos * turn, nor * turn, uv, read(part["indices"]).reshape(-1, 3).astype(np.int64), img, green[at[:, 1], at[:, 0]], style, change, sum(path.stem.encode()), details)
     out = put_on(g, data, path, part, (colors, scalp))
-    p, n, along, *more = level
-    g["meshes"][0]["primitives"].append(strands_of(out, (p * turn, n * turn, along * [*turn, 1.0], *more)))
+    for mesh, (p, n, along, *more) in zip(g["meshes"], levels):
+        strands = strands_of(out, (p * turn, n * turn, along * [*turn, 1.0], *more))
+        if "skins" in g:
+            strands["attributes"] |= hung(out, more[-1], part, read, None if (STYLES[style] | change).get("bends", False) else [n["name"] for n in g["nodes"]].index("Head"))
+        mesh["primitives"].append(strands)
     out.save(path)
-    return f"{path.stem}: {style}, {len(level[4])} triangles"
+    return f"{path.stem}: {style}, {[len(x[4]) for x in levels]} triangles"
 
 
 def shaded(img, uv, tris, hair, much=0.42):
@@ -563,10 +579,12 @@ def shaded(img, uv, tris, hair, much=0.42):
 
 
 def main(names=()):
+    jobs = []
     with futures.ProcessPoolExecutor(6) as pool:
-        jobs = []
-        for folder, people, make in ((ROOT / "assets/people", PEOPLE, grow), (ROOT / "assets/honore/people", PEOPLE, grow), (ROOT / "assets/scans", SCANS, grow_scan)):
-            jobs += [pool.submit(make, f) for n in names or people if n in people and (f := folder / n / f"{n}.gltf").exists()]
+        for folder in ("people", "honore/people", "scans"):
+            for people, make, needs in ((PEOPLE, grow, "."), (SCANS, grow_scan, "mask.png")):
+                paths = [ROOT / "assets" / folder / n / f"{n}.gltf" for n in names or people if n in people]
+                jobs += [pool.submit(make, f) for f in paths if f.exists() and (f.parent / needs).exists()]
         for job in jobs:
             print(job.result(), flush=True)
 

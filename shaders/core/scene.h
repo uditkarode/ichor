@@ -211,8 +211,9 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         s.light = i.first_light + h.primitive;
     }
     s.strand = (m.flags & MATERIAL_STRANDS) != 0u ? normalize(t) : float3(0.0f);
-    // The texture has the color of hair on the whole, with the light in it that single fibers mirror.
-    if ((m.flags & MATERIAL_STRANDS) != 0u) s.diffuse = max(s.diffuse - float3(0.6f * HAIR_F0), s.diffuse * 0.3f);
+    // The texture has the color of hair on the whole, with the light in it that single fibers mirror. Some of the rest goes
+    // on into the hair, as `hair_spread` says, and does not come back.
+    if ((m.flags & MATERIAL_STRANDS) != 0u) s.diffuse = min(max(s.diffuse - float3(0.6f * HAIR_F0), s.diffuse * 0.3f) * 1.4f, float3(0.95f));
     if (m.strand_texture != NO_TEXTURE && fp.width == 0.0f && skin < 0.5f) {
         float2 x = texture_rgb(F, m.strand_texture, at).xy * 2.0f - 1.0f;
         float clear_ = length(x);
