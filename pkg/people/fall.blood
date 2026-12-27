@@ -1,0 +1,213 @@
+/// People who fell: a pose that follows from where their main bones are, and how they get up again.
+namespace ichor.people
+
+/// A pose, and the place of the figure that it was for.
+struct Worn { poses: Vec<ichor.scene.Pose> = [], turn: math.Quat = math.Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }, at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
+
+fn Worn.bones(w: Worn, s: ichor.scene.Skeleton) -> Vec<ichor.scene.Place> { [ichor.scene.Place { at: w.at.add(w.turn.mul_vec3(b.at)), turn: w.turn.mul(b.turn) } for b in s.bones(w.poses)] }
+
+/// Seconds from lying to a crouch, and from the first of standing up to its end.
+priv const TO_CROUCH: f32 = 1.75
+priv const TO_STAND: f32 = 1.1
+pub const GET_UP: f32 = TO_CROUCH + TO_STAND - 0.3
+/// How deep the crouch is and how far the hips go back in it, in meters, and how far the trunk leans, in radians.
+const CROUCH: f32 = 0.43
+const BACK: f32 = 0.14
+const BOW: f32 = 0.75
+/// The part of the neck's bend that is at its lower end.
+priv const LOWER_NECK: f32 = 0.45
+
+/// Where all bones are in the world now, and where they were one step before.
+pub fn Actor.bones(a: Actor, c: Cast) -> (Vec<ichor.scene.Place>, Vec<ichor.scene.Place>) {
+    let s = c.kinds[a.kind].skeleton
+    (a.worn.bones(s), if a.worn_before.poses.len() > 0 { a.worn_before.bones(s) } else { a.worn.bones(s) })
+}
+
+/// Lets someone lie as `held` says, which has the bones that something else moves. All others keep their bend. Returns the
+/// pose.
+pub fn Actor.lie(mut a: Actor, c: Cast, held: [(u64, ichor.scene.Place)], dt: f32) -> Vec<ichor.scene.Pose> {
+    let k = c.kinds[a.kind]
+    let s = k.skeleton
+    let b = k.body
+    let poses = [p for p in a.worn.poses]
+    let turns: Vec<Option<math.Quat>> = std.Vec.filled(poses.len(), Option<math.Quat>.None)
+    let hips = held[0].1
+    for (i, p) in held { turns[i] = .Some(p.turn) }
+    a.now.at = hips.at
+    a.now.speed = 0.0
+    a.base = hips.at.y
+    a.was_at = hips.at
+    let back = a.turn().conjugate()
+    let whole: Vec<math.Quat> = Vec.with_capacity(poses.len())
+    for i in 0..poses.len() {
+        let above = if s.parents[i] == ichor.scene.NO_BONE { math.Quat.IDENTITY } else { whole[s.parents[i].to_u64()] }
+        let own = if turns[i] is .Some(q) { back.mul(q) } else { above.mul(poses[i].turn) }
+        whole.push(own)
+    }
+    // The hips move the root, which has no body of its own.
+    whole[b.root] = whole[held[0].0].mul(poses[held[0].0].turn.conjugate())
+    poses[b.root].at = whole[b.root].mul_vec3(poses[held[0].0].at).neg()
+    // Part of what the head turns is in the neck. The shoulders hang on the neck's bone and stay with the chest.
+    let stiff = whole[b.neck]
+    let loose = whole[b.head].mul(poses[b.head].turn.conjugate())
+    whole[b.neck] = stiff.nlerp(loose, LOWER_NECK)
+    let from_neck = whole[b.neck].conjugate()
+    for i in b.clavicles { poses[i].at = from_neck.mul_vec3(stiff.mul_vec3(poses[i].at)) }
+    for i in 0..poses.len() { poses[i].turn = (if s.parents[i] == ichor.scene.NO_BONE { whole[i] } else { whole[s.parents[i].to_u64()].conjugate().mul(whole[i]) }).normalize_or_identity() }
+    a.shut += (1.0 - a.shut) * part(7.0, dt)
+    k.face.close(s.rest, a.shut, mut poses)
+    a.eyes = hips.at.add(a.turn().mul_vec3(s.bones(poses)[b.head].at))
+    a.up = 0.0
+    // What later moments begin from has the shoulders and the neck where the last clip had them.
+    a.lying = [p for p in poses]
+    poses
+}
+
+/// Whether someone gets up right now.
+pub fn Actor.gets_up(a: Actor) -> bool { a.up < GET_UP }
+
+/// Ends it at once, for someone who is put somewhere else.
+pub fn Actor.stop_getting_up(mut a: Actor) { a.up = GET_UP }
+
+/// Where someone who lies would stand if there is room: a little from their hips to their feet, and as high as the hips.
+pub fn Actor.above_feet(a: Actor, c: Cast) -> math.Vec3 {
+    let k = c.kinds[a.kind]
+    let bones = k.skeleton.bones(a.lying)
+    let hips = bones[k.body.root].at
+    let to = hips.lerp(bones[k.body.legs[0][2]].at.lerp(bones[k.body.legs[1][2]].at, 0.5), 0.35)
+    a.origin().add(a.turn().mul_vec3(math.Vec3.new(to.x, hips.y, to.z)))
+}
+
+/// Whether the chest points up when its bone is turned so.
+priv fn on_back(k: Kind, chest: math.Quat) -> bool { chest.mul(k.chest.conjugate()).mul_vec3(math.Vec3.Z).y > 0.0 }
+
+/// Lets someone who lies get up and stand at `stand` in the end. Returns the pose that they lie in, for the figure's new
+/// place.
+pub fn Actor.get_up(mut a: Actor, c: Cast, stand: math.Vec3) -> Vec<ichor.scene.Pose> {
+    let k = c.kinds[a.kind]
+    let b = k.body
+    let turn = a.turn()
+    let bones = k.skeleton.bones(a.lying)
+    let hips = turn.mul_vec3(bones[b.root].at).add(a.origin())
+    let head = turn.mul_vec3(bones[b.head].at).add(a.origin())
+    let feet = turn.mul_vec3(bones[b.legs[0][2]].at.lerp(bones[b.legs[1][2]].at, 0.5)).add(a.origin())
+    // Whoever lies on their back sits up towards their feet, and whoever lies on their front comes up the other way.
+    let way = if on_back(k, bones[b.spine2].turn) { feet.sub(head) } else { head.sub(feet) }
+    let root = ichor.scene.Pose { at: hips, turn: turn.mul(bones[b.root].turn) }
+    a.now = State { at: stand, heading: if way.x * way.x + way.z * way.z > 1.0e-4 { std.f32.atan2(way.x, -way.z) } else { a.now.heading } }
+    a.fresh = true
+    a.base = stand.y
+    let back = a.turn().conjugate()
+    a.lying[b.root].at = back.mul_vec3(root.at.sub(a.origin()))
+    a.lying[b.root].turn = back.mul(root.turn).normalize_or_identity()
+    a.worn_before = Worn {}
+    a.worn = Worn { poses: [p for p in a.lying], turn: a.turn(), at: a.origin() }
+    [p for p in a.lying]
+}
+
+/// How much someone who gets up still crouches.
+fn Actor.crouch(a: Actor) -> f32 { if a.gets_up() { 1.0 - soft((a.up - TO_CROUCH + 0.3) / TO_STAND) } else { 0.0 } }
+
+/// Lets the trunk lean forward over the legs.
+fn bow(k: Kind, mut poses: Vec<ichor.scene.Pose>, angle: f32) {
+    let f = frames(k.skeleton, poses)
+    let lean = math.Quat.from_rotation_x(angle)
+    poses[k.body.root].turn = lean.mul(poses[k.body.root].turn)
+    // Legs and arms hang on the trunk, and keep their turn.
+    for i in [k.body.legs[0][0], k.body.legs[1][0], k.body.arms[0][0], k.body.arms[1][0]] {
+        let above = f.turns[k.skeleton.parents[i].to_u64()]
+        poses[i].turn = above.conjugate().mul(lean.conjugate()).mul(above).mul(poses[i].turn).normalize_or_identity()
+    }
+}
+
+/// Two bones and what they carry: a leg from the hip to the foot, or an arm from the shoulder to the hand.
+@derive(Copy) priv struct Limb { upper: u64, lower: u64, end: u64 }
+
+/// How a limb goes: where its end is and how it is turned, and `side`, where the knee or the elbow points, as far as `much`
+/// tells.
+@derive(Copy) priv struct Aim { to: math.Vec3, turn: math.Quat, side: math.Vec3, much: f32 }
+
+/// The height of a knee or an elbow that rests on the ground, and of a hand.
+priv const KNEE: f32 = 0.07
+priv const PALM: f32 = 0.04
+
+/// Turns a bone so that `along` points to `to`, and `out` as near to `side` as it can. Both are beside the bone.
+priv fn point(turn: math.Quat, along: math.Vec3, out: math.Vec3, to: math.Vec3, side: math.Vec3) -> math.Quat {
+    let q = math.Quat.from_rotation_arc(turn.mul_vec3(along), to).mul(turn)
+    let now = q.mul_vec3(out)
+    math.Quat.from_axis_angle(to, std.f32.atan2(to.dot(now.cross(side)), now.dot(side) - now.dot(to) * side.dot(to))).mul(q)
+}
+
+/// Bends a limb so that its end gets to where `aim` tells, with the joint between its bones above the ground. `out` is
+/// where that joint points when the figure is at rest.
+priv fn Limb.bend(l: Limb, k: Kind, rest: Frames, f: Frames, mut poses: Vec<ichor.scene.Pose>, out: math.Vec3, aim: Aim) {
+    let from_ = f.at[l.upper]
+    let upper = poses[l.lower].at.length()
+    let lower = poses[l.end].at.length()
+    let way = aim.to.sub(from_)
+    let far = std.f32.clamp(way.length(), (upper - lower).abs() + 0.1, (upper + lower) * (0.9995 - 0.02 * aim.much))
+    let dir = way.normalize_or_zero()
+    let along = (upper * upper - lower * lower + far * far) / (2.0 * far)
+    let off = std.f32.sqrt(std.f32.max(upper * upper - along * along, 0.0))
+    let out_upper = rest.turns[l.upper].conjugate().mul_vec3(out)
+    let side = f.turns[l.upper].mul_vec3(out_upper).lerp(aim.side, aim.much)
+    side = side.sub(dir.scale(side.dot(dir))).normalize_or_zero()
+    let up = math.Vec3.Y.sub(dir.scale(dir.y))
+    let lift = off * up.length()
+    let low = KNEE - from_.y - dir.y * along
+    if lift > 1.0e-3 && side.y * off < low {
+        // Of the places around the limb that are just high enough, the joint takes the one nearer to where it should go.
+        let high = std.f32.min(low / lift, 1.0)
+        let level = dir.cross(up).normalize_or_zero()
+        let across = std.f32.sqrt(1.0 - high * high)
+        side = up.normalize_or_zero().scale(high).add(level.scale(if aim.side.dot(level) < 0.0 { -across } else { across }))
+    }
+    let joint = from_.add(dir.scale(along)).add(side.scale(off))
+    let end = from_.add(dir.scale(far))
+    let upper_turn = point(f.turns[l.upper], poses[l.lower].at.normalize_or_zero(), out_upper, joint.sub(from_).normalize_or_zero(), side)
+    let lower_turn = point(f.turns[l.lower], poses[l.end].at.normalize_or_zero(), rest.turns[l.lower].conjugate().mul_vec3(out), end.sub(joint).normalize_or_zero(), side)
+    let above = f.turns[k.skeleton.parents[l.upper].to_u64()]
+    poses[l.upper].turn = above.conjugate().mul(upper_turn).normalize_or_identity()
+    poses[l.lower].turn = upper_turn.conjugate().mul(lower_turn).normalize_or_identity()
+    poses[l.end].turn = lower_turn.conjugate().mul(aim.turn).normalize_or_identity()
+}
+
+/// Joins the pose on the ground with `poses`, which crouches. Hands press on the ground while the trunk comes up and the
+/// feet come near, and then the hips go over the feet.
+fn Actor.come_up(a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>) {
+    let t = a.up
+    if t >= TO_CROUCH { return }
+    let b = k.body
+    let low = frames(k.skeleton, a.lying)
+    let high = frames(k.skeleton, poses)
+    let rest = frames(k.skeleton, k.skeleton.rest)
+    let on_back = on_back(k, low.turns[b.spine2])
+    let trunk = if on_back { soft(t / 1.15) } else { soft((t - 0.1) / 1.3) }
+    let hips = if on_back { soft((t - 0.6) / 0.95) } else { soft((t - 0.1) / 1.2) }
+    let root = a.lying[b.root].at.lerp(poses[b.root].at, hips)
+    ichor.scene.mix_poses(mut poses, a.lying, 1.0 - trunk)
+    poses[b.root].at = root
+    let f = frames(k.skeleton, poses)
+    let much = soft(t / 0.45) * (1.0 - soft((t - 1.2) / 0.55))
+    for s in 0..2 {
+        let left: f32 = if high.at[b.legs[s][0]].x > 0.0 { 1.0 } else { -1.0 }
+        let leg = Limb { upper: b.legs[s][0], lower: b.legs[s][1], end: b.legs[s][2] }
+        // One foot goes first.
+        let begins = (if on_back { 0.1 } else { 0.35 }) + s.to_f32() * 0.22
+        let x = soft((t - begins) / 0.85)
+        let foot = low.at[leg.end].lerp(high.at[leg.end], x)
+        foot.y += 0.07 * std.f32.sin(std.f32.PI * x)
+        let knee = if on_back { math.Vec3.new(0.25 * left, 1.0, 0.5) } else { math.Vec3.new(0.7 * left, 0.0, 1.0) }
+        leg.bend(k, rest, f, mut poses, math.Vec3.Z, Aim { to: foot, turn: low.turns[leg.end].slerp(high.turns[leg.end], x), side: knee.normalize_or_zero(), much })
+
+        let arm = Limb { upper: b.arms[s][0], lower: b.arms[s][1], end: b.arms[s][2] }
+        let press = 1.0 - soft((t - 0.55) / 0.75)
+        let hand = f.at[arm.end].lerp(low.at[arm.end], press)
+        hand.y = std.f32.max(hand.y, std.f32.min(PALM, low.at[arm.end].y))
+        let straight = rest.at[arm.lower].sub(rest.at[arm.upper]).normalize_or_zero()
+        let fore = rest.at[arm.end].sub(rest.at[arm.lower]).normalize_or_zero()
+        let elbow = straight.scale(straight.dot(fore)).sub(fore).normalize_or_zero()
+        let out = math.Vec3.new(0.6 * left, 0.4, -0.7).normalize_or_zero()
+        arm.bend(k, rest, f, mut poses, elbow, Aim { to: hand, turn: f.turns[arm.end].slerp(low.turns[arm.end], press), side: out, much: much * press })
+    }
+}

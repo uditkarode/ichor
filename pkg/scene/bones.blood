@@ -17,6 +17,9 @@ priv const CLIP_RATE: f32 = 30.0
     pub scale: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
 }
 
+/// Where a bone is in the world, or in the space of its figure.
+@derive(Copy) pub struct Place { pub at: math.Vec3, pub turn: math.Quat }
+
 pub struct Skeleton {
     pub names: Vec<str> = []
     /// A parent comes before its children.
@@ -89,6 +92,19 @@ pub fn Skeleton.places(s: Skeleton, poses: [Pose]) -> Vec<math.Transform> {
     for i in 0..poses.len() {
         let own = poses[i].transform()
         out.push(if s.parents[i] == NO_BONE { own } else { out[s.parents[i].to_u64()].mul(own) })
+    }
+    out
+}
+
+/// Place and turn of each bone in the space of the figure, for bones that keep their size.
+pub fn Skeleton.bones(s: Skeleton, poses: [Pose]) -> Vec<Place> {
+    let out: Vec<Place> = Vec.with_capacity(poses.len())
+    for i in 0..poses.len() {
+        let own = poses[i]
+        out.push(if s.parents[i] == NO_BONE { Place { at: own.at, turn: own.turn } } else {
+            let p = out[s.parents[i].to_u64()]
+            Place { at: p.at.add(p.turn.mul_vec3(own.at)), turn: p.turn.mul(own.turn) }
+        })
     }
     out
 }

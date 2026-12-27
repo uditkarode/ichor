@@ -89,7 +89,7 @@ fn Session.watch(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor
     s.put_state(mut j)
 }
 
-priv fn ball_at(speed: f32) -> Vec<ichor.motion.Seen> { [ichor.motion.Seen { index: 3, name: "ball", at: math.Vec3.ZERO, speed, awake: true }] }
+priv fn ball_at(speed: f32) -> Vec<ichor.motion.Seen> { [ichor.motion.Seen { index: 3, name: "ball", mass: 4.0, at: math.Vec3.ZERO, speed, awake: true }] }
 
 test "a thing starts at once and stops when it has been still for a while" {
     let known: Map<u64, Watched> = Map.new()

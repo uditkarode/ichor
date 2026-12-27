@@ -1,0 +1,251 @@
+/// Someone who walks through the world: a capsule that floats on a spring above the ground, so that steps and curbs go by
+/// smoothly. It has no body in the world of things: queries tell what is around it, and it pushes the bodies in its way.
+///
+/// After the geometric mover of Box2D: https://box2d.org/documentation/md_character.html
+namespace ichor.motion
+
+pub struct Pawn {
+    /// Where the feet are.
+    pub at: math.Vec3
+    pub velocity: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub on_ground: bool = false
+    /// Meters a second at which the feet came down in the last step, or 0.
+    pub landed: f32 = 0.0
+    /// What is at the sides, without the ground.
+    pub touches: Vec<Touch> = []
+    /// The body that the feet are on.
+    pub stands_on: Option<u64> = .None
+    /// How fast the spring lifts the capsule.
+    pub lift: f32 = 0.0
+    /// The last place with ground, for those who fall out of the world.
+    priv safe: math.Vec3
+}
+
+/// Something at the side of a pawn.
+@derive(Copy) pub struct Touch {
+    /// A thing that can move, by its index, or someone, by the number that they have in `Motion.outline`.
+    pub body: Option<u64>
+    pub person: Option<u64>
+    /// What it is made of, as given to `Motion.new`.
+    pub kind: u8
+    /// The way out of it.
+    pub normal: math.Vec3
+}
+
+/// What a pawn meets, with what is needed to push it.
+priv struct Met { shape: bbox3d.ShapeId, plane: bbox3d.CollisionPlane, point: bbox3d.Vec3, material: i32, scenery: bool }
+
+pub const PAWN_HEIGHT: f32 = 1.75
+priv const RADIUS: f32 = 0.24
+/// The highest step that needs no jump. The capsule begins above it.
+priv const STEP: f32 = 0.36
+priv const LOWEST: f32 = 0.04
+/// The part of the capsule that feels for the ground.
+priv const SOLE: f32 = 0.1
+/// How far down the ground can fall away under someone who walks.
+priv const FOLLOW: f32 = 0.34
+/// The least y of a normal that feet hold on to: a slope of 50 degrees.
+priv const STEEP: f32 = 0.643
+priv const SPRING: f32 = 4.5
+priv const DAMPING: f32 = 0.95
+priv const GRAVITY: f32 = 9.81
+priv const MASS: f32 = 75.0
+/// Meters a second for each second, on the ground and in the air.
+priv const GRIP: f32 = 11.0
+priv const AIR_GRIP: f32 = 2.5
+/// The force of someone who leans on a thing, in newtons, and what a meter a second of speed adds to it.
+priv const LEAN: f32 = 280.0
+priv const RUSH: f32 = 260.0
+/// A leg swings faster than its body moves, by this part. What weighs more than a leg takes less of that.
+priv const SWING: f32 = 0.9
+priv const LEG: f32 = 8.0
+/// The heights at which legs and hips push a thing.
+priv const PUSH_LOW: f32 = 0.12
+priv const PUSH_HIGH: f32 = 0.55
+/// Half a meter up.
+pub const JUMP: f32 = 3.2
+
+pub fn Pawn.new(at: math.Vec3) -> Pawn { Pawn { at, safe: at } }
+
+/// Puts it somewhere at rest.
+pub fn Pawn.put(mut p: Pawn, at: math.Vec3) { p = Pawn.new(at) }
+
+fn from3(v: bbox3d.Vec3) -> math.Vec3 { math.Vec3.new(v.x, v.y, v.z) }
+
+priv fn capsule(from_: f32) -> bbox3d.Capsule {
+    bbox3d.Capsule { center1: bbox3d.Vec3 { x: 0.0, y: from_ + RADIUS, z: 0.0 }, center2: bbox3d.Vec3 { x: 0.0, y: PAWN_HEIGHT - RADIUS, z: 0.0 }, radius: RADIUS }
+}
+
+/// What the capsule at `at` touches. Only what moves is met as low as the feet, since steps are for the spring.
+priv fn meet(m: Motion, at: math.Vec3) -> Vec<Met> fails { bbox3d.WorldError } {
+    let out: Vec<Met> = []
+    for (from_, mask) in [(STEP, SCENERY), (LOWEST, LOOSE | DOLL | PERSON)] {
+        m.world.collide_mover(pos(at), capsule(from_), bbox3d.QueryFilter { mask_bits: mask }, { shape, planes =>
+            for x in planes { out.push(Met { shape, plane: bbox3d.CollisionPlane { plane: x.plane }, point: x.point, material: x.material_index, scenery: mask == SCENERY }) }
+            true
+        })?
+    }
+    for k in 0..out.len() {
+        let n = out[k].plane.plane.normal
+        let flat = std.f32.sqrt(n.x * n.x + n.z * n.z)
+        // The round bottom would climb what is too steep to stand on.
+        if out[k].scenery && n.y > 0.02 && n.y < STEEP && flat > 0.1 {
+            out[k].plane.plane = bbox3d.Plane { normal: bbox3d.Vec3 { x: n.x / flat, y: 0.0, z: n.z / flat }, offset: out[k].plane.plane.offset / flat }
+        }
+    }
+    out
+}
+
+/// Moves the pawn on by `seconds`. `goal` is how fast it should go over the ground, and `jump` how fast it should leave it.
+pub fn Motion.walk(mut m: Motion, mut p: Pawn, goal: math.Vec3, jump: f32, seconds: f32) fails { MotionError } {
+    if seconds > 0.0 { try { go(mut m, mut p, goal, jump, std.f32.min(seconds, 1.0 / 30.0))? } catch { e => fail told(e) } }
+}
+
+priv fn go(mut m: Motion, mut p: Pawn, goal: math.Vec3, jump: f32, dt: f32) fails { bbox3d.WorldError } {
+    let v = p.velocity
+    let more = math.Vec3.new(goal.x - v.x, 0.0, goal.z - v.z)
+    let most = (if p.on_ground { GRIP } else { AIR_GRIP }) * dt
+    // In the air the speed stays when nobody steers.
+    if p.on_ground || goal.length_sq() > 0.0 { v = v.add(if more.length() > most { more.normalize_or_zero().scale(most) } else { more }) }
+    if p.on_ground {
+        v.y = 0.0
+        if jump > 0.0 {
+            v.y = jump
+            p.on_ground = false
+        }
+    }
+    p.landed = 0.0
+    p.ground(mut m, mut v, dt)?
+    if !p.on_ground { v.y -= GRAVITY * dt }
+
+    let met = meet(m, p.at)?
+    for x in met { push(mut m, p.at, x, mut v, dt)? }
+    let to = p.at.add(v.scale(dt)).add(math.Vec3.new(0.0, p.lift * dt, 0.0))
+    let planes: Vec<bbox3d.CollisionPlane> = []
+    for round in 0..5 {
+        if round > 0 { met = meet(m, p.at)? }
+        planes.clear()
+        for x in met { planes.push(yielding(m, p.at, x, dt)?) }
+        let way = bbox3d.solve_planes(mut planes, vec3(to.sub(p.at))).delta
+        let part = std.f32.min(
+            m.world.cast_mover(pos(p.at), capsule(STEP), way, bbox3d.QueryFilter { mask_bits: SCENERY }, { _ => true })?
+            m.world.cast_mover(pos(p.at), capsule(LOWEST), way, bbox3d.QueryFilter { mask_bits: PERSON }, { _ => true })?
+        )
+        let gone = from3(way).scale(part)
+        p.at = p.at.add(gone)
+        if gone.length() < 0.001 { break }
+    }
+    p.velocity = from3(bbox3d.clip_vector(planes, vec3(v)))
+    p.touches = touches_of(m, met, planes)?
+    if p.on_ground { p.safe = p.at }
+    if p.at.y < LOST_BELOW || p.at.y < p.safe.y - 40.0 { p.put(p.safe.add(math.Vec3.new(0.0, 0.1, 0.0))) }
+}
+
+/// What holds the feet: how far they are above it, and where on which shape.
+@derive(Copy) priv struct Under { above: f32, shape: bbox3d.ShapeId, point: bbox3d.Pos }
+
+/// The ground below feet at `at`, up to `follow` below them.
+priv fn under(m: Motion, at: math.Vec3, follow: f32) -> Option<Under> fails { bbox3d.WorldError } {
+    let high = STEP + RADIUS
+    let from_ = pos(at.add(math.Vec3.new(0.0, high, 0.0)))
+    let filter = bbox3d.QueryFilter { mask_bits: SCENERY | LOOSE }
+    // A ball does not fall into gaps between stones. Where it meets the edge of a step, a thin ray tells what is below.
+    let reach = high - SOLE + follow
+    let best: Option<bbox3d.RayHit> = .None
+    let _ = m.world.cast_shape(from_, bbox3d.ShapeProxy.new([bbox3d.Vec3 {}], SOLE), bbox3d.Vec3 { x: 0.0, y: -reach, z: 0.0 }, filter, { hit =>
+        if hit.fraction == 0.0 { -1.0 } else {
+            best = Option.Some(hit)
+            hit.fraction
+        }
+    })?
+    if best is .Some(hit) { if hit.normal.y >= STEEP { return .Some(Under { above: hit.fraction * reach + SOLE - high, shape: hit.shape, point: hit.point }) } }
+    let long = high + follow
+    let .Some(hit) = m.world.cast_ray_closest(from_, bbox3d.Vec3 { x: 0.0, y: -long, z: 0.0 }, filter)? else { return .None }
+    if hit.normal.y >= STEEP { .Some(Under { above: hit.fraction * long - high, shape: hit.shape, point: hit.point }) } else { .None }
+}
+
+/// Finds the ground, and lets the spring bring the feet to it.
+priv fn Pawn.ground(mut p: Pawn, mut m: Motion, mut v: math.Vec3, dt: f32) fails { bbox3d.WorldError } {
+    // Someone who goes up has just jumped.
+    let found = if v.y > 0.01 { Option<Under>.None } else { under(m, p.at, if p.on_ground { FOLLOW } else { 0.0 })? }
+    let .Some(u) = found else {
+        p.on_ground = false
+        p.stands_on = .None
+        p.lift = 0.0
+        return
+    }
+    if !p.on_ground {
+        p.landed = -v.y
+        p.lift = v.y
+    }
+    p.on_ground = true
+    v.y = 0.0
+    let w = std.f32.TAU * SPRING
+    p.lift = (p.lift - w * w * dt * u.above) / (1.0 + 2.0 * DAMPING * w * dt + w * w * dt * dt)
+    let body = m.world.shape_body(u.shape)?
+    let index = m.world.shape_user_data(u.shape)?
+    p.stands_on = if index > 0 { .Some(index - 1) } else { .None }
+    if index > 0 && m.world.is_body_awake(body)? { m.world.apply_linear_impulse(body, bbox3d.Vec3 { x: 0.0, y: -MASS * GRAVITY * dt, z: 0.0 }, u.point, false)? }
+}
+
+/// Where a hand or a leg gets hold of a body that the pawn meets, and how fast the body moves there. None of what does not
+/// give way.
+priv fn hold(m: Motion, at: math.Vec3, x: Met) -> Option<(bbox3d.BodyId, math.Vec3, math.Vec3)> fails { bbox3d.WorldError } {
+    // Whoever comes from above stands on it.
+    if x.scenery || x.plane.plane.normal.y > STEEP { return .None }
+    let id = m.world.shape_body(x.shape)?
+    if m.world.body_type(id)? != .Dynamic { return .None }
+    let point = from3(x.point).add(at)
+    // A foot meets low things at their middle.
+    let middle = m.world.body_world_center(id)?.to_vec3().y
+    point.y = std.f32.clamp(std.f32.min(point.y, middle), at.y + PUSH_LOW, at.y + PUSH_HIGH)
+    .Some((id, point, from3(m.world.world_point_velocity(id, pos(point))?)))
+}
+
+/// Lets the pawn and a body share their speed, as far as a person is strong enough for that. Light things fly ahead as from
+/// a kick.
+priv fn push(mut m: Motion, at: math.Vec3, x: Met, mut v: math.Vec3, dt: f32) fails { bbox3d.WorldError } {
+    let .Some((id, point, before)) = hold(m, at, x)? else { return }
+    let out = x.plane.plane.normal
+    let n = math.Vec3.new(out.x, 0.0, out.z).normalize_or_zero()
+    let closing = -v.sub(before).dot(n)
+    if closing <= 0.0 { return }
+    let arm = point.sub(from3(m.world.body_world_center(id)?.to_vec3()))
+    let spin = from3(m.world.body_world_inverse_inertia(id)?.mul_vec(vec3(arm.cross(n)))).cross(arm).dot(n)
+    let kick = closing * (1.0 + SWING * LEG / (LEG + 1.0 / m.world.body_inverse_mass(id)?))
+    let share = kick / (1.0 / MASS + m.world.body_inverse_mass(id)? + std.f32.max(spin, 0.0))
+    let hard = std.f32.min(share, (LEAN + RUSH * closing) * dt)
+    m.world.apply_linear_impulse(id, vec3(n.scale(-hard)), pos(point), true)?
+    v = v.add(n.scale(hard / MASS))
+    let left = -v.sub(from3(m.world.world_point_velocity(id, pos(point))?)).dot(n)
+    if left > 0.0 { v = v.add(n.scale(left)) }
+}
+
+/// The plane of what the pawn meets. That of a body goes along with it.
+priv fn yielding(m: Motion, at: math.Vec3, x: Met, dt: f32) -> bbox3d.CollisionPlane fails { bbox3d.WorldError } {
+    let out = x.plane
+    if hold(m, at, x)? is .Some((_, _, speed)) {
+        out.clip_velocity = false
+        out.plane.offset += std.f32.min(speed.dot(from3(out.plane.normal)), 0.0) * dt
+    }
+    out
+}
+
+priv fn touches_of(m: Motion, met: [Met], planes: [bbox3d.CollisionPlane]) -> Vec<Touch> fails { bbox3d.WorldError } {
+    let out: Vec<Touch> = []
+    for k in 0..met.len() {
+        let n = from3(met[k].plane.plane.normal)
+        if n.y.abs() > 0.8 || k >= planes.len() || planes[k].push == 0.0 { continue }
+        let data = m.world.shape_user_data(met[k].shape)?
+        let kind = if met[k].scenery { m.world.shape_materials(met[k].shape)?[met[k].material.to_u64()].user_material_id } else { m.world.shape_material(met[k].shape)?.user_material_id }
+        let person = data >= FIRST_PERSON
+        let t = Touch {
+            body: if data > 0 && !person { .Some(data - 1) } else { .None }
+            person: if person { .Some(data - FIRST_PERSON) } else { .None }
+            kind: kind.to_u8()
+            normal: n
+        }
+        if !out.any(|o| o.body == t.body && o.person == t.person && o.kind == t.kind && o.normal.dot(t.normal) > 0.9) { out.push(t) }
+    }
+    out
+}

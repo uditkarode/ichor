@@ -1,0 +1,246 @@
+/// People who fall: a rigid body for each main bone, and joints that bend as far as those of a person.
+///
+/// A body has the frame of its bone, so its place is that of the bone.
+namespace ichor.motion
+
+/// How a limb hangs on another. Angles are in radians.
+@derive(Copy) priv enum Joint {
+    /// The limb leans up to `cone` from a middle, which is the way it points at rest, turned by `middle` in the space of the
+    /// figure. It twists by up to `twist` both ways.
+    Ball { middle: math.Quat, cone: f32, twist: f32 }
+    /// The limb bends around `axis`, a direction beside the bone above, from `low` to `high`.
+    Hinge { axis: math.Vec3, low: f32, high: f32 }
+}
+
+priv struct Limb {
+    bone: u64
+    /// The limb that it hangs on, by its place in the list, and where.
+    on: Option<u64>
+    /// The joint is where this bone begins.
+    at: u64
+    joint: Joint
+    /// Newton meters that hold the joint back, as muscles and skin do.
+    stiff: f32
+    /// Beside the bone.
+    shape: bbox3d.Capsule
+    /// The way that the limb points, beside its bone and beside the one above.
+    way: math.Vec3
+    way_above: math.Vec3
+    /// The turn of the bone at rest, in the space of the figure.
+    rest: math.Quat
+}
+
+/// How to make a doll of the people with one skeleton.
+pub struct DollPlan { limbs: Vec<Limb> }
+
+pub struct Doll { pub who: u64, ids: Vec<bbox3d.BodyId>, bones: Vec<u64> }
+
+/// Kilograms of a cubic meter of a person.
+priv const FLESH: f32 = 900.0
+/// Limbs do not leave faster than this when a pose jumps, in meters and radians a second.
+priv const FASTEST: f32 = 12.0
+priv const FASTEST_TURN: f32 = 18.0
+/// Numbers of people begin here where shapes tell whom they belong to, after those of all things.
+const FIRST_PERSON: u64 = 0x1_0000_0000
+
+fn quat_of(q: math.Quat) -> bbox3d.Quat { bbox3d.Quat.new(q.x, q.y, q.z, q.w).normalize() }
+priv fn turn_of(q: bbox3d.Quat) -> math.Quat { math.Quat.from_xyzw(q.v.x, q.v.y, q.v.z, q.s) }
+
+/// A frame whose z axis is `z` and whose x axis is as near to `x` as it can be.
+priv fn frame_along(z: math.Vec3, x: math.Vec3) -> math.Quat {
+    let side = x.sub(z.scale(x.dot(z))).normalize_or_zero()
+    let up = z.cross(side)
+    turn_of(bbox3d.Quat.from_matrix(bbox3d.Matrix3 { cx: vec3(side), cy: vec3(up), cz: vec3(z) }))
+}
+
+priv fn index_of(s: ichor.scene.Skeleton, name: str) -> u64 {
+    for i in 0..s.names.len() { if s.names[i] == name { return i } }
+    0
+}
+
+priv fn spot(s: ichor.scene.Skeleton, places: [ichor.scene.Place], bone: str) -> math.Vec3 { places[index_of(s, bone)].at }
+priv fn ball(middle: math.Quat, cone: f32, twist: f32) -> Joint { .Ball { middle, cone, twist } }
+/// A turn that lets the trunk lean forward.
+priv fn bow(angle: f32) -> math.Quat { math.Quat.from_rotation_x(angle) }
+
+/// A plan for a skeleton with the names of a Biped.
+pub fn DollPlan.new(s: ichor.scene.Skeleton) -> DollPlan {
+    let places = s.bones(s.rest)
+    let out = DollPlan { limbs: [] }
+    let width = spot(s, places, "L Thigh").distance(spot(s, places, "R Thigh")) * 0.4
+    let hips = spot(s, places, "Pelvis")
+    let side = math.Vec3.X.scale(width)
+    let up = math.Vec3.Y.scale(0.03)
+    let rest = math.Quat.IDENTITY
+    out.add(s, places, "Pelvis", .None, "Pelvis", ball(rest, 0.0, 0.0), 0.0, hips.sub(side).add(up), hips.add(side).add(up), 0.112)
+    let belly = spot(s, places, "Spine1").lerp(spot(s, places, "Spine2"), 0.2)
+    out.add(s, places, "Spine1", .Some(0), "Spine", ball(bow(0.2), 0.5, 0.35), 7.0, belly.sub(side.scale(0.8)), belly.add(side.scale(0.8)), 0.105)
+    let chest = spot(s, places, "Spine2").lerp(spot(s, places, "Neck"), 0.35)
+    out.add(s, places, "Spine2", .Some(1), "Spine2", ball(bow(0.15), 0.4, 0.35), 7.0, chest.sub(side.scale(1.25)), chest.add(side.scale(1.25)), 0.118)
+    let head = spot(s, places, "Head")
+    out.add(s, places, "Head", .Some(2), "Head", ball(bow(0.1), 0.65, 0.9), 2.5, head.add(math.Vec3.new(0.0, 0.05, 0.02)), head.add(math.Vec3.new(0.0, 0.12, 0.03)), 0.09)
+    for (mark, out_) in [("L", 1.0f32), ("R", -1.0f32)] {
+        let shoulder = spot(s, places, "$mark UpperArm")
+        let elbow = spot(s, places, "$mark Forearm")
+        let hand = spot(s, places, "$mark Hand")
+        let arm = elbow.sub(shoulder).normalize_or_zero()
+        let fore = hand.sub(elbow).normalize_or_zero()
+        let upper = out.limbs.len()
+        // Between an arm that hangs, one that reaches ahead, and one that points to the side.
+        let open = math.Vec3.new(0.75 * out_, -0.35, 0.55).normalize_or_zero()
+        out.add(s, places, "$mark UpperArm", .Some(2), "$mark UpperArm", ball(math.Quat.from_rotation_arc(arm, open), 1.5, 1.4), 2.0, shoulder.add(arm.scale(0.03)), elbow, 0.044)
+        out.add(s, places, "$mark Forearm", .Some(upper), "$mark Forearm", .Hinge { axis: arm.cross(fore).normalize_or_zero(), low: 0.05, high: 2.5 }, 1.2, elbow, hand.add(fore.scale(0.09)), 0.038)
+    }
+    for mark in ["L", "R"] {
+        let hip = spot(s, places, "$mark Thigh")
+        let knee = spot(s, places, "$mark Calf")
+        let ankle = spot(s, places, "$mark Foot")
+        let toe = spot(s, places, "$mark Toe0")
+        let thigh = out.limbs.len()
+        let down = knee.sub(hip).normalize_or_zero()
+        let heel = math.Vec3.new(ankle.x, toe.y + 0.045, ankle.z - 0.03)
+        out.add(s, places, "$mark Thigh", .Some(0), "$mark Thigh", ball(math.Quat.from_rotation_x(-0.75), 1.15, 0.7), 4.0, hip.add(down.scale(0.06)), knee, 0.066)
+        out.add(s, places, "$mark Calf", .Some(thigh), "$mark Calf", .Hinge { axis: math.Vec3.X, low: 0.0, high: 2.4 }, 2.0, knee, ankle, 0.05)
+        out.add(s, places, "$mark Foot", .Some(thigh + 1), "$mark Foot", ball(rest, 0.55, 0.35), 2.0, heel, toe.add(math.Vec3.new(0.0, 0.04, 0.03)), 0.04)
+    }
+    out
+}
+
+/// A point of the world, seen from a bone.
+priv fn beside(bone: ichor.scene.Place, p: math.Vec3) -> math.Vec3 { bone.turn.conjugate().mul_vec3(p.sub(bone.at)) }
+
+/// A limb whose capsule goes from `a` to `b` in the space of the figure at rest.
+priv fn DollPlan.add(mut p: DollPlan, s: ichor.scene.Skeleton, places: [ichor.scene.Place], bone: str, on: Option<u64>, joint_at: str, joint: Joint, stiff: f32, a: math.Vec3, b: math.Vec3, radius: f32) {
+    let i = index_of(s, bone)
+    let own = places[i]
+    let at = index_of(s, joint_at)
+    // Trunk and head point up, and all other limbs along their capsules.
+    let way = if bone.contains(" ") { b.sub(a).normalize_or_zero() } else { math.Vec3.Y }
+    let above = if on is .Some(k) { places[p.limbs[k].bone].turn } else { math.Quat.IDENTITY }
+    let bends = if joint is .Hinge { axis, low, high } { Joint.Hinge { axis: above.conjugate().mul_vec3(axis), low, high } } else { joint }
+    let way_above = if on is .Some(k) { p.limbs[k].way } else { math.Vec3.Y }
+    p.limbs.push(Limb {
+        bone: i, on, at, joint: bends, stiff, shape: bbox3d.Capsule { center1: vec3(beside(own, a)), center2: vec3(beside(own, b)), radius }
+        way: own.turn.conjugate().mul_vec3(way), way_above, rest: own.turn
+    })
+}
+
+/// Lets someone fall from the pose that all their bones are in. `before` is where the bones were `seconds` ago, which tells
+/// how fast they move, and `push` comes on top of that, in meters a second.
+pub fn Motion.fall(mut m: Motion, who: u64, plan: DollPlan, now: [ichor.scene.Place], before: [ichor.scene.Place], seconds: f32, push: math.Vec3) fails { MotionError } {
+    m.rise(who)?
+    try { drop(mut m, who, plan, now, before, seconds, push)? } catch { e => fail told(e) }
+}
+
+priv fn drop(mut m: Motion, who: u64, plan: DollPlan, now: [ichor.scene.Place], before: [ichor.scene.Place], seconds: f32, push: math.Vec3) fails { bbox3d.WorldError } {
+    let ids: Vec<bbox3d.BodyId> = []
+    let feet = now[plan.limbs[plan.limbs.len() - 1].bone].at.y
+    for l in plan.limbs {
+        let a = now[l.bone]
+        let b = before[l.bone]
+        let middle = from3(l.shape.center1.lerp(l.shape.center2, 0.5))
+        let velocity = math.Vec3.ZERO
+        let spin = math.Vec3.ZERO
+        if seconds > 0.0 {
+            velocity = a.at.add(a.turn.mul_vec3(middle)).sub(b.at.add(b.turn.mul_vec3(middle))).scale(1.0 / seconds)
+            let d = a.turn.mul(b.turn.conjugate())
+            spin = math.Vec3.new(d.x, d.y, d.z).scale((if d.w < 0.0 { -2.0 } else { 2.0 }) / seconds)
+        }
+        // A push at the chest takes the feet along less.
+        let high = std.f32.clamp((a.at.y - feet) / 1.2, 0.0, 1.0)
+        velocity = velocity.scale(std.f32.min(1.0, FASTEST / std.f32.max(velocity.length(), 0.001))).add(push.scale(0.45 + 0.65 * high))
+        spin = spin.scale(std.f32.min(1.0, FASTEST_TURN / std.f32.max(spin.length(), 0.001)))
+        let id = m.world.create_body(bbox3d.BodyDef { body_type: .Dynamic, position: pos(a.at), rotation: quat_of(a.turn), linear_damping: 0.05, angular_damping: 0.4 })?
+        let _ = m.world.create_capsule(id, bbox3d.ShapeDef {
+            density: FLESH, filter: bbox3d.Filter { category_bits: DOLL, mask_bits: SCENERY | LOOSE | DOLL }, material: bbox3d.SurfaceMaterial { friction: 0.7 }, user_data: FIRST_PERSON + who
+        }, l.shape)?
+        m.world.set_linear_velocity(id, vec3(velocity))?
+        m.world.set_angular_velocity(id, vec3(spin))?
+        ids.push(id)
+    }
+    for k in 0..plan.limbs.len() {
+        let l = plan.limbs[k]
+        let .Some(on) = l.on else { continue }
+        let above = now[plan.limbs[on].bone]
+        let own = now[l.bone]
+        let to = now[l.at].at
+        let base = bbox3d.JointDef {
+            body_a: ids[on], body_b: ids[k]
+            local_frame_a: bbox3d.Transform { p: vec3(beside(above, to)) }, local_frame_b: bbox3d.Transform { p: vec3(beside(own, to)) }
+        }
+        match l.joint {
+            .Ball { middle, cone, twist } => {
+                let way = l.rest.mul_vec3(l.way)
+                let frame = frame_along(way, if way.z.abs() < 0.9 { math.Vec3.Z } else { math.Vec3.X })
+                let a = plan.limbs[on].rest.conjugate().mul(middle).mul(frame)
+                let b = l.rest.conjugate().mul(frame)
+                base.local_frame_a.q = quat_of(a)
+                base.local_frame_b.q = quat_of(b)
+                // Someone may already bend farther than a doll should.
+                let off = above.turn.mul(a).conjugate().mul(own.turn.mul(b)).canon()
+                let lean = std.f32.acos(std.f32.clamp(off.mul_vec3(math.Vec3.Z).z, -1.0, 1.0))
+                let turned = wrap(2.0 * std.f32.atan2(off.z, off.w))
+                let _ = m.world.create_spherical_joint(bbox3d.SphericalJointDef {
+                    base, enable_cone_limit: true, cone_angle: std.f32.min(std.f32.max(cone, lean + 0.03), 1.55)
+                    enable_twist_limit: true, lower_twist_angle: std.f32.min(-twist, turned - 0.03), upper_twist_angle: std.f32.max(twist, turned + 0.03)
+                    enable_motor: true, max_motor_torque: l.stiff
+                })?
+            }
+            .Hinge { axis, low, high } => {
+                let upper = above.turn.mul_vec3(l.way_above)
+                let lower = own.turn.mul_vec3(l.way)
+                let around = above.turn.mul_vec3(axis)
+                around = around.sub(upper.scale(around.dot(upper))).normalize_or_zero()
+                let across = upper.cross(lower)
+                // A bent limb tells its own axis.
+                if across.length() > 0.25 && across.dot(around) > 0.0 { around = across.normalize_or_zero() }
+                let bent = std.f32.atan2(across.dot(around), upper.dot(lower))
+                let straight = lower.sub(around.scale(lower.dot(around))).normalize_or_zero()
+                let a = above.turn.conjugate().mul(frame_along(around, upper))
+                let b = own.turn.conjugate().mul(frame_along(around, straight))
+                base.local_frame_a.q = quat_of(a)
+                base.local_frame_b.q = quat_of(b)
+                let _ = m.world.create_revolute_joint(bbox3d.RevoluteJointDef {
+                    base, enable_limit: true, lower_angle: std.f32.min(low, bent - 0.02), upper_angle: std.f32.max(high, bent + 0.02)
+                    enable_motor: true, max_motor_torque: l.stiff
+                })?
+            }
+        }
+    }
+    m.dolls.push(Doll { who, ids: move ids, bones: [l.bone for l in plan.limbs] })
+}
+
+priv fn wrap(a: f32) -> f32 { a - std.f32.round(a / std.f32.TAU) * std.f32.TAU }
+
+/// Where the main bones are of someone who fell, by the index of the bone, and how fast they still move at most.
+pub fn Motion.fallen(m: Motion, who: u64) -> Option<(Vec<(u64, ichor.scene.Place)>, f32)> {
+    for d in m.dolls {
+        if d.who != who { continue }
+        let out: Vec<(u64, ichor.scene.Place)> = Vec.with_capacity(d.ids.len())
+        let fastest: f32 = 0.0
+        for k in 0..d.ids.len() {
+            let t = m.world.body_transform(d.ids[k]) ?? return .None
+            out.push((d.bones[k], ichor.scene.Place { at: math.Vec3.new(t.p.x, t.p.y, t.p.z), turn: turn_of(t.q) }))
+            fastest = std.f32.max(fastest, from3(m.world.body_linear_velocity(d.ids[k]) ?? bbox3d.Vec3 {}).length())
+        }
+        return .Some((move out, fastest))
+    }
+    .None
+}
+
+/// Changes the speed of someone who lies.
+pub fn Motion.shove(mut m: Motion, who: u64, push: math.Vec3) fails { MotionError } {
+    for d in m.dolls { if d.who == who { for id in d.ids {
+        try {
+            let v = m.world.body_linear_velocity(id)?
+            m.world.set_awake(id, true)?
+            m.world.set_linear_velocity(id, v.add(vec3(push)))?
+        } catch { e => fail told(e) }
+    } } }
+}
+
+/// Takes the bodies of someone who fell out of the world.
+pub fn Motion.rise(mut m: Motion, who: u64) fails { MotionError } {
+    for d in m.dolls { if d.who == who { for id in d.ids { try { m.world.destroy_body(id)? } catch { e => fail told(e) } } } }
+    m.dolls.retain({ d => d.who != who })
+}

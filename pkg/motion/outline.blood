@@ -1,0 +1,77 @@
+/// The outlines of people who stand, walk and sit: capsules that things bounce off, and that push things aside.
+namespace ichor.motion
+
+pub struct Outline { body: bbox3d.BodyId, shape: bbox3d.ShapeId, on: bool, sits: bool }
+
+priv const WAIST: f32 = 0.2
+/// Newton seconds of a thing that knock someone over, and meters a second that it needs at least.
+priv const HARD: f32 = 75.0
+priv const FAST: f32 = 2.5
+/// Meters around someone in which things that come near are looked at.
+priv const AROUND: f32 = 0.4
+
+priv fn outline_of(sits: bool) -> bbox3d.Capsule {
+    let (low, high): (f32, f32) = if sits { (0.62, 1.12) } else { (0.3, 1.5) }
+    bbox3d.Capsule { center1: bbox3d.Vec3 { x: 0.0, y: low, z: 0.0 }, center2: bbox3d.Vec3 { x: 0.0, y: high, z: 0.0 }, radius: WAIST }
+}
+
+/// Chairs and tables stay where they are around someone who sits.
+priv fn filter_of(sits: bool) -> bbox3d.Filter { bbox3d.Filter { category_bits: PERSON, mask_bits: if sits { PROP } else { LOOSE } } }
+
+/// Makes room for this many people. Nobody has an outline until `Motion.outline` says where they are.
+pub fn Motion.host(mut m: Motion, people: u64) fails { MotionError } {
+    try {
+        for who in 0..people {
+            let body = m.world.create_body(bbox3d.BodyDef { body_type: .Kinematic, is_enabled: false })?
+            let shape = m.world.create_capsule(body, bbox3d.ShapeDef { filter: filter_of(false), user_data: FIRST_PERSON + who }, outline_of(false))?
+            m.outlines.push(Outline { body, shape, on: false, sits: false })
+        }
+    } catch { e => fail told(e) }
+}
+
+/// Moves the outline of someone to where their feet are, in the next `seconds`. Without a place it goes away.
+pub fn Motion.outline(mut m: Motion, who: u64, at: Option<math.Vec3>, sits: bool, seconds: f32) fails { MotionError } { try { draw(mut m, who, at, sits, seconds)? } catch { e => fail told(e) } }
+
+priv fn draw(mut m: Motion, who: u64, at: Option<math.Vec3>, sits: bool, seconds: f32) fails { bbox3d.WorldError } {
+    let Outline { body, shape, on, sits: sat } = m.outlines[who]
+    let .Some(to) = at else {
+        if on { m.world.disable_body(body)? }
+        m.outlines[who].on = false
+        return
+    }
+    if sits != sat {
+        m.world.set_capsule(shape, outline_of(sits))?
+        m.world.set_filter(shape, filter_of(sits), true)?
+        m.outlines[who].sits = sits
+    }
+    let p = m.world.body_position(body)?
+    // A jump is not a movement that pushes things.
+    if !on || math.Vec3.new(p.x, p.y, p.z).distance(to) > 0.5 {
+        if !on { m.world.enable_body(body)? }
+        m.outlines[who].on = true
+        m.world.set_transform(body, pos(to), bbox3d.Quat.IDENTITY)?
+        m.world.set_linear_velocity(body, bbox3d.Vec3 {})?
+    } else if seconds > 0.0 { m.world.set_target_transform(body, bbox3d.WorldTransform { p: pos(to), q: bbox3d.Quat.IDENTITY }, seconds, true)? }
+}
+
+/// Whether a thing will hit someone hard within the next `seconds`.
+pub fn Motion.is_struck(m: Motion, who: u64, seconds: f32) -> bool fails { MotionError } { try { strikes(m, who, seconds)? } catch { e => fail told(e) } }
+
+priv fn strikes(m: Motion, who: u64, seconds: f32) -> bool fails { bbox3d.WorldError } {
+    let o = m.outlines[who]
+    if !o.on { return false }
+    let own = from3(m.world.body_linear_velocity(o.body)?)
+    let near = bbox3d.Capsule { radius: WAIST + AROUND, ..outline_of(o.sits) }
+    let found: Vec<(bbox3d.ShapeId, math.Vec3, f32)> = []
+    m.world.collide_mover(m.world.body_position(o.body)?, near, bbox3d.QueryFilter { mask_bits: LOOSE }, { shape, planes =>
+        for x in planes { found.push((shape, from3(x.plane.normal), AROUND - x.plane.offset)) }
+        true
+    })?
+    for (shape, toward, gap) in found {
+        let id = m.world.shape_body(shape)?
+        if !m.world.is_body_awake(id)? { continue }
+        let closing = from3(m.world.body_linear_velocity(id)?).sub(own).dot(toward)
+        if closing > FAST && closing * m.world.body_mass(id)? > HARD && gap < closing * seconds * 1.5 { return true }
+    }
+    false
+}

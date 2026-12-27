@@ -10,7 +10,18 @@ KERNEL(cache_trace) {
     if (x.t < 0.0f) return;
     float3 n = unpack_direction(x.n), t, b, ps[CACHE_BOUNCES], ns[CACHE_BOUNCES], white[CACHE_BOUNCES], sun[CACHE_BOUNCES], sunny[CACHE_BOUNCES], lamps[CACHE_BOUNCES];
     basis(n, t, b);
-    float3 dir = to_world(sample_cosine(random2(rng)), t, b, n), origin = offset_origin(x.p, unpack_direction(x.ng)), end = float3(0.0f);
+    float3 dir = to_world(sample_cosine(random2(rng)), t, b, n), ng = unpack_direction(x.ng), origin = offset_origin(x.p, ng), end = float3(0.0f);
+    // Half of the paths from what mirrors begin at what is seen in it.
+    if (random(rng) < 0.5f) {
+        Pane w = F.panes[pixel_index(F, at)];
+        if ((w.tag & 0xffffu) == (F.frame & 0xffffu)) {
+            origin = w.p;
+            dir = unpack_direction(w.dir);
+        } else if (pixel_roughness(x) < 0.3f) {
+            float3 to = reflect(normalize(float3(x.p) - F.camera_position), n);
+            if (dot(to, ng) > 0.0f) dir = to;
+        }
+    }
     int count = 0;
     for (int k = 0; k <= CACHE_BOUNCES; k++) {
         Hit h;

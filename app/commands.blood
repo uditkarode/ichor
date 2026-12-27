@@ -97,13 +97,19 @@ pub fn commands() -> Vec<Command> { [
     cmd("look", "turns the camera by degrees, or to face a point of the world", "look x=-14 y=1.2 z=12", [
         num("right", "degrees to the right"), num("up", "degrees up"), num("x", "of the point to face"), num("y", "of the point to face"), num("z", "of the point to face")
     ])
-    takes(cmd("press", "holds keys down for a while, as someone at the window would", "press w shift seconds=1.5", [num("seconds", "how long, 0.25 by default")]), needed(choice("keys", KEYS, "one or more of w a s d e q, and shift to run")), true)
+    takes(cmd("press", "holds keys down for a while, as someone at the window would", "press w shift seconds=1.5", [num("seconds", "how long, 0.25 by default")]), needed(choice("keys", KEYS, "one or more of w a s d e q, shift to run, space to jump, f to go from flying to walking and back, v to go from the player's eyes to the camera behind them and back, b to be the next one of the people")), true)
+    takes(cmd("walk", "puts the player on their feet below the camera, or lets the camera fly again, and tells where they are, whether they stand on the ground and what they touch. With to, x and z they walk there on their own. The keys of press move them", "walk to x=-14 z=12", [
+        num("on", "1 to walk, 0 to fly"), text("body", "the name or the index of one of the people, who becomes the player's body, or none"), choice("view", ["eyes", "behind"], "where the camera is, behind when a body is given")
+        num("x", "of the place to walk to"), num("z", "of the place to walk to"), num("run", "1 to run there")
+    ]), choice("to", ["to"], "before x= and z="), false)
     takes(cmd("throw", "throws a prop from the camera, or drops it at a point of the world", "throw crate speed=16 up=2", [
         num("speed", "meters a second along the view, 12 by default"), num("up", "meters a second upwards on top of it")
         num("x", "of the point to drop it at"), num("y", "of the point to drop it at"), num("z", "of the point to drop it at")
     ]), text("prop", "ball, steel or crate"), false)
-    cmd("things", "the loose things nearest to the camera: where they are and how fast they go", "things count=5", [num("count", "how many, 10 by default")])
-    takes(cmd("push", "changes the speed of a loose thing at once, in meters a second", "push 114 y=3 x=2", [num("x", "east"), num("y", "up"), num("z", "south")]), needed(num("index", "the thing's index, as things, pick and find tell it")), false)
+    cmd("things", "the loose things nearest to the camera: where they are, what they weigh and how fast they go", "things count=5", [num("count", "how many, 10 by default")])
+    takes(cmd("push", "changes the speed of a loose thing at once, in meters a second, or pushes someone so that they fall. They get up again after a while", "push 114 y=3 x=2", [
+        num("x", "east"), num("y", "up"), num("z", "south"), text("person", "the index or the name of someone to push, away from the camera without x, y and z")
+    ]), num("index", "the thing's index, as things, pick and find tell it"), false)
     cmd("people", "everyone, with where they are and what they do, and the names of all clips", "people", [])
     takes(cmd("person", "takes someone out of the crowd or off their chair and puts them somewhere, at first in front of the camera. After load and restart everyone is back where they began", "person 0 doing=phone", [
         num("x", "of the place where they stand"), num("y", "the height of the ground, found by itself when it is left out"), num("z", "of the place where they stand")
@@ -353,7 +359,7 @@ test "wrong commands are told apart" {
     let all = commands()
     let told: [(str, str); 7] = [
         ("dance", "there is no command \"dance\""), ("step count=4", "step does not take count"), ("step 5", "step does not take \"5\". Values need their name in front")
-        ("push", "push needs the thing's index, as things, pick and find tell it"), ("push lamp", "index needs a number, and \"lamp\" is none")
+        ("person", "person needs the person's index, as people tells it"), ("push lamp", "index needs a number, and \"lamp\" is none")
         ("shot view=blue", "view cannot be \"blue\""), ("save", "save needs file=, the file to write")
     ]
     for t in told {
