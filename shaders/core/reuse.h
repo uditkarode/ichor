@@ -146,7 +146,7 @@ float history_worth(FRAME, uint at, uint count) {
 
 // Whether a pixel gets new paths in this frame. Where the past is worth a lot, every other frame is enough.
 bool paths_are_due(FRAME, uint2 px, Pixel x, float2 motion) {
-    if (F.relight != 0u || F.tune0 == 1.0f || ((px.x + px.y + F.frame) & 1u) != 0u || pixel_roughness(x) < MIN_CONNECT_ROUGHNESS) return true;
+    if (F.relight != 0u || ((px.x + px.y + F.frame) & 1u) != 0u || pixel_roughness(x) < MIN_CONNECT_ROUGHNESS) return true;
     float2 p = pixel_before(F, px, motion);
     if (any(p < 0.0f) || any(p >= F.size)) return true;
     uint j = pixel_index(F, uint2(p));
