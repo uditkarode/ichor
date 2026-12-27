@@ -183,7 +183,7 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
             out.base_texture = use_texture(mut s, g, dir, p.diffuse_texture, true)
             out.specular_texture = use_texture(mut s, g, dir, p.specular_texture, true)
         }
-        if e.thin is .Some(x) { if x.factor > 0.0 { out.flags |= MATERIAL_FOLIAGE } }
+        if e.thin is .Some(x) { if x.factor > 0.0 { out.flags |= MATERIAL_CLOTH } }
         if e.strength is .Some(x) { out.emissive = out.emissive.scale(x.strength.to_f32()) }
         if e.coat is .Some(x) {
             out.coat = x.factor.to_f32()

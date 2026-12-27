@@ -13,7 +13,8 @@ KERNEL_LINE(find_lamps) {
     Brdf m = pixel_brdf(F, x, v);
     Leg leg;
     float sum = 0.0f;
-    for (int i = 0; i < LIGHT_TRIES; i++) {
+    int tries = light_tries(F);
+    for (int i = 0; i < tries; i++) {
         float chance;
         Light l = F.lights[pick_light(F, random(rng), chance)];
         Reservoir c = no_path();
@@ -23,7 +24,7 @@ KERNEL_LINE(find_lamps) {
         c.light_pdf = chance / max(l.area, 1e-12f);
         c.flags = PATH_EXISTS | PATH_LIGHT;
         float3 f = path_light(F, x, v, m, c, leg);
-        float w = leg.g > 0.0f ? luminance(f) * leg.g / (c.light_pdf * float(LIGHT_TRIES)) : 0.0f;
+        float w = leg.g > 0.0f ? luminance(f) * leg.g / (c.light_pdf * float(tries)) : 0.0f;
         if (!(w > 0.0f)) continue;
         sum += w;
         if (random(rng) * sum < w) { r = c; light = f; }
@@ -45,9 +46,7 @@ KERNEL_LINE(look_at_lamps) {
     if (px.x >= F.lists[LIST_LAMPS].count) return;
     uint at = list_get(F, LIST_LAMPS, px.x);
     Pixel x = F.pixels[at];
-    float3 d = float3(F.paths[at].p) - float3(x.p);
-    float far_ = length(d);
-    if (!path_open(F, x, d / far_, far_)) F.paths[at] = pack_path(no_path(), 0.0f);
+    if (!lamp_shows(F, x.p, unpack_direction(x.ng), F.paths[at].p)) F.paths[at] = pack_path(no_path(), 0.0f);
 }
 
 // Lets a new path compete with the ones that the pixel has, and settles the pixel's choice.
@@ -134,20 +133,26 @@ KERNEL_LINE(find_paths) {
         dir /= max(h.t, 1e-6f);
         brdf_eval_layer(m, v, dir, specular, pdf);
         Arrival a = arrive(F, sky, o.p, dir, h, specular ? max(rough * rough * 0.5f, F.pixel_angle) : 0.3f, specular && rough < 0.3f, rng);
-        uint flags = PATH_EXISTS | (a.sky ? PATH_SKY : 0u) | (specular ? PATH_SPECULAR : 0u) | (a.matte ? 0u : PATH_FIXED);
-        if (a.open) {
+        uint flags = PATH_EXISTS | (a.sky ? PATH_SKY : 0u) | (specular ? PATH_SPECULAR : 0u);
+        // The glow of a lamp is weighed against the rays that aim at lamps, and what it gives back is not. A path carries
+        // one of them. Where the cache does not know what a lamp gives back, that counts as nothing.
+        float shines = luminance(a.glow), gives = luminance(a.light), own = a.light_pdf <= 0.0f ? 0.0f : gives <= 0.0f ? 1.0f : clamp(shines / (shines + gives), 0.1f, 0.9f);
+        if (own > 0.0f && random(rng) < own) {
+            // It keeps its strength: its weight already leaves the bright cases to the rays that aim at lamps.
+            c = path_of(a.p, pack_direction(a.n), a.glow / own, a.light_pdf, flags);
+            a.open = false;
+        } else if (a.open) {
             Pending w;
             w.p = a.p;
-            w.n = pack_direction(a.n);
+            w.n = pack_direction(a.lit);
             w.white = pack_color(a.white, 0.0f);
-            w.flags = flags;
+            w.flags = flags | (a.matte ? 0u : PATH_FIXED) | (dot(a.n, a.lit) < 0.0f ? PENDING_BEHIND : 0u);
             w.sunny = pack_color(a.sunny * 0.25f, 0.0f);
             w.rng = rng;
             F.pending[at] = w;
             list_add(F, LIST_EXPLORE, at);
         } else {
-            // A lamp's own light keeps its strength: its weight already leaves the bright cases to the rays that aim at lamps.
-            c = path_of(a.p, pack_direction(a.n), a.light_pdf > 0.0f ? a.light : tame(F, a.light), a.light_pdf, flags);
+            c = path_of(a.p, pack_direction(a.n), tame(F, a.light) / (1.0f - own), 0.0f, flags | (a.matte ? 0u : PATH_FIXED));
         }
         if (a.open) pdf = -1.0f;
     }
@@ -169,7 +174,7 @@ KERNEL_LINE(explore_paths) {
     Brdf m = pixel_brdf(F, x, v);
     float pdf;
     brdf_eval_layer(m, v, dir, (w.flags & PATH_SPECULAR) != 0u, pdf);
-    Reservoir c = path_of(float3(w.p), w.n, light, 0.0f, w.flags);
+    Reservoir c = path_of(float3(w.p), (w.flags & PENDING_BEHIND) != 0u ? pack_direction(-n) : w.n, light, 0.0f, w.flags & ~PENDING_BEHIND);
     add_path(F, at, x, v, m, c, pdf, rng);
 }
 
@@ -228,7 +233,7 @@ bool path_open_from(FRAME, Pixel x, float3 to, uint flags) {
         far_ = length(dir);
         dir /= max(far_, 1e-6f);
     }
-    if (dot(dir, unpack_direction(x.ng)) <= 0.0f && (pixel_flags(x) & MATERIAL_FOLIAGE) == 0u) return false;
+    if (dot(dir, unpack_direction(x.ng)) <= 0.0f && (pixel_flags(x) & MATERIAL_PASSES) == 0u) return false;
     return path_open(F, x, dir, far_);
 }
 

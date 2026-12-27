@@ -10,6 +10,8 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
     r.t_max = 1e6f;
     // The chance with which the last bounce picked this ray, or zero when only it could have.
     float chosen = 0.0f, cone = 0.0f, spread = F.pixel_angle;
+    // Where it began. Panes that the ray passes since then don't change what a lamp's chance is measured from.
+    float3 left = r.origin;
     bool primary = true;
     int panes = 0;
     bool inside = false;
@@ -73,7 +75,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
             float w = 1.0f;
             if (chosen > 0.0f) {
                 Light l = F.lights[s.light];
-                w = mis(chosen, light_from(F, l, s.p - r.origin, F.aliases[s.light].pdf).pdf);
+                w = mis(chosen, light_from(F, l, s.p - left, F.aliases[s.light].pdf).pdf);
             }
             light += through * s.emissive * w;
         }
@@ -113,7 +115,9 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
             LightSample ls = light_from(F, l, light_point(l, random2(rng)) - s.p, chance);
             float3 f = brdf_eval(m, v, ls.dir, pdf);
             if (ls.pdf > 0.0f && max3(f) > 0.0f) {
-                if (trace_visible(F, dot(ls.dir, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng), ls.dir, ls.distance * 0.999f, rng))
+                float3 from = dot(ls.dir, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng), way = s.p + ls.dir * ls.distance - from;
+                float far_ = length(way);
+                if (trace_visible(F, from, way / far_, lamp_reach(far_), rng))
                     light += through * f * ls.radiance / ls.pdf * mis(ls.pdf, pdf);
             }
         }
@@ -123,9 +127,9 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
         float3 f = brdf_sample(m, v, u, random(rng), l, pdf, specular);
         if (max3(f) <= 0.0f) break;
         bool below = dot(l, s.ng) <= 0.0f;
-        if (below && (s.flags & MATERIAL_FOLIAGE) == 0u) break;
+        if (below && (s.flags & MATERIAL_PASSES) == 0u) break;
         through *= f;
-        r.origin = below ? offset_origin(s.p, -s.ng) : out_;
+        r.origin = left = below ? offset_origin(s.p, -s.ng) : out_;
         r.dir = l;
         chosen = pdf;
         spread = max(spread, specular ? s.roughness * s.roughness * 0.5f : 0.3f);

@@ -33,8 +33,10 @@ void pass_glass(Surface s, INOUT(Ray) r, INOUT(bool) inside) {
 }
 
 // The sun in curved glass or varnish, where its image is much smaller than a pixel: as on a rough surface whose normals vary
-// as much as those of the glass do within `width`. `alpha` is the square of its own roughness.
-float3 sun_in_glass(FRAME, Hit h, Surface s, float3 dir, float width, float alpha, float mirrors, INOUT(uint) rng) {
+// as much as those of the glass do within `width`. `alpha` is the square of its own roughness. `flat_` says that this is too
+// flat and smooth for that, so that the ray that shows what is mirrored shows the sun too.
+float3 sun_in_glass(FRAME, Hit h, Surface s, float3 dir, float width, float alpha, float mirrors, INOUT(uint) rng, OUT(bool) flat_) {
+    flat_ = true;
     float nol = dot(s.n, F.sun_direction), nov = -dot(s.n, dir);
     if (nol <= 0.0f || nov <= 0.01f || F.sun_illuminance.x <= 0.0f) return float3(0.0f);
     Instance i = F.instances[h.instance];
@@ -43,6 +45,7 @@ float3 sun_in_glass(FRAME, Hit h, Surface s, float3 dir, float width, float alph
     float3 p = F.positions[v.x], e1 = instance_vector(i, float3(F.positions[v.y]) - p), e2 = instance_vector(i, float3(F.positions[v.z]) - p);
     float bent = max(length(b - a) / max(length(e1), 1e-6f), length(c - a) / max(length(e2), 1e-6f)) * width;
     if (max(bent, alpha) < SUN_RADIUS) return float3(0.0f);
+    flat_ = false;
     float rough = min(sqrt(sq(bent * 0.5f) + sq(alpha)), 0.3f), a2 = rough * rough;
     float noh = saturate(dot(s.n, normalize(F.sun_direction - dir))), d = ggx_d(a2, noh);
     if (d * mirrors < 0.02f || !trace_open(F, offset_origin(s.p, s.ng), sun_sample(F, random2(rng)), 1e6f)) return float3(0.0f);

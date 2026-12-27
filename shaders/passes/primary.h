@@ -41,6 +41,37 @@ KERNEL(see) {
     F.seen[pixel_index(F, px)] = s;
 }
 
+// What a pixel mirrors: the strongest image, and one of the others by chance, which stands for all of them.
+struct Images { Pane first, other; float most, sum; };
+
+void add_image(INOUT(Images) m, Pane w, INOUT(uint) rng) {
+    float much = luminance(float3(w.weight));
+    if (!(much > 0.0f)) return;
+    // What is in front stays the first one unless another is clearly stronger, so that it is the same in each frame.
+    if (much > m.most * 1.5f) {
+        Pane before = m.first;
+        float it = m.most;
+        m.first = w;
+        m.most = much;
+        if (it <= 0.0f) return;
+        w = before;
+        much = it;
+    }
+    m.sum += much;
+    if (random(rng) * m.sum < much) m.other = w;
+}
+Pane image_of(FRAME, Hit h, Surface s, float3 to, float3 weight, float roughness, uint flags) {
+    Pane w;
+    w.p = offset_origin(s.p, s.ng);
+    w.dir = pack_direction(to);
+    w.weight = weight;
+    w.tag = (F.frame & 0xffffu) | (uint(saturate(roughness) * 255.0f + 0.5f) << 16) | flags;
+    w.instance = h.instance;
+    w.primitive = h.primitive;
+    w.bary = h.bary;
+    return w;
+}
+
 KERNEL(primary) {
     uint rng = random_seed(px, F.frame, 11u), at = pixel_index(F, px);
     Ray r = camera_ray(F, px);
@@ -57,9 +88,8 @@ KERNEL(primary) {
     // Solid glass bends rays, and what is behind it moves along with it.
     bool found = false, inside = false, bent = false;
     float3 was = float3(0.0f);
-    Pane w;
-    w.tag = F.frame & 0xffffu;
-    float mirrors = 0.0f;
+    Images mirrors;
+    mirrors.most = mirrors.sum = 0.0f;
     for (int pane = 0; pane < PANES_SEEN; pane++) {
         Hit h;
         h.instance = first.instance;
@@ -71,20 +101,10 @@ KERNEL(primary) {
         if ((s.flags & MATERIAL_GLASS) != 0u) {
             bool within = inside;
             float both = glass_mirrors(s, r.dir, inside);
-            // One pane shows its reflection for all of them. Its light comes back through the panes in front of it.
-            float3 mirrored = within ? float3(0.0f) : through * through * both;
-            float much = luminance(mirrored);
-            mirrors += much;
-            if (random(rng) * mirrors < much) {
-                w.p = offset_origin(s.p, s.ng);
-                w.dir = pack_direction(reflect(r.dir, s.n));
-                w.weight = mirrored / much;
-                w.tag = (F.frame & 0xffffu) | (bent ? PANE_BENT : 0u);
-                w.instance = h.instance;
-                w.primitive = h.primitive;
-                w.bary = h.bary;
-            }
-            base += through * sun_in_glass(F, h, s, r.dir, (h.t + gone) * F.pixel_angle, 0.0f, both, rng);
+            bool flat_;
+            base += through * sun_in_glass(F, h, s, r.dir, (h.t + gone) * F.pixel_angle, 0.0f, both, rng, flat_);
+            // Light comes back through the panes in front of this one.
+            if (!within) add_image(mirrors, image_of(F, h, s, reflect(r.dir, s.n), through * through * both, 0.0f, (flat_ ? PANE_SUN : 0u) | (bent ? PANE_BENT : 0u)), rng);
             // Where nothing gets out, all of the light goes on inside.
             through *= glass_tint(s, h.t, within) * (within && both >= 1.0f ? 1.0f : 1.0f - both);
             gone += h.t;
@@ -102,19 +122,9 @@ KERNEL(primary) {
         if (s.coat > 0.0f) {
             Surface c = s;
             float share = coat_mirrors(s, r.dir, c.n);
-            float3 mirrored = through * share;
-            float much = luminance(mirrored);
-            mirrors += much;
-            if (random(rng) * mirrors < much) {
-                w.p = offset_origin(s.p, s.ng);
-                w.dir = pack_direction(coat_direction(s, r.dir, c.n, random2(rng)));
-                w.weight = mirrored / much;
-                w.tag = (F.frame & 0xffffu) | (uint(saturate(s.coat_roughness) * 255.0f) << 16) | PANE_SURFACE | PANE_COAT | (bent ? PANE_BENT : 0u);
-                w.instance = h.instance;
-                w.primitive = h.primitive;
-                w.bary = h.bary;
-            }
-            base += through * sun_in_glass(F, h, c, r.dir, (h.t + gone) * F.pixel_angle, sq(s.coat_roughness), share, rng);
+            bool flat_;
+            base += through * sun_in_glass(F, h, c, r.dir, (h.t + gone) * F.pixel_angle, sq(s.coat_roughness), share, rng, flat_);
+            add_image(mirrors, image_of(F, h, s, coat_direction(s, r.dir, c.n, random2(rng)), through * share, s.coat_roughness, PANE_SURFACE | PANE_COAT | (flat_ ? PANE_SUN : 0u) | (bent ? PANE_BENT : 0u)), rng);
             through *= 1.0f - share;
         }
         float3 seen = s.n, f0 = s.f0;
@@ -151,18 +161,7 @@ KERNEL(primary) {
             m.specular_chance = 1.0f;
             float pdf;
             float3 to = brdf_direction(m, -r.dir, float3(random2(rng), 0.0f), true), f = brdf_eval_layer(m, -r.dir, to, true, pdf);
-            float3 mirrored = pdf > 0.0f && dot(to, s.ng) > 0.0f ? through * f / pdf : float3(0.0f);
-            float much = luminance(mirrored);
-            mirrors += much;
-            if (random(rng) * mirrors < much) {
-                w.p = offset_origin(s.p, s.ng);
-                w.dir = pack_direction(to);
-                w.weight = mirrored / much;
-                w.tag = (F.frame & 0xffffu) | ((x.f0 >> 24) << 16) | PANE_SURFACE | (bent ? PANE_BENT : 0u);
-                w.instance = h.instance;
-                w.primitive = h.primitive;
-                w.bary = h.bary;
-            }
+            if (pdf > 0.0f && dot(to, s.ng) > 0.0f) add_image(mirrors, image_of(F, h, s, to, through * f / pdf, s.roughness, PANE_SURFACE | (bent ? PANE_BENT : 0u)), rng);
         }
         diffuse = s.diffuse;
         specular = specular_albedo(f0, rough, max(-dot(seen, r.dir), 1e-3f));
@@ -172,10 +171,18 @@ KERNEL(primary) {
         if (s.light != NO_LIGHT) diffuse = specular = float3(1.0f);
         break;
     }
-    if (mirrors > 0.0f) {
-        w.weight = float3(w.weight) * mirrors;
-        F.panes[at] = w;
+    if (mirrors.most > 0.0f) {
+        F.panes[at] = mirrors.first;
         list_add(F, LIST_PANES, at);
+    }
+    if (mirrors.sum > 0.0f) {
+        // Dim images get their ray only now and then.
+        float keep = min(mirrors.sum * 50.0f, 1.0f);
+        if (random(rng) < keep) {
+            mirrors.other.weight = float3(mirrors.other.weight) * (mirrors.sum / (keep * luminance(float3(mirrors.other.weight))));
+            F.panes[at + uint(F.size.x) * uint(F.size.y)] = mirrors.other;
+            list_add(F, LIST_REST, at);
+        }
     }
     if (!found) base += through * min(sky_seen(F, r.dir), float3(brightest(F) * 4.0f));
     before = place_before(F, found || bent ? float4(was, 1.0f) : float4(r.dir, 0.0f));
@@ -241,10 +248,12 @@ float2 mirrored_motion(FRAME, uint2 px, Pane w, bool sky, float3 q, float3 q_bef
     return place_before(F, float4(at, 1.0f)) - (float2(px) + 0.5f + F.jitter) / F.size;
 }
 
+// Finds the light of the mirror images in the list `push.a`.
 KERNEL_LINE(reflect_panes) {
-    if (px.x >= F.lists[LIST_PANES].count) return;
-    uint at = list_get(F, LIST_PANES, px.x), rng = random_seed(uint2(at, 0u), F.frame, 12u);
-    Pane w = F.panes[at];
+    if (px.x >= F.lists[push.a].count) return;
+    bool first = push.a == LIST_PANES;
+    uint at = list_get(F, push.a, px.x), rng = random_seed(uint2(at, push.a), F.frame, 12u);
+    Pane w = F.panes[first ? at : at + uint(F.size.x) * uint(F.size.y)];
     float rough = float((w.tag >> 16) & 0xffu) / 255.0f;
     Ray r;
     r.origin = w.p;
@@ -257,10 +266,10 @@ KERNEL_LINE(reflect_panes) {
     bool sky = !trace_closest(F, r, MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES | MASK_DECAL, rng, h);
     Arrival a = arrive(F, sky, float3(w.p) + dir * (sky ? 0.0f : h.t), dir, h, max(rough * rough * 0.5f, F.pixel_angle), true, rng);
     if (a.open) {
-        float3 sun, rest = explore(F, a.p, a.n, rng, sun);
+        float3 sun, rest = explore(F, a.p, a.lit, rng, sun);
         a.light = a.white * rest + a.sunny * sun;
     }
-    a.light += a.behind;
+    if (sky && (w.tag & PANE_SUN) != 0u) a.light = sky_seen(F, dir);
     uint2 to = index_pixel(F, at);
     if (a.light_pdf > 0.0f && (w.tag & (PANE_SURFACE | PANE_COAT)) == PANE_SURFACE) {
         // `lamps_in_mirror` finds the same lamps in another way, and each way counts by how likely it is.
@@ -270,15 +279,15 @@ KERNEL_LINE(reflect_panes) {
         m.specular_chance = 1.0f;
         float pdf;
         brdf_eval_layer(m, v, dir, true, pdf);
-        a.light *= pdf / max(pdf + float(LIGHT_TRIES) * a.light_pdf * a.t * a.t / max(abs(dot(a.n, dir)), 1e-4f), 1e-9f);
+        a.glow *= pdf / max(pdf + float(light_tries(F)) * a.light_pdf * a.t * a.t / max(abs(dot(a.n, dir)), 1e-4f), 1e-9f);
     }
-    float3 light = finite_or_zero(tame(F, a.light * float3(w.weight)));
-    if (F.own_denoiser == 0u && rough < SHINE_ROUGHNESS) {
+    float3 light = finite_or_zero(tame(F, (a.light + a.glow) * float3(w.weight)));
+    if (first && F.own_denoiser == 0u && rough < SHINE_ROUGHNESS) {
         tex_write(F.shine_out, to, float4(light, 1.0f));
         float2 motion = (w.tag & PANE_BENT) != 0u ? tex_read(F.motion, to).xy : mirrored_motion(F, to, w, sky, sky ? dir : a.p, sky ? dir : place_of_hit_before(F, h, a.p));
         tex_write(F.shine_motion_out, to, float4(motion, 0.0f, 0.0f));
         return;
     }
-    if ((w.tag & PANE_SURFACE) != 0u) tex_write(F.specular_distance_out, to, float4(min(a.t, 60000.0f)));
+    if (first && (w.tag & PANE_SURFACE) != 0u) tex_write(F.specular_distance_out, to, float4(min(a.t, 60000.0f)));
     tex_write(F.base_both, to, tex_read(F.base_both, to) + float4(light, 0.0f));
 }

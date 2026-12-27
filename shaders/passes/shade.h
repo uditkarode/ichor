@@ -13,23 +13,23 @@ float shade_share(FRAME, float3 sun) {
 float3 lamps_in_mirror(FRAME, Pixel x, float3 v, INOUT(uint) rng) {
     Brdf m = whole_brdf(x, v);
     m.specular_chance = 1.0f;
-    float3 light = float3(0.0f), dir = v, ng = unpack_direction(x.ng);
-    float sum = 0.0f, far_ = 0.0f;
-    for (int i = 0; i < LIGHT_TRIES; i++) {
+    float3 light = float3(0.0f), lamp = float3(0.0f), ng = unpack_direction(x.ng);
+    float sum = 0.0f;
+    for (int i = 0; i < light_tries(F); i++) {
         float chance, pdf;
         Light l = F.lights[pick_light(F, random(rng), chance)];
         LightSample s = light_from(F, l, light_point(l, random2(rng)) - float3(x.p), chance);
         if (s.pdf <= 0.0f || dot(s.dir, ng) <= 0.0f) continue;
         float3 f = brdf_eval_layer(m, v, s.dir, true, pdf);
-        float a = float(LIGHT_TRIES) * s.pdf;
+        float a = float(light_tries(F)) * s.pdf;
         float3 e = f * s.radiance / (a + pdf);
         float w = luminance(e);
         if (!(w > 0.0f)) continue;
         sum += w;
-        if (random(rng) * sum < w) { light = e / w; dir = s.dir; far_ = s.distance; }
+        if (random(rng) * sum < w) { light = e / w; lamp = float3(x.p) + s.dir * s.distance; }
     }
     float keep = worth_a_ray(F, sum);
-    if (sum <= 0.0f || random(rng) > keep || !trace_open(F, offset_origin(x.p, ng), dir, far_ * 0.999f)) return float3(0.0f);
+    if (sum <= 0.0f || random(rng) > keep || !lamp_shows(F, x.p, ng, lamp)) return float3(0.0f);
     return tame(F, light * (sum / keep));
 }
 
