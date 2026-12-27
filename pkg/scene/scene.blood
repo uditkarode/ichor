@@ -32,6 +32,8 @@ pub const MATERIAL_SOLID: u32 = 8192
 pub const MATERIAL_TWO_SIDED: u32 = 16384
 /// Wood under gloss paint.
 pub const MATERIAL_PAINT: u32 = 32768
+/// Hair as ribbons, whose tangents run along the strands. It is `MATERIAL_HAIR` as well.
+pub const MATERIAL_STRANDS: u32 = 65536
 /// Signs that are bright enough for the day, and dim themselves at night.
 pub const MATERIAL_SIGN: u32 = 131072
 

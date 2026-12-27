@@ -1,0 +1,528 @@
+# /// script
+# requires-python = ">=3.12,<3.14"
+# dependencies = ["etcpak==0.9.15", "pillow", "numpy", "scipy"]
+# ///
+"""Grows strands on heads: ribbons that begin at a surface with hair on it, run the way that its texture shows, and take
+their colors from it. The surface is that of a scan or of a figure that tools/people.py has made.
+
+Run it with: uv run tools/hair.py [NAME ...]
+It gives hair to the figures in assets/people and assets/honore/people and replaces what they already have, so it can run again at any time.
+"""
+import concurrent.futures as futures
+import pathlib
+import sys
+
+import numpy as np
+from PIL import Image
+from scipy import ndimage
+from scipy.spatial import cKDTree
+
+from pack import Gltf, load_gltf, picture, to_dds
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+FOLDERS = (ROOT / "assets/people", ROOT / "assets/honore/people")
+DOWN = np.array([0.0, -1.0, 0.0])
+
+# For people who are near, farther away, and far: which share of the strands there is, how much wider those are, and the
+# share of the points along each one.
+DETAILS = ((1.0, 1.0, 1.0), (0.3, 2.2, 0.7), (0.08, 5.5, 0.5))
+# A strand's column in the picture with the colors of all strands, and how many are beside each other.
+COLOR_ROWS, COLOR_COLUMNS = 8, 512
+MOST_STRANDS = 12000
+
+# Meters. There are `dense` strands for each square meter of hair. `long` is at the top of the head and `short` at the sides
+# and the nape. `lift` is how far strands get above the surface, `wide` is a ribbon's width and `locks` the distance between
+# locks, to which strands are drawn by `clump`. `mess` turns locks out of the way that they are combed, in radians. `follow`
+# says how much the texture counts for that way, beside a guess from the shape. `loose` is the share of strands that leave
+# the others. `back` is how far long hair is combed out of the face. At 0.3 it falls into it, as a fringe does. Hair that
+# `bends` hangs on more bones than that of the head.
+STYLES = {
+    "cropped": dict(way="whorl", dense=125000, points=4, long=0.016, short=0.009, lift=0.009, wide=0.0011, locks=0.011, clump=0.45, mess=0.35, stand=0.75),
+    "short": dict(way="whorl", dense=75000, points=7, long=0.050, short=0.028, lift=0.013, wide=0.0012, locks=0.018, clump=0.86, mess=0.30, stand=0.45),
+    "brushed": dict(way="back", dense=78000, points=7, long=0.062, short=0.016, lift=0.017, wide=0.0012, locks=0.017, clump=0.82, mess=0.16, stand=0.5),
+    "straight": dict(way="down", dense=29000, points=11, long=0.20, short=0.20, lift=0.009, wide=0.0013, locks=0.022, clump=0.86, mess=0.08, stand=0.2, back=2.0, bends=True),
+    "wavy": dict(way="down", dense=25000, points=14, long=0.16, short=0.16, lift=0.014, wide=0.0013, locks=0.022, clump=0.86, mess=0.2, stand=0.3, wave=(0.006, 0.055), back=2.0, bends=True),
+    "tied": dict(way="tie", dense=68000, points=9, long=0.09, short=0.08, lift=0.004, wide=0.0011, locks=0.013, clump=0.7, mess=0.06, stand=0.15, bends=True),
+    "curly": dict(way="out", dense=46000, points=16, long=0.10, short=0.07, lift=0.040, wide=0.0011, locks=0.013, clump=0.85, mess=0.6, stand=0.8, wave=(0.007, 0.024)),
+}
+# Whose hair is how, by the name of the figure. Whoever is not named here has none, or a hat over it.
+PEOPLE = {
+    "Male_Adult_02": ("short", dict(way="back", mess=0.25)),
+    "Male_Adult_04": ("curly", dict(long=0.05, short=0.03, lift=0.022, wave=(0.004, 0.014))),
+    "Male_Adult_05": ("cropped", dict(way="back", long=0.030, short=0.010, lift=0.016)),
+    "Male_Adult_09": ("tied", dict(tie=-0.05)),
+    "Male_Adult_12": ("cropped", dict(long=0.007, short=0.006, lift=0.005)),
+    "Male_Adult_14": ("cropped", {}),
+    "Male_Adult_16": ("cropped", dict(long=0.022, short=0.010, lift=0.012)),
+    "Female_Adult_01": ("tied", {}),
+    "Female_Adult_02": ("tied", {}),
+    "Female_Adult_07": ("tied", {}),
+    "Female_Adult_08": ("straight", dict(back=0.35)),
+    "Female_Adult_15": ("wavy", dict(wave=(0.004, 0.08))),
+    "Female_Adult_17": ("tied", {}),
+    "Business_Female_02": ("straight", dict(long=0.13, short=0.13, back=0.35)),
+    "Chef_Female_01": ("straight", dict(long=0.09, short=0.09, back=0.35, hat=True)),
+    "Female_Adult_08_black": ("straight", dict(back=0.35)),
+    "Female_Adult_09": ("tied", dict(tie=-0.03)),
+    "Female_Adult_13": ("straight", dict(long=0.10, short=0.08, back=0.35)),
+    "Female_Party_01_tank": ("wavy", dict(back=0.35)),
+    "Female_Party_02": ("curly", dict(lift=0.025, wave=(0.004, 0.014))),
+    "Male_Adult_03": ("cropped", dict(long=0.012, short=0.012)),
+    "Male_Adult_07_hat": ("cropped", dict(hat=True)),
+    "Male_Adult_10_hood": ("short", {}),
+    "Male_Adult_11_shirt": ("cropped", dict(long=0.020, short=0.010)),
+}
+
+
+def unit(v):
+    return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
+
+
+def flat(v, n):
+    """What of a vector is along a surface."""
+    return v - n * np.sum(v * n, -1, keepdims=True)
+
+
+def smooth(x):
+    x = np.clip(x, 0, 1)
+    return x * x * (3 - 2 * x)
+
+
+def spread_over(a, near, w):
+    return np.einsum("ij,ij...->i...", w, a[near])
+
+
+class Surface:
+    """A surface as many points: `pos`, `nor`, `uv`, `from_`, the vertex that each one is nearest to, and how likely it is
+    that there is `hair`. Meters, with y up. `picture` has the colors, and `hair` holds a number for each vertex."""
+
+    def __init__(self, pos, nor, uv, tris, img, hair, rng, count=90000):
+        self.img = img
+        at = hair[tris].mean(1)
+        e1, e2 = pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]]
+        area = np.linalg.norm(np.cross(e1, e2), axis=1)
+        # Where there is no hair, a few points are enough.
+        chance = area * (0.15 + at)
+        self.density = count / chance.sum()
+        t = tris[(owner := rng.choice(len(tris), count, p=chance / chance.sum()))]
+        r = rng.random((count, 2))
+        r = np.where(r.sum(1, keepdims=True) > 1, 1 - r, r)
+        b = np.column_stack([1 - r.sum(1), r])[..., None]
+        self.pos, self.nor, self.uv, self.hair = ((v[t] * b).sum(1) for v in (pos, nor, uv, hair[:, None]))
+        self.hair = self.hair[:, 0]
+        self.area = float((area * at).sum() / 2)
+        self.from_ = t[np.arange(count), b[..., 0].argmax(1)]
+        self.tree = cKDTree(self.pos)
+        # Folds and dents are finer than the way that hair falls.
+        far, near = self.tree.query(self.pos, 24)
+        self.nor = unit(spread_over(unit(self.nor), near, np.exp(-(far / 0.006) ** 2)))
+        self.near = near
+        hairy = self.pos[self.hair > 0.5]
+        self.top = np.percentile(hairy[:, 1], 99.7)
+        crown = hairy[hairy[:, 1] > self.top - 0.09]
+        self.middle = np.array([np.median(crown[:, 0]), self.top - 0.10, np.median(crown[:, 2])])
+        self.fronts(owner, e1, e2, uv, tris)
+
+    def fronts(self, owner, e1, e2, uv, tris):
+        """What one step to the right and one down in the picture are on the surface, at each point."""
+        d1, d2 = (uv[tris[owner, k]] - uv[tris[owner, 0]] for k in (1, 2))
+        det = d1[:, 0] * d2[:, 1] - d1[:, 1] * d2[:, 0]
+        det = np.where(np.abs(det) < 1e-14, 1e-14, det)[:, None]
+        a, b = e1[owner], e2[owner]
+        self.right = (a * d2[:, 1:] - b * d1[:, 1:]) / det
+        self.under = (b * d1[:, :1] - a * d2[:, :1]) / det
+
+    def pixels(self, uv=None):
+        h, w = self.img.shape[:2]
+        p = (self.uv if uv is None else uv) % 1
+        return np.clip((p[:, 1] * h).astype(int), 0, h - 1), np.clip((p[:, 0] * w).astype(int), 0, w - 1)
+
+    def flow(self, guess, follow):
+        """Which way hair runs at each point. Brightness changes across strands, so its gradients on the surface give the
+        axis, and `guess` tells its two ends apart and helps where the texture says little."""
+        lum = np.log(self.img.mean(2) + 0.01).astype(np.float32)
+        lum -= ndimage.gaussian_filter(lum, 5.0)
+        gy, gx = ndimage.gaussian_filter1d(lum, 1.2, axis=0, order=1), ndimage.gaussian_filter1d(lum, 1.2, axis=1, order=1)
+        xx, yy, xy = (ndimage.gaussian_filter(a, 2.5) for a in (gx * gx, gy * gy, gx * gy))
+        at = self.pixels()
+        h, w = self.img.shape[:2]
+        # The gradient on the surface: g = J (J' J)^-1 (gx, gy), for the steps to the right and down as the columns of J.
+        r, u = self.right / w, self.under / h
+        rr, uu, ru = np.sum(r * r, 1), np.sum(u * u, 1), np.sum(r * u, 1)
+        det = np.maximum(rr * uu - ru * ru, 1e-30)[:, None]
+        a, b = (r * uu[:, None] - u * ru[:, None]) / det, (u * rr[:, None] - r * ru[:, None]) / det
+        outer = lambda p, q: p[:, :, None] * q[:, None, :]
+        m = lambda s: s[at].astype(np.float64)[:, None, None]
+        across = outer(a, a) * m(xx) + outer(b, b) * m(yy) + (outer(a, b) + outer(b, a)) * m(xy)
+        size = np.trace(across, axis1=1, axis2=2)
+        across /= np.maximum(size, np.percentile(size, 20) + 1e-12)[:, None, None]
+        # The axis is the way along the surface that brightness changes least in.
+        far = np.linalg.norm(self.pos[self.near] - self.pos[:, None], axis=2)
+        for _ in range(2):
+            across = spread_over(across, self.near, np.exp(-(far / 0.007) ** 2) * (self.hair[self.near] + 0.02))
+            across /= np.maximum(np.trace(across, axis1=1, axis2=2), 1e-12)[:, None, None]
+        other = np.cross(self.nor, guess)
+        across = across * follow + outer(other, other) * (1 - follow) + outer(self.nor, self.nor) * 4.0
+        _, axes = np.linalg.eigh(across)
+        d = axes[:, :, 0]
+        d = d * np.where(np.sum(d * guess, 1) < 0, -1.0, 1.0)[:, None]
+        for _ in range(25):
+            others = spread_over(d, self.near, self.hair[self.near] + 0.02) + guess * 0.25
+            d = d * np.where(np.sum(d * others, 1) < 0, -1.0, 1.0)[:, None]
+        return unit(flat(d, self.nor))
+
+    def around(self, p):
+        """The surface near points: a point on it, its normal, and samples with their weights."""
+        far, i = self.tree.query(p, 6)
+        w = 1.0 / (far + 2e-4)
+        w /= w.sum(1, keepdims=True)
+        return spread_over(self.pos, i, w), unit(spread_over(self.nor, i, w)), i, w
+
+
+def whorl_of(s, x):
+    return x.get("whorl", s.middle + (0.012, 0.085, -0.055))
+
+
+def guess_way(s, way, x):
+    """Which way hair is combed, from the shape of the head alone."""
+    p, n = s.pos, s.nor
+    r = p - s.middle
+    high = smooth((p[:, 1] - s.top + 0.07) / 0.06)[:, None]
+    if way == "whorl":
+        d = unit(flat(p - whorl_of(s, x), n)) + 0.35 * DOWN
+    elif way == "back":
+        d = np.array([0.10, 0.0, -1.0]) * (0.35 + high) + DOWN * (1 - high) * smooth((0.05 - r[:, 2:]) / 0.12 + 0.15) * 1.3
+    elif way == "down":
+        side = np.where(r[:, :1] > x.get("part", 0.0), 1.0, -1.0)
+        d = DOWN + high * side * (1.0, 0, 0) + high * (0, 0, -x["back"])
+    elif way == "tie":
+        # To the place where it is tied together, and down from there.
+        tie = s.middle + (0, x.get("tie", 0.03), -0.115)
+        behind = smooth((tie[2] + 0.015 - p[:, 2:]) / 0.015)
+        d = unit(flat(tie - p, n)) * (1 - behind) + DOWN * behind
+    else:
+        d = unit(r) * 0.6 + 0.5 * DOWN
+    return unit(flat(d, n))
+
+
+def groom(s, style, change, rng):
+    x = STYLES[style] | change
+    count, points = int(min(x["dense"] * s.area, MOST_STRANDS)), x["points"]
+    combed = s.flow(guess_way(s, x["way"], x), x.get("follow", 0.85))
+    may = s.hair > 0.5
+    # Hair thins out towards its edge, so that the hairline is no line.
+    w = np.where(may, s.hair / (0.15 + s.hair), 0)
+    roots = rng.choice(len(w), count, replace=count > np.count_nonzero(w), p=w / w.sum())
+    p, n = s.pos[roots] + unit(rng.normal(size=(count, 3))) * 0.0006, s.nor[roots]
+
+    # Locks: every strand follows the nearest of some of the strands, which are spread evenly.
+    guides = max(int(s.area / x["locks"] ** 2), 12)
+    pool = p[(pick := rng.permutation(count)[: guides * 6])]
+    chosen, away = [0], np.linalg.norm(pool - pool[0], axis=1)
+    for _ in range(guides - 1):
+        chosen.append(away.argmax())
+        away = np.minimum(away, np.linalg.norm(pool - pool[chosen[-1]], axis=1))
+    chosen = pick[chosen]
+    lock = cKDTree(p[chosen]).query(p + rng.normal(size=p.shape) * x["locks"] * 0.18)[1]
+    lead = np.zeros(count, bool)
+    lead[chosen], lock[chosen] = True, np.arange(guides)
+
+    high = smooth((p[:, 1] - s.top + 0.085) / 0.06)
+    length = x["short"] + (x["long"] - x["short"]) * high
+    length = length * rng.uniform(0.78, 1.15, guides)[lock] * rng.uniform(0.8, 1.08, count)
+    length = length * (0.55 + 0.45 * smooth((s.hair[roots] - 0.5) * 2.2))
+    loose = rng.random(count) < x.get("loose", 0.035)
+    layer = np.where(loose, rng.uniform(1.0, 2.2, count), rng.random(count) ** 0.7)
+    lift = x["lift"] * layer * (0.5 + 0.8 * rng.random(guides)[lock])
+    if x["way"] in ("whorl", "back"):
+        lift = lift * (0.4 + 0.6 * high)
+    if x["way"] == "whorl":
+        # Hair turns around the whorl and lies flat there.
+        whorl = smooth(1.2 - np.linalg.norm(p - whorl_of(s, x), axis=1) / 0.04)
+        lift = lift * (1 - 0.6 * whorl)
+    else:
+        whorl = 0.0
+    turn = whorl + rng.normal(0, x["mess"], guides)[lock] + rng.normal(0, x["mess"] * 0.35, count) + np.where(loose, rng.normal(0, min(0.4, 1.5 * x["mess"]), count), 0)
+    curl = rng.uniform(0, 2 * np.pi, guides)[lock] + rng.normal(0, 0.35, count)
+
+    def way_at(near, w, m):
+        d = unit(flat(spread_over(combed, near, w), m))
+        return d * np.cos(turn)[:, None] + np.cross(m, d) * np.sin(turn)[:, None]
+
+    at, _, near, w = s.around(p)
+    d = way_at(near, w, n)
+    # Colors come from places with hair alone: a strand keeps its last one where it hangs over skin or cloth.
+    paint = near[np.arange(count), s.hair[near].argmax(1)]
+    out, normals, from_, paints = [p - n * 0.001], [n], [near[:, 0]], [paint]
+    q, steps, gone, live = p.copy(), np.linspace(0, 1, points), np.zeros(count), np.ones(count)
+    for k in range(1, points):
+        dt = (steps[k] - steps[k - 1]) * length * live
+        d = unit(flat(d * 0.55 + way_at(near, w, normals[-1]) * 0.45, normals[-1]))
+        q = q + d * dt[:, None]
+        at, m, near, w = s.around(q)
+        # Past the end of the surface hair goes on straight and begins to fall.
+        off = np.linalg.norm(flat(q - at, m), axis=1)
+        gone = np.maximum(gone, smooth((off - 0.004) / 0.008))
+        covered = np.where(gone > 0.5, 0, np.sum(s.hair[near] * w, 1))
+        # It ends soon after the hair does.
+        live = np.minimum(live, np.where(covered < 0.45, x.get("over", 0.3), 1.0))
+        best = near[np.arange(count), s.hair[near].argmax(1)]
+        paint = np.where(covered > 0.6, best, paint)
+        m = unit(m * (1 - gone[:, None]) + normals[-1] * gone[:, None])
+        d = unit(d + DOWN * 0.25 * gone[:, None])
+        q = q - m * (np.clip(np.sum((q - at) * m, 1), -0.01, 0.003) * (1 - gone))[:, None]
+        t = steps[k] * length
+        rise = lift * (1 - np.exp(-t / np.maximum(lift, 1e-4) * x["stand"] * 1.6))
+        r = q + m * rise[:, None]
+        if "wave" in x:
+            size, pitch = x["wave"]
+            a = curl + 2 * np.pi * t / pitch
+            r = r + (np.cross(d, m) * np.sin(a)[:, None] + m * np.cos(a)[:, None]) * (size * min(1.0, 2 * steps[k]))
+        out.append(r)
+        normals.append(m)
+        from_.append(near[:, 0])
+        paints.append(paint)
+    line, normals, from_, paints = (np.stack(a, 1) for a in (out, normals, from_, paints))
+
+    lead_line = line[chosen][lock]
+    beside = (line[:, :1] - lead_line[:, :1]) * 0.32
+    draw = (x["clump"] * smooth(steps * 1.3) * np.where(loose | lead, 0.0, rng.uniform(0.6, 1.0, count))[:, None])[..., None]
+    line = line * (1 - draw) + (lead_line + beside) * draw
+    # Hairs of a lock shine as one, so its bands of light are wider than a strand.
+    along = unit(np.gradient(line, axis=1))
+    ways = unit(along + 1.6 * np.where(loose, 0.0, 1.0)[:, None, None] * along[chosen][lock])
+    # Each lock is round.
+    normals = unit(normals + 0.55 * (line - lead_line) / (0.3 * x["locks"]) * draw)
+
+    # Colors along each strand, a little uneven, darker under other hair and at the root.
+    img = s.img if s.img.shape[0] <= 1024 else ndimage.uniform_filter(s.img, (3, 3, 0))
+    c = np.stack([img[s.pixels(s.uv[paints[:, k]])] for k in range(points)], 1)
+    c = ndimage.uniform_filter1d(c, max(points // 3, 1), axis=1, mode="nearest")
+    c = c * (rng.lognormal(0, 0.2, guides)[lock] * rng.lognormal(0, 0.08, count))[:, None, None]
+    below = np.clip(1.0 - layer, 0, 1)[:, None] * (1 - 0.4 * steps)
+    c = c * (1 - x.get("deep", 0.4) * below - 0.25 * (1 - steps) ** 2)[..., None]
+
+    # Neighbors in the picture of colors are neighbors on the head, since a picture seen from afar mixes them.
+    order = np.lexsort((rng.random(count), lock))
+    rank = rng.permutation(count)
+    wide = x["wide"] * rng.uniform(0.75, 1.25, count) * np.where(loose, 0.6, 1.0)
+    return dict(line=line[order], ways=ways[order], normals=normals[order], wide=wide[order], colors=c[order], roll=rng.uniform(-1.2, 1.2, count), from_=s.from_[from_][order], rank=rank)
+
+
+def ribbons(strands, share, wider, fewer):
+    """Two triangles for each piece of a strand, and one for its tip. Returns positions, normals, tangents, uv, the vertex of
+    the surface that each vertex is nearest to, and triangles."""
+    keep = np.flatnonzero(strands["rank"] < len(strands["rank"]) * share)
+    line, ways, normals, from_ = (strands[k][keep] for k in ("line", "ways", "normals", "from_"))
+    count, points = len(line), max(int(round(line.shape[1] * fewer)), 3)
+    at = np.round(np.linspace(0, line.shape[1] - 1, points)).astype(int)
+    line, ways, normals, from_ = line[:, at], ways[:, at], normals[:, at], from_[:, at]
+    along = unit(np.gradient(line, axis=1))
+    side = unit(np.cross(along, normals))
+    roll = strands["roll"][keep, None, None]
+    side = side * np.cos(roll) + np.cross(along, side) * np.sin(roll)
+    t = np.linspace(0, 1, points)
+    half = strands["wide"][keep, None] * wider * 0.5 * (1 - 0.75 * t ** 2.5)[None]
+    pos = np.stack([line - side * half[..., None], line + side * half[..., None]], 2).reshape(count, -1, 3)
+    pos[:, -1] = pos[:, -2] = line[:, -1]
+    blocks = -(-len(strands["rank"]) // COLOR_COLUMNS)
+    u = (keep % COLOR_COLUMNS + 0.5) / COLOR_COLUMNS
+    v = (keep[:, None] // COLOR_COLUMNS + (0.5 + t * (COLOR_ROWS - 1)) / COLOR_ROWS) / blocks
+    uv = np.stack([np.repeat(u[:, None], points, 1), v], 2)
+    pair = lambda a: np.repeat(a, 2, 1).reshape(count * points * 2, -1)
+    first = np.arange(points - 1) * 2
+    quad = np.concatenate([np.column_stack([first, first + 1, first + 2]), np.column_stack([first + 1, first + 3, first + 2])[:-1]])
+    tris = (np.arange(count)[:, None, None] * points * 2 + quad[None]).reshape(-1, 3)
+    return pos.reshape(-1, 3), pair(normals), pair(ways), pair(uv), pair(from_[..., None])[:, 0], tris
+
+
+def color_picture(strands):
+    """A column of pixels for each strand, from its root down to its tip, in rows of blocks."""
+    c = strands["colors"]
+    at = np.linspace(0, c.shape[1] - 1, COLOR_ROWS)
+    low = np.minimum(at.astype(int), c.shape[1] - 2)
+    c = c[:, low] * (1 - (at - low))[None, :, None] + c[:, low + 1] * (at - low)[None, :, None]
+    c = np.concatenate([c, np.repeat(c[-1:], -len(c) % COLOR_COLUMNS, 0)])
+    c = c.reshape(-1, COLOR_COLUMNS, COLOR_ROWS, 3).transpose(0, 2, 1, 3).reshape(-1, COLOR_COLUMNS, 3)
+    return Image.fromarray((np.clip(c, 0, 1) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8))
+
+
+def linear(img):
+    return (np.asarray(img.convert("RGB")).astype(np.float32) / 255) ** 2.2
+
+
+def cover(pos, nor, uv, tris, img, hair, style, change=None, seed=1, details=DETAILS):
+    """Hair for any surface with y up whose face looks along +z, in meters. `img` is its color texture, `uv` has its origin at
+    the top left, `hair` says for each vertex from 0 to 1 whether there is hair, and `style` is one of STYLES, with values that
+    `change` replaces. Returns a small texture with the colors of the strands; for each of `details` the positions, normals,
+    tangents with four numbers, uv, triangles, and the vertex of the surface that each vertex moves with; and the color
+    texture with the hair darker, as it is between strands. The material needs extras {"layer": "strands"}."""
+    rng = np.random.default_rng(seed)
+    s = Surface(pos, nor, uv, tris, linear(img), hair, rng)
+    strands = groom(s, style, change or {}, rng)
+    made = []
+    for much in details:
+        p, n, along, at, from_, t = ribbons(strands, *much)
+        made.append((p, n, np.column_stack([along, np.ones(len(along))]), at, t, from_))
+    return color_picture(strands), made, shaded(img, s)
+
+
+# --- Figures
+
+
+def learn(features, hair, skin):
+    """How much more like the samples of `hair` than like those of `skin` everything is, from -1 to 1 between their middles.
+    After Fisher 1936."""
+    a, b = features[hair], features[skin]
+    away = np.linalg.norm(a - np.median(a, 0), axis=1)
+    a = a[away <= np.percentile(away, 80)]
+    ma, mb = np.median(a, 0), np.median(b, 0)
+    way = np.linalg.solve(np.cov(a.T) + np.cov(b.T) + np.eye(len(ma)) * 0.02, ma - mb)
+    return (features - (ma + mb) / 2) @ way / max(abs((ma - mb) @ way) / 2, 1e-6)
+
+
+def painted(img, size=1024):
+    """What hair and skin differ in, for each pixel of a texture: color, and how uneven it is."""
+    lin = linear(img.resize((size, size), Image.LANCZOS))
+    lum = np.log(lin.mean(2) + 0.01)
+    fine = np.sqrt(ndimage.gaussian_filter((lum - ndimage.gaussian_filter(lum, 3)) ** 2, 5))
+    return np.dstack([np.log(ndimage.gaussian_filter(lin, (3, 3, 0)) + 0.01), np.log(fine + 0.02) * 0.7])
+
+
+def hair_of_figure(pos, uv, img, eye, hat=False):
+    """Where there is hair on the head of a figure from Rocketbox, for each vertex. The crown and the face show how hair and
+    skin are painted on this person."""
+    f = painted(img)
+    at = np.clip((uv % 1 * f.shape[0]).astype(int), 0, f.shape[0] - 1)
+    f = f[at[:, 1], at[:, 0]]
+    p = pos - eye
+    skull = pos[(p[:, 1] > 0) & (np.abs(p[:, 0]) < 0.09)]
+    top, middle = skull[:, 1].max(), (np.percentile(skull[:, 2], 1) + eye[2] + 0.02) / 2
+    back = pos[:, 2] - middle
+    crown = (pos[:, 1] > top - 0.06) & (back < -0.01) | (p[:, 1] > 0.02) & (p[:, 1] < 0.08) & (back < -0.06)
+    face = (np.abs(p[:, 0]) < 0.06) & (p[:, 1] < 0.03) & (p[:, 1] > -0.07) & (p[:, 2] > -0.02) & (np.abs(p[:, 1] + 0.055) > 0.015)
+    if hat:
+        crown = (p[:, 1] < -0.02) & (p[:, 1] > -0.09) & (back < -0.02)
+    far = learn(f, crown, face)
+    if hat:
+        far = np.where((f[:, :3].mean(1) > np.median(f[crown, :3].mean(1)) + 1.2) | (p[:, 1] > 0.05), -1.5, far)
+    # Brows, lips and beards are in front of the ears and below the forehead, and the throat is bare.
+    front = smooth((p[:, 2] + 0.045) / 0.02) * smooth((0.045 - p[:, 1]) / 0.02) * smooth((0.075 - np.abs(p[:, 0])) / 0.01)
+    ears = (np.abs(p[:, 0]) > 0.062) & (np.abs(p[:, 1] + 0.02) < 0.045) & (np.abs(back - 0.01) < 0.028)
+    neck = (p[:, 1] < -0.09) & (np.abs(p[:, 0]) < 0.06) & (back > 0.0)
+    far = np.clip(far, -1.5, 1.5) - 3 * front - 0.8 * ears - 3 * neck
+    _, near = cKDTree(pos).query(pos, 24)
+    return smooth(far[near].mean(1) * 1.5 + 0.5)
+
+
+def uri_of(g, texture):
+    return g["images"][g["textures"][texture]["extensions"]["MSFT_texture_dds"]["source"]]["uri"]
+
+
+def layer_of(g, primitive):
+    return g["materials"][primitive["material"]].get("extras", {}).get("layer")
+
+
+def shave(g):
+    """Takes grown hair off a figure again. Returns how many bytes of its buffer are its own, or None if it had no hair."""
+    was = g["asset"].pop("extras", {}).get("bald")
+    if was is None:
+        return None
+    for m in g["meshes"]:
+        m["primitives"] = [p for p in m["primitives"] if layer_of(g, p) != "strands"]
+        for p in m["primitives"]:
+            if "extras" in p:
+                p["indices"] = p.pop("extras")["all"]
+    g["materials"][was["head"]]["pbrMetallicRoughness"]["baseColorTexture"] = {"index": was["texture"]}
+    for k, n in was["counts"].items():
+        del g[k][n:]
+    return was["bytes"]
+
+
+def grow(path, figure):
+    """Gives the figure in a `.gltf` file the hair that `figure` has."""
+    g, data, read = load_gltf(path)
+    data = data[:shave(g)]
+    folder, name = path.parent, path.stem
+    counts = {k: len(g[k]) for k in ("accessors", "bufferViews", "materials", "textures", "images")}
+
+    names = [n["name"] for n in g["nodes"]]
+    rest = np.linalg.inv(read(g["skins"][0]["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1).astype(np.float64))
+    eyes = np.array([rest[names.index(n), :3, 3] for n in ("LEye", "REye")])
+    part = next(p for p in g["meshes"][1]["primitives"] if layer_of(g, p) == "head")
+    pos, nor, uv, joints, weights = (read(part["attributes"][k]).astype(np.float64) for k in ("POSITION", "NORMAL", "TEXCOORD_0", "JOINTS_0", "WEIGHTS_0"))
+    tris = read(part["indices"]).reshape(-1, 3).astype(np.int64)
+    pbr = g["materials"][part["material"]]["pbrMetallicRoughness"]
+    img = picture(folder / uri_of(g, pbr["baseColorTexture"]["index"])).convert("RGB")
+    style, change = PEOPLE[figure]
+    where = hair_of_figure(pos, uv, img, eyes.mean(0), change.get("hat", False))
+    colors, levels, scalp = cover(pos, nor, uv, tris, img, where, style, change, sum(figure.encode()))
+    bends = (STYLES[style] | change).get("bends", False)
+
+    out = Gltf("tools/hair.py")
+    out.g, out.data = g, bytearray(data)
+
+    def texture(img, label):
+        to_dds(img, folder / f"{label}.dds", "bc7", True)
+        g["images"].append({"uri": f"{label}.dds"})
+        g["textures"].append({"extensions": {"MSFT_texture_dds": {"source": len(g["images"]) - 1}}})
+        return {"index": len(g["textures"]) - 1}
+
+    g["asset"]["extras"] = {"bald": {"counts": counts, "head": part["material"], "texture": pbr["baseColorTexture"]["index"], "bytes": len(data)}}
+    pbr["baseColorTexture"] = texture(scalp, f"{name}_scalp")
+    g["materials"].append({"name": f"{name}_strands", "doubleSided": True, "extras": {"layer": "strands"}, "pbrMetallicRoughness": {"baseColorTexture": texture(colors, f"{name}_strands"), "metallicFactor": 0.0, "roughnessFactor": 0.4}})
+    made = []
+    for detail, (p, n, along, at, t, from_) in enumerate(levels):
+        j, w = np.zeros((len(p), 4), np.uint16), np.tile([1.0, 0, 0, 0], (len(p), 1))
+        j[:, 0] = names.index("Head")
+        if bends:
+            j, w = joints[from_].astype(np.uint16), weights[from_]
+        made.append(len(t))
+        g["meshes"][detail]["primitives"].append({
+            "attributes": {
+                "POSITION": out.floats(p, "VEC3", {"min": p.min(0).tolist(), "max": p.max(0).tolist()}),
+                "NORMAL": out.floats(n, "VEC3"),
+                "TANGENT": out.floats(along, "VEC4"),
+                "TEXCOORD_0": out.floats(at, "VEC2"),
+                "JOINTS_0": out.add(j, "VEC4", 5123),
+                "WEIGHTS_0": out.floats(w, "VEC4"),
+            },
+            "indices": out.add(t.astype(np.uint32).ravel(), "SCALAR", 5125),
+            "material": len(g["materials"]) - 1,
+        })
+        # Painted strips make room, apart from lashes and glasses.
+        for q in g["meshes"][detail]["primitives"]:
+            if layer_of(g, q) != "hair" or "glasses" in uri_of(g, g["materials"][q["material"]]["pbrMetallicRoughness"]["baseColorTexture"]["index"]):
+                continue
+            old = read(q["indices"]).reshape(-1, 3)
+            middle = read(q["attributes"]["POSITION"])[old].mean(1)
+            lash = (np.linalg.norm(middle[:, None] - eyes[None], axis=2).min(1) < 0.034) & (middle[:, 2] > eyes[0, 2])
+            # A mesh needs at least one triangle.
+            lash[0] |= not lash.any()
+            q["extras"] = {"all": q["indices"]}
+            q["indices"] = out.add(old[lash].astype(np.uint32).ravel(), "SCALAR", 5125)
+    out.save(path)
+    return f"{name}: {style}, {made} triangles"
+
+
+def shaded(img, s, much=0.42):
+    """The colors of a head with its hair darker, as it is between strands."""
+    size = 512
+    at = np.clip((s.uv % 1 * size).astype(int), 0, size - 1)
+    sums = [np.zeros((size, size)) for _ in range(2)]
+    for a, v in zip(sums, (s.hair, 1.0)):
+        np.add.at(a, (at[:, 1], at[:, 0]), v)
+    covered = ndimage.gaussian_filter(sums[0], 2.5) / np.maximum(ndimage.gaussian_filter(sums[1], 2.5), 1e-3)
+    covered = np.asarray(Image.fromarray(covered.astype(np.float32)).resize(img.size, Image.BILINEAR))
+    return Image.fromarray((np.asarray(img) * (1 - much * smooth(covered * 1.6 - 0.6))[..., None]).astype(np.uint8))
+
+
+def main(names=()):
+    paths = [f for folder in FOLDERS for n in names or PEOPLE if n in PEOPLE and (f := folder / n / f"{n}.gltf").exists()]
+    with futures.ProcessPoolExecutor(6) as pool:
+        for line in pool.map(grow, paths, [f.stem for f in paths]):
+            print(line, flush=True)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])

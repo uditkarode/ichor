@@ -105,6 +105,8 @@ struct Alias { float keep; uint other; float pdf; float other_pdf; };
 #define MATERIAL_TWO_SIDED 16384u
 // Wood under gloss paint.
 #define MATERIAL_PAINT 32768u
+// Hair as ribbons, whose tangents run along the strands.
+#define MATERIAL_STRANDS 65536u
 #define MATERIAL_SIGN 131072u
 // Stone, plaster and cloth. Set for surfaces, from what the material and its textures say.
 #define SURFACE_MATTE 0x80000000u
@@ -163,6 +165,8 @@ struct CutoutWork { float u0, v0, u1, v1, u2, v2; uint material; uint pad; };
 #define PIXEL_HELD 1u
 #define PIXEL_MOVED 2u
 #define PIXEL_MATTE 4u
+// Its own relief keeps the sun away.
+#define PIXEL_IN_JOINT 16u
 // Meters.
 #define MOVED_LEAST 2e-5f
 

@@ -1,9 +1,36 @@
 """Writes textures and glTF files in the form that `ichor.scene` reads. The tools that convert assets share it."""
+import io
 import json
 import struct
 
 import etcpak
 import numpy as np
+from PIL import Image
+
+KINDS = {5126: np.float32, 5125: np.uint32, 5123: np.uint16}
+SIZES = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4, "MAT4": 16}
+
+
+def load_gltf(path):
+    """A glTF file, the bytes of its first buffer, and a function that reads one of its accessors."""
+    g = json.loads(path.read_text())
+    data = path.with_suffix(".bin").read_bytes()
+
+    def read(i):
+        a = g["accessors"][i]
+        v = g["bufferViews"][a["bufferView"]]
+        n = SIZES[a["type"]]
+        return np.frombuffer(data, KINDS[a["componentType"]], a["count"] * n, v.get("byteOffset", 0) + a.get("byteOffset", 0)).reshape(-1, n)
+
+    return g, data, read
+
+
+def picture(path):
+    """A DDS file as a picture. Pillow reads BC3 with sRGB colors only under the name of the plain kind."""
+    raw = bytearray(path.read_bytes())
+    if raw[84:88] == b"DX10" and raw[128] == 78:
+        raw[128] = 77
+    return Image.open(io.BytesIO(bytes(raw)))
 
 
 def put(path, data):

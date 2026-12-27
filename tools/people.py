@@ -19,6 +19,7 @@ import ufbx
 from PIL import Image, ImageChops, ImageDraw
 from scipy import ndimage
 
+import hair
 from pack import Gltf, put, tangents, to_dds
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -434,6 +435,7 @@ def main():
         jobs += [pool.submit(clip, n) for n in MOVES + STAYS if not (OUT / "clips" / f"{n}.gltf").exists()]
         for j in jobs:
             print(j.result(), flush=True)
+    hair.main(people)
 
 
 if __name__ == "__main__":
