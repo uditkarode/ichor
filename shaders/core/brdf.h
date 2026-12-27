@@ -167,7 +167,7 @@ float3 brdf_eval(Brdf m, float3 v, float3 l, OUT(float) pdf) {
     return f + fresnel(m.f0, dot(v, h)) * m.gain * (ggx_d(a2, noh) * smith_v(a2, nol, m.nov) * nol);
 }
 
-// One layer alone, for paths that remember which one they follow. `pdf` is that of picking the layer and the direction.
+// One layer alone, for paths that store which one they follow. `pdf` is that of picking the layer and the direction.
 float3 brdf_eval_layer(Brdf m, float3 v, float3 l, bool specular, OUT(float) pdf) {
     if (m.hair) {
         float3 f;

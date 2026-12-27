@@ -9,10 +9,10 @@ import torch.nn.functional as fn
 
 INPUTS = 28  # numbers that the network gets for a traced pixel
 GUIDES = 10  # those among them that say what the surface is
-HIDDEN = 16  # what it remembers for four traced pixels
+HIDDEN = 16  # numbers that are kept for four traced pixels until the next frame
 FEATURES = 8  # what pixels can have in common
 STEPS = 5  # of the filter
-SAID = 24  # numbers that it says for a traced pixel
+SAID = 24  # numbers that it gives for a traced pixel
 WIDTHS = 32, 48, 64, 80
 PLAIN_FRAMES = 16.0
 
