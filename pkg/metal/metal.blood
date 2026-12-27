@@ -19,7 +19,7 @@ priv const INDEX_UINT32: u64 = 1
 priv const MSL_3_2: u64 = 196610
 priv const MATH_RELAXED: i64 = 1
 priv const RADIANS: f32 = 0.017453292519943295
-/// The projection has no far plane. MetalFX asks for one.
+/// MetalFX needs a far plane, and the projection has none.
 priv const FAR: f32 = 10000.0
 priv const DISPATCH_CONCURRENT: u64 = 1
 priv const BARRIER_BUFFERS: u64 = 1

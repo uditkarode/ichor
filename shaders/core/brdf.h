@@ -49,6 +49,23 @@ float3 specular_albedo(float3 f0, float roughness, float nov) {
     return saturate(f0 * ab.x + float3(ab.y * saturate(50.0f * f0.g)));
 }
 
+// The same averaged over all directions that the surface is seen from, with the light that bounces between microfacets.
+float2 specular_scale_mean(float roughness) { return float2(0.9464f - 0.4882f * roughness, 0.0561f + (0.0155f * roughness - 0.0773f) * roughness); }
+float3 specular_mean(float3 f0, float roughness) {
+    float2 ab = specular_scale_mean(roughness);
+    return (f0 * ab.x + ab.y * saturate(50.0f * f0.g)) * (float3(1.0f) + f0 * (1.0f / (ab.x + ab.y) - 1.0f));
+}
+// One mirroring layer that gives back as much as a surface with varnish on it does.
+#define VARNISH_MEAN 0.092f
+void under_varnish(INOUT(float3) f0, INOUT(float) roughness, float coat, float coat_roughness) {
+    if (coat <= 0.0f) return;
+    float share = coat * VARNISH_MEAN;
+    float3 all = share + (1.0f - share) * specular_mean(f0, roughness);
+    roughness = mix(roughness, max(coat_roughness, 0.25f), coat);
+    float2 ab = specular_scale_mean(roughness);
+    f0 = clamp((all - ab.y) / ab.x, 0.04f, 1.0f);
+}
+
 float ggx_d(float a2, float noh) { float d = (noh * a2 - noh) * noh + 1.0f; return a2 / max(PI * d * d, 1e-12f); }
 // Heitz 2014, height correlated Smith masking and shadowing, over 4 nol nov.
 float smith_v(float a2, float nol, float nov) {
@@ -167,7 +184,7 @@ float3 brdf_eval(Brdf m, float3 v, float3 l, OUT(float) pdf) {
     return f + fresnel(m.f0, dot(v, h)) * m.gain * (ggx_d(a2, noh) * smith_v(a2, nol, m.nov) * nol);
 }
 
-// One layer alone, for paths that remember which one they follow. `pdf` is that of picking the layer and the direction.
+// One layer alone, for paths that store which one they follow. `pdf` is that of picking the layer and the direction.
 float3 brdf_eval_layer(Brdf m, float3 v, float3 l, bool specular, OUT(float) pdf) {
     if (m.hair) {
         float3 f;

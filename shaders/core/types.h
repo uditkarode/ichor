@@ -1,4 +1,4 @@
-// The layout of the scene's buffers. `pkg/render/upload.blood` writes them.
+// The layout of the scene's buffers. `pkg/render/world.blood` writes them.
 
 struct Vertex {
     uint normal;
@@ -100,6 +100,22 @@ struct Facet {
 // One slot of the alias table: keep this light with chance `keep`, else take `other`.
 struct Alias { float keep; uint other; float pdf; float other_pdf; };
 
+// The lamps that shine the most on a cell of space: see `core/lamps.h`.
+#define LAMPS_KEPT 32u
+#define LAMP_INDEX 0xffffffu
+struct LampCell {
+    // Where the cell is, or zero for one that is not ready.
+    uint place;
+    // The chance to pick any lamp of the scene, by power.
+    float rest;
+    // The lamp, and how often its light arrived in the last byte.
+    uint lamps[32];
+    // The sum of the chances up to each lamp, the rest first.
+    float upto[32];
+    // How often a ray looked for the lamp since the last time, and how often it arrived in the upper half.
+    uint tried[32];
+};
+
 #define NO_TEXTURE 0xffffffffu
 #define NO_LIGHT 0xffffffffu
 #define NO_HIT 0xffffffffu
@@ -127,6 +143,9 @@ struct Alias { float keep; uint other; float pdf; float other_pdf; };
 // Hair as ribbons, whose tangents run along the strands.
 #define MATERIAL_STRANDS 65536u
 #define MATERIAL_SIGN 131072u
+// A sign of small lamps. Every eight seconds its pattern runs once across it, in steps.
+#define MATERIAL_RUNS 262144u
+#define SIGN_STEPS 8.0f
 // Stone, plaster and cloth. Set for surfaces, from what the material and its textures say.
 #define SURFACE_MATTE 0x80000000u
 

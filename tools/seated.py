@@ -5,7 +5,8 @@
 """Seats scanned people in the poses of tools/honore_people.py: it bends scans of tools/scans.py, who all stand, and writes
 them as figures with bones.
 
-Run it with: uv run tools/seated.py [NAME ...], after tools/honore.py. NAME is that of a guest in GUESTS.
+tools/honore.py makes the guests who are missing. To make some again: uv run tools/seated.py [NAME ...]. NAME is that of a
+guest in GUESTS.
 
 A scan is one closed skin around body and clothes. Bones go where tools/joints.json has the joints. Heat that flows from the
 bones along the surface says how much each place moves with each bone. Where arms, trunk and legs touched in the scan, the
@@ -608,7 +609,7 @@ def painted(light, where, shade, color):
 
 
 def tinted(b, light, part, color):
-    """The skin or the hair in another tone."""
+    """A part, for example the hair, in another tone."""
     share = np.clip(b.drawn(part, WIDE, 6)[0], 0, 1)[..., None]
     return light * (1 - share + share * np.array(color, np.float32))
 
@@ -649,7 +650,7 @@ def black_top(b, light):
     glitter = ndimage.maximum_filter(np.random.default_rng(3).random(lum.shape, np.float32) > 0.9965, 2)[..., None]
     light = np.where(legs, light * 0.35 + glitter * 0.3, light)
     light = painted(light, top, np.clip(folds / np.median(folds[top]), 0.25, 1.5) ** 1.6 * grain, (0.011, 0.012, 0.0155))
-    return tinted(b, tinted(b, light, b.hair, (0.42, 0.38, 0.40)), b.skin, (0.86, 0.72, 0.66))
+    return tinted(b, light, b.hair, (0.42, 0.38, 0.40))
 
 
 def hood(b):
@@ -730,8 +731,6 @@ def printed_shirt(b, light):
     light = painted(light, shirt, folds, (0.053, 0.056, 0.062))
     hair = b.drawn(b.hair, WIDE, 6)[0] > 0.5
     light = painted(light, hair, np.clip(lum / np.median(lum[hair]), 0.3, 2.5), (0.125, 0.072, 0.043))
-
-    light = tinted(b, light, b.skin, (0.96, 0.84, 0.83))
 
     at = (b.pos - b.bones.at["Neck"]) @ b.bones.turns["Spine2"]
     chest = shirt & (b.drawn((at[:, 2] > 0) & np.isin(b.part, [I("Spine1"), I("Spine2")]), WIDE)[0] > 0.5)
@@ -892,7 +891,7 @@ def write(b, pos, pose, folder, name, given):
     above, below = (cloth(b, parts) for parts in (UPPER, ("L Thigh", "R Thigh", "L Calf", "R Calf")))
     kinds = np.where(below, b.guest.wears[1], above * b.guest.wears[0])[:: WIDE // gloss.width, :: WIDE // gloss.width] * 85
     gloss = Image.fromarray(np.dstack([np.asarray(gloss)[..., :2], kinds.astype(np.uint8)]))
-    picture, gloss, mask, *relief = b.laid_out([m for m in (picture, gloss, mask, relief) if m])
+    picture, gloss, mask, *relief = b.laid_out([m for m in (scans.tanned(picture, mask), gloss, mask, relief) if m])
     to_dds(picture, to / "color.dds", "bc7", True)
     to_dds(gloss.resize((WIDE // 2, WIDE // 2), Image.BOX), to / "gloss.dds", "bc7", False)
     mask.resize((WIDE // 4, WIDE // 4), Image.BOX).save(to / "mask.png")

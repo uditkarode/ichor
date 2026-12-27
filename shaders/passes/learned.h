@@ -1,12 +1,12 @@
-// A denoiser and upscaler that learned from exact pictures how far to trust each pixel, its neighbors and the past.
+// A denoiser and upscaler. A network trained on exact pictures sets the weights of each pixel, its neighbors and the past.
 //
-// A small network looks at the light and the guides, and says for each pixel what it has in common with others, how much
-// of the past to keep, and how far the filter may reach. The filter itself only averages light, so what the network
-// gets wrong looks blurred or noisy, but it makes nothing up. After Işık et al. 2021, "Interactive Monte Carlo Denoising
+// A small network reads the light and the guides, and gives for each pixel what it has in common with others, how much
+// of the past to keep, and how far the filter may reach. The filter itself only averages light, so errors of the network
+// show as blur or noise. After Işık et al. 2021, "Interactive Monte Carlo Denoising
 // using Affinity of Neural Features", and Thomas et al. 2022, "Temporally Stable Real-Time Joint Neural Denoising and
 // Supersampling". `pkg/render/learned.blood` lists the layers, and `tools/denoiser` trains them.
 
-// Groups of four numbers: what a traced pixel tells the network, what the network remembers, what it says of a traced pixel.
+// Groups of four numbers: the input for a traced pixel, what is kept for the next frame, the output for a traced pixel.
 #define TOLD 7
 #define KEPT 4
 #define SAID 6
@@ -65,7 +65,7 @@ Guides guides_at(FRAME, uint2 px, float seen) {
     return g;
 }
 
-// Notes for each traced pixel what the network gets to know of it, as groups of the map `push.c`, which has one pixel for four
+// Writes the network's input for each traced pixel, as groups of the map `push.c`, which has one pixel for four
 // traced ones. The guides also tell pixels apart for the filter by themselves, through the weights at `push.a`.
 KERNEL(learn_tell) {
     int2 size = level_size(F, 0u), here = int2(px) / 2;
@@ -98,7 +98,7 @@ KERNEL(learn_tell) {
         alike[o] += load_half4(F.weights, k + 4u) * g.b.x + load_half4(F.weights, k + 5u) * g.b.y + load_half4(F.weights, k + 6u) * g.b.z + load_half4(F.weights, k + 7u) * g.b.w;
         alike[o] += load_half4(F.weights, k + 8u) * g.c.x + load_half4(F.weights, k + 9u) * g.c.y;
     }
-    // One of the four also brings what the network remembers from there, which moves with the picture.
+    // One of the four also reads what the network kept there in the last frame, which moves with the picture.
     int part = int(px.x & 1u) + int(px.y & 1u) * 2;
     if (part == 0) {
         UNROLL for (int i = 0; i < KEPT; i++) kept[i] = half4(0.0f);
@@ -223,7 +223,7 @@ RISE(rise_80_64, 20, 16)
 RISE(rise_64_48, 16, 12)
 RISE(rise_48_32, 12, 8)
 
-// Notes for the filter what the network says of a traced pixel, and mixes the new light into the old by it. `push.b` is the map
+// Writes the network's output for a traced pixel for the filter, and mixes the new light into the old by it. `push.b` is the map
 // that the network wrote last.
 //
 // Of the six groups for a pixel the first two are what it has in common with others, behind the shares of the new light. Then
@@ -294,7 +294,7 @@ KERNEL(learned_soften) {
 
 KERNEL(learned_join) { tex_write(F.clean_out, px, float4(put_together(F, px, tex_read(F.soft_b, px)), 1.0f)); }
 
-// Like `enlarge`, with the worth of the past picture and the room for it as the network says.
+// Like `enlarge`, with the worth of the past picture and the room for it from the network's output.
 KERNEL(learned_enlarge) {
     float2 uv = (float2(px) + 0.5f) / F.size_out, traced = uv * F.size;
     Around c = look_around(F, traced - F.jitter - 0.5f);
