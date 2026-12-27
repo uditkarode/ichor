@@ -39,10 +39,11 @@ bool query_holes(FRAME, RayDesc r, uint mask, uint flags, bool light, OUT(Hit) h
 
 bool trace_closest(FRAME, HOLES, Ray r, uint mask, OUT(Hit) h) { return query_holes(F, ray_desc(r.origin, r.dir, r.t_min, r.t_max), mask, RAY_FLAG_NONE, false, h); }
 
-bool trace_visible(FRAME, HOLES, float3 origin, float3 dir, float t_max) {
+float trace_until(FRAME, HOLES, float3 origin, float3 dir, float t_max) {
     Hit h;
-    return !query_holes(F, ray_desc(origin, dir, 0.0f, t_max), MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, true, h);
+    return query_holes(F, ray_desc(origin, dir, 0.0f, t_max), MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, true, h) ? min(h.t, t_max * 0.999f) : t_max;
 }
+bool trace_visible(FRAME, HOLES, float3 origin, float3 dir, float t_max) { return trace_until(F, holes, origin, dir, t_max) == t_max; }
 
 bool trace_solid(FRAME, Ray r, uint mask, OUT(Hit) h) { return query_solid(F, ray_desc(r.origin, r.dir, r.t_min, r.t_max), mask, RAY_FLAG_NONE, h); }
 

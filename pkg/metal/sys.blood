@@ -147,6 +147,7 @@ pub shareable extern service Mtl {
     @objc("GPUStartTime") fn gpu_start(c: Obj) -> f64
     @objc("GPUEndTime") fn gpu_end(c: Obj) -> f64
     @objc("error") fn command_error(c: Obj) -> Option<Obj>
+    @objc("code") fn error_code(e: Obj) -> i64
     @objc("counterSets") fn counter_sets(d: Obj) -> Option<Obj>
     @objc("setCounterSet:") fn set_counter_set(o: Obj, s: Obj)
     @objc("setSampleCount:") fn set_sample_count(o: Obj, n: u64)

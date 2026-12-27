@@ -112,11 +112,16 @@ priv fn mesh_descriptor(g: ichor.gpu.TriangleGeometry) -> Obj needs { Mtl } {
     t
 }
 
+/// The errors of a command after which macOS ignores the process, or after which the card is gone.
+const ACCESS_REVOKED: i64 = 4
+const DEVICE_REMOVED: i64 = 11
+
 /// Waits for a command and tells when it went wrong.
 priv fn wait_for(cmd: Obj, what: str) needs { Mtl } fails { ichor.gpu.GpuError } {
     Mtl.wait(cmd)
-    let e = Mtl.command_error(cmd)
-    if e is .Some(_) { fail problem(what, e) }
+    let .Some(e) = Mtl.command_error(cmd) else { return }
+    let code = Mtl.error_code(e)
+    fail ichor.gpu.GpuError { what: problem(what, .Some(e)).what, lost: code == ACCESS_REVOKED || code == DEVICE_REMOVED }
 }
 
 /// Builds and then compacts one batch of meshes, and adds them to `out`.

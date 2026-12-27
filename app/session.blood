@@ -415,7 +415,10 @@ pub fn Session.run(mut s: Session, line: str) -> str needs { ichor.gpu.Gpu, std.
         .None
     } catch {
         Refused { why, valid, example } => .Some(Refused { why, valid, example })
-        ichor.gpu.GpuError { what } => .Some(Refused { why: what })
+        ichor.gpu.GpuError { what, lost } => {
+            if lost { s.quit = true }
+            .Some(Refused { why: if lost { "$what. This display ends, start it again" } else { what } })
+        }
         ichor.motion.MotionError { what } => .Some(Refused { why: what })
         std.sys.IoError { path, kind } => .Some(Refused { why: "$path: $kind" })
         std.Malformed { .. } => .Some(Refused { why: "a file is not text" })
@@ -638,6 +641,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             }
             if w.plain.len() == 0 { fail Refused { why: "push needs the thing's index, as things, pick and find tell it, or person=, as people tells it" } }
             let i = number("index", w.plain[0])?
+            if i >= 0.0 && s.motion.is_held(i.to_u64()) { fail Refused { why: "someone sits on thing ${w.plain[0]}. They can be pushed off it with person=", example: "push person=0" } }
             if i < 0.0 || !s.motion.push(i.to_u64(), v)? { fail Refused { why: "there is no thing ${w.plain[0]} in the world. The command things lists them", example: "things count=5" } }
         }
         "people" => {
@@ -1039,7 +1043,8 @@ priv fn light_of_blocks(light: Vec<u32>, width: u64, height: u64) -> Vec<f64> {
 priv fn Session.compare(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
     let samples = std.num.max(w.count("samples", 200, 100000)?.to_u32(), 1)
     let frames = std.num.max(w.count("frames", 64, MOST_FRAMES)?, 1)
-    let input = (w.text("what") ?? "picture") == "input"
+    let what = w.text("what") ?? "picture"
+    let light = what != "picture"
     // The exact image has everything where the last frame put it.
     s.draw_still()?
     let (exact, e, white, exact_light) = s.exact(samples, w.number("fresh", 0.0)? != 0.0)?
@@ -1048,13 +1053,14 @@ priv fn Session.compare(mut s: Session, w: Words, mut j: std.json.Writer) needs 
     s.r.look.fixed_white = white
     s.r.look.grain = 0.0
     s.r.forget()
-    if input {
+    let moving = w.number("moving", 0.0)?
+    if light {
         // The first frames have no past to draw on, so they would weigh on the average.
         for _ in 0..32 { s.draw_still()? }
         s.r.averaging = true
+        s.r.averaging_clean = what == "output"
         s.r.samples = 0
     }
-    let moving = w.number("moving", 0.0)?
     let eye = s.r.camera.eye
     let yaw = s.yaw
     for i in 0..frames {
@@ -1068,9 +1074,18 @@ priv fn Session.compare(mut s: Session, w: Words, mut j: std.json.Writer) needs 
         }
         s.draw_still()?
     }
-    if input {
+    if light {
         s.r.averaging = false
-        let ours = light_of_blocks(s.r.light_added()?, s.r.settings.width.to_u64(), s.r.settings.height.to_u64())
+        s.r.averaging_clean = false
+        let added = s.r.light_added()?
+        if w.text("light") is .Some(path) {
+            let b = std.bytes.Bytes.with_capacity(added.len() * 8 + 8)
+            for x in [s.r.settings.width, s.r.settings.height] { b.push_u32_le(x) }
+            for x in added { b.push_u32_le(x) }
+            for x in exact_light { b.push_u32_le(x) }
+            std.sys.Fs.write(path, b.into_vec())?
+        }
+        let ours = light_of_blocks(added, s.r.settings.width.to_u64(), s.r.settings.height.to_u64())
         let theirs = light_of_blocks(exact_light, s.r.settings.width.to_u64(), s.r.settings.height.to_u64())
         let shares: Vec<f64> = [ours[i] / std.f64.max(theirs[i], 1e-9) for i in 0..ours.len()]
         shares.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }

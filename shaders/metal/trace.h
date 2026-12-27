@@ -39,11 +39,12 @@ bool trace_closest(FRAME, HOLES, Ray r, uint mask, OUT(Hit) h) {
     return hit_of(F, tracer(false, false).intersect(raytracing::ray(r.origin, r.dir, r.t_min, r.t_max), F.accel, mask, holes.sight), h);
 }
 
-// Whether nothing solid is on the way, with every hole in every leaf.
-bool trace_visible(FRAME, HOLES, float3 origin, float3 dir, float t_max) {
-    raytracing::ray r = raytracing::ray(origin, dir, 0.0f, t_max);
-    return tracer(true, false).intersect(r, F.accel, MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES, holes.light).type == raytracing::intersection_type::none;
+// How far it is to something that is in the way, with every hole in every leaf, or `t_max`. Any such thing will do.
+float trace_until(FRAME, HOLES, float3 origin, float3 dir, float t_max) {
+    auto x = tracer(true, false).intersect(raytracing::ray(origin, dir, 0.0f, t_max), F.accel, MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES, holes.light);
+    return x.type == raytracing::intersection_type::none ? t_max : min(x.distance, t_max * 0.999f);
 }
+bool trace_visible(FRAME, HOLES, float3 origin, float3 dir, float t_max) { return trace_until(F, holes, origin, dir, t_max) == t_max; }
 
 // The first thing on the way out of those in `mask`, none of which may have holes.
 bool trace_solid(FRAME, Ray r, uint mask, OUT(Hit) h) {
