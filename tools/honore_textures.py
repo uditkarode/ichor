@@ -18,17 +18,32 @@ FONTS = pathlib.Path("/System/Library/Fonts/Supplemental")
 
 STREET, CORNER, CURB = -16.2, -35.2, -2.81
 
-# The part of the long house that its picture shows, in meters: along the wall, and up.
-WALL_ALONG, WALL_UP = (-12.0, 130.0), (-0.2, 18.2)
+# The heights that the pictures of the long house show, in meters.
+WALL_UP = (-0.2, 18.2)
+# Where its bays begin, how wide they are, and the part of a bay that is open on the ground floor.
+FIRST, BAY, OPEN = 0.35, 3.25, 2.1
+BAYS = [(FIRST + (k + 0.5) * BAY - OPEN / 2, FIRST + (k + 0.5) * BAY + OPEN / 2) for k in range(39)]
+# The three pictures of the house: where the wall begins, the way along it, the part that is shown in meters, how many
+# pixels each meter gets, and the openings of the ground floor.
+HOUSE = {
+    "stone": ((STREET, CORNER), (0.0, -1.0), (-12.0, 130.0), 57.6, BAYS),
+    "stone_near": ((STREET, CORNER), (0.0, -1.0), (-1.0, 27.0), 200.0, BAYS[:8]),
+    "stone_corner": ((STREET, CORNER), (-0.7448, 0.6673), (-1.0, 5.4), 200.0, [(0.98, 3.62)]),
+}
 # The part of the sidewalk that has its own picture.
 WALK_ALONG, WALK_ACROSS = (-6.0, 26.0), (CURB, CURB + 8.0)
 
 
-def on_wall(pos, nor):
-    out = pos[:, 0] - STREET
-    a = CORNER - pos[:, 2] + out
-    h = pos[:, 1] + out * 0.3
-    return np.stack([(a - WALL_ALONG[0]) / (WALL_ALONG[1] - WALL_ALONG[0]), 1 - (h - WALL_UP[0]) / (WALL_UP[1] - WALL_UP[0])], 1)
+def on_wall(material):
+    (x, z), (dx, dz), (a0, a1), _, _ = HOUSE[material]
+
+    def project(pos, nor):
+        px, pz = pos[:, 0] - x, pos[:, 2] - z
+        out = -px * dz + pz * dx
+        a, h = px * dx + pz * dz + out, pos[:, 1] + out * 0.3
+        return np.stack([(a - a0) / (a1 - a0), 1 - (h - WALL_UP[0]) / (WALL_UP[1] - WALL_UP[0])], 1)
+
+    return project
 
 
 def on_walk(pos, nor):
@@ -51,18 +66,25 @@ def standing(size):
 
 
 MATERIALS = {
-    "stone": {"rough": 0.9, "maps": {"color": "wall", "normal": "wall_normal"}, "project": on_wall},
+    "stone": {"rough": 0.9, "maps": {"color": "wall", "normal": "wall_normal"}, "project": on_wall("stone")},
+    "stone_near": {"rough": 0.9, "maps": {"color": "wall_near", "normal": "wall_near_normal"}, "project": on_wall("stone_near")},
+    "stone_corner": {"rough": 0.9, "maps": {"color": "wall_corner", "normal": "wall_corner_normal"}, "project": on_wall("stone_corner")},
     "stone_far": {"rough": 0.9, "maps": {"color": "blocks", "normal": "blocks_normal"}, "project": standing(8.0)},
     "slate": {"rough": 0.55, "maps": {"color": "slate"}, "project": standing(3.0)},
-    "zinc": {"color": (0.24, 0.27, 0.31), "rough": 0.5},
+    "zinc": {"color": (0.16, 0.18, 0.20), "rough": 0.6},
     "roof": {"color": (0.2, 0.2, 0.2), "rough": 0.9},
     "dormer": {"color": (0.36, 0.36, 0.36), "rough": 0.75},
     "iron": {"color": (0.022, 0.023, 0.028), "rough": 0.45},
     "sash": {"color": (0.42, 0.42, 0.42), "rough": 0.45},
-    "pane": {"color": (0.018, 0.022, 0.024), "rough": 0.03},
-    "curtain": {"color": (0.38, 0.38, 0.35), "rough": 0.9},
-    "shutter": {"rough": 0.6, "maps": {"color": "shutter"}, "project": standing(1.7)},
-    "poster": {"rough": 0.12, "maps": {"color": "arcades"}},
+    # Dark rooms behind double glass, which has four faces that mirror, and behind the single glass of a shop.
+    "pane": {"color": (0.15, 0.165, 0.17), "rough": 0.03, "metal": 1.0},
+    "display": {"color": (0.085, 0.095, 0.09), "rough": 0.02, "metal": 1.0},
+    "curtain": {"color": (0.22, 0.225, 0.21), "rough": 0.05},
+    "shutter": {"rough": 0.06, "maps": {"color": "shutter"}, "size": 1.72},
+    "film": {"color": (0.72, 0.85, 0.86), "rough": 0.06, "maps": {"color": "film"}, "size": 2.1},
+    "film_ochre": {"color": (0.95, 0.58, 0.22), "rough": 0.06, "maps": {"color": "film"}, "size": 2.1},
+    "plate": {"rough": 0.2, "maps": {"color": "plate"}},
+    "lit_wall": {"color": (0.40, 0.33, 0.24), "rough": 0.8, "glow": (0.05, 0.04, 0.026)},
     "dark": {"color": (0.01, 0.01, 0.01), "rough": 0.9},
     "black": {"color": (0.012, 0.012, 0.013), "rough": 0.4},
     "lacquer": {"color": (0.008, 0.008, 0.009), "rough": 0.6, "metal": 1.0},
@@ -237,43 +259,70 @@ def font(size, name="Georgia Bold.ttf"):
 
 
 def wall(save):
-    """Limestone blocks of the long house, with a tint for each, rain marks below ledges, and a darker ground floor."""
-    rng = np.random.default_rng(5)
-    w = 8192
-    per = w / (WALL_ALONG[1] - WALL_ALONG[0])
-    h = int((WALL_UP[1] - WALL_UP[0]) * per) // 4 * 4
-    y = WALL_UP[1] - (np.arange(h) + 0.5) / per
-    ident, seam = courses(rng, (h, w), per, 0.42, (0.8, 1.5))
-    big = noise(rng, (h, w), 260, 5)
-    fine = noise(rng, (h, w), 14, 3)
-    scanned = detail("plastered_wall_03", (h, w), 1.0)
-    base = np.array([0.355, 0.342, 0.335])
-    pink, gray = np.array([1.05, 0.97, 0.93]), np.array([0.95, 1.0, 1.03])
-    t = (ident * 7.13 % 1.0)[..., None]
-    light = 1 + 0.16 * (ident - 0.5) + 0.05 * big + 0.03 * fine + 0.35 * (scanned - 1)
-    light = np.where(ident > 0.965, light * 1.12, light)
-    color = base * (pink * t + gray * (1 - t)) * light[..., None]
-    # Marks of rain and soot hang below what sticks out.
-    streak = noise(rng, (1, w), 9, 3)[0] * 0.5 + noise(rng, (1, w), 60, 3)[0] * 0.5
-    dirt = np.zeros((h, w), np.float32)
-    for ledge, far, much in ((17.0, 0.7, 0.45), (14.1, 0.8, 0.5), (11.1, 0.6, 0.35), (6.0, 0.9, 0.5), (9.9, 0.5, 0.2)):
+    house_wall(save, "wall", 5, "stone")
+    house_wall(save, "wall_near", 15, "stone_near")
+    house_wall(save, "wall_corner", 25, "stone_corner")
+
+
+def house_wall(save, name, seed, material):
+    """Limestone of the long house: blocks that differ little, dirt that rain left below ledges and in patches, and the piers
+    of the ground floor with their grooves."""
+    _, _, (a0, a1), per, openings = HOUSE[material]
+    rng = np.random.default_rng(seed)
+    size = h, w = int((WALL_UP[1] - WALL_UP[0]) * per) // 4 * 4, int((a1 - a0) * per) // 4 * 4
+    x, y = a0 + (np.arange(w) + 0.5) / per, WALL_UP[1] - (np.arange(h) + 0.5) / per
+    ident, seam = courses(rng, size, per, 0.36, (0.7, 1.4), 0.006)
+    big = noise(rng, size, 4.5 * per, 5)
+    # Tools and rain leave marks that are longer than high.
+    long = shrunk(noise(rng, (h, w // 4 + 1), 0.10 * per, 4), size)
+    patches = np.clip(shrunk(noise(rng, (h, w // 3 + 1), 0.7 * per, 5, 0.65), size) - 0.25, 0, 1.2)
+    fine = noise(rng, size, max(0.025 * per, 1.5), 2)
+    scanned = detail("plastered_wall_03", size, 1.0)
+    base = np.array([0.36, 0.343, 0.327])
+    warm = (ident * 7.13 % 1.0)[..., None]
+    color = base * (1 + np.array([0.02, 0.0, -0.03]) * (2 * warm - 1))
+    light = 1 + 0.11 * (ident - 0.5) + 0.04 * big + 0.05 * long + 0.035 * fine + 0.3 * (scanned - 1)
+    light = np.where(ident > 0.97, light * 1.10, light)
+    # Dirt hangs below what sticks out, and gathers on what faces up.
+    streak = noise(rng, (1, w), 0.16 * per, 3)[0] * 0.5 + noise(rng, (1, w), 1.0 * per, 3)[0] * 0.5
+    dirt = np.zeros(size, np.float32)
+    for ledge, far, much in ((17.0, 0.7, 0.35), (14.1, 0.8, 0.4), (11.1, 0.6, 0.3), (6.0, 0.9, 0.35), (9.9, 0.5, 0.2)):
         d = ledge - y
         length = far * np.clip(0.7 + 0.5 * streak, 0.15, 2.0)
         dirt += much * np.where(d[:, None] > 0, np.exp(-d[:, None] / length[None]), 0)
-    # What faces up near these heights gathers soot.
     for ledge in (6.7, 11.37, 14.9, 10.5):
         dirt += 0.25 * np.exp(-(((y - ledge) / 0.12) ** 2))[:, None]
-    color *= (1 - np.clip(dirt * (0.75 + 0.25 * big), 0, 0.6))[..., None]
-    color *= (1 - 0.22 * seam)[..., None]
-    # The piers of the ground floor: smooth pale blocks below and a darker, redder stone above them.
-    low = y < 4.0
-    mid = (y >= 4.0) & (y < 6.0)
-    color[mid] *= np.array([0.86, 0.80, 0.80])
-    color[low] *= np.array([1.06, 1.02, 1.0])
-    foot = np.clip(1 - y / 0.7, 0, 1)
-    color *= (1 - 0.35 * foot ** 1.5)[:, None, None]
-    save("wall", picture(color), "bc7", True)
-    save("wall_normal", normals(-0.006 * seam + 0.0012 * fine + 0.002 * (scanned - 1), per), "bc5", False)
+    dirt = dirt * (0.75 + 0.25 * big) + 0.20 * patches * (y > 6.0)[:, None]
+    groove = 0.8 * seam * (0.7 + 0.5 * np.clip(big, -1, 1))
+    # The piers: pale blocks up to a wide groove, and above them a browner stone with a panel in it.
+    line = lambda v, at, half: np.clip(1.5 - np.abs(v - at) / max(half, 0.6 / per), 0, 1)
+    low, mid = y < 4.0, (y >= 4.0) & (y < 6.0)
+    light[low] = 1 + (light[low] - 1) * 0.6
+    color[mid] *= np.array([0.80, 0.735, 0.70])
+    color[low] *= np.array([1.05, 1.02, 1.01])
+    groove[y < 6.0] = 0
+    rows = np.zeros(h)
+    for at, half in ((3.49, 0.014), *((3.49 - 0.47 * k, 0.004) for k in range(1, 7)), *((4.42 + 0.42 * k, 0.004) for k in range(4))):
+        rows = np.maximum(rows, line(y, at, half))
+    ends = np.array([a0, *(q for o in openings for q in o), a1])
+    piers = [(p, q) for p, q in zip(ends[::2], ends[1::2]) if q > p]
+    for p, q in piers:
+        inside = (x > p - 0.8) & (x < q + 0.8)
+        groove[np.ix_(y < 6.0, inside)] = np.maximum(groove[np.ix_(y < 6.0, inside)], rows[y < 6.0][:, None])
+        left, right = p + 0.14, q - 0.14
+        up = (y > 4.2) & (y < 5.58)
+        frame = np.maximum(line(x, left, 0.007), line(x, right, 0.007)) * up[:, None]
+        frame = np.maximum(frame, np.maximum(line(y, 4.2, 0.007), line(y, 5.58, 0.007))[:, None] * ((x > left) & (x < right)))
+        groove = np.maximum(groove, frame)
+        # Each stone of a pier has its own shade.
+        for k in range(8):
+            row = (y > 0.67 + 0.47 * (k - 1)) & (y < 0.67 + 0.47 * k)
+            light[np.ix_(row, inside)] *= 1 + 0.05 * rng.uniform(-1, 1)
+    light *= 1 - np.clip(dirt, 0, 0.55)
+    light *= 1 - 0.30 * groove
+    light *= (1 - 0.35 * np.clip(1 - y / 0.7, 0, 1) ** 1.5)[:, None]
+    save(name, picture(color * light[..., None]), "bc7", True)
+    save(f"{name}_normal", normals(-0.007 * groove + 0.0010 * fine + 0.0012 * long + 0.002 * (scanned - 1), per), "bc5", False)
 
 
 def blocks(save):
@@ -294,36 +343,44 @@ def slate(save):
 
 
 def shutter(save):
+    """Thin slats of a blind, paler where they catch the sky, and wooden ones at its end."""
     rng = np.random.default_rng(9)
-    n = 512
-    y = np.arange(n) / n * 24 % 1.0
-    line = np.where(y > 0.85, 0.55, 1.0 - 0.15 * y)[:, None]
-    color = np.array([0.20, 0.225, 0.22]) * line[..., None] * (1 + 0.1 * noise(rng, (n, n), 90, 4))[..., None]
+    n = 1024
+    rows = np.arange(n) / n * 34
+    y = rows % 1.0
+    line = np.interp(y, [0, 0.12, 0.6, 0.8, 1.0], [0.35, 1.0, 0.85, 0.3, 0.25])[:, None]
+    tint = np.where((rows > 31)[:, None, None], np.array([0.40, 0.26, 0.15]), np.array([0.29, 0.29, 0.27]))
+    color = tint * line[..., None] * (1 + 0.12 * noise(rng, (n, n), 300, 4))[..., None]
     save("shutter", picture(color), "bc7", True)
 
 
-def arcades(save):
-    """The print in the shop windows: a long arcade that runs away to the right."""
-    w, h = 512, 560
-    im = Image.new("RGB", (w, h), (74, 78, 74))
+def film(save):
+    """Paper or film on the inside of a shop window, with folds and scratches."""
+    rng = np.random.default_rng(12)
+    n = 1024
+    marks = Image.new("L", (n, n), 0)
+    d = ImageDraw.Draw(marks)
+    for _ in range(26):
+        x, y, a, long = rng.uniform(0, n), rng.uniform(0, n) ** 1.3 / n ** 0.3, rng.normal(0.35, 0.35), rng.uniform(80, 480)
+        points = [(x + s * long * np.cos(a), y + s * long * np.sin(a) + 14 * np.sin(3 * s + x)) for s in np.linspace(0, 1, 12)]
+        d.line(points, fill=int(rng.uniform(60, 220)), width=int(rng.integers(1, 5)))
+    marks = np.asarray(marks.filter(ImageFilter.GaussianBlur(1.6))).astype(np.float32) / 255
+    cloudy = noise(rng, (n, n), 420, 5)
+    light = 0.30 * (1 + 0.16 * cloudy + 0.03 * noise(rng, (n, n), 5, 2)) + 0.22 * marks
+    save("film", picture(np.dstack([light] * 3)), "bc7", True)
+
+
+def plate(save):
+    """The name of the street, white on blue in a green rim."""
+    w, h = 384, 512
+    im = Image.new("RGB", (w, h), (28, 74, 52))
     d = ImageDraw.Draw(im)
-    far = (w * 1.25, h * 0.62)
-    toward = lambda x, y, t: (x + (far[0] - x) * t, y + (far[1] - y) * t)
-    left = -60
-    d.polygon([(left, -200), toward(left, -200, 0.95), toward(left, h * 1.1, 0.95), (left, h * 1.1)], fill=(150, 146, 130))
-    for row0, row1, color in ((-140, -40, (60, 64, 62)), (20, 90, (60, 64, 62)), (150, 185, (52, 54, 50)), (260, 620, (38, 38, 34))):
-        for k in range(26):
-            t0, t1 = 1 - 1 / (1 + k * 0.16), 1 - 1 / (1 + k * 0.16 + 0.085)
-            a, b = toward(left, row0, t0), toward(left, row0, t1)
-            c, e = toward(left, row1, t1), toward(left, row1, t0)
-            d.polygon([a, b, c, e], fill=color)
-            if row0 == 260:
-                x0, x1 = a[0], b[0]
-                r = (x1 - x0) / 2
-                d.ellipse([x0, a[1] - r, x1, a[1] + r], fill=color)
-    d.line([toward(left, 205, 0), toward(left, 205, 0.95)], fill=(170, 165, 148), width=7)
-    a = (np.asarray(im.filter(ImageFilter.GaussianBlur(0.8))).astype(np.float32) / 255) ** 2.2
-    save("arcades", picture(a * np.array([1.15, 1.2, 1.25])), "bc7", True)
+    d.rectangle([14, 150, w - 14, h - 14], fill=(24, 44, 98), outline=(225, 228, 230), width=5)
+    d.pieslice([70, 14, w - 70, 270], 180, 360, fill=(24, 44, 98), outline=(225, 228, 230), width=5)
+    d.text((w / 2, 100), "1er Arrt", font=font(40, "Arial Bold.ttf"), fill=(235, 238, 240), anchor="mm")
+    for y, word in ((225, "RUE"), (310, "DES"), (400, "MERLES")):
+        d.text((w / 2, y), word, font=font(78, "Arial Bold.ttf"), fill=(235, 238, 240), anchor="mm")
+    save("plate", im, "bc7", True)
 
 
 def road(save):
@@ -571,7 +628,7 @@ def papermat(save):
     save("papermat", im, "bc7", True)
 
 
-ALL = (wall, blocks, slate, shutter, arcades, road, granite, walk, anodized, canvas, printed, sweatshirt, plaster, galvanized, cane, posters, cross, signs, papermat)
+ALL = (wall, blocks, slate, shutter, film, plate, road, granite, walk, anodized, canvas, printed, sweatshirt, plaster, galvanized, cane, posters, cross, signs, papermat)
 
 
 def make(folder, only=()):

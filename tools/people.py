@@ -258,7 +258,8 @@ def tangents(pos, nor, uv, tris):
     st -= nor * np.sum(st * nor, 1, keepdims=True)
     length = np.linalg.norm(st, axis=1, keepdims=True)
     st = np.where(length > 1e-9, st / np.maximum(length, 1e-9), np.cross(nor, [0.0, 0.0, 1.0]))
-    side = np.where(np.sum(np.cross(nor, st) * sb, 1) < 0, -1.0, 1.0)
+    # In a picture of normals green points up the picture, against v.
+    side = np.where(np.sum(np.cross(nor, st) * sb, 1) < 0, 1.0, -1.0)
     return np.concatenate([st, side[:, None]], 1)
 
 
