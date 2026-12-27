@@ -8,6 +8,8 @@ pub struct Settings {
     pub upscale: f32 = 2.0
     /// Textures lose the mips above this many pixels.
     pub texture_limit: u32 = 2048
+    /// Cleans the picture with our own shaders, even where the system could do that.
+    pub own_denoiser: bool = false
 }
 
 /// The look of the scene, free to change between frames. Light is in units of 1000 lux and 1000 candela per square meter.
@@ -45,11 +47,12 @@ pub struct Settings {
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 36] = [
+priv const KERNELS: [str; 43] = [
     "bend_figures",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
     "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "find_paths", "reuse_before", "share_paths", "merge_paths", "count_copies", "shade",
     "find_fog", "smooth_fog", "cover_fog", "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "seek",
+    "gather_light", "limit_light", "soften_first", "soften_a", "soften_b", "join_light", "enlarge",
 ]
 
 priv const RING: u64 = FRAMES_ON_THEIR_WAY
@@ -108,7 +111,9 @@ priv struct Store {
     bloom_handles: ichor.gpu.Buffer
     exposure: ichor.gpu.Texture
     accumulated: ichor.gpu.Texture
-    linear: ichor.gpu.Texture
+    /// Light at the size of the picture, of this frame and the one before for our own denoiser. The same one otherwise.
+    linear: [ichor.gpu.Texture; 2]
+    cleaning: Cleaning
     /// The pictures of the last frames, by whether their number is odd.
     display: [ichor.gpu.Texture; 2]
     /// The made-up picture between those two.
@@ -325,8 +330,11 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Tex", "bloom_levels", s.bloom_handles)
     b.buffer("Image", "bloom_images", s.bloom_handles)
     b.read_write("accumulated", s.accumulated)
-    b.texture("linear", s.linear)
-    b.image("linear_out", s.linear)
+    b.texture("linear", s.linear[now])
+    b.image("linear_out", s.linear[now])
+    b.texture("linear_before", s.linear[1 - now])
+    b.texture("overlay", s.overlay)
+    s.cleaning.write(mut b, set.own_denoiser, now)
     b.image("display_out", s.display[now])
 
     b.float3("camera_position", m.camera.eye)
@@ -389,6 +397,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
     }
     let fog_width = (width + 1) / 2
     let fog_height = (height + 1) / 2
+    let linear = storage(dev, set.width, set.height, .RGBA16F)?
     Store {
         sky_transmittance: storage(dev, 256, 64, .RGBA16F)?
         sky_multiple: storage(dev, 32, 32, .RGBA16F)?
@@ -410,7 +419,8 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
         bloom
         bloom_handles: upload(dev, bloom_handles)?
         accumulated: storage(dev, set.width, set.height, .RGBA32F)?
-        linear: storage(dev, set.width, set.height, .RGBA16F)?
+        linear: [linear, if set.own_denoiser { storage(dev, set.width, set.height, .RGBA16F)? } else { linear }]
+        cleaning: new_cleaning(dev, set.own_denoiser, width, height)?
         display: [storage(dev, set.width, set.height, .BGRA8)?, storage(dev, set.width, set.height, .BGRA8)?]
         between: storage(dev, set.width, set.height, .BGRA8)?
         state: ichor.gpu.Gpu.new_buffer(dev, 256, .Shared)?
@@ -435,7 +445,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
 }
 
 /// Makes the pictures of the traced size again at another size. The buffers stay, so it must be no larger than the first one.
-priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, width: u32, height: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, own: bool, width: u32, height: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     s.base = again(dev, s.base, width, height)?
     s.depth = again(dev, s.depth, width, height)?
     s.motion = again(dev, s.motion, width, height)?
@@ -451,6 +461,10 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, width: u32, height: u3
     let fog_height = (height + 1) / 2
     s.fog = [again(dev, s.fog[0], fog_width, fog_height)?, again(dev, s.fog[1], fog_width, fog_height)?]
     s.fog_smooth = again(dev, s.fog_smooth, fog_width, fog_height)?
+    if own {
+        s.cleaning.free(dev)
+        s.cleaning = new_cleaning(dev, own, width, height)?
+    }
 }
 
 priv fn again(dev: ichor.gpu.Device, t: ichor.gpu.Texture, width: u32, height: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
@@ -462,6 +476,7 @@ priv fn again(dev: ichor.gpu.Device, t: ichor.gpu.Texture, width: u32, height: u
 priv fn traced_size(width: u32, height: u32, upscale: f32) -> (u32, u32) { ((width.to_f32() / upscale).to_u32(), (height.to_f32() / upscale).to_u32()) }
 
 priv fn new_denoiser(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32) -> ichor.gpu.Denoiser needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if set.own_denoiser { return ichor.gpu.Denoiser {} }
     ichor.gpu.Gpu.new_denoiser(dev, ichor.gpu.DenoiserDesc { input_width: width, input_height: height, output_width: set.width, output_height: set.height })?
 }
 
@@ -481,6 +496,7 @@ priv fn write_first_state(s: Store) needs { ichor.gpu.Gpu } {
 }
 
 pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene.View, move settings: Settings, shaders: str) -> Renderer needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    if ichor.gpu.Gpu.info(dev).upscale_max == 0.0 { settings.own_denoiser = true }
     let (width, height) = traced_size(settings.width, settings.height, settings.upscale)
     let store = new_store(dev, settings, width, height)?
     write_first_state(store)
@@ -722,7 +738,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.step(w, "find_fog", (width + 1) / 2, (height + 1) / 2)
     r.step(w, "smooth_fog", (width + 1) / 2, (height + 1) / 2)
     r.step(w, "cover_fog", width, height)
-    if r.tune[3] != 1.0 { r.denoise(w) }
+    if r.tune[3] != 1.0 { if r.settings.own_denoiser { r.clean(w) } else { r.denoise(w) } }
     if r.averaging { r.step(w, "add_input", r.settings.width, r.settings.height) }
     r.finish_picture(w)
     r.paired = false
@@ -759,7 +775,7 @@ pub fn Renderer.resize(mut r: Renderer, upscale: f32) needs { ichor.gpu.Gpu } fa
     r.sizes.retain({ s => s.0 != width })
     ichor.gpu.Gpu.free_interpolator(r.interpolator)
     r.interpolator = ichor.gpu.Interpolator {}
-    r.store.resize(r.dev, width, height)?
+    r.store.resize(r.dev, r.settings.own_denoiser, width, height)?
     r.settings.upscale = scale
     r.input_width = width
     r.input_height = height
@@ -801,6 +817,18 @@ priv fn Renderer.make_up_between(mut r: Renderer, w: Work, seconds: f32) needs {
     r.paired = follows && !begins && !r.reset
 }
 
+/// The shaders of `shaders/passes/denoise.h`, in their order.
+priv fn Renderer.clean(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+    let width = r.input_width
+    let height = r.input_height
+    r.step(w, "gather_light", width, height)
+    r.step(w, "limit_light", width, height)
+    r.step(w, "soften_first", width, height)
+    for i in 1..5u32 { r.step_with(w, if i % 2 == 1 { "soften_a" } else { "soften_b" }, [1u32 << i, 0, 0, 0], width, height) }
+    r.step(w, "join_light", width, height)
+    r.step(w, "enlarge", r.settings.width, r.settings.height)
+}
+
 priv fn Renderer.denoise(r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     let s = r.store.color
     let (jx, jy) = jitter(r.frame)
@@ -817,7 +845,7 @@ priv fn Renderer.denoise(r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
         specular_distance: r.store.specular_distance
         exposure: r.store.exposure
         overlay: r.store.overlay
-        output: r.store.linear
+        output: r.store.linear[(r.frame % 2).to_u64()]
         jitter_x: -jx
         jitter_y: -jy
         width: r.input_width

@@ -24,6 +24,7 @@
 #include "passes/paths.h"
 #include "passes/shade.h"
 #include "passes/fog.h"
+#include "passes/denoise.h"
 #include "passes/bloom.h"
 #include "passes/post.h"
 #include "passes/seek.h"
