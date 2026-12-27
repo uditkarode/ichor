@@ -12,6 +12,8 @@ priv const SAME: f32 = 0.001
 priv const LARGEST: f32 = 0.6
 /// Each mirroring pixel looks at so many lamps.
 const LAMPS_AIMED_AT: u32 = 256
+/// The cells of `shaders/core/lamps.h` choose from so many.
+const LAMPS_NEAR: u32 = 2048
 
 struct LampList {
     lamps: Vec<u32>
