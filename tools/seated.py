@@ -28,6 +28,7 @@ from scipy.spatial import ConvexHull
 from scipy.spatial.transform import Rotation
 
 import hair
+import hoods
 import patches
 import poses
 import props
@@ -55,12 +56,12 @@ class Guest:
     makes someone taller. `phone` is one whose screen the scanner could not see: the hand, the middle of its back, and where
     its long side and its screen point. `folds` says how loose a jacket or shirt is, as `creased` wants it. `collar` closes a
     shirt that is open at the neck, up to that height over the joint of the neck, in meters. `wears` is the cloth above and
-    below the waist, as CLOTH in tools/people.py numbers it."""
+    below the waist, as CLOTH in tools/people.py numbers it. `hooded` hangs a hood of tools/hoods.py from the collar."""
 
-    def __init__(self, scan, dye=None, hold=None, armpit=0.42, drops=None, stub=0.0, glasses=False, size=1.0, phone=None, folds=None, collar=None, wears=(1, 2)):
+    def __init__(self, scan, dye=None, hold=None, armpit=0.42, drops=None, stub=0.0, glasses=False, size=1.0, phone=None, folds=None, collar=None, wears=(1, 2), hooded=False):
         self.scan, self.dye, self.hold, self.armpit = scan, dye, hold or {}, armpit
         self.drops, self.stub, self.glasses, self.size, self.phone = drops, stub, glasses, size, phone
-        self.folds, self.collar, self.wears = folds, collar, wears
+        self.folds, self.collar, self.wears, self.hooded = folds, collar, wears, hooded
 
 
 # --- The parts of a body
@@ -563,9 +564,6 @@ def on_seat(p, height):
     return p + np.stack([0 * off, np.where(off < 0.05, share * ((off + np.sqrt(off * off + 0.012**2)) / 2 - off), 0), 0 * off], 1)
 
 
-# --- Dyes. They change the light of a picture, which is linear.
-
-
 def creased(b, pos, sleeves, trunk):
     """The bent body with folds in its jacket or shirt, whose sleeves and trunk are longer than the body by these shares."""
     arms = [f"{s} {n}" for s in "LR" for n in ("UpperArm", "Forearm")]
@@ -582,6 +580,9 @@ def creased(b, pos, sleeves, trunk):
         slack, along = mean @ slack, mean @ along
     folds = wrinkles.wrinkled(pos, b.tris, normals(pos, b.tris), b.pos, np.where(loose < 0.3, 0, loose), slack, along) - pos
     return pos + folds + 0.6 * (mean @ folds - folds)
+
+
+# --- Dyes. They change the light of a picture, which is linear.
 
 
 def cloth(b, parts):
@@ -686,6 +687,9 @@ def hood(b):
     return share
 
 
+HOOD = (0.27, 0.27, 0.29)
+
+
 def gray_hoodie(b, light):
     """A black hoodie becomes dark gray, with a hood of light gray. The trousers get the light of their own cloth."""
     lum, all_ = light.mean(2), cloth(b, UPPER + ("L Thigh", "R Thigh", "L Calf", "R Calf"))
@@ -700,7 +704,7 @@ def gray_hoodie(b, light):
         light = light * (1 - 0.6 * np.exp(-(((b.drawn(sleeve, WIDE)[0] - 0.5) / 0.05) ** 2)) * all_)[..., None]
     share = b.drawn(hood(b), WIDE, 6)[0]
     seam = 1 - 0.4 * np.exp(-(((share - 0.56) / 0.03) ** 2))
-    return painted(light, share > 0.5, shade**0.5 * flecks(WIDE, 0.2) * seam, (0.27, 0.27, 0.29))
+    return painted(light, share > 0.5, shade**0.5 * flecks(WIDE, 0.2) * seam, HOOD)
 
 
 def slate_shirt(b, light):
@@ -788,7 +792,7 @@ def dark_bits(b):
 
 
 GUESTS = {
-    "hood": Guest("HSR0161-Body-012", gray_hoodie, drops=dark_bits, folds=dict(sleeves=0.10, trunk=0.035)),
+    "hood": Guest("HSR0161-Body-012", gray_hoodie, drops=dark_bits, folds=dict(sleeves=0.10, trunk=0.035), hooded=True),
     "shirt": Guest("HSR0040-Body-086", printed_shirt, armpit=0.62, drops=HANDLE, glasses=True, folds=dict(sleeves=0.08, trunk=0.04), collar=-0.005),
     "cap": Guest("HSR0042-Body-008", gray_jacket, hold={"R": "Head"}),
     "black": Guest("HSR0028-Body-028", black_top, size=1.04, phone=("R", (-0.1134, 1.1391, 0.2346), (-0.381, 0.492, 0.783), (0.179, 0.87, -0.459)), wears=(1, 0)),
@@ -846,6 +850,20 @@ def things(b):
         bag.box("screen", flat, (-0.067, 0.067), (-0.0345, 0.0345), (0.0084, 0.0088), skip="aAhHo")
         yield plain("phone", (0.012, 0.012, 0.013), 0.35), f"{side} Hand", bag.merged()["phone"]
         yield plain("screen", (0.006, 0.006, 0.008), 0.05) | {"emissiveFactor": PHONE["Wallpaper"]["glow"], "extras": {"shines": "night"}}, f"{side} Hand", bag.merged()["screen"]
+
+
+def hanging(b, pos, pose):
+    """The hood that hangs from the collar of a hoodie, over its back as it is bent."""
+    turn, share = pose.turns["Spine2"], hood(b)
+    of = np.where(b.part < 0, I("Spine2"), b.part)
+    jacket = np.isin(of, [I(n) for n in ("Spine1", "Spine2", "Neck", "L UpperArm", "R UpperArm")]) & ~b.skin & ~b.hair & (share < 0.5)
+    at, nor, uv, tris = hoods.hung((pos - pose.at["Neck"]) @ turn, b.tris[jacket[b.tris].all(1)], b.tris[(share[b.tris] > 0.5).all(1)])
+    return at @ turn.T + pose.at["Neck"], nor @ turn.T, uv, tris
+
+
+def hood_picture():
+    light = hoods.melange()[..., None] * np.array(HOOD, np.float32)
+    return Image.fromarray((np.clip(light, 0, 1) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8))
 
 
 def write(b, pos, pose, folder, name, given):
@@ -919,10 +937,21 @@ def write(b, pos, pose, folder, name, given):
         }
 
     meshes = [[level(*l)] for l in LEVELS]
+    added = []
     for material, bone, (at, nor, uv, tris) in things(b):
-        g.g["materials"].append(material)
         turn = pose.turns[bone] @ b.bones.turns[bone].T
-        at, nor = (at - b.bones.at[bone]) @ turn.T + pose.at[bone], nor @ turn.T
+        added.append((material, bone, (at - b.bones.at[bone]) @ turn.T + pose.at[bone], nor @ turn.T, uv, tris))
+    if b.guest.hooded:
+        first = len(files)
+        for i, (img, srgb) in enumerate(((hood_picture(), True), (Image.new("RGB", (4, 4), (8, 0, 85)), False))):
+            files.append(("hood.dds", "hood_gloss.dds")[i])
+            to_dds(img, to / files[-1], "bc7", srgb)
+            g.g["images"].append({"uri": files[-1]})
+            g.g["textures"].append({"extensions": {"MSFT_texture_dds": {"source": first + i}}})
+        look = {"name": "hood", "doubleSided": True, "extras": {"layer": "body", "gloss": {"index": first + 1}}, "pbrMetallicRoughness": {"baseColorTexture": {"index": first}, "metallicFactor": 0.0, "roughnessFactor": 0.8}}
+        added.append((look, "Spine2", *hanging(b, pos, pose)))
+    for material, bone, at, nor, uv, tris in added:
+        g.g["materials"].append(material)
         joints = np.zeros((len(at), 4), np.uint16)
         joints[:, 0] = names.index(bone)
         thing = {
