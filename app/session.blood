@@ -53,7 +53,7 @@ priv struct Moment { look: ichor.render.Look, camera: ichor.render.Camera, yaw: 
 /// Why a command did nothing, what it could have been, and one that works.
 pub struct Refused { pub why: str, pub valid: Vec<str> = [], pub example: str = "" }
 
-const KEYS: [str; 9] = ["w", "a", "s", "d", "e", "q", "shift", "space", "f"]
+const KEYS: [str; 11] = ["w", "a", "s", "d", "e", "q", "shift", "space", "f", "v", "b"]
 const RADIANS: f32 = 0.017453292519943295
 const DOINGS: [(str, ichor.people.Doing); 6] = [("walk", .Walk), ("stand", .Stand), ("talk", .Talk), ("listen", .Listen), ("phone", .Phone), ("drink", .Drink)]
 const MOST_FRAMES: u64 = 100000
@@ -214,12 +214,7 @@ pub fn Session.hold(mut s: Session, key: str, until: f64) {
     let first = !s.is_down(key)
     s.let_go(key)
     s.held.push(Held { key: key.clone(), until })
-    if !first { return }
-    match key {
-        "f" => s.set_walking(!s.player.on)
-        "space" => { s.player.jumps = s.player.on }
-        _ => {}
-    }
+    if first { s.tap(key) }
 }
 
 pub fn Session.let_go(mut s: Session, key: str) { s.held.retain({ h => h.key != key }) }
@@ -310,9 +305,9 @@ fn Session.live(mut s: Session, seconds: f32) fails { ichor.motion.MotionError }
     s.held.retain({ h => h.until > now })
     s.motion.step(seconds)?
     for p in s.motion.places()? { s.r.world.place(p.mover, p.to_world, p.shown) }
-    if s.player.on { s.look_out() }
+    if s.player.on { s.look_out(seconds) }
     let began = std.perf.now_ns()
-    s.people.step(s.motion, s.r.camera.eye, seconds)
+    s.people.step(s.motion, if s.player.on { s.player.eyes() } else { s.r.camera.eye }, seconds)
     s.people_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     s.people.settle(mut s.r.world)
     if s.hearing.on {
@@ -484,6 +479,16 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         }
         "walk" => {
             if w.text("on") is .Some(_) { s.set_walking(w.number("on", 1.0)? != 0.0) }
+            if w.text("body") is .Some(name) {
+                let who = s.people.named(name)
+                if who is .None && name != "none" {
+                    let all = [s.people.cast.kinds[a.kind].name.clone() for a in s.people.all]
+                    fail Refused { why: "there is nobody named $name", valid: move all, example: "walk body=none" }
+                }
+                s.set_body(who)
+                if who is .Some(_) && w.text("view") is .None { s.set_behind(true) }
+            }
+            if w.text("view") is .Some(v) { s.set_behind(v == "behind") }
             if w.plain.len() > 0 || w.text("x") is .Some(_) || w.text("z") is .Some(_) {
                 if w.text("x") is .None || w.text("z") is .None { fail Refused { why: "walk to needs x= and z=, the place to walk to", example: "walk to x=-14 z=12" } }
                 let to = math.Vec3.new(w.number("x", 0.0)?, 0.0, w.number("z", 0.0)?)
@@ -561,7 +566,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             let ahead = c.eye.add(math.Vec3.new(c.forward.x, 0.0, c.forward.z).normalize_or_zero().scale(2.0))
             let at = math.Vec3.new(w.number("x", if a.shown { a.now.at.x } else { ahead.x })?, a.now.at.y, w.number("z", if a.shown { a.now.at.z } else { ahead.z })?)
             // Without a height they stand on what is below the height of the camera.
-            at.y = if w.text("y") is .Some(_) { w.number("y", 0.0)? } else { s.motion.ground(math.Vec3.new(at.x, c.eye.y, at.z))? ?? 0.0 }
+            at.y = if w.text("y") is .Some(_) { w.number("y", 0.0)? } else { s.motion.ground(math.Vec3.new(at.x, c.eye.y, at.z)) ?? 0.0 }
             let heading = w.number("heading", if a.shown { a.now.heading / RADIANS } else { s.yaw + 180.0 })? * RADIANS
             s.people.put(i, at, heading)
             s.people.all[i].now.speed = w.number("speed", 0.0)?

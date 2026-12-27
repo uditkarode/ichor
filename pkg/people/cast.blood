@@ -122,6 +122,9 @@ pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) {
     c.kinds.push(Kind { name: name.clone(), skeleton: skeleton.clone(), woman, face, body, tracks, first, ahead, ball })
 }
 
+/// How high the eyes are of someone who stands straight.
+pub fn Kind.eyes(k: Kind) -> f32 { frames(k.skeleton, k.skeleton.rest).at[k.face.eyes[0]].y }
+
 /// The clip of that name for someone of this kind.
 pub fn Cast.find(c: Cast, kind: u64, name: str) -> Option<u64> {
     let own = if c.kinds[kind].woman { "f_$name" } else { "m_$name" }

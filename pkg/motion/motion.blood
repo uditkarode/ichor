@@ -245,7 +245,7 @@ priv fn forward(mut m: Motion, seconds: f32) fails { bbox3d.WorldError } {
 
 /// The first solid thing from `from` along the unit vector `direction`, up to `reach` meters away.
 pub fn Motion.ray(m: Motion, from: math.Vec3, direction: math.Vec3, reach: f32) -> Option<Hit> {
-    let .Some(h) = (m.world.cast_ray_closest(pos(from), vec3(direction.scale(reach)), bbox3d.QueryFilter {}) ?? .None) else { return .None }
+    let .Some(h) = (m.world.cast_ray_closest(pos(from), vec3(direction.scale(reach)), bbox3d.QueryFilter { mask_bits: SCENERY | LOOSE }) ?? .None) else { return .None }
     .Some(Hit { distance: h.fraction * reach, normal: math.Vec3.new(h.normal.x, h.normal.y, h.normal.z), kind: h.user_material_id.to_u8() })
 }
 
@@ -300,16 +300,27 @@ priv fn kick(mut m: Motion, body: u64, velocity: math.Vec3) -> bool fails { bbox
     true
 }
 
-/// The height of whatever is under a point.
-pub fn Motion.ground(m: Motion, from: math.Vec3) -> Option<f32> fails { MotionError } {
-    let hit = try { m.world.cast_ray_closest(pos(from), bbox3d.Vec3 { x: 0.0, y: -100.0, z: 0.0 }, bbox3d.QueryFilter {})? } catch { e => fail told(e) }
+/// The height of the scenery under a point. Things that can move do not count.
+pub fn Motion.floor(m: Motion, from: math.Vec3) -> Option<f32> { m.below(from, SCENERY) }
+
+/// The height of the scenery or of a thing under a point.
+pub fn Motion.ground(m: Motion, from: math.Vec3) -> Option<f32> { m.below(from, SCENERY | LOOSE) }
+
+priv fn Motion.below(m: Motion, from: math.Vec3, mask: u64) -> Option<f32> {
+    let hit = try { m.world.cast_ray_closest(pos(from), bbox3d.Vec3 { x: 0.0, y: -100.0, z: 0.0 }, bbox3d.QueryFilter { mask_bits: mask })? } catch { _ => .None }
     if hit is .Some(h) { .Some(from.y - 100.0 * h.fraction) } else { .None }
 }
 
-/// The height of the scenery under a point. Things that can move do not count.
-pub fn Motion.floor(m: Motion, from: math.Vec3) -> Option<f32> {
-    let hit = try { m.world.cast_ray_closest(pos(from), bbox3d.Vec3 { x: 0.0, y: -100.0, z: 0.0 }, bbox3d.QueryFilter { mask_bits: SCENERY })? } catch { _ => .None }
-    if hit is .Some(h) { .Some(from.y - 100.0 * h.fraction) } else { .None }
+/// The part of the way from one place to another that a ball can go before it touches something. People do not count.
+pub fn Motion.clear(m: Motion, from: math.Vec3, to: math.Vec3, radius: f32) -> f32 {
+    let least: f32 = 1.0
+    try {
+        let _ = m.world.cast_shape(pos(from), bbox3d.ShapeProxy.new([bbox3d.Vec3 {}], radius), vec3(to.sub(from)), bbox3d.QueryFilter { mask_bits: SCENERY | LOOSE }, { hit =>
+            least = std.f32.min(least, hit.fraction)
+            hit.fraction
+        })?
+    } catch { _ => return 0.0 }
+    least
 }
 
 /// Where things move right now, up to `within` meters from a place.

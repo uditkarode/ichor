@@ -48,7 +48,11 @@ priv fn Session.go_back(mut s: Session, text: [u8], file: str) needs { ichor.gpu
     let of: Vec<f32> = []
     if v.get_view("player") is .Some(p) { if p is .List { items } { for k in 0..items.len() { of.push((items[k].as_f64() ?? 0.0).to_f32()) } } }
     s.player = Player.of_numbers(of)
-    if s.player.on { s.look_out() }
+    if s.player.body is .Some(who) {
+        if who < s.people.all.len() { s.people.take(who, s.player.pawn.at, s.player.heading) } else { s.player.body = .None }
+    }
+    s.player.behind = s.player.behind && s.player.body is .Some(_)
+    if s.player.on { s.look_out(0.0) }
     s.time = number_in(v, "time")
     s.r.time = s.time
     s.r.blown = (number_in(v, "blown.east"), number_in(v, "blown.south"))

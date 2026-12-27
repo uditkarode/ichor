@@ -16,7 +16,13 @@ pub struct People {
     priv first_rig: u64
     /// The chairs of those who sit, two for each table.
     priv seats: Vec<ichor.people.Seat>
+    /// The one who is the player's body.
+    pub led: Option<Led> = .None
 }
+
+/// Someone who goes where the player goes. `looks` is a place that they look at, and `own` whether the camera is in their
+/// eyes. `walk` is how they walked before.
+@derive(Copy) pub struct Led { pub who: u64, pub looks: math.Vec3, pub own: bool, walk: u64 }
 
 /// Two who sit at a table and take turns to talk.
 @derive(Copy) priv struct Pair { a: u64, b: u64, left: f32 = 0.0 }
@@ -70,6 +76,7 @@ pub fn People.restart(mut p: People) {
     p.all = []
     p.walkers = []
     p.pairs = []
+    p.led = .None
     for i in 0..p.bones.len() {
         p.all.append_move([ichor.people.Actor.new(p.cast, i % p.cast.kinds.len(), i.to_u32() + 1)])
         p.walkers.push(.None)
@@ -126,6 +133,47 @@ pub fn People.put(mut p: People, who: u64, at: math.Vec3, heading: f32) {
     p.all[who].shown = true
 }
 
+/// The person with that index or that name.
+pub fn People.named(p: People, name: str) -> Option<u64> {
+    let n = std.num.parse_f32(name) ?? -1.0
+    if n >= 0.0 && n < p.all.len().to_f32() { return .Some(n.to_u64()) }
+    for i in 0..p.all.len() { if p.cast.kinds[p.all[i].kind].name == name { return .Some(i) } }
+    .None
+}
+
+/// Makes someone the player's body, at `at`. `People.lead` moves them from then on.
+pub fn People.take(mut p: People, who: u64, at: math.Vec3, heading: f32) {
+    p.let_go()
+    p.put(who, at, heading)
+    let walk = p.all[who].walk
+    p.all[who].now.doing = .Stand
+    if p.cast.find(p.all[who].kind, "walk_fast_01") is .Some(w) { p.all[who].walk = w }
+    p.led = .Some(Led { who, looks: at, own: false, walk })
+}
+
+/// Gives the player's body back to the crowd.
+pub fn People.let_go(mut p: People) {
+    let .Some(l) = p.led else { return }
+    p.led = .None
+    p.all[l.who].walk = l.walk
+    p.all[l.who].now.aloft = false
+    p.rejoin(l.who)
+}
+
+/// Lets someone who stands around be one of the crowd again.
+fn People.rejoin(mut p: People, who: u64) {
+    let a = p.all[who].now
+    let speed = p.all[who].walk_speed(p.cast)
+    for k in 0..p.crowds.len() { p.walkers[who] = .Some(p.crowds[k].join(a.at, a.heading, ichor.crowd.Walker { speed })) }
+}
+
+/// Tells the player's body where it is, where it looks, and whether the camera is in its eyes.
+pub fn People.lead(mut p: People, now: ichor.people.State, looks: math.Vec3, own: bool) {
+    let .Some(l) = p.led else { return }
+    p.all[l.who].now = now
+    p.led = .Some(Led { looks, own, ..l })
+}
+
 /// The corners of a way over open ground, or the straight way when nobody has looked at the ground.
 pub fn People.way(p: People, from: math.Vec3, to: math.Vec3) -> Vec<math.Vec3> {
     if p.crowds.len() == 0 { return [to] }
@@ -136,7 +184,7 @@ pub fn People.way(p: People, from: math.Vec3, to: math.Vec3) -> Vec<math.Vec3> {
     if out.len() > 1 { out.slice(1, out.len()) } else { out }
 }
 
-/// Moves everyone on. `eye` is the camera, which people walk around and look at.
+/// Moves everyone on. `eye` is the camera or the player's eyes, which people walk around and look at.
 pub fn People.step(mut p: People, m: ichor.motion.Motion, eye: math.Vec3, seconds: f32) {
     for k in 0..p.crowds.len() {
         let avoid = m.rolling(eye, NOTICED)
@@ -165,13 +213,15 @@ pub fn People.step(mut p: People, m: ichor.motion.Motion, eye: math.Vec3, second
     for i in 0..p.all.len() {
         if !p.all[i].shown { continue }
         // Someone who was put somewhere with a speed goes straight ahead.
-        if p.walkers[i] is .None && p.all[i].now.speed > 0.0 {
+        let led = if p.led is .Some(l) { l.who == i } else { false }
+        if p.walkers[i] is .None && !led && p.all[i].now.speed > 0.0 {
             let a = p.all[i].now
             let to = a.at.add(math.Vec3.new(std.f32.sin(a.heading), 0.0, -std.f32.cos(a.heading)).scale(a.speed * seconds))
             to.y = m.floor(math.Vec3.new(to.x, to.y + 0.45, to.z)) ?? to.y
             p.all[i].now.at = to
         }
-        let poses = p.all[i].step(p.cast, eye, seconds, { at => m.floor(at) })
+        let looks = if p.led is .Some(l) { if led { l.looks } else { eye } } else { eye }
+        let poses = p.all[i].step(p.cast, looks, seconds, { at => if led { m.ground(at) } else { m.floor(at) } })
         let k = p.cast.kinds[p.all[i].kind]
         let bones: Vec<u32> = Vec.with_capacity(poses.len() * ichor.scene.BONE_WORDS)
         k.skeleton.matrices(k.skeleton.places(poses), mut bones)
@@ -191,5 +241,8 @@ priv fn doing_of(d: ichor.crowd.Doing) -> ichor.people.Doing {
 
 /// Hands everyone's place and pose to the renderer.
 pub fn People.settle(p: People, mut w: ichor.render.World) {
-    for i in 0..p.all.len() { if p.bones[i].len() > 0 || !p.all[i].shown { w.place_figure(i, p.all[i].to_world(), p.bones[i], p.all[i].shown) } }
+    for i in 0..p.all.len() {
+        let own = if p.led is .Some(l) { l.who == i && l.own } else { false }
+        if p.bones[i].len() > 0 || !p.all[i].shown { w.place_figure(i, p.all[i].to_world(), p.bones[i], p.all[i].shown, own) }
+    }
 }
