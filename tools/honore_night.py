@@ -55,7 +55,8 @@ MATERIALS = {
     "uplight": {"color": (0.35, 0.35, 0.35), "glow": glow(2800, 90000), "shines": "night"},
     "menu_case": {"color": (0.7, 0.68, 0.6), "rough": 0.3, "maps": {"color": "menu_case", "glow": "menu_case_lit"}, "glow": glow(3000, 50), "shines": "night"},
     "neon_red": {"color": (0.55, 0.35, 0.33), "rough": 0.2, "glow": glow((3.2, 0.10, 0.09), 2200), "shines": "night"},
-    "candle_glass": {"color": (0.72, 0.50, 0.30), "rough": 0.25, "thin": 0.5, "glow": glow(1900, 34), "maps": {"glow": "candle_glow"}, "size": 0.1, "shines": "night"},
+    "candle_cup": {"color": (0.018, 0.018, 0.020), "rough": 0.3},
+    "candle_glass": {"color": (0.70, 0.66, 0.58), "rough": 0.25, "thin": 0.5, "glow": glow(1900, 34), "maps": {"glow": "candle_glow"}, "size": 0.1, "shines": "night"},
     "wax": {"color": (0.80, 0.72, 0.55), "rough": 0.5, "glow": glow(1900, 90), "shines": "night"},
     "flame": {"color": (0.8, 0.7, 0.5), "glow": glow(1950, 9000), "shines": "night"},
     # The street.
@@ -90,7 +91,7 @@ EVENING = 1862
 HOMES, SHOPS = (0.28, (48, 16, 30, 10, 36, 20)), (0.68, (45, 22, 60, 30))
 BLINDS = {"curtain_lit": glow(2500, 20), "curtain_dim": glow(2700, 7)}
 # Milky glass above shop windows, with the light of the shop behind it.
-BANDS = {"film": glow(2800, 13), "film_ochre": glow(2700, 18), "shutter": glow(2900, 9)}
+BANDS = {"film": glow(2700, 20), "film_ochre": glow(2600, 24), "shutter": glow(2800, 12)}
 
 
 def materials(all_):
@@ -357,17 +358,17 @@ def bentwood_chair():
     return b
 
 
-def candle():
-    """A low glass of milky amber with a candle in it, whose flame looks over the rim."""
+def candle(cup="candle_glass"):
+    """A low cup of milky glass, or of something else, with a candle in it whose flame looks over the rim."""
     b = Bag()
-    b.turned("candle_glass", [(0.0, 0.0), (0.027, 0.0), (0.032, 0.006), (0.035, 0.030), (0.034, 0.050), (0.0325, 0.050), (0.0325, 0.030), (0.029, 0.008), (0.0, 0.008)], sides=24, smooth=50)
+    b.turned(cup, [(0.0, 0.0), (0.027, 0.0), (0.032, 0.006), (0.035, 0.030), (0.034, 0.050), (0.0325, 0.050), (0.0325, 0.030), (0.029, 0.008), (0.0, 0.008)], sides=24, smooth=50)
     b.turned("wax", [(0.0265, 0.010), (0.0265, 0.026), (0.022, 0.028), (0.0, 0.026)], sides=20, smooth=50)
     b.tube("black", [(0, 0.026, 0), (0.001, 0.036, 0)], 0.0007, 5)
     b.ball("flame", (0, 0.049, 0), 0.0055, 10, stretch=(1, 2.7, 1))
     return b
 
 
-# Where candles stand on the tables of the terrace: x and z.
+# Where candles stand on the tables of the terrace: x and z. The first one is near, and stands in a black cup.
 CANDLES = [(1.13, -4.03), (-0.66, -2.95), (-0.73, -4.62), (1.17, -5.27), (0.93, -8.56), (-0.72, -5.88), (1.47, -6.37)]
 
 
@@ -381,8 +382,8 @@ def furnish(s, f, table):
         for side in (-1, 1) if turn == 0 else (1,):
             p = f.at(a + 0.56 * side, 0, o) if turn == 0 else f.at(a, 0, o + 0.56)
             s.add("bentwood_chair", bentwood_chair, tuple(p), -2.66 + (180 if side > 0 else 0) if turn == 0 else 87.3)
-    for x, z in CANDLES:
-        s.add("candle", candle, (x, 0.733, z), 0)
+    for k, (x, z) in enumerate(CANDLES):
+        s.add("candle" if k else "candle_black", (lambda: candle()) if k else (lambda: candle("candle_cup")), (x, 0.733, z), 0)
 
 
 # --- On the front of the café
