@@ -703,7 +703,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         seen: ichor.gpu.Gpu.new_buffer(dev, n * SEEN_BYTES, .Private)?
         met: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
         pending: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
-        panes: ichor.gpu.Gpu.new_buffer(dev, n * 3 * PENDING_BYTES, .Private)?
+        panes: ichor.gpu.Gpu.new_buffer(dev, n * PENDING_BYTES, .Private)?
         past: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?
         sunlit: [ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?, ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?]
         cells: ichor.gpu.Gpu.new_buffer(dev, CACHE_CELLS.to_u64() * CELL_BYTES, .Private)?
