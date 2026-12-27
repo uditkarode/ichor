@@ -47,14 +47,14 @@ CC0, CC_BY = "CC0", "CC BY 4.0"
 class Look:
     """What a part is made of. `kind` is solid, holes, cover (a coverage, for decals) or glass. Glass is a thin pane, unless
     `depth` says how many meters of it give light its color. `index` is its index of refraction, and `around` that of what is
-    on the other side of its surface. `coat` is the roughness of a layer of clear varnish on top. `thin` lets light through
-    to the other side, as cloth and opal glass do. `glow` is the light of a lamp behind it, `lit` a picture of that light, and
-    `shines` is "night" for what burns only then."""
+    on the other side of its surface. `coat` is the roughness of a layer of clear varnish on top. `glow` is the light of
+    a lamp behind it, `lit` a picture of that light, and `shines` is "night" for what burns only then. `dust` is the share of it
+    that dust covers where it faces up."""
 
-    def __init__(self, name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, kind="solid", color=None, orm=None, normal=None, two=False, depth=0.0, index=1.5, around=1.0, coat=None, thin=0.0, glow=None, lit=None, shines=None):
+    def __init__(self, name, base=(0.8, 0.8, 0.8), rough=0.5, metal=0.0, kind="solid", color=None, orm=None, normal=None, two=False, depth=0.0, index=1.5, around=1.0, coat=None, glow=None, lit=None, shines=None, dust=0.0):
         self.name, self.base, self.rough, self.metal, self.kind = name, tuple(base), rough, metal, kind
         self.color, self.orm, self.normal, self.two, self.depth, self.index, self.around, self.coat = color, orm, normal, two, depth, index, around, coat
-        self.thin, self.glow, self.lit, self.shines = thin, glow, lit, shines
+        self.glow, self.lit, self.shines, self.dust = glow, lit, shines, dust
 
 
 class Part:
@@ -339,14 +339,14 @@ def write(name, parts, most, triangles, most_off, centered=True):
             made["alphaMode"] = {"holes": "MASK", "cover": "BLEND"}[k.kind]
         if k.two:
             made["doubleSided"] = True
-        if k.thin:
-            made.setdefault("extensions", {})["KHR_materials_diffuse_transmission"] = {"diffuseTransmissionFactor": k.thin}
         if k.glow:
             made["emissiveFactor"] = list(k.glow)
         if k.lit is not None:
             made["emissiveTexture"] = texture(k.lit, f"lit{i}", "bc7", True)
         if k.shines:
-            made["extras"] = {"shines": k.shines}
+            made.setdefault("extras", {})["shines"] = k.shines
+        if k.dust:
+            made.setdefault("extras", {})["dust"] = k.dust
         g.g["materials"].append(made)
         g.g["meshes"][0]["primitives"].append({
             "attributes": {
@@ -734,11 +734,11 @@ def paint(base, rough, metal=0.0, kind="solid"):
     return change
 
 
-def varnished(coat, base=None, rough=None, metal=None):
+def varnished(coat, base=None, rough=None, metal=None, dust=0.0):
     """Lays clear varnish of this roughness on a look, and gives what is below it another color, roughness or metal."""
 
     def change(look):
-        look.coat = coat
+        look.coat, look.dust = coat, dust
         if base is not None:
             look.base, look.color, look.orm = base, None, None
         look.rough, look.metal = look.rough if rough is None else rough, look.metal if metal is None else metal
@@ -760,11 +760,12 @@ STEEL = paint((0.60, 0.58, 0.55), 0.17, 1.0)
 
 class Model:
     """A model that someone else made. `size` is how long its longest side is, in meters. `smooth` is for those without edges.
-    `depth` makes it flatter from front to back."""
+    `depth` makes it flatter from front to back. `wheels` puts a car on those of another one, see `on_wheels_of`. Windows
+    named by `single` lose the inner one of their two sheets, since a pane mirrors light on both of its faces already."""
 
-    def __init__(self, title, by, url, files, sha, license=CC_BY, size=None, turn=(0, 0, 0), only=None, drop=None, looks={}, triangles=8000, most=1024, off=0.002, laid=False, smooth=False, depth=1.0):
+    def __init__(self, title, by, url, files, sha, license=CC_BY, size=None, turn=(0, 0, 0), only=None, drop=None, looks={}, triangles=8000, most=1024, off=0.002, laid=False, smooth=False, depth=1.0, wheels=None, single=None):
         self.title, self.by, self.url, self.files, self.sha, self.license, self.size, self.turn = title, by, url, files, sha, license, size, turn
-        self.only, self.drop, self.looks, self.triangles, self.most, self.off, self.laid, self.smooth, self.depth = only, drop, looks, triangles, most, off, laid, smooth, depth
+        self.only, self.drop, self.looks, self.triangles, self.most, self.off, self.laid, self.smooth, self.depth, self.wheels, self.single = only, drop, looks, triangles, most, off, laid, smooth, depth, wheels, single
 
     def parts(self):
         parts = read_model(fetch(self.sha[:12], self.files, self.sha)[0])
@@ -786,7 +787,62 @@ class Model:
             for p in parts:
                 p.pos = p.pos * (self.size / (hi - lo).max()) * [1, 1, self.depth]
                 p.nor = unit(p.nor / [1, 1, self.depth])
-        return parts
+        if self.single:
+            single_sheets([p for p in parts if re.fullmatch(self.single, p.look.name)])
+        return on_wheels_of(parts, *self.wheels) if self.wheels else parts
+
+
+def single_sheets(parts, near=0.03):
+    """Takes away the triangles of panes that have another pane at most `near` in front of them, seen from the middle."""
+    all_ = np.concatenate([p.pos[p.tris] for p in parts])
+    a, e1, e2 = all_[:, 0], all_[:, 1] - all_[:, 0], all_[:, 2] - all_[:, 0]
+    face = unit(np.cross(e1, e2))
+    inside = (all_.min((0, 1)) + all_.max((0, 1))) / 2
+    start = 0
+    for p in parts:
+        keep = np.ones(len(p.tris), bool)
+        for i in range(len(p.tris)):
+            k = start + i
+            o = all_[k].mean(0)
+            d = face[k] * (1 if face[k] @ (o - inside) > 0 else -1)
+            # Whether the ray from its middle outwards meets another one.
+            h = np.cross(d, e2)
+            det = (e1 * h).sum(1)
+            det = np.where(np.abs(det) > 1e-12, det, np.inf)
+            s = o - a
+            u, q = (s * h).sum(1) / det, np.cross(s, e1)
+            v, t = (q @ d) / det, (e2 * q).sum(1) / det
+            keep[i] = not ((u > -0.01) & (v > -0.01) & (u + v < 1.01) & (t > 0.0005) & (t < near) & (np.abs(face @ d) > 0.8)).any()
+        start += len(p.tris)
+        p.tris = p.tris[keep]
+
+
+# How far the axles of cars are along them, the front one first, and how high.
+AXLES = {"car_dark": ((-1.158, 1.339), 0.297), "car_red": ((-1.208, 1.305), 0.321)}
+
+
+def on_wheels_of(parts, car, other, lift):
+    """A car on the wheels of another one, with its body higher by `lift`."""
+
+    def sorted_out(name, parts):
+        places, high = AXLES[name]
+        ground, found, rest = bounds(parts)[0][1], [], []
+        for p in parts:
+            up = p.pos[:, 1] - ground - high
+            near = [np.hypot(up, p.pos[:, 2] - z).max() < 0.34 and np.abs(p.pos[:, 0]).min() > 0.5 for z in places]
+            if any(near):
+                found.append((near.index(True), p))
+            else:
+                rest.append(p)
+        return ground, found, rest
+
+    ground, _, body = sorted_out(car, parts)
+    level, wheels, _ = sorted_out(other, PROPS[other].parts())
+    for p in body:
+        p.pos = p.pos + [0, lift, 0]
+    for axle, p in wheels:
+        p.pos = p.pos + [0, ground - level, AXLES[car][0][axle] - AXLES[other][0][axle]]
+    return body + [p for _, p in wheels]
 
 
 def sketchfab(uid, folder, sha, by, title, **more):
@@ -873,9 +929,9 @@ PROPS = {
     "coat_leather": sketchfab("7a83e42df056449cae4465039a73a691", "000-041", "9395757fb0086a49c5a098835bb76a990bd228e6ae0d148d901cd47543b992de", "nebulousflynn", "Cheap Shearling Jacket #AgisoftClothesChallenge", turn=(0, 180, 0), size=0.72, depth=0.55, triangles=14000, smooth=True),
     "coat_army": sketchfab("730e9269cdb647f1898b2b87190d6b4e", "000-083", "e9a1c84ec9ccfed6ba88d1d09e5a86ae0b352ef838ac7ca2ded276180690b8c7", "csheffield", "REAL Army Jacket", turn=(0, 180, 0), size=0.72, depth=0.55, triangles=14000, smooth=True),
     "coat_denim": sketchfab("4348be24475c45dd9a5bdf6e62ba7ebc", "000-039", "7c6c9651013166e0d6b6fea2ff28f40bf88f15e34465e78591433ea6ef52e918", "Sircher", "Jeans Jacket #AgisoftClothesChallenge", turn=(0, 180, 0), size=0.66, depth=0.75, triangles=14000, smooth=True),
-    "car_red": sketchfab("66aa00a8fd2c44498d1541c399df3673", "000-029", "f6972787f09dffce285312dba9c150fa2c3bb7e4469c84ad36d99ac7250441ea", "NissanFR", "- NISSAN MICRA -", size=3.99, turn=(0, -90, 0), drop="ground_occlu", triangles=45000, most=512, off=0.004, looks={"material": varnished(0.03, (0.42, 0.006, 0.012), 0.5, 0.0), "Glass|Glass_Tinted": pane((0.42, 0.46, 0.44)), "Light.*": pane((0.85, 0.85, 0.85)), "GlassClear": pane(CLEAR), "alloy": paint((0.45, 0.45, 0.46), 0.3, 1.0)}),
-    "car_dark": sketchfab("8171332b39be45e896a7fdf3c3e66354", "000-060", "cc53aa1b3b673227ca1fde1a503df9a2a31ab083d654038e4a689d72dac9b8df", "nickbroad", "Golf R32", size=4.15, turn=(0, 180, 0), triangles=50000, most=1024, off=0.004, looks={"FrontBumper": paint((0.01, 0.01, 0.011), 0.4), "Paint2?": varnished(0.03, (0.012, 0.014, 0.018), 0.5, 0.0), "Glass|GlassHeater": pane((0.4, 0.44, 0.42)), "GlassTinted": pane((0.25, 0.27, 0.26)), "GlassHeadlight": pane((0.9, 0.9, 0.9)), "GlassTaillight": pane((0.6, 0.02, 0.02)), "GlassTaillightAmber": pane((0.7, 0.25, 0.02)), "License.*": with_plate("DK-418-RN", (0, 0.4, 1, 0.6), FLIP)}),
-    "van_white": sketchfab("5c0007c0c6ed4d298b8c80646efa09d2", "000-032", "d16b32f3e47dc8716217c46dee08b6afc8b38bb430d06f260b28344375d1b6ec", "ProPolyModels", "Suzuki Carry Minivan", size=3.25, turn=(0, -135, 0), triangles=45000, off=0.004, looks={"S_Boya": varnished(0.04, (0.8, 0.8, 0.78), 0.5, 0.0), "Material_326": pane((0.3, 0.33, 0.32)), "Zemin": with_plate("BX-902-QM", (0.01, 0.553, 0.71, 0.78), MIRROR)}),
+    "car_red": sketchfab("66aa00a8fd2c44498d1541c399df3673", "000-029", "f6972787f09dffce285312dba9c150fa2c3bb7e4469c84ad36d99ac7250441ea", "NissanFR", "- NISSAN MICRA -", size=3.99, turn=(0, -90, 0), drop="ground_occlu", triangles=45000, most=512, off=0.004, looks={"material": varnished(0.03, (0.42, 0.006, 0.012), 0.5, 0.0, 0.05), "Glass|Glass_Tinted": pane((0.74, 0.79, 0.76)), "Light.*": pane((0.85, 0.85, 0.85)), "GlassClear": pane(CLEAR), "alloy": paint((0.45, 0.45, 0.46), 0.3, 1.0)}),
+    "car_dark": sketchfab("8171332b39be45e896a7fdf3c3e66354", "000-060", "cc53aa1b3b673227ca1fde1a503df9a2a31ab083d654038e4a689d72dac9b8df", "nickbroad", "Golf R32", size=4.15, turn=(0, 180, 0), triangles=50000, most=1024, off=0.004, wheels=("car_dark", "car_red", 0.055), single="Glass|GlassHeater|GlassTinted", looks={"FrontBumper": paint((0.01, 0.01, 0.011), 0.4), "Paint2?": varnished(0.03, (0.012, 0.014, 0.018), 0.5, 0.0, 0.07), "Glass|GlassHeater": pane((0.74, 0.79, 0.76)), "GlassTinted": pane((0.5, 0.53, 0.51)), "GlassHeadlight": pane((0.9, 0.9, 0.9)), "GlassTaillight": pane((0.6, 0.02, 0.02)), "GlassTaillightAmber": pane((0.7, 0.25, 0.02)), "License.*": with_plate("DK-418-RN", (0, 0.4, 1, 0.6), FLIP)}),
+    "van_white": sketchfab("5c0007c0c6ed4d298b8c80646efa09d2", "000-032", "d16b32f3e47dc8716217c46dee08b6afc8b38bb430d06f260b28344375d1b6ec", "ProPolyModels", "Suzuki Carry Minivan", size=3.25, turn=(0, -135, 0), triangles=45000, off=0.004, looks={"S_Boya": varnished(0.04, (0.8, 0.8, 0.78), 0.5, 0.0, 0.05), "Material_326": pane((0.7, 0.74, 0.72)), "Zemin": with_plate("BX-902-QM", (0.01, 0.553, 0.71, 0.78), MIRROR)}),
     "bicycle": sketchfab("99d6dce2e49e4ba185ac108ab044524d", "000-054", "ea89f5da6545ea57e4e14fc4e267e15e2a198c5a37f0bec470100b0b24f47e06", "oksana_grym", "Bike Ardis Verona 28\"", size=1.8, triangles=35000, most=1024, off=0.0015),
     "racing_bicycle": sketchfab("223901fe94de4d55b6324e7d7e273469", "000-115", "1a962b683f4b776d56a9a5a12d55e9a1461e7bc0685918c056b8789e0c7b5b8a", "topfrank2013", "Racing Bicycle", size=1.68, turn=(0, 180, 0), triangles=40000, off=0.0015),
     "moped": sketchfab("bb7549d851784b238b917ade58dad1c5", "000-047", "84597451be90ca37caff5a47064464c16f7abb36fed20c8f669b49acb5d03b17", "kird3rf", "Moped - Vespa Piaggio Bravo", size=1.7, triangles=40000, looks={"Main": solid}, off=0.0015),

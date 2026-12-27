@@ -94,8 +94,8 @@ namespace ichor.scene
     extras: Option<GMaterialExtras>
 }
 /// What `tools/people.py` says about the materials of people, when something shines ("night" for from dusk to dawn, and
-/// "dims" for what has less light then), and the index of refraction of what is around solid glass.
-@derive(std.Json) priv struct GMaterialExtras { layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0 }
+/// "dims" for what has less light then), the index of refraction of what is around solid glass, and how much dust lies on it.
+@derive(std.Json) priv struct GMaterialExtras { layer: str = "", shines: str = "", gloss: Option<GTextureRef>, strands: Option<GTextureRef>, around: f64 = 1.0, dust: f64 = 0.0 }
 @derive(std.Json) priv struct GSkin { joints: Vec<u64>, @std.Json(rename: "inverseBindMatrices") inverse_bind: Option<u64> }
 @derive(std.Json) priv struct GTarget { node: Option<u64>, path: str }
 @derive(std.Json) priv struct GChannel { sampler: u64, target: GTarget }
@@ -172,6 +172,7 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
     out.normal_texture = use_texture(mut s, g, dir, m.normal, false)
     out.emissive_texture = use_texture(mut s, g, dir, m.emissive_texture, true)
     if m.extras is .Some(e) {
+        out.dust = e.dust.to_f32()
         if e.layer == "hair" { out.flags |= MATERIAL_HAIR }
         if e.layer == "strands" { out.flags |= MATERIAL_HAIR | MATERIAL_STRANDS }
         if e.layer == "eyes" { out.flags |= MATERIAL_EYE }
