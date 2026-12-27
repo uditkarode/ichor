@@ -10,6 +10,7 @@ pub struct Session {
     /// Milliseconds of the processor that the last frame took to move them.
     pub people_ms: f64 = 0.0
     pub hearing: Hearing
+    pub player: Player = Player {}
     /// Whether time runs by itself.
     pub playing: bool = false
     /// Seconds since the world began.
@@ -52,7 +53,7 @@ priv struct Moment { look: ichor.render.Look, camera: ichor.render.Camera, yaw: 
 /// Why a command did nothing, what it could have been, and one that works.
 pub struct Refused { pub why: str, pub valid: Vec<str> = [], pub example: str = "" }
 
-const KEYS: [str; 7] = ["w", "a", "s", "d", "e", "q", "shift"]
+const KEYS: [str; 9] = ["w", "a", "s", "d", "e", "q", "shift", "space", "f"]
 const RADIANS: f32 = 0.017453292519943295
 const DOINGS: [(str, ichor.people.Doing); 6] = [("walk", .Walk), ("stand", .Stand), ("talk", .Talk), ("listen", .Listen), ("phone", .Phone), ("drink", .Drink)]
 const MOST_FRAMES: u64 = 100000
@@ -210,8 +211,15 @@ pub fn Session.aim(mut s: Session) {
 }
 
 pub fn Session.hold(mut s: Session, key: str, until: f64) {
+    let first = !s.is_down(key)
     s.let_go(key)
     s.held.push(Held { key: key.clone(), until })
+    if !first { return }
+    match key {
+        "f" => s.set_walking(!s.player.on)
+        "space" => { s.player.jumps = s.player.on }
+        _ => {}
+    }
 }
 
 pub fn Session.let_go(mut s: Session, key: str) { s.held.retain({ h => h.key != key }) }
@@ -222,10 +230,13 @@ pub fn Session.turn(mut s: Session, right: f32, up: f32) {
     s.aim()
 }
 
-priv fn Session.is_down(s: Session, key: str) -> bool {
+fn Session.is_down(s: Session, key: str) -> bool {
     for h in s.held { if h.key == key { return true } }
     false
 }
+
+/// 1 while the first key is down, -1 while the second one is, and 0 for both or none.
+fn Session.axis(s: Session, more: str, less: str) -> f32 { (if s.is_down(more) { 1.0 } else { 0.0 }) - (if s.is_down(less) { 1.0 } else { 0.0 }) }
 
 pub fn Session.head(s: Session) -> ichor.sound.Head { ichor.sound.Head { at: s.r.camera.eye, forward: s.r.camera.forward } }
 
@@ -282,21 +293,24 @@ priv fn Session.fit(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.gpu.Gp
     }
 }
 
-/// Moves the world on by `seconds`, without a picture.
-fn Session.live(mut s: Session, seconds: f32) fails { ichor.motion.MotionError } {
-    let ahead: f32 = (if s.is_down("w") { 1.0 } else { 0.0 }) - (if s.is_down("s") { 1.0 } else { 0.0 })
-    let side: f32 = (if s.is_down("d") { 1.0 } else { 0.0 }) - (if s.is_down("a") { 1.0 } else { 0.0 })
-    let up: f32 = (if s.is_down("e") { 1.0 } else { 0.0 }) - (if s.is_down("q") { 1.0 } else { 0.0 })
+/// Moves the camera by the keys that are down.
+priv fn Session.fly(mut s: Session, seconds: f32) {
     let pace = s.r.speed * seconds * (if s.is_down("shift") { 4.0 } else { 1.0 })
     let f = s.r.camera.forward
     let right = f.cross(math.Vec3.new(0.0, 1.0, 0.0)).normalize_or_zero()
-    s.r.camera.eye = s.r.camera.eye.add(f.scale(ahead * pace)).add(right.scale(side * pace)).add(math.Vec3.new(0.0, up * pace, 0.0))
+    s.r.camera.eye = s.r.camera.eye.add(f.scale(s.axis("w", "s") * pace)).add(right.scale(s.axis("d", "a") * pace)).add(math.Vec3.new(0.0, s.axis("e", "q") * pace, 0.0))
+}
+
+/// Moves the world on by `seconds`, without a picture.
+fn Session.live(mut s: Session, seconds: f32) fails { ichor.motion.MotionError } {
+    if s.player.on { s.walk_on(seconds)? } else { s.fly(seconds) }
     s.time += seconds.to_f64()
     s.r.time = s.time
     let now = s.time
     s.held.retain({ h => h.until > now })
     s.motion.step(seconds)?
     for p in s.motion.places()? { s.r.world.place(p.mover, p.to_world, p.shown) }
+    if s.player.on { s.look_out() }
     let began = std.perf.now_ns()
     s.people.step(s.motion, s.r.camera.eye, seconds)
     s.people_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
@@ -399,6 +413,10 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             j.field_bool("doubles", s.r.double)
             j.field_u64("shown", s.shown)
             j.field_f64("people_ms", round_to(s.people_ms, 1000.0))
+            if s.player.on {
+                j.field_f64("player_ms", round_to(s.player.ms, 1000.0))
+                s.put_player(mut j)
+            }
             j.field_str("things_at", hex(s.motion.fingerprint()?))
             if s.hearing.on {
                 j.key("sound")
@@ -462,6 +480,18 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             // A world that stands still moves on for as long as the keys are down.
             if !s.playing { for _ in 0..frames { s.advance(1.0 / 60.0)? } }
             for n in ["eye.x", "eye.y", "eye.z"] { if s.get(n) is .Some(v) { j.field_f64(n, round_to(v.to_f64(), 1000.0)) } }
+            if s.player.on { s.put_player(mut j) }
+        }
+        "walk" => {
+            if w.text("on") is .Some(_) { s.set_walking(w.number("on", 1.0)? != 0.0) }
+            if w.plain.len() > 0 || w.text("x") is .Some(_) || w.text("z") is .Some(_) {
+                if w.text("x") is .None || w.text("z") is .None { fail Refused { why: "walk to needs x= and z=, the place to walk to", example: "walk to x=-14 z=12" } }
+                let to = math.Vec3.new(w.number("x", 0.0)?, 0.0, w.number("z", 0.0)?)
+                s.walk_to(to.x, to.z, w.number("run", 0.0)? != 0.0)?
+                let at = s.player.pawn.at
+                j.field_bool("arrived", math.Vec3.new(at.x - to.x, 0.0, at.z - to.z).length() < 0.35)
+            }
+            s.put_player(mut j)
         }
         "throw" => {
             let what = if w.plain.len() > 0 { w.plain[0].clone() } else { "ball" }

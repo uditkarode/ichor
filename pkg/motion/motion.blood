@@ -8,10 +8,13 @@ priv const SOLID_WITHIN: f32 = 70.0
 priv const SOLID_FROM: f32 = 0.3
 priv const HULL_CORNERS: u64 = 32
 priv const HULL_SAMPLES: u64 = 600
-/// Bits that tell what does not move from what does.
-priv const SCENERY: u64 = 1
-priv const LOOSE: u64 = 2
-priv const LOST_BELOW: f32 = -50.0
+/// Bits that tell kinds of shapes apart.
+const SCENERY: u64 = 1
+const LOOSE: u64 = 2
+/// People: the limbs of those who fall, and the outlines of the others.
+const DOLL: u64 = 4
+const PERSON: u64 = 8
+const LOST_BELOW: f32 = -50.0
 
 /// An instance that moves with a body. `mover` is its place in `ichor.scene.Scene.movers`.
 priv struct Part { mover: u64, offset: math.Transform }
@@ -59,7 +62,7 @@ pub struct Seen { pub index: u64, pub name: str, pub at: math.Vec3, pub speed: f
 
 @derive(Show) pub struct MotionError { pub what: str }
 
-priv fn told(e: bbox3d.WorldError) -> MotionError {
+fn told(e: bbox3d.WorldError) -> MotionError {
     MotionError { what: match e {
         .InvalidInput => "the physics got a number that is not finite"
         .TooManyShapes => "the physics has no room for another shape"
@@ -78,10 +81,10 @@ pub struct Motion {
     priv shapes: bbox3d.GeometryTable
 }
 
-priv fn vec3(v: math.Vec3) -> bbox3d.Vec3 { bbox3d.Vec3 { x: v.x, y: v.y, z: v.z } }
-priv fn pos(v: math.Vec3) -> bbox3d.Pos { bbox3d.Pos { x: v.x, y: v.y, z: v.z } }
+fn vec3(v: math.Vec3) -> bbox3d.Vec3 { bbox3d.Vec3 { x: v.x, y: v.y, z: v.z } }
+fn pos(v: math.Vec3) -> bbox3d.Pos { bbox3d.Pos { x: v.x, y: v.y, z: v.z } }
 
-priv fn frame_of(t: bbox3d.WorldTransform) -> math.Transform {
+fn frame_of(t: bbox3d.WorldTransform) -> math.Transform {
     math.Transform.from_rotation_translation(math.Quat.from_xyzw(t.q.v.x, t.q.v.y, t.q.v.z, t.q.s), math.Vec3.new(t.p.x, t.p.y, t.p.z))
 }
 

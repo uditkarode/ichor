@@ -1,0 +1,223 @@
+/// The player: someone on foot, with the camera in their eyes.
+namespace ichor
+
+pub struct Player {
+    pub on: bool = false
+    pub pawn: ichor.motion.Pawn = ichor.motion.Pawn.new(math.Vec3.ZERO)
+    /// Milliseconds of the processor that the last frame took.
+    pub ms: f64 = 0.0
+    /// Whether they jump in the next frame.
+    priv jumps: bool = false
+    /// Which part of two steps is done, and how much the head moves with them.
+    priv phase: f32 = 0.0
+    priv sway: f32 = 0.0
+    /// How far the knees give way when the feet come down, and how fast.
+    priv dip: f32 = 0.0
+    priv dip_speed: f32 = 0.0
+    /// Where the camera was left. When it is somewhere else, someone has moved it, and the player goes there.
+    priv left: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// Corners of a way that they walk by themselves.
+    priv way: Vec<math.Vec3> = []
+    priv runs: bool = false
+    priv stuck: f32 = 0.0
+}
+
+const EYES: f32 = 1.64
+/// Meters a second.
+const WALK: f32 = 1.7
+const RUN: f32 = 4.6
+/// Meters a second for each second, for someone who comes to a halt.
+const BRAKE: f32 = 5.0
+/// Meters that the head goes up and down, and from side to side, when someone walks.
+const BOB: f32 = 0.013
+const SWAY: f32 = 0.008
+
+fn heading_to(d: math.Vec3) -> f32 { std.f32.atan2(d.x, -d.z) }
+fn wrapped(a: f32) -> f32 { a - std.f32.round(a / std.f32.TAU) * std.f32.TAU }
+/// The part of the way to a goal that is done after `dt` seconds, at `rate` a second.
+fn part(rate: f32, dt: f32) -> f32 { 1.0 - std.f32.exp(-rate * dt) }
+
+/// Where the eyes are.
+pub fn Player.eyes(p: Player) -> math.Vec3 {
+    let up = std.f32.cos(p.phase * 2.0 * std.f32.TAU) * BOB * p.sway
+    p.pawn.at.add(math.Vec3.new(0.0, EYES + up + p.dip, 0.0))
+}
+
+/// Moves the head with the steps and with the ground.
+priv fn Player.nod(mut p: Player, seconds: f32) {
+    let v = p.pawn.velocity
+    let speed = std.f32.sqrt(v.x * v.x + v.z * v.z)
+    // Two steps get longer with the speed: 1.4 meters for someone who walks and 2.7 for someone who runs.
+    p.phase += speed * seconds / (0.65 + 0.44 * speed)
+    p.phase -= std.f32.floor(p.phase)
+    let most = if p.pawn.on_ground { std.f32.min(speed / WALK, 1.9) } else { 0.0 }
+    p.sway += (most - p.sway) * part(6.0, seconds)
+    p.dip_speed -= std.f32.min(p.pawn.landed, 6.0) * 0.3
+    // Knees are a spring that does not swing.
+    let steps = std.num.max(std.f32.ceil(seconds * 120.0).to_u64(), 1)
+    let h = seconds / steps.to_f32()
+    for _ in 0..steps {
+        p.dip_speed += (-p.dip * 144.0 - p.dip_speed * 24.0) * h
+        p.dip += p.dip_speed * h
+    }
+}
+
+/// Puts the player on what is below the camera, or takes them away.
+pub fn Session.set_walking(mut s: Session, on: bool) {
+    if on == s.player.on { return }
+    s.player.on = on
+    s.player.way = []
+    if on { s.set_down() }
+}
+
+/// Puts the player where the camera is, with their feet on the ground.
+priv fn Session.set_down(mut s: Session) {
+    let e = s.r.camera.eye
+    let ground = s.motion.floor(e) ?? (e.y - EYES)
+    s.player.pawn = ichor.motion.Pawn.new(math.Vec3.new(e.x, ground, e.z))
+    s.player.sway = 0.0
+    s.player.dip = 0.0
+    s.player.dip_speed = 0.0
+    s.player.way = []
+    s.look_out()
+}
+
+/// Puts the camera where the player's eyes are.
+fn Session.look_out(mut s: Session) {
+    let f = s.r.camera.forward
+    let right = math.Vec3.new(-f.z, 0.0, f.x).normalize_or_zero()
+    s.r.camera.eye = s.player.eyes().add(right.scale(std.f32.sin(s.player.phase * std.f32.TAU) * SWAY * s.player.sway))
+    s.player.left = s.r.camera.eye
+}
+
+/// Moves the player by the keys that are down, or along their way.
+fn Session.walk_on(mut s: Session, seconds: f32) fails { ichor.motion.MotionError } {
+    if s.r.camera.eye != s.player.left { s.set_down() }
+    let began = std.perf.now_ns()
+    let ahead = s.axis("w", "s")
+    let side = s.axis("d", "a")
+    let y = s.yaw * RADIANS
+    let to = math.Vec3.new(std.f32.sin(y) * ahead + std.f32.cos(y) * side, 0.0, -std.f32.cos(y) * ahead + std.f32.sin(y) * side).normalize_or_zero()
+    let pace = if s.is_down("shift") || s.player.runs { RUN } else { WALK }
+    if ahead != 0.0 || side != 0.0 { s.player.way = [] }
+    if s.player.way.len() > 0 {
+        to = s.follow_way(seconds)
+        // Slow enough to stop at the end.
+        pace = std.f32.min(pace, std.f32.sqrt(2.0 * BRAKE * s.player.way_left()) + 0.15)
+    } else if ahead < 0.0 || (ahead == 0.0 && side != 0.0) { pace *= 0.8 }
+    let jump = if s.player.jumps { ichor.motion.JUMP } else { 0.0 }
+    if s.player.pawn.on_ground || s.player.pawn.velocity.y < -3.0 { s.player.jumps = false }
+    s.motion.walk(mut s.player.pawn, to.scale(pace), jump, seconds)?
+    s.player.nod(seconds)
+    if s.hearing.on && s.player.pawn.landed > 1.0 { s.hearing.footstep("the player", s.player.pawn.at, surface_at(s.motion, s.player.pawn.at), s.player.pawn.landed) }
+    s.player.ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
+}
+
+/// Meters to the end of the way.
+priv fn Player.way_left(p: Player) -> f32 {
+    let at = p.pawn.at
+    let sum: f32 = 0.0
+    for c in p.way {
+        sum += math.Vec3.new(c.x - at.x, 0.0, c.z - at.z).length()
+        at = c
+    }
+    sum
+}
+
+/// The way to the next corner, and turns the camera to it.
+priv fn Session.follow_way(mut s: Session, seconds: f32) -> math.Vec3 {
+    let at = s.player.pawn.at
+    let next = s.player.way[0].sub(at)
+    next.y = 0.0
+    let last = s.player.way.len() == 1
+    let v = s.player.pawn.velocity
+    let speed = std.f32.sqrt(v.x * v.x + v.z * v.z)
+    s.player.stuck = if speed < 0.15 { s.player.stuck + seconds } else { 0.0 }
+    if next.length() < (if last { 0.06 } else { 0.35 }) {
+        s.player.way = s.player.way.slice(1, s.player.way.len())
+        return if last { math.Vec3.ZERO } else { s.follow_way(seconds) }
+    }
+    if s.player.stuck > 2.0 {
+        s.player.way = []
+        return math.Vec3.ZERO
+    }
+    if next.length() > 0.4 { s.yaw += wrapped(heading_to(next) - s.yaw * RADIANS) / RADIANS * part(5.0, seconds) }
+    s.aim()
+    next.normalize_or_zero()
+}
+
+/// Sends the player to a place, and moves the world on until they are there. A world whose time runs by itself goes on
+/// with other commands meanwhile.
+fn Session.walk_to(mut s: Session, x: f32, z: f32, runs: bool) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+    s.set_walking(true)
+    if s.r.camera.eye != s.player.left { s.set_down() }
+    let to = math.Vec3.new(x, s.player.pawn.at.y, z)
+    s.player.way = s.people.way(s.player.pawn.at, to)
+    s.player.runs = runs
+    s.player.stuck = 0.0
+    if s.playing { return }
+    for _ in 0..LONGEST_WALK {
+        if s.player.way.len() == 0 { break }
+        s.advance(1.0 / 60.0)?
+    }
+    s.player.way = []
+    // Until they stand.
+    for _ in 0..20 { s.advance(1.0 / 60.0)? }
+}
+
+/// Frames.
+const LONGEST_WALK: u64 = 7200
+
+/// What a player touches, in words.
+priv fn Session.touched(s: Session) -> Vec<str> {
+    let out: Vec<str> = []
+    for t in s.player.pawn.touches {
+        let word = match t.body { .Some(b) => "${s.motion.name(b)} $b", .None => ichor.sound.Stuff.from_index(t.kind.to_u64()).word() }
+        if !holds(out, word) { out.push(word) }
+    }
+    out
+}
+
+/// Where the player is and what is around them.
+fn Session.put_player(s: Session, mut j: std.json.Writer) {
+    let p = s.player.pawn
+    j.key("player")
+    j.begin_object()
+    j.field_bool("walks", s.player.on)
+    if s.player.on {
+        j.field_f64("x", round_to(p.at.x.to_f64(), 1000.0))
+        j.field_f64("y", round_to(p.at.y.to_f64(), 1000.0))
+        j.field_f64("z", round_to(p.at.z.to_f64(), 1000.0))
+        j.field_f64("speed", round_to(math.Vec3.new(p.velocity.x, 0.0, p.velocity.z).length().to_f64(), 100.0))
+        j.field_bool("on_ground", p.on_ground)
+        if p.stands_on is .Some(b) { j.field_str("stands_on", "${s.motion.name(b)} $b") }
+        put_names(mut j, "touches", s.touched())
+        if s.player.way.len() > 0 { j.field_u64("corners_left", s.player.way.len()) }
+    }
+    j.end_object()
+}
+
+/// All that decides how the player goes on, as numbers.
+fn Player.numbers(p: Player) -> Vec<f32> {
+    let w = p.pawn
+    [
+        if p.on { 1.0 } else { 0.0 }, w.at.x, w.at.y, w.at.z, w.velocity.x, w.velocity.y, w.velocity.z, if w.on_ground { 1.0 } else { 0.0 }, w.lift
+        p.phase, p.sway, p.dip, p.dip_speed
+    ]
+}
+
+/// The player that `numbers` told of. Without numbers it is one that does not walk.
+fn Player.of_numbers(n: [f32]) -> Player {
+    let p = Player {}
+    if n.len() < 13 { return p }
+    p.on = n[0] != 0.0
+    p.pawn = ichor.motion.Pawn.new(math.Vec3.new(n[1], n[2], n[3]))
+    p.pawn.velocity = math.Vec3.new(n[4], n[5], n[6])
+    p.pawn.on_ground = n[7] != 0.0
+    p.pawn.lift = n[8]
+    p.phase = n[9]
+    p.sway = n[10]
+    p.dip = n[11]
+    p.dip_speed = n[12]
+    p
+}

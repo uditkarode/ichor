@@ -126,6 +126,16 @@ pub fn People.put(mut p: People, who: u64, at: math.Vec3, heading: f32) {
     p.all[who].shown = true
 }
 
+/// The corners of a way over open ground, or the straight way when nobody has looked at the ground.
+pub fn People.way(p: People, from: math.Vec3, to: math.Vec3) -> Vec<math.Vec3> {
+    if p.crowds.len() == 0 { return [to] }
+    let g = p.crowds[0].ground
+    let out = g.way(from, to)
+    // The grid's last corner is the middle of a cell.
+    if out.len() > 0 && g.is_open(to.x, to.z) { out[out.len() - 1] = to }
+    if out.len() > 1 { out.slice(1, out.len()) } else { out }
+}
+
 /// Moves everyone on. `eye` is the camera, which people walk around and look at.
 pub fn People.step(mut p: People, m: ichor.motion.Motion, eye: math.Vec3, seconds: f32) {
     for k in 0..p.crowds.len() {

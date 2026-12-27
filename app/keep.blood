@@ -14,6 +14,10 @@ priv fn Session.saved(mut s: Session) -> str fails { std.Malformed } {
     j.begin_object()
     for f in FIELDS { if s.get(f) is .Some(v) { j.field_f64(f, v.to_f64()) } }
     j.end_object()
+    j.key("player")
+    j.begin_array()
+    for x in s.player.numbers() { j.f64(x.to_f64()) }
+    j.end_array()
     j.field_str("things", base64(s.motion.save())?)
     j.end_object()
     j.finish()
@@ -41,6 +45,10 @@ priv fn Session.go_back(mut s: Session, text: [u8], file: str) needs { ichor.gpu
         let .Some(x) = values.get_view(f) else { continue }
         if x.as_f64() is .Some(n) { s.put(f, n.to_f32()) }
     }
+    let of: Vec<f32> = []
+    if v.get_view("player") is .Some(p) { if p is .List { items } { for k in 0..items.len() { of.push((items[k].as_f64() ?? 0.0).to_f32()) } } }
+    s.player = Player.of_numbers(of)
+    if s.player.on { s.look_out() }
     s.time = number_in(v, "time")
     s.r.time = s.time
     s.r.blown = (number_in(v, "blown.east"), number_in(v, "blown.south"))
