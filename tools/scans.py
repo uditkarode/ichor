@@ -183,9 +183,11 @@ def skin(picture):
     return ndimage.median_filter(like, 9)
 
 
-def prepared(name):
-    """The scan with a picture `WIDE` across that has no faults."""
+def prepared(name, shaped=True):
+    """The scan with a picture `WIDE` across that has no faults, in the shape that tools/scan_maps.py gave it, if it did."""
     s = read(name)
+    if shaped and (MAPS / f"{name}_shape.npy").exists():
+        s.pos = np.load(MAPS / f"{name}_shape.npy").astype(float)
     s.picture = s.picture.resize((WIDE, WIDE), Image.LANCZOS)
     without_floor(s)
     repaired(s)
