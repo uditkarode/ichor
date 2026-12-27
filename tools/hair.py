@@ -6,21 +6,22 @@
 their colors from it. The surface is that of a scan or of a figure that tools/people.py has made.
 
 Run it with: uv run tools/hair.py [NAME ...]
-It gives hair to the figures in assets/people and assets/honore/people and replaces what they already have, so it can run again at any time.
+It gives hair to the people in assets/people, assets/honore/people and assets/scans and replaces what they already have, so it can run again at any time.
 """
 import concurrent.futures as futures
 import pathlib
 import sys
 
 import numpy as np
-from PIL import Image
+from PIL import Image, ImageDraw
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
 from pack import Gltf, load_gltf, picture, to_dds
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-FOLDERS = (ROOT / "assets/people", ROOT / "assets/honore/people")
+# Pictures that are green where a scan has hair, from tools/scan_maps.py.
+MASKS = ROOT / "assets/cache/scans/maps"
 DOWN = np.array([0.0, -1.0, 0.0])
 
 # For people who are near, farther away, and far: which share of the strands there is, how much wider those are, and the
@@ -71,6 +72,17 @@ PEOPLE = {
     "Male_Adult_07_hat": ("cropped", dict(hat=True)),
     "Male_Adult_10_hood": ("short", {}),
     "Male_Adult_11_shirt": ("cropped", dict(long=0.020, short=0.010)),
+}
+# The same for scans, and which of the details they get.
+SCANS = {
+    "HSR0015-Body-009": ("wavy", dict(back=0.35), 1),
+    "HSR0023-Body-017": ("cropped", dict(way="back", long=0.026, short=0.012), 1),
+    "HSR0027-Body-025": ("straight", dict(long=0.12, short=0.10, back=0.35), 1),
+    "HSR0028-Body-010": ("straight", dict(back=0.35), 1),
+    "HSR0040-Body-012": ("short", dict(long=0.035, short=0.015), 1),
+    "HSR0081-Body-004": ("wavy", dict(back=0.35), 1),
+    "HSR0102-Body-019": ("curly", dict(long=0.07, short=0.07, lift=0.02), 1),
+    "HSR0112-Body-062": ("short", {}, 1),
 }
 
 
@@ -364,7 +376,7 @@ def cover(pos, nor, uv, tris, img, hair, style, change=None, seed=1, details=DET
     for much in details:
         p, n, along, at, from_, t = ribbons(strands, *much)
         made.append((p, n, np.column_stack([along, np.ones(len(along))]), at, t, from_))
-    return color_picture(strands), made, shaded(img, s)
+    return color_picture(strands), made, shaded(img, uv, tris, hair)
 
 
 # --- Figures
@@ -415,8 +427,10 @@ def hair_of_figure(pos, uv, img, eye, hat=False):
     return smooth(far[near].mean(1) * 1.5 + 0.5)
 
 
-def uri_of(g, texture):
-    return g["images"][g["textures"][texture]["extensions"]["MSFT_texture_dds"]["source"]]["uri"]
+def image_of(g, material):
+    """The entry of a material's color texture among the images."""
+    index = g["materials"][material]["pbrMetallicRoughness"]["baseColorTexture"]["index"]
+    return g["images"][g["textures"][index]["extensions"]["MSFT_texture_dds"]["source"]]
 
 
 def layer_of(g, primitive):
@@ -431,68 +445,75 @@ def shave(g):
     for m in g["meshes"]:
         m["primitives"] = [p for p in m["primitives"] if layer_of(g, p) != "strands"]
         for p in m["primitives"]:
-            if "extras" in p:
+            if "all" in p.get("extras", {}):
                 p["indices"] = p.pop("extras")["all"]
-    g["materials"][was["head"]]["pbrMetallicRoughness"]["baseColorTexture"] = {"index": was["texture"]}
+    image_of(g, was["material"])["uri"] = was["uri"]
     for k, n in was["counts"].items():
         del g[k][n:]
     return was["bytes"]
 
 
-def grow(path, figure):
-    """Gives the figure in a `.gltf` file the hair that `figure` has."""
+def put_on(g, data, path, part, cover_):
+    """Adds the pictures and the material of grown hair to the file at `path`, for the primitive `part` that it is on. Returns
+    the file to add the strands to. It says how to take the hair off again."""
+    colors, scalp = cover_
+    out = Gltf("tools/hair.py")
+    out.g, out.data = g, bytearray(data)
+    image = image_of(g, part["material"])
+    counts = {k: len(g[k]) for k in ("accessors", "bufferViews", "materials", "textures", "images")}
+    g["asset"]["extras"] = {"bald": {"counts": counts, "material": part["material"], "uri": image["uri"], "bytes": len(data)}}
+    to_dds(scalp, path.parent / f"{path.stem}_scalp.dds", "bc7", True)
+    to_dds(colors, path.parent / f"{path.stem}_strands.dds", "bc7", True)
+    image["uri"] = f"{path.stem}_scalp.dds"
+    g["images"].append({"uri": f"{path.stem}_strands.dds"})
+    g["textures"].append({"extensions": {"MSFT_texture_dds": {"source": len(g["images"]) - 1}}})
+    look = {"baseColorTexture": {"index": len(g["textures"]) - 1}, "metallicFactor": 0.0, "roughnessFactor": 0.4}
+    g["materials"].append({"name": f"{path.stem}_strands", "doubleSided": True, "extras": {"layer": "strands"}, "pbrMetallicRoughness": look})
+    return out
+
+
+def strands_of(out, level):
+    """A primitive with the strands of one of the levels that `cover` made."""
+    p, n, along, uv, t, _ = level
+    return {
+        "attributes": {
+            "POSITION": out.floats(p, "VEC3", {"min": p.min(0).tolist(), "max": p.max(0).tolist()}),
+            "NORMAL": out.floats(n, "VEC3"),
+            "TANGENT": out.floats(along, "VEC4"),
+            "TEXCOORD_0": out.floats(uv, "VEC2"),
+        },
+        "indices": out.add(t.astype(np.uint32).ravel(), "SCALAR", 5125),
+        "material": len(out.g["materials"]) - 1,
+    }
+
+
+def grow(path):
+    """Gives the figure in a `.gltf` file its hair."""
     g, data, read = load_gltf(path)
     data = data[:shave(g)]
-    folder, name = path.parent, path.stem
-    counts = {k: len(g[k]) for k in ("accessors", "bufferViews", "materials", "textures", "images")}
-
     names = [n["name"] for n in g["nodes"]]
     rest = np.linalg.inv(read(g["skins"][0]["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1).astype(np.float64))
     eyes = np.array([rest[names.index(n), :3, 3] for n in ("LEye", "REye")])
     part = next(p for p in g["meshes"][1]["primitives"] if layer_of(g, p) == "head")
     pos, nor, uv, joints, weights = (read(part["attributes"][k]).astype(np.float64) for k in ("POSITION", "NORMAL", "TEXCOORD_0", "JOINTS_0", "WEIGHTS_0"))
     tris = read(part["indices"]).reshape(-1, 3).astype(np.int64)
-    pbr = g["materials"][part["material"]]["pbrMetallicRoughness"]
-    img = picture(folder / uri_of(g, pbr["baseColorTexture"]["index"])).convert("RGB")
-    style, change = PEOPLE[figure]
+    img = picture(path.parent / image_of(g, part["material"])["uri"]).convert("RGB")
+    style, change = PEOPLE[path.stem]
     where = hair_of_figure(pos, uv, img, eyes.mean(0), change.get("hat", False))
-    colors, levels, scalp = cover(pos, nor, uv, tris, img, where, style, change, sum(figure.encode()))
-    bends = (STYLES[style] | change).get("bends", False)
-
-    out = Gltf("tools/hair.py")
-    out.g, out.data = g, bytearray(data)
-
-    def texture(img, label):
-        to_dds(img, folder / f"{label}.dds", "bc7", True)
-        g["images"].append({"uri": f"{label}.dds"})
-        g["textures"].append({"extensions": {"MSFT_texture_dds": {"source": len(g["images"]) - 1}}})
-        return {"index": len(g["textures"]) - 1}
-
-    g["asset"]["extras"] = {"bald": {"counts": counts, "head": part["material"], "texture": pbr["baseColorTexture"]["index"], "bytes": len(data)}}
-    pbr["baseColorTexture"] = texture(scalp, f"{name}_scalp")
-    g["materials"].append({"name": f"{name}_strands", "doubleSided": True, "extras": {"layer": "strands"}, "pbrMetallicRoughness": {"baseColorTexture": texture(colors, f"{name}_strands"), "metallicFactor": 0.0, "roughnessFactor": 0.4}})
-    made = []
-    for detail, (p, n, along, at, t, from_) in enumerate(levels):
-        j, w = np.zeros((len(p), 4), np.uint16), np.tile([1.0, 0, 0, 0], (len(p), 1))
+    colors, levels, scalp = cover(pos, nor, uv, tris, img, where, style, change, sum(path.stem.encode()))
+    out = put_on(g, data, path, part, (colors, scalp))
+    for detail, level in enumerate(levels):
+        from_ = level[5]
+        j, w = np.zeros((len(from_), 4), np.uint16), np.tile([1.0, 0, 0, 0], (len(from_), 1))
         j[:, 0] = names.index("Head")
-        if bends:
+        if (STYLES[style] | change).get("bends", False):
             j, w = joints[from_].astype(np.uint16), weights[from_]
-        made.append(len(t))
-        g["meshes"][detail]["primitives"].append({
-            "attributes": {
-                "POSITION": out.floats(p, "VEC3", {"min": p.min(0).tolist(), "max": p.max(0).tolist()}),
-                "NORMAL": out.floats(n, "VEC3"),
-                "TANGENT": out.floats(along, "VEC4"),
-                "TEXCOORD_0": out.floats(at, "VEC2"),
-                "JOINTS_0": out.add(j, "VEC4", 5123),
-                "WEIGHTS_0": out.floats(w, "VEC4"),
-            },
-            "indices": out.add(t.astype(np.uint32).ravel(), "SCALAR", 5125),
-            "material": len(g["materials"]) - 1,
-        })
+        strands = strands_of(out, level)
+        strands["attributes"] |= {"JOINTS_0": out.add(j, "VEC4", 5123), "WEIGHTS_0": out.floats(w, "VEC4")}
+        g["meshes"][detail]["primitives"].append(strands)
         # Painted strips make room, apart from lashes and glasses.
         for q in g["meshes"][detail]["primitives"]:
-            if layer_of(g, q) != "hair" or "glasses" in uri_of(g, g["materials"][q["material"]]["pbrMetallicRoughness"]["baseColorTexture"]["index"]):
+            if layer_of(g, q) != "hair" or "glasses" in image_of(g, q["material"])["uri"]:
                 continue
             old = read(q["indices"]).reshape(-1, 3)
             middle = read(q["attributes"]["POSITION"])[old].mean(1)
@@ -502,26 +523,52 @@ def grow(path, figure):
             q["extras"] = {"all": q["indices"]}
             q["indices"] = out.add(old[lash].astype(np.uint32).ravel(), "SCALAR", 5125)
     out.save(path)
-    return f"{name}: {style}, {made} triangles"
+    return f"{path.stem}: {style}, {[len(x[4]) for x in levels]} triangles"
 
 
-def shaded(img, s, much=0.42):
-    """The colors of a head with its hair darker, as it is between strands."""
-    size = 512
-    at = np.clip((s.uv % 1 * size).astype(int), 0, size - 1)
-    sums = [np.zeros((size, size)) for _ in range(2)]
-    for a, v in zip(sums, (s.hair, 1.0)):
-        np.add.at(a, (at[:, 1], at[:, 0]), v)
-    covered = ndimage.gaussian_filter(sums[0], 2.5) / np.maximum(ndimage.gaussian_filter(sums[1], 2.5), 1e-3)
-    covered = np.asarray(Image.fromarray(covered.astype(np.float32)).resize(img.size, Image.BILINEAR))
-    return Image.fromarray((np.asarray(img) * (1 - much * smooth(covered * 1.6 - 0.6))[..., None]).astype(np.uint8))
+def grow_scan(path):
+    """Gives a scan that tools/scans.py made its hair, where its mask says that there is some."""
+    mask = MASKS / f"{path.stem}_mask.png"
+    if not mask.exists():
+        return f"{path.stem}: there is no {mask}"
+    g, data, read = load_gltf(path)
+    data = data[:shave(g)]
+    part = g["meshes"][0]["primitives"][0]
+    # Scans face -z.
+    turn = np.array([-1.0, 1.0, -1.0])
+    pos, nor, uv = (read(part["attributes"][k]).astype(np.float64) for k in ("POSITION", "NORMAL", "TEXCOORD_0"))
+    green = ndimage.uniform_filter(np.asarray(Image.open(mask).convert("RGB"))[..., 1] / 255.0, 5)
+    at = np.clip((uv % 1 * green.shape[::-1]).astype(int), 0, np.array(green.shape[::-1]) - 1)
+    img = picture(path.parent / image_of(g, part["material"])["uri"]).convert("RGB")
+    style, change, detail = SCANS[path.stem]
+    colors, (level,), scalp = cover(pos * turn, nor * turn, uv, read(part["indices"]).reshape(-1, 3).astype(np.int64), img, green[at[:, 1], at[:, 0]], style, change, sum(path.stem.encode()), DETAILS[detail : detail + 1])
+    out = put_on(g, data, path, part, (colors, scalp))
+    p, n, along, *more = level
+    g["meshes"][0]["primitives"].append(strands_of(out, (p * turn, n * turn, along * [*turn, 1.0], *more)))
+    out.save(path)
+    return f"{path.stem}: {style}, {len(level[4])} triangles"
+
+
+def shaded(img, uv, tris, hair, much=0.42):
+    """A color texture with the hair darker, as it is between strands."""
+    size = 1024
+    covered = Image.new("L", (size, size))
+    pen = ImageDraw.Draw(covered)
+    tris = tris[hair[tris].mean(1) > 0.35]
+    corners = (uv[tris] - np.floor(uv[tris].min(1, keepdims=True))) * size
+    for points, h in zip(corners, smooth(hair[tris].mean(1) * 1.6 - 0.6)):
+        pen.polygon([tuple(p) for p in points], fill=int(h * 255))
+    covered = np.asarray(covered.resize(img.size, Image.BILINEAR)) / 255.0
+    return Image.fromarray((np.asarray(img.convert("RGB")) * (1 - much * covered)[..., None]).astype(np.uint8))
 
 
 def main(names=()):
-    paths = [f for folder in FOLDERS for n in names or PEOPLE if n in PEOPLE and (f := folder / n / f"{n}.gltf").exists()]
     with futures.ProcessPoolExecutor(6) as pool:
-        for line in pool.map(grow, paths, [f.stem for f in paths]):
-            print(line, flush=True)
+        jobs = []
+        for folder, people, make in ((ROOT / "assets/people", PEOPLE, grow), (ROOT / "assets/honore/people", PEOPLE, grow), (ROOT / "assets/scans", SCANS, grow_scan)):
+            jobs += [pool.submit(make, f) for n in names or people if n in people and (f := folder / n / f"{n}.gltf").exists()]
+        for job in jobs:
+            print(job.result(), flush=True)
 
 
 if __name__ == "__main__":
