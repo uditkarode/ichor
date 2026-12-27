@@ -37,9 +37,10 @@ KERNEL(shade) {
             float r = max3(f) > 0.0f ? saturate(luminance(light - before) / max(luminance(f * sun), 1e-9f) * abs(dot(d, m.nd))) : 0.0f;
             float dark = shade_share(F, sun);
             float4 a = tex_read(F.diffuse, px), b = tex_read(F.specular, px);
-            float least = max(max(smoothstep(0.45f, 0.2f, pixel_roughness(x)), smoothstep(0.3f, 1.0f, dark)), dark * saturate(max3(b.rgb) * 4.0f - 0.3f));
+            // What a mirror shows is about as bright as the shade, whether the sun is on it or not.
+            float mirror = max(smoothstep(0.45f, 0.2f, pixel_roughness(x)), smoothstep(0.3f, 1.0f, dark)), least = dark * saturate(max3(b.rgb) * 4.0f - 0.3f);
             tex_write(F.diffuse_out, px, float4(a.rgb * mix(dark, 1.0f, r), a.a));
-            tex_write(F.specular_out, px, float4(b.rgb * mix(least, 1.0f, r), b.a));
+            tex_write(F.specular_out, px, float4(b.rgb * mix(mix(least, 1.0f, r), dark, mirror), b.a));
         }
         color += light * unpack_color(F.through[at]).rgb;
     }

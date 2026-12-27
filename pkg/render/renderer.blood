@@ -247,6 +247,8 @@ pub struct Renderer {
     priv blocks: ichor.gpu.Buffer
     priv readback: ichor.gpu.Buffer
     priv camera_before: Camera
+    /// Whether the camera jumped, as at a cut in a film. The denoiser and the exposure start over then.
+    priv cut: bool
     priv sky_of: Option<Look>
     /// Whether the patterns that clouds are made of are there.
     priv baked: bool
@@ -685,6 +687,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         blocks: ichor.gpu.Gpu.new_buffer(dev, RING * BLOCK_BYTES, .Shared)?
         readback: ichor.gpu.Gpu.new_buffer(dev, settings.width.to_u64() * settings.height.to_u64() * 16, .Host)?
         camera_before: camera
+        cut: false
         sky_of: .None
         baked: false
         clouds: no_clouds()
@@ -726,7 +729,7 @@ priv fn Renderer.land(mut r: Renderer, left: u64) needs { ichor.gpu.Gpu } fails 
 priv fn Renderer.start(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.land(FRAMES_ON_THEIR_WAY - 2)?
     let b = Block.new(false)
-    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset, relight: r.relight, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, sky: r.clouds, drift: r.drift() }
+    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset || r.cut, relight: r.relight, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, sky: r.clouds, drift: r.drift() }
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, m)
     let block = r.frame.to_u64() % RING * BLOCK_BYTES
     ichor.gpu.Gpu.write(r.blocks, block, b.view_words())
@@ -987,6 +990,7 @@ pub fn Renderer.draw_ahead(mut r: Renderer, seconds: f32) needs { ichor.gpu.Gpu 
 priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let width = r.input_width
     let height = r.input_height
+    r.cut = r.camera.eye.distance(r.camera_before.eye) > 3.0 || r.camera.forward.dot(r.camera_before.forward) < 0.5
     r.steady = if r.reset || light_differs(r.look, r.look_before) { 0 } else { std.num.min(r.steady + 1, CACHE_LONGEST) }
     r.relight = light_jumps(r.look, r.look_before)
     r.look_before = r.look
@@ -1091,9 +1095,9 @@ priv fn Renderer.make_up_between(mut r: Renderer, w: Work, seconds: f32) needs {
         fov_y: r.camera.fov_y
         aspect: r.settings.width.to_f32() / r.settings.height.to_f32()
         seconds
-        reset: begins || !follows || r.reset || r.resized
+        reset: begins || !follows || r.reset || r.resized || r.cut
     })
-    r.paired = follows && !begins && !r.reset
+    r.paired = follows && !begins && !r.reset && !r.cut
 }
 
 priv fn Renderer.denoise(r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
@@ -1119,7 +1123,7 @@ priv fn Renderer.denoise(r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
         height: r.input_height
         world_to_view: columns(math.Mat4.look_to_rh(c.eye, c.forward.normalize_or_zero(), math.Vec3.new(0.0, 1.0, 0.0)))
         view_to_clip: columns(math.Mat4.perspective_infinite_reverse_rh(c.fov_y, aspect, NEAR))
-        reset: r.reset || r.resized || r.relight
+        reset: r.reset || r.resized || r.relight || r.cut
     })
 }
 
