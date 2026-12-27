@@ -179,8 +179,9 @@ priv fn add_props(mut s: ichor.scene.Scene) -> Vec<(str, u64, ichor.motion.PropS
 priv fn open_session(scene: str, loose: str, count: u64, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     let s = ichor.scene.load_gltf(scene)?
     let _ = s.loosen([x.clone() for x in loose.split(",")], LARGEST_LOOSE)
-    let props = add_props(mut s)
     let people = load_people(mut s, "assets/people", count)?
+    let props = add_props(mut s)
+    people.enter(mut s)
     let motion = ichor.motion.Motion.new(s, props, kinds_of(s))?
     let view_ = s.view
     let hearing = Hearing.new(tables_of(s, "_Paris_Table_cloth_01"))

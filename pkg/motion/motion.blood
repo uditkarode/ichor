@@ -8,6 +8,9 @@ priv const SOLID_WITHIN: f32 = 70.0
 priv const SOLID_FROM: f32 = 0.3
 priv const HULL_CORNERS: u64 = 32
 priv const HULL_SAMPLES: u64 = 600
+/// Bits that tell what does not move from what does.
+priv const SCENERY: u64 = 1
+priv const LOOSE: u64 = 2
 priv const LOST_BELOW: f32 = -50.0
 
 /// An instance that moves with a body. `mover` is its place in `ichor.scene.Scene.movers`.
@@ -127,7 +130,7 @@ priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8])
         for k in kinds { most = std.num.max(most, k) }
         triangles = mesh.triangle_count()
         let ground = w.create_body(bbox3d.BodyDef {})?
-        let _ = w.create_mesh(ground, bbox3d.ShapeDef { materials: [surface(k.to_u8()) for k in 0..most.to_u64() + 1] }, mesh, bbox3d.Vec3 { x: 1.0, y: 1.0, z: 1.0 })?
+        let _ = w.create_mesh(ground, bbox3d.ShapeDef { filter: bbox3d.Filter { category_bits: SCENERY }, materials: [surface(k.to_u8()) for k in 0..most.to_u64() + 1] }, mesh, bbox3d.Vec3 { x: 1.0, y: 1.0, z: 1.0 })?
     }
 
     let of_object: Map<u32, u64> = Map.new()
@@ -171,7 +174,7 @@ priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8])
         // They rest until something touches them, since not all of them stand on the ground.
         let id = w.create_body(bbox3d.BodyDef { body_type: .Dynamic, position: pos(center), is_awake: false, angular_damping: 0.2 })?
         let kind = kinds[s.meshes[first.mesh.to_u64()].material.to_u64()]
-        let _ = w.create_hull(id, bbox3d.ShapeDef { density: 120.0, material: surface(kind), user_data: at + 1, enable_hit_events: true }, hull)?
+        let _ = w.create_hull(id, bbox3d.ShapeDef { density: 120.0, filter: bbox3d.Filter { category_bits: LOOSE }, material: surface(kind), user_data: at + 1, enable_hit_events: true }, hull)?
         let back = math.Transform.from_translation(center.scale(-1.0))
         bodies.push(Body {
             name: s.objects[first.object.to_u64()].name.clone()
@@ -192,7 +195,7 @@ priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8])
             let id = w.create_body(bbox3d.BodyDef { body_type: .Dynamic, is_enabled: false, is_bullet: true, angular_damping: 0.1 })?
             let kind = kinds[s.meshes[s.instances[movers[lists[at][0]].to_u64()].mesh.to_u64()].material.to_u64()]
             let def = bbox3d.ShapeDef {
-                density: 250.0, material: bbox3d.SurfaceMaterial { friction: 0.6, restitution: 0.35, rolling_resistance: 0.02, ..surface(kind) }
+                density: 250.0, filter: bbox3d.Filter { category_bits: LOOSE }, material: bbox3d.SurfaceMaterial { friction: 0.6, restitution: 0.35, rolling_resistance: 0.02, ..surface(kind) }
                 user_data: at + 1, enable_hit_events: true
             }
             let (size, round) = match p.2 { .Ball { radius } => (radius * 2.0, true), .Box { half } => (half.length() * 2.0, false) }
@@ -298,6 +301,24 @@ priv fn kick(mut m: Motion, body: u64, velocity: math.Vec3) -> bool fails { bbox
 pub fn Motion.ground(m: Motion, from: math.Vec3) -> Option<f32> fails { MotionError } {
     let hit = try { m.world.cast_ray_closest(pos(from), bbox3d.Vec3 { x: 0.0, y: -100.0, z: 0.0 }, bbox3d.QueryFilter {})? } catch { e => fail told(e) }
     if hit is .Some(h) { .Some(from.y - 100.0 * h.fraction) } else { .None }
+}
+
+/// The height of the scenery under a point. Things that can move do not count.
+pub fn Motion.floor(m: Motion, from: math.Vec3) -> Option<f32> {
+    let hit = try { m.world.cast_ray_closest(pos(from), bbox3d.Vec3 { x: 0.0, y: -100.0, z: 0.0 }, bbox3d.QueryFilter { mask_bits: SCENERY })? } catch { _ => .None }
+    if hit is .Some(h) { .Some(from.y - 100.0 * h.fraction) } else { .None }
+}
+
+/// Where things move right now, up to `within` meters from a place.
+pub fn Motion.rolling(m: Motion, from: math.Vec3, within: f32) -> Vec<math.Vec3> {
+    let out: Vec<math.Vec3> = []
+    for b in m.bodies {
+        if !b.shown || !(m.world.is_body_awake(b.id) ?? false) { continue }
+        let t = m.world.body_transform(b.id) ?? continue
+        let at = frame_of(t).translation
+        if at.distance(from) < within { out.push(at) }
+    }
+    out
 }
 
 /// The bodies in the world, nearest to `from` first.

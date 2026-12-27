@@ -7,6 +7,8 @@ pub struct Session {
     pub r: ichor.render.Renderer
     pub motion: ichor.motion.Motion
     pub people: People
+    /// Milliseconds of the processor that the last frame took to move them.
+    pub people_ms: f64 = 0.0
     pub hearing: Hearing
     /// Whether time runs by itself.
     pub playing: bool = false
@@ -52,10 +54,13 @@ pub struct Refused { pub why: str, pub valid: Vec<str> = [], pub example: str = 
 
 const KEYS: [str; 7] = ["w", "a", "s", "d", "e", "q", "shift"]
 const RADIANS: f32 = 0.017453292519943295
+const DOINGS: [(str, ichor.people.Doing); 6] = [("walk", .Walk), ("stand", .Stand), ("talk", .Talk), ("listen", .Listen), ("phone", .Phone), ("drink", .Drink)]
 const MOST_FRAMES: u64 = 100000
 /// Seconds.
 const LONGEST_WAIT: f32 = 600.0
 const WIDEST: u64 = 16384
+/// Meters.
+const STEPS_HEARD: f32 = 22.0
 
 pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Motion, move people: People, move hearing: Hearing) -> Session {
     let f = r.camera.forward
@@ -241,8 +246,16 @@ fn Session.live(mut s: Session, seconds: f32) fails { ichor.motion.MotionError }
     s.held.retain({ h => h.until > now })
     s.motion.step(seconds)?
     for p in s.motion.places()? { s.r.world.place(p.mover, p.to_world, p.shown) }
-    s.people.step(seconds)
+    let began = std.perf.now_ns()
+    s.people.step(s.motion, s.r.camera.eye, seconds)
+    s.people_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     s.people.settle(mut s.r.world)
+    if s.hearing.on {
+        for a in s.people.all {
+            if !a.shown || a.now.at.distance(s.r.camera.eye) > STEPS_HEARD { continue }
+            for at in a.landings() { s.hearing.footstep(s.people.cast.kinds[a.kind].name, at, surface_at(s.motion, at), std.f32.max(a.now.speed, 0.4)) }
+        }
+    }
 }
 
 /// Forgets what the picture was made of, so that the next frames only depend on what the world is now.
@@ -334,6 +347,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             j.field_u64("lamps", s.r.world.light_count.to_u64())
             j.field_bool("doubles", s.r.double)
             j.field_u64("shown", s.shown)
+            j.field_f64("people_ms", round_to(s.people_ms, 1000.0))
             j.field_str("things_at", hex(s.motion.fingerprint()?))
             if s.hearing.on {
                 j.key("sound")
@@ -438,17 +452,20 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
                 let a = s.people.all[i]
                 j.begin_object()
                 j.field_u64("index", i)
-                j.field_str("name", s.people.kinds[a.kind].name)
+                j.field_str("name", s.people.cast.kinds[a.kind].name)
                 j.field_bool("shown", a.shown)
-                j.field_f64("x", round_to(a.at.x.to_f64(), 100.0))
-                j.field_f64("y", round_to(a.at.y.to_f64(), 100.0))
-                j.field_f64("z", round_to(a.at.z.to_f64(), 100.0))
-                j.field_f64("heading", round_to((a.heading / RADIANS).to_f64(), 10.0))
-                j.field_str("clip", s.people.clips[a.clip].name)
+                j.field_f64("x", round_to(a.now.at.x.to_f64(), 100.0))
+                j.field_f64("y", round_to(a.now.at.y.to_f64(), 100.0))
+                j.field_f64("z", round_to(a.now.at.z.to_f64(), 100.0))
+                j.field_f64("heading", round_to((a.now.heading / RADIANS).to_f64(), 10.0))
+                j.field_f64("speed", round_to(a.now.speed.to_f64(), 100.0))
+                for d in DOINGS { if d.1 == a.now.doing { j.field_str("doing", d.0) } }
+                j.field_bool("sits", a.seat is .Some(_))
+                j.field_str("clip", s.people.cast.moves[a.clip].clip.name)
                 j.end_object()
             }
             j.end_array()
-            put_names(mut j, "clips", [c.name.clone() for c in s.people.clips])
+            put_names(mut j, "clips", [m.clip.name.clone() for m in s.people.cast.moves])
         }
         "person" => {
             let n = number("index", w.plain[0])?
@@ -457,19 +474,33 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             let a = s.people.all[i]
             let c = s.r.camera
             let ahead = c.eye.add(math.Vec3.new(c.forward.x, 0.0, c.forward.z).normalize_or_zero().scale(2.0))
-            let at = math.Vec3.new(w.number("x", if a.shown { a.at.x } else { ahead.x })?, a.at.y, w.number("z", if a.shown { a.at.z } else { ahead.z })?)
+            let at = math.Vec3.new(w.number("x", if a.shown { a.now.at.x } else { ahead.x })?, a.now.at.y, w.number("z", if a.shown { a.now.at.z } else { ahead.z })?)
             // Without a height they stand on what is below the height of the camera.
             at.y = if w.text("y") is .Some(_) { w.number("y", 0.0)? } else { s.motion.ground(math.Vec3.new(at.x, c.eye.y, at.z))? ?? 0.0 }
-            s.people.all[i].at = at
-            s.people.all[i].heading = w.number("heading", if a.shown { a.heading / RADIANS } else { s.yaw + 180.0 })? * RADIANS
-            s.people.all[i].shown = true
+            let heading = w.number("heading", if a.shown { a.now.heading / RADIANS } else { s.yaw + 180.0 })? * RADIANS
+            s.people.put(i, at, heading)
+            s.people.all[i].now.speed = w.number("speed", 0.0)?
+            if w.text("doing") is .Some(name) {
+                let found = false
+                for d in DOINGS {
+                    if d.0 == name {
+                        s.people.all[i].now.doing = d.1
+                        found = true
+                    }
+                }
+                if !found { fail Refused { why: "nobody can do $name", valid: [d.0.clone() for d in DOINGS] } }
+            }
+            if w.text("friend") is .Some(_) {
+                let f = w.number("friend", 0.0)?
+                if f < 0.0 || f >= s.people.all.len().to_f32() { fail Refused { why: "there is no person $f" } }
+                s.people.all[i].now.friend = .Some(s.people.all[f.to_u64()].eyes)
+            }
             if w.text("clip") is .Some(name) {
-                let .Some(k) = s.people.find(a.kind, name) else { fail Refused { why: "there is no clip $name", valid: [x.name.clone() for x in s.people.clips] } }
-                s.people.play(i, k)
+                let .Some(k) = s.people.cast.find(s.people.all[i].kind, name) else { fail Refused { why: "there is no clip $name", valid: [m.clip.name.clone() for m in s.people.cast.moves] } }
+                s.people.all[i].play(k)
             }
             if w.text("time") is .Some(_) {
-                s.people.all[i].time = w.number("time", 0.0)?
-                s.people.all[i].since = FADE
+                s.people.all[i].seek(w.number("time", 0.0)?)
             }
             j.field_f64("x", round_to(at.x.to_f64(), 100.0))
             j.field_f64("y", round_to(at.y.to_f64(), 100.0))

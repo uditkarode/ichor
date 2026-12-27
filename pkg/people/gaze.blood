@@ -1,0 +1,198 @@
+/// Where people look: what draws their eyes, and how eyes, head and neck share the way there.
+///
+/// Directions are in the space of the figure, which looks towards +z. Yaw grows to the person's left, and pitch upwards.
+namespace ichor.people
+
+@derive(Copy, Eq, Show) pub enum Goal { Ahead, Aside, Friend, Camera, Thing }
+
+/// What there is to look at, each as a place in the space of the figure.
+@derive(Copy) pub struct Sights {
+    /// The face of the one they talk with.
+    pub friend: Option<math.Vec3> = .None
+    /// The camera, when it is near and in front.
+    pub camera: Option<math.Vec3> = .None
+    /// What they hold and look at.
+    pub thing: Option<math.Vec3> = .None
+    pub talks: bool = false
+    pub walks: bool = false
+}
+
+/// As far as a neck turns and tilts, and as far as eyes do in the head.
+const NECK_YAW: f32 = 1.13
+const NECK_UP: f32 = 0.5
+const NECK_DOWN: f32 = 0.75
+const EYE_YAW: f32 = 0.56
+const EYE_UP: f32 = 0.35
+const EYE_DOWN: f32 = 0.45
+/// Eyes alone do this much of a way before the head helps, and leave this part of the rest to them.
+const EYES_ONLY: f32 = 0.1
+const HEAD_PART: f32 = 0.82
+/// Which part of the head's turn the neck does.
+const NECK_PART: f32 = 0.45
+
+@derive(Copy) pub struct Gaze {
+    pub goal: Goal = .Ahead
+    left: f32 = 0.0
+    aside_yaw: f32 = 0.0
+    aside_pitch: f32 = 0.0
+    /// Small jumps around the goal.
+    jump_yaw: f32 = 0.0
+    jump_pitch: f32 = 0.0
+    jump_left: f32 = 0.0
+    /// What the head adds to what the clip does with it.
+    yaw: Spring = Spring {}
+    pitch: Spring = Spring {}
+    roll: Spring = Spring {}
+    tilt: f32 = 0.0
+    tilt_left: f32 = 0.0
+    /// Where the eyes are in the head.
+    pub eye_yaw: f32 = 0.0
+    pub eye_pitch: f32 = 0.0
+}
+
+fn yaw_of(d: math.Vec3) -> f32 { std.f32.atan2(d.x, d.z) }
+fn pitch_of(d: math.Vec3) -> f32 { std.f32.atan2(d.y, std.f32.sqrt(d.x * d.x + d.z * d.z)) }
+fn way_to(yaw: f32, pitch: f32) -> math.Vec3 { math.Vec3.new(std.f32.sin(yaw) * std.f32.cos(pitch), std.f32.sin(pitch), std.f32.cos(yaw) * std.f32.cos(pitch)) }
+
+/// Turns a direction with that yaw and pitch to another one, without a roll.
+pub fn turn_between(yaw: f32, pitch: f32, to_yaw: f32, to_pitch: f32) -> math.Quat {
+    math.Quat.from_rotation_y(to_yaw).mul(math.Quat.from_rotation_x(pitch - to_pitch)).mul(math.Quat.from_rotation_y(-yaw))
+}
+
+/// How much of a turn the head does. The eyes do the rest.
+pub fn head_part(off: f32) -> f32 {
+    let more = std.f32.max(off.abs() - EYES_ONLY, 0.0) * HEAD_PART
+    if off < 0.0 { -more } else { more }
+}
+
+fn Gaze.choose(mut g: Gaze, mut d: Dice, s: Sights) {
+    let friend: f32 = if s.talks { 0.62 } else { 0.84 }
+    if s.thing is .Some(_) && d.chance(0.86) {
+        g.goal = .Thing
+        g.left = d.between(2.0, 7.0)
+    } else if s.friend is .Some(_) && d.chance(friend) {
+        g.goal = .Friend
+        g.left = if s.talks { d.between(1.2, 3.6) } else { d.between(2.0, 6.0) }
+    } else if s.camera is .Some(_) && d.chance(if s.friend is .Some(_) { 0.2 } else { 0.7 }) {
+        g.goal = .Camera
+        g.left = d.between(1.8, 5.0)
+    } else if s.walks && d.chance(0.6) {
+        g.goal = .Ahead
+        g.left = d.between(1.0, 3.5)
+    } else {
+        g.goal = .Aside
+        g.left = d.between(0.6, 2.4)
+        let far: f32 = if s.friend is .Some(_) { 0.45 } else { 0.75 }
+        g.aside_yaw = d.between(-far, far)
+        g.aside_pitch = d.between(-0.22, 0.08)
+    }
+    g.jump_left = 0.0
+}
+
+fn has(s: Sights, g: Goal) -> bool {
+    match g {
+        .Friend => s.friend is .Some(_)
+        .Camera => s.camera is .Some(_)
+        .Thing => s.thing is .Some(_)
+        _ => true
+    }
+}
+
+/// The yaw and pitch that someone whose eyes are at `eyes` wants to look at. Says whether that is a new goal, too.
+fn Gaze.aim(mut g: Gaze, mut d: Dice, s: Sights, eyes: math.Vec3, dt: f32) -> (f32, f32, bool) {
+    let before = g.goal
+    g.left -= dt
+    if g.left <= 0.0 || !has(s, g.goal) { g.choose(mut d, s) }
+    // Someone who steps in front of them gets a look soon.
+    if s.camera is .Some(_) && s.friend is .None && s.thing is .None && g.goal != .Camera { g.left = std.f32.min(g.left, 1.2) }
+    g.jump_left -= dt
+    let face = g.goal == .Friend || g.goal == .Camera
+    if g.jump_left <= 0.0 {
+        // From one eye to the other and to the mouth, or around.
+        g.jump_left = if face { d.between(0.4, 1.7) } else { d.between(0.35, 1.5) }
+        let wide: f32 = if face { 0.026 } else if g.goal == .Thing { 0.05 } else { 0.12 }
+        g.jump_yaw = d.between(-wide, wide)
+        g.jump_pitch = d.between(-wide, wide * 0.4)
+    }
+    let base: Option<math.Vec3> = match g.goal {
+        .Friend => s.friend
+        .Camera => s.camera
+        .Thing => s.thing
+        .Aside => s.friend
+        .Ahead => .None
+    }
+    let yaw: f32 = 0.0
+    let pitch: f32 = -0.05
+    if base is .Some(p) {
+        let way = p.sub(eyes)
+        yaw = yaw_of(way)
+        pitch = pitch_of(way)
+    }
+    if g.goal == .Aside {
+        yaw += g.aside_yaw
+        pitch += g.aside_pitch
+    }
+    (yaw + g.jump_yaw, pitch + g.jump_pitch, before != g.goal)
+}
+
+/// Moves the head and says what it adds to the clip's yaw, pitch and roll.
+fn Gaze.head(mut g: Gaze, mut d: Dice, clip_yaw: f32, clip_pitch: f32, yaw: f32, pitch: f32, listens: bool, dt: f32) -> (f32, f32, f32) {
+    let to_yaw = std.f32.clamp(clip_yaw + head_part(wrapped(yaw - clip_yaw)), -NECK_YAW, NECK_YAW)
+    let to_pitch = std.f32.clamp(clip_pitch + head_part(pitch - clip_pitch), -NECK_DOWN, NECK_UP)
+    // Ahead, the head does what the clip does.
+    let own = g.goal == .Ahead
+    g.yaw.go(if own { 0.0 } else { to_yaw - clip_yaw }, 6.5, dt)
+    g.pitch.go(if own { 0.0 } else { to_pitch - clip_pitch }, 6.5, dt)
+    g.tilt_left -= dt
+    if g.tilt_left <= 0.0 {
+        g.tilt_left = d.between(2.0, 7.0)
+        let most: f32 = if listens { 0.09 } else { 0.045 }
+        g.tilt = d.between(-most, most)
+    }
+    g.roll.go(g.tilt, 2.5, dt)
+    (g.yaw.at, g.pitch.at, g.roll.at)
+}
+
+/// Turns the eyes to a yaw and pitch beside the way the head faces, within what they can. Says how far they jumped.
+fn Gaze.eyes(mut g: Gaze, yaw: f32, pitch: f32, dt: f32) -> f32 {
+    let to_yaw = std.f32.clamp(yaw, -EYE_YAW, EYE_YAW)
+    let to_pitch = std.f32.clamp(pitch, -EYE_DOWN, EYE_UP)
+    let t = part(60.0, dt)
+    let off = std.f32.sqrt((to_yaw - g.eye_yaw) * (to_yaw - g.eye_yaw) + (to_pitch - g.eye_pitch) * (to_pitch - g.eye_pitch))
+    g.eye_yaw += (to_yaw - g.eye_yaw) * t
+    g.eye_pitch += (to_pitch - g.eye_pitch) * t
+    off
+}
+
+test "a turn without a roll goes from one direction to the other" {
+    let q = turn_between(0.3, 0.1, -0.7, 0.4)
+    assert q.mul_vec3(way_to(0.3, 0.1)).distance(way_to(-0.7, 0.4)) < 1.0e-5
+    assert (yaw_of(way_to(0.5, -0.2)) - 0.5).abs() < 1.0e-5
+    assert (pitch_of(way_to(0.5, -0.2)) + 0.2).abs() < 1.0e-5
+}
+
+test "eyes get there first, then the head takes over" {
+    let g = Gaze { goal: .Camera, left: 100.0, tilt_left: 100.0 }
+    let d = Dice.new(1)
+    let yaw: f32 = 0.8
+    let head: f32 = 0.0
+    let early: f32 = 0.0
+    for i in 0..180 {
+        let (y, _, _) = g.head(mut d, 0.0, 0.0, yaw, 0.0, false, 1.0 / 60.0)
+        head = y
+        let _ = g.eyes(yaw - head, 0.0, 1.0 / 60.0)
+        if i == 5 { early = g.eye_yaw - head }
+    }
+    assert early > 0.3
+    assert head > 0.5 && head < 0.75
+    // Together they look at the goal.
+    assert (head + g.eye_yaw - yaw).abs() < 0.01
+}
+
+test "a neck does not turn too far" {
+    let g = Gaze { goal: .Friend, left: 100.0, tilt_left: 100.0 }
+    let d = Dice.new(1)
+    let yaw: f32 = 0.0
+    for _ in 0..300 { yaw = g.head(mut d, 0.0, 0.0, 2.8, 0.0, false, 1.0 / 60.0).0 }
+    assert yaw < NECK_YAW + 0.01
+}
