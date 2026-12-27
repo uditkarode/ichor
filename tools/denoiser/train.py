@@ -113,7 +113,8 @@ def losses(model, batch):
         off_edges = sum((a - b).abs().mean() for a, b in zip(edges(made), edges(goal)))
         change = ((made - before[0]) - (goal - before[1])).abs().mean() if before else off.new_zeros(())
         before = made, goal
-        total = total + (0.5 if t < 2 else 1.0) * (off + 0.3 * off_clean + 0.25 * off_edges + 0.5 * change)
+        # Most of what one looks at has been in view for a while.
+        total = total + min(0.4 + 0.1 * t, 1.2) * (off + 0.3 * off_clean + 0.25 * off_edges + 0.5 * change)
         info.append((off.detach(), change.detach()))
     return total / n, info
 
@@ -148,10 +149,10 @@ def main():
     a.add_argument("model")
     a.add_argument("minutes", type=float)
     a.add_argument("start", nargs="?")
-    a.add_argument("--batch", type=int, default=16)
-    a.add_argument("--frames", type=int, default=8)
+    a.add_argument("--batch", type=int, default=11)
+    a.add_argument("--frames", type=int, default=12)
     a.add_argument("--size", type=int, default=128)
-    a.add_argument("--rate", type=float, default=1e-3)
+    a.add_argument("--rate", type=float, default=1.5e-3)
     a.add_argument("--save", type=int, default=500)
     a = a.parse_args()
     device = "cuda" if torch.cuda.is_available() else "cpu"
