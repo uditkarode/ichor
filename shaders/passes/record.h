@@ -40,3 +40,6 @@ KERNEL(note_exact) {
     float4 c = tex_read(F.accumulated, px);
     F.notes[px.y * uint(F.size_out.x) + px.x] = pack_exact(c.rgb / max(c.a, 1.0f));
 }
+
+// The picture of the frame before this one.
+KERNEL(note_own) { F.notes[px.y * uint(F.size_out.x) + px.x] = pack_exact(tex_read(F.linear_before, px).rgb); }

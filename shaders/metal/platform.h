@@ -9,6 +9,7 @@ using namespace metal;
 #define SHARED_CONST constant
 #define DEVICE_PTR(T) device T*
 #define PAD(name)
+#define UNROLL _Pragma("clang loop unroll(full)")
 
 #define asuint(x) as_type<uint>(x)
 #define asfloat(x) as_type<float>(x)

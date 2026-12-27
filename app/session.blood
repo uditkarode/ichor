@@ -797,7 +797,7 @@ priv fn Session.record(mut s: Session, w: Words, mut j: std.json.Writer) needs {
     let path = w.text("out") ?? "out/record.bin"
     let frames = std.num.max(w.count("frames", 16, MOST_FRAMES)?, 1)
     let lead = w.count("lead", 16, MOST_FRAMES)?
-    let samples = std.num.max(w.count("samples", 64, 100000)?.to_u32(), 1)
+    let samples = w.count("samples", 64, 100000)?.to_u32()
     let forward = w.number("forward", 0.0)?
     let right = w.number("right", 0.0)?
     let up = w.number("up", 0.0)?
@@ -816,7 +816,7 @@ priv fn Session.record(mut s: Session, w: Words, mut j: std.json.Writer) needs {
         s.aim()
         s.live(step)?
         s.frames += 1
-        s.r.record(step, if i < lead { 0 } else { samples }, mut out)?
+        s.r.record(step, if i < lead { .None } else { .Some(samples) }, mut out)?
     }
     let folder = std.path.parent(path) ?? ""
     if folder != "" { std.sys.Fs.make_dir_all(folder)? }

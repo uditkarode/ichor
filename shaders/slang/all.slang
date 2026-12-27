@@ -28,6 +28,7 @@
 #include "passes/shade.h"
 #include "passes/fog.h"
 #include "passes/denoise.h"
+#include "passes/learned.h"
 #include "passes/record.h"
 #include "passes/lens.h"
 #include "passes/bloom.h"

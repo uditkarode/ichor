@@ -155,7 +155,7 @@ pub fn commands() -> Vec<Command> { [
     cmd("bench", "the milliseconds of each step of a frame", "bench frames=30", [num("frames", "to average, 60 by default")])
     cmd("flicker", "how much a still picture changes from frame to frame, of 255", "flicker", [num("frames", "to average, 16 by default")])
     cmd("record", "writes down what the denoiser gets in each frame and an exact picture beside it, to train one with", "record out=out/record.bin frames=16 right=1 turn=10", [
-        text("out", "the file to write"), num("frames", "to write down, 16 by default"), num("lead", "frames to draw before, 16 by default"), num("samples", "paths for each pixel of the exact pictures, 64 by default")
+        text("out", "the file to write"), num("frames", "to write down, 16 by default"), num("lead", "frames to draw before, 16 by default"), num("samples", "paths for each pixel of the exact pictures, 64 by default. 0 writes down what the denoiser made instead")
         num("forward", "meters a second that the camera moves"), num("right", "meters a second to the right"), num("up", "meters a second"), num("turn", "degrees a second to the right"), num("tilt", "degrees a second up")
     ])
     cmd("reload", "reads the shaders again", "reload", [])
