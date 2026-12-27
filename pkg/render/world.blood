@@ -51,6 +51,8 @@ pub struct World {
     pub positions_before: ichor.gpu.Buffer
     priv levels: Vec<Level>
     priv figures: Vec<Bender>
+    /// What the instances are called and where they were when the scene was loaded.
+    pub names: Names
     priv texture_list: Vec<ichor.gpu.Texture>
     priv meshes: Vec<ichor.gpu.Accel>
 }
@@ -66,6 +68,24 @@ pub struct Bending { pub vertices: Vec<(u32, u32)>, pub meshes: Vec<ichor.gpu.Ac
 
 /// Meters, as they look at a field of view of 90 degrees, up to which a figure is drawn in detail 0, 1 and so on.
 priv const DETAIL_UP_TO: [f32; 2] = [1.6, 5.0]
+/// `object` and `material` say what each instance belongs to and is made of, by their index in the scene.
+pub struct Names {
+    pub objects: Vec<ichor.scene.Object>
+    pub materials: Vec<str>
+    pub object: Vec<u32>
+    pub material: Vec<u32>
+    pub bounds: Vec<math.Aabb>
+}
+
+priv fn names_of(s: ichor.scene.Scene, order: [u64]) -> Names {
+    Names {
+        objects: [ichor.scene.Object { name: o.name.clone(), moves: o.moves } for o in s.objects]
+        materials: [m.clone() for m in s.material_names]
+        object: [s.instances[n].object for n in order]
+        material: [s.meshes[s.instances[n].mesh.to_u64()].material for n in order]
+        bounds: [s.bounds(s.instances[n]) for n in order]
+    }
+}
 
 /// `was` is where it was in the last frame.
 @derive(Copy) priv struct Mover { now: math.Transform, was: math.Transform, mask: u32, shown: bool }
@@ -496,6 +516,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         levels
         figures
         bone_count: std.num.max(s.bones, 1)
+        names: names_of(s, order)
         texture_list: list
         meshes
     }

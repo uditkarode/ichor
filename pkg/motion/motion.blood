@@ -46,6 +46,8 @@ pub struct Motion {
     priv bodies: Vec<Body>
     priv shelves: Vec<Shelf>
     pub solid_triangles: u64
+    /// The solid shapes of all saved states, which are too large to save with each.
+    priv shapes: bbox3d.GeometryTable
 }
 
 priv fn vec3(v: math.Vec3) -> bbox3d.Vec3 { bbox3d.Vec3 { x: v.x, y: v.y, z: v.z } }
@@ -163,7 +165,7 @@ priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)]) -> Motion fa
             })
         }
     }
-    Motion { world: move w, bodies, shelves, solid_triangles: triangles }
+    Motion { world: move w, bodies, shelves, solid_triangles: triangles, shapes: bbox3d.GeometryTable.new() }
 }
 
 /// Moves all bodies on by `seconds`.

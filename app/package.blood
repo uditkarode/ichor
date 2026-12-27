@@ -4,6 +4,8 @@ Package {
     deps: [
         Dep { name: "image", source: .Blood }
         Dep { name: "math", source: .Blood }
+        Dep { name: "mcp", source: .Blood }
+        Dep { name: "mcp.stdio", source: .Blood, caps: [.Stdio] }
         Dep { name: "ichor_gpu" }
         Dep { name: "ichor_scene", caps: [.Fs] }
         Dep { name: "ichor_render", caps: [.Fs] }

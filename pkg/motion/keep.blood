@@ -1,0 +1,101 @@
+/// Saves where all bodies are and how they move, and goes back to it. What follows is the same each time, to the last bit.
+namespace ichor.motion
+
+priv const MARK: u32 = 0x31796f6d
+
+/// All that changes over time, as bytes. They only fit the scene that they come from.
+pub fn Motion.save(mut m: Motion) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_u32_le(MARK)
+    out.push_u32_le(m.solid_triangles.to_u32())
+    out.push_u32_le(m.bodies.len().to_u32())
+    out.push_u32_le(m.shelves.len().to_u32())
+    for b in m.bodies { out.push_byte(if b.shown { 1 } else { 0 }) }
+    for s in m.shelves { out.push_u32_le(s.next.to_u32()) }
+    m.world.save_state(mut m.shapes, mut out)
+    out.into_vec()
+}
+
+/// Goes back to what `save` returned. If it fails nothing has changed.
+pub fn Motion.load(mut m: Motion, data: [u8]) fails { MotionError } {
+    if data.len() < 16 || std.bytes.load_u32_le(data, 0) != MARK { fail MotionError { what: "the saved things cannot be read" } }
+    let bodies = m.bodies.len()
+    let shelves = m.shelves.len()
+    let start = 16 + bodies + shelves * 4
+    let fits = std.bytes.load_u32_le(data, 4) == m.solid_triangles.to_u32() && std.bytes.load_u32_le(data, 8) == bodies.to_u32() && std.bytes.load_u32_le(data, 12) == shelves.to_u32()
+    if !fits || data.len() < start { fail MotionError { what: "the saved things belong to another scene" } }
+    // The shapes get their numbers when a world is first saved.
+    if m.shapes.len() == 0 {
+        let unused = std.bytes.Bytes.new()
+        m.world.save_state(mut m.shapes, mut unused)
+    }
+    try { m.world.load_state(mut m.shapes, data[start..])? } catch {
+        bbox3d.RecordingError.OtherVersion => fail MotionError { what: "another version of the engine saved these things" }
+        _ => fail MotionError { what: "the saved things are damaged" }
+    }
+    for i in 0..bodies { m.bodies[i].shown = data[16 + i] != 0 }
+    for i in 0..shelves { m.shelves[i].next = std.bytes.load_u32_le(data, 16 + bodies + i * 4).to_u64() }
+}
+
+/// A number that is the same only where all bodies are in the same place, to the last bit.
+pub fn Motion.fingerprint(m: Motion) -> u64 fails { MotionError } {
+    let h: u64 = 14695981039346656037
+    for p in m.places()? {
+        let t = p.to_world
+        if !p.shown { continue }
+        for v in [t.x_axis, t.y_axis, t.z_axis, t.translation] {
+            for x in [v.x, v.y, v.z] { h = (h ^ x.to_bits().to_u64()).wrapping_mul(1099511628211) }
+        }
+    }
+    h
+}
+
+/// The body that a mover belongs to.
+pub fn Motion.body_of(m: Motion, mover: u64) -> Option<u64> {
+    for i in 0..m.bodies.len() { for p in m.bodies[i].parts { if p.mover == mover { return .Some(i) } } }
+    .None
+}
+
+/// A few boxes over a floor, and balls on the shelf.
+priv fn small_world() -> Motion fails { MotionError } {
+    let s = ichor.scene.Scene.new()
+    let m = s.add_material("m", ichor.scene.Material {})
+    let floor = s.add_box(math.Vec3.new(10.0, 0.5, 10.0), m)
+    let ground = s.add_object("floor", false)
+    s.instances.push(ichor.scene.Instance { mesh: floor, object: ground, to_world: math.Transform.from_translation(math.Vec3.new(0.0, -0.5, 0.0)) })
+    let crate = s.add_box(math.Vec3.splat(0.25), m)
+    for i in 0..3 {
+        let object = s.add_object("crate", true)
+        s.instances.push(ichor.scene.Instance { mesh: crate, object, to_world: math.Transform.from_translation(math.Vec3.new(0.1 * i.to_f32(), 0.3 + 0.6 * i.to_f32(), 0.0)) })
+    }
+    let ball = s.add_ball(0.2, m)
+    for _ in 0..2 {
+        let object = s.add_object("ball", true)
+        s.instances.push(ichor.scene.Instance { mesh: ball, object, to_world: math.Transform.IDENTITY })
+    }
+    Motion.new(s, [("ball", 2, PropShape.Ball { radius: 0.2 })])?
+}
+
+test "a saved world goes on the same way" {
+    let m = small_world()?
+    let _ = m.throw("ball", math.Vec3.new(-3.0, 0.8, 0.0), math.Vec3.new(9.0, 0.0, 0.0))?
+    for _ in 0..20 { m.step(1.0 / 60.0)? }
+    let saved = m.save()
+    for _ in 0..90 { m.step(1.0 / 60.0)? }
+    let once = m.fingerprint()?
+    m.load(saved)?
+    for _ in 0..90 { m.step(1.0 / 60.0)? }
+    assert m.fingerprint()? == once
+    let fresh = small_world()?
+    fresh.load(saved)?
+    for _ in 0..90 { fresh.step(1.0 / 60.0)? }
+    assert fresh.fingerprint()? == once
+}
+
+test "things of another scene are refused" {
+    let m = small_world()?
+    let saved = m.save()
+    saved[8] = 77
+    let why = try { m.load(saved)?; "" } catch { MotionError { what } => what }
+    assert why == "the saved things belong to another scene"
+}

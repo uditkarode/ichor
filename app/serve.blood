@@ -7,14 +7,15 @@ const LONGEST_LINE: u64 = 65536
 /// Where the display of that name listens. Only this user can reach it.
 pub fn socket_path(name: str) -> str needs { std.sys.Env } { std.path.join(std.sys.Env.var("TMPDIR") ?? "/tmp", "ichor-$name.sock") }
 
-/// Reads up to the end of the line.
-priv fn read_line(fd: std.os.Fd) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Reads up to the end of the line. Returns no line when the caller hangs up without a word.
+priv fn read_line(fd: std.os.Fd) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let b = std.bytes.Bytes.new()
-    while b.len() < LONGEST_LINE {
+    while b.len() <= LONGEST_LINE {
         if std.sys.Fs.read_some(fd, mut b)? == 0 { break }
         if b.view_of()[b.len() - 1] == '\n' { break }
     }
-    std.text.from_utf8_lossy(b).trim()
+    if b.len() == 0 { return .None }
+    .Some(std.text.from_utf8_lossy(b).trim())
 }
 
 /// Degrees that the camera turns for each point the mouse moves.
@@ -22,7 +23,7 @@ const TURN: f32 = 0.12
 const LONG_AGO: f64 = 1.0e18
 
 /// Passes what someone does at the window on to the world. Returns whether the mouse still belongs to the camera.
-priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool) -> bool needs { ichor.gpu.Screen } {
+priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool) -> bool needs { ichor.gpu.Screen, std.sys.Stdio } {
     let holds = grabbed
     for i in ichor.gpu.Screen.input(w) {
         match i {
@@ -32,7 +33,10 @@ priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool) -> bool needs
             }
             .Mouse { x, y } => if holds { s.turn(x * TURN, -y * TURN) }
             .Click => {
-                if holds { let _ = try s.motion.throw("ball", s.r.camera.eye.add(s.r.camera.forward.scale(0.6)), s.r.camera.forward.scale(14.0)) }
+                if holds {
+                    let at = s.r.camera.eye.add(s.r.camera.forward.scale(0.6))
+                    try { let _ = s.motion.throw("ball", at, s.r.camera.forward.scale(14.0))? } catch { ichor.motion.MotionError { what } => std.sys.Stdio.eprintln(what) }
+                }
                 holds = true
             }
             .Scroll { by } => { s.r.speed = std.f32.clamp(s.r.speed * std.f32.exp(by * 0.02), 0.1, 200.0) }
@@ -44,7 +48,7 @@ priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool) -> bool needs
 }
 
 /// Runs the session until someone says quit.
-pub fn serve(mut s: Session, path: str, window: Option<ichor.gpu.Window>) needs { ichor.gpu.Gpu, ichor.gpu.Screen, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Clock } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
+pub fn serve(mut s: Session, path: str, window: Option<ichor.gpu.Window>) needs { ichor.gpu.Gpu, ichor.gpu.Screen, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
     if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
     let listener = std.sys.Unix.listen_with_mode(path, 16, 0o600)?
     defer std.sys.Fs.close_quiet(move listener)
@@ -65,7 +69,9 @@ pub fn serve(mut s: Session, path: str, window: Option<ichor.gpu.Window>) needs 
             wait = .Some(if gone >= shortest { 0 } else { shortest - gone })
         }
         let _ = std.sys.Poll.wait(mut poller, mut events, wait)?
-        if events.len() > 0 { try { answer(mut s, listener)? } catch { std.sys.IoError { .. } => () } }
+        if events.len() > 0 {
+            try { answer(mut s, listener, path)? } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("a caller left before its answer: $kind") }
+        }
         let now = std.perf.now_ns()
         if now - last < shortest { continue }
         let gone = (now - last).to_f64() / 1.0e9
@@ -92,18 +98,28 @@ pub fn serve(mut s: Session, path: str, window: Option<ichor.gpu.Window>) needs 
         ichor.gpu.Screen.close_window(w)
     }
     std.sys.Poll.close(mut poller)?
-    std.sys.Fs.remove(path)?
+    if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
 }
 
-priv fn answer(mut s: Session, listener: std.os.Fd) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Unix } fails { std.sys.IoError } {
+priv fn answer(mut s: Session, listener: std.os.Fd, path: str) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Unix } fails { std.sys.IoError } {
     let fd = std.sys.Unix.accept(listener)?
     defer std.sys.Fs.close_quiet(move fd)
-    let line = read_line(fd)?
-    let reply = s.run(line)
+    let .Some(line) = read_line(fd)? else { return }
+    let reply = if line.len() < LONGEST_LINE { s.run(line) } else { Refused { why: "a command has at most $LONGEST_LINE letters. Longer lists go into a file, for run file=" }.answer() }
+    // Whoever hears that the display ended may start another one of the same name at once.
+    if s.quit { std.sys.Fs.remove(path)? }
     std.sys.Fs.write_all(fd, "$reply\n")?
 }
 
-/// Sends one command to a display and returns its answer.
+/// Whether a display listens there.
+pub fn is_up(path: str) -> bool needs { std.sys.Fs, std.sys.Unix } {
+    try {
+        std.sys.Fs.close_quiet(std.sys.Unix.connect(path)?)
+        true
+    } catch { std.sys.IoError { .. } => false }
+}
+
+/// Sends one command to a display and returns its answer. That is empty when the display ends before it answers.
 pub fn ask(path: str, line: str) -> str needs { std.sys.Fs, std.sys.Unix } fails { std.sys.IoError } {
     let fd = std.sys.Unix.connect(path)?
     defer std.sys.Fs.close_quiet(move fd)

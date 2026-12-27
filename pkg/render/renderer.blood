@@ -45,11 +45,11 @@ pub struct Settings {
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 35] = [
+priv const KERNELS: [str; 36] = [
     "bend_figures",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
     "primary", "size_list", "reflect_panes", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "find_paths", "reuse_before", "share_paths", "merge_paths", "count_copies", "shade",
-    "find_fog", "smooth_fog", "cover_fog", "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input",
+    "find_fog", "smooth_fog", "cover_fog", "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input", "seek",
 ]
 
 priv const RING: u64 = FRAMES_ON_THEIR_WAY
@@ -79,6 +79,10 @@ priv const PENDING_BYTES: u64 = 32
 priv const NEAR: f32 = 0.05
 /// The most that the denoiser enlarges, along one side.
 priv const COARSEST: f32 = 3.0
+priv const FOUND_WORDS: u64 = 8
+/// As in `shaders/core/types.h`.
+pub const FOUND_ACROSS: u32 = 240
+pub const FOUND_DOWN: u32 = 135
 priv const BLOOM_LEVELS: u32 = 6
 priv const JITTERS: u32 = 64
 
@@ -126,6 +130,7 @@ priv struct Store {
     pairs: ichor.gpu.Buffer
     pair_first: ichor.gpu.Buffer
     pair_side: ichor.gpu.Buffer
+    found: ichor.gpu.Buffer
 }
 
 /// What changes from frame to frame.
@@ -281,6 +286,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("uint", "pairs", s.pairs)
     b.buffer("uint", "pair_first", s.pair_first)
     b.buffer("uint", "pair_side", s.pair_side)
+    b.buffer("Found", "found", s.found)
 
     b.texture("sky_transmittance", s.sky_transmittance)
     b.image("sky_transmittance_out", s.sky_transmittance)
@@ -424,6 +430,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
         pairs: upload(dev, tables)?
         pair_first: upload(dev, first)?
         pair_side: upload(dev, PAIR_SIDES)?
+        found: ichor.gpu.Gpu.new_buffer(dev, FOUND_ACROSS.to_u64() * FOUND_DOWN.to_u64() * FOUND_WORDS * 4, .Shared)?
     }
 }
 
@@ -465,13 +472,17 @@ priv fn load_kernels(dev: ichor.gpu.Device, shaders: str, declaration: str) -> M
     out
 }
 
+/// Something to begin with, until the first frame has measured the light.
+priv fn write_first_state(s: Store) needs { ichor.gpu.Gpu } {
+    let one = (1.0f32).to_bits()
+    let state: [u32; 8] = [0, 0, 0, (0.05f32).to_bits(), one, one, one, 0]
+    ichor.gpu.Gpu.write(s.state, 0, state)
+}
+
 pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene.View, move settings: Settings, shaders: str) -> Renderer needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let (width, height) = traced_size(settings.width, settings.height, settings.upscale)
     let store = new_store(dev, settings, width, height)?
-    // Something to begin with, until the first frame has measured the light.
-    let one = (1.0f32).to_bits()
-    let state: [u32; 8] = [0, 0, 0, (0.05f32).to_bits(), one, one, one, 0]
-    ichor.gpu.Gpu.write(store.state, 0, state)
+    write_first_state(store)
     let camera = Camera { eye: view_.eye, forward: view_.forward, fov_y: view_.fov_y }
     let b = Block.new(true)
     write_frame(mut b, settings, width, height, world, store, Moment { look: Look {}, camera, camera_before: camera, frame: 0, samples: 0, reset: true, relight: true, seconds: 0.0, cache_memory: 1, tune: [0.0; 4] })
@@ -875,6 +886,32 @@ pub fn Renderer.show(mut r: Renderer, view_: u32) needs { ichor.gpu.Gpu } fails 
     r.step_with(w, "show_view", push, r.settings.width, r.settings.height)
     let _ = r.finish(w)?
     r.camera_before = before
+}
+
+/// Runs the shader `seek` over a few points of the last frame, and returns what it wrote. It draws no frame.
+pub fn Renderer.trace_points(mut r: Renderer, push: [u32], across: u32, down: u32) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let camera = r.camera
+    r.camera = r.camera_before
+    let w = r.start(0.0)?
+    r.camera = camera
+    r.step_with(w, "seek", push, across, down)
+    ichor.gpu.Gpu.commit(w.cmd)
+    ichor.gpu.Gpu.wait(w.cmd)?
+    ichor.gpu.Gpu.release(w.cmd)
+    let words: Vec<u32> = std.Vec.filled(FOUND_ACROSS.to_u64() * down.to_u64() * FOUND_WORDS, 0u32)
+    ichor.gpu.Gpu.read(r.store.found, 0, mut words)
+    words
+}
+
+/// Forgets all frames, also how many there were, so that the same frames follow again.
+pub fn Renderer.start_over(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    r.land(0)?
+    write_first_state(r.store)
+    let w = r.start(0.0)?
+    r.step(w, "clear_words", CACHE_CELLS * 8, 1)
+    let _ = r.finish(w)?
+    r.frame = 0
+    r.forget()
 }
 
 /// All shaders of a frame as one text in the language of a backend: "metal", or "slang" for Vulkan and Direct3D.
