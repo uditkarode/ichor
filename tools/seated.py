@@ -784,6 +784,7 @@ def printed_shirt(b, light):
     light = sewn(b, painted(light, shirt, folds, SHIRT), shirt)
     hair = b.drawn(b.hair, WIDE, 6)[0] > 0.5
     light = painted(light, hair, np.clip(lum / np.median(lum[hair]), 0.3, 2.5), (0.125, 0.072, 0.043))
+    light = tinted(b, light, b.skin, (1.0, 0.92, 0.86))
 
     at = (b.pos - b.bones.at["Neck"]) @ b.bones.turns["Spine2"]
     chest = shirt & (b.drawn((at[:, 2] > 0) & np.isin(b.part, [I("Spine1"), I("Spine2")]), WIDE)[0] > 0.5)
