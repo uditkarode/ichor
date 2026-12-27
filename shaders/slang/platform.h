@@ -59,9 +59,9 @@ struct Constants { uint a, b, c, d; uint width, height; };
 #define KERNEL(name) KERNEL_GROUP(name, 8, 8)
 #define KERNEL_LINE(name) KERNEL_GROUP(name, 64, 1)
 #define KERNEL_GROUP_HOLES(name, w, h) \
-    void name##_holes(Frame* F, Push push, Holes holes, uint2 px); \
+    void name##_holes(FRAME, Push push, Holes holes, uint2 px); \
     KERNEL_GROUP(name, w, h) { Holes holes = {}; name##_holes(F, push, holes, px); } \
-    void name##_holes(Frame* F, Push push, Holes holes, uint2 px)
+    void name##_holes(FRAME, Push push, Holes holes, uint2 px)
 #define KERNEL_HOLES(name) KERNEL_GROUP_HOLES(name, 8, 8)
 #define KERNEL_LINE_HOLES(name) KERNEL_GROUP_HOLES(name, 64, 1)
 
