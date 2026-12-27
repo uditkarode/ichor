@@ -59,7 +59,7 @@ float3 fog_light(FRAME, float3 origin, float3 dir, float t, INOUT(uint) rng, OUT
     Hit h;
     if (!trace_bounce(F, p, d, h)) light += sky_radiance(F, d) * turns;
     else {
-        Bounce b = rough_bounce(F, p, d, h);
+        Bounce b = rough_bounce(F, p + d * h.t, d, h);
         if (b.light == NO_LIGHT && cache_light(F, b.p, b.ng, 1e6f, rng, all, sunless)) light += b.white * all * turns;
     }
     return light * gone;
