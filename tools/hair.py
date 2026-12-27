@@ -70,7 +70,7 @@ PEOPLE = {
     "Male_Adult_03": ("short", dict(long=0.028, short=0.018, clump=0.75, white=0.5)),
     "Male_Adult_07_hat": ("cropped", dict(hat=True)),
     "Male_Adult_10_hood": ("short", {}),
-    "Male_Adult_11_shirt": ("brushed", {}),
+    "Male_Adult_11_shirt": ("brushed", dict(reach=0.6)),
 }
 # The same for scans.
 SCANS = {
@@ -426,9 +426,9 @@ def painted(img, size=1024):
     return np.dstack([np.log(ndimage.gaussian_filter(lin, (3, 3, 0)) + 0.01), np.log(fine + 0.02) * 0.7])
 
 
-def hair_of_figure(pos, uv, img, eye, hat=False):
+def hair_of_figure(pos, uv, img, eye, hat=False, reach=0.0):
     """Where there is hair on the head of a figure from Rocketbox, for each vertex. The crown and the face show how hair and
-    skin are painted on this person."""
+    skin are painted on this person. More of what is between the two is hair with a larger `reach`."""
     f = painted(img)
     at = np.clip((uv % 1 * f.shape[0]).astype(int), 0, f.shape[0] - 1)
     f = f[at[:, 1], at[:, 0]]
@@ -449,7 +449,7 @@ def hair_of_figure(pos, uv, img, eye, hat=False):
     neck = (p[:, 1] < -0.09) & (np.abs(p[:, 0]) < 0.06) & (back > 0.0)
     far = np.clip(far, -1.5, 1.5) - 3 * front - 0.8 * ears - 3 * neck
     _, near = cKDTree(pos).query(pos, 24)
-    return smooth(far[near].mean(1) * 1.5 + 0.5)
+    return smooth(far[near].mean(1) * 1.5 + 0.5 + reach)
 
 
 def image_of(g, material):
@@ -534,7 +534,7 @@ def grow(path):
     tris = read(part["indices"]).reshape(-1, 3).astype(np.int64)
     img = picture(path.parent / image_of(g, part["material"])["uri"]).convert("RGB")
     style, change = PEOPLE[path.stem]
-    where = hair_of_figure(pos, uv, img, eyes.mean(0), change.get("hat", False))
+    where = hair_of_figure(pos, uv, img, eyes.mean(0), change.get("hat", False), change.get("reach", 0.0))
     colors, levels, scalp = cover(pos, nor, uv, tris, img, where, style, change, sum(path.stem.encode()))
     out = put_on(g, data, path, part, (colors, scalp))
     for detail, level in enumerate(levels):
