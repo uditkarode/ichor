@@ -17,7 +17,7 @@ float mirror_share(FRAME, uint2 px, Pixel x) {
     return s / max(s + d, 1e-4f) * smoothstep(0.4f, 0.1f, pixel_roughness(x));
 }
 
-// The light of a pixel without specks that outshine all its neighbors.
+// The light of a pixel without specks that far outshine all its neighbors.
 float3 without_specks(FRAME, uint2 px) {
     float3 c = tex_read(F.light_new, px).rgb;
     float most = 0.0f;
@@ -28,6 +28,7 @@ float3 without_specks(FRAME, uint2 px) {
         }
     }
     float l = luminance(c);
+    most *= 4.0f;
     return l > most ? c * (most / l) : c;
 }
 
@@ -156,11 +157,11 @@ float4 soften(FRAME, TEXTURE from, uint2 px, int far_) {
     if (x.t < 0.0f) return own;
     float3 n = tex_read(F.normal, px).xyz, p = place_at(F, float2(px), tex_read(F.depth, px).x);
     float l = luminance(own.rgb), wide = (x.t * F.pixel_angle * 2.0f + 0.001f) * float(far_);
-    float sharp = 1.0f / (3.0f * sqrt(max(own.a, 0.0f)) + 0.01f * l + 1e-7f);
+    float sharp = 1.0f / (2.0f * sqrt(max(own.a, 0.0f)) + 0.01f * l + 1e-7f);
     // A mirror image only spreads as far as the roughness blurs it.
     float mirror = mirror_share(F, px, x), rough = pixel_roughness(x), reach = tex_read(F.specular_distance, px).x;
     float radius = mix(100.0f, rough * rough * 0.7f * reach / ((x.t + reach) * F.pixel_angle) + 0.4f, mirror);
-    float narrow = 0.5f / (radius * radius), hard = mix(24.0f, 128.0f, mirror);
+    float narrow = 0.5f / (radius * radius), hard = 128.0f;
     float3 sum = own.rgb;
     float variance = own.a, weight = 1.0f;
     for (int j = -2; j <= 2; j++) {

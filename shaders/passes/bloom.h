@@ -1,8 +1,8 @@
 // The glow around bright things, as a lens and an eye spread their light. Jimenez 2014, "Next Generation Post
 // Processing in Call of Duty: Advanced Warfare".
 
-float3 bloom_from(FRAME, uint level, float2 uv) { return level == 0u ? tex_clamp(F.picture, uv).rgb : tex_clamp(F.bloom_levels[level - 1u].t, uv).rgb; }
-float2 bloom_size(FRAME, uint level) { return level == 0u ? tex_size(F.picture) : tex_size(F.bloom_levels[level - 1u].t); }
+float3 bloom_from(FRAME, uint level, float2 uv) { return level == 0u ? tex_clamp(F.linear, uv).rgb : tex_clamp(F.bloom_levels[level - 1u].t, uv).rgb; }
+float2 bloom_size(FRAME, uint level) { return level == 0u ? tex_size(F.linear) : tex_size(F.bloom_levels[level - 1u].t); }
 
 // Fills level `push.a` from the one above it.
 KERNEL(bloom_down) {
@@ -24,5 +24,5 @@ KERNEL(bloom_up) {
     for (int y = -1; y <= 1; y++) {
         for (int x = -1; x <= 1; x++) c += bloom_from(F, push.a + 2u, uv + float2(float(x), float(y)) * d) * (float((2 - abs(x)) * (2 - abs(y))) / 16.0f);
     }
-    tex_write(F.bloom_images[push.a].t, px, float4(mix(tex_read(F.bloom_images[push.a].t, px).rgb, c, 0.62f), 1.0f));
+    tex_write(F.bloom_images[push.a].t, px, float4(mix(tex_read(F.bloom_images[push.a].t, px).rgb, c, 0.68f), 1.0f));
 }

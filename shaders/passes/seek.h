@@ -14,9 +14,9 @@ KERNEL(seek) {
     found.instance = found.pane = NO_HIT;
     found.normal = found.pad = 0u;
     float gone = 0.0f;
-    for (int pane = 0; pane < 5; pane++) {
+    for (int pane = 0; pane < PANES_SEEN; pane++) {
         Hit h;
-        if (!trace_closest(F, r, MASK_SOLID | MASK_GLASS | MASK_HOLES | MASK_DECAL, rng, h)) break;
+        if (!trace_closest(F, r, mask_behind(pane), rng, h)) break;
         float3 p = r.origin + r.dir * h.t, n = hit_normal(F, h);
         if (dot(n, r.dir) > 0.0f) n = -n;
         gone += h.t;
