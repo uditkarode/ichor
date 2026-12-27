@@ -12,7 +12,7 @@ KERNEL(steady_picture) {
         float2 v = tex_read(F.motion, uint2(clamp(mid + int2(i % 3 - 1, i / 3 - 1), int2(0), last))).xy * F.size_out;
         fastest = max(fastest, dot(v, v));
     }
-    float share = F.reset != 0u || F.tune0 == 1.0f ? 0.0f : STEADY_SHARE * (1.0f - smoothstep(0.1f, 0.7f, sqrt(fastest)));
+    float share = F.reset != 0u ? 0.0f : STEADY_SHARE * (1.0f - smoothstep(0.1f, 0.7f, sqrt(fastest)));
     if (share > 0.0f) {
         // Where light changes, the past may not go beyond what is around now.
         float3 low = c, high = c;
