@@ -16,7 +16,7 @@ uint3 triangle_vertices(FRAME, Instance i, uint primitive) {
 
 // What scales the light of a material with these flags.
 // Signs that dim themselves have so much of their light left at night.
-#define SIGN_AT_NIGHT 0.04f
+#define SIGN_AT_NIGHT 0.025f
 
 float3 lamp_power(FRAME, uint flags) {
     if ((flags & MATERIAL_LANTERN) != 0u) return F.emission * F.lanterns;

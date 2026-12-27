@@ -41,7 +41,7 @@ def glow(color, strength):
 MATERIALS = {
     # The room.
     "in_tiles": {"rough": 0.35, "maps": {"color": "in_tiles"}, "size": 1.2},
-    "in_wall": {"color": (0.20, 0.075, 0.05), "rough": 0.8},
+    "in_wall": {"color": (0.155, 0.068, 0.048), "rough": 0.8},
     "in_ceiling": {"color": (0.38, 0.32, 0.23), "rough": 0.85},
     "in_panel": {"color": (0.085, 0.036, 0.016), "rough": 0.35},
     "in_leather": {"color": (0.20, 0.010, 0.012), "rough": 0.38},
@@ -54,19 +54,19 @@ MATERIALS = {
     "bentwood": {"color": (0.055, 0.022, 0.010), "rough": 0.3},
     "bottle_green": {"color": (0.008, 0.028, 0.010), "rough": 0.06},
     "bottle_brown": {"color": (0.040, 0.014, 0.004), "rough": 0.06},
-    "bottle_amber": {"color": (0.30, 0.10, 0.018), "rough": 0.06},
-    "bottle_clear": {"color": (0.30, 0.33, 0.31), "rough": 0.05},
-    "bottle_red": {"color": (0.22, 0.012, 0.010), "rough": 0.06},
-    "bottle_label": {"color": (0.62, 0.55, 0.42), "rough": 0.7},
+    "bottle_amber": {"color": (0.15, 0.050, 0.010), "rough": 0.06},
+    "bottle_clear": {"color": (0.17, 0.185, 0.175), "rough": 0.05},
+    "bottle_red": {"color": (0.09, 0.006, 0.006), "rough": 0.06},
+    "bottle_label": {"color": (0.42, 0.37, 0.28), "rough": 0.7},
     "opal": {"color": (0.82, 0.79, 0.73), "rough": 0.3, "glow": glow(3000, 1700)},
     "shade_bulb": {"color": (0.8, 0.8, 0.8), "glow": glow(2900, 7000), "shines": "night"},
     "led": {"color": (0.8, 0.8, 0.8), "glow": glow(3000, 1600), "shines": "night"},
     "kitchen": {"color": (0.7, 0.7, 0.68), "rough": 0.6, "glow": glow(3800, 90)},
     # What burns on the terrace and above it.
-    "burner_grid": {"color": (0.007, 0.007, 0.008), "rough": 0.9, "glow": glow(1150, 1000), "maps": {"glow": "burner_grid"}, "size": 0.032, "shines": "night"},
-    "downlight": {"color": (0.35, 0.35, 0.35), "glow": glow(3000, 65000), "shines": "night"},
+    "burner_grid": {"color": (0.007, 0.007, 0.008), "rough": 0.9, "glow": glow(1150, 330), "maps": {"glow": "burner_grid"}, "size": 0.032, "shines": "night"},
+    "downlight": {"color": (0.35, 0.35, 0.35), "glow": glow(3000, 45000), "shines": "night"},
     "uplight": {"color": (0.35, 0.35, 0.35), "glow": glow(2800, 90000), "shines": "night"},
-    "menu_case": {"color": (0.7, 0.68, 0.6), "rough": 0.3, "maps": {"color": "menu_case", "glow": "menu_case_lit"}, "glow": glow(3000, 80), "shines": "night"},
+    "menu_case": {"color": (0.7, 0.68, 0.6), "rough": 0.3, "maps": {"color": "menu_case", "glow": "menu_case_lit"}, "glow": glow(3000, 50), "shines": "night"},
     "neon_red": {"color": (0.55, 0.35, 0.33), "rough": 0.2, "glow": glow((3.2, 0.10, 0.09), 2200), "shines": "night"},
     "candle_glass": {"color": (0.30, 0.13, 0.05), "rough": 0.12, "glow": glow(1900, 260), "maps": {"glow": "candle_glow"}, "size": 0.1, "shines": "night"},
     "flame": {"color": (0.8, 0.7, 0.5), "glow": glow(1950, 7000), "shines": "night"},
@@ -79,9 +79,9 @@ MATERIALS = {
 # Materials of tools/honore_textures.py that shine at night as well, and those that are signs and dim themselves.
 AT_NIGHT = {
     "bus_glass": {"glow": glow((1, 1, 1), 260), "maps": {"glow": "bus_inside"}, "shines": "night"},
-    "poster_food": {"glow": glow((1, 0.94, 0.84), 100), "shines": "night"},
-    "poster_care": {"glow": glow((1, 1, 1), 130), "shines": "night"},
-    "sign": {"glow": glow((1, 1, 1), 160), "shines": "night"},
+    "poster_food": {"glow": glow((1, 0.94, 0.84), 45), "shines": "night"},
+    "poster_care": {"glow": glow((1, 1, 1), 55), "shines": "night"},
+    "sign": {"glow": glow((1, 1, 1), 90), "shines": "night"},
     "bright": {"shines": "dims"},
     "cross": {"shines": "dims"},
     "word_white": {"shines": "dims"},
@@ -92,7 +92,7 @@ AT_NIGHT = {
 PHONE = {"Wallpaper": {"glow": glow(7500, 130), "shines": "night"}}
 
 # How many of the homes and of the shops have light, how many pictures of each there are, and how bright white is in them.
-HOMES, SHOPS = (0.27, 4, 150), (0.72, 4, 380)
+HOMES, SHOPS = (0.27, 4, 110), (0.72, 4, 130)
 BLINDS = {"curtain_lit": glow(2500, 45), "curtain_dim": glow(2700, 14)}
 
 
@@ -213,7 +213,7 @@ def bottles(b, f, a, h, o, rng, every=0.092):
         if rng.random() < 0.93:
             kind = list(BOTTLES)[rng.integers(4)]
             line = np.array(BOTTLES[kind]) * rng.uniform(0.94, 1.08)
-            name = "bottle_" + rng.choice(["green", "brown", "amber", "clear", "red"], p=[0.3, 0.18, 0.24, 0.2, 0.08])
+            name = "bottle_" + rng.choice(["green", "brown", "amber", "clear", "red"], p=[0.36, 0.28, 0.14, 0.18, 0.04])
             at = f.at(x + rng.uniform(-0.008, 0.008), h, o + rng.uniform(-0.03, 0.03))
             b.turned(name, line, at, 10, smooth=50)
             r = line[2, 0] + 0.0008
@@ -386,7 +386,7 @@ WALL = 0.65
 def outside(b, f):
     """Lamps in the ceiling of the terrace, a red tube above the canvas, and lamps that shine up the wall."""
     for a in np.arange(-3.0, 9.5, 1.35):
-        c = f.at(a, 3.866, 0.52)
+        c = f.at(a, 3.866, 0.84)
         b.turned("black", [(0.036, 0.0), (0.05, 0.0), (0.052, 0.006)], c - (0, 0.006, 0), 20)
         b.turned("downlight", [(0.0, 0.0), (0.036, 0.0)], c - (0, 0.003, 0), 16)
     for a in np.arange(-3.9, 9.6, 1.5):
