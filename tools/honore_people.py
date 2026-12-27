@@ -97,7 +97,7 @@ OVER = [(-14.8, -56.0), (-14.6, -35.0), (-5.6, -27.0), (-1.8, -25.0), *CAFE]
 
 def walker(name, woman, at, way, pace=1.0):
     """Someone of tools/walkers.py who goes along `way` again and again, and begins at `at`. `pace` is how fast they are
-    beside the clip that they walk with."""
+    beside the clip that they walk with. What follows a "_" in a name tells people of the same figure apart."""
     who = name.split("_")[0]
     figure = f"{'Female' if woman else 'Male'}_Scan_walks_{who}"
     return {"name": name, "scan": who, "figure": figure, "stands": f"honore_{who}_stands", "walks": f"honore_{who}_walks", "at": at, "way": way, "pace": pace}
@@ -105,12 +105,18 @@ def walker(name, woman, at, way, pace=1.0):
 
 WALKING = [
     walker("coat", True, (-2.02, -9.75), PASSAGE),
-    walker("sweater", False, (-1.56, -10.6), ALONG, 0.95),
+    walker("sweater", False, (-1.56, -10.6), ALONG),
     walker("bomber", False, (-1.62, -13.0), OVER),
     walker("suit", True, (-1.05, -13.8), ALONG),
     walker("hoodie", False, (-1.90, -18.5), ALONG[::-1]),
     walker("scarf", True, (-1.20, -25.0), PASSAGE[::-1]),
     walker("curls", True, (-14.8, -31.0), ACROSS[::-1]),
+    # Who follows when those above have passed the camera, far from the one of the same figure.
+    walker("curls_2", True, (-1.45, -36.0), ALONG, 1.05),
+    walker("scarf_2", True, (-1.65, -47.0), ALONG),
+    walker("suit_2", True, (-14.6, -44.0), ACROSS, 0.95),
+    walker("sweater_2", False, (-15.0, -19.0), ACROSS[::-1]),
+    walker("bomber_2", False, (-15.0, -52.0), ACROSS, 0.95),
 ]
 
 # People who stand as they were scanned by tools/scans.py, across the street where nobody can see that they stand still: where,

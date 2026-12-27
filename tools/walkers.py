@@ -49,7 +49,7 @@ def dark_jeans(b, light):
 WALKERS = {
     "coat": Walker("HSR0081-Body-004", "walk_neutral_01", lifted={"R": 14}, arms=4, armpit=0.5, hem=0.62, dye=dark_jeans),
     "suit": Walker("HSR0112-Body-062", "walk_neutral_02", lifted={"R": 9}, arms=3, armpit=0.5, drops=HANDLE),
-    "sweater": Walker("HSR0040-Body-037", "walk_neutral_03", lifted={"L": 13}, arms=4, armpit=0.5, drops=HANDLE, dye=dark_jeans),
+    "sweater": Walker("HSR0040-Body-037", "walk_neutral_01", lifted={"L": 13}, arms=4, armpit=0.5, drops=HANDLE, dye=dark_jeans),
     "hoodie": Walker("HSR0161-Body-006", "walk_neutral_02", lifted={"R": 15}, arms=5, armpit=0.5),
     "bomber": Walker("HSR0042-Body-011", "walk_cool_01", arms=5, armpit=0.5, drops=HANDLE, dye=seated.jacket((0.085, 0.058, 0.042))),
     "scarf": Walker("HSR0027-Body-004", "walk_neutral_01", arms=5, armpit=0.5),
