@@ -89,6 +89,7 @@ Film film_on_glass(FRAME, Hit h, Surface s, Crossing c, float3 dir, INOUT(float)
     if (sunny < 0.0f) sunny = trace_open(F, offset_origin(s.p, facing > 0.0f ? s.ng : -s.ng), sun_sample(F, random2(rng)), 1e6f) ? 1.0f : 0.0f;
     f.light = sun * (sunny * f.share * (0.7f + 3.0f * sq(sq(saturate(dot(dir, F.sun_direction))))));
     return f;
+}
 
 // Varnish mirrors as a pane does that lies on the surface, by this share of the light. `n` is its normal, which does not
 // follow the grain or the flakes below it.
