@@ -65,6 +65,10 @@ namespace ichor.scene
     @std.Json(rename: "thicknessFactor") thickness: f64 = 0.0
     @std.Json(rename: "attenuationDistance") distance: f64 = 0.0
 }
+@derive(std.Json) priv struct GCoat {
+    @std.Json(rename: "clearcoatFactor") factor: f64 = 0.0
+    @std.Json(rename: "clearcoatRoughnessFactor") roughness: f64 = 0.0
+}
 @derive(std.Json) priv struct GIndex { ior: f64 = 1.5 }
 @derive(std.Json) priv struct GThin { @std.Json(rename: "diffuseTransmissionFactor") factor: f64 = 0.0 }
 @derive(std.Json) priv struct GStrength { @std.Json(rename: "emissiveStrength") strength: f64 = 1.0 }
@@ -74,6 +78,7 @@ namespace ichor.scene
     @std.Json(rename: "KHR_materials_volume") volume: Option<GVolume>
     @std.Json(rename: "KHR_materials_ior") index: Option<GIndex>
     @std.Json(rename: "KHR_materials_diffuse_transmission") thin: Option<GThin>
+    @std.Json(rename: "KHR_materials_clearcoat") coat: Option<GCoat>
     @std.Json(rename: "KHR_materials_emissive_strength") strength: Option<GStrength>
 }
 @derive(std.Json) priv struct GMaterial {
@@ -122,6 +127,9 @@ namespace ichor.scene
 /// A file with its buffers.
 priv struct Opened { g: GFile, files: Vec<std.bytes.Bytes>, dir: str }
 
+/// How rough varnish and gloss paint are that a brush has laid on wood.
+priv const VARNISH_ROUGHNESS: f32 = 0.07
+
 /// The least that the base color of leaves is scaled by.
 priv const DARKEST_LEAF: f32 = 0.22
 
@@ -165,6 +173,7 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
     out.emissive_texture = use_texture(mut s, g, dir, m.emissive_texture, true)
     if m.extras is .Some(e) {
         if e.layer == "hair" { out.flags |= MATERIAL_HAIR }
+        if e.layer == "strands" { out.flags |= MATERIAL_HAIR | MATERIAL_STRANDS }
         if e.layer == "eyes" { out.flags |= MATERIAL_EYE }
         out.strand_texture = use_texture(mut s, g, dir, e.strands, false)
         if e.layer == "head" || e.layer == "body" { out.flags |= MATERIAL_PERSON }
@@ -181,6 +190,10 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
         }
         if e.thin is .Some(x) { if x.factor > 0.0 { out.flags |= MATERIAL_CLOTH } }
         if e.strength is .Some(x) { out.emissive = out.emissive.scale(x.strength.to_f32()) }
+        if e.coat is .Some(x) {
+            out.coat = x.factor.to_f32()
+            out.coat_roughness = x.roughness.to_f32()
+        }
         if e.transmission is .Some(t) {
             if t.factor > 0.0 {
                 out.flags |= MATERIAL_GLASS
@@ -196,6 +209,10 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
     let shines = if m.extras is .Some(e) { e.shines.clone() } else { "" }
     if shines == "dims" { out.flags |= MATERIAL_SIGN }
     if shines == "night" { out.flags |= MATERIAL_LANTERN } else { out.emissive = out.emissive.scale(lamp_gain(m.name, out.emissive_texture != NO_TEXTURE)) }
+    if is_varnished(m.name) {
+        out.coat = 1.0
+        out.coat_roughness = VARNISH_ROUGHNESS
+    }
     if !spec_gloss {
         let p = m.metal_rough ?? GMetalRough {}
         out.flags |= MATERIAL_METAL_ROUGH

@@ -11,6 +11,7 @@
 #define UNROLL [unroll]
 
 typealias packed_float3 = float3;
+typealias packed_float2 = float2;
 
 float mix(float a, float b, float k) { return lerp(a, b, k); }
 float3 mix(float3 a, float3 b, float k) { return lerp(a, b, float3(k)); }

@@ -2,6 +2,7 @@
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+import hair
 import people
 import poses
 import wear
@@ -110,6 +111,7 @@ def make(folder):
     for p in PLACED:
         if p["wears"]:
             wear.dress(folder, p["figure"], p["source"], **p["wears"])
+    hair.main([p["figure"] for p in PLACED if (folder / p["figure"]).exists()])
     out = {}
     for p in PLACED:
         if p["pose"]:
