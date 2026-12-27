@@ -43,6 +43,7 @@ pub shareable extern service Mtl {
     @objc_class("MTLTextureDescriptor") fn c_texture_desc() -> Cls
     @objc_class("MTLResidencySetDescriptor") fn c_residency_desc() -> Cls
     @objc_class("MTLComputePassDescriptor") fn c_pass_desc() -> Cls
+    @objc_class("MTLAccelerationStructurePassDescriptor") fn c_accel_pass_desc() -> Cls
     @objc_class("MTLCounterSampleBufferDescriptor") fn c_counter_desc() -> Cls
     @objc_class("MTLFXTemporalDenoisedScalerDescriptor") fn c_denoiser_desc() -> Cls
     @objc_class("MTLFXFrameInterpolatorDescriptor") fn c_interpolator_desc() -> Cls
@@ -116,6 +117,8 @@ pub shareable extern service Mtl {
     @objc("newAccelerationStructureWithSize:") fn new_accel(d: Obj, n: u64) -> Option<Obj>
     @objc("commandBuffer") fn command_buffer(q: Obj) -> Obj
     @objc("accelerationStructureCommandEncoder") fn accel_encoder(c: Obj) -> Obj
+    @objc("accelerationStructurePassDescriptor") fn accel_pass_desc(c: Cls) -> Obj
+    @objc("accelerationStructureCommandEncoderWithDescriptor:") fn accel_encoder_with(c: Obj, desc: Obj) -> Obj
     @objc("buildAccelerationStructure:descriptor:scratchBuffer:scratchBufferOffset:") fn accel_build(e: Obj, a: Obj, desc: Obj, scratch: Obj, at: u64)
     @objc("refitAccelerationStructure:descriptor:destination:scratchBuffer:scratchBufferOffset:") fn accel_refit(e: Obj, a: Obj, desc: Obj, to: Obj, scratch: Obj, at: u64)
     @objc("writeCompactedAccelerationStructureSize:toBuffer:offset:") fn accel_size_out(e: Obj, a: Obj, b: Obj, at: u64)

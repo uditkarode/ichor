@@ -134,7 +134,7 @@ def frosted():
     rng, n = np.random.default_rng(9), 256
     v = np.linspace(0, 1, n)[:, None]
     dust = np.clip(0.75 * np.exp(-v / 0.05) + 0.10 * np.exp(-(1 - v) / 0.12), 0, 1) * (0.6 + 0.8 * noise(rng, n, 20))
-    return dict(color=picture(mixed((0.88, 0.855, 0.80), (0.50, 0.43, 0.33), np.clip(dust, 0, 1)), True))
+    return dict(color=picture(mixed((0.80, 0.735, 0.62), (0.50, 0.43, 0.33), np.clip(dust, 0, 1)), True))
 
 
 # --- Shapes
@@ -356,11 +356,12 @@ def ribs(b, line, count, radius):
 
 
 def lamp_finishes():
+    # The light in the opal glass is that of a weak bulb. By day it stands for the sun that is scattered in the glass.
     return {
         "arm": Finish("arm", (0.24, 0.236, 0.226), 0.5),
         "brass": Finish("brass", (1, 1, 1), 1.0, 1.0, (0.06, 0.06), **old_brass()), "steel": Finish("steel", (0.60, 0.58, 0.55), 0.35, 1.0),
         "cable": Finish("cable", (0.66, 0.65, 0.61), 0.6), "black": Finish("black", (0.008, 0.008, 0.008), 0.6),
-        "opal": Finish("opal", (1, 1, 1), 0.22, tile=(2 * np.pi * 0.074, 0.22), thin=0.45, glow=(0.25, 0.19, 0.125), **frosted()),
+        "opal": Finish("opal", (1, 1, 1), 0.22, tile=(2 * np.pi * 0.074, 0.22), glow=(0.35, 0.23, 0.137), **frosted()),
     }
 
 
