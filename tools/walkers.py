@@ -27,11 +27,12 @@ WIDE = 2048
 
 
 class Walker(Guest):
-    """`gait` is the clip that they walk with, and `arms` how many degrees their arms are farther from the trunk than in it."""
+    """`gait` is the clip that they walk with, and `arms` how many degrees their arms are farther from the trunk than in it.
+    Scanned in a stride, a foot can have its heel in the air: `lifted` says which one, and by how many degrees."""
 
-    def __init__(self, scan, gait="walk_neutral_02", arms=0.0, **more):
+    def __init__(self, scan, gait="walk_neutral_02", arms=0.0, lifted=None, **more):
         super().__init__(scan, **more)
-        self.gait, self.arms = gait, arms
+        self.gait, self.arms, self.lifted = gait, arms, lifted or {}
 
 
 def olive_top(b, light):
@@ -46,39 +47,56 @@ def dark_jeans(b, light):
 
 
 WALKERS = {
-    "coat": Walker("HSR0081-Body-004", "walk_neutral_01", arms=4, armpit=0.5, hem=0.62, dye=dark_jeans),
-    "suit": Walker("HSR0112-Body-062", "walk_neutral_02", arms=3, armpit=0.5, drops=HANDLE),
-    "sweater": Walker("HSR0040-Body-037", "walk_neutral_03", arms=4, armpit=0.5, drops=HANDLE, dye=dark_jeans),
-    "hoodie": Walker("HSR0161-Body-006", "walk_neutral_02", arms=5, armpit=0.5),
+    "coat": Walker("HSR0081-Body-004", "walk_neutral_01", lifted={"R": 14}, arms=4, armpit=0.5, hem=0.62, dye=dark_jeans),
+    "suit": Walker("HSR0112-Body-062", "walk_neutral_02", lifted={"R": 9}, arms=3, armpit=0.5, drops=HANDLE),
+    "sweater": Walker("HSR0040-Body-037", "walk_neutral_03", lifted={"L": 13}, arms=4, armpit=0.5, drops=HANDLE, dye=dark_jeans),
+    "hoodie": Walker("HSR0161-Body-006", "walk_neutral_02", lifted={"R": 15}, arms=5, armpit=0.5),
     "bomber": Walker("HSR0042-Body-011", "walk_cool_01", arms=5, armpit=0.5, drops=HANDLE, dye=seated.jacket((0.085, 0.058, 0.042))),
     "scarf": Walker("HSR0027-Body-004", "walk_neutral_01", arms=5, armpit=0.5),
     "curls": Walker("HSR0027-Body-053", "walk_self-assured", arms=4, armpit=0.6, drops=HANDLE, stub=0.03, dye=olive_top),
 }
 
 
-def sole(b, side):
-    """The way up from the sole of a shoe, and how high the ankle is above it. The other foot of someone who was scanned in a
-    stride may stand on its toes."""
+# From the tip of a shoe to where it bends when the heel leaves the ground, in meters.
+BEND = 0.15
+
+
+def shoe(b, side):
+    """The vertices of a shoe, the way ahead on the ground, and how far that way its tip is."""
     used = np.unique(b.tris)
-    p = b.pos[used[b.part[used] == I(f"{side} Foot")]]
+    p, ankle = b.pos[used[b.part[used] == I(f"{side} Foot")]], b.bones.at[f"{side} Foot"]
+    ahead = unit((b.bones.at[f"{side} Toe0"] - ankle) * [1, 0, 1])
+    return p, ahead, float((p @ ahead).max())
+
+
+def sole(b, side):
+    """The way up from the sole of a shoe, and how high the ankle is above it."""
+    p, ahead, tip = shoe(b, side)
+    ankle, lifted = b.bones.at[f"{side} Foot"], np.radians(b.guest.lifted.get(side, 0))
+    if lifted:
+        # A sole that is bent counts as a flat one between its two parts.
+        up = np.array([0, 1, 0]) * np.cos(0.6 * lifted) + ahead * np.sin(0.6 * lifted)
+        return up, float(ankle @ up - (tip - BEND) * (ahead @ up))
     hull = ConvexHull(p)
     a, c, d = np.moveaxis(p[hull.simplices], 1, 0)
     size, out = np.linalg.norm(np.cross(c - a, d - a), axis=1), hull.equations[:, :3]
     alike = (out @ out.T > np.cos(np.radians(7))) * size
-    best = int(np.argmax(np.where(out[:, 1] < -0.5, alike.sum(1), 0)))
-    down = unit(alike[best] @ out)
-    return -down, float((p @ down).max() - b.bones.at[f"{side} Foot"] @ down)
+    down = unit(alike[int(np.argmax(np.where(out[:, 1] < -0.5, alike.sum(1), 0)))] @ out)
+    return -down, float((p @ down).max() - ankle @ down)
 
 
 def without_scraps(b):
-    """Takes away what is left of the scanner's floor beside a shoe and below its heel, which is in the air in a stride."""
+    """Takes away what is left of the scanner's floor beside a shoe and below a heel in the air."""
     bad, high = np.zeros(len(b.pos), bool), b.pos[:, 1]
     for s in "LR":
-        shoe = b.part == I(f"{s} Foot")
-        ahead = (b.bones.at[f"{s} Toe0"] - b.bones.at[f"{s} Foot"]) * [1, 0, 1]
-        along = b.pos @ unit(ahead)
-        above = Delaunay(b.pos[shoe & (high > 0.015)][:, [0, 2]])
-        bad |= shoe & (high <= 0.015) & ((above.find_simplex(b.pos[:, [0, 2]]) < 0) | (along < along[shoe].max() - 0.13))
+        p, ahead, tip = shoe(b, s)
+        near = np.linalg.norm((b.pos - b.bones.at[f"{s} Foot"]) * [1, 0, 1], axis=1) < 0.3
+        near &= np.abs((b.pos - b.bones.at[f"{s} Foot"]) @ np.cross(ahead, [0, 1, 0])) < 0.13
+        above = Delaunay(p[p[:, 1] > 0.015][:, [0, 2]])
+        bad |= near & (high <= 0.015) & (above.find_simplex(b.pos[:, [0, 2]]) < 0)
+        if s in b.guest.lifted:
+            back = tip - BEND - b.pos @ ahead
+            bad |= near & (back > 0) & (high < 0.012 + np.maximum(back - 0.02, 0) * np.tan(np.radians(b.guest.lifted[s])))
     keep = ~bad[b.tris].any(1)
     b.tris, b.corners = b.tris[keep], b.corners[keep]
 

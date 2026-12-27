@@ -4,7 +4,7 @@
 # ///
 """Builds a sidewalk café in the Rue Saint-Honoré in Paris on an autumn afternoon, in assets/honore.
 
-Run it with: uv run tools/honore.py, after tools/people.py and tools/props.py
+Run it with: uv run tools/honore.py, after tools/people.py, tools/props.py and tools/scan_maps.py
 Then: build/ichor serve scene=assets/honore/honore.gltf size=1620x1080
 
 Places are in meters. The street runs along -z, x goes to the right and y up. The camera is above the origin. The front of
