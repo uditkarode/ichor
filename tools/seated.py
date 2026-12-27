@@ -369,6 +369,8 @@ class Body:
         a = np.asarray(picture).astype(np.float32)
         piece = a[y - r : y + r, x - r : x + r]
         piece = piece - np.stack([ndimage.gaussian_filter(piece[..., c], 8) for c in range(3)], 2)
+        # Without the dark lines of stripes and seams, which would show again and again.
+        piece = np.maximum(piece, -4 * np.median(np.abs(piece)))
         ids, share = raster(points, self.corners[n:].astype(np.int64), size, size)
         at = np.nonzero(ids >= 0)
         there, back = blend(cloth, self.tris[n:], ids, share), lambda k: np.abs(k % (4 * r - 2) - (2 * r - 1))
@@ -593,7 +595,7 @@ def gray_jacket(b, light):
 def black_top(b, light):
     """A white top with dark spots becomes black, and brown hair and gray leggings darker."""
     lum, part = light.mean(2), np.where(b.part < 0, I("Spine2"), b.part)
-    trunk = np.isin(part, [I(n) for n in UPPER + ("L Thigh", "R Thigh") if n != "Neck"])
+    trunk = np.isin(part, [I(n) for n in UPPER + ("L Hand", "R Hand", "L Thigh", "R Thigh") if n != "Neck"])
     pale = (b.drawn(trunk & ~b.skin, WIDE, 6)[0] > 0.5) & (lum > 0.12) & (light.max(2) < 1.6 * light.min(2))
     top = cloth(b, UPPER) | ndimage.binary_dilation(pale, iterations=2)
     folds = soft(ndimage.grey_closing(np.where(top, lum, np.median(lum[top])), 41), top, 6)
