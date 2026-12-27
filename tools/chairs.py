@@ -37,10 +37,10 @@ def knots():
 KNOTS = knots()
 
 MATERIALS = {
-    "rod": {"rough": 1.0, "maps": {"color": "rod", "normal": "rod_normal", "shine": "rod_shine"}},
-    "strand_gray": {"rough": 1.0, "thin": 0.12, "maps": {"color": "strand", "normal": "strand_normal", "shine": "strand_shine"}},
-    "strand_black": {"color": (0.045, 0.043, 0.045), "rough": 0.9, "maps": {"color": "strand", "normal": "strand_normal", "shine": "strand_shine"}},
-    "cord": {"rough": 1.0, "maps": {"color": "cord", "normal": "cord_normal", "shine": "cord_shine"}},
+    "rattan": {"rough": 1.0, "maps": {"color": "rattan", "normal": "rattan_normal", "shine": "rattan_shine"}},
+    "strip_gray": {"rough": 1.0, "thin": 0.12, "maps": {"color": "strip", "normal": "strip_normal", "shine": "strip_shine"}},
+    "strip_black": {"color": (0.045, 0.043, 0.045), "rough": 0.9, "maps": {"color": "strip", "normal": "strip_normal", "shine": "strip_shine"}},
+    "seat_cord": {"rough": 1.0, "maps": {"color": "seat_cord", "normal": "seat_cord_normal", "shine": "seat_cord_shine"}},
     "wrap": {"color": (0.012, 0.011, 0.011), "rough": 0.34},
     "nail": {"color": (0.42, 0.40, 0.37), "rough": 0.45, "metal": 1.0},
 }
@@ -157,9 +157,9 @@ def rods(save):
     color = color * (1 - 0.72 * dark) * (1 - mark) + np.array([0.62, 0.47, 0.33]) * mark
     rough = rough + 0.2 * np.maximum(mark, dark)[..., 0]
     height = height - 0.00022 * mark[..., 0] - 0.00028 * dark[..., 0]
-    save("rod", to_picture(color), "bc7", True)
-    save("rod_normal", to_normals(height, w / 0.066, h / ROD_LENGTH), "bc7", False)
-    save("rod_shine", to_shine(np.clip(rough, 0.22, 0.85)), "bc7", False)
+    save("rattan", to_picture(color), "bc7", True)
+    save("rattan_normal", to_normals(height, w / 0.066, h / ROD_LENGTH), "bc7", False)
+    save("rattan_shine", to_shine(np.clip(rough, 0.22, 0.85)), "bc7", False)
 
 
 def strands(save):
@@ -177,9 +177,9 @@ def strands(save):
     color = np.array([0.315, 0.285, 0.255]) * (1 + np.array([0.02, 0.0, -0.05]) * warm[:, None]) * light[..., None]
     pitch = ACROSS / STRANDS
     height = 0.00042 * (1 - across**3.0) + 0.000012 * grain
-    save("strand", to_picture(color), "bc7", True)
-    save("strand_normal", to_normals(height, 32 / pitch, h / STRAND_LENGTH), "bc7", False)
-    save("strand_shine", to_shine(np.clip(0.33 + 0.05 * spots + 0.03 * grain + 0.18 * across**4, 0.2, 0.8)), "bc7", False)
+    save("strip", to_picture(color), "bc7", True)
+    save("strip_normal", to_normals(height, 32 / pitch, h / STRAND_LENGTH), "bc7", False)
+    save("strip_shine", to_shine(np.clip(0.33 + 0.05 * spots + 0.03 * grain + 0.18 * across**4, 0.2, 0.8)), "bc7", False)
 
 
 def cords(save):
@@ -197,9 +197,9 @@ def cords(save):
     crack = ndimage.gaussian_filter(crack, 0.7, mode="wrap") * 1.5
     scuff = step(layers(rng, size, (260, 6), 3), 1.1, 2.0)
     light = (1 + 0.06 * grain + 0.09 * spots) * (1 - 0.7 * np.clip(crack, 0, 1)) * (1 - 0.55 * scuff)
-    save("cord", to_picture(np.array([0.375, 0.335, 0.325]) * light[..., None]), "bc7", True)
-    save("cord_normal", to_normals(0.00002 * grain - 0.00015 * np.clip(crack, 0, 1), w / 0.027, h / 2.0), "bc7", False)
-    save("cord_shine", to_shine(np.clip(0.36 + 0.06 * spots + 0.25 * scuff, 0.2, 0.8)), "bc7", False)
+    save("seat_cord", to_picture(np.array([0.375, 0.335, 0.325]) * light[..., None]), "bc7", True)
+    save("seat_cord_normal", to_normals(0.00002 * grain - 0.00015 * np.clip(crack, 0, 1), w / 0.027, h / 2.0), "bc7", False)
+    save("seat_cord_shine", to_shine(np.clip(0.36 + 0.06 * spots + 0.25 * scuff, 0.2, 0.8)), "bc7", False)
 
 
 ALL = (rods, strands, cords)
@@ -238,9 +238,9 @@ def rod(b, points, radius, start, outside=(0, 1, 0), sides=14, straight=False):
     r = r * (1 + 0.03 * np.sin(s * 7 + rng.uniform(0, 6)))
     ends = np.concatenate([[-0.01], near, [s[-1] + 0.01]])
     p = p + np.stack([np.interp(s, ends, rng.uniform(-0.0009, 0.0009, len(ends))) for _ in range(3)], 1)
-    parts = b.parts.setdefault("rod", [])
+    parts = b.parts.setdefault("rattan", [])
     first = len(parts)
-    b.tube("rod", p, r, sides)
+    b.tube("rattan", p, r, sides)
     pos, nor, uv, tris = parts[first]
     middle = nor.reshape(len(p), sides + 1, 3)[len(p) // 2, :-1]
     turn = np.argmax(middle @ unit(outside)) / sides
@@ -251,9 +251,9 @@ def rod(b, points, radius, start, outside=(0, 1, 0), sides=14, straight=False):
 
 
 def cord(b, points, radius, start=0.0, sides=8, closed=False):
-    parts = b.parts.setdefault("cord", [])
+    parts = b.parts.setdefault("seat_cord", [])
     first = len(parts)
-    b.tube("cord", points, radius, sides, closed=closed)
+    b.tube("seat_cord", points, radius, sides, closed=closed)
     pos, nor, uv, tris = parts[first]
     parts[first] = (pos, nor, np.stack([uv[:, 0] / (2 * np.pi * radius), start + uv[:, 1] / 2.0], 1), tris)
 
@@ -356,7 +356,7 @@ def weave(b, outline, radius, place, over, cell, around, seed):
                 slot = rng.integers(SLOTS)
                 v = s / STRAND_LENGTH + rng.uniform(0, 1)
                 uv = np.stack([np.tile([(slot + 0.05) / SLOTS, (slot + 0.95) / SLOTS], len(s)), np.repeat(v, 2)], 1)
-                b.sheet("strand_black" if k % 2 == 0 else "strand_gray", grid, uv)
+                b.sheet("strip_black" if k % 2 == 0 else "strip_gray", grid, uv)
 
 
 # --- The chair
@@ -416,7 +416,7 @@ def seat(b, line, height, sag, seed):
         inside = np.clip(1 - (p[:, 0] / size[0]) ** 2, 0, 1) * np.clip(1 - (p[:, 1] / size[1]) ** 2, 0, 1)
         return np.stack([p[:, 0], height - r + h - sag * inside, -p[:, 1]], 1)
 
-    b.tube("rod_plain", np.c_[line[:, 0], np.full(len(line), height - r), line[:, 1]][::4], r - 0.0008, 8, closed=True)
+    b.tube("covered", np.c_[line[:, 0], np.full(len(line), height - r), line[:, 1]][::4], r - 0.0008, 8, closed=True)
     weave(b, outline, r, place, zigzag, (ACROSS, ACROSS), 2.1, seed)
     for turn, start in ((1.72, 0.1), (2.55, 0.6)):
         p, h = around_line(outline, turn, r + 0.0048)
@@ -451,7 +451,7 @@ def chair(kind):
     upright = on_back(line[:, 0], line[:, 1], 0.0)
     hind = np.concatenate([end[::-1], upright[4:-4:6], end * (-1, 1, 1)])
     rod(b, curve(hind), lambda y: np.interp(y, [0.2, 0.55], [0.0145, FRAME_RADIUS]), FRAME + 0.07 * kind, BEHIND)
-    b.tube("rod_plain", on_back(bottom[::6, 0], bottom[::6, 1], 0.0), FRAME_RADIUS - 0.0005, 8)
+    b.tube("covered", on_back(bottom[::6, 0], bottom[::6, 1], 0.0), FRAME_RADIUS - 0.0005, 8)
     # On most chairs two cords hide the ends of the weave, on others one that is thicker.
     for turn, thick, start in ((2.35, 0.0060, 0.0), (3.2, 0.0034, 0.5)) if kind == 0 else ((2.24, 0.0044, 0.0), (2.83, 0.0044, 0.5)):
         c, out = line, np.stack([np.gradient(line[:, 1]), -np.gradient(line[:, 0])], 1)
@@ -483,7 +483,7 @@ def chair(kind):
         lie = at(y) + out * 0.0106
         lie[:4] += (on_back(side * np.array([0.150, 0.157, 0.163, 0.168]), y[:4], 0.0178) - lie[:4]) * np.array([1.0, 0.8, 0.5, 0.2])[:, None]
         width = np.cross(out, unit(np.gradient(lie, axis=0))) * 0.0048 * (1 - 0.75 * t)
-        b.sheet("cord", np.stack([lie - width, lie + out * 0.0014, lie + width], 1), np.stack(np.broadcast_arrays(np.array([0.1, 0.25, 0.4]), t * 0.05 + 0.3), 2))
+        b.sheet("seat_cord", np.stack([lie - width, lie + out * 0.0014, lie + width], 1), np.stack(np.broadcast_arrays(np.array([0.1, 0.25, 0.4]), t * 0.05 + 0.3), 2))
         nail(b, at([-0.262])[0] + (side * 0.0096, 0, 0), (side, 0, 0), 0.004)
 
     seat(b, ring(0.188, 0.176, -0.018, 3.3), SEAT, 0.009, 30 + kind)
@@ -530,8 +530,8 @@ def stool(kind):
 
 def plain(b):
     """Canes that the weave covers take their color from one place of the picture."""
-    for pos, nor, uv, tris in b.parts.pop("rod_plain", []):
-        b.add("rod", pos, nor, np.stack([uv[:, 0] / 0.066, (REST + uv[:, 1] % 1.0) / ROD_LENGTH], 1), tris)
+    for pos, nor, uv, tris in b.parts.pop("covered", []):
+        b.add("rattan", pos, nor, np.stack([uv[:, 0] / 0.066, (REST + uv[:, 1] % 1.0) / ROD_LENGTH], 1), tris)
     return b
 
 

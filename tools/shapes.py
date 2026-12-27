@@ -50,6 +50,14 @@ class Bag:
                 self.add((names or {}).get(m, m), p * size @ turn.T + np.asarray(move), n @ turn.T, uv, t)
         return self
 
+    def split(self, material, other, test):
+        """Gives `other` as material to the triangles of `material` whose normal passes `test`."""
+        for p, n, uv, t in self.parts.pop(material):
+            one = test(n[t].mean(1))
+            for name, some in ((material, t[~one]), (other, t[one])):
+                if len(some):
+                    self.add(name, p, n, uv, some)
+
     def merged(self):
         out = {}
         for m, parts in self.parts.items():
