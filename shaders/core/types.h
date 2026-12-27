@@ -220,4 +220,4 @@ struct Found {
 #define FOUND_ACROSS 240u
 
 // A reflection in a pane of glass.
-struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint pad; };
+struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint frame; };
