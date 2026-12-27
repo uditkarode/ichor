@@ -96,3 +96,37 @@ test "the same steps lead to the same place" {
     }
     assert ends[0] == ends[1]
 }
+
+test "a ball rolls ahead of the one who walks into it" {
+    let s = ichor.scene.Scene.new()
+    let stone = s.add_material("stone", ichor.scene.Material {})
+    let floor = s.add_box(math.Vec3.new(20.0, 0.5, 20.0), stone)
+    s.instances.push(ichor.scene.Instance { mesh: floor, object: s.add_object("floor", false), to_world: math.Transform.from_translation(math.Vec3.new(0.0, -0.5, 0.0)) })
+    let ball = s.add_ball(0.16, stone)
+    s.instances.push(ichor.scene.Instance { mesh: ball, object: s.add_object("ball", true), to_world: math.Transform.IDENTITY })
+    let m = Motion.new(s, [("ball", 1, .Ball { radius: 0.16 })], [0])?
+    let _ = m.throw("ball", math.Vec3.new(1.0, 0.16, 0.0), math.Vec3.ZERO)?
+    let p = Pawn.new(math.Vec3.ZERO)
+    go_on(mut m, mut p, math.Vec3.new(1.6, 0.0, 0.0), 70)?
+    let kicked = m.look(math.Vec3.ZERO)?[0]
+    assert kicked.at.x > p.at.x + 0.42
+    assert kicked.speed > 1.55 && kicked.speed < 4.0
+    // The ball takes little of their speed.
+    assert p.velocity.x > 1.5
+}
+
+test "a table weighs less than a block of its size" {
+    let s = ichor.scene.Scene.new()
+    let wood = s.add_material("wood", ichor.scene.Material {})
+    let table = s.add_object("table", true)
+    let top = s.add_box(math.Vec3.new(0.4, 0.02, 0.4), wood)
+    let leg = s.add_box(math.Vec3.new(0.02, 0.36, 0.02), wood)
+    s.instances.push(ichor.scene.Instance { mesh: top, object: table, to_world: math.Transform.from_translation(math.Vec3.new(0.0, 0.74, 0.0)) })
+    for (x, z) in [(-0.38f32, -0.38f32), (0.38, -0.38), (-0.38, 0.38), (0.38, 0.38)] { s.instances.push(ichor.scene.Instance { mesh: leg, object: table, to_world: math.Transform.from_translation(math.Vec3.new(x, 0.36, z)) }) }
+    let block = s.add_box(math.Vec3.new(0.4, 0.38, 0.4), wood)
+    s.instances.push(ichor.scene.Instance { mesh: block, object: s.add_object("block", true), to_world: math.Transform.from_translation(math.Vec3.new(3.0, 0.38, 0.0)) })
+    let m = Motion.new(s, [], [0])?
+    let all = m.look(math.Vec3.ZERO)?
+    assert all[0].name == "table" && all[0].mass > 8.0 && all[0].mass < 20.0
+    assert all[1].mass > 25.0
+}

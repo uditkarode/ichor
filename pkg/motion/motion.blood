@@ -42,7 +42,7 @@ priv struct Shelf { name: str, first: u64, count: u64, next: u64, shape: PropSha
 @derive(Copy) pub struct Placed { pub mover: u64, pub to_world: math.Transform, pub shown: bool }
 
 /// What can be told about a body.
-pub struct Seen { pub index: u64, pub name: str, pub at: math.Vec3, pub speed: f32, pub awake: bool }
+pub struct Seen { pub index: u64, pub name: str, pub mass: f32, pub at: math.Vec3, pub speed: f32, pub awake: bool }
 
 /// A body that struck something in the last step. When two bodies meet, both have one.
 @derive(Copy) pub struct Knock {
@@ -121,6 +121,24 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8]) -> Option<bbox3d.Mesh> {
     bbox3d.Mesh.from_triangles(points, indices, bbox3d.MeshOptions { material_indices: move of, use_median_split: true })
 }
 
+/// Kilograms of a square meter of surface: a millimeter of steel, or a centimeter of wood. Most things are made of sheets,
+/// boards and rods.
+priv const SHEET: f32 = 8.0
+/// The least and the most kilograms of a cubic meter of the hull around a thing.
+priv const LIGHT: f32 = 10.0
+priv const DENSE: f32 = 400.0
+
+/// The square meters of a mesh in the world.
+priv fn area(s: ichor.scene.Scene, i: ichor.scene.Instance) -> f32 {
+    let mesh = s.meshes[i.mesh.to_u64()]
+    let out: f32 = 0.0
+    for t in 0..mesh.triangles.to_u64() {
+        let c = [i.to_world.transform_point3(position(s, (mesh.first_vertex + s.indices[mesh.first_index.to_u64() + t * 3 + k]).to_u64())) for k in 0..3]
+        out += c[1].sub(c[0]).cross(c[2].sub(c[0])).length() * 0.5
+    }
+    out
+}
+
 /// Solid shapes for everything in the scene. `props` says how many of the last loose objects are props, by name, count
 /// and shape. `kinds` is a small number for each material of the scene, which knocks and rays give back.
 pub fn Motion.new(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8]) -> Motion fails { MotionError } { try { build(s, props, kinds)? } catch { e => fail told(e) } }
@@ -182,7 +200,10 @@ priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8])
         // They rest until something touches them, since not all of them stand on the ground.
         let id = w.create_body(bbox3d.BodyDef { body_type: .Dynamic, position: pos(center), is_awake: false, angular_damping: 0.2 })?
         let kind = kinds[s.meshes[first.mesh.to_u64()].material.to_u64()]
-        let _ = w.create_hull(id, bbox3d.ShapeDef { density: 120.0, filter: bbox3d.Filter { category_bits: LOOSE }, material: surface(kind), user_data: at + 1, enable_hit_events: true }, hull)?
+        let surface_of_all: f32 = 0.0
+        for k in lists[at] { surface_of_all += area(s, s.instances[movers[k].to_u64()]) }
+        let density = std.f32.clamp(SHEET * surface_of_all / std.f32.max(hull.volume, 1.0e-6), LIGHT, DENSE)
+        let _ = w.create_hull(id, bbox3d.ShapeDef { density, filter: bbox3d.Filter { category_bits: LOOSE }, material: surface(kind), user_data: at + 1, enable_hit_events: true }, hull)?
         let back = math.Transform.from_translation(center.scale(-1.0))
         bodies.push(Body {
             name: s.objects[first.object.to_u64()].name.clone()
@@ -352,6 +373,7 @@ priv fn list_from(m: Motion, from: math.Vec3) -> Vec<Seen> fails { bbox3d.WorldE
         out.push(Seen {
             index: i
             name: b.name.clone()
+            mass: b.mass
             at: frame_of(m.world.body_transform(b.id)?).translation
             speed: math.Vec3.new(v.x, v.y, v.z).length()
             awake: m.world.is_body_awake(b.id)?

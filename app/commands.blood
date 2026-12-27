@@ -106,7 +106,7 @@ pub fn commands() -> Vec<Command> { [
         num("speed", "meters a second along the view, 12 by default"), num("up", "meters a second upwards on top of it")
         num("x", "of the point to drop it at"), num("y", "of the point to drop it at"), num("z", "of the point to drop it at")
     ]), text("prop", "ball, steel or crate"), false)
-    cmd("things", "the loose things nearest to the camera: where they are and how fast they go", "things count=5", [num("count", "how many, 10 by default")])
+    cmd("things", "the loose things nearest to the camera: where they are, what they weigh and how fast they go", "things count=5", [num("count", "how many, 10 by default")])
     takes(cmd("push", "changes the speed of a loose thing at once, in meters a second, or pushes someone so that they fall. They get up again after a while", "push 114 y=3 x=2", [
         num("x", "east"), num("y", "up"), num("z", "south"), text("person", "the index or the name of someone to push, away from the camera without x, y and z")
     ]), num("index", "the thing's index, as things, pick and find tell it"), false)

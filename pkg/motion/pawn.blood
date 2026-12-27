@@ -1,5 +1,5 @@
 /// Someone who walks through the world: a capsule that floats on a spring above the ground, so that steps and curbs go by
-/// smoothly. It is no body itself. It asks the world what is around, and pushes the bodies that are in its way.
+/// smoothly. It has no body in the world of things: queries tell what is around it, and it pushes the bodies in its way.
 ///
 /// After the mover of Box2D and Box3D: https://box2d.org/documentation/md_character.html
 namespace ichor.motion
@@ -23,7 +23,7 @@ pub struct Pawn {
 
 /// Something at the side of a pawn.
 @derive(Copy) pub struct Touch {
-    /// A thing that can move, by its index, or someone, by the number that they were given in `Motion.stand`.
+    /// A thing that can move, by its index, or someone, by the number that they have in `Motion.outline`.
     pub body: Option<u64>
     pub person: Option<u64>
     /// What it is made of, as given to `Motion.new`.
@@ -56,6 +56,9 @@ priv const AIR_GRIP: f32 = 2.5
 /// The force of someone who leans on a thing, in newtons, and what a meter a second of speed adds to it.
 priv const LEAN: f32 = 280.0
 priv const RUSH: f32 = 260.0
+/// A leg swings faster than its body moves, by this part. What weighs more than a leg takes less of that.
+priv const SWING: f32 = 0.9
+priv const LEG: f32 = 8.0
 /// The heights at which legs and hips push a thing.
 priv const PUSH_LOW: f32 = 0.12
 priv const PUSH_HIGH: f32 = 0.55
@@ -102,7 +105,7 @@ priv fn go(mut m: Motion, mut p: Pawn, want: math.Vec3, jump: f32, dt: f32) fail
     let v = p.velocity
     let more = math.Vec3.new(want.x - v.x, 0.0, want.z - v.z)
     let most = (if p.on_ground { GRIP } else { AIR_GRIP }) * dt
-    // In the air nobody stops by wanting to.
+    // In the air the speed stays when nobody steers.
     if p.on_ground || want.length_sq() > 0.0 { v = v.add(if more.length() > most { more.normalize_or_zero().scale(most) } else { more }) }
     if p.on_ground {
         v.y = 0.0
@@ -193,19 +196,24 @@ priv fn hold(m: Motion, at: math.Vec3, x: Met) -> Option<(bbox3d.BodyId, math.Ve
     let id = m.world.shape_body(x.shape)?
     if m.world.body_type(id)? != .Dynamic { return .None }
     let point = from3(x.point).add(at)
-    point.y = std.f32.clamp(point.y, at.y + PUSH_LOW, at.y + PUSH_HIGH)
+    // A foot meets low things at their middle.
+    let middle = m.world.body_world_center(id)?.to_vec3().y
+    point.y = std.f32.clamp(std.f32.min(point.y, middle), at.y + PUSH_LOW, at.y + PUSH_HIGH)
     .Some((id, point, from3(m.world.world_point_velocity(id, pos(point))?)))
 }
 
-/// Lets the pawn and a body share their speed, as far as a person is strong enough for that.
+/// Lets the pawn and a body share their speed, as far as a person is strong enough for that. Light things fly ahead as from
+/// a kick.
 priv fn push(mut m: Motion, at: math.Vec3, x: Met, mut v: math.Vec3, dt: f32) fails { bbox3d.WorldError } {
     let .Some((id, point, before)) = hold(m, at, x)? else { return }
-    let n = from3(x.plane.plane.normal)
+    let out = x.plane.plane.normal
+    let n = math.Vec3.new(out.x, 0.0, out.z).normalize_or_zero()
     let closing = -v.sub(before).dot(n)
     if closing <= 0.0 { return }
     let arm = point.sub(from3(m.world.body_world_center(id)?.to_vec3()))
     let spin = from3(m.world.body_world_inverse_inertia(id)?.mul_vec(vec3(arm.cross(n)))).cross(arm).dot(n)
-    let share = closing / (1.0 / MASS + m.world.body_inverse_mass(id)? + std.f32.max(spin, 0.0))
+    let kick = closing * (1.0 + SWING * LEG / (LEG + 1.0 / m.world.body_inverse_mass(id)?))
+    let share = kick / (1.0 / MASS + m.world.body_inverse_mass(id)? + std.f32.max(spin, 0.0))
     let hard = std.f32.min(share, (LEAN + RUSH * closing) * dt)
     m.world.apply_linear_impulse(id, vec3(n.scale(-hard)), pos(point), true)?
     v = v.add(n.scale(hard / MASS))

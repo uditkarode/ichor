@@ -529,6 +529,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
                 j.field_f64("x", round_to(t.at.x.to_f64(), 100.0))
                 j.field_f64("y", round_to(t.at.y.to_f64(), 100.0))
                 j.field_f64("z", round_to(t.at.z.to_f64(), 100.0))
+                j.field_f64("kg", round_to(t.mass.to_f64(), 100.0))
                 j.field_f64("speed", round_to(t.speed.to_f64(), 100.0))
                 j.field_bool("awake", t.awake)
                 j.end_object()
