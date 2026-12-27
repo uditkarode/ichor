@@ -8,10 +8,15 @@ priv const SOLID_WITHIN: f32 = 70.0
 priv const SOLID_FROM: f32 = 0.3
 priv const HULL_CORNERS: u64 = 32
 priv const HULL_SAMPLES: u64 = 600
-/// Bits that tell what does not move from what does.
-priv const SCENERY: u64 = 1
-priv const LOOSE: u64 = 2
-priv const LOST_BELOW: f32 = -50.0
+/// Bits that tell kinds of shapes apart.
+const SCENERY: u64 = 1
+const LOOSE: u64 = 2
+/// People: the limbs of those who fall, and the outlines of the others.
+const DOLL: u64 = 4
+const PERSON: u64 = 8
+/// What was thrown is loose as well.
+const PROP: u64 = 16
+const LOST_BELOW: f32 = -50.0
 
 /// An instance that moves with a body. `mover` is its place in `ichor.scene.Scene.movers`.
 priv struct Part { mover: u64, offset: math.Transform }
@@ -37,7 +42,7 @@ priv struct Shelf { name: str, first: u64, count: u64, next: u64, shape: PropSha
 @derive(Copy) pub struct Placed { pub mover: u64, pub to_world: math.Transform, pub shown: bool }
 
 /// What can be told about a body.
-pub struct Seen { pub index: u64, pub name: str, pub at: math.Vec3, pub speed: f32, pub awake: bool }
+pub struct Seen { pub index: u64, pub name: str, pub mass: f32, pub at: math.Vec3, pub speed: f32, pub awake: bool }
 
 /// A body that struck something in the last step. When two bodies meet, both have one.
 @derive(Copy) pub struct Knock {
@@ -59,7 +64,7 @@ pub struct Seen { pub index: u64, pub name: str, pub at: math.Vec3, pub speed: f
 
 @derive(Show) pub struct MotionError { pub what: str }
 
-priv fn told(e: bbox3d.WorldError) -> MotionError {
+fn told(e: bbox3d.WorldError) -> MotionError {
     MotionError { what: match e {
         .InvalidInput => "the physics got a number that is not finite"
         .TooManyShapes => "the physics has no room for another shape"
@@ -74,14 +79,17 @@ pub struct Motion {
     /// What struck what in the last step.
     pub knocks: Vec<Knock> = []
     pub solid_triangles: u64
+    /// Those who fell.
+    dolls: Vec<Doll> = []
+    outlines: Vec<Outline> = []
     /// The solid shapes of all saved states, which are too large to save with each.
     priv shapes: bbox3d.GeometryTable
 }
 
-priv fn vec3(v: math.Vec3) -> bbox3d.Vec3 { bbox3d.Vec3 { x: v.x, y: v.y, z: v.z } }
-priv fn pos(v: math.Vec3) -> bbox3d.Pos { bbox3d.Pos { x: v.x, y: v.y, z: v.z } }
+fn vec3(v: math.Vec3) -> bbox3d.Vec3 { bbox3d.Vec3 { x: v.x, y: v.y, z: v.z } }
+fn pos(v: math.Vec3) -> bbox3d.Pos { bbox3d.Pos { x: v.x, y: v.y, z: v.z } }
 
-priv fn frame_of(t: bbox3d.WorldTransform) -> math.Transform {
+fn frame_of(t: bbox3d.WorldTransform) -> math.Transform {
     math.Transform.from_rotation_translation(math.Quat.from_xyzw(t.q.v.x, t.q.v.y, t.q.v.z, t.q.s), math.Vec3.new(t.p.x, t.p.y, t.p.z))
 }
 
@@ -111,6 +119,24 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8]) -> Option<bbox3d.Mesh> {
         for _ in 0..mesh.triangles.to_u64() { of.push(kinds[mesh.material.to_u64()]) }
     }
     bbox3d.Mesh.from_triangles(points, indices, bbox3d.MeshOptions { material_indices: move of, use_median_split: true })
+}
+
+/// Kilograms of a square meter of surface: a millimeter of steel, or a centimeter of wood. Most things are made of sheets,
+/// boards and rods.
+priv const SHEET: f32 = 8.0
+/// The least and the most kilograms of a cubic meter of the hull around a thing.
+priv const LIGHT: f32 = 10.0
+priv const DENSE: f32 = 400.0
+
+/// The square meters of a mesh in the world.
+priv fn area(s: ichor.scene.Scene, i: ichor.scene.Instance) -> f32 {
+    let mesh = s.meshes[i.mesh.to_u64()]
+    let out: f32 = 0.0
+    for t in 0..mesh.triangles.to_u64() {
+        let c = [i.to_world.transform_point3(position(s, (mesh.first_vertex + s.indices[mesh.first_index.to_u64() + t * 3 + k]).to_u64())) for k in 0..3]
+        out += c[1].sub(c[0]).cross(c[2].sub(c[0])).length() * 0.5
+    }
+    out
 }
 
 /// Solid shapes for everything in the scene. `props` says how many of the last loose objects are props, by name, count
@@ -174,7 +200,10 @@ priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8])
         // They rest until something touches them, since not all of them stand on the ground.
         let id = w.create_body(bbox3d.BodyDef { body_type: .Dynamic, position: pos(center), is_awake: false, angular_damping: 0.2 })?
         let kind = kinds[s.meshes[first.mesh.to_u64()].material.to_u64()]
-        let _ = w.create_hull(id, bbox3d.ShapeDef { density: 120.0, filter: bbox3d.Filter { category_bits: LOOSE }, material: surface(kind), user_data: at + 1, enable_hit_events: true }, hull)?
+        let surface_of_all: f32 = 0.0
+        for k in lists[at] { surface_of_all += area(s, s.instances[movers[k].to_u64()]) }
+        let density = std.f32.clamp(SHEET * surface_of_all / std.f32.max(hull.volume, 1.0e-6), LIGHT, DENSE)
+        let _ = w.create_hull(id, bbox3d.ShapeDef { density, filter: bbox3d.Filter { category_bits: LOOSE }, material: surface(kind), user_data: at + 1, enable_hit_events: true }, hull)?
         let back = math.Transform.from_translation(center.scale(-1.0))
         bodies.push(Body {
             name: s.objects[first.object.to_u64()].name.clone()
@@ -195,7 +224,7 @@ priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8])
             let id = w.create_body(bbox3d.BodyDef { body_type: .Dynamic, is_enabled: false, is_bullet: true, angular_damping: 0.1 })?
             let kind = kinds[s.meshes[s.instances[movers[lists[at][0]].to_u64()].mesh.to_u64()].material.to_u64()]
             let def = bbox3d.ShapeDef {
-                density: 250.0, filter: bbox3d.Filter { category_bits: LOOSE }, material: bbox3d.SurfaceMaterial { friction: 0.6, restitution: 0.35, rolling_resistance: 0.02, ..surface(kind) }
+                density: 250.0, filter: bbox3d.Filter { category_bits: LOOSE | PROP }, material: bbox3d.SurfaceMaterial { friction: 0.6, restitution: 0.35, rolling_resistance: 0.02, ..surface(kind) }
                 user_data: at + 1, enable_hit_events: true
             }
             let (size, round) = match p.2 { .Ball { radius } => (radius * 2.0, true), .Box { half } => (half.length() * 2.0, false) }
@@ -230,7 +259,7 @@ priv fn forward(mut m: Motion, seconds: f32) fails { bbox3d.WorldError } {
         let of: [u64; 2] = [m.world.shape_user_data(e.shape_a)?, m.world.shape_user_data(e.shape_b)?]
         let kinds: [u8; 2] = [e.user_material_id_a.to_u8(), e.user_material_id_b.to_u8()]
         for k in 0..2 {
-            if of[k] == 0 { continue }
+            if of[k] == 0 || of[k] >= FIRST_PERSON { continue }
             let b = m.bodies[of[k] - 1]
             m.knocks.push(Knock {
                 body: of[k] - 1, at: math.Vec3.new(e.point.x, e.point.y, e.point.z), speed: e.approach_speed
@@ -242,7 +271,7 @@ priv fn forward(mut m: Motion, seconds: f32) fails { bbox3d.WorldError } {
 
 /// The first solid thing from `from` along the unit vector `direction`, up to `reach` meters away.
 pub fn Motion.ray(m: Motion, from: math.Vec3, direction: math.Vec3, reach: f32) -> Option<Hit> {
-    let .Some(h) = (m.world.cast_ray_closest(pos(from), vec3(direction.scale(reach)), bbox3d.QueryFilter {}) ?? .None) else { return .None }
+    let .Some(h) = (m.world.cast_ray_closest(pos(from), vec3(direction.scale(reach)), bbox3d.QueryFilter { mask_bits: SCENERY | LOOSE }) ?? .None) else { return .None }
     .Some(Hit { distance: h.fraction * reach, normal: math.Vec3.new(h.normal.x, h.normal.y, h.normal.z), kind: h.user_material_id.to_u8() })
 }
 
@@ -297,16 +326,27 @@ priv fn kick(mut m: Motion, body: u64, velocity: math.Vec3) -> bool fails { bbox
     true
 }
 
-/// The height of whatever is under a point.
-pub fn Motion.ground(m: Motion, from: math.Vec3) -> Option<f32> fails { MotionError } {
-    let hit = try { m.world.cast_ray_closest(pos(from), bbox3d.Vec3 { x: 0.0, y: -100.0, z: 0.0 }, bbox3d.QueryFilter {})? } catch { e => fail told(e) }
+/// The height of the scenery under a point. Things that can move do not count.
+pub fn Motion.floor(m: Motion, from: math.Vec3) -> Option<f32> { m.below(from, SCENERY) }
+
+/// The height of the scenery or of a thing under a point.
+pub fn Motion.ground(m: Motion, from: math.Vec3) -> Option<f32> { m.below(from, SCENERY | LOOSE) }
+
+priv fn Motion.below(m: Motion, from: math.Vec3, mask: u64) -> Option<f32> {
+    let hit = try { m.world.cast_ray_closest(pos(from), bbox3d.Vec3 { x: 0.0, y: -100.0, z: 0.0 }, bbox3d.QueryFilter { mask_bits: mask })? } catch { _ => .None }
     if hit is .Some(h) { .Some(from.y - 100.0 * h.fraction) } else { .None }
 }
 
-/// The height of the scenery under a point. Things that can move do not count.
-pub fn Motion.floor(m: Motion, from: math.Vec3) -> Option<f32> {
-    let hit = try { m.world.cast_ray_closest(pos(from), bbox3d.Vec3 { x: 0.0, y: -100.0, z: 0.0 }, bbox3d.QueryFilter { mask_bits: SCENERY })? } catch { _ => .None }
-    if hit is .Some(h) { .Some(from.y - 100.0 * h.fraction) } else { .None }
+/// The part of the way from one place to another that a ball can go before it touches something. People do not count.
+pub fn Motion.clear(m: Motion, from: math.Vec3, to: math.Vec3, radius: f32) -> f32 {
+    let least: f32 = 1.0
+    try {
+        let _ = m.world.cast_shape(pos(from), bbox3d.ShapeProxy.new([bbox3d.Vec3 {}], radius), vec3(to.sub(from)), bbox3d.QueryFilter { mask_bits: SCENERY | LOOSE }, { hit =>
+            least = std.f32.min(least, hit.fraction)
+            hit.fraction
+        })?
+    } catch { _ => return 0.0 }
+    least
 }
 
 /// Where things move right now, up to `within` meters from a place.
@@ -333,6 +373,7 @@ priv fn list_from(m: Motion, from: math.Vec3) -> Vec<Seen> fails { bbox3d.WorldE
         out.push(Seen {
             index: i
             name: b.name.clone()
+            mass: b.mass
             at: frame_of(m.world.body_transform(b.id)?).translation
             speed: math.Vec3.new(v.x, v.y, v.z).length()
             awake: m.world.is_body_awake(b.id)?

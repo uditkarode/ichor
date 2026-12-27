@@ -103,6 +103,9 @@ struct Alias { float keep; uint other; float pdf; float other_pdf; };
 #define MASK_PROXY 8u
 // Paint on other surfaces, for the camera's rays only.
 #define MASK_DECAL 16u
+// The person whose eyes the camera has, whom only the camera's own rays miss. These are the bits above, moved up by 5.
+#define MASK_SELF 32u
+#define MASK_SELF_HOLES 128u
 
 struct Ray { float3 origin; float3 dir; float t_min; float t_max; };
 struct Hit { uint instance; uint primitive; float2 bary; float t; };
@@ -225,5 +228,6 @@ struct Found {
 };
 #define FOUND_ACROSS 240u
 
-// A reflection in a pane of glass.
-struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint pad; };
+// A reflection in a pane of glass or in a smooth surface. The tag holds the frame in its lower half, then the roughness, and
+// whether it is of a surface.
+struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint tag; };

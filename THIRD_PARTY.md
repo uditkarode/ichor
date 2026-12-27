@@ -15,6 +15,8 @@
 | `image`, `jsonrpc`, `math` and `mcp` of [Blood](https://github.com/anomalyco/blood) | MIT |
 | [ufbx](https://github.com/ufbx/ufbx) and [etcpak](https://github.com/wolfpld/etcpak), used by `tools/people.py` | MIT; BSD-3-Clause |
 
+The player on foot follows the geometric character mover that [Box2D's documentation](https://box2d.org/documentation/md_character.html) describes, on top of the queries of bbox3d.
+
 ## Papers that the shaders follow
 
 - Lin et al. 2022, "Generalized Resampled Importance Sampling: Foundations of ReSTIR"

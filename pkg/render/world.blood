@@ -78,7 +78,7 @@ pub struct World {
 priv struct Level { movers: (u64, u64), bent: (u32, u32), meshes: Vec<ichor.gpu.Accel> }
 
 /// A figure with its levels as a range. `was` and `stood` are its bones and its place in the last frame.
-priv struct Bender { levels: (u64, u64), first_bone: u32, bones: Vec<u32>, was: Vec<u32>, to_world: math.Transform, stood: math.Transform, shown: bool, level: u64 }
+priv struct Bender { levels: (u64, u64), first_bone: u32, bones: Vec<u32>, was: Vec<u32>, to_world: math.Transform, stood: math.Transform, shown: bool, own: bool = false, level: u64 }
 
 /// What has to be bent for a frame: vertices of figures, as their first one and how many there are, meshes in the wind, and
 /// the structures around them, with those of figures first. `held` are vertices that moved in the last frame and rest now.
@@ -120,7 +120,8 @@ priv fn names_of(s: ichor.scene.Scene, order: [u64]) -> Names {
 }
 
 /// `was` is where it was in the last frame.
-@derive(Copy) priv struct Mover { now: math.Transform, was: math.Transform, mask: u32, shown: bool }
+/// `own` is for parts of the person whose eyes the camera has.
+@derive(Copy) priv struct Mover { now: math.Transform, was: math.Transform, mask: u32, shown: bool, own: bool = false }
 
 /// Words of an `Instance` in the shaders, and of a placement for the acceleration structure.
 priv const INSTANCE_WORDS: u64 = 16
@@ -129,6 +130,8 @@ priv const TRANSFORM_WORDS: u64 = 12
 priv const PLACEMENT_WORDS: u64 = 16
 /// The word of a placement that holds the mask.
 priv const MASK_WORD: u64 = 13
+/// From `MASK_SOLID` to `MASK_SELF` in `shaders/core/types.h`.
+priv const MASK_SELF_SHIFT: u32 = 5
 /// One more than the frames that the graphics card can still work on while the next one is written down.
 priv const FRAMES_ON_THEIR_WAY: u64 = 3
 priv const NO_LIGHT: u32 = 0xffff_ffff
@@ -247,8 +250,9 @@ pub fn World.place(mut w: World, mover: u64, to_world: math.Transform, shown: bo
     w.movers[mover].shown = shown
 }
 
-/// Puts a figure somewhere for the next frame, in the pose that `ichor.scene.Skeleton.matrices` made of its bones.
-pub fn World.place_figure(mut w: World, figure: u64, to_world: math.Transform, bones: [u32], shown: bool) {
+/// Puts a figure somewhere for the next frame, in the pose that `ichor.scene.Skeleton.matrices` made of its bones. The
+/// camera's own rays miss one that is its `own`, while light and mirrors meet it.
+pub fn World.place_figure(mut w: World, figure: u64, to_world: math.Transform, bones: [u32], shown: bool, own: bool) {
     if !w.figures[figure].shown {
         w.figures[figure].was = [b for b in bones]
         w.figures[figure].stood = to_world
@@ -256,6 +260,7 @@ pub fn World.place_figure(mut w: World, figure: u64, to_world: math.Transform, b
     w.figures[figure].bones = [b for b in bones]
     w.figures[figure].to_world = to_world
     w.figures[figure].shown = shown
+    w.figures[figure].own = own
 }
 
 /// Picks the detail of each figure for a camera at `eye`, and returns what has to be bent.
@@ -274,6 +279,7 @@ pub fn World.settle_figures(mut w: World, eye: math.Vec3, fov_y: f32) -> Bending
         for d in 0..DETAIL_UP_TO.len() {
             if first + d + 1 < end && far_ > DETAIL_UP_TO[d] * (if had <= first + d { 1.1 } else { 1.0 }) { level = first + d + 1 }
         }
+        let own = w.figures[i].own
         w.figures[i].level = level
         for l in first..end {
             let (from_, to) = w.levels[l].movers
@@ -281,6 +287,7 @@ pub fn World.settle_figures(mut w: World, eye: math.Vec3, fov_y: f32) -> Bending
                 w.movers[m].now = to_world
                 w.movers[m].was = stood
                 w.movers[m].shown = shown && l == level
+                w.movers[m].own = own
             }
         }
         if !shown { continue }
@@ -366,7 +373,7 @@ pub fn World.settle(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, tur
         let now: Vec<u32> = Vec.with_capacity(TRANSFORM_WORDS)
         push_transform(mut now, m.now)
         for k in 0..TRANSFORM_WORDS { w.mover_placements[g * PLACEMENT_WORDS + k] = now[k] }
-        w.mover_placements[g * PLACEMENT_WORDS + MASK_WORD] = if m.shown { m.mask } else { 0 }
+        w.mover_placements[g * PLACEMENT_WORDS + MASK_WORD] = if !m.shown { 0 } else if m.own { m.mask << MASK_SELF_SHIFT } else { m.mask }
     }
     let start = turn * w.waiting.size / FRAMES_ON_THEIR_WAY
     let instances = start + words.len() * 4

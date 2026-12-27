@@ -225,7 +225,7 @@ test "a call becomes a command" {
 test "each schema is one that the protocol takes" {
     let ok = try { tools(commands())?.len() } catch { mcp.Error { message, .. } => { std.test.fail_msg(message); 0 } }
     assert ok == commands().len() - NO_TOOLS.len()
-    assert schema_of(named("push")).contains("\"required\":[\"index\"]")
+    assert schema_of(named("person")).contains("\"required\":[\"index\"]")
     assert schema_of(named("press")).contains("\"keys\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"enum\":[\"w\"")
 }
 

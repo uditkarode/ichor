@@ -133,3 +133,10 @@ fn Search.way(s: Search, g: Ground) -> Vec<math.Vec3> {
     }
     out
 }
+
+/// The corners of the way from one place to the open ground nearest to another, or none when there is no way.
+pub fn Ground.way(g: Ground, from: math.Vec3, to: math.Vec3) -> Vec<math.Vec3> {
+    let s = Search.new()
+    s.begin(g.open_near(from), g.open_near(to))
+    if s.run(g, SIDE * SIDE * 8) is .Found { s.way(g) } else { [] }
+}
