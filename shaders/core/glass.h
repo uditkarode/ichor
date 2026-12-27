@@ -69,7 +69,7 @@ float3 sun_in_glass(FRAME, Hit h, Surface s, float3 dir, float width, float alph
     // Normals spread evenly over the pixel and the sun's disk, as a bell curve that is as wide as both.
     float a2 = min(bent * bent / 6.0f + SUN_RADIUS * SUN_RADIUS / 8.0f + sq(alpha), 0.1f);
     float noh = max(dot(s.n, normalize(F.sun_direction - dir)), 1e-3f), cos2 = noh * noh;
-    float d = alpha > 0.0f ? ggx_d(a2, noh) : exp((cos2 - 1.0f) / (cos2 * a2)) / (PI * a2 * cos2 * cos2);
+    float d = mix(exp((cos2 - 1.0f) / (cos2 * a2)) / (PI * a2 * cos2 * cos2), ggx_d(a2, noh), min(sq(alpha) / a2, 1.0f));
     if (d * mirrors < 0.02f || !trace_open(F, offset_origin(s.p, s.ng), sun_sample(F, random2(rng)), 1e6f)) return float3(0.0f);
     // No mirror shows the sun brighter than it is.
     return min(sun_at(F, s.p) * (mirrors * min(d * smith_v(a2, nol, nov) * nol, 1.0f / (PI * sq(SUN_RADIUS)))), float3(brightest(F)));

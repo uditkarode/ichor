@@ -272,7 +272,10 @@ Gloss gloss_of(FRAME, uint at, Pane w, float rough) {
     g.p = w.p;
     float t = length(F.camera_position - g.p);
     g.v = (F.camera_position - g.p) / t;
-    g.alpha = min(sqrt(sq(max(sq(rough), VARNISH_ALPHA)) + sq(0.5f * bent_within(F, w.instance, w.primitive, t * F.pixel_angle))), 0.3f);
+    // Normals that are spread evenly over the pixel, as a bell curve that is as wide.
+    float own = sq(max(sq(rough), VARNISH_ALPHA)), all_ = own + sq(bent_within(F, w.instance, w.primitive, t * F.pixel_angle)) / 6.0f;
+    g.alpha = min(sqrt(all_), 0.3f);
+    g.rough = own / all_;
     if ((w.tag & PANE_COAT) == 0u) {
         g.n = unpack_direction(F.pixels[at].n);
         return g;

@@ -41,8 +41,9 @@ float lamp_reach(float far_) { return max(far_ * 0.998f, far_ - 0.002f); }
 // Whether smooth surfaces aim rays at lamps. By day the lamps that rays meet by chance are too dim to stand out.
 bool aims_at_lamps(FRAME) { return F.lamp_count > 0u && F.state[0].exposure > 0.1f; }
 
-// A place that mirrors, seen from `v`. `alpha` holds its roughness and how far it is bent within the pixel.
-struct Gloss { float3 p, n, v; float alpha; };
+// A place that mirrors, seen from `v`. `alpha` holds its roughness and how far it is bent within the pixel, and `rough` is the
+// share of the first in its square.
+struct Gloss { float3 p, n, v; float alpha, rough; };
 
 // The chance per solid angle that light from `dir` is mirrored to the eye.
 float gloss_towards(Gloss g, float3 dir) {
@@ -50,8 +51,10 @@ float gloss_towards(Gloss g, float3 dir) {
     float3 h = normalize(g.v + dir);
     float a2 = sq(g.alpha), c = saturate(dot(h, g.n)), nov = max(dot(g.n, g.v), 1e-3f);
     float3 off = h - g.n * c;
-    float d = dot(off, off) + c * c * a2;
-    return a2 / (PI * d * d) / (2.0f * (nov + sqrt(a2 + (1.0f - a2) * nov * nov)));
+    float s2 = dot(off, off), c2 = max(c * c, 1e-6f), d = s2 + c2 * a2;
+    // Roughness sends a little light far off, and what is only bent does not.
+    float normals = mix(exp(-s2 / (c2 * a2)) / (PI * a2 * c2 * c2), a2 / (PI * d * d), g.rough);
+    return normals / (2.0f * (nov + sqrt(a2 + (1.0f - a2) * nov * nov)));
 }
 
 // Lamps that look much larger to a mirror than the spot that it blurs a point to are left to the mirror's own ray.
