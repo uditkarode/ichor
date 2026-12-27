@@ -42,7 +42,7 @@ pub struct Settings {
     /// How much rain falls, from 0 to 1 for a cloudburst.
     pub rain: f32 = 0.0
     /// The share of light that spreads into a glow.
-    pub bloom: f32 = 0.02
+    pub bloom: f32 = 0.03
     /// Radiance of a glowing material whose color is one.
     pub emission: f32 = 1.0
     /// From 0 for lamps as they were made to 1 for the light of old street lamps.
@@ -194,6 +194,8 @@ priv struct Store {
     cloud_shadow: ichor.gpu.Texture
     clouds: [ichor.gpu.Texture; 3]
     base: ichor.gpu.Texture
+    /// Light of lamps beyond what the denoiser gets, now and in the last frame.
+    glare: [ichor.gpu.Texture; 2]
     depth: ichor.gpu.Texture
     motion: ichor.gpu.Texture
     normal: ichor.gpu.Texture
@@ -531,6 +533,9 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.texture("base", s.base)
     b.image("base_out", s.base)
     b.read_write("base_both", s.base)
+    b.texture("glare", s.glare[now])
+    b.image("glare_out", s.glare[now])
+    b.texture("glare_before", s.glare[1 - now])
     b.texture("depth", s.depth)
     b.image("depth_out", s.depth)
     b.texture("motion", s.motion)
@@ -715,6 +720,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         cloud_shadow: storage(dev, CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE, .R16F)?
         clouds: [storage(dev, CLOUD_MAP_SIDE, CLOUD_MAP_SIDE, .RGBA16F)?, storage(dev, CLOUD_MAP_SIDE, CLOUD_MAP_SIDE, .RGBA16F)?, storage(dev, CLOUD_MAP_SIDE, CLOUD_MAP_SIDE, .RGBA16F)?]
         base: storage(dev, width, height, .RGBA16F)?
+        glare: [storage(dev, width, height, .RGBA16F)?, storage(dev, width, height, .RGBA16F)?]
         depth: storage(dev, width, height, .R32F)?
         motion: storage(dev, width, height, .RG16F)?
         normal: storage(dev, width, height, .RGBA16F)?
@@ -781,6 +787,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
 /// Makes the pictures of the traced size again at another size. The buffers stay, so it must be no larger than the first one.
 priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, own: bool, width: u32, height: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     s.base = again(dev, s.base, width, height)?
+    s.glare = [again(dev, s.glare[0], width, height)?, again(dev, s.glare[1], width, height)?]
     s.depth = again(dev, s.depth, width, height)?
     s.motion = again(dev, s.motion, width, height)?
     s.normal = again(dev, s.normal, width, height)?
@@ -1164,13 +1171,14 @@ priv fn Renderer.open_lens(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     r.run(w, "lens", groups)
 }
 
-/// Spreads bright light over ever smaller pictures and back, measures the light, and makes the picture.
-priv fn Renderer.finish_picture(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+/// Spreads bright light over ever smaller pictures and back, measures the light, and makes the picture. With `glare`, some of
+/// the light of lamps is in a picture of its own.
+priv fn Renderer.finish_picture(mut r: Renderer, w: Work, glare: bool) needs { ichor.gpu.Gpu } {
     if r.look.has_lens() { r.open_lens(w) }
     let groups: Vec<Vec<Task>> = []
     for i in 0..BLOOM_LEVELS {
         let t = r.store.bloom[i.to_u64()]
-        groups.push([task_with("bloom_down", i, t.width, t.height)])
+        groups.push([Task { name: "bloom_down", push: [i, if i == 0 && glare { 1 } else { 0 }, 0, 0], over: .Threads { width: t.width, height: t.height } }])
     }
     for k in 1..BLOOM_LEVELS {
         let i = BLOOM_LEVELS - 1 - k
@@ -1292,7 +1300,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         r.step(w, "steady_picture", r.settings.width, r.settings.height)
     } }
     if r.averaging { r.step_with(w, "add_input", [if r.averaging_clean { 1 } else { 0 }, 0, 0, 0], r.settings.width, r.settings.height) }
-    r.finish_picture(w)
+    r.finish_picture(w, true)
     r.paired = false
     if between { r.make_up_between(w, seconds) }
     r.latest = (r.frame % 2).to_u64()
@@ -1535,7 +1543,7 @@ pub fn Renderer.develop(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.g
     r.step(w, "primary", r.input_width, r.input_height)
     if r.look.rain > 0.0 { r.run(w, "light_rain", [[light_rain(rain_begins)]]) }
     r.step(w, "reference_resolve", r.settings.width, r.settings.height)
-    r.finish_picture(w)
+    r.finish_picture(w, false)
     let _ = r.finish(w)?
     r.reset = reset
 }
