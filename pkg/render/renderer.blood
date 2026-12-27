@@ -51,7 +51,7 @@ priv const KERNELS: [str; 33] = [
     "find_fog", "smooth_fog", "cover_fog", "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "show_view", "add_input",
 ]
 
-priv const RING: u64 = 3
+priv const RING: u64 = FRAMES_ON_THEIR_WAY
 priv const BLOCK_BYTES: u64 = 4096
 priv const EXPOSURE_BINS: u32 = 128
 /// Has to be a power of two.
@@ -102,7 +102,10 @@ priv struct Store {
     exposure: ichor.gpu.Texture
     accumulated: ichor.gpu.Texture
     linear: ichor.gpu.Texture
-    display: ichor.gpu.Texture
+    /// The pictures of the last frames, by whether their number is odd.
+    display: [ichor.gpu.Texture; 2]
+    /// The made-up picture between those two.
+    between: ichor.gpu.Texture
     state: ichor.gpu.Buffer
     histogram: ichor.gpu.Buffer
     pixels: [ichor.gpu.Buffer; 2]
@@ -156,6 +159,7 @@ pub struct Renderer {
     priv shaders: str
     priv store: Store
     priv denoiser: ichor.gpu.Denoiser
+    priv interpolator: ichor.gpu.Interpolator
     priv blocks: ichor.gpu.Buffer
     priv readback: ichor.gpu.Buffer
     priv camera_before: Camera
@@ -168,6 +172,20 @@ pub struct Renderer {
     priv reset: bool
     /// Whether frames add up in the view "average".
     pub averaging: bool
+    /// Whether each frame also makes up the picture between itself and the one before.
+    pub double: bool
+    /// Milliseconds of the graphics card for the last frame that it finished.
+    pub gpu_ms: f64
+    /// When that was, on the graphics card's clock.
+    priv ended: f64
+    /// Frames that the graphics card has not finished yet, or that no one asked about.
+    priv flying: Vec<ichor.gpu.Cmd>
+    /// The number of the frame that the picture is from, unless something else was put in its place.
+    priv pictured: Option<u32>
+    /// Which of the store's pictures is the latest.
+    priv latest: u64
+    /// Whether the picture between the last two is there.
+    priv paired: bool
     /// Numbers to try things out with: `F.tune0` and on in the shaders.
     pub tune: [f32; 4]
 }
@@ -289,7 +307,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.read_write("accumulated", s.accumulated)
     b.texture("linear", s.linear)
     b.image("linear_out", s.linear)
-    b.image("display_out", s.display)
+    b.image("display_out", s.display[now])
 
     b.float3("camera_position", m.camera.eye)
     b.float3("camera_forward", forward)
@@ -370,7 +388,8 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32)
         bloom_handles: upload(dev, bloom_handles)?
         accumulated: storage(dev, set.width, set.height, .RGBA32F)?
         linear: storage(dev, set.width, set.height, .RGBA16F)?
-        display: storage(dev, set.width, set.height, .BGRA8)?
+        display: [storage(dev, set.width, set.height, .BGRA8)?, storage(dev, set.width, set.height, .BGRA8)?]
+        between: storage(dev, set.width, set.height, .BGRA8)?
         state: ichor.gpu.Gpu.new_buffer(dev, 256, .Shared)?
         histogram: ichor.gpu.Gpu.new_buffer(dev, EXPOSURE_BINS.to_u64() * 4, .Shared)?
         pixels: [ichor.gpu.Gpu.new_buffer(dev, n * PIXEL_BYTES, .Private)?, ichor.gpu.Gpu.new_buffer(dev, n * PIXEL_BYTES, .Private)?]
@@ -420,6 +439,14 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         kernels: load_kernels(dev, shaders, b.declaration())?
         shaders: shaders.clone()
         denoiser: ichor.gpu.Gpu.new_denoiser(dev, ichor.gpu.DenoiserDesc { input_width: width, input_height: height, output_width: settings.width, output_height: settings.height })?
+        interpolator: ichor.gpu.Interpolator {}
+        double: false
+        gpu_ms: 0.0
+        ended: 0.0
+        flying: []
+        pictured: .None
+        latest: 0
+        paired: false
         blocks: ichor.gpu.Gpu.new_buffer(dev, RING * BLOCK_BYTES, .Shared)?
         readback: ichor.gpu.Gpu.new_buffer(dev, settings.width.to_u64() * settings.height.to_u64() * 16, .Shared)?
         camera_before: camera
@@ -442,7 +469,22 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
 /// A frame that is being written down for the graphics card.
 priv struct Work { cmd: ichor.gpu.Cmd, block: u64 }
 
-priv fn Renderer.start(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.Gpu } {
+/// Waits until at most `left` frames are still on their way.
+priv fn Renderer.land(mut r: Renderer, left: u64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    while r.flying.len() > left {
+        let cmd = r.flying[0]
+        r.flying = [r.flying[i] for i in 1..r.flying.len()]
+        ichor.gpu.Gpu.wait(cmd)?
+        // Frames overlap while the later one waits for the earlier one.
+        let (begin, end) = ichor.gpu.Gpu.gpu_span(cmd)
+        r.gpu_ms = (end - std.f64.max(begin, r.ended)) * 1000.0
+        r.ended = end
+        ichor.gpu.Gpu.release(cmd)
+    }
+}
+
+priv fn Renderer.start(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    r.land(FRAMES_ON_THEIR_WAY - 2)?
     let b = Block.new(false)
     let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, reset: r.reset, relight: r.relight, seconds, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune }
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, m)
@@ -478,19 +520,23 @@ priv fn Renderer.step_list(mut r: Renderer, w: Work, name: str, list: u32) needs
     r.steps.push(name.clone())
 }
 
-/// Sends the frame off, waits for it, and returns its milliseconds.
-priv fn Renderer.finish(mut r: Renderer, w: Work) -> f64 needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+/// Sends the frame off without a wait.
+priv fn Renderer.send(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     ichor.gpu.Gpu.commit(w.cmd)
-    ichor.gpu.Gpu.wait(w.cmd)?
-    let ms = ichor.gpu.Gpu.gpu_ms(w.cmd)
-    ichor.gpu.Gpu.release(w.cmd)
+    r.flying.push(w.cmd)
     r.camera_before = r.camera
     r.frame += 1
-    ms
+}
+
+/// Sends the frame off, waits for it, and returns its milliseconds.
+priv fn Renderer.finish(mut r: Renderer, w: Work) -> f64 needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    r.send(w)
+    r.land(0)?
+    r.gpu_ms
 }
 
 priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    let w = r.start(0.0)
+    let w = r.start(0.0)?
     ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel)
     r.step(w, "clear_words", CACHE_CELLS * 8, 1)
     if r.world.light_count > 0 { r.step(w, "build_lights", r.world.light_count, 1) }
@@ -506,7 +552,9 @@ priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ic
     ichor.gpu.Gpu.end_pass(pass, r.dev)
     let _ = r.finish(w)?
     r.world.weigh_lights()
-    r.world.settle()
+    let after = r.start(0.0)?
+    r.world.settle(after.cmd, r.dev, after.block / BLOCK_BYTES)
+    let _ = r.finish(after)?
 }
 
 priv fn Renderer.draw_sky(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
@@ -560,13 +608,24 @@ priv fn Renderer.finish_picture(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu 
 
 /// Draws the next frame, `seconds` after the last one. Returns the milliseconds that the graphics card worked.
 pub fn Renderer.draw(mut r: Renderer, seconds: f32) -> f64 needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let w = r.write_down(seconds)?
+    r.finish(w)?
+}
+
+/// Like `draw`, but returns while the graphics card is still at work, and waits when it is more than a frame behind.
+pub fn Renderer.draw_ahead(mut r: Renderer, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let w = r.write_down(seconds)?
+    r.send(w)
+}
+
+priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let width = r.input_width
     let height = r.input_height
     r.steady = if r.reset || light_differs(r.look, r.look_before) { 0 } else { std.num.min(r.steady + 1, CACHE_LONGEST) }
     r.relight = light_jumps(r.look, r.look_before)
     r.look_before = r.look
-    r.world.settle()
-    let w = r.start(seconds)
+    let w = r.start(seconds)?
+    r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
     if r.world.mover_count > 0 { ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel) }
     if r.sky_is_old() { r.draw_sky(w) }
     r.step(w, "prepare", 1, 1)
@@ -588,10 +647,48 @@ pub fn Renderer.draw(mut r: Renderer, seconds: f32) -> f64 needs { ichor.gpu.Gpu
     if r.tune[3] != 1.0 { r.denoise(w) }
     if r.averaging { r.step(w, "add_input", r.settings.width, r.settings.height) }
     r.finish_picture(w)
-    let ms = r.finish(w)?
+    r.paired = false
+    if r.double { r.make_up_between(w, seconds)? }
+    r.latest = (r.frame % 2).to_u64()
+    r.pictured = .Some(r.frame)
     r.reset = false
     if r.averaging { r.samples += 1 }
-    ms
+    w
+}
+
+/// Makes up the picture halfway between this frame and the last.
+priv fn Renderer.make_up_between(mut r: Renderer, w: Work, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let begins = r.interpolator.raw == 0
+    if begins {
+        r.interpolator = ichor.gpu.Gpu.new_interpolator(r.dev, ichor.gpu.InterpolatorDesc {
+            denoiser: r.denoiser
+            color: .BGRA8
+            input_width: r.input_width
+            input_height: r.input_height
+            output_width: r.settings.width
+            output_height: r.settings.height
+        })?
+    }
+    let follows = match r.pictured { .Some(n) => n + 1 == r.frame, .None => false }
+    let now = (r.frame % 2).to_u64()
+    let (jx, jy) = jitter(r.frame)
+    ichor.gpu.Gpu.interpolate(w.cmd, r.dev, r.interpolator, ichor.gpu.InterpolateFrame {
+        color: r.store.display[now]
+        color_before: r.store.display[1 - now]
+        depth: r.store.depth
+        motion: r.store.motion
+        output: r.store.between
+        jitter_x: -jx
+        jitter_y: -jy
+        width: r.input_width
+        height: r.input_height
+        near: NEAR
+        fov_y: r.camera.fov_y
+        aspect: r.settings.width.to_f32() / r.settings.height.to_f32()
+        seconds
+        reset: begins || !follows || r.reset
+    })
+    r.paired = follows && !begins && !r.reset
 }
 
 priv fn Renderer.denoise(r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
@@ -637,7 +734,7 @@ pub fn Renderer.forget(mut r: Renderer) {
 
 /// Adds one sample for each pixel to the reference image. Returns the milliseconds it took.
 pub fn Renderer.reference_frame(mut r: Renderer) -> f64 needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    let w = r.start(0.0)
+    let w = r.start(0.0)?
     if r.sky_is_old() { r.draw_sky(w) }
     r.step(w, "prepare", 1, 1)
     r.step(w, "reference", r.settings.width, r.settings.height)
@@ -650,11 +747,19 @@ pub fn Renderer.reference_frame(mut r: Renderer) -> f64 needs { ichor.gpu.Gpu } 
 pub fn Renderer.develop(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let reset = r.reset
     r.reset = true
-    let w = r.start(0.0)
+    let w = r.start(0.0)?
+    r.replace_picture()
     r.step(w, "reference_resolve", r.settings.width, r.settings.height)
     r.finish_picture(w)
     let _ = r.finish(w)?
     r.reset = reset
+}
+
+/// Says that this frame puts something else in the place of the picture.
+priv fn Renderer.replace_picture(mut r: Renderer) {
+    r.latest = (r.frame % 2).to_u64()
+    r.pictured = .None
+    r.paired = false
 }
 
 /// Something that a picture is made of, to look at in its place. In the order of `shaders/passes/post.h`.
@@ -662,10 +767,12 @@ pub const VIEWS: [str; 10] = ["input", "depth", "normal", "diffuse", "specular",
 
 /// Puts the view of that name in the place of the picture, until the next frame.
 pub fn Renderer.show(mut r: Renderer, view_: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    r.land(0)?
     // The views belong to the frame that was drawn last.
     r.frame -= 1
     let before = r.camera_before
-    let w = r.start(0.0)
+    let w = r.start(0.0)?
+    r.replace_picture()
     let push: [u32; 4] = [view_, 0, 0, 0]
     r.step_with(w, "show_view", push, r.settings.width, r.settings.height)
     let _ = r.finish(w)?
@@ -696,9 +803,18 @@ pub fn Renderer.exposure(r: Renderer) -> f32 needs { ichor.gpu.Gpu } {
 }
 
 /// The picture as it is now: one word for each pixel, red in the lowest byte.
-pub fn Renderer.picture(mut r: Renderer) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+pub fn Renderer.picture(mut r: Renderer) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } { r.pixels_of(r.store.display[r.latest])? }
+
+/// Whether the picture between the last two is there.
+pub fn Renderer.has_between(r: Renderer) -> bool { r.paired }
+
+/// The made-up picture before the last one, when the last frames were drawn with `double`.
+pub fn Renderer.picture_between(mut r: Renderer) -> Option<Vec<u32>> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } { if r.paired { .Some(r.pixels_of(r.store.between)?) } else { .None } }
+
+priv fn Renderer.pixels_of(mut r: Renderer, t: ichor.gpu.Texture) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    r.land(0)?
     let cmd = ichor.gpu.Gpu.begin(r.dev)
-    ichor.gpu.Gpu.copy_texture_to_buffer(cmd, r.dev, r.store.display, r.readback)
+    ichor.gpu.Gpu.copy_texture_to_buffer(cmd, r.dev, t, r.readback)
     ichor.gpu.Gpu.commit(cmd)
     ichor.gpu.Gpu.wait(cmd)?
     ichor.gpu.Gpu.release(cmd)
@@ -709,4 +825,12 @@ pub fn Renderer.picture(mut r: Renderer) -> Vec<u32> needs { ichor.gpu.Gpu } fai
 }
 
 /// Shows the picture in a window.
-pub fn Renderer.present(r: Renderer, w: ichor.gpu.Window) needs { ichor.gpu.Screen } { ichor.gpu.Screen.present(r.dev, w, r.store.display) }
+pub fn Renderer.present(r: Renderer, w: ichor.gpu.Window) needs { ichor.gpu.Screen } { ichor.gpu.Screen.present(r.dev, w, r.store.display[r.latest], 0.0) }
+
+/// Shows a frame that was just drawn, after the made-up picture before it when there is one. Each of the two stays for
+/// `hold` seconds or longer. Returns how many pictures that made.
+pub fn Renderer.present_frame(r: Renderer, w: ichor.gpu.Window, hold: f64) -> u64 needs { ichor.gpu.Screen } {
+    if r.paired { ichor.gpu.Screen.present(r.dev, w, r.store.between, hold) }
+    ichor.gpu.Screen.present(r.dev, w, r.store.display[r.latest], if r.paired { hold } else { 0.0 })
+    if r.paired { 2 } else { 1 }
+}

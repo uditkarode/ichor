@@ -19,7 +19,13 @@ pub struct Session {
     priv last_shot: Vec<u32> = []
     priv shots: u64 = 0
     priv dice: u32 = 1
+    /// Whether a picture is made up between every two drawn ones.
+    pub double: bool = false
+    /// Pictures that a window has shown.
+    pub shown: u64 = 0
     priv gpu_ms: f64 = 0.0
+    /// Milliseconds of the graphics card, averaged over the last frames.
+    priv load: f64 = 0.0
     priv frames: u64 = 0
 }
 
@@ -45,10 +51,10 @@ pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Moti
 }
 
 /// What `set` and `list` can name.
-const FIELDS: [str; 27] = [
+const FIELDS: [str; 28] = [
     "eye.x", "eye.y", "eye.z", "yaw", "pitch", "fov",
     "sun.height", "sun.heading", "sun.strength", "haze", "night", "lamps", "warmth", "fog", "wet", "bloom",
-    "exposure", "exposure.fixed", "contrast", "saturation", "local", "speed", "tune0", "tune1", "tune2", "tune3", "average",
+    "exposure", "exposure.fixed", "contrast", "saturation", "local", "speed", "tune0", "tune1", "tune2", "tune3", "average", "double",
 ]
 
 priv fn Session.get(s: Session, name: str) -> Option<f32> {
@@ -77,6 +83,7 @@ priv fn Session.get(s: Session, name: str) -> Option<f32> {
         "saturation" => .Some(l.saturation)
         "local" => .Some(l.local)
         "speed" => .Some(s.r.speed)
+        "double" => .Some(if s.double { 1.0 } else { 0.0 })
         "tune0" => .Some(s.r.tune[0])
         "tune1" => .Some(s.r.tune[1])
         "tune2" => .Some(s.r.tune[2])
@@ -114,6 +121,7 @@ priv fn Session.put(mut s: Session, name: str, v: f32) {
         "tune1" => { s.r.tune[1] = v }
         "tune2" => { s.r.tune[2] = v }
         "tune3" => { s.r.tune[3] = v }
+        "double" => { s.double = v != 0.0 }
         "average" => { s.r.averaging = v != 0.0; s.r.samples = 0 }
         _ => {}
     }
@@ -147,6 +155,24 @@ priv fn Session.is_down(s: Session, key: str) -> bool {
 
 /// Moves the world on by `seconds` and draws it.
 pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+    s.live(seconds)?
+    s.r.double = s.double
+    s.gpu_ms = s.r.draw(seconds)?
+    s.load = s.gpu_ms
+}
+
+/// Like `advance`, for a window whose screen shows `rate` pictures a second: it does not wait for the graphics card.
+pub fn Session.flow(mut s: Session, seconds: f32, rate: f64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+    s.live(seconds)?
+    // Where drawn frames alone come about as fast as the screen shows them, made-up ones would only take their place.
+    let refresh = 1000.0 / rate
+    s.r.double = s.double && s.load > refresh * (if s.r.double { 1.1 } else { 1.2 })
+    s.r.draw_ahead(seconds)?
+    s.gpu_ms = s.r.gpu_ms
+    s.load += (s.gpu_ms - s.load) * 0.1
+}
+
+priv fn Session.live(mut s: Session, seconds: f32) fails { ichor.motion.MotionError } {
     let ahead: f32 = (if s.is_down("w") { 1.0 } else { 0.0 }) - (if s.is_down("s") { 1.0 } else { 0.0 })
     let side: f32 = (if s.is_down("d") { 1.0 } else { 0.0 }) - (if s.is_down("a") { 1.0 } else { 0.0 })
     let up: f32 = (if s.is_down("e") { 1.0 } else { 0.0 }) - (if s.is_down("q") { 1.0 } else { 0.0 })
@@ -159,7 +185,6 @@ pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fai
     s.held.retain({ h => h.until > now })
     s.motion.step(seconds)?
     for p in s.motion.places()? { s.r.world.place(p.mover, p.to_world, p.shown) }
-    s.gpu_ms = s.r.draw(seconds)?
     s.frames += 1
 }
 
@@ -269,6 +294,8 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             j.field_u64("traced_height", s.r.input_height.to_u64())
             j.field_u64("triangles", s.r.world.triangles)
             j.field_u64("lamps", s.r.world.light_count.to_u64())
+            j.field_bool("doubles", s.r.double)
+            j.field_u64("shown", s.shown)
         }
         "list" => for f in FIELDS { if s.get(f) is .Some(v) { j.field_f64(f, round_to(v.to_f64(), 100000.0)) } }
         "set" => {
@@ -380,11 +407,18 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             s.put_state(mut j)
         }
         "shot" => {
-            w.only(["out", "view", "frames"])?
+            w.only(["out", "view", "frames", "between"])?
             let n = w.number("frames", 0.0)?.to_u64()
+            let between = w.number("between", 0.0)? != 0.0
+            let double = s.double
+            if between {
+                s.double = true
+                if !s.r.has_between() { n = std.num.max(n, 2) }
+            }
             for _ in 0..n { s.advance(1.0 / 60.0)? }
             if s.frames == 0 { s.advance(1.0 / 60.0)? }
-            s.shot(w.text("out"), w.text("view"), mut j)?
+            s.double = double
+            s.shot(w.text("out"), w.text("view"), between, mut j)?
         }
         "shots" => s.shots_at_random(w, mut j)?
         "compare" => s.compare(w, mut j)?
@@ -419,7 +453,7 @@ const HELP: [str; 22] = [
     "step frames=1 seconds=0.0167: draws frames one by one",
     "play: time runs by itself, also without a window",
     "pause",
-    "shot out=file.png view=name frames=n: saves the picture as it is now, or after n more frames",
+    "shot out=file.png view=name frames=n: saves the picture as it is now, or after n more frames. between=1 saves the one that is made up before the last frame",
     "shots count=4 within=2 out=folder: pictures at random moments of the next seconds",
     "compare samples=200 frames=64 what=picture|input out=file.png: the difference to a slow exact image",
     "bench frames=60: milliseconds of each step",
@@ -478,7 +512,7 @@ priv fn distance(a: u32, b: u32) -> u64 {
     sum.to_u64()
 }
 
-priv fn Session.shot(mut s: Session, out: Option<str>, view_: Option<str>, mut j: std.json.Writer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
+priv fn Session.shot(mut s: Session, out: Option<str>, view_: Option<str>, between: bool, mut j: std.json.Writer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
     s.shots += 1
     let path = out ?? "out/shot-${s.shots}.png"
     if view_ is .Some(v) {
@@ -489,7 +523,8 @@ priv fn Session.shot(mut s: Session, out: Option<str>, view_: Option<str>, mut j
             s.r.show(i)?
         }
     }
-    let p = s.r.picture()?
+    let made: Option<Vec<u32>> = if between { s.r.picture_between()? } else { .None }
+    let p = made ?? s.r.picture()?
     save_png(path, s.r.settings.width, s.r.settings.height, p)?
     j.field_str("path", path)
     s.put_state(mut j)
@@ -516,7 +551,7 @@ priv fn Session.shots_at_random(mut s: Session, w: Words, mut j: std.json.Writer
         if s.random() * (frames - f).to_f32() < left.to_f32() {
             left -= 1
             j.begin_object()
-            s.shot(.Some(std.path.join(folder, "frame-${s.frames}.png")), .None, mut j)?
+            s.shot(.Some(std.path.join(folder, "frame-${s.frames}.png")), .None, false, mut j)?
             j.end_object()
         }
     }

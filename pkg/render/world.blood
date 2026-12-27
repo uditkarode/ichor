@@ -28,6 +28,11 @@ pub struct World {
     pub mover_count: u32
     /// Where movers were in the last frame.
     pub before: ichor.gpu.Buffer
+    /// What frames on their way are still to copy to `before`, `instances` and `placements`, one part for each.
+    priv waiting: ichor.gpu.Buffer
+    /// The movers' words in `instances` and `placements`.
+    priv mover_instances: Vec<u32>
+    priv mover_placements: Vec<u32>
     priv movers: Vec<Mover>
     /// The first structure in `accel` that belongs to a mover.
     priv first_group: u64
@@ -43,6 +48,12 @@ priv const INSTANCE_WORDS: u64 = 16
 priv const LIGHT_WORDS: u64 = 16
 priv const TRANSFORM_WORDS: u64 = 12
 priv const PLACEMENT_WORDS: u64 = 16
+/// The word of a placement that holds the mask.
+priv const MASK_WORD: u64 = 13
+/// What `World.settle` copies for each mover.
+priv const MOVER_WORDS: u64 = TRANSFORM_WORDS + INSTANCE_WORDS + PLACEMENT_WORDS
+/// One more than the frames that the graphics card can still work on while the next one is written down.
+priv const FRAMES_ON_THEIR_WAY: u64 = 3
 priv const NO_LIGHT: u32 = 0xffff_ffff
 /// Set on a group whose triangles rays may pass.
 priv const HAS_HOLES: u32 = 0x8000_0000
@@ -161,22 +172,34 @@ pub fn World.place(mut w: World, mover: u64, to_world: math.Transform, shown: bo
     w.movers[mover].shown = shown
 }
 
-/// Hands the movers' places to the graphics card. Call it once before each frame.
-pub fn World.settle(mut w: World) needs { ichor.gpu.Gpu } {
-    if w.movers.len() == 0 { return }
-    let before: Vec<u32> = Vec.with_capacity(w.movers.len() * TRANSFORM_WORDS)
-    for i in 0..w.movers.len() {
+/// Hands the movers' places to the graphics card, as the first thing that a frame does. Frames that are on their way at
+/// the same time need different values of `turn`, which goes from 0 to `FRAMES_ON_THEIR_WAY`.
+pub fn World.settle(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, turn: u64) needs { ichor.gpu.Gpu } {
+    let n = w.movers.len()
+    if n == 0 { return }
+    let words: Vec<u32> = Vec.with_capacity(n * MOVER_WORDS)
+    for i in 0..n {
         let m = w.movers[i]
-        push_transform(mut before, m.was)
+        push_transform(mut words, m.was)
         let now: Vec<u32> = Vec.with_capacity(TRANSFORM_WORDS)
         push_transform(mut now, m.now)
-        ichor.gpu.Gpu.write(w.instances, (w.first_mover.to_u64() + i) * INSTANCE_WORDS * 4, now)
-        let at = (w.first_group + i) * PLACEMENT_WORDS * 4
-        ichor.gpu.Gpu.write(w.placements, at, now)
-        ichor.gpu.Gpu.write(w.placements, at + 52, [if m.shown { m.mask } else { 0 }])
+        for k in 0..TRANSFORM_WORDS {
+            w.mover_instances[i * INSTANCE_WORDS + k] = now[k]
+            w.mover_placements[i * PLACEMENT_WORDS + k] = now[k]
+        }
+        w.mover_placements[i * PLACEMENT_WORDS + MASK_WORD] = if m.shown { m.mask } else { 0 }
         w.movers[i].was = m.now
     }
-    ichor.gpu.Gpu.write(w.before, 0, before)
+    let start = turn * n * MOVER_WORDS * 4
+    let sizes: [u64; 3] = [n * TRANSFORM_WORDS * 4, n * INSTANCE_WORDS * 4, n * PLACEMENT_WORDS * 4]
+    ichor.gpu.Gpu.write(w.waiting, start, words)
+    ichor.gpu.Gpu.write(w.waiting, start + sizes[0], w.mover_instances)
+    ichor.gpu.Gpu.write(w.waiting, start + sizes[0] + sizes[1], w.mover_placements)
+    ichor.gpu.Gpu.copy_buffers(cmd, dev, [
+        ichor.gpu.BufferCopy { from_: w.waiting, from_at: start, to: w.before, to_at: 0, size: sizes[0] }
+        ichor.gpu.BufferCopy { from_: w.waiting, from_at: start + sizes[0], to: w.instances, to_at: w.first_mover.to_u64() * INSTANCE_WORDS * 4, size: sizes[1] }
+        ichor.gpu.BufferCopy { from_: w.waiting, from_at: start + sizes[0] + sizes[1], to: w.placements, to_at: w.first_group * PLACEMENT_WORDS * 4, size: sizes[2] }
+    ])
 }
 
 pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limit: u32, shaders: str) -> World needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed, ichor.scene.BadFile } {
@@ -293,6 +316,8 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         push_placement(mut placements, math.Transform.IDENTITY, kinds[g].mask(), g.to_u32())
     }
     for i in 0..movers.len() { push_placement(mut placements, movers[i].now, movers[i].mask, mover_part[i]) }
+    let mover_instances: Vec<u32> = [instances[i] for i in first_mover * INSTANCE_WORDS..instances.len()]
+    let mover_placements: Vec<u32> = [placements[i] for i in first_group * PLACEMENT_WORDS..placements.len()]
     let light_count = (refs.len() / 2).to_u32()
     if refs.len() == 0 { refs.push(0) }
     let placed = upload(dev, placements)?
@@ -318,6 +343,9 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         first_mover: first_mover.to_u32()
         mover_count: movers.len().to_u32()
         before: ichor.gpu.Gpu.new_buffer(dev, std.num.max(movers.len(), 1) * TRANSFORM_WORDS * 4, .Shared)?
+        waiting: ichor.gpu.Gpu.new_buffer(dev, std.num.max(movers.len(), 1) * MOVER_WORDS * 4 * FRAMES_ON_THEIR_WAY, .Shared)?
+        mover_instances
+        mover_placements
         movers
         first_group
         texture_list: list

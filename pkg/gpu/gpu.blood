@@ -59,6 +59,7 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
 @derive(Copy, Eq) pub struct Cmd { pub raw: u64 = 0, pub pool: u64 = 0 }
 @derive(Copy, Eq) pub struct Pass { pub raw: u64 }
 @derive(Copy, Eq) pub struct Denoiser { pub raw: u64 = 0 }
+@derive(Copy, Eq) pub struct Interpolator { pub raw: u64 = 0 }
 
 pub struct Info {
     pub name: str
@@ -120,6 +121,38 @@ pub struct Info {
     pub reset: bool
 }
 
+@derive(Copy) pub struct InterpolatorDesc {
+    pub denoiser: Denoiser
+    pub color: Format
+    pub input_width: u32
+    pub input_height: u32
+    pub output_width: u32
+    pub output_height: u32
+}
+
+/// Two finished pictures, one frame apart, to make up the one between them. `depth` and `motion` are those that the
+/// denoiser had for `color`.
+pub struct InterpolateFrame {
+    pub color: Texture
+    pub color_before: Texture
+    pub depth: Texture
+    pub motion: Texture
+    pub output: Texture
+    pub jitter_x: f32
+    pub jitter_y: f32
+    pub width: u32
+    pub height: u32
+    pub near: f32
+    /// Radians.
+    pub fov_y: f32
+    pub aspect: f32
+    /// Between the two pictures.
+    pub seconds: f32
+    pub reset: bool
+}
+
+@derive(Copy) pub struct BufferCopy { pub from_: Buffer, pub from_at: u64, pub to: Buffer, pub to_at: u64, pub size: u64 }
+
 @derive(Show) pub struct GpuError { pub what: str }
 
 pub const TIMER_SLOTS: u64 = 64
@@ -148,7 +181,7 @@ pub service Gpu {
     fn new_scene_accel(dev: Device, meshes: [Accel], instances: Buffer, count: u32) -> Accel fails { GpuError }
     fn build_scene(cmd: Cmd, dev: Device, scene: Accel)
 
-    /// Commands end in the order opposite to the one they began in.
+    /// A command is open from here until `commit`, and only one can be open at a time.
     fn begin(dev: Device) -> Cmd
     /// Work inside a pass runs in order. `timer` measures the pass when it is below `TIMER_SLOTS / 2`.
     fn begin_pass(cmd: Cmd, dev: Device, label: str, timer: u64) -> Pass
@@ -156,10 +189,14 @@ pub service Gpu {
     /// Runs groups of 64 threads. Their number is the word at `args_at`, which is followed by two ones.
     fn dispatch_indirect(pass: Pass, pipeline: Pipeline, frame: Buffer, frame_at: u64, push: [u32], args: Buffer, args_at: u64)
     fn copy_texture_to_buffer(cmd: Cmd, dev: Device, t: Texture, b: Buffer)
+    /// Copies when the command runs, so that frames that are still being drawn keep what they had.
+    fn copy_buffers(cmd: Cmd, dev: Device, copies: [BufferCopy])
     fn end_pass(pass: Pass, dev: Device)
+    /// Sends the command off. Several can be on their way.
     fn commit(cmd: Cmd)
     fn wait(cmd: Cmd) fails { GpuError }
-    fn gpu_ms(cmd: Cmd) -> f64
+    /// When the graphics card began and ended a command that is done, in seconds.
+    fn gpu_span(cmd: Cmd) -> (f64, f64)
     /// Milliseconds for each timer of the last finished frame.
     fn timers_ms(dev: Device, count: u64) -> Vec<f64>
     fn release(cmd: Cmd)
@@ -167,4 +204,9 @@ pub service Gpu {
     fn new_denoiser(dev: Device, desc: DenoiserDesc) -> Denoiser fails { GpuError }
     fn denoise(cmd: Cmd, dev: Device, d: Denoiser, frame: DenoiseFrame)
     fn free_denoiser(d: Denoiser)
+
+    /// Makes up frames between drawn ones.
+    fn new_interpolator(dev: Device, desc: InterpolatorDesc) -> Interpolator fails { GpuError }
+    fn interpolate(cmd: Cmd, dev: Device, i: Interpolator, frame: InterpolateFrame)
+    fn free_interpolator(i: Interpolator)
 }

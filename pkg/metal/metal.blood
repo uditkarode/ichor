@@ -17,6 +17,9 @@ priv const ACCEL_REFIT: u64 = 1
 priv const INDEX_UINT32: u64 = 1
 priv const MSL_3_2: u64 = 196610
 priv const MATH_RELAXED: i64 = 1
+priv const RADIANS: f32 = 0.017453292519943295
+/// The projection has no far plane. MetalFX asks for one.
+priv const FAR: f32 = 10000.0
 /// Scratch memory for the meshes that are built together.
 priv const BUILD_BATCH_BYTES: u64 = 134217728
 
@@ -336,23 +339,36 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         Mtl.end(e)
     }
 
+    fn copy_buffers(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, copies: [ichor.gpu.BufferCopy]) {
+        let e = Mtl.blit_encoder(obj(cmd.raw))
+        Mtl.wait_fence(e, obj(dev.fence))
+        for c in copies { Mtl.copy_buffer(e, obj(c.from_.raw), c.from_at, obj(c.to.raw), c.to_at, c.size) }
+        Mtl.update_fence(e, obj(dev.fence))
+        Mtl.end(e)
+    }
+
     fn end_pass(pass: ichor.gpu.Pass, dev: ichor.gpu.Device) {
         Mtl.update_fence(obj(pass.raw), obj(dev.fence))
         Mtl.end(obj(pass.raw))
     }
 
-    fn commit(cmd: ichor.gpu.Cmd) { Mtl.commit(obj(cmd.raw)) }
+    fn commit(cmd: ichor.gpu.Cmd) {
+        Mtl.commit(obj(cmd.raw))
+        Mtl.pool_pop(cmd.pool)
+    }
 
     fn wait(cmd: ichor.gpu.Cmd) fails { ichor.gpu.GpuError } {
         Mtl.wait(obj(cmd.raw))
         if Mtl.command_error(obj(cmd.raw)) is .Some(e) { fail ichor.gpu.GpuError { what: "the graphics card stopped: ${words_of(Mtl.describe(e))}" } }
     }
 
-    fn gpu_ms(cmd: ichor.gpu.Cmd) -> f64 { (Mtl.gpu_end(obj(cmd.raw)) - Mtl.gpu_start(obj(cmd.raw))) * 1000.0 }
+    fn gpu_span(cmd: ichor.gpu.Cmd) -> (f64, f64) { (Mtl.gpu_start(obj(cmd.raw)), Mtl.gpu_end(obj(cmd.raw))) }
 
     fn timers_ms(dev: ichor.gpu.Device, count: u64) -> Vec<f64> {
         let out: Vec<f64> = std.Vec.filled(count, 0.0f64)
         if dev.timers == 0 { return out }
+        let pool = Mtl.pool_push()
+        defer Mtl.pool_pop(pool)
         let .Some(data) = Mtl.resolve_counters(obj(dev.timers), move Range { at: 0, len: count * 2 }) else { return out }
         let ticks: Vec<u64> = std.Vec.filled(count * 2, 0u64)
         let _ = Mtl.get_doubles(mut ticks, Mtl.data_bytes(data), std.num.min(count * 16, Mtl.data_len(data)))
@@ -360,10 +376,7 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         out
     }
 
-    fn release(cmd: ichor.gpu.Cmd) {
-        Mtl.release(obj(cmd.raw))
-        Mtl.pool_pop(cmd.pool)
-    }
+    fn release(cmd: ichor.gpu.Cmd) { Mtl.release(obj(cmd.raw)) }
 
     fn new_denoiser(dev: ichor.gpu.Device, desc: ichor.gpu.DenoiserDesc) -> ichor.gpu.Denoiser fails { ichor.gpu.GpuError } {
         let d = Mtl.new(Mtl.c_denoiser_desc())
@@ -417,4 +430,47 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
     }
 
     fn free_denoiser(d: ichor.gpu.Denoiser) { if d.raw != 0 { Mtl.release(obj(d.raw)) } }
+
+    fn new_interpolator(dev: ichor.gpu.Device, desc: ichor.gpu.InterpolatorDesc) -> ichor.gpu.Interpolator fails { ichor.gpu.GpuError } {
+        let c = Mtl.c_interpolator_desc()
+        if !Mtl.fx_supported(c, obj(dev.raw)) { fail ichor.gpu.GpuError { what: "this Mac cannot make up frames between others" } }
+        let d = Mtl.new(c)
+        Mtl.fx_color_format(d, pixel_format(desc.color))
+        Mtl.fx_output_format(d, pixel_format(desc.color))
+        Mtl.fx_depth_format(d, pixel_format(.R32F))
+        Mtl.fx_motion_format(d, pixel_format(.RG16F))
+        Mtl.fx_input_width(d, desc.input_width.to_u64())
+        Mtl.fx_input_height(d, desc.input_height.to_u64())
+        Mtl.fx_output_width(d, desc.output_width.to_u64())
+        Mtl.fx_output_height(d, desc.output_height.to_u64())
+        if desc.denoiser.raw != 0 { Mtl.fx_scaler(d, obj(desc.denoiser.raw)) }
+        let made = Mtl.fx_new_interpolator(d, obj(dev.raw))
+        Mtl.release(d)
+        let .Some(o) = made else { fail ichor.gpu.GpuError { what: "MetalFX made no frame interpolator for ${desc.output_width}x${desc.output_height}" } }
+        Mtl.fx_fence(o, obj(dev.fence))
+        ichor.gpu.Interpolator { raw: o.raw }
+    }
+
+    fn interpolate(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, i: ichor.gpu.Interpolator, frame: ichor.gpu.InterpolateFrame) {
+        let o = obj(i.raw)
+        Mtl.fx_color(o, obj(frame.color.raw))
+        Mtl.fx_color_before(o, obj(frame.color_before.raw))
+        Mtl.fx_depth(o, obj(frame.depth.raw))
+        Mtl.fx_motion(o, obj(frame.motion.raw))
+        Mtl.fx_output(o, obj(frame.output.raw))
+        Mtl.fx_jitter_x(o, frame.jitter_x)
+        Mtl.fx_jitter_y(o, frame.jitter_y)
+        Mtl.fx_motion_x(o, frame.width.to_f32())
+        Mtl.fx_motion_y(o, frame.height.to_f32())
+        Mtl.fx_near(o, frame.near)
+        Mtl.fx_far(o, FAR)
+        Mtl.fx_fov(o, frame.fov_y / RADIANS)
+        Mtl.fx_aspect(o, frame.aspect)
+        Mtl.fx_seconds(o, frame.seconds)
+        Mtl.fx_depth_reversed(o, true)
+        Mtl.fx_reset(o, frame.reset)
+        Mtl.fx_encode(o, obj(cmd.raw))
+    }
+
+    fn free_interpolator(i: ichor.gpu.Interpolator) { if i.raw != 0 { Mtl.release(obj(i.raw)) } }
 }
