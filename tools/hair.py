@@ -283,7 +283,7 @@ def groom(s, style, change, rng):
     order = np.lexsort((rng.random(count), lock))
     rank = rng.permutation(count)
     wide = x["wide"] * rng.uniform(0.75, 1.25, count) * np.where(loose, 0.6, 1.0)
-    return dict(line=line[order], normals=normals[order], wide=wide[order], colors=c[order], roll=rng.uniform(-1.2, 1.2, count), from_=s.from_[from_][order], rank=rank, bends=x.get("bends", False))
+    return dict(line=line[order], normals=normals[order], wide=wide[order], colors=c[order], roll=rng.uniform(-1.2, 1.2, count), from_=s.from_[from_][order], rank=rank)
 
 
 def ribbons(strands, share, wider, fewer):
@@ -326,6 +326,22 @@ def color_picture(strands):
 
 def linear(img):
     return (np.asarray(img.convert("RGB")).astype(np.float32) / 255) ** 2.2
+
+
+def cover(pos, nor, uv, tris, img, hair, style, change=None, seed=1, details=DETAILS):
+    """Hair for any surface with y up whose face looks along +z, in meters. `img` is its color texture, `uv` has its origin at
+    the top left, `hair` says for each vertex from 0 to 1 whether there is hair, and `style` is one of STYLES, with values that
+    `change` replaces. Returns a small texture with the colors of the strands; for each of `details` the positions, normals,
+    tangents with four numbers, uv, triangles, and the vertex of the surface that each vertex moves with; and the color
+    texture with the hair darker, as it is between strands. The material needs extras {"layer": "strands"}."""
+    rng = np.random.default_rng(seed)
+    s = Surface(pos, nor, uv, tris, linear(img), hair, rng)
+    strands = groom(s, style, change or {}, rng)
+    made = []
+    for much in details:
+        p, n, along, at, from_, t = ribbons(strands, *much)
+        made.append((p, n, np.column_stack([along, np.ones(len(along))]), at, t, from_))
+    return color_picture(strands), made, shaded(img, s)
 
 
 # --- Figures
@@ -406,7 +422,6 @@ def grow(path, figure):
     data = data[:shave(g)]
     folder, name = path.parent, path.stem
     counts = {k: len(g[k]) for k in ("accessors", "bufferViews", "materials", "textures", "images")}
-    rng = np.random.default_rng(sum(figure.encode()))
 
     names = [n["name"] for n in g["nodes"]]
     rest = np.linalg.inv(read(g["skins"][0]["inverseBindMatrices"]).reshape(-1, 4, 4).transpose(0, 2, 1).astype(np.float64))
@@ -417,8 +432,9 @@ def grow(path, figure):
     pbr = g["materials"][part["material"]]["pbrMetallicRoughness"]
     img = picture(folder / uri_of(g, pbr["baseColorTexture"]["index"])).convert("RGB")
     style, change = PEOPLE[figure]
-    s = Surface(pos, nor, uv, tris, linear(img), hair_of_figure(pos, uv, img, eyes.mean(0), change.get("hat", False)), rng)
-    strands = groom(s, style, change, rng)
+    where = hair_of_figure(pos, uv, img, eyes.mean(0), change.get("hat", False))
+    colors, levels, scalp = cover(pos, nor, uv, tris, img, where, style, change, sum(figure.encode()))
+    bends = (STYLES[style] | change).get("bends", False)
 
     out = Gltf("tools/hair.py")
     out.g, out.data = g, bytearray(data)
@@ -430,21 +446,20 @@ def grow(path, figure):
         return {"index": len(g["textures"]) - 1}
 
     g["asset"]["extras"] = {"bald": {"counts": counts, "head": part["material"], "texture": pbr["baseColorTexture"]["index"], "bytes": len(data)}}
-    pbr["baseColorTexture"] = texture(shaded(img, s), f"{name}_scalp")
-    g["materials"].append({"name": f"{name}_strands", "doubleSided": True, "extras": {"layer": "strands"}, "pbrMetallicRoughness": {"baseColorTexture": texture(color_picture(strands), f"{name}_strands"), "metallicFactor": 0.0, "roughnessFactor": 0.4}})
+    pbr["baseColorTexture"] = texture(scalp, f"{name}_scalp")
+    g["materials"].append({"name": f"{name}_strands", "doubleSided": True, "extras": {"layer": "strands"}, "pbrMetallicRoughness": {"baseColorTexture": texture(colors, f"{name}_strands"), "metallicFactor": 0.0, "roughnessFactor": 0.4}})
     made = []
-    for detail, much in enumerate(DETAILS):
-        p, n, along, at, from_, t = ribbons(strands, *much)
+    for detail, (p, n, along, at, t, from_) in enumerate(levels):
         j, w = np.zeros((len(p), 4), np.uint16), np.tile([1.0, 0, 0, 0], (len(p), 1))
         j[:, 0] = names.index("Head")
-        if strands["bends"]:
+        if bends:
             j, w = joints[from_].astype(np.uint16), weights[from_]
         made.append(len(t))
         g["meshes"][detail]["primitives"].append({
             "attributes": {
                 "POSITION": out.floats(p, "VEC3", {"min": p.min(0).tolist(), "max": p.max(0).tolist()}),
                 "NORMAL": out.floats(n, "VEC3"),
-                "TANGENT": out.floats(np.column_stack([along, np.ones(len(along))]), "VEC4"),
+                "TANGENT": out.floats(along, "VEC4"),
                 "TEXCOORD_0": out.floats(at, "VEC2"),
                 "JOINTS_0": out.add(j, "VEC4", 5123),
                 "WEIGHTS_0": out.floats(w, "VEC4"),
@@ -464,7 +479,7 @@ def grow(path, figure):
             q["extras"] = {"all": q["indices"]}
             q["indices"] = out.add(old[lash].astype(np.uint32).ravel(), "SCALAR", 5125)
     out.save(path)
-    return f"{name}: {style}, {len(strands['line'])} strands, {made} triangles"
+    return f"{name}: {style}, {made} triangles"
 
 
 def shaded(img, s, much=0.42):
