@@ -365,9 +365,6 @@ KERNEL_LINE_HOLES(look_through_glass) {
     h.bary = float3(s.bary_t).xy;
     h.t = float3(s.bary_t).z;
     GlassView v = look_along(F, holes, camera_ray(F, to), h, MASK_SEEN, 0.0f, random(group) < 0.03f, rng);
-    // Far glass has sparks as small as pixels, of which the denoiser leaves some as they are. At night they would be noise, since
-    // the light of lamps is found by chance.
-    tex_write(F.settled_out, to, float4(F.sun_illuminance.x > 0.0f && h.t * F.pixel_angle > GLASS_COARSE ? 0.06f : 0.0f));
     tex_write(F.base_out, to, float4(v.light, 1.0f));
     tex_write(F.diffuse_out, to, float4(v.diffuse, 1.0f));
     tex_write(F.specular_out, to, float4(v.specular, 1.0f));

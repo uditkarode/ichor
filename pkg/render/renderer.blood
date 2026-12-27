@@ -1046,7 +1046,7 @@ priv fn Renderer.finish(mut r: Renderer, w: Work) -> f64 needs { ichor.gpu.Gpu }
 
 priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let w = r.start(0.0)?
-    ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel)
+    ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, ichor.gpu.TIMER_SLOTS)
     r.step(w, "clear_words", CACHE_CELLS * 8, 1)
     let .Some(kernel) = r.kernels.get_view("build_facets") else { return }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "build_facets", ichor.gpu.TIMER_SLOTS)
@@ -1235,13 +1235,13 @@ priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gp
         ichor.gpu.Gpu.dispatch(pass, if v.cloth { cloth } else { leaves }, r.blocks, w.block, [v.first, r.world.place_of(v.instance), if v.alone { 1 } else { 0 }, 0], v.vertices, 1)
     }
     for v in b.held { ichor.gpu.Gpu.dispatch(pass, hold, r.blocks, w.block, [v.0, 0, 0, 0], v.1, 1) }
+    for v in b.rested { ichor.gpu.Gpu.dispatch(pass, hold, r.blocks, w.block, [v.0, 1, 0, 0], v.1, 1) }
     if b.lights_move { ichor.gpu.Gpu.dispatch(pass, lights, r.blocks, w.block, [r.world.first_loose_light, 0, 0, 0], r.world.light_count - r.world.first_loose_light, 1) }
     ichor.gpu.Gpu.end_pass(pass, r.dev)
     r.steps.push("bend")
     if b.meshes.len() == 0 { return }
-    // A structure that is only ever fitted gets worse as its figure moves away from its first pose.
-    let fresh = if r.frame % 8 == 0 && b.figure_meshes > 0 { r.frame.to_u64() / 8 % b.figure_meshes } else { b.meshes.len() }
-    ichor.gpu.Gpu.bend_meshes(w.cmd, r.dev, b.meshes, fresh)
+    ichor.gpu.Gpu.bend_meshes(w.cmd, r.dev, b.meshes, b.fresh, r.world.room, r.steps.len())
+    r.steps.push("bend_meshes")
 }
 
 /// Draws the next frame, `seconds` after the last one. Returns the milliseconds that the graphics card worked.
@@ -1263,15 +1263,19 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.steady = if r.reset || light_differs(r.look, r.look_before) { 0 } else { std.num.min(r.steady + 1, CACHE_LONGEST) }
     r.relight = light_jumps(r.look, r.look_before)
     r.look_before = r.look
-    let bending = r.world.settle_figures(r.camera.eye, r.camera.fov_y)
+    let aspect = r.settings.width.to_f32() / r.settings.height.to_f32()
+    let bending = r.world.settle_figures(r.camera, aspect, r.settings.height.to_f32())
     let fresh = r.clouds_are_old()
     r.aim_clouds(seconds, fresh)
     let between = r.double && r.prepare_between() is .None
-    r.world.settle_wind(mut bending, r.camera, r.settings.width.to_f32() / r.settings.height.to_f32(), street_wind(r.look), street_way(r.blown), r.time.to_f32(), seconds == 0.0)
+    r.world.settle_wind(mut bending, r.camera, aspect, street_wind(r.look), street_way(r.blown), r.time.to_f32(), seconds == 0.0)
     let w = r.start(seconds)?
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
-    if bending.vertices.len() + bending.blown.len() + bending.held.len() > 0 || bending.lights_move { r.bend(w, bending) }
-    if r.world.mover_count > 0 { ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel) }
+    if bending.vertices.len() + bending.rested.len() + bending.blown.len() + bending.held.len() > 0 || bending.lights_move { r.bend(w, bending) }
+    if r.world.mover_count > 0 {
+        ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, r.steps.len())
+        r.steps.push("build_scene")
+    }
     r.steps_sky(w, fresh)
     let rain_begins = r.begin_rain(w)
     let lights: Vec<Task> = [
