@@ -597,7 +597,7 @@ HEATERS = (
 def heaters(s):
     for x, z, more in HEATERS:
         for name, turn in (("heater", 0), *more):
-            s.prop(name, (x * HEATER_SIZE, EYE + (HEATER_BASE - EYE) * HEATER_SIZE, z * HEATER_SIZE), turn, paint=honore_night.GLOBE, size=HEATER_SIZE)
+            s.prop(name, (x * HEATER_SIZE, EYE + (HEATER_BASE - EYE) * HEATER_SIZE, z * HEATER_SIZE), turn, paint=honore_night.HEATER, size=HEATER_SIZE)
 
 
 def terrace(b):
