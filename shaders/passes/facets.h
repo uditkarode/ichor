@@ -37,7 +37,8 @@ KERNEL_LINE(build_facets) {
     base *= m.base;
     float skin = (m.flags & MATERIAL_PERSON) != 0u && m.specular_texture != NO_TEXTURE ? spec.g : 0.0f;
     base = dyed(m, base, skin);
-    float3 diffuse, f0;
+    // `below` is what the layer under varnish mirrors.
+    float3 diffuse, f0, below;
     float rough = m.roughness;
     if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) {
         float metal = m.specular.x * spec.b;
@@ -45,16 +46,16 @@ KERNEL_LINE(build_facets) {
         else rough *= spec.g;
         diffuse = base * (1.0f - metal);
         f0 = mix(float3(0.04f), base, metal);
+        below = base * metal;
     } else {
         f0 = max(m.specular * spec, float3(0.02f));
+        below = f0 * smoothstep(0.06f, 0.2f, max3(f0));
         diffuse = base * (1.0f - max3(f0));
         rough = 1.0f - (1.0f - rough) * gloss;
     }
     if ((m.flags & MATERIAL_PAINT) != 0u) { rough = gloss_paint(rough); f0 = max(f0, float3(0.04f)); }
-    if (m.coat > 0.0f) {
-        f0 = max(f0, float3(0.04f * m.coat));
-        rough = max(rough, 0.25f);
-    }
+    f0 = mix(f0, below, m.coat);
+    under_varnish(f0, rough, m.coat, m.coat_roughness);
     if (m.dust > 0.0f) {
         float k = dust_on(F, m.dust, float3(F.positions[v.x]), area > 0.0f ? abs(n.y) / area : 1.0f, 0.5f);
         diffuse = mix(diffuse, DUST_COLOR, k);
