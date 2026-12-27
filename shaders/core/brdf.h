@@ -11,6 +11,8 @@ struct Surface {
     float3 diffuse, f0;
     float3 emissive;
     float roughness;
+    // How much of the roughness, to the fourth power, is relief of the normal map that is too small for the pixel.
+    float relief;
     float depth;
     float3 tint;
     uint flags;
@@ -62,6 +64,17 @@ float visible_normal_pdf(float a2, float noh, float nov) {
     return ggx_d(a2, noh) / (2.0f * (nov + sqrt(a2 + (1.0f - a2) * nov * nov)));
 }
 
+// The diffuse layer of rough stone and of cloth, which is brighter towards the light and at the rim: Portsmouth et al. 2025,
+// "EON: A Practical Energy-Preserving Rough Diffuse BRDF".
+#define MATTE_ROUGHNESS 0.5f
+
+// The share of white light that it reflects once.
+float matte_once(float u) {
+    float x = 1.0f - u, g = x * (0.0571085289f + x * (0.491881867f + x * (-0.332181442f + x * 0.0714429953f)));
+    return (1.0f + MATTE_ROUGHNESS * g) / (1.0f + MATTE_ROUGHNESS * 0.2877934f);
+}
+#define MATTE_ONCE_MEAN ((1.0f + MATTE_ROUGHNESS * 0.0724882f) / (1.0f + MATTE_ROUGHNESS * 0.2877934f))
+
 struct Brdf {
     float3 n;
     // The normal of the diffuse layer, which differs from `n` for skin.
@@ -78,11 +91,20 @@ struct Brdf {
     float specular_chance;
     // The chance of the other side to be sampled for the diffuse layer.
     float back;
+    // Zero for a plain diffuse layer. Otherwise what light that bounces inside of a matte one adds, before the light's angle.
+    float matte;
 };
+
+// What a matte layer reflects from `l` to `v`, over what a plain one does.
+float matte_share(Brdf m, float3 v, float3 l) {
+    if (m.matte <= 0.0f) return 1.0f;
+    float nol = saturate(dot(m.nd, l)), s = dot(l, v) - nol * m.nov, t = s > 0.0f ? max(nol, m.nov) : 1.0f;
+    return (1.0f + MATTE_ROUGHNESS * s / t) / (1.0f + MATTE_ROUGHNESS * 0.2877934f) + m.matte * (1.0f - matte_once(nol));
+}
 
 #define MIN_ALPHA 0.0016f
 
-Brdf make_brdf(float3 n, float3 nd, float3 v, float3 diffuse, float3 f0, float roughness, uint flags) {
+Brdf make_brdf(float3 n, float3 nd, float3 v, float3 diffuse, float3 f0, float roughness, uint flags, bool matte) {
     Brdf m;
     m.n = n;
     m.nd = nd;
@@ -97,15 +119,17 @@ Brdf make_brdf(float3 n, float3 nd, float3 v, float3 diffuse, float3 f0, float r
     float s = luminance(spec), t = luminance(m.through), d = luminance(m.diffuse) + t;
     m.specular_chance = d < 1e-4f ? 1.0f : clamp(s / max(s + d, 1e-6f), 0.1f, 0.95f);
     m.back = t / max(d, 1e-6f);
+    float white = luminance(diffuse);
+    m.matte = matte ? white * MATTE_ONCE_MEAN / (1.0f - white * (1.0f - MATTE_ONCE_MEAN)) * (1.0f - matte_once(m.nov)) / (1.0f - MATTE_ONCE_MEAN) + 1e-6f : 0.0f;
     return m;
 }
-Brdf surface_brdf(Surface s, float3 v) { return make_brdf(s.n, s.n, v, s.diffuse, s.f0, s.roughness, s.flags); }
+Brdf surface_brdf(Surface s, float3 v) { return make_brdf(s.n, s.n, v, s.diffuse, s.f0, s.roughness, s.flags, (s.flags & SURFACE_MATTE) != 0u); }
 
 // The reflected share of light from `l`, times its cosine. `pdf` is that of `brdf_sample`.
 float3 brdf_eval(Brdf m, float3 v, float3 l, OUT(float) pdf) {
     float nol = dot(m.n, l), nod = dot(m.nd, l);
     float under = abs(nod) * INV_PI;
-    float3 f = (nod > 0.0f ? m.diffuse : m.through) * under;
+    float3 f = (nod > 0.0f ? m.diffuse * matte_share(m, v, l) : m.through) * under;
     pdf = (1.0f - m.specular_chance) * (nod > 0.0f ? 1.0f - m.back : m.back) * under;
     if (nol <= 0.0f) return f;
     float3 h = normalize(v + l);
@@ -145,7 +169,7 @@ float3 brdf_eval_layer(Brdf m, float3 v, float3 l, bool specular, OUT(float) pdf
     }
     float under = abs(nol) * INV_PI;
     pdf = (1.0f - m.specular_chance) * (nol > 0.0f ? 1.0f - m.back : m.back) * under;
-    return (nol > 0.0f ? m.diffuse : m.through) * under;
+    return (nol > 0.0f ? m.diffuse * matte_share(m, v, l) : m.through) * under;
 }
 float3 brdf_direction(Brdf m, float3 v, float3 u, bool specular) {
     float3 t, b;

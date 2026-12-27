@@ -112,6 +112,8 @@ float3 hit_lift(FRAME, Hit h) {
     return hit_lift(F, i, v, h.bary, instance_vector(i, float3(F.positions[v.y]) - p), instance_vector(i, float3(F.positions[v.z]) - p));
 }
 
+float gloss_paint(float rough) { return max(rough * 0.45f, 0.1f); }
+
 Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     Instance i = F.instances[h.instance];
     Material m = F.materials[i.material];
@@ -176,13 +178,23 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     if (is_worn(m)) s.f0 *= mix(0.3f, 1.0f, saturate(luminance(s.diffuse) * 4.0f));
     if (skin > 0.0f) s.f0 = mix(s.f0, float3(0.028f), skin);
     if ((m.flags & MATERIAL_EYE) != 0u) rough = 0.06f;
+    if ((m.flags & MATERIAL_PAINT) != 0u) { rough = gloss_paint(rough); s.f0 = max(s.f0, float3(0.04f)); }
+
+    bool matte = is_worn(m) ? skin < 0.5f : rough >= 0.75f && max3(s.f0) < 0.1f && (m.flags & (MATERIAL_PERSON | MATERIAL_FOLIAGE | MATERIAL_HAIR)) == 0u;
+    s.relief = 0.0f;
 
     // Both normals turn to the side that is seen.
     if (dot(n, s.ng) < 0.0f) n = -n;
     s.smooth_ = n;
     if ((m.flags & MATERIAL_PERSON) != 0u) s.ng = n;
     if (m.normal_texture != NO_TEXTURE) {
-        float2 xy = texture_rgb(F, m.normal_texture, at).xy * 2.0f - 1.0f;
+        float3 mean = texture_rgb(F, m.normal_texture, at) * 2.0f - 1.0f;
+        float2 xy = mean.xy;
+        if ((m.flags & (MATERIAL_PERSON | MATERIAL_FOLIAGE)) == 0u && mean.z > 0.0f) {
+            // Normals that differ within the pixel average to a shorter one: Banerjee et al. 2005 and Toksvig 2005.
+            float l = min(length(mean), 1.0f);
+            s.relief = clamp(2.0f * (1.0f - l * l) / max(l * (3.0f - l * l), 1e-3f) - 0.01f, 0.0f, 0.15f);
+        }
         float3 tt = t - n * dot(n, t);
         float len = length(tt);
         if (len > 1e-6f) {
@@ -202,7 +214,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         }
         rough = sqrt(sqrt(sq(sq(rough)) + sq(skin > 0.5f ? PORE_SLOPE * 0.16f : 0.2f) * (1.0f - seen)));
     }
-    s.roughness = clamp(rough, 0.03f, 1.0f);
+    s.roughness = clamp(sqrt(sqrt(sq(sq(rough)) + s.relief)), 0.03f, 1.0f);
     // A shading normal that faces away from the viewer would show black edges, so it is bent back.
     float facing = -dot(n, dir);
     if (facing < 0.02f) n = normalize(n + dir * (facing - 0.02f));
@@ -249,6 +261,6 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     }
     s.depth = m.depth;
     s.tint = base;
-    s.flags = m.flags | (skin > 0.5f ? MATERIAL_SKIN : 0u);
+    s.flags = m.flags | (skin > 0.5f ? MATERIAL_SKIN : 0u) | (matte ? SURFACE_MATTE : 0u);
     return s;
 }
