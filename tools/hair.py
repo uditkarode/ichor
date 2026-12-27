@@ -30,11 +30,12 @@ DETAILS = ((1.0, 1.0, 1.0), (0.3, 2.2, 0.7), (0.08, 5.5, 0.5))
 COLOR_ROWS, COLOR_COLUMNS = 8, 512
 MOST_STRANDS = 12000
 
-# Meters. There are `dense` strands for each square meter of hair. `long` is at the top of the head and `short` at the sides and the nape. `lift` is how far strands get above the
-# surface, `wide` is a ribbon's width and `locks` the distance between locks, to which strands are drawn by `clump`. `mess`
-# turns locks out of the way that they are combed, in radians. `follow` says how much the texture counts for that way, beside
-# a guess from the shape. `loose` is the share of strands that leave the others. Hair that `bends` hangs on more bones than
-# that of the head. `back` is how far long hair is combed out of the face. At 0.3 it falls into it, as a fringe does.
+# Meters. There are `dense` strands for each square meter of hair. `long` is at the top of the head and `short` at the sides
+# and the nape. `lift` is how far strands get above the surface, `wide` is a ribbon's width and `locks` the distance between
+# locks, to which strands are drawn by `clump`. `mess` turns locks out of the way that they are combed, in radians. `follow`
+# says how much the texture counts for that way, beside a guess from the shape. `loose` is the share of strands that leave
+# the others. `back` is how far long hair is combed out of the face. At 0.3 it falls into it, as a fringe does. Hair that
+# `bends` hangs on more bones than that of the head.
 STYLES = {
     "cropped": dict(way="whorl", dense=165000, points=4, long=0.016, short=0.009, lift=0.009, wide=0.0009, locks=0.010, clump=0.35, mess=0.35, stand=0.75),
     "short": dict(way="whorl", dense=95000, points=7, long=0.050, short=0.028, lift=0.013, wide=0.0009, locks=0.013, clump=0.7, mess=0.30, stand=0.45),
