@@ -234,6 +234,7 @@ float water_share(float roughness) { return smoothstep(0.4f, 0.25f, roughness); 
 // Rings on water bend what it mirrors: where the slope turns the mirrored ray to, the picture beside it shows already. That
 // is read from a small copy, without the grain of the ground. Runs over the traced pixels.
 #define RING_TURNS 0.05f
+#define RING_CONTRAST 0.07f
 KERNEL(draw_rings) {
     float water = water_share(tex_read(F.roughness, px).x), z = F.near / max(tex_read(F.depth, px).x, 1e-6f);
     // The size of a pixel on the water, across the view and along it. Waves finer than that are part of the roughness of the
@@ -242,7 +243,9 @@ KERNEL(draw_rings) {
     if (water <= 0.0f || wide * 3.0f > RING_WAVE || tex_read(F.normal, px).y < 0.7f) return;
     float3 dir = camera_direction(F, float2(px) + 0.5f + F.jitter, F.size), way = dir * (z / dot(dir, F.camera_forward)), p = F.camera_position + way;
     if (p.y + 0.1f < roof_height(F, rain_foot(F, p))) return;
-    float away = length(way), deep = wide * away / max(abs(way.y), 0.05f);
+    // Rings fade as a whole where a pixel is too deep for them. Their sides alone would look like dashes.
+    float away = length(way), deep = wide * away / max(abs(way.y), 0.05f), clear = saturate(2.2f - 3.0f * deep / RING_WAVE);
+    if (clear <= 0.0f) return;
     // The way that the ground goes in the picture while the shutter is open, in pixels. It blurs the rings.
     float moved = length((float2(px) + 0.5f + F.jitter) / F.size * F.size_out - place_before(F, float4(p, 1.0f)) * F.size_out) * F.shutter;
     float3 near_[3];
@@ -281,7 +284,7 @@ KERNEL(draw_rings) {
                 float seen = smoothstep(0.0f, 0.06f, inside) * water_share(tex_read(F.roughness, uint2(there * F.size)).x);
                 change += (rain_code(tex_clamp(F.bloom_levels[2].t, there).rgb * k) - rain_code(tex_clamp(F.bloom_levels[2].t, here).rgb * k)) * seen;
             }
-            uint sum = pack_rain(change * (0.16f * water), random(rng));
+            uint sum = pack_rain(clamp(change * 0.25f, float3(-RING_CONTRAST), float3(RING_CONTRAST)) * (water * clear), random(rng));
             if (sum != 0u) atomic_add(F.rain_sum[y * uint(F.size_out.x) + x], sum);
         }
     }
