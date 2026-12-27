@@ -31,18 +31,19 @@ MOST_STRANDS = 12000
 
 # Meters. There are `dense` strands for each square meter of hair. `long` is at the top of the head and `short` at the sides
 # and the nape. `lift` is how far strands get above the surface, `wide` is a ribbon's width and `locks` the distance between
-# locks, to which strands are drawn by `clump`. `mess` turns locks out of the way that they are combed, in radians. `follow`
-# says how much the texture counts for that way, beside a guess from the shape. `loose` is the share of strands that leave
-# the others. `back` is how far long hair is combed out of the face. At 0.3 it falls into it, as a fringe does. Hair that
-# `bends` hangs on more bones than that of the head.
+# locks, to which strands are drawn by `clump`. `mess` turns locks out of the way that they are combed, in radians, and
+# `uneven` is how much they differ in height. `follow` says how much the texture counts for that way, beside a guess from the
+# shape. `loose` is the share of strands that leave the others, and `white` that of white ones. `back` is how far long hair is
+# combed out of the face. At 0.3 it falls into it, as a fringe does. Hair that `bends` hangs on more bones than that of the
+# head.
 STYLES = {
-    "cropped": dict(way="whorl", dense=125000, points=4, long=0.016, short=0.009, lift=0.009, wide=0.0011, locks=0.011, clump=0.45, mess=0.35, stand=0.75),
-    "short": dict(way="whorl", dense=75000, points=7, long=0.050, short=0.028, lift=0.013, wide=0.0012, locks=0.018, clump=0.86, mess=0.30, stand=0.45),
-    "brushed": dict(way="back", dense=78000, points=7, long=0.062, short=0.016, lift=0.017, wide=0.0012, locks=0.017, clump=0.82, mess=0.16, stand=0.5),
-    "straight": dict(way="down", dense=29000, points=11, long=0.20, short=0.20, lift=0.009, wide=0.0013, locks=0.022, clump=0.86, mess=0.08, stand=0.2, back=2.0, bends=True),
-    "wavy": dict(way="down", dense=25000, points=14, long=0.16, short=0.16, lift=0.014, wide=0.0013, locks=0.022, clump=0.86, mess=0.2, stand=0.3, wave=(0.006, 0.055), back=2.0, bends=True),
-    "tied": dict(way="tie", dense=68000, points=9, long=0.09, short=0.08, lift=0.004, wide=0.0011, locks=0.013, clump=0.7, mess=0.06, stand=0.15, bends=True),
-    "curly": dict(way="out", dense=46000, points=16, long=0.10, short=0.07, lift=0.040, wide=0.0011, locks=0.013, clump=0.85, mess=0.6, stand=0.8, wave=(0.007, 0.024)),
+    "cropped": dict(way="whorl", dense=125000, points=4, long=0.018, short=0.010, lift=0.010, wide=0.0011, locks=0.011, clump=0.45, mess=0.35, stand=0.75, uneven=0.5),
+    "short": dict(way="whorl", dense=80000, points=7, long=0.050, short=0.028, lift=0.015, wide=0.0011, locks=0.019, clump=0.9, mess=0.36, stand=0.5, uneven=0.75),
+    "brushed": dict(way="back", dense=85000, points=8, long=0.055, short=0.012, lift=0.026, wide=0.0011, locks=0.017, clump=0.86, mess=0.22, stand=0.6, uneven=0.6),
+    "straight": dict(way="down", dense=32000, points=11, long=0.20, short=0.20, lift=0.012, wide=0.0012, locks=0.024, clump=0.9, mess=0.15, stand=0.25, uneven=0.8, loose=0.06, back=2.0, bends=True),
+    "wavy": dict(way="down", dense=26000, points=14, long=0.16, short=0.16, lift=0.012, wide=0.0013, locks=0.022, clump=0.88, mess=0.14, stand=0.3, uneven=0.7, loose=0.05, wave=(0.006, 0.055), back=2.0, bends=True),
+    "tied": dict(way="tie", dense=70000, points=9, long=0.09, short=0.08, lift=0.005, wide=0.0011, locks=0.014, clump=0.8, mess=0.10, stand=0.15, uneven=0.8, loose=0.05, bends=True),
+    "curly": dict(way="out", dense=46000, points=16, long=0.10, short=0.07, lift=0.040, wide=0.0011, locks=0.013, clump=0.85, mess=0.6, stand=0.8, uneven=0.5, wave=(0.007, 0.024)),
 }
 # Whose hair is how, by the name of the figure. Whoever is not named here has none, or a hat over it.
 PEOPLE = {
@@ -66,10 +67,10 @@ PEOPLE = {
     "Female_Adult_13": ("straight", dict(long=0.10, short=0.08, back=0.35)),
     "Female_Party_01_tank": ("wavy", dict(back=0.35)),
     "Female_Party_02": ("curly", dict(lift=0.025, wave=(0.004, 0.014))),
-    "Male_Adult_03": ("cropped", dict(long=0.012, short=0.012)),
+    "Male_Adult_03": ("short", dict(long=0.028, short=0.018, clump=0.75, white=0.5)),
     "Male_Adult_07_hat": ("cropped", dict(hat=True)),
     "Male_Adult_10_hood": ("short", {}),
-    "Male_Adult_11_shirt": ("cropped", dict(long=0.020, short=0.010)),
+    "Male_Adult_11_shirt": ("brushed", {}),
 }
 # The same for scans.
 SCANS = {
@@ -225,6 +226,21 @@ def guess_way(s, way, x):
     return unit(flat(d, n))
 
 
+def gathered(p, area, apart, rng):
+    """Groups of points. Returns how many there are, the group of each point, and the point in the middle of each group.
+    The middles are spread evenly."""
+    groups = min(max(int(area / apart ** 2), 12), len(p) // 6)
+    pool = p[(pick := rng.permutation(len(p))[: groups * 6])]
+    chosen, away = [0], np.linalg.norm(pool - pool[0], axis=1)
+    for _ in range(groups - 1):
+        chosen.append(away.argmax())
+        away = np.minimum(away, np.linalg.norm(pool - pool[chosen[-1]], axis=1))
+    middle = pick[chosen]
+    group = cKDTree(p[middle]).query(p + rng.normal(size=p.shape) * apart * 0.18)[1]
+    group[middle] = np.arange(groups)
+    return groups, group, middle
+
+
 def groom(s, style, change, rng):
     x = STYLES[style] | change
     count, points = int(min(x["dense"] * s.area, MOST_STRANDS)), x["points"]
@@ -235,25 +251,18 @@ def groom(s, style, change, rng):
     roots = rng.choice(len(w), count, replace=count > np.count_nonzero(w), p=w / w.sum())
     p, n = s.pos[roots] + unit(rng.normal(size=(count, 3))) * 0.0006, s.nor[roots]
 
-    # Locks: every strand follows the nearest of some of the strands, which are spread evenly.
-    guides = max(int(s.area / x["locks"] ** 2), 12)
-    pool = p[(pick := rng.permutation(count)[: guides * 6])]
-    chosen, away = [0], np.linalg.norm(pool - pool[0], axis=1)
-    for _ in range(guides - 1):
-        chosen.append(away.argmax())
-        away = np.minimum(away, np.linalg.norm(pool - pool[chosen[-1]], axis=1))
-    chosen = pick[chosen]
-    lock = cKDTree(p[chosen]).query(p + rng.normal(size=p.shape) * x["locks"] * 0.18)[1]
-    lead = np.zeros(count, bool)
-    lead[chosen], lock[chosen] = True, np.arange(guides)
+    # Every strand follows the nearest one of a wisp, and wisps do the same in locks.
+    guides, lock, lead = gathered(p, s.area, x["locks"], rng)
+    wisps, wisp, tip = gathered(p, s.area, x["locks"] * 0.4, rng)
+    lock = lock[tip][wisp]
 
     high = smooth((p[:, 1] - s.top + 0.085) / 0.06)
     length = x["short"] + (x["long"] - x["short"]) * high
     length = length * rng.uniform(0.78, 1.15, guides)[lock] * rng.uniform(0.8, 1.08, count)
     length = length * (0.55 + 0.45 * smooth((s.hair[roots] - 0.5) * 2.2))
-    loose = rng.random(count) < x.get("loose", 0.035)
+    loose = rng.random(count) < x.get("loose", 0.08)
     layer = np.where(loose, rng.uniform(1.0, 2.2, count), rng.random(count) ** 0.7)
-    lift = x["lift"] * layer * (0.5 + 0.8 * rng.random(guides)[lock])
+    lift = x["lift"] * layer * (1 + x["uneven"] * rng.uniform(-1, 1, guides)[lock])
     if x["way"] in ("whorl", "back"):
         lift = lift * (0.4 + 0.6 * high)
     if x["way"] == "whorl":
@@ -262,7 +271,7 @@ def groom(s, style, change, rng):
         lift = lift * (1 - 0.6 * whorl)
     else:
         whorl = 0.0
-    turn = whorl + rng.normal(0, x["mess"], guides)[lock] + rng.normal(0, x["mess"] * 0.35, count) + np.where(loose, rng.normal(0, min(0.4, 1.5 * x["mess"]), count), 0)
+    turn = whorl + rng.normal(0, x["mess"], guides)[lock] + rng.normal(0, x["mess"] * 0.4, wisps)[wisp] + rng.normal(0, x["mess"] * 0.3, count) + np.where(loose, rng.normal(0, min(0.4, 1.5 * x["mess"]), count), 0)
     curl = rng.uniform(0, 2 * np.pi, guides)[lock] + rng.normal(0, 0.35, count)
 
     def way_at(near, w, m):
@@ -304,21 +313,29 @@ def groom(s, style, change, rng):
         paints.append(paint)
     line, normals, from_, paints = (np.stack(a, 1) for a in (out, normals, from_, paints))
 
-    lead_line = line[chosen][lock]
-    beside = (line[:, :1] - lead_line[:, :1]) * 0.32
-    draw = (x["clump"] * smooth(steps * 1.3) * np.where(loose | lead, 0.0, rng.uniform(0.6, 1.0, count))[:, None])[..., None]
-    line = line * (1 - draw) + (lead_line + beside) * draw
-    # Hairs of a lock shine as one, so its bands of light are wider than a strand.
+    steps_ = smooth(steps * 1.3)[None, :, None]
+
+    def drawn(line, middle, group, narrow, much):
+        """The strands on their way to the one in the middle of their group. There they are `narrow` times as far apart."""
+        to = line[middle][group]
+        return line + (to + (line[:, :1] - to[:, :1]) * narrow - line) * (np.where(loose, 0.0, much)[:, None, None] * steps_)
+
+    line = drawn(line, tip, wisp, 0.35, 0.8 * rng.uniform(0.7, 1.0, count))
+    line = drawn(line, lead, lock, 0.3, x["clump"] * rng.uniform(0.75, 1.0, wisps)[wisp])
+    away = line - line[lead][lock]
+    # Hairs of a wisp shine as one. Each wisp leans its own way, so the light on hair breaks into streaks.
     along = unit(np.gradient(line, axis=1))
-    ways = unit(along + 1.6 * np.where(loose, 0.0, 1.0)[:, None, None] * along[chosen][lock])
+    lean = rng.normal(0, 0.13, wisps)[wisp][:, None, None] * normals + rng.normal(0, 0.10, wisps)[wisp][:, None, None] * np.cross(along, normals)
+    ways = unit(along + (1.6 * along[tip][wisp] + 2.6 * lean) * np.where(loose, 0.0, 1.0)[:, None, None])
     # Each lock is round.
-    normals = unit(normals + 0.55 * (line - lead_line) / (0.3 * x["locks"]) * draw)
+    normals = unit(normals + 0.55 * away / (0.3 * x["locks"]) * steps_ * np.where(loose, 0.0, x["clump"])[:, None, None])
 
     # Colors along each strand, a little uneven, darker under other hair and at the root.
     img = s.img if s.img.shape[0] <= 1024 else ndimage.uniform_filter(s.img, (3, 3, 0))
     c = np.stack([img[s.pixels(s.uv[paints[:, k]])] for k in range(points)], 1)
     c = ndimage.uniform_filter1d(c, max(points // 3, 1), axis=1, mode="nearest")
-    c = c * (rng.lognormal(0, 0.2, guides)[lock] * rng.lognormal(0, 0.08, count))[:, None, None]
+    c = c * (rng.lognormal(0, 0.2, guides)[lock] * rng.lognormal(0, 0.15, wisps)[wisp] * rng.lognormal(0, 0.08, count))[:, None, None]
+    c = np.where((rng.random(count) < x.get("white", 0.0))[:, None, None], 0.5 * c + 0.22, c)
     below = np.clip(1.0 - layer, 0, 1)[:, None] * (1 - 0.4 * steps)
     c = c * (1 - x.get("deep", 0.4) * below - 0.25 * (1 - steps) ** 2)[..., None]
 
@@ -565,7 +582,7 @@ def grow_scan(path):
     return f"{path.stem}: {style}, {[len(x[4]) for x in levels]} triangles"
 
 
-def shaded(img, uv, tris, hair, much=0.42):
+def shaded(img, uv, tris, hair, much=0.72):
     """A color texture with the hair darker, as it is between strands."""
     size = 1024
     covered = Image.new("L", (size, size))

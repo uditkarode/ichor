@@ -14,7 +14,8 @@ SHARED_CONST float3 HAIR_TILT = float3(-0.07f, 0.035f, 0.11f);
 #define HAIR_BACK_AROUND 0.6f
 #define HAIR_F0 0.047f
 
-// The share of light that goes each of the last two ways, without the hair's color.
+// The share of light that goes each of the last two ways, without the hair's color. A strand stands for some hairs, one behind
+// the other, so what goes through has their color more than once.
 #define HAIR_THROUGH 0.7f
 #define HAIR_BACK 0.25f
 
@@ -22,7 +23,7 @@ float bell(float x, float wide) { x /= wide; return exp(-0.5f * x * x) * 0.39894
 
 // How likely each way is picked for a new path. Most of what goes through ends at the head behind it.
 float3 hair_chances(float3 tint) {
-    float3 w = float3(0.08f, 0.2f * HAIR_THROUGH * luminance(sqrt(tint)), HAIR_BACK * luminance(tint));
+    float3 w = float3(0.08f, 0.2f * HAIR_THROUGH * luminance(tint), HAIR_BACK * luminance(tint));
     return w / (w.x + w.y + w.z);
 }
 
@@ -37,7 +38,7 @@ float3 hair_mirrors(float3 along, float3 tint, float3 v, float3 l, OUT(float) pd
         bell(a + b - HAIR_TILT.y, HAIR_WIDE.y) * bell(PI - around, HAIR_THROUGH_AROUND),
         bell(a + b - HAIR_TILT.z, HAIR_WIDE.z) * bell(around, HAIR_BACK_AROUND));
     pdf = dot(ways, hair_chances(tint));
-    return float3(ways.x * f) + in_ * (sqrt(tint) * (HAIR_THROUGH * ways.y) + tint * (HAIR_BACK * ways.z));
+    return float3(ways.x * f) + in_ * tint * (HAIR_THROUGH * ways.y + HAIR_BACK * ways.z);
 }
 
 // Picks a direction, or zero where the cone does not reach.
@@ -61,4 +62,4 @@ float3 hair_f0(float3 tint) { return float3(HAIR_F0) + 0.2f * tint; }
 
 // How far light gets into hair before most of it is stopped. A ray that carries light to or from hair begins or ends there,
 // since a single strand stops little of it.
-float hair_depth(float3 tint, float u) { return 0.0012f - log(max(u, 1e-3f)) * (0.0012f + 0.006f * luminance(tint)); }
+float hair_depth(float3 tint, float u) { return 0.0004f - log(max(u, 1e-3f)) * (0.0005f + 0.007f * luminance(tint)); }

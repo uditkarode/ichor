@@ -81,6 +81,10 @@ float sun_around(FRAME, uint2 px, Pixel x) {
     float3 ng = unpack_direction(x.ng);
     float depth = tex_read(F.depth, px).x, away = dot(float3(x.p) - F.camera_position, ng);
     float2 slope = float2(dot(F.camera_right, ng), -dot(F.camera_up, ng)) * 2.0f / F.size * F.near / (abs(away) < 1e-3f ? 1e-3f : away);
+    // Strands beside each other can be in the light and in the shade, so for hair the average runs along them.
+    float3 strand = unpack_direction(x.n);
+    float2 along = float2(dot(F.camera_right, strand), -dot(F.camera_up, strand)) / F.size;
+    along *= 1.0f / max(length(along), 1e-7f);
     float sum = 0.0f, weight = 0.0f, all_sum = 0.0f, all = 0.0f, same = 0.0f;
     for (int y = -3; y <= 3; y++) {
         for (int k = -3; k <= 3; k++) {
@@ -89,6 +93,11 @@ float sun_around(FRAME, uint2 px, Pixel x) {
             float v = tex_read(F.sun_far, uint2(p)).x;
             if (v < 0.0f) continue;
             float seen = v >= SUN_OPEN ? 1.0f : 0.0f, w = exp(-0.5f * float(k * k + y * y) / (spread * spread));
+            if (hair) {
+                float2 o = float2(float(k), float(y));
+                float far_ = dot(o, along), off = o.x * along.y - o.y * along.x;
+                w = exp(-0.12f * far_ * far_ - 2.0f * off * off);
+            }
             all_sum += seen * w;
             all += w;
             if (hair ? (pixel_flags(F.pixels[pixel_index(F, uint2(p))]) & MATERIAL_HAIR) == 0u
