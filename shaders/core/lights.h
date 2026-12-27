@@ -39,8 +39,8 @@ LightSample light_from(FRAME, Light l, float3 to_point, float chance) {
 bool aims_at_lamps(FRAME) { return F.lamp_count > 0u && F.state[0].exposure > 0.1f; }
 
 // How much light of a lamp a smooth surface mirrors towards `v`, up to a factor that all lamps share. `a2` is the square of
-// the surface's alpha, and `power` scales the light of plain lamps and of lanterns.
-float lamp_mirrored(FRAME, uint at, float3 p, float3 n, float3 v, float a2, float2 power) {
+// the surface's alpha, and `power` is from `lamp_powers`.
+float lamp_mirrored(FRAME, uint at, float3 p, float3 n, float3 v, float a2, float3 power) {
     Lamp l = F.lamps[at];
     float3 to = float3(F.lights[l.light].p) + float3(l.middle) - p;
     float d2 = max(dot(to, to), 1e-8f), reach = max(d2, sq(l.radius)), wide = l.radius / sqrt(reach);
@@ -50,14 +50,15 @@ float lamp_mirrored(FRAME, uint at, float3 p, float3 n, float3 v, float a2, floa
     a2 = min(a2 + sq(wide * 0.5f), 1.0f);
     float3 h = normalize(v + dir);
     float c = saturate(dot(h, n)), off = dot(h - n * c, h - n * c), d = off + c * c * a2;
-    return l.power * ((l.flags & MATERIAL_LANTERN) != 0u ? power.y : power.x) * a2 / (d * d * reach);
+    return l.power * ((l.flags & MATERIAL_LANTERN) != 0u ? power.y : (l.flags & MATERIAL_SIGN) != 0u ? power.z : power.x) * a2 / (d * d * reach);
 }
-float2 lamp_powers(FRAME) { return float2(luminance(F.emission), luminance(F.emission * F.lanterns)); }
+// By how much plain lamps, lanterns and signs are brighter than their material says.
+float3 lamp_powers(FRAME) { return float3(luminance(lamp_power(F, 0u)), luminance(lamp_power(F, MATERIAL_LANTERN)), luminance(lamp_power(F, MATERIAL_SIGN))); }
 
 // Picks the lamp that a smooth surface mirrors towards `v`, each by its share of that light, and returns all of that light.
 float pick_mirrored_lamp(FRAME, float3 p, float3 n, float3 v, float roughness, float u, OUT(uint) lamp, OUT(float) chance) {
     float a2 = sq(sq(roughness)), all_ = 0.0f, best = 0.0f;
-    float2 power = lamp_powers(F);
+    float3 power = lamp_powers(F);
     lamp = 0u;
     for (uint i = 0u; i < F.lamp_count; i++) {
         float w = lamp_mirrored(F, i, p, n, v, a2, power);
