@@ -19,6 +19,8 @@ pub struct Player {
     /// How far the knees give way when the feet come down, and how fast.
     priv dip: f32 = 0.0
     priv dip_speed: f32 = 0.0
+    /// Whether a foot came down in the last frame.
+    priv stepped: bool = false
     /// How high the eyes are above the feet.
     priv tall: f32 = EYES
     /// The way that the body faces, in radians clockwise from north, how fast it turns, and how fast it goes.
@@ -74,7 +76,10 @@ priv fn Player.nod(mut p: Player, seconds: f32) {
     let v = p.pawn.velocity
     let speed = std.f32.sqrt(v.x * v.x + v.z * v.z)
     // Two steps get longer with the speed: 1.4 meters for someone who walks and 2.7 for someone who runs.
+    let before = p.phase
     p.phase += speed * seconds / (0.65 + 0.44 * speed)
+    // The head is lowest when a foot comes down, a quarter and three quarters through two steps.
+    p.stepped = p.pawn.on_ground && speed > 0.3 && std.f32.floor((before + 0.25) * 2.0) != std.f32.floor((p.phase + 0.25) * 2.0)
     p.phase -= std.f32.floor(p.phase)
     let most = if p.pawn.on_ground { std.f32.min(speed / WALK, 1.9) } else { 0.0 }
     p.sway += (most - p.sway) * part(6.0, seconds)
@@ -213,7 +218,12 @@ fn Session.walk_on(mut s: Session, seconds: f32) fails { ichor.motion.MotionErro
     s.motion.walk(mut s.player.pawn, goal, jump, seconds)?
     if !s.player.behind { s.player.face(y, seconds) }
     s.player.nod(seconds)
-    if s.hearing.on && s.player.pawn.landed > 1.0 { s.hearing.footstep("the player", s.player.pawn.at, surface_at(s.motion, s.player.pawn.at), s.player.pawn.landed) }
+    if s.hearing.on {
+        let at = s.player.pawn.at
+        // The feet of a body are heard as those of all people are.
+        if s.player.pawn.landed > 1.0 { s.hearing.footstep("the player", at, surface_at(s.motion, at), s.player.pawn.landed) }
+        else if s.player.stepped && s.player.body is .None { s.hearing.footstep("the player", at, surface_at(s.motion, at), s.player.speed) }
+    }
     s.player.ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
 }
 
@@ -399,6 +409,25 @@ test "a body turns to where it goes and runs only once it faces there" {
     // Against a wall the legs do not run on.
     p.pawn.velocity = math.Vec3.ZERO
     assert p.turn_to(south, RUN, 1.0 / 60.0).length() < 0.6
+}
+
+test "the feet of the player come down in the pace of their head" {
+    let p = Player {}
+    p.pawn.on_ground = true
+    p.pawn.velocity = math.Vec3.new(0.0, 0.0, -WALK)
+    let steps: u64 = 0
+    for _ in 0..600 {
+        p.nod(1.0 / 60.0)
+        if p.stepped {
+            steps += 1
+            assert (std.f32.cos(p.phase * 2.0 * std.f32.TAU) + 1.0).abs() < 0.1
+        }
+    }
+    // Two for each 1.35 meters or so, of 16 meters.
+    assert steps == 23 || steps == 24
+    p.pawn.velocity = math.Vec3.ZERO
+    p.nod(1.0 / 60.0)
+    assert !p.stepped
 }
 
 test "someone in first person walks backwards without a turn" {

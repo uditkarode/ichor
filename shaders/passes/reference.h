@@ -1,8 +1,10 @@
 // A slow path tracer without shortcuts. Its average over many frames is the truth that the fast one is measured against.
 #define REFERENCE_BOUNCES 12
 
-float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
+// `first` is the part of the light that leaves the surface that is seen without another bounce.
+float3 reference_path(FRAME, float2 at, INOUT(uint) rng, OUT(float3) first) {
     float3 light = float3(0.0f), through = float3(1.0f);
+    first = float3(-1.0f);
     Ray r;
     r.origin = F.camera_position;
     r.dir = camera_direction(F, at, F.size_out);
@@ -57,7 +59,6 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
         age(F, s, bounce == 0);
         if (bounce == 0) {
             soak(F, s, h.instance < F.first_mover);
-            if (dot(s.strand, s.strand) > 0.0f) comb(F, s, v, rng);
         }
         if (s.coat > 0.0f) {
             float3 n;
@@ -80,7 +81,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
         }
 
         Brdf m = surface_brdf(s, v);
-        if ((s.flags & MATERIAL_HAIR) != 0u) s.ng = m.nd = s.smooth_;
+        if (m.hair) s.ng = s.smooth_;
         float glow = 0.0f;
         if (bounce == 0 && (s.flags & MATERIAL_SKIN) != 0u) {
             // One of the two layers, since each gets its light at a point of its own.
@@ -98,7 +99,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
             }
         }
         float3 out_ = offset_origin(s.p, s.ng);
-        float pdf;
+        float pdf, deep = m.hair ? hair_depth(m.f0, random(rng)) : 0.0f;
         if (F.sun_illuminance.x > 0.0f) {
             float3 t, b;
             basis(F.sun_direction, t, b);
@@ -106,7 +107,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
             float3 f = brdf_eval(m, v, d, pdf);
             if (glow > 0.0f && dot(d, s.ng) < 0.0f) light += through * m.diffuse * skin_glow(F, s.p, s.ng, d, rng) * sun_at(F, s.p);
             float3 from_ = dot(d, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng);
-            if (max3(f) > 0.0f && trace_visible(F, from_, d, 1e6f, rng)) light += through * f * sun_at(F, s.p) * sun_past_glass(F, s.p, dot(d, s.ng) > 0.0f ? s.ng : -s.ng, from_, d, rng);
+            if (max3(f) > 0.0f && random(rng) < (bounce == 0 ? relief_open(F, h, s, d, rng) : 1.0f) && trace_visible(F, from_ + d * deep, d, 1e6f, rng)) light += through * f * sun_at(F, s.p) * sun_past_glass(F, s.p, dot(d, s.ng) > 0.0f ? s.ng : -s.ng, from_, d, rng);
         }
         if (F.light_count > 0u) {
             float chance;
@@ -115,7 +116,7 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
             LightSample ls = light_from(F, l, light_point(l, random2(rng)) - s.p, chance);
             float3 f = brdf_eval(m, v, ls.dir, pdf);
             if (ls.pdf > 0.0f && max3(f) > 0.0f) {
-                float3 from = dot(ls.dir, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng), way = s.p + ls.dir * ls.distance - from;
+                float3 from = (dot(ls.dir, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng)) + ls.dir * deep, way = s.p + ls.dir * ls.distance - from;
                 float far_ = length(way);
                 if (trace_visible(F, from, way / far_, lamp_reach(far_), rng))
                     light += through * f * ls.radiance / ls.pdf * mis(ls.pdf, pdf);
@@ -127,20 +128,21 @@ float3 reference_path(FRAME, float2 at, INOUT(uint) rng) {
         float3 f = brdf_sample(m, v, u, random(rng), l, pdf, specular);
         if (max3(f) <= 0.0f) break;
         bool below = dot(l, s.ng) <= 0.0f;
-        if (below && (s.flags & MATERIAL_PASSES) == 0u) break;
+        if (below && m.back == 0.0f) break;
         through *= f;
-        r.origin = left = below ? offset_origin(s.p, -s.ng) : out_;
+        r.origin = left = (below ? offset_origin(s.p, -s.ng) : out_) + l * deep;
         r.dir = l;
         chosen = pdf;
         spread = max(spread, specular ? s.roughness * s.roughness * 0.5f : 0.3f);
         primary = false;
-        bounce++;
+        if (bounce++ == 0) first = light;
         if (bounce > 3) {
             float live = min(0.95f, max3(through));
             if (random(rng) > live) break;
             through /= live;
         }
     }
+    if (first.x < 0.0f) first = light;
     return finite_or_zero(light);
 }
 
@@ -149,7 +151,12 @@ KERNEL(reference) {
     // A tent over two pixels.
     float2 u = random2(rng) * 2.0f;
     float2 tent = float2(u.x < 1.0f ? sqrt(u.x) - 1.0f : 1.0f - sqrt(2.0f - u.x), u.y < 1.0f ? sqrt(u.y) - 1.0f : 1.0f - sqrt(2.0f - u.y));
-    float3 c = reference_path(F, float2(px) + 0.5f + tent, rng);
+    float3 first, c = reference_path(F, float2(px) + 0.5f + tent, rng, first);
+    if (F.photo != 0u) {
+        // A photo gives up some light of rare bright paths, which would show as white dots.
+        float3 rest = max(c - first, float3(0.0f));
+        c = first + rest * min(1.0f, 12.0f / max(F.state[0].exposure * max3(rest), 1e-9f));
+    }
     float4 before = F.sample_index == 0u ? float4(0.0f) : tex_read(F.accumulated, px);
     tex_write(F.accumulated, px, before + float4(c, 1.0f));
 }

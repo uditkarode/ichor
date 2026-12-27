@@ -26,9 +26,11 @@ pub struct Hearing {
     priv until_car: f32 = 3.0
     priv until_clink: f32 = 1.0
     priv time: f32 = 0.0
-    /// Bodies that knocked a moment ago, with the time and the speed.
-    priv struck: Vec<(u64, f32, f32)> = []
+    /// Bodies and people who knocked a moment ago, with the time and the speed.
+    priv struck: Vec<(Striker, f32, f32)> = []
 }
+
+@derive(Copy, Eq) priv enum Striker { Thing { body: u64 }, Person { who: u64 } }
 
 /// A car on a straight street.
 @derive(Copy) priv struct Drive { id: u64, at: math.Vec3, velocity: math.Vec3, left: f32 }
@@ -91,17 +93,34 @@ pub fn surface_at(m: ichor.motion.Motion, at: math.Vec3) -> ichor.sound.Stuff {
     ichor.sound.Stuff.from_index(hit.kind.to_u64())
 }
 
+/// The meters of a limb, for the sound of someone who falls.
+const LIMB: f32 = 0.4
+
+/// Whether a strike of `speed` is one more of those that something makes when it rattles. It strikes in many points at once
+/// then, which is one sound. Too many sounds leave it out as well.
+priv fn Hearing.is_known(mut h: Hearing, who: Striker, speed: f32) -> bool {
+    for s in h.struck { if s.0 == who && speed < s.2 * 1.6 { return true } }
+    if h.mixer.voices.len() >= MOST_SOUNDS { return true }
+    h.struck.push((who, h.time, speed))
+    false
+}
+
 priv fn Hearing.knock(mut h: Hearing, m: ichor.motion.Motion) {
     let now = h.time
     h.struck.retain({ s => now - s.1 < 0.09 })
+    let thuds = m.thuds.clone()
+    thuds.sort_by { a, b => if a.mass * a.speed * a.speed > b.mass * b.speed * b.speed { Ordering.Less } else { Ordering.Greater } }
+    for t in thuds {
+        if h.is_known(.Person { who: t.who }, t.speed) { continue }
+        let against = ichor.sound.Stuff.from_index(t.against.to_u64())
+        let seed = h.mixer.seed()
+        let strike = ichor.sound.Strike { stuff: .Cloth, against, size: LIMB, mass: t.mass, speed: t.speed }
+        let _ = h.mixer.add("someone who falls, on ${against.word()}", ichor.sound.Maker.strike(strike, seed), t.at)
+    }
     let knocks = m.knocks.clone()
     knocks.sort_by { a, b => if a.mass * a.speed * a.speed > b.mass * b.speed * b.speed { Ordering.Less } else { Ordering.Greater } }
     for k in knocks {
-        // A thing that rattles strikes in many points at once, which is one sound.
-        let again = false
-        for s in h.struck { if s.0 == k.body && k.speed < s.2 * 1.6 { again = true } }
-        if again || h.mixer.voices.len() >= MOST_SOUNDS { continue }
-        h.struck.push((k.body, now, k.speed))
+        if h.is_known(.Thing { body: k.body }, k.speed) { continue }
         let stuff = ichor.sound.Stuff.from_index(k.kind.to_u64())
         let against = ichor.sound.Stuff.from_index(k.against.to_u64())
         let seed = h.mixer.seed()
@@ -147,7 +166,8 @@ const QUIET_WIND: f32 = 9.0
 pub fn Hearing.update(mut h: Hearing, m: ichor.motion.Motion, ear: math.Vec3, wind: f32, seconds: f32, rounds: u64, budget_ns: u64) {
     if !h.on { return }
     h.time += seconds
-    h.mixer.wind = std.f32.clamp(wind / QUIET_WIND, 0.0, 6.0)
+    // Curle 1955: the sound that wind makes at edges and branches has a pressure that grows with the cube of its speed.
+    h.mixer.wind = std.f32.pow(std.f32.clamp(wind / QUIET_WIND, 0.0, 4.0), 3.0)
     h.knock(m)
     h.town(ear, seconds)
     let began = std.perf.now_ns()

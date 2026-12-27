@@ -138,7 +138,9 @@ KERNEL(primary) {
         float rough = s.roughness;
         bool hair = dot(s.strand, s.strand) > 0.0f;
         if (hair) {
-            comb(F, s, -r.dir, rng);
+            s.n = s.strand;
+            s.f0 = s.tint;
+            s.roughness = 0.4f;
             seen = s.smooth_;
             f0 = hair_f0(s.tint);
             rough = 0.4f;
@@ -159,7 +161,8 @@ KERNEL(primary) {
             F.entries[at] = o;
             x.ng = pack_direction(skin_normal(s));
         }
-        x.diffuse = pack_color(s.diffuse, float((s.flags & PIXEL_FLAGS) | (moved ? PIXEL_MOVED : 0u) | ((s.flags & SURFACE_MATTE) != 0u ? PIXEL_MATTE : 0u)) / 255.0f);
+        bool joint = F.sun_illuminance.x > 0.0f && random(rng) >= relief_open(F, h, s, sun_sample(F, random2(rng)), rng);
+        x.diffuse = pack_color(s.diffuse, float((((s.flags & ~MATERIAL_HAIR) | (hair ? MATERIAL_HAIR : 0u)) & PIXEL_FLAGS) | (moved ? PIXEL_MOVED : 0u) | ((s.flags & SURFACE_MATTE) != 0u ? PIXEL_MATTE : 0u) | (joint ? PIXEL_IN_JOINT : 0u)) / 255.0f);
         x.f0 = pack_color(s.f0, s.roughness);
         base += through * s.emissive;
         if (is_mirror(F, x)) {
@@ -174,7 +177,12 @@ KERNEL(primary) {
         n = seen;
         roughness = rough;
         depth = F.near / max(t * dot(r.dir, F.camera_forward), F.near);
-        if (s.light != NO_LIGHT) diffuse = specular = float3(1.0f);
+        if (s.light != NO_LIGHT) {
+            // What a sign or a lamp gives off counts as its color, which keeps letters and patterns sharp. `0.18` is the middle gray
+            // that the exposure aims for.
+            diffuse += s.emissive * (F.state[0].exposure / 0.18f);
+            diffuse /= max(max3(diffuse), 1.0f);
+        }
         break;
     }
     if (solid) list_add(F, LIST_GLASS, at);

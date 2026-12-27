@@ -74,7 +74,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix
 
 priv fn report(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
     try { start(args)? } catch {
-        ichor.gpu.GpuError { what } => wrong(what)
+        ichor.gpu.GpuError { what, .. } => wrong(what)
         ichor.motion.MotionError { what } => wrong(what)
         ichor.sound.SoundError { what } => wrong(what)
         ichor.scene.BadFile { path, why } => wrong("$path: $why")
@@ -196,11 +196,13 @@ priv fn open_session(scene: str, list: str, loose: str, count: u64, move setting
     let _ = s.light_windows()
     let _ = s.add_props(list, "assets/props")?
     let _ = s.loosen([x.clone() for x in loose.split(",")], LARGEST_LOOSE)
-    let people = load_people(mut s, ["assets/people", std.path.join(std.path.parent(scene) ?? ".", "people")], count)?
+    let chairs = ichor.people.find_seats(s)
+    let people = load_people(mut s, ["assets/people", std.path.join(std.path.parent(scene) ?? ".", "people")], count, chairs)?
     let props = add_props(mut s)
     people.enter(mut s)
-    let motion = ichor.motion.Motion.new(s, props, kinds_of(s))?
-    motion.host(people.all.len())?
+    let motion = ichor.motion.Motion.new(s, props, kinds_of(s), [ichor.motion.Chair { object: c.object, hips: c.at.add(math.Vec3.new(0.0, c.height, 0.0)), heading: c.heading } for c in chairs])?
+    motion.host(people.all.len(), ichor.sound.Stuff.Cloth.index())?
+    people.sit_down(mut motion)?
     let view_ = s.view
     let settings_ = [(x.0.clone(), x.1) for x in s.settings]
     let hearing = Hearing.new(tables_of(s, "_Paris_Table_cloth_01"))

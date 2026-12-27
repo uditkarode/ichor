@@ -159,7 +159,8 @@ pub struct InterpolateFrame {
 
 @derive(Copy) pub struct BufferCopy { pub from_: Buffer, pub from_at: u64, pub to: Buffer, pub to_at: u64, pub size: u64 }
 
-@derive(Show) pub struct GpuError { pub what: str }
+/// `lost` says that the graphics card takes no more work from this process.
+@derive(Show) pub struct GpuError { pub what: str, pub lost: bool = false }
 
 pub const TIMER_SLOTS: u64 = 256
 
