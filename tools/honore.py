@@ -22,6 +22,7 @@ import honore_night
 import honore_people
 import honore_textures
 import pharmacy
+import seats
 from honore_people import EYE, FOV, PITCH, ROLL, YAW
 from honore_textures import BAY, FIRST, OPEN
 from pack import Gltf, tangents
@@ -659,7 +660,7 @@ def terrace(b):
     b.take(lectern, m, (0.31, 1.24, -9.0))
     b.tube("black", [(0.33, 0, -9.0), (0.33, 1.22, -9.0)], 0.022, 12)
     b.turned("black", [(0.0, 0.0), (0.2, 0.0), (0.2, 0.02), (0.0, 0.03)], (0.33, 0, -9.0), 24)
-    x, y = -1.145, 4.955
+    x, y = -1.145, 4.979
     pharmacy.cross(b, Frame((0, 0, -12.1), (1, 0, 0), (0, 0, 1)), (x, y), -0.43)
     # A purple sign farther up the street.
     n = Frame((-2.22, 0, -24.0), (1, 0, 0), (0, 0, 1))
@@ -772,7 +773,7 @@ STOOLS = [(1.04, -3.52), (-0.98, -2.62), (0.47, -7.0), (0.55, -7.7)]
 
 
 # Guests whose chair stands otherwise than straight below them.
-SEATS = {"hood": (-0.394, -2.183, -37.6), "black": (1.80, -3.44, -73)}
+SEATS = {"hood": (-0.377, -2.076, -37.6), "black": (1.80, -3.44, -73)}
 
 
 def places():
@@ -780,7 +781,7 @@ def places():
     for p in honore_people.PLACED:
         if p["seat"] > 0:
             a = np.radians(p["heading"])
-            yield SEATS.get(p["name"], (p["at"][0] + 0.02 * np.sin(a), p["at"][1] - 0.02 * np.cos(a), p["heading"]))
+            yield seats.clear(OUT / "people", p, SEATS.get(p["name"], (p["at"][0] + 0.02 * np.sin(a), p["at"][1] - 0.02 * np.cos(a), p["heading"])))
     yield from CHAIRS
 
 

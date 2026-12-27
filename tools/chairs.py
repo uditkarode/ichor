@@ -128,7 +128,7 @@ def rods(save):
     rim = np.exp(-(((edge_of + 0.05) / 0.10) ** 2)) * step(layers(rng, size, (500, 40), 3) + 0.5 * ragged, -0.2, 0.9)
     faded = np.clip(reach - 0.3, 0, 1)[..., None] * 0.75
     color = color * (1 - faded) + np.array([0.33, 0.175, 0.075]) * (1 + 0.14 * blotch + 0.16 * fiber - 0.5 * ring)[..., None] * faded
-    wood = np.array([0.52, 0.335, 0.205]) * (1 + 0.16 * fiber + 0.14 * blotch - 0.35 * ring)[..., None]
+    wood = np.array([0.41, 0.255, 0.155]) * (1 + 0.16 * fiber + 0.14 * blotch - 0.35 * ring)[..., None]
     gray = np.array([0.19, 0.125, 0.085]) * (1 + 0.25 * fiber)[..., None]
     soiled = step(layers(rng, size, (170, 7), 4), 0.15, 0.9)[..., None] * 0.75
     wood = wood * (1 - soiled) + gray * soiled
@@ -371,6 +371,9 @@ SEAT = 0.46
 BACK, LEAN, CURVE = np.array([0.0, 0.74, 0.222]), np.radians(7.0), 0.59
 ACROSS_BACK, UP_BACK, BEHIND = np.array([1.0, 0, 0]), np.array([0, np.cos(LEAN), np.sin(LEAN)]), np.array([0, -np.sin(LEAN), np.cos(LEAN)])
 FRAME_RADIUS, ARCH_RADIUS = 0.0112, 0.0121
+# How deep the sides of the woven back are, and where its front is, in the axes of the back.
+SIDE = 0.010
+FRONT = -(FRAME_RADIUS + 0.001 + SIDE)
 # The right half of the arch over the back, from the top to its end below the seat: across, up and behind, in the axes of the
 # back.
 ARCH_HALF = np.array([(0, 185, 5), (34, 183.5, 3), (78, 176.5, -3), (129, 157, -13), (164, 136, -21), (186, 113, -26), (200, 90, -29.5), (207, 58, -34), (213, 15, -49), (216, -30, -67), (217, -97, -95), (216, -200, -140), (214, -300, -185), (213, -348, -207)]) / 1000
@@ -450,7 +453,7 @@ def chair(kind):
     bottom = np.stack([np.linspace(line[-1, 0], line[0, 0], 60), np.full(60, line[0, 1])], 1)[1:-1]
     outline = Outline(np.concatenate([line, bottom]))
     place = lambda p, h: on_back(p[:, 0], p[:, 1], -h)
-    weave(b, outline, FRAME_RADIUS + 0.001, 0.010, place, lambda i, j: ~zigzag(i, j, 22), (ACROSS, UP), 2.15, 10 + kind)
+    weave(b, outline, FRAME_RADIUS + 0.001, SIDE, place, lambda i, j: ~zigzag(i, j, 22), (ACROSS, UP), 2.15, 10 + kind)
     end = np.array([[0.1255, SEAT - 0.02, 0.196], [0.142, 0.25, 0.222], [0.163, 0.0, 0.258]])
     upright = on_back(line[:, 0], line[:, 1], 0.0)
     hind = np.concatenate([end[::-1], upright[4:-4:6], end * (-1, 1, 1)])
