@@ -40,8 +40,8 @@ pub fn People.lies(p: People, who: u64) -> bool { p.down.any(|d| d.who == who) |
 /// Two who sit at a table and take turns to talk.
 @derive(Copy) priv struct Pair { a: u64, b: u64, left: f32 = 0.0 }
 
-/// One in this many sits, if there are chairs.
-priv const SITS: u64 = 3
+/// Of ten people this many sit, if there are chairs.
+priv const SIT: u64 = 8
 /// Seconds that someone lies still before they get up, and the longest that they stay down.
 priv const RESTS: f32 = 1.6
 priv const LONGEST_DOWN: f32 = 9.0
@@ -81,7 +81,7 @@ pub fn load_people(mut s: ichor.scene.Scene, folder: str, count: u64) -> People 
     }
     out.first_rig = s.rigs.len() - kinds
     let start = s.view.eye
-    out.seats = choose_seats(s, start, count / SITS / 2)
+    out.seats = choose_seats(s, start, count * SIT / 20)
     for x in out.seats { s.objects[x.object.to_u64()].moves = false }
     out.crowds.append_move([ichor.crowd.Crowd.new(s, start, [], 0)])
     for _ in 0..count { out.bones.push([]) }

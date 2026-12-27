@@ -208,7 +208,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         // Wax.
         s.f0 = max(s.f0, float3(0.04f));
     }
-    s.transmission = m.transmission;
+    s.depth = m.depth;
     s.tint = base;
     s.flags = m.flags | (skin > 0.5f ? MATERIAL_SKIN : 0u);
     return s;

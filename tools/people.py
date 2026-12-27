@@ -10,16 +10,16 @@ It downloads what it needs to assets/cache/rocketbox. Clips land in assets/peopl
 import concurrent.futures as futures
 import json
 import pathlib
-import struct
 import sys
 import urllib.parse
 import urllib.request
 
-import etcpak
 import numpy as np
 import ufbx
 from PIL import Image, ImageDraw
 from scipy import ndimage
+
+from pack import Gltf, tangents, to_dds
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CACHE = ROOT / "assets/cache/rocketbox"
@@ -82,35 +82,6 @@ def short(name):
 
 
 # --- Textures
-
-
-def to_dds(img, path, kind, srgb):
-    """`kind` is bc7 for solid colors, bc3 for colors with alpha, or bc5 for two channels."""
-    levels, a = [], np.asarray(img.convert("RGBA")).astype(np.float32) / 255.0
-    w0, h0 = img.size
-    while True:
-        h, w = a.shape[:2]
-        pad = np.pad(a, ((0, -h % 4), (0, -w % 4), (0, 0)), mode="edge")
-        raw = (np.clip(pad, 0, 1) * 255.0 + 0.5).astype(np.uint8)
-        size = (raw.tobytes(), pad.shape[1], pad.shape[0])
-        levels.append({"bc3": etcpak.compress_bc3, "bc5": etcpak.compress_bc5}[kind](*size) if kind != "bc7" else etcpak.compress_bc7(*size, None))
-        if w == 1 and h == 1:
-            break
-        c = a.copy()
-        if srgb:
-            c[..., :3] = c[..., :3] ** 2.2
-        c = c[: max(h // 2 * 2, 1), : max(w // 2 * 2, 1)]
-        if h > 1:
-            c = (c[0::2] + c[1::2]) / 2
-        if w > 1:
-            c = (c[:, 0::2] + c[:, 1::2]) / 2
-        if srgb:
-            c[..., :3] = c[..., :3] ** (1 / 2.2)
-        a = c
-    dxgi = {"bc3": 77, "bc5": 83, "bc7": 98}[kind] + (1 if srgb else 0)
-    head = struct.pack("<4s7I44x", b"DDS ", 124, 0xA1007, h0, w0, len(levels[0]), 0, len(levels))
-    head += struct.pack("<2I4s5I", 32, 4, b"DX10", 0, 0, 0, 0, 0) + struct.pack("<5I", 0x401008, 0, 0, 0, 0)
-    path.write_bytes(head + struct.pack("<5I", dxgi, 3, 0, 1, 0) + b"".join(levels))
 
 
 def spread(img):
@@ -238,49 +209,7 @@ def smoothen(v, tris):
     return (np.concatenate([pos, mid]), np.concatenate([nor, n]), np.concatenate([uv, (uv[a] + uv[b]) / 2]), np.concatenate([w, (w[a] + w[b]) / 2])), out
 
 
-def tangents(pos, nor, uv, tris):
-    e1, e2 = pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]]
-    d1, d2 = uv[tris[:, 1]] - uv[tris[:, 0]], uv[tris[:, 2]] - uv[tris[:, 0]]
-    r = d1[:, 0] * d2[:, 1] - d2[:, 0] * d1[:, 1]
-    r = np.where(np.abs(r) < 1e-12, 1e-12, r)
-    t = (e1 * d2[:, 1:] - e2 * d1[:, 1:]) / r[:, None]
-    b = (e2 * d1[:, :1] - e1 * d2[:, :1]) / r[:, None]
-    st, sb = np.zeros_like(pos), np.zeros_like(pos)
-    for k in range(3):
-        np.add.at(st, tris[:, k], t)
-        np.add.at(sb, tris[:, k], b)
-    st -= nor * np.sum(st * nor, 1, keepdims=True)
-    length = np.linalg.norm(st, axis=1, keepdims=True)
-    st = np.where(length > 1e-9, st / np.maximum(length, 1e-9), np.cross(nor, [0.0, 0.0, 1.0]))
-    side = np.where(np.sum(np.cross(nor, st) * sb, 1) < 0, -1.0, 1.0)
-    return np.concatenate([st, side[:, None]], 1)
-
-
 # --- glTF
-
-
-class Gltf:
-    def __init__(self):
-        self.data = bytearray()
-        self.g = {"asset": {"version": "2.0", "generator": "ichor tools/people.py"}, "buffers": [], "bufferViews": [], "accessors": []}
-
-    def add(self, a, kind, component, extra=None):
-        while len(self.data) % 4:
-            self.data.append(0)
-        raw = a.tobytes()
-        self.g["bufferViews"].append({"buffer": 0, "byteOffset": len(self.data), "byteLength": len(raw)})
-        self.data += raw
-        x = {"bufferView": len(self.g["bufferViews"]) - 1, "componentType": component, "count": len(a), "type": kind}
-        self.g["accessors"].append(x | (extra or {}))
-        return len(self.g["accessors"]) - 1
-
-    def floats(self, a, kind, extra=None):
-        return self.add(np.asarray(a, np.float32), kind, 5126, extra)
-
-    def save(self, path):
-        path.with_suffix(".bin").write_bytes(self.data)
-        self.g["buffers"] = [{"uri": path.with_suffix(".bin").name, "byteLength": len(self.data)}]
-        path.write_text(json.dumps(self.g))
 
 
 def bone_nodes(scene):
@@ -307,7 +236,7 @@ def person(name, files):
     to.mkdir(parents=True, exist_ok=True)
     scene = load(next(f for f in files if f.name == f"{name}.fbx"))
     mesh = scene.meshes[0]
-    g = Gltf()
+    g = Gltf("tools/people.py")
     nodes = bone_nodes(scene)
     where = add_bones(g, nodes)
     index, pos, nor, uv, faces, material = corners(mesh)
@@ -466,7 +395,7 @@ def clip(name):
     if helper is not None:
         a, b = (np.array(vec(ufbx.evaluate_transform(stack.anim, helper, float(t)).translation)) for t in (times[0], times[-1]))
         gone = float(np.linalg.norm((b - a)[[0, 2]]))
-    g = Gltf()
+    g = Gltf("tools/people.py")
     add_bones(g, nodes)
     at = g.floats(times - times[0], "SCALAR", {"min": [0.0], "max": [float(times[-1] - times[0])]})
     channels, samplers = [], []
