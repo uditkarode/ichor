@@ -128,7 +128,7 @@ priv fn Hearing.town(mut h: Hearing, ear: math.Vec3, seconds: f32) {
         c.at = c.at.add(c.velocity.scale(seconds))
         c.left -= seconds
         h.mixer.move_to(c.id, c.at)
-        if c.left <= 0.0 { h.mixer.stop(c.id) }
+        if c.left <= ichor.sound.CAR_GOES { h.mixer.stop(c.id) }
     }
     h.cars.retain({ c => c.left > 0.0 })
     h.until_clink -= seconds
@@ -139,10 +139,15 @@ priv fn Hearing.town(mut h: Hearing, ear: math.Vec3, seconds: f32) {
     }
 }
 
-/// Moves the sounds on by `seconds` and traces up to `rounds` rounds of their acoustics, as long as the clock allows.
-pub fn Hearing.update(mut h: Hearing, m: ichor.motion.Motion, ear: math.Vec3, seconds: f32, rounds: u64, budget_ns: u64) {
+/// Meters a second of the wind on a quiet evening, which `Mixer.wind` counts in.
+const QUIET_WIND: f32 = 9.0
+
+/// Moves the sounds on by `seconds` and traces up to `rounds` rounds of their acoustics, as long as the clock allows. `wind`
+/// is that of the world in meters a second.
+pub fn Hearing.update(mut h: Hearing, m: ichor.motion.Motion, ear: math.Vec3, wind: f32, seconds: f32, rounds: u64, budget_ns: u64) {
     if !h.on { return }
     h.time += seconds
+    h.mixer.wind = std.f32.clamp(wind / QUIET_WIND, 0.0, 6.0)
     h.knock(m)
     h.town(ear, seconds)
     let began = std.perf.now_ns()

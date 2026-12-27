@@ -22,6 +22,7 @@ pub struct Maker {
     priv tunes: [SvfTune; 4] = [SvfTune { a1: 0.0, a2: 0.0, a3: 0.0, k: 1.0 }; 4]
     priv pitch: f32 = 0.0
     /// For someone who talks: where the tongue is and where it goes, how loud the voice is and shall be, and when both change.
+    /// Cars use the loudness too.
     priv shape: [f32; 3] = [500.0, 1500.0, 2500.0]
     priv goal: [f32; 3] = [500.0, 1500.0, 2500.0]
     priv open: f32 = 0.0
@@ -183,10 +184,10 @@ pub fn Maker.clink(seed: u32) -> Maker {
     Maker.strike(Strike { stuff: if glass { .Glass } else { .Ceramic }, against: .Ceramic, size: dice.between(0.07, 0.16), mass: 0.2, speed: dice.between(1.2, 3.0), round: true }, dice.state)
 }
 
-/// A car that drives by. Its place has to be moved from outside.
+/// A car that drives by, and that is heard more and more over its first seconds. Its place has to be moved from outside.
 pub fn Maker.car(seed: u32) -> Maker {
     let dice = Dice { state: seed }
-    Maker { kind: .Car, pitch: dice.between(28.0, 44.0), level: from_db(dice.between(81.0, 91.0) - 94.0), life: std.u64.MAX, dice }
+    Maker { kind: .Car, pitch: dice.between(28.0, 44.0), level: from_db(dice.between(81.0, 91.0) - 94.0), life: std.u64.MAX, dice, open_goal: 1.0 }
 }
 
 /// A plain tone of `db` decibels at one meter.
@@ -200,8 +201,18 @@ pub fn Maker.talk(high: bool, seed: u32) -> Maker {
 
 pub fn Maker.is_over(m: Maker) -> bool { m.at >= m.life }
 
+/// Seconds in which a car that is told to stop goes silent.
+pub const CAR_GOES: f32 = 5.0
+
 /// Stops a sound that has no end.
-pub fn Maker.stop(mut m: Maker) { m.life = m.at }
+pub fn Maker.stop(mut m: Maker) {
+    if m.kind != .Car {
+        m.life = m.at
+    } else if m.life == std.u64.MAX {
+        m.open_goal = 0.0
+        m.life = m.at + (CAR_GOES * RATE).to_u64()
+    }
+}
 
 /// Makes the next samples.
 pub fn Maker.fill(mut m: Maker, mut out: [f32]) {
@@ -249,6 +260,7 @@ priv fn Maker.fill_car(mut m: Maker, mut out: [f32]) {
     let phase = m.phase
     let tyres = m.filters[0]
     let engine = m.filters[1]
+    let open = m.open
     for i in 0..out.len() {
         phase += step
         if phase >= 1.0 { phase -= 1.0 }
@@ -258,8 +270,10 @@ priv fn Maker.fill_car(mut m: Maker, mut out: [f32]) {
         let s = phase * 4.0
         let pulse = (0.5 - (s - std.f32.floor(s))) * (if phase < 0.25 { 1.25 } else { 1.0 })
         let (e, _) = engine.run(deep, pulse + n * 0.2)
-        out[i] = (b * 5.0 + l * 2.0 + e * 4.3) * m.level
+        open += (m.open_goal - open) / RATE
+        out[i] = (b * 5.0 + l * 2.0 + e * 4.3) * m.level * open
     }
+    m.open = open
     m.dice = dice
     m.phase = phase
     m.filters[0] = tyres

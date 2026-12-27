@@ -287,7 +287,7 @@ priv fn Session.come_to(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fa
         left -= ichor.motion.LONGEST
     }
     s.live(left)?
-    s.hearing.update(s.motion, s.r.camera.eye, seconds, 1000, TRACE_NS)
+    s.hearing.update(s.motion, s.r.camera.eye, s.r.look.wind, seconds, 1000, TRACE_NS)
     s.frames += 1
     s.fit()?
     s.r.double = s.double
@@ -309,14 +309,14 @@ fn Session.refresh(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.gpu.Gpu
 /// Moves the world on by `seconds` while nobody looks.
 pub fn Session.pass(mut s: Session, seconds: f32) fails { ichor.motion.MotionError } {
     s.live(seconds)?
-    s.hearing.update(s.motion, s.r.camera.eye, seconds, 1000, TRACE_NS)
+    s.hearing.update(s.motion, s.r.camera.eye, s.r.look.wind, seconds, 1000, TRACE_NS)
     s.stale = true
 }
 
 /// Like `advance`, for a window whose screen shows `rate` pictures a second: it does not wait for the graphics card.
 pub fn Session.flow(mut s: Session, seconds: f32, rate: f64) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.live(seconds)?
-    s.hearing.update(s.motion, s.r.camera.eye, seconds, 1000, TRACE_NS)
+    s.hearing.update(s.motion, s.r.camera.eye, s.r.look.wind, seconds, 1000, TRACE_NS)
     s.frames += 1
     s.fit()?
     // Where drawn frames alone come about as fast as the screen shows them, made-up ones would only take their place.
