@@ -176,7 +176,12 @@ KERNEL_HOLES(primary) {
         n = seen;
         roughness = rough;
         depth = F.near / max(t * dot(r.dir, F.camera_forward), F.near);
-        if (s.light != NO_LIGHT) diffuse = specular = float3(1.0f);
+        if (s.light != NO_LIGHT) {
+            // What a sign or a lamp gives off counts as its color, which keeps letters and patterns sharp. `0.18` is the middle gray
+            // that the exposure aims for.
+            diffuse += s.emissive * (F.state[0].exposure / 0.18f);
+            diffuse /= max(max3(diffuse), 1.0f);
+        }
         break;
     }
     if (solid) list_add(F, LIST_GLASS, at);
