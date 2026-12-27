@@ -63,6 +63,7 @@ MATERIALS = {
     # The street.
     "lantern_glass": {"color": (0.45, 0.46, 0.44), "rough": 0.12, "glow": glow(3700, 18000), "maps": {"glow": "lantern_glow"}, "shines": "night"},
     "lamp_head": {"color": (0.35, 0.36, 0.36), "rough": 0.15, "glow": glow(3500, 24000), "shines": "night"},
+    "hanging_lamp": {"color": (0.35, 0.36, 0.36), "rough": 0.15, "glow": glow(3200, 9000), "shines": "night"},
     "wall_spot": {"color": (0.35, 0.35, 0.35), "glow": glow(2700, 28000), "shines": "night"},
     "tail_light": {"color": (0.20, 0.01, 0.01), "rough": 0.2, "glow": glow((3.2, 0.06, 0.03), 2500), "shines": "night"},
     "signal_red": {"color": (0.10, 0.01, 0.01), "rough": 0.2, "glow": glow((3.2, 0.12, 0.05), 9000), "shines": "night"},
@@ -435,8 +436,8 @@ def street(b, lamps):
     x, y, z = HANGING_LAMP
     b.tube("black", [(2.4, y + 0.9, z), (x, y + 0.24, z), (STREET, y + 1.6, z)], 0.006, 5)
     b.turned("black", [(0.0, 0.25), (0.05, 0.24), (0.07, 0.08), (0.27, 0.0), (0.27, -0.085), (0.19, -0.083)][::-1], HANGING_LAMP, 20, smooth=40)
-    for p in (*lamps, HANGING_LAMP):
-        b.turned("lamp_head", [(0.0, -0.20), (0.09, -0.185), (0.16, -0.145), (0.19, -0.083)], p, 20, smooth=60)
+    for name, p in (*(("lamp_head", p) for p in lamps), ("hanging_lamp", HANGING_LAMP)):
+        b.turned(name, [(0.0, -0.20), (0.09, -0.185), (0.16, -0.145), (0.19, -0.083)], p, 20, smooth=60)
 
 
 def far_lights(b, house, first, bay):
