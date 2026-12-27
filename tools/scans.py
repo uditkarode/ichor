@@ -21,6 +21,7 @@ from PIL import Image, ImageDraw
 from scipy import ndimage, sparse
 from scipy.sparse.csgraph import connected_components, dijkstra
 
+import hair
 import props
 from pack import Gltf, put, tangents, to_dds
 
@@ -391,6 +392,8 @@ def make(name):
         "material": 0,
     }]}]
     g.save(to / f"{name}.gltf")
+    if name in hair.SCANS:
+        hair.grow_scan(to / f"{name}.gltf")
     return f"{name}: {len(part.tris)} triangles, {part.pos[:, 1].max():.2f} m high, mean color {np.round(props.linear(picture).mean((0, 1)), 3)}"
 
 
