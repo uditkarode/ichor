@@ -219,7 +219,7 @@ def bay(b, f, a, rng, near=True, opening=OPEN / 2, wide=0.60, shop="film", door=
     window(b, f, (w0, w1), (6.76, 9.64), blind=rng.choice([0, 0, 0.3, 0.9]), near=near)
     surround(b, f, (w0, w1), (6.76, 9.64))
     b.profile("stone", f, [(10.02, 0.0), (10.08, 0.05), (10.14, 0.09), (10.18, 0.19), (10.27, 0.21), (10.31, 0.27), (10.36, 0.28), (10.36, 0.0)], (w0 - 0.56, w1 + 0.56), caps=True)
-    b.box("soot", f, (w0 - 0.54, w1 + 0.54), (10.172, 10.178), (0.0, 0.17), skip="H")
+    b.box("trim_dark", f, (w0 - 0.54, w1 + 0.54), (10.172, 10.178), (0.0, 0.17), skip="H")
     b.profile("lead", f, [(10.36, 0.29), (10.375, 0.29), (10.42, 0.0)], (w0 - 0.565, w1 + 0.565))
     # The second floor on its string course.
     b.profile("stone", f, [(11.05, 0.0), (11.11, 0.04), (11.2, 0.05), (11.24, 0.12), (11.32, 0.14)], whole, miter=miter)
@@ -393,9 +393,10 @@ def arcade_house(b, origin, heading, length, size=1.0, width=3.1, depth=9.0, gla
 
 def other_houses(b):
     rng = np.random.default_rng(8)
-    # Across the street and nearer than the corner. The sun comes through the gaps between them.
+    # Across the street and nearer than the corner. The sun comes through the gap before them, also to the ground behind the
+    # camera, which lights all that faces it.
     left = lambda z: Frame((STREET, 0, z), (0, 0, -1), (1, 0, 0))
-    plain_house(b, left(62.0), 59.0, 5, rng)
+    plain_house(b, left(62.0), 46.0, 5, rng)
     # On this side, farther up the street.
     side = Frame((2.45, 0, 14.0), CAFE.along, CAFE.out)
     right = lambda z, x: Frame((x, 0, z), (0, 0, -1), (-1, 0, 0))
@@ -441,7 +442,7 @@ def other_houses(b):
     plain_house(b, right(62.0, 2.6), 48.0, 5, rng)
     plain_house(b, Frame((8.0, 0, 62.0), (-1, 0, 0), (0, 0, -1)), 30.0, 5, rng)
     b.box("stone_far", side, (0, 8.0), (0, 4.3), (-9, 0), skip="o")
-    plain_house(b, Frame((STREET, 0, 3.0), (-1, 0, 0), (0, 0, -1)), 34.0, 5, rng)
+    plain_house(b, Frame((STREET, 0, 16.0), (-1, 0, 0), (0, 0, -1)), 34.0, 4, rng)
     plain_house(b, Frame((STREET - 44.0, 0, -15.5), (1, 0, 0), (0, 0, 1)), 20.0, 3, rng)
     plain_house(b, Frame((-105.0, 0, 30.0), (0, 0, -1), (1, 0, 0)), 80.0, 4, rng)
 
@@ -467,6 +468,7 @@ def ground(b):
     # The square that the panes across the street mirror.
     b.box("slabs_far", f, (-190, 60), (-0.15, -0.05), (7.9, 260.0), skip="aAhoO")
     b.box("road", f, (17, 35.5), (ROAD - 0.1, ROAD - 0.001), (STREET - 60, STREET + 2.7), skip="aAhoO")
+    b.box("slabs_far", f, (-16.5, -3), (ROAD - 0.1, ROAD), (STREET - 60, STREET - 1.1), skip="aAhoO")
     b.box("road", f, (-3, 15.5), (ROAD - 0.1, ROAD - 0.001), (STREET - 60, STREET + 2.7), skip="aAhoO")
 
 
@@ -505,18 +507,19 @@ def cafe_front(b):
             b.box("glass", f, (a + 0.1, q - 0.1), (0.22, top - 0.1), (0.0, 0.005), skip="aAhHo")
             b.box("frame", f, (a + 0.115, a + 0.14), (1.35, 1.62), (0.05, 0.075), edge=0.004)
     # Doors that are folded back stand in front of each other.
-    for k, (a0, a1, o) in enumerate(((3.44, 4.12, 0.265), (3.4, 4.08, 0.155), (3.36, 4.04, 0.21))):
+    for k, (a0, a1, o, wide) in enumerate(((3.44, 4.12, 0.265, 0.075), (3.4, 4.08, 0.155, 0.036), (3.36, 4.04, 0.21, 0.036))):
         h = 2.48 - (0.03 if k else 0)
-        for x in (a0, a1 - 0.075):
-            profile(b, f, (x, x + 0.075), (0.02, h), (o - 0.022, o + 0.022), skip="")
+        for x0, x1 in ((a0, a0 + wide), (a1 - 0.075, a1)):
+            profile(b, f, (x0, x1), (0.02, h), (o - 0.022, o + 0.022), skip="")
         for y0, y1 in ((0.02, 0.2), (h - 0.085, h)):
-            b.box("frame", f, (a0 + 0.075, a1 - 0.075), (y0, y1), (o - 0.022, o + 0.022), edge=0.004, skip="aA")
-        b.box("glass", f, (a0 + 0.075, a1 - 0.075), (0.2, h - 0.085), (o - 0.003, o + 0.003), skip="aAhHo")
+            b.box("frame", f, (a0 + wide, a1 - 0.075), (y0, y1), (o - 0.022, o + 0.022), edge=0.004, skip="aA")
+        b.box("glass", f, (a0 + wide, a1 - 0.075), (0.2, h - 0.085), (o - 0.003, o + 0.003), skip="aAhHo")
     # The edge of the wall beside the camera, which the sun catches, and leaves of the door that are folded up behind it.
-    b.box("frame", f, (3.11, 3.175), (0, top), (-0.3, 0.096), edge=0.004, skip="hH")
+    b.box("frame", f, (3.105, 3.16), (0, top), (-0.3, 0.096), edge=0.004, skip="hH")
     b.tube("black", [f.at(3.06, 0, 0.055), f.at(3.06, 3.4, 0.055)], 0.03, 20)
-    b.box("frame", f, (3.28, 3.35), (0, top), (-0.3, 0.165), edge=0.003, skip="hH")
-    for o0, o1 in ((-0.02, 0.025), (0.035, 0.08), (0.088, 0.115), (0.123, 0.155)):
+    b.box("frame", f, (3.283, 3.303), (0, top), (-0.3, 0.165), edge=0.002, skip="hH")
+    b.box("panel", f, (3.28, 3.284), (0, top), (-0.3, 0.162), skip="hH")
+    for o0, o1 in ((-0.02, 0.03), (0.034, 0.084), (0.088, 0.119), (0.123, 0.157)):
         b.box("panel", f, (3.2765, 3.28), (0, top), (o0, o1), skip="hH")
     for h in (0.62, 1.62, 2.52):
         b.box("panel", f, (3.268, 3.28), (h - 0.045, h + 0.045), (0.05, 0.125), edge=0.002)
