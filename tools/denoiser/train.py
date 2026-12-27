@@ -10,7 +10,8 @@
     python check.py model.pt record.bin           # whether the shaders do the same as PyTorch
 
 A model to go on from can follow the minutes. All recordings are held in memory. Each folder is used as often as the others,
-however many recordings it has, and a few of them are kept out of the training to measure it with.
+however many recordings it has, or as often as a number says that follows it: `DIR*3`. A few recordings of each are kept out of the
+training to measure it with.
 """
 import argparse
 import glob
@@ -32,11 +33,14 @@ WARM_UP = 300  # steps
 
 class Recordings:
     def __init__(self, folders, frames, size):
-        self.held, self.used = [], []
-        for folder in folders.split(","):
+        self.held, self.used, often = [], [], []
+        for part in folders.split(","):
+            folder, _, times = part.partition("*")
+            often.append(float(times or 1))
             files = sorted(f for f in glob.glob(folder + "/*.bin") if data.is_whole(f))
             self.held += [data.read(f) for f in files[::20][:8]]
             self.used.append([data.read(f) for i, f in enumerate(files) if i % 20 or i >= 160])
+        self.often = np.array(often) / sum(often)
         self.frames, self.size, self.random = frames, size, np.random.default_rng()
 
     def part(self, recording, first, frames, y, x, size):
@@ -46,7 +50,7 @@ class Recordings:
         return heads[t], inputs[t, y : y + size, x : x + size], exact[t, 2 * y : 2 * (y + size), 2 * x : 2 * (x + size)], crop
 
     def pick(self):
-        folder = self.used[self.random.integers(len(self.used))]
+        folder = self.used[self.random.choice(len(self.used), p=self.often)]
         r = folder[self.random.integers(len(folder))]
         w, h, _, _, n = r[3]
         # Corners are even, since the network folds pixels in twos.
