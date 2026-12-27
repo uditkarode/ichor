@@ -67,6 +67,11 @@ bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, boo
 // Whether a person's material is what they wear. Heads have hair, and its strands.
 bool is_worn(Material m) { return (m.flags & MATERIAL_PERSON) != 0u && m.strand_texture == NO_TEXTURE; }
 float3 dye_of(uint x) { return float3(float(x & 1023u), float((x >> 10) & 1023u), float((x >> 20) & 1023u)) / 256.0f; }
+// The color of a person's clothes and hair, whose skin stays as it is.
+float3 dyed(Material m, float3 base, float skin) {
+    if (!is_worn(m) && m.strand_texture == NO_TEXTURE && (m.flags & MATERIAL_STRANDS) == 0u) return base;
+    return mix(mix(float3(luminance(base)), base, m.dye_keeps) * dye_of(m.dye), base, skin);
+}
 // Skin carries a film of oil, and cloth is matte next to leather. `gloss` comes from the texture.
 float person_roughness(Material m, float gloss, float skin) {
     float other = is_worn(m) ? max(0.95f - 2.0f * gloss, 0.3f) : m.roughness - 0.25f * gloss;
@@ -201,7 +206,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         else if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) { rough *= x.g; spec.x *= x.b; }
         else { spec *= x.rgb; rough = 1.0f - (1.0f - rough) * x.a; }
     }
-    if (is_worn(m) || m.strand_texture != NO_TEXTURE || (m.flags & MATERIAL_STRANDS) != 0u) base = mix(mix(float3(luminance(base)), base, m.dye_keeps) * dye_of(m.dye), base, skin);
+    base = dyed(m, base, skin);
     if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) {
         float metal = spec.x;
         s.diffuse = base * (1.0f - metal);

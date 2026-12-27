@@ -6,17 +6,17 @@
 // The sums are whole numbers of this share.
 #define CAUSTIC_UNIT (1.0f / 1024.0f)
 
-// One ray, `px.x`, of a vessel that is due.
-KERNEL(cast_light) {
-    uint slot = F.vessels[px.y].due;
+// One of the rays of all vessels that are due.
+KERNEL_LINE(cast_light) {
+    uint each = CAUSTIC_RAYS_ACROSS * CAUSTIC_RAYS_UP, ray = px.x % each, slot = F.vessels[px.x / each].due;
     Vessel v = F.vessels[slot];
     float3 sun = F.sun_direction;
     if (F.sun_illuminance.x <= 0.0f || sun.y < 0.05f) return;
-    uint rng = random_seed(px, F.frame, 91u);
+    uint rng = random_seed(uint2(ray, slot), F.frame, 91u);
     // A grid over the outline that the sun meets, moved a little in each frame: after Roberts 2018.
     float3 side = normalize(cross(float3(0.0f, 1.0f, 0.0f), sun)), over = cross(sun, side);
     float high = 0.5f * v.height * sqrt(1.0f - sun.y * sun.y) + v.radius * sun.y;
-    float2 cell = float2(float(px.x % CAUSTIC_RAYS_ACROSS), float(px.x / CAUSTIC_RAYS_ACROSS)) + fract(float(F.frame & 1023u) * float2(0.7548777f, 0.5698403f));
+    float2 cell = float2(float(ray % CAUSTIC_RAYS_ACROSS), float(ray / CAUSTIC_RAYS_ACROSS)) + fract(float(F.frame & 1023u) * float2(0.7548777f, 0.5698403f));
     float2 u = cell / float2(float(CAUSTIC_RAYS_ACROSS), float(CAUSTIC_RAYS_UP)) * 2.0f - 1.0f;
     float3 start = float3(v.at) + float3(0.0f, v.height * 0.5f, 0.0f) + side * (u.x * v.radius) + over * (u.y * high) + sun * (v.radius + v.height);
     if (!trace_open(F, start, sun, 1e6f)) return;

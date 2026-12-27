@@ -40,8 +40,8 @@ namespace ichor.scene
     extensions: Option<GNodeExtensions>
     extras: Option<GNodeExtras>
 }
-/// Someone who sits or stands at a node and looks along its -z, as `Placed` has it.
-@derive(std.Json) priv struct GNodeExtras { person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, seat: f64 = 0.0, dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [], alive: f64 = 0.0 }
+/// Someone who sits or stands at a node and looks along its -z, as `Placed` has it. `way` has x and z of each corner.
+@derive(std.Json) priv struct GNodeExtras { person: str = "", clip: str = "", time: f64 = 0.0, pace: f64 = 1.0, seat: f64 = 0.0, dye: Vec<f64> = [], keeps: f64 = 1.0, hair: Vec<f64> = [], alive: f64 = 0.0, walk: str = "", way: Vec<f64> = [] }
 @derive(std.Json) priv struct GSetting { name: str, value: f64 }
 @derive(std.Json) priv struct GSceneExtras { settings: Vec<GSetting> = [] }
 @derive(std.Json) priv struct GScene { nodes: Vec<u64> = [], extras: Option<GSceneExtras> }
@@ -578,6 +578,7 @@ pub fn Scene.add_gltf(mut s: Scene, path: str) needs { std.sys.Fs } fails { std.
                 s.people.push(Placed {
                     name: e.person.clone(), clip: e.clip.clone(), time: e.time.to_f32(), pace: e.pace.to_f32(), seat: e.seat.to_f32()
                     at: world.translation, heading: std.f32.atan2(to.x, -to.z), dye: Dye { color: vec3_or(e.dye, math.Vec3.ONE), keeps: e.keeps.to_f32(), hair: vec3_or(e.hair, math.Vec3.ONE) }
+                    walk: e.walk.clone(), way: [math.Vec3.new(e.way[k * 2].to_f32(), world.translation.y, e.way[k * 2 + 1].to_f32()) for k in 0..e.way.len() / 2]
                 })
             }
         }
