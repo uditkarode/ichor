@@ -35,6 +35,16 @@ pub struct Skeleton {
 pub struct Rig { pub name: str, pub skeleton: Skeleton, pub parts: Vec<RigPart>, pub details: u32 = 1 }
 pub struct RigPart { pub mesh: u32, pub detail: u32, pub joints: Vec<u32>, pub weights: Vec<u32> }
 
+/// The bone that a part moves with as one piece, if it is large and all of it hangs on the same one. Such a part is not
+/// copied for each figure.
+pub fn RigPart.stiff(p: RigPart) -> Option<u32> {
+    if p.joints.len() < LEAST_STIFF { return .None }
+    let bone = p.joints[0] & 255
+    for i in 0..p.joints.len() { if p.weights[i] & 255 != 255 || p.joints[i] & 255 != bone { return .None } }
+    .Some(bone)
+}
+priv const LEAST_STIFF: u64 = 10000
+
 /// A copy of a rig in the world.
 @derive(Copy) pub struct Figure {
     pub rig: u32
@@ -121,7 +131,7 @@ pub fn Skeleton.matrices(s: Skeleton, places: [math.Transform], mut out: Vec<u32
     }
 }
 
-/// Adds a figure of a rig, an object of its own with a copy of the vertices. All figures have to come last in the scene.
+/// Adds a figure of a rig, an object of its own with a copy of the vertices that bend. All figures have to come last in the scene.
 pub fn Scene.add_figure(mut s: Scene, rig: u32, name: str, dye: Option<Dye>) -> u32 {
     if s.figures.len() == 0 { s.first_bent = s.vertex_count().to_u32() }
     assert s.vertex_count() == s.first_bent.to_u64() + s.bent.len() / BENT_WORDS
@@ -132,8 +142,9 @@ pub fn Scene.add_figure(mut s: Scene, rig: u32, name: str, dye: Option<Dye>) -> 
     let dyed: Map<u32, u32> = Map.new()
     for p in 0..s.rigs[r].parts.len() {
         let from_ = s.meshes[s.rigs[r].parts[p].mesh.to_u64()]
-        let first = s.vertex_count().to_u32()
-        for v in 0..from_.vertices.to_u64() {
+        let stiff = s.rigs[r].parts[p].stiff() is .Some(_)
+        let first = if stiff { from_.first_vertex } else { s.vertex_count().to_u32() }
+        for v in 0..(if stiff { 0u64 } else { from_.vertices.to_u64() }) {
             let at = from_.first_vertex.to_u64() + v
             for k in 0..3 { s.positions.push(s.positions[at * 3 + k]) }
             for k in 0..ATTRIBUTE_WORDS { s.attributes.push(s.attributes[at * ATTRIBUTE_WORDS + k]) }
@@ -143,7 +154,7 @@ pub fn Scene.add_figure(mut s: Scene, rig: u32, name: str, dye: Option<Dye>) -> 
             s.bent.push(s.bones)
         }
         let material = from_.material
-        let hair = s.materials[material.to_u64()].strand_texture != NO_TEXTURE
+        let hair = s.materials[material.to_u64()].strand_texture != NO_TEXTURE || s.materials[material.to_u64()].flags & MATERIAL_STRANDS != 0
         if dye is .Some(d) && (hair || s.materials[material.to_u64()].flags & MATERIAL_PERSON != 0) {
             if dyed.lookup(material) is .None {
                 let own = s.materials[material.to_u64()]
@@ -176,6 +187,16 @@ test "a bone carries the bones and vertices that hang on it" {
 }
 
 priv fn beside(x: f32) -> Pose { Pose { at: math.Vec3.new(x, 0.0, 0.0) } }
+
+test "a large part on one bone keeps its shape" {
+    let n = LEAST_STIFF
+    let on = RigPart { mesh: 0, detail: 0, joints: std.Vec.filled(n, 5u32), weights: std.Vec.filled(n, 255u32) }
+    assert on.stiff() == .Some(5)
+    let two = RigPart { mesh: 0, detail: 0, joints: std.Vec.filled(n, 5u32), weights: std.Vec.filled(n, 0x7f80u32) }
+    assert two.stiff() is .None
+    let small = RigPart { mesh: 0, detail: 0, joints: [5], weights: [255] }
+    assert small.stiff() is .None
+}
 
 test "a clip starts again at its end and finds bones by name" {
     let c = Clip { name: "c", seconds: 2.0, names: ["b", "a"], poses: [beside(0.0), beside(10.0), beside(1.0), beside(11.0), beside(2.0), beside(12.0)] }
