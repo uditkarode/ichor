@@ -210,6 +210,23 @@ def unlit(picture, light):
     return props.picture(c * (0.8 * lum**-0.15)[..., None], True)
 
 
+def normal_map(relief, pos, tris, uv, corners):
+    """The normal map, with green up, that a relief of tools/scan_maps.py is in a layout. `pos` stands as it was scanned."""
+    key, back = np.unique(np.stack([tris.ravel(), corners.ravel()], 1), axis=0, return_inverse=True)
+    faces, n = back.reshape(-1, 3), props.normals(pos, tris)[key[:, 0]]
+    along = tangents(pos[key[:, 0]], n, uv[key[:, 1]], faces)[faces].mean(1)
+    out = props.unit(n[faces].mean(1))
+    x = props.unit(along[:, :3] - out * np.sum(along[:, :3] * out, 1, keepdims=True))
+    y = np.cross(out, x) * np.where(along[:, 3:] < 0, -1, 1)
+    face = drawn(uv, corners, relief.width, range(len(tris)))
+    at = face >= 0
+    lean, ids = np.asarray(relief)[at].astype(np.float32) / 127.5 - 1, face[at]
+    slope = np.zeros((*face.shape, 3), np.float32)
+    slope[at] = props.unit(np.stack([np.sum(lean * x[ids], 1), np.sum(lean * y[ids], 1), np.ones(len(ids))], 1))
+    near = ndimage.distance_transform_edt(~at, return_distances=False, return_indices=True)
+    return props.picture(slope[near[0], near[1]] * 0.5 + 0.5)
+
+
 def make(name):
     s = prepared(name)
     picture, light, gloss, normal = s.picture, map_of(name, "light"), map_of(name, "gloss"), map_of(name, "normal")
