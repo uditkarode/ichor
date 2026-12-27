@@ -37,13 +37,13 @@ MOST_STRANDS = 12000
 # combed out of the face. At 0.3 it falls into it, as a fringe does. Hair that `bends` hangs on more bones than that of the
 # head.
 STYLES = {
-    "cropped": dict(way="whorl", dense=125000, points=4, long=0.018, short=0.010, lift=0.010, wide=0.0011, locks=0.011, clump=0.45, mess=0.35, stand=0.75, uneven=0.5),
-    "short": dict(way="whorl", dense=80000, points=7, long=0.050, short=0.028, lift=0.015, wide=0.0011, locks=0.019, clump=0.9, mess=0.36, stand=0.5, uneven=0.75),
-    "brushed": dict(way="back", dense=85000, points=8, long=0.055, short=0.012, lift=0.026, wide=0.0011, locks=0.017, clump=0.86, mess=0.22, stand=0.6, uneven=0.6),
-    "straight": dict(way="down", dense=32000, points=11, long=0.20, short=0.20, lift=0.012, wide=0.0012, locks=0.024, clump=0.9, mess=0.15, stand=0.25, uneven=0.8, loose=0.06, back=2.0, bends=True),
-    "wavy": dict(way="down", dense=26000, points=14, long=0.16, short=0.16, lift=0.012, wide=0.0013, locks=0.022, clump=0.88, mess=0.14, stand=0.3, uneven=0.7, loose=0.05, wave=(0.006, 0.055), back=2.0, bends=True),
-    "tied": dict(way="tie", dense=70000, points=9, long=0.09, short=0.08, lift=0.005, wide=0.0011, locks=0.014, clump=0.8, mess=0.10, stand=0.15, uneven=0.8, loose=0.05, bends=True),
-    "curly": dict(way="out", dense=46000, points=16, long=0.10, short=0.07, lift=0.040, wide=0.0011, locks=0.013, clump=0.85, mess=0.6, stand=0.8, uneven=0.5, wave=(0.007, 0.024)),
+    "cropped": dict(way="whorl", dense=108000, points=4, long=0.018, short=0.010, lift=0.010, wide=0.0013, locks=0.011, clump=0.45, mess=0.35, stand=0.75, uneven=0.5),
+    "short": dict(way="whorl", dense=69000, points=7, long=0.050, short=0.028, lift=0.015, wide=0.0013, locks=0.019, clump=0.9, mess=0.36, stand=0.5, uneven=0.75),
+    "brushed": dict(way="back", dense=73000, points=8, long=0.055, short=0.012, lift=0.026, wide=0.0013, locks=0.017, clump=0.86, mess=0.22, stand=0.6, uneven=0.6),
+    "straight": dict(way="down", dense=28000, points=11, long=0.20, short=0.20, lift=0.012, wide=0.0014, locks=0.024, clump=0.9, mess=0.15, stand=0.25, uneven=0.8, loose=0.06, back=2.0, bends=True),
+    "wavy": dict(way="down", dense=22000, points=14, long=0.16, short=0.16, lift=0.012, wide=0.0015, locks=0.022, clump=0.88, mess=0.14, stand=0.3, uneven=0.7, loose=0.05, wave=(0.006, 0.055), back=2.0, bends=True),
+    "tied": dict(way="tie", dense=60000, points=9, long=0.09, short=0.08, lift=0.005, wide=0.0013, locks=0.014, clump=0.8, mess=0.10, stand=0.15, uneven=0.8, loose=0.05, bends=True),
+    "curly": dict(way="out", dense=40000, points=16, long=0.10, short=0.07, lift=0.040, wide=0.0013, locks=0.013, clump=0.85, mess=0.6, stand=0.8, uneven=0.5, wave=(0.007, 0.024)),
 }
 # Whose hair is how, by the name of the figure. Whoever is not named here has none, or a hat over it.
 PEOPLE = {
@@ -261,7 +261,7 @@ def groom(s, style, change, rng):
     length = length * rng.uniform(0.78, 1.15, guides)[lock] * rng.uniform(0.8, 1.08, count)
     length = length * (0.55 + 0.45 * smooth((s.hair[roots] - 0.5) * 2.2))
     loose = rng.random(count) < x.get("loose", 0.08)
-    layer = np.where(loose, rng.uniform(1.0, 2.2, count), rng.random(count) ** 0.7)
+    layer = np.where(loose, rng.uniform(1.0, 2.2, count), (0.65 * rng.random(wisps)[wisp] + 0.35 * rng.random(count)) ** 0.7)
     lift = x["lift"] * layer * (1 + x["uneven"] * rng.uniform(-1, 1, guides)[lock])
     if x["way"] in ("whorl", "back"):
         lift = lift * (0.4 + 0.6 * high)
@@ -334,7 +334,7 @@ def groom(s, style, change, rng):
     img = s.img if s.img.shape[0] <= 1024 else ndimage.uniform_filter(s.img, (3, 3, 0))
     c = np.stack([img[s.pixels(s.uv[paints[:, k]])] for k in range(points)], 1)
     c = ndimage.uniform_filter1d(c, max(points // 3, 1), axis=1, mode="nearest")
-    c = c * (rng.lognormal(0, 0.2, guides)[lock] * rng.lognormal(0, 0.15, wisps)[wisp] * rng.lognormal(0, 0.08, count))[:, None, None]
+    c = c * (rng.lognormal(0, 0.2, guides)[lock] * rng.lognormal(0, 0.15, wisps)[wisp] * rng.lognormal(0, 0.05, count))[:, None, None]
     c = np.where((rng.random(count) < x.get("white", 0.0))[:, None, None], 0.5 * c + 0.15, c)
     below = np.clip(1.0 - layer, 0, 1)[:, None] * (1 - 0.4 * steps)
     c = c * (1 - x.get("deep", 0.4) * below - 0.25 * (1 - steps) ** 2)[..., None]

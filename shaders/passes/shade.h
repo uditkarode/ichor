@@ -89,7 +89,9 @@ float sun_around(FRAME, uint2 px, Pixel x) {
     float3 ng = unpack_direction(x.ng);
     float depth = tex_read(F.depth, px).x, away = dot(float3(x.p) - F.camera_position, ng);
     float2 slope = float2(dot(F.camera_right, ng), -dot(F.camera_up, ng)) * 2.0f / F.size * F.near / (abs(away) < 1e-3f ? 1e-3f : away);
-    // Strands beside each other can be in the light and in the shade, so for hair the average runs along them.
+    // Strands beside each other can be in the light and in the shade, so for hair the average runs along them, as long as a
+    // pixel is not wider than a wisp.
+    float wisp = 0.004f / (x.t * F.pixel_angle), narrow = clamp(1.2f * wisp * wisp, 0.4f, 2.0f);
     float3 strand = unpack_direction(x.n);
     float2 along = float2(dot(F.camera_right, strand), -dot(F.camera_up, strand)) / F.size;
     along *= 1.0f / max(length(along), 1e-7f);
@@ -104,7 +106,7 @@ float sun_around(FRAME, uint2 px, Pixel x) {
             if (hair) {
                 float2 o = float2(float(k), float(y));
                 float far_ = dot(o, along), off = o.x * along.y - o.y * along.x;
-                w = exp(-0.12f * far_ * far_ - 2.0f * off * off);
+                w = exp(-0.12f * far_ * far_ - narrow * off * off);
             }
             all_sum += seen * w;
             all += w;
@@ -188,8 +190,9 @@ KERNEL_HOLES(shade) {
                 if ((pixel_flags(x) & MATERIAL_SKIN) != 0u) a.rgb *= share;
                 else {
                     a.rgb = a.rgb * dark + saturate(direct * PI / whole) * through * (around * (1.0f - dark));
-                    // Full sun has no noise, and as long as all other light is weak beside it, there is nothing to clean.
-                    if (around == 1.0f && luminance(direct * through) > 4.0f * luminance(paths * through + color)) tex_write(F.settled_out, px, float4(1.0f));
+                    // Full sun has no noise, and as long as all other light is weak beside it, there is nothing to clean. Hair is
+                    // finer than a pixel.
+                    if (!m.hair && around == 1.0f && luminance(direct * through) > 4.0f * luminance(paths * through + color)) tex_write(F.settled_out, px, float4(1.0f));
                 }
                 // What a mirror shows is about as bright as the shade, whether the sun is on it or not.
                 float mirror = max(smoothstep(0.45f, 0.2f, pixel_roughness(x)), smoothstep(0.3f, 1.0f, dark)), least = dark * saturate(max3(b.rgb) * 4.0f - 0.3f);
