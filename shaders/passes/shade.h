@@ -116,7 +116,7 @@ float sun_around(FRAME, uint2 px, Pixel x) {
 }
 
 // The light of a pixel's paths without specks: no color of it is much brighter than in at least two of the pixels around, by
-// the colors of their surfaces.
+// the colors of their surfaces. A tighter limit would take light from places that lamps reach by few paths.
 float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
     float3 first = float3(0.0f), second = float3(0.0f);
     for (int i = 0; i < 9; i++) {
@@ -128,7 +128,7 @@ float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
         second = max(second, min(first, l));
         first = max(first, l);
     }
-    return min(light, 1.25f * second * (pixel_diffuse(x) + unpack_color(x.f0).rgb + 0.02f));
+    return min(light, 4.0f * second * (pixel_diffuse(x) + unpack_color(x.f0).rgb + 0.02f));
 }
 
 // How many times brighter than white a lamp is for the denoiser. A screen shows it as white from about there. Denoisers cut
