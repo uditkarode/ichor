@@ -1,0 +1,257 @@
+# /// script
+# requires-python = ">=3.12,<3.14"
+# dependencies = ["etcpak==0.9.15", "meshoptimizer==0.2.30a0", "pillow", "numpy", "scipy"]
+# ///
+"""Makes people in assets/scans out of HSRD-100, photogrammetry scans of people in their clothes by Digital Reality Lab (CC BY 4.0).
+
+Run it with: uv run tools/scans.py [ID ...]
+Each scan becomes assets/scans/ID/ID.gltf in meters, with its feet on the ground and its front towards -z.
+Downloads go to assets/cache/scans.
+"""
+import concurrent.futures as futures
+import io
+import pathlib
+import sys
+import urllib.request
+import zipfile
+
+import numpy as np
+from PIL import Image, ImageDraw
+from scipy import ndimage, sparse
+from scipy.sparse.csgraph import connected_components
+
+import props
+from pack import Gltf, tangents, to_dds
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+CACHE = ROOT / "assets/cache/scans"
+OUT = ROOT / "assets/scans"
+MASKS = ROOT / "tools/scan_masks"
+SOURCE = "https://huggingface.co/datasets/digitalrealitylab/HSRD-100/resolve/30afa4d7d40a2096bd9394c1d62a27002928a381/data/"
+Image.MAX_IMAGE_PIXELS = None
+
+# The width of the textures.
+WIDE = 4096
+# How many triangles stay, for people who are near and for those who are farther away.
+NEAR, FAR = 100000, 60000
+PEOPLE = {
+    "HSR0015-Body-009": FAR,
+    "HSR0015-Body-035": FAR,
+    "HSR0023-Body-017": NEAR,
+    "HSR0027-Body-025": FAR,
+    "HSR0028-Body-010": FAR,
+    "HSR0028-Body-058": NEAR,
+    "HSR0040-Body-012": FAR,
+    "HSR0040-Body-086": NEAR,
+    "HSR0042-Body-011": NEAR,
+    "HSR0081-Body-004": FAR,
+    "HSR0081-Body-020": NEAR,
+    "HSR0102-Body-019": FAR,
+    "HSR0112-Body-018": NEAR,
+    "HSR0112-Body-062": FAR,
+    "HSR0161-Body-006": NEAR,
+}
+
+
+class Scan:
+    """`pos` and `color` belong to vertices, `uv` to corners in the picture, whose origin is at the top left."""
+
+    def __init__(self, pos, color, uv, tris, corners, picture):
+        self.pos, self.color, self.uv, self.tris, self.corners, self.picture = pos, color, uv, tris, corners, picture
+
+
+def read(name):
+    path = CACHE / f"{name}.zip"
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        url = f"{SOURCE}{name.split('-')[0]}/{name}/scans/{name}-Scan-LOD1.zip"
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "asset-fetch/1.0"}), timeout=600) as r:
+            path.write_bytes(r.read())
+    with zipfile.ZipFile(path) as z:
+        lines = z.read(f"{name}_LOD1.obj").decode().splitlines()
+        picture = Image.open(io.BytesIO(z.read(f"{name}_LOD1_u0_v0_diffuse.png"))).convert("RGB")
+    v = np.array([x.split()[1:7] for x in lines if x.startswith("v ")], float)
+    uv = np.array([x.split()[1:3] for x in lines if x.startswith("vt ")], float)
+    f = np.array([x[2:].replace("/", " ").split() for x in lines if x.startswith("f ")], np.int64) - 1
+    pos = np.stack([v[:, 0], v[:, 2], -v[:, 1]], 1)
+    return Scan(pos, v[:, 3:], np.stack([uv[:, 0], 1 - uv[:, 1]], 1), f[:, [0, 2, 4]], f[:, [1, 3, 5]], picture)
+
+
+def drawn(uv, corners, size, faces):
+    """Which face covers each pixel of a picture, or -1. Later ones cover earlier ones."""
+    img = Image.new("I", (size, size), -1)
+    pen = ImageDraw.Draw(img)
+    p = uv[corners] * size
+    for t in faces:
+        pen.polygon([tuple(c) for c in p[t]], fill=int(t))
+    return np.asarray(img)
+
+
+def without_floor(s):
+    """Takes away the scraps of the scanner's floor around the shoes."""
+    fine = 0.002
+    lo = s.pos[:, [0, 2]].min(0) - 0.02
+    wide = np.ceil((s.pos[:, [0, 2]].max(0) + 0.02 - lo) / fine).astype(int)
+    shoes = np.zeros(wide, bool)
+    mid = s.pos[s.tris].mean(1)
+    at = ((mid[:, [0, 2]] - lo) / fine).astype(int)
+    of_shoe = (mid[:, 1] > 0.02) & (mid[:, 1] < 0.07)
+    shoes[at[of_shoe, 0], at[of_shoe, 1]] = True
+    shoes = ndimage.binary_erosion(ndimage.binary_fill_holes(ndimage.binary_closing(shoes, iterations=6)), iterations=1)
+    keep = (s.pos[s.tris][:, :, 1].max(1) > 0.02) | shoes[at[:, 0], at[:, 1]]
+    s.tris, s.corners = s.tris[keep], s.corners[keep]
+    # Whatever hangs on nothing now goes as well.
+    n = len(s.pos)
+    pairs = np.concatenate([s.tris[:, [0, 1]], s.tris[:, [1, 2]]])
+    _, piece = connected_components(sparse.coo_matrix((np.ones(len(pairs)), pairs.T), (n, n)), False)
+    of_face = piece[s.tris[:, 0]]
+    keep = np.bincount(of_face)[of_face] > 300
+    s.tris, s.corners = s.tris[keep], s.corners[keep]
+
+
+def repaired(s):
+    """Some of the pictures use one place for two parts of the body, and show only one of them there. One part of each two
+    moves to new rows below the picture, and whatever does not look like the colors of its vertices is painted with those."""
+    size, count = s.picture.width, len(s.tris)
+    mid, center = s.pos[s.tris].mean(1), np.clip((s.uv[s.corners].mean(1) * size).astype(int), 0, size - 1)
+    clash = []
+    for order in (range(count), range(count - 1, -1, -1)):
+        there = drawn(s.uv, s.corners, size, order)[center[:, 1], center[:, 0]]
+        other = (there >= 0) & (there != np.arange(count))
+        other[other] = np.linalg.norm(mid[there[other]] - mid[other], axis=1) > 0.03
+        clash.append(np.stack([np.nonzero(other)[0], there[other]], 1))
+    clash = np.concatenate(clash)
+    if len(clash) < 40:
+        return 0
+    shared = Image.new("L", (size, size), 0)
+    pen = ImageDraw.Draw(shared)
+    for t in np.unique(clash):
+        pen.polygon([tuple(c) for c in s.uv[s.corners[t]] * size], fill=255)
+    shared = ndimage.binary_dilation(np.asarray(shared) > 0, iterations=12)
+    unsure = np.nonzero(shared[center[:, 1], center[:, 0]])[0]
+
+    n = len(s.uv)
+    pairs = np.concatenate([s.corners[:, [0, 1]], s.corners[:, [1, 2]]])
+    _, chart = connected_components(sparse.coo_matrix((np.ones(len(pairs)), pairs.T), (n, n)), False)
+    of_face = chart[s.corners[:, 0]]
+    large = np.bincount(of_face, minlength=chart.max() + 1)
+    a, b = of_face[clash[:, 0]], of_face[clash[:, 1]]
+    moves = np.unique(np.where(large[a] < large[b], a, b)[a != b])
+    lo = np.full((len(large), 2), 9.0)
+    hi = -lo
+    np.minimum.at(lo, chart, s.uv)
+    np.maximum.at(hi, chart, s.uv)
+    lo, hi = np.maximum(np.floor(lo * size).astype(int) - 3, 0), np.ceil(hi * size).astype(int) + 3
+    x, y, row = 0, size, 0
+    shift = np.zeros((len(large), 2), int)
+    boxes = []
+    for c in sorted(moves, key=lambda c: lo[c, 1] - hi[c, 1]):
+        w, h = hi[c] - lo[c]
+        if x + w > size:
+            x, y, row = 0, y + row, 0
+        shift[c] = [x, y] - lo[c]
+        boxes.append((s.picture.crop((*lo[c], *hi[c])), (x, y)))
+        x, row = x + w, max(row, h)
+    tall = y + row
+    whole = Image.new("RGB", (size, tall))
+    whole.paste(s.picture, (0, 0))
+    for box, at in boxes:
+        whole.paste(box, at)
+    s.uv = (s.uv * size + shift[chart]) / [size, tall]
+
+    fresh, stencil = Image.new("RGB", whole.size), Image.new("L", whole.size, 0)
+    pen, marks = ImageDraw.Draw(fresh), ImageDraw.Draw(stencil)
+    corner, colors = s.uv[s.corners] * whole.size, s.color[s.tris] * 255
+    for t in unsure:
+        marks.polygon([tuple(v) for v in corner[t]], fill=255)
+        for p, c in zip(split(corner[t]), split(colors[t])):
+            pen.polygon([tuple(v) for v in p], fill=tuple(int(v) for v in c.mean(0) + 0.5))
+    is_, should, where = np.asarray(whole), np.asarray(fresh), np.asarray(stencil) > 0
+    soft = lambda a: ndimage.gaussian_filter(a * where.astype(np.float32), 4)
+    around = np.maximum(soft(np.ones(where.shape, np.float32)), 1e-3)
+    off = np.max([np.abs(soft(is_[..., k].astype(np.float32)) - soft(should[..., k].astype(np.float32))) for k in range(3)], 0) / around
+    paint = ndimage.binary_dilation((off > 14) & where, iterations=4) & where
+    s.picture = Image.fromarray(np.where(paint[..., None], should, is_))
+    return paint.sum() / max(where.sum(), 1)
+
+
+def split(p):
+    a, b, c = p
+    ab, bc, ca = (a + b) / 2, (b + c) / 2, (c + a) / 2
+    return np.stack([a, ab, ca]), np.stack([ab, b, bc]), np.stack([ca, bc, c]), np.stack([ab, bc, ca])
+
+
+def filled(picture, uv, corners):
+    """Paints between the parts of the picture with the colors at their edges, so that smaller versions show no seams."""
+    img = Image.new("L", picture.size, 0)
+    pen = ImageDraw.Draw(img)
+    for p in uv[corners] * picture.size:
+        pen.polygon([tuple(c) for c in p], fill=1)
+    a, used = np.asarray(picture), np.asarray(img) > 0
+    near = ndimage.distance_transform_edt(~used, return_distances=False, return_indices=True)
+    return Image.fromarray(a[near[0], near[1]])
+
+
+def skin(picture):
+    """How much each pixel looks like skin by its hue."""
+    c = ndimage.gaussian_filter(props.linear(picture), (2, 2, 0))
+    r, g, b = np.moveaxis(c / (c.sum(2, keepdims=True) + 1e-4), 2, 0)
+    like = np.clip(1.5 - np.hypot((r - 0.50) / 0.07, (g - 0.29) / 0.035), 0, 1) * (c.mean(2) > 0.02)
+    return ndimage.median_filter(like, 9)
+
+
+def make(name):
+    s = read(name)
+    s.picture = s.picture.resize((WIDE, WIDE), Image.LANCZOS)
+    without_floor(s)
+    again = repaired(s)
+    picture = filled(s.picture.resize((WIDE, WIDE), Image.LANCZOS), s.uv, s.corners)
+    small = picture.resize((WIDE // 4, WIDE // 4), Image.LANCZOS)
+    mask = MASKS / f"{name}.png"
+    bare = np.asarray(Image.open(mask).convert("RGB").resize(small.size))[..., 0] / 255.0 if mask.exists() else skin(small)
+
+    nor = props.normals(s.pos, s.tris)
+    key, back = np.unique(np.stack([s.tris.ravel(), s.corners.ravel()], 1), axis=0, return_inverse=True)
+    part = props.Part(None, s.pos[key[:, 0]], nor[key[:, 0]], s.uv[key[:, 1]], back.reshape(-1, 3))
+    part = props.merged([props.Part(props.Look("body", color=picture), part.pos, part.nor, part.uv, part.tris)])[0]
+    part = props.merged([props.simplified(part, PEOPLE[name] / len(part.tris), 0.004)])[0]
+
+    to = OUT / name
+    to.mkdir(parents=True, exist_ok=True)
+    to_dds(picture, to / "color.dds", "bc7", True)
+    shine = np.full_like(bare, 0.1)
+    to_dds(props.picture(np.dstack([shine, bare, shine])), to / "gloss.dds", "bc5", False)
+    g = Gltf("tools/scans.py")
+    texture = lambda i: {"index": i}
+    g.g |= {
+        "extensionsUsed": ["MSFT_texture_dds"],
+        "images": [{"uri": "color.dds"}, {"uri": "gloss.dds"}],
+        "textures": [{"extensions": {"MSFT_texture_dds": {"source": i}}} for i in (0, 1)],
+        "materials": [{"name": f"{name}_body", "extras": {"layer": "body", "gloss": texture(1)}, "pbrMetallicRoughness": {"baseColorTexture": texture(0), "metallicFactor": 0.0, "roughnessFactor": 0.8}}],
+        "nodes": [{"name": name, "mesh": 0}],
+        "scenes": [{"nodes": [0]}],
+        "scene": 0,
+    }
+    g.g["meshes"] = [{"primitives": [{
+        "attributes": {
+            "POSITION": g.floats(part.pos, "VEC3", {"min": part.pos.min(0).tolist(), "max": part.pos.max(0).tolist()}),
+            "NORMAL": g.floats(part.nor, "VEC3"),
+            "TANGENT": g.floats(tangents(part.pos, part.nor, part.uv, part.tris), "VEC4"),
+            "TEXCOORD_0": g.floats(part.uv, "VEC2"),
+        },
+        "indices": g.add(part.tris.astype(np.uint32).ravel(), "SCALAR", 5125),
+        "material": 0,
+    }]}]
+    g.save(to / f"{name}.gltf")
+    light = props.linear(small)
+    return f"{name}: {len(part.tris)} triangles, {part.pos[:, 1].max():.2f} m, {again:.0%} of shared places painted again, skin {bare.mean():.2f}, mean color {np.round(light.mean((0, 1)), 3)}"
+
+
+def main():
+    with futures.ProcessPoolExecutor(4) as pool:
+        for line in pool.map(make, sys.argv[1:] or list(PEOPLE)):
+            print(line, flush=True)
+
+
+if __name__ == "__main__":
+    main()
