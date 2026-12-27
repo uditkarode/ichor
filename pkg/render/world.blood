@@ -177,6 +177,7 @@ priv fn material_words(materials: [ichor.scene.Material]) -> Vec<u32> {
         out.push(m.index.to_bits())
         out.push(m.coat.to_bits())
         out.push(m.coat_roughness.to_bits())
+        out.push(m.dust.to_bits())
     }
     out
 }

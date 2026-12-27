@@ -96,6 +96,14 @@ float3 leaf_place(FRAME, Instance i, uint instance, uint3 v, float2 bary) {
 
 float gloss_paint(float rough) { return max(rough * 0.45f, 0.1f); }
 
+// The share of a surface that dust hides. It lies on what faces up, in spots of all sizes, and little of it clings to the
+// sides. Rain takes it away.
+#define DUST_COLOR float3(0.40f, 0.36f, 0.31f)
+float dust_on(FRAME, float dust, float3 p, float up) {
+    float spots = 0.5f * noise4(p * float3(7.0f, 7.0f, 4.0f)).x + 0.3f * noise4(p * 31.0f).x + 0.2f * noise4(p * 170.0f).x;
+    return saturate(dust * (1.0f - saturate(F.wet)) * mix(0.15f, 1.0f, smoothstep(0.2f, 0.95f, up)) * (0.2f + 1.6f * spots));
+}
+
 Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     Instance i = F.instances[h.instance];
     Material m = F.materials[i.material];
@@ -192,6 +200,13 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         float3 below = (m.flags & MATERIAL_METAL_ROUGH) != 0u ? base * spec.x : s.f0 * smoothstep(0.06f, 0.2f, max3(s.f0));
         s.f0 = mix(s.f0, below, s.coat);
         rough = max(rough, 0.25f);
+    }
+    if (m.dust > 0.0f) {
+        float k = dust_on(F, m.dust, float3(F.positions[v.x]) * wa + float3(F.positions[v.y]) * h.bary.x + float3(F.positions[v.z]) * h.bary.y, s.smooth_.y);
+        s.diffuse = mix(s.diffuse, DUST_COLOR, k);
+        s.f0 = mix(s.f0, float3(0.04f), k);
+        s.coat *= 1.0f - k;
+        rough = mix(rough, 1.0f, k);
     }
     s.roughness = clamp(sqrt(sqrt(sq(sq(rough)) + s.relief)), 0.03f, 1.0f);
     // A shading normal that faces away from the viewer would show black edges, so it is bent back.

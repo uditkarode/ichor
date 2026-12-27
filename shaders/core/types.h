@@ -52,6 +52,8 @@ struct Material {
     float index;
     // How much of a layer of clear varnish is on it, from 0 to 1, and how rough that is.
     float coat, coat_roughness;
+    // The share of it that dust covers where it faces up.
+    float dust;
 };
 
 struct Light {
