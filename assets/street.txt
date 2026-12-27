@@ -176,6 +176,8 @@ moped -21 0.2303 16.6 152 -0.4 0.1
 scooter -5.2 0.2318 25.1 118
 bicycle -14.75 0.2309 21.6 123
 racing_bicycle -10.35 0.2318 24.45 111 0 -9
+folding_bike -7.3 0.2357 24.3 112
+sign_post -8.217 0.2318 -7.719 221
 
 # A delivery, and what waits for the garbage truck
 hand_truck -7.9 0.23 -10 215 loose
