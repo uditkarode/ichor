@@ -132,6 +132,8 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         s.f0 = max(spec, float3(0.02f));
         s.diffuse = base * (1.0f - max3(s.f0));
     }
+    // What one yarn mirrors falls on the next, so dark cloth keeps most of it.
+    if (is_worn(m)) s.f0 *= mix(0.3f, 1.0f, saturate(luminance(s.diffuse) * 4.0f));
     if (skin > 0.0f) s.f0 = mix(s.f0, float3(0.028f), skin);
     if ((m.flags & MATERIAL_EYE) != 0u) rough = 0.06f;
 
@@ -160,8 +162,8 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     float facing = -dot(n, dir);
     if (facing < 0.02f) n = normalize(n + dir * (facing - 0.02f));
     s.n = n;
-    // Fibers that stand off cloth catch light where it is seen from the side.
-    if (is_worn(m) && skin < 0.5f) s.diffuse += (s.diffuse * 0.5f + 0.05f) * (saturate(rough * 2.0f - 1.0f) * pow(saturate(1.0f + dot(n, dir)), 3.0f));
+    // Fibers that stand off cloth catch light where it is seen from the side. Dark dye colors them too.
+    if (is_worn(m) && skin < 0.5f) s.diffuse += (s.diffuse * 0.5f + min(dye_of(m.dye), float3(1.0f)) * 0.05f) * (saturate(rough * 2.0f - 1.0f) * pow(saturate(1.0f + dot(n, dir)), 3.0f));
 
     s.emissive = float3(0.0f);
     s.light = NO_LIGHT;

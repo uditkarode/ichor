@@ -209,6 +209,8 @@ def shape(clip, keys, pose):
         found = [least_squares(miss, x, bounds=([-25, -35, 0], [75, 35, 40])) for x in ([10, 0, 5], [35, 0, 30], [55, 10, 5])]
         lean = min(found, key=lambda f: f.cost).x
     body = upper(start(clip, keys), lean)
+    for side, up in (("L", 1), ("R", -1)):
+        body.rotate(f"{side} Clavicle", Rotation.from_rotvec([0, 0, np.radians(pose.get("shrug", 0.0)) * up]))
     for side, key in (("L", "left"), ("R", "right")):
         hand = pose.get(key)
         if hand:

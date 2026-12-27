@@ -14,7 +14,7 @@ Air air_at(float height, float haze) {
     Air a;
     a.rayleigh = float3(8.4e-3f, 14.6e-3f, 32.0e-3f) * r;
     a.mie = 3.996e-3f * m;
-    a.extinction = a.rayleigh + float3(a.mie + 4.4e-3f * m) + float3(2.35e-3f, 1.65e-3f, 0.095e-3f) * o;
+    a.extinction = a.rayleigh + float3(a.mie + 0.44e-3f * m) + float3(2.35e-3f, 1.65e-3f, 0.095e-3f) * o;
     return a;
 }
 

@@ -69,7 +69,7 @@ def hood(neck, skin):
     behind = np.clip(np.cos(around * 0.66), 0, 1)
     hang = np.clip((out - 0.28) / 0.64, 0, 1)
     under = np.clip((out - 0.92) / 0.08, 0, 1)
-    h = 0.035 * np.sin(np.pi * np.clip(out / 0.56, 0, 1)) - (0.03 + 0.23 * behind ** 1.6) * hang ** 1.1
+    h = -0.035 + 0.028 * np.sin(np.pi * np.clip(out / 0.56, 0, 1)) - (0.02 + 0.27 * behind ** 2.0) * hang ** 1.1
     p = skin - neck
     p = p[(np.abs(p[:, 0]) < 0.24) & (np.abs(p[:, 1]) < 0.32)]
     length = np.hypot(p[:, 0], p[:, 2])
@@ -78,7 +78,7 @@ def hood(neck, skin):
         near = (np.abs(p[:, 1] - y) < 0.03) & ((p[:, 0] * np.sin(a) - p[:, 2] * np.cos(a)) > 0.96 * length)
         r.flat[i] = min(length[near].max(initial=0.07), 0.19)
     r = ndimage.gaussian_filter(r, (2.5, 4), mode="nearest")
-    bag = 0.012 + 0.045 * behind * np.sin(np.pi * np.clip(hang, 0, 1)) ** 0.7 + 0.014 * np.sin(np.pi * np.clip(out / 0.4, 0, 1))
+    bag = 0.010 + 0.030 * behind * np.sin(np.pi * np.clip(hang, 0, 1)) ** 0.7 + 0.010 * np.sin(np.pi * np.clip(out / 0.4, 0, 1))
     lump = 0.007 * np.sin(4.1 * around + 5 * out) * np.sin(np.pi * out) + 0.005 * np.sin(9 * around - 8 * out + 1) * out + 0.006 * np.sin(80 * h + 2 * np.cos(2 * around)) * hang
     r = r + bag + lump - 0.05 * under
     return neck + np.stack([np.sin(around) * r, h, -np.cos(around) * r], 2)
@@ -99,9 +99,10 @@ def shades(eyes):
     return eyes + np.stack([np.broadcast_to(x, y.shape), y, z + 0.004 * np.sin(np.pi * v)], 2)
 
 
-def dress(folder, name, figure, props=(), long_sleeves=False, hood_color=None, dark_glasses=False):
+def dress(folder, name, figure, props=(), long_sleeves=False, hood_color=None, hood_knit=None, dark_glasses=False):
     """Writes the figure `name`: a `figure` that wears `props`, each with the name of a prop, "eyes" or "top" for where it
-    goes, how far it is moved from there, its size, and a color or None."""
+    goes, how far it is moved from there, its size, and a color or None. `hood_knit` is a picture of normals and its width in
+    meters."""
     source = next(p for p in (folder / figure, ROOT / "assets/people" / figure) if p.exists())
     g, data, read = load(source / f"{figure}.gltf")
     to = folder / name
@@ -167,5 +168,10 @@ def dress(folder, name, figure, props=(), long_sleeves=False, hood_color=None, d
             bag = Bag()
             bag.sheet(name_, points)
             pos, nor, uv, tris = bag.merged()[name_]
+            if name_ == "hood" and hood_knit:
+                g["images"].append({"uri": hood_knit[0]})
+                g["textures"].append({"extensions": {"MSFT_texture_dds": {"source": len(g["images"]) - 1}}})
+                g["materials"][-1]["normalTexture"] = {"index": len(g["textures"]) - 1}
+                uv = uv / hood_knit[1]
             hang(bone, len(g["materials"]) - 1, pos, nor, people.tangents(pos, nor, uv, tris), uv, tris)
     out.save(to / f"{name}.gltf")

@@ -15,6 +15,16 @@ build/ichor open
 
 Click to look around, `w a s d e q` to move, shift to run, and click again to throw a ball. `f` puts you on the ground: space jumps, `v` shows you from behind, and `b` lets you be the next one of the people. `build/ichor` lists the options.
 
+### The café
+
+A sidewalk café in Paris, built after a photograph. Its file sets the camera, the lens, the sun and the people.
+
+```sh
+uv run tools/props.py       # cars, food and other things
+uv run tools/honore.py      # the café, 600 MB
+build/ichor open scene=assets/honore/honore.gltf size=1620x1080
+```
+
 ## Drive it from a script or an agent
 
 `ichor serve` loads the street onto a virtual display without a window. `ichor do` sends it commands, and each answer is a line of JSON.

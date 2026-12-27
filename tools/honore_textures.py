@@ -14,7 +14,6 @@ from people import to_dds
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CACHE = ROOT / "assets/cache/honore"
-SCANS = ("plastered_wall_03", "scuffed_cement", "concrete_floor_worn_001", "asphalt_04", "worn_plaster_wall", "roof_slates_02")
 FONTS = pathlib.Path("/System/Library/Fonts/Supplemental")
 
 STREET, CORNER, CURB = -16.2, -35.2, -2.81
@@ -66,7 +65,7 @@ MATERIALS = {
     "poster": {"rough": 0.12, "maps": {"color": "arcades"}},
     "dark": {"color": (0.01, 0.01, 0.01), "rough": 0.9},
     "black": {"color": (0.012, 0.012, 0.013), "rough": 0.4},
-    "lacquer": {"color": (0.004, 0.004, 0.0045), "rough": 0.2},
+    "lacquer": {"color": (0.008, 0.008, 0.009), "rough": 0.6, "metal": 1.0},
     "white": {"color": (0.72, 0.73, 0.74), "rough": 0.5},
     "road": {"rough": 0.95, "maps": {"color": "road", "normal": "road_normal"}, "project": flat_on_ground(4.0)},
     "curb": {"color": (0.95, 0.95, 0.95), "rough": 0.85, "maps": {"color": "granite"}, "project": flat_on_ground(1.0)},
@@ -81,7 +80,7 @@ MATERIALS = {
     "bulb": {"color": (0.8, 0.8, 0.8), "glow": (14.0, 8.5, 4.0)},
     "neon": {"color": (0.8, 0.8, 0.8), "glow": (6.0, 4.2, 0.8)},
     "bright": {"color": (0.75, 0.76, 0.78), "rough": 0.5, "glow": (1.2, 1.25, 1.3)},
-    "word_white": {"color": (0.9, 0.82, 0.84), "rough": 0.4, "glow": (1.1, 0.75, 0.85), "cut": True, "maps": {"color": "word_white"}},
+    "word_white": {"color": (0.9, 0.82, 0.84), "rough": 0.4, "glow": (2.6, 1.7, 2.0), "cut": True, "maps": {"color": "word_white"}},
     "word_gold": {"color": (0.55, 0.40, 0.07), "rough": 0.35, "cut": True, "maps": {"color": "word_gold"}},
     "terracotta": {"color": (0.36, 0.09, 0.04), "rough": 0.8},
     "leaf": {"color": (0.09, 0.16, 0.03), "rough": 0.6, "thin": 0.45},
@@ -95,25 +94,24 @@ MATERIALS = {
     "bike_red": {"color": (0.42, 0.008, 0.02), "rough": 0.18},
     "cardigan": {"color": (0.30, 0.29, 0.31), "rough": 0.95, "maps": {"normal": "knit_normal"}, "size": 0.12},
     "sweatshirt": {"rough": 0.95, "maps": {"color": "sweatshirt"}, "size": 0.5},
-    "canvas": {"color": (0.14, 0.2, 0.45), "rough": 0.9, "thin": 0.45, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
-    "canvas_hem": {"color": (1.2, 6.0, 4.5), "rough": 0.9, "thin": 0.45, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
-    "canvas_flank": {"color": (2.1, 1.7, 3.4), "rough": 0.9, "thin": 0.45, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
+    "canvas": {"color": (0.09, 0.13, 0.30), "rough": 0.9, "thin": 0.45, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
+    "canvas_hem": {"color": (1.6, 9.0, 7.0), "rough": 0.9, "thin": 0.45, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
+    "canvas_flank": {"color": (0.85, 0.55, 1.6), "rough": 0.9, "thin": 0.45, "maps": {"color": "canvas", "normal": "canvas_normal"}, "size": 0.8},
     "seam": {"color": (0.08, 0.1, 0.2), "rough": 0.9, "thin": 0.45, "maps": {"color": "canvas"}, "size": 0.8},
-    "print": {"color": (0.85, 0.85, 0.84), "rough": 0.7, "thin": 0.45, "cut": True, "maps": {"color": "print_top"}},
     "print_hem": {"color": (0.85, 0.85, 0.84), "rough": 0.7, "cut": True, "maps": {"color": "print_hem"}},
     "print_flank": {"color": (0.85, 0.85, 0.84), "rough": 0.7, "thin": 0.45, "cut": True, "maps": {"color": "print_flank"}},
-    "ceiling": {"color": (0.012, 0.008, 0.008), "rough": 0.9},
+    "ceiling": {"color": (0.06, 0.004, 0.005), "rough": 0.9},
     "roller": {"color": (0.10, 0.015, 0.018), "rough": 0.6},
     "arm": {"color": (0.36, 0.33, 0.30), "rough": 0.5},
     "rod": {"color": (0.7, 0.7, 0.7), "rough": 0.4},
     "galvanized": {"rough": 1.0, "metal": 1.0, "maps": {"color": "galvanized", "shine": "galvanized_shine"}, "size": 0.5},
     "burner": {"color": (0.007, 0.007, 0.008), "rough": 0.9},
-    "cup": {"color": (0.014, 0.0145, 0.016), "rough": 0.6},
+    "cup": {"color": (0.016, 0.0165, 0.018), "rough": 0.6, "metal": 1.0},
     "bracket": {"color": (0.20, 0.195, 0.19), "rough": 0.5},
     "pipe": {"color": (0.02, 0.018, 0.018), "rough": 0.5},
     "brass": {"color": (0.45, 0.38, 0.27), "rough": 0.4, "metal": 1.0},
     "cable": {"color": (0.6, 0.6, 0.58), "rough": 0.5},
-    "globe": {"color": (0.82, 0.79, 0.73), "rough": 0.5, "glow": (0.35, 0.32, 0.27)},
+    "globe": {"color": (0.82, 0.79, 0.73), "rough": 0.5, "glow": (0.8, 0.72, 0.6)},
     "plaster": {"rough": 0.95, "maps": {"color": "plaster", "normal": "plaster_normal"}, "project": standing(12.0)},
     "cladding": {"color": (0.24, 0.25, 0.26), "rough": 0.5},
     "poster_food": {"rough": 0.12, "maps": {"color": "poster_food"}},
@@ -141,7 +139,6 @@ MATERIALS = {
     "redwine": {"color": (0.30, 0.010, 0.022), "rough": 0.03, "glass": True, "solid": True},
     "beer": {"color": (0.92, 0.62, 0.10), "rough": 0.03, "glass": True, "solid": True},
     "foam": {"color": (0.85, 0.80, 0.68), "rough": 0.9},
-    "napkin": {"color": (0.80, 0.79, 0.77), "rough": 0.9},
     "papermat": {"rough": 0.8, "maps": {"color": "papermat"}},
     "china": {"color": (0.75, 0.74, 0.72), "rough": 0.12},
 }
@@ -434,8 +431,6 @@ def printed(save):
         white = Image.new("RGB", size, (232, 230, 224))
         save(name, Image.merge("RGBA", (*white.split(), im)), "bc3", True)
 
-    # On the slope, once for each three meters.
-    text((2048, 512), [((1024, 250), "LE MERLE BAVARD", font(205))], "print_top")
     text((2048, 256), [((1024, 122), "Le Merle Bavard", font(205, "Brush Script.ttf"))], "print_hem")
     f = font(140, "Arial.ttf")
     text((2048, 1408), [((1150, 896), "Salle au 1er Etage", f), ((1024, 1084), "Réception Privatisation", f), ((1100, 1272), "01 99 00 27 66", f)], "print_flank")

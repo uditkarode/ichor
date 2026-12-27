@@ -4,7 +4,7 @@
 # ///
 """Builds a sidewalk café in the Rue Saint-Honoré in Paris on an autumn afternoon, in assets/honore.
 
-Run it with: uv run tools/honore.py, after tools/people.py
+Run it with: uv run tools/honore.py, after tools/people.py and tools/props.py
 Then: build/ichor serve scene=assets/honore/honore.gltf size=1620x1080
 
 Places are in meters. The street runs along -z, x goes to the right and y up. The camera is above the origin. The front of
@@ -28,7 +28,7 @@ OUT = ROOT / "assets/honore"
 
 # The start of a session. The sun is that of 30 October 2016 at 14:51 in Paris, clockwise from the street.
 SETTINGS = {
-    "sun.height": 20.6, "sun.heading": 278.7, "clouds": 0.0, "wind": 5.0, "haze": 1.3, "fog": 0.0001,
+    "sun.height": 20.6, "sun.heading": 278.7, "clouds": 0.0, "wind": 5.0, "haze": 3.0, "fog": 0.0001,
     "aperture": 12.2, "focus": 3.4, "shutter": 0.004,
     "exposure.fixed": 0.56, "contrast": 1.5, "local": 0.0, "saturation": 1.15, "balance": 1.0,
 }
@@ -734,32 +734,10 @@ def smoothed(line, count):
     return PchipInterpolator(at, line)(np.linspace(0, at[-1], count))
 
 
-def cutlery_model():
-    """A folded napkin with a fork and a knife."""
-    b = Bag()
-    f = Frame((0, 0, 0), (1, 0, 0), (0, 0, 1))
-    b.box("napkin", f, (-0.045, 0.045), (0.0, 0.005), (-0.1, 0.1), edge=0.002)
-    b.box("napkin", f, (-0.043, 0.041), (0.005, 0.009), (-0.098, 0.09), edge=0.002)
-    b.box("steel", f, (0.012, 0.022), (0.009, 0.0115), (-0.02, 0.1), edge=0.001)
-    b.box("steel", f, (0.01, 0.027), (0.009, 0.0108), (-0.11, -0.02), edge=0.0006)
-    b.box("steel", f, (-0.022, -0.014), (0.009, 0.0115), (-0.04, 0.1), edge=0.001)
-    b.box("steel", f, (-0.028, -0.008), (0.011, 0.0125), (-0.07, -0.04), edge=0.0006)
-    for k in range(4):
-        x = -0.028 + k * 0.0056
-        b.box("steel", f, (x, x + 0.003), (0.011, 0.0125), (-0.115, -0.07), edge=0.0005)
-    return b
-
-
 def mat_model():
     """A black paper mat with red letters."""
     b = Bag()
     b.box("papermat", Frame((0, 0, 0), (1, 0, 0), (0, 0, 1)), (-0.16, 0.16), (0.0, 0.0012), (-0.11, 0.11), skip="h", uv=lambda x, y, z: np.stack([x / 0.32 + 0.5, z / 0.22 + 0.5], 1))
-    return b
-
-
-def plate_model():
-    b = Bag()
-    b.turned("china", [(0.0, 0.006), (0.075, 0.006), (0.085, 0.009), (0.125, 0.02), (0.127, 0.0185), (0.085, 0.004), (0.06, 0.0)][::-1], sides=48, smooth=60)
     return b
 
 
@@ -916,8 +894,8 @@ def clothes(b):
 
 
 def vehicles(s):
-    s.prop("car_dark", (-3.80, ROAD, -5.86), 180.5, name="car_black", paint={"Paint2": {"color": (0.022, 0.023, 0.026)}})
-    s.prop("car_red", (-3.86, ROAD, -9.55), 179.0, paint={"_material": {"color": (0.55, 0.022, 0.04)}})
+    s.prop("car_dark", (-3.80, ROAD, -5.86), 180.5, name="car_black", paint={"Paint2": {"color": (0.015, 0.016, 0.019)}})
+    s.prop("car_red", (-3.86, ROAD, -9.55), 179.0, paint={"_material": {"color": (0.36, 0.008, 0.022)}})
     s.prop("car_dark", (-3.95, ROAD, -14.4), 180.0, name="car_silver", paint={"Paint2": {"color": (0.42, 0.44, 0.47), "metal": 0.0, "rough": 0.16}})
     s.prop("car_dark", (-12.6, ROAD, -27.0), 95.0)
     s.prop("van_white", (-3.95, ROAD, -20.0), 180.0)
