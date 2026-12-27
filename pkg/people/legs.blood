@@ -3,6 +3,14 @@ namespace ichor.people
 
 @derive(Copy) pub struct Leg { pub hip: math.Vec3, pub knee: math.Vec3, pub ankle: math.Vec3 }
 
+/// How long the leg gets when its ankle should be `far` from the hip. Past what it does already, it slows down before it is
+/// straight, since the knee of a straight leg would snap.
+pub fn Leg.stretch(l: Leg, far: f32) -> f32 {
+    let whole = (l.hip.distance(l.knee) + l.knee.distance(l.ankle)) * 0.9995
+    let free = std.f32.min(std.f32.max(l.hip.distance(l.ankle), whole * 0.97), whole * 0.9999)
+    if far <= free { far } else { free + (whole - free) * (1.0 - std.f32.exp((free - far) / (whole - free))) }
+}
+
 /// Bends a leg so that its ankle gets to `to`, or as near as the leg is long. The knee keeps the side that it points to,
 /// turned by `spin` around the leg, and a straight leg bends `forward`.
 pub fn Leg.reach(l: Leg, to: math.Vec3, spin: f32, forward: math.Vec3) -> Leg {
@@ -12,7 +20,7 @@ pub fn Leg.reach(l: Leg, to: math.Vec3, spin: f32, forward: math.Vec3) -> Leg {
     let way = to.sub(l.hip)
     if way.length() < 1.0e-4 { return l }
     let dir = way.normalize_or_zero()
-    let d = std.f32.clamp(way.length(), (thigh - calf).abs() + 0.05, (thigh + calf) * 0.9995)
+    let d = std.f32.max(l.stretch(way.length()), (thigh - calf).abs() + 0.05)
     let out = l.knee.sub(l.hip)
     out = out.sub(was.scale(out.dot(was))).add(forward.scale(0.002))
     let side = math.Quat.from_rotation_arc(was, dir).mul_vec3(out)
@@ -25,11 +33,12 @@ pub fn Leg.reach(l: Leg, to: math.Vec3, spin: f32, forward: math.Vec3) -> Leg {
 /// The turn that lifts the heel when the leg is too short for the foot to be flat. `ball` stays where it is, and `way`
 /// leads from there to the ankle.
 pub fn Leg.heel(l: Leg, ball: math.Vec3, way: math.Vec3) -> math.Quat {
-    let long = (l.hip.distance(l.knee) + l.knee.distance(l.ankle)) * 0.999
+    let flat = way.add(ball).distance(l.hip)
+    let long = l.stretch(flat)
     let up = l.hip.sub(ball)
     let far = up.length()
     let foot = way.length()
-    if way.add(ball).distance(l.hip) <= long || far < 1.0e-4 || foot < 1.0e-4 { return math.Quat.IDENTITY }
+    if flat <= long || far < 1.0e-4 || foot < 1.0e-4 { return math.Quat.IDENTITY }
     let angle = std.f32.acos(std.f32.clamp(up.dot(way) / (far * foot), -1.0, 1.0))
     let most = std.f32.acos(std.f32.clamp((far * far + foot * foot - long * long) / (2.0 * far * foot), -1.0, 1.0))
     math.Quat.from_axis_angle(way.cross(up).normalize_or_zero(), std.f32.clamp(angle - most, 0.0, 0.8))
@@ -56,8 +65,8 @@ priv const STEP_HEIGHT: f32 = 0.05
     from_turned: f32 = 0.0
     step: f32 = 1.0
     /// The ground under the foot, above the ground that the clip stands on, and how much it rises to the toes.
-    pub floor: f32 = 0.0
-    pub slope: f32 = 0.0
+    pub floor: Spring = Spring {}
+    pub slope: Spring = Spring {}
 }
 
 pub fn Foot.steps(f: Foot) -> bool { f.step < 1.0 }
@@ -135,10 +144,23 @@ test "a heel lifts when the leg would be too short" {
     let long = l.hip.distance(l.knee) + l.knee.distance(l.ankle)
     assert ball.add(way).distance(l.hip) > long
     let lifted = l.heel(ball, way).mul_vec3(way)
-    assert (ball.add(lifted).distance(l.hip) - long * 0.999).abs() < 1.0e-3
+    assert ball.add(lifted).distance(l.hip) < long && ball.add(lifted).distance(l.hip) > long * 0.99
     assert lifted.y > way.y
     let near = l.heel(math.Vec3.new(0.0, 0.0, 0.3), way)
     assert near.mul_vec3(way).distance(way) < 1.0e-6
+}
+
+test "a leg stretches smoothly" {
+    let l = Leg { hip: math.Vec3.new(0.0, 0.9, 0.0), knee: math.Vec3.new(0.0, 0.5, 0.05), ankle: math.Vec3.new(0.0, 0.1, 0.0) }
+    let own = l.hip.distance(l.ankle)
+    assert l.stretch(own - 0.1) == own - 0.1
+    let was = l.stretch(own)
+    for i in 1..60 {
+        let now = l.stretch(own + i.to_f32() * 0.002)
+        assert now >= was && now - was <= 0.0021
+        assert now < l.hip.distance(l.knee) + l.knee.distance(l.ankle)
+        was = now
+    }
 }
 
 test "a foot stays while the body moves on, and steps after someone who turned" {
