@@ -391,6 +391,59 @@ def arcade_house(b, origin, heading, length, size=1.0, width=3.1, depth=9.0, gla
     whole.take(b, turn_y(heading), origin, size)
 
 
+def end_house(b, rng):
+    """The house at the corner where the street ends, with balconies along two of its floors, a taller one behind it, and a
+    flag on a roof."""
+    seen = honore_people.seen
+    p, corner, q = seen(752, 727, -166.0), seen(805, 727, -166.0), seen(823, 727, -205.0)
+    for start, stop, side in ((p, corner, 1), (corner, q, 1)):
+        way = unit((stop - start) * (1, 0, 1))
+        f = Frame((start[0], 0, start[2]), way, np.cross(way, [0, 1, 0]))
+        if f.out[2] < 0:
+            f.out = -f.out
+        length = np.linalg.norm((stop - start) * (1, 0, 1))
+        n = max(round(length / 2.9), 1)
+        w = length / n
+        for k in range(n):
+            mid = (k + 0.5) * w
+            holes = [(mid - 0.95, mid + 0.95, 0.0, 4.2), (mid - 0.6, mid + 0.6, 5.5, 8.0), (mid - 0.6, mid + 0.6, 8.75, 10.3), (mid - 0.55, mid + 0.55, 11.2, 13.0)]
+            wall(b, f, (k * w, (k + 1) * w), (0, 13.4), holes, material="stone_haze")
+            for i, (x0, x1, y0, y1) in enumerate(holes):
+                glazing(b, f, (x0, x1), (y0, y1), -0.25, material="pane", fine=False)
+                b.box("dark", f, (x0, x1), (y0, y1), (-0.3, -0.27), skip="aAhHo")
+                if i:
+                    for x in (x0, x1 - 0.12, mid - 0.07):
+                        b.box("sash", f, (x, x + 0.14), (y0, y1), (-0.25, -0.2), skip="hHo")
+                    if rng.random() < 0.5:
+                        b.box("curtain", f, (x0, x1), (y0 + (y1 - y0) * rng.uniform(0.2, 0.7), y1), (-0.24, -0.23), skip="aAhHo")
+                b.box("stone_haze", f, (x0 - 0.16, x1 + 0.16), (y1, y1 + 0.16), (0, 0.08), skip="o")
+            b.box("dormer", f, (mid - 0.6, mid + 0.6), (13.7, 15.6), (-1.9, -0.5), skip="oh")
+            b.box("pane", f, (mid - 0.42, mid + 0.42), (13.9, 15.3), (-0.5, -0.49), skip="aAhHo")
+        for h, out in ((5.2, 0.75), (8.3, 0.12), (10.75, 0.6), (13.4, 0.3)):
+            b.profile("stone_haze", f, [(h - 0.35, 0.0), (h - 0.3, out * 0.4), (h - 0.1, out), (h, out), (h, 0.0)], (0, length), caps=True)
+        for h, out in ((5.2, 0.7), (10.75, 0.55), (13.4, 0.25)):
+            b.box("iron", f, (0, length), (h + 0.9, h + 0.96), (out - 0.04, out))
+            for x in np.arange(0, length, 0.2):
+                b.box("iron", f, (x, x + 0.03), (h, h + 0.9), (out - 0.03, out), skip="hH")
+        b.profile("slate", f, [(13.4, -0.1), (17.0, -1.7), (17.6, -5.0)], (0, length))
+        b.box("stone_haze", f, (0, length), (0, 13.4), (-9.0, -8.9), skip="o")
+    # The taller house behind it, whose roof mirrors the sky.
+    p, q = seen(806, 727, -235.0), seen(870, 727, -235.0)
+    f = Frame((p[0], 0, p[2]), (1, 0, 0), (0, 0, 1))
+    plain_house(b, f, q[0] - p[0], 3, rng, stone="stone_haze", roof=False)
+    length = q[0] - p[0]
+    b.profile("roof_blue", f, [(13.2, 0.1), (18.4, -2.6), (19.2, -6.0)], (0, length))
+    for x in np.arange(1.2, length, 2.7):
+        b.box("dormer", f, (x - 0.6, x + 0.6), (13.6, 15.7), (-2.0, -0.1), skip="oh")
+        b.box("pane", f, (x - 0.42, x + 0.42), (13.9, 15.4), (-0.1, -0.09), skip="aAhHo")
+    # The flag hangs from its pole.
+    p = seen(769.5, 578, -195.0)
+    b.tube("iron", [p, p + (0, 5.0, 0)], 0.05, 6)
+    for k, name in enumerate(("flag_blue", "white", "flag_red")):
+        i, j = np.linspace(k, k + 1, 8)[None], np.linspace(0, 1, 8)[:, None]
+        b.sheet(name, np.stack(np.broadcast_arrays(p[0] - (0.72 - 0.18 * j) * i, p[1] + 4.2 - 1.9 * j - 0.28 * i * i ** 0.5, p[2] + 0.16 * np.sin(2.4 * i + j)), 2))
+
+
 def other_houses(b):
     rng = np.random.default_rng(8)
     # Across the street and nearer than the corner. The sun comes through the gap before them, also to the ground behind the
@@ -425,18 +478,12 @@ def other_houses(b):
         b.box("shopglass", shop, (x0, x1), (4.1, 6.3), (-0.2, -0.18), skip="aAhHo")
         for q0, q1 in ((x0, x0 + 0.07), ((x0 + x1) / 2 - 0.05, (x0 + x1) / 2 + 0.05), (x1 - 0.07, x1)):
             b.box("sash", shop, (q0, q1), (4.1, 6.3), (-0.18, -0.14), skip="ohH")
-    # A flag on the roof where the street ends.
-    p = honore_people.seen(738, 580, -150.0)
-    b.tube("iron", [p, p + (0, 6.2, 0)], 0.05, 6)
-    for k, name in enumerate(("flag_blue", "white", "flag_red")):
-        i, j = np.linspace(k, k + 1, 6)[None], np.linspace(0, 1, 6)[:, None]
-        b.sheet(name, np.stack(np.broadcast_arrays(p[0] + 0.62 * i, p[1] + 6.1 - 2.3 * j - 0.35 * i, p[2] + 0.18 * np.sin(2.4 * i + j)), 2))
-    # Where the street ends, a square and a house across it.
-    for f, n in ((Frame((-13.25, 0, -182.0), (1, 0, 0), (0, 0, 1)), 3), (Frame((-3.5, 0, -182.0), (0.42, 0, -0.9075), (-0.9075, 0, -0.42)), 8)):
-        one = Bag()
-        for k in range(n):
-            bay(one, f, (k * BAY, (k + 1) * BAY), rng, near=False)
-        b.take(one, names={"stone": "stone_far"})
+    # Where the street ends, a square and houses across it.
+    end_house(b, rng)
+    one, f = Bag(), Frame((-3.5, 0, -182.0), (0.42, 0, -0.9075), (-0.9075, 0, -0.42))
+    for k in range(8):
+        bay(one, f, (k * BAY, (k + 1) * BAY), rng, near=False)
+    b.take(one, names={"stone": "stone_far"})
     plain_house(b, Frame((-24.0, 0, -250.0), (1, 0, 0), (0, 0, 1)), 60.0, 5, rng)
     # Behind the camera, and along the street that begins across from the café. They keep the light of the low sky out.
     plain_house(b, right(62.0, 2.6), 48.0, 5, rng)
@@ -719,8 +766,12 @@ def terrace(b):
     b.box("cross_arm", g, (x + r, -0.43), (y - 0.14, y + 0.12), (-0.07, 0.03), edge=0.004)
     # A purple sign farther up the street.
     n = Frame((-2.22, 0, -24.0), (1, 0, 0), (0, 0, 1))
-    b.box("sign", n, (0, 0.95), (3.02, 3.66), (-0.04, 0.0), uv=lambda u, v, z: np.stack([u / 0.95, 1 - (v - 3.02) / 0.8], 1))
-    b.box("sign", n, (0.2, 0.75), (3.66, 3.76), (-0.04, 0.0), uv=lambda u, v, z: np.stack([u / 0.95, 1 - (v - 3.02) / 0.8], 1))
+    i, j = np.linspace(0, 1, 25)[None], np.linspace(0, 1, 3)[:, None]
+    arch = 0.62 + 0.13 * np.sin(np.pi * i) ** 0.8
+    for o in (0.0, -0.04):
+        b.sheet("sign", n.at(0.95 * i, 3.02 + arch * j, o), np.stack(np.broadcast_arrays(i, 1 - arch * j / 0.8), 2))
+    b.tube("iron", n.at(np.concatenate([[0, 0.95], np.linspace(0.95, 0, 25)]), np.concatenate([[3.02, 3.02], 3.02 + arch[0]]), -0.02), 0.022, 6, closed=True)
+    b.ball("iron", n.at(-0.12, 3.86, -0.015), 0.05, 10)
     b.box("iron", n, (-0.1, 1.7), (3.84, 3.88), (-0.03, 0.0))
     # Words painted on the panes. They are for the guests inside, so they are mirrored here.
     c = CAFE
@@ -995,7 +1046,7 @@ def furniture(s):
     ):
         s.prop(name, at, turn)
     s.prop("sweatshirt", (-1.05, 0.46 * 0.28, -2.62), 48, size=0.72)
-    s.prop("sign_post", (-2.585, 0, -9.14), 0)
+    s.prop("sign_post", (-2.585, 0, -9.14), 0, paint={"back": {"color": (1.8, 1.5, 1.05)}})
     litter(s)
 
 
