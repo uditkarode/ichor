@@ -6,17 +6,17 @@ priv const LARGEST_LANTERN: f32 = 1.0
 priv const THINNEST_LANTERN: f32 = 0.08
 /// How much light leaves the frosted glass for that of the bulb inside. A street lamp gives about 1700 lumens, so that each
 /// has its own pool of light and the walls between them stay dark.
-priv const LANTERN_GAIN: f32 = 0.12
+priv const LANTERN_GAIN: f32 = 0.18
 /// Artists make lamps that go with a picture that is exposed for all of them. What they give is raised so that spots on
 /// facades and rooms stand out against the street as in photographs.
 priv const LAMP_GAIN: f32 = 3.0
-/// What white lamps are multiplied by to have about 3400 kelvin under the tint that all lamps get, and the color of street
-/// lamps, of about 2900 kelvin. Both keep the brightness.
-priv const BULB_COLOR: math.Vec3 = math.Vec3 { x: 1.24, y: 0.925, z: 0.62 }
+/// What white lamps are multiplied by to have about 3400 kelvin under the tint that all lamps get, and to leave the walls
+/// around them their color. Then the color of street lamps, of about 2900 kelvin.
+priv const BULB_COLOR: math.Vec3 = math.Vec3 { x: 0.83, y: 0.62, z: 0.41 }
 priv const LANTERN_COLOR: math.Vec3 = math.Vec3 { x: 1.41, y: 0.875, z: 0.40 }
 /// What bulbs on strings shine with: warm white, as over most streets. They are for show, and each has about a tenth of the
 /// light of a lamp in a room.
-const STRING_LIGHT: math.Vec3 = math.Vec3 { x: 0.60, y: 0.33, z: 0.14 }
+const STRING_LIGHT: math.Vec3 = math.Vec3 { x: 0.32, y: 0.17, z: 0.065 }
 /// The frosted glass of those bulbs.
 const STRING_GLASS: math.Vec3 = math.Vec3 { x: 0.78, y: 0.74, z: 0.66 }
 
