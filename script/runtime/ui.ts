@@ -1477,6 +1477,8 @@ export function problems(views: readonly View[], means: Means, held: Held = UNTO
   return [...found.values()]
 }
 
+/** What a mistake says about something that is not fully there. */
+export const FAINT = " at an opacity of "
 function wrongs(laid: Laid, add: (what: string, b: Box, why: string, change: string) => void): void {
   const n = (v: number): string => String(Math.ceil(v))
   let painted: { readonly area: Area; readonly color: number | null }[] = []
@@ -1516,7 +1518,7 @@ function wrongs(laid: Laid, add: (what: string, b: Box, why: string, change: str
         const has = Math.max(...x.map(c => contrast(over(light_of(color), color % 256 / 255, c), c)))
         if (has >= needs) continue
         const best = contrast([1, 1, 1], x[1]) > contrast([0, 0, 0], x[0]) ? "#ffffff" : "#000000"
-        add("weak contrast", b, `its color ${look.color}${opacity < 1 ? ` at an opacity of ${opacity.toFixed(2)}` : ""} has a contrast of ${has.toFixed(1)} to ${x[0].every((v, i) => Math.abs(v - x[1][i]!) < 0.01) ? hex(x[0]) : `${hex(x[0])} and up to ${hex(x[1])}`} behind it, and needs ${needs}`,
+        add("weak contrast", b, `its color ${look.color}${opacity < 1 ? `${FAINT}${opacity.toFixed(2)}` : ""} has a contrast of ${has.toFixed(1)} to ${x[0].every((v, i) => Math.abs(v - x[1][i]!) < 0.01) ? hex(x[0]) : `${hex(x[0])} and up to ${hex(x[1])}`} behind it, and needs ${needs}`,
           `make it ${best === "#ffffff" ? "lighter" : "darker"}, up to ${best}, or change what is behind it`)
         break
       }
