@@ -960,6 +960,7 @@ export class World {
   /** Tells the engine, which has all things as the place put them, how they are in a state that goes on. */
   resettle(): void {
     this.fillHands()
+    for (const p of this.s.removed) host.away(p.slot)
     for (const t of this.s.things) {
       const way = this.def.things[t.name]?.where["way"] as unknown[] | undefined
       if (t.track) { if (way) resume(this, t, way, this.travelOf(t) ?? { speed: 0 }); else t.track = null }

@@ -362,8 +362,9 @@ test "all that rules did goes on after the files changed" {
         assert after.contains("\"route\":{\"spots\":[\"ground.north\",\"ground.south\"]") && after.contains("\"name\":\"patrol\"")
         assert after.contains("\"removed\":[{\"name\":\"bob\",\"kind\":\"ann\",\"state\":{\"stuck\":7}")
         assert after.contains("\"items\":[]") && again.stage.held.len() == 0
-        // Neither what hides nor what is held is solid.
+        // Neither what hides nor what is held is solid, and who was removed is not in the picture.
         assert again.motion.mode(0) == .Gone
+        assert again.stage.news.people.len() == 2 && again.stage.news.people[1].away
     }
 }
 
