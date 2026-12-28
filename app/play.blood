@@ -59,6 +59,8 @@ pub struct Play {
     priv rests: bool = false
     /// Whether the screens are hidden, for a camera beside someone.
     priv bare: bool = false
+    /// What the lens was like, while a rule has another one.
+    lens: Option<Lens> = .None
     /// What there is to tell, one line of JSON each, until someone prints it.
     pub tells: Vec<str> = []
     /// Mistakes of rules that were told already.
@@ -387,7 +389,7 @@ priv fn Play.tell_once(mut p: Play, line: str) {
 /// Moves the game and the things in it on by `seconds`.
 fn Session.play_on(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     if seconds > 0.0 {
-        s.people.brace(mut s.motion, seconds)?
+        s.people.brace(mut s.motion, seconds * s.pace())?
         try {
             if s.plays[0].source is .Test { s.next_frame(true)? } else {
                 let input = if s.plays[0].source is .Before { s.next_line()? } else { s.input(seconds) }
@@ -396,7 +398,7 @@ fn Session.play_on(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.sc
             }
         } catch { ichor.game.Wrong { json } => s.plays[0].tell_once(json), _ => ? }
         s.player.pawn = s.plays[0].stage.pawn.clone()
-        s.player.nod(seconds)
+        s.player.nod(seconds * s.pace())
         if std.mem.replace(mut s.plays[0].next, .None) is .Some(place) && s.plays[0].source is .Player { s.go_to(place, true)? }
     }
     s.show_play(seconds)?
@@ -448,11 +450,8 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
     s.stir_water(news.people)?
     for line in news.log { s.plays[0].tells.push("{\"log\":${std.json.encode(line)}}") }
     s.player.tall = s.plays[0].stage.eyes
-    if s.player.on {
-        s.player.aims = s.plays[0].aims.any(|a| a.who == 1)
-        s.player.face(s.yaw * RADIANS, seconds)
-        s.look_out(seconds)
-    }
+    s.player.aims = s.plays[0].aims.any(|a| a.who == 1)
+    s.direct(seconds)?
 }
 
 /// Meters a second that someone gets who falls, and the most that a push gives them.
@@ -519,7 +518,7 @@ priv fn Session.held_now(s: Session, acts: [ichor.game.Move]) -> Vec<(u64, u64)>
     let out = s.plays[0].stage.held.clone()
     for g in s.plays[0].grasps {
         let .Some(who) = g.who else { continue }
-        if who == 1 && !s.player.behind { continue }
+        if who == 1 && !s.player.behind && !s.player.filmed { continue }
         if !acts.any(|x| x.who == who && x.thing == .Some(g.thing) && (x.name == "give" || x.name == "put") && x.since < x.touch) { continue }
         if !out.any(|h| h.0 == g.thing) && !s.is_shown(g.thing)? { continue }
         out.retain({ h => h.0 != g.thing })
@@ -559,7 +558,7 @@ fn Session.show_held(mut s: Session, seconds: f32) fails { ichor.motion.MotionEr
     for k in 0..held.len() {
         let (thing, who) = held[k]
         if held[k + 1..].any(|h| h.1 == who) { continue }
-        let body: Option<u64> = if who > 1 { .Some(s.people.first_role() + who - 2) } else if s.player.behind { s.player.body } else { .None }
+        let body: Option<u64> = if who > 1 { .Some(s.people.first_role() + who - 2) } else if s.player.behind || s.player.filmed { s.player.body } else { .None }
         let shape = s.plays[0].stage.shape_of(s.motion, thing)
         let hand: Option<ichor.scene.Place> = if body is .Some(b) { s.people.all[b].held(s.people.cast) } else { .Some(s.before_eyes(shape.size)) }
         for a in s.plays[0].aims {
@@ -720,7 +719,7 @@ fn Session.paint_screens(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.g
         for i in 0..s.plays[0].names.len() { heads.push(s.head_of(first + i)) }
         s.plays[0].stage.heads = heads
         let c = s.r.camera
-        s.plays[0].stage.fov_y = c.fov_y
+        if s.plays[0].lens is .None { s.plays[0].stage.fov_y = c.fov_y }
         now = s.plays[0].stage.find_marks(s.motion, ichor.game.Lens { eye: c.eye, forward: c.forward, fov_y: c.fov_y, width, height }, s.plays[0].sheet)?
     }
     let before = std.mem.replace(mut s.plays[0].sights, now.clone())

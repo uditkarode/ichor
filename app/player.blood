@@ -8,6 +8,8 @@ pub struct Player {
     pub body: Option<u64> = .None
     /// Whether the camera is behind the body.
     pub behind: bool = false
+    /// Whether the camera is somewhere else, where the rules of a game have it, and shows the body.
+    pub filmed: bool = false
     pub pawn: ichor.motion.Pawn = ichor.motion.Pawn.new(math.Vec3.ZERO)
     /// Milliseconds of the processor that the last frame took.
     pub ms: f64 = 0.0
@@ -211,7 +213,7 @@ fn Session.look_out(mut s: Session, seconds: f32) {
         stance: if s.plays.len() > 0 { s.plays[0].stance } else { .None }
     }
     if now.stance is .Some(x) { if x.aims { now.looks = .Some(eyes.add(f.scale(20.0))) } }
-    s.people.lead(now, eyes.add(f.scale(3.0)), s.eyes_on is .None && (!s.player.behind || s.r.camera.eye.distance(eyes) < TOO_NEAR))
+    s.people.lead(now, eyes.add(f.scale(3.0)), s.eyes_on is .None && !s.player.filmed && (!s.player.behind || s.r.camera.eye.distance(eyes) < TOO_NEAR))
 }
 
 /// Moves the player by the keys that are down, or along their way.
@@ -359,7 +361,7 @@ fn Session.put_player(s: Session, mut j: std.json.Writer) {
         j.field_f64("z", round_to(p.at.z.to_f64(), 1000.0))
         j.field_f64("speed", round_to(math.Vec3.new(p.velocity.x, 0.0, p.velocity.z).length().to_f64(), 100.0))
         j.field_bool("on_ground", p.on_ground)
-        j.field_str("view", if s.player.behind { "behind" } else { "eyes" })
+        j.field_str("view", if s.player.filmed { "directed" } else if s.player.behind { "behind" } else { "eyes" })
         if s.player.body is .Some(who) {
             j.field_u64("body", who)
             j.field_str("name", s.people.cast.kinds[s.people.all[who].kind].name)

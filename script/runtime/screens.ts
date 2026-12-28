@@ -1,8 +1,10 @@
 /** The screens of a game while it runs: which of them show, what the mouse and the keys do with them, and what is drawn. */
+import { hasPointer } from "./camera.js"
 import type { Files } from "./defs.js"
 import { host } from "./host.js"
 import { MENU_LAYER, MENUS, menus } from "./menu.js"
 import { fonts } from "./metrics.js"
+import { overlays } from "./overlay.js"
 import { Moves } from "./moving.js"
 import { Refusal, unknown } from "./refusal.js"
 import { picturesThere } from "./saves.js"
@@ -121,13 +123,18 @@ export class Screens {
     const event = { world: w.face, player: w.playerFace }, { menu } = w.s.screens
     const views: View[] = []
     let paused = menu !== null
+    const film = w.s.cutscene !== null
     for (const [name, def] of this.files.screens) {
-      if (MENUS.includes(name) || def.show && w.call(`${name}.show`, def.show, event) !== true) continue
+      if (MENUS.includes(name)) continue
+      // In a cutscene there are only the screens that say so, and these two are for what they are named after.
+      if (name === "captions" ? !film : name === "dialogue" ? !w.s.talk : film && !def.cutscenes) continue
+      if (def.show && w.call(`${name}.show`, def.show, event) !== true) continue
       const root = w.call(`${name}.view`, def.view, event) as View["root"] | undefined
       if (!root) continue
       views.push({ name, layer: def.layer ?? 0, root })
       if (def.pauses) paused = true
     }
+    views.push(...overlays(w))
     if (menu === null) this.asked = false
     else {
       // Another game may be saved since the last time.
@@ -179,7 +186,7 @@ export class Screens {
   types(): boolean { return this.laid !== null && buttons(this.laid).some(b => b.path === this.laid!.held.focus && b.control?.is === "input") }
 
   /** Whether the mouse belongs to the screens. */
-  isFree(w: World): boolean { return w.s.screens.paused || (w.s.stage !== "play" && this.laid !== null && buttons(this.laid).length > 0) }
+  isFree(w: World): boolean { return w.s.screens.paused || hasPointer(w) || w.s.talk?.chooses === true || (w.s.stage !== "play" && this.laid !== null && buttons(this.laid).length > 0) }
 
   resize(width: number, height: number): void {
     if (this.size[0] === width && this.size[1] === height) return
@@ -187,9 +194,11 @@ export class Screens {
     this.stale = true
   }
 
-  /** Takes what someone did while the mouse is free. */
-  handle(w: World, h: Handling): void {
-    if (!this.laid) return
+  /** Where the mouse is in the picture. */
+  get mouse(): readonly [number, number] { return this.pointer ?? [this.size[0] / 2, this.size[1] / 2] }
+  /** Takes what someone did while the mouse is free. Tells whether a button took the click. */
+  handle(w: World, h: Handling): boolean {
+    if (!this.laid) return false
     const [width, height] = this.size
     const at = (this.pointer ??= [width / 2, height / 2])
     if (h.mouse[0] || h.mouse[1]) {
@@ -203,18 +212,22 @@ export class Screens {
     if (asks !== null && h.raw?.length) {
       w.s.screens = { ...w.s.screens, asks: null }
       settings().bind(asks, h.raw[0]!)
-      return
+      return true
     }
+    const taken = h.click && this.meets(at)
     if (h.click) this.act(w, { click: [at[0], at[1]] })
     if (h.release) this.act(w, { let_go: [at[0], at[1]] })
-    if (!this.types()) { for (const k of h.keys) { const go = KEYS[k]; if (go) this.act(w, { go }) } return }
+    if (!this.types()) { for (const k of h.keys) { const go = KEYS[k]; if (go) this.act(w, { go }) } return taken }
     if (h.typed) this.act(w, { type: h.typed })
     for (const k of h.raw ?? h.keys) {
       const edit = EDITS.find(e => e === k), go = TYPING[k]
       if (edit) this.act(w, { edit })
       else if (go) this.act(w, { go })
     }
+    return taken
   }
+  /** Whether a button or another control is at a point of the picture. */
+  private meets([x, y]: readonly [number, number]): boolean { const { scale } = this.laid!; return buttons(this.laid!).some(b => x / scale >= b.x && x / scale < b.x + b.width && y / scale >= b.y && y / scale < b.y + b.height) }
   private act(w: World, a: Act): void {
     const { held, run } = press(this.laid!, a)
     if (held !== this.laid!.held) { w.s.screens = holding(w.s.screens, held); this.update(w) }
@@ -276,9 +289,10 @@ export class Screens {
     if (!this.laid) return []
     const out = this.views.length ? paint(this.laid, free ? this.pointer : null) : [...this.size]
     if (!free) { this.pointer = null; this.pointed = false }
-    if (!free || !this.pointer || !this.pointed) return this.views.length ? out : []
-    const [x, y] = this.pointer
-    const r = Math.max(this.size[1] / 150, 4)
+    const p = this.w?.s.pointer
+    if (!free || (!p && (!this.pointer || !this.pointed))) return this.views.length ? out : []
+    const [x, y] = this.pointer ?? [this.size[0] / 2, this.size[1] / 2]
+    const r = Math.max(this.size[1] / 150, 4) * (p?.over && p.over === this.w!.s.player.target ? 1.6 : 1)
     return [...out, 1, Math.round(x - r), Math.round(y - r), Math.round(r * 2), Math.round(r * 2), Math.round(r), Math.max(Math.round(r / 4), 1), 0xffffffff, 0x000000c0]
   }
 

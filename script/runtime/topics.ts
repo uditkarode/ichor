@@ -319,6 +319,18 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     animals: Object.keys(library.animals).length ? "ichor help animals tells about these" : undefined,
     more: "ichor add character from=FILE makes one out of a model of a person or an animal",
   }
+  if (/^(cameras?|views?|isometric|top.?down|platformers?|third.?person|first.?person|pointer|mouse|clicks?|strategy)$/.test(w)) return {
+    ok: true,
+    about: "player.view in game.ts, or `view` of a place, says where the camera is, and world.camera changes it while the game runs. `ichor help View`, `ichor help PlayerDef` and `ichor help Camera` have all parts.",
+    views: { eyes: "out of the player's eyes", behind: "over the shoulder", above: "from above", angle: "from above over the corner of the rooms, as isometric games have it", side: "from the side, for platformers", fixed: "cameras of the place, one for each area" },
+    from_above_and_at_an_angle: "Roofs and walls that hide the player are cut off, and their light and shadows stay. The mouse is a pointer: world.pointer tells what it is at, `click` rules of things, characters and the place tell of clicks, and click_to_walk sends the player there.",
+    without_a_figure: 'player: { view: "above", figure: "none" } is for strategy and puzzle games. W A S D and the edges of the picture move the camera, the wheel zooms, Q and E turn it. player.at is what it looks at.',
+    example: 'export default game({ title: "Heist", first: "museum", player: { view: "angle", figure: "Male_Adult_04", click_to_walk: true, camera_far: 24 } })',
+    a_click: 'on: { click({ self, world }) { world.log(self.name) } }   // in a kind; in a place: click({ at, what }) { }',
+    effects: "world.camera.zoom, .shake, .focus, .fade and .bars, and world.speed(0.3) for slow motion",
+    in_a_test: 'bot.clickOn("safe"); bot.arrive()',
+    see_also: "ichor help cutscene, ichor help dialogue",
+  }
   if (/^(shooting|shooters?|guns?|weapons?|bullets?|arrows?|projectiles?|aiming|spawning|explosions?)$/.test(w)) return {
     ok: true, about: "Rules bring new things and characters into the world with world.spawn, and take them out with remove(). Someone whose hand has a thing with `aim` in its kind points it at what they aim at, and can shoot.", example: SHOOTING,
     at_once: "player.shoot() and self.shoot() of a character tell what the line met at once. A character first needs self.aimAt(who), and self.on_target tells when it is up.",

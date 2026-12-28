@@ -87,7 +87,9 @@ export function questions(level: Layout, now: Now, asked: Asked & Pick<typeof ho
     at,
     before(what, from) {
       if (!now.things()[what]) return now.spots()[what] ? free(what) : null
-      const open = ground(what)
+      const open = ground(what), t = now.things()[what]!
+      // What lies on a counter is used from the side where someone is, and close to it.
+      if (from && t.on) { const far = (p: V3): number => Math.hypot(p[0] - from[0], p[2] - from[2]) + 2 * Math.hypot(p[0] - t.block.at[0], p[2] - t.block.at[2]); open.sort((a, b) => far(a) - far(b)) }
       return (from && open.find(p => asked.way(from, p) !== null)) ?? open[0] ?? null
     },
     areaOf: what => areaOf(level, at(what)),

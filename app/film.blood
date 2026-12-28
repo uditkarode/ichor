@@ -1,0 +1,96 @@
+/// Shows the world through the camera that the rules of a game direct.
+namespace ichor
+
+/// What the lens was like before a rule changed it.
+@derive(Copy) struct Lens { fov_y: f32, focus: f32, aperture: f32 }
+
+/// Puts the camera where the rules have it, or else into the player's eyes or behind them.
+fn Session.direct(mut s: Session, seconds: f32) fails { ichor.motion.MotionError } {
+    if std.mem.replace(mut s.plays[0].lens, .None) is .Some(l) {
+        s.r.camera.fov_y = l.fov_y
+        s.r.camera.roll = 0.0
+        s.r.camera.section = ichor.render.Section {}
+        s.r.look.focus = l.focus
+        s.r.look.aperture = l.aperture
+        s.aim()
+    }
+    // Someone who flies has the camera for themselves.
+    s.player.filmed = false
+    if !s.player.on { return }
+    let f = s.plays[0].stage.film
+    s.plays[0].stage.film.jumps = false
+    s.player.filmed = f.directed
+    s.player.shoulder = f.shoulder
+    if s.player.body is .Some(_) && s.player.behind != f.behind {
+        s.set_behind(f.behind)?
+        s.player.boom = -1.0
+    }
+    s.player.face(s.yaw * RADIANS, seconds)
+    s.look_out(seconds)
+    if f.jumps { s.r.jumps = true }
+    if !f.has_lens() { return }
+    s.plays[0].lens = .Some(Lens { fov_y: s.r.camera.fov_y, focus: s.r.look.focus, aperture: s.r.look.aperture })
+    if f.directed {
+        s.r.camera.eye = f.eye
+        s.r.camera.forward = ichor.game.way_along(f.yaw, f.pitch)
+        s.r.camera.section = ichor.render.Section { way: f.section, from_: f.section_from, slope: f.slope, slope_from: f.slope_from, least: f.least }
+    } else { s.r.camera.forward = ichor.game.way_along(s.yaw * RADIANS + f.yaw, s.pitch * RADIANS + f.pitch) }
+    if f.fov_y > 0.0 { s.r.camera.fov_y = f.fov_y }
+    s.r.camera.roll = f.roll
+    if f.focus > 0.0 { s.r.look.focus = f.focus }
+    if f.aperture >= 0.0 { s.r.look.aperture = f.aperture }
+}
+
+/// How many seconds of the world go by in one second.
+fn Session.pace(s: Session) -> f32 { if s.plays.len() > 0 { s.plays[0].stage.film.pace } else { 1.0 } }
+
+/// Where the player hears from: where the camera is, or near them when it looks on from far away.
+fn Session.ear(s: Session) -> math.Vec3 { if s.player.filmed && s.plays.len() > 0 { s.plays[0].stage.film.ear } else { s.r.camera.eye } }
+
+/// How far a cutscene is, as `engine_film` tells it.
+@derive(std.Json) priv struct Filmed { shot: u64, since: f64, seconds: f64, moves: bool, wrong: Vec<std.json.Value> = [] }
+
+/// The longest cutscene that a strip shows, in frames, and the most pictures.
+const LONGEST_FILM: u64 = 36000
+const MOST_SHOTS: u64 = 64
+
+/// Plays a cutscene and saves a picture of each shot side by side: from its middle, or from its begin and its end when its camera moves.
+fn Session.strip_film(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
+    let _ = s.ask_play("engine_film", w.text("cutscene") ?? "")?
+    let (width, height) = (s.r.settings.width, s.r.settings.height)
+    let p = Strip.new(false, width, height, OF_ALL)
+    let shots: Vec<str> = []
+    let began = s.time
+    let last: u64 = 0
+    // How many pictures of this shot there are.
+    let taken: u64 = 0
+    let wrong: Vec<std.json.Value> = []
+    for _ in 0..LONGEST_FILM {
+        s.advance(1.0 / 60.0)?
+        let told = s.ask_play("engine_film", "")?
+        let now = try { std.json.decode<Filmed>(told)? } catch { std.json.Bad { .. } => fail Refused { why: "the cutscene can't be read: $told" } }
+        wrong = now.wrong.clone()
+        if now.shot == 0 || p.cells.len() >= MOST_SHOTS { break }
+        if now.shot != last {
+            last = now.shot
+            taken = 0
+        }
+        let due = if now.moves { taken == 0 && now.since >= 0.3 || taken == 1 && now.since >= now.seconds - 0.1 } else { taken == 0 && now.since >= std.f64.max(now.seconds * 0.5, 0.3) }
+        if !due { continue }
+        taken += 1
+        p.add(width, height, s.r.picture()?, now.shot, s.time - began)?
+        shots.push("shot ${now.shot} at ${round_to(s.time - began, 10.0)} s")
+    }
+    if p.cells.len() == 0 { fail Refused { why: "the cutscene shows nothing" } }
+    let path = w.text("out") ?? "out/strip.png"
+    let _ = p.save(path)?
+    j.field_str("path", std.path.join(s.folder, path))
+    put_names(mut j, "pictures", shots)
+    if wrong.len() > 0 {
+        j.key("wrong")
+        j.begin_array()
+        for x in wrong { try { j.raw(x.encode())? } catch { std.json.Bad { .. } => {} } }
+        j.end_array()
+    }
+    s.put_state(mut j)
+}
