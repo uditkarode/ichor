@@ -6,15 +6,18 @@
 #define SPARK_STEPS 2700.0f
 
 // Iron that glows, from dark red over orange to nearly white.
-float3 spark_color(float heat) { return mix(mix(float3(1.0f, 0.13f, 0.015f), float3(1.0f, 0.4f, 0.08f), saturate(heat * 2.0f)), float3(1.0f, 0.76f, 0.42f), saturate(heat * 2.0f - 1.0f)); }
+float3 spark_color(float heat) { return mix(mix(float3(1.0f, 0.07f, 0.004f), float3(1.0f, 0.22f, 0.02f), saturate(heat * 2.0f)), float3(1.0f, 0.55f, 0.17f), saturate(heat * 2.0f - 1.0f)); }
 
 KERNEL(clear_sparks) { F.sparks_on[px.y * uint(F.size_out.x) + px.x] = 0u; }
+
+// Fire stays as orange as eyes know it, whatever the camera takes for white. What is brighter than this only glows more.
+#define SPARK_SHOWN 24.0f
 
 // What sparks add to a pixel of the picture. `exposure` is that of the frame that they were drawn in.
 float3 light_of_sparks(FRAME, uint2 px, float exposure) {
     uint x = F.sparks_on[px.y * uint(F.size_out.x) + px.x];
     if (x == 0u) return float3(0.0f);
-    return spark_color(float(x & 0xffu) / 255.0f) * (exp2(float(x >> 16) / SPARK_STEPS + SPARK_LEAST) / max(exposure, 1e-9f));
+    return of_fire(F, spark_color(float(x & 0xffu) / 255.0f)) * (exp2(float(x >> 16) / SPARK_STEPS + SPARK_LEAST) / max(exposure, 1e-9f));
 }
 
 KERNEL_LINE(draw_sparks) {
@@ -24,7 +27,7 @@ KERNEL_LINE(draw_sparks) {
     if (z < 0.1f) return;
     // One that is thinner than a pixel is drawn as wide as one, and with less light.
     float full = s.wide * F.size_out.y / (2.0f * length(F.camera_up) * head.z), reach = max(full * 0.5f, 0.4f) + 0.6f;
-    float light = 2.5f * exp(5.5f * s.heat) * s.strength * min(full / reach, 1.0f) * F.state[0].exposure;
+    float light = min(2.5f * exp(5.5f * s.heat) * F.state[0].exposure, SPARK_SHOWN) * s.strength * min(full / reach, 1.0f);
     float2 a = tail.xy, along = head.xy - a, low = min(a, head.xy) - reach, high = max(a, head.xy) + reach;
     if (light < 0.01f || any(high < 0.0f) || any(low >= F.size_out)) return;
     float far_ = length(along);

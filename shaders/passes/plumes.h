@@ -9,7 +9,7 @@
 #define SMOKE_SPREADS 0.2f
 // Thousands of candelas for each square meter of a thick flame, and what a picture shows of that at most.
 #define FLAME_LIGHT 14.0f
-#define FLAME_SHOWN 3.2f
+#define FLAME_SHOWN 2.4f
 
 float dust_grown(Plume q) { return 1.0f - exp(-2.2f * q.since); }
 
@@ -83,7 +83,7 @@ float smoke_at(FRAME, Plume q, float3 p, bool fine) {
     float r = q.size * 0.5f + SMOKE_SPREADS * high, d = length(v.xz) / r;
     if (d > 1.6f) return 0.0f;
     // What rose from the beginning at the same moment stays together.
-    float3 u = float3(v.x / r * 0.21f + q.seed, (q.since - age) * q.rise / (q.size + 0.25f) * 0.2f, v.z / r * 0.21f + q.seed * 1.7f);
+    float3 u = float3(v.x / r * 0.21f + q.seed, (q.since - age) * (q.rise + 0.6f * length(float3(q.drift))) / (q.size + 0.3f) * 0.24f, v.z / r * 0.21f + q.seed * 1.7f);
     float n = plume_noise(F, u) - 0.45f;
     if (fine) n = n * 0.75f + (plume_noise(F, u * 2.9f + 0.3f) - 0.45f) * 0.45f;
     float shape = smoothstep(0.0f, 0.8f, 1.0f - d + n * 2.0f), fades = sq(saturate(1.0f - age / q.lasts)) * smoothstep(0.0f, 0.6f, last - age + (q.since > q.lasts ? 0.6f : 0.0f));
@@ -106,7 +106,9 @@ float4 look_through_smoke(FRAME, Plume q, float3 origin, float3 dir, float from,
     return float4(light * float3(q.color), 1.0f - through);
 }
 
-float3 flame_color(float heat) { return mix(mix(float3(1.0f, 0.15f, 0.012f), float3(1.0f, 0.37f, 0.05f), smoothstep(0.0f, 0.45f, heat)), float3(1.0f, 0.68f, 0.24f), smoothstep(0.4f, 1.0f, heat)); }
+// Fire stays as orange as eyes know it when its own light is what the camera takes for white.
+float3 of_fire(FRAME, float3 color) { return color * mix(float3(1.0f), max(float3(F.state[0].white), float3(0.05f)) / max(luminance(float3(F.state[0].white)), 0.05f), 0.85f); }
+float3 flame_color(float heat) { return mix(mix(float3(1.0f, 0.08f, 0.004f), float3(1.0f, 0.2f, 0.012f), smoothstep(0.0f, 0.5f, heat)), float3(1.0f, 0.46f, 0.07f), smoothstep(0.45f, 1.0f, heat)); }
 
 float4 look_through_fire(FRAME, Plume q, float3 origin, float3 dir, float from, float to, float u) {
     float step_ = (to - from) / float(PLUME_STEPS), through = 1.0f, tall = 2.3f * q.size * max(q.strength, 0.05f), flows = q.rise * q.since;
@@ -121,14 +123,14 @@ float4 look_through_fire(FRAME, Plume q, float3 origin, float3 dir, float from, 
         float m = plume_noise(F, float3(v.x, v.y * 0.42f - flows * 1.25f, v.z) / (q.size * 1.5f) + float3(q.seed * 2.3f, 0.4f, q.seed)) - 0.45f;
         // It is widest a little above its beginning, and tongues of it reach up.
         float wide = q.size * 0.5f * mix(0.85f, 1.0f, smoothstep(0.0f, 0.2f, y)) * (1.0f - 0.55f * y);
-        float body = 1.0f - length(v.xz) / max(wide, 1e-3f), heat = saturate((body * 1.25f - y * 0.95f + n * 1.5f * (0.5f + y) + m * 2.1f * (0.35f + y) + 0.12f) * 1.5f) * smoothstep(0.0f, 0.07f, y);
+        float body = 1.0f - length(v.xz) / max(wide, 1e-3f), heat = saturate((body * 1.2f - y * 1.1f + n * 1.5f * (0.4f + 0.8f * y) + m * 2.0f * (0.35f + 0.8f * y) + 0.16f) * 1.25f) * smoothstep(0.0f, 0.07f, y);
         if (heat <= 0.0f) continue;
-        float dense = heat * heat * 5.0f / q.size, stays = exp(-dense * step_);
-        light += flame_color(heat) * (through * (1.0f - stays) * mix(0.35f, 1.0f, heat));
+        float dense = heat * heat * 3.0f / q.size, stays = exp(-dense * step_);
+        light += flame_color(heat) * (through * (1.0f - stays) * mix(0.2f, 1.0f, heat));
         through *= stays;
     }
     // Light from behind goes through most of it.
-    return float4(light * shine, 0.6f * (1.0f - through));
+    return float4(of_fire(F, light) * shine, 0.5f * (1.0f - through));
 }
 
 KERNEL(draw_plumes) {

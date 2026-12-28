@@ -9,8 +9,8 @@ namespace ichor.game
 /// The lamp of effects and how many of it a place has.
 @derive(std.Json) pub struct Glows { pub model: str, pub count: u64 }
 
-/// Lumen of a lamp of the size one: the light of a ball with a radius of 5 cm and the `glow` that effects.ts gives it.
-priv const LAMP_LUMEN: f32 = 1885.0
+/// Lumen of a lamp of the size one, whose shape and `glow` are in effects.ts.
+priv const LAMP_LUMEN: f32 = 600.0
 /// Lumen of a fire that is a meter wide, of sparks that just flew off, and of embers.
 priv const FIRE: f32 = 9000.0
 priv const SPARKS: f32 = 500.0

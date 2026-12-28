@@ -97,7 +97,7 @@ const LAMPS = 4
 export const forEffects = (): { models: ModelMade[]; pieces: string[]; glows: { model: string; count: number } } => ({
   models: [
     ...Object.entries(PIECES).map(([name, parts]) => ({ name: PIECE + name, size: [1, 1, 1] as V3, file: null, turn: 0, parts })),
-    { name: LAMP, size: [0.1, 0.1, 0.1], file: null, turn: 0, parts: [{ ball: 0.05, at: [0, -0.05, 0], material: { color: "#ff9440", glow: 60000 } }] },
+    { name: LAMP, size: [0.1, 0.1, 0.1], file: null, turn: 0, parts: [{ lathe: [[0, -0.05], [0.05, 0], [0, 0.05]], sides: 4, round: 0.0005, material: { color: "#ff9440", glow: 60000 } }] },
   ],
   pieces: Object.keys(PIECES).map(name => PIECE + name), glows: { model: LAMP, count: LAMPS },
 })
