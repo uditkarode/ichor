@@ -197,7 +197,7 @@ class Filler {
         this.ground.close(pockets)
         // Whoever uses what it was put before stands behind it from now on.
         for (const n in this.placed) {
-          const o = this.placed[n]!, near = o.front && !this.ground.isOpen(o.front[0], o.front[2]) ? this.standing(axes(o.block.at[0], o.block.at[2], o.heading), o.block.half, []) : null
+          const o = this.placed[n]!, near = o.front && !this.ground.isOpen(o.front[0], o.front[2]) ? this.standing(this.level.areas[o.area!]!, axes(o.block.at[0], o.block.at[2], o.heading), o.block.half, []) : null
           if (!near) continue
           this.placed[n] = { ...o, front: [near[0], o.front![1], near[1]] }
           this.ground.forget(`the front of ${n}`)
@@ -208,9 +208,15 @@ class Filler {
     if (p.front && this.kinds[p.kind]?.use) this.ground.need(p.front[0], p.front[2], `the front of ${p.name}`)
   }
   /** The nearest open ground before something, or else at another side of it, when some cells are closed too. */
-  private standing(at: Axes, half: V3, closes: readonly number[]): [x: number, z: number] | null {
-    const isOpen = (u: number, v: number): [number, number] | null => { const [x, z] = outward(at, u, v); return this.ground.isOpen(x, z) && !closes.includes(this.ground.cell(x, z)) ? [x, z] : null }
-    for (let d = 0.4; d < 1.05; d += 0.1) { const p = isOpen(0, -half[2] - d); if (p) return p }
+  private standing(a: AreaAt, at: Axes, half: V3, closes: readonly number[], sides = true): [x: number, z: number] | null {
+    const isOpen = (u: number, v: number): [number, number] | null => {
+      const [x, z] = outward(at, u, v), [au, av] = inward(a.axes, x, z)
+      // Nobody reaches through a wall.
+      if (a.walls.north && av < -a.hv || a.walls.south && av > a.hv || a.walls.west && au < -a.hu || a.walls.east && au > a.hu) return null
+      return this.ground.isOpen(x, z) && !closes.includes(this.ground.cell(x, z)) ? [x, z] : null
+    }
+    for (let d = 0.4; d < 0.95; d += 0.1) { const p = isOpen(0, -half[2] - d); if (p) return p }
+    if (!sides) return null
     for (const d of [0.4, 0.5, 0.6]) { const p = isOpen(half[0] + d, 0) ?? isOpen(-half[0] - d, 0) ?? isOpen(0, half[2] + d); if (p) return p }
     return null
   }
@@ -293,8 +299,9 @@ class Filler {
     if (wants) {
       const f = this.before({ at: [x, 0, z], half, turn: heading }, heading, half), r = within(a.axes, f), slack = 0.01
       for (const o of b.taken) if (o.what === "thing" && o.of !== t.name && o.u0 < r.u1 - slack && o.u1 > r.u0 + slack && o.v0 < r.v1 - slack && o.v1 > r.v0 + slack && o.y0 < floor + 1.7 && o.y1 > floor + 0.25) { this.why = `nobody could stand before it, because ${o.name} is there`; return null }
-      for (let d = 0.4; d < 0.95 && !front; d += 0.1) { const [fx, fz] = outward(xz, 0, -half[2] - d); if (this.ground.isOpen(fx, fz) && !closes.includes(this.ground.cell(fx, fz))) front = [fx, floor, fz] }
-      if (!front) { this.why = "nobody could stand before it"; return null }
+      const p = this.standing(a, xz, half, closes, false)
+      if (p) front = [p[0], floor, p[1]]
+      else { this.why = "nobody could stand before it"; return null }
     }
     let swing: Slab | null = null
     if (onGround && t.facts.hinge) {
@@ -324,9 +331,9 @@ class Filler {
       if (how.walled && !this.hasWall(a, how.walled, x, z, floor + Math.min(high / 2, 1), isAlong(how.walled) ? hv : hu)) { this.why = `there is no wall to the ${how.walled}`; return null }
     }
     if (onGround && t.blocks) {
-      if (!front && !this.standing(xz, half, closes)) { this.why = "nobody could get to it"; return null }
+      if (!front && !this.standing(a, xz, half, closes)) { this.why = "nobody could get to it"; return null }
       const by = how.beside === null ? undefined : this.placed[how.beside]
-      if (by?.front && this.kinds[by.kind]?.use && !this.standing(axes(by.block.at[0], by.block.at[2], by.heading), by.block.half, closes)) { this.why = `nobody could get to ${by.name}`; return null }
+      if (by?.front && this.kinds[by.kind]?.use && !this.standing(this.level.areas[by.area!]!, axes(by.block.at[0], by.block.at[2], by.heading), by.block.half, closes)) { this.why = `nobody could get to ${by.name}`; return null }
       const cut = this.ground.cuts(closes, [], by && `the front of ${by.name}`)
       if (cut) { this.why = `it would close the way to ${cut}`; return null }
     }

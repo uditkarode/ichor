@@ -58,7 +58,9 @@ export function questions(level: Layout, now: Now, asked: Asked & Pick<typeof ho
     const out: V3[] = p.front ? [p.front] : []
     for (const more of [0.4, 0.8]) for (const [u, v] of [[0, -hv - more], [-hu - more, 0], [hu + more, 0], [0, hv + more]] as const) {
       const [gx, gz] = outward(x, u, v)
-      if (Math.hypot(gx - p.block.at[0], gz - p.block.at[2]) <= REACH) out.push([gx, y, gz])
+      if (Math.hypot(gx - p.block.at[0], gz - p.block.at[2]) > REACH) continue
+      const hit = asked.ray([gx, y + 1.2, gz], p.block.at, -1)
+      if (!hit || hit.thing >= 0 || hit.share > 0.99) out.push([gx, y, gz])
     }
     return out
   }
