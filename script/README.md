@@ -58,6 +58,15 @@ A `#[state]` struct is bytes for the scripts, with a text of all its fields and 
 - The figure keeps its own lengths. `skins[0].extras` in its glTF file says how the places in a clip become those of the figure, and `Clip.at` in `pkg/scene/bones.blood` applies that.
 - It is in `GAME/assets/figures/NAME`, with `recipe.json`, which says where it came from and what was guessed. `GAME/out/NAME.png` shows it in poses. Look at that before you use it.
 
+## Movements from other files
+
+`ichor add clip from=FILE game=GAME` makes a movement out of the animation of a person in an FBX, glTF, GLB, VRM or BVH file. `tools/add_clip.py` does the work, with the bones that `add character` finds.
+
+- Each bone turns as in the file, beginning from the pose at rest, or from the straightest moment where a recording has no such pose. The length of the legs says how far the hips go. Hands keep their distance to each other and to the body.
+- It is in `GAME/assets/clips/NAME.gltf`, once for women as `f_NAME` and once for men as `m_NAME`. `extras` in it has `speed`, in meters a second, and `loops`.
+- `act` plays it once and `stance` until something else is said: its last pose stays when it does not loop. `runtime/stances.ts` has the stances of the engine, and `pkg/people/stances.blood` plays them. While someone walks, a stance that is about the arms has only those, and one with a speed goes on as fast as they get on.
+- `tools/moves.py` made the movements for action games that way, for the library.
+
 ## Rules for the runtime
 
 - All that can change is plain data in the state of the world, so that it can be saved and compared. No hidden variables.
