@@ -5,12 +5,13 @@ namespace ichor.game
 /// What the scripts hand over about the scene of a place: see script/runtime/handover.ts.
 @derive(std.Json) pub struct Base { pub scene: Option<str>, pub start: Vec<f64>, pub cuts: Vec<Piece>, pub doorways: Vec<Piece>, pub boxes: Vec<Slab>, pub lamps: Vec<Lamp>, pub materials: Vec<Surface> = [] }
 @derive(std.Json) pub struct Piece { pub at: Vec<f64>, pub half: Vec<f64>, pub turn: f64 }
-@derive(std.Json) pub struct Slab { pub block: Piece, pub material: str }
+/// `thin` boxes are only seen, as skirting boards are.
+@derive(std.Json) pub struct Slab { pub block: Piece, pub material: str, pub thin: bool = false }
 @derive(std.Json) pub struct Lamp { pub at: Vec<f64>, pub lumen: f64 }
 @derive(std.Json) pub struct Surface { pub name: str, pub of: Option<str>, pub pictures: Option<str>, pub wide: Option<f64>, pub color: Option<str>, pub rough: Option<f64>, pub metal: Option<bool>, pub glow: Option<f64>, pub like: Option<str> }
 
 /// The things and characters of a place.
-@derive(std.Json) pub struct Filling { pub things: Vec<Placement>, pub people: Vec<Role>, pub player: Option<str> }
+@derive(std.Json) pub struct Filling { pub things: Vec<Placement>, pub people: Vec<Role>, pub player: Option<str>, pub pieces: Vec<str> = [], pub glows: Option<Glows> = .None }
 @derive(std.Json) pub struct Placement { pub name: str, pub kind: str, pub model: str, pub body: str, pub weight: Option<f64>, pub grip: Option<str>, pub at: Vec<f64>, pub turn: Vec<f64>, pub forms: Vec<str>, pub spare: bool = false }
 @derive(std.Json) pub struct Role { pub name: str, pub kind: str, pub figure: str, pub at: Vec<f64>, pub heading: f64, pub spare: bool = false }
 
@@ -90,8 +91,15 @@ pub struct Stage {
     priv arranged: bool = false
     priv shifted: u64 = 0
     pub news: News = News {}
+    /// Nanoseconds that the physics took so far.
+    pub physics_ns: u64 = 0
     /// Things that show copies, with the model of these.
     showing: Vec<(u64, str)> = []
+    /// Sparks, fire and the like, and the time of the world.
+    pub effects: Vec<Effect> = []
+    pub clock: f64 = 0.0
+    /// The parts of the scene that each lamp of an effect is made of, with their places in it.
+    pub glows: Vec<Vec<(u64, math.Transform)>> = []
     /// Models and figures that are there without a game, as JSON.
     pub library: str
     /// Where the compiler wrote the scripts of the game.
@@ -113,7 +121,8 @@ pub fn scene_of(b: Base, folders: Folders) -> ichor.scene.Scene needs { std.sys.
     let _ = s.settle_ground()
     if b.cuts.len() > 0 { let _ = s.cut([block_of(p) for p in b.cuts]) }
     name_materials(mut s, folders, b.materials)
-    s.add_blocks([(block_of(x.block), x.material.clone()) for x in b.boxes])
+    s.add_blocks([(block_of(x.block), x.material.clone()) for x in b.boxes if !x.thin])
+    s.add_blocks_as("trim", true, [(block_of(x.block), x.material.clone()) for x in b.boxes if x.thin])
     for l in b.lamps { s.add_lamp(vec(l.at, 0), l.lumen.to_f32()) }
     let _ = s.light_lanterns()
     let _ = s.light_spots()
@@ -185,8 +194,10 @@ pub fn Stage.furnish(mut st: Stage, mut s: ichor.scene.Scene, folders: Folders, 
     let models = add_models(mut s, folders, text)?
     st.shapes = shapes_of(s, models)
     let movers = [[s.place_model(models[k], .None, math.Transform.IDENTITY).1.clone() for k in st.forms_of(t)] for t in filling.things]
-    // Only kernels make copies.
-    if rust_files(folders)?.len() > 0 { s.copied = models.clone() }
+    // Only kernels and effects make copies.
+    let kernels = rust_files(folders)?.len() > 0
+    for x in models { if kernels || filling.pieces.contains(x.name) { s.copied.push(x.clone()) } }
+    if filling.glows is .Some(g) { for x in models { if x.name == g.model { st.glows = [s.place_model(x, .None, math.Transform.IDENTITY).1.clone() for _ in 0..g.count] } } }
     s.find_colors()
     st.light = ichor.light.Light.new(s, st.sky)
     movers
@@ -253,16 +264,19 @@ priv fn Stage.close(mut st: Stage, m: ichor.motion.Motion, thing: u64) fails { i
 /// How high and how far ahead of someone a lamp is that they carry.
 priv const CARRIED: math.Vec3 = math.Vec3 { x: 0.0, y: 1.05, z: -0.35 }
 
-/// What moves with the things that people have in their hands, and where that is.
+/// What moves with the things that people have in their hands, the lamps of effects, and where all that is.
 priv fn Stage.carried(st: Stage, m: ichor.motion.Motion) -> Vec<(u64, math.Transform)> {
     let out: Vec<(u64, math.Transform)> = []
+    let hands: Vec<(u64, ichor.scene.Place)> = []
     for h in st.held {
         let who = h.1
         let (at, heading) = if who < 2 { (st.pawn.at, 0.0f32) } else if who - 2 < st.news.people.len() { (st.news.people[who - 2].at, st.news.people[who - 2].heading) } else { continue }
         let turn = math.Quat.from_rotation_y(-heading)
         let hand = math.Transform.from_rotation_translation(turn, at.add(turn.mul_vec3(CARRIED)))
         for x in m.movers_of(h.0) { out.push((x.0, hand.mul(x.1))) }
+        hands.push((h.0, ichor.scene.Place { at: at.add(turn.mul_vec3(CARRIED)), turn }))
     }
+    if (try st.lamps_of_effects(m, hands)).ok() is .Some(lamps) { for x in lamps { out.push(x) } }
     out
 }
 
@@ -358,7 +372,10 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         }
         "step" => {
             st.seconds = n[0].to_f32()
+            st.clock += n[0]
+            let began = std.perf.now_ns()
             m.step(st.seconds)?
+            st.physics_ns += std.perf.now_ns() - began
             if st.shifted > 0 {
                 st.shifted -= 1
                 if st.shifted == 0 { st.arrange(m)? }
@@ -378,6 +395,8 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         }
         "reset" => {
             st.held = []
+            st.effects = []
+            st.clock = 0.0
             m.load(st.fresh)?
             st.arranged = false
             for t in 0..m.things() { st.close(m, t)? }
@@ -453,6 +472,10 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         }
         "mouse" => {
             st.news.mouse_free = .Some(n[0] != 0.0)
+            mark([])
+        }
+        "effects" => {
+            st.tell_effects(text)
             mark([])
         }
         "log" => {

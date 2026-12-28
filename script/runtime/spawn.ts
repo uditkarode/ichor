@@ -213,7 +213,7 @@ function newThing(w: World, kind: string, def: KindDef, slot: number, name: stri
   const model = w.spares.models[kind]!
   const t: ThingState = {
     name, kind, state: { ...cloned(def.state ?? {}), ...cloned(where.state ?? {}) }, home: { at: [...at], turn: [...turn] }, at: [...at], turn: [...turn], pose: freshPose(), shown: true, gone: false, holder: null,
-    model, lit: true, copies: {}, showed: {}, slot, spawned: true, until: where.seconds === undefined ? null : w.s.time + where.seconds, flight: null, stuck: null,
+    model, lit: true, effect: null, copies: {}, showed: {}, slot, spawned: true, until: where.seconds === undefined ? null : w.s.time + where.seconds, flight: null, stuck: null,
   }
   host.model(slot, model)
   w.enter(t)
@@ -242,6 +242,9 @@ export function removeThing(w: World, t: ThingState): void {
   t.gone = true
   t.flight = t.stuck = null
   host.body(t.slot, 0)
+  w.letBurn(t, null)
+  // What came out of it stays where it was.
+  if (t.spawned) for (const e of w.s.effects) if (e.thing === t.name) { e.at = offsetOf(t.turn, e.at, t.at); e.thing = null }
   w.clearCopies(t)
   if (t.spawned) w.leave(t)
 }

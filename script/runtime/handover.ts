@@ -13,7 +13,8 @@ export interface Base {
   /** Doorways that someone can walk through, with the way through along the depth. The ground is as wide there as a body needs. */
   doorways: Block[]
   /** Walls, floors, ceilings and what else a room is made of. They are solid. */
-  boxes: { block: Block; material: string }[]
+  /** `thin` ones are only seen. */
+  boxes: { block: Block; material: string; thin?: boolean }[]
   /** Lamps of rooms: a ball or a panel of glowing material with its light in lumen. */
   lamps: { at: V3; lumen: number }[]
   /** What the game calls a material of its own. */
@@ -42,6 +43,9 @@ export interface Filling {
   people: { name: string; kind: string; figure: string; at: V3; heading: number; spare?: boolean }[]
   /** The figure of the player, or nothing for a player whose body is not shown. */
   player: string | null
+  /** The models that fly in effects, and the lamp of these with how many there are of it. */
+  pieces?: string[]
+  glows?: { model: string; count: number }
 }
 
 /** A model that things use. Those with neither a file nor parts are in the library under their name. */

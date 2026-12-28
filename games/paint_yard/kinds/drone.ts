@@ -41,6 +41,8 @@ export default kind({
       score(world, 50)
       world.state.good += 1
       for (let i = 0; i < 8; i++) world.spawn("shard", { at: self.at, speed: [world.random(-3, 3), world.random(0, 4), world.random(-3, 3)], seconds: world.random(3, 6) })
+      self.effect("sparks", { size: 1.4 })
+      self.effect("smoke", { size: 0.5 })
       self.sound("crash", { loud: 0.4 })
       self.remove()
     },

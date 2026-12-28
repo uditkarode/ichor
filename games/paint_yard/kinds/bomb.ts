@@ -1,4 +1,5 @@
 import { kind } from "ichor"
+import { BLUE } from "../shared/colors.js"
 import { drops, score } from "../shared/rules.js"
 
 export default kind({
@@ -23,6 +24,7 @@ export default kind({
         if (hit) world.spawn("blue_splat", { at: hit.at, up: hit.normal, seconds: 40 })
       }
       drops(world, at, [0, 1, 0], "blue_drop", 16)
+      world.effect("dust", at, { size: 2.4, color: BLUE })
       self.sound("bang", { loud: 0.6 })
       score(world, 0)
       self.remove()

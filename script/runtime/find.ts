@@ -122,8 +122,8 @@ const named = (name: string, others = ""): string[][] => [name, ...others.split(
 /** What the names of the engine's materials stand for. */
 const SURFACES_HERE: Record<string, string> = {
   oak: "oak wood, light wood, wood floor", walnut: "walnut wood, dark wood, dark wood floor", pine: "pine wood, bright wood", steel: "brushed steel, brushed metal", brass: "brass metal, gold metal", iron: "cast iron, black metal",
-  paper: "white paper", leather: "brown leather", plaster: "white plaster, plaster wall", brick: "brick wall, red brick", concrete: "concrete wall, concrete floor, gray concrete", tiles: "white tiles, tile floor, bathroom tiles, kitchen tiles",
-  glass: "clear glass", rubber: "black rubber", cloth: "gray cloth", plastic: "smooth plastic",
+  paper: "white paper", leather: "brown leather", plaster: "old plaster, plaster wall, stained wall", brick: "brick wall, red brick", concrete: "concrete wall, concrete floor, gray concrete", tiles: "white tiles, tile floor, bathroom tiles, kitchen tiles",
+  glass: "clear glass", rubber: "black rubber", cloth: "gray cloth", plastic: "smooth plastic", paint: "painted wall, white paint, clean wall",
 }
 
 /** What Poly Haven tells about one thing. Its lengths are in millimeters, and its models have their height last. */
