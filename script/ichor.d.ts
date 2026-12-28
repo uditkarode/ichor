@@ -50,7 +50,7 @@ declare module "ichor" {
   type IsUnion<T, U = T> = T extends unknown ? ([U] extends [T] ? false : true) : never
   type State<S> = { -readonly [K in keyof S]: S[K] extends string ? (true extends IsUnion<S[K]> ? S[K] : string) : Wide<S[K]> }
   type StateOf<K extends KindName> = Kinds[K] extends Kind<infer S> ? S : Kinds[K] extends CharacterKind<infer S> ? S : never
-  type ThingOf<K extends KindName> = Kinds[K] extends CharacterKind<infer S> ? Character<S> : Kinds[K] extends Kind<infer S> ? Thing<S> : never
+  type ThingOf<K extends KindName> = { readonly kind: K } & (Kinds[K] extends CharacterKind<infer S> ? Character<S> : Kinds[K] extends Kind<infer S> ? Thing<S> : never)
   type SharedState = Shared extends { readonly game: Game<infer S> } ? S : {}
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -70,7 +70,7 @@ declare module "ichor" {
     /** State that all places and rules share, as `world.state`. */
     state?: S
     player?: PlayerDef
-    /** More keys for the player, with a name for each. `on.press` and `on.release` of the place get the name, and `player.isDown` asks for it: `keys: { fire: "click", aim: "right_click" }`. On a gamepad the triggers are the clicks. */
+    /** More keys for the player, with a name for each. `on.press` and `on.release` of the place get the name, and `player.isDown` asks for it: `keys: { fire: "click", aim: "right_click" }`. */
     keys?: Readonly<Record<string, Key>>
   }
   export type Key = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "m" | "n" | "o" | "p" | "q" | "r" | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "0" | "tab" | "space" | "shift" | "ctrl" | "click" | "right_click" | "middle_click"
@@ -137,7 +137,7 @@ declare module "ichor" {
     body?: "still" | "loose" | "thin" | "flying"
     /** Kilograms, for loose things. By default it comes from the size. What flies goes straight on with 0. */
     weight?: number
-    /** How many of it can be there at a time that rules spawned: 64 by default. They are made ready when the place is loaded. */
+    /** How many of it can be there at a time that rules spawned: 64 by default. The oldest one that flies or has `seconds` makes room for a new one. They are made ready when the place is loaded. */
     most?: number
     /**
      * Whether it is made to be aimed, as a gun, a bow or a camera. Whoever has it in their hand points its front at what they aim
@@ -196,15 +196,15 @@ declare module "ichor" {
     taken?(e: ThingEvent<S> & { readonly by: Person }): void
   }
 
-  /** `speed` is in meters a second. `other` is what it met, or null for the level, and `part` where someone was hit. */
-  export interface Strike { readonly speed: number; readonly at: Vec3; readonly other: Met | null; readonly part: "head" | "body" | null }
+  /** `speed` is in meters a second. `other` is what it met, or null for the level, `normal` the way out of the surface there, and `part` where someone was hit. */
+  export interface Strike { readonly speed: number; readonly at: Vec3; readonly normal: Vec3; readonly other: Met | null; readonly part: "head" | "body" | null }
   /**
    * Any thing, a character or the player. Its kind tells which state it has.
    * @example
    * const hit = player.shoot()
    * if (hit?.what?.kind === "bottle") hit.what.broken = true
    */
-  export type Met = { [K in KindName]: ThingOf<K> & { readonly kind: K } }[KindName] | (Player & { readonly kind: never })
+  export type Met = { [K in KindName]: ThingOf<K> }[KindName] | (Player & { readonly kind: never })
   /** What a line met. */
   export interface Hit {
     readonly at: Vec3
@@ -232,6 +232,8 @@ declare module "ichor" {
     /** The area that it is in. */
     readonly area: AreaName | null
     readonly shown: boolean
+    /** Whether `remove` took it out of the world, or its seconds are over. */
+    readonly removed: boolean
     /** Meters to something. */
     distance(to: Body | ThingName | Spot | Vec3): number
     /** Degrees from its front to something, clockwise from above, from -180 to 180: 0 is right in front of it, 90 to its right and 180 behind it. */
@@ -463,8 +465,9 @@ declare module "ichor" {
     all<K extends KindName>(kind: K): readonly ThingOf<K>[]
     /**
      * Brings a new thing or character into the world, and returns it. Where it goes is told as in `put`, but `in` alone is another
-     * free place of the area each time, and a point is taken as it is. Its `start` rule runs at once. The name of the kind has to be there in
-     * quotes. When there is no room, or `most` of the kind are there already, the rule ends here with a mistake that tells so.
+     * free place of the area each time, and a point is taken as it is. Its `start` rule runs at once. The name of the kind has to be
+     * somewhere in quotes. When `most` of the kind are there already, the oldest one that flies or has `seconds` goes. Without such a
+     * one, or when there is no room, the rule ends here with a mistake that tells so.
      * @example
      * const drone = world.spawn("drone", { in: "yard", state: { health: 3 } })
      * drone.goTo("yard.middle")

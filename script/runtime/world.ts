@@ -18,7 +18,7 @@ import type { TaskState } from "./people.js"
 import { Story, short } from "./story.js"
 import { nearest, Refusal, unknown } from "./refusal.js"
 import { CLEAR, FAINT, SOUNDS } from "./sounds.js"
-import { aim, around, blast, fly, FAR, hitFor, isOnTarget, launch, shoot, showAims, slide, stick, trace } from "./shots.js"
+import { aim, around, blast, fly, FAR, hitFor, isOnTarget, launch, shoot, showAims, slide, stick, trace, traceTo } from "./shots.js"
 import type { AimState, Flight, Shot, Stuck } from "./shots.js"
 import { expire, removePerson, removeThing, spawn } from "./spawn.js"
 import type { Spares, SpawnDef } from "./spawn.js"
@@ -241,7 +241,11 @@ export class World {
   }
   private know(x: ThingState | PersonState): void {
     this.dress(x)
-    if ("home" in x) { this.byName.set(x.name, x); this.slots[x.slot] = x } else { this.peopleByName.set(x.name, x); this.roles[x.slot] = x }
+    if ("home" in x) { this.byName.set(x.name, x); this.slots[x.slot] = x } else {
+      this.peopleByName.set(x.name, x)
+      this.roles[x.slot] = x
+      if (x.spawned) host.named(x.slot, x.name)
+    }
   }
   /** Takes someone or something new in. The lists are made anew, for rules spawn while others go through them. */
   enter(x: ThingState | PersonState): void {
@@ -409,6 +413,7 @@ export class World {
       is_player: () => false,
       heading: o => degrees(headingOf(me(o).turn)),
       shown: o => me(o).shown && !me(o).gone && !me(o).holder,
+      removed: o => me(o).gone,
       holder: o => (me(o).holder ? w.faceOf(me(o).holder!) : null),
     }, {
       put: (o, where) => {
@@ -447,6 +452,7 @@ export class World {
     return Object.create(this.body, props({
       heading: o => degrees(me(o).heading),
       shown: o => w.isThere(me(o)),
+      removed: o => !w.isThere(me(o)),
       on_target: o => isOnTarget(w, me(o)),
       is_player: o => me(o) === w.s.player,
       facing: o => ahead(me(o).heading, me(o) === w.s.player ? w.s.player.pitch : 0),
@@ -564,11 +570,14 @@ export class World {
       all: (_, kind: string) => [...w.s.things.filter(t => t.kind === kind && !t.gone), ...w.s.people.filter(p => p.kind === kind)].map(x => w.faceOf(x.name)),
       spawn: (_, kind: string, where: SpawnDef) => spawn(w, kind, where),
       ray: (_, from, to, how?: { past?: any; people?: boolean }) => {
-        const begin = w.one(from) ? w.middle(from) : w.point(from), own = w.one(from)?.name
+        const own = w.one(from), goal = w.one(to)
+        const begin = !own ? w.point(from) : "home" in own ? w.middle(own.name) : w.eyes(own)
         const past = [how?.past ?? []].flat().map((x: any) => w.one(x)?.name ?? "")
         const line = to && typeof to === "object" && "along" in to ? { way: unit(to.along as V3), far: (to.meters as number | undefined) ?? FAR } : null
         if (line && !size3(line.way)) throw new Refusal("a line along [0, 0, 0] goes nowhere", { example: "world.ray(self, { along: self.facing, meters: 20 })" })
-        return hitFor(w, trace(w, begin, line ? add(begin, scale(line.way, line.far)) : w.middle(to), own ? [own, ...past] : past, how?.people ?? true))
+        if (own) past.push(own.name)
+        const people = how?.people ?? true
+        return hitFor(w, goal ? traceTo(w, begin, goal, past, people) : trace(w, begin, line ? add(begin, scale(line.way, line.far)) : w.point(to), past, people))
       },
       near: (_, at, meters: number, kind?: string) => around(w, w.one(at) ? w.middle(at) : w.point(at), meters).filter(({ x }) => x.name !== w.one(at)?.name && (kind === undefined || x.kind === kind)).map(({ x }) => w.shapeOf(x)),
       blast: (_, at, how: { meters: number; speed: number }) => blast(w, w.one(at)?.at ?? w.point(at), how).map(x => w.shapeOf(x)),
@@ -1009,8 +1018,8 @@ export class World {
       if (!t) continue
       const met = k.who >= 0 ? this.roles[k.who] : k.other >= 0 ? this.slots[k.other] : undefined
       this.emit("knock", k.at, { loud: clamp(k.speed / 4, 0.05, 2) }, t.name)
-      this.tell(t, "hit", { speed: k.speed, at: k.at, part: null, other: met ? this.shapeOf(met) : null })
-      if (met && k.who >= 0) this.tell(met, "hit", { speed: k.speed, at: k.at, part: k.at[1] > this.eyes(met as PersonState)[1] - 0.15 ? "head" : "body", other: this.shapeOf(t) })
+      this.tell(t, "hit", { speed: k.speed, at: k.at, normal: k.normal, part: null, other: met ? this.shapeOf(met) : null })
+      if (met && k.who >= 0) this.tell(met, "hit", { speed: k.speed, at: k.at, normal: k.normal, part: k.at[1] > this.eyes(met as PersonState)[1] - 0.15 ? "head" : "body", other: this.shapeOf(t) })
     }
     for (const m of host.moved()) { const t = this.slots[m.thing]; if (t) { t.at = m.at; t.turn = m.turn; t.home = { at: m.at, turn: m.turn } } }
     fly(this, i.dt)

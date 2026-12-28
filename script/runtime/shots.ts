@@ -90,6 +90,17 @@ export function trace(w: World, from: V3, to: V3, past: readonly string[] = [], 
   return best
 }
 
+/** The point of someone or something that lines go to. */
+export const aimPoint = (w: World, x: ThingState | PersonState): V3 => ("home" in x ? w.middle(x.name) : x.posture === "lies" ? add(x.at, [0, 0.18, 0]) : add(x.at, [0, (w.eyes(x)[1] - x.at[1]) * 0.75, 0]))
+/** What is first on a line to something, which is the thing itself when nothing is before it. */
+export function traceTo(w: World, from: V3, x: ThingState | PersonState, past: readonly string[], people: boolean): Struck | null {
+  const to = aimPoint(w, x), h = trace(w, from, to, past, people)
+  if (h || ("home" in x ? x.gone : !w.isThere(x))) return h
+  // Something with a hole in its middle, or that nobody can strike.
+  const back = unit(sub(from, to))
+  return { at: to, normal: back, meters: distance(from, to), like: "home" in x ? "plastic" : "fabric", thing: "home" in x ? x : null, person: "home" in x ? null : x, part: "home" in x ? null : "body" }
+}
+
 /** What rules get of it. */
 export const hitFor = (w: World, h: Struck | null): object | null => h && { at: [...h.at], normal: [...h.normal], meters: h.meters, like: h.like, part: h.part, what: h.person ?? h.thing ? w.shapeOf((h.person ?? h.thing)!) : null }
 
@@ -156,7 +167,7 @@ export interface Stuck { to: string | null; at: V3; turn: Q4 }
 
 const FALLS = 9.81
 /** Meters from the player beyond which something that flies is of no use any more. */
-const LOST = 400
+const LOST = 200
 
 /** The turn of something whose front goes along a way. */
 export function along(way: V3): Q4 { return times(byHeading(Math.atan2(way[0], -way[2])), byTilt(Math.atan2(way[1], Math.hypot(way[0], way[2])))) }
@@ -199,8 +210,8 @@ export function fly(w: World, dt: number): void {
 function strike(w: World, t: ThingState, h: Struck, speed: number): void {
   const met = h.person ?? h.thing
   w.emit("knock", h.at, { loud: clamp(speed / 30, 0.1, 1) }, t.name)
-  w.tell(t, "hit", { speed, at: [...h.at], part: h.part, other: met ? w.shapeOf(met) : null })
-  if (met && !("home" in met && met.gone)) w.tell(met, "hit", { speed, at: [...h.at], part: h.part, other: w.shapeOf(t) })
+  w.tell(t, "hit", { speed, at: [...h.at], normal: [...h.normal], part: h.part, other: met ? w.shapeOf(met) : null })
+  if (met && !("home" in met && met.gone)) w.tell(met, "hit", { speed, at: [...h.at], normal: [...h.normal], part: h.part, other: w.shapeOf(t) })
 }
 /** The place and the turn that something which sticks goes along with. */
 const frameOf = (x: ThingState | PersonState): { at: V3; turn: Q4 } => ("home" in x ? { at: x.at, turn: x.turn } : { at: x.at, turn: byHeading(x.heading) })
@@ -250,7 +261,7 @@ function partsOf(w: World, t: ThingState): { muzzle: V3; grip: V3; rest: V3 } {
 function wayOf(w: World, p: PersonState): V3 {
   if (p === w.s.player) return ahead(p.heading, w.s.player.pitch)
   const a = p.aim, x = a?.who ? w.person(a.who) ?? w.thing(a.who) : null
-  const to = x ? ("home" in x ? w.middle(x.name) : add(x.at, [0, (w.eyes(x)[1] - x.at[1]) * 0.8, 0])) : a?.to
+  const to = x ? aimPoint(w, x) : a?.to
   return to ? unit(sub(to, add(p.at, [0, 1.45, 0]))) : ahead(p.heading)
 }
 /** The camera behind the player, or their eyes. */
@@ -290,7 +301,7 @@ export function heldAim(w: World, p: PersonState): { thing: ThingState; at: V3; 
   const eyes = w.eyes(p), side = ahead(headingTo([0, 0, 0], way) + Math.PI / 2)
   const isEyes = p === w.s.player && !w.shoulder
   // In front of the right shoulder. Without a body in the picture it is nearer to the middle, where the eyes see it.
-  const near = isEyes ? add(add(eyes, scale(side, long ? 0.13 : 0.12)), add(scale(way, (long ? 0.32 : 0.46) - kick * 0.05), [0, -0.15 - tall * 0.35, 0])) : add(add(eyes, scale(side, long ? 0.11 : 0.05)), add(scale(way, (long ? 0.4 : 0.5) - kick * 0.06), [0, long ? -0.17 - tall * 0.3 : -0.1 - tall * 0.5, 0]))
+  const near = isEyes ? add(add(eyes, scale(side, long ? 0.16 : 0.12)), add(scale(way, (long ? deep / 2 + 0.16 : 0.46) - kick * 0.05), [0, (long ? -0.19 : -0.15) - tall * 0.35, 0])) : add(add(eyes, scale(side, long ? 0.11 : 0.05)), add(scale(way, (long ? 0.4 : 0.5) - kick * 0.06), [0, long ? -0.17 - tall * 0.3 : -0.1 - tall * 0.5, 0]))
   // Its front looks to where the middle of the view is.
   const goal = hit && hit.meters > 1.5 ? hit.at : add(from, scale(way, Math.min(FAR, 40)))
   const turn = times(along(unit(sub(goal, near))), byTilt(kick * (isEyes ? 5 : 7) * RADIANS))
@@ -300,7 +311,7 @@ export function heldAim(w: World, p: PersonState): { thing: ThingState; at: V3; 
 /** Whether what someone aims with points there by now. */
 export const isOnTarget = (w: World, p: PersonState): boolean => (p === w.s.player ? aimed(w, p) !== null : !!p.aim && p.posture === "stands" && !(p.act && p.act.name !== "shoot") && (heldAim(w, p)?.much ?? 0) >= 1)
 
-const needsAim = (p: PersonState): Refusal => new Refusal(`${p.name} has nothing in their hand that can be aimed`, { example: 'kinds/blaster.ts: export default kind({ model: "blaster", carry: true, aim: true }), and then player.give("blaster")' })
+const needsAim = (p: PersonState): Refusal => new Refusal(`${p.name} has nothing in their hand that can be aimed`, { example: 'kinds/blaster.ts: export default kind({ model: "blaster", carry: true, aim: true }), and then player.give(world.spawn("blaster", { at: player.at }))' })
 
 export interface Shot { spread?: number; kick?: number; far?: number; flash?: boolean }
 
@@ -313,7 +324,7 @@ function fire(w: World, p: PersonState, how: Shot): NonNullable<ReturnType<typeo
   if (p === w.s.player) w.s.player.recoil += kick * 1.1 * RADIANS
   if ((how.flash ?? true) && w.spares.things[FLASH]) {
     const turn = times(now.turn, [0, 0, Math.sin(w.random() * 3), Math.cos(w.random() * 3)])
-    try { spawn(w, FLASH, { at: now.muzzle, seconds: 0.045, turn }) } catch (e) { if (!(e instanceof Refusal)) throw e }
+    try { spawn(w, FLASH, { at: sub(now.muzzle, turned(turn, [0, 0.08, 0.13])), seconds: 0.045, turn }) } catch (e) { if (!(e instanceof Refusal)) throw e }
   }
   return now
 }

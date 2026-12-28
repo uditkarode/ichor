@@ -66,6 +66,8 @@ pub struct Seen { pub index: u64, pub name: str, pub mass: f32, pub at: math.Vec
     /// The other body, or the person that it met. The scenery is neither.
     pub other: Option<u64> = .None
     pub person: Option<u64> = .None
+    /// The way out of what it struck, there.
+    pub normal: math.Vec3 = math.Vec3.Y
 }
 
 /// A limb of someone who fell that struck the scenery in the last step. What meets a loose thing is a `Knock` of the thing.
@@ -413,6 +415,7 @@ priv fn forward(mut m: Motion, seconds: f32) fails { bbox3d.WorldError } {
                 body: of[k] - 1, at: math.Vec3.new(e.point.x, e.point.y, e.point.z), speed: e.approach_speed
                 kind: b.kind, against: kinds[1 - k], size: b.size, mass: b.mass, round: b.round
                 other: if of[1 - k] > 0 && of[1 - k] < FIRST_PERSON { .Some(of[1 - k] - 1) } else { .None }, person: if of[1 - k] >= FIRST_PERSON { .Some(of[1 - k] - FIRST_PERSON) } else { .None }
+                normal: math.Vec3.new(e.normal.x, e.normal.y, e.normal.z).scale(if k == 0 { -1.0 } else { 1.0 })
             })
         }
     }

@@ -82,11 +82,11 @@ export const host = {
   hold(thing: number, who: number): void { ask("hold", "", thing, who) },
   push(thing: number, speed: V3): void { ask("push", "", thing, ...speed) },
   /** Moves all loose things on. Returns what struck something: thing, speed, place, and the other thing or the character that it
-   * struck, or -1. */
-  step(seconds: number): { thing: number; speed: number; at: V3; other: number; who: number }[] {
+   * struck, or -1, and the way out of that. */
+  step(seconds: number): { thing: number; speed: number; at: V3; other: number; who: number; normal: V3 }[] {
     const n = numbers("step", "", seconds)
     const out = []
-    for (let i = 0; i < n.length; i += 7) out.push({ thing: n[i]!, speed: n[i + 1]!, at: [n[i + 2]!, n[i + 3]!, n[i + 4]!] as V3, other: n[i + 5]!, who: n[i + 6]! })
+    for (let i = 0; i < n.length; i += 10) out.push({ thing: n[i]!, speed: n[i + 1]!, at: [n[i + 2]!, n[i + 3]!, n[i + 4]!] as V3, other: n[i + 5]!, who: n[i + 6]!, normal: [n[i + 7]!, n[i + 8]!, n[i + 9]!] as V3 })
     return out
   },
 
@@ -122,6 +122,8 @@ export const host = {
   },
   /** Hides a character, and tells how many there are up to them. */
   away(who: number): void { ask("away", "", who) },
+  /** The name of a character that was spawned, for who looks at the game from outside. */
+  named(who: number, name: string): void { ask("named", name, who) },
   /** All who aim with something now. For each there are nineteen numbers: who as for `hold`, the thing, where it is and its turn,
    * the places of the right and the left hand, which part of the way up it has come, and their eyes. */
   aims(list: number[]): void { ask("aims", "", list) },

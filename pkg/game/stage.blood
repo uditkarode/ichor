@@ -30,6 +30,8 @@ pub struct News {
     pub mouse_free: Option<bool> = .None
     pub log: Vec<str> = []
     pub copies: Vec<Copied> = []
+    /// The names of characters that rules spawned, with the number of each.
+    pub names: Vec<(u64, str)> = []
     /// Those who aim with something now.
     pub aims: Vec<Aimer> = []
 }
@@ -44,6 +46,9 @@ pub const LIES: u64 = 4
 /// Someone who aims: who that is as in `host.hold`, the thing and where it is, the places of both hands on it, which part of the way up
 /// it has come, and the eyes that all this is about.
 @derive(Copy) pub struct Aimer { pub who: u64, pub thing: u64, pub at: math.Vec3, pub turn: math.Quat, pub grip: math.Vec3, pub rest: math.Vec3, pub much: f32, pub eyes: math.Vec3 }
+
+/// What the names of characters have who are ready to be spawned.
+pub const SPARE: str = " spare "
 
 /// Numbers for each of them.
 priv const AIMER: u64 = 19
@@ -359,7 +364,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
                 if st.shifted == 0 { st.arrange(m)? }
             }
             let out: Vec<f64> = []
-            for k in m.knocks { if m.thing_of(k.body) is .Some(t) { for x in [t.to_f64(), k.speed.to_f64(), k.at.x.to_f64(), k.at.y.to_f64(), k.at.z.to_f64(), number_or_none(if k.other is .Some(b) { m.thing_of(b) } else { .None }), number_or_none(if k.person is .Some(p) { if p >= st.first { .Some(p - st.first) } else { .None } } else { .None })] { out.push(x) } } }
+            for k in m.knocks { if m.thing_of(k.body) is .Some(t) { for x in [t.to_f64(), k.speed.to_f64(), k.at.x.to_f64(), k.at.y.to_f64(), k.at.z.to_f64(), number_or_none(if k.other is .Some(b) { m.thing_of(b) } else { .None }), number_or_none(if k.person is .Some(p) { if p >= st.first { .Some(p - st.first) } else { .None } } else { .None }), k.normal.x.to_f64(), k.normal.y.to_f64(), k.normal.z.to_f64()] { out.push(x) } } }
             mark(out)
         }
         "moved" => {
@@ -392,6 +397,10 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             let touches: f64 = -1.0
             for t in p.touches { if t.body is .Some(b) { if m.thing_of(b) is .Some(x) { touches = x.to_f64() } } }
             mark([p.at.x.to_f64(), p.at.y.to_f64(), p.at.z.to_f64(), p.velocity.x.to_f64(), p.velocity.y.to_f64(), p.velocity.z.to_f64(), if p.on_ground { 1.0 } else { 0.0 }, touches])
+        }
+        "named" => {
+            st.news.names.push((n[0].to_u64(), text.clone()))
+            mark([])
         }
         "shove" => {
             st.pawn.shove(vec(n, 0))

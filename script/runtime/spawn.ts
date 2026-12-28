@@ -27,7 +27,7 @@ export const mostOf = (files: Files, kind: string): number => {
 }
 
 /** What a rule says about something new: where as in `put`, and the rest of it. */
-export type SpawnDef = Record<string, unknown> & { at?: string | V3; in?: string; facing?: string | number; state?: Record<string, Data>; name?: string; speed?: V3; seconds?: number; up?: V3; turn?: Q4; patrol?: string[]; wait?: number }
+export type SpawnDef = Record<string, unknown> & { at?: string | V3; in?: string; facing?: string | number; state?: Record<string, Data>; name?: string; speed?: V3; seconds?: number; up?: V3; turn?: Q4; patrol?: string[]; wait?: number; items?: string[] }
 
 // --- What the files of a game spawn
 
@@ -44,21 +44,25 @@ function inBrackets(text: string, from: number): string {
 }
 const quoted = (text: string): string[] => [...text.matchAll(/["'](\w+)["']/g)].map(m => m[1]!)
 
+/** The kinds in quotes that a file hands to its own functions, but for those that it only puts, asks for or compares. */
+const handed = (text: string): string[] => [...text.matchAll(/(\w*)([([,:?]\s*)["'](\w+)["']/g)].filter(m => !(m[2]!.startsWith("(") && ["put", "all", "has", "thing"].includes(m[1]!))).map(m => m[3]!)
+
 /**
- * The kinds that a file spawns, each with the names that it gives to them. A call whose first value has no kind in quotes can be
- * about any kind that the file has in quotes.
+ * The kinds that a file spawns, each with the names that it gives to them. A call whose first value has no kind in quotes, as in a
+ * function that several files use, can be about any kind in `others`.
  */
-export function spawnedIn(text: string, isKind: (name: string) => boolean): Map<string, Set<string>> {
+export function spawnedIn(text: string, isKind: (name: string) => boolean, others: () => readonly string[]): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>()
   for (const m of text.matchAll(/\.(?:spawn|launch)\(/g)) {
     const call = inBrackets(text, m.index + m[0].length - 1)
     const first = quoted(call.split(/,(?=\s*[{[(\w])/)[0]!).filter(isKind)
     const name = /\bname:\s*["'](\w+)["']/.exec(call)?.[1]
-    for (const kind of first.length ? first : quoted(text).filter(isKind)) {
+    for (const kind of first.length ? first : others()) {
       const names = out.get(kind) ?? new Set<string>()
       if (name) names.add(name)
       out.set(kind, names)
     }
+    for (const item of quoted(/\bitems:\s*\[([^\]]*)\]/.exec(call)?.[1] ?? "").filter(isKind)) if (!out.has(item)) out.set(item, new Set())
   }
   return out
 }
@@ -66,10 +70,14 @@ export function spawnedIn(text: string, isKind: (name: string) => boolean): Map<
 export function spawnedBy(files: Files, paths: readonly string[], place?: string): Map<string, Set<string>> {
   const out = new Map<string, Set<string>>()
   const isKind = (n: string): boolean => files.kinds.has(n) || files.characters.has(n)
-  for (const path of paths) {
+  const texts = paths.filter(path => {
     const [folder, name] = path.split("/") as [string, string | undefined]
-    if (place !== undefined && name && ((folder === "places" && name !== place) || (folder === "tests" && files.tests.get(name)?.place !== place))) continue
-    for (const [kind, names] of spawnedIn(host.file(`${path}.js`), isKind)) out.set(kind, new Set([...out.get(kind) ?? [], ...names]))
+    return place === undefined || !name || !((folder === "places" && name !== place) || (folder === "tests" && files.tests.get(name)?.place !== place))
+  }).map(path => host.file(`${path}.js`))
+  let all: string[] | null = null
+  const others = (): string[] => (all ??= [...new Set(texts.flatMap(handed).filter(isKind))])
+  for (const text of texts) {
+    for (const [kind, names] of spawnedIn(text, isKind, others)) out.set(kind, new Set([...out.get(kind) ?? [], ...names]))
   }
   // Something that is aimed gives light when it shoots.
   if ([...files.kinds.values()].some(k => k.aim)) out.set(FLASH, new Set())
@@ -89,6 +97,13 @@ function free(w: World, kind: string, list: readonly number[], used: (slot: numb
     if (used(list[at]!)) continue
     w.s.turns[kind] = (at + 1) % list.length
     return list[at]!
+  }
+  // What only stays for a while makes room, the oldest first: shots, splashes and pieces.
+  const oldest = w.s.things.find(t => t.kind === kind && t.spawned && (t.until !== null || t.flight)) ?? w.s.people.find(p => p.kind === kind && p.spawned && p.until !== null)
+  if (oldest) {
+    if ("home" in oldest) removeThing(w, oldest)
+    else removePerson(w, oldest)
+    return oldest.slot
   }
   throw new Refusal(`there are ${list.length} spawned ${kind} already, which is the most that there can be`, { at: `kinds/${kind}`, example: `most: ${Math.max(list.length * 2, 8)} in kinds/${kind}.ts, or seconds: 10 where they are spawned, so that they go by themselves, or remove() for those that are done` })
 }
@@ -164,7 +179,7 @@ function placeFor(w: World, name: string, kind: string, where: SpawnDef, isPerso
     }
     if (typeof where.at !== "string") return { at: [...to] as V3, turn: where.turn ?? (where.up ? upright(where.up, headingFor(w, to, where.facing)) : byHeading(headingFor(w, to, where.facing))) }
   }
-  const { state: _, name: __, speed: ___, seconds: ____, up: _____, patrol: ______, wait: _______, ...relations } = where
+  const { state: _, name: __, speed: ___, seconds: ____, up: _____, patrol: ______, wait: _______, items: ________, ...relations } = where
   return w.map.resolve(name, kind, relations)
 }
 /** The turn of something whose top looks along `up`, turned around that by a heading. */
@@ -213,6 +228,8 @@ function newPerson(w: World, kind: string, slot: number, name: string, at: V3, h
   }
   if (p.route.spots.length) p.task = { ...resting(w.s.time), name: "patrol", step: 0 }
   w.enter(p)
+  // What they come with is something new too, and the last one is in their hand.
+  for (const item of where.items ?? []) w.take(p, w.stateOf(spawn(w, item, { at: p.at })) as ThingState, false)
   return p
 }
 
