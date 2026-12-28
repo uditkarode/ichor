@@ -22,7 +22,7 @@ export default screen({
           </box>
         )}
         {seen > 0 && (
-          <box style={{ position: "absolute", top: 40, left: 0, right: 0, alignItems: "center" }}>
+          <box style={{ position: "absolute", top: 40, left: 0, right: 0, alignItems: "center", enter: { opacity: 0 }, leave: { opacity: 0 } }}>
             <box style={{ backgroundColor: PANEL, borderRadius: 8, padding: [10, 16], gap: 8, alignItems: "center" }}>
               <text style={{ fontSize: 16, color: seen === 1 ? "#ff8f80" : "#ffd98a" }}>{seen === 1 ? "The guard sees you" : "The guard notices something"}</text>
               <bar value={seen} style={{ width: 260, height: 6, borderRadius: 3, color: seen === 1 ? "#ff6a55" : "#ffc24a", backgroundColor: "#ffffff30" }} />

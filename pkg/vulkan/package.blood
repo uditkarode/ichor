@@ -5,7 +5,7 @@ Package {
     caps: [.Fs, .Process]
     ffi: Ffi {
         symbols: ["dlopen", "dlsym", "calloc", "free", "memcpy", "memset", "poll", "close", "ichor_wayland_event", "@indirect",
-            "ichor_window_open", "ichor_window_next", "ichor_window_about", "ichor_window_grab", "ichor_window_close"]
+            "ichor_window_open", "ichor_window_next", "ichor_window_about", "ichor_window_grab", "ichor_window_close", "ichor_window_fill"]
         linux: Link { libs: ["dl"] }
     }
 }

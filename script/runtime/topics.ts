@@ -104,6 +104,32 @@ const FLOORS = `areas: {
 }`
 
 /** The spots that every area has. */
+const SAVES = `export default rule({
+  every: 0.5,
+  run({ world, player }) {
+    if (!world.state.checkpoint && player.in("cellar")) {
+      world.state.checkpoint = true
+      world.save()
+    }
+  },
+})`
+
+const BAR = `// ui/hearts.tsx
+export default screen({
+  view: ({ world }) => (
+    <box style={{ position: "absolute", left: 24, bottom: 24, width: 200, height: 10, backgroundColor: "#00000080" }}>
+      <box style={{ width: world.state.health * 2, height: "100%", backgroundColor: "#d04030", transition: 0.3, enter: { opacity: 0 }, leave: { opacity: 0 } }} />
+    </box>
+  ),
+})`
+
+const TEXTS = `// texts/en.ts
+export default texts({ begin: "Begin", found: (count: number) => \`\${count} of 3 found\` })
+// texts/fr.ts
+export default translation({ begin: "Commencer", found: count => \`\${count} sur 3\` })
+// in a screen
+<text>{world.texts.found(2)}</text>`
+
 const EVERY = ["middle", "north", "east", "south", "west"]
 
 export function topic(word: string, library: Library, scenes: Readonly<Record<string, Scene>>): object | null {
@@ -178,12 +204,49 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
   if (/^(effects?|particles?|sparks?|embers?|splinters?|chips?|shards?|drops?|dust|smoke|steam|fires?|flames?)$/.test(w)) return effectsHelp()
   if (/^(keys?|keyboard|controls?|mouse|buttons?|input|wasd)$/.test(w)) return {
     ok: true, about: "What the keys do for a player at the window. A game that explains its keys should name these.",
-    keys: { "w a s d": "walk", mouse: "look around", shift: "run while it is down", ctrl: "sneak while it is down", space: "jump", "e or a click": "use what is in front, take what can be carried", q: "throw what is in the hand", esc: "lets the mouse go", m: "marks the moment for the agent that makes the game" },
+    keys: { "w a s d": "walk", mouse: "look around", shift: "run while it is down", ctrl: "sneak while it is down", space: "jump", "e or a click": "use what is in front, take what can be carried", q: "throw what is in the hand", esc: "the pause screen: save, load, settings, restart, quit", m: "marks the moment for the agent that makes the game" },
     screens: "While a screen with a button shows, the mouse is free and a click presses the button.",
     own: "Keys of the game's own have names in game.ts, and its places and screens get them by these names:", example: `export default game({ title: "Dark", first: "home", keys: { torch: "f" } })
 // places/home.ts
 on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torch"); t.on = !t.on } } }`,
     try_them: "ichor do press w shift seconds=1 holds keys down in the game that runs, and bot.press(\"f\") does in a test.",
+    others_can_change_them: "The player gives keys other places in the settings, so a text names world.settings.keys.use.",
+    on_a_screen: "ichor help slider: sliders, switches, inputs and things to drag",
+  }
+  if (/^(saves?|saving|saved|load|loading|checkpoints?)$/.test(w)) return {
+    ok: true,
+    about: "The player saves and loads with the pause screen, which every game has. A rule saves with world.save() at a checkpoint, and world.load() goes back to the last saved game. All state goes on as it was, and so do characters with their tasks, doors, loose things and kernels.",
+    a_checkpoint: "The state says that it was saved, so that it happens once:", example: SAVES,
+    slots: 'world.save("before_the_end") is another saved game beside "auto", and world.saves lists all of them, the last one first, with place, time, when, picture and broken.',
+    older: "After a change of the game its saved games still load. State that is new gets its first value, and what is gone from the game is left out. When the place itself is gone, `broken` says so and the player reads it.",
+    where: "out/saves of the game while it is made, out/saves_of_agents for ichor serve, and the folder of the player for a packaged game. Tests and bots keep theirs in memory: `world.save()` and `world.load()` work there too.",
+    without: "menu: { save: false } in game.ts",
+  }
+  if (/^(settings?|options?|pause|pausing|menus?|escape|volume|full_?screen)$/.test(w)) return {
+    ok: true,
+    about: "Escape opens the pause screen: go on, save, load, settings, begin again and quit. It is there in every game and works with the mouse and with the keys. What the player sets is applied by the engine and kept for the next time.",
+    read_and_write: "world.settings in rules and screens. `ichor help Settings` lists all of them.",
+    example: "<text>{`${world.settings.keys.use} to open`}</text>",
+    from_a_title_screen: 'world.openMenu("settings"), world.openMenu("load") and world.quit() for its buttons.',
+    another_look: "A file ui/pause.tsx, ui/settings.tsx, ui/save.tsx or ui/load.tsx takes the place of that part. `ichor help MenuDef` has one.",
+    without: "menu: { save: false, restart: false } in game.ts leaves out parts, and menu: false all of it.",
+    in_a_test: 'bot.press("escape"), then bot.click("Settings")',
+  }
+  if (/^(texts?|languages?|translations?|words)$/.test(w)) return {
+    ok: true,
+    about: "The texts of a game in more than one language: texts/en.ts has all of them, and each other file has the same keys. ichor try names the file and the key that lacks one. The player picks the language in the settings, and the pause screen follows it.",
+    example: TEXTS,
+    in_a_kind: "label: ({ world }) => world.texts.key",
+    names: "Files have the short name of the language: en, de, fr, es, it, pt, pl, ru, uk, el, ja, zh, zh_tw, ko.",
+    large_alphabets: "For ja, zh, zh_tw and ko run `uv run tools/fonts.py GAME` in the engine's folder. It writes assets/fonts with the letters that the texts have, so run it again after a change of them.",
+  }
+  if (/^(widgets?|on_a_screen|sliders?|switch(es)?_on_a_screen|inputs?|inventory|inventories|drag|tooltips?|animations?|transitions?|fade)$/.test(w)) return {
+    ok: true,
+    about: "Elements for screens besides box, text, image and button. All of them work with the mouse and with the arrow keys and enter.",
+    controls: "slider, switch, choice, tabs, input, grid and slot. `ichor help IntrinsicElements` has what each takes, and `ichor help Slot` an inventory with things to drag.",
+    beside_them: "tip on any element is a text that shows while the mouse is on it. `cut` and `tint` in the style of an image show a part of it, or color it.",
+    motion: "transition: 0.3 in a style moves each change of its size, place, color and opacity over so many seconds. enter is the style that it comes from, and leave the one that it goes to:", example: BAR,
+    in_a_test: 'bot.set("name", 0.5) for a control with that name, and bot.drag("0", "3") from slot to slot',
   }
   if (/^figures?$/.test(w)) return {
     ok: true, about: "Figures for `figure:` of a character and of the player in game.ts.",
