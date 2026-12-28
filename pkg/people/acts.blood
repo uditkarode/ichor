@@ -38,8 +38,9 @@ priv const STAYS: f32 = 0.12
 /// Between these heights above the ground, in meters, someone who reaches for something bends their knees more and more.
 priv const KNEES_FROM: f32 = 0.72
 priv const KNEES_TO: f32 = 0.15
-/// The farthest that a trunk leans for something, in radians, and how fast it follows.
+/// The farthest that a trunk leans for something, in radians, that for something as high as the shoulders, and how fast it follows.
 priv const DEEPEST_BOW: f32 = 1.0
+priv const HIGH_BOW: f32 = 0.3
 priv const BOWS: f32 = 13.0
 /// The knuckles of a hand that knocks, beside the wrist, and seconds until the first knock of the clip.
 priv const KNUCKLES: f32 = 0.11
@@ -207,13 +208,15 @@ fn Actor.lean_for(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, shift
             let shoulder = f.at[k.body.arms[hand][0]].add(shift)
             // The wrist does not go to the place itself, but as far before it as the hand is long.
             let far = arm_length(k, hand) + (if x.deed == .Reach { 0.13 } else { 0.07 })
+            // What carries something that is higher than the hips is in the way of the trunk.
+            let most = blend(DEEPEST_BOW, HIGH_BOW, soft((to.y - hips.y - 0.1) / std.f32.max(shoulder.y - hips.y - 0.1, 0.1)))
             // The least angle at which the hand gets there, or else the one that brings it nearest.
             let (last, least) = (shoulder.distance(to) - far, 0.0f32)
             if last > 0.0 { for n in 1..=20u64 {
-                let angle = n.to_f32() * DEEPEST_BOW / 20.0
+                let angle = n.to_f32() * most / 20.0
                 let now = hips.add(math.Quat.from_rotation_x(angle).mul_vec3(shoulder.sub(hips))).distance(to) - far
                 if now >= last { break }
-                least = if now <= 0.0 { angle - DEEPEST_BOW / 20.0 * now / (now - last) } else { angle }
+                least = if now <= 0.0 { angle - most / 20.0 * now / (now - last) } else { angle }
                 if now <= 0.0 { break }
                 last = now
             } }
