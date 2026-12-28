@@ -2,6 +2,16 @@
 
 A game engine that lights everything with path tracing, in real time. It is written in [Blood](https://github.com/anomalyco/blood) and runs on Metal, and on NVIDIA cards through Vulkan.
 
+**The photograph** the café is built after, by [Maria Eklind](https://commons.wikimedia.org/wiki/File:Paris_75001_Rue_Saint-Honor%C3%A9_Sidewalk_caf%C3%A9.jpg), [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/), scaled down:
+
+![Photograph of a sidewalk café in Paris](docs/cafe-photograph.jpg)
+
+**Ichor**, a still that takes 20 seconds on an RTX 5070, cleaned with [Open Image Denoise](https://github.com/RenderKit/oidn) and painted over by DLSS 5:
+
+![The same café drawn by Ichor](docs/cafe-ichor.jpg)
+
+**Ichor, live:**
+
 ![A sidewalk café in Paris in the afternoon sun](docs/cafe-day.jpg)
 ![The same café at dusk](docs/cafe-dusk.jpg)
 ![The same café at night](docs/cafe-night.jpg)
