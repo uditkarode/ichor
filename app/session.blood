@@ -286,7 +286,7 @@ fn Session.run_on(mut s: Session, frames: u64, seconds: f32) needs { ichor.gpu.G
 }
 
 /// Moves the world on by `seconds`, up to where it can be drawn.
-priv fn Session.come_to(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.come_to(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     let left = seconds
     while left > ichor.motion.LONGEST {
         s.live(ichor.motion.LONGEST)?
@@ -794,6 +794,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         "listen" => s.listen(w, mut j)?
         "compare" => s.compare(w, mut j)?
         "bench" => s.bench(w, mut j)?
+        "cost" => s.cost(w, mut j)?
         "flicker" => s.flicker(w, mut j)?
         "record" => s.record(w, mut j)?
         "game" => {

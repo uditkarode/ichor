@@ -76,6 +76,8 @@ pub struct Stage {
     priv arranged: bool = false
     priv shifted: u64 = 0
     pub news: News = News {}
+    /// Nanoseconds that the physics took so far.
+    pub physics_ns: u64 = 0
     /// Things that show copies, with the model of these.
     showing: Vec<(u64, str)> = []
     /// Models and figures that are there without a game, as JSON.
@@ -329,7 +331,9 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         }
         "step" => {
             st.seconds = n[0].to_f32()
+            let began = std.perf.now_ns()
             m.step(st.seconds)?
+            st.physics_ns += std.perf.now_ns() - began
             if st.shifted > 0 {
                 st.shifted -= 1
                 if st.shifted == 0 { st.arrange(m)? }

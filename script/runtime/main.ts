@@ -310,6 +310,12 @@ const calls: Record<string, (text: string) => unknown> = {
 
   engine_save() { return saved(running().s) },
 
+  /** What the rules cost in each tick since the call with "begin", in milliseconds. */
+  engine_costs(text: string) {
+    const { costs } = running()
+    if (text === "begin") { costs.again(); return undefined }
+    return costs.most(8)
+  },
   /** The screens that show now as text, and what is wrong with them. */
   engine_screens() { return screens!.told(running()) },
 

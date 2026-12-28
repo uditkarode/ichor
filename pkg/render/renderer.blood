@@ -400,6 +400,8 @@ pub struct Renderer {
     pub between: u32
     /// Milliseconds of the graphics card for the last frame that it finished.
     pub gpu_ms: f64
+    /// Milliseconds that the processor took to write down the last frame.
+    pub written_ms: f64 = 0.0
     /// When that was, on the graphics card's clock.
     priv ended: f64
     /// Frames that the graphics card has not finished yet, or that no one asked about.
@@ -1388,6 +1390,8 @@ pub fn Renderer.draw_ahead(mut r: Renderer, seconds: f32) needs { ichor.gpu.Gpu 
 }
 
 priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let began = std.perf.now_ns()
+    defer r.written_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     let width = r.input_width
     let height = r.input_height
     r.cut = r.camera.eye.distance(r.camera_before.eye) > 3.0 || r.camera.forward.dot(r.camera_before.forward) < 0.5
