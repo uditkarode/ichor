@@ -7,7 +7,7 @@
 import type { Block, host, Q4, V3 } from "./host.js"
 import { axes, chance, freeSpans, HEADING, inward, meet, meters, nearestFirst, outward, overlap, RADIANS, SIDES, sideOf, slab, towards, turned, within, wrap } from "./flat.js"
 import type { Axes, Rect, Side, Slab, Span } from "./flat.js"
-import { areaOf, floorAt, isIn, outer } from "./areas.js"
+import { areaOf, floorAt, isIn, outer, pointIn } from "./areas.js"
 import { Ground, Scenery } from "./ground.js"
 import type { AreaAt, DoorAt, Facing, Layout, PlaceFacts, PutFacts, WhereFacts } from "./areas.js"
 import { Refusal, unknown } from "./refusal.js"
@@ -245,7 +245,7 @@ class Filler {
     for (const n in this.boards) this.mark(this.boards[n]!, p)
     if (p.person) this.ground.need(p.at[0], p.at[2], p.name)
     else if (isObstacle(p.person, p.body, p.block.half) && !this.level.doors.some(d => Math.hypot(d.at[0] - p.block.at[0], d.at[2] - p.block.at[2]) < 0.05)) {
-      const y0 = p.block.at[1] - p.block.half[1], floor = this.level.areas[p.area ?? ""]?.floor ?? y0, cells = this.closing(this.hollow(this.kinds[p.kind]!), p.block, p.at, floor), pockets: number[] = []
+      const y0 = p.block.at[1] - p.block.half[1], area = this.level.areas[p.area ?? ""], floor = area ? floorAt(area, p.at[0], p.at[2]) : y0, cells = this.closing(this.hollow(this.kinds[p.kind]!), p.block, p.at, floor), pockets: number[] = []
       if (y0 < floor + 1.8 && y0 + 2 * p.block.half[1] > floor + 0.25) {
         this.ground.cuts(cells, pockets)
         this.ground.close(cells)
@@ -663,15 +663,25 @@ class Filler {
   }
 
   private at(t: Item, w: WhereFacts, how: Try): Placed | null {
-    const at = w.at!
-    if (typeof at !== "string") {
+    if (typeof w.at !== "string") {
+      const [px, py, pz] = w.at!, at: V3 = this.running ? [px, py, pz] : pointIn(this.level.areas, [px, py, pz])
       const area = w.in ?? areaOf(this.level, [at[0], at[1] + 0.1, at[2]])
       if (!area) { this.why = `that point is in no area. Give the ground around it a name in the areas of the place, such as here: zone([${Math.floor(at[0]) - 2}, ${Math.floor(at[2]) - 2}], [${Math.floor(at[0]) + 3}, ${Math.floor(at[2]) + 3}])`; return null }
-      const b = this.board(area), [u, v] = inward(b.area.axes, at[0], at[2]), up = at[1] - floorAt(b.area, at[0], at[2])
-      // A point above the floor tells how high it is.
-      return this.free(t, w.height === undefined && !t.facts.person && up > 0.05 ? { ...w, height: up } : w, b, u, v, { ...how, exact: true })
+      // A house at a point of a yard may be larger than the yard, as long as the open ground around it has room.
+      const wider = w.in !== undefined ? [] : Object.values(this.level.areas).filter(a => a.name !== area && a.height === null && isIn(this.level, at, a.name)).sort((a, b) => a.hu * a.hv - b.hu * b.hv).map(a => a.name)
+      let why = ""
+      for (const name of [area, ...wider]) {
+        const b = this.board(name), [u, v] = inward(b.area.axes, at[0], at[2]), up = at[1] - floorAt(b.area, at[0], at[2])
+        // A point above the floor tells how high it is.
+        const got = this.free(t, w.height === undefined && !t.facts.person && up > 0.05 ? { ...w, height: up } : w, b, u, v, { ...how, exact: true })
+        if (got) return got
+        why = this.why
+        if (this.why !== `it would leave ${name}`) break
+      }
+      this.why = why
+      return null
     }
-    const p = this.level.spots[at]!, area = w.in ?? at.split(".")[0]!, b = this.board(area), [u, v] = inward(b.area.axes, p[0], p[2])
+    const at = w.at, p = this.level.spots[at]!, area = w.in ?? at.split(".")[0]!, b = this.board(area), [u, v] = inward(b.area.axes, p[0], p[2])
     return this.around(t, w, b, u, v, 0, 1.6, { ...how, doors: t.facts.person })
   }
 

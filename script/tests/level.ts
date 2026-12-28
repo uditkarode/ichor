@@ -1,7 +1,7 @@
 /** Tests of what works out places: areas.ts, fill.ts, questions.ts and plan.ts. pkg/script/level_tests.blood runs them. */
 import { engine } from "./boxes.js"
 import type { Boxes } from "./boxes.js"
-import { areaOf, base, isIn, names, slabOf } from "../runtime/areas.js"
+import { areaOf, base, isIn, pointIn, names, slabOf } from "../runtime/areas.js"
 import type { AreaFacts, Layout, PlaceFacts, PutFacts, Scene, WhereFacts } from "../runtime/areas.js"
 import { fill } from "../runtime/fill.js"
 import type { Filled, KindFacts, Placed } from "../runtime/fill.js"
@@ -587,6 +587,10 @@ test("a room on a land stands where that is level", () => {
   const land = { size: 100, rough: 1 } as LandFacts, at = (x: number): Layout => base({ land, areas: { hut: room("4x4 m", { at: [x, 0], door_to: "ground" }) }, things: {}, start: "ground.south" }, scenes, [], hill)
   holds(at(-10).refused.length === 0, at(-10).refused.map(r => r.why).join("; "))
   holds(at(30).refused.some(r => r.why.includes("goes up by") && r.why.includes('is: "level"')), "a slope is refused")
+  // Points count from the ground, and from the floor of a room.
+  const l = base({ land, areas: { hut: room("4x4 m", { at: [-10, 0], door_to: "ground" }) }, things: {}, start: { at: [30, 0, 0] } }, scenes, [], hill)
+  near(l.start.at[1], 4, "the height of the start"); holds(l.start.area === "ground", `the start is in ${l.start.area}`)
+  near(pointIn(l.areas, [20, 1, 5])[1], 3, "a point above the slope"); near(pointIn(l.areas, [-10, 1, 0])[1], l.areas["hut"]!.floor + 1, "a point in the hut")
 })
 test("the solid parts of a model", () => {
   holds(HOUSE.length === 8, `the house has ${HOUSE.length} parts`)

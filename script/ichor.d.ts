@@ -824,7 +824,7 @@ declare module "ichor" {
     music?: RecordingName
     areas?: Readonly<Record<string, Area>>
     things: Readonly<Record<string, Put>>
-    /** Where the player begins, and where they look. */
+    /** Where the player begins, and where they look. On a `land` the height of a point counts from the ground there. */
     start: Spot | { readonly at: Spot | Vec3; readonly facing?: Facing }
     /**
      * The game is won at the first moment that this is true, and the world stops then. For last words or a last look, let a rule
@@ -874,7 +874,7 @@ declare module "ichor" {
     readonly corner?: "north_east" | "south_east" | "south_west" | "north_west"
     /** Beside something, as near as it fits. Small things beside what hangs on a wall hang at that height too, unless `height` tells another one. */
     readonly next_to?: ThingName | SurfaceName | Spot
-    /** At a spot, or at a point of the world, which can be above the floor. */
+    /** At a spot, or at a point of the world, which can be above the floor. On a `land` the height of a point counts from the ground there. */
     readonly at?: Spot | Vec3
     /** In a doorway, as a door is: "office.door". */
     readonly fills?: Spot

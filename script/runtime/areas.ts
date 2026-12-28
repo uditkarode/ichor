@@ -172,6 +172,11 @@ export interface AreaAt {
 }
 /** The height of the floor of an area at a point. */
 export const floorAt = (a: AreaAt, x: number, z: number): number => a.uneven ? a.uneven.height(x, z) : a.floor
+/** A point that a place names. On a land its height counts from the ground there, or from the floor of the room there. */
+export const pointIn = (areas: Readonly<Record<string, AreaAt>>, at: V3): V3 => {
+  const all = Object.values(areas), land = all.find(a => a.uneven?.holds(at[0], at[2]))
+  return land ? [at[0], floorAt(all.find(a => a.kind === "room" && covers(a, at[0], at[2])) ?? land, at[0], at[2]) + at[1], at[2]] : at
+}
 export interface DoorAt {
   /** The spots that mean it: "office.door". */
   readonly spots: readonly string[]
@@ -884,7 +889,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   const begin = (at: string, facing: Facing | null): Layout["start"] => ({ spot: at, at: spots[at]!, area: at.split(".")[0]!, facing })
   const facing = ("facing" in told ? told.facing : undefined) ?? null
   let start = begin(scene.start.at, scene.start.facing)
-  if (typeof told.at !== "string") start = { spot: null, at: told.at, area: areaOf({ areas, doors }, [told.at[0], told.at[1] + 0.1, told.at[2]]), facing }
+  if (typeof told.at !== "string") { const at = pointIn(areas, told.at); start = { spot: null, at, area: areaOf({ areas, doors }, [at[0], at[1] + 0.1, at[2]]), facing } }
   else if (spots[told.at]) start = begin(told.at, facing)
   else if (!failed.has(told.at.split(".")[0]!)) refused.push(unknown("spot", told.at, Object.keys(spots), { at: "start", example: `start: "${scene.start.at}"` }))
   // Someone has to be able to get into each room, unless they begin in it.
