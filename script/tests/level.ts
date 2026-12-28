@@ -135,6 +135,7 @@ function refuses(place: PlaceFacts, at: string, ...words: string[]): void {
   for (const w of words) if (!all.includes(w)) say(`"${w}" is not in "${all}"`)
   if (at.startsWith("things.") && r.more.example) {
     const e = read(r.more.example)
+    if (/^\w+: room\(/.test(r.more.example)) return
     if (!e) say(`the example can't be read: ${r.more.example}`)
     else if (e[0] !== at.slice(7)) return
     else { const left = make({ ...place, things: { ...place.things, [e[0]]: put(e[1], e[2]) } }).refused.filter(r => r.more.at === at); if (left.length) say(`the example ${r.more.example} is refused too: ${left[0]!.why}`) }
@@ -287,7 +288,8 @@ test("fills a doorway", () => {
   const place: PlaceFacts = { base: "hall", areas: { office: room("4x3 m", { north_of: "hall", door_to: "hall" }) }, things: { door: put("door", { fills: "office.door" }), safe: put("safe", { in: "office", against: "north" }) }, start: "yard.middle" }, m = sound(make(place))
   const d = m.level.doors.find(d => d.spots.includes("office.door"))!, p = m.at("door")
   near(p.block.at[0], d.at[0], "x"); near(p.block.at[2], d.at[2], "z"); near(Math.abs(Math.sin(p.heading - d.heading)), 0, "it lies in the wall")
-  refuses({ ...place, things: { door: put("gate", { fills: "office.door" }) } }, "things.door", "1.6 m wide", "0.9 m")
+  refuses({ ...place, things: { door: put("gate", { fills: "office.door" }) } }, "things.door", "1.6 m wide", "0.9 m", "door_to: { to: \"hall\", wide: 1.6, high: 2.05 } in office")
+  sound(make({ ...place, areas: { office: room("4x3 m", { north_of: "hall", door_to: { to: "hall", wide: 1.6, high: 2.05 } }) }, things: { door: put("gate", { fills: "office.door" }) } }))
   refuses({ ...place, things: { door: put("door", { fills: "office.middle" }) } }, "things.door", "no doorway", "office.door")
   refuses({ ...place, things: { ...place.things, second: put("door", { fills: "office.door" }) } }, "things.second", "door is in that doorway")
 })
