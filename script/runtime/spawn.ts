@@ -10,7 +10,7 @@ import { host } from "./host.js"
 import type { Q4, V3 } from "./host.js"
 import { cloned } from "./kernels.js"
 import { resting } from "./people.js"
-import { Refusal, unknown } from "./refusal.js"
+import { badName, Refusal, unknown } from "./refusal.js"
 import { add, byHeading, flat, headingOf, headingTo, RADIANS, times, turned, unit } from "./vec.js"
 import { freshPose } from "./world.js"
 import type { PersonState, ThingState, World } from "./world.js"
@@ -110,7 +110,9 @@ function free(w: World, kind: string, list: readonly number[], used: (slot: numb
 
 function nameFor(w: World, kind: string, wanted: string | undefined): string {
   if (wanted !== undefined) {
-    if (wanted === "player" || w.thing(wanted) || w.person(wanted)) throw new Refusal(`there is something named "${wanted}" already`, { example: `leave the name out, and it is called ${kind}_1, ${kind}_2 and so on` })
+    const bad = badName(wanted)
+    if (bad) throw bad
+    if (w.thing(wanted) || w.person(wanted)) throw new Refusal(`there is something named "${wanted}" already`, { example: `leave the name out, and it is called ${kind}_1, ${kind}_2 and so on` })
     return wanted
   }
   let n = w.s.named[kind] ?? 0

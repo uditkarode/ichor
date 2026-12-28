@@ -79,6 +79,16 @@ test "an endless loop ends with its line" {
     }
 }
 
+test "a test that takes too long ends with the step it got to" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let slow = OPENS.replace("bot.use(\"box\")", "for (let i = 0; i < 1e6; i++) bot.wait(1)")
+        let long = tried([("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("tests/opens.ts", slow.replace("place: \"yard\",", "place: \"yard\", within: 100000, timeout: 0.3,"))])?
+        assert long.contains("the test takes longer than its timeout of 0.3 seconds") && long.contains("\"at\":\"tests/opens.ts:5\"") && long.contains("\"step\":\"wait")
+        let most = tried([("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS.replace("place: \"yard\",", "place: \"yard\", timeout: 500,"))])?
+        assert most.contains("a test can have a timeout of up to 120 seconds, and not 500") && most.contains("tests/opens")
+    }
+}
+
 /// A screen with a button that opens the box, and a test that presses it.
 priv const PANEL: str = "import { screen } from \"ichor\"\nexport default screen({\n  show: ({ world }) => !world.thing(\"box\").open,\n  view: ({ world }) => (\n    <box style={{ width: 300, height: 200, backgroundColor: \"#101418\", padding: 20 }}>\n      <button press={() => { world.thing(\"box\").open = true }}><text style={{ fontSize: 20 }}>Open</text></button>\n    </box>\n  ),\n})\n"
 
@@ -91,5 +101,16 @@ test "a bot presses the button of a screen, and a screen that can't be read is t
         assert other.contains("there is no button") && other.contains("\"valid\":[\"Open\"]")
         let dark = tried([("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("ui/panel.tsx", PANEL.replace("fontSize: 20", "fontSize: 20, color: \"#20242a\"")), ("tests/opens.ts", clicks.clone())])?
         assert dark.contains("\"ok\":false") && dark.contains("contrast")
+    }
+}
+
+test "a text that fades in is read when it is there, and one that stays faint is told" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let view_ = "import { screen } from \"ichor\"\nexport default screen({\n  view: ({ world }) => <box style={{ width: 400, padding: 20, backgroundColor: \"#101418\" }}><text style={{ fontSize: 24, color: \"#ffffff\", opacity: OPACITY }}>Night falls</text></box>,\n})\n"
+        let waits = "import { test } from \"ichor\"\nexport default test({ place: \"yard\", play({ bot }) { bot.wait(5) } })\n"
+        let fades = tried([("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("ui/line.tsx", view_.replace("OPACITY", "Math.min(1, 0.05 + world.time / 3)")), ("tests/waits.ts", waits.clone())])?
+        assert fades.contains("\"ok\":true")
+        let faint = tried([("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("ui/line.tsx", view_.replace("OPACITY", "0.2")), ("tests/waits.ts", waits.clone())])?
+        assert faint.contains("contrast") && faint.contains("at an opacity of 0.20")
     }
 }

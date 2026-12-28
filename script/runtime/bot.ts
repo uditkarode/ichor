@@ -21,6 +21,10 @@ export class Failed extends Error {
 
 export const TICK = 1 / 60
 const LONGEST_WAY = 180
+/** Seconds that the computer works on a test when it has no `timeout`. */
+const TIMEOUT = 20
+/** Seconds that a test can go on for while the time of its world stands still. */
+const STANDS_STILL = 120
 /** Ticks of a cutscene that is skipped, for each tick that someone waits for its end. */
 const SKIPS = 240
 
@@ -91,10 +95,17 @@ export class Bot {
     this.doing = text
   }
   private count = 0
+  /** Seconds that the processor had worked when the test began, and after the last tick. */
+  private readonly from = breathe()
+  private worked = this.from
   /** Whether cutscenes run to their end, and where the pointer is in the picture. */
   private watches = false
   private aim: readonly [number, number] | null = null
   get ticks(): number { return this.count }
+  /** Seconds of the game that went by in this test, however often the place began anew, how often that was, and the ticks since time went on. */
+  private spent = 0
+  private anew = 0
+  private still = 0
   /** The heading of the player after the last tick. */
   private faced: number
   protected readonly screens: Screens
@@ -123,9 +134,15 @@ export class Bot {
     const i: Input = { ...REST, dt: TICK, yaw: this.yaw, pitch: this.pitch, sneak: this.low, by_yaw: true, ...(this.aim ? { pointer: this.aim } : {}), ...more, down: [...this.held, ...more.down ?? []] }
     // A player who has seen it all skips what they can.
     if (this.w.s.cutscene ? !this.watches : this.w.s.talk && !this.w.s.talk.chooses) i.skip = true
-    breathe()
+    this.worked = breathe()
     this.count++
-    if (moment(this.w, this.screens, i) || this.w.turned(i)) this.adopt()
+    const { time } = this.w.s
+    const again = moment(this.w, this.screens, i)
+    const went = again ? TICK : this.w.s.time - time
+    this.spent += went
+    this.still = went > 0 ? 0 : this.still + 1
+    if (again) this.anew++
+    if (again || this.w.turned(i)) this.adopt()
     this.faced = this.w.s.player.heading
     watcher?.(this.w, this.screens, i)
     return i
@@ -140,12 +157,20 @@ export class Bot {
     this.heed()
     if (this.def.always && !this.def.always({ world: this.w.face, player: this.w.playerFace })) throw new Failed("`always` is not true any more")
     this.over()
-    if (this.w.s.time > (this.def.within ?? 600)) throw new Failed(`the test takes longer than ${this.def.within ?? 600} seconds in the game`)
+    if (this.spent > (this.def.within ?? 600)) throw new Failed(`the test takes longer than ${this.def.within ?? 600} seconds in the game${this.anew ? `, in which the place began anew ${this.anew} times` : ""}`)
+    if (this.still * TICK > STANDS_STILL) {
+      const by = this.stoppers()
+      throw new Failed(`the test goes on for ${STANDS_STILL} seconds while the time of the world stands still, because ${this.w.s.stage === "won" ? "the game is won" : by.length ? `the screen ${by.join(" and ")} stops it` : "a screen stops it"}`)
+    }
+    const most = this.def.timeout ?? TIMEOUT
+    // Whoever watches takes most of the time.
+    if (!watcher && this.worked - this.from > most) throw new Failed(`the test takes longer than its timeout of ${most} seconds`, { example: this.def.timeout === undefined ? "begin nearer to what it checks, as with player.put(\"office\") or world.thing(\"safe\").open = true, make two tests of it, or give it timeout: 60" : "begin nearer to what it checks, or make two tests of it" })
   }
   /** Whether there is nothing left to do, since the game is won or went on to another place. A lost game ends the test, unless it waits for that. */
   protected over(): boolean {
+    if (this.w.leaves()) return true
     if (this.w.s.stage === "lost") throw new Failed(`the game is lost${this.w.s.ending ? `: ${this.w.s.ending}` : ""}`)
-    return this.w.s.stage === "won" || this.w.leaves()
+    return this.w.s.stage === "won"
   }
 
   protected turnTo(yaw: number, pitch: number): boolean {
@@ -167,19 +192,22 @@ export class Bot {
   }
   protected goNear(to: V3, near: number, name: string, how: { run?: boolean; sneak?: boolean }): void {
     const w = this.w
-    const p = w.s.player
     let way: V3[] | null = null
     let held = 0
     let planned = -1
-    const begun = w.s.time
-    while (flat(p.at, to) > near) {
+    let { anew } = this
+    const begun = this.spent
+    while (flat(w.s.player.at, to) > near) {
       if (this.over()) return
       this.free()
       if (w.s.screens.paused) this.goOn()
-      if (!way || held > 0.7 || w.s.time - planned > 4) {
-        if (held > 0.7) this.around()
+      // The player is at the start again when the place began anew.
+      if (anew !== this.anew) { anew = this.anew; way = null }
+      const p = w.s.player
+      if (!way || held > 0.7 || this.spent - planned > 4) {
+        if (held > 0.7) { this.around(); if (anew !== this.anew) continue }
         held = 0
-        planned = w.s.time
+        planned = this.spent
         way = isBodiless(w) || w.s.camera.view.name === "side" ? [to] : host.way(p.at, to)
         // A door may still be on its way.
         for (let k = 0; !way && k < 180 && w.turns(); k++) { this.tick(); way = host.way(p.at, to) }
@@ -194,7 +222,7 @@ export class Bot {
       const last = way.length === 1 && flat(p.at, next) < 0.8
       this.tick({ ahead: off < 1 ? (last ? 0.5 : 1) : 0, run: (how.run ?? false) && !last, sneak: this.low || (how.sneak ?? false) })
       held = off < 1 && flat(from, p.at) < 0.003 ? held + TICK : Math.max(held - TICK, 0)
-      if (w.s.time - begun > LONGEST_WAY) throw new Failed(`the player does not get to ${name} in ${LONGEST_WAY} seconds. They are ${flat(p.at, to).toFixed(1)} m away, in ${w.map.areaOf(p.at) ?? "no area"}`)
+      if (this.spent - begun > LONGEST_WAY) throw new Failed(`the player does not get to ${name} in ${LONGEST_WAY} seconds. They are ${flat(p.at, to).toFixed(1)} m away, in ${w.map.areaOf(p.at) ?? "no area"}`)
     }
   }
   /** The screens that stop the world now. */
@@ -257,8 +285,8 @@ export class Bot {
   use(name: string): void {
     this.step = `use ${name}`
     const w = this.w
-    const t = w.thing(name)
-    const x = t ?? w.person(name)
+    let t = w.thing(name)
+    let x = t ?? w.person(name)
     if (!x) throw new Failed(`there is no thing "${name}"`, { valid: nearest(name, [...w.s.things, ...w.s.people].map(o => o.name)) })
     if (t?.holder) throw new Failed(`${t.holder === "player" ? "the player" : t.holder} has ${name} already`)
     if (t && (t.gone || !t.shown)) throw new Failed(`${name} is not there`)
@@ -267,6 +295,10 @@ export class Bot {
     for (let i = 0; i < 6; i++) {
       if (flat(w.s.player.at, x.at) > reach * 0.75) this.goNear(t ? w.map.before(name, w.s.player.at) ?? x.at : x.at, t ? 0.25 : 1.2, name, {})
       if (this.over()) return
+      // The place may have begun anew on the way.
+      t = w.thing(name)
+      x = t ?? w.person(name)
+      if (!x) throw new Failed(`${name} is not there any more`)
       this.step = `use ${name}`
       this.lookAt(name)
       for (let k = 0; k < 4 && w.s.player.target !== name; k++) this.tick()

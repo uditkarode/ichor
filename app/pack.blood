@@ -248,6 +248,8 @@ priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.gpu.Gpu, ichor.
     let program = if is_own { std.sys.Process.self_path()? } else { std.path.join(built, if system == "windows" { "ichor.exe" } else { "ichor" }) }
     if !std.sys.Fs.exists(program)? { fail Refused { why: "$program is missing. ${if system == "windows" { "tools/windows/build.sh makes it" } else { "Build the engine on Linux, and copy build/ichor from there" }}" } }
 
+    if !is_own && !anyway { if newer_than(std.sys.Fs.stat(program)?.modified.ns, engine, ["app", "pkg", "shaders"])? is .Some(f) { fail Refused { why: "$program is older than $f, so it may ask for shaders that the package does not have. Build it again, or pack it all the same with anyway=1" } } }
+
     let library = library_of(engine, folders.game)?
     let cargo = Cargo { folders: folders.clone() }
     cargo.inside.system = system.clone()
@@ -392,6 +394,20 @@ priv const LICENSES: [(str, str, str); 11] = [
 priv fn megabytes(bytes: u64) -> f64 { std.f64.round(bytes.to_f64() / 100000.0) / 10.0 }
 
 priv fn remove_quietly(folder: str) needs { std.sys.Fs } { try { std.sys.Fs.remove_tree(folder)? } catch { std.sys.IoError { .. } => {} } }
+
+/// A source file of the engine that was changed after `when`, or nothing.
+fn newer_than(when: i64, engine: str, folders: [str]) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let open: Vec<str> = [x.clone() for x in folders]
+    while open.len() > 0 {
+        let at = open.pop() ?? ""
+        for e in std.sys.Fs.list(std.path.join(engine, at))? {
+            let path = "$at/${e.name}"
+            if e.kind is .Dir { if !e.name.starts_with(".") { open.push(path) } }
+            else if !path.contains("tests") && [".blood", ".h", ".slang"].any(|x| path.ends_with(x)) && std.sys.Fs.stat(std.path.join(engine, path))?.modified.ns > when { return .Some(path) }
+        }
+    }
+    .None
+}
 
 /// The compiled shaders for the cards of Windows and Linux, by their names in `ichor.vulkan.CACHE`. A small world tells what
 /// they are made of.

@@ -7,6 +7,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #define STACK (2 * 1024 * 1024)
 #define STACK_FOR_SCRIPTS (STACK - 256 * 1024)
@@ -169,11 +170,14 @@ static JSValue ask(JSContext *c, JSValueConst self, int count, JSValueConst *arg
     return out;
 }
 
-// breathe(): a call that goes on for long, as a test does, says that it is not stuck.
+// breathe(): a call that goes on for long, as a test does, says that it is not stuck. Returns the seconds that the processor
+// worked for this thread, which other programs on a busy computer don't add to.
 static JSValue breathe(JSContext *c, JSValueConst self, int count, JSValueConst *args) {
     (void)self, (void)count, (void)args;
     ((Script *)JS_GetContextOpaque(c))->waited = 0;
-    return JS_UNDEFINED;
+    struct timespec t;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return JS_NewFloat64(c, t.tv_sec + t.tv_nsec * 1e-9);
 }
 
 // steps(): how much work the scripts did so far. A step is a call of a function, a jump in the code or an eighth of a new object,
