@@ -8,7 +8,12 @@
 // Radians that a lamp turns by until it lights other places than before.
 #define LAMP_BEAM 0.2f
 
+// For so many frames cells tell each other that their light changed. Without an end, the noise of one cell would keep the others from
+// ever averaging again.
+#define CHANGE_SPREADS 60u
+
 bool lamps_changed(FRAME) { return F.changes[0].count > 0u; }
+bool light_spreads(FRAME) { return F.changes[0].recent > 0u; }
 
 // About the light of a lamp on a white surface over pi, if nothing is in the way.
 float lamp_around(float3 at, float3 way, float strength, float radius, uint flags, float3 p, float3 n) {

@@ -130,7 +130,8 @@ struct LampChange {
     uint lamp, flags, age, pad;
 };
 #define CHANGES_MOST 16u
-struct LampChanges { uint count, pad0, pad1, pad2; LampChange of[CHANGES_MOST]; };
+// `recent` counts those whose light may still be on its way from surface to surface.
+struct LampChanges { uint count, recent, pad0, pad1; LampChange of[CHANGES_MOST]; };
 
 // What cleans the picture of a frame, in `denoiser`.
 #define DENOISER_METALFX 0u

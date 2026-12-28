@@ -44,6 +44,7 @@ KERNEL_LINE(watch_lamps) {
     c.strength_first = w.strength_first;
     c.way_first = w.way_first;
     c.turned_first = beam ? 0.0f : saturate(length(way - float3(w.way_first)) / LAMP_BEAM);
+    if (c.age < CHANGE_SPREADS) atomic_add(F.changes[0].recent, 1u);
     uint slot = atomic_add(F.changes[0].count, 1u);
     if (slot < CHANGES_MOST) F.changes[0].of[slot] = c;
 }

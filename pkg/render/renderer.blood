@@ -135,7 +135,7 @@ priv const LAMP_CELL_BYTES: u64 = 392
 /// As in `shaders/core/changes.h`.
 priv const LAMP_WATCH_BYTES: u64 = 64
 /// Frames in which light that bounces has followed a change of the lamps.
-priv const STIRRED_FOR: u32 = 30
+priv const STIRRED_FOR: u32 = 60
 priv const LAMP_CHANGES_BYTES: u64 = 16 + 16 * 112
 /// How many lamps a frame weighs, counted anew for each cell, and how many when the camera jumped.
 priv const LAMPS_WEIGHED: u64 = 1000000
@@ -1477,7 +1477,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         finds.push(Task { name: "find_roofs", push: [ROOF_PARTS, r.frame % ROOF_PARTS, 0, 0], over: .Threads { width: ROOF_SIDE, height: ROOF_SIDE / ROOF_PARTS } })
     }
     // The lamps run on beside the others when they start first.
-    let begins: Vec<Task> = [r.weigh_lamps(), task("see", width, height), task("cache_resolve", CACHE_CELLS, 1), task("watch_lamps", r.world.lamps_near, 1)]
+    let begins: Vec<Task> = [r.weigh_lamps(), task("see", width, height), task("cache_resolve", CACHE_CELLS, 1)]
     if r.world.vessels_due > 0 {
         begins.push(task("cast_light", VESSEL_RAYS * r.world.vessels_due, 1))
         lights.push(task("gather_caustics", r.world.vessels_due * VESSEL_TEXELS, 1))
@@ -1486,6 +1486,8 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if r.look.sun_height > DUSK && r.world.pane_ways.len() > 0 { lamps.push(task("catch_thrown_sun", width, height)) }
     let groups: Vec<Vec<Task>> = []
     if r.resized { groups.push([task("forget_pixels", width * height, 1)]) }
+    // The light cache goes by which lamps changed.
+    if r.world.lamps_near > 0 { groups.push([task("watch_lamps", r.world.lamps_near, 1)]) }
     groups.append_move([
         move begins
         [task("primary", width, height)]

@@ -68,7 +68,7 @@ KERNEL_LINE(cache_resolve) {
     // What was gathered under another light is wrong now.
     if (F.relight != 0u) { c.count = s.count = 0u; F.sums[at].r = F.sums[at].g = F.sums[at].b = F.sums[at].sr = F.sums[at].sg = F.sums[at].sb = F.sums[at].count = F.sums[at].changed = 0u; }
     uint have = c.count & 0xffffu, age = (c.count >> 16) & 0xffu;
-    float fell = 0.75f * cell_fell(c);
+    float fell = light_spreads(F) ? 0.75f * cell_fell(c) : 0.0f;
     // What a cell holds is worth less when a cloud has moved across the sun since.
     if (F.state[0].fading > 0.01f && have > 4u) {
         uint rng = random_seed(uint2(at, 0u), F.frame, 22u);
@@ -87,7 +87,7 @@ KERNEL_LINE(cache_resolve) {
         float before = luminance(float3(c.light));
         c.light = mix(float3(c.light), float3(float(s.r), float(s.g), float(s.b)) * k, min(w, 1.0f));
         c.sunless = mix(float3(c.sunless), float3(float(s.sr), float(s.sg), float(s.sb)) * k, min(w, 1.0f));
-        if (now > 0.02f) fell += log2((before + 1e-9f) / (luminance(float3(c.light)) + 1e-9f));
+        if (now > 0.02f && light_spreads(F)) fell += log2((before + 1e-9f) / (luminance(float3(c.light)) + 1e-9f));
         age = 0u;
         s.r = s.g = s.b = s.sr = s.sg = s.sb = s.count = s.changed = 0u;
         F.sums[at] = s;
