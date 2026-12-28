@@ -22,11 +22,16 @@ export function readLibrary(): Library {
   return { models: { ...models, ...Object.fromEntries([...parts].map(([name, def]) => [name, def.size])) }, parts, figures: figures ?? [], animals: animals ?? {} }
 }
 
+/** What is lower than this many meters is in nobody's way. */
+const WALKED_OVER = 0.05
+
 /** Makes a kind of each model that a place puts by its name, for things that only stand there. */
 export function plainKinds(files: Files, library: Library): void {
   for (const p of files.places.values()) for (const { put } of Object.values(p.things)) {
     if (files.kinds.has(put) || files.characters.has(put) || !(files.models.has(put) || put in library.models)) continue
-    files.kinds.set(put, { model: put })
+    // A rug and the like is walked over.
+    const flat = (files.models.get(put)?.size ?? library.models[put]!)[1] < WALKED_OVER
+    files.kinds.set(put, { model: put, ...(flat ? { body: "thin" } : {}) })
     files.plain.add(put)
   }
 }

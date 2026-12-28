@@ -242,6 +242,23 @@ test("inside what is open, and its door", () => both({ safe: put("open_safe", { 
   const d = edges(m, "door")
   for (const n of ["crate", "shelf"]) { const c = edges(m, n); holds(c.v0 > d.v1 + 0.59 || c.v1 < d.v1 + 0.01 || c.u1 < d.u0 - 0.29 && c.u0 < d.u0 || c.u0 > d.u1 + 0.29, `${n} leaves room for the door`) }
 }))
+test("beside what hangs on a wall", () => both({ painting: put("painting", { in: "hall", against: "north", height: 1.4 }), lamp: put("lamp", { next_to: "painting", side: "right" }), low: put("lamp", { next_to: "painting", side: "left", height: 0.5 }), chair: put("chair", { next_to: "painting", side: "front" }) }, m => {
+  near(m.at("lamp").block.at[1], m.at("painting").block.at[1], "the middle of the lamp")
+  near(m.at("low").block.at[1] - m.at("low").block.half[1], m.level.areas["hall"]!.floor + 0.5, "the lamp with a height")
+  near(m.at("chair").block.at[1] - m.at("chair").block.half[1], m.level.areas["hall"]!.floor, "the chair stands on the floor")
+}))
+test("a doorway belongs to the area on each side", () => {
+  const { level } = sound(make({ areas: { hall: room("6x5 m"), office: room("3x3 m", { east_of: "hall", door_to: "hall" }) }, things: {}, start: "hall" })), d = level.doors[0]!
+  const [x, y, z] = d.at
+  for (const [dx, name] of [[-0.05, "hall"], [0.05, "office"]] as const) {
+    holds(areaOf(level, [x + dx, y + 0.1, z]) === name, `${dx} m to the east of its middle is in ${areaOf(level, [x + dx, y + 0.1, z])}`)
+    holds(isIn(level, [x + dx, y + 0.1, z], name) && !isIn(level, [x + dx, y + 0.1, z], name === "hall" ? "office" : "hall"), `it is in ${name} alone`)
+  }
+})
+test("what goes into a refused room is not told about", () => {
+  const { refused } = make({ base: "hall", areas: { shop: room("4x3 m", { north_of: "hall", south_of: "hall", door_to: "hall" }) }, things: { desk: put("desk", { in: "shop" }), lamp: put("lamp", { on: "desk" }), chair: put("chair", { next_to: "lamp" }) }, start: "yard.middle" })
+  holds(refused.length === 1 && refused[0]!.more.at === "areas.shop", refused.map(r => r.why).join("; "))
+})
 test("at spots and points", () => {
   const m = sound(make(inHall({ a: put("crate", { at: "hall.stage" }), b: put("guard", { at: "hall", patrol: ["hall.middle", "yard", "hall.stage"] }), c: put("crate", { at: [2, 0, 10], facing: 30 }), rug: put("rug", { at: "hall.middle" }), g: put("guest", { in: "yard" }) })))
   const a = edges(m, "a")

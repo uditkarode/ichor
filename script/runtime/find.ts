@@ -27,7 +27,7 @@ const TOGETHER: Record<string, string> = {
   "book shelf": "bookshelf", "book case": "bookshelf", "bookcase": "bookshelf", "filing cabinet": "filecabinet", "file cabinet": "filecabinet", "night stand": "nightstand", "bedside table": "nightstand",
   "cash register": "cashregister", "pad lock": "padlock", "fuse box": "fusebox", "breaker box": "fusebox", "electrical panel": "fusebox", "wine glass": "wineglass", "glass of wine": "wineglass", "glass of red wine": "wineglass red", "fire place": "fireplace",
   "house plant": "plant", "first aid kit": "medkit", "med kit": "medkit", "vending machine": "vendingmachine", "washing machine": "washer", "traffic cone": "trafficcone", "gas can": "jerrycan",
-  "jerry can": "jerrycan", "tool box": "toolbox", "mail box": "mailbox", "post box": "mailbox", "letter box": "mailbox", "sauce pan": "pan", "tea pot": "teapot", "fire hydrant": "hydrant", "gold bar": "ingot",
+  "jerry can": "jerrycan", "tool box": "toolbox", "mail box": "mailbox", "post box": "mailbox", "letter box": "mailbox", "sauce pan": "pan", "tea pot": "teapot", "fire hydrant": "hydrant", "gold bar": "ingot", "candle holder": "candleholder", "candle stick": "candleholder", "music box": "musicbox",
   "tree stump": "stump", "tv": "television", "paving stone": "paving", "floor board": "plank", "floor tile": "tile",
 }
 /** Words for the same thing, or nearly. */
@@ -35,7 +35,7 @@ const SAME = [
   "bin trashcan dustbin garbage rubbish waste", "sofa couch settee", "rug carpet", "television telly", "safe strongbox vault", "lamp light", "lantern", "box crate case parcel package carton cardboard", "cupboard wardrobe closet",
   "bookshelf shelf shelving rack", "picture painting", "mug cup", "telephone phone", "fridge refrigerator", "stone rock boulder", "medkit", "computer pc", "monitor screen display", "sign signboard",
   "flashlight", "bag sack", "suitcase luggage", "cable wire", "faucet tap", "stove cooker oven", "pot planter", "machete", "gun pistol handgun revolver", "ladder", "barrel cask keg", "drum",
-  "chest coffer", "plank board", "dirt soil earth mud", "pavement sidewalk paving", "cobblestone cobble", "plaster stucco", "cloth fabric textile", "grass lawn", "path trail", "jewel gem", "ingot", "coin", "cash money banknote",
+  "chest coffer", "candleholder candelabra candelabrum candlestick", "plank board", "dirt soil earth mud", "pavement sidewalk paving", "cobblestone cobble", "plaster stucco", "cloth fabric textile", "grass lawn", "path trail", "jewel gem", "ingot", "coin", "cash money banknote",
 ].map(l => l.split(" "))
 const first = new Map(SAME.flatMap(g => g.map(w => [w, g[0]!] as const)))
 /** Words that say nothing about what something looks like. */
@@ -172,7 +172,8 @@ export function find(asked: Asked): Answer {
 /** Names with their sizes, for `ichor help models` and `ichor help materials`, all of them or those that fit the words behind. */
 export function listOf(word: string, own: Asked["own"]): object | null {
   const m = /^(models?|materials?)\b\s*(.*)$/.exec(word.trim().toLowerCase())
-  if (!m) return null
+  // A single one is asked about for what it is: `ichor help model`.
+  if (!m || (!m[2] && !m[1]!.endsWith("s"))) return null
   const [want, words] = [m[1]!.startsWith("model") ? "model" as const : "material" as const, m[2]!]
   const library = readLibrary()
   const mine = own.map(ownOne).filter(o => o.is === want)
