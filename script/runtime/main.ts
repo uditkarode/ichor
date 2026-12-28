@@ -291,8 +291,8 @@ const calls: Record<string, (text: string) => unknown> = {
     bots!.broke(seed, answer.failed[0]!)
     return undefined
   },
-  /** All that the bots found. */
-  engine_bots_answer() { return bots!.answer() },
+  /** All that the bots found, with a note beside it. */
+  engine_bots_answer(text: string) { return bots!.answer(JSON.parse(text) as string) },
 
   /** Mistakes of the compiler and of `engine_load`, for `engine_answer`. Returns something when there are any. */
   engine_found(text: string) {

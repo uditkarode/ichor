@@ -33,6 +33,7 @@ const SECOND = Math.round(1 / TICK)
 /** Seconds that one deed of someone who explores may take, and one step of a test. */
 const DEED = 15
 const STEP = 40
+const WALK = 120
 /** Meters that count as getting on, seconds without that until someone tries to get free, and meters that count as free. */
 const AWAY = 0.6
 const HELD = 2.5
@@ -81,6 +82,9 @@ export class Player extends Bot {
   /** Where each thing that the goal needs came to rest, and when. */
   readonly rested = new Map<string, { tick: number; at: V3 }>()
 
+  /** Where each thing was at first, and whether it showed. */
+  readonly begun: ReadonlyMap<string, { at: V3; shown: boolean }>
+
   private readonly skill: Skill
   private readonly needs: readonly string[]
   private readonly place: PlaceDef
@@ -122,6 +126,7 @@ export class Player extends Bot {
     this.needs = needs
     this.place = files.places.get(w.s.place)!
     const { at } = w.s.player
+    this.begun = new Map(w.s.things.map(t => [t.name, { at: [...t.at] as V3, shown: t.shown }]))
     this.ground = [...at]
     this.anchor = [...at]
     const areas = [...new Set([...Object.keys(this.place.areas ?? {}), ...w.map.spots().filter(s => !s.includes("."))])]
@@ -181,6 +186,9 @@ export class Player extends Bot {
     this.last = this.ticks + ticks
     try { what() } catch (e) { if (!(e instanceof Over || e instanceof Enough || e instanceof Held)) throw e }
     this.last = this.until = Infinity
+    this.deep = 0
+    this.spares = null
+    this.hurries = false
   }
   get isOver(): boolean { return this.w.s.stage !== "play" || this.w.s.next !== null || this.troubles.some(t => t.what === "stuck" || (t.what === "error" && !t.why)) }
 
@@ -485,14 +493,14 @@ export class Player extends Bot {
     this.failed = []
     try { def.play({ bot: this, world: face, player: playerFace, expect() {} }) } catch (e) { if (e instanceof Over || e instanceof Enough || e instanceof Held) throw e }
   }
-  private step_(name: string, thing: string | null, tries: number, what: () => void): void {
+  private step_(name: string, thing: string | null, tries: number, what: () => void, seconds = STEP): void {
     if (this.deep) return what()
     this.deep++
     try {
       if (this.skill.waits) this.wait(this.chance() * this.skill.waits)
       let failed: Failed | null = null
       for (let k = 0; k < tries; k++) {
-        failed = this.attempt(STEP, what)
+        failed = this.attempt(seconds, what)
         if (!failed) return
         const { blocked } = failed.more
         if (blocked) for (const b of blocked.slice(0, 2)) this.attempt(DEED, () => this.use(b))
@@ -502,15 +510,15 @@ export class Player extends Bot {
     } finally { this.deep-- }
   }
   private has(name: string): boolean { return this.w.s.player.items.includes(name) }
-  override goTo(where: string | V3, how: { run?: boolean; sneak?: boolean; near?: number } = {}): void { this.step_(`go to ${typeof where === "string" ? where : "a point"}`, null, 3, () => super.goTo(where, how)) }
+  override goTo(where: string | V3, how: { run?: boolean; sneak?: boolean; near?: number } = {}): void { this.step_(`go to ${typeof where === "string" ? where : "a point"}`, null, 3, () => super.goTo(where, how), WALK) }
   override lookAt(what: string | V3): void { this.step_("look", null, 1, () => super.lookAt(what)) }
   override use(name: string): void { if (!this.has(name)) this.step_(`use ${name}`, name, 3, () => super.use(name)) }
   override take(name: string): void { if (!this.has(name)) this.step_(`take ${name}`, name, 3, () => super.take(name)) }
   override throwAt(what: string | V3): void { this.step_("throw", null, 1, () => { super.throwAt(what) }) }
-  override press(key: string, seconds = 0.1): void { this.step_(`press ${key}`, null, 1, () => super.press(key, seconds)) }
+  override press(key: string, seconds = 0.1): void { this.step_(`press ${key}`, null, 1, () => super.press(key, seconds), seconds + 5) }
   override click(button: string): void { this.step_(`click ${button}`, null, 1, () => super.click(button)) }
-  override wait(seconds: number): void { this.step_("wait", null, 1, () => super.wait(seconds)) }
-  override waitUntil(fact: (e: { world: unknown; player: unknown }) => boolean, why: string, within = 30): void { this.step_(`wait until ${why}`, null, 1, () => super.waitUntil(fact, why, within)) }
+  override wait(seconds: number): void { this.step_("wait", null, 1, () => super.wait(seconds), seconds + 5) }
+  override waitUntil(fact: (e: { world: unknown; player: unknown }) => boolean, why: string, within = 30): void { this.step_(`wait until ${why}`, null, 1, () => super.waitUntil(fact, why, within), within + 5) }
 
   /** What they do on the screen at the end. */
   epilogue(): void {

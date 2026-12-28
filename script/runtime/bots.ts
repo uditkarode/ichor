@@ -37,6 +37,8 @@ interface Ran {
   sort: Sort
   end: "won" | "lost" | "left" | "stuck" | "time"
   ending: string
+  /** The first step of the test that did not work. */
+  fails: string
   ticks: number
   troubles: (Trouble & { told: Told | null })[]
   quiet: number
@@ -132,7 +134,9 @@ export class Bots {
   run(seed: number): Player {
     const { p, sort, way, turned } = this.go(seed, 0)
     const { w, troubles } = p
+    // Before the button of the last screen begins the place anew.
     const { stage, ending } = w.s
+    const won = this.reached(w)
     const stuck = troubles.some(t => t.what === "stuck")
     if (way && stage === "play" && !w.s.next && !stuck && !troubles.some(t => t.what === "error" && !t.why)) {
       const lost = this.why(p, way, turned)
@@ -142,8 +146,8 @@ export class Bots {
     if (stage !== "play") p.epilogue()
     this.note(w, p)
     this.ran.push({
-      seed, sort, ending, ticks: p.ticks, quiet: quiet(p),
-      end: this.reached(w) ? "won" : stage === "lost" ? "lost" : w.s.next ? "left" : stuck ? "stuck" : "time",
+      seed, sort, ending, fails: p.failed[0] ? `${p.failed[0].step}: ${p.failed[0].why}` : "", ticks: p.ticks, quiet: quiet(p),
+      end: won ? "won" : stage === "lost" ? "lost" : w.s.next ? "left" : stuck ? "stuck" : "time",
       troubles: troubles.map(t => ({ ...t, told: t.error === undefined ? null : told(t.error) })),
     })
     return p
@@ -204,12 +208,12 @@ export class Bots {
     const p = this.now!
     this.note(p.w, p)
     const trouble = { what: "error" as const, why: "", key: `${wrong.why} ${wrong.at?.split(":")[0] ?? ""}`, tick: p.ticks, at: p.w.s.player.at, told: wrong }
-    this.ran.push({ seed, sort: "explores", end: "stuck", ending: "", ticks: p.ticks, quiet: 0, troubles: [trouble] })
+    this.ran.push({ seed, sort: "explores", end: "stuck", ending: "", fails: "", ticks: p.ticks, quiet: 0, troubles: [trouble] })
   }
 
   // --- The answer
 
-  answer(): object {
+  answer(note: string): object {
     const { ran, def } = this
     const all = new Map<string, { t: Ran["troubles"][number]; seed: number; runs: number; spots: V3[] }>()
     for (const r of ran) for (const t of r.troubles) {
@@ -232,7 +236,10 @@ export class Bots {
     const endings = [...new Set(lost.map(r => r.ending))].slice(0, 3)
     const strong = ran.filter(r => r.sort === "strong" && r.end !== "stuck")
     if (def.goal && !this.ways.length && !won.length) findings.push({ what: "goal", why: `no test and none of ${ran.length} bots reaches the goal${lost.length ? `. ${lost.length} lose: ${endings.join(" / ")}` : ""}`, at: `places/${this.place}.ts`, example: "write a test that reaches the goal, and the bots start from it" })
-    else if (strong.length > 1 && !strong.some(r => r.end === "won")) findings.push({ what: "goal", why: `${this.ways[0]!.name} reaches the goal with the seed 1 only: none of ${strong.length} players who do the same with other seeds get there${lost.length ? `. They lose: ${endings.join(" / ")}` : ""}` })
+    else if (strong.length > 1 && !strong.some(r => r.end === "won")) {
+      const whys = [...new Set(strong.map(r => (r.end === "lost" ? r.ending : r.fails)).filter(x => x))].slice(0, 3)
+      findings.push({ what: "goal", why: `${this.ways[0]!.name} reaches the goal with the seed 1 only: none of ${strong.length} players who do the same with other seeds get there${whys.length ? `. ${whys.join(" / ")}` : ""}` })
+    }
     const part = (sort: Sort): number | undefined => { const some = ran.filter(r => r.sort === sort); return some.length > 1 && this.ways.length ? some.filter(r => r.end === "lost").length / some.length : undefined }
     const [strongLose, weakLose] = [part("strong"), part("weak")]
     const times = strong.filter(r => r.end === "won").map(r => r.ticks * TICK).sort((a, b) => a - b)
@@ -241,7 +248,7 @@ export class Bots {
     return {
       ok: !findings.length, place: this.place, runs: ran.length, won: won.length, lost: lost.length,
       ...(this.ways.length ? { way: this.ways.map(x => x.name).join(", "), ...(times.length ? { seconds_to_goal: Math.round(times[times.length >> 1]!) } : {}) } : {}),
-      ...(findings.length ? { findings: findings.slice(0, MOST) } : {}), ...(findings.length > MOST ? { more_findings: findings.length - MOST } : {}),
+      ...(findings.length ? { findings: findings.slice(0, MOST) } : {}), ...(note ? { note } : {}), ...(findings.length > MOST ? { more_findings: findings.length - MOST } : {}),
       ...(Object.keys(never).length ? { never } : {}),
       feel: feel({ ...this.speeds, ...(calm.length ? { quiet: calm[calm.length >> 1]! } : {}), ...(strongLose === undefined ? {} : { strong_lose: strongLose }), ...(weakLose === undefined ? {} : { weak_lose: weakLose }) }),
     }
@@ -284,8 +291,12 @@ function away(p: Player, name: string): string | null {
   if (!t || t.holder === "player") return null
   if (t.gone) return `${name} is gone`
   if (t.holder) return `${t.holder} has ${name}`
-  if (!t.shown) return `${name} is not shown`
+  const first = p.begun.get(name)!
+  // What was hidden at first shows when a rule says so.
+  if (!t.shown) return first.shown ? `${name} is not shown` : null
   if (t.at[1] < p.lowest) return `${name} fell out of the world`
+  // What was not moved is reached again when the way to it is open.
+  if (distance(t.at, first.at) < 0.3) return null
   const middle = add(t.at, turned(t.turn, [0, w.map.sizeOf(t.model)[1] / 2, 0]))
   const reach = w.hands.reach
   for (const far of [0.5, 1, 1.4, 1.8]) for (let k = 0; k < 12; k++) {

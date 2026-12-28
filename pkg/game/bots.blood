@@ -8,6 +8,9 @@ pub struct Crew { pub runs: Option<u64> = .None, pub seconds: u64 = 60, pub seed
 /// Players when nobody says how many. Where they are done soon, more of them play, until that many could have played for a minute.
 priv const PLAYERS: u64 = 30
 priv const MOST_PLAYERS: u64 = 300
+/// Nanoseconds after which no more begin where nobody says how many, for all places together, and how many play in any case.
+priv const LONG_NS: u64 = 60000000000
+priv const FEWEST: u64 = 6
 /// Runs that a rule without an end broke, after which no more are worth their time.
 priv const ENOUGH_BROKEN: u64 = 12
 /// How often one tick may be looked at until a rule in it counts as endless, which takes a tenth of a second then.
@@ -22,20 +25,26 @@ pub fn play_alone(folders: Folders, library: str, place: Option<str>, crew: Crew
         if g.tell("engine_found", mistakes, library)? != "" { return g.tell("engine_answer", "", library)? }
         let places: Vec<str> = if place is .None { g.places()? } else { [g.place_named(place)?] }
         let answers: Vec<str> = []
-        for p in places { answers.push(g.play_place(p, library, crew)?) }
+        for p in places { answers.push(g.play_place(p, library, crew, LONG_NS / places.len())?) }
         if answers.len() == 1 { return answers[0].clone() }
         "{\"ok\":${!answers.any(|a| a.starts_with("{\"ok\":false"))},\"places\":[${std.text.join(answers, ",")}]}"
     } catch { Wrong { json } => json, _ => ? }
 }
 
-priv fn Game.play_place(mut g: Game, place: str, library: str, crew: Crew) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong, Broken, ichor.motion.MotionError } {
+priv fn Game.play_place(mut g: Game, place: str, library: str, crew: Crew, long: u64) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong, Broken, ichor.motion.MotionError } {
+    let begun = std.perf.now_ns()
     let set = g.set(place, library)?
     let _ = g.call(mut set.stage, mut set.motion, "engine_bots", "{\"seconds\":${crew.seconds}}")?
     let played: u64 = 0
     let broken: u64 = 0
+    let note = ""
     for k in 0..(crew.runs ?? MOST_PLAYERS) {
         if crew.runs is .None && k >= PLAYERS && played > PLAYERS * crew.seconds { break }
         if broken == ENOUGH_BROKEN { break }
+        if crew.runs is .None && k >= FEWEST && k < PLAYERS && std.perf.now_ns() - begun > long {
+            note = "a tick of this place takes long, so there was time for $k players only. More play with runs=$PLAYERS"
+            break
+        }
         let seed = crew.seed + k
         try { played += std.num.parse_u64(g.call_within(mut set.stage, mut set.motion, "engine_bots_run", "{\"seed\":$seed}", PATIENCE)?) ?? 0 } catch {
             // A rule that never ends takes the whole call with it.
@@ -46,5 +55,5 @@ priv fn Game.play_place(mut g: Game, place: str, library: str, crew: Crew) -> st
             _ => ?
         }
     }
-    g.call(mut set.stage, mut set.motion, "engine_bots_answer", "")?
+    g.call(mut set.stage, mut set.motion, "engine_bots_answer", std.json.encode(note))?
 }

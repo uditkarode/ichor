@@ -54,6 +54,22 @@ test "bots find nothing wrong with a game that has no mistake, and play the same
     }
 }
 
+test "a game that is won counts as won when its last screen begins it anew" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let end = "import { screen } from \"ichor\"\nexport default screen({ show: ({ world }) => world.stage !== \"play\", view: ({ world }) => <button press={() => world.restart()}><text>Again</text></button> })\n"
+        assert played([("ui/end.tsx", end)], Crew { runs: .Some(12) })?.starts_with("{\"ok\":true,\"place\":\"home\",\"runs\":12,\"won\":12,\"lost\":0")
+    }
+}
+
+test "a prize that shows when its box is opened, behind a locked door, is not lost" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let home = HOME.replace("world.thing(\"chest\").open,", "world.thing(\"prize\").holder !== null,").replace("chest: put(", "prize: put(\"prize\", { on: \"chest\" }),\n    chest: put(")
+        let prize = "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.2, 0.05, 0.2] }, body: \"thin\", carry: true, pose: ({ world }) => ({ shown: world.thing(\"chest\").open }) })\n"
+        let answer = played([("places/home.ts", home), ("kinds/prize.ts", prize), ("tests/finish.ts", FINISH.replace("bot.use(\"chest\")", "bot.use(\"chest\")\n  bot.take(\"prize\")"))], Crew { runs: .Some(24) })?
+        assert answer.contains("\"way\":\"the test finish\"") && !answer.contains("lost goal")
+    }
+}
+
 test "a key that a chute swallows loses the goal" {
     provide { std.sys.Host, ichor.script.Js } {
         let chute = "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.6, 0.9, 0.4] }, on: { use({ by }) { for (const i of by.items) { by.drop(i); i.remove() } } } })\n"
