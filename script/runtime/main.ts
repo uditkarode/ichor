@@ -620,17 +620,12 @@ function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, 
     w.show()
   }
   if (from) goOn(w, kept)
-  else {
-    holdAll(w)
-    w.begin()
-  }
+  else w.begin()
   return w
 }
-const holdAll = (w: World): void => { for (const p of [w.s.player, ...w.s.people]) for (const name of p.items) host.hold(w.numberOf(name), p === w.s.player ? 1 : p.slot + 2) }
 /** Tells the engine about a world that did not just begin. */
 function goOn(w: World, kept: Kept | null): void {
   const { s } = w
-  holdAll(w)
   w.resettle()
   if (!kept) host.stand(s.player.at)
   for (const t of s.things) {
@@ -689,7 +684,6 @@ function fresh(seed: number): WorldState {
     host.put(i, t.at, t.turn)
     host.model(i, t.model)
     host.body(i, brought.has(t.name) ? 0 : t.body === "still" ? 1 : t.body === "loose" ? 2 : 3)
-    if (brought.has(t.name)) host.hold(i, 1)
   })
   host.stand(s.player.at)
   if (def.look) host.look(typeof def.look === "string" ? { from: def.look } : def.look)
@@ -706,44 +700,36 @@ function carryOver(from: WorldState, to: WorldState, kept: Kept | null = null): 
   Object.assign(to, { turns: from.turns ?? {}, named: from.named ?? {}, time: from.time, tick: from.tick, dt: from.dt, dice: from.dice, stage: from.stage, ending: from.ending, touching: from.touching, inside: from.inside, screens: { ...NO_SCREENS, ...from.screens }, look: from.look ?? null })
   if (kept && from.next && from.next.saved === undefined && files.places.has(from.next.place)) to.next = from.next
   keepState(from.shared, to.shared)
-  for (const was of from.removed ?? []) { const p = to.people.find(x => x.name === was.name); if (p) { to.people = to.people.filter(x => x !== p); to.removed.push(p) } }
   const exact = kept !== null && isExact(kept, filled)
+  // All goes on as it was, beside the numbers of the engine and what the files tell.
+  to.things = to.things.map(t => {
+    const was = from.things.find(x => x.name === t.name && x.kind === t.kind)
+    if (!was) return t
+    keepState(was.state, t.state)
+    const { state, slot, placed, model } = t
+    // What moved since the place put it stays there, unless the place puts it elsewhere now.
+    const stays = exact || (kept ? kept.moved.includes(t.name) : !was.track && same(was.placed, placed))
+    return { ...t, ...was, state, slot, placed, home: stays ? was.home : t.home, ...(exact ? {} : { model, lit: true, shown: true }) }
+  })
+  const removed = new Map((from.removed ?? []).map(p => [p.name, p])), spots = laid!.map.spots()
+  const people = to.people.map(p => {
+    const was = [...from.people, ...removed.values()].find(x => x.name === p.name && x.kind === p.kind)
+    if (!was) return p
+    keepState(was.state, p.state)
+    const { state, slot } = p
+    return { ...p, ...was, state, slot, route: was.route.told && was.route.spots.every(x => spots.includes(x)) ? was.route : p.route }
+  })
+  to.people = people.filter(p => !removed.has(p.name))
+  to.removed = people.filter(p => removed.has(p.name))
   carrySpawned(files, spares, from, to, keepState, exact)
-  for (const t of to.things) if (t.spawned) {
-    host.model(t.slot, t.model)
-    host.body(t.slot, t.holder ? 0 : t.stuck ? 3 : { still: 1, loose: 2, thin: 3, flying: 3 }[files.kinds.get(t.kind)!.body ?? "still"] as 0 | 1 | 2 | 3)
-    if (!t.holder) host.put(t.slot, t.at, t.turn)
-  }
+  for (const t of to.things) if (t.holder && t.holder !== "player" && !to.people.some(p => p.name === t.holder)) t.holder = null
   to.effects = (from.effects ?? []).filter(e => e.thing === null || to.things.some(t => t.name === e.thing))
   to.effects_made = from.effects_made ?? 0
   to.loops = (from.loops ?? []).filter(l => files.sounds.has(l.name) && (l.who === null || [...to.things, ...to.people].some(x => x.name === l.who)))
   if (from.music === null || (from.music && files.recordings.has(from.music.name))) to.music = from.music
-  to.player = { ...to.player, ...from.player, items: from.player.items.filter(i => to.things.some(t => t.name === i)) }
+  to.player = { ...to.player, ...from.player }
+  for (const p of [to.player, ...to.people]) p.items = p.items.filter(n => to.things.some(t => t.name === n && t.holder === p.name))
   host.stand(to.player.at)
-  to.things.forEach(t => {
-    const was = from.things.find(x => x.name === t.name && x.kind === t.kind)
-    if (!was || t.spawned) return
-    keepState(was.state, t.state)
-    Object.assign(t, { holder: was.holder, gone: was.gone, copies: was.copies, showed: was.showed, effect: was.effect ?? null, track: was.track ?? null, held: was.held ?? 0 })
-    if (kept || same(was.home, t.home) || same(was.pose.now, t.pose.now)) t.pose = was.pose
-    if (kept && exact) Object.assign(t, { home: was.home, at: was.at, turn: was.turn, shown: was.shown, model: was.model, lit: was.lit })
-    else if (kept?.moved.includes(t.name)) {
-      Object.assign(t, { home: was.home, at: was.home.at, turn: was.home.turn })
-      host.put(t.slot, t.at, t.turn)
-    }
-    // What moved since the place put it stays there, unless the place puts it elsewhere now.
-    else if (!kept && !t.track && same(was.placed, t.placed)) t.home = was.home
-    if (was.falls) t.falls = was.falls
-    if (t.holder && t.holder !== "player" && !to.people.some(p => p.name === t.holder)) t.holder = null
-    if (t.holder || t.gone) host.body(t.slot, 0)
-  })
-  to.people.forEach((p, i) => {
-    const was = from.people.find(x => x.name === p.name && x.kind === p.kind)
-    if (!was || p.spawned) return
-    const { route, slot } = p
-    to.people[i] = { ...p, ...was, state: p.state, route, slot, items: was.items.filter(n => to.things.some(t => t.name === n && t.holder === p.name)) }
-    keepState(was.state, p.state)
-  })
   // What is not there in these files any more is nobody's aim, and no event waits for it.
   const there = new Set(["player", ...to.things.map(t => t.name), ...to.people.map(p => p.name)])
   for (const p of [to.player, ...to.people]) mended(p, there, to.time)
