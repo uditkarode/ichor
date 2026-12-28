@@ -5,7 +5,8 @@ namespace ichor.scene
 priv const EDGE: f32 = 0.004
 /// Faces closer to each other than this become one.
 priv const SAME_PLACE: f32 = 0.002
-/// So many blocks at most are joined with each other.
+/// So many blocks at most are joined with each other. Those of one material that touch stay together, as an edge between them
+/// would show as a line in a wall.
 priv const TOGETHER: u64 = 64
 /// What is at least so wide and deep and at most so high is laid as a floor, or as a ceiling.
 priv const FLOOR_WIDE: f32 = 0.9
@@ -165,6 +166,35 @@ priv fn upright(b: Block) -> (f32, math.Vec3) {
     (b.heading - quarters * QUARTER, if quarters.to_i32() % 2 == 0 { b.half } else { math.Vec3.new(b.half.z, b.half.y, b.half.x) })
 }
 
+/// For each box a number that it shares with those of its material that it touches, directly or by others. Only boxes that are
+/// turned as the first one have one, from 1 up.
+priv fn pieces_of(blocks: [(Block, str)], first: u64, done: [bool]) -> Vec<u64> {
+    let heading = upright(blocks[first].0).0
+    let back = Block { at: blocks[first].0.at, half: math.Vec3.ZERO, heading }.frame().inverse()
+    let boxes: Vec<(math.Vec3, math.Vec3)> = [(back.transform_point3(b.0.at), upright(b.0).1) for b in blocks]
+    let out: Vec<u64> = std.Vec.filled(blocks.len(), 0u64)
+    let count: u64 = 0
+    for i in first..blocks.len() {
+        if done[i] || out[i] != 0 || (upright(blocks[i].0).0 - heading).abs() > 1.0e-4 { continue }
+        count += 1
+        out[i] = count
+        let next: Vec<u64> = [i]
+        let k: u64 = 0
+        while k < next.len() {
+            let a = next[k]
+            k += 1
+            for b in first..blocks.len() {
+                if done[b] || out[b] != 0 || blocks[b].1 != blocks[a].1 || (upright(blocks[b].0).0 - heading).abs() > 1.0e-4 { continue }
+                let (far, reach) = (boxes[a].0.sub(boxes[b].0), boxes[a].1.add(boxes[b].1))
+                if far.x.abs() > reach.x + SAME_PLACE || far.y.abs() > reach.y + SAME_PLACE || far.z.abs() > reach.z + SAME_PLACE { continue }
+                out[b] = count
+                next.push(b)
+            }
+        }
+    }
+    out
+}
+
 /// Adds boxes that stand still, each with the name of a material or a color as `#rrggbb`. Those that are turned the same way
 /// and touch become one, and where some overlap, the last one counts. Pictures have their true size, and run on from one box
 /// to the next.
@@ -182,10 +212,22 @@ pub fn Scene.add_blocks_as(mut s: Scene, name: str, thin: bool, blocks: [(Block,
         let back = frame.inverse()
         let boxes: Vec<(math.Vec3, math.Vec3)> = []
         let coatings: Vec<Coating> = []
+        // Whole pieces come in as long as there is room for them. One that is too large alone is cut.
+        let pieces = pieces_of(blocks, first, done)
+        let many: Vec<u64> = std.Vec.filled(blocks.len() + 1, 0u64)
+        for p in pieces { many[p] += 1 }
+        let taken: Vec<bool> = std.Vec.filled(blocks.len() + 1, false)
+        let room = TOGETHER
+        for i in first..blocks.len() {
+            let p = pieces[i]
+            if p == 0 || taken[p] || (blocks[i].1 == "glass") != clear || (many[p] > room && i != first) { continue }
+            taken[p] = true
+            room -= std.num.min(many[p], room)
+        }
         for i in first..blocks.len() {
             let (b, of) = blocks[i]
-            let (turn, half) = upright(b)
-            if done[i] || boxes.len() == TOGETHER || (of == "glass") != clear || (turn - heading).abs() > 1.0e-4 { continue }
+            if !taken[pieces[i]] || boxes.len() == TOGETHER { continue }
+            let half = upright(b).1
             done[i] = true
             let at = back.transform_point3(b.at)
             boxes.push((at.sub(half), at.add(half)))
@@ -340,6 +382,21 @@ test "boxes that touch become one, and the last one counts" { provide { std.sys.
             assert ((f32.from_bits(s.attributes[a + 3]) - f32.from_bits(s.attributes[b + 3])) * 1.4 - up).abs() < 1.0e-4
         }
     }
+} }
+
+test "a wall out of pieces has no line in it, however many boxes come before" { provide { std.sys.MemFs } {
+    let s = Scene.new()
+    let half = math.Vec3.new(0.5, 1.0, 0.1)
+    let all: Vec<(Block, str)> = [(Block { at: math.Vec3.new(i.to_f32() * 3.0, 0.0, 9.0), half }, "oak") for i in 0..TOGETHER - 3]
+    for i in 0..10 { all.push((Block { at: math.Vec3.new(i.to_f32(), 0.0, 0.0), half }, "brick")) }
+    s.add_blocks(all)
+    // One box of 10 meters has edges around it alone, and as much surface.
+    let one = Scene.new()
+    one.add_blocks([(Block { at: math.Vec3.new(4.5, 0.0, 0.0), half: math.Vec3.new(5.0, 1.0, 0.1) }, "brick")])
+    let brick = s.instances[s.instances.len() - 1]
+    assert (s.area(brick) - one.area(one.instances[0])).abs() < 1.0e-3
+    let n = s.bounds(brick)
+    assert n.max.x - n.min.x > 9.99
 } }
 
 test "a lamp hangs from the ceiling and gives the light that it says" { provide { std.sys.MemFs } {

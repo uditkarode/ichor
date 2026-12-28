@@ -887,6 +887,14 @@ function explain(f: Filler, t: Item, place: string): Refusal {
   } else if (w.fills !== undefined) {
     what = `${t.name} does not fit into the doorway ${w.fills}`
     for (const d of f.level.doors) for (const s of d.spots.slice(0, 1)) offer(`fills: "${s}"`, { fills: s })
+    // A doorway of a room of this place can be made to fit.
+    const d = f.level.doors.find(d => d.spots.includes(w.fills!)), room = d && [d.of, d.to].find(n => f.level.areas[n]?.kind === "room")
+    if (d && room && (t.size[0] > d.wide || t.size[1] > d.high)) {
+      const up = (n: number): number => Math.ceil(n * 100 - 0.5) / 100
+      const how = `door_to: { to: "${room === d.of ? d.to : d.of}", wide: ${up(Math.max(t.size[0], 0.7))}, high: ${up(Math.max(t.size[1], 1.9))} }`
+      valid.unshift(`${how} in ${room}`)
+      example ||= `${room}: room("${2 * f.level.areas[room]!.hu}x${2 * f.level.areas[room]!.hv} m", { ${how} })`
+    }
   } else if (w.in !== undefined) {
     const a = f.level.areas[w.in]!
     what = `${t.name} finds no place in ${w.in}, which is ${meters(2 * a.hu)} x ${meters(2 * a.hv)}`

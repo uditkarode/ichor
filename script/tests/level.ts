@@ -522,6 +522,12 @@ test("rooms beside a room on a square make a house", () => {
   const d = m.level.doors.find(d => d.of === "store")!
   near(d.wide, 2, "the width of the opening"); near(d.high, 2.4, "its height"); near(m.level.areas["store"]!.axes.turn, m.level.areas["shop"]!.axes.turn, "the turn of both", 1e-6)
 })
+test("a door too large for its doorway is told how large to make it", () => {
+  const big = put("house", { fills: "shop.door" })
+  const m = make(onPlaza({ shop: shop() }, { big }))
+  const r = m.refused
+  holds(r.some(r => r.why.includes("does not fit into the doorway shop.door: it is") && r.more.valid?.some(v => v.startsWith("door_to: { to: \"plaza\", wide: ") && v.endsWith(" in shop"))), JSON.stringify(r))
+})
 test("a room on a square takes away what stands in it", () => {
   const m = make(onPlaza({ shop: room("8x6 m", { at: [16, 11], door_to: { to: "plaza", side: "south" } }) }, {}, { start: { at: [30, 0, 25] } }))
   holds(m.refused.length === 0, m.refused.map(r => r.why).join("; "))

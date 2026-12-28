@@ -7,7 +7,7 @@ export default place({
   areas: {
     shop: room("8x6 m", {
       at: [-24, 1], turn: 0,
-      door_to: { to: "square", side: "east" },
+      door_to: { to: "square", side: "east", high: 2.06 },
       windows: [{ side: "east", wide: 3.4, high: 2, low: 0.45 }, "south"],
       walls: "#e6dcc6", outside: "brick", floor: "tiles", roof: "hip", height: 3,
     }),
