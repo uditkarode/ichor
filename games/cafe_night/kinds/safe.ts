@@ -28,7 +28,7 @@ export default kind({
           self.tries = TRIES
           self.beeps = 14
           world.state.typing = false
-          player.hint("Third wrong code. The whole street can hear that!")
+          player.hint("The alarm went off! The guard is coming!")
           self.send("beep")
         }
       }

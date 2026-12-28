@@ -12,7 +12,7 @@ export const guard = (figure: FigureName, label: string, round: readonly Spot[])
       if (!who.is_player) return
       if (self.mood !== "chasing") {
         world.state.seen += 1
-        self.say("Hey! Stay where you are!")
+        self.say("Hey! Stop right there!")
         world.camera.shake(0.6)
       }
       self.mood = "chasing"
@@ -35,10 +35,10 @@ export const guard = (figure: FigureName, label: string, round: readonly Spot[])
       if (task === "use") { self.dark = ""; self.mood = "calm"; return self.patrol(round) }
       if (task === "goTo" && self.mood === "curious") { self.lookAround(4); self.after(4, "calm_down") }
       if (task === "goTo" && self.mood === "phoning") self.act("phone", { seconds: 75 })
-      if (task === "act" && self.mood === "phoning") { self.mood = "calm"; self.say("Wrong number. For ten minutes."); self.patrol(round) }
+      if (task === "act" && self.mood === "phoning") { self.mood = "calm"; self.say("That was just a wrong number."); self.patrol(round) }
     },
     stuck({ self }) { if (self.mood !== "phoning") { self.mood = "curious"; self.lookAround(3); self.after(3, "calm_down") } },
-    touch({ self, by, world }) { if (by.is_player && self.mood !== "phoning") world.lose(`${self.label} has you.`) },
+    touch({ self, by, world }) { if (by.is_player && self.mood !== "phoning") world.lose(`${self.label} caught you.`) },
   },
   events: {
     begin({ self }) { self.patrol(round, { wait: 3 }) },
@@ -51,7 +51,7 @@ export const guard = (figure: FigureName, label: string, round: readonly Spot[])
       if (light.on || light.dead) return
       self.dark = room
       self.mood = "curious"
-      self.say("Who turned that off?")
+      self.say("Who turned off the light?")
       self.use(light)
     },
     phone_call({ self }) { self.mood = "phoning"; self.goTo("office.middle") },

@@ -12,7 +12,7 @@ const HINTS = 5
 
 /** What an action is on, as the player finds it on a key or a gamepad. */
 const keyOf = (action: string): string => { const name = settings().face.keys[action] ?? ""; return name.charAt(0).toUpperCase() + name.slice(1) }
-const LINE = { color: "#ffffff", backgroundColor: "#000000b0", borderRadius: 6, padding: [6, 16] } as const
+const LINE = { color: "#ffffff", backgroundColor: "#00000090", padding: [6, 16] } as const
 
 interface Spoken { who: string; text: string; choices: { text: string; choose: () => void }[] }
 interface Over { name: string; layer: number; root: JSX.Element }
@@ -31,7 +31,7 @@ export function overlays(w: World): Over[] {
     const lines = [...w.face.lines as { who: string; text: string }[], ...(told ? [{ who: "", text: told }] : [])]
     if (lines.length) add("captions", 890, (
       <box style={{ position: "absolute", left: 0, right: 0, bottom: BAR + 22, alignItems: "center", gap: 6 }}>
-        {lines.slice(-2).map((l, i) => <text key={i} style={{ fontSize: 32, maxWidth: 1240, textAlign: "center", color: "#ffffff", backgroundColor: "#000000a0", borderRadius: 6, padding: [6, 16] }}>{l.who ? `${l.who}: ${l.text}` : l.text}</text>)}
+        {lines.slice(-2).map((l, i) => <text key={i} style={{ fontSize: 32, maxWidth: 1240, textAlign: "center", color: "#ffffff", backgroundColor: "#00000090", padding: [6, 16] }}>{l.who ? `${l.who}: ${l.text}` : l.text}</text>)}
       </box>
     ))
     if (w.s.camera.time < HINTS || w.s.time - film.begun < HINTS && film.shot === 0) add("skip", 891, <text style={{ position: "absolute", right: 48, bottom: 52, fontSize: 22, color: "#ffffffa0" }}>{`${keyOf("jump")} to skip`}</text>)
@@ -44,7 +44,12 @@ export function overlays(w: World): Over[] {
     if (!has.has("prompt") && w.s.camera.view.name === "eyes") add("dot", -50, <box style={{ ...FULL, justifyContent: "center", alignItems: "center" }}><box style={{ width: 8, height: 8, borderRadius: 4, borderWidth: 1, borderColor: "#00000080", backgroundColor: uses === null ? "#ffffff90" : "#ffffff" }} /></box>)
     if (said.length || told !== null || uses !== null) add("hints", -49, (
       <box style={{ position: "absolute", left: 0, right: 0, bottom: 64, alignItems: "center", gap: 10 }}>
-        {uses === null ? null : <text style={{ ...LINE, fontSize: 26 }}>{`${keyOf("use")}   ${uses}`}</text>}
+        {uses === null ? null : (
+          <box style={{ ...LINE, flexDirection: "row", alignItems: "center", gap: 12, padding: [6, 16, 6, 8] }}>
+            <box style={{ minWidth: 32, height: 32, padding: [0, 7], alignItems: "center", justifyContent: "center", backgroundColor: "#0a0a0a", borderWidth: 1, borderColor: "#77716a" }}><text style={{ fontSize: 19 }}>{keyOf("use")}</text></box>
+            <text style={{ fontSize: 24 }}>{uses}</text>
+          </box>
+        )}
         {told === null ? null : <text style={{ ...LINE, fontSize: 28, maxWidth: 1100, textAlign: "center" }}>{told}</text>}
         {said.map((l, i) => <text key={i} style={{ ...LINE, fontSize: 28, maxWidth: 1240, textAlign: "center" }}>{l.who ? `${l.who}: ${l.text}` : l.text}</text>)}
       </box>
@@ -52,13 +57,13 @@ export function overlays(w: World): Over[] {
   }
   if (talk && !w.files.screens.has("dialogue")) add("dialogue", 892, (
     <box style={{ position: "absolute", left: 0, right: 0, bottom: 64, alignItems: "center" }}>
-      <box style={{ width: 1040, backgroundColor: "#14161be6", borderRadius: 12, padding: [26, 34], gap: 14 }}>
-        {talk.who ? <text style={{ fontSize: 22, fontWeight: "bold", color: "#f2c46d" }}>{talk.who}</text> : null}
+      <box style={{ width: 1040, backgroundColor: "#000000d0", padding: [26, 34], gap: 14 }}>
+        {talk.who ? <text style={{ fontSize: 22, fontWeight: "bold", color: "#dcd7cf" }}>{talk.who}</text> : null}
         <text style={{ fontSize: 30, lineHeight: 1.35, color: "#ffffff" }}>{talk.text}</text>
         {talk.choices.length
           ? <box style={{ gap: 8 }}>{talk.choices.map((c, i) => (
-            <button key={i} press={c.choose} style={{ alignItems: "flex-start", backgroundColor: "#2a2f3a", borderRadius: 8, padding: [12, 18] }}>
-              <text style={{ fontSize: 26, color: "#ffffff" }}>{`${i + 1}. ${c.text}`}</text>
+            <button key={i} press={c.choose} focused={{ backgroundColor: "#dcd7cf", color: "#161514" }} style={{ alignItems: "flex-start", borderWidth: 1, borderColor: "#ffffff30", padding: [12, 18] }}>
+              <text style={{ fontSize: 26 }}>{`${i + 1}. ${c.text}`}</text>
             </button>
           ))}</box>
           : <text style={{ fontSize: 20, color: "#ffffff80", alignSelf: "flex-end" }}>{keyOf("jump")}</text>}

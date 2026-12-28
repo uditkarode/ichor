@@ -40,7 +40,7 @@ priv fn letter_of(code: u64, shift: bool) -> Option<str> {
 }
 
 /// `rate` is in thousandths of a picture a second.
-@repr(C) @derive(Copy) priv struct Output { object: u64 = 0, rate: u64 = 0 }
+@repr(C) @derive(Copy) priv struct Output { object: u64 = 0, rate: u64 = 0, width: u32 = 0, height: u32 = 0 }
 
 /// A window. `Window.raw` is its address. Sizes are in points of the desktop, apart from that of the picture.
 @repr(C) @derive(Copy) priv struct Pane {
@@ -193,7 +193,11 @@ priv fn Pane.heed(mut p: Pane, n: Note, more: u64, mut out: Vec<ichor.gpu.Input>
         (SHELL, 0) => p.t.ask(p.t.offers[SHELL], 3, [n.args[0]])
         (SEAT, 0) => p.equip(n.args[0])
         // The mode that the screen is in, out of those that it has.
-        (OUTPUT, 1) => if n.args[0] & 1 != 0 { for i in 0..p.output_count { if p.outputs[i].object == n.object { p.outputs[i].rate = word(n.args[3]) } } }
+        (OUTPUT, 1) => if n.args[0] & 1 != 0 { for i in 0..p.output_count { if p.outputs[i].object == n.object {
+            p.outputs[i].width = word(n.args[1]).to_u32()
+            p.outputs[i].height = word(n.args[2]).to_u32()
+            p.outputs[i].rate = word(n.args[3])
+        } } }
         (SURFACE, 0) => { p.on = n.args[0] }
         (SCALE, 0) => {
             p.scale = std.num.max(word(n.args[0]).to_u32(), 1)
@@ -290,6 +294,19 @@ priv fn Pane.rate(p: Pane) -> f64 {
 }
 
 pub layer Window: ichor.gpu.Screen needs { Sys, Files, Call, std.Unsafe } {
+    fn screen_size() -> Option<(u32, u32)> {
+        let p = Pane { t: (try open_desktop()).ok() ?? return .None, picture_width: 0, picture_height: 0 }
+        let out: Vec<ichor.gpu.Input> = []
+        for _ in 0..2 {
+            let _ = Call.c1(p.t.calls.round_trip, p.t.display)
+            p.heed_all(mut out)
+        }
+        let _ = Call.c1(p.t.calls.disconnect, p.t.display)
+        let most: Option<(u32, u32)> = .None
+        for o in p.outputs { if o.width > 0 && o.width.to_u64() * o.height.to_u64() > (if most is .Some(m) { m.0.to_u64() * m.1.to_u64() } else { 0 }) { most = .Some((o.width, o.height)) } }
+        most
+    }
+
     /// Opens with one pixel of the picture to one of the screen. The desktop decides which window has the keyboard.
     fn open_window(dev: ichor.gpu.Device, title: str, desc: ichor.gpu.WindowDesc) -> ichor.gpu.Window fails { ichor.gpu.GpuError } {
         let s: State = load(dev.raw)

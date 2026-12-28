@@ -146,25 +146,25 @@ fn start_packed(folder: str, args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu
         std.sys.Fs.make_dir_all(own)?
         log = std.path.join(own, "log.txt")
         let _ = ichor.start.log_to(log)
-        if !ichor.start.enter(folder) { fail Refused { why: "its folder $folder can't be opened" } }
+        if !ichor.start.enter(folder) { fail Refused { why: "The folder $folder can't be opened." } }
         play_packed(pack, own, program, args)?
         return 0
     } catch {
-        ichor.gpu.GpuError { what, found, lost } => (if lost { "The graphics card stopped." } else if found == "" { "$title does not start." } else { NEEDS_CARD }, if found == "" { what } else { "$what. This computer has: $found" })
-        ichor.game.Broken { why } | Refused { why, .. } => ("$title does not start.", why)
-        ichor.motion.MotionError { what } => ("$title does not start.", what)
+        ichor.gpu.GpuError { what, found, lost } => (if lost { "The graphics card stopped working. Try to start the game again." } else if found == "" { "$title could not start." } else { NEEDS_CARD }, if found == "" { what } else { "$what. This computer has: $found" })
+        ichor.game.Broken { why } | Refused { why, .. } => ("$title could not start.", why)
+        ichor.motion.MotionError { what } => ("$title could not start.", what)
         ichor.scene.BadFile { path, why } => (DAMAGED, "$path: $why")
         std.sys.IoError { path, kind } => (DAMAGED, "$path: $kind")
         std.Malformed { .. } => (DAMAGED, "a file can't be read")
     }
     std.sys.Stdio.eprintln("${told.0} ${told.1}")
-    let shown = ichor.start.tell(title, "${told.0}\n\n${told.1}${if log == "" { "" } else { "\n\nThis file tells more: $log" }}")
+    let shown = ichor.start.tell(title, "${told.0}\n\n${told.1}${if log == "" { "" } else { "\n\nYou can find more details in this file: $log" }}")
     if !shown { std.sys.Stdio.eprintln("no window for this message") }
     1
 }
 
-priv const DAMAGED: str = "A part of the game is missing or damaged. Unpack it again, with all of its files."
-priv const NEEDS_CARD: str = if std.os.target() is .MacOs { "It needs a Mac with an Apple chip (M1 or newer) and macOS 15 or newer." } else { "It needs a graphics card that can trace rays, such as an NVIDIA RTX card with 8 GB of memory, and a new driver for it." }
+priv const DAMAGED: str = "Some files of the game are missing or damaged. Please unzip the game again."
+priv const NEEDS_CARD: str = if std.os.target() is .MacOs { "This game needs a Mac with an Apple chip (M1 or newer) and macOS 15 or newer." } else { "This game needs a graphics card with ray tracing, such as an NVIDIA RTX card with 8 GB of memory. The driver of the card must be up to date." }
 
 /// Writes a line into the log, with the time since the start.
 priv fn note(began: u64, what: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("${(std.perf.now_ns() - began) / 1000000} ms: $what") }
@@ -181,7 +181,7 @@ priv fn play_packed(pack: ichor.game.Pack, own: str, program: str, args: [str]) 
     defer ichor.gpu.Gpu.close(dev)
     let info = ichor.gpu.Gpu.info(dev)
     note(began, "${pack.title} on ${info.name}, with ${std.text.join(info.uses, " ")}")
-    if !info.ray_tracing { fail ichor.gpu.GpuError { what: "This graphics card can't trace rays", found: info.name.clone() } }
+    if !info.ray_tracing { fail ichor.gpu.GpuError { what: "This graphics card has no ray tracing", found: info.name.clone() } }
 
     let file = std.path.join(own, QUALITY)
     let known = (try std.json.decode<Quality>(std.sys.Fs.read_text(file) ?? "")).ok()
@@ -193,8 +193,8 @@ priv fn play_packed(pack: ichor.game.Pack, own: str, program: str, args: [str]) 
     note(began, "the window is open")
     let engine = std.path.resolve(".")?
     let folders = ichor.game.Folders { engine: engine.clone(), game: std.path.join(engine, "game"), user: own.clone(), ahead: ichor.game.clock_ahead(), packed: true }
-    let upscale = number("upscale", option(given, "upscale") ?? wanted_scale(folders))?
-    let settings = ichor.render.Settings { width, height, upscale, texture_limit: 16384 }
+    let upscale = if option(given, "upscale") is .Some(x) { number("upscale", x)? } else { wanted_scale(folders) ?? 2.0 }
+    let settings = ichor.render.Settings { width, height, upscale, texture_limit: 16384, steady: true }
     let s = open_play(dev, folders, option(given, "place"), move settings, |share| { if !loading.show(dev, share) { std.sys.Process.exit(0) } })?
     s.folder = own.clone()
     note(began, "the game is loaded")

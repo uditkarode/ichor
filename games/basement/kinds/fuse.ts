@@ -8,7 +8,7 @@ export default kind({
     use({ self, by, world }) {
       world.state.carried += 1
       const left = 3 - world.state.placed - world.state.carried
-      by.hint(left ? `A fuse. ${left} more.` : "That is the last one. Back to the fuse box.")
+      by.hint(left ? "You found a fuse." : "That was the last fuse. Take it to the fuse box.")
       self.sound("glass", { loud: 0.2 })
       self.remove()
     },

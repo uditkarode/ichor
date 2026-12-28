@@ -245,13 +245,17 @@ KERNEL_HOLES(shade) {
     float given = 0.0f;
     if (x.t >= 0.0f) {
         uint rng = random_seed(px, F.frame, 62u);
-        float3 v = normalize(F.camera_position - float3(x.p)), light = max(unpack_signed_light(F.paths[at].color), float3(0.0f));
-        Pixel y = F.surfaces[at];
-        if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(F, x, v) / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(WHITER_MOST));
-        if ((pixel_flags(x) & MATERIAL_HAIR) != 0u) light = paths_on_hair(F, px, x);
-        else if (F.denoiser != DENOISER_OWN) light = paths_without_specks(F, px, x, light);
-        if (F.denoiser == DENOISER_METALFX && (pixel_flags(x) & PIXEL_MOVED) != 0u) light = paths_on_mover(F, px, x, light);
-        else if (F.denoiser == DENOISER_METALFX) tex_write(F.calm_out, px, float4(0.0f));
+        float3 v = normalize(F.camera_position - float3(x.p)), light;
+        if (F.steady_light != 0u) light = steady_light(F, px, x, v);
+        else {
+            light = max(unpack_signed_light(F.paths[at].color), float3(0.0f));
+            Pixel y = F.surfaces[at];
+            if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(F, x, v) / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(WHITER_MOST));
+            if ((pixel_flags(x) & MATERIAL_HAIR) != 0u) light = paths_on_hair(F, px, x);
+            else if (F.denoiser != DENOISER_OWN) light = paths_without_specks(F, px, x, light);
+            if (F.denoiser == DENOISER_METALFX && (pixel_flags(x) & PIXEL_MOVED) != 0u) light = paths_on_mover(F, px, x, light);
+            else if (F.denoiser == DENOISER_METALFX) tex_write(F.calm_out, px, float4(0.0f));
+        }
         paths = light;
         float3 whole = sun_at(F, x.p), sun = whole;
         if (min(whole.x, min(whole.y, whole.z)) > 0.0f) {
@@ -279,7 +283,7 @@ KERNEL_HOLES(shade) {
                 given = 1.0f;
             } else {
                 direct = brdf_eval(m, v, d, pdf) * sun;
-                if (m.hair) light += direct * around;
+                if (m.hair || F.steady_light != 0u) light += direct * around;
                 else if (open) light += direct;
                 given = around;
             }
@@ -303,10 +307,16 @@ KERNEL_HOLES(shade) {
         }
         color += light * unpack_color(F.through[at]).rgb;
     } else if (F.denoiser == DENOISER_METALFX) tex_write(F.calm_out, px, float4(0.0f));
-    if (F.denoiser == DENOISER_OWN) {
+    color = min(finite_or_zero(color), float3(60000.0f));
+    if (F.steady_light != 0u && F.denoiser != DENOISER_METALFX) {
+        // What enlarges the picture gets it with the fog in front.
+        float4 fog = tex_read(F.overlay, px);
+        color = color * (1.0f - fog.a) + fog.rgb;
+        if (F.denoiser == DENOISER_OWN) tex_write(F.clean_out, px, float4(color, 1.0f));
+    } else if (F.denoiser == DENOISER_OWN) {
         float3 through = unpack_color(F.through[at]).rgb;
         tex_write(F.light_new_out, px, float4(finite_or_zero(paths * through / light_color(F, px)), given));
         tex_write(F.sun_new_out, px, float4(finite_or_zero(max(direct, float3(0.0f)) * through), 1.0f));
     }
-    tex_write(F.color_out, px, float4(min(finite_or_zero(color), float3(60000.0f)), 1.0f));
+    tex_write(F.color_out, px, float4(color, 1.0f));
 }

@@ -5,12 +5,12 @@ export default character({
   label: "Mira",
   sight: false,
   state: { along: false, whistled: -60 },
-  hint: ({ self }) => (self.along ? "Ask Mira to wait" : "Ask Mira to come along"),
+  hint: ({ self }) => (self.along ? "Ask Mira to wait" : "Ask Mira to come with you"),
   on: {
     use({ self, by, world }) {
       self.along = !self.along
       if (self.along) {
-        self.say(`I'm behind you. Press ${(world.settings.keys["whistle"] ?? "f").toUpperCase()} and I'll whistle for the guard.`)
+        self.say(`I'll follow you. Press ${(world.settings.keys["whistle"] ?? "f").toUpperCase()} and I'll whistle to distract the guard.`)
         self.follow(by, { distance: 2.5 })
       } else {
         self.say("I'll wait here.")
@@ -26,7 +26,7 @@ export default character({
   },
   events: {
     whistle({ self, player, world }) {
-      if (world.time - self.whistled < 20) return player.hint("Mira needs a moment before she whistles again")
+      if (world.time - self.whistled < 20) return player.hint("Mira can't whistle again yet")
       self.whistled = world.time
       self.sound("whistle")
     },

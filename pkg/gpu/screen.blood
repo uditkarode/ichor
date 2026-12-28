@@ -33,6 +33,8 @@ pub enum Input {
 }
 
 pub service Screen {
+    /// The pixels of the largest screen, where the system tells before a window is open.
+    fn screen_size() -> Option<(u32, u32)>
     fn open_window(dev: Device, title: str, desc: WindowDesc) -> Window fails { GpuError }
     /// All input since the last call. The system marks a program as not responding when this is not called often.
     fn input(w: Window) -> Vec<Input>

@@ -258,7 +258,7 @@ priv fn role_of(p: ichor.game.Role) -> ichor.scene.Placed {
 /// Begins the place that is loaded for someone who plays, anew or with the state in `how`.
 fn Session.begin_play(mut s: Session, how: str) needs { ichor.script.Js, std.sys.Fs } fails { ichor.game.Wrong, ichor.motion.MotionError } {
     s.plays[0].stage.keeps = s.plays[0].folders.clone()
-    s.begin_with("${how[0..how.len() - 1]},\"person\":${s.plays[0].keeping.person(s.plays[0].folders)}}")?
+    s.begin_with("${how[0..how.len() - 1]},\"person\":${s.plays[0].keeping.person(s.plays[0].folders, if s.r.settings.upscaler == .Dlss && !s.r.settings.own_denoiser { "DLSS" } else { "" })}}")?
 }
 
 /// Begins the place with all that is in `how`, which can be about what someone played before.

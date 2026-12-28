@@ -35,6 +35,8 @@ pub struct Session {
     pub between: u32 = 0
     /// Milliseconds that a frame may take the graphics card, or 0 to keep the traced size as it is.
     pub budget: f64 = 0.0
+    /// Whether whoever plays chose the traced size, which a budget then leaves alone.
+    fixed: bool = false
     /// The scale from the traced size to the picture that was asked for.
     priv upscale: f32
     /// Frames since the traced size last changed.
@@ -388,7 +390,7 @@ const SETTLE: u32 = 60
 /// Sets the traced size: as asked for, or as large as the budget allows.
 priv fn Session.fit(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError } {
     s.settled += 1
-    if s.budget > 0.0 && s.settled > SETTLE {
+    if s.budget > 0.0 && !s.fixed && s.settled > SETTLE {
         let now = s.r.settings.upscale
         let finer: Option<f32> = .None
         let coarser: Option<f32> = .None

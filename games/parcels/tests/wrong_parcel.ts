@@ -11,7 +11,7 @@ export default test({
     expect(world.lines.some(l => l.who === "Colette" && l.text.includes("Can't you read")), "she is annoyed")
     expect(player.has("parcel_yuna") && bot.reads("0 of 3 delivered"), "the player keeps it, and it does not count")
     bot.use("colette")
-    expect(world.lines.some(l => l.text.includes("Again the wrong one")), "the second time she says something else")
+    expect(world.lines.some(l => l.text.includes("the wrong parcel again")), "the second time she says something else")
     bot.use("yuna")
     expect(world.thing("yuna").got, "Yuna still takes it")
   },

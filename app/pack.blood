@@ -326,6 +326,7 @@ priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.gpu.Gpu, ichor.
         texts.append_move(add_networks(system, built, data)?)
     }
     if has_fonts && std.sys.Fs.exists(std.path.join(fonts, "license.txt"))? { texts.push(("License of the font Noto Sans", std.sys.Fs.read_text(std.path.join(fonts, "license.txt"))?)) }
+    if has_fonts { for e in std.sys.Fs.list(fonts)? { if e.name.ends_with(".license.txt") { texts.push(("License of the font ${e.name[0..e.name.len() - 12]} of the game", std.sys.Fs.read_text(std.path.join(fonts, e.name))?)) } } }
     let third_party = std.sys.Fs.read_text(std.path.join(engine, "THIRD_PARTY.md"))?
     let credits = credits_of(title, third_party, cargo.inside, own_words, texts)
     room.insert("engine", weight(data)? + std.sys.Fs.stat(program)?.len - [x.0 for x in largest].fold(0u64, |a, b| a + b))

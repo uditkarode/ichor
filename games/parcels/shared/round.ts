@@ -3,9 +3,9 @@ import type { Color, World } from "ichor"
 export const SECONDS = 180
 
 export const ROUND = [
-  { name: "Colette", who: "colette", parcel: "parcel_colette", color: "#c98f86", where: "Past the gallery, by the green door" },
+  { name: "Colette", who: "colette", parcel: "parcel_colette", color: "#c98f86", where: "Next to the green door, past the gallery" },
   { name: "Marcel", who: "marcel", parcel: "parcel_marcel", color: "#b58a56", where: "At the end of the café street" },
-  { name: "Yuna", who: "yuna", parcel: "parcel_yuna", color: "#5f86a8", where: "Through the archway, by the red shop" },
+  { name: "Yuna", who: "yuna", parcel: "parcel_yuna", color: "#5f86a8", where: "Next to the red shop, behind the archway" },
 ] as const satisfies readonly { name: string; who: string; parcel: string; color: Color; where: string }[]
 
 export const delivered = (world: World): number => ROUND.filter(r => world.thing(r.who).got).length

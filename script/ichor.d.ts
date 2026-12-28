@@ -900,8 +900,8 @@ declare module "ichor" {
     stick_speed: number
     invert_stick: boolean
     rumble: boolean
-    /** How finely the picture is drawn. "auto" is as the program was started. */
-    quality: "auto" | "low" | "medium" | "high"
+    /** How many pixels are drawn before the picture is enlarged to the size of the screen, with DLSS where the graphics card has it: "native" draws all of them, "quality" 1 / 1.5 of the width, "balanced" 58 percent, "performance" half and "ultra_performance" a third. "auto" follows the speed of the computer. */
+    upscaling: "auto" | "native" | "quality" | "balanced" | "performance" | "ultra_performance"
     full_screen: boolean
     /** How large texts with `subtitles` are, and all screens: 1 is as the game has them. */
     subtitles: number
@@ -1709,7 +1709,8 @@ declare namespace JSX {
     /** 20 by default. */
     readonly fontSize?: number
     readonly fontWeight?: "normal" | "bold"
-    readonly fontFamily?: "sans" | "serif" | "mono"
+    /** Or the name of a font that the game has in assets/fonts. `uv run tools/fonts.py GAME NAME FONT` in the engine's folder makes one. */
+    readonly fontFamily?: "sans" | "serif" | "mono" | (string & {})
     readonly letterSpacing?: number
     /** In sizes of the text. */
     readonly lineHeight?: number
@@ -1759,7 +1760,7 @@ declare namespace JSX {
     /** A PNG file in assets/. It keeps its shape when the style has one size. */
     image: Shared & { readonly src: string; /** Only a part of it, in its own pixels: [left, top, width, height]. */ readonly cut?: readonly [number, number, number, number] | undefined; /** A color that it is multiplied with, so that a white picture gets that color. */ readonly tint?: import("ichor").Color | undefined }
     /** Can be pressed with the mouse, the enter key and a gamepad. What is inside is in its middle. There is a ring around the one that the keys are at. */
-    button: Shared & { readonly press: () => void; readonly children?: Child; /** What changes in its style while the mouse or the keys are at it, in place of the ring. */ readonly focused?: Loose<Style> | undefined }
+    button: Shared & { readonly press: () => void; readonly children?: Child; /** What changes in its style while the mouse or the keys are at it, in place of the ring. */ readonly focused?: Loose<Style> | undefined; /** Whether the keys are at this one when the screen appears. */ readonly first?: boolean | undefined }
     /** Children in a column that scrolls when they are too long. */
     list: Shared & { readonly children?: Child }
     /** A bar that is filled from 0 to 1, 160 by 8 without a size. `color` of the style fills it. */

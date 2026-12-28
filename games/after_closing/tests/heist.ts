@@ -4,7 +4,7 @@ export default test({
   place: "museum",
   play({ bot, world, expect }) {
     const [bruno, hana] = [world.thing("bruno"), world.thing("hana")]
-    bot.choose("Cut the light in the east wing.")
+    bot.choose("Turn off the lights in the east wing.")
     expect(!world.thing("switch_east").on, "the east wing is dark")
     bot.waitUntil(() => world.dialogue === null, "Ines is done")
 
@@ -26,7 +26,7 @@ export default test({
     bot.wait(10)
     bot.waitUntil(() => world.isIn(bruno, "west") && !world.isIn(hana, "main"), "the main hall is empty")
     bot.use("ines")
-    bot.choose("The diamond. Let's go.")
+    bot.choose("I have the diamond. Let's go.")
     bot.waitUntil(() => world.stage === "won", "they are out", 10)
   },
 })

@@ -23,6 +23,6 @@ export default test({
     bot.use("colette")
     expect(world.thing("colette").got && world.stage === "play", "Colette can say thanks before the end")
     bot.waitUntil(() => world.stage === "won", "the third delivery ends the game", 6)
-    expect(bot.reads("All delivered") && bot.reads("You delivered 3 of 3 parcels"), "the end screen counts them")
+    expect(bot.reads("You delivered them all") && bot.reads("Parcels delivered: 3 of 3"), "the end screen counts them")
   },
 })

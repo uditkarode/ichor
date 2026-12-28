@@ -58,7 +58,7 @@ test "a translation that lacks a text tells where, and one of more texts what th
 }
 
 /// A folder with a saved game, for someone who plays the place `yard`.
-priv const PLAYS: str = "{\"seed\":1,\"person\":{\"settings\":{\"music\":0.25,\"quality\":\"best\",\"keys\":{\"use\":\"x\"}},\"saves\":SAVES}}"
+priv const PLAYS: str = "{\"seed\":1,\"person\":{\"settings\":{\"music\":0.25,\"upscaling\":\"best\",\"keys\":{\"use\":\"x\"}},\"saves\":SAVES}}"
 
 /// A game that someone plays, up to the end of the call `f`.
 struct Run { game: Game, stage: Stage, motion: ichor.motion.Motion }
@@ -161,7 +161,7 @@ test "settings that do not fit are the usual ones, and the others hold" {
         defer r.game.close()
         r.begin()?
         let told = r.stage.news.settings.clone() ?? ""
-        assert told.contains("\"music\":0.25") && told.contains("\"quality\":\"auto\"")
+        assert told.contains("\"music\":0.25") && told.contains("\"upscaling\":\"auto\"")
         // What is on the keyboard counts as the key that the rules go by, and that one is free.
         assert told.contains("\"counts\":{") && told.contains("\"x\":\"e\"") && told.contains("\"e\":\"\"")
     }

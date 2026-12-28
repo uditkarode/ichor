@@ -4,7 +4,8 @@
  */
 import { AUTO, list } from "./saves.js"
 import type { Listed } from "./saves.js"
-import { actionsOf, QUALITIES, settings } from "./settings.js"
+import { actionsOf, settings, upscalerName, UPSCALINGS } from "./settings.js"
+import type { Upscaling } from "./settings.js"
 import { nameOf, wordsIn } from "./words.js"
 import type { Words } from "./words.js"
 import { words as spaced } from "./world.js"
@@ -15,9 +16,9 @@ export const MENUS: readonly string[] = ["pause", "settings", "save", "load"]
 /** In front of all screens of games that say nothing about their layer. */
 export const MENU_LAYER = 900
 
-const DIM = "#07090c8c", PANEL = "#0c0f13", INK = "#f1f3f5", QUIET = "#a9b0b8", LINE = "#ffffff1f"
-/** How a row looks that the mouse or the keys are at. */
-const HERE: JSX.Style = { backgroundColor: "#ffffff1f" }
+const BEHIND = "#000000dc", INK = "#f1efec", QUIET = "#a5a09a", LINE = "#ffffff30", LIGHT = "#dcd7cf", DARK = "#161514"
+/** How something looks that the mouse or the keys are at. */
+const HERE: JSX.Style = { backgroundColor: LIGHT, color: DARK }
 
 /** Whether a game has a part of the menu. */
 export function has(w: World, what: "save" | "settings" | "restart" | "quit"): boolean {
@@ -28,33 +29,44 @@ const texts = (): Words => wordsIn(settings().face.language)
 const clock = (seconds: number): string => { const s = Math.floor(seconds), two = (n: number): string => String(n).padStart(2, "0"); return s >= 3600 ? `${Math.floor(s / 3600)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}` }
 const capital = (t: string): string => t.charAt(0).toUpperCase() + t.slice(1)
 
-/** The panel at the left that all parts are in, over the game, which gets darker. */
-const Sheet = ({ title, above, wide, children }: { title: string; above?: string; wide: number; children?: JSX.Child }): JSX.Element => (
-  <box style={{ width: "100%", height: "100%", backgroundColor: DIM, transition: 0.15, enter: { opacity: 0 } }}>
-    <box style={{ width: wide, height: "100%", backgroundColor: PANEL, padding: [72, 48, 48, 48], gap: 28, color: INK, transition: 0.18, enter: { left: -40 } }}>
-      <box style={{ padding: [0, 20], gap: 6 }}>
-        {above !== undefined && <text style={{ fontSize: 20, color: QUIET }}>{above}</text>}
-        <text style={{ fontSize: 44, fontWeight: "bold" }}>{title}</text>
-      </box>
-      {children}
-    </box>
+/** All parts are over the game, which gets darker, with their name at the top. */
+const Sheet = ({ title, children }: { title: string; children?: JSX.Child }): JSX.Element => (
+  <box style={{ width: "100%", height: "100%", backgroundColor: BEHIND, color: INK, alignItems: "center", transition: 0.15, enter: { opacity: 0 } }}>
+    <text style={{ fontSize: 46, letterSpacing: 2, margin: [118, 0, 44, 0] }}>{title}</text>
+    {children}
   </box>
 )
-const Item = ({ label, press }: { label: string; press: () => void }): JSX.Element => (
-  <button press={press} focused={HERE} style={{ alignItems: "flex-start", padding: [13, 20], borderRadius: 6 }}><text style={{ fontSize: 28 }}>{label}</text></button>
+/** A thin frame around choices that are below each other. */
+const Choices = ({ wide, children }: { wide: number; children?: JSX.Child }): JSX.Element => (
+  <box style={{ width: wide, backgroundColor: "#000000b0", borderWidth: 1, borderColor: LINE }}>{children}</box>
+)
+const Item = ({ label, name, press, on = false, left = false }: { label: string; name?: string; press: () => void; on?: boolean; left?: boolean }): JSX.Element => (
+  <button press={press} name={name} focused={HERE} style={{ height: 56, padding: [0, 24], alignItems: left ? "flex-start" : "center", ...(on ? { backgroundColor: "#ffffff26" } : {}) }}><text style={{ fontSize: 24 }}>{label}</text></button>
+)
+/** What leads back, with its key, and what else is at the lower edge. */
+const Foot = ({ w, wide, children }: { w: World; wide: number; children?: JSX.Child }): JSX.Element => (
+  <box style={{ width: wide, height: 116, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}>
+    <button name={texts().back} press={() => { w.back() }} focused={{ color: DARK, backgroundColor: LIGHT }} style={{ flexDirection: "row", gap: 14, height: 48, padding: [0, 14] }}>
+      {settings().by === "keys" && <box style={{ height: 30, padding: [0, 8], justifyContent: "center", backgroundColor: "#0a0a0a", borderWidth: 1, borderColor: "#77716a" }}><text style={{ fontSize: 17, color: INK }}>Esc</text></box>}
+      <text style={{ fontSize: 22 }}>{texts().back}</text>
+    </button>
+    {children}
+  </box>
 )
 
 function pause(w: World): JSX.Element {
   const t = texts(), ends = w.s.stage !== "play"
   return (
-    <Sheet title={t.paused} above={w.files.game.title} wide={480}>
-      <box style={{ gap: 4 }}>
-        <Item label={t.resume} press={() => { w.closeMenu() }} />
-        {has(w, "save") && !ends && <Item label={t.save} press={() => { w.openMenu("save") }} />}
-        {has(w, "save") && list(w.files).length > 0 && <Item label={t.load} press={() => { w.openMenu("load") }} />}
-        {has(w, "settings") && <Item label={t.settings} press={() => { w.openMenu("settings") }} />}
-        {has(w, "restart") && <Item label={t.restart} press={() => { w.closeMenu(); w.s.next = { place: w.s.place, anew: true } }} />}
-        {has(w, "quit") && <Item label={t.quit} press={() => { w.wants.quit = true }} />}
+    <Sheet title={t.paused}>
+      <box style={{ margin: [120, 0, 0, 0] }}>
+        <Choices wide={420}>
+          <Item label={t.resume} press={() => { w.closeMenu() }} />
+          {has(w, "save") && !ends && <Item label={t.save} press={() => { w.openMenu("save") }} />}
+          {has(w, "save") && list(w.files).length > 0 && <Item label={t.load} press={() => { w.openMenu("load") }} />}
+          {has(w, "settings") && <Item label={t.settings} press={() => { w.openMenu("settings") }} />}
+          {has(w, "restart") && <Item label={t.restart} press={() => { w.closeMenu(); w.s.next = { place: w.s.place, anew: true } }} />}
+          {has(w, "quit") && <Item label={t.quit} press={() => { w.wants.quit = true }} />}
+        </Choices>
       </box>
     </Sheet>
   )
@@ -62,13 +74,13 @@ function pause(w: World): JSX.Element {
 
 /** One saved game, with its picture. */
 const Card = ({ save, t, press }: { save: Listed; t: Words; press: () => void }): JSX.Element => (
-  <button press={press} focused={HERE} name={save.slot} style={{ flexDirection: "row", justifyContent: "flex-start", gap: 20, padding: 12, borderRadius: 8, textAlign: "left" }}>
-    {save.picture === null ? <box style={{ width: 192, height: 108, borderRadius: 4, backgroundColor: LINE }} /> : <image src={save.picture} style={{ width: 192, height: 108, borderRadius: 4 }} />}
+  <button press={press} focused={HERE} name={save.slot} style={{ flexDirection: "row", justifyContent: "flex-start", gap: 24, padding: 12, borderWidth: 1, borderColor: LINE, textAlign: "left" }}>
+    {save.picture === null ? <box style={{ width: 192, height: 108, backgroundColor: LINE }} /> : <image src={save.picture} style={{ width: 192, height: 108 }} />}
     <box style={{ gap: 6, flex: 1 }}>
-      <text style={{ fontSize: 24 }}>{capital(spaced(save.place))}</text>
-      <text style={{ fontSize: 18, color: QUIET }}>{[save.when, clock(save.time)].filter(x => x !== "").join(" \u00b7 ")}</text>
-      {save.slot === AUTO && <text style={{ fontSize: 18, color: QUIET }}>{t.auto}</text>}
-      {save.broken !== null && <text style={{ fontSize: 18, color: "#ff9d8f" }}>{capital(save.broken)}</text>}
+      <text style={{ fontSize: 23 }}>{capital(spaced(save.place))}</text>
+      <text style={{ fontSize: 19, opacity: 0.75 }}>{[save.when, clock(save.time)].filter(x => x !== "").join("   ")}</text>
+      {save.slot === AUTO && <text style={{ fontSize: 19, opacity: 0.75 }}>{t.auto}</text>}
+      {save.broken !== null && <text style={{ fontSize: 19, color: "#ff9d8f" }}>{capital(save.broken)}</text>}
     </box>
   </button>
 )
@@ -78,31 +90,35 @@ function save(w: World): JSX.Element {
   const into = (slot: string): void => { w.askSave(slot); w.closeMenu(); w.wants.word = t.saved }
   const free = (): string => { let n = 1; while (all.some(s => s.slot === `save_${n}`)) n++; return `save_${n}` }
   return (
-    <Sheet title={t.save} above={t.paused} wide={760}>
-      <list style={{ flex: 1, gap: 8, padding: 4 }}>
-        <Item label={t.new_save} press={() => { into(free()) }} />
+    <Sheet title={t.save}>
+      <list style={{ width: SAVES, flex: 1, gap: 8 }}>
+        <Choices wide={SAVES}><Item left label={t.new_save} press={() => { into(free()) }} /></Choices>
         {all.map(s => <Card key={s.slot} save={s} t={t} press={() => { into(s.slot) }} />)}
       </list>
-      <Item label={t.back} press={() => { w.back() }} />
+      <Foot w={w} wide={SAVES} />
     </Sheet>
   )
 }
 function load(w: World): JSX.Element {
   const t = texts(), all = list(w.files)
   return (
-    <Sheet title={t.load} above={t.paused} wide={760}>
-      <list style={{ flex: 1, gap: 8, padding: 4 }}>
-        {all.length ? all.map(s => <Card key={s.slot} save={s} t={t} press={() => { w.wants.load = s.slot }} />) : <text style={{ fontSize: 22, color: QUIET, padding: 20 }}>{t.no_saves}</text>}
+    <Sheet title={t.load}>
+      <list style={{ width: SAVES, flex: 1, gap: 8 }}>
+        {all.length ? all.map(s => <Card key={s.slot} save={s} t={t} press={() => { w.wants.load = s.slot }} />) : <text style={{ fontSize: 22, color: QUIET }}>{t.no_saves}</text>}
       </list>
-      <Item label={t.back} press={() => { w.back() }} />
+      <Foot w={w} wide={SAVES} />
     </Sheet>
   )
 }
+const SAVES = 860
 
 const Row = ({ label, children }: { label: string; children?: JSX.Child }): JSX.Element => (
-  <box style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", height: 56, padding: [0, 16], gap: 24, borderRadius: 6 }}>
-    <text style={{ fontSize: 22 }}>{label}</text>
-    {children}
+  <box style={{ gap: 0 }}>
+    <box style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", height: 57, padding: [0, 24], gap: 24 }}>
+      <text style={{ fontSize: 22 }}>{label}</text>
+      {children}
+    </box>
+    <box style={{ height: 1, backgroundColor: LINE }} />
   </box>
 )
 /** A slider with its value beside it, as a share of what is usual. */
@@ -118,13 +134,17 @@ const Level = ({ label, value, set, from = 0, to = 1, step = 0.05 }: { label: st
 export const keyName = (key: string): string => (key.length === 1 ? key.toUpperCase() : capital(key))
 
 export const PAGES: readonly string[] = ["sound", "controls", "picture", "game"]
+const SETTINGS = 1240
 function options(w: World): JSX.Element {
   const t = texts(), s = settings().face, { by } = settings(), page = w.s.screens.page, languages = [...w.files.texts.keys()], asks = w.s.screens.asks
   const names: Readonly<Record<string, string>> = { ...t, back: t.backward }
   return (
-    <Sheet title={t.settings} above={w.files.game.title} wide={820}>
-      <tabs value={page} of={PAGES} set={v => { w.s.screens = { ...w.s.screens, page: v, asks: null, scroll: {} } }} say={v => t[v as "sound" | "controls" | "picture" | "game"]} style={{ padding: [0, 20], gap: 36, fontSize: 24 }} />
-      <list key={page} style={{ flex: 1, gap: 2, padding: 4 }}>
+    <Sheet title={t.settings}>
+      <box style={{ flexDirection: "row", gap: 28, flex: 1, width: SETTINGS, alignItems: "flex-start" }}>
+      <Choices wide={300}>
+        {PAGES.map(p => <Item key={p} left name={p} on={p === page} label={t[p as "sound" | "controls" | "picture" | "game"]} press={() => { w.s.screens = { ...w.s.screens, page: p, asks: null, scroll: {} } }} />)}
+      </Choices>
+      <list key={page} style={{ flex: 1, height: "100%" }}>
         {page === "sound" && <>
           <Level label={t.volume} value={s.volume} set={v => { s.volume = v }} />
           <Level label={t.music} value={s.music} set={v => { s.music = v }} />
@@ -142,14 +162,14 @@ function options(w: World): JSX.Element {
           </>}
           {actionsOf(w.files).filter(a => by === "keys" || settings().buttons[a] !== undefined).map(a => (
             <Row key={a} label={names[a] ?? capital(spaced(a))}>
-              <button name={`key ${a}`} press={() => { w.s.screens = { ...w.s.screens, asks: a } }} focused={HERE} style={{ width: 200, height: 40, borderRadius: 6, borderWidth: 1, borderColor: "#ffffff40" }}>
-                <text style={{ fontSize: 20, ...(asks === a ? { color: "#ffd98a" } : {}) }}>{asks === a ? (by === "keys" ? t.press_key : t.press_button) : keyName(s.keys[a]!)}</text>
+              <button name={`key ${a}`} press={() => { w.s.screens = { ...w.s.screens, asks: a } }} focused={HERE} style={{ width: 200, height: 40, borderWidth: 1, borderColor: LINE }}>
+                <text style={{ fontSize: 20 }}>{asks === a ? (by === "keys" ? t.press_key : t.press_button) : keyName(s.keys[a]!)}</text>
               </button>
             </Row>
           ))}
         </>}
         {page === "picture" && <>
-          <Row label={t.quality}><choice name={t.quality} value={s.quality} of={QUALITIES} say={v => (v === "auto" ? t.on_its_own : t[v as "low" | "medium" | "high"])} set={v => { s.quality = v }} /></Row>
+          <Row label={upscalerName() || t.upscaling}><choice name={upscalerName() || t.upscaling} value={s.upscaling} of={UPSCALINGS} say={v => (v === "auto" ? t.on_its_own : t[v as Exclude<Upscaling, "auto">])} set={v => { s.upscaling = v }} /></Row>
           <Row label={t.full_screen}><switch name={t.full_screen} on={s.full_screen} set={v => { s.full_screen = v }} /></Row>
           <Row label={t.camera_shake}><switch name={t.camera_shake} on={s.camera_shake} set={v => { s.camera_shake = v }} /></Row>
         </>}
@@ -159,10 +179,10 @@ function options(w: World): JSX.Element {
           <Level label={t.subtitles} value={s.subtitles} from={0.5} to={2} step={0.1} set={v => { s.subtitles = v }} />
         </>}
       </list>
-      <box style={{ flexDirection: "row", justifyContent: "space-between" }}>
-        <Item label={t.back} press={() => { w.back() }} />
-        <Item label={t.reset} press={() => { settings().reset() }} />
       </box>
+      <Foot w={w} wide={SETTINGS}>
+        <button press={() => { settings().reset() }} focused={HERE} style={{ height: 48, padding: [0, 14] }}><text style={{ fontSize: 22 }}>{t.reset}</text></button>
+      </Foot>
     </Sheet>
   )
 }

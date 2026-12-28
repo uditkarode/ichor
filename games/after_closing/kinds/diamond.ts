@@ -9,7 +9,7 @@ export default kind({
     use({ self, by, world }) {
       world.state.diamond = true
       self.sound("chime", { loud: 0.2, only_player: true })
-      by.hint("The blue diamond. Back to Ines.")
+      by.hint("You have the diamond. Go back to Ines in the lobby.")
       world.speed(0.3, { seconds: 0.1 })
       world.camera.zoom(1.6, { seconds: 0.4 })
       self.after(0.5, "go_on")

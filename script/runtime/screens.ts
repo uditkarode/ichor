@@ -9,7 +9,7 @@ import { Moves } from "./moving.js"
 import { Refusal, unknown } from "./refusal.js"
 import { picturesThere } from "./saves.js"
 import { settings } from "./settings.js"
-import { buttonNames, buttons, FAINT, find, inputs, inspect, jsx, lay, mark_numbers, marks, paint, press, problems, same, written } from "./ui.js"
+import { buttonNames, buttons, FAINT, FAMILIES, find, inputs, inspect, jsx, knowFonts, lay, mark_numbers, marks, paint, press, problems, same, written } from "./ui.js"
 import type { Act, Fonts, Held, Laid, Means, Sights, Target, View, Box } from "./ui.js"
 import { clamp } from "./vec.js"
 import type { ScreensState, World } from "./world.js"
@@ -38,24 +38,30 @@ const NOTED = 180
 
 const noted = (line: string): JSX.Element => jsx("box", {
   style: { position: "absolute", top: 40, left: 0, right: 0, alignItems: "center" } satisfies JSX.Style,
-  children: jsx("box", { style: { padding: 14, borderRadius: 8, backgroundColor: "#000000cc" } satisfies JSX.Style, children: jsx("text", { style: { fontSize: 24, color: "#ffffff" } satisfies JSX.Style, children: line }) }),
+  children: jsx("box", { style: { padding: [10, 22], backgroundColor: "#000000b8" } satisfies JSX.Style, children: jsx("text", { style: { fontSize: 22, color: "#ffffff" } satisfies JSX.Style, children: line }) }),
 })
 
 type LargeFont = NonNullable<Fonts["large"]>
-type Sizes = Pick<LargeFont["normal"], "em" | "up" | "down" | "gap" | "widths">
-/** Fonts of the game are numbered after the engine's own, a normal and a bold one for each language. */
-function largeFonts(text: string): Record<string, LargeFont> {
-  const all = JSON.parse(text || "{}") as Record<string, Record<"normal" | "bold", Sizes>>
-  const font = (number: number, sizes: Sizes): LargeFont["normal"] => ({ ...sizes, number, first: {}, second: {}, between: [] })
-  const first = Math.max(...Object.values(fonts).flatMap(f => [f.normal.number, f.bold.number])) + 1
-  return Object.fromEntries(Object.entries(all).map(([language, { normal, bold }], i) => [language, { normal: font(first + i * 2, normal), bold: font(first + i * 2 + 1, bold) }]))
+type Sizes = Pick<LargeFont["normal"], "em" | "up" | "down" | "gap" | "widths"> & Partial<Pick<LargeFont["normal"], "first" | "second" | "between">>
+/** Languages whose letters a game brings itself, in the order of `LARGE` in pkg/game/saves.blood. */
+const LARGE: readonly string[] = ["ja", "zh", "zh_tw", "ko"]
+/** The fonts of the game are numbered after the engine's own, in the order of `fonts_of` in pkg/game/saves.blood: those for languages, and then the others by name. One without a bold file is as heavy in both. */
+function gameFonts(text: string): { large: Record<string, LargeFont>; own: Record<string, LargeFont> } {
+  const all = JSON.parse(text || "{}") as Record<string, { normal: Sizes; bold?: Sizes }>
+  const font = (sizes: Sizes): LargeFont["normal"] => ({ first: {}, second: {}, between: [], ...sizes, number: next++ })
+  let next = Math.max(...FAMILIES.flatMap(f => [fonts[f].normal.number, fonts[f].bold.number])) + 1
+  const make = (names: readonly string[]): Record<string, LargeFont> => Object.fromEntries(names.map(name => {
+    const { normal, bold } = all[name]!, light = font(normal)
+    return [name, { normal: light, bold: bold ? font(bold) : light }]
+  }))
+  return { large: make(LARGE.filter(l => l in all)), own: make(Object.keys(all).filter(n => !LARGE.includes(n)).sort()) }
 }
 
 /** The letters in texts/ that neither the engine nor the game has a font for. */
 export function lettersWithoutFont(files: Files): { why: string; at: string; example: string }[] {
-  const large = largeFonts(host.letters())
+  const { large, own } = gameFonts(host.letters())
   return [...files.texts].flatMap(([name, { all }]) => {
-    const has = [...Object.values(fonts), large[name] ?? Object.values(large)[0]].flatMap(f => f ? [f.normal.widths] : [])
+    const has = [...Object.values(own), ...FAMILIES.map(f => fonts[f]), large[name] ?? Object.values(large)[0]].flatMap(f => f ? [f.normal.widths] : [])
     const text = Object.values(all).map(String).join(""), missing = [...new Set(text)].filter(c => c > " " && !has.some(w => w[c.codePointAt(0)!] !== undefined))
     if (!missing.length) return []
     return [{ why: `no font has ${missing.slice(0, 12).join(" ")}${missing.length > 12 ? ` and ${missing.length - 12} more` : ""}`, at: `texts/${name}.ts`, example: "uv run tools/fonts.py GAME, in the folder of the engine, for ja, zh, zh_tw and ko" }]
@@ -85,7 +91,7 @@ export class Screens {
   private asked = false
   private readonly layers = new Map<string, number>()
   /** The game's own fonts for each language whose letters the engine lacks, and the language that shows. */
-  private readonly large: Readonly<Record<string, LargeFont>> = largeFonts(host.letters())
+  private readonly own = gameFonts(host.letters())
   private language = ""
   private views: View[] = []
   /** Where all is that shows. It is worked out when something asks for it, which each picture does and most ticks of a test do not. */
@@ -108,7 +114,8 @@ export class Screens {
 
   constructor(files: Files) {
     this.files = files
-    this.means = { fonts, pictures: this.pictures(), find: over => target(this.w!, over), moves: this.moves, size: 1, subtitles: 1 }
+    knowFonts(Object.keys(this.own.own))
+    this.means = { fonts: { ...fonts, own: this.own.own }, pictures: this.pictures(), find: over => target(this.w!, over), moves: this.moves, size: 1, subtitles: 1 }
   }
 
   private pictures(): Means["pictures"] {
@@ -128,7 +135,8 @@ export class Screens {
     let paused = menu !== null
     const film = w.s.cutscene !== null
     for (const [name, def] of this.files.screens) {
-      if (MENUS.includes(name)) continue
+      // Behind a menu there is only the picture.
+      if (menu !== null || MENUS.includes(name)) continue
       // In a cutscene there are only the screens that say so, and these two are for what they are named after.
       if (name === "captions" ? !film : name === "dialogue" ? !w.s.talk : film && !def.cutscenes) continue
       if (def.show && w.call(`${name}.show`, def.show, event) !== true) continue
@@ -156,8 +164,8 @@ export class Screens {
     const { interface_size: size, subtitles, language } = settings().face
     if (this.means.size !== size || this.means.subtitles !== subtitles || this.language !== language) {
       this.language = language
-      const large = this.large[language] ?? Object.values(this.large)[0]
-      this.means = { ...this.means, size, subtitles, fonts: large ? { ...fonts, large } : fonts }
+      const { large: all, own } = this.own, large = all[language] ?? Object.values(all)[0]
+      this.means = { ...this.means, size, subtitles, fonts: { ...fonts, own, ...(large ? { large } : {}) } }
       this.stale = true
     }
     const held = heldIn(w.s.screens), busy = this.moves.busy
@@ -175,10 +183,10 @@ export class Screens {
     const held = heldIn(w.s.screens), { menu } = w.s.screens
     try {
       let all = lay(this.views, ...this.size, this.means, held)
-      // The keys begin at the first button of the engine's own screens, and a gamepad does on all.
+      // The keys begin at the first button of the engine's own screens, and in those of a game at one that says so. A gamepad does on all.
       const { paused } = w.s.screens, chooses = w.s.talk?.chooses === true && !paused
       const begins = all.held.focus === null && (menu !== null || (w.s.pad.by !== "keys" && (paused || chooses || w.s.stage !== "play")))
-      const first = begins ? buttons(all).find(b => !chooses || b.path.startsWith("dialogue/")) : undefined
+      const first = begins ? buttons(all).find(b => !chooses || b.path.startsWith("dialogue/")) : all.held.focus === null ? buttons(all).find(b => b.first) : undefined
       if (first) all = lay(this.views, ...this.size, this.means, { ...all.held, focus: first.path })
       w.s.screens = holding(w.s.screens, all.held)
       this.last = { ...all, held: heldIn(w.s.screens) }

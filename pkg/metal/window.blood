@@ -43,6 +43,8 @@ priv fn typed_in(t: str) -> Option<str> {
 priv const FULL: u64 = 0x4000
 
 pub layer Window: ichor.gpu.Screen needs { Mtl, Pads } {
+    fn screen_size() -> Option<(u32, u32)> { .None }
+
     fn open_window(dev: ichor.gpu.Device, title: str, desc: ichor.gpu.WindowDesc) -> ichor.gpu.Window fails { ichor.gpu.GpuError } {
         let app = Mtl.shared_app(Mtl.c_app())
         let _ = Mtl.app_policy(app, 0)

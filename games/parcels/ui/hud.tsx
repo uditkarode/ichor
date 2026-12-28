@@ -19,7 +19,7 @@ export default screen({
         <box style={{ position: "absolute", left: 40, bottom: 40, backgroundColor: PAPER, borderRadius: 10, padding: [16, 24], flexDirection: "row", alignItems: "center", gap: 18 }}>
           {inHand && <box style={{ width: 60, height: 60, borderRadius: 5, backgroundColor: inHand.color }} />}
           <box style={{ gap: 2 }}>
-            <text style={{ fontSize: 18, color: SOFT }}>{inHand ? "In your hands, for" : "In your hands"}</text>
+            <text style={{ fontSize: 18, color: SOFT }}>{inHand ? "You are carrying the parcel for" : "You are carrying"}</text>
             <text style={{ fontSize: 32, fontWeight: "bold", color: INK }}>{inHand ? inHand.name : "No parcel"}</text>
             {inHand && <text style={{ fontSize: 20, color: SOFT }}>{inHand.where}</text>}
           </box>

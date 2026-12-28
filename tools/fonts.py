@@ -8,6 +8,9 @@ Run it with: uv run tools/fonts.py
 With a game, as in `uv run tools/fonts.py games/moths`, it makes fonts for the letters of Japanese, Chinese and Korean that the texts of
 that game use, in its folder assets/fonts: one file for each of texts/ja.ts, texts/zh.ts, texts/zh_tw.ts and texts/ko.ts that is there.
 Run it again when these texts change.
+With a name and a font of google/fonts, as in `uv run tools/fonts.py games/moths title "jost/Jost[wght].ttf" 400 700`, it makes a font of any
+kind for that game, for `fontFamily: "title"`. The numbers are the weights for normal and bold, 400 and none when they are left out. A font
+with the name sans, serif or mono takes the place of the engine's in that game, also on the pause screen.
 
 The fonts come from https://github.com/google/fonts, and a file that is not the one listed here is refused. Each becomes small files with
 one weight and the characters below, without hints, ligatures, kerning and letters that are composed of others. `metrics.ts` has the kerning.
@@ -178,6 +181,43 @@ def main():
     print(f"{path.name}: {len(text) // 1024} KB")
 
 
+def sizes_of(font, kern=None):
+    """What fonts.json has about a font."""
+    h = font["hhea"]
+    widths = {c: font["hmtx"][g][0] for c, g in font.getBestCmap().items()}
+    return {"em": font["head"].unitsPerEm, "up": h.ascent, "down": -h.descent, "gap": h.lineGap, "widths": widths, **(kern or {})}
+
+
+def write_sizes(out, sizes, replaces):
+    """Writes fonts.json. What is there about other fonts stays."""
+    path = out / "fonts.json"
+    old = json.loads(path.read_text()) if path.exists() else {}
+    path.write_text(json.dumps({**{k: v for k, v in old.items() if k not in replaces}, **sizes}, separators=(",", ":")))
+
+
+def own_font(game, name, source, normal=400, bold=None):
+    """Makes one font for the screens of a game, out of a file of google/fonts."""
+    out = game / "assets/fonts"
+    out.mkdir(parents=True, exist_ok=True)
+    folder, file = source.split("/")
+    data = urllib.request.urlopen(SOURCE + folder + "/" + urllib.parse.quote(file)).read()
+    (out / f"{name}.license.txt").write_bytes(urllib.request.urlopen(SOURCE + folder + "/OFL.txt").read())
+    sizes = {}
+    for weight, value in (("normal", normal), ("bold", bold)):
+        if value is None:
+            continue
+        whole = TTFont(io.BytesIO(data))
+        if "fvar" in whole:
+            whole = instancer.instantiateVariableFont(whole, {a.axisTag: float(value) if a.axisTag == "wght" else a.defaultValue for a in whole["fvar"].axes}, inplace=True)
+        kern = kerning(saved(whole), whole.getBestCmap())
+        font = small(whole, LETTERS + SIGNS)
+        path = out / (f"{name}.ttf" if weight == "normal" else f"{name}_bold.ttf")
+        font.save(path)
+        sizes[weight] = sizes_of(font, kern)
+        print(f"{path}: {path.stat().st_size // 1024} KB, {len(sizes[weight]['widths'])} characters")
+    write_sizes(out, {name: sizes}, {name})
+
+
 def for_game(game):
     """Writes the fonts for the large alphabets that the texts of a game use, and `fonts.json` with the sizes of their letters."""
     known = {*LETTERS, *SIGNS}
@@ -203,18 +243,19 @@ def for_game(game):
             font = small(instancer.instantiateVariableFont(TTFont(io.BytesIO(source)), {"wght": value}, inplace=True), letters)
             path = out / (f"{language}.ttf" if weight == "normal" else f"{language}_bold.ttf")
             font.save(path)
-            h = font["hhea"]
-            widths = {c: font["hmtx"][g][0] for c, g in font.getBestCmap().items()}
-            sizes[language][weight] = {"em": font["head"].unitsPerEm, "up": h.ascent, "down": -h.descent, "gap": h.lineGap, "widths": widths}
+            sizes[language][weight] = sizes_of(font)
+            widths = sizes[language][weight]["widths"]
             missing = {ord(c) for c in texts.read_text() if ord(c) in letters} - set(widths)
             print(f"{path}: {path.stat().st_size // 1024} KB, {len(widths)} characters" + (f", and it lacks {' '.join(map(chr, sorted(missing)))}" if missing else ""))
     if sizes:
-        (out / "fonts.json").write_text(json.dumps(sizes, separators=(",", ":")))
+        write_sizes(out, sizes, LARGE)
     else:
         print(f"{game}/texts has none of {', '.join(f'{x}.ts' for x in LARGE)}")
 
 
-if len(sys.argv) > 1:
+if len(sys.argv) > 3:
+    own_font(pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3], *map(int, sys.argv[4:]))
+elif len(sys.argv) > 1:
     for_game(pathlib.Path(sys.argv[1]))
 else:
     main()

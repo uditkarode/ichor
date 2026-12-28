@@ -22,6 +22,7 @@ KERNEL_LINE(watch_lamps) {
     float turned = saturate(length(way - float3(w.way)) / LAMP_BEAM);
     c.turned = beam ? 0.0f : turned;
     bool changes = length(place - float3(w.at)) > 0.002f || abs(strength - w.strength) > 0.03f * max(strength, w.strength) || turned > 0.03f;
+    if (F.relight == 0u && (length(place - float3(w.at)) > 1e-4f || length(way - float3(w.way)) > 1e-4f)) atomic_add(F.changes[0].moving, 1u);
     w.at = place;
     w.way = way;
     w.strength = strength;

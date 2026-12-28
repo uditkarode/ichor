@@ -37,7 +37,7 @@ export default place({
       if (player.has("ledger") && world.isIn(player, "far_sidewalk")) {
         const { seen } = world.state
         world.state.took = world.time
-        world.win(seen === 0 ? "Nobody saw you." : `The guard saw you ${seen === 1 ? "once" : `${seen} times`}.`)
+        world.win(seen === 0 ? "Nobody saw you." : "The guard saw you, but he didn't catch you.")
       }
     },
   },

@@ -25,8 +25,8 @@ export default screen({
         </box>
       )}
       <box style={{ flexDirection: "row", gap: 16 }}>
-        {world.stage === "lost" && world.saves.length > 0 && <Button press={() => world.load()}>Go back to the last save</Button>}
-        <Button press={() => world.restart()}>Again</Button>
+        {world.stage === "lost" && world.saves.length > 0 && <Button press={() => world.load()}>Load the last save</Button>}
+        <Button press={() => world.restart()}>Play again</Button>
       </box>
     </box>
   ),

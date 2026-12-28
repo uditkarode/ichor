@@ -25,6 +25,9 @@ const USAGE: str = """
     ichor play game=FOLDER [place=NAME] ...
         Opens a place of a game in a window, with the options of open. Files of the game that change are read again while it
         runs. With serve instead of play there is no window.
+        The picture has the size of the screen, unless there is a size=. How much of that is traced follows the speed of
+        the graphics card, or upscale=, or what the player chose in the settings of the game.
+        Games have light that is steady from frame to frame. light=paths traces whole paths in place of it, as photos do.
     ichor new FOLDER | try | plan | run CODE | brief | help WORD, each with game=FOLDER
         Begin a game, check and test it, ask it something, and read about it. script/README.md tells more.
     ichor make "WORDS" game=FOLDER [size=WxHxD] [name=NAME] [kind=model|material] [from=library|polyhaven|box] [picture=PATH]
@@ -67,7 +70,7 @@ priv fn option(args: [str], name: str) -> Option<str> {
 const STREET: str = "assets/bistro/bistro.gltf"
 
 /// What `open`, `serve` and `mcp` take.
-const OPTIONS: [str; 21] = ["game", "place", "name", "size", "upscale", "textures", "scene", "loose", "props", "people", "focus", "folder", "between", "budget", "dlss5", "sound", "volume", "denoiser", "without", "parent", "run"]
+const OPTIONS: [str; 22] = ["light", "game", "place", "name", "size", "upscale", "textures", "scene", "loose", "props", "people", "focus", "folder", "between", "budget", "dlss5", "sound", "volume", "denoiser", "without", "parent", "run"]
 
 /// What `serve` ends with when another display has the name.
 const TAKEN: u8 = 3
@@ -77,7 +80,7 @@ fn check_options(args: [str]) fails { Refused } {
     for a in args {
         let known = false
         for o in OPTIONS { if a.starts_with("$o=") { known = true } }
-        if !known { fail Refused { why: "\"$a\" is no option. There are ${std.text.join([o.clone() for o in OPTIONS], ", ")}, each with a = behind it" } }
+        if !known { fail Refused { why: "There is no option called \"$a\". You can use these options, each with = and a value after it: ${std.text.join([o.clone() for o in OPTIONS], ", ")}" } }
     }
 }
 
@@ -86,7 +89,7 @@ fn size_of(text: str) -> (u32, u32) fails { Refused } {
     let sides = text.split("x")
     let w = if sides.len() == 2 { std.num.parse_f32(sides[0]) ?? 0.0 } else { 0.0 }
     let h = if sides.len() == 2 { std.num.parse_f32(sides[1]) ?? 0.0 } else { 0.0 }
-    if !(w >= 64.0 && w <= 16384.0 && h >= 64.0 && h <= 16384.0) { fail Refused { why: "size needs a width and a height from 64 to 16384, like size=1920x1080" } }
+    if !(w >= 64.0 && w <= 16384.0 && h >= 64.0 && h <= 16384.0) { fail Refused { why: "size must be a width and a height between 64 and 16384, like size=1920x1080" } }
     (w.to_u32(), h.to_u32())
 }
 
@@ -185,31 +188,34 @@ priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.S
         return 2
     }
     check_options(args[1..])?
-    let (width, height) = size_of(option(args, "size") ?? "1920x1080")?
+    let plays = command == "play"
+    let (width, height) = if option(args, "size") is .Some(x) { size_of(x)? } else if plays { ichor.gpu.Screen.screen_size() ?? (1920u32, 1080u32) } else { (1920u32, 1080u32) }
     // Whoever plays has their saved games apart from those of agents.
     let folders = if option(args, "game") is .Some(folder) {
         let game = std.path.resolve(folder)?
         ichor.game.Folders { engine: std.path.resolve(".")?, game: game.clone(), user: std.path.join(game, if opens { "out/saves" } else { "out/saves_of_agents" }), ahead: ichor.game.clock_ahead() }
     } else { ichor.game.Folders { engine: "", game: "" } }
-    let upscale = number("upscale", option(args, "upscale") ?? wanted_scale(folders))?
-    if upscale < 1.0 || upscale > 3.0 { fail Refused { why: "upscale goes from 1 to 3" } }
+    let upscale = if option(args, "upscale") is .Some(x) { number("upscale", x)? } else { wanted_scale(folders) ?? (if plays { 1.5f32 } else { 2.0 }) }
+    if upscale < 1.0 || upscale > 3.0 { fail Refused { why: "upscale must be between 1 and 3" } }
     let textures = number("textures", option(args, "textures") ?? "2048")?
-    if textures < 16.0 || textures > 16384.0 { fail Refused { why: "textures goes from 16 to 16384" } }
+    if textures < 16.0 || textures > 16384.0 { fail Refused { why: "textures must be between 16 and 16384" } }
     let people = number("people", option(args, "people") ?? "17")?
-    if people < 0.0 || people > 1000.0 { fail Refused { why: "people goes from 0 to 1000" } }
+    if people < 0.0 || people > 1000.0 { fail Refused { why: "people must be between 0 and 1000" } }
     let cleaner = option(args, "denoiser") ?? ""
-    let settings = ichor.render.Settings { width, height, upscale, texture_limit: textures.to_u32(), own_denoiser: cleaner == "own" || cleaner == "learned", learned: cleaner == "learned", oidn: cleaner == "oidn", joined: cleaner == "dlss" }
+    let light = option(args, "light") ?? (if folders.game != "" { "steady" } else { "paths" })
+    if light != "steady" && light != "paths" { fail Refused { why: "light must be steady or paths", example: "ichor play game=games/cafe_night light=steady" } }
+    let settings = ichor.render.Settings { width, height, upscale, texture_limit: textures.to_u32(), own_denoiser: cleaner == "own" || cleaner == "learned", learned: cleaner == "learned", oidn: cleaner == "oidn", joined: cleaner == "dlss", steady: light == "steady" }
     let claimed: Option<std.os.Fd> = if hears { claim(path)? } else { .None }
     defer close_any(move claimed)
     if hears && claimed is .None {
-        let _ = wrong("a display named $name already runs. End it with: ichor do name=$name quit, or choose another name=")
+        let _ = wrong("ichor is already running with the name $name. Close it with: ichor do name=$name quit, or pick another name with name=")
         return TAKEN
     }
     let scene = option(args, "scene") ?? STREET
     // The list names places in the street, so another scene brings its own.
     let list = option(args, "props") ?? (if scene == STREET { "assets/street.txt" } else { "" })
-    if command == "play" && option(args, "game") is .None { fail Refused { why: "play needs the folder of a game, as in ichor play game=games/cafe_night" } }
-    if !std.sys.Fs.exists(scene)? { fail Refused { why: "there is no scene $scene in ${std.path.resolve(".")?}. Start ichor in its own folder, or name that to ichor mcp with folder=" } }
+    if plays && option(args, "game") is .None { fail Refused { why: "Tell ichor which game to play, like this: ichor play game=games/cafe_night" } }
+    if !std.sys.Fs.exists(scene)? { fail Refused { why: "The file $scene is missing in ${std.path.resolve(".")?}. Start ichor from its own folder, or give ichor mcp that folder with folder=" } }
     let without: Set<str> = Set.new()
     for x in (option(args, "without") ?? "").split(",") { without.insert(x.clone()) }
     let dev = ichor.gpu.Gpu.open(without, ichor.vulkan.CACHE)?
@@ -227,7 +233,7 @@ priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.S
     let between = number("between", option(args, "between") ?? "0")?
     s.need_between(between)?
     s.between = between.to_u32()
-    s.budget = number("budget", option(args, "budget") ?? "0")?.to_f64()
+    s.budget = if option(args, "budget") is .Some(x) { number("budget", x)?.to_f64() } else if plays && option(args, "upscale") is .None { PLAYED } else { 0.0 }
     if s.budget > 0.0 { s.r.warm_up(SCALES)? }
     if s.r.no_cleaner is .Some(why) { let _ = wrong("The pictures have more grain: $why") }
     if option(args, "dlss5") is .Some(x) {
@@ -262,6 +268,9 @@ priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.S
     serve(mut s, path, claimed, (option(args, "parent") ?? "0") != "0", window, mut speakers)?
     0
 }
+
+/// Milliseconds that a frame may take the graphics card for whoever plays without a choice of their own: 60 pictures a second, with some room.
+const PLAYED: f64 = 15.0
 
 /// What can move in the Bistro: chairs, tables, signs, trash cans and the scooter, by the names of objects and materials.
 const LOOSE: str = "_Mesh,_mesh,_Paris_Table_cloth_01,_vespa,TrashCan"
@@ -319,5 +328,5 @@ test "sizes and options are checked" {
     assert (size_of("1280x720") ?? (0, 0)) == (1280, 720)
     for bad in ["1280", "x", "1280x", "0x720", "axb"] { assert (size_of(bad) ?? (1, 1)) == (1, 1) }
     let told = try { check_options(["size=640x360", "sise=1"])?; "" } catch { Refused { why, .. } => why }
-    assert told.starts_with("\"sise=1\" is no option")
+    assert told.starts_with("There is no option called \"sise=1\"")
 }

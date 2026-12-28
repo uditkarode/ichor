@@ -8,7 +8,7 @@ export default screen({
     <box style={{ position: "absolute", left: 0, top: 0, width: "100%", height: "100%", backgroundColor: "#00000060", justifyContent: "center", alignItems: "center", gap: 28 }}>
       <text style={{ fontSize: 96, fontFamily: "serif", letterSpacing: 6, color: "#e8dfcc" }}>The Basement</text>
       <text style={{ fontSize: 28, color: "#b8b0a0", textAlign: "center", lineHeight: 1.5 }}>
-        {"The power is out. Find three fuses and get to the stairs.\nYou are not alone. It can't see you, but it hears you run."}
+        {"The power is out, and the stair door won't open. Find the fuses and put them in the fuse box.\nSomething is walking around down here. It can't see you, but it can hear you run."}
       </text>
       <button press={() => { goTo("basement") }} style={{ padding: [16, 48], borderWidth: 2, borderColor: "#e8dfcc", margin: [24, 0] }}>
         <text style={{ fontSize: 32, color: "#e8dfcc" }}>Wake up</text>

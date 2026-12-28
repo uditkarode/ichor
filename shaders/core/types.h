@@ -89,6 +89,9 @@ struct Lamp {
 // `way` is where a lamp with a beam looks, as `pack_lamp_normal` makes it, or 0 for one that shines all around.
 struct LampSpot { packed_float3 at; float radius; float strength; uint way; };
 
+// How large a lamp looks from each side, over its whole surface: the root of this quadratic form of the direction.
+struct LampShape { float xx, yy, zz, xy, xz, yz; };
+
 // `upto` is the share of the lamp's light up to and with this one.
 struct LampPart { uint light; float upto; };
 
@@ -121,7 +124,11 @@ struct LampCell {
     float upto[32];
     // How often a ray looked for the lamp since the last time, and how often it arrived in the upper half.
     uint tried[32];
+    // Whether a ray found a lamp that was crossed out.
+    uint found;
 };
+// A bit for each lamp that no ray from a cell ever found.
+#define HIDDEN_WORDS 64u
 
 // What a frame keeps of a lamp for the next one: where it is, which way it faces and how strong it is, the same for when its last
 // change began, and the frame of that.
@@ -134,8 +141,9 @@ struct LampChange {
     uint lamp, flags, age, pad;
 };
 #define CHANGES_MOST 16u
-// `recent` counts those whose light may still be on its way from surface to surface.
-struct LampChanges { uint count, recent, pad0, pad1; LampChange of[CHANGES_MOST]; };
+// `recent` counts those whose light may still be on its way from surface to surface, and `moving` those that are not where they
+// were in the last frame, or not turned as they were.
+struct LampChanges { uint count, recent, moving, pad; LampChange of[CHANGES_MOST]; };
 
 // What cleans the picture of a frame, in `denoiser`.
 #define DENOISER_METALFX 0u
@@ -288,6 +296,13 @@ struct Cell {
 };
 // `changed` adds up how much of the light of each sample is not as it was, from 0 to 255.
 struct CellSum { uint r, g, b, sr, sg, sb, count, changed; };
+
+// A cell of `core/patches.h`: the light on its surface, over all directions the mean light and three times the mean of light
+// and direction, how open it is to short rays, the normal, and how many rays it averages, with the frames since the last one in
+// the upper half. `taken` counts all of its rays, and
+// `quick` is the luminance of the last few.
+struct Patch { packed_float3 light; float around; packed_float3 way; float open; uint n, count, taken; float quick; };
+struct PatchSum { uint r, g, b, around, x, y, z, open, count; };
 
 #define PATH_NONE 0u
 #define PATH_EXISTS 1u

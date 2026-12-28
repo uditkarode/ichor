@@ -102,7 +102,8 @@ float3 rain_on_picture(FRAME, float3 p) {
 
 // Draws a ball of water of `wide` meters that moves with the speed `v` and is at `p` in the middle of the exposure. It stands
 // for `share` of its kind. `beat` is how often its shape swings in a second, which makes its light rise and fall. `slack` is
-// the share of its distance that it may be behind something, for what is close to a surface.
+// the share of its distance that it may be under the ground, whose height is only known roughly.
+#define SLACK_MOST 0.05f
 void draw_drop(FRAME, float3 p, float3 v, float wide, float share, float beat, float slack, INOUT(uint) rng) {
     float3 here = rain_on_picture(F, p);
     if (min(here.z, dot(p - F.camera_position_before, F.camera_forward_before)) < 0.2f) return;
@@ -138,7 +139,10 @@ void draw_drop(FRAME, float3 p, float3 v, float wide, float share, float beat, f
             int2 at = steep ? int2(j, i) : int2(i, j);
             float2 q = float2(at) + 0.5f - a;
             float s = clamp(dot(q, way), 0.0f, far_), cover = top * sq(saturate(1.0f - dot(q - way * s, q - way * s) / (reach * reach)));
-            if (cover <= 0.0f || F.near / max(tex_read(F.depth, uint2(float2(at) * F.detail)).x, 1e-6f) < here.z * (1.0f - slack)) continue;
+            if (cover <= 0.0f) continue;
+            uint2 there = uint2(float2(at) * F.detail);
+            float under = here.z - F.near / max(tex_read(F.depth, there).x, 1e-6f);
+            if (under > 0.0f && (under > min(here.z * slack, SLACK_MOST) || tex_read(F.normal, there).y < 0.5f)) continue;
             float swing = beat > 0.0f ? 1.0f + 0.6f * sin(TAU * (phase + beat * F.rain_open * s / max(far_, 1.0f))) : 1.0f;
             float3 c = tex_read(F.linear, uint2(at)).rgb * k;
             uint sum = pack_rain(rain_code(mix(c, light * k * swing, cover * hides)) - rain_code(c), random(rng));
@@ -207,7 +211,7 @@ KERNEL(draw_splashes) {
     if (!l.lands || l.age > SPLASH_LASTS || !on_picture(F, float3(l.at.x, 0.0f, l.at.y))) return;
     float3 p = float3(l.at.x, ground_height(F, l.at), l.at.y);
     // What is above the camera hides its upper side.
-    if (p.y > NO_ROOF && p.y < F.camera_position.y && on_picture(F, p)) draw_splash(F, p, l.age, hash1(l.seed));
+    if (p.y > NO_ROOF && p.y < F.camera_position.y && on_picture(F, p) && is_level(F, p)) draw_splash(F, p, l.age, hash1(l.seed));
 }
 
 // Water runs off the edges of what is above the ground, drop by drop. `push.b` as for the splashes.
@@ -229,7 +233,11 @@ KERNEL(draw_drips) {
         float2 u = random2(rng) - 0.5f;
         float3 p = rain_point(F, foot + u * ROOF_STEP, high);
         if (age < fall) draw_drop(F, p - float3(0.0f, 0.5f * GRAVITY * age * age, 0.0f), float3(0.0f, -GRAVITY * age, 0.0f), 0.0045f, 4.0f, 30.0f, 0.0f, rng);
-        else if (age < fall + SPLASH_LASTS) draw_splash(F, float3(p.x, low, p.z), age - fall, rng);
+        else if (age < fall + SPLASH_LASTS) {
+            // Where it lands is known only for places that rain reaches too.
+            float ground = ground_height(F, p.xz);
+            if (ground > NO_ROOF && ground < F.camera_position.y && abs(ground - low) < 0.3f && is_level(F, float3(p.x, ground, p.z))) draw_splash(F, float3(p.x, ground, p.z), age - fall, rng);
+        }
     }
 }
 

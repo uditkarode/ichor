@@ -14,7 +14,7 @@ export default screen({
     <box style={{ width: "100%", height: "100%", backgroundColor: "#05070ac8", justifyContent: "center", alignItems: "center", gap: 36, transition: 0.4, leave: { opacity: 0 } }}>
       <text style={{ fontSize: 72, fontFamily: "serif" }}>Night at the café</text>
       <text style={{ fontSize: 24, color: "#dfe3e8", width: 760, textAlign: "center" }}>
-        Take the ledger out of the safe in the back office, and bring it back across the street. Don't let the guard catch you.
+        Steal the account book from the safe in the café's office. Then bring it back across the street. Don't let the guard catch you.
       </text>
       <box style={{ flexDirection: "row", gap: 44 }}>
         {([["walk", "Walk"], ["look", "Look around"], ["run", "Run"], ["sneak", "Sneak"], ["use", "Use"], ["throw", "Throw"]] as const).map(([action, what]) => (

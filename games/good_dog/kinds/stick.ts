@@ -2,7 +2,7 @@ import { kind } from "ichor"
 
 export default kind({
   model: "stick",
-  label: "the stick",
+  label: "stick",
   body: "loose",
   weight: 0.25,
   carry: "one_hand",

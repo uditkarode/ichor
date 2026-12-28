@@ -25,9 +25,15 @@ export interface Font {
   readonly between: readonly (readonly number[])[]
 }
 type Family = "sans" | "serif" | "mono"
+export const FAMILIES: readonly Family[] = ["sans", "serif", "mono"]
 type Weight = "normal" | "bold"
-/** `large` has the letters of Japanese, Chinese or Korean that a game uses. */
-export type Fonts = Readonly<Record<Family, Readonly<Record<Weight, Font>>>> & { readonly large?: Readonly<Record<Weight, Font>> }
+/** `large` has the letters of Japanese, Chinese or Korean that a game uses, and `own` the fonts that it brings, by their names. */
+export type Fonts = Readonly<Record<Family, Readonly<Record<Weight, Font>>>> & { readonly large?: Readonly<Record<Weight, Font>>; readonly own?: Readonly<Record<string, Readonly<Record<Weight, Font>>>> }
+/** The names that `fontFamily` can have. */
+let families: readonly string[] = FAMILIES
+export function knowFonts(own: readonly string[]): void { families = [...new Set([...FAMILIES, ...own])] }
+/** The font of a look. One of the game that is called sans, serif or mono takes the place of the engine's. */
+const font_of = (l: Look, fonts: Fonts): Font => (fonts.own?.[l.family] ?? fonts[l.family as Family])[l.weight]
 /** A PNG file in assets/, by its name there. The engine counts them in this order. */
 export interface Picture { readonly name: string; readonly width: number; readonly height: number }
 export interface Means {
@@ -71,7 +77,7 @@ interface Props { readonly [name: string]: unknown; readonly style?: JSX.Style; 
 interface Made extends JSX.Element { readonly tag: Tag | "fragment"; readonly key: string | null; readonly props: Props }
 
 const TAKES: Readonly<Record<Tag, readonly string[]>> = {
-  box: ["children"], text: ["children", "subtitles"], image: ["src", "cut", "tint"], button: ["press", "children", "focused"], list: ["children"], bar: ["value"],
+  box: ["children"], text: ["children", "subtitles"], image: ["src", "cut", "tint"], button: ["press", "children", "focused", "first"], list: ["children"], bar: ["value"],
   mark: ["over", "up", "out_of_view", "behind_walls", "children"], arrow: [],
   slider: ["value", "set", "from", "to", "step"], switch: ["on", "set"], choice: ["value", "of", "set", "say"], tabs: ["value", "of", "set", "say"],
   input: ["value", "set", "most", "hint"], grid: ["columns", "children"], slot: ["id", "drop", "press", "children", "focused"],
@@ -89,7 +95,7 @@ const EXAMPLES: Readonly<Record<Tag, string>> = {
   slot: `<slot id="bag.0" drop={from => { move(from, "bag.0") }}>{item && <image src="key.png" />}</slot>`,
 }
 
-type Rule = readonly string[] | "length" | "number" | "share" | "size" | "place" | "inside" | "around" | "color" | "style"
+type Rule = readonly string[] | "family" | "length" | "number" | "share" | "size" | "place" | "inside" | "around" | "color" | "style"
 const ALIGNS = ["stretch", "flex-start", "center", "flex-end"]
 const STYLE: Readonly<Record<keyof JSX.Style, Rule>> = {
   display: ["flex", "none"], flexDirection: ["row", "column"], flexWrap: ["nowrap", "wrap"],
@@ -97,7 +103,7 @@ const STYLE: Readonly<Record<keyof JSX.Style, Rule>> = {
   flex: "length", flexGrow: "length", flexShrink: "length", gap: "length", position: ["relative", "absolute"],
   left: "place", right: "place", top: "place", bottom: "place", width: "size", height: "size", minWidth: "size", minHeight: "size", maxWidth: "size", maxHeight: "size",
   padding: "inside", margin: "around", backgroundColor: "color", borderColor: "color", borderWidth: "length", borderRadius: "length", opacity: "share",
-  color: "color", fontSize: "length", fontWeight: ["normal", "bold"], fontFamily: ["sans", "serif", "mono"], letterSpacing: "number", lineHeight: "length",
+  color: "color", fontSize: "length", fontWeight: ["normal", "bold"], fontFamily: "family", letterSpacing: "number", lineHeight: "length",
   textAlign: ["left", "center", "right"], transition: "length", enter: "style", leave: "style",
 }
 
@@ -118,6 +124,7 @@ function wrong(rule: Rule, v: unknown): string | null {
         ? null : `a number, [top and bottom, left and right], or [top, right, bottom, left]${rule === "inside" ? ", and not below 0" : ""}`
     }
     case "color": return typeof v === "string" && /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v) ? null : `a color such as "#ffcc00", or "#ffcc0080" for half of it`
+    case "family": return families.includes(v as string) ? null : `one of ${families.map(x => `"${x}"`).join(", ")}, and tools/fonts.py makes others for a game`
     case "style": return v !== null && typeof v === "object" ? null : "a style, such as { opacity: 0 }"
     default: return rule.includes(v as string) ? null : `one of ${rule.map(x => `"${x}"`).join(", ")}`
   }
@@ -300,7 +307,7 @@ function equal(a: unknown, b: unknown): boolean {
 
 /** The style of letters, which boxes take over from the one around them. */
 type Color = `#${string}`
-interface Look { readonly color: Color; readonly size: number; readonly weight: Weight; readonly family: Family; readonly spacing: number; readonly line: number | null; readonly align: "left" | "center" | "right" }
+interface Look { readonly color: Color; readonly size: number; readonly weight: Weight; readonly family: string; readonly spacing: number; readonly line: number | null; readonly align: "left" | "center" | "right" }
 const LOOK: Look = { color: "#ffffff", size: 20, weight: "normal", family: "sans", spacing: 0, line: null, align: "left" }
 
 type Four = readonly [top: number, right: number, bottom: number, left: number]
@@ -320,6 +327,8 @@ export interface Box {
   readonly control: Control | null
   /** Whether it shows by its own style that it has the focus. */
   readonly tells: boolean
+  /** Whether the keys begin at it. */
+  readonly first: boolean
   /** A line that shows while the mouse or the focus is on it. */
   readonly tip: string | null
   /** Whether it is gone already and only fades. */
@@ -395,7 +404,7 @@ function new_box(tag: Tag, path: string, parent: Box | null, props: Props, look:
   }
   return {
     tag, path, name: props.name ?? (tag === "slot" ? String(props["id"]) : null), style, look: look_of(style, look), parent, children: [], pad: [p[0] + b, p[1] + b, p[2] + b, p[3] + b], margin: four(style.margin),
-    control: means.dead ? null : control_of(tag, props), tells: props["focused"] !== undefined, tip: means.dead ? null : (props["tip"] as string | undefined) ?? null, dead: means.dead === true,
+    control: means.dead ? null : control_of(tag, props), tells: props["focused"] !== undefined, first: props["first"] === true, tip: means.dead ? null : (props["tip"] as string | undefined) ?? null, dead: means.dead === true,
     value: tag === "bar" ? Math.max(0, Math.min(1, Number(props["value"] ?? 0))) : 0, cut: (props["cut"] as Four | undefined) ?? null, whole: picture >= 0 ? means.pictures[picture]! : { width: 0, height: 0 }, tint: (props["tint"] as string | undefined) ?? null,
     picture, natural: picture >= 0 ? props["cut"] ? [(props["cut"] as Four)[2], (props["cut"] as Four)[3]] : [means.pictures[picture]!.width, means.pictures[picture]!.height] : tag === "bar" ? BAR : tag === "arrow" ? ARROW : NOTHING,
     letters, mark: tag === "mark" ? mark_of(props, means, path) : null, x: 0, y: 0, width: 0, height: 0, sure: false, lines: [], long: 0, scrolled: 0, range: null, tall: new Map(),
@@ -508,7 +517,7 @@ const is_letter = (c: number): boolean => c >= 65 && c <= 90 || c >= 97 && c <= 
 
 /** The font that has a character: that of the look, or another one that does. */
 function font_for(c: number, l: Look, fonts: Fonts): Font {
-  const own = fonts[l.family][l.weight]
+  const own = font_of(l, fonts)
   if (own.widths[c] !== undefined) return own
   for (const f of ["sans", "mono", "serif"] as const) if (fonts[f][l.weight].widths[c] !== undefined) return fonts[f][l.weight]
   if (fonts.large?.[l.weight].widths[c] !== undefined) return fonts.large[l.weight]
@@ -519,7 +528,7 @@ function letters_of(runs: readonly Run[], look: Look, all: Fonts): Letters {
   const codes: number[] = [], steps: number[] = [], fonts: Font[] = [], looks: Look[] = [], ends: boolean[] = []
   const drop = (): void => { codes.pop(); steps.pop(); fonts.pop(); looks.pop() }
   for (const { text, look: l } of runs) {
-    const own = all[l.family][l.weight]
+    const own = font_of(l, all)
     for (const letter of text) {
       let c = letter.codePointAt(0)!
       if (c === 9 || c === 13) c = SPACE
@@ -562,7 +571,7 @@ function letters_of(runs: readonly Run[], look: Look, all: Fonts): Letters {
 
 /** How far a line reaches above and below what its letters stand on. */
 function reach(l: Look, fonts: Fonts): readonly [up: number, down: number] {
-  const f = fonts[l.family][l.weight], up = Math.round(f.up / f.em * l.size), down = Math.round(f.down / f.em * l.size)
+  const f = font_of(l, fonts), up = Math.round(f.up / f.em * l.size), down = Math.round(f.down / f.em * l.size)
   const height = l.line === null ? up + down + Math.round(f.gap / f.em * l.size) : l.line * l.size
   const above = up + Math.floor((height - up - down) / 2)
   return [above, height - above]

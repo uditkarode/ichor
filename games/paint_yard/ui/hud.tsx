@@ -20,7 +20,7 @@ export default screen({
           <box style={{ ...cross, left: -1, top: 5, width: 2, height: 9 }} />
         </box>
         <box style={{ position: "absolute", left: 36, bottom: 34, backgroundColor: INK, borderRadius: 10, padding: [14, 20], gap: 10 }}>
-          <text style={{ fontSize: 18, color: PAPER }}>Paint on you</text>
+          <text style={{ fontSize: 18, color: PAPER }}>Hits on you</text>
           <box style={{ flexDirection: "row", gap: 7 }}>
             {Array.from({ length: MOST_HITS }, (_, i) => <box key={`${i}`} style={{ width: 24, height: 24, borderRadius: 12, backgroundColor: i < s.hits ? ORANGE : "#ffffff26" }} />)}
           </box>
@@ -32,7 +32,7 @@ export default screen({
           </box>
         </box>
         <box style={{ position: "absolute", right: 36, bottom: 34, backgroundColor: INK, borderRadius: 10, padding: [14, 20], gap: 10 }}>
-          <text style={{ fontSize: 18, color: PAPER }}>Balls</text>
+          <text style={{ fontSize: 18, color: PAPER }}>Paintballs</text>
           <text style={{ fontSize: 24, fontFamily: "mono", fontWeight: "bold", color: s.balls > 5 ? PAPER : ORANGE }}>{`${s.balls} / ${BALLS}`}</text>
         </box>
         <box style={{ position: "absolute", top: 30, left: 0, right: 0, alignItems: "center", gap: 6 }}>
@@ -41,7 +41,7 @@ export default screen({
         </box>
         {coming && (
           <box style={{ position: "absolute", top: "28%", left: 0, right: 0, alignItems: "center" }}>
-            <text style={{ fontSize: 58, fontFamily: "serif", color: PAPER }}>{s.wave >= WAVES.length ? "The yard is yours" : `Wave ${s.wave + 1}`}</text>
+            <text style={{ fontSize: 58, fontFamily: "serif", color: PAPER }}>{s.wave >= WAVES.length ? "You defended the yard" : `Wave ${s.wave + 1}`}</text>
           </box>
         )}
       </>

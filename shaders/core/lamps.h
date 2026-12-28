@@ -11,11 +11,20 @@ SHARED_CONST int3 LAMP_SIDES = int3(32, 16, 32);
 // The least chance of a lamp whose light never arrived, beside that of one whose light always does.
 #define LAMP_HIDDEN 0.08f
 
-// In the sun lamps hardly count.
-bool lamps_matter(FRAME) { return F.state[0].exposure >= 0.1f; }
+// In the sun lamps hardly count. Paths find them there by chance.
+bool lamps_matter(FRAME) { return F.state[0].exposure >= (F.steady_light != 0u ? 0.01f : 0.1f); }
 
 uint lamp_place(int3 c) { return uint(c.x & 0x7ff) | (uint(c.y & 0x1ff) << 11) | (uint(c.z & 0x7ff) << 20) | 0x80000000u; }
 int3 lamp_corner(FRAME, float size) { return int3(floor(F.camera_position / size)) - LAMP_SIDES / 2; }
+
+// The cell of one level that a point is in, or NO_HIT.
+uint lamp_cell_of(FRAME, float3 p, float3 u, uint level) {
+    float size = LAMP_CELL * float(1u << level);
+    int3 c = int3(floor(p / size + u - 0.5f)), corner = lamp_corner(F, size);
+    if (any(c < corner) || any(c >= corner + LAMP_SIDES)) return NO_HIT;
+    uint at = ((level * 16u + uint(c.y & 15)) * 32u + uint(c.z & 31)) * 32u + uint(c.x & 31);
+    return F.lamp_cells[at].place == lamp_place(c) ? at : NO_HIT;
+}
 
 // The cell that a point is in, or NO_HIT. `u` moves the point by up to half a cell, which blends neighbors.
 uint lamp_cell(FRAME, float3 p, float3 u) {

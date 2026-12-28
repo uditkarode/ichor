@@ -28,3 +28,4 @@
 #include "core/weather.h"
 #include "core/skin.h"
 #include "core/reuse.h"
+#include "core/patches.h"

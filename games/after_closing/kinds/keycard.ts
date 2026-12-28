@@ -8,7 +8,7 @@ export default kind({
     use({ self, by }) {
       by.give(self)
       self.sound("click", { loud: 0.5 })
-      by.hint("The keycard. Now to the vault, north of the main hall.")
+      by.hint("You have the keycard. Go to the vault, north of the main hall.")
     },
   },
 })

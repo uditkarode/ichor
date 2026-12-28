@@ -22,7 +22,7 @@ export default screen({
             <text style={{ fontSize: 44, fontFamily: "mono", color: "#79e08c", letterSpacing: 14 }}>{world.state.typed.padEnd(4, "-")}</text>
           </box>
           <text style={{ fontSize: 20, textAlign: "center", color: tries < 3 ? "#ff8f80" : "#b9c0c9" }}>
-            {tries === 3 ? "4 digits" : `Wrong code. ${tries === 1 ? "1 try" : `${tries} tries`} left`}
+            {tries === 3 ? "Type the code" : `Wrong code. Tries left: ${tries}`}
           </text>
           {ROWS.map(row => (
             <box key={row.join()} style={{ flexDirection: "row", gap: 12 }}>

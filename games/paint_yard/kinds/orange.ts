@@ -13,7 +13,7 @@ export default kind({
       if (other?.is_player) {
         s.hits += 1
         s.stained = world.time
-        if (s.hits >= MOST_HITS) world.lose(`You held out for ${s.wave - 1} of the waves`)
+        if (s.hits >= MOST_HITS) world.lose("You were hit too many times.")
       } else if (other?.kind !== "painter") world.spawn("orange_splat", { at, up: normal, seconds: 30 })
       drops(world, at, normal, "orange_drop", 3)
       self.sound("splash", { loud: 0.4 })

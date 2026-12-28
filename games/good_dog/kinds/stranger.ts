@@ -10,7 +10,7 @@ export default character({
     hear({ self, sound }) {
       if (sound.name !== "bark" || !sound.by || self.scared || self.distance(sound.by) > 10) return
       self.scared = true
-      self.say("Easy, easy! I'm leaving.")
+      self.say("Okay, okay! I'm leaving.")
       self.goTo("street", { run: true })
     },
     done({ self, task }) { if (task === "goTo" && !self.scared) self.lookAround(6) },

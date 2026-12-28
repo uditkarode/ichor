@@ -29,6 +29,8 @@ priv fn WinPane.about(p: WinPane) -> WinAbout needs { Win, std.Unsafe } {
 }
 
 pub layer WinWindow: ichor.gpu.Screen needs { Sys, Call, Win, std.Unsafe } {
+    fn screen_size() -> Option<(u32, u32)> { .None }
+
     fn open_window(dev: ichor.gpu.Device, title: str, desc: ichor.gpu.WindowDesc) -> ichor.gpu.Window fails { ichor.gpu.GpuError } {
         let s: State = load(dev.raw)
         if !s.has.window { fail ichor.gpu.GpuError { what: "the graphics driver cannot show pictures in a window" } }

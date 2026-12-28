@@ -279,7 +279,7 @@ KERNEL_HOLES(primary) {
     // Two in alpha marks a lamp.
     tex_write(F.shine_out, px, float4(lamp, max3(lamp) > 0.0f ? 2.0f : 0.0f));
     if (max3(lamp) > 0.0f) tex_write(F.shine_motion_out, px, float4(before - now, 0.0f, 0.0f));
-    if (found && !solid && paths_are_due(F, px, x, before - now)) list_add(F, LIST_PATHS, at);
+    if (found && !solid && F.steady_light == 0u && paths_are_due(F, px, x, before - now)) list_add(F, LIST_PATHS, at);
     tex_write(F.base_out, px, float4(base, 1.0f));
     tex_write(F.depth_out, px, float4(depth));
     tex_write(F.motion_out, px, float4(before - now, 0.0f, 0.0f));

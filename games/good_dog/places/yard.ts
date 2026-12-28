@@ -23,5 +23,5 @@ export default place({
   },
   start: { at: [0, 0, 4], facing: "north" },
   goal: ({ world }) => world.state.brought >= 3,
-  on: { start({ player }) { player.hint("Take the stick and throw it") } },
+  on: { start({ player }) { player.hint("Pick up the stick and throw it for your dog Rex") } },
 })

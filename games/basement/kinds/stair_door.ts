@@ -10,7 +10,7 @@ export default kind({
     use({ self, by, world }) {
       if (!world.state.power) {
         self.sound("lock", { loud: 0.3 })
-        return by.hint("The lock is electric. It has no power.")
+        return by.hint("The door won't open without power.")
       }
       self.open = true
       self.sound("door")

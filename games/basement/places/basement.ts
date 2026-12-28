@@ -63,6 +63,6 @@ export default place({
   start: { at: "cell.east", facing: "lantern" },
   goal: ({ player, world }) => world.state.power && world.isIn(player, "stairs"),
   on: {
-    start({ player }) { player.hint("A lantern still burns. Take it.") },
+    start({ player }) { player.hint("Take the lantern.") },
   },
 })

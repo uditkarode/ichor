@@ -9,7 +9,7 @@ export default kind({
     use({ self, by, world }) {
       world.state.portrait = true
       self.sound("wood", { loud: 0.15 })
-      by.hint("The small portrait.")
+      by.hint("You took the small portrait.")
       self.remove()
     },
   },

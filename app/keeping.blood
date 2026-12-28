@@ -29,6 +29,8 @@ pub struct Keeping {
     priv waits: Option<str> = .None
     pictured: Vec<str> = []
     priv filled: bool = false
+    /// What is chosen for the traced size.
+    priv upscaling: str = ""
 }
 
 priv const FILE: str = "settings.json"
@@ -39,10 +41,14 @@ priv fn settings_of(f: ichor.game.Folders) -> str needs { std.sys.Fs } {
     if (try std.json.Value.parse(text)).ok() is .Some(_) { text } else { "null" }
 }
 
-/// The scale for the quality that someone chose, for a game that opens. Less than 2 needs more memory from the beginning.
-fn wanted_scale(f: ichor.game.Folders) -> str needs { std.sys.Fs } {
-    let .Some(v) = (try std.json.Value.parse(settings_of(f))).ok() else { return "2" }
-    if text_in(v, "quality") == "high" { "1.5" } else { "2" }
+/// How many times wider the picture is than what is traced, for each choice in the settings. They are those of DLSS.
+priv fn scale_of(choice: str) -> Option<f32> {
+    match choice { "native" => .Some(1.0f32), "quality" => .Some(1.5), "balanced" => .Some(1.7241), "performance" => .Some(2.0), "ultra_performance" => .Some(3.0), _ => .None }
+}
+/// What someone chose of these, for a game that opens.
+fn wanted_scale(f: ichor.game.Folders) -> Option<f32> needs { std.sys.Fs } {
+    let .Some(v) = (try std.json.Value.parse(settings_of(f))).ok() else { return .None }
+    scale_of(text_in(v, "upscaling"))
 }
 
 priv fn text_in(v: std.json.Value, name: str) -> str { if v.get_view(name) is .Some(x) { x.as_str() ?? "" } else { "" } }
@@ -52,8 +58,8 @@ priv fn yes_in(v: std.json.Value, name: str) -> bool { if v.get_view(name) is .S
 fn Keeping.read(f: ichor.game.Folders, scale: f32) -> Keeping needs { std.sys.Fs } fails { std.sys.IoError } { Keeping { settings: settings_of(f), scale } }
 
 /// What the scripts get about whoever plays.
-fn Keeping.person(k: Keeping, f: ichor.game.Folders) -> str needs { std.sys.Fs } {
-    "{\"settings\":${k.settings},\"saves\":${std.json.encode(ichor.game.saved_games(f) ?? [])}}"
+fn Keeping.person(k: Keeping, f: ichor.game.Folders, upscaler: str) -> str needs { std.sys.Fs } {
+    "{\"upscaler\":\"$upscaler\",\"settings\":${k.settings},\"saves\":${std.json.encode(ichor.game.saved_games(f) ?? [])}}"
 }
 
 /// What a key counts as for the game: another one, or an empty text for none.
@@ -123,7 +129,12 @@ priv fn Session.take_settings(mut s: Session, text: str) needs { std.sys.Fs } fa
     s.hearing.mixer.groups = ichor.sound.Groups { music: k.music * k.music, speech: k.speech * k.speech, effects: k.effects * k.effects }
     k.counts = []
     if v.get_view("counts") is .Some(c) { if c is .Object { keys, values } { for i in 0..keys.len() { k.counts.push((keys[i].clone(), values[i].as_str() ?? "")) } } }
-    s.upscale = std.f32.max(match text_in(v, "quality") { "low" => 3.0f32, "medium" => 2.0, "high" => 1.5, _ => k.scale }, s.r.finest)
+    let choice = text_in(v, "upscaling")
+    if choice != k.upscaling {
+        k.upscaling = choice.clone()
+        s.fixed = scale_of(choice) is .Some(_)
+        s.upscale = scale_of(choice) ?? k.scale
+    }
     let full = yes_in(v, "full_screen")
     if full != k.filled {
         k.filled = full

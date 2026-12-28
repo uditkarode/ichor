@@ -13,7 +13,7 @@ export default test({
     bot.goTo("bar.west")
     world.lose("Caught.")
     bot.waitUntil(() => world.stage === "lost", "the game is lost")
-    bot.click("Go back to the last save")
+    bot.click("Load the last save")
     expect(world.stage === "play" && player.has("key") && world.time < time, "the player has the key again")
   },
 })

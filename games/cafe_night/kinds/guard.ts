@@ -13,10 +13,10 @@ export default character({
       self.alarmed = sound.name === "beep"
       if (sound.name === "beep") {
         self.mood = "curious"
-        self.say("The safe!")
+        self.say("Someone is at the safe!")
         return self.send("check_office")
       }
-      if (self.mood === "calm") self.say(sound.name === "whistle" ? "Who's whistling there?" : "What was that?")
+      if (self.mood === "calm") self.say(sound.name === "whistle" ? "Who is whistling?" : "What was that?")
       self.mood = "curious"
       self.goTo(sound.at)
     },
@@ -41,7 +41,7 @@ export default character({
       if (task === "goTo") { self.lookAround(5); self.after(5, "calm_down") }
     },
     stuck({ self }) { self.lookAround(3); self.after(3, "calm_down") },
-    touch({ self, by, world }) { if (by.is_player && self.mood !== "calm") world.lose("The guard has you.") },
+    touch({ self, by, world }) { if (by.is_player && self.mood !== "calm") world.lose("The guard caught you.") },
   },
   events: {
     // The door may be shut, so he runs up to it and opens it first.
@@ -55,7 +55,7 @@ export default character({
       if (self.mood !== "curious" || self.task === "goTo" || self.task === "use") return
       self.mood = "calm"
       self.alarmed = false
-      self.say("Must have been the wind.")
+      self.say("It was probably just the wind.")
       self.patrol()
     },
   },

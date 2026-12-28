@@ -29,6 +29,39 @@ KERNEL_LINE(build_lights) {
     F.lights[at] = l;
 }
 
+// Triangles that say enough about the shape of a lamp.
+#define SHAPE_TAKES 48u
+
+// Exact for flat lamps, and for round ones after the last step. A closed lamp shows half of its surface at once.
+LampShape shape_of_lamp(FRAME, Lamp l, OUT(float3) middle) {
+    float3 squares = float3(0.0f), mixed = float3(0.0f);
+    middle = float3(0.0f);
+    float area = 0.0f;
+    uint step_ = (l.parts + SHAPE_TAKES - 1u) / SHAPE_TAKES;
+    for (uint i = 0u; i < l.parts; i += max(step_, 1u)) {
+        Light a = F.lights[F.lamp_parts[l.first_part + i].light];
+        float3 n = normalize(light_normal(a));
+        squares += n * n * a.area;
+        mixed += float3(n.x * n.y, n.x * n.z, n.y * n.z) * a.area;
+        middle += (float3(a.p) + (float3(a.e1) + float3(a.e2)) * (1.0f / 3.0f)) * a.area;
+        area += a.area;
+    }
+    float k = 1.0f / max(area, 1e-20f);
+    middle *= k;
+    float3 d = squares * k, m = mixed * k;
+    // From 0 for a flat lamp to 1 for a round one.
+    float round_ = saturate(27.0f * (d.x * (d.y * d.z - m.z * m.z) - m.x * (m.x * d.z - m.z * m.y) + m.y * (m.x * m.z - d.y * m.y)));
+    float size = sq(l.closed != 0u ? 0.5f : 1.0f) * mix(1.0f, 0.75f, round_);
+    LampShape s;
+    s.xx = d.x * size;
+    s.yy = d.y * size;
+    s.zz = d.z * size;
+    s.xy = m.x * size * 2.0f;
+    s.xz = m.y * size * 2.0f;
+    s.yz = m.z * size * 2.0f;
+    return s;
+}
+
 // Writes down where each lamp is now and how strong it is.
 KERNEL_LINE(place_lamps) {
     Lamp l = F.lamps[px.x];
@@ -37,8 +70,41 @@ KERNEL_LINE(place_lamps) {
     s.radius = l.radius;
     s.strength = l.power * luminance(lamp_power(F, l.flags));
     s.way = (l.flags & MATERIAL_BEAM) != 0u ? pack_lamp_normal(normalize(light_normal(F.lights[l.light])), l.flags) : 0u;
+    if (F.steady_light != 0u) {
+        // This middle also turns with the lamp.
+        float3 middle;
+        F.lamp_shapes[px.x] = shape_of_lamp(F, l, middle);
+        s.at = middle;
+    }
     F.lamp_spots[px.x] = s;
 }
+
+// The end of a ray from `p` to the point `to` further on, on a lamp. The far side of a closed one is seen through its near side.
+float3 near_side(FRAME, float3 p, uint lamp, float3 to) {
+    if (F.lamps[lamp].closed == 0u) return to;
+    float3 dir = normalize(to);
+    float behind = dot(to + p - float3(F.lamp_spots[lamp].at), dir);
+    return behind > 0.0f ? to - dir * (2.0f * behind) : to;
+}
+// Tries whether some point of a cell has light of a lamp, with up to `rays` rays between any points of the two.
+bool lamp_reaches(FRAME, float3 corner, float size, uint lamp, uint rays, INOUT(uint) rng) {
+    for (uint i = 0u; i < rays; i++) {
+        float3 p = corner + float3(random2(rng), random(rng)) * size;
+        Light a = F.lights[part_of_lamp(F, F.lamps[lamp], random(rng))];
+        float3 to = near_side(F, p, lamp, light_point(a, random2(rng)) - p);
+        float far_ = length(to);
+        if (trace_open(F, p, to / max(far_, 1e-6f), lamp_reach(far_))) return true;
+    }
+    return false;
+}
+
+// About how much light of a lamp comes to a cell around `p`.
+float lamp_near(LampSpot l, float3 p, float size) { return l.strength / (dot(float3(l.at) - p, float3(l.at) - p) + sq(0.5f * size + l.radius)); }
+
+// Rays that make it worth to weigh the lamps of a cell again.
+#define LAMP_TRIES 48u
+// Rays from a new cell to each lamp. `trace_lamps` goes on to try the hidden ones, from the surfaces themselves.
+#define LAMP_TESTS 16u
 
 // Finds the lamps that matter to a cell, `push.a` cells further on in the grid. What rays found out stays with a cell for as
 // long as it is around the camera, unless `push.b` says to begin anew.
@@ -49,6 +115,29 @@ KERNEL_LINE(weigh_lamps) {
     int3 corner = lamp_corner(F, size), way = int3(int(at & 31u), int((at >> 10) & 15u), int((at >> 5) & 31u)) - corner;
     int3 c = corner + ((way % LAMP_SIDES) + LAMP_SIDES) % LAMP_SIDES;
     float3 p = (float3(c) + 0.5f) * size;
+    bool known = push.b == 0u && F.lamp_cells[at].place == lamp_place(c);
+    uint rng = random_seed(px, F.frame, 34u);
+    bool steady = F.steady_light != 0u;
+    if (known && steady) {
+        // Only cells that rays found out more about, in turns.
+        if (((at + F.frame) & 3u) != 0u) return;
+        uint tries = 0u;
+        for (uint i = 0u; i < LAMPS_KEPT; i++) tries += F.lamp_cells[at].tried[i] & 0xffffu;
+        if (F.lamp_cells[at].found == 0u && tries < (lamps_changed(F) ? 1u : LAMP_TRIES)) return;
+    }
+    if (!known) {
+        // A cell begins with what the larger one around it found out, or with what a few rays find.
+        uint around = !steady && level + 1u < LAMP_LEVELS && push.b == 0u ? lamp_cell_of(F, p, float3(0.5f), level + 1u) : NO_HIT;
+        for (uint i = 0u; i < HIDDEN_WORDS; i++) F.lamps_hidden[at * HIDDEN_WORDS + i] = around == NO_HIT ? 0u : F.lamps_hidden[around * HIDDEN_WORDS + i];
+        if (steady) {
+            float whole = 0.0f;
+            for (uint i = 0u; i < F.lamps_near; i++) whole += lamp_near(F.lamp_spots[i], p, size);
+            for (uint i = 0u; i < F.lamps_near; i++) {
+                if (lamp_near(F.lamp_spots[i], p, size) < 0.001f * whole) continue;
+                if (!lamp_reaches(F, float3(c) * size, size, i, LAMP_TESTS, rng)) F.lamps_hidden[at * HIDDEN_WORDS + i / 32u] |= 1u << (i & 31u);
+            }
+        }
+    }
 
     uint lamps[LAMPS_KEPT];
     float weights[LAMPS_KEPT];
@@ -56,6 +145,14 @@ KERNEL_LINE(weigh_lamps) {
     // `low` is the weight of `least`.
     float others = 0.0f, low = 1e30f;
     for (uint i = 0u; i < F.lamps_near; i++) {
+        if ((F.lamps_hidden[at * HIDDEN_WORDS + i / 32u] >> (i & 31u) & 1u) != 0u) {
+            bool moved = F.frame - F.lamps_watched[i].since < CHANGE_KNOWN;
+            if (!moved && (steady || random(rng) > 0.001f)) {
+                if (!steady) others += 0.01f * lamp_near(F.lamp_spots[i], p, size);
+                continue;
+            }
+            F.lamps_hidden[at * HIDDEN_WORDS + i / 32u] &= ~(1u << (i & 31u));
+        }
         LampSpot l = F.lamp_spots[i];
         float3 d = float3(l.at) - p;
         float d2 = dot(d, d), w = l.strength / (d2 + sq(0.5f * size + l.radius));
@@ -81,8 +178,7 @@ KERNEL_LINE(weigh_lamps) {
     }
 
     // A dozen new tries count as much as all that was known of a lamp before.
-    bool known = push.b == 0u && F.lamp_cells[at].place == lamp_place(c);
-    float seen[LAMPS_KEPT], total = 0.0f;
+    float seen[LAMPS_KEPT], open_[LAMPS_KEPT], total = 0.0f;
     for (uint k = 0u; k < kept; k++) {
         seen[k] = 1.0f;
         if (known) {
@@ -95,8 +191,27 @@ KERNEL_LINE(weigh_lamps) {
                 break;
             }
         }
+        bool moves = F.lamp_spots[lamps[k]].way != 0u || F.frame - F.lamps_watched[lamps[k]].since < CHANGE_KNOWN;
+        if (seen[k] < 0.002f && !moves) F.lamps_hidden[at * HIDDEN_WORDS + lamps[k] / 32u] |= 1u << (lamps[k] & 31u);
+        open_[k] = weights[k];
         weights[k] *= max(seen[k], LAMP_HIDDEN);
         total += weights[k];
+    }
+    if (steady) {
+        // Pixels go through all of these, so the ones that nobody would miss are left out.
+        uint stay = 0u;
+        float least_ = 0.002f * total;
+        total = 0.0f;
+        for (uint k = 0u; k < kept; k++) {
+            // By the light without anything in the way, which stays the same.
+            if (open_[k] < least_) continue;
+            lamps[stay] = lamps[k];
+            seen[stay] = seen[k];
+            weights[stay] = weights[k];
+            total += weights[k];
+            stay++;
+        }
+        kept = stay;
     }
     others *= LAMP_UNKNOWN;
     float rest = kept == 0u ? 1.0f : others > 0.0f ? clamp(others / (others + total), 0.05f, 0.5f) : 0.0f, sum = 0.0f;
@@ -107,5 +222,6 @@ KERNEL_LINE(weigh_lamps) {
         F.lamp_cells[at].tried[k] = 0u;
     }
     F.lamp_cells[at].rest = rest;
+    F.lamp_cells[at].found = 0u;
     F.lamp_cells[at].place = lamp_place(c);
 }

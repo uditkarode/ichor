@@ -6,7 +6,7 @@ export default character({
   notices: ["stranger"],
   sight: { far: 9, wide: 200 },
   state: { doing: "heel" },
-  hint: ({ self }) => (self.doing === "heel" ? "Sit" : self.doing === "sit" ? "Come" : null),
+  hint: ({ self }) => (self.doing === "heel" ? "Tell Rex to sit" : self.doing === "sit" ? "Call Rex" : null),
   on: {
     start({ self }) { self.send("heel") },
     use({ self }) {

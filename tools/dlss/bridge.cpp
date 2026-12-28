@@ -109,6 +109,13 @@ SHOWN void ichor_dlss_close(void) {
     NVSDK_NGX_VULKAN_Shutdown1(card);
 }
 
+// The SDK keeps the memory of a feature that is gone, unless it is told not to.
+static NVSDK_NGX_Result parameters(NVSDK_NGX_Parameter **out) {
+    NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_AllocateParameters(out);
+    if (!NVSDK_NGX_FAILED(r)) NVSDK_NGX_Parameter_SetI(*out, NVSDK_NGX_Parameter_FreeMemOnReleaseFeature, 1);
+    return r;
+}
+
 typedef struct { NVSDK_NGX_Parameter *with; NVSDK_NGX_Handle *feature; } Reconstruction;
 
 // The nearest of NVIDIA's modes for a ratio of output to input.
@@ -122,7 +129,7 @@ static NVSDK_NGX_PerfQuality_Value mode_of(float ratio) {
 
 SHOWN int ichor_rr_new(VkCommandBuffer commands, unsigned width, unsigned height, unsigned out_width, unsigned out_height, Reconstruction **out) {
     Reconstruction *o = (Reconstruction *)calloc(1, sizeof *o);
-    NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_AllocateParameters(&o->with);
+    NVSDK_NGX_Result r = parameters(&o->with);
     if (NVSDK_NGX_FAILED(r)) { free(o); return (int)r; }
     NVSDK_NGX_DLSSD_Create_Params p = {};
     p.InDenoiseMode = NVSDK_NGX_DLSS_Denoise_Mode_DLUnified;
@@ -189,7 +196,7 @@ SHOWN int ichor_sr_can(void) {
 
 SHOWN int ichor_sr_new(VkCommandBuffer commands, unsigned width, unsigned height, unsigned out_width, unsigned out_height, Reconstruction **out) {
     Reconstruction *o = (Reconstruction *)calloc(1, sizeof *o);
-    NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_AllocateParameters(&o->with);
+    NVSDK_NGX_Result r = parameters(&o->with);
     if (NVSDK_NGX_FAILED(r)) { free(o); return (int)r; }
     NVSDK_NGX_DLSS_Create_Params p = {};
     p.Feature = { width, height, out_width, out_height, mode_of((float)out_width / (float)width) };
@@ -241,7 +248,7 @@ typedef struct { NVSDK_NGX_Parameter *with; NVSDK_NGX_Handle *feature; } Generat
 
 SHOWN int ichor_fg_new(VkCommandBuffer commands, unsigned width, unsigned height, unsigned in_width, unsigned in_height, unsigned format, Generation **out) {
     Generation *o = (Generation *)calloc(1, sizeof *o);
-    NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_AllocateParameters(&o->with);
+    NVSDK_NGX_Result r = parameters(&o->with);
     if (NVSDK_NGX_FAILED(r)) { free(o); return (int)r; }
     NVSDK_NGX_DLSSG_Create_Params p = { width, height, format, in_width, in_height, false };
     r = NGX_VK_CREATE_DLSSG(commands, 1, 1, &o->feature, o->with, &p);

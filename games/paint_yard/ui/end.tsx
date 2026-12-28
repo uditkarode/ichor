@@ -7,10 +7,10 @@ export default screen({
   show: ({ world }) => world.stage !== "play",
   view: ({ world }) => {
     const s = world.state
-    const lines = [["Points", `${s.points}`], ["Marked", `${s.good}`], ["Shots", `${s.shots}`]]
+    const lines = [["Points", `${s.points}`], ["Targets hit", `${s.good}`], ["Shots", `${s.shots}`]]
     return (
       <box style={{ width: "100%", height: "100%", justifyContent: "center", alignItems: "center", backgroundColor: "#10141cb8", gap: 30 }}>
-        <text style={{ fontSize: 72, fontFamily: "serif", color: PAPER }}>{world.stage === "won" ? "The yard is yours" : "You are out"}</text>
+        <text style={{ fontSize: 72, fontFamily: "serif", color: PAPER }}>{world.stage === "won" ? "You won" : "You are out"}</text>
         {world.ending !== "" && <text style={{ fontSize: 24, color: PAPER }}>{world.ending}</text>}
         <box style={{ flexDirection: "row", gap: 56 }}>
           {lines.map(([what, count]) => (

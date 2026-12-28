@@ -143,7 +143,7 @@ priv fn choose(mut d: Desk, get: u64, instance: u64) -> u64 needs { Sys, Call, s
             best_rank = rank
         }
     }
-    if best == 0 { fail ichor.gpu.GpuError { what: "there is no graphics card with ray queries", found: std.text.join(seen, ", ") } }
+    if best == 0 { fail ichor.gpu.GpuError { what: "no graphics card with ray tracing was found", found: std.text.join(seen, ", ") } }
     best
 }
 

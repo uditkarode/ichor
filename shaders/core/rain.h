@@ -17,11 +17,27 @@ float3 rain_point(FRAME, float2 foot, float height) {
 }
 int2 roof_texel(float2 foot) { return int2(floor(foot / ROOF_STEP)); }
 float roof_height(FRAME, float2 foot) { return tex_read(F.roofs, uint2(roof_texel(foot) & (ROOF_SIDE - 1))).x; }
-// How high the first thing is that rain meets above `at`, which is near the height zero.
+// How high the ground is at `at`, which is near the height zero, or `NO_ROOF` where rain doesn't reach it. Rain falls at a slant, so
+// it meets something else on its way to places behind a wall or under a roof.
+#define ROOF_ROUGH 0.12f
 float ground_height(FRAME, float2 at) {
-    float height = 0.0f;
-    for (int i = 0; i < 2; i++) height = roof_height(F, rain_foot(F, float3(at.x, height, at.y)));
-    return height;
+    float height = 0.0f, met = 0.0f;
+    for (int i = 0; i < 4; i++) {
+        met = roof_height(F, rain_foot(F, float3(at.x, height, at.y)));
+        if (abs(met - height) < ROOF_ROUGH) return met;
+        height = met;
+    }
+    return NO_ROOF;
+}
+
+// Whether the ground at `p` is about level. At the feet of walls and on their outer sides, rain is on them.
+bool is_level(FRAME, float3 p) {
+    float2 foot = rain_foot(F, p);
+    for (int i = 0; i < 4; i++) {
+        float step_ = (i & 1) != 0 ? ROOF_STEP : -ROOF_STEP;
+        if (abs(roof_height(F, foot + (i < 2 ? float2(step_, 0.0f) : float2(0.0f, step_))) - p.y) > ROOF_ROUGH) return false;
+    }
+    return true;
 }
 
 // The light that rain sends to the camera, over its pictures' two directions and the logarithm of the depth.

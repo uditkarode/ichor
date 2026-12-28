@@ -8,7 +8,7 @@ export default kind({
     use({ self, by, world }) {
       world.state.read = true
       self.sound("paper")
-      by.hint("I left the lantern on the west shore of the lake. Bring it home before it is dark. Grandma")
+      by.hint("I left my lantern on the west side of the lake. Please bring it back to the cabin before it gets dark. Love, Grandma")
     },
   },
 })

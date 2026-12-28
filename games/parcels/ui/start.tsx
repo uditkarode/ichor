@@ -11,7 +11,7 @@ export default screen({
         <text style={{ fontSize: 88, fontFamily: "serif" }}>Parcels</text>
         <box style={{ width: 90, height: 4, backgroundColor: RED, borderRadius: 2 }} />
         <text style={{ fontSize: 27, textAlign: "center", lineHeight: 1.45 }}>
-          {"Colette, Marcel and Yuna each wait for a parcel.\nBring them the one with their name on it.\nYou have 3 minutes."}
+          {"Colette, Marcel and Yuna are waiting for their parcels.\nTake each parcel from the bench to the person whose name is on it.\nDeliver them all before the time runs out."}
         </text>
         <box style={{ flexDirection: "row", gap: 40, padding: [8, 0] }}>
           {KEYS.map(([key, what]) => (

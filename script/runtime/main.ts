@@ -69,7 +69,7 @@ let arrival: Arrival | null = null
 let coming: Kept | null = null
 let filled = ""
 /** Whoever plays: their settings and their saved games. A test has none. */
-interface Person { settings: Partial<Settings> | null; saves: Row[] }
+interface Person { upscaler?: string; settings: Partial<Settings> | null; saves: Row[] }
 /** Whether the mouse was free in the last frame. */
 let free = false
 let loadProblems: Told[] = []
@@ -352,6 +352,8 @@ const calls: Record<string, (text: string) => unknown> = {
     if (free) {
       // The keys belong to a text that someone types, and to the pause screen.
       const menu = w.s.screens.menu !== null
+      // A key that leaves a screen is for that screen alone.
+      if (w.s.screens.paused) i.use = i.throw = i.jump = false
       if (screens!.types() || menu) i.keys = []
       if (screens!.handle(w, { ...i, click, keys: menu ? pressed : over ? [] : pressed.filter(k => !taken.includes(k)) })) i.click = false
       i.pointer = screens!.mouse
@@ -491,7 +493,7 @@ const calls: Record<string, (text: string) => unknown> = {
   engine_mark(key: string) {
     if (key && Object.values(ownKeys(game().files)).some(all => all.includes(key))) return undefined
     const told = now(-1)
-    if (key) screens!.note("Marked. Now tell your agent what is wrong.")
+    if (key) screens!.note("Marked. Now tell your agent what went wrong.")
     return told
   },
 
@@ -733,7 +735,7 @@ const modelMade = (def: ModelDef | undefined, name: string, size: [number, numbe
  */
 function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, person: Person | null = null): World {
   const { files } = game()
-  useSettings(files, person?.settings ?? null, person !== null)
+  useSettings(files, person?.settings ?? null, person !== null, person?.upscaler)
   useSaves(person?.saves ?? null)
   const s = fresh(seed), from = kept?.state ?? (keep && revived(keep))
   if (from) carryOver(from, s, kept)
