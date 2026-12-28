@@ -1,0 +1,25 @@
+namespace ichor.people
+
+/// Someone who stands and aims for half a second, and the places of their bones then.
+priv fn aims_at(x: Aiming) -> (Vec<ichor.scene.Place>, ichor.scene.Skeleton) {
+    let s = someone()
+    let c = Cast.new([ichor.scene.Clip { name: name.clone(), seconds: 1.0, speed, names: [n.clone() for n in s.names], poses: [p for p in s.rest] } for (name, speed) in [("m_idle_neutral_01", 0.0f32), ("m_walk_neutral_01", 1.2)]])
+    c.add("Male_Someone", s)
+    let a = Actor.new(c, 0, 1)
+    a.now = State { at: math.Vec3.new(3.0, 0.0, 2.0), heading: 0.0, aim: .Some(x) }
+    for _ in 0..30 { let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) }) }
+    let (bones, _) = a.bones(c)
+    (bones, s)
+}
+
+test "both hands are at what someone aims with, and go down with it" {
+    // Heading 0 is north, which is -z, and so is the front of a thing. Its right is at +x.
+    let gun = Aiming { at: math.Vec3.new(3.1, 1.4, 1.6), turn: math.Quat.IDENTITY, grip: math.Vec3.new(3.1, 1.4, 1.72), rest: math.Vec3.new(3.1, 1.4, 1.5), much: 1.0 }
+    let (up, s) = aims_at(gun)
+    let (right, left) = (place_of(s, "R Hand"), place_of(s, "L Hand"))
+    // A hand is as far from the grip as its palm is from its wrist.
+    assert up[right].at.distance(gun.grip) < 0.13 && up[left].at.distance(gun.rest) < 0.13
+    let (down, _) = aims_at(Aiming { much: 0.0, ..gun })
+    assert down[right].at.y < 1.1 && down[left].at.y < 1.1
+    assert up[right].at.y > 1.25 && up[left].at.y > 1.25
+}

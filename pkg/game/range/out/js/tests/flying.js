@@ -12,6 +12,10 @@ export default test({
         bot.wait(0.2);
         expect(at_post.met === "post" && at_post.part === "body" && at_head.part === "head", `someone does too: ${at_post.met} ${at_post.part} ${at_head.part}`);
         expect(post.hits === 2 && post.heads === 1, `and is told: ${post.hits}`);
+        const floor = world.spawn("ball", { at: [0, 1.5, 0] }), thrown = world.spawn("ball", { at: [-6, 1.2, -3], speed: [0, 1, -8] });
+        bot.wait(1);
+        expect(floor.met === "level" && floor.up > 0.9, `what is loose tells what it struck: ${floor.met} ${floor.up}`);
+        expect(thrown.met === "post" && post.hits > 2, `also when that is someone: ${thrown.met}`);
         const off = at_post.distance(post);
         post.goTo("yard.middle");
         bot.wait(2);
