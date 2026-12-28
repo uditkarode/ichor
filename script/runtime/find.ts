@@ -20,12 +20,12 @@ export interface Answer {
   there: { sure: boolean; without: string[]; list: Choice[] }
 }
 
-/** Two words that mean one thing. They become one word before anything is compared. */
+/** Words that mean one thing together. They become one word before anything is compared. */
 const TOGETHER: Record<string, string> = {
   "trash can": "bin", "garbage can": "bin", "litter bin": "bin", "waste basket": "bin", "wastepaper basket": "bin", "arm chair": "armchair", "easy chair": "armchair",
   "street lamp": "streetlamp", "street light": "streetlamp", "lamp post": "streetlamp", "flash light": "flashlight", "key card": "keycard", "key pad": "keypad", "note book": "notebook",
   "book shelf": "bookshelf", "book case": "bookshelf", "bookcase": "bookshelf", "filing cabinet": "filecabinet", "file cabinet": "filecabinet", "night stand": "nightstand", "bedside table": "nightstand",
-  "cash register": "cashregister", "pad lock": "padlock", "fuse box": "fusebox", "breaker box": "fusebox", "electrical panel": "fusebox", "wine glass": "wineglass", "fire place": "fireplace",
+  "cash register": "cashregister", "pad lock": "padlock", "fuse box": "fusebox", "breaker box": "fusebox", "electrical panel": "fusebox", "wine glass": "wineglass", "glass of wine": "wineglass", "glass of red wine": "wineglass red", "fire place": "fireplace",
   "house plant": "plant", "first aid kit": "medkit", "med kit": "medkit", "vending machine": "vendingmachine", "washing machine": "washer", "traffic cone": "trafficcone", "gas can": "jerrycan",
   "jerry can": "jerrycan", "tool box": "toolbox", "mail box": "mailbox", "post box": "mailbox", "letter box": "mailbox", "sauce pan": "pan", "tea pot": "teapot", "fire hydrant": "hydrant", "gold bar": "ingot",
   "tree stump": "stump", "tv": "television", "paving stone": "paving", "floor board": "plank", "floor tile": "tile",
@@ -80,7 +80,7 @@ export function inWords(text: string): Words {
   const stop = words.findIndex((w, i) => i > 0 && DESCRIBES.has(w) && words.slice(0, i).some(x => !EMPTY.has(x)))
   const front = (stop < 0 ? words : words.slice(0, stop)).filter(w => !EMPTY.has(w))
   const raw = words.filter(w => !EMPTY.has(w))
-  return { all: [...new Set(raw.map(root))], head: root(front.at(-1) ?? raw.at(-1) ?? ""), holds: stop > 0 && words[stop] === "of" ? root(raw.at(-1)!) : null, raw: front, last: (stop < 0 ? words : words.slice(0, stop)).at(-1) ?? "" }
+  return { all: [...new Set(raw.map(root))], head: root(front.findLast(w => !LOOKS.has(w)) ?? front.at(-1) ?? raw.at(-1) ?? ""), holds: stop > 0 && words[stop] === "of" ? root(raw.at(-1)!) : null, raw: front, last: (stop < 0 ? words : words.slice(0, stop)).at(-1) ?? "" }
 }
 
 interface Rated { c: Candidate; score: number; sure: boolean; without: string[] }
@@ -100,13 +100,13 @@ function rate(c: Candidate, want: Words, size: V3 | null, surface: boolean): Rat
     score = ends ? 3 : named.has(want.head) ? 1.2 : c.tags.has(want.head) ? 1 : 0
     if (score === 0) return null
     for (const w of want.all) if (w !== want.head) score += named.has(w) ? 1 : c.tags.has(w) ? 0.7 : 0
-    if (c.names.some(n => n.length === want.all.length && n.every(w => want.all.includes(w)))) score += 0.5
+    if (c.names.some(n => n.length === want.all.length && n.every(w => want.all.includes(w)))) score += 0.25
   }
   score -= 0.12 * Math.max(0, c.names[0]!.filter(w => !want.all.includes(w)).length) - (c.loved ?? 0)
   if (size && c.size) {
     // The same thing may lie on its side or face another way in a list, so the sides are compared by their length.
     const [a, b] = [size, c.size].map(s => [...s].sort((x, y) => x - y))
-    score -= 0.6 * Math.min(2, a!.reduce((sum, x, i) => sum + Math.abs(Math.log(x / Math.max(b![i]!, 0.001))), 0) / 3)
+    score -= 0.4 * Math.min(4, a!.reduce((sum, x, i) => sum + Math.abs(Math.log(x / Math.max(b![i]!, 0.001))), 0))
   }
   if ((c.triangles ?? 0) > 100000) score -= 0.4
   return { c, score, sure: surface ? without.length * 2 < want.all.length : ends, without }
@@ -155,7 +155,7 @@ export function find(asked: Asked): Answer {
   const want = asked.want || (SURFACES.has(words.last) ? "material" : "model")
   const surface = want === "material"
   const library = readLibrary()
-  const here: Candidate[] = asked.own.map(ownOne).filter(o => o.is === want).map(o => o.c)
+  const here: Candidate[] = asked.own.filter(f => !f.text.includes("a gray box that holds the place")).map(ownOne).filter(o => o.is === want).map(o => o.c)
   const theirs = new Set(here.map(c => c.id))
   if (surface) for (const [id, others] of Object.entries(SURFACES_HERE)) here.push({ id, names: named(id, others), tags: new Set(), size: null })
   else for (const [id, size] of Object.entries(library.models)) if (!theirs.has(id)) here.push({ id, names: named(id, library.parts.get(id)?.words), tags: new Set(), size })

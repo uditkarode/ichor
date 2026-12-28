@@ -204,10 +204,12 @@ pub fn Scene.add_model_file(mut s: Scene, name: str, path: str, size: Option<mat
     let (first, objects, rigs, people, view_) = (s.instances.len(), s.objects.len(), s.rigs.len(), s.people.len(), s.view)
     s.add_gltf(path)?
     s.view = view_
-    s.rigs.truncate(rigs)
-    s.people.truncate(people)
     let around = math.Transform.from_quat(turned(math.Vec3.new(turn, 0.0, 0.0)))
     let found = [Instance { to_world: around.mul(s.instances[i].to_world), ..s.instances[i] } for i in first..s.instances.len()]
+    // What has bones stands still in the pose that it was made in.
+    for i in rigs..s.rigs.len() { for p in s.rigs[i].parts { if p.detail == 0 { found.push(Instance { mesh: p.mesh, object: 0, to_world: around }) } } }
+    s.rigs.truncate(rigs)
+    s.people.truncate(people)
     s.instances.truncate(first)
     s.objects.truncate(objects)
     if found.len() == 0 { fail BadFile { path: path.clone(), why: "there is nothing in it that stands still" } }

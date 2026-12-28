@@ -17,7 +17,7 @@ const MOST_TRIED: u64 = 3
 const FILES_FROM: str = "https://dl.polyhaven.org/file/ph-assets/"
 const LISTS_FROM: str = "https://api.polyhaven.com"
 const ASKS_AS: str = "asset-fetch/1.0"
-/// This stands in the file of a box that holds a place, which a better model may replace.
+/// This is in the file of a box that holds a place, which a better model may replace. script/runtime/find.ts leaves such files out.
 const HOLDS_PLACE: str = "a gray box that holds the place"
 
 /// Something that fits, as script/runtime/find.ts tells it.
@@ -121,7 +121,7 @@ fn make_thing(folders: ichor.game.Folders, library: str, args: [str]) -> MadeThi
     let found = found_in(folders, library, words, kind, size, "")?
     let want = found.want.clone()
     let here = from_ == "" || from_ == "library"
-    if here && found.here.sure && found.here.without.len() == 0 { return take_from_here(folders, library, found, name)? }
+    if here && found.here.sure && found.here.without.len() == 0 { return take_from_here(folders, library, found, name, [])? }
 
     // Nothing here fits all of the words, so that something at Poly Haven may be nearer to them.
     let notes: Vec<str> = []
@@ -143,13 +143,16 @@ fn make_thing(folders: ichor.game.Folders, library: str, args: [str]) -> MadeThi
         }
     }
     if here && found.here.sure {
-        let taken = take_from_here(folders, library, found, name)?
+        let taken = take_from_here(folders, library, found, name, [others_line(x) for x in found.there.list])?
         return MadeThing { answer: with_note(taken.answer, notes, found.here.without), ..taken }
     }
     if want == "material" { fail Refused { why: if notes.len() > 0 { notes[0].clone() } else { "no material fits \"$words\"" }, valid: [others_line(x) for x in found.here.list], example: "ichor make \"mossy stone floor\" game=games/cafe_night" } }
     let others = [others_line(x) for x in found.here.list]
     for x in found.there.list { others.push(others_line(x)) }
-    let boxed = write_box(folders, name ?? free_name(folders, found.name)?, words, size, others)?
+    // The box is as large as what comes nearest.
+    let near: Option<Vec<f64>> = if found.there.sure && found.there.list.len() > 0 { found.there.list[0].size } else { .None }
+    let guess: Option<math.Vec3> = if near is .Some(s) { .Some(math.Vec3.new(s[0].to_f32(), s[1].to_f32(), s[2].to_f32())) } else { .None }
+    let boxed = write_box(folders, name ?? free_name(folders, found.name)?, words, size ?? guess ?? math.Vec3.new(0.5, 0.5, 0.5), others)?
     MadeThing { answer: with_note(boxed.answer, notes, []), ..boxed }
 }
 
@@ -245,7 +248,7 @@ priv fn found_in(folders: ichor.game.Folders, library: str, words: str, want: st
 }
 
 /// Takes something of the game or the library. With a name, a model out of parts is copied into the game, where it can be changed.
-priv fn take_from_here(folders: ichor.game.Folders, library: str, found: FoundThings, name: Option<str>) -> MadeThing needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
+priv fn take_from_here(folders: ichor.game.Folders, library: str, found: FoundThings, name: Option<str>, more: [str]) -> MadeThing needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
     let c = found.here.list[0]
     let own = std.sys.Fs.exists(std.path.join(folders.game, "assets/${c.id}.ts"))?
     let source = std.path.join(folders.engine, "script/library/${c.id}.ts")
@@ -275,6 +278,7 @@ priv fn take_from_here(folders: ichor.game.Folders, library: str, found: FoundTh
     if found.want == "material" { shown = "{\"materials\":[],\"models\":[${sample_of(as_)}]}" }
     if own && found.want == "material" { shown = "" }
     let others = [others_line(x) for x in found.here.list if x.id != c.id]
+    for x in more { others.push(x.clone()) }
     if others.len() > 0 { put_names(mut j, "others", others) }
     j.end_object()
     MadeThing { answer: j.finish(), name: as_, shown }
@@ -313,9 +317,8 @@ priv fn credit_of(engine: str, name: str) -> str needs { std.sys.Fs } fails { st
 }
 
 /// Writes a box of the right size with a label on each side.
-priv fn write_box(folders: ichor.game.Folders, name: str, words: str, size: Option<math.Vec3>, others: [str]) -> MadeThing needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
+priv fn write_box(folders: ichor.game.Folders, name: str, words: str, s: math.Vec3, others: [str]) -> MadeThing needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
     if !is_free(folders, name)? { fail taken(name) }
-    let s = size ?? math.Vec3.new(0.5, 0.5, 0.5)
     let label = std.text.ascii_upper_str(name.replace("_", " "))
     // With the gap behind it, a letter is nearly as wide as it is high.
     let high: fn(f32, f32, u64) -> str = { wide, tall, letters => short(std.f32.min(tall * 0.3, wide * 0.95 / std.num.max(letters, 1).to_f32()).to_f64()) }

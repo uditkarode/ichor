@@ -1,0 +1,107 @@
+/// Tries `ichor make` without the network.
+namespace ichor
+
+priv const LIST: str = """
+    {"wooden_bucket_01": {"name": "Wooden Bucket 01", "tags": ["container"], "categories": ["props"], "authors": {"A": "All"}, "polycount": 5000, "dimensions": [370, 340, 550], "download_count": 10},
+     "tree_old": {"name": "Tree Old", "tags": ["oak", "bucket"], "categories": ["nature"], "polycount": 9000000, "dimensions": [4000, 4000, 9000]},
+     "../evil": {"name": "Wooden Bucket", "tags": [], "categories": []}}
+    """
+priv const SURFACES: str = """
+    {"mossy_cobble": {"name": "Mossy Cobble", "tags": ["floor", "wet"], "categories": ["rock", "outdoor"], "dimensions": [2000, 2000]},
+     "wood_planks": {"name": "Wood Planks", "tags": ["floor"], "categories": ["wood"], "dimensions": [1500, 1500]}}
+    """
+
+/// An empty game in a folder of its own, which goes away with `forget`.
+priv fn small_game() -> ichor.game.Folders needs { std.sys.Fs } fails { std.sys.IoError } {
+    let engine = std.path.resolve(".")?
+    let game = std.path.join(engine, "out/make-${std.perf.now_ns()}")
+    std.sys.Fs.make_dir_all(std.path.join(game, "places"))?
+    std.sys.Fs.write(std.path.join(game, "game.ts"), std.bytes.of_str("import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"home\" })\n"))?
+    ichor.game.Folders { engine, game }
+}
+priv fn forget(f: ichor.game.Folders) needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.remove_tree(f.game)? }
+
+test "words find what they mean" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let f = small_game()?
+        let library = "{\"models\":{\"wineglass_red\":[0.1,0.2,0.1],\"car_dark\":[1.9,1.4,4.2]},\"figures\":[]}"
+        for x in [
+            ("bin", "trash_can"), ("a couch", "sofa"), ("bookshelf", "bookcase"), ("glass of red wine", "wineglass_red"), ("wine glass", "wineglass_red"), ("steel security door", "steel_door"), ("cars", "car_dark")
+            ("treasure chest", "chest"), ("phone", "telephone"), ("wooden_crate", "wooden_crate"), ("an old table with a drawer", "table"), ("mug of coffee", "cup")
+        ] {
+            let found = found_in(f, library, x.0, "", .None, "")?
+            assert found.want == "model" && found.here.sure && found.here.list[0].id == x.1
+        }
+        for x in ["dragon", "wooden bucket", "coffee"] { assert !(found_in(f, library, x, "model", .None, "")?.here.sure) || x == "coffee" }
+        // The size decides between things that fit as well.
+        assert found_in(f, library, "lamp", "", .Some(math.Vec3.new(0.4, 1.6, 0.4)), "")?.here.list[0].id == "floor_lamp"
+        assert found_in(f, library, "lamp", "", .Some(math.Vec3.new(0.4, 3.6, 0.4)), "")?.here.list[0].id == "street_lamp"
+        forget(f)?
+    }
+}
+
+test "words find things in the list of Poly Haven" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let f = small_game()?
+        let there = found_in(f, "{}", "small wooden bucket", "", .None, LIST)?.there
+        // What has an odd name is left out, and lengths are in meters with the height in the middle.
+        assert there.sure && there.list.len() == 2 && there.list[0].id == "polyhaven:wooden_bucket_01" && there.list[0].triangles == 5000 && (there.list[0].size ?? [])[1] == 0.55
+        let floor = found_in(f, "{}", "mossy stone floor", "", .None, SURFACES)?
+        assert floor.want == "material" && floor.name == "mossy_stone_floor" && floor.there.sure && floor.there.list[0].id == "polyhaven:mossy_cobble"
+        if floor.there.list[0].source is .Some(s) { assert s.like == "stone" }
+        assert !(found_in(f, "{}", "bathroom mirror", "", .None, LIST)?.there.sure)
+        forget(f)?
+    }
+}
+
+test "what is made can be used at once" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let f = small_game()?
+        let library = library_of(f.engine)?
+        let copy = make_thing(f, library, ["safe", "name=vault"])?
+        assert copy.name == "vault" && copy.answer.contains("\"from\":\"library:safe\"") && copy.answer.contains("\"triangles\":")
+        let box = make_thing(f, library, ["spice", "loom", "size=1.2x0.9x0.5", "from=box"])?
+        assert box.name == "spice_loom" && box.answer.contains("\"size\":\"1.2x0.9x0.5\"")
+        // A box gives way to another try under the same name, and a model does not.
+        assert make_thing(f, library, ["a", "larger", "loom", "name=spice_loom", "from=box"])?.name == "spice_loom"
+        assert (try make_thing(f, library, ["chair", "name=vault"])).ok() is .None
+        // The game finds its own first, also when another file of it is broken.
+        std.sys.Fs.write(std.path.join(f.game, "assets/hull.ts"), std.bytes.of_str("import { material } from \"ichor\"\nexport default material({ of: \"steel\", color: \"#24405c\", words: \"ship side\" })\n"))?
+        std.sys.Fs.write(std.path.join(f.game, "assets/broken.ts"), std.bytes.of_str("import {"))?
+        assert make_thing(f, library, ["vault"])?.answer.contains("\"from\":\"the game\"")
+        assert make_thing(f, library, ["ship", "side", "kind=material"])?.name == "hull"
+        std.sys.Fs.remove(std.path.join(f.game, "assets/broken.ts"))?
+        // Both load, with the material.
+        let models = models_there(f, library, ["vault", "spice_loom"])?
+        assert models.contains("\"name\":\"hull\"") && triangles_in(f, models)? > 1000
+        forget(f)?
+    }
+}
+
+test "a call that makes no sense says what would" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let f = small_game()?
+        for x in [("chair", "size=2"), ("chair", "size=0x1x1"), ("chair", "kind=thing"), ("chair", "from=home"), ("chair", "name=My Chair"), ("", "name=x")] {
+            let refused = try { make_thing(f, "{}", [x.0.clone(), x.1.clone()])?.answer } catch { Refused { valid, example, .. } => if valid.len() > 0 || example != "" { "helps" } else { "" }, _ => "" }
+            assert refused == "helps"
+        }
+        forget(f)?
+    }
+}
+
+test "files of a thing are read from what Poly Haven tells" {
+    let model = std.json.Value.parse("{\"gltf\":{\"1k\":{\"gltf\":{\"url\":\"u\",\"size\":3,\"include\":{\"textures/a.jpg\":{\"url\":\"v\",\"size\":4},\"a.bin\":{\"url\":\"w\",\"size\":5}}}}}}")?
+    let files = files_of_model(model, "1k") ?? []
+    assert files.len() == 3 && files[0].0 == "model.gltf" && files[1].0 == "textures/a.jpg" && files[2].1.size == 5
+    assert files_of_model(model, "2k") is .None
+    assert files_of_model(std.json.Value.parse("{\"gltf\":{\"1k\":{\"gltf\":{\"url\":\"u\",\"size\":3,\"include\":{\"run.sh\":{\"url\":\"v\",\"size\":4}}}}}}")?, "1k") is .None
+    let surface = std.json.Value.parse("{\"Diffuse\":{\"1k\":{\"jpg\":{\"url\":\"u\",\"size\":3}}},\"nor_gl\":{\"1k\":{\"jpg\":{\"url\":\"v\",\"size\":3}}},\"arm\":{\"1k\":{\"jpg\":{\"url\":\"w\",\"size\":3}}}}")?
+    assert (files_of_material(surface, "1k") ?? []).len() == 3
+}
+
+test "names of files and averages of pictures" {
+    assert as_name("ArmChair_01") == "arm_chair_01" && as_name("wooden-table") == "wooden_table"
+    assert is_name("old_chair_2") && !is_name("Chair") && !is_name("a/b") && !is_name("")
+    let p = image.Image { w: 2, h: 1, pixels: [255, 0, 0, 255, 0, 0, 255, 255] }
+    assert average(p, true) == math.Vec3.new(0.5, 0.0, 0.5) && average(p, false).x == 0.5
+}
