@@ -138,6 +138,13 @@ test("a new room", () => {
   holds(level.base.lamps.length > 0 && level.base.boxes.length >= 6, "it has walls and a lamp")
   holds(["office", "office.middle", "office.north", "office.west"].every(s => level.spots[s]), "it has spots")
 })
+test("what a room is made of", () => {
+  const mossy: PlaceFacts = { areas: { cellar: room("4x3 m", { floor: "moss", walls: "#445533" }) }, things: {}, start: "cellar" }
+  const { refused, base: b } = base(mossy, scenes, ["moss"])
+  holds(refused.length === 0 && b.boxes.some(x => x.material === "moss"), "a room can have a material of the game")
+  holds(b.cuts.some(c => c.at[1] - c.half[1] < -0.05 && c.half[0] > 1.9), "the ground is taken away where its floor is")
+  refuses(mossy, "areas.cellar", "moss", "plaster")
+})
 test("rooms on rooms, and on a turned hall", () => {
   const { level, refused, filled } = make({ base: "hall", areas: { office: room("4x3 m", { north_of: "hall", door_to: "hall" }), store: room("2.5x2.5 m", { east_of: "office", door_to: "office" }) }, things: { safe: put("safe", { in: "store" }) }, start: "yard.middle" })
   holds(refused.length === 0, refused.map(r => r.why).join("; "))
@@ -338,7 +345,7 @@ test("questions", () => {
 test("put while a place runs", () => {
   const kind = (more: object): KindDef => ({ model: { box: [0.5, 0.5, 0.5] }, ...more }) as unknown as KindDef
   const place = { areas: { hall: room("6x5 m") }, things: { box: put("box", { in: "hall", against: "north" }), other: put("box", { in: "hal" }) }, start: "hall.south" } as unknown as PlaceDef
-  const files = { game: {}, kinds: new Map([["box", kind({})]]), characters: new Map(), places: new Map([["home", place]]), models: new Map() } as unknown as Files
+  const files = { game: {}, kinds: new Map([["box", kind({})]]), characters: new Map(), places: new Map([["home", place]]), models: new Map(), materials: new Map() } as unknown as Files
   const laid = levelOf(files, "home"), h = engine(laid.base, [], []), problems: Refusal[] = []
   // Each line comes from the same line of the TypeScript.
   Object.assign(host, h, { file: (name: string) => name === "places/home.js.map" ? `{"mappings":"AAAA${";AACA".repeat(9)}","sources":["../../places/home.ts"]}` : name === "places/home.js" ? "import { place, put } from \"ichor\";\n// things: { other: 1 }\nexport default place({\n  areas: {},\n  things: {\n    box: put(\"box\", { other: 2 }),\n    \"other\": put(\"box\", { in: \"hal\" }),\n  },\n});\n" : "" })

@@ -1,0 +1,27 @@
+/// Tests of the moments that someone marks while they play.
+namespace ichor.game
+
+/// A second of walking north at the keys, with a button pressed between two steps.
+priv fn walked() -> str {
+    let step = "{\"dt\":0.05,\"yaw\":0,\"pitch\":-0.4,\"ahead\":1,\"side\":0,\"run\":false,\"sneak\":false,\"jump\":false,\"use\":false,\"throw\":false,\"keys\":[],\"mouse\":[0,0],\"click\":false,\"wheel\":0,\"size\":[1920,1080]}"
+    let lines: Vec<str> = ["{\"place\":\"yard\",\"how\":\"{\\\"seed\\\":1}\",\"brought\":\"\",\"ticks\":21}"]
+    for _ in 0..10 { lines.push(step.clone()) }
+    lines.push("{\"pressed\":\"Open\"}")
+    for _ in 0..10 { lines.push(step.clone()) }
+    std.text.join(lines, "\n")
+}
+
+test "code runs at a moment that someone marked" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = write_game([("game.ts", GAME), ("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("ui/panel.tsx", PANEL), ("out/marks/3.play", walked())])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        let code = "return { z: player.at[2], open: world.thing(\"box\").open, time: world.time }"
+        let at_mark = trial(folders, LIBRARY, Aim { mark: .Some(3) }, code)?
+        // The open box ends the game, which stops the time.
+        assert at_mark.contains("\"open\":true") && at_mark.contains("\"time\":0.55")
+        // The same moment comes again, and the first one of the place is another one.
+        assert trial(folders, LIBRARY, Aim { mark: .Some(3) }, code)? == at_mark
+        assert trial(folders, LIBRARY, Aim {}, code)?.contains("\"open\":false")
+        assert trial(folders, LIBRARY, Aim { mark: .Some(4) }, code)?.contains("there is no mark 4\",\"valid\":[3]")
+    }
+}

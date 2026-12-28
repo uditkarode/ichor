@@ -13,6 +13,10 @@ priv const JOINED: f32 = 1.08
 priv const TINY: (f32, f32) = (0.005, 0.3)
 /// The most pieces of a model.
 priv const PIECES: u64 = 24
+/// The most corners of a piece.
+priv const MOST_CORNERS: u64 = 26
+/// A bar that is longer than the way from its beginning to its end by more than this is bent.
+priv const STRAIGHT: f32 = 1.15
 /// Points along each side of a model that tell how much of it is filled.
 priv const PROBES: u64 = 16
 
@@ -43,8 +47,9 @@ priv fn Ends.hold(e: Ends, p: math.Vec3) -> bool {
     true
 }
 
-/// A part of a model: the box around it, its volume, and what it is if it does not fill that box.
-priv struct Lump { low: math.Vec3, high: math.Vec3, volume: f32, box: bool, corners: Vec<math.Vec3> = [], round: bool = false, ends: Option<Ends> = .None }
+/// A part of a model: the box around it, its volume, and what it is if it does not fill that box. An open one leaves much of its
+/// own hull empty, as a cup or a bent pipe does.
+priv struct Lump { low: math.Vec3, high: math.Vec3, volume: f32, box: bool, corners: Vec<math.Vec3> = [], round: bool = false, ends: Option<Ends> = .None, open: bool = false }
 
 priv fn longest(size: math.Vec3) -> f32 { std.f32.max(size.x, std.f32.max(size.y, size.z)) }
 priv fn volume(low: math.Vec3, high: math.Vec3) -> f32 {
@@ -52,19 +57,90 @@ priv fn volume(low: math.Vec3, high: math.Vec3) -> f32 {
     s.x * s.y * s.z
 }
 
-/// A part within the box from `low` to `high`, which is all that others can touch.
-priv fn lump_of(p: ModelPart, low: math.Vec3, high: math.Vec3) -> Option<Lump> {
-    let place = math.Transform.from_rotation_translation(turned(p.turn), p.at)
+/// The area that a closed line goes around.
+priv fn area_in(line: [math.Vec2]) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0..line.len() {
+        let (p, q) = (line[i], line[(i + 1) % line.len()])
+        sum += (p.x * q.y - q.x * p.y) * 0.5
+    }
+    sum.abs()
+}
+
+/// The area of the smallest shape without dents that all points are in.
+priv fn area_around(points: [math.Vec2]) -> f32 {
+    let all = [p for p in points]
+    all.sort_by { a, b => if a.x < b.x || (a.x == b.x && a.y < b.y) { Ordering.Less } else if a.x == b.x && a.y == b.y { Ordering.Equal } else { Ordering.Greater } }
+    let line: Vec<math.Vec2> = []
+    for back in [false, true] {
+        let first = line.len()
+        for i in 0..all.len() {
+            let p = if back { all[all.len() - 1 - i] } else { all[i] }
+            while line.len() >= first + 2 && cross2(line[line.len() - 2], line[line.len() - 1], p) <= 0.0 { line.truncate(line.len() - 1) }
+            line.push(p)
+        }
+        // The last point is the first one of the way back.
+        line.truncate(line.len() - 1)
+    }
+    area_in(line)
+}
+
+/// A part within the box from `low` to `high`, which is all that others can touch. `outer` is where the parts that it belongs to are.
+priv fn lump_of(p: ModelPart, outer: math.Transform, low: math.Vec3, high: math.Vec3) -> Option<Lump> {
+    let place = outer.mul(math.Transform.from_rotation_translation(turned(p.turn), p.at))
     let points: Vec<math.Vec3> = []
     let ring: fn(f32, f32, u64) -> Vec<math.Vec3> = { r, y, n => [math.Vec3.new(r * std.f32.sin(std.f32.TAU * i.to_f32() / n.to_f32()), y, r * std.f32.cos(std.f32.TAU * i.to_f32() / n.to_f32())) for i in 0..n] }
+    let open = false
+    // What it fills, in cubic meters.
+    let full: f32 = 0.0
     match p.shape {
-        .Box(size, _) => for i in 0..8u64 { points.push(math.Vec3.new(if i & 1 == 0 { size.x * -0.5 } else { size.x * 0.5 }, if i & 2 == 0 { 0.0 } else { size.y }, if i & 4 == 0 { size.z * -0.5 } else { size.z * 0.5 })) }
-        .Ball(r) => for k in 0..7u64 {
-            let a = std.f32.PI * k.to_f32() / 6.0
-            for q in ring(r * std.f32.sin(a), r - r * std.f32.cos(a), if k == 0 || k == 6 { 1 } else { 8 }) { points.push(q) }
+        .Box(size, _) | .Cushion(size, _, _) => {
+            for i in 0..8u64 { points.push(math.Vec3.new(if i & 1 == 0 { size.x * -0.5 } else { size.x * 0.5 }, if i & 2 == 0 { 0.0 } else { size.y }, if i & 4 == 0 { size.z * -0.5 } else { size.z * 0.5 })) }
+            full = size.x * size.y * size.z
         }
-        .Cylinder(r, height) => for y in [0.0f32, height] { points.append_move(ring(r, y, 12)) }
-        .Text(_, _) => return .None
+        .Ball(_) | .Egg(_) => {
+            let size = match p.shape { .Ball(r) => math.Vec3.splat(r * 2.0), .Egg(size) => size, _ => math.Vec3.ZERO }
+            for k in 0..7u64 {
+                let a = std.f32.PI * k.to_f32() / 6.0
+                for q in ring(std.f32.sin(a) * 0.5, 0.5 - std.f32.cos(a) * 0.5, if k == 0 || k == 6 { 1 } else { 8 }) { points.push(q.mul(size)) }
+            }
+            full = std.f32.PI / 6.0 * size.x * size.y * size.z
+        }
+        .Cylinder(r, height) => {
+            for y in [0.0f32, height] { points.append_move(ring(r, y, 12)) }
+            full = std.f32.PI * r * r * height
+        }
+        .Lathe(line, _, oval, _) => {
+            for q in line { for x in ring(q.x, q.y, 12) { points.push(math.Vec3.new(x.x, x.y, x.z * oval)) } }
+            // The line goes up on the outside and down on the inside, so that a hollow takes away what it leaves empty.
+            for i in 1..line.len() { full += std.f32.PI / 3.0 * oval * (line[i].y - line[i - 1].y) * (line[i].x * line[i].x + line[i].x * line[i - 1].x + line[i - 1].x * line[i - 1].x) }
+            full = full.abs()
+            let across: Vec<math.Vec2> = [q for q in line]
+            for i in 0..line.len() { across.push(math.Vec2.new(-line[line.len() - 1 - i].x, line[line.len() - 1 - i].y)) }
+            open = area_in(across) < area_around(across) * FILLED
+        }
+        .Tube(line, radii, _, flat) => {
+            let long: f32 = 0.0
+            for i in 0..line.len() {
+                let r = if i < radii.len() { radii[i] } else { radii[0] }
+                for way in [math.Vec3.X, math.Vec3.Y, math.Vec3.Z] { for side in [-r, r] { points.push(line[i].add(way.scale(side))) } }
+                if i > 0 {
+                    let step = line[i].distance(line[i - 1])
+                    long += step
+                    full += std.f32.PI * r * r * flat * step
+                }
+            }
+            open = line.len() > 2 && long > line[0].distance(line[line.len() - 1]) * STRAIGHT
+        }
+        .Sheet(loops, depth, _, _) => {
+            if loops.len() == 0 { return .None }
+            for q in loops[0] { for z in [depth * -0.5, depth * 0.5] { points.push(math.Vec3.new(q.x, q.y, z)) } }
+            let area = area_in(loops[0])
+            for i in 1..loops.len() { area -= area_in(loops[i]) }
+            full = area * depth
+            open = area < area_around(loops[0]) * FILLED
+        }
+        .Text(_, _) | .Group(_) => return .None
     }
     let (a, b) = (math.Vec3.splat(1.0e30), math.Vec3.splat(-1.0e30))
     for q in mut points {
@@ -74,14 +150,24 @@ priv fn lump_of(p: ModelPart, low: math.Vec3, high: math.Vec3) -> Option<Lump> {
     }
     let whole = volume(a, b)
     let reaches = a.x < low.x - 0.001 || a.y < low.y - 0.001 || a.z < low.z - 0.001 || b.x > high.x + 0.001 || b.y > high.y + 0.001 || b.z > high.z + 0.001
-    let full = match p.shape { .Box(size, _) => size.x * size.y * size.z, .Ball(r) => 4.18879 * r * r * r, .Cylinder(r, h) => std.f32.PI * r * r * h, .Text(_, _) => 0.0 }
     a = a.max(low)
     b = b.min(high)
     if a.x >= b.x || a.y >= b.y || a.z >= b.z { return .None }
-    let box = (p.shape is .Box(_, _)) && full > whole * 0.98
+    let box = !open && full > whole * 0.98
     let round = (p.shape is .Ball(_)) && !reaches
     for q in mut points { q = q.max(low).min(high) }
-    .Some(Lump { low: a, high: b, volume: full * volume(a, b) / std.f32.max(whole, 1.0e-12), box, ends: if box { .None } else { .Some(ends_of(points)) }, corners: if box || round { [] } else { move points }, round })
+    let lump = Lump { low: a, high: b, volume: full * volume(a, b) / std.f32.max(whole, 1.0e-12), box, ends: if box { .None } else { .Some(ends_of(points)) }, round, open }
+    if !box && !round { lump.corners = if points.len() > MOST_CORNERS { hull_corners(points, b.sub(a)) } else { move points } }
+    .Some(lump)
+}
+
+/// Adds the lumps of parts, and of parts within them.
+priv fn add_lumps(mut all: Vec<Lump>, parts: [ModelPart], outer: math.Transform, low: math.Vec3, high: math.Vec3) {
+    for p in parts {
+        if p.shape is .Group(own) {
+            add_lumps(mut all, own, outer.mul(math.Transform.from_rotation_translation(turned(p.turn), p.at)), low, high)
+        } else if lump_of(p, outer, low, high) is .Some(l) { all.push(l) }
+    }
 }
 
 priv fn Lump.holds(l: Lump, p: math.Vec3) -> bool {
@@ -114,16 +200,18 @@ priv fn join_boxes(mut all: Vec<Lump>, most: f32) {
     }
 }
 
-/// The solid pieces of a model out of parts in a box from `low` to `high`, or none where it is one piece. `points` are the
-/// corners of what can be seen of it there.
-fn solids_of_parts(parts: [ModelPart], points: [math.Vec3], low: math.Vec3, high: math.Vec3) -> Vec<Solid> {
+/// The solid pieces of a model out of parts in a box from `low` to `high`, with an empty list where it is one piece. `points` are the
+/// corners of what can be seen of it there. Where the parts are open themselves, or too many, only their surfaces can tell, and this is none.
+fn solids_of_parts(parts: [ModelPart], points: [math.Vec3], low: math.Vec3, high: math.Vec3) -> Option<Vec<Solid>> {
+    if longest(high.sub(low)) < ROOMY.0 { return .Some([]) }
     let all: Vec<Lump> = []
-    for p in parts { if lump_of(p, low, high) is .Some(l) { all.push(l) } }
+    add_lumps(mut all, parts, math.Transform.IDENTITY, low, high)
     let (sum, long) = (0.0f32, longest(high.sub(low)))
     for l in all { sum += l.volume }
     all.retain({ l => l.volume >= sum * TINY.0 || longest(l.high.sub(l.low)) >= long * TINY.1 })
+    if all.any(|l| l.open) { return .None }
     join_boxes(mut all, JOINED)
-    if all.len() < 2 { return [] }
+    if all.len() < 2 { return .Some([]) }
     let ends = ends_of(points)
     let (inside, filled) = (0u64, 0u64)
     for i in 0..PROBES * PROBES * PROBES {
@@ -136,16 +224,17 @@ fn solids_of_parts(parts: [ModelPart], points: [math.Vec3], low: math.Vec3, high
             break
         } }
     }
-    if filled.to_f32() >= inside.to_f32() * FILLED { return [] }
+    if filled.to_f32() >= inside.to_f32() * FILLED { return .Some([]) }
     let most = JOINED
     while all.len() > PIECES && most < 100.0 {
         most *= 1.5
         join_boxes(mut all, most)
     }
-    [l.solid() for l in all]
+    if all.len() > PIECES { .None } else { .Some([l.solid() for l in all]) }
 }
 
-/// A model from a file is one piece when its longest or its shortest side is shorter than this. Nothing gets into it then.
+/// A model is one piece when its longest side is shorter than the first, and one from a file also when its shortest side is
+/// shorter than the second. Nothing gets into it then.
 priv const ROOMY: (f32, f32) = (0.3, 0.15)
 /// Cells along the longest side of a model from a file, and how small they are at least.
 priv const CELLS: f32 = 24.0
@@ -191,6 +280,8 @@ priv fn Scene.cells_of(s: Scene, pieces: [(u32, math.Transform)], low: math.Vec3
             let parts = std.f32.max(std.f32.ceil(std.f32.max(e.length(), std.f32.max(f.length(), e.distance(f))) / step), 1.0).to_u64()
             for u in 0..parts + 1 { for v in 0..parts + 1 - u {
                 let q = a.add(e.scale(u.to_f32() / parts.to_f32())).add(f.scale(v.to_f32() / parts.to_f32()))
+                // What sticks out of the size of the model is only seen.
+                if q.max(low).min(high).distance(q) > 0.001 { continue }
                 let g = q.sub(low).div(cell).max(math.Vec3.ZERO)
                 let k = c.at(std.num.min(g.x.to_u64() + 1, count[0] - 2), std.num.min(g.y.to_u64() + 1, count[1] - 2), std.num.min(g.z.to_u64() + 1, count[2] - 2))
                 c.solid[k] = true
@@ -348,6 +439,23 @@ test "a model that is open falls into its parts, and one that is full stays whol
     ])?
     assert stool.solids.len() == 3
     for x in stool.solids { assert x.corners.len() >= 8 }
+    // Parts within parts count like any others.
+    let table = s.add_model("table", math.Vec3.new(1.0, 0.7, 0.6), [
+        board(1.0, 0.03, 0.6, (0.0, 0.67, 0.0))
+        ModelPart { shape: .Group([ModelPart { shape: .Group([board(0.05, 0.67, 0.05, (0.0, 0.0, z)) for z in [-0.25f32, 0.25]]), at: math.Vec3.new(x, 0.0, 0.0) } for x in [-0.45f32, 0.45]]) }
+    ])?
+    assert table.solids.len() == 5 && over(table.solids, 0.0, 0.3, 0.0) == 0 && over(table.solids, 0.45, 0.3, -0.25) == 1
+} }
+
+test "what is hollow has room in it, and what is full has none" { provide { std.sys.MemFs } {
+    let s = Scene.new()
+    let v: fn(f32, f32) -> math.Vec2 = { x, y => math.Vec2.new(x, y) }
+    let bin = s.add_model("bin", math.Vec3.new(0.4, 0.6, 0.4), [ModelPart { shape: .Lathe([v(0.17, 0.0), v(0.2, 0.6), v(0.19, 0.6), v(0.165, 0.01), v(0.0, 0.01)], 0.0, 1.0, 0) }])?
+    assert bin.solids.len() > 4 && over(bin.solids, 0.0, 0.3, 0.0) == 0 && over(bin.solids, 0.0, 0.005, 0.0) == 1 && over(bin.solids, 0.185, 0.3, 0.0) == 1
+    let drum = s.add_model("drum", math.Vec3.new(0.4, 0.6, 0.4), [ModelPart { shape: .Lathe([v(0.0, 0.0), v(0.2, 0.0), v(0.2, 0.6), v(0.0, 0.6)], 0.01, 1.0, 0) }])?
+    assert drum.solids.len() == 0 && drum.corners.len() > 0
+    let arch = s.add_model("arch", math.Vec3.new(1.0, 1.0, 0.2), [ModelPart { shape: .Sheet([[v(-0.5, 0.0), v(-0.4, 0.0), v(-0.4, 0.9), v(0.4, 0.9), v(0.4, 0.0), v(0.5, 0.0), v(0.5, 1.0), v(-0.5, 1.0)]], 0.2, 0.0, 0.0) }])?
+    assert over(arch.solids, 0.0, 0.5, 0.0) == 0 && over(arch.solids, 0.0, 0.95, 0.0) > 0 && over(arch.solids, 0.45, 0.5, 0.0) > 0
 } }
 
 test "a model from a file falls into boxes that end where it does" {

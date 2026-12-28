@@ -158,6 +158,8 @@ pub struct Scene {
     pub people: Vec<Placed> = []
     /// Models that there can be copies of beside what is in the scene: see `ichor.render.World.show_copies`.
     pub copied: Vec<Model> = []
+    /// Materials beside those of the engine, for rooms and models that name them.
+    priv kinds: Vec<Kind> = []
     /// Doorways that people walk through, from one side of their wall to the other, with the way through along z.
     pub doorways: Vec<Block> = []
 }

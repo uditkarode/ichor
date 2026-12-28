@@ -1,0 +1,222 @@
+/// Fetches models and materials from Poly Haven, which gives them away under CC0. What comes from there is checked before the game gets it.
+namespace ichor
+
+@derive(std.Json) struct RemoteFile { url: str, size: u64 }
+
+/// Fetches a file with the program curl, which comes with macOS, Windows and most systems with Linux.
+priv fn fetch(url: str, to: str, most: u64) needs { std.sys.Process } fails { Refused, std.sys.IoError } {
+    let c = std.sys.command("curl")
+    // Without settings from the home folder, and with no meaning for brackets in the address.
+    c.args = ["-q", "-g", "-fsS", "--proto", "=https", "--connect-timeout", "10", "--max-time", "120", "--max-filesize", "$most", "-A", ASKS_AS.clone(), "-o", to.clone(), url.clone()]
+    c.timeout_ns = 130_000_000_000
+    try { let _ = std.sys.Process.run(c)? } catch {
+        std.sys.Nonzero { output } => fail Refused { why: "Poly Haven could not be reached: ${output.stderr.trim()}" }
+        std.sys.IoError { .. } => fail Refused { why: "Poly Haven could not be reached: the program curl is missing" }
+    }
+}
+
+/// The list of all models or materials that Poly Haven has. It is fetched once, and kept in assets/cache.
+fn poly_haven(folders: ichor.game.Folders, want: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let kind = if want == "material" { "textures" } else { "models" }
+    let path = std.path.join(folders.engine, "assets/cache/make/$kind.json")
+    if !std.sys.Fs.exists(path)? {
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?
+        fetch("$LISTS_FROM/assets?t=$kind", "$path.part", LARGEST_FILE)?
+        std.sys.Fs.rename("$path.part", path)?
+    }
+    try { std.sys.Fs.read_text(path)? } catch { std.Malformed { .. } => fail Refused { why: "$path is no text. Delete it, and it is fetched again" }, _ => ? }
+}
+
+/// Fetches the files of one thing into a folder of its own, checks them, and writes the script that names them.
+fn fetch_thing(folders: ichor.game.Folders, c: Choice, want: str, name: str, size: Option<math.Vec3>, others: [str]) -> MadeThing needs { std.sys.Fs, std.sys.Process } fails { Refused, ichor.scene.BadFile, std.sys.IoError } {
+    if !is_free(folders, name)? { fail taken(name) }
+    let id = c.id["polyhaven:".len()..].clone()
+    let stage = folders.out("make/$id")
+    if std.sys.Fs.exists(stage)? { std.sys.Fs.remove_tree(stage)? }
+    std.sys.Fs.make_dir_all(stage)?
+    defer drop_folder(stage)
+    let list = "$stage.json"
+    fetch("$LISTS_FROM/files/$id", list, 4_000_000)?
+    let odd = Refused { why: "Poly Haven tells about $id in a way that is not known here" }
+    let v = try { std.json.Value.parse_bytes(std.sys.Fs.read(list)?)? } catch { std.json.Bad { .. } => fail odd, _ => ? }
+    std.sys.Fs.remove(list)?
+    let wide = if c.size is .Some(s) { s[0].to_f32() } else { 2.0 }
+    let files = if want == "material" { files_of_material(v, if wide > 2.4 { "2k" } else { "1k" }) } else { files_of_model(v, "1k") } ?? fail odd
+    let bytes: u64 = 0
+    for f in files {
+        if !ichor.scene.is_beside(f.0) || !f.1.url.starts_with(FILES_FROM) { fail odd }
+        bytes += f.1.size
+    }
+    if bytes > LARGEST_THING { fail Refused { why: "its files have ${bytes / 1_000_000} MB" } }
+    for f in files {
+        let to = std.path.join(stage, f.0)
+        std.sys.Fs.make_dir_all(std.path.parent(to) ?? stage)?
+        fetch(f.1.url, to, LARGEST_FILE)?
+        if std.sys.Fs.stat(to)?.len != f.1.size { fail Refused { why: "${f.0} did not come in full" } }
+    }
+    let made = if want == "material" { checked_material(c, name, wide, stage)? } else { checked_model(c, name, size, stage, files[0].0)? }
+    let folder = std.path.join(folders.game, "assets/$name")
+    if std.sys.Fs.exists(folder)? { std.sys.Fs.remove_tree(folder)? }
+    std.sys.Fs.make_dir_all(std.path.join(folders.game, "assets"))?
+    std.sys.Fs.rename(stage, folder)?
+    write_asset(folders, name, made.script)?
+
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_bool("ok", true)
+    j.field_str(want, name)
+    j.field_str("from", c.id)
+    j.field_str("file", "assets/$name.ts")
+    if want == "material" { j.field_str("wide", "${short(wide.to_f64())} m") } else {
+        j.field_str("size", size_line([made.size.x, made.size.y, made.size.z]))
+        j.key("triangles")
+        j.u64(made.triangles)
+    }
+    j.field_str("license", "CC0")
+    j.key("megabytes")
+    j.f64((bytes / 100_000).to_f64() / 10.0)
+    if others.len() > 0 { put_names(mut j, "others", others) }
+    j.end_object()
+    MadeThing { answer: j.finish(), name: name.clone(), shown: made.shown }
+}
+
+priv fn drop_folder(path: str) needs { std.sys.Fs } { try { if std.sys.Fs.exists(path)? { std.sys.Fs.remove_tree(path)? } } catch { std.sys.IoError { .. } => {} } }
+
+priv fn remote(v: std.json.Value) -> Option<RemoteFile> {
+    let .Some(url) = v.get_view("url") else { return .None }
+    let .Some(size) = v.get_view("size") else { return .None }
+    .Some(RemoteFile { url: url.as_str() ?? return .None, size: size.as_u64() ?? return .None })
+}
+
+/// The value at the end of a chain of names.
+priv fn within(v: std.json.Value, names: [str]) -> Option<std.json.Value> {
+    let at = v.clone()
+    for n in names { at = (at.get_view(n) ?? return .None).to_owned() }
+    .Some(at)
+}
+
+/// The files of a model by their path in its folder, the glTF file first.
+fn files_of_model(v: std.json.Value, detail: str) -> Option<Vec<(str, RemoteFile)>> {
+    let g = within(v, ["gltf", detail.clone(), "gltf"]) ?? return .None
+    let out: Vec<(str, RemoteFile)> = [("model.gltf", remote(g) ?? return .None)]
+    let include = within(g, ["include"]) ?? return .None
+    if include is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if ![".bin", ".jpg", ".png"].any(|e| keys[i].ends_with(e)) { return .None }
+            out.push((keys[i].clone(), remote(values[i]) ?? return .None))
+        }
+    }
+    .Some(out)
+}
+
+/// The pictures of a material: its color, its relief, and its roughness and metal.
+fn files_of_material(v: std.json.Value, detail: str) -> Option<Vec<(str, RemoteFile)>> {
+    let out: Vec<(str, RemoteFile)> = []
+    for x in [("color.jpg", "Diffuse"), ("normal.jpg", "nor_gl"), ("shine.jpg", "arm")] {
+        let found = within(v, [x.1.clone(), detail.clone(), "jpg"])
+        // A few have several colors, of which the first is taken.
+        if found is .None && x.1 == "Diffuse" { for other in ["diff", "col1", "col_1", "col_01", "coll1"] { if found is .None { found = within(v, [other.clone(), detail.clone(), "jpg"]) } } }
+        out.push((x.0.clone(), remote(found ?? return .None) ?? return .None))
+    }
+    .Some(out)
+}
+
+/// What was found out about files, and the script that names them.
+priv struct CheckedThing { script: str, shown: str, size: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, triangles: u64 = 0 }
+
+priv fn credit_line(c: Choice) -> str {
+    let id = c.id["polyhaven:".len()..].clone()
+    if c.source is .Some(s) { "CC0, ${s.title}${if s.by == "" { "" } else { ", by ${s.by}" }}, https://polyhaven.com/a/$id" } else { "CC0, https://polyhaven.com/a/$id" }
+}
+
+/// Reads the pictures in a folder once, so that a broken one is found now.
+priv fn read_pictures(folder: str) needs { std.sys.Fs } fails { ichor.scene.BadFile, std.sys.IoError } {
+    for e in std.sys.Fs.list(folder)? {
+        let path = std.path.join(folder, e.name)
+        if e.kind is .Dir { read_pictures(path)? }
+        if e.name.ends_with(".jpg") || e.name.ends_with(".png") { let _ = picture_in(path)? }
+    }
+}
+
+priv fn picture_in(path: str) -> image.Image needs { std.sys.Fs } fails { ichor.scene.BadFile, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    try { image.decode(bytes, image.Caps { max_pixels: 20_000_000 })? } catch { _ => fail ichor.scene.BadFile { path: path.clone(), why: "it is no picture that can be read" } }
+}
+
+/// Looks at a model that came from elsewhere: its files are whole, and its size is that of its corners. With `wanted` it is made larger or
+/// smaller until it fits in there.
+priv fn checked_model(c: Choice, name: str, wanted: Option<math.Vec3>, stage: str, file: str) -> CheckedThing needs { std.sys.Fs } fails { ichor.scene.BadFile, std.sys.IoError } {
+    let path = std.path.join(stage, file)
+    let triangles = ichor.scene.check_gltf(path, MOST_TRIANGLES)?
+    read_pictures(stage)?
+    let s = ichor.scene.Scene.new()
+    let size = s.add_model_file(name, path, .None, FRONT_AT)?.size
+    if wanted is .Some(w) { size = size.scale(std.f32.min(w.x / size.x, std.f32.min(w.y / size.y, w.z / size.z))) }
+    let script = """
+        import { model } from "ichor"
+
+        export default model({
+          size: ${rounded_size(size)},
+          file: "$name/$file",
+          turn: ${short(FRONT_AT.to_f64())},
+          credit: ${std.json.encode(credit_line(c))},
+        })
+
+        """
+    let shown = "{\"models\":[{\"name\":${std.json.encode(name)},\"size\":${rounded_size(size)},\"file\":\"$name/$file\",\"turn\":$FRONT_AT}]}"
+    CheckedThing { script, shown, size, triangles }
+}
+/// Fronts of models at Poly Haven look to +z.
+priv const FRONT_AT: f32 = 180.0
+
+/// Looks at the pictures of a material, and finds its average color and roughness.
+priv fn checked_material(c: Choice, name: str, wide: f32, stage: str) -> CheckedThing needs { std.sys.Fs } fails { ichor.scene.BadFile, std.sys.IoError } {
+    read_pictures(stage)?
+    let color = average(picture_in(std.path.join(stage, "color.jpg"))?, true)
+    let shine = average(picture_in(std.path.join(stage, "shine.jpg"))?, false)
+    let like = if c.source is .Some(s) { s.like.clone() } else { "stone" }
+    let hex = "#${hex_of(color.x)}${hex_of(color.y)}${hex_of(color.z)}"
+    let (rough, metal) = (short((std.f32.round(shine.y * 100.0) / 100.0).to_f64()), shine.z > 0.5)
+    let script = """
+        import { material } from "ichor"
+
+        export default material({
+          pictures: "$name",
+          wide: ${short(wide.to_f64())},
+          color: "$hex",
+          rough: $rough,${if metal { "\n  metal: true," } else { "" }}
+          like: "$like",
+          credit: ${std.json.encode(credit_line(c))},
+        })
+
+        """
+    let made = "{\"name\":${std.json.encode(name)},\"pictures\":${std.json.encode(name)},\"wide\":$wide,\"color\":\"$hex\",\"rough\":$rough,\"metal\":$metal,\"like\":\"$like\"}"
+    CheckedThing { script, shown: "{\"materials\":[$made],\"models\":[${sample_of(name)}]}" }
+}
+
+/// A wall, a floor and a ball of a material, as a model to look at.
+fn sample_of(name: str) -> str {
+    let m = std.json.encode(name)
+    "{\"name\":\"sample\",\"size\":[2.4,1.8,2.4],\"parts\":[{\"box\":[2.4,0.05,2.4],\"material\":$m},{\"box\":[2.4,1.75,0.1],\"at\":[0,0.05,1.15],\"material\":$m},{\"ball\":0.4,\"at\":[0.35,0.05,-0.1],\"material\":$m},{\"box\":[0.5,0.5,0.5],\"at\":[-0.55,0.05,0.1],\"turn\":[25,0,0],\"material\":$m}]}"
+}
+
+/// The average of the red, green and blue of a picture from 0 to 1, as shares of light when `srgb` is set.
+fn average(p: image.Image, srgb: bool) -> math.Vec3 {
+    let share: Vec<f64> = [{
+        let x = i.to_f64() / 255.0
+        if !srgb { x } else if x <= 0.04045 { x / 12.92 } else { std.f64.pow((x + 0.055) / 1.055, 2.4) }
+    } for i in 0..256u64]
+    let sum = [0.0f64, 0.0, 0.0]
+    let n = p.w.to_u64() * p.h.to_u64()
+    for i in 0..n { for k in 0..3u64 { sum[k] += share[p.pixels[i * 4 + k].to_u64()] } }
+    let all = std.num.max(n, 1).to_f64()
+    math.Vec3.new((sum[0] / all).to_f32(), (sum[1] / all).to_f32(), (sum[2] / all).to_f32())
+}
+
+/// Two digits for a share of light, the way that `#rrggbb` has it.
+priv fn hex_of(share: f32) -> str {
+    let x = if share <= 0.0031308 { share * 12.92 } else { 1.055 * std.f32.pow(share, 1.0 / 2.4) - 0.055 }
+    let n = std.f32.round(std.f32.clamp(x, 0.0, 1.0) * 255.0).to_u64()
+    let digits = "0123456789abcdef"
+    "${digits[n / 16..n / 16 + 1]}${digits[n % 16..n % 16 + 1]}"
+}

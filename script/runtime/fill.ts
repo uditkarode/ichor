@@ -100,8 +100,10 @@ interface Try {
   doors: boolean
   /** Whether a character may stand where there is just room for a body, such as behind a narrow counter, and no way leads. */
   narrow: boolean
+  /** Whether what is kept free for doors and for those who use things does not count. */
+  passes: boolean
 }
-const TRY: Try = { loose: true, beside: null, y: null, on: null, walled: null, doors: false, narrow: false }
+const TRY: Try = { loose: true, beside: null, y: null, on: null, walled: null, doors: false, narrow: false, passes: false }
 
 const isAlong = (s: Side): boolean => s === "north" || s === "south"
 const signOf = (s: Side): number => s === "south" || s === "east" ? 1 : -1
@@ -288,7 +290,7 @@ class Filler {
       if (o.u0 >= u + hu + air - TOUCH || o.u1 <= u - hu - air + TOUCH || o.v0 >= v + hv + air - TOUCH || o.v1 <= v - hv - air + TOUCH || o.y0 >= y1 - TOUCH || o.y1 <= y0) continue
       if (o.of === t.name || o.what === "thing" && o.of === how.on) continue
       if (o.what !== "thing") {
-        if (isThin || how.on || isFlat && o.what !== "door" && o.what !== "window" || !o.hard && !how.loose || o.of !== "" && o.of === how.beside) continue
+        if (how.passes || isThin || how.on || isFlat && o.what !== "door" && o.what !== "window" || !o.hard && !how.loose || o.of !== "" && o.of === how.beside) continue
         if (o.what === "door" && how.doors) continue
         if (o.what === "window" && onGround && y1 < o.y0 + 0.3) continue
       } else if (air && (o.u0 >= u + hu - TOUCH || o.u1 <= u - hu + TOUCH || o.v0 >= v + hv - TOUCH || o.v1 <= v - hv + TOUCH) && o.of === how.beside) continue
@@ -613,8 +615,10 @@ class Filler {
   }
 
   /** The first place that a relation allows, or nothing. */
-  find(t: Item, w: WhereFacts): Placed | null {
-    for (const how of [TRY, { ...TRY, loose: false }, ...(t.facts.person && !t.where.patrol ? [{ ...TRY, loose: false, narrow: true }] : [])]) {
+  /** `runs` is for a place that runs, where someone can stand in a doorway for a while. */
+  find(t: Item, w: WhereFacts, runs = false): Placed | null {
+    const tight = { ...TRY, loose: false, narrow: true }
+    for (const how of [TRY, { ...TRY, loose: false }, ...(t.facts.person && !t.where.patrol ? [tight] : []), ...(t.facts.person && runs ? [{ ...tight, doors: true, passes: true }] : [])]) {
       const got = this.one(t, w, how)
       if (got) return got
     }
@@ -947,5 +951,5 @@ export function settle(level: Layout, there: Readonly<Record<string, Placed>>, k
   for (const n in there) if (n !== name) f.add(there[n]!)
   const t = itemOf(f, name, put)
   if (!t) return new Refusal(`the size of ${put.put} is not known`, { at: name })
-  return f.find(t, put.where) ?? explain(f, t, name)
+  return f.find(t, put.where, true) ?? explain(f, t, name)
 }

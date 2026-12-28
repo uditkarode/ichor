@@ -38,14 +38,14 @@ export function kindFacts(files: Files, sizes: Record<string, V3>): Record<strin
   for (const [name, k] of files.kinds) {
     const model = typeof k.model === "string" ? k.model : `box of ${name}`, own = files.models.get(model)
     const size = typeof k.model === "string" ? own?.size ?? sizes[model] : k.model.box
-    out[name] = { person: false, model, body: k.body ?? "still", use: (k.carry ?? false) || k.on?.["use"] !== undefined, ...(size ? { size } : {}), ...(own?.top === undefined ? {} : { top: own.top }), ...(own?.hinge && own.hinge !== "middle" ? { hinge: own.hinge } : {}) }
+    out[name] = { person: false, model, body: k.body ?? "still", use: !!k.carry || k.on?.["use"] !== undefined, ...(size ? { size } : {}), ...(own?.top === undefined ? {} : { top: own.top }), ...(own?.hinge && own.hinge !== "middle" ? { hinge: own.hinge } : {}) }
   }
   for (const [name, c] of files.characters) out[name] = { person: true, model: c.figure, body: "still", use: false }
   return out
 }
 
 export function levelOf(files: Files, name: string): Laid {
-  const def = files.places.get(name)!, place = def as unknown as PlaceFacts, layout = base(place, scenes)
+  const def = files.places.get(name)!, place = def as unknown as PlaceFacts, layout = base(place, scenes, [...files.materials.keys()])
   let sizes: Record<string, V3> = {}, kinds: Record<string, KindFacts> = {}
   let filled: Filled = { things: {}, start: { at: layout.start.at, heading: 0 }, spots: layout.spots, refused: [] }
   // The engine counts the things in the order of the place, without the characters.

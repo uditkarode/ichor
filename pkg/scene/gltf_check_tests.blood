@@ -1,0 +1,41 @@
+/// Tries glTF files that are right and ones that are not.
+namespace ichor.scene
+
+/// A square that lies flat, with its picture upright on it, in the files `a.gltf` and `a.bin`.
+priv fn write_square(change: (str, str)) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let b = std.bytes.Bytes.new()
+    for x in [0.0f32, 0.0, 0.0, 2.0, 0.0, 0.0, 2.0, 0.0, -2.0, 0.0, 0.0, -2.0] { b.push_u32_le(x.to_bits()) }
+    for _ in 0..4 { for x in [0.0f32, 1.0, 0.0] { b.push_u32_le(x.to_bits()) } }
+    for x in [0.0f32, 1.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0] { b.push_u32_le(x.to_bits()) }
+    for x in [0u16, 1, 2, 0, 2, 3] { b.push_u16_le(x) }
+    std.sys.Fs.write("a.bin", b.view_of().to_vec())?
+    std.sys.Fs.write("a.jpg", [])?
+    let text = "{\"buffers\":[{\"uri\":\"a.bin\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":48},{\"buffer\":0,\"byteOffset\":48,\"byteLength\":48},{\"buffer\":0,\"byteOffset\":96,\"byteLength\":32},{\"buffer\":0,\"byteOffset\":128,\"byteLength\":12}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"min\":[0,0,-2],\"max\":[2,0,0]},{\"bufferView\":1,\"componentType\":5126,\"count\":4},{\"bufferView\":2,\"componentType\":5126,\"count\":4},{\"bufferView\":3,\"componentType\":5123,\"count\":6}],\"images\":[{\"uri\":\"a.jpg\"}],\"textures\":[{\"source\":0}],\"materials\":[{\"normalTexture\":{\"index\":0}}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\"TEXCOORD_0\":2},\"indices\":3,\"material\":0}]}],\"nodes\":[{\"mesh\":0}],\"scenes\":[{\"nodes\":[0]}]}"
+    std.sys.Fs.write("a.gltf", std.bytes.of_str(text.replace(change.0, change.1)))?
+}
+
+/// What is wrong with the square after a change, or its number of triangles.
+priv fn checked(from_: str, to: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    write_square((from_.clone(), to.clone()))?
+    try { "${check_gltf("a.gltf", 100)?}" } catch { BadFile { why, .. } => why, _ => ? }
+}
+
+test "a file from elsewhere is only used when all that it names is there" { provide { std.sys.MemFs } {
+    assert checked("?", "?")? == "2"
+    for change in [
+        ("\"count\":6", "\"count\":7"), ("\"count\":6", "\"count\":600000000000"), ("\"byteOffset\":128", "\"byteOffset\":4"), ("\"POSITION\":0", "\"POSITION\":9"), ("a.bin", "../a.bin"), ("a.bin", "/etc/hosts"), ("a.jpg", "b.jpg")
+        ("\"source\":0", "\"source\":3"), ("\"material\":0", "\"material\":1"), ("{\"mesh\":0}", "{\"mesh\":0,\"children\":[0]}"), ("{\"mesh\":0}", "{\"mesh\":4}"), ("\"scenes\":[{\"nodes\":[0]}]", "\"scenes\":[]"), ("{\"buffers\"", "[{\"buffers\""), ("\"indices\"", "\"mode\":1,\"indices\"")
+    ] { assert checked(change.0, change.1)?.len() > 5 }
+    write_square(("?", "?"))?
+    assert (try check_gltf("a.gltf", 1)).ok() is .None
+} }
+
+test "tangents that a file lacks follow the picture" { provide { std.sys.MemFs } {
+    write_square(("?", "?"))?
+    let s = load_gltf("a.gltf")?
+    for i in 0..4u64 {
+        let packed = s.attributes[i * 4 + 1]
+        // The picture's right is east and its top is north, as cross(up, east) is.
+        assert unpack_direction(packed).distance(math.Vec3.X) < 0.001 && packed & 0x1_0000 == 0
+    }
+} }

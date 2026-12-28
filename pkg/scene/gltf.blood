@@ -616,6 +616,9 @@ pub fn Scene.add_gltf(mut s: Scene, path: str) needs { std.sys.Fs } fails { std.
             } else {
                 for k in 0..a.count { s.indices.push(k.to_u32()) }
             }
+            if p.attributes.tangent is .None && p.attributes.uv is .Some(_) && p.material is .Some(m) {
+                if m < g.materials.len() && g.materials[m].normal is .Some(_) { s.find_tangents(first_vertex, first_index) }
+            }
             s.meshes.push(Mesh {
                 first_vertex: first_vertex.to_u32()
                 vertices: a.count.to_u32()

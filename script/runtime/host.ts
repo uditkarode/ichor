@@ -92,10 +92,15 @@ export const host = {
 
   // --- What is shown and heard. In a test only the bodies of characters count.
 
-  /** Where a character is and what they do. `doing` is one of DOING, and `looks` is the point that their eyes are on. */
-  person(who: number, at: V3, heading: number, speed: number, doing: number, looks: V3 | null): void {
-    ask("person", "", who, ...at, heading, speed, doing, ...(looks ?? []))
+  /** Where a character is and what they do: `ahead` and `side` are their speed along the heading and to the right of it, `doing`
+   * is one of DOING, `seat` the height of what they sit on, and `looks` the point that their eyes are on. */
+  person(who: number, at: V3, heading: number, ahead: number, side: number, low: boolean, doing: number, seat: number, looks: V3 | null): void {
+    ask("person", "", who, ...at, heading, ahead, side, low ? 1 : 0, doing, seat, ...(looks ?? []))
   },
+  /** All that people do with their hands or their whole body now, by the names in moves.ts. For each there are nine numbers: who
+   * as for `hold`, seconds since it began, its seconds, the moment of the touch, the thing or -1, and whether there is a point
+   * that it is about, with that point. */
+  acts(names: string[], list: number[]): void { ask("acts", names.join(" "), list) },
   look(look: object): void { ask("look", JSON.stringify(look)) },
   /** The PNG files in assets/, in the order that `paint` counts them in. */
   pictures(): { name: string; width: number; height: number }[] { return JSON.parse(ask("pictures") as string) },
@@ -108,6 +113,9 @@ export const host = {
    * those of `Copies` in script/kernels/ichor.rs. */
   copies(thing: number, model: string, copies: ArrayBuffer): void { ask("copies", `${thing} ${model}`, copies) },
   log(text: string): void { ask("log", text) },
+
+  /** Lets the engine draw a frame of a test that plays again, for eyes that look there. Returns whether the test goes on. */
+  frame(yaw: number, pitch: number): boolean { return numbers("frame", "", yaw, pitch)[0] !== 0 },
 
   // --- Kernels
 
@@ -127,4 +135,4 @@ export const host = {
 }
 
 /** What a character does beside walking. */
-export const DOING = { stand: 0, talk: 1, phone: 2, sit: 3, look: 4, reach: 5 } as const
+export const DOING = { stand: 0, talk: 1, phone: 2, sit: 3, lie: 4 } as const

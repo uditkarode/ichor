@@ -1,0 +1,87 @@
+/// Pictures of models that stand alone, so that they can be looked at before they are in a place.
+namespace ichor
+
+/// The width and the height of each view of a sheet.
+priv const VIEW: (u32, u32) = (640, 520)
+/// Meters from one model to the next, on a floor that reaches well beyond them.
+priv const FAR_APART: f32 = 60.0
+/// Frames that are drawn for each view. The first ones find the exposure.
+priv const FRAMES: u64 = 48
+/// How much of a view a model fills, from its middle to the edge.
+priv const FILLS: f32 = 0.86
+priv const OPENING: f32 = 26.0
+
+/// Where the camera of a view is: degrees around the model, clockwise from above with 0 in front of it, and degrees above it.
+priv struct Side { name: str, around: f32, above: f32 }
+priv const ALL_SIDES: [Side; 6] = [
+    Side { name: "front and east", around: 35.0, above: 22.0 }, Side { name: "front", around: 0.0, above: 6.0 }, Side { name: "back and west", around: 215.0, above: 22.0 }
+    Side { name: "east", around: 90.0, above: 6.0 }, Side { name: "west", around: 270.0, above: 6.0 }, Side { name: "above", around: 0.0, above: 80.0 }
+]
+
+/// Saves a picture of models: of one from all sides, or of several with one view of each. `models` is what the script `engine_models`
+/// tells. Returns what the views show, from left to right in each row.
+fn draw_models(dev: ichor.gpu.Device, folders: ichor.game.Folders, models: str, path: str) -> Vec<str> needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
+    let s = ichor.scene.Scene.new()
+    let made = try { ichor.game.add_models(mut s, folders, models)? } catch {
+        ichor.game.Wrong { json } => fail refusal_in(json)
+        ichor.game.Broken { why } => fail Refused { why }
+        _ => ?
+    }
+    if made.len() == 0 { fail Refused { why: "there is no model to show" } }
+    let ground = s.add_material("studio", ichor.scene.Material { base: math.Vec3.splat(0.32), roughness: 0.75 })
+    let floor = s.add_box(math.Vec3.new(FAR_APART * made.len().to_f32() + 200.0, 0.5, 260.0), ground)
+    s.instances.push(ichor.scene.Instance { mesh: floor, object: s.add_object("floor", false), to_world: math.Transform.from_translation(math.Vec3.new(0.0, -0.5, 0.0)) })
+    let boxes: Vec<math.Aabb> = []
+    for i in 0..made.len() {
+        let at = math.Transform.from_translation(math.Vec3.new(FAR_APART * i.to_f32(), 0.0, 0.0))
+        let first = s.instances.len()
+        let (object, _) = s.place_model(made[i], .None, at)
+        // It stands still, so that it gets the light of the scenery.
+        s.objects[object.to_u64()].moves = false
+        let b: Option<math.Aabb> = .None
+        for k in first..s.instances.len() {
+            let more = s.bounds(s.instances[k])
+            b = .Some(match b { .Some(x) => x.expand(more.min).expand(more.max), .None => more })
+        }
+        boxes.push(b ?? math.Aabb.new(at.translation, at.translation))
+    }
+    let view_ = s.view
+    let world = ichor.render.World.load(dev, move s, 1024, "shaders")?
+    let r = ichor.render.Renderer.new(dev, move world, view_, ichor.render.Settings { width: VIEW.0, height: VIEW.1, upscale: 1.0, texture_limit: 1024 }, "shaders")?
+    r.look = ichor.render.Look { sun_height: 0.8, sun_heading: 5.6, sun: 90.0, haze: 2.0, clouds: 0.3, aperture: 0.0, shutter: 0.0, grain: 0.0, vignette: 0.0, contrast: 1.2, saturation: 1.0, ..ichor.render.Look {} }
+
+    let shots: Vec<(u64, Side)> = if made.len() == 1 { [(0, x.clone()) for x in ALL_SIDES] } else { [(i, ALL_SIDES[0].clone()) for i in 0..made.len()] }
+    let across = if shots.len() < 3 { shots.len() } else { 3 }
+    let down = (shots.len() + across - 1) / across
+    let (w, h) = (VIEW.0.to_u64(), VIEW.1.to_u64())
+    let sheet: Vec<u32> = std.Vec.filled(across * w * down * h, 0xff00_0000u32)
+    for n in 0..shots.len() {
+        let (which, side) = shots[n].clone()
+        r.camera = camera_on(boxes[which], side)
+        r.forget()
+        for _ in 0..FRAMES { let _ = r.draw(1.0 / 60.0)? }
+        let p = r.picture()?
+        let (x, y) = (n % across * w, n / across * h)
+        for row in 0..h { for k in 0..w { sheet[(y + row) * across * w + x + k] = p[row * w + k] } }
+    }
+    let _ = save_png(path, (across * w).to_u32(), (down * h).to_u32(), sheet, 0)?
+    if made.len() == 1 { [x.name.clone() for x in ALL_SIDES] } else { [m.name.clone() for m in made] }
+}
+
+/// A camera that has all of a box in its view.
+priv fn camera_on(b: math.Aabb, side: Side) -> ichor.render.Camera {
+    let middle = b.min.add(b.max).scale(0.5)
+    let (sin, cos) = std.f32.sin_cos(side.around * RADIANS)
+    let (rise, flat) = std.f32.sin_cos(side.above * RADIANS)
+    let back = math.Vec3.new(sin * flat, rise, -cos * flat)
+    let right = math.Vec3.new(-cos, 0.0, -sin)
+    let up = back.cross(right)
+    let high = std.f32.tan(OPENING * RADIANS * 0.5) * FILLS
+    let wide = high * VIEW.0.to_f32() / VIEW.1.to_f32()
+    let far: f32 = 0.05
+    for i in 0..8u64 {
+        let p = math.Vec3.new(if i & 1 == 0 { b.min.x } else { b.max.x }, if i & 2 == 0 { b.min.y } else { b.max.y }, if i & 4 == 0 { b.min.z } else { b.max.z }).sub(middle)
+        far = std.f32.max(far, p.dot(back) + std.f32.max(p.dot(right).abs() / wide, p.dot(up).abs() / high))
+    }
+    ichor.render.Camera { eye: middle.add(back.scale(far)), forward: back.scale(-1.0), fov_y: OPENING * RADIANS }
+}

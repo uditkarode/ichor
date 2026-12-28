@@ -235,8 +235,8 @@ test "help tells about kernels only when it is asked" {
     provide { std.sys.Host, ichor.script.Js } {
         let engine = std.path.resolve(".")?
         let folders = Folders { engine: engine.clone(), game: engine.clone() }
-        assert !help(folders, "")?.contains("kernel")
-        let told = help(folders, "kernels")?
+        assert !help(folders, "{}", "")?.contains("kernel")
+        let told = help(folders, "{}", "kernels")?
         assert told.contains("#[kernel]") && told.contains("Vec3::unit(self) -> Vec3") && told.contains("moths.step(self.swarm") && !told.contains("glue")
     }
 }

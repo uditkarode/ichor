@@ -158,6 +158,7 @@ pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool
     while !s.quit {
         if s.plays.len() > 0 {
             s.follow_files()?
+            if std.mem.replace(mut s.plays[0].marking, .None) is .Some(key) { s.keep_mark(key)? }
             for line in std.mem.replace(mut s.plays[0].tells, []) { std.sys.Stdio.write_out("$line\n")? }
         }
         if s.playing && window is .Some(_) { s.r.wait_turn()? }

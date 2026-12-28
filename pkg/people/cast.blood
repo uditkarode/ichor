@@ -11,7 +11,12 @@ pub struct Move {
 }
 
 /// The bones that are moved beside the clips.
-struct Body { root: u64, arm: Vec<u64>, spine1: u64, spine2: u64, neck: u64, head: u64, clavicles: [u64; 2], arms: [[u64; 3]; 2], legs: [[u64; 4]; 2], hand: u64, phone: u64, cup: u64 }
+struct Body { root: u64, arm: Vec<u64>, spine1: u64, spine2: u64, neck: u64, head: u64, clavicles: [u64; 2], arms: [[u64; 3]; 2], legs: [[u64; 4]; 2], hand: u64, phone: u64, cup: u64
+    /// For the left hand and the right one, the three bones of the thumb and of each finger. A bone that is not there is 0.
+    fingers: [[[u64; 3]; 5]; 2]
+    /// For each bone whether it is above the waist.
+    upper: Vec<bool>
+}
 
 pub struct Kind {
     pub name: str
@@ -28,6 +33,9 @@ pub struct Kind {
     ball: f32
     /// The turn of the upper trunk at rest, in the space of the figure.
     chest: math.Quat
+    /// The figure at rest, and where its elbows point then.
+    still: Frames
+    elbows: [math.Vec3; 2]
 }
 
 pub struct Cast { pub kinds: Vec<Kind> = [], pub moves: Vec<Move> = [] }
@@ -89,6 +97,19 @@ pub fn Cast.new(move clips: Vec<ichor.scene.Clip>) -> Cast {
     out
 }
 
+priv fn fingers_of(s: ichor.scene.Skeleton, side: str) -> [[u64; 3]; 5] {
+    let out: [[u64; 3]; 5] = [[0; 3]; 5]
+    for n in 0..5u64 { for j in 0..3u64 { out[n][j] = place_of(s, if j == 0 { "$side Finger$n" } else { "$side Finger$n$j" }) } }
+    out
+}
+
+/// For each bone whether it is that one or hangs on it.
+priv fn above(s: ichor.scene.Skeleton, name: str) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for i in 0..s.names.len() { out.push(s.names[i] == name || (s.parents[i] != ichor.scene.NO_BONE && out[s.parents[i].to_u64()])) }
+    out
+}
+
 /// Adds a kind of person.
 pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) {
     let woman = if skeleton.fit is .Some(f) { f.woman } else { name.contains("Female") }
@@ -101,6 +122,7 @@ pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) {
         arms: [[place_of(skeleton, "L UpperArm"), place_of(skeleton, "L Forearm"), place_of(skeleton, "L Hand")], [place_of(skeleton, "R UpperArm"), place_of(skeleton, "R Forearm"), place_of(skeleton, "R Hand")]]
         legs: [[place_of(skeleton, "L Thigh"), place_of(skeleton, "L Calf"), place_of(skeleton, "L Foot"), place_of(skeleton, "L Toe0")], [place_of(skeleton, "R Thigh"), place_of(skeleton, "R Calf"), place_of(skeleton, "R Foot"), place_of(skeleton, "R Toe0")]]
         hand: place_of(skeleton, "R Hand"), phone: place_of(skeleton, "Phone"), cup: place_of(skeleton, "Cup")
+        fingers: [fingers_of(skeleton, "L"), fingers_of(skeleton, "R")], upper: above(skeleton, "Spine1")
     }
     let tracks: Vec<Vec<u32>> = [skeleton.tracks(m.clip) for m in c.moves]
     let first: Vec<Vec<ichor.scene.Pose>> = [c.moves[i].clip.at(skeleton, tracks[i], 0.0) for i in 0..c.moves.len()]
@@ -122,7 +144,15 @@ pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) {
             }
         }
     }
-    c.kinds.push(Kind { name: name.clone(), skeleton: skeleton.clone(), woman, face, body, tracks, first, ahead, ball, chest: frames(skeleton, skeleton.rest).turns[place_of(skeleton, "Spine2")] })
+    let still = frames(skeleton, skeleton.rest)
+    let elbows: [math.Vec3; 2] = [math.Vec3.ZERO; 2]
+    for i in 0..2 {
+        let arm = body.arms[i]
+        let straight = still.at[arm[1]].sub(still.at[arm[0]]).normalize_or_zero()
+        let fore = still.at[arm[2]].sub(still.at[arm[1]]).normalize_or_zero()
+        elbows[i] = straight.scale(straight.dot(fore)).sub(fore).normalize_or_zero()
+    }
+    c.kinds.push(Kind { name: name.clone(), skeleton: skeleton.clone(), woman, face, body, tracks, first, ahead, ball, chest: still.turns[place_of(skeleton, "Spine2")], still, elbows })
 }
 
 /// How high the eyes are of someone who stands straight.

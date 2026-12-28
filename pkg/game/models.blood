@@ -21,16 +21,66 @@ priv fn finish_in(v: std.json.Value) -> ichor.scene.Finish {
     f
 }
 
-priv fn part_in(v: std.json.Value) -> Option<ichor.scene.ModelPart> {
-    let zero = math.Vec3.ZERO
-    let shape: ichor.scene.Shape = if place_in(v, "box") is .Some(size) { .Box(size, number_in(v, "round")) }
-        else if number_in(v, "ball") is .Some(radius) { .Ball(radius) }
-        else if place_in(v, "cylinder") is .Some(c) { .Cylinder(c.x, c.y) }
-        else if word_in(v, "text") is .Some(text) { .Text(text, number_in(v, "height") ?? 0.1) }
-        else { return .None }
-    let finish = if v.get_view("material") is .Some(m) { finish_in(m) } else { ichor.scene.Finish {} }
-    .Some(ichor.scene.ModelPart { shape, at: place_in(v, "at") ?? zero, turn: place_in(v, "turn") ?? zero, finish })
+/// The numbers in a list, or a single one.
+priv fn numbers_in(v: std.json.Value) -> Vec<f32> { if v.as_f64() is .Some(n) { [n.to_f32()] } else { [(v.at_view(i) ?? std.json.Value.Null).as_f64().unwrap_or(0.0).to_f32() for i in 0..v.len()] } }
+
+/// The points in a list, each with as many numbers as it has.
+priv fn points_in(v: std.json.Value) -> Vec<math.Vec3> {
+    let out: Vec<math.Vec3> = []
+    for i in 0..v.len() { if v.at_view(i) is .Some(p) {
+        let n = numbers_in(p)
+        out.push(math.Vec3.new(if n.len() > 0 { n[0] } else { 0.0 }, if n.len() > 1 { n[1] } else { 0.0 }, if n.len() > 2 { n[2] } else { 0.0 }))
+    } }
+    out
 }
+priv fn flat_points_in(v: std.json.Value) -> Vec<math.Vec2> { [math.Vec2.new(p.x, p.y) for p in points_in(v)] }
+
+/// How round edges are when nobody says it.
+priv const EDGE: f32 = 0.0015
+
+/// What a part looks like, by the name of the field that says what it is.
+priv fn shape_in(v: std.json.Value) -> Option<ichor.scene.Shape> {
+    let round = number_in(v, "round")
+    if place_in(v, "box") is .Some(size) {
+        let swell = number_in(v, "swell") ?? 0.0
+        return .Some(if swell > 0.0 { .Cushion(size, round ?? EDGE, swell) } else { .Box(size, round) })
+    }
+    if v.get_view("ball") is .Some(b) { return .Some(if b.as_f64() is .Some(radius) { .Ball(radius.to_f32()) } else { .Egg(place_in(v, "ball") ?? math.Vec3.ONE) }) }
+    if place_in(v, "cylinder") is .Some(c) {
+        let .Some(r) = round else { return .Some(.Cylinder(c.x, c.y)) }
+        return .Some(.Lathe([math.Vec2.new(c.x, 0.0), math.Vec2.new(c.x, c.y)], r, 1.0, 0))
+    }
+    if v.get_view("lathe") is .Some(line) { return .Some(.Lathe(flat_points_in(line), round ?? EDGE, number_in(v, "oval") ?? 1.0, std.f32.max(number_in(v, "sides") ?? 0.0, 0.0).to_u64())) }
+    if v.get_view("tube") is .Some(line) { return .Some(.Tube(points_in(line), if v.get_view("radius") is .Some(r) { numbers_in(r) } else { [0.01] }, number_in(v, "bend"), number_in(v, "flat") ?? 1.0)) }
+    if place_in(v, "ring") is .Some(r) {
+        // A square whose corners are as round as they can be.
+        let corners: [(f32, f32); 5] = [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0)]
+        return .Some(.Tube([math.Vec3.new(c.0 * r.x, r.y, c.1 * r.x) for c in corners], [r.y], .None, 1.0))
+    }
+    if v.get_view("outline") is .Some(line) {
+        let loops: Vec<Vec<math.Vec2>> = [flat_points_in(line)]
+        if v.get_view("holes") is .Some(holes) { for i in 0..holes.len() { if holes.at_view(i) is .Some(h) { loops.push(flat_points_in(h)) } } }
+        return .Some(.Sheet(loops, number_in(v, "depth") ?? 0.01, round ?? EDGE, number_in(v, "corners") ?? 0.0))
+    }
+    if word_in(v, "text") is .Some(text) { return .Some(.Text(text, number_in(v, "height") ?? 0.1)) }
+    if v.get_view("parts") is .Some(list) { return .Some(.Group(parts_in(list))) }
+    .None
+}
+
+priv fn part_in(v: std.json.Value) -> Option<ichor.scene.ModelPart> {
+    let .Some(shape) = shape_in(v) else { return .None }
+    let finish = if v.get_view("material") is .Some(m) { finish_in(m) } else { ichor.scene.Finish {} }
+    .Some(ichor.scene.ModelPart { shape, at: place_in(v, "at") ?? math.Vec3.ZERO, turn: place_in(v, "turn") ?? math.Vec3.ZERO, finish })
+}
+
+priv fn parts_in(list: std.json.Value) -> Vec<ichor.scene.ModelPart> {
+    let out: Vec<ichor.scene.ModelPart> = []
+    for i in 0..list.len() { if list.at_view(i) is .Some(p) { if part_in(p) is .Some(x) { out.append_move([x]) } } }
+    out
+}
+
+/// Materials that come with models.
+@derive(std.Json) priv struct Dressed { materials: Vec<Surface> = [] }
 
 /// Adds the models of a place to a scene: those out of parts, those from files of the game, and those of the library.
 /// `text` is what `Game.ask_filling` returned.
@@ -38,15 +88,15 @@ pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<
     let out: Vec<ichor.scene.Model> = []
     let .Some(v) = (try std.json.Value.parse(text)).ok() else { fail odd("models") }
     let .Some(all) = v.get_view("models") else { fail odd("models") }
+    name_materials(mut s, folders, decode<Dressed>(text, "materials")?.materials)
     for i in 0..all.len() {
         let .Some(m) = all.at_view(i) else { continue }
         let name = word_in(m, "name") ?? ""
         let size = place_in(m, "size") ?? math.Vec3.ONE
-        let parts: Vec<ichor.scene.ModelPart> = []
-        if m.get_view("parts") is .Some(list) { for k in 0..list.len() { if list.at_view(k) is .Some(p) { if part_in(p) is .Some(x) { parts.append_move([x]) } } } }
+        let parts = if m.get_view("parts") is .Some(list) { parts_in(list) } else { [] }
         let made = try {
             if parts.len() > 0 { s.add_model(name, size, parts)? }
-            else if word_in(m, "file") is .Some(file) { s.add_model_file(name, std.path.join(folders.game, "assets/$file"), .Some(size))? }
+            else if word_in(m, "file") is .Some(file) { s.add_model_file(name, std.path.join(folders.game, "assets/$file"), .Some(size), number_in(m, "turn") ?? 0.0)? }
             else { s.add_library_model(name, std.path.join(folders.engine, "assets/props"), .None)? ?? s.add_model(name, size, [ichor.scene.ModelPart { shape: .Box(size, .None) }])? }
         } catch {
             ichor.scene.BadFile { path, why } => fail Wrong { json: "{\"ok\":false,\"failed\":[{\"why\":${std.json.encode("the model $name: $why")},\"at\":${std.json.encode(path)}}]}" }

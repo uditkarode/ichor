@@ -16,12 +16,28 @@ export interface Base {
   boxes: { block: Block; material: string }[]
   /** Lamps of rooms: a ball or a panel of glowing material with its light in lumen. */
   lamps: { at: V3; lumen: number }[]
+  /** What the game calls a material of its own. */
+  materials?: MaterialMade[]
+}
+
+/** A material of the game. What it leaves out is that of `of`. */
+export interface MaterialMade {
+  name: string
+  of: string | null
+  /** A folder in assets/ with its pictures. */
+  pictures: string | null
+  wide: number | null
+  color: string | null
+  rough: number | null
+  metal: boolean | null
+  glow: number | null
+  like: string | null
 }
 
 /** Things and characters in the order that the host's numbers count them in. */
 export interface Filling {
   models: ModelMade[]
-  things: { name: string; kind: string; model: string; body: "still" | "loose" | "thin"; weight: number | null; at: V3; turn: Q4; shown: boolean }[]
+  things: { name: string; kind: string; model: string; body: "still" | "loose" | "thin"; weight: number | null; /** How it is held, when its kind says that. */ grip: "one_hand" | "two_hands" | "by_handle" | null; at: V3; turn: Q4; shown: boolean }[]
   people: { name: string; kind: string; figure: string; at: V3; heading: number }[]
   /** The figure of the player, or nothing for a player whose body is not shown. */
   player: string | null
@@ -32,5 +48,7 @@ export interface ModelMade {
   name: string
   size: V3
   file: string | null
+  /** Degrees that the file is turned by, clockwise from above. */
+  turn: number
   parts: object[] | null
 }

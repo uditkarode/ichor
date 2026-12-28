@@ -11,13 +11,12 @@ import type { Screens } from "./screens.js"
 /** What a test found wrong. It is thrown out of the test's own code, so that its line is known. */
 export class Failed extends Error {
   readonly why: string
-  readonly more: { valid?: string[]; example?: string; from?: unknown }
-  constructor(why: string, more: { valid?: string[]; example?: string; from?: unknown } = {}) { super(why); this.why = why; this.more = more }
+  /** `blocked` names the things that are in the way. */
+  readonly more: { valid?: string[]; example?: string; from?: unknown; blocked?: string[] }
+  constructor(why: string, more: { valid?: string[]; example?: string; from?: unknown; blocked?: string[] } = {}) { super(why); this.why = why; this.more = more }
 }
 
-const TICK = 1 / 60
-/** Radians a second that a hand on a mouse turns the view. */
-const TURN = 5
+export const TICK = 1 / 60
 const LONGEST_WAY = 180
 
 /**
@@ -33,13 +32,37 @@ export function moment(w: World, screens: Screens, i: Input): boolean {
   return again
 }
 
+/** Random numbers from 0 to 1 that are the same for the same seed, beside those of the world. */
+export function dice(seed: number): () => number {
+  let s = seed | 0
+  return () => {
+    let a = (s = (s + 0x6d2b79f5) | 0)
+    a = Math.imul(a ^ (a >>> 15), a | 1)
+    a ^= a + Math.imul(a ^ (a >>> 7), a | 61)
+    return ((a ^ (a >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+/** Gets each tick of the bots while a test plays again with a picture. */
+type Watcher = (w: World, screens: Screens, i: Input) => void
+let watcher: Watcher | null = null
+/** Lets `f` play while someone watches. */
+export function watched(by: Watcher, f: () => void): void {
+  watcher = by
+  try { f() } finally { watcher = null }
+}
+
 export class Bot {
   readonly w: World
   private readonly def: TestDef
-  private readonly files: Files
-  private yaw: number
-  private pitch = 0
+  protected readonly files: Files
+  protected yaw: number
+  protected pitch = 0
   private low = false
+  /** Radians a second that the hand on the mouse turns the view. */
+  protected turn = 5
+  /** The bot's own random numbers. Those of the world would differ when its inputs are played again without it. */
+  protected chance: () => number
   /** What the bot does now, for the answer when it goes wrong. */
   private doing = "start"
   get step(): string { return this.doing }
@@ -47,9 +70,11 @@ export class Bot {
     if (text !== this.doing) this.w.story.add(this.w.s.time, `bot: ${text}`)
     this.doing = text
   }
-  /** All that it did, one entry for each tick, to play it again with a picture. */
-  readonly inputs: Input[] = []
-  private readonly screens: Screens
+  private count = 0
+  get ticks(): number { return this.count }
+  /** The heading of the player after the last tick. */
+  private faced: number
+  protected readonly screens: Screens
   /** What is wrong with the screens that showed. */
   readonly ugly: { why: string; at: string; example: string }[] = []
 
@@ -60,17 +85,30 @@ export class Bot {
     this.w = w
     this.files = files
     this.def = def
-    this.yaw = w.s.player.heading
+    this.yaw = this.faced = w.s.player.heading
     this.screens = screens
+    this.chance = dice(w.s.dice)
   }
 
+  /** Looks where a rule or the test turned the player to. */
+  private adopt(): void { this.yaw = this.w.s.player.heading; this.pitch = this.w.s.player.pitch }
+
+  /** What the hands do in one tick, with the view as it is. */
+  protected act(more: Partial<Input>): Input {
+    const { player } = this.w.s
+    if (player.heading !== this.faced) this.adopt()
+    const i: Input = { ...REST, dt: TICK, yaw: this.yaw, pitch: this.pitch, sneak: this.low, ...more }
+    breathe()
+    this.count++
+    if (moment(this.w, this.screens, i) || this.w.s.player.heading !== i.yaw) this.adopt()
+    this.faced = this.w.s.player.heading
+    watcher?.(this.w, this.screens, i)
+    return i
+  }
   /** Lets one tick pass. */
   tick(more: Partial<Input> = {}): void {
     if (this.w.s.next) return
-    const i: Input = { ...REST, dt: TICK, yaw: this.yaw, pitch: this.pitch, sneak: this.low, ...more }
-    breathe()
-    this.inputs.push(i)
-    if (moment(this.w, this.screens, i)) { this.yaw = this.w.s.player.heading; this.pitch = this.w.s.player.pitch }
+    this.act(more)
     this.judge()
     const bad = this.w.problems[0]
     if (bad) throw new Failed(`the rule ${bad.rule} failed`, { from: bad.error })
@@ -79,16 +117,16 @@ export class Bot {
     if (this.w.s.time > (this.def.within ?? 600)) throw new Failed(`the test takes longer than ${this.def.within ?? 600} seconds in the game`)
   }
   /** Whether there is nothing left to do, since the game is won or went on to another place. A lost game ends the test, unless it waits for that. */
-  private over(): boolean {
+  protected over(): boolean {
     if (this.w.s.stage === "lost") throw new Failed(`the game is lost${this.w.s.ending ? `: ${this.w.s.ending}` : ""}`)
     return this.w.s.stage === "won" || this.w.s.next !== null
   }
 
-  private turnTo(yaw: number, pitch: number): boolean {
+  protected turnTo(yaw: number, pitch: number): boolean {
     const a = wrapped(yaw - this.yaw)
     const b = pitch - this.pitch
-    this.yaw = wrapped(this.yaw + clamp(a, -TURN * TICK, TURN * TICK))
-    this.pitch += clamp(b, -TURN * TICK, TURN * TICK)
+    this.yaw = wrapped(this.yaw + clamp(a, -this.turn * TICK, this.turn * TICK))
+    this.pitch += clamp(b, -this.turn * TICK, this.turn * TICK)
     return Math.abs(a) < 0.02 && Math.abs(b) < 0.02
   }
   private point(where: string | V3): V3 {
@@ -101,7 +139,7 @@ export class Bot {
     const to = typeof where === "string" ? (how.near === undefined ? this.w.map.before(where, this.w.s.player.at) : null) ?? this.point(where) : where
     this.goNear(to, how.near ?? 0.3, name, how)
   }
-  private goNear(to: V3, near: number, name: string, how: { run?: boolean; sneak?: boolean }): void {
+  protected goNear(to: V3, near: number, name: string, how: { run?: boolean; sneak?: boolean }): void {
     const w = this.w
     const p = w.s.player
     let way: V3[] | null = null
@@ -110,6 +148,7 @@ export class Bot {
     const begun = w.s.time
     while (flat(p.at, to) > near) {
       if (this.over()) return
+      if (w.s.screens.paused) this.goOn()
       if (!way || held > 0.7 || w.s.time - planned > 4) {
         if (held > 0.7) this.around()
         held = 0
@@ -131,11 +170,23 @@ export class Bot {
       if (w.s.time - begun > LONGEST_WAY) throw new Failed(`the player does not get to ${name} in ${LONGEST_WAY} seconds. They are ${flat(p.at, to).toFixed(1)} m away, in ${w.map.areaOf(p.at) ?? "no area"}`)
     }
   }
+  /** The screens that stop the world now. */
+  protected stoppers(): string[] {
+    const e = { world: this.w.face, player: this.w.playerFace }
+    return [...this.files.screens].filter(([, d]) => d.pauses && (!d.show || d.show(e))).map(([name]) => name)
+  }
+  /** Gives a screen that stops the world a moment to go. The time of the world stands still meanwhile, so no rule can end it. */
+  private goOn(): void {
+    for (let t = 0; t < 90 && this.w.s.screens.paused; t++) this.tick()
+    if (!this.w.s.screens.paused) return
+    const valid = this.screens.buttons()
+    throw new Failed(`the player can't walk while the screen ${this.stoppers().join(" and ")} stops the world`, valid.length ? { valid, example: `bot.click(${JSON.stringify(valid[0])})` } : { example: "a button in it whose press changes what show looks at" })
+  }
   /** A step to the side, away from what holds the player up. */
-  private around(): void { const side = this.w.random() < 0.5 ? -1 : 1; for (let i = 0; i < 25; i++) this.tick({ side, ahead: -0.3 }) }
+  protected around(): void { const side = this.chance() < 0.5 ? -1 : 1; for (let i = 0; i < 25; i++) this.tick({ side, ahead: -0.3 }) }
 
   /** Why there is no way: the things that would open one if they were gone. */
-  private noWay(to: V3, name: string): Failed {
+  protected noWay(to: V3, name: string): Failed {
     const w = this.w
     const from = w.s.player.at
     const guilty: string[] = []
@@ -150,7 +201,7 @@ export class Bot {
     const here = w.map.areaOf(from) ?? "where the player is"
     const what = guilty.map(n => `${n} ${JSON.stringify(w.thing(n)!.state)}`).join(" and ")
     return new Failed(guilty.length ? `there is no way from ${here} to ${name}: ${what} ${guilty.length > 1 ? "are" : "is"} in the way` : `there is no way from ${here} to ${name}`,
-      guilty.length ? { example: `bot.use("${guilty[0]}")` } : {})
+      guilty.length ? { blocked: guilty, example: `bot.use("${guilty[0]}")` } : {})
   }
 
   lookAt(what: string | V3): void {
@@ -215,7 +266,10 @@ export class Bot {
       if (miss < least - 1e-6) { least = miss; best = a }
     }
     for (let i = 0; i < 180; i++) { const there = this.turnTo(headingTo(eyes, at), best); this.tick(); if (there) break }
+    const has = w.s.player.items.length
     this.tick({ throw: true })
+    // Until it has left the hand.
+    for (let i = 0; i < 40 && w.s.player.items.length === has && !this.over(); i++) this.tick()
   }
   press(key: string, seconds = 0.1): void {
     this.step = `press ${key}`
@@ -231,6 +285,7 @@ export class Bot {
     this.judge()
     try { this.tick({ button }) } catch (e) { throw e instanceof Refusal ? new Failed(e.why, { ...(e.more.valid ? { valid: [...e.more.valid] } : {}) }) : e }
   }
+  reads(text: string): boolean { return this.screens.text(this.w).includes(text) }
   happened(): string[] { return this.w.story.told(400) }
   sneak(on: boolean): void { this.low = on }
   wait(seconds: number): void { this.step = `wait ${seconds} seconds`; for (let left = seconds; left > 0; left -= TICK) this.tick() }

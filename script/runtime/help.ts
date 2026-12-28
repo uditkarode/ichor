@@ -52,8 +52,9 @@ export function help(word: string, text: string): object {
       ok: true,
       files: {
         "game.ts": "game({ title, first, state })", "kinds/NAME.ts": "kind({ ... }) for a thing, character({ ... }) for someone", "places/NAME.ts": "place({ areas, things, start, goal })",
-        "ui/NAME.tsx": "screen({ show, view })", "assets/NAME.ts": "model({ size, parts })", "tests/NAME.ts": "test({ place, play })", "brief.md": "what the game is, in the words of whoever asked for it",
+        "ui/NAME.tsx": "screen({ show, view })", "assets/NAME.ts": "model({ size, parts }) or material({ of, color, rough }). ichor make \"WORDS\" finds either", "tests/NAME.ts": "test({ place, play })", "brief.md": "what the game is, in the words of whoever asked for it",
       },
+      lists: "ichor help models and ichor help materials list what is there, with sizes",
       more: "ichor help WORD tells about one of: " + all.filter(e => e.example).map(e => e.name).join(", ") + ", or any word that a rule can use",
     }
   }
@@ -63,7 +64,7 @@ export function help(word: string, text: string): object {
   }
   const exact = all.filter(e => e.name.toLowerCase() === w)
   // A function such as kind says little without what it takes.
-  const near = exact.flatMap(e => all.filter(x => x.name === `${e.name[0]!.toUpperCase()}${e.name.slice(1)}Def` || (e.name === "put" && x.name === "Where")))
+  const near = all.filter(x => exact.some(e => x.name === `${e.name[0]!.toUpperCase()}${e.name.slice(1)}Def` || (e.name === "put" && x.name === "Where")))
   const members = all.flatMap(e => e.members.filter(m => m.name.toLowerCase() === w).map(m => ({ name: `${e.name}.${m.name}`, ...(m.about ? { about: m.about } : {}), code: m.code })))
   if (exact.length || members.length) return { ok: true, found: [...exact, ...near].map(told).concat(members).slice(0, 8) }
   const about = [
