@@ -15,6 +15,6 @@ $CXX -shared -static -I"$DLSS/include" -o $TO/build/dlss/ichor_dlss.dll tools/dl
     -Wl,-Xlink=-nodefaultlib:oldnames,-Xlink=-nodefaultlib:msvcprt
 $CXX -shared -static -I"$OIDN/include" -o $TO/build/oidn/ichor_oidn.dll tools/oidn/bridge.cpp "$OIDN/lib/OpenImageDenoise.lib"
 $CXX -c -o $TO/desk.o tools/windows/desk.cpp
-export ICHOR_LINK="$PWD/$TO/desk.o -luser32 -lgdi32"
+export ICHOR_LINK="$PWD/$TO/desk.o -luser32 -lgdi32 -lpthread"
 BLOOD_CC="$PWD/tools/windows/cc.sh" blood build ichor.main --release --target windows-x64 -o $TO/ichor.exe
 rm $TO/desk.o

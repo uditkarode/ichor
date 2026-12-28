@@ -1,0 +1,42 @@
+/// Linux: the sound server where there is one, and otherwise the sound card.
+namespace ichor.speaker
+
+/// `Line.way`.
+priv const PULSE: u32 = 1
+priv const ALSA: u32 = 2
+
+pub layer Linux: ichor.sound.Device needs { Lib, Memory, Call, Quiet, std.Unsafe } {
+    fn open_line(way: u32) -> ichor.sound.Line fails { ichor.sound.SoundError } { open_linux(c"libpulse.so.0", c"libasound.so.2", way)? }
+
+    fn held(l: ichor.sound.Line) -> ichor.sound.Held {
+        if l.way == ALSA {
+            let p: Pcm = load(l.at)
+            return p.held()
+        }
+        let p: Pulse = load(l.at)
+        p.held(l.at)
+    }
+
+    fn put(l: ichor.sound.Line, samples: [f32]) -> u64 { if l.way == PULSE { load<Pulse>(l.at).put(samples) } else { load<Pcm>(l.at).put(samples) } }
+
+    fn close_line(l: ichor.sound.Line) {
+        if l.way == PULSE { load<Pulse>(l.at).close() } else { load<Pcm>(l.at).close_pcm() }
+        Memory.free(l.at)
+    }
+}
+
+fn open_linux(pulse: std.ffi.CStr, alsa: std.ffi.CStr, way: u32) -> ichor.sound.Line needs { Lib, Memory, Call, Quiet, std.Unsafe } fails { ichor.sound.SoundError } {
+    let server = Lib.open_library(pulse, 2)
+    let why = if server == 0 { "${pulse.to_str() ?? "?"} is missing" } else {
+        try { return open_pulse(server)? } catch { ichor.sound.SoundError { what } => what }
+    }
+    // A server that has played before comes back. Until then the sound card belongs to it.
+    if way == PULSE { fail ichor.sound.SoundError { what: why } }
+    try { open_alsa(alsa)? } catch { ichor.sound.SoundError { what } => fail ichor.sound.SoundError { what: "$why, and $what" } }
+}
+
+priv fn need(library: u64, name: std.ffi.CStr) -> u64 needs { Lib } fails { ichor.sound.SoundError } {
+    let f = Lib.find(library, name)
+    if f == 0 { fail ichor.sound.SoundError { what: "the sound library of this computer has no ${name.to_str() ?? "?"}" } }
+    f
+}

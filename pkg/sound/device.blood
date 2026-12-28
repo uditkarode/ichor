@@ -1,0 +1,110 @@
+/// `Speaker` for systems that give a device with a buffer to fill, which are Linux and Windows. `pkg/speaker` has the devices.
+namespace ichor.sound
+
+/// An open device. `at` is where its layer keeps what it needs, `rate` how many samples of one ear it plays in a second, and
+/// `way` tells which of the ways to the devices of this system it is, from 1.
+@derive(Copy) pub struct Line { pub at: u64, pub rate: u32, pub way: u32 = 1 }
+
+pub enum Held {
+    /// The samples of one ear that wait in its buffer.
+    Waits { samples: u64 }
+    /// It is not ready yet.
+    Opens
+    /// It has to be opened again.
+    Gone { why: str }
+}
+
+pub service Device {
+    /// Begins to open the device that the system plays to by default. `way` is that of the last one that played, or 0.
+    fn open_line(way: u32) -> Line fails { SoundError }
+    fn held(l: Line) -> Held
+    /// Takes as many samples as its buffer has room for, left and right in turn. Returns how many of one ear those are.
+    fn put(l: Line, samples: [f32]) -> u64
+    fn close_line(l: Line)
+}
+
+/// Nanoseconds between two tries to open a device.
+priv const TRY_NS: u64 = 1_000_000_000
+/// A device that opens for so long, or that plays nothing for so long with samples in its buffer, does not work.
+priv const PATIENCE_NS: u64 = 1_000_000_000
+
+/// Opens the device when it is asked for the first time, so that a computer without one begins as any other.
+pub layer Desktop: Speaker needs { Device } {
+    fn open_speaker(volume: f32) -> Output fails { SoundError } { Output { volume: std.f32.clamp(volume, 0.0, 1.0) } }
+    fn waiting(mut o: Output) -> Option<u64> { o.waiting_at(std.perf.now_ns()) }
+    fn play(mut o: Output, samples: [f32]) { o.take(samples) }
+    fn close_speaker(o: Output) { if o.line is .Some(l) { Device.close_line(l) } }
+}
+
+/// `Speaker.waiting` at the time `now`.
+fn Output.waiting_at(mut o: Output, now: u64) -> Option<u64> needs { Device } {
+    // The second round is for a device that went away while another one is there already.
+    for _ in 0..2u32 {
+        if o.line is .None {
+            if now < o.retry_at { return .None }
+            o.retry_at = now + TRY_NS
+            o.line = try { .Some(Device.open_line(o.way)?) } catch { SoundError { what } => {
+                o.wrong = what
+                return .None
+            } }
+            o.begin(now)
+        }
+        let .Some(l) = o.line else { return .None }
+        o.hand_over(l)
+        match Device.held(l) {
+            .Waits { samples } => {
+                let played = o.sent - samples.to_i64()
+                if played != o.played {
+                    o.played = played
+                    o.moved_at = now
+                }
+                if samples > 0 && now - o.moved_at > PATIENCE_NS {
+                    o.wrong = "the sound device stands still"
+                    return .None
+                }
+                o.wrong = ""
+                o.way = l.way
+                return .Some((samples + o.rest.len() / 2) * RATE.to_u64() / l.rate.to_u64())
+            }
+            .Opens => {
+                if now - o.moved_at <= PATIENCE_NS { return .None }
+                o.wrong = "the sound device does not answer"
+            }
+            .Gone { why } => { o.wrong = why }
+        }
+        Device.close_line(l)
+        o.line = .None
+    }
+    .None
+}
+
+priv fn Output.begin(mut o: Output, now: u64) {
+    let .Some(l) = o.line else { return }
+    o.converter = if l.rate == RATE.to_u32() { .None } else { .Some(Converter.new(l.rate)) }
+    o.rest.clear()
+    o.sent = 0
+    o.played = 0
+    o.moved_at = now
+}
+
+fn Output.take(mut o: Output, samples: [f32]) needs { Device } {
+    let .Some(l) = o.line else { return }
+    let from_ = o.rest.len()
+    match move std.mem.replace(mut o.converter, .None) {
+        .Some(c) => {
+            c.convert(samples, mut o.rest)
+            o.converter = .Some(move c)
+        }
+        .None => for x in samples { o.rest.push(x) }
+    }
+    for i in from_..o.rest.len() { o.rest[i] *= o.volume }
+    o.hand_over(l)
+}
+
+/// Gives the device what it has room for.
+priv fn Output.hand_over(mut o: Output, l: Line) needs { Device } {
+    if o.rest.len() == 0 { return }
+    let n = Device.put(l, o.rest)
+    o.sent += n.to_i64()
+    o.rest = o.rest[n * 2..].to_vec()
+}

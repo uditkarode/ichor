@@ -1,0 +1,46 @@
+/// Libraries that load at run time, their functions, and memory for what these read and write.
+namespace ichor.speaker
+
+/// On Windows, `tools/windows/desk.cpp` has the first two.
+pub shareable extern service Lib {
+    fn open_library(name: std.ffi.CStr, flags: i32) -> u64 = "dlopen";
+    fn find(library: u64, name: std.ffi.CStr) -> u64 = "dlsym";
+}
+
+pub shareable extern service Memory {
+    fn allocate(count: u64, size: u64) -> u64 = "calloc";
+    fn free(at: u64) = "free";
+    fn put_floats(to: u64, @ptr from_: [f32], bytes: u64) -> u64 = "memcpy";
+}
+
+/// Calls of functions by address. The arguments are integers and addresses, and `c` returns 32 bits, `l` 64 bits, `a` 64 bits
+/// without a sign, and `v` nothing.
+pub shareable extern service Call {
+    @indirect fn v1(f: u64, a: u64);
+    @indirect fn c1(f: u64, a: u64) -> i32;
+    @indirect fn c2(f: u64, a: u64, b: u64) -> i32;
+    @indirect fn c3(f: u64, a: u64, b: u64, c: u64) -> i32;
+    @indirect fn c4(f: u64, a: u64, b: u64, c: u64, d: u64) -> i32;
+    @indirect fn c5(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64) -> i32;
+    @indirect fn c6(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64) -> i32;
+    @indirect fn c7(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64) -> i32;
+    @indirect fn a0(f: u64) -> u64;
+    @indirect fn a1(f: u64, a: u64) -> u64;
+    @indirect fn a2(f: u64, a: u64, b: u64) -> u64;
+    @indirect fn l1(f: u64, a: u64) -> i64;
+    @indirect fn text(f: u64, a: i32) -> std.ffi.CStr;
+    @indirect fn open(f: u64, out: u64, name: std.ffi.CStr, direction: u64, mode: u64) -> i32;
+    @indirect fn new_stream(f: u64, context: u64, name: std.ffi.CStr, spec: u64, places: u64) -> u64;
+    @indirect fn give(f: u64, stream: u64, @ptr samples: [f32], bytes: u64, free: u64, offset: u64, from_: u64) -> i32;
+    @indirect fn write(f: u64, to: u64, @ptr samples: [f32], count: u64) -> i64;
+}
+
+priv fn load<T: std.Copy>(at: u64) -> T needs { std.Unsafe } { std.ffi.Ptr.from_raw<T>(at).read() }
+priv fn store<T: std.Copy>(at: u64, move v: T) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<T>(at).write(move v) }
+
+/// Puts a value into memory that lasts until `Memory.free`.
+priv fn record<T: std.Copy>(move v: T) -> u64 needs { Memory, std.Unsafe } {
+    let at = Memory.allocate(1, std.mem.size_of<T>())
+    store(at, move v)
+    at
+}

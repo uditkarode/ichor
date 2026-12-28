@@ -1,0 +1,86 @@
+/// Linux without a sound server: the device `default` of ALSA, which is the sound card.
+namespace ichor.speaker
+
+/// What an open device is at: the functions of libasound by address, and how many samples of one ear the buffer takes.
+@repr(C) @derive(Copy) struct Pcm { pcm: u64, available: u64, prepare: u64, write: u64, close: u64, room: u64 }
+
+/// Microseconds that the buffer lasts for, which is longer than what the engine keeps ready.
+priv const LASTS_US: u32 = 128_000
+/// Microseconds from one time that the device takes samples to the next. PipeWire plays that much later than it takes it.
+priv const PIECE_US: u32 = 5_333
+
+/// `SND_PCM_NONBLOCK`, `SND_PCM_ACCESS_RW_INTERLEAVED` and `SND_PCM_FORMAT_FLOAT_LE`.
+priv const NO_WAIT: u64 = 1
+priv const IN_TURN: u64 = 3
+priv const FLOATS: u64 = 14
+
+/// libasound prints what goes wrong, at each try to open a device. The engine tells the reason once instead.
+@c_fn("ichor_alsa_says") fn says(file: u64, line: i32, function: u64, error: i32, text: u64) {}
+
+shareable extern service Quiet { @c_symbol("ichor_alsa_says") fn says() -> std.ffi.CFn<fn(u64, i32, u64, i32, u64)>; }
+
+priv fn check(told: u64, result: i32, what: str) needs { Call } fails { ichor.sound.SoundError } {
+    if result < 0 { fail ichor.sound.SoundError { what: "$what: ${Call.text(told, result).to_str() ?? "?"}" } }
+}
+
+fn open_alsa(name: std.ffi.CStr) -> ichor.sound.Line needs { Lib, Memory, Call, Quiet, std.Unsafe } fails { ichor.sound.SoundError } {
+    let library = Lib.open_library(name, 2)
+    if library == 0 { fail ichor.sound.SoundError { what: "${name.to_str() ?? "?"} is missing" } }
+    let told = need(library, c"snd_strerror")?
+    let p = Pcm {
+        pcm: 0
+        available: need(library, c"snd_pcm_avail")?
+        prepare: need(library, c"snd_pcm_prepare")?
+        write: need(library, c"snd_pcm_writei")?
+        close: need(library, c"snd_pcm_close")?
+        room: 0
+    }
+    let _ = Call.c1(need(library, c"snd_lib_error_set_handler")?, Quiet.says().raw())
+    let out = Memory.allocate(3, 8)
+    defer Memory.free(out)
+    check(told, Call.open(need(library, c"snd_pcm_open")?, out, c"default", 0, NO_WAIT), "the sound device does not open")?
+    p.pcm = load(out)
+    let rate = try { set_up(library, told, p.pcm, out)? } catch { ichor.sound.SoundError { what } => {
+        p.close_pcm()
+        fail ichor.sound.SoundError { what }
+    } }
+    p.room = load(out)
+    ichor.sound.Line { at: record(p), rate, way: ALSA }
+}
+
+/// Agrees with the device about the samples. Returns its rate, and puts the size of its buffer at `out`.
+priv fn set_up(library: u64, told: u64, pcm: u64, out: u64) -> u32 needs { Lib, Call, std.Unsafe } fails { ichor.sound.SoundError } {
+    let what = "the sound device does not play stereo"
+    check(told, Call.c1(need(library, c"snd_pcm_hw_params_malloc")?, out + 8), what)?
+    let wishes: u64 = load(out + 8)
+    let free = need(library, c"snd_pcm_hw_params_free")?
+    defer Call.v1(free, wishes)
+    let number = out + 16
+    check(told, Call.c2(need(library, c"snd_pcm_hw_params_any")?, pcm, wishes), what)?
+    check(told, Call.c3(need(library, c"snd_pcm_hw_params_set_access")?, pcm, wishes, IN_TURN), what)?
+    check(told, Call.c3(need(library, c"snd_pcm_hw_params_set_format")?, pcm, wishes, FLOATS), what)?
+    check(told, Call.c3(need(library, c"snd_pcm_hw_params_set_channels")?, pcm, wishes, 2), what)?
+    // ALSA itself changes the rate with straight lines between the samples. `Converter` does it better.
+    check(told, Call.c3(need(library, c"snd_pcm_hw_params_set_rate_resample")?, pcm, wishes, 0), what)?
+    store(number, ichor.sound.RATE.to_u32())
+    check(told, Call.c4(need(library, c"snd_pcm_hw_params_set_rate_near")?, pcm, wishes, number, 0), what)?
+    let rate: u32 = load(number)
+    store(number, LASTS_US)
+    check(told, Call.c4(need(library, c"snd_pcm_hw_params_set_buffer_time_near")?, pcm, wishes, number, 0), what)?
+    store(number, PIECE_US)
+    check(told, Call.c4(need(library, c"snd_pcm_hw_params_set_period_time_near")?, pcm, wishes, number, 0), what)?
+    check(told, Call.c2(need(library, c"snd_pcm_hw_params")?, pcm, wishes), what)?
+    check(told, Call.c2(need(library, c"snd_pcm_hw_params_get_buffer_size")?, wishes, out), what)?
+    rate
+}
+
+fn Pcm.held(p: Pcm) -> ichor.sound.Held needs { Call } {
+    let free = Call.l1(p.available, p.pcm)
+    if free >= 0 { return .Waits { samples: p.room - std.num.min(free.to_u64(), p.room) } }
+    // The buffer ran dry, or the computer slept. The device can begin again, unless it is gone.
+    if Call.c1(p.prepare, p.pcm) >= 0 { .Waits { samples: 0 } } else { .Gone { why: "the sound device went away" } }
+}
+
+fn Pcm.put(p: Pcm, samples: [f32]) -> u64 needs { Call } { std.num.max(Call.write(p.write, p.pcm, samples, samples.len() / 2), 0).to_u64() }
+
+fn Pcm.close_pcm(p: Pcm) needs { Call } { let _ = Call.c1(p.close, p.pcm) }

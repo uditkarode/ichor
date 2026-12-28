@@ -1,0 +1,12 @@
+/// The devices where no library for sound is installed.
+namespace ichor.speaker
+
+test "without a library for sound the reason is told" {
+    provide { std.Unsafe } { provide { Lib, Memory, Call, Quiet } {
+        let told = try { open_linux(c"libichor_no_server.so", c"libichor_no_card.so", 0)?; "" } catch { ichor.sound.SoundError { what } => what }
+        assert told == "libichor_no_server.so is missing, and libichor_no_card.so is missing"
+        // A server that has played before is waited for, and the sound card is left alone.
+        let later = try { open_linux(c"libichor_no_server.so", c"libichor_no_card.so", PULSE)?; "" } catch { ichor.sound.SoundError { what } => what }
+        assert later == "libichor_no_server.so is missing"
+    } }
+}
