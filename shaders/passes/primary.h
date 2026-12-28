@@ -28,12 +28,13 @@ Ray camera_ray(FRAME, uint2 px) {
 }
 
 KERNEL_HOLES(see) {
+    Ray r = camera_ray(F, px);
     Hit h;
     Seen s;
     s.instance = NO_HIT;
     s.primitive = 0u;
     s.bary_t = float3(0.0f);
-    if (trace_closest(F, holes, camera_ray(F, px), mask_behind(0), h)) {
+    if (trace_seen(F, holes, r, mask_behind(0), h)) {
         s.instance = h.instance;
         s.primitive = h.primitive;
         s.bary_t = float3(h.bary, h.t);

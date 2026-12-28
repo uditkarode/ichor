@@ -22,7 +22,10 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng, OUT(float3) firs
     int panes = 0;
     for (int bounce = 0; bounce < REFERENCE_BOUNCES; ) {
         Hit h;
-        if (!trace_closest(F, holes, r, MASK_SOLID | MASK_GLASS | MASK_HOLES | (bounce == 0 ? MASK_DECAL : 0u) | (primary ? 0u : MASK_SELF | MASK_SELF_HOLES), h)) {
+        uint mask = MASK_SOLID | MASK_GLASS | MASK_HOLES | (bounce == 0 ? MASK_DECAL : 0u) | (primary ? 0u : MASK_SELF | MASK_SELF_HOLES);
+        bool met = bounce == 0 && panes == 0 ? trace_seen(F, holes, r, mask, h) : trace_closest(F, holes, r, mask, h);
+        r.t_min = 0.0f;
+        if (!met) {
             if (primary) {
                 float passes;
                 light += through * fog_light(F, r.origin, r.dir, FOG_REACH, true, rng, passes);
