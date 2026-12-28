@@ -516,7 +516,8 @@ export class World {
     if (pocket) who.items.unshift(t.name)
     else who.items.push(t.name)
     host.body(this.number(t), 0)
-    host.hold(this.number(t), who === this.s.player ? 1 : 2 + this.s.people.indexOf(who))
+    // The last one that the engine hears of is in the hand.
+    for (const name of pocket ? who.items : [t.name]) host.hold(this.numberOf(name), who === this.s.player ? 1 : 2 + this.s.people.indexOf(who))
     this.tale(`${who.name} takes ${t.name}`)
     if (before) handOn(this, before, who, t)
     this.tell(t, "taken", { by: this.faceOf(who.name) })

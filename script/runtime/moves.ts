@@ -4,7 +4,7 @@
  */
 import type { V3 } from "./host.js"
 import type { PersonState, ThingState, World } from "./world.js"
-import { add, clamp, mix, sub, turned } from "./vec.js"
+import { add, clamp, headingTo, mix, sub, turned, wrapped } from "./vec.js"
 
 export interface ActState {
   name: string
@@ -59,22 +59,24 @@ export function touches(w: World, p: PersonState): boolean {
   a.reached = true
   return true
 }
-/** Whether a rule can move the hands of someone: those of a player, or of a character with nothing to do. */
-const isFree = (w: World, p: PersonState): boolean =>
+/** Whether a rule can move the hands of someone to a place: those of a player, or of a character with nothing to do. What is
+ * behind them is out of reach. */
+const isFree = (w: World, p: PersonState, to: V3): boolean =>
   p.posture !== "lies" && !(p.act && WHOLE.has(p.act.name)) && (p === w.s.player || (p.task.name === "none" && !p.act))
+  && Math.abs(wrapped(headingTo(p.at, to) - p.heading)) < 1.7
 /** From here to there someone hands a thing over, and puts one down, in meters over the ground. */
 const HANDS_OVER = 2.2
 const PUTS = 1.4
 /** Moves the hands of two people when a rule gives the thing of one of them to the other. */
 export function handOn(w: World, from: PersonState, to: PersonState, t: ThingState): void {
-  if (from.act?.name === "give" || !isFree(w, from) || Math.hypot(from.at[0] - to.at[0], from.at[2] - to.at[2]) > HANDS_OVER) return
+  if (from.act?.name === "give" || !isFree(w, from, to.at) || Math.hypot(from.at[0] - to.at[0], from.at[2] - to.at[2]) > HANDS_OVER) return
   const at: V3 = [(from.at[0] + to.at[0]) / 2, (from.at[1] + to.at[1]) / 2 + 1.12, (from.at[2] + to.at[2]) / 2]
   const { seconds, touch } = startAct(w, from, "give", { to: at, thing: t.name })
-  if (isFree(w, to)) startAct(w, to, "take", { to: at, thing: t.name, seconds, touch })
+  if (isFree(w, to, from.at)) startAct(w, to, "take", { to: at, thing: t.name, seconds, touch })
 }
 /** Moves the hand of someone when a rule puts down what they have. */
 export function layDown(w: World, p: PersonState, t: ThingState): void {
-  if (p.act?.name !== "put" && isFree(w, p) && Math.hypot(p.at[0] - t.at[0], p.at[2] - t.at[2]) < PUTS) startAct(w, p, "put", { to: middleOf(w, t), thing: t.name })
+  if (p.act?.name !== "put" && isFree(w, p, t.at) && Math.hypot(p.at[0] - t.at[0], p.at[2] - t.at[2]) < PUTS) startAct(w, p, "put", { to: middleOf(w, t), thing: t.name })
 }
 /** Where the point is that a movement is about. */
 export function pointOf(w: World, a: ActState): V3 | null {
