@@ -5,8 +5,6 @@ namespace ichor.vulkan
 @repr(C) @derive(Copy) struct Abilities {
     /// The driver says how far the card came when it stops.
     checkpoints: bool = false
-    /// Threads that found the same material run next to each other.
-    reorder: bool = false
     /// The card itself skips the holes of leaves and hair.
     micromaps: bool = false
     /// Products of whole matrices, for the network of the denoiser. The threads of a group share matrices of many sizes.
@@ -25,7 +23,6 @@ priv struct Extra { name: str, extensions: Vec<str>, parts: Vec<(u32, u64, u32)>
 priv fn extras() -> Vec<Extra> {
     [
         Extra { name: "checkpoints", extensions: ["VK_NV_device_diagnostic_checkpoints"], parts: [] }
-        Extra { name: "reorder", extensions: ["VK_KHR_ray_tracing_pipeline", "VK_EXT_ray_tracing_invocation_reorder"], parts: [(1000347000, 40, 1), (1000581000, 24, 1)] }
         Extra { name: "micromaps", extensions: ["VK_EXT_opacity_micromap"], parts: [(1000396005, 32, 1)] }
         Extra { name: "matrices", extensions: ["VK_KHR_cooperative_matrix", "VK_NV_cooperative_matrix2"], parts: [(1000506000, 24, 1), (1000593000, 48, 0b10011)] }
         Extra { name: "window", extensions: ["VK_KHR_swapchain"], parts: [] }
@@ -37,7 +34,6 @@ priv fn extras() -> Vec<Extra> {
 fn Abilities.names(a: Abilities) -> Vec<str> {
     let out: Vec<str> = []
     if a.checkpoints { out.push("checkpoints") }
-    if a.reorder { out.push("reorder") }
     if a.micromaps { out.push("micromaps") }
     if a.matrices { out.push("matrices") }
     if a.dlss { out.push("dlss") }
@@ -46,7 +42,7 @@ fn Abilities.names(a: Abilities) -> Vec<str> {
     out
 }
 
-priv fn abilities(on: Set<str>) -> Abilities { Abilities { checkpoints: on.contains("checkpoints"), reorder: on.contains("reorder"), micromaps: on.contains("micromaps"), matrices: on.contains("matrices"), window: on.contains("window"), pacing: on.contains("pacing") } }
+priv fn abilities(on: Set<str>) -> Abilities { Abilities { checkpoints: on.contains("checkpoints"), micromaps: on.contains("micromaps"), matrices: on.contains("matrices"), window: on.contains("window"), pacing: on.contains("pacing") } }
 
 /// The extras of a card that are there, whose names are not in `without`.
 priv fn usable(mut d: Desk, get: u64, instance: u64, card: u64, without: Set<str>) -> Vec<Extra> needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {

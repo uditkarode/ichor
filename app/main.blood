@@ -14,8 +14,9 @@ const USAGE: str = """
     ichor serve [name=main] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf]
         Loads a scene onto a virtual display, without a window.
         All of them take denoiser=learned, for the engine's own denoiser with a small network, and denoiser=own, for the
-        one without. Otherwise MetalFX does it where there is a Mac, and one of the two elsewhere.
-        without=reorder,micromaps leaves alone what the engine makes use of on this graphics card, by the names under
+        one without. Otherwise MetalFX does it on a Mac, DLSS on an RTX card once tools/fetch_dlss.sh has fetched it, and
+        the engine's own one elsewhere.
+        without=dlss,matrices leaves alone what the engine makes use of on this graphics card, by the names under
         \"uses\" in the answer to state.
     ichor do [name=main] COMMAND ...
         Sends a command to either and prints the answer, one line of JSON. Begin with: ichor do help

@@ -7,7 +7,7 @@ A game engine that lights everything with path tracing, in real time. It is writ
 ![The same café at night](docs/cafe-night.jpg)
 ![A street in the rain, with lamps mirrored in the wet ground](docs/street-rain.jpg)
 
-The engine draws these pictures live. On an Apple M4 a frame of the café takes 33 ms by day and 34 ms at night, at 1620x1080 and traced at half that size.
+The engine draws these pictures live. On an Apple M4 a frame of the café takes 33 ms by day and 34 ms at night, at 1620x1080 and traced at half that size. On an RTX 5070 it takes 10 ms by day and at night, at 2560x1440 and traced at half that size.
 
 ## Run
 
@@ -24,6 +24,20 @@ build/ichor open
 Click to look around, `w a s d e q` to move, shift to run, and click again to throw a ball. `f` puts you on the ground: space jumps, `v` shows you from behind, and `b` lets you be the next one of the people. `build/ichor` lists the options.
 
 On Linux the window needs a Wayland desktop. `f11` or `control f` fills the screen and `control q` ends the engine, for which the Mac has `command f` and `command q`. A pixel of the picture is a pixel of the screen when the window opens, and on the full screen when `size=` is the size of the screen.
+
+### On an RTX card
+
+```sh
+tools/fetch_dlss.sh         # NVIDIA's DLSS, 55 MB
+build/ichor open size=2560x1440
+```
+
+This needs a C++ compiler and the headers of Vulkan. DLSS then cleans and enlarges the picture, and without it the engine's own denoiser does. It comes under [NVIDIA's own license](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt).
+
+A frame takes 10 to 11 ms at that size. What suits the screen:
+
+- 60 Hz: `upscale=1.5 budget=15` traces as many pixels as fit into the time of a refresh.
+- 120 Hz and more: `between=1` makes up a picture between every two drawn ones, for 2 ms more. The 50 series makes up to 5. The window only shows as many as the screen has time for.
 
 ### The café
 
@@ -66,7 +80,7 @@ build/ichor do help
 
 ## What is in it
 
-- Light: ReSTIR PT with reuse over time and between pixels, a world space light cache, and MetalFX for denoising and upscaling. The engine has a denoiser of its own too, steered by a small network that learned from its exact pictures: `denoiser=learned`. `tools/denoiser` trains it
+- Light: ReSTIR PT with reuse over time and between pixels, a world space light cache, and MetalFX or DLSS for denoising, upscaling and frames between others. The engine has a denoiser of its own too, for other graphics cards, steered by a small network that learned from its exact pictures: `denoiser=learned`. `tools/denoiser` trains it
 - Surfaces: skin with light that passes through it, hair, glass, wet ground, leaves, stone and streets with dirt and wear
 - Mirror images in windows, varnish and polished metal, gathered along their own motion so that they stay sharp while the camera moves
 - Sky: air, clouds, moon and stars, and rain that falls in streaks, splashes and drips
