@@ -1,4 +1,5 @@
-// What ichor calls of NVIDIA's DLSS, for `pkg/vulkan/dlss.blood`. `tools/fetch_dlss.sh` builds it against NVIDIA's SDK.
+// What ichor calls of NVIDIA's DLSS, for `pkg/vulkan/dlss.blood`. `tools/fetch_dlss.sh` builds it against NVIDIA's SDK, and
+// `tools/windows/build.sh` does for Windows, where DLSS 5 comes with it.
 //
 // The SDK comes as a static library for C and C++. This makes it a shared one with a few plain functions, which the
 // engine opens when it is there.
@@ -6,26 +7,42 @@
 #include <cstdlib>
 #include <cstring>
 #include <set>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include <vulkan/vulkan.h>
 #include "nvsdk_ngx_helpers_vk.h"
 #include "nvsdk_ngx_helpers_dlssd_vk.h"
 #include "nvsdk_ngx_helpers_dlssg_vk.h"
 
+#ifdef _WIN32
+#define SHOWN extern "C" __declspec(dllexport)
+#else
 #define SHOWN extern "C" __attribute__((visibility("default")))
+#endif
 // Any name in the form of a UUID. NVIDIA tells engines apart by it.
 #define PROJECT "6f1f0c1e-8a3a-4c8e-9c53-1c5a0f7e1d42"
 
-static wchar_t folder_[1024];
-static const wchar_t *folders[1] = { folder_ };
+// Where the networks are: that of DLSS 5 has a folder of its own.
+static wchar_t folder_[1024], folder_5[1024];
+static const wchar_t *folders[2] = { folder_, folder_5 };
 static NVSDK_NGX_FeatureCommonInfo common;
 static NVSDK_NGX_Parameter *able;
 static VkDevice card;
 static std::set<NVSDK_NGX_Handle *> alive;
 
 static NVSDK_NGX_FeatureDiscoveryInfo about(const char *folder, NVSDK_NGX_Feature feature) {
-    mbstowcs(folder_, folder, 1023);
     common.PathListInfo.Path = folders;
+#ifdef _WIN32
+    wchar_t near_[1000];
+    mbstowcs(near_, folder, 999);
+    GetFullPathNameW(near_, 1000, folder_, nullptr);
+    swprintf(folder_5, 1024, L"%ls5", folder_);
+    common.PathListInfo.Length = 2;
+#else
+    mbstowcs(folder_, folder, 1023);
     common.PathListInfo.Length = 1;
+#endif
     common.LoggingInfo.MinimumLoggingLevel = NVSDK_NGX_LOGGING_LEVEL_OFF;
     NVSDK_NGX_FeatureDiscoveryInfo d = {};
     d.SDKVersion = NVSDK_NGX_Version_API;
@@ -54,6 +71,18 @@ SHOWN int ichor_dlss_extensions(const char *folder, int frames, VkInstance insta
     return at < room ? (int)count : -1;
 }
 
+// As `DlssImage` in `pkg/vulkan/dlss.blood`.
+typedef struct { VkImageView view; VkImage image; unsigned format, width, height, writes; } Image;
+
+static NVSDK_NGX_Resource_VK resource(const Image *i) {
+    VkImageSubresourceRange all = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
+    return NVSDK_NGX_Create_ImageView_Resource_VK(i->view, i->image, all, (VkFormat)i->format, i->width, i->height, i->writes != 0);
+}
+
+#ifdef _WIN32
+#include "../dlss5/inside.h"
+#endif
+
 // 0 when Ray Reconstruction can be used, else NVIDIA's code for why it cannot.
 SHOWN int ichor_dlss_open(const char *folder, VkInstance instance, VkPhysicalDevice physical, VkDevice device, PFN_vkGetInstanceProcAddr of_instance, PFN_vkGetDeviceProcAddr of_device) {
     about(folder, NVSDK_NGX_Feature_RayReconstruction);
@@ -62,6 +91,9 @@ SHOWN int ichor_dlss_open(const char *folder, VkInstance instance, VkPhysicalDev
     if (NVSDK_NGX_FAILED(r)) return (int)r;
     r = NVSDK_NGX_VULKAN_GetCapabilityParameters(&able);
     if (NVSDK_NGX_FAILED(r)) return (int)r;
+#ifdef _WIN32
+    ready_paint(instance, physical, of_instance, of_device);
+#endif
     int there = 0;
     r = NVSDK_NGX_Parameter_GetI(able, NVSDK_NGX_Parameter_SuperSamplingDenoising_Available, &there);
     if (NVSDK_NGX_FAILED(r)) return (int)r;
@@ -109,8 +141,7 @@ SHOWN int ichor_rr_new(VkCommandBuffer commands, unsigned width, unsigned height
     return 0;
 }
 
-// As `DlssImage` and `DlssFrame` in `pkg/vulkan/dlss.blood`.
-typedef struct { VkImageView view; VkImage image; unsigned format, width, height, writes; } Image;
+// As `DlssFrame` in `pkg/vulkan/dlss.blood`.
 typedef struct {
     Image color, depth, motion, normal, roughness, diffuse, specular, reach, overlay, exposure, output;
     float jitter[2], motion_scale[2];
@@ -118,11 +149,6 @@ typedef struct {
     float ms;
     float world_to_view[16], view_to_clip[16];
 } Frame;
-
-static NVSDK_NGX_Resource_VK resource(const Image *i) {
-    VkImageSubresourceRange all = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-    return NVSDK_NGX_Create_ImageView_Resource_VK(i->view, i->image, all, (VkFormat)i->format, i->width, i->height, i->writes != 0);
-}
 
 SHOWN int ichor_rr_run(VkCommandBuffer commands, Reconstruction *o, const Frame *f) {
     NVSDK_NGX_Resource_VK color = resource(&f->color), depth = resource(&f->depth), motion = resource(&f->motion), normal = resource(&f->normal);

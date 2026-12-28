@@ -350,6 +350,8 @@ pub struct Renderer {
     priv denoiser: ichor.gpu.Denoiser
     /// What cleans the light before that, when that only enlarges, and what cleans a photo while one is made.
     priv cleaner: ichor.gpu.Cleaner
+    /// Why the light does not get cleaned before DLSS, when that failed.
+    pub no_cleaner: Option<str>
     priv photo_cleaner: ichor.gpu.Cleaner
     priv interpolator: ichor.gpu.Interpolator
     /// The last frame that the interpolator was given, and why there is none when it could not be made.
@@ -939,12 +941,22 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
     let painter = if paints { ichor.gpu.Gpu.new_painter(dev, settings.width, settings.height)? } else { ichor.gpu.Painter {} }
     let there = info.uses.contains("oidn")
     if settings.oidn && !there { fail ichor.gpu.GpuError { what: "denoiser=oidn needs an RTX card, tools/fetch_dlss.sh and tools/fetch_oidn.sh" } }
+    let asked = settings.oidn
     settings.oidn = there && !settings.own_denoiser && !settings.joined
     if settings.upscaler == .None && !settings.own_denoiser {
         settings.own_denoiser = true
         settings.learned = has_learned(shaders)?
     }
     let (width, height) = traced_size(settings.width, settings.height, settings.upscale)
+    let no_cleaner: Option<str> = .None
+    let cleaner = try { new_cleaner(dev, settings, width, height)? } catch {
+        ichor.gpu.GpuError { what, lost } => {
+            if asked || lost { fail ichor.gpu.GpuError { what, lost } }
+            settings.oidn = false
+            no_cleaner = .Some(what)
+            ichor.gpu.Cleaner {}
+        }
+    }
     let store = new_store(dev, settings, shaders, width, height)?
     write_first_state(store)
     let camera = Camera { eye: view_.eye, forward: view_.forward, fov_y: view_.fov_y, roll: view_.roll }
@@ -963,7 +975,8 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         kernels: load_kernels(dev, settings, shaders, b.declaration(), blocks)?
         shaders: shaders.clone()
         denoiser: new_denoiser(dev, settings, width, height)?
-        cleaner: new_cleaner(dev, settings, width, height)?
+        cleaner
+        no_cleaner
         photo_cleaner: ichor.gpu.Cleaner {}
         interpolator: ichor.gpu.Interpolator {}
         made_for: .None

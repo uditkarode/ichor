@@ -166,8 +166,8 @@ priv fn features(mut d: Desk, get: u64, instance: u64, physical: u64, extras: [E
 }
 
 priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
-    let library = Sys.open_library(c"libvulkan.so.1", 2)
-    if library == 0 { fail ichor.gpu.GpuError { what: "there is no Vulkan here: libvulkan.so.1 does not load" } }
+    let library = Sys.open_library(if std.os.target() is .Windows { c"vulkan-1.dll" } else { c"libvulkan.so.1" }, 2)
+    if library == 0 { fail ichor.gpu.GpuError { what: "there is no Vulkan here. It comes with the driver of the graphics card" } }
     let get = Sys.find(library, c"vkGetInstanceProcAddr")
     let desk = Sys.allocate(1, DESK_BYTES)
     let d = Desk { at: desk, size: DESK_BYTES }
@@ -180,7 +180,7 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     let application = d.put(ApplicationInfo {})
     let left_out = without.clone()
     if !left_out.contains("window") && shows_windows(mut d, get)? {
-        for x in SURFACES { asked.push(d.text(x)) }
+        for x in surfaces() { asked.push(d.text(x)) }
     } else {
         for x in ["window", "pacing"] { left_out.insert(x.clone()) }
     }
@@ -199,7 +199,7 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     let names: Set<str> = Set.new()
     for n in ["VK_KHR_deferred_host_operations", "VK_KHR_acceleration_structure", "VK_KHR_ray_query", "VK_KHR_push_descriptor"] { names.insert(n.clone()) }
     let dlss5 = find_dlss5(mut d, without)
-    if dlss5.start == 0 { left_out.insert("dlss5") }
+    if dlss5.start == 0 && dlss5.new == 0 { left_out.insert("dlss5") }
     let oidn = find_oidn(without)
     if oidn.new == 0 { left_out.insert("oidn") }
     let extras = usable(mut d, get, instance, physical, left_out)?
@@ -218,6 +218,10 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     let device: u64 = load(out)
     let of_device = proc(get, instance, c"vkGetDeviceProcAddr")?
     has.dlss = dlss.begins(mut d, instance, physical, device, get, of_device)
+    if dlss5.can != 0 && (!has.dlss || Call.c0(dlss5.can) != 0) {
+        has.dlss5 = false
+        dlss5 = Dlss5 {}
+    }
     // Something has to enlarge what it cleans.
     if !has.dlss || dlss.can_enlarge == 0 || Call.c0(dlss.can_enlarge) == 0 { has.oidn = false }
     let _ = Call.c4(proc(of_device, device, c"vkGetDeviceQueue")?, device, queues.to_u64(), 0, out)

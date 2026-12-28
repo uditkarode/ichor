@@ -123,18 +123,30 @@ priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool, mut focused: 
     holds
 }
 
+priv fn listen_at(path: str) -> std.os.Fd needs { std.sys.Fs, std.sys.Unix } fails { std.sys.IoError } {
+    if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
+    std.sys.Unix.listen_with_mode(path, 128, 0o600)?
+}
+
+fn close_any(move fd: Option<std.os.Fd>) needs { std.sys.Fs } {
+    match move fd {
+        .Some(f) => std.sys.Fs.close_quiet(move f)
+        .None => {}
+    }
+}
+
 /// Which of the two a poll is about: a caller at the socket, or the one who started this display.
 const CALLER: std.sys.Token = std.sys.Token { raw: 1 }
 const PARENT: std.sys.Token = std.sys.Token { raw: 2 }
 
-/// Runs the session until someone says quit. `claimed` is what `claim` gave for the path. With `parent`, stdin belongs to the
+/// Runs the session until someone says quit. `claimed` is what `claim` gave for the path, and without it nobody can send
+/// commands. With `parent`, stdin belongs to the
 /// program that started this one, and the display ends with it.
-pub fn serve(mut s: Session, path: str, claimed: std.os.Fd, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>) needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
-    if std.sys.Fs.exists(path)? { std.sys.Fs.remove(path)? }
-    let listener = std.sys.Unix.listen_with_mode(path, 128, 0o600)?
-    defer std.sys.Fs.close_quiet(move listener)
+pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>) needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
     let poller = std.sys.Poll.open()?
-    std.sys.Poll.register_fd(mut poller, listener.borrow(), CALLER, std.sys.Interest.of(.Readable))?
+    let listener: Option<std.os.Fd> = if claimed is .Some(_) { .Some(listen_at(path)?) } else { .None }
+    defer close_any(move listener)
+    if listener is .Some(l) { std.sys.Poll.register_fd(mut poller, l.borrow(), CALLER, std.sys.Interest.of(.Readable))? }
     if parent { std.sys.Poll.register(mut poller, 0, PARENT, std.sys.Interest.of(.Readable))? }
     let listens = true
     let last = std.perf.now_ns()
@@ -157,8 +169,8 @@ pub fn serve(mut s: Session, path: str, claimed: std.os.Fd, parent: bool, window
         }
         let _ = std.sys.Poll.wait(mut poller, mut events, wait)?
         if events.any(|e| e.token == PARENT) && std.sys.Stdio.read_in(mut std.bytes.Bytes.new())? == 0 { s.quit = true }
-        if events.any(|e| e.token == CALLER) {
-            try { answer(mut s, listener, path, claimed, mut listens)? } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("a caller left before its answer: $kind") }
+        if events.any(|e| e.token == CALLER) && listener is .Some(l) && claimed is .Some(c) {
+            try { answer(mut s, l, path, c, mut listens)? } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("a caller left before its answer: $kind") }
         }
         let now = std.perf.now_ns()
         if now - last < shortest { continue }
@@ -202,7 +214,7 @@ pub fn serve(mut s: Session, path: str, claimed: std.os.Fd, parent: bool, window
         ichor.gpu.Screen.close_window(w)
     }
     std.sys.Poll.close(mut poller)?
-    if listens { give_up(path, claimed)? }
+    if listens && claimed is .Some(c) { give_up(path, c)? }
 }
 
 /// Lets another display have the path.

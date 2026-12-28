@@ -11,6 +11,7 @@ const USAGE: str = """
         one of the people.
         between= is how many pictures to make up between every two drawn ones. With a budget, the traced size follows
         the time that a frame may take the graphics card.
+        run= is a file with commands to begin with, one on each line.
         dlss5= is how far DLSS 5 paints over the picture so that it looks like a photo, from 0 to 1, on an RTX card once
         tools/fetch_dlss5.sh has fetched it.
     ichor serve [name=main] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf]
@@ -38,7 +39,7 @@ priv fn option(args: [str], name: str) -> Option<str> {
 const STREET: str = "assets/bistro/bistro.gltf"
 
 /// What `open`, `serve` and `mcp` take.
-const OPTIONS: [str; 18] = ["name", "size", "upscale", "textures", "scene", "loose", "props", "people", "focus", "folder", "between", "budget", "dlss5", "sound", "volume", "denoiser", "without", "parent"]
+const OPTIONS: [str; 19] = ["name", "size", "upscale", "textures", "scene", "loose", "props", "people", "focus", "folder", "between", "budget", "dlss5", "sound", "volume", "denoiser", "without", "parent", "run"]
 
 /// What `serve` ends with when another display has the name.
 const TAKEN: u8 = 3
@@ -74,6 +75,8 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix
     let args = std.os.args()
     if std.os.target() is .MacOs {
         provide { ichor.metal.Mtl, ichor.metal.Metal, ichor.metal.Window, ichor.coreaudio.Av, ichor.coreaudio.CoreAudio } { report(args) }
+    } else if std.os.target() is .Windows {
+        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Win, ichor.vulkan.Vulkan, ichor.vulkan.WinWindow, ichor.sound.Silent } { report(args) } }
     } else {
         provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Vulkan, ichor.vulkan.Window, ichor.sound.Silent } { report(args) } }
     }
@@ -101,7 +104,10 @@ priv fn wrong(what: str) -> u8 needs { std.sys.Stdio } {
 priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, ichor.sound.SoundError, std.sys.IoError, std.Malformed, Refused, mcp.Error, mcp.stdio.Error } {
     let command = if args.len() > 0 { args[0].clone() } else { "" }
     let name = if command == "do" { if names_display(args) { args[1][5..].clone() } else { "main" } } else { option(args, "name") ?? "main" }
-    let path = socket_path(name)?
+    // On Windows there is no way to send commands yet.
+    let hears = !(std.os.target() is .Windows)
+    if !hears && (command == "do" || command == "mcp") { fail Refused { why: "ichor takes no commands on Windows. Use run= to begin with some" } }
+    let path = if hears { socket_path(name)? } else { "" }
     if command == "do" {
         let line = ""
         let first: u64 = if names_display(args) { 2 } else { 1 }
@@ -133,11 +139,12 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
     if people < 0.0 || people > 1000.0 { fail Refused { why: "people goes from 0 to 1000" } }
     let cleaner = option(args, "denoiser") ?? ""
     let settings = ichor.render.Settings { width, height, upscale, texture_limit: textures.to_u32(), own_denoiser: cleaner == "own" || cleaner == "learned", learned: cleaner == "learned", oidn: cleaner == "oidn", joined: cleaner == "dlss" }
-    let .Some(claimed) = claim(path)? else {
+    let claimed: Option<std.os.Fd> = if hears { claim(path)? } else { .None }
+    defer close_any(move claimed)
+    if hears && claimed is .None {
         let _ = wrong("a display named $name already runs. End it with: ichor do name=$name quit, or choose another name=")
         return TAKEN
     }
-    defer std.sys.Fs.close_quiet(move claimed)
     let scene = option(args, "scene") ?? STREET
     // The list names places in the street, so another scene brings its own.
     let list = option(args, "props") ?? (if scene == STREET { "assets/street.txt" } else { "" })
@@ -153,6 +160,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
     s.between = between.to_u32()
     s.budget = number("budget", option(args, "budget") ?? "0")?.to_f64()
     if s.budget > 0.0 { s.r.warm_up(SCALES)? }
+    if s.r.no_cleaner is .Some(why) { let _ = wrong("The pictures have more grain: $why") }
     if option(args, "dlss5") is .Some(x) {
         let strength = number("dlss5", x)?
         s.need_paint(strength)?
@@ -177,6 +185,9 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
     if command == "open" && (option(args, "sound") ?? "0") != "0" {
         s.hearing.begin()
         speakers.push(ichor.sound.Speaker.open_speaker(number("volume", option(args, "volume") ?? "1")?)?)
+    }
+    if option(args, "run") is .Some(file) {
+        for line in std.sys.Fs.read_text(file)?.split("\n") { if line.trim() != "" && !s.quit { say(s.run(line.trim()))? } }
     }
     say("{\"ok\":true,\"listening\":\"$path\"}")?
     serve(mut s, path, claimed, (option(args, "parent") ?? "0") != "0", window, mut speakers)?

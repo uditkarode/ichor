@@ -1,7 +1,8 @@
 /// Shows pictures in a window, through a swapchain.
 namespace ichor.vulkan
 
-@repr(C) @derive(Copy) priv struct SurfaceInfo { kind: u32 = 1000006000, next: u64 = 0, flags: u32 = 0, display: u64, surface: u64 }
+/// For Wayland and for Windows, whose structures are alike.
+@repr(C) @derive(Copy) priv struct SurfaceInfo { kind: u32, next: u64 = 0, flags: u32 = 0, display: u64, surface: u64 }
 @repr(C) @derive(Copy) priv struct SwapchainInfo {
     kind: u32 = 1000001000, next: u64 = 0, flags: u32 = 0, surface: u64, count: u32, format: u32 = 44, colors: u32 = 0, width: u32, height: u32, layers: u32 = 1, usage: u32 = 2, sharing: u32 = 0
     family_count: u32 = 0, families: u64 = 0, transform: u32 = 1, alpha: u32 = 1, mode: u32, clipped: u32 = 1, old: u64 = 0
@@ -120,22 +121,24 @@ test "frames begin earlier when they are late, and try again later" {
 priv fn slot_at(c: Chain, i: u64) -> u64 { c.slots + i * std.mem.size_of<Slot>() }
 
 /// The extensions of Vulkan itself that windows need.
-priv const SURFACES: [str; 2] = ["VK_KHR_surface", "VK_KHR_wayland_surface"]
+priv fn surfaces() -> [str; 2] { ["VK_KHR_surface", if std.os.target() is .Windows { "VK_KHR_win32_surface" } else { "VK_KHR_wayland_surface" }] }
 
 /// Whether there is a desktop, and a driver that can show pictures on it.
 priv fn shows_windows(mut d: Desk, get: u64) -> bool needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
-    if !has_desktop() { return false }
+    if !(std.os.target() is .Windows) && !has_desktop() { return false }
     let (names, count) = listing(mut d, proc(get, 0, c"vkEnumerateInstanceExtensionProperties")?, 0, .None, 260)
     let offered: Set<str> = Set.new()
     for k in 0..count.to_u64() { offered.insert(c_text(names + k * 260, 256)) }
-    offered.contains(SURFACES[0]) && offered.contains(SURFACES[1])
+    surfaces().all(|x| offered.contains(x))
 }
 
-/// Returns the address of a `Chain` for a window of the desktop. `state` is that of `s`.
+/// Returns the address of a `Chain` for a window of the desktop. `state` is that of `s`. On Windows `display` is the handle of
+/// the program.
 fn State.open_chain(s: State, mut d: Desk, state: u64, display: u64, window: u64) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let what = "the window"
     let out = d.result()
-    check(Call.c4(proc(s.get, s.instance, c"vkCreateWaylandSurfaceKHR")?, s.instance, d.put(SurfaceInfo { display, surface: window }), 0, out), what)?
+    let (make, kind) = if std.os.target() is .Windows { (c"vkCreateWin32SurfaceKHR", 1000009000u32) } else { (c"vkCreateWaylandSurfaceKHR", 1000006000u32) }
+    check(Call.c4(proc(s.get, s.instance, make)?, s.instance, d.put(SurfaceInfo { kind, display, surface: window }), 0, out), what)?
     let surface: u64 = load(out)
     let _ = Call.c4(proc(s.get, s.instance, c"vkGetPhysicalDeviceSurfaceSupportKHR")?, s.physical, s.family.to_u64(), surface, out)
     let (formats, format_count) = listing(mut d, proc(s.get, s.instance, c"vkGetPhysicalDeviceSurfaceFormatsKHR")?, s.physical, .Some(surface), 8)
@@ -237,7 +240,9 @@ priv fn State.next_turn(s: State, mut d: Desk, mut c: Chain) -> bool needs { Cal
 /// that has several: half a refresh of the screen less than the share of the frame's refreshes that each of them has.
 fn State.show(s: State, at: u64, t: ichor.gpu.Texture, points: (u32, u32), hold: f64) needs { Sys, Call, std.Unsafe } {
     let c: Chain = load(at)
-    let size = canvas((t.width, t.height), points.0, points.1)
+    // Wayland stretches the images of the swapchain to the window. On Windows they have its size.
+    let picture = (t.width, t.height)
+    let (size, fit) = if std.os.target() is .Windows { (points, shaped(picture, points.0, points.1)) } else { (canvas(picture, points.0, points.1), picture) }
     if points != (c.points_wide, c.points_high) {
         c.points_wide = points.0
         c.points_high = points.1
@@ -253,14 +258,15 @@ fn State.show(s: State, at: u64, t: ichor.gpu.Texture, points: (u32, u32), hold:
         // out among its pictures, and one that has more than one of them comes again.
         let begins = std.f64.floor(c.pictures.to_f64() * (hold + 0.5) + 0.3)
         let before = c.picture
-        for _ in c.of_frame..std.num.max(std.f64.min(begins, MOST_REFRESHES).to_u64(), c.of_frame) { s.put_up(mut c, before, size) }
+        for _ in c.of_frame..std.num.max(std.f64.min(begins, MOST_REFRESHES).to_u64(), c.of_frame) { s.put_up(mut c, before, size, fit) }
     }
-    s.put_up(mut c, t, size)
+    s.put_up(mut c, t, size, fit)
     c.pictures += 1
     store(at, c)
 }
 
-priv fn State.put_up(s: State, mut c: Chain, t: ichor.gpu.Texture, size: (u32, u32)) needs { Sys, Call, std.Unsafe } {
+/// Fills an image of that size with the picture, which takes `fit` of it, and hands it to the screen.
+priv fn State.put_up(s: State, mut c: Chain, t: ichor.gpu.Texture, size: (u32, u32), fit: (u32, u32)) needs { Sys, Call, std.Unsafe } {
     let d = s.desk()
     if c.swapchain == 0 || c.worn || size != (c.width, c.height) { if !s.new_chain(mut d, mut c, size.0, size.1) { return } }
     if !s.next_turn(mut d, mut c) { return }
@@ -273,13 +279,20 @@ priv fn State.put_up(s: State, mut c: Chain, t: ichor.gpu.Texture, size: (u32, u
     let range = Range { mips: 1 }
     let ready = d.put(ImageBarrier { after: ACCESS_WRITE, old_layout: 0, new_layout: 1, image: x.image, range })
     let _ = Call.c10(s.calls.barrier, x.commands, STAGE_ALL, STAGE_ALL, 0, 0, 0, 0, 0, 1, ready)
-    if size != (t.width, t.height) {
+    if size != fit {
         let _ = Call.c6(s.calls.clear, x.commands, x.image, LAYOUT_GENERAL, d.blank(0, 16, 0), 1, d.put(range))
         s.barrier(mut d, x.commands)
     }
     let layers = Layers { mip: 0 }
-    let part = d.put(ImageCopy { from_: layers, to: layers, bx: ((size.0 - t.width) / 2).to_i32(), by: ((size.1 - t.height) / 2).to_i32(), width: t.width, height: t.height })
-    let _ = Call.c7(c.calls.copy, x.commands, from_.image, LAYOUT_GENERAL, x.image, LAYOUT_GENERAL, 1, part)
+    let left = ((size.0 - fit.0) / 2).to_i32()
+    let top = ((size.1 - fit.1) / 2).to_i32()
+    if fit == (t.width, t.height) {
+        let part = d.put(ImageCopy { from_: layers, to: layers, bx: left, by: top, width: t.width, height: t.height })
+        let _ = Call.c7(c.calls.copy, x.commands, from_.image, LAYOUT_GENERAL, x.image, LAYOUT_GENERAL, 1, part)
+    } else {
+        let part = d.put(ImageBlit { from_: layers, bx: t.width.to_i32(), by: t.height.to_i32(), to: layers, cx: left, cy: top, dx: left + fit.0.to_i32(), dy: top + fit.1.to_i32() })
+        let _ = Call.c8(s.calls.blit, x.commands, from_.image, LAYOUT_GENERAL, x.image, LAYOUT_GENERAL, 1, part, 1)
+    }
     let done = d.put(ImageBarrier { before: ACCESS_WRITE, after: 0, old_layout: 1, new_layout: LAYOUT_SCREEN, image: x.image, range })
     let _ = Call.c10(s.calls.barrier, x.commands, STAGE_ALL, STAGE_ALL, 0, 0, 0, 0, 0, 1, done)
     let _ = Call.c1(s.calls.end, x.commands)

@@ -10,7 +10,7 @@ priv const DLSS: str = "build/dlss"
 
 priv fn find_dlss(without: Set<str>) -> Dlss needs { Sys } {
     if without.contains("dlss") { return Dlss {} }
-    let bridge = Sys.open_library(c"build/dlss/libichor_dlss.so", 2)
+    let bridge = Sys.open_library(if std.os.target() is .Windows { c"build/dlss/ichor_dlss.dll" } else { c"build/dlss/libichor_dlss.so" }, 2)
     if bridge == 0 { return Dlss {} }
     Dlss {
         extensions: Sys.find(bridge, c"ichor_dlss_extensions")

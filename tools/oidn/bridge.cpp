@@ -1,4 +1,5 @@
-// Runs Intel's Open Image Denoise on the light of each frame, for `pkg/vulkan/oidn.blood`. `tools/fetch_oidn.sh` builds it.
+// Runs Intel's Open Image Denoise on the light of each frame, for `pkg/vulkan/oidn.blood`. `tools/fetch_oidn.sh` builds it, and
+// `tools/windows/build.sh` does for Windows.
 //
 // The light is in memory of the graphics card that Vulkan and the denoiser both have open. The engine sends the commands of a
 // frame in parts. One ends when a timeline semaphore has the number of a turn, and the next begins when it has one more. A
@@ -12,9 +13,14 @@
 #include <vulkan/vulkan.h>
 #include <OpenImageDenoise/oidn.h>
 
+#ifdef _WIN32
+#define SHOWN extern "C" __declspec(dllexport)
+#else
 #define SHOWN extern "C" __attribute__((visibility("default")))
+#endif
 
-// As `CleanerDesc` in `pkg/vulkan/oidn.blood`. `file` stands for the shared memory, and belongs to the denoiser from then on.
+// As `CleanerDesc` in `pkg/vulkan/oidn.blood`. `file` stands for the shared memory: a file that belongs to the denoiser from
+// then on, or a handle of Windows.
 typedef struct {
     const void *card;
     uint64_t bytes;
@@ -22,8 +28,8 @@ typedef struct {
     VkSemaphore turns;
     PFN_vkWaitSemaphores wait;
     PFN_vkSignalSemaphore signal;
-    uint32_t width, height;
-    int32_t file, fine;
+    uint64_t file;
+    uint32_t width, height, fine;
 } Desc;
 
 struct Cleaner {
@@ -101,7 +107,11 @@ SHOWN Cleaner *ichor_oidn_new(const Desc *d, char *why, unsigned room) {
     c->device = oidnNewDeviceByUUID(d->card);
     if (c->device) {
         oidnCommitDevice(c->device);
-        c->memory = oidnNewSharedBufferFromFD(c->device, OIDN_EXTERNAL_MEMORY_TYPE_FLAG_OPAQUE_FD, d->file, d->bytes);
+#ifdef _WIN32
+        c->memory = oidnNewSharedBufferFromWin32Handle(c->device, OIDN_EXTERNAL_MEMORY_TYPE_FLAG_OPAQUE_WIN32, (void *)d->file, nullptr, d->bytes);
+#else
+        c->memory = oidnNewSharedBufferFromFD(c->device, OIDN_EXTERNAL_MEMORY_TYPE_FLAG_OPAQUE_FD, (int)d->file, d->bytes);
+#endif
     }
     if (c->memory) {
         if (d->fine) {

@@ -1,18 +1,24 @@
-/// DLSS 5, NVIDIA's network that paints over finished pictures so that they look like photos. NVIDIA has it for Windows only,
-/// so a helper runs it in Proton: see `tools/dlss5`. RTX cards use it once `tools/fetch_dlss5.sh` has fetched it.
+/// DLSS 5, NVIDIA's network that paints over finished pictures so that they look like photos. NVIDIA has it for Windows only.
+/// There it is a part of the engine's own commands. On Linux a helper runs it in Proton: see `tools/dlss5`. RTX cards use it
+/// once `tools/fetch_dlss5.sh` has fetched it.
 ///
-/// One part of the commands of a frame ends when the picture is in memory that the helper reads too, and the next begins when
-/// the helper has painted.
+/// With the helper, one part of the commands of a frame ends when the picture is in memory that the helper reads too, and the
+/// next begins when the helper has painted.
 namespace ichor.vulkan
 
 /// The folder of NVIDIA's network, the helper, Proton, and the library that is built from `tools/dlss5/host.cpp`.
 priv const DLSS5: str = "build/dlss5"
 
-/// The functions of that library, by address. Zeros without it.
-@repr(C) @derive(Copy) struct Dlss5 { start: u64 = 0, ready: u64 = 0, memory: u64 = 0, follow: u64 = 0, ask: u64 = 0, trouble: u64 = 0, end: u64 = 0 }
+/// The functions of that library, by address, or `can`, `new`, `run` and `free` of the bridge to DLSS on Windows. Zeros without it.
+@repr(C) @derive(Copy) struct Dlss5 { can: u64 = 0, new: u64 = 0, run: u64 = 0, free: u64 = 0, start: u64 = 0, ready: u64 = 0, memory: u64 = 0, follow: u64 = 0, ask: u64 = 0, trouble: u64 = 0, end: u64 = 0 }
 
 priv fn find_dlss5(mut d: Desk, without: Set<str>) -> Dlss5 needs { Sys, Call, std.Unsafe } {
     if without.contains("dlss5") { return Dlss5 {} }
+    if std.os.target() is .Windows {
+        let bridge = Sys.open_library(c"build/dlss/ichor_dlss.dll", 2)
+        if bridge == 0 { return Dlss5 {} }
+        return Dlss5 { can: Sys.find(bridge, c"ichor_dlss5_can"), new: Sys.find(bridge, c"ichor_dlss5_new"), run: Sys.find(bridge, c"ichor_dlss5_run"), free: Sys.find(bridge, c"ichor_dlss5_free") }
+    }
     let host = Sys.open_library(c"build/dlss5/libichor_dlss5.so", 2)
     if host == 0 || Call.c1(Sys.find(host, c"ichor_dlss5_can"), d.text(DLSS5)) == 0 { return Dlss5 {} }
     Dlss5 {
@@ -27,11 +33,15 @@ priv fn find_dlss5(mut d: Desk, without: Set<str>) -> Dlss5 needs { Sys, Call, s
 }
 
 /// What `Painter.raw` is the address of. `buffer` is over the memory that the helper reads too, with the picture, its motion
-/// and the answer in it, each in `part` bytes. It is there once the helper is ready.
+/// and the answer in it, each in `part` bytes. It is there once the helper is ready. On Windows `helper` is the network itself,
+/// and the rest stays empty.
 @repr(C) @derive(Copy) priv struct Brush { helper: u64, width: u32, height: u32, buffer: u64 = 0, memory: u64 = 0, part: u64 = 0, turns: u64 = 0, turn: u64 = 0 }
 
 /// As `Ask` in `tools/dlss5/talk.h`.
 @repr(C) @derive(Copy) priv struct Ask { motion_width: u32 = 0, motion_height: u32 = 0, reset: u32 = 0, motion_scale: [f32; 2] = [0.0; 2], strength: f32 = 0.0 }
+
+/// As `Painted` in `tools/dlss5/inside.h`.
+@repr(C) @derive(Copy) priv struct InsideFrame { picture: DlssImage, motion: DlssImage, strength: f32, reset: u32 }
 
 @repr(C) @derive(Copy) priv struct ImportInfo { kind: u32 = 1000178000, next: u64, from_: u32 = HOST_MEMORY, at: u64 }
 @repr(C) @derive(Copy) priv struct ImportedBuffer { kind: u32 = 1000072000, next: u64 = 0, from_: u32 = HOST_MEMORY }
@@ -41,10 +51,19 @@ priv const HOST_MEMORY: u32 = 0x80
 priv const ACCESS_HOST_WRITE: u32 = 0x4000
 
 fn State.new_brush(s: State, width: u32, height: u32) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
-    if s.dlss5.start == 0 { fail ichor.gpu.GpuError { what: "DLSS 5 needs an RTX card, tools/fetch_dlss5.sh, and a desktop whose DISPLAY is set" } }
+    if s.dlss5.start == 0 && s.dlss5.new == 0 { fail ichor.gpu.GpuError { what: "DLSS 5 needs an RTX card, a driver from 615 on, tools/fetch_dlss5.sh, and on Linux a desktop whose DISPLAY is set" } }
     let d = s.desk()
-    let helper = Call.a6(s.dlss5.start, d.text(DLSS5), width.to_u64(), height.to_u64(), 0, 0, 0)
-    if helper == 0 { fail ichor.gpu.GpuError { what: "the helper of DLSS 5 does not start" } }
+    let helper: u64 = 0
+    if s.dlss5.new != 0 {
+        let out = d.result()
+        let answer = Call.c4(s.dlss5.new, s.uploads(mut d), width.to_u64(), height.to_u64(), out)
+        if answer != 0 { fail ichor.gpu.GpuError { what: "DLSS 5 does not start for ${width}x$height: it answers $answer" } }
+        helper = load(out)
+        s.flush(mut d)
+    } else {
+        helper = Call.a6(s.dlss5.start, d.text(DLSS5), width.to_u64(), height.to_u64(), 0, 0, 0)
+        if helper == 0 { fail ichor.gpu.GpuError { what: "the helper of DLSS 5 does not start" } }
+    }
     let brush = record(Brush { helper, width, height })
     let m: Moving = load(s.moving)
     m.brush = brush
@@ -54,6 +73,7 @@ fn State.new_brush(s: State, width: u32, height: u32) -> u64 needs { Sys, Call, 
 
 /// Waits until the helper is ready, and opens the memory that it shares.
 fn State.wait_brush(s: State, at: u64) needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    if s.dlss5.new != 0 { return }
     let b: Brush = load(at)
     let begun = b.turns != 0
     let why = Call.a1(if begun { s.dlss5.trouble } else { s.dlss5.ready }, b.helper)
@@ -87,6 +107,14 @@ fn State.repaint(s: State, order: u64, at: u64, f: ichor.gpu.PaintFrame) needs {
     let d = s.desk()
     let b: Brush = load(at)
     let o: Order = load(order)
+    if s.dlss5.new != 0 {
+        let frame = d.put(InsideFrame { picture: dlss_image(f.picture, true), motion: dlss_image(f.motion, false), strength: f.strength, reset: if f.reset { 1 } else { 0 } })
+        s.barrier(mut d, o.commands)
+        let _ = Call.c3(s.dlss5.run, o.commands, b.helper, frame)
+        s.bind_tables(o.commands)
+        s.barrier(mut d, o.commands)
+        return
+    }
     assert b.turns != 0
     let shown: Picture = load(f.picture.raw)
     let moved: Picture = load(f.motion.raw)
@@ -112,10 +140,14 @@ fn State.repaint(s: State, order: u64, at: u64, f: ichor.gpu.PaintFrame) needs {
 /// Ends the helper. All orders have to be done.
 fn State.drop_brush(s: State, at: u64) needs { Sys, Call, std.Unsafe } {
     let b: Brush = load(at)
-    let _ = Call.c1(s.dlss5.end, b.helper)
-    let _ = Call.c3(s.calls.delete_semaphore, s.device, b.turns, 0)
-    let _ = Call.c3(s.calls.delete_buffer, s.device, b.buffer, 0)
-    let _ = Call.c3(s.calls.free, s.device, b.memory, 0)
+    if s.dlss5.new != 0 {
+        let _ = Call.c1(s.dlss5.free, b.helper)
+    } else {
+        let _ = Call.c1(s.dlss5.end, b.helper)
+        let _ = Call.c3(s.calls.delete_semaphore, s.device, b.turns, 0)
+        let _ = Call.c3(s.calls.delete_buffer, s.device, b.buffer, 0)
+        let _ = Call.c3(s.calls.free, s.device, b.memory, 0)
+    }
     let m: Moving = load(s.moving)
     if m.brush == at { m.brush = 0 }
     store(s.moving, m)
