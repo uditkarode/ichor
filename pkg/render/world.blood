@@ -112,7 +112,10 @@ priv struct Level { movers: (u64, u64), stiff: Vec<(u64, u32)>, bent: (u32, u32)
 /// A figure with its levels as a range. `bones` are those that it should have, `was` those that its vertices were bent with
 /// last, unless it is `stale`, and `stood` is its place in the last frame. `pivots` are where its bones begin in the pose
 /// that its mesh was made in.
-priv struct Bender { levels: (u64, u64), first_bone: u32, pivots: Vec<math.Vec3>, bones: Vec<u32>, was: Vec<u32>, stale: bool = true, moved: bool = false, to_world: math.Transform, stood: math.Transform, shown: bool, own: bool = false, level: u64 }
+priv struct Bender { levels: (u64, u64), first_bone: u32, pivots: Vec<math.Vec3>, bones: Vec<u32>, was: Vec<u32>, stale: bool = true, moved: bool = false, to_world: math.Transform, stood: math.Transform, shown: bool, own: Own = .No, level: u64 }
+
+/// What of a figure the camera's own rays miss, while light and mirrors meet it: nothing, its head for a camera in its eyes, or all of it.
+@derive(Copy, Eq, Show) pub enum Own { No, Head, Whole }
 
 /// What has to be bent for a frame: vertices of figures, as their first one and how many there are, meshes in the wind, and
 /// the structures around them, of which the one at `fresh` is built anew. `rested` are vertices of figures that moved in the
@@ -183,8 +186,8 @@ priv fn names_of(s: ichor.scene.Scene, order: [u64]) -> Names {
 }
 
 /// `was` is where it was in the last frame.
-/// `own` is for parts of the person whose eyes the camera has.
-@derive(Copy) priv struct Mover { now: math.Transform, was: math.Transform, mask: u32, shown: bool, own: bool = false, glows: bool = false, bare: bool = false }
+/// `own` is for what the camera's own rays miss, and `crown` for parts of a head.
+@derive(Copy) priv struct Mover { now: math.Transform, was: math.Transform, mask: u32, shown: bool, own: bool = false, crown: bool = false, glows: bool = false, bare: bool = false }
 
 /// Words of an `Instance` in the shaders, and of a placement for the acceleration structure.
 priv const INSTANCE_WORDS: u64 = 16
@@ -356,9 +359,17 @@ pub fn World.place_light(mut w: World, mover: u64, to_world: math.Transform, sho
     w.place(mover, to_world, shown)
 }
 
-/// Puts a figure somewhere for the next frame, in the pose that `ichor.scene.Skeleton.matrices` made of its bones. The
-/// camera's own rays miss one that is its `own`, while light and mirrors meet it.
-pub fn World.place_figure(mut w: World, figure: u64, to_world: math.Transform, bones: [u32], shown: bool, own: bool) {
+/// Puts a mover somewhere, where only light and mirrors meet it when it is the `own` of whom the camera is in, as a hat over their eyes.
+pub fn World.place_unseen(mut w: World, mover: u64, to_world: math.Transform, own: bool) {
+    w.place(mover, to_world, true)
+    w.movers[mover].own = own
+}
+
+/// Lets the camera's own rays meet something again.
+pub fn World.unhide(mut w: World, mover: u64) { w.movers[mover].own = false }
+
+/// Puts a figure somewhere for the next frame, in the pose that `ichor.scene.Skeleton.matrices` made of its bones.
+pub fn World.place_figure(mut w: World, figure: u64, to_world: math.Transform, bones: [u32], shown: bool, own: Own) {
     if !w.figures[figure].shown || is_put(w.figures[figure].to_world, to_world) {
         w.figures[figure].stale = true
         w.figures[figure].stood = to_world
@@ -429,7 +440,7 @@ pub fn World.settle_figures(mut w: World, c: Camera, aspect: f32, height: f32) -
                 w.movers[m].now = to_world
                 w.movers[m].was = stood
                 w.movers[m].shown = shown && l == level
-                w.movers[m].own = own
+                w.movers[m].own = own == .Whole || (own == .Head && w.movers[m].crown)
             }
             if !shown || l != level { continue }
             for (m, bone) in w.levels[l].stiff {
@@ -760,18 +771,22 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
                 mover_part.push(Structure { soft: false, index: part })
                 group_movers.push(movers.len())
                 stiff.push((movers.len(), bone))
-                movers.push(Mover { now: math.Transform.IDENTITY, was: math.Transform.IDENTITY, mask: kind.mask(), shown: false })
+                movers.push(Mover { now: math.Transform.IDENTITY, was: math.Transform.IDENTITY, mask: kind.mask(), shown: false, crown: s.rigs[r].parts[p].crown })
                 order.push(n)
             }
-            for k in KINDS {
+            // A figure whose head can be left out has structures of their own for the head and for the rest.
+            let halves: u64 = if f.parted { 2 } else { 1 }
+            for n in 0..KINDS.len() * halves {
+                let k = KINDS[n / halves]
+                let crown = n % halves == 1
                 let from_ = order.len()
                 for p in 0..s.rigs[r].parts.len() {
-                    if s.rigs[r].parts[p].detail != d || s.rigs[r].parts[p].stiff() is .Some(_) { continue }
+                    if s.rigs[r].parts[p].detail != d || s.rigs[r].parts[p].stiff() is .Some(_) || (f.parted && s.rigs[r].parts[p].crown != crown) { continue }
                     let n = f.first_instance.to_u64() + p
                     let mesh = s.meshes[s.instances[n].mesh.to_u64()]
                     if kind_of(s, mesh) != k { continue }
                     order.push(n)
-                    movers.push(Mover { now: math.Transform.IDENTITY, was: math.Transform.IDENTITY, mask: k.mask(), shown: false })
+                    movers.push(Mover { now: math.Transform.IDENTITY, was: math.Transform.IDENTITY, mask: k.mask(), shown: false, crown })
                     low = std.num.min(low, mesh.first_vertex - s.first_bent)
                     high = std.num.max(high, mesh.first_vertex - s.first_bent + mesh.vertices)
                 }

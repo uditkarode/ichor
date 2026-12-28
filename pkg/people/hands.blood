@@ -29,8 +29,8 @@ priv const THIN: f32 = 0.05
 priv const WIDE_ENOUGH: f32 = 0.06
 
 /// From the wrist to the middle of the palm along the fingers, and from there to the skin.
-priv const PALM_AT: f32 = 0.095
-priv const SKIN: f32 = 0.014
+const PALM_AT: f32 = 0.095
+const SKIN: f32 = 0.014
 /// Half the width of a palm.
 priv const PALM_HALF: f32 = 0.04
 
@@ -100,7 +100,7 @@ fn Load.thick(l: Load) -> f32 {
 }
 
 /// Where a handle is beside the bone of the hand that has it.
-priv const HANDLE: math.Vec3 = math.Vec3 { x: 0.075, y: 0.026, z: 0.0 }
+const HANDLE: math.Vec3 = math.Vec3 { x: 0.075, y: 0.026, z: 0.0 }
 
 /// Where the middle of the thing is beside the bone of a hand. `side` is 1 for the right hand and -1 for the left one.
 fn Load.beside(l: Load, side: f32) -> ichor.scene.Pose {

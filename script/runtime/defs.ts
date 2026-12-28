@@ -7,6 +7,7 @@ import type { V3 } from "./host.js"
 import type { Recording } from "./recordings.js"
 import type { AnimalBody } from "./animals.js"
 import type { ClipFacts } from "./stances.js"
+import type { WornPlace } from "./worn.js"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type Data = string | number | boolean | null | Data[] | { [key: string]: Data }
@@ -22,6 +23,7 @@ export interface KindDef {
   most?: number
   aim?: boolean | { muzzle?: V3; grip?: V3; rest?: V3 }
   carry?: boolean | "one_hand" | "two_hands" | "by_handle"
+  worn?: WornPlace | { on: WornPlace; shift?: V3 }
   hint?: (event: any) => string | null
   pose?: (event: any) => Pose
   travel?: (event: any) => Travel
@@ -70,7 +72,8 @@ export type Made =
   | { of: "model"; def: ModelDef } | { of: "material"; def: MaterialDef } | { of: "screen"; def: ScreenDef } | { of: "test"; def: TestDef } | { of: "texts"; def: TextsDef }
 
 export const game = (def: GameDef): Made => ({ of: "game", def })
-export const kind = (def: KindDef): Made => ({ of: "kind", def })
+/** What is worn can be taken, too. */
+export const kind = (def: KindDef): Made => ({ of: "kind", def: def.worn && !def.carry ? { ...def, carry: true } : def })
 export const character = (def: CharacterDef): Made => ({ of: "character", def })
 export const place = (def: PlaceDef): Made => ({ of: "place", def })
 export const model = (def: ModelDef): Made => ({ of: "model", def })

@@ -44,6 +44,7 @@ import type { Laid } from "./level.js"
 import { clipsOf } from "./animals.js"
 import { plainKinds, readLibrary, takeUsed } from "./library.js"
 import { readClips } from "./stances.js"
+import { wornOf } from "./worn.js"
 import type { Library } from "./library.js"
 
 /** What stays for as long as the scripts are loaded. */
@@ -193,7 +194,7 @@ const calls: Record<string, (text: string) => unknown> = {
       const kind = files.kinds.get(t.kind)
       if (!kind) continue
       models.add(t.model)
-      things.push({ name: t.name, kind: t.kind, model: t.model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), at: BELOW, turn: [0, 0, 0, 1], shown: true, forms: formsOf(t.kind, t.model) })
+      things.push({ name: t.name, kind: t.kind, model: t.model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), worn: wornOf(kind), at: BELOW, turn: [0, 0, 0, 1], shown: true, forms: formsOf(t.kind, t.model) })
     }
     for (const [n, p] of Object.entries(def.things)) {
       const at = placed.get(n)
@@ -203,7 +204,7 @@ const calls: Record<string, (text: string) => unknown> = {
       if (!kind) { people.push({ name: n, kind: p.put, figure: files.characters.get(p.put)!.figure, at: at.at, heading: at.heading }); continue }
       const model = modelName(p.put, kind.model)
       models.add(model)
-      things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), at: at.at, turn: at.turn, shown: true, forms: formsOf(p.put, model, p.where["state"]) })
+      things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), worn: wornOf(kind), at: at.at, turn: at.turn, shown: true, forms: formsOf(p.put, model, p.where["state"]) })
     }
     // Spare ones of the kinds that rules spawn here.
     spares = { things: {}, people: {}, models: {} }
@@ -213,7 +214,7 @@ const calls: Record<string, (text: string) => unknown> = {
       ;(k ? spares.things : spares.people)[kind] = at
       if (k) { spares.models[kind] = model; models.add(model) }
       for (let i = 0; i < most; i++) {
-        if (k) things.push({ name: `${kind} spare ${i}`, kind, model, spare: true, body: k.body ?? "still", weight: k.weight || null, grip: gripOf(k), at: BELOW, turn: [0, 0, 0, 1], shown: true, forms: formsOf(kind, model) })
+        if (k) things.push({ name: `${kind} spare ${i}`, kind, model, spare: true, body: k.body ?? "still", weight: k.weight || null, grip: gripOf(k), worn: wornOf(k), at: BELOW, turn: [0, 0, 0, 1], shown: true, forms: formsOf(kind, model) })
         else people.push({ name: `${kind} spare ${i}`, kind, figure: files.characters.get(kind)!.figure, at: laid!.start.at, heading: 0, spare: true })
       }
     }

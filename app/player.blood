@@ -208,11 +208,21 @@ fn Session.look_out(mut s: Session, seconds: f32) {
         at: p.at, heading: s.player.heading, aloft: !p.on_ground, low: s.plays.len() > 0 && s.player.tall < SNEAKS
         speed: p.velocity.dot(way_of(s.player.heading)), side: p.velocity.dot(way_of(s.player.heading + std.f32.PI * 0.5))
         act: if s.plays.len() > 0 { s.plays[0].act } else { .None }, load: if s.plays.len() > 0 { s.plays[0].load } else { .None }, aim: if s.plays.len() > 0 { s.aim_of(1) } else { .None }
-        stance: if s.plays.len() > 0 { s.plays[0].stance } else { .None }
+        stance: if s.plays.len() > 0 { s.plays[0].stance } else { .None }, left: if s.plays.len() > 0 { s.left_of(1) } else { .None }
+        view: if s.plays.len() > 0 && !s.player.behind { .Some(ichor.people.View { eye: s.r.camera.eye, way: f, room: s.room_before(f), low: std.f32.tan(s.r.camera.fov_y * 0.5) }) } else { .None }
+        looks: if s.plays.len() > 0 && s.player.behind { .Some(eyes.add(f.scale(20.0))) } else { .None }
     }
-    if now.stance is .Some(x) { if x.aims { now.looks = .Some(eyes.add(f.scale(20.0))) } }
     s.people.lead(now, eyes.add(f.scale(3.0)), s.eyes_on is .None && (!s.player.behind || s.r.camera.eye.distance(eyes) < TOO_NEAR))
 }
+
+/// Meters that are free before the player's eyes, up to those that arms and what is in them take.
+priv fn Session.room_before(s: Session, forward: math.Vec3) -> f32 {
+    let level = math.Vec3.new(forward.x, 0.0, forward.z).normalize_or_zero()
+    // At the height of the hands.
+    let from_ = s.r.camera.eye.sub(math.Vec3.new(0.0, 0.2, 0.0))
+    s.motion.clear(from_, from_.add(level.scale(ARMS_REACH)), 0.08) * ARMS_REACH
+}
+const ARMS_REACH: f32 = 1.0
 
 /// Moves the player by the keys that are down, or along their way.
 fn Session.walk_on(mut s: Session, seconds: f32) fails { ichor.motion.MotionError } {

@@ -22,6 +22,8 @@ pub struct People {
     priv roles: Vec<(ichor.scene.Placed, u64)> = []
     /// The one who is the player's body.
     pub led: Option<Led> = .None
+    /// The one whose head can be left out of the picture, so that the player has their arms and their body before them.
+    parted: Option<u64> = .None
     /// How the people of each kind fall.
     priv plans: Vec<ichor.motion.DollPlan>
     priv down: Vec<Down> = []
@@ -244,7 +246,7 @@ priv fn placed_actor(c: ichor.people.Cast, x: ichor.scene.Placed, kind: u64, cha
 }
 
 /// The mark at the start of what `People.save` returns, for this way to write people down.
-priv const PEOPLE_MARK: u32 = 0x31706c70
+priv const PEOPLE_MARK: u32 = 0x32706c70
 
 /// What the saved people have to share with those of the scene.
 priv fn People.size(p: People) -> [u64; 5] { [p.all.len(), p.cast.kinds.len(), p.cast.moves.len(), p.seats.len(), p.placed.len()] }
@@ -423,12 +425,17 @@ priv fn People.leave_seat(mut p: People, mut m: ichor.motion.Motion, who: u64) f
     p.all[who].seat = .None
 }
 
-/// Adds everyone's figure. They have to come last in the scene.
-pub fn People.enter(p: People, mut s: ichor.scene.Scene) {
+/// Adds everyone's figure. They have to come last in the scene. `bodied` tells whether the last one is the player.
+pub fn People.enter(mut p: People, mut s: ichor.scene.Scene, bodied: bool) {
+    if bodied {
+        p.parted = .Some(p.all.len() - 1)
+        s.part_heads(p.first_rig + p.all[p.all.len() - 1].kind)
+    }
     for i in 0..p.all.len() {
         let dye: Option<ichor.scene.Dye> = if i < p.placed.len() { .Some(p.placed[i].0.dye) } else { .None }
         let kind = p.all[i].kind
-        let _ = s.add_figure((p.first_rig + kind).to_u32(), p.cast.kinds[kind].name, dye)
+        let n = s.add_figure((p.first_rig + kind).to_u32(), p.cast.kinds[kind].name, dye)
+        s.figures[n.to_u64()].parted = p.parted == .Some(i)
     }
 }
 
@@ -696,7 +703,9 @@ priv fn state_of(b: ichor.crowd.Person, friend: Option<math.Vec3>) -> ichor.peop
 /// Hands everyone's place and pose to the renderer.
 pub fn People.settle(p: People, mut w: ichor.render.World) {
     for i in 0..p.all.len() {
-        let own = if p.led is .Some(l) { l.who == i && l.own } else { false }
+        let is_own = if p.led is .Some(l) { l.who == i && l.own } else { false }
+        // Whoever has the camera in their eyes and not only near them has a place for what they hold before these.
+        let own: ichor.render.Own = if !is_own { .No } else if p.parted == .Some(i) && p.all[i].now.view is .Some(_) { .Head } else { .Whole }
         if p.bones[i].len() > 0 || !p.all[i].shown { w.place_figure(i, p.all[i].to_world(), p.bones[i], p.all[i].shown, own) }
     }
 }

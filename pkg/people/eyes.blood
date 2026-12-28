@@ -1,0 +1,89 @@
+/// The arms and hands of someone whose eyes the camera is in, and their body when they look down at it.
+namespace ichor.people
+
+/// The camera in someone's eyes: where it is in the world, the way that it looks, how many meters are free before it, and how far the
+/// lower edge of the picture is below its middle, one meter ahead.
+@derive(Copy) pub struct View { pub eye: math.Vec3, pub way: math.Vec3, pub room: f32 = 10.0, pub low: f32 = 0.47 }
+
+/// Meters that the eyes of the figure are behind the camera, so that its collar and its chin are.
+priv const BEHIND: f32 = 0.05
+/// How much of the way up and down that they look goes on in what they hold.
+priv const FOLLOWS: f32 = 0.3
+/// Meters that a hand is short of a wall, and the farthest that it is drawn back for one.
+priv const SPARES: f32 = 0.12
+priv const DRAWN_BACK: f32 = 0.24
+/// How far their knees bend at most for the camera to be in their eyes.
+priv const DUCKS: f32 = 0.6
+
+/// A place before their eyes, in the space of the figure: meters to the right and ahead, and how far down it is while they look straight
+/// ahead, with 1 for the lower edge of the picture. What is near a wall is drawn back.
+fn Actor.in_view(a: Actor, v: View, right: f32, down: f32, ahead: f32) -> math.Vec3 {
+    let back = a.turn().conjugate()
+    let way = back.mul_vec3(v.way)
+    let level = math.Vec3.new(way.x, 0.0, way.z).normalize_or_zero()
+    let off = std.f32.clamp(ahead + SPARES - v.room, 0.0, DRAWN_BACK)
+    let up = -down * ahead * std.f32.clamp(v.low, 0.35, 0.65) + way.y * FOLLOWS - off * 0.3
+    back.mul_vec3(v.eye.sub(a.origin())).add(level.cross(math.Vec3.Y).scale(right)).add(level.scale(ahead - off)).add(math.Vec3.new(0.0, up, 0.0))
+}
+
+/// The turn from ahead to where the camera looks, over the ground.
+priv fn Actor.view_turn(a: Actor, v: View) -> math.Quat {
+    let way = a.turn().conjugate().mul_vec3(v.way)
+    math.Quat.from_rotation_y(std.f32.atan2(way.x, way.z))
+}
+
+/// Moves the figure so that its eyes are where the camera is. It comes before the feet are put on the ground, which stay where they are.
+/// Returns how far the body goes down.
+fn Actor.come_to_view(mut a: Actor, fresh: bool, dt: f32) -> f32 {
+    let .Some(v) = a.now.view else {
+        a.slid = a.slid.scale(1.0 - part(10.0, dt))
+        a.ducks *= 1.0 - part(10.0, dt)
+        return a.ducks
+    }
+    if a.eyes == math.Vec3.ZERO || fresh { return a.ducks }
+    let level = math.Vec3.new(v.way.x, 0.0, v.way.z).normalize_or_zero()
+    let off = v.eye.sub(level.scale(BEHIND)).sub(a.eyes)
+    // What the body went on since the last moment is not behind.
+    let much = part(12.0, dt)
+    a.slid = a.slid.add(math.Vec3.new(off.x, 0.0, off.z).add(a.now.at.sub(a.was_at).mul(math.Vec3.new(-1.0, 0.0, -1.0))).scale(much))
+    a.slid = a.slid.scale(std.f32.min(0.5 / std.f32.max(a.slid.length(), 0.001), 1.0))
+    a.ducks = std.f32.clamp(a.ducks + (v.eye.y - a.eyes.y) * much, -DUCKS, 0.0)
+    a.ducks
+}
+
+/// Where a hand is that holds something before their eyes. The thing has its place in the picture, and the hand goes to it.
+fn Actor.hold_in_view(a: Actor, v: View, l: Load, hand: u64, has: f32) -> Hold {
+    let side: f32 = if hand == 1 { 1.0 } else { -1.0 }
+    let q = a.view_turn(v)
+    let elbow = q.mul_vec3(math.Vec3.new(-0.6 * side, -0.75, -0.15)).normalize_or_zero()
+    match l.grip {
+        .Both => {
+            // They look over its top.
+            let far = 0.29 + std.f32.min(l.size.z, 0.8) * 0.5
+            let middle = a.in_view(v, 0.0, 0.7, far).sub(math.Vec3.new(0.0, std.f32.min(l.size.y * 0.5, 0.35), 0.0))
+            let turn = q.mul(facing(math.Vec3.new(0.25 * side, 0.2, 1.0), math.Vec3.new(side, 0.12, 0.0)))
+            let palm = middle.add(q.mul_vec3(math.Vec3.new(-l.between.x - (l.half + SKIN) * side, l.between.y, 0.02)))
+            Hold { at: palm.sub(turn.mul_vec3(math.Vec3.new(PALM_AT, 0.0, 0.0))), turn, much: has, elbow: q.mul_vec3(math.Vec3.new(-0.8 * side, -0.6, -0.2)).normalize_or_zero(), sure: 0.8 }
+        }
+        .Handle => {
+            let turn = q.mul(facing(math.Vec3.new(0.1 * side, -0.4, 1.0), math.Vec3.new(side, 0.0, 0.0)))
+            let handle_ = a.in_view(v, 0.24 * side, 0.7, 0.45).add(math.Vec3.new(0.0, std.f32.min(l.size.y * 0.5, 0.15), 0.0))
+            Hold { at: handle_.sub(turn.mul_vec3(HANDLE)), turn, much: has, elbow, sure: 0.8 }
+        }
+        .Level => {
+            let turn = q.mul(facing(math.Vec3.new(0.3 * side, 0.05, 1.0), math.Vec3.Y))
+            Hold { at: a.in_view(v, 0.2 * side, 0.72, 0.45).sub(turn.mul_vec3(l.beside(side).at)), turn, much: has, elbow, sure: 0.8 }
+        }
+        _ => {
+            let turn = q.mul(if l.stands() { facing(math.Vec3.new(0.45 * side, 0.1, 1.0), math.Vec3.new(side, 0.0, -0.4)) } else { facing(math.Vec3.new(0.35 * side, 0.45, 1.0), math.Vec3.new(side, 0.1, -0.6)) })
+            Hold { at: a.in_view(v, 0.21 * side, 0.66, 0.42).sub(turn.mul_vec3(l.beside(side).at)), turn, much: has, elbow, sure: 0.8 }
+        }
+    }
+}
+
+/// The same thing with both hands near its top, where they are in the picture, when it is as wide there as below.
+fn Load.held_high(l: Load) -> Load { if l.grip == .Both && l.size.x * 0.5 - l.half < 0.01 { Load { between: math.Vec3.new(l.between.x, std.f32.max(l.size.y * 0.5 - 0.02, l.between.y), l.between.z), ..l } } else { l } }
+
+/// How tall something is at most that is lifted into the picture by its handle, in meters. What is taller hangs beside the thigh.
+priv const LIFTED: f32 = 0.34
+fn Load.is_lifted(l: Load) -> bool { l.grip != .Handle || l.size.y <= LIFTED }

@@ -11,7 +11,7 @@ pub struct Move {
 }
 
 /// The bones that are moved beside the clips.
-struct Body { root: u64, arm: Vec<u64>, spine1: u64, spine2: u64, neck: u64, head: u64, clavicles: [u64; 2], arms: [[u64; 3]; 2], legs: [[u64; 4]; 2], hand: u64, phone: u64, cup: u64
+struct Body { root: u64, pelvis: u64, arm: Vec<u64>, spine1: u64, spine2: u64, neck: u64, head: u64, clavicles: [u64; 2], arms: [[u64; 3]; 2], legs: [[u64; 4]; 2], hand: u64, phone: u64, cup: u64
     /// For the left hand and the right one, the three bones of the thumb and of each finger. A bone that is not there is 0.
     fingers: [[[u64; 3]; 5]; 2]
     /// For each bone whether it is above the waist.
@@ -120,7 +120,7 @@ pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) {
     let first_of_arm = place_of(skeleton, "R UpperArm")
     for i in 0..skeleton.names.len() { if i == first_of_arm || arm.contains(skeleton.parents[i].to_u64()) { arm.push(i) } }
     let body = Body {
-        root: place_of(skeleton, "Root"), arm: move arm, spine1: place_of(skeleton, "Spine1"), spine2: place_of(skeleton, "Spine2"), neck: place_of(skeleton, "Neck"), head: place_of(skeleton, "Head"), clavicles: [place_of(skeleton, "L Clavicle"), place_of(skeleton, "R Clavicle")]
+        root: place_of(skeleton, "Root"), pelvis: place_of(skeleton, "Pelvis"), arm: move arm, spine1: place_of(skeleton, "Spine1"), spine2: place_of(skeleton, "Spine2"), neck: place_of(skeleton, "Neck"), head: place_of(skeleton, "Head"), clavicles: [place_of(skeleton, "L Clavicle"), place_of(skeleton, "R Clavicle")]
         arms: [[place_of(skeleton, "L UpperArm"), place_of(skeleton, "L Forearm"), place_of(skeleton, "L Hand")], [place_of(skeleton, "R UpperArm"), place_of(skeleton, "R Forearm"), place_of(skeleton, "R Hand")]]
         legs: [[place_of(skeleton, "L Thigh"), place_of(skeleton, "L Calf"), place_of(skeleton, "L Foot"), place_of(skeleton, "L Toe0")], [place_of(skeleton, "R Thigh"), place_of(skeleton, "R Calf"), place_of(skeleton, "R Foot"), place_of(skeleton, "R Toe0")]]
         hand: place_of(skeleton, "R Hand"), phone: place_of(skeleton, "Phone"), cup: place_of(skeleton, "Cup")
@@ -159,7 +159,7 @@ pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) {
 
 /// Adds a kind of animal.
 pub fn Cast.add_creature(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton, move facts: CreatureFacts, move clips: Vec<ichor.scene.Clip>) {
-    let body = Body { root: 0, arm: [], spine1: 0, spine2: 0, neck: 0, head: 0, clavicles: [0, 0], arms: [[0; 3]; 2], legs: [[0; 4]; 2], hand: 0, phone: 0, cup: 0, fingers: [[[0; 3]; 5]; 2], upper: [] }
+    let body = Body { root: 0, pelvis: 0, arm: [], spine1: 0, spine2: 0, neck: 0, head: 0, clavicles: [0, 0], arms: [[0; 3]; 2], legs: [[0; 4]; 2], hand: 0, phone: 0, cup: 0, fingers: [[[0; 3]; 5]; 2], upper: [] }
     let creature = Creature.new(skeleton, facts, clips)
     c.kinds.push(Kind {
         name: name.clone(), skeleton: skeleton.clone(), woman: false, face: Face.new(skeleton), body, tracks: [], first: [], ahead: math.Vec3.Z, ball: 0.0, chest: math.Quat.IDENTITY

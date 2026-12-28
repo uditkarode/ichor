@@ -14,7 +14,9 @@ pub fn Base.stands(b: Base) -> Vec<math.Vec3> { [vec(b.spots, k * 3) for k in 0.
 
 /// The things and characters of a place.
 @derive(std.Json) pub struct Filling { pub things: Vec<Placement>, pub people: Vec<Role>, pub player: Option<str>, pub pieces: Vec<str> = [], pub glows: Option<Glows> = .None }
-@derive(std.Json) pub struct Placement { pub name: str, pub kind: str, pub model: str, pub body: str, pub weight: Option<f64>, pub grip: Option<str>, pub at: Vec<f64>, pub turn: Vec<f64>, pub forms: Vec<str>, pub spare: bool = false }
+@derive(std.Json) pub struct Placement { pub name: str, pub kind: str, pub model: str, pub body: str, pub weight: Option<f64>, pub grip: Option<str>, pub worn: Option<Wearing> = .None, pub at: Vec<f64>, pub turn: Vec<f64>, pub forms: Vec<str>, pub spare: bool = false }
+/// Where on someone it is worn, and how far it is moved there: to its right, up and to its front.
+@derive(std.Json) pub struct Wearing { pub on: str, pub shift: Vec<f64> }
 @derive(std.Json) pub struct Role { pub name: str, pub kind: str, pub figure: str, pub at: Vec<f64>, pub heading: f64, pub spare: bool = false }
 
 /// What a script asked is answered with this.
@@ -23,8 +25,9 @@ pub enum Answer { Numbers { list: Vec<f64> }, Text { text: str } }
 /// What there is to see and hear since the last frame. A test looks at none of it.
 pub struct News {
     pub people: Vec<Shown> = []
-    /// What they and the player do with their hands or their whole body now.
+    /// What they and the player do with their hands or their whole body now, and whether anything was told of that since the last frame.
     pub acts: Vec<Move> = []
+    pub told: bool = false
     pub sounds: Vec<Sounding> = []
     /// All sounds that go on now.
     pub loops: Option<Vec<Sounding>> = .None
@@ -57,15 +60,16 @@ pub const LIES: u64 = 4
 /// high they sit, the point that they look at, and whether they are not in the world at all.
 @derive(Copy) pub struct Shown { pub at: math.Vec3, pub heading: f32 = 0.0, pub speed: f32 = 0.0, pub side: f32 = 0.0, pub low: bool = false, pub doing: u64 = 0, pub seat: f32 = 0.0, pub looks: Option<math.Vec3> = .None, pub away: bool = false }
 
-/// Someone who aims: who that is as in `host.hold`, the thing and where it is, the places of both hands on it, which part of the way up
-/// it has come, and the eyes that all this is about.
-@derive(Copy) pub struct Aimer { pub who: u64, pub thing: u64, pub at: math.Vec3, pub turn: math.Quat, pub grip: math.Vec3, pub rest: math.Vec3, pub much: f32, pub eyes: math.Vec3 }
+/// Someone with a thing in their hand that is made to be aimed: who that is as in `host.hold`, the thing and where it is once it is up, the
+/// places of both hands on it, which part of the way up it has come, the eyes that all this is about, seconds since the last shot, and
+/// how hard that kicked.
+@derive(Copy) pub struct Aimer { pub who: u64, pub thing: u64, pub at: math.Vec3, pub turn: math.Quat, pub grip: math.Vec3, pub rest: math.Vec3, pub much: f32, pub eyes: math.Vec3, pub shot: f32, pub kick: f32 }
 
 /// What the names of characters have who are ready to be spawned.
 pub const SPARE: str = " spare "
 
 /// Numbers for each of them.
-priv const AIMER: u64 = 19
+priv const AIMER: u64 = 21
 
 /// A sound of a rule. One that goes on has the same `key` for as long as it does.
 pub struct Sounding { pub key: str, pub name: str, pub at: math.Vec3, pub loud: f32, pub speech: bool }
@@ -89,6 +93,8 @@ pub struct Stage {
     pub held: Vec<(u64, u64)> = []
     /// How each thing is held, when its kind says that.
     pub grips: Vec<str> = []
+    /// Where on someone each thing is worn, and how far it is moved there.
+    pub worn: Vec<Option<(str, math.Vec3)>> = []
     /// The loose things of the scene before anything happened.
     priv fresh: Vec<u8> = []
     /// The number of the first character of the game among all people who have a body.
@@ -255,6 +261,7 @@ pub fn Stage.fill(mut st: Stage, mut m: ichor.motion.Motion, f: Filling, movers:
         st.played.push(0.0)
         st.forms.push(order)
         st.grips.push(if t.grip is .Some(x) { x.clone() } else { "" })
+        st.worn.push(if t.worn is .Some(x) { .Some((x.on.clone(), vec(x.shift, 0))) } else { .None })
         st.closed.push(ichor.crowd.Closed.new())
         st.close(m, i)?
     }
@@ -487,7 +494,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             mark([])
         }
         "aims" => {
-            st.news.aims = [Aimer { who: n[i * AIMER].to_u64(), thing: n[i * AIMER + 1].to_u64(), at: vec(n, i * AIMER + 2), turn: turn_in(n, i * AIMER + 5), grip: vec(n, i * AIMER + 9), rest: vec(n, i * AIMER + 12), much: n[i * AIMER + 15].to_f32(), eyes: vec(n, i * AIMER + 16) } for i in 0..n.len() / AIMER]
+            st.news.aims = [Aimer { who: n[i * AIMER].to_u64(), thing: n[i * AIMER + 1].to_u64(), at: vec(n, i * AIMER + 2), turn: turn_in(n, i * AIMER + 5), grip: vec(n, i * AIMER + 9), rest: vec(n, i * AIMER + 12), much: n[i * AIMER + 15].to_f32(), eyes: vec(n, i * AIMER + 16), shot: n[i * AIMER + 19].to_f32(), kick: n[i * AIMER + 20].to_f32() } for i in 0..n.len() / AIMER]
             mark([])
         }
         "person" => {
@@ -501,6 +508,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         }
         "acts" => {
             st.news.acts = []
+            st.news.told = true
             let i: u64 = 0
             for name in text.split(" ") {
                 if i + 9 > n.len() { break }
