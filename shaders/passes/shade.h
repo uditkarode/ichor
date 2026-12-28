@@ -111,11 +111,14 @@ float sun_around(FRAME, uint2 px, Pixel x, OUT(bool) full) {
 
 // The light of a pixel's paths without specks: no color of it is much brighter than in at least two of the pixels around, by
 // the colors of their surfaces. A tighter limit would take light from places that lamps reach by few paths. The tint of light
-// changes little along a surface, so it is that of the pixels around, which leaves the denoiser less to clean.
+// changes little along a surface, so it is that of the pixels around, which leaves the denoiser less to clean. What moves
+// leaves it little time too, so there they share how much light there is as well.
 float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
     float3 first = float3(0.0f), second = float3(0.0f), sum = float3(0.0f), n = unpack_direction(x.n);
     float3 color = pixel_diffuse(x) + unpack_color(x.f0).rgb + 0.02f;
+    float2 around[TINT_ACROSS * TINT_ACROSS];
     for (int i = 0; i < TINT_ACROSS * TINT_ACROSS; i++) {
+        around[i] = float2(0.0f);
         int2 off = int2(i % TINT_ACROSS, i / TINT_ACROSS) - TINT_ACROSS / 2, p = int2(px) + off;
         if (all(off == 0) || any(p < int2(0)) || any(p >= int2(F.size))) continue;
         uint j = pixel_index(F, uint2(p));
@@ -129,10 +132,17 @@ float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
         float alike = saturate(4.0f * dot(unpack_direction(y.n), n) - 3.0f) * (abs(y.t - x.t) < 0.02f * x.t ? 1.0f : 0.0f);
         // Each pixel counts by its tint more than by its strength, so that a speck does not color all others.
         sum += l * (alike / (luminance(l) + 0.2f * luminance(light / color) + 1e-9f));
+        around[i] = float2(luminance(l), alike);
     }
     light = min(light, 4.0f * second * color) / color;
     float bright = luminance(light);
     sum += light / (1.2f * bright + 1e-9f);
+    if ((pixel_flags(x) & PIXEL_MOVED) != 0u) {
+        float most = 4.0f * luminance(second);
+        float2 all_ = float2(bright, 1.0f);
+        for (int k = 0; k < TINT_ACROSS * TINT_ACROSS; k++) all_ += float2(min(around[k].x, most), 1.0f) * around[k].y;
+        bright = all_.x / all_.y;
+    }
     return sum * (bright / max(luminance(sum), 1e-9f)) * color;
 }
 
