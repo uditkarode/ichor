@@ -54,18 +54,28 @@ KERNEL(lay_shine) {
     int2 lit = mid;
     float closest = 1e9f;
     float3 even = float3(0.0f), top = float3(0.0f);
+    float4 near_[9];
+    for (int k = 0; k < 9; k++) {
+        int2 o = int2(k % 3, k / 3) - 1, q = clamp(mid + o, int2(0), int2(F.size) - 1);
+        near_[k] = tex_read(F.shine, uint2(q));
+        if (near_[k].a > 0.0f) any_ = true;
+        if (near_[k].a <= 1.0f) continue;
+        lamp = true;
+        float2 d = float2(mid + o) - at;
+        if (dot(d, d) < closest) { closest = dot(d, d); lit = q; }
+    }
+    int2 own = clamp(mid, int2(0), int2(F.size) - 1);
+    float2 behind = uv + (lamp ? tex_read(F.shine_motion, uint2(lit)).xy : tex_read(F.motion, uint2(own)).xy);
+    float thin = 0.0f;
+    if (F.reset == 0u && all(behind > 0.0f) && all(behind < 1.0f)) thin = max(-tex_read(F.mirrored_before, uint2(behind * F.size_out)).a, 0.0f);
+    // Most pixels mirror nothing.
+    if (!any_ && thin <= 0.0f) { tex_write(F.mirrored_out, px, float4(0.0f)); return; }
     for (int j = -1; j <= 1; j++) {
         for (int i = -1; i <= 1; i++) {
-            int2 q = clamp(mid + int2(i, j), int2(0), int2(F.size) - 1);
-            float4 x = tex_read(F.shine, uint2(q));
-            if (x.a > 0.0f) any_ = true;
+            float4 x = near_[(j + 1) * 3 + i + 1];
             float3 c = to_ycocg(squeeze(F, x.rgb));
             float2 d = float2(mid + int2(i, j)) - at;
             float d2 = dot(d, d);
-            if (x.a > 1.0f) {
-                lamp = true;
-                if (d2 < closest) { closest = d2; lit = q; }
-            }
             float w = exp(-d2 * tight), v = exp(-d2 * 2.0f);
             sharp += c * w;
             weight += w;
@@ -80,10 +90,6 @@ KERNEL(lay_shine) {
             high = max(high, c);
         }
     }
-    int2 own = clamp(mid, int2(0), int2(F.size) - 1);
-    float2 behind = uv + (lamp ? tex_read(F.shine_motion, uint2(lit)).xy : tex_read(F.motion, uint2(own)).xy);
-    float thin = 0.0f;
-    if (F.reset == 0u && all(behind > 0.0f) && all(behind < 1.0f)) thin = max(-tex_read(F.mirrored_before, uint2(behind * F.size_out)).a, 0.0f);
     // Without a ray to it, a lamp moves like what is behind it, as long as that is not much farther away.
     float strays = lamp ? 0.0f : length(F.camera_position - F.camera_position_before) * abs(tex_read(F.depth, uint2(own)).x - thin) / (F.near * F.pixel_angle) * ratio;
     bool stays = thin > 0.0f && strays < 0.7f && !hides(F, mid, thin);
