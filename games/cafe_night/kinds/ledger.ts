@@ -5,5 +5,10 @@ export default kind({
   body: "thin",
   carry: true,
   pose: ({ world }) => ({ shown: world.thing("safe").open }),
-  on: { taken({ by }) { by.hint("Now get back across the street") } },
+  on: {
+    taken({ by, world }) {
+      by.hint("Now get back across the street")
+      world.save()
+    },
+  },
 })

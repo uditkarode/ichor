@@ -2,10 +2,11 @@
  * The ground of a place in the cells that the engine walks on, which are those of pkg/crowd/ground.blood: they begin at the
  * start, and one is closed when something is in it or in one of the eight around it. It tells what a thing would cut off.
  */
-import type { Block, V3 } from "./host.js"
+import type { Block } from "./host.js"
 
-const CELL = 0.2
-const SIDE = 600
+/** How wide a cell is, and how many there are on each side. Both are those of the place that is loaded. */
+let CELL = 0.2
+let SIDE = 600
 /** Cells of a corner that is too small to be missed when something closes it. */
 const SMALL = 25
 /** Cells after which two parts of the ground count as connected some way around. */
@@ -19,15 +20,19 @@ export class Scenery {
   readonly x: number
   readonly z: number
   /** For each cell 0 when it is not known, 1 when it is open, and 2 when it is closed. */
-  private readonly cells = new Uint8Array(SIDE * SIDE)
+  private readonly cells: Uint8Array
   private readonly ask: (x: number, z: number) => number | null
   /** Which part of the ground a cell was found in, as of the last search. */
-  readonly parts = new Int32Array(SIDE * SIDE)
+  readonly parts: Int32Array
   count = 0
 
-  constructor(start: V3, ask: (x: number, z: number) => number | null) {
-    this.x = start[0] - SIDE * CELL / 2
-    this.z = start[2] - SIDE * CELL / 2
+  constructor(ask: (x: number, z: number) => number | null, cells: { side: number; wide: number; x: number; z: number }) {
+    CELL = cells.wide
+    SIDE = cells.side
+    this.cells = new Uint8Array(SIDE * SIDE)
+    this.parts = new Int32Array(SIDE * SIDE)
+    this.x = cells.x
+    this.z = cells.z
     this.ask = ask
   }
   isOpen(c: number): boolean {

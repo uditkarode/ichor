@@ -85,6 +85,10 @@ struct Lamp {
     uint closed;
 };
 
+// What a look at many lamps needs of each one: its middle where it is now, and its power times what `lamp_power` says.
+// `way` is where a lamp with a beam looks, as `pack_lamp_normal` makes it, or 0 for one that shines all around.
+struct LampSpot { packed_float3 at; float radius; float strength; uint way; };
+
 // `upto` is the share of the lamp's light up to and with this one.
 struct LampPart { uint light; float upto; };
 
@@ -156,7 +160,12 @@ struct LampCell {
 #define MATERIAL_SIGN 131072u
 // A sign of small lamps. Every eight seconds its pattern runs once across it, in steps.
 #define MATERIAL_RUNS 262144u
+#define MATERIAL_LAND 524288u
+#define MATERIAL_WATER 16777216u
 #define SIGN_STEPS 8.0f
+// How wide the beam of a lamp is that shines one way: a number from 1 to 15 in these bits, or 0 for one that shines all around.
+#define BEAM_SHIFT 20u
+#define MATERIAL_BEAM (15u << BEAM_SHIFT)
 // Stone, plaster and cloth. Set for surfaces, from what the material and its textures say.
 #define SURFACE_MATTE 0x80000000u
 
@@ -300,6 +309,9 @@ struct Entrance { packed_float3 p; uint n; uint weight; };
 // What a new path's ray met: PATH_SKY and `p` is the ray's direction, or PATH_EXISTS and `p` is on that triangle, or no flags
 // if there was no ray to send. PATH_SPECULAR tells the layer that the direction was picked for.
 struct Met { packed_float3 p; uint instance; uint primitive; uint bary; uint flags; uint rng; };
+// The light of a pixel's paths over the color of its surface, with the normal and the distance of what the pixel shows. It has
+// the place of `Met`, which nothing reads any more by then.
+struct Tint { packed_float3 light; uint n; float t; };
 // What is behind a point of the picture: the first thing that is not glass, or nothing when `t` is below zero.
 struct Found {
     packed_float3 p;
@@ -318,6 +330,20 @@ struct Found {
 struct Vessel { packed_float3 at; float radius; float height; uint frames; uint due; uint pad; };
 #define VESSELS 24
 
+// A spark or an ember: where it is, the way that it came while the shutter was open, how wide it is, from 0 for dark red to 1 for
+// white how hot, and how much of its light is left. See `pkg/render/effects.blood`.
+struct Spark { packed_float3 at; float wide; packed_float3 way; float heat; float strength; };
+
+// Smoke, a flame or a cloud of dust: see `passes/plumes.h` and `pkg/render/effects.blood`. It begins at `at`, `size` wide, rises by
+// `rise` and is carried by `drift` meters a second, and `low` and `high` are the corners of a box around it. `since` is for how
+// long it is there, and `ended` since when nothing more comes, below zero while it goes on.
+#define PLUME_SMOKE 0u
+#define PLUME_FIRE 1u
+#define PLUME_DUST 2u
+struct Plume { packed_float3 at; float size; packed_float3 color; float thick; packed_float3 drift; float rise; packed_float3 low; float since; packed_float3 high; float ended; uint kind; float seed; float lasts; float strength; uint slot; uint fresh; };
+// The light at one height of a plume, and for how many frames it was gathered.
+struct PlumeLight { packed_float3 light; float known; };
+
 // A reflection in a pane of glass or in a smooth surface. The tag holds the frame in its lower half, then the roughness, and
 // whether it is of a surface. PANE_SUN is for flat glass, where the ray also shows the sun and the moon. `shade` adds them in
 // smooth surfaces, and `sun_in_glass` in curved glass. PANE_COAT is for the varnish on a surface, which `Pixel` holds
@@ -326,6 +352,10 @@ struct Vessel { packed_float3 at; float radius; float height; uint frames; uint 
 #define PANE_SUN (1u << 25)
 #define PANE_COAT (1u << 26)
 struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint tag; uint instance, primitive; packed_float2 bary; };
+
+// The lamp that a mirror image aims at, with its share of the weights of all lamps, and their sum. Nothing else uses the memory of
+// `Shift` until paths are shared.
+struct Aim { uint lamp; float share, all_; };
 
 // What is drawn in front of the finished picture, and what bounds it: see `pkg/interface/list.blood`.
 #define SCREEN_BOX 0u

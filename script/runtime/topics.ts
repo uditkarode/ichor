@@ -1,7 +1,9 @@
 /** What `ichor help` says about words that are no names in ichor.d.ts: the commands, the sounds, the figures, and lamps. */
 import type { Scene } from "./areas.js"
 import type { Library } from "./library.js"
+import { effectsHelp } from "./effects.js"
 import { LOOKS, SEATED } from "./figures.js"
+import { FEATURES } from "./land.js"
 import { FAINT, SOUNDS } from "./sounds.js"
 
 /** Each command in one line, with an example. `game=FOLDER` is the folder that the shell is in when it is left out. */
@@ -9,16 +11,17 @@ export const COMMANDS: Record<string, { about: string; more?: string; example: s
   new: { about: "Begins a game in a new folder: one room, one kind and one test", example: "ichor new games/lighthouse" },
   brief: { about: "The game on one screen: places, kinds, characters, tests, the last try, what is done, and what the human marked", example: "ichor brief game=games/cafe_night" },
   help: { about: "What there is to know about a word", example: "ichor help kind" },
+  find: { about: "Lists the models or materials that fit a few words, of the game, the library and Poly Haven, and changes nothing", more: "kind=model|material and size=WxHxD narrow it down. What is in the library can be put by its name, and ichor make fetches one of the others.", example: 'ichor find "bread oven"' },
   make: { about: "Finds a model or a material by a few words, or writes a box that holds its place", more: "It looks in the game, the library and Poly Haven. The answer has its name and its size. picture=FILE.png saves how it looks from all sides, and size=WxHxD, name=, kind=model|material and from=library|polyhaven|box narrow it down.", example: 'ichor make "old leather armchair" game=games/cafe_night picture=out/chair.png' },
   add: { about: "Makes a figure for the game out of a model of a person from a file", example: "ichor add character from=thief.glb game=games/cafe_night" },
   try: { about: "Checks the types, whether all things fit where they go, and plays all tests, in seconds and without a picture", more: "place=NAME looks at one place only, test=WORD at the tests with that in their name, and seed=N gives world.random other numbers. Each mistake has the line, the right names and an example. It is ok when `ok` is true and each place has its goal reached by a test.", example: "ichor try game=games/cafe_night" },
   run: { about: "Runs a piece of TypeScript at the first moment of a place, and tells what it returns", more: "The code can use world, player, bot and level, as in a test. Nothing that it changes stays. place=NAME is for another place than the first one, mark=N for the moment that the human marked, and replay=FILE runs a call of a kernel again.", example: "ichor run 'bot.take(\"key\"); return player.items' game=games/cafe_night" },
   plan: { about: "Draws a place from above with the names of all areas, things, characters and their ways, and tells the same as text", more: "Names of areas behind it show those alone, larger. place=NAME is for another place than the first one, and out=FILE.png says where the picture goes. Things without room for their name have a number that the text explains.", example: "ichor plan hall kitchen game=games/cafe_night" },
-  bots: { about: "Lets many players play by themselves and tells where they got stuck, what failed, and what nobody ever used", more: "place=, runs=, seconds= and seed= can be told. Each finding has the replay that shows it.", example: "ichor bots game=games/cafe_night" },
+  bots: { about: "Lets many players play by themselves and tells where they got stuck, what failed, and what nobody ever used", more: "place=, runs=, seconds= and seed= can be told. Without runs= it takes about a minute at most, for all places together. Each finding has the replay that shows it.", example: "ichor bots game=games/cafe_night" },
   done: { about: "Tries the whole game, and when that is ok writes the sentence into journal.md, which brief tells", more: "mark=N takes a mark of the human off the list.", example: "ichor done 'The guard hears a glass that breaks' game=games/cafe_night" },
   play: { about: "Opens the game in a window for a human", more: "place=NAME begins in another place. Files that change are read again while it runs, and what goes on stays. The M key marks a moment, which brief lists then. Commands of `ichor do` work with it too.", example: "ichor play game=games/cafe_night" },
   serve: { about: "Runs the game without a window, for `ichor do`", more: "It takes some seconds to begin, prints a line when it is ready and runs until `ichor do quit`, so start it in the background. name=NAME lets several run side by side, and then each command is ichor do name=NAME .... size=1280x720 makes it faster. Files that change are read again while it runs.", example: "ichor serve game=games/cafe_night size=1280x720 name=mine" },
-  do: { about: "Sends a command to the game that runs: look at it, press keys, take pictures", more: "In a game these are of use: game tells what goes on, shot out=FILE.png takes a picture, press w seconds=1 holds a key, put bar.middle puts the player somewhere, look right=30 turns the view, click \"Again\" presses a button, screens tells what the screens show, replay TEST pictures=6 strip=1 shows a test, strip of=guard count=8 shows a movement, mark, restart and quit. `ichor do help shot` tells more about one of them.", example: "ichor do shot out=out/now.png" },
+  do: { about: "Sends a command to the game that runs: look at it, press keys, take pictures", more: "In a game these are of use: game tells what goes on, set state.fuses=3 safe.open=true changes the state so that a late moment can be looked at, shot out=FILE.png takes a picture, press w seconds=1 holds a key, put bar.middle puts the player somewhere, look right=30 turns the view, click \"Again\" presses a button, screens tells what the screens show, replay TEST pictures=6 strip=1 shows a test, strip of=guard count=8 shows a movement, cost tells what a frame takes and which rules take most of it, mark, restart and quit. `ichor do help shot` tells more about one of them.", example: "ichor do shot out=out/now.png" },
   mcp: { about: "Offers all this as tools of the Model Context Protocol", example: "ichor mcp game=games/cafe_night" },
 }
 
@@ -50,15 +53,104 @@ export default kind({
   },
 })`
 
+const LAND = `land: {
+  size: 200, rough: 2, beyond: "hills",
+  features: {
+    hill: { is: "hill", at: [-50, -40], wide: 80, high: 14 },
+    lake: { is: "lake", at: [30, -30], wide: 60, deep: 4 },
+    yard: { is: "level", at: [0, 20], wide: 12 },
+    trail: { is: "path", along: [[0, 80], [4, 40], [0, 27]] },
+    fence: { is: "fence", along: [[-10, 14], [-10, 30]] },
+  },
+  plants: {
+    grass: { grow: "grass" },
+    wood: { grow: "spruce", in: "hill", every: 6 },
+    birches: { grow: "birch", every: 12, groups: 0.6, away_from: { yard: 5 } },
+    reeds: { grow: "reeds", in: "lake" },
+  },
+},
+areas: { cabin: room("5x4 m", { door_to: "yard", windows: ["north"] }) },
+start: "trail.start",`
+const WALKS_IN = `on: {
+  enter({ who, area, player }) {
+    if (area === "lake" && who.is_player) player.hint("The water is cold.")
+  },
+},`
+const DAY = `// In a place: a day takes ten minutes, and the sun is up from 6 to 18.
+on: {
+  tick({ world }) {
+    const hour = (8 + world.time / 25) % 24
+    world.look({ sun: { height: 50 * Math.sin((hour - 6) / 12 * Math.PI), heading: hour * 15 } })
+  },
+},`
+const TORCH = `// kinds/torch.ts. The flashlight of the library shines straight ahead of whoever holds it.
+export default kind({
+  model: "flashlight",
+  body: "loose",
+  carry: true,
+  state: { on: true },
+  pose: ({ self }) => ({ lit: self.on }),
+})
+// In game.ts: keys: { torch: "f" }. In places/NAME.ts, with a thing torch: put("torch", { at: "hall.south" }):
+  look: { from: "night", adapts: 0 },
+  on: {
+    start({ player }) { player.give("torch") },
+    press({ world, key }) { if (key === "torch") { const t = world.thing("torch"); t.on = !t.on } },
+  },`
+
+const FLOORS = `areas: {
+  hall: room("6x5 m", { height: 3 }),
+  // Another place for the floor above, with a door or stairs that lead there: world.goTo("upstairs", { at: "landing.door" })
+}`
+
 /** The spots that every area has. */
+const SAVES = `export default rule({
+  every: 0.5,
+  run({ world, player }) {
+    if (!world.state.checkpoint && player.in("cellar")) {
+      world.state.checkpoint = true
+      world.save()
+    }
+  },
+})`
+
+const BAR = `// ui/hearts.tsx
+export default screen({
+  view: ({ world }) => (
+    <box style={{ position: "absolute", left: 24, bottom: 24, width: 200, height: 10, backgroundColor: "#00000080" }}>
+      <box style={{ width: world.state.health * 2, height: "100%", backgroundColor: "#d04030", transition: 0.3, enter: { opacity: 0 }, leave: { opacity: 0 } }} />
+    </box>
+  ),
+})`
+
+const TEXTS = `// texts/en.ts
+export default texts({ begin: "Begin", found: (count: number) => \`\${count} of 3 found\` })
+// texts/fr.ts
+export default translation({ begin: "Commencer", found: count => \`\${count} sur 3\` })
+// in a screen
+<text>{world.texts.found(2)}</text>`
+
 const EVERY = ["middle", "north", "east", "south", "west"]
 
 export function topic(word: string, library: Library, scenes: Readonly<Record<string, Scene>>): object | null {
   const w = word.trim().toLowerCase()
-  if (/^(scenes?|bases?|areas?|spots?|surfaces?)$/.test(w)) return {
+  if (/^(areas?|spots?|surfaces?|zones?)$/.test(w)) return {
+    ok: true,
+    area: "A part of a place with a name: a room or a zone from its `areas`, or an area of its base. Rules ask for it with world.isIn(who, \"office\") and who.area.",
+    spot: `A point with a name. Each area has ${EVERY.join(", ")}, as in "office.middle", and a room with a door has "office.door", or "office.door_to_hall" where it has several. A zone can name more of them.`,
+    surface: "The top of a counter or a table of the base, such as \"bar.counter\". What a place puts itself needs none: { on: \"desk\" } takes the thing by its name.",
+    example: `areas: {
+  hall: room("6x5 m", { windows: ["north"] }),
+  office: room("4x3 m", { east_of: "hall", door_to: "hall" }),
+  trap: zone([-1, 0], [1, 1.5], { edge: [0, 1.4] }),
+},
+things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_lamp", { on: "desk" }), guard: put("guard", { at: "office.door" }) },`,
+    of_the_bases: `ichor help ${Object.keys(scenes).join(" and ichor help ")} list those of the base scenes, ichor help room tells what a room can have, and ichor plan draws all of them`,
+  }
+  if (/^(scenes?|bases?)$/.test(w)) return {
     ok: true, about: "Scenes to build a place on, for its `base`. Each has areas with names and surfaces to put things on. Rooms and zones of the place add areas of its own.",
     scenes: Object.fromEntries(Object.entries(scenes).map(([n, s]) => [n, s.about])), more: `ichor help ${Object.keys(scenes)[0]} lists the areas, spots and surfaces of that scene`,
-    without: "A place without `base` is an open floor below the sky.",
+    without: "A place without `base` is open ground: ichor help land.",
   }
   const scene = scenes[w]
   if (scene) return {
@@ -67,12 +159,94 @@ export function topic(word: string, library: Library, scenes: Readonly<Record<st
     spots: `Each area also has ${EVERY.join(", ")}, as in "${Object.keys(scene.areas)[0]}.middle".`, surfaces: Object.keys(scene.surfaces ?? {}).join(" "),
     example: `base: "${w}"`,
   }
+  if (/^(land|ground|nature|outdoors?|outside|terrain|hills?|valleys?|cliffs?|paths?|roads?|fences?|features?)$/.test(w)) return {
+    ok: true, about: "A place without `base` stands on open ground. `land` gives it a shape: features by name, each of which is an area with spots, and plants by rules. Without `land` it is 60 x 60 m of level grass with trees around it.",
+    features: Object.fromEntries(Object.entries(FEATURES).map(([n, f]) => [n, `{ is: "${n}", ${f.needs} }`])),
+    where: "x is meters to the east and z to the south of the middle. Heights come from the features: later ones lie on those before them. For a shape of your own give height: (x, z) => meters.",
+    spots: "lake.north, hill.middle, trail.start and so on. A lake's north, east, south and west are on dry ground at its shore.",
+    rooms: "A new room stands on a level feature: room(..., { door_to: \"yard\" }).", example: LAND, more: "ichor help plants, ichor help water, ichor help day",
+  }
+  if (/^(plants?|trees?|grass|forests?|woods?|flowers?|rocks?|bush(es)?|reeds?)$/.test(w)) return {
+    ok: true, about: "Rules in `plants` of a land, by any name. They keep away from water, ways, rooms and the start by themselves, and lean in the `wind` of the look. Trunks and rocks are solid, and the rest can be walked through.",
+    grow: "grass, tall_grass, flowers, clover, fern, reeds, bush, oak, birch, pine, spruce, rocks, boulders, stones",
+    how: "every: meters between two of them. size: [least, most] beside their usual size. in: the features that they grow in. from and to: two corners. away_from: { yard: 4 }. groups: from 0 to 1.",
+    example: 'plants: { grass: { grow: "grass" }, wood: { grow: "pine", in: "hill", every: 8, size: [0.7, 1.2] }, poppies: { grow: "flowers", groups: 0.8, color: "#c02818" } }',
+  }
+  if (/^(water|lakes?|rivers?|seas?|ocean|beach|shore|swim)$/.test(w)) return {
+    ok: true, about: "Features of a land with water: lake, river and sea. Each is an area that someone is in while their feet are in its water, and its spots are on dry ground at the shore. Wind makes waves, and whoever walks in it makes rings.",
+    lake: `{ is: "lake", ${FEATURES["lake"]!.needs} }`, river: `{ is: "river", ${FEATURES["river"]!.needs} }`, sea: `{ is: "sea", ${FEATURES["sea"]!.needs} }`,
+    island: 'beyond: "sea" puts the whole land into the sea, whose water is at a height of -1.',
+    example: WALKS_IN,
+  }
+  if (/^(day|time of day|daytime|morning|evening|sunset|sunrise|fog)$/.test(w)) return {
+    ok: true, about: "The time of day and the weather are parts of the look, which a rule can change in each tick. Fog is thickest in low places: fog: 0.004 fills a valley, and hills stand out of it.",
+    example: DAY,
+  }
   if (/^sounds?$/.test(w)) return {
     ok: true,
     about: "The names for self.sound(NAME), world.sound(NAME, at) and `sound.name` in a hear rule. The engine makes the sounds of feet, and of loose things that strike something.",
+    steps: `Feet are heard up to ${far(SOUNDS["steps"]!)} m away from someone who walks, ${far(SOUNDS["steps"]!, -9.5)} m from someone who runs, and hardly at all from someone who sneaks. A character with hearing: 2 hears everything from twice as far. In a \`hear\` rule they are sound.name === "steps" with sound.by.`,
     sounds: Object.fromEntries(Object.entries(SOUNDS).map(([n, level]) => [n, `${(LASTS[n] ?? 0) / 10} s, characters hear it up to ${far(level)} m away, or ${far(level, 25)} m through a wall`])),
     how: "loud: 2 doubles the distance and loud: 0.5 halves it. only_player: true is for what only the player hears, such as a heartbeat. For a sound that goes on, make it again with `after`.",
     example: 'self.sound("glass", { loud: 0.5 })',
+  }
+  if (/^(beams?|flash_?lights?|torch(es)?|spot_?lights?|head_?lights?|search_?lights?|cones?)$/.test(w)) return {
+    ok: true,
+    about: "A part of a model whose material has `glow` and `beam` shines one way, in a cone so many degrees wide: 25 for a flashlight, 40 for a headlight, 60 for a lamp over a stage. The flat side of the part looks where the light goes, so a cylinder shines along its height and a box along its thin side. The library's flashlight has one.",
+    a_flashlight: "In someone's hand it points where they look:", example: TORCH,
+    a_part: 'model({ size: [0.2, 0.2, 0.12], parts: [{ cylinder: [0.09, 0.01], at: [0, 0.1, -0.055], turn: [0, 90, 0], material: { color: "#fff1d6", glow: 200000, beam: 40 } }] })',
+    dark: "`adapts: 0` in the look of the place keeps the camera from getting used to the dark, so that what the beam does not reach stays dark.",
+  }
+  if (/^(stairs?|steps_up|floors|storeys?|stories|upstairs|downstairs|cellars?|attics?)$/.test(w)) return {
+    ok: true,
+    about: "All rooms of a place are on one floor. Each floor of a house is a place of its own, and a door or stairs take the player there with world.goTo. What they carry and world.state come along.", example: FLOORS,
+  }
+  if (/^(effects?|particles?|sparks?|embers?|splinters?|chips?|shards?|drops?|dust|smoke|steam|fires?|flames?)$/.test(w)) return effectsHelp()
+  if (/^(keys?|keyboard|controls?|mouse|buttons?|input|wasd)$/.test(w)) return {
+    ok: true, about: "What the keys do for a player at the window. A game that explains its keys should name these.",
+    keys: { "w a s d": "walk", mouse: "look around", shift: "run while it is down", ctrl: "sneak while it is down", space: "jump", "e or a click": "use what is in front, take what can be carried", q: "throw what is in the hand", esc: "the pause screen: save, load, settings, restart, quit", m: "marks the moment for the agent that makes the game" },
+    screens: "While a screen with a button shows, the mouse is free and a click presses the button.",
+    own: "Keys of the game's own have names in game.ts, and its places and screens get them by these names:", example: `export default game({ title: "Dark", first: "home", keys: { torch: "f" } })
+// places/home.ts
+on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torch"); t.on = !t.on } } }`,
+    try_them: "ichor do press w shift seconds=1 holds keys down in the game that runs, and bot.press(\"f\") does in a test.",
+    others_can_change_them: "The player gives keys other places in the settings, so a text names world.settings.keys.use.",
+    on_a_screen: "ichor help slider: sliders, switches, inputs and things to drag",
+  }
+  if (/^(saves?|saving|saved|load|loading|checkpoints?)$/.test(w)) return {
+    ok: true,
+    about: "The player saves and loads with the pause screen, which every game has. A rule saves with world.save() at a checkpoint, and world.load() goes back to the last saved game. All state goes on as it was, and so do characters with their tasks, doors, loose things and kernels.",
+    a_checkpoint: "The state says that it was saved, so that it happens once:", example: SAVES,
+    slots: 'world.save("before_the_end") is another saved game beside "auto", and world.saves lists all of them, the last one first, with place, time, when, picture and broken.',
+    older: "After a change of the game its saved games still load. State that is new gets its first value, and what is gone from the game is left out. When the place itself is gone, `broken` says so and the player reads it.",
+    where: "out/saves of the game while it is made, out/saves_of_agents for ichor serve, and the folder of the player for a packaged game. Tests and bots keep theirs in memory: `world.save()` and `world.load()` work there too.",
+    without: "menu: { save: false } in game.ts",
+  }
+  if (/^(settings?|options?|pause|pausing|menus?|escape|volume|full_?screen)$/.test(w)) return {
+    ok: true,
+    about: "Escape opens the pause screen: go on, save, load, settings, begin again and quit. It is there in every game and works with the mouse and with the keys. What the player sets is applied by the engine and kept for the next time.",
+    read_and_write: "world.settings in rules and screens. `ichor help Settings` lists all of them.",
+    example: "<text>{`${world.settings.keys.use} to open`}</text>",
+    from_a_title_screen: 'world.openMenu("settings"), world.openMenu("load") and world.quit() for its buttons.',
+    another_look: "A file ui/pause.tsx, ui/settings.tsx, ui/save.tsx or ui/load.tsx takes the place of that part. `ichor help MenuDef` has one.",
+    without: "menu: { save: false, restart: false } in game.ts leaves out parts, and menu: false all of it.",
+    in_a_test: 'bot.press("escape"), then bot.click("Settings")',
+  }
+  if (/^(texts?|languages?|translations?|words)$/.test(w)) return {
+    ok: true,
+    about: "The texts of a game in more than one language: texts/en.ts has all of them, and each other file has the same keys. ichor try names the file and the key that lacks one. The player picks the language in the settings, and the pause screen follows it.",
+    example: TEXTS,
+    in_a_kind: "label: ({ world }) => world.texts.key",
+    names: "Files have the short name of the language: en, de, fr, es, it, pt, pl, ru, uk, el, ja, zh, zh_tw, ko.",
+    large_alphabets: "For ja, zh, zh_tw and ko run `uv run tools/fonts.py GAME` in the engine's folder. It writes assets/fonts with the letters that the texts have, so run it again after a change of them.",
+  }
+  if (/^(widgets?|on_a_screen|sliders?|switch(es)?_on_a_screen|inputs?|inventory|inventories|drag|tooltips?|animations?|transitions?|fade)$/.test(w)) return {
+    ok: true,
+    about: "Elements for screens besides box, text, image and button. All of them work with the mouse and with the arrow keys and enter.",
+    controls: "slider, switch, choice, tabs, input, grid and slot. `ichor help IntrinsicElements` has what each takes, and `ichor help Slot` an inventory with things to drag.",
+    beside_them: "tip on any element is a text that shows while the mouse is on it. `cut` and `tint` in the style of an image show a part of it, or color it.",
+    motion: "transition: 0.3 in a style moves each change of its size, place, color and opacity over so many seconds. enter is the style that it comes from, and leave the one that it goes to:", example: BAR,
+    in_a_test: 'bot.set("name", 0.5) for a control with that name, and bot.drag("0", "3") from slot to slot',
   }
   if (/^figures?$/.test(w)) return {
     ok: true, about: "Figures for `figure:` of a character and of the player in game.ts.",
@@ -85,7 +259,8 @@ export function topic(word: string, library: Library, scenes: Readonly<Record<st
     about: "Each room has a lamp of its own in its ceiling, and `light` in room(...) is how bright that makes the floor in lux, 0 for none. Things give light too when their model has a material with `glow`: lamps of the library do. With `lit: false` in its pose a thing gives none.",
     a_lamp_with_a_switch: "Give the room light: 0, put a lamp into it, and let its state tell `lit`:", example: LAMP,
     dark: "Characters see little in the dark. player.lit is the light on the player from 0 to 1, and world.light(at) tells lux at a point. A lamp that someone carries counts too.",
-    outside: 'look: "night" in a place sets the sky, and `ichor help Look` has its parts.',
+    outside: 'look: "night" in a place sets the sky, and `ichor help Look` has its parts. `adapts` there says how far the camera gets used to the dark.',
+    one_way: "`ichor help beam` tells about flashlights and other lamps that shine one way.",
   }
   return null
 }

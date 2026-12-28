@@ -5,6 +5,8 @@ A game is a folder of TypeScript files. This folder has what runs them.
 - `ichor.d.ts` is all that a game can use. `ichor help WORD` reads it, so every entry says what it does, and the larger ones have an example.
 - `runtime/` is the code behind it. It runs in QuickJS (`pkg/script`), inside the engine.
 - `runtime/ui.ts` turns screens into boxes, texts and buttons, with flexbox as CSS defines it. It has the format of the list that `host.paint` takes. `pkg/interface` reads that list, and `pkg/render` draws it.
+- `runtime/moving.ts` works out `transition`, `enter` and `leave` of a style from the time of the world, so a replay shows the same.
+- `runtime/menu.tsx` is the pause screen with its settings, and `runtime/words.ts` has its texts in each language. `runtime/settings.ts` has what the player chose, and `app/keeping.blood` applies it.
 - A `<mark>` is laid out beside the point 0, 0, and the list has what it is over beside its records. `pkg/game/marks.blood` puts these where the camera of each picture has that, so a mark that moves needs no script and no layout. Tests ask the same code with `host.sights`, for a camera that came to rest.
 - `pkg/game/camera.blood` works out where the camera behind the player is, for the picture and for `host.sights`.
 - `library/` has models out of parts that every game can use by their name, in the form of a game's own `assets/*.ts`. Their fronts look to -z, and `words` are other names that `ichor make` finds them by. `ichor make "NAME" picture=PATH` shows one from all sides.
@@ -15,7 +17,8 @@ A game is a folder of TypeScript files. This folder has what runs them.
 - `tests/` tests the runtime. `blood test pkg/script` runs it.
 - `bases/` has the scenes that places can be built on, with their named areas and surfaces.
 - `runtime/bots.ts` plays a place with many seeds for `ichor bots` and tells what went wrong. `player.ts` is one player, who uses the controls and nothing else, and `feel.ts` has the usual ranges of speeds and pauses with their sources.
-- `runtime/level.ts` works out a place: `areas.ts` its areas, walls, doorways and spots, `fill.ts` where each thing goes, `ground.ts` what stays open to walk on, `questions.ts` what tests and rules ask about it, and `plan.ts` the plan of it as shapes and as text. `tests/boxes.ts` stands in for the engine in the tests of these.
+- `runtime/level.ts` works out a place: `areas.ts` its areas, walls, doorways and spots, `fill.ts` where each thing goes, `ground.ts` what stays open to walk on, `land.ts` its open ground, `questions.ts` what tests and rules ask about it, and `plan.ts` the plan of it as shapes and as text. `tests/boxes.ts` stands in for the engine in the tests of these.
+- A place without a `base` stands on open ground. `land.ts` hands what it declares to `pkg/scene/land.blood`, which works out the height of each point; `pkg/scene/ground.blood` makes the ground, the water, ways, fences and the places of plants out of that, and `pkg/scene/plants.blood` the plants. `shaders/core/land.h` and `shaders/core/water.h` draw them. `base` asks the engine for heights with `host.landAt`, before the place is loaded. An area with water in it has `water: { height }`, and `world.isIn(who, "lake")` is true below that height.
 - `runtime/people.ts` has what characters do for each task, and `runtime/moves.ts` how long their movements take and where their hands go. `pkg/people` makes the poses: `acts.blood` from clips and in code, `hands.blood` for arms and fingers. To judge a movement, look at it as a strip: `ichor do name=… replay TEST of=ann from=right at=2 every=0.15 pictures=8 strip=1`. The answer also has numbers about it, such as how far feet slid.
 - `runtime/host.ts` has the questions that the scripts can ask the engine, and `runtime/handover.ts` what they hand over when a place is loaded. The engine's side of both is in `pkg/game`.
 
@@ -32,6 +35,26 @@ The same scripts run with and without a picture. A test has no renderer, and the
 ## Light
 
 Rules and tests can ask how bright a place is (`world.light`, `player.lit`), also without a picture. `pkg/light` works that out from the lamps, the sky and what stands between, with light that bounces off walls. Doors that are shut, furniture and lamps that are off or carried around all count. `lit: false` in a `pose` turns off what glows in a model, in the picture and for the rules.
+
+## Effects
+
+`self.effect("sparks")`, `world.effect("dust", at)` and `effect: "fire"` in a pose are effects by their names, and `ichor help effects` lists them. There is no editor for them: a name decides how something looks, and `size`, `color` and `toward` are all that a rule can change.
+
+- The world keeps of each one its name, its place, when it began and a number (`EffectState` in `runtime/effects.ts`). All that is by chance in it follows from that number, so a replay shows the same.
+- `app/effects.blood` works out the picture: pieces that fly and bounce, as copies of models or as sparks, and plumes of fire, smoke and dust. `pkg/render/effects.blood` hands the last two to `shaders/passes/sparks.h` and `shaders/passes/plumes.h`. A test does none of this.
+- `pkg/game/effects.blood` has the light of fire, sparks and embers. It is one of four lamps that no ray meets, in the picture and for `world.light` alike, and the brightest effects have them.
+- Smoke and sparks are drawn over the picture, so mirrors do not show them, and they throw no shadows. Pieces that are copies do both.
+
+A new effect needs a line in `EFFECTS` of `runtime/effects.ts` and in `EffectName` of `ichor.d.ts`, and its look in `flights_of` or `plumes_of` of `app/effects.blood`.
+
+## Saved games
+
+`runtime/saves.ts` keeps the list of slots and writes and reads them, with `pkg/game/saves.blood` behind it. A saved game is the text of `engine_save`, which hot reload uses too, together with what moves in the physics.
+
+- While the world stands still, as behind the pause screen, it has the exact state of the physics. That takes 30 to 50 ms. A save of a rule while someone plays has places, speeds and spins in its stead, which takes a millisecond or two.
+- Writing the file takes less than a millisecond. The small picture comes from the graphics card some frames later (`pkg/render/small.blood`).
+- Loading a game in the place that is open keeps the place and changes only what is in it. In a test it goes on inside of the same tick.
+- Files are in `out/saves` of a game that `ichor play` runs, in `out/saves_of_agents` for `ichor serve`, and in the folder of the player for a packaged game (`user_folder`). `settings.json` is beside them. Tests, bots and replays write no files.
 
 ## Marks
 

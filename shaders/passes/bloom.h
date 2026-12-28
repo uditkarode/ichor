@@ -24,6 +24,9 @@ KERNEL(bloom_down) {
         c += bloom_from(F, push.a, uv + (i < 2 ? float2(s.x, 0.0f) : float2(0.0f, s.x)) * d * 2.0f) * 0.0625f;
     }
     if (push.b != 0u) c += float4(tex_clamp(F.glare, uv).rgb, 0.0f);
+    if (push.a == 0u && F.spark_count > 0u) {
+        for (uint i = 0u; i < 4u; i++) c += float4(light_of_sparks(F, min(px * 2u + uint2(i & 1u, i >> 1), uint2(F.size_out) - 1u), F.state[0].exposure) * 0.25f, 0.0f);
+    }
     tex_write(F.bloom_images[push.a].t, px, min(c, float4(60000.0f)));
 }
 

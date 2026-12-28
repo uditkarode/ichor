@@ -33,6 +33,7 @@ tools/fetch_bistro.sh       # downloads the street, 2.3 GB
 uv run tools/people.py      # downloads the people, 700 MB
 uv run tools/props.py       # downloads the objects, like food and bikes, 240 MB
 uv run tools/materials.py   # downloads the materials that games build rooms with, 90 MB
+uv run tools/nature.py      # downloads the ground and bark of open land, 200 MB
 blood build ichor.main --release -o build/ichor
 build/ichor open
 ```
@@ -229,6 +230,7 @@ The agent uses these commands. Each one prints one line of JSON.
 | `ichor play game=FOLDER` | Opens the game in a window |
 | `ichor serve game=FOLDER` | Runs the game without a window, so that the agent can control it with `ichor do` |
 | `ichor do put office.middle` | Puts the player somewhere, to look at that place |
+| `ichor do cost` | Tells how long a frame takes, and which rules and steps take the most time |
 | `ichor do replay TEST film=FILE.mp4` | Makes a film of a test, with sound. Needs [ffmpeg](https://ffmpeg.org) |
 
 When a file changes, the running game changes too. You do not have to start it again.

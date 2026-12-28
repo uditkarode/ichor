@@ -1,0 +1,137 @@
+/// What someone who plays a game chose in its settings, and their saved games. The scripts have the settings
+/// (script/runtime/settings.ts), and here they are applied and written into a file.
+namespace ichor
+
+pub struct Keeping {
+    /// The settings as the scripts told them last, as JSON.
+    settings: str = "null"
+    /// How much of the mouse's way counts, to the right and up.
+    pub turn: math.Vec2 = math.Vec2 { x: 1.0, y: 1.0 }
+    /// From 0 to 1, for sounds of each sort.
+    pub volume: f32 = 1.0
+    pub music: f32 = 1.0
+    pub speech: f32 = 1.0
+    pub effects: f32 = 1.0
+    pub camera_shake: bool = true
+    /// What keys count as that are not themselves.
+    priv counts: Vec<(str, str)> = []
+    /// The scale from the traced size to the picture that the game was opened with.
+    priv scale: f32 = 2.0
+    /// What is new since the last frame: settings, the slot of a saved game that wants a picture, pictures that the screens show, the
+    /// full screen, and the mouse, which goes back to the system.
+    priv fresh: Option<str> = .None
+    priv snapshot: Option<str> = .None
+    priv small: Option<Vec<str>> = .None
+    pub fills: Option<bool> = .None
+    pub leaves: bool = false
+    quits: bool = false
+    /// The slot that the picture is for that the graphics card makes now, and the pictures of saved games that are loaded.
+    priv waits: Option<str> = .None
+    pictured: Vec<str> = []
+    priv filled: bool = false
+}
+
+priv const FILE: str = "settings.json"
+
+priv fn settings_of(f: ichor.game.Folders) -> str needs { std.sys.Fs } {
+    if f.user == "" { return "null" }
+    let text = std.sys.Fs.read_text(std.path.join(f.user, FILE)) ?? "null"
+    if (try std.json.Value.parse(text)).ok() is .Some(_) { text } else { "null" }
+}
+
+/// The scale for the quality that someone chose, for a game that opens. Less than 2 needs more memory from the beginning.
+fn wanted_scale(f: ichor.game.Folders) -> str needs { std.sys.Fs } {
+    let .Some(v) = (try std.json.Value.parse(settings_of(f))).ok() else { return "2" }
+    if text_in(v, "quality") == "high" { "1.5" } else { "2" }
+}
+
+priv fn text_in(v: std.json.Value, name: str) -> str { if v.get_view(name) is .Some(x) { x.as_str() ?? "" } else { "" } }
+priv fn share_in(v: std.json.Value, name: str) -> f32 { if v.get_view(name) is .Some(x) { (x.as_f64() ?? 1.0).to_f32() } else { 1.0 } }
+priv fn yes_in(v: std.json.Value, name: str) -> bool { if v.get_view(name) is .Some(x) { x.as_bool() ?? false } else { false } }
+
+fn Keeping.read(f: ichor.game.Folders, scale: f32) -> Keeping needs { std.sys.Fs } fails { std.sys.IoError } { Keeping { settings: settings_of(f), scale } }
+
+/// What the scripts get about whoever plays.
+fn Keeping.person(k: Keeping, f: ichor.game.Folders) -> str needs { std.sys.Fs } {
+    "{\"settings\":${k.settings},\"saves\":${std.json.encode(ichor.game.saved_games(f) ?? [])}}"
+}
+
+/// What a key counts as for the game: another one, or an empty text for none.
+fn Keeping.counts_as(k: Keeping, key: str) -> str {
+    for c in k.counts { if c.0 == key { return c.1.clone() } }
+    key.clone()
+}
+
+/// Notes what the scripts asked for.
+fn Keeping.hear(mut k: Keeping, n: ichor.game.News) {
+    if n.settings is .Some(x) { k.fresh = .Some(x.clone()) }
+    if n.snapshot is .Some(x) { k.snapshot = .Some(x.clone()) }
+    if n.small is .Some(x) { k.small = .Some(x.clone()) }
+    k.leaves = k.leaves || n.leaves
+    k.quits = k.quits || n.quit
+}
+
+/// Does what whoever plays asked for since the last frame.
+fn Session.heed_player(mut s: Session) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError } {
+    if s.plays[0].keeping.quits { s.quit = true }
+    try {
+        if std.mem.replace(mut s.plays[0].keeping.fresh, .None) is .Some(text) { s.take_settings(text)? }
+        if std.mem.replace(mut s.plays[0].keeping.small, .None) is .Some(slots) { s.show_small(slots)? }
+        if std.mem.replace(mut s.plays[0].keeping.snapshot, .None) is .Some(slot) {
+            s.r.ask_small()
+            s.plays[0].keeping.waits = .Some(slot)
+        } else if s.plays[0].keeping.waits is .Some(_) {
+            if s.r.small() is .Some(pixels) {
+                let slot = s.plays[0].keeping.waits.clone() ?? ""
+                s.plays[0].keeping.waits = .None
+                let png = image.png_encode(image.Image { w: ichor.render.SMALL_WIDTH, h: ichor.render.SMALL_HEIGHT, pixels: bytes_of(pixels) })?
+                std.sys.Fs.write_atomic(std.path.join(s.plays[0].folders.user, "$slot.png"), png)?
+            }
+        }
+    } catch {
+        std.sys.IoError { path, kind } => s.plays[0].tells.push(Refused { why: "$path: $kind" }.answer())
+        Refused { why, .. } => s.plays[0].tells.push(Refused { why }.answer())
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => {}
+        _ => ?
+    }
+}
+
+/// Loads the pictures of saved games that the screens show now, when these are others than before.
+priv fn Session.show_small(mut s: Session, slots: Vec<str>) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, std.sys.IoError } {
+    let folders = s.plays[0].folders.clone()
+    let now: Vec<str> = []
+    for x in slots { now.push("$x ${std.sys.Fs.stat(std.path.join(folders.user, "$x.png"))?.modified.ns}") }
+    if now == s.plays[0].keeping.pictured { return }
+    s.open_screens(folders, slots)?
+    s.plays[0].keeping.pictured = now
+}
+
+/// Applies the settings, and writes them into the file.
+priv fn Session.take_settings(mut s: Session, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let .Some(v) = (try std.json.Value.parse(text)).ok() else { return }
+    let speed = share_in(v, "mouse_speed")
+    let k = std.mem.replace(mut s.plays[0].keeping, Keeping {})
+    defer s.plays[0].keeping = move k
+    k.turn = math.Vec2.new(speed, if yes_in(v, "invert_look") { -speed } else { speed })
+    k.volume = share_in(v, "volume")
+    k.music = share_in(v, "music")
+    k.speech = share_in(v, "speech")
+    k.effects = share_in(v, "effects")
+    k.camera_shake = yes_in(v, "camera_shake")
+    // Ears tell loudness apart by its ratio, so a slider with the bare number would do most of its work at the lower end.
+    s.hearing.mixer.volume = k.volume * k.volume
+    k.counts = []
+    if v.get_view("counts") is .Some(c) { if c is .Object { keys, values } { for i in 0..keys.len() { k.counts.push((keys[i].clone(), values[i].as_str() ?? "")) } } }
+    s.upscale = std.f32.max(match text_in(v, "quality") { "low" => 3.0f32, "medium" => 2.0, "high" => 1.5, _ => k.scale }, s.r.finest)
+    let full = yes_in(v, "full_screen")
+    if full != k.filled {
+        k.filled = full
+        k.fills = .Some(full)
+    }
+    if text != k.settings {
+        k.settings = text.clone()
+        let user = s.plays[0].folders.user.clone()
+        std.sys.Fs.make_dir_all(user)?
+        std.sys.Fs.write_atomic(std.path.join(user, FILE), std.bytes.of_str(text))?
+    }
+}

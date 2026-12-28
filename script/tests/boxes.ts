@@ -4,7 +4,7 @@ import type { Base } from "../runtime/handover.js"
 import { axes, inward, meet, outward, within } from "../runtime/flat.js"
 import type { Slab } from "../runtime/flat.js"
 
-type Asked = Pick<typeof host, "size" | "floor" | "open" | "way" | "overlaps" | "ray">
+type Asked = Pick<typeof host, "size" | "floor" | "open" | "way" | "overlaps" | "ray" | "cells">
 export interface Boxes extends Asked {
   /** How often each question was asked. */
   readonly count: Record<string, number>
@@ -17,7 +17,7 @@ const level = (a: Block, b: Block): boolean => Math.abs(a.at[1] - b.at[1]) < a.h
 
 /** `walls` are the boxes of the scene, which can have doorways cut into them. `things` are counted from 0, and nothing stands for one that is gone. */
 export function engine(base: Base, walls: readonly Block[], things: readonly (Block | null)[] = [], sizes: Readonly<Record<string, V3>> = {}): Boxes {
-  const solid = base.boxes.map(b => b.block), count: Record<string, number> = {}
+  const solid = base.boxes.filter(b => !b.thin).map(b => b.block), count: Record<string, number> = {}
   const tick = (what: string): void => { count[what] = (count[what] ?? 0) + 1 }
   const holesIn = new Map(walls.map(w => [w, base.cuts.filter(c => meet(flat(c), flat(w)))]))
   /** Whether a box cuts into a wall, where a doorway in it can take away what they share. */
@@ -70,6 +70,7 @@ export function engine(base: Base, walls: readonly Block[], things: readonly (Bl
 
   return {
     count,
+    cells: () => ({ side: 600, wide: CELL, x: base.start[0] - 300 * CELL, z: base.start[2] - 300 * CELL }),
     size(model) { tick("size"); const s = sizes[model]; return s ? { size: s, middle: [0, s[1] / 2, 0] } : null },
     floor([x, y, z]) {
       tick("floor")

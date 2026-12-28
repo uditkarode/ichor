@@ -65,7 +65,8 @@ priv fn Session.begin_replay(mut s: Session, w: Words) -> Again needs { ichor.gp
         if m.place != s.plays[0].place { s.go_to(m.place, false)? }
         let _ = s.ask_play("engine_bring", m.brought)?
         s.plays[0].played.brought = m.brought.clone()
-        try { s.begin_play(m.how)? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
+        s.plays[0].stage.keeps = ichor.game.Folders { engine: "", game: "" }
+        try { s.begin_with(m.how)? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
         let steps = [match (try std.json.decode<Step>(l)).ok() { .Some(x) => x.dt.to_f32(), .None => TEST_TICK } for l in all if is_step(l)]
         s.plays[0].again = move all
         s.plays[0].again_at = 0
@@ -131,8 +132,11 @@ fn Session.click(mut s: Session, button: str) needs { ichor.script.Js, std.sys.F
 }
 
 /// Puts the player of the game somewhere. `where_` is the name of a spot or a thing, or a point, as JSON.
-fn Session.put_somewhere(mut s: Session, where_: str) needs { ichor.script.Js, std.sys.Fs } fails { Refused, ichor.motion.MotionError } {
-    let line = "{\"put\":$where_}"
+fn Session.put_somewhere(mut s: Session, where_: str) needs { ichor.script.Js, std.sys.Fs } fails { Refused, ichor.motion.MotionError } { s.move_player("put", where_)? }
+
+/// Does something with the player of the game between two frames: `put` or `look`, with its value as JSON.
+fn Session.move_player(mut s: Session, what: str, value: str) needs { ichor.script.Js, std.sys.Fs } fails { Refused, ichor.motion.MotionError } {
+    let line = "{\"$what\":$value}"
     s.hear_out(s.ask_play("engine_tick", line)?)
     s.plays[0].played.lines.push(line)
 }

@@ -7,7 +7,7 @@
 import type { Block, host, Q4, V3 } from "./host.js"
 import { axes, chance, freeSpans, HEADING, inward, meters, nearestFirst, outward, overlap, RADIANS, SIDES, sideOf, slab, towards, turned, within, wrap } from "./flat.js"
 import type { Axes, Rect, Side, Slab, Span } from "./flat.js"
-import { areaOf, isIn, outer } from "./areas.js"
+import { areaOf, floorAt, isIn, outer } from "./areas.js"
 import { Ground, Scenery } from "./ground.js"
 import type { AreaAt, DoorAt, Facing, Layout, PlaceFacts, PutFacts, WhereFacts } from "./areas.js"
 import { Refusal, unknown } from "./refusal.js"
@@ -29,7 +29,7 @@ export interface KindFacts {
 }
 export type KindsFacts = Readonly<Record<string, KindFacts>>
 /** The questions that are asked here. */
-export type Asked = Pick<typeof host, "size" | "floor" | "open" | "way" | "overlaps">
+export type Asked = Pick<typeof host, "size" | "floor" | "open" | "way" | "overlaps" | "cells">
 
 export interface Placed {
   readonly name: string
@@ -276,10 +276,11 @@ class Filler {
     const hu = t.size[0] / 2 * c + t.size[2] / 2 * s, hv = t.size[0] / 2 * s + t.size[2] / 2 * c
     if (Math.abs(u) + hu > a.hu + TOUCH || Math.abs(v) + hv > a.hv + TOUCH) { this.why = `it would leave ${a.name}`; return null }
     const [x, z] = outward(a.axes, u, v), onGround = how.y === null, high = t.size[1]
-    let floor = how.y ?? a.floor
+    if (a.uneven && !a.uneven.holds(x, z)) { this.why = `that is not in ${a.name}`; return null }
+    let floor = how.y ?? floorAt(a, x, z)
     if (onGround && t.facts.person && !how.narrow) {
       const h = this.ground.isOpen(x, z) ? this.host.open(x, z) : null
-      if (h === null || Math.abs(h - a.floor) > 0.35) { this.why = "nobody can stand there"; return null }
+      if (h === null || Math.abs(h - floor) > 0.35) { this.why = "nobody can stand there"; return null }
       floor = h
     }
     if (a.height !== null && floor + high > a.floor + a.height + TOUCH) { this.why = `it is ${meters(high)} high, and the ceiling of ${a.name} is ${meters(a.height)} above the floor`; return null }
@@ -322,17 +323,17 @@ class Filler {
     }
     // The scenery.
     if (!a.empty && !(t.facts.person && onGround && !how.narrow)) {
-      const slack = onGround ? 0.07 : 0.02, stands = onGround || how.on !== null && !this.placed[how.on]
+      const slack = onGround ? (a.uneven ? 0.35 : 0.07) : 0.02, stands = onGround || how.on !== null && !this.placed[how.on]
       if (stands) {
         const h = this.host.floor([x, floor + 0.4, z])
         if (h === null || Math.abs(h - floor) > (onGround ? 0.3 : slack)) { this.why = h === null || h < floor ? "nothing is below it there" : "the scenery is in the way"; return null }
         floor = h
       }
-      const low = floor + (onGround ? 0.05 : 0.015)
+      const low = floor + (onGround ? (a.uneven ? 0.3 : 0.05) : 0.015)
       const block: Block = { at: [x, (low + floor + high) / 2, z], half: [Math.max(half[0] - 0.01, 0.005), Math.max((floor + high - low) / 2, 0.005), Math.max(half[2] - 0.01, 0.005)], turn: heading }
       if (this.host.overlaps(block, this.running?.(t.name) ?? -1).some(n => n < 0 || n !== (how.on === null ? -1 : this.running?.(how.on)))) { this.why = !this.running ? "the scenery is in the way" : "something is in the way"; return null }
       if (stands) {
-        const h = this.under(xz, half, floor, slack)
+        const h = this.under(xz, half, floor, slack, !!a.uneven)
         if (h === null) return null
         floor = h
       }
@@ -353,7 +354,7 @@ class Filler {
     }
   }
   /** The height of the ground below something, which has to be as high at its corners as in its middle. */
-  private under(at: Axes, half: V3, y: number, slack: number): number | null {
+  private under(at: Axes, half: V3, y: number, slack: number, slopes: boolean): number | null {
     let low = y, high = y
     for (let i = 0; i < 4; i++) {
       const [x, z] = outward(at, (i & 1 ? 0.8 : -0.8) * half[0], (i & 2 ? 0.8 : -0.8) * half[2]), h = this.host.floor([x, y + 0.4, z])
@@ -362,7 +363,8 @@ class Filler {
       high = Math.max(high, h)
     }
     if (high - low > slack) { this.why = "the ground is not even there"; return null }
-    return high
+    // On a slope it goes into the ground on the upper side, so that nothing of it is in the air.
+    return slopes ? low : high
   }
   private hasWall(a: AreaAt, side: Side, x: number, z: number, y: number, deep: number): boolean {
     const [px, pz] = outward(axes(x, z, a.axes.turn + HEADING[side]), 0, -deep - 0.25)
@@ -421,8 +423,9 @@ class Filler {
   private corner(t: Item, w: WhereFacts, b: Board, corner: string, how: Try): Placed | null {
     const a = b.area, [ns, ew] = corner.split("_") as [Side, Side], wu = a.walls[ew], wv = a.walls[ns]
     if (!wu || !wv) { this.why = `${a.name} has no walls that meet to the ${ns} ${ew}`; return null }
+    const [x, z] = outward(a.axes, signOf(ew) * Math.max(a.hu - t.size[0] / 2, 0), signOf(ns) * Math.max(a.hv - t.size[2] / 2, 0))
     for (const back of [ns, ew]) {
-      const heading = w.facing === undefined ? wrap(a.axes.turn + HEADING[back] + Math.PI) : this.facing(w.facing, a, a.axes.x, a.axes.z, back, true) ?? 0
+      const heading = w.facing === undefined ? wrap(a.axes.turn + HEADING[back] + Math.PI) : this.facing(w.facing, a, x, z, back, true) ?? 0
       const turn = wrap(heading - a.axes.turn), c = Math.abs(Math.cos(turn)), s = Math.abs(Math.sin(turn))
       const hu = t.size[0] / 2 * c + t.size[2] / 2 * s, hv = t.size[0] / 2 * s + t.size[2] / 2 * c
       for (const more of a.empty ? [0] : [0, 0.1, 0.2]) {
@@ -482,6 +485,12 @@ class Filler {
       : s!.tops.map(o => ({ at: [o.x, o.z] as const, hu: o.hu, hv: o.hv, turn: o.turn, heading: s!.heading }))
     const area = only ?? (p ? p.area : s!.area)
     if (!area) { this.why = `${to} is in no area`; return null }
+    // Beside what hangs on a wall, small things hang at the height of its middle. Furniture stands on the floor.
+    if (p && how.y === null && w.height === undefined && !p.on && !t.facts.person && t.facts.body !== "loose" && t.size[2] < 0.3 && t.size[1] < 0.8) {
+      const { floor } = this.level.areas[area]!
+      if (p.block.at[1] - p.block.half[1] > floor + 0.3) how = { ...how, y: Math.max(p.block.at[1] - t.size[1] / 2, floor) }
+    }
+    if (w.height !== undefined) how = { ...how, y: this.level.areas[area]!.floor + w.height }
     // Beside what belongs to the scene there can be a rail or a foot in the way.
     const least = t.facts.person ? 0.3 : 0.05, gaps = w.gap !== undefined ? [w.gap] : s ? [least, least + 0.1, least + 0.2] : [least]
     for (const gap of gaps) for (const o of anchors) {
@@ -493,15 +502,15 @@ class Filler {
         if (!way) { this.why = `there is no side ${side}`; return null }
         const flat = isAlong(way), back = wrap(o.heading + (way === "north" ? Math.PI : 0))
         const home = this.board(area), own = this.spin(t, w, home.area, o.at[0], o.at[1], back, x)
-        const reach = Math.max((flat ? r.u1 + own.hu : r.v1 + own.hv) - 0.1, 0), across = signOf(way) * ((flat ? r.v1 + own.hv : r.u1 + own.hu) + gap)
+        const across = signOf(way) * ((flat ? r.v1 + own.hv : r.u1 + own.hu) + gap)
         // With a wall behind both, their backs are in one line.
-        const wish = !flat && p?.walled ? r.v1 - own.hv : 0
+        const wish = !flat && p?.walled ? r.v1 - own.hv : 0, reach = Math.max((flat ? r.u1 + own.hu : r.v1 + own.hv) - 0.1, Math.abs(wish))
         // A door belongs right before what it closes.
         for (const l of t.facts.hinge ? [0] : nearestFirst([[-reach, reach]], wish, 0.1)) {
           const [wx, wz] = flat ? outward(x, l, across) : outward(x, across, l)
           let b = home, [u, v] = inward(b.area.axes, wx, wz)
           if (Math.abs(u) > b.area.hu || Math.abs(v) > b.area.hv) {
-            const other = only ? null : areaOf(this.level, [wx, home.area.floor + 0.1, wz])
+            const other = only ? null : areaOf(this.level, [wx, floorAt(home.area, wx, wz) + 0.1, wz])
             if (!other) { this.why = `it would leave ${area}`; continue }
             b = this.board(other);
             [u, v] = inward(b.area.axes, wx, wz)
@@ -564,7 +573,7 @@ class Filler {
     if (typeof at !== "string") {
       const area = w.in ?? areaOf(this.level, [at[0], at[1] + 0.1, at[2]])
       if (!area) { this.why = `that point is in no area. Give the ground around it a name in the areas of the place, such as here: zone([${Math.floor(at[0]) - 2}, ${Math.floor(at[2]) - 2}], [${Math.floor(at[0]) + 3}, ${Math.floor(at[2]) + 3}])`; return null }
-      const b = this.board(area), [u, v] = inward(b.area.axes, at[0], at[2]), up = at[1] - b.area.floor
+      const b = this.board(area), [u, v] = inward(b.area.axes, at[0], at[2]), up = at[1] - floorAt(b.area, at[0], at[2])
       // A point above the floor tells how high it is.
       return this.free(t, w.height === undefined && !t.facts.person && up > 0.05 ? { ...w, height: up } : w, b, u, v, how)
     }
@@ -684,11 +693,13 @@ const KEYS = ["in", "on", "against", "corner", "next_to", "side", "at", "fills",
 const written = (name: string, kind: string, w: PutFacts["where"]): string =>
   `${name}: put("${kind}", { ${KEYS.filter(k => w[k] !== undefined).map(k => `${k}: ${JSON.stringify(w[k]).replaceAll(",", ", ")}`).join(", ")} })`
 
+/** Areas that were refused and are not there. Each has its own refusal, so what names one is not wrong too. */
+const refusedAreas = (level: Layout): string[] => level.refused.map(r => r.more.at ?? "").filter(a => a.startsWith("areas.")).map(a => a.slice(6)).filter(a => !level.areas[a])
+
 /** The areas, things and spots that a put names, and what is wrong with them. */
 function misnamed(name: string, kind: string, w: PutFacts["where"], level: Layout, things: Readonly<Record<string, unknown>>, at: string): Refusal[] {
   const out: Refusal[] = [], areas = Object.keys(level.areas), spots = Object.keys(level.spots), surfaces = Object.keys(level.surfaces), others = Object.keys(things).filter(n => n !== name)
-  // A room that was refused has its own refusal, so what names it is not wrong too.
-  const gone = level.refused.map(r => r.more.at ?? "").filter(a => a.startsWith("areas.")).map(a => a.slice(6))
+  const gone = refusedAreas(level)
   const check = (what: string, word: unknown, names: readonly string[], more: object = {}): void => {
     if (typeof word === "string" && !names.includes(word) && !gone.includes(word.split(".")[0]!)) out.push(unknown(what, word, names, { at, ...more }))
   }
@@ -810,9 +821,19 @@ export function fill(place: PlaceFacts, level: Layout, kinds: KindsFacts, host: 
   const sizes: Record<string, { size: V3; middle: V3 } | null> = {}
 
   // Each put by itself: its names, its kind, and relations that go together.
-  const scenery = new Scenery(level.start.at, host.open)
+  const scenery = new Scenery(host.open, host.cells())
   const items: Record<string, Item> = {}, first = new Filler(level, kinds, host, scenery, sizes, patrols)
+  // What goes into a refused area waits for that one, and so does what goes on or beside it.
+  const gone = refusedAreas(level), waits = new Set<string>()
+  for (let before = -1; gone.length && before < waits.size;) {
+    before = waits.size
+    for (const name in things) {
+      const w = things[name]!.where
+      if ([w.in, w.at, w.next_to, w.fills].some(x => typeof x === "string" && gone.includes(x.split(".")[0]!)) || [w.on, w.next_to].some(x => x !== undefined && waits.has(x))) waits.add(name)
+    }
+  }
   for (const name in things) {
+    if (waits.has(name)) continue
     const { put: kind, where: w } = things[name]!, wrong = misnamed(name, kind, w, level, things, at(name))
     if (level.areas[name]) wrong.push(new Refusal(`both a thing and an area are called ${name}`, { at: at(name), example: written(`the_${name}`, kind, w) }))
     if (!kinds[kind]) wrong.push(unknown("kind", kind, Object.keys(kinds), { at: at(name) }))
@@ -950,7 +971,7 @@ export function fill(place: PlaceFacts, level: Layout, kinds: KindsFacts, host: 
  * fits. `there` are the things as they are now, and `number` tells how the engine counts a thing, or -1.
  */
 export function settle(level: Layout, there: Readonly<Record<string, Placed>>, kinds: KindsFacts, host: Asked, name: string, put: PutFacts, number: (name: string) => number): Placed | Refusal {
-  const f = new Filler(level, kinds, host, new Scenery(level.start.at, host.open), {}, [], number), wrong = misnamed(name, put.put, put.where, level, there, name)
+  const f = new Filler(level, kinds, host, new Scenery(host.open, host.cells()), {}, [], number), wrong = misnamed(name, put.put, put.where, level, there, name)
   if (!kinds[put.put]) wrong.push(unknown("kind", put.put, Object.keys(kinds), { at: name }))
   if (wrong.length) return wrong[0]!
   for (const n in there) if (n !== name) f.add(there[n]!)

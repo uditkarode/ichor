@@ -168,7 +168,10 @@ priv fn upright(b: Block) -> (f32, math.Vec3) {
 /// Adds boxes that stand still, each with the name of a material or a color as `#rrggbb`. Those that are turned the same way
 /// and touch become one, and where some overlap, the last one counts. Pictures have their true size, and run on from one box
 /// to the next.
-pub fn Scene.add_blocks(mut s: Scene, blocks: [(Block, str)]) needs { std.sys.Fs } {
+pub fn Scene.add_blocks(mut s: Scene, blocks: [(Block, str)]) needs { std.sys.Fs } { s.add_blocks_as("rooms", false, blocks) }
+
+/// Adds such boxes as one object with a name. `thin` is for what is only seen.
+pub fn Scene.add_blocks_as(mut s: Scene, name: str, thin: bool, blocks: [(Block, str)]) needs { std.sys.Fs } {
     let object: Option<u32> = .None
     let done: Vec<bool> = std.Vec.filled(blocks.len(), false)
     for first in 0..blocks.len() {
@@ -192,9 +195,10 @@ pub fn Scene.add_blocks(mut s: Scene, blocks: [(Block, str)]) needs { std.sys.Fs
         Grid.new(boxes).cover(boxes, coatings, mut lists)
         for x in lists {
             if x.corners.len() == 0 { continue }
-            let owner = object ?? s.add_object("rooms", false)
+            let owner = object ?? s.add_object(name, false)
             object = .Some(owner)
             s.objects[owner.to_u64()].built = true
+            s.objects[owner.to_u64()].thin = thin
             let mesh = s.add_faces(x)
             s.instances.push(Instance { mesh, object: owner, to_world: frame })
         }

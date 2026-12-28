@@ -73,7 +73,7 @@ test "a prize that shows when its box is opened, behind a locked door, is not lo
 test "a key that a chute swallows loses the goal" {
     provide { std.sys.Host, ichor.script.Js } {
         let chute = "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.6, 0.9, 0.4] }, on: { use({ by }) { for (const i of by.items) { by.drop(i); i.remove() } } } })\n"
-        let answer = played([("kinds/chute.ts", chute), ("places/home.ts", HOME.replace("chest: put(", "chute: put(\"chute\", { in: \"hall\", against: \"west\" }),\n    chest: put("))], Crew { runs: .Some(24) })?
+        let answer = played([("kinds/chute.ts", chute), ("places/home.ts", HOME.replace("chest: put(", "chute: put(\"chute\", { in: \"hall\", against: \"west\" }),\n    chest: put("))], Crew { runs: .Some(60) })?
         assert answer.contains("\"what\":\"lost goal\",\"why\":\"the goal can't be reached any more: key is gone\"") && answer.contains("ichor do replay bots seed=")
     }
 }
@@ -87,11 +87,13 @@ test "a door that shuts behind a player without the key locks them in" {
     }
 }
 
-test "an edge without a fence, and a screen without a way out" {
+test "open ground without a fence, and a screen without a way out" {
     provide { std.sys.Host, ichor.script.Js } {
-        let yard = "import { place, put } from \"ichor\"\nexport default place({ things: { chest: put(\"chest\", { at: \"ground.north\" }) }, start: \"ground.south\", goal: ({ world }) => world.thing(\"chest\").open })\n"
+        // The ground has an end that nobody gets past, and a deep valley is a part of it.
+        let yard = "import { place, put } from \"ichor\"\nexport default place({ land: { size: 60, height: x => x > 8 ? -Math.min(x - 8, 12) * 0.8 : 0 }, things: { chest: put(\"chest\", { at: \"ground.north\" }) }, start: \"ground.south\", goal: ({ world }) => world.thing(\"chest\").open })\n"
         let open = "import { test } from \"ichor\"\nexport default test({ place: \"home\", play({ bot }) { bot.use(\"chest\") } })\n"
-        assert played([("places/home.ts", yard.clone()), ("tests/finish.ts", open.clone())], Crew { runs: .Some(60) })?.contains("\"what\":\"fell\"")
+        let answer = played([("places/home.ts", yard.clone()), ("tests/finish.ts", open.clone())], Crew { runs: .Some(24) })?
+        assert answer.starts_with("{\"ok\":true") && !answer.contains("\"what\":\"fell\"")
         let page = "import { screen } from \"ichor\"\nexport default screen({ pauses: true, show: ({ world }) => world.thing(\"key\").holder !== null, view: () => <box style={{ width: 300, height: 200, backgroundColor: \"#101418\" }}><text>A key</text></box> })\n"
         assert played([("ui/page.tsx", page)], Crew { runs: .Some(6) })?.contains("the screen page stops the world, and it has no button that could end that")
     }

@@ -76,6 +76,12 @@ Pane image_of(FRAME, Hit h, Surface s, float3 to, float3 weight, float roughness
 // makes small lamps dim.
 #define DENOISED_MOST 4.0f
 
+// The most roughness that images in water get, below `SHINE_ROUGHNESS`.
+#define WATER_IMAGE 0.09f
+
+// The share of light that a meter of clear air takes away.
+#define LAND_HAZE 1.7e-4f
+
 KERNEL_HOLES(primary) {
     uint rng = random_seed(px, F.frame, 11u), at = pixel_index(F, px);
     Ray r = camera_ray(F, px);
@@ -96,6 +102,9 @@ KERNEL_HOLES(primary) {
     float3 was = float3(0.0f);
     Images mirrors;
     mirrors.most = mirrors.sum = 0.0f;
+    // Whether the ray is in water, how strong the waves of that are, and the way that the ray took into it.
+    float strong = 0.0f;
+    bool wet = F.land_map != NO_TEXTURE && is_in_water(F, r.origin, strong), bent = false;
     for (int pane = 0; pane < PANES_SEEN; pane++) {
         Hit h;
         h.instance = first.instance;
@@ -104,6 +113,39 @@ KERNEL_HOLES(primary) {
         h.t = float3(first.bary_t).z;
         if (pane == 0 ? h.instance == NO_HIT : !trace_closest(F, holes, r, mask_behind(pane), h)) break;
         Surface s = load_surface(F, h, r.dir, pixel_footprint(F, r.dir, hit_normal(F, h), h.t + gone));
+        if (wet) {
+            float3 keeps = exp(-water_fades(strong) * h.t);
+            base += through * water_light(F, r.origin, strong) * (1.0f - keeps);
+            through *= keeps;
+        }
+        if ((s.flags & MATERIAL_WATER) != 0u) {
+            if (random(rng) < s.depth) {
+                // Foam hides the water below it.
+                s.flags = SURFACE_MATTE;
+                s.diffuse = float3(0.72f);
+                s.f0 = float3(0.03f);
+                s.roughness = 0.8f;
+                s.relief = s.coat_roughness = 0.0f;
+            } else {
+                strong = F.materials[F.instances[h.instance].material].cutoff;
+                Crossing c = cross_glass(F, h, s, r.dir);
+                gone += h.t;
+                bool flat_;
+                float rough = sqrt(2.0f * s.relief);
+                base += through * sun_in_glass(F, h, s, r.dir, 0.0f, rough, c.mirrors, rng, flat_);
+                // Waves that are too small for the pixel turn the image of each frame a little.
+                float2 u = random2(rng);
+                float3 facet = normalize(s.n + float3(cos(TAU * u.x), 0.0f, sin(TAU * u.x)) * (sqrt(-log(max(1.0f - u.y, 1e-4f)) * s.relief) * 0.5f)), to = reflect(r.dir, dot(facet, r.dir) < -0.01f ? facet : s.n);
+                if (!c.leaves) to = normalize(float3(to.x, max(to.y, 0.004f), to.z));
+                // `reflect_panes` gives clear images a layer of their own, and all of a lake has to be in the same one.
+                add_image(mirrors, image_of(F, h, s, to, through * c.mirrors, min(sqrt(rough), WATER_IMAGE), flat_ ? PANE_SUN : 0u), rng);
+                through *= 1.0f - c.mirrors;
+                pass_glass(s, c, r);
+                wet = dot(r.dir, float3(0.0f, 1.0f, 0.0f)) < 0.0f;
+                bent = true;
+                continue;
+            }
+        }
         if ((s.flags & MATERIAL_GLASS) != 0u) {
             Crossing c = cross_glass(F, h, s, r.dir);
             gone += h.t;
@@ -154,7 +196,9 @@ KERNEL_HOLES(primary) {
         x.p = s.p;
         x.t = t;
         was = place_of_hit_before(F, h, s.p);
-        bool moved = (s.flags & MATERIAL_FOLIAGE) == 0u && length(was - s.p) > MOVED_LEAST;
+        // What is in water is seen straight behind the place where the ray went in.
+        if (bent) was = F.camera_position + camera_direction(F, float2(px) + 0.5f + F.jitter, F.size) * t;
+        bool moved = (s.flags & MATERIAL_FOLIAGE) == 0u && !bent && length(was - s.p) > MOVED_LEAST;
         x.ng = pack_direction(hair ? s.smooth_ : s.ng);
         x.n = pack_direction(s.n);
         if ((s.flags & MATERIAL_SKIN) != 0u) {
@@ -214,7 +258,14 @@ KERNEL_HOLES(primary) {
             }
         }
     }
+    // The air in front of distant hills has the light of the sky above the horizon.
+    if (found && F.land_map != NO_TEXTURE) {
+        float clear_ = exp(-x.t * LAND_HAZE);
+        base = base * clear_ + sky_radiance(F, normalize(float3(r.dir.x, max(r.dir.y, 0.0f) + 0.03f, r.dir.z))) * (1.0f - clear_);
+        through *= clear_;
+    }
     if (!found) base += through * min(sky_seen(F, r.dir), float3(brightest(F) * 4.0f));
+    if (!found && wet) base += through * water_light(F, r.origin, strong);
     before = place_before(F, found ? float4(was, 1.0f) : float4(r.dir, 0.0f));
     // The pixel's center, not the jittered ray through it, is where the motion begins.
     float2 now = (float2(px) + 0.5f + F.jitter) / F.size;
@@ -306,6 +357,16 @@ Gloss gloss_of(FRAME, uint at, Pane w, float rough) {
     return g;
 }
 
+// Picks the lamps that the mirror images in the list `push.a` aim at. That is a pass of its own, since the graphics card runs more
+// threads at once of a shader that keeps little in mind.
+KERNEL_LINE(aim_mirrors) {
+    if (px.x >= F.lists[push.a].count || !aims_at_lamps(F)) return;
+    bool first = push.a == LIST_PANES;
+    uint at = list_get(F, push.a, px.x), other = uint(F.size.x) * uint(F.size.y), rng = random_seed(uint2(at, push.a), F.frame, 15u);
+    Pane w = F.panes[first ? at : at + other];
+    if ((w.tag & PANE_SURFACE) != 0u) F.aims[first ? at : at + other] = pick_aim(F, gloss_of(F, at, w, float((w.tag >> 16) & 0xffu) / 255.0f), random(rng));
+}
+
 // Finds the light of the mirror images in the list `push.a`.
 KERNEL_LINE_HOLES(reflect_panes) {
     if (px.x >= F.lists[push.a].count) return;
@@ -330,7 +391,7 @@ KERNEL_LINE_HOLES(reflect_panes) {
         Gloss g = gloss_of(F, at, w, rough);
         uint met = sky ? NO_LIGHT : F.instances[h.instance].first_light;
         met = met >= UNLISTED ? NO_LIGHT : met + h.primitive;
-        LampLight l = aim_at_lamp(F, g, met, dir, h.t, rng);
+        LampLight l = aim_at_lamp(F, g, F.aims[first ? at : at + uint(F.size.x) * uint(F.size.y)], met, dir, h.t, rng);
         by_chance = l.by_chance;
         lamps = l.light * float3(w.weight);
         float keep = worth_a_ray(F, luminance(lamps));

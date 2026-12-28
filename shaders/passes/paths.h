@@ -37,7 +37,7 @@ KERNEL_LINE(find_lamps) {
         Light l = F.lights[k.light];
         Reservoir c = no_path();
         c.p = light_point(l, random2(rng));
-        c.n = pack_direction(normalize(cross(float3(l.e1), float3(l.e2))));
+        c.n = pack_lamp_normal(normalize(light_normal(l)), l.flags);
         c.light = pack_light(float3(l.radiance) * lamp_power(F, l.flags));
         // Rays that find lamps by themselves are weighed against the chance that a lamp has everywhere.
         c.light_pdf = k.common / max(l.area, 1e-12f);
@@ -164,10 +164,10 @@ KERNEL_LINE(find_paths) {
         uint flags = PATH_EXISTS | (a.sky ? PATH_SKY : 0u) | (specular ? PATH_SPECULAR : 0u);
         // The glow of a lamp is weighed against the rays that aim at lamps, and what it gives back is not. A path carries
         // one of them. Where the cache has no entry for what a lamp gives back, that counts as zero.
-        float shines = luminance(a.glow), gives = luminance(a.light), own = a.light_pdf <= 0.0f ? 0.0f : gives <= 0.0f ? 1.0f : clamp(shines / (shines + gives), 0.1f, 0.9f);
+        float shines = luminance(a.glow) * a.beam, gives = luminance(a.light), own = a.light_pdf <= 0.0f ? 0.0f : gives <= 0.0f ? 1.0f : clamp(shines / (shines + gives), 0.1f, 0.9f);
         if (own > 0.0f && random(rng) < own) {
             // It keeps its strength: its weight already leaves the bright cases to the rays that aim at lamps.
-            c = path_of(a.p, pack_direction(a.n), a.glow / own, a.light_pdf, flags);
+            c = path_of(a.p, a.lamp != 0u ? a.lamp : pack_lamp_normal(a.n, 0u), a.glow / own, a.light_pdf, flags);
             a.open = false;
         } else if (a.open) {
             Pending w;
@@ -421,10 +421,9 @@ float3 light_around(FRAME, uint2 px, Pixel x, float3 white, float3 color, float 
     return finite_or_same(sum / all, color);
 }
 
-KERNEL(merge_paths) {
-    uint at = pixel_index(F, px), slot = at * (PAIRS + 1u);
-    Pixel x = F.surfaces[at];
-    if (x.t < 0.0f) { F.paths[at] = F.paths_shared[at]; return; }
+Path merged(FRAME, uint2 px, uint at, Pixel x) {
+    uint slot = at * (PAIRS + 1u);
+    if (x.t < 0.0f) return F.paths_shared[at];
     uint rng = random_seed(px, F.frame, 51u), js[PAIRS];
     float others = 0.0f;
     for (uint k = 0u; k < PAIRS; k++) {
@@ -436,9 +435,9 @@ KERNEL(merge_paths) {
     if (others == 0.0f) {
         if (path_count(r) > 0u && float(path_count(r)) < YOUNG_PATHS) {
             r.color = light_around(F, px, x, white, float3(r.color), float(path_count(r)), rng);
-            F.paths[at] = pack_path(r, random(rng));
-        } else F.paths[at] = F.paths_shared[at];
-        return;
+            return pack_path(r, random(rng));
+        }
+        return F.paths_shared[at];
     }
 
     float mx = float(path_count(r)), a = luminance(xx), total = 0.0f, keep = 0.0f, value = 0.0f;
@@ -470,7 +469,19 @@ KERNEL(merge_paths) {
     o.flags = (o.flags & 0xffffu) | (uint(mx + others) << 16);
     o.color = finite_or_same(color / (mx + others), float3(r.color));
     if (mx + others < YOUNG_PATHS) o.color = light_around(F, px, x, white, float3(o.color), mx + others, rng);
-    F.paths[at] = pack_path(o, random(rng));
+    return pack_path(o, random(rng));
+}
+
+KERNEL(merge_paths) {
+    uint at = pixel_index(F, px);
+    Pixel x = F.surfaces[at];
+    Path m = merged(F, px, at, x);
+    F.paths[at] = m;
+    Tint o;
+    o.light = max(unpack_signed_light(m.color), float3(0.0f)) / (unpack_color(x.diffuse).rgb + unpack_color(x.f0).rgb + 0.02f);
+    o.n = F.pixels[at].n;
+    o.t = F.pixels[at].t;
+    F.tints[at] = o;
 }
 
 // How many of the pixels around each one hold the same path. Many copies mean that the past is not to be trusted much.

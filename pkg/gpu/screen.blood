@@ -15,11 +15,16 @@ namespace ichor.gpu
 }
 
 pub enum Input {
-    /// Keys go by the letter they print, or by name: shift, ctrl, escape, space, tab.
+    /// Keys go by the letter they print, or by name: shift, ctrl, escape, space, tab, return, back, delete, home, end, up, down, left and
+    /// right.
     Key { name: str, down: bool }
     /// How far the mouse went, in points.
     Mouse { x: f32, y: f32 }
+    /// The left button goes down, and up again.
     Click
+    Release
+    /// Letters that were typed, as the layout of the keyboard has them.
+    Typed { text: str }
     Scroll { by: f32 }
     /// Whether the keyboard belongs to the window. It comes with every call.
     Focus { on: bool }
@@ -34,6 +39,8 @@ pub service Screen {
     fn is_shown(w: Window) -> bool
     /// Hides the pointer and keeps it in its place, so the mouse can turn a camera without end.
     fn grab_mouse(w: Window, yes: bool)
+    /// Goes to the full screen, or back to a window.
+    fn fill_screen(w: Window, yes: bool)
     /// Shows a `BGRA8` texture of the size that the window was opened for, once the picture before it was there for
     /// `hold` seconds. Waits for the screen when it is behind.
     fn present(dev: Device, w: Window, t: Texture, hold: f64)

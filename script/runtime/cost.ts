@@ -34,6 +34,15 @@ export class Costs {
     }
   }
 
+  /** Counts from here on. */
+  again(): void { this.rules.clear(); this.ticks = 0 }
+
+  /** The rules that cost most, with the milliseconds that they take in a tick, on average. */
+  most(count: number): Record<string, number> {
+    const all = [...this.rules].map(([rule, { steps }]): [string, number] => [rule, Math.round(steps / Math.max(this.ticks, 1) / STEPS_A_MS * 1000) / 1000])
+    return Object.fromEntries(all.filter(([, ms]) => ms > 0).sort((a, b) => b[1] - a[1]).slice(0, count))
+  }
+
   /** Rules that take too long. What runs once at the beginning can take its time. */
   slow(): Told[] {
     const out: Told[] = []

@@ -1,0 +1,183 @@
+/// The open ground of a world: the maps that `shaders/core/land.h` reads, the plants on it, and the rings on its water.
+namespace ichor.render
+
+/// Texels along each side of the maps.
+priv const LAND_MAP: u64 = 1024
+/// The number of the first growth among the things that show copies. Those of a game have smaller ones.
+priv const FIRST_GROWTH: u64 = 1099511627776
+/// Meters that the camera moves before the plants around it are looked up again.
+priv const LOOKED_UP_AFTER: f32 = 0.8
+/// Rings on water that are shown at once, and the numbers of each: where it began, how strong it is and how old.
+priv const RINGS: u64 = 24
+priv const RING_FADES: f32 = 4.0
+
+@derive(Copy) priv struct WaterRing { x: f32, z: f32, strong: f32, age: f32 }
+
+/// Plants that only stand around the camera, in a square of `side` cells that repeats across the land. `cells` says which cell
+/// of the land each one of them holds.
+priv struct Meadow { growth: u64, side: i32, cells: Vec<(i32, i32)>, lists: Vec<Vec<f32>>, looked: math.Vec3 }
+
+/// The land of a world. `map` is the first of its three textures.
+struct LandShown { land: ichor.scene.Land, map: u32 = 0, textures: Vec<ichor.gpu.Texture> = [], meadows: Vec<Meadow> = [], rings: Vec<WaterRing> = [], wading: Map<u64, math.Vec3> = Map.new() }
+
+/// A number as a float with 16 bits. What is too small for that becomes zero.
+priv fn half_of(x: f32) -> u32 {
+    let w = x.to_bits()
+    let sign = (w >> 16) & 0x8000
+    let e = ((w >> 23) & 0xff).to_i32() - 112
+    if e <= 0 { sign } else if e > 30 { sign | 0x7bff } else { sign | (e.to_u32() << 10) | ((w >> 13) & 0x3ff) }
+}
+
+/// Makes the maps of a land, and adds their textures to the list of all.
+fn LandShown.new(dev: ichor.gpu.Device, land: ichor.scene.Land, mut list: Vec<ichor.gpu.Texture>, mut handles: Vec<u32>) -> LandShown needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let out = LandShown { land: land.clone(), map: list.len().to_u32() }
+    let maps = land.maps(LAND_MAP)
+    let side = LAND_MAP.to_u32()
+    for k in 0..3u64 {
+        let bytes = std.bytes.Bytes.with_capacity(LAND_MAP * LAND_MAP * 8)
+        if k < 2 { for w in if k == 0 { maps.first } else { maps.last } { bytes.push_u32_le(w) } } else {
+            for i in 0..maps.water.len() / 2 { bytes.push_u32_le(half_of(maps.water[i * 2]) | (half_of(maps.water[i * 2 + 1]) << 16)) }
+        }
+        let t = ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: side, height: side, format: if k < 2 { .RGBA8 } else { .RGBA16F }, mips: 1 })?
+        ichor.gpu.Gpu.write_texture(t, 0, bytes)
+        handles.push(t.handle.to_u32())
+        handles.push((t.handle >> 32).to_u32())
+        list.push(t)
+        out.textures.push(t)
+    }
+    for g in 0..land.growths.len() {
+        let x = land.growths[g]
+        if x.every <= 0.0 { continue }
+        let side = (std.f32.ceil(x.upto[0] / x.every) * 2.0 + 2.0).to_i32()
+        let forms = x.forms.len()
+        // Each cell keeps its place in a list, so that the plant in it is the same one in the next frame.
+        let room = ((side * side).to_u64() + forms - 1) / forms
+        out.meadows.push(Meadow { growth: g, side, cells: std.Vec.filled((side * side).to_u64(), (0x7fff_ffffi32, 0i32)), lists: [std.Vec.filled(room * COPY_WORDS, 0.0f32) for _ in 0..forms], looked: math.Vec3.splat(1.0e30) })
+    }
+    out
+}
+
+/// Shows the plants that have places of their own.
+fn World.plant(mut w: World) {
+    let .Some(shown) = w.land else { return }
+    let all: Vec<(u64, str, Vec<f32>, f32, f32, f32)> = []
+    for g in 0..shown.land.growths.len() {
+        let x = shown.land.growths[g]
+        if x.every > 0.0 { continue }
+        for f in x.forms { if f.places.len() > 0 { for d in 0..f.models.len() { all.push((FIRST_GROWTH + g, f.models[d].clone(), f.places.clone(), x.sway, if d == 0 { 0.0 } else { x.upto[d - 1] }, x.upto[d])) } } }
+    }
+    for a in all {
+        w.show_copies(a.0, a.1, a.2)
+        w.grow_copies(a.0, a.1, a.3, a.4, a.5)
+    }
+}
+
+/// Lets plants stand around a camera, and lets the rings on water run on.
+fn World.settle_land(mut w: World, eye: math.Vec3, seconds: f32) {
+    let shown = w.land.take()
+    let .Some(s) = shown else { return }
+    let kept: Vec<WaterRing> = []
+    for r in s.rings { if r.age + seconds < RING_FADES { kept.push(WaterRing { age: r.age + seconds, ..r }) } }
+    s.rings = kept
+    for m in 0..s.meadows.len() {
+        if s.meadows[m].looked.distance(eye) < LOOKED_UP_AFTER { continue }
+        let g = s.meadows[m].growth
+        let (every, rule, sway, upto) = (s.land.growths[g].every, s.land.growths[g].rule, s.land.growths[g].sway, s.land.growths[g].upto[0])
+        // A far detail begins where the one before it ends.
+        let near: f32 = if m > 0 && s.land.growths[s.meadows[m - 1].growth].rule == rule { s.land.growths[s.meadows[m - 1].growth].upto[0] } else { 0.0 }
+        let side = s.meadows[m].side
+        let forms = s.meadows[m].lists.len()
+        let (i0, k0) = (std.f32.floor(eye.x / every).to_i32() - side / 2, std.f32.floor(eye.z / every).to_i32() - side / 2)
+        let new: Vec<(u64, i32, i32)> = []
+        for k in k0..k0 + side { for i in i0..i0 + side {
+            let at = ((k % side + side) % side * side + (i % side + side) % side).to_u64()
+            if s.meadows[m].cells[at] != (i, k) { new.push((at, i, k)) }
+        } }
+        let land = s.land
+        let found = [land.plant_in(rule, every, c.1, c.2, forms) for c in new]
+        for n in 0..new.len() {
+            let (at, i, k) = new[n]
+            s.meadows[m].cells[at] = (i, k)
+            let to = at / forms * COPY_WORDS
+            if found[n] is .Some((p, _)) { for j in 0..COPY_WORDS { s.meadows[m].lists[at % forms][to + j] = p[j] } } else { s.meadows[m].lists[at % forms][to + SIZE_WORD] = 0.0 }
+        }
+        s.meadows[m].looked = eye
+        if new.len() == 0 { continue }
+        for f in 0..forms {
+            let model = s.land.growths[g].forms[f].models[0].clone()
+            w.show_copies(FIRST_GROWTH + g, model, s.meadows[m].lists[f])
+            w.grow_copies(FIRST_GROWTH + g, model, sway, near, upto)
+        }
+    }
+    w.land = .Some(s)
+}
+
+/// Meters that something moves through water between two rings around it, and how far below the surface it makes none.
+priv const RING_AFTER: f32 = 0.55
+priv const RING_BELOW: f32 = 1.7
+
+/// Whether there is water that rings can run on.
+pub fn World.has_water(w: World) -> bool { if w.land is .Some(s) { s.land.forms.any(|f| f.is == .Lake || f.is == .River || f.is == .Sea) || s.land.def.beyond == "sea" } else { false } }
+
+/// How strong a ring is that begins around something at `at`, or nothing when none does. `last` is where the last one did.
+priv fn ring_at(last: Option<math.Vec3>, at: math.Vec3, level: f32) -> Option<f32> {
+    if at.y > level || at.y < level - RING_BELOW { return .None }
+    match last {
+        .None => .Some(1.0)
+        .Some(p) if p.distance(at) > RING_AFTER => .Some(0.6)
+        _ => .None
+    }
+}
+
+/// Tells where somebody's feet or a thing is now. Rings run over the water when it gets in and while it moves through it. `who` is
+/// a number of its own for each.
+pub fn World.stir(mut w: World, who: u64, at: math.Vec3) {
+    let .Some(s) = w.land.take() else { return }
+    let level = s.land.water(at.x, at.z) ?? ichor.scene.NO_WATER
+    if ring_at(s.wading.lookup(who), at, level) is .Some(strong) {
+        if s.rings.len() >= RINGS { let _ = try s.rings.remove(0) }
+        s.rings.push(WaterRing { x: at.x, z: at.z, strong, age: 0.0 })
+        s.wading.insert(who, at)
+    }
+    if at.y > level || at.y < level - RING_BELOW { let _ = s.wading.remove(who) }
+    w.land = .Some(s)
+}
+
+/// Writes down what the shaders ask about a land.
+priv fn write_land(mut b: Block, w: World) {
+    let rings: Vec<WaterRing> = []
+    if w.land is .Some(s) {
+        b.uint("land_map", s.map)
+        b.float("land_half", s.land.half)
+        b.float("land_snow", (s.land.def.snow ?? 1.0e6).to_f32())
+        b.uint("land_ground", s.land.layer.to_u32())
+        b.float("land_sea", if s.land.def.beyond == "sea" { ichor.scene.SEA_LEVEL } else { -1.0e5 })
+        b.float("fog_reach", 3000.0)
+        rings = s.rings.clone()
+    } else {
+        b.uint("land_map", ichor.scene.NO_TEXTURE)
+        b.float("land_half", 1.0)
+        b.float("land_snow", 1.0e6)
+        b.uint("land_ground", 0)
+        b.float("land_sea", -1.0e5)
+        b.float("fog_reach", 400.0)
+    }
+    b.uint("rings", rings.len().to_u32())
+    for k in 0..RINGS {
+        let r = if k < rings.len() { rings[k] } else { WaterRing { x: 0.0, z: 0.0, strong: 0.0, age: 0.0 } }
+        b.float2("ring_at_$k", r.x, r.z)
+        b.float2("ring_how_$k", r.strong, r.age)
+    }
+}
+
+test "small floats keep their size" {
+    assert half_of(1.0) == 0x3c00 && half_of(-2.0) == 0xc000 && half_of(0.0) == 0 && half_of(0.5) == 0x3800
+}
+
+test "rings begin where something gets into the water and moves on in it" {
+    let at = math.Vec3.new(1.0, -0.4, 2.0)
+    assert ring_at(.None, at, 0.0) == .Some(1.0)
+    assert ring_at(.Some(at), at.add(math.Vec3.new(0.2, 0.0, 0.0)), 0.0) is .None
+    assert ring_at(.Some(at), at.add(math.Vec3.new(0.7, 0.0, 0.0)), 0.0) == .Some(0.6)
+    assert ring_at(.None, at, -1.0) is .None && ring_at(.None, at, 5.0) is .None
+}

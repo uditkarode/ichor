@@ -3,14 +3,17 @@
 namespace ichor.game
 
 /// What the scripts hand over about the scene of a place: see script/runtime/handover.ts.
-@derive(std.Json) pub struct Base { pub scene: Option<str>, pub start: Vec<f64>, pub cuts: Vec<Piece>, pub doorways: Vec<Piece>, pub boxes: Vec<Slab>, pub lamps: Vec<Lamp>, pub materials: Vec<Surface> = [] }
+@derive(std.Json) pub struct Base { pub scene: Option<str>, pub start: Vec<f64>, pub cuts: Vec<Piece>, pub doorways: Vec<Piece>, pub boxes: Vec<Slab>, pub lamps: Vec<Lamp>, pub materials: Vec<Surface> = [], pub land: Option<ichor.scene.LandDef> = .None, pub clear: Vec<f64> = [], pub spots: Vec<f64> = [] }
+/// The spots of all areas of a place.
+pub fn Base.stands(b: Base) -> Vec<math.Vec3> { [vec(b.spots, k * 3) for k in 0..b.spots.len() / 3] }
 @derive(std.Json) pub struct Piece { pub at: Vec<f64>, pub half: Vec<f64>, pub turn: f64 }
-@derive(std.Json) pub struct Slab { pub block: Piece, pub material: str }
+/// `thin` boxes are only seen, as skirting boards are.
+@derive(std.Json) pub struct Slab { pub block: Piece, pub material: str, pub thin: bool = false }
 @derive(std.Json) pub struct Lamp { pub at: Vec<f64>, pub lumen: f64 }
-@derive(std.Json) pub struct Surface { pub name: str, pub of: Option<str>, pub pictures: Option<str>, pub wide: Option<f64>, pub color: Option<str>, pub rough: Option<f64>, pub metal: Option<bool>, pub glow: Option<f64>, pub like: Option<str> }
+@derive(std.Json) pub struct Surface { pub name: str, pub of: Option<str>, pub pictures: Option<str>, pub wide: Option<f64>, pub color: Option<str>, pub rough: Option<f64>, pub metal: Option<bool>, pub glow: Option<f64>, pub beam: Option<f64> = .None, pub like: Option<str> }
 
 /// The things and characters of a place.
-@derive(std.Json) pub struct Filling { pub things: Vec<Placement>, pub people: Vec<Role>, pub player: Option<str> }
+@derive(std.Json) pub struct Filling { pub things: Vec<Placement>, pub people: Vec<Role>, pub player: Option<str>, pub pieces: Vec<str> = [], pub glows: Option<Glows> = .None }
 @derive(std.Json) pub struct Placement { pub name: str, pub kind: str, pub model: str, pub body: str, pub weight: Option<f64>, pub grip: Option<str>, pub at: Vec<f64>, pub turn: Vec<f64>, pub forms: Vec<str> }
 @derive(std.Json) pub struct Role { pub name: str, pub kind: str, pub figure: str, pub at: Vec<f64>, pub heading: f64 }
 
@@ -32,6 +35,13 @@ pub struct News {
     pub mouse_free: Option<bool> = .None
     pub log: Vec<str> = []
     pub copies: Vec<Copied> = []
+    /// What someone who plays asked for: see saves.blood. The settings as JSON, the slot of a game that was saved just now, the slots
+    /// whose pictures the screens show, the end of the program, and the mouse back.
+    pub settings: Option<str> = .None
+    pub snapshot: Option<str> = .None
+    pub small: Option<Vec<str>> = .None
+    pub quit: bool = false
+    pub leaves: bool = false
 }
 /// The numbers of `sit` and `lie` in DOING of script/runtime/host.ts.
 pub const SITS: u64 = 3
@@ -80,14 +90,25 @@ pub struct Stage {
     priv arranged: bool = false
     priv shifted: u64 = 0
     pub news: News = News {}
+    /// Nanoseconds that the physics took so far.
+    pub physics_ns: u64 = 0
     /// Things that show copies, with the model of these.
     showing: Vec<(u64, str)> = []
+    /// Sparks, fire and the like, and the time of the world.
+    pub effects: Vec<Effect> = []
+    pub clock: f64 = 0.0
+    /// The parts of the scene that each lamp of an effect is made of, with their places in it.
+    pub glows: Vec<Vec<(u64, math.Transform)>> = []
     /// Models and figures that are there without a game, as JSON.
     pub library: str
     /// Where the compiler wrote the scripts of the game.
     pub scripts: str
     /// The pictures of the game for its screens, as JSON.
     pub pictures: str = "[]"
+    /// How wide the letters of the game's own fonts are, as `tools/fonts.py` writes it.
+    pub letters: str = ""
+    /// Where saved games go. Nothing is kept without a `user`.
+    pub keeps: Folders = Folders { engine: "", game: "" }
 }
 
 fn vec(n: [f64], at: u64) -> math.Vec3 { math.Vec3.new(n[at].to_f32(), n[at + 1].to_f32(), n[at + 2].to_f32()) }
@@ -99,11 +120,13 @@ priv fn block_of(p: Piece) -> ichor.scene.Block { ichor.scene.Block { at: vec(p.
 
 /// The scene that a place stands on, with its rooms and doorways, and with the light of all lamps.
 pub fn scene_of(b: Base, folders: Folders) -> ichor.scene.Scene needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
-    let s = if b.scene is .Some(file) { ichor.scene.load_gltf(std.path.join(folders.engine, file))? } else { open_floor() }
+    let s = if b.scene is .Some(file) { ichor.scene.load_gltf(std.path.join(folders.engine, file))? } else { ichor.scene.Scene.new() }
     let _ = s.settle_ground()
     if b.cuts.len() > 0 { let _ = s.cut([block_of(p) for p in b.cuts]) }
     name_materials(mut s, folders, b.materials)
-    s.add_blocks([(block_of(x.block), x.material.clone()) for x in b.boxes])
+    if b.scene is .None { s.add_land(ichor.scene.Land.new(ichor.scene.LandDef { clear: b.clear.clone(), ..(b.land.clone() ?? open_land()) })) }
+    s.add_blocks([(block_of(x.block), x.material.clone()) for x in b.boxes if !x.thin])
+    s.add_blocks_as("trim", true, [(block_of(x.block), x.material.clone()) for x in b.boxes if x.thin])
     for l in b.lamps { s.add_lamp(vec(l.at, 0), l.lumen.to_f32()) }
     let _ = s.light_lanterns()
     let _ = s.light_spots()
@@ -121,19 +144,24 @@ fn name_materials(mut s: ichor.scene.Scene, folders: Folders, all: [Surface]) {
         s.name_material(ichor.scene.NewMaterial {
             name: x.name.clone(), of: x.of.clone() ?? "", pictures: if x.pictures is .Some(p) { std.path.join(folders.game, "assets/$p") } else { "" }
             wide: x.wide.map({ move v => v.to_f32() }), color: if x.color is .Some(c) { ichor.scene.read_color(c) } else { .None }, rough: x.rough.map({ move v => v.to_f32() })
-            metal: x.metal, glow: (x.glow ?? 0.0).to_f32(), like: x.like.clone() ?? ""
+            metal: x.metal, glow: (x.glow ?? 0.0).to_f32(), beam: (x.beam ?? 0.0).to_f32(), like: x.like.clone() ?? ""
         })
     }
 }
 
-/// Sixty meters of floor below the sky.
-priv fn open_floor() -> ichor.scene.Scene {
-    let s = ichor.scene.Scene.new()
-    let gray = s.add_material("ground_concrete", ichor.scene.Material { base: math.Vec3.new(0.35, 0.34, 0.33), roughness: 0.8 })
-    let mesh = s.add_box(math.Vec3.new(30.0, 0.25, 30.0), gray)
-    let object = s.add_object("ground", false)
-    s.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.from_translation(math.Vec3.new(0.0, -0.25, 0.0)) })
-    s
+/// The land of a place that says nothing about it: sixty meters of level grass with some stones, trees around it, and hills in
+/// the distance.
+priv fn open_land() -> ichor.scene.LandDef {
+    let apart: Vec<ichor.scene.AwayFrom> = [ichor.scene.AwayFrom { of: "open", meters: 3.0 }]
+    ichor.scene.LandDef {
+        size: 60.0, ground: "grass", rough: 0.0, seed: 1.0, beyond: "hills"
+        shapes: [ichor.scene.LandShape { name: "open", is: "cover", line: [0.0, 0.0], wide: 84.0, high: 0.0, soft: 1.0 }]
+        plants: [
+            ichor.scene.PlantRule { kind: "grass", every: 0.3, least: 0.45, most: 0.8 }
+            ichor.scene.PlantRule { kind: "birch", every: 11.0, least: 0.7, most: 1.2, groups: 0.6, away: apart.clone() }
+            ichor.scene.PlantRule { kind: "spruce", every: 13.0, least: 0.7, most: 1.3, groups: 0.5, away: apart }
+        ]
+    }
 }
 
 /// What each material of a scene is made of, as the physics and the sound count it. What moves is wood when its name does not
@@ -152,10 +180,11 @@ pub fn Stage.clear(mut st: Stage, mut m: ichor.motion.Motion) fails { ichor.moti
     }
 }
 
-pub fn Stage.new(s: ichor.scene.Scene, start: math.Vec3, library: str, scripts: str) -> Stage {
+/// Makes a stage on a scene. People can walk around `start` and around each of `spots`.
+pub fn Stage.new(s: ichor.scene.Scene, start: math.Vec3, spots: [math.Vec3], library: str, scripts: str) -> Stage {
     let sky = ichor.light.Sky {}
     for x in s.settings { sky.put(x.0, x.1) }
-    let ground = ichor.crowd.Ground.under(s, start.add(math.Vec3.new(0.0, 1.6, 0.0)))
+    let ground = ichor.crowd.Ground.under(s, start.add(math.Vec3.new(0.0, 1.6, 0.0)), spots)
     // Someone in a game crosses a road where that is the shortest way.
     ground.road = 1.0
     Stage { fov_y: s.view.fov_y, sky, scene_sky: sky, light: ichor.light.Light.outside(sky), ground, pawn: ichor.motion.Pawn.new(start), library: library.clone(), scripts: scripts.clone() }
@@ -175,8 +204,10 @@ pub fn Stage.furnish(mut st: Stage, mut s: ichor.scene.Scene, folders: Folders, 
     let models = add_models(mut s, folders, text)?
     st.shapes = shapes_of(s, models)
     let movers = [[s.place_model(models[k], .None, math.Transform.IDENTITY).1.clone() for k in st.forms_of(t)] for t in filling.things]
-    // Only kernels make copies.
-    if rust_files(folders)?.len() > 0 { s.copied = models.clone() }
+    // Only kernels and effects make copies.
+    let kernels = rust_files(folders)?.len() > 0
+    for x in models { if kernels || filling.pieces.contains(x.name) { s.copied.push(x.clone()) } }
+    if filling.glows is .Some(g) { for x in models { if x.name == g.model { st.glows = [s.place_model(x, .None, math.Transform.IDENTITY).1.clone() for _ in 0..g.count] } } }
     s.find_colors()
     st.light = ichor.light.Light.new(s, st.sky)
     movers
@@ -228,7 +259,7 @@ priv fn Stage.shift(mut st: Stage, thing: u64) { if st.matters[thing] { st.shift
 pub fn Stage.shape_of(st: Stage, m: ichor.motion.Motion, thing: u64) -> Shape { st.shapes[st.forms[thing][m.form(thing)]].clone() }
 
 /// Closes the ground below a thing that stands on it, or opens it when the thing is gone.
-priv fn Stage.close(mut st: Stage, m: ichor.motion.Motion, thing: u64) fails { ichor.motion.MotionError } {
+fn Stage.close(mut st: Stage, m: ichor.motion.Motion, thing: u64) fails { ichor.motion.MotionError } {
     if m.mode(thing) != .Still {
         st.ground.unblock(mut st.closed[thing])
         return
@@ -243,16 +274,19 @@ priv fn Stage.close(mut st: Stage, m: ichor.motion.Motion, thing: u64) fails { i
 /// How high and how far ahead of someone a lamp is that they carry.
 priv const CARRIED: math.Vec3 = math.Vec3 { x: 0.0, y: 1.05, z: -0.35 }
 
-/// What moves with the things that people have in their hands, and where that is.
+/// What moves with the things that people have in their hands, the lamps of effects, and where all that is.
 priv fn Stage.carried(st: Stage, m: ichor.motion.Motion) -> Vec<(u64, math.Transform)> {
     let out: Vec<(u64, math.Transform)> = []
+    let hands: Vec<(u64, ichor.scene.Place)> = []
     for h in st.held {
         let who = h.1
         let (at, heading) = if who < 2 { (st.pawn.at, 0.0f32) } else if who - 2 < st.news.people.len() { (st.news.people[who - 2].at, st.news.people[who - 2].heading) } else { continue }
         let turn = math.Quat.from_rotation_y(-heading)
         let hand = math.Transform.from_rotation_translation(turn, at.add(turn.mul_vec3(CARRIED)))
         for x in m.movers_of(h.0) { out.push((x.0, hand.mul(x.1))) }
+        hands.push((h.0, ichor.scene.Place { at: at.add(turn.mul_vec3(CARRIED)), turn }))
     }
+    if (try st.lamps_of_effects(m, hands)).ok() is .Some(lamps) { for x in lamps { out.push(x) } }
     out
 }
 
@@ -275,6 +309,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             mark(out)
         }
         "ray" => mark(if m.cast(vec(n, 0), vec(n, 3), past(n[6]))? is .Some(h) { [h.share.to_f64(), if h.thing is .Some(t) { t.to_f64() } else { -1.0 }] } else { [] })
+        "cells" => mark([st.ground.grid.side.to_f64(), st.ground.grid.cell.to_f64(), st.ground.x.to_f64(), st.ground.z.to_f64()])
         "floor" => mark(if m.floor(vec(n, 0)) is .Some(y) { [y.to_f64()] } else { [] })
         "top" => mark(if m.cast(vec(n, 0), vec(n, 0).sub(math.Vec3.new(0.0, 50.0, 0.0)), .None)? is .Some(h) { [h.at.y.to_f64()] } else { [] })
         "overlaps" => {
@@ -333,7 +368,10 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         }
         "step" => {
             st.seconds = n[0].to_f32()
+            st.clock += n[0]
+            let began = std.perf.now_ns()
             m.step(st.seconds)?
+            st.physics_ns += std.perf.now_ns() - began
             if st.shifted > 0 {
                 st.shifted -= 1
                 if st.shifted == 0 { st.arrange(m)? }
@@ -353,6 +391,8 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         }
         "reset" => {
             st.held = []
+            st.effects = []
+            st.clock = 0.0
             m.load(st.fresh)?
             st.arranged = false
             for t in 0..m.things() { st.close(m, t)? }
@@ -416,13 +456,16 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             st.news.mouse_free = .Some(n[0] != 0.0)
             mark([])
         }
+        "effects" => {
+            st.tell_effects(text)
+            mark([])
+        }
         "log" => {
             st.news.log.push(text.clone())
             mark([])
         }
         "library" => .Text { text: st.library.clone() }
-        "pictures" => .Text { text: st.pictures.clone() }
         "file" => .Text { text: std.sys.Fs.read_text(std.path.join(st.scripts, text)) ?? "" }
-        _ => fail ichor.motion.MotionError { what: "the scripts asked for \"$what\", which the engine does not have" }
+        _ => st.answer_player(mut m, what, text, n)? ?? fail ichor.motion.MotionError { what: "the scripts asked for \"$what\", which the engine does not have" }
     }
 }

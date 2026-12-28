@@ -53,6 +53,15 @@ export const host = {
     const n = numbers("ray", "", ...from, ...to, past)
     return n.length ? { share: n[0]!, thing: n[1]! } : null
   },
+  /** Hands the land of a place over, before the place is there. `landAt` is about the last one. */
+  land(land: object): void { ask("land", JSON.stringify(land)) },
+  /** The height of the land, that of the water there or nothing, and the meters to the shore of that, below 0 in the water. */
+  landAt(x: number, z: number): { y: number; water: number | null; shore: number } {
+    const n = numbers("land_at", "", x, z)
+    return { y: n[0] ?? 0, water: n[1] === undefined || n[1] < -1e5 ? null : n[1], shore: n[2] ?? 1e6 }
+  },
+  /** The cells that the engine walks on: how many there are on each side, how wide each one is, and the corner in the north west. */
+  cells(): { side: number; wide: number; x: number; z: number } { const n = numbers("cells"); return { side: n[0]!, wide: n[1]!, x: n[2]!, z: n[3]! } },
   /** What is in the way of a box: the numbers of things, and -1 for the scenery. */
   overlaps(b: Block, past = -1): number[] { return numbers("overlaps", "", ...b.at, ...b.half, b.turn, past) },
   /** Lux at a point, from the sky and all lamps that reach it. */
@@ -116,6 +125,8 @@ export const host = {
   look(look: object): void { ask("look", JSON.stringify(look)) },
   /** The PNG files in assets/, in the order that `paint` counts them in. */
   pictures(): { name: string; width: number; height: number }[] { return JSON.parse(ask("pictures") as string) },
+  /** How wide the letters of the game's own fonts are, as JSON for each language, or an empty text. */
+  letters(): string { return ask("letters") as string },
   /** Where marks are in a picture of this size, which looks along `yaw` and `pitch` from the player's eyes or from behind
    * their shoulder. A mark is given by the numbers that `paint` has for it. */
   sights(width: number, height: number, yaw: number, pitch: number, shoulder: V3 | null, marks: number[][]): Sight[] {
@@ -130,7 +141,32 @@ export const host = {
   /** Copies of a model that a thing shows from now on, in place of those of the same model that it showed before. The bytes are
    * those of `Copies` in script/kernels/ichor.rs. */
   copies(thing: number, model: string, copies: ArrayBuffer): void { ask("copies", `${thing} ${model}`, copies) },
+  /** All effects that there are, in place of those of the last time. `time` is that of the world, and `thing` a number or null. */
+  effects(time: number, all: object[]): void { ask("effects", JSON.stringify({ time, all })) },
   log(text: string): void { ask("log", text) },
+
+  // --- The player at the computer. The engine's side is in pkg/game/saves.blood.
+
+  /** All settings, for the engine to apply and to keep. */
+  settings(all: object): void { ask("settings", JSON.stringify(all)) },
+  /** Writes a saved game, with a picture of what shows now. Returns the day and the time. */
+  save(slot: string, text: string): string { return ask("save", `${slot}\n${text}`) as string },
+  load(slot: string): string { return ask("load", slot) as string },
+  quit(): void { ask("quit") },
+  /** Gives the mouse back to the system. */
+  release(): void { ask("release") },
+  /** All loose things and bodies as they move, and back to that. It tells whether that is of this place. */
+  motion(): string { return ask("motion") as string },
+  bringMotion(text: string): boolean { return numbers("bring_motion", text).length > 0 },
+  /** The loose things that move, with their speed and their spin about each axis, and a movement like that for one of them. */
+  speeds(): { thing: number; speed: V3; spin: V3 }[] {
+    const n = numbers("speeds"), out = []
+    for (let i = 0; i < n.length; i += 7) out.push({ thing: n[i]!, speed: [n[i + 1]!, n[i + 2]!, n[i + 3]!] as V3, spin: [n[i + 4]!, n[i + 5]!, n[i + 6]!] as V3 })
+    return out
+  },
+  moveAs(thing: number, speed: V3, spin: V3): void { ask("move_as", "", thing, ...speed, ...spin) },
+  /** The player's body in the middle of a movement. */
+  standAs(at: V3, speed: V3, grounded: boolean): void { ask("stand_as", "", ...at, ...speed, grounded ? 1 : 0) },
 
   /** Lets the engine draw a frame of a test that plays again, for eyes that look there. Returns whether the test goes on. */
   frame(yaw: number, pitch: number): boolean { return numbers("frame", "", yaw, pitch)[0] !== 0 },

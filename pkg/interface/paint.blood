@@ -69,7 +69,9 @@ priv fn Interface.ink(i: Interface, d: Drawing, s: Shape, x: f32, y: f32) -> Ink
         .Picture => {
             let k = covered(x, y, s, 0.0) * s.edge
             if k <= 0.0 { return CLEAR }
-            i.pictures[s.data.to_u64()].look(s, x, y).scale(k)
+            let c = i.pictures[s.data.to_u64()].look(s, x, y).scale(k)
+            let t = ink_of(s.color)
+            if s.color == 0 { c } else { Ink { r: c.r * t.r, g: c.g * t.g, b: c.b * t.b, a: c.a * t.a } }
         }
         _ => {
             let all = covered(x, y, s, 0.0)
