@@ -941,6 +941,9 @@ function words(b: Box): string {
   return b.children.map(words).filter(x => x !== "").join(" ")
 }
 
+/** All that can be read on the screens, one text after the other. */
+export const written = (laid: Laid): string => laid.screens.map(words).join(" ")
+
 /** What `find` finds each button by. */
 export const buttonNames = (laid: Laid): string[] => buttons(laid).map(b => words(b) || b.name).filter(n => n !== null)
 

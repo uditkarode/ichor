@@ -114,6 +114,9 @@ export const host = {
   copies(thing: number, model: string, copies: ArrayBuffer): void { ask("copies", `${thing} ${model}`, copies) },
   log(text: string): void { ask("log", text) },
 
+  /** Lets the engine draw a frame of a test that plays again, for eyes that look there. Returns whether the test goes on. */
+  frame(yaw: number, pitch: number): boolean { return numbers("frame", "", yaw, pitch)[0] !== 0 },
+
   // --- Kernels
 
   /** Runs a kernel on bytes, and returns those that it made, or why it stopped, as JSON. */

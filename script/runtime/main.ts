@@ -2,7 +2,7 @@
  * What the engine calls. Each function takes one text and returns one, as JSON where it is more than a word. The engine's
  * side is pkg/game.
  */
-import { Bot, Failed, moment } from "./bot.js"
+import { Bot, Failed, moment, watched } from "./bot.js"
 import { Bots } from "./bots.js"
 import { sorted } from "./defs.js"
 import type { Data, Files, PlaceDef, KindDef } from "./defs.js"
@@ -39,8 +39,6 @@ let loadProblems: Told[] = []
 let rustProblems: Told[] = []
 /** States of kernels that were made anew for the place that runs, in words. */
 let remade: string[] = []
-/** A test that is played again, tick by tick, and how far it is. */
-let replay: { inputs: Input[]; next: number } | null = null
 /** Players that play by themselves, for `ichor bots`. */
 let bots: Bots | null = null
 /** Seconds that they explore for when nobody says. */
@@ -221,36 +219,30 @@ const calls: Record<string, (text: string) => unknown> = {
     }
   },
 
-  /** Plays a test, and begins the place again to show it with `engine_next`. Returns how it went. */
+  /** Plays a test or what a bot did. Returns how it went. With the `size` of a picture someone watches, and each tick waits until it is drawn. */
   engine_replay(text: string) {
-    const { name, seed, seconds, place } = JSON.parse(text) as { name: string; seed: number; seconds?: number; place?: string }
+    const { name, seed, seconds, place, size } = JSON.parse(text) as { name: string; seed: number; seconds?: number; place?: string; size?: [number, number] }
     const { files } = game()
+    const plays = (f: () => void): void => size ? watched((w, s, i) => {
+      screens = s
+      screens.resize(...size)
+      shown(w, false)
+      if (!host.frame(i.yaw, i.pitch)) throw new Failed("someone who watched the test has seen enough")
+    }, f) : f()
     const def = files.tests.get(name)
     if (!def && name === "bots") {
       if (place !== undefined && place !== laid!.name) throw new Refusal(`the bots played in the place ${place}, and ${laid!.name} is open`, { example: `ichor play place=${place}` })
-      const p = botsHere(seconds ?? EXPLORES).run(seed)
-      replay = { inputs: p.inputs, next: 0 }
-      world = begin(seed, null)
-      screens = new Screens(files)
-      return { ticks: p.inputs.length, passed: !p.troubles.length }
+      const all = botsHere(seconds ?? EXPLORES)
+      let p: ReturnType<Bots["run"]> | null = null
+      plays(() => { p = all.run(seed) })
+      return { ticks: p!.ticks, passed: !p!.troubles.length }
     }
     if (!def) throw unknown("test", name, [...files.tests.keys(), "bots"])
     if (def.place !== laid!.name) throw new Refusal(`the test ${name} is about the place ${def.place}, and ${laid!.name} is open`, { example: `ichor play place=${def.place}` })
-    const { error, bot } = playTest(name, seed)
-    replay = { inputs: bot.inputs, next: 0 }
-    world = begin(seed, null)
-    screens = new Screens(files)
-    return { ticks: bot.inputs.length, passed: error === null, ...(error === null ? {} : { failed: { step: bot.step, ...told(error) } }) }
-  },
-  /** One more tick of the test that is played again. */
-  engine_next(text: string) {
-    const w = running()
-    screens!.resize(...(JSON.parse(text) as { size: [number, number] }).size)
-    const i = replay?.inputs[replay.next++]
-    if (!i) return undefined
-    moment(w, screens!, i)
-    shown(w, false)
-    return { turn: [i.yaw, i.pitch] }
+    let went: ReturnType<typeof playTest> | null = null
+    plays(() => { went = playTest(name, seed) })
+    const { error, bot } = went!
+    return { ticks: bot.ticks, passed: error === null, ...(error === null ? {} : { failed: { step: bot.step, ...told(error) } }) }
   },
 
   engine_save() { return saved(running().s) },
@@ -418,10 +410,13 @@ function begin(seed: number, keep: WorldState | null): World {
   const w = new World(files, laid!.map, s, () => fresh(seed))
   useWorld(w)
   if (!keep) w.begin()
-  else s.things.forEach((t, i) => {
-    if (t.holder) host.hold(i, t.holder === "player" ? 1 : 2 + s.people.findIndex(p => p.name === t.holder))
-    for (const [model, copies] of Object.entries(t.copies)) host.copies(i, model, copies.bytes)
-  })
+  else {
+    w.resettle()
+    s.things.forEach((t, i) => {
+      if (t.holder) host.hold(i, t.holder === "player" ? 1 : 2 + s.people.findIndex(p => p.name === t.holder))
+      for (const [model, copies] of Object.entries(t.copies)) host.copies(i, model, copies.bytes)
+    })
+  }
   return w
 }
 /** The place that is open as it is at its beginning, with its things where they were put. */

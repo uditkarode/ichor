@@ -524,9 +524,8 @@ export class Player extends Bot {
   epilogue(): void {
     if (this.w.s.next || this.troubles.some(t => t.what === "error" && !t.why)) return
     this.busy = true
-    for (let t = 0; t < 20; t++) { this.act({}); this.notes() }
+    for (let t = 0; t < 20; t++) this.notice(this.act({}))
     const all = this.screens.buttons()
-    if (all.length) { this.act({ button: this.pick(all) }); this.notes(); for (let t = 0; t < 20; t++) { this.act({}); this.notes() } }
+    if (all.length) { this.notice(this.act({ button: this.pick(all) })); for (let t = 0; t < 20; t++) this.notice(this.act({})) }
   }
-  private notes(): void { this.notice(this.inputs[this.inputs.length - 1]!) }
 }

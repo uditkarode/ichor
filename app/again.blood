@@ -79,12 +79,43 @@ priv fn Session.begin_replay(mut s: Session, w: Words) -> Again needs { ichor.sc
     how.field_u64("seed", w.count("seed", 1, 1000000)?)
     if w.text("place") is .Some(place) { how.field_str("place", place) }
     if w.text("seconds") is .Some(_) { how.field_u64("seconds", w.count("seconds", 60, 3600)?) }
-    how.end_object()
-    let told = s.ask_play("engine_replay", how.finish())?
+    let quickly = how.clone()
+    quickly.end_object()
+    let told = s.ask_play("engine_replay", quickly.finish())?
     let .Some(r) = (try std.json.decode<Tested>(told)).ok() else { fail Refused { why: "the test can't be read: $told" } }
+    how.key("size")
+    how.begin_array()
+    how.u64(s.r.settings.width.to_u64())
+    how.u64(s.r.settings.height.to_u64())
+    how.end_array()
+    how.end_object()
+    s.plays[0].again = [how.finish()]
+    s.plays[0].again_at = 0
     s.plays[0].source = .Test
     s.plays[0].played.how = ""
     Again { told, steps: std.Vec.filled(r.ticks, TEST_TICK) }
+}
+
+/// Lets the test that is shown go on by one tick, or ends it there.
+fn Session.next_frame(mut s: Session, more: bool) needs { ichor.script.Js, std.sys.Fs } fails { ichor.game.Wrong, ichor.motion.MotionError } {
+    let began = s.plays[0].again_at > 0
+    if !began && !more { return }
+    s.plays[0].again_at += 1
+    let now = if began { s.plays[0].game.show_on(mut s.plays[0].stage, mut s.motion, more)? } else { s.plays[0].game.show(mut s.plays[0].stage, mut s.motion, "engine_replay", s.plays[0].again[0].clone())? }
+    match now {
+        .Frame { yaw, pitch } => {
+            s.yaw = yaw.to_f32() / RADIANS
+            s.pitch = pitch.to_f32() / RADIANS
+            s.aim()
+        }
+        .Ended { .. } => { s.plays[0].source = .Player }
+    }
+}
+
+/// Gives the game back to the player. A test ends at the tick that it is at.
+priv fn Session.give_back(mut s: Session) needs { ichor.script.Js, std.sys.Fs } {
+    if s.plays[0].source is .Test { try { s.next_frame(false)? } catch { ichor.game.Wrong { .. } | ichor.motion.MotionError { .. } => {} } }
+    s.plays[0].source = .Player
 }
 
 /// How the entry of a button begins that `click` pressed between two steps.
@@ -127,7 +158,7 @@ fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
     s.eyes_on = s.beside(w)?
     defer s.eyes_on = .None
     let a = s.begin_replay(w)?
-    defer s.plays[0].source = .Player
+    defer s.give_back()
     try { j.field_raw("again", a.told)? } catch { std.json.Bad { .. } => {} }
     // Seconds up to the end of each step.
     let ends: Vec<f64> = []

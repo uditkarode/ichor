@@ -618,6 +618,8 @@ declare module "ichor" {
     press(key: Key, seconds?: number): void
     /** Presses a button of a screen, by its text. */
     click(button: string): void
+    /** Whether the screens show a text now, such as `expect(bot.reads("Your time"), "the time shows at the end")`. */
+    reads(text: string): boolean
     sneak(on: boolean): void
     wait(seconds: number): void
     /** What happened so far, a line each with its second: who saw or heard whom, what rules changed, where the player went. A test that fails tells the last ones. */

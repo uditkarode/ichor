@@ -316,11 +316,12 @@ priv fn Play.tell_once(mut p: Play, line: str) {
 fn Session.play_on(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     if seconds > 0.0 {
         s.people.brace(mut s.motion, seconds)?
-        let step = if s.plays[0].source is .Test { "engine_next" } else { "engine_tick" }
         try {
-            let input = if s.plays[0].source is .Before { s.next_line()? } else { s.input(seconds) }
-            s.plays[0].played.lines.push(input.clone())
-            s.hear_out(s.plays[0].ask(mut s.motion, step, input)?)
+            if s.plays[0].source is .Test { s.next_frame(true)? } else {
+                let input = if s.plays[0].source is .Before { s.next_line()? } else { s.input(seconds) }
+                s.plays[0].played.lines.push(input.clone())
+                s.hear_out(s.plays[0].ask(mut s.motion, "engine_tick", input)?)
+            }
         } catch { ichor.game.Wrong { json } => s.plays[0].tell_once(json), _ => ? }
         s.player.pawn = s.plays[0].stage.pawn.clone()
         s.player.nod(seconds)

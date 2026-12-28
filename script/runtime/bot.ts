@@ -43,6 +43,15 @@ export function dice(seed: number): () => number {
   }
 }
 
+/** Gets each tick of the bots while a test plays again with a picture. */
+type Watcher = (w: World, screens: Screens, i: Input) => void
+let watcher: Watcher | null = null
+/** Lets `f` play while someone watches. */
+export function watched(by: Watcher, f: () => void): void {
+  watcher = by
+  try { f() } finally { watcher = null }
+}
+
 export class Bot {
   readonly w: World
   private readonly def: TestDef
@@ -61,9 +70,10 @@ export class Bot {
     if (text !== this.doing) this.w.story.add(this.w.s.time, `bot: ${text}`)
     this.doing = text
   }
-  /** All that it did, one entry for each tick, to play it again with a picture. */
-  readonly inputs: Input[] = []
-  get ticks(): number { return this.inputs.length }
+  private count = 0
+  get ticks(): number { return this.count }
+  /** The heading of the player after the last tick. */
+  private faced: number
   protected readonly screens: Screens
   /** What is wrong with the screens that showed. */
   readonly ugly: { why: string; at: string; example: string }[] = []
@@ -75,17 +85,24 @@ export class Bot {
     this.w = w
     this.files = files
     this.def = def
-    this.yaw = w.s.player.heading
+    this.yaw = this.faced = w.s.player.heading
     this.screens = screens
     this.chance = dice(w.s.dice)
   }
 
+  /** Looks where a rule or the test turned the player to. */
+  private follow(): void { this.yaw = this.w.s.player.heading; this.pitch = this.w.s.player.pitch }
+
   /** What the hands do in one tick, with the view as it is. */
   protected act(more: Partial<Input>): Input {
+    const { player } = this.w.s
+    if (player.heading !== this.faced) this.follow()
     const i: Input = { ...REST, dt: TICK, yaw: this.yaw, pitch: this.pitch, sneak: this.low, ...more }
     breathe()
-    this.inputs.push(i)
-    if (moment(this.w, this.screens, i)) { this.yaw = this.w.s.player.heading; this.pitch = this.w.s.player.pitch }
+    this.count++
+    if (moment(this.w, this.screens, i) || this.w.s.player.heading !== i.yaw) this.follow()
+    this.faced = this.w.s.player.heading
+    watcher?.(this.w, this.screens, i)
     return i
   }
   /** Lets one tick pass. */
@@ -268,6 +285,7 @@ export class Bot {
     this.judge()
     try { this.tick({ button }) } catch (e) { throw e instanceof Refusal ? new Failed(e.why, { ...(e.more.valid ? { valid: [...e.more.valid] } : {}) }) : e }
   }
+  reads(text: string): boolean { return this.screens.text(this.w).includes(text) }
   happened(): string[] { return this.w.story.told(400) }
   sneak(on: boolean): void { this.low = on }
   wait(seconds: number): void { this.step = `wait ${seconds} seconds`; for (let left = seconds; left > 0; left -= TICK) this.tick() }
