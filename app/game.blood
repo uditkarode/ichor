@@ -1,8 +1,8 @@
 /// The commands of `ichor` that are about games.
 namespace ichor
 
-/// Models and figures that are there without a game, as JSON.
-fn library_of(engine: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Models and figures that are there without the scripts of a game, as JSON. The figures of the game itself come last.
+fn library_of(engine: str, game: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let j = std.json.Writer.new()
     j.begin_object()
     j.key("models")
@@ -20,8 +20,9 @@ fn library_of(engine: str) -> str needs { std.sys.Fs } fails { std.sys.IoError }
     j.end_object()
     j.key("figures")
     j.begin_array()
-    for folder in FIGURES {
-        let path = std.path.join(engine, folder)
+    let folders = [std.path.join(engine, f) for f in FIGURES]
+    folders.push(std.path.join(game, OWN_FIGURES))
+    for path in folders {
         if !std.sys.Fs.exists(path)? { continue }
         let names = [e.name.clone() for e in std.sys.Fs.list(path)? if e.name != "clips" && !e.name.contains(".")]
         names.sort()
@@ -34,11 +35,13 @@ fn library_of(engine: str) -> str needs { std.sys.Fs } fails { std.sys.IoError }
 
 /// Where the figures of people are.
 const FIGURES: [str; 2] = ["assets/people", "assets/honore/people"]
+/// Where those are, in the folder of a game, that `ichor add character` made for it.
+const OWN_FIGURES: str = "assets/figures"
 
 /// What the commands about games take.
-const GAME_OPTIONS: [str; 5] = ["game", "place", "test", "seed", "engine"]
+const GAME_OPTIONS: [str; 6] = ["game", "place", "test", "seed", "engine", "replay"]
 /// The commands about games.
-const GAME_COMMANDS: [str; 6] = ["new", "brief", "help", "try", "run", "done"]
+const GAME_COMMANDS: [str; 7] = ["new", "add", "brief", "help", "try", "run", "done"]
 
 priv fn is_option(a: str) -> bool { GAME_OPTIONS.any(|o| a.starts_with("$o=")) }
 
@@ -49,18 +52,20 @@ priv fn whole(x: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { st
 
 /// Runs a command about a game and returns its answer.
 fn about_game(command: str, args: [str]) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError, ichor.motion.MotionError } {
+    if command == "add" { return add_to_game(option(args, "engine") ?? ".", args)? }
     let rest = rest_of(args)
     if rest != "" && (command == "try" || command == "brief") { fail Refused { why: "\"$rest\" is no option here. There are ${std.text.join([o.clone() for o in GAME_OPTIONS], ", ")}, each with a = behind it", example: "ichor $command game=games/cafe_night" } }
     let aim = ichor.game.Aim { place: option(args, "place"), tests: option(args, "test"), seed: std.num.parse_u64(option(args, "seed") ?? "1") ?? 1 }
     let engine = whole(option(args, "engine") ?? ".")?
     let folders = ichor.game.Folders { engine: engine.clone(), game: whole(option(args, "game") ?? ".")? }
-    let library = library_of(engine)?
+    let library = library_of(engine, folders.game)?
     try {
         match command {
             "new" => begin_game(engine, rest)?
             "help" => ichor.game.help(folders, library, rest)?
             "brief" => ichor.game.brief(folders, library)?
             "run" => {
+                if option(args, "replay") is .Some(file) { return ichor.game.call_again(folders, library, file)? }
                 if rest == "" { fail Refused { why: "run needs a piece of code", example: "ichor run 'return world.thing(\"door\").at'" } }
                 ichor.game.trial(folders, library, aim, rest)?
             }

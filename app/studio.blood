@@ -35,12 +35,11 @@ fn draw_models(dev: ichor.gpu.Device, folders: ichor.game.Folders, models: str, 
     for i in 0..made.len() {
         let at = math.Transform.from_translation(math.Vec3.new(FAR_APART * i.to_f32(), 0.0, 0.0))
         let first = s.instances.len()
-        let (object, _) = s.place_model(made[i], .None)
+        let (object, _) = s.place_model(made[i], .None, at)
         // It stands still, so that it gets the light of the scenery.
         s.objects[object.to_u64()].moves = false
         let b: Option<math.Aabb> = .None
         for k in first..s.instances.len() {
-            s.instances[k].to_world = at.mul(s.instances[k].to_world)
             let more = s.bounds(s.instances[k])
             b = .Some(match b { .Some(x) => x.expand(more.min).expand(more.max), .None => more })
         }

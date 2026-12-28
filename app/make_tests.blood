@@ -57,7 +57,7 @@ test "words find things in the list of Poly Haven" {
 test "what is made can be used at once" {
     provide { std.sys.Host, ichor.script.Js } {
         let f = small_game()?
-        let library = library_of(f.engine)?
+        let library = library_of(f.engine, f.game)?
         let copy = make_thing(f, library, ["safe", "name=vault"])?
         assert copy.name == "vault" && copy.answer.contains("\"from\":\"library:safe\"") && copy.answer.contains("\"triangles\":")
         let box = make_thing(f, library, ["spice", "loom", "size=1.2x0.9x0.5", "from=box"])?

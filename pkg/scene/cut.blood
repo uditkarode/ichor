@@ -145,7 +145,8 @@ priv fn Block.reaches(b: Block, box: math.Aabb) -> bool {
     low.x < box.max.x && low.y < box.max.y && low.z < box.max.z && high.x > box.min.x && high.y > box.min.y && high.z > box.min.z
 }
 
-/// Takes away what the things that do not move have inside of the blocks. The holes stay open: what is hollow shows that.
+/// Takes away what the things that do not move have inside of the blocks. The holes stay open: what is hollow shows that. This
+/// comes before people do, whose parts are counted among the instances.
 /// Returns how many instances were cut.
 pub fn Scene.cut(mut s: Scene, blocks: [Block]) -> u64 {
     let count: u64 = 0

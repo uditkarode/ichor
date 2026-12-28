@@ -178,6 +178,32 @@ priv fn build_batch(dev: ichor.gpu.Device, descriptors: [Obj], sizes: [AccelSize
     forget(dev, results)
 }
 
+/// Structures that keep their descriptors and room to be fitted again.
+priv fn build_bending(dev: ichor.gpu.Device, descriptors: [Obj], sizes: [AccelSizes], mut out: Vec<ichor.gpu.Accel>) needs { Mtl } fails { ichor.gpu.GpuError } {
+    let first = out.len()
+    let scratch_bytes: u64 = 0
+    for i in 0..sizes.len() {
+        let .Some(a) = Mtl.new_accel(obj(dev.raw), sizes[i].structure) else { fail ichor.gpu.GpuError { what: "out of graphics memory: a figure" } }
+        keep(dev, a)
+        let room = raw_buffer(dev, sizes[i].refit, OPTION_PRIVATE)?
+        out.push(ichor.gpu.Accel { raw: a.raw, handle: Mtl.handle(a), scratch: room.raw, descriptor: descriptors[i].raw, room: sizes[i].scratch })
+        scratch_bytes += sizes[i].scratch + 256
+    }
+    let scratch = raw_buffer(dev, scratch_bytes, OPTION_PRIVATE)?
+    Mtl.commit(obj(dev.residency))
+    let cmd = Mtl.command_buffer(obj(dev.queue))
+    let e = Mtl.accel_encoder(cmd)
+    let at: u64 = 0
+    for i in 0..sizes.len() {
+        Mtl.accel_build(e, obj(out[first + i].raw), descriptors[i], scratch, at)
+        at += sizes[i].scratch / 256 * 256 + 256
+    }
+    Mtl.end(e)
+    Mtl.commit(cmd)
+    wait_for(cmd, "the graphics card could not build the figures")?
+    forget(dev, scratch)
+}
+
 priv fn mat4(m: [f32; 16]) -> Mat4 {
     Mat4 {
         a: std.simd.f32x4.from_array([m[0], m[1], m[2], m[3]])
@@ -328,7 +354,11 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
 
     fn new_hole_map(dev: ichor.gpu.Device, parts: ichor.gpu.Buffer, split: [(u32, u32)], triangles: [u32]) -> ichor.gpu.HoleMap fails { ichor.gpu.GpuError } { ichor.gpu.HoleMap {} }
 
+    fn free_hole_map(dev: ichor.gpu.Device, map: ichor.gpu.HoleMap) {}
+
     fn build_meshes(dev: ichor.gpu.Device, geometries: [ichor.gpu.TriangleGeometry], parts: [u32]) -> Vec<ichor.gpu.Accel> fails { ichor.gpu.GpuError } {
+        let pool = Mtl.pool_push()
+        defer Mtl.pool_pop(pool)
         let out: Vec<ichor.gpu.Accel> = Vec.with_capacity(parts.len())
         let descriptors: Vec<Obj> = []
         let sizes: Vec<AccelSizes> = []
@@ -359,27 +389,43 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         out
     }
 
-    fn new_bending_mesh(dev: ichor.gpu.Device, geometries: [ichor.gpu.TriangleGeometry]) -> ichor.gpu.Accel fails { ichor.gpu.GpuError } {
-        let list = Mtl.new(Mtl.c_array())
-        for g in geometries { Mtl.array_add(list, mesh_descriptor(g)) }
-        let d = Mtl.retain(Mtl.descriptor(Mtl.c_mesh_desc()))
-        Mtl.set_geometries(d, list)
-        Mtl.set_usage(d, ACCEL_REFIT | ACCEL_FAST_INTERSECTION)
-        Mtl.release(list)
-        let s = Mtl.accel_sizes(obj(dev.raw), d)
-        let .Some(a) = Mtl.new_accel(obj(dev.raw), s.structure) else { fail ichor.gpu.GpuError { what: "out of graphics memory: a figure" } }
-        keep(dev, a)
-        let scratch = raw_buffer(dev, s.refit, OPTION_PRIVATE)?
-        let room = raw_buffer(dev, s.scratch, OPTION_PRIVATE)?
-        Mtl.commit(obj(dev.residency))
-        let cmd = Mtl.command_buffer(obj(dev.queue))
-        let e = Mtl.accel_encoder(cmd)
-        Mtl.accel_build(e, a, d, room, 0)
-        Mtl.end(e)
-        Mtl.commit(cmd)
-        wait_for(cmd, "the graphics card could not build a figure")?
-        forget(dev, room)
-        ichor.gpu.Accel { raw: a.raw, handle: Mtl.handle(a), scratch: scratch.raw, descriptor: d.raw, room: s.scratch }
+    fn new_bending_meshes(dev: ichor.gpu.Device, geometries: [ichor.gpu.TriangleGeometry], parts: [u32]) -> Vec<ichor.gpu.Accel> fails { ichor.gpu.GpuError } {
+        let pool = Mtl.pool_push()
+        defer Mtl.pool_pop(pool)
+        let out: Vec<ichor.gpu.Accel> = Vec.with_capacity(parts.len())
+        let descriptors: Vec<Obj> = []
+        let sizes: Vec<AccelSizes> = []
+        let batch: u64 = 0
+        let next: u64 = 0
+        for n in parts {
+            let list = Mtl.new(Mtl.c_array())
+            for _ in 0..n {
+                Mtl.array_add(list, mesh_descriptor(geometries[next]))
+                next += 1
+            }
+            let d = Mtl.retain(Mtl.descriptor(Mtl.c_mesh_desc()))
+            Mtl.set_geometries(d, list)
+            Mtl.set_usage(d, ACCEL_REFIT | ACCEL_FAST_INTERSECTION)
+            Mtl.release(list)
+            let s = Mtl.accel_sizes(obj(dev.raw), d)
+            if batch > 0 && batch + s.scratch > BUILD_BATCH_BYTES {
+                build_bending(dev, descriptors, sizes, mut out)?
+                descriptors.clear()
+                sizes.clear()
+                batch = 0
+            }
+            batch += s.scratch
+            descriptors.push(d)
+            sizes.push(s)
+        }
+        if sizes.len() > 0 { build_bending(dev, descriptors, sizes, mut out)? }
+        out
+    }
+
+    fn free_accel(dev: ichor.gpu.Device, a: ichor.gpu.Accel) {
+        if a.raw != 0 { forget(dev, obj(a.raw)) }
+        if a.scratch != 0 { forget(dev, obj(a.scratch)) }
+        if a.descriptor != 0 { Mtl.release(obj(a.descriptor)) }
     }
 
     fn bend_meshes(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], fresh: u64, room: ichor.gpu.Buffer, timer: u64) {
@@ -394,6 +440,8 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
     }
 
     fn new_scene_accel(dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], instances: ichor.gpu.Buffer, count: u32) -> ichor.gpu.Accel fails { ichor.gpu.GpuError } {
+        let pool = Mtl.pool_push()
+        defer Mtl.pool_pop(pool)
         let list = Mtl.new(Mtl.c_array())
         for m in meshes { Mtl.array_add(list, obj(m.raw)) }
         let d = Mtl.retain(Mtl.descriptor(Mtl.c_scene_desc()))

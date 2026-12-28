@@ -36,7 +36,7 @@ priv const KINDS: [Kind; 19] = [
     Kind { of: "iron", file: "iron", wide: 0.30, color: math.Vec3 { x: 0.034, y: 0.033, z: 0.032 }, rough: 0.48, colored: false, like: "metal" },
     Kind { of: "paper", file: "paper", wide: 0.20, color: math.Vec3 { x: 0.780, y: 0.750, z: 0.680 }, rough: 0.92, colored: false, shines: false, like: "book" },
     Kind { of: "leather", file: "leather", wide: 0.40, color: math.Vec3 { x: 0.130, y: 0.052, z: 0.026 }, rough: 0.45, like: "fabric" },
-    Kind { of: "plaster", file: "plaster", wide: 2.00, color: math.Vec3 { x: 0.740, y: 0.705, z: 0.640 }, rough: 0.88 },
+    Kind { of: "plaster", file: "plaster", wide: 2.00, color: math.Vec3 { x: 0.760, y: 0.735, z: 0.690 }, rough: 0.88 },
     Kind { of: "brick", file: "brick", wide: 1.40, color: math.Vec3 { x: 0.270, y: 0.115, z: 0.068 }, rough: 0.88 },
     Kind { of: "concrete", file: "concrete", wide: 2.71, color: math.Vec3 { x: 0.370, y: 0.355, z: 0.330 }, rough: 0.82, like: "stone" },
     Kind { of: "tiles", file: "tiles", wide: 1.27, color: math.Vec3 { x: 0.680, y: 0.660, z: 0.610 }, rough: 0.22 },

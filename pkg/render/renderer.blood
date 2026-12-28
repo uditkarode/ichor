@@ -1849,6 +1849,17 @@ pub fn Renderer.source(r: Renderer, language: str) -> str needs { std.sys.Fs } f
     shader_source(r.shaders, "$language/all.$language", b.declaration())?
 }
 
+/// Shows another scene from the next frame on, seen from where the camera is. This is quick for one that has most of its pictures
+/// and of what stands still from the scene before, which goes on when the new one can't be loaded.
+pub fn Renderer.change_scene(mut r: Renderer, move s: ichor.scene.Scene) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+    r.land(0)?
+    let new = World.load_after(r.dev, move s, r.settings.texture_limit, r.shaders, r.world.kept)?
+    let old = std.mem.replace(mut r.world, move new)
+    old.free(r.dev, r.world.kept)
+    r.forget()
+    r.begin_world()?
+}
+
 /// Reads the shaders again. The scene stays as it is.
 pub fn Renderer.reload(mut r: Renderer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let b = Block.new(true)

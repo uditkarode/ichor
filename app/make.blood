@@ -41,7 +41,7 @@ fn make(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, 
 
 priv fn run_make(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
     let folders = ichor.game.Folders { engine: std.path.resolve(option(args, "engine") ?? ".")?, game: std.path.resolve(option(args, "game") ?? ".")? }
-    let library = library_of(folders.engine)?
+    let library = library_of(folders.engine, folders.game)?
     let picture = option(args, "picture")
     let names = [n.trim().clone() for n in made_of_words(args).split(",") if n.trim() != ""]
     // Several names are models that are there, side by side in one picture.

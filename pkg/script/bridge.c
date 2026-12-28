@@ -13,6 +13,7 @@
 #define MOST_MEMORY ((size_t)1024 * 1024 * 1024)
 
 enum { DONE = 0, ASKS = 1, FAILED = 2 };
+enum { NUMBERS = 0, TEXT = 1, BYTES = 2 };
 
 typedef struct { char *name; char *source; size_t length; } Module;
 typedef struct { char *at; size_t length, room; } Text;
@@ -25,15 +26,17 @@ typedef struct {
     size_t module_count;
     int state;
     // What a call takes and gives, and what a question asks.
-    Text name, argument, result, trace, asked, answer;
+    Text name, argument, result, trace, asked, bytes, answer;
     double *numbers;
     size_t number_count, number_room;
     double *answers;
     size_t answer_count, answer_room;
-    int answered_text;
+    int answered;
     // How often the engine may look up before a call counts as endless.
     long patience, waited;
     int ran_out;
+    // How often it looked up at all, and how many questions there were.
+    double looked, questions;
 } Script;
 
 static void put(Text *t, const char *from, size_t length) {
@@ -44,6 +47,15 @@ static void put(Text *t, const char *from, size_t length) {
     if (length) memcpy(t->at, from, length);
     t->at[length] = 0;
     t->length = length;
+}
+
+static void add(Text *t, const void *from, size_t length) {
+    if (t->room < t->length + length) {
+        t->room = t->length + length;
+        t->at = realloc(t->at, t->room);
+    }
+    if (length) memcpy(t->at + t->length, from, length);
+    t->length += length;
 }
 
 static void put_value(JSContext *c, Text *t, JSValueConst v) {
@@ -57,6 +69,7 @@ static void put_value(JSContext *c, Text *t, JSValueConst v) {
 static int look_up(JSContext *c, void *opaque) {
     Script *s = opaque;
     (void)c;
+    s->looked++;
     if (++s->waited <= s->patience) return 0;
     s->ran_out = 1;
     return 1;
@@ -82,15 +95,26 @@ static void need(double **list, size_t *room, size_t count) {
     *list = realloc(*list, *room * sizeof(double));
 }
 
-// ask(what, text, ...numbers) or ask(what, text, [numbers]): what the program answers, a text or an array of numbers.
+// ask(what, text, ...numbers), ask(what, text, [numbers]) or ask(what, text, ...ArrayBuffers): what the program answers, a
+// text, an array of numbers or an ArrayBuffer.
 static JSValue ask(JSContext *c, JSValueConst self, int count, JSValueConst *args) {
     Script *s = JS_GetContextOpaque(c);
     (void)self;
+    s->questions++;
     put_value(c, &s->name, count > 0 ? args[0] : JS_UNDEFINED);
     if (count > 1 && !JS_IsUndefined(args[1])) put_value(c, &s->asked, args[1]);
     else put(&s->asked, "", 0);
     int64_t n = count > 2 ? count - 2 : 0;
-    if (n == 1 && JS_IsArray(args[2])) {
+    s->bytes.length = 0;
+    if (n && JS_IsArrayBuffer(args[2])) {
+        for (int i = 2; i < count; i++) {
+            if (!JS_IsArrayBuffer(args[i])) return JS_ThrowTypeError(c, "ask takes ArrayBuffers beside an ArrayBuffer");
+            size_t length;
+            uint8_t *b = JS_GetArrayBuffer(c, &length, args[i]);
+            add(&s->bytes, b, length);
+        }
+        n = 0;
+    } else if (n == 1 && JS_IsArray(args[2])) {
         if (JS_GetLength(c, args[2], &n)) return JS_EXCEPTION;
         need(&s->numbers, &s->number_room, n);
         for (int64_t i = 0; i < n; i++) {
@@ -106,7 +130,8 @@ static JSValue ask(JSContext *c, JSValueConst self, int count, JSValueConst *arg
     s->number_count = n;
     s->state = ASKS;
     mco_yield(s->routine);
-    if (s->answered_text) return JS_NewStringLen(c, s->answer.at, s->answer.length);
+    if (s->answered == TEXT) return JS_NewStringLen(c, s->answer.at, s->answer.length);
+    if (s->answered == BYTES) return JS_NewArrayBufferCopy(c, (uint8_t *)s->answer.at, s->answer.length);
     JSValue out = JS_NewArray(c);
     for (size_t i = 0; i < s->answer_count; i++) JS_SetPropertyUint32(c, out, (uint32_t)i, JS_NewFloat64(c, s->answers[i]));
     return out;
@@ -117,6 +142,15 @@ static JSValue breathe(JSContext *c, JSValueConst self, int count, JSValueConst 
     (void)self, (void)count, (void)args;
     ((Script *)JS_GetContextOpaque(c))->waited = 0;
     return JS_UNDEFINED;
+}
+
+// steps(): how much work the scripts did so far. A step is a call of a function, a jump in the code or an eighth of a new object,
+// and some hundred take a microsecond. The engine looks up after ten thousand of them, so it goes up by that.
+#define QUESTION_STEPS 80
+static JSValue steps(JSContext *c, JSValueConst self, int count, JSValueConst *args) {
+    (void)self, (void)count, (void)args;
+    Script *s = JS_GetContextOpaque(c);
+    return JS_NewFloat64(c, s->looked * 10000 + s->questions * QUESTION_STEPS);
 }
 
 static int fail(Script *s) {
@@ -193,6 +227,7 @@ void *ichor_script_new(void) {
     JSValue all = JS_GetGlobalObject(s->context);
     JS_SetPropertyStr(s->context, all, "ask", JS_NewCFunction(s->context, ask, "ask", 2));
     JS_SetPropertyStr(s->context, all, "breathe", JS_NewCFunction(s->context, breathe, "breathe", 0));
+    JS_SetPropertyStr(s->context, all, "steps", JS_NewCFunction(s->context, steps, "steps", 0));
     JS_FreeValue(s->context, all);
     mco_desc d = mco_desc_init(run_calls, STACK);
     d.user_data = s;
@@ -211,7 +246,7 @@ void ichor_script_drop(void *script) {
     }
     for (size_t i = 0; i < s->module_count; i++) { free(s->modules[i].name); free(s->modules[i].source); }
     free(s->modules);
-    free(s->name.at); free(s->argument.at); free(s->result.at); free(s->trace.at); free(s->asked.at); free(s->answer.at);
+    free(s->name.at); free(s->argument.at); free(s->result.at); free(s->trace.at); free(s->asked.at); free(s->bytes.at); free(s->answer.at);
     free(s->numbers); free(s->answers);
     free(s);
 }
@@ -242,13 +277,28 @@ int ichor_script_call(void *script, const uint8_t *name, size_t name_length, con
 
 int ichor_script_answer(void *script, const double *numbers, size_t count, const uint8_t *text, size_t length, int is_text) {
     Script *s = script;
-    s->answered_text = is_text;
+    s->answered = is_text ? TEXT : NUMBERS;
     if (is_text) put(&s->answer, (const char *)text, length);
     need(&s->answers, &s->answer_room, count);
     if (count) memcpy(s->answers, numbers, count * sizeof(double));
     s->answer_count = count;
     mco_resume(s->routine);
     return s->state;
+}
+
+int ichor_script_answer_bytes(void *script, const uint8_t *bytes, size_t length) {
+    Script *s = script;
+    s->answered = BYTES;
+    put(&s->answer, (const char *)bytes, length);
+    mco_resume(s->routine);
+    return s->state;
+}
+
+size_t ichor_script_bytes_length(void *script) { return ((Script *)script)->bytes.length; }
+
+void ichor_script_bytes(void *script, uint8_t *to) {
+    Script *s = script;
+    if (s->bytes.length) memcpy(to, s->bytes.at, s->bytes.length);
 }
 
 static Text *text_of(Script *s, int which) {

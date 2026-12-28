@@ -12,7 +12,7 @@ export default screen({
           <box style={{ position: "absolute", left: 40, bottom: 40, flexDirection: "row", gap: 10 }}>
             {player.items.map(i => (
               <box key={i.name} style={{ backgroundColor: PANEL, borderRadius: 8, padding: [10, 16] }}>
-                <text style={{ fontSize: 20 }}>{i.name.replaceAll("_", " ")}</text>
+                <text style={{ fontSize: 20 }}>{i.label}</text>
               </box>
             ))}
           </box>

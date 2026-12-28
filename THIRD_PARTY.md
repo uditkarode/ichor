@@ -13,7 +13,17 @@
 |---|---|---|
 | `pkg/script/quickjs` | [QuickJS-ng](https://github.com/quickjs-ng/quickjs) 0.19.0 by Fabrice Bellard, Charlie Gordon, Ben Noordhuis, Saúl Ibarra Corretgé and others | MIT |
 | `pkg/script/minicoro` | [minicoro](https://github.com/edubart/minicoro) by Eduardo Bart | Public domain or MIT-0 |
+| `pkg/script/wasm3` | [wasm3](https://github.com/wasm3/wasm3) 0.9.1-beta.1 by Steven Massey, Volodymyr Shymanskyy and others | MIT |
 | `script/fonts` | parts of [Inter](https://github.com/rsms/inter) by the Inter Project Authors, [Source Serif 4](https://github.com/adobe-fonts/source-serif) by Adobe, and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) by the JetBrains Mono Project Authors | OFL 1.1 |
+
+`pkg/script/quickjs/quickjs.c` has a change that is marked there: the count of work goes down for the length of loops and for new objects too.
+
+`pkg/script/wasm3` holds the folder `source` of the archive of the tag `v0.9.1-beta.1` (sha256 `378f0c815f9cbacb372661804366ae4c90e819e2c2b23f6aa609d3d05ae5d8af`) with these changes:
+
+- `m3_exec_defs.h`, `m3_exec.h`: numbers of 32 bits and of 64 bits have a register each.
+- `m3_math_utils.h`: on arm64 the processor makes the one form of "not a number" for `+`, `-`, `*` and `/`, as `kernels.c` sets it up.
+- `m3_core.c`: new memory comes from `calloc`, so pages that a kernel leaves alone cost no time.
+- `m3_compile.c`, `m3_env.h`, `m3_exec.h`: each instruction costs one step, and copying or filling memory costs one step for each 8 bytes.
 
 `pkg/interface/fonts.blood` fills letters the way of [font-rs](https://github.com/raphlinus/font-rs) by Raph Levien.
 
@@ -73,6 +83,26 @@ The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come 
 | `box_open` | [Cardboard Box](https://sketchfab.com/3d-models/c4e96709c1c9469bace0dceec55ae608) by ArtDmitriyK | CC BY 4.0 |
 | `bin_bag` | [Trashbag](https://polyhaven.com/a/trashbag) by Benny Weimer | CC0 |
 | the letters on `menu`, `receipt`, `bill`, `mustard_pot`, `sign_post` and the posters | the fonts [Anton](https://fonts.google.com/specimen/Anton), [EB Garamond](https://fonts.google.com/specimen/EB+Garamond) and [Share Tech Mono](https://fonts.google.com/specimen/Share+Tech+Mono) | OFL 1.1 |
+
+## Materials of rooms
+
+`tools/materials.py` makes the materials that games build rooms and things with out of scans of [Poly Haven](https://polyhaven.com), which are CC0. It changes their colors and how rough they are. Steel, brass, iron, paper, plastic and rubber are its own work.
+
+| Material | From |
+|---|---|
+| oak | [Oak Veneer 01](https://polyhaven.com/a/oak_veneer_01) by Jenelle van Heerden |
+| oak, as a floor | [Laminate Floor 03](https://polyhaven.com/a/laminate_floor_03) by Dario Barresi and Charlotte Baglioni |
+| walnut | [Walnut Veneer](https://polyhaven.com/a/walnut_veneer) by Jenelle van Heerden |
+| walnut, as a floor | [Wood Floor](https://polyhaven.com/a/wood_floor) by Dimitrios Savva |
+| pine | [Coated Pine](https://polyhaven.com/a/coated_pine) by Charlotte Baglioni and Rico Cilliers |
+| pine, as a floor | [Hinoki Planks](https://polyhaven.com/a/hinoki_planks) by Charlotte Baglioni |
+| plaster | [Painted Plaster Wall](https://polyhaven.com/a/painted_plaster_wall) by Amal Kumar |
+| brick | [Red Brick](https://polyhaven.com/a/red_brick) by Rob Tuytel |
+| concrete | [Concrete Wall 008](https://polyhaven.com/a/concrete_wall_008) by Dario Barresi and Charlotte Baglioni |
+| tiles | [Long White Tiles](https://polyhaven.com/a/long_white_tiles) by Jenelle van Heerden and Sergej Majboroda |
+| tiles, as a floor | [Floor Tiles 06](https://polyhaven.com/a/floor_tiles_06) by Rob Tuytel |
+| leather | [Brown Leather](https://polyhaven.com/a/brown_leather) by Rob Tuytel |
+| cloth | [Rough Linen](https://polyhaven.com/a/rough_linen) by colormass and Rico Cilliers |
 
 ## The café
 

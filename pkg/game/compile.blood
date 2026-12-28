@@ -75,9 +75,10 @@ pub fn emit(f: Folders, code: bool) -> (Vec<str>, str) needs { std.sys.Fs, std.s
     ([script_name(x) for x in files], run(f, args)?)
 }
 
-/// Checks the types of a game, with the names in `out/names.d.ts`.
+/// Checks the types of a game, with the names in `out/names.d.ts` and those of its kernels.
 pub fn check(f: Folders, code: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError } {
     let args: Vec<str> = ["--noEmit", std.path.join(f.engine, "script/ichor.d.ts"), f.out("names.d.ts")]
+    if std.sys.Fs.exists(f.out("kernels.d.ts"))? { args.push(f.out("kernels.d.ts")) }
     for x in sources(f.game)? { args.push(std.path.join(f.game, x)) }
     if code { args.push(std.path.join(f.game, CODE)) }
     run(f, args)?
@@ -91,24 +92,20 @@ pub fn emit_engine(f: Folders) -> Vec<str> needs { std.sys.Fs, std.sys.Process }
     let files: Vec<str> = []
     if std.sys.Fs.exists(from_)? { files = sources(from_)? }
     if files.len() == 0 { fail Broken { why: "the engine's scripts are missing in $from_" } }
-    let when: i64 = if std.sys.Fs.exists(made)? { std.sys.Fs.stat(made)?.modified.ns } else { 0 }
-    let fresh = std.sys.Fs.stat(std.path.join(from_, "ichor.d.ts"))?.modified.ns < when
-    for x in files { fresh = fresh && std.sys.Fs.stat(std.path.join(from_, x))?.modified.ns < when }
-    if !fresh {
-        // Another process may read these files at the same time, so that each one comes to its place as a whole.
-        let aside = std.path.join(f.engine, "build/script-${std.perf.now_ns()}")
-        let args: Vec<str> = ["--rootDir", from_.clone(), "--outDir", aside.clone(), std.path.join(from_, "ichor.d.ts")]
-        for x in files { args.push(std.path.join(from_, x)) }
-        let wrong = run(f, args)?
-        if wrong != "" { fail Broken { why: "the engine's scripts have mistakes: $wrong" } }
-        for x in files { for end in ["", ".map"] {
-            let name = "${script_name(x)}$end"
-            std.sys.Fs.make_dir_all(std.path.parent(std.path.join(to, name)) ?? to)?
-            std.sys.Fs.rename(std.path.join(aside, name), std.path.join(to, name))?
-        } }
-        std.sys.Fs.remove_tree(aside)?
-        std.sys.Fs.write(made, [])?
-    }
+    std.sys.Fs.make_dir_all(to)?
+    // Another run that compiles them right now has to end first.
+    std.sys.Fs.with_lock(std.path.join(to, "lock"), .Exclusive, || {
+        let when: i64 = if std.sys.Fs.exists(made)? { std.sys.Fs.stat(made)?.modified.ns } else { 0 }
+        let fresh = std.sys.Fs.stat(std.path.join(from_, "ichor.d.ts"))?.modified.ns < when
+        for x in files { fresh = fresh && std.sys.Fs.stat(std.path.join(from_, x))?.modified.ns < when }
+        if !fresh {
+            let args: Vec<str> = ["--rootDir", from_.clone(), "--outDir", to.clone(), std.path.join(from_, "ichor.d.ts")]
+            for x in files { args.push(std.path.join(from_, x)) }
+            let wrong = run(f, args)?
+            if wrong != "" { fail Broken { why: "the engine's scripts have mistakes: $wrong" } }
+            std.sys.Fs.write(made, [])?
+        }
+    })?
     [script_name(x) for x in files]
 }
 

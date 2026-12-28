@@ -105,23 +105,10 @@ const FIELDS: [str; 48] = [
     "speed", "tune0", "tune1", "tune2", "tune3", "average", "between", "upscale", "budget", "dlss5",
 ]
 
-const LOOKS: [str; 7] = ["clear", "noon", "golden", "dusk", "night", "overcast", "rain"]
-
 /// The fields of a time of day and its weather, for `set look=`. The first value of a field counts.
-priv fn look_named(name: str) -> Vec<(str, f32)> fails { Refused } {
-    let out: Vec<(str, f32)> = match name {
-        "clear" => [("sun.height", 35.0), ("sun.heading", 290.0), ("clouds", 0.0), ("fog", 0.0003)]
-        "noon" => [("sun.height", 58.0), ("sun.heading", 215.0), ("clouds", 0.35), ("fog", 0.0003)]
-        "golden" => [("sun.height", 23.0), ("sun.heading", 300.0), ("haze", 2.0), ("clouds", 0.3), ("fog", 0.0008)]
-        "dusk" => [("sun.height", -6.0), ("exposure", -0.2), ("sun.heading", 285.0), ("clouds", 0.35), ("fog", 0.0006), ("shutter", 0.0167)]
-        "night" => [("sun.height", -9.5), ("sun.heading", 300.0), ("clouds", 0.0), ("moon.height", 34.0), ("moon.heading", 290.0), ("fog", 0.0003), ("exposure", -0.9), ("shutter", 0.0167)]
-        "overcast" => [("sun.height", 42.0), ("sun.heading", 290.0), ("clouds", 1.0), ("fog", 0.0006)]
-        "rain" => [("sun.height", -4.5), ("exposure", -0.35), ("sun.heading", 285.0), ("clouds", 1.0), ("wet", 1.0), ("rain", 0.6), ("fog", 0.0008), ("shutter", 0.0167)]
-        _ => fail Refused { why: "there is no look $name", valid: [x.clone() for x in LOOKS] }
-    }
-    let common: Vec<(str, f32)> = [("haze", 1.0), ("wind", 9.0), ("wet", 0.0), ("rain", 0.0), ("night", 0.00002), ("moon", 0.93), ("stars", 1.0), ("exposure", 0.0), ("exposure.fixed", 0.0), ("aperture", 4.0), ("shutter", 0.008)]
-    out.append_move(common)
-    out
+priv fn look_changes(name: str) -> Vec<(str, f32)> fails { Refused } {
+    let .Some(all) = ichor.light.look_named(name) else { fail Refused { why: "there is no look $name", valid: [x.clone() for x in ichor.light.TIMES] } }
+    all
 }
 
 fn Session.get(s: Session, name: str) -> Option<f32> {
@@ -316,7 +303,7 @@ fn Session.refresh(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, std.s
 }
 
 /// Moves the world on by `seconds` while nobody looks.
-pub fn Session.pass(mut s: Session, seconds: f32) needs { ichor.script.Js, std.sys.Fs } fails { ichor.motion.MotionError } {
+pub fn Session.pass(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.live(seconds)?
     s.hearing.update(s.motion, s.r.camera.eye, s.r.look.wind, seconds, 1000, TRACE_NS)
     s.stale = true
@@ -391,7 +378,7 @@ priv fn Session.fly(mut s: Session, seconds: f32) {
 }
 
 /// Moves the world on by `seconds`, without a picture.
-fn Session.live(mut s: Session, seconds: f32) needs { ichor.script.Js, std.sys.Fs } fails { ichor.motion.MotionError } {
+fn Session.live(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     let plays = s.plays.len() > 0
     if !s.player.on { s.fly(seconds) } else if !plays { s.walk_on(seconds)? }
     s.time += seconds.to_f64()
@@ -556,7 +543,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             let changes: Vec<(str, f32)> = []
             for n in w.named { if n.0 != "look" { changes.push((n.0.clone(), number(n.0, n.1)?)) } }
             if w.text("look") is .Some(look) {
-                for c in look_named(look)? { if !changes.any(|x| x.0 == c.0) { changes.push((c.0.clone(), c.1)) } }
+                for c in look_changes(look)? { if !changes.any(|x| x.0 == c.0) { changes.push((c.0.clone(), c.1)) } }
             }
             for c in changes {
                 if c.0 == "between" { s.need_between(c.1)? }
@@ -627,6 +614,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             }
             if w.text("view") is .Some(v) { s.set_behind(v == "behind")? }
             if w.plain.len() > 0 || w.text("x") is .Some(_) || w.text("z") is .Some(_) {
+                if s.plays.len() > 0 { fail Refused { why: "in a game the rules move the player", valid: ["press", "replay"], example: "press w seconds=1" } }
                 if w.text("x") is .None || w.text("z") is .None { fail Refused { why: "walk to needs x= and z=, the place to walk to", example: "walk to x=-14 z=12" } }
                 let to = math.Vec3.new(w.number("x", 0.0)?, 0.0, w.number("z", 0.0)?)
                 s.walk_to(to.x, to.z, w.number("run", 0.0)? != 0.0)?
@@ -762,7 +750,10 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         "run" => s.run_script(w, mut j)?
         "save" => s.save(w.text("file") ?? "", mut j)?
         "load" => s.load(w.text("file") ?? "", mut j)?
-        "restart" => s.restart(mut j)?
+        "restart" => if s.plays.len() > 0 {
+            s.begin_again()?
+            s.put_state(mut j)
+        } else { s.restart(mut j)? }
         "play" => {
             s.playing = true
             s.chosen = .Some(true)

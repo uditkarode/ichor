@@ -6,7 +6,7 @@ const ROUNDS: u64 = 40
 const STEP: u64 = 800
 
 /// Renders the sound of the next seconds.
-fn Session.listen(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.script.Js, std.sys.Fs } fails { Refused, ichor.motion.MotionError, std.sys.IoError } {
+fn Session.listen(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
     let steps = std.num.max(s.frames_in(w.number("seconds", 2.0)?)?, 1)
     let count = w.count("count", 8, 1000)?
     let path = w.text("out") ?? "out/sound.wav"

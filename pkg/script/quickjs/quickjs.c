@@ -565,6 +565,8 @@ enum {
 /* must be large enough to have a negligible runtime cost and small
    enough to call the interrupt callback often. */
 #define JS_INTERRUPT_COUNTER_INIT 10000
+/* A change of ichor: what a new object counts for in that. */
+#define OBJECT_COST 8
 
 struct JSContext {
     JSGCObjectHeader header; /* must come first */
@@ -6481,6 +6483,7 @@ static JSValue JS_NewObjectFromShape(JSContext *ctx, JSShape *sh, JSClassID clas
     JSObject *p;
     int i;
 
+    ctx->interrupt_counter -= OBJECT_COST;
     js_trigger_gc(ctx->rt, sizeof(JSObject) + sizeof(JSProperty) * sh->prop_size);
     p = js_malloc(ctx, sizeof(JSObject));
     if (unlikely(!p))
@@ -9100,6 +9103,14 @@ static inline __exception int js_poll_interrupts(JSContext *ctx)
     } else {
         return 0;
     }
+}
+
+/* A change of ichor: a jump back counts for the code of the loop, so that the counter goes down with the work. */
+static inline __exception int js_poll_jump(JSContext *ctx, int32_t diff)
+{
+    if (diff < 0)
+        ctx->interrupt_counter += diff / 32;
+    return js_poll_interrupts(ctx);
 }
 
 /* return -1 (exception) or true/false */
@@ -18461,6 +18472,7 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
     JSStackFrame sf_s, *sf = &sf_s;
     uint8_t *pc;
     int opcode, arg_allocated_size, i;
+    int32_t diff;
     JSValue *local_buf, *stack_buf, *var_buf, *arg_buf, *sp, ret_val, *pval;
     JSVarRef **var_refs;
     size_t alloca_size;
@@ -19568,18 +19580,21 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
             BREAK;
 
         CASE(OP_goto):
-            pc += (int32_t)get_u32(pc);
-            if (unlikely(js_poll_interrupts(ctx)))
+            diff = (int32_t)get_u32(pc);
+            pc += diff;
+            if (unlikely(js_poll_jump(ctx, diff)))
                 goto exception;
             BREAK;
         CASE(OP_goto16):
-            pc += (int16_t)get_u16(pc);
-            if (unlikely(js_poll_interrupts(ctx)))
+            diff = (int16_t)get_u16(pc);
+            pc += diff;
+            if (unlikely(js_poll_jump(ctx, diff)))
                 goto exception;
             BREAK;
         CASE(OP_goto8):
-            pc += (int8_t)pc[0];
-            if (unlikely(js_poll_interrupts(ctx)))
+            diff = (int8_t)pc[0];
+            pc += diff;
+            if (unlikely(js_poll_jump(ctx, diff)))
                 goto exception;
             BREAK;
         CASE(OP_if_true):
@@ -19595,10 +19610,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     res = JS_ToBoolFree(ctx, op1);
                 }
                 sp--;
-                if (res) {
-                    pc += (int32_t)get_u32(pc - 4) - 4;
-                }
-                if (unlikely(js_poll_interrupts(ctx)))
+                diff = res ? (int32_t)get_u32(pc - 4) - 4 : 0;
+                pc += diff;
+                if (unlikely(js_poll_jump(ctx, diff)))
                     goto exception;
             }
             BREAK;
@@ -19615,10 +19629,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     res = JS_ToBoolFree(ctx, op1);
                 }
                 sp--;
-                if (!res) {
-                    pc += (int32_t)get_u32(pc - 4) - 4;
-                }
-                if (unlikely(js_poll_interrupts(ctx)))
+                diff = !res ? (int32_t)get_u32(pc - 4) - 4 : 0;
+                pc += diff;
+                if (unlikely(js_poll_jump(ctx, diff)))
                     goto exception;
             }
             BREAK;
@@ -19635,10 +19648,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     res = JS_ToBoolFree(ctx, op1);
                 }
                 sp--;
-                if (res) {
-                    pc += (int8_t)pc[-1] - 1;
-                }
-                if (unlikely(js_poll_interrupts(ctx)))
+                diff = res ? (int8_t)pc[-1] - 1 : 0;
+                pc += diff;
+                if (unlikely(js_poll_jump(ctx, diff)))
                     goto exception;
             }
             BREAK;
@@ -19655,10 +19667,9 @@ static JSValue JS_CallInternal(JSContext *caller_ctx, JSValueConst func_obj,
                     res = JS_ToBoolFree(ctx, op1);
                 }
                 sp--;
-                if (!res) {
-                    pc += (int8_t)pc[-1] - 1;
-                }
-                if (unlikely(js_poll_interrupts(ctx)))
+                diff = !res ? (int8_t)pc[-1] - 1 : 0;
+                pc += diff;
+                if (unlikely(js_poll_jump(ctx, diff)))
                     goto exception;
             }
             BREAK;

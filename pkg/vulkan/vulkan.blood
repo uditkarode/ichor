@@ -190,6 +190,16 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
 
     fn new_hole_map(dev: ichor.gpu.Device, parts: ichor.gpu.Buffer, split: [(u32, u32)], triangles: [u32]) -> ichor.gpu.HoleMap fails { ichor.gpu.GpuError } { ichor.gpu.HoleMap { raw: record(load<State>(dev.raw).new_micromap(parts, split, triangles)?) } }
 
+    fn free_hole_map(dev: ichor.gpu.Device, map: ichor.gpu.HoleMap) {
+        if map.raw == 0 { return }
+        let s: State = load(dev.raw)
+        let d = s.desk()
+        s.flush(mut d)
+        let _ = Call.c1(s.calls.wait_idle, s.device)
+        s.drop_micromap(load(map.raw))
+        Sys.free(map.raw)
+    }
+
     fn build_meshes(dev: ichor.gpu.Device, geometries: [ichor.gpu.TriangleGeometry], parts: [u32]) -> Vec<ichor.gpu.Accel> fails { ichor.gpu.GpuError } {
         let s: State = load(dev.raw)
         let d = s.desk()
@@ -232,25 +242,43 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         [ichor.gpu.Accel { raw: record(t), handle: t.address } for t in small]
     }
 
-    fn new_bending_mesh(dev: ichor.gpu.Device, geometries: [ichor.gpu.TriangleGeometry]) -> ichor.gpu.Accel fails { ichor.gpu.GpuError } {
+    fn new_bending_meshes(dev: ichor.gpu.Device, geometries: [ichor.gpu.TriangleGeometry], parts: [u32]) -> Vec<ichor.gpu.Accel> fails { ichor.gpu.GpuError } {
         let s: State = load(dev.raw)
-        // What says how it is built stays, for `bend_meshes`.
-        let bytes = geometries.len() * PLAN_BYTES + PLAN_BYTES
-        let kept = Desk { at: Sys.allocate(1, bytes), size: bytes }
-        let p = s.plan_mesh(mut kept, MAY_CHANGE | FAST_TRACE, geometries, 0)
+        let plans: Vec<Plan> = []
+        let trees: Vec<Tree> = []
+        let largest: u64 = 0
+        let first: u64 = 0
+        for n in parts {
+            // What says how it is built stays, for `bend_meshes`.
+            let bytes = n.to_u64() * PLAN_BYTES + PLAN_BYTES
+            let kept = Desk { at: Sys.allocate(1, bytes), size: bytes }
+            let plan = kept.at
+            let p = s.plan_mesh(mut kept, MAY_CHANGE | FAST_TRACE, geometries[first..first + n.to_u64()], 0)
+            let d = s.desk()
+            let t = s.new_tree(mut d, MESH, p.sizes.structure)?
+            let scratch = s.buffer(mut d, p.sizes.refit + SCRATCH_ALIGN, [IN_CARD, 0], BUFFER_USES)?
+            t.scratch = aligned(scratch.address)
+            t.count = n
+            t.geometries = load<AccelBuild>(p.build).geometries
+            t.ranges = p.ranges
+            t.holds = [record(scratch), 0, 0]
+            t.plan = plan
+            largest = std.num.max(largest, p.sizes.scratch)
+            plans.push(p)
+            trees.push(t)
+            first += n.to_u64()
+        }
         let d = s.desk()
-        let t = s.new_tree(mut d, MESH, p.sizes.structure)?
-        let scratch = s.buffer(mut d, p.sizes.refit + SCRATCH_ALIGN, [IN_CARD, 0], BUFFER_USES)?
-        t.scratch = aligned(scratch.address)
-        t.count = geometries.len().to_u32()
-        t.geometries = load<AccelBuild>(p.build).geometries
-        t.ranges = p.ranges
-        let room = s.buffer(mut d, p.sizes.scratch + SCRATCH_ALIGN, [IN_CARD, 0], BUFFER_USES)?
-        let commands = s.uploads(mut d)
-        s.build(mut d, commands, p, t, aligned(room.address))
+        let room = s.buffer(mut d, largest + SCRATCH_ALIGN, [IN_CARD, 0], BUFFER_USES)?
+        for i in 0..trees.len() {
+            d = s.desk()
+            let commands = s.uploads(mut d)
+            s.build(mut d, commands, plans[i], trees[i], aligned(room.address))
+        }
+        d = s.desk()
         s.flush(mut d)
         s.drop_buffer(room)
-        ichor.gpu.Accel { raw: record(t), handle: t.address, room: p.sizes.scratch + SCRATCH_ALIGN }
+        [ichor.gpu.Accel { raw: record(trees[i]), handle: trees[i].address, room: plans[i].sizes.scratch + SCRATCH_ALIGN } for i in 0..trees.len()]
     }
 
     fn bend_meshes(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], fresh: u64, room: ichor.gpu.Buffer, timer: u64) {
@@ -292,7 +320,18 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         t.rows = rows.address
         t.meshes = addresses.address
         t.pipeline = pipeline
+        t.holds = [record(rows), record(addresses), record(scratch)]
         ichor.gpu.Accel { raw: record(t), handle: t.address }
+    }
+
+    fn free_accel(dev: ichor.gpu.Device, a: ichor.gpu.Accel) {
+        if a.raw == 0 { return }
+        let s: State = load(dev.raw)
+        let d = s.desk()
+        s.flush(mut d)
+        let _ = Call.c1(s.calls.wait_idle, s.device)
+        s.drop_tree(load(a.raw))
+        Sys.free(a.raw)
     }
 
     fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel, fit: bool, timer: u64) {

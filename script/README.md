@@ -9,6 +9,7 @@ A game is a folder of TypeScript files. This folder has what runs them.
 - `fonts/` has the letters of screens, with their licenses. `tools/fonts.py` makes them, and `runtime/metrics.ts`, which has their widths.
 - `tests/` tests the runtime. `blood test pkg/script` runs it.
 - `bases/` has the scenes that places can be built on, with their named areas and surfaces.
+- `runtime/level.ts` works out a place: `areas.ts` its areas, walls, doorways and spots, `fill.ts` where each thing goes, `ground.ts` what stays open to walk on, `questions.ts` what tests and rules ask about it, and `plan.ts` the plan of it as shapes and as text. `tests/boxes.ts` stands in for the engine in the tests of these.
 - `runtime/host.ts` has the questions that the scripts can ask the engine, and `runtime/handover.ts` what they hand over when a place is loaded. The engine's side of both is in `app/game`.
 
 ## How a game is loaded
@@ -20,6 +21,27 @@ A game is a folder of TypeScript files. This folder has what runs them.
 5. From then on the engine calls a tick for each frame, or a test calls ticks by itself.
 
 The same scripts run with and without a picture. A test has no renderer, and the host drops what is only for eyes and ears.
+
+## Kernels
+
+A game can have Rust files in `kernels/` for work on many numbers. `ichor help kernels` tells how to write one, and `games/moths` is a game with one.
+
+1. `runtime/rust.ts` reads the Rust files. It finds the functions with `#[kernel]` and the structs with `#[state]`, and refuses types that can't go between Rust and a rule. It writes `out/kernels.d.ts` with their types for TypeScript, and copies of the files in `out/kernels/` with the code around each kernel behind the last line, so all lines keep their numbers.
+2. `pkg/game/kernels.blood` calls `rustc` for `wasm32-unknown-unknown`, and `clippy-driver` when it is there. A game whose files are the same as last time needs neither. `kernels/ichor.rs` is the crate that kernels use. It is compiled into `build/kernels` once for each version of Rust.
+3. `runtime/kernels.ts` turns what a rule gives into bytes, and the bytes that come back into values. The order of the bytes is that of `Data` in `kernels/ichor.rs`.
+4. `pkg/script/kernels.blood` runs the WebAssembly in wasm3, inside the engine. Each call begins with the same memory and ends after a fixed number of steps, so it gives the same bytes on every system.
+
+A `#[state]` struct is bytes for the scripts, with a text of all its fields and how it was made. `saved` in `runtime/kernels.ts` puts it into plain data, and `revived` takes it out again. Everything that writes the state of a world into a file has to use them. `JSON.stringify` alone gives a few words such as "moths.Swarm, 469 KB".
+
+`runtime/cost.ts` counts the work of each rule. A rule that takes more than 2 ms in each tick of a test is a failure, which points to kernels. It counts steps of the scripts, so it is the same in every run.
+
+## Figures from other models
+
+`ichor add character from=FILE game=GAME` makes a figure out of a model of a person: glTF, GLB, VRM, FBX, OBJ or USD, a folder or a zip. `tools/add_character.py` does the work, which takes a few seconds, and `uv` has to be there for it.
+
+- With bones it finds out which is which, by their names or by where they are. The skin keeps its weights, and bones that people of the library lack go with their nearest one. Without bones it finds the joints from the shape, which has to stand upright, best in a T-pose or an A-pose.
+- The figure keeps its own lengths. `skins[0].extras` in its glTF file says how the places in a clip become those of the figure, and `Clip.at` in `pkg/scene/bones.blood` applies that.
+- It is in `GAME/assets/figures/NAME`, with `recipe.json`, which says where it came from and what was guessed. `GAME/out/NAME.png` shows it in poses. Look at that before you use it.
 
 ## Rules for the runtime
 

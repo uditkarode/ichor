@@ -174,7 +174,7 @@ pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool
         let _ = std.sys.Poll.wait(mut poller, mut events, wait)?
         if events.any(|e| e.token == PARENT) && std.sys.Stdio.read_in(mut std.bytes.Bytes.new())? == 0 { s.quit = true }
         if events.any(|e| e.token == CALLER) && listener is .Some(l) && claimed is .Some(c) {
-            try { answer(mut s, l, path, c, mut listens)? } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("a caller left before its answer: $kind") }
+            try { answer(mut s, l, path, c, mut listens)? } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("a caller left before its answer: $kind"), _ => ? }
         }
         let now = std.perf.now_ns()
         if now - last < shortest { continue }
@@ -227,7 +227,7 @@ priv fn give_up(path: str, claimed: std.os.Fd) needs { std.sys.Fs } fails { std.
     std.sys.Fs.lock(claimed, .Unlock)?
 }
 
-priv fn answer(mut s: Session, listener: std.os.Fd, path: str, claimed: std.os.Fd, mut listens: bool) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Poll } fails { std.sys.IoError } {
+priv fn answer(mut s: Session, listener: std.os.Fd, path: str, claimed: std.os.Fd, mut listens: bool) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Poll } fails { std.sys.IoError, ichor.gpu.GpuError } {
     let fd = std.sys.Unix.accept(listener)?
     defer std.sys.Fs.close_quiet(move fd)
     let .Some(line) = read_line(fd)? else { return }

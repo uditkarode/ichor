@@ -37,6 +37,8 @@ test "models of the library are as large as they say" {
             let most_out = m.size.scale(OUTSIDE).max(math.Vec3.splat(NEARLY)).max(math.Vec3.new(handles, 0.0, handles))
             let most_within = m.size.scale(INSIDE).max(math.Vec3.splat(NEARLY))
             if out.max(most_out) != most_out || within.max(most_within) != most_within { wrong.push("${m.name} goes from ${low.x} ${low.y} ${low.z} to ${high.x} ${high.y} ${high.z}") }
+            // Things fit below a table and between the boards of a shelf.
+            if ["table", "bookcase", "shelf", "chair", "ladder"].any(|x| x == m.name) && m.solids.len() < 4 { wrong.push("${m.name} is solid") }
             if triangles > HEAVIEST { wrong.push("${m.name} has $triangles triangles") }
         }
         assert std.text.join(wrong, "\n") == ""
@@ -69,7 +71,7 @@ test "rooms can be made of a material of the game" {
         }
         let wall = Slab { block: Piece { at: [0.0, 1.0, 0.0], half: [2.0, 1.0, 0.1], turn: 0.0 }, material: "moss" }
         let moss = Surface { name: "moss", of: .None, pictures: .Some("moss"), wide: .Some(2.0), color: .Some("#607050"), rough: .Some(0.9), metal: .None, glow: .None, like: .Some("stone") }
-        let s = scene_of(Base { scene: .None, start: [0.0, 0.0, 0.0], cuts: [], boxes: [wall], lamps: [], materials: [moss] }, Folders { engine: "engine", game: "game" })?
+        let s = scene_of(Base { scene: .None, start: [0.0, 0.0, 0.0], cuts: [], doorways: [], boxes: [wall], lamps: [], materials: [moss] }, Folders { engine: "engine", game: "game" })?
         assert s.textures.any(|t| t.path == "game/assets/moss/color.jpg" && t.srgb)
     }
 }

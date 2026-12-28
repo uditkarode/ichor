@@ -32,6 +32,9 @@ const USAGE: str = """
         library, and among those that Poly Haven gives away, which it fetches with curl. Where nothing fits it writes a box
         with a label. picture= saves how it looks from all sides. Several names with commas between show models side by side.
         ichor help models and ichor help materials list what is there without that.
+    ichor add character from=FILE_OR_FOLDER_OR_ZIP game=FOLDER [name=NAME] [height=METERS] [moves=man|woman]
+        Makes a figure for a game out of a model of a person: glTF, GLB, VRM, FBX, OBJ or USD, with or without bones. All
+        clips of the library then fit it. The answer tells what was guessed, and has a picture of the figure in poses.
     ichor do [name=main] COMMAND ...
         Sends a command to either and prints the answer, one line of JSON. Begin with: ichor do help
     ichor mcp [name=main] [folder=.] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf]
