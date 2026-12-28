@@ -298,7 +298,7 @@ class Creature:
             for role, c in names:
                 if role == wanted:
                     looks += [(c.name, c.world[k]) for k in sorted({0, len(c.world) // 3, len(c.world) * 2 // 3})]
-        self.pairs, self.ref = [], None
+        self.pairs, self.ref, risen = [], None, 0.0
         up = lambda world: np.ptp(self.skin(world)[:, 1])
         for name, world in looks[:12]:
             pos = self.skin(world)
@@ -309,7 +309,12 @@ class Creature:
                     continue
             at = np.array([(world[n] @ self.back[n] @ self.every[n])[:3, 3] for n in self.tree.nodes])
             pairs = feet_in(pos, self.body.tris, self.main, self.tree, at, legs)
-            if self.ref is None or closer(pairs, self.pairs, legs):
+            # Among poses with as many feet, one that stands on all of them comes before one that rears up.
+            rises = max((foot[1][1] for pair in pairs for foot in pair), default=0.0) - pos[:, 1].min()
+            rises /= max(np.ptp(pos[:, 1]), 1e-9)
+            lower = len(pairs) == len(self.pairs) and rises < risen - 0.04
+            if self.ref is None or closer(pairs, self.pairs, legs) or lower:
+                risen = rises
                 self.pairs, self.ref, self.pos, self.seen = pairs, world, pos, name
         self.at = np.array([(self.ref[n] @ self.back[n] @ self.every[n])[:3, 3] for n in self.tree.nodes])
 
