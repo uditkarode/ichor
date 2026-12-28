@@ -76,10 +76,11 @@ pub struct Interface {
 /// In the order of the numbers in script/runtime/metrics.ts.
 priv const FONTS: [str; 6] = ["sans", "sans_bold", "serif", "serif_bold", "mono", "mono_bold"]
 
-/// Reads the fonts from their folder. Pictures are numbered in their order here.
-pub fn Interface.new(fonts: str, pictures: [image.Image]) -> Interface needs { std.sys.Fs } fails { BadFont, std.sys.IoError } {
+/// Reads the fonts from their folder, and those in `more`, which are numbered after them. Pictures are numbered in their order here.
+pub fn Interface.new(fonts: str, pictures: [image.Image], more: [str] = []) -> Interface needs { std.sys.Fs } fails { BadFont, std.sys.IoError } {
     let all: Vec<Font> = []
     for name in FONTS { all.push(Font.new(std.sys.Fs.read(std.path.join(fonts, "$name.ttf"))?)?) }
+    for path in more { all.push(Font.new(std.sys.Fs.read(path)?)?) }
     Interface { fonts: move all, pictures: [picture_of(p) for p in pictures], letters: Map.new(), covers: [] }
 }
 
@@ -254,11 +255,12 @@ pub fn Interface.read(mut i: Interface, list: [f64]) -> Drawing fails { BadList 
                     tiles.add(shapes, shapes.len().to_u32() - 1, groups.len() > 0)
                 }
             }
-            3 => {
+            // A tinted picture has the numbers of a picture, and a color.
+            3 | 9 => {
                 let data = r.whole(list)?
                 if data.to_u64() >= i.pictures.len() { fail BadList { why: "there is no picture $data" } }
                 let (x, y, w, h) = (r.near(list)?, r.near(list)?, r.near(list)?, r.near(list)?)
-                shapes.push(Shape { kind: .Picture, x0: x, y0: y, x1: x + w, y1: y + h, radius: r.near(list)?, edge: r.near(list)?, clip, color: 0, edge_color: 0, data, across: 0 })
+                shapes.push(Shape { kind: .Picture, x0: x, y0: y, x1: x + w, y1: y + h, radius: r.near(list)?, edge: r.near(list)?, clip, color: if kind == 9 { r.whole(list)? } else { 0 }, edge_color: 0, data, across: 0 })
                 tiles.add(shapes, n, groups.len() > 0)
             }
             4 => {

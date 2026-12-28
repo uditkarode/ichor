@@ -25,9 +25,15 @@ import { GESTURES, handle, handOn, layDown, middleOf, pointOf, SEAT, startAct, t
 import type { ActState } from "./moves.js"
 import { moveOn, resting } from "./people.js"
 import type { TaskState } from "./people.js"
+import { AUTO, checkSlot, list, read, write } from "./saves.js"
+import type { Kept } from "./saves.js"
+import { settings } from "./settings.js"
 import { Story, short } from "./story.js"
 import { nearest, Refusal, unknown } from "./refusal.js"
 import { CLEAR, FAINT, SOUNDS } from "./sounds.js"
+import { MENUS } from "./menu.js"
+import type { Menu } from "./menu.js"
+import type { Held as UiHeld } from "./ui.js"
 import { headingTo, wrapped, add, ahead, byHeading, byTilt, clamp, degrees, distance, dot, flat, headingOf, RADIANS, scale, sub, times, turned, unit } from "./vec.js"
 
 export interface ThingState {
@@ -110,10 +116,12 @@ export interface WorldState {
   /** Who touches whom, and who is in which area, so that rules hear of the beginning. */
   touching: string[]
   inside: Record<string, string>
-  /** Which button has the focus, and how far lists are scrolled. */
-  screens: { focus: string | null; scroll: { readonly [path: string]: number }; paused: boolean }
-  /** What the program has to do next: another place, or the same one from the start. */
-  next: { place: string; at?: string } | null
+  /** What has the focus and so on, whether a screen lets the world stand still, and where the player is in the pause screen. */
+  screens: ScreensState
+  /** What a rule changed about the look of the place, all in one. */
+  look?: Readonly<Record<string, unknown>> | null
+  /** What the program has to do next: another place, the same one from the start, or the saved game of another place, as its text. */
+  next: { place: string; at?: string; saved?: string } | null
   /** What came along from another place. */
   arrival: Arrival | null
   camera: CameraState
@@ -123,6 +131,16 @@ export interface WorldState {
   cutscene: CutsceneState | null
   talk: TalkState | null
 }
+export interface ScreensState extends UiHeld {
+  paused: boolean
+  /** The part of the pause screen that is open, whether it was opened from the first one, and the page of the settings. */
+  menu: Menu | null
+  within: boolean
+  page: string
+  /** The action that the next key is for. */
+  asks: string | null
+}
+export const NO_SCREENS: ScreensState = { focus: null, scroll: {}, paused: false, menu: null, within: false, page: "sound", asks: null }
 /** The shared state and the things of the player as they were on the way in, and the spot that they come in at. */
 export interface Arrival { shared: Record<string, Data>; items: ThingState[]; at: string | null }
 
@@ -151,6 +169,11 @@ export interface Input {
   wheel?: number
   /** Ends a cutscene, or a line of a dialogue. */
   skip?: boolean
+  /** A control that a bot gives another value, by its name, and slots that it drags something between. */
+  set?: readonly [name: string, value: number | boolean | string]
+  drag?: readonly [from: string, to: string]
+  /** Whether the escape key went down. */
+  escape?: boolean
 }
 export const REST: Input = { dt: 1 / 60, yaw: 0, pitch: 0, ahead: 0, side: 0, run: false, sneak: false, jump: false, use: false, throw: false, keys: [] }
 
@@ -184,6 +207,12 @@ export class World {
   readonly def: PlaceDef
   readonly map: Level
   s: WorldState
+  /** What rules and screens asked for in this tick, which happens at its end, and a word for the player. */
+  wants: { save: string | null; still: boolean; load: string | null | undefined; quit: boolean; word: string | null } = { save: null, still: false, load: undefined, quit: false, word: null }
+  /** Goes on from a saved game of this place, in a test. For whoever plays, the engine begins the place with it. */
+  bringBack: ((text: string) => void) | null = null
+  /** What `write` keeps beside the state. */
+  keeps: (() => Omit<Kept, "state">) | null = null
   /** Of the tick that runs, for bots and pictures. */
   problems: Problem[] = []
   /** Names of the rules that ran. */
@@ -205,7 +234,7 @@ export class World {
   private eyed = true
   private faces = new Map<string, any>()
   private numbers = new Map<string, number>()
-  private heard: { name: string; at: V3; level: number; by: string | null }[] = []
+  heard: { name: string; at: V3; level: number; by: string | null }[] = []
   private depth = 0
   /** Whether the engine still has to hear of an effect that began or ended. */
   private news = false
@@ -504,7 +533,16 @@ export class World {
       cutscene: () => w.s.cutscene?.name ?? null,
       dialogue: () => dialogueFace(w),
       lines: () => [w.s.player, ...w.s.people].filter(p => p.saying).map(p => ({ who: w.labelOf(p), text: p.saying!.text })),
+      saves: () => list(w.files),
+      settings: () => settings().face,
+      texts: () => w.files.texts.get(settings().face.language)?.all ?? {},
+      menu: () => w.s.screens.menu,
     }, {
+      save: (_, slot: string = AUTO) => { checkSlot(slot); w.askSave(slot) },
+      load: (_, slot: string | null = null) => { w.wants.load = slot },
+      openMenu: (_, which: Menu = "pause") => { if (!MENUS.includes(which)) throw unknown("part of the menu", which, MENUS); w.openMenu(which) },
+      closeMenu: () => w.closeMenu(),
+      quit: () => { w.wants.quit = true },
       thing: (_, name: string) => w.faceOf(name),
       all: (_, kind: string) => [...w.s.things.filter(t => t.kind === kind && !t.gone), ...w.s.people.filter(p => p.kind === kind)].map(x => w.faceOf(x.name)),
       isIn: (_, what, area: string) => w.map.isIn(what[STATE].at, area),
@@ -521,7 +559,11 @@ export class World {
       speed: (_, times: number, how?: { seconds?: number }) => setPace(w, times, how),
       play: (_, name: string) => playCutscene(w, name),
       talk: (_, name: string) => talk(w, name),
-      look: (_, look) => host.look(typeof look === "string" ? { from: look } : look),
+      look: (_, look) => {
+        const now = typeof look === "string" ? { from: look } : look, old = w.s.look ?? {}
+        w.s.look = now.from ? now : { ...old, ...now, ...(now.sun ? { sun: { ...(old["sun"] as object | undefined), ...now.sun } } : {}) }
+        host.look(now)
+      },
       log: (_, ...what: unknown[]) => w.log(what.map(inWords).join(" ")),
     }))
   }
@@ -834,7 +876,11 @@ export class World {
   }
   /** Whether something is still on the way to its pose. */
   turns(): boolean { return this.s.things.some(t => !t.gone && t.pose.now.some((x, i) => x !== t.pose.to[i])) }
-  labelOf(x: ThingState | PersonState): string { return x === this.s.player ? this.files.game.player?.label ?? "You" : (this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind))?.label ?? words(x.kind) }
+  labelOf(x: ThingState | PersonState): string {
+    if (x === this.s.player) return this.files.game.player?.label ?? "You"
+    const label = (this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind))?.label
+    return (typeof label === "function" ? this.call(`${x.kind}.label`, label, {}) as string | undefined : label) ?? words(x.kind)
+  }
   /** What using something does now, in words, or null while it has no use. */
   hint(x: ThingState | PersonState): string | null {
     const def = this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind)!
@@ -952,7 +998,7 @@ export class World {
 
   /** Begins the place anew when a rule asked for that. */
   restarts(): boolean {
-    if (this.s.next?.place !== this.s.place) return false
+    if (this.s.next?.place !== this.s.place || this.s.next.saved !== undefined) return false
     this.s = this.fresh()
     this.name()
     this.heard = []
@@ -960,6 +1006,48 @@ export class World {
     this.begin()
     this.show()
     return true
+  }
+
+  // --- Saved games and the pause screen
+
+  openMenu(which: Menu): void { const { screens } = this.s; this.s.screens = { ...screens, menu: which, within: screens.menu !== null, asks: null, focus: null, scroll: {} } }
+  closeMenu(): void { this.s.screens = { ...this.s.screens, menu: null, within: false, asks: null, focus: null, scroll: {} } }
+  /** From a part of the pause screen to its first one, or back to the game. */
+  back(): void {
+    if (!this.s.screens.within) return this.closeMenu()
+    this.openMenu("pause")
+    this.s.screens = { ...this.s.screens, within: false }
+  }
+  /** Saves at the end of the tick. While the world stands still nobody is held up by a save that keeps all to the last bit. */
+  askSave(slot: string): void { this.wants.save = slot; this.wants.still = this.s.screens.paused }
+  /** Does what this tick asked for: saves, and loads. Returns whether another moment of this place goes on now. */
+  keep(): boolean {
+    const { save, load } = this.wants
+    this.wants.save = null
+    this.wants.load = undefined
+    try {
+      // A game that is over has nothing to go on with.
+      if (save !== null && this.keeps && this.s.stage === "play") {
+        write(save, this.files.game.title, this.keeps(), { ...this.s, screens: NO_SCREENS })
+        this.tale("saved", `the game is saved as ${save}`)
+      }
+      if (load === undefined) return false
+      const { place, text } = read(load, this.files)
+      if (!this.bringBack || place !== this.s.place) { this.s.next = { place, saved: text }; return false }
+      this.bringBack(text)
+      return true
+    } catch (e) {
+      if (!(e instanceof Refusal)) throw e
+      this.wants.word = e.why.charAt(0).toUpperCase() + e.why.slice(1)
+      this.log(e.why)
+      return false
+    }
+  }
+  /** Takes over another state of the same place. */
+  goOnAs(s: WorldState): void {
+    this.s = s
+    this.name()
+    this.story.clear()
   }
 
   /** One moment of the world. */

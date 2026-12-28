@@ -7,6 +7,7 @@ import type { PlayerDef } from "./defs.js"
 import { host } from "./host.js"
 import type { V3 } from "./host.js"
 import { Refusal, unknown } from "./refusal.js"
+import { settings } from "./settings.js"
 import { headingOf, add, ahead, clamp, distance, flat, headingTo, mix, RADIANS, scale, sub, turned, unit, wrapped } from "./vec.js"
 import type { World } from "./world.js"
 
@@ -219,7 +220,7 @@ export const frontOf = (w: World, c: CameraDef): number => subject(w, c.look).fr
 
 /** Where a ray from the camera through a point of the picture goes, from the first place that is not cut off. */
 function rayThrough(w: World, x: number, y: number): { from: V3; way: V3 } {
-  const { eye, yaw, pitch, fov } = shaken(w, w.s.camera.pose)
+  const { eye, yaw, pitch, fov } = w.s.camera.pose
   const [width, height] = w.size
   const half = Math.tan(fov / 2)
   const [u, v] = [((x / width) * 2 - 1) * half * (width / height), (1 - (y / height) * 2) * half]
@@ -260,7 +261,7 @@ export function pointed(w: World, x: number, y: number): { at: V3 | null; over: 
 }
 /** The point of the picture that shows a place in the world, or null when that is out of view. */
 export function shownAt(w: World, at: V3): [number, number] | null {
-  const { eye, yaw, pitch, fov } = shaken(w, w.s.camera.pose)
+  const { eye, yaw, pitch, fov } = w.s.camera.pose
   const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
   const d = sub(at, eye), z = dot(d, ahead(yaw, pitch)), half = Math.tan(fov / 2), [width, height] = w.size
   if (z < 0.05) return null
@@ -363,7 +364,8 @@ export function direct(w: World, dt: number): void {
   if (zoom !== 1) pose = { ...pose, fov: 2 * Math.atan(Math.tan(pose.fov / 2) / zoom) }
   c.pose = pose
   const directed = w.filming !== null || c.blend !== null || looksOn(w)
-  const seen = shaken(w, pose)
+  // Whoever plays may have turned this off. The pointer goes by the camera at rest, so the world is the same either way.
+  const seen = settings().face.camera_shake ? shaken(w, pose) : pose
   const s = section(w)
   const blur = value(c.blur, c.time)
   const sharp = blur > 0 && c.focus ? distance(pose.eye, w.middle(c.focus)) : (w.filming && pose.sharp) || 0

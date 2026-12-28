@@ -48,8 +48,8 @@ test "a view from outside looks down at the player, cuts the roof off, and has t
             let feet = set.stage.pawn.at
             assert first.directed && first.jumps && (first.pitch + c.1).abs() < 0.02
             // The player is in the middle of the picture, a bit above their feet.
-            let to = feet.add(math.Vec3.new(0.0, 1.2, 0.0)).sub(first.eye).normalized()
-            assert to.dot(way_along(first.yaw, first.pitch)) > 0.995
+            let to = feet.add(math.Vec3.new(0.0, 1.2, 0.0)).sub(first.eye)
+            assert to.scale(1.0 / to.length()).dot(way_along(first.yaw, first.pitch)) > 0.995
             if c.0 == "side" {
                 // The wall toward the camera is cut off before the player, and not behind them.
                 assert first.section.y == 0.0 && first.section.dot(feet) < first.section_from && first.section.dot(first.eye) > first.section_from
@@ -200,8 +200,8 @@ test "a dialogue shows the choices that fit, and does what they do" {
               bot.wait(0.1)
               expect(world.dialogue === null && world.state.said === "bye" && world.state.n === 1, `it is over: $${world.state.n}`)
             """
-        assert looked("view: \"angle\"", [("dialogues/chat.ts", talk), ("tests/chat.ts", a_test(body))])?.contains("\"ok\":true,\"passed\":1")
-        let hidden = looked("view: \"angle\"", [("dialogues/chat.ts", talk), ("tests/chat.ts", a_test("  world.talk(\"chat\")\n  bot.choose(\"I have it.\")"))])?
+        assert looked("view: \"angle\"", [("dialogues/chat.ts", talk.clone()), ("tests/chat.ts", a_test(body))])?.contains("\"ok\":true,\"passed\":1")
+        let hidden = looked("view: \"angle\"", [("dialogues/chat.ts", talk.clone()), ("tests/chat.ts", a_test("  world.talk(\"chat\")\n  bot.choose(\"I have it.\")"))])?
         assert hidden.contains("\"ok\":false") && hidden.contains("\"valid\":[\"Yes.\"]")
         let lost = looked("", [("dialogues/chat.ts", talk.replace("next: \"given\"", "next: \"gone\""))])?
         assert lost.contains("\"ok\":false") && lost.contains("gone") && lost.contains("given")

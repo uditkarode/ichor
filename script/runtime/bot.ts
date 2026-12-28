@@ -5,6 +5,7 @@ import { choices, choose } from "./dialogue.js"
 import { breathe, host } from "./host.js"
 import type { V3 } from "./host.js"
 import { nearest, Refusal } from "./refusal.js"
+import { settings } from "./settings.js"
 import { add, clamp, distance, flat, headingTo, sub, wrapped } from "./vec.js"
 import { inWords, REST } from "./world.js"
 import type { Input, World } from "./world.js"
@@ -28,11 +29,19 @@ const SKIPS = 240
  * the place began anew.
  */
 export function moment(w: World, screens: Screens, i: Input): boolean {
-  if (!w.s.cutscene && !w.s.talk) w.keys(i.keys)
+  screens.pass(i.dt)
+  if (i.escape) screens.escape(w)
+  if (w.s.screens.menu === null && !w.s.cutscene && !w.s.talk) w.keys(i.keys)
   if (i.button !== undefined) screens.click(w, i.button)
+  if (i.set) screens.set(w, ...i.set)
+  if (i.drag) screens.drag(w, ...i.drag)
   if (!w.s.screens.paused && w.s.stage === "play" && !w.s.next) w.step(i)
-  for (let k = 0; k < SKIPS && w.s.cutscene?.skipping && w.s.stage === "play" && !w.s.next; k++) { if (k % 60 === 0) breathe(); w.step({ ...REST, yaw: w.s.player.heading, by_yaw: true }) }
-  const again = w.restarts()
+  for (let k = 0; k < SKIPS && !w.s.screens.paused && w.s.cutscene?.skipping && w.s.stage === "play" && !w.s.next; k++) { if (k % 60 === 0) breathe(); w.step({ ...REST, yaw: w.s.player.heading, by_yaw: true }) }
+  const again = w.keep() || w.restarts()
+  const { word, quit } = w.wants
+  if (word !== null) { screens.note(word); w.wants.word = null }
+  if (quit) { host.quit(); w.wants.quit = false }
+  settings().tell()
   screens.update(w)
   return again
 }
@@ -291,6 +300,7 @@ export class Bot {
   }
   press(key: string, seconds = 0.1): void {
     this.step = `press ${key}`
+    if (key === "escape") { this.tick({ escape: true }); return }
     const named = Object.entries(this.files.game.keys ?? {}).filter(([, k]) => k === key).map(([n]) => n)
     const hold = { w: { ahead: 1 }, s: { ahead: -1 }, a: { side: -1 }, d: { side: 1 }, shift: { run: true }, ctrl: { sneak: true } }[key] ?? {}
     const once = key === "space" ? { jump: true } : key === "e" ? { use: true } : key === "q" ? { throw: true } : {}
@@ -299,9 +309,22 @@ export class Bot {
   }
   click(button: string): void {
     this.step = `click ${button}`
+    this.onScreen({ button })
+  }
+  /** Gives a control on the screen another value. */
+  set(name: string, value: number | boolean | string): void {
+    this.step = `set ${name} to ${JSON.stringify(value)}`
+    this.onScreen({ set: [name, value] })
+  }
+  /** Drags what is in a slot to another one. */
+  drag(from: string, to: string): void {
+    this.step = `drag ${from} to ${to}`
+    this.onScreen({ drag: [from, to] })
+  }
+  private onScreen(what: Partial<Input>): void {
     this.screens.update(this.w)
     this.judge()
-    try { this.tick({ button }) } catch (e) { throw e instanceof Refusal ? new Failed(e.why, { ...(e.more.valid ? { valid: [...e.more.valid] } : {}) }) : e }
+    try { this.tick(what) } catch (e) { throw e instanceof Refusal ? new Failed(e.why, { ...(e.more.valid ? { valid: [...e.more.valid] } : {}) }) : e }
   }
   /** Chooses what the player says in a dialogue. */
   choose(text: string): void {

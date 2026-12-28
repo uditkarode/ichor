@@ -77,9 +77,9 @@ priv fn words_of(d: ichor.interface.Drawing) -> Vec<u32> {
     out
 }
 
-/// Gets ready to show screens with these fonts and pictures, which lists number in this order.
-pub fn Renderer.open_interface(mut r: Renderer, fonts: str, pictures: [image.Image]) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.interface.BadFont, std.sys.IoError } {
-    let maker = ichor.interface.Interface.new(fonts, pictures)?
+/// Gets ready to show screens with these fonts and pictures, and with the fonts of a game in `more`, which lists number in this order.
+pub fn Renderer.open_interface(mut r: Renderer, fonts: str, pictures: [image.Image], more: [str] = []) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.interface.BadFont, std.sys.IoError } {
+    let maker = ichor.interface.Interface.new(fonts, pictures, more)?
     r.land(0)?
     for t in r.store.screens.pictures { ichor.gpu.Gpu.free_texture(r.dev, t) }
     r.store.screens.pictures = []
