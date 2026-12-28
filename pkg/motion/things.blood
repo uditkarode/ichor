@@ -1,0 +1,349 @@
+/// Things that scripts place, beside the loose things of the scene. Each is a body too, so that what is told about bodies is
+/// told about them, and `Motion.thing_of` says which one it is. They have numbers of their own, in the order that they came in.
+namespace ichor.motion
+
+/// What a thing is to others.
+@derive(Copy, Eq) pub enum Mode {
+    /// It is not there.
+    Gone
+    /// It is solid, and only `Motion.put` moves it.
+    Still
+    /// It falls and rolls, and can be pushed.
+    Loose
+    /// It is drawn, but others go through it.
+    Thin
+}
+
+/// The mode with a number as in `host.body` of script/runtime/host.ts.
+pub fn Mode.from_index(i: u64) -> Option<Mode> { match i { 0 => .Some(.Gone), 1 => .Some(.Still), 2 => .Some(.Loose), 3 => .Some(.Thin), _ => .None } }
+
+/// A shape that a thing can have, seen from the place that it is put by.
+pub struct Form {
+    /// The meters of the box around it along x, y and z, and where the middle of that box is.
+    pub size: math.Vec3
+    pub middle: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// Corners for a hull that is closer to it than the box.
+    pub corners: Vec<math.Vec3> = []
+    /// Whether it is a ball.
+    pub round: bool = false
+    /// What it is made of, as given to `Motion.new`.
+    pub kind: u8 = 0
+    /// Its movers in the scene, and where each of them is.
+    pub movers: Vec<(u64, math.Transform)> = []
+}
+
+pub struct Thing {
+    pub name: str
+    /// Its number in the scene, if it is in one.
+    pub object: u32 = 0xffff_ffff
+    /// It has the first of these, until `Motion.set_form` says otherwise.
+    pub forms: Vec<Form>
+    pub mode: Mode = .Still
+    /// Kilograms, or nothing for what things of that size weigh.
+    pub weight: Option<f32> = .None
+    pub at: math.Vec3
+    pub turn: math.Quat = math.Quat { x: 0.0, y: 0.0, z: 0.0, w: 1.0 }
+}
+
+/// The body of a thing in one of its forms. Only that of the form that it has is in the world.
+priv struct Shaped { id: bbox3d.BodyId, shape: bbox3d.ShapeId, parts: Vec<Part>, kind: u8, size: f32, mass: f32, round: bool }
+
+/// What is known about a thing beside its body. `from_` is where `Motion.put` found it, if that moved it a little since the
+/// last step.
+struct Role { mode: Mode, form: u64 = 0, shapes: Vec<Shaped>, from_: Option<bbox3d.WorldTransform> = .None }
+
+/// Where a thing is and how fast.
+@derive(Copy) pub struct Where { pub at: math.Vec3, pub turn: math.Quat, pub speed: math.Vec3 }
+
+/// What a straight way meets first: the share of the way up to there. It is part of a thing, of another loose body, or of the
+/// scenery.
+@derive(Copy) pub struct Struck { pub share: f32, pub at: math.Vec3, pub normal: math.Vec3, pub kind: u8, pub thing: Option<u64>, pub body: Option<u64> }
+
+/// What is in a box: things by their numbers, and whether any of the scenery or of its loose bodies is.
+pub struct Within { pub things: Vec<u64>, pub scenery: bool }
+
+/// What moves less than this in one step sweeps along what is in its way. Farther away it is put.
+priv const SWEEPS: f32 = 0.6
+priv const SWEEPS_TURN: f32 = 0.9
+/// The least that a side of a solid thing has, in meters.
+priv const THINNEST: f32 = 0.01
+priv const SOLID: u64 = SCENERY | LOOSE | PLACED
+
+priv fn body_type_of(mode: Mode) -> bbox3d.BodyType { if mode == .Loose { .Dynamic } else { .Kinematic } }
+priv fn is_solid(mode: Mode) -> bool { mode == .Still || mode == .Loose }
+priv fn filter_as(mode: Mode) -> bbox3d.Filter { bbox3d.Filter { category_bits: if mode == .Loose { LOOSE } else { PLACED } } }
+
+/// Kilograms of a thing of this size. Most are hollow, and made of sheets and boards.
+priv fn usual_weight(size: math.Vec3) -> f32 {
+    let surface = 2.0 * (size.x * size.y + size.y * size.z + size.z * size.x)
+    let volume = std.f32.max(size.x * size.y * size.z, 1.0e-6)
+    std.f32.clamp(SHEET * surface / volume, LIGHT, DENSE) * volume
+}
+
+/// Adds a thing and returns its number.
+pub fn Motion.add_thing(mut m: Motion, t: Thing) -> u64 fails { MotionError } { try { place_thing(mut m, t)? } catch { e => fail told(e) } }
+
+priv fn place_thing(mut m: Motion, t: Thing) -> u64 fails { bbox3d.WorldError } {
+    if t.forms.len() == 0 { fail .InvalidInput }
+    let index = m.bodies.len()
+    let shapes: Vec<Shaped> = []
+    for k in 0..t.forms.len() {
+        let f = t.forms[k]
+        let size = f.size.max(math.Vec3.splat(THINNEST))
+        let id = m.world.create_body(bbox3d.BodyDef {
+            body_type: body_type_of(t.mode), position: pos(t.at), rotation: quat_of(t.turn), is_enabled: k == 0 && is_solid(t.mode), angular_damping: if f.round { 0.1 } else { 0.2 }
+        })?
+        let weight = std.f32.max(t.weight ?? usual_weight(f.size), 0.001)
+        let def: fn(f32, Mode, u8, u64, bool) -> bbox3d.ShapeDef = { density, mode, kind, index, round => bbox3d.ShapeDef {
+            density, filter: filter_as(mode), user_data: index + 1, enable_hit_events: true
+            material: bbox3d.SurfaceMaterial { restitution: if round { 0.35 } else { 0.05 }, rolling_resistance: if round { 0.02 } else { 0.0 }, ..surface(kind) }
+        } }
+        let shape = if f.round {
+            let radius = std.f32.max(size.x, std.f32.max(size.y, size.z)) * 0.5
+            m.world.create_sphere(id, def(weight / (4.1888 * radius * radius * radius), t.mode, f.kind, index, true), bbox3d.Sphere { center: vec3(f.middle), radius })?
+        } else {
+            let points: Vec<bbox3d.Vec3> = [vec3(p) for p in f.corners]
+            let box: Vec<bbox3d.Vec3> = [vec3(f.middle.add(math.Vec3.new(
+                size.x * (if i & 1 == 0 { -0.5 } else { 0.5 }), size.y * (if i & 2 == 0 { -0.5 } else { 0.5 }), size.z * (if i & 4 == 0 { -0.5 } else { 0.5 })
+            ))) for i in 0..8u64]
+            let hull = bbox3d.Hull.from_points(if points.len() > 3 { points } else { box }, HULL_CORNERS) ?? (bbox3d.Hull.from_points(box, HULL_CORNERS) ?? { fail .InvalidInput })
+            m.world.create_hull(id, def(weight / std.f32.max(hull.volume, 1.0e-6), t.mode, f.kind, index, false), hull)?
+        }
+        shapes.push(Shaped { id, shape, parts: [Part { mover: p.0, offset: p.1 } for p in f.movers], kind: f.kind, size: size.length(), mass: weight, round: f.round })
+    }
+    let first = shapes[0]
+    m.bodies.push(Body {
+        name: t.name.clone(), object: t.object, id: first.id, parts: [p for p in first.parts], kind: first.kind, size: first.size, mass: first.mass, round: first.round
+        shown: t.mode != .Gone
+    })
+    m.roles.push(Role { mode: t.mode, shapes: move shapes })
+    m.roles.len() - 1
+}
+
+/// How many things there are.
+pub fn Motion.things(m: Motion) -> u64 { m.roles.len() }
+
+/// The number of the thing that a body is, if it is one.
+pub fn Motion.thing_of(m: Motion, body: u64) -> Option<u64> { if body >= m.first_thing() && body < m.bodies.len() { .Some(body - m.first_thing()) } else { .None } }
+
+priv fn Motion.first_thing(m: Motion) -> u64 { m.bodies.len() - m.roles.len() }
+
+/// The body that a thing has in its present form.
+priv fn Motion.body_with(m: Motion, thing: u64) -> bbox3d.BodyId fails { bbox3d.WorldError } {
+    if thing >= m.roles.len() { fail .InvalidInput }
+    m.bodies[m.first_thing() + thing].id
+}
+
+/// Wakes what touches a body, since it may lose its hold.
+priv fn wake_around(mut m: Motion, id: bbox3d.BodyId) fails { bbox3d.WorldError } {
+    let near: Vec<bbox3d.BodyId> = []
+    for c in m.world.body_contacts(id)? {
+        let a = m.world.shape_body(c.shape_a)?
+        near.push(if a == id { m.world.shape_body(c.shape_b)? } else { a })
+    }
+    for n in near { if m.world.body_type(n)? == .Dynamic { m.world.set_awake(n, true)? } }
+}
+
+/// Puts a thing somewhere at once. A solid one that goes a little way sweeps along the loose things on it in the next step, as
+/// a door does.
+pub fn Motion.put(mut m: Motion, thing: u64, at: math.Vec3, turn: math.Quat) fails { MotionError } { try { move_to(mut m, thing, at, turn)? } catch { e => fail told(e) } }
+
+priv fn move_to(mut m: Motion, thing: u64, at: math.Vec3, turn: math.Quat) fails { bbox3d.WorldError } {
+    let id = m.body_with(thing)?
+    let was = m.world.body_transform(id)?
+    let q = quat_of(turn)
+    let far = math.Vec3.new(was.p.x, was.p.y, was.p.z).distance(at)
+    let turned = 2.0 * std.f32.acos(std.f32.min(was.q.dot(q).abs(), 1.0))
+    if far == 0.0 && was.q == q { return }
+    match m.roles[thing].mode {
+        .Still => {
+            wake_around(mut m, id)?
+            m.roles[thing].from_ = if far > SWEEPS || turned > SWEEPS_TURN { .None } else { .Some(m.roles[thing].from_ ?? was) }
+        }
+        .Loose => {
+            wake_around(mut m, id)?
+            m.world.set_linear_velocity(id, bbox3d.Vec3 {})?
+            m.world.set_angular_velocity(id, bbox3d.Vec3 {})?
+            m.world.set_awake(id, true)?
+        }
+        .Gone | .Thin => {}
+    }
+    m.world.set_transform(id, pos(at), q)?
+}
+
+/// Before a step: things that were put a little way off go there during it.
+priv fn begin_sweeps(mut m: Motion, seconds: f32) fails { bbox3d.WorldError } {
+    for n in 0..m.roles.len() {
+        let .Some(from_) = m.roles[n].from_ else { continue }
+        let id = m.body_with(n)?
+        let to = m.world.body_transform(id)?
+        m.world.set_transform(id, from_.p, from_.q)?
+        m.world.set_target_transform(id, to, seconds, true)?
+        m.roles[n].from_ = .Some(to)
+    }
+}
+
+/// After it they stand right there.
+priv fn end_sweeps(mut m: Motion) fails { bbox3d.WorldError } {
+    for n in 0..m.roles.len() {
+        let .Some(to) = m.roles[n].from_ else { continue }
+        let id = m.body_with(n)?
+        m.world.set_linear_velocity(id, bbox3d.Vec3 {})?
+        m.world.set_angular_velocity(id, bbox3d.Vec3 {})?
+        m.world.set_transform(id, to.p, to.q)?
+        m.roles[n].from_ = .None
+    }
+}
+
+/// Changes what a thing is to others.
+pub fn Motion.set_mode(mut m: Motion, thing: u64, mode: Mode) fails { MotionError } { try { become(mut m, thing, mode)? } catch { e => fail told(e) } }
+
+priv fn become(mut m: Motion, thing: u64, mode: Mode) fails { bbox3d.WorldError } {
+    let id = m.body_with(thing)?
+    if m.roles[thing].mode == mode { return }
+    m.roles[thing].mode = mode
+    m.roles[thing].from_ = .None
+    m.bodies[m.first_thing() + thing].shown = mode != .Gone
+    // What touched it wakes up.
+    m.world.disable_body(id)?
+    if !is_solid(mode) { return }
+    for s in m.roles[thing].shapes {
+        m.world.set_filter(s.shape, filter_as(mode), false)?
+        m.world.set_body_type(s.id, body_type_of(mode))?
+    }
+    m.world.enable_body(id)?
+    m.world.set_linear_velocity(id, bbox3d.Vec3 {})?
+    m.world.set_angular_velocity(id, bbox3d.Vec3 {})?
+}
+
+pub fn Motion.mode(m: Motion, thing: u64) -> Mode { m.roles[thing].mode }
+
+/// Gives a thing another one of its forms, where it is and as fast as it is.
+pub fn Motion.set_form(mut m: Motion, thing: u64, form: u64) fails { MotionError } { try { reshape(mut m, thing, form)? } catch { e => fail told(e) } }
+
+priv fn reshape(mut m: Motion, thing: u64, form: u64) fails { bbox3d.WorldError } {
+    let id = m.body_with(thing)?
+    if form >= m.roles[thing].shapes.len() { fail .InvalidInput }
+    if m.roles[thing].form == form { return }
+    let at = m.world.body_transform(id)?
+    let (speed, spin) = (m.world.body_linear_velocity(id)?, m.world.body_angular_velocity(id)?)
+    m.world.disable_body(id)?
+    let b = m.first_thing() + thing
+    m.roles[thing].form = form
+    m.wear(thing)
+    let new = m.bodies[b].id
+    m.world.set_transform(new, at.p, at.q)?
+    if !is_solid(m.roles[thing].mode) { return }
+    m.world.enable_body(new)?
+    if m.roles[thing].mode != .Loose { return }
+    m.world.set_linear_velocity(new, speed)?
+    m.world.set_angular_velocity(new, spin)?
+}
+
+/// Makes the body of a thing that of its present form.
+priv fn Motion.wear(mut m: Motion, thing: u64) {
+    let b = m.first_thing() + thing
+    let s = m.roles[thing].shapes[m.roles[thing].form]
+    m.bodies[b].id = s.id
+    m.bodies[b].parts = [p for p in s.parts]
+    m.bodies[b].kind = s.kind
+    m.bodies[b].size = s.size
+    m.bodies[b].mass = s.mass
+    m.bodies[b].round = s.round
+}
+
+pub fn Motion.form(m: Motion, thing: u64) -> u64 { m.roles[thing].form }
+
+pub fn Motion.where_is(m: Motion, thing: u64) -> Where fails { MotionError } {
+    try {
+        let id = m.body_with(thing)?
+        let t = m.world.body_transform(id)?
+        let v = if m.roles[thing].mode == .Loose { m.world.body_linear_velocity(id)? } else { bbox3d.Vec3 {} }
+        Where { at: math.Vec3.new(t.p.x, t.p.y, t.p.z), turn: math.Quat.from_xyzw(t.q.v.x, t.q.v.y, t.q.v.z, t.q.s), speed: from3(v) }
+    } catch { e => fail told(e) }
+}
+
+/// Changes the speed of a loose thing at once. Others stay where they are.
+pub fn Motion.push_thing(mut m: Motion, thing: u64, velocity: math.Vec3) fails { MotionError } {
+    if thing >= m.roles.len() { fail told(.InvalidInput) }
+    let _ = m.push(m.first_thing() + thing, velocity)?
+}
+
+/// The first solid thing on the straight way from one place to another. The thing `past` is not in its way.
+pub fn Motion.cast(m: Motion, from: math.Vec3, to: math.Vec3, past: Option<u64>) -> Option<Struck> fails { MotionError } { try { first_on(m, from, to, past)? } catch { e => fail told(e) } }
+
+priv fn first_on(m: Motion, from: math.Vec3, to: math.Vec3, past: Option<u64>) -> Option<Struck> fails { bbox3d.WorldError } {
+    // Shapes have the number of their body and one more.
+    let skipped = if past is .Some(n) { m.first_thing() + n + 1 } else { 0 }
+    let best: Option<bbox3d.RayHit> = .None
+    let _ = m.world.cast_ray(pos(from), vec3(to.sub(from)), bbox3d.QueryFilter { mask_bits: SOLID }, { hit =>
+        // It says 0 where it begins inside of something, which is not in the way then.
+        if hit.fraction == 0.0 || (skipped != 0 && (m.world.shape_user_data(hit.shape) ?? 0) == skipped) { -1.0 } else {
+            best = Option.Some(hit)
+            hit.fraction
+        }
+    })?
+    let .Some(h) = best else { return .None }
+    let data = m.world.shape_user_data(h.shape)?
+    let body = if data > 0 { Option.Some(data - 1) } else { Option<u64>.None }
+    .Some(Struck {
+        share: h.fraction, at: math.Vec3.new(h.point.x, h.point.y, h.point.z), normal: from3(h.normal), kind: h.user_material_id.to_u8()
+        thing: if body is .Some(b) { m.thing_of(b) } else { .None }, body
+    })
+}
+
+/// What is in a box around `at`, whose front looks `heading` radians clockwise from north. The thing `past` does not count.
+pub fn Motion.within(m: Motion, at: math.Vec3, half: math.Vec3, heading: f32, past: Option<u64>) -> Within fails { MotionError } { try { inside_of(m, at, half, heading, past)? } catch { e => fail told(e) } }
+
+priv fn inside_of(m: Motion, at: math.Vec3, half: math.Vec3, heading: f32, past: Option<u64>) -> Within fails { bbox3d.WorldError } {
+    let turn = math.Quat.from_rotation_y(-heading)
+    let corners: Vec<bbox3d.Vec3> = [vec3(turn.mul_vec3(math.Vec3.new(
+        if i & 1 == 0 { half.x } else { -half.x }, if i & 2 == 0 { half.y } else { -half.y }, if i & 4 == 0 { half.z } else { -half.z }
+    ))) for i in 0..8u64]
+    let shapes: Vec<bbox3d.ShapeId> = []
+    let _ = m.world.overlap_shape(pos(at), bbox3d.ShapeProxy.new(corners, 0.0), bbox3d.QueryFilter { mask_bits: SOLID }, { shape =>
+        shapes.push(shape)
+        true
+    })?
+    let out = Within { things: [], scenery: false }
+    for s in shapes {
+        let data = m.world.shape_user_data(s)?
+        let thing = if data > 0 { m.thing_of(data - 1) } else { Option<u64>.None }
+        if thing is .Some(n) { if past != thing { out.things.push(n) } } else { out.scenery = true }
+    }
+    out.things.sort()
+    out
+}
+
+/// What is known about things beside their bodies, for `Motion.save`.
+fn Motion.keep_things(mut m: Motion, mut t: ichor.scene.Tape) {
+    for n in 0..m.roles.len() {
+        let mode: u64 = match m.roles[n].mode { .Gone => 0, .Still => 1, .Loose => 2, .Thin => 3 }
+        t.choice(mut mode, 4)
+        t.choice(mut m.roles[n].form, m.roles[n].shapes.len())
+        let from_ = m.roles[n].from_
+        let moved = from_ is .Some(_)
+        t.flag(mut moved)
+        let f = frame_parts(from_ ?? bbox3d.WorldTransform {})
+        t.vector(mut f.0)
+        t.turn(mut f.1)
+        if !t.plays || t.torn { continue }
+        m.roles[n].mode = Mode.from_index(mode) ?? .Gone
+        m.roles[n].from_ = if moved { .Some(bbox3d.WorldTransform { p: pos(f.0), q: bbox3d.Quat { v: bbox3d.Vec3 { x: f.1.x, y: f.1.y, z: f.1.z }, s: f.1.w } }) } else { .None }
+        m.wear(n)
+    }
+}
+
+priv fn frame_parts(t: bbox3d.WorldTransform) -> (math.Vec3, math.Quat) { (math.Vec3.new(t.p.x, t.p.y, t.p.z), math.Quat.from_xyzw(t.q.v.x, t.q.v.y, t.q.v.z, t.q.s)) }
+
+/// The numbers that tell where and what the things are, for `Motion.fingerprint`.
+fn Motion.thing_words(m: Motion) -> Vec<u32> fails { bbox3d.WorldError } {
+    let out: Vec<u32> = []
+    for n in 0..m.roles.len() {
+        let (at, turn) = frame_parts(m.world.body_transform(m.body_with(n)?)?)
+        out.push(match m.roles[n].mode { .Gone => 0, .Still => 1, .Loose => 2, .Thin => 3 })
+        out.push(m.roles[n].form.to_u32())
+        for x in [at.x, at.y, at.z, turn.x, turn.y, turn.z, turn.w] { out.push(x.to_bits()) }
+    }
+    out
+}
