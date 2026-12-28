@@ -9,6 +9,8 @@ pub struct World {
     pub materials: ichor.gpu.Buffer
     pub textures: ichor.gpu.Buffer
     pub light_refs: ichor.gpu.Buffer
+    /// For each light the object that it moves with, and one more than that of all objects for those that stand still.
+    priv bearers: Vec<u32>
     pub lights: ichor.gpu.Buffer
     /// A short form of each triangle of each instance, and where those of an instance begin.
     pub facets: ichor.gpu.Buffer
@@ -798,6 +800,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let instances: Vec<u32> = Vec.with_capacity(order.len() * INSTANCE_WORDS)
     let transforms: Vec<u32> = Vec.with_capacity(order.len() * 12)
     let refs: Vec<u32> = []
+    let bearers: Vec<u32> = []
     let first_loose_light: u32 = 0
     for n in 0..order.len() {
         let i = s.instances[order[n]]
@@ -813,6 +816,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
             for p in 0..mesh.triangles {
                 refs.push(n.to_u32())
                 refs.push(p)
+                bearers.push(if n < first_mover { s.objects.len().to_u32() } else { i.object })
             }
         } else {
             instances.push(NO_LIGHT)
@@ -920,6 +924,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         materials
         textures
         light_refs: upload(dev, refs)?
+        bearers
         lights: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * LIGHT_WORDS * 4, .Private)?
         facets: ichor.gpu.Gpu.new_buffer(dev, facet_total.to_u64() * 16, .Private)?
         first_facet: upload(dev, first_facet)?
@@ -1000,7 +1005,7 @@ pub fn World.weigh_lights(mut w: World, dev: ichor.gpu.Device) needs { ichor.gpu
     copy_now(dev, table, w.aliases)?
     ichor.gpu.Gpu.free_buffer(dev, table)
 
-    let list = group_lamps(words, power)
+    let list = group_lamps(words, power, w.bearers)
     let lamps = (list.lamps.len() / LAMP_WORDS).to_u32()
     w.lamp_count = std.num.min(lamps, LAMPS_AIMED_AT)
     w.lamps_near = std.num.min(lamps, LAMPS_NEAR)

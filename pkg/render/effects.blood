@@ -37,7 +37,7 @@ priv const PLUME_WORDS: u64 = 26
 priv const PLUME_NODES: u64 = 4
 priv const PLUME_LIGHT_BYTES: u64 = 16
 /// As in `shaders/passes/plumes.h`: how much wider smoke gets for each meter that it rises.
-priv const SMOKE_SPREADS: f32 = 0.25
+priv const SMOKE_SPREADS: f32 = 0.18
 
 /// All of them for the next frame, and their words for each frame on its way.
 struct Glowing {
@@ -108,8 +108,10 @@ fn World.settle_glowing(mut w: World, turn: u64, eye: math.Vec3, wind: math.Vec3
         }
         ichor.gpu.Gpu.write(w.glowing.spark_words, turn * MOST_SPARKS * SPARK_WORDS * 4, words)
     }
-    // The nearest ones count when there are too many, and those farther away are drawn first.
-    w.glowing.plumes.sort_by { a, b => if a.at.distance_sq(eye) < b.at.distance_sq(eye) { Ordering.Less } else { Ordering.Greater } }
+    // The nearest ones count when there are too many, and those farther away are drawn first. Flames are in front of their own
+    // smoke.
+    let away: fn(Plume, math.Vec3) -> f32 = { p, from_ => std.f32.hypot(p.at.x - from_.x, p.at.z - from_.z) - (if p.kind == .Fire { 0.05 } else { 0.0 }) }
+    w.glowing.plumes.sort_by { a, b => if away(a, eye) < away(b, eye) { Ordering.Less } else { Ordering.Greater } }
     if w.glowing.plumes.len() > MOST_PLUMES { w.glowing.plumes.truncate(MOST_PLUMES) }
     for k in 0..MOST_PLUMES { if w.glowing.slots[k] is .Some(id) { if !w.glowing.plumes.any(|p| p.id == id) { w.glowing.slots[k] = .None } } }
     if w.glowing.plumes.len() == 0 { return }

@@ -105,8 +105,9 @@ priv const NUMBERS: u64 = 8
 /// The copies of one model.
 priv struct Cast { model: str, numbers: Vec<f32> = [], taken: Vec<bool> = [], shown: bool = false }
 
-/// An effect that is there, how many pieces of each flight came out of it, and how much of the wind gets to it.
-priv struct Outlet { id: u64, begun: f64, flights: Vec<Flight>, made: Vec<u64>, windy: Option<f32> = .None }
+/// An effect that is there, how many pieces of each flight came out of it, and how many meters
+/// above it are free.
+priv struct Outlet { id: u64, begun: f64, flights: Vec<Flight>, made: Vec<u64>, free: Option<f32> = .None }
 
 pub struct Effects {
     priv outlets: Vec<Outlet> = []
@@ -322,7 +323,7 @@ priv fn Effects.move_on(mut all: Effects, st: ichor.game.Stage, m: ichor.motion.
 priv const DARK_SMOKE: math.Vec3 = math.Vec3 { x: 0.3, y: 0.29, z: 0.28 }
 priv const WHITE_STEAM: math.Vec3 = math.Vec3 { x: 0.95, y: 0.96, z: 0.97 }
 priv const GRAY_DUST: math.Vec3 = math.Vec3 { x: 0.62, y: 0.57, z: 0.5 }
-/// Meters above an effect that have to be free for the wind to get to it.
+/// Meters above an effect that have to be free for the wind to get to it. What is lower than that is a ceiling, where smoke ends.
 priv const OPEN: f32 = 25.0
 
 /// The fire, smoke and dust that there is now.
@@ -336,24 +337,30 @@ priv fn Effects.plumes_of(mut all: Effects, st: ichor.game.Stage, m: ichor.motio
         let own: Option<math.Vec3> = if e.color is .Some(c) { ichor.scene.read_color(c) } else { .None }
         let since = (st.clock - e.begun).to_f32()
         let ended: Option<f32> = if e.until is .Some(t) { if st.clock >= t { .Some((st.clock - t).to_f32()) } else { .None } } else { .None }
-        let windy: f32 = 0.0
+        let free = OPEN
         for i in 0..all.outlets.len() {
             if all.outlets[i].id != e.id { continue }
-            if all.outlets[i].windy is .None {
+            if all.outlets[i].free is .None {
                 let above = m.cast(place.at.add(math.Vec3.new(0.0, 0.05, 0.0)), place.at.add(math.Vec3.new(0.0, OPEN, 0.0)), e.thing)?
-                all.outlets[i].windy = .Some(if above is .Some(_) { 0.0 } else { 1.0 })
+                all.outlets[i].free = .Some(if above is .Some(h) { std.f32.max(h.at.y - place.at.y, 0.3) } else { OPEN })
             }
-            windy = all.outlets[i].windy ?? 0.0
+            free = all.outlets[i].free ?? OPEN
         }
+        let windy: f32 = if free < OPEN { 0.0 } else { 1.0 }
+        // Below a ceiling it rises more slowly, and is gone where that is.
+        let slowed: f32 = if free < OPEN { 0.7 } else { 1.0 }
+        let gone: fn(f32, f32, f32) -> f32 = { high, rise, lasts => std.f32.min(lasts, high / rise) }
         let p = ichor.render.Plume { id: e.id * 2, kind: .Smoke, at: place.at, size, rise: 1.0, drift: math.Vec3.new(toward.x, 0.0, toward.z).scale(0.6), windy, since, ended, lasts: 6.0 }
+        let root = std.f32.sqrt(size)
+        let (smoke, steam, over) = ((0.75 + 0.5 * root) * slowed, (0.5 + 0.7 * root) * slowed, (0.9 + 0.6 * root) * slowed)
         match e.name {
             "dust" => out.push(ichor.render.Plume { kind: .Dust, color: own ?? GRAY_DUST, thick: 8.0, rise: toward.y * 0.3 * size, drift: math.Vec3.new(toward.x, 0.0, toward.z).scale(0.5 * size), windy: 0.0, lasts: 4.0, ..p })
-            "smoke" => out.push(ichor.render.Plume { color: own ?? DARK_SMOKE, thick: 5.0, rise: 0.75 + 0.5 * std.f32.sqrt(size), ..p })
-            "steam" => out.push(ichor.render.Plume { color: own ?? WHITE_STEAM, thick: 2.2, rise: 0.5 + 0.7 * std.f32.sqrt(size), lasts: 2.2, ..p })
+            "smoke" => out.push(ichor.render.Plume { color: own ?? DARK_SMOKE, thick: 5.0, rise: smoke, lasts: gone(free, smoke, 6.0), ..p })
+            "steam" => out.push(ichor.render.Plume { color: own ?? WHITE_STEAM, thick: 2.2, rise: steam, lasts: gone(free, steam, 2.2), ..p })
             _ => {
                 let burns = e.burns(st.clock)
-                if burns > 0.0 { out.push(ichor.render.Plume { id: e.id * 2 + 1, kind: .Fire, rise: 1.9 * std.f32.sqrt(size), strength: burns, drift: math.Vec3.ZERO, windy: windy * 0.3, ..p }) }
-                out.push(ichor.render.Plume { at: p.at.add(math.Vec3.new(0.0, size * 1.3, 0.0)), size: size * 0.8, color: DARK_SMOKE, thick: 0.9, rise: 0.9 + 0.6 * std.f32.sqrt(size), drift: math.Vec3.ZERO, lasts: 5.0, ..p })
+                if burns > 0.0 { out.push(ichor.render.Plume { id: e.id * 2 + 1, kind: .Fire, rise: 1.9 * root, strength: burns, drift: math.Vec3.ZERO, windy: windy * 0.3, ..p }) }
+                out.push(ichor.render.Plume { at: p.at.add(math.Vec3.new(0.0, size * 1.3, 0.0)), size: size * 0.8, color: DARK_SMOKE, thick: 0.9, rise: over, drift: math.Vec3.ZERO, lasts: gone(std.f32.max(free - size * 1.3, 0.1), over, 5.0), ..p })
             }
         }
     }

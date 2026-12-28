@@ -4,9 +4,9 @@
 
 #define PLUME_NODES 4u
 #define PLUME_MEMORY 24.0f
-#define PLUME_STEPS 22
+#define PLUME_STEPS 18
 // How much wider smoke gets for each meter that it rises.
-#define SMOKE_SPREADS 0.25f
+#define SMOKE_SPREADS 0.18f
 // Thousands of candelas for each square meter of a thick flame, and what a picture shows of that at most.
 #define FLAME_LIGHT 24.0f
 #define FLAME_SHOWN 2.4f
@@ -43,7 +43,9 @@ KERNEL_LINE(light_plumes) {
     uint node = px.x % PLUME_NODES, at = q.slot * PLUME_NODES + node, rng = random_seed(px, F.frame, 91u);
     PlumeLight old = F.plume_light[at];
     float known = q.fresh != 0u || F.reset != 0u || F.relight != 0u ? 0.0f : min(old.known, PLUME_MEMORY);
-    int tries = known < 4.0f ? 16 : 6;
+    // What is well known gets new light in every second frame.
+    if (known > 8.0f && ((px.x + F.frame) & 1u) != 0u) return;
+    int tries = known < 4.0f ? 8 : 3;
     float3 sum = float3(0.0f);
     for (int i = 0; i < tries; i++) {
         float high = mix(q.low.y, q.high.y, (float(node) + random(rng)) / float(PLUME_NODES)) - q.at.y;
@@ -83,12 +85,12 @@ float smoke_at(FRAME, Plume q, float3 p, bool fine) {
     float r = q.size * 0.5f + SMOKE_SPREADS * high, d = length(v.xz) / r;
     if (d > 1.6f) return 0.0f;
     // What rose from the beginning at the same moment stays together.
-    float3 u = float3(v.x / r * 0.21f + q.seed, (q.since - age) * (q.rise + 0.6f * length(float3(q.drift))) / (q.size + 0.3f) * 0.24f, v.z / r * 0.21f + q.seed * 1.7f);
+    float3 u = float3(v.x / r * 0.21f + q.seed, (q.since - age) * (q.rise + 0.6f * length(float3(q.drift))) / (q.size + 0.3f) * 0.3f, v.z / r * 0.21f + q.seed * 1.7f);
     float n = plume_noise(F, u) - 0.45f;
-    if (fine) n = n * 0.75f + (plume_noise(F, u * 2.9f + 0.3f) - 0.45f) * 0.45f;
+    if (fine) n = n * 0.7f + (plume_noise(F, float3(v.x, v.y - q.rise * q.since, v.z) * (0.55f / (q.size + 0.3f)) + q.seed) - 0.45f) * 0.7f;
     float shape = smoothstep(0.0f, 0.8f, 1.0f - d + n * 2.0f), fades = sq(saturate(1.0f - age / q.lasts)) * smoothstep(0.0f, 0.6f, last - age + (q.since > q.lasts ? 0.6f : 0.0f));
     if (q.ended >= 0.0f) fades *= smoothstep(0.0f, 0.5f, age - q.ended);
-    return shape * fades * smoothstep(0.0f, 0.15f * q.size, high) * pow(q.size * 0.5f / r, 1.2f);
+    return shape * fades * smoothstep(0.0f, 0.5f * q.size, high) * pow(q.size * 0.5f / r, 1.2f);
 }
 
 // The part of a way that smoke can be on. The box around a plume that the wind bends is mostly empty.
@@ -120,7 +122,8 @@ float4 look_through_smoke(FRAME, Plume q, float3 origin, float3 dir, float from,
         light += plume_light_at(F, q, p.y) * (through * (1.0f - stays) * mix(0.45f, 1.15f, exp(-1.4f * q.thick * above)));
         through *= stays;
     }
-    return float4(light * float3(q.color), 1.0f - through);
+    // Light that it sends back meets more of it, and the lighter it is, the more of that comes out in the end.
+    return float4(light * float3(q.color) * (1.0f + float3(q.color)), 1.0f - through);
 }
 
 // Fire stays as orange as eyes know it when its own light is what the camera takes for white.
@@ -140,7 +143,7 @@ float4 look_through_fire(FRAME, Plume q, float3 origin, float3 dir, float from, 
         float m = plume_noise(F, float3(v.x, v.y * 0.42f - flows * 1.25f, v.z) / (q.size * 1.5f) + float3(q.seed * 2.3f, 0.4f, q.seed)) - 0.45f;
         // It is widest a little above its beginning, and tongues of it reach up.
         float wide = q.size * 0.5f * mix(0.85f, 1.0f, smoothstep(0.0f, 0.2f, y)) * (1.0f - 0.55f * y);
-        float body = 1.0f - length(v.xz) / max(wide, 1e-3f), heat = saturate((body * 1.2f - y * 1.1f + n * 1.5f * (0.4f + 0.8f * y) + m * 2.0f * (0.35f + 0.8f * y) + 0.16f) * 1.25f) * smoothstep(0.0f, 0.07f, y);
+        float body = 1.0f - length(v.xz) / max(wide, 1e-3f), heat = saturate((body * 1.2f - y * 1.25f + n * 1.5f * (0.4f + 0.8f * y) + m * 2.0f * (0.35f + 0.8f * y) + 0.16f) * 1.25f) * smoothstep(0.0f, 0.07f, y) * smoothstep(1.25f, 0.85f, y);
         if (heat <= 0.0f) continue;
         float dense = heat * heat * 3.0f / q.size, stays = exp(-dense * step_);
         light += flame_color(heat) * (through * (1.0f - stays) * mix(0.2f, 1.0f, heat));
