@@ -155,7 +155,7 @@ pub fn Motion.movers_of(m: Motion, thing: u64) -> Vec<(u64, math.Transform)> { [
 fn Motion.first_thing(m: Motion) -> u64 { m.bodies.len() - m.roles.len() }
 
 /// The body that a thing has in its present form.
-priv fn Motion.body_with(m: Motion, thing: u64) -> bbox3d.BodyId fails { bbox3d.WorldError } {
+fn Motion.body_with(m: Motion, thing: u64) -> bbox3d.BodyId fails { bbox3d.WorldError } {
     if thing >= m.roles.len() { fail .InvalidInput }
     m.bodies[m.first_thing() + thing].id
 }

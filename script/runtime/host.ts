@@ -160,12 +160,18 @@ export const host = {
   paint(list: number[]): void { ask("paint", "", list) },
   sound(name: string, at: V3, loud: number, speech: boolean): void { ask("sound", name, ...at, loud, speech ? 1 : 0) },
   /** All sounds that go on now. A key is the name of the sound, a colon, and what tells it from others. For each there are its place,
-   * how loud it is, and 1 for speech. */
+   * how loud it is, 1 for speech, and how high it is. */
   loops(keys: string[], list: number[]): void { ask("loops", keys.join(" "), list) },
   /** Changes the music within some seconds. Without a name it ends. */
   music(name: string | null, loud: number, seconds: number): void { ask("music", name ?? "", loud, seconds) },
   /** Whether the mouse is free, for screens with buttons. */
   mouse(free: boolean): void { ask("mouse", "", free ? 1 : 0) },
+  /** What the driver of a thing does: gas and steering from -1 to 1, and the hand brake from 0 to 1. */
+  drive(thing: number, gas: number, side: number, brake: number): void { ask("drive", "", thing, gas, side, brake) },
+  /** Meters a second along the front of something that drives, those that its tires slide, and the gas that it has. */
+  drivesAt(thing: number): { speed: number; slides: number; gas: number } { const n = numbers("drives_at", "", thing); return { speed: n[0]!, slides: n[1]!, gas: n[2]! } },
+  /** Puts the player's body into a thing, or takes it out: the top of the seat, the heading of the thing, the eyes above the seat, and where the camera is behind and above them. */
+  ride(r: { thing: number; at: V3; heading: number; eyes: number; back: number; up: number } | null): void { if (r) ask("ride", "", r.thing, ...r.at, r.heading, r.eyes, r.back, r.up); else ask("ride") },
   /** Copies of a model that a thing shows from now on, in place of those of the same model that it showed before. The bytes are
    * those of `Copies` in script/kernels/ichor.rs. */
   copies(thing: number, model: string, copies: ArrayBuffer): void { ask("copies", `${thing} ${model}`, copies) },
@@ -217,4 +223,4 @@ export const host = {
 }
 
 /** What a character does beside walking. */
-export const DOING = { stand: 0, talk: 1, phone: 2, sit: 3, lie: 4 } as const
+export const DOING = { stand: 0, talk: 1, phone: 2, sit: 3, lie: 4, ride: 5 } as const

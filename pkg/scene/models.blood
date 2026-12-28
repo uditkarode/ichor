@@ -53,6 +53,8 @@ pub struct Model {
     pub material: u32
     /// Its meshes, with where each is on it.
     pub pieces: Vec<(u32, math.Transform)>
+    /// For each of these the wheel that it is a part of, once `Scene.part_wheels` found them.
+    pub wheels: Vec<Option<u64>> = []
     /// How these move in the clips of its file, when it has any.
     pub reel: Option<Reel> = .None
 }
@@ -319,7 +321,7 @@ pub fn Scene.without_glow(mut s: Scene, m: Model, name: str) -> Model {
         s.meshes.push(mesh)
         pieces.push(((s.meshes.len() - 1).to_u32(), p.1))
     }
-    Model { name: name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, solids: m.solids.clone(), material: m.material, pieces, reel: m.reel.clone() }
+    Model { name: name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, solids: m.solids.clone(), material: m.material, pieces, wheels: m.wheels.clone(), reel: m.reel.clone() }
 }
 
 /// Puts a model into the scene as something that moves and begins at `at`. Returns its object, and its movers with the places

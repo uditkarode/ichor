@@ -6,6 +6,7 @@ import { nearest, Refusal } from "./refusal.js"
 import { settings } from "./settings.js"
 import { add, clamp, distance, flat, headingTo, sub, turned, wrapped } from "./vec.js"
 import { inWords, REST } from "./world.js"
+import { routeOf, steer, vehicleOf } from "./vehicles.js"
 import type { Input, World } from "./world.js"
 import type { Screens } from "./screens.js"
 
@@ -156,6 +157,7 @@ export class Bot {
   protected goNear(to: V3, near: number, name: string, how: { run?: boolean; sneak?: boolean }): void {
     const w = this.w
     const p = w.s.player
+    if (p.rides) this.leave()
     let way: V3[] | null = null
     let held = 0
     let planned = -1
@@ -182,6 +184,33 @@ export class Bot {
       this.tick({ ahead: off < 1 ? (last ? 0.5 : 1) : 0, run: (how.run ?? false) && !last, sneak: this.low || (how.sneak ?? false) })
       held = off < 1 && flat(from, p.at) < 0.003 ? held + TICK : Math.max(held - TICK, 0)
       if (w.s.time - begun > LONGEST_WAY) throw new Failed(`the player does not get to ${name} in ${LONGEST_WAY} seconds. They are ${flat(p.at, to).toFixed(1)} m away, in ${w.map.areaOf(p.at) ?? "no area"}`)
+    }
+  }
+  /** Gets out of what the player rides in. */
+  leave(): void {
+    const { player } = this.w.s
+    if (!player.rides) return
+    this.step = `get out of ${player.rides.in}`
+    for (let k = 0; k < 600 && player.rides && !this.over(); k++) this.tick({ use: k % 120 === 30 })
+    if (player.rides && !this.over()) throw new Failed(`the player can't get out of ${player.rides.in}`)
+  }
+  /** Drives what the player rides in to a place, or through some places after each other. */
+  drive(where: string | V3 | readonly (string | V3)[], how: { speed?: number; near?: number } = {}): void {
+    const w = this.w, p = w.s.player
+    const all = (Array.isArray(where) && typeof where[0] !== "number" ? where : [where]) as (string | V3)[]
+    const name = all.map(x => inWords(x)).join(", ")
+    this.step = `drive to ${name}`
+    const car = vehicleOf(w, p)
+    if (!car || p.rides!.seat !== 0) throw new Failed("the player drives nothing", { valid: w.s.things.filter(t => w.kindOf(t).drives).map(t => t.name), example: 'bot.use("car")' })
+    const route = routeOf(all.map(x => [...this.point(x)] as V3), { near: 2.5, ...how }), begun = w.s.time
+    for (;;) {
+      if (this.over() || !p.rides) return
+      if (w.s.screens.paused) this.goOn()
+      const to = steer(w, car, route, TICK)
+      if (to === "there") { this.tick(); return }
+      if (to === "stuck") throw new Failed(`${car.name} does not get on at ${car.at.map(x => x.toFixed(1)).join(", ")}, on the way to ${name}`)
+      this.tick({ ahead: to.gas, side: to.side })
+      if (w.s.time - begun > LONGEST_WAY) throw new Failed(`${car.name} does not get to ${name} in ${LONGEST_WAY} seconds. It is ${flat(car.at, route.points.at(-1)!).toFixed(1)} m away`)
     }
   }
   /** The screens that stop the world now. */
@@ -257,7 +286,7 @@ export class Bot {
     }
     const sees = w.s.player.target
     const def = t ? w.kindOf(t) : w.characterOf(w.person(name)!)
-    if (!def.on?.["use"] && !("carry" in def && def.carry)) {
+    if (!def.on?.["use"] && !("carry" in def && def.carry) && !("drives" in def && def.drives)) {
       const plain = this.files.plain.has(x.kind)
       throw new Failed(`${name} can't be used: ${plain ? `there is no kinds/${x.kind}.ts, so it only stands there` : `its kind ${x.kind} has no \`use\` rule and no \`carry\``}`, { example: plain ? `kinds/${x.kind}.ts: export default kind({ model: "${x.kind}", carry: true })` : "on: { use({ self, by }) { } }" })
     }
@@ -303,7 +332,7 @@ export class Bot {
     const { at } = how
     if (at !== undefined) for (let i = 0; i < 120 && !this.over(); i++) { const there = this.aimAt(at); this.tick(); if (there) break }
     const named = Object.entries(this.files.game.keys ?? {}).filter(([, k]) => k === key).map(([n]) => n)
-    const hold = { w: { ahead: 1 }, s: { ahead: -1 }, a: { side: -1 }, d: { side: 1 }, shift: { run: true }, ctrl: { sneak: true } }[key] ?? {}
+    const hold = { w: { ahead: 1 }, s: { ahead: -1 }, a: { side: -1 }, d: { side: 1 }, shift: { run: true }, ctrl: { sneak: true }, space: { brake: true } }[key] ?? {}
     const once = key === "space" ? { jump: true } : key === "e" || (key === "click" && !named.length) ? { use: true } : key === "q" ? { throw: true } : {}
     const down = named
     if (at !== undefined && !this.isLost(at)) this.aimAt(at)

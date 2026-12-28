@@ -195,7 +195,7 @@ fn Session.look_out(mut s: Session, seconds: f32) {
     let eyes = s.player.eyes()
     if s.player.behind {
         let head = s.player.pawn.at.add(math.Vec3.new(0.0, s.player.tall + s.player.dip * 0.5, 0.0))
-        let (from_, room) = s.player.shoulder.room(s.motion, head, f)
+        let (from_, room) = (if s.plays.len() > 0 { s.plays[0].stage.behind(s.player.shoulder) } else { s.player.shoulder }).room(s.motion, head, f)
         s.player.boom = if s.player.boom < 0.0 || room < s.player.boom { room } else { s.player.boom + (room - s.player.boom) * part(5.0, seconds) }
         s.r.camera.eye = from_.sub(f.scale(s.player.boom))
     } else {
@@ -280,6 +280,13 @@ fn Player.face(mut p: Player, yaw: f32, seconds: f32) {
     p.turning += std.f32.clamp(spin - p.turning, -ROUND_UP * seconds, ROUND_UP * seconds)
     p.heading = wrapped(p.heading + p.turning * seconds)
     p.speed = speed
+}
+
+/// Turns the body of someone who rides in something to where that goes.
+fn Player.sit_along(mut p: Player, heading: f32) {
+    p.heading = heading
+    p.turning = 0.0
+    p.speed = 0.0
 }
 
 /// Meters to the end of the way.

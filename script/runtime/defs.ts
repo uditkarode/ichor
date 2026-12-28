@@ -7,6 +7,7 @@ import type { V3 } from "./host.js"
 import type { Recording } from "./recordings.js"
 import type { AnimalBody } from "./animals.js"
 import type { ClipFacts } from "./stances.js"
+import type { Drives } from "./vehicles.js"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type Data = string | number | boolean | null | Data[] | { [key: string]: Data }
@@ -25,6 +26,7 @@ export interface KindDef {
   hint?: (event: any) => string | null
   pose?: (event: any) => Pose
   travel?: (event: any) => Travel
+  drives?: boolean | Drives
   on?: Record<string, Rule>
   events?: Record<string, Rule>
 }

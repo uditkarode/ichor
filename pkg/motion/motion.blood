@@ -111,6 +111,8 @@ pub struct Motion {
     priv shapes: bbox3d.GeometryTable
     /// One for each of the last bodies, which are things that scripts place.
     roles: Vec<Role> = []
+    /// The things among them that drive.
+    pub rigs: Vec<Rig> = []
 }
 
 fn vec3(v: math.Vec3) -> bbox3d.Vec3 { bbox3d.Vec3 { x: v.x, y: v.y, z: v.z } }
@@ -167,7 +169,7 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8], cloth: bool) -> (Option<bbox3
         if near.distance(s.view.eye) > (if s.land is .Some(_) { SOLID_WITHIN * 8.0 } else { SOLID_WITHIN }) { continue }
         let places = [i.to_world.transform_point3(position(s, mesh.first_vertex.to_u64() + k)) for k in 0..mesh.vertices.to_u64()]
         let joined = join(places)
-        let id = surface_id(kinds[mesh.material.to_u64()], s, m)
+        let id = surface_id(kinds[mesh.material.to_u64()], s, m, s.material_names[mesh.material.to_u64()])
         let at: u64 = 0
         while at < ids.len() && ids[at] != id { at += 1 }
         // A triangle has one byte for its material.
@@ -202,7 +204,7 @@ priv fn add_land(s: ichor.scene.Scene, kinds: [u8], mut points: Vec<bbox3d.Vec3>
             if m.flags & ichor.scene.MATERIAL_LAND == 0 || m.depth != 0.0 { continue }
             if mesh.bounds.min.x > end || mesh.bounds.max.x < -end || mesh.bounds.min.z > end || mesh.bounds.max.z < -end { continue }
         }
-        let id = surface_id(kinds[mesh.material.to_u64()], s, m)
+        let id = surface_id(kinds[mesh.material.to_u64()], s, m, s.material_names[mesh.material.to_u64()])
         let at: u64 = 0
         while at < ids.len() && ids[at] != id { at += 1 }
         if at == 256 { at = 255 } else if at == ids.len() { ids.push(id) }
@@ -434,7 +436,9 @@ pub fn Motion.step(mut m: Motion, seconds: f32) fails { MotionError } {
 }
 
 priv fn forward(mut m: Motion, seconds: f32) fails { bbox3d.WorldError } {
+    let tires = roll(mut m, seconds)?
     m.world.step(seconds, 4)?
+    unroll(mut m, tires, seconds)?
     for e in m.world.contact_hit_events() {
         let of: [u64; 2] = [m.world.shape_user_data(e.shape_a)?, m.world.shape_user_data(e.shape_b)?]
         let kinds: [u8; 2] = [kind_in(e.user_material_id_a), kind_in(e.user_material_id_b)]
@@ -544,10 +548,14 @@ priv fn Motion.below(m: Motion, from: math.Vec3, mask: u64) -> Option<f32> {
 }
 
 /// The part of the way from one place to another that a ball can go before it touches something. People do not count.
-pub fn Motion.clear(m: Motion, from: math.Vec3, to: math.Vec3, radius: f32) -> f32 {
+pub fn Motion.clear(m: Motion, from: math.Vec3, to: math.Vec3, radius: f32) -> f32 { m.clear_past(from, to, radius, .None) }
+/// The same without the thing `past`.
+pub fn Motion.clear_past(m: Motion, from: math.Vec3, to: math.Vec3, radius: f32, past: Option<u64>) -> f32 {
+    let skipped = if past is .Some(n) { m.first_thing() + n + 1 } else { 0 }
     let least: f32 = 1.0
     try {
         let _ = m.world.cast_shape(pos(from), bbox3d.ShapeProxy.new([bbox3d.Vec3 {}], radius), vec3(to.sub(from)), bbox3d.QueryFilter { mask_bits: SCENERY | LOOSE | PLACED }, { hit =>
+            if skipped != 0 && (m.world.shape_user_data(hit.shape) ?? 0) == skipped { return -1.0 }
             least = std.f32.min(least, hit.fraction)
             hit.fraction
         })?

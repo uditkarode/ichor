@@ -405,7 +405,7 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
     // What people have in their hands is placed after they moved.
     let in_hands: Vec<u64> = []
     for g in s.plays[0].grasps { for m in s.motion.movers_of(g.thing) { in_hands.push(m.0) } }
-    for p in s.motion.places()? { if !in_hands.contains(p.mover) { s.r.world.place(p.mover, s.plays[0].stage.reeled(p.mover, p.to_world), p.shown) } }
+    for p in s.motion.places()? { if !in_hands.contains(p.mover) { s.r.world.place(p.mover, s.plays[0].stage.reeled(s.motion, p.mover, p.to_world), p.shown) } }
     let news = std.mem.replace(mut s.plays[0].stage.news, ichor.game.News {})
     s.plays[0].in_hands = s.held_now(news.acts)?
     s.plays[0].act = s.act_of(news.acts, 1)
@@ -430,7 +430,7 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
             } } }
         }
         let now = ichor.people.State { at: p.at, heading: p.heading, speed: p.speed, side: p.side, low: p.low, doing, looks: p.looks, act: s.act_of(news.acts, who), load: s.load_of(who), stunt: s.stunt_of(news.acts, who, i), stance: s.stance_of(news.acts, who).0, aim: s.aim_of(who) }
-        s.people.tell(mut s.motion, i, now, if p.doing == ichor.game.SITS { .Some(p.seat) } else { .None }, falls)?
+        s.people.tell(mut s.motion, i, now, if p.doing == ichor.game.SITS || (p.doing == ichor.game.RIDES && p.seat > 0.0) { .Some(p.seat) } else { .None }, falls)?
     }
     for x in news.names { if x.0 < s.plays[0].names.len() { s.plays[0].names[x.0] = x.1.clone() } }
     if news.scene_look { s.take_scene_look() }
@@ -447,7 +447,7 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
     s.player.tall = s.plays[0].stage.eyes
     if s.player.on {
         s.player.aims = s.plays[0].aims.any(|a| a.who == 1)
-        s.player.face(s.yaw * RADIANS, seconds)
+        if s.plays[0].stage.riding is .Some(r) { s.player.sit_along(r.heading) } else { s.player.face(s.yaw * RADIANS, seconds) }
         s.look_out(seconds)
     }
 }

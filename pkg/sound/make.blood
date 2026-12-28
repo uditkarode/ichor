@@ -1,7 +1,7 @@
 /// Sounds made by computation, one sample after the other.
 namespace ichor.sound
 
-@derive(Copy, Eq) priv enum Kind { Struck, Car, Talk, Tone, Parts, Recorded }
+@derive(Copy, Eq) priv enum Kind { Struck, Car, Talk, Tone, Parts, Recorded, Motor, Tires, Skid }
 
 /// Tones that die away, four at a time.
 @derive(Copy) priv struct Tones { y1: simd<f32, 4>, y2: simd<f32, 4>, a1: simd<f32, 4>, a2: simd<f32, 4> }
@@ -253,6 +253,7 @@ pub fn Maker.fill(mut m: Maker, mut out: [f32]) {
         .Car => m.fill_car(mut out)
         .Talk => m.fill_talk(mut out)
         .Parts => m.fill_parts(mut out)
+        .Motor | .Tires | .Skid => m.fill_driving(mut out)
         .Recorded => for i in 0..out.len() { out[i] = 0.0 }
         .Tone => {
             for i in 0..out.len() {

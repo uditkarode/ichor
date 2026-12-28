@@ -35,6 +35,8 @@ import type { StanceState } from "./stances.js"
 import { MENUS } from "./menu.js"
 import type { Menu } from "./menu.js"
 import type { Held as UiHeld } from "./ui.js"
+import { drive, driverOf, getIn, getOut, isVehicle, lampsOff, isLost, ride, ridersIn, seatLeft, SEATED_EYES, speedOf, vehicleOf, driveTask } from "./vehicles.js"
+import type { RideState } from "./vehicles.js"
 import { headingTo, wrapped, add, ahead, byHeading, byTilt, clamp, degrees, distance, dot, flat, headingOf, RADIANS, scale, sub, times, turned, unit } from "./vec.js"
 
 export interface ThingState {
@@ -76,6 +78,9 @@ export interface ThingState {
   held: number
   /** The effect that its pose asks for, as text, and the number of that among `effects`. */
   effect: { as: string; id: number } | null
+  /** For what drives: whether its motor or its tires are heard, and whether the pose of its kind says when its lamps are on. */
+  runs?: boolean
+  own_light?: boolean
 }
 export interface PersonState {
   name: string
@@ -115,9 +120,12 @@ export interface PersonState {
   aim: AimState | null
   /** How fast they slide after a push. */
   pushed: V3
+  /** What they ride in, and until when nothing that drives hits them again. */
+  rides?: RideState | null
+  struck?: number
 }
 /** A sound that goes on: of a thing or a character, or at a point. */
-export interface Loop { name: string; who: string | null; at: V3; loud: number; only_player: boolean; speech: boolean }
+export interface Loop { name: string; who: string | null; at: V3; loud: number; only_player: boolean; speech: boolean; pitch?: number }
 export const keyOf = (l: Loop): string => `${l.name}:${l.who ?? l.at.join(",")}`
 export interface PlayerState extends PersonState {
   pitch: number
@@ -194,6 +202,8 @@ export interface Input {
   run: boolean
   sneak: boolean
   jump: boolean
+  /** The hand brake of what they drive. */
+  brake?: boolean
   use: boolean
   throw: boolean
   /** Names of the game's own keys that went down, and of all that are down. */
@@ -239,6 +249,8 @@ export const freshPose = (): ThingState["pose"] => ({ now: [0, 0, 0, 0, 0], from
 
 /** The other way around, for what a rule gives as `who` or `by`. */
 const STATE = Symbol("state")
+/** What things and people have from the engine that a state can have under the same name, for games that count it by themselves. */
+const OWN_NAMES = new Set(["speed", "driver", "riders", "vehicle"])
 
 export class World {
   /** Copies from before a change of the files that a rule showed in each tick. They go when no rule does that any more. */
@@ -429,9 +441,9 @@ export class World {
   }
 
   /** Something is heard. `loud` is 1 for the sound as it is. */
-  emit(name: string, at: V3, { loud = 1, only_player = false, on, speech = SPOKEN.includes(name) }: Loud = {}, by: string | null): void {
+  emit(name: string, at: V3, { loud = 1, only_player = false, on, speech = SPOKEN.includes(name), pitch = 1 }: Loud & { pitch?: number } = {}, by: string | null): void {
     if (!this.files.sounds.has(name)) throw unknown("sound", name, [...this.files.sounds.keys()])
-    if (on !== undefined) return this.goOn({ name, who: by, at: [...at], loud, only_player, speech }, on)
+    if (on !== undefined) return this.goOn({ name, who: by, at: [...at], loud, only_player, speech, pitch }, on)
     host.sound(name, at, loud, speech)
     if (!only_player) this.reach(name, at, loud, by)
   }
@@ -439,7 +451,7 @@ export class World {
   private goOn(l: Loop, on: boolean): void {
     const key = keyOf(l)
     const was = this.s.loops.find(x => keyOf(x) === key)
-    if (was && on) { was.loud = l.loud; was.only_player = l.only_player; return }
+    if (was && on) { was.loud = l.loud; was.pitch = l.pitch ?? 1; was.only_player = l.only_player; return }
     if (!was && !on) return
     this.tale(key, `${l.name}${l.who ? ` of ${l.who}` : ` at ${short(l.at)}`} ${on ? "goes on from now" : "ends"}`)
     this.s.loops = on ? [...this.s.loops, l] : this.s.loops.filter(x => x !== was)
@@ -496,7 +508,7 @@ export class World {
   private makeFace(x: ThingState | PersonState, proto: object): any {
     const face = Object.create(proto, { [STATE]: { value: x } })
     for (const key of Object.keys(x.state)) {
-      if (key in proto) throw new Refusal(`the state of ${x.kind} can't have the name "${key}", since every thing has that`, { at: `kinds/${x.kind}`, valid: [`${key}_`, `my_${key}`] })
+      if (key in proto && !OWN_NAMES.has(key)) throw new Refusal(`the state of ${x.kind} can't have the name "${key}", since every thing has that`, { at: `kinds/${x.kind}`, valid: [`${key}_`, `my_${key}`] })
       Object.defineProperty(face, key, { enumerable: true, get: () => x.state[key], set: v => { this.note(x.name, key, x.state[key], v); x.state[key] = this.check(x.name, key, v) } })
     }
     return Object.preventExtensions(face)
@@ -534,6 +546,9 @@ export class World {
       shown: o => me(o).shown && !me(o).gone && !me(o).holder,
       removed: o => me(o).gone,
       holder: o => (me(o).holder ? w.faceOf(me(o).holder!) : null),
+      speed: o => (isVehicle(w, me(o)) ? speedOf(me(o)) : size3(w.kindOf(me(o)).body === "loose" ? host.where(me(o).slot).speed : me(o).flight?.speed ?? [0, 0, 0])),
+      driver: o => { const p = driverOf(w, me(o)); return p && w.shapeOf(p) },
+      riders: o => ridersIn(w, me(o)).map(p => w.shapeOf(p)),
     }, {
       put: (o, to) => {
         const t = me(o), where = w.relation(to)
@@ -575,7 +590,8 @@ export class World {
       on_target: o => isOnTarget(w, me(o)),
       is_player: o => me(o) === w.s.player,
       facing: o => ahead(me(o).heading, me(o) === w.s.player ? w.s.player.pitch : 0),
-      speed: o => Math.hypot(me(o).speed, me(o).side),
+      speed: o => { const t = vehicleOf(w, me(o)); return t ? Math.abs(speedOf(t)) : Math.hypot(me(o).speed, me(o).side) },
+      vehicle: o => { const t = vehicleOf(w, me(o)); return t && w.shapeOf(t) },
       sneaks: o => me(o).sneaks,
       posture: o => me(o).posture,
       items: o => me(o).items.map(n => w.faceOf(n)),
@@ -591,7 +607,7 @@ export class World {
       },
       shoot: (o, how?: Shot) => hitFor(w, shoot(w, me(o), how)),
       launch: (o, kind: string, speed: number, how?: object) => launch(w, me(o), kind, speed, how as Shot & Record<string, unknown>),
-      put: (o, where) => { const p = me(o); w.comeBack(p); const r = w.resting(p, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
+      put: (o, where) => { const p = me(o); w.comeBack(p); if (p.rides) getOut(w, p, true); const r = w.resting(p, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
       has: (o, what: string) => me(o).items.some(n => n === what || w.thing(n)?.kind === what),
       give: (o, what) => w.take(me(o), w.thingOf(what), true),
       drop: (o, what) => {
@@ -623,6 +639,15 @@ export class World {
       },
       stand: o => begin(o, { name: "stand" }),
       fall: (o, how?: { push?: V3 }) => begin(o, { name: "fall", from: how?.push ?? scale(ahead(me(o).heading), -0.6) }),
+      getIn: (o, what) => { const p = me(o), t = w.thingOf(what); if (!isVehicle(w, t)) throw new Refusal(`nobody can get into ${t.name}`, { at: `kinds/${t.kind}`, example: "drives: true" }); if (bodyOf(w, p)) throw noHands(p, "get into something"); if (p === w.s.player) getIn(w, p, t); else begin(o, { name: "getIn", who: t.name }) },
+      getOut: o => { const p = me(o); if (p === w.s.player) getOut(w, p, true); else begin(o, { name: "getOut" }) },
+      drive: (o, what, along: unknown[], how?: { speed?: number; round?: boolean }) => {
+        const t = w.thingOf(what)
+        if (!isVehicle(w, t)) throw new Refusal(`${t.name} does not drive`, { at: `kinds/${t.kind}`, example: "drives: true" })
+        if (!Array.isArray(along) || !along.length) throw new Refusal("drive needs the points that it goes along", { example: `self.drive("${t.name}", ["street.corner", [12, 0, 4]], { speed: 8 })` })
+        if (bodyOf(w, me(o))) throw noHands(me(o), "drive")
+        begin(o, driveTask(t.name, along.map(x => [...w.point(x)] as V3), how))
+      },
       use: (o, what) => begin(o, { name: "use", who: typeof what === "string" ? what : what[STATE].name }),
       pickUp: (o, what) => begin(o, { name: "pickUp", who: w.thingOf(what).name }),
       putDown: (o, what, where?) => {
@@ -795,7 +820,7 @@ export class World {
     t.stuck = null
   }
   /** Lets a character fall with a push. */
-  fall(p: PersonState, push: V3): void { p.task = { ...resting(this.s.time), name: "fall", from: push }; p.act = null; p.sneaks = false }
+  fall(p: PersonState, push: V3): void { if (p.rides) getOut(this, p, true); p.task = { ...resting(this.s.time), name: "fall", from: push }; p.act = null; p.sneaks = false }
   /** Puts a character of the place back that a rule took away. */
   comeBack(p: PersonState): void {
     if (this.isThere(p)) return
@@ -912,7 +937,8 @@ export class World {
           if (!t.holder) host.body(this.number(t), !shown ? 0 : (def.body ?? "still") === "still" ? 1 : def.body === "loose" ? 2 : 3)
         }
         this.letBurn(t, shown ? want.effect ?? null : null)
-        const [model, lit] = [want.model ?? t.model, want.lit ?? true]
+        t.own_light = want.lit !== undefined
+        const [model, lit] = [want.model ?? t.model, want.lit ?? (def.drives ? t.lit : true)]
         if (model !== t.model || lit !== t.lit) {
           t.model = model
           t.lit = lit
@@ -973,7 +999,7 @@ export class World {
   // --- Senses
 
   eyes(p: PersonState): V3 { return add(p.at, [0, this.tall(p), 0]) }
-  private tall(p: PersonState): number { const body = bodyOf(this, p); return body ? eyesOf(p, body) : p === this.s.player ? this.s.player.height : p.posture === "lies" ? EYES_LYING : p.posture === "sits" ? EYES_SITTING : p.sneaks ? EYES_LOW : EYES }
+  private tall(p: PersonState): number { const body = bodyOf(this, p); return body ? eyesOf(p, body) : p.rides && (p.rides.seat === 0 || p === this.s.player) ? SEATED_EYES : p === this.s.player ? this.s.player.height : p.posture === "lies" ? EYES_LYING : p.posture === "sits" ? EYES_SITTING : p.sneaks ? EYES_LOW : EYES }
   /** How well someone makes something out, from 0 for not at all to 1. */
   sees(who: PersonState, what: ThingState | PersonState): number {
     const def = who === this.s.player ? null : this.characterOf(who)
@@ -1069,6 +1095,7 @@ export class World {
   /** What the player looks at and can use. */
   private aim(): string | null {
     const p = this.s.player
+    if (p.rides) return null
     const from = this.eyes(p)
     const look = ahead(p.heading, p.pitch)
     let best: string | null = null
@@ -1096,12 +1123,15 @@ export class World {
     for (const t of this.s.things) {
       if (t.holder || t.gone || !t.shown) continue
       const def = this.kindOf(t)
-      if (!def.carry && !def.on?.["use"]) continue
+      if (!def.carry && !def.on?.["use"] && !def.drives) continue
       const size = this.map.sizeOf(t.model)
       if (flat(t.at, from) > reach + Math.max(size[0], size[2])) continue
       const [x, y, z] = turned([-t.turn[0], -t.turn[1], -t.turn[2], t.turn[3]], sub(from, t.at))
       const near_side = add(t.at, turned(t.turn, [clamp(x, -size[0] / 2, size[0] / 2), clamp(y, 0, size[1]), clamp(z, -size[2] / 2, size[2] / 2)]))
-      consider(t, add(t.at, turned(t.turn, [0, size[1] / 2, 0])), Math.min(Math.hypot(...size) / 2, 0.8), near_side)
+      // Something as large as a car is looked at wherever a look meets it.
+      const met = def.drives ? sub(add(from, scale(look, reach * 0.6)), t.at) : null
+      const there = met && turned([-t.turn[0], -t.turn[1], -t.turn[2], t.turn[3]], met)
+      consider(t, there ? add(t.at, turned(t.turn, [clamp(there[0], -size[0] / 2, size[0] / 2), clamp(there[1], 0, size[1]), clamp(there[2], -size[2] / 2, size[2] / 2)])) : add(t.at, turned(t.turn, [0, size[1] / 2, 0])), Math.min(Math.hypot(...size) / 2, 0.8), near_side)
     }
     for (const q of this.s.people) if (this.rule(q, "use") && flat(q.at, from) < reach + 0.4) consider(q, add(q.at, [0, 1.2, 0]), 0.4)
     return best
@@ -1120,6 +1150,7 @@ export class World {
   hint(x: ThingState | PersonState): string | null {
     const def = this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind)!
     if (def.hint) return (this.call(`${x.kind}.hint`, def.hint, { self: this.faceOf(x.name) }) as string | null | undefined) ?? null
+    if ("home" in x && isVehicle(this, x) && !this.rule(x, "use")) return seatLeft(this, x) === null ? null : `Get into the ${this.labelOf(x)}`
     return `${"carry" in def && def.carry ? "Take" : "Use"} the ${this.labelOf(x)}`
   }
   private play(i: Input): void {
@@ -1131,6 +1162,7 @@ export class World {
       p.settles += up * 0.8 - back
       p.pitch = clamp(p.pitch + up - back, -1.5, 1.5)
     }
+    if (p.rides) { ride(this, i); return }
     p.sneaks = i.sneak
     p.runs = i.run && !i.sneak && i.ahead > 0
     const want = add(scale(ahead(p.heading), i.ahead), scale(ahead(p.heading + Math.PI / 2), i.side))
@@ -1217,6 +1249,7 @@ export class World {
     this.tale(`${who.name} uses ${x.name}`)
     this.tell(x, "use", { by: this.faceOf(who.name) })
     if (t && this.kindOf(t).carry && !t.holder && !t.gone) this.take(who, t)
+    else if (t && isVehicle(this, t) && !this.rule(t, "use")) getIn(this, who, t)
   }
   private throw(name: string): void {
     const p = this.s.player
@@ -1238,6 +1271,7 @@ export class World {
     for (const p of this.s.people) if (p.route.spots.length && p.task.name === "none") p.task = { ...resting(0), name: "patrol", step: 0 }
     for (const x of [...this.s.things, ...this.s.people]) if (!x.spawned) this.tell(x, "start")
     for (const t of this.s.things) this.pose(t)
+    lampsOff(this)
     this.tellEffects()
   }
 
@@ -1297,6 +1331,9 @@ export class World {
     this.story.clear()
   }
 
+  /** Lets those who ride in something get out that is not there any more, as after a change of the files. */
+  afoot(): void { for (const p of [this.s.player, ...this.s.people]) if (isLost(this, p)) { p.rides = null; p.stance = null; p.posture = "stands" } }
+
   /** One moment of the world. */
   step(i: Input): void {
     const s = this.s
@@ -1304,7 +1341,7 @@ export class World {
     this.costs.ticks++
     this.touches.clear()
     this.play(i)
-    for (const p of s.people) if (this.isThere(p)) { moveOn(this, p, i.dt); slide(p, i.dt) }
+    for (const p of s.people) if (this.isThere(p)) { moveOn(this, p, i.dt); if (!p.rides) slide(p, i.dt) }
     this.show()
     for (const k of host.step(i.dt)) {
       const t = this.slots[k.thing]
@@ -1315,6 +1352,7 @@ export class World {
       if (met && k.who >= 0) this.tell(met, "hit", { speed: k.speed, at: k.at, normal: k.normal, part: k.at[1] > this.eyes(met as PersonState)[1] - 0.15 ? "head" : "body", other: this.shapeOf(t) })
     }
     for (const m of host.moved()) { const t = this.slots[m.thing]; if (t) { t.at = m.at; t.turn = m.turn; t.home = { at: m.at, turn: m.turn } } }
+    drive(this, i.dt)
     fly(this, i.dt)
     this.meet()
     this.roam()
@@ -1339,9 +1377,11 @@ export class World {
     for (const p of s.people) this.tell(p, "tick")
     for (const { thing, model } of this.flowing.splice(0)) if (thing.showed[model]?.[0] !== s.tick) this.spread(thing, NO_COPIES, model)
     for (const t of s.things) this.pose(t)
-    const { at, turned: spin } = host.carry(i.dt)
-    s.player.at = at
-    if (spin) s.player.heading = wrapped(s.player.heading + spin)
+    if (!s.player.rides) {
+      const { at, turned: spin } = host.carry(i.dt)
+      s.player.at = at
+      if (spin) s.player.heading = wrapped(s.player.heading + spin)
+    }
     this.tellEffects()
     if (this.def.goal && s.stage === "play" && this.call(`${s.place}.goal`, this.def.goal, {}) === true) this.end("won", s.ending)
   }
@@ -1356,7 +1396,7 @@ export class World {
       this.squared = this.s.tick
       this.squares.clear()
       for (const t of this.s.things) {
-        if (t.gone || t.holder || this.kindOf(t).body !== "loose") continue
+        if (t.gone || t.holder || this.kindOf(t).body !== "loose" || isVehicle(this, t)) continue
         const n = square(t.at[0], t.at[2]), there = this.squares.get(n)
         if (there) there.push(t); else this.squares.set(n, [t])
       }
@@ -1377,7 +1417,7 @@ export class World {
   }
   /** Tells rules of those who begin to touch. */
   private meet(): void {
-    const all: PersonState[] = [this.s.player, ...this.s.people]
+    const all: PersonState[] = [this.s.player, ...this.s.people].filter(p => !p.rides)
     for (let i = 0; i < all.length; i++) for (let k = i + 1; k < all.length; k++) if (Math.abs(all[i]!.at[1] - all[k]!.at[1]) < 1.5 && flat(all[i]!.at, all[k]!.at) < TOUCH) this.touches.add(`${all[i]!.name} ${all[k]!.name}`)
     // Nobody runs into what is thin, so whoever stands in it touches it.
     for (const t of this.s.things) if (!t.gone && t.shown && !t.holder && this.kindOf(t).body === "thin" && this.rule(t, "touch")) for (const p of all) if (this.isInside(p, t)) this.touches.add(`${p.name} ${t.name}`)
@@ -1412,6 +1452,7 @@ export class World {
     this.s.people.forEach(p => {
       last = Math.max(last, p.slot)
       if (!this.isThere(p)) return
+      if (p.rides) return
       const doing = p.posture === "lies" ? DOING.lie : p.posture === "sits" ? DOING.sit : p.act?.name === "phone" ? DOING.phone : p.saying ? DOING.talk : DOING.stand
       const seat = p.seat ? this.thing(p.seat) : null
       host.person(p.slot, p.at, p.heading, p.speed, p.side, p.sneaks, doing, (seat && this.modelOf(seat)?.top) ?? SEAT, p.looks)
@@ -1431,7 +1472,7 @@ export class World {
       numbers.push(p === this.s.player ? 1 : p.slot + 2, this.s.time - p.act.begun, p.act.seconds, p.act.touch, p.act.thing ? this.numberOf(p.act.thing) : -1, to ? 1 : 0, ...(to ?? [0, 0, 0]))
     }
     host.acts(names, numbers)
-    host.loops(this.s.loops.map(keyOf), this.s.loops.flatMap(l => [...this.placeOf(l), l.loud, l.speech ? 1 : 0]))
+    host.loops(this.s.loops.map(keyOf), this.s.loops.flatMap(l => [...this.placeOf(l), l.loud, l.speech ? 1 : 0, l.pitch ?? 1]))
   }
 }
 

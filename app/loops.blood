@@ -38,6 +38,7 @@ fn Hearing.run_loops(mut h: Hearing, ear: math.Vec3, seconds: f32) {
             } else {
                 h.mixer.move_to(id, at)
                 h.mixer.set_loud(id, loud)
+                h.mixer.set_pitch(id, h.loops[i].asked.pitch)
             }
         }
         if h.loops[i].voice is .None && before < MOST_LOOPS { h.loops[i].voice = h.mixer.go_on(h.loops[i].asked.name, at, loud, h.loops[i].since, h.loops[i].asked.speech) }

@@ -9,8 +9,10 @@ import { add, ahead, byHeading, clamp, distance, dot, flat, headingTo, RADIANS, 
 import { short } from "./story.js"
 import { facesAim } from "./shots.js"
 import { mostOf, pullUpAt, secondsOf } from "./stances.js"
+import { getIn, rideOn } from "./vehicles.js"
+import type { Route } from "./vehicles.js"
 
-export type TaskName = "goTo" | "follow" | "flee" | "patrol" | "lookAt" | "lookAround" | "sit" | "stand" | "fall" | "use" | "pickUp" | "putDown" | "handOver" | "throw" | "knock" | "act" | "wait" | "none"
+export type TaskName = "goTo" | "follow" | "flee" | "patrol" | "lookAt" | "lookAround" | "sit" | "stand" | "fall" | "use" | "pickUp" | "putDown" | "handOver" | "throw" | "knock" | "act" | "wait" | "getIn" | "getOut" | "drive" | "none"
 export interface TaskState {
   name: TaskName
   begun: number
@@ -34,6 +36,8 @@ export interface TaskState {
   planned: number
   /** Seconds without getting on. */
   held: number
+  /** For someone who drives. */
+  route?: Route
 }
 export const resting = (time: number): TaskState => ({ name: "none", begun: time, run: false, sneak: false, to: null, who: null, from: null, distance: 0, until: 0, heading: 0, step: 0, what: null, place: null, gesture: null, way: null, planned: -1, held: 0 })
 
@@ -159,13 +163,13 @@ function walk(w: World, p: PersonState, to: V3, near: number, dt: number): "ther
 
 const speedOf = (w: World, who: string): number => { const x = w.person(who); return x ? Math.hypot(x.speed, x.side) : 0 }
 
-function finish(w: World, p: PersonState): void {
+export function finish(w: World, p: PersonState): void {
   const name = p.task.name
   p.task = resting(w.s.time)
   p.sneaks = false
   w.tell(p, "done", { task: name })
 }
-function giveUp(w: World, p: PersonState): void {
+export function giveUp(w: World, p: PersonState): void {
   const { name, to, who } = p.task
   p.task = resting(w.s.time)
   p.sneaks = false
@@ -309,6 +313,7 @@ const GLANCE = 1.05
 
 /** Moves someone on with their task. */
 export function moveOn(w: World, p: PersonState, dt: number): void {
+  if (p.rides) { rideOn(w, p, dt); return }
   const { heading } = p
   if (!isHeld(w, p, dt)) {
     if ((p.posture === "sits" && (!SEATED.has(p.task.name) || (p.task.name === "act" && bodyOf(w, p) && !SITTING.has(p.task.gesture!))) && !(p.task.name === "sit" && p.task.step > 1)) || (p.posture === "lies" && !LYING.has(p.task.name))) getUp(w, p)
@@ -450,7 +455,8 @@ function work(w: World, p: PersonState, dt: number): void {
       startAct(w, p, "sit", { aside: t.from })
       return
     }
-    case "stand": return finish(w, p)
+    case "stand":
+    case "getOut": return finish(w, p)
     case "fall": {
       if (t.step > 0) return finish(w, p)
       t.step = 1
@@ -462,6 +468,8 @@ function work(w: World, p: PersonState, dt: number): void {
       return
     }
     case "use":
+    case "getIn":
+    case "drive":
     case "pickUp": {
       const x = w.thing(t.who!) ?? w.person(t.who!)
       if (!x) return giveUp(w, p)
@@ -484,6 +492,7 @@ function work(w: World, p: PersonState, dt: number): void {
       halt(p, dt)
       if (!touches(w, p)) return
       if (t.name === "use") return w.use(p, t.who!)
+      if (t.name === "getIn" || t.name === "drive") { if (!getIn(w, p, x as ThingState, t.name === "drive" ? 0 : undefined)) giveUp(w, p); return }
       const thing = x as ThingState
       // It may have gone from there meanwhile.
       if (thing.gone || (thing.holder && thing.holder !== p.name) || distance(middleOf(w, thing), p.act.to!) > 0.35) { p.act = null; return giveUp(w, p) }
