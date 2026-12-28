@@ -146,7 +146,7 @@ function judge(w: World, d: CameraDef, f: Framed): void {
   if (f.free < FREE) {
     const base = frontOf(w, d)
     const free = d.over === undefined ? [0, 30, 60, 90, 120, 150, 180, -150, -120, -90, -60, -30].filter(a => framed(w, { ...d, from: a }, base).free === 1).map(a => `from: ${a}`) : ['shoulder: "left"', 'shoulder: "right"'].filter(x => framed(w, { ...d, shoulder: x.includes("left") ? "left" : "right" }).free === 1)
-    complain(w, `there are ${(f.far * 1).toFixed(1)} m of room for the camera at ${about}, and it needs ${(f.far / Math.max(f.free, 0.01)).toFixed(1)} m`, free[0] ?? 'size: "face"', free)
+    complain(w, d.over === undefined ? `there are ${(f.far * f.free).toFixed(1)} m of room for the camera at ${about}, and it needs ${f.far.toFixed(1)} m` : `there is no room for the camera behind the shoulder over which it looks at ${about}`, free[0] ?? 'size: "face"', free)
     return
   }
   const within = inside(w, f.pose.eye)

@@ -4,6 +4,7 @@
  */
 import { Bot, dice, Failed, TICK } from "./bot.js"
 import type { Files, PlaceDef, TestDef } from "./defs.js"
+import { choices, choose } from "./dialogue.js"
 import { host } from "./host.js"
 import type { V3 } from "./host.js"
 import { Refusal } from "./refusal.js"
@@ -48,6 +49,8 @@ const PULSE = 30
 const STRIDE = 12
 /** Presses on a screen that stops the world, until it counts as one that nobody gets out of. */
 const PRESSES = 60
+/** What someone says in a dialogue until they give up on it. */
+const SAYS = 40
 
 /** How well someone plays. The numbers are guesses at a player who is new to such games and at one who isn't. */
 export interface Skill {
@@ -149,6 +152,7 @@ export class Player extends Bot {
     this.notice(i)
     if (this.w.s.stage !== "play" || this.w.s.next) throw new Over()
     if (this.busy) return
+    if (this.w.s.talk?.chooses) this.busily(() => this.free())
     const odd = this.later
     if (odd && n >= odd.tick) { this.later = null; odd.what() }
     if (this.paused > SECOND) this.busily(() => this.leaveScreen())
@@ -164,6 +168,16 @@ export class Player extends Bot {
     }
   }
   protected override goNear(to: V3, near: number, name: string, how: { run?: boolean; sneak?: boolean }): void { super.goNear(to, near, name, this.hurries ? { run: true, ...how } : how) }
+  /** Sees a cutscene to its end and says something in a dialogue, whatever that is. */
+  protected override free(): void {
+    for (let said = 0; said < SAYS; said++) {
+      for (let t = 0; t < 10 * SECOND && (this.w.s.cutscene || (this.w.s.talk && !this.w.s.talk.chooses)); t++) this.tick()
+      const all = choices(this.w)
+      if (!all.length) return
+      choose(this.w, Math.floor(this.chance() * all.length))
+      this.tick()
+    }
+  }
   private busily(what: () => void): void { this.busy = true; try { what() } finally { this.busy = false } }
 
   /** Lets the player do something for some seconds at most. Returns why it did not work, if so. */
@@ -211,6 +225,8 @@ export class Player extends Bot {
       if (i.use && p.target) this.used.add(p.target)
       for (const name of p.items) this.used.add(name)
     }
+    // Nobody goes anywhere in a cutscene or a dialogue.
+    if (w.s.cutscene || w.s.talk) { this.anchor = [...p.at]; this.wanting = 0; return }
     this.paused = w.s.screens.paused ? this.paused + 1 : 0
     if (this.paused) return
     if (p.grounded) { this.ground = [...p.at]; this.falls = false }

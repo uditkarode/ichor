@@ -201,6 +201,9 @@ function click(w: World, { at, over }: PointerState): void {
   } else if (walks && at) { const to = (x && "home" in x ? w.map.before(x.name, w.s.player.at) : null) ?? ground(at); if (to) send(w, to) }
 }
 
+/** Meters that the ground may be higher or lower a step further for a camera that moves over it. */
+const STEP_UP = 1.2
+const STEP_DOWN = 4
 /** Moves the camera of a game whose player has no body. */
 export function pan(w: World, i: Input): void {
   const { s } = w
@@ -210,10 +213,15 @@ export function pan(w: World, i: Input): void {
   const side = clamp(i.side + (x < EDGE ? -1 : x > 1 - EDGE ? 1 : 0), -1, 1), up = clamp(i.ahead + (y < EDGE ? 1 : y > 1 - EDGE ? -1 : 0), -1, 1)
   const by = i.by_yaw ? i.yaw : c.pose.yaw
   const way = unit(add(scale(ahead(by), up), scale(ahead(by + Math.PI / 2), side)))
-  const to = add(p.at, scale(way, c.view.far * c.wheel * 0.75 * (i.run ? 2 : 1) * i.dt))
-  const floor = host.floor([to[0], Math.max(p.at[1], 0) + 3, to[2]])
   p.velocity = [0, 0, 0]
-  if (floor !== null && (way[0] || way[2])) p.at = [to[0], floor, to[2]]
+  if (way[0] || way[2]) {
+    const to = add(p.at, scale(way, c.view.far * c.wheel * 0.75 * (i.run ? 2 : 1) * i.dt))
+    // It goes along the ground, over walls and gaps, and stays where the ground goes on nowhere.
+    const below = (at: V3): number | null => { const y = host.floor([at[0], p.at[1] + STEP_UP, at[2]]); return y !== null && y > p.at[1] - STEP_DOWN ? y : null }
+    const floor = below(to)
+    if (floor !== null) p.at = [to[0], floor, to[2]]
+    else if ([0.5, 1, 2, 4].some(far => below(add(to, scale(way, far))) !== null)) p.at = [to[0], p.at[1], to[2]]
+  }
   if (i.use || i.throw) c.view = { ...c.view, turn: wrapped(((c.view.turn + (i.use ? QUARTER : -QUARTER)) * Math.PI) / 180) * (180 / Math.PI) }
 }
 
