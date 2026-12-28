@@ -13,7 +13,7 @@ export interface KindDef {
   state?: Record<string, Data>
   body?: "still" | "loose" | "thin"
   weight?: number
-  carry?: boolean
+  carry?: boolean | "one_hand" | "two_hands" | "by_handle"
   hint?: (event: any) => string | null
   pose?: (event: any) => Pose
   on?: Record<string, Rule>
@@ -25,6 +25,7 @@ export interface CharacterDef {
   state?: Record<string, Data>
   walk?: number
   run?: number
+  sneak?: number
   sight?: { far?: number; wide?: number } | false
   hearing?: number
   notices?: string[]

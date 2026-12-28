@@ -1,0 +1,87 @@
+/**
+ * What people do with their hands and their whole body, in numbers: how long each movement takes, and after how many seconds
+ * the hand is where it goes to. The rules go by these, also in a test without a picture. The engine fits its clips to them.
+ */
+import type { V3 } from "./host.js"
+import type { PersonState, ThingState, World } from "./world.js"
+import { add, clamp, mix, sub, turned } from "./vec.js"
+
+export interface ActState {
+  name: string
+  begun: number
+  seconds: number
+  touch: number
+  /** Whether the hand got there and did what it was for. */
+  reached: boolean
+  /** The point that it is about, or the name of what it follows. */
+  to: V3 | null
+  about: string | null
+  /** The thing that they reach for or have in their hand. */
+  thing: string | null
+}
+
+/** Movements that go to a place or a thing: their seconds, and the moment of the touch. */
+const REACHES = {
+  reach: [1.1, 0.5], take: [1.3, 0.6], put: [1.35, 0.65], give: [1.5, 0.65], throw: [1.25, 0.6], knock: [2.2, 0.87],
+  sit: [2.2, 0], rise: [1.6, 0], fall: [1.8, 0], get_up: [2.7, 0],
+} as const
+/** The same for the player, who does not wait for their hand. */
+const QUICK = { reach: [0.75, 0.28], take: [0.8, 0.3], throw: [0.95, 0.25] } as const
+/** Seconds of what `act` does. */
+export const GESTURES: Record<string, number> = {
+  wave: 2.6, point: 2.2, hands_up: 4, startle: 1.3, nod: 1.3, shake_head: 1.6, shrug: 2.2, clap: 5, cheer: 4.8, laugh: 5.2, think: 8, yawn: 5.2,
+  cough: 2.8, stretch: 5.9, drink: 7.2, dance: 22, phone: 10,
+}
+/** Seconds of a knock at which the knuckles strike. */
+export const KNOCKS = [0.87, 1.13, 1.35]
+/** Movements that go on to their end, whatever comes. */
+export const WHOLE = new Set(["sit", "rise", "fall", "get_up"])
+/** From the middle of a chair to where someone stands who sits down on it or got up. */
+export const CHAIR_FRONT = 0.42
+export const SEAT = 0.45
+
+/** How much someone has to bend for something at a height above their feet, from 0 to 1. */
+export const lowness = (height: number): number => clamp((0.72 - height) / 0.57, 0, 1)
+
+/** A movement that begins now. What is near the ground takes longer. */
+export function startAct(w: World, p: PersonState, name: string, more: { to?: V3 | null; about?: string | null; thing?: string | null; seconds?: number } = {}): ActState {
+  const quick = p === w.s.player && name in QUICK
+  const [seconds, touch] = quick ? QUICK[name as keyof typeof QUICK] : name in REACHES ? REACHES[name as keyof typeof REACHES] : [GESTURES[name] ?? 1, 0]
+  const longer = more.to && (name === "take" || name === "put" || name === "reach") ? 1 + (quick ? 0.4 : 0.85) * lowness(more.to[1] - p.at[1]) : 1
+  return (p.act = { name, begun: w.s.time, seconds: more.seconds ?? seconds * longer, touch: touch * longer, reached: false, to: more.to ?? null, about: more.about ?? null, thing: more.thing ?? null })
+}
+/** Whether the hand is there for the first time. */
+export function touches(w: World, p: PersonState): boolean {
+  const a = p.act
+  if (!a || a.reached || w.s.time < a.begun + a.touch) return false
+  a.reached = true
+  return true
+}
+/** Where the point is that a movement is about. */
+export function pointOf(w: World, a: ActState): V3 | null {
+  const x = a.about ? w.person(a.about) ?? w.thing(a.about) : null
+  if (!x) return a.to
+  return "home" in x ? middleOf(w, x) : add(w.eyes(x), [0, -0.25, 0])
+}
+
+export const middleOf = (w: World, t: ThingState): V3 => add(t.at, turned(t.turn, [0, w.map.sizeOf(t.model)[1] / 2, 0]))
+/** Whether it takes both hands. */
+export function isLarge(w: World, t: ThingState): boolean {
+  const how = w.kindOf(t).carry
+  const [a, b, c] = [...w.map.sizeOf(t.model)].sort((x, y) => x - y) as V3
+  return how === "two_hands" || (how !== "one_hand" && how !== "by_handle" && a > 0 && (b > 0.24 || c > 1.6))
+}
+/** Where the hand of someone goes who uses a thing: to the edge across from its hinge, or to the nearest place of it. `high` is
+ * how far above the feet they would like it. */
+export function handle(w: World, p: PersonState, t: ThingState, high: number, hinged = true): V3 {
+  const [wide, tall, deep] = w.map.sizeOf(t.model)
+  const back: [number, number, number, number] = [-t.turn[0], -t.turn[1], -t.turn[2], t.turn[3]]
+  const own = turned(back, sub(add(p.at, [0, high, 0]), t.at))
+  const hinge = hinged ? w.modelOf(t)?.hinge : undefined
+  const within = (x: number, half: number): number => clamp(x, -Math.max(half - 0.02, 0), Math.max(half - 0.02, 0))
+  const x = hinge === "left" ? 0.07 - wide / 2 : hinge === "right" ? wide / 2 - 0.07 : within(own[0], wide / 2)
+  const y = hinge && hinge !== "middle" ? Math.min(1, tall / 2) : clamp(own[1], Math.min(0.02, tall / 2), Math.max(tall - 0.02, tall / 2))
+  return add(t.at, turned(t.turn, [x, y, clamp(own[2], -deep / 2, deep / 2)]))
+}
+/** Meters over the ground from the feet to something that a hand goes to. */
+export const standOff = (height: number, half = 0): number => mix(0.5, 0.36, lowness(height)) + half

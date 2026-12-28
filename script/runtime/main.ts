@@ -112,7 +112,7 @@ const calls: Record<string, (text: string) => unknown> = {
       if (!kind) { people.push({ name: n, kind: p.put, figure: files.characters.get(p.put)!.figure, at: at.at, heading: at.heading }); continue }
       const model = modelName(p.put, kind.model)
       models.add(model)
-      things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, at: at.at, turn: at.turn, shown: true })
+      things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: typeof kind.carry === "string" ? kind.carry : null, at: at.at, turn: at.turn, shown: true })
     }
     // A pose can show any of the game's own models later.
     for (const m of files.models.keys()) models.add(m)
@@ -316,7 +316,7 @@ function fresh(seed: number): WorldState {
   const def: PlaceDef = files.places.get(laid!.name)!
   const copy = (d: Record<string, Data> | undefined): Record<string, Data> => JSON.parse(JSON.stringify(d ?? {}))
   const person = (name: string, kind: string, at: [number, number, number], heading: number, state: Record<string, Data>, route: string[], wait: number): WorldState["people"][number] => ({
-    name, kind, state, at: [...at], heading, speed: 0, items: [], task: resting(0), route: { spots: route, wait }, notice: 0, sees: {}, saying: null, doing: 0, looks: null, stride: 0,
+    name, kind, state, at: [...at], heading, speed: 0, side: 0, spin: 0, sneaks: false, posture: "stands", seat: null, act: null, items: [], task: resting(0), route: { spots: route, wait }, notice: 0, sees: {}, saying: null, looks: null, stride: 0,
   })
   const start = laid!.start
   const s: WorldState = {
@@ -329,7 +329,7 @@ function fresh(seed: number): WorldState {
       const where = def.things[p.name]!.where
       return person(p.name, p.kind, p.at, p.heading, { ...copy(files.characters.get(p.kind)!.state), ...copy(where["state"]) }, (where["patrol"] as string[] | undefined) ?? [], (where["wait"] as number | undefined) ?? 2)
     }),
-    player: { ...person("player", "player", start.at, start.heading, {}, [], 0), pitch: 0, velocity: [0, 0, 0], grounded: true, sneaks: false, runs: false, height: 1.64, lit: 1, target: null, hint: null },
+    player: { ...person("player", "player", start.at, start.heading, {}, [], 0), pitch: 0, velocity: [0, 0, 0], grounded: true, runs: false, height: 1.64, lit: 1, target: null, hint: null },
     timers: [], touching: [], inside: {}, screens: { focus: null, scroll: {}, paused: false }, next: null,
   }
   host.reset()

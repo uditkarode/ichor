@@ -10,7 +10,7 @@ namespace ichor.game
 
 /// The things and characters of a place.
 @derive(std.Json) pub struct Filling { pub things: Vec<Placement>, pub people: Vec<Role>, pub player: Option<str> }
-@derive(std.Json) pub struct Placement { pub name: str, pub kind: str, pub model: str, pub body: str, pub weight: Option<f64>, pub at: Vec<f64>, pub turn: Vec<f64> }
+@derive(std.Json) pub struct Placement { pub name: str, pub kind: str, pub model: str, pub body: str, pub weight: Option<f64>, pub grip: Option<str>, pub at: Vec<f64>, pub turn: Vec<f64> }
 @derive(std.Json) pub struct Role { pub name: str, pub kind: str, pub figure: str, pub at: Vec<f64>, pub heading: f64 }
 
 /// What a script asked is answered with this.
@@ -19,6 +19,8 @@ pub enum Answer { Numbers { list: Vec<f64> }, Text { text: str } }
 /// What there is to see and hear since the last frame. A test looks at none of it.
 pub struct News {
     pub people: Vec<Shown> = []
+    /// What they and the player do with their hands or their whole body now.
+    pub acts: Vec<Move> = []
     pub sounds: Vec<(str, math.Vec3, f32)> = []
     /// The last look that was asked for, as JSON.
     pub look: Option<str> = .None
@@ -27,11 +29,17 @@ pub struct News {
     pub mouse_free: Option<bool> = .None
     pub log: Vec<str> = []
 }
-/// The number of `sit` in DOING of script/runtime/host.ts.
-pub const SITS: f64 = 3.0
+/// The numbers of `sit` and `lie` in DOING of script/runtime/host.ts.
+pub const SITS: u64 = 3
+pub const LIES: u64 = 4
 
-/// A character: where they are, what they do, and the point that they look at.
-pub struct Shown { pub at: math.Vec3, pub heading: f32, pub speed: f32, pub doing: u64, pub looks: Option<math.Vec3> }
+/// A character: where they are, their speed along the heading and to the right of it, whether they keep low, what they do, how
+/// high they sit, and the point that they look at.
+@derive(Copy) pub struct Shown { pub at: math.Vec3, pub heading: f32 = 0.0, pub speed: f32 = 0.0, pub side: f32 = 0.0, pub low: bool = false, pub doing: u64 = 0, pub seat: f32 = 0.0, pub looks: Option<math.Vec3> = .None }
+
+/// A movement by its name in script/runtime/moves.ts. `who` is as in `host.hold`, `since` the seconds that it goes on already,
+/// `touch` the moment that the hand is where it goes to, and `to` the point that it is about.
+pub struct Move { pub name: str, pub who: u64, pub since: f32, pub seconds: f32, pub touch: f32, pub thing: Option<u64>, pub to: Option<math.Vec3> }
 
 pub struct Stage {
     pub ground: ichor.crowd.Ground
@@ -42,6 +50,8 @@ pub struct Stage {
     priv closed: Vec<ichor.crowd.Closed> = []
     /// Things that someone has in their hands, the last one last, with who that is as in `host.hold`.
     pub held: Vec<(u64, u64)> = []
+    /// How each thing is held, when its kind says that.
+    pub grips: Vec<str> = []
     /// The loose things of the scene before anything happened.
     priv fresh: Vec<u8> = []
     /// The number of the first character of the game among all people who have a body.
@@ -130,6 +140,7 @@ pub fn Stage.fill(mut st: Stage, mut m: ichor.motion.Motion, f: Filling, movers:
         let mode: ichor.motion.Mode = match t.body { "loose" => .Loose, "thin" => .Thin, _ => .Still }
         let _ = m.add_thing(ichor.motion.Thing { name: t.name.clone(), forms, mode, weight: if t.weight is .Some(w) { .Some(w.to_f32()) } else { .None }, at: vec(t.at, 0), turn: turn_in(t.turn, 0) })?
         st.forms.push(order)
+        st.grips.push(if t.grip is .Some(x) { x.clone() } else { "" })
         st.closed.push(ichor.crowd.Closed.new())
         st.close(m, i)?
     }
@@ -252,9 +263,20 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         }
         "person" => {
             let who = n[0].to_u64()
-            while st.news.people.len() <= who { st.news.people.push(Shown { at: math.Vec3.ZERO, heading: 0.0, speed: 0.0, doing: 0, looks: .None }) }
-            m.outline(st.first + who, .Some(vec(n, 1)), n[6] == SITS, st.seconds)?
-            st.news.people[who] = Shown { at: vec(n, 1), heading: n[4].to_f32(), speed: n[5].to_f32(), doing: n[6].to_u64(), looks: if n.len() > 9 { .Some(vec(n, 7)) } else { .None } }
+            while st.news.people.len() <= who { st.news.people.push(Shown { at: math.Vec3.ZERO }) }
+            let p = Shown { at: vec(n, 1), heading: n[4].to_f32(), speed: n[5].to_f32(), side: n[6].to_f32(), low: n[7] != 0.0, doing: n[8].to_u64(), seat: n[9].to_f32(), looks: if n.len() > 12 { .Some(vec(n, 10)) } else { .None } }
+            m.outline(st.first + who, if p.doing == LIES { .None } else { .Some(p.at) }, p.doing == SITS || p.low, st.seconds)?
+            st.news.people[who] = p
+            mark([])
+        }
+        "acts" => {
+            st.news.acts = []
+            let i: u64 = 0
+            for name in text.split(" ") {
+                if i + 9 > n.len() { break }
+                st.news.acts.push(Move { name: name.clone(), who: n[i].to_u64(), since: n[i + 1].to_f32(), seconds: n[i + 2].to_f32(), touch: n[i + 3].to_f32(), thing: past(n[i + 4]), to: if n[i + 5] != 0.0 { .Some(vec(n, i + 6)) } else { .None } })
+                i += 9
+            }
             mark([])
         }
         "look" => {

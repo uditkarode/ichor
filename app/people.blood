@@ -20,8 +20,6 @@ pub struct People {
     priv placed: Vec<(ichor.scene.Placed, u64, u32)>
     /// The characters of a game, with their kinds. They are the last of all, and go where the game tells them to.
     priv roles: Vec<(ichor.scene.Placed, u64)> = []
-    /// For each of them the place that they look at.
-    priv eyes_on: Vec<Option<math.Vec3>> = []
     /// The one who is the player's body.
     pub led: Option<Led> = .None
     /// How the people of each kind fall.
@@ -36,8 +34,9 @@ pub struct People {
 /// Whether someone fell and has not got up yet.
 pub fn People.lies(p: People, who: u64) -> bool { p.down.any(|d| d.who == who) || p.rising.any(|x| x == who) }
 
-/// Someone who lies on the ground: for how many seconds, and how long nothing of them has moved.
-@derive(Copy) priv struct Down { who: u64, seconds: f32 = 0.0, still: f32 = 0.0 }
+/// Someone who lies on the ground: for how many seconds, how long nothing of them has moved, and whether they stay there until
+/// a game lets them get up.
+@derive(Copy) priv struct Down { who: u64, seconds: f32 = 0.0, still: f32 = 0.0, stays: bool = false }
 
 /// Someone who goes where the player goes. `looks` is a place that they look at, and `own` whether the camera is in their
 /// eyes. `walk` is how they walked before.
@@ -91,7 +90,6 @@ pub fn load_people(mut s: ichor.scene.Scene, folders: [str], count: u64, chairs:
     for x in roles {
         let kind = out.figure(mut s, things, folders, x.name)?
         out.roles.push((x.clone(), kind))
-        out.eyes_on.push(.None)
         out.bones.push([])
     }
     out.restart()
@@ -146,16 +144,27 @@ pub fn People.first_role(p: People) -> u64 { p.all.len() - p.roles.len() }
 /// Whether the game says where someone goes.
 priv fn People.is_told(p: People, who: u64) -> bool { who >= p.first_role() }
 
-/// Tells a character of the game where they are and what they do, and the place that they look at. `seat` is the height of
-/// what they sit on.
-pub fn People.tell(mut p: People, role: u64, now: ichor.people.State, looks: Option<math.Vec3>, seat: Option<f32>) {
+/// Tells a character of the game where they are and what they do. `seat` is the height of what they sit on, and `falls` the push
+/// that they lie on the ground after.
+pub fn People.tell(mut p: People, mut m: ichor.motion.Motion, role: u64, now: ichor.people.State, seat: Option<f32>, falls: Option<math.Vec3>) fails { ichor.motion.MotionError } {
     let who = p.first_role() + role
+    let lies = p.down.any(|d| d.who == who)
+    if falls is .Some(push) {
+        if lies { return }
+        p.knock_down(mut m, who, push)?
+        for d in mut p.down { if d.who == who { d.stays = true } }
+        return
+    }
+    if lies { p.get_up(mut m, who, now.at)? }
+    if p.all[who].gets_up() {
+        p.all[who].come_to(now, p.tick)
+        return
+    }
     // Nobody walks as far in one step as from one place to the next that they were put to.
     let far = p.all[who].now.at.distance(now.at) > 0.5
     p.all[who].now = now
     if far { p.all[who].moved() }
     p.all[who].seat = if seat is .Some(height) { .Some(ichor.people.Seat { object: std.u32.MAX, at: now.at, heading: now.heading, height }) } else { .None }
-    p.eyes_on[role] = looks
 }
 
 /// Sends someone on the way that the scene has for them, from where they are.
@@ -266,6 +275,7 @@ priv fn People.keep(mut p: People, mut t: ichor.scene.Tape) {
         t.choice(mut x.who, all)
         t.real(mut x.seconds)
         t.real(mut x.still)
+        t.flag(mut x.stays)
     }
     let rising = t.count(p.rising.len())
     if t.plays { p.rising = std.Vec.filled(rising, 0u64) }
@@ -294,7 +304,6 @@ pub fn People.restart(mut p: People) {
         a.carries = false
         p.all.append_move([move a])
         p.walkers.push(.None)
-        p.eyes_on[i] = .None
     }
 }
 
@@ -443,13 +452,18 @@ priv fn People.lie(mut p: People, mut m: ichor.motion.Motion, n: u64, seconds: f
     let .Some((held, fastest)) = m.fallen(d.who) else { return [] }
     let poses = p.all[d.who].lie(p.cast, held, seconds)
     let still: f32 = if fastest < STILL { d.still + seconds } else { 0.0 }
-    p.down[n] = Down { who: d.who, seconds: d.seconds + seconds, still }
-    if still < RESTS && d.seconds < LONGEST_DOWN { return poses }
-    m.rise(d.who)?
+    p.down[n] = Down { who: d.who, seconds: d.seconds + seconds, still, stays: d.stays }
+    if d.stays || (still < RESTS && d.seconds < LONGEST_DOWN) { return poses }
     let stand = p.stand_near(m, p.all[d.who].above_feet(p.cast))
-    p.down.retain({ x => x.who != d.who })
-    p.rising.push(d.who)
-    p.all[d.who].get_up(p.cast, stand)
+    p.get_up(mut m, d.who, stand)?
+}
+
+/// Lets someone who lies get up, to stand at a place in the end. Returns the pose that they begin with.
+priv fn People.get_up(mut p: People, mut m: ichor.motion.Motion, who: u64, stand: math.Vec3) -> Vec<ichor.scene.Pose> fails { ichor.motion.MotionError } {
+    m.rise(who)?
+    p.down.retain({ x => x.who != who })
+    p.rising.push(who)
+    p.all[who].get_up(p.cast, stand)
 }
 
 /// Where someone can stand near a place.
@@ -615,7 +629,6 @@ pub fn People.step(mut p: People, mut m: ichor.motion.Motion, eye: math.Vec3, se
             p.all[i].now.at = to
         }
         let looks = if p.led is .Some(l) { if led { l.looks } else { eye } } else { eye }
-        if p.is_told(i) && !led { looks = p.eyes_on[i - p.first_role()] ?? eye }
         let poses = if lies is .Some(n) { p.lie(mut m, n, seconds)? } else { p.all[i].step(p.cast, looks, seconds, { at => if led { m.ground(at) } else { m.floor(at) } }) }
         let k = p.cast.kinds[p.all[i].kind]
         let bones: Vec<u32> = Vec.with_capacity(poses.len() * ichor.scene.BONE_WORDS)

@@ -118,6 +118,13 @@ pub fn Actor.get_up(mut a: Actor, c: Cast, stand: math.Vec3) -> Vec<ichor.scene.
     [p for p in a.lying]
 }
 
+/// Goes over to where someone should stand who gets up right now, within the time that it takes.
+pub fn Actor.come_to(mut a: Actor, to: State, dt: f32) {
+    let left = std.f32.max(GET_UP - a.up, dt)
+    a.now.at = a.now.at.lerp(to.at, std.f32.min(dt / left, 1.0))
+    if a.up > TO_CROUCH * 0.7 { a.now.heading = wrapped(a.now.heading + wrapped(to.heading - a.now.heading) * std.f32.min(2.0 * dt / left, 1.0)) }
+}
+
 /// How much someone who gets up still crouches.
 fn Actor.crouch(a: Actor) -> f32 { if a.gets_up() { 1.0 - soft((a.up - TO_CROUCH + 0.3) / TO_STAND) } else { 0.0 } }
 

@@ -26,6 +26,8 @@ pub struct Player {
     /// The way that the body faces, in radians clockwise from north, how fast it turns, and how fast it goes.
     priv heading: f32 = 0.0
     priv turning: f32 = 0.0
+    /// Whether they turn on the spot to where they look.
+    priv turns: bool = false
     priv speed: f32 = 0.0
     /// Meters from the shoulder to the camera behind it.
     priv boom: f32 = 0.0
@@ -47,6 +49,13 @@ const BRAKE: f32 = 5.0
 const SPEED_UP: f32 = 7.0
 const SLOW_DOWN: f32 = 9.0
 const SPIN: f32 = 7.5
+/// The same for someone who stands, and how fast that begins and ends.
+const STEP_ROUND: f32 = 4.0
+const ROUND_UP: f32 = 30.0
+/// Faster than this, in meters a second, a body faces where it goes. A slower one looks ahead and steps to the side.
+const FACES: f32 = 2.4
+/// Someone whose eyes are lower than this sneaks.
+const SNEAKS: f32 = 1.35
 /// Meters that the head goes up and down, and from side to side, when someone walks.
 const BOB: f32 = 0.013
 const SWAY: f32 = 0.008
@@ -197,7 +206,11 @@ fn Session.look_out(mut s: Session, seconds: f32) {
     s.player.left = s.r.camera.eye
     if s.player.body is .None { return }
     let p = s.player.pawn
-    let now = ichor.people.State { at: p.at, heading: s.player.heading, speed: p.velocity.dot(way_of(s.player.heading)), aloft: !p.on_ground }
+    let now = ichor.people.State {
+        at: p.at, heading: s.player.heading, aloft: !p.on_ground, low: s.plays.len() > 0 && s.player.tall < SNEAKS
+        speed: p.velocity.dot(way_of(s.player.heading)), side: p.velocity.dot(way_of(s.player.heading + std.f32.PI * 0.5))
+        act: if s.plays.len() > 0 { s.plays[0].act } else { .None }, load: if s.plays.len() > 0 { s.plays[0].load } else { .None }
+    }
     s.people.lead(now, eyes.add(f.scale(3.0)), s.eyes_on is .None && (!s.player.behind || s.r.camera.eye.distance(eyes) < TOO_NEAR))
 }
 
@@ -250,17 +263,21 @@ priv fn Player.turn_to(mut p: Player, to: math.Vec3, pace: f32, seconds: f32) ->
     way_of(p.heading).scale(p.speed)
 }
 
-/// Turns the body of someone who looks along `yaw` to where it goes, or to where it looks when it stands. It walks backwards
-/// when that is less of a turn.
+/// Turns the body of someone who looks along `yaw` there, and to where it goes when it runs. Someone who stands turns only
+/// after the neck has done its part.
 fn Player.face(mut p: Player, yaw: f32, seconds: f32) {
     let v = p.pawn.velocity
     let speed = std.f32.sqrt(v.x * v.x + v.z * v.z)
-    let goal = p.heading
-    if speed > 0.3 {
+    let goal = yaw
+    if speed > FACES {
         let off = wrapped(heading_to(v) - yaw)
         goal = if off.abs() > 1.75 { yaw + wrapped(off + std.f32.PI) } else { yaw + off }
-    } else if wrapped(yaw - p.heading).abs() > 0.7 { goal = yaw }
-    p.turning = std.f32.clamp(wrapped(goal - p.heading) * 9.0, -SPIN, SPIN)
+    }
+    let off = wrapped(goal - p.heading)
+    p.turns = speed > 0.3 || off.abs() > (if p.turns { 0.03 } else { 0.75 })
+    let most = if speed > 0.3 { SPIN } else { STEP_ROUND }
+    let spin = if p.turns { std.f32.clamp(off * 9.0, -most, most) } else { 0.0 }
+    p.turning += std.f32.clamp(spin - p.turning, -ROUND_UP * seconds, ROUND_UP * seconds)
     p.heading = wrapped(p.heading + p.turning * seconds)
     p.speed = speed
 }
@@ -361,14 +378,14 @@ fn Player.numbers(p: Player) -> Vec<f32> {
     [
         if p.on { 1.0 } else { 0.0 }, w.at.x, w.at.y, w.at.z, w.velocity.x, w.velocity.y, w.velocity.z, if w.on_ground { 1.0 } else { 0.0 }, w.lift
         p.phase, p.sway, p.dip, p.dip_speed
-        if p.body is .Some(b) { b.to_f32() } else { -1.0 }, if p.behind { 1.0 } else { 0.0 }, p.tall, p.heading, p.turning, p.speed, p.boom
+        if p.body is .Some(b) { b.to_f32() } else { -1.0 }, if p.behind { 1.0 } else { 0.0 }, p.tall, p.heading, p.turning, p.speed, p.boom, if p.turns { 1.0 } else { 0.0 }
     ]
 }
 
 /// The player that `numbers` told of. Without numbers it is one that does not walk.
 fn Player.of_numbers(n: [f32]) -> Player {
     let p = Player {}
-    if n.len() < 20 { return p }
+    if n.len() < 21 { return p }
     p.on = n[0] != 0.0
     p.pawn = ichor.motion.Pawn.new(math.Vec3.new(n[1], n[2], n[3]))
     p.pawn.velocity = math.Vec3.new(n[4], n[5], n[6])
@@ -385,6 +402,7 @@ fn Player.of_numbers(n: [f32]) -> Player {
     p.turning = n[17]
     p.speed = n[18]
     p.boom = n[19]
+    p.turns = n[20] != 0.0
     p
 }
 
@@ -434,15 +452,17 @@ test "the feet of the player come down in the pace of their head" {
     assert !p.stepped
 }
 
-test "someone in first person walks backwards without a turn" {
+test "someone in first person walks backwards and sideways without a turn, and runs with one" {
     let p = Player {}
-    for _ in 0..60 {
-        p.pawn.velocity = math.Vec3.new(0.0, 0.0, 1.3)
-        p.face(0.0, 1.0 / 60.0)
+    for v in [math.Vec3.new(0.0, 0.0, 1.3), math.Vec3.new(1.3, 0.0, 0.0)] {
+        for _ in 0..60 {
+            p.pawn.velocity = v
+            p.face(0.0, 1.0 / 60.0)
+        }
+        assert p.heading.abs() < 0.01
     }
-    assert p.heading.abs() < 0.01
     for _ in 0..60 {
-        p.pawn.velocity = math.Vec3.new(1.3, 0.0, 0.0)
+        p.pawn.velocity = math.Vec3.new(3.6, 0.0, 0.0)
         p.face(0.0, 1.0 / 60.0)
     }
     assert (p.heading - std.f32.PI * 0.5).abs() < 0.01

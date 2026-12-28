@@ -6,8 +6,11 @@ namespace ichor
 
 /// The sides that someone can be seen from, with the degrees clockwise from the way that they face.
 const SIDES: [(str, f32); 5] = [("front", 0.0), ("right", 90.0), ("back", 180.0), ("left", 270.0), ("above", 0.0)]
-/// The height that the camera is at and looks at, and how much it takes in from top to bottom, in radians.
+/// The height that the camera looks at, the height that it is at, and that at which it needs room, which is above what stands on
+/// tables. Then how much it takes in from top to bottom, in radians.
 const MIDDLE: f32 = 0.95
+const LOOKS_FROM: f32 = 1.3
+const HAS_ROOM: f32 = 1.55
 const TAKES_IN: f32 = 0.8
 /// Pixels of a strip from left to right, how many pictures of one person are in a row, and how many of all there is.
 const STRIP_WIDE: u32 = 1920
@@ -45,10 +48,13 @@ fn Session.beside(s: Session, w: Words) -> Option<Beside> fails { Refused } {
 
 /// Where that camera is now. It comes nearer where a wall is in the way.
 fn Session.camera_beside(s: Session, b: Beside) -> ichor.render.Camera {
-    let to = s.people.all[b.who].now.at.add(math.Vec3.new(0.0, MIDDLE, 0.0))
+    let feet = s.people.all[b.who].now.at
+    let to = feet.add(math.Vec3.new(0.0, MIDDLE, 0.0))
     let out = if b.above { math.Vec3.new(0.0, 1.0, 0.001).normalize_or_zero() } else { way_of(b.way) }
-    let eye = to.add(out.scale(std.f32.max(s.motion.clear(to, to.add(out.scale(b.far)), 0.1) * b.far, 0.3)))
-    ichor.render.Camera { eye, forward: out.scale(-1.0), fov_y: TAKES_IN, roll: 0.0 }
+    let head = feet.add(math.Vec3.new(0.0, HAS_ROOM, 0.0))
+    let far = std.f32.max(s.motion.clear(head, head.add(out.scale(b.far)), 0.1) * b.far, 0.3)
+    let eye = to.add(out.scale(far)).add(math.Vec3.new(0.0, if b.above { 0.0 } else { LOOKS_FROM - MIDDLE }, 0.0))
+    ichor.render.Camera { eye, forward: to.sub(eye).normalize_or_zero(), fov_y: TAKES_IN, roll: 0.0 }
 }
 
 /// Pictures that are collected for one file, each with its number and its second.
