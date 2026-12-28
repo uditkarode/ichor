@@ -884,7 +884,7 @@ STOOLS = [(1.04, -3.52), (-0.98, -2.62), (0.47, -7.0), (0.55, -7.7)]
 
 
 # Guests whose chair stands otherwise than straight below them.
-SEATS = {"hood": (-0.377, -2.076, -37.6), "black": (1.80, -3.44, -73)}
+SEATS = {"hood": (-0.377, -2.076, -37.6), "black": (1.81, -3.415, -48)}
 
 
 def places():
@@ -948,7 +948,7 @@ def furniture(s):
         ("scarf", (0.10, 0, -7.6), -80), ("jacket_beige", (-1.3, 0, -7.6), 85), ("bag_suede", (1.50, 0.60, -3.42), 100), ("bag_canvas", (-0.45, 0, -2.35), 30),
     ):
         s.prop(name, at, turn)
-    s.prop("cardigan", (1.730, 0, -3.4035), -80, paint={"": {"color": (0.42, 0.41, 0.42)}})
+    s.prop("cardigan", (1.81, 0, -3.415), -48, paint={"": {"color": (0.42, 0.41, 0.42)}})
     # A coat on the free chair between two tables and a backpack keep the evening sun off the stool and the ground behind them.
     s.prop("coat_wool", (0.10, 0, -3.56), -88, name="coat_black", paint={"": {"color": (0.35, 0.35, 0.38)}})
     s.prop("backpack", (0.86, 0, -4.38), 65, name="backpack_black", paint={"": {"color": (0.12, 0.12, 0.13)}})
