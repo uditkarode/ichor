@@ -89,14 +89,21 @@ KERNEL(exposure_count) {
 float3 light_color(FRAME) {
     float3 sum = float3(0.0f);
     float places = 0.0f;
+    // One thread does all of this, so it asks for all pixels of a row before it waits for the first.
+    float4 guides[16], seen[16];
     for (int i = 0; i < 16 * 9; i++) {
-        float2 uv = (float2(float(i % 16), float(i / 16)) + 0.5f) / float2(16.0f, 9.0f);
+        int x = i % 16;
+        if (x == 0) UNROLL for (int k = 0; k < 16; k++) {
+            float2 uv = (float2(float(k), float(i / 16)) + 0.5f) / float2(16.0f, 9.0f);
+            guides[k] = tex_clamp(F.diffuse, uv);
+            seen[k] = tex_clamp(F.bloom_levels[2].t, uv);
+        }
         // `shade` has made the guide darker by its fourth number.
-        float4 guide = tex_clamp(F.diffuse, uv);
+        float4 guide = guides[x];
         float3 own = guide.rgb / max(guide.a, 1e-3f);
         if (max3(own) > 0.0f) places += 1.0f / (16.0f * 9.0f);
         if (min(own.x, min(own.y, own.z)) < 0.01f) continue;
-        float4 c = tex_clamp(F.bloom_levels[2].t, uv);
+        float4 c = seen[x];
         float3 l = c.rgb * (c.a / max(luminance(c.rgb), 1e-9f)) / own;
         float bright = luminance(l);
         // Strong light counts more, after Finlayson and Trezzi 2004, "Shades of Gray". So the sun decides where it shines on
