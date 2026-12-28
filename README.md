@@ -7,7 +7,7 @@ A game engine that lights everything with path tracing, in real time. It is writ
 ![The same café at night](docs/cafe-night.jpg)
 ![A street in the rain, with lamps mirrored in the wet ground](docs/street-rain.jpg)
 
-The engine draws these pictures live. On an Apple M4 a frame of the café takes 33 ms by day and 34 ms at night, at 1620x1080 and traced at half that size. On an RTX 5070 it takes 10 ms by day and at night, at 2560x1440 and traced at half that size.
+The engine draws these pictures live. On an Apple M4 a frame of the café takes 33 ms by day and 34 ms at night, at 1620x1080 and traced at half that size. On an RTX 5070 it takes 10 ms by day and at night, at 2560x1440 and traced at half that size, and 8.5 ms more with DLSS 5.
 
 ## Run
 
@@ -29,15 +29,19 @@ On Linux the window needs a Wayland desktop. `f11` or `control f` fills the scre
 
 ```sh
 tools/fetch_dlss.sh         # NVIDIA's DLSS, 55 MB
-build/ichor open size=2560x1440
+tools/fetch_dlss5.sh        # DLSS 5 and what runs it, 1.2 GB
+build/ichor open size=2560x1440 upscale=1.5 between=1
 ```
 
 This needs a C++ compiler and the headers of Vulkan. DLSS then cleans and enlarges the picture, and without it the engine's own denoiser does. It comes under [NVIDIA's own license](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt).
 
-A frame takes 10 to 11 ms at that size. What suits the screen:
+DLSS 5 paints over each finished picture so that skin, cloth and light look more like a photo. It needs driver 615 or newer. NVIDIA has it for Windows only, so a helper runs it in [Proton](https://github.com/GloriousEggroll/proton-ge-custom), which starts along with the engine and needs a desktop whose `DISPLAY` is set. `dlss5=0.5` lets it paint half as strongly, and `dlss5=0` leaves it out.
 
-- 60 Hz: `upscale=1.5 budget=15` traces as many pixels as fit into the time of a refresh.
-- 120 Hz and more: `between=1` makes up a picture between every two drawn ones, for 2 ms more. The 50 series makes up to 5. The window only shows as many as the screen has time for.
+On an RTX 5070 a frame of the café takes 23 ms at that size and scale, of which DLSS 5 takes 8.5. What suits the screen:
+
+- 60 Hz: `upscale=1.5 between=1`, as above. It draws 30 pictures a second and makes up one between every two of them. Without `between=1` it draws 43.
+- 120 Hz and more: `upscale=2 between=1` takes 20 ms for a drawn picture and a made-up one. The 50 series makes up to 5 between two. The window only shows as many as the screen has time for.
+- `dlss5=0 upscale=1.5 budget=15` draws 60 a second, with as many traced pixels as fit into the time of a refresh.
 
 ### The café
 

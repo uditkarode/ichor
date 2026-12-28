@@ -28,6 +28,7 @@ priv const CACHED: u32 = 8
     calls: Calls
     has: Abilities
     dlss: Dlss
+    dlss5: Dlss5
     /// `vkGetInstanceProcAddr`, which finds the calls that only a window needs.
     get: u64, instance: u64
     physical: u64, device: u64, queue: u64, family: u32
@@ -52,11 +53,16 @@ priv const CACHED: u32 = 8
 }
 
 /// `made` counts pipelines that may not be in the file of the cache yet, which has `kept` bytes, and `sent` the orders of the engine.
-@repr(C) @derive(Copy) priv struct Moving { next_texture: u32 = 1, uploading: u32 = 0, staged: u64 = 0, trouble: i32 = 0, made: u32 = 0, spares: u32 = 0, kept: u64 = 0, sent: u64 = 0 }
+/// `brush` is the `Brush` that is open.
+@repr(C) @derive(Copy) priv struct Moving { next_texture: u32 = 1, uploading: u32 = 0, staged: u64 = 0, trouble: i32 = 0, made: u32 = 0, spares: u32 = 0, kept: u64 = 0, sent: u64 = 0, brush: u64 = 0 }
 
 /// A command buffer. `Cmd.raw` and `Pass.raw` are its address.
 @repr(C) @derive(Copy) priv struct Order {
     state: u64, commands: u64, fence: u64, queries: u64
+    /// `commands` is the first of these, and the second after a picture was painted over.
+    first: u64 = 0, second: u64 = 0
+    /// The `Brush` that paints between the two, what it is asked, and the turn at which the second begins, or 0.
+    brush: u64 = 0, turn: u64 = 0, ask: Ask = Ask {}
     taken: u32 = 0
     /// Handed to the graphics card, and not yet waited for.
     sent: u32 = 0
@@ -192,12 +198,15 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     let .Some(queues) = family else { fail ichor.gpu.GpuError { what: "the graphics card has no queue for graphics and compute" } }
     let names: Set<str> = Set.new()
     for n in ["VK_KHR_deferred_host_operations", "VK_KHR_acceleration_structure", "VK_KHR_ray_query", "VK_KHR_push_descriptor"] { names.insert(n.clone()) }
+    let dlss5 = find_dlss5(mut d, without)
+    if dlss5.start == 0 { left_out.insert("dlss5") }
     let extras = usable(mut d, get, instance, physical, left_out)?
     for x in extras { for e in x.extensions { names.insert(e.clone()) } }
     for e in dlss.needs_of(mut d, instance, physical) { names.insert(e.clone()) }
     let on: Set<str> = Set.new()
     for x in extras { on.insert(x.name.clone()) }
     let has = abilities(on)
+    if !has.dlss5 { dlss5 = Dlss5 {} }
     let extensions = d.list([d.text(n) for n in names.items_view()])
     let priorities = d.put(1.0f32)
     let queue_info = d.put(QueueInfo { family: queues, priorities })
@@ -222,7 +231,7 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     let (layout, heap, sets) = new_tables(mut d, of_device, device)?
     let s = State {
         calls: load_calls(of_device, device, has)?
-        has, dlss
+        has, dlss, dlss5
         get, instance, physical, device, queue, family: queues, memory_kinds, name, desk, layout, heap, sets
         nanoseconds: period.to_f64()
         orders: new_orders(mut d, of_device, device, queues)?
@@ -286,14 +295,15 @@ priv fn new_orders(mut d: Desk, get: u64, device: u64, family: u32) -> u64 needs
     let allocate = proc(get, device, c"vkAllocateCommandBuffers")?
     let new_fence = proc(get, device, c"vkCreateFence")?
     let new_queries = proc(get, device, c"vkCreateQueryPool")?
+    let pair = d.room(16, 8)
     let orders = Sys.allocate(ORDERS + 1, std.mem.size_of<Order>())
     for i in 0..ORDERS + 1 {
-        check(Call.c3(allocate, device, d.put(CommandsInfo { pool, count: 1 }), out), "no command buffer")?
-        let commands: u64 = load(out)
+        check(Call.c3(allocate, device, d.put(CommandsInfo { pool, count: 2 }), pair), "no command buffer")?
+        let first: u64 = load(pair)
         check(Call.c4(new_fence, device, d.put(FenceInfo {}), 0, out), "no fence")?
         let fence: u64 = load(out)
         check(Call.c4(new_queries, device, d.put(QueryPoolInfo { queries: 2, count: QUERIES }), 0, out), "no timers")?
-        store(orders + i * std.mem.size_of<Order>(), Order { state: 0, commands, fence, queries: load(out) })
+        store(orders + i * std.mem.size_of<Order>(), Order { state: 0, commands: first, first, second: load(pair + 8), fence, queries: load(out) })
     }
     orders
 }
@@ -313,6 +323,8 @@ fn State.bind_tables(s: State, commands: u64) needs { Call } { let _ = Call.c8(s
 
 fn State.start(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
     let o: Order = load(at)
+    o.commands = o.first
+    o.turn = 0
     let _ = Call.c2(s.calls.begin, o.commands, d.put(BeginInfo {}))
     let _ = Call.c4(s.calls.reset_queries, o.commands, o.queries, 0, QUERIES.to_u64())
     let _ = Call.c4(s.calls.stamp, o.commands, STAGE_TOP, o.queries, QUERY_START)
@@ -337,9 +349,14 @@ fn State.send(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
     let memory = d.put(MemoryBarrier { before: ACCESS_WRITE, after: ACCESS_HOST_READ })
     let _ = Call.c10(s.calls.barrier, o.commands, STAGE_ALL, STAGE_HOST, 0, 1, memory, 0, 0, 0, 0)
     let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, QUERY_START + 1)
-    o.trouble = Call.c1(s.calls.end, o.commands)
+    let ended = Call.c1(s.calls.end, o.commands)
+    if o.trouble == 0 { o.trouble = ended }
     let _ = Call.c3(s.calls.reset_fences, s.device, 1, d.put(o.fence))
-    if o.trouble == 0 { o.trouble = Call.c4(s.calls.submit, s.queue, 1, d.put(SubmitInfo { commands: d.put(o.commands) }), o.fence) }
+    if o.trouble == 0 {
+        let (parts, n) = if o.turn == 0 { (d.put(SubmitInfo { commands: d.put(o.commands) }), 1u64) } else { (two_parts(mut d, o), 2u64) }
+        o.trouble = Call.c4(s.calls.submit, s.queue, n, parts, o.fence)
+        if o.trouble == 0 && o.turn != 0 { s.ask_brush(mut d, o) }
+    }
     o.sent = if o.trouble == 0 { 1 } else { 0 }
     store(at, o)
 }

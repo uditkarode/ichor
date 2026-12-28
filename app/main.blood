@@ -3,7 +3,7 @@ namespace ichor
 
 const USAGE: str = """
     ichor open [name=main] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf] [loose=NAMES] [focus=1]
-                [props=assets/street.txt] [people=17] [between=1] [budget=MILLISECONDS] [sound=0] [volume=1]
+                [props=assets/street.txt] [people=17] [between=1] [budget=MILLISECONDS] [dlss5=1] [sound=0] [volume=1]
         Opens a scene in a window. Click to look around, w a s d e q to move, shift to run, scroll for the pace,
         escape to let the mouse go, command f for the full screen, command q to end. On Linux these are f11 or control f,
         and control q. Click again to throw a ball.
@@ -11,6 +11,8 @@ const USAGE: str = """
         one of the people.
         between= is how many pictures to make up between every two drawn ones. With a budget, the traced size follows
         the time that a frame may take the graphics card.
+        dlss5= is how far DLSS 5 paints over the picture so that it looks like a photo, from 0 to 1, on an RTX card once
+        tools/fetch_dlss5.sh has fetched it.
     ichor serve [name=main] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf]
         Loads a scene onto a virtual display, without a window.
         All of them take denoiser=learned, for the engine's own denoiser with a small network, and denoiser=own, for the
@@ -35,7 +37,7 @@ priv fn option(args: [str], name: str) -> Option<str> {
 const STREET: str = "assets/bistro/bistro.gltf"
 
 /// What `open`, `serve` and `mcp` take.
-const OPTIONS: [str; 17] = ["name", "size", "upscale", "textures", "scene", "loose", "props", "people", "focus", "folder", "between", "budget", "sound", "volume", "denoiser", "without", "parent"]
+const OPTIONS: [str; 18] = ["name", "size", "upscale", "textures", "scene", "loose", "props", "people", "focus", "folder", "between", "budget", "dlss5", "sound", "volume", "denoiser", "without", "parent"]
 
 /// What `serve` ends with when another display has the name.
 const TAKEN: u8 = 3
@@ -150,6 +152,13 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
     s.between = between.to_u32()
     s.budget = number("budget", option(args, "budget") ?? "0")?.to_f64()
     if s.budget > 0.0 { s.r.warm_up(SCALES)? }
+    if option(args, "dlss5") is .Some(x) {
+        let strength = number("dlss5", x)?
+        s.need_paint(strength)?
+        s.put("dlss5", strength)
+    } else if s.r.paint > 0.0 {
+        if s.r.prepare_paint() is .Some(why) { let _ = wrong("The pictures are without DLSS 5: $why") }
+    }
     s.mark_beginning()?
     let window: Option<ichor.gpu.Window> = .None
     if command == "open" {

@@ -68,6 +68,7 @@ priv struct Moment {
     between: u32
     upscale: f32
     budget: f64
+    paint: f32
 }
 
 /// Why a command did nothing, what it could have been, and one that works.
@@ -92,11 +93,11 @@ pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Moti
 }
 
 /// What `set` and `list` can name.
-const FIELDS: [str; 47] = [
+const FIELDS: [str; 48] = [
     "eye.x", "eye.y", "eye.z", "yaw", "pitch", "roll", "fov",
     "sun.height", "sun.heading", "sun.strength", "haze", "clouds", "wind", "wind.heading", "night", "moon", "moon.height", "moon.heading", "moon.strength", "stars", "lamps", "warmth", "fog", "wet", "rain", "bloom",
     "exposure", "exposure.fixed", "contrast", "saturation", "local", "balance", "aperture", "focus", "shutter", "sharpness", "vignette", "grain",
-    "speed", "tune0", "tune1", "tune2", "tune3", "average", "between", "upscale", "budget",
+    "speed", "tune0", "tune1", "tune2", "tune3", "average", "between", "upscale", "budget", "dlss5",
 ]
 
 const LOOKS: [str; 7] = ["clear", "noon", "golden", "dusk", "night", "overcast", "rain"]
@@ -164,6 +165,7 @@ fn Session.get(s: Session, name: str) -> Option<f32> {
         "between" => .Some(s.between.to_f32())
         "upscale" => .Some(s.upscale)
         "budget" => .Some(s.budget.to_f32())
+        "dlss5" => .Some(s.r.paint)
         "tune0" => .Some(s.r.tune[0])
         "tune1" => .Some(s.r.tune[1])
         "tune2" => .Some(s.r.tune[2])
@@ -221,6 +223,7 @@ fn Session.put(mut s: Session, name: str, v: f32) {
         "between" => { s.between = v.to_u32() }
         "upscale" => { s.upscale = std.f32.clamp(v, s.r.finest, SCALES[SCALES.len() - 1]) }
         "budget" => { s.budget = std.f64.max(v.to_f64(), 0.0) }
+        "dlss5" => { s.r.paint = std.f32.clamp(v, 0.0, 1.0) }
         "average" => { s.r.averaging = v != 0.0; s.r.samples = 0 }
         _ => {}
     }
@@ -481,7 +484,7 @@ fn round_to(x: f64, steps: f64) -> f64 { std.f64.round(x * steps) / steps }
 fn Session.remember(mut s: Session) {
     s.past.push(Moment {
         look: s.r.look, camera: s.r.camera, yaw: s.yaw, pitch: s.pitch, speed: s.r.speed, tune: s.r.tune
-        averaging: s.r.averaging, between: s.between, upscale: s.upscale, budget: s.budget
+        averaging: s.r.averaging, between: s.between, upscale: s.upscale, budget: s.budget, paint: s.r.paint
     })
     if s.past.len() > 64 { s.past = s.past.slice(1, s.past.len()) }
 }
@@ -511,6 +514,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             j.field_u64("triangles", s.r.world.triangles)
             j.field_u64("lamps", s.r.world.light_count.to_u64())
             j.field_u64("made_up", s.r.made_up().to_u64())
+            if s.r.paint_trouble() is .Some(why) { j.field_str("dlss5_stopped", why) }
             j.field_u64("shown", s.shown)
             j.field_f64("people_ms", round_to(s.people_ms, 1000.0))
             j.field_f64("motion_ms", round_to(s.motion_ms, 1000.0))
@@ -544,7 +548,10 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             if w.text("look") is .Some(look) {
                 for c in look_named(look)? { if !changes.any(|x| x.0 == c.0) { changes.push((c.0.clone(), c.1)) } }
             }
-            for c in changes { if c.0 == "between" { s.need_between(c.1)? } }
+            for c in changes {
+                if c.0 == "between" { s.need_between(c.1)? }
+                if c.0 == "dlss5" { s.need_paint(c.1)? }
+            }
             s.remember()
             for c in changes { s.put(c.0, c.1) }
             for c in changes { if s.get(c.0) is .Some(v) { j.field_f64(c.0, round_to(v.to_f64(), 100000.0)) } }
@@ -562,6 +569,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             // A budget chooses the scale by itself.
             if m.budget == 0.0 || m.budget != s.budget { s.upscale = m.upscale }
             s.budget = m.budget
+            s.r.paint = m.paint
         }
         "go" => {
             let f = w.number("forward", 0.0)?
@@ -785,6 +793,13 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         "quit" => { s.quit = true }
         _ => fail Refused { why: "there is no command \"${w.command}\"" }
     }
+}
+
+/// Refuses where DLSS 5 cannot paint over pictures.
+pub fn Session.need_paint(mut s: Session, strength: f32) needs { ichor.gpu.Gpu } fails { Refused, ichor.gpu.GpuError } {
+    if strength <= 0.0 { return }
+    s.r.renew_paint()?
+    if s.r.prepare_paint() is .Some(why) { fail Refused { why } }
 }
 
 /// Refuses where `count` pictures between others cannot be made up.

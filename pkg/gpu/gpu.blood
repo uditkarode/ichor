@@ -65,6 +65,7 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
 @derive(Copy, Eq) pub struct Denoiser { pub raw: u64 = 0 }
 /// `most` is how many pictures it can make up between two drawn ones.
 @derive(Copy, Eq) pub struct Interpolator { pub raw: u64 = 0, pub most: u32 = 0 }
+@derive(Copy, Eq) pub struct Painter { pub raw: u64 = 0 }
 
 /// A denoiser that also enlarges the picture. They are fed differently: see `denoiser` in `shaders/core/types.h`.
 @derive(Copy, Eq) pub enum Upscaler { None, MetalFx, Dlss }
@@ -192,6 +193,15 @@ pub struct InterpolateFrame {
     pub forward: [f32; 3]
 }
 
+/// A finished picture to paint over in its place. `motion` is what the denoiser had for it.
+@derive(Copy) pub struct PaintFrame {
+    pub picture: Texture
+    pub motion: Texture
+    /// From 0 to 1.
+    pub strength: f32
+    pub reset: bool
+}
+
 @derive(Copy) pub struct BufferCopy { pub from_: Buffer, pub from_at: u64, pub to: Buffer, pub to_at: u64, pub size: u64 }
 
 /// `lost` says that the graphics card takes no more work from this process.
@@ -278,4 +288,13 @@ pub service Gpu {
     fn new_interpolator(dev: Device, desc: InterpolatorDesc) -> Interpolator fails { GpuError }
     fn interpolate(cmd: Cmd, dev: Device, i: Interpolator, frame: InterpolateFrame, timer: u64)
     fn free_interpolator(i: Interpolator)
+
+    /// A network that paints over finished pictures of this size so that they look like photos. It returns while the painter
+    /// still starts. There is one at a time, for backends that list "dlss5" in `Info.uses`.
+    fn new_painter(dev: Device, width: u32, height: u32) -> Painter fails { GpuError }
+    /// Waits until the painter is ready. Fails when it cannot paint, or has stopped.
+    fn wait_painter(dev: Device, p: Painter) fails { GpuError }
+    /// Only for a painter that is ready, once in a command.
+    fn repaint(cmd: Cmd, dev: Device, p: Painter, frame: PaintFrame, timer: u64)
+    fn free_painter(dev: Device, p: Painter)
 }

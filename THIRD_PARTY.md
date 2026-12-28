@@ -85,6 +85,8 @@ The people whom `tools/scans.py`, `tools/seated.py` and `tools/walkers.py` put t
 
 [DLSS](https://github.com/NVIDIA/DLSS) of NVIDIA cleans, enlarges and makes up pictures on RTX cards. `tools/fetch_dlss.sh` downloads it, and no file of it is in this repository. It comes under [NVIDIA's own license](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt), which allows to ship its libraries inside of an application. Before a commercial release it asks for a notice to NVIDIA and for NVIDIA's marks in the product.
 
+DLSS 5 comes under the same license. `tools/fetch_dlss5.sh` takes it out of NVIDIA's release of [RTX Remix](https://github.com/NVIDIAGameWorks/rtx-remix), and gets [GE-Proton](https://github.com/GloriousEggroll/proton-ge-custom) to run it, whose parts each have a license of their own. When there is no compiler for Windows, it uses [llvm-mingw](https://github.com/mstorsjo/llvm-mingw) once to build the helper. No file of these is in this repository. How `tools/dlss5` gives DLSS 5 its motion follows the notes of [OpenDLSS-NR](https://github.com/maanHimself/OpenDLSS-NR) (MIT) and `rtx_ngx_wrapper.cpp` of [dxvk-remix](https://github.com/NVIDIAGameWorks/dxvk-remix) (zlib).
+
 The player on foot follows the geometric character mover that [Box2D's documentation](https://box2d.org/documentation/md_character.html) describes, on top of the queries of bbox3d.
 
 ## Papers that the code follows

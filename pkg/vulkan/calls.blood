@@ -9,7 +9,7 @@ namespace ichor.vulkan
     reset_queries: u64, stamp: u64, bind_pipeline: u64, bind_sets: u64, push: u64, push_set: u64, dispatch: u64, dispatch_indirect: u64
     barrier: u64, fill: u64, copy: u64, clear: u64, copy_to_image: u64, copy_to_buffer: u64, blit: u64
     accel_sizes: u64, new_accel: u64, delete_accel: u64, accel_address: u64, build_accels: u64, measure_accels: u64, copy_accel: u64
-    checkpoint: u64, checkpoints: u64, close: u64
+    checkpoint: u64, checkpoints: u64, close: u64, delete_semaphore: u64
     micromap_sizes: u64, new_micromap: u64, build_micromaps: u64
 }
 
@@ -75,6 +75,7 @@ priv fn load_calls(get: u64, dev: u64, has: Abilities) -> Calls needs { Call } f
         measure_accels: proc(get, dev, c"vkCmdWriteAccelerationStructuresPropertiesKHR")?
         copy_accel: proc(get, dev, c"vkCmdCopyAccelerationStructureKHR")?
         close: proc(get, dev, c"vkDestroyDevice")?
+        delete_semaphore: proc(get, dev, c"vkDestroySemaphore")?
         checkpoint: proc_if(has.checkpoints, get, dev, c"vkCmdSetCheckpointNV")?
         checkpoints: proc_if(has.checkpoints, get, dev, c"vkGetQueueCheckpointDataNV")?
         micromap_sizes: proc_if(has.micromaps, get, dev, c"vkGetMicromapBuildSizesEXT")?

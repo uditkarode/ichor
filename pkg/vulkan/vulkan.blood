@@ -22,6 +22,8 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
     fn close(dev: ichor.gpu.Device) {
         let s: State = load(dev.raw)
         let _ = Call.c1(s.calls.wait_idle, s.device)
+        let open = load<Moving>(s.moving).brush
+        if open != 0 { s.drop_brush(open) }
         if s.has.dlss { let _ = Call.c0(s.dlss.close) }
         let _ = Call.c2(s.calls.close, s.device, 0)
     }
@@ -470,5 +472,24 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let _ = Call.c1(s.calls.wait_idle, s.device)
         let _ = Call.c1(s.dlss.free_between, g.feature)
         Sys.free(i.raw)
+    }
+
+    fn new_painter(dev: ichor.gpu.Device, width: u32, height: u32) -> ichor.gpu.Painter fails { ichor.gpu.GpuError } { ichor.gpu.Painter { raw: load<State>(dev.raw).new_brush(width, height)? } }
+
+    fn wait_painter(dev: ichor.gpu.Device, p: ichor.gpu.Painter) fails { ichor.gpu.GpuError } { load<State>(dev.raw).wait_brush(p.raw)? }
+
+    fn repaint(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, p: ichor.gpu.Painter, frame: ichor.gpu.PaintFrame, timer: u64) {
+        let s: State = load(dev.raw)
+        s.mark(load<Order>(cmd.raw).commands, "repaint", timer)
+        s.stamp(cmd.raw, timer, false)
+        s.repaint(cmd.raw, p.raw, frame)
+        s.stamp(cmd.raw, timer, true)
+    }
+
+    fn free_painter(dev: ichor.gpu.Device, p: ichor.gpu.Painter) {
+        if p.raw == 0 { return }
+        let s: State = load(dev.raw)
+        let _ = Call.c1(s.calls.wait_idle, s.device)
+        s.drop_brush(p.raw)
     }
 }
