@@ -7,7 +7,7 @@ A game engine that lights everything with path tracing, in real time. It is writ
 ![The same café at night](docs/cafe-night.jpg)
 ![A street in the rain, with lamps mirrored in the wet ground](docs/street-rain.jpg)
 
-The engine draws these pictures live. On an Apple M4 a frame of the café takes 33 ms by day and 34 ms at night, at 1620x1080 and traced at half that size.
+The engine draws these pictures live. On an Apple M4 a frame of the café takes 32 ms by day and 33 ms at night, at 1620x1080 and traced at half that size.
 
 ## Run
 
