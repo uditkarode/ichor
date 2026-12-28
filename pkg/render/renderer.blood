@@ -554,6 +554,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("uint", "listed", s.listed)
     b.buffer("Seen", "seen", s.seen)
     b.buffer("Met", "met", s.met)
+    b.buffer("Tint", "tints", s.met)
     b.buffer("Pending", "pending", s.pending)
     b.buffer("Pane", "panes", s.panes)
     b.buffer("uint", "past", s.past)

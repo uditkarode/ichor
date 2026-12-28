@@ -303,6 +303,9 @@ struct Entrance { packed_float3 p; uint n; uint weight; };
 // What a new path's ray met: PATH_SKY and `p` is the ray's direction, or PATH_EXISTS and `p` is on that triangle, or no flags
 // if there was no ray to send. PATH_SPECULAR tells the layer that the direction was picked for.
 struct Met { packed_float3 p; uint instance; uint primitive; uint bary; uint flags; uint rng; };
+// The light of a pixel's paths over the color of its surface, with the normal and the distance of what the pixel shows. It has
+// the place of `Met`, which nothing reads any more by then.
+struct Tint { packed_float3 light; uint n; float t; };
 // What is behind a point of the picture: the first thing that is not glass, or nothing when `t` is below zero.
 struct Found {
     packed_float3 p;

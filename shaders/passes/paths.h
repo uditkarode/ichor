@@ -421,10 +421,9 @@ float3 light_around(FRAME, uint2 px, Pixel x, float3 white, float3 color, float 
     return finite_or_same(sum / all, color);
 }
 
-KERNEL(merge_paths) {
-    uint at = pixel_index(F, px), slot = at * (PAIRS + 1u);
-    Pixel x = F.surfaces[at];
-    if (x.t < 0.0f) { F.paths[at] = F.paths_shared[at]; return; }
+Path merged(FRAME, uint2 px, uint at, Pixel x) {
+    uint slot = at * (PAIRS + 1u);
+    if (x.t < 0.0f) return F.paths_shared[at];
     uint rng = random_seed(px, F.frame, 51u), js[PAIRS];
     float others = 0.0f;
     for (uint k = 0u; k < PAIRS; k++) {
@@ -436,9 +435,9 @@ KERNEL(merge_paths) {
     if (others == 0.0f) {
         if (path_count(r) > 0u && float(path_count(r)) < YOUNG_PATHS) {
             r.color = light_around(F, px, x, white, float3(r.color), float(path_count(r)), rng);
-            F.paths[at] = pack_path(r, random(rng));
-        } else F.paths[at] = F.paths_shared[at];
-        return;
+            return pack_path(r, random(rng));
+        }
+        return F.paths_shared[at];
     }
 
     float mx = float(path_count(r)), a = luminance(xx), total = 0.0f, keep = 0.0f, value = 0.0f;
@@ -470,7 +469,19 @@ KERNEL(merge_paths) {
     o.flags = (o.flags & 0xffffu) | (uint(mx + others) << 16);
     o.color = finite_or_same(color / (mx + others), float3(r.color));
     if (mx + others < YOUNG_PATHS) o.color = light_around(F, px, x, white, float3(o.color), mx + others, rng);
-    F.paths[at] = pack_path(o, random(rng));
+    return pack_path(o, random(rng));
+}
+
+KERNEL(merge_paths) {
+    uint at = pixel_index(F, px);
+    Pixel x = F.surfaces[at];
+    Path m = merged(F, px, at, x);
+    F.paths[at] = m;
+    Tint o;
+    o.light = max(unpack_signed_light(m.color), float3(0.0f)) / (unpack_color(x.diffuse).rgb + unpack_color(x.f0).rgb + 0.02f);
+    o.n = F.pixels[at].n;
+    o.t = F.pixels[at].t;
+    F.tints[at] = o;
 }
 
 // How many of the pixels around each one hold the same path. Many copies mean that the past is not to be trusted much.
