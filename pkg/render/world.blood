@@ -9,6 +9,8 @@ pub struct World {
     pub materials: ichor.gpu.Buffer
     pub textures: ichor.gpu.Buffer
     pub light_refs: ichor.gpu.Buffer
+    /// For each light the object that it moves with, and one more than that of all objects for those that stand still.
+    priv bearers: Vec<u32>
     pub lights: ichor.gpu.Buffer
     /// A short form of each triangle of each instance, and where those of an instance begin.
     pub facets: ichor.gpu.Buffer
@@ -95,6 +97,8 @@ pub struct World {
     /// The structures that `accel` is over.
     structures: Vec<ichor.gpu.Accel>
     copies: Copies
+    /// Sparks, fire and smoke.
+    glowing: Glowing
     /// Where one of the structures that bend is built anew.
     room: ichor.gpu.Buffer
 }
@@ -178,7 +182,7 @@ priv fn names_of(s: ichor.scene.Scene, order: [u64]) -> Names {
 
 /// `was` is where it was in the last frame.
 /// `own` is for parts of the person whose eyes the camera has.
-@derive(Copy) priv struct Mover { now: math.Transform, was: math.Transform, mask: u32, shown: bool, own: bool = false, glows: bool = false }
+@derive(Copy) priv struct Mover { now: math.Transform, was: math.Transform, mask: u32, shown: bool, own: bool = false, glows: bool = false, bare: bool = false }
 
 /// Words of an `Instance` in the shaders, and of a placement for the acceleration structure.
 priv const INSTANCE_WORDS: u64 = 16
@@ -342,6 +346,12 @@ pub fn World.place(mut w: World, mover: u64, to_world: math.Transform, shown: bo
     if shown && (!w.movers[mover].shown || is_put(w.movers[mover].now, to_world)) { w.movers[mover].was = to_world }
     w.movers[mover].now = to_world
     w.movers[mover].shown = shown
+}
+
+/// The same for a lamp that nothing shows but its light, as that of a flame: no ray meets it.
+pub fn World.place_light(mut w: World, mover: u64, to_world: math.Transform, shown: bool) {
+    w.movers[mover].bare = true
+    w.place(mover, to_world, shown)
 }
 
 /// Puts a figure somewhere for the next frame, in the pose that `ichor.scene.Skeleton.matrices` made of its bones. The
@@ -529,7 +539,7 @@ pub fn World.settle(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, tur
     for g in 0..w.group_movers.len() {
         let m = w.movers[w.group_movers[g]]
         put_transform(mut w.mover_placements, g * PLACEMENT_WORDS, m.now)
-        let mask = if !m.shown { 0 } else if m.own { m.mask << MASK_SELF_SHIFT } else { m.mask }
+        let mask = if !m.shown || m.bare { 0 } else if m.own { m.mask << MASK_SELF_SHIFT } else { m.mask }
         if w.mover_placements[g * PLACEMENT_WORDS + MASK_WORD] != mask { w.stayed = false }
         w.mover_placements[g * PLACEMENT_WORDS + MASK_WORD] = mask
     }
@@ -792,6 +802,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let instances: Vec<u32> = Vec.with_capacity(order.len() * INSTANCE_WORDS)
     let transforms: Vec<u32> = Vec.with_capacity(order.len() * 12)
     let refs: Vec<u32> = []
+    let bearers: Vec<u32> = []
     let first_loose_light: u32 = 0
     for n in 0..order.len() {
         let i = s.instances[order[n]]
@@ -807,6 +818,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
             for p in 0..mesh.triangles {
                 refs.push(n.to_u32())
                 refs.push(p)
+                bearers.push(if n < first_mover { s.objects.len().to_u32() } else { i.object })
             }
         } else {
             instances.push(NO_LIGHT)
@@ -914,6 +926,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         materials
         textures
         light_refs: upload(dev, refs)?
+        bearers
         lights: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * LIGHT_WORDS * 4, .Private)?
         facets: ichor.gpu.Gpu.new_buffer(dev, facet_total.to_u64() * 16, .Private)?
         first_facet: upload(dev, first_facet)?
@@ -964,6 +977,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         edges_map: list.len().to_u32() - 1
         vessels: find_vessels(s, order, first_mover, s.movers().len())
         vessel_words: ichor.gpu.Gpu.new_buffer(dev, FRAMES_ON_THEIR_WAY * VESSELS * VESSEL_WORDS * 4, .Shared)?
+        glowing: Glowing.new(dev)?
         pane_ways: ways
         edges: (edges.x, edges.z, 1.0 / (edges.step * ichor.scene.EDGES_SIDE.to_f32()))
         edges_texture
@@ -994,7 +1008,7 @@ pub fn World.weigh_lights(mut w: World, dev: ichor.gpu.Device) needs { ichor.gpu
     copy_now(dev, table, w.aliases)?
     ichor.gpu.Gpu.free_buffer(dev, table)
 
-    let list = group_lamps(words, power)
+    let list = group_lamps(words, power, w.bearers)
     let lamps = (list.lamps.len() / LAMP_WORDS).to_u32()
     w.lamp_count = std.num.min(lamps, LAMPS_AIMED_AT)
     w.lamps_near = std.num.min(lamps, LAMPS_NEAR)

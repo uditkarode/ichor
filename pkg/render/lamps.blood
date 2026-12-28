@@ -32,14 +32,15 @@ priv fn corners(words: [u32], light: u64) -> [math.Vec3; 3] {
 
 priv fn cell_of(p: math.Vec3, size: f32) -> str { "${(p.x / size).round().to_i64()} ${(p.y / size).round().to_i64()} ${(p.z / size).round().to_i64()}" }
 
-/// `words` holds a `Light` for each entry of `power`.
-fn group_lamps(words: [u32], power: [f64]) -> LampList {
+/// `words` holds a `Light` for each entry of `power`, and `bearers` has what moves with each one. All that moves stands at the
+/// origin here, so lights of different bearers are different lamps, wherever they are.
+fn group_lamps(words: [u32], power: [f64], bearers: [u32]) -> LampList {
     let n = power.len()
     let up: Vec<u64> = [i for i in 0..n]
     let at_corner: Map<str, u64> = Map.new()
     for i in 0..n {
         for c in corners(words, i) {
-            let key = cell_of(c, SAME)
+            let key = "${bearers[i]} ${cell_of(c, SAME)}"
             let (a, b) = (top_of(mut up, i), top_of(mut up, at_corner.lookup(key) ?? i))
             up[std.num.max(a, b)] = std.num.min(a, b)
             at_corner.insert(key, i)
@@ -131,12 +132,12 @@ priv fn top_of(mut up: Vec<u64>, at: u64) -> u64 {
 
 test "triangles that touch are one lamp" {
     let words: Vec<u32> = []
-    for x in [0.0f32, 0.1, 3.0] {
+    for x in [0.0f32, 0.1, 3.0, 0.0] {
         for v in [x, 0.0, 0.0, 0.5, 0.1, 0.0, 0.0, 0.0, 0.0, 0.1, 0.0, 0.0, 1.0, 1.0, 1.0, 0.0] { words.push(v.to_bits()) }
     }
-    let g = group_lamps(words, [1.0, 3.0, 2.0])
-    assert g.lamps.len() == 2 * LAMP_WORDS
-    assert g.of[0].0 == g.of[1].0 && g.of[0].0 != g.of[2].0
+    let g = group_lamps(words, [1.0, 3.0, 2.0, 0.5], [0, 0, 0, 1])
+    assert g.lamps.len() == 3 * LAMP_WORDS
+    assert g.of[0].0 == g.of[1].0 && g.of[0].0 != g.of[2].0 && g.of[3].0 == 2
     assert (g.of[1].1 - 0.75).abs() < 0.0001
-    assert g.parts == [0u32, 0.25f32.to_bits(), 1, 1.0f32.to_bits(), 2, 1.0f32.to_bits()]
+    assert g.parts == [0u32, 0.25f32.to_bits(), 1, 1.0f32.to_bits(), 2, 1.0f32.to_bits(), 3, 1.0f32.to_bits()]
 }

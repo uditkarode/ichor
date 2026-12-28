@@ -229,6 +229,7 @@ The agent uses these commands. Each one prints one line of JSON.
 | `ichor play game=FOLDER` | Opens the game in a window |
 | `ichor serve game=FOLDER` | Runs the game without a window, so that the agent can control it with `ichor do` |
 | `ichor do put office.middle` | Puts the player somewhere, to look at that place |
+| `ichor do cost` | Tells how long a frame takes, and which rules and steps take the most time |
 | `ichor do replay TEST film=FILE.mp4` | Makes a film of a test, with sound. Needs [ffmpeg](https://ffmpeg.org) |
 
 When a file changes, the running game changes too. You do not have to start it again.

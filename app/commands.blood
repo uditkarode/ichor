@@ -117,9 +117,9 @@ pub fn commands() -> Vec<Command> { [
     cmd("set", "changes the camera, the light or the look", "set sun.height=5 sun.heading=120", set_args())
     cmd("undo", "takes back the last set, go, look or load, except for where things are", "undo", [])
     cmd("go", "moves the camera, in meters", "go forward=3 right=-1", [num("forward", "along the view"), num("right", "to the right"), num("up", "straight up")])
-    cmd("look", "turns the camera by degrees, or to face a point of the world", "look x=-14 y=1.2 z=12", [
+    takes(cmd("look", "turns the camera by degrees, or to face a point of the world, or in a game a thing, a character or a spot by its name", "look right=30", [
         num("right", "degrees to the right"), num("up", "degrees up"), num("x", "of the point to face"), num("y", "of the point to face"), num("z", "of the point to face")
-    ])
+    ]), text("at", "the name of a thing, a character or a spot of the game"), false)
     takes(cmd("press", "holds keys down for a while, as someone at the window would", "press w shift seconds=1.5", [num("seconds", "how long, 0.25 by default")]), needed(choice("keys", KEYS, "one or more of w a s d e q, shift to run, space to jump, f to go from flying to walking and back, v to go from the player's eyes to the camera behind them and back, b to be the next one of the people. In a game e uses what is in front of the player, q throws, ctrl sneaks, and the game can have keys of its own")), true)
     takes(cmd("walk", "puts the player on their feet below the camera, or lets the camera fly again, and tells where they are, whether they stand on the ground and what they touch. With to, x and z they walk there on their own, but for the player of a game, whom the rules move: press and put are for that. The keys of press move them", "walk to x=-14 z=12", [
         num("on", "1 to walk, 0 to fly"), text("body", "the name or the index of one of the people, who becomes the player's body, or none"), choice("view", ["eyes", "behind"], "where the camera is, behind when a body is given")
@@ -189,6 +189,9 @@ pub fn commands() -> Vec<Command> { [
     takes(cmd("bench", "the milliseconds of each step of a frame, and what the processor took for it", "bench w frames=30 turn=40", [
         num("frames", "to average, 60 by default"), num("turn", "degrees a second that the camera turns to the right. 0 by default")
     ]), choice("keys", KEYS, "keys to hold down meanwhile, as with press"), true)
+    cmd("cost", "lets the world run on and tells the milliseconds of a frame: what the processor does, the steps of the graphics card that take most, and the rules of a game that take most. A frame has 16 of each at 60 frames a second", "cost seconds=2 press=w", [
+        num("seconds", "how long, 2 by default"), text("press", "keys to hold down meanwhile, with commas between them")
+    ])
     cmd("flicker", "how much a still picture changes from frame to frame, of 255", "flicker", [num("frames", "to average, 16 by default")])
     cmd("record", "writes down what the denoiser gets in each frame and an exact picture beside it, to train one with", "record out=out/record.bin frames=16 right=1 turn=10", [
         text("out", "the file to write"), num("frames", "to write down, 16 by default"), num("lead", "frames to draw before, 16 by default"), num("samples", "paths for each pixel of the exact pictures, 64 by default. 0 writes down what the denoiser made instead")
