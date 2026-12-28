@@ -402,6 +402,8 @@ const calls: Record<string, (text: string) => unknown> = {
   },
   /** The screens that show now as text, and what is wrong with them. */
   engine_screens() { return screens!.told(running()) },
+  /** Refuses when there is no input for a text that is typed. */
+  engine_types() { screens!.needInput(running()); return undefined },
 
   /** What goes on in the live game, for `ichor do game`. */
   engine_now() {

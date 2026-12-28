@@ -432,3 +432,35 @@ test "a test ends well when a screen of a lost game leads to another place" {
         assert answer.contains("\"ok\":true,\"passed\":1")
     }
 }
+
+test "a text goes into the input that a click chose, and is refused when there is none" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = write_game([
+            ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\", state: { name: \"\", asks: false } })\n"),
+            ("places/yard.ts", SKY),
+            ("ui/ask.tsx", """
+    import { screen } from "ichor"
+    export default screen({
+      show: ({ world }) => world.state.asks,
+      pauses: true,
+      view: ({ world }) => <input name="who" value={world.state.name} set={t => { world.state.name = t }} hint="Your name" />,
+    })
+    """),
+        ])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        let g = Game.open(folders, LIBRARY, .None)?
+        defer g.close()
+        let set = g.set("yard", LIBRARY)?
+        let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"seed\":1}")?
+        let none = try { g.call(mut set.stage, mut set.motion, "engine_types", "")? } catch { Wrong { json } => json, _ => ? }
+        assert none.contains("no screen with an input shows")
+        let _ = g.call(mut set.stage, mut set.motion, "engine_tick", "{\"change\":{\"state.asks\":\"true\"}}")?
+        let _ = state_after(mut g, mut set, 2)?
+        let which = try { g.call(mut set.stage, mut set.motion, "engine_types", "")? } catch { Wrong { json } => json, _ => ? }
+        assert which.contains("no input is chosen") && which.contains("\"valid\":[\"who\"]")
+        let _ = g.call(mut set.stage, mut set.motion, "engine_tick", "{\"pressed\":\"who\"}")?
+        let _ = g.call(mut set.stage, mut set.motion, "engine_types", "")?
+        let _ = g.call(mut set.stage, mut set.motion, "engine_tick", STILL.replace("\"click\":false", "\"click\":false,\"typed\":\"Ann\""))?
+        assert state_after(mut g, mut set, 1)?.contains("\"name\":\"Ann\"")
+    }
+}

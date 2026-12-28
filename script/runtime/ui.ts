@@ -1370,6 +1370,9 @@ export const written = (laid: Laid, sights = NO_SIGHTS): string => laid.screens.
 /** What `find` finds each button by. */
 export const buttonNames = (laid: Laid): string[] => buttons(laid).map(b => b.control!.is === "button" ? words(b) || b.name : b.name ?? words(b)).filter(n => n !== null)
 
+/** The inputs that show, which someone can type into. */
+export const inputs = (laid: Laid): Box[] => buttons(laid).filter(b => b.control!.is === "input")
+
 /** The button that has this text or name. */
 export function find(laid: Laid, text: string): Box {
   const all = buttons(laid)
