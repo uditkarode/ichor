@@ -575,9 +575,11 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   }
   /** The nearest point beside one where it can't stand, for the refusal. */
   const nearestFor = (p: Plan, [x, z]: readonly [number, number]): readonly [number, number] | null => {
-    for (let far = 1; far <= 20; far++) for (let k = 0; k < 16; k++) {
+    // First on the ground that its doorway leads to.
+    const to = p.doors.map(d => areas[d.to]).filter(a => a?.kind === "scene" && a.height === null)
+    for (const there of to.length ? [true, false] : [false]) for (let far = 1; far <= 20; far++) for (let k = 0; k < 16; k++) {
       const q = [Math.round((x + far * Math.sin(k * Math.PI / 8)) * 10) / 10, Math.round((z - far * Math.cos(k * Math.PI / 8)) * 10) / 10] as const
-      if (typeof standAt(p, ...q) !== "string") return q
+      if ((!there || to.some(a => covers(a!, ...q))) && typeof standAt(p, ...q) !== "string") return q
     }
     return null
   }
@@ -633,7 +635,10 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
       failed.add(name)
       if (p.how.at) {
         const q = nearestFor(p, p.how.at)
-        refuse(`areas.${name}`, `${name} can't stand at [${p.how.at.join(", ")}]: ${r}`, { valid: q ? [`at: [${q.join(", ")}]`] : [], example: write(p, [], undefined, undefined, q ?? p.how.at) })
+        // Where that is on other ground than its doorway leads to, the doorway leads there.
+        const on = q ? Object.values(areas).filter(a => a.kind === "scene" && a.height === null && covers(a, ...q)).map(a => a.name) : []
+        const doorTo = !on.length || p.doors.some(d => on.includes(d.to)) || p.doors.some(d => areas[d.to]?.kind !== "scene") ? undefined : [on[0]!]
+        refuse(`areas.${name}`, `${name} can't stand at [${p.how.at.join(", ")}]: ${r}`, { valid: q ? [`at: [${q.join(", ")}]`] : [], example: write(p, [], doorTo, undefined, q ?? p.how.at) })
         outdoors.delete(name)
         continue
       }

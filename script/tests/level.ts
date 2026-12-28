@@ -658,6 +658,19 @@ test("the café without its tables, and a shop on the square", () => {
   const l = base({ base: "honore", areas: { shop: room("9x7 m", { at: [-24, 3], turn: 15, door_to: "square" }) }, things: {}, start: "far_sidewalk" }, real)
   holds(l.refused.length === 0, l.refused.map(r => r.why).join("; "))
   holds(l.gone.some(g => g.name.startsWith("square.lamp_post")), "a lamp post stood there")
+  // The better place that a refusal offers is one, with a doorway that leads to the ground there.
+  const far = base({ base: "honore", areas: { shop: room("8x6 m", { at: [-10, 25], door_to: "square" }) }, things: {}, start: "far_sidewalk" }, real).refused[0]!
+  const at = /at: \[(-?[\d.]+), (-?[\d.]+)\], door_to: "(\w+)"/.exec(far.more.example ?? "")!
+  const again = base({ base: "honore", areas: { shop: room("8x6 m", { at: [Number(at[1]), Number(at[2])], door_to: at[3]! }) }, things: {}, start: "far_sidewalk" }, real)
+  holds(again.refused.length === 0, `the example is refused: ${again.refused.map(r => r.why).join("; ")}`)
+})
+test("all that the bases list can be taken away", () => {
+  for (const scene in real) {
+    const l = base({ base: scene, things: {}, start: real[scene]!.start.at }, real), groups = removable(l.standing).filter(n => l.standing.some(s => s.group === n))
+    holds(l.standing.length > 100 && new Set(l.standing.map(s => s.name)).size === l.standing.length, `${scene} has ${l.standing.length} things with names`)
+    const none = base({ base: scene, without: groups, things: {}, start: real[scene]!.start.at }, real)
+    holds(none.refused.length === 0 && none.gone.length === l.standing.length && none.base.gone.length >= none.gone.length, `${none.gone.length} of ${l.standing.length} go in ${scene}`)
+  }
 })
 
 /** What pkg/script/level_tests.blood calls. */

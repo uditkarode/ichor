@@ -7,7 +7,7 @@ import type { Block } from "./host.js"
 import type { GoneMade } from "./handover.js"
 import { inward, meet, RADIANS } from "./flat.js"
 import type { Slab } from "./flat.js"
-import { unknown } from "./refusal.js"
+import { nearest, unknown } from "./refusal.js"
 import type { Refusal } from "./refusal.js"
 
 /** An object of the file: its name there, x and z of its middle, its width and depth, its bottom and top, and its turn in degrees. */
@@ -69,7 +69,7 @@ export function taken(all: readonly StandsAt[], without: readonly string[], refu
   for (const w of without) {
     const is = all.filter(s => s.name === w || s.group === w)
     if (is.length) for (const s of is) out.add(s)
-    else refused.push(unknown("thing of the scene", w, names, { at: "without", example: names[0] ? `without: ["${names[0]}"]` : "" }))
+    else refused.push(unknown("thing of the scene", w, names, { at: "without", example: names.length ? `without: ["${nearest(w, names)[0]}"]` : "" }))
   }
   return out
 }
