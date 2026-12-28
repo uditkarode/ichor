@@ -105,23 +105,10 @@ const FIELDS: [str; 48] = [
     "speed", "tune0", "tune1", "tune2", "tune3", "average", "between", "upscale", "budget", "dlss5",
 ]
 
-const LOOKS: [str; 7] = ["clear", "noon", "golden", "dusk", "night", "overcast", "rain"]
-
 /// The fields of a time of day and its weather, for `set look=`. The first value of a field counts.
-priv fn look_named(name: str) -> Vec<(str, f32)> fails { Refused } {
-    let out: Vec<(str, f32)> = match name {
-        "clear" => [("sun.height", 35.0), ("sun.heading", 290.0), ("clouds", 0.0), ("fog", 0.0003)]
-        "noon" => [("sun.height", 58.0), ("sun.heading", 215.0), ("clouds", 0.35), ("fog", 0.0003)]
-        "golden" => [("sun.height", 23.0), ("sun.heading", 300.0), ("haze", 2.0), ("clouds", 0.3), ("fog", 0.0008)]
-        "dusk" => [("sun.height", -6.0), ("exposure", -0.2), ("sun.heading", 285.0), ("clouds", 0.35), ("fog", 0.0006), ("shutter", 0.0167)]
-        "night" => [("sun.height", -9.5), ("sun.heading", 300.0), ("clouds", 0.0), ("moon.height", 34.0), ("moon.heading", 290.0), ("fog", 0.0003), ("exposure", -0.9), ("shutter", 0.0167)]
-        "overcast" => [("sun.height", 42.0), ("sun.heading", 290.0), ("clouds", 1.0), ("fog", 0.0006)]
-        "rain" => [("sun.height", -4.5), ("exposure", -0.35), ("sun.heading", 285.0), ("clouds", 1.0), ("wet", 1.0), ("rain", 0.6), ("fog", 0.0008), ("shutter", 0.0167)]
-        _ => fail Refused { why: "there is no look $name", valid: [x.clone() for x in LOOKS] }
-    }
-    let common: Vec<(str, f32)> = [("haze", 1.0), ("wind", 9.0), ("wet", 0.0), ("rain", 0.0), ("night", 0.00002), ("moon", 0.93), ("stars", 1.0), ("exposure", 0.0), ("exposure.fixed", 0.0), ("aperture", 4.0), ("shutter", 0.008)]
-    out.append_move(common)
-    out
+priv fn look_changes(name: str) -> Vec<(str, f32)> fails { Refused } {
+    let .Some(all) = ichor.light.look_named(name) else { fail Refused { why: "there is no look $name", valid: [x.clone() for x in ichor.light.TIMES] } }
+    all
 }
 
 fn Session.get(s: Session, name: str) -> Option<f32> {
@@ -556,7 +543,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             let changes: Vec<(str, f32)> = []
             for n in w.named { if n.0 != "look" { changes.push((n.0.clone(), number(n.0, n.1)?)) } }
             if w.text("look") is .Some(look) {
-                for c in look_named(look)? { if !changes.any(|x| x.0 == c.0) { changes.push((c.0.clone(), c.1)) } }
+                for c in look_changes(look)? { if !changes.any(|x| x.0 == c.0) { changes.push((c.0.clone(), c.1)) } }
             }
             for c in changes {
                 if c.0 == "between" { s.need_between(c.1)? }

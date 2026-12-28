@@ -115,9 +115,9 @@ export interface SceneSurface {
   readonly frame?: string
   /** Its height in the world. */
   readonly height: number
-  /** The middles of its rectangles, and their size. */
+  /** The middles of its rectangles, and their size along x and z of the frame. */
   readonly tops: readonly (readonly [x: number, z: number])[]
-  readonly size: readonly [wide: number, deep: number]
+  readonly size: readonly [x: number, z: number]
   /** Degrees clockwise from north of the frame, towards those who use it. */
   readonly facing: number
 }
@@ -692,7 +692,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>)
   }
   const look = place.look
   return {
-    base: { scene: scene.file, look: typeof look === "string" ? { from: look } : look ?? {}, start: start.at, cuts, boxes, lamps },
+    base: { scene: scene.file, look: typeof look === "string" ? { from: look } : look ?? {}, start: start.at, cuts, boxes, lamps, doorways: doors.map(d => ({ at: [d.at[0], d.at[1] + d.high / 2, d.at[2]], half: [d.wide / 2, d.high / 2, d.deep / 2], turn: d.heading })) },
     areas, doors, windows, surfaces, spots, start, refused,
   }
 }

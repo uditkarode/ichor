@@ -36,7 +36,7 @@ fn library_of(engine: str) -> str needs { std.sys.Fs } fails { std.sys.IoError }
 const FIGURES: [str; 2] = ["assets/people", "assets/honore/people"]
 
 /// What the commands about games take.
-const GAME_OPTIONS: [str; 7] = ["game", "place", "test", "seed", "engine", "runs", "seconds"]
+const GAME_OPTIONS: [str; 8] = ["game", "place", "test", "seed", "engine", "runs", "seconds", "replay"]
 /// The commands about games.
 const GAME_COMMANDS: [str; 7] = ["new", "brief", "help", "try", "bots", "run", "done"]
 
@@ -61,6 +61,7 @@ fn about_game(command: str, args: [str]) -> str needs { ichor.script.Js, std.sys
             "help" => ichor.game.help(folders, rest)?
             "brief" => ichor.game.brief(folders, library)?
             "run" => {
+                if option(args, "replay") is .Some(file) { return ichor.game.call_again(folders, library, file)? }
                 if rest == "" { fail Refused { why: "run needs a piece of code", example: "ichor run 'return world.thing(\"door\").at'" } }
                 ichor.game.trial(folders, library, aim, rest)?
             }

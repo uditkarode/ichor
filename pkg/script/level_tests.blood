@@ -1,0 +1,52 @@
+/// Runs the tests of how places are worked out, script/tests/level.ts, in the JavaScript engine that games run in.
+namespace ichor.script
+
+/// Milliseconds that a place with sixty things in one room may take, without the answers of the engine. It takes some 80, and
+/// more while other programs are at work.
+priv const MOST: f64 = 250.0
+
+/// Tells what is wrong, which the runner of the tests does not, and ends the test.
+priv fn wrong(why: str) needs { std.sys.Stdio } fails { Wrong, std.sys.IoError } {
+    std.sys.Stdio.write_out("$why\n")?
+    fail Wrong { why: why.clone() }
+}
+
+test "the things of places go where their relations say" { provide { std.sys.Host, Js } {
+    let folder = std.r#test.TempDir.with_prefix("ichor-level")?
+    defer folder.close_quiet()
+    compile(folder.path(), "level.ts")?
+    let s = Script.new()
+    defer s.drop()
+    for part in ["runtime", "bases"] {
+        for e in std.sys.Fs.list(folder.join(part)?)? { s.add("$part/${e.name}", std.sys.Fs.read_text(folder.join("$part/${e.name}")?)?) }
+    }
+    s.add("tests/boxes.js", std.sys.Fs.read_text(folder.join("tests/boxes.js")?)?)
+    if s.run("tests/level.js", std.sys.Fs.read_text(folder.join("tests/level.js")?)?) is .Failed { why, stack } { return wrong("$why\n$stack")? }
+
+    let .Done { text: count } = s.call("count", "", PATIENT) else { return wrong("the tests can't be counted")? }
+    let all = ""
+    for i in 0..std.num.parse_u64(count)? {
+        match s.call("test", "$i", PATIENT) {
+            .Done { text } => if text != "" { all.push("$text\n") }
+            .Failed { why, stack } => all.push("test $i: $why\n$stack\n")
+            .Asks { what, .. } => all.push("test $i asks the engine for $what\n")
+        }
+    }
+    if all != "" { return wrong(all)? }
+
+    for place in ["room", "hall"] {
+        let .Done { .. } = s.call("ready", place, PATIENT) else { return wrong("$place does not get ready")? }
+        let least = 1.0e9
+        let told = ""
+        for _ in 0..5 {
+            let begun = std.sys.Clock.now()
+            let .Done { text } = s.call("sixty", place, PATIENT) else { return wrong("$place is not filled")? }
+            let filled = std.sys.Clock.now()
+            let _ = s.call("answers", "", PATIENT)
+            least = std.f64.min(least, (filled - begun).to_f64() / 1.0e6 - (std.sys.Clock.now() - filled).to_f64() / 1.0e6)
+            told = text.clone()
+        }
+        if !told.starts_with("60 things, 0 refused") { return wrong("$place: $told")? }
+        if least > MOST { return wrong("$place took $least ms: $told")? }
+    }
+} }

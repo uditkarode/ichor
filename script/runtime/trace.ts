@@ -1,6 +1,7 @@
 /** Finds the line of a game's TypeScript that an error came from. */
 import { host } from "./host.js"
 import { Failed } from "./bot.js"
+import { KernelStopped } from "./kernels.js"
 import { Refusal } from "./refusal.js"
 
 const DIGITS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -87,7 +88,19 @@ export function places(stack: string): string[] {
   return out
 }
 
-export interface Told { why: string; at?: string; from?: string; valid?: string[]; example?: string }
+export interface Told {
+  why: string
+  at?: string
+  from?: string
+  valid?: string[]
+  example?: string
+  /** For a kernel that stopped: the line of the rule, the tick, and a file that `ichor run replay=FILE` runs again. */
+  called_from?: string
+  tick?: number
+  replay?: string
+  /** The word for `ichor help` that says how to do better. */
+  help?: string
+}
 
 /** An error in the form that all answers have. */
 export function told(error: unknown): Told {
@@ -96,11 +109,13 @@ export function told(error: unknown): Told {
   const lines = places(e?.stack ?? "")
   const more = error instanceof Refusal || error instanceof Failed ? error.more : {}
   const at = inner?.at ?? ("at" in more && more.at ? more.at : lines[0])
-  const from = inner?.at ? lines[0] : lines[1]
+  const kernel = error instanceof KernelStopped ? { ...(lines[0] ? { called_from: lines[0] } : {}), tick: error.tick, replay: error.replay } : null
+  const call = kernel ?? (inner?.replay ? { ...(inner.called_from ? { called_from: inner.called_from } : {}), tick: inner.tick!, replay: inner.replay } : {})
+  const from = kernel ? undefined : inner?.at ? lines[0] : lines[1]
   const valid = inner?.valid ?? more.valid
   const example = inner?.example ?? more.example
   return {
     why: inner ? `${e.message}: ${inner.why}` : e?.message ?? String(error),
-    ...(at ? { at } : {}), ...(from && from !== at ? { from } : {}), ...(valid ? { valid: [...valid] } : {}), ...(example ? { example } : {}),
+    ...(at ? { at } : {}), ...(from && from !== at ? { from } : {}), ...(valid ? { valid: [...valid] } : {}), ...(example ? { example } : {}), ...call,
   }
 }

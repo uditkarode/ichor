@@ -290,7 +290,7 @@ priv fn first_on(m: Motion, from: math.Vec3, to: math.Vec3, past: Option<u64>) -
     let data = m.world.shape_user_data(h.shape)?
     let body = if data > 0 { Option.Some(data - 1) } else { Option<u64>.None }
     .Some(Struck {
-        share: h.fraction, at: math.Vec3.new(h.point.x, h.point.y, h.point.z), normal: from3(h.normal), kind: h.user_material_id.to_u8()
+        share: h.fraction, at: math.Vec3.new(h.point.x, h.point.y, h.point.z), normal: from3(h.normal), kind: kind_in(h.user_material_id)
         thing: if body is .Some(b) { m.thing_of(b) } else { .None }, body
     })
 }

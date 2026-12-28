@@ -86,7 +86,7 @@ priv fn field_what(name: str) -> str {
 
 priv fn set_args() -> Vec<Arg> {
     let out: Vec<Arg> = [num(f, field_what(f)) for f in FIELDS]
-    out.push(choice("look", LOOKS, "a time of day with its weather. Fields beside it count more"))
+    out.push(choice("look", ichor.light.TIMES, "a time of day with its weather. Fields beside it count more"))
     out
 }
 

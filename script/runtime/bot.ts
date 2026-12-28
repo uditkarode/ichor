@@ -55,7 +55,12 @@ export class Bot {
   /** The bot's own random numbers. Those of the world would differ when its inputs are played again without it. */
   protected chance: () => number
   /** What the bot does now, for the answer when it goes wrong. */
-  step = "start"
+  private doing = "start"
+  get step(): string { return this.doing }
+  set step(text: string) {
+    if (text !== this.doing) this.w.story.add(this.w.s.time, `bot: ${text}`)
+    this.doing = text
+  }
   /** All that it did, one entry for each tick, to play it again with a picture. */
   readonly inputs: Input[] = []
   get ticks(): number { return this.inputs.length }
@@ -113,7 +118,7 @@ export class Bot {
   goTo(where: string | V3, how: { run?: boolean; sneak?: boolean; near?: number } = {}): void {
     const name = inWords(where)
     this.step = `go to ${name}`
-    const to = typeof where === "string" ? this.w.map.before(where) ?? this.point(where) : where
+    const to = typeof where === "string" ? this.w.map.before(where, this.w.s.player.at) ?? this.point(where) : where
     this.goNear(to, how.near ?? 0.3, name, how)
   }
   protected goNear(to: V3, near: number, name: string, how: { run?: boolean; sneak?: boolean }): void {
@@ -131,8 +136,8 @@ export class Bot {
         held = 0
         planned = w.s.time
         way = host.way(p.at, to)
-        // A door may be on its way to its new pose.
-        while (!way && w.s.things.some(t => t.pose.now.some((x, i) => x !== t.pose.to[i]))) { this.tick(); way = host.way(p.at, to) }
+        // A door may still be on its way.
+        for (let k = 0; !way && k < 180 && w.turns(); k++) { this.tick(); way = host.way(p.at, to) }
         if (!way) throw this.noWay(to, name)
       }
       while (way.length > 1 && flat(p.at, way[0]!) < 0.25) way.shift()
@@ -205,7 +210,7 @@ export class Bot {
     if (t && (t.gone || !t.shown)) throw new Failed(`${name} is not there`)
     const reach = w.hands.reach
     for (let i = 0; i < 6; i++) {
-      if (flat(w.s.player.at, x.at) > reach * 0.75) this.goNear(t ? w.map.before(name) ?? x.at : x.at, t ? 0.25 : 1.2, name, {})
+      if (flat(w.s.player.at, x.at) > reach * 0.75) this.goNear(t ? w.map.before(name, w.s.player.at) ?? x.at : x.at, t ? 0.25 : 1.2, name, {})
       if (this.over()) return
       this.step = `use ${name}`
       this.lookAt(name)
@@ -217,6 +222,7 @@ export class Bot {
     const sees = w.s.player.target
     const def = t ? w.kindOf(t) : w.characterOf(w.person(name)!)
     if (!def.on?.["use"] && !("carry" in def && def.carry)) throw new Failed(`${name} can't be used: its kind ${x.kind} has no \`use\` rule and no \`carry\``, { example: "on: { use({ self, by }) { } }" })
+    if (w.hint(x) === null) throw new Failed(`${name} can't be used now: the hint of its kind ${x.kind} gives null`)
     throw new Failed(`the player can't reach ${name}: ${sees ? `${sees} is in front of it` : `it is ${flat(w.s.player.at, x.at).toFixed(1)} m away and ${(x.at[1] - w.s.player.at[1]).toFixed(1)} m high, or behind something`}`)
   }
   take(name: string): void {
@@ -258,6 +264,7 @@ export class Bot {
     this.judge()
     try { this.tick({ button }) } catch (e) { throw e instanceof Refusal ? new Failed(e.why, { ...(e.more.valid ? { valid: [...e.more.valid] } : {}) }) : e }
   }
+  happened(): string[] { return this.w.story.told(400) }
   sneak(on: boolean): void { this.low = on }
   wait(seconds: number): void { this.step = `wait ${seconds} seconds`; for (let left = seconds; left > 0; left -= TICK) this.tick() }
   waitUntil(fact: (e: { world: unknown; player: unknown }) => boolean, why: string, within = 30): void {

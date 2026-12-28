@@ -26,6 +26,8 @@ priv const SHRUNK_SIZE: u32 = 1000150000
     count: u32 = 0
     /// For a scene: the instances as they come, as Vulkan takes them, the addresses of the meshes, and the shader between them.
     placements: u64 = 0, rows: u64 = 0, meshes: u64 = 0, pipeline: u64 = 0
+    /// What goes with it: buffers, each as the address of its `Held`, and memory for a plan.
+    holds: [u64; 3] = [0; 3], plan: u64 = 0
 }
 
 /// Turns the instances of `ichor.gpu.Gpu.new_scene_accel` into those of Vulkan.
@@ -99,12 +101,20 @@ fn State.shrink(s: State, trees: [Tree]) -> Vec<Tree> needs { Sys, Call, std.Uns
     s.barrier(mut d, last)
     s.flush(mut d)
     let _ = Call.c3(s.calls.delete_queries, s.device, queries, 0)
-    for t in trees {
-        let _ = Call.c3(s.calls.delete_accel, s.device, t.structure, 0)
-        let _ = Call.c3(s.calls.delete_buffer, s.device, t.buffer, 0)
-        let _ = Call.c3(s.calls.free, s.device, t.memory, 0)
-    }
+    for t in trees { s.drop_tree(t) }
     small
+}
+
+fn State.drop_tree(s: State, t: Tree) needs { Sys, Call, std.Unsafe } {
+    let _ = Call.c3(s.calls.delete_accel, s.device, t.structure, 0)
+    let _ = Call.c3(s.calls.delete_buffer, s.device, t.buffer, 0)
+    let _ = Call.c3(s.calls.free, s.device, t.memory, 0)
+    for h in t.holds {
+        if h == 0 { continue }
+        s.drop_buffer(load(h))
+        Sys.free(h)
+    }
+    if t.plan != 0 { Sys.free(t.plan) }
 }
 
 fn State.build(s: State, mut d: Desk, commands: u64, p: Plan, t: Tree, scratch: u64) needs { Call, std.Unsafe } {

@@ -5,7 +5,7 @@
 export type V3 = [number, number, number]
 export type Q4 = [number, number, number, number]
 
-declare const ask: (what: string, text?: string, ...numbers: number[] | [number[]]) => number[] | string
+declare const ask: (what: string, text?: string, ...numbers: number[] | [number[]] | ArrayBuffer[]) => number[] | string | ArrayBuffer
 /** Tells the engine that a call that goes on for long is not stuck. */
 export const breathe = (globalThis as unknown as { breathe: () => void }).breathe
 
@@ -104,7 +104,22 @@ export const host = {
   sound(name: string, at: V3, loud: number): void { ask("sound", name, ...at, loud) },
   /** Whether the mouse is free, for screens with buttons. */
   mouse(free: boolean): void { ask("mouse", "", free ? 1 : 0) },
+  /** Copies of a model that a thing shows from now on, in place of those of the same model that it showed before. The bytes are
+   * those of `Copies` in script/kernels/ichor.rs. */
+  copies(thing: number, model: string, copies: ArrayBuffer): void { ask("copies", `${thing} ${model}`, copies) },
   log(text: string): void { ask("log", text) },
+
+  // --- Kernels
+
+  /** Runs a kernel on bytes, and returns those that it made, or why it stopped, as JSON. */
+  kernel(name: string, given: ArrayBuffer[]): ArrayBuffer | string { return ask("kernel", name, ...given) as ArrayBuffer | string },
+  /** Writes a call into a file, to run it again, and returns the path. */
+  keepCall(name: string, header: object, given: ArrayBuffer[]): string { return ask("keep_call", `${name}\n${JSON.stringify(header)}`, ...given) as string },
+  /** The bytes of the call that is to run again. */
+  keptCall(): ArrayBuffer { return ask("kept_call") as ArrayBuffer },
+
+  // --- Files
+
   /** What is there without a game: models with their sizes, and figures. */
   library(): string { return ask("library") as string },
   /** The text of a file that the compiler wrote, or an empty one. */

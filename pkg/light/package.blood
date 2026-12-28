@@ -1,0 +1,10 @@
+/// How bright it is at a point, for the rules of games: found out without a graphics card, and the same each time.
+Package {
+    name: "ichor_light"
+    deps: [
+        Dep { name: "math", source: .Blood }
+        Dep { name: "ichor_scene", caps: [.Fs] }
+        Dep { name: "ichor_motion", caps: [.Fs, .Scheduler] }
+    ]
+    caps: [.Fs, .Scheduler]
+}

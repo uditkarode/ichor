@@ -11,10 +11,13 @@ pub struct Game {
     pub about: str = ""
     /// Whether it came with code for `ichor run`.
     code: bool = false
+    kernels: Option<ichor.script.Kernels> = .None
+    /// The bytes of a call of a kernel that is to run again.
+    kept: Vec<u8> = []
 }
 
 /// How often a call is looked at before it counts as endless: some seconds of work, or minutes for a whole test.
-priv const PATIENT: i64 = 6000
+const PATIENT: i64 = 20000
 
 /// The text of a file, or an empty one when it is not there.
 fn read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -41,6 +44,11 @@ pub fn help(folders: Folders, word: str) -> str needs { ichor.script.Js, std.sys
     j.begin_object()
     j.field_str("word", word)
     j.field_str("types", read(std.path.join(folders.engine, "script/ichor.d.ts"))?)
+    j.key("kernels")
+    j.begin_object()
+    j.field_str("ichor.rs", read(std.path.join(folders.engine, "script/kernels/ichor.rs"))?)
+    for x in ["kernels/moths.rs", "kinds/lamp.ts", "tests/scatter.ts"] { j.field_str(x, read(std.path.join(folders.engine, "games/moths/$x"))?) }
+    j.end_object()
     j.end_object()
     g.finish(g.script.call("engine_help", j.finish(), PATIENT), outside)?
 }
@@ -66,37 +74,49 @@ test "a word is by itself" {
 
 /// Compiles a game and runs its files once. `code` is some for `ichor run`. The types are not checked by this.
 pub fn Game.open(folders: Folders, library: str, code: Option<str>) -> Game needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError } {
+    let g = Game { folders: folders.clone(), script: engine_scripts(folders)?, code: code is .Some(_) }
+    try { g.load(library, code)? } catch {
+        e => {
+            g.close()
+            fail e
+        }
+    }
+    g
+}
+
+priv fn Game.load(mut g: Game, library: str, code: Option<str>) needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError } {
+    let folders = g.folders.clone()
+    // The files of a game run before there is a world, and can only ask for what is there without one.
+    let outside = Outside { library: library.clone(), scripts: folders.out("js") }
+    let kernels = g.open_kernels(outside)?
     if code is .Some(c) {
         let names: Vec<str> = [n.clone() for n in HANDED if has_word(c, n)]
+        let used: Vec<str> = [n.clone() for n in kernels if has_word(c, n)]
+        let import_ = if used.len() == 0 { "" } else { "import { ${std.text.join(used, ", ")} } from \"kernels\"; " }
         std.sys.Fs.make_dir_all(folders.out(""))?
         // On one line with the start of the code, so that its lines keep their numbers.
-        std.sys.Fs.write(std.path.join(folders.game, CODE), std.bytes.of_str("import type { Trial } from \"ichor\"; export default ({ ${std.text.join(names, ", ")} }: Trial): unknown => { $c\n}\n"))?
+        std.sys.Fs.write(std.path.join(folders.game, CODE), std.bytes.of_str("import type { Trial } from \"ichor\"; ${import_}export default ({ ${std.text.join(names, ", ")} }: Trial) => { $c\n}\n"))?
     }
-    let s = engine_scripts(folders)?
     let (files, mistakes) = emit(folders, code is .Some(_))?
-    if mistakes != "" {
-        s.drop()
-        fail Wrong { json: mistakes_in(mistakes, folders)? }
-    }
-    for x in files { s.add(x, read(std.path.join(folders.out("js"), x))?) }
+    if mistakes != "" { fail Wrong { json: mistakes_in(mistakes, folders)? } }
+    for x in files { g.script.add(x, read(std.path.join(folders.out("js"), x))?) }
     let start = "import 'runtime/main.js'\n"
     for i in 0..files.len() { start.push("import * as f$i from '${files[i]}'\n") }
     start.push("globalThis.files_of_game = {")
     for i in 0..files.len() { start.push("'${files[i][0..files[i].len() - 3]}': f$i.default,") }
     start.push("}")
     if code is .Some(_) { start.push("\nglobalThis.code_to_run = f${files.len() - 1}.default") }
-    let g = Game { folders: folders.clone(), script: s, code: code is .Some(_) }
-    // The files of a game run before there is a world, and can only ask for what is there without one.
-    let outside = Outside { library: library.clone(), scripts: g.folders.out("js") }
     let _ = g.finish(g.script.run("start.js", start), outside)?
     g.about = g.finish(g.script.call("engine_load", "", PATIENT), outside)?
-    g
 }
 
-pub fn Game.close(g: Game) needs { ichor.script.Js } { g.script.drop() }
+pub fn Game.close(g: Game) needs { ichor.script.Js } {
+    if g.kernels is .Some(k) { k.drop() }
+    g.script.drop()
+}
 
 /// What answers when no place is loaded.
-priv struct Outside { library: str, scripts: str }
+struct Outside { library: str, scripts: str }
 
 /// Mistakes in how a file is written, which come before anything can run. The compiler writes them as
 /// `PATH(LINE,COLUMN): error CODE: TEXT`.
@@ -125,7 +145,7 @@ priv fn mistakes_in(lines: str, f: Folders) -> str needs { std.sys.Fs } fails { 
 }
 
 /// Goes on with a call until it is done, with answers for what can be asked without a place.
-priv fn Game.finish(mut g: Game, move first: ichor.script.Event, outside: Outside) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong } {
+fn Game.finish(mut g: Game, move first: ichor.script.Event, outside: Outside) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong } {
     let e = first
     loop {
         match e {
@@ -133,6 +153,7 @@ priv fn Game.finish(mut g: Game, move first: ichor.script.Event, outside: Outsid
             .Failed { why, stack } => fail Wrong { json: g.traced(why, stack, outside) }
             .Asks { what, text, .. } => {
                 e = match what {
+                    "kernel" | "keep_call" | "kept_call" => g.answer_kernel(what, text)
                     "library" => g.script.answer_text(outside.library)
                     "file" => g.script.answer_text(std.sys.Fs.read_text(std.path.join(outside.scripts, text)) ?? "")
                     _ => g.script.answer([])
@@ -181,9 +202,16 @@ fn Game.call_within(mut g: Game, mut st: Stage, mut m: ichor.motion.Motion, func
             .Done { text } => return text.clone()
             .Failed { why, stack } => fail Wrong { json: g.traced(why, stack, Outside { library: st.library.clone(), scripts: st.scripts.clone() }) }
             .Asks { what, text, numbers } => {
-                e = match st.answer(mut m, what, text, numbers)? {
-                    .Numbers { list } => g.script.answer(list)
-                    .Text { text } => g.script.answer_text(text)
+                e = match what {
+                    "kernel" | "keep_call" | "kept_call" => g.answer_kernel(what, text)
+                    "copies" => {
+                        st.show_copies(text, g.script.asked_bytes())
+                        g.script.answer([])
+                    }
+                    _ => match st.answer(mut m, what, text, numbers)? {
+                        .Numbers { list } => g.script.answer(list)
+                        .Text { text } => g.script.answer_text(text)
+                    }
                 }
             }
         }

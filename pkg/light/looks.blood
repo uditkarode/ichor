@@ -1,0 +1,71 @@
+/// Times of day and their weather, as changes of fields that have the names of `set`.
+namespace ichor.light
+
+pub const TIMES: [str; 7] = ["clear", "noon", "golden", "dusk", "night", "overcast", "rain"]
+
+/// The fields of a time of day and its weather. The first value of a field counts.
+pub fn look_named(name: str) -> Option<Vec<(str, f32)>> {
+    let out: Vec<(str, f32)> = match name {
+        "clear" => [("sun.height", 35.0), ("sun.heading", 290.0), ("clouds", 0.0), ("fog", 0.0003)]
+        "noon" => [("sun.height", 58.0), ("sun.heading", 215.0), ("clouds", 0.35), ("fog", 0.0003)]
+        "golden" => [("sun.height", 23.0), ("sun.heading", 300.0), ("haze", 2.0), ("clouds", 0.3), ("fog", 0.0008)]
+        "dusk" => [("sun.height", -6.0), ("exposure", -0.2), ("sun.heading", 285.0), ("clouds", 0.35), ("fog", 0.0006), ("shutter", 0.0167)]
+        "night" => [("sun.height", -9.5), ("sun.heading", 300.0), ("clouds", 0.0), ("moon.height", 34.0), ("moon.heading", 290.0), ("fog", 0.0003), ("exposure", -0.9), ("shutter", 0.0167)]
+        "overcast" => [("sun.height", 42.0), ("sun.heading", 290.0), ("clouds", 1.0), ("fog", 0.0006)]
+        "rain" => [("sun.height", -4.5), ("exposure", -0.35), ("sun.heading", 285.0), ("clouds", 1.0), ("wet", 1.0), ("rain", 0.6), ("fog", 0.0008), ("shutter", 0.0167)]
+        _ => return .None
+    }
+    let common: Vec<(str, f32)> = [("haze", 1.0), ("wind", 9.0), ("wet", 0.0), ("rain", 0.0), ("night", 0.00002), ("moon", 0.93), ("stars", 1.0), ("exposure", 0.0), ("exposure.fixed", 0.0), ("aperture", 4.0), ("shutter", 0.008)]
+    out.append_move(common)
+    .Some(out)
+}
+
+/// The parts of a `Look` of a game that are fields by the same name.
+priv const PARTS: [str; 9] = ["clouds", "fog", "rain", "wet", "wind", "exposure", "warmth", "lamps", "haze"]
+
+/// The changes that a `Look` of a game makes, as JSON of script/ichor.d.ts. Each field is there once.
+pub fn changes_in(look: str) -> Vec<(str, f32)> {
+    let out: Vec<(str, f32)> = []
+    let .Some(v) = (try std.json.Value.parse(look)).ok() else { return out }
+    let own: Vec<(str, str)> = [(p.clone(), p.clone()) for p in PARTS]
+    for p in own { if v.get_view(p.0) is .Some(n) { out.push((p.1.clone(), (n.as_f64() ?? 0.0).to_f32())) } }
+    if v.get_view("sun") is .Some(sun) {
+        for p in ["height", "heading"] { if sun.get_view(p) is .Some(x) { out.push(("sun.$p", (x.as_f64() ?? 0.0).to_f32())) } }
+    }
+    if v.get_view("from") is .Some(name) {
+        for c in look_named(name.as_str() ?? "") ?? [] { if !out.any(|x| x.0 == c.0) { out.push((c.0.clone(), c.1)) } }
+    }
+    out
+}
+
+priv const RADIANS: f32 = 0.017453292
+
+/// Changes a field by its name. Those that are not about light from above or lamps change nothing here.
+pub fn Sky.put(mut s: Sky, name: str, v: f32) {
+    match name {
+        "sun.height" => { s.sun_height = v * RADIANS }
+        "sun.heading" => { s.sun_heading = v * RADIANS }
+        "sun.strength" => { s.sun = v }
+        "haze" => { s.haze = v }
+        "clouds" => { s.clouds = v }
+        "moon" => { s.moon = v }
+        "moon.height" => { s.moon_height = v * RADIANS }
+        "moon.heading" => { s.moon_heading = v * RADIANS }
+        "moon.strength" => { s.moon_strength = v }
+        "night" => { s.night = v }
+        "lamps" => { s.emission = v }
+        "warmth" => { s.warmth = v }
+        _ => {}
+    }
+}
+
+test "what a game says about a look counts more than the look that it begins from" {
+    let all = changes_in("{\"from\":\"night\",\"clouds\":0.5,\"sun\":{\"height\":-20}}")
+    let value: fn(str) -> f32 = { name => for c in changes_in("{\"from\":\"night\",\"clouds\":0.5,\"sun\":{\"height\":-20}}") { if c.0 == name { return c.1 } }; 99.0 }
+    assert value("clouds") == 0.5 && value("sun.height") == -20.0 && value("exposure") == -0.9
+    for i in 0..all.len() { for k in 0..i { assert all[i].0 != all[k].0 } }
+    let s = Sky {}
+    s.put("lamps", 0.5)
+    s.put("sun.height", 90.0)
+    assert s.emission == 0.5 && (s.sun_height - 1.5708).abs() < 0.001
+}

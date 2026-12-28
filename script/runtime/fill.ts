@@ -215,7 +215,8 @@ class Filler {
       if (a.walls.north && av < -a.hv || a.walls.south && av > a.hv || a.walls.west && au < -a.hu || a.walls.east && au > a.hu) return null
       return this.ground.isOpen(x, z) && !closes.includes(this.ground.cell(x, z)) ? [x, z] : null
     }
-    for (let d = 0.4; d < 0.95; d += 0.1) { const p = isOpen(0, -half[2] - d); if (p) return p }
+    // In a corner that is a little to the side.
+    for (const u of [0, 0.3, -0.3]) for (const d of [0.45, 0.6, 0.75, 0.9]) { const p = isOpen(u, -half[2] - d); if (p) return p }
     if (!sides) return null
     for (const d of [0.4, 0.5, 0.6]) { const p = isOpen(half[0] + d, 0) ?? isOpen(-half[0] - d, 0) ?? isOpen(0, half[2] + d); if (p) return p }
     return null
@@ -236,6 +237,12 @@ class Filler {
   private before(b: Block, heading: number, half: V3): Slab {
     const wide = Math.min(Math.max(half[0], BODY), 0.45), x = axes(b.at[0], b.at[2], heading)
     return slab(x, { u0: -wide, u1: wide, v0: -half[2] - FRONT, v1: -half[2] })
+  }
+  /** Whether no other thing is in the free ground before something. */
+  private isClear(b: Board, t: Item, at: Axes, half: V3, floor: number): boolean {
+    const r = within(b.area.axes, this.before({ at: [at.x, 0, at.z], half, turn: at.turn }, at.turn, half)), slack = 0.01
+    for (const o of b.taken) if (o.what === "thing" && o.of !== t.name && o.u0 < r.u1 - slack && o.u1 > r.u0 + slack && o.v0 < r.v1 - slack && o.v1 > r.v0 + slack && o.y0 < floor + 1.7 && o.y1 > floor + 0.25) { this.why = `nobody could stand before it, because ${o.name} is there`; return false }
+    return true
   }
   /** What something with a hinge swings over up to 120 degrees: to its front, or to its back when what it belongs to is before it. */
   private swing(at: Axes, half: V3, hinge: "left" | "right", back: boolean): Slab {
@@ -268,15 +275,13 @@ class Filler {
     if (Math.abs(u) + hu > a.hu + TOUCH || Math.abs(v) + hv > a.hv + TOUCH) { this.why = `it would leave ${a.name}`; return null }
     const [x, z] = outward(a.axes, u, v), onGround = how.y === null, high = t.size[1]
     let floor = how.y ?? a.floor
-    if (!a.empty && onGround) {
-      if (t.facts.person && !how.narrow) {
-        const h = this.host.open(x, z)
-        if (h === null || Math.abs(h - a.floor) > 0.35) { this.why = "nobody can stand there"; return null }
-        floor = h
-      }
+    if (onGround && t.facts.person && !how.narrow) {
+      const h = this.ground.isOpen(x, z) ? this.host.open(x, z) : null
+      if (h === null || Math.abs(h - a.floor) > 0.35) { this.why = "nobody can stand there"; return null }
+      floor = h
     }
     if (a.height !== null && floor + high > a.floor + a.height + TOUCH) { this.why = `it is ${meters(high)} high, and the ceiling of ${a.name} is ${meters(a.height)} above the floor`; return null }
-    const air = how.loose && onGround && !t.facts.person ? 0.08 : 0, y0 = floor + STEP, y1 = floor + high
+    const air = how.loose && onGround && !t.facts.person ? 0.08 : 0, y0 = floor + (onGround ? STEP : TOUCH), y1 = floor + high
     // A rug lies where people walk, and a picture hangs beside them.
     const isThin = t.facts.body === "thin" && high < 0.1, isFlat = !onGround && t.size[2] < 0.3
     for (const o of b.taken) {
@@ -294,11 +299,10 @@ class Filler {
     // What uses it has to have room before it.
     let front: V3 | null = null
     const faces = how.beside !== null && how.on === null && this.isBefore(xz, how.beside)
-    const closes = onGround && t.blocks ? this.ground.under({ at: [x, floor + high / 2, z], half, turn: heading }) : []
     const wants = onGround && !t.facts.person && t.facts.body === "still" && !faces && (t.facts.use || how.loose && high > 0.3)
+    if (wants && !this.isClear(b, t, xz, half, floor)) return null
+    const closes = onGround && t.blocks ? this.ground.under({ at: [x, floor + high / 2, z], half, turn: heading }) : []
     if (wants) {
-      const f = this.before({ at: [x, 0, z], half, turn: heading }, heading, half), r = within(a.axes, f), slack = 0.01
-      for (const o of b.taken) if (o.what === "thing" && o.of !== t.name && o.u0 < r.u1 - slack && o.u1 > r.u0 + slack && o.v0 < r.v1 - slack && o.v1 > r.v0 + slack && o.y0 < floor + 1.7 && o.y1 > floor + 0.25) { this.why = `nobody could stand before it, because ${o.name} is there`; return null }
       const p = this.standing(a, xz, half, closes, false)
       if (p) front = [p[0], floor, p[1]]
       else { this.why = "nobody could stand before it"; return null }
@@ -374,13 +378,14 @@ class Filler {
   private along(t: Item, b: Board, side: Side, across: number, hl: number, ha: number, y0: number, y1: number, loose: boolean): Span[] {
     const flat = isAlong(side), long = (flat ? b.area.hu : b.area.hv) - hl, air = loose ? 0.08 : 0, blocked: Span[] = []
     for (const o of b.taken) {
-      const [o0, o1, c0, c1] = flat ? [o.u0, o.u1, o.v0, o.v1] : [o.v0, o.v1, o.u0, o.u1]
-      if (o.of === t.name || o.y0 >= y1 - TOUCH || o.y1 <= y0 + STEP || c0 >= across + ha - TOUCH || c1 <= across - ha + TOUCH || !o.hard && !loose || o.what === "window" && y1 < o.y0 + 0.3 || y0 > b.area.floor && t.size[2] < 0.3 && (o.what === "front" || o.what === "start" || o.what === "patrol")) continue
-      blocked.push([o0 - hl - air + TOUCH, o1 + hl + air - TOUCH])
+      if ((flat ? o.v0 : o.u0) >= across + ha - TOUCH || (flat ? o.v1 : o.u1) <= across - ha + TOUCH) continue
+      if (o.of === t.name || o.y0 >= y1 - TOUCH || o.y1 <= y0 + STEP || !o.hard && !loose || o.what === "window" && y1 < o.y0 + 0.3 || y0 > b.area.floor && t.size[2] < 0.3 && (o.what === "front" || o.what === "start" || o.what === "patrol")) continue
+      blocked.push([(flat ? o.u0 : o.v0) - hl - air + TOUCH, (flat ? o.u1 : o.v1) + hl + air - TOUCH])
     }
     return freeSpans(-long, long, blocked)
   }
-  against(t: Item, w: WhereFacts, b: Board, side: Side, wish: number | null, how: Try, near: Span | null = null): Placed | null {
+  /** With its back to a wall, the nearest to a wish first. `some` looks at a few places only, for what can go elsewhere. */
+  against(t: Item, w: WhereFacts, b: Board, side: Side, wish: number | null, how: Try, near: Span | null = null, some = false): Placed | null {
     const a = b.area, wall = a.walls[side]
     if (!wall) { this.why = `${a.name} has no wall to the ${side}`; return null }
     const away = wrap(a.axes.turn + HEADING[side] + Math.PI)
@@ -399,7 +404,8 @@ class Filler {
       let spans = this.along(t, b, side, across, hl, ha, y0, y0 + t.size[1], how.loose)
       if (near) spans = spans.flatMap(([p, q]): Span[] => { const f = Math.max(p, near[0]), e = Math.min(q, near[1]); return e >= f ? [[f, e]] : [] })
       if (told !== null) spans = [[told, told]]
-      for (const p of nearestFirst(spans, told ?? wish ?? 0, 0.1)) {
+      const places = nearestFirst(spans, told ?? wish ?? 0, some ? 0.25 : 0.1)
+      for (const p of some ? places.slice(0, 8) : places) {
         const got = isAlong(side) ? this.try(t, b, p, across, heading, go) : this.try(t, b, across, p, heading, go)
         if (got) return got
       }
@@ -486,7 +492,8 @@ class Filler {
         const reach = Math.max((flat ? r.u1 + own.hu : r.v1 + own.hv) - 0.1, 0), across = signOf(way) * ((flat ? r.v1 + own.hv : r.u1 + own.hu) + gap)
         // With a wall behind both, their backs are in one line.
         const wish = !flat && p?.walled ? r.v1 - own.hv : 0
-        for (const l of nearestFirst([[-reach, reach]], wish, 0.1)) {
+        // A door belongs right before what it closes.
+        for (const l of t.facts.hinge ? [0] : nearestFirst([[-reach, reach]], wish, 0.1)) {
           const [wx, wz] = flat ? outward(x, l, across) : outward(x, across, l)
           let b = home, [u, v] = inward(b.area.axes, wx, wz)
           if (Math.abs(u) > b.area.hu || Math.abs(v) > b.area.hv) {
@@ -584,7 +591,7 @@ class Filler {
       for (let i = 0; i < 4; i++) {
         const side = SIDES[(first + i) % 4]!, long = isAlong(side) ? a.hu : a.hv
         if (!a.walls[side]) continue
-        const got = this.against(t, w, b, side, (chance(name, side) - 0.5) * 2 * long, how)
+        const got = this.against(t, w, b, side, (chance(name, side) - 0.5) * 2 * long, how, null, true)
         if (got) return got
       }
     }
@@ -724,6 +731,9 @@ function explain(f: Filler, t: Item, place: string): Refusal {
       const inside = Object.values(f.level.areas).filter(o => SIDES.every(s => o.walls[s])).map(o => o.name)
       why = `${area} has no wall to the ${side}`
       if (!has.length) { why = `${area} has no walls`; for (const n of inside) offer(`in: "${n}"`, { ...plain, in: n }) }
+    } else if (a.height !== null && (w.height ?? 0) + t.size[1] > a.height + TOUCH) {
+      why = `it is ${meters(t.size[1])} high${w.height ? ` and hangs at ${meters(w.height)}` : ""}, and the ceiling of ${area} is ${meters(a.height)} above the floor`
+      for (const n in f.level.areas) if (n !== area) offer(`in: "${n}"`, { in: n })
     } else if (w.shift === undefined) {
       const s = f.stretch(t, f.board(area), side, a.floor + (w.height ?? 0))
       if (s.long < t.size[0]) why = `it is ${meters(t.size[0])} wide and the longest free stretch is ${meters(s.long)}${s.long > 0 ? `, between ${s.from} and ${s.to}` : ""}`

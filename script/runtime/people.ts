@@ -2,6 +2,7 @@
 import { DOING, host } from "./host.js"
 import type { V3 } from "./host.js"
 import type { PersonState, World } from "./world.js"
+import { short } from "./story.js"
 import { add, ahead, clamp, distance, flat, headingTo, RADIANS, scale, wrapped } from "./vec.js"
 
 export interface TaskState {
@@ -99,6 +100,7 @@ function finish(w: World, p: PersonState): void {
 function giveUp(w: World, p: PersonState): void {
   const name = p.task.name
   p.task = resting(w.s.time)
+  w.story.add(w.s.time, `${p.name} is stuck`, `${p.name} is stuck at ${short(p.at)}, in the task ${name}`)
   w.tell(p, "stuck", { task: name })
 }
 
@@ -177,7 +179,7 @@ export function moveOn(w: World, p: PersonState, dt: number): void {
       const x = w.thing(t.who!) ?? w.person(t.who!)
       if (!x) return giveUp(w, p)
       if (p.doing === DOING.sit) return
-      const from = t.to ?? (t.to = w.map.before(t.who!) ?? x.at)
+      const from = t.to ?? (t.to = w.map.before(t.who!, p.at) ?? x.at)
       const how = flat(p.at, x.at) < ARM ? "there" : walk(w, p, from, t.name === "sit" ? 0.15 : 0.25, dt)
       if (how === "stuck") return giveUp(w, p)
       if (how === "on") return

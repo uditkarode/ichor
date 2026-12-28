@@ -6,7 +6,7 @@
 
 Run it with: uv run tools/materials.py [NAME ...]
 Each material has up to three pictures: NAME.dds has its color, NAME_normal.dds how it bends light, and NAME_shine.dds how
-rough it is, in green, and how much of it is metal, in blue. pkg/scene/materials.blood has the meters that a picture is wide,
+rough it is, in green, and how much of it is metal, in blue. pkg/scene/finish.blood has the meters that a picture is wide,
 and its mean color. Wood has its grain from top to bottom.
 Most of them come from scans of Poly Haven, which are CC0 and are downloaded to assets/cache/materials. The others are made
 here. All of them can be put side by side without a seam.
@@ -33,7 +33,7 @@ SCANS = {
     "walnut_floor": ("wood_floor", (0.130, 0.072, 0.040), 1.0, (0.36, 0.8), 1.0, False),
     "pine": ("coated_pine", (0.560, 0.360, 0.170), 0.6, (0.45, 0.8), 0.8, True),
     "pine_floor": ("hinoki_planks", (0.500, 0.340, 0.185), 0.9, (0.45, 0.8), 0.7, True),
-    "plaster": ("painted_plaster_wall", (0.740, 0.705, 0.640), 0.45, (0.88, 0.5), 0.9, False),
+    "plaster": ("painted_plaster_wall", (0.760, 0.735, 0.690), 0.45, (0.88, 0.5), 0.9, False),
     "brick": ("red_brick", (0.270, 0.115, 0.068), 1.0, (0.88, 1.0), 1.0, False),
     "concrete": ("concrete_wall_008", (0.370, 0.355, 0.330), 0.9, (0.82, 1.0), 1.0, False),
     "tiles": ("long_white_tiles", (0.680, 0.660, 0.610), 1.0, (0.22, 1.0), 1.0, False),
