@@ -114,6 +114,11 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
         say(answer)?
         return if is_refusal(answer) { 1 } else { 0 }
     }
+    if command == "make" {
+        let answer = make(args[1..])
+        say(answer)?
+        return if is_refusal(answer) { 1 } else { 0 }
+    }
     let name = if command == "do" { if names_display(args) { args[1][5..].clone() } else { "main" } } else { option(args, "name") ?? "main" }
     // On Windows there is no way to send commands yet.
     let hears = !(std.os.target() is .Windows)

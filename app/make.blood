@@ -1,0 +1,40 @@
+/// `ichor make`: finds or makes a model for a game.
+namespace ichor
+
+/// What `ichor make` takes.
+const MAKE_OPTIONS: [str; 5] = ["game", "engine", "size", "name", "picture"]
+const MAKE_EXAMPLE: str = "ichor make \"steel safe\" size=0.5x0.6x0.5 game=games/cafe_night"
+
+/// Runs `ichor make` and returns its answer. It has the graphics card for pictures.
+fn make(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } {
+    let refused = try { return run_make(args)? } catch {
+        Refused { why, valid, example } => Refused { why, valid, example }
+        ichor.gpu.GpuError { what, .. } => Refused { why: what }
+        ichor.scene.BadFile { path, why } => Refused { why: "$path: $why" }
+        std.sys.IoError { path, kind } => Refused { why: "$path: $kind" }
+        std.Malformed { .. } => Refused { why: "a file could not be read" }
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => Refused { why: "a picture could not be read or written" }
+    }
+    refused.answer()
+}
+
+priv fn run_make(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
+    let words = std.text.join([a.clone() for a in args if !MAKE_OPTIONS.any(|o| a.starts_with("$o="))], " ")
+    if words == "" { fail Refused { why: "make needs a few words about what it is", example: MAKE_EXAMPLE } }
+    let folders = ichor.game.Folders { engine: std.path.resolve(option(args, "engine") ?? ".")?, game: std.path.resolve(option(args, "game") ?? ".")? }
+    let names = words.split(",")
+    let j = std.json.Writer.new()
+    j.begin_array()
+    for n in names { j.str(n.trim()) }
+    j.end_array()
+    let library = library_of(folders.engine)?
+    let models = try { ichor.game.models_named(folders, library, j.finish())? } catch {
+        ichor.game.Wrong { json } => fail refusal_in(json)
+        ichor.game.Broken { why } => fail Refused { why }
+        _ => ?
+    }
+    let dev = ichor.gpu.Gpu.open(Set.new())?
+    defer ichor.gpu.Gpu.close(dev)
+    let views = draw_models(dev, folders, models, option(args, "picture") ?? "out/model.png")?
+    "{\"ok\":true,\"views\":${std.json.encode(views)}}"
+}
