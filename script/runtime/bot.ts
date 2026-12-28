@@ -125,6 +125,7 @@ export class Bot {
     const begun = w.s.time
     while (flat(p.at, to) > near) {
       if (this.over()) return
+      if (w.s.screens.paused) this.goOn()
       if (!way || held > 0.7 || w.s.time - planned > 4) {
         if (held > 0.7) this.around()
         held = 0
@@ -145,6 +146,18 @@ export class Bot {
       held = off < 1 && flat(from, p.at) < 0.003 ? held + TICK : Math.max(held - TICK, 0)
       if (w.s.time - begun > LONGEST_WAY) throw new Failed(`the player does not get to ${name} in ${LONGEST_WAY} seconds. They are ${flat(p.at, to).toFixed(1)} m away, in ${w.map.areaOf(p.at) ?? "no area"}`)
     }
+  }
+  /** The screens that stop the world now. */
+  protected stoppers(): string[] {
+    const e = { world: this.w.face, player: this.w.playerFace }
+    return [...this.files.screens].filter(([, d]) => d.pauses && (!d.show || d.show(e))).map(([name]) => name)
+  }
+  /** Gives a screen that stops the world a moment to go. The time of the world stands still meanwhile, so no rule can end it. */
+  private goOn(): void {
+    for (let t = 0; t < 90 && this.w.s.screens.paused; t++) this.tick()
+    if (!this.w.s.screens.paused) return
+    const valid = this.screens.buttons()
+    throw new Failed(`the player can't walk while the screen ${this.stoppers().join(" and ")} stops the world`, valid.length ? { valid, example: `bot.click(${JSON.stringify(valid[0])})` } : { example: "a button in it whose press changes what show looks at" })
   }
   /** A step to the side, away from what holds the player up. */
   protected around(): void { const side = this.chance() < 0.5 ? -1 : 1; for (let i = 0; i < 25; i++) this.tick({ side, ahead: -0.3 }) }

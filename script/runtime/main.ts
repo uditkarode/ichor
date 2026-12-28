@@ -318,7 +318,8 @@ function playTest(name: string, seed: number): { error: unknown; bot: Bot; w: Wo
     if (p) throw new Failed(`the rule ${p.rule} failed`, { from: p.error })
     def.play({ bot, world: w.face, player: w.playerFace, expect(fact: boolean, why: string) { if (!fact) throw new Failed(`expected: ${why}`) } })
     return { error: null, bot, w }
-  } catch (error) { return { error, bot, w } }
+    // Without any memory left, null is what is thrown.
+  } catch (error) { return { error: error ?? new Failed("the test uses up all memory"), bot, w } }
 }
 
 const takeProblems = (w: World): (Told & { rule: string; count: number })[] => {
