@@ -6,7 +6,7 @@ const USAGE: str = """
                 [props=assets/street.txt] [people=17] [between=1] [budget=MILLISECONDS] [dlss5=1] [sound=0] [volume=1]
         Opens a scene in a window. Click to look around, w a s d e q to move, shift to run, scroll for the pace,
         escape to let the mouse go, command f for the full screen, command q to end. On Linux these are f11 or control f,
-        and control q. Click again to throw a ball.
+        and control q, once escape has let the mouse go. Click again to throw a ball.
         f goes from flying to walking and back. Space jumps, v shows the player from behind, and b lets them be the next
         one of the people.
         between= is how many pictures to make up between every two drawn ones. With a budget, the traced size follows
@@ -22,11 +22,17 @@ const USAGE: str = """
         own one does it elsewhere.
         without=dlss,matrices leaves alone what the engine makes use of on this graphics card, by the names under
         \"uses\" in the answer to state.
+    ichor play game=FOLDER [place=NAME] ...
+        Opens a place of a game in a window, with the options of open. Files of the game that change are read again while it
+        runs. With serve instead of play there is no window.
+    ichor new FOLDER | try | run CODE | brief | help WORD, each with game=FOLDER
+        Begin a game, check and test it, ask it something, and read about it. script/README.md tells more.
     ichor do [name=main] COMMAND ...
         Sends a command to either and prints the answer, one line of JSON. Begin with: ichor do help
     ichor mcp [name=main] [folder=.] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf]
         Offers the commands as tools of the Model Context Protocol, over stdin and stdout. The first call starts a
-        virtual display when none of that name runs, and that display ends when stdin does.
+        virtual display when none of that name runs, and that display ends when stdin does. With game=FOLDER they are
+        about that game, and there are tools to check, test and ask it.
     """
 
 priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
@@ -39,7 +45,7 @@ priv fn option(args: [str], name: str) -> Option<str> {
 const STREET: str = "assets/bistro/bistro.gltf"
 
 /// What `open`, `serve` and `mcp` take.
-const OPTIONS: [str; 19] = ["name", "size", "upscale", "textures", "scene", "loose", "props", "people", "focus", "folder", "between", "budget", "dlss5", "sound", "volume", "denoiser", "without", "parent", "run"]
+const OPTIONS: [str; 21] = ["game", "place", "name", "size", "upscale", "textures", "scene", "loose", "props", "people", "focus", "folder", "between", "budget", "dlss5", "sound", "volume", "denoiser", "without", "parent", "run"]
 
 /// What `serve` ends with when another display has the name.
 const TAKEN: u8 = 3
@@ -126,11 +132,14 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
         check_options(args[1..])?
         let _ = size_of(option(args, "size") ?? "1920x1080")?
         let given: Vec<str> = ["serve", "name=$name"]
-        for a in args[1..] { if !a.starts_with("name=") && !a.starts_with("folder=") { given.push(a.clone()) } }
-        serve_tools(Display { path, args: given, folder: option(args, "folder") ?? "", log: "$path.log" })?
+        for a in args[1..] { if !a.starts_with("name=") && !a.starts_with("folder=") && !a.starts_with("game=") { given.push(a.clone()) } }
+        let game = if option(args, "game") is .Some(g) { std.path.resolve(g)? } else { "" }
+        if game != "" { given.push("game=$game") }
+        serve_tools(Display { path, args: given, folder: option(args, "folder") ?? "", log: "$path.log", game })?
         return 0
     }
-    if command != "serve" && command != "open" {
+    let opens = command == "open" || command == "play"
+    if command != "serve" && !opens {
         say(USAGE)?
         return 2
     }
@@ -153,12 +162,22 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
     let scene = option(args, "scene") ?? STREET
     // The list names places in the street, so another scene brings its own.
     let list = option(args, "props") ?? (if scene == STREET { "assets/street.txt" } else { "" })
+    if command == "play" && option(args, "game") is .None { fail Refused { why: "play needs the folder of a game, as in ichor play game=games/cafe_night" } }
     if !std.sys.Fs.exists(scene)? { fail Refused { why: "there is no scene $scene in ${std.path.resolve(".")?}. Start ichor in its own folder, or name that to ichor mcp with folder=" } }
     let without: Set<str> = Set.new()
     for x in (option(args, "without") ?? "").split(",") { without.insert(x.clone()) }
     let dev = ichor.gpu.Gpu.open(without)?
     defer ichor.gpu.Gpu.close(dev)
-    let s = open_session(dev, scene, list, option(args, "loose") ?? LOOSE, people.to_u64(), move settings)?
+    let s = if option(args, "game") is .Some(folder) {
+        let engine = std.path.resolve(".")?
+        try { open_play(dev, ichor.game.Folders { engine, game: std.path.resolve(folder)? }, option(args, "place"), move settings)? } catch {
+            Refused { why, valid, example } => {
+                say(Refused { why, valid, example }.answer())?
+                return 1
+            }
+            _ => ?
+        }
+    } else { open_session(dev, scene, list, option(args, "loose") ?? LOOSE, people.to_u64(), move settings)? }
     s.folder = std.path.resolve(".")?
     let between = number("between", option(args, "between") ?? "0")?
     s.need_between(between)?
@@ -175,7 +194,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
     }
     s.mark_beginning()?
     let window: Option<ichor.gpu.Window> = .None
-    if command == "open" {
+    if opens {
         // Two pixels to a point, as on most Mac screens. On Linux the pixels of the picture alone set the size.
         window = .Some(ichor.gpu.Screen.open_window(s.r.dev, "ichor", ichor.gpu.WindowDesc {
             width: std.num.max(s.r.settings.width / 2, 640)
@@ -187,7 +206,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
         s.playing = true
     }
     let speakers: Vec<ichor.sound.Output> = []
-    if command == "open" && (option(args, "sound") ?? "0") != "0" {
+    if opens && (option(args, "sound") ?? "0") != "0" {
         s.hearing.begin()
         speakers.push(ichor.sound.Speaker.open_speaker(number("volume", option(args, "volume") ?? "1")?)?)
     }
@@ -233,7 +252,7 @@ priv fn open_session(dev: ichor.gpu.Device, scene: str, list: str, loose: str, c
     let _ = s.add_props(list, "assets/props")?
     let _ = s.loosen([x.clone() for x in loose.split(",")], LARGEST_LOOSE)
     let chairs = ichor.people.find_seats(s)
-    let people = load_people(mut s, ["assets/people", std.path.join(std.path.parent(scene) ?? ".", "people")], count, chairs)?
+    let people = load_people(mut s, ["assets/people", std.path.join(std.path.parent(scene) ?? ".", "people")], count, chairs, [])?
     let props = add_props(mut s)
     people.enter(mut s)
     let motion = ichor.motion.Motion.new(s, props, ichor.game.kinds_of(s), [ichor.motion.Chair { object: c.object, hips: c.at.add(math.Vec3.new(0.0, c.height, 0.0)), heading: c.heading } for c in chairs])?

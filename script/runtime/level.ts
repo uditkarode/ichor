@@ -1,19 +1,104 @@
-/** A stand-in until the level part is in: everything at the start. */
+/** The level of a place, as main.ts and the world use it. The parts behind it are pure functions of what they are given. */
+import { scenes } from "../bases/all.js"
+import { areaOf, base, baseNames, isIn, names } from "./areas.js"
+import type { Facing, PlaceFacts, WhereFacts } from "./areas.js"
 import type { Files } from "./defs.js"
+import { fill, settle } from "./fill.js"
+import type { Filled, KindFacts, Placed } from "./fill.js"
 import type { Base } from "./handover.js"
-import type { Q4, V3 } from "./host.js"
+import { host } from "./host.js"
+import type { V3 } from "./host.js"
 import type { Level } from "./map.js"
-import type { Refusal } from "./refusal.js"
-export interface Placed { at: V3; turn: Q4; heading: number }
-export interface Laid { name: string; base: Base; map: Level; start: { at: V3; heading: number }; fill(sizes: Record<string, V3>, problems: Refusal[]): Map<string, Placed> }
+import { plan } from "./plan.js"
+import type { Plan, PlanDef } from "./plan.js"
+import { questions } from "./questions.js"
+import type { Questions } from "./questions.js"
+import { Refusal } from "./refusal.js"
+import { turned } from "./flat.js"
+
+export type { Placed, Plan, PlanDef, Questions }
+export interface Laid {
+  name: string
+  base: Base
+  map: Level
+  start: { at: V3; heading: number }
+  /** Works out where all things are. `sizes` are those of the library's models. What is wrong with the place goes to `problems`. */
+  fill(sizes: Record<string, V3>, problems: Refusal[]): Map<string, Placed>
+  /** A labelled picture and the facts of the place as it was filled. */
+  plan(how: Omit<PlanDef, "name">): Plan
+  questions: Questions
+}
+
+/** What a level has to know about the kinds of a game. */
+export function kindFacts(files: Files, sizes: Record<string, V3>): Record<string, KindFacts> {
+  const out: Record<string, KindFacts> = {}
+  for (const [name, k] of files.kinds) {
+    const model = typeof k.model === "string" ? k.model : `box of ${name}`, own = files.models.get(model)
+    const size = typeof k.model === "string" ? own?.size ?? sizes[model] : k.model.box
+    out[name] = { person: false, model, body: k.body ?? "still", use: (k.carry ?? false) || k.on?.["use"] !== undefined, ...(size ? { size } : {}), ...(own?.top === undefined ? {} : { top: own.top }) }
+  }
+  for (const [name, c] of files.characters) out[name] = { person: true, model: c.figure, body: "still", use: false }
+  return out
+}
+
 export function levelOf(files: Files, name: string): Laid {
-  const at: V3 = [0, 0, 2]
+  const def = files.places.get(name)!, place = def as unknown as PlaceFacts, layout = base(place, scenes)
+  let sizes: Record<string, V3> = {}, kinds: Record<string, KindFacts> = {}
+  let filled: Filled = { things: {}, start: { at: layout.start.at, heading: 0 }, spots: layout.spots, refused: [] }
+  // The engine counts the things in the order of the place, without the characters.
+  const numbers = new Map(Object.keys(def.things).filter(n => files.kinds.has(def.things[n]!.put)).map((n, i) => [n, i]))
+  const number = (n: string): number => numbers.get(n) ?? -1
+  /** The things as they are now, for those that a question is about. */
+  const now = (): Record<string, Placed> => {
+    const out: Record<string, Placed> = {}
+    for (const n in filled.things) Object.defineProperty(out, n, { enumerable: true, configurable: true, get: () => current(filled.things[n]!) })
+    return out
+  }
+  const current = (p: Placed): Placed => {
+    const i = number(p.name)
+    if (i < 0) return p
+    const { at, turn } = host.where(i), moved = Math.hypot(at[0] - p.at[0], at[1] - p.at[1], at[2] - p.at[2]) > 0.02
+    const heading = Math.atan2(-2 * (turn[0] * turn[2] + turn[3] * turn[1]), 1 - 2 * (turn[0] * turn[0] + turn[1] * turn[1]))
+    if (!moved && Math.abs(Math.sin((heading - p.heading) / 2)) < 0.02) return p
+    const c = Math.cos(heading - p.heading), s = Math.sin(heading - p.heading), dx = p.block.at[0] - p.at[0], dz = p.block.at[2] - p.at[2]
+    const middle: V3 = [at[0] + dx * c - dz * s, at[1] + p.block.at[1] - p.at[1], at[2] + dx * s + dz * c]
+    return { ...p, at, heading, turn: turned(heading), block: { ...p.block, at: middle, turn: heading }, area: areaOf(layout, [at[0], at[1] + 0.1, at[2]]), on: moved ? null : p.on, top: p.top + at[1] - p.at[1], walled: p.walled && !moved, front: null }
+  }
+  const ask = questions(layout, { things: now, spots: () => filled.spots, kinds: () => kinds, number }, host)
   return {
-    name, base: { scene: "assets/honore/honore.gltf", look: {}, start: at, cuts: [], boxes: [], lamps: [] }, start: { at, heading: 0 },
-    map: { at: () => at, spots: () => [], areaOf: () => null, isIn: () => false, before: () => null, resolve: () => ({ at, turn: [0, 0, 0, 1] }), sizeOf: () => [1, 1, 1] },
-    fill: () => new Map(Object.keys(files.places.get(name)!.things).map((n, i) => [n, { at: [i * 0.8 - 1, 0, 4] as V3, turn: [0, 0, 0, 1] as Q4, heading: 0 }])),
+    name, base: layout.base, start: filled.start, questions: ask,
+    map: {
+      at: spot => filled.spots[spot] ?? null,
+      spots: () => Object.keys(filled.spots),
+      areaOf: at => areaOf(layout, at),
+      isIn: (at, area) => isIn(layout, at, area),
+      resolve(who, kind, where) {
+        const got = settle(layout, now(), kinds, host, who, { put: kind, where: where as WhereFacts & { facing?: Facing } }, number(who))
+        if (got instanceof Refusal) throw got
+        return got
+      },
+      before: (what, from) => ask.before(what, from),
+      sizeOf: model => files.models.get(model)?.size ?? sizes[model] ?? kinds[model.replace("box of ", "")]?.size ?? [1, 1, 1],
+    },
+    fill(library, problems) {
+      sizes = library
+      kinds = kindFacts(files, library)
+      filled = fill(place, layout, kinds, host)
+      this.start = filled.start
+      problems.push(...layout.refused, ...filled.refused)
+      return new Map(Object.entries(filled.things))
+    },
+    plan: how => plan(place, layout, filled, { name, ...how }),
   }
 }
-export function knownPlaces(_files: Files): { areas: Record<string, string[]>; surfaces: string[]; bases: string[] } {
-  return { areas: { office: ["door"], bar: ["counter"], terrace: [], street: ["south"] }, surfaces: ["bar.counter"], bases: ["honore"] }
+
+/** The names that out/names.d.ts needs: areas of all places and their scenes with their spots, surfaces and scenes. */
+export function knownPlaces(files: Files): { areas: Record<string, string[]>; surfaces: string[]; bases: string[] } {
+  const areas: Record<string, string[]> = {}, surfaces = new Set<string>()
+  for (const p of files.places.values()) {
+    const n = names(p as unknown as PlaceFacts, scenes)
+    for (const a in n.areas) areas[a] = [...new Set([...areas[a] ?? [], ...n.areas[a]!])]
+    for (const s of n.surfaces) surfaces.add(s)
+  }
+  return { areas, surfaces: [...surfaces], bases: [...baseNames(scenes)] }
 }

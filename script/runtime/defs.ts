@@ -40,7 +40,7 @@ export interface PlaceDef {
   look?: string | object
   areas?: Record<string, any>
   things: Record<string, Put>
-  start: string | { at: string; facing?: string | number }
+  start: string | { at: string | V3; facing?: string | number }
   goal?: (event: any) => boolean
   on?: Record<string, Rule>
 }

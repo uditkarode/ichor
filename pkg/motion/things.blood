@@ -126,6 +126,9 @@ pub fn Motion.things(m: Motion) -> u64 { m.roles.len() }
 /// The number of the thing that a body is, if it is one.
 pub fn Motion.thing_of(m: Motion, body: u64) -> Option<u64> { if body >= m.first_thing() && body < m.bodies.len() { .Some(body - m.first_thing()) } else { .None } }
 
+/// The movers of a thing in its present form, and where each of them is beside its place.
+pub fn Motion.movers_of(m: Motion, thing: u64) -> Vec<(u64, math.Transform)> { [(p.mover, p.offset) for p in m.bodies[m.first_thing() + thing].parts] }
+
 priv fn Motion.first_thing(m: Motion) -> u64 { m.bodies.len() - m.roles.len() }
 
 /// The body that a thing has in its present form.

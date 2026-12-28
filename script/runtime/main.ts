@@ -2,19 +2,21 @@
  * What the engine calls. Each function takes one text and returns one, as JSON where it is more than a word. The engine's
  * side is pkg/game.
  */
-import { Bot, Failed } from "./bot.js"
+import { Bot, Failed, moment } from "./bot.js"
 import { sorted } from "./defs.js"
 import type { Data, Files, PlaceDef } from "./defs.js"
 import type { Base, Filling, ModelMade } from "./handover.js"
 import { host } from "./host.js"
 import { help } from "./help.js"
 import { declared } from "./names.js"
-import { nearest, Refusal } from "./refusal.js"
+import { nearest, Refusal, unknown } from "./refusal.js"
 import { places, told } from "./trace.js"
 import type { Told } from "./trace.js"
 import { resting } from "./people.js"
 import { freshPose, inWords, World } from "./world.js"
 import type { Input, WorldState } from "./world.js"
+import { Screens } from "./screens.js"
+import type { Handling } from "./screens.js"
 import { knownPlaces, levelOf } from "./level.js"
 import type { Laid } from "./level.js"
 
@@ -24,8 +26,12 @@ let loaded: Loaded | null = null
 let laid: Laid | null = null
 let filling: Filling | null = null
 let world: World | null = null
+let screens: Screens | null = null
+/** Whether the mouse was free in the last frame. */
+let free = false
 let loadProblems: Told[] = []
-let played: { name: string; path: number[]; inputs: number[] } | null = null
+/** A test that is played again, tick by tick, and how far it is. */
+let replay: { inputs: Input[]; next: number } | null = null
 const laidOut = new Set<string>()
 const tenth = (x: number): number => Math.round(x * 10) / 10
 
@@ -110,7 +116,8 @@ const calls: Record<string, (text: string) => unknown> = {
     }
     // A pose can show any of the game's own models later.
     for (const m of files.models.keys()) models.add(m)
-    filling = { models: [...models].map(m => modelMade(files, m)), things, people }
+    const { view, figure } = files.game.player ?? {}
+    filling = { models: [...models].map(m => modelMade(files, m)), things, people, player: figure ?? (view === "behind" ? library.figures[0] ?? null : null) }
     laidOut.add(name)
     found.failed.push(...problems.map(told))
     return { filling, problems: problems.map(told) }
@@ -120,17 +127,25 @@ const calls: Record<string, (text: string) => unknown> = {
   engine_begin(text: string) {
     const { seed, keep } = JSON.parse(text || "{}") as { seed?: number; keep?: WorldState }
     world = begin(seed ?? 1, keep ?? null)
-    return { problems: takeProblems(world) }
+    screens = new Screens(game().files)
+    world.show()
+    free = false
+    host.mouse(false)
+    return { problems: takeProblems(world), turn: [world.s.player.heading, world.s.player.pitch], behind: game().files.game.player?.view === "behind" }
   },
 
-  /** One frame of the live game. */
+  /** One frame of the live game. The engine gives the keys that went down as they are called on the keyboard. */
   engine_tick(text: string) {
     const w = running()
-    const i = JSON.parse(text) as Input
-    if (!w.s.screens.paused && w.s.stage === "play") w.step(i)
-    w.show()
-    const problems = takeProblems(w)
-    return w.s.next || problems.length ? { next: w.s.next, problems } : undefined
+    const i = JSON.parse(text) as Input & Handling & { size: [number, number] }
+    const own = game().files.game.keys ?? {}
+    const pressed = i.keys
+    i.keys = Object.keys(own).filter(name => pressed.includes(own[name]!))
+    screens!.resize(...i.size)
+    if (free) screens!.handle(w, { ...i, keys: pressed.filter(k => !Object.values(own).includes(k)) })
+    const plays = !w.s.screens.paused && w.s.stage === "play"
+    const again = moment(w, screens!, i)
+    return shown(w, again || (plays && w.s.player.heading !== i.yaw))
   },
 
   /** What there is to know about a word. */
@@ -156,30 +171,55 @@ const calls: Record<string, (text: string) => unknown> = {
     }
   },
 
-  /** What the bot did in the last test, five numbers for each tick, to play it again with a picture. */
-  engine_played() { return played },
-
-  engine_save() {
+  /** Plays a test, and begins the place again to show it with `engine_next`. Returns how it went. */
+  engine_replay(text: string) {
+    const { name, seed } = JSON.parse(text) as { name: string; seed: number }
+    const { files } = game()
+    const def = files.tests.get(name)
+    if (!def) throw unknown("test", name, [...files.tests.keys()])
+    if (def.place !== laid!.name) throw new Refusal(`the test ${name} is about the place ${def.place}, and ${laid!.name} is open`, { example: `ichor play place=${def.place}` })
+    const { error, bot } = playTest(name, seed)
+    replay = { inputs: bot.inputs, next: 0 }
+    world = begin(seed, null)
+    screens = new Screens(files)
+    return { ticks: bot.inputs.length, passed: error === null, ...(error === null ? {} : { failed: { step: bot.step, ...told(error) } }) }
+  },
+  /** One more tick of the test that is played again. */
+  engine_next() {
     const w = running()
-    return w.s
+    const i = replay?.inputs[replay.next++]
+    if (!i) return undefined
+    moment(w, screens!, i)
+    shown(w, false)
+    return { turn: [i.yaw, i.pitch] }
+  },
+
+  engine_save() { return running().s },
+
+  /** The screens that show now as text, and what is wrong with them. */
+  engine_screens() { return screens!.told(running()) },
+  /** Presses a button of a screen by its text. */
+  engine_click(text: string) { screens!.click(running(), text); return undefined },
+
+  /** What goes on in the live game, for `ichor do game`. */
+  engine_now() {
+    const { s, map } = running()
+    const at = (p: number[]): number[] => p.map(x => Math.round(x * 100) / 100)
+    return {
+      place: s.place, time: tenth(s.time), stage: s.stage, ...(s.ending ? { ending: s.ending } : {}), state: s.shared,
+      player: { at: at(s.player.at), area: map.areaOf(s.player.at), items: s.player.items, target: s.player.target, lit: tenth(s.player.lit) },
+      characters: Object.fromEntries(s.people.map(p => [p.name, { at: at(p.at), area: map.areaOf(p.at), task: p.task.name, notice: tenth(p.notice), sees: Object.keys(p.sees), ...p.state }])),
+      things: Object.fromEntries(s.things.filter(t => Object.keys(t.state).length || t.holder).map(t => [t.name, { ...t.state, ...(t.holder ? { holder: t.holder } : {}) }])),
+    }
   },
 
   /** Plays one test from the start of its place. */
   engine_test(text: string) {
     const { name, seed } = JSON.parse(text) as { name: string; seed?: number }
-    const { files } = game()
-    const def = files.tests.get(name)!
-    const w = (world = begin(seed ?? 1, null))
-    const bot = new Bot(w, files, def, () => ({ found: false, there: [] }))
-    let error: unknown = null
-    const tell = (): void => { const p = w.problems[0]; if (p) throw new Failed(`the rule ${p.rule} failed`, { from: p.error }) }
-    try {
-      tell()
-      def.play({ bot, world: w.face, player: w.playerFace, expect(fact: boolean, why: string) { if (!fact) throw new Failed(`expected: ${why}`) } })
-    } catch (e) { error = e }
-    played = { name, path: bot.path, inputs: bot.inputs }
+    const { error, bot, w } = playTest(name, seed ?? 1)
     if (w.logs.length) found.log[name] = w.logs.slice(-20)
     if (w.s.stage === "won") found.proven.add(w.s.place)
+    for (const p of bot.ugly) if (!found.failed.some(f => f.why === p.why)) found.failed.push({ test: name, ...p })
     if (error === null) found.passed.push(name)
     else found.failed.push({ test: name, step: bot.step, second: tenth(w.s.time), ...told(error), ...(w.s.stage !== "play" ? { ending: `${w.s.stage}: ${w.s.ending}` } : {}) })
     return undefined
@@ -208,7 +248,7 @@ const calls: Record<string, (text: string) => unknown> = {
     const { files } = game()
     const f = (globalThis as unknown as { code_to_run: (e: object) => unknown }).code_to_run
     const w = (world = begin(seed ?? 1, null))
-    const bot = new Bot(w, files, { place: w.s.place, play() {} }, () => ({ found: false, there: [] }))
+    const bot = new Bot(w, files, { place: w.s.place, play() {} }, (screens = new Screens(files)))
     try {
       const result = f({ bot, world: w.face, player: w.playerFace, level: laid!.map })
       return { ok: true, result: plain(result), ...(w.logs.length ? { log: w.logs.slice(-40) } : {}), ...(w.problems.length ? { problems: takeProblems(w) } : {}) }
@@ -220,10 +260,25 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** The place in the TypeScript for the trace of an error that ended a call. */
   engine_trace(text: string) {
+    if (ended) { const t = ended; ended = null; return t }
     const { why, stack } = JSON.parse(text) as { why: string; stack: string }
     const at = places(stack)
     return { why, ...(at[0] ? { at: at[0] } : {}), ...(at[1] ? { from: at[1] } : {}) }
   },
+}
+
+/** Lets a bot play a test from the start of the place that is open. */
+function playTest(name: string, seed: number): { error: unknown; bot: Bot; w: World } {
+  const { files } = game()
+  const def = files.tests.get(name)!
+  const w = (world = begin(seed, null))
+  const bot = new Bot(w, files, def, new Screens(files))
+  try {
+    const p = w.problems[0]
+    if (p) throw new Failed(`the rule ${p.rule} failed`, { from: p.error })
+    def.play({ bot, world: w.face, player: w.playerFace, expect(fact: boolean, why: string) { if (!fact) throw new Failed(`expected: ${why}`) } })
+    return { error: null, bot, w }
+  } catch (error) { return { error, bot, w } }
 }
 
 const takeProblems = (w: World): (Told & { rule: string; count: number })[] => {
@@ -246,6 +301,16 @@ function modelMade(files: Files, name: string): ModelMade {
 
 /** The world of a place at its first moment. `keep` is a state that goes on, as after a change of the files. */
 function begin(seed: number, keep: WorldState | null): World {
+  const { files } = game()
+  const s = fresh(seed)
+  if (keep) carryOver(keep, s)
+  const w = new World(files, laid!.map, s, () => fresh(seed))
+  if (!keep) w.begin()
+  else s.things.forEach((t, i) => { if (t.holder) host.hold(i, t.holder === "player" ? 1 : 2 + s.people.findIndex(p => p.name === t.holder)) })
+  return w
+}
+/** The place that is open as it is at its beginning, with its things where they were put. */
+function fresh(seed: number): WorldState {
   const { files } = game()
   const f = filling!
   const def: PlaceDef = files.places.get(laid!.name)!
@@ -271,10 +336,7 @@ function begin(seed: number, keep: WorldState | null): World {
   f.things.forEach((t, i) => { host.body(i, t.body === "still" ? 1 : t.body === "loose" ? 2 : 3); host.put(i, t.at, t.turn); host.model(i, t.model) })
   host.stand(s.player.at)
   if (def.look) host.look(typeof def.look === "string" ? { from: def.look } : def.look)
-  if (keep) carryOver(keep, s)
-  const w = new World(files, laid!.map, s)
-  if (!keep) w.begin()
-  return w
+  return s
 }
 
 /** Lets what was going on in `from` go on in `to`, as far as the same things are in both. */
@@ -328,11 +390,18 @@ function explain(text: string): Told[] {
     BaseName: () => knownPlaces(files).bases,
   }
   const out: Told[] = []
-  for (const line of text.split("\n")) {
+  const lines = text.split("\n").map(l => l.replace(/ with 'exactOptionalPropertyTypes: true'\. Consider adding 'undefined' to the types? of the target('s properties)?/, "")).filter(l => l.trim())
+  for (const [i, line] of lines.entries()) {
     const m = /^(.*?)\((\d+),(\d+)\): error TS(\d+): (.*)$/.exec(line)
-    if (!m) { if (line.trim() && out.length) out[out.length - 1]!.why += `. ${line.trim()}`; else if (line.trim()) out.push({ why: line.trim() }); continue }
+    if (!m) {
+      // The lines below a mistake lead from the whole type down to the part that is wrong, which the last one tells.
+      const last = out[out.length - 1]
+      if (!last) out.push({ why: line.trim() })
+      else if (!lines[i + 1]?.startsWith(" ") && !last.valid) last.why = `${last.why.length > 160 ? "" : `${last.why} `}${line.trim()}`
+      continue
+    }
     const file = m[1]!.replace(/^.*?((?:kinds|places|ui|assets|tests)\/[^/]+|game\.ts|[^/]+)$/, "$1")
-    const why = m[5]!.replace(/State<NoInfer<(.*?)>>/g, "$1").replace(/import\("ichor"\)\./g, "")
+    const why = m[5]!.replace(/State<NoInfer<(.*?)>>/g, "$1").replace(/import\("ichor"\)\./g, "").replace(/\(\(index: number\) => string \| undefined\) \| /g, "")
     const t: Told = { why, at: `${file}:${m[2]}` }
     // What follows from a mistake that is already told.
     if (/on type 'never'/.test(why) && out[out.length - 1]?.at === t.at) continue
@@ -347,9 +416,25 @@ function explain(text: string): Told[] {
   return out
 }
 
+/** Hands the screens to the engine when they changed, and tells what the engine has to do beside showing the world. */
+function shown(w: World, turned: boolean): object | undefined {
+  const now = screens!.isFree(w)
+  const other = now !== free
+  if (other) host.mouse(now)
+  free = now
+  if (other || free || screens!.changed) host.paint(screens!.picture(free))
+  const problems = takeProblems(w)
+  if (!w.s.next && !problems.length && !turned) return undefined
+  return { next: w.s.next?.place ?? null, problems, turn: turned ? [w.s.player.heading, w.s.player.pitch] : null }
+}
+
+/** What ended the last call, for `engine_trace`. */
+let ended: Told | null = null
+
 for (const [name, f] of Object.entries(calls)) {
   (globalThis as unknown as Record<string, unknown>)[name] = (text: string): string => {
-    const out = f(text)
+    let out: unknown
+    try { out = f(text) } catch (e) { ended = told(e); throw e }
     return out === undefined ? "" : JSON.stringify(out)
   }
 }

@@ -1,0 +1,131 @@
+/// What rooms and models of games are made of.
+namespace ichor.scene
+
+/// Where tools/materials.py puts the pictures.
+priv const PICTURES: str = "assets/materials"
+/// The most light that anything but a lamp gives back.
+priv const WHITEST: f32 = 0.86
+/// What the light of all lamps is multiplied by where the setting `warmth` is as it comes.
+const LAMP_TINT: math.Vec3 = math.Vec3 { x: 1.0, y: 0.745, z: 0.473 }
+
+/// What the surface of something is. Without `of` it is plain.
+pub struct Finish {
+    /// `oak`, `walnut`, `pine`, `steel`, `brass`, `iron`, `paper`, `leather`, `plaster`, `brick`, `concrete`, `tiles`, `glass`,
+    /// `rubber`, `cloth` or `plastic`.
+    pub of: str = ""
+    /// The shares of red, green and blue light that it gives back on average, in place of its own.
+    pub color: Option<math.Vec3> = .None
+    /// From 0 for a mirror to 1 for chalk.
+    pub rough: Option<f32> = .None
+    pub metal: Option<bool> = .None
+    /// Lux that it shines with.
+    pub glow: f32 = 0.0
+}
+
+/// A material with pictures of its color, its relief and its shine, if they are there. A picture is `wide` meters wide.
+/// `color`, `rough` and `metal` are those of the pictures on average. `like` is the kind of stuff, where the name does not say it.
+priv struct Kind { of: str, file: str, wide: f32, color: math.Vec3, rough: f32, metal: bool = false, colored: bool = true, shines: bool = true, floor: bool = false, like: str = "" }
+
+priv const KINDS: [Kind; 19] = [
+    Kind { of: "oak", file: "oak", wide: 1.83, color: math.Vec3 { x: 0.400, y: 0.255, z: 0.135 }, rough: 0.42, like: "wood" },
+    Kind { of: "walnut", file: "walnut", wide: 1.80, color: math.Vec3 { x: 0.150, y: 0.082, z: 0.046 }, rough: 0.40, like: "wood" },
+    Kind { of: "pine", file: "pine", wide: 0.74, color: math.Vec3 { x: 0.560, y: 0.360, z: 0.170 }, rough: 0.45, like: "wood" },
+    Kind { of: "steel", file: "steel", wide: 0.30, color: math.Vec3 { x: 0.560, y: 0.555, z: 0.540 }, rough: 0.30, metal: true, colored: false },
+    Kind { of: "brass", file: "brass", wide: 0.30, color: math.Vec3 { x: 0.750, y: 0.540, z: 0.230 }, rough: 0.22, metal: true, colored: false, like: "metal" },
+    Kind { of: "iron", file: "iron", wide: 0.30, color: math.Vec3 { x: 0.034, y: 0.033, z: 0.032 }, rough: 0.48, colored: false, like: "metal" },
+    Kind { of: "paper", file: "paper", wide: 0.20, color: math.Vec3 { x: 0.780, y: 0.750, z: 0.680 }, rough: 0.92, colored: false, shines: false, like: "book" },
+    Kind { of: "leather", file: "leather", wide: 0.40, color: math.Vec3 { x: 0.130, y: 0.052, z: 0.026 }, rough: 0.45, like: "fabric" },
+    Kind { of: "plaster", file: "plaster", wide: 2.00, color: math.Vec3 { x: 0.740, y: 0.705, z: 0.640 }, rough: 0.88 },
+    Kind { of: "brick", file: "brick", wide: 1.40, color: math.Vec3 { x: 0.270, y: 0.115, z: 0.068 }, rough: 0.88 },
+    Kind { of: "concrete", file: "concrete", wide: 2.71, color: math.Vec3 { x: 0.370, y: 0.355, z: 0.330 }, rough: 0.82, like: "stone" },
+    Kind { of: "tiles", file: "tiles", wide: 1.27, color: math.Vec3 { x: 0.680, y: 0.660, z: 0.610 }, rough: 0.22 },
+    Kind { of: "rubber", file: "rubber", wide: 0.15, color: math.Vec3 { x: 0.026, y: 0.026, z: 0.027 }, rough: 0.80, colored: false },
+    Kind { of: "cloth", file: "cloth", wide: 0.27, color: math.Vec3 { x: 0.430, y: 0.400, z: 0.350 }, rough: 0.95 },
+    Kind { of: "plastic", file: "plastic", wide: 0.15, color: math.Vec3 { x: 0.600, y: 0.590, z: 0.560 }, rough: 0.42, colored: false },
+    // Wood and tiles below the feet are laid in another way.
+    Kind { of: "oak", file: "oak_floor", wide: 2.08, color: math.Vec3 { x: 0.340, y: 0.205, z: 0.105 }, rough: 0.38, floor: true, like: "wood" },
+    Kind { of: "walnut", file: "walnut_floor", wide: 1.70, color: math.Vec3 { x: 0.130, y: 0.072, z: 0.040 }, rough: 0.36, floor: true, like: "wood" },
+    Kind { of: "pine", file: "pine_floor", wide: 1.89, color: math.Vec3 { x: 0.500, y: 0.340, z: 0.185 }, rough: 0.45, floor: true, like: "wood" },
+    Kind { of: "tiles", file: "tiles_floor", wide: 3.00, color: math.Vec3 { x: 0.280, y: 0.250, z: 0.225 }, rough: 0.35, floor: true },
+]
+
+/// What a finish is without a name and a color of its own.
+priv const PLAIN: math.Vec3 = math.Vec3 { x: 0.5, y: 0.5, z: 0.5 }
+/// Two centimeters of glass give light this color.
+priv const GLASS: math.Vec3 = math.Vec3 { x: 0.88, y: 0.95, z: 0.92 }
+priv const GLASS_DEPTH: f32 = 0.02
+
+/// A material in a scene, and how many meters wide its pictures are.
+@derive(Copy) pub struct Coating {
+    pub material: u32
+    pub wide: f32
+    /// Whether it has a grain, which runs along the longest side of things.
+    pub grained: bool = false
+}
+
+/// A color as shares of light, from the way that `#rrggbb` gives it.
+pub fn read_color(text: str) -> Option<math.Vec3> {
+    if text.len() != 7 || !text.starts_with("#") { return .None }
+    let n = std.num.parse_i64_radix(text[1..], 16) ?? return .None
+    let part: fn(i64) -> f32 = { b =>
+        let x = (b & 255).to_f32() / 255.0
+        if x <= 0.04045 { x / 12.92 } else { std.f32.pow((x + 0.055) / 1.055, 2.4) }
+    }
+    .Some(math.Vec3.new(part(n >> 16), part(n >> 8), part(n)))
+}
+
+/// A finish from the name of a material or from a color.
+pub fn Finish.read(text: str) -> Finish { if read_color(text) is .Some(c) { Finish { color: .Some(c) } } else { Finish { of: text.clone() } } }
+
+priv fn picture(file: str, end: str) -> str { "$PICTURES/$file$end.dds" }
+
+/// The material that a finish is, added once. `floor` is for what one walks on.
+pub fn Scene.add_finish(mut s: Scene, f: Finish, floor: bool) -> Coating needs { std.sys.Fs } {
+    let clear = f.of == "glass"
+    let k = Kind { of: f.of.clone(), file: if f.of == "" { "plain" } else { f.of.clone() }, wide: 1.0, color: if clear { GLASS } else { PLAIN }, rough: if clear { 0.0 } else { 0.6 } }
+    for x in KINDS { if x.of == f.of && (!x.floor || floor) { k = x.clone() } }
+    let color = (f.color ?? k.color).min(math.Vec3.splat(WHITEST))
+    let rough = f.rough ?? k.rough
+    let metal = f.metal ?? k.metal
+    let grained = k.like == "wood" || k.of == "steel"
+    let name = "made ${k.file} ${k.like} ${color.x} ${color.y} ${color.z} $rough $metal ${f.glow}"
+    for i in 0..s.material_names.len() { if s.material_names[i] == name { return Coating { material: i.to_u32(), wide: k.wide, grained } } }
+
+    let m = Material { base: color, roughness: rough, specular: math.Vec3.new(if metal { 1.0 } else { 0.0 }, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH }
+    if clear {
+        m.flags |= MATERIAL_GLASS | MATERIAL_SOLID
+        m.depth = GLASS_DEPTH
+    }
+    if f.glow > 0.0 {
+        let bright = std.f32.max(0.2126 * color.x + 0.7152 * color.y + 0.0722 * color.z, 0.01)
+        m.emissive = color.scale(f.glow / (std.f32.PI * 1000.0 * bright)).div(LAMP_TINT)
+    }
+    if std.sys.Fs.exists(picture(k.file, "_normal")) ?? false {
+        m.normal_texture = s.add_texture(TextureFile { path: picture(k.file, "_normal"), srgb: false })
+        if k.colored {
+            m.base_texture = s.add_texture(TextureFile { path: picture(k.file, ""), srgb: true })
+            m.base = color.div(k.color)
+        }
+        // The picture of the shine says that all of it is metal, or that none of it is.
+        if k.shines && metal == k.metal {
+            m.specular_texture = s.add_texture(TextureFile { path: picture(k.file, "_shine"), srgb: false })
+            m.roughness = rough / k.rough
+        }
+    }
+    Coating { material: s.add_material(name, m), wide: k.wide, grained }
+}
+
+test "a finish is added once, with a name that tells how it sounds" { provide { std.sys.MemFs } {
+    let s = Scene.new()
+    let a = s.add_finish(Finish.read("oak"), false)
+    let b = s.add_finish(Finish.read("oak"), true)
+    let c = s.add_finish(Finish { of: "oak", rough: .Some(0.2) }, false)
+    assert a.material != b.material && a.material != c.material
+    assert s.add_finish(Finish.read("oak"), false).material == a.material
+    assert s.material_names[a.material.to_u64()].contains("wood")
+    let red = s.add_finish(Finish.read("#ff0000"), false)
+    assert s.materials[red.material.to_u64()].base == math.Vec3.new(WHITEST, 0.0, 0.0)
+    let lit = s.materials[s.add_finish(Finish { color: .Some(math.Vec3.splat(0.5)), glow: 3141.5927 }, false).material.to_u64()].emissive
+    // A thousand candelas for each square meter, once the light has the color of lamps.
+    assert (lit.x - 1.0).abs() < 0.01 && (lit.y * 0.745 - 1.0).abs() < 0.01
+} }

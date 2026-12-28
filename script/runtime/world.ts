@@ -76,7 +76,7 @@ export interface WorldState {
   touching: string[]
   inside: Record<string, string>
   /** Which button has the focus, and how far lists are scrolled. */
-  screens: { focus: string | null; scroll: Record<string, number>; paused: boolean }
+  screens: { focus: string | null; scroll: { readonly [path: string]: number }; paused: boolean }
   /** What the program has to do next: another place, or the same one from the start. */
   next: { place: string } | null
 }
@@ -96,6 +96,8 @@ export interface Input {
   throw: boolean
   /** Names of the game's own keys that went down. */
   keys: string[]
+  /** The text of a button that is pressed, by a bot. */
+  button?: string
 }
 export const REST: Input = { dt: 1 / 60, yaw: 0, pitch: 0, ahead: 0, side: 0, run: false, sneak: false, jump: false, use: false, throw: false, keys: [] }
 
@@ -127,22 +129,29 @@ export class World {
   private numbers = new Map<string, number>()
   private heard: { name: string; at: V3; level: number; by: string | null }[] = []
   private depth = 0
+  private readonly fresh: () => WorldState
   private readonly body: object = this.makeBodies()
   private readonly thingFace: object = this.makeThings()
   private readonly personFace: object = this.makePeople()
   readonly face: any
   readonly playerFace: any
 
-  constructor(files: Files, map: Level, state: WorldState) {
+  /** `fresh` gives the place as it is at its beginning. */
+  constructor(files: Files, map: Level, state: WorldState, fresh: () => WorldState) {
     this.files = files
     this.map = map
     this.s = state
+    this.fresh = fresh
     this.def = files.places.get(state.place)!
     this.playerFace = this.makePlayer()
-    for (const t of state.things) this.faces.set(t.name, this.makeFace(t, this.thingFace))
-    for (const p of state.people) this.faces.set(p.name, this.makeFace(p, this.personFace))
-    state.things.forEach((t, i) => this.numbers.set(t.name, i))
+    this.name()
     this.face = this.makeWorld()
+  }
+  private name(): void {
+    this.faces.clear()
+    for (const t of this.s.things) this.faces.set(t.name, this.makeFace(t, this.thingFace))
+    for (const p of this.s.people) this.faces.set(p.name, this.makeFace(p, this.personFace))
+    this.s.things.forEach((t, i) => this.numbers.set(t.name, i))
   }
 
   // --- Looking things up
@@ -211,9 +220,13 @@ export class World {
 
   /** Something is heard. `loud` is 1 for the sound as it is. */
   emit(name: string, at: V3, loud: number, by: string | null): void {
-    const base = SOUNDS[name]
-    if (base === undefined) throw unknown("sound", name, Object.keys(SOUNDS))
+    if (SOUNDS[name] === undefined) throw unknown("sound", name, Object.keys(SOUNDS))
     host.sound(name, at, loud)
+    this.reach(name, at, loud, by)
+  }
+  /** Lets characters hear a sound. The engine itself makes the sound of feet as they come down. */
+  private reach(name: string, at: V3, loud: number, by: string | null): void {
+    const base = SOUNDS[name]!
     this.heard.push({ name, at, level: base + 20 * Math.log10(Math.max(loud, 1e-3)), by })
   }
 
@@ -387,6 +400,7 @@ export class World {
     t.holder = who.name
     who.items.push(t.name)
     host.body(this.number(t), 0)
+    host.hold(this.number(t), who === this.s.player ? 1 : 2 + this.s.people.indexOf(who))
     this.tell(t, "taken", { by: this.faceOf(who.name) })
   }
   letGo(t: ThingState): void {
@@ -394,6 +408,7 @@ export class World {
     const p = this.person(t.holder)
     if (p) p.items = p.items.filter(n => n !== t.name)
     t.holder = null
+    host.hold(this.number(t), 0)
   }
   /** Moves a thing to where its home and its pose have it. */
   private settle(t: ThingState): void {
@@ -574,26 +589,27 @@ export class World {
     const way = scale(unit(want), pace)
     const goal = p.sneaks ? EYES_LOW : EYES
     p.height += (goal - p.height) * (1 - Math.exp(-10 * i.dt))
-    const r = host.walk(way[0], way[2], i.jump ? 1 : 0, p.sneaks ? 1.2 : 1.8, i.dt)
+    const r = host.walk(way[0], way[2], i.jump ? 1 : 0, p.height, i.dt)
     const went = flat(p.at, r.at)
     p.at = r.at
     p.velocity = r.speed
     p.speed = Math.hypot(r.speed[0], r.speed[2])
-    if (r.grounded && !p.grounded && r.speed[1] < -1) this.emit("steps", p.at, 2.5, "player")
+    if (r.grounded && !p.grounded && r.speed[1] < -1) this.reach("steps", p.at, 2.5, "player")
     p.grounded = r.grounded
     if (p.grounded) this.tread(p, went, p.sneaks ? 0.12 : p.runs ? 3 : 1)
     if (r.touches >= 0) this.touches.add(`player ${this.s.things[r.touches]?.name}`)
     if (i.use && p.target) this.use(p, p.target)
     if (i.throw) this.throw()
-    for (const key of i.keys) this.call(`${this.s.place}.press`, this.def.on?.["press"], { key })
   }
+  /** Tells the place of the game's own keys, also while a screen lets the world stand still. */
+  keys(keys: readonly string[]): void { for (const key of keys) this.call(`${this.s.place}.press`, this.def.on?.["press"], { key }) }
   /** Footsteps, which come with the meters. */
   tread(p: PersonState, meters: number, loud: number): void {
     p.stride += meters
     const step = 0.45 + p.speed * 0.17
     if (p.stride < step) return
     p.stride -= step
-    this.emit("steps", p.at, loud, p.name)
+    this.reach("steps", p.at, loud, p.name)
   }
   use(who: PersonState, name: string): void {
     const t = this.thing(name)
@@ -625,6 +641,17 @@ export class World {
     for (const t of this.s.things) this.pose(t)
   }
 
+  /** Begins the place anew when a rule asked for that. */
+  restarts(): boolean {
+    if (this.s.next?.place !== this.s.place) return false
+    this.s = this.fresh()
+    this.name()
+    this.heard = []
+    this.begin()
+    this.show()
+    return true
+  }
+
   /** One moment of the world. */
   step(i: Input): void {
     const s = this.s
@@ -632,6 +659,7 @@ export class World {
     this.touches.clear()
     this.play(i)
     for (const p of s.people) moveOn(this, p, i.dt)
+    this.show()
     for (const k of host.step(i.dt)) {
       const t = s.things[k.thing]
       if (!t) continue
@@ -689,7 +717,7 @@ export class World {
     }
   }
 
-  /** Hands what is shown to the engine. */
+  /** Tells the engine where everyone is. They are solid to the player and to things that roll. */
   show(): void {
     this.s.people.forEach((p, i) => host.person(i, p.at, p.heading, p.speed, p.saying && p.doing === DOING.stand ? DOING.talk : p.doing, p.looks))
   }

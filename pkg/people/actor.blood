@@ -201,6 +201,14 @@ priv fn Actor.choose(mut a: Actor, c: Cast, dt: f32) {
 /// The figure's place in the world.
 pub fn Actor.to_world(a: Actor) -> math.Transform { math.Transform.from_rotation_translation(a.turn(), a.origin()) }
 
+/// Where the palm of their right hand is, with y to the thumb, or nothing before their first step.
+pub fn Actor.palm(a: Actor, c: Cast) -> Option<math.Transform> {
+    if a.worn.poses.len() == 0 { return .None }
+    let k = c.kinds[a.kind]
+    let hand = k.skeleton.places(a.worn.poses)[k.body.hand]
+    .Some(a.to_world().mul(hand).mul(math.Transform.from_rotation_translation(math.Quat.from_rotation_x(std.f32.PI * 0.5), math.Vec3.new(0.104, 0.05, -0.02))))
+}
+
 fn Actor.turn(a: Actor) -> math.Quat { math.Quat.from_rotation_y(std.f32.PI - a.now.heading) }
 fn Actor.origin(a: Actor) -> math.Vec3 { math.Vec3.new(a.now.at.x, a.base, a.now.at.z) }
 

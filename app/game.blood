@@ -70,6 +70,16 @@ fn about_game(command: str, args: [str]) -> str needs { ichor.script.Js, std.sys
                 if aim.place is .None && aim.tests is .None { std.sys.Fs.write(folders.out("try.json"), std.bytes.of_str(answer))? }
                 answer
             }
+            "done" => {
+                if rest == "" { fail Refused { why: "done needs a sentence about what works now", example: "ichor done 'The guard hears a glass that breaks' game=$engine/games/cafe_night" } }
+                let answer = ichor.game.attempt(folders, library, aim)?
+                std.sys.Fs.write(folders.out("try.json"), std.bytes.of_str(answer))?
+                if is_refusal(answer) { return answer }
+                let path = std.path.join(folders.game, "journal.md")
+                let before = std.sys.Fs.read_text(path) ?? ""
+                std.sys.Fs.write(path, std.bytes.of_str("$before- $rest\n"))?
+                answer
+            }
             _ => fail Refused { why: "there is no command $command", valid: [c.clone() for c in GAME_COMMANDS] }
         }
     } catch {

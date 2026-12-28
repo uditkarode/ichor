@@ -48,7 +48,7 @@ priv const SPOT_REACH: f32 = 0.25
 priv struct Bulb { instance: u64, middle: math.Vec3, flux: math.Vec3 }
 
 /// The surface of an instance in the world.
-priv fn Scene.area(s: Scene, i: Instance) -> f32 {
+fn Scene.area(s: Scene, i: Instance) -> f32 {
     let m = s.meshes[i.mesh.to_u64()]
     let points = s.points(i)
     let sum: f32 = 0.0

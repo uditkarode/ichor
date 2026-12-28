@@ -3,7 +3,6 @@ namespace ichor.vulkan
 
 /// Linux numbers keys by place. These begin at 2.
 priv const KEYS: str = "1234567890-=??qwertyuiop[]??asdfghjkl;'`?\\zxcvbnm,./"
-priv const CONTROL: [u64; 2] = [29, 97]
 priv const F11: u64 = 87
 priv const LEFT_BUTTON: u64 = 0x110
 priv const MOST_OUTPUTS: u64 = 8
@@ -13,6 +12,7 @@ priv fn key_name(code: u64) -> str {
         1 => "escape"
         15 => "tab"
         28 => "return"
+        29 | 97 => "ctrl"
         42 | 54 => "shift"
         57 => "space"
         _ => if code >= 2 && code - 2 < KEYS.len() { KEYS[code - 2..code - 1].clone() } else { "?" }
@@ -79,7 +79,7 @@ test "a picture keeps its shape in a window" {
 
 test "keys have the names of their places" {
     assert key_name(17) == "w" && key_name(33) == "f" && key_name(12) == "-" && key_name(43) == "\\" && key_name(53) == "/"
-    assert key_name(1) == "escape" && key_name(54) == "shift" && key_name(57) == "space" && key_name(87) == "?"
+    assert key_name(1) == "escape" && key_name(54) == "shift" && key_name(97) == "ctrl" && key_name(57) == "space" && key_name(87) == "?"
 }
 
 /// Takes on the size that the desktop asked for, or one pixel of the picture to one of the screen.
@@ -224,10 +224,12 @@ priv fn Pane.heed(mut p: Pane, n: Note, more: u64, mut out: Vec<ichor.gpu.Input>
             let code = word(n.args[2])
             let down = word(n.args[3]) == 1
             let name = key_name(code)
-            if CONTROL.any(|c| c == code) { p.control = down }
-            if down && (code == F11 || (p.control && name == "f")) {
+            if name == "ctrl" { p.control = down }
+            // Whoever has the mouse has control as well.
+            let short = p.control && !p.grabbed && name != "ctrl"
+            if down && (code == F11 || (short && name == "f")) {
                 if p.full { p.t.ask(p.toplevel, 12, []) } else { p.t.ask(p.toplevel, 11, [0]) }
-            } else if down && p.control {
+            } else if down && short {
                 if name == "q" { out.push(.Close) }
             } else {
                 out.push(.Key { name, down })

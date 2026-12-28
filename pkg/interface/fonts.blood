@@ -1,0 +1,251 @@
+/// Letters from TrueType files, as tools/fonts.py makes them: without hints, and each letter with contours of its own.
+namespace ichor.interface
+
+pub struct BadFont { pub why: str }
+
+pub struct Font {
+    priv bytes: Vec<u8>
+    /// Where the tables begin that say which glyph a character has, where glyphs are, and what they look like.
+    priv characters: u64
+    priv places: u64
+    priv outlines: u64
+    /// Whether places are whole words.
+    priv is_long: bool
+    /// The units in the size of a text.
+    priv em: f32
+}
+
+/// How far each pixel of a rectangle is covered, from 0 to 255, in rows from the top.
+pub struct Cover {
+    /// From the point on the line where the letter begins to the left edge, and up to the top one.
+    pub left: i32
+    pub top: i32
+    pub width: u32
+    pub height: u32
+    pub pixels: Vec<u8>
+}
+
+@derive(Copy) priv struct Line { x0: f32, y0: f32, x1: f32, y1: f32 }
+@derive(Copy) priv struct Point { x: f32, y: f32, on: bool }
+
+priv fn number(b: [u8], at: u64) -> u64 { std.bytes.load_u16_be(b, at).to_u64() }
+
+pub fn Font.new(move bytes: Vec<u8>) -> Font fails { BadFont } {
+    if bytes.len() < 12 || std.bytes.load_u32_be(bytes, 0) != 0x00010000 { fail BadFont { why: "it is no TrueType font" } }
+    let find = [table(bytes, "cmap")?, table(bytes, "loca")?, table(bytes, "glyf")?, table(bytes, "head")?]
+    let characters: u64 = 0
+    for i in 0..number(bytes, find[0] + 2) {
+        let at = find[0] + std.bytes.load_u32_be(bytes, find[0] + 8 + i * 8).to_u64()
+        if number(bytes, at) == 4 { characters = at }
+    }
+    if characters == 0 { fail BadFont { why: "it has no table of characters in format 4" } }
+    let em = number(bytes, find[3] + 18).to_f32()
+    let is_long = number(bytes, find[3] + 50) == 1
+    Font { characters, places: find[1], outlines: find[2], is_long, em, bytes: move bytes }
+}
+
+priv fn table(b: [u8], name: str) -> u64 fails { BadFont } {
+    for i in 0..number(b, 4) {
+        let at = 12 + i * 16
+        if b[at..at + 4] == std.bytes.of_str(name).view_of() { return std.bytes.load_u32_be(b, at + 8).to_u64() }
+    }
+    fail BadFont { why: "it has no table $name" }
+}
+
+/// The number of a character's glyph, or 0, which is that of a box.
+priv fn Font.glyph(f: Font, character: u32) -> u64 {
+    let c = character.to_u64()
+    let t = f.characters
+    let twice = number(f.bytes, t + 6)
+    for k in 0..twice / 2 {
+        let end = t + 14 + k * 2
+        if number(f.bytes, end) < c { continue }
+        let begin = number(f.bytes, end + twice + 2)
+        if begin > c { return 0 }
+        let delta = number(f.bytes, end + twice * 2 + 2)
+        let range = end + twice * 3 + 2
+        let offset = number(f.bytes, range)
+        if offset == 0 { return (c + delta) % 65536 }
+        let glyph = number(f.bytes, range + offset + (c - begin) * 2)
+        return if glyph == 0 { 0 } else { (glyph + delta) % 65536 }
+    }
+    0
+}
+
+/// Where a glyph's outline begins, which is where the one before it ends.
+priv fn Font.place(f: Font, glyph: u64) -> u64 { f.outlines + if f.is_long { std.bytes.load_u32_be(f.bytes, f.places + glyph * 4).to_u64() } else { number(f.bytes, f.places + glyph * 2) * 2 } }
+
+/// The contours of a glyph as straight lines in pixels, with y down, from where its letter begins.
+priv fn Font.trace(f: Font, glyph: u64, scale: f32, shift: f32) -> Vec<Line> {
+    let b = f.bytes.view_of()
+    let out: Vec<Line> = []
+    let at = f.place(glyph)
+    if f.place(glyph + 1) <= at { return out }
+    let contours = number(b, at)
+    // Letters that are composed of others have a negative number here.
+    if contours >= 32768 { return out }
+    at += 10
+    let ends: Vec<u64> = [number(b, at + i * 2) for i in 0..contours]
+    if contours == 0 { return out }
+    let count = ends[contours - 1] + 1
+    at += contours * 2
+    at += 2 + number(b, at)
+    let flags: Vec<u8> = Vec.with_capacity(count)
+    while flags.len() < count {
+        let flag = b[at]
+        at += 1
+        flags.push(flag)
+        if flag & 8 != 0 {
+            for _ in 0..b[at] { flags.push(flag) }
+            at += 1
+        }
+    }
+    let points: Vec<Point> = [Point { x: 0.0, y: 0.0, on: flag & 1 != 0 } for flag in flags]
+    for axis in 0..2u8 {
+        let short = 2u8 << axis
+        let same = 16u8 << axis
+        let v: i32 = 0
+        for i in 0..count {
+            let flag = flags[i]
+            if flag & short != 0 {
+                v += if flag & same != 0 { b[at].to_i32() } else { -b[at].to_i32() }
+                at += 1
+            } else if flag & same == 0 {
+                v += std.bytes.load_i16_be(b, at).to_i32()
+                at += 2
+            }
+            if axis == 0 { points[i].x = v.to_f32() * scale + shift } else { points[i].y = -v.to_f32() * scale }
+        }
+    }
+    let first: u64 = 0
+    for end in ends {
+        if end > first { add_contour(points[first..end + 1], mut out) }
+        first = end + 1
+    }
+    out
+}
+
+priv fn middle(a: Point, b: Point) -> Point { Point { x: (a.x + b.x) * 0.5, y: (a.y + b.y) * 0.5, on: true } }
+
+/// Points that are not on a contour pull it towards them, and between two of those is one that is on it.
+priv fn add_contour(p: [Point], mut out: Vec<Line>) {
+    let n = p.len()
+    let start = if p[0].on { p[0] } else if p[n - 1].on { p[n - 1] } else { middle(p[0], p[n - 1]) }
+    let from_ = start
+    let pull: Option<Point> = .None
+    for k in 0..n + 1 {
+        let q = if k == n { start } else { p[k] }
+        match pull {
+            .None => if q.on {
+                out.push(Line { x0: from_.x, y0: from_.y, x1: q.x, y1: q.y })
+                from_ = q
+            } else { pull = .Some(q) }
+            .Some(c) => {
+                let to = if q.on { q } else { middle(c, q) }
+                add_curve(from_, c, to, mut out)
+                from_ = to
+                pull = if q.on { .None } else { .Some(q) }
+            }
+        }
+    }
+}
+
+priv fn add_curve(a: Point, c: Point, b: Point, mut out: Vec<Line>) {
+    let bend = std.f32.hypot(a.x - 2.0 * c.x + b.x, a.y - 2.0 * c.y + b.y)
+    // No line is farther than a fortieth of a pixel from the curve.
+    let n = std.num.clamp(std.f32.ceil(std.f32.sqrt(bend * 10.0)).to_u32(), 1, 64)
+    let (x, y) = (a.x, a.y)
+    for i in 1..n + 1 {
+        let t = i.to_f32() / n.to_f32()
+        let u = 1.0 - t
+        let nx = u * u * a.x + 2.0 * u * t * c.x + t * t * b.x
+        let ny = u * u * a.y + 2.0 * u * t * c.y + t * t * b.y
+        out.push(Line { x0: x, y0: y, x1: nx, y1: ny })
+        x = nx
+        y = ny
+    }
+}
+
+/// Adds how a line changes the cover of the pixels to its right, row by row, in `sums` of `across` numbers a row. After the
+/// rasterizer of font-rs by Raph Levien.
+priv fn add_line(l: Line, mut sums: Vec<f32>, across: u64, rows: u64) {
+    if l.y0 == l.y1 { return }
+    let down = l.y0 < l.y1
+    let (x, top, end_x, bottom) = if down { (l.x0, l.y0, l.x1, l.y1) } else { (l.x1, l.y1, l.x0, l.y0) }
+    let slope = (end_x - x) / (bottom - top)
+    for row in top.to_u64()..std.num.min(std.f32.ceil(bottom).to_u64(), rows) {
+        let y = row.to_f32()
+        let high = std.f32.min(y + 1.0, bottom) - std.f32.max(y, top)
+        let next = x + slope * high
+        let d = if down { high } else { -high }
+        let (a, b) = if x < next { (x, next) } else { (next, x) }
+        let first = a.to_u64()
+        let last = std.f32.ceil(b).to_u64()
+        let at = row * across + first
+        if last <= first + 1 {
+            // All of it is in one pixel.
+            let past = 0.5 * (x + next) - first.to_f32()
+            sums[at] = sums[at] + d - d * past
+            sums[at + 1] = sums[at + 1] + d * past
+        } else {
+            let s = 1.0 / (b - a)
+            let into = a - first.to_f32()
+            let begin = 0.5 * s * (1.0 - into) * (1.0 - into)
+            let out = b - last.to_f32() + 1.0
+            let end = 0.5 * s * out * out
+            sums[at] = sums[at] + d * begin
+            if last == first + 2 { sums[at + 1] = sums[at + 1] + d * (1.0 - begin - end) } else {
+                let second = s * (1.5 - into)
+                sums[at + 1] = sums[at + 1] + d * (second - begin)
+                for k in 2..last - first - 1 { sums[at + k] = sums[at + k] + d * s }
+                let before = second + (last - first - 3).to_f32() * s
+                sums[at + last - first - 1] = sums[at + last - first - 1] + d * (1.0 - before - end)
+            }
+            sums[at + last - first] = sums[at + last - first] + d * end
+        }
+        x = next
+    }
+}
+
+/// The exact cover of the pixels by a letter at this size, `shift` pixels to the right of the corner of one.
+pub fn Font.cover(f: Font, character: u32, size: f32, shift: f32) -> Cover {
+    let lines = f.trace(f.glyph(character), size / f.em, shift)
+    if lines.len() == 0 { return Cover { left: 0, top: 0, width: 0, height: 0, pixels: [] } }
+    let (x0, y0, x1, y1) = (lines[0].x0, lines[0].y0, lines[0].x0, lines[0].y0)
+    for l in lines {
+        x0 = std.f32.min(x0, l.x1)
+        y0 = std.f32.min(y0, l.y1)
+        x1 = std.f32.max(x1, l.x1)
+        y1 = std.f32.max(y1, l.y1)
+    }
+    let left = std.f32.floor(x0)
+    let top = std.f32.floor(y0)
+    let width = (std.f32.ceil(x1) - left).to_u64() + 1
+    let height = std.num.max((std.f32.ceil(y1) - top).to_u64(), 1)
+    let across = width + 2
+    let sums: Vec<f32> = std.Vec.filled(across * height, 0.0f32)
+    for l in lines { add_line(Line { x0: l.x0 - left, y0: l.y0 - top, x1: l.x1 - left, y1: l.y1 - top }, mut sums, across, height) }
+    let pixels: Vec<u8> = Vec.with_capacity(width * height)
+    for y in 0..height {
+        let sum: f32 = 0.0
+        for x in 0..width {
+            sum += sums[y * across + x]
+            pixels.push((std.f32.min(std.f32.abs(sum), 1.0) * 255.0 + 0.5).to_u8())
+        }
+    }
+    Cover { left: left.to_i32(), top: -top.to_i32(), width: width.to_u32(), height: height.to_u32(), pixels }
+}
+
+test "a square covers what it covers" {
+    let sums: Vec<f32> = std.Vec.filled(18, 0.0f32)
+    // From 0.5 to 2.25 across, and from 0.25 to 2 down, in rows of 4 pixels and two more numbers.
+    let p: [(f32, f32); 5] = [(0.5, 0.25), (0.5, 2.0), (2.25, 2.0), (2.25, 0.25), (0.5, 0.25)]
+    for i in 0..4 { add_line(Line { x0: p[i].0, y0: p[i].1, x1: p[i + 1].0, y1: p[i + 1].1 }, mut sums, 6, 3) }
+    let sum: f32 = 0.0
+    let got: Vec<f32> = []
+    for i in 0..4 {
+        sum += sums[i]
+        got.push(sum)
+    }
+    assert got == [0.375, 0.75, 0.1875, 0.0]
+}

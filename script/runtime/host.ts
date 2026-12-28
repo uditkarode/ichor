@@ -59,6 +59,8 @@ export const host = {
     const n = numbers("where", "", thing)
     return { at: [n[0]!, n[1]!, n[2]!], turn: [n[3]!, n[4]!, n[5]!, n[6]!], speed: [n[7]!, n[8]!, n[9]!] }
   },
+  /** Who has a thing in their hands: 0 for nobody, 1 for the player, and 2 for the first of the characters. */
+  hold(thing: number, who: number): void { ask("hold", "", thing, who) },
   push(thing: number, speed: V3): void { ask("push", "", thing, ...speed) },
   /** Moves all loose things on. Returns what struck something: thing, speed, place. */
   step(seconds: number): { thing: number; speed: number; at: V3 }[] {
@@ -81,10 +83,10 @@ export const host = {
   // --- The player's body
 
   stand(at: V3): void { ask("stand", "", ...at) },
-  /** Walks for a moment towards a speed over the ground, and jumps. Returns the feet, the speed, whether they are on the
-   * ground, and the thing that they stand against, or -1. */
-  walk(speedX: number, speedZ: number, jump: number, height: number, seconds: number): { at: V3; speed: V3; grounded: boolean; touches: number } {
-    const n = numbers("walk", "", speedX, speedZ, jump, height, seconds)
+  /** Walks for a moment towards a speed over the ground, and jumps. `eyes` is how high these are. Returns the feet, the
+   * speed, whether they are on the ground, and the thing that they stand against, or -1. */
+  walk(speedX: number, speedZ: number, jump: number, eyes: number, seconds: number): { at: V3; speed: V3; grounded: boolean; touches: number } {
+    const n = numbers("walk", "", speedX, speedZ, jump, eyes, seconds)
     return { at: [n[0]!, n[1]!, n[2]!], speed: [n[3]!, n[4]!, n[5]!], grounded: n[6] !== 0, touches: n[7]! }
   },
 
@@ -95,6 +97,8 @@ export const host = {
     ask("person", "", who, ...at, heading, speed, doing, ...(looks ?? []))
   },
   look(look: object): void { ask("look", JSON.stringify(look)) },
+  /** The PNG files in assets/, in the order that `paint` counts them in. */
+  pictures(): { name: string; width: number; height: number }[] { return JSON.parse(ask("pictures") as string) },
   /** A picture over the picture: see ui.ts. */
   paint(list: number[]): void { ask("paint", "", list) },
   sound(name: string, at: V3, loud: number): void { ask("sound", name, ...at, loud) },

@@ -1,0 +1,214 @@
+/// Cuts boxes out of what does not move, for doorways and windows in walls that are there already.
+namespace ichor.scene
+
+/// A box that stands upright: its middle, half of its size, and the way that it is turned, in radians clockwise from north.
+@derive(Copy) pub struct Block { pub at: math.Vec3, pub half: math.Vec3, pub heading: f32 = 0.0 }
+
+/// From the space of a block, where its middle is the origin, to the world.
+pub fn Block.frame(b: Block) -> math.Transform { math.Transform.from_rotation_translation(math.Quat.from_rotation_y(-b.heading), b.at) }
+
+/// A corner of a triangle or of a piece of one: where it is beside the block, and its shares of the three corners.
+@derive(Copy) priv struct Corner { p: math.Vec3, a: f32, b: f32, c: f32 }
+
+priv fn between(x: Corner, y: Corner, t: f32) -> Corner { Corner { p: x.p.lerp(y.p, t), a: x.a + (y.a - x.a) * t, b: x.b + (y.b - x.b) * t, c: x.c + (y.c - x.c) * t } }
+
+/// How far a point is beyond one of the six sides of a box around the origin.
+priv fn beyond(p: math.Vec3, half: math.Vec3, side: u64) -> f32 {
+    let (x, most) = match side / 2 { 0 => (p.x, half.x), 1 => (p.y, half.y), _ => (p.z, half.z) }
+    (if side % 2 == 0 { x } else { -x }) - most
+}
+
+/// Splits a flat piece at a side of the box: what is beyond it, and what is not.
+priv fn split(piece: [Corner], half: math.Vec3, side: u64) -> (Vec<Corner>, Vec<Corner>) {
+    let out: Vec<Corner> = []
+    let in_: Vec<Corner> = []
+    for k in 0..piece.len() {
+        let (x, y) = (piece[k], piece[(k + 1) % piece.len()])
+        let (d, e) = (beyond(x.p, half, side), beyond(y.p, half, side))
+        if d >= 0.0 { out.push(x) }
+        if d <= 0.0 { in_.push(x) }
+        if d * e < 0.0 {
+            // Triangles on both sides of an edge get the same point there.
+            let m = if d < 0.0 { between(x, y, d / (d - e)) } else { between(y, x, e / (e - d)) }
+            out.push(m)
+            in_.push(m)
+        }
+    }
+    (out, in_)
+}
+
+/// The square of the area of a flat piece, times four.
+priv fn extent(piece: [Corner]) -> f32 {
+    let sum = math.Vec3.ZERO
+    for k in 2..piece.len() { sum = sum.add(piece[k - 1].p.sub(piece[0].p).cross(piece[k].p.sub(piece[0].p))) }
+    sum.length_sq()
+}
+
+/// What is left of a triangle outside of a box, in flat pieces, or nothing where the box leaves it whole.
+priv fn outside(corners: [math.Vec3; 3], half: math.Vec3) -> Option<Vec<Vec<Corner>>> {
+    for side in 0..6u64 { if beyond(corners[0], half, side) >= 0.0 && beyond(corners[1], half, side) >= 0.0 && beyond(corners[2], half, side) >= 0.0 { return .None } }
+    let left: Vec<Corner> = [Corner { p: corners[0], a: 1.0, b: 0.0, c: 0.0 }, Corner { p: corners[1], a: 0.0, b: 1.0, c: 0.0 }, Corner { p: corners[2], a: 0.0, b: 0.0, c: 1.0 }]
+    let pieces: Vec<Vec<Corner>> = []
+    for side in 0..6u64 {
+        let (out, in_) = split(left, half, side)
+        if in_.len() < 3 || extent(in_) < 1.0e-14 { return .None }
+        if out.len() > 2 && extent(out) > 1.0e-14 { pieces.push(out) }
+        left = in_
+    }
+    .Some(pieces)
+}
+
+/// A copy of a mesh without what is inside of the blocks, or nothing where they leave it whole. `to_world` is where it stands.
+priv fn Scene.cut_mesh(mut s: Scene, m: u32, to_world: math.Transform, blocks: [Block]) -> Option<u32> {
+    let mesh = s.meshes[m.to_u64()]
+    let from_ = mesh.first_vertex.to_u64()
+    // Three corners for each triangle, by their vertex among those of the mesh and then the new ones.
+    let list: Vec<u32> = [s.indices[mesh.first_index.to_u64() + k] for k in 0..mesh.triangles.to_u64() * 3]
+    let points: Vec<math.Vec3> = [s.position(from_ + v) for v in 0..mesh.vertices.to_u64()]
+    let words: Vec<u32> = []
+    let changed = false
+    for b in blocks {
+        let place = b.frame().inverse().mul(to_world)
+        let near: Vec<math.Vec3> = [place.transform_point3(p) for p in points]
+        let kept: Vec<u32> = Vec.with_capacity(list.len())
+        for t in 0..list.len() / 3 {
+            let k: [u32; 3] = [list[t * 3], list[t * 3 + 1], list[t * 3 + 2]]
+            let .Some(pieces) = outside([near[k[0].to_u64()], near[k[1].to_u64()], near[k[2].to_u64()]], b.half) else {
+                for v in k { kept.push(v) }
+                continue
+            }
+            changed = true
+            let own: Vec<[u32; 4]> = [if v < mesh.vertices { s.attributes_at(from_ + v.to_u64()) } else { words_at(words, (v - mesh.vertices).to_u64()) } for v in k]
+            for piece in pieces {
+                let first: Vec<u32> = []
+                for c in piece {
+                    if c.a == 1.0 || c.b == 1.0 || c.c == 1.0 {
+                        first.push(if c.a == 1.0 { k[0] } else if c.b == 1.0 { k[1] } else { k[2] })
+                        continue
+                    }
+                    first.push(points.len().to_u32())
+                    points.push(points[k[0].to_u64()].scale(c.a).add(points[k[1].to_u64()].scale(c.b)).add(points[k[2].to_u64()].scale(c.c)))
+                    for w in mixed(own, [c.a, c.b, c.c]) { words.push(w) }
+                }
+                for n in 2..first.len() { for v in [first[0], first[n - 1], first[n]] { kept.push(v) } }
+            }
+        }
+        list = move kept
+    }
+    if !changed { return .None }
+
+    // The copy has only the vertices that it uses.
+    let first_vertex = s.vertex_count()
+    let first_index = s.indices.len()
+    let new: Vec<u32> = std.Vec.filled(points.len(), NO_TEXTURE)
+    let (low, high) = (math.Vec3.splat(1.0e30), math.Vec3.splat(-1.0e30))
+    let count: u32 = 0
+    for v in list {
+        let i = v.to_u64()
+        if new[i] == NO_TEXTURE {
+            new[i] = count
+            count += 1
+            for x in [points[i].x, points[i].y, points[i].z] { s.positions.push(x.to_bits()) }
+            for w in if v < mesh.vertices { s.attributes_at(from_ + i) } else { words_at(words, i - mesh.vertices.to_u64()) } { s.attributes.push(w) }
+            low = low.min(points[i])
+            high = high.max(points[i])
+        }
+        s.indices.push(new[i])
+    }
+    s.meshes.push(Mesh {
+        first_vertex: first_vertex.to_u32(), vertices: count, first_index: first_index.to_u32(), triangles: (list.len() / 3).to_u32(), material: mesh.material
+        bounds: if count > 0 { math.Aabb.new(low, high) } else { mesh.bounds }, proxy: mesh.proxy
+    })
+    .Some((s.meshes.len() - 1).to_u32())
+}
+
+priv fn words_at(words: [u32], v: u64) -> [u32; 4] { [words[v * ATTRIBUTE_WORDS], words[v * ATTRIBUTE_WORDS + 1], words[v * ATTRIBUTE_WORDS + 2], words[v * ATTRIBUTE_WORDS + 3]] }
+priv fn Scene.attributes_at(s: Scene, v: u64) -> [u32; 4] { words_at(s.attributes, v) }
+
+/// The normal, the tangent and the place on the texture between three vertices, by their shares.
+priv fn mixed(of: [[u32; 4]], shares: [f32; 3]) -> [u32; 4] {
+    let (n, t, u, v) = (math.Vec3.ZERO, math.Vec3.ZERO, 0.0f32, 0.0f32)
+    for k in 0..3 {
+        n = n.add(unpack_direction(of[k][0]).scale(shares[k]))
+        t = t.add(unpack_direction(of[k][1] & 0xfffe_ffff).scale(shares[k]))
+        u += f32.from_bits(of[k][2]) * shares[k]
+        v += f32.from_bits(of[k][3]) * shares[k]
+    }
+    [pack_direction(n.normalize_or_zero()), (pack_direction(t.normalize_or_zero()) & 0xfffe_ffff) | (of[0][1] & 0x1_0000), u.to_bits(), v.to_bits()]
+}
+
+/// Whether a box in the world can touch a block.
+priv fn Block.reaches(b: Block, box: math.Aabb) -> bool {
+    let (s, c) = (std.f32.sin(b.heading).abs(), std.f32.cos(b.heading).abs())
+    let half = math.Vec3.new(b.half.x * c + b.half.z * s, b.half.y, b.half.x * s + b.half.z * c)
+    let (low, high) = (b.at.sub(half), b.at.add(half))
+    low.x < box.max.x && low.y < box.max.y && low.z < box.max.z && high.x > box.min.x && high.y > box.min.y && high.z > box.min.z
+}
+
+/// Takes away what the things that do not move have inside of the blocks. The holes stay open: what is hollow shows that.
+/// Returns how many instances were cut.
+pub fn Scene.cut(mut s: Scene, blocks: [Block]) -> u64 {
+    let count: u64 = 0
+    let left: Vec<Instance> = Vec.with_capacity(s.instances.len())
+    for n in 0..s.instances.len() {
+        let i = s.instances[n]
+        let object = s.objects[i.object.to_u64()]
+        let box = s.bounds(i)
+        let near: Vec<Block> = if object.moves || object.bends { [] } else { [b for b in blocks if b.reaches(box)] }
+        if near.len() > 0 {
+            if s.cut_mesh(i.mesh, i.to_world, near) is .Some(m) {
+                count += 1
+                if s.meshes[m.to_u64()].triangles == 0 { continue }
+                i.mesh = m
+            }
+        }
+        left.push(i)
+    }
+    s.instances = left
+    count
+}
+
+test "a doorway goes through one wall and leaves the other with the same mesh whole" {
+    let s = Scene.new()
+    let m = s.add_material("wall", Material {})
+    let mesh = s.add_box(math.Vec3.new(2.0, 1.5, 0.1), m)
+    let object = s.add_object("wall", false)
+    let turn = math.Quat.from_rotation_y(-0.3)
+    s.instances.push(Instance { mesh, object, to_world: math.Transform.from_rotation_translation(turn, math.Vec3.new(5.0, 1.5, 1.0)) })
+    s.instances.push(Instance { mesh, object, to_world: math.Transform.from_translation(math.Vec3.new(-5.0, 1.5, 1.0)) })
+    let loose = s.add_object("chair", true)
+    s.instances.push(Instance { mesh, object: loose, to_world: math.Transform.from_translation(math.Vec3.new(5.0, 1.5, 1.0)) })
+    let whole = s.area(s.instances[0])
+    // Two meters high and one wide, down to below the wall.
+    let door = Block { at: turn.mul_vec3(math.Vec3.new(0.5, 0.0, 0.0)).add(math.Vec3.new(5.0, 0.9, 1.0)), half: math.Vec3.new(0.5, 1.1, 0.4), heading: 0.3 }
+    assert s.cut([door]) == 1
+    assert s.instances[1].mesh == mesh && s.instances[2].mesh == mesh && s.instances[0].mesh != mesh
+    assert (s.area(s.instances[1]) - whole).abs() < 1.0e-4
+    // Two faces lose two square meters each, and the bottom loses a tenth of one times two.
+    assert (whole - s.area(s.instances[0]) - 4.2).abs() < 1.0e-3
+    let cut = s.meshes[s.instances[0].mesh.to_u64()]
+    let back = door.frame().inverse()
+    for t in 0..cut.triangles.to_u64() {
+        let k = [(cut.first_vertex + s.indices[cut.first_index.to_u64() + t * 3 + n]).to_u64() for n in 0..3u64]
+        let corners: [math.Vec3; 3] = [s.position(k[0]), s.position(k[1]), s.position(k[2])]
+        let middle = back.transform_point3(s.instances[0].to_world.transform_point3(corners[0].add(corners[1]).add(corners[2]).scale(1.0 / 3.0)))
+        assert middle.x.abs() > 0.499 || middle.y.abs() > 1.099 || middle.z.abs() > 0.399
+        for v in 0..3u64 {
+            // The picture on the front runs from side to side, and normals stay those of the box.
+            let w = s.attributes_at(k[v])
+            let n = unpack_direction(w[0])
+            assert corners[1].sub(corners[0]).cross(corners[2].sub(corners[0])).normalize_or_zero().dot(n) > 0.999
+            if n.z > 0.9 { assert (f32.from_bits(w[2]) - (corners[v].x * 0.25 + 0.5)).abs() < 1.0e-4 && (f32.from_bits(w[3]) - (corners[v].y / 3.0 + 0.5)).abs() < 1.0e-4 }
+        }
+    }
+}
+
+test "what is inside of a block goes, and what is beside it stays as it is" {
+    let s = Scene.new()
+    let m = s.add_material("wall", Material {})
+    let mesh = s.add_box(math.Vec3.splat(0.1), m)
+    let object = s.add_object("bits", false)
+    for x in [0.0f32, 1.0] { s.instances.push(Instance { mesh, object, to_world: math.Transform.from_translation(math.Vec3.new(x, 0.0, 0.0)) }) }
+    assert s.cut([Block { at: math.Vec3.ZERO, half: math.Vec3.splat(0.5) }]) == 1
+    assert s.instances.len() == 1 && s.instances[0].mesh == mesh
+}

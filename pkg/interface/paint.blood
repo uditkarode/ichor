@@ -1,0 +1,190 @@
+/// Draws without a graphics card, pixel by pixel as `shaders/passes/interface.h` does.
+namespace ichor.interface
+
+/// Red, green, blue and how much it hides, where the colors are multiplied by that.
+@derive(Copy) priv struct Ink { r: f32, g: f32, b: f32, a: f32 }
+
+priv const CLEAR: Ink = Ink { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }
+
+priv fn ink_of(color: u32) -> Ink {
+    let a = (color & 255).to_f32() / 255.0
+    Ink { r: (color >> 24).to_f32() / 255.0 * a, g: ((color >> 16) & 255).to_f32() / 255.0 * a, b: ((color >> 8) & 255).to_f32() / 255.0 * a, a }
+}
+priv fn Ink.scale(c: Ink, k: f32) -> Ink { Ink { r: c.r * k, g: c.g * k, b: c.b * k, a: c.a * k } }
+priv fn Ink.over(c: Ink, below: Ink) -> Ink {
+    let k = 1.0 - c.a
+    Ink { r: c.r + below.r * k, g: c.g + below.g * k, b: c.b + below.b * k, a: c.a + below.a * k }
+}
+
+/// The share of the pixel around a point that is in a rectangle with round corners.
+priv fn covered(x: f32, y: f32, s: Shape, inset: f32) -> f32 {
+    let (x0, y0, x1, y1) = (s.x0 + inset, s.y0 + inset, s.x1 - inset, s.y1 - inset)
+    let across = std.f32.clamp(std.f32.min(x + 0.5, x1) - std.f32.max(x - 0.5, x0), 0.0, 1.0)
+    let down = std.f32.clamp(std.f32.min(y + 0.5, y1) - std.f32.max(y - 0.5, y0), 0.0, 1.0)
+    let all = across * down
+    let radius = std.f32.max(s.radius - inset, 0.0)
+    let qx = radius - std.f32.min(x - x0, x1 - x)
+    let qy = radius - std.f32.min(y - y0, y1 - y)
+    if qx > 0.0 && qy > 0.0 { std.f32.min(all, std.f32.clamp(radius - std.f32.hypot(qx, qy) + 0.5, 0.0, 1.0)) } else { all }
+}
+
+priv fn Picture.texel(p: Picture, level: u64, x: i64, y: i64) -> Ink {
+    let w = std.num.max(p.width >> level.to_u32(), 1).to_i64()
+    let h = std.num.max(p.height >> level.to_u32(), 1).to_i64()
+    let at = ((std.num.clamp(y, 0, h - 1) * w + std.num.clamp(x, 0, w - 1)) * 4).to_u64()
+    let b = p.levels[level].view_of()
+    Ink { r: b[at].to_f32() / 255.0, g: b[at + 1].to_f32() / 255.0, b: b[at + 2].to_f32() / 255.0, a: b[at + 3].to_f32() / 255.0 }
+}
+
+priv fn mix(a: Ink, b: Ink, k: f32) -> Ink { a.scale(1.0 - k).add(b.scale(k)) }
+priv fn Ink.add(a: Ink, b: Ink) -> Ink { Ink { r: a.r + b.r, g: a.g + b.g, b: a.b + b.b, a: a.a + b.a } }
+
+/// The color between the pixels of a level, `u` and `v` being shares of the picture.
+priv fn Picture.between(p: Picture, level: u64, u: f32, v: f32) -> Ink {
+    let x = u * std.num.max(p.width >> level.to_u32(), 1).to_f32() - 0.5
+    let y = v * std.num.max(p.height >> level.to_u32(), 1).to_f32() - 0.5
+    let (fx, fy) = (std.f32.floor(x), std.f32.floor(y))
+    let (ix, iy) = (fx.to_i64(), fy.to_i64())
+    mix(mix(p.texel(level, ix, iy), p.texel(level, ix + 1, iy), x - fx), mix(p.texel(level, ix, iy + 1), p.texel(level, ix + 1, iy + 1), x - fx), y - fy)
+}
+
+priv fn Picture.look(p: Picture, s: Shape, x: f32, y: f32) -> Ink {
+    let (w, h) = (s.x1 - s.x0, s.y1 - s.y0)
+    let smaller = std.f32.max(p.width.to_f32() / w, p.height.to_f32() / h)
+    let level = std.f32.clamp(std.f32.log2(std.f32.max(smaller, 1.0)), 0.0, (p.levels.len() - 1).to_f32())
+    let (u, v) = ((x - s.x0) / w, (y - s.y0) / h)
+    let first = level.to_u64()
+    let c = p.between(first, u, v)
+    if level > first.to_f32() { mix(c, p.between(first + 1, u, v), level - first.to_f32()) } else { c }
+}
+
+/// What a shape puts on the pixel around a point.
+priv fn Interface.ink(i: Interface, d: Drawing, s: Shape, x: f32, y: f32) -> Ink {
+    let c = match s.kind {
+        .Letter => {
+            if x < s.x0 || x >= s.x1 || y < s.y0 || y >= s.y1 { return CLEAR }
+            let at = s.data + (y - s.y0).to_u32() * s.across + (x - s.x0).to_u32()
+            ink_of(s.color).scale(i.covers[at.to_u64()].to_f32() / 255.0)
+        }
+        .Picture => {
+            let k = covered(x, y, s, 0.0) * s.edge
+            if k <= 0.0 { return CLEAR }
+            i.pictures[s.data.to_u64()].look(s, x, y).scale(k)
+        }
+        _ => {
+            let all = covered(x, y, s, 0.0)
+            if all <= 0.0 { return CLEAR }
+            let fill = ink_of(s.color)
+            let inside = if s.edge > 0.0 { std.f32.min(covered(x, y, s, s.edge), all) } else { all }
+            fill.scale(inside).add(ink_of(s.edge_color).over(fill).scale(all - inside))
+        }
+    }
+    if s.clip == 0 { c } else { c.scale(covered(x, y, d.shapes[s.clip.to_u64()], 0.0)) }
+}
+
+/// Paints a drawing over a picture of its size. Both have one word for each pixel, red in the lowest byte.
+pub fn Interface.paint(i: Interface, d: Drawing, mut picture: Vec<u32>) {
+    let layers: [Ink; 8] = [CLEAR; 8]
+    for t in d.tiles {
+        for ty in 0..TILE {
+            for tx in 0..TILE {
+                let (px, py) = (t.x * TILE + tx, t.y * TILE + ty)
+                if px >= d.width || py >= d.height { continue }
+                let (x, y) = (px.to_f32() + 0.5, py.to_f32() + 0.5)
+                let deep: u64 = 0
+                layers[0] = CLEAR
+                for k in t.first..t.first + t.count {
+                    let s = d.shapes[d.marks[k.to_u64()].to_u64()]
+                    match s.kind {
+                        .Group => {
+                            deep += 1
+                            layers[deep] = CLEAR
+                        }
+                        .End => {
+                            deep -= 1
+                            layers[deep] = layers[deep + 1].scale(s.edge).over(layers[deep])
+                        }
+                        _ => layers[deep] = i.ink(d, s, x, y).over(layers[deep])
+                    }
+                }
+                let c = layers[0]
+                if c.a <= 0.0 { continue }
+                let at = (py * d.width + px).to_u64()
+                picture[at] = blend(c, picture[at])
+            }
+        }
+    }
+}
+
+priv fn blend(c: Ink, below: u32) -> u32 {
+    let k = 1.0 - c.a
+    let one = below & 255
+    let two = (below >> 8) & 255
+    let three = (below >> 16) & 255
+    level(c.r, one, k) | (level(c.g, two, k) << 8) | (level(c.b, three, k) << 16) | 0xff00_0000
+}
+priv fn level(v: f32, below: u32, k: f32) -> u32 { std.f32.min(v * 255.0 + below.to_f32() * k + 0.5, 255.0).to_u32() }
+
+/// A list as a PNG file, over one color, 0xRRGGBBAA.
+pub fn Interface.png(mut i: Interface, list: [f64], behind: u32) -> Vec<u8> fails { BadList, image.Error } {
+    let d = i.read(list)?
+    let picture: Vec<u32> = std.Vec.filled(d.width.to_u64() * d.height.to_u64(), (behind >> 24) | ((behind >> 8) & 0xff00) | ((behind << 8) & 0xff_0000) | 0xff00_0000)
+    i.paint(d, mut picture)
+    let bytes: Vec<u8> = Vec.with_capacity(picture.len() * 4)
+    for p in picture { for k in 0..4u32 { bytes.push((p >> (k * 8)).to_u8()) } }
+    image.png_encode(image.Image { w: d.width, h: d.height, pixels: bytes })?
+}
+
+priv const FONT_FOLDER: str = "script/fonts"
+
+/// The pixels of a list over black, as red, green and blue in hexadecimal.
+priv fn pixels_of(mut i: Interface, list: [f64]) -> Vec<str> fails { BadList } {
+    let d = i.read(list)?
+    let picture: Vec<u32> = std.Vec.filled(d.width.to_u64() * d.height.to_u64(), 0xff00_0000u32)
+    i.paint(d, mut picture)
+    [hex(p) for p in picture]
+}
+priv fn hex(p: u32) -> str {
+    let out = ""
+    let digits = "0123456789abcdef"
+    for k in [4u32, 0, 12, 8, 20, 16] { out.push(digits[((p >> k) & 15).to_u64()..((p >> k) & 15).to_u64() + 1]) }
+    out
+}
+
+test "boxes, borders, clips and groups blend as they should" { provide { std.sys.Host } {
+    let i = Interface.new(FONT_FOLDER, [])?
+    // Half a pixel at the left, whole ones, and a border.
+    assert pixels_of(mut i, [4.0, 1.0, 1.0, 0.5, 0.0, 2.5, 1.0, 0.0, 0.0, 4278190335.0, 0.0])? == ["800000", "ff0000", "ff0000", "000000"]
+    assert pixels_of(mut i, [4.0, 1.0, 1.0, 0.0, -2.0, 4.0, 5.0, 0.0, 1.0, 4278190335.0, 65535.0])? == ["0000ff", "ff0000", "ff0000", "0000ff"]
+    // What is behind something opaque is gone, and only the last clip counts.
+    assert pixels_of(mut i, [2.0, 1.0, 4.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0, 0.0, 0.0, 2.0, 1.0, 0.0, 0.0, 4294967295.0, 0.0])? == ["000000", "ffffff"]
+    // Two boxes on each other in a group of half the opacity: the one behind does not shine through.
+    let boxes: Vec<f64> = [1.0, 0.0, 0.0, 2.0, 1.0, 0.0, 0.0, 4278190335.0, 0.0, 1.0, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 65535.0, 0.0]
+    let list: Vec<f64> = [2.0, 1.0, 5.0, 0.0, 0.0, 2.0, 1.0, 0.5]
+    for v in boxes { list.push(v) }
+    list.push(6.0)
+    assert pixels_of(mut i, list)? == ["000080", "800000"]
+} }
+
+test "a list that makes no sense is refused" { provide { std.sys.Host } {
+    let i = Interface.new(FONT_FOLDER, [])?
+    let wrong: Vec<Vec<f64>> = [[2.0, 1.0, 1.0], [2.0, 1.0, 9.0], [2.0, 1.0, 6.0], [2.0, 1.0, 5.0, 0.0, 0.0, 1.0, 1.0, 0.5], [2.0, 1.0, 3.0, 0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0]]
+    for list in wrong {
+        let read = try i.read(list)
+        assert read.is_err()
+    }
+    assert i.read([])?.tiles.len() == 0
+} }
+
+test "a letter stands on its line and is as large as asked" { provide { std.sys.Host } {
+    let i = Interface.new(FONT_FOLDER, [])?
+    // An H of Inter is 1490 of 2048 units high.
+    let c = i.fonts[0].cover(72, 100.0, 0.0)
+    assert c.top == 73 && c.height == 73
+    let sum: u64 = 0
+    for p in c.pixels { sum += p.to_u64() }
+    let moved = i.fonts[0].cover(72, 100.0, 0.5)
+    let sum_moved: u64 = 0
+    for p in moved.pixels { sum_moved += p.to_u64() }
+    assert (sum.to_i64() - sum_moved.to_i64()).abs() < 200
+} }

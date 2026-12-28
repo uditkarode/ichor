@@ -48,10 +48,26 @@ pub fn help(folders: Folders, word: str) -> str needs { ichor.script.Js, std.sys
 /// The names of what code for `ichor run` can use. It gets those that it has a word of.
 priv const HANDED: [str; 4] = ["bot", "world", "player", "level"]
 
+/// Whether `word` is in the code by itself, so "bot" is not in "bottle".
+priv fn has_word(code: str, word: str) -> bool {
+    let text = std.bytes.of_str(" $code ")
+    let w = std.bytes.of_str(word)
+    for i in 1..text.len() - w.len() {
+        if text[i..i + w.len()] == w[..] && !in_word(text[i - 1]) && !in_word(text[i + w.len()]) { return true }
+    }
+    false
+}
+priv fn in_word(c: u8) -> bool { (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 36 }
+
+test "a word is by itself" {
+    assert has_word("return bot.items", "bot") && has_word("bot", "bot")
+    assert !has_word("world.thing(\"bottle\")", "bot") && !has_word("robot", "bot")
+}
+
 /// Compiles a game and runs its files once. `code` is some for `ichor run`. The types are not checked by this.
 pub fn Game.open(folders: Folders, library: str, code: Option<str>) -> Game needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError } {
     if code is .Some(c) {
-        let names: Vec<str> = [n.clone() for n in HANDED if c.contains(n)]
+        let names: Vec<str> = [n.clone() for n in HANDED if has_word(c, n)]
         std.sys.Fs.make_dir_all(folders.out(""))?
         // On one line with the start of the code, so that its lines keep their numbers.
         std.sys.Fs.write(std.path.join(folders.game, CODE), std.bytes.of_str("import type { Trial } from \"ichor\"; export default ({ ${std.text.join(names, ", ")} }: Trial): unknown => { $c\n}\n"))?
@@ -60,7 +76,7 @@ pub fn Game.open(folders: Folders, library: str, code: Option<str>) -> Game need
     let (files, mistakes) = emit(folders, code is .Some(_))?
     if mistakes != "" {
         s.drop()
-        fail Wrong { json: mistakes_in(mistakes, folders) }
+        fail Wrong { json: mistakes_in(mistakes, folders)? }
     }
     for x in files { s.add(x, read(std.path.join(folders.out("js"), x))?) }
     let start = "import 'runtime/main.js'\n"
@@ -82,8 +98,9 @@ pub fn Game.close(g: Game) needs { ichor.script.Js } { g.script.drop() }
 /// What answers when no place is loaded.
 priv struct Outside { library: str, scripts: str }
 
-/// Mistakes in how a file is written, which come before anything can run.
-priv fn mistakes_in(lines: str, f: Folders) -> str {
+/// Mistakes in how a file is written, which come before anything can run. The compiler writes them as
+/// `PATH(LINE,COLUMN): error CODE: TEXT`.
+priv fn mistakes_in(lines: str, f: Folders) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let j = std.json.Writer.new()
     j.begin_object()
     j.field_bool("ok", false)
@@ -94,8 +111,11 @@ priv fn mistakes_in(lines: str, f: Folders) -> str {
         let parts = l.splitn(": error ", 2)
         j.begin_object()
         if parts.len() == 2 {
-            j.field_str("why", parts[1])
-            j.field_str("at", parts[0].replace("${f.game}/", ""))
+            let why = parts[1].splitn(": ", 2)
+            j.field_str("why", why[why.len() - 1])
+            let place = parts[0].splitn("(", 2)
+            let line = if place.len() == 2 { ":${place[1].split(",")[0]}" } else { "" }
+            j.field_str("at", "${std.path.resolve(place[0])?.replace("${f.game}/", "")}$line")
         } else { j.field_str("why", l) }
         j.end_object()
     }
@@ -165,4 +185,24 @@ pub fn Game.call(mut g: Game, mut st: Stage, mut m: ichor.motion.Motion, functio
             }
         }
     }
+}
+
+/// The PNG files that a game has for its screens, by their names in assets/, with their sizes.
+@derive(std.Json) pub struct PictureFile { pub name: str, pub width: u32, pub height: u32 }
+
+/// Finds the pictures for screens, in the order of the alphabet.
+pub fn pictures_of(folders: Folders) -> Vec<PictureFile> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = std.path.join(folders.game, "assets")
+    let out: Vec<PictureFile> = []
+    if !std.sys.Fs.exists(folder)? { return out }
+    let names = [e.name.clone() for e in std.sys.Fs.list(folder)? if e.name.ends_with(".png")]
+    names.sort()
+    for name in names {
+        // The size is behind the eight bytes that every PNG begins with, and the length and the name of its first part.
+        let b = std.sys.Fs.read(std.path.join(folder, name))?
+        if b.len() < 24 { continue }
+        let at: fn([u8], u64) -> u32 = { b, i => (b[i].to_u32() << 24) | (b[i + 1].to_u32() << 16) | (b[i + 2].to_u32() << 8) | b[i + 3].to_u32() }
+        out.push(PictureFile { name: name.clone(), width: at(b, 16), height: at(b, 20) })
+    }
+    out
 }
