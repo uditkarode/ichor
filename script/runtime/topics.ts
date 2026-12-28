@@ -361,7 +361,7 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     reload: "player.reload() and self.reload() show how it is filled, and how much is left is up to your rules:", reload_example: RELOADS,
     left_hand: 'With something `worn: "left_hand"`, such as a flashlight, the right hand aims alone.', game: "games/paint_yard is a whole game of this",
   }
-  if (/^(hands?|arms?|carry(ing)?|hold(ing)?|held|first_person|body)$/.test(w)) return {
+  if (/^(hands?|arms?|carry(ing)?|hold(ing)?|held|first.?person|body)$/.test(w)) return {
     ok: true, about: "`carry` in a kind lets `use` put it into the hands of the player, and pickUp into those of a character. The last one of player.items that is not worn is in the hands, and the others are in the pockets.",
     how: "With carry: true its size decides: fingers go around a bottle, a plate lies on the flat hand, and a crate is between both hands. What is long from its front to its back, as a flashlight, points to where they look. \"by_handle\" is for a bucket or a suitcase, and \"one_hand\" and \"two_hands\" are for the rest.",
     eyes: 'With a `figure` for the player in game.ts and view: "eyes", the player has their own arms, hands and body before them: what they carry, aim, throw, use and drink. Without a figure only the thing is to be seen.',
@@ -376,6 +376,18 @@ export default kind({ model: { box: [0.5, 0.04, 0.35], color: "#9aa0a6" }, body:
     on_and_off: "The use key and pickUp put it on, and so does give. drop takes it off.",
     fits: 'It fits figures of all sizes. Its front looks ahead, and on the back to the back. Around the head goes what is wider than 0.13 m, such as a hat of 0.26 m, and what is narrower is at the forehead. Something longer than 0.4 m, such as a rifle or a sword, goes across the back or hangs from the belt. `worn: { on: "head", shift: [0, 0.02, 0] }` moves it.',
     own_eyes: "The player does not see what is on their own head, but its light, its shadow and it in a mirror.",
+  }
+  if (/^(cameras?|views?|isometric|top.?down|platformers?|third.?person|pointer|mouse|clicks?|strategy)$/.test(w)) return {
+    ok: true,
+    about: "player.view in game.ts, or `view` of a place, says where the camera is, and world.camera changes it while the game runs. `ichor help View`, `ichor help PlayerDef` and `ichor help Camera` have all parts.",
+    views: { eyes: "out of the player's eyes", behind: "over the shoulder", above: "from above", angle: "from above over the corner of the rooms, as isometric games have it", side: "from the side, for platformers", fixed: "cameras of the place, one for each area" },
+    from_above_and_at_an_angle: "Roofs and walls that hide the player are cut off, and their light and shadows stay. The mouse is a pointer: world.pointer tells what it is at, `click` rules of things, characters and the place tell of clicks, and click_to_walk sends the player there.",
+    without_a_figure: 'player: { view: "above", figure: "none" } is for strategy and puzzle games. W A S D and the edges of the picture move the camera, the wheel zooms, Q and E turn it. player.at is what it looks at.',
+    example: 'export default game({ title: "Heist", first: "museum", player: { view: "angle", figure: "Male_Adult_04", click_to_walk: true, camera_far: 24 } })',
+    a_click: 'on: { click({ self, world }) { world.log(self.name) } }   // in a kind; in a place: click({ at, what }) { }',
+    effects: "world.camera.zoom, .shake, .focus, .fade and .bars, and world.speed(0.3) for slow motion",
+    in_a_test: 'bot.clickOn("safe"); bot.arrive()',
+    see_also: "ichor help cutscene, ichor help dialogue",
   }
   if (/^(shooting|shooters?|guns?|weapons?|bullets?|arrows?|projectiles?|spawning|explosions?)$/.test(w)) return {
     ok: true, about: "Rules bring new things and characters into the world with world.spawn, and take them out with remove(). Someone whose hand has a thing with `aim` in its kind points it at what they aim at, and can shoot.", example: SHOOTING,

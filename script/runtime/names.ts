@@ -44,6 +44,8 @@ ${main === undefined ? "" : "  interface TextFile { texts: typeof the_texts }\n"
   interface Figures { ${all(known.figures)} }
   interface Clips { ${all(known.clips)} }
   interface Places { ${all(files.places.keys())} }
+  interface Cutscenes { ${all(files.cutscenes.keys())} }
+  interface Dialogues { ${all(files.dialogues.keys())} }
   interface Bases { ${all(known.bases)} }
   interface Sounds { ${all(files.sounds.keys())} }
   interface Recordings { ${all(files.recordings.keys())} }

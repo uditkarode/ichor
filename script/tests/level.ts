@@ -5,7 +5,7 @@ import { areaOf, base, isIn, names, slabOf } from "../runtime/areas.js"
 import type { AreaFacts, Layout, PlaceFacts, PutFacts, Scene, WhereFacts } from "../runtime/areas.js"
 import { fill } from "../runtime/fill.js"
 import type { Filled, KindFacts, Placed } from "../runtime/fill.js"
-import { axes, inward, meet, slab, wrap } from "../runtime/flat.js"
+import { axes, inward, meet, outward, slab, wrap } from "../runtime/flat.js"
 import type { Slab } from "../runtime/flat.js"
 import type { Block, V3 } from "../runtime/host.js"
 import { host } from "../runtime/host.js"
@@ -372,6 +372,15 @@ test("what hangs over deep furniture is used from its own room", () => {
   const all = Object.values(m.filled.things), order = all.map(p => p.name), after = engine(m.level.base, WALLS, all.map(p => p.block))
   const before = questions(m.level, { things: () => m.filled.things, spots: () => m.filled.spots, kinds: () => KINDS, number: n => order.indexOf(n) }, after).before("picture")
   holds(before !== null && areaOf(m.level, before) === "office", `the picture is used from ${before && areaOf(m.level, before)}`)
+})
+test("what lies on a counter is used from the side where someone is", () => {
+  const m = sound(make(inHall({ island: put("wide", { at: "hall.middle" }), key: put("key", { on: "island" }) })))
+  const all = Object.values(m.filled.things), order = all.map(p => p.name), after = engine(m.level.base, WALLS, all.map(p => p.block))
+  const q = questions(m.level, { things: () => m.filled.things, spots: () => m.filled.spots, kinds: () => KINDS, number: n => order.indexOf(n) }, after), key = m.filled.things["key"]!.at
+  for (const side of [-1, 1]) {
+    const [x, z] = outward(axes(key[0], key[2], m.filled.things["island"]!.heading), 0, side * 2), from: V3 = [x, 0, z], at = q.before("key", from)!
+    holds((at[0] - key[0]) * (from[0] - key[0]) + (at[2] - key[2]) * (from[2] - key[2]) > 0, `from the side ${side}`)
+  }
 })
 test("put while a place runs", () => {
   const kind = (more: object): KindDef => ({ model: { box: [0.5, 0.5, 0.5] }, ...more }) as unknown as KindDef

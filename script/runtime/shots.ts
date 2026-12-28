@@ -322,7 +322,7 @@ export interface HeldAim { thing: ThingState; at: V3; turn: Q4; muzzle: V3; bore
 export function heldAim(w: World, p: PersonState): HeldAim | null {
   const t = aimed(w, p)
   if (!t || p.posture === "lies") return null
-  const a = p.aim, now = w.s.time, isPlayer = p === w.s.player, isEyes = isPlayer && !w.shoulder
+  const a = p.aim, now = w.s.time, isPlayer = p === w.s.player, isEyes = isPlayer && w.s.camera.view.name === "eyes"
   const { muzzle, grip, rest } = partsOf(w, t)
   const placed = (at: V3, turn: Q4, much: number): HeldAim => ({ thing: t, at, turn, much, muzzle: offsetOf(turn, muzzle, at), bore: offsetOf(turn, [muzzle[0], muzzle[1], 0], at), grip, rest })
   // The player aims at what is in the middle of the picture, and a character at what they were told.

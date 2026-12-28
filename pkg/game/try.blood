@@ -133,12 +133,20 @@ priv fn Game.go_through(mut g: Game, library: str, aim: Aim) -> str needs { icho
     if aim.help is .Some(h) { shares = decode(g.tell("engine_shares", std.json.encode(Shared { tests: tests.clone(), took: read(g.folders.out(TIMES))?, most: h.most + 1 }), library)?, "how the tests are shared")? }
     let helpers: Vec<Helper> = if aim.help is .Some(h) { h.begin([Part { engine: g.folders.engine.clone(), game: g.folders.game.clone(), out: g.folders.out("part_${std.perf.now_ns()}_$i.json"), tests: shares[i].clone(), seed: aim.seed, place: "", ways: "", players: Players {} } for i in 1..shares.len()])? } else { [] }
     defer stop(move helpers)
-    g.play_tests(shares[0], .Some(places), aim.seed, library)?
+    g.play_tests(shares[0], .Some(places.clone()), aim.seed, library)?
     loop {
         let .Some(h) = one_of(mut helpers) else { break }
         let (part, told) = finished(move h)
         // What stopped a helper shows again here.
         if told is .Some(text) { let _ = g.tell("engine_add", text, library)? } else { g.play_tests(part.tests, .None, aim.seed, library)? }
+    }
+    if aim.tests is .None {
+        let unfilmed: Vec<str> = decode(g.tell("engine_unfilmed", "", library)?, "the cutscenes")?
+        for p in unfilmed {
+            if !places.any(|x| x == p) { continue }
+            let set = g.set(p, library)?
+            let _ = g.call(mut set.stage, mut set.motion, "engine_cutscenes", "")?
+        }
     }
     if tests.len() > 0 { std.sys.Fs.write(g.folders.out(TIMES), std.bytes.of_str(g.tell("engine_times", read(g.folders.out(TIMES))?, library)?))? }
     g.tell("engine_answer", std.json.encode(tests), library)?

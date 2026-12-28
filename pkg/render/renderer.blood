@@ -89,6 +89,17 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
     pub fov_y: f32
     /// Radians that it leans to the right.
     pub roll: f32 = 0.0
+    pub section: Section = Section {}
+}
+
+/// What the camera's own rays do not see, so that it can look into a house from above, as shaders/core/section.h tells: all that is on
+/// the far side of the plane `way` at `from_`, and what never moves above the plane `slope` down to the height `least`.
+@derive(Copy) pub struct Section {
+    pub way: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    pub from_: f32 = 1.0e9
+    pub slope: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    pub slope_from: f32 = 1.0e9
+    pub least: f32 = 1.0e9
 }
 
 /// The steps of a frame, by the name of their shader.
@@ -392,6 +403,8 @@ pub struct Renderer {
     priv camera_before: Camera
     /// Whether the camera jumped, as at a cut in a film. The denoiser and the exposure start over then.
     priv cut: bool
+    /// Set for a picture that comes after a cut to another camera, however near that one is.
+    pub jumps: bool = false
     priv sky_of: Option<Look>
     /// How the rain fell in the last frame, when it did.
     priv rained: Option<math.Vec3>
@@ -705,6 +718,12 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float3("camera_forward_before", forward_before)
     b.float3("camera_right_before", right_before)
     b.float3("camera_up_before", up_before)
+    let section = m.camera.section
+    b.float3("section", section.way)
+    b.float("section_from", section.from_)
+    b.float("slope_from", section.slope_from)
+    b.float3("slope", section.slope)
+    b.float("slope_least", section.least)
     // The light that casts shadows is the sun by day and the moon by night.
     let sun = towards(look.sun_height, look.sun_heading)
     let moon = towards(look.moon_height, look.moon_heading)
@@ -1492,7 +1511,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     defer r.written_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     let width = r.input_width
     let height = r.input_height
-    r.cut = r.camera.eye.distance(r.camera_before.eye) > 3.0 || r.camera.forward.dot(r.camera_before.forward) < 0.5
+    r.cut = std.mem.replace(mut r.jumps, false) || r.camera.eye.distance(r.camera_before.eye) > 3.0 || r.camera.forward.dot(r.camera_before.forward) < 0.5
     r.steady = if r.reset || light_differs(r.look, r.look_before) { 0 } else { std.num.min(r.steady + 1, CACHE_LONGEST) }
     r.relight = light_jumps(r.look, r.look_before)
     r.look_before = r.look

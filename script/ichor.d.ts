@@ -30,6 +30,9 @@ declare module "ichor" {
   export interface Bases {}
   /** Sounds of the engine, and those of files in assets/. */
   export interface Sounds {}
+  /** Cutscenes, from cutscenes/, and dialogues, from dialogues/. */
+  export interface Cutscenes {}
+  export interface Dialogues {}
   /** Sound files of the game: assets/NAME.wav, assets/NAME.ogg (Vorbis) or assets/NAME.mp3. */
   export interface Recordings {}
   /** What game.ts gives to `game`. */
@@ -58,6 +61,8 @@ declare module "ichor" {
   export type BaseName = keyof Bases & string
   /** `ichor help sounds` lists them. */
   export type SoundName = keyof Sounds & string
+  export type CutsceneName = keyof Cutscenes & string
+  export type DialogueName = keyof Dialogues & string
   export type RecordingName = keyof Recordings & string
   /** An area, or a spot in it such as "office.door". Every area has the spots middle, north, east, south and west. */
   export type Spot = { [A in AreaName]: A | `${A}.${Areas[A] & string}` }[AreaName]
@@ -133,17 +138,39 @@ declare module "ichor" {
    * The player, in game.ts.
    * @example
    * player: { view: "behind", figure: "Delivery_Male_01", camera_back: 3, camera_right: -0.6, camera_up: 0.4, walk: 2 }
+   * // Seen at an angle from above, and one walks where one clicks:
+   * player: { view: "angle", figure: "Male_Adult_04", click_to_walk: true }
    */
   export interface PlayerDef {
-    /** Whether the camera is in the player's eyes, or behind a figure. "eyes" by default. */
-    view?: "eyes" | "behind"
+    /** Where the camera is, "eyes" by default. `ichor help View` tells about each. A place can have another one, and `world.camera.show` changes it. */
+    view?: View
+    /** For "above", "angle" and "side": meters from the camera to the player, 16, 20 and 11 by default. */
+    camera_far?: number
+    /** The way that it looks, in degrees clockwise from north: 0 by default, and 45 for "angle". */
+    camera_turn?: number
+    /** How many degrees it looks down: 72, 40 and 6 by default. */
+    camera_down?: number
+    /** Degrees that the picture takes in from top to bottom: 35, 28 and 35 by default. A small number with a large `camera_far` looks as flat as a drawing. */
+    camera_fov?: number
+    /**
+     * Roofs and walls between such a camera and the player are cut off as in a doll's house, while their shadows and their light stay. This is
+     * how many meters above the player's feet, 2.35 by default, or before them in "side". false cuts nothing off.
+     */
+    camera_cut?: number | false
+    /** Whether the mouse is a pointer over the world, in all views but "eyes" and "behind". By default it is in "above" and "angle". */
+    pointer?: boolean
+    /** Whether the player walks to where one clicks, and uses the thing that one clicks on. false by default. */
+    click_to_walk?: boolean
+    /** Their name in dialogues and captions, "You" by default. */
+    label?: string
     /** Meters that the camera of "behind" is back from the player's head. It comes nearer where a wall is behind them. 2.2 by default. */
     camera_back?: number
     /** Meters that it is to the right of the head, so that the player's back does not hide who is ahead. Below 0 it is at the left shoulder. 0.75 by default. */
     camera_right?: number
     /** Meters that it is above the eyes. 0.15 by default. */
     camera_up?: number
-    figure?: FigureName
+    /** "none" is for games in which the player has no body, as in a strategy or puzzle game: only the camera moves, with the keys, the wheel, Q and E, and the pointer. */
+    figure?: FigureName | "none"
     /** Meters a second: 1.6, 4 and 0.9 by default. */
     walk?: number
     run?: number
@@ -153,6 +180,18 @@ declare module "ichor" {
     /** How hard they throw, in meters a second. 9 by default. */
     throws?: number
   }
+
+  /**
+   * Views of the player. In all but the first two the keys go by the camera, the player turns to where they go, and what is nearest before
+   * them is what they use.
+   * - eyes: out of the player's eyes
+   * - behind: over the shoulder
+   * - above: from above, for arcade, strategy and puzzle games
+   * - angle: from above at an angle over the corner of the rooms, as isometric games have it
+   * - side: from the side, for platformers. The player stays in the lane that they begin in, and W jumps
+   * - fixed: the cameras that the place has in `cameras`, one for each area
+   */
+  export type View = "eyes" | "behind" | "above" | "angle" | "side" | "fixed"
 
   // ---------------------------------------------------------------------------------------------------------------
   // Kinds of things
@@ -213,7 +252,7 @@ declare module "ichor" {
      * `ichor help worn` has an example.
      */
     worn?: WornPlace | { readonly on: WornPlace; readonly shift?: Vec3 }
-    /** What the player reads while they look at it and can use it. While it returns null it can't be used, and what is in or behind it can. */
+    /** What the player reads beside the use key, E, while they look at it and can use it. While it returns null it can't be used, and what is in or behind it can. */
     hint?: (e: ThingEvent<T>) => string | null
     /** How the thing stands beside how it was placed, as a function of its state. The engine moves it there. */
     pose?: (e: ThingEvent<T>) => Pose
@@ -305,6 +344,8 @@ declare module "ichor" {
     hit?(e: ThingEvent<S> & Strike): void
     /** Someone took it, after it is in their hands. */
     taken?(e: ThingEvent<S> & { readonly by: Person }): void
+    /** The player clicks on it with the pointer, from however far away. */
+    click?(e: ThingEvent<S> & { readonly by: Person }): void
     /** It came to a point of its way: 0 is where the place put it, 1 the first point of `way`. */
     arrive?(e: ThingEvent<S> & { readonly point: number }): void
     /** It moves and presses someone against something. Without this rule it stops until they are out of its way. */
@@ -394,7 +435,10 @@ declare module "ichor" {
      */
     show(copies: Copies, how: { readonly model: ModelName }): void
   }
-  /** Many places for one model, out of a function that is written for that: `ichor help kernels`. */
+  /**
+   * Hundreds of places for one model, out of a function that is written for that: `ichor help kernels`. Some loaves on a shelf are
+   * simpler as parts of one model, with `each`, or as things of their own.
+   */
   export interface Copies { readonly count: number }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -455,6 +499,8 @@ declare module "ichor" {
     hear?(e: CharacterEvent<S> & { readonly sound: Heard }): void
     /** Their task is done. */
     done?(e: CharacterEvent<S> & { readonly task: Task }): void
+    /** The player clicks on them with the pointer. */
+    click?(e: CharacterEvent<S> & { readonly by: Person }): void
     /** They can't get where the task sends them. A shut door is in their way like a wall: `self.use("office_door")` opens it, and they can go through once it is open. */
     stuck?(e: CharacterEvent<S> & { readonly task: Task }): void
     /** Something loose or something that flies hits them. */
@@ -588,6 +634,10 @@ declare module "ichor" {
     readonly target: Thing | Character | null
     /** Turns their view to something at once. */
     lookAt(what: Body | ThingName | Spot | Vec3): void
+    /** Lets them walk somewhere by themselves, until a key is pressed. In a cutscene they go on to the end. */
+    goTo(where: Where | Spot | ThingName | Vec3, how?: { readonly run?: boolean }): void
+    /** Says a line, as characters do. */
+    say(text: string, how?: { readonly seconds?: number }): void
     /** Whether one of the game's own keys is held down, by its name in game.ts: `if (player.isDown("fire")) ...` in a tick. */
     isDown(key: string): boolean
   }
@@ -603,11 +653,25 @@ declare module "ichor" {
     readonly stage: "play" | "won" | "lost"
     /** What `win` or `lose` was told. */
     readonly ending: string
-    /** What the player was told with `hint`, while it shows. */
+    /** What the player was told with `hint`. The engine shows it for a while at the bottom of the picture, until a screen of the game has the word `message`. */
     readonly message: string | null
-    /** What the use key does with the thing in front of the player, such as "Take the key". */
+    /** What the use key, E, does with the thing in front of the player, such as "Take the key". The engine shows it with the key, and a dot in the middle of the picture, until a screen of the game has the word `prompt`. */
     readonly prompt: string | null
-    /** What people say now. */
+    /** The camera: other views, zoom, shake, focus, fade and bars. */
+    readonly camera: Camera
+    /** What the mouse points at in a view with a pointer: a place in the world, and the thing or the person there. */
+    readonly pointer: { readonly at: Vec3 | null; readonly over: Thing | Character | null } | null
+    /** How fast time goes: 0.3 is slow motion, and 1 as always. The camera and the screens keep their own time. */
+    speed(times: number, how?: { readonly seconds?: number }): void
+    /** Begins a cutscene of this place. */
+    play(cutscene: CutsceneName): void
+    /** The cutscene that runs now. */
+    readonly cutscene: CutsceneName | null
+    /** Lets the player talk to someone: a dialogue from dialogues/. */
+    talk(dialogue: DialogueName): void
+    /** The dialogue that runs now, for a screen of your own: `ichor help dialogue`. */
+    readonly dialogue: Talk | null
+    /** What people say now. The engine shows it at the bottom of the picture until a screen of the game has the word `lines`. */
     readonly lines: readonly { readonly who: string; readonly text: string }[]
     thing<N extends ThingName>(name: N): ThingOf<Things[N] & KindName>
     /** All things of a kind. Those that were removed are not among them. */
@@ -684,6 +748,42 @@ declare module "ichor" {
     look(look: LookName | Look): void
     /** Adds a line to what `try` and `run` tell. */
     log(...what: readonly unknown[]): void
+  }
+  /**
+   * The camera, as `world.camera`. `seconds` is how long the way there takes, for whoever plays: slow motion does not make it longer.
+   * @example
+   * world.camera.show("above", { far: 25, seconds: 2 })
+   * world.camera.shake(1, { seconds: 0.4 })
+   * world.camera.focus("safe"); self.after(2, "look_away")   // later: world.camera.focus(null)
+   * world.camera.fade("#000000", { seconds: 0.5 })           // and back: world.camera.fade(null)
+   */
+  export interface Camera {
+    readonly view: View
+    /** The way that it looks in the views from outside, in degrees. */
+    readonly turn: number
+    readonly at: Vec3
+    /** Goes to another view, or to the same one with other numbers. They are those of `camera_far` and so on in game.ts. 1 second by default, and 0 cuts. */
+    show(view: View, how?: { readonly seconds?: number; readonly far?: number; readonly turn?: number; readonly down?: number; readonly fov?: number }): void
+    /** 2 shows everything twice as large, and 1 ends it. */
+    zoom(times: number, how?: { readonly seconds?: number }): void
+    /** 1 is a door that slams near by, and 3 an explosion. It fades by itself. */
+    shake(much?: number, how?: { readonly seconds?: number }): void
+    /** Keeps something sharp while the rest goes soft, until null ends it. `blur` is how soft, from 0 to 1. */
+    focus(what: Body | ThingName | Spot | Vec3 | null, how?: { readonly seconds?: number; readonly blur?: number }): void
+    /** Fades the world to a color. The screens of the game stay in front of it. null brings the world back. */
+    fade(color: Color | null, how?: { readonly seconds?: number }): void
+    /** Black bars at the top and the bottom. Cutscenes have them by themselves. */
+    bars(on: boolean, how?: { readonly seconds?: number }): void
+  }
+  /** The dialogue of now, for a game that draws it by itself in ui/dialogue.tsx. */
+  export interface Talk {
+    /** The label of who speaks, or "" for a narrator, and who that is. */
+    readonly who: string
+    readonly by: ThingName | "player" | null
+    readonly text: string
+    /** Empty until the last line was said. */
+    readonly choices: readonly { readonly text: string; choose(): void }[]
+    next(): void
   }
   export type Menu = "pause" | "settings" | "save" | "load"
   /**
@@ -838,9 +938,16 @@ declare module "ichor" {
     start: Spot | { readonly at: Spot | Vec3; readonly facing?: Facing }
     /**
      * The game is won at the first moment that this is true, and the world stops then. For last words or a last look, let a rule
-     * keep the time when all is done and let the goal be true some seconds later. `try` calls a place unproven until a test wins it.
+     * keep the time when all is done and let the goal be true some seconds later. `try` calls a place unproven until a test wins it as a player would, without changing states, putting things somewhere or calling `win`.
      */
     goal?: (e: Event) => boolean
+    /** Another view for this place than that of game.ts. */
+    view?: View
+    /**
+     * The cameras of the view "fixed", one for each area: where the player goes into an area, the picture cuts to its camera. One that looks at
+     * "player" turns with them. `cameras: { hall: { look: "player", from: "hall.north", up: 2.3 }, office: { look: "desk", from: 40, size: "wide" } }`
+     */
+    cameras?: { readonly [A in AreaName]?: CameraPlace }
     on?: {
       start?(e: Event): void
       tick?(e: Event): void
@@ -848,6 +955,8 @@ declare module "ichor" {
       leave?(e: Event & { readonly who: Person; readonly area: AreaName }): void
       /** One of the game's own keys goes down. */
       press?(e: Event & { readonly key: string }): void
+      /** The player clicks into the world with the pointer: at a place, and on what is there. It comes after the `click` rule of that. */
+      click?(e: Event & { readonly at: Vec3 | null; readonly what: Thing | Character | null }): void
       /** It is let go, after so many seconds. */
       release?(e: Event & { readonly key: string; readonly seconds: number }): void
     }
@@ -1021,6 +1130,129 @@ declare module "ichor" {
   }
 
   // ---------------------------------------------------------------------------------------------------------------
+  // Cutscenes and dialogues
+
+  /**
+   * Where a camera is, told by what it looks at. It turns with what moves, and stands still unless it follows.
+   * @example
+   * { look: "guard", size: "face", from: 20 }                    // a close-up, a little from their right
+   * { look: "guard", over: "player" }                            // over the shoulder of the player
+   * { look: "safe", from: "office.south", up: 1.4 }              // from a spot, at a height above the floor
+   * { look: "guard", size: "body", from: "behind", follow: true } // it goes along behind the guard
+   */
+  export interface CameraPlace {
+    /** Someone, whose face it is then, a thing, a spot or a point. */
+    readonly look: ThingName | "player" | Spot | Vec3
+    /** How much of that fills the picture: the face, down to the chest, the whole body, or them and what is around. "chest" for someone, or else "wide". */
+    readonly size?: "face" | "chest" | "body" | "wide"
+    /**
+     * Where from: a side of what it looks at, degrees clockwise from its front (30 by default, 90 is its right side), or a spot or a point that
+     * the camera stands at. `size` and the lens tell how far away it is, and at a spot `size` tells the lens.
+     */
+    readonly from?: "front" | "front_right" | "front_left" | "right" | "left" | "behind" | number | Spot | ThingName | Vec3
+    /** From behind the shoulder of someone, in place of `from`. */
+    readonly over?: ThingName | "player"
+    /** Which shoulder, "right" by default. For the answer take the other one of the other person, so that both stay on their side of the picture. */
+    readonly shoulder?: "left" | "right"
+    /** Meters higher than what it looks at, or above the floor at a spot, where it is 1.6 by default. */
+    readonly up?: number
+    /** Degrees that it takes in from top to bottom. Small numbers are long lenses. */
+    readonly fov?: number
+    /** Whether the camera goes along with what it looks at. */
+    readonly follow?: boolean
+  }
+  /** A line and who says it. null is a narrator. */
+  export type Line = readonly [who: ThingName | "player" | null, text: string]
+  /**
+   * A cutscene, the default export of a file in cutscenes/. `world.play` begins it. The world goes on, but the player can do nothing, and the
+   * screens of the game are hidden. The space key skips it: then all of it happens at once and unseen, so that the world is the same after it.
+   * `ichor try` plays each one and tells of cameras in walls and of what hides what they look at. `ichor do strip cutscene=opening` makes one
+   * picture of all shots. Bots skip it, and bot.watch() lets it run.
+   * @example
+   * export default cutscene({
+   *   place: "cafe",
+   *   shots: [
+   *     { camera: { look: "bar", from: "street.south", up: 3 }, to: { look: "bar", from: "street.north", up: 1.6 }, seconds: 5, says: [null, "Two in the morning."] },
+   *     { camera: { look: "guard", size: "body", from: 30 }, do: ({ world }) => world.thing("guard").goTo("bar"), until: ({ world }) => world.isIn(world.thing("guard"), "bar") },
+   *     { camera: { look: "guard", over: "mira" }, says: [["mira", "Is it still locked?"], ["guard", "It is."]] },
+   *   ],
+   *   end: ({ world }) => { world.state.met = true },
+   * })
+   */
+  export function cutscene(def: CutsceneDef): Cutscene
+  export interface Cutscene { readonly cutscene: true }
+  export interface CutsceneDef {
+    place: PlaceName
+    shots: readonly FilmShot[]
+    /** After the last shot, also when it was skipped. */
+    end?(e: Event): void
+    /** Seconds that the camera takes back to the player when nothing is in between, 1 by default. 0 cuts. */
+    back?: number
+    /** Black bars at the top and the bottom. true by default. */
+    bars?: boolean
+  }
+  export interface FilmShot {
+    readonly camera: CameraPlace
+    /** Where the camera is at the end of the shot. It moves there all the while. */
+    readonly to?: CameraPlace
+    /** Seconds in which the picture moves over from the shot before. Without it there is a cut. */
+    readonly blend?: number
+    /** How long it is. By default as long as it takes to read what is said, or 3. */
+    readonly seconds?: number
+    /** What is said, one line after the other. */
+    readonly says?: Line | readonly Line[]
+    /** What happens at its start: send people somewhere, make a sound, fade, change the light. */
+    readonly do?: (e: Event) => void
+    /** The shot goes on until this is true, for `within` seconds at most, 10 by default. */
+    readonly until?: (e: Event) => boolean
+    readonly within?: number
+  }
+
+  /**
+   * A dialogue with someone, the default export of a file in dialogues/. `world.talk` begins it, such as in their `use` rule. The two turn to each
+   * other, the camera cuts between them, and each game has a screen for it. ui/dialogue.tsx of a game takes the place of that and draws `world.dialogue`.
+   * It begins with the first step. One without `next` and without choices ends it.
+   * @example
+   * export default dialogue({
+   *   with: "anna",
+   *   steps: {
+   *     hello: {
+   *       says: [["anna", "You're late."], ["player", "I know."]],
+   *       choices: [
+   *         { text: "The train stood still.", next: "train" },
+   *         { text: "I brought flowers.", if: ({ player }) => player.has("flowers"), do: ({ world }) => { world.state.liked = true }, next: "smile" },
+   *         { text: "Goodbye." },
+   *       ],
+   *     },
+   *     train: { says: "It always does.", next: "hello" },
+   *     smile: { says: "Then come in.", do: ({ world }) => world.thing("anna").act("nod") },
+   *   },
+   * })
+   */
+  export function dialogue<const S extends string>(def: DialogueDef<S>): Dialogue
+  export interface Dialogue { readonly dialogue: true }
+  export interface DialogueDef<S extends string> {
+    /** Who the player talks to. */
+    with: ThingName
+    steps: Readonly<Record<S, Step<NoInfer<S>>>>
+    /** Where it begins, the first one by default. */
+    start?: NoInfer<S>
+    end?(e: Event): void
+    /** "stays" leaves the camera where it is. "cuts" by default. */
+    camera?: "cuts" | "stays"
+  }
+  export interface Step<S extends string> {
+    /** One line of whom the player talks to, or lines with who says them. The player goes on with the space key. */
+    readonly says: string | Line | readonly Line[]
+    readonly do?: (e: Event) => void
+    /** What the player can say then. Those whose `if` is false do not show. */
+    readonly choices?: readonly Choice<S>[]
+    /** The next step when there are no choices. A function can choose it by the state. */
+    readonly next?: S | ((e: Event) => S | null)
+  }
+  export interface Choice<S extends string> { readonly text: string; readonly if?: (e: Event) => boolean; readonly do?: (e: Event) => void; /** Without it the dialogue ends. */ readonly next?: S }
+
+  // ---------------------------------------------------------------------------------------------------------------
   // Models
 
   /**
@@ -1176,6 +1408,8 @@ declare module "ichor" {
     pauses?: boolean
     /** Those with a higher one are in front. */
     layer?: number
+    /** Whether it also shows in cutscenes. false by default. ui/captions.tsx takes the place of the lines that each game shows there. */
+    cutscenes?: boolean
   }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -1239,6 +1473,16 @@ declare module "ichor" {
     hold(key: Key, on?: boolean): void
     /** Presses a button of a screen, by its text. */
     click(button: string): void
+    /** Points at something with the mouse and clicks on it, in a view with a pointer. */
+    clickOn(what: Spot | ThingName | Vec3): void
+    /** Turns the wheel of the mouse. The camera comes nearer below 0 and goes away above it. */
+    turnWheel(by: number): void
+    /** Waits until the player stands where a click sent them. */
+    arrive(): void
+    /** Chooses what the player says in a dialogue, by its text. Lines before that go by. */
+    choose(text: string): void
+    /** Lets the cutscene that runs go on to its end. All other functions of a bot skip it. */
+    watch(): void
     /** Gives a slider, a switch, a choice, tabs or an input another value, by the `name` of the element. */
     set(name: string, value: number | boolean | string): void
     /** Drags what is in one slot to another one, by their `id`. */
