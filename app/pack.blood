@@ -141,7 +141,7 @@ priv fn tool(program: str, args: [str], folder: str) needs { std.sys.Process } f
     if folder != "" { c.cwd = folder.clone() }
     c.timeout_ns = PACK_NS
     try { let _ = std.sys.Process.run(c)? } catch {
-        std.sys.Nonzero { output } => fail Refused { why: "$program failed: ${output.stderr.trim()}" }
+        std.sys.Nonzero { output } => fail Refused { why: "$program failed: ${(if output.stderr.trim() == "" { output.stdout } else { output.stderr }).trim()}" }
         std.sys.IoError { kind: .NotFound, .. } => fail Refused { why: "$program is not installed here" }
         _ => ?
     }
@@ -336,9 +336,10 @@ priv fn pack_game(args: [str]) -> str needs { std.os.Libc, ichor.gpu.Gpu, ichor.
     let zip = "$made${if system == "mac" { "" } else { " ($system)" }}.zip"
     if std.sys.Fs.exists(zip)? { std.sys.Fs.remove(zip)? }
     let name = std.path.file_name(made) ?? ""
+    let around = std.path.parent(made) ?? out
     if own_system() == "mac" { tool("ditto", ["-c", "-k", "--norsrc", "--keepParent", made.clone(), zip.clone()], "")? }
-    else if own_system() == "windows" { tool("tar", ["-a", "-c", "-f", zip.clone(), name.clone()], out)? }
-    else { tool("zip", ["-q", "-r", "-X", zip.clone(), name.clone()], out)? }
+    else if own_system() == "windows" { tool("tar", ["-a", "-c", "-f", zip.clone(), name.clone()], around)? }
+    else { tool("zip", ["-q", "-r", "-X", zip.clone(), name.clone()], around)? }
 
     let j = std.json.Writer.new()
     j.begin_object()
