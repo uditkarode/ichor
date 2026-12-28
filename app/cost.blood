@@ -14,7 +14,7 @@ fn Session.cost(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.
     }
     let plays = s.plays.len() > 0
     if plays { let _ = s.ask_play("engine_costs", "begin")? }
-    let physics: f64 = if plays { s.plays[0].stage.physics_ns.to_f64() / 1000000.0 } else { 0.0 }
+    let (physics, kernels): (u64, u64) = if plays { (s.plays[0].stage.physics_ns, s.plays[0].game.kernels_ns) } else { (0, 0) }
     let (world, people, screens, sound, drawing, card, worst): (f64, f64, f64, f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
     for _ in 0..n {
         let began = std.perf.now_ns()
@@ -41,9 +41,11 @@ fn Session.cost(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.
     j.field_f64("all", told((world + people + screens + sound + drawing) / count))
     j.field_f64("worst", told(worst))
     if plays {
-        let took = s.plays[0].stage.physics_ns.to_f64() / 1000000.0 - physics
-        j.field_f64("rules", told((world - took) / count))
-        j.field_f64("physics", told(took / count))
+        let moved = (s.plays[0].stage.physics_ns - physics).to_f64() / 1000000.0
+        let reckoned = (s.plays[0].game.kernels_ns - kernels).to_f64() / 1000000.0
+        j.field_f64("rules", told((world - moved - reckoned) / count))
+        if reckoned > 0.0 { j.field_f64("kernels", told(reckoned / count)) }
+        j.field_f64("physics", told(moved / count))
         j.field_f64("screens", told(screens / count))
     } else { j.field_f64("physics", told(world / count)) }
     j.field_f64("people", told(people / count))
