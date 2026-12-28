@@ -37,7 +37,7 @@ export class Copies extends Held {
 }
 export const NO_COPIES = new Copies(0, new ArrayBuffer(12))
 
-/** A call that ended in the middle. All is as it was before it. */
+/** A call that ended in the middle. All is as it was before it. When a call ends the same way in many ticks, it tells of the first. */
 export class KernelStopped extends Refusal {
   readonly tick: number
   readonly replay: string
@@ -216,8 +216,8 @@ class Reader {
 /** The world that runs, for its random numbers and its tick. */
 export interface Dice { s: { dice: number; tick: number }; random(): number }
 let world: Dice | null = null
-/** What the engine wrote down of failed calls, so that a rule that fails in every tick writes one file. */
-const kept = new Map<string, string>()
+/** The files with failed calls and their ticks, so that a rule that fails in every tick writes one file. */
+const kept = new Map<string, { tick: number; replay: string }>()
 export function useWorld(w: Dice): void { world = w; kept.clear() }
 
 /** What the kernels take, for a call from a file: a call fits only when it is the same. */
@@ -262,10 +262,13 @@ function call(name: string, states: readonly State[], given: Record<string, unkn
   if (typeof back === "string") {
     if (world) world.s.dice = dice
     const { why, at } = JSON.parse(back) as { why: string; at: string }
-    const tick = world?.s.tick ?? 0
     const same = `${name} ${at} ${why}`
-    if (!kept.has(same)) kept.set(same, host.keepCall(`${name}-${tick}`, { kernel: name, takes: takesOf(k), why, at }, parts))
-    throw new KernelStopped(why, at, tick, kept.get(same)!)
+    let first = kept.get(same)
+    if (!first) {
+      const tick = world?.s.tick ?? 0
+      kept.set(same, (first = { tick, replay: host.keepCall(`${name}-${tick}`, { kernel: name, takes: takesOf(k), why, at }, parts) }))
+    }
+    throw new KernelStopped(why, at, first.tick, first.replay)
   }
   const from = new Reader(back)
   let changed = 0
@@ -286,7 +289,7 @@ export const files: Record<string, object> = {}
 export function openKernels(given: { name: string; text: string }[]): Written & { module: string } {
   const w = readKernels(given)
   for (const f of w.files) files[f.name] = faceOf(f)
-  return { ...w, module: `import { files } from 'runtime/kernels.js'\n${w.files.map(f => `export const ${f.name} = files.${f.name}\n`).join("")}` }
+  return { ...w, module: `import * as kernels from 'runtime/kernels.js'\n${w.files.map(f => `export const ${f.name} = kernels.files.${f.name}\n`).join("")}` }
 }
 function faceOf(f: KernelFile): object {
   const face: Record<string, unknown> = {}

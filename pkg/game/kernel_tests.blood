@@ -128,6 +128,21 @@ test "a kernel that stops tells its line, the line of the rule, and a file that 
     }
 }
 
+test "a kernel that stops in every tick tells of the first time" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = moths([("kernels/moths.rs", "let mut stirred = 0.0;", "let mut stirred = 0.0; assert!(dt < 0.0, \"dt is {dt}\");")])?
+        let l = live(folders)?
+        defer l.game.close()
+        let _ = l.ask("engine_begin", "{\"seed\":7}")?
+        let first = l.ask("engine_tick", TICK)?
+        assert first.contains("\"why\":\"dt is 0.0166\"") && first.contains("\"tick\":1,\"replay\":\"out/try/moths.step-1.case\"")
+        l.ticks(3)?
+        assert l.ask("engine_tick", TICK)? == first
+        assert std.sys.Fs.list(folders.out("try"))?.len() == 1
+        std.sys.Fs.remove_tree(folders.game)?
+    }
+}
+
 test "a kernel that never ends stops at the same step each time, and changes nothing" {
     provide { std.sys.Host, ichor.script.Js } {
         let endless = ("kernels/moths.rs", "    Step {", "    while stirred >= 0.0 { stirred += dt; }\n    Step {")

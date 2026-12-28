@@ -269,6 +269,8 @@ function read(name: string, text: string): Source {
     else if (word === "type" && is(i + 2, "=")) out.aliases.set(item.name, type(i + 3)[0])
     else if (word === "const" && /^\d[\d_]*(?:usize)?$/.test(t[end - 1]?.text ?? "") && is(end - 2, "=")) out.numbers.set(item.name, Number(t[end - 1]!.text.replace(/_|usize/g, "")))
     else if (word === "mod" && body < 0) throw no(i, "the files of kernels/ find each other without this line", { example: `use crate::${called}::*;` })
+    // It belongs to #[kernel], also in a file that uses nothing else of it.
+    else if (word === "use" && is(i + 1, "ichor", ":", ":", "*")) out.edits.push({ from: t[begins]!.from, to: t[begins]!.from, text: "#[allow(unused_imports)] " })
     if (word === "static" || word === "thread_local") {
       const keeps = t.slice(i, close).find(x => x.kind === "word" && KEEPS.test(x.text))
       if (word === "thread_local" || keeps || is(i + 1, "mut")) throw no(i, "a kernel keeps nothing between two calls. What has to last goes into a #[state] struct", { example: STATE_EXAMPLE })
@@ -417,7 +419,7 @@ function inTypeScript(t: Type, file: string): string {
     case "struct": case "names": return `${file}.${t.name}`
   }
 }
-const comment = (about: string, before: string): string => (about ? `${before}/** ${about.replace(/\*\//g, "* /").split("\n").join(`\n${before} * `)} */\n` : "")
+const comment = (about: string, before: string): string => (about ? `${before}/**${about.replace(/\*\//g, "* /").split("\n").map(l => ` ${l}`.trimEnd()).join(`\n${before} *`)} */\n` : "")
 const quoted = (name: string): string => (name === "new" || name === "constructor" ? `"${name}"` : name)
 
 /** Structs and enums that a type is made of, with those inside. */

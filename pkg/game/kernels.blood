@@ -6,15 +6,15 @@ namespace ichor.game
 /// What the scripts made of the Rust files.
 @derive(std.Json) priv struct Written { rust: Vec<RustFile>, types: str, module: str, names: Vec<str> }
 
-priv const TARGET: str = "wasm32-unknown-unknown"
-/// What all Rust code is compiled with. An overflow stops a kernel, and all that the compiler warns of is a mistake.
-priv const RUST: [str; 10] = ["--edition=2024", "--target=wasm32-unknown-unknown", "--error-format=json", "-Copt-level=3", "-Ccodegen-units=1", "-Cpanic=abort", "-Coverflow-checks=on", "-Cdebuginfo=line-tables-only", "-Dwarnings", "--crate-type"]
+/// What all Rust code is compiled with. An overflow stops a kernel, and all that the compiler warns of is a mistake. A sine of a
+/// known number is worked out in the kernel, since the compiler would do it with the maths of the system that it runs on.
+priv const RUST: [str; 11] = ["--edition=2024", "--target=wasm32-unknown-unknown", "--error-format=json", "-Copt-level=3", "-Ccodegen-units=1", "-Cpanic=abort", "-Coverflow-checks=on", "-Cdebuginfo=line-tables-only", "-Dwarnings", "-Cllvm-args=-disable-fp-call-folding", "--crate-type"]
 /// What only clippy finds.
 priv const CLIPPY: [str; 3] = ["-Aclippy::all", "-Dclippy::correctness", "-Dclippy::suspicious"]
 /// A kernel has 64 MB of memory. pkg/script/kernels.c puts back what is between the first two names before each call.
 priv const LINK: [str; 5] = ["-Clink-arg=--export=__global_base", "-Clink-arg=--export=__heap_base", "-Clink-arg=--export=__stack_pointer", "-Clink-arg=--initial-memory=67108864", "-Clink-arg=--max-memory=67108864"]
-/// The first version of Rust that has all that script/kernels/ichor.rs uses, as in 1.85.
-priv const OLDEST: u64 = 85
+/// The first version of Rust that knows all of these, as in 1.91.
+priv const OLDEST: u64 = 91
 priv const RUSTC_NS: u64 = 120_000_000_000
 priv const INSTALL: str = "This game has kernels, which need the Rust compiler. Install it with https://rustup.rs, and then run: rustup target add wasm32-unknown-unknown"
 
