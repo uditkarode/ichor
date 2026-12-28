@@ -160,7 +160,10 @@ priv fn use_texture(mut s: Scene, g: GFile, dir: str, r: Option<GTextureRef>, sr
     let source = texture.source
     if texture.extensions is .Some(e) { if e.dds is .Some(d) { source = .Some(d.source) } }
     let .Some(image) = source else { return NO_TEXTURE }
-    if g.images[image].uri.ends_with(".dds") { s.add_texture(std.path.join(dir, g.images[image].uri), srgb) } else { NO_TEXTURE }
+    let uri = g.images[image].uri
+    // Pictures inside of the file itself are not read.
+    if uri.len() == 0 || uri.starts_with("data:") { return NO_TEXTURE }
+    s.add_texture(std.path.join(dir, uri.replace("%20", " ")), srgb)
 }
 
 priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
