@@ -754,7 +754,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   }
   const look = place.look
   return {
-    base: { ...(land ? { land: land.made } : {}), clear: scene.file === null ? clearings() : [], scene: scene.file, look: typeof look === "string" ? { from: look } : look ?? {}, start: start.at, cuts, boxes, lamps, doorways: doors.map(d => ({ at: [d.at[0], d.at[1] + d.high / 2, d.at[2]], half: [d.wide / 2, d.high / 2, d.deep / 2], turn: d.heading })) },
+    base: { ...(land ? { land: land.made } : {}), clear: scene.file === null ? clearings() : [], spots: Object.values(spots).flat(), scene: scene.file, look: typeof look === "string" ? { from: look } : look ?? {}, start: start.at, cuts, boxes, lamps, doorways: doors.map(d => ({ at: [d.at[0], d.at[1] + d.high / 2, d.at[2]], half: [d.wide / 2, d.high / 2, d.deep / 2], turn: d.heading })) },
     areas, doors, windows, surfaces, spots, start, refused,
   }
 }

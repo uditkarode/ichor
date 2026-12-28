@@ -1,7 +1,7 @@
 /// Where people can walk: a grid over the ground around a start, made from a scene's triangles.
 ///
 /// Every triangle marks the voxels that it passes through. A floor is a flat voxel with head room above it, and the
-/// walkable floors are those that small steps reach from the start.
+/// walkable floors are those that small steps reach from the start or from one of the spots of a place.
 namespace ichor.crowd
 
 /// Meters of a cell, and how many there are on each side. A land has as many as it needs. Where these would be more than the
@@ -31,10 +31,14 @@ priv const NO_FLOOR: u16 = 0xffff
 priv const BODY: f32 = 0.24
 /// Meters before and behind the wall of a doorway up to which it does.
 priv const DOORSTEP: f32 = 0.5
+/// Meters that a cell reaches into those beside it, so that a wall exactly between two cells is in one of them.
+priv const SEAM: f32 = 0.0005
 /// Cells of a floor that is large enough to be the ground.
 priv const PIECE: u64 = 2000
 /// Cells of the smallest room that someone can stand in.
 priv const CLOSET: u64 = 24
+/// Cells around a spot in which its floor is looked for when something stands on it.
+priv const AROUND_SPOT: i32 = 6
 
 priv const SIDEWALK: u8 = 1
 priv const ROAD: u8 = 2
@@ -61,6 +65,9 @@ pub struct Ground {
     doorway: Vec<bool>
     tight: Vec<u16>
     kind: Vec<u8>
+    /// The number of the piece of ground that each cell belongs to, without any `Closed`. No way leads from one to another, 1 is
+    /// that of the start, and 0 is no ground.
+    piece: Vec<u16>
     /// Cells on the sidewalk to stop at, where others still get past.
     spots: Vec<u32>
 }
@@ -110,7 +117,7 @@ priv fn is_clear(words: [u64], column: u64, from_: i32, to: i32) -> bool {
 
 /// The range of heights of the part of a triangle that is within a cell, or nothing where none is.
 priv fn within_cell(grid: Grid, corners: [math.Vec3; 3], x: f32, z: f32) -> Option<(f32, f32)> {
-    let half = grid.cell * 0.5
+    let half = grid.cell * 0.5 + SEAM
     // A side of the cell adds one corner at most.
     let piece: [math.Vec3; 8] = [math.Vec3.ZERO; 8]
     let count: u64 = 3
@@ -146,7 +153,7 @@ priv fn within_cell(grid: Grid, corners: [math.Vec3; 3], x: f32, z: f32) -> Opti
 /// The range of heights that a triangle has over a cell, or nothing where it misses the cell. `n` is its normal, not
 /// normalized.
 priv fn heights_over(grid: Grid, a: math.Vec3, b: math.Vec3, c: math.Vec3, n: math.Vec3, x: f32, z: f32) -> Option<(f32, f32)> {
-    let half = grid.cell * 0.5
+    let half = grid.cell * 0.5 + SEAM
     let ps: [math.Vec3; 3] = [a, b, c]
     for i in 0..3 {
         let p = ps[i]
@@ -409,9 +416,54 @@ priv fn in_doorways(s: ichor.scene.Scene, v: Voxels) -> Vec<bool> {
     out
 }
 
-/// Marks the cells where a body of 0.3 meters fits and that belong together with the ones at the start. Beside something higher
-/// than a step it does not fit, so nobody goes up the side of a car whose front begins low.
-priv fn connected(grid: Grid, start: (i32, i32), floor: [u16], doorway: [bool], least: u64) -> Vec<bool> {
+/// Adds the floors around places that small steps from the start do not lead to, such as the ground around a closed house. Each
+/// of `spots` is on its floor. Pieces of less than `least` cells are left out.
+priv fn reach_more(v: Voxels, mut floor: Vec<u16>, spots: [math.Vec3], least: u64) {
+    let grid = v.grid
+    for p in spots {
+        let (mx, mz) = (cell_along(grid, p.x, v.x), cell_along(grid, p.z, v.z))
+        let done = false
+        for r in 0i32..AROUND_SPOT { for dz in -r..=r { for dx in -r..=r {
+            if done || std.num.max(dx.abs(), dz.abs()) != r || !inside(grid, mx + dx, mz + dz) { continue }
+            let column = index(grid, mx + dx, mz + dz)
+            if floor[column] != NO_FLOOR {
+                done = true
+                continue
+            }
+            let layer = std.f32.floor((p.y - v.base(column)) / LAYER).to_i32()
+            if layer < 0 || layer >= LAYERS { continue }
+            let f = floor_near(v, column, layer)
+            if f == NO_FLOOR { continue }
+            let cells = spread(v, mut floor, mx + dx, mz + dz, f)
+            done = cells.len() >= least
+            if !done { for i in cells { floor[i.to_u64()] = NO_FLOOR } }
+        } } }
+    }
+}
+
+/// The cells where a body fits that belong together with one of them. They get marked as `seen`.
+priv fn piece_of(grid: Grid, fits: [bool], mut seen: Vec<bool>, first: u64) -> Vec<u32> {
+    let piece: Vec<u32> = [first.to_u32()]
+    seen[first] = true
+    let next: u64 = 0
+    while next < piece.len() {
+        let at = piece[next].to_u64()
+        next += 1
+        for k in 0..4 {
+            let j = index(grid, (at % grid.side).to_i32() + AROUND[k].0, (at / grid.side).to_i32() + AROUND[k].1)
+            if !fits[j] || seen[j] { continue }
+            seen[j] = true
+            piece.push(j.to_u32())
+        }
+    }
+    piece
+}
+
+/// Numbers the pieces of ground where a body of 0.3 meters fits: 1 for the one at the start, and others for those at `spots`
+/// that no way leads to from there. The rest is 0. Beside something higher than a step a body does not fit, so nobody goes up the
+/// side of a car whose front begins low.
+priv fn pieces(v: Voxels, floor: [u16], doorway: [bool], spots: [math.Vec3], least: u64) -> Vec<u16> {
+    let grid = v.grid
     let fits: Vec<bool> = std.Vec.filled(floor.len(), false)
     let last = grid.side.to_i32() - 1
     // Two stairs that run across the grid can be between a cell and the one at its corner.
@@ -426,7 +478,7 @@ priv fn connected(grid: Grid, start: (i32, i32), floor: [u16], doorway: [bool], 
     // The start itself can be in a corner that leads nowhere, so small pieces do not count.
     let seen: Vec<bool> = std.Vec.filled(floor.len(), false)
     let best: Vec<u32> = []
-    let (mx, mz) = start
+    let (mx, mz) = v.start
     for r in 0i32..grid.side.to_i32() {
         for dz in -r..=r {
             let wide = if dz.abs() == r { 1 } else { std.num.max(r * 2, 1) }
@@ -436,26 +488,31 @@ priv fn connected(grid: Grid, start: (i32, i32), floor: [u16], doorway: [bool], 
                 let z = mz + dz
                 dx += wide
                 if !inside(grid, x, z) || !fits[index(grid, x, z)] || seen[index(grid, x, z)] { continue }
-                let piece: Vec<u32> = [index(grid, x, z).to_u32()]
-                seen[index(grid, x, z)] = true
-                let next: u64 = 0
-                while next < piece.len() {
-                    let at = piece[next].to_u64()
-                    next += 1
-                    for k in 0..4 {
-                        let j = index(grid, (at % grid.side).to_i32() + AROUND[k].0, (at / grid.side).to_i32() + AROUND[k].1)
-                        if !fits[j] || seen[j] { continue }
-                        seen[j] = true
-                        piece.push(j.to_u32())
-                    }
-                }
+                let piece = piece_of(grid, fits, mut seen, index(grid, x, z))
                 if piece.len() > best.len() { best = move piece }
             }
         }
         if best.len() >= least / 4 { break }
     }
-    let out: Vec<bool> = std.Vec.filled(floor.len(), false)
-    for i in best { out[i.to_u64()] = true }
+    let out: Vec<u16> = std.Vec.filled(floor.len(), 0u16)
+    for i in best { out[i.to_u64()] = 1 }
+    let count: u16 = 1
+    for p in spots {
+        let (px, pz) = (cell_along(grid, p.x, v.x), cell_along(grid, p.z, v.z))
+        let done = false
+        for r in 0i32..AROUND_SPOT { for dz in -r..=r { for dx in -r..=r {
+            if done || std.num.max(dx.abs(), dz.abs()) != r || !inside(grid, px + dx, pz + dz) { continue }
+            let at = index(grid, px + dx, pz + dz)
+            if !fits[at] || (v.base(at) + floor[at].to_f32() * LAYER - p.y).abs() > STEP.to_f32() * LAYER { continue }
+            if out[at] > 0 { done = true }
+            if seen[at] { continue }
+            let piece = piece_of(grid, fits, mut seen, at)
+            if piece.len() < least / 4 || count == 0xffff { continue }
+            count += 1
+            for i in piece { out[i.to_u64()] = count }
+            done = true
+        } } }
+    }
     out
 }
 
@@ -572,22 +629,25 @@ priv fn kinds(grid: Grid, floor: [u16], height: [f32], room: [u8]) -> Vec<u8> {
 }
 
 /// Finds the ground around `start`, which is anywhere above it.
-pub fn Ground.new(s: ichor.scene.Scene, start: math.Vec3) -> Ground { Ground.of_least(s, start, PIECE) }
+pub fn Ground.new(s: ichor.scene.Scene, start: math.Vec3) -> Ground { Ground.of_least(s, start, [], PIECE) }
 
-/// Finds the ground right below `start`, where someone stands: a small closed room counts as well.
-pub fn Ground.under(s: ichor.scene.Scene, start: math.Vec3) -> Ground { Ground.of_least(s, start, CLOSET) }
+/// Finds the ground right below `start`, where someone stands: a small closed room counts as well. The ground at `spots`, which
+/// are on the floor, is found too where no way leads to it.
+pub fn Ground.under(s: ichor.scene.Scene, start: math.Vec3, spots: [math.Vec3]) -> Ground { Ground.of_least(s, start, spots, CLOSET) }
 
-priv fn Ground.of_least(s: ichor.scene.Scene, start: math.Vec3, least: u64) -> Ground {
+priv fn Ground.of_least(s: ichor.scene.Scene, start: math.Vec3, more: [math.Vec3], least: u64) -> Ground {
     let v = voxels(s, start)
     let floor = reach(v, least)
+    reach_more(v, mut floor, more, least)
     let height = heights(v, floor)
     let doorway = in_doorways(s, v)
     let grid = v.grid
-    let room = rooms(grid, connected(grid, v.start, floor, doorway, least))
+    let piece = pieces(v, floor, doorway, more, least)
+    let room = rooms(grid, [n > 0 for n in piece])
     let kind = if s.land is .Some(_) { std.Vec.filled(floor.len(), SIDEWALK) } else { kinds(grid, floor, height, room) }
     let spots: Vec<u32> = []
     for i in 0..room.len() {
-        if room[i] < 2 || kind[i] != SIDEWALK { continue }
+        if room[i] < 2 || kind[i] != SIDEWALK || piece[i] != 1 { continue }
         let wide = false
         for k in 0..4 {
             let x = (i % grid.side).to_i32() + AROUND[k].0 * 3
@@ -596,8 +656,8 @@ priv fn Ground.of_least(s: ichor.scene.Scene, start: math.Vec3, least: u64) -> G
         }
         if wide { spots.push(i.to_u32()) }
     }
-    if spots.len() < 100 { for i in 0..room.len() { if room[i] > 0 { spots.push(i.to_u32()) } } }
-    Ground { grid, x: v.x, z: v.z, height, free_room: room.clone(), blocks: std.Vec.filled(room.len(), 0u16), doorway, tight: std.Vec.filled(room.len(), 0u16), room, kind, spots }
+    if spots.len() < 100 { for i in 0..room.len() { if room[i] > 0 && piece[i] == 1 { spots.push(i.to_u32()) } } }
+    Ground { grid, x: v.x, z: v.z, height, free_room: room.clone(), blocks: std.Vec.filled(room.len(), 0u16), doorway, tight: std.Vec.filled(room.len(), 0u16), room, kind, piece, spots }
 }
 
 /// The cell that a place is in. Places outside the grid take the nearest cell.
@@ -686,4 +746,23 @@ pub fn Ground.open_near(g: Ground, at: math.Vec3) -> u32 {
         }
     }
     own
+}
+
+/// The open cell nearest to where a way from the cell `from` ends. Beside a wall between two pieces of ground, that is the one on
+/// the side of `from`.
+fn Ground.goal_near(g: Ground, at: math.Vec3, from: u32) -> u32 {
+    let grid = g.grid
+    let best = g.open_near(at)
+    let own = g.cell(at.x, at.z)
+    let piece = g.piece[from.to_u64()]
+    if best == own || g.piece[best.to_u64()] == piece { return best }
+    let away: fn(Grid, u32, u32) -> i32 = { grid, a, b => std.num.max(((a.to_u64() % grid.side).to_i32() - (b.to_u64() % grid.side).to_i32()).abs(), ((a.to_u64() / grid.side).to_i32() - (b.to_u64() / grid.side).to_i32()).abs()) }
+    let x = (own.to_u64() % grid.side).to_i32()
+    let z = (own.to_u64() / grid.side).to_i32()
+    for r in 1i32..away(grid, own, best) + 4 { for dz in -r..=r { for dx in -r..=r {
+        if std.num.max(dx.abs(), dz.abs()) != r || !inside(grid, x + dx, z + dz) { continue }
+        let i = index(grid, x + dx, z + dz)
+        if g.room[i] > 0 && g.piece[i] == piece { return i.to_u32() }
+    } } }
+    best
 }

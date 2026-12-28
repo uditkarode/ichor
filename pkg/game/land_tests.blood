@@ -80,3 +80,19 @@ test "a place without words about its ground has level grass, trees around it an
         assert s.unseen.len() > 4
     }
 }
+
+test "people can walk in areas that no way leads to from the start" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let house = "import { place, room } from \"ichor\"\nexport default place({ areas: { hall: room(\"6x5 m\", {}), shed: room(\"4x3 m\", { west_of: \"hall\", door_to: \"ground\" }) }, things: {}, start: \"hall.middle\" })\n"
+        let folders = write_game([("game.ts", GAME), ("places/yard.ts", house)])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        let g = Game.open(folders, LIBRARY, .None)?
+        defer g.close()
+        let set = g.set("yard", LIBRARY)?
+        let ground = set.stage.ground
+        let (hall, shed, outside, far) = (math.Vec3.ZERO, math.Vec3.new(-5.1, 0.0, 0.0), math.Vec3.new(-5.1, 0.0, 9.0), math.Vec3.new(12.0, 0.0, 9.0))
+        for p in [hall, shed, outside, far] { assert ground.is_open(p.x, p.z) }
+        assert ground.way(outside, far).len() > 1 && ground.way(shed, far).len() > 1
+        assert ground.way(hall, shed).len() == 0 && ground.way(hall, far).len() == 0
+    }
+}

@@ -141,7 +141,9 @@ priv const TURN: u64 = 500
 /// The corners of the way from one place to the open ground nearest to another, or none when there is no way.
 pub fn Ground.way(g: Ground, from: math.Vec3, to: math.Vec3) -> Vec<math.Vec3> {
     let a = g.open_near(from)
-    let b = g.open_near(to)
+    let b = g.goal_near(to, a)
+    let (one, other) = (g.piece[a.to_u64()], g.piece[b.to_u64()])
+    if one > 0 && other > 0 && one != other { return [] }
     let s = Search.new(g.grid)
     s.begin(g.grid, a, b)
     // A search from the other end runs out of ground soon when the goal is in a closed room, however large the rest is.

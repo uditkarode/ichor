@@ -23,6 +23,8 @@ export interface Base {
   land?: LandMade
   /** Boxes on open ground in which no plant stands: five numbers for each, which are x, z, half its size along each side and how it is turned. */
   clear: number[]
+  /** The spots of all areas, three numbers for each. The walkable ground is found from these too, so that people can walk where no way leads from the start. */
+  spots: number[]
 }
 
 /** The land of a place, as pkg/scene/land.blood reads it. */

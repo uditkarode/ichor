@@ -3,7 +3,9 @@
 namespace ichor.game
 
 /// What the scripts hand over about the scene of a place: see script/runtime/handover.ts.
-@derive(std.Json) pub struct Base { pub scene: Option<str>, pub start: Vec<f64>, pub cuts: Vec<Piece>, pub doorways: Vec<Piece>, pub boxes: Vec<Slab>, pub lamps: Vec<Lamp>, pub materials: Vec<Surface> = [], pub land: Option<ichor.scene.LandDef> = .None, pub clear: Vec<f64> = [] }
+@derive(std.Json) pub struct Base { pub scene: Option<str>, pub start: Vec<f64>, pub cuts: Vec<Piece>, pub doorways: Vec<Piece>, pub boxes: Vec<Slab>, pub lamps: Vec<Lamp>, pub materials: Vec<Surface> = [], pub land: Option<ichor.scene.LandDef> = .None, pub clear: Vec<f64> = [], pub spots: Vec<f64> = [] }
+/// The spots of all areas of a place.
+pub fn Base.stands(b: Base) -> Vec<math.Vec3> { [vec(b.spots, k * 3) for k in 0..b.spots.len() / 3] }
 @derive(std.Json) pub struct Piece { pub at: Vec<f64>, pub half: Vec<f64>, pub turn: f64 }
 /// `thin` boxes are only seen, as skirting boards are.
 @derive(std.Json) pub struct Slab { pub block: Piece, pub material: str, pub thin: bool = false }
@@ -174,10 +176,11 @@ pub fn Stage.clear(mut st: Stage, mut m: ichor.motion.Motion) fails { ichor.moti
     }
 }
 
-pub fn Stage.new(s: ichor.scene.Scene, start: math.Vec3, library: str, scripts: str) -> Stage {
+/// Makes a stage on a scene. People can walk around `start` and around each of `spots`.
+pub fn Stage.new(s: ichor.scene.Scene, start: math.Vec3, spots: [math.Vec3], library: str, scripts: str) -> Stage {
     let sky = ichor.light.Sky {}
     for x in s.settings { sky.put(x.0, x.1) }
-    let ground = ichor.crowd.Ground.under(s, start.add(math.Vec3.new(0.0, 1.6, 0.0)))
+    let ground = ichor.crowd.Ground.under(s, start.add(math.Vec3.new(0.0, 1.6, 0.0)), spots)
     // Someone in a game crosses a road where that is the shortest way.
     ground.road = 1.0
     Stage { fov_y: s.view.fov_y, sky, light: ichor.light.Light.outside(sky), ground, pawn: ichor.motion.Pawn.new(start), library: library.clone(), scripts: scripts.clone() }

@@ -123,7 +123,7 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
     let s = ichor.game.scene_of(base, folders)?
     let chairs = ichor.people.find_seats(s)
     let motion = ichor.motion.Motion.new(s, [], ichor.game.kinds_of(s), [])?
-    let stage = ichor.game.Stage.new(s, s.view.eye.sub(math.Vec3.new(0.0, 1.6, 0.0)), library, folders.out("js"))
+    let stage = ichor.game.Stage.new(s, s.view.eye.sub(math.Vec3.new(0.0, 1.6, 0.0)), base.stands(), library, folders.out("js"))
     stage.pictures = std.json.encode(ichor.game.pictures_of(folders)?)
     stage.keeps = folders.clone()
     stage.letters = ichor.game.letters_of(folders)
