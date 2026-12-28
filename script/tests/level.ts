@@ -439,8 +439,13 @@ test("a land has an area for each feature", () => {
   holds(isIn(l, [-20, -3, -30], "trail") && !isIn(l, [-20, -3, -20], "trail"), "a path is as wide as it is")
   holds(isIn(l, [55, 5.5, 50], "ground") && areaOf(l, [-20, -2, -30]) === "trail", "all of it is ground")
   const made = l.base.land!
-  holds(made.shapes.map(s => s.is).join() === "lake,level,level" && made.plants.length === 2 && made.clear.length === 15, "what the engine gets")
+  holds(made.shapes.map(s => s.is).join() === "lake,level,level" && made.plants.length === 2 && l.base.clear.length === 15, "what the engine gets")
   holds(names({ land: LAND }, scenes).areas["trail"]!.includes("end"), "names of spots")
+})
+test("nothing grows in the rooms of a place without a land", () => {
+  const l = base({ areas: { hall: room("6x5 m", {}) }, things: {}, start: "hall.middle" }, scenes, [], slope)
+  const [x, z, wide, deep] = l.base.clear
+  holds(l.base.clear.length === 10 && x === l.areas["hall"]!.axes.x && z === l.areas["hall"]!.axes.z && wide! > 3 && deep! > 2.5, "the room keeps plants out")
 })
 test("what a land refuses", () => {
   const why = (land: Partial<LandFacts>): string => base({ land: { ...LAND, ...land }, things: {}, start: "ground.middle" }, scenes, [], slope).refused.map(r => `${r.why} ${JSON.stringify(r.more)}`).join("; ")

@@ -21,6 +21,8 @@ export interface Base {
   materials?: MaterialMade[]
   /** The open ground that the place declares. */
   land?: LandMade
+  /** Boxes on open ground in which no plant stands: five numbers for each, which are x, z, half its size along each side and how it is turned. */
+  clear: number[]
 }
 
 /** The land of a place, as pkg/scene/land.blood reads it. */
@@ -34,7 +36,6 @@ export interface LandMade {
   shapes: LandShapeMade[]
   heights: number[]
   plants: PlantsMade[]
-  clear: number[]
 }
 export interface LandShapeMade { name: string; is: string; line: number[]; wide: number; high: number; soft: number; height: number | null; of: string; side: number }
 export interface PlantsMade { kind: string; on: string[]; from_to: number[]; every: number; least: number; most: number; away: { of: string; meters: number }[]; groups: number; color: string | null }

@@ -191,7 +191,7 @@ export function layLand(land: LandFacts, ask: AskLand): LandLaid {
       heights.push(Math.round(y * 1000) / 1000)
     }
   }
-  const made: LandMade = { size, ground: (GROUNDS as readonly string[]).includes(ground) ? ground : "grass", rough: land.rough ?? 0, seed: land.seed ?? 1, beyond: (BEYOND as readonly string[]).includes(beyond) ? beyond : "hills", snow: land.snow ?? null, shapes, heights, plants, clear: [] }
+  const made: LandMade = { size, ground: (GROUNDS as readonly string[]).includes(ground) ? ground : "grass", rough: land.rough ?? 0, seed: land.seed ?? 1, beyond: (BEYOND as readonly string[]).includes(beyond) ? beyond : "hills", snow: land.snow ?? null, shapes, heights, plants }
   ask.begin(made)
 
   const height = (x: number, z: number): number => ask.at(x, z).y
