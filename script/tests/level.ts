@@ -55,7 +55,7 @@ const box = (w: number, h: number, d: number, more: Partial<KindFacts> = {}): Ki
 const man: KindFacts = { person: true, model: "", body: "still", use: false }
 const KINDS: Record<string, KindFacts> = {
   safe: box(0.6, 0.9, 0.6, { use: true }), desk: box(1.4, 0.75, 0.7, { use: true }), chair: box(0.45, 0.9, 0.45), shelf: box(1, 2, 0.35), crate: box(0.5, 0.5, 0.5), wide: box(2.6, 1, 0.5),
-  lamp: box(0.2, 0.4, 0.2), key: box(0.08, 0.02, 0.04, { use: true, body: "loose" }), book: box(0.3, 0.04, 0.22, { body: "loose" }), rug: box(2, 0.01, 1.4, { body: "thin" }), painting: box(0.8, 0.6, 0.04),
+  lamp: box(0.2, 0.4, 0.2), key: box(0.08, 0.02, 0.04, { use: true, body: "loose" }), book: box(0.3, 0.04, 0.22, { body: "loose" }), rug: box(2, 0.01, 1.4, { body: "thin" }), bed: box(2, 0.5, 1), painting: box(0.8, 0.6, 0.04),
   door: box(0.88, 2.05, 0.05, { use: true, hinge: "left" }), gate: box(1.6, 2.05, 0.05), tower: box(0.6, 3.4, 0.6), model: { person: false, model: "statue", body: "still", use: false },
   open_safe: box(0.62, 0.8, 0.56, { use: true, top: 0.4 }), safe_door: box(0.6, 0.78, 0.07, { hinge: "right" }), guard: man, guest: man,
 }
@@ -365,6 +365,13 @@ test("questions", () => {
   holds(!(fits instanceof Refusal) && fits.area === "office" && !after.overlaps({ ...fits.block, half: [0.24, 0.2, 0.24] }).length, "one more crate fits")
   holds(big instanceof Refusal, "something of 9 m does not"); holds(!(on instanceof Refusal) && on.on === "desk", "one more lamp stands beside the others")
   try { q.at("sofa"); say("a sofa is not refused") } catch (e) { holds(e instanceof Refusal && (e.more.valid ?? []).length > 0, "what there is instead of a sofa") }
+})
+test("what hangs over deep furniture is used from its own room", () => {
+  const over = { against: "south", shift: 2 }
+  const m = sound(make({ base: "hall", areas: { office: room("7x3 m", { north_of: "hall", door_to: "hall" }) }, things: { bed: put("bed", { in: "office", ...over }), picture: put("painting", { in: "office", ...over, height: 1.6 }) }, start: "yard.middle" }))
+  const all = Object.values(m.filled.things), order = all.map(p => p.name), after = engine(m.level.base, WALLS, all.map(p => p.block))
+  const before = questions(m.level, { things: () => m.filled.things, spots: () => m.filled.spots, kinds: () => KINDS, number: n => order.indexOf(n) }, after).before("picture")
+  holds(before !== null && areaOf(m.level, before) === "office", `the picture is used from ${before && areaOf(m.level, before)}`)
 })
 test("put while a place runs", () => {
   const kind = (more: object): KindDef => ({ model: { box: [0.5, 0.5, 0.5] }, ...more }) as unknown as KindDef
