@@ -492,6 +492,9 @@ def other_houses(b):
         b.box("shopglass", shop, (x0, x1), (4.1, 6.3), (-0.2, -0.18), skip="aAhHo")
         for q0, q1 in ((x0, x0 + 0.07), ((x0 + x1) / 2 - 0.05, (x0 + x1) / 2 + 0.05), (x1 - 0.07, x1)):
             b.box("sash", shop, (q0, q1), (4.1, 6.3), (-0.18, -0.14), skip="ohH")
+    # What shows through that gap and past the pharmacy from the street: the far side of the square. It ends where the panes of the
+    # shop at the corner look past it at the sunny front.
+    plain_house(b, right(-17.0, 24.0), 92.0, 5, rng)
     # Where the street ends, a square and houses across it.
     end_house(b, rng)
     one, f = Bag(), Frame((-3.5, 0, -182.0), (0.42, 0, -0.9075), (-0.9075, 0, -0.42))
@@ -527,7 +530,7 @@ def ground(b):
     b.box("slabs_far", f, (-50.0, -6.0), (-0.1, 0.0), (CURB, 8.0), skip="aAhoO")
     b.box("slabs_far", f, (-50, 170), (-0.1, 0.0), (STREET - 1.2, STREET + 2.6), skip="aAhoO")
     # The square that the panes across the street mirror.
-    b.box("slabs_far", f, (-190, 60), (-0.15, -0.05), (7.9, 260.0), skip="aAhoO")
+    b.box("slabs_far", f, (-190, 110), (-0.15, -0.05), (7.9, 260.0), skip="aAhoO")
     b.box("road", f, (17, 35.5), (ROAD - 0.1, ROAD - 0.001), (STREET - 60, STREET + 2.7), skip="aAhoO")
     b.box("slabs_far", f, (-16.5, -3), (ROAD - 0.1, ROAD), (STREET - 60, STREET - 1.1), skip="aAhoO")
     b.box("road", f, (-3, 15.5), (ROAD - 0.1, ROAD - 0.001), (STREET - 60, STREET + 2.7), skip="aAhoO")
