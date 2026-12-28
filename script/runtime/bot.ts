@@ -249,7 +249,10 @@ export class Bot {
       if (miss < least - 1e-6) { least = miss; best = a }
     }
     for (let i = 0; i < 180; i++) { const there = this.turnTo(headingTo(eyes, at), best); this.tick(); if (there) break }
+    const has = w.s.player.items.length
     this.tick({ throw: true })
+    // Until it has left the hand.
+    for (let i = 0; i < 40 && w.s.player.items.length === has && !this.over(); i++) this.tick()
   }
   press(key: string, seconds = 0.1): void {
     this.step = `press ${key}`

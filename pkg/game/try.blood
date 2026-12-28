@@ -61,8 +61,36 @@ pub fn Game.set(mut g: Game, place: str, library: str) -> Set needs { ichor.scri
     Set { stage: st, motion: m }
 }
 
-/// What to check: all, or one place, or the tests that have a word in their name.
-pub struct Aim { pub place: Option<str> = .None, pub tests: Option<str> = .None, pub seed: u64 = 1 }
+/// What to check: all, or one place, or the tests that have a word in their name. With `mark` it is the moment that someone
+/// marked while they played.
+pub struct Aim { pub place: Option<str> = .None, pub tests: Option<str> = .None, pub seed: u64 = 1, pub mark: Option<u64> = .None }
+
+/// The first line of the file of a mark. What was done at the keys follows, one line for each step.
+@derive(std.Json) pub struct Mark { pub place: str, pub how: str, pub brought: str, pub ticks: u64 }
+
+/// Reads the file of a mark: how the place began, and what was done since.
+pub fn read_mark(folders: Folders, n: u64) -> Option<(Mark, Vec<str>)> needs { std.sys.Fs } {
+    let .Some(text) = (try std.sys.Fs.read_text(folders.out("marks/$n.play"))).ok() else { return .None }
+    let lines = text.split("\n")
+    match (try std.json.decode<Mark>(lines[0])).ok() {
+        .Some(m) => .Some((m, [l.clone() for l in lines[1..]]))
+        .None => .None
+    }
+}
+
+/// The numbers of the marks that are there.
+priv fn marks_of(folders: Folders) -> Vec<u64> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = folders.out("marks")
+    if !std.sys.Fs.exists(folder)? { return [] }
+    let out: Vec<u64> = []
+    for e in std.sys.Fs.list(folder)? {
+        let name = e.name
+        let n = if name.ends_with(".play") { std.num.parse_u64(name[0..name.len() - 5]) ?? 0 } else { 0 }
+        if n > 0 { out.push(n) }
+    }
+    out.sort()
+    out
+}
 
 /// Writes the names of a game and checks its types with them. Returns the mistakes.
 pub fn Game.check_types(mut g: Game) -> str needs { std.sys.Fs, std.sys.Process } fails { Wrong, Broken, std.sys.IoError } {
@@ -103,14 +131,22 @@ priv fn Game.go_through(mut g: Game, library: str, aim: Aim) -> str needs { icho
     g.tell("engine_answer", "", library)?
 }
 
-/// Runs a piece of code against the first moment of a place, and returns what it returned as JSON. Nothing that it changes
-/// stays.
+/// Runs a piece of code against the first moment of a place or one that was marked, and returns what it returned as JSON.
+/// Nothing that it changes stays.
 pub fn trial(folders: Folders, library: str, aim: Aim, code: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
     let g = try { Game.open(folders, library, .Some(code.clone()))? } catch { Wrong { json } => return json, _ => ? }
     defer g.close()
     try {
         let mistakes = g.check_types()?
         if g.tell("engine_found", mistakes, library)? != "" { return g.tell("engine_answer", "", library)? }
+        if aim.mark is .Some(n) {
+            let .Some((m, lines)) = read_mark(folders, n) else { return "{\"ok\":false,\"failed\":[{\"why\":\"there is no mark $n\",\"valid\":${std.json.encode(marks_of(folders)?)}}]}" }
+            if m.brought != "" { let _ = g.tell("engine_bring", m.brought, library)? }
+            let set = g.set(g.place_named(.Some(m.place.clone()))?, library)?
+            let _ = g.call(mut set.stage, mut set.motion, "engine_begin", m.how)?
+            for l in lines { let _ = g.call(mut set.stage, mut set.motion, "engine_tick", l)? }
+            return g.call(mut set.stage, mut set.motion, "engine_run", "{\"marked\":true}")?
+        }
         let place = g.place_named(aim.place)?
         let set = g.set(place, library)?
         g.call(mut set.stage, mut set.motion, "engine_run", "{\"seed\":${aim.seed}}")?
@@ -129,6 +165,15 @@ pub fn brief(folders: Folders, library: str) -> str needs { ichor.script.Js, std
     j.begin_array()
     let lines = read(std.path.join(folders.game, "journal.md"))?.split("\n")
     for i in (if lines.len() > SHOWN_DONE { lines.len() - SHOWN_DONE } else { 0 })..lines.len() { if lines[i].trim() != "" { j.str(lines[i]) } }
+    j.end_array()
+    j.key("marks")
+    j.begin_array()
+    for n in marks_of(folders)? {
+        j.begin_object()
+        j.field_u64("mark", n)
+        try { j.field_raw("now", read(folders.out("marks/$n.json"))?)? } catch { std.json.Bad { .. } => {}, _ => ? }
+        j.end_object()
+    }
     j.end_array()
     j.end_object()
     try { g.tell("engine_brief", j.finish(), library)? } catch { Wrong { json } => json }

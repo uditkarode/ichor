@@ -48,6 +48,9 @@ pub fn Leg.heel(l: Leg, ball: math.Vec3, way: math.Vec3) -> math.Quat {
 priv const STAND_OFF: f32 = 0.07
 priv const WALK_OFF: f32 = 0.13
 priv const TURN_OFF: f32 = 0.42
+/// The same for someone who turns on the spot, and the farthest that a foot is put ahead of the turn.
+priv const SPIN_OFF: f32 = 0.24
+priv const AHEAD: f32 = 0.6
 priv const STEP_SECONDS: f32 = 0.3
 priv const STEP_HEIGHT: f32 = 0.05
 
@@ -70,26 +73,53 @@ priv const STEP_HEIGHT: f32 = 0.05
     /// Whether the foot is in the air, and whether it came down just now.
     up: bool = false
     pub landed: bool = false
+    /// Where the clip had the foot a moment ago.
+    was: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
 }
 
 pub fn Foot.steps(f: Foot) -> bool { f.step < 1.0 }
 
-/// How far a step lifts the foot.
-pub fn Foot.lift(f: Foot) -> f32 { if f.steps() { STEP_HEIGHT * std.f32.sin(std.f32.PI * f.step) } else { 0.0 } }
+/// How far a step lifts the foot. It begins and ends softly, since a straight knee bends far for a small lift.
+pub fn Foot.lift(f: Foot) -> f32 {
+    if !f.steps() { return 0.0 }
+    let s = std.f32.sin(std.f32.PI * f.step)
+    STEP_HEIGHT * s * s
+}
+
+/// Meters a second that the clip moves the foot with over the ground. It is asked once in each step of time.
+pub fn Foot.goes(mut f: Foot, ball: math.Vec3, dt: f32) -> f32 {
+    let far = math.Vec3.new(ball.x - f.was.x, 0.0, ball.z - f.was.z).length()
+    f.was = ball
+    if dt > 0.0 { far / dt } else { 0.0 }
+}
 
 /// Forgets where the foot stood.
-pub fn Foot.reset(mut f: Foot) { f = Foot { floor: f.floor, slope: f.slope } }
+pub fn Foot.reset(mut f: Foot) { f = Foot { floor: f.floor, slope: f.slope, was: f.was } }
 
-/// Moves on by `dt`. `ball` is where the clip has the ball of the foot in the world, `low` whether it touches the ground
+/// Lets a foot that carries no weight get back to where the clip has it.
+pub fn Foot.loosen(mut f: Foot, dt: f32) {
+    f.off = f.off.scale(1.0 - part(12.0, dt))
+    f.turned *= 1.0 - part(12.0, dt)
+    f.stays = false
+    f.step = 1.0
+    f.up = false
+    f.landed = false
+}
+
+/// Moves on by `dt`. `middle` is the place that the body turns around, `spin` how fast it does, in radians a second clockwise,
+/// and `heading` where the foot points to in the clip. `ball` is where the clip has the ball of the foot in the world, `low` whether it touches the ground
 /// there, and `free` whether the other foot carries weight, so that this one can step.
-pub fn Foot.go(mut f: Foot, ball: math.Vec3, heading: f32, low: bool, walks: bool, free: bool, dt: f32) {
+pub fn Foot.go(mut f: Foot, ball: math.Vec3, middle: math.Vec3, heading: f32, spin: f32, low: bool, walks: bool, free: bool, dt: f32) {
     f.landed = (low && f.up) || (f.steps() && f.step + dt / STEP_SECONDS >= 1.0)
     f.up = !low
     if f.steps() {
         f.step = std.f32.min(f.step + dt / STEP_SECONDS, 1.0)
-        let rest = 1.0 - soft(f.step)
-        f.off = f.from_.scale(rest)
-        f.turned = f.from_turned * rest
+        let done = soft(f.step)
+        // The foot comes down where the body will have turned to for the middle of its time on the ground.
+        let ahead = std.f32.clamp(spin * ((1.0 - f.step) * STEP_SECONDS + STEP_SECONDS * 0.6), -AHEAD, AHEAD)
+        let arm = math.Vec3.new(ball.x - middle.x, 0.0, ball.z - middle.z)
+        f.off = f.from_.lerp(math.Quat.from_rotation_y(-ahead).mul_vec3(arm).sub(arm), done)
+        f.turned = blend(f.from_turned, -ahead, done)
         f.stays = false
         return
     }
@@ -106,7 +136,7 @@ pub fn Foot.go(mut f: Foot, ball: math.Vec3, heading: f32, low: bool, walks: boo
     }
     f.off = math.Vec3.new(f.at.x - ball.x, 0.0, f.at.z - ball.z)
     f.turned = wrapped(heading - f.heading)
-    if f.off.length() > (if walks { WALK_OFF } else { STAND_OFF }) || f.turned.abs() > TURN_OFF {
+    if f.off.length() > (if walks { WALK_OFF } else { STAND_OFF }) || f.turned.abs() > (if spin.abs() > 0.5 { SPIN_OFF } else { TURN_OFF }) {
         if walks {
             f.stays = false
             f.off = f.off.scale(1.0 - part(10.0, dt))
@@ -170,15 +200,29 @@ test "a leg stretches smoothly" {
 
 test "a foot stays while the body moves on, and steps after someone who turned" {
     let f = Foot {}
-    f.go(math.Vec3.ZERO, 0.0, true, true, true, 0.016)
-    f.go(math.Vec3.new(0.05, 0.0, 0.0), 0.0, true, true, true, 0.016)
+    f.go(math.Vec3.ZERO, math.Vec3.ZERO, 0.0, 0.0, true, true, true, 0.016)
+    f.go(math.Vec3.new(0.05, 0.0, 0.0), math.Vec3.ZERO, 0.0, 0.0, true, true, true, 0.016)
     assert (f.off.x + 0.05).abs() < 1.0e-5
     let g = Foot {}
-    g.go(math.Vec3.ZERO, 0.0, true, false, true, 0.016)
-    g.go(math.Vec3.ZERO, 0.6, true, false, false, 0.016)
+    g.go(math.Vec3.ZERO, math.Vec3.ZERO, 0.0, 0.0, true, false, true, 0.016)
+    g.go(math.Vec3.ZERO, math.Vec3.ZERO, 0.6, 0.0, true, false, false, 0.016)
     assert !g.steps() && (g.turned - 0.6).abs() < 1.0e-5
-    g.go(math.Vec3.ZERO, 0.6, true, false, true, 0.016)
+    g.go(math.Vec3.ZERO, math.Vec3.ZERO, 0.6, 0.0, true, false, true, 0.016)
     assert g.steps()
-    for _ in 0..30 { g.go(math.Vec3.ZERO, 0.6, true, false, true, 0.016) }
+    for _ in 0..30 { g.go(math.Vec3.ZERO, math.Vec3.ZERO, 0.6, 0.0, true, false, true, 0.016) }
     assert !g.steps() && g.turned.abs() < 1.0e-5
+}
+
+test "a foot is put ahead of a turn that goes on" {
+    let f = Foot {}
+    let heading: f32 = 0.0
+    let ahead: f32 = 0.0
+    let ball = math.Vec3.new(0.1, 0.0, 0.0)
+    for _ in 0..60 {
+        heading += 2.0 / 60.0
+        f.go(math.Quat.from_rotation_y(-heading).mul_vec3(ball), math.Vec3.ZERO, heading, 2.0, true, false, true, 1.0 / 60.0)
+        ahead = std.f32.min(ahead, f.turned)
+        assert f.turned < 0.7
+    }
+    assert ahead < -0.2
 }

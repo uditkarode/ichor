@@ -1,0 +1,496 @@
+/// What people do beside standing, walking and sitting: they reach for things, throw them, wave and more. The time of a
+/// movement comes from whoever tells them to do it.
+namespace ichor.people
+
+@derive(Copy, Eq, Show) pub enum Deed { Reach, Take, Put, Give, Throw, Knock, Point, HandsUp, Startle, Nod, ShakeHead, Wave, Shrug, Clap, Cheer, Laugh, Think, Yawn, Cough, Stretch, Drink, Dance, Sit, Rise }
+
+/// All of them by their names in games.
+pub const DEEDS: [(str, Deed); 24] = [
+    ("reach", .Reach), ("take", .Take), ("put", .Put), ("give", .Give), ("throw", .Throw), ("knock", .Knock), ("point", .Point), ("hands_up", .HandsUp), ("startle", .Startle)
+    ("nod", .Nod), ("shake_head", .ShakeHead), ("wave", .Wave), ("shrug", .Shrug), ("clap", .Clap), ("cheer", .Cheer), ("laugh", .Laugh), ("think", .Think), ("yawn", .Yawn), ("cough", .Cough)
+    ("stretch", .Stretch), ("drink", .Drink), ("dance", .Dance), ("sit", .Sit), ("rise", .Rise)
+]
+
+pub fn Deed.named(name: str) -> Option<Deed> {
+    for d in DEEDS { if d.0 == name { return .Some(d.1) } }
+    .None
+}
+
+/// A movement that goes on.
+@derive(Copy) pub struct Act {
+    pub deed: Deed
+    /// Seconds since it began, how long it is, and after how many the hand is where it goes to.
+    pub since: f32
+    pub seconds: f32
+    pub touch: f32 = 0.0
+    /// The place in the world that it is about.
+    pub to: Option<math.Vec3> = .None
+    /// What they reach for.
+    pub load: Option<Load> = .None
+}
+
+/// Seconds that a movement takes to come in and to go out, and to give way to another one.
+priv const COMES: f32 = 0.25
+priv const GOES: f32 = 0.35
+priv const CHANGES: f32 = 0.3
+/// Seconds that a hand stays where it got to.
+priv const STAYS: f32 = 0.12
+/// Between these heights above the ground, in meters, someone who reaches for something bends their knees more and more.
+priv const KNEES_FROM: f32 = 0.72
+priv const KNEES_TO: f32 = 0.15
+/// The farthest that a trunk leans for something, in radians, and how fast it follows.
+priv const DEEPEST_BOW: f32 = 1.0
+priv const BOWS: f32 = 13.0
+/// The knuckles of a hand that knocks, beside the wrist, and seconds until the first knock of the clip.
+priv const KNUCKLES: f32 = 0.11
+priv const FIRST_KNOCK: f32 = 0.87
+
+/// The clip of something that is done as the library has it.
+priv fn Deed.clip(d: Deed) -> str {
+    match d { .Reach | .Take | .Put | .Give | .Throw | .Point | .HandsUp | .Startle | .Nod | .ShakeHead => "", _ => "act_${name_of(d)}" }
+}
+priv fn name_of(d: Deed) -> str {
+    for x in DEEDS { if x.1 == d { return x.0.clone() } }
+    ""
+}
+
+/// Whether the hand goes to a place and back.
+priv fn Deed.is_reach(d: Deed) -> bool { d == .Reach || d == .Take || d == .Put || d == .Give }
+
+/// How much of the way to its place the hand has gone.
+priv fn Act.out(x: Act) -> f32 {
+    if x.since < x.touch { return soft(x.since / x.touch) }
+    1.0 - soft((x.since - x.touch - STAYS) / std.f32.max(x.seconds - x.touch - STAYS, 0.1))
+}
+
+/// How far a movement of `seconds` has come in, and not gone out again yet.
+priv fn Act.shown(x: Act, comes: f32, goes: f32) -> f32 { std.f32.min(soft(x.since / comes), soft((x.seconds - x.since) / goes)) }
+
+/// The place that the hand goes to, in the space of the figure.
+priv fn Actor.goal(a: Actor, x: Act) -> Option<math.Vec3> {
+    let .Some(to) = x.to else { return .None }
+    .Some(a.turn().conjugate().mul_vec3(to.sub(a.origin())))
+}
+
+/// Which hand they do it with: the right one unless it holds something else.
+priv fn Actor.hand_for(a: Actor, x: Act) -> u64 {
+    if a.load is .None || a.holding < 0.5 { return 1 }
+    match x.deed { .Reach | .Point | .Wave | .Knock => 0, _ => 1 }
+}
+
+/// Whether both hands carry something large, and can't do anything else.
+priv fn Actor.is_laden(a: Actor) -> bool { if a.load is .Some(l) { l.grip == .Both && a.holding > 0.5 } else { false } }
+
+/// The place that they have to look at for what they do.
+fn Actor.act_sight(a: Actor) -> Option<math.Vec3> {
+    let .Some(x) = a.now.act else { return .None }
+    let until = if x.deed.is_reach() || x.deed == .Throw { x.touch + 0.15 } else { x.seconds - 0.3 }
+    if x.since < until { x.to } else { .None }
+}
+
+/// How far a nod turns the head down, and how far a shake of the head turns it to the left.
+fn Actor.head_act(a: Actor) -> (f32, f32) {
+    let .Some(x) = a.now.act else { return (0.0, 0.0) }
+    if x.deed != .Nod && x.deed != .ShakeHead { return (0.0, 0.0) }
+    let much = std.f32.min(soft(x.since / 0.15), soft((x.seconds - x.since) / 0.45))
+    let t = x.since * std.f32.TAU
+    if x.deed == .Nod { (0.13 * much * (1.0 - std.f32.cos(t * 1.7)), 0.0) } else { (0.0, 0.3 * much * std.f32.sin(t * 1.6)) }
+}
+
+/// What the face does along with a movement: how much it smiles, opens the mouth, lifts the brows and shuts the eyes.
+@derive(Copy) struct Mien { smile: f32 = 0.0, open: f32 = 0.0, brows: f32 = 0.0, shut: f32 = 0.0 }
+
+fn Actor.mien(a: Actor) -> Mien {
+    let .Some(x) = a.now.act else { return Mien {} }
+    let much = x.shown(0.3, 0.5)
+    match x.deed {
+        .Laugh => Mien { smile: 0.95 * much, open: much * (0.55 + 0.3 * std.f32.sin(x.since * std.f32.TAU * 4.2)), shut: 0.4 * much }
+        .Cheer => Mien { smile: 0.8 * much, open: 0.6 * much, brows: 0.4 * much }
+        .Clap | .Wave => Mien { smile: 0.55 * much }
+        .Dance => Mien { smile: 0.4 * much }
+        .Yawn => {
+            let wide = x.shown(x.seconds * 0.35, x.seconds * 0.35)
+            Mien { open: 1.1 * wide, shut: 0.8 * wide }
+        }
+        .Startle => Mien { open: 0.35 * x.shown(0.1, 0.7), brows: x.shown(0.1, 0.7) }
+        .HandsUp | .Shrug => Mien { brows: 0.6 * much }
+        _ => Mien {}
+    }
+}
+
+/// Whether the pose of a clip moves the whole figure to another place.
+priv fn Deed.is_seat(d: Deed) -> bool { d == .Sit || d == .Rise }
+
+/// Lays the clip of what they do over the pose. Whoever walks or sits does it above the waist. It comes before the feet are put
+/// on the ground, so that they stay there.
+fn Actor.overlay(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, going: f32, dt: f32) {
+    let k = c.kinds[a.kind]
+    a.left_since += dt
+    let act = a.now.act
+    // What breaks off, and what follows on it, begins from the pose of the last moment.
+    let same = match (a.acted, act) { (.Some(x), .Some(y)) => x.deed == y.deed && y.since >= x.since, (.None, .None) => true, _ => false }
+    let unfinished = if a.acted is .Some(x) { x.since < x.seconds - 0.1 || x.deed.is_seat() } else { false }
+    let sits_down = if act is .Some(x) { x.deed.is_seat() } else { false }
+    if !same && (unfinished || sits_down) && a.before.len() > 0 {
+        a.leaving = [p for p in a.before]
+        a.left_since = 0.0
+    }
+    a.acted = act
+    let seated = a.seat is .Some(_)
+    if act is .Some(x) {
+        let name = x.deed.clip()
+        if name != "" { if c.find(a.kind, name) is .Some(clip) {
+            let long = c.moves[clip].clip.seconds
+            // It goes a little faster or slower to end in time. What is much shorter than it should be begins again.
+            let rate = long / x.seconds
+            let t = if x.deed == .Knock || (rate > 0.75 && rate < 1.35) || x.deed.is_seat() { std.f32.min(x.since * std.f32.clamp(rate, 0.75, 1.35), long * 0.9999) } else { x.since }
+            let over = c.pose(a.kind, clip, t)
+            let much = if x.deed.is_seat() { 1.0 } else { x.shown(COMES, GOES) }
+            if x.deed == .Sit {
+                // The chair is where the clip ends.
+                let end = c.pose(a.kind, clip, long * 0.9999)[k.body.root].at
+                over[k.body.root].at = over[k.body.root].at.sub(math.Vec3.new(end.x, 0.0, end.z))
+            }
+            let below = if x.deed.is_seat() { 1.0 } else if seated { 0.0 } else { much * (1.0 - going) }
+            for i in 0..poses.len() { poses[i] = poses[i].mix(over[i], if k.body.upper[i] { much } else { below }) }
+            if x.deed == .Knock && a.goal(x) is .Some(door) {
+                let f = frames(k.skeleton, c.pose(a.kind, clip, FIRST_KNOCK * rate))
+                let hand = k.body.arms[1][2]
+                a.knock_at = door.sub(f.at[hand].add(f.turns[hand].mul_vec3(math.Vec3.new(KNUCKLES, 0.0, 0.0))))
+            }
+        } }
+    }
+    let deep = if act is .Some(x) { a.depth(x) } else { 0.0 }
+    a.deep += std.f32.clamp(deep - a.deep, -1.9 * dt, 1.9 * dt)
+    if a.deep > 0.001 && !seated { if c.find(a.kind, "act_crouch") is .Some(clip) {
+        let low = c.pose(a.kind, clip, a.deep * c.moves[clip].clip.seconds * 0.9999)
+        ichor.scene.mix_poses(mut poses, low, soft(a.deep / 0.2) * (1.0 - going))
+    } }
+    if a.left_since < CHANGES * 2.0 {
+        let left = 1.0 - soft(a.left_since / (if seated { CHANGES * 2.0 } else { CHANGES }))
+        for i in 0..poses.len() { poses[i] = poses[i].mix(a.leaving[i], if seated || k.body.upper[i] { left } else { left * (1.0 - going) }) }
+    }
+    a.before = [p for p in poses]
+}
+
+/// Takes the pose of the last moment along when the figure is put somewhere else in one step, so that it goes on from there.
+fn Actor.carry_over(mut a: Actor, root: u64) {
+    if a.before.len() == 0 || a.worn.poses.len() == 0 { return }
+    let back = a.turn().conjugate()
+    let turn = back.mul(a.worn.turn)
+    let at = back.mul_vec3(a.worn.at.sub(a.origin()))
+    a.before[root].at = turn.mul_vec3(a.before[root].at).add(at)
+    a.before[root].turn = turn.mul(a.before[root].turn).normalize_or_identity()
+}
+
+/// How far someone goes down on their knees for what they do, from 0 to 1.
+priv fn Actor.depth(a: Actor, x: Act) -> f32 {
+    if !x.deed.is_reach() { return 0.0 }
+    let .Some(to) = a.goal(x) else { return 0.0 }
+    let low = std.f32.clamp((KNEES_FROM - to.y) / (KNEES_FROM - KNEES_TO), 0.0, 1.0)
+    // The knees begin first and are the last to be straight.
+    low * (if x.since < x.touch { soft(x.since / (x.touch * 0.92)) } else { 1.0 - soft((x.since - x.touch - STAYS * 0.5) / std.f32.max(x.seconds - x.touch - STAYS * 0.5, 0.1)) })
+}
+
+/// Leans the trunk as far as it takes for the hand to get to its place, and turns the shoulder there. `shift` is how far the
+/// figure is moved after it.
+fn Actor.lean_for(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, shift: math.Vec3, dt: f32) {
+    let (bend, turn) = (0.0f32, 0.0f32)
+    if a.now.act is .Some(x) {
+        if x.deed.is_reach() { if a.goal(x) is .Some(to) {
+            let hand = a.hand_for(x)
+            let f = frames(k.skeleton, poses)
+            let hips = f.at[k.body.root].add(shift)
+            let shoulder = f.at[k.body.arms[hand][0]].add(shift)
+            // The wrist does not go to the place itself, but as far before it as the hand is long.
+            let far = arm_length(k, hand) + (if x.deed == .Reach { 0.13 } else { 0.07 })
+            // The least angle at which the hand gets there, or else the one that brings it nearest.
+            let (last, least) = (shoulder.distance(to) - far, 0.0f32)
+            if last > 0.0 { for n in 1..=20u64 {
+                let angle = n.to_f32() * DEEPEST_BOW / 20.0
+                let now = hips.add(math.Quat.from_rotation_x(angle).mul_vec3(shoulder.sub(hips))).distance(to) - far
+                if now >= last { break }
+                least = if now <= 0.0 { angle - DEEPEST_BOW / 20.0 * now / (now - last) } else { angle }
+                if now <= 0.0 { break }
+                last = now
+            } }
+            bend = least * x.out()
+            // The shoulder of that hand goes ahead.
+            turn = std.f32.clamp(bend * 0.6 + 0.08, 0.0, 0.4) * x.out() * (if hand == 1 { 1.0 } else { -1.0 })
+        } }
+        let t = x.since
+        if x.deed == .Throw {
+            let (wind, ahead) = (soft(t / (x.touch - FLING)), soft((t - x.touch + FLING) / (FLING * 1.3)))
+            let ends = 1.0 - soft((t - x.touch - 0.25) / std.f32.max(x.seconds - x.touch - 0.25, 0.1))
+            turn = (blend(-0.6 * wind, 0.3, ahead) + 0.2 * soft((t - x.touch) / 0.25)) * ends
+            bend = (blend(-0.13 * wind, 0.14, ahead) + 0.16 * soft((t - x.touch) / 0.25)) * ends
+        }
+        if x.deed == .Startle { bend = -0.16 * start_of(x) }
+    }
+    let rate: f32 = if a.now.act is .Some(x) { if x.deed == .Throw || x.deed == .Startle { 28.0 } else { BOWS } } else { BOWS }
+    a.bend.go(bend, rate, dt)
+    a.wrench.go(turn, rate, dt)
+    if a.bend.at.abs() > 0.0005 { bow(k, mut poses, a.bend.at) }
+    twist(k, mut poses, a.wrench.at)
+}
+
+/// Seconds that an arm takes from behind the head to where it lets go.
+priv const FLING: f32 = 0.24
+/// How much farther the hand goes then, beside the way before that.
+priv const PAST: f32 = 0.7
+
+/// A smooth line through points, of which the first and the last only tell how it begins and ends. `u` is 0 at the second one, 1 at
+/// the third one and so on.
+priv fn through(p: [math.Vec3], u: f32) -> math.Vec3 {
+    let n = std.num.min(std.f32.max(u, 0.0).to_u64(), p.len() - 4)
+    let t = std.f32.min(u - n.to_f32(), 1.0)
+    let (a, b, c, d) = (p[n], p[n + 1], p[n + 2], p[n + 3])
+    let slope = c.sub(a).scale(0.5)
+    let last = d.sub(b).scale(0.5)
+    let far = c.sub(b)
+    b.add(slope.scale(t)).add(far.scale(3.0).sub(slope.scale(2.0)).sub(last).scale(t * t)).add(far.scale(-2.0).add(slope).add(last).scale(t * t * t))
+}
+
+/// How much someone who is startled still draws back.
+priv fn start_of(x: Act) -> f32 { std.f32.min(soft(x.since / 0.13), 1.0 - soft((x.since - 0.45) / std.f32.max(x.seconds - 0.45, 0.1))) }
+
+/// Moves arms, hands and fingers to what is in them and to what they do. It comes last, when the shoulders are where they stay.
+fn Actor.use_hands(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, dt: f32) {
+    let k = c.kinds[a.kind]
+    let b = k.body
+    a.holding += std.f32.clamp((if a.now.load is .Some(_) { 1.0 } else { 0.0 }) - a.holding, -dt / 0.3, dt / 0.3)
+    if a.now.load is .Some(_) { a.load = a.now.load } else if a.holding <= 0.0 { a.load = .None }
+    let has = soft(a.holding)
+    // The arm as the clip of a gesture has it, before what it holds moves it.
+    let shown = frames(k.skeleton, poses)
+    let fists: [Fist; 2] = [LOOSE, LOOSE]
+    let closed: [f32; 2] = [0.0, 0.0]
+    if a.load is .Some(l) {
+        for hand in 0..2u64 {
+            if hand == 0 && l.grip != .Both { continue }
+            put_hand(k, mut poses, hand, a.hold_of(k, poses, l, hand, has))
+            if a.now.act is .Some(x) { if x.deed == .Drink && (l.grip == .Around || l.grip == .Level) { put_hand(k, mut poses, hand, sip(k, poses, l, x)) } }
+            fists[hand] = l.fist()
+            closed[hand] = has
+        }
+    }
+    if a.now.act is .Some(x) { if !a.is_laden() || x.deed.is_reach() || x.deed == .Throw {
+        let hand = a.hand_for(x)
+        let whole = frames(k.skeleton, poses)
+        for h in 0..2u64 {
+            let mirrors = hand == 0 && (x.deed == .Wave || x.deed == .Knock)
+            let own: Option<(Hold, Fist, f32)> = if !mirrors { a.act_of(k, whole, x, h, hand) } else if h == 0 { .Some(a.mirrored(k, shown, x)) } else { .None }
+            let .Some((hold, fist, much)) = own else { continue }
+            put_hand(k, mut poses, h, hold)
+            fists[h] = if closed[h] > 0.0 && (x.deed == .Put || x.deed == .Give || x.deed == .Throw) { fists[h] } else { fists[h].mix(fist, much) }
+            closed[h] = std.f32.max(closed[h], much)
+        }
+    } }
+    for hand in 0..2u64 { bend_fingers(k, mut poses, hand, fists[hand], closed[hand]) }
+    // An arm that breaks off a movement goes on from where it is.
+    a.arms_since += dt
+    if a.left_since == 0.0 {
+        a.arms_since = 0.0
+        a.arms = [p for p in a.worn.poses]
+    }
+    if a.arms_since < CHANGES && a.arms.len() == poses.len() {
+        let left = 1.0 - soft(a.arms_since / CHANGES)
+        for s in 0..2 { for i in 0..poses.len() { if b.clavicles[s] == i || b.arms[s][0] == i || b.arms[s][1] == i || b.arms[s][2] == i { poses[i].turn = poses[i].turn.nlerp(a.arms[i].turn, left) } } }
+    }
+}
+
+/// The left hand doing what the right one does in a clip.
+priv fn Actor.mirrored(a: Actor, k: Kind, f: Frames, x: Act) -> (Hold, Fist, f32) {
+    let middle = f.at[k.body.spine2].x
+    let flip = math.Vec3.new(-1.0, 1.0, 1.0)
+    let (right, lower) = (k.body.arms[1][2], k.body.arms[1][1])
+    let at = f.at[right].mul(flip).add(math.Vec3.new(2.0 * middle, 0.0, 0.0))
+    if x.deed == .Knock { if a.goal(x) is .Some(door) { at = at.add(math.Vec3.new(2.0 * (door.x - middle) - a.knock_at.x, a.knock_at.y, a.knock_at.z)) } }
+    let turn = facing(f.turns[right].mul_vec3(math.Vec3.X).mul(flip), f.turns[right].mul_vec3(math.Vec3.Y).mul(flip))
+    let line = f.at[right].lerp(f.at[k.body.arms[1][0]], 0.5)
+    let much = if x.deed == .Knock { std.f32.min(soft((x.since - 0.2) / 0.6), 1.0 - soft((x.since - 1.7) / 0.6)) } else { x.shown(COMES, GOES) }
+    (Hold { at, turn, much, elbow: f.at[lower].sub(line).mul(flip).normalize_or_zero(), sure: 1.0 }, if x.deed == .Wave { STRAIGHT } else { POINTING.closed() }, much)
+}
+
+/// From the bone of the head to the lips: ahead, and up.
+priv const TO_LIPS: (f32, f32) = (0.115, 0.03)
+/// Seconds at which each sip of someone who drinks begins, and how long it is.
+priv const SIPS: [f32; 2] = [1.1, 3.9]
+priv const SIP: f32 = 1.7
+
+/// The right hand of someone who drinks from what they hold: its rim goes to the lips, and it is tipped with each sip.
+priv fn sip(k: Kind, poses: [ichor.scene.Pose], l: Load, x: Act) -> Hold {
+    let f = frames(k.skeleton, poses)
+    let head = f.turns[k.body.head]
+    let lips = f.at[k.body.head].add(head.mul_vec3(k.ahead.scale(TO_LIPS.0).add(math.Vec3.new(k.ahead.y, -k.ahead.x, 0.0).scale(TO_LIPS.1))))
+    let tips = 0.0f32
+    for begins in SIPS { tips = std.f32.max(tips, std.f32.min(soft((x.since - begins) / 0.5), 1.0 - soft((x.since - begins - SIP + 0.5) / 0.5))) }
+    // Between the sips it goes down a little.
+    let near = std.f32.max(tips, 0.35)
+    let is_level = l.grip == .Level
+    let tip = math.Quat.from_rotation_x(-(if is_level { 0.35 } else { 0.95 }) * tips)
+    let turn = tip.mul(if is_level { facing(math.Vec3.new(0.35, 0.02, 1.0), math.Vec3.Y) } else { facing(math.Vec3.new(0.5, 0.1, 1.0), math.Vec3.new(1.0, 0.1, -0.4)) })
+    let own = l.beside(1.0)
+    // A bottle has a narrow neck.
+    let rim = if l.size.y > 0.2 { 0.014 } else { std.f32.min(std.f32.min(l.size.x, l.size.z) * 0.5, 0.035) }
+    let up = turn.mul(own.turn).mul_vec3(math.Vec3.new(0.0, l.size.y * 0.5, 0.0))
+    let at = lips.sub(turn.mul_vec3(own.at)).sub(up).sub(tip.mul_vec3(math.Vec3.new(0.0, 0.0, -rim))).add(math.Vec3.new(0.0, -0.16, 0.1).scale(1.0 - soft((near - 0.35) / 0.65)))
+    Hold { at, turn, much: x.shown(0.9, 0.9), elbow: math.Vec3.new(-0.7, -0.7, 0.1).normalize_or_zero(), sure: 0.8 }
+}
+
+/// How high above the ground two hands carry something, for someone whose shoulders are 1.42 meters high.
+priv const CARRIED: f32 = 0.98
+priv const TALL: f32 = 1.42
+
+/// Where a hand is that holds something.
+priv fn Actor.hold_of(a: Actor, k: Kind, poses: [ichor.scene.Pose], l: Load, hand: u64, has: f32) -> Hold {
+    let side: f32 = if hand == 1 { 1.0 } else { -1.0 }
+    let f = frames(k.skeleton, poses)
+    let shoulder = f.at[k.body.arms[hand][0]]
+    let hips = f.at[k.body.root]
+    let ahead = f.turns[k.body.spine2].mul(k.chest.conjugate())
+    let size = k.still.at[k.body.arms[1][0]].y / TALL
+    let elbow = math.Vec3.new(-0.5 * side, -0.6, -0.6).normalize_or_zero()
+    match l.grip {
+        .Both => {
+            // Its lower half lies between the hands, in front of the belly.
+            let middle = math.Vec3.new(hips.x, shoulder.y - (TALL - CARRIED) * size, hips.z + 0.17 + std.f32.min(l.size.z, 0.7) * 0.5)
+            let out = math.Vec3.new(side, 0.12, 0.0)
+            let turn = facing(math.Vec3.new(0.25 * side, 0.12, 1.0), out)
+            let palm = middle.sub(math.Vec3.new((std.f32.min(l.size.x, 0.7) * 0.5 + SKIN) * side, 0.0, 0.0))
+            Hold { at: palm.sub(turn.mul_vec3(math.Vec3.new(PALM_AT, 0.0, 0.0))), turn, much: has, elbow, sure: 0.8 }
+        }
+        .Handle => {
+            let turn = facing(math.Vec3.new(0.04 * side, -1.0, 0.06), math.Vec3.new(side, 0.0, 0.0))
+            let out = std.f32.max(0.02, std.f32.min(l.size.x, l.size.z) * 0.5 - 0.02)
+            Hold { at: shoulder.add(math.Vec3.new((-0.02 - out) * side, -arm_length(k, hand), 0.03)), turn, much: has }
+        }
+        _ => {
+            // The hand is where someone has it who holds a cup.
+            let level = l.grip == .Level
+            let at = shoulder.add(ahead.mul_vec3(math.Vec3.new((if level { 0.0 } else { 0.02 }) * side, -0.35 * size, (if level { 0.19 } else { 0.225 }) * size)))
+            let turn = if level { facing(math.Vec3.new(0.35 * side, 0.02, 1.0), math.Vec3.Y) } else { facing(math.Vec3.new(0.4 * side, 0.12, 1.0), math.Vec3.new(side, 0.15, -0.3)) }
+            Hold { at, turn, much: has, elbow, sure: 0.7 }
+        }
+    }
+}
+
+/// Where a hand is in the middle of what they do, how its fingers are, and how much of that counts. `first` is the hand that does
+/// it when it takes one.
+priv fn Actor.act_of(a: Actor, k: Kind, f: Frames, x: Act, hand: u64, first: u64) -> Option<(Hold, Fist, f32)> {
+    let side: f32 = if hand == 1 { 1.0 } else { -1.0 }
+    let shoulder = f.at[k.body.arms[hand][0]]
+    let long = arm_length(k, hand)
+    let elbow = math.Vec3.new(-0.6 * side, -0.7, -0.4).normalize_or_zero()
+    let to = a.goal(x)
+    let out = x.out()
+    match x.deed {
+        .Reach | .Take | .Put | .Give => {
+            let .Some(at) = to else { return .None }
+            let load = x.load ?? Load { size: math.Vec3.splat(0.05), grip: .Around }
+            if load.grip == .Both && x.deed != .Reach {
+                let turn = facing(math.Vec3.new(0.2 * side, -0.35, 1.0), math.Vec3.new(side, 0.1, 0.0))
+                let palm = at.sub(math.Vec3.new((std.f32.min(load.size.x, 0.7) * 0.5 + SKIN) * side, 0.0, 0.03))
+                return .Some((Hold { at: palm.sub(turn.mul_vec3(math.Vec3.new(PALM_AT, 0.0, 0.0))), turn, much: out, elbow, sure: 0.8 }, load.fist(), out))
+            }
+            if hand != first { return .None }
+            let way = at.sub(shoulder).normalize_or_zero()
+            let level = math.Vec3.new(way.x, 0.0, way.z).normalize_or_zero()
+            if x.deed == .Reach {
+                let turn = facing(math.Vec3.new(way.x, way.y * 0.6 + 0.1, way.z), math.Vec3.new(0.5 * side, -0.85, 0.0))
+                // The hand closes a little when it is there.
+                let fist = LOOSE.mix(Fist { joints: [0.55, 0.6, 0.35], thumb: 0.5 }, soft((x.since - x.touch + 0.15) / 0.15))
+                return .Some((Hold { at: at.sub(turn.mul_vec3(math.Vec3.new(0.14, SKIN, 0.0))), turn, much: out, elbow, sure: 0.5 }, fist, out))
+            }
+            let stands = load.grip == .Around && longest(load.size) == 1
+            let turn = if x.deed == .Give && load.grip == .Level { facing(math.Vec3.new(0.2 * side, 0.0, 1.0), math.Vec3.Y) }
+                else if stands || x.deed == .Give { facing(level.add(math.Vec3.new(0.15 * side, -0.05, 0.0)), math.Vec3.new(side, 0.0, 0.0)) }
+                else { facing(math.Vec3.new(level.x * 0.6 + 0.15 * side, -0.75, level.z * 0.6), math.Vec3.new(0.15 * side, -0.7, -0.7)) }
+            let beside = if stands || x.deed == .Give { load.beside(side).at } else { math.Vec3.new(0.13, SKIN + std.f32.min(load.size.y, 0.06) * 0.5, 0.0) }
+            let fist = STRAIGHT.mix(load.fist(), soft((x.since - x.touch + 0.12) / 0.14))
+            .Some((Hold { at: at.sub(turn.mul_vec3(beside)), turn, much: out, elbow, sure: 0.6 }, fist, out))
+        }
+        .Knock => {
+            // The clip knocks on something that is as far away as it was then.
+            if hand != first { return .None }
+            let much = std.f32.min(soft((x.since - 0.2) / 0.6), 1.0 - soft((x.since - 1.7) / 0.6)) * (if to is .Some(_) { 1.0 } else { 0.0 })
+            let wrist = k.body.arms[hand][2]
+            .Some((Hold { at: f.at[wrist].add(a.knock_at), turn: f.turns[wrist], much }, LOOSE, 0.0))
+        }
+        .Point => {
+            if hand != first { return .None }
+            let much = x.shown(0.4, 0.45)
+            let way = (if to is .Some(at) { at.sub(shoulder) } else { math.Vec3.Z }).normalize_or_zero()
+            let turn = facing(way, math.Vec3.new(0.6 * side, -0.8, 0.0))
+            .Some((Hold { at: shoulder.add(way.scale(long * 0.98)), turn, much, elbow: math.Vec3.new(-0.4 * side, -1.0, 0.0).normalize_or_zero(), sure: 1.0 }, POINTING, much))
+        }
+        .HandsUp => {
+            let much = x.shown(0.45, 0.5)
+            let turn = facing(math.Vec3.new(-0.1 * side, 1.0, 0.05), math.Vec3.new(0.1 * side, 0.0, 1.0))
+            let at = shoulder.add(math.Vec3.new(-0.42 * side, 0.42, 0.25).scale(long))
+            .Some((Hold { at, turn, much, elbow: math.Vec3.new(-0.8 * side, -0.6, 0.1).normalize_or_zero(), sure: 1.0 }, STRAIGHT, much))
+        }
+        .Startle => {
+            let much = start_of(x)
+            let turn = facing(math.Vec3.new(0.25 * side, 1.0, 0.25), math.Vec3.new(0.2 * side, -0.2, 1.0))
+            let at = shoulder.add(math.Vec3.new((-0.12 + 0.05 * (1.0 - side)) * side, -0.22, 0.5).scale(long))
+            .Some((Hold { at, turn, much: much * 0.9, elbow, sure: 0.8 }, STRAIGHT, much))
+        }
+        .Throw => {
+            let (t, touch) = (x.since, x.touch)
+            if hand != first {
+                // The other arm goes ahead while this one draws back.
+                let much = soft(t / (touch - FLING)) * (1.0 - soft((t - touch + FLING) / 0.45))
+                let turn = facing(math.Vec3.new(0.1 * side, 0.15, 1.0), math.Vec3.new(0.6 * side, -0.8, 0.0))
+                return .Some((Hold { at: shoulder.add(math.Vec3.new(-0.1 * side, -0.05, 0.8).scale(long)), turn, much: much * 0.8, elbow, sure: 0.8 }, LOOSE, much))
+            }
+            // The hand gets faster up to where it lets go, and comes to rest beyond that.
+            let fling = std.f32.clamp((t - touch + FLING) / FLING, 0.0, 1.0)
+            let past = std.f32.max(t - touch, 0.0)
+            let u = fling * fling + PAST * (1.0 - std.f32.exp(-past * 2.0 / (FLING * PAST)))
+            let way = through([math.Vec3.new(-0.5, 0.2, -0.5), math.Vec3.new(-0.42, 0.4, -0.38), math.Vec3.new(-0.34, 0.66, 0.3), math.Vec3.new(-0.05, 0.42, 0.86), math.Vec3.new(0.3, -0.2, 0.75), math.Vec3.new(0.42, -0.6, 0.35), math.Vec3.new(0.42, -0.75, 0.2)], u * 2.0)
+            let along = through([math.Vec3.new(0.0, 0.9, -0.4), math.Vec3.new(0.0, 0.8, -0.6), math.Vec3.new(0.1, 0.9, 0.2), math.Vec3.new(0.1, 0.35, 1.0), math.Vec3.new(0.3, -0.5, 0.9), math.Vec3.new(0.4, -0.9, 0.4), math.Vec3.new(0.4, -1.0, 0.3)], u * 2.0)
+            let palm = through([math.Vec3.new(0.3, 0.4, 1.0), math.Vec3.new(0.3, 0.4, 1.0), math.Vec3.new(0.3, 0.0, 1.0), math.Vec3.new(0.2, -0.9, 0.5), math.Vec3.new(0.4, -0.8, -0.3), math.Vec3.new(0.6, -0.3, -0.7), math.Vec3.new(0.7, 0.0, -0.7)], u * 2.0)
+            let mirror = math.Vec3.new(side, 1.0, 1.0)
+            let much = std.f32.min(soft(t / (touch - FLING)), 1.0 - soft((past - 0.2) / std.f32.max(x.seconds - touch - 0.2, 0.1)))
+            .Some((Hold { at: shoulder.add(way.mul(mirror).scale(long)), turn: facing(along.mul(mirror), palm.mul(mirror)), much, elbow: math.Vec3.new(-0.9 * side, 0.1, -0.3).normalize_or_zero(), sure: 0.9 }, LOOSE, much))
+        }
+        _ => .None
+    }
+}
+
+priv fn Actor.in_world(a: Actor, at: math.Vec3, turn: math.Quat) -> ichor.scene.Place { ichor.scene.Place { at: a.worn.at.add(a.worn.turn.mul_vec3(at)), turn: a.worn.turn.mul(turn) } }
+
+/// Where the thing in someone's hands is in the world, with its middle at the origin, or nothing without one.
+pub fn Actor.held(a: Actor, c: Cast) -> Option<ichor.scene.Place> {
+    let .Some(l) = a.load else { return .None }
+    if a.worn.poses.len() == 0 { return .None }
+    let k = c.kinds[a.kind]
+    let bones = k.skeleton.bones(a.worn.poses)
+    let palm: fn(ichor.scene.Place) -> math.Vec3 = { p => p.at.add(p.turn.mul_vec3(math.Vec3.new(PALM_AT, SKIN, 0.0))) }
+    let (right, left) = (bones[k.body.arms[1][2]], bones[k.body.arms[0][2]])
+    if l.grip == .Both {
+        let (p, q) = (palm(right), palm(left))
+        let across = q.sub(p)
+        // Its front looks away from them.
+        let turn = math.Quat.from_rotation_y(std.f32.atan2(-across.z, across.x)).mul(math.Quat.from_rotation_y(std.f32.PI))
+        let up = std.f32.clamp(l.size.y * 0.5 - 0.1, 0.0, 0.12)
+        return .Some(a.in_world(p.lerp(q, 0.5).add(math.Vec3.new(0.0, up, 0.03)), turn))
+    }
+    let own = l.beside(1.0)
+    .Some(a.in_world(right.at.add(right.turn.mul_vec3(own.at)), right.turn.mul(own.turn)))
+}
+
+test "every deed has a name of its own" {
+    for d in DEEDS { assert Deed.named(d.0) == .Some(d.1) }
+    assert Deed.named("fly") is .None
+}
+
+test "a hand is there when it should be, and goes back" {
+    let x = Act { deed: .Take, since: 0.0, seconds: 1.4, touch: 0.6 }
+    assert x.out() == 0.0
+    x.since = 0.6
+    assert x.out() == 1.0
+    x.since = 1.4
+    assert x.out() < 1.0e-4
+}
