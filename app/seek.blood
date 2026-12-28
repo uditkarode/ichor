@@ -20,7 +20,7 @@ priv fn Session.thing_of(s: Session, instance: u64) -> Option<u64> {
 }
 
 /// What is at a point of the picture.
-fn Session.pick(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.pick(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.refresh()?
     let scale = s.scale_of(w)?
     let width = s.r.settings.width.to_f32()
@@ -79,7 +79,7 @@ priv fn neighbors(owner: [u64], row: u64, i: u64) -> u64 {
     n
 }
 
-fn Session.find(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.find(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.refresh()?
     let scale = s.scale_of(w)?
     let word = std.text.ascii_lower_str(w.text("name") ?? "")

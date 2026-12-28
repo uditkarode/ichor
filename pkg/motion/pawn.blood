@@ -33,7 +33,7 @@ pub struct Pawn {
 }
 
 /// What a pawn meets, with what is needed to push it.
-priv struct Met { shape: bbox3d.ShapeId, plane: bbox3d.CollisionPlane, point: bbox3d.Vec3, material: i32, scenery: bool }
+priv struct Met { shape: bbox3d.ShapeId, plane: bbox3d.CollisionPlane, point: bbox3d.Vec3, material: i32, fixed: bool }
 
 pub const PAWN_HEIGHT: f32 = 1.75
 priv const RADIUS: f32 = 0.24
@@ -76,12 +76,12 @@ priv fn capsule(from_: f32) -> bbox3d.Capsule {
     bbox3d.Capsule { center1: bbox3d.Vec3 { x: 0.0, y: from_ + RADIUS, z: 0.0 }, center2: bbox3d.Vec3 { x: 0.0, y: PAWN_HEIGHT - RADIUS, z: 0.0 }, radius: RADIUS }
 }
 
-/// What the capsule at `at` touches. Only what moves is met as low as the feet, since steps are for the spring.
+/// What the capsule at `at` touches. Only what can be pushed is met as low as the feet, since steps are for the spring.
 priv fn meet(m: Motion, at: math.Vec3) -> Vec<Met> fails { bbox3d.WorldError } {
     let out: Vec<Met> = []
-    for (from_, mask) in [(STEP, SCENERY), (LOWEST, LOOSE | DOLL | PERSON)] {
+    for (from_, mask) in [(STEP, SCENERY | PLACED), (LOWEST, LOOSE | DOLL | PERSON)] {
         m.world.collide_mover(pos(at), capsule(from_), bbox3d.QueryFilter { mask_bits: mask }, { shape, planes =>
-            for x in planes { out.push(Met { shape, plane: bbox3d.CollisionPlane { plane: x.plane }, point: x.point, material: x.material_index, scenery: mask == SCENERY }) }
+            for x in planes { out.push(Met { shape, plane: bbox3d.CollisionPlane { plane: x.plane }, point: x.point, material: x.material_index, fixed: mask & SCENERY != 0 }) }
             true
         })?
     }
@@ -89,7 +89,7 @@ priv fn meet(m: Motion, at: math.Vec3) -> Vec<Met> fails { bbox3d.WorldError } {
         let n = out[k].plane.plane.normal
         let flat = std.f32.sqrt(n.x * n.x + n.z * n.z)
         // The round bottom would climb what is too steep to stand on.
-        if out[k].scenery && n.y > 0.02 && n.y < STEEP && flat > 0.1 {
+        if out[k].fixed && n.y > 0.02 && n.y < STEEP && flat > 0.1 {
             out[k].plane.plane = bbox3d.Plane { normal: bbox3d.Vec3 { x: n.x / flat, y: 0.0, z: n.z / flat }, offset: out[k].plane.plane.offset / flat }
         }
     }
@@ -138,7 +138,7 @@ priv fn go(mut m: Motion, mut p: Pawn, goal: math.Vec3, jump: f32, dt: f32) fail
         for x in met { planes.push(yielding(m, p.at, x, dt)?) }
         let way = bbox3d.solve_planes(mut planes, vec3(to.sub(p.at))).delta
         let part = std.f32.min(
-            m.world.cast_mover(pos(p.at), capsule(STEP), way, bbox3d.QueryFilter { mask_bits: SCENERY }, { _ => true })?
+            m.world.cast_mover(pos(p.at), capsule(STEP), way, bbox3d.QueryFilter { mask_bits: SCENERY | PLACED }, { _ => true })?
             m.world.cast_mover(pos(p.at), capsule(LOWEST), way, bbox3d.QueryFilter { mask_bits: PERSON }, { _ => true })?
         )
         let gone = from3(way).scale(part)
@@ -158,7 +158,7 @@ priv fn go(mut m: Motion, mut p: Pawn, goal: math.Vec3, jump: f32, dt: f32) fail
 priv fn under(m: Motion, at: math.Vec3, follow: f32) -> Option<Under> fails { bbox3d.WorldError } {
     let high = STEP + RADIUS
     let from_ = pos(at.add(math.Vec3.new(0.0, high, 0.0)))
-    let filter = bbox3d.QueryFilter { mask_bits: SCENERY | LOOSE }
+    let filter = bbox3d.QueryFilter { mask_bits: SCENERY | LOOSE | PLACED }
     // A ball does not fall into gaps between stones. Where it meets the edge of a step, a thin ray tells what is below.
     let reach = high - SOLE + follow
     let best: Option<bbox3d.RayHit> = .None
@@ -202,7 +202,7 @@ priv fn Pawn.ground(mut p: Pawn, mut m: Motion, mut v: math.Vec3, dt: f32) fails
 /// give way.
 priv fn hold(m: Motion, at: math.Vec3, x: Met) -> Option<(bbox3d.BodyId, math.Vec3, math.Vec3)> fails { bbox3d.WorldError } {
     // Whoever comes from above stands on it.
-    if x.scenery || x.plane.plane.normal.y > STEEP { return .None }
+    if x.fixed || x.plane.plane.normal.y > STEEP { return .None }
     let id = m.world.shape_body(x.shape)?
     if m.world.body_type(id)? != .Dynamic { return .None }
     let point = from3(x.point).add(at)
@@ -247,7 +247,7 @@ priv fn touches_of(m: Motion, met: [Met], planes: [bbox3d.CollisionPlane]) -> Ve
         let n = from3(met[k].plane.plane.normal)
         if n.y.abs() > 0.8 || k >= planes.len() || planes[k].push == 0.0 { continue }
         let data = m.world.shape_user_data(met[k].shape)?
-        let kind = if met[k].scenery { m.world.shape_materials(met[k].shape)?[met[k].material.to_u64()].user_material_id } else { m.world.shape_material(met[k].shape)?.user_material_id }
+        let kind = if data == 0 { m.world.shape_materials(met[k].shape)?[met[k].material.to_u64()].user_material_id } else { m.world.shape_material(met[k].shape)?.user_material_id }
         let person = data >= FIRST_PERSON
         let t = Touch {
             body: if data > 0 && !person { .Some(data - 1) } else { .None }

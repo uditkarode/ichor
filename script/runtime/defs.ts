@@ -1,0 +1,114 @@
+/** The functions that a game's files call. Each returns what it was given with a mark, and world.ts does the rest. */
+import { Refusal } from "./refusal.js"
+import type { V3 } from "./host.js"
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+export type Data = string | number | boolean | null | Data[] | { [key: string]: Data }
+export type Rule = (event: any) => void
+export interface Pose { turn?: number; tilt?: number; slide?: V3; seconds?: number; shown?: boolean; model?: string }
+
+export interface KindDef {
+  model: string | { box: V3; color?: string }
+  label?: string
+  state?: Record<string, Data>
+  body?: "still" | "loose" | "thin"
+  weight?: number
+  carry?: boolean
+  hint?: (event: any) => string | null
+  pose?: (event: any) => Pose
+  on?: Record<string, Rule>
+  events?: Record<string, Rule>
+}
+export interface CharacterDef {
+  figure: string
+  label?: string
+  state?: Record<string, Data>
+  walk?: number
+  run?: number
+  sight?: { far?: number; wide?: number } | false
+  hearing?: number
+  notices?: string[]
+  hint?: (event: any) => string | null
+  on?: Record<string, Rule>
+  events?: Record<string, Rule>
+}
+export interface PlayerDef { view?: "eyes" | "behind"; figure?: string; walk?: number; run?: number; sneak?: number; reach?: number; throws?: number }
+export interface GameDef { title: string; first: string; state?: Record<string, Data>; player?: PlayerDef; keys?: Record<string, string> }
+export interface Put { put: string; where: Record<string, any> }
+export interface PlaceDef {
+  base?: string
+  look?: string | object
+  areas?: Record<string, any>
+  things: Record<string, Put>
+  start: string | { at: string | V3; facing?: string | number }
+  goal?: (event: any) => boolean
+  on?: Record<string, Rule>
+}
+export interface ModelDef { size: V3; file?: string; parts?: object[]; hinge?: "middle" | "left" | "right"; top?: number; credit?: string }
+export interface ScreenDef { show?: (event: any) => boolean; view: (event: any) => any; pauses?: boolean; layer?: number }
+export interface TestDef { place: string; within?: number; play(event: any): void; always?: (event: any) => boolean }
+
+export type Made =
+  | { of: "game"; def: GameDef } | { of: "kind"; def: KindDef } | { of: "character"; def: CharacterDef } | { of: "place"; def: PlaceDef }
+  | { of: "model"; def: ModelDef } | { of: "screen"; def: ScreenDef } | { of: "test"; def: TestDef }
+
+export const game = (def: GameDef): Made => ({ of: "game", def })
+export const kind = (def: KindDef): Made => ({ of: "kind", def })
+export const character = (def: CharacterDef): Made => ({ of: "character", def })
+export const place = (def: PlaceDef): Made => ({ of: "place", def })
+export const model = (def: ModelDef): Made => ({ of: "model", def })
+export const screen = (def: ScreenDef): Made => ({ of: "screen", def })
+export const test = (def: TestDef): Made => ({ of: "test", def })
+export const put = (name: string, where: Record<string, any>): Put => ({ put: name, where })
+export const room = (size: string, how: object): object => ({ room: size, ...how })
+export const zone = (from: number[], to: number[], spots?: object): object => ({ zone: true, from, to, spots: spots ?? {} })
+
+/** All files of a game by what they are, with the name that their file gives them. */
+export interface Files {
+  game: GameDef
+  kinds: Map<string, KindDef>
+  characters: Map<string, CharacterDef>
+  places: Map<string, PlaceDef>
+  models: Map<string, ModelDef>
+  screens: Map<string, ScreenDef>
+  tests: Map<string, TestDef>
+}
+
+/** What the files of each folder have to export. */
+const FOLDERS: Record<string, { is: readonly Made["of"][]; example: string }> = {
+  kinds: { is: ["kind", "character"], example: 'export default kind({ model: "chair" })' },
+  places: { is: ["place"], example: 'export default place({ things: {}, start: "ground.middle" })' },
+  assets: { is: ["model"], example: "export default model({ size: [1, 1, 1], parts: [{ box: [1, 1, 1] }] })" },
+  ui: { is: ["screen"], example: "export default screen({ view: () => <text>Hello</text> })" },
+  tests: { is: ["test"], example: 'export default test({ place: "home", play({ bot }) { bot.wait(1) } })' },
+}
+
+/** Sorts the default exports of all files. `made` has them by path, without the ending. */
+export function sorted(made: Record<string, unknown>): { files: Files; problems: Refusal[] } {
+  const files: Files = { game: { title: "", first: "" }, kinds: new Map(), characters: new Map(), places: new Map(), models: new Map(), screens: new Map(), tests: new Map() }
+  const problems: Refusal[] = []
+  for (const [path, value] of Object.entries(made)) {
+    const [folder, name] = path.includes("/") ? [path.slice(0, path.indexOf("/")), path.slice(path.lastIndexOf("/") + 1)] : ["", path]
+    const m = value as Made | undefined
+    const has = m && typeof m === "object" && "of" in m ? m.of : null
+    if (path === "game") {
+      if (has === "game") files.game = (m as { def: GameDef }).def
+      else problems.push(new Refusal("game.ts has to export a game", { at: "game.ts", example: 'export default game({ title: "Home", first: "home" })' }))
+      continue
+    }
+    const want = FOLDERS[folder]
+    // Files in other folders, and those without a default export, are helpers that others import.
+    if (!want || value === undefined) continue
+    if (!has || !want.is.includes(has)) {
+      problems.push(new Refusal(`a file in ${folder}/ has to export a ${want.is.join(" or a ")}`, { at: path, example: want.example }))
+      continue
+    }
+    if (m!.of === "kind") files.kinds.set(name, m!.def)
+    else if (m!.of === "character") files.characters.set(name, m!.def)
+    else if (m!.of === "place") files.places.set(name, m!.def)
+    else if (m!.of === "model") files.models.set(name, m!.def)
+    else if (m!.of === "screen") files.screens.set(name, m!.def)
+    else if (m!.of === "test") files.tests.set(name, m!.def)
+  }
+  return { files, problems }
+}

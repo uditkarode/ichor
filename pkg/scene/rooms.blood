@@ -1,0 +1,353 @@
+/// Rooms that games add to a scene: walls, floors and ceilings out of boxes, and lamps.
+namespace ichor.scene
+
+/// How wide the edges are that catch light, in meters.
+priv const EDGE: f32 = 0.004
+/// Faces closer to each other than this become one.
+priv const SAME_PLACE: f32 = 0.002
+/// So many blocks at most are joined with each other.
+priv const TOGETHER: u64 = 64
+/// What is at least so wide and deep and at most so high is laid as a floor, or as a ceiling.
+priv const FLOOR_WIDE: f32 = 0.9
+priv const FLOOR_HIGH: f32 = 0.4
+priv const QUARTER: f32 = 1.5707963267948966
+
+/// Boxes on a grid whose lines run through all of their faces. `cells` has the box that fills each cell, counted from 1. There
+/// is an empty cell before the first line and one after the last.
+priv struct Grid { lines: Vec<Vec<f32>>, cells: Vec<u32> = [], edge: f32 }
+
+/// The places that numbers have, without those that are the same but for a hair.
+priv fn lines_of(move all: Vec<f32>) -> Vec<f32> {
+    all.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
+    let out: Vec<f32> = []
+    for x in all { if out.len() == 0 || x - out[out.len() - 1] > SAME_PLACE { out.push(x) } }
+    out
+}
+
+priv fn line_at(lines: [f32], x: f32) -> u64 {
+    let best: u64 = 0
+    for i in 0..lines.len() { if (lines[i] - x).abs() < (lines[best] - x).abs() { best = i } }
+    best
+}
+
+priv const AXES: [math.Vec3; 3] = [math.Vec3 { x: 1.0, y: 0.0, z: 0.0 }, math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }, math.Vec3 { x: 0.0, y: 0.0, z: 1.0 }]
+
+/// `boxes` are the lowest and the highest corners. Where some overlap, the last one counts.
+priv fn Grid.new(boxes: [(math.Vec3, math.Vec3)]) -> Grid {
+    let g = Grid { lines: [], edge: EDGE }
+    for k in 0..3u64 {
+        let all: Vec<f32> = []
+        for b in boxes { for p in [b.0, b.1] { all.push(p.dot(AXES[k])) } }
+        g.lines.push(lines_of(move all))
+        for i in 1..g.lines[k].len() { g.edge = std.f32.min(g.edge, (g.lines[k][i] - g.lines[k][i - 1]) * 0.3) }
+    }
+    g.cells = std.Vec.filled((g.lines[0].len() + 1) * (g.lines[1].len() + 1) * (g.lines[2].len() + 1), 0u32)
+    for n in 0..boxes.len() {
+        let from_: Vec<u64> = [line_at(g.lines[k], boxes[n].0.dot(AXES[k])) + 1 for k in 0..3u64]
+        let to: Vec<u64> = [line_at(g.lines[k], boxes[n].1.dot(AXES[k])) + 1 for k in 0..3u64]
+        for x in from_[0]..to[0] { for y in from_[1]..to[1] { for z in from_[2]..to[2] {
+            let at = g.cell([x, y, z])
+            g.cells[at] = n.to_u32() + 1
+        } } }
+    }
+    g
+}
+
+priv fn Grid.cell(g: Grid, at: [u64; 3]) -> u64 { (at[0] * (g.lines[1].len() + 1) + at[1]) * (g.lines[2].len() + 1) + at[2] }
+
+/// What fills the cell beside a crossing of lines. `side` is 1 along each axis where the cell is beyond the crossing.
+priv fn Grid.beside(g: Grid, line: [u64; 3], side: [u64; 3]) -> u32 { g.cells[g.cell([line[0] + side[0], line[1] + side[1], line[2] + side[2]])] }
+
+priv fn across(side: [u64; 3], axis: u64) -> [u64; 3] {
+    let out = side
+    out[axis] = 1 - side[axis]
+    out
+}
+
+/// Where the corner of a face is that looks along `axis`. It keeps away from the edges that stick out.
+priv fn Grid.corner(g: Grid, line: [u64; 3], side: [u64; 3], axis: u64) -> math.Vec3 {
+    let p = math.Vec3.new(g.lines[0][line[0]], g.lines[1][line[1]], g.lines[2][line[2]])
+    for k in 0..3u64 { if k != axis && g.beside(line, across(side, k)) == 0 { p = p.add(AXES[k].scale(if side[k] == 1 { g.edge } else { -g.edge })) } }
+    p
+}
+
+/// The way that a face looks whose cell is on this side of its corner.
+priv fn outward(side: [u64; 3], axis: u64) -> math.Vec3 { AXES[axis].scale(if side[axis] == 1 { -1.0 } else { 1.0 }) }
+
+/// Goes around a crossing of lines from one face to the next, over the edge between them that runs along the axis `edge`.
+/// Returns the cell of the next face, the axis that it looks along, and the edge to go on over.
+priv fn Grid.next(g: Grid, line: [u64; 3], side: [u64; 3], axis: u64, edge: u64) -> ([u64; 3], u64, u64) {
+    let over = 3 - axis - edge
+    let beside = across(side, over)
+    if g.beside(line, beside) == 0 { return (side, over, axis) }
+    let front = across(beside, axis)
+    if g.beside(line, front) == 0 { (beside, axis, over) } else { (front, over, axis) }
+}
+
+/// How the picture lies on a side of a box: which way its top is. On walls that is up. Boards of floors run along the longer
+/// side.
+priv fn picture_up(axis: u64, size: math.Vec3) -> math.Vec3 { if axis != 1 { math.Vec3.Y } else if size.x > size.z { math.Vec3.X } else { math.Vec3.Z } }
+
+/// Adds the faces of the grid to the lists with the coatings of their boxes, with narrow edges between those that meet
+/// where it sticks out.
+priv fn Grid.cover(g: Grid, boxes: [(math.Vec3, math.Vec3)], coatings: [Coating], mut lists: Vec<Faces>) {
+    let count: [u64; 3] = [g.lines[0].len(), g.lines[1].len(), g.lines[2].len()]
+    for x in 1..count[0] { for y in 1..count[1] { for z in 1..count[2] {
+        let at: [u64; 3] = [x, y, z]
+        let own = g.cells[g.cell(at)].to_u64()
+        if own == 0 { continue }
+        let size = boxes[own - 1].1.sub(boxes[own - 1].0)
+        let list = faces_with(mut lists, coatings[own - 1])
+        // The crossing at a corner of the cell, by the side of it that the cell is on.
+        let crossing: fn([u64; 3], [u64; 3]) -> [u64; 3] = { at, side => [at[0] - side[0], at[1] - side[1], at[2] - side[2]] }
+        for axis in 0..3u64 { for far in 0..2u64 {
+            let side: [u64; 3] = [0, 0, 0]
+            side[axis] = 1 - far
+            if g.beside(crossing(at, side), across(side, axis)) != 0 { continue }
+            let (c, d) = ((axis + 1) % 3, (axis + 2) % 3)
+            let (n, up) = (outward(side, axis), picture_up(axis, size))
+            let piece: Vec<Point> = []
+            for k in [(0u64, 0u64), (1, 0), (1, 1), (0, 1)] {
+                side[c] = k.0
+                side[d] = k.1
+                piece.push(lists[list].flat(g.corner(crossing(at, side), side, axis), n, n, up))
+            }
+            lists[list].add(piece)
+            // Each edge is added by the first of its two faces.
+            let other = c
+            for near in 0..2u64 {
+                side[other] = near
+                if axis == 2 && other == 0 || axis != 2 && other == axis + 1 {} else { continue }
+                if g.beside(crossing(at, side), across(side, other)) != 0 { continue }
+                let m = outward(side, other)
+                let strip: Vec<Point> = []
+                for k in 0..2u64 {
+                    side[3 - axis - other] = k
+                    let line = crossing(at, side)
+                    let ends = [lists[list].flat(g.corner(line, side, axis), n, n, up), lists[list].flat(g.corner(line, side, other), m, n, up)]
+                    for e in if k == 0 { [ends[0], ends[1]] } else { [ends[1], ends[0]] } { strip.push(e) }
+                }
+                lists[list].add(strip)
+            }
+        } }
+    } } }
+    for x in 0..count[0] { for y in 0..count[1] { for z in 0..count[2] { g.close([x, y, z], boxes, coatings, mut lists) } } }
+}
+
+/// Closes what edges leave open around a crossing of lines.
+priv fn Grid.close(g: Grid, line: [u64; 3], boxes: [(math.Vec3, math.Vec3)], coatings: [Coating], mut lists: Vec<Faces>) {
+    let seen: [bool; 24] = [false; 24]
+    for start in 0..24u64 {
+        let (axis, bits) = (start % 3, start / 3)
+        let side: [u64; 3] = [bits & 1, (bits >> 1) & 1, bits >> 2]
+        let own = g.beside(line, side).to_u64()
+        if seen[start] || own == 0 || g.beside(line, across(side, axis)) != 0 { continue }
+        let list = faces_with(mut lists, coatings[own - 1])
+        let (look, up) = (outward(side, axis), picture_up(axis, boxes[own - 1].1.sub(boxes[own - 1].0)))
+        let piece: Vec<Point> = []
+        let edge = (axis + 1) % 3
+        while !seen[(side[0] + side[1] * 2 + side[2] * 4) * 3 + axis] {
+            seen[(side[0] + side[1] * 2 + side[2] * 4) * 3 + axis] = true
+            let p = lists[list].flat(g.corner(line, side, axis), outward(side, axis), look, up)
+            if piece.len() == 0 || (piece[piece.len() - 1].p != p.p && piece[0].p != p.p) { piece.push(p) }
+            let next = g.next(line, side, axis, edge)
+            side = next.0
+            axis = next.1
+            edge = next.2
+        }
+        if piece.len() > 2 { lists[list].add(piece) }
+    }
+}
+
+/// The turn of a block without quarter turns, and half of its size along that.
+priv fn upright(b: Block) -> (f32, math.Vec3) {
+    let quarters = std.f32.round(b.heading / QUARTER)
+    (b.heading - quarters * QUARTER, if quarters.to_i32() % 2 == 0 { b.half } else { math.Vec3.new(b.half.z, b.half.y, b.half.x) })
+}
+
+/// Adds boxes that stand still, each with the name of a material or a color as `#rrggbb`. Those that are turned the same way
+/// and touch become one, and where some overlap, the last one counts. Pictures have their true size, and run on from one box
+/// to the next.
+pub fn Scene.add_blocks(mut s: Scene, blocks: [(Block, str)]) needs { std.sys.Fs } {
+    let object: Option<u32> = .None
+    let done: Vec<bool> = std.Vec.filled(blocks.len(), false)
+    for first in 0..blocks.len() {
+        if done[first] { continue }
+        let heading = upright(blocks[first].0).0
+        let clear = blocks[first].1 == "glass"
+        let frame = Block { at: blocks[first].0.at, half: math.Vec3.ZERO, heading }.frame()
+        let back = frame.inverse()
+        let boxes: Vec<(math.Vec3, math.Vec3)> = []
+        let coatings: Vec<Coating> = []
+        for i in first..blocks.len() {
+            let (b, of) = blocks[i]
+            let (turn, half) = upright(b)
+            if done[i] || boxes.len() == TOGETHER || (of == "glass") != clear || (turn - heading).abs() > 1.0e-4 { continue }
+            done[i] = true
+            let at = back.transform_point3(b.at)
+            boxes.push((at.sub(half), at.add(half)))
+            coatings.push(s.add_finish(Finish.read(of), half.y * 2.0 <= FLOOR_HIGH && std.f32.min(half.x, half.z) * 2.0 >= FLOOR_WIDE))
+        }
+        let lists: Vec<Faces> = []
+        Grid.new(boxes).cover(boxes, coatings, mut lists)
+        for x in lists {
+            if x.corners.len() == 0 { continue }
+            let owner = object ?? s.add_object("rooms", false)
+            object = .Some(owner)
+            let mesh = s.add_faces(x)
+            s.instances.push(Instance { mesh, object: owner, to_world: frame })
+        }
+    }
+}
+
+/// The radius of the glass balls of lamps, and how far below a ceiling a cord is looked for.
+priv const LAMP: f32 = 0.11
+priv const LONGEST_CORD: f32 = 6.0
+/// Lamps of 2700 kelvin, as light with a luminance of one.
+priv const LAMP_COLOR: math.Vec3 = math.Vec3 { x: 1.914, y: 0.810, z: 0.191 }
+
+/// How far it is from a point up to the first surface that stands still.
+priv fn Scene.room_above(s: Scene, p: math.Vec3) -> Option<f32> {
+    let best = LONGEST_CORD
+    for i in s.instances {
+        let o = s.objects[i.object.to_u64()]
+        let b = s.bounds(i)
+        if o.moves || o.bends || b.min.x > p.x || b.max.x < p.x || b.min.z > p.z || b.max.z < p.z || b.max.y < p.y || b.min.y > p.y + best { continue }
+        let mesh = s.meshes[i.mesh.to_u64()]
+        let back = i.to_world.inverse()
+        let (from_, way) = (back.transform_point3(p), back.transform_vector3(math.Vec3.Y))
+        for t in 0..mesh.triangles.to_u64() {
+            let at = mesh.first_index.to_u64() + t * 3
+            let a = s.position((mesh.first_vertex + s.indices[at]).to_u64())
+            let e = s.position((mesh.first_vertex + s.indices[at + 1]).to_u64()).sub(a)
+            let f = s.position((mesh.first_vertex + s.indices[at + 2]).to_u64()).sub(a)
+            let n = way.cross(f)
+            let d = e.dot(n)
+            if d.abs() < 1.0e-12 { continue }
+            let q = from_.sub(a)
+            let (u, r) = (q.dot(n) / d, q.cross(e))
+            let (v, far) = (way.dot(r) / d, f.dot(r) / d)
+            if u >= 0.0 && v >= 0.0 && u + v <= 1.0 && far > 0.0 && far < best { best = far }
+        }
+    }
+    if best < LONGEST_CORD { .Some(best) } else { .None }
+}
+
+/// Adds a ball of white glass that gives so many lumen, with its middle at `at`. It hangs by a cord from what is above it.
+pub fn Scene.add_lamp(mut s: Scene, at: math.Vec3, lumen: f32) needs { std.sys.Fs } {
+    let candelas = lumen / (4.0 * std.f32.PI * std.f32.PI * LAMP * LAMP)
+    let name = "made lamp $lumen"
+    let glass: Option<u32> = .None
+    for i in 0..s.material_names.len() { if s.material_names[i] == name { glass = .Some(i.to_u32()) } }
+    let light = glass ?? s.add_material(name, Material {
+        base: math.Vec3.new(0.82, 0.79, 0.73), specular: math.Vec3.new(0.0, 0.04, 0.0), roughness: 0.3, flags: MATERIAL_METAL_ROUGH, emissive: LAMP_COLOR.scale(candelas * 0.001).div(LAMP_TINT)
+    })
+    let ball = Faces { coating: Coating { material: light, wide: 1.0 } }
+    ball.add_ball(LAMP, 16, math.Transform.from_translation(math.Vec3.new(0.0, -LAMP, 0.0)))
+    let brass = Faces { coating: s.add_finish(Finish.read("brass"), false) }
+    brass.add_cylinder(0.034, 0.045, math.Transform.from_translation(math.Vec3.new(0.0, LAMP - 0.008, 0.0)))
+    let cord = Faces { coating: s.add_finish(Finish.read("rubber"), false) }
+    if s.room_above(at) is .Some(high) {
+        let begin = LAMP + 0.037
+        if high > begin + 0.03 {
+            brass.add_cylinder(0.05, 0.022, math.Transform.from_translation(math.Vec3.new(0.0, high - 0.022, 0.0)))
+            cord.add_cylinder(0.0032, high - 0.022 - begin, math.Transform.from_translation(math.Vec3.new(0.0, begin, 0.0)))
+        }
+    }
+    let object = s.add_object("lamp", false)
+    for f in [ball, brass, cord] {
+        if f.corners.len() == 0 { continue }
+        let mesh = s.add_faces(f)
+        s.instances.push(Instance { mesh, object, to_world: math.Transform.from_translation(at) })
+    }
+}
+
+/// How much is inside of the closed surfaces of what was added, for tests.
+priv fn volume_of(s: Scene) -> f32 {
+    let sum: f32 = 0.0
+    for i in s.instances {
+        let m = s.meshes[i.mesh.to_u64()]
+        let p = s.points(i)
+        for t in 0..m.triangles.to_u64() {
+            let k = [p[s.indices[m.first_index.to_u64() + t * 3 + n].to_u64()] for n in 0..3u64]
+            sum += k[0].dot(k[1].cross(k[2])) / 6.0
+        }
+    }
+    sum
+}
+
+/// How many sides of triangles have no other triangle at them, or more than one.
+priv fn open_sides(s: Scene) -> u64 {
+    let ends: Vec<(math.Vec3, math.Vec3)> = []
+    for i in s.instances {
+        let m = s.meshes[i.mesh.to_u64()]
+        let p = s.points(i)
+        for t in 0..m.triangles.to_u64() {
+            let k = [p[s.indices[m.first_index.to_u64() + t * 3 + n].to_u64()] for n in 0..3u64]
+            for n in 0..3u64 { ends.push((k[n], k[(n + 1) % 3])) }
+        }
+    }
+    let open: u64 = 0
+    for a in ends {
+        let fits: u64 = 0
+        for b in ends { if a.0.distance(b.1) < 1.0e-5 && a.1.distance(b.0) < 1.0e-5 { fits += 1 } }
+        if fits != 1 { open += 1 }
+    }
+    open
+}
+
+test "a box has edges that catch light, and is closed" { provide { std.sys.MemFs } {
+    let s = Scene.new()
+    s.add_blocks([(Block { at: math.Vec3.new(3.0, 1.0, 2.0), half: math.Vec3.new(1.0, 0.5, 0.25), heading: 0.4 }, "plaster")])
+    assert s.instances.len() == 1 && s.meshes[0].triangles == 6 * 2 + 12 * 2 + 8
+    assert open_sides(s) == 0
+    // Twelve edges take away a little.
+    let v = volume_of(s)
+    assert v < 1.0 && v > 1.0 - 0.5 * EDGE * EDGE * 14.1
+    let n = s.bounds(s.instances[0])
+    assert (n.min.y - 0.5).abs() < 1.0e-5 && (n.max.y - 1.5).abs() < 1.0e-5
+} }
+
+test "boxes that touch become one, and the last one counts" { provide { std.sys.MemFs } {
+    let s = Scene.new()
+    let half = math.Vec3.new(1.0, 0.5, 0.5)
+    // An L, whose second leg is given with a quarter turn.
+    s.add_blocks([
+        (Block { at: math.Vec3.ZERO, half }, "brick"), (Block { at: math.Vec3.new(0.5, 0.0, 1.5), half, heading: QUARTER }, "brick")
+        (Block { at: math.Vec3.new(0.5, 0.0, 1.5), half: math.Vec3.new(0.5, 0.5, 0.5) }, "oak"), (Block { at: math.Vec3.new(0.0, 9.0, 0.0), half }, "glass")
+    ])
+    assert s.meshes.len() == 3
+    let v = volume_of(s)
+    assert v > 5.99 && v < 6.0
+    let area: Vec<f32> = [s.area(i) for i in s.instances]
+    // The oak has three free sides and the bottom and the top.
+    assert (area[1] - 4.0).abs() < 0.1
+    let at = s.points(s.instances[0])
+    // Pictures of bricks are 1.4 meters wide, and stand upright on walls.
+    let mesh = s.meshes[0]
+    for t in 0..mesh.triangles.to_u64() {
+        let k: Vec<u64> = [(mesh.first_vertex + s.indices[mesh.first_index.to_u64() + t * 3 + n]).to_u64() for n in 0..3u64]
+        for n in 1..3u64 {
+            let (a, b) = (k[0] * ATTRIBUTE_WORDS, k[n] * ATTRIBUTE_WORDS)
+            if unpack_direction(s.attributes[a]).y.abs() > 0.1 || s.attributes[a] != s.attributes[b] { continue }
+            let up = at[k[n] - mesh.first_vertex.to_u64()].y - at[k[0] - mesh.first_vertex.to_u64()].y
+            assert ((f32.from_bits(s.attributes[a + 3]) - f32.from_bits(s.attributes[b + 3])) * 1.4 - up).abs() < 1.0e-4
+        }
+    }
+} }
+
+test "a lamp hangs from the ceiling and gives the light that it says" { provide { std.sys.MemFs } {
+    let s = Scene.new()
+    s.add_blocks([(Block { at: math.Vec3.new(0.0, 2.7, 0.0), half: math.Vec3.new(2.0, 0.1, 2.0), heading: 0.3 }, "plaster")])
+    let first = s.instances.len()
+    s.add_lamp(math.Vec3.new(0.5, 2.0, 0.5), 800.0)
+    let top: f32 = 0.0
+    let light = math.Vec3.ZERO
+    for i in s.instances[first..] {
+        top = std.f32.max(top, s.bounds(i).max.y)
+        let m = s.materials[s.meshes[i.mesh.to_u64()].material.to_u64()]
+        light = light.add(m.emissive.mul(LAMP_TINT).scale(s.area(i) * std.f32.PI * 1000.0))
+    }
+    assert (top - 2.6).abs() < 1.0e-4
+    assert (light.dot(math.Vec3.new(0.2126, 0.7152, 0.0722)) - 800.0).abs() < 12.0
+} }

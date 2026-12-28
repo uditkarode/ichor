@@ -24,18 +24,16 @@ pub enum Event {
     Failed { why: str, stack: str }
 }
 
-/// One engine with all that its scripts hold. It has to be dropped.
-pub linear struct Script { priv at: u64 }
+/// One engine with all that its scripts hold, until `Script.drop`.
+pub struct Script { priv at: u64 }
 
 /// How often a call may be looked at before it counts as endless. Each time is some ten thousand steps of a script.
 pub const PATIENT: i64 = 3000
 
 pub fn Script.new() -> Script needs { Js } { Script { at: Js.new() } }
 
-pub fn Script.drop(move s: Script) needs { Js } {
-    let Script { at } = move s
-    Js.drop(at)
-}
+/// Ends the engine. Nothing else can be done with it after that.
+pub fn Script.drop(s: Script) needs { Js } { Js.drop(s.at) }
 
 /// Gives the text of a module that others can import by `name`.
 pub fn Script.add(mut s: Script, name: str, source: str) needs { Js } { Js.add(s.at, std.bytes.of_str(name), std.bytes.of_str(source)) }

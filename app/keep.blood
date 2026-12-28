@@ -40,7 +40,7 @@ priv fn bytes_in(v: std.json.Value, name: str, file: str) -> Vec<u8> fails { Ref
 
 priv fn number_in(v: std.json.Value, name: str) -> f64 { if v.get_view(name) is .Some(x) { x.as_f64() ?? 0.0 } else { 0.0 } }
 
-priv fn Session.go_back(mut s: Session, text: [u8], file: str) needs { ichor.gpu.Gpu } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+priv fn Session.go_back(mut s: Session, text: [u8], file: str) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
     let v = try { std.json.Value.parse_bytes(text)? } catch { std.json.Bad { .. } => fail broken(file) }
     let .Some(values) = v.get_view("values") else { fail broken(file) }
     let things = bytes_in(v, "things", file)?
@@ -78,20 +78,20 @@ fn Session.save(mut s: Session, file: str, mut j: std.json.Writer) needs { std.s
     j.field_str("path", std.path.join(s.folder, file))
 }
 
-fn Session.load(mut s: Session, file: str, mut j: std.json.Writer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
+fn Session.load(mut s: Session, file: str, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
     if !std.sys.Fs.exists(file)? { fail Refused { why: "there is no file $file" } }
     s.go_back(std.sys.Fs.read(file)?, file)?
     s.put_state(mut j)
 }
 
-fn Session.restart(mut s: Session, mut j: std.json.Writer) needs { ichor.gpu.Gpu } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.restart(mut s: Session, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
     let text = s.beginning.clone()
     s.go_back(text, "the beginning")?
     s.put_state(mut j)
 }
 
 /// Runs commands one after the other. Time only moves with the commands, so that nothing depends on the clock.
-fn Session.run_script(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
+fn Session.run_script(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
     if s.in_script { fail Refused { why: "a script cannot run another one" } }
     let text = match (w.text("text"), w.text("file")) {
         (.Some(t), .None) => t

@@ -21,6 +21,8 @@ export interface Filling {
   models: ModelMade[]
   things: { name: string; kind: string; model: string; body: "still" | "loose" | "thin"; weight: number | null; at: V3; turn: Q4; shown: boolean }[]
   people: { name: string; kind: string; figure: string; at: V3; heading: number }[]
+  /** The figure of the player, or nothing for a player whose body is not shown. */
+  player: string | null
 }
 
 /** A model that things use. Those with neither a file nor parts are in the library under their name. */

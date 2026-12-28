@@ -1,0 +1,218 @@
+/** Plays a game through the controls of a player, for tests. */
+import type { Files, TestDef } from "./defs.js"
+import { breathe, host } from "./host.js"
+import type { V3 } from "./host.js"
+import { nearest, Refusal } from "./refusal.js"
+import { add, clamp, flat, headingTo, sub, wrapped } from "./vec.js"
+import { inWords, REST } from "./world.js"
+import type { Input, World } from "./world.js"
+
+/** What a test found wrong. It is thrown out of the test's own code, so that its line is known. */
+export class Failed extends Error {
+  readonly why: string
+  readonly more: { valid?: string[]; example?: string; from?: unknown }
+  constructor(why: string, more: { valid?: string[]; example?: string; from?: unknown } = {}) { super(why); this.why = why; this.more = more }
+}
+
+const TICK = 1 / 60
+/** Radians a second that a hand on a mouse turns the view. */
+const TURN = 5
+const LONGEST_WAY = 180
+
+export class Bot {
+  readonly w: World
+  private readonly def: TestDef
+  private readonly files: Files
+  private yaw: number
+  private pitch = 0
+  private low = false
+  /** What the bot does now, for the answer when it goes wrong. */
+  step = "start"
+  /** All that it did, one entry for each tick, to play it again with a picture. */
+  readonly inputs: Input[] = []
+  /** Presses a button of a screen by its text. The one who has the screens gives it. */
+  readonly pressButton: (text: string) => { found: boolean; there: string[] }
+
+  constructor(w: World, files: Files, def: TestDef, pressButton: Bot["pressButton"]) {
+    this.w = w
+    this.files = files
+    this.def = def
+    this.yaw = w.s.player.heading
+    this.pressButton = pressButton
+  }
+
+  /** Lets one tick pass. */
+  tick(more: Partial<Input> = {}): void {
+    const i: Input = { ...REST, dt: TICK, yaw: this.yaw, pitch: this.pitch, sneak: this.low, ...more }
+    breathe()
+    this.w.step(i)
+    this.inputs.push(i)
+    const bad = this.w.problems[0]
+    if (bad) throw new Failed(`the rule ${bad.rule} failed`, { from: bad.error })
+    if (this.def.always && !this.def.always({ world: this.w.face, player: this.w.playerFace })) throw new Failed("`always` is not true any more")
+    this.over()
+    if (this.w.s.time > (this.def.within ?? 600)) throw new Failed(`the test takes longer than ${this.def.within ?? 600} seconds in the game`)
+  }
+  /** Whether there is nothing left to do. A lost game ends the test, unless it waits for that. */
+  private over(): boolean {
+    if (this.w.s.stage === "lost") throw new Failed(`the game is lost${this.w.s.ending ? `: ${this.w.s.ending}` : ""}`)
+    return this.w.s.stage === "won"
+  }
+
+  private turnTo(yaw: number, pitch: number): boolean {
+    const a = wrapped(yaw - this.yaw)
+    const b = pitch - this.pitch
+    this.yaw = wrapped(this.yaw + clamp(a, -TURN * TICK, TURN * TICK))
+    this.pitch += clamp(b, -TURN * TICK, TURN * TICK)
+    return Math.abs(a) < 0.02 && Math.abs(b) < 0.02
+  }
+  private point(where: string | V3): V3 {
+    try { return this.w.point(where) } catch (e) { throw e instanceof Refusal ? new Failed(e.why, { ...(e.more.valid ? { valid: [...e.more.valid] } : {}) }) : e }
+  }
+
+  goTo(where: string | V3, how: { run?: boolean; sneak?: boolean; near?: number } = {}): void {
+    const name = inWords(where)
+    this.step = `go to ${name}`
+    const to = typeof where === "string" ? this.w.map.before(where) ?? this.point(where) : where
+    this.goNear(to, how.near ?? 0.3, name, how)
+  }
+  private goNear(to: V3, near: number, name: string, how: { run?: boolean; sneak?: boolean }): void {
+    const w = this.w
+    const p = w.s.player
+    let way: V3[] | null = null
+    let held = 0
+    let planned = -1
+    const begun = w.s.time
+    while (flat(p.at, to) > near) {
+      if (this.over()) return
+      if (!way || held > 0.7 || w.s.time - planned > 4) {
+        if (held > 0.7) this.around()
+        held = 0
+        planned = w.s.time
+        way = host.way(p.at, to)
+        if (!way) throw this.noWay(to, name)
+      }
+      while (way.length > 1 && flat(p.at, way[0]!) < 0.25) way.shift()
+      const next = way[0]!
+      if (way.length === 1 && flat(p.at, next) < 0.12) return
+      const from: V3 = [...p.at]
+      this.turnTo(headingTo(p.at, next), 0)
+      const off = Math.abs(wrapped(headingTo(p.at, next) - this.yaw))
+      const last = way.length === 1 && flat(p.at, next) < 0.8
+      this.tick({ ahead: off < 1 ? (last ? 0.5 : 1) : 0, run: (how.run ?? false) && !last, sneak: this.low || (how.sneak ?? false) })
+      held = off < 1 && flat(from, p.at) < 0.003 ? held + TICK : Math.max(held - TICK, 0)
+      if (w.s.time - begun > LONGEST_WAY) throw new Failed(`the player does not get to ${name} in ${LONGEST_WAY} seconds. They are ${flat(p.at, to).toFixed(1)} m away, in ${w.map.areaOf(p.at) ?? "no area"}`)
+    }
+  }
+  /** A step to the side, away from what holds the player up. */
+  private around(): void { const side = this.w.random() < 0.5 ? -1 : 1; for (let i = 0; i < 25; i++) this.tick({ side, ahead: -0.3 }) }
+
+  /** Why there is no way: the things that would open one if they were gone. */
+  private noWay(to: V3, name: string): Failed {
+    const w = this.w
+    const from = w.s.player.at
+    const guilty: string[] = []
+    for (const t of w.s.things) {
+      if (t.gone || t.holder || (w.kindOf(t).body ?? "still") !== "still") continue
+      const n = w.number(t)
+      host.body(n, 0)
+      if (host.way(from, to)) guilty.push(t.name)
+      host.body(n, 1)
+      host.put(n, t.at, t.turn)
+    }
+    const here = w.map.areaOf(from) ?? "where the player is"
+    const what = guilty.map(n => `${n} ${JSON.stringify(w.thing(n)!.state)}`).join(" and ")
+    return new Failed(guilty.length ? `there is no way from ${here} to ${name}: ${what} ${guilty.length > 1 ? "are" : "is"} in the way` : `there is no way from ${here} to ${name}`,
+      guilty.length ? { example: `bot.use("${guilty[0]}")` } : {})
+  }
+
+  lookAt(what: string | V3): void {
+    this.step = `look at ${inWords(what)}`
+    const to = (): V3 => {
+      const at = this.point(what)
+      const t = typeof what === "string" ? this.w.thing(what) : null
+      return t ? add(at, [0, this.w.map.sizeOf(t.model)[1] / 2, 0]) : typeof what === "string" && this.w.person(what) ? add(at, [0, 1.3, 0]) : at
+    }
+    for (let i = 0; i < 180; i++) {
+      const eyes = this.w.eyes(this.w.s.player)
+      const way = sub(to(), eyes)
+      if (this.turnTo(headingTo(eyes, to()), Math.atan2(way[1], Math.hypot(way[0], way[2])))) { this.tick(); return }
+      this.tick()
+    }
+  }
+  use(name: string): void {
+    this.step = `use ${name}`
+    const w = this.w
+    const t = w.thing(name)
+    const x = t ?? w.person(name)
+    if (!x) throw new Failed(`there is no thing "${name}"`, { valid: nearest(name, [...w.s.things, ...w.s.people].map(o => o.name)) })
+    if (t?.holder) throw new Failed(`${t.holder === "player" ? "the player" : t.holder} has ${name} already`)
+    if (t && (t.gone || !t.shown)) throw new Failed(`${name} is not there`)
+    const reach = w.hands.reach
+    for (let i = 0; i < 6; i++) {
+      const before = w.map.before(name) ?? x.at
+      if (flat(w.s.player.at, x.at) > reach * 0.75) this.goNear(before, 0.25, name, {})
+      if (this.over()) return
+      this.step = `use ${name}`
+      this.lookAt(name)
+      for (let k = 0; k < 4 && w.s.player.target !== name; k++) this.tick()
+      if (w.s.player.target === name) { this.tick({ use: true }); this.tick(); return }
+      // Someone who walks goes on meanwhile.
+      if (t) break
+    }
+    const sees = w.s.player.target
+    const def = t ? w.kindOf(t) : w.characterOf(w.person(name)!)
+    if (!def.on?.["use"] && !("carry" in def && def.carry)) throw new Failed(`${name} can't be used: its kind ${x.kind} has no \`use\` rule and no \`carry\``, { example: "on: { use({ self, by }) { } }" })
+    throw new Failed(`the player can't reach ${name}: ${sees ? `${sees} is in front of it` : `it is ${flat(w.s.player.at, x.at).toFixed(1)} m away and ${(x.at[1] - w.s.player.at[1]).toFixed(1)} m high, or behind something`}`)
+  }
+  take(name: string): void {
+    this.use(name)
+    this.step = `take ${name}`
+    if (!this.over() && !this.w.s.player.items.includes(name)) throw new Failed(`the player does not have ${name} after using it`, { example: "carry: true" })
+  }
+  throwAt(what: string | V3): void {
+    this.step = `throw at ${inWords(what)}`
+    const w = this.w
+    if (!w.s.player.items.some(n => w.kindOf(w.thing(n)!).body === "loose")) throw new Failed("the player has nothing to throw", { valid: w.s.things.filter(t => w.kindOf(t).carry && w.kindOf(t).body === "loose").map(t => t.name), example: 'body: "loose", carry: true' })
+    const at = this.point(what)
+    // High enough to come down there: the flatter one of the two arcs.
+    const eyes = w.eyes(w.s.player)
+    const d = flat(eyes, at)
+    const v = w.hands.throws
+    const drop = at[1] - eyes[1]
+    let best = 0
+    let least = Infinity
+    for (let a = -1; a < 1.2; a += 0.01) {
+      const time = d / (v * Math.cos(a))
+      const miss = Math.abs((v * Math.sin(a) + 1.2) * time - 4.905 * time * time - drop)
+      if (miss < least - 1e-6) { least = miss; best = a }
+    }
+    for (let i = 0; i < 180; i++) { const there = this.turnTo(headingTo(eyes, at), best); this.tick(); if (there) break }
+    this.tick({ throw: true })
+  }
+  press(key: string, seconds = 0.1): void {
+    this.step = `press ${key}`
+    const named = Object.entries(this.files.game.keys ?? {}).filter(([, k]) => k === key).map(([n]) => n)
+    const hold = { w: { ahead: 1 }, s: { ahead: -1 }, a: { side: -1 }, d: { side: 1 }, shift: { run: true }, ctrl: { sneak: true } }[key] ?? {}
+    const once = key === "space" ? { jump: true } : key === "e" ? { use: true } : key === "q" ? { throw: true } : {}
+    this.tick({ ...hold, ...once, keys: named })
+    for (let left = seconds - TICK; left > 0; left -= TICK) this.tick(hold)
+  }
+  click(button: string): void {
+    this.step = `click ${button}`
+    const { found, there } = this.pressButton(button)
+    if (!found) throw new Failed(`no button on the screen says "${button}"`, { valid: there })
+    this.tick()
+  }
+  sneak(on: boolean): void { this.low = on }
+  wait(seconds: number): void { this.step = `wait ${seconds} seconds`; for (let left = seconds; left > 0; left -= TICK) this.tick() }
+  waitUntil(fact: (e: { world: unknown; player: unknown }) => boolean, why: string, within = 30): void {
+    this.step = `wait until ${why}`
+    const is = (): boolean => fact({ world: this.w.face, player: this.w.playerFace })
+    for (let left = within; left > 0; left -= TICK) {
+      if (is()) return
+      try { this.tick() } catch (e) { if (this.w.s.stage === "lost" && is()) return; throw e }
+    }
+    throw new Failed(`it does not happen within ${within} seconds: ${why}`)
+  }
+}

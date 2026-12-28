@@ -22,7 +22,7 @@ pub struct Player {
     /// Whether a foot came down in the last frame.
     priv stepped: bool = false
     /// How high the eyes are above the feet.
-    priv tall: f32 = EYES
+    tall: f32 = EYES
     /// The way that the body faces, in radians clockwise from north, how fast it turns, and how fast it goes.
     priv heading: f32 = 0.0
     priv turning: f32 = 0.0
@@ -72,7 +72,7 @@ pub fn Player.eyes(p: Player) -> math.Vec3 {
 }
 
 /// Moves the head with the steps and with the ground.
-priv fn Player.nod(mut p: Player, seconds: f32) {
+fn Player.nod(mut p: Player, seconds: f32) {
     let v = p.pawn.velocity
     let speed = std.f32.sqrt(v.x * v.x + v.z * v.z)
     // Two steps get longer with the speed: 1.4 meters for someone who walks and 2.7 for someone who runs.
@@ -99,7 +99,7 @@ pub fn Session.set_walking(mut s: Session, on: bool) fails { ichor.motion.Motion
     if !on { s.set_body(.None)? }
     s.player.on = on
     s.player.way = []
-    if on { s.set_down() }
+    if on && s.plays.len() == 0 { s.set_down() }
 }
 
 /// Puts the player where the camera is, with their feet on the ground.
@@ -165,6 +165,10 @@ priv fn Session.next_body(mut s: Session) fails { ichor.motion.MotionError } {
 
 /// What a key does at the moment that it goes down.
 fn Session.tap(mut s: Session, key: str) fails { ichor.motion.MotionError } {
+    if s.plays.len() > 0 {
+        s.plays[0].tapped.push(key.clone())
+        return
+    }
     match key {
         "f" => s.set_walking(!s.player.on)?
         "v" => s.set_behind(!s.player.behind)?
@@ -248,7 +252,7 @@ priv fn Player.turn_to(mut p: Player, to: math.Vec3, pace: f32, seconds: f32) ->
 
 /// Turns the body of someone who looks along `yaw` to where it goes, or to where it looks when it stands. It walks backwards
 /// when that is less of a turn.
-priv fn Player.face(mut p: Player, yaw: f32, seconds: f32) {
+fn Player.face(mut p: Player, yaw: f32, seconds: f32) {
     let v = p.pawn.velocity
     let speed = std.f32.sqrt(v.x * v.x + v.z * v.z)
     let goal = p.heading
@@ -296,7 +300,7 @@ priv fn Session.follow_way(mut s: Session, seconds: f32) -> math.Vec3 {
 
 /// Sends the player to a place, and moves the world on until they are there. A world whose time runs by itself goes on
 /// with other commands meanwhile.
-fn Session.walk_to(mut s: Session, x: f32, z: f32, runs: bool) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.walk_to(mut s: Session, x: f32, z: f32, runs: bool) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.set_walking(true)?
     if s.r.camera.eye != s.player.left { s.set_down() }
     let to = math.Vec3.new(x, s.player.pawn.at.y, z)

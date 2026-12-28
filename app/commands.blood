@@ -93,6 +93,10 @@ priv fn set_args() -> Vec<Arg> {
 pub fn commands() -> Vec<Command> { [
     takes(cmd("help", "lists the commands, or explains one", "help throw", []), text("command", "the command to explain"), false)
     cmd("state", "the size, the frame, the time, the graphics card's milliseconds for a frame, and a number for where all things are", "state", [])
+    cmd("game", "what goes on in the game: where the player and the characters are and what they do, and the state of things", "game", [])
+    takes(cmd("replay", "plays a test of the game again and saves pictures of it, the last one of its end, where a test that failed went wrong", "replay finish pictures=4", [
+        num("pictures", "how many, spread over the test"), num("at", "seconds into the test, for a picture of that moment"), num("seed", "as for try"), text("out", "the file, out/TEST.png by default"), num("wide", "the width of the pictures")
+    ]), needed(text("test", "its name")), false)
     cmd("list", "everything that set can change, with its value", "list", [])
     cmd("set", "changes the camera, the light or the look", "set sun.height=5 sun.heading=120", set_args())
     cmd("undo", "takes back the last set, go, look or load, except for where things are", "undo", [])
@@ -100,7 +104,7 @@ pub fn commands() -> Vec<Command> { [
     cmd("look", "turns the camera by degrees, or to face a point of the world", "look x=-14 y=1.2 z=12", [
         num("right", "degrees to the right"), num("up", "degrees up"), num("x", "of the point to face"), num("y", "of the point to face"), num("z", "of the point to face")
     ])
-    takes(cmd("press", "holds keys down for a while, as someone at the window would", "press w shift seconds=1.5", [num("seconds", "how long, 0.25 by default")]), needed(choice("keys", KEYS, "one or more of w a s d e q, shift to run, space to jump, f to go from flying to walking and back, v to go from the player's eyes to the camera behind them and back, b to be the next one of the people")), true)
+    takes(cmd("press", "holds keys down for a while, as someone at the window would", "press w shift seconds=1.5", [num("seconds", "how long, 0.25 by default")]), needed(choice("keys", KEYS, "one or more of w a s d e q, shift to run, space to jump, f to go from flying to walking and back, v to go from the player's eyes to the camera behind them and back, b to be the next one of the people. In a game e uses what is in front of the player, q throws, ctrl sneaks, and the game can have keys of its own")), true)
     takes(cmd("walk", "puts the player on their feet below the camera, or lets the camera fly again, and tells where they are, whether they stand on the ground and what they touch. With to, x and z they walk there on their own. The keys of press move them", "walk to x=-14 z=12", [
         num("on", "1 to walk, 0 to fly"), text("body", "the name or the index of one of the people, who becomes the player's body, or none"), choice("view", ["eyes", "behind"], "where the camera is, behind when a body is given")
         num("x", "of the place to walk to"), num("z", "of the place to walk to"), num("run", "1 to run there")

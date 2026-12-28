@@ -1,0 +1,727 @@
+/**
+ * The world while it runs: things, characters and the player, their state, and the rules that change it.
+ *
+ * All that lasts is in `WorldState`, which is plain data. The rest can be made from it and the files of the game.
+ */
+import type { CharacterDef, Data, Files, KindDef, ModelDef, PlaceDef, PlayerDef, Pose, Rule } from "./defs.js"
+import { DOING, host } from "./host.js"
+import type { Q4, V3 } from "./host.js"
+import type { Level } from "./map.js"
+import { moveOn, resting } from "./people.js"
+import type { TaskState } from "./people.js"
+import { Refusal, unknown } from "./refusal.js"
+import { CLEAR, FAINT, SOUNDS } from "./sounds.js"
+import { add, ahead, byHeading, byTilt, clamp, degrees, distance, dot, flat, headingOf, RADIANS, scale, sub, times, turned, unit } from "./vec.js"
+
+export interface ThingState {
+  name: string
+  kind: string
+  state: Record<string, Data>
+  /** Where the place put it, or where it was put since. Its pose is beside this. */
+  home: { at: V3; turn: Q4 }
+  at: V3
+  turn: Q4
+  /** turn, tilt and slide: as they are, where they began, where they go to, and when. */
+  pose: { now: number[]; from: number[]; to: number[]; begun: number; seconds: number }
+  shown: boolean
+  gone: boolean
+  holder: string | null
+  model: string
+}
+export interface PersonState {
+  name: string
+  kind: string
+  state: Record<string, Data>
+  at: V3
+  heading: number
+  speed: number
+  items: string[]
+  task: TaskState
+  route: { spots: string[]; wait: number }
+  /** How far they made out the player. */
+  notice: number
+  /** What they have in sight, or had a moment ago: where it was, and for how long it is gone. */
+  sees: Record<string, { last: V3; gone: number }>
+  saying: { text: string; until: number } | null
+  doing: number
+  looks: V3 | null
+  /** Meters walked since the last foot came down. */
+  stride: number
+}
+export interface PlayerState extends PersonState {
+  pitch: number
+  velocity: V3
+  grounded: boolean
+  sneaks: boolean
+  runs: boolean
+  height: number
+  lit: number
+  target: string | null
+  hint: { text: string; until: number } | null
+}
+export interface WorldState {
+  place: string
+  time: number
+  tick: number
+  dt: number
+  dice: number
+  stage: "play" | "won" | "lost"
+  ending: string
+  shared: Record<string, Data>
+  things: ThingState[]
+  people: PersonState[]
+  player: PlayerState
+  timers: { at: number; who: string; event: string }[]
+  /** Who touches whom, and who is in which area, so that rules hear of the beginning. */
+  touching: string[]
+  inside: Record<string, string>
+  /** Which button has the focus, and how far lists are scrolled. */
+  screens: { focus: string | null; scroll: Record<string, number>; paused: boolean }
+  /** What the program has to do next: another place, or the same one from the start. */
+  next: { place: string } | null
+}
+
+/** What the player's hands do in one tick. Angles are in radians. */
+export interface Input {
+  dt: number
+  yaw: number
+  pitch: number
+  /** From -1 to 1. */
+  ahead: number
+  side: number
+  run: boolean
+  sneak: boolean
+  jump: boolean
+  use: boolean
+  throw: boolean
+  /** Names of the game's own keys that went down. */
+  keys: string[]
+}
+export const REST: Input = { dt: 1 / 60, yaw: 0, pitch: 0, ahead: 0, side: 0, run: false, sneak: false, jump: false, use: false, throw: false, keys: [] }
+
+/** A mistake that a rule made while the world ran. */
+export interface Problem { rule: string; error: unknown; count: number }
+
+const HINT_SECONDS = 3.5
+const EYES = 1.64
+const EYES_LOW = 1.05
+export const TOUCH = 0.8
+const EVERY = { light: 6, sight: 4, target: 3 }
+/** How deep rules can call rules. */
+const DEEPEST = 32
+
+export const freshPose = (): ThingState["pose"] => ({ now: [0, 0, 0, 0, 0], from: [0, 0, 0, 0, 0], to: [0, 0, 0, 0, 0], begun: 0, seconds: 0 })
+
+/** The other way around, for what a rule gives as `who` or `by`. */
+const STATE = Symbol("state")
+
+export class World {
+  readonly files: Files
+  readonly def: PlaceDef
+  readonly map: Level
+  s: WorldState
+  /** Of the tick that runs, for bots and pictures. */
+  problems: Problem[] = []
+  logs: string[] = []
+  private faces = new Map<string, any>()
+  private numbers = new Map<string, number>()
+  private heard: { name: string; at: V3; level: number; by: string | null }[] = []
+  private depth = 0
+  private readonly body: object = this.makeBodies()
+  private readonly thingFace: object = this.makeThings()
+  private readonly personFace: object = this.makePeople()
+  readonly face: any
+  readonly playerFace: any
+
+  constructor(files: Files, map: Level, state: WorldState) {
+    this.files = files
+    this.map = map
+    this.s = state
+    this.def = files.places.get(state.place)!
+    this.playerFace = this.makePlayer()
+    for (const t of state.things) this.faces.set(t.name, this.makeFace(t, this.thingFace))
+    for (const p of state.people) this.faces.set(p.name, this.makeFace(p, this.personFace))
+    state.things.forEach((t, i) => this.numbers.set(t.name, i))
+    this.face = this.makeWorld()
+  }
+
+  // --- Looking things up
+
+  kindOf(t: ThingState): KindDef { return this.files.kinds.get(t.kind)! }
+  characterOf(p: PersonState): CharacterDef { return this.files.characters.get(p.kind)! }
+  get hands(): Required<Omit<PlayerDef, "figure">> { return { view: "eyes", walk: 1.6, run: 4, sneak: 0.9, reach: 2, throws: 9, ...this.files.game.player } }
+  modelOf(t: ThingState): ModelDef | null { return this.files.models.get(t.model) ?? null }
+  thing(name: string): ThingState | null { const i = this.numbers.get(name); return i === undefined ? null : this.s.things[i]! }
+  person(name: string): PersonState | null { return name === "player" ? this.s.player : this.s.people.find(p => p.name === name) ?? null }
+  headingOfThing(t: ThingState): number { return headingOf(t.turn) }
+  number(t: ThingState): number { return this.numbers.get(t.name)! }
+  faceOf(name: string): any {
+    if (name === "player") return this.playerFace
+    const f = this.faces.get(name)
+    if (!f) throw unknown("thing", name, [...this.faces.keys()])
+    return f
+  }
+  /** Where something is that a rule names by a thing, a spot, a name or a point. */
+  point(where: any): V3 {
+    if (Array.isArray(where)) return where as V3
+    if (typeof where === "string") {
+      const t = this.thing(where) ?? this.person(where)
+      if (t) return t.at
+      const at = this.map.at(where)
+      if (at) return at
+      throw unknown("spot or thing", where, [...this.map.spots(), ...this.faces.keys()])
+    }
+    if (where && typeof where === "object" && STATE in where) return where[STATE].at
+    throw new Refusal(`${JSON.stringify(where)} is no place`, { example: 'self.goTo("office.door")' })
+  }
+
+  random(): number {
+    let a = (this.s.dice = (this.s.dice + 0x6d2b79f5) | 0)
+    a = Math.imul(a ^ (a >>> 15), a | 1)
+    a ^= a + Math.imul(a ^ (a >>> 7), a | 61)
+    return ((a ^ (a >>> 14)) >>> 0) / 4294967296
+  }
+
+  // --- Rules
+
+  /** Runs a rule. What it throws is kept as a problem, so that one mistake does not end the world. */
+  call(rule: string, f: ((e: any) => unknown) | undefined, more: object): unknown {
+    if (!f) return undefined
+    if (this.depth >= DEEPEST) return void this.fail(rule, new Refusal(`rules call each other without an end here`))
+    this.depth++
+    try { return f({ world: this.face, player: this.playerFace, ...more }) } catch (error) { this.fail(rule, error); return undefined } finally { this.depth-- }
+  }
+  fail(rule: string, error: unknown): void {
+    const same = this.problems.find(p => p.rule === rule && String(p.error) === String(error))
+    if (same) same.count++
+    else this.problems.push({ rule, error, count: 1 })
+  }
+  private rule(x: ThingState | PersonState, name: string): Rule | undefined { return (this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind))?.on?.[name] }
+  tell(x: ThingState | PersonState, name: string, more: object = {}): void {
+    if (x === this.s.player) return
+    const f = this.rule(x, name)
+    if (f) this.call(`${x.kind}.${name}`, f, { self: this.faceOf(x.name), ...more })
+  }
+  send(x: ThingState | PersonState, event: string): void {
+    const events = (this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind))?.events ?? {}
+    const f = events[event]
+    if (!f) throw unknown(`event of ${x.kind}`, event, Object.keys(events), { example: `events: { ${event}({ self }) { } }` })
+    this.call(`${x.kind}.${event}`, f, { self: this.faceOf(x.name) })
+  }
+
+  /** Something is heard. `loud` is 1 for the sound as it is. */
+  emit(name: string, at: V3, loud: number, by: string | null): void {
+    const base = SOUNDS[name]
+    if (base === undefined) throw unknown("sound", name, Object.keys(SOUNDS))
+    host.sound(name, at, loud)
+    this.heard.push({ name, at, level: base + 20 * Math.log10(Math.max(loud, 1e-3)), by })
+  }
+
+  // --- What rules hold in their hands
+
+  private check(owner: string, key: string, v: unknown): Data {
+    if (v === undefined || typeof v === "function" || typeof v === "symbol" || (typeof v === "number" && !Number.isFinite(v))) throw new Refusal(`${owner}.${key} can't be ${String(v)}: state is plain data`)
+    if (v && typeof v === "object" && STATE in v) throw new Refusal(`${owner}.${key} can't hold a thing: state is plain data. Keep its name`, { example: `self.${key} = who.name` })
+    return v as Data
+  }
+  private makeFace(x: ThingState | PersonState, proto: object): any {
+    const face = Object.create(proto, { [STATE]: { value: x } })
+    for (const key of Object.keys(x.state)) {
+      if (key in proto) throw new Refusal(`the state of ${x.kind} can't have the name "${key}", since every thing has that`, { at: `kinds/${x.kind}`, valid: [`${key}_`, `my_${key}`] })
+      Object.defineProperty(face, key, { enumerable: true, get: () => x.state[key], set: v => { x.state[key] = this.check(x.name, key, v) } })
+    }
+    return Object.preventExtensions(face)
+  }
+
+  private makeBodies(): object {
+    const w = this
+    const me = (o: any): ThingState | PersonState => o[STATE]
+    return Object.defineProperties({}, props({
+      name: o => me(o).name,
+      kind: o => me(o).kind,
+      at: o => [...me(o).at],
+      area: o => w.map.areaOf(me(o).at),
+    }, {
+      distance: (o, to) => distance(me(o).at, w.point(to)),
+      after: (o, seconds: number, event: string) => {
+        const x = me(o)
+        const events = (w.files.kinds.get(x.kind) ?? w.files.characters.get(x.kind))?.events ?? {}
+        if (!(event in events)) throw unknown(`event of ${x.kind}`, event, Object.keys(events), { example: `events: { ${event}({ self }) { } }` })
+        w.s.timers.push({ at: w.s.time + seconds, who: x.name, event })
+      },
+      send: (o, event: string) => w.send(me(o), event),
+      sound: (o, name: string, how?: { loud?: number }) => w.emit(name, add(me(o).at, [0, 0.5, 0]), how?.loud ?? 1, me(o).name),
+    }))
+  }
+  private makeThings(): object {
+    const w = this
+    const me = (o: any): ThingState => o[STATE]
+    return Object.create(this.body, props({
+      heading: o => degrees(headingOf(me(o).turn)),
+      shown: o => me(o).shown && !me(o).gone && !me(o).holder,
+      holder: o => (me(o).holder ? w.faceOf(me(o).holder!) : null),
+    }, {
+      put: (o, where) => { const t = me(o); const p = w.map.resolve(t.name, t.kind, where); w.letGo(t); w.place(t, p.at, p.turn) },
+      remove: o => { const t = me(o); w.letGo(t); t.gone = true; host.body(w.number(t), 0) },
+      push: (o, speed: V3) => host.push(w.number(me(o)), speed),
+    }))
+  }
+  private makePeople(): object {
+    const w = this
+    const me = (o: any): PersonState => o[STATE]
+    const begin = (o: any, task: Partial<TaskState> & { name: string }): void => { const p = me(o); p.task = { ...resting(w.s.time), ...task }; p.doing = DOING.stand; p.looks = null }
+    return Object.create(this.body, props({
+      heading: o => degrees(me(o).heading),
+      shown: () => true,
+      is_player: o => me(o) === w.s.player,
+      facing: o => ahead(me(o).heading, me(o) === w.s.player ? w.s.player.pitch : 0),
+      speed: o => me(o).speed,
+      items: o => me(o).items.map(n => w.faceOf(n)),
+      task: o => me(o).task.name,
+      notice: o => me(o).notice,
+    }, {
+      put: (o, where) => { const p = me(o); const r = w.map.resolve(p.name, p.kind, where); p.at = r.at; p.heading = headingOf(r.turn); if (p === w.s.player) host.stand(p.at) },
+      has: (o, what: string) => me(o).items.some(n => n === what || w.thing(n)?.kind === what),
+      give: (o, what) => w.take(me(o), w.thingOf(what)),
+      drop: (o, what) => {
+        const t = w.thingOf(what)
+        if (t.holder !== me(o).name) return
+        w.letGo(t)
+        const at = add(me(o).at, scale(ahead(me(o).heading), 0.5))
+        w.place(t, [at[0], host.top([at[0], at[1] + 1, at[2]]) ?? at[1], at[2]], byHeading(me(o).heading))
+      },
+      canSee: (o, what) => w.sees(me(o), what[STATE]) > 0,
+      hint: (o, text: string) => { if (me(o) === w.s.player) w.s.player.hint = { text, until: w.s.time + HINT_SECONDS } },
+      goTo: (o, where, how?: { run?: boolean }) => begin(o, { name: "goTo", to: w.target(me(o), where), run: how?.run ?? false }),
+      follow: (o, who, how?: { run?: boolean; distance?: number }) => begin(o, { name: "follow", who: who[STATE].name, run: how?.run ?? false, distance: how?.distance ?? 1.5 }),
+      flee: (o, from, how?: { meters?: number }) => begin(o, { name: "flee", from: w.point(from), distance: how?.meters ?? 12, run: true }),
+      patrol: (o, spots?: string[], how?: { wait?: number }) => {
+        const p = me(o)
+        if (spots) p.route = { spots: [...spots], wait: how?.wait ?? p.route.wait }
+        if (!p.route.spots.length) throw new Refusal(`${p.name} has no spots to patrol`, { example: `${p.name}: put("${p.kind}", { at: "bar", patrol: ["bar", "terrace"] })` })
+        for (const x of p.route.spots) w.point(x)
+        begin(o, { name: "patrol", step: nearestSpot(w, p) })
+      },
+      lookAt: (o, what) => begin(o, { name: "lookAt", from: w.point(what) }),
+      lookAround: (o, seconds: number) => begin(o, { name: "lookAround", until: w.s.time + seconds, heading: me(o).heading }),
+      sit: (o, on) => begin(o, { name: "sit", who: w.thingOf(on).name }),
+      use: (o, what) => begin(o, { name: "use", who: typeof what === "string" ? what : what[STATE].name }),
+      wait: (o, seconds: number) => begin(o, { name: "wait", until: w.s.time + seconds }),
+      say: (o, text: string, how?: { seconds?: number }) => { const p = me(o); p.saying = { text, until: w.s.time + (how?.seconds ?? 1.5 + text.length * 0.055) }; w.emit("voice", add(p.at, [0, 1.6, 0]), 1, p.name) },
+    }))
+  }
+  private makePlayer(): any {
+    const w = this
+    return Object.create(this.personFace, {
+      [STATE]: { get: () => w.s.player },
+      ...props({
+        lit: () => w.s.player.lit,
+        sneaks: () => w.s.player.sneaks,
+        runs: () => w.s.player.runs,
+        target: () => (w.s.player.target ? w.faceOf(w.s.player.target) : null),
+      }, {}),
+    })
+  }
+  private makeWorld(): any {
+    const w = this
+    return Object.defineProperties({}, props({
+      time: () => w.s.time,
+      dt: () => w.s.dt,
+      place: () => w.s.place,
+      state: () => w.sharedFace,
+      stage: () => w.s.stage,
+      ending: () => w.s.ending,
+      message: () => (w.s.player.hint && w.s.player.hint.until > w.s.time ? w.s.player.hint.text : null),
+      prompt: () => w.prompt(),
+      lines: () => w.s.people.filter(p => p.saying).map(p => ({ who: w.characterOf(p).label ?? words(p.name), text: p.saying!.text })),
+    }, {
+      thing: (_, name: string) => w.faceOf(name),
+      all: (_, kind: string) => [...w.s.things.filter(t => t.kind === kind && !t.gone), ...w.s.people.filter(p => p.kind === kind)].map(x => w.faceOf(x.name)),
+      isIn: (_, what, area: string) => w.map.isIn(what[STATE].at, area),
+      at: (_, where) => w.point(where),
+      random: (_, low = 0, high = 1) => low + (high - low) * w.random(),
+      pick: (_, list: unknown[]) => { if (!list.length) throw new Refusal("there is nothing to pick from in an empty list"); return list[Math.floor(w.random() * list.length)] },
+      sound: (_, name: string, at, how?: { loud?: number }) => w.emit(name, w.point(at), how?.loud ?? 1, null),
+      light: (_, at: V3) => host.light(at),
+      win: (_, text = "") => w.end("won", text),
+      lose: (_, text = "") => w.end("lost", text),
+      goTo: (_, place: string) => { if (!w.files.places.has(place)) throw unknown("place", place, [...w.files.places.keys()]); w.s.next = { place } },
+      restart: () => { w.s.next = { place: w.s.place } },
+      look: (_, look) => host.look(typeof look === "string" ? { from: look } : look),
+      log: (_, ...what: unknown[]) => w.log(what.map(inWords).join(" ")),
+    }))
+  }
+  private get sharedFace(): any {
+    const w = this
+    return new Proxy(this.s.shared, {
+      set(all, key, v) { all[key as string] = w.check("state", key as string, v); return true },
+    })
+  }
+
+  log(text: string): void { this.logs.push(text); host.log(text) }
+  end(stage: "won" | "lost", text: string): void { if (this.s.stage === "play") { this.s.stage = stage; this.s.ending = text } }
+
+  // --- Things
+
+  thingOf(what: any): ThingState {
+    if (typeof what === "string") { const t = this.thing(what); if (t) return t; throw unknown("thing", what, this.s.things.map(t => t.name)) }
+    const t = what[STATE]
+    if (!t || !("home" in t)) throw new Refusal(`${inWords(what)} is no thing that can be held`)
+    return t
+  }
+  private target(p: PersonState, where: any): V3 {
+    if (typeof where === "string" || Array.isArray(where)) return [...this.point(where)] as V3
+    return this.map.resolve(p.name, p.kind, where).at
+  }
+  /** Puts a thing somewhere, with its pose beside that. */
+  place(t: ThingState, at: V3, turn: Q4): void {
+    t.home = { at: [...at], turn: [...turn] }
+    t.gone = false
+    const body = this.kindOf(t).body ?? "still"
+    host.body(this.number(t), body === "still" ? 1 : body === "loose" ? 2 : 3)
+    this.settle(t)
+  }
+  take(who: PersonState, t: ThingState): void {
+    if (t.holder === who.name) return
+    this.letGo(t)
+    t.holder = who.name
+    who.items.push(t.name)
+    host.body(this.number(t), 0)
+    host.hold(this.number(t), who === this.s.player ? 1 : 2 + this.s.people.indexOf(who))
+    this.tell(t, "taken", { by: this.faceOf(who.name) })
+  }
+  letGo(t: ThingState): void {
+    if (!t.holder) return
+    const p = this.person(t.holder)
+    if (p) p.items = p.items.filter(n => n !== t.name)
+    t.holder = null
+    host.hold(this.number(t), 0)
+  }
+  /** Moves a thing to where its home and its pose have it. */
+  private settle(t: ThingState): void {
+    const [turn, tilt, right, up, front] = t.pose.now as [number, number, number, number, number]
+    const model = this.modelOf(t)
+    const wide = model?.size[0] ?? 0
+    const pivot: V3 = [model?.hinge === "left" ? wide / 2 : model?.hinge === "right" ? -wide / 2 : 0, 0, 0]
+    const own = times(byHeading(turn * RADIANS), byTilt(tilt * RADIANS))
+    t.turn = times(t.home.turn, own)
+    t.at = add(t.home.at, turned(t.home.turn, add(sub(pivot, turned(own, pivot)), [right, up, -front])))
+    host.put(this.number(t), t.at, t.turn)
+  }
+  /** Moves things to the pose that their state asks for. */
+  private pose(t: ThingState): void {
+    const def = this.kindOf(t)
+    if (def.pose && !t.gone) {
+      const want = this.call(`${t.kind}.pose`, def.pose, { self: this.faceOf(t.name) }) as Pose | undefined
+      if (want) {
+        const slide = want.slide ?? [0, 0, 0]
+        const to = [want.turn ?? 0, want.tilt ?? 0, slide[0], slide[1], slide[2]]
+        const p = t.pose
+        if (to.some((x, i) => x !== p.to[i])) t.pose = { now: p.now, from: [...p.now], to, begun: this.s.time, seconds: this.s.tick ? want.seconds ?? 0 : 0 }
+        const shown = want.shown ?? true
+        if (shown !== t.shown) {
+          t.shown = shown
+          if (!t.holder) host.body(this.number(t), !shown ? 0 : (def.body ?? "still") === "still" ? 1 : def.body === "loose" ? 2 : 3)
+        }
+        if (want.model && want.model !== t.model) { t.model = want.model; host.model(this.number(t), want.model) }
+      }
+    }
+    const p = t.pose
+    if (p.now.every((x, i) => x === p.to[i])) return
+    const part = p.seconds > 0 ? clamp((this.s.time - p.begun) / p.seconds, 0, 1) : 1
+    const eased = part * part * (3 - 2 * part)
+    p.now = part >= 1 ? [...p.to] : p.from.map((x, i) => x + (p.to[i]! - x) * eased)
+    this.settle(t)
+  }
+
+  // --- Senses
+
+  eyes(p: PersonState): V3 { return add(p.at, [0, p === this.s.player ? this.s.player.height : EYES, 0]) }
+  /** How well someone makes something out, from 0 for not at all to 1. */
+  sees(who: PersonState, what: ThingState | PersonState): number {
+    const def = who === this.s.player ? null : this.characterOf(who)
+    if (def?.sight === false) return 0
+    const far = def?.sight?.far ?? 14
+    const wide = (def?.sight?.wide ?? 120) * RADIANS
+    const from = this.eyes(who)
+    const person = !("home" in what)
+    const height = person ? (what === this.s.player ? this.s.player.height : EYES) : 0.1
+    const top = add(what.at, [0, height, 0])
+    const way = sub(top, from)
+    const d = size3(way)
+    if (d > far) return 0
+    const off = Math.acos(clamp(dot(unit([way[0], 0, way[2]]), ahead(who.heading)), -1, 1))
+    if (off > wide / 2 && d > 0.6) return 0
+    const past = person ? -1 : this.number(what)
+    const free = (to: V3): boolean => host.ray(from, to, past) === null
+    if (!free(top) && !(person && free(add(what.at, [0, height * 0.6, 0])))) return 0
+    const lit = what === this.s.player ? this.s.player.lit : lightness(host.light(add(what.at, [0, height * 0.7, 0])))
+    const near = 1 - (d / far) * 0.85
+    const edge = 1 - 0.7 * (off / (wide / 2))
+    const low = what === this.s.player && this.s.player.sneaks ? 0.7 : 1
+    return clamp(near * Math.max(edge, 0.3) * low * Math.max(lit, d < 1.5 ? 0.5 : 0), 0, 1)
+  }
+  /** How loud something is where someone stands, from 0 for not to be heard to 1. */
+  private hears(who: PersonState, sound: { at: V3; level: number }): number {
+    const good = this.characterOf(who).hearing ?? 1
+    if (good <= 0) return 0
+    const ear = this.eyes(who)
+    let d = distance(ear, sound.at)
+    let level = sound.level + 20 * Math.log10(good)
+    if (level - 20 * Math.log10(Math.max(d, 1)) < FAINT) return 0
+    if (host.ray(ear, sound.at)) {
+      // Around the corner and through the door, or dampened by the wall.
+      const way = host.way(who.at, sound.at)
+      let around = Infinity
+      if (way) { around = 0; let from = who.at; for (const p of way) { around += flat(from, p); from = p } }
+      if (around < d * 3) { d = Math.max(around, d); level -= 6 } else level -= 25
+    }
+    return clamp((level - 20 * Math.log10(Math.max(d, 1)) - FAINT) / CLEAR, 0, 1)
+  }
+  private listen(): void {
+    const all = this.heard
+    this.heard = []
+    for (const sound of all) {
+      for (const p of this.s.people) {
+        if (sound.by === p.name || !this.rule(p, "hear")) continue
+        const by = sound.by ? this.person(sound.by) ?? this.thing(sound.by) : null
+        if (sound.name === "steps" && by !== this.s.player) continue
+        if (by && p.sees[by.name]) continue
+        const level = this.hears(p, sound)
+        if (level > 0) this.tell(p, "hear", { sound: { name: sound.name, at: [...sound.at], area: this.map.areaOf(sound.at), level, by: by ? this.faceOf(by.name) : null } })
+      }
+    }
+  }
+  private watch(p: PersonState, dt: number): void {
+    const def = this.characterOf(p)
+    if (def.sight === false) return
+    const look = (x: ThingState | PersonState, clear: number): void => {
+      const had = p.sees[x.name]
+      if (clear > 0) {
+        if (had) { had.last = [...x.at]; had.gone = 0; if (x === this.s.player) p.notice = 1; return }
+        if (x === this.s.player) { p.notice = Math.min(p.notice + clear * dt * 3, 1); if (p.notice < 1) return }
+        p.sees[x.name] = { last: [...x.at], gone: 0 }
+        this.tell(p, "see", { who: this.faceOf(x.name) })
+        return
+      }
+      if (had) {
+        had.gone += dt
+        if (had.gone < 1) return
+        delete p.sees[x.name]
+        this.tell(p, "lose", { who: this.faceOf(x.name), last: [...had.last] })
+      }
+      if (x === this.s.player) p.notice = Math.max(p.notice - dt * 0.25, 0)
+    }
+    look(this.s.player, this.sees(p, this.s.player))
+    for (const kind of def.notices ?? []) {
+      for (const t of this.s.things) if (t.kind === kind && t.shown && !t.gone && !t.holder) look(t, this.sees(p, t))
+      for (const o of this.s.people) if (o.kind === kind && o !== p) look(o, this.sees(p, o))
+    }
+  }
+
+  // --- The player
+
+  /** What the player looks at and can use. */
+  private aim(): string | null {
+    const p = this.s.player
+    const from = this.eyes(p)
+    const look = ahead(p.heading, p.pitch)
+    let best: string | null = null
+    let least = Math.cos(24 * RADIANS)
+    const reach = this.hands.reach
+    const consider = (x: ThingState | PersonState, middle: V3, wide: number): void => {
+      const way = sub(middle, from)
+      const d = size3(way)
+      if (d > reach + wide) return
+      // Something large is met by a look at any part of it.
+      const near = Math.max(dot(way, look), 0)
+      const miss = Math.max(size3(sub(way, scale(look, near))) - wide * 0.6, 0)
+      const cos = Math.cos(Math.atan2(miss, Math.max(near, 0.05)))
+      if (near <= 0 || cos <= least) return
+      const hit = host.ray(from, middle, "home" in x ? this.number(x) : -1)
+      if (hit && (1 - hit.share) * d > wide + 0.1) return
+      least = cos
+      best = x.name
+    }
+    for (const t of this.s.things) {
+      if (t.holder || t.gone || !t.shown) continue
+      const def = this.kindOf(t)
+      if (!def.carry && !def.on?.["use"]) continue
+      const size = this.map.sizeOf(t.model)
+      if (flat(t.at, from) > reach + Math.max(size[0], size[2])) continue
+      consider(t, add(t.at, turned(t.turn, [0, size[1] / 2, 0])), Math.min(Math.hypot(...size) / 2, 0.8))
+    }
+    for (const q of this.s.people) if (this.rule(q, "use") && flat(q.at, from) < reach + 0.4) consider(q, add(q.at, [0, 1.2, 0]), 0.4)
+    return best
+  }
+  private prompt(): string | null {
+    const name = this.s.player.target
+    if (!name || this.s.stage !== "play") return null
+    const t = this.thing(name)
+    const def = t ? this.kindOf(t) : this.characterOf(this.person(name)!)
+    if (def.hint) return (this.call(`${t?.kind ?? name}.hint`, def.hint, { self: this.faceOf(name) }) as string | null | undefined) ?? null
+    const label = def.label ?? words(t?.kind ?? name)
+    return t && this.kindOf(t).carry ? `Take the ${label}` : `Use the ${label}`
+  }
+  private play(i: Input): void {
+    const p = this.s.player
+    const h = this.hands
+    p.heading = i.yaw
+    p.pitch = clamp(i.pitch, -1.5, 1.5)
+    p.sneaks = i.sneak
+    p.runs = i.run && !i.sneak && i.ahead > 0
+    const want = add(scale(ahead(p.heading), i.ahead), scale(ahead(p.heading + Math.PI / 2), i.side))
+    const much = Math.min(size3(want), 1)
+    const pace = (p.sneaks ? h.sneak : p.runs ? h.run : i.ahead < 0 ? h.walk * 0.8 : h.walk) * much
+    const way = scale(unit(want), pace)
+    const goal = p.sneaks ? EYES_LOW : EYES
+    p.height += (goal - p.height) * (1 - Math.exp(-10 * i.dt))
+    const r = host.walk(way[0], way[2], i.jump ? 1 : 0, p.height, i.dt)
+    const went = flat(p.at, r.at)
+    p.at = r.at
+    p.velocity = r.speed
+    p.speed = Math.hypot(r.speed[0], r.speed[2])
+    if (r.grounded && !p.grounded && r.speed[1] < -1) this.emit("steps", p.at, 2.5, "player")
+    p.grounded = r.grounded
+    if (p.grounded) this.tread(p, went, p.sneaks ? 0.12 : p.runs ? 3 : 1)
+    if (r.touches >= 0) this.touches.add(`player ${this.s.things[r.touches]?.name}`)
+    if (i.use && p.target) this.use(p, p.target)
+    if (i.throw) this.throw()
+    for (const key of i.keys) this.call(`${this.s.place}.press`, this.def.on?.["press"], { key })
+  }
+  /** Footsteps, which come with the meters. */
+  tread(p: PersonState, meters: number, loud: number): void {
+    p.stride += meters
+    const step = 0.45 + p.speed * 0.17
+    if (p.stride < step) return
+    p.stride -= step
+    this.emit("steps", p.at, loud, p.name)
+  }
+  use(who: PersonState, name: string): void {
+    const t = this.thing(name)
+    const x = t ?? this.person(name)
+    if (!x) return
+    this.tell(x, "use", { by: this.faceOf(who.name) })
+    if (t && this.kindOf(t).carry && !t.holder && !t.gone) this.take(who, t)
+  }
+  private throw(): void {
+    const p = this.s.player
+    const name = [...p.items].reverse().find(n => this.kindOf(this.thing(n)!).body === "loose")
+    if (!name) return
+    const t = this.thing(name)!
+    const look = ahead(p.heading, p.pitch)
+    this.letGo(t)
+    this.place(t, add(this.eyes(p), scale(look, 0.55)), byHeading(p.heading))
+    host.push(this.number(t), add(scale(look, this.hands.throws), [0, 1.2, 0]))
+  }
+
+  // --- Time
+
+  touches = new Set<string>()
+
+  /** Begins: `start` rules, and the first poses. */
+  begin(): void {
+    this.call(`${this.s.place}.start`, this.def.on?.["start"], {})
+    for (const p of this.s.people) if (p.route.spots.length && p.task.name === "none") p.task = { ...resting(0), name: "patrol", step: 0 }
+    for (const x of [...this.s.things, ...this.s.people]) this.tell(x, "start")
+    for (const t of this.s.things) this.pose(t)
+  }
+
+  /** One moment of the world. */
+  step(i: Input): void {
+    const s = this.s
+    s.dt = i.dt
+    this.touches.clear()
+    this.play(i)
+    for (const p of s.people) moveOn(this, p, i.dt)
+    this.show()
+    for (const k of host.step(i.dt)) {
+      const t = s.things[k.thing]
+      if (!t) continue
+      this.emit("knock", k.at, clamp(k.speed / 4, 0.05, 2), t.name)
+      this.tell(t, "hit", { speed: k.speed })
+    }
+    for (const m of host.moved()) { const t = s.things[m.thing]!; t.at = m.at; t.turn = m.turn; t.home = { at: m.at, turn: m.turn } }
+    this.meet()
+    this.roam()
+    if (s.tick % EVERY.light === 0) s.player.lit = lightness(host.light(add(s.player.at, [0, s.player.height * 0.7, 0])))
+    if (s.tick % EVERY.target === 0) s.player.target = this.aim()
+    s.people.forEach((p, k) => { if ((s.tick + k) % EVERY.sight === 0) this.watch(p, i.dt * EVERY.sight) })
+    this.listen()
+    s.time += i.dt
+    s.tick++
+    if (s.timers.length) {
+      const due = s.timers.filter(t => t.at <= s.time).sort((a, b) => a.at - b.at)
+      if (due.length) {
+        s.timers = s.timers.filter(t => t.at > s.time)
+        for (const t of due) { const x = this.thing(t.who) ?? this.person(t.who); if (x) this.send(x, t.event) }
+      }
+    }
+    for (const p of s.people) if (p.saying && p.saying.until <= s.time) p.saying = null
+    this.call(`${s.place}.tick`, this.def.on?.["tick"], {})
+    for (const t of s.things) if (!t.gone) this.tell(t, "tick")
+    for (const p of s.people) this.tell(p, "tick")
+    for (const t of s.things) this.pose(t)
+    if (this.def.goal && s.stage === "play" && this.call(`${s.place}.goal`, this.def.goal, {}) === true) this.end("won", s.ending)
+  }
+
+  /** Tells rules of those who begin to touch. */
+  private meet(): void {
+    const all: PersonState[] = [this.s.player, ...this.s.people]
+    for (let i = 0; i < all.length; i++) for (let k = i + 1; k < all.length; k++) if (Math.abs(all[i]!.at[1] - all[k]!.at[1]) < 1.5 && flat(all[i]!.at, all[k]!.at) < TOUCH) this.touches.add(`${all[i]!.name} ${all[k]!.name}`)
+    const before = this.s.touching
+    this.s.touching = [...this.touches].sort()
+    for (const pair of this.s.touching) {
+      if (before.includes(pair)) continue
+      const [a, b] = pair.split(" ").map(n => this.person(n) ?? this.thing(n))
+      if (!a || !b) continue
+      this.tell(a, "touch", { by: this.faceOf(b.name) })
+      this.tell(b, "touch", { by: this.faceOf(a.name) })
+    }
+  }
+  /** Tells the place of those who go from area to area. */
+  private roam(): void {
+    if (this.s.tick % 6) return
+    for (const p of [this.s.player, ...this.s.people]) {
+      const now = this.map.areaOf(p.at) ?? ""
+      const was = this.s.inside[p.name] ?? ""
+      if (now === was) continue
+      this.s.inside[p.name] = now
+      if (was) this.call(`${this.s.place}.leave`, this.def.on?.["leave"], { who: this.faceOf(p.name), area: was })
+      if (now) this.call(`${this.s.place}.enter`, this.def.on?.["enter"], { who: this.faceOf(p.name), area: now })
+    }
+  }
+
+  /** Tells the engine where everyone is. They are solid to the player and to things that roll. */
+  show(): void {
+    this.s.people.forEach((p, i) => host.person(i, p.at, p.heading, p.speed, p.saying && p.doing === DOING.stand ? DOING.talk : p.doing, p.looks))
+  }
+}
+
+const size3 = (a: V3): number => Math.hypot(a[0], a[1], a[2])
+/** From 0 for pitch dark to 1 for a lit room, for lux. Eyes count in steps of ten. */
+export const lightness = (lux: number): number => clamp((Math.log10(Math.max(lux, 1e-4)) + 1) / 3, 0, 1)
+/** A name as someone would read it. */
+export const words = (name: string): string => name.replace(/_/g, " ")
+
+function nearestSpot(w: World, p: PersonState): number {
+  let best = 0
+  p.route.spots.forEach((s, i) => { if (flat(w.point(s), p.at) < flat(w.point(p.route.spots[best]!), p.at)) best = i })
+  return best
+}
+
+export function inWords(x: unknown): string {
+  if (typeof x === "string") return x
+  if (x && typeof x === "object" && STATE in x) { const s = (x as any)[STATE]; return `${s.name}${JSON.stringify(s.state)}` }
+  if (typeof x === "number") return String(Math.round(x * 1000) / 1000)
+  if (Array.isArray(x)) return `[${x.map(inWords).join(", ")}]`
+  return JSON.stringify(x) ?? String(x)
+}
+
+/** Getters and functions for the objects that rules get. Both get the object first. */
+function props(get: Record<string, (o: any) => unknown>, call: Record<string, (o: any, ...more: any[]) => unknown>): PropertyDescriptorMap {
+  const out: PropertyDescriptorMap = {}
+  for (const [k, f] of Object.entries(get)) out[k] = { get() { return f(this) }, enumerable: false }
+  for (const [k, f] of Object.entries(call)) out[k] = { value(...more: unknown[]) { return f(this, ...more) } }
+  return out
+}

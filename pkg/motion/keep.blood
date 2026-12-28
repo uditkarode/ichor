@@ -76,11 +76,13 @@ priv fn Motion.keep(mut m: Motion, mut t: ichor.scene.Tape) {
             t.long(mut d.bones[k])
         }
     }
+    m.keep_things(mut t)
 }
 
 /// A number that is the same only where all bodies are in the same place, to the last bit.
 pub fn Motion.fingerprint(m: Motion) -> u64 fails { MotionError } {
     let h: u64 = 14695981039346656037
+    for w in (try { m.thing_words()? } catch { e => fail told(e) }) { h = (h ^ w.to_u64()).wrapping_mul(1099511628211) }
     for p in m.places()? {
         let t = p.to_world
         if !p.shown { continue }

@@ -6,6 +6,7 @@ priv const BUFFERED: u64 = 2
 priv const ANY_EVENT: u64 = 0xffff_ffff_ffff_ffff
 priv const COMMAND: u64 = 0x10_0000
 priv const SHIFT: u64 = 0x2_0000
+priv const CONTROL: u64 = 0x4_0000
 priv const LETTERS: str = "asdfhgzxcv?bqweryt123465=97-80]ou[ip?lj'k;\\,/nm."
 
 /// Mac keyboards number their keys by place, beginning with the rows of letters.
@@ -67,7 +68,14 @@ pub layer Window: ichor.gpu.Screen needs { Mtl } {
                 1 => out.push(.Click)
                 5 | 6 | 7 => out.push(.Mouse { x: Mtl.event_dx(e).to_f32(), y: Mtl.event_dy(e).to_f32() })
                 22 => out.push(.Scroll { by: Mtl.event_scroll(e).to_f32() })
-                12 => out.push(.Key { name: "shift", down: Mtl.event_modifiers(e) & SHIFT != 0 })
+                12 => {
+                    let held = Mtl.event_modifiers(e)
+                    match Mtl.event_key(e) {
+                        56 | 60 => out.push(.Key { name: "shift", down: held & SHIFT != 0 })
+                        59 | 62 => out.push(.Key { name: "ctrl", down: held & CONTROL != 0 })
+                        _ => {}
+                    }
+                }
                 10 | 11 => {
                     let down = Mtl.event_type(e) == 10
                     let name = key_name(Mtl.event_key(e))

@@ -1,0 +1,180 @@
+namespace ichor.motion
+
+/// A floor with its top at a height of 0, and a wall whose face is at x = 2.
+priv fn hall() -> Motion fails { MotionError } {
+    let s = ichor.scene.Scene.new()
+    let stone = s.add_material("stone", ichor.scene.Material {})
+    for (half, at) in [(math.Vec3.new(20.0, 0.5, 20.0), math.Vec3.new(0.0, -0.5, 0.0)), (math.Vec3.new(0.5, 2.0, 20.0), math.Vec3.new(2.5, 2.0, 0.0))] {
+        s.instances.push(ichor.scene.Instance { mesh: s.add_box(half, stone), object: s.add_object("hall", false), to_world: math.Transform.from_translation(at) })
+    }
+    Motion.new(s, [], [7], [])?
+}
+
+priv fn box_of(x: f32, y: f32, z: f32) -> Form { Form { size: math.Vec3.new(x, y, z), middle: math.Vec3.new(0.0, y * 0.5, 0.0), kind: 3 } }
+
+priv fn thing(name: str, form: Form, mode: Mode, at: math.Vec3) -> Thing { Thing { name: name.clone(), forms: [form.clone()], mode, at } }
+
+priv fn turned(heading: f32) -> math.Quat { math.Quat.from_rotation_y(-heading) }
+
+test "a loose thing falls onto a still one, knocks, and falls on once that is gone" {
+    let m = hall()?
+    let table = m.add_thing(thing("table", box_of(1.0, 0.7, 1.0), .Still, math.Vec3.ZERO))?
+    let cup = m.add_thing(Thing { weight: .Some(0.3), ..thing("cup", box_of(0.1, 0.1, 0.1), .Loose, math.Vec3.new(0.0, 1.2, 0.0)) })?
+    let knocks: Vec<u64> = []
+    for _ in 0..120 {
+        m.step(1.0 / 60.0)?
+        for k in m.knocks { if m.thing_of(k.body) is .Some(n) { if !knocks.contains(n) { knocks.push(n) } } }
+    }
+    assert knocks.contains(table) && knocks.contains(cup)
+    assert (m.where_is(cup)?.at.y - 0.7).abs() < 0.02
+    assert m.where_is(table)?.at == math.Vec3.ZERO
+    m.set_mode(table, .Thin)?
+    for _ in 0..90 { m.step(1.0 / 60.0)? }
+    assert m.where_is(cup)?.at.y.abs() < 0.02
+    m.push_thing(cup, math.Vec3.new(-2.0, 0.0, 0.0))?
+    m.push_thing(table, math.Vec3.new(-2.0, 0.0, 0.0))?
+    assert m.where_is(cup)?.speed.x < -1.9
+    m.step(1.0 / 60.0)?
+    assert m.where_is(cup)?.at.x < -0.01 && m.where_is(table)?.at.x == 0.0
+}
+
+/// Where a door leaf of 0.9 m stands whose hinge is at the origin, when it is open by `angle`. Closed it goes along z.
+priv fn leaf_at(angle: f32) -> math.Vec3 { turned(angle).mul_vec3(math.Vec3.new(0.0, 0.0, 0.45)) }
+
+test "a door that swings pushes loose things ahead of it, and makes the player give way" {
+    let m = hall()?
+    let door = m.add_thing(thing("door", box_of(0.045, 2.0, 0.9), .Still, leaf_at(0.0)))?
+    let box = m.add_thing(thing("box", box_of(0.3, 0.3, 0.3), .Loose, math.Vec3.new(0.3, 0.0, 0.6)))?
+    let p = Pawn.new(math.Vec3.new(0.4, 0.0, 0.62))
+    for _ in 0..30 { m.walk(mut p, math.Vec3.ZERO, 0.0, 1.0 / 60.0)? }
+    for i in 0..60 {
+        let angle = -1.6 * (i.to_f32() + 1.0) / 60.0
+        m.put(door, leaf_at(angle), turned(angle))?
+        m.walk(mut p, math.Vec3.ZERO, 0.0, 1.0 / 60.0)?
+        m.step(1.0 / 60.0)?
+        assert m.where_is(door)?.at.distance(leaf_at(angle)) < 1.0e-5
+    }
+    for _ in 0..30 { m.step(1.0 / 60.0)? }
+    // Both are on the side that the door came to last, and out of it.
+    let ahead: fn(math.Vec3) -> f32 = { at => turned(-1.6).conjugate().mul_vec3(at).x }
+    assert ahead(m.where_is(box)?.at) > 0.12
+    assert ahead(p.at) > 0.25 || p.at.x > 1.1
+    assert m.within(p.at.add(math.Vec3.new(0.0, 1.0, 0.0)), math.Vec3.new(0.1, 0.3, 0.1), 0.0, .None)?.things.len() == 0
+}
+
+test "whoever stands between a door and a wall comes out of there" {
+    let m = hall()?
+    // The hinge is 0.1 m from the wall, and the door opens until it is along the wall.
+    let hinge = math.Vec3.new(1.9, 0.0, 0.0)
+    let door = m.add_thing(thing("door", box_of(0.045, 2.0, 0.9), .Still, hinge.add(leaf_at(1.5))))?
+    m.put(door, hinge.add(leaf_at(1.5)), turned(1.5))?
+    let p = Pawn.new(math.Vec3.new(1.6, 0.0, 0.5))
+    for _ in 0..30 { m.walk(mut p, math.Vec3.ZERO, 0.0, 1.0 / 60.0)? }
+    for i in 0..60 {
+        let angle = 1.5 - 1.5 * (i.to_f32() + 1.0) / 60.0
+        m.put(door, hinge.add(leaf_at(angle)), turned(angle))?
+        m.walk(mut p, math.Vec3.ZERO, 0.0, 1.0 / 60.0)?
+        m.step(1.0 / 60.0)?
+    }
+    assert p.at.x < 1.78
+    assert m.within(p.at.add(math.Vec3.new(0.0, 1.0, 0.0)), math.Vec3.new(0.15, 0.3, 0.15), 0.0, .None)?.things.len() == 0
+}
+
+test "a way and a box tell which things are in them" {
+    let m = hall()?
+    let a = m.add_thing(thing("a", box_of(0.4, 1.0, 0.4), .Still, math.Vec3.new(-1.0, 0.0, 0.0)))?
+    let b = m.add_thing(thing("b", box_of(0.4, 1.0, 0.4), .Loose, math.Vec3.ZERO))?
+    let from = math.Vec3.new(-3.0, 0.5, 0.0)
+    let to = math.Vec3.new(3.0, 0.5, 0.0)
+    let .Some(first) = m.cast(from, to, .None)? else { assert false; return }
+    assert first.thing == .Some(a) && (first.share - 0.3).abs() < 1.0e-3 && first.kind == 3
+    let .Some(next) = m.cast(from, to, .Some(a))? else { assert false; return }
+    assert next.thing == .Some(b) && (next.share - 2.8 / 6.0).abs() < 1.0e-3
+    m.set_mode(b, .Gone)?
+    let .Some(wall) = m.cast(from, to, .Some(a))? else { assert false; return }
+    assert wall.thing is .None && wall.body is .None && wall.kind == 7
+    m.set_mode(b, .Still)?
+    let all = m.within(math.Vec3.new(-0.5, 0.5, 0.0), math.Vec3.new(0.6, 0.2, 0.1), 0.0, .None)?
+    assert all.things == [a, b] && !all.scenery
+    // Turned by a quarter it lies between them.
+    assert m.within(math.Vec3.new(-0.5, 0.5, 0.0), math.Vec3.new(0.6, 0.2, 0.1), std.f32.PI * 0.5, .None)?.things.len() == 0
+    let side = m.within(math.Vec3.new(1.8, 0.5, 0.0), math.Vec3.new(0.3, 0.2, 0.1), 0.0, .None)?
+    assert side.scenery && side.things.len() == 0
+    assert (m.floor(math.Vec3.new(-1.0, 3.0, 0.0)) ?? 9.0).abs() < 0.01
+    assert ((m.ground(math.Vec3.new(-1.0, 3.0, 0.0)) ?? 9.0) - 1.0).abs() < 0.01
+}
+
+test "someone walks up a low thing and stops at a high one" {
+    let m = hall()?
+    let _ = m.add_thing(thing("step", box_of(1.0, 0.2, 2.0), .Still, math.Vec3.new(-2.0, 0.0, 0.0)))?
+    let _ = m.add_thing(thing("safe", box_of(0.5, 1.0, 2.0), .Still, math.Vec3.new(0.0, 0.0, 0.0)))?
+    let p = Pawn.new(math.Vec3.new(-3.5, 0.0, 0.0))
+    let highest: f32 = 0.0
+    for _ in 0..240 {
+        m.walk(mut p, math.Vec3.new(1.5, 0.0, 0.0), 0.0, 1.0 / 60.0)?
+        highest = std.f32.max(highest, p.at.y)
+    }
+    assert (highest - 0.2).abs() < 0.02
+    assert (p.at.x + 0.49).abs() < 0.03
+    assert p.touches.len() == 1 && p.touches[0].body is .Some(b) && m.thing_of(b) == .Some(1) && p.touches[0].kind == 3
+}
+
+/// A door, and a box that can also be a ball.
+priv fn door_and_box() -> Motion fails { MotionError } {
+    let m = hall()?
+    let _ = m.add_thing(thing("door", box_of(0.045, 2.0, 0.9), .Still, leaf_at(0.0)))?
+    let _ = m.add_thing(Thing { forms: [box_of(0.3, 0.3, 0.3), Form { round: true, ..box_of(0.2, 0.2, 0.2) }], ..thing("box", box_of(0.3, 0.3, 0.3), .Loose, math.Vec3.new(0.3, 0.4, 0.6)) })?
+    m
+}
+
+/// Swings that door on for a second.
+priv fn swing_on(mut m: Motion) -> u64 fails { MotionError } {
+    for i in 0..60 {
+        let angle = -0.6 - 0.01 * i.to_f32()
+        m.put(0, leaf_at(angle), turned(angle))?
+        m.step(1.0 / 60.0)?
+    }
+    m.fingerprint()?
+}
+
+test "things are saved with their modes, their forms and what moves them" {
+    let m = door_and_box()?
+    let start = m.fingerprint()?
+    m.set_form(1, 1)?
+    assert m.fingerprint()? != start
+    for i in 0..30 {
+        let angle = -0.02 * (i.to_f32() + 1.0)
+        m.put(0, leaf_at(angle), turned(angle))?
+        m.step(1.0 / 60.0)?
+    }
+    m.put(0, leaf_at(-0.6), turned(-0.6))?
+    let saved = m.save()
+    let end = swing_on(mut m)?
+    m.set_mode(0, .Gone)?
+    m.set_form(1, 0)?
+    m.load(saved)?
+    assert m.form(1) == 1 && m.mode(0) == .Still
+    assert swing_on(mut m)? == end
+    let fresh = door_and_box()?
+    fresh.load(saved)?
+    assert swing_on(mut fresh)? == end
+}
+
+test "movers follow the form that a thing has" {
+    let m = hall()?
+    let up = math.Transform.from_translation(math.Vec3.new(0.0, 1.0, 0.0))
+    let forms: Vec<Form> = [Form { movers: [(4, up)], ..box_of(1.0, 1.0, 1.0) }, Form { movers: [(5, math.Transform.IDENTITY)], ..box_of(1.0, 1.0, 1.0) }]
+    let n = m.add_thing(Thing { name: "sign", forms, at: math.Vec3.new(-4.0, 0.0, 0.0) })?
+    for shape in 0..2u64 {
+        m.set_form(n, shape)?
+        let shown: u64 = 0
+        for p in m.places()? {
+            if !p.shown { continue }
+            shown += 1
+            assert p.mover == 4 + shape && p.to_world.translation.distance(math.Vec3.new(-4.0, 1.0 - shape.to_f32(), 0.0)) < 1.0e-5
+        }
+        assert shown == 1
+    }
+    m.set_mode(n, .Gone)?
+    for p in m.places()? { assert !p.shown }
+}

@@ -35,14 +35,6 @@ pub struct Hearing {
 /// A car on a straight street.
 @derive(Copy) priv struct Drive { id: u64, at: math.Vec3, velocity: math.Vec3, left: f32 }
 
-/// What the materials of a scene are made of, for `ichor.motion.Motion.new`. Loose things that say nothing about themselves
-/// count as wood, and other things as stone.
-fn kinds_of(s: ichor.scene.Scene) -> Vec<u8> {
-    let loose: Vec<bool> = std.Vec.filled(s.materials.len(), false)
-    for i in s.instances { if s.objects[i.object.to_u64()].moves { loose[s.meshes[i.mesh.to_u64()].material.to_u64()] = true } }
-    [(ichor.sound.Stuff.of_name(s.material_names[m]) ?? (if loose[m] { ichor.sound.Stuff.Wood } else { ichor.sound.Stuff.Stone })).index() for m in 0..s.materials.len()]
-}
-
 /// Where people sit: the middles of things with a material whose name ends with `name`, as one when they are close.
 fn tables_of(s: ichor.scene.Scene, name: str) -> Vec<math.Vec3> {
     let out: Vec<math.Vec3> = []

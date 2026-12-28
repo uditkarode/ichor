@@ -7,7 +7,7 @@ export type Q4 = [number, number, number, number]
 
 declare const ask: (what: string, text?: string, ...numbers: number[] | [number[]]) => number[] | string
 /** Tells the engine that a call that goes on for long is not stuck. */
-export declare const breathe: () => void
+export const breathe = (globalThis as unknown as { breathe: () => void }).breathe
 
 const numbers = (what: string, text = "", ...n: number[]): number[] => ask(what, text, ...n) as number[]
 
@@ -59,6 +59,8 @@ export const host = {
     const n = numbers("where", "", thing)
     return { at: [n[0]!, n[1]!, n[2]!], turn: [n[3]!, n[4]!, n[5]!, n[6]!], speed: [n[7]!, n[8]!, n[9]!] }
   },
+  /** Who has a thing in their hands: 0 for nobody, 1 for the player, and 2 for the first of the characters. */
+  hold(thing: number, who: number): void { ask("hold", "", thing, who) },
   push(thing: number, speed: V3): void { ask("push", "", thing, ...speed) },
   /** Moves all loose things on. Returns what struck something: thing, speed, place. */
   step(seconds: number): { thing: number; speed: number; at: V3 }[] {
@@ -68,23 +70,32 @@ export const host = {
     return out
   },
 
+  /** The loose things that moved in the last step, and how they lie. */
+  moved(): { thing: number; at: V3; turn: Q4 }[] {
+    const n = numbers("moved")
+    const out = []
+    for (let i = 0; i < n.length; i += 8) out.push({ thing: n[i]!, at: [n[i + 1]!, n[i + 2]!, n[i + 3]!] as V3, turn: [n[i + 4]!, n[i + 5]!, n[i + 6]!, n[i + 7]!] as Q4 })
+    return out
+  },
+  /** Puts all loose things of the scene back to where they were when the place was loaded. */
+  reset(): void { ask("reset") },
+
   // --- The player's body
 
   stand(at: V3): void { ask("stand", "", ...at) },
-  /** Walks for a moment towards a speed over the ground, and jumps. Returns the feet, the speed, whether they are on the
-   * ground, and the thing that they stand against, or -1. */
-  walk(speedX: number, speedZ: number, jump: number, height: number, seconds: number): { at: V3; speed: V3; grounded: boolean; touches: number } {
-    const n = numbers("walk", "", speedX, speedZ, jump, height, seconds)
+  /** Walks for a moment towards a speed over the ground, and jumps. `eyes` is how high these are. Returns the feet, the
+   * speed, whether they are on the ground, and the thing that they stand against, or -1. */
+  walk(speedX: number, speedZ: number, jump: number, eyes: number, seconds: number): { at: V3; speed: V3; grounded: boolean; touches: number } {
+    const n = numbers("walk", "", speedX, speedZ, jump, eyes, seconds)
     return { at: [n[0]!, n[1]!, n[2]!], speed: [n[3]!, n[4]!, n[5]!], grounded: n[6] !== 0, touches: n[7]! }
   },
 
-  // --- What is shown and heard. Tests go without it.
+  // --- What is shown and heard. In a test only the bodies of characters count.
 
-  /** Where a character is and what they do. `doing` is one of DOING. */
+  /** Where a character is and what they do. `doing` is one of DOING, and `looks` is the point that their eyes are on. */
   person(who: number, at: V3, heading: number, speed: number, doing: number, looks: V3 | null): void {
     ask("person", "", who, ...at, heading, speed, doing, ...(looks ?? []))
   },
-  camera(eye: V3, yaw: number, pitch: number): void { ask("camera", "", ...eye, yaw, pitch) },
   look(look: object): void { ask("look", JSON.stringify(look)) },
   /** A picture over the picture: see ui.ts. */
   paint(list: number[]): void { ask("paint", "", list) },
@@ -92,6 +103,10 @@ export const host = {
   /** Whether the mouse is free, for screens with buttons. */
   mouse(free: boolean): void { ask("mouse", "", free ? 1 : 0) },
   log(text: string): void { ask("log", text) },
+  /** What is there without a game: models with their sizes, and figures. */
+  library(): string { return ask("library") as string },
+  /** The text of a file that the compiler wrote, or an empty one. */
+  file(path: string): string { return ask("file", path) as string },
 }
 
 /** What a character does beside walking. */
