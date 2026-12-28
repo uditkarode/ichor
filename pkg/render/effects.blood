@@ -1,0 +1,159 @@
+/// Sparks, and plumes of fire, smoke and dust: what `shaders/passes/sparks.h` and `shaders/passes/plumes.h` draw.
+namespace ichor.render
+
+/// A spark or an ember. `way` is how it came while the shutter was open, `heat` goes from 0 for dark red to 1 for white, and
+/// `strength` is how much of its light is left.
+@derive(Copy) pub struct Spark { pub at: math.Vec3, pub way: math.Vec3, pub wide: f32, pub heat: f32, pub strength: f32 = 1.0 }
+
+@derive(Copy, Eq) pub enum PlumeKind { Smoke, Fire, Dust }
+
+/// Something in the air that begins at `at` and is `size` wide there.
+@derive(Copy) pub struct Plume {
+    /// Tells it from the others from frame to frame.
+    pub id: u64
+    pub kind: PlumeKind
+    pub at: math.Vec3
+    pub size: f32
+    pub color: math.Vec3 = math.Vec3.ONE
+    /// How much of the light a way through the middle of it stops, as an optical depth.
+    pub thick: f32 = 1.0
+    /// Meters a second that it goes up and sideways, and how much of the wind gets to it.
+    pub rise: f32
+    pub drift: math.Vec3 = math.Vec3.ZERO
+    pub windy: f32 = 0.0
+    /// Seconds since it began, since when nothing more comes out of it, and for how long what came out is to be seen.
+    pub since: f32
+    pub ended: Option<f32> = .None
+    pub lasts: f32
+    pub strength: f32 = 1.0
+}
+
+/// As many as the graphics card is told of.
+priv const MOST_SPARKS: u64 = 512
+priv const SPARK_WORDS: u64 = 9
+priv const MOST_PLUMES: u64 = 12
+priv const PLUME_WORDS: u64 = 26
+/// Heights at which the light in a plume is known, as in `shaders/passes/plumes.h`, and the bytes for each.
+priv const PLUME_NODES: u64 = 4
+priv const PLUME_LIGHT_BYTES: u64 = 16
+/// As in `shaders/passes/plumes.h`: how much wider smoke gets for each meter that it rises.
+priv const SMOKE_SPREADS: f32 = 0.18
+
+/// All of them for the next frame, and their words for each frame on its way.
+struct Glowing {
+    sparks: Vec<Spark> = []
+    plumes: Vec<Plume> = []
+    /// Which plume has its light in each place of `plume_light`.
+    priv slots: Vec<Option<u64>> = []
+    spark_words: ichor.gpu.Buffer
+    plume_words: ichor.gpu.Buffer
+    plume_light: ichor.gpu.Buffer
+}
+
+fn Glowing.new(dev: ichor.gpu.Device) -> Glowing needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    Glowing {
+        slots: std.Vec.filled(MOST_PLUMES, Option<u64>.None)
+        spark_words: ichor.gpu.Gpu.new_buffer(dev, FRAMES_ON_THEIR_WAY * MOST_SPARKS * SPARK_WORDS * 4, .Shared)?
+        plume_words: ichor.gpu.Gpu.new_buffer(dev, FRAMES_ON_THEIR_WAY * MOST_PLUMES * PLUME_WORDS * 4, .Shared)?
+        plume_light: ichor.gpu.Gpu.new_buffer(dev, MOST_PLUMES * PLUME_NODES * PLUME_LIGHT_BYTES, .Private)?
+    }
+}
+
+/// Shows these sparks and plumes from the next frame on, in place of those from before.
+pub fn World.show_glowing(mut w: World, move sparks: Vec<Spark>, move plumes: Vec<Plume>) {
+    if sparks.len() > MOST_SPARKS { sparks.truncate(MOST_SPARKS) }
+    w.glowing.sparks = sparks
+    w.glowing.plumes = plumes
+}
+
+fn World.spark_count(w: World) -> u32 { w.glowing.sparks.len().to_u32() }
+fn World.plume_count(w: World) -> u32 { w.glowing.plumes.len().to_u32() }
+
+priv fn push_vec(mut out: Vec<u32>, v: math.Vec3) { for x in [v.x, v.y, v.z] { out.push(x.to_bits()) } }
+
+/// The corners of a box around a plume that is carried by `drift` meters a second.
+priv fn box_of(p: Plume, drift: math.Vec3) -> (math.Vec3, math.Vec3) {
+    let half = p.size * 0.5
+    match p.kind {
+        .Fire => {
+            let r = p.size * 0.85 + drift.length() * 0.15
+            (p.at.sub(math.Vec3.new(r, 0.0, r)), p.at.add(math.Vec3.new(r, 2.9 * p.size * std.f32.max(p.strength, 0.05), r)))
+        }
+        .Dust => {
+            let r = p.size * 1.0
+            let there = p.at.add(drift.add(math.Vec3.new(0.0, p.rise, 0.0)).scale(1.0 - std.f32.exp(-2.2 * p.since)))
+            (there.sub(math.Vec3.splat(r)), there.add(math.Vec3.splat(r)))
+        }
+        .Smoke => {
+            let (first, last) = (std.f32.max(p.ended ?? 0.0, 0.0), std.f32.min(p.since, p.lasts))
+            let high = std.f32.max(p.rise * last, 0.02)
+            let r = (half + SMOKE_SPREADS * high) * 1.6
+            let far: fn(f32) -> f32 = { age => age * age / (age + 0.6) }
+            let (a, b) = (p.at.add(drift.scale(far(std.f32.min(first, last)))), p.at.add(drift.scale(far(last))))
+            (a.min(b).sub(math.Vec3.new(r, 0.0, r)), a.max(b).add(math.Vec3.new(r, high, r)))
+        }
+    }
+}
+
+/// Hands sparks and plumes to the graphics card for the frame `turn` of those on their way.
+fn World.settle_glowing(mut w: World, turn: u64, eye: math.Vec3, wind: math.Vec3) needs { ichor.gpu.Gpu } {
+    if w.glowing.sparks.len() > 0 {
+        let words: Vec<u32> = Vec.with_capacity(w.glowing.sparks.len() * SPARK_WORDS)
+        for s in w.glowing.sparks {
+            push_vec(mut words, s.at)
+            words.push(s.wide.to_bits())
+            push_vec(mut words, s.way)
+            words.push(s.heat.to_bits())
+            words.push(s.strength.to_bits())
+        }
+        ichor.gpu.Gpu.write(w.glowing.spark_words, turn * MOST_SPARKS * SPARK_WORDS * 4, words)
+    }
+    // The nearest ones count when there are too many, and those farther away are drawn first. Flames are in front of their own
+    // smoke.
+    let away: fn(Plume, math.Vec3) -> f32 = { p, from_ => std.f32.hypot(p.at.x - from_.x, p.at.z - from_.z) - (if p.kind == .Fire { 0.05 } else { 0.0 }) }
+    w.glowing.plumes.sort_by { a, b => if away(a, eye) < away(b, eye) { Ordering.Less } else { Ordering.Greater } }
+    if w.glowing.plumes.len() > MOST_PLUMES { w.glowing.plumes.truncate(MOST_PLUMES) }
+    for k in 0..MOST_PLUMES { if w.glowing.slots[k] is .Some(id) { if !w.glowing.plumes.any(|p| p.id == id) { w.glowing.slots[k] = .None } } }
+    if w.glowing.plumes.len() == 0 { return }
+    let words: Vec<u32> = Vec.with_capacity(w.glowing.plumes.len() * PLUME_WORDS)
+    for i in 0..w.glowing.plumes.len() {
+        let p = w.glowing.plumes[w.glowing.plumes.len() - 1 - i]
+        let slot: u64 = 0
+        while slot < MOST_PLUMES && w.glowing.slots[slot] != .Some(p.id) { slot += 1 }
+        let fresh = slot == MOST_PLUMES
+        if fresh {
+            slot = 0
+            while w.glowing.slots[slot] is .Some(_) { slot += 1 }
+            w.glowing.slots[slot] = .Some(p.id)
+        }
+        let drift = p.drift.add(wind.scale(p.windy))
+        let (low, high) = box_of(p, drift)
+        push_vec(mut words, p.at)
+        words.push(p.size.to_bits())
+        push_vec(mut words, p.color)
+        words.push(p.thick.to_bits())
+        push_vec(mut words, drift)
+        words.push(p.rise.to_bits())
+        push_vec(mut words, low)
+        words.push(p.since.to_bits())
+        push_vec(mut words, high)
+        words.push((p.ended ?? -1.0).to_bits())
+        words.push(match p.kind { .Smoke => 0, .Fire => 1, .Dust => 2 })
+        words.push(((p.id % 61).to_f32() * 0.137).to_bits())
+        words.push(p.lasts.to_bits())
+        words.push(p.strength.to_bits())
+        words.push(slot.to_u32())
+        words.push(if fresh { 1 } else { 0 })
+    }
+    ichor.gpu.Gpu.write(w.glowing.plume_words, turn * MOST_PLUMES * PLUME_WORDS * 4, words)
+}
+
+fn Glowing.buffers(g: Glowing) -> Vec<ichor.gpu.Buffer> { [g.spark_words, g.plume_words, g.plume_light] }
+
+test "smoke has a box around all of its way" {
+    let p = Plume { id: 1, kind: .Smoke, at: math.Vec3.new(0.0, 1.0, 0.0), size: 0.4, rise: 1.0, since: 2.0, lasts: 6.0 }
+    let (low, high) = box_of(p, math.Vec3.X)
+    assert low.y == 1.0 && low.x < -0.3 && high.y == 3.0 && high.x > 1.5 + 0.6
+    p.since = 60.0
+    assert box_of(p, math.Vec3.ZERO).1.y == 7.0
+}

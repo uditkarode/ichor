@@ -267,6 +267,11 @@ test("facing", () => both({
   holds(edges(m, "a").heading === 90 && edges(m, "b").heading === 0, `a direction and the wall: ${edges(m, "a").heading} ${edges(m, "b").heading}`)
   for (const [n, to] of [["c", "a"], ["e", "c"]] as const) { const p = m.at(n), q = m.at(to); near(wrap(Math.atan2(q.block.at[0] - p.at[0], p.at[2] - q.block.at[2]) - p.heading), 0, `${n} looks at ${to}`, 0.02) }
 }))
+test("facing out of a corner", () => both({ a: put("crate", { in: "hall", corner: "south_west", facing: "middle" }), b: put("crate", { in: "hall", corner: "north_east", facing: "a" }) }, m => {
+  const mid = m.level.areas["hall"]!.axes, a = m.at("a"), b = m.at("b")
+  near(wrap(Math.atan2(mid.x - a.block.at[0], a.block.at[2] - mid.z) - a.heading), 0, "one looks at the middle", 0.05)
+  near(wrap(Math.atan2(a.block.at[0] - b.block.at[0], b.block.at[2] - a.block.at[2]) - b.heading), 0, "and the other at that one", 0.05)
+}))
 test("sizes of models come from the engine", () => { const m = sound(make(inHall({ it: put("model", { in: "hall" }) }))); near(m.at("it").block.half[1] * 2, 1.7, "its height") })
 
 // --- What does not fit

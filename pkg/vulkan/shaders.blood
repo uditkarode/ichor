@@ -42,17 +42,13 @@ priv fn spirv(source: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fail
     }
 }
 
-/// A shader module. `MICROMAPS` is defined in its source where the card has them.
+/// Memory with the number of bytes of SPIR-V and then these. `MICROMAPS` is defined in the source where the card has them.
 fn State.compile(s: State, source: str) -> u64 needs { Sys, Call, std.Unsafe, std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError } {
-    let d = s.desk()
     let bytes = spirv(source_for(source, s.has.micromaps))?
-    let code = Sys.allocate(1, bytes.len())
-    let _ = Sys.put_bytes(code, bytes, bytes.len())
-    let out = d.result()
-    let answer = Call.c4(s.calls.new_module, s.device, d.put(ModuleInfo { size: bytes.len(), code }), 0, out)
-    Sys.free(code)
-    check(answer, "the shaders")?
-    load(out)
+    let out = Sys.allocate(1, bytes.len() + 8)
+    store(out, bytes.len())
+    let _ = Sys.put_bytes(out + 8, bytes, bytes.len())
+    out
 }
 
 /// The file for `keep_pipelines`.
@@ -96,13 +92,31 @@ fn State.keep_pipelines(s: State) needs { Sys, Call, std.Unsafe, std.sys.Fs } {
     try { std.sys.Fs.write(s.pipelines_file(), out.into_vec())? } catch { _ => {} }
 }
 
-/// A compute pipeline for each entry of a module. The driver takes about a second for one, so all threads share the work.
-fn State.pipelines_of(s: State, module: u64, entries: [str]) -> Vec<u64> needs { Sys, Call, std.Unsafe, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
+/// A compute pipeline for each entry of what `compile` returned. The driver takes about a second for a new one, so all threads
+/// share the work.
+fn State.pipelines_of(s: State, compiled: u64, entries: [str]) -> Vec<u64> needs { Sys, Call, std.Unsafe, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
+    let bytes: u64 = load(compiled)
+    let words: Vec<u32> = std.Vec.filled(bytes / 4, 0)
+    let _ = Sys.get_words(mut words, compiled + 8, bytes)
+    let parts = Parts.new(move words)
+    let codes = std.tasks.par_map_dynamic(entries, 1, |e| parts.entry(e))
     let d = s.desk()
+    let modules: Vec<u64> = []
+    for i in 0..entries.len() {
+        let size = codes[i].len() * 4
+        let code = Sys.allocate(1, size + 4)
+        let _ = Sys.put_words(code, codes[i], size)
+        let made = d.result()
+        let answer = Call.c4(s.calls.new_module, s.device, d.put(ModuleInfo { size, code }), 0, made)
+        Sys.free(code)
+        check(answer, "the shader ${entries[i]}")?
+        modules.push(load(made))
+    }
     let out = d.room(entries.len() * 8, 8)
     // Where the driver finds what one pipeline is made of, and where it leaves the pipeline.
-    let orders = [(d.put(PipelineInfo { stage: StageInfo { module, name: d.text(entries[i]) }, layout: s.layout }), out + i * 8) for i in 0..entries.len()]
+    let orders = [(d.put(PipelineInfo { stage: StageInfo { module: modules[i], name: d.text(entries[i]) }, layout: s.layout }), out + i * 8) for i in 0..entries.len()]
     let answers = std.tasks.par_map_dynamic(orders, 1, |o| Call.c6(s.calls.new_pipelines, s.device, s.pipelines, 1, o.0, 0, o.1))
+    for m in modules { let _ = Call.c3(s.calls.free_module, s.device, m, 0) }
     for i in 0..entries.len() { check(answers[i], "the shader ${entries[i]}")? }
     let m: Moving = load(s.moving)
     m.made += entries.len().to_u32()

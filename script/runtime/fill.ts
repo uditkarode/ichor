@@ -421,8 +421,9 @@ class Filler {
   private corner(t: Item, w: WhereFacts, b: Board, corner: string, how: Try): Placed | null {
     const a = b.area, [ns, ew] = corner.split("_") as [Side, Side], wu = a.walls[ew], wv = a.walls[ns]
     if (!wu || !wv) { this.why = `${a.name} has no walls that meet to the ${ns} ${ew}`; return null }
+    const [x, z] = outward(a.axes, signOf(ew) * Math.max(a.hu - t.size[0] / 2, 0), signOf(ns) * Math.max(a.hv - t.size[2] / 2, 0))
     for (const back of [ns, ew]) {
-      const heading = w.facing === undefined ? wrap(a.axes.turn + HEADING[back] + Math.PI) : this.facing(w.facing, a, a.axes.x, a.axes.z, back, true) ?? 0
+      const heading = w.facing === undefined ? wrap(a.axes.turn + HEADING[back] + Math.PI) : this.facing(w.facing, a, x, z, back, true) ?? 0
       const turn = wrap(heading - a.axes.turn), c = Math.abs(Math.cos(turn)), s = Math.abs(Math.sin(turn))
       const hu = t.size[0] / 2 * c + t.size[2] / 2 * s, hv = t.size[0] / 2 * s + t.size[2] / 2 * c
       for (const more of a.empty ? [0] : [0, 0.1, 0.2]) {

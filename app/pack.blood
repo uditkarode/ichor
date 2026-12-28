@@ -74,7 +74,7 @@ priv fn Cargo.add_place(mut c: Cargo, made: Made) needs { std.sys.Fs } fails { R
         let looks = ichor.scene.Scene.new()
         let women: Vec<bool> = []
         for name in figures {
-            if name.contains("_MH_") { fail Refused { why: "the figure $name is made of MetaHuman files of Epic Games, and nothing in THIRD_PARTY.md allows to pass these on. Give that character another figure", example: "ichor help figures" } }
+            check_figure(name)?
             let .Some(path) = figure_file(from_, name)? else { continue }
             c.add_model(path, "figures")?
             c.inside.figures.insert(name.clone())
@@ -192,22 +192,56 @@ fn pack(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, 
     }
 }
 
-priv fn pack_game(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Env, std.sys.Process } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
+/// What someone asks `ichor pack` for.
+struct Order {
+    system: str
+    folders: ichor.game.Folders
+    anyway: bool
+    dlss: bool
+    /// The most pixels that a picture has on a side.
+    limit: u32
+    /// What `ichor try` said.
+    tried: str
+}
+
+/// Reads the options, and tries the game.
+fn order_of(args: [str]) -> Order needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.motion.MotionError, std.sys.IoError } {
     for a in args { if !PACK_OPTIONS.any(|o| a.starts_with("$o=")) { fail Refused { why: "\"$a\" is no option of pack", valid: ["${o}=" for o in PACK_OPTIONS], example: PACK_EXAMPLE } } }
     let system = option(args, "for") ?? own_system()
     if !SYSTEMS.any(|s| s == system) { fail Refused { why: "there are no packages for \"$system\"", valid: [s.clone() for s in SYSTEMS], example: PACK_EXAMPLE } }
     if system == "mac" && own_system() != "mac" { fail Refused { why: "a package for the Mac needs Apple's tools for its signature, so make it on a Mac" } }
     let anyway = (option(args, "anyway") ?? "0") != "0"
-    let dlss = (option(args, "dlss") ?? "0") != "0"
     let limit = number("textures", option(args, "textures") ?? "2048")?
     if limit < 64.0 || limit > 16384.0 { fail Refused { why: "textures goes from 64 to 16384 pixels", example: "$PACK_EXAMPLE textures=1024" } }
     let engine = std.path.resolve(option(args, "engine") ?? ".")?
     let folders = ichor.game.Folders { engine: engine.clone(), game: std.path.resolve(option(args, "game") ?? ".")? }
     if !std.sys.Fs.exists(std.path.join(folders.game, "game.ts"))? { fail Refused { why: "there is no game in ${folders.game}", example: PACK_EXAMPLE } }
-
     let tried = about_game("try", ["game=${folders.game}", "engine=$engine"])?
-    if is_refusal(tried) && !anyway { return "{\"ok\":false,\"error\":\"ichor try finds mistakes, so players would too. Mend them, or pack it all the same with anyway=1\",\"try\":$tried}" }
+    if is_refusal(tried) && !anyway { fail ichor.game.Wrong { json: "{\"ok\":false,\"error\":\"ichor try finds mistakes, so players would too. Mend them, or pack it all the same with anyway=1\",\"try\":$tried}" } }
+    Order { system, folders, anyway, dlss: (option(args, "dlss") ?? "0") != "0", limit: limit.to_u32(), tried }
+}
 
+/// Refuses a figure that nobody may pass on.
+fn check_figure(name: str) fails { Refused } {
+    if name.contains("_MH_") { fail Refused { why: "the figure $name is made of MetaHuman files of Epic Games, and nothing in THIRD_PARTY.md allows to pass these on. Give that character another figure", example: "ichor help figures" } }
+}
+
+/// The models and figures in the folder `assets` of a game that `words` do not name. Each has a file or a folder of that name.
+fn without_maker(files: [str], assets: str, words: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for f in files {
+        if !f.starts_with("$assets/") || !(f.ends_with(".gltf") || f.ends_with(".glb")) || f.contains("/clips/") { continue }
+        let below = f[assets.len() + 1..].clone()
+        let name = below.split("/")
+        let word = if name.len() > 1 { name[name.len() - 2].clone() } else { name[0].split(".")[0].clone() }
+        if !words.contains(word) && !out.contains(word) { out.push(word) }
+    }
+    out
+}
+
+priv fn pack_game(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Env, std.sys.Process } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
+    let Order { system, folders, anyway, dlss, limit, tried } = order_of(args)?
+    let engine = folders.engine.clone()
     // The program and what it loads besides, which other systems have in a folder of their own.
     let is_own = system == own_system()
     let built = if is_own { engine.clone() } else { std.path.join(engine, "build/$system") }
@@ -238,14 +272,7 @@ priv fn pack_game(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, st
             if text.len() > 3 && !text.contains(HOLDS_PLACE) { own_words.push("\n${e.name[0..e.name.len() - 3]}: ${text[1..text.len() - if text.ends_with(",") { 2u64 } else { 1 }]}\n") }
         } }
     } }
-    for f in cargo.files.keys_view() {
-        if !f.starts_with("$assets/") || !(f.ends_with(".gltf") || f.ends_with(".glb")) || f.contains("/clips/") { continue }
-        let below = f[assets.len() + 1..].clone()
-        let name = below.split("/")
-        // The folder of the file, or the file itself.
-        let word = if name.len() > 1 { name[name.len() - 2].clone() } else { name[0].split(".")[0].clone() }
-        if !own_words.contains(word) && !cargo.unknown.contains(word) { cargo.unknown.push(word) }
-    }
+    cargo.unknown = without_maker([f.clone() for f in cargo.files.keys_view()], assets, own_words)
     if cargo.unknown.len() > 0 && !anyway { fail Refused { why: "nobody says who made ${std.text.join(cargo.unknown.clone(), ", ")} and whether that may be passed on. Write a line about each into $words_at, with its name, or pack it all the same with anyway=1", example: "old_chair: \"Old chair\" by Someone, CC BY 4.0, https://example.com/old_chair" } }
 
     let title = ""
@@ -268,7 +295,7 @@ priv fn pack_game(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, st
         let to = std.path.join(data, l.to)
         let bytes: u64 = 0
         if l.to.ends_with(".dds") {
-            let small = smaller_dds(l.from_, std.sys.Fs.read(l.from_)?, limit.to_u32())?
+            let small = smaller_dds(l.from_, std.sys.Fs.read(l.from_)?, limit)?
             bytes = small.len()
             std.sys.Fs.make_dir_all(std.path.parent(to) ?? ".")?
             std.sys.Fs.write(to, small)?

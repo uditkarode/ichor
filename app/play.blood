@@ -13,9 +13,11 @@ pub struct Play {
     act: Option<ichor.people.Act> = .None
     load: Option<ichor.people.Load> = .None
     /// Things that people have in their hands, as they were shown last.
-    priv grasps: Vec<Grasp> = []
+    grasps: Vec<Grasp> = []
     /// What is in whose hands in the picture: a thing, and who has it as in `host.hold`.
     priv in_hands: Vec<(u64, u64)> = []
+    /// What is to be seen of sparks, smoke and the like.
+    effects: Effects = Effects {}
     /// How the scripts told the scene and the things of the place. The world is made of these.
     priv base: str
     priv filling: str
@@ -57,7 +59,7 @@ pub struct Play {
 }
 
 /// Something in someone's hands, where it was before, how long it is on its way there, and where it is now.
-@derive(Copy) priv struct Grasp { thing: u64, who: Option<u64>, from_: ichor.scene.Place, since: f32 = 0.0, at: ichor.scene.Place }
+@derive(Copy) struct Grasp { thing: u64, who: Option<u64>, from_: ichor.scene.Place, since: f32 = 0.0, at: ichor.scene.Place }
 
 /// Seconds that something takes from where it was into a hand.
 const INTO_HAND: f32 = 0.22
@@ -198,6 +200,7 @@ priv fn Session.show_place(mut s: Session, move made: Made, place: str) needs { 
     s.plays[0].place = place.clone()
     s.plays[0].names = names
     s.plays[0].grasps = []
+    s.plays[0].effects = Effects {}
     s.plays[0].base = base
     s.plays[0].filling = filling
     s.plays[0].drawn = stamp_of_drawn(s.plays[0].folders)?

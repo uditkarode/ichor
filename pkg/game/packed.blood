@@ -10,12 +10,11 @@ namespace ichor.game
     /// The compiled scripts of the engine and of the game, by their paths in `build/script` and in the game's `out/js`.
     pub engine: Vec<str>
     pub scripts: Vec<str>
-    pub kernels: Option<PackedKernels>
+    /// The Rust files, from which the scripts learn what they can call. The compiled ones are in the game's `out/kernels`.
+    pub kernels: Vec<RustFile>
     /// The models and figures that there were when it was packed, as JSON. Only those that the game can use are inside.
     pub library: str
 }
-/// The module that the game imports its kernels from, and the names in it.
-@derive(std.Json) pub struct PackedKernels { module: str, names: Vec<str> }
 
 /// The file that makes a folder a packed game.
 pub const PACK: str = "pack.json"
@@ -35,9 +34,8 @@ pub fn pack_scripts(folders: Folders, library: str, to: str) -> Pack needs { ich
     let scripts = [script_name(x) for x in sources(folders.game)? if is_kept(x)]
     copy_scripts(std.path.join(folders.engine, "build/script"), std.path.join(to, "build/script"), engine)?
     copy_scripts(folders.out("js"), std.path.join(to, "game/out/js"), scripts)?
-    let kernels: Option<PackedKernels> = .None
-    if has_kernels(folders)? {
-        kernels = .Some(PackedKernels { module: g.kernel_module.clone(), names: g.kernel_names.clone() })
+    let kernels = rust_files(folders)?
+    if kernels.len() > 0 {
         std.sys.Fs.make_dir_all(std.path.join(to, "game/out/kernels"))?
         let _ = std.sys.Fs.copy_file(folders.out("kernels/kernels.wasm"), std.path.join(to, "game/out/kernels/kernels.wasm"))?
     }
@@ -55,15 +53,4 @@ priv fn copy_scripts(from_: str, to: str, names: [str]) needs { std.sys.Fs } fai
 }
 
 /// Whether a game has kernels, compiled or not.
-fn has_kernels(f: Folders) -> bool needs { std.sys.Fs } fails { Broken, std.sys.IoError } { if f.packed { read_pack(f.engine)?.kernels is .Some(_) } else { rust_files(f)?.len() > 0 } }
-
-/// Gets the compiled kernels of a packed game ready. Returns the names that its scripts can import.
-fn Game.open_packed_kernels(mut g: Game) -> Vec<str> needs { ichor.script.Js, std.sys.Fs } fails { Broken, std.sys.IoError } {
-    let .Some(k) = read_pack(g.folders.engine)?.kernels else { return [] }
-    g.script.add("kernels", k.module)
-    match ichor.script.Kernels.new(std.sys.Fs.read(g.folders.out("kernels/kernels.wasm"))?) {
-        .Ok(made) => { g.kernels = .Some(made) }
-        .Err(why) => fail Broken { why: "the kernels of the game can't run: $why" }
-    }
-    k.names.clone()
-}
+fn has_kernels(f: Folders) -> bool needs { std.sys.Fs } fails { Broken, std.sys.IoError } { if f.packed { read_pack(f.engine)?.kernels.len() > 0 } else { rust_files(f)?.len() > 0 } }

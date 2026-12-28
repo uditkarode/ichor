@@ -229,6 +229,7 @@ The agent uses these commands. Each one prints one line of JSON.
 | `ichor play game=FOLDER` | Opens the game in a window |
 | `ichor serve game=FOLDER` | Runs the game without a window, so that the agent can control it with `ichor do` |
 | `ichor do put office.middle` | Puts the player somewhere, to look at that place |
+| `ichor do cost` | Tells how long a frame takes, and which rules and steps take the most time |
 | `ichor do replay TEST film=FILE.mp4` | Makes a film of a test, with sound. Needs [ffmpeg](https://ffmpeg.org) |
 
 When a file changes, the running game changes too. You do not have to start it again.
@@ -248,6 +249,39 @@ export default test({
 ```
 
 If a game needs something that is too slow for TypeScript, like 20,000 moths around a lamp, the agent can write that part in Rust. It is a file in the game's folder, so the engine stays the same. `games/moths` is an example. This needs [Rust](https://rustup.rs) with the `wasm32-unknown-unknown` target.
+
+### Give your game to other people
+
+This makes a folder and a zip file with your game:
+
+```sh
+bin/ichor pack game=games/cafe_night               # for the computer that you use now
+bin/ichor pack game=games/cafe_night for=windows   # or mac, or linux
+```
+
+Send the zip file to someone. They unpack it and double click the game. They do not have to install anything.
+
+| System | What they get | What else you need to make it |
+|---|---|---|
+| `mac` | An app, for Macs with an M1 chip or newer | A Mac |
+| `windows` | A folder with an `.exe` file | `build/windows/ichor.exe` (see "On Windows" above) and `slangc` |
+| `linux` | A folder with one program | On a Mac: `build/ichor` from a Linux computer, saved as `build/linux/ichor`, and `slangc` |
+
+The files are in `out/pack` in the folder of your game. Use `out=` to choose another folder.
+
+- **Checks:** `pack` runs `ichor try` first, and stops if your game has mistakes. Use `anyway=1` to make the package anyway.
+- **Size:** only the models, pictures, people and sounds that your game uses go into the package. The answer lists what takes up the most space. Use `textures=1024` to make it smaller. The normal value is 2048.
+- **Icon:** save a square picture as `icon.png` next to `game.ts`. Without one, the icon is the first letter of the title.
+- **Credits:** `pack` writes a `CREDITS.txt` with everyone whose work is inside. If your game has its own models, write who made each one in a file called `credits.txt` next to `game.ts`. Use one line for each model, with the name of its file. If a line is missing, `pack` stops, because maybe you are not allowed to share that model.
+- **DLSS:** on RTX cards, `dlss=1` puts DLSS and Open Image Denoise into the package. NVIDIA has rules for sharing DLSS, and the answer tells you about them. Without `dlss=1`, the game uses the denoiser of Ichor.
+
+The first time that someone starts the game, it measures how fast the graphics card is. Then it picks a picture size that runs at 60 frames per second, or at 30 on slow cards. If the game cannot start, a window says why. A file called `log.txt` says more. It is in this folder, which has the name of your game:
+
+- Mac: `~/Library/Application Support`
+- Windows: `%APPDATA%`
+- Linux: `~/.local/share`
+
+Macs and Windows warn people about programs that they do not know. On a Mac, open System Settings, then Privacy & Security, and click "Open Anyway". On Windows, click "More info" and then "Run anyway".
 
 ### Keys in a game
 
@@ -312,6 +346,7 @@ build/ichor do help                                # list all commands
 | `pkg/sound`, `pkg/coreaudio` | Sound |
 | `shaders` | Shaders, shared by Metal and Slang |
 | `tools` | Scripts that download and build the assets, and train the denoiser |
+| `licenses` | The licenses of other people's work that `ichor pack` puts into packages |
 | `assets/street.txt` | The list of objects on the street and where they are. Use `props=` to load a different list |
 
 The papers and other people's work that Ichor uses are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
