@@ -202,6 +202,8 @@ priv struct Store {
     base: ichor.gpu.Texture
     /// Light of lamps beyond what the denoiser gets, now and in the last frame.
     glare: [ichor.gpu.Texture; 2]
+    /// The light of paths on what moves, averaged over time, now and in the last frame.
+    calm: [ichor.gpu.Texture; 2]
     depth: ichor.gpu.Texture
     motion: ichor.gpu.Texture
     normal: ichor.gpu.Texture
@@ -550,6 +552,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.texture("glare", s.glare[now])
     b.image("glare_out", s.glare[now])
     b.texture("glare_before", s.glare[1 - now])
+    b.image("calm_out", s.calm[now])
+    b.texture("calm_before", s.calm[1 - now])
     b.texture("depth", s.depth)
     b.image("depth_out", s.depth)
     b.texture("motion", s.motion)
@@ -740,6 +744,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         clouds: [storage(dev, CLOUD_MAP_SIDE, CLOUD_MAP_SIDE, .RGBA16F)?, storage(dev, CLOUD_MAP_SIDE, CLOUD_MAP_SIDE, .RGBA16F)?, storage(dev, CLOUD_MAP_SIDE, CLOUD_MAP_SIDE, .RGBA16F)?]
         base: storage(dev, width, height, .RGBA16F)?
         glare: [storage(dev, width, height, .RGBA16F)?, storage(dev, width, height, .RGBA16F)?]
+        calm: [storage(dev, width, height, .RGBA16F)?, storage(dev, width, height, .RGBA16F)?]
         depth: storage(dev, width, height, .R32F)?
         motion: storage(dev, width, height, .RG16F)?
         normal: storage(dev, width, height, .RGBA16F)?
@@ -808,6 +813,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
 priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, own: bool, width: u32, height: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     s.base = again(dev, s.base, width, height)?
     for i in 0..2 { s.glare[i] = again(dev, s.glare[i], width, height)? }
+    for i in 0..2 { s.calm[i] = again(dev, s.calm[i], width, height)? }
     s.depth = again(dev, s.depth, width, height)?
     s.motion = again(dev, s.motion, width, height)?
     s.normal = again(dev, s.normal, width, height)?
