@@ -3,14 +3,25 @@ namespace ichor.sound
 
 /// An open output of 48 kHz in stereo.
 pub struct Output {
-    pub engine: u64
-    pub player: u64
-    pub format: u64
+    pub engine: u64 = 0
+    pub player: u64 = 0
+    pub format: u64 = 0
     /// The samples of one ear that it got since it last began.
     pub sent: i64 = 0
-    /// Why it plays nothing, or an empty text, and when it tries to begin again, on the clock of `std.perf.now_ns`.
+    /// Why it plays nothing, or an empty text while it begins or plays, and when it tries to begin again, on the clock of
+    /// `std.perf.now_ns`.
     pub wrong: str = ""
     pub retry_at: u64 = 0
+    /// What `Desktop` keeps: the open device, the way that the last one was reached, how loud it plays, the converter to its
+    /// rate, and samples that did not fit yet.
+    line: Option<Line> = .None
+    way: u32 = 0
+    volume: f32 = 1.0
+    converter: Option<Converter> = .None
+    rest: Vec<f32> = []
+    /// How many samples of one ear the device has played, and when that last grew or the device was opened.
+    played: i64 = 0
+    moved_at: u64 = 0
 }
 
 @derive(Show) pub struct SoundError { pub what: str }
@@ -24,12 +35,4 @@ pub service Speaker {
     /// Plays samples after those that wait, left and right in turn.
     fn play(mut o: Output, samples: [f32])
     fn close_speaker(o: Output)
-}
-
-/// For machines without speakers.
-pub layer Silent: Speaker {
-    fn open_speaker(volume: f32) -> Output fails { SoundError } { fail SoundError { what: "there are no speakers here yet. Use listen" } }
-    fn waiting(mut o: Output) -> Option<u64> { .None }
-    fn play(mut o: Output, samples: [f32]) {}
-    fn close_speaker(o: Output) {}
 }

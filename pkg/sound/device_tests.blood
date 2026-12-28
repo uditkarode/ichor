@@ -1,0 +1,11 @@
+/// `Desktop` on a device that is not there, and the converter.
+namespace ichor.sound
+
+/// A device of a test: whether it is there, how many samples wait in it and fit in it, its rate, how often it was opened and
+/// closed, and what it got.
+struct Bench { there: bool = true, waits: u64 = 0, room: u64 = 6000, rate: u32 = 48000, opened: u64 = 0, closed: u64 = 0, got: Vec<f32> = [] }
+
+service Hands {
+    /// Changes the device, or looks at it.
+    fn on_bench(f: fn(mut Bench)) -> ()
+}
