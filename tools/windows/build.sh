@@ -6,6 +6,9 @@
 set -eu
 cd "$(dirname "$0")/../.."
 TO=build/windows
+# Blood calls the compiler from folders of its own.
+MINGW=$(cd "$MINGW" && pwd)
+export MINGW
 CXX="$MINGW/bin/x86_64-w64-mingw32-clang++ -std=c++20 -O2 -D_WIN32_WINNT=0x0A00 -I$VULKAN"
 mkdir -p $TO/build/dlss $TO/build/oidn
 $CXX -shared -static -I"$DLSS/include" -o $TO/build/dlss/ichor_dlss.dll tools/dlss/bridge.cpp tools/windows/msvc.cpp "$DLSS/lib/Windows_x86_64/x64/nvsdk_ngx_d.lib" \
