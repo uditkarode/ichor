@@ -65,6 +65,7 @@ export function explain(text: string, game: { files: Files; library: Library } |
       AreaName: () => Object.keys(knownPlaces(files).areas),
       Spot: () => Object.entries(knownPlaces(files).areas).flatMap(([a, spots]) => [a, ...spots.map(s => `${a}.${s}`)]),
       SurfaceName: () => knownPlaces(files).surfaces,
+      SceneryName: () => knownPlaces(files).scenery,
       ModelName: () => [...files.models.keys(), ...Object.keys(library.models)],
       MaterialName: () => [...files.materials.keys(), ...lists["EngineMaterial"]!()],
       FigureName: () => library.figures,
