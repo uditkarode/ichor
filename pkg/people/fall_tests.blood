@@ -1,7 +1,7 @@
 namespace ichor.people
 
 /// Someone of 1.7 meters who stands, with bones that have the axes of the figure.
-priv fn someone() -> ichor.scene.Skeleton {
+fn someone() -> ichor.scene.Skeleton {
     let bones: [(str, str, f32, f32, f32); 17] = [
         ("Root", "", 0.0, 0.895, 0.0), ("Pelvis", "Root", 0.0, 0.895, 0.0), ("Spine", "Pelvis", 0.0, 1.015, 0.0), ("Spine1", "Spine", 0.0, 1.168, -0.01)
         ("Spine2", "Spine1", 0.0, 1.321, -0.02), ("Neck", "Spine2", 0.0, 1.521, -0.01), ("Head", "Neck", 0.0, 1.587, 0.01), ("MJaw", "Head", 0.0, 1.6, 0.05)

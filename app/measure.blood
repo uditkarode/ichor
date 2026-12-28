@@ -31,6 +31,7 @@ fn Measure.look(mut m: Measure, p: People, seconds: f64) {
         m.way = []
         return
     }
+    if p.cast.kinds[a.kind].creature is .Some(b) { return m.look_at_animal(a, b, p.cast, seconds) }
     let names = p.cast.kinds[a.kind].skeleton.names
     let (now, before) = a.bones(p.cast)
     let way: Vec<math.Vec3> = []
@@ -51,6 +52,24 @@ fn Measure.look(mut m: Measure, p: People, seconds: f64) {
         if m.way.len() == 0 { break }
         let change = way[k].distance(m.way[k]) * 60.0
         if change > JUMPS { m.jumps.push((PARTS[k].clone(), change, seconds)) }
+    }
+    m.way = way
+}
+
+/// The same for an animal: its feet, its head and its hips.
+priv fn Measure.look_at_animal(mut m: Measure, a: ichor.people.Actor, b: ichor.people.Creature, c: ichor.people.Cast, seconds: f64) {
+    let (now, before) = a.bones(c)
+    let (feet, were) = (b.feet(now), b.feet(before))
+    let way: Vec<math.Vec3> = [feet[i].sub(were[i]) for i in 0..feet.len()]
+    for i in 0..feet.len() { if std.f32.max(feet[i].y, were[i].y) < a.now.at.y + LEVEL { m.slide += math.Vec3.new(way[i].x, 0.0, way[i].z).length() } }
+    for i in b.ends() { way.push(now[i].at.sub(before[i].at)) }
+    m.ticks += 1
+    let hips = way[way.len() - 1]
+    m.went += math.Vec3.new(hips.x, 0.0, hips.z).length()
+    for k in 0..way.len() {
+        if m.way.len() != way.len() { break }
+        let change = way[k].distance(m.way[k]) * 60.0
+        if change > JUMPS { m.jumps.push((if k < feet.len() { "foot ${k + 1}" } else if k == feet.len() { "head" } else { "hips" }, change, seconds)) }
     }
     m.way = way
 }

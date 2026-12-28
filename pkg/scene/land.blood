@@ -1,0 +1,597 @@
+/// Open ground with a shape: hills, valleys, lakes, rivers, shores, cliffs and paths, out of a few features and their places. Its
+/// height is a number for each point, so what stands on it, walks on it and is drawn of it all agree.
+namespace ichor.scene
+
+/// What a game says about its land, as script/runtime/land.ts hands it over. Meters, with x to the east and z to the south.
+@derive(std.Json) pub struct LandDef {
+    /// How long each side is. Its middle is at 0, 0.
+    pub size: f64
+    /// What it is covered with where nothing else is said: one of `LAYERS`.
+    pub ground: str
+    /// How many meters it goes up and down by itself.
+    pub rough: f64
+    pub seed: f64
+    /// What is behind its end: `hills`, `mountains`, `flat` or `sea`.
+    pub beyond: str
+    /// The height above which snow stays.
+    pub snow: Option<f64> = .None
+    pub shapes: Vec<LandShape>
+    /// Heights of points side by side, from the north west corner on, for land that a game works out by itself.
+    pub heights: Vec<f64> = []
+    pub plants: Vec<PlantRule> = []
+    /// Boxes where nothing grows, each with x and z of its middle, half its sides and its heading in radians.
+    pub clear: Vec<f64> = []
+}
+
+/// A feature: a point or a line of points, x and z in turn, with what `is` makes of it.
+@derive(std.Json) pub struct LandShape {
+    pub name: str
+    /// `hill`, `level`, `lake`, `river`, `sea`, `cliff`, `steps`, `cover`, `fence` or `wall`.
+    pub is: str
+    pub line: Vec<f64>
+    pub wide: f64
+    /// How high a hill, a cliff, a fence or a wall is, below zero for a valley, and how deep water is.
+    pub high: f64
+    /// Meters over which it goes over into what is around it.
+    pub soft: f64
+    /// The height of a level, or of water.
+    pub height: Option<f64> = .None
+    /// What covers it, or an empty text for what is there anyway.
+    pub of: str = ""
+    /// The way that the upper side of a cliff or the open sea is in, in degrees clockwise from north.
+    pub side: f64 = 0.0
+}
+
+/// What grows somewhere. See `ichor.scene.Growth`.
+@derive(std.Json) pub struct PlantRule {
+    pub kind: str
+    /// Shapes that it grows in, or none for everywhere.
+    pub on: Vec<str> = []
+    /// Two corners of the ground that it grows in: x, z, x, z.
+    pub from_to: Vec<f64> = []
+    /// Meters between two of them.
+    pub every: f64
+    /// How large they are beside how large they usually are, at least and at most.
+    pub least: f64
+    pub most: f64
+    /// Shapes that it stays away from, and by how many meters.
+    pub away: Vec<AwayFrom> = []
+    /// How much they stand in groups, from 0 to 1.
+    pub groups: f64 = 0.0
+    pub color: Option<str> = .None
+}
+@derive(std.Json) pub struct AwayFrom { pub of: str, pub meters: f64 }
+
+/// What ground is covered with. The order is that of the pictures and of the weights in `shaders/core/land.h`.
+pub const LAYERS: [str; 8] = ["grass", "soil", "rock", "sand", "snow", "gravel", "forest", "pebbles"]
+/// How many meters wide their pictures are, as in `shaders/core/land.h`.
+pub const GRASS: u64 = 0
+pub const ROCK: u64 = 2
+pub const SAND: u64 = 3
+pub const SNOW: u64 = 4
+pub const PEBBLES: u64 = 7
+
+/// The height of water where there is none.
+pub const NO_WATER: f32 = -1.0e6
+/// The height of a sea where nothing else is said.
+pub const SEA_LEVEL: f32 = -1.0
+/// Meters from its shore up to which water counts as near.
+pub const SHORE: f32 = 40.0
+/// Cells along each side of the ground, up to its end.
+priv const LAND_CELLS: u64 = 512
+/// The smallest cells, in meters.
+priv const FINEST_CELL: f32 = 0.25
+/// Meters up to which the ground goes on behind its end.
+priv const FAR_END: f32 = 5200.0
+/// How much larger each cell behind the end is than the one before.
+priv const GROWS: f32 = 1.17
+
+@derive(Copy, Eq) pub enum LandForm { Hill, Level, Lake, River, Sea, Cliff, Steps, Cover, Fence, Wall }
+
+priv fn form_of(name: str) -> LandForm {
+    match name { "hill" => .Hill, "level" => .Level, "lake" => .Lake, "river" => .River, "sea" => .Sea, "cliff" => .Cliff, "steps" => .Steps, "cover" => .Cover, "fence" => .Fence, _ => .Wall }
+}
+
+/// A shape that is ready to be asked about.
+pub struct Form {
+    pub is: LandForm
+    pub name: str
+    pub points: Vec<math.Vec2>
+    /// The height of a level or of water at each point.
+    pub ys: Vec<f32>
+    pub half: f32
+    pub high: f32
+    pub soft: f32
+    pub layer: Option<u64>
+    pub seed: u32
+    /// Towards the upper side or the open sea.
+    way: math.Vec2
+    /// Squares around it with the parts of the line that can be near, or no parts where it is too far away.
+    corner: math.Vec2
+    across: u64
+    down: u64
+    near: Vec<Vec<u32>>
+}
+priv const SQUARE_SIDE: f32 = 16.0
+
+/// A point of a line that is nearest to some place: how far that is, the height there, and how far it is before the first or
+/// behind the last point.
+@derive(Copy) priv struct Nearest { away: f32, y: f32, beyond: f32, side: f32 }
+
+/// The ground at a point: its height, the water next to it and how far away its shore is, below zero in the water, and how much
+/// of each layer covers it.
+@derive(Copy) pub struct GroundAt { pub y: f32, pub water: f32 = NO_WATER, pub shore: f32 = 1.0e6, pub flows: f32 = 0.0, pub cover: f32 = 0.0, pub layer: u64 = 0 }
+
+pub struct Land {
+    pub def: LandDef
+    pub half: f32
+    pub forms: Vec<Form>
+    pub layer: u64
+    pub seed: u32
+    /// The places of the lines of the grid along x and z, which are the same, and the height where they cross.
+    pub lines: Vec<f32> = []
+    pub ys: Vec<f32> = []
+    /// Meters between the lines up to the end of the ground, and the first of these.
+    pub step: f32
+    pub first: u64 = 0
+    /// Where plants stand that are solid: x, y, z, the radius of the trunk and its height.
+    pub trunks: Vec<[f32; 5]> = []
+    pub growths: Vec<Growth> = []
+}
+
+fn smooth(low: f32, high: f32, x: f32) -> f32 {
+    let t = std.f32.clamp((x - low) / (high - low), 0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+priv fn mix(a: f32, b: f32, t: f32) -> f32 { a + (b - a) * t }
+
+fn dice(x: i32, z: i32, seed: u32) -> f32 {
+    let h = x.to_u32().wrapping_mul(73856093) ^ z.to_u32().wrapping_mul(19349663) ^ seed.wrapping_mul(83492791)
+    h = (h ^ (h >> 15)).wrapping_mul(0x85eb_ca6b)
+    h = (h ^ (h >> 13)).wrapping_mul(0xc2b2_ae35)
+    ((h ^ (h >> 16)) >> 8).to_f32() / 16777216.0
+}
+
+/// Smooth random numbers from -1 to 1 that change over about a meter.
+fn noise(x: f32, z: f32, seed: u32) -> f32 {
+    let (fx, fz) = (std.f32.floor(x), std.f32.floor(z))
+    let (u, v) = (x - fx, z - fz)
+    let (i, k) = (fx.to_i32(), fz.to_i32())
+    let su = u * u * u * (u * (u * 6.0 - 15.0) + 10.0)
+    let sv = v * v * v * (v * (v * 6.0 - 15.0) + 10.0)
+    let a = mix(dice(i, k, seed), dice(i + 1, k, seed), su)
+    let b = mix(dice(i, k + 1, seed), dice(i + 1, k + 1, seed), su)
+    mix(a, b, sv) * 2.0 - 1.0
+}
+/// The same with finer and finer parts. Each is turned against the one before, so that no lines show.
+fn rolling(x: f32, z: f32, seed: u32, parts: u64) -> f32 {
+    let (px, pz) = (x, z)
+    let (sum, share, all) = (0.0f32, 1.0f32, 0.0f32)
+    for k in 0..parts {
+        sum += noise(px, pz, seed + k.to_u32() * 17) * share
+        all += share
+        share *= 0.48
+        let qx = px * 1.62 + pz * 1.18
+        pz = pz * 1.62 - px * 1.18
+        px = qx
+    }
+    sum / all
+}
+
+/// Points along a smooth line through the given ones, about `every` meters apart.
+priv fn smooth_line(given: [f64], every: f32) -> Vec<math.Vec2> {
+    let p: Vec<math.Vec2> = [math.Vec2.new(given[i * 2].to_f32(), given[i * 2 + 1].to_f32()) for i in 0..given.len() / 2]
+    if p.len() < 2 { return p }
+    let out: Vec<math.Vec2> = []
+    for i in 0..p.len() - 1 {
+        let (b, c) = (p[i], p[i + 1])
+        let a = if i > 0 { p[i - 1] } else { b.sub(c.sub(b)) }
+        let d = if i + 2 < p.len() { p[i + 2] } else { c.add(c.sub(b)) }
+        let n = std.num.max(std.f32.ceil(b.distance(c) / every).to_u64(), 1)
+        for k in 0..n {
+            let t = k.to_f32() / n.to_f32()
+            let (t2, t3) = (t * t, t * t * t)
+            out.push(a.scale(-0.5 * t3 + t2 - 0.5 * t).add(b.scale(1.5 * t3 - 2.5 * t2 + 1.0)).add(c.scale(-1.5 * t3 + 2.0 * t2 + 0.5 * t)).add(d.scale(0.5 * t3 - 0.5 * t2)))
+        }
+    }
+    out.push(p[p.len() - 1])
+    out
+}
+
+priv fn Form.nearest(f: Form, x: f32, z: f32, parts: [u32]) -> Nearest {
+    let p = math.Vec2.new(x, z)
+    if f.points.len() == 1 { return Nearest { away: p.distance(f.points[0]), y: f.ys[0], beyond: 0.0, side: 0.0 } }
+    let best = Nearest { away: 1.0e6, y: f.ys[0], beyond: 0.0, side: 0.0 }
+    let last = f.points.len() - 2
+    for n in parts {
+        let i = n.to_u64()
+        let (a, b) = (f.points[i], f.points[i + 1])
+        let e = b.sub(a)
+        let long = std.f32.max(e.length_sq(), 1.0e-6)
+        let t = p.sub(a).dot(e) / long
+        let c = std.f32.clamp(t, 0.0, 1.0)
+        let q = a.add(e.scale(c))
+        let d = p.distance(q)
+        if d >= best.away { continue }
+        let beyond = if i == 0 && t < 0.0 { -t } else if i == last && t > 1.0 { t - 1.0 } else { 0.0 }
+        best = Nearest { away: d, y: mix(f.ys[i], f.ys[i + 1], c), beyond: beyond * std.f32.sqrt(long), side: p.sub(q).dot(f.way) }
+    }
+    best
+}
+
+/// The parts of the line that can be near a point, or nothing where the shape changes nothing.
+@inline priv fn Form.square(f: Form, x: f32, z: f32) -> Option<u64> {
+    let (u, v) = ((x - f.corner.x) / SQUARE_SIDE, (z - f.corner.y) / SQUARE_SIDE)
+    if !(u >= 0.0) || !(v >= 0.0) || u >= f.across.to_f32() || v >= f.down.to_f32() { return .None }
+    let n = v.to_u64() * f.across + u.to_u64()
+    if f.near[n].len() == 0 { .None } else { .Some(n) }
+}
+
+/// Sorts the parts of the line into squares, for all that is within `reach` of them.
+priv fn Form.sort_in(mut f: Form, reach: f32) {
+    let (low, high) = (f.points[0], f.points[0])
+    for p in f.points {
+        low = math.Vec2.new(std.f32.min(low.x, p.x), std.f32.min(low.y, p.y))
+        high = math.Vec2.new(std.f32.max(high.x, p.x), std.f32.max(high.y, p.y))
+    }
+    f.corner = math.Vec2.new(low.x - reach, low.y - reach)
+    f.across = ((high.x - low.x + reach * 2.0) / SQUARE_SIDE).to_u64() + 1
+    f.down = ((high.y - low.y + reach * 2.0) / SQUARE_SIDE).to_u64() + 1
+    f.near = [[] for _ in 0..f.across * f.down]
+    let far = reach + SQUARE_SIDE * 0.7072
+    for i in 0..std.num.max(f.points.len() - 1, 1) {
+        let a = f.points[i]
+        let b = f.points[std.num.min(i + 1, f.points.len() - 1)]
+        let e = b.sub(a)
+        for n in 0..f.near.len() {
+            let m = f.corner.add(math.Vec2.new(((n % f.across).to_f32() + 0.5) * SQUARE_SIDE, ((n / f.across).to_f32() + 0.5) * SQUARE_SIDE))
+            let c = std.f32.clamp(m.sub(a).dot(e) / std.f32.max(e.length_sq(), 1.0e-6), 0.0, 1.0)
+            if m.distance(a.add(e.scale(c))) <= far { f.near[n].push(i.to_u32()) }
+        }
+    }
+}
+
+/// The ground beside water, which rises from its surface into what it was. It goes through the surface without a step, so that the
+/// line where they meet can go across the cells of the grid.
+priv fn bank(y: f32, water: f32, away: f32, soft: f32) -> f32 {
+    let beach = water + std.f32.min(away, 9.0) * 0.075
+    std.f32.max(mix(beach, y, smooth(0.0, soft, away)), beach)
+}
+/// How deep water is at a share of the way from the shore to its middle.
+priv fn bed(x: f32) -> f32 { 0.3 * x + 0.7 * smooth(0.0, 1.0, x) }
+
+/// The shore of a sea that is `s` meters away, below zero in it, with a beach that is `soft` meters wide.
+priv fn coast(mut g: GroundAt, level: f32, high: f32, soft: f32, s: f32) {
+    if s > soft * 2.5 + SHORE { return }
+    if s < 0.0 { g.y = level - high * (0.225 * std.f32.min(-s / 45.0, 1.0) + 0.775 * smooth(0.0, 1.0, std.f32.min(-s / 160.0, 1.0))) } else {
+        let beach = std.f32.min(level + s * 0.07, level + soft * 0.07 + (s - soft) * 0.02)
+        g.y = std.f32.max(mix(beach, g.y, smooth(soft * 0.6, soft * 2.5, s)), level + std.f32.min(s, 12.0) * 0.06)
+    }
+    if s < g.shore { g = GroundAt { water: level, shore: s, flows: 1.0, ..g } }
+}
+
+/// Covers the ground with another layer by a share `c`. Where two layers meet, one goes over into the other, and what is below
+/// both of them stays covered.
+priv fn laid(mut g: GroundAt, layer: u64, c: f32) {
+    if c > g.cover || c > 0.5 { g = GroundAt { cover: std.f32.max(c, g.cover), layer, ..g } }
+}
+
+priv fn Form.shape(f: Form, x: f32, z: f32, mut g: GroundAt) {
+    if f.is == .Sea {
+        // Coves and points of the shore.
+        coast(mut g, f.ys[0], f.high, f.soft, -(x * f.way.x + z * f.way.y - f.points[0].x * f.way.x - f.points[0].y * f.way.y) + f.half * 0.5 * rolling(x * 0.011, z * 0.011, f.seed, 4))
+        return
+    }
+    let .Some(n) = f.square(x, z) else { return }
+    let at = f.nearest(x, z, f.near[n])
+    match f.is {
+        .Hill => {
+            let d = at.away / f.half * (1.0 + 0.28 * rolling(x / f.half * 1.3, z / f.half * 1.3, f.seed, 3))
+            if d >= 1.0 { return }
+            let round = 0.5 + 0.5 * std.f32.cos(std.f32.PI * d)
+            g.y += f.high * round * (1.0 + 0.16 * rolling(x / f.half * 3.1, z / f.half * 3.1, f.seed + 5, 4) * smooth(0.0, 0.4, d))
+        }
+        .Level | .Steps => {
+            if g.shore < 0.0 && f.is != .Steps { return }
+            let w = 1.0 - smooth(f.half, f.half + f.soft, at.away)
+            g.y = mix(g.y, at.y, w)
+            if f.layer is .Some(layer) {
+                let c = 1.0 - smooth(f.half - 0.25, f.half + 0.45, at.away + 0.35 * noise(x * 0.9, z * 0.9, f.seed) + 0.14 * noise(x * 3.1, z * 3.1, f.seed + 1))
+                if c > 0.0 { laid(mut g, layer, c) }
+            }
+        }
+        .Cover => {
+            let c = 1.0 - smooth(f.half - f.soft * 0.5, f.half + f.soft * 0.5, at.away + 0.6 * f.soft * rolling(x * 0.22, z * 0.22, f.seed, 3))
+            if f.layer is .Some(layer) { laid(mut g, layer, c) }
+        }
+        .Lake => {
+            let s = at.away - f.half * (1.0 + 0.17 * rolling(x / f.half * 1.1 + 7.0, z / f.half * 1.1, f.seed, 4))
+            if s < 0.0 { g.y = at.y - f.high * bed(std.f32.min(-s / (f.half * 0.8), 1.0)) } else { g.y = bank(g.y, at.y, s, f.soft) }
+            if s < g.shore { g = GroundAt { water: at.y, shore: s, flows: 0.35, ..g } }
+        }
+        .River => {
+            let s = at.away - f.half * (1.0 + 0.3 * rolling(x * 0.07, z * 0.07, f.seed, 3))
+            // Where it runs into other water, that has the last word.
+            if g.shore < 0.0 && g.water >= at.y - 0.06 { return }
+            if s < 0.0 { g.y = std.f32.min(at.y - f.high * bed(std.f32.min(-s / (f.half * 0.75), 1.0)), if g.shore < 0.0 { g.y } else { 1.0e6 }) } else { g.y = bank(g.y, at.y, s, f.soft) }
+            if s < g.shore { g = GroundAt { water: at.y, shore: s, flows: 0.6, ..g } }
+        }
+        .Cliff => {
+            let wide = f.high * 0.17
+            let rugged = rolling(x * 0.16, z * 0.16, f.seed, 4)
+            let s = at.side + wide * 1.6 * rugged
+            // A ledge half way up.
+            let up = 0.5 * smooth(-wide, -wide * 0.15, s) + 0.5 * smooth(wide * 0.15, wide, s)
+            let back = 1.0 - smooth(f.half * 0.45, f.half, s)
+            let ends = 1.0 - smooth(0.0, f.high * 2.0, at.beyond)
+            g.y += f.high * up * back * ends
+        }
+        _ => {}
+    }
+}
+
+/// The land without its shapes.
+priv fn Land.plain(l: Land, x: f32, z: f32) -> f32 {
+    let side = std.f32.sqrt(l.def.heights.len().to_f32())
+    if side >= 2.0 {
+        let last = side - 1.0
+        let u = std.f32.clamp((x / l.half * 0.5 + 0.5) * last, 0.0, last - 0.001)
+        let v = std.f32.clamp((z / l.half * 0.5 + 0.5) * last, 0.0, last - 0.001)
+        let (i, k) = (std.f32.floor(u), std.f32.floor(v))
+        let at = k.to_u64() * side.to_u64() + i.to_u64()
+        let row = side.to_u64()
+        let h: fn([f64], u64) -> f32 = { list, n => list[n].to_f32() }
+        return mix(mix(h(l.def.heights, at), h(l.def.heights, at + 1), u - i), mix(h(l.def.heights, at + row), h(l.def.heights, at + row + 1), u - i), v - k)
+    }
+    let rough = l.def.rough.to_f32()
+    if rough <= 0.0 { return 0.0 }
+    let wide = std.f32.clamp(l.half * 0.45, 14.0, 60.0)
+    rough * (0.85 * rolling(x / wide, z / wide, l.seed, 4) + 0.06 * noise(x * 0.33, z * 0.33, l.seed + 3))
+}
+
+/// What the ground is like at a point, with the first `count` shapes.
+priv fn Land.shaped(l: Land, x: f32, z: f32, count: u64) -> GroundAt {
+    let g = GroundAt { y: l.plain(x, z), layer: l.layer }
+    for i in 0..count { l.forms[i].shape(x, z, mut g) }
+    g
+}
+
+/// What the ground is like at a point.
+pub fn Land.at(l: Land, x: f32, z: f32) -> GroundAt {
+    let g = l.shaped(x, z, l.forms.len())
+    if l.def.beyond == "sea" {
+        // An island.
+        let (u, v) = (x * x, z * z)
+        coast(mut g, SEA_LEVEL, 14.0, 9.0, l.half * 0.90 - std.f32.sqrt(std.f32.sqrt(u * u + v * v)) + l.half * 0.09 * rolling(x / l.half * 2.2, z / l.half * 2.2, l.seed + 60, 4))
+    }
+    let out_ = std.f32.max(x.abs(), z.abs()) - l.half
+    if out_ > 0.0 && l.def.beyond != "flat" && l.def.beyond != "sea" {
+        // Hills behind the end, which leave water alone and get higher with the distance.
+        let steep = l.def.beyond == "mountains"
+        let (wide, high) = if steep { (1500.0f32, 560.0f32) } else { (520.0f32, 120.0f32) }
+        let r = rolling(x / wide, z / wide, l.seed + 40, 5)
+        let ridge = if steep { let k = std.f32.max(1.05 - std.f32.sqrt(r * r + 0.003) * 1.5, 0.0); k * k } else { std.f32.max(0.42 + r, 0.0) }
+        let up = high * ridge * smooth(0.0, if steep { 1700.0 } else { 620.0 }, out_ - 10.0)
+        g.y += up * smooth(0.0, SHORE, g.shore)
+    }
+    g
+}
+
+/// Makes land out of what a game says about it.
+pub fn Land.new(def: LandDef) -> Land {
+    let seed = (std.f64.max(def.seed, 0.0)).to_u32()
+    let half = (def.size * 0.5).to_f32()
+    let index: fn(str) -> Option<u64> = { name =>
+        for k in 0..LAYERS.len() { if LAYERS[k] == name { return .Some(k) } }
+        .None
+    }
+    let l = Land { half, forms: [], layer: index(def.ground) ?? 0, seed, step: 1.0, def: def.clone() }
+    // Ground that is level needs few cells.
+    let cells: f32 = if def.shapes.all(|s| s.is == "cover" || s.is == "fence" || s.is == "wall") && def.rough <= 0.0 && def.heights.len() == 0 { 32.0 } else { LAND_CELLS.to_f32() }
+    l.step = std.f32.max(half * 2.0 / cells, FINEST_CELL)
+    for n in 0..def.shapes.len() {
+        let s = def.shapes[n]
+        let is = form_of(s.is)
+        let points = smooth_line(s.line, if is == .Steps { 1.0e6 } else { 3.0 })
+        let a = (s.side * 0.017453292519943295).to_f32()
+        let f = Form {
+            is, name: s.name.clone(), ys: [l.shaped(p.x, p.y, n).y for p in points], points, half: s.wide.to_f32() * 0.5, high: s.high.to_f32(), soft: s.soft.to_f32()
+            layer: index(s.of), seed: seed + n.to_u32() * 101 + 7, way: math.Vec2.new(std.f32.sin(a), -std.f32.cos(a)), corner: math.Vec2.ZERO, across: 0, down: 0, near: []
+        }
+        match is {
+            .Level if f.points.len() == 1 => { f.ys = [(s.height ?? f.ys[0].to_f64()).to_f32()] }
+            .Level => { f.level_out(6, false) }
+            .Lake => {
+                // As high as the lower parts of the ground around it.
+                let rim: Vec<f32> = [l.shaped(f.points[0].x + f.half * 1.1 * std.f32.cos(k.to_f32() * 0.3927), f.points[0].y + f.half * 1.1 * std.f32.sin(k.to_f32() * 0.3927), n).y for k in 0..16]
+                rim.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
+                let y = (s.height ?? (rim[5] - 0.25).to_f64()).to_f32()
+                f.ys = [y for _ in f.points]
+            }
+            .River => {
+                for k in 0..f.points.len() {
+                    let g = l.shaped(f.points[k].x, f.points[k].y, n)
+                    f.ys[k] = if g.shore < 1.0 { g.water } else { g.y - 0.35 }
+                }
+                f.level_out(12, true)
+            }
+            .Sea => { f.ys = [(s.height ?? SEA_LEVEL.to_f64()).to_f32()] }
+            _ => {}
+        }
+        let reach = match is { .Lake | .River => f.half * 1.4 + std.f32.max(f.soft, SHORE), .Hill => f.half * 1.45, .Cliff => std.f32.max(f.half, f.high * 3.0) + 2.0, .Cover => f.half + f.soft * 1.5, _ => f.half + f.soft + 1.0 }
+        if is != .Sea { f.sort_in(reach) }
+        l.forms.push(f)
+    }
+    l.lay_grid()
+    l
+}
+
+/// Evens out the heights along a line over so many points, and with `falls` lets them go down only.
+priv fn Form.level_out(mut f: Form, over: u64, falls: bool) {
+    let n = f.ys.len()
+    let out: Vec<f32> = []
+    for i in 0..n {
+        // As many points on both sides, so that its ends stay where they are.
+        let r = std.num.min(over, std.num.min(i, n - 1 - i))
+        let sum: f32 = 0.0
+        for k in i - r..i + r + 1 { sum += f.ys[k] }
+        out.push(sum / (r * 2 + 1).to_f32())
+    }
+    if falls { for i in 1..n { out[i] = std.f32.min(out[i], out[i - 1]) } }
+    f.ys = out
+}
+
+priv fn Land.lay_grid(mut l: Land) {
+    let inner = std.f32.round(l.half * 2.0 / l.step).to_u64()
+    let outer: Vec<f32> = []
+    let (at, wide) = (l.half, l.step)
+    while at < FAR_END {
+        wide = std.f32.min(wide * GROWS, 120.0)
+        at += wide
+        outer.push(at)
+    }
+    l.first = outer.len()
+    for i in 0..outer.len() { l.lines.push(-outer[outer.len() - 1 - i]) }
+    for i in 0..inner + 1 { l.lines.push(-l.half + i.to_f32() * l.step) }
+    for x in outer { l.lines.push(x) }
+    let n = l.lines.len()
+    let ys: Vec<f32> = Vec.with_capacity(n * n)
+    for z in l.lines { for x in l.lines { ys.push(l.at(x, z).y) } }
+    l.ys = ys
+}
+
+/// The line of the grid at or before a place.
+priv fn Land.line_before(l: Land, x: f32) -> u64 {
+    if x >= -l.half && x < l.half { return std.num.min(l.first + ((x + l.half) / l.step).to_u64(), l.lines.len() - 2) }
+    let (low, high) = (0u64, l.lines.len() - 2)
+    while low < high {
+        let m = (low + high + 1) / 2
+        if l.lines[m] <= x { low = m } else { high = m - 1 }
+    }
+    low
+}
+
+/// The height of the ground as it is drawn and walked on.
+pub fn Land.height(l: Land, x: f32, z: f32) -> f32 {
+    let (i, k) = (l.line_before(x), l.line_before(z))
+    let u = std.f32.clamp((x - l.lines[i]) / (l.lines[i + 1] - l.lines[i]), 0.0, 1.0)
+    let v = std.f32.clamp((z - l.lines[k]) / (l.lines[k + 1] - l.lines[k]), 0.0, 1.0)
+    let n = l.lines.len()
+    let (a, b, c, d) = (l.ys[k * n + i], l.ys[k * n + i + 1], l.ys[(k + 1) * n + i], l.ys[(k + 1) * n + i + 1])
+    // The two triangles of the cell, whose shared side goes from b to c in every other cell.
+    if (i + k) % 2 == 0 { if u >= v { a + (b - a) * u + (d - b) * v } else { a + (d - c) * u + (c - a) * v } } else if u + v <= 1.0 { a + (b - a) * u + (c - a) * v } else { d + (c - d) * (1.0 - u) + (b - d) * (1.0 - v) }
+}
+
+/// The way that the ground faces.
+pub fn Land.normal(l: Land, x: f32, z: f32) -> math.Vec3 {
+    let e = std.f32.max(l.step, 0.5)
+    math.Vec3.new(l.height(x - e, z) - l.height(x + e, z), 2.0 * e, l.height(x, z - e) - l.height(x, z + e)).normalize_or_zero()
+}
+
+/// The height of the water at a point, or nothing where there is dry ground.
+pub fn Land.water(l: Land, x: f32, z: f32) -> Option<f32> {
+    let g = l.at(x, z)
+    if g.shore < 1.0 && g.water > l.height(x, z) { .Some(g.water) } else { .None }
+}
+
+/// How much of each of `LAYERS` covers the ground at a point. `up` is how much it faces up, from 0 to 1.
+pub fn Land.layers(l: Land, x: f32, z: f32, g: GroundAt, up: f32) -> [f32; 8] {
+    let w: [f32; 8] = [0.0; 8]
+    let some = 0.5 + 0.5 * rolling(x * 0.31, z * 0.31, l.seed + 90, 3)
+    w[l.layer] = 1.0
+    let lay: fn(mut [f32; 8], u64, f32) -> () = { w, k, share =>
+        for i in 0..8u64 { w[i] = w[i] * (1.0 - share) }
+        w[k] = w[k] + share
+    }
+    // Bare soil in patches where it gets steep, and rock where nothing holds.
+    if l.layer == GRASS || l.layer == 6 { lay(mut w, 1, 0.75 * smooth(0.90, 0.80, up + 0.06 * (some - 0.5))) }
+    if g.shore < 14.0 {
+        let above = g.y - g.water
+        let shore = if g.flows >= 0.99 { SAND } else { PEBBLES }
+        // The sea leaves a wide beach, and lakes and rivers a narrow one.
+        let reach = if shore == SAND { 0.75 } else { 0.10 + 0.16 * some }
+        lay(mut w, shore, 1.0 - smooth(reach * 0.75, reach * 1.35, above + 0.3 * reach * (some - 0.5)))
+        if shore == PEBBLES { lay(mut w, 1, 0.8 * smooth(0.5, 1.6, -above)) }
+    }
+    if g.cover > 0.0 { lay(mut w, g.layer, g.cover) }
+    if l.def.snow is .Some(high) { lay(mut w, SNOW, smooth(0.0, 6.0, g.y - high.to_f32() + 5.0 * (some - 0.5)) * smooth(0.55, 0.75, up)) }
+    let covered = if g.cover > 0.5 { 0.6 } else { 1.0 }
+    lay(mut w, ROCK, covered * smooth(0.80, 0.68, up + 0.07 * (some - 0.5)))
+    w
+}
+
+/// The layer that covers most of a point.
+pub fn most_of(w: [f32; 8]) -> u64 {
+    let best: u64 = 0
+    for i in 1..8u64 { if w[i] > w[best] { best = i } }
+    best
+}
+
+/// The first shape with this name.
+pub fn Land.form(l: Land, name: str) -> Option<u64> {
+    for i in 0..l.forms.len() { if l.forms[i].name == name { return .Some(i) } }
+    .None
+}
+
+/// Meters from a point to the edge of a shape, below zero inside of it.
+pub fn Form.away(f: Form, l: Land, x: f32, z: f32) -> f32 {
+    if f.is == .Sea { return l.at(x, z).shore }
+    let best: f32 = 1.0e6
+    let p = math.Vec2.new(x, z)
+    if f.points.len() == 1 { return p.distance(f.points[0]) - f.half }
+    for i in 0..f.points.len() - 1 {
+        let e = f.points[i + 1].sub(f.points[i])
+        let c = std.f32.clamp(p.sub(f.points[i]).dot(e) / std.f32.max(e.length_sq(), 1.0e-6), 0.0, 1.0)
+        best = std.f32.min(best, p.distance(f.points[i].add(e.scale(c))))
+    }
+    best - f.half
+}
+
+test "a hill, a lake and a path have the heights that they say" {
+    let l = Land.new(LandDef { size: 120.0, ground: "grass", rough: 0.0, seed: 1.0, beyond: "flat", shapes: [
+        LandShape { name: "hill", is: "hill", line: [30.0, 30.0], wide: 40.0, high: 8.0, soft: 0.0 }
+        LandShape { name: "lake", is: "lake", line: [-25.0, 0.0], wide: 40.0, high: 4.0, soft: 10.0 }
+        LandShape { name: "pad", is: "level", line: [30.0, 18.0], wide: 6.0, high: 0.0, soft: 2.0, height: .Some(2.0) }
+    ] })
+    assert (l.height(30.0, 30.0) - 8.0).abs() < 0.3
+    assert (l.height(30.0, 18.0) - 2.0).abs() < 0.01 && (l.height(32.0, 19.0) - 2.0).abs() < 0.01
+    let y = l.water(-25.0, 0.0) ?? 9.0
+    assert y < 0.0 && y > -0.5 && l.height(-25.0, 0.0) < y - 3.5
+    assert l.water(30.0, -30.0) is .None
+    // The ground around the lake holds the water in.
+    for k in 0..64 {
+        let a = k.to_f32() * 0.0982
+        let r: f32 = 8.0
+        while l.water(-25.0 + r * std.f32.cos(a), r * std.f32.sin(a)) is .Some(_) { r += 0.25 }
+        assert l.height(-25.0 + (r + 0.5) * std.f32.cos(a), (r + 0.5) * std.f32.sin(a)) > y
+    }
+}
+
+test "a river goes down only, and its banks are above it" {
+    let l = Land.new(LandDef { size: 200.0, ground: "grass", rough: 3.0, seed: 4.0, beyond: "hills", shapes: [LandShape { name: "river", is: "river", line: [-90.0, -40.0, 0.0, 10.0, 90.0, 30.0], wide: 7.0, high: 1.2, soft: 10.0 }] })
+    let f = l.forms[0].clone()
+    for i in 1..f.ys.len() { assert f.ys[i] <= f.ys[i - 1] }
+    for i in 2..f.points.len() - 2 {
+        let p = f.points[i]
+        assert l.water(p.x, p.y) is .Some(_)
+        assert l.at(p.x, p.y).y < f.ys[i]
+    }
+}
+
+test "the height is the same on both sides of a line of the grid" {
+    let l = Land.new(LandDef { size: 100.0, ground: "grass", rough: 4.0, seed: 9.0, beyond: "hills", shapes: [] })
+    for k in 0..40 {
+        let x = -48.0 + k.to_f32() * 2.37
+        assert (l.height(x, 3.0 - 0.0005) - l.height(x, 3.0 + 0.0005)).abs() < 0.01
+        assert (l.height(x, 7.1) - l.at(x, 7.1).y).abs() < 0.25
+    }
+    assert l.lines[0] < -4000.0
+}
+
+test "a path over sand has no grass at its rim" {
+    let g = GroundAt { y: 0.0, cover: 1.0, layer: 3 }
+    laid(mut g, 1, 0.4)
+    assert g.layer == 3 && g.cover == 1.0
+    laid(mut g, 1, 0.6)
+    assert g.layer == 1 && g.cover == 1.0
+}

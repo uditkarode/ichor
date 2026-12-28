@@ -11,3 +11,6 @@
 __pycache__
 /assets/scans
 /games/*/out
+/assets/nature
+/pkg/game/range/out
+/assets/animals

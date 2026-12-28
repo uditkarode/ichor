@@ -65,7 +65,8 @@ priv fn Session.begin_replay(mut s: Session, w: Words) -> Again needs { ichor.gp
         if m.place != s.plays[0].place { s.go_to(m.place, false)? }
         let _ = s.ask_play("engine_bring", m.brought)?
         s.plays[0].played.brought = m.brought.clone()
-        try { s.begin_play(m.how)? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
+        s.plays[0].stage.keeps = ichor.game.Folders { engine: "", game: "" }
+        try { s.begin_with(m.how)? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
         let steps = [match (try std.json.decode<Step>(l)).ok() { .Some(x) => x.dt.to_f32(), .None => TEST_TICK } for l in all if is_step(l)]
         s.plays[0].again = move all
         s.plays[0].again_at = 0
@@ -169,7 +170,7 @@ fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
     let wide = s.wide_of(w)?
     let a = s.begin_replay(w)?
     defer s.give_back()
-    s.eyes_on = s.beside(w)?
+    s.eyes_on = try { s.beside(w)? } catch { _ => .None }
     defer s.eyes_on = .None
     try { j.field_raw("again", a.told)? } catch { std.json.Bad { .. } => {} }
     // Seconds up to the end of each step.
@@ -199,11 +200,13 @@ fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
         if last < ends.len() { last += 1 }
         while step < last {
             // The side of someone is the one that they have at the first picture.
-            if ends[step] <= at[0] - LEAD.to_f64() * TEST_TICK.to_f64() { s.eyes_on = s.beside(w)? }
+            // Someone whom a rule spawns has their name only then.
+            if ends[step] <= at[0] - LEAD.to_f64() * TEST_TICK.to_f64() || s.eyes_on is .None { s.eyes_on = try { s.beside(w)? } catch { _ => .None } }
             if last - step <= LEAD { s.advance(a.steps[step])? } else { s.live(a.steps[step])? }
             if s.eyes_on is .Some(_) && ends[step] > at[0] { measure.look(s.people, ends[step]) }
             step += 1
         }
+        if s.eyes_on is .None { s.eyes_on = s.beside(w)? }
         let path = w.text("out") ?? "out/$name.png"
         let second = if step > 0 { ends[step - 1] } else { 0.0 }
         let p = s.r.picture()?

@@ -12,7 +12,15 @@ priv const LETTERS: str = "asdfhgzxcv?bqweryt123465=97-80]ou[ip?lj'k;\\,/nm."
 /// Mac keyboards number their keys by place, beginning with the rows of letters.
 priv fn key_name(code: u16) -> str {
     match code {
-        36 => "return"
+        36 | 76 => "return"
+        51 => "back"
+        117 => "delete"
+        115 => "home"
+        119 => "end"
+        123 => "left"
+        124 => "right"
+        125 => "down"
+        126 => "up"
         48 => "tab"
         49 => "space"
         53 => "escape"
@@ -22,6 +30,17 @@ priv fn key_name(code: u16) -> str {
         }
     }
 }
+
+/// The letters of a key, or none for one that prints none. The arrows and the like have numbers from 0xf700 on.
+priv fn typed_in(t: str) -> Option<str> {
+    for c in std.text.chars(t) {
+        let n: u32 = c
+        if n < 32 || n == 127 || (n >= 0xf700 && n < 0xf900) { return .None }
+    }
+    if t == "" { .None } else { .Some(t.clone()) }
+}
+
+priv const FULL: u64 = 0x4000
 
 pub layer Window: ichor.gpu.Screen needs { Mtl } {
     fn open_window(dev: ichor.gpu.Device, title: str, desc: ichor.gpu.WindowDesc) -> ichor.gpu.Window fails { ichor.gpu.GpuError } {
@@ -65,8 +84,10 @@ pub layer Window: ichor.gpu.Screen needs { Mtl } {
         while true {
             let .Some(e) = Mtl.app_event(app, ANY_EVENT, .None, text("kCFRunLoopDefaultMode"), true) else { break }
             match Mtl.event_type(e) {
-                1 => out.push(.Click)
-                5 | 6 | 7 => out.push(.Mouse { x: Mtl.event_dx(e).to_f32(), y: Mtl.event_dy(e).to_f32() })
+                1 | 2 => out.push(.Button { name: "click", down: Mtl.event_type(e) == 1 })
+                3 | 4 => out.push(.Button { name: "right_click", down: Mtl.event_type(e) == 3 })
+                25 | 26 => out.push(.Button { name: "middle_click", down: Mtl.event_type(e) == 25 })
+                5 | 6 | 7 | 27 => out.push(.Mouse { x: Mtl.event_dx(e).to_f32(), y: Mtl.event_dy(e).to_f32() })
                 22 => out.push(.Scroll { by: Mtl.event_scroll(e).to_f32() })
                 12 => {
                     let held = Mtl.event_modifiers(e)
@@ -82,8 +103,9 @@ pub layer Window: ichor.gpu.Screen needs { Mtl } {
                     if down && Mtl.event_modifiers(e) & COMMAND != 0 {
                         if name == "q" { out.push(.Close) }
                         if name == "f" { Mtl.window_full(obj(w.raw), .None) }
-                    } else if !Mtl.event_repeat(e) {
-                        out.push(.Key { name, down })
+                    } else {
+                        if !Mtl.event_repeat(e) { out.push(.Key { name, down }) }
+                        if down { if Mtl.event_letters(e) is .Some(t) { if typed_in(words_of(t)) is .Some(text) { out.push(.Typed { text }) } } }
                     }
                     // The system answers keys that no one takes with a beep.
                     continue
@@ -105,6 +127,8 @@ pub layer Window: ichor.gpu.Screen needs { Mtl } {
         let _ = Mtl.hold_pointer(!yes)
         let _ = if yes { Mtl.hide_pointer(0) } else { Mtl.show_pointer(0) }
     }
+
+    fn fill_screen(w: ichor.gpu.Window, yes: bool) { if (Mtl.window_style(obj(w.raw)) & FULL != 0) != yes { Mtl.window_full(obj(w.raw), .None) } }
 
     fn present(dev: ichor.gpu.Device, w: ichor.gpu.Window, t: ichor.gpu.Texture, hold: f64) {
         let pool = Mtl.pool_push()

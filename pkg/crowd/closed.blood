@@ -17,6 +17,7 @@ priv const FAR_AWAY: u8 = 200
 /// The cells that a turned box around `at` is over, where it is in the way of a body, or the cells of doorways whose middle
 /// is so close to it that a body does not fit.
 priv fn Ground.below(g: Ground, at: math.Vec3, half: math.Vec3, turn: math.Quat, doorways: bool) -> Vec<u32> {
+    let grid = g.grid
     let sides: [math.Vec3; 3] = [turn.mul_vec3(math.Vec3.new(half.x, 0.0, 0.0)), turn.mul_vec3(math.Vec3.new(0.0, half.y, 0.0)), turn.mul_vec3(math.Vec3.new(0.0, 0.0, half.z))]
     let reach = math.Vec3.new(sides[0].x.abs() + sides[1].x.abs() + sides[2].x.abs(), sides[0].y.abs() + sides[1].y.abs() + sides[2].y.abs(), sides[0].z.abs() + sides[1].z.abs() + sides[2].z.abs())
     // From above the box is a polygon whose edges run along its sides. It misses a square where a line across one of them,
@@ -28,18 +29,18 @@ priv fn Ground.below(g: Ground, at: math.Vec3, half: math.Vec3, turn: math.Quat,
         let (nx, nz) = (-s.z / far_, s.x / far_)
         let wide: f32 = 0.0
         for o in sides { wide += (o.x * nx + o.z * nz).abs() }
-        axes.push((nx, nz, wide + (if doorways { BODY } else { (nx.abs() + nz.abs()) * CELL * 0.5 })))
+        axes.push((nx, nz, wide + (if doorways { BODY } else { (nx.abs() + nz.abs()) * grid.cell * 0.5 })))
     }
     let out: Vec<u32> = []
     let more = if doorways { BODY } else { 0.0 }
-    for z in cell_along(at.z - reach.z - more, g.z)..=cell_along(at.z + reach.z + more, g.z) {
-        for x in cell_along(at.x - reach.x - more, g.x)..=cell_along(at.x + reach.x + more, g.x) {
-            if !inside(x, z) { continue }
-            let i = index(x, z)
+    for z in cell_along(grid, at.z - reach.z - more, g.z)..=cell_along(grid, at.z + reach.z + more, g.z) {
+        for x in cell_along(grid, at.x - reach.x - more, g.x)..=cell_along(grid, at.x + reach.x + more, g.x) {
+            if !inside(grid, x, z) { continue }
+            let i = index(grid, x, z)
             if doorways && !g.doorway[i] { continue }
             if at.y + reach.y < g.height[i] + LOWEST_BLOCK || at.y - reach.y > g.height[i] + HIGHEST_BLOCK { continue }
-            let dx = g.x + (x.to_f32() + 0.5) * CELL - at.x
-            let dz = g.z + (z.to_f32() + 0.5) * CELL - at.z
+            let dx = g.x + (x.to_f32() + 0.5) * grid.cell - at.x
+            let dz = g.z + (z.to_f32() + 0.5) * grid.cell - at.z
             let apart = false
             for a in axes { apart = apart || (dx * a.0 + dz * a.1).abs() > a.2 }
             if !apart { out.push(i.to_u32()) }
@@ -71,16 +72,17 @@ priv fn sorted(all: Set<u32>) -> Vec<u32> {
 pub fn Ground.unblock(mut g: Ground, mut b: Closed) { g.swap(mut b, [], []) }
 
 priv fn Ground.swap(mut g: Ground, mut b: Closed, move cells: Vec<u32>, move beside: Vec<u32>) {
+    let grid = g.grid
     if b.cells == cells && b.beside == beside { return }
-    let (x0, x1, z0, z1) = (SIDE.to_i32(), -1i32, SIDE.to_i32(), -1i32)
+    let (x0, x1, z0, z1) = (grid.side.to_i32(), -1i32, grid.side.to_i32(), -1i32)
     for (list, comes, narrow) in [(b.cells.view_of(), false, false), (cells.view_of(), true, false), (b.beside.view_of(), false, true), (beside.view_of(), true, true)] {
         for c in list {
             let i = c.to_u64()
             if narrow { g.tight[i] = if comes { g.tight[i] + 1 } else { g.tight[i] - 1 } } else { g.blocks[i] = if comes { g.blocks[i] + 1 } else { g.blocks[i] - 1 } }
-            x0 = std.num.min(x0, (i % SIDE).to_i32())
-            x1 = std.num.max(x1, (i % SIDE).to_i32())
-            z0 = std.num.min(z0, (i / SIDE).to_i32())
-            z1 = std.num.max(z1, (i / SIDE).to_i32())
+            x0 = std.num.min(x0, (i % grid.side).to_i32())
+            x1 = std.num.max(x1, (i % grid.side).to_i32())
+            z0 = std.num.min(z0, (i / grid.side).to_i32())
+            z1 = std.num.max(z1, (i / grid.side).to_i32())
         }
     }
     b.cells = cells
@@ -90,7 +92,8 @@ priv fn Ground.swap(mut g: Ground, mut b: Closed, move cells: Vec<u32>, move bes
 
 /// Works out the room of the cells from `x0`, `z0` to `x1`, `z1` anew.
 priv fn Ground.measure(mut g: Ground, x0: i32, x1: i32, z0: i32, z1: i32) {
-    let last = SIDE.to_i32() - 1
+    let grid = g.grid
+    let last = grid.side.to_i32() - 1
     let (left, right, top, bottom) = (std.num.max(x0 - TOUCHES, 0), std.num.min(x1 + TOUCHES, last), std.num.max(z0 - TOUCHES, 0), std.num.min(z1 + TOUCHES, last))
     let wide = (right - left + 1).to_u64()
     let high = (bottom - top + 1).to_u64()
@@ -100,7 +103,7 @@ priv fn Ground.measure(mut g: Ground, x0: i32, x1: i32, z0: i32, z1: i32) {
     for z in 0..high {
         for x in 0..wide {
             let i = (z + 1) * row + x + 1
-            let from_ = (top.to_u64() + z) * SIDE + left.to_u64() + x
+            let from_ = (top.to_u64() + z) * grid.side + left.to_u64() + x
             near[i] = if g.blocks[from_] > 0 { 0 } else { std.num.min(std.num.min(near[i - 1], near[i - row]), std.num.min(near[i - row - 1], near[i - row + 1])) + 1 }
             if near[i] > FAR_AWAY { near[i] = FAR_AWAY }
         }
@@ -113,7 +116,7 @@ priv fn Ground.measure(mut g: Ground, x0: i32, x1: i32, z0: i32, z1: i32) {
         for x in std.num.max(x0, 0)..=std.num.min(x1, last) {
             let d = near[((z - top).to_u64() + 1) * row + (x - left).to_u64() + 1]
             // A body needs the cells around its own too.
-            let i = index(x, z)
+            let i = index(grid, x, z)
             g.room[i] = std.num.min(g.free_room[i], std.num.max(d, 1) - 1)
             if g.doorway[i] { g.room[i] = if g.tight[i] > 0 { 0 } else { std.num.max(g.room[i], std.num.min(g.free_room[i], 1)) } }
         }

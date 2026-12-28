@@ -1,0 +1,121 @@
+/// Tests of what rules bring into a place while it runs, of lines through the world, and of shots. The game for them is in
+/// pkg/game/range, and `ichor try game=pkg/game/range` plays it too.
+namespace ichor.game
+
+priv const RANGE: [str; 15] = [
+    "game.ts", "kinds/arrow.ts", "kinds/ball.ts", "kinds/blaster.ts", "kinds/guard.ts", "kinds/rare.ts", "kinds/wall.ts", "places/yard.ts"
+    "tests/again.ts", "tests/blasts.ts", "tests/flying.ts", "tests/lines.ts", "tests/saving.ts", "tests/shooting.ts", "tests/spawning.ts"
+]
+
+/// That game in a folder of its own. `edits` are a file, a text in it, and what comes there.
+priv fn range(edits: [(str, str, str)]) -> Folders needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<(str, str)> = []
+    for f in RANGE {
+        let text = read("pkg/game/range/$f")?.replace("Male_Adult_02", "Ann")
+        for e in edits { if e.0 == f { text = text.replace(e.1, e.2) } }
+        files.push((f.clone(), text))
+    }
+    write_game(files)?
+}
+
+test "rules spawn, shoot, push and blast as the tests of the range tell" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = range([])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        let answer = attempt(folders, LIBRARY, Aim {})?
+        assert answer.contains("\"ok\":true,\"passed\":7")
+    }
+}
+
+/// Rules of the yard that spawn from the first moment on.
+priv const SPAWNS: str = "  on: {\n    start({ world }) { world.spawn(\"guard\", { at: [4, 0, 4], name: \"scout\" }); world.spawn(\"ball\", { at: [0, 3, 0], state: { worth: 7 } }) },\n"
+
+test "what was spawned is in a saved state, goes on from it, and stays when a file changes" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = range([("places/yard.ts", "  on: {\n", SPAWNS)])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        let a = live(folders)?
+        defer a.game.close()
+        let _ = a.ask("engine_begin", "{\"seed\":7}")?
+        a.ticks(20)?
+        let saved = a.ask("engine_save", "")?
+        assert saved.contains("\"scout\"") && saved.contains("\"ball_1\"") && saved.contains("\"worth\":7")
+        a.ticks(20)?
+
+        // The same files and the same state give the same run.
+        let b = live(folders)?
+        defer b.game.close()
+        let _ = b.ask("engine_begin", "{\"seed\":1,\"keep\":$saved}")?
+        assert b.ask("engine_save", "")? == saved
+        b.ticks(20)?
+        assert things_in(a.ask("engine_save", "")?) == things_in(b.ask("engine_save", "")?)
+
+        // With one more thing in the place all spare ones have other numbers.
+        let yard = std.path.join(folders.game, "places/yard.ts")
+        std.sys.Fs.write(yard, std.bytes.of_str(read(yard)?.replace("things: {\n", "things: {\n    more: put(\"wall\", { at: [-9, 0, 3] }),\n")))?
+        let c = live(folders)?
+        defer c.game.close()
+        let _ = c.ask("engine_begin", "{\"seed\":1,\"keep\":$saved}")?
+        let after = c.ask("engine_save", "")?
+        assert after.contains("\"scout\"") && after.contains("\"ball_1\"") && after.contains("\"worth\":7") && after.contains("\"more\"")
+        c.ticks(20)?
+    }
+}
+
+test "a place that begins anew has nothing left of what was spawned" {
+    provide { std.sys.Host, ichor.script.Js } {
+        // The first press spawns, and the second one begins anew.
+        let folders = range([("places/yard.ts", "world.state.shots += 1", "if (world.all(\"ball\").length > 0) world.restart()\n      else { world.spawn(\"ball\", { at: [0, 0, 0] }); world.spawn(\"guard\", { in: \"yard\", name: \"scout\" }) }")])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        let l = live(folders)?
+        defer l.game.close()
+        let press = TICK.replace("\"keys\":[]", "\"keys\":[\"click\"],\"down\":[\"click\"]")
+        let _ = l.ask("engine_begin", "{\"seed\":7}")?
+        let _ = l.ask("engine_tick", press)?
+        let there = l.ask("engine_save", "")?
+        assert there.contains("\"ball_1\"") && there.contains("\"scout\"")
+        l.ticks(5)?
+        let _ = l.ask("engine_tick", press)?
+        l.ticks(5)?
+        let after = l.ask("engine_save", "")?
+        assert !after.contains("\"ball_1\"") && !after.contains("\"scout\"") && after.contains("\"post\"")
+        // Nobody is left where they were.
+        assert l.set.stage.news.people.any(|p| p.away)
+    }
+}
+
+test "what can't be spawned is told with what would do" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = range([("kinds/rare.ts", "most: 2", "most: 0")])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        assert trial(folders, LIBRARY, Aim {}, "world.spawn(\"rare\", { at: [0, 0, 0] })")?.contains("which is the most that there can be")
+        let wrong = trial(folders, LIBRARY, Aim {}, "world.spawn(\"rar\", { at: [0, 0, 0] })")?
+        assert wrong.contains("\"ok\":false") && wrong.contains("rare")
+        assert trial(folders, LIBRARY, Aim {}, "player.shoot()")?.contains("has nothing in their hand that can be aimed")
+        assert trial(folders, LIBRARY, Aim {}, "player.launch(\"wall\", 20)")?.contains("wall can't fly")
+    }
+}
+
+/// How often something struck the ball that a rule spawned as `mine`.
+priv fn hits(state: str) -> f64 {
+    // Its name comes before its state.
+    let rest = state.splitn("\"name\":\"mine\"", 2)
+    if rest.len() < 2 { return 0.0 }
+    std.num.parse_f64(rest[1].splitn("\"hits\":", 2)[1].splitn("}", 2)[0].splitn(",", 2)[0]) ?? 0.0
+}
+
+test "a saved game of someone who plays has what was spawned, and its rules go on" {
+    provide { std.sys.Host, ichor.script.Js } {
+        // The ball jumps half a second after the game was saved, which its own event does, and strikes the ground again.
+        let spawns = "  on: { start({ world }) { world.spawn(\"ball\", { at: [1, 0, 0], name: \"mine\", state: { hits: 40 } }).after(1.5, \"jump\"); world.spawn(\"guard\", { at: [-2, 0, 3], name: \"scout\" }).goTo([2, 0, 3]) },"
+        let files: Vec<(str, str)> = [(f.0.clone(), if f.0 == "places/yard.ts" { f.1.replace("  on: {", spawns) } else { f.1.clone() }) for f in FILES]
+        let (_, soon) = loaded_from(files, { x => x.clone() }, [], 1)?
+        assert soon.contains("\"scout\"") && hits(soon) >= 40.0
+        let (_, later) = loaded_from(files, { x => x.clone() }, [], 120)?
+        assert hits(later) > hits(soon)
+        // In a version of the place with one more thing they have other numbers in the engine.
+        let more = files[4].1.replace("  things: {", "  things: { more: put(\"gate\", { at: [6, 0, 4] }),")
+        let (_, other) = loaded_from(files, { x => x.clone() }, [("places/yard.ts", more)], 120)?
+        assert other.contains("\"more\"") && other.contains("\"scout\"") && hits(other) > hits(soon)
+    }
+}

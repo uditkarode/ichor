@@ -180,7 +180,7 @@ test "a kernel that never ends stops at the same step each time, and changes not
         let l = live(folders)?
         defer l.game.close()
         let _ = l.ask("engine_begin", "{\"seed\":7}")?
-        let before = l.ask("engine_save", "")?.splitn("\"$$kernel\"", 2)[1].splitn("}}", 2)[0].clone()
+        let before = l.ask("engine_save", "")?.splitn("\"$$kernel\"", 2)[1].splitn("}", 2)[0].clone()
         l.ticks(1)?
         assert l.ask("engine_save", "")?.contains(before)
         std.sys.Fs.remove_tree(folders.game)?

@@ -1,0 +1,153 @@
+namespace ichor.people
+
+/// Four legs, a neck, a head and a tail, with shoulders half a meter high.
+priv const DOG: [(str, u64, f32, f32, f32); 22] = [
+    ("hips", 99, 0.0, 0.5, -0.3), ("spine", 0, 0.0, 0.52, 0.0), ("chest", 1, 0.0, 0.52, 0.25), ("neck", 2, 0.0, 0.56, 0.33), ("head", 3, 0.0, 0.7, 0.46), ("tail", 0, 0.0, 0.5, -0.4)
+    ("a1", 2, 0.08, 0.46, 0.28), ("a2", 6, 0.08, 0.27, 0.22), ("a3", 7, 0.08, 0.1, 0.26), ("a4", 8, 0.08, 0.02, 0.29), ("b1", 2, -0.08, 0.46, 0.28), ("b2", 10, -0.08, 0.27, 0.22)
+    ("b3", 11, -0.08, 0.1, 0.26), ("b4", 12, -0.08, 0.02, 0.29), ("c1", 0, 0.08, 0.48, -0.3), ("c2", 14, 0.08, 0.28, -0.24), ("c3", 15, 0.08, 0.12, -0.34), ("c4", 16, 0.08, 0.02, -0.3)
+    ("d1", 0, -0.08, 0.48, -0.3), ("d2", 18, -0.08, 0.28, -0.24), ("d3", 19, -0.08, 0.12, -0.34), ("d4", 20, -0.08, 0.02, -0.3)
+]
+priv const TOES: [u64; 4] = [9, 13, 17, 21]
+
+priv fn dog() -> ichor.scene.Skeleton {
+    let s = ichor.scene.Skeleton {}
+    for (name, up, x, y, z) in DOG {
+        s.names.push(name.clone())
+        s.parents.push(if up == 99 { ichor.scene.NO_BONE } else { up.to_u32() })
+        let from_ = if up == 99 { math.Vec3.ZERO } else { math.Vec3.new(DOG[up].2, DOG[up].3, DOG[up].4) }
+        s.rest.push(ichor.scene.Pose { at: math.Vec3.new(x, y, z).sub(from_) })
+    }
+    s
+}
+
+/// A cast with that animal, whose legs swing by 0.45 m a second in its walk.
+priv fn cast_of(s: ichor.scene.Skeleton) -> Cast {
+    let leg: fn(u64, u64) -> LegFacts = { a, foot => LegFacts { bones: [a, a + 1, a + 2, foot], bend: [a, a + 1, a + 2], sole: [0.0, -0.02, 0.0] } }
+    let clip: fn(str, f64, f64) -> ClipFacts = { name, seconds, speed => ClipFacts { name: name.clone(), does: name.clone(), seconds, speed, lead: 0.0, loops: true } }
+    let facts = CreatureFacts {
+        kind: "dog", height: 0.75, shoulder: 0.5, long: 1.0, wide: 0.2, reach: 0.55, eyes: [0.0, 0.05, 0.06], eye_height: 0.75, mouth: [0.0, -0.02, 0.14]
+        hips: 0, chest: 2, spine: [0, 1, 2], neck: [3], head: 4, jaw: -1, tail: [5], legs: [leg(6, 9), leg(10, 13), leg(14, 17), leg(18, 21)], wings: false
+        clips: [clip("idle", 1.0, 0.0), clip("walk", 1.0, 0.45)]
+    }
+    let steps: Vec<ichor.scene.Pose> = []
+    for n in 0..=30u64 {
+        let poses = [p for p in s.rest]
+        for i in 0..4u64 {
+            let part = n.to_f32() / 30.0 + [0.0f32, 0.5, 0.75, 0.25][i]
+            part -= std.f32.floor(part)
+            // Three quarters of the time a foot goes back, and then ahead again.
+            let ahead = if part < 0.75 { 0.5 - part / 0.75 } else { (part - 0.75) / 0.25 - 0.5 }
+            let first = facts.legs[i].bones[0]
+            poses[first].turn = math.Quat.from_rotation_x(-0.8 * ahead)
+            if part > 0.75 { poses[first + 1].turn = math.Quat.from_rotation_x((if i < 2 { -0.9 } else { 0.9 }) * std.f32.sin((part - 0.75) * 4.0 * std.f32.PI)) }
+        }
+        for p in poses { steps.push(p) }
+    }
+    let names: Vec<str> = [n.clone() for n in s.names]
+    let clips: Vec<ichor.scene.Clip> = [ichor.scene.Clip { name: "idle", seconds: 1.0, names: names.clone(), poses: [p for p in s.rest] }, ichor.scene.Clip { name: "walk", seconds: 1.0, speed: 0.45, names, poses: steps }]
+    let c = Cast.new([ichor.scene.Clip { name: name.clone(), seconds: 1.0, speed, names: [n.clone() for n in s.names], poses: [p for p in s.rest] } for (name, speed) in [("m_idle_neutral_01", 0.0f32), ("m_walk_neutral_01", 1.2)]])
+    c.add_creature("dog", s, facts, clips)
+    c
+}
+
+priv fn toes(a: Actor, c: Cast) -> Vec<math.Vec3> {
+    let (now, _) = a.bones(c)
+    [now[t].at for t in TOES]
+}
+
+test "the feet of an animal that walks stay where they stand" {
+    let c = cast_of(dog())
+    let a = Actor.new(c, 0, 1)
+    let dt: f32 = 1.0 / 60.0
+    let speed: f32 = 0.6
+    let (slid, stood, lifted) = (0.0f32, 0.0f32, 0.0f32)
+    a.now = State { at: math.Vec3.ZERO, heading: 0.0, speed }
+    let ahead = a.turn().mul_vec3(math.Vec3.Z)
+    let was: Vec<math.Vec3> = []
+    for n in 0..300u64 {
+        a.now.at = ahead.scale(n.to_f32() * dt * speed)
+        let _ = a.step(c, math.Vec3.splat(50.0), dt, { _ => Option.Some(0.0) })
+        let now = toes(a, c)
+        for i in 0..was.len() { if n > 60 {
+            lifted = std.f32.max(lifted, now[i].y)
+            if now[i].y < 0.027 && was[i].y < 0.027 {
+                slid += now[i].distance(was[i])
+                stood += dt * speed
+            }
+        } }
+        was = now
+    }
+    assert lifted > 0.04
+    assert stood > 2.0
+    assert slid < stood * 0.12
+}
+
+test "an animal that stands on a slope has all feet on the ground, and its trunk goes along" {
+    let c = cast_of(dog())
+    let a = Actor.new(c, 0, 1)
+    a.now = State { at: math.Vec3.ZERO, heading: 0.0 }
+    let up = a.turn().mul_vec3(math.Vec3.Z)
+    for _ in 0..120 { let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { p => Option.Some((p.x * up.x + p.z * up.z) * 0.3) }) }
+    for t in toes(a, c) { assert (t.y - 0.02 - math.Vec3.new(t.x, 0.0, t.z).dot(up) * 0.3).abs() < 0.035 }
+    let (bones, _) = a.bones(c)
+    assert bones[2].at.y - bones[0].at.y > 0.1
+}
+
+test "an animal sits, lies down and stands up again" {
+    let c = cast_of(dog())
+    let a = Actor.new(c, 0, 1)
+    a.now = State { at: math.Vec3.ZERO, heading: 0.0 }
+    let run: fn(mut Actor, Cast, u64) -> (f32, f32) = { mut a, c, ticks =>
+        for _ in 0..ticks { let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) }) }
+        let (bones, _) = a.bones(c)
+        (bones[0].at.y, bones[2].at.y)
+    }
+    let (hips, chest) = run(mut a, c, 30)
+    assert (hips - 0.5).abs() < 0.03
+    a.seat = .Some(Seat { object: std.u32.MAX, at: a.now.at, heading: 0.0, height: 0.45 })
+    let (sits, front) = run(mut a, c, 120)
+    assert sits < 0.25
+    assert front > chest - 0.1
+    a.seat = .None
+    a.now.stunt = .Some(Stunt { habit: .Some(.Lie), since: 1.0, seconds: 60.0 })
+    let (low, too) = run(mut a, c, 180)
+    assert low < 0.25
+    assert too < 0.3
+    a.now.stunt = .None
+    let (again, _) = run(mut a, c, 180)
+    assert (again - 0.5).abs() < 0.03
+}
+
+test "an animal takes a thing from the ground with its mouth" {
+    let c = cast_of(dog())
+    let a = Actor.new(c, 0, 1)
+    a.now = State { at: math.Vec3.ZERO, heading: 0.0 }
+    let front = a.turn().mul_vec3(math.Vec3.Z)
+    let least: f32 = 9.0
+    for n in 0..72u64 {
+        a.now.stunt = .Some(Stunt { habit: .Some(.Take), since: n.to_f32() / 60.0, seconds: 1.2, to: .Some(front.scale(0.45)) })
+        let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
+        least = std.f32.min(least, a.in_mouth().at.y)
+    }
+    assert least < 0.16
+    a.now.stunt = .None
+    for _ in 0..90 { let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) }) }
+    assert a.in_mouth().at.y > 0.5
+}
+
+test "what an animal does goes on after it was saved" {
+    let c = cast_of(dog())
+    let a = Actor.new(c, 0, 1)
+    a.now = State { at: math.Vec3.ZERO, heading: 0.0, stunt: .Some(Stunt { habit: .Some(.Sniff), since: 0.5, seconds: 3.0 }) }
+    for _ in 0..40 { let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) }) }
+    let w = ichor.scene.Tape.blank()
+    a.keep(mut w, c)
+    let b = Actor.new(c, 0, 9)
+    let r = ichor.scene.Tape.of(w.bytes())
+    b.keep(mut r, c)
+    for n in 0..60 {
+        let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
+        let _ = b.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
+    }
+    assert a.in_mouth().at.distance(b.in_mouth().at) < 1.0e-6
+}

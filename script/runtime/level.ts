@@ -14,7 +14,7 @@ import type { Plan, PlanDef } from "./plan.js"
 import { questions } from "./questions.js"
 import type { Questions } from "./questions.js"
 import { Refusal } from "./refusal.js"
-import { turned } from "./flat.js"
+import { outward, turned } from "./flat.js"
 import { entry } from "./trace.js"
 
 export type { Placed, Plan, PlanDef, Questions }
@@ -27,6 +27,8 @@ export interface Laid {
   fill(sizes: Record<string, V3>, problems: Refusal[]): Map<string, Placed>
   /** Tells how the engine counts the things, by the names of all in their order. */
   count(names: readonly string[]): void
+  /** Tells where the people are while the place runs, "player" among them. */
+  follow(someone: (name: string) => V3 | null): void
   /** A labelled picture and the facts of the place as it was filled. */
   plan(how: Omit<PlanDef, "name">): Plan
   /** The names of all areas. */
@@ -42,17 +44,20 @@ export function kindFacts(files: Files, sizes: Record<string, V3>): Record<strin
   for (const [name, k] of files.kinds) {
     const model = typeof k.model === "string" ? k.model : `box of ${name}`, own = files.models.get(model)
     const size = typeof k.model === "string" ? own?.size ?? sizes[model] : k.model.box
-    out[name] = { person: false, model, body: k.body ?? "still", use: !!k.carry || k.on?.["use"] !== undefined, ...(size ? { size } : {}), ...(own?.top === undefined ? {} : { top: own.top }), ...(own?.hinge && own.hinge !== "middle" ? { hinge: own.hinge } : {}) }
+    out[name] = { person: false, model, body: k.body === "flying" ? "thin" : k.body ?? "still", use: !!k.carry || k.on?.["use"] !== undefined, ...(size ? { size } : {}), ...(own?.top === undefined ? {} : { top: own.top }), ...(own?.hinge && own.hinge !== "middle" ? { hinge: own.hinge } : {}) }
   }
   for (const [name, c] of files.characters) out[name] = { person: true, model: c.figure, body: "still", use: false }
   return out
 }
 
 export function levelOf(files: Files, name: string): Laid {
-  const def = files.places.get(name)!, place = def as unknown as PlaceFacts, layout = base(place, scenes, [...files.materials.keys()])
+  const def = files.places.get(name)!, place = def as unknown as PlaceFacts, layout = base(place, scenes, [...files.materials.keys()], { begin: land => host.land(land), at: (x, z) => host.landAt(x, z) })
   let sizes: Record<string, V3> = {}, kinds: Record<string, KindFacts> = {}
   let filled: Filled = { things: {}, start: { at: layout.start.at, heading: 0 }, spots: layout.spots, refused: [] }
   let numbers = new Map<string, number>()
+  /** The same without what rules changed. */
+  let placed = filled, counted = numbers
+  let someone: (name: string) => V3 | null = () => null
   const number = (n: string): number => numbers.get(n) ?? -1
   /** The things as they are now, for those that a question is about. */
   const now = (): Record<string, Placed> => {
@@ -61,6 +66,8 @@ export function levelOf(files: Files, name: string): Laid {
     return out
   }
   const current = (p: Placed): Placed => {
+    const goes = p.person ? someone(p.name) : null
+    if (goes) return { ...p, at: goes, block: { ...p.block, at: [goes[0], goes[1] + p.block.half[1], goes[2]] }, area: areaOf(layout, [goes[0], goes[1] + 0.1, goes[2]]), on: null }
     const i = number(p.name)
     if (i < 0) return p
     const { at, turn } = host.where(i), moved = Math.hypot(at[0] - p.at[0], at[1] - p.at[1], at[2] - p.at[2]) > 0.02
@@ -70,7 +77,8 @@ export function levelOf(files: Files, name: string): Laid {
     const middle: V3 = [at[0] + dx * c - dz * s, at[1] + p.block.at[1] - p.at[1], at[2] + dx * s + dz * c]
     return { ...p, at, heading, turn: turned(heading), block: { ...p.block, at: middle, turn: heading }, area: areaOf(layout, [at[0], at[1] + 0.1, at[2]]), on: moved ? null : p.on, top: p.top + at[1] - p.at[1], walled: p.walled && !moved, front: null, swing: null }
   }
-  const ask = questions(layout, { things: now, spots: () => filled.spots, kinds: () => kinds, number }, host)
+  const spots = (): Record<string, V3> => { const player = someone("player"); return player ? { ...filled.spots, player } : filled.spots }
+  const ask = questions(layout, { things: now, spots, kinds: () => kinds, number }, host)
   return {
     name, base: layout.base, start: filled.start, questions: ask,
     map: {
@@ -85,18 +93,38 @@ export function levelOf(files: Files, name: string): Laid {
         const { at: _, ...more } = got.more
         throw new Refusal(got.why, more)
       },
+      anywhere(area, random) {
+        const a = layout.areas[area]
+        if (!a) return null
+        const [x, z] = outward(a.axes, (random() * 2 - 1) * (a.hu - 0.3), (random() * 2 - 1) * (a.hv - 0.3))
+        const y = host.open(x, z) ?? a.floor
+        return isIn(layout, [x, y + 0.1, z], area) ? [x, y, z] : null
+      },
+      enter(who, kind, at, heading, n) {
+        const k = kinds[kind], size = k?.person ? [0.5, 1.8, 0.5] as V3 : this.sizeOf(k?.model ?? kind)
+        const placed: Placed = { name: who, kind, person: k?.person ?? false, body: k?.body ?? "still", at, heading, turn: turned(heading), block: { at: [at[0], at[1] + size[1] / 2, at[2]], half: [size[0] / 2, size[1] / 2, size[2] / 2], turn: heading }, area: areaOf(layout, [at[0], at[1] + 0.1, at[2]]), on: null, top: at[1] + (k?.top ?? size[1]), walled: false, front: null, swing: null }
+        filled = { ...filled, things: { ...filled.things, [who]: placed } }
+        if (n >= 0) numbers.set(who, n)
+      },
+      leave(who) {
+        const { [who]: _, ...things } = filled.things
+        filled = { ...filled, things }
+        numbers.delete(who)
+      },
+      anew() { filled = placed; numbers = new Map(counted) },
       before: (what, from) => ask.before(what, from),
       sizeOf: model => files.models.get(model)?.size ?? sizes[model] ?? kinds[model.replace("box of ", "")]?.size ?? [1, 1, 1],
     },
     fill(library, problems) {
       sizes = library
       kinds = kindFacts(files, library)
-      filled = fill(place, layout, kinds, host)
+      filled = placed = fill(place, layout, kinds, host)
       this.start = filled.start
       problems.push(...[...layout.refused, ...filled.refused].map(r => new Refusal(r.why, { ...r.more, at: entry(`places/${name}.js`, r.more.at ?? "") })))
       return new Map(Object.entries(filled.things))
     },
-    count(names) { numbers = new Map(names.map((n, i) => [n, i])) },
+    count(names) { counted = new Map(names.map((n, i) => [n, i])); numbers = new Map(counted) },
+    follow(find) { someone = find },
     plan: how => plan(place, layout, filled, { name, ...how }),
     areas: Object.keys(layout.areas),
   }

@@ -1,10 +1,11 @@
 /** Turns what the compiler prints into answers with the names that would have been right. */
+import { clipsOf } from "./animals.js"
 import type { Files } from "./defs.js"
 import { entries } from "./help.js"
 import { knownPlaces } from "./level.js"
 import type { Library } from "./library.js"
 import { nearest } from "./refusal.js"
-import { SOUNDS } from "./sounds.js"
+import { STANCES } from "./stances.js"
 import type { Told } from "./trace.js"
 
 /** The numbers of what the compiler says about names that nothing uses. */
@@ -17,7 +18,7 @@ export const SHAPES = ["2353", "2554", "2555", "2561", "2739", "2740", "2741"]
 
 /** The words of each type that is only words, such as LookName. */
 function wordsOf(types: string): Record<string, () => string[]> {
-  return Object.fromEntries([...types.matchAll(/^ {2}export type (\w+) =((?:\s*\|?\s*"[^"\n]*")+)/gm)].map(([, name, list]) => [name!, () => [...list!.matchAll(/"([^"]*)"/g)].map(w => w[1]!)]))
+  return Object.fromEntries([...types.replace(/\/\*[^]*?\*\//g, "").matchAll(/^ {2}export type (\w+) =((?:\s*\|?\s*"[^"\n]*")+)/gm)].map(([, name, list]) => [name!, () => [...list!.matchAll(/"([^"]*)"/g)].map(w => w[1]!)]))
 }
 
 /** All that a value of a type has, with what it takes over from other types. */
@@ -34,6 +35,17 @@ function membersOf(type: string, types: string): string[] {
   }
   add(type.replace(/\{.*\}/, ""))
   return [...out]
+}
+
+/** Kinds whose state has a name that every thing or character has already. */
+function takenNames(files: Files, types: string): Told[] {
+  const of = (all: ReadonlyMap<string, { state?: object }>, type: string): Told[] => {
+    const own = new Set(membersOf(type, types))
+    return [...all].flatMap(([name, k]) => Object.keys(k.state ?? {}).filter(key => own.has(key)).map(key => ({
+      why: `the state of ${name} can't have the name "${key}", since ${type === "Thing" ? "every thing" : "every character"} has that already`, at: `kinds/${name}.ts`, valid: [`my_${key}`, `${key}_of_${name}`],
+    })))
+  }
+  return [...of(files.kinds, "Thing"), ...of(files.characters, "Person")]
 }
 
 /**
@@ -56,12 +68,16 @@ export function explain(text: string, game: { files: Files; library: Library } |
       ModelName: () => [...files.models.keys(), ...Object.keys(library.models)],
       MaterialName: () => [...files.materials.keys(), ...lists["EngineMaterial"]!()],
       FigureName: () => library.figures,
+      ClipName: () => [...files.clips.keys()],
+      Stance: () => [...Object.keys(STANCES), ...files.clips.keys()],
+      Act: () => [...lists["Gesture"]!(), ...files.clips.keys(), ...lists["AnimalAct"]!(), ...clipsOf(library.animals)],
       PlaceName: () => [...files.places.keys()],
       BaseName: () => knownPlaces(files).bases,
-      SoundName: () => Object.keys(SOUNDS),
+      SoundName: () => [...files.sounds.keys()],
+      RecordingName: () => [...files.recordings.keys()],
     })
   }
-  const out: Told[] = []
+  const out: Told[] = game ? takenNames(game.files, types) : [], clash = new Set(out.map(t => t.at))
   let skipped = false
   const lines = printed.split("\n").map(l => l.replace(/ with 'exactOptionalPropertyTypes: true'\. Consider adding 'undefined' to the types? of the target('s properties)?/, "")).filter(l => l.trim())
   for (const [i, line] of lines.entries()) {
@@ -75,10 +91,11 @@ export function explain(text: string, game: { files: Files; library: Library } |
       continue
     }
     const number = m[4]!
-    const file = m[1]!.replace(/^.*?((?:kinds|places|ui|assets|tests)\/[^/]+|game\.ts|[^/]+)$/, "$1")
+    const file = m[1]!.replace(/^.*?((?:kinds|places|ui|texts|assets|tests)\/[^/]+|game\.ts|[^/]+)$/, "$1")
     const why = m[5]!.replace(/State<NoInfer<(.*?)>>/g, "$1").replace(/import\("ichor"\)\./g, "").replace(/\(\(index: number\) => string \| undefined\) \| /g, "")
     const t: Told = { why, at: `${file}:${m[2]}` }
-    if (!counts(number)) { skipped = true; continue }
+    // The types of a thing whose state has a name twice fit nothing, so what else is told about its file follows from that.
+    if (!counts(number) || clash.has(file)) { skipped = true; continue }
     skipped = false
     // Code for `ichor run` may return something in some cases only.
     if (number === "7030" && file === "run.ts") continue
@@ -95,6 +112,7 @@ export function explain(text: string, game: { files: Files; library: Library } |
       const valid = membersOf(absent[2]!, types)
       if (valid.length) t.valid = nearest(absent[1]!, valid)
     }
+    if (absent?.[2] === "Put") [t.why, t.example] = ["each of the things is what put(...) returns: its kind, and where it goes", `lamp: put("lamp", { ${absent[1] === "in" ? "in: \"hall\", against: \"north\"" : "on: \"desk\""} })`]
     const missing = /"ichor"' has no exported member (?:named )?'(\w+)'/.exec(why)
     if (missing) t.valid = nearest(missing[1]!, [...types.matchAll(/^ {2}export (?:function|const|interface|type) (\w+)/gm)].map(x => x[1]!))
     out.push(t)

@@ -97,6 +97,7 @@ pub fn commands() -> Vec<Command> { [
     cmd("game", "what goes on in the game: where the player and the characters are and what they do, and the state of things", "game", [])
     cmd("screens", "what the screens of the game show now as text, with the place and size of each element, and what is wrong with them", "screens", [])
     takes(cmd("click", "presses a button on a screen of the game", "click \"Again\"", []), needed(text("button", "its text")), false)
+    takes(cmd("type", "types a text into the input that is chosen on a screen of the game", "type \"Ann\"", []), needed(text("text", "what to type")), false)
     takes(cmd("replay", "plays a test of the game again, or with mark= what the human did before the moment that they marked. Saves pictures of it, the last one of its end, or a film. For what ichor bots found the test is bots, with the place, the seed and the second that it told", "replay finish pictures=4", {
         let out: Vec<Arg> = [
             num("mark", "the number of a mark, as brief tells it, in place of a test"), num("last", "only so many seconds before the end"), num("pictures", "how many, spread over the time")
@@ -115,7 +116,7 @@ pub fn commands() -> Vec<Command> { [
         out
     })
     cmd("list", "everything that set can change, with its value", "list", [])
-    cmd("set", "changes the camera, the light or the look", "set sun.height=5 sun.heading=120", set_args())
+    cmd("set", "changes the camera, the light or the look, and in a game its state, as in set state.fuses=3 safe.open=true", "set sun.height=5 sun.heading=120", set_args())
     cmd("undo", "takes back the last set, go, look or load, except for where things are", "undo", [])
     cmd("go", "moves the camera, in meters", "go forward=3 right=-1", [num("forward", "along the view"), num("right", "to the right"), num("up", "straight up")])
     takes(cmd("look", "turns the camera by degrees, or to face a point of the world, or in a game a thing, a character or a spot by its name", "look right=30", [
@@ -187,7 +188,9 @@ pub fn commands() -> Vec<Command> { [
         num("moving", "meters a second that the camera slides, and turns too, until it is there with the last frame. 0 by default")
         num("fresh", "1 makes the exact image again")
     ])
-    cmd("bench", "the milliseconds of each step of a frame", "bench frames=30", [num("frames", "to average, 60 by default")])
+    takes(cmd("bench", "the milliseconds of each step of a frame, and what the processor took for it", "bench w frames=30 turn=40", [
+        num("frames", "to average, 60 by default"), num("turn", "degrees a second that the camera turns to the right. 0 by default")
+    ]), choice("keys", KEYS, "keys to hold down meanwhile, as with press"), true)
     cmd("cost", "lets the world run on and tells the milliseconds of a frame: what the processor does, the steps of the graphics card that take most, and the rules of a game that take most. A frame has 16 of each at 60 frames a second", "cost seconds=2 press=w", [
         num("seconds", "how long, 2 by default"), text("press", "keys to hold down meanwhile, with commas between them")
     ])
@@ -332,6 +335,8 @@ priv fn Command.fits(c: Command, w: Words) fails { Refused } {
             known = true
             a.check(n.1)?
         }
+        // Parts of a game's state have names of their own, which the session checks.
+        if c.name == "set" && n.0.contains(".") { known = true }
         if !known { fail Refused { why: if names.len() == 0 { "${c.name} takes no values" } else { "${c.name} does not take ${n.0}" }, valid: names } }
     }
     for a in c.args { if a.needed && w.text(a.name) is .None { fail Refused { why: "${c.name} needs ${a.name}=, ${a.what}" } } }

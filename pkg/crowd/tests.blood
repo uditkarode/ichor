@@ -18,8 +18,8 @@ priv fn square() -> ichor.scene.Scene {
 priv const EYE: math.Vec3 = math.Vec3 { x: 0.0, y: 1.7, z: -5.0 }
 
 priv fn way_between(g: Ground, from: math.Vec3, to: math.Vec3) -> Option<Vec<math.Vec3>> {
-    let s = Search.new()
-    s.begin(g.cell(from.x, from.z), g.cell(to.x, to.z))
+    let s = Search.new(g.grid)
+    s.begin(g.grid, g.cell(from.x, from.z), g.cell(to.x, to.z))
     if s.run(g, 1000000) is .Found { .Some(s.way(g)) } else { .None }
 }
 
@@ -63,8 +63,37 @@ test "someone who starts in a small closed room walks in there" {
     block(mut s, math.Vec3.new(-1.6, 0.0, -1.6), math.Vec3.new(-1.5, 2.8, 1.6))
     block(mut s, math.Vec3.new(1.5, 0.0, -1.6), math.Vec3.new(1.6, 2.8, 1.6))
     block(mut s, math.Vec3.new(-1.6, 2.8, -1.6), math.Vec3.new(1.6, 2.9, 1.6))
-    let g = Ground.under(s, math.Vec3.new(0.5, 1.6, 0.0))
+    let g = Ground.under(s, math.Vec3.new(0.5, 1.6, 0.0), [])
     assert g.is_open(0.5, 0.0) && !g.is_open(0.0, 5.0)
+}
+
+test "ground that no way leads to from the start is found at its spots, and no way leads there" {
+    let s = square()
+    // A house without a door around the start, whose walls are exactly on the lines between cells, and a table and a platform outside.
+    block(mut s, math.Vec3.new(-3.0, 0.0, -3.0), math.Vec3.new(3.0, 2.8, -2.8))
+    block(mut s, math.Vec3.new(-3.0, 0.0, 2.8), math.Vec3.new(3.0, 2.8, 3.0))
+    block(mut s, math.Vec3.new(-3.0, 0.0, -3.0), math.Vec3.new(-2.8, 2.8, 3.0))
+    block(mut s, math.Vec3.new(2.8, 0.0, -3.0), math.Vec3.new(3.0, 2.8, 3.0))
+    block(mut s, math.Vec3.new(-3.0, 2.8, -3.0), math.Vec3.new(3.0, 2.9, 3.0))
+    block(mut s, math.Vec3.new(6.6, 0.0, -0.6), math.Vec3.new(7.4, 0.75, 0.6))
+    block(mut s, math.Vec3.new(-9.0, 0.0, 6.0), math.Vec3.new(-5.0, 1.5, 10.0))
+    let start = math.Vec3.new(0.5, 1.6, 0.0)
+    let alone = Ground.under(s, start, [])
+    assert alone.is_open(0.5, 0.0) && !alone.is_open(0.0, 6.0)
+    // The first spot is in the middle of the table.
+    let g = Ground.under(s, start, [math.Vec3.new(7.0, 0.0, 0.0), math.Vec3.new(0.0, 0.0, 0.0), math.Vec3.new(-7.0, 1.5, 8.0)])
+    assert g.is_open(0.5, 0.0) && g.is_open(0.0, 6.0) && g.is_open(-7.0, 8.0)
+    assert !g.is_open(7.0, 0.0) && !g.is_open(2.9, 0.0) && !g.is_open(0.0, 2.9)
+    assert g.height_at(0.5, 0.0).abs() < 0.01 && g.height_at(0.0, 6.0).abs() < 0.01 && (g.height_at(-7.0, 8.0) - 1.5).abs() < 0.01
+    assert length(g.way(math.Vec3.new(6.0, 0.0, 0.0), math.Vec3.new(-6.0, 0.0, 0.0))) > 12.0
+    assert g.way(math.Vec3.new(0.0, 0.0, 0.0), math.Vec3.new(0.0, 0.0, 6.0)).len() == 0
+    assert g.way(math.Vec3.new(0.0, 0.0, 6.0), math.Vec3.new(-7.0, 1.5, 8.0)).len() == 0
+    // The way to something at the wall ends on the side that it comes from.
+    let inside_ = g.way(math.Vec3.new(0.0, 0.0, 0.0), math.Vec3.new(2.95, 0.0, 0.0))
+    let outside = g.way(math.Vec3.new(8.0, 0.0, 3.0), math.Vec3.new(2.85, 0.0, 0.0))
+    assert inside_.len() > 1 && inside_[inside_.len() - 1].x < 2.8 && outside.len() > 1 && outside[outside.len() - 1].x > 3.0
+    // People who stroll stay where the start is.
+    for i in g.spots { assert g.place(i).x.abs() < 3.0 && g.place(i).z.abs() < 3.0 }
 }
 
 test "people step onto curbs but not onto walls, and like the sidewalk" {

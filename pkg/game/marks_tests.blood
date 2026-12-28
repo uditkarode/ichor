@@ -3,7 +3,7 @@ namespace ichor.game
 
 /// A floor with a wall three meters high, whose near side is at `z`.
 priv fn walled(z: f32) -> ichor.motion.Motion fails { ichor.motion.MotionError } {
-    let s = open_floor()
+    let s = level_floor()
     let mesh = s.add_box(math.Vec3.new(8.0, 1.5, 0.2), 0)
     let object = s.add_object("wall", false)
     s.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.from_translation(math.Vec3.new(0.0, 1.5, z + 0.2)) })
@@ -103,4 +103,13 @@ test "tests read the marks that a picture would show" {
         let lost = tried([(f.0.clone(), f.1.replace("over=\"near\"", "over={\"ner\" as \"near\"}")) for f in SIGNS])?
         assert lost.contains("ner") && lost.contains("\"valid\":[\"near\"")
     }
+}
+
+priv fn level_floor() -> ichor.scene.Scene {
+    let s = ichor.scene.Scene.new()
+    let gray = s.add_material("ground_concrete", ichor.scene.Material { base: math.Vec3.new(0.35, 0.34, 0.33), roughness: 0.8 })
+    let mesh = s.add_box(math.Vec3.new(30.0, 0.25, 30.0), gray)
+    let object = s.add_object("ground", false)
+    s.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.from_translation(math.Vec3.new(0.0, -0.25, 0.0)) })
+    s
 }

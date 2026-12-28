@@ -53,6 +53,22 @@ export const host = {
     const n = numbers("ray", "", ...from, ...to, past)
     return n.length ? { share: n[0]!, thing: n[1]! } : null
   },
+  /** Hands the land of a place over, before the place is there. `landAt` is about the last one. */
+  land(land: object): void { ask("land", JSON.stringify(land)) },
+  /** The height of the land, that of the water there or nothing, and the meters to the shore of that, below 0 in the water. */
+  landAt(x: number, z: number): { y: number; water: number | null; shore: number } {
+    const n = numbers("land_at", "", x, z)
+    return { y: n[0] ?? 0, water: n[1] === undefined || n[1] < -1e5 ? null : n[1], shore: n[2] ?? 1e6 }
+  },
+  /** The cells that the engine walks on: how many there are on each side, how wide each one is, and the corner in the north west. */
+  cells(): { side: number; wide: number; x: number; z: number } { const n = numbers("cells"); return { side: n[0]!, wide: n[1]!, x: n[2]!, z: n[3]! } },
+  /** The same with the way out of what it meets, and the number of what that is made of, as in `Stuff` of pkg/sound. */
+  strike(from: V3, to: V3, past = -1): { share: number; thing: number; normal: V3; kind: number } | null {
+    const n = numbers("strike", "", ...from, ...to, past)
+    return n.length ? { share: n[0]!, thing: n[1]!, normal: [n[2]!, n[3]!, n[4]!], kind: n[5]! } : null
+  },
+  /** Where the camera is that looks along `yaw` and `pitch` from behind the player's shoulder. */
+  camera(yaw: number, pitch: number, shoulder: V3): V3 { return numbers("camera", "", yaw, pitch, ...shoulder) as V3 },
   /** What is in the way of a box: the numbers of things, and -1 for the scenery. */
   overlaps(b: Block, past = -1): number[] { return numbers("overlaps", "", ...b.at, ...b.half, b.turn, past) },
   /** Lux at a point, from the sky and all lamps that reach it. */
@@ -66,6 +82,8 @@ export const host = {
   body(thing: number, as: 0 | 1 | 2 | 3): void { ask("body", "", thing, as) },
   /** Another model for a thing. Tells whether it is one that the thing can have. */
   model(thing: number, model: string): boolean { return numbers("model", model, thing).length > 0 },
+  /** Shows the clips of a thing's model as they are after some seconds. Tells whether it has any. */
+  play(thing: number, seconds: number): boolean { return numbers("play", "", thing, seconds).length > 0 },
   /** Where a thing is, for loose ones, and how fast. */
   where(thing: number): { at: V3; turn: Q4; speed: V3 } {
     const n = numbers("where", "", thing)
@@ -74,11 +92,12 @@ export const host = {
   /** Who has a thing in their hands: 0 for nobody, 1 for the player, and 2 for the first of the characters. */
   hold(thing: number, who: number): void { ask("hold", "", thing, who) },
   push(thing: number, speed: V3): void { ask("push", "", thing, ...speed) },
-  /** Moves all loose things on. Returns what struck something: thing, speed, place. */
-  step(seconds: number): { thing: number; speed: number; at: V3 }[] {
+  /** Moves all loose things on. Returns what struck something: thing, speed, place, and the other thing or the character that it
+   * struck, or -1, and the way out of that. */
+  step(seconds: number): { thing: number; speed: number; at: V3; other: number; who: number; normal: V3 }[] {
     const n = numbers("step", "", seconds)
     const out = []
-    for (let i = 0; i < n.length; i += 5) out.push({ thing: n[i]!, speed: n[i + 1]!, at: [n[i + 2]!, n[i + 3]!, n[i + 4]!] as V3 })
+    for (let i = 0; i < n.length; i += 10) out.push({ thing: n[i]!, speed: n[i + 1]!, at: [n[i + 2]!, n[i + 3]!, n[i + 4]!] as V3, other: n[i + 5]!, who: n[i + 6]!, normal: [n[i + 7]!, n[i + 8]!, n[i + 9]!] as V3 })
     return out
   },
 
@@ -96,11 +115,17 @@ export const host = {
 
   stand(at: V3): void { ask("stand", "", ...at) },
   /** Walks for a moment towards a speed over the ground, and jumps. `eyes` is how high these are. Returns the feet, the
-   * speed, whether they are on the ground, and the thing that they stand against, or -1. */
-  walk(speedX: number, speedZ: number, jump: number, eyes: number, seconds: number): { at: V3; speed: V3; grounded: boolean; touches: number } {
+   * speed, whether they are on the ground, and the thing that they stand against, or -1. `pressed` is the thing
+   * that moves and presses them against something, or -1. */
+  walk(speedX: number, speedZ: number, jump: number, eyes: number, seconds: number): { at: V3; speed: V3; grounded: boolean; touches: number; pressed: number } {
     const n = numbers("walk", "", speedX, speedZ, jump, eyes, seconds)
-    return { at: [n[0]!, n[1]!, n[2]!], speed: [n[3]!, n[4]!, n[5]!], grounded: n[6] !== 0, touches: n[7]! }
+    return { at: [n[0]!, n[1]!, n[2]!], speed: [n[3]!, n[4]!, n[5]!], grounded: n[6] !== 0, touches: n[7]!, pressed: n[8]! }
   },
+  /** Takes the player along with what they stand on, after that moved. Returns the feet, and the radians clockwise that it turned them. */
+  carry(seconds: number): { at: V3; turned: number } { const n = numbers("carry", "", seconds); return { at: [n[0]!, n[1]!, n[2]!], turned: n[3]! } },
+
+  /** Changes the speed of the player at once. */
+  shove(speed: V3): void { ask("shove", "", ...speed) },
 
   // --- What is shown and heard. In a test only the bodies of characters count.
 
@@ -109,6 +134,13 @@ export const host = {
   person(who: number, at: V3, heading: number, ahead: number, side: number, low: boolean, doing: number, seat: number, looks: V3 | null): void {
     ask("person", "", who, ...at, heading, ahead, side, low ? 1 : 0, doing, seat, ...(looks ?? []))
   },
+  /** Hides a character, and tells how many there are up to them. */
+  away(who: number): void { ask("away", "", who) },
+  /** The name of a character that was spawned, for who looks at the game from outside. */
+  named(who: number, name: string): void { ask("named", name, who) },
+  /** All who aim with something now. For each there are nineteen numbers: who as for `hold`, the thing, where it is and its turn,
+   * the places of the right and the left hand, which part of the way up it has come, and their eyes. */
+  aims(list: number[]): void { ask("aims", "", list) },
   /** All that people do with their hands or their whole body now, by the names in moves.ts. For each there are nine numbers: who
    * as for `hold`, seconds since it began, its seconds, the moment of the touch, the thing or -1, and whether there is a point
    * that it is about, with that point. */
@@ -116,6 +148,8 @@ export const host = {
   look(look: object): void { ask("look", JSON.stringify(look)) },
   /** The PNG files in assets/, in the order that `paint` counts them in. */
   pictures(): { name: string; width: number; height: number }[] { return JSON.parse(ask("pictures") as string) },
+  /** How wide the letters of the game's own fonts are, as JSON for each language, or an empty text. */
+  letters(): string { return ask("letters") as string },
   /** Where marks are in a picture of this size, which looks along `yaw` and `pitch` from the player's eyes or from behind
    * their shoulder. A mark is given by the numbers that `paint` has for it. */
   sights(width: number, height: number, yaw: number, pitch: number, shoulder: V3 | null, marks: number[][]): Sight[] {
@@ -124,7 +158,12 @@ export const host = {
   },
   /** A picture over the picture: see ui.ts. */
   paint(list: number[]): void { ask("paint", "", list) },
-  sound(name: string, at: V3, loud: number): void { ask("sound", name, ...at, loud) },
+  sound(name: string, at: V3, loud: number, speech: boolean): void { ask("sound", name, ...at, loud, speech ? 1 : 0) },
+  /** All sounds that go on now. A key is the name of the sound, a colon, and what tells it from others. For each there are its place,
+   * how loud it is, and 1 for speech. */
+  loops(keys: string[], list: number[]): void { ask("loops", keys.join(" "), list) },
+  /** Changes the music within some seconds. Without a name it ends. */
+  music(name: string | null, loud: number, seconds: number): void { ask("music", name ?? "", loud, seconds) },
   /** Whether the mouse is free, for screens with buttons. */
   mouse(free: boolean): void { ask("mouse", "", free ? 1 : 0) },
   /** Copies of a model that a thing shows from now on, in place of those of the same model that it showed before. The bytes are
@@ -133,6 +172,29 @@ export const host = {
   /** All effects that there are, in place of those of the last time. `time` is that of the world, and `thing` a number or null. */
   effects(time: number, all: object[]): void { ask("effects", JSON.stringify({ time, all })) },
   log(text: string): void { ask("log", text) },
+
+  // --- The player at the computer. The engine's side is in pkg/game/saves.blood.
+
+  /** All settings, for the engine to apply and to keep. */
+  settings(all: object): void { ask("settings", JSON.stringify(all)) },
+  /** Writes a saved game, with a picture of what shows now. Returns the day and the time. */
+  save(slot: string, text: string): string { return ask("save", `${slot}\n${text}`) as string },
+  load(slot: string): string { return ask("load", slot) as string },
+  quit(): void { ask("quit") },
+  /** Gives the mouse back to the system. */
+  release(): void { ask("release") },
+  /** All loose things and bodies as they move, and back to that. It tells whether that is of this place. */
+  motion(): string { return ask("motion") as string },
+  bringMotion(text: string): boolean { return numbers("bring_motion", text).length > 0 },
+  /** The loose things that move, with their speed and their spin about each axis, and a movement like that for one of them. */
+  speeds(): { thing: number; speed: V3; spin: V3 }[] {
+    const n = numbers("speeds"), out = []
+    for (let i = 0; i < n.length; i += 7) out.push({ thing: n[i]!, speed: [n[i + 1]!, n[i + 2]!, n[i + 3]!] as V3, spin: [n[i + 4]!, n[i + 5]!, n[i + 6]!] as V3 })
+    return out
+  },
+  moveAs(thing: number, speed: V3, spin: V3): void { ask("move_as", "", thing, ...speed, ...spin) },
+  /** The player's body in the middle of a movement. */
+  standAs(at: V3, speed: V3, grounded: boolean): void { ask("stand_as", "", ...at, ...speed, grounded ? 1 : 0) },
 
   /** Lets the engine draw a frame of a test that plays again, for eyes that look there. Returns whether the test goes on. */
   frame(yaw: number, pitch: number): boolean { return numbers("frame", "", yaw, pitch)[0] !== 0 },

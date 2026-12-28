@@ -32,6 +32,12 @@ test "words find what they mean" {
             let found = found_in(f, library, x.0, "", .None, "")?
             assert found.want == "model" && found.here.sure && found.here.list[0].id == x.1
         }
+        // What fits in part is told about, and does not count as what was looked for.
+        let crates = found_in(f, library, "crate of apples", "", .None, "{\"food_apple\": {\"name\": \"Food Apple\", \"tags\": [], \"categories\": []}}")?
+        assert crates.here.list[0].id.contains("crate") && !crates.there.sure && crates.here.without.any(|w| w == "apple")
+        let bread = found_in(f, "{\"models\":{\"bread\":[0.1,0.1,0.2]},\"figures\":[]}", "bread loaf", "", .None, "")?
+        assert !bread.here.sure && bread.here.list[0].id == "bread"
+        for w in ["glass display case", "shop counter"] { assert !found_in(f, library, w, "", .None, "")?.here.list.any(|c| c.id == "computer" || c.id == "wineglass_red") }
         for x in ["dragon", "wooden bucket", "coffee"] { assert !(found_in(f, library, x, "model", .None, "")?.here.sure) || x == "coffee" }
         // The size decides between things that fit as well.
         assert found_in(f, library, "lamp", "", .Some(math.Vec3.new(0.4, 1.6, 0.4)), "")?.here.list[0].id == "floor_lamp"
@@ -55,7 +61,7 @@ test "words find things in the list of Poly Haven" {
 }
 
 test "what is made can be used at once" {
-    provide { std.sys.Host, ichor.script.Js } {
+    provide { std.sys.Host, ichor.sound.Decoder, ichor.script.Js } {
         let f = small_game()?
         let library = library_of(f.engine, f.game)?
         let copy = make_thing(f, library, ["safe", "name=vault"])?

@@ -40,6 +40,12 @@ const HELD = 2.5
 const FREE = 1.5
 /** Meters below the lowest floor where nobody stands any more. */
 const BELOW = 2
+/** Heights of the open ground of a place, along lines that are a thirty-second of its size apart. */
+const depths = ({ land }: PlaceDef): number[] => {
+  if (!land) return []
+  const steps = Array.from({ length: 33 }, (_, i) => (i / 32 - 0.5) * land.size)
+  return steps.flatMap(x => steps.map(z => host.landAt(x, z).y))
+}
 /** Seconds between two looks at whether there is still a way back. */
 const LOOKS_BACK = 2
 /** Ticks between two looks at what changed. */
@@ -132,7 +138,7 @@ export class Player extends Bot {
     const areas = [...new Set([...Object.keys(this.place.areas ?? {}), ...w.map.spots().filter(s => !s.includes("."))])]
     this.known = [{ name: "the start", at: [...at] }]
     for (const name of areas) { const p = w.map.at(name); if (p && host.way(at, p)) this.known.push({ name, at: p }) }
-    this.lowest = Math.min(at[1], ...areas.map(a => w.map.at(a)?.[1] ?? 0)) - BELOW
+    this.lowest = Math.min(at[1], ...areas.map(a => w.map.at(a)?.[1] ?? 0), ...depths(this.place)) - BELOW
   }
 
   toss(): number { return this.chance() }
@@ -218,7 +224,7 @@ export class Player extends Bot {
       this.falls = true
       this.trouble({ what: "fell", why: "the player falls out of the world", key: "fell", at: this.ground })
     }
-    this.hold(i, p.at)
+    this.noteHeld(i, p.at)
     this.measure(i, p)
     if (n % 6 === 0) {
       const area = w.map.areaOf(p.at)
@@ -230,7 +236,7 @@ export class Player extends Bot {
   }
 
   /** Watches for a player who wants to go and does not get on. */
-  private hold(i: Input, at: V3): void {
+  private noteHeld(i: Input, at: V3): void {
     if (flat(at, this.anchor) > AWAY || Math.abs(at[1] - this.anchor[1]) > AWAY) { this.anchor = [...at]; this.wanting = 0; return }
     if (Math.abs(i.ahead) + Math.abs(i.side) > 0.4) this.wanting++
     if (this.wanting > HELD * SECOND && !this.busy) { this.wanting = 0; throw new Held() }

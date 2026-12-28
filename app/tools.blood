@@ -30,7 +30,7 @@ const WELCOME_GAME: str = """
 const WITH_GAME: [str; 19] = ["game", "cost", "press", "put", "click", "screens", "replay", "mark", "shot", "photo", "listen", "step", "wait", "look", "go", "walk", "set", "list", "state"]
 
 /// The commands about games as tools: the command, what it is for, what it takes and whether it needs that.
-const GAME_TOOLS: [(str, str, str, str, str); 9] = [
+const GAME_TOOLS: [(str, str, str, str, str); 10] = [
     ("brief", "brief", "The game on one screen: places, kinds, characters, tests, how the last try went, and what is done", "", "")
     ("help", "help", "What the language of games has for a word, with an example", "word", "such as kind, sound or patrol. models and materials list all that there are, with sizes, and models lamp those that fit a word")
     ("make", "make", "Finds a model or a material by a few words, in the game, in the library and among free ones that it fetches, and makes it usable by a name. Where nothing fits it writes a box of that size with a label", "description", "such as: old leather armchair, or: mossy stone floor. Several names of models with commas between show them side by side")
@@ -39,6 +39,7 @@ const GAME_TOOLS: [(str, str, str, str, str); 9] = [
     ("bots", "bots", "Lets players play a place by themselves over many seeds, in some seconds. Answers where a player gets stuck, falls out of the world, meets a rule that fails or can't reach the goal any more, what nobody ever got to, and how the game feels beside known games. Each finding has the replay that shows it", "", "")
     ("run_code", "run", "Runs a piece of TypeScript at the first moment of a place and answers what it returns. It can use world, player, bot and level", "code", "such as: return world.thing(\"door\").at")
     ("add_character", "add", "Makes a figure for the game out of a model of a person, with or without bones, that all clips fit. Answers what was guessed, and where a picture of it in poses is", "from", "a file, folder or zip with glTF, GLB, VRM, FBX, OBJ or USD")
+    ("add_clip", "add", "Makes a movement for all figures of the game out of the animation of a person in a file, for self.act(NAME) and self.stance(NAME). Answers how long it is, when feet are on the ground and whether it can go on without a jump, and where a picture of it in steps is", "from", "a file or zip with FBX, glTF, GLB, VRM or BVH")
     ("done", "done", "Tries the whole game, and writes the sentence into its journal when nothing fails", "sentence", "what works now, in a sentence")
 ]
 
@@ -57,7 +58,7 @@ pub struct Display {
 }
 
 /// Answers messages until stdin ends.
-pub fn serve_tools(move d: Display) needs { ichor.script.Js, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, mcp.Error, mcp.stdio.Error } {
+pub fn serve_tools(move d: Display) needs { ichor.script.Js, ichor.sound.Decoder, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Process, std.sys.Clock } fails { std.sys.IoError, mcp.Error, mcp.stdio.Error } {
     let all = commands()
     let config = mcp.Session.Config.new("ichor", "0.1.0")
     config.instructions = .Some(if d.game == "" { WELCOME.trim() } else { WELCOME_GAME.trim() })
@@ -107,7 +108,14 @@ priv fn game_tools() -> Vec<mcp.Tool> fails { mcp.Error } {
             c.args.push(Arg { name: "seconds", kind: .Number, what: "how long each of them explores, 60 by default" })
             c.args.push(Arg { name: "seed", kind: .Number, what: "the first seed, 1 by default" })
         }
-        if t.1 == "add" {
+        if t.0 == "add_clip" {
+            c.args.push(Arg { name: "name", kind: .Text, what: "what the game calls it" })
+            c.args.push(Arg { name: "clip", kind: .Text, what: "which one, when the file has several. All of them when left out" })
+            c.args.push(Arg { name: "begin", kind: .Number, what: "in seconds, to take a part of it" })
+            c.args.push(Arg { name: "end", kind: .Number, what: "in seconds" })
+            c.args.push(Arg { name: "loop", kind: .Text, what: "yes when it goes on again and again, no when it is over at its end" })
+        }
+        if t.0 == "add_character" {
             c.args.push(Arg { name: "name", kind: .Text, what: "what characters call it" })
             c.args.push(Arg { name: "height", kind: .Number, what: "in meters" })
             c.args.push(Arg { name: "moves", kind: .Text, what: "man or woman, whose clips it plays" })
@@ -139,7 +147,7 @@ priv fn Display.make(d: Display, arguments: str) -> str needs { std.sys.Fs, std.
 }
 
 /// Runs a command about the game.
-priv fn Display.call_game(d: Display, name: str, arguments: str) -> mcp.Tool.Result needs { ichor.script.Js, std.sys.Fs, std.sys.Process } {
+priv fn Display.call_game(d: Display, name: str, arguments: str) -> mcp.Tool.Result needs { ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } {
     let answer = try {
         if name == "make" { return shown(d.make(if arguments.trim() == "" { "{}" } else { arguments })?) }
         let v = try { std.json.Value.parse(if arguments.trim() == "" { "{}" } else { arguments })? } catch { std.json.Bad { .. } => fail Refused { why: "the arguments are not JSON" } }
@@ -148,12 +156,12 @@ priv fn Display.call_game(d: Display, name: str, arguments: str) -> mcp.Tool.Res
         for t in GAME_TOOLS {
             if t.0 != name { continue }
             command = t.1.clone()
-            for field in ["place", "test", "name", "moves"] { if v.get_view(field) is .Some(x) { if x.as_str() is .Some(text) { args.push("$field=$text") } } }
+            for field in ["place", "test", "name", "moves", "clip", "loop"] { if v.get_view(field) is .Some(x) { if x.as_str() is .Some(text) { args.push("$field=$text") } } }
             for field in ["runs", "seconds", "seed"] { if v.get_view(field) is .Some(x) { if x.as_f64() is .Some(n) { args.push("$field=${n.to_u64()}") } } }
-            if v.get_view("height") is .Some(x) { if x.as_f64() is .Some(meters) { args.push("height=$meters") } }
+            for field in ["height", "begin", "end"] { if v.get_view(field) is .Some(x) { if x.as_f64() is .Some(n) { args.push("$field=$n") } } }
             if v.get_view("mark") is .Some(x) { if x.as_u64() is .Some(n) { args.push("mark=$n") } }
             if t.3 != "" { if v.get_view(t.3) is .Some(x) { args.push("${if command == "add" { "from=" } else { "" }}${x.as_str() ?? ""}") } }
-            if command == "add" { args.push("character") }
+            if command == "add" { args.push(if name == "add_clip" { "clip" } else { "character" }) }
         }
         about_game(command, args)?
     } catch {

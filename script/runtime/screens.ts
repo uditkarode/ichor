@@ -1,18 +1,34 @@
 /** The screens of a game while it runs: which of them show, what the mouse and the keys do with them, and what is drawn. */
 import type { Files } from "./defs.js"
 import { host } from "./host.js"
+import { MENU_LAYER, MENUS, menus } from "./menu.js"
 import { fonts } from "./metrics.js"
-import { Refusal } from "./refusal.js"
+import { Moves } from "./moving.js"
+import { Refusal, unknown } from "./refusal.js"
+import { picturesThere } from "./saves.js"
+import { settings } from "./settings.js"
 import { buttonNames, buttons, find, inspect, jsx, lay, mark_numbers, marks, paint, press, problems, same, written } from "./ui.js"
-import type { Act, Laid, Means, Sights, Target, View } from "./ui.js"
+import type { Act, Fonts, Held, Laid, Means, Sights, Target, View, Box } from "./ui.js"
 import { clamp } from "./vec.js"
-import type { World } from "./world.js"
+import type { ScreensState, World } from "./world.js"
 
-/** What someone does with a screen in one frame: how far the mouse went, whether it was pressed, the wheel, and keys. */
-export interface Handling { mouse: readonly [number, number]; click: boolean; wheel: number; keys: readonly string[] }
+/**
+ * What someone does with a screen in one frame: how far the mouse went, whether its button went down or up, the wheel, and keys.
+ * `raw` has the keys as they are on the keyboard, whatever the settings put on them, and `typed` the letters.
+ */
+export interface Handling { mouse: readonly [number, number]; click: boolean; release?: boolean; wheel: number; keys: readonly string[]; raw?: readonly string[]; typed?: string }
 
 /** What keys do while the mouse is free, apart from those that the game has a use for. */
-const KEYS: Readonly<Record<string, "up" | "down" | "left" | "right" | "next" | "enter">> = { w: "up", s: "down", a: "left", d: "right", tab: "next", return: "enter", space: "enter", e: "enter" }
+const KEYS: Readonly<Record<string, "up" | "down" | "left" | "right" | "next" | "enter">> = { w: "up", s: "down", a: "left", d: "right", up: "up", down: "down", left: "left", right: "right", tab: "next", return: "enter", space: "enter", e: "enter" }
+/** The same while someone types a text, and keys that change it. */
+const TYPING: Readonly<Record<string, "up" | "down" | "next">> = { up: "up", down: "down", tab: "next", return: "next" }
+const EDITS = ["back", "delete", "left", "right", "home", "end"] as const
+/** What a person has picked and scrolled, out of the state of all screens. */
+const heldIn = ({ focus, scroll, hover, grab, lifted, caret }: ScreensState): Held => ({
+  focus, scroll, ...(hover == null ? {} : { hover }), ...(grab == null ? {} : { grab }), ...(lifted == null ? {} : { lifted }), ...(caret == null ? {} : { caret }),
+})
+const holding = (s: ScreensState, held: Held): ScreensState => ({ ...held, scroll: { ...held.scroll }, paused: s.paused, menu: s.menu, within: s.within, page: s.page, asks: s.asks })
+const alike = (a: Held, b: Held): boolean => a === b || (a.scroll === b.scroll || JSON.stringify(a.scroll) === JSON.stringify(b.scroll)) && a.focus === b.focus && (a.hover ?? null) === (b.hover ?? null) && (a.grab ?? null) === (b.grab ?? null) && (a.lifted ?? null) === (b.lifted ?? null) && (a.caret ?? null) === (b.caret ?? null)
 /** Seconds between two checks of how the screens look in a test. */
 const LOOKS_AGAIN = 2
 /** Frames that a line from the engine shows for. */
@@ -23,19 +39,52 @@ const noted = (line: string): JSX.Element => jsx("box", {
   children: jsx("box", { style: { padding: 14, borderRadius: 8, backgroundColor: "#000000cc" } satisfies JSX.Style, children: jsx("text", { style: { fontSize: 24, color: "#ffffff" } satisfies JSX.Style, children: line }) }),
 })
 
+type LargeFont = NonNullable<Fonts["large"]>
+type Sizes = Pick<LargeFont["normal"], "em" | "up" | "down" | "gap" | "widths">
+/** Fonts of the game are numbered after the engine's own, a normal and a bold one for each language. */
+function largeFonts(text: string): Record<string, LargeFont> {
+  const all = JSON.parse(text || "{}") as Record<string, Record<"normal" | "bold", Sizes>>
+  const font = (number: number, sizes: Sizes): LargeFont["normal"] => ({ ...sizes, number, first: {}, second: {}, between: [] })
+  const first = Math.max(...Object.values(fonts).flatMap(f => [f.normal.number, f.bold.number])) + 1
+  return Object.fromEntries(Object.entries(all).map(([language, { normal, bold }], i) => [language, { normal: font(first + i * 2, normal), bold: font(first + i * 2 + 1, bold) }]))
+}
+
+/** The letters in texts/ that neither the engine nor the game has a font for. */
+export function lettersWithoutFont(files: Files): { why: string; at: string; example: string }[] {
+  const large = largeFonts(host.letters())
+  return [...files.texts].flatMap(([name, { all }]) => {
+    const has = [...Object.values(fonts), large[name] ?? Object.values(large)[0]].flatMap(f => f ? [f.normal.widths] : [])
+    const text = Object.values(all).map(String).join(""), missing = [...new Set(text)].filter(c => c > " " && !has.some(w => w[c.codePointAt(0)!] !== undefined))
+    if (!missing.length) return []
+    return [{ why: `no font has ${missing.slice(0, 12).join(" ")}${missing.length > 12 ? ` and ${missing.length - 12} more` : ""}`, at: `texts/${name}.ts`, example: "uv run tools/fonts.py GAME, in the folder of the engine, for ja, zh, zh_tw and ko" }]
+  })
+}
+
+/** The content of a screen that is gone. */
+const NOTHING = jsx("box", { children: null })
+
 /** What a mark is over, for the engine: a point, a thing by its number, or someone, who is counted as in `host.hold`. */
 function target(w: World, over: string | readonly [number, number, number]): Target {
   if (typeof over !== "string") return [0, ...over]
   const thing = w.numberOf(over)
   if (thing >= 0) return [1, thing, 0, 0]
   if (over === "player") return [2, 1, 0, 0]
-  const person = w.s.people.findIndex(p => p.name === over)
-  return person >= 0 ? [2, person + 2, 0, 0] : [0, ...w.point(over)]
+  const person = w.person(over)
+  return person ? [2, person.slot + 2, 0, 0] : [0, ...w.point(over)]
 }
 
 export class Screens {
   private readonly files: Files
-  private readonly means: Means
+  private means: Means
+  private readonly moves = new Moves()
+  /** Whether something moved in the last layout, which then needs another one, and the layers of screens that may fade when they go. */
+  private moving = false
+  /** Whether the pictures of saved games are asked for since the pause screen opened. */
+  private asked = false
+  private readonly layers = new Map<string, number>()
+  /** The game's own fonts for each language whose letters the engine lacks, and the language that shows. */
+  private readonly large: Readonly<Record<string, LargeFont>> = largeFonts(host.letters())
+  private language = ""
   private views: View[] = []
   private laid: Laid | null = null
   private size: [number, number] = [1920, 1080]
@@ -54,36 +103,80 @@ export class Screens {
 
   constructor(files: Files) {
     this.files = files
-    this.means = { fonts, pictures: files.screens.size ? host.pictures() : [], find: over => target(this.w!, over) }
+    this.means = { fonts, pictures: this.pictures(), find: over => target(this.w!, over), moves: this.moves, size: 1, subtitles: 1 }
   }
+
+  private pictures(): Means["pictures"] {
+    const all = host.pictures()
+    picturesThere(all.map(p => p.name))
+    return all
+  }
+
+  /** Lets time pass for what moves on the screens. */
+  pass(seconds: number): void { this.moves.pass(seconds) }
 
   /** Works out what shows now. */
   update(w: World): void {
     this.w = w
-    const event = { world: w.face, player: w.playerFace }
+    const event = { world: w.face, player: w.playerFace }, { menu } = w.s.screens
     const views: View[] = []
-    let paused = false
+    let paused = menu !== null
     for (const [name, def] of this.files.screens) {
-      if (def.show && w.call(`${name}.show`, def.show, event) !== true) continue
+      if (MENUS.includes(name) || def.show && w.call(`${name}.show`, def.show, event) !== true) continue
       const root = w.call(`${name}.view`, def.view, event) as View["root"] | undefined
       if (!root) continue
       views.push({ name, layer: def.layer ?? 0, root })
       if (def.pauses) paused = true
     }
+    if (menu === null) this.asked = false
+    else {
+      // Another game may be saved since the last time.
+      if (!this.asked) { this.means = { ...this.means, pictures: this.pictures() }; this.asked = true }
+      const own = this.files.screens.get(menu)
+      const root = own ? w.call(`${menu}.view`, own.view, event) as View["root"] | undefined : menus[menu](w)
+      if (root) views.push({ name: menu, layer: own?.layer ?? MENU_LAYER, root })
+    }
     if (this.left > 0) {
       if (--this.left === 0) this.stale = true
       else views.push({ name: "note", layer: 1000, root: noted(this.line) })
     }
-    const { focus, scroll } = w.s.screens
-    const moved = !this.laid || focus !== this.laid.held.focus || scroll !== this.laid.held.scroll
-    if (!this.stale && !moved && same(views, this.views)) return
+    // A screen that went may still fade.
+    for (const v of views) this.layers.set(v.name, v.layer)
+    for (const name of this.moves.screens()) if (!views.some(v => v.name === name)) views.push({ name, layer: this.layers.get(name) ?? 0, root: NOTHING })
+    const { interface_size: size, subtitles, language } = settings().face
+    if (this.means.size !== size || this.means.subtitles !== subtitles || this.language !== language) {
+      this.language = language
+      const large = this.large[language] ?? Object.values(this.large)[0]
+      this.means = { ...this.means, size, subtitles, fonts: large ? { ...fonts, large } : fonts }
+      this.stale = true
+    }
+    const held = heldIn(w.s.screens), busy = this.moves.busy
+    if (!this.stale && !busy && !this.moving && this.laid && alike(held, this.laid.held) && same(views, this.views)) { w.s.screens.paused = paused; return }
     this.views = views
     this.stale = false
-    try { this.laid = lay(views, ...this.size, this.means, { focus, scroll }) } catch (error) { w.fail("screens", error); return }
-    w.s.screens = { ...this.laid.held, scroll: { ...this.laid.held.scroll }, paused }
-    this.laid = { ...this.laid, held: w.s.screens }
+    this.moving = busy
+    try {
+      this.laid = lay(views, ...this.size, this.means, held)
+      // The keys begin at the first button of the engine's own screens.
+      const first = menu !== null && this.laid.held.focus === null ? buttons(this.laid)[0] : undefined
+      if (first) this.laid = lay(views, ...this.size, this.means, { ...this.laid.held, focus: first.path })
+    } catch (error) { w.fail("screens", error); return }
+    w.s.screens = { ...holding(w.s.screens, this.laid.held), paused }
+    this.laid = { ...this.laid, held: heldIn(w.s.screens) }
     this.changed = true
   }
+
+  /** What the escape key does: it opens the pause screen, and goes back in it. */
+  escape(w: World): void {
+    const { menu, asks } = w.s.screens
+    if (asks !== null) w.s.screens = { ...w.s.screens, asks: null }
+    else if (menu !== null) w.back()
+    else if (w.files.game.menu !== false) w.openMenu("pause")
+    else host.release()
+    this.update(w)
+  }
+  /** Whether someone types a text now, which the keys belong to then. */
+  types(): boolean { return this.laid !== null && buttons(this.laid).some(b => b.path === this.laid!.held.focus && b.control?.is === "input") }
 
   /** Whether the mouse belongs to the screens. */
   isFree(w: World): boolean { return w.s.screens.paused || (w.s.stage !== "play" && this.laid !== null && buttons(this.laid).length > 0) }
@@ -106,13 +199,27 @@ export class Screens {
       this.act(w, { point: [at[0], at[1]] })
     }
     if (h.wheel) this.act(w, { wheel: h.wheel, at: [at[0], at[1]] })
+    const { asks } = w.s.screens
+    if (asks !== null && h.raw?.length) {
+      w.s.screens = { ...w.s.screens, asks: null }
+      settings().bind(asks, h.raw[0]!)
+      return
+    }
     if (h.click) this.act(w, { click: [at[0], at[1]] })
-    for (const k of h.keys) { const go = KEYS[k]; if (go) this.act(w, { go }) }
+    if (h.release) this.act(w, { let_go: [at[0], at[1]] })
+    if (!this.types()) { for (const k of h.keys) { const go = KEYS[k]; if (go) this.act(w, { go }) } return }
+    if (h.typed) this.act(w, { type: h.typed })
+    for (const k of h.raw ?? h.keys) {
+      const edit = EDITS.find(e => e === k), go = TYPING[k]
+      if (edit) this.act(w, { edit })
+      else if (go) this.act(w, { go })
+    }
   }
   private act(w: World, a: Act): void {
-    const { held, pressed } = press(this.laid!, a)
-    if (held !== this.laid!.held) { w.s.screens = { ...w.s.screens, focus: held.focus, scroll: { ...held.scroll } }; this.update(w) }
-    if (pressed?.press) w.call(pressed.path.split("/")[0]!, pressed.press, {})
+    const { held, run } = press(this.laid!, a)
+    if (held !== this.laid!.held) { w.s.screens = holding(w.s.screens, held); this.update(w) }
+    // What a control does can change what shows, so the next act has to meet that.
+    if (run) { w.call(run.by.path.split("/")[0]!, run.what, {}); this.update(w) }
   }
 
   /** All that can be read on the screens now, in one line. */
@@ -128,11 +235,36 @@ export class Screens {
   }
   /** The buttons that can be pressed now, by what `click` finds them with. */
   buttons(): string[] { return this.laid ? buttonNames(this.laid) : [] }
-  /** Presses the button with that text, for bots. */
-  click(w: World, text: string): void {
+  /** What a bot names, among all that shows. */
+  private named(w: World, text: string): Box {
     this.update(w)
     if (!this.laid) throw new Refusal(`there is no button "${text}", since no screen shows`)
-    w.call(text, find(this.laid, text).press ?? undefined, {})
+    return find(this.laid, text)
+  }
+  /** Presses the button with that text, for bots. */
+  click(w: World, text: string): void {
+    const { path } = this.named(w, text), { run } = press({ ...this.laid!, held: { ...this.laid!.held, focus: path } }, { go: "enter" })
+    if (run) w.call(text, run.what, {})
+  }
+  /** Gives a control another value, for bots. */
+  set(w: World, name: string, value: number | boolean | string): void {
+    const c = this.named(w, name).control!
+    const no = (what: string, example: unknown): Refusal => new Refusal(`"${name}" ${what}, and not ${JSON.stringify(value)}`, { example: `bot.set(${JSON.stringify(name)}, ${JSON.stringify(example)})` })
+    switch (c.is) {
+      case "slider": if (typeof value !== "number" || value < c.from || value > c.to) throw no(`is a slider that goes from ${c.from} to ${c.to}`, c.from); return void w.call(name, () => { c.set(value) }, {})
+      case "switch": if (typeof value !== "boolean") throw no("is a switch that is true or false", !c.on); return void w.call(name, () => { c.set(value) }, {})
+      case "choice": if (!c.of.includes(value)) throw unknown(`value of "${name}"`, String(value), c.of.map(String)); return void w.call(name, () => { c.set(value) }, {})
+      case "input": if (typeof value !== "string" || [...value].length > c.most) throw no(`takes a text of at most ${c.most} letters`, c.value); return void w.call(name, () => { c.set(value) }, {})
+      default: throw new Refusal(`"${name}" is a ${c.is}, which has no value`, { example: c.is === "button" ? `bot.click(${JSON.stringify(name)})` : "bot.drag(from, to)" })
+    }
+  }
+  /** Drags what is in a slot to another one, for bots. */
+  drag(w: World, from: string, to: string): void {
+    const [a, b] = [this.named(w, from).control!, this.named(w, to).control!]
+    for (const [name, c] of [[from, a], [to, b]] as const) if (c.is !== "slot") throw new Refusal(`"${name}" is a ${c.is}, and only what is in a <slot> can be dragged`)
+    if (a.is !== "slot" || b.is !== "slot") return
+    if (!a.holds) throw new Refusal(`there is nothing in the slot "${from}"`)
+    w.call(to, () => { b.drop(a.id) }, {})
   }
 
   /** Shows a line at the top of the picture for a while. */
@@ -142,7 +274,7 @@ export class Screens {
   picture(free: boolean): number[] {
     this.changed = false
     if (!this.laid) return []
-    const out = this.views.length ? paint(this.laid) : [...this.size]
+    const out = this.views.length ? paint(this.laid, free ? this.pointer : null) : [...this.size]
     if (!free) { this.pointer = null; this.pointed = false }
     if (!free || !this.pointer || !this.pointed) return this.views.length ? out : []
     const [x, y] = this.pointer
@@ -157,8 +289,9 @@ export class Screens {
     return { screens: this.laid ? inspect(this.laid, this.sights(w)) : "", problems: this.wrong(w) }
   }
   private wrong(w: World): { why: string; at: string; example: string }[] {
-    const { focus, scroll } = w.s.screens
-    return problems(this.views, this.means, { focus, scroll }).map(p => ({ why: `${p.element}: ${p.why} (at ${p.at.join(", ")})`, at: `ui/${/\(([^/)]+)/.exec(p.element)?.[1] ?? ""}.tsx`, example: p.change }))
+    // What is behind the pause screen waits.
+    const { menu } = w.s.screens
+    return problems(menu === null ? this.views : this.views.filter(v => v.name === menu), this.means, heldIn(w.s.screens)).map(p => ({ why: `${p.element}: ${p.why} (at ${p.at.join(", ")})`, at: `ui/${/\(([^/)]+)/.exec(p.element)?.[1] ?? ""}.tsx`, example: p.change }))
   }
   /** Looks at the screens in a test: those that were not there yet, and the others now and then. */
   check(w: World): { why: string; at: string; example: string }[] {

@@ -1,0 +1,40 @@
+namespace ichor.scene
+
+/// A mast with a flat sail on it that turns once in two seconds, and a second mesh that stands still.
+priv const MILL: str = "{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0,2]}],\"nodes\":[{\"name\":\"mast\",\"translation\":[0,2,0],\"children\":[1]},{\"name\":\"sail\",\"mesh\":0},{\"name\":\"foot\",\"mesh\":0}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],\"animations\":[{\"name\":\"turn\",\"samplers\":[{\"input\":1,\"output\":2}],\"channels\":[{\"sampler\":0,\"target\":{\"node\":1,\"path\":\"rotation\"}}]}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]},{\"bufferView\":1,\"componentType\":5126,\"count\":5,\"type\":\"SCALAR\",\"min\":[0],\"max\":[2]},{\"bufferView\":2,\"componentType\":5126,\"count\":5,\"type\":\"VEC4\"}],\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":20},{\"buffer\":0,\"byteOffset\":56,\"byteLength\":80}],\"buffers\":[{\"uri\":\"mill.bin\",\"byteLength\":136}]}"
+
+priv fn mill_bytes() -> Vec<u8> {
+    let all: Vec<f32> = [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.5, 1.0, 1.5, 2.0]
+    for i in 0..5u64 {
+        let half = i.to_f32() * 0.25 * std.f32.PI
+        for x in [0.0f32, 0.0, std.f32.sin(half), std.f32.cos(half)] { all.push(x) }
+    }
+    let out: Vec<u8> = []
+    for x in all { for k in 0..4u32 { out.push((x.to_bits() >> (k * 8) & 255).to_u8()) } }
+    out
+}
+
+test "the sail of a mill turns while its clip plays, and the rest stands still" { provide { std.sys.MemFs } {
+    std.sys.Fs.write("mill.gltf", std.bytes.of_str(MILL))?
+    std.sys.Fs.write("mill.bin", mill_bytes())?
+    let s = Scene.new()
+    let m = s.add_model_file("mill", "mill.gltf", .None, 0.0)?
+    let r = m.reel ?? Reel { seconds: 0.0, places: [] }
+    assert (r.seconds - 2.0).abs() < 0.001
+    let sail = if m.pieces[0].1.translation.y > 1.0 { 0u64 } else { 1 }
+    let tip = math.Vec3.new(1.0, 0.0, 0.0)
+    for i in 0..2u64 { assert r.at(i, 0.0).transform_point3(tip).distance(m.pieces[i].1.transform_point3(tip)) < 0.001 }
+    // A quarter of a turn takes half a second.
+    let hub = m.pieces[sail].1.translation
+    assert r.at(sail, 0.5).transform_point3(tip).distance(hub.add(math.Vec3.new(0.0, 1.0, 0.0))) < 0.01
+    assert r.at(sail, 2.5).transform_point3(tip).distance(hub.add(math.Vec3.new(0.0, 1.0, 0.0))) < 0.01
+    assert r.at(sail, -0.5).transform_point3(tip).distance(hub.add(math.Vec3.new(0.0, -1.0, 0.0))) < 0.01
+    assert r.at(1 - sail, 0.5) == m.pieces[1 - sail].1
+} }
+
+test "a model without a clip has nothing that plays" { provide { std.sys.MemFs } {
+    std.sys.Fs.write("mill.gltf", std.bytes.of_str(MILL.replace("\"animations\"", "\"nothing\"")))?
+    std.sys.Fs.write("mill.bin", mill_bytes())?
+    let s = Scene.new()
+    assert s.add_model_file("mill", "mill.gltf", .None, 0.0)?.reel is .None
+} }

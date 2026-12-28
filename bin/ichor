@@ -25,7 +25,7 @@ for a in "$@"; do
 done
 if [ "$command" = new ] && [ -n "$2" ]; then args[1]=$(whole "$2"); fi
 case $command in
-  brief | help | plan | try | bots | run | done | make | add | play | serve | mcp)
+  brief | help | find | plan | try | bots | run | done | make | add | play | serve | mcp)
     if [ -z "$named" ] && [ -f "$here/game.ts" ]; then args+=("game=$here"); fi ;;
 esac
 exec ./build/ichor ${args[@]+"${args[@]}"}

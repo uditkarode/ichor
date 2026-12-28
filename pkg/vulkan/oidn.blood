@@ -12,16 +12,17 @@ priv fn find_oidn(without: Set<str>) -> Oidn needs { Sys } {
     Oidn { new: Sys.find(bridge, c"ichor_oidn_new"), ask: Sys.find(bridge, c"ichor_oidn_ask"), free: Sys.find(bridge, c"ichor_oidn_free") }
 }
 
-/// As `Desc` in the bridge.
-@repr(C) @derive(Copy) priv struct CleanerDesc { card: u64, bytes: u64, device: u64, turns: u64, wait: u64, signal: u64, file: u64, width: u32, height: u32, fine: u32 }
+/// As `Desc` in the bridge. `file` and `turns_file` are what the memory and the semaphore are shared by.
+@repr(C) @derive(Copy) priv struct CleanerDesc { card: u64, bytes: u64, device: u64, turns: u64, wait: u64, signal: u64, file: u64, width: u32, height: u32, fine: u32, turns_file: u64 }
 
 /// What `Cleaner.raw` is the address of. `at` is the bridge's own, and `turn` is the last one of `turns` that was asked for.
 @repr(C) @derive(Copy) priv struct Network { at: u64, turns: u64, turn: u64 = 0 }
 
-@repr(C) @derive(Copy) priv struct ExportInfo { kind: u32 = 1000072002, next: u64 = 0, to: u32 }
-@repr(C) @derive(Copy) priv struct FileInfo { kind: u32, next: u64 = 0, memory: u64, to: u32 }
+@repr(C) @derive(Copy) priv struct ExportInfo { kind: u32, next: u64 = 0, to: u32 }
+@repr(C) @derive(Copy) priv struct FileInfo { kind: u32, next: u64 = 0, of_: u64, to: u32 }
 
-/// `VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT` or `VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT`.
+/// `VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT` or `VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT`. Those of semaphores
+/// have the same numbers.
 priv fn file_kind() -> u32 { if std.os.target() is .Windows { 2 } else { 1 } }
 /// Copied from and to, and reached by address.
 priv const SHARED_USES: u32 = 0x2_0023
@@ -41,7 +42,7 @@ fn State.new_cleaner(s: State, state: u64, width: u32, height: u32, fine: bool) 
     let bytes: u64 = load(requirements)
     let bits: u32 = load(requirements + 16)
     let memory: u64 = 0
-    let next = d.put(AllocateFlags { next: d.put(ExportInfo { to: file_kind() }) })
+    let next = d.put(AllocateFlags { next: d.put(ExportInfo { kind: 1000072002, to: file_kind() }) })
     for i in 0..load<u32>(s.memory_kinds) {
         if (bits >> i) & 1 == 0 || load<u32>(s.memory_kinds + 4 + i.to_u64() * 8) & IN_CARD == 0 || memory != 0 { continue }
         if Call.c4(s.calls.allocate, s.device, d.put(AllocateInfo { next, size: bytes, memory_type: i }), 0, out) == 0 { memory = load(out) }
@@ -49,24 +50,27 @@ fn State.new_cleaner(s: State, state: u64, width: u32, height: u32, fine: bool) 
     if memory == 0 { fail failed(what, -2) }
     check(Call.c4(s.calls.bind_buffer, s.device, buffer, memory, 0), what)?
     let address = Call.address(s.calls.buffer_address, s.device, d.put(BufferAddressInfo { buffer }))
-    // A number of a file, or a handle.
-    store(out, 0u64)
-    if std.os.target() is .Windows {
-        check(Call.c3(proc(of_device, s.device, c"vkGetMemoryWin32HandleKHR")?, s.device, d.put(FileInfo { kind: 1000073003, memory, to: file_kind() }), out), what)?
-    } else {
-        check(Call.c3(proc(of_device, s.device, c"vkGetMemoryFdKHR")?, s.device, d.put(FileInfo { kind: 1000074002, memory, to: file_kind() }), out), what)?
-    }
-    let file: u64 = load(out)
-    let turns = s.new_turns(mut d)?
+    let shared = d.put(ExportInfo { kind: 1000077000, to: file_kind() })
+    let turns = s.new_turns(mut d, shared)?
+    let is_windows = std.os.target() is .Windows
+    let file = if is_windows { s.file_of(mut d, c"vkGetMemoryWin32HandleKHR", 1000073003, memory)? } else { s.file_of(mut d, c"vkGetMemoryFdKHR", 1000074002, memory)? }
+    let turns_file = if is_windows { s.file_of(mut d, c"vkGetSemaphoreWin32HandleKHR", 1000078003, turns)? } else { s.file_of(mut d, c"vkGetSemaphoreFdKHR", 1000079001, turns)? }
 
     let about = d.blank(1000071004, 64, 0)
     let _ = Call.c2(proc(s.get, s.instance, c"vkGetPhysicalDeviceProperties2")?, s.physical, d.blank(1000059001, 840, about))
     let why = d.blank(0, 256, 0)
-    let desc = d.put(CleanerDesc { card: about + 16, bytes, device: s.device, turns, wait: proc(of_device, s.device, c"vkWaitSemaphores")?, signal: proc(of_device, s.device, c"vkSignalSemaphore")?, file, width, height, fine: if fine { 1 } else { 0 } })
+    let desc = d.put(CleanerDesc { card: about + 16, bytes, device: s.device, turns, wait: proc(of_device, s.device, c"vkWaitSemaphores")?, signal: proc(of_device, s.device, c"vkSignalSemaphore")?, file, width, height, fine: if fine { 1 } else { 0 }, turns_file })
     let at = Call.a6(s.oidn.new, desc, why, 256, 0, 0, 0)
     if at == 0 { fail ichor.gpu.GpuError { what: "Open Image Denoise does not start: ${c_text(why, 256)}" } }
     let light = ichor.gpu.Buffer { raw: record(Held { state, buffer, memory, mapped: 0, address, size }), address, size }
     ichor.gpu.Cleaner { raw: record(Network { at, turns }), light }
+}
+
+/// What something of Vulkan is shared by: the number of a file, or a handle of Windows.
+priv fn State.file_of(s: State, mut d: Desk, name: std.ffi.CStr, kind: u32, of_: u64) -> u64 needs { Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let out = d.put(0u64)
+    check(Call.c3(proc(proc(s.get, s.instance, c"vkGetDeviceProcAddr")?, s.device, name)?, s.device, d.put(FileInfo { kind, of_, to: file_kind() }), out), "to share the light with Open Image Denoise")?
+    load(out)
 }
 
 /// Ends the part of an order that wrote the light, and begins the next with the clean one.

@@ -28,6 +28,8 @@ pub struct Player {
     priv turning: f32 = 0.0
     /// Whether they turn on the spot to where they look.
     priv turns: bool = false
+    /// Whether they aim with something, which their body faces.
+    aims: bool = false
     priv speed: f32 = 0.0
     /// Where the camera is while it is behind the body.
     pub shoulder: ichor.game.Shoulder = ichor.game.Shoulder {}
@@ -173,6 +175,7 @@ priv fn Session.next_body(mut s: Session) fails { ichor.motion.MotionError } {
 fn Session.tap(mut s: Session, key: str) fails { ichor.motion.MotionError } {
     if s.plays.len() > 0 {
         s.plays[0].tapped.push(key.clone())
+        if s.plays[0].raw.len() == 0 { s.plays[0].raw.push(key.clone()) }
         if key == MARK_KEY { s.plays[0].marking = .Some(key.clone()) }
         return
     }
@@ -204,8 +207,10 @@ fn Session.look_out(mut s: Session, seconds: f32) {
     let now = ichor.people.State {
         at: p.at, heading: s.player.heading, aloft: !p.on_ground, low: s.plays.len() > 0 && s.player.tall < SNEAKS
         speed: p.velocity.dot(way_of(s.player.heading)), side: p.velocity.dot(way_of(s.player.heading + std.f32.PI * 0.5))
-        act: if s.plays.len() > 0 { s.plays[0].act } else { .None }, load: if s.plays.len() > 0 { s.plays[0].load } else { .None }
+        act: if s.plays.len() > 0 { s.plays[0].act } else { .None }, load: if s.plays.len() > 0 { s.plays[0].load } else { .None }, aim: if s.plays.len() > 0 { s.aim_of(1) } else { .None }
+        stance: if s.plays.len() > 0 { s.plays[0].stance } else { .None }
     }
+    if now.stance is .Some(x) { if x.aims { now.looks = .Some(eyes.add(f.scale(20.0))) } }
     s.people.lead(now, eyes.add(f.scale(3.0)), s.eyes_on is .None && (!s.player.behind || s.r.camera.eye.distance(eyes) < TOO_NEAR))
 }
 
@@ -264,12 +269,12 @@ fn Player.face(mut p: Player, yaw: f32, seconds: f32) {
     let v = p.pawn.velocity
     let speed = std.f32.sqrt(v.x * v.x + v.z * v.z)
     let goal = yaw
-    if speed > FACES {
+    if speed > FACES && !p.aims {
         let off = wrapped(heading_to(v) - yaw)
         goal = if off.abs() > 1.75 { yaw + wrapped(off + std.f32.PI) } else { yaw + off }
     }
     let off = wrapped(goal - p.heading)
-    p.turns = speed > 0.3 || off.abs() > (if p.turns { 0.03 } else { 0.75 })
+    p.turns = speed > 0.3 || off.abs() > (if p.turns { 0.03 } else if p.aims { 0.2 } else { 0.75 })
     let most = if speed > 0.3 { SPIN } else { STEP_ROUND }
     let spin = if p.turns { std.f32.clamp(off * 9.0, -most, most) } else { 0.0 }
     p.turning += std.f32.clamp(spin - p.turning, -ROUND_UP * seconds, ROUND_UP * seconds)

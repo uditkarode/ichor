@@ -12,7 +12,7 @@ from figure_read import Refused
 LIMBS = {"arm": ("Clavicle", "UpperArm", "Forearm", "Hand"), "leg": ("Thigh", "Calf", "Foot", "Toe0")}
 NEEDED = [f"{s} {b}" for s in "LR" for b in ("UpperArm", "Thigh")]
 FINGERS = ("thumb", "index", "middle", "ring", "pinky")
-OTHER_KINDS = "The clips of the library are those of people, and models can't bring their own clips yet"
+OTHER_KINDS = "The clips of people need such a body"
 
 # What a bone is by its name, without its side and without spaces. The first that fits counts.
 HELPERS = re.compile(r"twist|roll|share|(^|[^a-z])ik|ik$|^ik|pole|target|control|ctrl|dummy|helper|corrective|slot|attach|socket|weapon|prop$|cloth|skirt|tops|cape|bust|breast|boob|muscle|collider|buffer")

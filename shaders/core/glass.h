@@ -15,12 +15,27 @@ struct Crossing {
     float3 tint;
 };
 
+// The light that comes out of deep water, from the sun and the sky above it.
+float3 water_light(FRAME, float3 p, float strong) {
+    return water_returns(strong) * (sun_at(F, p) * (max(F.sun_direction.y, 0.0f) * INV_PI) + sky_radiance(F, float3(0.0f, 1.0f, 0.0f)));
+}
+
 Crossing cross_glass(FRAME, Hit h, Surface s, float3 dir) {
     Crossing c;
     float facing = saturate(-dot(s.n, dir));
     c.solid = (s.flags & MATERIAL_SOLID) != 0u;
     c.leaves = false;
     c.ratio = 1.0f;
+    if ((s.flags & MATERIAL_WATER) != 0u) {
+        c.leaves = dir.y > 0.0f;
+        // The last millimeters of water at a shore have no surface of their own.
+        float there = smoothstep(0.002f, 0.05f, s.coat_roughness);
+        c.ratio = c.leaves ? WATER_INDEX : 1.0f / WATER_INDEX;
+        c.mirrors = fresnel_dielectric(facing, 1.0f / c.ratio) * there;
+        c.ratio = mix(1.0f, c.ratio, there);
+        c.tint = float3(1.0f);
+        return c;
+    }
     if (!c.solid) {
         float one = fresnel_dielectric(facing, 1.5f);
         float back = sq(min(luminance(s.tint), 0.999f));
@@ -39,7 +54,7 @@ Crossing cross_glass(FRAME, Hit h, Surface s, float3 dir) {
 // Sends a ray on behind a surface of glass, or back where nothing gets through.
 void pass_glass(Surface s, Crossing c, INOUT(Ray) r) {
     r.origin = offset_origin(s.p, -s.ng);
-    if (!c.solid) return;
+    if (!c.solid && (s.flags & MATERIAL_WATER) == 0u) return;
     float3 to = refract(r.dir, s.n, c.ratio);
     if (dot(to, to) > 0.0f) {
         r.dir = normalize(to);
