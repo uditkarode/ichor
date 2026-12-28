@@ -1,0 +1,78 @@
+/// Whoever stands on something that moves goes along with it: on a lift, a ferry, the roof of a car.
+namespace ichor.motion
+
+/// What feet stand on, and how it lay when they were last on it.
+@derive(Copy) pub struct Footing { pub body: u64, pub at: math.Vec3, pub turn: math.Quat }
+
+/// Meters in one step from which on something was put elsewhere, and did not move there.
+priv const LEAPS: f32 = 1.5
+/// Kilograms from which on a loose thing carries whoever stands on it. What is lighter slips away below their feet.
+priv const CARRIES: f32 = 40.0
+/// Meters that a thing can press into someone before that counts.
+priv const PRESSED: f32 = 0.05
+
+priv fn placed_at(m: Motion, body: u64) -> (math.Vec3, math.Quat) fails { bbox3d.WorldError } {
+    let t = m.world.body_transform(m.bodies[body].id)?
+    (math.Vec3.new(t.p.x, t.p.y, t.p.z), math.Quat.from_xyzw(t.q.v.x, t.q.v.y, t.q.v.z, t.q.s))
+}
+
+priv fn carries(m: Motion, body: u64) -> bool fails { bbox3d.WorldError } { m.bodies[body].mass >= CARRIES || m.world.body_type(m.bodies[body].id)? != .Dynamic }
+
+/// Brings feet to where the thing that they are on went since the last step. `p.carried` is how fast that is.
+fn Pawn.ride(mut p: Pawn, m: Motion, seconds: f32) fails { bbox3d.WorldError } {
+    p.turned = 0.0
+    p.carried = math.Vec3.ZERO
+    let .Some(f) = p.footing else { return }
+    if !p.on_ground || f.body >= m.bodies.len() || !m.bodies[f.body].shown || seconds <= 0.0 { return }
+    let (at, turn) = placed_at(m, f.body)?
+    let more = turn.mul(f.turn.conjugate())
+    let to = at.add(more.mul_vec3(p.at.sub(f.at)))
+    let way = to.sub(p.at)
+    // Something that was put elsewhere leaves them where they are.
+    if way.length() > LEAPS { return }
+    if way.length_sq() == 0.0 && more.w.abs() >= 1.0 { return }
+    let own = f.body + 1
+    // The one that carries them is no obstacle on this way.
+    let part = m.world.cast_mover(pos(p.at), capsule(STEP), vec3(way), bbox3d.QueryFilter { mask_bits: SCENERY | PLACED }, { shape => (m.world.shape_user_data(shape) ?? 0) != own })?
+    let gone = way.scale(part)
+    p.at = p.at.add(gone)
+    p.carried = gone.scale(1.0 / seconds)
+    let ahead = more.mul_vec3(math.Vec3.new(0.0, 0.0, -1.0))
+    p.turned = std.f32.atan2(ahead.x, -ahead.z)
+}
+
+/// Keeps what the feet are on now, for the next step.
+fn Pawn.hold_footing(mut p: Pawn, m: Motion) fails { bbox3d.WorldError } {
+    p.footing = .None
+    if !p.on_ground { return }
+    let .Some(b) = p.stands_on else { return }
+    if b >= m.bodies.len() || !carries(m, b)? { return }
+    let (at, turn) = placed_at(m, b)?
+    p.footing = .Some(Footing { body: b, at, turn })
+}
+
+/// How fast a body goes at a point, with what `Motion.put` did to it since the last step.
+fn speed_under(m: Motion, body: u64, at: math.Vec3, seconds: f32) -> math.Vec3 fails { bbox3d.WorldError } {
+    if !carries(m, body)? { return math.Vec3.ZERO }
+    if body >= m.first_thing() { if m.roles[body - m.first_thing()].from_ is .Some(was) {
+        let (now, turn) = placed_at(m, body)?
+        let (before, turn_before) = (math.Vec3.new(was.p.x, was.p.y, was.p.z), math.Quat.from_xyzw(was.q.v.x, was.q.v.y, was.q.v.z, was.q.s))
+        let local = turn.conjugate().mul_vec3(at.sub(now))
+        return at.sub(before.add(turn_before.mul_vec3(local))).scale(1.0 / std.f32.max(seconds, 0.001))
+    } }
+    let id = m.bodies[body].id
+    if m.world.body_type(id)? != .Dynamic { return math.Vec3.ZERO }
+    from3(m.world.world_point_velocity(id, pos(at))?)
+}
+
+/// The thing that moves and presses into someone who has no room to give way, if there is one.
+fn pressed_by(m: Motion, met: [Met]) -> Option<u64> fails { bbox3d.WorldError } {
+    for x in met {
+        if !x.fixed || x.plane.plane.offset < PRESSED { continue }
+        let data = m.world.shape_user_data(x.shape)?
+        if data == 0 || data >= FIRST_PERSON { continue }
+        let .Some(t) = m.thing_of(data - 1) else { continue }
+        if m.roles[t].from_ is .Some(_) { return .Some(t) }
+    }
+    .None
+}

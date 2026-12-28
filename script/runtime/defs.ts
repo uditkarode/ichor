@@ -1,4 +1,5 @@
 /** The functions that a game's files call. Each returns what it was given with a mark, and world.ts does the rest. */
+import type { Travel } from "./carriers.js"
 import { Refusal } from "./refusal.js"
 import type { V3 } from "./host.js"
 
@@ -16,6 +17,7 @@ export interface KindDef {
   carry?: boolean | "one_hand" | "two_hands" | "by_handle"
   hint?: (event: any) => string | null
   pose?: (event: any) => Pose
+  travel?: (event: any) => Travel
   on?: Record<string, Rule>
   events?: Record<string, Rule>
 }

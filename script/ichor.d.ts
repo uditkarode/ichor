@@ -144,6 +144,8 @@ declare module "ichor" {
     hint?: (e: ThingEvent<T>) => string | null
     /** How the thing stands beside how it was placed, as a function of its state. The engine moves it there. */
     pose?: (e: ThingEvent<T>) => Pose
+    /** How it goes along the `way` that a place gives it, as a function of its state. */
+    travel?: (e: ThingEvent<T>) => Travel
     /** Rules: what happens when. */
     on?: ThingRules<T>
     /** Rules of your own, for `after` and `send`. */
@@ -167,6 +169,33 @@ declare module "ichor" {
     lit?: boolean
   }
 
+  /**
+   * How a train, a ferry, a cable car or a platform goes along the points that its place gives it: `ichor help platforms`. Whoever and
+   * whatever stands on it goes along.
+   * @example
+   * // kinds/ferry.ts
+   * export default kind({
+   *   model: "ferry",
+   *   state: { runs: true },
+   *   travel: ({ self }) => ({ speed: self.runs ? 3 : 0, wait: 5 }),
+   *   on: { arrive({ self, point }) { self.sound("horn") } },
+   * })
+   * // In a place, from where it is put over these points and back:
+   * ferry: put("ferry", { at: [0, 0, 0], way: [[0, 0, -20], [12, 0, -30]] })
+   */
+  export interface Travel {
+    /** Meters a second. With 0 it stops where it is, and goes on from there later. */
+    readonly speed: number
+    /** After the last point: "back" the same way, which is the default, "round" to where it began, or "stop". */
+    readonly then?: "back" | "round" | "stop"
+    /** Seconds that it stands at each point. Without it, it only stands where it turns back. */
+    readonly wait?: number
+    /** Whether its front looks to where it goes, up and down slopes too. false by default. */
+    readonly turns?: boolean
+    /** Meters a second for each second that it speeds up. 1.2 by default. */
+    readonly speeds_up?: number
+  }
+
   /** What each rule gets. */
   export interface Event { readonly world: World; readonly player: Player }
   export interface ThingEvent<S> extends Event { readonly self: Thing<S> }
@@ -183,6 +212,10 @@ declare module "ichor" {
     hit?(e: ThingEvent<S> & { readonly speed: number }): void
     /** Someone took it, after it is in their hands. */
     taken?(e: ThingEvent<S> & { readonly by: Person }): void
+    /** It came to a point of its way: 0 is where the place put it, 1 the first point of `way`. */
+    arrive?(e: ThingEvent<S> & { readonly point: number }): void
+    /** It moves and presses someone against something. Without this rule it stops until they are out of its way. */
+    crush?(e: ThingEvent<S> & { readonly by: Person }): void
   }
 
   /** Where something is, and what can be done with it. */
@@ -486,7 +519,7 @@ declare module "ichor" {
    * in kinds/: it stands still, is solid, and has no rules. `ichor help models` lists them.
    */
   export function put<K extends KindName>(kind: K, where: Where & Start<K>): Put
-  type Start<K extends KindName> = { readonly state?: Partial<StateOf<K>> } & (Kinds[K] extends CharacterKind<infer _> ? { readonly patrol?: readonly Spot[]; readonly wait?: number; readonly items?: readonly KindName[] } : {})
+  type Start<K extends KindName> = { readonly state?: Partial<StateOf<K>> } & (Kinds[K] extends CharacterKind<infer _> ? { readonly patrol?: readonly Spot[]; readonly wait?: number; readonly items?: readonly KindName[] } : { /** Points that it goes through by itself, from where it is put: see `travel` of its kind. */ readonly way?: readonly (Spot | Vec3)[] })
   export type Facing = Direction | ThingName | Spot | "wall" | "middle" | number
   export interface Where {
     /** In an area, anywhere that it fits. */

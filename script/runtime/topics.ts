@@ -2,6 +2,7 @@
 import type { Scene } from "./areas.js"
 import type { Library } from "./library.js"
 import { LOOKS, SEATED } from "./figures.js"
+import { machineHelp } from "./machines.js"
 import { FAINT, SOUNDS } from "./sounds.js"
 
 /** Each command in one line, with an example. `game=FOLDER` is the folder that the shell is in when it is left out. */
@@ -87,7 +88,7 @@ export function topic(word: string, library: Library, scenes: Readonly<Record<st
     dark: "Characters see little in the dark. player.lit is the light on the player from 0 to 1, and world.light(at) tells lux at a point. A lamp that someone carries counts too.",
     outside: 'look: "night" in a place sets the sky, and `ichor help Look` has its parts.',
   }
-  return null
+  return machineHelp(w)
 }
 
 /** What a command does, when the word is one. */

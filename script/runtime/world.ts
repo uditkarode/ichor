@@ -8,6 +8,8 @@ import type { CharacterDef, Data, Files, KindDef, ModelDef, PlaceDef, PlayerDef,
 import { unlit } from "./handover.js"
 import { DOING, host } from "./host.js"
 import type { Q4, V3 } from "./host.js"
+import { giveWay, goOn, resume, ridersOf, takeAlong, trackOf } from "./carriers.js"
+import type { TrackState, Travel } from "./carriers.js"
 import { Held, NO_COPIES, State } from "./kernels.js"
 import type { Copies } from "./kernels.js"
 import type { Level } from "./map.js"
@@ -26,6 +28,8 @@ export interface ThingState {
   state: Record<string, Data>
   /** Where the place put it, or where it was put since. Its pose is beside this. */
   home: { at: V3; turn: Q4 }
+  /** Where the place put it. */
+  placed: V3
   at: V3
   turn: Q4
   /** turn, tilt and slide: as they are, where they began, where they go to, and when. */
@@ -40,6 +44,9 @@ export interface ThingState {
   copies: Record<string, Copies>
   /** The last two ticks in which it showed copies of a model. */
   showed: Record<string, readonly [last: number, before: number]>
+  /** Where it is on the way that the place gave it, and until when it stands still because someone was in its way. */
+  track: TrackState | null
+  held: number
 }
 export interface PersonState {
   name: string
@@ -101,6 +108,8 @@ export interface WorldState {
   next: { place: string; at?: string } | null
   /** What came along from another place. */
   arrival: Arrival | null
+  /** How fast loose things are, for a state that is saved. */
+  speeds?: Record<string, V3>
 }
 /** The shared state and the things of the player as they were on the way in, and the spot that they come in at. */
 export interface Arrival { shared: Record<string, Data>; items: ThingState[]; at: string | null }
@@ -552,12 +561,21 @@ export class World {
     const wide = model?.size[0] ?? 0
     const pivot: V3 = [model?.hinge === "left" ? wide / 2 : model?.hinge === "right" ? -wide / 2 : 0, 0, 0]
     const own = times(byHeading(turn * RADIANS), byTilt(tilt * RADIANS))
+    const was = { at: t.at, turn: t.turn }
+    const riders = this.s.people.length && this.s.tick ? ridersOf(this, t) : []
     t.turn = times(t.home.turn, own)
     t.at = add(t.home.at, turned(t.home.turn, add(sub(pivot, turned(own, pivot)), [right, up, -front])))
     host.put(this.number(t), t.at, t.turn)
+    if (this.s.people.length && this.s.tick && !t.holder && t.shown && (this.kindOf(t).body ?? "still") === "still" && distance(was.at, t.at) < 1.5) takeAlong(this, t, was, riders)
   }
   /** Puts things that came with a pose where that is, for the engine has them where the place put them. */
-  resettle(): void { for (const t of this.s.things) if (!t.holder && !t.gone && t.pose.now.some(x => x !== 0)) this.settle(t) }
+  resettle(): void {
+    for (const t of this.s.things) {
+      const way = this.def.things[t.name]?.where["way"] as unknown[] | undefined
+      if (t.track) { if (way) resume(this, t, way, this.travelOf(t) ?? { speed: 0 }); else t.track = null }
+      if (!t.holder && !t.gone && (t.track || t.pose.now.some(x => x !== 0) || t.home.at.some((x, i) => x !== t.placed[i]))) this.settle(t)
+    }
+  }
   /** Moves things to the pose that their state asks for. */
   private pose(t: ThingState): void {
     const def = this.kindOf(t)
@@ -582,11 +600,35 @@ export class World {
       }
     }
     const p = t.pose
-    if (p.now.every((x, i) => x === p.to[i])) return
+    // While someone is in its way, its time stands still.
+    const waits = this.s.time < t.held
+    if (waits) p.begun += this.s.dt
+    const goes = waits ? t.track !== null : !t.gone && !t.holder && this.travel(t)
+    if (p.now.every((x, i) => x === p.to[i])) { if (goes) this.settle(t); return }
     const part = p.seconds > 0 ? clamp((this.s.time - p.begun) / p.seconds, 0, 1) : 1
     const eased = part * part * (3 - 2 * part)
     p.now = part >= 1 ? [...p.to] : p.from.map((x, i) => x + (p.to[i]! - x) * eased)
     this.settle(t)
+  }
+
+  /** Moves a thing on along the way that the place gave it. */
+  private travel(t: ThingState): boolean {
+    const way = this.def.things[t.name]?.where["way"] as unknown[] | undefined
+    if (!way) return false
+    t.track ??= trackOf(this, t, way)
+    const how = this.travelOf(t)
+    return how ? goOn(this, t, how, this.s.dt) : false
+  }
+  travelOf(t: ThingState): Travel | undefined {
+    const { travel } = this.kindOf(t)
+    return travel ? this.call(`${t.kind}.travel`, travel, { self: this.faceOf(t.name) }) as Travel | undefined : { speed: 1 }
+  }
+  /** A thing that moves presses someone against something: it stops, or its rule tells what happens. */
+  press(t: ThingState, who: PersonState): void {
+    if (!this.rule(t, "crush")) return giveWay(this, t)
+    const pair = `${who.name} ${t.name} crush`
+    this.touches.add(pair)
+    if (!this.s.touching.includes(pair)) this.tell(t, "crush", { by: this.faceOf(who.name) })
   }
 
   /** The things without any one of which there would be a way. */
@@ -769,6 +811,8 @@ export class World {
     if (r.grounded && !p.grounded && r.speed[1] < -1) this.reach("steps", p.at, 2.5, "player")
     p.grounded = r.grounded
     if (p.grounded) this.tread(p, went, p.sneaks ? 0.12 : p.runs ? 3 : 1)
+    p.heading = wrapped(p.heading + r.turned)
+    if (r.pressed >= 0) this.press(this.s.things[r.pressed]!, p)
     if (r.touches >= 0) this.touches.add(`player ${this.s.things[r.touches]?.name}`)
     if (p.act && this.s.time >= p.act.begun + p.act.seconds) p.act = null
     if (i.use) {
@@ -888,7 +932,7 @@ export class World {
     const before = this.s.touching
     this.s.touching = [...this.touches].sort()
     for (const pair of this.s.touching) {
-      if (before.includes(pair)) continue
+      if (before.includes(pair) || pair.endsWith(" crush")) continue
       const [a, b] = pair.split(" ").map(n => this.person(n) ?? this.thing(n))
       if (!a || !b) continue
       if (this.person(a.name) && this.person(b.name)) this.tale(`${a.name} and ${b.name} touch`)

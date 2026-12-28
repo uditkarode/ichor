@@ -308,7 +308,11 @@ const calls: Record<string, (text: string) => unknown> = {
     return { ticks: bot.ticks, passed: error === null, ...(error === null ? {} : { failed: { step: bot.step, ...told(error) } }) }
   },
 
-  engine_save() { return saved(running().s) },
+  engine_save() {
+    const { s } = running()
+    const speeds = Object.fromEntries(s.things.flatMap((t, i) => t.gone || t.holder || game().files.kinds.get(t.kind)!.body !== "loose" ? [] : [[t.name, host.where(i).speed] as const]).filter(([, v]) => v.some(x => x !== 0)))
+    return saved({ ...s, speeds })
+  },
 
   /** The screens that show now as text, and what is wrong with them. */
   engine_screens() { return screens!.told(running()) },
@@ -504,6 +508,8 @@ function begin(seed: number, keep: WorldState | null): World {
   if (!keep) w.begin()
   else {
     w.resettle()
+    for (const [name, speed] of Object.entries(revived(keep).speeds ?? {})) if (w.thing(name)) host.push(w.numberOf(name), speed)
+    host.stand(s.player.at)
     s.things.forEach((t, i) => {
       for (const [model, copies] of Object.entries(t.copies)) {
         host.copies(i, model, copies.bytes)
@@ -529,8 +535,8 @@ function fresh(seed: number): WorldState {
   const s: WorldState = {
     place: laid!.name, time: 0, tick: 0, dt: 1 / 60, dice: seed | 0, stage: "play", ending: "", shared: { ...copy(files.game.state), ...copy(arrival?.shared) },
     things: f.things.map(t => ({
-      name: t.name, kind: t.kind, state: { ...copy(files.kinds.get(t.kind)!.state), ...copy(brought.get(t.name)?.state ?? def.things[t.name]!.where["state"]) }, home: { at: [...t.at], turn: [...t.turn] },
-      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: brought.has(t.name) ? "player" : null, model: t.model, lit: true, copies: {}, showed: {},
+      name: t.name, kind: t.kind, state: { ...copy(files.kinds.get(t.kind)!.state), ...copy(brought.get(t.name)?.state ?? def.things[t.name]!.where["state"]) }, home: { at: [...t.at], turn: [...t.turn] }, placed: [...t.at],
+      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: brought.has(t.name) ? "player" : null, model: t.model, lit: true, copies: {}, showed: {}, track: null, held: 0,
     })),
     people: f.people.map(p => {
       const where = def.things[p.name]!.where
@@ -566,6 +572,10 @@ function carryOver(from: WorldState, to: WorldState): void {
     keepState(was.state, t.state)
     Object.assign(t, { holder: was.holder, gone: was.gone, copies: was.copies, showed: was.showed })
     if (same(was.home, t.home) || same(was.pose.now, t.pose.now)) t.pose = was.pose
+    t.held = was.held
+    t.track = was.track
+    // What moved since the place put it stays there, unless the place puts it elsewhere now.
+    if (!t.track && same(was.placed, t.placed)) t.home = was.home
     if (t.holder || t.gone) host.body(i, 0)
   })
   to.people.forEach((p, i) => {

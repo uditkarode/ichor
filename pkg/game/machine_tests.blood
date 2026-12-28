@@ -1,0 +1,110 @@
+/// Small games with things that move, climb, swing, drive and float.
+namespace ichor.game
+
+priv const FIELD: str = "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"field\" })\n"
+
+/// What `try` says about a game with these files.
+priv fn tried_field(files: [(str, str)]) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+    let all: Vec<(str, str)> = [(f.0.clone(), f.1.clone()) for f in files]
+    if !files.any(|f| f.0 == "game.ts") { all.push(("game.ts", FIELD)) }
+    let folders = write_game(all)?
+    let answer = attempt(folders, LIBRARY, Aim {})?
+    std.sys.Fs.remove_tree(folders.game)?
+    answer
+}
+
+test "a lift takes the player and a crate up, a train goes its way and back, and nobody is crushed without a rule" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let answer = tried_field([
+            ("kinds/lift.ts", """
+                import { kind } from "ichor"
+                export default kind({
+                  model: { box: [3, 0.15, 3] }, state: { up: false },
+                  pose: ({ self }) => ({ slide: [0, self.up ? 3 : 0, 0], seconds: 3 }),
+                })
+                """)
+            ("kinds/train.ts", """
+                import { kind } from "ichor"
+                export default kind({
+                  model: { box: [2, 2, 4] }, state: { stops: "" }, travel: () => ({ speed: 4, turns: true, wait: 1 }),
+                  on: { arrive({ self, point }) { self.stops += point } },
+                })
+                """)
+            ("kinds/press.ts", """
+                import { kind } from "ichor"
+                export default kind({ model: { box: [2, 1, 2] }, state: { down: false }, pose: ({ self }) => ({ slide: [0, self.down ? -2.4 : 0, 0], seconds: 2 }) })
+                """)
+            ("kinds/hot_press.ts", """
+                import { kind } from "ichor"
+                export default kind({ model: { box: [2, 1, 2] }, state: { down: false }, pose: ({ self }) => ({ slide: [0, self.down ? -2.4 : 0, 0], seconds: 2 }), on: { crush({ world, by }) { world.lose(by.name) } } })
+                """)
+            ("kinds/crate.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.5, 0.5, 0.5] }, body: \"loose\" })\n")
+            ("kinds/man.ts", "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\" })\n")
+            ("places/field.ts", """
+                import { place, put } from "ichor"
+                export default place({
+                  things: {
+                    lift: put("lift", { at: [0, 0, 0] }), crate: put("crate", { at: [1, 0.15, 1] }), man: put("man", { on: "lift", shift: -1 }),
+                    train: put("train", { at: [10, 0, 0], way: [[10, 0, -12], [18, 0, -12]] }),
+                    press: put("press", { at: [-10, 2.5, 0] }), hot_press: put("hot_press", { at: [-15, 2.5, 0] }),
+                  },
+                  start: { at: [0, 0.15, 0] },
+                })
+                """)
+            ("tests/lift.ts", """
+                import { test } from "ichor"
+                export default test({
+                  place: "field",
+                  play({ bot, world, player, expect }) {
+                    bot.wait(0.5)
+                    const crate = world.thing("crate"), man = world.thing("man")
+                    const from = [player.at, crate.at, man.at]
+                    world.thing("lift").up = true
+                    bot.wait(4)
+                    ;[player.at, crate.at, man.at].forEach((at, i) => {
+                      const was = from[i]!
+                      expect(Math.hypot(at[0] - was[0], at[1] - was[1] - 3, at[2] - was[2]) < 0.02, `$${i} went from $${was} to $${at}`)
+                    })
+                    world.thing("lift").up = false
+                    bot.wait(4)
+                    expect(Math.abs(player.at[1] - 0.15) < 0.02 && Math.abs(crate.at[1] - from[1]![1]) < 0.02, `down again: $${player.at} $${crate.at}`)
+                  },
+                })
+                """)
+            ("tests/train.ts", """
+                import { test } from "ichor"
+                export default test({
+                  place: "field",
+                  play({ bot, world, expect }) {
+                    const train = world.thing("train")
+                    bot.waitUntil(() => train.stops === "12", "it gets to the end", 15)
+                    expect(Math.abs(train.at[0] - 18) < 0.2 && Math.abs(train.heading - 90) < 1, `$${train.at} $${train.heading}`)
+                    bot.waitUntil(() => train.stops === "1210", "it comes back", 16)
+                    expect(Math.abs(train.at[2]) < 0.2, `$${train.at}`)
+                  },
+                })
+                """)
+            ("tests/press.ts", """
+                import { test } from "ichor"
+                export default test({
+                  place: "field",
+                  play({ bot, world, player, expect }) {
+                    player.put({ at: [-10, 0, 0] })
+                    bot.wait(0.2)
+                    world.thing("press").down = true
+                    bot.wait(5)
+                    const press = world.thing("press")
+                    expect(press.at[1] > 1.5 && player.at[1] < 0.05, `it stops over the head: $${press.at} $${player.at}`)
+                    bot.goTo([-10, 0, 4])
+                    bot.wait(3)
+                    expect(press.at[1] < 0.15, `it goes on: $${press.at}`)
+                    player.put({ at: [-15, 0, 0] })
+                    world.thing("hot_press").down = true
+                    bot.waitUntil(() => world.stage === "lost", "the rule runs", 5)
+                  },
+                })
+                """)
+        ])?
+        assert answer.contains("\"ok\":true,\"passed\":3")
+    }
+}
