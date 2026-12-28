@@ -96,7 +96,7 @@ pub fn commands() -> Vec<Command> { [
     cmd("state", "the size, the frame, the time, the graphics card's milliseconds for a frame, and a number for where all things are", "state", [])
     cmd("game", "what goes on in the game: where the player and the characters are and what they do, and the state of things", "game", [])
     cmd("screens", "what the screens of the game show now as text, with the place and size of each element, and what is wrong with them", "screens", [])
-    takes(cmd("click", "presses a button on a screen of the game", "click \"Again\"", []), needed(text("button", "its text")), false)
+    takes(cmd("click", "presses a button on a screen of the game, or clicks on a thing, someone or a spot in a view with a pointer", "click \"Again\"", []), needed(text("button", "the text of the button, or the name of the thing or the spot")), false)
     takes(cmd("type", "types a text into the input that is chosen on a screen of the game. click with its name chooses one", "type \"Ann\"", []), needed(text("text", "what to type")), false)
     takes(cmd("replay", "plays a test of the game again, or with mark= what the human did before the moment that they marked. Saves pictures of it, the last one of its end, or a film. For what ichor bots found the test is bots, with the place, the seed and the second that it told", "replay finish pictures=4", {
         let out: Vec<Arg> = [
@@ -111,7 +111,7 @@ pub fn commands() -> Vec<Command> { [
     takes(cmd("put", "puts the player of the game somewhere at once: at a spot, before a thing with their eyes on it, or at a point", "put bar.middle", [num("x", "of the point"), num("y", "of the point, 0 by default"), num("z", "of the point")]), text("where", "the spot or the thing"), false)
     cmd("mark", "keeps this moment of the game with all that was done before it, as the M key does for whoever plays in a window. brief lists the marks", "mark", [])
     cmd("strip", "lets the world run on and saves moments of it side by side in one picture, each with its number and its second, to judge a movement by. With of the camera stays beside someone", "strip of=player from=right count=8 every=0.15 press=w", {
-        let out: Vec<Arg> = [num("count", "how many, 8 by default"), num("every", "seconds from one to the next, 0.15 by default"), text("press", "keys to hold down meanwhile, with a comma between them"), num("seconds", "how long to hold them, to the end by default"), text("out", "the file, out/strip.png by default")]
+        let out: Vec<Arg> = [text("cutscene", "plays this cutscene of the game, with one picture for each shot, or two when its camera moves"), num("count", "how many, 8 by default"), num("every", "seconds from one to the next, 0.15 by default"), text("press", "keys to hold down meanwhile, with a comma between them"), num("seconds", "how long to hold them, to the end by default"), text("out", "the file, out/strip.png by default")]
         out.append_move(strip_args())
         out
     })

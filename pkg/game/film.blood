@@ -1,0 +1,52 @@
+/// The camera as the rules have it: views from above or from the side, cutscenes, and effects such as a zoom. The scripts work out
+/// where it is, in script/runtime/camera.ts, and this side only takes the numbers over.
+namespace ichor.game
+
+/// What the scripts told last. Angles are in radians.
+@derive(Copy) pub struct Film {
+    /// Whether the camera is somewhere else than in the player's eyes or behind their shoulder. Without that, only the numbers of the
+    /// lens count, and the angles come on top of those of the player.
+    pub directed: bool = false
+    pub eye: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub yaw: f32 = 0.0
+    pub pitch: f32 = 0.0
+    /// 0 leaves it as it is.
+    pub fov_y: f32 = 0.0
+    pub roll: f32 = 0.0
+    /// Meters to what is sharp, or 0 to leave that to the camera, and the f-number, or below 0 to leave it as it is.
+    pub focus: f32 = 0.0
+    pub aperture: f32 = -1.0
+    /// Whether this picture comes after a cut.
+    pub jumps: bool = false
+    /// How many seconds of the world go by in one second.
+    pub pace: f32 = 1.0
+    /// What is cut off, as `Section` in pkg/render has it.
+    pub section: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    pub section_from: f32 = 1.0e9
+    pub slope: math.Vec3 = math.Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    pub slope_from: f32 = 1.0e9
+    pub least: f32 = 1.0e9
+    /// Where the player hears from.
+    pub ear: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// Where the camera is while it is not directed: behind the player or in their eyes.
+    pub behind: bool = false
+    pub shoulder: Shoulder = Shoulder {}
+}
+
+/// How many numbers `host.film` gives.
+const FILM_NUMBERS: u64 = 28
+
+fn Film.of(n: [f64]) -> Film {
+    let f: fn([f64], u64) -> f32 = { n, i => n[i].to_f32() }
+    Film {
+        directed: n[0] != 0.0, eye: vec(n, 1), yaw: f(n, 4), pitch: f(n, 5), fov_y: f(n, 6), roll: f(n, 7), focus: f(n, 8), aperture: f(n, 9)
+        jumps: n[10] != 0.0, pace: f(n, 11), section: vec(n, 12), section_from: f(n, 15), slope: vec(n, 16), slope_from: f(n, 19), least: f(n, 20)
+        ear: vec(n, 21), behind: n[24] != 0.0, shoulder: Shoulder { back: f(n, 25), right: f(n, 26), up: f(n, 27) }
+    }
+}
+
+/// The way that a camera with these angles looks.
+pub fn way_along(yaw: f32, pitch: f32) -> math.Vec3 { math.Vec3.new(std.f32.cos(pitch) * std.f32.sin(yaw), std.f32.sin(pitch), -std.f32.cos(pitch) * std.f32.cos(yaw)) }
+
+/// Whether the camera changes anything about the lens that it would have by itself.
+pub fn Film.has_lens(f: Film) -> bool { f.directed || f.fov_y > 0.0 || f.roll != 0.0 || f.focus > 0.0 || f.aperture >= 0.0 || f.yaw != 0.0 || f.pitch != 0.0 }

@@ -48,7 +48,20 @@ export function entries(text: string): Entry[] {
 /** Lines of code in one answer. */
 const LONGEST = 70
 
-export function help(word: string, text: string): object {
+/** Values of a type in one answer. */
+const MOST_VALUES = 80
+/** What a type of names stands for in this game, out of its out/names.d.ts: "bar.counter" and the others for SurfaceName. */
+function valuesOf(code: string, names: string): object {
+  const from = /keyof (\w+) & string/.exec(code)?.[1] ?? (code.includes("in AreaName") ? "Areas" : null)
+  const list = from && new RegExp(`interface ${from} \\{(.*)\\}`).exec(names)?.[1]
+  if (!from) return {}
+  if (!list) return { values: names ? "this game has none" : "ichor try writes them down for a game, and this one was not tried yet" }
+  const all = [...list.matchAll(/"([^"]+)": ([^;]*)/g)].flatMap(([, name, of]) => from === "Areas" && code.includes("${") ? [name!, ...[...of!.matchAll(/"([^"]+)"/g)].map(m => `${name}.${m[1]}`)] : [name!])
+  return { values: all.slice(0, MOST_VALUES).join(" "), ...(all.length > MOST_VALUES ? { more_values: all.length - MOST_VALUES } : {}) }
+}
+
+/** `text` is ichor.d.ts, and `names` what the game has. */
+export function help(word: string, text: string, names: string): object {
   const all = entries(text)
   const w = word.toLowerCase()
   if (!w) {
@@ -56,7 +69,7 @@ export function help(word: string, text: string): object {
       ok: true,
       files: {
         "game.ts": "game({ title, first, state })", "kinds/NAME.ts": "kind({ ... }) for a thing with rules or a state, character({ ... }) for someone. What only stands there needs no file: a place puts any model by its name", "places/NAME.ts": "place({ areas, things, start, goal })",
-        "ui/NAME.tsx": "screen({ show, view })", "assets/NAME.ts": "model({ size, parts }) or material({ of, color, rough }). ichor make \"WORDS\" finds either", "tests/NAME.ts": "test({ place, play })", "shared/NAME.ts": "what several files import, as in import { x } from \"../shared/NAME.js\"", "brief.md": "what the game is, in the words of whoever asked for it",
+        "ui/NAME.tsx": "screen({ show, view })", "cutscenes/NAME.ts": "cutscene({ place, shots, end })", "dialogues/NAME.ts": "dialogue({ with, steps, end })", "assets/NAME.ts": "model({ size, parts }) or material({ of, color, rough }). ichor make \"WORDS\" finds either", "tests/NAME.ts": "test({ place, play })", "shared/NAME.ts": "what several files import, as in import { x } from \"../shared/NAME.js\"", "brief.md": "what the game is, in the words of whoever asked for it",
       },
       commands: Object.fromEntries(Object.entries(COMMANDS).map(([n, c]) => [n, c.about])),
       begin: "Write brief.md, then the files, and after each change run ichor try. Look at the game with ichor serve and ichor do shot",
@@ -66,11 +79,11 @@ export function help(word: string, text: string): object {
   }
   const told = (e: Entry): object => {
     const code = e.code.split("\n")
-    return { name: e.name, ...(e.about ? { about: e.about } : {}), ...(e.example ? { example: e.example } : {}), code: code.length > LONGEST ? [...code.slice(0, LONGEST), "..."].join("\n") : e.code }
+    return { name: e.name, ...(e.about ? { about: e.about } : {}), ...(e.example ? { example: e.example } : {}), code: code.length > LONGEST ? [...code.slice(0, LONGEST), "..."].join("\n") : e.code, ...valuesOf(e.code, names) }
   }
   const exact = all.filter(e => e.name.toLowerCase() === w)
   // A function such as kind says little without what it takes.
-  const near = all.filter(x => exact.some(e => x.name === `${e.name[0]!.toUpperCase()}${e.name.slice(1)}Def` || (e.name === "put" && x.name === "Where")))
+  const near = all.filter(x => exact.some(e => x.name === `${e.name[0]!.toUpperCase()}${e.name.slice(1)}Def` || (e.name === "put" && x.name === "Where") || (e.name === "cutscene" && ["FilmShot", "CameraPlace"].includes(x.name)) || (e.name === "dialogue" && ["Step", "Choice"].includes(x.name))))
   const members = all.flatMap(e => e.members.filter(m => m.name.toLowerCase() === w).map(m => ({ name: `${e.name}.${m.name}`, ...(m.about ? { about: m.about } : {}), code: m.code })))
   const command = commandHelp(word)
   if (command || exact.length || members.length) return { ok: true, ...command, ...(exact.length || members.length ? { found: [...exact, ...near].map(told).concat(members).slice(0, 8) } : {}) }

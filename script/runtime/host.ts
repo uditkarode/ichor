@@ -156,6 +156,10 @@ export const host = {
     const n = numbers("sights", "", width, height, yaw, pitch, shoulder ? 1 : 0, ...(shoulder ?? [0, 0, 0]), ...marks.flat())
     return marks.map((_, i) => ({ seen: SEEN[n[i * 4]!]!, x: n[i * 4 + 1]!, y: n[i * 4 + 2]!, turn: n[i * 4 + 3]! }))
   },
+  /** Where the camera is and what its lens is like, in the order of `Film.of` in pkg/game/film.blood. */
+  film(numbers: number[]): void { ask("film", "", numbers) },
+  /** Radians that the camera of the scene takes in from top to bottom. */
+  lens(): number { return numbers("lens")[0]! },
   /** A picture over the picture: see ui.ts. */
   paint(list: number[]): void { ask("paint", "", list) },
   sound(name: string, at: V3, loud: number, speech: boolean): void { ask("sound", name, ...at, loud, speech ? 1 : 0) },

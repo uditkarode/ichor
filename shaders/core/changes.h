@@ -1,0 +1,69 @@
+// Lamps that were switched, moved or turned a moment ago, and how much of the light at a place that changes. What pixels and
+// the cells of the light cache remember of the light is worth less by that share, and all other light keeps its long average.
+
+// For so many frames all cells count a change, so that new light has reached most of them by then.
+#define CHANGE_FRAMES 4u
+// And for so many frames those that had no new light since. Cells that had none for longer are given up.
+#define CHANGE_KNOWN 90u
+// Radians that a lamp turns by until it lights other places than before.
+#define LAMP_BEAM 0.2f
+
+// For so many frames cells tell each other that their light changed. Without an end, the noise of one cell would keep the others from
+// ever averaging again.
+#define CHANGE_SPREADS 60u
+
+bool lamps_changed(FRAME) { return F.changes[0].count > 0u; }
+bool light_spreads(FRAME) { return F.changes[0].recent > 0u; }
+
+// About the light of a lamp on a white surface over pi, if nothing is in the way.
+float lamp_around(float3 at, float3 way, float strength, float radius, uint flags, float3 p, float3 n) {
+    float3 to = at - p;
+    float d2 = dot(to, to) + sq(radius), d = sqrt(d2), light = INV_PI * strength * saturate((dot(to, n) + radius) / d) / d2;
+    uint beam = (flags & MATERIAL_BEAM) >> BEAM_SHIFT;
+    return light * (beam == 0u ? 0.5f : beam_share(beam, -dot(way, to) / d) / min(2.42f * beam_width(beam), 1.0f));
+}
+
+// The share of a lamp's light that arrives in a cell, as far as that knows.
+float share_seen(FRAME, uint cell, uint lamp) {
+    if (cell == NO_HIT) return 1.0f;
+    for (uint i = 0u; i < LAMPS_KEPT; i++) {
+        uint x = F.lamp_cells[cell].lamps[i];
+        if ((x & LAMP_INDEX) == lamp) return clamp(float(x >> 24) / 127.0f, LAMP_HIDDEN, 1.0f);
+    }
+    return LAMP_UNKNOWN;
+}
+
+// The light on a white surface over pi that is gone, and the light that is new: since the last frame when `idle` is below zero, or
+// since the changes began, for a cell that had no new light for `idle` frames.
+float2 light_changed(FRAME, float3 p, float3 n, int idle) {
+    float2 sum = float2(0.0f);
+    uint count = min(F.changes[0].count, CHANGES_MOST);
+    if (count == 0u) return sum;
+    uint cell = lamp_cell(F, p, float3(0.5f));
+    for (uint i = 0u; i < count; i++) {
+        LampChange c = F.changes[0].of[i];
+        bool since_first = idle >= 0;
+        if (since_first ? c.age >= CHANGE_FRAMES && int(c.age) > idle : c.age > 0u) continue;
+        float now = lamp_around(c.at, c.way, c.strength, c.radius, c.flags, p, n);
+        float was = since_first ? lamp_around(c.at_first, c.way_first, c.strength_first, c.radius, c.flags, p, n) : lamp_around(c.at_before, c.way_before, c.strength_before, c.radius, c.flags, p, n);
+        float turned = since_first ? c.turned_first : c.turned;
+        sum += share_seen(F, cell, c.lamp) * (max(float2(was - now, now - was), float2(0.0f)) + turned * min(was, now));
+    }
+    return sum;
+}
+
+// How much of light is not as it was, from 0 to 1. `before` still has what is gone and `now` already has what is new.
+float share_changed_from(float before, float2 changed) { return saturate((changed.x + changed.y) / max(max(before, changed.x) + changed.y, 1e-12f)); }
+float share_changed_in(float now, float2 changed) { return saturate((changed.x + changed.y) / max(max(now, max(changed.x, changed.y)), 1e-12f)); }
+
+// Whether light comes from where a lamp was that has changed since the last frame.
+bool is_from_changed(FRAME, float3 p) {
+    uint count = min(F.changes[0].count, CHANGES_MOST);
+    for (uint i = 0u; i < count; i++) {
+        LampChange c = F.changes[0].of[i];
+        if (c.age > 0u) continue;
+        float3 d = float3(c.at_before) - p;
+        if (dot(d, d) < sq(c.radius * 1.05f + 0.005f) && (c.strength < 0.9f * c.strength_before || c.turned > 0.3f || distance(float3(c.at), float3(c.at_before)) > c.radius + 0.02f)) return true;
+    }
+    return false;
+}

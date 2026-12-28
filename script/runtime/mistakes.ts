@@ -91,7 +91,7 @@ export function explain(text: string, game: { files: Files; library: Library } |
       continue
     }
     const number = m[4]!
-    const file = m[1]!.replace(/^.*?((?:kinds|places|ui|texts|assets|tests)\/[^/]+|game\.ts|[^/]+)$/, "$1")
+    const file = m[1]!.replace(/^.*?((?:kinds|places|ui|texts|assets|tests|shared|kernels)\/[^/]+|game\.ts|[^/]+)$/, "$1")
     const why = m[5]!.replace(/State<NoInfer<(.*?)>>/g, "$1").replace(/import\("ichor"\)\./g, "").replace(/\(\(index: number\) => string \| undefined\) \| /g, "")
     const t: Told = { why, at: `${file}:${m[2]}` }
     // The types of a thing whose state has a name twice fit nothing, so what else is told about its file follows from that.
@@ -110,9 +110,12 @@ export function explain(text: string, game: { files: Files; library: Library } |
     const absent = /'(\w+)' does not exist (?:on|in) type '(.*)'/.exec(why)
     if (absent && !/Did you mean/.test(why)) {
       const valid = membersOf(absent[2]!, types)
-      if (valid.length) t.valid = nearest(absent[1]!, valid)
+      // A name that the type has deeper inside is one of the state.
+      if (valid.includes(absent[1]!) && /\bstate\?:/.test(absent[2]!)) [t.why, t.example] = [`${absent[1]!} is a part of its state`, `state: { ${absent[1]!}: ... }`]
+      else if (valid.length) t.valid = nearest(absent[1]!, valid.filter(v => v !== absent[1]))
     }
     if (absent?.[2] === "Put") [t.why, t.example] = ["each of the things is what put(...) returns: its kind, and where it goes", `lamp: put("lamp", { ${absent[1] === "in" ? "in: \"hall\", against: \"north\"" : "on: \"desk\""} })`]
+    if (/(?:parameter of )?type 'never'\.?$/.test(why) && /^Argument|^Type/.test(why)) t.example = "a list that begins empty says what it is for: names: [] as string[]"
     const missing = /"ichor"' has no exported member (?:named )?'(\w+)'/.exec(why)
     if (missing) t.valid = nearest(missing[1]!, [...types.matchAll(/^ {2}export (?:function|const|interface|type) (\w+)/gm)].map(x => x[1]!))
     out.push(t)

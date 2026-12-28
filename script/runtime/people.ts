@@ -61,7 +61,7 @@ const GIVES_UP = 2
 const FALLS = 0.2
 
 /** Turns someone towards a heading. Returns how much is left. */
-function turn(p: PersonState, to: number, dt: number): number {
+export function turn(p: PersonState, to: number, dt: number): number {
   const off = wrapped(to - p.heading)
   // As fast as they can still stop at the end of it.
   const want = Math.sign(off) * Math.min(SPIN, Math.sqrt(2 * SPIN_UP * 0.7 * Math.abs(off)))
@@ -71,7 +71,7 @@ function turn(p: PersonState, to: number, dt: number): number {
   return Math.abs(wrapped(to - p.heading))
 }
 
-function halt(p: PersonState, dt: number): void {
+export function halt(p: PersonState, dt: number): void {
   const v = Math.hypot(p.speed, p.side)
   const left = v > 0 ? Math.max(v - STOPS * dt, 0) / v : 0
   p.speed *= left

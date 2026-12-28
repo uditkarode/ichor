@@ -1,7 +1,7 @@
 /// Checks a game without a picture: how it is written, its types, its places, and its tests.
 namespace ichor.game
 
-@derive(std.Json) priv struct About { names: str, first: str, places: Vec<str>, tests: Vec<TestName> }
+@derive(std.Json) struct About { title: str, names: str, first: str, places: Vec<str>, tests: Vec<TestName> }
 @derive(std.Json) priv struct TestName { name: str, place: str }
 /// A place without a picture, ready to run.
 pub struct Set { pub stage: Stage, pub motion: ichor.motion.Motion }
@@ -27,7 +27,7 @@ pub fn Game.place_of_test(g: Game, name: str) -> Option<str> {
 }
 
 /// The names of all places.
-fn Game.places(g: Game) -> Vec<str> fails { Wrong } {
+pub fn Game.places(g: Game) -> Vec<str> fails { Wrong } {
     let about: About = decode(g.about, "what the game has")?
     [p.clone() for p in about.places]
 }
@@ -71,7 +71,7 @@ pub fn Game.set(mut g: Game, place: str, library: str) -> Set needs { ichor.scri
 
 /// What to check: all, or one place, or the tests that have a word in their name. With `mark` it is the moment that someone
 /// marked while they played.
-pub struct Aim { pub place: Option<str> = .None, pub tests: Option<str> = .None, pub seed: u64 = 1, pub mark: Option<u64> = .None }
+pub struct Aim { pub place: Option<str> = .None, pub tests: Option<str> = .None, pub seed: u64 = 1, pub mark: Option<u64> = .None, pub help: Option<Help> = .None }
 
 /// The first line of the file of a mark. What was done at the keys follows, one line for each step.
 @derive(std.Json) pub struct Mark { pub place: str, pub how: str, pub brought: str, pub ticks: u64 }
@@ -103,7 +103,7 @@ priv fn marks_of(folders: Folders) -> Vec<u64> needs { std.sys.Fs } fails { std.
 /// Writes the names of a game and checks its types with them. Returns the mistakes for `engine_found` or `engine_runs`.
 pub fn Game.check_types(mut g: Game) -> str needs { std.sys.Fs, std.sys.Process } fails { Wrong, Broken, std.sys.IoError } {
     let about: About = decode(g.about, "what the game has")?
-    std.sys.Fs.write(g.folders.out("names.d.ts"), std.bytes.of_str(about.names))?
+    if !g.folders.packed { std.sys.Fs.write(g.folders.out("names.d.ts"), std.bytes.of_str(about.names))? }
     checked(g.folders, g.code)?
 }
 
@@ -121,28 +121,68 @@ priv fn Game.go_through(mut g: Game, library: str, aim: Aim) -> str needs { icho
     // Mistakes that the tests can't be played with.
     let stops = g.tell("engine_found", mistakes, library)? != ""
     let about: About = decode(g.about, "what the game has")?
-    for p in about.places {
-        if aim.place is .Some(only) { if only != p { continue } }
-        let tests: Vec<str> = [t.name.clone() for t in about.tests if t.place == p && (aim.tests is .None || t.name.contains(aim.tests ?? ""))]
-        if aim.tests is .Some(_) && tests.len() == 0 { continue }
-        if stops {
-            // What does not fit is told all the same. That a place does not begin at all comes from the mistakes.
-            let _ = try { g.set(p, library)? } catch { Wrong { .. } => continue, _ => ? }
-            continue
+    let word = aim.tests ?? ""
+    let places: Vec<str> = [p.clone() for p in about.places if p == (aim.place ?? p) && (word == "" || about.tests.any(|t| t.place == p && t.name.contains(word)))]
+    if stops {
+        // What does not fit is told all the same. That a place does not begin at all comes from the mistakes.
+        for p in places { let _ = try { g.set(p, library)? } catch { Wrong { .. } => continue, _ => ? } }
+        return g.tell("engine_answer", "", library)?
+    }
+    let tests: Vec<str> = [t.name.clone() for t in about.tests if places.contains(t.place) && t.name.contains(word)]
+    let shares: Vec<Vec<str>> = [tests.clone()]
+    if aim.help is .Some(h) { shares = decode(g.tell("engine_shares", std.json.encode(Shared { tests: tests.clone(), took: read(g.folders.out(TIMES))?, most: h.most + 1 }), library)?, "how the tests are shared")? }
+    let helpers: Vec<Helper> = if aim.help is .Some(h) { h.begin([Part { engine: g.folders.engine.clone(), game: g.folders.game.clone(), out: g.folders.out("part_${std.perf.now_ns()}_$i.json"), tests: shares[i].clone(), seed: aim.seed, place: "", ways: "", players: Players {} } for i in 1..shares.len()])? } else { [] }
+    defer stop(move helpers)
+    g.play_tests(shares[0], .Some(places.clone()), aim.seed, library)?
+    loop {
+        let .Some(h) = one_of(mut helpers) else { break }
+        let (part, told) = finished(move h)
+        // What stopped a helper shows again here.
+        if told is .Some(text) { let _ = g.tell("engine_add", text, library)? } else { g.play_tests(part.tests, .None, aim.seed, library)? }
+    }
+    if aim.tests is .None {
+        let unfilmed: Vec<str> = decode(g.tell("engine_unfilmed", "", library)?, "the cutscenes")?
+        for p in unfilmed {
+            if !places.any(|x| x == p) { continue }
+            let set = g.set(p, library)?
+            let _ = g.call(mut set.stage, mut set.motion, "engine_cutscenes", "")?
         }
+    }
+    if tests.len() > 0 { std.sys.Fs.write(g.folders.out(TIMES), std.bytes.of_str(g.tell("engine_times", read(g.folders.out(TIMES))?, library)?))? }
+    g.tell("engine_answer", std.json.encode(tests), library)?
+}
+
+/// What `engine_shares` needs: the tests, how long they took the last time, and how many processes there can be.
+@derive(std.Json) priv struct Shared { tests: Vec<str>, took: str, most: u64 }
+/// The milliseconds that each test took the last time, in the folder `out` of a game.
+priv const TIMES: str = "times.json"
+
+/// Plays tests, in the order of their places. With `places` those are begun too that have none of the tests.
+fn Game.play_tests(mut g: Game, tests: [str], places: Option<Vec<str>>, seed: u64, library: str) needs { ichor.script.Js, std.sys.Fs } fails { Wrong, Broken, ichor.motion.MotionError } {
+    let about: About = decode(g.about, "what the game has")?
+    for p in about.places {
+        let here: Vec<str> = [t.name.clone() for t in about.tests if t.place == p && tests.any(|n| n == t.name)]
+        if here.len() == 0 { if places is .Some(all) { if !all.contains(p) { continue } } else { continue } }
         let set = g.set(p, library)?
         // A place that no test is about runs for a moment, for its rules can fail too.
-        let runs: Vec<Option<str>> = if tests.len() == 0 { [.None] } else { [.Some(t.clone()) for t in tests] }
+        let runs: Vec<Option<str>> = if about.tests.any(|t| t.place == p) { [.Some(t.clone()) for t in here] } else { [.None] }
         for t in runs {
+            let begun = std.perf.now_ns()
             let j = std.json.Writer.new()
             j.begin_object()
             if t is .Some(name) { j.field_str("name", name) }
-            j.field_u64("seed", aim.seed)
+            j.field_u64("seed", seed)
             j.end_object()
             let _ = g.call(mut set.stage, mut set.motion, "engine_test", j.finish())?
+            let .Some(name) = t else { continue }
+            let k = std.json.Writer.new()
+            k.begin_object()
+            k.field_str("name", name)
+            k.field_u64("ms", (std.perf.now_ns() - begun) / 1000000)
+            k.end_object()
+            let _ = g.tell("engine_took", k.finish(), library)?
         }
     }
-    g.tell("engine_answer", "", library)?
 }
 
 /// Runs a piece of code against the first moment of a place or one that was marked, and returns what it returned as JSON.

@@ -15,7 +15,8 @@ KERNEL_HOLES(seek) {
     float gone = 0.0f;
     for (int pane = 0; pane < PANES_SEEN; pane++) {
         Hit h;
-        if (!trace_closest(F, holes, r, mask_behind(pane), h)) break;
+        if (!(pane == 0 ? trace_seen(F, holes, r, mask_behind(pane), h) : trace_closest(F, holes, r, mask_behind(pane), h))) break;
+        r.t_min = 0.0f;
         float3 p = r.origin + r.dir * h.t, n = hit_normal(F, h);
         if (dot(n, r.dir) > 0.0f) n = -n;
         gone += h.t;

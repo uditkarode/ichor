@@ -1,0 +1,30 @@
+import { screen } from "ichor"
+import { GOLD, INK, PAPER, SOFT } from "../shared/colors.js"
+
+export default screen({
+  layer: 10,
+  pauses: true,
+  show: ({ world }) => world.stage !== "play",
+  view: ({ world }) => {
+    const { diamond, mask, portrait, seen, took } = world.state
+    const won = world.stage === "won"
+    const works = [diamond, mask, portrait].filter(x => x).length
+    return (
+      <box style={{ width: "100%", height: "100%", backgroundColor: "#0a0b0ed0", justifyContent: "center", alignItems: "center", gap: 26 }}>
+        <text style={{ fontSize: 84, fontFamily: "serif", color: PAPER }}>{won ? "Gone by three" : "Caught"}</text>
+        <text style={{ fontSize: 30, color: SOFT }}>{won ? `${works} of 3 works, in ${Math.floor(took / 60)} min ${Math.floor(took % 60)} s` : world.ending}</text>
+        <text style={{ fontSize: 30, color: GOLD }}>{won ? (seen ? `They saw you ${seen === 1 ? "once" : `${seen} times`}.` : "Nobody saw you.") : " "}</text>
+        <button
+          press={() => {
+            const { tries } = world.state
+            Object.assign(world.state, { tries: tries + 1, help: "none", mask: false, portrait: false, diamond: false, seen: 0, leaving: false, took: 0 })
+            world.goTo("museum")
+          }}
+          style={{ backgroundColor: GOLD, borderRadius: 10, padding: [16, 52], margin: [20, 0, 0, 0] }}
+        >
+          <text style={{ fontSize: 28, fontWeight: "bold", color: INK }}>{won ? "Again" : "Try again"}</text>
+        </button>
+      </box>
+    )
+  },
+})

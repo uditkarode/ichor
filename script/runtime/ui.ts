@@ -1480,6 +1480,8 @@ export function problems(views: readonly View[], means: Means, held: Held = UNTO
   return [...found.values()]
 }
 
+/** What a mistake says about something that is not fully there. */
+export const FAINT = " at an opacity of "
 function wrongs(laid: Laid, add: (what: string, b: Box, why: string, change: string) => void): void {
   const n = (v: number): string => String(Math.ceil(v))
   let painted: { readonly area: Area; readonly color: number | null }[] = []
@@ -1519,7 +1521,7 @@ function wrongs(laid: Laid, add: (what: string, b: Box, why: string, change: str
         const has = Math.max(...x.map(c => contrast(over(light_of(color), color % 256 / 255, c), c)))
         if (has >= needs) continue
         const best = contrast([1, 1, 1], x[1]) > contrast([0, 0, 0], x[0]) ? "#ffffff" : "#000000"
-        add("weak contrast", b, `its color ${look.color}${opacity < 1 ? ` at an opacity of ${opacity.toFixed(2)}` : ""} has a contrast of ${has.toFixed(1)} to ${x[0].every((v, i) => Math.abs(v - x[1][i]!) < 0.01) ? hex(x[0]) : `${hex(x[0])} and up to ${hex(x[1])}`} behind it, and needs ${needs}`,
+        add("weak contrast", b, `its color ${look.color}${opacity < 1 ? `${FAINT}${opacity.toFixed(2)}` : ""} has a contrast of ${has.toFixed(1)} to ${x[0].every((v, i) => Math.abs(v - x[1][i]!) < 0.01) ? hex(x[0]) : `${hex(x[0])} and up to ${hex(x[1])}`} behind it, and needs ${needs}`,
           `make it ${best === "#ffffff" ? "lighter" : "darker"}, up to ${best}, or change what is behind it`)
         break
       }
@@ -1535,8 +1537,8 @@ function wrongs(laid: Laid, add: (what: string, b: Box, why: string, change: str
       let a = b.letters && !paints ? ink(b) : area_of(b)
       for (let p = b.parent; p.parent; p = p.parent) if (p.tag === "list") a = both(a, window_of(p))
       const sides = [root[0] - a[0], root[1] - a[1], a[2] - root[2], a[3] - root[3]], most = Math.max(...sides), side = SIDES[sides.indexOf(most)]!
-      // A box may be larger than the screen to fill it.
-      const fills = b.tag === "box" && (sides[0]! >= 0 && sides[2]! >= 0 || sides[1]! >= 0 && sides[3]! >= 0)
+      // A box may be larger than the screen to fill it, unless it has an edge that is to be seen.
+      const fills = b.tag === "box" && !s.borderWidth && s.borderRadius === undefined && (sides[0]! >= 0 && sides[2]! >= 0 || sides[1]! >= 0 && sides[3]! >= 0)
       if (most > 1 && wide(a) > 0 && high(a) > 0 && !fills) {
         told_out = true
         add("outside the screen", b, `it goes ${n(most)} px over the ${side} edge of the screen`, `move it ${n(most)} px to the ${{ left: "right", right: "left", top: "bottom", bottom: "top" }[side]!}, or make it smaller`)

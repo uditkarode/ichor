@@ -119,7 +119,7 @@ priv fn models_there(folders: ichor.game.Folders, library: str, names: [str]) ->
 }
 
 priv fn draw_models_in(folders: ichor.game.Folders, models: str, path: str) -> Vec<str> needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
-    let dev = ichor.gpu.Gpu.open(Set.new())?
+    let dev = ichor.gpu.Gpu.open(Set.new(), ichor.vulkan.CACHE)?
     defer ichor.gpu.Gpu.close(dev)
     draw_models(dev, folders, models, path)?
 }
@@ -385,7 +385,8 @@ priv fn write_box(folders: ichor.game.Folders, name: str, words: str, s: math.Ve
     j.field_str("file", "assets/$name.ts")
     j.field_str("size", size_line([s.x, s.y, s.z]))
     if others.len() > 0 { put_names(mut j, "others", others) }
-    j.field_str("next", "Work goes on with the box. Then write it out of parts in its file: ichor help Part shows them, and script/library has examples such as safe.ts. Or try other words")
+    let instead = if others.len() > 0 { "ichor make \"${others[0].split(" ")[0]}\" name=$name puts the first of `others` in its place, and any other of them by its name" } else { "Other words may find something" }
+    j.field_str("next", "Work goes on with the box. $instead. Or write it out of parts in its file: ichor help Part shows them, and script/library has examples such as safe.ts")
     j.end_object()
     MadeThing { answer: j.finish(), name: name.clone() }
 }
