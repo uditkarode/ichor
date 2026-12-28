@@ -88,8 +88,13 @@ export function places(stack: string): string[] {
   return out
 }
 
+/** Where in the engine's own scripts an error came from that no line of the game has a part in. */
+export const inEngine = (stack: string): string => [...stack.matchAll(/runtime\/([\w-]+)\.js:(\d+)/g)].slice(0, 4).map(m => `${m[1]}.js:${m[2]}`).join(" < ")
+
 export interface Told {
   why: string
+  /** For a mistake of the engine: the lines of its scripts. */
+  engine?: string
   at?: string
   from?: string
   valid?: string[]
@@ -107,7 +112,8 @@ export function told(error: unknown): Told {
   const inner = error instanceof Failed && error.more.from ? told(error.more.from) : null
   const e = error as { message?: string; stack?: string }
   const lines = places(e?.stack ?? "")
-  const more = error instanceof Refusal || error instanceof Failed ? error.more : {}
+  const known = error instanceof Refusal || error instanceof Failed, more = known ? error.more : {}
+  const engine = known || lines[0] ? "" : inEngine(e?.stack ?? "")
   const at = inner?.at ?? ("at" in more && more.at ? more.at : lines[0])
   const kernel = error instanceof KernelStopped ? { ...(lines[0] ? { called_from: lines[0] } : {}), tick: error.tick, replay: error.replay } : null
   const call = kernel ?? (inner?.replay ? { ...(inner.called_from ? { called_from: inner.called_from } : {}), tick: inner.tick!, replay: inner.replay } : {})
@@ -115,7 +121,7 @@ export function told(error: unknown): Told {
   const valid = inner?.valid ?? more.valid
   const example = inner?.example ?? more.example
   return {
-    why: inner ? `${e.message}: ${inner.why}` : e?.message ?? String(error),
+    why: inner ? `${e.message}: ${inner.why}` : engine ? `the engine itself failed: ${e.message}` : e?.message ?? String(error), ...(engine ? { engine } : {}),
     ...(at ? { at } : {}), ...(from && from !== at ? { from } : {}), ...(valid ? { valid: [...valid] } : {}), ...(example ? { example } : {}), ...call,
   }
 }

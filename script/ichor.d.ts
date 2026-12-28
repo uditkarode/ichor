@@ -222,7 +222,7 @@ declare module "ichor" {
     tick?(e: ThingEvent<S>): void
     /** The player presses the use key at it, or a character uses it. */
     use?(e: ThingEvent<S> & { readonly by: Person }): void
-    /** Someone begins to touch it. */
+    /** Someone begins to touch it: they run into it, or step on it or into it when its `body` is "thin", as with a board that creaks. */
     touch?(e: ThingEvent<S> & { readonly by: Person }): void
     /** It strikes something, or something strikes it. `speed` is in meters a second. */
     hit?(e: ThingEvent<S> & { readonly speed: number }): void
@@ -255,8 +255,8 @@ declare module "ichor" {
     sound(name: SoundName, how?: Loudness): void
     /** Lets sparks, dust or the like come out of its middle, once: `self.effect("sparks")`. `ichor help effects` lists them all, and one that goes on is in its pose. */
     effect(name: EffectName, how?: EffectLook): void
-    /** Puts it somewhere else at once. */
-    put(where: Where): void
+    /** Puts it somewhere else at once: at a spot, in front of a thing, at a point, or by a relation as in a place. */
+    put(where: Where | Spot | ThingName | Vec3): void
   }
   /** `loud` is 1 for how loud a sound usually is, and 0.1 is 20 dB quieter. Characters hear it too, but with `only_player` it is for the player alone, as a heartbeat is. */
   export interface Loudness { readonly loud?: number; readonly only_player?: boolean }
@@ -311,7 +311,7 @@ declare module "ichor" {
     /** How far they make someone out in good light, and the degrees from left to right that they take in. Darkness, distance
      * and the edge of the eye make it slower. false for someone who takes no notice. */
     sight?: { readonly far?: number; readonly wide?: number } | false
-    /** 1 by default, 0 for someone who hears nothing. */
+    /** How far they hear: 1 by default, 2 for twice as far, 0 for nothing. With 1 and nothing in between, they hear steps of someone who walks from 5 m away, who runs from 15 m, and who sneaks only when they touch. `ichor help sounds` has the others. */
     hearing?: number
     /** What they notice beside the player: kinds of things or characters. */
     notices?: readonly KindName[]
@@ -587,6 +587,12 @@ declare module "ichor" {
     readonly wind?: number
     /** Steps of the camera beside what it finds by itself: 1 is twice as bright, -1 half as bright. It changes the picture, and not what characters see. */
     readonly exposure?: number
+    /**
+     * How far the camera gets used to the dark, from 0 to 1, and 0.5 by default. With 1 a room with one candle looks nearly as light as one
+     * with its lamps on. With 0 it is as dark as it is, so that a flashlight, a lamp and the dark itself matter in the game. Characters see
+     * the same either way.
+     */
+    readonly adapts?: number
     /** From 0 to 1, how yellow lamps are. */
     readonly warmth?: number
     /** How strong all lamps are, 1 by default and 0 for a power cut. */
@@ -653,6 +659,7 @@ declare module "ichor" {
     readonly against?: Direction
     /** In a corner of the area. */
     readonly corner?: "north_east" | "south_east" | "south_west" | "north_west"
+    /** Beside something, as near as it fits. Small things beside what hangs on a wall hang at that height too, unless `height` tells another one. */
     readonly next_to?: ThingName | SurfaceName | Spot
     /** At a spot, or at a point of the world, which can be above the floor. */
     readonly at?: Spot | Vec3
@@ -809,8 +816,10 @@ declare module "ichor" {
     /** From 0 for a mirror to 1 for chalk, or the average of `pictures`. */
     rough?: number
     metal?: boolean
-    /** Lux that it shines with. */
+    /** The light that it gives off, in lux on its own surface: 500 for the screen of a phone, 15000 for a frosted bulb, 300000 for the lens of a flashlight. */
     glow?: number
+    /** Degrees that the light goes into, for a lamp that shines one way: 12 for a searchlight, 25 for a flashlight, 40 for a headlight, 60 for a lamp over a stage. It is as much light as without, so it is brighter there. The flat side of the part looks where the beam goes. */
+    beam?: number
     /** A folder in assets/ with the pictures color, normal and shine, as jpg or png: its color, its relief, and how rough it is in green and whether it is metal in blue. */
     pictures?: string
     /** How many meters the pictures are wide. */
@@ -825,7 +834,7 @@ declare module "ichor" {
   export type EngineMaterial = "oak" | "walnut" | "pine" | "steel" | "brass" | "iron" | "paper" | "leather" | "plaster" | "brick" | "concrete" | "tiles" | "glass" | "rubber" | "cloth" | "plastic" | "paint"
   /** The materials of the engine, and those of the game. */
   export type MaterialName = EngineMaterial | keyof Materials
-  export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; /** Lux that it shines with. */ readonly glow?: number }
+  export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; /** The light that it gives off, in lux on its own surface: 500 for the screen of a phone, 15000 for a frosted bulb, 300000 for the lens of a flashlight. */ readonly glow?: number; /** Degrees that the light goes into, for a lamp that shines one way: 25 for a flashlight. `ichor help beam` has one. */ readonly beam?: number }
 
   // ---------------------------------------------------------------------------------------------------------------
   // Screens
@@ -937,6 +946,7 @@ declare module "ichor/jsx-runtime" {
 declare namespace JSX {
   interface Element { readonly tag: string }
   interface ElementChildrenAttribute { children: {} }
+  /** What every tag and every component can take. `key` tells which element of a list is which, for `transition`, `enter` and `leave`. */
   interface IntrinsicAttributes { readonly key?: string | number | undefined }
   type Child = Element | string | number | boolean | null | undefined | readonly Child[]
   type Size = number | `${number}%`

@@ -165,6 +165,8 @@ const EYES_LOW = 1.05
 const EYES_SITTING = 1.2
 const EYES_LYING = 0.2
 export const TOUCH = 0.8
+/** Meters around the middle of someone that their feet take. */
+const FEET = 0.15
 /** How far beside the middle of the view something can be to be used, as a cosine. */
 const AIM = Math.cos(24 * RADIANS)
 const EVERY = { light: 6, sight: 4, target: 3 }
@@ -367,7 +369,7 @@ export class World {
       shown: o => me(o).shown && !me(o).gone && !me(o).holder,
       holder: o => (me(o).holder ? w.faceOf(me(o).holder!) : null),
     }, {
-      put: (o, where) => { const t = me(o); const p = w.map.resolve(t.name, t.kind, where); const who = w.person(t.holder ?? ""); w.letGo(t); w.place(t, p.at, p.turn); if (who) layDown(w, who, t) },
+      put: (o, where) => { const t = me(o); const p = w.map.resolve(t.name, t.kind, w.relation(where)); const who = w.person(t.holder ?? ""); w.letGo(t); w.place(t, p.at, p.turn); if (who) layDown(w, who, t) },
       remove: o => { const t = me(o); w.letGo(t); t.gone = true; host.body(w.number(t), 0); w.letBurn(t, null); for (const model of Object.keys(t.copies)) w.spread(t, NO_COPIES, model) },
       show: (o, copies: Copies, how: { model: string }) => w.spread(me(o), copies, how.model),
       push: (o, speed: V3) => host.push(w.number(me(o)), speed),
@@ -401,7 +403,7 @@ export class World {
       task: o => me(o).task.name,
       notice: o => me(o).notice,
     }, {
-      put: (o, where) => { const p = me(o); const r = w.map.resolve(p.name, p.kind, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
+      put: (o, where) => { const p = me(o); const r = w.resting(p, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
       has: (o, what: string) => me(o).items.some(n => n === what || w.thing(n)?.kind === what),
       give: (o, what) => w.take(me(o), w.thingOf(what), true),
       drop: (o, what) => {
@@ -724,7 +726,8 @@ export class World {
     let d = distance(ear, sound.at)
     let level = sound.level + 20 * Math.log10(good)
     if (level - 20 * Math.log10(Math.max(d, 1)) < FAINT) return 0
-    if (host.ray(ear, sound.at)) {
+    // What is on the floor sounds from just above it, so that the floor is not in between.
+    if (host.ray(ear, add(sound.at, [0, 0.25, 0]))) {
       // Around the corner and through the door, or dampened by the wall.
       const way = host.way(who.at, sound.at)
       let around = Infinity
@@ -879,6 +882,17 @@ export class World {
   }
   /** Tells the place of the game's own keys, also while a screen lets the world stand still. */
   keys(keys: readonly string[]): void { for (const key of keys) this.call(`${this.s.place}.press`, this.def.on?.["press"], { key }) }
+  /** What `put` was given as a relation: a name of a spot, of a thing, or a point. */
+  relation(where: unknown): Record<string, unknown> {
+    if (typeof where === "string") return this.thing(where) || this.person(where) ? { next_to: where } : { at: where }
+    return Array.isArray(where) ? { at: where } : where as Record<string, unknown>
+  }
+  /** Where someone goes who is put somewhere. At a thing they stand where they can use it. */
+  resting(p: PersonState, where: unknown): ReturnType<Level["resolve"]> {
+    const front = typeof where === "string" && this.thing(where) ? this.map.before(where) : null
+    if (front) try { return this.map.resolve(p.name, p.kind, { at: front }) } catch (e) { if (!(e instanceof Refusal)) throw e }
+    return this.map.resolve(p.name, p.kind, this.relation(where))
+  }
   /** Footsteps, which come with the meters. */
   tread(p: PersonState, meters: number, loud: number): void {
     p.stride += meters
@@ -1013,10 +1027,20 @@ export class World {
     if (this.def.goal && s.stage === "play" && this.call(`${s.place}.goal`, this.def.goal, {}) === true) this.end("won", s.ending)
   }
 
+  /** Whether someone stands on or in a thing. */
+  private isInside(p: PersonState, t: ThingState): boolean {
+    const [w, h, d] = this.map.sizeOf(t.model), middle = middleOf(this, t)
+    if (flat(p.at, middle) > Math.hypot(w, h, d) / 2 + FEET) return false
+    // The nearest point of the thing's box to someone, whose body goes from the feet up.
+    const back: Q4 = [-t.turn[0], -t.turn[1], -t.turn[2], t.turn[3]], tall = p.posture === "stands" ? 1.7 : 1
+    return [0.05, 0.5, 1].some(k => { const [x, y, z] = turned(back, sub(add(p.at, [0, tall * k, 0]), middle)); return Math.abs(x) < w / 2 + FEET && Math.abs(y) < h / 2 + tall / 4 && Math.abs(z) < d / 2 + FEET })
+  }
   /** Tells rules of those who begin to touch. */
   private meet(): void {
     const all: PersonState[] = [this.s.player, ...this.s.people]
     for (let i = 0; i < all.length; i++) for (let k = i + 1; k < all.length; k++) if (Math.abs(all[i]!.at[1] - all[k]!.at[1]) < 1.5 && flat(all[i]!.at, all[k]!.at) < TOUCH) this.touches.add(`${all[i]!.name} ${all[k]!.name}`)
+    // Nobody runs into what is thin, so whoever stands in it touches it.
+    for (const t of this.s.things) if (!t.gone && t.shown && !t.holder && this.kindOf(t).body === "thin" && this.rule(t, "touch")) for (const p of all) if (this.isInside(p, t)) this.touches.add(`${p.name} ${t.name}`)
     const before = this.s.touching
     this.s.touching = [...this.touches].sort()
     for (const pair of this.s.touching) {

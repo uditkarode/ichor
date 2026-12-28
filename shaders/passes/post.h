@@ -156,7 +156,10 @@ KERNEL_LINE(exposure_resolve) {
     // Cameras give flat scenes more contrast and hold it back between sun and shade.
     float steep = F.contrast * clamp(pow(2.8f / max(bright - ev, 1.0f), 0.35f), 0.95f, 1.25f), fast = 1.0f - exp(-F.delta_time * 2.0f);
     F.state[0].contrast = F.reset != 0u ? steep : mix(F.state[0].contrast, steep, fast);
-    float target_ = exp2(mix(-2.45f - ev, 0.35f - bright, mix(0.5f, 0.3f, day)) + F.exposure_bias);
+    // From some darkness on, the camera makes up for only a part of what is missing.
+    float stops = mix(-2.45f - ev, 0.35f - bright, mix(0.5f, 0.3f, day)), used_to = mix(4.8f, 8.3f, min(F.adapts * 2.0f, 1.0f));
+    if (stops > used_to) stops = used_to + (stops - used_to) * F.adapts;
+    float target_ = exp2(stops + F.exposure_bias);
     // Night stays darker than day: below the light of a day in shade the target follows only in part. A room with its lamps on is
     // about as light as by day.
     target_ *= exp2(clamp(ev, -8.0f, 0.0f) * mix(0.13f, 0.03f, F.indoors * day));

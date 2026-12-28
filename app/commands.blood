@@ -71,6 +71,7 @@ priv fn field_what(name: str) -> str {
         "bloom" => "the glow around bright things, from 0 to 1"
         "exposure" => "brighter or darker, in stops"
         "exposure.fixed" => "a fixed factor from light to picture, or 0 to follow the scene"
+        "adapts" => "how far the camera gets used to the dark, from 0 for not at all to 1"
         "contrast" => "1 is neutral"
         "saturation" => "1 is neutral"
         "local" => "how far bright and dark parts are exposed on their own, from 0 to 1"

@@ -60,6 +60,8 @@ pub struct Settings {
     /// The light that is taken for white, or black to follow what the camera sees.
     pub fixed_white: math.Vec3 = math.Vec3.ZERO
     pub contrast: f32 = 1.45
+    /// How far the camera gets used to the dark, from 0 to 1.
+    pub adapts: f32 = 0.5
     pub saturation: f32 = 1.15
     /// How far bright and dark parts of the picture are exposed on their own, from 0 to 1.
     pub local: f32 = 0.2
@@ -756,6 +758,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float3("wind", street_wind(look))
     b.float3("wind_way", street_way(m.blown))
     b.float("exposure_bias", look.exposure)
+    b.float("adapts", look.adapts)
     b.float("indoors", m.indoors)
     b.float("fixed_exposure", look.fixed_exposure)
     b.float3("fixed_white", look.fixed_white)
