@@ -61,3 +61,15 @@ test "a look that a rule asks for at the start is added to that of the place" {
         assert set.stage.news.looks[0].contains("night") && set.stage.news.looks[1].contains("-2")
     }
 }
+
+test "a name that things have already and things without put are told as what they are" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let jar = "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.2, 0.3, 0.2] }, state: { name: \"plum\", open: false }, on: { use({ self, by }) { self.open = true; self.name = \"x\"; by.hint(self.name) } } })\n"
+        let yard = "import { place, put } from \"ichor\"\nexport default place({\n  things: {\n    jar: put(\"jar\", { at: \"ground\" }),\n    pot: { at: \"ground.north\" },\n  },\n  start: { at: [0, 0, 1] },\n})\n"
+        let folders = write_game([("game.ts", GAME), ("kinds/jar.ts", jar), ("places/yard.ts", yard)])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        let told = attempt(folders, LIBRARY, Aim {})?
+        assert told.contains("the state of jar can't have the name") && told.contains("\"valid\":[\"my_name\",\"name_of_jar\"]")
+        assert told.contains("what put(...) returns") && told.contains("\"at\":\"places/yard.ts:5\"") && !told.contains("is not a name that fits here")
+    }
+}

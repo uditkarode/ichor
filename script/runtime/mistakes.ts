@@ -36,6 +36,17 @@ function membersOf(type: string, types: string): string[] {
   return [...out]
 }
 
+/** Kinds whose state has a name that every thing or character has already. */
+function takenNames(files: Files, types: string): Told[] {
+  const of = (all: ReadonlyMap<string, { state?: object }>, type: string): Told[] => {
+    const own = new Set(membersOf(type, types))
+    return [...all].flatMap(([name, k]) => Object.keys(k.state ?? {}).filter(key => own.has(key)).map(key => ({
+      why: `the state of ${name} can't have the name "${key}", since ${type === "Thing" ? "every thing" : "every character"} has that already`, at: `kinds/${name}.ts`, valid: [`my_${key}`, `${key}_of_${name}`],
+    })))
+  }
+  return [...of(files.kinds, "Thing"), ...of(files.characters, "Person")]
+}
+
 /**
  * What `text` tells, which is empty or has the `lines` of the compiler and the `types` of the engine. Each mistake is one line,
  * and the lines below it that begin with a space belong to it. `counts` tells which numbers of the compiler to tell about.
@@ -61,7 +72,7 @@ export function explain(text: string, game: { files: Files; library: Library } |
       SoundName: () => Object.keys(SOUNDS),
     })
   }
-  const out: Told[] = []
+  const out: Told[] = game ? takenNames(game.files, types) : [], clash = new Set(out.map(t => t.at))
   let skipped = false
   const lines = printed.split("\n").map(l => l.replace(/ with 'exactOptionalPropertyTypes: true'\. Consider adding 'undefined' to the types? of the target('s properties)?/, "")).filter(l => l.trim())
   for (const [i, line] of lines.entries()) {
@@ -78,7 +89,8 @@ export function explain(text: string, game: { files: Files; library: Library } |
     const file = m[1]!.replace(/^.*?((?:kinds|places|ui|texts|assets|tests)\/[^/]+|game\.ts|[^/]+)$/, "$1")
     const why = m[5]!.replace(/State<NoInfer<(.*?)>>/g, "$1").replace(/import\("ichor"\)\./g, "").replace(/\(\(index: number\) => string \| undefined\) \| /g, "")
     const t: Told = { why, at: `${file}:${m[2]}` }
-    if (!counts(number)) { skipped = true; continue }
+    // The types of a thing whose state has a name twice fit nothing, so what else is told about its file follows from that.
+    if (!counts(number) || clash.has(file)) { skipped = true; continue }
     skipped = false
     // Code for `ichor run` may return something in some cases only.
     if (number === "7030" && file === "run.ts") continue
@@ -95,6 +107,7 @@ export function explain(text: string, game: { files: Files; library: Library } |
       const valid = membersOf(absent[2]!, types)
       if (valid.length) t.valid = nearest(absent[1]!, valid)
     }
+    if (absent?.[2] === "Put") [t.why, t.example] = ["each of the things is what put(...) returns: its kind, and where it goes", `lamp: put("lamp", { ${absent[1] === "in" ? "in: \"hall\", against: \"north\"" : "on: \"desk\""} })`]
     const missing = /"ichor"' has no exported member (?:named )?'(\w+)'/.exec(why)
     if (missing) t.valid = nearest(missing[1]!, [...types.matchAll(/^ {2}export (?:function|const|interface|type) (\w+)/gm)].map(x => x[1]!))
     out.push(t)

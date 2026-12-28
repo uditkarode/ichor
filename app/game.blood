@@ -109,6 +109,7 @@ priv fn whole_number(args: [str], name: str, most: u64) -> Option<u64> fails { R
 /// Begins a game in a new folder: a room with a box in it, and a test that opens the box.
 priv fn begin_game(engine: str, folder: str) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
     if folder == "" { fail Refused { why: "new needs the folder for the game", example: "ichor new games/night_at_the_cafe" } }
+    let folder = std.path.resolve(folder)?
     if std.sys.Fs.exists(folder)? { fail Refused { why: "$folder is there already" } }
     let name = std.path.file_name(folder) ?? folder
     let title = name.replace("_", " ")
