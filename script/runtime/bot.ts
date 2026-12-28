@@ -97,7 +97,7 @@ export class Bot {
   goTo(where: string | V3, how: { run?: boolean; sneak?: boolean; near?: number } = {}): void {
     const name = inWords(where)
     this.step = `go to ${name}`
-    const to = typeof where === "string" ? this.w.map.before(where, this.w.s.player.at) ?? this.point(where) : where
+    const to = typeof where === "string" ? (how.near === undefined ? this.w.map.before(where, this.w.s.player.at) : null) ?? this.point(where) : where
     this.goNear(to, how.near ?? 0.3, name, how)
   }
   private goNear(to: V3, near: number, name: string, how: { run?: boolean; sneak?: boolean }): void {

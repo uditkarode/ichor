@@ -6,6 +6,7 @@ export default test({
     const guard = world.thing("guard")
     bot.click("Begin")
     bot.goTo("street.behind_cars", { sneak: true })
+    bot.sneak(true)
     player.give("bottle")
     bot.throwAt("sidewalk.north")
     bot.waitUntil(() => guard.mood === "curious", "the guard hears the bottle", 4)
