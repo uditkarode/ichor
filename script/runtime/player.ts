@@ -43,6 +43,8 @@ const BELOW = 2
 const LOOKS_BACK = 2
 /** Ticks between two looks at what changed. */
 const PULSE = 30
+/** Ticks over which a speed is measured. */
+const STRIDE = 12
 /** Presses on a screen that stops the world, until it counts as one that nobody gets out of. */
 const PRESSES = 60
 
@@ -231,8 +233,8 @@ export class Player extends Bot {
     // The first half second goes by until the speed is that of the new way to go.
     if (mode !== pace.mode || !mode) { this.pace = { mode, from: pace.from, ticks: -PULSE }; return }
     if (++pace.ticks === 0) pace.from = [...p.at]
-    if (pace.ticks < PULSE) return
-    this.speeds[mode as "walk"] = Math.max(this.speeds[mode as "walk"] ?? 0, flat(pace.from, p.at) / (PULSE * TICK))
+    if (pace.ticks < STRIDE) return
+    this.speeds[mode as "walk"] = Math.max(this.speeds[mode as "walk"] ?? 0, flat(pace.from, p.at) / (STRIDE * TICK))
     pace.ticks = -1
   }
   private rest(name: string): void {
@@ -345,8 +347,8 @@ export class Player extends Bot {
   private usable(): (ThingState | PersonState)[] {
     const { w } = this
     return [
-      ...w.s.things.filter(t => !t.gone && t.shown && !t.holder && t.name !== this.spares && (w.kindOf(t).carry || w.kindOf(t).on?.["use"])),
-      ...w.s.people.filter(p => w.characterOf(p).on?.["use"]),
+      ...w.s.things.filter(t => !t.gone && t.shown && !t.holder && t.name !== this.spares && (w.kindOf(t).carry || w.kindOf(t).on?.["use"]) && w.hint(t) !== null),
+      ...w.s.people.filter(p => w.characterOf(p).on?.["use"] && w.hint(p) !== null),
     ]
   }
 
@@ -393,7 +395,7 @@ export class Player extends Bot {
     const tried = this.tried.get(now) ?? new Map<string, number>()
     this.tried.set(now, tried)
     const deeds: { name: string; to: V3; what: (bot: Bot) => void }[] = []
-    for (const x of this.usable()) deeds.push({ name: `use ${x.name}`, to: w.map.before(x.name) ?? x.at, what: b => b.use(x.name) })
+    for (const x of this.usable()) deeds.push({ name: `use ${x.name}`, to: w.map.before(x.name, w.s.player.at) ?? x.at, what: b => b.use(x.name) })
     for (const x of [...w.s.things, ...w.s.people]) {
       const on = (this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind))?.on
       if (on?.["touch"] && !("gone" in x && x.gone)) deeds.push({ name: `touch ${x.name}`, to: x.at, what: b => b.goTo(x.name, { near: 0.2, run: true }) })
@@ -450,7 +452,7 @@ export class Player extends Bot {
     const x = this.pick(all)
     const size = w.map.sizeOf(x.model)
     const reach = Math.max(size[0], size[2]) / 2 + 0.7
-    this.attempt(8, () => this.goNear(w.map.before(x.name) ?? x.at, reach, x.name, {}))
+    this.attempt(8, () => this.goNear(w.map.before(x.name, w.s.player.at) ?? x.at, reach, x.name, {}))
     const run = this.chance() < 0.7
     for (let k = 0; k < 2; k++) {
       this.face(headingTo(w.s.player.at, x.at) + (k ? this.between(-0.6, 0.6) : 0))
