@@ -941,6 +941,9 @@ function words(b: Box): string {
   return b.children.map(words).filter(x => x !== "").join(" ")
 }
 
+/** What `find` finds each button by. */
+export const buttonNames = (laid: Laid): string[] => buttons(laid).map(b => words(b) || b.name).filter(n => n !== null)
+
 /** The button that has this text or name. */
 export function find(laid: Laid, text: string): Box {
   const all = buttons(laid)

@@ -3,6 +3,7 @@
  * side is pkg/game.
  */
 import { Bot, Failed, moment } from "./bot.js"
+import { Bots } from "./bots.js"
 import { sorted } from "./defs.js"
 import type { Data, Files, PlaceDef } from "./defs.js"
 import type { Base, Filling, ModelMade } from "./handover.js"
@@ -32,6 +33,10 @@ let free = false
 let loadProblems: Told[] = []
 /** A test that is played again, tick by tick, and how far it is. */
 let replay: { inputs: Input[]; next: number } | null = null
+/** Players that play by themselves, for `ichor bots`. */
+let bots: Bots | null = null
+/** Seconds that they explore for when nobody says. */
+const EXPLORES = 60
 const laidOut = new Set<string>()
 const tenth = (x: number): number => Math.round(x * 10) / 10
 
@@ -173,10 +178,17 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** Plays a test, and begins the place again to show it with `engine_next`. Returns how it went. */
   engine_replay(text: string) {
-    const { name, seed } = JSON.parse(text) as { name: string; seed: number }
+    const { name, seed, seconds } = JSON.parse(text) as { name: string; seed: number; seconds?: number }
     const { files } = game()
     const def = files.tests.get(name)
-    if (!def) throw unknown("test", name, [...files.tests.keys()])
+    if (!def && name === "bots") {
+      const p = botsHere(seconds ?? EXPLORES).run(seed)
+      replay = { inputs: p.inputs, next: 0 }
+      world = begin(seed, null)
+      screens = new Screens(files)
+      return { ticks: p.inputs.length, passed: !p.troubles.length }
+    }
+    if (!def) throw unknown("test", name, [...files.tests.keys(), "bots"])
     if (def.place !== laid!.name) throw new Refusal(`the test ${name} is about the place ${def.place}, and ${laid!.name} is open`, { example: `ichor play place=${def.place}` })
     const { error, bot } = playTest(name, seed)
     replay = { inputs: bot.inputs, next: 0 }
@@ -224,6 +236,19 @@ const calls: Record<string, (text: string) => unknown> = {
     else found.failed.push({ test: name, step: bot.step, second: tenth(w.s.time), ...told(error), ...(w.s.stage !== "play" ? { ending: `${w.s.stage}: ${w.s.ending}` } : {}) })
     return undefined
   },
+
+  /** Finds ways to the goal of the place that is open, for the bots that play it with the next calls. */
+  engine_bots(text: string) { bots = botsHere((JSON.parse(text) as { seconds: number }).seconds); return undefined },
+  /** Lets one bot play. Returns the seconds that it played. */
+  engine_bots_run(text: string) { return Math.round(bots!.run((JSON.parse(text) as { seed: number }).seed).ticks / 60) },
+  /** Tells that the call before this one never ended, with the answer that it had. */
+  engine_bots_broke(text: string) {
+    const { seed, answer } = JSON.parse(text) as { seed: number; answer: { failed: Told[] } }
+    bots!.broke(seed, answer.failed[0]!)
+    return undefined
+  },
+  /** All that the bots found. */
+  engine_bots_answer() { return bots!.answer() },
 
   /** Mistakes of the compiler and of `engine_load`, for `engine_answer`. Returns something when there are any. */
   engine_found(text: string) {
@@ -275,6 +300,12 @@ const asked = ({ questions: q }: Laid): object => ({
     return got instanceof Refusal ? { why: got.why, ...got.more } : { at: got.at, area: got.area }
   },
 })
+
+function botsHere(seconds: number): Bots {
+  const all = new Bots(game().files, laid!.name, seed => (world = begin(seed, null)), seconds)
+  all.prepare()
+  return all
+}
 
 /** Lets a bot play a test from the start of the place that is open. */
 function playTest(name: string, seed: number): { error: unknown; bot: Bot; w: World } {

@@ -3,7 +3,7 @@ import type { Files } from "./defs.js"
 import { host } from "./host.js"
 import { fonts } from "./metrics.js"
 import { Refusal } from "./refusal.js"
-import { buttons, find, inspect, lay, paint, press, problems, same } from "./ui.js"
+import { buttonNames, buttons, find, inspect, lay, paint, press, problems, same } from "./ui.js"
 import type { Act, Laid, Means, View } from "./ui.js"
 import { clamp } from "./vec.js"
 import type { World } from "./world.js"
@@ -87,6 +87,8 @@ export class Screens {
     if (pressed?.press) w.call(pressed.path.split("/")[0]!, pressed.press, {})
   }
 
+  /** The buttons that can be pressed now, by what `click` finds them with. */
+  buttons(): string[] { return this.laid ? buttonNames(this.laid) : [] }
   /** Presses the button with that text, for bots. */
   click(w: World, text: string): void {
     this.update(w)

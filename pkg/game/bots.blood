@@ -1,0 +1,50 @@
+/// Lets players play a game by themselves over many seeds, without a picture, and tells what they ran into. The players are in
+/// script/runtime/bots.ts and player.ts.
+namespace ichor.game
+
+/// How many players, from which seed on, and how many seconds each of them explores.
+pub struct Crew { pub runs: Option<u64> = .None, pub seconds: u64 = 60, pub seed: u64 = 1 }
+
+/// Players when nobody says how many. Where they are done soon, more of them play, until that many could have played for a minute.
+priv const PLAYERS: u64 = 30
+priv const MOST_PLAYERS: u64 = 300
+/// Runs that a rule without an end broke, after which no more are worth their time.
+priv const ENOUGH_BROKEN: u64 = 12
+/// How often one tick may be looked at until a rule in it counts as endless, which takes a tenth of a second then.
+priv const PATIENCE: i64 = 800
+
+/// Plays a place, or all of them, and returns the answer as JSON.
+pub fn play_alone(folders: Folders, library: str, place: Option<str>, crew: Crew) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+    let g = try { Game.open(folders, library, .None)? } catch { Wrong { json } => return json, _ => ? }
+    defer g.close()
+    try {
+        let mistakes = g.check_types()?
+        if g.tell("engine_found", mistakes, library)? != "" { return g.tell("engine_answer", "", library)? }
+        let places: Vec<str> = if place is .None { g.places()? } else { [g.place_named(place)?] }
+        let answers: Vec<str> = []
+        for p in places { answers.push(g.play_place(p, library, crew)?) }
+        if answers.len() == 1 { return answers[0].clone() }
+        "{\"ok\":${!answers.any(|a| a.starts_with("{\"ok\":false"))},\"places\":[${std.text.join(answers, ",")}]}"
+    } catch { Wrong { json } => json, _ => ? }
+}
+
+priv fn Game.play_place(mut g: Game, place: str, library: str, crew: Crew) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong, Broken, ichor.motion.MotionError } {
+    let set = g.set(place, library)?
+    let _ = g.call(mut set.stage, mut set.motion, "engine_bots", "{\"seconds\":${crew.seconds}}")?
+    let played: u64 = 0
+    let broken: u64 = 0
+    for k in 0..(crew.runs ?? MOST_PLAYERS) {
+        if crew.runs is .None && k >= PLAYERS && played > PLAYERS * crew.seconds { break }
+        if broken == ENOUGH_BROKEN { break }
+        let seed = crew.seed + k
+        try { played += std.num.parse_u64(g.call_within(mut set.stage, mut set.motion, "engine_bots_run", "{\"seed\":$seed}", PATIENCE)?) ?? 0 } catch {
+            // A rule that never ends takes the whole call with it.
+            Wrong { json } => {
+                broken += 1
+                let _ = g.call(mut set.stage, mut set.motion, "engine_bots_broke", "{\"seed\":$seed,\"answer\":$json}")?
+            }
+            _ => ?
+        }
+    }
+    g.call(mut set.stage, mut set.motion, "engine_bots_answer", "")?
+}

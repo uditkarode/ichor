@@ -124,6 +124,8 @@ export class World {
   s: WorldState
   /** Of the tick that runs, for bots and pictures. */
   problems: Problem[] = []
+  /** Names of the rules that ran. */
+  readonly ran = new Set<string>()
   logs: string[] = []
   private faces = new Map<string, any>()
   private numbers = new Map<string, number>()
@@ -196,6 +198,7 @@ export class World {
   /** Runs a rule. What it throws is kept as a problem, so that one mistake does not end the world. */
   call(rule: string, f: ((e: any) => unknown) | undefined, more: object): unknown {
     if (!f) return undefined
+    this.ran.add(rule)
     if (this.depth >= DEEPEST) return void this.fail(rule, new Refusal(`rules call each other without an end here`))
     this.depth++
     try { return f({ world: this.face, player: this.playerFace, ...more }) } catch (error) { this.fail(rule, error); return undefined } finally { this.depth-- }
