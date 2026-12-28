@@ -34,6 +34,15 @@ SIZES = tuple((re.compile(rf"(?<![a-z])({p})", re.IGNORECASE), high) for p, high
 ))
 
 
+# Those of them that walk on two legs.
+BIRDS = re.compile(r"crow|raven|pigeon|dove|gull|eagle|hawk|chicken|hen|rooster", re.IGNORECASE)
+
+
+def kind_of(words):
+    """The animal that these words name, or nothing."""
+    return next((p.search(words).group(1).lower() for p, _ in SIZES if p.search(words)), "")
+
+
 def role_of(name):
     plain = re.sub(r"([a-z])([A-Z])", r"\1_\2", name).replace("|", " ").replace(".", " ")
     plain = re.sub(r"_", " ", plain)
@@ -292,6 +301,8 @@ class Creature:
         skin = np.bincount(self.main, minlength=len(tree.nodes))
         heads = named(HEAD, NOT_HEAD)
         self.head = max(heads, key=lambda i: (len(tree.path(i)) < 40, skin[tree.below(i)].sum()), default=-1)
+        while self.head >= 0 and not skin[tree.below(self.head)].any():
+            self.head = tree.parents[self.head]
         self.how_head = "by the name of its bone" if self.head >= 0 else ""
         self.tail = named(TAIL, NOT_HEAD)
         self.wings = named(WING)

@@ -21,6 +21,7 @@ import tempfile
 
 import numpy as np
 
+import creature
 import creature_add
 import figure_bones
 import figure_face
@@ -142,10 +143,13 @@ def add(args):
         name = name_for(args.name, path, source, model.title)
         body = figure_fit.joined(model)
         away = figure_fit.left_out(model, body)
+        boned = any(p.joints is not None for p in model.parts)
+        if boned and not args.moves and creature.kind_of(f"{name} {source.stem} {model.title}"):
+            return add_creature(args, game, scratch / "made", model, source, name, None)
         try:
             fitted, told = fit(model, body, args.height, args.moves)
         except Refused as no_person:
-            if not any(p.joints is not None for p in model.parts) or args.moves:
+            if not boned or args.moves:
                 raise
             return add_creature(args, game, scratch / "made", model, source, name, no_person)
         fitted.settle(figure_sheet.Clip(fitted.std, "idle_neutral_01"))
@@ -177,12 +181,14 @@ def add(args):
 
 
 def add_creature(args, game, made, model, source, name, no_person):
-    """Makes the figure of a model with bones that are not those of a person."""
+    """Makes the figure of a model with bones that are not those of a person. `no_person` says why, when its name does not."""
     sheet = game / "out" / f"{name}.png"
     sheet.parent.mkdir(parents=True, exist_ok=True)
     try:
-        told = creature_add.make(model, made, name, f"{name} {source.stem}", args.height, sheet=sheet)
+        told = creature_add.make(model, made, name, f"{name} {source.stem} {model.title}", args.height, sheet=sheet)
     except Refused as no_creature:
+        if no_person is None:
+            raise
         raise Refused(f"{no_person.why}. As an animal it does not work either: {no_creature.why}", no_person.valid, EXAMPLE) from no_creature
     (made / "recipe.json").write_text(creature_add.recipe(model, source.name, told))
     to = game / "assets/figures" / name

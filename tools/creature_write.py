@@ -100,7 +100,7 @@ def facts(own, kind):
     head = np.isin(own.main, np.flatnonzero(own.tree.below(own.head)))
     face = own.pos[head] if head.any() else at[[own.head]]
     long = np.ptp(face[:, 2])
-    snout = face[face[:, 2] > face[:, 2].max() - 0.2 * long]
+    snout = face[face[:, 2] >= face[:, 2].max() - 0.2 * long]
     mouth = np.array([0.0, np.percentile(snout[:, 1], 30), snout[:, 2].max() - 0.12 * long])
     names = own.tree.names
     eyes = [i for i, n in enumerate(names) if re.search(r"eye|\baug", n, re.IGNORECASE) and not re.search(r"lid|brow|braun", n, re.IGNORECASE)]

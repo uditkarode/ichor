@@ -27,6 +27,9 @@ def make(model, to, name, words, height=None, lends=True, but=(), sheet=None):
     own = creature.Creature(model, height, words)
     if not own.legs and not own.clips:
         raise Refused(f"the model in {model.path.name} is no person, and it has neither feet on the ground nor clips, so nothing tells how it moves")
+    kind = creature.kind_of(words)
+    if kind and len(own.legs) != (2 if creature.BIRDS.search(kind) else 4):
+        raise Refused(f"the model in {model.path.name} should be a {kind}, but {len(own.legs)} feet were found that touch the ground. All feet have to stand on it in one of its clips or in the pose of the file, and nothing else may be in the file")
     told = {"matched": [], "guessed": [], "missing": []}
     had = [m.label for m in own.clips if m.role not in but]
     lent = []
