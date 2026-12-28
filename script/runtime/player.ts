@@ -286,7 +286,7 @@ export class Player extends Bot {
         for (let turning = true; turning;) { turning = !this.turnTo(to, 0); this.tick() }
         if (this.w.s.player.target && k % 4 === 3) this.tick({ use: true })
         const leg: V3 = [...this.w.s.player.at]
-        for (let t = 0; t < 70 && far < FREE; t++) { this.tick({ ahead: 1, run: k % 2 === 1, jump: t === 20 }); far = Math.max(far, flat(this.w.s.player.at, from), flat(this.w.s.player.at, leg)) }
+        for (let t = 0; t < 70 && far < FREE; t++) { this.tick({ ahead: 1, run: k % 2 === 1, sneak: false, jump: t === 20 }); far = Math.max(far, flat(this.w.s.player.at, from), flat(this.w.s.player.at, leg)) }
       }
     })
     this.anchor = [...this.w.s.player.at]
