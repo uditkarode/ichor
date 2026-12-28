@@ -131,16 +131,18 @@ float3 path_light(FRAME, Pixel x, float3 v, Brdf m, Reservoir r, OUT(Leg) leg) {
     if (below && m.back == 0.0f) return float3(0.0f);
     float w = 1.0f;
     float3 f;
+    if ((r.flags & PATH_SKY) == 0u && ((r.flags & PATH_LIGHT) != 0u || r.light_pdf > 0.0f)) w = beam_share(packed_beam(r.n), -dot(unpack_direction(r.n), leg.dir));
+    if (!(w > 0.0f)) return float3(0.0f);
     if ((r.flags & PATH_LIGHT) != 0u) {
         f = brdf_eval(m, v, leg.dir, leg.pdf);
         float a = float(light_tries(F)) * r.light_pdf / leg.g;
-        w = a / (a + leg.pdf);
+        w *= a / (a + leg.pdf);
     } else {
         float all;
         f = brdf_eval_layer(m, v, leg.dir, (r.flags & PATH_SPECULAR) != 0u, leg.pdf);
         if (r.light_pdf > 0.0f) {
             brdf_eval(m, v, leg.dir, all);
-            w = all / (all + float(light_tries(F)) * r.light_pdf / leg.g);
+            w *= all / (all + float(light_tries(F)) * r.light_pdf / leg.g);
         }
     }
     return f * unpack_light(r.light) * w;

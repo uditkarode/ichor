@@ -73,7 +73,7 @@ test "a prize that shows when its box is opened, behind a locked door, is not lo
 test "a key that a chute swallows loses the goal" {
     provide { std.sys.Host, ichor.script.Js } {
         let chute = "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.6, 0.9, 0.4] }, on: { use({ by }) { for (const i of by.items) { by.drop(i); i.remove() } } } })\n"
-        let answer = played([("kinds/chute.ts", chute), ("places/home.ts", HOME.replace("chest: put(", "chute: put(\"chute\", { in: \"hall\", against: \"west\" }),\n    chest: put("))], Crew { runs: .Some(24) })?
+        let answer = played([("kinds/chute.ts", chute), ("places/home.ts", HOME.replace("chest: put(", "chute: put(\"chute\", { in: \"hall\", against: \"west\" }),\n    chest: put("))], Crew { runs: .Some(60) })?
         assert answer.contains("\"what\":\"lost goal\",\"why\":\"the goal can't be reached any more: key is gone\"") && answer.contains("ichor do replay bots seed=")
     }
 }

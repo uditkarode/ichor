@@ -166,6 +166,9 @@ struct LampChanges { uint count, pad0, pad1, pad2; LampChange of[CHANGES_MOST]; 
 // A sign of small lamps. Every eight seconds its pattern runs once across it, in steps.
 #define MATERIAL_RUNS 262144u
 #define SIGN_STEPS 8.0f
+// How wide the beam of a lamp is that shines one way: a number from 1 to 15 in these bits, or 0 for one that shines all around.
+#define BEAM_SHIFT 20u
+#define MATERIAL_BEAM (15u << BEAM_SHIFT)
 // Stone, plaster and cloth. Set for surfaces, from what the material and its textures say.
 #define SURFACE_MATTE 0x80000000u
 
