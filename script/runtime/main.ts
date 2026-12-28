@@ -18,7 +18,7 @@ import { places, told } from "./trace.js"
 import type { Told } from "./trace.js"
 import { resting } from "./people.js"
 import { freshPose, inWords, World } from "./world.js"
-import type { Input, WorldState } from "./world.js"
+import type { Input, Arrival, WorldState } from "./world.js"
 import { Screens } from "./screens.js"
 import type { Handling } from "./screens.js"
 import { knownPlaces, levelOf } from "./level.js"
@@ -31,6 +31,8 @@ let laid: Laid | null = null
 let filling: Filling | null = null
 let world: World | null = null
 let screens: Screens | null = null
+/** What the player brought to the place that is open. */
+let arrival: Arrival | null = null
 /** Whether the mouse was free in the last frame. */
 let free = false
 let loadProblems: Told[] = []
@@ -44,6 +46,8 @@ let bots: Bots | null = null
 /** Seconds that they explore for when nobody says. */
 const EXPLORES = 60
 const laidOut = new Set<string>()
+/** Where a thing is while someone carries it. */
+const BELOW: [number, number, number] = [0, -60, 0]
 const tenth = (x: number): number => Math.round(x * 10) / 10
 
 const game = (): Loaded => { if (!loaded) throw new Refusal("no game is loaded"); return loaded }
@@ -121,6 +125,13 @@ const calls: Record<string, (text: string) => unknown> = {
   /** The scene that a place stands on. */
   engine_base(name: string): Base { return (laid = levelOf(game().files, name)).base },
 
+  /** Takes over what comes along from a saved state: to the place that it goes on to, or to the same one after a change of the files. */
+  engine_bring(text: string) {
+    const was = revived(JSON.parse(text) as WorldState)
+    arrival = was.next && was.next.place !== was.place ? { shared: was.shared, items: was.things.filter(t => t.holder === "player"), at: was.next.at ?? null } : was.arrival
+    return undefined
+  },
+
   /** Works out where all things are, with questions about the scene. */
   engine_fill(name: string) {
     const { files, library } = game()
@@ -130,9 +141,16 @@ const calls: Record<string, (text: string) => unknown> = {
     const things: Filling["things"] = []
     const people: Filling["people"] = []
     const models = new Set<string>()
+    for (const t of arrival?.items ?? []) {
+      const kind = files.kinds.get(t.kind)
+      if (!kind) continue
+      models.add(t.model)
+      things.push({ name: t.name, kind: t.kind, model: t.model, body: kind.body ?? "still", weight: kind.weight ?? null, at: BELOW, turn: [0, 0, 0, 1], shown: true })
+    }
     for (const [n, p] of Object.entries(def.things)) {
       const at = placed.get(n)
-      if (!at) continue
+      // The player has it already.
+      if (!at || things.some(t => t.name === n)) continue
       const kind = files.kinds.get(p.put)
       if (!kind) { people.push({ name: n, kind: p.put, figure: files.characters.get(p.put)!.figure, at: at.at, heading: at.heading }); continue }
       const model = modelName(p.put, kind.model)
@@ -198,10 +216,11 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** Plays a test, and begins the place again to show it with `engine_next`. Returns how it went. */
   engine_replay(text: string) {
-    const { name, seed, seconds } = JSON.parse(text) as { name: string; seed: number; seconds?: number }
+    const { name, seed, seconds, place } = JSON.parse(text) as { name: string; seed: number; seconds?: number; place?: string }
     const { files } = game()
     const def = files.tests.get(name)
     if (!def && name === "bots") {
+      if (place !== undefined && place !== laid!.name) throw new Refusal(`the bots played in the place ${place}, and ${laid!.name} is open`, { example: `ichor play place=${place}` })
       const p = botsHere(seconds ?? EXPLORES).run(seed)
       replay = { inputs: p.inputs, next: 0 }
       world = begin(seed, null)
@@ -385,26 +404,33 @@ function fresh(seed: number): WorldState {
   const { files } = game()
   const f = filling!
   const def: PlaceDef = files.places.get(laid!.name)!
+  const brought = new Map((arrival?.items ?? []).filter(i => f.things.some(t => t.name === i.name)).map(i => [i.name, i]))
   const copy = (d: Record<string, Data> | undefined): Record<string, Data> => cloned(d ?? {})
   const person = (name: string, kind: string, at: [number, number, number], heading: number, state: Record<string, Data>, route: string[], wait: number): WorldState["people"][number] => ({
     name, kind, state, at: [...at], heading, speed: 0, items: [], task: resting(0), route: { spots: route, wait }, notice: 0, sees: {}, saying: null, doing: 0, looks: null, stride: 0,
   })
-  const start = laid!.start
+  const came = arrival?.at ? laid!.map.at(arrival.at) : null
+  const start = { at: came ?? laid!.start.at, heading: laid!.start.heading }
   const s: WorldState = {
-    place: laid!.name, time: 0, tick: 0, dt: 1 / 60, dice: seed | 0, stage: "play", ending: "", shared: copy(files.game.state),
+    place: laid!.name, time: 0, tick: 0, dt: 1 / 60, dice: seed | 0, stage: "play", ending: "", shared: { ...copy(files.game.state), ...copy(arrival?.shared) },
     things: f.things.map(t => ({
-      name: t.name, kind: t.kind, state: { ...copy(files.kinds.get(t.kind)!.state), ...copy(def.things[t.name]!.where["state"]) }, home: { at: [...t.at], turn: [...t.turn] },
-      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: null, model: t.model, copies: {},
+      name: t.name, kind: t.kind, state: { ...copy(files.kinds.get(t.kind)!.state), ...copy(brought.get(t.name)?.state ?? def.things[t.name]!.where["state"]) }, home: { at: [...t.at], turn: [...t.turn] },
+      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: brought.has(t.name) ? "player" : null, model: t.model, copies: {},
     })),
     people: f.people.map(p => {
       const where = def.things[p.name]!.where
       return person(p.name, p.kind, p.at, p.heading, { ...copy(files.characters.get(p.kind)!.state), ...copy(where["state"]) }, (where["patrol"] as string[] | undefined) ?? [], (where["wait"] as number | undefined) ?? 2)
     }),
-    player: { ...person("player", "player", start.at, start.heading, {}, [], 0), pitch: 0, velocity: [0, 0, 0], grounded: true, sneaks: false, runs: false, height: 1.64, lit: 1, target: null, hint: null },
-    timers: [], touching: [], inside: {}, screens: { focus: null, scroll: {}, paused: false }, next: null,
+    player: { ...person("player", "player", start.at, start.heading, {}, [], 0), items: [...brought.keys()], pitch: 0, velocity: [0, 0, 0], grounded: true, sneaks: false, runs: false, height: 1.64, lit: 1, target: null, hint: null },
+    timers: [], touching: [], inside: {}, screens: { focus: null, scroll: {}, paused: false }, next: null, arrival,
   }
   host.reset()
-  f.things.forEach((t, i) => { host.body(i, t.body === "still" ? 1 : t.body === "loose" ? 2 : 3); host.put(i, t.at, t.turn); host.model(i, t.model) })
+  f.things.forEach((t, i) => {
+    host.put(i, t.at, t.turn)
+    host.model(i, t.model)
+    host.body(i, brought.has(t.name) ? 0 : t.body === "still" ? 1 : t.body === "loose" ? 2 : 3)
+    if (brought.has(t.name)) host.hold(i, 1)
+  })
   host.stand(s.player.at)
   if (def.look) host.look(typeof def.look === "string" ? { from: def.look } : def.look)
   return s

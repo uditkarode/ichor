@@ -88,6 +88,8 @@ export class Bots {
 
   // --- Ways to the goal
 
+  /** Whether the game is won, or went on from a place that has no goal of its own. */
+  private reached(w: World): boolean { return w.s.stage === "won" || (!this.def.goal && w.s.next !== null) }
   /** Finds ways to the goal: the tests that get there, or else what a bot does that gets there. */
   prepare(): void {
     for (const [name, def] of this.files.tests) {
@@ -96,7 +98,7 @@ export class Bots {
       const bot = new Noting(w, this.files, def, new Screens(this.files))
       try { def.play({ bot, world: w.face, player: w.playerFace, expect() {} }) } catch { /* `try` tells about it. */ }
       this.note(w)
-      if (w.s.stage === "won") this.ways.push({ name: `the test ${name}`, def, ticks: bot.ticks, needs: bot.needs, end: state(w) })
+      if (this.reached(w)) this.ways.push({ name: `the test ${name}`, def, ticks: bot.ticks, needs: bot.needs, end: state(w) })
     }
     for (let seed = 1; seed <= TRIES && !this.ways.length; seed++) this.find(seed)
   }
@@ -106,12 +108,12 @@ export class Bots {
   private find(seed: number): void {
     const p = this.player(seed, "strong", [])
     p.play(this.seconds * 2 * SECOND, () => p.explore(this.seconds * 2, 0))
-    if (p.w.s.stage !== "won") return
+    if (!this.reached(p.w)) return
     let steps = p.steps
     const wins = (some: Player["steps"], most: number): Player | null => {
       const q = this.player(1, "strong", [])
       q.play(most, () => q.follow({ place: this.place, play: ({ bot }) => { for (const s of some) s(bot) } }))
-      return q.w.s.stage === "won" ? q : null
+      return this.reached(q.w) ? q : null
     }
     let best = wins(steps, p.ticks * 2)
     if (!best) return
@@ -129,8 +131,7 @@ export class Bots {
   /** One run. All of it follows from the seed. Returns who played. */
   run(seed: number): Player {
     const { p, sort, way, turned } = this.go(seed, 0)
-    const { w } = p
-    const troubles = [...p.troubles]
+    const { w, troubles } = p
     const { stage, ending } = w.s
     const stuck = troubles.some(t => t.what === "stuck")
     if (way && stage === "play" && !w.s.next && !stuck && !troubles.some(t => t.what === "error" && !t.why)) {
@@ -138,11 +139,11 @@ export class Bots {
       if (lost.sure || !this.isLuck(seed)) troubles.push(lost.trouble)
     }
     this.now = p
-    if (stage !== "play") { p.epilogue(); troubles.push(...p.troubles.filter(t => !troubles.includes(t))) }
+    if (stage !== "play") p.epilogue()
     this.note(w, p)
     this.ran.push({
       seed, sort, ending, ticks: p.ticks, quiet: quiet(p),
-      end: stage === "won" || stage === "lost" ? stage : w.s.next ? "left" : stuck ? "stuck" : "time",
+      end: this.reached(w) ? "won" : stage === "lost" ? "lost" : w.s.next ? "left" : stuck ? "stuck" : "time",
       troubles: troubles.map(t => ({ ...t, told: t.error === undefined ? null : told(t.error) })),
     })
     return p
@@ -173,7 +174,7 @@ export class Bots {
   }
   private close(p: Player): void { if (!p.isOver) p.checkShut() }
   /** Whether someone else gets to the goal from the same moment on. */
-  private isLuck(seed: number): boolean { return [1, 2].some(k => this.go(seed, k).p.w.s.stage === "won") }
+  private isLuck(seed: number): boolean { return [1, 2].some(k => this.reached(this.go(seed, k).p.w)) }
 
   /** Why the goal is not reached any more. It is sure when something that the way needs is out of reach. */
   private why(p: Player, way: Way, turned: number): { sure: boolean; trouble: Trouble } {
@@ -224,7 +225,7 @@ export class Bots {
     const findings: object[] = [...all.values()].sort((a, b) => order.indexOf(a.t.what) - order.indexOf(b.t.what) || b.runs - a.runs).map(({ t, seed, runs, spots }) => ({
       what: t.what === "lost" ? "lost goal" : t.what, why: t.told ? `${t.why ? `${t.why}: ` : ""}${t.told.why}` : t.why, ...(t.told?.at ? { at: t.told.at } : {}), ...(t.told?.valid ? { valid: t.told.valid } : {}), ...(t.told?.example ? { example: t.told.example } : {}),
       where: spot(t.at), ...(t.what === "fell" && spots.length > 1 ? { also: spots.filter(s => distance(s, t.at) > APART).slice(0, 3).map(spot) } : {}), runs, seed, second: rounded(t.tick * TICK),
-      replay: `ichor do replay bots seed=${seed} at=${rounded(t.tick * TICK + 1)}${this.seconds === 60 ? "" : ` seconds=${this.seconds}`}`,
+      replay: `ichor do replay bots${this.files.places.size > 1 ? ` place=${this.place}` : ""} seed=${seed} at=${rounded(t.tick * TICK + 1)}${this.seconds === 60 ? "" : ` seconds=${this.seconds}`}`,
     }))
     const won = ran.filter(r => r.end === "won")
     const lost = ran.filter(r => r.end === "lost")

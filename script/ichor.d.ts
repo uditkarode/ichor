@@ -349,8 +349,8 @@ declare module "ichor" {
     light(at: Vec3): number
     win(text?: string): void
     lose(text?: string): void
-    /** Goes to another place. The player keeps what they carry. */
-    goTo(place: PlaceName): void
+    /** Goes to another place, at its start or at a spot in it. The player keeps what they carry, and `state` goes on. A place begins anew each time, so what has to last goes into `state`. */
+    goTo(place: PlaceName, how?: { readonly at?: Spot }): void
     restart(): void
     /** Another time of day or weather, or parts of one. */
     look(look: LookName | Look): void
@@ -479,6 +479,7 @@ declare module "ichor" {
     size: Vec3
     /** A glTF file in assets/. It is scaled to `size`. */
     file?: string
+    /** Room that they leave free, as in a shelf, is free for rays, hands and other things. What sticks out of `size` is only seen. */
     parts?: readonly Part[]
     /** Where `turn` of a pose turns it: the middle by default, or its left or right edge as seen from the front. */
     hinge?: "middle" | "left" | "right"

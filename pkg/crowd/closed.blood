@@ -49,10 +49,22 @@ priv fn Ground.below(g: Ground, at: math.Vec3, half: math.Vec3, turn: math.Quat,
 }
 
 /// Closes the cells below a turned box, and opens those that `b` closed before. `at` is the middle of the box.
-pub fn Ground.block(mut g: Ground, mut b: Closed, at: math.Vec3, half: math.Vec3, turn: math.Quat) {
-    let cells = g.below(at, half, turn, false)
-    let beside = g.below(at, half, turn, true)
-    g.swap(mut b, move cells, move beside)
+pub fn Ground.block(mut g: Ground, mut b: Closed, at: math.Vec3, half: math.Vec3, turn: math.Quat) { g.block_all(mut b, [(at, half)], turn) }
+
+/// The same for all boxes of a thing, each with its middle and half its size.
+pub fn Ground.block_all(mut g: Ground, mut b: Closed, boxes: [(math.Vec3, math.Vec3)], turn: math.Quat) {
+    let (cells, beside): (Set<u32>, Set<u32>) = (Set.new(), Set.new())
+    for x in boxes {
+        for c in g.below(x.0, x.1, turn, false) { cells.insert(c) }
+        for c in g.below(x.0, x.1, turn, true) { beside.insert(c) }
+    }
+    g.swap(mut b, sorted(cells), sorted(beside))
+}
+
+priv fn sorted(all: Set<u32>) -> Vec<u32> {
+    let out: Vec<u32> = [c for c in all.items_view()]
+    out.sort()
+    out
 }
 
 /// Opens what a thing closed.
