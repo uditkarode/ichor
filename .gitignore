@@ -7,5 +7,6 @@
 .DS_Store
 /.claude
 /assets/honore
+/assets/materials
 __pycache__
 /assets/scans
