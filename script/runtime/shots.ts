@@ -337,7 +337,8 @@ function fire(w: World, p: PersonState, how: Shot): NonNullable<ReturnType<typeo
   p.aim = { who: null, to: null, begun: w.s.time, ...p.aim, shot: w.s.time, kick }
   if (p === w.s.player) w.s.player.recoil += kick * 1.1 * RADIANS
   if ((how.flash ?? true) && w.spares.things[FLASH]) {
-    const turn = times(now.turn, [0, 0, Math.sin(w.random() * 3), Math.cos(w.random() * 3)])
+    const roll = w.random() * Math.PI
+    const turn = times(now.turn, [0, 0, Math.sin(roll), Math.cos(roll)])
     try { spawn(w, FLASH, { at: sub(now.muzzle, turned(turn, [0, 0.08, 0.13])), seconds: 0.045, turn }) } catch (e) { if (!(e instanceof Refusal)) throw e }
   }
   return now

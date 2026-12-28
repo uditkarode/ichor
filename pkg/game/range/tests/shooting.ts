@@ -1,4 +1,5 @@
 import { test } from "ichor"
+import type { Body } from "ichor"
 
 export default test({
   place: "yard",
@@ -24,6 +25,10 @@ export default test({
     bot.lookAt(post)
     bot.wait(0.2)
     const hit = player.shoot()
+    const flash = world.all("muzzle_flash" as never)[0] as unknown as Body
+    expect(flash.distance(player.at) < 1.9 && flash.distance([player.at[0], player.at[1] + 1.5, player.at[2]]) < 0.95, `the light is at the muzzle: ${flash.at}`)
+    bot.wait(0.1)
+    expect(flash.removed, "and is gone at once")
     expect(hit?.what === post && hit.meters > 10, `a shot goes where the player looks: ${hit?.what?.name}`)
 
     const guard = world.spawn("guard", { at: [4, 0, 4], name: "gunner", facing: "north" })
