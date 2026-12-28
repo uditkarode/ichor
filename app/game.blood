@@ -39,9 +39,9 @@ const FIGURES: [str; 2] = ["assets/people", "assets/honore/people"]
 const OWN_FIGURES: str = "assets/figures"
 
 /// What the commands about games take.
-const GAME_OPTIONS: [str; 7] = ["game", "place", "test", "seed", "engine", "replay", "mark"]
+const GAME_OPTIONS: [str; 9] = ["game", "place", "test", "seed", "engine", "runs", "seconds", "replay", "mark"]
 /// The commands about games.
-const GAME_COMMANDS: [str; 7] = ["new", "add", "brief", "help", "try", "run", "done"]
+const GAME_COMMANDS: [str; 8] = ["new", "add", "brief", "help", "try", "bots", "run", "done"]
 
 priv fn is_option(a: str) -> bool { GAME_OPTIONS.any(|o| a.starts_with("$o=")) }
 
@@ -54,7 +54,7 @@ priv fn whole(x: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { st
 fn about_game(command: str, args: [str]) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError, ichor.motion.MotionError } {
     if command == "add" { return add_to_game(option(args, "engine") ?? ".", args)? }
     let rest = rest_of(args)
-    if rest != "" && (command == "try" || command == "brief") { fail Refused { why: "\"$rest\" is no option here. There are ${std.text.join([o.clone() for o in GAME_OPTIONS], ", ")}, each with a = behind it", example: "ichor $command game=games/cafe_night" } }
+    if rest != "" && (command == "try" || command == "bots" || command == "brief") { fail Refused { why: "\"$rest\" is no option here. There are ${std.text.join([o.clone() for o in GAME_OPTIONS], ", ")}, each with a = behind it", example: "ichor $command game=games/cafe_night" } }
     let aim = ichor.game.Aim { place: option(args, "place"), tests: option(args, "test"), seed: std.num.parse_u64(option(args, "seed") ?? "1") ?? 1, mark: whole_number(args, "mark", 1000000)? }
     let engine = whole(option(args, "engine") ?? ".")?
     let folders = ichor.game.Folders { engine: engine.clone(), game: whole(option(args, "game") ?? ".")? }
@@ -75,6 +75,7 @@ fn about_game(command: str, args: [str]) -> str needs { ichor.script.Js, std.sys
                 if aim.place is .None && aim.tests is .None { std.sys.Fs.write(folders.out("try.json"), std.bytes.of_str(answer))? }
                 answer
             }
+            "bots" => ichor.game.play_alone(folders, library, aim.place, ichor.game.Crew { runs: whole_number(args, "runs", 1000)?, seconds: whole_number(args, "seconds", 3600)? ?? 60, seed: aim.seed })?
             "done" => {
                 if rest == "" { fail Refused { why: "done needs a sentence about what works now", example: "ichor done 'The guard hears a glass that breaks' game=$engine/games/cafe_night" } }
                 let answer = ichor.game.attempt(folders, library, aim)?

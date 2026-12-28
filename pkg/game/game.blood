@@ -233,8 +233,11 @@ pub fn Game.tell(mut g: Game, function: str, text: str, library: str) -> str nee
 }
 
 /// Calls one of the functions of script/runtime/main.ts, with the world of a place to answer what it asks.
-pub fn Game.call(mut g: Game, mut st: Stage, mut m: ichor.motion.Motion, function: str, text: str) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } {
-    let e = g.script.call(function, text, PATIENT)
+pub fn Game.call(mut g: Game, mut st: Stage, mut m: ichor.motion.Motion, function: str, text: str) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } { g.call_within(mut st, mut m, function, text, PATIENT)? }
+
+/// The same for a call that counts as endless sooner or later than others.
+fn Game.call_within(mut g: Game, mut st: Stage, mut m: ichor.motion.Motion, function: str, text: str, patience: i64) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } {
+    let e = g.script.call(function, text, patience)
     loop {
         match e {
             .Done { text } => return text.clone()

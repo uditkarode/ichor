@@ -19,6 +19,12 @@ pub fn Game.place_named(g: Game, name: Option<str>) -> str fails { Wrong } {
     place
 }
 
+/// The names of all places.
+fn Game.places(g: Game) -> Vec<str> fails { Wrong } {
+    let about: About = decode(g.about, "what the game has")?
+    [p.clone() for p in about.places]
+}
+
 /// Begins a place with the scene that it stands on. Returns that, and how the scripts told it.
 pub fn Game.lay(mut g: Game, place: str, library: str) -> (Base, str) needs { ichor.script.Js, std.sys.Fs } fails { Wrong } {
     let text = g.tell("engine_base", place, library)?

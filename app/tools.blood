@@ -30,11 +30,12 @@ const WELCOME_GAME: str = """
 const WITH_GAME: [str; 17] = ["game", "press", "click", "screens", "replay", "mark", "shot", "photo", "listen", "step", "wait", "look", "go", "walk", "set", "list", "state"]
 
 /// The commands about games as tools: the command, what it is for, what it takes and whether it needs that.
-const GAME_TOOLS: [(str, str, str, str, str); 7] = [
+const GAME_TOOLS: [(str, str, str, str, str); 8] = [
     ("brief", "brief", "The game on one screen: places, kinds, characters, tests, how the last try went, and what is done", "", "")
     ("help", "help", "What the language of games has for a word, with an example", "word", "such as kind, sound or patrol. models and materials list all that there are, with sizes, and models lamp those that fit a word")
     ("make", "make", "Finds a model or a material by a few words, in the game, in the library and among free ones that it fetches, and makes it usable by a name. Where nothing fits it writes a box of that size with a label", "description", "such as: old leather armchair, or: mossy stone floor. Several names of models with commas between show them side by side")
     ("try", "try", "Checks how all files are written, their types, whether everything fits where it goes, and plays the tests. Answers what is wrong, where, and what would be right", "", "")
+    ("bots", "bots", "Lets players play a place by themselves over many seeds, in some seconds. Answers where a player gets stuck, falls out of the world, meets a rule that fails or can't reach the goal any more, what nobody ever got to, and how the game feels beside known games. Each finding has the replay that shows it", "", "")
     ("run_code", "run", "Runs a piece of TypeScript at the first moment of a place and answers what it returns. It can use world, player, bot and level", "code", "such as: return world.thing(\"door\").at")
     ("add_character", "add", "Makes a figure for the game out of a model of a person, with or without bones, that all clips fit. Answers what was guessed, and where a picture of it in poses is", "from", "a file, folder or zip with glTF, GLB, VRM, FBX, OBJ or USD")
     ("done", "done", "Tries the whole game, and writes the sentence into its journal when nothing fails", "sentence", "what works now, in a sentence")
@@ -96,10 +97,15 @@ priv fn game_tools() -> Vec<mcp.Tool> fails { mcp.Error } {
     for t in GAME_TOOLS {
         let c = Command { name: t.0.clone(), what: t.2.clone(), args: [], example: "" }
         if t.3 != "" { c.plain = .Some(Arg { name: t.3.clone(), kind: .Text, what: t.4.clone(), needed: true }) }
-        if t.0 == "try" || t.0 == "run_code" { c.args.push(Arg { name: "place", kind: .Text, what: "only this place" }) }
+        if t.0 == "try" || t.0 == "bots" || t.0 == "run_code" { c.args.push(Arg { name: "place", kind: .Text, what: "only this place" }) }
         if t.0 == "run_code" || t.0 == "done" { c.args.push(Arg { name: "mark", kind: .Number, what: if t.0 == "done" { "a mark of the human that this sorts out, to take it off the list" } else { "the moment that the human marked, as brief tells it, in place of the first one" } }) }
         if t.0 == "try" { c.args.push(Arg { name: "test", kind: .Text, what: "only tests with this in their name" }) }
         if t.0 == "make" { for a in MAKE_ARGS { c.args.push(Arg { name: a.0.clone(), kind: .Text, what: a.1.clone() }) } }
+        if t.0 == "bots" {
+            c.args.push(Arg { name: "runs", kind: .Number, what: "how many players, about half an hour of play together when left out" })
+            c.args.push(Arg { name: "seconds", kind: .Number, what: "how long each of them explores, 60 by default" })
+            c.args.push(Arg { name: "seed", kind: .Number, what: "the first seed, 1 by default" })
+        }
         if t.1 == "add" {
             c.args.push(Arg { name: "name", kind: .Text, what: "what characters call it" })
             c.args.push(Arg { name: "height", kind: .Number, what: "in meters" })
@@ -142,6 +148,7 @@ priv fn Display.call_game(d: Display, name: str, arguments: str) -> mcp.Tool.Res
             if t.0 != name { continue }
             command = t.1.clone()
             for field in ["place", "test", "name", "moves"] { if v.get_view(field) is .Some(x) { if x.as_str() is .Some(text) { args.push("$field=$text") } } }
+            for field in ["runs", "seconds", "seed"] { if v.get_view(field) is .Some(x) { if x.as_f64() is .Some(n) { args.push("$field=${n.to_u64()}") } } }
             if v.get_view("height") is .Some(x) { if x.as_f64() is .Some(meters) { args.push("height=$meters") } }
             if v.get_view("mark") is .Some(x) { if x.as_u64() is .Some(n) { args.push("mark=$n") } }
             if t.3 != "" { if v.get_view(t.3) is .Some(x) { args.push("${if command == "add" { "from=" } else { "" }}${x.as_str() ?? ""}") } }
