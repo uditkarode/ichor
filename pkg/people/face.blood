@@ -139,6 +139,7 @@ priv const PULLS: [(str, u64, f32, f32, f32); 38] = [
 /// Radians that the jaw turns to open the mouth.
 priv const JAW: f32 = 0.13
 
+/// The number of a bone, or 0, which is the root, when there is no bone of that name.
 fn place_of(s: ichor.scene.Skeleton, name: str) -> u64 {
     for i in 0..s.names.len() { if s.names[i] == name { return i } }
     0
@@ -146,6 +147,7 @@ fn place_of(s: ichor.scene.Skeleton, name: str) -> u64 {
 
 pub fn Face.new(s: ichor.scene.Skeleton) -> Face {
     let head = place_of(s, "Head").to_u32()
+    let much = 0.001 * (if s.fit is .Some(x) { x.face } else { 1.0 })
     let f = Face { pulls: [], bones: [], of_clip: [], jaw: place_of(s, "MJaw"), eyes: [place_of(s, "LEye"), place_of(s, "REye")] }
     let inside: Vec<bool> = std.Vec.filled(s.names.len(), false)
     for i in 0..s.names.len() {
@@ -157,7 +159,7 @@ pub fn Face.new(s: ichor.scene.Skeleton) -> Face {
         }
     }
     for p in PULLS {
-        let by = math.Vec3.new(p.2 * 0.001, p.3 * 0.001, p.4 * 0.001)
+        let by = math.Vec3.new(p.2 * much, p.3 * much, p.4 * much)
         for i in f.bones {
             let name = s.names[i]
             if name == p.0 || name == "L${p.0}" { f.pulls.push(Pull { bone: i, control: p.1, by }) } else if name == "R${p.0}" { f.pulls.push(Pull { bone: i, control: p.1, by: math.Vec3.new(by.x, by.y, -by.z) }) }
@@ -180,7 +182,7 @@ pub fn Face.calm(f: Face, rest: [ichor.scene.Pose], first: [ichor.scene.Pose], m
 /// Moves the bones by how strong each control is.
 pub fn Face.pull(f: Face, strengths: [f32], mut poses: Vec<ichor.scene.Pose>) {
     for p in f.pulls { poses[p.bone].at = poses[p.bone].at.add(p.by.scale(strengths[p.control])) }
-    poses[f.jaw].turn = poses[f.jaw].turn.mul(math.Quat.from_rotation_z(JAW * strengths[OPEN]))
+    if f.jaw != 0 { poses[f.jaw].turn = poses[f.jaw].turn.mul(math.Quat.from_rotation_z(JAW * strengths[OPEN])) }
 }
 
 /// Shuts the eyes as far as `part` says, whatever they did before.
