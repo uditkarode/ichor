@@ -51,6 +51,26 @@ export default kind({
   },
 })`
 
+const TORCH = `// kinds/torch.ts. The flashlight of the library shines straight ahead of whoever holds it.
+export default kind({
+  model: "flashlight",
+  body: "loose",
+  carry: true,
+  state: { on: true },
+  pose: ({ self }) => ({ lit: self.on }),
+})
+// In game.ts: keys: { torch: "f" }. In places/NAME.ts, with a thing torch: put("torch", { at: "hall.south" }):
+  look: { from: "night", adapts: 0 },
+  on: {
+    start({ player }) { player.give("torch") },
+    press({ world, key }) { if (key === "torch") { const t = world.thing("torch"); t.on = !t.on } },
+  },`
+
+const FLOORS = `areas: {
+  hall: room("6x5 m", { height: 3 }),
+  // Another place for the floor above, with a door or stairs that lead there: world.goTo("upstairs", { at: "landing.door" })
+}`
+
 /** The spots that every area has. */
 const EVERY = ["middle", "north", "east", "south", "west"]
 
@@ -71,9 +91,21 @@ export function topic(word: string, library: Library, scenes: Readonly<Record<st
   if (/^sounds?$/.test(w)) return {
     ok: true,
     about: "The names for self.sound(NAME), world.sound(NAME, at) and `sound.name` in a hear rule. The engine makes the sounds of feet, and of loose things that strike something.",
+    steps: `Feet are heard up to ${far(SOUNDS["steps"]!)} m away from someone who walks, ${far(SOUNDS["steps"]!, -9.5)} m from someone who runs, and hardly at all from someone who sneaks. A character with hearing: 2 hears everything from twice as far. In a \`hear\` rule they are sound.name === "steps" with sound.by.`,
     sounds: Object.fromEntries(Object.entries(SOUNDS).map(([n, level]) => [n, `${(LASTS[n] ?? 0) / 10} s, characters hear it up to ${far(level)} m away, or ${far(level, 25)} m through a wall`])),
     how: "loud: 2 doubles the distance and loud: 0.5 halves it. only_player: true is for what only the player hears, such as a heartbeat. For a sound that goes on, make it again with `after`.",
     example: 'self.sound("glass", { loud: 0.5 })',
+  }
+  if (/^(beams?|flash_?lights?|torch(es)?|spot_?lights?|head_?lights?|search_?lights?|cones?)$/.test(w)) return {
+    ok: true,
+    about: "A part of a model whose material has `glow` and `beam` shines one way, in a cone so many degrees wide: 25 for a flashlight, 40 for a headlight, 60 for a lamp over a stage. The flat side of the part looks where the light goes, so a cylinder shines along its height and a box along its thin side. The library's flashlight has one.",
+    a_flashlight: "In someone's hand it points where they look:", example: TORCH,
+    a_part: 'model({ size: [0.2, 0.2, 0.12], parts: [{ cylinder: [0.09, 0.01], at: [0, 0.1, -0.055], turn: [0, 90, 0], material: { color: "#fff1d6", glow: 200000, beam: 40 } }] })',
+    dark: "`adapts: 0` in the look of the place keeps the camera from getting used to the dark, so that what the beam does not reach stays dark.",
+  }
+  if (/^(stairs?|steps_up|floors|storeys?|stories|upstairs|downstairs|cellars?|attics?)$/.test(w)) return {
+    ok: true,
+    about: "All rooms of a place are on one floor. Each floor of a house is a place of its own, and a door or stairs take the player there with world.goTo. What they carry and world.state come along.", example: FLOORS,
   }
   if (/^(effects?|particles?|sparks?|embers?|splinters?|chips?|shards?|drops?|dust|smoke|steam|fires?|flames?)$/.test(w)) return effectsHelp()
   if (/^figures?$/.test(w)) return {
@@ -87,7 +119,8 @@ export function topic(word: string, library: Library, scenes: Readonly<Record<st
     about: "Each room has a lamp of its own in its ceiling, and `light` in room(...) is how bright that makes the floor in lux, 0 for none. Things give light too when their model has a material with `glow`: lamps of the library do. With `lit: false` in its pose a thing gives none.",
     a_lamp_with_a_switch: "Give the room light: 0, put a lamp into it, and let its state tell `lit`:", example: LAMP,
     dark: "Characters see little in the dark. player.lit is the light on the player from 0 to 1, and world.light(at) tells lux at a point. A lamp that someone carries counts too.",
-    outside: 'look: "night" in a place sets the sky, and `ichor help Look` has its parts.',
+    outside: 'look: "night" in a place sets the sky, and `ichor help Look` has its parts. `adapts` there says how far the camera gets used to the dark.',
+    one_way: "`ichor help beam` tells about flashlights and other lamps that shine one way.",
   }
   return null
 }

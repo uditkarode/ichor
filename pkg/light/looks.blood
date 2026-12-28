@@ -15,13 +15,13 @@ pub fn look_named(name: str) -> Option<Vec<(str, f32)>> {
         "rain" => [("sun.height", -4.5), ("exposure", -0.35), ("sun.heading", 285.0), ("clouds", 1.0), ("wet", 1.0), ("rain", 0.6), ("fog", 0.0008), ("shutter", 0.0167)]
         _ => return .None
     }
-    let common: Vec<(str, f32)> = [("haze", 1.0), ("wind", 9.0), ("wet", 0.0), ("rain", 0.0), ("night", 0.00002), ("moon", 0.93), ("stars", 1.0), ("exposure", 0.0), ("exposure.fixed", 0.0), ("aperture", 4.0), ("shutter", 0.008)]
+    let common: Vec<(str, f32)> = [("haze", 1.0), ("wind", 9.0), ("wet", 0.0), ("rain", 0.0), ("night", 0.00002), ("moon", 0.93), ("stars", 1.0), ("exposure", 0.0), ("exposure.fixed", 0.0), ("adapts", 0.5), ("aperture", 4.0), ("shutter", 0.008)]
     out.append_move(common)
     .Some(out)
 }
 
 /// The parts of a `Look` of a game that are fields by the same name.
-priv const PARTS: [str; 9] = ["clouds", "fog", "rain", "wet", "wind", "exposure", "warmth", "lamps", "haze"]
+priv const PARTS: [str; 10] = ["clouds", "fog", "rain", "wet", "wind", "exposure", "adapts", "warmth", "lamps", "haze"]
 
 /// The changes that a `Look` of a game makes, as JSON of script/ichor.d.ts. Each field is there once.
 pub fn changes_in(look: str) -> Vec<(str, f32)> {

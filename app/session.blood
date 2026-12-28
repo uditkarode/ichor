@@ -102,10 +102,10 @@ pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Moti
 }
 
 /// What `set` and `list` can name.
-const FIELDS: [str; 48] = [
+const FIELDS: [str; 49] = [
     "eye.x", "eye.y", "eye.z", "yaw", "pitch", "roll", "fov",
     "sun.height", "sun.heading", "sun.strength", "haze", "clouds", "wind", "wind.heading", "night", "moon", "moon.height", "moon.heading", "moon.strength", "stars", "lamps", "warmth", "fog", "wet", "rain", "bloom",
-    "exposure", "exposure.fixed", "contrast", "saturation", "local", "balance", "aperture", "focus", "shutter", "sharpness", "vignette", "grain",
+    "exposure", "exposure.fixed", "adapts", "contrast", "saturation", "local", "balance", "aperture", "focus", "shutter", "sharpness", "vignette", "grain",
     "speed", "tune0", "tune1", "tune2", "tune3", "average", "between", "upscale", "budget", "dlss5",
 ]
 
@@ -147,6 +147,7 @@ fn Session.get(s: Session, name: str) -> Option<f32> {
         "bloom" => .Some(l.bloom)
         "exposure" => .Some(l.exposure)
         "exposure.fixed" => .Some(l.fixed_exposure)
+        "adapts" => .Some(l.adapts)
         "contrast" => .Some(l.contrast)
         "saturation" => .Some(l.saturation)
         "local" => .Some(l.local)
@@ -201,6 +202,7 @@ fn Session.put(mut s: Session, name: str, v: f32) {
         "bloom" => { s.r.look.bloom = std.f32.clamp(v, 0.0, 1.0) }
         "exposure" => { s.r.look.exposure = v }
         "exposure.fixed" => { s.r.look.fixed_exposure = std.f32.max(v, 0.0) }
+        "adapts" => { s.r.look.adapts = std.num.clamp(v, 0.0, 1.0) }
         "contrast" => { s.r.look.contrast = v }
         "saturation" => { s.r.look.saturation = v }
         "local" => { s.r.look.local = std.f32.clamp(v, 0.0, 1.0) }

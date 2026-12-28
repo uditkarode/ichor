@@ -7,6 +7,8 @@ import type { V3 } from "./host.js"
 /** How many lines are kept, and within how many seconds the same thing counts once. */
 const MOST = 400
 const SAME = 1
+/** Changes of a number after which only the last one is told. */
+const OFTEN = 4
 
 export class Story {
   private readonly lines: { at: number; what: string; text: string }[] = []
@@ -25,8 +27,14 @@ export class Story {
   /** Whether there is a line about `what` from after some second. */
   has(what: string, after: number): boolean { return this.lines.some(l => l.at > after && l.what === what) }
 
-  /** The last lines, those after some second of the game. */
-  told(most: number, after = -1): string[] { return this.lines.filter(l => l.at > after).slice(-most).map(l => `${l.at.toFixed(1)} ${l.text}`) }
+  /** The last lines, those after some second of the game. A number that changes all the time is told once, as it was at last. */
+  told(most: number, after = -1): string[] {
+    const lines = this.lines.filter(l => l.at > after), numbers = new Map<string, number>()
+    for (const l of lines) if (/ = -?[\d.]+$/.test(l.text)) numbers.set(l.what, (numbers.get(l.what) ?? 0) + 1)
+    const seen = new Set<string>()
+    const kept = lines.reverse().filter(l => { const often = (numbers.get(l.what) ?? 0) > OFTEN, told = often && seen.has(l.what); seen.add(l.what); return !told })
+    return kept.slice(0, most).reverse().map(l => `${l.at.toFixed(1)} ${l.text}`)
+  }
   clear(): void { this.lines.length = 0 }
 }
 
