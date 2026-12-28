@@ -61,7 +61,7 @@ test "a translation that lacks a text tells where, and one of more texts what th
 priv const PLAYS: str = "{\"seed\":1,\"person\":{\"settings\":{\"music\":0.25,\"quality\":\"best\",\"keys\":{\"use\":\"x\"}},\"saves\":SAVES}}"
 
 /// A game that someone plays, up to the end of the call `f`.
-priv struct Run { game: Game, stage: Stage, motion: ichor.motion.Motion }
+struct Run { game: Game, stage: Stage, motion: ichor.motion.Motion }
 
 priv fn run_in(folders: Folders) -> Run needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError } {
     let g = Game.open(folders, LIBRARY, .None)?
@@ -70,13 +70,13 @@ priv fn run_in(folders: Folders) -> Run needs { ichor.script.Js, std.sys.Fs, std
     let Set { stage, motion, .. } = set
     Run { game: move g, stage: move stage, motion: move motion }
 }
-priv fn Run.ask(mut r: Run, what: str, text: str) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } { r.game.call(mut r.stage, mut r.motion, what, text)? }
-priv fn Run.begin(mut r: Run) needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError, std.sys.IoError } {
+fn Run.ask(mut r: Run, what: str, text: str) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } { r.game.call(mut r.stage, mut r.motion, what, text)? }
+fn Run.begin(mut r: Run) needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError, std.sys.IoError } {
     let _ = r.ask("engine_begin", PLAYS.replace("SAVES", std.json.encode(saved_games(r.stage.keeps)?)))?
     let _ = r.ask("engine_paint", "[1280,720]")?
 }
 /// Lets some ticks pass, with keys that go down in the first one. Returns what the last one told.
-priv fn Run.tick(mut r: Run, count: u64, keys: str) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } {
+fn Run.tick(mut r: Run, count: u64, keys: str) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } {
     let told = ""
     for k in 0..count { told = r.ask("engine_tick", "{\"dt\":0.016666666666666666,\"yaw\":0,\"pitch\":0,\"ahead\":0,\"side\":0,\"run\":false,\"sneak\":false,\"jump\":false,\"use\":false,\"throw\":false,\"keys\":[${if k == 0 { keys } else { "" }}],\"mouse\":[0,0],\"click\":false,\"wheel\":0,\"size\":[1280,720]}")? }
     told

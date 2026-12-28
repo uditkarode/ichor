@@ -6,7 +6,9 @@ import { effectsHelp } from "./effects.js"
 import { LOOKS, SEATED } from "./figures.js"
 import { FEATURES } from "./land.js"
 import { GESTURES } from "./moves.js"
+import { machineHelp } from "./machines.js"
 import { FAINT, SOUNDS } from "./sounds.js"
+import type { Recording } from "./recordings.js"
 import { readClips, STANCES } from "./stances.js"
 
 /** Each command in one line, with an example. `game=FOLDER` is the folder that the shell is in when it is left out. */
@@ -22,7 +24,7 @@ export const COMMANDS: Record<string, { about: string; more?: string; example: s
   plan: { about: "Draws a place from above with the names of all areas, things, characters and their ways, and tells the same as text", more: "Names of areas behind it show those alone, larger. place=NAME is for another place than the first one, and out=FILE.png says where the picture goes. Things without room for their name have a number that the text explains.", example: "ichor plan hall kitchen game=games/cafe_night" },
   bots: { about: "Lets many players play by themselves and tells where they got stuck, what failed, and what nobody ever used", more: "place=, runs=, seconds= and seed= can be told. Without runs= it takes about a minute at most, for all places together. Each finding has the replay that shows it.", example: "ichor bots game=games/cafe_night" },
   done: { about: "Tries the whole game, and when that is ok writes the sentence into journal.md, which brief tells", more: "mark=N takes a mark of the human off the list.", example: "ichor done 'The guard hears a glass that breaks' game=games/cafe_night" },
-  pack: { about: "Makes a folder and a zip of the game that people start with a double click, without any tools", more: "for=mac|windows|linux says for which system, and out=FOLDER where it goes, which is out/pack in the game otherwise. It runs `ichor try` first and refuses a game with mistakes, unless anyway=1 is there. Only what the game uses goes inside: the answer has its size and the largest parts in megabytes, and textures=1024 makes pictures smaller. icon.png beside game.ts is the icon. Models and figures of the game's own need a line in credits.txt beside game.ts, with the name of the file, who made it and the license.", example: "ichor pack game=games/cafe_night for=windows" },
+  pack: { about: "Makes a folder and a zip of the game that people start with a double click, without any tools", more: "for=mac|windows|linux says for which system, and out=FOLDER where it goes, which is out/pack in the game otherwise. It runs `ichor try` first and refuses a game with mistakes, unless anyway=1 is there. Only what the game uses goes inside: the answer has its size and the largest parts in megabytes, and textures=1024 makes pictures smaller. icon.png beside game.ts is the icon. Models, figures, movements and sound files of the game's own need a line in credits.txt beside game.ts, with the name of the file, who made it and the license.", example: "ichor pack game=games/cafe_night for=windows" },
   play: { about: "Opens the game in a window for a human", more: "place=NAME begins in another place. Files that change are read again while it runs, and what goes on stays. The M key marks a moment, which brief lists then. Commands of `ichor do` work with it too.", example: "ichor play game=games/cafe_night" },
   serve: { about: "Runs the game without a window, for `ichor do`", more: "It takes some seconds to begin, prints a line when it is ready and runs until `ichor do quit`, so start it in the background. name=NAME lets several run side by side, and then each command is ichor do name=NAME .... size=1280x720 makes it faster. Files that change are read again while it runs.", example: "ichor serve game=games/cafe_night size=1280x720 name=mine" },
   do: { about: "Sends a command to the game that runs: look at it, press keys, take pictures", more: "In a game these are of use: game tells what goes on, set state.fuses=3 safe.open=true changes the state so that a late moment can be looked at, shot out=FILE.png takes a picture, press w seconds=1 holds a key, put bar.middle puts the player somewhere, look right=30 turns the view, click \"Again\" presses a button, screens tells what the screens show, replay TEST pictures=6 strip=1 shows a test, strip of=guard count=8 shows a movement, cost tells what a frame takes and which rules take most of it, mark, restart and quit. `ichor do help shot` tells more about one of them.", example: "ichor do shot out=out/now.png" },
@@ -36,6 +38,24 @@ const LASTS: Record<string, number> = {
 }
 /** Meters from where a character makes a sound out that loses some decibels on the way. */
 const far = (level: number, less = 0): number => Math.max(Math.round(10 ** ((level - less - FAINT) / 20)), 0)
+
+const heard = (level: number): string => `characters hear it up to ${far(level)} m away, or ${far(level, 25)} m through a wall`
+const file = ({ seconds, level }: Recording): string => `${Math.round(seconds * 10) / 10} s, ${Math.round(level)} dB, ${heard(level)}`
+
+/** Works in a game with assets/radio.ogg. */
+const RADIO = `// kinds/radio.ts, with assets/radio.ogg
+export default kind({
+  model: { box: [0.3, 0.2, 0.1], color: "#7a4a2a" },
+  state: { on: false },
+  hint: ({ self }) => (self.on ? "Switch it off" : "Switch it on"),
+  on: {
+    use({ self }) {
+      self.on = !self.on
+      self.sound("switch")
+      self.sound("radio", { on: self.on, loud: 0.3 })
+    },
+  },
+})`
 
 const LAMP = `export default kind({
   model: "ceiling_lamp",
@@ -222,13 +242,17 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
     ok: true, about: "The time of day and the weather are parts of the look, which a rule can change in each tick. Fog is thickest in low places: fog: 0.004 fills a valley, and hills stand out of it.",
     example: DAY,
   }
-  if (/^sounds?$/.test(w)) return {
+  if (/^(sounds?|loops?|audio|music|recordings?|wav|ogg|mp3)$/.test(w)) return {
     ok: true,
     about: "The names for self.sound(NAME), world.sound(NAME, at) and `sound.name` in a hear rule. The engine makes the sounds of feet, and of loose things that strike something.",
     steps: `Feet are heard up to ${far(SOUNDS["steps"]!)} m away from someone who walks, ${far(SOUNDS["steps"]!, -9.5)} m from someone who runs, and hardly at all from someone who sneaks. A character with hearing: 2 hears everything from twice as far. In a \`hear\` rule they are sound.name === "steps" with sound.by.`,
-    sounds: Object.fromEntries(Object.entries(SOUNDS).map(([n, level]) => [n, `${(LASTS[n] ?? 0) / 10} s, characters hear it up to ${far(level)} m away, or ${far(level, 25)} m through a wall`])),
-    how: "loud: 2 doubles the distance and loud: 0.5 halves it. only_player: true is for what only the player hears, such as a heartbeat. For a sound that goes on, make it again with `after`.",
-    example: 'self.sound("glass", { loud: 0.5 })',
+    sounds: Object.fromEntries(Object.entries(SOUNDS).map(([n, level]) => [n, `${(LASTS[n] ?? 0) / 10} s, ${heard(level)}`])),
+    files: library.sounds.length ? Object.fromEntries(library.sounds.map(r => [r.name, r.why ? `${r.file} can't be played: ${r.why}` : file(r)])) : "none yet",
+    your_own: "assets/creak.wav, assets/creak.ogg (Vorbis) or assets/creak.mp3 is the sound \"creak\". A meter away it is as loud as the file itself, so a file with little in it is quiet. After you add one, `files` here tells its decibels and how far it is heard. A voice has 60, a door 56 and a bell 78, and loud: 0.1 makes it 20 dB quieter.",
+    music: 'music: "theme" in a place plays assets/theme.ogg for the player alone, and world.music("chase", { loud: 0.7, seconds: 1 }) changes it. It goes on when the next place asks for the same.',
+    how: "loud: 2 doubles the distance and loud: 0.5 halves it. only_player: true is for what only the player hears, such as a heartbeat.",
+    goes_on: 'self.sound("radio", { on: true }) goes on as a loop that moves with the thing, and { on: false } ends it. world.sound("rain", "hall.middle", { on: true }) stays there. A file begins again right at its end, so let its end fit its beginning.',
+    example: RADIO,
   }
   if (/^(beams?|flash_?lights?|torch(es)?|spot_?lights?|head_?lights?|search_?lights?|cones?)$/.test(w)) return {
     ok: true,
@@ -322,7 +346,7 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     outside: 'look: "night" in a place sets the sky, and `ichor help Look` has its parts. `adapts` there says how far the camera gets used to the dark.',
     one_way: "`ichor help beam` tells about flashlights and other lamps that shine one way.",
   }
-  return null
+  return machineHelp(w)
 }
 
 /** What a command does, when the word is one. */

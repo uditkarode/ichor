@@ -28,7 +28,10 @@ declare module "ichor" {
   export interface Clips {}
   export interface Places {}
   export interface Bases {}
+  /** Sounds of the engine, and those of files in assets/. */
   export interface Sounds {}
+  /** Sound files of the game: assets/NAME.wav, assets/NAME.ogg (Vorbis) or assets/NAME.mp3. */
+  export interface Recordings {}
   /** What game.ts gives to `game`. */
   export interface Shared {}
   /** Languages of the game, from texts/. */
@@ -55,6 +58,7 @@ declare module "ichor" {
   export type BaseName = keyof Bases & string
   /** `ichor help sounds` lists them. */
   export type SoundName = keyof Sounds & string
+  export type RecordingName = keyof Recordings & string
   /** An area, or a spot in it such as "office.door". Every area has the spots middle, north, east, south and west. */
   export type Spot = { [A in AreaName]: A | `${A}.${Areas[A] & string}` }[AreaName]
 
@@ -198,6 +202,8 @@ declare module "ichor" {
     hint?: (e: ThingEvent<T>) => string | null
     /** How the thing stands beside how it was placed, as a function of its state. The engine moves it there. */
     pose?: (e: ThingEvent<T>) => Pose
+    /** How it goes along the `way` that a place gives it, as a function of its state. */
+    travel?: (e: ThingEvent<T>) => Travel
     /** Rules: what happens when. */
     on?: ThingRules<T>
     /** Rules of your own, for `after` and `send`. */
@@ -224,6 +230,33 @@ declare module "ichor" {
     play?: number
     /** An effect that goes on for as long as the pose has it, on top of the thing and as wide as that: `effect: self.burns ? "fire" : null`. `ichor help effects` lists them all. */
     effect?: EffectName | PoseEffect | null
+  }
+
+  /**
+   * How a train, a ferry, a cable car or a platform goes along the points that its place gives it: `ichor help platforms`. Whoever and
+   * whatever stands on it goes along.
+   * @example
+   * // kinds/ferry.ts
+   * export default kind({
+   *   model: "ferry",
+   *   state: { runs: true },
+   *   travel: ({ self }) => ({ speed: self.runs ? 3 : 0, wait: 5 }),
+   *   on: { arrive({ self, point }) { self.sound("horn") } },
+   * })
+   * // In a place, from where it is put over these points and back:
+   * ferry: put("ferry", { at: [0, 0, 0], way: [[0, 0, -20], [12, 0, -30]] })
+   */
+  export interface Travel {
+    /** Meters a second. With 0 it stops where it is, and goes on from there later. */
+    readonly speed: number
+    /** After the last point: "back" the same way, which is the default, "round" to where it began, or "stop". */
+    readonly then?: "back" | "round" | "stop"
+    /** Seconds that it stands at each point. Without it, it only stands where it turns back. */
+    readonly wait?: number
+    /** Whether its front looks to where it goes, up and down slopes too. false by default. */
+    readonly turns?: boolean
+    /** Meters a second for each second that it speeds up. 1.2 by default. */
+    readonly speeds_up?: number
   }
 
   /** What `ichor help effects` lists. */
@@ -256,6 +289,10 @@ declare module "ichor" {
     hit?(e: ThingEvent<S> & Strike): void
     /** Someone took it, after it is in their hands. */
     taken?(e: ThingEvent<S> & { readonly by: Person }): void
+    /** It came to a point of its way: 0 is where the place put it, 1 the first point of `way`. */
+    arrive?(e: ThingEvent<S> & { readonly point: number }): void
+    /** It moves and presses someone against something. Without this rule it stops until they are out of its way. */
+    crush?(e: ThingEvent<S> & { readonly by: Person }): void
   }
 
   /** `speed` is in meters a second. `other` is what it met, or null for the level, `normal` the way out of the surface there, and `part` where someone was hit. */
@@ -304,7 +341,7 @@ declare module "ichor" {
     after(seconds: number, event: string): void
     /** Calls one of `events` now. */
     send(event: string): void
-    /** Makes a sound here. `ichor help sounds` lists them all. */
+    /** Makes a sound here: one of the engine's, or a file in assets/ by its name. `ichor help sounds` lists them all. */
     sound(name: SoundName, how?: Loudness): void
     /** Lets sparks, dust or the like come out of its middle, once: `self.effect("sparks")`. `ichor help effects` lists them all, and one that goes on is in its pose. */
     effect(name: EffectName, how?: EffectLook): void
@@ -312,7 +349,18 @@ declare module "ichor" {
     put(where: Where | Spot | ThingName | Vec3): void
   }
   /** `loud` is 1 for how loud a sound usually is, and 0.1 is 20 dB quieter. Characters hear it too, but with `only_player` it is for the player alone, as a heartbeat is. */
-  export interface Loudness { readonly loud?: number; readonly only_player?: boolean }
+  export interface Loudness {
+    readonly loud?: number
+    readonly only_player?: boolean
+    /**
+     * With true the sound goes on as a loop: it moves with the thing or stays at its point, until the same call with `on: false`, and ends when
+     * the thing is removed. The same call again only changes how loud it is, so `self.sound("radio", { on: self.playing })` can be in a tick.
+     * Characters get `hear` once, when it begins to reach them.
+     */
+    readonly on?: boolean
+    /** Whether the loudness of speech in the settings counts for it, as for a file with a spoken line. The one of effects does by default. */
+    readonly speech?: boolean
+  }
   /** A thing with its state: `self.open`, `world.thing("safe").open`. */
   export type Thing<S = {}> = S & Body & {
     readonly is_player: false
@@ -579,6 +627,11 @@ declare module "ichor" {
     pick<T>(list: readonly T[]): T
     /** Makes a sound at a place. */
     sound(name: SoundName, at: Vec3 | Spot, how?: Loudness): void
+    /**
+     * Changes the music to a sound file, softly within 2 seconds or as many as `seconds` says. null ends it. It is for the player alone,
+     * has no place, and begins again at its end. All files are played equally loud: with `loud` 1 it is a voice beside the player.
+     */
+    music(name: RecordingName | null, how?: { readonly loud?: number; readonly seconds?: number }): void
     /** Lets sparks, dust or the like come out of a place, once: `world.effect("dust", at, { size: 2 })`. `ichor help effects` lists them all. */
     effect(name: EffectName, at: Vec3 | Spot, how?: EffectLook): void
     /** Lux at a point, with all lamps as they were after the last tick. A lit room has 100, a street at night 5, and moonlight 0.2. */
@@ -759,6 +812,8 @@ declare module "ichor" {
     /** The open ground of a place without a `base`: its shape, its water and what grows on it. */
     land?: Land
     look?: LookName | Look
+    /** A sound file that plays as music, as `world.music` has it. It goes on over a change of places when both ask for the same. */
+    music?: RecordingName
     areas?: Readonly<Record<string, Area>>
     things: Readonly<Record<string, Put>>
     /** Where the player begins, and where they look. */
@@ -784,8 +839,10 @@ declare module "ichor" {
    * Puts a thing or a character of a kind into a place. A model of assets/ or the library can go there by its name too, without a file
    * in kinds/: it stands still, is solid, and has no rules. `ichor help models` lists them.
    */
-  export function put<K extends KindName>(kind: K, where: Where & Start<K>): Put
+  export function put<K extends KindName>(kind: K, where: Where & Start<K> & Going<K>): Put
   type Start<K extends KindName> = { readonly state?: Partial<StateOf<K>> } & (Kinds[K] extends CharacterKind<infer _> ? { readonly patrol?: readonly Spot[]; readonly wait?: number; readonly items?: readonly KindName[] } : {})
+  /** What a place can tell about a thing beside where it goes at first. */
+  type Going<K extends KindName> = Kinds[K] extends CharacterKind<infer _> ? {} : { /** Points that it goes through by itself, from where it is put: see `travel` of its kind. */ readonly way?: readonly (Spot | Vec3)[] }
   /** What `spawn` can tell beside where it goes. */
   export interface Spawned {
     /** A name of its own, such as "boss". Without one it is called after its kind, as in "drone_7". */

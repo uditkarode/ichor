@@ -1,0 +1,73 @@
+/// The files in pkg/sound/samples are made by tools/sound_samples.sh.
+namespace ichor.sound
+
+priv fn sample(file: str) -> Recording needs { Decoder, std.sys.Fs } fails { BadSound, std.sys.IoError } { Recording.read("sample", file, std.sys.Fs.read("pkg/sound/samples/$file")?)? }
+
+/// How a recording sounds a meter away.
+priv fn played(move r: Recording, loud: f32) -> Vec<f32> {
+    let m = Maker.recorded(0, r.frames(), loud)
+    let all = [move r]
+    let out: Vec<f32> = []
+    let block: Vec<f32> = std.Vec.filled(BLOCK, 0.0f32)
+    while !m.is_over() {
+        m.play(all, mut block)
+        for x in block { out.push(x) }
+    }
+    out
+}
+
+/// The part of a sound that is a tone of `hz`, as an amplitude.
+priv fn tone_in(x: [f32], hz: f32) -> f32 {
+    let (a, b): (f64, f64) = (0.0, 0.0)
+    for i in 0..x.len() {
+        let w = std.f64.TAU * hz.to_f64() * i.to_f64() / 48000.0
+        a += x[i].to_f64() * std.f64.cos(w)
+        b += x[i].to_f64() * std.f64.sin(w)
+    }
+    (std.f64.sqrt(a * a + b * b) * 2.0 / x.len().to_f64()).to_f32()
+}
+
+test "a tone comes out of each kind of file as it went in" {
+    provide { std.sys.Host, Decoder } {
+        // Each has 0.3 seconds of 1000 Hz at half of the largest sample, on both channels where there are two.
+        for file in ["tone_16.wav", "tone_24.wav", "tone_float.wav", "tone_8.wav", "tone_44100.wav", "tone_96000.wav", "tone.ogg", "tone.mp3"] {
+            let r = sample(file)?
+            assert (r.seconds() - 0.3).abs() < 0.06
+            let x = played(move r, 1.0)
+            let a = tone_in(x[2400..9600], 1000.0) / LOUDEST
+            // LAME makes all that it gets 5% quieter.
+            assert (a - (if file == "tone.mp3" { 0.475 } else { 0.5 })).abs() < 0.01
+        }
+    }
+}
+
+test "a file is as loud as it was measured, and characters hear it by that" {
+    provide { std.sys.Host, Decoder } {
+        for file in ["tone_16.wav", "noise.ogg"] {
+            let r = sample(file)?
+            let db = r.db
+            assert (eighth(played(move r, 1.0)) - db).abs() < 0.3
+            assert (eighth(played(sample(file)?, 0.1)) - db + 20.0).abs() < 0.3
+        }
+        // Half of the largest sample, as a sine: 6 dB and 3 dB below 92.
+        assert (sample("tone_16.wav")?.db - 83.0).abs() < 0.3
+    }
+}
+
+/// Why a file is refused, or "x".
+priv fn why(file: str, bytes: [u8]) -> str needs { Decoder } { try { Recording.read("x", file, bytes)?.name.clone() } catch { BadSound { why } => why.clone() } }
+
+test "a file that can't be played says why" {
+    provide { std.sys.Host, Decoder } {
+        let ogg = std.sys.Fs.read("pkg/sound/samples/tone.ogg")?
+        let wav_ = std.sys.Fs.read("pkg/sound/samples/tone_16.wav")?
+        assert why("x.ogg", []) == "it is empty"
+        assert why("x.ogg", wav_) == "it is no OGG Vorbis file"
+        assert why("x.wav", ogg) == "it is no WAV file"
+        assert why("x.mp3", std.bytes.of_str("this is a text and no music at all")) == "it is no MP3 file"
+        assert why("x.ogg", ogg[0..ogg.len() - 200]) == "it ends in the middle of its sound"
+        assert why("x.wav", wav_[0..wav_.len() - 200]) == "it ends in the middle of its sound"
+        assert why("x.wav", wav(std.Vec.filled(9600, 0.0f32))) == "it is silent"
+        assert why("x.wav", wav_[0..44]) != "x"
+    }
+}

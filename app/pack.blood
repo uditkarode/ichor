@@ -179,7 +179,7 @@ priv fn copy_some(from_: str, to: str, ends: [str]) -> u64 needs { std.sys.Fs } 
 priv fn own_system() -> str { if std.os.target() is .MacOs { "mac" } else if std.os.target() is .Windows { "windows" } else { "linux" } }
 
 /// Makes the package and tells about it.
-fn pack(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Env, std.sys.Process } {
+fn pack(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Env, std.sys.Process } {
     try { pack_game(args)? } catch {
         Refused { why, valid, example } => Refused { why, valid, example }.answer()
         ichor.game.Wrong { json } => json
@@ -205,7 +205,7 @@ struct Order {
 }
 
 /// Reads the options, and tries the game.
-fn order_of(args: [str]) -> Order needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.motion.MotionError, std.sys.IoError } {
+fn order_of(args: [str]) -> Order needs { ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.motion.MotionError, std.sys.IoError } {
     for a in args { if !PACK_OPTIONS.any(|o| a.starts_with("$o=")) { fail Refused { why: "\"$a\" is no option of pack", valid: ["${o}=" for o in PACK_OPTIONS], example: PACK_EXAMPLE } } }
     let system = option(args, "for") ?? own_system()
     if !SYSTEMS.any(|s| s == system) { fail Refused { why: "there are no packages for \"$system\"", valid: [s.clone() for s in SYSTEMS], example: PACK_EXAMPLE } }
@@ -226,11 +226,11 @@ fn check_figure(name: str) fails { Refused } {
     if name.contains("_MH_") { fail Refused { why: "the figure $name is made of MetaHuman files of Epic Games, and nothing in THIRD_PARTY.md allows to pass these on. Give that character another figure", example: "ichor help figures" } }
 }
 
-/// The models, figures and movements in the folder `assets` of a game that `words` do not name. Each has a file or a folder of that name.
+/// The models, figures, movements and sounds in the folder `assets` of a game that `words` do not name. Each has a file or a folder of that name.
 fn without_maker(files: [str], assets: str, words: str) -> Vec<str> {
     let out: Vec<str> = []
     for f in files {
-        if !f.starts_with("$assets/") || !(f.ends_with(".gltf") || f.ends_with(".glb")) { continue }
+        if !f.starts_with("$assets/") || ![".gltf", ".glb", ".ogg", ".wav", ".mp3"].any(|x| f.ends_with(x)) { continue }
         let below = f[assets.len() + 1..].clone()
         let name = below.split("/")
         let word = if name.len() > 1 && name[0] != "clips" { name[name.len() - 2].clone() } else { name[name.len() - 1].split(".")[0].clone() }
@@ -239,7 +239,7 @@ fn without_maker(files: [str], assets: str, words: str) -> Vec<str> {
     out
 }
 
-priv fn pack_game(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Env, std.sys.Process } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
+priv fn pack_game(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Env, std.sys.Process } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
     let Order { system, folders, anyway, dlss, limit, tried } = order_of(args)?
     let engine = folders.engine.clone()
     // The program and what it loads besides, which other systems have in a folder of their own.
@@ -272,6 +272,7 @@ priv fn pack_game(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, st
             if text.len() > 3 && !text.contains(HOLDS_PLACE) { own_words.push("\n${e.name[0..e.name.len() - 3]}: ${text[1..text.len() - if text.ends_with(",") { 2u64 } else { 1 }]}\n") }
         } }
     } }
+    if std.sys.Fs.exists(assets)? { for f in ichor.game.sound_files(assets)? { cargo.add(std.path.join(assets, f), "sounds") } }
     let fonts = std.path.join(assets, "fonts")
     let has_fonts = ichor.game.fonts_of(folders)?.len() > 0
     if has_fonts { for e in std.sys.Fs.list(fonts)? { if e.name.ends_with(".ttf") || e.name.ends_with(".json") { cargo.add(std.path.join(fonts, e.name), "fonts") } } }

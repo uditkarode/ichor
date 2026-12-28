@@ -25,9 +25,15 @@ pub struct News {
     pub people: Vec<Shown> = []
     /// What they and the player do with their hands or their whole body now.
     pub acts: Vec<Move> = []
-    pub sounds: Vec<(str, math.Vec3, f32)> = []
-    /// The looks that were asked for, as JSON. Each one changes some fields, so all of them count.
+    pub sounds: Vec<Sounding> = []
+    /// All sounds that go on now.
+    pub loops: Option<Vec<Sounding>> = .None
+    /// The music from now on, how loud it is, and the seconds of the change. An empty name ends it.
+    pub music: Option<(str, f32, f32)> = .None
+    /// The looks that were asked for, as JSON. Each one changes some fields, so all of them count. With `scene_look` they are
+    /// changes to the look of the scene, and those from before are over.
     pub looks: Vec<str> = []
+    pub scene_look: bool = false
     pub paint: Option<Vec<f64>> = .None
     /// Whether the mouse belongs to the screens from now on.
     pub mouse_free: Option<bool> = .None
@@ -62,6 +68,9 @@ pub const SPARE: str = " spare "
 
 /// Numbers for each of them.
 priv const AIMER: u64 = 19
+
+/// A sound of a rule. One that goes on has the same `key` for as long as it does.
+pub struct Sounding { pub key: str, pub name: str, pub at: math.Vec3, pub loud: f32, pub speech: bool }
 
 /// A movement by its name in script/runtime/moves.ts. `who` is as in `host.hold`, `since` the seconds that it goes on already,
 /// `touch` the moment that the hand is where it goes to, and `to` the point that it is about.
@@ -98,6 +107,8 @@ pub struct Stage {
     /// The lamps of the place and what is above it, once it is furnished.
     priv light: ichor.light.Light
     priv sky: ichor.light.Sky
+    /// The sky as the scene has it, before the place or a rule asked for a look.
+    priv scene_sky: ichor.light.Sky
     /// For each thing whether it matters for the light around it, as a door, a cupboard or a lamp does. When one of them
     /// changes, `shifted` counts the steps until they stand again.
     priv matters: Vec<bool> = []
@@ -204,7 +215,7 @@ pub fn Stage.new(s: ichor.scene.Scene, start: math.Vec3, spots: [math.Vec3], lib
     let ground = ichor.crowd.Ground.under(s, start.add(math.Vec3.new(0.0, 1.6, 0.0)), spots)
     // Someone in a game crosses a road where that is the shortest way.
     ground.road = 1.0
-    Stage { fov_y: s.view.fov_y, sky, light: ichor.light.Light.outside(sky), ground, pawn: ichor.motion.Pawn.new(start), library: library.clone(), scripts: scripts.clone() }
+    Stage { fov_y: s.view.fov_y, sky, scene_sky: sky, light: ichor.light.Light.outside(sky), ground, pawn: ichor.motion.Pawn.new(start), library: library.clone(), scripts: scripts.clone() }
 }
 
 /// The shapes that a thing can have, by their numbers: that of its own model first, and then those that a pose may ask for.
@@ -442,6 +453,10 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             m.load(st.fresh)?
             st.arranged = false
             for t in 0..m.things() { st.close(m, t)? }
+            st.sky = st.scene_sky
+            st.light.under(st.sky)
+            st.news.looks = []
+            st.news.scene_look = true
             st.hide_copies()
             mark([])
         }
@@ -457,7 +472,12 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             let p = st.pawn
             let touches: f64 = -1.0
             for t in p.touches { if t.body is .Some(b) { if m.thing_of(b) is .Some(x) { touches = x.to_f64() } } }
-            mark([p.at.x.to_f64(), p.at.y.to_f64(), p.at.z.to_f64(), p.velocity.x.to_f64(), p.velocity.y.to_f64(), p.velocity.z.to_f64(), if p.on_ground { 1.0 } else { 0.0 }, touches])
+            mark([p.at.x.to_f64(), p.at.y.to_f64(), p.at.z.to_f64(), p.velocity.x.to_f64(), p.velocity.y.to_f64(), p.velocity.z.to_f64(), if p.on_ground { 1.0 } else { 0.0 }, touches, if p.pressed is .Some(t) { t.to_f64() } else { -1.0 }])
+        }
+        "carry" => {
+            m.carry(mut st.pawn, n[0].to_f32())?
+            let p = st.pawn
+            mark([p.at.x.to_f64(), p.at.y.to_f64(), p.at.z.to_f64(), p.turned.to_f64()])
         }
         "named" => {
             st.news.names.push((n[0].to_u64(), text.clone()))
@@ -509,7 +529,22 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             mark([])
         }
         "sound" => {
-            st.news.sounds.push((text.clone(), vec(n, 0), n[3].to_f32()))
+            st.news.sounds.push(Sounding { key: "", name: text.clone(), at: vec(n, 0), loud: n[3].to_f32(), speech: n[4] != 0.0 })
+            mark([])
+        }
+        "loops" => {
+            let all: Vec<Sounding> = []
+            let i: u64 = 0
+            for key in text.split(" ") {
+                if i + 5 > n.len() { break }
+                all.push(Sounding { key: key.clone(), name: key.split(":")[0].clone(), at: vec(n, i), loud: n[i + 3].to_f32(), speech: n[i + 4] != 0.0 })
+                i += 5
+            }
+            st.news.loops = .Some(move all)
+            mark([])
+        }
+        "music" => {
+            st.news.music = .Some((text.clone(), n[0].to_f32(), n[1].to_f32()))
             mark([])
         }
         "mouse" => {

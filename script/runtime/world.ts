@@ -10,6 +10,8 @@ import { isOver, MOST_EFFECTS, newEffect } from "./effects.js"
 import type { EffectLook, EffectState, PoseEffect } from "./effects.js"
 import { DOING, host } from "./host.js"
 import type { Q4, V3 } from "./host.js"
+import { giveWay, goOn, resume, ridersOf, takeAlong, trackOf } from "./carriers.js"
+import type { TrackState, Travel } from "./carriers.js"
 import { Held, NO_COPIES, State } from "./kernels.js"
 import type { Copies } from "./kernels.js"
 import type { Level } from "./map.js"
@@ -23,7 +25,7 @@ import type { Kept } from "./saves.js"
 import { settings } from "./settings.js"
 import { Story, short } from "./story.js"
 import { nearest, Refusal, unknown } from "./refusal.js"
-import { CLEAR, FAINT, SOUNDS } from "./sounds.js"
+import { CLEAR, FAINT } from "./sounds.js"
 import { aim, around, blast, fly, FAR, hitFor, isOnTarget, launch, shoot, showAims, slide, stick, trace, traceTo } from "./shots.js"
 import type { AimState, Flight, Shot, Stuck } from "./shots.js"
 import { expire, removePerson, removeThing, spawn } from "./spawn.js"
@@ -41,6 +43,8 @@ export interface ThingState {
   state: Record<string, Data>
   /** Where the place put it, or where it was put since. Its pose is beside this. */
   home: { at: V3; turn: Q4 }
+  /** Where the place put it. */
+  placed: V3
   at: V3
   turn: Q4
   /** turn, tilt and slide: as they are, where they began, where they go to, and when. */
@@ -65,8 +69,11 @@ export interface ThingState {
   /** How it flies, and what it sticks to, for what is made to fly. */
   flight: Flight | null
   stuck: Stuck | null
-  /** How fast it was when the state was saved, for loose things that were spawned. */
+  /** How fast it was when the state was saved, for loose things. */
   falls?: V3
+  /** Where it is on the way that the place gave it, and until when it stands still because someone was in its way. */
+  track: TrackState | null
+  held: number
   /** The effect that its pose asks for, as text, and the number of that among `effects`. */
   effect: { as: string; id: number } | null
 }
@@ -99,6 +106,8 @@ export interface PersonState {
   looks: V3 | null
   /** Meters walked since the last foot came down. */
   stride: number
+  /** The sounds that go on and that they know of, by `keyOf`. */
+  loops: string[]
   /** Their number in the engine, whether a rule brought them in, and the second at which they go by themselves. */
   slot: number
   spawned: boolean
@@ -107,6 +116,9 @@ export interface PersonState {
   /** How fast they slide after a push. */
   pushed: V3
 }
+/** A sound that goes on: of a thing or a character, or at a point. */
+export interface Loop { name: string; who: string | null; at: V3; loud: number; only_player: boolean; speech: boolean }
+export const keyOf = (l: Loop): string => `${l.name}:${l.who ?? l.at.join(",")}`
 export interface PlayerState extends PersonState {
   pitch: number
   velocity: V3
@@ -150,6 +162,9 @@ export interface WorldState {
   screens: ScreensState
   /** What a rule changed about the look of the place, all in one. */
   look?: Readonly<Record<string, unknown>> | null
+  loops: Loop[]
+  /** The sound file that plays as music. */
+  music: { name: string; loud: number } | null
   /** What the program has to do next: another place, the same one from the start, or the saved game of another place, as its text. */
   next: { place: string; at?: string; saved?: string } | null
   /** What came along from another place. */
@@ -198,6 +213,8 @@ export const REST: Input = { dt: 1 / 60, yaw: 0, pitch: 0, ahead: 0, side: 0, ru
 export interface Problem { rule: string; error: unknown; count: number }
 
 const HINT_SECONDS = 3.5
+/** How long a change of the music takes. */
+export const SOFT = 2
 const EYES = 1.64
 const EYES_LOW = 1.05
 /** The same for someone who sits and someone who lies. */
@@ -208,7 +225,11 @@ export const TOUCH = 0.8
 const FEET = 0.15
 /** How far beside the middle of the view something can be to be used, as a cosine. */
 const AIM = Math.cos(24 * RADIANS)
-const EVERY = { light: 6, sight: 4, target: 3 }
+const EVERY = { light: 6, sight: 4, target: 3, loops: 20 }
+/** Decibels that a sound that goes on has to become quieter before someone who knows of it forgets it. */
+const FORGETS = 6
+/** Sounds of the engine that the loudness of speech in the settings counts for. */
+const SPOKEN = ["voice", "shout"]
 /** How deep rules can call rules. */
 const DEEPEST = 32
 
@@ -408,14 +429,56 @@ export class World {
   }
 
   /** Something is heard. `loud` is 1 for the sound as it is. */
-  emit(name: string, at: V3, { loud = 1, only_player = false }: Loud = {}, by: string | null): void {
-    if (SOUNDS[name] === undefined) throw unknown("sound", name, Object.keys(SOUNDS))
-    host.sound(name, at, loud)
+  emit(name: string, at: V3, { loud = 1, only_player = false, on, speech = SPOKEN.includes(name) }: Loud = {}, by: string | null): void {
+    if (!this.files.sounds.has(name)) throw unknown("sound", name, [...this.files.sounds.keys()])
+    if (on !== undefined) return this.goOn({ name, who: by, at: [...at], loud, only_player, speech }, on)
+    host.sound(name, at, loud, speech)
     if (!only_player) this.reach(name, at, loud, by)
+  }
+  /** Begins or ends a sound that goes on, or changes how loud it is. */
+  private goOn(l: Loop, on: boolean): void {
+    const key = keyOf(l)
+    const was = this.s.loops.find(x => keyOf(x) === key)
+    if (was && on) { was.loud = l.loud; was.only_player = l.only_player; return }
+    if (!was && !on) return
+    this.tale(key, `${l.name}${l.who ? ` of ${l.who}` : ` at ${short(l.at)}`} ${on ? "goes on from now" : "ends"}`)
+    this.s.loops = on ? [...this.s.loops, l] : this.s.loops.filter(x => x !== was)
+  }
+  /** Where the sound of a thing or a character comes from. What someone has is where they are. */
+  private mouth(x: ThingState | PersonState): V3 {
+    const holder = "home" in x && x.holder ? this.person(x.holder) : null
+    return holder ? add(holder.at, [0, 1.1, 0]) : add(x.at, [0, 0.5, 0])
+  }
+  private placeOf(l: Loop): V3 {
+    const x = l.who === null ? null : this.thing(l.who) ?? this.person(l.who)
+    return x ? this.mouth(x) : l.at
+  }
+  /** Tells someone of sounds that go on when they begin to hear them. */
+  private notice(p: PersonState): void {
+    if (!this.s.loops.length && !p.loops.length) return
+    const known = p.loops
+    p.loops = []
+    for (const l of this.s.loops) {
+      if (l.only_player || l.who === p.name || !this.rule(p, "hear")) continue
+      const key = keyOf(l)
+      const at = this.placeOf(l)
+      const knew = known.includes(key)
+      const level = this.hears(p, { at, level: this.files.sounds.get(l.name)! + 20 * Math.log10(Math.max(l.loud, 1e-3)) + (knew ? FORGETS : 0) })
+      if (level <= 0) continue
+      p.loops.push(key)
+      if (!knew && !(l.who && p.sees[l.who])) this.hearing(p, l.name, at, l.who, level)
+    }
+  }
+  /** Changes the music. */
+  private tune(name: string | null, loud: number, seconds: number): void {
+    if (name !== null && !this.files.recordings.has(name)) throw unknown("sound file", name, [...this.files.recordings.keys()], { example: `assets/${name}.ogg` })
+    if (name !== this.s.music?.name) this.tale("music", name ? `the music is ${name}` : "the music ends")
+    this.s.music = name === null ? null : { name, loud }
+    host.music(name, loud, seconds)
   }
   /** Lets characters hear a sound. The engine itself makes the sound of feet as they come down. */
   private reach(name: string, at: V3, loud: number, by: string | null): void {
-    const base = SOUNDS[name]!
+    const base = this.files.sounds.get(name)!
     this.heard.push({ name, at, level: base + 20 * Math.log10(Math.max(loud, 1e-3)), by })
   }
 
@@ -458,7 +521,7 @@ export class World {
         w.s.timers.push({ at: w.s.time + seconds, who: x.name, event })
       },
       send: (o, event: string) => w.send(me(o), event),
-      sound: (o, name: string, how?: Loud) => w.emit(name, add(me(o).at, [0, 0.5, 0]), how, me(o).name),
+      sound: (o, name: string, how?: Loud) => w.emit(name, w.mouth(me(o)), how, me(o).name),
       effect: (o, name: string, how?: EffectLook) => { const x = me(o); w.effect(name, "home" in x ? middleOf(w, x) : add(x.at, [0, 1.1, 0]), how) },
     }))
   }
@@ -673,11 +736,8 @@ export class World {
       lose: (_, text = "") => w.end("lost", text),
       goTo: (_, place: string, how?: { at?: string }) => { if (!w.files.places.has(place)) throw unknown("place", place, [...w.files.places.keys()]); w.s.next = { place, ...how } },
       restart: () => { w.s.next = { place: w.s.place } },
-      look: (_, look) => {
-        const now = typeof look === "string" ? { from: look } : look, old = w.s.look ?? {}
-        w.s.look = now.from ? now : { ...old, ...now, ...(now.sun ? { sun: { ...(old["sun"] as object | undefined), ...now.sun } } : {}) }
-        host.look(now)
-      },
+      look: (_, look) => { const more = typeof look === "string" ? { from: look } : look; w.s.look = bothLooks(w.s.look ?? {}, more); host.look(more) },
+      music: (_, name: string | null, how?: { loud?: number; seconds?: number }) => w.tune(name, how?.loud ?? 1, how?.seconds ?? SOFT),
       log: (_, ...what: unknown[]) => w.log(what.map(inWords).join(" ")),
     }))
   }
@@ -805,6 +865,8 @@ export class World {
     this.news = false
     host.effects(s.time, s.effects.map(e => ({ ...e, thing: e.thing === null ? null : this.numberOf(e.thing) })))
   }
+  /** Ends the sounds that go on at something. */
+  quiet(who: string): void { this.s.loops = this.s.loops.filter(l => l.who !== who) }
   letGo(t: ThingState): void {
     if (!t.holder) return
     const p = this.person(t.holder)
@@ -819,12 +881,21 @@ export class World {
     const wide = model?.size[0] ?? 0
     const pivot: V3 = [model?.hinge === "left" ? wide / 2 : model?.hinge === "right" ? -wide / 2 : 0, 0, 0]
     const own = times(byHeading(turn * RADIANS), byTilt(tilt * RADIANS))
+    const was = { at: t.at, turn: t.turn }
+    const riders = this.s.people.length && this.s.tick ? ridersOf(this, t) : []
     t.turn = times(t.home.turn, own)
     t.at = add(t.home.at, turned(t.home.turn, add(sub(pivot, turned(own, pivot)), [right, up, -front])))
     host.put(this.number(t), t.at, t.turn)
+    if (this.s.people.length && this.s.tick && !t.holder && t.shown && (this.kindOf(t).body ?? "still") === "still" && distance(was.at, t.at) < 1.5) takeAlong(this, t, was, riders)
   }
   /** Puts things that came with a pose where that is, for the engine has them where the place put them. */
-  resettle(): void { for (const t of this.s.things) if (!t.holder && !t.gone && t.pose.now.some(x => x !== 0)) this.settle(t) }
+  resettle(): void {
+    for (const t of this.s.things) {
+      const way = this.def.things[t.name]?.where["way"] as unknown[] | undefined
+      if (t.track) { if (way) resume(this, t, way, this.travelOf(t) ?? { speed: 0 }); else t.track = null }
+      if (!t.holder && !t.gone && (t.track || t.pose.now.some(x => x !== 0) || t.home.at.some((x, i) => x !== t.placed[i]))) this.settle(t)
+    }
+  }
   /** Moves things to the pose that their state asks for. */
   pose(t: ThingState): void {
     const def = this.kindOf(t)
@@ -854,11 +925,35 @@ export class World {
       }
     }
     const p = t.pose
-    if (p.now.every((x, i) => x === p.to[i])) return
+    // While someone is in its way, its time stands still.
+    const waits = this.s.time < t.held
+    if (waits) p.begun += this.s.dt
+    const goes = waits ? t.track !== null : !t.gone && !t.holder && this.travel(t)
+    if (p.now.every((x, i) => x === p.to[i])) { if (goes) this.settle(t); return }
     const part = p.seconds > 0 ? clamp((this.s.time - p.begun) / p.seconds, 0, 1) : 1
     const eased = part * part * (3 - 2 * part)
     p.now = part >= 1 ? [...p.to] : p.from.map((x, i) => x + (p.to[i]! - x) * eased)
     this.settle(t)
+  }
+
+  /** Moves a thing on along the way that the place gave it. */
+  private travel(t: ThingState): boolean {
+    const way = this.def.things[t.name]?.where["way"] as unknown[] | undefined
+    if (!way) return false
+    t.track ??= trackOf(this, t, way)
+    const how = this.travelOf(t)
+    return how ? goOn(this, t, how, this.s.dt) : false
+  }
+  travelOf(t: ThingState): Travel | undefined {
+    const { travel } = this.kindOf(t)
+    return travel ? this.call(`${t.kind}.travel`, travel, { self: this.faceOf(t.name) }) as Travel | undefined : { speed: 1 }
+  }
+  /** A thing that moves presses someone against something: it stops, or its rule tells what happens. */
+  press(t: ThingState, who: PersonState): void {
+    if (!this.rule(t, "crush")) return giveWay(this, t)
+    const pair = `${who.name} ${t.name} crush`
+    this.touches.add(pair)
+    if (!this.s.touching.includes(pair)) this.tell(t, "crush", { by: this.faceOf(who.name) })
   }
 
   /** The things without any one of which there would be a way. */
@@ -932,10 +1027,13 @@ export class World {
         if (by && p.sees[by.name]) continue
         const level = this.hears(p, sound)
         if (level <= 0) continue
-        this.tale(`${p.name} hears ${sound.name}`, `${p.name} hears ${sound.name}${sound.by ? ` of ${sound.by}` : ""} at ${short(sound.at)}, level ${level.toFixed(2)}`)
-        this.tell(p, "hear", { sound: { name: sound.name, at: [...sound.at], area: this.map.areaOf(sound.at), level, by: by ? this.faceOf(by.name) : null } })
+        this.hearing(p, sound.name, sound.at, sound.by, level)
       }
     }
+  }
+  private hearing(p: PersonState, name: string, at: V3, by: string | null, level: number): void {
+    this.tale(`${p.name} hears ${name}`, `${p.name} hears ${name}${by ? ` of ${by}` : ""} at ${short(at)}, level ${level.toFixed(2)}`)
+    this.tell(p, "hear", { sound: { name, at: [...at], area: this.map.areaOf(at), level, by: by && (this.person(by) ?? this.thing(by)) ? this.faceOf(by) : null } })
   }
   private watch(p: PersonState, dt: number): void {
     const def = this.characterOf(p)
@@ -1049,6 +1147,7 @@ export class World {
     if (r.grounded && !p.grounded && r.speed[1] < -1) this.reach("steps", p.at, 2.5, "player")
     p.grounded = r.grounded
     if (p.grounded) this.tread(p, went, p.sneaks ? 0.12 : p.runs ? 3 : 1)
+    if (r.pressed >= 0) this.press(this.slots[r.pressed]!, p)
     if (r.touches >= 0) this.touches.add(`player ${this.slots[r.touches]?.name}`)
     if (p.act && this.s.time >= p.act.begun + p.act.seconds) p.act = null
     if (i.use) {
@@ -1142,6 +1241,8 @@ export class World {
     this.tellEffects()
   }
 
+  /** Whether a rule asked for another place, or for a saved game that the engine has to begin with. */
+  leaves(): boolean { return this.s.next !== null && (this.s.next.place !== this.s.place || this.s.next.saved !== undefined) }
   /** Begins the place anew when a rule asked for that. */
   restarts(): boolean {
     if (this.s.next?.place !== this.s.place || this.s.next.saved !== undefined) return false
@@ -1221,6 +1322,7 @@ export class World {
     if (s.tick % EVERY.target === 0) s.player.target = this.aim()
     s.people.forEach((p, k) => { if ((s.tick + k) % EVERY.sight === 0) this.watch(p, i.dt * EVERY.sight) })
     this.listen()
+    s.people.forEach((p, k) => { if ((s.tick + k) % EVERY.loops === 0) this.notice(p) })
     s.time += i.dt
     s.tick++
     expire(this)
@@ -1237,6 +1339,9 @@ export class World {
     for (const p of s.people) this.tell(p, "tick")
     for (const { thing, model } of this.flowing.splice(0)) if (thing.showed[model]?.[0] !== s.tick) this.spread(thing, NO_COPIES, model)
     for (const t of s.things) this.pose(t)
+    const { at, turned: spin } = host.carry(i.dt)
+    s.player.at = at
+    if (spin) s.player.heading = wrapped(s.player.heading + spin)
     this.tellEffects()
     if (this.def.goal && s.stage === "play" && this.call(`${s.place}.goal`, this.def.goal, {}) === true) this.end("won", s.ending)
   }
@@ -1279,7 +1384,7 @@ export class World {
     const before = this.s.touching
     this.s.touching = [...this.touches].sort()
     for (const pair of this.s.touching) {
-      if (before.includes(pair)) continue
+      if (before.includes(pair) || pair.endsWith(" crush")) continue
       const [a, b] = pair.split(" ").map(n => this.person(n) ?? this.thing(n))
       if (!a || !b) continue
       if (this.person(a.name) && this.person(b.name)) this.tale(`${a.name} and ${b.name} touch`)
@@ -1326,6 +1431,7 @@ export class World {
       numbers.push(p === this.s.player ? 1 : p.slot + 2, this.s.time - p.act.begun, p.act.seconds, p.act.touch, p.act.thing ? this.numberOf(p.act.thing) : -1, to ? 1 : 0, ...(to ?? [0, 0, 0]))
     }
     host.acts(names, numbers)
+    host.loops(this.s.loops.map(keyOf), this.s.loops.flatMap(l => [...this.placeOf(l), l.loud, l.speech ? 1 : 0]))
   }
 }
 
@@ -1335,6 +1441,12 @@ export const lightness = (lux: number): number => clamp((Math.log10(Math.max(lux
 /** A name as someone would read it. */
 export const words = (name: string): string => name.replace(/_/g, " ")
 
+/** One look that does what two do after each other. A time of day by its name leaves only the lamps as they were. */
+function bothLooks(first: Record<string, unknown>, then: Record<string, unknown>): Record<string, unknown> {
+  if ("from" in then) return { ...Object.fromEntries(["lamps", "warmth"].flatMap(k => (k in first ? [[k, first[k]]] : []))), ...then }
+  return { ...first, ...then, ...("sun" in first || "sun" in then ? { sun: { ...first["sun"] as object, ...then["sun"] as object } } : {}) }
+}
+
 function nearestSpot(w: World, p: PersonState): number {
   let best = 0
   p.route.spots.forEach((s, i) => { if (flat(w.point(s), p.at) < flat(w.point(p.route.spots[best]!), p.at)) best = i })
@@ -1342,7 +1454,7 @@ function nearestSpot(w: World, p: PersonState): number {
 }
 
 /** How a rule makes a sound. */
-interface Loud { loud?: number; only_player?: boolean }
+interface Loud { loud?: number; only_player?: boolean; on?: boolean; speech?: boolean }
 const headingOfWay = (way: V3): number => headingTo([0, 0, 0], way)
 type Pace = { run?: boolean; sneak?: boolean }
 const pace = (how?: Pace): { run: boolean; sneak: boolean } => ({ run: how?.run ?? false, sneak: how?.sneak ?? false })

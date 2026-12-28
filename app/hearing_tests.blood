@@ -18,7 +18,7 @@ priv fn step(stuff: ichor.sound.Stuff) -> f32 fails { ichor.motion.MotionError }
     for _ in 0..8 {
         h.on = false
         h.begin()
-        h.play(m, "steps", math.Vec3.ZERO, 1.0)
+        h.play(m, "steps", math.Vec3.ZERO, 1.0, false)
         let out: Vec<f32> = []
         h.render(ichor.sound.Head { at: math.Vec3.new(0.0, 1.0, 0.0), forward: math.Vec3.X }, mut out, 6000)
         sum += ichor.sound.loudness(out) / 8.0
@@ -29,14 +29,14 @@ priv fn step(stuff: ichor.sound.Stuff) -> f32 fails { ichor.motion.MotionError }
 test "a game's sounds are made while someone listens, and not more than there is time for" {
     let m = square(.Stone)?
     let h = Hearing.new([])
-    h.play(m, "door", math.Vec3.ZERO, 1.0)
+    h.play(m, "door", math.Vec3.ZERO, 1.0, false)
     assert h.mixer.voices.len() == 0
     h.begin()
-    h.play(m, "door", math.Vec3.X, 1.0)
-    h.play(m, "no such sound", math.Vec3.ZERO, 1.0)
+    h.play(m, "door", math.Vec3.X, 1.0, false)
+    h.play(m, "no such sound", math.Vec3.ZERO, 1.0, false)
     assert h.mixer.voices.len() == 1
     assert h.mixer.voices[0].name == "door" && h.mixer.voices[0].at.x == 1.0
-    for _ in 0..MOST_SOUNDS * 2 { h.play(m, "click", math.Vec3.ZERO, 1.0) }
+    for _ in 0..MOST_SOUNDS * 2 { h.play(m, "click", math.Vec3.ZERO, 1.0, false) }
     assert h.mixer.voices.len() == MOST_SOUNDS
 }
 

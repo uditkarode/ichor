@@ -212,7 +212,7 @@ export function spawn(w: World, kind: string, where: SpawnDef): any {
 function newThing(w: World, kind: string, def: KindDef, slot: number, name: string, at: V3, turn: Q4, where: SpawnDef): ThingState {
   const model = w.spares.models[kind]!
   const t: ThingState = {
-    name, kind, state: { ...cloned(def.state ?? {}), ...cloned(where.state ?? {}) }, home: { at: [...at], turn: [...turn] }, at: [...at], turn: [...turn], pose: freshPose(), shown: true, gone: false, holder: null,
+    name, kind, state: { ...cloned(def.state ?? {}), ...cloned(where.state ?? {}) }, home: { at: [...at], turn: [...turn] }, placed: [...at], track: null, held: 0, at: [...at], turn: [...turn], pose: freshPose(), shown: true, gone: false, holder: null,
     model, lit: true, effect: null, copies: {}, showed: {}, slot, spawned: true, until: where.seconds === undefined ? null : w.s.time + where.seconds, flight: null, stuck: null,
   }
   host.model(slot, model)
@@ -223,7 +223,7 @@ function newThing(w: World, kind: string, def: KindDef, slot: number, name: stri
 }
 function newPerson(w: World, kind: string, slot: number, name: string, at: V3, heading: number, where: SpawnDef): PersonState {
   const p: PersonState = {
-    name, kind, state: { ...cloned(w.files.characters.get(kind)!.state ?? {}), ...cloned(where.state ?? {}) }, at: [...at], heading, speed: 0, side: 0, spin: 0, sneaks: false, posture: "stands", seat: null, act: null, stance: null, items: [], task: resting(w.s.time),
+    name, kind, state: { ...cloned(w.files.characters.get(kind)!.state ?? {}), ...cloned(where.state ?? {}) }, at: [...at], heading, speed: 0, side: 0, spin: 0, sneaks: false, posture: "stands", seat: null, act: null, stance: null, loops: [], items: [], task: resting(w.s.time),
     route: { spots: [...where.patrol ?? []], wait: where.wait ?? 2 }, notice: 0, sees: {}, saying: null, looks: null, stride: 0, slot, spawned: true, until: where.seconds === undefined ? null : w.s.time + where.seconds, aim: null, pushed: [0, 0, 0],
   }
   if (p.route.spots.length) p.task = { ...resting(w.s.time), name: "patrol", step: 0 }
@@ -241,6 +241,7 @@ export function removeThing(w: World, t: ThingState): void {
   w.letGo(t)
   t.gone = true
   t.flight = t.stuck = null
+  w.quiet(t.name)
   host.body(t.slot, 0)
   w.letBurn(t, null)
   // What came out of it stays where it was.
@@ -253,6 +254,7 @@ export function removePerson(w: World, p: PersonState): void {
   if (w.roles[p.slot] !== p) return
   for (const name of [...p.items]) { const t = w.thing(name); if (t) removeThing(w, t) }
   p.aim = p.act = p.saying = null
+  w.quiet(p.name)
   w.leave(p)
   host.away(p.slot)
 }

@@ -1,7 +1,7 @@
 /// `ichor.sound.Speaker` on macOS, with AVAudioEngine.
 Package {
     name: "ichor_coreaudio"
-    deps: [Dep { name: "ichor_sound" }]
+    deps: [Dep { name: "ichor_sound", allow_ffi: true }]
     ffi: Ffi {
         symbols: [
             "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "objc_retain", "objc_release", "memcpy",
