@@ -1,4 +1,4 @@
-/// How people carry their whole body until they are told otherwise: they aim, crawl, climb, swim, push, drive or ride. Also what they do
+/// How people carry their whole body until they are told otherwise: they crawl, climb, swim, push, drive or ride. Also what they do
 /// once by a clip of the library or of a game.
 namespace ichor.people
 
@@ -6,11 +6,12 @@ namespace ichor.people
 /// on as far as they move over the ground, and `Up` as far as they move up or down. `Stays` goes on by itself.
 @derive(Copy, Eq, Show) pub enum Way { Arms, Low, Along, Up, Stays }
 
-/// `clip` is a number in `Cast.moves`, and `still` that of someone who does not move, when there is one.
+/// `clip` is a number in `Cast.moves`, and `still` that of someone who does not move, when there is one. `aims` is for the clips of those who
+/// aim: see `Actor.stance_of_aim`.
 @derive(Copy) pub struct Stance { pub way: Way, pub clip: u64, pub still: Option<u64> = .None, pub aims: bool = false }
 
-priv const STANCES: [(str, Way); 10] = [
-    ("aim_pistol", .Arms), ("aim_rifle", .Arms), ("block", .Arms), ("crouch", .Low), ("crawl", .Along), ("climb", .Up), ("swim", .Along), ("push", .Along), ("drive", .Stays), ("ride", .Stays)
+priv const STANCES: [(str, Way); 8] = [
+    ("block", .Arms), ("crouch", .Low), ("crawl", .Along), ("climb", .Up), ("swim", .Along), ("push", .Along), ("drive", .Stays), ("ride", .Stays)
 ]
 
 /// The stance of that name for someone of this kind: one of the library, or a clip of the game.
@@ -18,7 +19,7 @@ pub fn Cast.stance(c: Cast, kind: u64, name: str) -> Option<Stance> {
     for s in STANCES {
         if s.0 != name { continue }
         let .Some(clip) = c.find(kind, "stance_$name") else { return .None }
-        return .Some(Stance { way: s.1, clip, still: if name == "swim" { c.find(kind, "stance_float") } else { .None }, aims: name.starts_with("aim") })
+        return .Some(Stance { way: s.1, clip, still: if name == "swim" { c.find(kind, "stance_float") } else { .None } })
     }
     let .Some(clip) = c.find(kind, name) else { return .None }
     .Some(Stance { way: if c.moves[clip].clip.speed > 0.0 { .Along } else { .Stays }, clip })
@@ -43,9 +44,10 @@ fn Actor.crouches(a: Actor) -> f32 {
 priv const GETS_IN: f32 = 0.35
 /// The part of the clip's own speed from which on they move as in the clip.
 priv const MOVES: f32 = 0.4
-/// Radians that a trunk turns aside and up or down for those who aim.
+/// Radians that a trunk turns aside and up or down for those who aim, and its part of the way up or down. The arms do the rest.
 priv const AIMS_ASIDE: f32 = 0.7
-priv const AIMS_UP: f32 = 0.9
+priv const AIMS_UP: f32 = 0.5
+priv const TRUNK_UP: f32 = 0.6
 
 /// What a stance needs from one step to the next.
 @derive(Copy) pub struct Carriage {
@@ -102,7 +104,7 @@ fn Actor.take_stance(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, go
     let over = c.pose(a.kind, x.clip, a.carriage.phase * clip.seconds)
     if x.still is .Some(still) { ichor.scene.mix_poses(mut over, c.pose(a.kind, still, a.carriage.time), 1.0 - soft(a.carriage.moves)) }
     match x.way {
-        .Arms => lay_over(k, mut poses, over, much, much * (1.0 - going))
+        .Arms => lay_over(k, mut poses, over, much, if a.seat is .Some(_) { 0.0 } else { much * (1.0 - going) })
         .Low => ichor.scene.mix_poses(mut poses, over, much * (1.0 - going))
         _ => ichor.scene.mix_poses(mut poses, over, much)
     }
@@ -116,14 +118,14 @@ priv fn Actor.change_stance(mut a: Actor) {
     a.carriage.time = 0.0
 }
 
-/// Turns the trunk of those who aim to what they look at.
+/// Turns the trunk of those who aim to where that points.
 fn Actor.aim(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, dt: f32) {
     let aims = if a.carriage.last is .Some(x) { x.aims } else { false }
     let (yaw, pitch) = (0.0f32, 0.0f32)
-    if aims { if a.now.looks is .Some(p) {
-        let way = a.turn().conjugate().mul_vec3(p.sub(a.eyes))
+    if aims { if a.now.aim is .Some(x) {
+        let way = a.points(x)
         yaw = std.f32.clamp(std.f32.atan2(way.x, way.z), -AIMS_ASIDE, AIMS_ASIDE)
-        pitch = std.f32.clamp(std.f32.atan2(way.y, std.f32.sqrt(way.x * way.x + way.z * way.z)), -AIMS_UP, AIMS_UP)
+        pitch = std.f32.clamp(std.f32.atan2(way.y, std.f32.sqrt(way.x * way.x + way.z * way.z)) * TRUNK_UP, -AIMS_UP, AIMS_UP)
     } }
     a.carriage.yaw.go(yaw, 14.0, dt)
     a.carriage.pitch.go(pitch, 14.0, dt)

@@ -20,8 +20,6 @@ export interface ClipFacts { seconds: number; loops: boolean; speed: number }
 /** For each stance the most meters a second that someone gets on with it, how high the eyes are of the player who is in it when that is not as
  * usual, and what it is. */
 export const STANCES: Record<string, { most: number; eyes?: number; about: string }> = {
-  aim_pistol: { most: 1.6, about: "both hands hold a pistol out. `at` is what they aim at, up and down too" },
-  aim_rifle: { most: 1.6, about: "a rifle at the shoulder, with `at` as for a pistol" },
   block: { most: 1.4, about: "forearms before the face" },
   crouch: { most: 0.9, eyes: 1.0, about: "down on one knee, and low when they walk" },
   crawl: { most: 0.55, eyes: 0.45, about: "flat on the ground, on elbows and knees" },

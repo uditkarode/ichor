@@ -9,7 +9,7 @@ export default screen({
       <text style={{ fontSize: 76, fontFamily: "serif", color: PAPER }}>Paint at dusk</text>
       <text style={{ fontSize: 24, color: PAPER, width: 860, textAlign: "center" }}>Hold the yard against five waves. Eight balls of paint and you are out.</text>
       <box style={{ flexDirection: "row", gap: 40, backgroundColor: INK, borderRadius: 10, padding: [18, 34] }}>
-        {[["W A S D", "Walk"], ["Shift", "Run"], ["C", "Duck"], ["Left button", "Shoot"], ["Right button", "Paint bomb"]].map(([key, what]) => (
+        {[["W A S D", "Walk"], ["Shift", "Run"], ["C", "Duck"], ["Left button", "Shoot"], ["R", "Fill the marker"], ["Right button", "Paint bomb"]].map(([key, what]) => (
           <box key={key} style={{ alignItems: "center", gap: 6 }}>
             <text style={{ fontSize: 22, fontWeight: "bold", color: PAPER }}>{key}</text>
             <text style={{ fontSize: 20, color: "#b9c0c9" }}>{what}</text>

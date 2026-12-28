@@ -72,7 +72,7 @@ export const host = {
   /** What is in the way of a box: the numbers of things, and -1 for the scenery. */
   overlaps(b: Block, past = -1): number[] { return numbers("overlaps", "", ...b.at, ...b.half, b.turn, past) },
   /** Lux at a point, from the sky and all lamps that reach it. */
-  light(at: V3): number { return numbers("light", "", ...at)[0]! },
+  light(at: V3, heading: number): number { return numbers("light", "", ...at, heading)[0]! },
   /** The decibels, dB(A), of the wind, the rain, the water and what else goes on outside, as much of it as comes to a point. */
   noise(at: V3): number { return numbers("noise", "", ...at)[0]! },
 

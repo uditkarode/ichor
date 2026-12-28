@@ -35,9 +35,9 @@ import { settings } from "./settings.js"
 import { Story, short } from "./story.js"
 import { nearest, noNumber, notNumber, Refusal, unknown } from "./refusal.js"
 import { CLEAR, COVERS, FAINT } from "./sounds.js"
-import { aim, around, blast, fly, FAR, hitFor, isOnTarget, launch, shoot, showAims, slide, stick, trace, traceTo } from "./shots.js"
+import { aim, around, blast, fly, FAR, hitFor, isOnTarget, launch, reload, reloads, shoot, showAims, slide, stick, trace, traceTo } from "./shots.js"
 import type { AimState, Flight, Shot, Stuck } from "./shots.js"
-import { expire, removePerson, removeThing, spawn } from "./spawn.js"
+import { bring, expire, itemsOf, removePerson, removeThing, spawn } from "./spawn.js"
 import type { Spares, SpawnDef } from "./spawn.js"
 import { gestureNames, isGesture, isStance, mostOf, secondsOf, showStance, STANCES, stanceNames } from "./stances.js"
 import type { StanceState } from "./stances.js"
@@ -123,6 +123,8 @@ export interface PersonState {
   spawned: boolean
   until: number | null
   aim: AimState | null
+  /** Since when they fill what they aim with, and for how long. */
+  reload?: { begun: number; seconds: number } | null
   /** How fast they slide after a push. */
   pushed: V3
 }
@@ -622,6 +624,7 @@ export class World {
       shown: o => w.isThere(me(o)),
       removed: o => !w.isThere(me(o)),
       on_target: o => isOnTarget(w, me(o)),
+      reloads: o => reloads(w, me(o)),
       is_player: o => me(o) === w.s.player,
       facing: o => ahead(me(o).heading, me(o) === w.s.player ? w.s.player.pitch : 0),
       speed: o => Math.hypot(me(o).speed, me(o).side),
@@ -638,6 +641,7 @@ export class World {
         const p = me(o), x = what === null ? null : w.one(what)
         p.aim = what === null ? null : { who: x?.name ?? null, to: x ? null : [...w.point(what)] as V3, begun: p.aim ? p.aim.begun : w.s.time, shot: p.aim?.shot ?? -9, kick: p.aim?.kick ?? 0 }
       },
+      reload: (o, how?: { seconds?: number }) => reload(w, me(o), how?.seconds),
       shoot: (o, how?: Shot) => hitFor(w, shoot(w, me(o), how)),
       launch: (o, kind: string, speed: number, how?: object) => launch(w, me(o), kind, speed, how as Shot & Record<string, unknown>),
       put: (o, where) => { w.meddle(); const p = me(o); w.comeBack(p); const r = w.resting(p, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
@@ -786,7 +790,7 @@ export class World {
       pick: (_, list: unknown[]) => { if (!list.length) throw new Refusal("there is nothing to pick from in an empty list"); return list[Math.floor(w.random() * list.length)] },
       sound: (_, name: string, at, how?: Loud) => w.emit(name, w.point(at), how, null),
       effect: (_, name: string, at, how?: EffectLook) => w.effect(name, w.point(at), how),
-      light: (_, at: V3) => host.light(at),
+      light: (_, at: V3) => host.light(at, w.s.player.heading),
       win: (_, text = "") => { w.meddle(); w.end("won", text) },
       lose: (_, text = "") => w.end("lost", text),
       goTo: (_, place: string, how?: { at?: string }) => {
@@ -1076,7 +1080,7 @@ export class World {
     const past = person ? -1 : this.number(what)
     const free = (to: V3): boolean => host.ray(from, to, past) === null
     if (!free(top) && !(person && free(add(what.at, [0, height * 0.6, 0])))) return 0
-    const lit = what === this.s.player ? this.s.player.lit : lightness(host.light(add(what.at, [0, height * 0.7, 0])))
+    const lit = what === this.s.player ? this.s.player.lit : lightness(host.light(add(what.at, [0, height * 0.7, 0]), this.s.player.heading))
     const near = 1 - (d / far) * 0.85
     const edge = 1 - 0.7 * (off / (wide / 2))
     const low = person && what.sneaks ? 0.7 : 1
@@ -1256,7 +1260,8 @@ export class World {
     }
     if (p.act?.name === "throw") { if (touches(this, p)) this.throw(p.act.thing!) }
     else if (i.throw) {
-      const name = [...p.items].reverse().find(n => this.kindOf(this.thing(n)!).body === "loose")
+      // What is in the hand, or else the last thing of the pockets that can be thrown. What is worn stays on.
+      const name = [...p.items].reverse().find(n => { const k = this.kindOf(this.thing(n)!); return k.body === "loose" && !k.worn })
       if (name) startAct(this, p, "throw", { thing: name })
     }
   }
@@ -1343,6 +1348,7 @@ export class World {
   begin(): void {
     this.fillHands()
     beginCamera(this)
+    for (const p of [...this.s.people]) { const put = p.spawned ? undefined : this.def.things[p.name]; if (put) bring(this, p, itemsOf(put)) }
     this.call(`${this.s.place}.start`, this.def.on?.["start"], {})
     for (const p of this.s.people) if (p.route.spots.length && p.task.name === "none") p.task = { ...resting(0), name: "patrol", step: 0 }
     for (const x of [...this.s.things, ...this.s.people]) if (!x.spawned && this.isThere(x) && !("home" in x && x.gone)) this.tell(x, "start")
@@ -1433,7 +1439,7 @@ export class World {
     fly(this, i.dt)
     this.meet()
     this.roam()
-    if (s.tick % EVERY.light === 0) s.player.lit = lightness(host.light(add(s.player.at, [0, s.player.height * 0.7, 0])))
+    if (s.tick % EVERY.light === 0) s.player.lit = lightness(host.light(add(s.player.at, [0, s.player.height * 0.7, 0]), s.player.heading))
     if (s.tick % EVERY.target === 0) s.player.target = this.aim()
     s.people.forEach((p, k) => { if ((s.tick + k) % EVERY.sight === 0) this.watch(p, i.dt * EVERY.sight) })
     this.listen()
@@ -1550,6 +1556,10 @@ export class World {
     const numbers: number[] = []
     for (const p of [this.s.player, ...this.s.people]) {
       if (p !== this.s.player && !this.isThere(p)) continue
+      if (!p.act && reloads(this, p)) {
+        names.push("reload")
+        numbers.push(p === this.s.player ? 1 : p.slot + 2, this.s.time - p.reload!.begun, p.reload!.seconds, 0, -1, 0, 0, 0, 0)
+      }
       showStance(this, p, p === this.s.player ? 1 : p.slot + 2, names, numbers)
       if (!p.act) continue
       const to = pointOf(this, p.act)
