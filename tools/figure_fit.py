@@ -70,6 +70,14 @@ class Standard:
             out[i] = turns[i] if p < 0 else out[p] @ turns[i]
         return at, out
 
+    def above(self, name):
+        """The bones from the one that this one hangs on up to the first."""
+        out, i = [], self.parents[self.index[name]]
+        while i >= 0:
+            out.append(self.names[i])
+            i = self.parents[i]
+        return out
+
     def __getitem__(self, name):
         return self.at[self.index[name]]
 

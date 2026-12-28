@@ -75,6 +75,8 @@ def fit(model, body, height, moves):
     turned = figure_fit.turns(at, std, rig)
     shaped = rig.how == "by its shape"
     weights, merged = (figure_shape.weights_for(rig, std, at, body.pos), {}) if shaped else figure_fit.carried(body, rig, std, at, made)
+    if shaped:
+        weights = figure_shape.take_apart(body, std, weights)
     fitted = figure_fit.Fitted(body, std, at, turned, weights)
     face = figure_face.move(fitted, model, rig)
 

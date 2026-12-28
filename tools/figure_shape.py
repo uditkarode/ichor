@@ -4,6 +4,8 @@ The person stands upright. The body becomes small cubes. The places that are far
 cubes are the hands, the feet and the top of the head. Arms, legs and neck are what gets thin between them and the trunk.
 Weights are those of heat that flows from the bones through the cubes, so that an arm does not warm the hip that it is next to.
 """
+from itertools import takewhile
+
 import numba
 import numpy as np
 from scipy import ndimage, sparse
@@ -20,6 +22,9 @@ from figure_read import Refused
 CUBES, FEW, MOST = 200, 96, 170_000
 # How high the hips of most people are, as a share of the height of their shoulders.
 HIPS = 0.675
+# How far the skin of most people is from the bones in it, as a share of their height.
+THICK = {"Head": 0.05, "Neck": 0.035, "Clavicle": 0.05, "UpperArm": 0.03, "Forearm": 0.025, "Hand": 0.02, "Thigh": 0.05, "Calf": 0.035, "Foot": 0.025, "Toe0": 0.02}
+THICK |= dict.fromkeys(("Pelvis", "Spine", "Spine1", "Spine2"), 0.09)
 UPRIGHT = "Without bones the model has to be one person who stands on both legs, with the arms away from the body"
 TAKES = ("one person in a T-pose or an A-pose", "a model with bones")
 
@@ -192,13 +197,19 @@ class Shape:
 
     def nearest_line(self, lines, names):
         """For each cube how far it is from the nearest of some named lines, on a way through the body, and the number of its
-        name."""
+        name. The line of a thick part of the body reaches farther than that of a thin one."""
         c, slot = self.cubes, np.full(len(self.cubes.cell), -1)
         for name, a, b in reversed(lines):
             n = int(np.linalg.norm(b - a) / c.size * 2) + 2
             slot[c.nearest(a + (b - a) * np.linspace(0.03, 0.97, n)[:, None])] = names.index(name)
-        far, _, source = dijkstra(self.graph, indices=np.flatnonzero(slot >= 0), min_only=True, return_predecessors=True)
-        return far, slot[np.maximum(source, 0)]
+        thin = np.array([THICK["Pelvis"] - THICK.get(name.split(" ")[-1], 0) for name in names]) * self.high + 1e-6 * c.size
+        # Each name is a place more, that far from all cubes on its line.
+        on, n = np.flatnonzero(slot >= 0), len(slot)
+        starts = sparse.coo_matrix((thin[slot[on]], (slot[on], on)), (len(names), n))
+        g = sparse.bmat([[self.graph, None], [starts, sparse.csr_matrix((len(names), len(names)))]]).tocsr()
+        far, _, source = dijkstra(g, indices=n + np.unique(slot[on]), min_only=True, return_predecessors=True)
+        of = source[:n] - n
+        return far[:n] - thin[of], of
 
     def level_middle(self, share):
         """A cube in the middle of the largest area at a height."""
@@ -398,7 +409,7 @@ class Shape:
             raise Refused(f"the model in {self.file} has no bones, neither of its arms stands out from the body, and it is built too unlike most people to guess where they are. {UPRIGHT}", TAKES)
         if lost:
             which = "both arms touch" if len(lost) == 2 else f"its {'left' if lost == ['L'] else 'right'} arm touches"
-            self.doubts.append(f"{which} the body, so where the joints are is a guess, and skin and clothes tear or stretch there when an arm is raised. It does for someone who stands, walks and talks far from the camera")
+            self.doubts.append(f"{which} the body, so where the joints are is a guess, and clothes stretch or show holes there when an arm is raised. It does for someone who stands, walks and talks far from the camera")
         for s, side in (("L", 1.0), ("R", -1.0)):
             if s in lines:
                 self.joints |= {f"{s} {b}": p for b, p in lines[s].items()}
@@ -507,6 +518,9 @@ def blended(c, values, pos):
     return out / np.maximum(out.sum(1, keepdims=True), 1e-9)
 
 
+# What moves as one when it comes to which parts of a body are close to one another.
+TRUNK = ("Pelvis", "Spine", "Spine1", "Spine2", "Neck")
+
 # The joints that are looked for, with the one that each hangs on.
 MAIN = {"Pelvis": None, "Neck": "Pelvis", "Head": "Neck"}
 for _s in "LR":
@@ -520,6 +534,37 @@ def weights_for(rig, std, at, pos):
     ends = [shape.joints[f"{s} tip"] for s in "LR"]
     tips = {s: min(ends, key=lambda p: np.linalg.norm(p - there[f"{s} Hand"])) for s in "LR"}
     return warmed(shape, bone_lines(there, tips, shape.top), std.names, rig.back(pos))
+
+
+def take_apart(body, std, weights):
+    """Parts of a body that only touch, such as a hand and a thigh or both feet, come apart: a place moves with bones that hang
+    close to one another, and the triangles from one such part to the other go."""
+    ways = [[*takewhile(lambda a: a not in TRUNK, [b, *std.above(b)]), ""] for b in std.names]
+    steps = lambda a, b: min(i + b.index(x) for i, x in enumerate(a) if x in b)
+    close = np.array([[steps(a, b) <= 2 for b in ways] for a in ways])
+    _, same = np.unique(np.round(body.pos / 1e-5).astype(np.int64), axis=0, return_inverse=True)
+    n, sides = same.max() + 1, body.tris[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    most = weights.argmax(1)
+    firm = close[most[sides[:, 0]], most[sides[:, 1]]]
+    # A piece of the trousers that the hand holds goes back to them.
+    a, b = same[sides[firm]].T
+    _, piece = connected_components(sparse.coo_matrix((np.ones(len(a)), (a, b)), (n, n)), directed=False)
+    piece = piece[same]
+    main = np.bincount(piece).argmax()
+    cut = sides[~firm]
+    cut = np.concatenate([cut, cut[:, ::-1]])
+    for k in np.setdiff1d(piece[cut], main):
+        beside = most[cut[(piece[cut[:, 0]] == k) & (piece[cut[:, 1]] != k), 1]]
+        if len(beside):
+            bone, mine = np.bincount(beside).argmax(), piece == k
+            weights[mine] = np.where(close[bone], weights[mine], 0)
+            weights[mine, bone] += 1e-3
+    most = weights.argmax(1)
+    weights = np.where(close[most], weights, 0)
+    a, b, c = most[body.tris].T
+    keep = close[a, b] & close[b, c] & close[c, a]
+    body.tris, body.part, body.look = body.tris[keep], body.part[keep], body.look[keep]
+    return weights / weights.sum(1, keepdims=True)
 
 
 def rig_for(model, body, ups):
