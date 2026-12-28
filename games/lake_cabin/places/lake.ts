@@ -24,7 +24,7 @@ export default place({
       birches: { grow: "birch", every: 10, groups: 0.65, away_from: { yard: 5, beach: 3 } },
       bushes: { grow: "bush", every: 6, groups: 0.7, away_from: { yard: 3, beach: 3 } },
       reeds: { grow: "reeds", in: "lake", groups: 0.7 },
-      rocks: { grow: "rocks", every: 8, groups: 0.5, away_from: { yard: 3 } },
+      rocks: { grow: "rocks", every: 13, groups: 0.5, away_from: { yard: 3 } },
       stones: { grow: "stones", every: 1.4, groups: 0.6 },
     },
   },

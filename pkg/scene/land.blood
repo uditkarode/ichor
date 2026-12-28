@@ -270,6 +270,12 @@ priv fn coast(mut g: GroundAt, level: f32, high: f32, soft: f32, s: f32) {
     if s < g.shore { g = GroundAt { water: level, shore: s, flows: 1.0, ..g } }
 }
 
+/// Covers the ground with another layer by a share `c`. Where two layers meet, one goes over into the other, and what is below
+/// both of them stays covered.
+priv fn laid(mut g: GroundAt, layer: u64, c: f32) {
+    if c > g.cover || c > 0.5 { g = GroundAt { cover: std.f32.max(c, g.cover), layer, ..g } }
+}
+
 priv fn Form.shape(f: Form, x: f32, z: f32, mut g: GroundAt) {
     if f.is == .Sea {
         // Coves and points of the shore.
@@ -291,12 +297,12 @@ priv fn Form.shape(f: Form, x: f32, z: f32, mut g: GroundAt) {
             g.y = mix(g.y, at.y, w)
             if f.layer is .Some(layer) {
                 let c = 1.0 - smooth(f.half - 0.25, f.half + 0.45, at.away + 0.35 * noise(x * 0.9, z * 0.9, f.seed) + 0.14 * noise(x * 3.1, z * 3.1, f.seed + 1))
-                if c > 0.0 { g = GroundAt { cover: std.f32.max(c, if g.layer == layer { g.cover } else { 0.0 }), layer, ..g } }
+                if c > 0.0 { laid(mut g, layer, c) }
             }
         }
         .Cover => {
             let c = 1.0 - smooth(f.half - f.soft * 0.5, f.half + f.soft * 0.5, at.away + 0.6 * f.soft * rolling(x * 0.22, z * 0.22, f.seed, 3))
-            if c > g.cover || c > 0.5 { if f.layer is .Some(layer) { g = GroundAt { cover: c, layer, ..g } } }
+            if f.layer is .Some(layer) { laid(mut g, layer, c) }
         }
         .Lake => {
             let s = at.away - f.half * (1.0 + 0.17 * rolling(x / f.half * 1.1 + 7.0, z / f.half * 1.1, f.seed, 4))
@@ -580,4 +586,12 @@ test "the height is the same on both sides of a line of the grid" {
         assert (l.height(x, 7.1) - l.at(x, 7.1).y).abs() < 0.25
     }
     assert l.lines[0] < -4000.0
+}
+
+test "a path over sand has no grass at its rim" {
+    let g = GroundAt { y: 0.0, cover: 1.0, layer: 3 }
+    laid(mut g, 1, 0.4)
+    assert g.layer == 3 && g.cover == 1.0
+    laid(mut g, 1, 0.6)
+    assert g.layer == 1 && g.cover == 1.0
 }

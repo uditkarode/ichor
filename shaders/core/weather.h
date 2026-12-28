@@ -98,7 +98,9 @@ void soak(FRAME, INOUT(Surface) s, bool still) {
     float n = value_noise(s.p.xz * 0.45f) * 0.6f + value_noise(s.p.xz * 1.3f + 17.0f) * 0.3f + value_noise(s.p.xz * 5.0f + 31.0f) * 0.1f;
     // Water runs off metal and varnish, and off all that moves.
     float metal = smoothstep(0.08f, 0.25f, max3(s.f0)), pores = (s.flags & SURFACE_MATTE) != 0u ? 1.0f : (s.flags & MATERIAL_SKIN) != 0u ? 0.0f : 0.3f;
-    float pool = still ? smoothstep(0.0f, 0.06f, n - 1.0f + F.wet * 0.5f) * smoothstep(0.9f, 0.97f, s.ng.y) * (1.0f - metal) * (1.0f - s.coat) : 0.0f;
+    // Open ground lets it run off where a floor would hold it.
+    float level_ = (s.flags & MATERIAL_LAND) != 0u ? smoothstep(0.985f, 0.998f, s.ng.y) : smoothstep(0.9f, 0.97f, s.ng.y);
+    float pool = still ? smoothstep(0.0f, 0.06f, n - 1.0f + F.wet * 0.5f) * level_ * (1.0f - metal) * (1.0f - s.coat) : 0.0f;
     float dry = sqrt(sqrt(max(sq(sq(s.roughness)) - s.relief, 1e-6f)));
     s.diffuse *= mix(1.0f, mix(mix(1.0f, 0.6f, open_), 0.4f, pool), pores);
     // Clothes, grass and soil drink the water. On stone it stays as a film.
