@@ -11,7 +11,7 @@ export default place({
       yard: { is: "level", at: [-14, 22], wide: 11 },
       beach: { is: "patch", at: [4, 14], wide: 13, of: "sand" },
       trail: { is: "path", along: [[-40, 78], [-24, 58], [-22, 42], [-15, 30]] },
-      shore_path: { is: "path", along: [[-9, 21], [2, 17], [6, 13]], wide: 1.2 },
+      shore_path: { is: "path", along: [[-9, 21], [-5, 19.5], [-1.5, 17]], wide: 1.2 },
       fence: { is: "fence", along: [[-24, 14], [-24, 31], [-18, 33]] },
       wall: { is: "wall", along: [[-50, 52], [-34, 50], [-28, 53]] },
     },
