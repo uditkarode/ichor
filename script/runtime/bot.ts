@@ -109,7 +109,7 @@ export class Bot {
   private heed(): void { const bad = this.w.problems[0]; if (bad) throw new Failed(`the rule ${bad.rule} failed`, { from: bad.error }) }
   /** Lets one tick pass. */
   tick(more: Partial<Input> = {}): void {
-    if (this.w.s.next) return
+    if (this.w.leaves()) return
     this.act(more)
     this.judge()
     this.heed()
@@ -120,7 +120,7 @@ export class Bot {
   /** Whether there is nothing left to do, since the game is won or went on to another place. A lost game ends the test, unless it waits for that. */
   protected over(): boolean {
     if (this.w.s.stage === "lost") throw new Failed(`the game is lost${this.w.s.ending ? `: ${this.w.s.ending}` : ""}`)
-    return this.w.s.stage === "won" || this.w.s.next !== null
+    return this.w.s.stage === "won" || this.w.leaves()
   }
 
   protected turnTo(yaw: number, pitch: number): boolean {
