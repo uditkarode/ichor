@@ -18,13 +18,56 @@ priv fn Spring.keep(mut s: Spring, mut t: ichor.scene.Tape) {
     t.real(mut s.speed)
 }
 
+priv const GRIPS: [Grip; 5] = [.Around, .Flat, .Level, .Handle, .Both]
+
+priv fn load_on(mut t: ichor.scene.Tape, mut x: Option<Load>) {
+    let has = x is .Some(_)
+    let l = x ?? Load { size: math.Vec3.ZERO, grip: .Around }
+    t.flag(mut has)
+    if !has {
+        x = .None
+        return
+    }
+    t.vector(mut l.size)
+    let n: u64 = 0
+    for i in 0..GRIPS.len() { if GRIPS[i] == l.grip { n = i } }
+    t.choice(mut n, GRIPS.len())
+    l.grip = GRIPS[n]
+    x = .Some(l)
+}
+
+priv fn act_on(mut t: ichor.scene.Tape, mut x: Option<Act>) {
+    let has = x is .Some(_)
+    let a = x ?? Act { deed: .Reach, since: 0.0, seconds: 0.0 }
+    t.flag(mut has)
+    if !has {
+        x = .None
+        return
+    }
+    let n: u64 = 0
+    for i in 0..DEEDS.len() { if DEEDS[i].1 == a.deed { n = i } }
+    t.choice(mut n, DEEDS.len())
+    a.deed = DEEDS[n].1
+    t.real(mut a.since)
+    t.real(mut a.seconds)
+    t.real(mut a.touch)
+    t.maybe_vector(mut a.to)
+    load_on(mut t, mut a.load)
+    x = .Some(a)
+}
+
 pub fn State.keep(mut s: State, mut t: ichor.scene.Tape) {
     t.vector(mut s.at)
     t.real(mut s.heading)
     t.real(mut s.speed)
+    t.real(mut s.side)
+    t.flag(mut s.low)
     t.flag(mut s.aloft)
     doing_on(mut t, mut s.doing)
     t.maybe_vector(mut s.friend)
+    t.maybe_vector(mut s.looks)
+    act_on(mut t, mut s.act)
+    load_on(mut t, mut s.load)
 }
 
 priv fn Worn.keep(mut w: Worn, mut t: ichor.scene.Tape) {
@@ -113,6 +156,14 @@ pub fn Actor.keep(mut a: Actor, mut t: ichor.scene.Tape, c: Cast) {
     t.real(mut a.shut)
     t.real(mut a.pace)
     t.real(mut a.phase)
+    a.hips.keep(mut t)
+    a.slant.keep(mut t)
+    t.flag(mut a.backs)
+    t.real(mut a.spin)
+    t.real(mut a.was_heading)
+    a.low.keep(mut t)
+    a.push.keep(mut t)
+    a.bend_in.keep(mut t)
     t.reals(mut a.raised)
     t.flag(mut a.fresh)
     t.vector(mut a.was_at)
@@ -142,4 +193,17 @@ pub fn Actor.keep(mut a: Actor, mut t: ichor.scene.Tape, c: Cast) {
     t.real(mut a.phone)
     t.real(mut a.calls)
     t.real(mut a.cup)
+    t.flag(mut a.sat)
+    act_on(mut t, mut a.acted)
+    t.poses(mut a.before)
+    t.poses(mut a.leaving)
+    t.real(mut a.left_since)
+    t.real(mut a.deep)
+    t.real(mut a.bend)
+    t.real(mut a.wrench)
+    t.vector(mut a.knock_at)
+    load_on(mut t, mut a.load)
+    t.real(mut a.holding)
+    t.poses(mut a.arms)
+    t.real(mut a.arms_since)
 }
