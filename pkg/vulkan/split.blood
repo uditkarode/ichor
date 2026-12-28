@@ -2,8 +2,8 @@
 /// longer than all that it does with a pipeline that it made before.
 namespace ichor.vulkan
 
-/// A function of a module: where its words begin and end, and the functions that it calls.
-priv struct Function { id: u32, from_: u64, to: u64, calls: Vec<u32> }
+/// A function of a module: where its words begin and end, and the other functions that it names.
+priv struct Function { id: u32, from_: u64, to: u64, names: Vec<u32> }
 
 /// A module whose functions were found.
 struct Parts {
@@ -21,7 +21,6 @@ priv const MODES: [u32; 2] = [16, 331]
 priv const DECORATIONS: [u32; 3] = [71, 332, 5632]
 priv const FUNCTION: u32 = 54
 priv const FUNCTION_END: u32 = 56
-priv const CALL: u32 = 57
 priv const LABEL: u32 = 248
 /// The instructions in functions that make no value: lines, stores, copies, writes, barriers, branches, returns and those that change
 /// a ray query.
@@ -37,11 +36,10 @@ fn Parts.new(move words: Vec<u32>) -> Parts {
         let length = std.num.max((words[at] >> 16).to_u64(), 1)
         if code == FUNCTION {
             inside = true
-            functions.push(Function { id: words[at + 2], from_: at, to: at, calls: [] })
+            functions.push(Function { id: words[at + 2], from_: at, to: at, names: [] })
         }
         if inside {
             let n = functions.len()
-            if code == CALL { functions[n - 1].calls.push(words[at + 3]) }
             if code == LABEL { maker[words[at + 1].to_u64()] = n.to_u32() } else if length > 2 && !NO_VALUE.any(|c| c == code) { maker[words[at + 2].to_u64()] = n.to_u32() }
             if code == FUNCTION_END {
                 functions[n - 1].to = at + length
@@ -49,6 +47,14 @@ fn Parts.new(move words: Vec<u32>) -> Parts {
             }
         }
         at += length
+    }
+    // Not only calls name functions, so each word that can be one counts. At worst a number brings one along that nobody needs.
+    let is_function: Vec<bool> = std.Vec.filled(maker.len(), false)
+    for f in functions { is_function[f.id.to_u64()] = true }
+    for i in 0..functions.len() {
+        for w in words[functions[i].from_..functions[i].to] {
+            if w.to_u64() < is_function.len() && is_function[w.to_u64()] && !functions[i].names.contains(w) { functions[i].names.push(w) }
+        }
     }
     Parts { words: move words, functions, maker }
 }
@@ -85,7 +91,7 @@ fn Parts.entry(p: Parts, name: str) -> Vec<u32> {
         for i in 0..p.functions.len() {
             if p.functions[i].id != x || needed[i] { continue }
             needed[i] = true
-            for c in p.functions[i].calls { next.push(c) }
+            for c in p.functions[i].names { next.push(c) }
         }
     }
     let out = p.words[0..HEADER].to_vec()
@@ -119,7 +125,7 @@ test "an entry keeps the functions that it calls and what is said about them" {
         op(71, 3), 7, 42
         op(71, 3), 9, 42
         op(19, 2), 1
-        op(FUNCTION, 5), 1, 3, 0, 2, op(LABEL, 2), 10, op(CALL, 4), 1, 11, 5, op(253, 1), op(FUNCTION_END, 1)
+        op(FUNCTION, 5), 1, 3, 0, 2, op(LABEL, 2), 10, op(57, 4), 1, 11, 5, op(253, 1), op(FUNCTION_END, 1)
         op(FUNCTION, 5), 1, 4, 0, 2, op(LABEL, 2), 12, op(1, 3), 1, 9, op(253, 1), op(FUNCTION_END, 1)
         op(FUNCTION, 5), 1, 5, 0, 2, op(LABEL, 2), 13, op(1, 3), 1, 7, op(253, 1), op(FUNCTION_END, 1)
     ]
