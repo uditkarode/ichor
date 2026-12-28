@@ -24,6 +24,8 @@ pub struct Play {
     priv filling: str
     /// What the pictures, the sounds and the glTF files in assets/ were like when the world was made.
     priv drawn: u64
+    /// Fields of the look that the scene of the place comes with.
+    priv scene_look: Vec<(str, f32)> = []
     /// What the files of the game were like when they were read, and when they were last looked at.
     priv stamp: u64
     priv looked: u64 = 0
@@ -168,7 +170,7 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         for x in settings_ { session.put(x.0, x.1) }
         session.open_screens(folders, [])?
         session.hearing.mixer.load(ichor.game.recordings_of(folders)?)
-        session.plays.push(Play { game: move g, stage: move stage, folders: folders.clone(), library, place: which, names, base, filling, drawn: stamp_of_drawn(folders)?, stamp })
+        session.plays.push(Play { game: move g, stage: move stage, folders: folders.clone(), library, place: which, names, base, filling, drawn: stamp_of_drawn(folders)?, stamp, scene_look: look_in(settings_) })
         session.player.on = true
         session.give_body(bodied)?
         session.plays[0].keeping = Keeping.read(folders, session.r.settings.upscale)?
@@ -217,6 +219,7 @@ priv fn Session.show_place(mut s: Session, move made: Made, place: str) needs { 
     s.plays[0].base = base
     s.plays[0].filling = filling
     s.plays[0].drawn = stamp_of_drawn(s.plays[0].folders)?
+    s.plays[0].scene_look = look_in(settings_)
     for x in settings_ { s.put(x.0, x.1) }
     s.give_body(bodied)?
     s.stale = true
@@ -430,6 +433,7 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
         s.people.tell(mut s.motion, i, now, if p.doing == ichor.game.SITS { .Some(p.seat) } else { .None }, falls)?
     }
     for x in news.names { if x.0 < s.plays[0].names.len() { s.plays[0].names[x.0] = x.1.clone() } }
+    if news.scene_look { s.take_scene_look() }
     s.plays[0].keeping.hear(news)
     for text in news.looks { s.take_look(text) }
     if news.mouse_free is .Some(yes) { s.plays[0].mouse_free = yes }
@@ -589,6 +593,20 @@ priv fn Session.glide(mut s: Session, g: Grasp, to: ichor.scene.Place, middle: m
     s.plays[0].grasps.push(Grasp { at, ..g })
     let own = math.Transform.from_rotation_translation(at.turn, at.at.sub(at.turn.mul_vec3(middle)))
     for m in s.motion.movers_of(g.thing) { s.r.world.place(m.0, own.mul(m.1), true) }
+}
+
+/// The settings of a scene that looks of a game can change.
+priv fn look_in(settings: [(str, f32)]) -> Vec<(str, f32)> { [(x.0.clone(), x.1) for x in settings if ichor.light.is_in_looks(x.0)] }
+
+/// Sets the time of day and the weather as the scene of the place has them.
+priv fn Session.take_scene_look(mut s: Session) {
+    let d = ichor.render.Look {}
+    s.r.look = ichor.render.Look {
+        sun_height: d.sun_height, sun_heading: d.sun_heading, haze: d.haze, night: d.night, clouds: d.clouds, wind: d.wind, moon: d.moon, moon_height: d.moon_height
+        moon_heading: d.moon_heading, stars: d.stars, fog: d.fog, wet: d.wet, rain: d.rain, emission: d.emission, warmth: d.warmth, exposure: d.exposure
+        fixed_exposure: d.fixed_exposure, adapts: d.adapts, aperture: d.aperture, shutter: d.shutter, ..s.r.look
+    }
+    for x in s.plays[0].scene_look.clone() { s.put(x.0, x.1) }
 }
 
 /// Sets the time of day and the weather as a rule or a place told it.

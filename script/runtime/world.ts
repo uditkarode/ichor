@@ -736,11 +736,7 @@ export class World {
       lose: (_, text = "") => w.end("lost", text),
       goTo: (_, place: string, how?: { at?: string }) => { if (!w.files.places.has(place)) throw unknown("place", place, [...w.files.places.keys()]); w.s.next = { place, ...how } },
       restart: () => { w.s.next = { place: w.s.place } },
-      look: (_, look) => {
-        const now = typeof look === "string" ? { from: look } : look, old = w.s.look ?? {}
-        w.s.look = now.from ? now : { ...old, ...now, ...(now.sun ? { sun: { ...(old["sun"] as object | undefined), ...now.sun } } : {}) }
-        host.look(now)
-      },
+      look: (_, look) => { const more = typeof look === "string" ? { from: look } : look; w.s.look = bothLooks(w.s.look ?? {}, more); host.look(more) },
       music: (_, name: string | null, how?: { loud?: number; seconds?: number }) => w.tune(name, how?.loud ?? 1, how?.seconds ?? SOFT),
       log: (_, ...what: unknown[]) => w.log(what.map(inWords).join(" ")),
     }))
@@ -1245,6 +1241,8 @@ export class World {
     this.tellEffects()
   }
 
+  /** Whether a rule asked for another place, or for a saved game that the engine has to begin with. */
+  leaves(): boolean { return this.s.next !== null && (this.s.next.place !== this.s.place || this.s.next.saved !== undefined) }
   /** Begins the place anew when a rule asked for that. */
   restarts(): boolean {
     if (this.s.next?.place !== this.s.place || this.s.next.saved !== undefined) return false
@@ -1442,6 +1440,12 @@ const size3 = (a: V3): number => Math.hypot(a[0], a[1], a[2])
 export const lightness = (lux: number): number => clamp((Math.log10(Math.max(lux, 1e-4)) + 0.3) / 2.3, 0, 1)
 /** A name as someone would read it. */
 export const words = (name: string): string => name.replace(/_/g, " ")
+
+/** One look that does what two do after each other. A time of day by its name leaves only the lamps as they were. */
+function bothLooks(first: Record<string, unknown>, then: Record<string, unknown>): Record<string, unknown> {
+  if ("from" in then) return { ...Object.fromEntries(["lamps", "warmth"].flatMap(k => (k in first ? [[k, first[k]]] : []))), ...then }
+  return { ...first, ...then, ...("sun" in first || "sun" in then ? { sun: { ...first["sun"] as object, ...then["sun"] as object } } : {}) }
+}
 
 function nearestSpot(w: World, p: PersonState): number {
   let best = 0
