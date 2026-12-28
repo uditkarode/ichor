@@ -9,7 +9,7 @@ import type { Base, Filling, ModelMade } from "./handover.js"
 import { host } from "./host.js"
 import { help } from "./help.js"
 import { declared } from "./names.js"
-import { nearest, Refusal } from "./refusal.js"
+import { nearest, Refusal, unknown } from "./refusal.js"
 import { places, told } from "./trace.js"
 import type { Told } from "./trace.js"
 import { resting } from "./people.js"
@@ -25,7 +25,8 @@ let laid: Laid | null = null
 let filling: Filling | null = null
 let world: World | null = null
 let loadProblems: Told[] = []
-let played: { name: string; path: number[]; inputs: number[] } | null = null
+/** A test that is played again, tick by tick, and how far it is. */
+let replay: { inputs: Input[]; next: number } | null = null
 const laidOut = new Set<string>()
 const tenth = (x: number): number => Math.round(x * 10) / 10
 
@@ -160,8 +161,27 @@ const calls: Record<string, (text: string) => unknown> = {
     }
   },
 
-  /** What the bot did in the last test, five numbers for each tick, to play it again with a picture. */
-  engine_played() { return played },
+  /** Plays a test, and begins the place again to show it with `engine_next`. Returns how it went. */
+  engine_replay(text: string) {
+    const { name, seed } = JSON.parse(text) as { name: string; seed: number }
+    const { files } = game()
+    const def = files.tests.get(name)
+    if (!def) throw unknown("test", name, [...files.tests.keys()])
+    if (def.place !== laid!.name) throw new Refusal(`the test ${name} is about the place ${def.place}, and ${laid!.name} is open`, { example: `ichor play place=${def.place}` })
+    const { error, bot } = playTest(name, seed)
+    replay = { inputs: bot.inputs, next: 0 }
+    world = begin(seed, null)
+    return { ticks: bot.inputs.length, passed: error === null, ...(error === null ? {} : { failed: { step: bot.step, ...told(error) } }) }
+  },
+  /** One more tick of the test that is played again. */
+  engine_next() {
+    const w = running()
+    const i = replay?.inputs[replay.next++]
+    if (!i) return { turn: null }
+    w.step(i)
+    takeProblems(w)
+    return { turn: [i.yaw, i.pitch] }
+  },
 
   engine_save() { return running().s },
 
@@ -180,17 +200,7 @@ const calls: Record<string, (text: string) => unknown> = {
   /** Plays one test from the start of its place. */
   engine_test(text: string) {
     const { name, seed } = JSON.parse(text) as { name: string; seed?: number }
-    const { files } = game()
-    const def = files.tests.get(name)!
-    const w = (world = begin(seed ?? 1, null))
-    const bot = new Bot(w, files, def, () => ({ found: false, there: [] }))
-    let error: unknown = null
-    const tell = (): void => { const p = w.problems[0]; if (p) throw new Failed(`the rule ${p.rule} failed`, { from: p.error }) }
-    try {
-      tell()
-      def.play({ bot, world: w.face, player: w.playerFace, expect(fact: boolean, why: string) { if (!fact) throw new Failed(`expected: ${why}`) } })
-    } catch (e) { error = e }
-    played = { name, path: bot.path, inputs: bot.inputs }
+    const { error, bot, w } = playTest(name, seed ?? 1)
     if (w.logs.length) found.log[name] = w.logs.slice(-20)
     if (w.s.stage === "won") found.proven.add(w.s.place)
     if (error === null) found.passed.push(name)
@@ -233,10 +243,25 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** The place in the TypeScript for the trace of an error that ended a call. */
   engine_trace(text: string) {
+    if (ended) { const t = ended; ended = null; return t }
     const { why, stack } = JSON.parse(text) as { why: string; stack: string }
     const at = places(stack)
     return { why, ...(at[0] ? { at: at[0] } : {}), ...(at[1] ? { from: at[1] } : {}) }
   },
+}
+
+/** Lets a bot play a test from the start of the place that is open. */
+function playTest(name: string, seed: number): { error: unknown; bot: Bot; w: World } {
+  const { files } = game()
+  const def = files.tests.get(name)!
+  const w = (world = begin(seed, null))
+  const bot = new Bot(w, files, def, () => ({ found: false, there: [] }))
+  try {
+    const p = w.problems[0]
+    if (p) throw new Failed(`the rule ${p.rule} failed`, { from: p.error })
+    def.play({ bot, world: w.face, player: w.playerFace, expect(fact: boolean, why: string) { if (!fact) throw new Failed(`expected: ${why}`) } })
+    return { error: null, bot, w }
+  } catch (error) { return { error, bot, w } }
 }
 
 const takeProblems = (w: World): (Told & { rule: string; count: number })[] => {
@@ -360,9 +385,13 @@ function explain(text: string): Told[] {
   return out
 }
 
+/** What ended the last call, for `engine_trace`. */
+let ended: Told | null = null
+
 for (const [name, f] of Object.entries(calls)) {
   (globalThis as unknown as Record<string, unknown>)[name] = (text: string): string => {
-    const out = f(text)
+    let out: unknown
+    try { out = f(text) } catch (e) { ended = told(e); throw e }
     return out === undefined ? "" : JSON.stringify(out)
   }
 }

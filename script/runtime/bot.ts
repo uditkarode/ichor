@@ -28,8 +28,8 @@ export class Bot {
   private low = false
   /** What the bot does now, for the answer when it goes wrong. */
   step = "start"
-  path: number[] = []
-  inputs: number[] = []
+  /** All that it did, one entry for each tick, to play it again with a picture. */
+  readonly inputs: Input[] = []
   /** Presses a button of a screen by its text. The one who has the screens gives it. */
   readonly pressButton: (text: string) => { found: boolean; there: string[] }
 
@@ -46,8 +46,7 @@ export class Bot {
     const i: Input = { ...REST, dt: TICK, yaw: this.yaw, pitch: this.pitch, sneak: this.low, ...more }
     breathe()
     this.w.step(i)
-    this.inputs.push(i.yaw, i.pitch, i.ahead, i.side, (i.run ? 1 : 0) | (i.sneak ? 2 : 0) | (i.jump ? 4 : 0) | (i.use ? 8 : 0) | (i.throw ? 16 : 0))
-    if (this.w.s.tick % 15 === 0) this.path.push(this.w.s.player.at[0], this.w.s.player.at[2])
+    this.inputs.push(i)
     const bad = this.w.problems[0]
     if (bad) throw new Failed(`the rule ${bad.rule} failed`, { from: bad.error })
     if (this.def.always && !this.def.always({ world: this.w.face, player: this.w.playerFace })) throw new Failed("`always` is not true any more")

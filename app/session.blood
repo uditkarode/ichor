@@ -425,7 +425,7 @@ fn Session.forget_all(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, st
 }
 
 /// Commands that change what there is to see without a picture of it. Those that also draw say so by themselves.
-const CHANGES: [str; 12] = ["set", "undo", "go", "look", "walk", "throw", "push", "person", "listen", "load", "restart", "reload"]
+const CHANGES: [str; 13] = ["replay", "set", "undo", "go", "look", "walk", "throw", "push", "person", "listen", "load", "restart", "reload"]
 
 test "what changes the world is a command" { for c in CHANGES { assert commands().any(|x| x.name == c) } }
 
@@ -793,12 +793,13 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         "record" => s.record(w, mut j)?
         "game" => {
             if s.plays.len() == 0 { fail Refused { why: "no game runs here", example: "ichor play game=games/cafe_night" } }
-            let now = try { s.plays[0].ask(mut s.motion, "engine_now", "")? } catch { ichor.game.Wrong { json } => fail Refused { why: json }, _ => ? }
+            let now = try { s.plays[0].ask(mut s.motion, "engine_now", "")? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
             try {
                 j.field_raw("game", now)?
                 if s.plays[0].wrong != "" { j.field_raw("files", s.plays[0].wrong)? }
             } catch { std.json.Bad { .. } => fail Refused { why: "the state of the game can't be read" } }
         }
+        "replay" => s.replay(w, mut j)?
         "reload" => s.r.reload()?
         "source" => {
             let language = w.text("language") ?? "metal"

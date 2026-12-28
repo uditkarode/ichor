@@ -6,7 +6,7 @@ const USAGE: str = """
                 [props=assets/street.txt] [people=17] [between=1] [budget=MILLISECONDS] [dlss5=1] [sound=0] [volume=1]
         Opens a scene in a window. Click to look around, w a s d e q to move, shift to run, scroll for the pace,
         escape to let the mouse go, command f for the full screen, command q to end. On Linux these are f11 or control f,
-        and control q. Click again to throw a ball.
+        and control q, once escape has let the mouse go. Click again to throw a ball.
         f goes from flying to walking and back. Space jumps, v shows the player from behind, and b lets them be the next
         one of the people.
         between= is how many pictures to make up between every two drawn ones. With a budget, the traced size follows
@@ -167,7 +167,13 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
     defer ichor.gpu.Gpu.close(dev)
     let s = if option(args, "game") is .Some(folder) {
         let engine = std.path.resolve(".")?
-        open_play(dev, ichor.game.Folders { engine, game: std.path.resolve(folder)? }, option(args, "place"), move settings)?
+        try { open_play(dev, ichor.game.Folders { engine, game: std.path.resolve(folder)? }, option(args, "place"), move settings)? } catch {
+            Refused { why, valid, example } => {
+                say(Refused { why, valid, example }.answer())?
+                return 1
+            }
+            _ => ?
+        }
     } else { open_session(dev, scene, list, option(args, "loose") ?? LOOSE, people.to_u64(), move settings)? }
     s.folder = std.path.resolve(".")?
     let between = number("between", option(args, "between") ?? "0")?

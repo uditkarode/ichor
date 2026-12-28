@@ -94,6 +94,9 @@ pub fn commands() -> Vec<Command> { [
     takes(cmd("help", "lists the commands, or explains one", "help throw", []), text("command", "the command to explain"), false)
     cmd("state", "the size, the frame, the time, the graphics card's milliseconds for a frame, and a number for where all things are", "state", [])
     cmd("game", "what goes on in the game: where the player and the characters are and what they do, and the state of things", "game", [])
+    takes(cmd("replay", "plays a test of the game again and saves pictures of it, the last one of its end, where a test that failed went wrong", "replay finish pictures=4", [
+        num("pictures", "how many, spread over the test"), num("at", "seconds into the test, for a picture of that moment"), num("seed", "as for try"), text("out", "the file, out/TEST.png by default"), num("wide", "the width of the pictures")
+    ]), needed(text("test", "its name")), false)
     cmd("list", "everything that set can change, with its value", "list", [])
     cmd("set", "changes the camera, the light or the look", "set sun.height=5 sun.heading=120", set_args())
     cmd("undo", "takes back the last set, go, look or load, except for where things are", "undo", [])

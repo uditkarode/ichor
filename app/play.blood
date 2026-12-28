@@ -13,6 +13,8 @@ pub struct Play {
     /// What the files of the game were like when they were read, and when they were last looked at.
     priv stamp: u64
     priv looked: u64 = 0
+    /// Whether a test is played again.
+    priv replays: bool = false
     /// Keys that went down since the last step.
     priv tapped: Vec<str> = []
     /// What there is to tell, one line of JSON each, until someone prints it.
@@ -91,10 +93,24 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         session.begin_play("{\"seed\":1}")?
         session
     } catch {
-        ichor.game.Wrong { json } => fail Refused { why: json }
+        ichor.game.Wrong { json } => fail refusal_in(json)
         ichor.game.Broken { why } => fail Refused { why }
         _ => ?
     }
+}
+
+/// The first mistake in an answer of the scripts.
+fn refusal_in(json: str) -> Refused {
+    let out = Refused { why: json.clone() }
+    let .Some(v) = (try std.json.Value.parse(json)).ok() else { return out }
+    let .Some(all) = v.get_view("failed") else { return out }
+    let .Some(first) = all.at_view(0) else { return out }
+    out.why = if first.get_view("why") is .Some(x) { x.as_str() ?? "" } else { "" }
+    if first.get_view("at") is .Some(x) { out.why = "${out.why} (${x.as_str() ?? ""})" }
+    if all.len() > 1 { out.why = "${out.why}, and ${all.len() - 1} more. ichor try tells all" }
+    if first.get_view("valid") is .Some(x) { for i in 0..x.len() { if x.at_view(i) is .Some(y) { out.valid.push(y.as_str() ?? "") } } }
+    if first.get_view("example") is .Some(x) { out.example = x.as_str() ?? "" }
+    out
 }
 
 priv fn role_of(p: ichor.game.Role) -> ichor.scene.Placed {
@@ -203,7 +219,7 @@ fn Session.play_on(mut s: Session, seconds: f32) needs { ichor.script.Js, std.sy
     if seconds > 0.0 {
         s.people.brace(mut s.motion, seconds)?
         let input = s.input(seconds)
-        try { s.hear_out(s.plays[0].ask(mut s.motion, "engine_tick", input)?) } catch { ichor.game.Wrong { json } => s.plays[0].tell_once(json), _ => ? }
+        try { s.hear_out(s.plays[0].ask(mut s.motion, if s.plays[0].replays { "engine_next" } else { "engine_tick" }, input)?) } catch { ichor.game.Wrong { json } => s.plays[0].tell_once(json), _ => ? }
         s.player.pawn = s.plays[0].stage.pawn.clone()
         s.player.nod(seconds)
     }
@@ -300,4 +316,49 @@ priv fn Play.fits(mut p: Play, mut m: ichor.motion.Motion) needs { ichor.script.
     p.stage.clear(mut m)?
     let filling = p.game.ask_filling(mut p.stage, mut m, p.place)?
     if base != p.base || filling != p.filling { fail ichor.game.Broken { why: "the scene, the models or the places of things changed. Start the game again to see that" } }
+}
+
+/// How a test went that is played again.
+@derive(std.Json) priv struct Replay { ticks: u64, passed: bool }
+
+/// Frames that are drawn before a picture, so that what moves is as clean as in the running game.
+const LEAD: u64 = 24
+
+/// Plays a test again and saves pictures of it: at `at` seconds, or `count` of them up to its end. The game goes on from there.
+fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
+    if s.plays.len() == 0 { fail Refused { why: "no game runs here", example: "ichor serve game=games/cafe_night" } }
+    let count = std.num.max(w.count("pictures", 1, 100)?, 1)
+    let wide = s.wide_of(w)?
+    let how = std.json.Writer.new()
+    how.begin_object()
+    how.field_str("name", w.plain[0])
+    how.field_u64("seed", w.count("seed", 1, 1000000)?)
+    how.end_object()
+    let told = try { s.plays[0].ask(mut s.motion, "engine_replay", how.finish())? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
+    let .Some(r) = (try std.json.decode<Replay>(told)).ok() else { fail Refused { why: "the test can't be read: $told" } }
+    let ends: Vec<u64> = [r.ticks * (k + 1) / count for k in 0..count]
+    if w.text("at") is .Some(_) { ends = [std.num.min((w.number("at", 0.0)? * 60.0).to_u64(), r.ticks)] }
+    try { j.field_raw("test", told)? } catch { std.json.Bad { .. } => {} }
+    s.plays[0].stage.news = ichor.game.News {}
+    s.plays[0].replays = true
+    defer s.plays[0].replays = false
+    s.time = 0.0
+    j.key("pictures")
+    j.begin_array()
+    let tick: u64 = 0
+    for k in 0..ends.len() {
+        while tick < ends[k] {
+            if ends[k] - tick <= LEAD { s.advance(1.0 / 60.0)? } else { s.live(1.0 / 60.0)? }
+            tick += 1
+        }
+        let path = w.text("out") ?? "out/${w.plain[0]}.png"
+        if ends.len() > 1 { path = path.replace(".png", "-${k + 1}.png") }
+        let p = s.r.picture()?
+        let _ = save_png(path, s.r.settings.width, s.r.settings.height, p, wide)?
+        j.begin_object()
+        j.field_str("path", std.path.join(s.folder, path))
+        j.field_f64("at", round_to(tick.to_f64() / 60.0, 100.0))
+        j.end_object()
+    }
+    j.end_array()
 }
