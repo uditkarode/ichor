@@ -373,7 +373,7 @@ declare module "ichor" {
     areas?: Readonly<Record<string, Area>>
     things: Readonly<Record<string, Put>>
     /** Where the player begins, and where they look. */
-    start: Spot | { readonly at: Spot; readonly facing?: Facing }
+    start: Spot | { readonly at: Spot | Vec3; readonly facing?: Facing }
     /** When it is won. `try` calls a place unproven until a test gets there. */
     goal?: (e: Event) => boolean
     on?: {

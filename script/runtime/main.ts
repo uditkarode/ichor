@@ -111,7 +111,8 @@ const calls: Record<string, (text: string) => unknown> = {
     }
     // A pose can show any of the game's own models later.
     for (const m of files.models.keys()) models.add(m)
-    filling = { models: [...models].map(m => modelMade(files, m)), things, people }
+    const { view, figure } = files.game.player ?? {}
+    filling = { models: [...models].map(m => modelMade(files, m)), things, people, player: figure ?? (view === "behind" ? library.figures[0] ?? null : null) }
     laidOut.add(name)
     found.failed.push(...problems.map(told))
     return { filling, problems: problems.map(told) }
@@ -122,7 +123,7 @@ const calls: Record<string, (text: string) => unknown> = {
     const { seed, keep } = JSON.parse(text || "{}") as { seed?: number; keep?: WorldState }
     world = begin(seed ?? 1, keep ?? null)
     world.show()
-    return { problems: takeProblems(world), turn: [world.s.player.heading, world.s.player.pitch] }
+    return { problems: takeProblems(world), turn: [world.s.player.heading, world.s.player.pitch], behind: game().files.game.player?.view === "behind" }
   },
 
   /** One frame of the live game. */
@@ -312,6 +313,7 @@ function begin(seed: number, keep: WorldState | null): World {
   if (keep) carryOver(keep, s)
   const w = new World(files, laid!.map, s)
   if (!keep) w.begin()
+  else s.things.forEach((t, i) => { if (t.holder) host.hold(i, t.holder === "player" ? 1 : 2 + s.people.findIndex(p => p.name === t.holder)) })
   return w
 }
 
@@ -370,7 +372,7 @@ function explain(text: string): Told[] {
     const m = /^(.*?)\((\d+),(\d+)\): error TS(\d+): (.*)$/.exec(line)
     if (!m) { if (line.trim() && out.length) out[out.length - 1]!.why += `. ${line.trim()}`; else if (line.trim()) out.push({ why: line.trim() }); continue }
     const file = m[1]!.replace(/^.*?((?:kinds|places|ui|assets|tests)\/[^/]+|game\.ts|[^/]+)$/, "$1")
-    const why = m[5]!.replace(/State<NoInfer<(.*?)>>/g, "$1").replace(/import\("ichor"\)\./g, "")
+    const why = m[5]!.replace(/State<NoInfer<(.*?)>>/g, "$1").replace(/import\("ichor"\)\./g, "").replace(/\(\(index: number\) => string \| undefined\) \| /g, "")
     const t: Told = { why, at: `${file}:${m[2]}` }
     // What follows from a mistake that is already told.
     if (/on type 'never'/.test(why) && out[out.length - 1]?.at === t.at) continue

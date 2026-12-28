@@ -76,6 +76,7 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         let movers = add_models(mut s, folders, filling, stage.shapes)?
 
         let roles = [role_of(p) for p in filling.people]
+        if filling.player is .Some(figure) { roles.append_move([role_of(ichor.game.Role { name: "player", kind: "player", figure: figure.clone(), at: [x for x in base.start], heading: 0.0 })]) }
         let own = std.path.join(std.path.parent(base.scene ?? "assets/none.gltf") ?? ".", "people")
         let people = load_people(mut s, [std.path.join(folders.engine, "assets/people"), std.path.join(folders.engine, own)], 0, chairs, roles)?
         people.enter(mut s)
@@ -90,6 +91,10 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         for x in settings_ { session.put(x.0, x.1) }
         session.plays.push(Play { game: move g, stage: move stage, folders: folders.clone(), library, place: which, base: base_text, filling: filling_text, stamp })
         session.player.on = true
+        if filling.player is .Some(_) {
+            session.player.pawn = session.plays[0].stage.pawn.clone()
+            session.set_body(.Some(session.people.all.len() - 1))?
+        }
         session.begin_play("{\"seed\":1}")?
         session
     } catch {
@@ -165,6 +170,7 @@ priv fn add_models(mut s: ichor.scene.Scene, folders: ichor.game.Folders, f: ich
 priv fn Session.begin_play(mut s: Session, how: str) needs { ichor.script.Js, std.sys.Fs } fails { ichor.game.Wrong, ichor.motion.MotionError } {
     let answer = s.plays[0].ask(mut s.motion, "engine_begin", how)?
     s.hear_out(answer)
+    if s.player.body is .Some(_) { s.set_behind(answer.contains("\"behind\":true"))? }
     s.player.pawn = s.plays[0].stage.pawn.clone()
     s.show_play(0.0)?
 }
@@ -242,6 +248,39 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
     if s.player.on {
         s.player.face(s.yaw * RADIANS, seconds)
         s.look_out(seconds)
+    }
+    s.show_held()
+}
+
+/// Where the player holds something with a body that is not shown: meters to the right, down and ahead of the eyes, and how
+/// much farther away something large is.
+const IN_HAND: math.Vec3 = math.Vec3 { x: 0.2, y: -0.2, z: 0.38 }
+const LARGER: f32 = 0.7
+
+/// Shows what people have in their hands. Of several things it is the last one.
+priv fn Session.show_held(mut s: Session) {
+    let held = s.plays[0].stage.held.clone()
+    for k in 0..held.len() {
+        let (thing, who) = held[k]
+        if held[k + 1..].any(|h| h.1 == who) { continue }
+        let body: Option<u64> = if who > 1 { .Some(s.people.first_role() + who - 2) } else if s.player.behind { s.player.body } else { .None }
+        let shape = s.plays[0].stage.shape_of(s.motion, thing)
+        let at: Option<math.Transform> = match body {
+            .Some(b) => s.people.all[b].palm(s.people.cast)
+            .None => {
+                let c = s.r.camera
+                let f = c.forward
+                let right = math.Vec3.new(-f.z, 0.0, f.x).normalize_or_zero()
+                let ahead = math.Vec3.new(f.x, 0.0, f.z).normalize_or_zero()
+                let large = std.f32.max(shape.size.x, std.f32.max(shape.size.y, shape.size.z)) * LARGER
+                // It follows the head up and down, but less than the eyes do.
+                let place = c.eye.add(right.scale(IN_HAND.x + large * 0.3)).add(math.Vec3.new(0.0, IN_HAND.y - large * 0.3 + f.y * 0.25, 0.0)).add(ahead.scale(IN_HAND.z + large))
+                .Some(math.Transform.from_rotation_translation(math.Quat.from_rotation_y(-heading_to(ahead)), place))
+            }
+        }
+        let .Some(hand) = at else { continue }
+        let own = hand.mul(math.Transform.from_translation(shape.middle.scale(-1.0)))
+        for m in s.motion.movers_of(thing) { s.r.world.place(m.0, own.mul(m.1), true) }
     }
 }
 

@@ -9,7 +9,7 @@ namespace ichor.game
 @derive(std.Json) pub struct Lamp { pub at: Vec<f64>, pub lumen: f64 }
 
 /// The things and characters of a place.
-@derive(std.Json) pub struct Filling { pub things: Vec<Placement>, pub people: Vec<Role> }
+@derive(std.Json) pub struct Filling { pub things: Vec<Placement>, pub people: Vec<Role>, pub player: Option<str> }
 @derive(std.Json) pub struct Placement { pub name: str, pub kind: str, pub model: str, pub body: str, pub weight: Option<f64>, pub at: Vec<f64>, pub turn: Vec<f64> }
 @derive(std.Json) pub struct Role { pub name: str, pub kind: str, pub figure: str, pub at: Vec<f64>, pub heading: f64 }
 
@@ -42,6 +42,8 @@ pub struct Stage {
     /// For each thing, the shapes that it can have, in the order of its forms, and what it closes of the ground.
     pub forms: Vec<Vec<u64>> = []
     priv closed: Vec<ichor.crowd.Block> = []
+    /// Things that someone has in their hands, the last one last, with who that is as in `host.hold`.
+    pub held: Vec<(u64, u64)> = []
     /// The loose things of the scene before anything happened.
     priv fresh: Vec<u8> = []
     /// The number of the first character of the game among all people who have a body.
@@ -121,6 +123,9 @@ pub fn Stage.fill(mut st: Stage, mut m: ichor.motion.Motion, f: Filling, kinds: 
     st.fresh = m.save()
 }
 
+/// The shape that a thing has now.
+pub fn Stage.shape_of(st: Stage, m: ichor.motion.Motion, thing: u64) -> Shape { st.shapes[st.forms[thing][m.form(thing)]].clone() }
+
 /// Closes the ground below a thing that stands on it, or opens it when the thing is gone.
 priv fn Stage.close(mut st: Stage, m: ichor.motion.Motion, thing: u64) fails { ichor.motion.MotionError } {
     if m.mode(thing) != .Still {
@@ -186,6 +191,12 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             let w = m.where_is(n[0].to_u64())?
             mark([w.at.x.to_f64(), w.at.y.to_f64(), w.at.z.to_f64(), w.turn.x.to_f64(), w.turn.y.to_f64(), w.turn.z.to_f64(), w.turn.w.to_f64(), w.speed.x.to_f64(), w.speed.y.to_f64(), w.speed.z.to_f64()])
         }
+        "hold" => {
+            let t = n[0].to_u64()
+            st.held.retain({ h => h.0 != t })
+            if n[1] > 0.0 { st.held.push((t, n[1].to_u64())) }
+            mark([])
+        }
         "push" => {
             m.push_thing(n[0].to_u64(), vec(n, 1))?
             mark([])
@@ -207,6 +218,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             mark(out)
         }
         "reset" => {
+            st.held = []
             m.load(st.fresh)?
             for t in 0..m.things() { st.close(m, t)? }
             mark([])

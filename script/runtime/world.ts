@@ -387,6 +387,7 @@ export class World {
     t.holder = who.name
     who.items.push(t.name)
     host.body(this.number(t), 0)
+    host.hold(this.number(t), who === this.s.player ? 1 : 2 + this.s.people.indexOf(who))
     this.tell(t, "taken", { by: this.faceOf(who.name) })
   }
   letGo(t: ThingState): void {
@@ -394,6 +395,7 @@ export class World {
     const p = this.person(t.holder)
     if (p) p.items = p.items.filter(n => n !== t.name)
     t.holder = null
+    host.hold(this.number(t), 0)
   }
   /** Moves a thing to where its home and its pose have it. */
   private settle(t: ThingState): void {
