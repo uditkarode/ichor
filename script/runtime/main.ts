@@ -34,7 +34,7 @@ import type { Input, Arrival, PersonState, WorldState } from "./world.js"
 import { isExact, keptIn, mended, noSaves, useSaves } from "./saves.js"
 import type { Kept, Row } from "./saves.js"
 import { NO_PAD } from "./pads.js"
-import { keyboardKeys, ownKeys, useSettings } from "./settings.js"
+import { keyboardKeys, ownKeys, settings, useSettings } from "./settings.js"
 import type { Settings } from "./settings.js"
 import { lettersWithoutFont, Screens } from "./screens.js"
 import type { Handling } from "./screens.js"
@@ -603,6 +603,7 @@ function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, 
   const s = fresh(seed), from = kept?.state ?? (keep && revived(keep))
   if (from) carryOver(from, s, kept)
   remade = from ? [...renewed("world.state", s.shared), ...[...s.things, ...s.people].flatMap(x => renewed(x.name, x.state))] : []
+  settings().by = s.pad.by
   const w = new World(files, laid!.map, s, () => fresh(seed), spares)
   useWorld(w)
   laid!.follow(name => w.person(name)?.at ?? null)

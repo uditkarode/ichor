@@ -37,7 +37,7 @@ export default screen({
           ))}
           {!world.state.typing && (world.message ?? world.prompt) && (
             <box style={{ backgroundColor: PANEL, borderRadius: 8, padding: [10, 18] }}>
-              <text style={{ fontSize: 20 }}>{world.message ?? `E   ${world.prompt}`}</text>
+              <text style={{ fontSize: 20 }}>{world.message ?? `${world.settings.keys.use.toUpperCase()}   ${world.prompt}`}</text>
             </box>
           )}
         </box>

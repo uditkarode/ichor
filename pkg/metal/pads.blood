@@ -104,6 +104,7 @@ priv fn shake(id: u32, key: u64, much: f32, seconds: f32) needs { Mtl, Pads } {
 }
 
 test "a controller of macOS becomes a gamepad" {
+    if std.os.target() is .MacOs {} else { return }
     provide { Mtl, Pads } {
         let pool = Mtl.pool_push()
         let c = Pads.made_up(Pads.c_controller())

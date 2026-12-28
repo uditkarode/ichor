@@ -9,6 +9,8 @@ pub struct Hands {
     priv before: Vec<(u32, u32)> = []
     /// Buttons that went down since the last step.
     priv pressed: u32 = 0
+    /// Whether `now` was used since it was there.
+    priv used: bool = false
     /// Where a command holds the two sticks, and until when.
     left: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
     right: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
@@ -17,12 +19,23 @@ pub struct Hands {
     shake: Option<(f32, f32)> = .None
 }
 
+/// The place of `pad_menu` in `ichor.gpu.PAD_BUTTONS`.
+const MENU_BUTTON: u32 = 14
+
 /// A stick that nobody touches is not quite in the middle.
 const UNTOUCHED: f32 = 0.08
 
 priv fn rests(p: ichor.gpu.Pad) -> bool { p.buttons == 0 && p.left.length() < UNTOUCHED && p.right.length() < UNTOUCHED && p.left_pull < UNTOUCHED && p.right_pull < UNTOUCHED }
 
-/// Takes in the gamepads as they are now, all that there are. Whoever has several plays with the one that they touched last.
+/// Lets go of all gamepads, while another program has them.
+fn Hands.leave(mut h: Hands) {
+    h.now = .None
+    h.before = []
+    h.used = false
+}
+
+/// Takes in the gamepads as they are now, all that there are. Whoever has several plays with the one that they touched last. When that one is
+/// gone, it counts as a press of its menu button, so that the game waits until it is back.
 fn Hands.take(mut h: Hands, all: [ichor.gpu.Pad]) {
     let before = std.mem.replace(mut h.before, [])
     let mine: Option<ichor.gpu.Pad> = .None
@@ -38,7 +51,9 @@ fn Hands.take(mut h: Hands, all: [ichor.gpu.Pad]) {
     }
     let quiet = if mine is .Some(m) { rests(m) } else { true }
     let busy = if other is .Some(o) { !rests(o) } else { false }
+    if mine is .None && h.used { h.pressed = h.pressed | (1u32 << MENU_BUTTON) }
     h.now = if mine is .None || (quiet && busy) { other } else { mine }
+    h.used = (h.used && mine is .Some(_)) || (if h.now is .Some(n) { !rests(n) } else { false })
 }
 
 priv fn put_stick(mut j: std.json.Writer, name: str, v: math.Vec2) {
@@ -121,10 +136,18 @@ test "the scripts hear of a gamepad while it is used" {
     // Whoever takes the other one plays with that.
     h.take([one, ichor.gpu.Pad { right: math.Vec2.new(0.5, -1.0), right_pull: 0.5, buttons: 1 << 11, ..two }])
     assert told(mut h, [], []) == "{\"pad\":{\"make\":\"xbox\",\"pressed\":[\"right_trigger\"],\"down\":[\"right_trigger\"],\"right\":[0.5,-1.0],\"pulls\":[0.0,0.5]}}"
-    // One that is pulled out lets everything go.
+    // One that is pulled out lets everything go, and the game pauses.
+    h.take([one])
+    assert told(mut h, [], []) == "{\"pad\":{\"make\":\"playstation\",\"pressed\":[\"pad_menu\"]}}"
     h.take([one])
     assert told(mut h, [], []) == "{}"
+    // Nobody used the other one, and another window in front is no reason to pause either.
     h.take([])
+    assert told(mut h, [], []) == "{}"
+    h.take([ichor.gpu.Pad { buttons: 1, ..one }])
+    h.leave()
+    h.take([])
+    assert told(mut h, [], []) == "{\"pad\":{\"make\":\"xbox\",\"pressed\":[\"pad_a\"]}}"
     assert told(mut h, ["w", "pad_x"], ["left_trigger"]) == "{\"pad\":{\"make\":\"xbox\",\"pressed\":[\"pad_x\"],\"down\":[\"left_trigger\"],\"pulls\":[1.0,0.0]}}"
 }
 

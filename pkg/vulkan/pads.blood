@@ -153,3 +153,20 @@ fn Plugs.leave(mut p: Plugs) needs { Files } {
         p.all[i] = Plugged {}
     }
 }
+
+test "a look at the devices of this computer leaves all alone that are no gamepads" {
+    if std.os.target() is .Linux {} else { return }
+    provide { std.Unsafe } { provide { Sys, Files } {
+        let p = Plugs { room: Sys.allocate(1, PIECE) }
+        for pad in p.now() { assert pad.left.x >= -1.0 && pad.left.x <= 1.0 && pad.left_pull >= 0.0 }
+        // Each file is a gamepad, something else, or not there for this user.
+        for x in p.all { assert x.file < 0 || p.others & (1u64 << x.number) == 0 }
+        let others = p.others
+        p.looked = 0
+        let _ = p.now()
+        assert p.others == others
+        p.leave()
+        assert !p.all.any(|x| x.file >= 0)
+        Sys.free(p.room)
+    } }
+}

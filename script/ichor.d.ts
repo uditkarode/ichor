@@ -710,7 +710,8 @@ declare module "ichor" {
   /**
    * What the player chose in the settings. The engine applies all of it and keeps it for the next time. `keys` can be read with the
    * names of `keys` in game.ts and "forward", "back", "left", "right", "run", "sneak", "jump", "use" and "throw". It has the names of keys, such
-   * as "e", and once the player takes a gamepad what is printed on its buttons, such as "X", "RT" or "Cross".
+   * as "e", and once the player takes a gamepad what is printed on its buttons, such as "X", "RT" or "Cross". So a text that names a key is right
+   * for both.
    * @example
    * <text>{`${world.settings.keys.use} to open`}</text>
    * <slider value={world.settings.volume} set={v => { world.settings.volume = v }} />
@@ -740,8 +741,10 @@ declare module "ichor" {
     /** The name of a file in texts/. */
     language: Language
     /** What each action is on. To change one: `world.settings.keys = { ...world.settings.keys, use: "f" }`, or `use: "pad_y"` for its button on a gamepad. */
-    keys: Readonly<Record<string, string>>
+    keys: KeyNames
   }
+  /** The names of keys or buttons for a text. Those of the game's own keys are there too: `world.settings.keys["torch"]`. `walk` is all four that walk, such as "W A S D" or "left stick", and `look` is "mouse" or "right stick". */
+  export type KeyNames = { readonly [action in "walk" | "look" | "forward" | "back" | "left" | "right" | "run" | "sneak" | "jump" | "use" | "throw"]: string } & { readonly [own: string]: string }
   export type Language = keyof Languages & string
   type Text = string | ((...given: never[]) => string)
   type AllTexts<T> = { readonly [K in keyof T]: T[K] extends string ? string : T[K] }

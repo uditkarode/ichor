@@ -160,19 +160,21 @@ export default kind({
 const DRIVING = `// game.ts
 keys: { gas: ["shift", "right_trigger"], brake: ["space", "left_trigger"] },
 
-// kinds/cart.ts: the player steers with the left stick or with A and D.
-export default kind({
-  model: { box: [1.2, 0.5, 2] },
-  state: { speed: 0 },
-  events: {
-    roll({ self, player, world }) {
-      self.speed += (player.amount("gas") * 6 - player.amount("brake") * 12 - self.speed * 0.5) * world.dt
-      self.speed = Math.max(self.speed, 0)
-      const heading = self.heading + player.stick.x * self.speed * 20 * world.dt
-      self.moveTo([self.at[0] + self.facing[0] * self.speed * world.dt, self.at[1], self.at[2] + self.facing[2] * self.speed * world.dt], { heading })
-    },
+// kinds/cart.ts
+export default kind({ model: { box: [1.2, 0.45, 2.2] }, body: "thin", state: { speed: 0 } })
+
+// places/track.ts, with a thing cart. The left stick steers, or A and D.
+on: {
+  start({ player }) { player.stance("drive") },
+  tick({ world, player }) {
+    const cart = world.thing("cart")
+    cart.speed = Math.max(cart.speed + (player.amount("gas") * 6 - player.amount("brake") * 12 - cart.speed * 0.4) * world.dt, 0)
+    const heading = cart.heading + player.stick.x * Math.min(cart.speed, 4) * 15 * world.dt
+    const way = heading * Math.PI / 180, far = cart.speed * world.dt
+    cart.put({ at: [cart.at[0] + Math.sin(way) * far, 0, cart.at[2] - Math.cos(way) * far], facing: heading })
+    player.put([cart.at[0], 0.45, cart.at[2]])
   },
-})`
+},`
 
 const FLOORS = `areas: {
   hall: room("6x5 m", { height: 3 }),
@@ -302,7 +304,7 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     screens: "On a screen with buttons the left stick and the arrows move the focus, pad_a presses, and pad_b goes back in the pause screen. ichor help button has `focused`, the style of the button that has the focus.",
     own_keys: 'Each of the game\'s own keys gets a button by itself: "click" the right trigger, "right_click" the left one, "middle_click" the right stick pressed down, "space", "e", "q" and "ctrl" the button that jumps, uses, throws and sneaks. All others get, in the order of game.ts, pad_y, left_bumper, pad_right, pad_left, pad_up, pad_down, right_stick and pad_view. A list says which one it is:',
     example: 'keys: { fire: "click", reload: ["r", "pad_x"] }',
-    hints: "A text names world.settings.keys.use, which is \"e\" or \"X\", or \"Cross\" on the gamepad of a PlayStation, whichever the player used last.",
+    hints: "A text names world.settings.keys.use, which is \"e\" or \"X\", or \"Cross\" on the gamepad of a PlayStation, whichever the player used last. world.settings.keys.walk is \"W A S D\" or \"left stick\".",
     aiming: "The view turns slower while the left trigger is down, and while someone or something with events that the player aims at is in the middle of it.",
     driving: DRIVING, rumble: "player.rumble(0.8, 0.3) shakes the gamepad. Shots and blasts do that by themselves.",
     the_player_chooses: "The settings have the speed of the stick, up and down swapped, the rumble, and the button of each action.",

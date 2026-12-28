@@ -8,7 +8,7 @@ const PAD_FILES: [(str, str); 6] = [
     ("kinds/blaster.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.05, 0.16, 0.3] }, body: \"loose\", carry: true, aim: true })\n")
     ("kinds/drone.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.6, 0.6, 0.2] }, events: { shot({ world }) { world.state.log = [...world.state.log, \"shot\"] } } })\n")
     ("ui/ask.tsx", "import { screen } from \"ichor\"\nconst Answer = ({ word, press }: { word: string; press: () => void }) => <button press={press} style={{ padding: 20, backgroundColor: \"#303840\" }}><text style={{ fontSize: 30 }}>{word}</text></button>\nexport default screen({\n  show: ({ world }) => world.state.asks,\n  pauses: true,\n  view: ({ world }) => {\n    const answer = (word: string) => () => { world.state.pressed = word; world.state.asks = false }\n    return <box style={{ gap: 20, padding: 40 }}><Answer word=\"one\" press={answer(\"one\")} /><Answer word=\"two\" press={answer(\"two\")} /><Answer word=\"three\" press={answer(\"three\")} /></box>\n  },\n})\n")
-    ("places/yard.ts", "import { place, put } from \"ichor\"\nexport default place({\n  things: { box: put(\"box\", { at: [0, 0, -4] }), drone: put(\"drone\", { at: [6, 1.4, 0] }) },\n  start: { at: [0, 0, 1] },\n  on: {\n    press({ world, key }) { world.state.log = [...world.state.log, `down $${key}`] },\n    release({ world, key }) { world.state.log = [...world.state.log, `up $${key}`] },\n    tick({ world, player }) { world.state.gas = player.amount(\"gas\") },\n  },\n})\n")
+    ("places/yard.ts", "import { place, put } from \"ichor\"\nexport default place({\n  things: { box: put(\"box\", { at: [0, 0, -4] }), drone: put(\"drone\", { at: [6, 1.4, 0] }) },\n  start: { at: [0, 0, 1] },\n  on: {\n    press({ world, player, key }) { world.state.log = [...world.state.log, `down $${key}`]; if (key === \"torch\") { player.rumble(0.25, 2); player.rumble(0.75, 0.5) } },\n    release({ world, key }) { world.state.log = [...world.state.log, `up $${key}`] },\n    tick({ world, player }) { world.state.gas = player.amount(\"gas\") },\n  },\n})\n")
 ]
 
 priv fn plays_with_pad(what: str) -> str { "import { test } from \"ichor\"\nexport default test({ place: \"yard\", play({ bot, world, player, expect }) {\nvoid player\n$what\n} })\n" }
@@ -190,6 +190,7 @@ test "a gamepad at the window turns the view, shakes, and keeps what its owner c
         assert (item_in(turned, "turn", 0) - 0.5 - 0.3665).abs() < 0.001
         // The box is out of reach, so that the button for its use does nothing, and the one of the torch is a key of the game.
         let _ = r.ask("engine_tick", pad_step("0", "{\"make\":\"playstation\",\"pressed\":[\"pad_x\",\"pad_y\"]}"))?
+        assert r.stage.news.shake == .Some((0.75f32, 0.5f32))
         let now = r.ask("engine_save", "")?
         assert now.contains("down torch") && now.contains("up torch") && now.contains("\"by\":\"playstation\"")
     }

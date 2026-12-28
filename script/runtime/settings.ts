@@ -71,8 +71,8 @@ class Choices {
   /** What each action is on, in the words of what the player used last. */
   private shown(): Readonly<Record<string, string>> {
     const by = this.device, { keys, buttons } = this.now
-    if (by === "keys") return keys
-    return this.names ??= Object.fromEntries(Object.entries(keys).map(([action, key]) => { const b = buttons[action]; return [action, b ? printed(by, b) : ["forward", "back", "left", "right"].includes(action) ? WALKS : key] }))
+    if (by === "keys") return this.names ??= { walk: [keys["forward"], keys["left"], keys["back"], keys["right"]].map(k => k!.toUpperCase()).join(" "), look: "mouse", ...keys }
+    return this.names ??= { walk: WALKS, look: "right stick", ...Object.fromEntries(Object.entries(keys).map(([action, key]) => { const b = buttons[action]; return [action, b ? printed(by, b) : ["forward", "back", "left", "right"].includes(action) ? WALKS : key] })) }
   }
 
   private put(name: keyof Settings, v: unknown): void {
@@ -94,8 +94,8 @@ class Choices {
   private putKeys(all: object): void {
     const keys = { ...this.now.keys }, buttons = { ...this.now.buttons }, shown = this.shown()
     for (const [action, key] of Object.entries(all) as [string, string][]) {
-      if (!(action in keys)) throw unknown("action", action, Object.keys(keys))
       if (key === shown[action]) continue
+      if (!(action in keys)) throw unknown("action", action, Object.keys(keys))
       const button = KEYS.has(key) ? null : buttonOf(this.device === "keys" ? "xbox" : this.device, String(key))
       if (KEYS.has(key)) keys[action] = key
       else if (button && button !== "pad_menu") buttons[action] = button

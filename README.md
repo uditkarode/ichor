@@ -253,16 +253,19 @@ If a game needs something that is too slow for TypeScript, like 20,000 moths aro
 
 ### Keys in a game
 
-| Key | What it does |
-|---|---|
-| `w` `a` `s` `d` | Walk |
-| Mouse | Look around. Click the window first |
-| `e` | Use the thing in front of you |
-| `q` | Throw what you hold |
-| `shift` | Run |
-| `control` | Sneak |
-| `space` | Jump |
-| `m` | Mark a moment for the agent |
+| Key | Gamepad | What it does |
+|---|---|---|
+| `w` `a` `s` `d` | Left stick | Walk |
+| Mouse | Right stick | Look around. Click the window first to use the mouse |
+| `e` | X, or Square | Use the thing in front of you |
+| `q` | Right bumper | Throw what you hold |
+| `shift` | Press the left stick | Run |
+| `control` | B, or Circle | Sneak |
+| `space` | A, or Cross | Jump |
+| `escape` | Menu, or Options | Pause |
+| `m` | | Mark a moment for the agent |
+
+You can plug a gamepad in and out while the game runs. On Linux and Mac, those of the Xbox, PlayStation and Switch work. On Windows, only those work that Windows takes for one of the Xbox.
 
 ## Control it with a script or an AI agent
 
