@@ -91,7 +91,7 @@ priv fn failed(what: str, code: i32) -> ichor.gpu.GpuError {
         -1 => "out of memory"
         -2 => "out of graphics memory"
         LOST => "the graphics card stopped"
-        -9 => "the driver is too old"
+        -9 => "its driver is missing or too old"
         _ => "Vulkan answers $code"
     }
     ichor.gpu.GpuError { what: "$what: $why", lost: code == LOST }

@@ -55,7 +55,17 @@ test "the game with moths passes, and the engine gets a place, a turn and a size
     }
 }
 
-test "a packed game runs without its sources and without a compiler" {
+priv fn files_below(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(folder)? {
+        let path = std.path.join(folder, e.name)
+        if e.kind is .Dir { out.append_move(files_below(path)?) } else { out.push(path) }
+    }
+    out.sort()
+    out
+}
+
+test "a packed game runs without its sources and a compiler, and writes nothing beside them" {
     provide { std.sys.Host, ichor.script.Js } {
         let folders = moths([])?
         let to = "${folders.game}-packed"
@@ -63,10 +73,13 @@ test "a packed game runs without its sources and without a compiler" {
         assert p.title == "Moths" && !p.scripts.any(|s| s.contains("scatter"))
         std.sys.Fs.write(std.path.join(to, PACK), std.bytes.of_str(std.json.encode(p)))?
         std.sys.Fs.remove_tree(folders.game)?
+        let before = files_below(to)?
         let l = live(Folders { engine: to.clone(), game: std.path.join(to, "game"), packed: true })?
         let _ = l.ask("engine_begin", "{\"seed\":1}")?
         l.ticks(3)?
+        assert l.game.check_types()? == ""
         assert l.set.stage.news.copies.len() == 1 && l.set.stage.news.copies[0].list.len() == 2400
+        assert files_below(to)? == before
         l.game.close()
         std.sys.Fs.remove_tree(to)?
     }

@@ -145,11 +145,12 @@ fn Game.answer_kernel(mut g: Game, what: str, text: str) -> ichor.script.Event n
             let path = "out/try/${parts[0]}.case"
             let bytes: Vec<u8> = [x for x in std.bytes.of_str("${parts[1]}\n")]
             bytes.append_move(g.script.asked_bytes())
-            let to = std.path.join(g.folders.game, path)
+            // Players send it with the log.
+            let folder = if g.folders.packed { g.folders.user.clone() } else { g.folders.out("try") }
             // The mistake itself matters more than a file that can't be written.
             let _ = try {
-                std.sys.Fs.make_dir_all(g.folders.out("try"))?
-                std.sys.Fs.write(to, bytes)?
+                std.sys.Fs.make_dir_all(folder)?
+                std.sys.Fs.write(std.path.join(folder, "${parts[0]}.case"), bytes)?
             }
             g.script.answer_text(path)
         }
