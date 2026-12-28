@@ -1,0 +1,101 @@
+/** Turns what the compiler prints into answers with the names that would have been right. */
+import type { Files } from "./defs.js"
+import { entries } from "./help.js"
+import { knownPlaces } from "./level.js"
+import type { Library } from "./library.js"
+import { nearest } from "./refusal.js"
+import { SOUNDS } from "./sounds.js"
+import type { Told } from "./trace.js"
+
+/** The numbers of what the compiler says about names that nothing uses. */
+export const UNUSED = ["6133", "6192", "6196", "6198", "6199", "6205"]
+
+/** Those of imports that lead to nothing. No file of a game runs as long as there is one. */
+const UNREAD = ["1192", "2305", "2307", "2613", "2614", "2724"]
+
+/** `unread` is there for a mistake that keeps the files from being loaded. */
+type Mistake = Told & { unread?: true }
+
+/** The words of each type that is only words, such as LookName. */
+function wordsOf(types: string): Record<string, () => string[]> {
+  return Object.fromEntries([...types.matchAll(/^ {2}export type (\w+) =((?:\s*\|?\s*"[^"\n]*")+)/gm)].map(([, name, list]) => [name!, () => [...list!.matchAll(/"([^"]*)"/g)].map(w => w[1]!)]))
+}
+
+/** All that a value of a type has, with what it takes over from other types. */
+function membersOf(type: string, types: string): string[] {
+  const all = entries(types), out = new Set([...type.matchAll(/(\w+)\??:/g)].map(m => m[1]!)), seen = new Set<string>()
+  const add = (text: string): void => {
+    for (const [name] of text.matchAll(/\b[A-Z]\w+/g)) {
+      const e = all.find(x => x.name === name)
+      if (!e || seen.has(name)) continue
+      seen.add(name)
+      for (const m of e.members) out.add(m.name)
+      if (e.members.length) add(e.code.split("\n")[0]!)
+    }
+  }
+  add(type.replace(/\{.*\}/, ""))
+  return [...out]
+}
+
+/**
+ * What `text` tells, which is empty or has the `lines` of the compiler and the `types` of the engine. Each mistake is one line,
+ * and the lines below it that begin with a space belong to it. Those with the numbers in `but` are left out.
+ */
+export function explain(text: string, game: { files: Files; library: Library } | null, but: readonly string[] = []): Mistake[] {
+  if (!text) return []
+  const { lines: printed, types } = JSON.parse(text) as { lines: string; types: string }
+  const lists: Record<string, () => string[]> = wordsOf(types)
+  if (game) {
+    const { files, library } = game
+    Object.assign(lists, {
+      KindName: () => [...new Set([...files.kinds.keys(), ...files.characters.keys(), ...files.models.keys(), ...Object.keys(library.models)])],
+      ThingName: () => [...files.places.values()].flatMap(p => Object.keys(p.things)),
+      AreaName: () => Object.keys(knownPlaces(files).areas),
+      Spot: () => Object.entries(knownPlaces(files).areas).flatMap(([a, spots]) => [a, ...spots.map(s => `${a}.${s}`)]),
+      SurfaceName: () => knownPlaces(files).surfaces,
+      ModelName: () => [...files.models.keys(), ...Object.keys(library.models)],
+      MaterialName: () => [...files.materials.keys(), ...lists["EngineMaterial"]!()],
+      FigureName: () => library.figures,
+      PlaceName: () => [...files.places.keys()],
+      BaseName: () => knownPlaces(files).bases,
+      SoundName: () => Object.keys(SOUNDS),
+    })
+  }
+  const out: Mistake[] = []
+  const lines = printed.split("\n").map(l => l.replace(/ with 'exactOptionalPropertyTypes: true'\. Consider adding 'undefined' to the types? of the target('s properties)?/, "")).filter(l => l.trim())
+  for (const [i, line] of lines.entries()) {
+    const m = /^(.*?)\((\d+),(\d+)\): error TS(\d+): (.*)$/.exec(line)
+    if (!m) {
+      // The lines below a mistake lead from the whole type down to the part that is wrong, which the last one tells.
+      const last = out[out.length - 1]
+      if (!last) out.push({ why: line.trim() })
+      else if (!lines[i + 1]?.startsWith(" ") && !last.valid) last.why = `${last.why.length > 160 ? "" : `${last.why} `}${line.trim()}`
+      continue
+    }
+    const number = m[4]!
+    const file = m[1]!.replace(/^.*?((?:kinds|places|ui|assets|tests)\/[^/]+|game\.ts|[^/]+)$/, "$1")
+    const why = m[5]!.replace(/State<NoInfer<(.*?)>>/g, "$1").replace(/import\("ichor"\)\./g, "").replace(/\(\(index: number\) => string \| undefined\) \| /g, "")
+    const t: Mistake = { why, at: `${file}:${m[2]}` }
+    if (but.includes(number)) continue
+    if (UNREAD.includes(number)) t.unread = true
+    // Code for `ichor run` may return something in some cases only.
+    if (number === "7030" && file === "run.ts") continue
+    // What follows from a mistake that is already told.
+    if (/on type 'never'/.test(why) && out[out.length - 1]?.at === t.at) continue
+    const word = /^(?:Type|Argument of type) '"([^"]*)"' is not assignable to (?:type|parameter of type) '(.*?)'/.exec(why)
+    if (word) {
+      const names = Object.keys(lists).filter(n => new RegExp(`\\b${n}\\b`).test(word[2]!))
+      const valid = names.length ? names.flatMap(n => lists[n]!()) : [...word[2]!.matchAll(/"([^"]*)"/g)].map(x => x[1]!)
+      if (valid.length) { t.valid = nearest(word[1]!, [...new Set(valid)]); t.why = `"${word[1]}" is not a name that fits here${names.length ? ` (${names.join(" or ")})` : ""}` }
+    }
+    const absent = /'(\w+)' does not exist (?:on|in) type '(.*)'/.exec(why)
+    if (absent && !/Did you mean/.test(why)) {
+      const valid = membersOf(absent[2]!, types)
+      if (valid.length) t.valid = nearest(absent[1]!, valid)
+    }
+    const missing = /"ichor"' has no exported member (?:named )?'(\w+)'/.exec(why)
+    if (missing) t.valid = nearest(missing[1]!, [...types.matchAll(/^ {2}export (?:function|const|interface|type) (\w+)/gm)].map(x => x[1]!))
+    out.push(t)
+  }
+  return out
+}

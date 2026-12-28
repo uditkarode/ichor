@@ -17,7 +17,7 @@ import { kernelHelp } from "./kernel_help.js"
 import { topic } from "./topics.js"
 import { callAgain, cloned, fits, openKernels, renewed, revived, saved, useWorld } from "./kernels.js"
 import { declared } from "./names.js"
-import { nearest, Refusal, unknown } from "./refusal.js"
+import { Refusal, unknown } from "./refusal.js"
 import { explainRust } from "./rust.js"
 import { places, told } from "./trace.js"
 import type { Told } from "./trace.js"
@@ -27,6 +27,7 @@ import type { Input, Arrival, WorldState } from "./world.js"
 import { Screens } from "./screens.js"
 import type { Handling } from "./screens.js"
 import { knownPlaces, levelOf } from "./level.js"
+import { explain, UNUSED } from "./mistakes.js"
 import type { Laid } from "./level.js"
 import { plainKinds, readLibrary, takeUsed } from "./library.js"
 import type { Library } from "./library.js"
@@ -333,12 +334,12 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** Mistakes of the compiler and of `engine_load`, for `engine_answer`. Returns something when there are any. */
   engine_found(text: string) {
-    found.failed.push(...loadProblems, ...explain(text))
+    found.failed.push(...loadProblems, ...explain(text, game()))
     return found.failed.length ? found.failed.length : undefined
   },
   /** The same for a game that is to run, which names that nothing uses are no hindrance for. */
   engine_runs(text: string) {
-    found.failed.push(...loadProblems, ...explain(text, UNUSED))
+    found.failed.push(...loadProblems, ...explain(text, game(), UNUSED))
     return found.failed.length ? found.failed.length : undefined
   },
 
@@ -370,7 +371,11 @@ const calls: Record<string, (text: string) => unknown> = {
   },
 
   /** Puts the lines of the compiler into the form that all answers have. */
-  engine_explain(text: string) { return explain(text) },
+  /** The mistakes that keep the files of a game from being loaded, as an answer, or nothing when there are none of that kind. */
+  engine_unread(text: string) {
+    const failed = explain(text, null).filter(t => t.unread).map(({ unread, ...t }) => t)
+    return failed.length ? { ok: false, failed } : undefined
+  },
 
   /** The place in the TypeScript for the trace of an error that ended a call. */
   engine_trace(text: string) {
@@ -556,53 +561,6 @@ function plain(x: unknown, depth = 0): unknown {
   if (Array.isArray(x)) return x.slice(0, 200).map(y => plain(y, depth + 1))
   if (Object.getPrototypeOf(x) !== Object.prototype) return inWords(x)
   return Object.fromEntries(Object.entries(x).slice(0, 100).map(([k, v]) => [k, plain(v, depth + 1)]))
-}
-
-/** What the compiler says about names that nothing uses. */
-const UNUSED = ["6133", "6192", "6196", "6198", "6199", "6205"]
-
-/** One mistake that the compiler found, in a line of its own and the lines below it that begin with a space. Those with the numbers in `but` are left out. */
-function explain(text: string, but: readonly string[] = []): Told[] {
-  const { files, library } = game()
-  const lists: Record<string, () => string[]> = {
-    KindName: () => [...new Set([...files.kinds.keys(), ...files.characters.keys(), ...files.models.keys(), ...Object.keys(library.models)])],
-    ThingName: () => [...files.places.values()].flatMap(p => Object.keys(p.things)),
-    AreaName: () => Object.keys(knownPlaces(files).areas),
-    Spot: () => Object.entries(knownPlaces(files).areas).flatMap(([a, spots]) => [a, ...spots.map(s => `${a}.${s}`)]),
-    SurfaceName: () => knownPlaces(files).surfaces,
-    ModelName: () => [...files.models.keys(), ...Object.keys(library.models)],
-    FigureName: () => library.figures,
-    PlaceName: () => [...files.places.keys()],
-    BaseName: () => knownPlaces(files).bases,
-  }
-  const out: Told[] = []
-  const lines = text.split("\n").map(l => l.replace(/ with 'exactOptionalPropertyTypes: true'\. Consider adding 'undefined' to the types? of the target('s properties)?/, "")).filter(l => l.trim())
-  for (const [i, line] of lines.entries()) {
-    const m = /^(.*?)\((\d+),(\d+)\): error TS(\d+): (.*)$/.exec(line)
-    if (!m) {
-      // The lines below a mistake lead from the whole type down to the part that is wrong, which the last one tells.
-      const last = out[out.length - 1]
-      if (!last) out.push({ why: line.trim() })
-      else if (!lines[i + 1]?.startsWith(" ") && !last.valid) last.why = `${last.why.length > 160 ? "" : `${last.why} `}${line.trim()}`
-      continue
-    }
-    const file = m[1]!.replace(/^.*?((?:kinds|places|ui|assets|tests)\/[^/]+|game\.ts|[^/]+)$/, "$1")
-    const why = m[5]!.replace(/State<NoInfer<(.*?)>>/g, "$1").replace(/import\("ichor"\)\./g, "").replace(/\(\(index: number\) => string \| undefined\) \| /g, "")
-    const t: Told = { why, at: `${file}:${m[2]}` }
-    if (but.includes(m[4]!)) continue
-    // Code for `ichor run` may return something in some cases only.
-    if (m[4] === "7030" && file === "run.ts") continue
-    // What follows from a mistake that is already told.
-    if (/on type 'never'/.test(why) && out[out.length - 1]?.at === t.at) continue
-    const word = /^(?:Type|Argument of type) '"([^"]*)"' is not assignable to (?:type|parameter of type) '(.*?)'/.exec(why)
-    if (word) {
-      const names = Object.keys(lists).filter(n => new RegExp(`\\b${n}\\b`).test(word[2]!))
-      const all = names.length ? names.flatMap(n => lists[n]!()) : [...word[2]!.matchAll(/"([^"]*)"/g)].map(x => x[1]!)
-      if (all.length) { t.valid = nearest(word[1]!, [...new Set(all)]); t.why = `"${word[1]}" is not a name that fits here${names.length ? ` (${names.join(" or ")})` : ""}` }
-    }
-    out.push(t)
-  }
-  return out
 }
 
 /** Hands the screens to the engine when they changed, and tells what the engine has to do beside showing the world. */

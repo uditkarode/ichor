@@ -77,8 +77,8 @@ pub fn emit(f: Folders, code: bool) -> (Vec<str>, str) needs { std.sys.Fs, std.s
 
 /// Checks the types of a game, with the names in `out/names.d.ts` and those of its kernels.
 pub fn check(f: Folders, code: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError } {
-    let args: Vec<str> = ["--noEmit", std.path.join(f.engine, "script/ichor.d.ts"), f.out("names.d.ts")]
-    if std.sys.Fs.exists(f.out("kernels.d.ts"))? { args.push(f.out("kernels.d.ts")) }
+    let args: Vec<str> = ["--noEmit", std.path.join(f.engine, "script/ichor.d.ts")]
+    for x in ["names.d.ts", "kernels.d.ts"] { if std.sys.Fs.exists(f.out(x))? { args.push(f.out(x)) } }
     for x in sources(f.game)? { args.push(std.path.join(f.game, x)) }
     if code { args.push(std.path.join(f.game, CODE)) }
     run(f, args)?

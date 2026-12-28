@@ -7,7 +7,7 @@ const clean = (comment: string): string => comment.replace(/^\s*\/\*\*|\*\/\s*$/
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim()
 
 /** All that the file declares, with the comment above each. */
-function entries(text: string): Entry[] {
+export function entries(text: string): Entry[] {
   const lines = text.split("\n")
   const out: Entry[] = []
   let comment = ""

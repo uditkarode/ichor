@@ -47,6 +47,10 @@ test "mistakes are told with their line and with what would fit" {
         assert missing.contains("\"at\":\"tests/opens.ts:5\",\"valid\":[\"box\"]")
         let broken = tried([("kinds/box.ts", "import { kind } from \"ichor\"\nexport default kind({\n  model: ,\n})\n"), ("places/yard.ts", YARD)])?
         assert broken.contains("\"at\":\"kinds/box.ts:3")
+        let lost = tried([("kinds/box.ts", BOX.replace("{ kind }", "{ kind, wheel }")), ("places/yard.ts", YARD)])?
+        assert lost.contains("no exported member named 'wheel'") && lost.contains("\"at\":\"kinds/box.ts:1\",\"valid\":[")
+        let words = tried([("kinds/box.ts", BOX.replace("self.open = true", "self.opn = true; self.sound(\"glas\")")), ("places/yard.ts", YARD.replace("  start:", "  look: \"nihgt\",\n  start:"))])?
+        assert words.contains("\"valid\":[\"glass\"") && words.contains("\"valid\":[\"night\"")
     }
 }
 

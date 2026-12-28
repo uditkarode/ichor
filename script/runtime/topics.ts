@@ -1,5 +1,6 @@
 /** What `ichor help` says about words that are no names in ichor.d.ts: the commands, the sounds, the figures, and lamps. */
 import type { Library } from "./library.js"
+import { LOOKS, SEATED } from "./figures.js"
 import { FAINT, SOUNDS } from "./sounds.js"
 
 /** Each command in one line, with an example. `game=FOLDER` is the folder that the shell is in when it is left out. */
@@ -57,8 +58,10 @@ export function topic(word: string, library: Library): object | null {
     example: 'self.sound("glass", { loud: 0.5 })',
   }
   if (/^figures?$/.test(w)) return {
-    ok: true, about: "Figures for `figure:` of a character and of the player in game.ts. Names tell what they look like: adults, scans of people (Scan), and people with fine faces (MH).",
-    figures: library.figures.join(", "), more: "ichor add character from=FILE makes one out of a model of a person",
+    ok: true, about: "Figures for `figure:` of a character and of the player in game.ts.",
+    figures: Object.fromEntries(library.figures.filter(f => !SEATED.includes(f)).map(f => [f, LOOKS[f] ?? "a figure of this game"])),
+    only_for_sitting: library.figures.filter(f => SEATED.includes(f)).join(", ") || undefined,
+    more: "ichor add character from=FILE makes one out of a model of a person",
   }
   if (/^(lamps?|lights?|lit|glow|switch(es)?|dark|darkness)$/.test(w)) return {
     ok: true,
