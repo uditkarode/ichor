@@ -1085,7 +1085,10 @@ declare module "ichor" {
     file?: string
     /** Degrees that the file is turned by, clockwise from above, so that its front looks to -z. */
     turn?: number
-    /** Room that they leave free, as in a shelf, is free for rays, hands and other things. What sticks out of `size` is only seen. */
+    /**
+     * Room that they leave free, as in a shelf, is free for rays, hands and other things. A house, a tent or a car can be one
+     * model: things, people and the start can be `at` points inside of it. What sticks out of `size` is only seen.
+     */
     parts?: readonly Part[]
     /** Where `turn` of a pose turns it: the middle by default, or its left or right edge as seen from the front. */
     hinge?: "middle" | "left" | "right"
