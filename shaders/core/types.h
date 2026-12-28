@@ -85,6 +85,10 @@ struct Lamp {
     uint closed;
 };
 
+// What a look at many lamps needs of each one: its middle where it is now, and its power times what `lamp_power` says.
+// `way` is where a lamp with a beam looks, as `pack_lamp_normal` makes it, or 0 for one that shines all around.
+struct LampSpot { packed_float3 at; float radius; float strength; uint way; };
+
 // `upto` is the share of the lamp's light up to and with this one.
 struct LampPart { uint light; float upto; };
 
@@ -303,6 +307,9 @@ struct Entrance { packed_float3 p; uint n; uint weight; };
 // What a new path's ray met: PATH_SKY and `p` is the ray's direction, or PATH_EXISTS and `p` is on that triangle, or no flags
 // if there was no ray to send. PATH_SPECULAR tells the layer that the direction was picked for.
 struct Met { packed_float3 p; uint instance; uint primitive; uint bary; uint flags; uint rng; };
+// The light of a pixel's paths over the color of its surface, with the normal and the distance of what the pixel shows. It has
+// the place of `Met`, which nothing reads any more by then.
+struct Tint { packed_float3 light; uint n; float t; };
 // What is behind a point of the picture: the first thing that is not glass, or nothing when `t` is below zero.
 struct Found {
     packed_float3 p;
@@ -343,6 +350,10 @@ struct PlumeLight { packed_float3 light; float known; };
 #define PANE_SUN (1u << 25)
 #define PANE_COAT (1u << 26)
 struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint tag; uint instance, primitive; packed_float2 bary; };
+
+// The lamp that a mirror image aims at, with its share of the weights of all lamps, and their sum. Nothing else uses the memory of
+// `Shift` until paths are shared.
+struct Aim { uint lamp; float share, all_; };
 
 // What is drawn in front of the finished picture, and what bounds it: see `pkg/interface/list.blood`.
 #define SCREEN_BOX 0u

@@ -106,6 +106,9 @@ float sun_around(FRAME, uint2 px, Pixel x, OUT(bool) full) {
     return hair || same > 8.0f ? sum / weight : all_sum / all;
 }
 
+// How far a pixel around is on the same surface.
+float tints_alike(Tint y, Pixel x, float3 n) { return saturate(4.0f * dot(unpack_direction(y.n), n) - 3.0f) * (abs(y.t - x.t) < 0.02f * x.t ? 1.0f : 0.0f); }
+
 // The light of a pixel's paths without specks: no color of it is much brighter than in at least two of the pixels around, by
 // the colors of their surfaces. A tighter limit would take light from places that lamps reach by few paths. The tint of light
 // changes little along a surface, so it is that of the pixels around, which leaves the denoiser less to clean. What moves
@@ -113,23 +116,19 @@ float sun_around(FRAME, uint2 px, Pixel x, OUT(bool) full) {
 float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
     float3 first = float3(0.0f), second = float3(0.0f), sum = float3(0.0f), n = unpack_direction(x.n);
     float3 color = pixel_diffuse(x) + unpack_color(x.f0).rgb + 0.02f;
-    half4 around[TINT_ACROSS * TINT_ACROSS];
     for (int i = 0; i < TINT_ACROSS * TINT_ACROSS; i++) {
-        around[i] = half4(0.0f);
         int2 off = int2(i % TINT_ACROSS, i / TINT_ACROSS) - TINT_ACROSS / 2, p = int2(px) + off;
         if (all(off == 0) || any(p < int2(0)) || any(p >= int2(F.size))) continue;
-        uint j = pixel_index(F, uint2(p));
-        Pixel y = F.pixels[j];
+        Tint y = F.tints[pixel_index(F, uint2(p))];
         if (y.t < 0.0f) continue;
-        float3 l = max(unpack_signed_light(F.paths[j].color), float3(0.0f)) / (unpack_color(F.surfaces[j].diffuse).rgb + unpack_color(F.surfaces[j].f0).rgb + 0.02f);
+        float3 l = y.light;
         if (all(abs(off) <= 1)) {
             second = max(second, min(first, l));
             first = max(first, l);
         }
-        float alike = saturate(4.0f * dot(unpack_direction(y.n), n) - 3.0f) * (abs(y.t - x.t) < 0.02f * x.t ? 1.0f : 0.0f);
+        float alike = tints_alike(y, x, n);
         // Each pixel counts by its tint more than by its strength, so that a speck does not color all others.
         sum += l * (alike / (luminance(l) + 0.2f * luminance(light / color) + 1e-9f));
-        around[i] = half4(float4(min(l, float3(60000.0f)), alike));
     }
     light = min(light, 4.0f * second * color) / color;
     float bright = luminance(light);
@@ -138,8 +137,12 @@ float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
         float most = 4.0f * luminance(second);
         float4 all_ = float4(light, 1.0f);
         for (int k = 0; k < TINT_ACROSS * TINT_ACROSS; k++) {
-            float4 l = float4(around[k]);
-            all_ += float4(l.rgb * min(1.0f, most / max(luminance(l.rgb), 1e-9f)), 1.0f) * l.a;
+            int2 off = int2(k % TINT_ACROSS, k / TINT_ACROSS) - TINT_ACROSS / 2, p = int2(px) + off;
+            if (all(off == 0) || any(p < int2(0)) || any(p >= int2(F.size))) continue;
+            Tint y = F.tints[pixel_index(F, uint2(p))];
+            if (y.t < 0.0f) continue;
+            float3 l = y.light;
+            all_ += float4(l * min(1.0f, most / max(luminance(l), 1e-9f)), 1.0f) * tints_alike(y, x, n);
         }
         return all_.rgb / all_.a * color;
     }
@@ -248,7 +251,7 @@ KERNEL_HOLES(shade) {
         if ((pixel_flags(x) & MATERIAL_HAIR) != 0u) light = paths_on_hair(F, px, x);
         else if (F.denoiser != DENOISER_OWN) light = paths_without_specks(F, px, x, light);
         if (F.denoiser == DENOISER_METALFX && (pixel_flags(x) & PIXEL_MOVED) != 0u) light = paths_on_mover(F, px, x, light);
-        else tex_write(F.calm_out, px, float4(0.0f));
+        else if (F.denoiser == DENOISER_METALFX) tex_write(F.calm_out, px, float4(0.0f));
         paths = light;
         float3 whole = sun_at(F, x.p), sun = whole;
         if (min(whole.x, min(whole.y, whole.z)) > 0.0f) {
@@ -299,7 +302,7 @@ KERNEL_HOLES(shade) {
             }
         }
         color += light * unpack_color(F.through[at]).rgb;
-    } else tex_write(F.calm_out, px, float4(0.0f));
+    } else if (F.denoiser == DENOISER_METALFX) tex_write(F.calm_out, px, float4(0.0f));
     if (F.denoiser == DENOISER_OWN) {
         float3 through = unpack_color(F.through[at]).rgb;
         tex_write(F.light_new_out, px, float4(finite_or_zero(paths * through / light_color(F, px)), given));

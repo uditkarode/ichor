@@ -12,11 +12,11 @@ priv const PARTS: u64 = 3
 @repr(C) @derive(Copy) priv struct TimelineInfo { kind: u32 = 1000207002, next: u64 = 0, counts: u32 = 1, first: u64 = 0 }
 @repr(C) @derive(Copy) priv struct TimelineSubmit { kind: u32 = 1000207003, next: u64 = 0, wait_count: u32 = 0, waits: u64 = 0, signal_count: u32 = 0, signals: u64 = 0 }
 
-/// A semaphore that counts turns.
-fn State.new_turns(s: State, mut d: Desk) -> u64 needs { Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+/// A semaphore that counts turns. `next` is the address of what else Vulkan should know about it, or 0.
+fn State.new_turns(s: State, mut d: Desk, next: u64) -> u64 needs { Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let out = d.result()
     let make = proc(proc(s.get, s.instance, c"vkGetDeviceProcAddr")?, s.device, c"vkCreateSemaphore")?
-    check(Call.c4(make, s.device, d.put(SemaphoreInfo { next: d.put(TimelineInfo {}) }), 0, out), "a semaphore")?
+    check(Call.c4(make, s.device, d.put(SemaphoreInfo { next: d.put(TimelineInfo { next }) }), 0, out), "a semaphore")?
     load(out)
 }
 

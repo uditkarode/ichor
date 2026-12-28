@@ -29,6 +29,17 @@ KERNEL_LINE(build_lights) {
     F.lights[at] = l;
 }
 
+// Writes down where each lamp is now and how strong it is.
+KERNEL_LINE(place_lamps) {
+    Lamp l = F.lamps[px.x];
+    LampSpot s;
+    s.at = float3(F.lights[l.light].p) + float3(l.middle);
+    s.radius = l.radius;
+    s.strength = l.power * luminance(lamp_power(F, l.flags));
+    s.way = (l.flags & MATERIAL_BEAM) != 0u ? pack_lamp_normal(normalize(light_normal(F.lights[l.light])), l.flags) : 0u;
+    F.lamp_spots[px.x] = s;
+}
+
 // Finds the lamps that matter to a cell, `push.a` cells further on in the grid. What rays found out stays with a cell for as
 // long as it is around the camera, unless `push.b` says to begin anew.
 KERNEL_LINE(weigh_lamps) {
@@ -42,31 +53,31 @@ KERNEL_LINE(weigh_lamps) {
     uint lamps[LAMPS_KEPT];
     float weights[LAMPS_KEPT];
     uint kept = 0u, least = 0u;
-    float others = 0.0f;
+    // `low` is the weight of `least`.
+    float others = 0.0f, low = 1e30f;
     for (uint i = 0u; i < F.lamps_near; i++) {
-        Lamp l = F.lamps[i];
-        float3 d = float3(F.lights[l.light].p) + float3(l.middle) - p;
-        float d2 = dot(d, d), w = l.power * luminance(lamp_power(F, l.flags)) / (d2 + sq(0.5f * size + l.radius));
-        uint beam = (l.flags & MATERIAL_BEAM) >> BEAM_SHIFT;
-        if (beam != 0u) {
+        LampSpot l = F.lamp_spots[i];
+        float3 d = float3(l.at) - p;
+        float d2 = dot(d, d), w = l.strength / (d2 + sq(0.5f * size + l.radius));
+        if (l.way != 0u) {
             // For the point of the cell that is nearest to the middle of the beam.
-            float3 n = normalize(light_normal(F.lights[l.light]));
-            float off = acos(clamp(-dot(n, d) / sqrt(max(d2, 1e-8f)), -1.0f, 1.0f)) - atan(0.87f * size / sqrt(max(d2, 1e-8f)));
+            uint beam = packed_beam(l.way);
+            float off = acos(clamp(-dot(unpack_direction(l.way), d) / sqrt(max(d2, 1e-8f)), -1.0f, 1.0f)) - atan(0.87f * size / sqrt(max(d2, 1e-8f)));
             w *= max(beam_share(beam, cos(max(off, 0.0f))), 0.002f) / min(2.42f * beam_width(beam), 1.0f);
         }
         if (!(w > 0.0f)) continue;
         if (kept < LAMPS_KEPT) {
             lamps[kept] = i;
             weights[kept] = w;
-            if (w < weights[least]) least = kept;
+            if (w < low) { least = kept; low = w; }
             kept++;
             continue;
         }
-        if (w <= weights[least]) { others += w; continue; }
-        others += weights[least];
+        if (w <= low) { others += w; continue; }
+        others += low;
         lamps[least] = i;
-        weights[least] = w;
-        for (uint k = 0u; k < LAMPS_KEPT; k++) if (weights[k] < weights[least]) least = k;
+        weights[least] = low = w;
+        for (uint k = 0u; k < LAMPS_KEPT; k++) if (weights[k] < low) { least = k; low = weights[k]; }
     }
 
     // A dozen new tries count as much as all that was known of a lamp before.

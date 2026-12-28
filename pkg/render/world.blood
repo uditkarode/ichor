@@ -20,6 +20,8 @@ pub struct World {
     pub aliases: ichor.gpu.Buffer
     /// The lights again, as whole lamps: see `group_lamps`.
     pub lamps: ichor.gpu.Buffer
+    /// Where they are now, for the strongest ones.
+    pub lamp_spots: ichor.gpu.Buffer
     pub lamp_parts: ichor.gpu.Buffer
     /// How many of them mirrors aim at, and how many the cells around the camera choose from. The strongest come first.
     pub lamp_count: u32
@@ -931,6 +933,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         facet_counts
         aliases: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * 16, .Private)?
         lamps: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * LAMP_WORDS * 4, .Private)?
+        lamp_spots: ichor.gpu.Gpu.new_buffer(dev, LAMPS_NEAR.to_u64() * LAMP_SPOT_WORDS * 4, .Private)?
         lamp_parts: ichor.gpu.Gpu.new_buffer(dev, light_count.to_u64() * LAMP_PART_WORDS * 4, .Private)?
         lamp_count: 0
         lamps_near: 0

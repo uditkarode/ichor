@@ -92,11 +92,11 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 81] = [
+priv const KERNELS: [str; 83] = [
     "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
-    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "weigh_lamps", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
-    "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "find_sun", "shade", "lay_shine", "steady_picture",
+    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
+    "see", "primary", "catch_thrown_sun", "size_list", "aim_mirrors", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "find_sun", "shade", "lay_shine", "steady_picture",
     "find_fog", "smooth_fog", "cover_fog", "light_plumes", "draw_plumes", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings", "clear_sparks", "draw_sparks",
     "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "take_small", "lay_interface", "copy_picture", "show_view", "add_input", "note_exact", "seek",
@@ -544,6 +544,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Light", "lights", w.lights)
     b.buffer("Alias", "aliases", w.aliases)
     b.buffer("Lamp", "lamps", w.lamps)
+    b.buffer("LampSpot", "lamp_spots", w.lamp_spots)
     b.buffer("LampPart", "lamp_parts", w.lamp_parts)
     b.buffer("Facet", "facets", w.facets)
     b.buffer("uint", "first_facet", w.first_facet)
@@ -557,12 +558,14 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Path", "paths_before", s.paths[1 - now])
     b.buffer("Path", "paths_shared", s.paths_shared)
     b.buffer("Shift", "shifts", s.shifts)
+    b.buffer("Aim", "aims", s.shifts)
     b.buffer("uint", "through", s.through)
     b.buffer("Entrance", "entries", s.entries)
     b.buffer("List", "lists", s.lists)
     b.buffer("uint", "listed", s.listed)
     b.buffer("Seen", "seen", s.seen)
     b.buffer("Met", "met", s.met)
+    b.buffer("Tint", "tints", s.met)
     b.buffer("Pending", "pending", s.pending)
     b.buffer("Pane", "panes", s.panes)
     b.buffer("uint", "past", s.past)
@@ -805,10 +808,11 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         cloud_shape: ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: 128, height: 128, depth: 128, format: .R8, storage: true })?
         cloud_detail: ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: 64, height: 64, depth: 64, format: .R8, storage: true })?
         cloud_shadow: storage(dev, CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE, .R16F)?
-        clouds: [storage(dev, CLOUD_MAP_SIDE, CLOUD_MAP_SIDE, .RGBA16F)?, storage(dev, CLOUD_MAP_SIDE, CLOUD_MAP_SIDE, .RGBA16F)?, storage(dev, CLOUD_MAP_SIDE, CLOUD_MAP_SIDE, .RGBA16F)?]
+        // `Renderer.make_due` makes them as large as they have to be.
+        clouds: [storage(dev, 1, 1, .RGBA16F)?, storage(dev, 1, 1, .RGBA16F)?, storage(dev, 1, 1, .RGBA16F)?]
         base: storage(dev, width, height, .RGBA16F)?
         glare: [storage(dev, width, height, .RGBA16F)?, storage(dev, width, height, .RGBA16F)?]
-        calm: [storage(dev, width, height, .RGBA16F)?, storage(dev, width, height, .RGBA16F)?]
+        calm: [calm_picture(dev, set, width, height)?, calm_picture(dev, set, width, height)?]
         depth: storage(dev, width, height, .R32F)?
         motion: storage(dev, width, height, .RG16F)?
         normal: storage(dev, width, height, .RGBA16F)?
@@ -829,10 +833,10 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         overlay: storage(dev, width, height, .RGBA16F)?
         bloom
         bloom_handles: upload(dev, bloom_handles)?
-        accumulated: storage(dev, set.width, set.height, .RGBA32F)?
+        accumulated: storage(dev, 1, 1, .RGBA32F)?
         roofs: storage(dev, ROOF_SIDE, ROOF_SIDE, .R32F)?
         rain_light: [rain_volume(dev)?, rain_volume(dev)?]
-        rain_sum: ichor.gpu.Gpu.new_buffer(dev, set.width.to_u64() * set.height.to_u64() * 4, .Private)?
+        rain_sum: ichor.gpu.Gpu.new_buffer(dev, 4, .Private)?
         sparks_on: ichor.gpu.Gpu.new_buffer(dev, set.width.to_u64() * set.height.to_u64() * 4, .Private)?
         linear: [storage(dev, set.width, set.height, .RGBA16F)?, storage(dev, set.width, set.height, .RGBA16F)?]
         fresh: upscaler_picture(dev, set)?
@@ -882,7 +886,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
 priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, own: bool, width: u32, height: u32) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     s.base = again(dev, s.base, width, height)?
     for i in 0..2 { s.glare[i] = again(dev, s.glare[i], width, height)? }
-    for i in 0..2 { s.calm[i] = again(dev, s.calm[i], width, height)? }
+    if s.calm[0].width > 1 { for i in 0..2 { s.calm[i] = again(dev, s.calm[i], width, height)? } }
     s.depth = again(dev, s.depth, width, height)?
     s.motion = again(dev, s.motion, width, height)?
     s.normal = again(dev, s.normal, width, height)?
@@ -923,6 +927,12 @@ priv fn again(dev: ichor.gpu.Device, t: ichor.gpu.Texture, width: u32, height: u
     let new = storage(dev, width, height, t.format)?
     ichor.gpu.Gpu.free_texture(dev, t)
     new
+}
+
+/// Only shading for MetalFX averages the light on what moves.
+priv fn calm_picture(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let used = !set.own_denoiser && set.upscaler != .Dlss
+    storage(dev, if used { width } else { 1 }, if used { height } else { 1 }, .RGBA16F)?
 }
 
 /// The size to trace for a picture of `width` by `height`.
@@ -1025,6 +1035,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         resized: false
         between: 0
         gpu_ms: 0.0
+        written_ms: 0.0
         ended: 0.0
         flying: []
         pictured: .None
@@ -1083,6 +1094,25 @@ fn Renderer.land(mut r: Renderer, left: u64) needs { ichor.gpu.Gpu } fails { ich
 
 /// Waits until the graphics card can take the next frame. What is read after it, like the mouse, is on the screen sooner.
 pub fn Renderer.wait_turn(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } { r.land(FRAMES_ON_THEIR_WAY - 2)? }
+
+/// Makes what takes much memory and only some frames need, before the first of them: pictures of clouds, the sums of exact images
+/// when `sums`, and those of rain.
+priv fn Renderer.make_due(mut r: Renderer, sums: bool) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let clouds = r.look.clouds > 0.0 && r.store.clouds[0].width == 1
+    let rain = r.look.rain > 0.0 && r.store.rain_sum.size == 4
+    let sum = sums && r.store.accumulated.width != r.settings.width
+    if !clouds && !rain && !sum { return }
+    r.land(0)?
+    if clouds {
+        for i in 0..3 { r.store.clouds[i] = again(r.dev, r.store.clouds[i], CLOUD_MAP_SIDE, CLOUD_MAP_SIDE)? }
+        r.sky_of = .None
+    }
+    if rain {
+        ichor.gpu.Gpu.free_buffer(r.dev, r.store.rain_sum)
+        r.store.rain_sum = ichor.gpu.Gpu.new_buffer(r.dev, r.settings.width.to_u64() * r.settings.height.to_u64() * 4, .Private)?
+    }
+    if sum { r.store.accumulated = again(r.dev, r.store.accumulated, r.settings.width, r.settings.height)? }
+}
 
 /// `casts` tells whether this frame gathers light behind glasses.
 priv fn Renderer.start(mut r: Renderer, seconds: f32, casts: bool) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
@@ -1286,7 +1316,8 @@ priv fn Renderer.steps_sky(mut r: Renderer, w: Work, fresh: bool) needs { ichor.
     if r.look.clouds > 0.0 {
         r.step(w, "cast_cloud_shadows", CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE)
     }
-    r.step(w, "prepare", 1, 1)
+    let groups: Vec<Vec<Task>> = [[task("prepare", 1, 1), task("place_lamps", std.num.max(r.world.lamp_count, r.world.lamps_near), 1)]]
+    r.run(w, "prepare", groups)
     r.draw_clouds(w, fresh)
 }
 
@@ -1432,6 +1463,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.look_before = r.look
     let aspect = r.settings.width.to_f32() / r.settings.height.to_f32()
     let bending = r.world.settle_figures(r.camera, aspect, r.settings.height.to_f32())
+    r.make_due(r.averaging)?
     let fresh = r.clouds_are_old()
     r.aim_clouds(seconds, fresh)
     if r.between > 0 && r.prepare_between(r.between) is .Some(_) { r.between = 0 }
@@ -1450,7 +1482,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.steps_sky(w, fresh)
     let rain_begins = r.begin_rain(w)
     let lights: Vec<Task> = [
-        task_list("reflect_panes", LIST_PANES), task_list("look_through_glass", LIST_GLASS), task("cache_trace", (width + 7) / 8, (height + 7) / 8), task_list("find_lamps", LIST_PATHS)
+        task_list("aim_mirrors", LIST_PANES), task_list("aim_mirrors", LIST_REST), task_list("look_through_glass", LIST_GLASS), task_list("find_lamps", LIST_PATHS)
         task("find_fog", (width + 1) / 2, (height + 1) / 2), task("pick_before", width, height), task_list("send_paths", LIST_PATHS)
     ]
     let finds: Vec<Task> = [task_list("find_paths", LIST_PATHS), task_list("reflect_panes", LIST_REST), task("smooth_fog", (width + 1) / 2, (height + 1) / 2), task("find_sun", width, height)]
@@ -1466,7 +1498,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         begins.push(task("cast_light", VESSEL_RAYS * r.world.vessels_due, 1))
         lights.push(task("gather_caustics", r.world.vessels_due * VESSEL_TEXELS, 1))
     }
-    let lamps: Vec<Task> = [task_list("look_at_lamps", LIST_LAMPS)]
+    let lamps: Vec<Task> = [task_list("reflect_panes", LIST_PANES), task_list("look_at_lamps", LIST_LAMPS), task("cache_trace", (width + 7) / 8, (height + 7) / 8)]
     if r.look.sun_height > DUSK && r.world.pane_ways.len() > 0 { lamps.push(task("catch_thrown_sun", width, height)) }
     let groups: Vec<Vec<Task>> = []
     if r.resized { groups.push([task("forget_pixels", width * height, 1)]) }
@@ -1723,6 +1755,7 @@ pub fn Renderer.forget(mut r: Renderer) {
 
 /// Adds one sample for each pixel to the reference image. Returns the milliseconds it took.
 pub fn Renderer.reference_frame(mut r: Renderer) -> f64 needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    r.make_due(true)?
     let fresh = r.samples == 0 || r.sky_is_old()
     if fresh { r.aim_clouds(0.0, true) }
     let w = r.start(0.0, false)?

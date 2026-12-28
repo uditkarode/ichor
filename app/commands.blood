@@ -188,7 +188,9 @@ pub fn commands() -> Vec<Command> { [
         num("moving", "meters a second that the camera slides, and turns too, until it is there with the last frame. 0 by default")
         num("fresh", "1 makes the exact image again")
     ])
-    cmd("bench", "the milliseconds of each step of a frame", "bench frames=30", [num("frames", "to average, 60 by default")])
+    takes(cmd("bench", "the milliseconds of each step of a frame, and what the processor took for it", "bench w frames=30 turn=40", [
+        num("frames", "to average, 60 by default"), num("turn", "degrees a second that the camera turns to the right. 0 by default")
+    ]), choice("keys", KEYS, "keys to hold down meanwhile, as with press"), true)
     cmd("cost", "lets the world run on and tells the milliseconds of a frame: what the processor does, the steps of the graphics card that take most, and the rules of a game that take most. A frame has 16 of each at 60 frames a second", "cost seconds=2 press=w", [
         num("seconds", "how long, 2 by default"), text("press", "keys to hold down meanwhile, with commas between them")
     ])
