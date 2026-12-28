@@ -101,8 +101,10 @@ void soak(FRAME, INOUT(Surface) s, bool still) {
     float pool = still ? smoothstep(0.0f, 0.06f, n - 1.0f + F.wet * 0.62f) * smoothstep(0.9f, 0.97f, s.ng.y) * (1.0f - metal) : 0.0f;
     float dry = sqrt(sqrt(max(sq(sq(s.roughness)) - s.relief, 1e-6f)));
     s.diffuse *= mix(1.0f, mix(mix(1.0f, 0.6f, open_), 0.4f, pool), pores);
-    dry = mix(mix(dry, max(dry * 0.45f, min(dry, 0.08f)), open_), 0.03f, pool);
-    s.f0 = mix(s.f0, float3(0.025f), max(pool, open_ * 0.5f) * (1.0f - metal));
+    // Clothes drink the water. On stone it stays as a film.
+    bool clothes = (s.flags & MATERIAL_PERSON) != 0u && (s.flags & SURFACE_MATTE) != 0u;
+    dry = mix(mix(dry, max(dry * (clothes ? 0.85f : 0.45f), min(dry, 0.08f)), open_), 0.03f, pool);
+    if (!clothes) s.f0 = mix(s.f0, float3(0.025f), max(pool, open_ * 0.5f) * (1.0f - metal));
     s.n = normalize(mix(s.n, s.ng, pool * 0.985f));
     s.roughness = min(sqrt(sqrt(sq(sq(dry)) + s.relief * (1.0f - pool) + 2.0f * RAIN_SLOPES * F.rain * sq(max(pool, open_ * 0.3f)))), 1.0f);
 }

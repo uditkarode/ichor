@@ -203,7 +203,8 @@ KERNEL(draw_splashes) {
     Landing l = last_landing(F, corner_of_ground(F, size, int(push.b)) + int2(px), size);
     if (!l.lands || l.age > SPLASH_LASTS || !on_picture(F, float3(l.at.x, 0.0f, l.at.y))) return;
     float3 p = float3(l.at.x, ground_height(F, l.at), l.at.y);
-    if (p.y > NO_ROOF && on_picture(F, p)) draw_splash(F, p, l.age, hash1(l.seed));
+    // What is above the camera hides its upper side.
+    if (p.y > NO_ROOF && p.y < F.camera_position.y && on_picture(F, p)) draw_splash(F, p, l.age, hash1(l.seed));
 }
 
 // Water runs off the edges of what is above the ground, drop by drop. `push.b` as for the splashes.
