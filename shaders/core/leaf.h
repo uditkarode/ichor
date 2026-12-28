@@ -15,8 +15,7 @@ float3 leaf_color(float3 c, float3 p, float wide) {
 // What a grown leaf is, in the order of `IS_LEAF` and the others in `pkg/scene/trees.blood`.
 #define GROWN_NEEDLE 1u
 #define GROWN_BLADE 2u
-#define GROWN_DRY 3u
-#define GROWN_OAK 4u
+#define GROWN_OAK 3u
 #define STRAW float3(0.30f, 0.235f, 0.115f)
 
 // The color of a leaf that the engine grew. The whole part of `uv.x` is a number of the leaf and the rest how far across it a point
@@ -32,7 +31,6 @@ float3 grown_color(float3 c, float2 uv, float3 p, float wide) {
         float dry = max(smoothstep(0.80f, 0.90f, own.z + 0.25f * (patch_.y - 0.5f)), smoothstep(0.55f, 1.0f, along) * smoothstep(0.35f, 0.9f, own.w));
         return mix(c, STRAW * (0.65f + 0.7f * own.x), 0.85f * dry);
     }
-    if (what == GROWN_DRY) return mix(float3(0.090f, 0.050f, 0.026f), float3(0.260f, 0.170f, 0.085f), own.x * own.x) * exp2(0.8f * (patch_.x - 0.5f));
     if (what == GROWN_NEEDLE) {
         // The twig shows between the needles near its axis, and the shoots of this year are lighter.
         c *= exp2(0.8f * (own.x - 0.5f) + 0.8f * (patch_.x - 0.5f)) * mix(float3(0.85f, 1.0f, 1.12f), float3(1.18f, 1.04f, 0.85f), own.y);

@@ -20,9 +20,11 @@ namespace ichor.scene
     stems: u64 = 1
 }
 
-/// Meters around a tree in which others take its light, and how many of them make it one that grew up inside of a forest.
-priv const CROWDED_WITHIN: f32 = 7.5
-priv const CROWD: u64 = 4
+/// Meters around a tree in which others take its light, and how many of them make it one that grew up inside of a forest, when they
+/// stand on all sides of it: `ONE_SIDE` is how far their middle can be away from it, as a share of these meters.
+priv const CROWDED_WITHIN: f32 = 9.0
+priv const CROWD: u64 = 5
+priv const ONE_SIDE: f32 = 0.24
 
 /// Gives each tree a form that fits how close the others are. Where they stand and how large they are stays as it is.
 fn choose_forms(mut all: Vec<Growth>, seed: u32) {
@@ -45,11 +47,14 @@ fn choose_forms(mut all: Vec<Growth>, seed: u32) {
         let edge = forms - INSIDE
         for list in old { for i in 0..list.len() / 8 {
             let (x, z) = (list[i * 8], list[i * 8 + 2])
-            let near: u64 = 0
-            for a in cell(x) - 1..cell(x) + 2 { for b in cell(z) - 1..cell(z) + 2 { if cells.lookup((a, b)) is .Some(l) { for p in l { if std.f32.hypot(p.0 - x, p.1 - z) < CROWDED_WITHIN { near += 1 } } } } }
+            let (near, middle) = (0u64, math.Vec2.ZERO)
+            for a in cell(x) - 1..cell(x) + 2 { for b in cell(z) - 1..cell(z) + 2 { if cells.lookup((a, b)) is .Some(l) { for p in l { if std.f32.hypot(p.0 - x, p.1 - z) < CROWDED_WITHIN {
+                near += 1
+                middle = middle.add(math.Vec2.new(p.0 - x, p.1 - z))
+            } } } } }
             let (a, b) = (std.f32.floor(x * 16.0).to_i32(), std.f32.floor(z * 16.0).to_i32())
             // Some young ones grow between the others.
-            let inside = near > CROWD && dice(a, b, seed + 31) > 0.16
+            let inside = near > CROWD && middle.length() < near.to_f32() * CROWDED_WITHIN * ONE_SIDE && dice(a, b, seed + 31) > 0.16
             let k = std.num.min((dice(a, b, seed + 32) * (if inside { INSIDE } else { edge }).to_f32()).to_u64(), (if inside { INSIDE } else { edge }) - 1) + (if inside { edge } else { 0 })
             for j in 0..8u64 { all[n].forms[k].places.push(list[i * 8 + j]) }
         } }
@@ -82,18 +87,10 @@ priv const BUSHES: [Age; 6] = [
     Age { high: 1.35, trunk: 0.016, crown: 0.10, spread: 0.85, hang: 0.3 }, Age { high: 1.75, trunk: 0.020, crown: 0.15, spread: 1.00, hang: 0.4 }, Age { high: 0.95, trunk: 0.012, crown: 0.05, spread: 0.80, hang: 0.2 }
     Age { high: 1.55, trunk: 0.018, crown: 0.20, spread: 0.70, hang: 0.1 }, Age { high: 1.15, trunk: 0.014, crown: 0.05, spread: 1.05, hang: 0.5 }, Age { high: 2.10, trunk: 0.024, crown: 0.20, spread: 1.05, hang: 0.4 }
 ]
-priv const YOUNG_SPRUCES: [Age; 4] = [
-    Age { high: 1.7, trunk: 0.024, crown: 0.01, spread: 0.62, hang: 0.0 }, Age { high: 2.6, trunk: 0.036, crown: 0.01, spread: 0.85, hang: 0.05 }
-    Age { high: 0.9, trunk: 0.014, crown: 0.01, spread: 0.40, hang: 0.0 }, Age { high: 3.6, trunk: 0.050, crown: 0.01, spread: 1.05, hang: 0.1 }
-]
-priv const YOUNG_BIRCHES: [Age; 4] = [
-    Age { high: 2.3, trunk: 0.016, crown: 0.15, spread: 0.55, hang: 0.1 }, Age { high: 3.4, trunk: 0.026, crown: 0.18, spread: 0.75, hang: 0.2 }
-    Age { high: 1.5, trunk: 0.011, crown: 0.10, spread: 0.42, hang: 0.0 }, Age { high: 4.5, trunk: 0.034, crown: 0.22, spread: 0.95, hang: 0.3 }
-]
 
 /// The forms of a tree or a bush.
 fn ages_of(kind: str) -> Vec<Age> {
-    match kind { "spruce" => [a for a in SPRUCES], "young_spruce" => [a for a in YOUNG_SPRUCES], "pine" => [a for a in PINES], "birch" => [a for a in BIRCHES], "young_birch" => [a for a in YOUNG_BIRCHES], "oak" => [a for a in OAKS], "bush" => [a for a in BUSHES], _ => [] }
+    match kind { "spruce" => [a for a in SPRUCES], "pine" => [a for a in PINES], "birch" => [a for a in BIRCHES], "oak" => [a for a in OAKS], "bush" => [a for a in BUSHES], _ => [] }
 }
 
 /// What a leaf is, which its corners carry in `u` and `v` beside where they are on it: `u` is a number of its own for each leaf
@@ -101,8 +98,7 @@ fn ages_of(kind: str) -> Vec<Age> {
 priv const IS_LEAF: f32 = 0.0
 priv const IS_NEEDLE: f32 = 1.0
 priv const IS_BLADE: f32 = 2.0
-priv const IS_DRY: f32 = 3.0
-priv const IS_OAK: f32 = 4.0
+priv const IS_OAK: f32 = 3.0
 /// The most that a corner can be across or along, below one so that the whole part stays what it is.
 priv const MOST: f32 = 0.98
 
@@ -548,4 +544,23 @@ fn Grower.grow_bush(mut g: Grower, h: Age) {
             for k in 0..4u64 { g.foliage(on_line(twig, 0.25 + 0.25 * k.to_f32()), way, middle, 9.0, 0.060 + 0.025 * k.to_f32(), 0.056, 0.62, 0.05 + 0.3 * h.hang, IS_LEAF) }
         }
     }
+}
+
+test "trees in a forest get slender forms, those alone and at its edge get full ones, and all stay where they are" {
+    let places: Vec<f32> = []
+    let put: fn(mut Vec<f32>, f32, f32) -> () = { list, x, z => for v in [x, 0.0, z, 0.0, 0.0, 0.0, 1.0, 1.0] { list.push(v) } }
+    for i in 0..12u64 { for k in 0..12u64 { put(mut places, i.to_f32() * 4.0, k.to_f32() * 4.0) } }
+    put(mut places, 200.0, 0.0)
+    let edge = SPRUCES.len() - INSIDE
+    let all: Vec<Growth> = [Growth { kind: "spruce", forms: [PlantForm { models: [], places: if n == 0 { places.clone() } else { [] } } for n in 0..SPRUCES.len()] }]
+    choose_forms(mut all, 1)
+    let (sum, slender, full) = (0u64, 0u64, 0u64)
+    for n in 0..all[0].forms.len() { for i in 0..all[0].forms[n].places.len() / 8 {
+        let (x, z) = (all[0].forms[n].places[i * 8], all[0].forms[n].places[i * 8 + 2])
+        sum += 1
+        if n >= edge { slender += 1 } else { full += 1 }
+        let within = x > 1.0 && x < 43.0 && z > 1.0 && z < 43.0
+        assert within || n < edge
+    } }
+    assert sum == 145 && slender > 60 && full >= 45
 }

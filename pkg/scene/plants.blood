@@ -182,7 +182,7 @@ priv fn Grower.rock(mut g: Grower, parts: u64, flat: f32) {
 }
 
 /// How each kind is drawn: the light that its leaves give back, its bark and that of its thin branches, meters up to which each
-/// detail is drawn, how fine each of these is, how much it sways, and the meters between two of them where they only stand around
+/// detail is drawn, how fine each of these is (trees and bushes have `SHARE` for that), how much it sways, and the meters between two of them where they only stand around
 /// the camera.
 priv struct Looks { leaf: math.Vec3, bark: Bark = .Gray, twigs: Bark = .Gray, upto: Vec<f32>, fine: Vec<f32>, sway: f32, every: f32 = 0.0 }
 
@@ -195,7 +195,7 @@ priv fn Bark.look(b: Bark) -> (str, math.Vec3, math.Vec3, f32) {
         .Gray => ("bark", willow, math.Vec3.new(0.125, 0.100, 0.078), 0.9)
         .Scaly => ("pine_bark", pine, math.Vec3.new(0.150, 0.105, 0.080), 1.1)
         .Red => ("pine_bark", pine, math.Vec3.new(0.310, 0.150, 0.075), 1.6)
-        .White => ("birch_bark", math.Vec3.new(0.520, 0.500, 0.460), math.Vec3.new(0.520, 0.500, 0.460), 0.9)
+        .White => ("bark", willow, math.Vec3.new(0.520, 0.500, 0.460), 0.9)
         .Oak => ("bark", willow, math.Vec3.new(0.130, 0.112, 0.090), 1.1)
         .Brown => ("bark", willow, math.Vec3.new(0.085, 0.056, 0.042), 0.6)
     }
@@ -203,7 +203,6 @@ priv fn Bark.look(b: Bark) -> (str, math.Vec3, math.Vec3, f32) {
 
 priv fn looks_of(kind: str) -> Looks {
     let tree: Vec<f32> = [20.0, 58.0, 150.0, 0.0]
-    let all: Vec<f32> = [1.0, 0.30, 0.065, 0.016]
     match kind {
         "grass" => Looks { leaf: math.Vec3.new(0.105, 0.145, 0.034), upto: [13.0], fine: [1.0], sway: 0.028, every: 0.27 }
         "tall_grass" => Looks { leaf: math.Vec3.new(0.150, 0.155, 0.055), upto: [16.0], fine: [1.0], sway: 0.030, every: 0.36 }
@@ -211,13 +210,11 @@ priv fn looks_of(kind: str) -> Looks {
         "flowers" => Looks { leaf: math.Vec3.new(0.085, 0.130, 0.035), upto: [14.0, 60.0], fine: [1.0, 0.4], sway: 0.022 }
         "fern" => Looks { leaf: math.Vec3.new(0.070, 0.125, 0.026), upto: [16.0, 70.0], fine: [1.0, 0.35], sway: 0.012 }
         "reeds" => Looks { leaf: math.Vec3.new(0.120, 0.140, 0.045), upto: [25.0, 0.0], fine: [1.0, 0.4], sway: 0.020 }
-        "bush" => Looks { leaf: math.Vec3.new(0.062, 0.100, 0.026), bark: .Brown, upto: [14.0, 40.0, 110.0, 0.0], fine: all, sway: 0.006 }
-        "oak" => Looks { leaf: math.Vec3.new(0.052, 0.086, 0.022), bark: .Oak, upto: tree, fine: all, sway: 0.0016 }
-        "birch" => Looks { leaf: math.Vec3.new(0.086, 0.128, 0.028), bark: .White, twigs: .Brown, upto: tree, fine: all, sway: 0.0028 }
-        "young_birch" => Looks { leaf: math.Vec3.new(0.086, 0.128, 0.028), bark: .Brown, twigs: .Brown, upto: [14.0, 40.0, 90.0], fine: [1.0, 0.30, 0.065], sway: 0.006 }
-        "pine" => Looks { leaf: math.Vec3.new(0.050, 0.080, 0.040), bark: .Scaly, twigs: .Red, upto: tree, fine: all, sway: 0.0018 }
-        "spruce" => Looks { leaf: math.Vec3.new(0.036, 0.062, 0.024), bark: .Gray, upto: tree, fine: all, sway: 0.0014 }
-        "young_spruce" => Looks { leaf: math.Vec3.new(0.042, 0.074, 0.026), bark: .Gray, upto: [14.0, 40.0, 90.0], fine: [1.0, 0.30, 0.065], sway: 0.003 }
+        "bush" => Looks { leaf: math.Vec3.new(0.062, 0.100, 0.026), bark: .Brown, upto: [14.0, 40.0, 110.0, 0.0], fine: [], sway: 0.006 }
+        "oak" => Looks { leaf: math.Vec3.new(0.052, 0.086, 0.022), bark: .Oak, upto: tree, fine: [], sway: 0.0016 }
+        "birch" => Looks { leaf: math.Vec3.new(0.086, 0.128, 0.028), bark: .White, twigs: .Brown, upto: tree, fine: [], sway: 0.0028 }
+        "pine" => Looks { leaf: math.Vec3.new(0.050, 0.080, 0.040), bark: .Scaly, twigs: .Red, upto: tree, fine: [], sway: 0.0018 }
+        "spruce" => Looks { leaf: math.Vec3.new(0.036, 0.062, 0.024), bark: .Gray, upto: [13.0, 55.0, 150.0, 0.0], fine: [], sway: 0.0014 }
         "stones" => Looks { leaf: math.Vec3.ONE, upto: [18.0, 90.0], fine: [0.5, 0.2], sway: 0.0 }
         _ => Looks { leaf: math.Vec3.ONE, upto: [22.0, 0.0], fine: [1.0, 0.35], sway: 0.0 }
     }
@@ -330,9 +327,9 @@ priv fn Scene.grow(mut s: Scene, kind: str, form: u64, detail: u64, looks: Looks
                 tube(mut g.more, [p.add(math.Vec3.new(0.03, high - 0.02, 0.02)), p.add(math.Vec3.new(0.03, high + 0.0, 0.02)), p.add(math.Vec3.new(0.032, high + 0.15, 0.02)), p.add(math.Vec3.new(0.032, high + 0.17, 0.02))], [0.003, 0.012, 0.012, 0.003], 6)
             } else { blade(mut g.leaves, p, high, math.Vec3.new(bend * std.f32.cos(b), 0.0, bend * std.f32.sin(b)), if fine > 0.9 { 0.016 } else { 0.035 }, 4) }
         } }
-        "spruce" | "young_spruce" => g.grow_spruce(ages[form])
+        "spruce" => g.grow_spruce(ages[form])
         "pine" => g.grow_pine(ages[form])
-        "birch" | "young_birch" => g.grow_birch(ages[form])
+        "birch" => g.grow_birch(ages[form])
         "oak" => g.grow_oak(ages[form])
         "bush" => g.grow_bush(ages[form])
         "rocks" => g.rock(if detail == 0 { 26 } else { 9 }, 1.0)
