@@ -97,7 +97,9 @@ interface Rated { c: Candidate; score: number; sure: boolean; without: string[] 
 function rate(c: Candidate, want: Words, size: V3 | null, surface: boolean): Rated | null {
   const named = new Set(c.names.flat())
   const is = c.names.map(n => n.findLast(w => !LOOKS.has(w)) ?? n[0]!)
-  const ends = is.includes(want.head) || (want.holds !== null && is[0] === want.holds && !CONTAINERS.has(want.head))
+  // Planter box flowers are a planter box too: all of its name is there.
+  const whole = c.names.some(n => n.filter(w => !LOOKS.has(w)).length > 1 && n.every(w => want.all.includes(w)))
+  const ends = whole || is.includes(want.head) || (want.holds !== null && is[0] === want.holds && !CONTAINERS.has(want.head))
   const without = want.all.filter(w => !named.has(w) && !c.tags.has(w))
   let score = 0
   if (surface) {

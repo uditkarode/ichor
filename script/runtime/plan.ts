@@ -5,6 +5,7 @@ import type { Rect, Side, Slab } from "./flat.js"
 import type { Filled, Placed } from "./fill.js"
 import { slabOf } from "./areas.js"
 import type { AreaAt, Layout, PlaceFacts } from "./areas.js"
+import type { StandsAt } from "./scenery.js"
 import type { Font } from "./ui.js"
 
 /** Places are in pixels from the left and the top. */
@@ -29,6 +30,8 @@ const INK = "#1f2430", FAINT = "#9aa0ab", PAPER = "#ffffff"
 const FILL = { scene: "#eef0f3", room: "#fdf3e1", zone: "#e8f1fb", goal: "#dff3df" } as const
 const LAND = { water: "#c3dff0", way: "#dccbb0", high: "#e2ead8" } as const
 const THING = { still: "#7d8fa8", loose: "#d99a4e", thin: "#c9d3df" } as const
+/** What stands in the scene, and the names of that. */
+const SCENERY = "#cdd6c4", SCENERY_NAME = "#6d7a5e"
 const PEOPLE = ["#b3363e", "#7a3fa0", "#1d7f86", "#a35a12", "#3659b8"] as const
 const FOOT = 34
 const TEXT = 13
@@ -37,6 +40,7 @@ const LETTER = 0.58
 
 interface Box { x0: number; y0: number; x1: number; y1: number }
 const hits = (a: Box, b: Box): boolean => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0
+const covers = (a: AreaAt, x: number, z: number): boolean => { const [u, v] = inward(a.axes, x, z); return Math.abs(u) <= a.hu && Math.abs(v) <= a.hv }
 const round = (n: number): number => Math.round(n * 10) / 10 || 0
 const WINDS = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"] as const
 const wind = (heading: number): string => WINDS[((Math.round(heading / (Math.PI / 4)) % 8) + 8) % 8]!
@@ -47,13 +51,13 @@ export function plan(place: PlaceFacts, level: Layout, filled: Filled, def: Plan
   const patrolOf = (p: Placed): readonly string[] => puts[p.name]?.where.patrol ?? []
   const used = new Set<string>([...(level.start.area ? [level.start.area] : []), ...(def.goal ? [def.goal] : [])])
   for (const p of things) { if (p.area) used.add(p.area); for (const s of patrolOf(p)) used.add(s.split(".")[0]!) }
-  const shown = Object.values(level.areas).filter(a => def.areas ? def.areas.includes(a.name) : a.kind !== "scene" || used.has(a.name))
+  const shown = Object.values(level.areas).filter(a => def.areas ? def.areas.includes(a.name) || a.kind === "room" && def.areas.some(n => { const o = level.areas[n]; return o?.kind === "scene" && covers(o, a.axes.x, a.axes.z) }) : a.kind !== "scene" || used.has(a.name))
   const areas = (shown.length ? shown : Object.values(level.areas)).sort((a, b) => b.hu * b.hv - a.hu * a.hv)
 
   // What of the world is in the picture: areas, but of large ones only the part around what is there.
   let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity
   const include = (x: number, z: number, more: number): void => { x0 = Math.min(x0, x - more); x1 = Math.max(x1, x + more); z0 = Math.min(z0, z - more); z1 = Math.max(z1, z + more) }
-  for (const a of areas) if (a.hu * a.hv < 60 || a.kind === "room") for (const [x, z] of corners(slabOf(a))) include(x, z, 0.8)
+  for (const a of areas) if (a.hu * a.hv < 60 || a.kind === "room" || def.areas?.includes(a.name) && level.standing.some(s => s.area === a.name)) for (const [x, z] of corners(slabOf(a))) include(x, z, 0.8)
   for (const p of things) if (!def.areas || areas.some(a => a.name === p.area)) include(p.at[0], p.at[2], 1.5)
   if (!def.areas) { include(filled.start.at[0], filled.start.at[2], 2); for (const p of things) for (const s of patrolOf(p)) { const at = filled.spots[s]; if (at) include(at[0], at[2], 1.5) } }
   if (x0 === Infinity) for (const a of areas) for (const [x, z] of corners(slabOf(a))) include(x, z, 0.8)
@@ -84,6 +88,9 @@ export function plan(place: PlaceFacts, level: Layout, filled: Filled, def: Plan
   }
   for (const w of level.windows) { const a = level.areas[w.area]!, h = w.side === "north" || w.side === "south" ? a.hu : a.hv; if (areas.includes(a)) line(sideOf(a, w.side, (w.at - w.wide / 2) / h, (w.at + w.wide / 2) / h, 0.06), Math.max(2, 0.12 * scale), "#7fb4de") }
   for (const s of Object.values(level.surfaces)) if (areas.some(a => a.name === s.area)) for (const t of s.tops) fill(t, "#ddd2c0")
+  // What of the scene stands there, a tree with the edge of its crown.
+  const scenery = level.standing.filter(s => { const [x, y] = px(s.foot.x, s.foot.z); return areas.some(a => a.name === s.area) && x > 0 && y > 0 && x < def.wide && y < def.high - FOOT })
+  for (const s of scenery) fill({ ...s.foot, hu: Math.max(s.foot.hu, 2 / scale), hv: Math.max(s.foot.hv, 2 / scale) }, SCENERY)
   const doors = level.doors.filter(d => areas.some(a => a.name === d.of || a.name === d.to))
   for (const d of doors) {
     const a = axes(d.at[0], d.at[2], d.heading), r: Rect = { u0: -d.wide / 2, u1: d.wide / 2, v0: -d.deep / 2 - 0.03, v1: d.deep / 2 + 0.03 }
@@ -207,6 +214,8 @@ export function plan(place: PlaceFacts, level: Layout, filled: Filled, def: Plan
       if (p) { shapes.push({ line: [round(p[0] + w / 2), round(p[1] + size / 2), ...from], wide: 0.8, color: FAINT }); break }
     }
   }
+  // What the scene has is named without its area where there is room, and the text has all of it.
+  for (const s of scenery) { const b = boxOf(corners(s.foot)), text = s.name.split(".")[1]!; label(text, 10, SCENERY_NAME, near(b, text.length * 10 * LETTER, 10, 3), true) }
   // Doorways are named where there is still room.
   for (const d of doors) {
     const [x, y] = px(d.at[0], d.at[2]), text = d.spots[0]!
@@ -221,12 +230,12 @@ export function plan(place: PlaceFacts, level: Layout, filled: Filled, def: Plan
   const ruler = 90
   shapes.push({ line: [ruler, base - 4, ruler, base + 4, ruler + meters * scale, base + 4, ruler + meters * scale, base - 4].map(round), wide: 2, color: INK })
   shapes.push({ text: `${meters} m`, at: [round(ruler + meters * scale + 8), base - 7], size: TEXT, wide: round(`${meters} m`.length * TEXT * LETTER), color: INK })
-  return { shapes, text: told(place, level, filled, def, numbers) }
+  return { shapes, text: told(place, level, filled, def, numbers, scenery) }
 }
 
 const LINES = 60
 /** The facts of the plan in at most 60 lines. */
-function told(place: PlaceFacts, level: Layout, filled: Filled, def: PlanDef, numbers: ReadonlyMap<string, number>): string {
+function told(place: PlaceFacts, level: Layout, filled: Filled, def: PlanDef, numbers: ReadonlyMap<string, number>, scenery: readonly StandsAt[]): string {
   const puts = place.things, things = Object.values(filled.things)
   const at = (p: V3): string => `(${round(p[0])}, ${round(p[2])})`
   const head = [
@@ -243,11 +252,14 @@ function told(place: PlaceFacts, level: Layout, filled: Filled, def: PlanDef, nu
   const people = things.filter(p => p.person).map(p => { const way = puts[p.name]?.where.patrol ?? []; return `${item(p)}${p.area ? ` in ${p.area}` : ""}${way.length ? `, patrols ${way.join(" > ")}` : ""}` })
   const groups = new Map<string, string[]>()
   for (const p of things) if (!p.person) { const key = p.area ?? "elsewhere"; groups.set(key, [...groups.get(key) ?? [], item(p)]) }
+  // One line for each area, since `without` takes them by these names.
+  const there = [...new Set(scenery.map(s => s.area))].map(a => `of the scene in ${a}: ${scenery.filter(s => s.area === a).map(s => `${s.name.split(".")[1]!} (${round(s.foot.x)}, ${round(s.foot.z)})`).join(" | ")}`)
+  if (level.gone.length) there.push(`taken away: ${level.gone.map(s => s.name).join(" ")}`)
   const missing = Object.keys(puts).filter(n => !filled.things[n])
   // As many things to a line as it takes.
   for (let each = 1; ; each++) {
     const pack = (all: readonly string[], n: number): string[] => Array.from({ length: Math.ceil(all.length / n) }, (_, i) => `  ${all.slice(i * n, i * n + n).join(" | ")}`)
-    const lines = [...head, "areas:", ...pack(areas, Math.ceil(each / 3)), ...(people.length ? ["characters:", ...pack(people, Math.ceil(each / 2))] : []), ...[...groups].flatMap(([area, list]) => [`things in ${area}:`, ...pack(list, each)]), ...(missing.length ? [`without a place: ${missing.join(", ")}`] : [])]
+    const lines = [...head, "areas:", ...pack(areas, Math.ceil(each / 3)), ...(people.length ? ["characters:", ...pack(people, Math.ceil(each / 2))] : []), ...[...groups].flatMap(([area, list]) => [`things in ${area}:`, ...pack(list, each)]), ...there, ...(missing.length ? [`without a place: ${missing.join(", ")}`] : [])]
     if (lines.length <= LINES) return lines.join("\n")
   }
 }

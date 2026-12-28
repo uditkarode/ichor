@@ -71,7 +71,7 @@ pub fn Game.set(mut g: Game, place: str, library: str) -> Set needs { ichor.scri
 
 /// What to check: all, or one place, or the tests that have a word in their name. With `mark` it is the moment that someone
 /// marked while they played.
-pub struct Aim { pub place: Option<str> = .None, pub tests: Option<str> = .None, pub seed: u64 = 1, pub mark: Option<u64> = .None, pub help: Option<Help> = .None }
+pub struct Aim { pub place: Option<str> = .None, pub tests: Option<str> = .None, pub seed: u64 = 1, pub mark: Option<u64> = .None, pub timeout: Option<u64> = .None, pub help: Option<Help> = .None }
 
 /// The first line of the file of a mark. What was done at the keys follows, one line for each step.
 @derive(std.Json) pub struct Mark { pub place: str, pub how: str, pub brought: str, pub ticks: u64 }
@@ -121,7 +121,12 @@ priv fn Game.go_through(mut g: Game, library: str, aim: Aim) -> str needs { icho
     // Mistakes that the tests can't be played with.
     let stops = g.tell("engine_found", mistakes, library)? != ""
     let about: About = decode(g.about, "what the game has")?
+    // A name with a mistake in it finds nothing wrong, for it finds nothing.
+    if aim.place is .Some(_) { let _ = g.place_named(aim.place.clone())? }
     let word = aim.tests ?? ""
+    if word != "" && !about.tests.any(|t| t.name.contains(word) && t.place == (aim.place ?? t.place)) {
+        fail Wrong { json: "{\"ok\":false,\"failed\":[{\"why\":${std.json.encode("there is no test with \"$word\" in its name${if aim.place is .Some(p) { " for the place $p" } else { "" }}")},\"valid\":${std.json.encode([t.name.clone() for t in about.tests])}}]}" }
+    }
     let places: Vec<str> = [p.clone() for p in about.places if p == (aim.place ?? p) && (word == "" || about.tests.any(|t| t.place == p && t.name.contains(word)))]
     if stops {
         // What does not fit is told all the same. That a place does not begin at all comes from the mistakes.
@@ -164,17 +169,20 @@ fn Game.play_tests(mut g: Game, tests: [str], places: Option<Vec<str>>, seed: u6
         let here: Vec<str> = [t.name.clone() for t in about.tests if t.place == p && tests.any(|n| n == t.name)]
         if here.len() == 0 { if places is .Some(all) { if !all.contains(p) { continue } } else { continue } }
         let set = g.set(p, library)?
-        for t in here {
+        // A place that no test is about runs for a moment, for its rules can fail too.
+        let runs: Vec<Option<str>> = if about.tests.any(|t| t.place == p) { [.Some(t.clone()) for t in here] } else { [.None] }
+        for t in runs {
             let begun = std.perf.now_ns()
             let j = std.json.Writer.new()
             j.begin_object()
-            j.field_str("name", t)
+            if t is .Some(name) { j.field_str("name", name) }
             j.field_u64("seed", seed)
             j.end_object()
             let _ = g.call(mut set.stage, mut set.motion, "engine_test", j.finish())?
+            let .Some(name) = t else { continue }
             let k = std.json.Writer.new()
             k.begin_object()
-            k.field_str("name", t)
+            k.field_str("name", name)
             k.field_u64("ms", (std.perf.now_ns() - begun) / 1000000)
             k.end_object()
             let _ = g.tell("engine_took", k.finish(), library)?
@@ -196,11 +204,11 @@ pub fn trial(folders: Folders, library: str, aim: Aim, code: str) -> str needs {
             let set = g.set(g.place_named(.Some(m.place.clone()))?, library)?
             let _ = g.call(mut set.stage, mut set.motion, "engine_begin", m.how)?
             for l in lines { let _ = g.call(mut set.stage, mut set.motion, "engine_tick", l)? }
-            return g.call(mut set.stage, mut set.motion, "engine_run", "{\"marked\":true}")?
+            return g.call(mut set.stage, mut set.motion, "engine_run", "{\"marked\":true,\"timeout\":${aim.timeout ?? 0}}")?
         }
         let place = g.place_named(aim.place)?
         let set = g.set(place, library)?
-        g.call(mut set.stage, mut set.motion, "engine_run", "{\"seed\":${aim.seed}}")?
+        g.call(mut set.stage, mut set.motion, "engine_run", "{\"seed\":${aim.seed},\"timeout\":${aim.timeout ?? 0}}")?
     } catch { Wrong { json } => json, _ => ? }
 }
 
