@@ -67,6 +67,12 @@ pub const JUMP: f32 = 3.2
 
 pub fn Pawn.new(at: math.Vec3) -> Pawn { Pawn { at, safe: at } }
 
+/// Changes its speed at once, as a push does. One that goes up lets go of the ground.
+pub fn Pawn.shove(mut p: Pawn, speed: math.Vec3) {
+    p.velocity = p.velocity.add(speed)
+    if speed.y > 0.5 { p.on_ground = false }
+}
+
 /// Puts it somewhere at rest.
 pub fn Pawn.put(mut p: Pawn, at: math.Vec3) { p = Pawn.new(at) }
 

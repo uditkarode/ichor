@@ -14,7 +14,7 @@ import type { Plan, PlanDef } from "./plan.js"
 import { questions } from "./questions.js"
 import type { Questions } from "./questions.js"
 import { Refusal } from "./refusal.js"
-import { turned } from "./flat.js"
+import { outward, turned } from "./flat.js"
 import { entry } from "./trace.js"
 
 export type { Placed, Plan, PlanDef, Questions }
@@ -44,7 +44,7 @@ export function kindFacts(files: Files, sizes: Record<string, V3>): Record<strin
   for (const [name, k] of files.kinds) {
     const model = typeof k.model === "string" ? k.model : `box of ${name}`, own = files.models.get(model)
     const size = typeof k.model === "string" ? own?.size ?? sizes[model] : k.model.box
-    out[name] = { person: false, model, body: k.body ?? "still", use: !!k.carry || k.on?.["use"] !== undefined, ...(size ? { size } : {}), ...(own?.top === undefined ? {} : { top: own.top }), ...(own?.hinge && own.hinge !== "middle" ? { hinge: own.hinge } : {}) }
+    out[name] = { person: false, model, body: k.body === "flying" ? "thin" : k.body ?? "still", use: !!k.carry || k.on?.["use"] !== undefined, ...(size ? { size } : {}), ...(own?.top === undefined ? {} : { top: own.top }), ...(own?.hinge && own.hinge !== "middle" ? { hinge: own.hinge } : {}) }
   }
   for (const [name, c] of files.characters) out[name] = { person: true, model: c.figure, body: "still", use: false }
   return out
@@ -55,6 +55,8 @@ export function levelOf(files: Files, name: string): Laid {
   let sizes: Record<string, V3> = {}, kinds: Record<string, KindFacts> = {}
   let filled: Filled = { things: {}, start: { at: layout.start.at, heading: 0 }, spots: layout.spots, refused: [] }
   let numbers = new Map<string, number>()
+  /** The same without what rules changed. */
+  let placed = filled, counted = numbers
   let someone: (name: string) => V3 | null = () => null
   const number = (n: string): number => numbers.get(n) ?? -1
   /** The things as they are now, for those that a question is about. */
@@ -91,18 +93,37 @@ export function levelOf(files: Files, name: string): Laid {
         const { at: _, ...more } = got.more
         throw new Refusal(got.why, more)
       },
+      anywhere(area, random) {
+        const a = layout.areas[area]
+        if (!a) return null
+        const [x, z] = outward(a.axes, (random() * 2 - 1) * (a.hu - 0.3), (random() * 2 - 1) * (a.hv - 0.3))
+        const y = host.open(x, z) ?? a.floor
+        return isIn(layout, [x, y + 0.1, z], area) ? [x, y, z] : null
+      },
+      enter(who, kind, at, heading, n) {
+        const k = kinds[kind], size = k?.person ? [0.5, 1.8, 0.5] as V3 : this.sizeOf(k?.model ?? kind)
+        const placed: Placed = { name: who, kind, person: k?.person ?? false, body: k?.body ?? "still", at, heading, turn: turned(heading), block: { at: [at[0], at[1] + size[1] / 2, at[2]], half: [size[0] / 2, size[1] / 2, size[2] / 2], turn: heading }, area: areaOf(layout, [at[0], at[1] + 0.1, at[2]]), on: null, top: at[1] + (k?.top ?? size[1]), walled: false, front: null, swing: null }
+        filled = { ...filled, things: { ...filled.things, [who]: placed } }
+        if (n >= 0) numbers.set(who, n)
+      },
+      leave(who) {
+        const { [who]: _, ...things } = filled.things
+        filled = { ...filled, things }
+        numbers.delete(who)
+      },
+      anew() { filled = placed; numbers = new Map(counted) },
       before: (what, from) => ask.before(what, from),
       sizeOf: model => files.models.get(model)?.size ?? sizes[model] ?? kinds[model.replace("box of ", "")]?.size ?? [1, 1, 1],
     },
     fill(library, problems) {
       sizes = library
       kinds = kindFacts(files, library)
-      filled = fill(place, layout, kinds, host)
+      filled = placed = fill(place, layout, kinds, host)
       this.start = filled.start
       problems.push(...[...layout.refused, ...filled.refused].map(r => new Refusal(r.why, { ...r.more, at: entry(`places/${name}.js`, r.more.at ?? "") })))
       return new Map(Object.entries(filled.things))
     },
-    count(names) { numbers = new Map(names.map((n, i) => [n, i])) },
+    count(names) { counted = new Map(names.map((n, i) => [n, i])); numbers = new Map(counted) },
     follow(find) { someone = find },
     plan: how => plan(place, layout, filled, { name, ...how }),
     areas: Object.keys(layout.areas),

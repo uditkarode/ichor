@@ -3,7 +3,7 @@
 namespace ichor.game
 
 /// The files of the game beside its tests.
-priv const FILES: [(str, str); 8] = [
+const FILES: [(str, str); 8] = [
     ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\", state: { heard: 0, name: \"\" as string, loud: 0.5, on: false, size: \"small\" as string, bag: { a: \"apple\" as string, b: \"\" as string },  }, keys: { torch: \"f\" } })\n")
     ("kinds/gate.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [1, 2, 0.1] }, state: { open: false }, pose: ({ self }) => ({ turn: self.open ? 90 : 0, seconds: 2 }), on: { use({ self }) { self.open = true } } })\n")
     ("kinds/ball.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"crate\", body: \"loose\", carry: true, state: { hits: 0 }, on: { hit({ self }) { self.hits += 1 } }, events: { jump({ self }) { self.push([0.6, 3, 0.4]) } } })\n")
@@ -84,8 +84,11 @@ priv fn Run.tick(mut r: Run, count: u64, keys: str) -> str needs { ichor.script.
 priv fn Run.now(mut r: Run) -> std.json.Value needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError, std.Malformed, std.json.Bad } { std.json.Value.parse(r.ask("engine_save", "")?)? }
 
 /// Saves as someone who plays, changes the file with `change`, and loads it with the rules in `kinds`. Returns what shows then, and the state.
-priv fn loaded_after(change: fn(str) -> str, kinds: [(str, str)]) -> (str, str) needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError, std.Malformed, std.json.Bad } {
-    let all: Vec<(str, str)> = [(f.0.clone(), f.1.clone()) for f in FILES]
+priv fn loaded_after(change: fn(str) -> str, kinds: [(str, str)]) -> (str, str) needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError, std.Malformed, std.json.Bad } { loaded_from([(f.0.clone(), f.1.clone()) for f in FILES], change, kinds, 0)? }
+
+/// The same for a game with these files, some ticks after it was loaded.
+fn loaded_from(files: [(str, str)], change: fn(str) -> str, kinds: [(str, str)], ticks: u64) -> (str, str) needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError, std.Malformed, std.json.Bad } {
+    let all: Vec<(str, str)> = [(f.0.clone(), f.1.clone()) for f in files]
     let folders = write_game(all)?
     defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
     folders.user = std.path.join(folders.game, "out/saves")
@@ -110,6 +113,7 @@ priv fn loaded_after(change: fn(str) -> str, kinds: [(str, str)]) -> (str, str) 
             let state = again.ask("engine_save", "")?
             let _ = again.ask("engine_bring", state)?
             again.begin()?
+            let _ = again.tick(ticks, "")?
         } else { shows = again.ask("engine_screens", "")? }
     }
     (shows, again.ask("engine_save", "")?)

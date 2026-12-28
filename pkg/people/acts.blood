@@ -295,6 +295,12 @@ fn Actor.use_hands(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, dt: 
             closed[h] = std.f32.max(closed[h], much)
         }
     } }
+    if a.now.aim is .Some(x) { for hand in 0..2u64 {
+        let (hold, fist) = a.hand_at_aim(x, hand)
+        put_hand(k, mut poses, hand, hold)
+        fists[hand] = fists[hand].mix(fist, x.much)
+        closed[hand] = std.f32.max(closed[hand], x.much)
+    } }
     for hand in 0..2u64 { bend_fingers(k, mut poses, hand, fists[hand], closed[hand]) }
     // An arm that breaks off a movement goes on from where it is.
     a.arms_since += dt
@@ -517,14 +523,16 @@ priv fn Actor.act_of(a: Actor, k: Kind, f: Frames, x: Act, hand: u64, first: u64
     }
 }
 
-priv fn Actor.in_world(a: Actor, at: math.Vec3, turn: math.Quat) -> ichor.scene.Place { ichor.scene.Place { at: a.worn.at.add(a.worn.turn.mul_vec3(at)), turn: a.worn.turn.mul(turn) } }
+priv fn Worn.in_world(w: Worn, at: math.Vec3, turn: math.Quat) -> ichor.scene.Place { ichor.scene.Place { at: w.at.add(w.turn.mul_vec3(at)), turn: w.turn.mul(turn) } }
 
 /// Where the thing in someone's hands is in the world, with its middle at the origin, or nothing without one.
 pub fn Actor.held(a: Actor, c: Cast) -> Option<ichor.scene.Place> {
     let .Some(l) = a.load else { return .None }
-    if a.worn.poses.len() == 0 { return .None }
+    // Whoever lies has it in the hand that lies there.
+    let w = if a.up == 0.0 && a.lying.len() > 0 { Worn { poses: [p for p in a.lying], turn: a.turn(), at: a.origin() } } else { Worn { poses: [p for p in a.worn.poses], turn: a.worn.turn, at: a.worn.at } }
+    if w.poses.len() == 0 { return .None }
     let k = c.kinds[a.kind]
-    let bones = k.skeleton.bones(a.worn.poses)
+    let bones = k.skeleton.bones(w.poses)
     let palm: fn(ichor.scene.Place) -> math.Vec3 = { p => p.at.add(p.turn.mul_vec3(math.Vec3.new(PALM_AT, SKIN, 0.0))) }
     let (right, left) = (bones[k.body.arms[1][2]], bones[k.body.arms[0][2]])
     if l.grip == .Both {
@@ -532,14 +540,14 @@ pub fn Actor.held(a: Actor, c: Cast) -> Option<ichor.scene.Place> {
         let across = q.sub(p)
         // Its front looks away from them.
         let turn = math.Quat.from_rotation_y(std.f32.atan2(-across.z, across.x)).mul(math.Quat.from_rotation_y(std.f32.PI))
-        return .Some(a.in_world(p.lerp(q, 0.5).add(math.Vec3.new(0.0, 0.0, 0.03)).sub(turn.mul_vec3(l.between)), turn))
+        return .Some(w.in_world(p.lerp(q, 0.5).add(math.Vec3.new(0.0, 0.0, 0.03)).sub(turn.mul_vec3(l.between)), turn))
     }
     let own = l.beside(1.0)
     let turn = right.turn.mul(own.turn)
     if l.grip == .Handle {
         // It hangs from the hand.
         let hangs = math.Quat.from_rotation_arc(turn.mul_vec3(math.Vec3.Y), math.Vec3.Y).mul(turn)
-        return .Some(a.in_world(right.at.add(right.turn.mul_vec3(HANDLE)).sub(math.Vec3.new(0.0, l.size.y * 0.5, 0.0)), hangs))
+        return .Some(w.in_world(right.at.add(right.turn.mul_vec3(HANDLE)).sub(math.Vec3.new(0.0, l.size.y * 0.5, 0.0)), hangs))
     }
     if l.stands() {
         // Its top stays up, whatever the hand does on the way, and it is tipped with each sip.
@@ -547,7 +555,7 @@ pub fn Actor.held(a: Actor, c: Cast) -> Option<ichor.scene.Place> {
         turn = math.Quat.from_rotation_y(std.f32.atan2(-along.z, along.x))
         if a.now.act is .Some(x) { if x.deed == .Drink { turn = l.tip(x.tips()).mul(turn) } }
     }
-    .Some(a.in_world(right.at.add(right.turn.mul_vec3(own.at)), turn))
+    .Some(w.in_world(right.at.add(right.turn.mul_vec3(own.at)), turn))
 }
 
 test "every deed has a name of its own" {

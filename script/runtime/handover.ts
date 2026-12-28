@@ -58,10 +58,11 @@ export interface MaterialMade {
 }
 
 /** Things and characters in the order that the host's numbers count them in. */
+/** Those with `spare` are not in the world until a rule spawns them, and come after all others. */
 export interface Filling {
   models: ModelMade[]
-  things: { name: string; kind: string; model: string; body: "still" | "loose" | "thin"; weight: number | null; /** How it is held, when its kind says that. */ grip: "one_hand" | "two_hands" | "by_handle" | null; at: V3; turn: Q4; shown: boolean; /** The models that a pose can show it with, its own first. */ forms: string[] }[]
-  people: { name: string; kind: string; figure: string; at: V3; heading: number }[]
+  things: { name: string; kind: string; model: string; spare?: boolean; body: "still" | "loose" | "thin" | "flying"; weight: number | null; /** How it is held, when its kind says that. */ grip: "one_hand" | "two_hands" | "by_handle" | null; at: V3; turn: Q4; shown: boolean; /** The models that a pose can show it with, its own first. */ forms: string[] }[]
+  people: { name: string; kind: string; figure: string; at: V3; heading: number; spare?: boolean }[]
   /** The figure of the player, or nothing for a player whose body is not shown. */
   player: string | null
   /** The models that fly in effects, and the lamp of these with how many there are of it. */

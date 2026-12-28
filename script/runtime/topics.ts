@@ -83,6 +83,42 @@ on: {
     world.look({ sun: { height: 50 * Math.sin((hour - 6) / 12 * Math.PI), heading: hour * 15 } })
   },
 },`
+const SHOOTING = `// game.ts
+keys: { fire: "click" },
+
+// kinds/blaster.ts
+export default kind({ model: { box: [0.05, 0.16, 0.3], color: "#5a6672" }, body: "loose", carry: true, aim: true })
+
+// kinds/drone.ts
+export default kind({
+  model: { box: [0.5, 0.2, 0.5] },
+  state: { health: 2 },
+  events: {
+    shot({ self, world }) {
+      self.health -= 1
+      if (self.health > 0) return
+      for (let i = 0; i < 6; i++) world.spawn("shard", { at: self.at, speed: [world.random(-3, 3), world.random(1, 4), world.random(-3, 3)], seconds: 4 })
+      self.remove()
+    },
+  },
+})
+
+// kinds/shard.ts
+export default kind({ model: { box: [0.1, 0.02, 0.06] }, body: "loose" })
+
+// places/yard.ts
+on: {
+  start({ world, player }) {
+    player.give(world.spawn("blaster", { at: player.at }))
+    for (let i = 0; i < 3; i++) world.spawn("drone", { in: "yard" })
+  },
+  press({ key, player }) {
+    if (key !== "fire") return
+    const hit = player.shoot({ spread: 0.5 })
+    player.sound("bang")
+    if (hit?.what?.kind === "drone") hit.what.send("shot")
+  },
+},`
 const TORCH = `// kinds/torch.ts. The flashlight of the library shines straight ahead of whoever holds it.
 export default kind({
   model: "flashlight",
@@ -253,6 +289,16 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     figures: Object.fromEntries(library.figures.filter(f => !SEATED.includes(f)).map(f => [f, LOOKS[f] ?? "a figure of this game"])),
     only_for_sitting: library.figures.filter(f => SEATED.includes(f)).join(", ") || undefined,
     more: "ichor add character from=FILE makes one out of a model of a person",
+  }
+  if (/^(shooting|shooters?|guns?|weapons?|bullets?|arrows?|projectiles?|aiming|spawning|explosions?)$/.test(w)) return {
+    ok: true, about: "Rules bring new things and characters into the world with world.spawn, and take them out with remove(). Someone whose hand has a thing with `aim` in its kind points it at what they aim at, and can shoot.", example: SHOOTING,
+    at_once: "player.shoot() and self.shoot() of a character tell what the line met at once. A character first needs self.aimAt(who), and self.on_target tells when it is up.",
+    in_flight: 'player.launch("arrow", 60) lets a new thing go to where they aim. With body: "flying" in its kind it meets everything at any speed and stays where it hit, and its `hit` rule gets speed, at, normal, other and part. weight: 0 lets it fly straight. For what comes from elsewhere, spawn it with a `speed`.',
+    marks: 'world.spawn("mark", { at: hit.at, up: hit.normal, seconds: 30 }) lays something flat on what was hit.',
+    lines: "world.ray(self, player)?.what === player tells whether nothing is between them, and world.near(at, meters) who and what is around a point. world.blast(at, { meters, speed }) pushes loose things and lets characters fall, but for those behind a wall.",
+    held_down: 'player.isDown("fire") in a tick rule is for what goes on while the key is down, and on.release tells for how long it was.',
+    most: "The bodies and pictures of what files spawn are made when the place is loaded: 64 for each kind of thing and 8 for each kind of character, or `most` in the kind. A new one takes the place of the oldest that flies or has `seconds`.",
+    bots: 'bot.press("click", 0.1, { at: "drone_1" }) aims and shoots in a test.', game: "games/paint_yard is a whole game of this",
   }
   if (/^(lamps?|lights?|lit|glow|switch(es)?|dark|darkness)$/.test(w)) return {
     ok: true,

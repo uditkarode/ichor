@@ -26,6 +26,8 @@ namespace ichor.people
     /// What they do beside all this, and what they have in their hands.
     pub act: Option<Act> = .None
     pub load: Option<Load> = .None
+    /// What they aim with.
+    pub aim: Option<Aiming> = .None
 }
 
 pub struct Actor {
@@ -122,6 +124,9 @@ pub struct Actor {
     deep: f32 = 0.0
     bend: Spring = Spring {}
     wrench: Spring = Spring {}
+    /// How far the chest is turned and leaned to where they aim.
+    aims: Spring = Spring {}
+    aims_up: Spring = Spring {}
     /// How much their arms are up because they are in the air, and how much of that is for the way down.
     flies: Spring = Spring {}
     sinks: Spring = Spring {}
@@ -331,6 +336,7 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
     let steps = (!sits || a.on_seat() < 1.0) && !a.now.aloft && !(a.now.doing == .Own && c.moves[a.clip].clip.speed > 0.0)
     shift = shift.add(math.Vec3.new(0.0, -CROUCH, -BACK).scale(crouch)).add(a.keep_low(k, mut poses, dt))
     a.lean_for(k, mut poses, shift, dt)
+    a.square_up(k, mut poses, dt)
     let f = frames(k.skeleton, poses)
     shift.y += a.stand(k, f, mut poses, shift, going, steps, dt, ground)
     poses[k.body.root].at = poses[k.body.root].at.add(shift)

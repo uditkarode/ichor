@@ -84,9 +84,10 @@ pub layer Window: ichor.gpu.Screen needs { Mtl } {
         while true {
             let .Some(e) = Mtl.app_event(app, ANY_EVENT, .None, text("kCFRunLoopDefaultMode"), true) else { break }
             match Mtl.event_type(e) {
-                1 => out.push(.Click)
-                2 => out.push(.Release)
-                5 | 6 | 7 => out.push(.Mouse { x: Mtl.event_dx(e).to_f32(), y: Mtl.event_dy(e).to_f32() })
+                1 | 2 => out.push(.Button { name: "click", down: Mtl.event_type(e) == 1 })
+                3 | 4 => out.push(.Button { name: "right_click", down: Mtl.event_type(e) == 3 })
+                25 | 26 => out.push(.Button { name: "middle_click", down: Mtl.event_type(e) == 25 })
+                5 | 6 | 7 | 27 => out.push(.Mouse { x: Mtl.event_dx(e).to_f32(), y: Mtl.event_dy(e).to_f32() })
                 22 => out.push(.Scroll { by: Mtl.event_scroll(e).to_f32() })
                 12 => {
                     let held = Mtl.event_modifiers(e)

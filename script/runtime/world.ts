@@ -23,6 +23,10 @@ import { settings } from "./settings.js"
 import { Story, short } from "./story.js"
 import { nearest, Refusal, unknown } from "./refusal.js"
 import { CLEAR, FAINT, SOUNDS } from "./sounds.js"
+import { aim, around, blast, fly, FAR, hitFor, isOnTarget, launch, shoot, showAims, slide, stick, trace, traceTo } from "./shots.js"
+import type { AimState, Flight, Shot, Stuck } from "./shots.js"
+import { expire, removePerson, removeThing, spawn } from "./spawn.js"
+import type { Spares, SpawnDef } from "./spawn.js"
 import { MENUS } from "./menu.js"
 import type { Menu } from "./menu.js"
 import type { Held as UiHeld } from "./ui.js"
@@ -48,6 +52,16 @@ export interface ThingState {
   copies: Record<string, Copies>
   /** The last two ticks in which it showed copies of a model. */
   showed: Record<string, readonly [last: number, before: number]>
+  /** Its number in the engine. */
+  slot: number
+  /** Whether a rule brought it in, and the second at which it goes by itself. */
+  spawned: boolean
+  until: number | null
+  /** How it flies, and what it sticks to, for what is made to fly. */
+  flight: Flight | null
+  stuck: Stuck | null
+  /** How fast it was when the state was saved, for loose things that were spawned. */
+  falls?: V3
   /** The effect that its pose asks for, as text, and the number of that among `effects`. */
   effect: { as: string; id: number } | null
 }
@@ -78,6 +92,13 @@ export interface PersonState {
   looks: V3 | null
   /** Meters walked since the last foot came down. */
   stride: number
+  /** Their number in the engine, whether a rule brought them in, and the second at which they go by themselves. */
+  slot: number
+  spawned: boolean
+  until: number | null
+  aim: AimState | null
+  /** How fast they slide after a push. */
+  pushed: V3
 }
 export interface PlayerState extends PersonState {
   pitch: number
@@ -88,6 +109,9 @@ export interface PlayerState extends PersonState {
   lit: number
   target: string | null
   hint: { text: string; until: number } | null
+  /** Radians that a shot still turns the view up by, and those that it comes back by after that. */
+  recoil: number
+  settles: number
 }
 export interface WorldState {
   place: string
@@ -108,6 +132,13 @@ export interface WorldState {
   /** Who touches whom, and who is in which area, so that rules hear of the beginning. */
   touching: string[]
   inside: Record<string, string>
+  /** For each kind that is spawned the spare one that comes next, and how many got a name. */
+  turns: Record<string, number>
+  named: Record<string, number>
+  /** Characters of the place that a rule took away. */
+  removed: PersonState[]
+  /** The game's own keys that are down, with the second at which each went down. */
+  keys: Record<string, number>
   /** What has the focus and so on, whether a screen lets the world stand still, and where the player is in the pause screen. */
   screens: ScreensState
   /** What a rule changed about the look of the place, all in one. */
@@ -143,8 +174,9 @@ export interface Input {
   jump: boolean
   use: boolean
   throw: boolean
-  /** Names of the game's own keys that went down. */
+  /** Names of the game's own keys that went down, and of all that are down. */
   keys: string[]
+  down: string[]
   /** The text of a button that is pressed, by a bot. */
   button?: string
   /** A control that a bot gives another value, by its name, and slots that it drags something between. */
@@ -153,7 +185,7 @@ export interface Input {
   /** Whether the escape key went down. */
   escape?: boolean
 }
-export const REST: Input = { dt: 1 / 60, yaw: 0, pitch: 0, ahead: 0, side: 0, run: false, sneak: false, jump: false, use: false, throw: false, keys: [] }
+export const REST: Input = { dt: 1 / 60, yaw: 0, pitch: 0, ahead: 0, side: 0, run: false, sneak: false, jump: false, use: false, throw: false, keys: [], down: [] }
 
 /** A mistake that a rule made while the world ran. */
 export interface Problem { rule: string; error: unknown; count: number }
@@ -173,6 +205,8 @@ const EVERY = { light: 6, sight: 4, target: 3 }
 /** How deep rules can call rules. */
 const DEEPEST = 32
 
+/** Meters of a side of the squares that loose things are sorted into. */
+const SQUARE = 2.5
 export const freshPose = (): ThingState["pose"] => ({ now: [0, 0, 0, 0, 0], from: [0, 0, 0, 0, 0], to: [0, 0, 0, 0, 0], begun: 0, seconds: 0 })
 
 /** The other way around, for what a rule gives as `who` or `by`. */
@@ -199,7 +233,16 @@ export class World {
   readonly story = new Story()
   readonly costs = new Costs()
   private faces = new Map<string, any>()
-  private numbers = new Map<string, number>()
+  /** What rules get of things and characters, also of those that were just taken away. */
+  private shapes = new WeakMap<object, any>()
+  private byName = new Map<string, ThingState>()
+  private peopleByName = new Map<string, PersonState>()
+  /** Things and characters by their numbers in the engine. */
+  slots: (ThingState | undefined)[] = []
+  roles: (PersonState | undefined)[] = []
+  readonly spares: Spares
+  /** Whether someone aimed in the last tick. */
+  aiming = false
   heard: { name: string; at: V3; level: number; by: string | null }[] = []
   private depth = 0
   /** Whether the engine still has to hear of an effect that began or ended. */
@@ -212,7 +255,8 @@ export class World {
   readonly playerFace: any
 
   /** `fresh` gives the place as it is at its beginning. */
-  constructor(files: Files, map: Level, state: WorldState, fresh: () => WorldState) {
+  constructor(files: Files, map: Level, state: WorldState, fresh: () => WorldState, spares: Spares) {
+    this.spares = spares
     this.files = files
     this.map = map
     this.s = state
@@ -224,10 +268,61 @@ export class World {
   }
   private name(): void {
     this.faces.clear()
-    for (const t of this.s.things) this.faces.set(t.name, this.makeFace(t, this.thingFace))
-    for (const p of this.s.people) this.faces.set(p.name, this.makeFace(p, this.personFace))
-    this.s.things.forEach((t, i) => this.numbers.set(t.name, i))
+    this.byName.clear()
+    this.peopleByName.clear()
+    this.slots = []
+    this.roles = []
+    for (const t of this.s.things) this.know(t)
+    for (const p of this.s.people) this.know(p)
+    for (const p of this.s.removed) this.dress(p)
+    this.squared = -1
+    this.map.anew()
+    for (const x of [...this.s.things, ...this.s.people]) if (x.spawned) this.mapIn(x)
+    for (const p of this.s.removed) this.map.leave(p.name)
   }
+  private mapIn(x: ThingState | PersonState): void { this.map.enter(x.name, x.kind, x.at, "home" in x ? headingOf(x.turn) : x.heading, "home" in x ? x.slot : -1) }
+  private dress(x: ThingState | PersonState): void {
+    const face = this.makeFace(x, "home" in x ? this.thingFace : this.personFace)
+    this.faces.set(x.name, face)
+    this.shapes.set(x, face)
+  }
+  private know(x: ThingState | PersonState): void {
+    this.dress(x)
+    if ("home" in x) { this.byName.set(x.name, x); this.slots[x.slot] = x } else {
+      this.peopleByName.set(x.name, x)
+      this.roles[x.slot] = x
+      if (x.spawned) host.named(x.slot, x.name)
+    }
+  }
+  /** Takes someone or something new in. The lists are made anew, for rules spawn while others go through them. */
+  enter(x: ThingState | PersonState): void {
+    if ("home" in x) this.s.things = [...this.s.things, x]
+    else this.s.people = [...this.s.people, x]
+    this.know(x)
+    this.mapIn(x)
+  }
+  /** Lets go of someone, or of a thing that was spawned. */
+  leave(x: ThingState | PersonState): void {
+    if ("home" in x) { this.s.things = this.s.things.filter(t => t !== x); this.slots[x.slot] = undefined; this.byName.delete(x.name) } else {
+      this.s.people = this.s.people.filter(p => p !== x)
+      this.roles[x.slot] = undefined
+      this.peopleByName.delete(x.name)
+      if (!x.spawned) this.s.removed.push(x)
+    }
+    if (x.spawned) this.faces.delete(x.name)
+    this.map.leave(x.name)
+    for (const p of this.s.people) delete p.sees[x.name]
+    if (this.s.player.target === x.name) this.s.player.target = null
+  }
+  /** Whether it is in the world, or a thing of the place that can come back. */
+  isThere(x: ThingState | PersonState): boolean { return x === this.s.player || ("home" in x ? this.slots[x.slot] === x : this.roles[x.slot] === x) }
+  /** What rules get of someone or something. */
+  shapeOf(x: ThingState | PersonState): any { return x === this.s.player ? this.playerFace : this.shapes.get(x) }
+  stateOf(face: any): ThingState | PersonState { return face[STATE] }
+  /** The name of what a rule got, or nothing for anything else. */
+  nameOf(x: any): string | null { return x && typeof x === "object" && STATE in x ? x[STATE].name : null }
+  /** Those whom a rule names in one of the ways that it can. */
+  private one(x: any): ThingState | PersonState | null { return typeof x === "string" ? this.thing(x) ?? this.person(x) : x && typeof x === "object" && STATE in x ? x[STATE] : null }
 
   // --- Looking things up
 
@@ -237,10 +332,10 @@ export class World {
   /** Meters back, to the right and up from the player's head to the camera, or null when that is in their eyes. */
   get shoulder(): V3 | null { const h = this.hands; return h.view === "behind" ? [Math.max(h.camera_back, 0), h.camera_right, h.camera_up] : null }
   modelOf(t: ThingState): ModelDef | null { return this.files.models.get(t.model) ?? null }
-  thing(name: string): ThingState | null { const i = this.numbers.get(name); return i === undefined ? null : this.s.things[i]! }
-  person(name: string): PersonState | null { return name === "player" ? this.s.player : this.s.people.find(p => p.name === name) ?? null }
+  thing(name: string): ThingState | null { return this.byName.get(name) ?? null }
+  person(name: string): PersonState | null { return name === "player" ? this.s.player : this.peopleByName.get(name) ?? null }
   headingOfThing(t: ThingState): number { return headingOf(t.turn) }
-  number(t: ThingState): number { return this.numbers.get(t.name)! }
+  number(t: ThingState): number { return t.slot }
   faceOf(name: string): any {
     if (name === "player") return this.playerFace
     const f = this.faces.get(name)
@@ -294,15 +389,15 @@ export class World {
   }
   private rule(x: ThingState | PersonState, name: string): Rule | undefined { return (this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind))?.on?.[name] }
   tell(x: ThingState | PersonState, name: string, more: object = {}): void {
-    if (x === this.s.player) return
+    if (x === this.s.player || !this.isThere(x)) return
     const f = this.rule(x, name)
-    if (f) this.call(`${x.kind}.${name}`, f, { self: this.faceOf(x.name), ...more })
+    if (f) this.call(`${x.kind}.${name}`, f, { self: this.shapeOf(x), ...more })
   }
   send(x: ThingState | PersonState, event: string): void {
     const events = (this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind))?.events ?? {}
     const f = events[event]
     if (!f) throw unknown(`event of ${x.kind}`, event, Object.keys(events), { example: `events: { ${event}({ self }) { } }` })
-    this.call(`${x.kind}.${event}`, f, { self: this.faceOf(x.name) })
+    this.call(`${x.kind}.${event}`, f, { self: this.shapeOf(x) })
   }
 
   /** Something is heard. `loud` is 1 for the sound as it is. */
@@ -327,7 +422,7 @@ export class World {
     return v as Data
   }
   private note(owner: string, key: string, was: unknown, now: unknown): void { if (was !== now) this.tale(`${owner}.${key}`, `${owner}.${key} = ${JSON.stringify(now)}`) }
-  private tale(what: string, text?: string): void { this.story.add(this.s.time, what, text) }
+  tale(what: string, text?: string): void { this.story.add(this.s.time, what, text) }
   private makeFace(x: ThingState | PersonState, proto: object): any {
     const face = Object.create(proto, { [STATE]: { value: x } })
     for (const key of Object.keys(x.state)) {
@@ -367,12 +462,24 @@ export class World {
       is_player: () => false,
       heading: o => degrees(headingOf(me(o).turn)),
       shown: o => me(o).shown && !me(o).gone && !me(o).holder,
+      removed: o => me(o).gone,
       holder: o => (me(o).holder ? w.faceOf(me(o).holder!) : null),
     }, {
-      put: (o, where) => { const t = me(o); const p = w.map.resolve(t.name, t.kind, w.relation(where)); const who = w.person(t.holder ?? ""); w.letGo(t); w.place(t, p.at, p.turn); if (who) layDown(w, who, t) },
-      remove: o => { const t = me(o); w.letGo(t); t.gone = true; host.body(w.number(t), 0); w.letBurn(t, null); for (const model of Object.keys(t.copies)) w.spread(t, NO_COPIES, model) },
+      put: (o, to) => {
+        const t = me(o), where = w.relation(to)
+        if (t.spawned && t.gone) throw new Refusal(`${t.name} was removed, and what was spawned does not come back`, { example: `world.spawn("${t.kind}", { at: self.at })` })
+        // Something spawned goes right to a point, as fast as that can be, for what moves in each tick.
+        if (t.spawned && Array.isArray(where["at"]) && Object.keys(where).every(k => k === "at" || k === "facing" && typeof where["facing"] === "number")) { w.letGo(t); w.place(t, where["at"] as V3, where["facing"] === undefined ? t.turn : byHeading(where["facing"] as number * RADIANS)); return }
+        const p = w.map.resolve(t.name, t.kind, where)
+        const who = w.person(t.holder ?? "")
+        w.letGo(t)
+        w.place(t, p.at, p.turn)
+        if (who) layDown(w, who, t)
+      },
+      remove: o => removeThing(w, me(o)),
+      stick: (o, to?) => { const t = me(o); if (!t.gone && !t.holder) stick(w, t, to === undefined || to === null ? null : w.one(to)) },
       show: (o, copies: Copies, how: { model: string }) => w.spread(me(o), copies, how.model),
-      push: (o, speed: V3) => host.push(w.number(me(o)), speed),
+      push: (o, speed: V3) => w.push(me(o), speed),
     }))
   }
   private makePeople(): object {
@@ -393,7 +500,9 @@ export class World {
     }
     return Object.create(this.body, props({
       heading: o => degrees(me(o).heading),
-      shown: () => true,
+      shown: o => w.isThere(me(o)),
+      removed: o => !w.isThere(me(o)),
+      on_target: o => isOnTarget(w, me(o)),
       is_player: o => me(o) === w.s.player,
       facing: o => ahead(me(o).heading, me(o) === w.s.player ? w.s.player.pitch : 0),
       speed: o => Math.hypot(me(o).speed, me(o).side),
@@ -403,7 +512,16 @@ export class World {
       task: o => me(o).task.name,
       notice: o => me(o).notice,
     }, {
-      put: (o, where) => { const p = me(o); const r = w.resting(p, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
+      remove: o => removePerson(w, me(o)),
+      push: (o, speed: V3) => { const p = me(o); if (p === w.s.player) host.shove(speed); else p.pushed = add(p.pushed, speed) },
+      aim: (o, far?: number) => hitFor(w, aim(w, me(o), far).hit),
+      aimAt: (o, what) => {
+        const p = me(o), x = what === null ? null : w.one(what)
+        p.aim = what === null ? null : { who: x?.name ?? null, to: x ? null : [...w.point(what)] as V3, begun: p.aim ? p.aim.begun : w.s.time, shot: p.aim?.shot ?? -9, kick: p.aim?.kick ?? 0 }
+      },
+      shoot: (o, how?: Shot) => hitFor(w, shoot(w, me(o), how)),
+      launch: (o, kind: string, speed: number, how?: object) => launch(w, me(o), kind, speed, how as Shot & Record<string, unknown>),
+      put: (o, where) => { const p = me(o); w.comeBack(p); const r = w.resting(p, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
       has: (o, what: string) => me(o).items.some(n => n === what || w.thing(n)?.kind === what),
       give: (o, what) => w.take(me(o), w.thingOf(what), true),
       drop: (o, what) => {
@@ -470,6 +588,11 @@ export class World {
         runs: () => w.s.player.runs,
         target: () => (w.s.player.target ? w.faceOf(w.s.player.target) : null),
       }, {
+        isDown: (_, key: string) => {
+          const all = Object.keys(w.files.game.keys ?? {})
+          if (!all.includes(key)) throw unknown("key of the game", key, all, { at: "game.ts", example: `keys: { ${key}: "click" }` })
+          return key in w.s.keys
+        },
         lookAt: (_, what) => {
           const p = w.s.player
           const way = sub(w.middle(what), w.eyes(p))
@@ -503,6 +626,19 @@ export class World {
       quit: () => { w.wants.quit = true },
       thing: (_, name: string) => w.faceOf(name),
       all: (_, kind: string) => [...w.s.things.filter(t => t.kind === kind && !t.gone), ...w.s.people.filter(p => p.kind === kind)].map(x => w.faceOf(x.name)),
+      spawn: (_, kind: string, where: SpawnDef) => spawn(w, kind, where),
+      ray: (_, from, to, how?: { past?: any; people?: boolean }) => {
+        const own = w.one(from), goal = w.one(to)
+        const begin = !own ? w.point(from) : "home" in own ? w.middle(own.name) : w.eyes(own)
+        const past = [how?.past ?? []].flat().map((x: any) => w.one(x)?.name ?? "")
+        const line = to && typeof to === "object" && "along" in to ? { way: unit(to.along as V3), far: (to.meters as number | undefined) ?? FAR } : null
+        if (line && !size3(line.way)) throw new Refusal("a line along [0, 0, 0] goes nowhere", { example: "world.ray(self, { along: self.facing, meters: 20 })" })
+        if (own) past.push(own.name)
+        const people = how?.people ?? true
+        return hitFor(w, goal ? traceTo(w, begin, goal, past, people) : trace(w, begin, line ? add(begin, scale(line.way, line.far)) : w.point(to), past, people))
+      },
+      near: (_, at, meters: number, kind?: string) => around(w, w.one(at) ? w.middle(at) : w.point(at), meters).filter(({ x }) => x.name !== w.one(at)?.name && (kind === undefined || x.kind === kind)).map(({ x }) => w.shapeOf(x)),
+      blast: (_, at, how: { meters: number; speed: number }) => blast(w, w.one(at)?.at ?? w.point(at), how).map(x => w.shapeOf(x)),
       isIn: (_, what, area: string) => w.map.isIn(what[STATE].at, area),
       at: (_, where) => w.point(where),
       random: (_, low = 0, high = 1) => low + (high - low) * w.random(),
@@ -543,7 +679,7 @@ export class World {
   // --- Things
 
   /** The number of a thing, or -1 for a character. */
-  numberOf(name: string): number { return this.numbers.get(name) ?? -1 }
+  numberOf(name: string): number { return this.byName.get(name)?.slot ?? -1 }
   someone(name: string): PersonState {
     const p = this.person(name)
     if (!p) throw unknown("character", name, ["player", ...this.s.people.map(x => x.name)])
@@ -563,21 +699,43 @@ export class World {
   place(t: ThingState, at: V3, turn: Q4): void {
     t.home = { at: [...at], turn: [...turn] }
     t.gone = false
+    t.flight = t.stuck = null
     const body = this.kindOf(t).body ?? "still"
     host.body(this.number(t), body === "still" ? 1 : body === "loose" ? 2 : 3)
     this.settle(t)
   }
+  /** Changes the speed of something loose, or of something that flies. */
+  push(t: ThingState, speed: V3): void {
+    if (this.kindOf(t).body !== "flying") return host.push(t.slot, speed)
+    if (t.holder || t.gone) return
+    t.flight = { speed: add(t.flight?.speed ?? [0, 0, 0], speed), by: t.flight?.by ?? null }
+    t.stuck = null
+  }
+  /** Lets a character fall with a push. */
+  fall(p: PersonState, push: V3): void { p.task = { ...resting(this.s.time), name: "fall", from: push }; p.act = null; p.sneaks = false }
+  /** Puts a character of the place back that a rule took away. */
+  comeBack(p: PersonState): void {
+    if (this.isThere(p)) return
+    if (p.spawned) throw new Refusal(`${p.name} was removed, and those who were spawned do not come back`, { example: `world.spawn("${p.kind}", { in: "yard" })` })
+    this.s.removed = this.s.removed.filter(x => x !== p)
+    this.s.people = [...this.s.people, p]
+    this.know(p)
+    this.mapIn(p)
+  }
+  /** Stops showing copies. */
+  clearCopies(t: ThingState): void { for (const model of Object.keys(t.copies)) this.spread(t, NO_COPIES, model) }
   /** Gives someone a thing into their hand, or into their pockets, where what is in their hand stays there. */
   take(who: PersonState, t: ThingState, pocket = false): void {
     if (t.holder === who.name) return
     const before = this.person(t.holder ?? "")
     this.letGo(t)
+    t.flight = t.stuck = null
     t.holder = who.name
     if (pocket) who.items.unshift(t.name)
     else who.items.push(t.name)
     host.body(this.number(t), 0)
     // The last one that the engine hears of is in the hand.
-    for (const name of pocket ? who.items : [t.name]) host.hold(this.numberOf(name), who === this.s.player ? 1 : 2 + this.s.people.indexOf(who))
+    for (const name of pocket ? who.items : [t.name]) host.hold(this.numberOf(name), who === this.s.player ? 1 : 2 + who.slot)
     this.tale(`${who.name} takes ${t.name}`)
     if (before) handOn(this, before, who, t)
     this.tell(t, "taken", { by: this.faceOf(who.name) })
@@ -602,7 +760,7 @@ export class World {
     this.news = true
   }
   /** Lets an effect go on at a thing until the next time with another one, or with none. */
-  private letBurn(t: ThingState, want: string | PoseEffect | null): void {
+  letBurn(t: ThingState, want: string | PoseEffect | null): void {
     const as = want === null ? null : typeof want === "string" ? want : JSON.stringify(want)
     if (as === (t.effect?.as ?? null)) return
     const was = this.s.effects.find(e => e.id === t.effect?.id)
@@ -645,10 +803,10 @@ export class World {
   /** Puts things that came with a pose where that is, for the engine has them where the place put them. */
   resettle(): void { for (const t of this.s.things) if (!t.holder && !t.gone && t.pose.now.some(x => x !== 0)) this.settle(t) }
   /** Moves things to the pose that their state asks for. */
-  private pose(t: ThingState): void {
+  pose(t: ThingState): void {
     const def = this.kindOf(t)
     if (def.pose && !t.gone) {
-      const want = this.call(`${t.kind}.pose`, def.pose, { self: this.faceOf(t.name) }) as Pose | undefined
+      const want = this.call(`${t.kind}.pose`, def.pose, { self: this.shapeOf(t) }) as Pose | undefined
       if (want) {
         const slide = want.slide ?? [0, 0, 0]
         const to = [want.turn ?? 0, want.tilt ?? 0, slide[0], slide[1], slide[2]]
@@ -842,8 +1000,12 @@ export class World {
   private play(i: Input): void {
     const p = this.s.player
     const h = this.hands
-    p.heading = i.yaw
-    p.pitch = clamp(i.pitch, -1.5, 1.5)
+    if (p.recoil > 1e-5 || p.settles > 1e-5) {
+      const up = p.recoil * (1 - Math.exp(-50 * i.dt)), back = p.settles * (1 - Math.exp(-7 * i.dt))
+      p.recoil -= up
+      p.settles += up * 0.8 - back
+      p.pitch = clamp(p.pitch + up - back, -1.5, 1.5)
+    }
     p.sneaks = i.sneak
     p.runs = i.run && !i.sneak && i.ahead > 0
     const want = add(scale(ahead(p.heading), i.ahead), scale(ahead(p.heading + Math.PI / 2), i.side))
@@ -860,7 +1022,7 @@ export class World {
     if (r.grounded && !p.grounded && r.speed[1] < -1) this.reach("steps", p.at, 2.5, "player")
     p.grounded = r.grounded
     if (p.grounded) this.tread(p, went, p.sneaks ? 0.12 : p.runs ? 3 : 1)
-    if (r.touches >= 0) this.touches.add(`player ${this.s.things[r.touches]?.name}`)
+    if (r.touches >= 0) this.touches.add(`player ${this.slots[r.touches]?.name}`)
     if (p.act && this.s.time >= p.act.begun + p.act.seconds) p.act = null
     if (i.use) {
       p.target = this.aim()
@@ -880,8 +1042,18 @@ export class World {
     startAct(this, p, takes ? "take" : "reach", { to: !t ? add(this.person(name)!.at, [0, 1.15, 0]) : takes ? middleOf(this, t) : handle(this, p, t, 1.15), thing: takes ? name : null })
     this.use(p, name)
   }
-  /** Tells the place of the game's own keys, also while a screen lets the world stand still. */
-  keys(keys: readonly string[]): void { for (const key of keys) this.call(`${this.s.place}.press`, this.def.on?.["press"], { key }) }
+  /** Turns the player's view to where the mouse has it. It comes before all rules, so that a shot goes where the picture shows. */
+  look(i: Input): void { this.s.player.heading = i.yaw; this.s.player.pitch = clamp(i.pitch, -1.5, 1.5) }
+  /** Tells the place of the game's own keys, also while a screen lets the world stand still: those that went down, and those that are not down any more. */
+  keys(keys: readonly string[], down: readonly string[]): void {
+    for (const key of keys) { this.s.keys[key] = this.s.time; this.call(`${this.s.place}.press`, this.def.on?.["press"], { key }) }
+    for (const key of Object.keys(this.s.keys)) {
+      if (down.includes(key)) continue
+      const seconds = this.s.time - this.s.keys[key]!
+      delete this.s.keys[key]
+      this.call(`${this.s.place}.release`, this.def.on?.["release"], { key, seconds })
+    }
+  }
   /** Sets a part of the state from outside of the rules, such as "state.fuses" or "safe.open". */
   change(path: string, value: Data): void {
     const at = path.indexOf("."), who = path.slice(0, at), key = path.slice(at + 1), x = this.thing(who) ?? this.person(who)
@@ -938,7 +1110,7 @@ export class World {
   begin(): void {
     this.call(`${this.s.place}.start`, this.def.on?.["start"], {})
     for (const p of this.s.people) if (p.route.spots.length && p.task.name === "none") p.task = { ...resting(0), name: "patrol", step: 0 }
-    for (const x of [...this.s.things, ...this.s.people]) this.tell(x, "start")
+    for (const x of [...this.s.things, ...this.s.people]) if (!x.spawned) this.tell(x, "start")
     for (const t of this.s.things) this.pose(t)
     this.tellEffects()
   }
@@ -1004,15 +1176,18 @@ export class World {
     this.costs.ticks++
     this.touches.clear()
     this.play(i)
-    for (const p of s.people) moveOn(this, p, i.dt)
+    for (const p of s.people) if (this.isThere(p)) { moveOn(this, p, i.dt); slide(p, i.dt) }
     this.show()
     for (const k of host.step(i.dt)) {
-      const t = s.things[k.thing]
+      const t = this.slots[k.thing]
       if (!t) continue
+      const met = k.who >= 0 ? this.roles[k.who] : k.other >= 0 ? this.slots[k.other] : undefined
       this.emit("knock", k.at, { loud: clamp(k.speed / 4, 0.05, 2) }, t.name)
-      this.tell(t, "hit", { speed: k.speed })
+      this.tell(t, "hit", { speed: k.speed, at: k.at, normal: k.normal, part: null, other: met ? this.shapeOf(met) : null })
+      if (met && k.who >= 0) this.tell(met, "hit", { speed: k.speed, at: k.at, normal: k.normal, part: k.at[1] > this.eyes(met as PersonState)[1] - 0.15 ? "head" : "body", other: this.shapeOf(t) })
     }
-    for (const m of host.moved()) { const t = s.things[m.thing]!; t.at = m.at; t.turn = m.turn; t.home = { at: m.at, turn: m.turn } }
+    for (const m of host.moved()) { const t = this.slots[m.thing]; if (t) { t.at = m.at; t.turn = m.turn; t.home = { at: m.at, turn: m.turn } } }
+    fly(this, i.dt)
     this.meet()
     this.roam()
     if (s.tick % EVERY.light === 0) s.player.lit = lightness(host.light(add(s.player.at, [0, s.player.height * 0.7, 0])))
@@ -1021,6 +1196,7 @@ export class World {
     this.listen()
     s.time += i.dt
     s.tick++
+    expire(this)
     if (s.timers.length) {
       const due = s.timers.filter(t => t.at <= s.time).sort((a, b) => a.at - b.at)
       if (due.length) {
@@ -1036,6 +1212,27 @@ export class World {
     for (const t of s.things) this.pose(t)
     this.tellEffects()
     if (this.def.goal && s.stage === "play" && this.call(`${s.place}.goal`, this.def.goal, {}) === true) this.end("won", s.ending)
+  }
+
+  /** The loose things of this tick by the square of the floor that they are on, for those who walk around them. */
+  private squares = new Map<number, ThingState[]>()
+  private squared = -1
+  /** The loose things that can be within `SQUARE` meters of a point. */
+  looseNear(at: V3): ThingState[] {
+    const square = (x: number, z: number): number => Math.floor(x / SQUARE) * 100003 + Math.floor(z / SQUARE)
+    if (this.squared !== this.s.tick) {
+      this.squared = this.s.tick
+      this.squares.clear()
+      for (const t of this.s.things) {
+        if (t.gone || t.holder || this.kindOf(t).body !== "loose") continue
+        const n = square(t.at[0], t.at[2]), there = this.squares.get(n)
+        if (there) there.push(t); else this.squares.set(n, [t])
+      }
+    }
+    const out: ThingState[] = []
+    if (!this.squares.size) return out
+    for (const x of [-SQUARE, 0, SQUARE]) for (const z of [-SQUARE, 0, SQUARE]) { const there = this.squares.get(square(at[0] + x, at[2] + z)); if (there) out.push(...there) }
+    return out.filter(t => !t.gone && !t.holder)
   }
 
   /** Whether someone stands on or in a thing. */
@@ -1079,18 +1276,25 @@ export class World {
 
   /** Tells the engine where everyone is and what they do. Those who do not lie are solid to the player and to things that roll. */
   show(): void {
-    this.s.people.forEach((p, i) => {
+    let last = -1
+    this.s.people.forEach(p => {
+      last = Math.max(last, p.slot)
+      if (!this.isThere(p)) return
       const doing = p.posture === "lies" ? DOING.lie : p.posture === "sits" ? DOING.sit : p.act?.name === "phone" ? DOING.phone : p.saying ? DOING.talk : DOING.stand
       const seat = p.seat ? this.thing(p.seat) : null
-      host.person(i, p.at, p.heading, p.speed, p.side, p.sneaks, doing, (seat && this.modelOf(seat)?.top) ?? SEAT, p.looks)
+      host.person(p.slot, p.at, p.heading, p.speed, p.side, p.sneaks, doing, (seat && this.modelOf(seat)?.top) ?? SEAT, p.looks)
     })
+    // The engine hides those whom it hears nothing of, up to the last number that it hears of.
+    const spare = Math.max(-1, ...Object.values(this.spares.people).flat())
+    if (last < spare) host.away(spare)
+    showAims(this)
     const names: string[] = []
     const numbers: number[] = []
-    for (const [i, p] of [this.s.player, ...this.s.people].entries()) {
+    for (const p of [this.s.player, ...this.s.people]) {
       if (!p.act) continue
       const to = pointOf(this, p.act)
       names.push(p.act.name)
-      numbers.push(i + 1, this.s.time - p.act.begun, p.act.seconds, p.act.touch, p.act.thing ? this.numberOf(p.act.thing) : -1, to ? 1 : 0, ...(to ?? [0, 0, 0]))
+      numbers.push(p === this.s.player ? 1 : p.slot + 2, this.s.time - p.act.begun, p.act.seconds, p.act.touch, p.act.thing ? this.numberOf(p.act.thing) : -1, to ? 1 : 0, ...(to ?? [0, 0, 0]))
     }
     host.acts(names, numbers)
   }

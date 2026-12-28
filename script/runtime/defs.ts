@@ -13,8 +13,10 @@ export interface KindDef {
   model: string | { box: V3; color?: string }
   label?: string | ((event: any) => string)
   state?: Record<string, Data>
-  body?: "still" | "loose" | "thin"
+  body?: "still" | "loose" | "thin" | "flying"
   weight?: number
+  most?: number
+  aim?: boolean | { muzzle?: V3; grip?: V3; rest?: V3 }
   carry?: boolean | "one_hand" | "two_hands" | "by_handle"
   hint?: (event: any) => string | null
   pose?: (event: any) => Pose
@@ -23,6 +25,7 @@ export interface KindDef {
 }
 export interface CharacterDef {
   figure: string
+  most?: number
   label?: string | ((event: any) => string)
   state?: Record<string, Data>
   walk?: number

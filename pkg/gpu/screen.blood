@@ -20,9 +20,8 @@ pub enum Input {
     Key { name: str, down: bool }
     /// How far the mouse went, in points.
     Mouse { x: f32, y: f32 }
-    /// The left button goes down, and up again.
-    Click
-    Release
+    /// A button of the mouse went down or up: click, right_click or middle_click.
+    Button { name: str, down: bool }
     /// Letters that were typed, as the layout of the keyboard has them.
     Typed { text: str }
     Scroll { by: f32 }
