@@ -130,6 +130,11 @@ export function levelOf(files: Files, name: string): Laid {
   }
 }
 
+/** The spots of a place that someone can come to. */
+export function spotsOf(files: Files, place: string): string[] {
+  const { areas } = names(files.places.get(place)! as unknown as PlaceFacts, scenes)
+  return Object.entries(areas).flatMap(([area, spots]) => [area, ...spots.map(s => `${area}.${s}`)])
+}
 /** The names that out/names.d.ts needs: areas of all places and their scenes with their spots, surfaces and scenes. */
 export function knownPlaces(files: Files): { areas: Record<string, string[]>; surfaces: string[]; bases: string[] } {
   const areas: Record<string, string[]> = {}, surfaces = new Set<string>()

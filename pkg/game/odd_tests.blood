@@ -42,6 +42,25 @@ test "someone who follows behind a shut door is stuck once, and goes on when it 
     }
 }
 
+test "a rule that fails in a place without a test is told" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let answer = tried([
+            ("kinds/box.ts", """
+    import { kind } from "ichor"
+    export default kind({
+      model: "crate",
+      on: { start({ self }) { self.after(0.5, "ends") } },
+      events: { ends({ world }) { world.thing(["no", "body"].join("") as never) } },
+    })
+    """),
+            ("places/yard.ts", YARD_BOX),
+        ])?
+        assert answer.contains("\"place\":\"yard\"")
+        assert answer.contains("\"at\":\"kinds/box.ts:5\"")
+        assert answer.contains("the rule box.ends failed")
+    }
+}
+
 test "a number that is none is refused where a rule gives it to a function" {
     provide { std.sys.Host, ichor.script.Js } {
         let answer = tried([
@@ -140,21 +159,66 @@ test "names that scripts can't use are refused with one that they can" {
     }
 }
 
-test "a rule that fails in a place without a test is told" {
+test "a place that is left for itself keeps the state and what the player has" {
     provide { std.sys.Host, ichor.script.Js } {
-        let answer = tried([
-            ("kinds/box.ts", """
-    import { kind } from "ichor"
-    export default kind({
-      model: "crate",
-      on: { start({ self }) { self.after(0.5, "ends") } },
-      events: { ends({ world }) { world.thing(["no", "body"].join("") as never) } },
+        let folders = write_game([
+            ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\", state: { day: 1 } })\n"),
+            ("kinds/coin.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.1, 0.02, 0.1] }, body: \"loose\", carry: true })\n"),
+            ("kinds/stone.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.1, 0.02, 0.1] }, body: \"loose\", carry: true })\n"),
+            ("places/yard.ts", """
+    import { place, put } from "ichor"
+    export default place({
+      things: {
+        coin: put("coin", { at: [2, 0, 2] }),
+        stone: put("stone", { at: [-2, 0, 2] }),
+      },
+      start: { at: [0, 0, 1] },
+      on: { tick({ world, player }) { if (world.state.day > 1 || world.time < 0.1) return; world.state.day = 2; player.give("stone"); player.give(world.spawn("coin", { at: [1, 0, 1] })); player.give("coin"); world.goTo("yard") } },
     })
     """),
-            ("places/yard.ts", YARD_BOX),
         ])?
-        assert answer.contains("\"place\":\"yard\"")
-        assert answer.contains("\"at\":\"kinds/box.ts:5\"")
-        assert answer.contains("the rule box.ends failed")
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        let g = Game.open(folders, LIBRARY, .None)?
+        defer g.close()
+        let set = g.set("yard", LIBRARY)?
+        let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"seed\":1}")?
+        let state = state_after(mut g, mut set, 20)?
+        assert state.contains("\"next\":{\"place\":\"yard\"}")
+        let _ = g.call(mut set.stage, mut set.motion, "engine_bring", state)?
+        let again = g.set("yard", LIBRARY)?
+        let _ = g.call(mut again.stage, mut again.motion, "engine_begin", "{\"seed\":1}")?
+        let after = state_after(mut g, mut again, 2)?
+        assert after.contains("\"day\":2") && after.contains("\"items\":[\"coin\",\"coin_1\",\"stone\"]") && after.contains("\"tick\":2")
+        assert again.stage.held.len() == 3
+    }
+}
+
+test "a spot that the other place lacks is refused with those that it has" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let answer = tried([
+            ("kinds/box.ts", BOX),
+            ("places/yard.ts", """
+    import { place, put } from "ichor"
+    export default place({
+      things: {
+        box: put("box", { at: [0, 0, -2] }),
+      },
+      start: { at: [0, 0, 1] },
+    })
+    """),
+            ("tests/goes.ts", """
+    import { test } from "ichor"
+    export default test({
+      place: "yard",
+      play({ bot, world, expect }) {
+        let why = ""
+        try { world.goTo("yard", { at: ["cellar", "middle"].join(".") as never }) } catch (e) { why = String(e) }
+        expect(why.includes("cellar.middle"), `it is refused: $${why}`)
+        bot.wait(0.1)
+      },
+    })
+    """),
+        ])?
+        assert answer.contains("\"ok\":true,\"passed\":1")
     }
 }

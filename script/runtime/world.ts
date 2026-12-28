@@ -14,6 +14,7 @@ import { giveWay, goOn, resume, ridersOf, takeAlong, trackOf } from "./carriers.
 import type { TrackState, Travel } from "./carriers.js"
 import { Held, NO_COPIES, State } from "./kernels.js"
 import type { Copies } from "./kernels.js"
+import { spotsOf } from "./level.js"
 import type { Level } from "./map.js"
 import { actOf, bodyOf, eyesOf, noHands } from "./animals.js"
 import { handle, handOn, layDown, middleOf, pointOf, SEAT, startAct, touches, WHOLE } from "./moves.js"
@@ -166,7 +167,7 @@ export interface WorldState {
   /** The sound file that plays as music. */
   music: { name: string; loud: number } | null
   /** What the program has to do next: another place, the same one from the start, or the saved game of another place, as its text. */
-  next: { place: string; at?: string; saved?: string } | null
+  next: { place: string; at?: string; saved?: string; /** The place that is open begins again, with what the player came with. */ anew?: boolean } | null
   /** What came along from another place. */
   arrival: Arrival | null
 }
@@ -737,8 +738,13 @@ export class World {
       light: (_, at: V3) => host.light(at),
       win: (_, text = "") => w.end("won", text),
       lose: (_, text = "") => w.end("lost", text),
-      goTo: (_, place: string, how?: { at?: string }) => { if (!w.files.places.has(place)) throw unknown("place", place, [...w.files.places.keys()]); w.s.next = { place, ...how } },
-      restart: () => { w.s.next = { place: w.s.place } },
+      goTo: (_, place: string, how?: { at?: string }) => {
+        if (!w.files.places.has(place)) throw unknown("place", place, [...w.files.places.keys()])
+        const spots = how?.at === undefined ? [] : spotsOf(w.files, place)
+        if (how?.at !== undefined && !spots.includes(how.at)) throw unknown(`spot in ${place}`, how.at, spots)
+        w.s.next = { place, ...how }
+      },
+      restart: () => { w.s.next = { place: w.s.place, anew: true } },
       look: (_, look) => { const more = typeof look === "string" ? { from: look } : look; w.s.look = bothLooks(w.s.look ?? {}, more); host.look(more) },
       music: (_, name: string | null, how?: { loud?: number; seconds?: number }) => w.tune(name, how?.loud ?? 1, how?.seconds ?? SOFT),
       log: (_, ...what: unknown[]) => w.log(what.map(inWords).join(" ")),
@@ -1251,10 +1257,10 @@ export class World {
   }
 
   /** Whether a rule asked for another place, or for a saved game that the engine has to begin with. */
-  leaves(): boolean { return this.s.next !== null && (this.s.next.place !== this.s.place || this.s.next.saved !== undefined) }
+  leaves(): boolean { return this.s.next !== null && !this.s.next.anew }
   /** Begins the place anew when a rule asked for that. */
   restarts(): boolean {
-    if (this.s.next?.place !== this.s.place || this.s.next.saved !== undefined) return false
+    if (!this.s.next?.anew) return false
     this.s = this.fresh()
     this.name()
     this.heard = []

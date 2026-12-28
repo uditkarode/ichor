@@ -179,7 +179,7 @@ const calls: Record<string, (text: string) => unknown> = {
       // The place can stay as it was made when the save is about the same things.
       return coming.filling === filled ? { stays: true } : undefined
     }
-    arrival = was.next && was.next.place !== was.place ? { shared: was.shared, items: was.things.filter(t => t.holder === "player"), at: was.next.at ?? null } : was.arrival
+    arrival = was.next && !was.next.anew ? { shared: was.shared, items: was.player.items.flatMap(n => was.things.find(t => t.name === n) ?? []), at: was.next.at ?? null } : was.arrival
     return undefined
   },
 
