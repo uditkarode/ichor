@@ -388,7 +388,7 @@ fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
 fn Session.paint_screens(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     if s.plays.len() == 0 { return }
     let .Some(list) = std.mem.replace(mut s.plays[0].painted, .None) else { return }
-    try { s.r.set_interface(list)? } catch { ichor.interface.BadList { .. } => s.plays[0].tell_once("{\"why\":\"the screens can't be drawn\"}"), _ => ? }
+    try { s.r.set_interface(list)? } catch { ichor.interface.BadList { why } => s.plays[0].tell_once("{\"why\":${std.json.encode("the screens can't be drawn: $why")}}"), _ => ? }
 }
 
 /// Moves the mouse over the screens of the game.

@@ -269,6 +269,7 @@ export class World {
     return Object.defineProperties({}, props({
       name: o => me(o).name,
       kind: o => me(o).kind,
+      label: o => w.labelOf(me(o)),
       at: o => [...me(o).at],
       area: o => w.map.areaOf(me(o).at),
     }, {
@@ -365,7 +366,7 @@ export class World {
       ending: () => w.s.ending,
       message: () => (w.s.player.hint && w.s.player.hint.until > w.s.time ? w.s.player.hint.text : null),
       prompt: () => w.prompt(),
-      lines: () => w.s.people.filter(p => p.saying).map(p => ({ who: w.characterOf(p).label ?? words(p.name), text: p.saying!.text })),
+      lines: () => w.s.people.filter(p => p.saying).map(p => ({ who: w.labelOf(p), text: p.saying!.text })),
     }, {
       thing: (_, name: string) => w.faceOf(name),
       all: (_, kind: string) => [...w.s.things.filter(t => t.kind === kind && !t.gone), ...w.s.people.filter(p => p.kind === kind)].map(x => w.faceOf(x.name)),
@@ -611,11 +612,12 @@ export class World {
   }
   /** Whether something is still on the way to its pose. */
   turns(): boolean { return this.s.things.some(t => !t.gone && t.pose.now.some((x, i) => x !== t.pose.to[i])) }
+  labelOf(x: ThingState | PersonState): string { return (this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind))?.label ?? words(x.kind) }
   /** What using something does now, in words, or null while it has no use. */
   hint(x: ThingState | PersonState): string | null {
     const def = this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind)!
     if (def.hint) return (this.call(`${x.kind}.hint`, def.hint, { self: this.faceOf(x.name) }) as string | null | undefined) ?? null
-    return `${"carry" in def && def.carry ? "Take" : "Use"} the ${def.label ?? words(x.kind)}`
+    return `${"carry" in def && def.carry ? "Take" : "Use"} the ${this.labelOf(x)}`
   }
   private play(i: Input): void {
     const p = this.s.player

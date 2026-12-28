@@ -5,10 +5,12 @@ export default test({
   play({ bot, world, expect }) {
     const guard = world.thing("guard")
     bot.click("Begin")
-    bot.goTo("street.behind_cars", { sneak: true })
+    bot.sneak(true)
+    bot.goTo("street.behind_cars")
     bot.waitUntil(() => guard.distance("bar.west") < 2, "the guard comes near the door", 90)
     bot.press("f")
     bot.waitUntil(() => world.isIn(guard, "far_sidewalk"), "Mira's whistle draws the guard across the street", 30)
+    bot.sneak(false)
     bot.goTo("bar.entrance")
     bot.take("key")
     bot.use("note")

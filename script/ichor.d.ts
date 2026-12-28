@@ -171,15 +171,17 @@ declare module "ichor" {
   export interface Body {
     readonly name: ThingName
     readonly kind: KindName
+    /** The `label` of its kind, for what the player reads. */
+    readonly label: string
     readonly at: Vec3
     readonly heading: number
     /** The area that it is in. */
     readonly area: AreaName | null
     readonly shown: boolean
     /** Meters to something. */
-    distance(to: Body | Spot | Vec3): number
+    distance(to: Body | ThingName | Spot | Vec3): number
     /** Degrees from its front to something, clockwise from above, from -180 to 180: 0 is right in front of it, 90 to its right and 180 behind it. */
-    bearing(of: Body | Spot | Vec3): number
+    bearing(of: Body | ThingName | Spot | Vec3): number
     /** Calls one of `events` after some seconds. */
     after(seconds: number, event: string): void
     /** Calls one of `events` now. */
@@ -293,7 +295,7 @@ declare module "ichor" {
     flee(from: Person | Vec3, how?: { readonly meters?: number }): void
     /** Goes from spot to spot again and again. Without spots, those that the place gave to it. */
     patrol(spots?: readonly Spot[], how?: { readonly wait?: number }): void
-    lookAt(what: Body | Spot | Vec3): void
+    lookAt(what: Body | ThingName | Spot | Vec3): void
     lookAround(seconds: number): void
     sit(on: Thing | ThingName): void
     /** Says a line while they go on with their task. The player reads it, and others near hear it. */
@@ -572,7 +574,7 @@ declare module "ichor" {
   export type Somewhere = Spot | ThingName | Vec3
   export interface Bot {
     /** Walks there as a player would. The test fails when there is no way. */
-    goTo(where: Spot | ThingName | Vec3, how?: { readonly run?: boolean; readonly sneak?: boolean; /** Meters. */ readonly near?: number }): void
+    goTo(where: Spot | ThingName | Vec3, how?: { readonly run?: boolean; readonly sneak?: boolean; /** Meters from the middle of it, up to which it goes. By default it stands in front of a thing. */ readonly near?: number }): void
     lookAt(what: Spot | ThingName | Vec3): void
     /** Goes to a thing or a character and presses the use key at it. */
     use(what: ThingName): void
