@@ -45,12 +45,12 @@ float4 screen_shape(FRAME, ScreenShape s, float2 p) {
     return s.clip == 0u ? c : c * screen_cover(p, F.screen_shapes[s.clip], 0.0f);
 }
 
-// Blends all that is in a tile over picture `push.a`. There are `push.b` tiles.
+// Blends all that is in a tile over picture `push.a`. There are `push.b` tiles, from tile `push.c` on.
 KERNEL(lay_interface) {
     uint2 cell = px / SCREEN_TILE;
     uint tile = cell.y * SCREEN_TILES + cell.x;
     if (tile >= push.b) return;
-    ScreenTile t = F.screen_tiles[tile];
+    ScreenTile t = F.screen_tiles[push.c + tile];
     uint2 at = uint2(t.x, t.y) * SCREEN_TILE + px % SCREEN_TILE;
     if (any(at >= uint2(F.size_out))) return;
     float2 p = float2(at) + 0.5f;

@@ -28,7 +28,14 @@ type Weight = "normal" | "bold"
 export type Fonts = Readonly<Record<Family, Readonly<Record<Weight, Font>>>>
 /** A PNG file in assets/, by its name there. The engine counts them in this order. */
 export interface Picture { readonly name: string; readonly width: number; readonly height: number }
-export interface Means { readonly fonts: Fonts; readonly pictures: readonly Picture[] }
+export interface Means {
+  readonly fonts: Fonts
+  readonly pictures: readonly Picture[]
+  /** What a <mark> is over, as the numbers that Stage.place_of in pkg/game/marks.blood reads: a name, or a point of the world. */
+  readonly find?: (over: string | Point) => Target
+}
+type Point = readonly [x: number, y: number, z: number]
+export type Target = readonly [kind: number, a: number, b: number, c: number]
 /** A screen that shows, with what its `view` returned. */
 export interface View { readonly name: string; readonly layer: number; readonly root: JSX.Element }
 /** The button that has the focus, and how far lists are scrolled, by the paths of their boxes. */
@@ -44,11 +51,13 @@ interface Made extends JSX.Element { readonly tag: Tag | "fragment"; readonly ke
 
 const TAKES: Readonly<Record<Tag, readonly string[]>> = {
   box: ["children"], text: ["children"], image: ["src"], button: ["press", "children"], list: ["children"], bar: ["value"],
+  mark: ["over", "up", "out_of_view", "behind_walls", "children"], arrow: [],
 }
 const SHARED = ["style", "key", "name"]
 const EXAMPLES: Readonly<Record<Tag, string>> = {
   box: `<box style={{ padding: 16, gap: 8 }}>...</box>`, text: `<text style={{ fontSize: 24 }}>Hello</text>`, image: `<image src="map.png" />`,
   button: `<button press={() => world.restart()}>Again</button>`, list: `<list style={{ height: 400 }}>...</list>`, bar: `<bar value={0.5} />`,
+  mark: `<mark over="guard" out_of_view="edge"><text>Guard</text></mark>`, arrow: `<mark over="guard"><arrow /></mark>`,
 }
 
 type Rule = readonly string[] | "length" | "number" | "share" | "size" | "place" | "inside" | "around" | "color"
@@ -98,7 +107,25 @@ function check(tag: Tag, props: Props): void {
   }
   if (tag === "button" && typeof props["press"] !== "function") throw new Refusal("a <button> needs `press`, a function that runs when it is pressed", { example: EXAMPLES.button })
   if (tag === "bar" && !finite(props["value"])) throw new Refusal(`the value of a <bar> is ${String(props["value"])}, and has to be a number from 0 to 1`, { example: EXAMPLES.bar })
+  if (tag === "mark") check_mark(props)
 }
+
+const PLACES = ["position", "left", "right", "top", "bottom"] as const
+const CHOICES = { out_of_view: ["hide", "edge"], behind_walls: ["show", "hide"] } as const
+
+function check_mark(props: Props): void {
+  const { over, up } = props, more = { example: EXAMPLES.mark }
+  const is_point = Array.isArray(over) && over.length === 3 && over.every(finite)
+  if (!is_point && typeof over !== "string" && typeof (over as { name?: unknown } | null | undefined)?.name !== "string") throw new Refusal(`a <mark> needs \`over\`, a thing, a character, a spot or a point of the world, and got ${JSON.stringify(over) ?? "none"}`, more)
+  if (up !== undefined && !finite(up)) throw new Refusal(`up of <mark> is ${String(up)}, and has to be a number of meters`, more)
+  for (const [name, valid] of Object.entries(CHOICES)) {
+    const v = props[name]
+    if (v !== undefined && !(valid as readonly unknown[]).includes(v)) throw new Refusal(`${name} of <mark> is ${JSON.stringify(v)}, and has to be ${valid.map(x => `"${x}"`).join(" or ")}`, { valid })
+  }
+  for (const name of PLACES) if (props.style?.[name] !== undefined) throw new Refusal(`a <mark> goes to what it is over, so its style can't have ${name}`, { example: `<mark over="guard" up={0.3}>...</mark>` })
+}
+/** The same mark with the name of what it is over, by which two of them can be compared. */
+const named = (props: Props): Props => { const { over } = props; return typeof over === "string" || Array.isArray(over) ? props : { ...props, over: (over as { name: string }).name } }
 
 export const Fragment: unique symbol = Symbol("fragment")
 
@@ -112,7 +139,7 @@ export function jsx(tag: unknown, props: unknown, key?: string): JSX.Element {
   if (tag === Fragment) return { tag: "fragment", ...made } as Made
   if (typeof tag !== "string" || !(tag in TAKES)) throw unknown("element", String(tag), Object.keys(TAKES), { example: EXAMPLES.box })
   check(tag as Tag, given)
-  return { tag, ...made } as Made
+  return { tag, ...made, props: tag === "mark" ? named(given) : given } as Made
 }
 export const jsxs = jsx
 
@@ -156,6 +183,8 @@ export interface Box {
   readonly picture: number
   readonly natural: readonly [width: number, height: number]
   readonly letters: Letters | null
+  /** What it follows, when it is a mark. The places of all that is in it are beside the point that it stands on. */
+  readonly mark: Mark | null
   x: number
   y: number
   width: number
@@ -172,6 +201,11 @@ export interface Box {
   readonly tall: Map<number, number>
 }
 
+interface Mark { readonly over: string | Point; readonly target: Target; readonly up: number; readonly edge: boolean; readonly walls: boolean }
+
+/** Where a mark is in the picture. `x` and `y` are how far its box moves, and `turn` is where its arrows point, clockwise from up. */
+export interface Sight { readonly seen: "shows" | "at the edge" | "behind a wall" | "out of view" | "gone"; readonly x: number; readonly y: number; readonly turn: number }
+
 export interface Laid {
   /** The size of the picture, and how many of its pixels make up one of the boxes'. */
   readonly width: number
@@ -184,8 +218,9 @@ export interface Laid {
 
 const four = (v: JSX.Sides | undefined): Four => v === undefined ? [0, 0, 0, 0] : typeof v === "number" ? [v, v, v, v] : v.length === 2 ? [v[0], v[1], v[0], v[1]] : v
 const NOTHING: readonly [number, number] = [0, 0]
-/** The size of a bar without one. */
+/** The size of a bar and of an arrow without one. */
 const BAR: readonly [number, number] = [160, 8]
+const ARROW: readonly [number, number] = [24, 24]
 
 function look_of(s: JSX.Style, l: Look): Look {
   if (s.color === undefined && s.fontSize === undefined && s.fontWeight === undefined && s.fontFamily === undefined && s.letterSpacing === undefined && s.lineHeight === undefined && s.textAlign === undefined) return l
@@ -205,9 +240,24 @@ function new_box(tag: Tag, path: string, parent: Box | null, props: Props, look:
   return {
     tag, path, name: props.name ?? null, style, look: look_of(style, look), parent, children: [], pad: [p[0] + b, p[1] + b, p[2] + b, p[3] + b], margin: four(style.margin),
     press: (props["press"] as (() => void) | undefined) ?? null, value: Math.max(0, Math.min(1, Number(props["value"] ?? 0))),
-    picture, natural: picture >= 0 ? [means.pictures[picture]!.width, means.pictures[picture]!.height] : tag === "bar" ? BAR : NOTHING,
-    letters, x: 0, y: 0, width: 0, height: 0, sure: false, lines: [], long: 0, scrolled: 0, range: null, tall: new Map(),
+    picture, natural: picture >= 0 ? [means.pictures[picture]!.width, means.pictures[picture]!.height] : tag === "bar" ? BAR : tag === "arrow" ? ARROW : NOTHING,
+    letters, mark: tag === "mark" ? mark_of(props, means, path) : null, x: 0, y: 0, width: 0, height: 0, sure: false, lines: [], long: 0, scrolled: 0, range: null, tall: new Map(),
   }
+}
+
+function mark_of(p: Props, means: Means, path: string): Mark {
+  const over = p["over"] as string | Point
+  let target: Target = [0, 0, 0, 0]
+  try { if (means.find) target = means.find(over) } catch (e) { throw e instanceof Refusal ? new Refusal(e.why, { ...e.more, at: `ui/${path.split("/")[0]}.tsx` }) : e }
+  return { over, target, up: Number(p["up"] ?? 0.1), edge: p["out_of_view"] === "edge", walls: p["behind_walls"] === "hide" }
+}
+
+/** Marks go anywhere in the picture, so they can't be part of a list or a button, and nobody can press what moves with the world. */
+function check_place(tag: Tag, parent: Box): void {
+  const around = (...tags: Tag[]): Box | null => { for (let b: Box | null = parent; b; b = b.parent) if (tags.includes(b.tag)) return b; return null }
+  if (tag === "arrow" && !around("mark")) throw new Refusal("an <arrow> points to what the <mark> around it is over, so it has to be in one", { example: EXAMPLES.arrow })
+  if (tag === "mark") { const b = around("list", "button", "mark"); if (b) throw new Refusal(`a <mark> can't be inside of a <${b.tag}>`, { example: EXAMPLES.mark }) }
+  if ((tag === "list" || tag === "button") && around("mark")) throw new Refusal(`a <${tag}> can't be inside of a <mark>`, { valid: ["box", "text", "image", "bar", "arrow"], example: EXAMPLES.mark })
 }
 
 /** Text of one look, inside of a text or beside boxes. */
@@ -246,6 +296,7 @@ function fill(parent: Box, children: JSX.Child, means: Means): void {
       end_words()
       if (props.style?.display === "none") return
       if (tag === "button") for (let b: Box | null = parent; b; b = b.parent) if (b.tag === "button") throw new Refusal("a <button> can't be inside of a <button>", { example: EXAMPLES.button })
+      check_place(tag, parent)
       let path = `${parent.path}/${place}`
       while (taken.has(path)) path += "'"
       taken.add(path)
@@ -391,7 +442,7 @@ const fit_width = (b: Box, v: number, whole: number | null): number => between(v
 const fit_height = (b: Box, v: number, whole: number | null): number => between(v, Math.max(of(b.style.minHeight, whole) ?? 0, b.pad[0] + b.pad[2]), of(b.style.maxHeight, whole) ?? Infinity)
 
 const is_row = (b: Box): boolean => b.style.flexDirection === "row"
-const is_loose = (b: Box): boolean => b.style.position === "absolute"
+const is_loose = (b: Box): boolean => b.style.position === "absolute" || b.tag === "mark"
 const align_of = (b: Box, c: Box): "stretch" | "flex-start" | "center" | "flex-end" => c.style.alignSelf ?? b.style.alignItems ?? "stretch"
 
 /** The least and the greatest width that the content asks for, with padding and border. */
@@ -400,7 +451,7 @@ function range_of(b: Box): readonly [least: number, most: number] {
   const pad = b.pad[1] + b.pad[3]
   let least = 0, most = 0
   if (b.letters) { least = b.letters.least; most = b.letters.most }
-  else if (b.tag === "bar") least = most = b.natural[0]
+  else if (b.tag === "bar" || b.tag === "arrow") least = most = b.natural[0]
   else if (b.tag === "image") least = most = wide_for(b, fit_height(b, pixels(b.style.height) ?? b.natural[1] + b.pad[0] + b.pad[2], null)) - pad
   else {
     const row = is_row(b), wraps = b.style.flexWrap === "wrap", high = pixels(b.style.height), high_in = high === undefined || wraps ? null : high - b.pad[0] - b.pad[2]
@@ -434,7 +485,7 @@ function height_of(b: Box, width: number, means: Means): number {
   let h = 0
   if (b.letters) for (const l of lines_of(b.letters, inner, means.fonts)) h += l.height
   else if (b.tag === "image") h = inner * b.natural[1] / b.natural[0]
-  else if (b.tag === "bar") h = b.natural[1]
+  else if (b.tag === "bar" || b.tag === "arrow") h = b.natural[1]
   else h = flow(b, inner, null, false, false, means)
   h += b.pad[0] + b.pad[2]
   b.tall.set(width, h)
@@ -621,6 +672,7 @@ function alone(how: "flex-start" | "center" | "flex-end", from: number, to: numb
 
 /** Something with `position: "absolute"` goes by the edges of the nearest box around it that has a position, or of the screen. */
 function lay_loose(c: Box, parent: Box, held: Held, means: Means): void {
+  if (c.mark) { lay_mark(c, held, means); return }
   let around = parent
   while (around.parent && around.style.position === undefined) around = around.parent
   const s = c.style, m = c.margin, p = parent.pad, b = around.style.borderWidth ?? 0, w = around.width - b * 2, h = around.height - b * 2
@@ -640,6 +692,14 @@ function lay_loose(c: Box, parent: Box, held: Held, means: Means): void {
   arrange(c, width, height, own !== null || top !== null && bottom !== null, means)
   settle(c, left !== null ? x + left + m[3] : right !== null ? x + w - right - m[1] - width : begin_x(width + m[1] + m[3]) + m[3],
     top !== null ? y + top + m[0] : bottom !== null ? y + h - bottom - m[2] - height : begin_y(height + m[0] + m[2]) + m[0], held, means)
+}
+
+/** A mark stands with the middle of its lower edge on the point 0, 0, and is as large as what is in it. */
+function lay_mark(c: Box, held: Held, means: Means): void {
+  const { width: w, height: h } = root_of(c), s = c.style, own = of(s.height, h)
+  const width = fit_width(c, of(s.width, w) ?? shrunk(c, w), w), height = fit_height(c, own ?? height_of(c, width, means), h)
+  arrange(c, width, height, own !== null, means)
+  settle(c, -width / 2, -height, held, means)
 }
 
 /** Gives all that shows a place on a picture of this size. What is held of things that are gone is gone too. */
@@ -680,10 +740,19 @@ const is_there = (a: Area): boolean => wide(a) >= 1 && high(a) >= 1
 /** The part of a list that shows what is in it. */
 const window_of = (b: Box): Area => { const e = b.style.borderWidth ?? 0; return [b.x + e, b.y + e, b.x + b.width - e, b.y + b.height - e] }
 const root_of = (b: Box): Box => { while (b.parent) b = b.parent; return b }
+const mark_around = (b: Box): Box | null => { for (let p: Box | null = b; p; p = p.parent) if (p.mark) return p; return null }
+/** The marks of a screen, with the opacity of the boxes that they are in. */
+function marks_in(b: Box, outside = 1): (readonly [mark: Box, outside: number])[] {
+  const opacity = outside * (b.style.opacity ?? 1)
+  return b.children.flatMap(c => c.mark ? [[c, opacity] as const] : marks_in(c, opacity))
+}
+/** All marks, in the order that `paint` has them in. */
+export const marks = (laid: Laid): Box[] => laid.screens.flatMap(root => marks_in(root).map(m => m[0]))
 const scrolls = (b: Box): boolean => b.tag === "list" && b.long > b.height + 0.01
 
 /** What shows of an area in a box. With `ever`, how far lists are scrolled does not matter. */
 function shown(b: Box, a: Area, ever = false): Area {
+  if (mark_around(b)) return a
   for (let p = b.parent; p; p = p.parent) {
     if (p.tag !== "list") continue
     const w = window_of(p)
@@ -707,14 +776,31 @@ function shown(b: Box, a: Area, ever = false): Area {
  *   5 group    x, y, width, height, opacity: what follows is blended by itself, and then all at once onto what is behind it.
  *              Nothing in it is outside of this area. There can be GROUPS in each other.
  *   6 end      of the group that began last
+ *   7 arrow    x and y of its middle, size, where it points in radians clockwise from up, color
+ *   8 mark     how many numbers its records have, which follow, and then MARK_NUMBERS numbers about it: what it is over (see
+ *              `Target`), how many meters above that, 1 to stay at the edge of the picture and 1 to hide behind walls, its
+ *              width and height, and the room to the edge. The places in its records are beside the point that it stands on.
+ *              `Stage.lay_marks` in pkg/game/marks.blood puts these records where the mark is in each picture. The marks of a
+ *              screen are behind the rest of it.
  */
-const BOX = 1, TEXT = 2, PICTURE = 3, CLIP = 4, GROUP = 5, END = 6
+const BOX = 1, TEXT = 2, PICTURE = 3, CLIP = 4, GROUP = 5, END = 6, ARROW_RECORD = 7, MARK_RECORD = 8
+export const MARK_NUMBERS = 10
+/** Pixels between a mark and the edge of the picture. */
+const EDGE = 24
+/** Reaches over all places that something beside a point can have. */
+const EVERYWHERE: Area = [-50000, -50000, 50000, 50000]
+
+/** What `paint` writes about a mark. */
+export function mark_numbers(b: Box, scale: number): number[] {
+  const m = b.mark!
+  return [...m.target, m.up, m.edge ? 1 : 0, m.walls ? 1 : 0, Math.round(b.width * scale), Math.round(b.height * scale), Math.round(EDGE * scale)]
+}
 const GROUPS = 7
 
 /** Pixels around the button that has the focus. */
 const RING = 3
-/** How wide the mark is that shows how far a list is scrolled. */
-const MARK = 4
+/** How wide the line is that shows how far a list is scrolled. */
+const TRACK = 4
 
 const rgba = (color: string, opacity = 1): number => {
   const h = color.slice(1), all = h.length < 6 ? [...h].map(x => x + x).join("") : h
@@ -768,7 +854,7 @@ export function paint(laid: Laid): number[] {
     const s = b.style, own = s.opacity ?? 1
     if (own === 0) return
     // One thing alone needs no group.
-    const apart = own < 1 && (b.children.length > 0 || b.tag === "bar" || (b.tag === "text" || b.tag === "image") && (s.backgroundColor !== undefined || s.borderWidth !== undefined))
+    const apart = own < 1 && (b.children.length > 0 || b.tag === "bar" || (b.tag === "text" || b.tag === "arrow" || b.tag === "image") && (s.backgroundColor !== undefined || s.borderWidth !== undefined))
     const opacity = apart ? 1 : own * outside, begin = out.length, before = far
     if (apart) {
       if (++groups > GROUPS) throw new Refusal(`more than ${GROUPS} boxes with an opacity are in each other, at ${told(b)}`)
@@ -778,7 +864,10 @@ export function paint(laid: Laid): number[] {
     const a: Area = [at(b.x), at(b.y), at(b.x + b.width), at(b.y + b.height)], edge = thick(s.borderWidth ?? 0), radius = (s.borderRadius ?? 0) * scale
     if (s.backgroundColor !== undefined || edge) box(a, radius, edge, s.backgroundColor === undefined ? 0 : rgba(s.backgroundColor, opacity), rgba(s.borderColor ?? b.look.color, opacity))
     if (b.letters) text(b, b.letters, opacity)
-    else if (b.tag === "image" || b.tag === "bar") {
+    else if (b.tag === "arrow") {
+      const w = b.width - b.pad[1] - b.pad[3], h = b.height - b.pad[0] - b.pad[2], x = (b.x + b.pad[3] + w / 2) * scale, y = (b.y + b.pad[0] + h / 2) * scale, size = Math.min(w, h) * scale
+      if (size > 0 && reaches([x - size / 2, y - size / 2, x + size / 2, y + size / 2])) out.push(ARROW_RECORD, x, y, size, Math.PI, rgba(b.look.color, opacity))
+    } else if (b.tag === "image" || b.tag === "bar") {
       const inside: Area = [at(b.x + b.pad[3]), at(b.y + b.pad[0]), at(b.x + b.width - b.pad[1]), at(b.y + b.height - b.pad[2])], inner = Math.max(0, radius - Math.max(...b.pad) * scale)
       if (b.tag === "image") { if (reaches(inside)) out.push(PICTURE, b.picture, inside[0], inside[1], wide(inside), high(inside), Math.min(inner, wide(inside) / 2, high(inside) / 2), opacity) }
       else if (b.value > 0) {
@@ -794,10 +883,10 @@ export function paint(laid: Laid): number[] {
         const w: Area = [a[0] + edge, a[1] + edge, a[2] - edge, a[3] - edge], seen = both(clip, w)
         set_clip(seen, seen.every((v, i) => v === w[i]) ? Math.max(0, radius - edge) : 0)
       }
-      for (const c of b.children) draw(c, opacity)
+      for (const c of b.children) if (!c.mark) draw(c, opacity)
       if (scrolls(b)) {
-        const track = high(clip) - 2 * MARK, size = Math.max(MARK * 4, track * b.height / b.long), y = b.y + MARK + (b.height - 2 * MARK - size / scale) * b.scrolled / (b.long - b.height)
-        box([a[2] - edge - at(MARK * 2), at(y), a[2] - edge - at(MARK), at(y) + Math.round(size)], MARK * scale / 2, 0, rgba(b.look.color, 0.5 * opacity), 0)
+        const track = high(clip) - 2 * TRACK, size = Math.max(TRACK * 4, track * b.height / b.long), y = b.y + TRACK + (b.height - 2 * TRACK - size / scale) * b.scrolled / (b.long - b.height)
+        box([a[2] - edge - at(TRACK * 2), at(y), a[2] - edge - at(TRACK), at(y) + Math.round(size)], TRACK * scale / 2, 0, rgba(b.look.color, 0.5 * opacity), 0)
       }
       if (b.tag === "list") set_clip(old, old_round)
     }
@@ -811,6 +900,15 @@ export function paint(laid: Laid): number[] {
   }
 
   for (const root of laid.screens) {
+    for (const [m, outside] of marks_in(root)) {
+      const begin = out.length
+      out.push(MARK_RECORD, 0, ...mark_numbers(m, scale))
+      clip = EVERYWHERE
+      draw(m, outside)
+      clip = all
+      out[begin + 1] = out.length - begin - 2 - MARK_NUMBERS
+      if (!out[begin + 1]) out.length = begin
+    }
     draw(root, 1)
     each(root, b => {
       if (b.path !== laid.held.focus || b.tag !== "button") return
@@ -845,6 +943,7 @@ function under(laid: Laid, at: readonly [number, number]): Box[] {
   const x = at[0] / laid.scale, y = at[1] / laid.scale, out: Box[] = []
   let cover: Box | null = null
   for (const root of [...laid.screens].reverse()) for (const b of boxes_of(root).reverse()) {
+    if (mark_around(b)) continue
     const a = shown(b, area_of(b))
     if (x < a[0] || x >= a[2] || y < a[1] || y >= a[3]) continue
     // Behind something that hides the rest there is only what it is in.
@@ -935,14 +1034,20 @@ export function press(laid: Laid, act: Act): { readonly held: Held; readonly pre
   return { held: b ? { ...held, focus: b.path } : held, pressed: b && "click" in act ? b : null }
 }
 
+/** Where each mark is. */
+export type Sights = ReadonlyMap<Box, Sight>
+const NO_SIGHTS: Sights = new Map()
+const is_seen = (s: Sight | undefined): boolean => !s || s.seen === "shows" || s.seen === "at the edge"
+
 /** What stands in a box, as one line. */
-function words(b: Box): string {
+function words(b: Box, sights = NO_SIGHTS): string {
+  if (!is_seen(sights.get(b))) return ""
   if (b.letters) return String.fromCodePoint(...b.letters.codes).replace(/\n/g, " ")
-  return b.children.map(words).filter(x => x !== "").join(" ")
+  return b.children.map(c => words(c, sights)).filter(x => x !== "").join(" ")
 }
 
 /** All that can be read on the screens, one text after the other. */
-export const written = (laid: Laid): string => laid.screens.map(words).join(" ")
+export const written = (laid: Laid, sights = NO_SIGHTS): string => laid.screens.map(b => words(b, sights)).join(" ")
 
 /** What `find` finds each button by. */
 export const buttonNames = (laid: Laid): string[] => buttons(laid).map(b => words(b) || b.name).filter(n => n !== null)
@@ -974,9 +1079,20 @@ function ink(b: Box): Area {
 }
 
 /** All that is on the screens, with places and sizes in pixels of a screen that is 1080 high. */
-export function inspect(laid: Laid): string {
+export function inspect(laid: Laid, sights = NO_SIGHTS): string {
   const out: string[] = [], n = (v: number): string => String(Math.round(v)), order = buttons(laid)
+  // How far the mark moves that it is in.
+  let by: readonly [number, number] = [0, 0]
   const write = (b: Box, deep: number): void => {
+    if (b.mark) {
+      const s = sights.get(b), over = typeof b.mark.over === "string" ? b.mark.over : `[${b.mark.over.map(v => Math.round(v * 100) / 100).join(", ")}]`
+      by = s ? [s.x / laid.scale, s.y / laid.scale] : [0, 0]
+      const place = is_seen(s) ? ` ${n(b.x + by[0])},${n(b.y + by[1])} ${n(b.width)}x${n(b.height)}` : ""
+      out.push(`${"  ".repeat(deep)}mark${b.name ? ` ${b.name}` : ""} over ${over}${place}${s ? `, ${s.seen}` : ""}${s?.seen === "at the edge" ? `, its arrow points ${n(s.turn * 180 / Math.PI)} degrees clockwise from up` : ""}`)
+      if (is_seen(s)) for (const c of b.children) write(c, deep + 1)
+      by = [0, 0]
+      return
+    }
     const notes: string[] = [], text = b.letters ? ink(b) : null
     if (b.letters) {
       const l = b.letters.look
@@ -994,7 +1110,7 @@ export function inspect(laid: Laid): string {
       else if (wide(a) - wide(seen) > 1 || high(a) - high(seen) > 1) notes.push(`cut off to ${n(seen[0])},${n(seen[1])} ${n(wide(seen))}x${n(high(seen))}`)
     }
     const name = b.name ? ` ${b.name}` : "", says = b.letters ? ` "${short(words(b))}"` : ""
-    out.push(b.parent ? `${"  ".repeat(deep)}${b.tag}${name}${says} ${n(b.x)},${n(b.y)} ${n(b.width)}x${n(b.height)}${notes.map(x => `, ${x}`).join("")}` : `screen${name} ${n(b.width)}x${n(b.height)}`)
+    out.push(b.parent ? `${"  ".repeat(deep)}${b.tag}${name}${says} ${n(b.x + by[0])},${n(b.y + by[1])} ${n(b.width)}x${n(b.height)}${notes.map(x => `, ${x}`).join("")}` : `screen${name} ${n(b.width)}x${n(b.height)}`)
     for (const c of b.children) write(c, deep + 1)
   }
   for (const root of laid.screens) write(root, 0)
@@ -1040,7 +1156,8 @@ export function problems(views: readonly View[], means: Means, held: Held = UNTO
 }
 
 function wrongs(laid: Laid, add: (what: string, b: Box, why: string, change: string) => void): void {
-  const n = (v: number): string => String(Math.ceil(v)), painted: { readonly area: Area; readonly color: number | null }[] = []
+  const n = (v: number): string => String(Math.ceil(v))
+  let painted: { readonly area: Area; readonly color: number | null }[] = []
   const check_text = (b: Box, t: Letters, opacity: number): void => {
     const a = ink(b), l = t.look, looks = [...new Set(t.looks)]
     const smallest = looks.reduce((x, y) => y.size < x.size ? y : x, l)
@@ -1103,7 +1220,14 @@ function wrongs(laid: Laid, add: (what: string, b: Box, why: string, change: str
     if (b.tag === "image") painted.push({ area: shown(b, area_of(b)), color: null })
     if (b.tag === "bar" && b.value > 0) painted.push({ area: shown(b, [b.x, b.y, b.x + b.width * b.value, b.y + b.height]), color: rgba(b.look.color, opacity) })
     if (b.letters && b.letters.codes.length) check_text(b, b.letters, opacity)
-    for (const c of b.children) go(c, opacity, told_out)
+    for (const c of b.children) {
+      if (!c.mark) { go(c, opacity, told_out); continue }
+      // A mark can be before anything, and is at the edge of the picture when it goes over that.
+      const before = painted
+      painted = []
+      go(c, opacity, true)
+      painted = before
+    }
   }
   for (const root of laid.screens) go(root, 1, false)
 

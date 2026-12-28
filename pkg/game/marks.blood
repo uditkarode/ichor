@@ -1,0 +1,207 @@
+/// Boxes of the screens that follow something in the world: where each of them is in a picture. The records are those of
+/// `paint` in script/runtime/ui.ts.
+namespace ichor.game
+
+/// What a picture is taken with, and its size in pixels.
+@derive(Copy) pub struct Lens { pub eye: math.Vec3, pub forward: math.Vec3, pub fov_y: f32, pub width: f32, pub height: f32 }
+
+/// In the order of SEEN in script/runtime/host.ts.
+@derive(Copy, Eq, std.arena.Ordinal) pub enum Seen { Shows, Edge, Walls, Out, Gone }
+
+/// Where a mark is: how far its records move, and where its arrows point, in radians clockwise from up.
+@derive(Copy, Eq) pub struct Sight { pub seen: Seen, pub x: f32 = 0.0, pub y: f32 = 0.0, pub turn: f32 = 0.0 }
+
+/// The numbers that each mark has, as MARK_NUMBERS in script/runtime/ui.ts.
+const MARK_NUMBERS: u64 = 10
+
+/// Meters from the eyes to the top of a head, and how high the eyes of someone are who sits, keeps low or lies.
+const SKULL: f32 = 0.14
+const EYES_SITTING: f32 = 1.2
+const EYES_LOW: f32 = 1.05
+const EYES_LYING: f32 = 0.2
+
+pub fn Sight.is_drawn(s: Sight) -> bool { s.seen == .Shows || s.seen == .Edge }
+
+/// The top of someone's head, as it is `drawn` or as rules count it, which is the same with and without a picture. `who` is as in
+/// `host.hold`.
+priv fn Stage.head_of(st: Stage, who: u64, drawn: bool) -> Option<math.Vec3> {
+    if who == 0 { return .None }
+    if drawn && who <= st.heads.len() { return .Some(st.heads[who - 1]) }
+    if who == 1 { return .Some(st.pawn.at.add(math.Vec3.new(0.0, st.eyes + SKULL, 0.0))) }
+    if who - 2 < st.tops.len() { .Some(st.tops[who - 2]) } else { .None }
+}
+
+/// The top of the head of a character for the rules.
+fn Shown.top(p: Shown) -> math.Vec3 {
+    let eyes = if p.doing == LIES { EYES_LYING } else if p.doing == SITS { EYES_SITTING } else if p.low { EYES_LOW } else { 1.64 }
+    p.at.add(math.Vec3.new(0.0, eyes + SKULL, 0.0))
+}
+
+/// The point that a mark stands on without its height above that, and the thing that it is over. None when that is gone.
+priv fn Stage.place_of(st: Stage, m: ichor.motion.Motion, n: [f64], drawn: bool) -> Option<(math.Vec3, Option<u64>)> fails { ichor.motion.MotionError } {
+    if n[0] == 0.0 { return .Some((vec(n, 1), .None)) }
+    let who = n[1].to_u64()
+    if n[0] == 1.0 {
+        for h in st.held { if h.0 == who { return st.head_of(h.1, drawn).map({ move at => (at, Option<u64>.None) }) } }
+        if m.mode(who) == .Gone { return .None }
+        let w = m.where_is(who)?
+        let s = st.shape_of(m, who)
+        let half = s.size.scale(0.5)
+        let (x, y, z) = (w.turn.mul_vec3(math.Vec3.X), w.turn.mul_vec3(math.Vec3.Y), w.turn.mul_vec3(math.Vec3.Z))
+        let up = x.y.abs() * half.x + y.y.abs() * half.y + z.y.abs() * half.z
+        return .Some((w.at.add(w.turn.mul_vec3(s.middle)).add(math.Vec3.new(0.0, up, 0.0)), .Some(who)))
+    }
+    st.head_of(who, drawn).map({ move at => (at, Option<u64>.None) })
+}
+
+/// Where a mark is whose point is `at`. Its box is `width` by `height`, and stays `room` pixels from the edge when it is kept in
+/// the picture.
+fn Lens.sight(l: Lens, at: math.Vec3, stays: bool, width: f32, height: f32, room: f32) -> Sight {
+    let right = math.Vec3.new(-l.forward.z, 0.0, l.forward.x).normalize_or_zero()
+    let d = at.sub(l.eye)
+    let (x, y, z) = (d.dot(right), d.dot(right.cross(l.forward)), d.dot(l.forward))
+    let focal = l.height * 0.5 / std.f32.tan(l.fov_y * 0.5)
+    let (cx, cy) = (l.width * 0.5, l.height * 0.5)
+    let ahead = z > 0.05
+    // From the middle of the picture to the middle of the box. What is behind the camera is to its side and down, as on a compass.
+    let (dx, dy) = if ahead { (x / z * focal, -y / z * focal - height * 0.5) } else { (x, -y - std.f32.min(z, 0.0)) }
+    let half_x = width * 0.5
+    let half_y = height * 0.5
+    if stays {
+        let (far_x, far_y) = (std.f32.max(cx - room - half_x, 1.0), std.f32.max(cy - room - half_y, 1.0))
+        if !ahead || dx.abs() > far_x || dy.abs() > far_y {
+            let k = std.f32.min(far_x / std.f32.max(dx.abs(), 1.0e-4), far_y / std.f32.max(dy.abs(), 1.0e-4))
+            return Sight { seen: .Edge, x: std.f32.round(cx + dx * k), y: std.f32.round(cy + dy * k + half_y), turn: std.f32.atan2(dx, -dy) }
+        }
+    } else if !ahead || dx.abs() >= cx + half_x || dy.abs() >= cy + half_y { return Sight { seen: .Out } }
+    Sight { seen: .Shows, x: std.f32.round(cx + dx), y: std.f32.round(cy + dy + half_y), turn: std.f32.PI }
+}
+
+/// Where a mark with these numbers is.
+fn Stage.sight(st: Stage, m: ichor.motion.Motion, l: Lens, n: [f64], drawn: bool) -> Sight fails { ichor.motion.MotionError } {
+    let .Some((top, thing)) = st.place_of(m, n, drawn)? else { return Sight { seen: .Gone } }
+    let at = top.add(math.Vec3.new(0.0, n[4].to_f32(), 0.0))
+    let s = l.sight(at, n[5] != 0.0, n[7].to_f32(), n[8].to_f32(), n[9].to_f32())
+    // What the point itself is on may touch the ray at its end.
+    if s.seen == .Shows && n[6] != 0.0 { if m.cast(l.eye, at, thing)? is .Some(h) { if h.share < 0.99 { return Sight { seen: .Walls } } } }
+    s
+}
+
+/// Answers `host.sights`: the size of the picture, yaw and pitch, whether the camera is behind the player and where, and the numbers
+/// of the marks. The camera is where it comes to rest.
+fn Stage.sights(st: Stage, m: ichor.motion.Motion, n: [f64]) -> Vec<f64> fails { ichor.motion.MotionError } {
+    let (yaw, pitch) = (n[2].to_f32(), n[3].to_f32())
+    let forward = math.Vec3.new(std.f32.cos(pitch) * std.f32.sin(yaw), std.f32.sin(pitch), -std.f32.cos(pitch) * std.f32.cos(yaw))
+    let eye = st.pawn.at.add(math.Vec3.new(0.0, st.eyes, 0.0))
+    if n[4] != 0.0 {
+        let (from_, room) = Shoulder { back: n[5].to_f32(), right: n[6].to_f32(), up: n[7].to_f32() }.room(m, eye, forward)
+        eye = from_.sub(forward.scale(room))
+    }
+    let l = Lens { eye, forward, fov_y: st.fov_y, width: n[0].to_f32(), height: n[1].to_f32() }
+    let out: Vec<f64> = []
+    let at: u64 = 8
+    while at + MARK_NUMBERS <= n.len() {
+        let s = st.sight(m, l, n[at..at + MARK_NUMBERS], false)?
+        for v in [s.seen.index().to_f64(), s.x.to_f64(), s.y.to_f64(), s.turn.to_f64()] { out.push(v) }
+        at += MARK_NUMBERS
+    }
+    out
+}
+
+/// What the screens show, with the places of the marks in it.
+pub struct Sheet {
+    pub list: Vec<f64> = []
+    /// Where the record of each mark begins, and where what is in it ends.
+    marks: Vec<(u64, u64)> = []
+}
+
+/// How many numbers a record has, the first one included.
+priv fn long(list: [f64], at: u64) -> u64 {
+    match list[at].to_u64() {
+        1 => 9
+        2 => if at + 5 < list.len() { 6 + 2 * list[at + 5].to_u64() } else { 6 }
+        3 => 8
+        4 | 5 | 7 => 6
+        8 => 2 + MARK_NUMBERS
+        _ => 1
+    }
+}
+
+pub fn Sheet.of(move list: Vec<f64>) -> Sheet {
+    let marks: Vec<(u64, u64)> = []
+    let at: u64 = 2
+    while at < list.len() {
+        if list[at] == 8.0 && at + 1 < list.len() {
+            let end = std.num.min(at + 2 + MARK_NUMBERS + list[at + 1].to_u64(), list.len())
+            marks.push((at, end))
+            at = end
+        } else { at += long(list, at) }
+    }
+    Sheet { list, marks }
+}
+
+pub fn Sheet.has_marks(s: Sheet) -> bool { s.marks.len() > 0 }
+
+/// Where the marks are in a picture.
+pub fn Stage.find_marks(st: Stage, m: ichor.motion.Motion, l: Lens, s: Sheet) -> Vec<Sight> fails { ichor.motion.MotionError } {
+    let out: Vec<Sight> = []
+    for x in s.marks { out.push(st.sight(m, l, s.list[x.0 + 2..x.0 + 2 + MARK_NUMBERS], true)?) }
+    out
+}
+
+/// The list for a picture in which the marks are at these places.
+pub fn Sheet.with(s: Sheet, sights: [Sight]) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity(s.list.len())
+    let from_: u64 = 0
+    for i in 0..s.marks.len() {
+        let (begin, end) = s.marks[i]
+        out.append_move(s.list.slice(from_, begin))
+        from_ = end
+        if !sights[i].is_drawn() { continue }
+        let (x, y) = (sights[i].x.to_f64(), sights[i].y.to_f64())
+        let at = begin + 2 + MARK_NUMBERS
+        while at < end {
+            let to = out.len()
+            let next = std.num.min(at + long(s.list, at), end)
+            out.append_move(s.list.slice(at, next))
+            match s.list[at].to_u64() {
+                1 | 4 | 5 | 7 => {
+                    out[to + 1] = out[to + 1] + x
+                    out[to + 2] = out[to + 2] + y
+                    if s.list[at] == 7.0 { out[to + 4] = sights[i].turn.to_f64() }
+                }
+                2 => {
+                    out[to + 4] = out[to + 4] + y
+                    let k = to + 7
+                    while k < out.len() {
+                        out[k] = out[k] + x
+                        k += 2
+                    }
+                }
+                3 => {
+                    out[to + 2] = out[to + 2] + x
+                    out[to + 3] = out[to + 3] + y
+                }
+                _ => {}
+            }
+            at = next
+        }
+    }
+    out.append_move(s.list.slice(from_, s.list.len()))
+    out
+}
+
+/// Pixels at a height of 1080 that a mark moves from one frame to the next at most. One that moves more has jumped.
+priv const JUMPS: f32 = 300.0
+
+/// Where the marks are at a moment between two frames, `share` of the way from the one before. Without the same marks there, they are
+/// where they are now.
+pub fn between(before: [Sight], now: [Sight], share: f32, height: f32) -> Vec<Sight> {
+    let out: Vec<Sight> = []
+    for i in 0..now.len() {
+        let b = now[i]
+        let moves = before.len() == now.len() && before[i].is_drawn() && b.is_drawn() && std.f32.hypot(before[i].x - b.x, before[i].y - b.y) < JUMPS * height / 1080.0
+        out.push(if moves { Sight { x: std.f32.round(before[i].x + (b.x - before[i].x) * share), y: std.f32.round(before[i].y + (b.y - before[i].y) * share), ..b } } else { b })
+    }
+    out
+}

@@ -40,6 +40,10 @@ pub struct Play {
     pub mouse_free: bool = false
     /// The screens to draw, when they changed.
     priv painted: Option<Vec<f64>> = .None
+    /// The screens that show, where the marks on them were in the last frame, and whether they stood still there.
+    priv sheet: ichor.game.Sheet = ichor.game.Sheet {}
+    priv sights: Vec<ichor.game.Sight> = []
+    priv rests: bool = false
     /// What there is to tell, one line of JSON each, until someone prints it.
     pub tells: Vec<str> = []
     /// Mistakes of rules that were told already.
@@ -224,7 +228,12 @@ fn Session.begin_play(mut s: Session, how: str) needs { ichor.script.Js, std.sys
     s.plays[0].played.lines = []
     let answer = s.plays[0].ask(mut s.motion, "engine_begin", how)?
     s.hear_out(answer)
-    if s.player.body is .Some(_) { s.set_behind(answer.contains("\"behind\":true"))? }
+    let shoulder = ichor.game.Shoulder.told(answer)
+    s.player.shoulder = shoulder ?? ichor.game.Shoulder {}
+    if s.player.body is .Some(_) {
+        s.set_behind(shoulder is .Some(_))?
+        s.player.boom = -1.0
+    }
     let painted = s.plays[0].ask(mut s.motion, "engine_paint", "[${s.r.settings.width},${s.r.settings.height}]")?
     s.hear_out(painted)
     s.player.pawn = s.plays[0].stage.pawn.clone()
@@ -550,11 +559,54 @@ priv fn Play.fits(mut p: Play, mut m: ichor.motion.Motion, keep: str) -> bool ne
     base == p.base && filling == p.filling && stamp_of_drawn(p.folders)? == p.drawn
 }
 
-/// Hands the screens of the game to the renderer, for the next picture that is drawn.
-fn Session.paint_screens(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+/// The top of someone's head as it is drawn. Their steps and small movements don't count, so that what stands on it is steady.
+priv fn Session.head_of(s: Session, who: u64) -> math.Vec3 {
+    let a = s.people.all[who]
+    let tall = s.people.cast.kinds[a.kind].eyes()
+    let off = a.eyes.sub(a.now.at)
+    let side = std.f32.hypot(off.x, off.z)
+    let k = if side > SWAYS { (side - SWAYS) / side } else { 0.0 }
+    let up = off.y - tall
+    a.now.at.add(math.Vec3.new(off.x * k, tall + (up - std.f32.clamp(up, -NODS, NODS)) + ichor.game.SKULL, off.z * k))
+}
+
+/// Meters that a head moves to the side of the feet, and up and down, while someone stands or walks.
+const SWAYS: f32 = 0.06
+const NODS: f32 = 0.04
+
+/// Hands the screens of the game to the renderer, for the next picture that is drawn, with the marks where the camera of that
+/// picture has what they are over.
+fn Session.paint_screens(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     if s.plays.len() == 0 { return }
-    let .Some(list) = std.mem.replace(mut s.plays[0].painted, .None) else { return }
-    try { s.r.set_interface(list)? } catch { ichor.interface.BadList { why } => s.plays[0].tell_once("{\"why\":${std.json.encode("the screens can't be drawn: $why")}}"), _ => ? }
+    let is_new = false
+    if std.mem.replace(mut s.plays[0].painted, .None) is .Some(list) {
+        s.plays[0].sheet = ichor.game.Sheet.of(list)
+        is_new = true
+    }
+    if !is_new && !s.plays[0].sheet.has_marks() { return }
+    let (width, height) = (s.r.settings.width.to_f32(), s.r.settings.height.to_f32())
+    let now: Vec<ichor.game.Sight> = []
+    if s.plays[0].sheet.has_marks() {
+        let first = s.people.first_role()
+        let player = s.player.pawn.at.add(math.Vec3.new(0.0, s.player.tall + ichor.game.SKULL, 0.0))
+        let heads: Vec<math.Vec3> = [if s.player.body is .Some(b) { s.head_of(b) } else { player }]
+        for i in 0..s.plays[0].names.len() { heads.push(s.head_of(first + i)) }
+        s.plays[0].stage.heads = heads
+        let c = s.r.camera
+        s.plays[0].stage.fov_y = c.fov_y
+        now = s.plays[0].stage.find_marks(s.motion, ichor.game.Lens { eye: c.eye, forward: c.forward, fov_y: c.fov_y, width, height }, s.plays[0].sheet)?
+    }
+    let before = std.mem.replace(mut s.plays[0].sights, now.clone())
+    let rests = !is_new && before == now
+    if rests && s.plays[0].rests { return }
+    s.plays[0].rests = rests
+    let list = s.plays[0].sheet.with(now)
+    let between: Vec<Vec<f64>> = []
+    if now.len() > 0 {
+        let n = s.r.between + 1
+        for k in 1..n { between.push(s.plays[0].sheet.with(ichor.game.between(before, now, k.to_f32() / n.to_f32(), height))) }
+    }
+    try { s.r.set_interface(list, between)? } catch { ichor.interface.BadList { why } => s.plays[0].tell_once("{\"why\":${std.json.encode("the screens can't be drawn: $why")}}"), _ => ? }
 }
 
 /// Moves the mouse over the screens of the game.

@@ -5,6 +5,8 @@ A game is a folder of TypeScript files. This folder has what runs them.
 - `ichor.d.ts` is all that a game can use. `ichor help WORD` reads it, so every entry says what it does, and the larger ones have an example.
 - `runtime/` is the code behind it. It runs in QuickJS (`pkg/script`), inside the engine.
 - `runtime/ui.ts` turns screens into boxes, texts and buttons, with flexbox as CSS defines it. It has the format of the list that `host.paint` takes. `pkg/interface` reads that list, and `pkg/render` draws it.
+- A `<mark>` is laid out beside the point 0, 0, and the list has what it is over beside its records. `pkg/game/marks.blood` puts these where the camera of each picture has that, so a mark that moves needs no script and no layout. Tests ask the same code with `host.sights`, for a camera that came to rest.
+- `pkg/game/camera.blood` works out where the camera behind the player is, for the picture and for `host.sights`.
 - `library/` has models out of parts that every game can use by their name, in the form of a game's own `assets/*.ts`. Their fronts look to -z, and `words` are other names that `ichor make` finds them by. `ichor make "NAME" picture=PATH` shows one from all sides.
 - `new/` is what `ichor new` puts into a new game, with the notes for the agent that makes it.
 - `runtime/library.ts` makes a kind out of each model that a place puts by its name and that has no file in `kinds/`.

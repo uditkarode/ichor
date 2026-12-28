@@ -266,6 +266,7 @@ pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, icho
         s.r.camera = s.camera_beside(c)
     }
     defer s.r.camera = own
+    s.paint_screens()?
     s.gpu_ms = s.r.draw(seconds)?
     s.stale = false
     s.load += (s.gpu_ms - s.load) * (if s.settled == 0 { 1.0 } else { 0.1 })
@@ -278,6 +279,7 @@ fn Session.run_on(mut s: Session, frames: u64, seconds: f32) needs { ichor.gpu.G
         // A budget follows the time of each frame, and the last frame has to be there when this returns.
         if k + 1 == frames || s.budget > 0.0 { s.advance(seconds)? } else {
             s.come_to(seconds)?
+            s.paint_screens()?
             s.r.draw_ahead(seconds)?
         }
     }
@@ -295,7 +297,6 @@ priv fn Session.come_to(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ich
     s.frames += 1
     s.fit()?
     s.r.between = s.between
-    s.paint_screens()?
 }
 
 /// Draws the world once more as it is, without time going by.

@@ -74,9 +74,20 @@ declare module "ichor" {
     keys?: Readonly<Record<string, Key>>
   }
   export type Key = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "m" | "n" | "o" | "p" | "q" | "r" | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "0" | "tab" | "space" | "shift" | "ctrl" | "click"
+  /**
+   * The player, in game.ts.
+   * @example
+   * player: { view: "behind", figure: "Delivery_Male_01", camera_back: 3, camera_right: -0.6, camera_up: 0.4, walk: 2 }
+   */
   export interface PlayerDef {
     /** Whether the camera is in the player's eyes, or behind a figure. "eyes" by default. */
     view?: "eyes" | "behind"
+    /** Meters that the camera of "behind" is back from the player's head. It comes nearer where a wall is behind them. 2.2 by default. */
+    camera_back?: number
+    /** Meters that it is to the right of the head, so that the player's back does not hide who is ahead. Below 0 it is at the left shoulder. 0.75 by default. */
+    camera_right?: number
+    /** Meters that it is above the eyes. 0.15 by default. */
+    camera_up?: number
     figure?: FigureName
     /** Meters a second: 1.6, 4 and 0.9 by default. */
     walk?: number
@@ -672,6 +683,7 @@ declare module "ichor" {
    *     </box>
    *   ),
    * })
+   * // <mark over="guard">...</mark> follows something in the world: `ichor help mark`.
    */
   export function screen(def: ScreenDef): Screen
   export interface Screen { readonly screen: true }
@@ -814,6 +826,33 @@ declare namespace JSX {
   }
   /** Undefined counts as not there, so `color: hurt ? "#ff0000" : undefined` is fine. */
   type Loose<T> = { readonly [K in keyof T]?: T[K] | undefined }
+  /**
+   * Follows something in the world: a name or a line over someone's head, a health bar, a marker over the next goal. What is in it
+   * stands on the point above the thing, and moves with the picture in each frame. It is as large at every distance, and behind the
+   * rest of its screen. `bot.reads` and `ichor do screens` count it only while it shows.
+   * @example
+   * view: ({ world, player }) => <>
+   *   {world.all("neighbor").filter(n => player.distance(n) < 12).map(n => (
+   *     <mark key={n.name} over={n} behind_walls="hide"><text>{n.label}</text><bar value={n.health / 100} /></mark>
+   *   ))}
+   *   <mark over="front_door" up={0.4} out_of_view="edge" style={{ alignItems: "center", color: "#ffd24a" }}>
+   *     <text>Way out</text>
+   *     <arrow />
+   *   </mark>
+   * </>
+   */
+  interface Mark extends Shared {
+    /** A thing or someone, whose top it stands on, or a spot or a point. Something that is carried has it over whoever carries it, and what is gone has none. */
+    readonly over: import("ichor").Body | import("ichor").ThingName | "player" | import("ichor").Spot | import("ichor").Vec3
+    /** Meters above that. 0.1 by default. A spot is on the floor, so it takes about 2 to be over a door. */
+    readonly up?: number | undefined
+    /** "edge" keeps it at the edge of the picture while what it is over is beside or behind the camera. "hide" by default. */
+    readonly out_of_view?: "hide" | "edge" | undefined
+    /** Whether it hides while a wall or a thing is before the point that it stands on. "show" by default. */
+    readonly behind_walls?: "show" | "hide" | undefined
+    /** Boxes, texts, images, bars and arrows. */
+    readonly children?: Child
+  }
   interface Shared { readonly style?: Loose<Style> | undefined; readonly key?: string | number | undefined; /** What `try` calls it. */ readonly name?: string | undefined }
   interface IntrinsicElements {
     /** Holds others, in a column unless the style says otherwise. */
@@ -828,5 +867,9 @@ declare namespace JSX {
     list: Shared & { readonly children?: Child }
     /** A bar that is filled from 0 to 1, 160 by 8 without a size. `color` of the style fills it. */
     bar: Shared & { readonly value: number }
+    /** Follows something in the world. `ichor help mark` tells how. */
+    mark: Mark
+    /** In a mark, an arrow to what that is over: down while it is in view, and outwards at the edge of the picture. 24 by 24 without a size, in the `color` of the style. */
+    arrow: Shared
   }
 }
