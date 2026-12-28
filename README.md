@@ -1,111 +1,151 @@
 # Ichor
 
-A game engine that lights everything with path tracing, in real time. It is written in [Blood](https://github.com/anomalyco/blood) and runs on Metal, and on NVIDIA cards through Vulkan.
+Ichor is a game engine that uses path tracing for all of its light, in real time. It is written in [Blood](https://github.com/anomalyco/blood). It runs on Macs with Metal and on NVIDIA cards with Vulkan.
 
-**The photograph** the café is built after, by [Maria Eklind](https://commons.wikimedia.org/wiki/File:Paris_75001_Rue_Saint-Honor%C3%A9_Sidewalk_caf%C3%A9.jpg), [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/), scaled down:
+**Real photo** by [Maria Eklind](https://commons.wikimedia.org/wiki/File:Paris_75001_Rue_Saint-Honor%C3%A9_Sidewalk_caf%C3%A9.jpg), made smaller, [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/):
 
-![Photograph of a sidewalk café in Paris](docs/cafe-photograph.jpg)
+![Real photo of a café in Paris](docs/cafe-photograph.jpg)
 
-**Ichor**, a still that takes 20 seconds on an RTX 5070, cleaned with [Open Image Denoise](https://github.com/RenderKit/oidn) and painted over by DLSS 5:
+**Made with Ichor.** This picture took 20 seconds on an RTX 5070. It uses [Open Image Denoise](https://github.com/RenderKit/oidn) to remove noise and DLSS 5 to add realism:
 
-![The same café drawn by Ichor](docs/cafe-ichor.jpg)
+![The same café made with Ichor](docs/cafe-ichor.jpg)
 
-Live, a frame of the café on an Apple M4 takes 33 ms by day and 34 ms at night, at 1620x1080 and traced at half that size. On an RTX 5070 it takes 10 ms by day and at night, at 2560x1440 and traced at half that size, and 8.5 ms more with DLSS 5.
+Time to draw one frame of the café in real time:
 
-## Run
+| | Picture size | Day | Night |
+|---|---|---|---|
+| Apple M4 | 1620x1080 | 33 ms | 34 ms |
+| RTX 5070 | 2560x1440 | 10 ms | 10 ms |
+| RTX 5070 with DLSS 5 | 2560x1440 | 18.5 ms | 18.5 ms |
 
-It needs Blood 0.0.25, [uv](https://docs.astral.sh/uv/), and a Mac with Apple silicon, or Linux with an NVIDIA card that traces rays and [`slangc`](https://github.com/shader-slang/slang).
+In these tests, the light is traced at half the width and height, and then the picture is scaled up.
+
+## How to run it
+
+You need:
+
+- Blood 0.0.25
+- [uv](https://docs.astral.sh/uv/)
+- a Mac with Apple silicon, or Linux with an NVIDIA RTX card and [`slangc`](https://github.com/shader-slang/slang)
 
 ```sh
-tools/fetch_bistro.sh       # the street, 2.3 GB
-uv run tools/people.py      # the people, 700 MB
-uv run tools/props.py       # what is on the tables and at the curb, 240 MB
+tools/fetch_bistro.sh       # downloads the street, 2.3 GB
+uv run tools/people.py      # downloads the people, 700 MB
+uv run tools/props.py       # downloads the objects, like food and bikes, 240 MB
 blood build ichor.main --release -o build/ichor
 build/ichor open
 ```
 
-Click to look around, `w a s d e q` to move, shift to run, and click again to throw a ball. `f` puts you on the ground: space jumps, `v` shows you from behind, and `b` lets you be the next one of the people. `build/ichor` lists the options.
+### Controls
 
-On Linux the window needs a Wayland desktop. `f11` or `control f` fills the screen and `control q` ends the engine, for which the Mac has `command f` and `command q`. A pixel of the picture is a pixel of the screen when the window opens, and on the full screen when `size=` is the size of the screen.
+| Key | What it does |
+|---|---|
+| Click | Look around with the mouse. Click again to throw a ball |
+| `w` `a` `s` `d` | Move |
+| `e` `q` | Move up and down |
+| `shift` | Move faster |
+| `escape` | Free the mouse |
+| `f` | Switch between flying and walking |
+| `space` | Jump |
+| `v` | Switch between first person and third person |
+| `b` | Play as the next person |
+| `command f` on Mac, `f11` or `control f` on Linux | Full screen |
+| `command q` on Mac, `control q` on Linux | Quit |
+
+On Linux, you need a Wayland desktop to open the window. For the sharpest full screen picture, set `size=` to the size of your screen. To see all the options, run `build/ichor`.
 
 ### On an RTX card
 
 ```sh
-tools/fetch_dlss.sh         # NVIDIA's DLSS, 55 MB
-tools/fetch_dlss5.sh        # DLSS 5 and what runs it, 1.2 GB
+tools/fetch_dlss.sh         # downloads DLSS, 55 MB
+tools/fetch_dlss5.sh        # downloads DLSS 5 and the tools to run it, 1.2 GB
 build/ichor open size=2560x1440 upscale=1.5 between=1
 ```
 
-This needs a C++ compiler and the headers of Vulkan. DLSS then cleans and enlarges the picture, and without it the engine's own denoiser does. It comes under [NVIDIA's own license](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt).
+You need a C++ compiler and the Vulkan headers for this.
 
-DLSS 5 paints over each finished picture so that skin, cloth and light look more like a photo. It needs driver 615 or newer. NVIDIA has it for Windows only, so a helper runs it in [Proton](https://github.com/GloriousEggroll/proton-ge-custom), which starts along with the engine and needs a desktop whose `DISPLAY` is set. `dlss5=0.5` lets it paint half as strongly, and `dlss5=0` leaves it out.
+DLSS removes noise and makes the picture bigger. If you don't install it, Ichor uses its own denoiser. DLSS has [its own license from NVIDIA](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt).
 
-On an RTX 5070 a frame of the café takes 23 ms at that size and scale, of which DLSS 5 takes 8.5. What suits the screen:
+DLSS 5 changes each finished picture so that skin, cloth and light look more real. It needs driver 615 or newer. NVIDIA only made it for Windows, so on Linux Ichor runs it with [Proton](https://github.com/GloriousEggroll/proton-ge-custom). This starts by itself, but `DISPLAY` must be set on your desktop. Use `dlss5=0.5` to make the effect half as strong, or `dlss5=0` to turn it off.
 
-- 60 Hz: `upscale=1.5 between=1`, as above. It draws 30 pictures a second and makes up one between every two of them. Without `between=1` it draws 43.
-- 120 Hz and more: `upscale=2 between=1` takes 20 ms for a drawn picture and a made-up one. The 50 series makes up to 5 between two. The window only shows as many as the screen has time for.
-- `dlss5=0 upscale=1.5 budget=15` draws 60 a second, with as many traced pixels as fit into the time of a refresh.
+With the command above, one frame of the café takes 23 ms on an RTX 5070. DLSS 5 is 8.5 ms of that.
+
+Pick the settings that fit your screen:
+
+- **60 Hz:** use `upscale=1.5 between=1`. Ichor draws 30 frames per second, and DLSS adds one extra frame between every two, so you get 60. Without `between=1`, you get 43 frames per second and no extra frames.
+- **60 Hz without DLSS 5:** use `dlss5=0 upscale=1.5 budget=15`. Ichor draws 60 frames per second and changes the quality to keep that speed.
+- **120 Hz or more:** use `upscale=2 between=1`. One drawn frame and one extra frame take 20 ms together. RTX 50 cards can add up to 5 extra frames.
 
 ### The café
 
-A sidewalk café in Paris, built after [a photograph](https://commons.wikimedia.org/wiki/File:Paris_75001_Rue_Saint-Honor%C3%A9_Sidewalk_caf%C3%A9.jpg). Its file sets the camera, the lens, the sun and the people: those who sit there and those who walk by. It needs the people and the props from above.
+This is the café from the picture at the top. It copies the camera, the sun and the street from the real photo. Run the commands under "How to run it" first, because it uses the same people and objects.
 
 ```sh
-uv run tools/scan_maps.py   # where the skin, hair and cloth of scanned people are, 1.8 GB
-uv run tools/scans.py       # people as they were scanned, 400 MB
-uv run tools/honore.py      # the café and its people, 600 MB
+uv run tools/scan_maps.py   # finds the skin, hair and clothes of the scanned people, 1.8 GB
+uv run tools/scans.py       # makes the scanned people, 400 MB
+uv run tools/honore.py      # makes the café, 600 MB
 build/ichor open scene=assets/honore/honore.gltf size=1620x1080
 ```
 
-At night its lamps burn: `build/ichor do set look=night`, or `look=dusk`. `tools/honore_night.py` holds the lamps, the room behind the windows and the lights in the street. `tools/honore_rooms.py` makes the pictures of the rooms and shops that are seen in lit windows.
+To change the time of day while it is open, run one of these:
 
-### Other scenes
+```sh
+build/ichor do set look=night
+build/ichor do set look=dusk
+```
 
-`scene=` takes `.gltf` and `.glb` files with DDS, PNG, JPEG or WebP textures. `people=0` leaves the people of the street out. Figures with bones in such files stand still.
+### Your own scenes
+
+You can open `.gltf` and `.glb` files. The textures can be DDS, PNG, JPEG or WebP. Characters with bones in these files do not move. Use `people=0` to remove the people who come with the street.
 
 ```sh
 build/ichor open scene=Sponza/glTF/Sponza.gltf people=0
 ```
 
-## Drive it from a script or an agent
+## Control it with a script or an AI agent
 
-`ichor serve` loads the street onto a virtual display without a window. `ichor do` sends it commands, and each answer is a line of JSON.
+`ichor serve` runs the engine without a window. `ichor do` sends it a command, and you get one line of JSON back.
 
 ```sh
 build/ichor serve &
-build/ichor do set look=rain
-build/ichor do look x=-14 y=1.2 z=12
-build/ichor do throw crate speed=16
-build/ichor do walk to x=-14 z=12                  # or walk body=9, then press w shift seconds=1
-build/ichor do push person=3
-build/ichor do shots count=4 within=2 out=shots    # pictures at random moments
-build/ichor do compare samples=600 out=compare.png # against a slow exact picture
-build/ichor do help
+build/ichor do set look=rain                       # make it rain
+build/ichor do look x=-14 y=1.2 z=12               # point the camera at a place
+build/ichor do throw crate speed=16                # throw a crate
+build/ichor do walk to x=-14 z=12                  # walk to a place
+build/ichor do push person=3                       # push a person
+build/ichor do shots count=4 within=2 out=shots    # save 4 pictures at random times in the next 2 seconds
+build/ichor do compare samples=600 out=compare.png # compare the picture with a slow, exact one
+build/ichor do help                                # list all commands
 ```
 
-`ichor mcp` offers the same commands as tools of the Model Context Protocol.
+`ichor mcp` gives an AI agent the same commands as MCP tools.
 
-## What is in it
+## Features
 
-- Light: ReSTIR PT with reuse over time and between pixels, a world space light cache, and MetalFX or DLSS for denoising, upscaling and frames between others. The engine has a denoiser of its own too, for other graphics cards, steered by a small network that learned from its exact pictures: `denoiser=learned`. `tools/denoiser` trains it
-- Surfaces: skin with light that passes through it, hair, glass, wet ground, leaves, stone and streets with dirt and wear
-- Mirror images in windows, varnish and polished metal, gathered along their own motion so that they stay sharp while the camera moves
-- Sky: air, clouds, moon and stars, and rain that falls in streaks, splashes and drips
-- Camera: metering, white balance, depth of field, motion blur, grain
-- People who walk, talk, sit and look around, with physics for what they bump into. They fall when something hits them hard, and get up again
-- A player on foot who climbs steps, jumps, kicks things and can have one of the people as a body
-- Sound that is traced through the street, with `sound=1`
+- **Light:** ReSTIR PT, which shares light paths between pixels and frames, and a light cache for the whole scene
+- **Denoising and upscaling:** MetalFX on Mac and DLSS on RTX cards. Ichor also has its own denoiser for other cards. Use `denoiser=learned` to turn on the version with a small neural network, which you can train with `tools/denoiser`
+- **Extra frames:** MetalFX or DLSS can add frames between the drawn ones
+- **Materials:** skin that lets some light through, hair, glass, wet ground, leaves, stone, and dirty or worn streets
+- **Reflections:** windows, varnish and shiny metal stay sharp when the camera moves
+- **Sky and weather:** clouds, moon, stars, and rain with splashes and drips
+- **Camera:** automatic brightness and white balance, depth of field, motion blur and film grain
+- **People:** they walk, talk, sit and look around. If something hits them hard, they fall down and get up again
+- **Player:** you can walk, climb steps, jump, kick things and play as one of the people
+- **Sound:** sound is traced through the street too. Turn it on with `sound=1`
 
-## Where things are
+## Folders
 
-| | |
+| Folder | What is in it |
 |---|---|
-| `app` | the program, its commands and the MCP server |
-| `pkg/render` | the frame, the scene on the graphics card |
-| `pkg/gpu` | what a graphics backend offers; `pkg/metal` and `pkg/vulkan` are the backends, and `pkg/coreaudio` plays sound |
-| `pkg/scene`, `pkg/motion`, `pkg/crowd`, `pkg/people`, `pkg/sound` | files, physics, where people go, how they move, sound |
-| `shaders` | one source for Metal and Slang |
-| `tools` | scripts that download and build the assets, and train the denoiser |
-| `assets/street.txt` | which prop of `assets/props` is where; `props=` takes another list |
+| `app` | The main program, its commands and the MCP server |
+| `pkg/render` | The code that draws each frame |
+| `pkg/gpu` | The interface for graphics cards. `pkg/metal` and `pkg/vulkan` are the two versions of it |
+| `pkg/scene` | Loads scene files |
+| `pkg/motion` | Physics |
+| `pkg/crowd`, `pkg/people` | Where people go and how they move |
+| `pkg/sound`, `pkg/coreaudio` | Sound |
+| `shaders` | Shaders, shared by Metal and Slang |
+| `tools` | Scripts that download and build the assets, and train the denoiser |
+| `assets/street.txt` | The list of objects on the street and where they are. Use `props=` to load a different list |
 
-Papers and the work of others are in [THIRD_PARTY.md](THIRD_PARTY.md).
+The papers and other people's work that Ichor uses are listed in [THIRD_PARTY.md](THIRD_PARTY.md).
