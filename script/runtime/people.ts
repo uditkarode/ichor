@@ -436,7 +436,9 @@ function work(w: World, p: PersonState, dt: number): void {
         t.way = null
         halt(p, dt)
         p.looks = w.eyes(who)
-        if (turn(p, headingTo(p.at, who.at), dt) > 0.05 || p.speed > 0.05) return
+        // Someone with nothing to do turns to them first.
+        const waits = who !== w.s.player && who.task.name === "none" && who.posture === "stands" && !who.act && Math.abs(wrapped(headingTo(who.at, p.at) - who.heading)) > 0.3
+        if (turn(p, headingTo(p.at, who.at), dt) > 0.05 || p.speed > 0.05 || waits) return
         t.step = 2
         const to: V3 = [(p.at[0] + who.at[0]) / 2, p.at[1] + 1.12, (p.at[2] + who.at[2]) / 2]
         startAct(w, p, "give", { to, thing: thing.name })
@@ -505,7 +507,10 @@ function work(w: World, p: PersonState, dt: number): void {
       halt(p, dt)
       if (now >= t.until) finish(w, p)
       return
-    case "none":
+    case "none": {
       halt(p, dt)
+      const giver = w.s.people.find(o => o.task.name === "handOver" && o.task.who === p.name && flat(o.at, p.at) < BETWEEN + 0.3)
+      if (giver && !p.act && p.posture === "stands") turn(p, headingTo(p.at, giver.at), dt)
+    }
   }
 }
