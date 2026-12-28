@@ -299,7 +299,7 @@ declare module "ichor" {
     readonly items: readonly Thing[]
     /** Whether they have a thing, by its name or its kind. */
     has(what: ThingName | KindName): boolean
-    /** Puts a thing into their pockets. What is in their hand stays there. */
+    /** Puts a thing into their pockets. What is in their hand stays there. Someone near by who had it hands it over. */
     give(what: Thing | ThingName): void
     /** Takes it out of their pockets and puts it in front of their feet. */
     drop(what: Thing | ThingName): void

@@ -500,11 +500,11 @@ function begin(seed: number, keep: WorldState | null): World {
   remade = keep ? [...renewed("world.state", s.shared), ...[...s.things, ...s.people].flatMap(x => renewed(x.name, x.state))] : []
   const w = new World(files, laid!.map, s, () => fresh(seed))
   useWorld(w)
+  for (const [i, p] of [s.player, ...s.people].entries()) for (const name of p.items) host.hold(w.numberOf(name), i + 1)
   if (!keep) w.begin()
   else {
     w.resettle()
     s.things.forEach((t, i) => {
-      if (t.holder) host.hold(i, t.holder === "player" ? 1 : 2 + s.people.findIndex(p => p.name === t.holder))
       for (const [model, copies] of Object.entries(t.copies)) {
         host.copies(i, model, copies.bytes)
         const [last, before] = t.showed[model]!

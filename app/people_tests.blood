@@ -192,3 +192,33 @@ test "a body that the player leaves stands beside them" {
     go_on(mut p, mut m, 3)?
     assert p.all[0].now.at.distance(at) > 0.6
 }
+
+test "a case hangs beside the leg, and a cup and a bottle stay upright" {
+    let cast = group(0, 1)?.0.cast
+    let case_ = ichor.people.Load.of(math.Vec3.new(0.46, 0.34, 0.16), "by_handle")
+    let cup = ichor.people.Load.of(math.Vec3.new(0.125, 0.068, 0.124), "")
+    let bottle = ichor.people.Load.of(math.Vec3.new(0.072, 0.3, 0.072), "")
+    for load in [case_, cup, bottle] {
+        let a = ichor.people.Actor.new(cast, 0, 1)
+        a.now.speed = 1.3
+        for n in 0..120 {
+            a.now.at = math.Vec3.new(0.0, 0.0, -n.to_f32() * 1.3 / 60.0)
+            a.now.load = if n < 10 { .None } else { .Some(load) }
+            let poses = a.step(cast, FAR_AWAY, TICK, { _ => .Some(0.0) })
+            if n < 10 { continue }
+            let .Some(there) = a.held(cast) else { continue }
+            assert there.turn.mul_vec3(math.Vec3.Y).y > 0.999
+            if load.grip != .Handle || n < 40 { continue }
+            let bones = cast.kinds[0].skeleton.bones(poses)
+            let names = cast.kinds[0].skeleton.names
+            for (from_, to) in [("R Thigh", "R Calf"), ("R Calf", "R Foot")] {
+                for part in 0..=4u64 {
+                    let at = a.to_world().transform_point3(bones[names.index_of(from_) ?? 0].at.lerp(bones[names.index_of(to) ?? 0].at, part.to_f32() / 4.0))
+                    let own = there.turn.conjugate().mul_vec3(at.sub(there.at))
+                    // The leg is about as thick as that.
+                    assert std.f32.max(own.x.abs() - 0.23, std.f32.max(own.y.abs() - 0.17, own.z.abs() - 0.08)) > 0.1
+                }
+            }
+        }
+    }
+}

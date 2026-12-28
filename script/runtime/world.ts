@@ -11,7 +11,7 @@ import type { Q4, V3 } from "./host.js"
 import { Held, NO_COPIES, State } from "./kernels.js"
 import type { Copies } from "./kernels.js"
 import type { Level } from "./map.js"
-import { GESTURES, handle, middleOf, pointOf, SEAT, startAct, touches, WHOLE } from "./moves.js"
+import { GESTURES, handle, handOn, layDown, middleOf, pointOf, SEAT, startAct, touches, WHOLE } from "./moves.js"
 import type { ActState } from "./moves.js"
 import { moveOn, resting } from "./people.js"
 import type { TaskState } from "./people.js"
@@ -326,7 +326,7 @@ export class World {
       shown: o => me(o).shown && !me(o).gone && !me(o).holder,
       holder: o => (me(o).holder ? w.faceOf(me(o).holder!) : null),
     }, {
-      put: (o, where) => { const t = me(o); const p = w.map.resolve(t.name, t.kind, where); w.letGo(t); w.place(t, p.at, p.turn) },
+      put: (o, where) => { const t = me(o); const p = w.map.resolve(t.name, t.kind, where); const who = w.person(t.holder ?? ""); w.letGo(t); w.place(t, p.at, p.turn); if (who) layDown(w, who, t) },
       remove: o => { const t = me(o); w.letGo(t); t.gone = true; host.body(w.number(t), 0); for (const model of Object.keys(t.copies)) w.spread(t, NO_COPIES, model) },
       show: (o, copies: Copies, how: { model: string }) => w.spread(me(o), copies, how.model),
       push: (o, speed: V3) => host.push(w.number(me(o)), speed),
@@ -369,6 +369,7 @@ export class World {
         w.letGo(t)
         const at = add(me(o).at, scale(ahead(me(o).heading), 0.5))
         w.place(t, [at[0], host.top([at[0], at[1] + 1, at[2]]) ?? at[1], at[2]], byHeading(me(o).heading))
+        layDown(w, me(o), t)
       },
       canSee: (o, what) => w.sees(me(o), what[STATE]) > 0,
       hint: (o, text: string) => { if (me(o) !== w.s.player) return; w.tale(`the player reads "${text}"`); w.s.player.hint = { text, until: w.s.time + HINT_SECONDS } },
@@ -512,13 +513,16 @@ export class World {
   /** Gives someone a thing into their hand, or into their pockets, where what is in their hand stays there. */
   take(who: PersonState, t: ThingState, pocket = false): void {
     if (t.holder === who.name) return
+    const before = this.person(t.holder ?? "")
     this.letGo(t)
     t.holder = who.name
     if (pocket) who.items.unshift(t.name)
     else who.items.push(t.name)
     host.body(this.number(t), 0)
-    host.hold(this.number(t), who === this.s.player ? 1 : 2 + this.s.people.indexOf(who))
+    // The last one that the engine hears of is in the hand.
+    for (const name of pocket ? who.items : [t.name]) host.hold(this.numberOf(name), who === this.s.player ? 1 : 2 + this.s.people.indexOf(who))
     this.tale(`${who.name} takes ${t.name}`)
+    if (before) handOn(this, before, who, t)
     this.tell(t, "taken", { by: this.faceOf(who.name) })
   }
   /** Shows copies of a model for a thing. */

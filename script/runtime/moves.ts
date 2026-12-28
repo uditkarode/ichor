@@ -4,7 +4,7 @@
  */
 import type { V3 } from "./host.js"
 import type { PersonState, ThingState, World } from "./world.js"
-import { add, clamp, mix, sub, turned } from "./vec.js"
+import { add, clamp, headingTo, mix, sub, turned, wrapped } from "./vec.js"
 
 export interface ActState {
   name: string
@@ -18,6 +18,8 @@ export interface ActState {
   about: string | null
   /** The thing that they reach for or have in their hand. */
   thing: string | null
+  /** From the place before a chair to where they stand who sit down on it or get up. */
+  aside: V3 | null
 }
 
 /** Movements that go to a place or a thing: their seconds, and the moment of the touch. */
@@ -26,7 +28,7 @@ const REACHES = {
   sit: [2.2, 0], rise: [1.6, 0], fall: [1.8, 0], get_up: [2.7, 0],
 } as const
 /** The same for the player, who does not wait for their hand. */
-const QUICK = { reach: [0.75, 0.28], take: [0.8, 0.3], throw: [1.0, 0.36] } as const
+const QUICK = { reach: [0.75, 0.28], take: [0.8, 0.3], put: [0.8, 0.3], give: [0.95, 0.38], throw: [1.0, 0.36] } as const
 /** Seconds of what `act` does. */
 export const GESTURES: Record<string, number> = {
   wave: 2.6, point: 2.2, hands_up: 4, startle: 1.3, nod: 1.3, shake_head: 1.6, shrug: 2.2, clap: 5, cheer: 4.8, laugh: 5.2, think: 8, yawn: 5.2,
@@ -44,11 +46,11 @@ export const SEAT = 0.45
 export const lowness = (height: number): number => clamp((0.72 - height) / 0.57, 0, 1)
 
 /** A movement that begins now. What is near the ground takes longer. */
-export function startAct(w: World, p: PersonState, name: string, more: { to?: V3 | null; about?: string | null; thing?: string | null; seconds?: number } = {}): ActState {
+export function startAct(w: World, p: PersonState, name: string, more: { to?: V3 | null; about?: string | null; thing?: string | null; seconds?: number; touch?: number; aside?: V3 | null } = {}): ActState {
   const quick = p === w.s.player && name in QUICK
   const [seconds, touch] = quick ? QUICK[name as keyof typeof QUICK] : name in REACHES ? REACHES[name as keyof typeof REACHES] : [GESTURES[name] ?? 1, 0]
   const longer = more.to && (name === "take" || name === "put" || name === "reach") ? 1 + (quick ? 0.4 : 0.85) * lowness(more.to[1] - p.at[1]) : 1
-  return (p.act = { name, begun: w.s.time, seconds: more.seconds ?? seconds * longer, touch: touch * longer, reached: false, to: more.to ?? null, about: more.about ?? null, thing: more.thing ?? null })
+  return (p.act = { name, begun: w.s.time, seconds: more.seconds ?? seconds * longer, touch: more.touch ?? touch * longer, reached: false, to: more.to ?? null, about: more.about ?? null, thing: more.thing ?? null, aside: more.aside ?? null })
 }
 /** Whether the hand is there for the first time. */
 export function touches(w: World, p: PersonState): boolean {
@@ -56,6 +58,25 @@ export function touches(w: World, p: PersonState): boolean {
   if (!a || a.reached || w.s.time < a.begun + a.touch) return false
   a.reached = true
   return true
+}
+/** Whether a rule can move the hands of someone to a place: those of a player, or of a character with nothing to do. What is
+ * behind them is out of reach. */
+const isFree = (w: World, p: PersonState, to: V3): boolean =>
+  p.posture !== "lies" && !(p.act && WHOLE.has(p.act.name)) && (p === w.s.player || (p.task.name === "none" && !p.act))
+  && Math.abs(wrapped(headingTo(p.at, to) - p.heading)) < 1.7
+/** From here to there someone hands a thing over, and puts one down, in meters over the ground. */
+const HANDS_OVER = 2.2
+const PUTS = 1.4
+/** Moves the hands of two people when a rule gives the thing of one of them to the other. */
+export function handOn(w: World, from: PersonState, to: PersonState, t: ThingState): void {
+  if (from.act?.name === "give" || !isFree(w, from, to.at) || Math.hypot(from.at[0] - to.at[0], from.at[2] - to.at[2]) > HANDS_OVER) return
+  const at: V3 = [(from.at[0] + to.at[0]) / 2, (from.at[1] + to.at[1]) / 2 + 1.12, (from.at[2] + to.at[2]) / 2]
+  const { seconds, touch } = startAct(w, from, "give", { to: at, thing: t.name })
+  if (isFree(w, to, from.at)) startAct(w, to, "take", { to: at, thing: t.name, seconds, touch })
+}
+/** Moves the hand of someone when a rule puts down what they have. */
+export function layDown(w: World, p: PersonState, t: ThingState): void {
+  if (p.act?.name !== "put" && isFree(w, p, t.at) && Math.hypot(p.at[0] - t.at[0], p.at[2] - t.at[2]) < PUTS) startAct(w, p, "put", { to: middleOf(w, t), thing: t.name })
 }
 /** Where the point is that a movement is about. */
 export function pointOf(w: World, a: ActState): V3 | null {
