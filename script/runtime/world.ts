@@ -1343,7 +1343,11 @@ export class World {
     s.player.at = at
     if (spin) s.player.heading = wrapped(s.player.heading + spin)
     this.tellEffects()
-    if (this.def.goal && s.stage === "play" && this.call(`${s.place}.goal`, this.def.goal, {}) === true) this.end("won", s.ending)
+    this.judge()
+  }
+  /** Looks whether the goal of the place is reached. */
+  judge(): void {
+    if (this.def.goal && this.s.stage === "play" && this.call(`${this.s.place}.goal`, this.def.goal, {}) === true) this.end("won", this.s.ending)
   }
 
   /** The loose things of this tick by the square of the floor that they are on, for those who walk around them. */
