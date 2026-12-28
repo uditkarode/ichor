@@ -171,6 +171,8 @@ declare module "ichor" {
   export interface Body {
     readonly name: ThingName
     readonly kind: KindName
+    /** The `label` of its kind, for what the player reads. */
+    readonly label: string
     readonly at: Vec3
     readonly heading: number
     /** The area that it is in. */
