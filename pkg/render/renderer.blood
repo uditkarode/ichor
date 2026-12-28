@@ -90,10 +90,10 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 80] = [
+priv const KERNELS: [str; 81] = [
     "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
-    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "weigh_lamps", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
+    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "weigh_lamps", "watch_lamps", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
     "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "find_sun", "shade", "lay_shine", "steady_picture",
     "find_fog", "smooth_fog", "cover_fog", "light_plumes", "draw_plumes", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings", "clear_sparks", "draw_sparks",
@@ -130,6 +130,9 @@ priv const LAMP_CELLS: u32 = 65536
 /// Frames after which the structure over all instances is built anew, when none came or went before.
 priv const SCENE_LASTS: u32 = 8
 priv const LAMP_CELL_BYTES: u64 = 392
+/// As in `shaders/core/changes.h`.
+priv const LAMP_WATCH_BYTES: u64 = 64
+priv const LAMP_CHANGES_BYTES: u64 = 16 + 16 * 80
 /// How many lamps a frame weighs, counted anew for each cell, and how many when the camera jumped.
 priv const LAMPS_WEIGHED: u64 = 1000000
 priv const LAMPS_WEIGHED_AT_ONCE: u64 = 16000000
@@ -280,6 +283,9 @@ priv struct Store {
     cells: ichor.gpu.Buffer
     sums: ichor.gpu.Buffer
     lamp_cells: ichor.gpu.Buffer
+    /// The lamps of the last frame, and the list of those that changed since.
+    lamps_watched: ichor.gpu.Buffer
+    changes: ichor.gpu.Buffer
     pairs: ichor.gpu.Buffer
     pair_first: ichor.gpu.Buffer
     pair_side: ichor.gpu.Buffer
@@ -566,6 +572,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Cell", "cells", s.cells)
     b.buffer("CellSum", "sums", s.sums)
     b.buffer("LampCell", "lamp_cells", s.lamp_cells)
+    b.buffer("LampWatch", "lamps_watched", s.lamps_watched)
+    b.buffer("LampChanges", "changes", s.changes)
     b.buffer("uint", "pairs", s.pairs)
     b.buffer("uint", "pair_first", s.pair_first)
     b.buffer("uint", "pair_side", s.pair_side)
@@ -859,6 +867,8 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         cells: ichor.gpu.Gpu.new_buffer(dev, CACHE_CELLS.to_u64() * CELL_BYTES, .Private)?
         sums: ichor.gpu.Gpu.new_buffer(dev, CACHE_CELLS.to_u64() * CELL_BYTES, .Private)?
         lamp_cells: ichor.gpu.Gpu.new_buffer(dev, LAMP_CELLS.to_u64() * LAMP_CELL_BYTES, .Private)?
+        lamps_watched: ichor.gpu.Gpu.new_buffer(dev, LAMPS_NEAR.to_u64() * LAMP_WATCH_BYTES, .Private)?
+        changes: ichor.gpu.Gpu.new_buffer(dev, LAMP_CHANGES_BYTES, .Private)?
         pairs: upload(dev, tables)?
         pair_first: upload(dev, first)?
         pair_side: upload(dev, PAIR_SIDES)?
@@ -1454,7 +1464,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         finds.push(Task { name: "find_roofs", push: [ROOF_PARTS, r.frame % ROOF_PARTS, 0, 0], over: .Threads { width: ROOF_SIDE, height: ROOF_SIDE / ROOF_PARTS } })
     }
     // The lamps run on beside the others when they start first.
-    let begins: Vec<Task> = [r.weigh_lamps(), task("see", width, height), task("cache_resolve", CACHE_CELLS, 1)]
+    let begins: Vec<Task> = [r.weigh_lamps(), task("see", width, height), task("cache_resolve", CACHE_CELLS, 1), task("watch_lamps", r.world.lamps_near, 1)]
     if r.world.vessels_due > 0 {
         begins.push(task("cast_light", VESSEL_RAYS * r.world.vessels_due, 1))
         lights.push(task("gather_caustics", r.world.vessels_due * VESSEL_TEXELS, 1))

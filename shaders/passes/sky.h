@@ -58,6 +58,7 @@ KERNEL(sky_map) {
 
 // Values that all pixels share: the sun as it arrives at the ground, the values that the clouds use, and empty lists.
 KERNEL_LINE(prepare) {
+    F.changes[0].count = 0u;
     F.lists[LIST_EXPLORE].count = F.lists[LIST_PANES].count = F.lists[LIST_PATHS].count = F.lists[LIST_LOOK].count = F.lists[LIST_LAMPS].count = F.lists[LIST_GLASS].count = F.lists[LIST_REST].count = F.lists[LIST_SHARE].count = 0u;
     float3 p = float3(0.0f, GROUND_RADIUS + 0.05f, 0.0f);
     F.state[0].sun = packed_float3(sun_transmittance(F, p, F.sun_direction) * F.sun_illuminance);

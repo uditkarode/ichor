@@ -173,6 +173,21 @@ float history_worth(FRAME, uint at, uint count) {
     return min(float(count), mix(MOST_PATHS, 1.0f, pow(copies, 0.3f)));
 }
 
+// How much of the light that a pixel had in the last frame is no longer right, from 0 to 1, since lamps changed: from what they
+// do to its surface, and from what the light cache found out about all light around it.
+float history_lost(FRAME, uint at, uint before, Pixel x) {
+    if (!lamps_changed(F) || x.t < 0.0f) return 0.0f;
+    float3 n = unpack_direction(x.n), v = normalize(F.camera_position - float3(x.p));
+    float white = max(luminance(pixel_white(F, x, v)), 0.01f);
+    Path q = F.paths_before[before];
+    if ((q.tag & PATH_LIGHT) != 0u && is_from_changed(F, float3(q.p))) return 1.0f;
+    float lost = share_changed_from(luminance(max(unpack_signed_light(q.color), float3(0.0f))) / white, light_changed(F, x.p, n, -1));
+    uint rng = random_seed(uint2(at, 0u), F.frame, 64u), cell = cache_find(F, cell_place(F, x.p, unpack_direction(x.ng), float3(random2(rng), random(rng))));
+    return cell == NO_HIT ? lost : max(lost, 1.0f - exp2(-abs(cell_fell(F.cells[cell]))));
+}
+// From here on the past of a pixel is not worth a look.
+#define ALL_LOST 0.9f
+
 // Whether a pixel gets new paths in this frame. Where the past is worth a lot, every other frame is enough. In between, a
 // pixel holds on to the light it had, together with the surface that this light was found for. That surface has to be where
 // it was, and not much darker than the one that the pixel shows now.
@@ -185,5 +200,6 @@ bool paths_are_due(FRAME, uint2 px, Pixel x, float2 motion) {
     uint j = pixel_index(F, uint2(p));
     Pixel y = F.surfaces_before[j];
     if ((pixel_flags(y) & PIXEL_HELD) != 0u || compatibility(x, y) < SAME_PLACE || history_worth(F, j, tag_count(F.paths_before[j].tag)) < MOST_PATHS * 0.4f) return true;
+    if (history_lost(F, pixel_index(F, px), j, x) > 0.05f) return true;
     return any(pixel_white(F, x, normalize(F.camera_position - float3(x.p))) > WHITER_MOST * pixel_white(F, y, normalize(F.camera_position - float3(y.p))));
 }

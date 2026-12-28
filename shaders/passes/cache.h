@@ -23,6 +23,8 @@ KERNEL(cache_trace) {
         }
     }
     int count = 0;
+    // What lamps that changed no longer bring to where a path is, and what is new there.
+    float2 changed = float2(0.0f);
     for (int k = 0; k <= CACHE_BOUNCES; k++) {
         Hit h;
         if (!trace_bounce(F, origin, dir, h)) { end = sky_radiance(F, dir); break; }
@@ -31,7 +33,8 @@ KERNEL(cache_trace) {
         // Lamps count where they shine on a surface, and here only for what they give back.
         if (k == CACHE_BOUNCES) {
             float3 all, sunless;
-            if (cache_light(F, s.p, s.ng, 1e6f, rng, all, sunless)) end = sent_back(F, s, dir, sunless, max(all - sunless, float3(0.0f)));
+            if (cache_light_changed(F, s.p, s.ng, 1e6f, rng, all, sunless, changed)) end = sent_back(F, s, dir, sunless, max(all - sunless, float3(0.0f)));
+            changed *= luminance(s.white);
             break;
         }
         origin = offset_origin(s.p, s.ng);
@@ -48,23 +51,24 @@ KERNEL(cache_trace) {
     }
     for (int k = count - 1; k >= 0; k--) {
         float3 sunless = lamps[k] + end;
-        cache_add(F, ps[k], ns[k], sunless + sun[k], sunless, rng);
+        changed = cache_add_changed(F, ps[k], ns[k], sunless + sun[k], sunless, changed, rng) * luminance(white[k]);
         end = white[k] * sunless + sunny[k];
     }
 }
 
-// Each cell has its turn every other frame, as long as the exposure does not jump.
+// Each cell has its turn every other frame, as long as the exposure does not jump and no lamp changed.
 KERNEL_LINE(cache_resolve) {
     uint at = px.x;
     // Sums of two frames only go together while the exposure stays about the same.
     float jump = F.state[0].exposure / max(F.state[0].exposure_before, 1e-9f);
-    if (F.relight == 0u && jump > 0.8f && jump < 1.25f && (at >= F.cache_size / 2u) != ((F.frame & 1u) != 0u)) return;
+    if (F.relight == 0u && !lamps_changed(F) && jump > 0.8f && jump < 1.25f && (at >= F.cache_size / 2u) != ((F.frame & 1u) != 0u)) return;
     Cell c = F.cells[at];
     if (c.key == 0u) return;
     CellSum s = F.sums[at];
     // What was gathered under another light is wrong now.
-    if (F.relight != 0u) { c.count = s.count = 0u; F.sums[at].r = F.sums[at].g = F.sums[at].b = F.sums[at].sr = F.sums[at].sg = F.sums[at].sb = F.sums[at].count = 0u; }
-    uint have = c.count & 0xffffu, age = c.count >> 16;
+    if (F.relight != 0u) { c.count = s.count = 0u; F.sums[at].r = F.sums[at].g = F.sums[at].b = F.sums[at].sr = F.sums[at].sg = F.sums[at].sb = F.sums[at].count = F.sums[at].changed = 0u; }
+    uint have = c.count & 0xffffu, age = (c.count >> 16) & 0xffu;
+    float fell = 0.75f * cell_fell(c);
     // What a cell holds is worth less when a cloud has moved across the sun since.
     if (F.state[0].fading > 0.01f && have > 4u) {
         uint rng = random_seed(uint2(at, 0u), F.frame, 22u);
@@ -75,15 +79,20 @@ KERNEL_LINE(cache_resolve) {
         if (age > 90u) c.key = have = age = 0u;
     } else {
         float k = 1.0f / (CELL_UNIT * float(s.count) * max(F.state[0].exposure_before, 1e-9f));
+        float now = saturate(float(s.changed) / (255.0f * float(s.count)));
         have = min(have + s.count, F.cache_memory);
-        float w = max(float(s.count) / float(have), 0.0f);
+        float w = max(float(s.count) / float(have), now);
+        // The new light counts for more, and the cell is as if it had fewer samples.
+        have = clamp(uint(float(s.count) / w + 0.5f), min(have, 4u), have);
+        float before = luminance(float3(c.light));
         c.light = mix(float3(c.light), float3(float(s.r), float(s.g), float(s.b)) * k, min(w, 1.0f));
         c.sunless = mix(float3(c.sunless), float3(float(s.sr), float(s.sg), float(s.sb)) * k, min(w, 1.0f));
+        if (now > 0.02f) fell += log2((before + 1e-9f) / (luminance(float3(c.light)) + 1e-9f));
         age = 0u;
-        s.r = s.g = s.b = s.sr = s.sg = s.sb = s.count = 0u;
+        s.r = s.g = s.b = s.sr = s.sg = s.sb = s.count = s.changed = 0u;
         F.sums[at] = s;
     }
-    c.count = have | (age << 16);
+    c.count = have | (age << 16) | pack_fell(fell);
     F.cells[at] = c;
 }
 

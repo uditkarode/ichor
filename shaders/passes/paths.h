@@ -240,7 +240,7 @@ KERNEL(pick_before) {
         if (random(rng) * sum < w) from = j;
         if (i == 0 && w > 16.0f * SAME_PLACE * 0.99f) break;
     }
-    if (from == PAST_PIXEL) return;
+    if (from == PAST_PIXEL || history_lost(F, at, from, x) > ALL_LOST) return;
 
     // Both ways are known to be open where the pixel shows the same place as before. One pixel in eight looks again, since
     // things move.
@@ -303,7 +303,7 @@ KERNEL(reuse_before) {
     float3 yx = path_shift(F, x, v, m, q, ly, (past & PAST_OPEN_HERE) != 0u && may_connect(y, vy, q.flags, ly.pdf, ly.g, bend), bend, jyx);
     float3 xy = path_shift(F, y, vy, my, r, lx, (past & PAST_OPEN_THERE) != 0u && may_connect(x, v, r.flags, lx.pdf, lx.g, bend), bend, jxy);
 
-    float mx = float(path_count(r)), mq = history_worth(F, from, path_count(q));
+    float mx = float(path_count(r)), mq = history_worth(F, from, path_count(q)) * (1.0f - history_lost(F, at, from, x));
     float a = luminance(xx), b = luminance(xy) * jxy, c = luminance(yy), d = luminance(yx) * jyx;
     float share_x = a > 0.0f ? mx * a / (mx * a + mq * b) : 0.0f, share_y = c > 0.0f ? mq * c / (mq * c + mx * d) : 0.0f;
 
