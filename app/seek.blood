@@ -32,9 +32,18 @@ fn Session.pick(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.
     }
     let f = s.r.pick((x + 0.5) * scale, (y + 0.5) * scale)?
     let names = s.r.world.names
-    if f.pane is .Some(p) { j.field_str("through_glass", names.materials[names.material[p].to_u64()]) }
+    if f.pane is .Some(p) { j.field_str("through_glass", if p < names.material.len() { names.materials[names.material[p].to_u64()] } else { "glass" }) }
     if f.distance < 0.0 {
         j.field_str("what", "sky")
+        return
+    }
+    if s.r.world.copy_at(f.instance) is .Some(c) {
+        j.field_str("what", "copy")
+        j.field_str("model", c.1)
+        j.field_u64("number", c.2)
+        j.field_u64("shown_by", c.0)
+        put_place(mut j, f.at)
+        j.field_f64("distance", round_to(f.distance.to_f64(), 1000.0))
         return
     }
     let object = names.object[f.instance].to_u64()
@@ -118,7 +127,7 @@ fn Session.find(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.
     let row = ichor.render.FOUND_ACROSS.to_u64()
     let owner: Vec<u64> = std.Vec.filled(points.len(), found.len())
     for i in 0..points.len() {
-        if points[i].distance < 0.0 || !hits[points[i].instance] { continue }
+        if points[i].distance < 0.0 || points[i].instance >= hits.len() || !hits[points[i].instance] { continue }
         let .Some(k) = slot[s.r.world.names.object[points[i].instance].to_u64()] else { continue }
         owner[i] = k
         found[k].points += 1

@@ -81,6 +81,34 @@ test "a saved state goes on as if nothing had happened" {
     }
 }
 
+test "copies go when the rule that showed them in each tick is gone" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = moths([])?
+        let a = live(folders)?
+        defer a.game.close()
+        let _ = a.ask("engine_begin", "{\"seed\":7}")?
+        a.ticks(5)?
+        let saved = a.ask("engine_save", "")?
+
+        // One shows them once, at the start, and the other does not show any.
+        let once = moths([("kinds/lamp.ts", "around: up(self.at, 2.2) }) }", "around: up(self.at, 2.2) }); self.show(moths.step(self.swarm, { dt: 0.01, bulb: self.at, scare: self.at }).copies, { model: \"moth\" }) }"), ("kinds/lamp.ts", "self.show(out.copies, { model: \"moth\" })", "void out")])?
+        let b = live(once)?
+        defer b.game.close()
+        let _ = b.ask("engine_begin", "{\"seed\":1,\"keep\":$saved}")?
+        assert b.set.stage.news.copies[0].list.len() == 2400
+        b.ticks(1)?
+        assert b.set.stage.news.copies[0].list.len() == 0
+
+        let _ = b.ask("engine_begin", "{\"seed\":1}")?
+        b.ticks(5)?
+        let still = b.ask("engine_save", "")?
+        let _ = b.ask("engine_begin", "{\"seed\":1,\"keep\":$still}")?
+        b.ticks(5)?
+        assert b.set.stage.news.copies[0].list.len() == 2400
+        for f in [folders, once] { std.sys.Fs.remove_tree(f.game)? }
+    }
+}
+
 test "a state whose struct changed is made again, and the answer says so" {
     provide { std.sys.Host, ichor.script.Js } {
         let folders = moths([])?

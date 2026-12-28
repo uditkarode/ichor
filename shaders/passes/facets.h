@@ -69,6 +69,6 @@ KERNEL_LINE(build_facets) {
     f.normal = pack_direction(area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f));
     f.diffuse = pack_color(diffuse, float(m.flags & 0xffu) / 255.0f);
     f.f0 = pack_color(f0, rough);
-    f.light = i.first_light == NO_LIGHT ? NO_LIGHT : i.first_light + px.x;
+    f.light = i.first_light >= UNLISTED ? NO_LIGHT : i.first_light + px.x;
     F.facets[push.b + px.x] = f;
 }

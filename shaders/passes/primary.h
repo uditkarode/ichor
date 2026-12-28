@@ -188,7 +188,7 @@ KERNEL_HOLES(primary) {
         float below = luminance(diffuse);
         roughness = F.denoiser == DENOISER_DLSS ? rough : max(rough, 0.35f * smoothstep(0.2f, 0.45f, below / (below + 2.0f * luminance(specular) + 1e-4f)));
         depth = F.near / max(t * dot(r.dir, F.camera_forward), F.near);
-        if (s.light != NO_LIGHT) {
+        if (s.light != NO_LIGHT || max3(s.emissive) > 0.0f) {
             // What a sign or a lamp gives off counts as its color, which keeps letters and patterns sharp. `0.18` is the middle gray
             // that the exposure aims for.
             diffuse += s.emissive * (F.state[0].exposure / 0.18f);
@@ -329,7 +329,7 @@ KERNEL_LINE_HOLES(reflect_panes) {
     if (aims) {
         Gloss g = gloss_of(F, at, w, rough);
         uint met = sky ? NO_LIGHT : F.instances[h.instance].first_light;
-        if (met != NO_LIGHT) met += h.primitive;
+        met = met >= UNLISTED ? NO_LIGHT : met + h.primitive;
         LampLight l = aim_at_lamp(F, g, met, dir, h.t, rng);
         by_chance = l.by_chance;
         lamps = l.light * float3(w.weight);

@@ -63,6 +63,7 @@ fn World.free(w: World, dev: ichor.gpu.Device, next: Kept) needs { ichor.gpu.Gpu
         ichor.gpu.Gpu.free_buffer(dev, b)
     }
     ichor.gpu.Gpu.free_accel(dev, w.accel)
+    w.copies.free(dev)
     for l in w.levels { for a in l.meshes { ichor.gpu.Gpu.free_accel(dev, a) } }
     for l in w.leafy { ichor.gpu.Gpu.free_accel(dev, l.mesh) }
     ichor.gpu.Gpu.free_texture(dev, w.edges_texture)

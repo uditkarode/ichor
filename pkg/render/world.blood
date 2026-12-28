@@ -90,6 +90,9 @@ pub struct World {
     vessel_words: ichor.gpu.Buffer
     edges_texture: ichor.gpu.Texture
     kept: Kept
+    /// The structures that `accel` is over.
+    structures: Vec<ichor.gpu.Accel>
+    copies: Copies
     /// Where one of the structures that bend is built anew.
     room: ichor.gpu.Buffer
 }
@@ -187,6 +190,7 @@ priv const MASK_SELF_SHIFT: u32 = 5
 /// One more than the frames that the graphics card can still work on while the next one is written down.
 priv const FRAMES_ON_THEIR_WAY: u64 = 3
 priv const NO_LIGHT: u32 = 0xffff_ffff
+priv const UNLISTED: u32 = 0xffff_fffe
 
 priv fn upload(dev: ichor.gpu.Device, words: [u32]) -> ichor.gpu.Buffer needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } { ichor.gpu.Gpu.new_filled_buffer(dev, words)? }
 
@@ -496,11 +500,19 @@ pub fn World.start_over(mut w: World) {
         w.figures[i].stale = true
         w.figures[i].level = w.figures[i].levels.0
     }
+    for i in 0..w.copies.flocks.len() {
+        w.copies.flocks[i].had = 0
+        w.copies.flocks[i].fresh = true
+    }
 }
 
 /// Hands the movers' places to the graphics card, as the first thing that a frame does. Frames that are on their way at
 /// the same time need different values of `turn`, which goes from 0 to `FRAMES_ON_THEIR_WAY`.
 pub fn World.settle(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, turn: u64) needs { ichor.gpu.Gpu } {
+    if w.copies.pending.len() > 0 {
+        ichor.gpu.Gpu.copy_buffers(cmd, dev, w.copies.pending)
+        w.copies.pending = []
+    }
     let n = w.movers.len()
     if n == 0 { return }
     let words: Vec<u32> = Vec.with_capacity(n * TRANSFORM_WORDS)
@@ -759,6 +771,22 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         figures.push(Bender { levels: (first_level, levels.len()), first_bone: f.first_bone, pivots: [m.inverse().translation for m in s.rigs[r].skeleton.inverse_bind], bones: [], was: [], to_world: math.Transform.IDENTITY, stood: math.Transform.IDENTITY, shown: false, level: first_level })
     }
 
+    // Models that there can be copies of have their parts after all instances, once for all copies.
+    let molds: Vec<Mold> = []
+    let mold_parts: Vec<(u32, math.Transform)> = []
+    for m in s.copied {
+        let first = mold_parts.len()
+        let structures: Vec<(u32, u32, u32)> = []
+        for k in KINDS {
+            let from_ = mold_parts.len()
+            for p in m.pieces { if kind_of(s, s.meshes[p.0.to_u64()]) == k { mold_parts.push(p) } }
+            if mold_parts.len() == from_ { continue }
+            structures.push(((from_ - first).to_u32(), k.mask(), parts.len().to_u32()))
+            parts.push((mold_parts.len() - from_).to_u32())
+        }
+        molds.push(Mold { name: m.name.clone(), first: (order.len() + first).to_u32(), parts: (mold_parts.len() - first).to_u32(), structures })
+    }
+
     let instances: Vec<u32> = Vec.with_capacity(order.len() * INSTANCE_WORDS)
     let transforms: Vec<u32> = Vec.with_capacity(order.len() * 12)
     let refs: Vec<u32> = []
@@ -783,15 +811,23 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         }
         if n < first_mover { first_loose_light = (refs.len() / 2).to_u32() }
     }
+    for p in mold_parts {
+        let mesh = s.meshes[p.0.to_u64()]
+        push_transform(mut transforms, p.1)
+        push_transform(mut instances, p.1)
+        for x in [mesh.first_index, mesh.first_vertex, mesh.material, if s.materials[mesh.material.to_u64()].glows() { UNLISTED } else { NO_LIGHT }] { instances.push(x) }
+    }
 
     let places: Vec<u32> = std.Vec.filled(s.instances.len(), 0u32)
     for n in 0..order.len() { places[order[n]] = n.to_u32() }
     let facet_counts: Vec<u32> = Vec.with_capacity(order.len())
     let first_facet: Vec<u32> = Vec.with_capacity(order.len())
     let facet_total: u32 = 0
-    for n in order {
+    let with_facets: Vec<u32> = [s.instances[n].mesh for n in order]
+    for p in mold_parts { with_facets.push(p.0) }
+    for m in with_facets {
         // No light bounces off strands.
-        let mesh = s.meshes[s.instances[n].mesh.to_u64()]
+        let mesh = s.meshes[m.to_u64()]
         let triangles = if kind_of(s, mesh) == .Strands { 0 } else { mesh.triangles }
         first_facet.push(facet_total)
         facet_counts.push(triangles)
@@ -824,6 +860,20 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         }
         numbers.push(number)
     }
+    for m in 0..molds.len() {
+        for (part, _, _) in molds[m].structures {
+            let first = (molds[m].first + part).to_u64()
+            let number: u64 = 0
+            let n = first
+            while n < first + parts[numbers.len()].to_u64() {
+                let mesh = mold_parts[n - order.len()].0
+                number = number_of(number ^ mesh_number(s, mesh, holes), transforms[n * 12..n * 12 + 12])
+                geometries.push(ichor.gpu.TriangleGeometry { transforms: transform_buffer, transform: n.to_u32(), ..own_geometry(s, mesh, positions, indices, holes) })
+                n += 1
+            }
+            numbers.push(number)
+        }
+    }
     let meshes = structures_of(dev, geometries, parts, numbers, had, mut kept)?
     let soft_geometries: Vec<ichor.gpu.TriangleGeometry> = []
     for list in soft_parts { for m in list { soft_geometries.push(own_geometry(s, m, positions, indices, holes)) } }
@@ -848,7 +898,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         let m = movers[group_movers[g]]
         push_placement(mut placements, m.now, m.mask, mover_part[g].index + (if mover_part[g].soft { parts.len().to_u32() } else { 0 }))
     }
-    let mover_instances: Vec<u32> = [instances[i] for i in first_mover * INSTANCE_WORDS..instances.len()]
+    let mover_instances: Vec<u32> = [instances[i] for i in first_mover * INSTANCE_WORDS..order.len() * INSTANCE_WORDS]
     let mover_placements: Vec<u32> = [placements[i] for i in first_group * PLACEMENT_WORDS..placements.len()]
     let bone_words = std.num.max(s.bones.to_u64(), 1) * ichor.scene.BONE_WORDS * 2
     let light_count = (refs.len() / 2).to_u32()
@@ -874,6 +924,8 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         placements: placed
         groups: upload(dev, groups)?
         accel: ichor.gpu.Gpu.new_scene_accel(dev, meshes, placed, groups.len().to_u32())?
+        structures: meshes
+        copies: Copies { molds, first: (order.len() + mold_parts.len()).to_u32(), fixed: groups.len().to_u32(), structures: groups.len().to_u32() }
         instance_count: s.instances.len().to_u32()
         triangles: s.triangle_count()
         light_count

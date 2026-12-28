@@ -439,7 +439,7 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         Mtl.end(e)
     }
 
-    fn new_scene_accel(dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], instances: ichor.gpu.Buffer, count: u32) -> ichor.gpu.Accel fails { ichor.gpu.GpuError } {
+    fn new_scene_accel(dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], instances: ichor.gpu.Buffer, most: u32) -> ichor.gpu.Accel fails { ichor.gpu.GpuError } {
         let pool = Mtl.pool_push()
         defer Mtl.pool_pop(pool)
         let list = Mtl.new(Mtl.c_array())
@@ -447,7 +447,7 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         let d = Mtl.retain(Mtl.descriptor(Mtl.c_scene_desc()))
         Mtl.set_instanced(d, list)
         Mtl.set_instance_buffer(d, obj(instances.raw))
-        Mtl.set_instance_count(d, count.to_u64())
+        Mtl.set_instance_count(d, most.to_u64())
         Mtl.set_usage(d, ACCEL_REFIT | ACCEL_FAST_INTERSECTION)
         Mtl.release(list)
         let s = Mtl.accel_sizes(obj(dev.raw), d)
@@ -457,8 +457,9 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         ichor.gpu.Accel { raw: a.raw, handle: Mtl.handle(a), scratch: scratch.raw, descriptor: d.raw }
     }
 
-    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel, fit: bool, timer: u64) {
+    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel, count: u32, fit: bool, timer: u64) {
         let e = timed_accel_encoder(cmd, dev, timer)
+        Mtl.set_instance_count(obj(scene.descriptor), count.to_u64())
         Mtl.wait_fence(e, obj(dev.fence))
         if fit { Mtl.accel_refit(e, obj(scene.raw), obj(scene.descriptor), obj(scene.raw), obj(scene.scratch), 0) } else { Mtl.accel_build(e, obj(scene.raw), obj(scene.descriptor), obj(scene.scratch), 0) }
         Mtl.update_fence(e, obj(dev.fence))

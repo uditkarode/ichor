@@ -519,6 +519,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             j.field_u64("traced_width", s.r.input_width.to_u64())
             j.field_u64("traced_height", s.r.input_height.to_u64())
             j.field_u64("triangles", s.r.world.triangles)
+            j.field_u64("copies", s.r.world.copy_count())
             j.field_u64("lamps", s.r.world.light_count.to_u64())
             j.field_u64("made_up", s.r.made_up().to_u64())
             if s.r.paint_trouble() is .Some(why) { j.field_str("dlss5_stopped", why) }

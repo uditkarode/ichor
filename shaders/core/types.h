@@ -12,13 +12,16 @@ struct Instance {
     uint first_index;
     uint first_vertex;
     uint material;
-    // The first of this instance's lights, or NO_LIGHT.
+    // The first of this instance's lights, NO_LIGHT, or UNLISTED for one that glows but gives no light to others.
     uint first_light;
 };
 
 
 // Where an instance was in the last frame.
 struct Placement { packed_float3 x, y, z, at; };
+
+// An instance as `ichor.gpu.Gpu.new_scene_accel` takes it.
+struct Placed { Placement place; uint options, mask, offset, structure; };
 
 // What a vertex of a figure is made from: a vertex of its rig, and up to four bones with their weights, a byte each.
 struct Bent { uint from_, joints, weights, first_bone; };
@@ -125,6 +128,7 @@ struct LampCell {
 
 #define NO_TEXTURE 0xffffffffu
 #define NO_LIGHT 0xffffffffu
+#define UNLISTED 0xfffffffeu
 #define NO_HIT 0xffffffffu
 
 #define MATERIAL_CUTOUT 1u

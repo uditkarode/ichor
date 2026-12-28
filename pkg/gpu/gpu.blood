@@ -256,11 +256,11 @@ pub service Gpu {
     /// faster. `timer` is that of a pass, as in `begin_pass`.
     fn bend_meshes(cmd: Cmd, dev: Device, meshes: [Accel], fresh: u64, room: Buffer, timer: u64)
     /// A structure over instances. `instances` holds 16 words for each: the x, y and z axes
-    /// and the translation, then options, the mask that rays test, an offset and the index of the mesh.
-    fn new_scene_accel(dev: Device, meshes: [Accel], instances: Buffer, count: u32) -> Accel fails { GpuError }
-    /// Builds the structure for where its instances are now. With `fit` it may keep the order of the last build, which is
-    /// quicker, and as good as long as they have moved little and none came or went.
-    fn build_scene(cmd: Cmd, dev: Device, scene: Accel, fit: bool, timer: u64)
+    /// and the translation, then options, the mask that rays test, an offset and the index of the mesh. It has room for `most`.
+    fn new_scene_accel(dev: Device, meshes: [Accel], instances: Buffer, most: u32) -> Accel fails { GpuError }
+    /// Builds the structure for where its first `count` instances are now. With `fit` it may keep the order of the last build,
+    /// which is quicker, and as good as long as they have moved little and none came or went.
+    fn build_scene(cmd: Cmd, dev: Device, scene: Accel, count: u32, fit: bool, timer: u64)
     fn free_accel(dev: Device, a: Accel)
 
     /// A command is open from here until `commit`, and only one can be open at a time.

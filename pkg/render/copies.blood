@@ -1,0 +1,201 @@
+/// Copies of models, thousands of them, whose places can change in each frame. The graphics card puts them into the scene out of
+/// eight numbers for each: see `shaders/passes/copies.h`.
+namespace ichor.render
+
+/// A model that there can be copies of. `first` is where its parts are in `World.instances`, which no ray meets there. For each
+/// of its structures, `structures` has the first part in it, the mask and its number among those of the world.
+priv struct Mold { name: str, first: u32, parts: u32, structures: Vec<(u32, u32, u32)> }
+
+/// The copies of a model that one thing shows.
+priv struct Flock {
+    thing: u64
+    mold: u64
+    /// `FLOCK_WORDS` for the shader, and `COPY_WORDS` for each copy.
+    words: Vec<u32> = []
+    count: u32 = 0
+    /// How many there were in the last frame.
+    had: u32 = 0
+    /// Where they are in `World.instances`, and for how many copies there is room.
+    first: u32 = 0
+    room: u32 = 0
+    /// Where its structures began in the last frame.
+    structure: u32 = 0
+    /// Whether they are others than in the last frame, and whether they were then.
+    fresh: bool = false
+    moved: bool = false
+}
+
+/// All copies of a world.
+struct Copies {
+    priv molds: Vec<Mold> = []
+    priv flocks: Vec<Flock> = []
+    /// Where they begin in `World.instances`.
+    priv first: u32 = 0
+    /// Structures of the scene without copies, and with them.
+    priv fixed: u32 = 0
+    structures: u32 = 0
+    /// Whether some of them move in this frame, and whether as many are there as in the last one.
+    move_now: bool = false
+    same: bool = true
+    /// The words of the flocks for each frame on its way.
+    words: ichor.gpu.Buffer = ichor.gpu.Buffer {}
+    /// What a larger world still has to get from the one before it.
+    priv pending: Vec<ichor.gpu.BufferCopy> = []
+    /// What was too small. Frames on their way may read it.
+    priv outgrown: Vec<ichor.gpu.Buffer> = []
+    priv outgrown_accels: Vec<ichor.gpu.Accel> = []
+}
+
+priv const FLOCK_WORDS: u64 = 32
+priv const COPY_WORDS: u64 = 8
+/// Copies that a flock has room for at first.
+priv const FEWEST: u32 = 256
+/// The word of a copy that holds its size.
+priv const SIZE_WORD: u64 = 7
+
+/// The numbers of copies as words. One with a number that is none gets the size zero, which is not shown.
+priv fn copy_words(list: [f32]) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(FLOCK_WORDS + list.len())
+    for _ in 0..FLOCK_WORDS { out.push(0) }
+    for i in 0..list.len() / COPY_WORDS {
+        let whole = true
+        for k in 0..COPY_WORDS {
+            let x = list[i * COPY_WORDS + k]
+            if !(x.abs() < 1.0e9) { whole = false }
+            out.push(x.to_bits())
+        }
+        if !whole { for k in 0..COPY_WORDS { out[FLOCK_WORDS + i * COPY_WORDS + k] = 0 } }
+    }
+    out
+}
+
+/// Shows copies of a model for a thing from the next frame on, in place of those that it showed of this model. `list` has the
+/// place x y z, the turn as a quaternion x y z w and the size for each. The model has to be in `ichor.scene.Scene.copied`.
+pub fn World.show_copies(mut w: World, thing: u64, model: str, list: [f32]) {
+    let mold: u64 = 0
+    while mold < w.copies.molds.len() && w.copies.molds[mold].name != model { mold += 1 }
+    if mold == w.copies.molds.len() { return }
+    let n: u64 = 0
+    while n < w.copies.flocks.len() && (w.copies.flocks[n].thing != thing || w.copies.flocks[n].mold != mold) { n += 1 }
+    if n == w.copies.flocks.len() {
+        if list.len() == 0 { return }
+        w.copies.flocks.push(Flock { thing, mold })
+    }
+    w.copies.flocks[n].words = copy_words(list)
+    w.copies.flocks[n].count = (list.len() / COPY_WORDS).to_u32()
+    w.copies.flocks[n].fresh = true
+}
+
+/// How many copies there are of all models.
+pub fn World.copy_count(w: World) -> u64 {
+    let n: u64 = 0
+    for f in w.copies.flocks { n += f.count.to_u64() }
+    n
+}
+
+/// The thing that shows the copy that an instance belongs to, its model, and which of its copies it is.
+pub fn World.copy_at(w: World, instance: u64) -> Option<(u64, str, u64)> {
+    for f in w.copies.flocks {
+        let parts = w.copies.molds[f.mold].parts.to_u64()
+        if instance < f.first.to_u64() || instance >= f.first.to_u64() + f.count.to_u64() * parts { continue }
+        return .Some((f.thing, w.copies.molds[f.mold].name.clone(), (instance - f.first.to_u64()) / parts))
+    }
+    .None
+}
+
+priv fn room_for(count: u32) -> u32 {
+    let n = FEWEST
+    while n < count { n *= 2 }
+    n
+}
+
+/// Makes room for copies that there is none for yet, before a frame is written down.
+fn World.make_room(mut w: World, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if !w.copies.flocks.any(|f| f.count > f.room) { return }
+    w.copies.flocks.retain({ f => f.count > 0 })
+    let instances = w.copies.first
+    let structures = w.copies.fixed
+    let words: u64 = 0
+    let first = instances.to_u64() * INSTANCE_WORDS * 4
+    let pending: Vec<(u64, u64, u64)> = [(0, 0, first)]
+    for i in 0..w.copies.flocks.len() {
+        let mold = w.copies.flocks[i].mold
+        let parts = w.copies.molds[mold].parts
+        if w.copies.flocks[i].had > 0 {
+            pending.push((w.copies.flocks[i].first.to_u64() * INSTANCE_WORDS * 4, instances.to_u64() * INSTANCE_WORDS * 4, (w.copies.flocks[i].had * parts).to_u64() * INSTANCE_WORDS * 4))
+        }
+        w.copies.flocks[i].first = instances
+        w.copies.flocks[i].room = std.num.max(room_for(w.copies.flocks[i].count), w.copies.flocks[i].room)
+        w.copies.flocks[i].fresh = true
+        instances += w.copies.flocks[i].room * parts
+        structures += w.copies.flocks[i].room * w.copies.molds[mold].structures.len().to_u32()
+        words += FLOCK_WORDS + w.copies.flocks[i].room.to_u64() * COPY_WORDS
+    }
+    for b in [w.instances, w.first_facet, w.before, w.groups, w.placements, w.copies.words] { w.copies.outgrown.push(b) }
+    w.copies.outgrown_accels.push(w.accel)
+    let new = ichor.gpu.Gpu.new_buffer(dev, instances.to_u64() * INSTANCE_WORDS * 4, .Private)?
+    for (from_at, to_at, size) in pending { w.copies.pending.push(ichor.gpu.BufferCopy { from_: w.instances, from_at, to: new, to_at, size }) }
+    w.instances = new
+    let facets = ichor.gpu.Gpu.new_buffer(dev, instances.to_u64() * 4, .Private)?
+    w.copies.pending.push(ichor.gpu.BufferCopy { from_: w.first_facet, from_at: 0, to: facets, to_at: 0, size: w.copies.first.to_u64() * 4 })
+    w.first_facet = facets
+    w.before = ichor.gpu.Gpu.new_buffer(dev, (instances - w.first_mover).to_u64() * TRANSFORM_WORDS * 4, .Private)?
+    let groups = ichor.gpu.Gpu.new_buffer(dev, structures.to_u64() * 4, .Private)?
+    w.copies.pending.push(ichor.gpu.BufferCopy { from_: w.groups, from_at: 0, to: groups, to_at: 0, size: w.copies.fixed.to_u64() * 4 })
+    w.groups = groups
+    let placements = ichor.gpu.Gpu.new_buffer(dev, structures.to_u64() * PLACEMENT_WORDS * 4, .Private)?
+    w.copies.pending.push(ichor.gpu.BufferCopy { from_: w.placements, from_at: 0, to: placements, to_at: 0, size: w.copies.fixed.to_u64() * PLACEMENT_WORDS * 4 })
+    w.placements = placements
+    w.copies.words = ichor.gpu.Gpu.new_buffer(dev, words * 4 * FRAMES_ON_THEIR_WAY, .Shared)?
+    w.accel = ichor.gpu.Gpu.new_scene_accel(dev, w.structures, placements, structures)?
+}
+
+/// Writes down the copies for frame `turn` of those on their way, and returns where the words of each flock begin that has to be
+/// put into the scene, and its copies.
+fn World.settle_copies(mut w: World, turn: u64) -> Vec<(u32, u32)> needs { ichor.gpu.Gpu } {
+    let out: Vec<(u32, u32)> = []
+    let at = turn * w.copies.words.size / 4 / FRAMES_ON_THEIR_WAY
+    let structure = w.copies.fixed
+    w.copies.move_now = false
+    for i in 0..w.copies.flocks.len() {
+        let mold = w.copies.flocks[i].mold
+        let count = w.copies.flocks[i].count
+        let had = w.copies.flocks[i].had
+        // Those that rest have to be written down once more, for where they were in the last frame.
+        let due = w.copies.flocks[i].fresh || w.copies.flocks[i].moved || w.copies.flocks[i].structure != structure
+        if due && count > 0 {
+            let m = w.copies.molds[mold]
+            let head: Vec<u32> = [w.copies.flocks[i].first, m.parts, m.first, m.structures.len().to_u32(), structure, had, 0, 0]
+            for s in m.structures { for x in [s.0, s.1, s.2, 0] { head.push(x) } }
+            for k in 0..head.len() { w.copies.flocks[i].words[k] = head[k] }
+            ichor.gpu.Gpu.write(w.copies.words, at * 4, w.copies.flocks[i].words)
+            out.push((at.to_u32(), count))
+            at += w.copies.flocks[i].words.len()
+        }
+        w.copies.move_now = w.copies.move_now || due
+        w.copies.flocks[i].moved = w.copies.flocks[i].fresh
+        w.copies.flocks[i].fresh = false
+        w.copies.flocks[i].had = count
+        w.copies.flocks[i].structure = structure
+        structure += count * w.copies.molds[mold].structures.len().to_u32()
+    }
+    w.copies.same = structure == w.copies.structures
+    w.copies.structures = structure
+    out
+}
+
+fn Copies.free(c: Copies, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } {
+    ichor.gpu.Gpu.free_buffer(dev, c.words)
+    for b in c.outgrown { ichor.gpu.Gpu.free_buffer(dev, b) }
+    for a in c.outgrown_accels { ichor.gpu.Gpu.free_accel(dev, a) }
+}
+
+test "copies without a place are not shown" {
+    let w = copy_words([1.0f32, 2.0, 3.0, 0.0, 0.0, 0.0, 1.0, 0.5, 1.0, 0.0 / 0.0, 3.0, 0.0, 0.0, 0.0, 1.0, 2.0])
+    assert w.len() == FLOCK_WORDS + 16 && f32.from_bits(w[FLOCK_WORDS + SIZE_WORD]) == 0.5
+    assert w[FLOCK_WORDS + COPY_WORDS + SIZE_WORD] == 0
+}
+
+test "room grows in steps" {
+    assert room_for(1) == FEWEST && room_for(FEWEST) == FEWEST && room_for(20000) == 32768
+}

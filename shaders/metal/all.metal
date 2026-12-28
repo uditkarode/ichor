@@ -31,6 +31,7 @@
 #include "passes/lights.h"
 #include "passes/facets.h"
 #include "passes/figures.h"
+#include "passes/copies.h"
 #include "passes/wind.h"
 #include "passes/reference.h"
 #include "passes/primary.h"

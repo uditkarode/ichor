@@ -166,6 +166,11 @@ const calls: Record<string, (text: string) => unknown> = {
     }
     const all = new Set(things.flatMap(t => t.forms))
     for (const m of all) models.add(m)
+    // What rules show copies of.
+    for (const f of [...[...files.kinds.keys(), ...files.characters.keys()].map(k => `kinds/${k}.js`), `places/${name}.js`]) {
+      const text = host.file(f)
+      if (/\.show\(/.test(text)) for (const m of modelsIn(text)) models.add(m)
+    }
     const { view, figure } = files.game.player ?? {}
     const made = (m: string): ModelMade => (m.startsWith("box of ") ? boxMade(files, m) : modelMade(files.models.get(m), m, library.models[m]!))
     const lit = [...models].filter(m => !m.endsWith(unlit("")))
@@ -424,16 +429,19 @@ const takeProblems = (w: World): (Told & { rule: string; count: number })[] => {
   return out
 }
 
+const isModel = (name: string): boolean => game().files.models.has(name) || name in game().library.models
+/** The models that a file names. A name that is put together from parts can be that of any model of the game. */
+function modelsIn(text: string): string[] {
+  if (/\bmodel\s*:[^,\n]*(`|\+)/.test(text)) return [...game().files.models.keys()]
+  return [...text.matchAll(/["'](\w+)["']/g)].map(m => m[1]!).filter(isModel)
+}
+
 /** The models that a thing can have, its own first: those that the file of its kind and its state name, and the same without light when a pose can switch it off. */
 function formsOf(kind: string, own: string, state: Record<string, Data> = {}): string[] {
-  const { files, library } = game()
-  const def = files.kinds.get(kind)!
+  const def = game().files.kinds.get(kind)!
   if (!def.pose) return [own]
   const text = host.file(`kinds/${kind}.js`)
-  // A name that is put together from parts can be that of any model of the game.
-  const mixed = /\bmodel\s*:[^,\n]*(`|\+)/.test(text)
-  const named = mixed ? [...files.models.keys()] : [...[...text.matchAll(/["'](\w+)["']/g)].map(m => m[1]!), ...Object.values(state).filter(v => typeof v === "string")].filter(m => files.models.has(m) || m in library.models)
-  const all = [...new Set([own, ...named])]
+  const all = [...new Set([own, ...modelsIn(text), ...Object.values(state).filter(v => typeof v === "string" && isModel(v)) as string[]])]
   return /\blit\b/.test(text) ? all.flatMap(m => [m, unlit(m)]) : all
 }
 
@@ -463,7 +471,11 @@ function begin(seed: number, keep: WorldState | null): World {
     w.resettle()
     s.things.forEach((t, i) => {
       if (t.holder) host.hold(i, t.holder === "player" ? 1 : 2 + s.people.findIndex(p => p.name === t.holder))
-      for (const [model, copies] of Object.entries(t.copies)) host.copies(i, model, copies.bytes)
+      for (const [model, copies] of Object.entries(t.copies)) {
+        host.copies(i, model, copies.bytes)
+        const [last, before] = t.showed[model]!
+        if (last === s.tick && before === last - 1) w.flowing.push({ thing: t, model })
+      }
     })
   }
   return w
@@ -484,7 +496,7 @@ function fresh(seed: number): WorldState {
     place: laid!.name, time: 0, tick: 0, dt: 1 / 60, dice: seed | 0, stage: "play", ending: "", shared: { ...copy(files.game.state), ...copy(arrival?.shared) },
     things: f.things.map(t => ({
       name: t.name, kind: t.kind, state: { ...copy(files.kinds.get(t.kind)!.state), ...copy(brought.get(t.name)?.state ?? def.things[t.name]!.where["state"]) }, home: { at: [...t.at], turn: [...t.turn] },
-      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: brought.has(t.name) ? "player" : null, model: t.model, lit: true, copies: {},
+      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: brought.has(t.name) ? "player" : null, model: t.model, lit: true, copies: {}, showed: {},
     })),
     people: f.people.map(p => {
       const where = def.things[p.name]!.where
@@ -518,7 +530,7 @@ function carryOver(from: WorldState, to: WorldState): void {
     const was = from.things.find(x => x.name === t.name && x.kind === t.kind)
     if (!was) return
     keepState(was.state, t.state)
-    Object.assign(t, { holder: was.holder, gone: was.gone, copies: was.copies })
+    Object.assign(t, { holder: was.holder, gone: was.gone, copies: was.copies, showed: was.showed })
     if (same(was.home, t.home) || same(was.pose.now, t.pose.now)) t.pose = was.pose
     if (t.holder || t.gone) host.body(i, 0)
   })

@@ -54,8 +54,8 @@ priv const CACHED: u32 = 8
 }
 
 /// `made` counts pipelines that may not be in the file of the cache yet, which has `kept` bytes, and `sent` the orders of the engine.
-/// `brush` is the `Brush` that is open.
-@repr(C) @derive(Copy) priv struct Moving { next_texture: u32 = 1, uploading: u32 = 0, staged: u64 = 0, trouble: i32 = 0, made: u32 = 0, spares: u32 = 0, kept: u64 = 0, sent: u64 = 0, brush: u64 = 0 }
+/// `brush` is the `Brush` that is open, and `placer` the pipeline of `PLACE_INSTANCES`, once a scene needed it.
+@repr(C) @derive(Copy) priv struct Moving { next_texture: u32 = 1, uploading: u32 = 0, staged: u64 = 0, trouble: i32 = 0, made: u32 = 0, spares: u32 = 0, kept: u64 = 0, sent: u64 = 0, brush: u64 = 0, placer: u64 = 0 }
 
 /// A command buffer. `Cmd.raw` and `Pass.raw` are its address.
 @repr(C) @derive(Copy) priv struct Order {

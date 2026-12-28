@@ -16,7 +16,7 @@ import type { ActState } from "./moves.js"
 import { moveOn, resting } from "./people.js"
 import type { TaskState } from "./people.js"
 import { Story, short } from "./story.js"
-import { Refusal, unknown } from "./refusal.js"
+import { nearest, Refusal, unknown } from "./refusal.js"
 import { CLEAR, FAINT, SOUNDS } from "./sounds.js"
 import { headingTo, wrapped, add, ahead, byHeading, byTilt, clamp, degrees, distance, dot, flat, headingOf, RADIANS, scale, sub, times, turned, unit } from "./vec.js"
 
@@ -38,6 +38,8 @@ export interface ThingState {
   lit: boolean
   /** Copies of models that it shows, by the name of the model. */
   copies: Record<string, Copies>
+  /** The last two ticks in which it showed copies of a model. */
+  showed: Record<string, readonly [last: number, before: number]>
 }
 export interface PersonState {
   name: string
@@ -145,6 +147,8 @@ export const freshPose = (): ThingState["pose"] => ({ now: [0, 0, 0, 0, 0], from
 const STATE = Symbol("state")
 
 export class World {
+  /** Copies from before a change of the files that a rule showed in each tick. They go when no rule does that any more. */
+  flowing: { thing: ThingState; model: string }[] = []
   readonly files: Files
   readonly def: PlaceDef
   readonly map: Level
@@ -516,6 +520,11 @@ export class World {
   }
   /** Shows copies of a model for a thing. */
   spread(t: ThingState, copies: Copies, model: string): void {
+    if (!(model in t.showed) && !host.size(model)) {
+      const there = [...new Set([...this.files.models.keys(), ...this.s.things.map(x => x.model)])]
+      throw new Refusal(`there is no model "${model}" here to show copies of`, { valid: nearest(model, there) })
+    }
+    t.showed[model] = [this.s.tick, t.showed[model]?.[0] ?? -1]
     if (copies.count) t.copies[model] = copies
     else delete t.copies[model]
     host.copies(this.number(t), model, copies.bytes)
@@ -858,6 +867,7 @@ export class World {
     this.call(`${s.place}.tick`, this.def.on?.["tick"], {})
     for (const t of s.things) if (!t.gone) this.tell(t, "tick")
     for (const p of s.people) this.tell(p, "tick")
+    for (const { thing, model } of this.flowing.splice(0)) if (thing.showed[model]?.[0] !== s.tick) this.spread(thing, NO_COPIES, model)
     for (const t of s.things) this.pose(t)
     if (this.def.goal && s.stage === "play" && this.call(`${s.place}.goal`, this.def.goal, {}) === true) this.end("won", s.ending)
   }

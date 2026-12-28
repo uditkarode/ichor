@@ -51,7 +51,8 @@ pub struct Model {
     pub solids: Vec<Solid> = []
     /// The material that most of it is made of.
     pub material: u32
-    pieces: Vec<(u32, math.Transform)>
+    /// Its meshes, with where each is on it.
+    pub pieces: Vec<(u32, math.Transform)>
 }
 
 fn turned(degrees: math.Vec3) -> math.Quat {
