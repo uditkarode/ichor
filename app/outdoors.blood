@@ -34,7 +34,7 @@ fn Hearing.come_to(mut h: Hearing, move grounds: ichor.sound.Grounds) {
 priv const WAYS_OUT: u64 = 3
 priv const MOST_WAYS: f32 = 200.0
 /// Water that is not as loud as this, in dB(A), has no voice.
-priv const FAINT_WATER: f32 = 8.0
+priv const FAINT_WATER: f32 = 14.0
 /// Meters around the ears in which animals are heard.
 priv const NEAREST_BIRD: f32 = 7.0
 priv const FARTHEST: f32 = 75.0
