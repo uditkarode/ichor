@@ -91,7 +91,7 @@ pub fn Cast.new(move clips: Vec<ichor.scene.Clip>) -> Cast {
 
 /// Adds a kind of person.
 pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) {
-    let woman = name.contains("Female")
+    let woman = if skeleton.fit is .Some(f) { f.woman } else { name.contains("Female") }
     // The right arm, from below the shoulder to the fingers.
     let arm: Vec<u64> = []
     let first_of_arm = place_of(skeleton, "R UpperArm")
@@ -108,7 +108,7 @@ pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) {
     let ball: f32 = 0.01
     for i in 0..c.moves.len() { if c.moves[i].clip.name.ends_with("idle_neutral_01") && is_for(c.moves[i].clip.name, woman) && !c.moves[i].clip.name.contains("sit") { ball = frames(skeleton, first[i]).at[body.legs[0][3]].y } }
     let face = Face.new(skeleton)
-    let ahead = skeleton.rest[face.eyes[0]].turn.mul_vec3(math.Vec3.X)
+    let ahead = if face.eyes[0] == 0 { frames(skeleton, skeleton.rest).turns[body.head].conjugate().mul_vec3(math.Vec3.Z) } else { skeleton.rest[face.eyes[0]].turn.mul_vec3(math.Vec3.X) }
     for i in 0..c.moves.len() {
         if !is_for(c.moves[i].clip.name, woman) || c.moves[i].clip.speed <= 0.0 { continue }
         let most = -std.f32.INFINITY
@@ -126,7 +126,10 @@ pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) {
 }
 
 /// How high the eyes are of someone who stands straight.
-pub fn Kind.eyes(k: Kind) -> f32 { frames(k.skeleton, k.skeleton.rest).at[k.face.eyes[0]].y }
+pub fn Kind.eyes(k: Kind) -> f32 {
+    let at = frames(k.skeleton, k.skeleton.rest).at
+    if k.face.eyes[0] == 0 { at[k.body.head].y + 0.1 } else { at[k.face.eyes[0]].y }
+}
 
 /// The clip of that name for someone of this kind.
 pub fn Cast.find(c: Cast, kind: u64, name: str) -> Option<u64> {
