@@ -6,7 +6,7 @@
 
 Run it with: uv run tools/materials.py [NAME ...]
 Each material has up to three pictures: NAME.dds has its color, NAME_normal.dds how it bends light, and NAME_shine.dds how
-rough it is, in green, and how much of it is metal, in blue. pkg/scene/materials.blood has the meters that a picture is wide,
+rough it is, in green, and how much of it is metal, in blue. pkg/scene/finish.blood has the meters that a picture is wide,
 and its mean color. Wood has its grain from top to bottom.
 Most of them come from scans of Poly Haven, which are CC0 and are downloaded to assets/cache/materials. The others are made
 here. All of them can be put side by side without a seam.
