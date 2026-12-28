@@ -20,6 +20,7 @@ import { callAgain, cloned, fits, openKernels, renewed, revived, saved, useWorld
 import { declared } from "./names.js"
 import { Refusal, unknown } from "./refusal.js"
 import { explainRust } from "./rust.js"
+import { partsOf } from "./plan.js"
 import { places, told } from "./trace.js"
 import type { Told } from "./trace.js"
 import { resting } from "./people.js"
@@ -29,6 +30,7 @@ import { Screens } from "./screens.js"
 import type { Handling } from "./screens.js"
 import { scenes } from "../bases/all.js"
 import { knownPlaces, levelOf } from "./level.js"
+import { fonts } from "./metrics.js"
 import { explain, IMPORTS, SHAPES, UNUSED } from "./mistakes.js"
 import type { Laid } from "./level.js"
 import { plainKinds, readLibrary, takeUsed } from "./library.js"
@@ -184,6 +186,15 @@ const calls: Record<string, (text: string) => unknown> = {
     laidOut.add(name)
     found.failed.push(...problems.map(told))
     return { filling, problems: problems.map(told) }
+  },
+
+  /** The plan of the place that was filled last, for a person or an agent to look at: what to answer, and the parts of its picture. */
+  engine_plan(text: string) {
+    const { wide, high, areas } = JSON.parse(text) as { wide: number; high: number; areas: string[] }
+    const valid = laid!.areas, odd = areas.find(a => !valid.includes(a))
+    if (odd !== undefined) throw new Refusal(`${laid!.name} has no area ${odd}`, { valid })
+    const made = laid!.plan({ wide, high, ...(areas.length ? { areas } : {}) })
+    return { answer: { ok: !found.failed.length, ...(found.failed.length ? { failed: found.failed } : {}), plan: made.text.split("\n") }, parts: partsOf(made.shapes, fonts.sans.normal) }
   },
 
   /** Begins the place anew. */

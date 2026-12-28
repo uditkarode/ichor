@@ -219,6 +219,7 @@ The agent uses these commands. Each one prints one line of JSON.
 | `ichor new games/my_game` | Makes a new game |
 | `ichor help door` | Explains a word that games can use. `ichor help models` lists all models, and `ichor help scenes` lists the streets to build on |
 | `ichor brief game=FOLDER` | Tells what is in the game and what is broken |
+| `ichor plan game=FOLDER` | Draws a map of a level from above, with the names of all things and rooms |
 | `ichor try game=FOLDER` | Checks the types, looks for mistakes in the places, and runs all tests. The example game takes about 1 second |
 | `ichor bots game=FOLDER` | Lets many computer players try the game, and tells where they got stuck |
 | `ichor run 'CODE' game=FOLDER` | Runs some code in the game and prints the result |

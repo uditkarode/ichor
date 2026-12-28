@@ -5,6 +5,7 @@ import type { Rect, Side, Slab } from "./flat.js"
 import type { Filled, Placed } from "./fill.js"
 import { slabOf } from "./areas.js"
 import type { AreaAt, Layout, PlaceFacts } from "./areas.js"
+import type { Font } from "./ui.js"
 
 /** Places are in pixels from the left and the top. */
 export type Shape =
@@ -70,8 +71,8 @@ export function plan(place: PlaceFacts, level: Layout, filled: Filled, def: Plan
 
   for (const a of areas) fill(slabOf(a), a.name === def.goal ? FILL.goal : FILL[a.kind])
   for (const a of areas) for (const s of SIDES) {
-    const wall = a.walls[s]
-    line(sideOf(a, s, -1, 1, wall ? wall.thick / 2 : 0), wall ? Math.max(2, Math.min(wall.thick, 0.2) * scale) : 1, wall ? INK : FAINT)
+    const wall = a.walls[s], along = 1 + (wall ? wall.thick / 2 / (s === "north" || s === "south" ? a.hu : a.hv) : 0)
+    line(sideOf(a, s, -along, along, wall ? wall.thick / 2 : 0), wall ? Math.max(2, Math.min(wall.thick, 0.2) * scale) : 1, wall ? INK : FAINT)
   }
   for (const w of level.windows) { const a = level.areas[w.area]!, h = w.side === "north" || w.side === "south" ? a.hu : a.hv; if (areas.includes(a)) line(sideOf(a, w.side, (w.at - w.wide / 2) / h, (w.at + w.wide / 2) / h, 0.06), Math.max(2, 0.12 * scale), "#7fb4de") }
   for (const s of Object.values(level.surfaces)) if (areas.some(a => a.name === s.area)) for (const t of s.tops) fill(t, "#ddd2c0")
@@ -127,6 +128,14 @@ export function plan(place: PlaceFacts, level: Layout, filled: Filled, def: Plan
     marks.push({ name: "start", box: { x0: start[0] - 6, y0: start[1] - 6, x1: start[0] + 6, y1: start[1] + 6 }, color: "#2b8a3e" })
   }
   covered.push(...marks.map(m => m.box))
+  // Walls in short pieces, since one that is turned has a large box.
+  for (const a of areas) for (const s of SIDES) {
+    const wall = a.walls[s]
+    if (!wall) continue
+    const [from, to] = sideOf(a, s, -1, 1, wall.thick / 2).map(([x, z]) => px(x, z)) as [[number, number], [number, number]], half = Math.max(1, Math.min(wall.thick, 0.2) * scale / 2)
+    const pieces = Math.ceil(Math.hypot(to[0] - from[0], to[1] - from[1]) / 12)
+    for (let i = 0; i <= pieces; i++) { const x = from[0] + (to[0] - from[0]) * i / pieces, y = from[1] + (to[1] - from[1]) * i / pieces; covered.push({ x0: x - half, y0: y - half, x1: x + half, y1: y + half }) }
+  }
 
   const write = (text: string, x: number, y: number, size: number, color: string): void => {
     const wide = round(text.length * size * LETTER)
@@ -165,7 +174,13 @@ export function plan(place: PlaceFacts, level: Layout, filled: Filled, def: Plan
     const tries: [string, [number, number][], boolean][] = [[text, apart(text), true], [a.name, apart(a.name), true], [text, within(text), true], [a.name, within(a.name), true], [a.name, places, true], [a.name, places, false]]
     for (const [t, where, clear] of tries) if (label(t, TEXT, "#5a6270", where, clear)) break
   }
-  // Names of things beside them, and where they don't fit a number that the text explains.
+  /** The middle of a thing with room for its name, when nothing else is there. */
+  const roomIn = (m: { name: string; box: Box }, wide: number, size: number): [number, number][] => {
+    const { x0: l, y0: t, x1: r, y1: b } = m.box, at: [number, number] = [(l + r - wide) / 2, (t + b - size) / 2]
+    const own = { x0: at[0] - 3, y0: at[1] - 3, x1: at[0] + wide + 3, y1: at[1] + size + 3 }
+    return own.x0 >= l && own.x1 <= r && own.y0 >= t && own.y1 <= b && !marks.some(o => o.box !== m.box && hits(own, o.box)) ? [at] : []
+  }
+  // Names of things in them or beside them, and where they don't fit a number that the text explains.
   const numbers = new Map<string, number>()
   const near = (b: Box, wide: number, size: number, far: number): [number, number][] => {
     const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2
@@ -173,6 +188,8 @@ export function plan(place: PlaceFacts, level: Layout, filled: Filled, def: Plan
   }
   for (const m of [...marks].sort((a, b) => a.box.y0 - b.box.y0 || a.box.x0 - b.box.x0)) {
     const size = TEXT - 1, wide = m.name.length * size * LETTER
+    const own = roomIn(m, wide, size)[0]
+    if (own && !taken.some(t => hits({ x0: own[0], y0: own[1], x1: own[0] + wide, y1: own[1] + size }, t))) { write(m.name, own[0], own[1], size, m.color); continue }
     if (label(m.name, size, m.color, [...near(m.box, wide, size, 3), ...near(m.box, wide, size, 9)], false)) continue
     numbers.set(m.name, numbers.size + 1)
     const text = String(numbers.size), w = text.length * size * LETTER, from: [number, number] = [(m.box.x0 + m.box.x1) / 2, (m.box.y0 + m.box.y1) / 2]
@@ -225,4 +242,34 @@ function told(place: PlaceFacts, level: Layout, filled: Filled, def: PlanDef, nu
     const lines = [...head, "areas:", ...pack(areas, Math.ceil(each / 3)), ...(people.length ? ["characters:", ...pack(people, Math.ceil(each / 2))] : []), ...[...groups].flatMap(([area, list]) => [`things in ${area}:`, ...pack(list, each)]), ...(missing.length ? [`without a place: ${missing.join(", ")}`] : [])]
     if (lines.length <= LINES) return lines.join("\n")
   }
+}
+
+/** A part of the picture for pkg/interface/draw.blood: an area, a disc or letters. */
+export type Part =
+  | { readonly color: number; readonly area: readonly number[] }
+  | { readonly color: number; readonly disc: readonly [x: number, y: number, radius: number] }
+  | { readonly color: number; readonly letters: readonly number[]; readonly size: number; readonly line: number }
+
+/** The shapes of a plan as parts, with each piece of a line as an area and each letter where it begins. */
+export function partsOf(shapes: readonly Shape[], font: Font): Part[] {
+  return shapes.flatMap((s): Part[] => {
+    const color = parseInt(s.color.slice(1), 16)
+    if ("fill" in s) return [{ color, area: s.fill }]
+    if ("circle" in s) return [{ color, disc: s.circle }]
+    if ("text" in s) {
+      let from = s.at[0]
+      const letters = [...s.text].flatMap(c => {
+        const code = c.codePointAt(0)!, at = from
+        from += (font.widths[code] ?? font.em * 0.6) / font.em * s.size
+        return [code, round(at)]
+      })
+      return [{ color, letters, size: s.size, line: round(s.at[1] + s.size * 0.86) }]
+    }
+    // The ends go on by half of the width, so that corners are closed.
+    return Array.from({ length: s.line.length / 2 - 1 }, (_, i): Part => {
+      const [x0, y0, x1, y1] = s.line.slice(i * 2, i * 2 + 4) as [number, number, number, number]
+      const long = Math.hypot(x1 - x0, y1 - y0) || 1, u = (x1 - x0) / long * s.wide / 2, v = (y1 - y0) / long * s.wide / 2
+      return { color, area: [x0 - u + v, y0 - v - u, x1 + u + v, y1 + v - u, x1 + u - v, y1 + v + u, x0 - u - v, y0 - v + u] }
+    })
+  })
 }

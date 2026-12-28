@@ -25,7 +25,7 @@ const USAGE: str = """
     ichor play game=FOLDER [place=NAME] ...
         Opens a place of a game in a window, with the options of open. Files of the game that change are read again while it
         runs. With serve instead of play there is no window.
-    ichor new FOLDER | try | run CODE | brief | help WORD, each with game=FOLDER
+    ichor new FOLDER | try | plan | run CODE | brief | help WORD, each with game=FOLDER
         Begin a game, check and test it, ask it something, and read about it. script/README.md tells more.
     ichor make "WORDS" game=FOLDER [size=WxHxD] [name=NAME] [kind=model|material] [from=library|polyhaven|box] [picture=PATH]
         Finds a model or a material by a few words, such as "old leather armchair" or "mossy stone floor": in the game, in the

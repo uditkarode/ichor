@@ -29,6 +29,8 @@ export interface Laid {
   count(names: readonly string[]): void
   /** A labelled picture and the facts of the place as it was filled. */
   plan(how: Omit<PlanDef, "name">): Plan
+  /** The names of all areas. */
+  areas: readonly string[]
   questions: Questions
 }
 
@@ -96,6 +98,7 @@ export function levelOf(files: Files, name: string): Laid {
     },
     count(names) { numbers = new Map(names.map((n, i) => [n, i])) },
     plan: how => plan(place, layout, filled, { name, ...how }),
+    areas: Object.keys(layout.areas),
   }
 }
 

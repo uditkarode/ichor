@@ -39,9 +39,9 @@ const FIGURES: [str; 2] = ["assets/people", "assets/honore/people"]
 const OWN_FIGURES: str = "assets/figures"
 
 /// What the commands about games take.
-const GAME_OPTIONS: [str; 9] = ["game", "place", "test", "seed", "engine", "runs", "seconds", "replay", "mark"]
+const GAME_OPTIONS: [str; 10] = ["game", "place", "test", "seed", "engine", "runs", "seconds", "replay", "mark", "out"]
 /// The commands about games.
-const GAME_COMMANDS: [str; 8] = ["new", "add", "brief", "help", "try", "bots", "run", "done"]
+const GAME_COMMANDS: [str; 9] = ["new", "add", "brief", "help", "plan", "try", "bots", "run", "done"]
 
 priv fn is_option(a: str) -> bool { GAME_OPTIONS.any(|o| a.starts_with("$o=")) }
 
@@ -64,6 +64,7 @@ fn about_game(command: str, args: [str]) -> str needs { ichor.script.Js, std.sys
             "new" => begin_game(engine, rest)?
             "help" => ichor.game.help(folders, library, rest)?
             "brief" => ichor.game.brief(folders, library)?
+            "plan" => ichor.game.plan(folders, library, aim.place, [a.clone() for a in rest.split(" ") if a != ""], option(args, "out") ?? folders.out("plan.png"))?
             "run" => {
                 if option(args, "replay") is .Some(file) { return ichor.game.call_again(folders, library, file)? }
                 if rest == "" { fail Refused { why: "run needs a piece of code", example: "ichor run 'return world.thing(\"door\").at'" } }
