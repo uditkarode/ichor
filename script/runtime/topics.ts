@@ -1,7 +1,9 @@
 /** What `ichor help` says about words that are no names in ichor.d.ts: the commands, the sounds, the figures, and lamps. */
 import type { Scene } from "./areas.js"
 import type { Library } from "./library.js"
+import { effectsHelp } from "./effects.js"
 import { LOOKS, SEATED } from "./figures.js"
+import { FEATURES } from "./land.js"
 import { FAINT, SOUNDS } from "./sounds.js"
 
 /** Each command in one line, with an example. `game=FOLDER` is the folder that the shell is in when it is left out. */
@@ -18,7 +20,7 @@ export const COMMANDS: Record<string, { about: string; more?: string; example: s
   done: { about: "Tries the whole game, and when that is ok writes the sentence into journal.md, which brief tells", more: "mark=N takes a mark of the human off the list.", example: "ichor done 'The guard hears a glass that breaks' game=games/cafe_night" },
   play: { about: "Opens the game in a window for a human", more: "place=NAME begins in another place. Files that change are read again while it runs, and what goes on stays. The M key marks a moment, which brief lists then. Commands of `ichor do` work with it too.", example: "ichor play game=games/cafe_night" },
   serve: { about: "Runs the game without a window, for `ichor do`", more: "It takes some seconds to begin, prints a line when it is ready and runs until `ichor do quit`, so start it in the background. name=NAME lets several run side by side, and then each command is ichor do name=NAME .... size=1280x720 makes it faster. Files that change are read again while it runs.", example: "ichor serve game=games/cafe_night size=1280x720 name=mine" },
-  do: { about: "Sends a command to the game that runs: look at it, press keys, take pictures", more: "In a game these are of use: game tells what goes on, shot out=FILE.png takes a picture, press w seconds=1 holds a key, put bar.middle puts the player somewhere, look right=30 turns the view, click \"Again\" presses a button, screens tells what the screens show, replay TEST pictures=6 strip=1 shows a test, strip of=guard count=8 shows a movement, mark, restart and quit. `ichor do help shot` tells more about one of them.", example: "ichor do shot out=out/now.png" },
+  do: { about: "Sends a command to the game that runs: look at it, press keys, take pictures", more: "In a game these are of use: game tells what goes on, shot out=FILE.png takes a picture, press w seconds=1 holds a key, put bar.middle puts the player somewhere, look right=30 turns the view, click \"Again\" presses a button, screens tells what the screens show, replay TEST pictures=6 strip=1 shows a test, strip of=guard count=8 shows a movement, cost tells what a frame takes and which rules take most of it, mark, restart and quit. `ichor do help shot` tells more about one of them.", example: "ichor do shot out=out/now.png" },
   mcp: { about: "Offers all this as tools of the Model Context Protocol", example: "ichor mcp game=games/cafe_night" },
 }
 
@@ -50,6 +52,37 @@ export default kind({
   },
 })`
 
+const LAND = `land: {
+  size: 200, rough: 2, beyond: "hills",
+  features: {
+    hill: { is: "hill", at: [-50, -40], wide: 80, high: 14 },
+    lake: { is: "lake", at: [30, -30], wide: 60, deep: 4 },
+    yard: { is: "level", at: [0, 20], wide: 12 },
+    trail: { is: "path", along: [[0, 80], [4, 40], [0, 27]] },
+    fence: { is: "fence", along: [[-10, 14], [-10, 30]] },
+  },
+  plants: {
+    grass: { grow: "grass" },
+    wood: { grow: "spruce", in: "hill", every: 6 },
+    birches: { grow: "birch", every: 12, groups: 0.6, away_from: { yard: 5 } },
+    reeds: { grow: "reeds", in: "lake" },
+  },
+},
+areas: { cabin: room("5x4 m", { door_to: "yard", windows: ["north"] }) },
+start: "trail.start",`
+const WALKS_IN = `on: {
+  enter({ who, area, player }) {
+    if (area === "lake" && who.is_player) player.hint("The water is cold.")
+  },
+},`
+const DAY = `// In a place: a day takes ten minutes, and the sun is up from 6 to 18.
+on: {
+  tick({ world }) {
+    const hour = (8 + world.time / 25) % 24
+    world.look({ sun: { height: 50 * Math.sin((hour - 6) / 12 * Math.PI), heading: hour * 15 } })
+  },
+},`
+
 /** The spots that every area has. */
 const EVERY = ["middle", "north", "east", "south", "west"]
 
@@ -58,7 +91,7 @@ export function topic(word: string, library: Library, scenes: Readonly<Record<st
   if (/^(scenes?|bases?|areas?|spots?|surfaces?)$/.test(w)) return {
     ok: true, about: "Scenes to build a place on, for its `base`. Each has areas with names and surfaces to put things on. Rooms and zones of the place add areas of its own.",
     scenes: Object.fromEntries(Object.entries(scenes).map(([n, s]) => [n, s.about])), more: `ichor help ${Object.keys(scenes)[0]} lists the areas, spots and surfaces of that scene`,
-    without: "A place without `base` is an open floor below the sky.",
+    without: "A place without `base` is open ground: ichor help land.",
   }
   const scene = scenes[w]
   if (scene) return {
@@ -67,6 +100,29 @@ export function topic(word: string, library: Library, scenes: Readonly<Record<st
     spots: `Each area also has ${EVERY.join(", ")}, as in "${Object.keys(scene.areas)[0]}.middle".`, surfaces: Object.keys(scene.surfaces ?? {}).join(" "),
     example: `base: "${w}"`,
   }
+  if (/^(land|ground|nature|outdoors?|outside|terrain|hills?|valleys?|cliffs?|paths?|roads?|fences?|features?)$/.test(w)) return {
+    ok: true, about: "A place without `base` stands on open ground. `land` gives it a shape: features by name, each of which is an area with spots, and plants by rules. Without `land` it is 60 x 60 m of level grass with trees around it.",
+    features: Object.fromEntries(Object.entries(FEATURES).map(([n, f]) => [n, `{ is: "${n}", ${f.needs} }`])),
+    where: "x is meters to the east and z to the south of the middle. Heights come from the features: later ones lie on those before them. For a shape of your own give height: (x, z) => meters.",
+    spots: "lake.north, hill.middle, trail.start and so on. A lake's north, east, south and west are on dry ground at its shore.",
+    rooms: "A new room stands on a level feature: room(..., { door_to: \"yard\" }).", example: LAND, more: "ichor help plants, ichor help water, ichor help day",
+  }
+  if (/^(plants?|trees?|grass|forests?|woods?|flowers?|rocks?|bush(es)?|reeds?)$/.test(w)) return {
+    ok: true, about: "Rules in `plants` of a land, by any name. They keep away from water, ways, rooms and the start by themselves, and lean in the `wind` of the look. Trunks and rocks are solid, and the rest can be walked through.",
+    grow: "grass, tall_grass, flowers, clover, fern, reeds, bush, oak, birch, pine, spruce, rocks, boulders, stones",
+    how: "every: meters between two of them. size: [least, most] beside their usual size. in: the features that they grow in. from and to: two corners. away_from: { yard: 4 }. groups: from 0 to 1.",
+    example: 'plants: { grass: { grow: "grass" }, wood: { grow: "pine", in: "hill", every: 8, size: [0.7, 1.2] }, poppies: { grow: "flowers", groups: 0.8, color: "#c02818" } }',
+  }
+  if (/^(water|lakes?|rivers?|seas?|ocean|beach|shore|swim)$/.test(w)) return {
+    ok: true, about: "Features of a land with water: lake, river and sea. Each is an area that someone is in while their feet are in its water, and its spots are on dry ground at the shore. Wind makes waves, and whoever walks in it makes rings.",
+    lake: `{ is: "lake", ${FEATURES["lake"]!.needs} }`, river: `{ is: "river", ${FEATURES["river"]!.needs} }`, sea: `{ is: "sea", ${FEATURES["sea"]!.needs} }`,
+    island: 'beyond: "sea" puts the whole land into the sea, whose water is at a height of -1.',
+    example: WALKS_IN,
+  }
+  if (/^(day|time of day|daytime|morning|evening|sunset|sunrise|fog)$/.test(w)) return {
+    ok: true, about: "The time of day and the weather are parts of the look, which a rule can change in each tick. Fog is thickest in low places: fog: 0.004 fills a valley, and hills stand out of it.",
+    example: DAY,
+  }
   if (/^sounds?$/.test(w)) return {
     ok: true,
     about: "The names for self.sound(NAME), world.sound(NAME, at) and `sound.name` in a hear rule. The engine makes the sounds of feet, and of loose things that strike something.",
@@ -74,6 +130,7 @@ export function topic(word: string, library: Library, scenes: Readonly<Record<st
     how: "loud: 2 doubles the distance and loud: 0.5 halves it. only_player: true is for what only the player hears, such as a heartbeat. For a sound that goes on, make it again with `after`.",
     example: 'self.sound("glass", { loud: 0.5 })',
   }
+  if (/^(effects?|particles?|sparks?|embers?|splinters?|chips?|shards?|drops?|dust|smoke|steam|fires?|flames?)$/.test(w)) return effectsHelp()
   if (/^figures?$/.test(w)) return {
     ok: true, about: "Figures for `figure:` of a character and of the player in game.ts.",
     figures: Object.fromEntries(library.figures.filter(f => !SEATED.includes(f)).map(f => [f, LOOKS[f] ?? "a figure of this game"])),

@@ -18,7 +18,7 @@ priv const RING_FADES: f32 = 4.0
 priv struct Meadow { growth: u64, side: i32, cells: Vec<(i32, i32)>, lists: Vec<Vec<f32>>, looked: math.Vec3 }
 
 /// The land of a world. `map` is the first of its three textures.
-struct LandShown { land: ichor.scene.Land, map: u32 = 0, textures: Vec<ichor.gpu.Texture> = [], meadows: Vec<Meadow> = [], rings: Vec<WaterRing> = [] }
+struct LandShown { land: ichor.scene.Land, map: u32 = 0, textures: Vec<ichor.gpu.Texture> = [], meadows: Vec<Meadow> = [], rings: Vec<WaterRing> = [], wading: Map<u64, math.Vec3> = Map.new() }
 
 /// A number as a float with 16 bits. What is too small for that becomes zero.
 priv fn half_of(x: f32) -> u32 {
@@ -112,11 +112,34 @@ fn World.settle_land(mut w: World, eye: math.Vec3, seconds: f32) {
     w.land = .Some(s)
 }
 
-/// Lets rings run over the water from a point, where something fell in or someone walks. `strong` is about 1 for a step.
-pub fn World.ring(mut w: World, at: math.Vec3, strong: f32) {
+/// Meters that something moves through water between two rings around it, and how far below the surface it makes none.
+priv const RING_AFTER: f32 = 0.55
+priv const RING_BELOW: f32 = 1.7
+
+/// Whether there is water that rings can run on.
+pub fn World.has_water(w: World) -> bool { if w.land is .Some(s) { s.land.forms.any(|f| f.is == .Lake || f.is == .River || f.is == .Sea) || s.land.def.beyond == "sea" } else { false } }
+
+/// How strong a ring is that begins around something at `at`, or nothing when none does. `last` is where the last one did.
+priv fn ring_at(last: Option<math.Vec3>, at: math.Vec3, level: f32) -> Option<f32> {
+    if at.y > level || at.y < level - RING_BELOW { return .None }
+    match last {
+        .None => .Some(1.0)
+        .Some(p) if p.distance(at) > RING_AFTER => .Some(0.6)
+        _ => .None
+    }
+}
+
+/// Tells where somebody's feet or a thing is now. Rings run over the water when it gets in and while it moves through it. `who` is
+/// a number of its own for each.
+pub fn World.stir(mut w: World, who: u64, at: math.Vec3) {
     let .Some(s) = w.land.take() else { return }
-    if s.rings.len() >= RINGS { let _ = s.rings.remove(0) }
-    s.rings.push(WaterRing { x: at.x, z: at.z, strong, age: 0.0 })
+    let level = s.land.water(at.x, at.z) ?? ichor.scene.NO_WATER
+    if ring_at(s.wading.lookup(who), at, level) is .Some(strong) {
+        if s.rings.len() >= RINGS { let _ = try s.rings.remove(0) }
+        s.rings.push(WaterRing { x: at.x, z: at.z, strong, age: 0.0 })
+        s.wading.insert(who, at)
+    }
+    if at.y > level || at.y < level - RING_BELOW { let _ = s.wading.remove(who) }
     w.land = .Some(s)
 }
 
@@ -149,4 +172,12 @@ priv fn write_land(mut b: Block, w: World) {
 
 test "small floats keep their size" {
     assert half_of(1.0) == 0x3c00 && half_of(-2.0) == 0xc000 && half_of(0.0) == 0 && half_of(0.5) == 0x3800
+}
+
+test "rings begin where something gets into the water and moves on in it" {
+    let at = math.Vec3.new(1.0, -0.4, 2.0)
+    assert ring_at(.None, at, 0.0) == .Some(1.0)
+    assert ring_at(.Some(at), at.add(math.Vec3.new(0.2, 0.0, 0.0)), 0.0) is .None
+    assert ring_at(.Some(at), at.add(math.Vec3.new(0.7, 0.0, 0.0)), 0.0) == .Some(0.6)
+    assert ring_at(.None, at, -1.0) is .None && ring_at(.None, at, 5.0) is .None
 }

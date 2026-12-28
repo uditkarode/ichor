@@ -361,9 +361,9 @@ pub fn Land.at(l: Land, x: f32, z: f32) -> GroundAt {
     if out_ > 0.0 && l.def.beyond != "flat" && l.def.beyond != "sea" {
         // Hills behind the end, which leave water alone and get higher with the distance.
         let steep = l.def.beyond == "mountains"
-        let (wide, high) = if steep { (900.0f32, 620.0f32) } else { (520.0f32, 120.0f32) }
-        let r = rolling(x / wide, z / wide, l.seed + 40, 6)
-        let ridge = if steep { let k = 1.0 - r.abs() * 1.6; std.f32.max(k, 0.0) * std.f32.max(k, 0.0) } else { std.f32.max(0.42 + r, 0.0) }
+        let (wide, high) = if steep { (1500.0f32, 560.0f32) } else { (520.0f32, 120.0f32) }
+        let r = rolling(x / wide, z / wide, l.seed + 40, 5)
+        let ridge = if steep { let k = std.f32.max(1.05 - std.f32.sqrt(r * r + 0.003) * 1.5, 0.0); k * k } else { std.f32.max(0.42 + r, 0.0) }
         let up = high * ridge * smooth(0.0, if steep { 1700.0 } else { 620.0 }, out_ - 10.0)
         g.y += up * smooth(0.0, SHORE, g.shore)
     }
@@ -380,7 +380,7 @@ pub fn Land.new(def: LandDef) -> Land {
     }
     let l = Land { half, forms: [], layer: index(def.ground) ?? 0, seed, step: 1.0, def: def.clone() }
     // Ground that is level needs few cells.
-    let cells: f32 = if def.shapes.len() == 0 && def.rough <= 0.0 && def.heights.len() == 0 { 32.0 } else { LAND_CELLS.to_f32() }
+    let cells: f32 = if def.shapes.all(|s| s.is == "cover" || s.is == "fence" || s.is == "wall") && def.rough <= 0.0 && def.heights.len() == 0 { 32.0 } else { LAND_CELLS.to_f32() }
     l.step = std.f32.max(half * 2.0 / cells, FINEST_CELL)
     for n in 0..def.shapes.len() {
         let s = def.shapes[n]
@@ -439,7 +439,7 @@ priv fn Land.lay_grid(mut l: Land) {
     let outer: Vec<f32> = []
     let (at, wide) = (l.half, l.step)
     while at < FAR_END {
-        wide = std.f32.min(wide * GROWS, 260.0)
+        wide = std.f32.min(wide * GROWS, 120.0)
         at += wide
         outer.push(at)
     }

@@ -1,0 +1,404 @@
+/// What the effects of a game look like: pieces that fly, and plumes of fire, smoke and dust. Each piece has its own way through
+/// the air, bounces off what is solid and lies on the floor for a while. Those that glow are drawn as sparks, and the others are
+/// copies of small models. All of it follows from the effects as the rules told them and
+/// from the world around them, so the same moments give the same picture.
+namespace ichor
+
+/// How one sort of pieces flies. Pairs are the least and the most of something.
+priv struct Flight {
+    /// Models by their names in script/runtime/effects.ts, of which each piece has one. Those that glow have none, but `heat`: from 1
+    /// for white to 0 for dark red, at first and at last.
+    molds: Vec<str> = []
+    heat: Option<(f32, f32)> = .None
+    /// Pieces that come out at once, and those in each second of an effect that goes on.
+    count: f32 = 0.0
+    rate: f32 = 0.0
+    /// Meters a second.
+    speed: (f32, f32)
+    /// From 0 for all in one direction to 1 for every direction.
+    spread: f32
+    /// Seconds.
+    lasts: (f32, f32)
+    /// Meters that it is long, or wide when it glows.
+    size: (f32, f32)
+    /// Meters a second that each second adds downwards, and the share of the speed that the air takes in one.
+    pull: f32 = 9.81
+    drag: f32 = 0.5
+    /// The share of the speed that is left after it struck something. A piece without any ends there.
+    bounce: f32 = 0.0
+    /// Turns a second.
+    spin: f32 = 0.0
+    /// Lies on its flat side.
+    flat: bool = false
+    /// Meters that it is carried to and fro.
+    sways: f32 = 0.0
+    /// The part of the effect's size that it comes out of.
+    from_: f32 = 0.05
+}
+
+priv fn flights_of(name: str) -> Vec<Flight> {
+    match name {
+        "sparks" => [Flight { heat: .Some((1.0, 0.1)), count: 60.0, rate: 90.0, speed: (1.0, 6.5), spread: 0.75, lasts: (0.3, 1.3), size: (0.0008, 0.0026), drag: 1.5, bounce: 0.5 }]
+        "embers" => [Flight { heat: .Some((0.55, 0.05)), count: 18.0, rate: 11.0, speed: (0.4, 1.0), spread: 0.35, lasts: (1.2, 3.2), size: (0.0014, 0.0036), pull: -0.9, drag: 1.1, sways: 0.06, from_: 0.35 }]
+        "fire" => [Flight { heat: .Some((0.6, 0.05)), rate: 8.0, speed: (0.8, 1.6), spread: 0.3, lasts: (0.8, 2.4), size: (0.0014, 0.0036), pull: -1.6, drag: 1.0, sways: 0.07, from_: 0.35 }]
+        "splinters" => [
+            Flight { molds: ["splinter long"], count: 20.0, rate: 8.0, speed: (1.0, 4.0), spread: 0.8, lasts: (5.5, 9.0), size: (0.04, 0.13), drag: 0.9, bounce: 0.35, spin: 4.0, flat: true }
+            Flight { molds: ["splinter short"], count: 34.0, rate: 16.0, speed: (1.0, 5.0), spread: 0.8, lasts: (5.0, 9.0), size: (0.012, 0.045), drag: 1.1, bounce: 0.35, spin: 6.0, flat: true }
+        ]
+        "chips" => [
+            Flight { molds: ["chip"], count: 18.0, rate: 6.0, speed: (0.8, 3.5), spread: 0.75, lasts: (5.5, 9.0), size: (0.014, 0.045), drag: 0.4, bounce: 0.35, spin: 4.0 }
+            Flight { molds: ["crumb"], count: 44.0, rate: 20.0, speed: (0.8, 4.5), spread: 0.8, lasts: (5.0, 9.0), size: (0.005, 0.015), drag: 0.9, bounce: 0.3, spin: 6.0 }
+        ]
+        "shards" => [
+            Flight { molds: ["shard"], count: 18.0, rate: 6.0, speed: (0.8, 3.2), spread: 0.8, lasts: (5.5, 9.0), size: (0.03, 0.09), drag: 0.5, bounce: 0.25, spin: 3.0, flat: true }
+            Flight { molds: ["shard small"], count: 44.0, rate: 20.0, speed: (0.8, 4.2), spread: 0.85, lasts: (5.0, 9.0), size: (0.008, 0.028), drag: 0.8, bounce: 0.3, spin: 5.0, flat: true }
+        ]
+        "drops" => [Flight { molds: ["drop"], count: 70.0, rate: 60.0, speed: (0.8, 3.2), spread: 0.65, lasts: (1.9, 2.0), size: (0.004, 0.014), drag: 0.35 }]
+        _ => []
+    }
+}
+
+/// The size in meters that the numbers above are for, as `ichor help effects` tells it.
+priv fn usual_size(name: str) -> f32 { match name { "sparks" => 1.0, "embers" | "fire" => 0.5, "drops" => 0.6, _ => 0.8 } }
+
+/// Seconds between two looks at whether a piece strikes something.
+priv const LOOKS_EVERY: f32 = 1.0 / 30.0
+/// Pieces that there are at most. When there are as many, no new ones come out.
+priv const MOST_PIECES: u64 = 600
+/// How long the way of a spark is that one picture shows, in seconds.
+priv const TRAIL: f32 = 0.016
+/// What effects.ts has before the names of its models, and the thing that copies of these belong to.
+priv const PIECE_OF: str = "piece of effect: "
+priv const NO_THING: u64 = 0xffff_ffff
+/// Numbers of a copy, as `ichor.render.World.show_copies` takes them.
+priv const NUMBERS: u64 = 8
+
+/// A way through the air from the second `since` on.
+@derive(Copy) priv struct Arc { since: f32, at: math.Vec3, speed: math.Vec3 }
+
+@derive(Copy) priv struct Piece {
+    /// When it came out, on the clock of the world, and for how many seconds it is there.
+    born: f64
+    lasts: f32
+    size: f32
+    pull: f32
+    drag: f32
+    bounce: f32
+    sways: f32
+    heat: (f32, f32)
+    flat: bool
+    /// The way that it is on, and the one that begins where it strikes something next.
+    arc: Arc
+    next: Option<Arc> = .None
+    /// Up to when its way is free, and whether it lies still from then on or is gone.
+    seen: f32 = 0.0
+    lies: Option<f32> = .None
+    ends: bool = false
+    turn: math.Quat
+    axis: math.Vec3
+    spin: f32
+    /// Its model among `Effects.casts`, or none when it glows, and which of the copies of that it is.
+    cast: Option<u64>
+    slot: u64
+}
+
+/// The copies of one model.
+priv struct Cast { model: str, numbers: Vec<f32> = [], taken: Vec<bool> = [], shown: bool = false }
+
+/// An effect that is there, how many pieces of each flight came out of it, and how many meters
+/// above it are free.
+priv struct Outlet { id: u64, begun: f64, flights: Vec<Flight>, made: Vec<u64>, free: Option<f32> = .None }
+
+pub struct Effects {
+    priv outlets: Vec<Outlet> = []
+    priv pieces: Vec<Piece> = []
+    priv casts: Vec<Cast> = []
+    priv clock: f64 = 0.0
+}
+
+/// Numbers by chance that only depend on where one begins.
+priv struct Dice { state: u32 }
+priv fn Dice.new(id: u64, flight: u64, k: u64) -> Dice { Dice { state: ((id * 7919 + flight * 104729 + k) & 0xffff_ffff).to_u32().wrapping_mul(2654435761) ^ 0x5bd1_e995 } }
+priv fn Dice.roll(mut d: Dice) -> f32 {
+    d.state = d.state.wrapping_mul(747796405).wrapping_add(2891336453)
+    let w = ((d.state >> ((d.state >> 28) + 4)) ^ d.state).wrapping_mul(277803737)
+    (((w >> 22) ^ w) >> 8).to_f32() / 16777216.0
+}
+priv fn Dice.between(mut d: Dice, x: (f32, f32)) -> f32 { x.0 + (x.1 - x.0) * d.roll() }
+priv fn Dice.way(mut d: Dice) -> math.Vec3 {
+    let y = 1.0 - 2.0 * d.roll()
+    let r = std.f32.sqrt(std.f32.max(1.0 - y * y, 0.0))
+    let a = 2.0 * std.f32.PI * d.roll()
+    math.Vec3.new(r * std.f32.cos(a), y, r * std.f32.sin(a))
+}
+
+/// Where a piece is on its way at the second `t`, and how fast. The air slows it down the more the faster it is.
+priv fn Piece.on(p: Piece, a: Arc, t: f32) -> (math.Vec3, math.Vec3) {
+    let s = std.f32.max(t - a.since, 0.0)
+    let falls = math.Vec3.new(0.0, -p.pull / p.drag, 0.0)
+    let left = std.f32.exp(-p.drag * s)
+    let rest = a.speed.sub(falls)
+    (a.at.add(falls.scale(s)).add(rest.scale((1.0 - left) / p.drag)), falls.add(rest.scale(left)))
+}
+
+/// Finds out what a piece strikes up to the second `t`.
+priv fn Piece.look_ahead(mut p: Piece, m: ichor.motion.Motion, t: f32) fails { ichor.motion.MotionError } {
+    while p.seen <= t && p.lies is .None && !p.ends {
+        if p.next is .Some(a) {
+            if a.since > t { return }
+            p.arc = a
+            p.next = .None
+        }
+        let to = p.seen + LOOKS_EVERY
+        let (from_, _) = p.on(p.arc, p.seen)
+        let (there, speed) = p.on(p.arc, to)
+        let .Some(hit) = m.cast(from_, there, .None)? else {
+            p.seen = to
+            continue
+        }
+        let when = p.seen + LOOKS_EVERY * hit.share
+        p.seen = std.f32.max(when, p.seen + 0.001)
+        let into = speed.dot(hit.normal)
+        let at = hit.at.add(hit.normal.scale(0.002 + p.size * 0.05))
+        if p.bounce <= 0.0 {
+            p.lies = .Some(when)
+            p.ends = true
+            p.next = .Some(Arc { since: when, at, speed: math.Vec3.ZERO })
+            continue
+        }
+        // What goes along the surface is slowed down less than what goes into it.
+        let along = speed.sub(hit.normal.scale(into))
+        let away = along.scale(0.4 + p.bounce * 0.6).add(hit.normal.scale(-into * p.bounce))
+        let slow = hit.normal.y > 0.6 && -into * p.bounce < 0.45
+        p.next = .Some(Arc { since: when, at, speed: if slow { math.Vec3.ZERO } else { away } })
+        if slow { p.lies = .Some(when) }
+    }
+}
+
+/// The turn that lays the front of something on a surface.
+priv fn laid_on(normal: math.Vec3, turned: f32) -> math.Quat { math.Quat.from_rotation_arc(math.Vec3.Z, normal).mul(math.Quat.from_axis_angle(math.Vec3.Z, turned)) }
+
+priv fn Effects.cast_of(mut e: Effects, model: str) -> u64 {
+    for i in 0..e.casts.len() { if e.casts[i].model == model { return i } }
+    e.casts.push(Cast { model: model.clone() })
+    e.casts.len() - 1
+}
+
+/// A free copy of a model. Copies keep their numbers, since the renderer knows by these where each one was before.
+priv fn Cast.take(mut c: Cast) -> u64 {
+    for i in 0..c.taken.len() {
+        if !c.taken[i] {
+            c.taken[i] = true
+            return i
+        }
+    }
+    c.taken.push(true)
+    c.numbers.append_move([0.0, HIDDEN, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0])
+    c.taken.len() - 1
+}
+/// Where copies are that nothing shows.
+priv const HIDDEN: f32 = -1000.0
+priv fn Cast.put(mut c: Cast, slot: u64, at: math.Vec3, turn: math.Quat, size: f32) {
+    let k = slot * NUMBERS
+    for x in [at.x, at.y, at.z, turn.x, turn.y, turn.z, turn.w, size] {
+        c.numbers[k] = x
+        k += 1
+    }
+}
+priv fn Cast.free(mut c: Cast, slot: u64) {
+    c.taken[slot] = false
+    c.put(slot, math.Vec3.new(0.0, HIDDEN, 0.0), math.Quat.IDENTITY, 0.0)
+}
+
+/// How many pieces of a flight came out by a moment.
+priv fn due(e: ichor.game.Effect, f: Flight, share: f32, now: f64) -> f32 {
+    let since = (now - e.begun).to_f32()
+    let .Some(until) = e.until else { return f.rate * share * since }
+    let span = std.f32.max((until - e.begun).to_f32(), 0.001)
+    std.f32.max(f.count, f.rate * span) * share * std.f32.clamp(since / span, 0.0, 1.0)
+}
+
+/// Lets a piece come out of an effect at `place`.
+priv fn Effects.launch(mut all: Effects, e: ichor.game.Effect, place: ichor.scene.Place, f: Flight, n: u64, k: u64, born: f64) {
+    let d = Dice.new(e.id, n, k)
+    let size = e.size.to_f32()
+    let large = size / usual_size(e.name)
+    let toward = if e.thing is .Some(_) { place.turn.mul_vec3(e.way()) } else { e.way() }
+    let way = toward.scale(1.0 - f.spread * 0.55).add(d.way().scale(f.spread)).normalize_or_zero()
+    let off = d.way().scale(f.from_ * size * std.f32.sqrt(d.roll()))
+    let speed = way.scale(d.between(f.speed) * std.f32.sqrt(large))
+    // Most pieces are small ones.
+    let part = d.roll()
+    let long = (f.size.0 + (f.size.1 - f.size.0) * part * part) * std.f32.pow(large, 0.35)
+    let cast: Option<u64> = if f.molds.len() == 0 { .None } else { .Some(all.cast_of("$PIECE_OF${f.molds[(d.roll() * f.molds.len().to_f32()).to_u64() % f.molds.len()]}")) }
+    let slot = if cast is .Some(c) { all.casts[c].take() } else { 0 }
+    all.pieces.push(Piece {
+        born, lasts: d.between(f.lasts), size: long, pull: f.pull, drag: f.drag, bounce: f.bounce, sways: f.sways, heat: f.heat ?? (0.0, 0.0), flat: f.flat
+        arc: Arc { since: 0.0, at: place.at.add(math.Vec3.new(off.x, off.y * 0.4, off.z)), speed }
+        turn: math.Quat.from_axis_angle(d.way(), d.roll() * 6.28), axis: d.way(), spin: f.spin * 6.28 * (0.4 + d.roll()), cast, slot
+    })
+}
+
+/// Moves all pieces to where they are at `now`, lets new ones out, and returns the copies that
+/// changed and what glows.
+priv fn Effects.move_on(mut all: Effects, st: ichor.game.Stage, m: ichor.motion.Motion, held: [(u64, ichor.scene.Place)]) -> (Vec<(str, Vec<f32>)>, Vec<ichor.render.Spark>) fails { ichor.motion.MotionError } {
+    let now = st.clock
+    if now < all.clock {
+        all.outlets = []
+        all.pieces = []
+        for i in 0..all.casts.len() { for s in 0..all.casts[i].taken.len() { all.casts[i].free(s) } }
+    }
+    all.clock = now
+    all.outlets.retain({ s => st.effects.any(|e| e.id == s.id && e.begun == s.begun) })
+    for e in st.effects {
+        let i: u64 = 0
+        while i < all.outlets.len() && all.outlets[i].id != e.id { i += 1 }
+        if i == all.outlets.len() {
+            let flights = flights_of(e.name)
+            all.outlets.push(Outlet { id: e.id, begun: e.begun, made: [0 for _ in flights], flights })
+        }
+        for n in 0..all.outlets[i].flights.len() {
+            let f = all.outlets[i].flights[n].clone()
+            let share = std.f32.clamp(e.size.to_f32() / usual_size(e.name), 0.3, 2.5)
+            let wanted = due(e, f, share, now).to_u64()
+            // After a long time that nobody saw, those that are gone by now are left out.
+            let gone = due(e, f, share, now - f.lasts.1.to_f64())
+            let k = std.num.max(all.outlets[i].made[n], if gone > 0.0 { gone.to_u64() } else { 0 })
+            if k < wanted {
+                let place = st.effect_place(m, e, held)?
+                while k < wanted && all.pieces.len() < MOST_PIECES {
+                    let per_second = if e.until is .Some(u) { std.f32.max(f.count, f.rate * (u - e.begun).to_f32()) * share / std.f32.max((u - e.begun).to_f32(), 0.001) } else { f.rate * share }
+                    all.launch(e, place, f, n, k, std.f64.min(e.begun + (k.to_f32() / per_second).to_f64(), now))
+                    k += 1
+                }
+            }
+            all.outlets[i].made[n] = std.num.max(wanted, all.outlets[i].made[n])
+        }
+    }
+    let sparks: Vec<ichor.render.Spark> = []
+    let k: u64 = 0
+    while k < all.pieces.len() {
+        let p = all.pieces[k]
+        let t = (now - p.born).to_f32()
+        p.look_ahead(m, t)?
+        if p.next is .Some(a) { if a.since <= t {
+            p.arc = a
+            p.next = .None
+        } }
+        let lies = if p.lies is .Some(x) { t >= x } else { false }
+        if t >= p.lasts || (lies && p.ends) {
+            if p.cast is .Some(c) { all.casts[c].free(p.slot) }
+            let last = all.pieces.len() - 1
+            all.pieces[k] = all.pieces[last]
+            all.pieces.truncate(last)
+            continue
+        }
+        let (at, speed) = if lies { (p.arc.at, math.Vec3.ZERO) } else { p.on(p.arc, t) }
+        let left = p.lasts - t
+        let sway = if p.sways == 0.0 { math.Vec3.ZERO } else { math.Vec3.new(std.f32.sin(t * 3.1 + p.axis.x * 9.0), 0.0, std.f32.cos(t * 2.3 + p.axis.z * 9.0)).scale(p.sways * std.f32.min(t, 1.5)) }
+        if p.cast is .Some(c) {
+            let turn = if lies && p.flat { laid_on(math.Vec3.Y, p.spin) } else { math.Quat.from_axis_angle(p.axis, p.spin * (if lies { p.lies ?? t } else { t })).mul(p.turn) }
+            all.casts[c].put(p.slot, at.add(sway), turn, p.size * std.f32.clamp(left / 0.6, 0.0, 1.0))
+        } else {
+            sparks.push(ichor.render.Spark { at: at.add(sway), way: speed.scale(std.f32.min(TRAIL, t)), wide: p.size, heat: p.heat.0 + (p.heat.1 - p.heat.0) * t / p.lasts, strength: std.f32.min(left / p.lasts * 3.0, 1.0) })
+        }
+        all.pieces[k] = p
+        k += 1
+    }
+    let out: Vec<(str, Vec<f32>)> = []
+    for i in 0..all.casts.len() {
+        let some = all.casts[i].taken.any(|x| x)
+        if !some && !all.casts[i].shown { continue }
+        if !some {
+            all.casts[i].numbers = []
+            all.casts[i].taken = []
+        }
+        all.casts[i].shown = some
+        out.push((all.casts[i].model.clone(), all.casts[i].numbers.clone()))
+    }
+    (out, sparks)
+}
+
+/// How an effect hangs in the air. The colors are the share of the light that it sends back.
+priv const DARK_SMOKE: math.Vec3 = math.Vec3 { x: 0.3, y: 0.29, z: 0.28 }
+priv const WHITE_STEAM: math.Vec3 = math.Vec3 { x: 0.95, y: 0.96, z: 0.97 }
+priv const GRAY_DUST: math.Vec3 = math.Vec3 { x: 0.62, y: 0.57, z: 0.5 }
+/// Meters above an effect that have to be free for the wind to get to it. What is lower than that is a ceiling, where smoke ends.
+priv const OPEN: f32 = 25.0
+
+/// The fire, smoke and dust that there is now.
+priv fn Effects.plumes_of(mut all: Effects, st: ichor.game.Stage, m: ichor.motion.Motion, held: [(u64, ichor.scene.Place)]) -> Vec<ichor.render.Plume> fails { ichor.motion.MotionError } {
+    let out: Vec<ichor.render.Plume> = []
+    for e in st.effects {
+        if !["dust", "smoke", "steam", "fire"].any(|n| n == e.name) { continue }
+        let place = st.effect_place(m, e, held)?
+        let toward = if e.thing is .Some(_) { place.turn.mul_vec3(e.way()) } else { e.way() }
+        let size = e.size.to_f32()
+        let own: Option<math.Vec3> = if e.color is .Some(c) { ichor.scene.read_color(c) } else { .None }
+        let since = (st.clock - e.begun).to_f32()
+        let ended: Option<f32> = if e.until is .Some(t) { if st.clock >= t { .Some((st.clock - t).to_f32()) } else { .None } } else { .None }
+        let free = OPEN
+        for i in 0..all.outlets.len() {
+            if all.outlets[i].id != e.id { continue }
+            if all.outlets[i].free is .None {
+                let above = m.cast(place.at.add(math.Vec3.new(0.0, 0.05, 0.0)), place.at.add(math.Vec3.new(0.0, OPEN, 0.0)), e.thing)?
+                all.outlets[i].free = .Some(if above is .Some(h) { std.f32.max(h.at.y - place.at.y, 0.3) } else { OPEN })
+            }
+            free = all.outlets[i].free ?? OPEN
+        }
+        let windy: f32 = if free < OPEN { 0.0 } else { 1.0 }
+        // Below a ceiling it rises more slowly, and is gone where that is.
+        let slowed: f32 = if free < OPEN { 0.7 } else { 1.0 }
+        let gone: fn(f32, f32, f32) -> f32 = { high, rise, lasts => std.f32.min(lasts, high / rise) }
+        let p = ichor.render.Plume { id: e.id * 2, kind: .Smoke, at: place.at, size, rise: 1.0, drift: math.Vec3.new(toward.x, 0.0, toward.z).scale(0.6), windy, since, ended, lasts: 6.0 }
+        let root = std.f32.sqrt(size)
+        let (smoke, steam, over) = ((0.75 + 0.5 * root) * slowed, (0.5 + 0.7 * root) * slowed, (0.9 + 0.6 * root) * slowed)
+        match e.name {
+            "dust" => out.push(ichor.render.Plume { kind: .Dust, color: own ?? GRAY_DUST, thick: 8.0, rise: toward.y * 0.3 * size, drift: math.Vec3.new(toward.x, 0.0, toward.z).scale(0.5 * size), windy: 0.0, lasts: 4.0, ..p })
+            "smoke" => out.push(ichor.render.Plume { color: own ?? DARK_SMOKE, thick: 5.0, rise: smoke, lasts: gone(free, smoke, 6.0), ..p })
+            "steam" => out.push(ichor.render.Plume { color: own ?? WHITE_STEAM, thick: 2.2, rise: steam, lasts: gone(free, steam, 2.2), ..p })
+            _ => {
+                let burns = e.burns(st.clock)
+                if burns > 0.0 { out.push(ichor.render.Plume { id: e.id * 2 + 1, kind: .Fire, rise: 1.9 * root, strength: burns, drift: math.Vec3.ZERO, windy: windy * 0.3, ..p }) }
+                // A small flame burns without smoke.
+                if size > 0.15 { out.push(ichor.render.Plume { at: p.at.add(math.Vec3.new(0.0, size * 1.3, 0.0)), size: size * 0.8, color: DARK_SMOKE, thick: 0.9 * std.f32.min(size * 2.0, 1.0), rise: over, drift: math.Vec3.ZERO, lasts: gone(std.f32.max(free - size * 1.3, 0.1), over, 5.0), ..p }) }
+            }
+        }
+    }
+    out
+}
+
+/// Shows the effects of the game as they are now, after everyone who has something in their hands was placed.
+fn Session.show_effects(mut s: Session) fails { ichor.motion.MotionError } {
+    let held: Vec<(u64, ichor.scene.Place)> = []
+    for g in s.plays[0].grasps { held.push((g.thing, ichor.scene.Place { at: g.at.at.sub(g.at.turn.mul_vec3(s.plays[0].stage.shape_of(s.motion, g.thing).middle)), turn: g.at.turn })) }
+    let all = std.mem.replace(mut s.plays[0].effects, Effects {})
+    let (copies, sparks) = all.move_on(s.plays[0].stage, s.motion, held)?
+    s.r.world.show_glowing(sparks, all.plumes_of(s.plays[0].stage, s.motion, held)?)
+    s.plays[0].effects = all
+    for x in copies { s.r.world.show_copies(NO_THING, x.0, x.1) }
+    let lamps = s.plays[0].stage.lamps_of_effects(s.motion, held)?
+    for g in s.plays[0].stage.glows { for x in g {
+        let place = x.1
+        let shown = false
+        for l in lamps { if l.0 == x.0 {
+            place = l.1
+            shown = true
+        } }
+        s.r.world.place_light(x.0, place, shown)
+    } }
+}
+
+test "a piece slows down in the air, falls and gets nowhere without time" {
+    let arc = Arc { since: 0.5, at: math.Vec3.new(1.0, 2.0, 3.0), speed: math.Vec3.new(4.0, 3.0, 0.0) }
+    let p = Piece { born: 0.0, lasts: 5.0, size: 0.01, pull: 9.81, drag: 0.5, bounce: 0.3, sways: 0.0, heat: (0.0, 0.0), flat: false, arc, turn: math.Quat.IDENTITY, axis: math.Vec3.Y, spin: 0.0, cast: .None, slot: 0 }
+    assert p.on(arc, 0.5).0 == arc.at
+    let (at, speed) = p.on(arc, 1.5)
+    assert at.x > 3.0 && at.x < 5.0 && speed.x < 4.0 && speed.y < -4.0
+}
+test "a copy that is free is taken again" {
+    let c = Cast { model: "chip" }
+    assert c.take() == 0 && c.take() == 1
+    c.free(0)
+    assert c.numbers[1] == HIDDEN && c.take() == 0 && c.numbers.len() == 2 * NUMBERS
+}

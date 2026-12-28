@@ -129,12 +129,12 @@ Water water_at(FRAME, float3 p, float strong, float wide) {
     w.slope = waves(F, p.xz, strong * mix(0.45f, 1.0f, calm), wide, w.rest);
     w.slope += water_rings(F, p.xz, wide, w.rest);
     w.slope *= smoothstep(0.0f, 0.05f, w.depth);
-    float out_ = max(-near.y, 0.0f), amount;
+    float out_ = near.x > -9e3f ? max(-near.y, 0.0f) : 60.0f, amount;
     if (strong > 0.8f) {
         // Waves that break on their way to the shore.
         float beat = out_ * 0.16f + F.time * 0.11f + noise4(float3(p.xz * 0.05f, 6.0f)).x * 1.6f, line = smoothstep(0.62f, 0.97f, fract(beat)) * smoothstep(1.0f, 0.985f, fract(beat));
         amount = max(line * smoothstep(13.0f, 2.0f, out_) * 0.95f, smoothstep(0.32f, 0.03f, w.depth) * (0.45f + 0.35f * sin(F.time * 0.69f + p.x * 0.2f)));
-    } else if (strong > 0.5f) amount = smoothstep(0.30f, 0.02f, w.depth) * 0.55f;
+    } else if (strong > 0.5f) amount = smoothstep(0.22f, 0.02f, w.depth) * 0.62f * smoothstep(0.35f, 0.75f, noise4(float3(p.xz * 0.45f, F.time * 0.15f)).x);
     else amount = smoothstep(0.05f, 0.0f, w.depth) * 0.40f;
     w.foam = amount > 0.02f ? foam_pattern(p.xz + w.slope * 0.4f, amount) : 0.0f;
     return w;

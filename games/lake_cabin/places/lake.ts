@@ -30,8 +30,25 @@ export default place({
   },
   areas: { cabin: room("5x4 m", { door_to: "yard", windows: ["north", "east"], walls: "pine", ceiling: "pine", light: 60 }) },
   things: {
-    lantern: put("lantern", { at: [6, 0.2, 14] }),
+    table: put("table", { in: "cabin", against: "west" }),
+    chair: put("chair", { in: "cabin", next_to: "table" }),
+    bed: put("bed", { in: "cabin", corner: "north_east" }),
+    note: put("note", { on: "table" }),
+    bench: put("bench", { in: "yard", facing: "lake" }),
+    lantern: put("lantern", { at: "lake.west" }),
   },
   start: { at: "trail.end", facing: "lake" },
-  goal: ({ player }) => player.has("lantern"),
+  goal: ({ player, world }) => player.has("lantern") && world.isIn(player, "cabin"),
+  on: {
+    tick({ world }) {
+      // The sun goes down in four minutes, and stays below the horizon.
+      const height = Math.max(9 - world.time * 0.06, -8)
+      world.look({ sun: { height, heading: 305 + world.time * 0.04 } })
+    },
+    enter({ who, area, world, player }) {
+      if (area !== "lake" || !who.is_player || world.state.cold) return
+      world.state.cold = true
+      player.hint("The water is cold.")
+    },
+  },
 })

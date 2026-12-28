@@ -59,6 +59,8 @@ export interface Uneven {
   holds(x: number, z: number, y?: number): boolean
   /** The height of its water. */
   readonly water: number | null
+  /** The line that it goes along and half its width, for the plan. The whole land has none. */
+  readonly along?: { readonly line: readonly Point[]; readonly half: number }
 }
 
 const GROUNDS = ["grass", "soil", "rock", "sand", "snow", "gravel", "forest", "pebbles"] as const
@@ -221,7 +223,7 @@ export function layLand(land: LandFacts, ask: AskLand): LandLaid {
     const holds = wet
       ? (x: number, z: number, y?: number): boolean => { const g = ask.at(x, z); return g.water !== null && water !== null && Math.abs(g.water - water) < (f.is === "river" ? 40 : 0.01) && g.shore < 0 && (y === undefined || y < g.water + 0.05) && (f.is === "sea" || away(p, x, z) <= reach) }
       : (x: number, z: number): boolean => away(p, x, z) <= r
-    areas[s.name] = { from: [x0, z0], to: [x1, z1], floor: height(...middle), empty: false, uneven: { height, holds, water }, spots, ...(wet && water !== null ? { water: { height: water } } : {}) }
+    areas[s.name] = { from: [x0, z0], to: [x1, z1], floor: height(...middle), empty: false, uneven: { height, holds, water, ...(f.is === "sea" ? {} : { along: { line: p, half: r } }) }, spots, ...(wet && water !== null ? { water: { height: water } } : {}) }
   }
   return { made, areas, refused }
 }

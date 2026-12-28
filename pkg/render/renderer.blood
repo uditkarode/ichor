@@ -90,13 +90,13 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 76] = [
+priv const KERNELS: [str; 80] = [
     "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "weigh_lamps", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
     "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "find_sun", "shade", "lay_shine", "steady_picture",
-    "find_fog", "smooth_fog", "cover_fog", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
-    "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings",
+    "find_fog", "smooth_fog", "cover_fog", "light_plumes", "draw_plumes", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
+    "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings", "clear_sparks", "draw_sparks",
     "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "lay_interface", "copy_picture", "show_view", "add_input", "note_exact", "seek",
 ]
 /// Those whose rays look at the holes in leaves and hair, with the shaders that do so. `Holes` in `shaders/metal/platform.h`
@@ -242,6 +242,8 @@ priv struct Store {
     roofs: ichor.gpu.Texture
     rain_light: [ichor.gpu.Texture; 2]
     rain_sum: ichor.gpu.Buffer
+    /// The brightest spark on each pixel of the picture.
+    sparks_on: ichor.gpu.Buffer
     /// Light at the size of the picture, of this frame and the one before.
     linear: [ichor.gpu.Texture; 2]
     /// What the upscaler gives back for this frame.
@@ -315,6 +317,7 @@ priv struct Store {
     tune: [f32; 4]
     /// As in `shaders/core/types.h`.
     photo: u32 = 0
+    indoors: f32 = 0.0
     sky: Clouds
     drift: (f32, f32)
     settles: bool = false
@@ -379,6 +382,8 @@ pub struct Renderer {
     priv sky_of: Option<Look>
     /// How the rain fell in the last frame, when it did.
     priv rained: Option<math.Vec3>
+    /// Whether there were sparks in the last frame.
+    priv sparked: bool
     /// Whether the patterns that clouds are made of are there.
     priv baked: bool
     priv clouds: Clouds
@@ -400,6 +405,10 @@ pub struct Renderer {
     pub between: u32
     /// Milliseconds of the graphics card for the last frame that it finished.
     pub gpu_ms: f64
+    /// How much of a room is around the camera, from 0 for a street to 1.
+    pub indoors: f32 = 0.0
+    /// Milliseconds that the processor took to write down the last frame.
+    pub written_ms: f64 = 0.0
     /// When that was, on the graphics card's clock.
     priv ended: f64
     /// Frames that the graphics card has not finished yet, or that no one asked about.
@@ -637,12 +646,19 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.volume_out("rain_light_out", s.rain_light[now])
     b.volume("rain_light_before", s.rain_light[1 - now])
     b.buffer("uint", "rain_sum", s.rain_sum)
+    b.buffer("uint", "sparks_on", s.sparks_on)
+    b.buffer_from("Spark", "sparks", w.glowing.spark_words, m.frame.to_u64() % RING * MOST_SPARKS * SPARK_WORDS * 4)
+    b.buffer_from("Plume", "plumes", w.glowing.plume_words, m.frame.to_u64() % RING * MOST_PLUMES * PLUME_WORDS * 4)
+    b.buffer("PlumeLight", "plume_light", w.glowing.plume_light)
+    b.uint("spark_count", w.spark_count())
+    b.uint("plume_count", std.num.min(w.plume_count(), MOST_PLUMES.to_u32()))
     b.texture("linear", s.linear[now])
     b.image("linear_out", s.linear[now])
     b.texture("fresh", s.fresh)
     b.read_write("fresh_both", s.fresh)
     b.texture("linear_before", s.linear[1 - now])
     b.texture("overlay", s.overlay)
+    b.read_write("overlay_both", s.overlay)
     s.cleaning.write(mut b, now)
     b.uint("denoiser", if set.own_denoiser { DENOISER_OWN } else if set.upscaler == .Dlss { DENOISER_DLSS } else { DENOISER_METALFX })
     s.learned.write(mut b, now)
@@ -737,6 +753,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float3("wind", street_wind(look))
     b.float3("wind_way", street_way(m.blown))
     b.float("exposure_bias", look.exposure)
+    b.float("indoors", m.indoors)
     b.float("fixed_exposure", look.fixed_exposure)
     b.float3("fixed_white", look.fixed_white)
     b.float("contrast", look.contrast)
@@ -811,6 +828,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         roofs: storage(dev, ROOF_SIDE, ROOF_SIDE, .R32F)?
         rain_light: [rain_volume(dev)?, rain_volume(dev)?]
         rain_sum: ichor.gpu.Gpu.new_buffer(dev, set.width.to_u64() * set.height.to_u64() * 4, .Private)?
+        sparks_on: ichor.gpu.Gpu.new_buffer(dev, set.width.to_u64() * set.height.to_u64() * 4, .Private)?
         linear: [storage(dev, set.width, set.height, .RGBA16F)?, storage(dev, set.width, set.height, .RGBA16F)?]
         fresh: upscaler_picture(dev, set)?
         cleaning: new_cleaning(dev, set.own_denoiser, width, height)?
@@ -1014,6 +1032,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         cut: false
         sky_of: .None
         rained: .None
+        sparked: false
         baked: false
         clouds: no_clouds()
         blown: (0.0, 0.0)
@@ -1063,13 +1082,14 @@ pub fn Renderer.wait_turn(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor
 priv fn Renderer.start(mut r: Renderer, seconds: f32, casts: bool) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.wait_turn()?
     let b = Block.new(false)
-    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, noise: r.noise, reset: r.reset || r.cut, relight: r.reset || r.relight, resized: r.resized, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, photo: if !r.photo { 0 } else if r.photo_cleaner.raw != 0 { PHOTO_CLEANED } else { 1 }, sky: r.clouds, drift: r.drift(), settles: r.settles, pictures: r.between + 1 }
+    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, noise: r.noise, reset: r.reset || r.cut, relight: r.reset || r.relight, resized: r.resized, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, indoors: r.indoors, photo: if !r.photo { 0 } else if r.photo_cleaner.raw != 0 { PHOTO_CLEANED } else { 1 }, sky: r.clouds, drift: r.drift(), settles: r.settles, pictures: r.between + 1 }
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, m)
     let block = r.frame.to_u64() % RING * BLOCK_BYTES
     ichor.gpu.Gpu.write(r.blocks, block, b.view_words())
     r.steps.clear()
     let vessels = r.world.settle_vessels(r.camera.eye, r.frame.to_u64(), r.reset || r.relight, casts)
     ichor.gpu.Gpu.write(r.world.vessel_words, r.frame.to_u64() % RING * VESSELS * VESSEL_WORDS * 4, vessels)
+    r.world.settle_glowing(r.frame.to_u64() % RING, r.camera.eye, street_wind(r.look))
     Work { cmd: ichor.gpu.Gpu.begin(r.dev), block }
 }
 
@@ -1250,13 +1270,14 @@ priv fn light_differs(a: Look, b: Look) -> bool { sky_differs(a, b) || a.emissio
 /// Brings the sky up to date, and the values of it that the frame reads.
 priv fn Renderer.steps_sky(mut r: Renderer, w: Work, fresh: bool) needs { ichor.gpu.Gpu } {
     if r.sky_is_old() { r.draw_sky(w) }
+    // Smoke and fire have the pattern of clouds.
+    if !r.baked && (r.look.clouds > 0.0 || r.world.plume_count() > 0) {
+        r.step(w, "bake_weather", 512, 512)
+        r.step(w, "bake_cloud_shape", 128, 128 * 128)
+        r.step(w, "bake_cloud_detail", 64, 64 * 64)
+        r.baked = true
+    }
     if r.look.clouds > 0.0 {
-        if !r.baked {
-            r.step(w, "bake_weather", 512, 512)
-            r.step(w, "bake_cloud_shape", 128, 128 * 128)
-            r.step(w, "bake_cloud_detail", 64, 64 * 64)
-            r.baked = true
-        }
         r.step(w, "cast_cloud_shadows", CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE)
     }
     r.step(w, "prepare", 1, 1)
@@ -1310,6 +1331,12 @@ priv fn Renderer.open_lens(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
 /// the light of lamps is in a picture of its own.
 priv fn Renderer.finish_picture(mut r: Renderer, w: Work, glare: bool) needs { ichor.gpu.Gpu } {
     if r.look.has_lens() { r.open_lens(w) }
+    let sparks = r.world.spark_count()
+    if sparks > 0 {
+        if !r.sparked { r.step(w, "clear_sparks", r.settings.width, r.settings.height) }
+        r.step(w, "draw_sparks", sparks, 1)
+    }
+    r.sparked = sparks > 0
     let groups: Vec<Vec<Task>> = []
     for i in 0..BLOOM_LEVELS {
         let t = r.store.bloom[i.to_u64()]
@@ -1389,6 +1416,8 @@ pub fn Renderer.draw_ahead(mut r: Renderer, seconds: f32) needs { ichor.gpu.Gpu 
 }
 
 priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let began = std.perf.now_ns()
+    defer r.written_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     let width = r.input_width
     let height = r.input_height
     r.cut = r.camera.eye.distance(r.camera_before.eye) > 3.0 || r.camera.forward.dot(r.camera_before.forward) < 0.5
@@ -1420,6 +1449,8 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         task("find_fog", (width + 1) / 2, (height + 1) / 2), task("pick_before", width, height), task_list("send_paths", LIST_PATHS)
     ]
     let finds: Vec<Task> = [task_list("find_paths", LIST_PATHS), task_list("reflect_panes", LIST_REST), task("smooth_fog", (width + 1) / 2, (height + 1) / 2), task("find_sun", width, height)]
+    let plumes = r.world.plume_count()
+    if plumes > 0 { lights.push(task("light_plumes", plumes * PLUME_NODES.to_u32(), 1)) }
     if r.look.rain > 0.0 {
         lights.push(light_rain(rain_begins))
         finds.push(Task { name: "find_roofs", push: [ROOF_PARTS, r.frame % ROOF_PARTS, 0, 0], over: .Threads { width: ROOF_SIDE, height: ROOF_SIDE / ROOF_PARTS } })
@@ -1441,7 +1472,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         move lamps
         move finds
         [task_list("explore_paths", LIST_EXPLORE), task("cover_fog", width, height)]
-        [task_list("look_before", LIST_LOOK)]
+        if plumes > 0 { [task_list("look_before", LIST_LOOK), task("draw_plumes", width, height)] } else { [task_list("look_before", LIST_LOOK)] }
         [task("reuse_before", width, height)]
         [task("share_paths", width, height)]
         [task_list("look_shared", LIST_SHARE)]

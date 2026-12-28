@@ -147,7 +147,7 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8], cloth: bool) -> (Option<bbox3
     let indices: Vec<u32> = []
     for i in s.instances {
         let o = i.object.to_u64()
-        if s.objects[o].moves || s.objects[o].bends { continue }
+        if s.objects[o].moves || s.objects[o].bends || s.objects[o].thin { continue }
         let mesh = s.meshes[i.mesh.to_u64()]
         let m = s.materials[mesh.material.to_u64()]
         // `add_land` does the ground of a land, and water has a floor of its own.

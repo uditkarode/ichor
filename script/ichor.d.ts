@@ -165,7 +165,23 @@ declare module "ichor" {
     model?: ModelName
     /** Whether what glows on its model gives light. true by default. `ichor help light` has a lamp with a switch. */
     lit?: boolean
+    /** An effect that goes on for as long as the pose has it, on top of the thing and as wide as that: `effect: self.burns ? "fire" : null`. `ichor help effects` lists them all. */
+    effect?: EffectName | PoseEffect | null
   }
+
+  /** What `ichor help effects` lists. */
+  export type EffectName = "sparks" | "embers" | "splinters" | "chips" | "shards" | "drops" | "dust" | "smoke" | "steam" | "fire"
+  /** How an effect differs from what is usual. Its name decides all the rest. */
+  export interface EffectLook {
+    /** About how many meters it is across. */
+    readonly size?: number
+    /** For dust, smoke and steam. */
+    readonly color?: Color
+    /** The direction that most of it flies in, up by default. */
+    readonly toward?: Vec3
+  }
+  /** `at` is where it begins beside the thing's place, in meters to its right, up and behind it, on top of it by default. */
+  export interface PoseEffect extends EffectLook { readonly name: EffectName; readonly at?: Vec3 }
 
   /** What each rule gets. */
   export interface Event { readonly world: World; readonly player: Player }
@@ -208,6 +224,8 @@ declare module "ichor" {
     send(event: string): void
     /** Makes a sound here. `ichor help sounds` lists them all. */
     sound(name: SoundName, how?: Loudness): void
+    /** Lets sparks, dust or the like come out of its middle, once: `self.effect("sparks")`. `ichor help effects` lists them all, and one that goes on is in its pose. */
+    effect(name: EffectName, how?: EffectLook): void
     /** Puts it somewhere else at once. */
     put(where: Where): void
   }
@@ -400,6 +418,8 @@ declare module "ichor" {
     pick<T>(list: readonly T[]): T
     /** Makes a sound at a place. */
     sound(name: SoundName, at: Vec3 | Spot, how?: Loudness): void
+    /** Lets sparks, dust or the like come out of a place, once: `world.effect("dust", at, { size: 2 })`. `ichor help effects` lists them all. */
+    effect(name: EffectName, at: Vec3 | Spot, how?: EffectLook): void
     /** Lux at a point, with all lamps as they were after the last tick. A lit room has 100, a street at night 5, and moonlight 0.2. */
     light(at: Vec3): number
     win(text?: string): void
@@ -530,10 +550,12 @@ declare module "ichor" {
     /** Meters along the shared wall, from its middle to the east or south. */
     readonly shift?: number
     readonly height?: number
-    /** Materials, by name or color. */
+    /** Materials, by name or color. Walls and the ceiling are painted by default, and a color such as "#b9c8c4" is that of the paint. */
     readonly walls?: string
     readonly floor?: string
     readonly ceiling?: string
+    /** What skirting boards and the frames of doors and windows are of: white paint in a painted room. A room of brick, concrete or tiles has no skirting boards, and its frames are oak. */
+    readonly trim?: string
     /** How bright its lamp is in lux on the floor, 150 by default, and 0 for a dark room. */
     readonly light?: number
     /** Windows to the outside. */
@@ -565,7 +587,7 @@ declare module "ichor" {
    *     },
    *   },
    *   areas: { cabin: room("5x4 m", { door_to: "yard", windows: ["north"] }) },
-   *   things: { rock: put("crate", { at: "hill" }) },
+   *   things: { crate: put("wooden_crate", { at: "hill" }) },
    *   start: "trail.start",
    * })
    */
@@ -758,7 +780,7 @@ declare module "ichor" {
     /** Other names of it, with commas between them, that `ichor make` finds it by. */
     words?: string
   }
-  export type EngineMaterial = "oak" | "walnut" | "pine" | "steel" | "brass" | "iron" | "paper" | "leather" | "plaster" | "brick" | "concrete" | "tiles" | "glass" | "rubber" | "cloth" | "plastic"
+  export type EngineMaterial = "oak" | "walnut" | "pine" | "steel" | "brass" | "iron" | "paper" | "leather" | "plaster" | "brick" | "concrete" | "tiles" | "glass" | "rubber" | "cloth" | "plastic" | "paint"
   /** The materials of the engine, and those of the game. */
   export type MaterialName = EngineMaterial | keyof Materials
   export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; /** Lux that it shines with. */ readonly glow?: number }

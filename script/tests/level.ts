@@ -9,6 +9,8 @@ import { axes, inward, meet, slab, wrap } from "../runtime/flat.js"
 import type { Slab } from "../runtime/flat.js"
 import type { Block, V3 } from "../runtime/host.js"
 import { host } from "../runtime/host.js"
+import type { AskLand, LandFacts } from "../runtime/land.js"
+import type { LandMade } from "../runtime/handover.js"
 import { knownPlaces, levelOf } from "../runtime/level.js"
 import type { Files, KindDef, PlaceDef } from "../runtime/defs.js"
 import { plan } from "../runtime/plan.js"
@@ -267,6 +269,11 @@ test("facing", () => both({
   holds(edges(m, "a").heading === 90 && edges(m, "b").heading === 0, `a direction and the wall: ${edges(m, "a").heading} ${edges(m, "b").heading}`)
   for (const [n, to] of [["c", "a"], ["e", "c"]] as const) { const p = m.at(n), q = m.at(to); near(wrap(Math.atan2(q.block.at[0] - p.at[0], p.at[2] - q.block.at[2]) - p.heading), 0, `${n} looks at ${to}`, 0.02) }
 }))
+test("facing out of a corner", () => both({ a: put("crate", { in: "hall", corner: "south_west", facing: "middle" }), b: put("crate", { in: "hall", corner: "north_east", facing: "a" }) }, m => {
+  const mid = m.level.areas["hall"]!.axes, a = m.at("a"), b = m.at("b")
+  near(wrap(Math.atan2(mid.x - a.block.at[0], a.block.at[2] - mid.z) - a.heading), 0, "one looks at the middle", 0.05)
+  near(wrap(Math.atan2(a.block.at[0] - b.block.at[0], b.block.at[2] - a.block.at[2]) - b.heading), 0, "and the other at that one", 0.05)
+}))
 test("sizes of models come from the engine", () => { const m = sound(make(inHall({ it: put("model", { in: "hall" }) }))); near(m.at("it").block.half[1] * 2, 1.7, "its height") })
 
 // --- What does not fit
@@ -386,6 +393,51 @@ test("the scenes of the engine", () => {
     for (const n in l.spots) { if (doors.includes(n)) continue; const a = l.areas[n.split(".")[0]!]; if (!a || !meet({ x: l.spots[n]![0], z: l.spots[n]![2], hu: 0.01, hv: 0.01, turn: 0 }, slabOf(a), -0.35)) say(`${name}: ${n} is not in its area`) }
     for (const n in l.surfaces) holds(l.areas[l.surfaces[n]!.area] !== undefined, `${name}: ${n} is in an area`)
   }
+})
+
+// --- Open ground
+
+/** Ground that rises to the east by a tenth, with a round lake of 20 m whose water is at -1. */
+const slope: AskLand & { told: LandMade | null } = {
+  told: null,
+  begin(land) { this.told = land },
+  at(x, z) { const shore = Math.hypot(x - 20, z) - 10; return { y: shore < 0 ? -3 : x / 10, water: shore < 30 ? -1 : null, shore } },
+}
+const LAND: LandFacts = {
+  size: 120,
+  features: { lake: { is: "lake", at: [20, 0], wide: 20 }, yard: { is: "level", at: [-20, 10], wide: 12 }, trail: { is: "path", along: [[-50, -40], [-20, -30], [-10, 0]] } },
+  plants: { grass: { grow: "grass" }, wood: { grow: "pine", in: "yard", away_from: { lake: 3 } } },
+}
+const onLand = (more: Partial<PlaceFacts>): Layout => base({ land: LAND, things: {}, start: "trail.start", ...more }, scenes, [], slope)
+test("a land has an area for each feature", () => {
+  const l = onLand({ areas: { cabin: room("5x4 m", { door_to: "yard" }), field: zone([-40, 20], [-30, 30]) } })
+  for (const r of l.refused) say(r.why)
+  near(l.spots["trail.start"]![1], -5, "the height of a spot")
+  near(l.spots["field"]![1], -3.5, "the height of a zone")
+  near(l.areas["cabin"]!.floor, -2, "the floor of a room on level ground")
+  const [x, , z] = l.spots["lake.west"]!
+  holds(slope.at(x, z).shore > 0.5 && slope.at(x, z).shore < 1.5 && z === 0 && x < 20, "the spot of a lake is on dry ground at its shore")
+  holds(isIn(l, [20, -2, 0], "lake") && !isIn(l, [20, 0, 0], "lake") && !isIn(l, [35, -2, 0], "lake"), "in the lake is who is in its water")
+  holds(l.areas["lake"]!.water?.height === -1, "a lake tells the height of its water")
+  holds(isIn(l, [-20, -3, -30], "trail") && !isIn(l, [-20, -3, -20], "trail"), "a path is as wide as it is")
+  holds(isIn(l, [55, 5.5, 50], "ground") && areaOf(l, [-20, -2, -30]) === "trail", "all of it is ground")
+  const made = l.base.land!
+  holds(made.shapes.map(s => s.is).join() === "lake,level,level" && made.plants.length === 2 && made.clear.length === 15, "what the engine gets")
+  holds(names({ land: LAND }, scenes).areas["trail"]!.includes("end"), "names of spots")
+})
+test("what a land refuses", () => {
+  const why = (land: Partial<LandFacts>): string => base({ land: { ...LAND, ...land }, things: {}, start: "ground.middle" }, scenes, [], slope).refused.map(r => `${r.why} ${JSON.stringify(r.more)}`).join("; ")
+  holds(why({ features: { a: { is: "hil", at: [0, 0] } }, plants: {} }).includes("hill"), "an unknown feature")
+  holds(why({ features: { a: { is: "path" } }, plants: {} }).includes("two points"), "a path without points")
+  holds(why({ features: { a: { is: "sea" } }, plants: {} }).includes("north"), "a sea without a side")
+  holds(why({ features: { a: { is: "hill", at: [90, 0] } }, plants: {} }).includes("outside"), "a hill outside")
+  holds(why({ plants: { a: { grow: "palm" } } }).includes("birch"), "an unknown plant")
+  holds(why({ plants: { a: { grow: "oak", in: "wood" } } }).includes("lake"), "a plant in something unknown")
+  holds(why({ plants: { a: { grow: "oak", every: 0.1 } } }).includes("1.5"), "oaks that stand too close")
+  holds(why({ size: 5 }).includes("20 to 1000"), "a land that is too small")
+  holds(why({ height: x => 1 / (x - x) }).includes("no height"), "a height that is no number")
+  const no = base({ land: { size: 60, rough: 2 }, areas: { cabin: room("4x4 m") }, things: {}, start: "ground" }, scenes, [], slope).refused
+  holds(no.some(r => r.why.includes("level")), "a room without level ground")
 })
 
 // --- Sixty things in one room
