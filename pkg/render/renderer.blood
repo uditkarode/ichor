@@ -704,7 +704,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float("lens_focal", focal)
     b.float("lens_open", if look.aperture > 0.0 { focal * focal / look.aperture / SENSOR_HEIGHT * set.height.to_f32() * 0.5 } else { 0.0 })
     b.float("focus", look.focus)
-    b.float("shutter", if m.seconds > 0.0 && !m.reset { std.f32.min(look.shutter / m.seconds, 1.0) } else { 0.0 })
+    // Open for half of a frame at most, as in film cameras.
+    b.float("shutter", if m.seconds > 0.0 && !m.reset { std.f32.min(look.shutter / m.seconds, 0.5) } else { 0.0 })
     b.float("sharpness", look.sharpness)
     b.float("vignette", look.vignette)
     b.float("grain", look.grain)
