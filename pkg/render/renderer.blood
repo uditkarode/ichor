@@ -92,10 +92,10 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 83] = [
+priv const KERNELS: [str; 84] = [
     "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
-    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
+    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "watch_lamps", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
     "see", "primary", "catch_thrown_sun", "size_list", "aim_mirrors", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "find_sun", "shade", "lay_shine", "steady_picture",
     "find_fog", "smooth_fog", "cover_fog", "light_plumes", "draw_plumes", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings", "clear_sparks", "draw_sparks",
@@ -132,6 +132,11 @@ priv const LAMP_CELLS: u32 = 65536
 /// Frames after which the structure over all instances is built anew, when none came or went before.
 priv const SCENE_LASTS: u32 = 8
 priv const LAMP_CELL_BYTES: u64 = 392
+/// As in `shaders/core/changes.h`.
+priv const LAMP_WATCH_BYTES: u64 = 64
+/// Frames in which light that bounces has followed a change of the lamps.
+priv const STIRRED_FOR: u32 = 60
+priv const LAMP_CHANGES_BYTES: u64 = 16 + 16 * 112
 /// How many lamps a frame weighs, counted anew for each cell, and how many when the camera jumped.
 priv const LAMPS_WEIGHED: u64 = 1000000
 priv const LAMPS_WEIGHED_AT_ONCE: u64 = 16000000
@@ -219,6 +224,8 @@ priv struct Store {
     calm: [ichor.gpu.Texture; 2]
     depth: ichor.gpu.Texture
     motion: ichor.gpu.Texture
+    /// The same for a denoiser outside of the engine, in the frames after lamps changed: pixels whose light is new have no past.
+    motion_lit: ichor.gpu.Texture
     normal: ichor.gpu.Texture
     roughness: ichor.gpu.Texture
     diffuse: ichor.gpu.Texture
@@ -283,6 +290,9 @@ priv struct Store {
     cells: ichor.gpu.Buffer
     sums: ichor.gpu.Buffer
     lamp_cells: ichor.gpu.Buffer
+    /// The lamps of the last frame, and the list of those that changed since.
+    lamps_watched: ichor.gpu.Buffer
+    changes: ichor.gpu.Buffer
     pairs: ichor.gpu.Buffer
     pair_first: ichor.gpu.Buffer
     pair_side: ichor.gpu.Buffer
@@ -395,6 +405,8 @@ pub struct Renderer {
     /// Frames since the light last changed.
     priv steady: u32
     priv relight: bool
+    /// For how many frames more the light still follows lamps that moved, appeared or went.
+    priv stirred: u32 = 0
     priv look_before: Look
     priv frame: u32
     priv reset: bool
@@ -572,6 +584,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Cell", "cells", s.cells)
     b.buffer("CellSum", "sums", s.sums)
     b.buffer("LampCell", "lamp_cells", s.lamp_cells)
+    b.buffer("LampWatch", "lamps_watched", s.lamps_watched)
+    b.buffer("LampChanges", "changes", s.changes)
     b.buffer("uint", "pairs", s.pairs)
     b.buffer("uint", "pair_first", s.pair_first)
     b.buffer("uint", "pair_side", s.pair_side)
@@ -612,6 +626,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.image("depth_out", s.depth)
     b.texture("motion", s.motion)
     b.image("motion_out", s.motion)
+    b.image("motion_lit_out", s.motion_lit)
     b.texture("normal", s.normal)
     b.image("normal_out", s.normal)
     b.texture("roughness", s.roughness)
@@ -816,6 +831,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         calm: [calm_picture(dev, set, width, height)?, calm_picture(dev, set, width, height)?]
         depth: storage(dev, width, height, .R32F)?
         motion: storage(dev, width, height, .RG16F)?
+        motion_lit: storage(dev, width, height, .RG16F)?
         normal: storage(dev, width, height, .RGBA16F)?
         roughness: storage(dev, width, height, .R8)?
         diffuse: storage(dev, width, height, .RGBA8Srgb)?
@@ -871,6 +887,8 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         cells: ichor.gpu.Gpu.new_buffer(dev, CACHE_CELLS.to_u64() * CELL_BYTES, .Private)?
         sums: ichor.gpu.Gpu.new_buffer(dev, CACHE_CELLS.to_u64() * CELL_BYTES, .Private)?
         lamp_cells: ichor.gpu.Gpu.new_buffer(dev, LAMP_CELLS.to_u64() * LAMP_CELL_BYTES, .Private)?
+        lamps_watched: ichor.gpu.Gpu.new_buffer(dev, LAMPS_NEAR.to_u64() * LAMP_WATCH_BYTES, .Private)?
+        changes: ichor.gpu.Gpu.new_buffer(dev, LAMP_CHANGES_BYTES, .Private)?
         pairs: upload(dev, tables)?
         pair_first: upload(dev, first)?
         pair_side: upload(dev, PAIR_SIDES)?
@@ -890,6 +908,7 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, own: bool, width: u32,
     if s.calm[0].width > 1 { for i in 0..2 { s.calm[i] = again(dev, s.calm[i], width, height)? } }
     s.depth = again(dev, s.depth, width, height)?
     s.motion = again(dev, s.motion, width, height)?
+    s.motion_lit = again(dev, s.motion_lit, width, height)?
     s.normal = again(dev, s.normal, width, height)?
     s.roughness = again(dev, s.roughness, width, height)?
     s.diffuse = again(dev, s.diffuse, width, height)?
@@ -1464,6 +1483,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.look_before = r.look
     let aspect = r.settings.width.to_f32() / r.settings.height.to_f32()
     let bending = r.world.settle_figures(r.camera, aspect, r.settings.height.to_f32())
+    r.stirred = if bending.lights_move { STIRRED_FOR } else if r.stirred > 0 { r.stirred - 1 } else { 0 }
     r.make_due(r.averaging)?
     let fresh = r.clouds_are_old()
     r.aim_clouds(seconds, fresh)
@@ -1504,6 +1524,8 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if r.look.sun_height > DUSK && r.world.pane_ways.len() > 0 { lamps.push(task("catch_thrown_sun", width, height)) }
     let groups: Vec<Vec<Task>> = []
     if r.resized { groups.push([task("forget_pixels", width * height, 1)]) }
+    // The light cache goes by which lamps changed.
+    if r.world.lamps_near > 0 { groups.push([task("watch_lamps", r.world.lamps_near, 1)]) }
     groups.append_move([
         move begins
         [task("primary", width, height)]
@@ -1512,7 +1534,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         move finds
         [task_list("explore_paths", LIST_EXPLORE), task("cover_fog", width, height)]
         if plumes > 0 { [task_list("look_before", LIST_LOOK), task("draw_plumes", width, height)] } else { [task_list("look_before", LIST_LOOK)] }
-        [task("reuse_before", width, height)]
+        [task_with("reuse_before", if r.stirred > 0 { 1 } else { 0 }, width, height)]
         [task("share_paths", width, height)]
         [task_list("look_shared", LIST_SHARE)]
         [task("merge_paths", width, height)]
@@ -1696,7 +1718,7 @@ priv fn Renderer.denoise(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     ichor.gpu.Gpu.denoise(w.cmd, r.dev, r.denoiser, ichor.gpu.DenoiseFrame {
         color: s
         depth: r.store.depth
-        motion: r.store.motion
+        motion: if r.stirred > 0 { r.store.motion_lit } else { r.store.motion }
         normal: r.store.normal
         roughness: r.store.roughness
         diffuse_albedo: r.store.diffuse
