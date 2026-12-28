@@ -7,6 +7,7 @@ export default screen({
   pauses: true,
   show: ({ world }) => world.state.typing,
   view: ({ world }) => {
+    const { tries } = world.thing("safe")
     const press = (key: string): void => {
       const { state } = world
       if (key === "Leave") state.typing = false
@@ -20,6 +21,9 @@ export default screen({
           <box style={{ backgroundColor: "#0a140c", borderRadius: 8, height: 76, justifyContent: "center", alignItems: "center" }}>
             <text style={{ fontSize: 44, fontFamily: "mono", color: "#79e08c", letterSpacing: 14 }}>{world.state.typed.padEnd(4, "-")}</text>
           </box>
+          <text style={{ fontSize: 20, textAlign: "center", color: tries < 3 ? "#ff8f80" : "#b9c0c9" }}>
+            {tries === 3 ? "4 digits" : `Wrong code. ${tries === 1 ? "1 try" : `${tries} tries`} left`}
+          </text>
           {ROWS.map(row => (
             <box key={row.join()} style={{ flexDirection: "row", gap: 12 }}>
               {row.map(key => (

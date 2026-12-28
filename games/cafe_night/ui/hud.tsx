@@ -6,15 +6,19 @@ export default screen({
   show: ({ world }) => world.stage === "play",
   view: ({ player, world }) => {
     const seen = world.thing("guard").notice
+    const labels = player.items.map(i => i.label.charAt(0).toUpperCase() + i.label.slice(1))
     return (
       <>
-        {player.items.length > 0 && (
-          <box style={{ position: "absolute", left: 40, bottom: 40, flexDirection: "row", gap: 10 }}>
-            {player.items.map(i => (
-              <box key={i.name} style={{ backgroundColor: PANEL, borderRadius: 8, padding: [10, 16] }}>
-                <text style={{ fontSize: 20 }}>{i.label}</text>
-              </box>
-            ))}
+        {labels.length > 0 && (
+          <box style={{ position: "absolute", left: 0, right: 0, bottom: 40, flexDirection: "row", justifyContent: "center", gap: 10 }}>
+            {[...new Set(labels)].map(label => {
+              const count = labels.filter(l => l === label).length
+              return (
+                <box key={label} style={{ backgroundColor: PANEL, borderColor: "#f2e6cf80", borderWidth: 2, borderRadius: 8, padding: [12, 22] }}>
+                  <text style={{ fontSize: 24, color: "#f2e6cf" }}>{count > 1 ? `${label} x ${count}` : label}</text>
+                </box>
+              )
+            })}
           </box>
         )}
         {seen > 0 && (
@@ -31,7 +35,7 @@ export default screen({
               <text style={{ fontSize: 22 }}>{`${l.who}: ${l.text}`}</text>
             </box>
           ))}
-          {(world.message ?? world.prompt) && (
+          {!world.state.typing && (world.message ?? world.prompt) && (
             <box style={{ backgroundColor: PANEL, borderRadius: 8, padding: [10, 18] }}>
               <text style={{ fontSize: 20 }}>{world.message ?? `E   ${world.prompt}`}</text>
             </box>

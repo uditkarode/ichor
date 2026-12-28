@@ -30,5 +30,9 @@ export default test({
     bot.goTo("sidewalk.south", { run: true })
     bot.goTo("far_sidewalk.south", { run: true })
     expect(world.stage === "won" && world.state.seen === 0, "nobody saw the player")
+    const { took } = world.state
+    expect(took > 30 && Math.abs(took - world.time) < 1, "the time that it took is kept")
+    bot.wait(5)
+    expect(world.state.took === took, "it stands still after the end")
   },
 })
