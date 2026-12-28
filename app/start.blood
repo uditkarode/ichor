@@ -1,0 +1,239 @@
+/// How a packed game starts for the person who plays it: with a window that shows how far it is, a picture quality that the
+/// computer can keep up with, a message in a window when something is wrong, and a log. app/pack.blood makes the packages.
+namespace ichor
+
+/// The folders beside the program that can have a packed game. The second one is that of a Mac app.
+const PACKED: [str; 2] = ["data", "../Resources"]
+
+/// What someone can say behind the name of a packed game, for tests.
+const PACKED_OPTIONS: [str; 9] = ["place", "size", "upscale", "budget", "sound", "volume", "focus", "without", "run"]
+
+/// The folder of the game that comes with this program, or none for the engine itself.
+fn packed_game() -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let here = std.path.parent(std.sys.Process.self_path() ?? return .None) ?? return .None
+    for f in PACKED {
+        let folder = std.path.join(here, f)
+        if std.sys.Fs.exists(std.path.join(folder, ichor.game.PACK)) ?? false { return .Some(folder) }
+    }
+    .None
+}
+
+/// The picture that a computer can draw fast enough. It is measured at the first start, and again with another graphics card.
+@derive(std.Json, Eq) struct Quality { card: str, width: u32, height: u32, frames: u32 }
+
+/// The file for it in the folder of the player.
+const QUALITY: str = "picture.json"
+/// The size to measure with.
+const MEASURED: (u32, u32) = (1920, 1080)
+/// The share of the time between two pictures that the graphics card may work. The rest is for the system and for harder moments.
+const BUSY: f64 = 0.9
+
+/// The share of the pixels of `MEASURED` that 2560x1440 and 1280x720 have, and what a frame of the smaller one takes beyond that,
+/// since a part of the work is the same for every size.
+const LARGE: f64 = 1.78
+const SMALL: f64 = 0.44
+const SAME: f64 = 0.1
+
+/// Chooses the size and the pictures a second from the milliseconds that a frame of `MEASURED` takes, traced at half of its width
+/// and at a third, which is the coarsest. `Session.fit` then chooses the traced size while the game runs.
+fn quality_for(card: str, half: f64, third: f64) -> Quality {
+    let room = 1000.0 / 60.0 * BUSY
+    let (width, height, frames): (u32, u32, u32) =
+        if half * LARGE <= room { (2560, 1440, 60) }
+        else if third <= room { (1920, 1080, 60) }
+        else if third * (SMALL + SAME) <= room { (1280, 720, 60) }
+        else if third <= room * 2.0 { (1920, 1080, 30) }
+        else { (1280, 720, 30) }
+    Quality { card: card.clone(), width, height, frames }
+}
+
+test "a slower card gets fewer pixels, and then fewer pictures" {
+    let of: fn(f64, f64) -> (u32, u32) = { half, third =>
+        let q = quality_for("card", half, third)
+        (q.height, q.frames)
+    }
+    assert of(6.0, 4.0) == (1440, 60)
+    assert of(13.0, 9.0) == (1080, 60)
+    assert of(22.0, 14.9) == (1080, 60)
+    assert of(33.0, 24.0) == (720, 60)
+    assert of(45.0, 29.0) == (1080, 30)
+    assert of(90.0, 60.0) == (720, 30)
+}
+
+/// Milliseconds of the graphics card for a frame of this place, traced at 1 / `upscale` of the width.
+priv fn Session.time_at(mut s: Session, upscale: f32) -> f64 needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+    s.put("upscale", upscale)
+    // The first frames build up what the later ones go on with.
+    for _ in 0..14 { s.draw_still()? }
+    let sum: f64 = 0.0
+    for _ in 0..8 {
+        s.draw_still()?
+        sum += s.gpu_ms
+    }
+    sum / 8.0
+}
+
+/// The window while a game loads: its title and a bar that fills.
+priv struct Loading {
+    window: ichor.gpu.Window
+    texture: ichor.gpu.Texture
+    width: u32
+    height: u32
+    pixels: Vec<u8>
+    /// How far the bar was the last time.
+    filled: u32 = 0
+}
+
+/// 0xRRGGBB. Black, the title, and the bar when it is empty and full.
+priv const INK: [u32; 4] = [0x0c0c0e, 0xe8e6e1, 0x2c2c30, 0xe8e6e1]
+
+/// The left and the right end of the bar, its top and its bottom.
+priv fn Loading.bar(l: Loading) -> (u32, u32, u32, u32) {
+    let wide = l.width / 4
+    let top = l.height * 58 / 100
+    (l.width / 2 - wide / 2, l.width / 2 + wide / 2, top, top + std.num.max(l.height / 180, 2))
+}
+
+priv fn Loading.fill(mut l: Loading, from_: u32, to: u32, color: u32) {
+    let (left, _, top, bottom) = l.bar()
+    for y in top..bottom { for x in left + from_..left + to {
+        let at = (y.to_u64() * l.width.to_u64() + x.to_u64()) * 4
+        for k in 0..3u64 { l.pixels[at + k] = ((color >> (k.to_u32() * 8)) & 255).to_u8() }
+    } }
+}
+
+priv fn Loading.new(dev: ichor.gpu.Device, window: ichor.gpu.Window, title: str, width: u32, height: u32) -> Loading needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError } {
+    let pixels: Vec<u8> = Vec.with_capacity(width.to_u64() * height.to_u64() * 4)
+    // Windows show blue first. The colors of the letters are the other way round, so they are turned here.
+    let turned: fn(u32) -> u32 = { c => ((c & 255) << 16) | (c & 0xff00) | (c >> 16) }
+    for _ in 0..width.to_u64() * height.to_u64() { for b in [(INK[0] & 255).to_u8(), ((INK[0] >> 8) & 255).to_u8(), (INK[0] >> 16).to_u8(), 255u8] { pixels.push(b) } }
+    // Without its letters the window still shows the bar.
+    let font = (try { ichor.interface.Font.new(std.sys.Fs.read("script/fonts/serif.ttf")?)? }).ok()
+    if font is .Some(f) {
+        let size = height.to_f32() / 13.0
+        let room = width.to_f32() * 0.85
+        size = std.f32.min(size, size * room / std.f32.max(f.width_of(title, size), 1.0))
+        ichor.interface.paint(f, width, height, [f.line(title, width.to_f32() / 2.0, height.to_f32() * 0.49, size, turned(INK[1]))], mut pixels)
+    }
+    let l = Loading { window, texture: ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width, height, format: .BGRA8 })?, width, height, pixels: move pixels }
+    let (left, right, _, _) = l.bar()
+    l.fill(0, right - left, INK[2])
+    l
+}
+
+/// Shows how much is done, from 0 to 1. Returns false when the person closed the window.
+priv fn Loading.show(mut l: Loading, dev: ichor.gpu.Device, share: f32) -> bool needs { ichor.gpu.Gpu, ichor.gpu.Screen } {
+    let (left, right, _, _) = l.bar()
+    let to = std.num.max((std.f32.clamp(share, 0.0, 1.0) * (right - left).to_f32()).to_u32(), l.filled)
+    l.fill(l.filled, to, INK[3])
+    l.filled = to
+    ichor.gpu.Gpu.write_texture(l.texture, 0, l.pixels)
+    for i in ichor.gpu.Screen.input(l.window) { if i is .Close { return false } }
+    if ichor.gpu.Screen.is_shown(l.window) { ichor.gpu.Screen.present(dev, l.window, l.texture, 0.0) }
+    true
+}
+
+/// Starts the game in `folder` for a player, and returns when they end it. `args` are options such as `size=1280x720`.
+fn start_packed(folder: str, args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
+    let title = "This game"
+    let log = ""
+    let told: (str, str) = try {
+        let program = std.sys.Process.self_path()?
+        let pack = ichor.game.read_pack(folder)?
+        title = pack.title.clone()
+        // Saved games and settings are there too.
+        let own = ichor.game.user_folder(title)
+        std.sys.Fs.make_dir_all(own)?
+        log = std.path.join(own, "log.txt")
+        let _ = ichor.start.log_to(log)
+        if !ichor.start.enter(folder) { fail Refused { why: "its folder $folder can't be opened" } }
+        play_packed(pack, own, program, args)?
+        return 0
+    } catch {
+        ichor.gpu.GpuError { what, found, lost } => (if lost { "The graphics card stopped." } else if found == "" { "$title does not start." } else { NEEDS_CARD }, if found == "" { what } else { "$what. This computer has: $found" })
+        ichor.game.Broken { why } | Refused { why, .. } => ("$title does not start.", why)
+        ichor.motion.MotionError { what } => ("$title does not start.", what)
+        ichor.scene.BadFile { path, why } => (DAMAGED, "$path: $why")
+        std.sys.IoError { path, kind } => (DAMAGED, "$path: $kind")
+        std.Malformed { .. } => (DAMAGED, "a file can't be read")
+    }
+    std.sys.Stdio.eprintln("${told.0} ${told.1}")
+    let shown = ichor.start.tell(title, "${told.0}\n\n${told.1}${if log == "" { "" } else { "\n\nThis file tells more: $log" }}")
+    if !shown { std.sys.Stdio.eprintln("no window for this message") }
+    1
+}
+
+priv const DAMAGED: str = "A part of the game is missing or damaged. Unpack it again, with all of its files."
+priv const NEEDS_CARD: str = if std.os.target() is .MacOs { "It needs a Mac with an Apple chip (M1 or newer) and macOS 15 or newer." } else { "It needs a graphics card that can trace rays, such as an NVIDIA RTX card with 8 GB of memory, and a new driver for it." }
+
+/// Writes a line into the log, with the time since the start.
+priv fn note(began: u64, what: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("${(std.perf.now_ns() - began) / 1000000} ms: $what") }
+
+priv fn play_packed(pack: ichor.game.Pack, own: str, program: str, args: [str]) needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { Refused, ichor.gpu.GpuError, ichor.game.Broken, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+    let began = std.perf.now_ns()
+    // Systems can add words of their own.
+    let given = [a.clone() for a in args if PACKED_OPTIONS.any(|o| a.starts_with("$o="))]
+    let without: Set<str> = Set.new()
+    for x in (option(given, "without") ?? "").split(",") { without.insert(x.clone()) }
+    let dev = try { ichor.gpu.Gpu.open(without, own)? } catch {
+        ichor.gpu.GpuError { what, found, .. } => fail ichor.gpu.GpuError { what, found: if found == "" { "no graphics card that answers" } else { found } }
+    }
+    defer ichor.gpu.Gpu.close(dev)
+    let info = ichor.gpu.Gpu.info(dev)
+    note(began, "${pack.title} on ${info.name}, with ${std.text.join(info.uses, " ")}")
+    if !info.ray_tracing { fail ichor.gpu.GpuError { what: "This graphics card can't trace rays", found: info.name.clone() } }
+
+    let file = std.path.join(own, QUALITY)
+    let known = (try std.json.decode<Quality>(std.sys.Fs.read_text(file) ?? "")).ok()
+    if known is .Some(q) { if q.card != info.name { known = .None } }
+    let (width, height) = if option(given, "size") is .Some(x) { size_of(x)? } else if known is .Some(q) { (q.width, q.height) } else { MEASURED }
+    let window = ichor.gpu.Screen.open_window(dev, pack.title, ichor.gpu.WindowDesc { width: 1280, height: 1280 * height / width, shown_width: width, shown_height: height, focus: (option(given, "focus") ?? "1") != "0" })?
+    let loading = Loading.new(dev, window, pack.title, width, height)?
+    let _ = loading.show(dev, 0.02)
+    note(began, "the window is open")
+    let engine = std.path.resolve(".")?
+    let folders = ichor.game.Folders { engine: engine.clone(), game: std.path.join(engine, "game"), user: own.clone(), ahead: ichor.game.clock_ahead(), packed: true }
+    let upscale = number("upscale", option(given, "upscale") ?? wanted_scale(folders))?
+    let settings = ichor.render.Settings { width, height, upscale, texture_limit: 16384 }
+    let s = open_play(dev, folders, option(given, "place"), move settings, |share| { if !loading.show(dev, share) { std.sys.Process.exit(0) } })?
+    s.folder = own.clone()
+    note(began, "the game is loaded")
+
+    let frames = if known is .Some(q) { q.frames } else { 60u32 }
+    if known is .None && option(given, "size") is .None && option(given, "budget") is .None {
+        let half = s.time_at(2.0)?
+        let _ = loading.show(dev, 0.97)
+        let third = s.time_at(3.0)?
+        let q = quality_for(info.name, half, third)
+        std.sys.Fs.write(file, std.bytes.of_str(std.json.encode(q)))?
+        note(began, "a frame takes ${half} ms, or ${third} ms with a coarse trace. So the game has ${q.width}x${q.height} pixels and ${q.frames} pictures a second")
+        // The window and all that is drawn keep the size that they begin with. More pixels can wait for the next start.
+        if q.height < MEASURED.1 {
+            ichor.gpu.Screen.close_window(window)
+            ichor.gpu.Gpu.close(dev)
+            ichor.start.start_again(program, args)
+            std.sys.Process.exit(1)
+        }
+        frames = q.frames
+        s.put("upscale", upscale)
+    }
+    s.budget = if option(given, "budget") is .Some(x) { number("budget", x)?.to_f64() } else { 1000.0 / frames.to_f64() * BUSY }
+    s.r.warm_up(SCALES)?
+    let _ = loading.show(dev, 1.0)
+    s.mark_beginning()?
+    s.playing = true
+    let speakers: Vec<ichor.sound.Output> = []
+    if (option(given, "sound") ?? "1") != "0" {
+        try {
+            speakers.push(ichor.sound.Speaker.open_speaker(number("volume", option(given, "volume") ?? "1")?)?)
+            s.hearing.begin()
+        } catch { ichor.sound.SoundError { what } => note(began, "no sound: $what"), _ => ? }
+    }
+    if option(given, "run") is .Some(commands) {
+        for line in std.sys.Fs.read_text(commands)?.split("\n") { if line.trim() != "" && !s.quit { std.sys.Stdio.eprintln(s.run(line.trim())) } }
+    }
+    note(began, "the game begins")
+    let nobody: Option<std.os.Fd> = .None
+    defer close_any(move nobody)
+    serve(mut s, "", nobody, false, .Some(window), mut speakers)?
+}

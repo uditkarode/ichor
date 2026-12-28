@@ -306,14 +306,7 @@ pub fn Land.grows(l: Land, r: PlantRule, x: f32, z: f32, g: GroundAt, up: f32) -
     if r.on.len() > 0 && !r.on.any(|n| match l.form(n) { .Some(i) => l.forms[i].away(l, x, z) < (if r.kind == "reeds" { 3.0 } else { 0.0 }), .None => false }) { return false }
     for a in r.away { if l.form(a.of) is .Some(i) { if l.forms[i].away(l, x, z) < a.meters.to_f32() { return false } } }
     if trunk || rock { for f in l.forms { if (f.is == .Level || f.is == .Steps || f.is == .Fence || f.is == .Wall) && f.away(l, x, z) < (if trunk { 1.4 } else { 0.5 }) { return false } } }
-    for k in 0..l.def.clear.len() / 5 {
-        let c = l.def.clear
-        let (u, v, turn, more) = (x - c[k * 5].to_f32(), z - c[k * 5 + 1].to_f32(), c[k * 5 + 4].to_f32(), if trunk { 1.4f32 } else if rock { 0.6f32 } else { 0.0f32 })
-        if u.abs() + v.abs() > 60.0 { continue }
-        let (p, q) = (std.f32.cos(turn), std.f32.sin(turn))
-        if (u * p + v * q).abs() < c[k * 5 + 2].to_f32() + more && (v * p - u * q).abs() < c[k * 5 + 3].to_f32() + more { return false }
-    }
-    true
+    !l.is_clear(x, z, if trunk { 1.4 } else if rock { 0.6 } else { 0.0 })
 }
 
 /// The plant in one square of the pattern of a rule, whose squares are `every` meters wide: its eight numbers and its form, or

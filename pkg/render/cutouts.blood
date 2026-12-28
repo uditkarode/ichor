@@ -47,12 +47,13 @@ priv fn write_bake_block(mut b: Block, textures: ichor.gpu.Buffer, materials: ic
 }
 
 /// The shaders that prepare a scene once.
-fn bake_shaders(dev: ichor.gpu.Device, shaders: str) -> ichor.gpu.Shaders needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+fn bake_shaders(dev: ichor.gpu.Device, shaders: str) -> ichor.gpu.Shaders needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } { ichor.gpu.Gpu.compile(dev, bake_source(shaders, ichor.gpu.Gpu.language())?)? }
+
+fn bake_source(shaders: str, language: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let d = Block.new(true)
     let nothing = ichor.gpu.Buffer {}
     write_bake_block(mut d, nothing, nothing, nothing, nothing, nothing)
-    let language = ichor.gpu.Gpu.language()
-    ichor.gpu.Gpu.compile(dev, shader_source(shaders, "$language/bake.$language", d.declaration())?)?
+    shader_source(shaders, "$language/bake.$language", d.declaration())?
 }
 
 /// Runs one of them, and returns the word that it has written for each of `width` times `height` places.

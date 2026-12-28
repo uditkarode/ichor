@@ -258,7 +258,7 @@ priv fn new_ray_pipeline(dev: ichor.gpu.Device, shaders: ichor.gpu.Shaders, entr
 }
 
 pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
-    fn open(without: Set<str>) -> ichor.gpu.Device fails { ichor.gpu.GpuError } {
+    fn open(without: Set<str>, keeps: str) -> ichor.gpu.Device fails { ichor.gpu.GpuError } {
         let .Some(d) = Mtl.create_device() else { fail ichor.gpu.GpuError { what: "this Mac has no Metal device" } }
         let q = Mtl.new_queue(d, 64)
         let desc = Mtl.new(Mtl.c_residency_desc())

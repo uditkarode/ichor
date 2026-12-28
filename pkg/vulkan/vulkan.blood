@@ -5,9 +5,11 @@
 namespace ichor.vulkan
 
 pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
-    fn open(without: Set<str>) -> ichor.gpu.Device fails { ichor.gpu.GpuError } {
+    fn open(without: Set<str>, keeps: str) -> ichor.gpu.Device fails { ichor.gpu.GpuError } {
         let raw = record(open_device(without)?)
         let s: State = load(raw)
+        s.keeps = Sys.allocate(1, keeps.len() + 1)
+        let _ = Sys.put_bytes(s.keeps, keeps, keeps.len())
         s.pipelines = s.open_pipelines()
         store(raw, s)
         for i in 0..ORDERS + 1 {

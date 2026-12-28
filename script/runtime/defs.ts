@@ -1,6 +1,7 @@
 /** The functions that a game's files call. Each returns what it was given with a mark, and world.ts does the rest. */
 import type { Travel } from "./carriers.js"
 import { Refusal } from "./refusal.js"
+import type { CameraDef } from "./camera.js"
 import type { PoseEffect } from "./effects.js"
 import type { LandFacts } from "./land.js"
 import type { V3 } from "./host.js"
@@ -46,7 +47,8 @@ export interface CharacterDef {
   on?: Record<string, Rule>
   events?: Record<string, Rule>
 }
-export interface PlayerDef { view?: "eyes" | "behind"; camera_back?: number; camera_right?: number; camera_up?: number; figure?: string; walk?: number; run?: number; sneak?: number; reach?: number; throws?: number; pulls_up?: number }
+export type ViewName = "eyes" | "behind" | "above" | "angle" | "side" | "fixed"
+export interface PlayerDef { view?: ViewName; label?: string; pointer?: boolean; click_to_walk?: boolean; camera_far?: number; camera_turn?: number; camera_down?: number; camera_fov?: number; camera_cut?: number | false; camera_back?: number; camera_right?: number; camera_up?: number; figure?: string; walk?: number; run?: number; sneak?: number; reach?: number; throws?: number; pulls_up?: number }
 export interface GameDef { title: string; first: string; state?: Record<string, Data>; player?: PlayerDef; keys?: Record<string, string>; menu?: false | Partial<Record<"save" | "settings" | "restart" | "quit", boolean>> }
 export interface Put { put: string; where: Record<string, any> }
 export interface PlaceDef {
@@ -59,11 +61,20 @@ export interface PlaceDef {
   start: string | { at: string | V3; facing?: string | number }
   goal?: (event: any) => boolean
   on?: Record<string, Rule>
+  view?: ViewName
+  /** Fixed cameras, by the areas that they show. */
+  cameras?: Record<string, CameraDef>
 }
+type Line = readonly [who: string | null, text: string]
+export interface ShotDef { camera: CameraDef; to?: CameraDef; blend?: number; seconds?: number; says?: Line | readonly Line[]; do?: Rule; until?: (event: any) => boolean; within?: number }
+export interface CutsceneDef { place: string; shots: ShotDef[]; end?: Rule; back?: number; bars?: boolean }
+export interface ChoiceDef { text: string; if?: (event: any) => boolean; do?: Rule; next?: string }
+export interface StepDef { says: string | Line | readonly Line[]; do?: Rule; choices?: ChoiceDef[]; next?: string | ((event: any) => string | null) }
+export interface DialogueDef { with: string; start?: string; steps: Record<string, StepDef>; end?: Rule; camera?: "cuts" | "stays" }
 export interface ModelDef { size: V3; file?: string; turn?: number; words?: string; parts?: object[]; hinge?: "middle" | "left" | "right"; top?: number; credit?: string }
 /** The name of a material, or what it is made of. */
 export interface MaterialDef { of?: string; color?: string; rough?: number; metal?: boolean; glow?: number; beam?: number; pictures?: string; wide?: number; like?: string; credit?: string; words?: string }
-export interface ScreenDef { show?: (event: any) => boolean; view: (event: any) => any; pauses?: boolean; layer?: number }
+export interface ScreenDef { show?: (event: any) => boolean; view: (event: any) => any; pauses?: boolean; layer?: number; cutscenes?: boolean }
 /** What a file in texts/ has. `main` is the one that says which texts there are. */
 export interface TextsDef { main: boolean; all: Record<string, string | ((...given: never[]) => string)> }
 export interface TestDef { place: string; within?: number; play(event: any): void; always?: (event: any) => boolean }
@@ -71,6 +82,7 @@ export interface TestDef { place: string; within?: number; play(event: any): voi
 export type Made =
   | { of: "game"; def: GameDef } | { of: "kind"; def: KindDef } | { of: "character"; def: CharacterDef } | { of: "place"; def: PlaceDef }
   | { of: "model"; def: ModelDef } | { of: "material"; def: MaterialDef } | { of: "screen"; def: ScreenDef } | { of: "test"; def: TestDef } | { of: "texts"; def: TextsDef }
+  | { of: "cutscene"; def: CutsceneDef } | { of: "dialogue"; def: DialogueDef }
 
 export const game = (def: GameDef): Made => ({ of: "game", def })
 export const kind = (def: KindDef): Made => ({ of: "kind", def })
@@ -82,6 +94,8 @@ export const each = <T>(of: number | readonly T[], part: (item: T | number, i: n
   ({ parts: (typeof of === "number" ? Array.from({ length: of }, (_, i) => i) : of).flatMap((x: T | number, i) => part(x, i)) })
 export const screen = (def: ScreenDef): Made => ({ of: "screen", def })
 export const test = (def: TestDef): Made => ({ of: "test", def })
+export const cutscene = (def: CutsceneDef): Made => ({ of: "cutscene", def })
+export const dialogue = (def: DialogueDef): Made => ({ of: "dialogue", def })
 export const texts = (all: TextsDef["all"]): Made => ({ of: "texts", def: { main: true, all } })
 export const translation = (all: TextsDef["all"]): Made => ({ of: "texts", def: { main: false, all } })
 export const put = (name: string, where: Record<string, any>): Put => ({ put: name, where })
@@ -99,7 +113,11 @@ export interface Files {
   models: Map<string, ModelDef>
   materials: Map<string, MaterialDef>
   screens: Map<string, ScreenDef>
+  /** What the screens show of what the engine has for them: "prompt", "message" and "lines". */
+  shows: ReadonlySet<string>
   tests: Map<string, TestDef>
+  cutscenes: Map<string, CutsceneDef>
+  dialogues: Map<string, DialogueDef>
   /** Decibels a meter away of all sounds that the game can make, and those of them that are files in assets/. */
   sounds: Map<string, number>
   recordings: Map<string, Recording>
@@ -118,12 +136,14 @@ const FOLDERS: Record<string, { is: readonly Made["of"][]; example: string }> = 
   assets: { is: ["model", "material"], example: "export default model({ size: [1, 1, 1], parts: [{ box: [1, 1, 1] }] })" },
   ui: { is: ["screen"], example: "export default screen({ view: () => <text>Hello</text> })" },
   tests: { is: ["test"], example: 'export default test({ place: "home", play({ bot }) { bot.wait(1) } })' },
+  cutscenes: { is: ["cutscene"], example: 'export default cutscene({ place: "home", shots: [{ camera: { look: "player", size: "body" }, seconds: 3 }] })' },
+  dialogues: { is: ["dialogue"], example: 'export default dialogue({ with: "anna", steps: { hello: { says: "Good evening." } } })' },
   texts: { is: ["texts"], example: 'export default texts({ begin: "Begin" })' },
 }
 
 /** Sorts the default exports of all files. `made` has them by path, without the ending. */
 export function sorted(made: Record<string, unknown>): { files: Files; problems: Refusal[] } {
-  const files: Files = { game: { title: "", first: "" }, kinds: new Map(), plain: new Set(), characters: new Map(), places: new Map(), models: new Map(), materials: new Map(), screens: new Map(), tests: new Map(), clips: new Map(), texts: new Map(), sounds: new Map(), recordings: new Map() }
+  const files: Files = { game: { title: "", first: "" }, kinds: new Map(), plain: new Set(), characters: new Map(), places: new Map(), models: new Map(), materials: new Map(), screens: new Map(), shows: new Set(), tests: new Map(), clips: new Map(), texts: new Map(), sounds: new Map(), recordings: new Map(), cutscenes: new Map(), dialogues: new Map() }
   const problems: Refusal[] = []
   for (const [path, value] of Object.entries(made)) {
     const [folder, name] = path.includes("/") ? [path.slice(0, path.indexOf("/")), path.slice(path.lastIndexOf("/") + 1)] : ["", path]
@@ -148,6 +168,8 @@ export function sorted(made: Record<string, unknown>): { files: Files; problems:
     else if (m!.of === "material") files.materials.set(name, m!.def)
     else if (m!.of === "screen") files.screens.set(name, m!.def)
     else if (m!.of === "test") files.tests.set(name, m!.def)
+    else if (m!.of === "cutscene") files.cutscenes.set(name, m!.def)
+    else if (m!.of === "dialogue") files.dialogues.set(name, m!.def)
     else if (m!.of === "texts") files.texts.set(name, m!.def)
   }
   return { files, problems }

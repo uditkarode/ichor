@@ -3,7 +3,15 @@
  *
  * All that lasts is in `WorldState`, which is plain data. The rest can be made from it and the files of the game.
  */
+import { beginCamera, cameraFace, direct, isBodiless, looksOn, pace as paceOf, setPace } from "./camera.js"
+import type { CameraState, Pose as CameraPose } from "./camera.js"
+import { aimAround, needsBody, pan, point, send as sendPlayer, steer } from "./control.js"
+import type { Going, PointerState } from "./control.js"
 import { Costs } from "./cost.js"
+import { filmed, play as playCutscene, roll } from "./cutscene.js"
+import type { CutsceneState, Unframed } from "./cutscene.js"
+import { dialogueFace, goOn as nextLine, listens, overheard, speaks, talk } from "./dialogue.js"
+import type { TalkState } from "./dialogue.js"
 import type { CharacterDef, Data, Files, KindDef, ModelDef, PlaceDef, PlayerDef, Pose, Rule } from "./defs.js"
 import { unlit } from "./handover.js"
 import { isOver, MOST_EFFECTS, newEffect } from "./effects.js"
@@ -182,6 +190,12 @@ export interface WorldState {
   next: { place: string; at?: string; saved?: string } | null
   /** What came along from another place. */
   arrival: Arrival | null
+  camera: CameraState
+  /** What the mouse is at in a game with a pointer, the way that the player walks by themselves, the cutscene and the dialogue of now. */
+  pointer: PointerState | null
+  going: Going | null
+  cutscene: CutsceneState | null
+  talk: TalkState | null
 }
 export interface ScreensState extends UiHeld {
   paused: boolean
@@ -216,6 +230,14 @@ export interface Input {
   down: string[]
   /** The text of a button that is pressed, by a bot. */
   button?: string
+  /** Whether `ahead` and `side` go by `yaw` with any camera, as for bots. A player's keys go by a camera that looks on. */
+  by_yaw?: boolean
+  /** Where the pointer is in the picture, in pixels, whether it is pressed, and how far the wheel turned. */
+  pointer?: readonly [number, number]
+  click?: boolean
+  wheel?: number
+  /** Ends a cutscene, or a line of a dialogue. */
+  skip?: boolean
   /** A control that a bot gives another value, by its name, and slots that it drags something between. */
   set?: readonly [name: string, value: number | boolean | string]
   drag?: readonly [from: string, to: string]
@@ -277,6 +299,18 @@ export class World {
   logs: string[] = []
   readonly story = new Story()
   readonly costs = new Costs()
+  /** Pixels of the picture, for what the pointer is at. */
+  size: readonly [number, number] = [1920, 1080]
+  /** Where the camera of the cutscene or the dialogue is that runs. */
+  filming: CameraPose | null = null
+  /** What is wrong with the cameras of cutscenes, for `try`. */
+  unframed: Unframed[] = []
+  /** The cutscenes that began here. */
+  readonly played = new Set<string>()
+  /** Whether the player has a figure that a camera can show. */
+  shows = false
+  /** Whether the player aims with their eyes, and not with a pointer or by what is near. */
+  private eyed = true
   private faces = new Map<string, any>()
   /** What rules get of things and characters, also of those that were just taken away. */
   private shapes = new WeakMap<object, any>()
@@ -373,9 +407,9 @@ export class World {
 
   kindOf(t: ThingState): KindDef { return this.files.kinds.get(t.kind)! }
   characterOf(p: PersonState): CharacterDef { return this.files.characters.get(p.kind)! }
-  get hands(): Required<Omit<PlayerDef, "figure">> { return { view: "eyes", walk: 1.6, run: 4, sneak: 0.9, reach: 2, throws: 9, camera_back: 2.2, camera_right: 0.75, camera_up: 0.15, pulls_up: 0, ...this.files.game.player } }
+  get hands(): Required<Pick<PlayerDef, "walk" | "run" | "sneak" | "reach" | "throws" | "camera_back" | "camera_right" | "camera_up" | "pulls_up">> { return { walk: 1.6, run: 4, sneak: 0.9, reach: 2, throws: 9, camera_back: 2.2, camera_right: 0.75, camera_up: 0.15, pulls_up: 0, ...this.files.game.player } }
   /** Meters back, to the right and up from the player's head to the camera, or null when that is in their eyes. */
-  get shoulder(): V3 | null { const h = this.hands; return h.view === "behind" ? [Math.max(h.camera_back, 0), h.camera_right, h.camera_up] : null }
+  get shoulder(): V3 | null { const h = this.hands; return this.s.camera.view.name === "behind" ? [Math.max(h.camera_back, 0), h.camera_right, h.camera_up] : null }
   modelOf(t: ThingState): ModelDef | null { return this.files.models.get(t.model) ?? null }
   thing(name: string): ThingState | null { return this.byName.get(name) ?? null }
   person(name: string): PersonState | null { return name === "player" ? this.s.player : this.peopleByName.get(name) ?? null }
@@ -407,6 +441,8 @@ export class World {
     if (!x) return this.point(what)
     return "home" in x ? add(x.at, turned(x.turn, [0, this.map.sizeOf(x.model)[1] / 2, 0])) : add(x.at, [0, this.tall(x) - 0.15, 0])
   }
+  /** The state of a thing or of someone that a rule names, or null for a spot or a point. */
+  meant(what: any): ThingState | PersonState | null { return typeof what === "string" ? this.thing(what) ?? this.person(what) : what && typeof what === "object" && STATE in what ? what[STATE] : null }
   /** Whether a rule turned the player away from where the hands on the mouse had the view. */
   turned(i: Input): boolean { return this.s.player.heading !== i.yaw || Math.abs(this.s.player.pitch - clamp(i.pitch, -1.5, 1.5)) > 1e-9 }
 
@@ -432,7 +468,7 @@ export class World {
     if (same) same.count++
     else this.problems.push({ rule, error, count: 1 })
   }
-  private rule(x: ThingState | PersonState, name: string): Rule | undefined { return (this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind))?.on?.[name] }
+  rule(x: ThingState | PersonState, name: string): Rule | undefined { return (this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind))?.on?.[name] }
   tell(x: ThingState | PersonState, name: string, more: object = {}): void {
     if (x === this.s.player || !this.isThere(x)) return
     const f = this.rule(x, name)
@@ -449,7 +485,7 @@ export class World {
   emit(name: string, at: V3, { loud = 1, only_player = false, on, speech = SPOKEN.includes(name), pitch = 1 }: Loud & { pitch?: number } = {}, by: string | null): void {
     if (!this.files.sounds.has(name)) throw unknown("sound", name, [...this.files.sounds.keys()])
     if (on !== undefined) return this.goOn({ name, who: by, at: [...at], loud, only_player, speech, pitch }, on)
-    host.sound(name, at, loud, speech)
+    if (!this.s.cutscene?.skipping) host.sound(name, at, loud, speech)
     if (!only_player) this.reach(name, at, loud, by)
   }
   /** Begins or ends a sound that goes on, or changes how loud it is. */
@@ -508,7 +544,10 @@ export class World {
     if (v instanceof State) return v.copy() as unknown as Data
     return v as Data
   }
-  private note(owner: string, key: string, was: unknown, now: unknown): void { if (was !== now) this.tale(`${owner}.${key}`, `${owner}.${key} = ${JSON.stringify(now)}`) }
+  /** Whether a test changed something itself that only the rules can change while someone plays. */
+  meddled = false
+  private meddle(): void { if (!this.depth) this.meddled = true }
+  private note(owner: string, key: string, was: unknown, now: unknown): void { this.meddle(); if (was !== now) this.tale(`${owner}.${key}`, `${owner}.${key} = ${JSON.stringify(now)}`) }
   tale(what: string, text?: string): void { this.story.add(this.s.time, what, text) }
   private makeFace(x: ThingState | PersonState, proto: object): any {
     const face = Object.create(proto, { [STATE]: { value: x } })
@@ -556,6 +595,7 @@ export class World {
       riders: o => ridersIn(w, me(o)).map(p => w.shapeOf(p)),
     }, {
       put: (o, to) => {
+        w.meddle()
         const t = me(o), where = w.relation(to)
         if (t.spawned && t.gone) throw new Refusal(`${t.name} was removed, and what was spawned does not come back`, { example: `world.spawn("${t.kind}", { at: self.at })` })
         // Something spawned goes right to a point, as fast as that can be, for what moves in each tick.
@@ -613,9 +653,9 @@ export class World {
       },
       shoot: (o, how?: Shot) => hitFor(w, shoot(w, me(o), how)),
       launch: (o, kind: string, speed: number, how?: object) => launch(w, me(o), kind, speed, how as Shot & Record<string, unknown>),
-      put: (o, where) => { const p = me(o); w.comeBack(p); if (p.rides) getOut(w, p, true); w.letGoOf(p); const r = w.resting(p, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
+      put: (o, where) => { w.meddle(); const p = me(o); w.comeBack(p); if (p.rides) getOut(w, p, true); w.letGoOf(p); const r = w.resting(p, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
       has: (o, what: string) => me(o).items.some(n => n === what || w.thing(n)?.kind === what),
-      give: (o, what) => w.take(me(o), w.thingOf(what), true),
+      give: (o, what) => { w.meddle(); w.take(me(o), w.thingOf(what), true) },
       drop: (o, what) => {
         const t = w.thingOf(what)
         if (t.holder !== me(o).name) return
@@ -636,7 +676,7 @@ export class World {
         for (const x of p.route.spots) w.point(x)
         begin(o, { name: "patrol", step: nearestSpot(w, p), ...pace(how) })
       },
-      lookAt: (o, what) => begin(o, { name: "lookAt", from: w.point(what) }),
+      lookAt: (o, what) => begin(o, { name: "lookAt", from: w.meant(what) ? w.middle(what) : add(w.point(what), [0, Array.isArray(what) ? 0 : 1.4, 0]) }),
       lookAround: (o, seconds: number) => begin(o, { name: "lookAround", until: w.s.time + seconds, heading: me(o).heading }),
       sit: (o, on) => {
         if (!on && !bodyOf(w, me(o))) throw new Refusal(`${me(o).name} needs a thing to sit on. Only animals sit down where they are`, { example: 'self.sit("chair")' })
@@ -705,6 +745,8 @@ export class World {
         runs: () => w.s.player.runs,
         target: () => (w.s.player.target ? w.faceOf(w.s.player.target) : null),
       }, {
+        goTo: (_, where, how?: Pace) => { needsBody(w, "walk"); if (!sendPlayer(w, w.target(w.s.player, where), { near: 0.2, run: how?.run ?? false })) throw new Refusal("the player has no way there", { example: 'player.goTo("bar.middle")' }) },
+        say: (_, text: string, how?: { seconds?: number }) => { const p = w.s.player; w.tale(`the player says "${text}"`); p.saying = { text, until: w.s.time + (how?.seconds ?? 1.5 + text.length * 0.055) }; w.emit("voice", add(p.at, [0, 1.6, 0]), {}, p.name) },
         isDown: (_, key: string) => {
           const all = Object.keys(w.files.game.keys ?? {})
           if (!all.includes(key)) throw unknown("key of the game", key, all, { at: "game.ts", example: `keys: { ${key}: "click" }` })
@@ -730,7 +772,11 @@ export class World {
       ending: () => w.s.ending,
       message: () => (w.s.player.hint && w.s.player.hint.until > w.s.time ? w.s.player.hint.text : null),
       prompt: () => w.prompt(),
-      lines: () => w.s.people.filter(p => p.saying).map(p => ({ who: w.labelOf(p), text: p.saying!.text })),
+      camera: () => w.camera,
+      pointer: () => { const p = w.s.pointer; return p && { at: p.at && [...p.at], over: p.over && w.faceOf(p.over) } },
+      cutscene: () => w.s.cutscene?.name ?? null,
+      dialogue: () => dialogueFace(w),
+      lines: () => [w.s.player, ...w.s.people].filter(p => p.saying).map(p => ({ who: w.labelOf(p), text: p.saying!.text })),
       saves: () => list(w.files),
       settings: () => settings().face,
       texts: () => w.files.texts.get(settings().face.language)?.all ?? {},
@@ -763,15 +809,19 @@ export class World {
       sound: (_, name: string, at, how?: Loud) => w.emit(name, w.point(at), how, null),
       effect: (_, name: string, at, how?: EffectLook) => w.effect(name, w.point(at), how),
       light: (_, at: V3) => host.light(at),
-      win: (_, text = "") => w.end("won", text),
+      win: (_, text = "") => { w.meddle(); w.end("won", text) },
       lose: (_, text = "") => w.end("lost", text),
       goTo: (_, place: string, how?: { at?: string }) => { if (!w.files.places.has(place)) throw unknown("place", place, [...w.files.places.keys()]); w.s.next = { place, ...how } },
       restart: () => { w.s.next = { place: w.s.place } },
+      speed: (_, times: number, how?: { seconds?: number }) => setPace(w, times, how),
+      play: (_, name: string) => playCutscene(w, name),
+      talk: (_, name: string) => talk(w, name),
       look: (_, look) => { const more = typeof look === "string" ? { from: look } : look; w.s.look = bothLooks(w.s.look ?? {}, more); host.look(more) },
       music: (_, name: string | null, how?: { loud?: number; seconds?: number }) => w.tune(name, how?.loud ?? 1, how?.seconds ?? SOFT),
       log: (_, ...what: unknown[]) => w.log(what.map(inWords).join(" ")),
     }))
   }
+  private readonly camera: object = cameraFace(this)
   private get sharedFace(): any {
     const w = this
     return new Proxy(this.s.shared, {
@@ -1011,7 +1061,7 @@ export class World {
   /** How well someone makes something out, from 0 for not at all to 1. */
   sees(who: PersonState, what: ThingState | PersonState): number {
     const def = who === this.s.player ? null : this.characterOf(who)
-    if (def?.sight === false || who.posture === "lies") return 0
+    if (def?.sight === false || who.posture === "lies" || (what === this.s.player && isBodiless(this))) return 0
     const far = def?.sight?.far ?? 14
     const wide = (def?.sight?.wide ?? 120) * RADIANS
     const from = this.eyes(who)
@@ -1104,6 +1154,7 @@ export class World {
   private aim(): string | null {
     const p = this.s.player
     if (p.rides || p.climbs) return null
+    if (!this.eyed) return aimAround(this)
     const from = this.eyes(p)
     const look = ahead(p.heading, p.pitch)
     let best: string | null = null
@@ -1151,6 +1202,7 @@ export class World {
   /** Whether something is still on the way to its pose. */
   turns(): boolean { return this.s.things.some(t => !t.gone && t.pose.now.some((x, i) => x !== t.pose.to[i])) }
   labelOf(x: ThingState | PersonState): string {
+    if (x === this.s.player) return this.files.game.player?.label ?? "You"
     const label = (this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind))?.label
     return (typeof label === "function" ? this.call(`${x.kind}.label`, label, {}) as string | undefined : label) ?? words(x.kind)
   }
@@ -1162,8 +1214,14 @@ export class World {
     if ("climb" in def && def.climb && !this.rule(x, "use")) return `Climb the ${this.labelOf(x)}`
     return `${"carry" in def && def.carry ? "Take" : "Use"} the ${this.labelOf(x)}`
   }
-  private play(i: Input): void {
+  private play(given: Input): void {
     const p = this.s.player
+    point(this, given)
+    this.eyed = !looksOn(this) || given.by_yaw === true
+    if (isBodiless(this)) { if (!this.s.cutscene && !this.s.talk) pan(this, given); return }
+    if (p.rides) { ride(this, given); return }
+    const i = steer(this, given)
+    if (i !== given) { p.heading = i.yaw; p.pitch = clamp(i.pitch, -1.5, 1.5) }
     const h = this.hands
     if (p.recoil > 1e-5 || p.settles > 1e-5) {
       const up = p.recoil * (1 - Math.exp(-50 * i.dt)), back = p.settles * (1 - Math.exp(-7 * i.dt))
@@ -1171,8 +1229,7 @@ export class World {
       p.settles += up * 0.8 - back
       p.pitch = clamp(p.pitch + up - back, -1.5, 1.5)
     }
-    if (p.rides) { ride(this, i); return }
-    if (climb(this, i) || (i.jump && pullUpHere(this, h.pulls_up))) return
+    if (climb(this, given) || (i.jump && pullUpHere(this, h.pulls_up))) return
     p.sneaks = i.sneak
     p.runs = i.run && !i.sneak && i.ahead > 0
     const want = add(scale(ahead(p.heading), i.ahead), scale(ahead(p.heading + Math.PI / 2), i.side))
@@ -1204,7 +1261,7 @@ export class World {
     }
   }
   /** The player uses something at once, and their hand goes there. */
-  private reachFor(name: string): void {
+  reachFor(name: string): void {
     const p = this.s.player
     const t = this.thing(name)
     const takes = t !== null && !!this.kindOf(t).carry
@@ -1212,7 +1269,12 @@ export class World {
     this.use(p, name)
   }
   /** Turns the player's view to where the mouse has it. It comes before all rules, so that a shot goes where the picture shows. */
-  look(i: Input): void { this.s.player.heading = i.yaw; this.s.player.pitch = clamp(i.pitch, -1.5, 1.5) }
+  look(i: Input): void {
+    // Nobody looks around while others direct the camera, and in a view from outside the player turns to where they go.
+    if (this.s.cutscene || this.s.talk || (looksOn(this) && !i.by_yaw)) return
+    this.s.player.heading = i.yaw
+    this.s.player.pitch = clamp(i.pitch, -1.5, 1.5)
+  }
   /** Tells the place of the game's own keys, also while a screen lets the world stand still: those that went down, and those that are not down any more. */
   keys(keys: readonly string[], down: readonly string[]): void {
     for (const key of keys) { this.s.keys[key] = this.s.time; this.call(`${this.s.place}.press`, this.def.on?.["press"], { key }) }
@@ -1279,6 +1341,7 @@ export class World {
 
   /** Begins: `start` rules, and the first poses. */
   begin(): void {
+    beginCamera(this)
     this.call(`${this.s.place}.start`, this.def.on?.["start"], {})
     for (const p of this.s.people) if (p.route.spots.length && p.task.name === "none") p.task = { ...resting(0), name: "patrol", step: 0 }
     for (const x of [...this.s.things, ...this.s.people]) if (!x.spawned) this.tell(x, "start")
@@ -1347,13 +1410,15 @@ export class World {
   afoot(): void { for (const p of [this.s.player, ...this.s.people]) if (isLost(this, p)) { p.rides = null; p.stance = null; p.posture = "stands" } }
 
   /** One moment of the world. */
-  step(i: Input): void {
+  step(given: Input): void {
     const s = this.s
+    const i = { ...given, dt: given.dt * paceOf(this) }
     s.dt = i.dt
+    if (given.skip) { if (s.cutscene) s.cutscene.skipping = true; else nextLine(this) }
     this.costs.ticks++
     this.touches.clear()
     this.play(i)
-    for (const p of s.people) if (this.isThere(p)) { moveOn(this, p, i.dt); if (!p.rides) slide(p, i.dt) }
+    for (const p of s.people) if (this.isThere(p)) { if (p.rides || !listens(this, p, i.dt)) moveOn(this, p, i.dt); if (!p.rides) slide(p, i.dt) }
     this.show()
     for (const k of host.step(i.dt)) {
       const t = this.slots[k.thing]
@@ -1383,7 +1448,7 @@ export class World {
         for (const t of due) { const x = this.thing(t.who) ?? this.person(t.who); if (x) this.send(x, t.event) }
       }
     }
-    for (const p of s.people) if (p.saying && p.saying.until <= s.time) p.saying = null
+    for (const p of [s.player, ...s.people]) if (p.saying && p.saying.until <= s.time) p.saying = null
     this.call(`${s.place}.tick`, this.def.on?.["tick"], {})
     for (const t of s.things) if (!t.gone) this.tell(t, "tick")
     for (const p of s.people) this.tell(p, "tick")
@@ -1391,11 +1456,22 @@ export class World {
     for (const t of s.things) this.pose(t)
     if (!s.player.rides && !s.player.climbs) {
       const { at, turned: spin } = host.carry(i.dt)
-      s.player.at = at
+      if (!isBodiless(this)) s.player.at = at
       if (spin) s.player.heading = wrapped(s.player.heading + spin)
     }
     this.tellEffects()
-    if (this.def.goal && s.stage === "play" && this.call(`${s.place}.goal`, this.def.goal, {}) === true) this.end("won", s.ending)
+    if (s.cutscene) roll(this)
+    this.judge()
+    this.film(given.dt)
+  }
+  /** Moves the camera on by some seconds of whoever plays. */
+  film(seconds: number): void {
+    this.filming = filmed(this) ?? overheard(this)
+    direct(this, seconds)
+  }
+  /** Looks whether the goal of the place is reached. A cutscene goes on to its end first. */
+  judge(): void {
+    if (this.def.goal && !this.s.cutscene && this.s.stage === "play" && this.call(`${this.s.place}.goal`, this.def.goal, {}) === true) this.end("won", this.s.ending)
   }
 
   /** The loose things of this tick by the square of the floor that they are on, for those who walk around them. */
@@ -1429,7 +1505,7 @@ export class World {
   }
   /** Tells rules of those who begin to touch. */
   private meet(): void {
-    const all: PersonState[] = [this.s.player, ...this.s.people].filter(p => !p.rides)
+    const all: PersonState[] = [...(isBodiless(this) ? [] : [this.s.player]), ...this.s.people].filter(p => !p.rides)
     for (let i = 0; i < all.length; i++) for (let k = i + 1; k < all.length; k++) if (Math.abs(all[i]!.at[1] - all[k]!.at[1]) < 1.5 && flat(all[i]!.at, all[k]!.at) < TOUCH) this.touches.add(`${all[i]!.name} ${all[k]!.name}`)
     // Nobody runs into what is thin, so whoever stands in it touches it.
     for (const t of this.s.things) if (!t.gone && t.shown && !t.holder && this.kindOf(t).body === "thin" && this.rule(t, "touch")) for (const p of all) if (this.isInside(p, t)) this.touches.add(`${p.name} ${t.name}`)
@@ -1447,7 +1523,7 @@ export class World {
   /** Tells the place of those who go from area to area. */
   private roam(): void {
     if (this.s.tick % 6) return
-    for (const p of [this.s.player, ...this.s.people]) {
+    for (const p of [...(isBodiless(this) ? [] : [this.s.player]), ...this.s.people]) {
       const now = this.map.areaOf(p.at) ?? ""
       const was = this.s.inside[p.name] ?? ""
       if (now === was) continue
@@ -1465,7 +1541,7 @@ export class World {
       last = Math.max(last, p.slot)
       if (!this.isThere(p)) return
       if (p.rides) return
-      const doing = p.posture === "lies" ? DOING.lie : p.posture === "sits" ? DOING.sit : p.act?.name === "phone" ? DOING.phone : p.saying ? DOING.talk : DOING.stand
+      const doing = p.posture === "lies" ? DOING.lie : p.posture === "sits" ? DOING.sit : p.act?.name === "phone" ? DOING.phone : p.saying || speaks(this, p.name) ? DOING.talk : DOING.stand
       const seat = p.seat ? this.thing(p.seat) : null
       host.person(p.slot, p.at, p.heading, p.speed, p.side, p.sneaks, doing, (seat && this.modelOf(seat)?.top) ?? SEAT, p.looks)
     })
