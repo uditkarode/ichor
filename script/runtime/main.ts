@@ -14,6 +14,7 @@ import { isButton } from "./buttons.js"
 import { forEffects, makesEffects } from "./effects.js"
 import { unlit } from "./handover.js"
 import type { Base, Filling, MaterialMade, ModelMade } from "./handover.js"
+import { drivesMade, factsOf, lampsOff, seatAll, takeVehicles, withWheels } from "./vehicles.js"
 import { host } from "./host.js"
 import type { V3 } from "./host.js"
 import { add, ahead, RADIANS, scale } from "./vec.js"
@@ -170,6 +171,7 @@ const calls: Record<string, (text: string) => unknown> = {
     plainKinds(files, library)
     if ([...files.kinds.values()].some(k => k.aim) && !files.kinds.has(FLASH)) { files.kinds.set(FLASH, { model: FLASH, body: "thin", most: 6 }); files.plain.add(FLASH) }
     takeUsed(files, library, Object.keys(made))
+    takeVehicles(files.kinds, m => (typeof m === "string" ? files.models.get(m)?.size ?? library.models[m] ?? null : m.box))
     loaded = { files, library, paths: Object.keys(made) }
     problems.push(...takeSounds(files, library.sounds), ...hidden(made), ...wrong(files))
     loadProblems = [...rustProblems, ...problems.map(told)]
@@ -223,7 +225,7 @@ const calls: Record<string, (text: string) => unknown> = {
       if (!kind) { people.push({ name: n, kind: p.put, figure: files.characters.get(p.put)!.figure, at: at.at, heading: at.heading }); continue }
       const model = modelName(p.put, kind.model)
       models.add(model)
-      things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), worn: wornOf(kind), at: at.at, turn: at.turn, shown: true, forms: formsOf(p.put, model, p.where["state"]) })
+      things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), worn: wornOf(kind), at: at.at, turn: at.turn, shown: true, forms: formsOf(p.put, model, p.where["state"]), ...drivesOf(kind, model) })
     }
     // Spare ones of the kinds that rules spawn here.
     spares = { things: {}, people: {}, models: {} }
@@ -233,7 +235,7 @@ const calls: Record<string, (text: string) => unknown> = {
       ;(k ? spares.things : spares.people)[kind] = at
       if (k) { spares.models[kind] = model; models.add(model) }
       for (let i = 0; i < most; i++) {
-        if (k) things.push({ name: `${kind} spare ${i}`, kind, model, spare: true, body: k.body ?? "still", weight: k.weight || null, grip: gripOf(k), worn: wornOf(k), at: BELOW, turn: [0, 0, 0, 1], shown: true, forms: formsOf(kind, model) })
+        if (k) things.push({ name: `${kind} spare ${i}`, kind, model, spare: true, body: k.body ?? "still", weight: k.weight || null, grip: gripOf(k), worn: wornOf(k), at: BELOW, turn: [0, 0, 0, 1], shown: true, forms: formsOf(kind, model), ...drivesOf(k, model) })
         else people.push({ name: `${kind} spare ${i}`, kind, figure: files.characters.get(kind)!.figure, at: laid!.start.at, heading: 0, spare: true })
       }
     }
@@ -247,7 +249,9 @@ const calls: Record<string, (text: string) => unknown> = {
     const { figure } = files.game.player ?? {}
     // All views but that out of the player's eyes show them.
     const seen = (files.game.player?.view ?? def.view ?? "eyes") !== "eyes" || (def.view ?? "eyes") !== "eyes"
-    const made = (m: string): ModelMade => (m.startsWith("box of ") ? boxMade(files, m) : modelMade(files.models.get(m), m, library.models[m]!))
+    const plain = (m: string): ModelMade => (m.startsWith("box of ") ? boxMade(files, m) : modelMade(files.models.get(m), m, library.models[m]!))
+    const drivers = new Map([...files.kinds].flatMap(([n, k]) => (k.drives ? [[modelName(n, k.model), k] as const] : [])))
+    const made = (m: string): ModelMade => { const k = drivers.get(m), x = plain(m), f = k && factsOf(k, m, x.size); return f ? withWheels(x, f, m.startsWith("box of ")) : x }
     const lit = [...models].filter(m => !m.endsWith(unlit("")))
     filling = { models: [...lit.map(made), ...lit.filter(m => all.has(unlit(m))).map(m => ({ ...made(m), name: unlit(m), off: m }))], things, people, player: figure === "none" ? null : figure ?? (seen ? library.figures[0] ?? null : null) }
     filled = mark(`${name} ${JSON.stringify([things, people])}`)
@@ -333,6 +337,7 @@ const calls: Record<string, (text: string) => unknown> = {
     const down = i.down ?? []
     i.keyboard = pressed.length > 0 || !!i.raw?.length || i.click || i.mouse[0] !== 0 || i.mouse[1] !== 0
     i.escape = pressed.includes("escape")
+    i.brake = down.includes("space")
     i.keys = Object.keys(own).filter(name => own[name]!.some(k => pressed.includes(k)))
     i.down = Object.keys(own).filter(name => own[name]!.some(k => down.includes(k)))
     // A click that the game has a use for is that alone.
@@ -696,10 +701,17 @@ function modelsIn(text: string): string[] {
 /** The models that a thing can have, its own first: those that the file of its kind and its state name, and the same without light when a pose can switch it off. */
 function formsOf(kind: string, own: string, state: Record<string, Data> = {}): string[] {
   const def = game().files.kinds.get(kind)!
-  if (!def.pose) return [own]
+  if (!def.pose) return def.drives ? [own, unlit(own)] : [own]
   const text = host.file(`kinds/${kind}.js`)
   const all = [...new Set([own, ...modelsIn(text), ...Object.values(state).filter(v => typeof v === "string" && isModel(v)) as string[]])]
-  return /\blit\b/.test(text) ? all.flatMap(m => [m, unlit(m)]) : all
+  return def.drives || /\blit\b/.test(text) ? all.flatMap(m => [m, unlit(m)]) : all
+}
+
+/** What the engine has to hear of how a kind drives, when it does. */
+function drivesOf(def: KindDef, model: string): { drives?: object } {
+  const { files, library } = game()
+  const made = def.drives ? drivesMade(def, model, typeof def.model === "string" ? files.models.get(model)?.size ?? library.models[model]! : def.model.box) : null
+  return made ? { drives: made } : {}
 }
 
 /** A model that a kind describes as a box has the kind's name. */
@@ -764,6 +776,8 @@ function goOn(w: World, kept: Kept | null): void {
     if (t.falls && w.kindOf(t).body === "loose" && !t.gone && !t.holder) host.push(t.slot, t.falls)
     delete t.falls
   }
+  w.afoot()
+  if (!kept) lampsOff(w)
   w.tellEffects(true)
   s.things.forEach(t => {
     for (const [model, copies] of Object.entries(t.copies)) {
@@ -774,9 +788,10 @@ function goOn(w: World, kept: Kept | null): void {
   })
   if (s.look) host.look(s.look)
   host.music(s.music?.name ?? null, s.music?.loud ?? 1, SOFT)
-  if (!kept) return
+  if (!kept) { seatAll(w); return }
   w.heard = kept.heard as World["heard"]
-  host.standAs(s.player.at, s.player.velocity, s.player.grounded)
+  host.standAs(s.player.at, s.player.velocity, s.player.grounded, !!s.player.swims)
+  seatAll(w)
   if (!isExact(kept, filled) || !host.bringMotion(kept.motion)) for (const [name, { speed, spin }] of Object.entries(kept.speeds)) { const t = w.thing(name); if (t && !t.holder && !t.gone) host.moveAs(w.number(t), speed, spin) }
 }
 /** A short text that is another one for another content. */

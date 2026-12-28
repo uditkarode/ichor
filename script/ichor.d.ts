@@ -188,6 +188,8 @@ declare module "ichor" {
     reach?: number
     /** How hard they throw, in meters a second. 9 by default. */
     throws?: number
+    /** Meters: how high the edges are that they pull themselves up to with the jump key, 2.2 at most. 0 by default. `ichor help climbing`. */
+    pulls_up?: number
   }
 
   /**
@@ -267,10 +269,32 @@ declare module "ichor" {
     pose?: (e: ThingEvent<T>) => Pose
     /** How it goes along the `way` that a place gives it, as a function of its state. */
     travel?: (e: ThingEvent<T>) => Travel
+    /**
+     * Whether people can get into it and drive it, as a car, a van or a moped: `drives: true` finds its wheels and its seats. `use` gets
+     * in and out, and the walk keys drive. It is loose then. `ichor help vehicles` has examples.
+     */
+    drives?: boolean | Drives
+    /** Whether people climb it, as a ladder, a vine or a rope: `ichor help climbing`. */
+    climb?: boolean
     /** Rules: what happens when. */
     on?: ThingRules<T>
     /** Rules of your own, for `after` and `send`. */
     events?: Readonly<Record<string, (e: ThingEvent<T>) => void>>
+  }
+  /** How something drives, where it is not as usual for its size. Points are in meters of its model, whose front is at -z. */
+  export interface Drives {
+    /** The most meters a second that it gets to: 40 by default, which is 144 km/h. */
+    readonly speed?: number
+    /** Meters a second that it gains in a second at first. 4.5 by default. */
+    readonly speeds_up?: number
+    /** Degrees that its front wheels turn. 34 by default. */
+    readonly steers?: number
+    /** How well its tires hold: 1 by default, 0.5 for old ones and 1.6 for a race car. On gravel, grass and snow all of them hold less. */
+    readonly grip?: number
+    /** The tops of its seats, that of the driver first. */
+    readonly seats?: readonly Vec3[]
+    /** The middles of its wheels, and their radius. */
+    readonly wheels?: readonly { readonly at: Vec3; readonly radius: number }[]
   }
   export type WornPlace = "head" | "face" | "back" | "belt" | "left_hand"
   export interface BoxModel { readonly box: Vec3; readonly color?: Color }
@@ -359,6 +383,9 @@ declare module "ichor" {
     arrive?(e: ThingEvent<S> & { readonly point: number }): void
     /** It moves and presses someone against something. Without this rule it stops until they are out of its way. */
     crush?(e: ThingEvent<S> & { readonly by: Person }): void
+    /** Someone got into it, for what drives. `self.driver === by` tells whether they drive. */
+    get_in?(e: ThingEvent<S> & { readonly by: Person }): void
+    get_out?(e: ThingEvent<S> & { readonly by: Person }): void
   }
 
   /** `speed` is in meters a second. `other` is what it met, or null for the level, `normal` the way out of the surface there, and `part` where someone was hit. */
@@ -432,6 +459,11 @@ declare module "ichor" {
     readonly is_player: false
     /** Who holds it. */
     readonly holder: Person | null
+    /** Meters a second. For what drives it is along its front, and below 0 backwards. */
+    readonly speed: number
+    /** Who drives it, and all who are in it, for a kind that `drives`. */
+    readonly driver: Person | null
+    readonly riders: readonly Person[]
     /** Takes it out of the world. One that was spawned does not come back. */
     remove(): void
     /** Changes its speed at once, for loose things and for what flies. */
@@ -517,7 +549,7 @@ declare module "ichor" {
     hit?(e: CharacterEvent<S> & Strike): void
   }
   export interface Heard { readonly name: SoundName; readonly at: Vec3; readonly area: AreaName | null; /** From 0 to 1. */ readonly level: number; readonly by: Person | Thing | null }
-  export type Task = "goTo" | "follow" | "flee" | "patrol" | "lookAt" | "lookAround" | "sit" | "stand" | "fall" | "use" | "pickUp" | "putDown" | "handOver" | "throw" | "knock" | "act" | "wait" | "none"
+  export type Task = "goTo" | "follow" | "flee" | "patrol" | "lookAt" | "lookAround" | "sit" | "stand" | "fall" | "use" | "pickUp" | "putDown" | "handOver" | "throw" | "knock" | "act" | "wait" | "getIn" | "getOut" | "drive" | "none"
   /** Gestures for `act`. They only show, and change nothing in the world. */
   export type Gesture =
     | "wave" | "point" | "nod" | "shake_head" | "shrug" | "clap" | "cheer" | "laugh" | "think" | "yawn" | "cough" | "stretch"
@@ -544,6 +576,14 @@ declare module "ichor" {
     readonly sneaks: boolean
     /** Someone who lies sees and hears nothing. */
     readonly posture: "stands" | "sits" | "lies"
+    /** What they climb. */
+    readonly climbs: Thing | null
+    /** Whether they swim, which everybody does where the water is deeper than 1.25 m. */
+    readonly swims: boolean
+    /** Whether their eyes are below the water. The player dives while they sneak. */
+    readonly dives: boolean
+    /** What they ride in. */
+    readonly vehicle: Thing | null
     /** Things in their hands and pockets, and what they wear. The last one that is not worn is in their hand, as long as it is one to be seen there. */
     readonly items: readonly Thing[]
     /** Whether they have a thing, by its name or its kind. */
@@ -563,6 +603,11 @@ declare module "ichor" {
      * go on in it: with "crawl", `goTo` crawls there. It only shows, and makes them as slow as that is. With `at` they look there and turn
      * to it. To aim with something is `aimAt`. */
     stance(how: Stance | null, more?: { readonly at?: Body | Spot | ThingName | Vec3 }): void
+    /** Gets into something that `drives`, on the first seat that is free, which is that of the driver when nobody drives. The player is in it at once, and a character
+     * goes there first. */
+    getIn(vehicle: Thing | ThingName): void
+    /** Gets out where there is room. A character stops it first when they drive. */
+    getOut(): void
     /** Pushes them, in meters a second. They keep on their feet: `fall` lets a character fall. */
     push(speed: Vec3): void
     /** What they aim at, up to `far` meters away, 100 by default: for the player what is in the middle of the picture, also beyond their reach. Null for the sky. */
@@ -615,6 +660,9 @@ declare module "ichor" {
     wait(seconds: number): void
     /** Goes there and reaches out. The `use` rule runs when the hand is there, and `done` right after that, when a door only begins to open. */
     use(what: Thing | ThingName): void
+    /** Gets into something that `drives` and drives it along some places, at 9 meters a second at most by default, slower in curves, and stops for whoever is in
+     * its way. They stay in it at the end: `self.drive("van", ["street.corner", [12, 0, 4]])`. With `round` they go on from the first one again. */
+    drive(vehicle: Thing | ThingName, along: readonly (Spot | ThingName | Vec3)[], how?: { readonly speed?: number; readonly round?: boolean }): void
     /** Goes there, bends for it as far as it takes, and has it in the hand. */
     pickUp(what: Thing | ThingName): void
     /** Puts something that they have down: where `put` in a place could have it, or right before them. */
@@ -1114,6 +1162,13 @@ declare module "ichor" {
     /** Meters that it sticks out over the walls, 0.35 by default. */
     readonly eaves?: number
   }
+  /** Water with walls around it that stand on the floor of a room or on the ground. Between its corners it is full of water that is `deep` meters high, 1.4 by default. Whoever gets over the walls swims, and things in it float. */
+  export function pool(from: readonly [x: number, z: number], to: readonly [x: number, z: number], how?: {
+    readonly deep?: number
+    /** The material of the walls, "tiles" by default, or null for no walls, such as in a room that is full of water. */
+    readonly walls?: string | null
+    readonly spots?: Readonly<Record<string, readonly [x: number, z: number]>>
+  }): Zone
   /** A part of the ground with a name, between two corners: x and z. */
   export function zone(from: readonly [x: number, z: number], to: readonly [x: number, z: number], spots?: Readonly<Record<string, readonly [x: number, z: number]>>): Zone
 
@@ -1548,6 +1603,11 @@ declare module "ichor" {
     lookAt(what: Body | Spot | ThingName | Vec3): void
     /** Goes to a thing or a character and presses the use key at it. */
     use(what: ThingName): void
+    /** Drives what the player is in to a place, or through some after each other, and stops there. `use` gets in, and `goTo` and `leave` get out: `bot.use("car"); bot.drive("street.end")`. */
+    drive(where: Spot | ThingName | Vec3 | readonly (Spot | ThingName | Vec3)[], how?: { /** Meters a second at most, 9 by default. */ readonly speed?: number; /** Meters from the last place that are near enough, 2.5 by default. */ readonly near?: number }): void
+    leave(): void
+    /** Climbs something from the end where the player is to the other one. `goTo` takes ladders by itself. */
+    climb(what: ThingName): void
     /** `use` for something that can be carried, and checks that the player has it then. */
     take(what: ThingName): void
     /** Throws what is in the player's hands. */

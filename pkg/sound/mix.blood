@@ -193,7 +193,7 @@ priv const LOUDER: f32 = 0.1
 /// of the engine is made anew each time.
 pub fn Mixer.go_on(mut m: Mixer, name: str, at: math.Vec3, loud: f32, seconds: f32, speech: bool) -> Option<u64> {
     let .Some(made) = m.maker(name, 1.0) else { return .None }
-    let id = m.add(name, if made.is_recorded() { made.without_end(seconds) } else { made }, at)
+    let id = m.add(name, if made.is_recorded() || made.is_driving() { made.without_end(seconds) } else { made }, at)
     for v in mut m.voices {
         if v.id != id { continue }
         v.goes_on = true

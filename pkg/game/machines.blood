@@ -1,0 +1,104 @@
+/// Things that drive, and whoever sits in them: the engine's side of script/runtime/vehicles.ts.
+namespace ichor.game
+
+/// How a thing drives, as script/runtime/vehicles.ts hands it over.
+@derive(std.Json) pub struct Drives { pub wheels: Vec<WheelMade>, pub speed: f64, pub speeds_up: f64, pub steers: f64, pub grip: f64 }
+@derive(std.Json) pub struct WheelMade { pub at: Vec<f64>, pub radius: f64, pub wide: f64, pub steers: bool }
+
+/// A part of the scene that is a wheel: its thing, the number of the wheel, and where the part is on the thing.
+@derive(Copy) struct Turning { thing: u64, wheel: u64, own: math.Transform }
+
+/// The thing that the player rides in or climbs, the way that it goes, and how far behind and above their head the camera is meanwhile. Below 0
+/// it stays where it is for someone on foot.
+@derive(Copy) pub struct Riding { pub thing: Option<u64>, pub heading: f32, pub back: f32, pub up: f32 }
+
+/// The part of the radius of its wheels that is free below a car.
+priv const CLEARANCE: f32 = 0.8
+
+/// The body of something on wheels: what is lower than its floor belongs to the wheels, which the physics have by themselves.
+fn lifted(f: ichor.motion.Form, d: Drives) -> ichor.motion.Form {
+    let low: f32 = 1.0e9
+    for w in d.wheels { low = std.f32.min(low, w.at[1].to_f32() + w.radius.to_f32() * (CLEARANCE - 1.0)) }
+    let cut: fn(math.Vec3, math.Vec3, f32) -> (math.Vec3, math.Vec3) = { size, middle, low =>
+        let (a, b) = (std.f32.max(middle.y - size.y * 0.5, low), std.f32.max(middle.y + size.y * 0.5, low + 0.1))
+        (math.Vec3.new(size.x, b - a, size.z), math.Vec3.new(middle.x, (a + b) * 0.5, middle.z))
+    }
+    let (size, middle) = cut(f.size, f.middle, low)
+    let solids: Vec<ichor.scene.Solid> = []
+    for s in f.solids {
+        if s.middle.y + s.size.y * 0.5 < low + 0.05 { continue }
+        let (own, at) = cut(s.size, s.middle, low)
+        solids.append_move([ichor.scene.Solid { size: own, middle: at, corners: [math.Vec3.new(c.x, std.f32.max(c.y, low), c.z) for c in s.corners], round: s.round }])
+    }
+    ichor.motion.Form { size, middle, corners: [math.Vec3.new(c.x, std.f32.max(c.y, low), c.z) for c in f.corners], round: f.round, solids: move solids, kind: f.kind, movers: f.movers.clone() }
+}
+
+/// Lets a thing drive that was just added. `movers` are its parts in the scene, for each of its forms.
+fn Stage.equip(mut st: Stage, mut m: ichor.motion.Motion, thing: u64, d: Drives, order: [u64], movers: [Vec<(u64, math.Transform)>]) {
+    let r = ichor.motion.Rig.new(thing, [ichor.motion.Wheel.new(vec(w.at, 0), w.radius.to_f32(), w.steers) for w in d.wheels])
+    r.speed = d.speed.to_f32()
+    r.speeds_up = d.speeds_up.to_f32()
+    r.steers = d.steers.to_f32()
+    r.grip = d.grip.to_f32()
+    m.add_rig(move r)
+    st.parked.push(false)
+    for n in 0..movers.len() {
+        let of = st.shapes[order[n]].wheels
+        for k in 0..std.num.min(movers[n].len(), of.len()) { if of[k] is .Some(w) { st.turning.insert(movers[n][k].0, Turning { thing, wheel: w, own: movers[n][k].1 }) } }
+    }
+}
+
+/// Where a part of the scene is, whose thing has it at `to_world` while its wheels do not turn.
+fn Stage.rolled(st: Stage, m: ichor.motion.Motion, mover: u64, to_world: math.Transform) -> math.Transform {
+    let .Some(x) = st.turning.lookup(mover) else { return to_world }
+    let .Some(rig) = m.rig_of(x.thing) else { return to_world }
+    to_world.mul(x.own.inverse()).mul(m.wheel_turn(rig, x.wheel)).mul(x.own)
+}
+
+/// Closes the ground below cars that came to rest, and opens it where one drives off.
+fn Stage.park(mut st: Stage, m: ichor.motion.Motion) fails { ichor.motion.MotionError } {
+    for n in 0..st.parked.len() {
+        let thing = m.rigs[n].thing
+        let now = m.is_parked(thing)?
+        if now == st.parked[n] { continue }
+        st.parked[n] = now
+        st.close(m, thing)?
+    }
+}
+fn Stage.is_parked(st: Stage, m: ichor.motion.Motion, thing: u64) -> bool { if m.rig_of(thing) is .Some(n) { n < st.parked.len() && st.parked[n] && m.mode(thing) == .Loose } else { false } }
+
+/// Where the camera is behind someone, who may ride in something or climb it.
+pub fn Stage.behind(st: Stage, s: Shoulder) -> Shoulder {
+    let .Some(r) = st.riding else { return s }
+    if r.back < 0.0 { return s }
+    Shoulder { back: r.back, right: 0.0, up: r.up, past: r.thing }
+}
+
+/// Answers the questions about what this file is for.
+fn Stage.answer_machine(mut st: Stage, mut m: ichor.motion.Motion, what: str, n: [f64]) -> Option<Answer> fails { ichor.motion.MotionError } {
+    let done = Answer.Numbers { list: [] }
+    match what {
+        "drive" => {
+            m.drive(n[0].to_u64(), n[1].to_f32(), n[2].to_f32(), n[3].to_f32())
+            .Some(done)
+        }
+        "wet" => .Some(.Numbers { list: [if m.has_water() { 1.0 } else { 0.0 }] })
+        "water" => .Some(.Numbers { list: if m.water_at(n[0].to_f32(), n[1].to_f32()) is .Some(y) { [y.to_f64()] } else { [] } })
+        "drives_at" => {
+            let (along, slides) = m.drives_at(n[0].to_u64())?
+            .Some(.Numbers { list: [along.to_f64(), slides.to_f64(), if m.rig_of(n[0].to_u64()) is .Some(r) { m.rigs[r].gas.to_f64() } else { 0.0 }] })
+        }
+        "ride" => {
+            if n.len() == 0 {
+                st.riding = .None
+                return .Some(done)
+            }
+            st.riding = .Some(Riding { thing: past(n[0]), heading: n[4].to_f32(), back: n[6].to_f32(), up: n[7].to_f32() })
+            st.pawn = ichor.motion.Pawn.new(vec(n, 1))
+            st.pawn.on_ground = true
+            st.eyes = n[5].to_f32()
+            .Some(done)
+        }
+        _ => .None
+    }
+}

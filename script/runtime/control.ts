@@ -146,7 +146,7 @@ export function arc(from: V3, at: V3, speed: number): [number, number] {
 // --- What the player can use
 
 const isUsable = (w: World, x: ThingState | PersonState): boolean => "home" in x
-  ? !x.holder && !x.gone && x.shown && (!!w.kindOf(x).carry || !!w.kindOf(x).on?.["use"]) && w.hint(x) !== null
+  ? !x.holder && !x.gone && x.shown && (!!w.kindOf(x).carry || !!w.kindOf(x).on?.["use"] || !!w.kindOf(x).drives || !!w.kindOf(x).climb) && w.hint(x) !== null
   : x !== w.s.player && !!w.characterOf(x).on?.["use"] && w.hint(x) !== null
 /** The place of something that is nearest to the player's eyes, and its middle. */
 function nearest(w: World, x: ThingState | PersonState): { side: V3; middle: V3 } {

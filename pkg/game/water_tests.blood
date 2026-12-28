@@ -1,0 +1,83 @@
+/// A small game with a lake and a pool in it.
+namespace ichor.game
+
+test "people swim, dive and get out of a lake and a pool, and what is light floats" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let answer = tried_field([
+            ("kinds/cork.ts", """
+                import { kind } from "ichor"
+                export default kind({ model: { box: [0.5, 0.5, 0.5], color: "#b08040" }, body: "loose", weight: 60 })
+                """)
+            ("kinds/iron.ts", """
+                import { kind } from "ichor"
+                export default kind({ model: { box: [0.5, 0.5, 0.5], color: "#505050" }, body: "loose", weight: 250 })
+                """)
+            ("kinds/man.ts", """
+                import { character } from "ichor"
+                export default character({ figure: "Ann" })
+                """)
+            ("places/field.ts", """
+                import { place, pool, put } from "ichor"
+                export default place({
+                  land: { size: 100, rough: 0, beyond: "flat", features: { lake: { is: "lake", at: [0, -20], wide: 18, deep: 3 } }, plants: {} },
+                  areas: { basin: pool([8, 2], [14, 6], { deep: 1.6 }) },
+                  things: { cork: put("cork", { at: [-4, 0, 4] }), iron: put("iron", { at: [-6, 0, 4] }), man: put("man", { at: [2, 0, 3] }) },
+                  start: { at: [0, 0, 0], facing: 0 },
+                })
+                """)
+            ("tests/lake.ts", """
+                import { test } from "ichor"
+                export default test({ place: "field", within: 90, play({ bot, player, world, expect }) {
+                  const cork = world.thing("cork")!, iron = world.thing("iron")!, y = (n: number): string => n.toFixed(3)
+                  cork.put([2, 1, -20]); iron.put([4, 1, -20])
+                  bot.goTo([0, 0, -9])
+                  bot.press("w", 5)
+                  expect(player.swims && !player.dives, `they swim: $${player.at.map(y)} $${player.speed}`)
+                  expect(player.speed > 0.8 && player.speed < 1.2, `slower than they walk: $${player.speed}`)
+                  bot.wait(2)
+                  const top = player.at[1]
+                  bot.wait(1)
+                  expect(player.swims && !player.dives && Math.abs(player.at[1] - top) < 0.03, "they stay at the surface")
+                  expect(cork.at[1] > top + 0.5 && iron.at[1] < top, `cork $${cork.at.map(y)} floats and iron $${iron.at.map(y)} sinks, beside $${y(top)}`)
+                  world.save("on")
+                  bot.wait(1 / 60)
+                  bot.sneak(true)
+                  bot.wait(1.2)
+                  const then = JSON.stringify([player.at, world.thing("cork")!.at])
+                  expect(player.dives && player.at[1] < top - 0.6, `they dive: $${player.at.map(y)}`)
+                  bot.sneak(false)
+                  world.load("on")
+                  bot.wait(1 / 60)
+                  bot.sneak(true)
+                  bot.wait(1.2)
+                  expect(JSON.stringify([player.at, world.thing("cork")!.at]) === then, `the same after a load: $${then} $${JSON.stringify([player.at, world.thing("cork")!.at])}`)
+                  bot.sneak(false)
+                  bot.wait(3)
+                  expect(!player.dives && Math.abs(player.at[1] - top) < 0.05, `up again: $${player.at.map(y)}`)
+                  bot.goTo([0, 0, -32])
+                  expect(!player.swims && player.at[1] > top, `on the other shore: $${player.at.map(y)}`)
+                } })
+                """)
+            ("tests/basin.ts", """
+                import { test } from "ichor"
+                export default test({ place: "field", within: 90, play({ bot, player, world, expect }) {
+                  player.put([11, 1.8, 4])
+                  bot.wait(2)
+                  expect(player.swims && world.isIn(player, "basin"), `in the pool: $${player.at}`)
+                  bot.lookAt([11, 1.6, 10])
+                  bot.press("w", 2.5)
+                  bot.press("space")
+                  bot.wait(3.5)
+                  expect(!player.swims && player.at[1] > 2.1 && player.at[2] > 6, `they pulled up on the wall: $${player.at}`)
+                  bot.goTo([11, 0.4, 9])
+                  const man = world.thing("man")
+                  man.goTo([0, -1, -20])
+                  bot.waitUntil(() => man.swims, "he swims", 25)
+                  man.goTo([0, 0, -32])
+                  bot.waitUntil(() => !man.swims && man.at[2] < -28, "he gets out on the other side", 40)
+                } })
+                """)
+        ])?
+        assert answer.contains("\"ok\":true,\"passed\":2")
+    }
+}

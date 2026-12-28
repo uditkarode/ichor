@@ -5,7 +5,7 @@ namespace ichor.motion
 @derive(Copy) pub struct Glance { pub share: f32, pub at: math.Vec3, pub normal: math.Vec3, pub white: f32 }
 
 /// The number of a surface has its kind in the lowest byte. Above that is how white it is, from 1 to `WHITEST`, or 0 where nobody
-/// says so, and then whether light goes through it.
+/// says so, then whether light goes through it, and how well tires hold on it, as a place in `GRIPS`.
 priv const WHITEST: u64 = 15
 priv const CLEAR: u64 = 0x1000
 /// What nobody says anything about, and pictures that are not known.
@@ -14,7 +14,20 @@ priv const USUAL_WHITE: f32 = 0.2
 priv const BEHIND: f32 = 0.004
 priv const PANES: u64 = 8
 
-fn surface_id(kind: u8, s: ichor.scene.Scene, m: ichor.scene.Material) -> u64 {
+fn surface_id(kind: u8, s: ichor.scene.Scene, m: ichor.scene.Material, name: str) -> u64 { hue_id(kind, s, m) | (grip_of(name) << 13) }
+
+/// How well tires hold: on what is firm, on trodden soil, on gravel, on grass and sand, and on snow.
+priv const GRIPS: [f32; 5] = [1.0, 0.75, 0.5, 0.55, 0.3]
+/// Words in the names of grounds, with their places in `GRIPS`.
+priv const LOOSE_GROUNDS: [(str, u64); 8] = [("snow", 4), ("gravel", 2), ("pebbles", 2), ("grass", 3), ("sand", 3), ("soil", 1), ("forest", 1), ("mud", 3)]
+
+priv fn grip_of(name: str) -> u64 {
+    for g in LOOSE_GROUNDS { if name.contains(g.0) { return g.1 } }
+    0
+}
+fn grip_in(id: u64) -> f32 { GRIPS[std.num.min((id >> 13) & 7, GRIPS.len() - 1)] }
+
+priv fn hue_id(kind: u8, s: ichor.scene.Scene, m: ichor.scene.Material) -> u64 {
     if m.flags & ichor.scene.MATERIAL_GLASS != 0 { return kind.to_u64() | CLEAR }
     let c = s.color_of(m) ?? m.base.scale(USUAL_WHITE)
     let white = std.f32.clamp(0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z, 0.0, 1.0)

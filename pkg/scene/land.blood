@@ -21,6 +21,9 @@ namespace ichor.scene
     pub plants: Vec<PlantRule> = []
     /// Boxes where nothing grows, each with x and z of its middle, half its sides and its heading in radians.
     pub clear: Vec<f64> = []
+    /// Boxes on the ground that are full of water, each with x and z of its middle, half its sides, its heading in radians and the
+    /// height of its surface.
+    pub pools: Vec<f64> = []
 }
 
 /// A feature: a point or a line of points, x and z in turn, with what `is` makes of it.
@@ -503,8 +506,27 @@ pub fn Land.normal(l: Land, x: f32, z: f32) -> math.Vec3 {
     math.Vec3.new(l.height(x - e, z) - l.height(x + e, z), 2.0 * e, l.height(x, z - e) - l.height(x, z + e)).normalize_or_zero()
 }
 
+/// Its pools, as in `LandDef.pools`.
+pub fn Land.pools(l: Land) -> Vec<[f32; 6]> {
+    let c = l.def.pools
+    [[c[k * 6].to_f32(), c[k * 6 + 1].to_f32(), c[k * 6 + 2].to_f32(), c[k * 6 + 3].to_f32(), c[k * 6 + 4].to_f32(), c[k * 6 + 5].to_f32()] for k in 0..c.len() / 6]
+}
+
+/// The height of the water of a pool at a point, and how far its edge is, below 0 inside of it.
+pub fn Land.pool(l: Land, x: f32, z: f32) -> Option<(f32, f32)> {
+    let c = l.def.pools
+    for k in 0..c.len() / 6 {
+        let (u, v, turn) = (x - c[k * 6].to_f32(), z - c[k * 6 + 1].to_f32(), c[k * 6 + 4].to_f32())
+        let (p, q) = (std.f32.cos(turn), std.f32.sin(turn))
+        let out = std.f32.max((u * p + v * q).abs() - c[k * 6 + 2].to_f32(), (v * p - u * q).abs() - c[k * 6 + 3].to_f32())
+        if out < 0.3 { return .Some((c[k * 6 + 5].to_f32(), out)) }
+    }
+    .None
+}
+
 /// The height of the water at a point, or nothing where there is dry ground.
 pub fn Land.water(l: Land, x: f32, z: f32) -> Option<f32> {
+    if l.pool(x, z) is .Some((level, edge)) { if edge < 0.0 { return .Some(level) } }
     let g = l.at(x, z)
     if g.shore < 1.0 && g.water > l.height(x, z) { .Some(g.water) } else { .None }
 }

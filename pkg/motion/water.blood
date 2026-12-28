@@ -1,0 +1,105 @@
+/// Water: the lakes, rivers and the sea of a land, and its pools. Bodies float in it by their weight, and a pawn swims.
+namespace ichor.motion
+
+/// Meters of water above the feet from which someone swims, and those above the place of a swimmer: of one who gets on, who lies in the
+/// water, and of one who stays, who is upright.
+priv const SWIMS_FROM: f32 = 1.25
+pub const AFLOAT: f32 = 0.87
+pub const TREADS: f32 = 1.35
+/// Meters a second at which a swimmer dives, and the most at which they come up.
+priv const DIVES: f32 = 1.2
+priv const RISES: f32 = 1.5
+/// Meters a second for each second of a swimmer.
+priv const STROKE: f32 = 3.0
+/// The part of its speed that a body as heavy as the water around it loses each second.
+priv const SLOWS: f32 = 1.4
+priv const SLOWS_TURNS: f32 = 1.2
+/// Meters a second from which something that falls into water splashes.
+priv const SPLASHES: f32 = 2.0
+/// Points along each side of the grid that holds the water of a land, and the most meters between two of them.
+priv const POINTS: u64 = 400
+priv const APART: f32 = 1.0
+priv const DRY: f32 = -1.0e5
+
+/// The surfaces of all water: those of a land on a grid, and boxes that are full of water, each with x and z of its middle, half its
+/// sides, its heading in radians and the height of its surface.
+struct Waters { points: u64 = 0, step: f32 = 1.0, half: f32 = 0.0, levels: Vec<f32> = [], around: f32 = DRY, pools: Vec<[f32; 6]> = [] }
+
+/// What fell into water in the last step.
+@derive(Copy) pub struct Splash { pub at: math.Vec3, pub speed: f32, pub mass: f32 }
+
+fn waters_of(s: ichor.scene.Scene) -> Waters {
+    let .Some(l) = s.land else { return Waters {} }
+    let out = Waters { half: l.half, pools: l.pools() }
+    if l.def.beyond == "sea" { out.around = ichor.scene.SEA_LEVEL }
+    if out.around == DRY && !l.forms.any(|f| f.is == .Lake || f.is == .River || f.is == .Sea) { return out }
+    out.points = std.num.min(std.f32.ceil(l.half * 2.0 / APART).to_u64(), POINTS)
+    out.step = l.half * 2.0 / out.points.to_f32()
+    for k in 0..out.points { for i in 0..out.points {
+        let g = l.at((i.to_f32() + 0.5) * out.step - l.half, (k.to_f32() + 0.5) * out.step - l.half)
+        out.levels.push(if g.shore < 1.0 { g.water } else { DRY })
+    } }
+    out
+}
+
+/// Whether there is any water.
+pub fn Motion.has_water(m: Motion) -> bool { m.waters.points > 0 || m.waters.pools.len() > 0 }
+
+/// The height of the water at a point, whether the point is above it or below. What is lower than it there is wet.
+pub fn Motion.water_at(m: Motion, x: f32, z: f32) -> Option<f32> {
+    let w = m.waters
+    for p in w.pools {
+        let (dx, dz, c, s) = (x - p[0], z - p[1], std.f32.cos(p[4]), std.f32.sin(p[4]))
+        if (dx * c + dz * s).abs() <= p[2] && (dz * c - dx * s).abs() <= p[3] { return .Some(p[5]) }
+    }
+    let level = w.around
+    if w.points > 0 && x.abs() < w.half && z.abs() < w.half {
+        let last = w.points - 1
+        level = w.levels[std.num.min(((z + w.half) / w.step).to_u64(), last) * w.points + std.num.min(((x + w.half) / w.step).to_u64(), last)]
+    }
+    if level > DRY { .Some(level) } else { .None }
+}
+
+/// Lets all loose bodies float for one step.
+fn float(mut m: Motion, dt: f32) fails { bbox3d.WorldError } {
+    if !m.has_water() { return }
+    let first = m.first_thing()
+    for i in 0..m.bodies.len() {
+        let id = m.bodies[i].id
+        if (i >= first && m.roles[i - first].mode != .Loose) || !m.bodies[i].shown || m.world.body_type(id)? != .Dynamic { continue }
+        let at = from3(m.world.body_world_center(id)?.to_vec3())
+        let .Some(level) = m.water_at(at.x, at.z) else { continue }
+        let reach = m.bodies[i].size * 0.5
+        if at.y - reach > level { continue }
+        let down = -m.world.body_linear_velocity(id)?.y
+        // Its middle is where the surface was above it a step ago.
+        if down > SPLASHES && at.y < level && at.y + down * dt >= level { m.splashes.push(Splash { at: math.Vec3.new(at.x, level, at.z), speed: down, mass: m.bodies[i].mass }) }
+        let water = bbox3d.Water { position: pos(math.Vec3.new(at.x, level, at.z)), linear_drag: SLOWS, angular_drag: SLOWS_TURNS }
+        let shapes: Vec<bbox3d.ShapeId> = m.world.shapes_of(id)?
+        for s in shapes { m.world.apply_buoyancy(s, water, false)? }
+    }
+    for d in m.dolls { for id in d.ids {
+        let at = from3(m.world.body_world_center(id)?.to_vec3())
+        let .Some(level) = m.water_at(at.x, at.z) else { continue }
+        let water = bbox3d.Water { position: pos(math.Vec3.new(at.x, level, at.z)), linear_drag: SLOWS, angular_drag: SLOWS_TURNS }
+        let shapes: Vec<bbox3d.ShapeId> = m.world.shapes_of(id)?
+        for s in shapes { m.world.apply_buoyancy(s, water, false)? }
+    } }
+}
+
+/// The meters of water above the feet of a pawn, or 0.
+fn depth_at(m: Motion, at: math.Vec3) -> f32 { if m.water_at(at.x, at.z) is .Some(y) { std.f32.max(y - at.y, 0.0) } else { 0.0 } }
+
+/// Whether a pawn swims from now on: it begins where the water is deep, and ends where the feet are on ground.
+fn Pawn.swims_in(p: Pawn, deep: f32) -> bool { if p.swims { deep > AFLOAT - 0.35 && !(p.on_ground && deep < AFLOAT + 0.05) } else { deep > SWIMS_FROM } }
+
+/// The speed of a swimmer after `dt`: `goal` along the surface, down while they dive, and up to the surface otherwise.
+fn Pawn.stroke(p: Pawn, v: math.Vec3, goal: math.Vec3, deep: f32, dt: f32) -> math.Vec3 {
+    let more = math.Vec3.new(goal.x - v.x, 0.0, goal.z - v.z)
+    let most = STROKE * dt
+    let out = v.add(if more.length() > most { more.normalize_or_zero().scale(most) } else { more })
+    let rests = if goal.length_sq() > 0.04 { AFLOAT } else { TREADS }
+    let want = if p.dives { -DIVES } else { std.f32.clamp((deep - rests) * 3.0, -1.0, RISES) }
+    out.y += (want - out.y) * (1.0 - std.f32.exp(-4.0 * dt))
+    out
+}

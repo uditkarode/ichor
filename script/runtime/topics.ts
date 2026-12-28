@@ -193,27 +193,6 @@ export default kind({
     press({ world, key }) { if (key === "torch") { const t = world.thing("torch"); t.on = !t.on } },
   },`
 
-const DRIVING = `// game.ts
-keys: { gas: ["shift", "right_trigger"], brake: ["space", "left_trigger"] },
-
-// kinds/cart.ts
-export default kind({ model: { box: [1.2, 0.45, 2.2] }, body: "thin", state: { speed: 0 } })
-
-// places/track.ts, with a thing cart: put("cart", { at: [0, 0, -3], facing: "north" }). The left stick steers, or A and D.
-on: {
-  start({ player }) { player.stance("drive") },
-  tick({ world, player }) {
-    const cart = world.thing("cart")
-    cart.speed = Math.max(cart.speed + (player.amount("gas") * 6 - player.amount("brake") * 12 - cart.speed * 0.4) * world.dt, 0)
-    const turned = player.stick.x * Math.min(cart.speed, 4) * 15 * world.dt
-    const heading = cart.heading + turned, way = heading * Math.PI / 180, far = cart.speed * world.dt
-    const at = [cart.at[0] + Math.sin(way) * far, 0, cart.at[2] - Math.cos(way) * far] as const
-    cart.put({ at, facing: heading })
-    // The view turns with the cart, and the player can still look around.
-    player.put({ at, facing: player.heading + turned })
-  },
-},`
-
 const FLOORS = `areas: {
   hall: room("6x5 m", { height: 3 }),
   // Another place for the floor above, with a door or stairs that lead there: world.goTo("upstairs", { at: "landing.door" })
@@ -329,11 +308,11 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
     how: "every: meters between two of them. size: [least, most] beside their usual size. in: the features that they grow in. from and to: two corners. away_from: { yard: 4 }. groups: from 0 to 1.",
     example: 'plants: { grass: { grow: "grass" }, wood: { grow: "pine", in: "hill", every: 8, size: [0.7, 1.2] }, poppies: { grow: "flowers", groups: 0.8, color: "#c02818" } }',
   }
-  if (/^(water|lakes?|rivers?|seas?|ocean|beach|shore|swim)$/.test(w)) return {
+  if (/^(water|lakes?|rivers?|seas?|ocean|beach|shore)$/.test(w)) return {
     ok: true, about: "Features of a land with water: lake, river and sea. Each is an area that someone is in while their feet are in its water, and its spots are on dry ground at the shore. Wind makes waves, and whoever walks in it makes rings.",
     lake: `{ is: "lake", ${FEATURES["lake"]!.needs} }`, river: `{ is: "river", ${FEATURES["river"]!.needs} }`, sea: `{ is: "sea", ${FEATURES["sea"]!.needs} }`,
     island: 'beyond: "sea" puts the whole land into the sea, whose water is at a height of -1.',
-    example: WALKS_IN,
+    example: WALKS_IN, more: "ichor help swim",
   }
   if (/^(time_?outs?|slow_?tests?|time_?limits?|hangs?)$/.test(w)) return {
     timeout: "Each test has 20 seconds. A test that takes longer fails, with the step and the second of the game that it got to. `timeout: 60` in the file of a test gives it more, up to 120.",
@@ -382,7 +361,7 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     others_can_change_them: "The player gives keys other places in the settings, so a text names world.settings.keys.use.",
     on_a_screen: "ichor help slider: sliders, switches, inputs and things to drag",
   }
-  if (/^(game_?pads?|joypads?|joysticks?|controllers?|sticks?|triggers?|rumble|vibration|xbox|playstation|cars?|driving|vehicles?|flying|plane)$/.test(w)) return {
+  if (/^(game_?pads?|joypads?|joysticks?|controllers?|sticks?|triggers?|rumble|vibration|xbox|playstation)$/.test(w)) return {
     ok: true, about: "Every game can be played with a gamepad, and needs nothing for that. It can be plugged in and out while the game runs.",
     buttons: {
       "left stick": "walk, as fast as the stick is out", "right stick": "look around", left_stick: "pressed down: run until the stick is let go", pad_b: "sneak, until it is pressed again", pad_a: "jump", pad_x: "use what is in front, take what can be carried", right_bumper: "throw what is in the hand", pad_menu: "the pause screen",
@@ -394,7 +373,8 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     example: 'keys: { fire: "click", reload: ["r", "pad_x"] }',
     hints: "A text names world.settings.keys.use, which is \"e\" or \"X\", or \"Cross\" on the gamepad of a PlayStation, whichever the player used last. world.settings.keys.walk is \"W A S D\" or \"left stick\".",
     aiming: "The view turns slower while the left trigger is down, and while someone or something with events that the player aims at is in the middle of it.",
-    driving: DRIVING, rumble: "player.rumble(0.8, 0.3) shakes the gamepad. Shots and blasts do that by themselves.",
+    driving: "A car goes by the left stick, and pad_a is its hand brake: ichor help drive. player.stick has the left stick, or W A S D, as numbers for something of your own that the player steers, and player.amount(\"gas\") how far a trigger is down, with keys: { gas: [\"shift\", \"right_trigger\"] }.",
+    rumble: "player.rumble(0.8, 0.3) shakes the gamepad. Shots and blasts do that by themselves.",
     the_player_chooses: "The settings have the speed of the stick, up and down swapped, the rumble, and the button of each action.",
     in_a_test: 'bot.stick("left", [0, 1], 2) walks for two seconds, bot.stick("right", [0.5, 0]) looks to the right, bot.press("right_trigger") fires, bot.press("right_trigger", 1, { pull: 0.5 }) holds it half down, and bot.press("pad_menu") pauses.',
     try_it: "ichor do press right_trigger seconds=0.2, and ichor do press stick=0,1 look_stick=0.5,0 seconds=1 with the two sticks",
@@ -487,7 +467,7 @@ export default kind({ model: { box: [0.5, 0.04, 0.35], color: "#9aa0a6" }, body:
     most: "The bodies and pictures of what files spawn are made when the place is loaded: 64 for each kind of thing and 8 for each kind of character, or `most` in the kind. A new one takes the place of the oldest that flies or has `seconds`.",
     bots: 'bot.press("click", 0.1, { at: "drone_1" }) aims and shoots in a test.', game: "games/paint_yard is a whole game of this",
   }
-  if (/^(stances?|crawl|climb|swim|ride|drive|clips?|gestures?|fight|shoot)$/.test(w)) return {
+  if (/^(stances?|crawl|ride|clips?|gestures?|fight|shoot)$/.test(w)) return {
     ok: true, about: "stance is how someone carries their whole body until stance(null), and act is what they do once. Both only show: what a shot or a punch does is up to your rules.",
     stances: Object.fromEntries(Object.entries(STANCES).map(([n, s]) => [n, s.about + (s.most ? `. Up to ${s.most} m/s` : "")])),
     gestures: Object.fromEntries(Object.entries(GESTURES).filter(([n]) => n !== "pull_up").map(([n, s]) => [n, `${s} s`])),

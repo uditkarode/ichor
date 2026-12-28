@@ -43,6 +43,9 @@ priv const AROUND_SPOT: i32 = 6
 priv const SIDEWALK: u8 = 1
 priv const ROAD: u8 = 2
 priv const ROAD_COST: f32 = 3.0
+priv const WATER: u8 = 3
+/// What a meter through deep water costs beside one on land.
+priv const WATER_COST: f32 = 4.0
 
 /// The cells of a ground.
 @derive(Copy) pub struct Grid { pub side: u64, pub cell: f32 }
@@ -84,6 +87,8 @@ priv struct Voxels {
     z: f32
     solid: Vec<u64>
     flat: Vec<u64>
+    /// For a land: the columns whose ground is below more water than people walk through.
+    wet: Vec<bool> = []
     /// The corners of flat triangles that cover more than nothing, to measure floors with.
     flats: Vec<math.Vec3> = []
 }
@@ -225,6 +230,8 @@ priv fn add_triangle(mut v: Voxels, a: math.Vec3, b: math.Vec3, c: math.Vec3) {
 priv const GROUND_LAYER: i32 = 128
 /// Meters of water that people walk through.
 priv const WADES: f32 = 0.45
+/// Meters of water above the ground of those who swim.
+priv const SWIMS: f32 = 0.95
 
 /// Puts everything in the scene into voxels but paint on other surfaces.
 priv fn voxels(s: ichor.scene.Scene, start: math.Vec3) -> Voxels {
@@ -267,20 +274,24 @@ priv fn voxels(s: ichor.scene.Scene, start: math.Vec3) -> Voxels {
 }
 
 /// Puts the ground of a land into the voxels. Each column begins so far below it that the ground is in the same layer of all, so
-/// a land can go up and down by any height. Where it is steep or below deep water, nobody can stand on it.
+/// a land can go up and down by any height. Where it is steep, nobody can stand on it. In deep water the ground is where swimmers are.
 priv fn mark_land(mut v: Voxels, l: ichor.scene.Land) {
     let grid = v.grid
     let last = grid.side.to_i32()
     v.low = std.Vec.filled(grid.side * grid.side, 0.0f32)
+    v.wet = std.Vec.filled(grid.side * grid.side, false)
     for z in 0i32..last { for x in 0i32..last {
         let (px, pz) = (v.x + (x.to_f32() + 0.5) * grid.cell, v.z + (z.to_f32() + 0.5) * grid.cell)
         let at = index(grid, x, z)
-        let y = l.height(px, pz)
+        let bottom = l.height(px, pz)
+        let level = l.water(px, pz) ?? -1.0e9
+        let swims = level - bottom > SWIMS
+        let y = if swims { level - SWIMS } else { bottom }
+        v.wet[at] = level - bottom > WADES
         v.low[at] = y - (GROUND_LAYER.to_f32() + 0.5) * LAYER
         if px.abs() > l.half - BODY || pz.abs() > l.half - BODY { continue }
         mark(mut v.solid, at, GROUND_LAYER, GROUND_LAYER)
-        if l.normal(px, pz).y < FLAT { continue }
-        if l.water(px, pz) is .Some(level) { if level - y > WADES { continue } }
+        if !swims && l.normal(px, pz).y < FLAT { continue }
         mark(mut v.flat, at, GROUND_LAYER, GROUND_LAYER)
     } }
 }
@@ -644,7 +655,7 @@ priv fn Ground.of_least(s: ichor.scene.Scene, start: math.Vec3, more: [math.Vec3
     let grid = v.grid
     let piece = pieces(v, floor, doorway, more, least)
     let room = rooms(grid, [n > 0 for n in piece])
-    let kind = if s.land is .Some(_) { std.Vec.filled(floor.len(), SIDEWALK) } else { kinds(grid, floor, height, room) }
+    let kind = if s.land is .Some(_) { [if x { WATER } else { SIDEWALK } for x in v.wet] } else { kinds(grid, floor, height, room) }
     let spots: Vec<u32> = []
     for i in 0..room.len() {
         if room[i] < 2 || kind[i] != SIDEWALK || piece[i] != 1 { continue }
@@ -701,7 +712,7 @@ pub fn Ground.height_at(g: Ground, x: f32, z: f32) -> f32 {
 /// distance to walls.
 pub fn Ground.cost(g: Ground, cell: u64) -> f32 {
     let edge: f32 = match g.room[cell] { 1 => 0.9, 2 => 0.4, 3 => 0.15, _ => 0.0 }
-    (if g.kind[cell] == ROAD { g.road } else { 1.0 }) + edge
+    (if g.kind[cell] == ROAD { g.road } else if g.kind[cell] == WATER { WATER_COST } else { 1.0 }) + edge
 }
 
 /// Whether a body can go straight from one place to another.

@@ -261,3 +261,27 @@ test "a gamepad clicks at the world and skips a cutscene" {
         assert g.call(mut set.stage, mut set.motion, "engine_save", "")?.contains("\"said\":\"at ")
     }
 }
+
+test "a car is driven with a gamepad" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let answer = tried_field([("kinds/car.ts", CAR), ("kinds/man.ts", MAN), ("places/field.ts", GROUND), ("tests/it.ts", """
+            import { test } from "ichor"
+            export default test({ place: "field", within: 60, play({ bot, world, player, expect }) {
+              const car = world.thing("car")
+              bot.wait(1)
+              bot.lookAt("car")
+              bot.press("pad_x")
+              expect(player.vehicle === car, "it gets in")
+              bot.stick("left", [0, 1], 2)
+              const fast = car.speed
+              expect(fast > 5, `the stick is the gas: $${fast}`)
+              bot.stick("left", [0.6, 1], 1)
+              expect(car.at[0] > 0.3, `and steers: $${car.at}`)
+              const lost = (brake: () => void): number => { bot.stick("left", [0, 1], 1); const before = car.speed; brake(); return before - car.speed }
+              const rolls = lost(() => { bot.wait(1) }), pad = lost(() => { bot.press("pad_a", 1) }), key = lost(() => { bot.press("space", 1) })
+              expect(pad > rolls * 1.5 && Math.abs(pad - key) < 0.5, `the button that jumps is the hand brake: $${rolls} $${pad} $${key}`)
+            } })
+            """)])?
+        assert trouble(answer) == ""
+    }
+}

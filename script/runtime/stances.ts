@@ -24,7 +24,7 @@ export const STANCES: Record<string, { most: number; eyes?: number; about: strin
   crouch: { most: 0.9, eyes: 1.0, about: "down on one knee, and low when they walk" },
   crawl: { most: 0.55, eyes: 0.45, about: "flat on the ground, on elbows and knees" },
   climb: { most: 0.7, about: "on a ladder 0.35 m before them. The arms and legs go on as far as they move up or down" },
-  swim: { most: 1.1, eyes: 1.15, about: "breaststroke, and upright with moving arms while they stay. Their hips are 0.92 m above their place, near the surface" },
+  swim: { most: 1.1, eyes: 1.15, about: "breaststroke, and upright with moving arms while they stay. Their hips are 0.92 m above their place. Whoever is in deep water swims without it, too" },
   push: { most: 0.6, about: "leaning into something heavy 0.9 m before them, with both hands 1.13 m high" },
   drive: { most: 0, eyes: 0.76, about: "sitting with both hands on a wheel 0.33 m before them and 0.5 m above the seat. Their place is the top of the seat" },
   ride: { most: 0, eyes: 0.78, about: "astride with reins in the hands. Their place is the top of the saddle" },

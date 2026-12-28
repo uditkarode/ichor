@@ -77,6 +77,7 @@ priv fn Motion.keep(mut m: Motion, mut t: ichor.scene.Tape) {
         }
     }
     m.keep_things(mut t)
+    m.keep_rigs(mut t)
 }
 
 /// A number that is the same only where all bodies are in the same place, to the last bit.

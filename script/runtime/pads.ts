@@ -119,6 +119,7 @@ export function takePad(w: World, screens: Screens, i: Input): void {
   // The stick can be pressed before it goes out.
   if (Math.hypot(...left) < 0.3 && !down.includes(buttons["run"] ?? "")) s.runs = false
   if (went("jump")) { i.jump = true; s.sneaks = false }
+  if (w.s.player.rides && down.includes(buttons["jump"] ?? "")) i.brake = true
   if (went("use")) i.use = true
   if (went("throw")) i.throw = true
   i.sneak ||= s.sneaks
