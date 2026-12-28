@@ -79,6 +79,15 @@ pub fn Hearing.footstep(mut h: Hearing, name: str, at: math.Vec3, surface: ichor
     let _ = h.mixer.add("steps of $name", ichor.sound.Maker.footstep(surface, speed, seed), at)
 }
 
+/// Makes a sound of script/runtime/sounds.ts at `at`. `loud` is 1 for its level there.
+pub fn Hearing.play(mut h: Hearing, m: ichor.motion.Motion, name: str, at: math.Vec3, loud: f32) {
+    if !h.on || h.mixer.voices.len() >= MOST_SOUNDS { return }
+    let seed = h.mixer.seed()
+    let made = if name == "steps" { Option.Some(ichor.sound.Maker.steps(surface_at(m, at), loud, seed)) } else { ichor.sound.Maker.named(name, loud, seed) }
+    let .Some(maker) = made else { return }
+    let _ = h.mixer.add(name, move maker, at)
+}
+
 /// What the ground below `at` is made of.
 pub fn surface_at(m: ichor.motion.Motion, at: math.Vec3) -> ichor.sound.Stuff {
     let .Some(hit) = m.ray(at.add(math.Vec3.new(0.0, 0.4, 0.0)), math.Vec3.new(0.0, -1.0, 0.0), 1.2) else { return .Stone }

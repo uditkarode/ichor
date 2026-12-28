@@ -1,0 +1,322 @@
+/// What sounds are put together from: things that ring, air that rushes, and pulses in a throat or a pipe.
+namespace ichor.sound
+
+/// Samples between steps of what changes slowly.
+priv const STEP: u64 = 32
+
+/// A moment of a part with its loudness in decibels and its pitch. Both go from one moment to the next as evenly as the ear
+/// hears them.
+@derive(Copy) priv struct Moment { at: f32, db: f32, hz: f32 }
+
+/// The pressure and the pitch after `seconds`.
+priv fn course(moments: [Moment], seconds: f32) -> (f32, f32) {
+    let k: u64 = 1
+    while k + 1 < moments.len() && moments[k].at <= seconds { k += 1 }
+    let a = moments[k - 1]
+    let b = moments[k]
+    let t = std.f32.clamp((seconds - a.at) / (b.at - a.at), 0.0, 1.0)
+    (from_db(a.db + (b.db - a.db) * t), a.hz * std.f32.exp2(std.f32.log2(b.hz / a.hz) * t))
+}
+
+/// Four tones that are struck and die away. Each is a point that runs around a circle, and is heard as its height.
+struct Chord {
+    from_: u64
+    to: u64
+    x: simd<f32, 4>
+    y: simd<f32, 4> = even(0.0)
+    /// How far the points run with each sample, and how much more of it with each step.
+    turn: Turn
+    bend: Turn
+    bends: bool
+    /// Samples until they are struck once more, how many times that happens, and how hard it is.
+    every: u64 = 0
+    more: u64 = 0
+    kick: simd<f32, 4>
+}
+
+@derive(Copy) priv struct Turn { cos: simd<f32, 4>, sin: simd<f32, 4> }
+
+@inline(always) priv fn Turn.after(a: Turn, b: Turn) -> Turn { Turn { cos: less(times(a.cos, b.cos), times(a.sin, b.sin)), sin: plus(times(a.sin, b.cos), times(a.cos, b.sin)) } }
+
+/// `loud` is how high each tone swings, `fade` the seconds in which it falls by 60 dB, and `bend` the share of its pitch that
+/// it rises by in a second.
+fn Chord.new(at: f32, hz: [f32; 4], loud: [f32; 4], fade: [f32; 4], bend: f32) -> Chord {
+    let turn: [[f32; 4]; 4] = [[0.0; 4]; 4]
+    let longest: f32 = 0.0
+    for k in 0..4 {
+        let w = std.f32.TAU * hz[k] / RATE
+        let left = std.f32.exp(-6.91 / (fade[k] * RATE))
+        let (s, c) = std.f32.sin_cos(w)
+        let (bs, bc) = std.f32.sin_cos(w * bend * STEP.to_f32() / RATE)
+        turn[0][k] = c * left
+        turn[1][k] = s * left
+        turn[2][k] = bc
+        turn[3][k] = bs
+        if loud[k] > 0.0 { longest = std.f32.max(longest, fade[k]) }
+    }
+    let from_ = (at * RATE).to_u64()
+    let x = std.simd.f32x4.from_array(loud)
+    Chord {
+        from_, to: from_ + (longest * 1.15 * RATE).to_u64(), x, kick: x, bends: bend != 0.0
+        turn: Turn { cos: std.simd.f32x4.from_array(turn[0]), sin: std.simd.f32x4.from_array(turn[1]) }
+        bend: Turn { cos: std.simd.f32x4.from_array(turn[2]), sin: std.simd.f32x4.from_array(turn[3]) }
+    }
+}
+
+/// Adds the samples from number `at` on.
+fn Chord.add(mut c: Chord, at: u64, mut out: [f32]) {
+    let now = std.num.max(at, c.from_)
+    let end = std.num.min(at + out.len(), c.to)
+    while now < end {
+        let age = now - c.from_
+        let next = end
+        if c.bends { next = std.num.min(next, now + STEP - age % STEP) }
+        if c.more > 0 {
+            if age > 0 && age % c.every == 0 {
+                c.x = plus(c.x, c.kick)
+                c.more -= 1
+            }
+            next = std.num.min(next, now + c.every - age % c.every)
+        }
+        c.ring(mut out[now - at..next - at])
+        now = next
+        if c.bends && (now - c.from_) % STEP == 0 { c.turn = c.turn.after(c.bend) }
+    }
+}
+
+/// Goes four samples at a time, since each of them needs the point of the one before.
+priv fn Chord.ring(mut c: Chord, mut out: [f32]) {
+    let one = c.turn
+    let two = one.after(one)
+    let three = two.after(one)
+    let four = two.after(two)
+    let p = Turn { cos: c.x, sin: c.y }
+    let n = out.len()
+    let i: u64 = 0
+    while i + 4 <= n {
+        out[i] = out[i] + std.simd.f32x4.reduce_add(p.sin)
+        out[i + 1] = out[i + 1] + std.simd.f32x4.reduce_add(p.after(one).sin)
+        out[i + 2] = out[i + 2] + std.simd.f32x4.reduce_add(p.after(two).sin)
+        out[i + 3] = out[i + 3] + std.simd.f32x4.reduce_add(p.after(three).sin)
+        p = p.after(four)
+        i += 4
+    }
+    while i < n {
+        out[i] = out[i] + std.simd.f32x4.reduce_add(p.sin)
+        p = p.after(one)
+        i += 1
+    }
+    c.x = p.cos
+    c.y = p.sin
+}
+
+/// Noise through a filter that follows a course.
+struct Rush {
+    from_: u64
+    to: u64
+    moments: Vec<Moment>
+    /// One over the sharpness of the filter, and whether all that is lower goes through it as well.
+    k: f32
+    low: bool
+    /// The share of the samples that have a grain. All have one in smooth noise.
+    grains: f32
+    dice: Dice
+    filter: Svf = Svf {}
+    loud: f32 = 0.0
+}
+
+fn Rush.add(mut r: Rush, at: u64, mut out: [f32]) {
+    let now = std.num.max(at, r.from_)
+    let end = std.num.min(at + out.len(), r.to)
+    while now < end {
+        let age = now - r.from_
+        let next = std.num.min(end, now + STEP - age % STEP)
+        let start = age / STEP * STEP
+        let (loud, hz) = course(r.moments, (start + STEP).to_f32() / RATE)
+        // Filtered noise has the energy that is within the width of the filter. Grains are not all alike, so they have less.
+        let whole = loud * std.f32.sqrt(3.0 * r.k * RATE / (std.f32.PI * hz)) * (if r.grains < 1.0 { std.f32.sqrt(1.667 / r.grains) } else { 1.0 })
+        let t = tune(hz, r.k)
+        let gain = r.loud + (whole - r.loud) * (age - start).to_f32() / STEP.to_f32()
+        let step = (whole - r.loud) / STEP.to_f32()
+        let filter = r.filter
+        let dice = r.dice
+        for i in now - at..next - at {
+            let u = dice.next()
+            let x: f32 = 0.0
+            if u < r.grains {
+                x = u / r.grains * 2.0 - 1.0
+                if r.grains < 1.0 { x *= x.abs() }
+            }
+            let (l, m) = filter.run(t, x)
+            gain += step
+            out[i] = out[i] + (if r.low { l } else { m }) * gain
+        }
+        r.filter = filter
+        r.dice = dice
+        if (next - r.from_) % STEP == 0 { r.loud = whole }
+        now = next
+    }
+}
+
+@derive(Copy, Eq) priv enum Wave {
+    /// Folds or valves that open slowly and close at once.
+    Pulse
+    /// A plain tone.
+    Sine
+    /// As long up as down, like cheap electronics.
+    Square
+}
+
+/// What pulses go through: a throat, a pipe or a box with tones of its own, or only air.
+@derive(Copy, Eq) priv enum Throat { Mouth, Pipe, Open }
+
+/// The four tones of a throat or a pipe at a moment.
+@derive(Copy) priv struct Shape { at: f32, tones: [f32; 4] }
+
+/// Pulses, one after the other at the pitch of a course.
+struct Reed {
+    from_: u64 = 0
+    to: u64 = 0
+    moments: Vec<Moment>
+    wave: Wave = .Pulse
+    throat: Throat = .Pipe
+    shapes: Vec<Shape>
+    /// How wide the four tones are in Hz, and how loud beside each other.
+    widths: [f32; 4] = [80.0; 4]
+    gains: [f32; 4] = [1.0; 4]
+    /// The share of a pulse in which the folds are open.
+    open: f32 = 0.6
+    /// How loud the pulses are in turn, how much each differs in length by chance, and how much the pitch sways.
+    beats: [f32; 4] = [1.0; 4]
+    shake: f32 = 0.0
+    sway: f32 = 0.0
+    /// Noise that comes with the pulses.
+    breath: f32 = 0.0
+    dice: Dice = Dice { state: 0 }
+    phase: f32 = 0.0
+    beat: u64 = 0
+    pace: f32 = 1.0
+    drift: f32 = 0.0
+    /// The pitch by now, which comes a little after that of the course and has no corners.
+    hz: f32 = 0.0
+    loud: f32 = 0.0
+    a: simd<f32, 4> = even(0.0)
+    b: simd<f32, 4> = even(0.0)
+}
+
+priv fn tones_at(shapes: [Shape], seconds: f32) -> [f32; 4] {
+    let k: u64 = 0
+    while k + 1 < shapes.len() && shapes[k + 1].at <= seconds { k += 1 }
+    let a = shapes[k]
+    if k + 1 == shapes.len() || seconds <= a.at { return a.tones }
+    let b = shapes[k + 1]
+    let t = (seconds - a.at) / (b.at - a.at)
+    let out = a.tones
+    for i in 0..4 { out[i] = out[i] + (b.tones[i] - out[i]) * t }
+    out
+}
+
+/// What each of the four filters is multiplied by, so that all together have the energy of 1 for pulses that come `hz` times a
+/// second. The tones of a mouth are as loud as their places make them, after Fant 1960.
+priv fn Reed.weights(r: Reed, tones: [f32; 4], hz: f32) -> [f32; 4] {
+    let out: [f32; 4] = r.gains
+    let sum: f32 = 0.0
+    let beats: f32 = 0.0
+    // A square has two jumps by 2 where a pulse has one by 1.
+    for b in r.beats { beats += b * b * (if r.wave == .Square { 2.0 } else { 0.25 }) }
+    for i in 0..4 {
+        // The harmonics of a jump fall as 1 over their frequency, and those within the width of a tone ring with it, as does
+        // that share of the noise.
+        let rings = std.f32.sqrt(r.widths[i] * (beats * hz / (4.0 * std.f32.PI * tones[i] * tones[i]) + r.breath * r.breath * std.f32.PI / (3.0 * RATE)))
+        if r.throat == .Mouth {
+            for j in 0..4 {
+                let t = tones[i] / tones[j]
+                if i != j { out[i] = out[i] / (1.0 - t * t) }
+            }
+            let loud = out[i] * tones[i] / r.widths[i] * rings
+            sum += loud * loud
+        } else {
+            sum += out[i] * out[i]
+            out[i] = out[i] / rings * r.widths[i] / tones[i]
+        }
+    }
+    for i in 0..4 { out[i] = out[i] / std.f32.sqrt(sum) }
+    out
+}
+
+/// Välimäki 2005, PolyBLEP: what a jump by 1 needs to have no tones that the samples can't hold. `t` is the samples since it.
+@inline(always) priv fn edge(t: f32) -> f32 {
+    if t >= 1.0 || t <= -1.0 { return 0.0 }
+    if t >= 0.0 { -0.5 * (1.0 - t) * (1.0 - t) } else { 0.5 * (1.0 + t) * (1.0 + t) }
+}
+
+fn Reed.add(mut r: Reed, at: u64, mut out: [f32]) {
+    let now = std.num.max(at, r.from_)
+    let end = std.num.min(at + out.len(), r.to)
+    while now < end {
+        let age = now - r.from_
+        let next = std.num.min(end, now + STEP - age % STEP)
+        let start = age / STEP * STEP
+        let seconds = (start + STEP).to_f32() / RATE
+        let (whole, goal) = course(r.moments, seconds)
+        if age == 0 { r.hz = goal }
+        let hz = r.hz
+        let tones = tones_at(r.shapes, seconds)
+        // Four filters at once, as in `tune`.
+        let f = std.simd.f32x4.from_array(tones)
+        let k = std.simd.f32x4.div(std.simd.f32x4.from_array(r.widths), f)
+        let w = scaled(f, std.f32.PI / RATE)
+        let w2 = times(w, w)
+        let g = times(w, plus(even(1.0), times(w2, plus(even(0.33333), scaled(w2, 0.13333)))))
+        let a1 = std.simd.f32x4.div(even(1.0), plus(even(1.0), times(g, plus(g, k))))
+        let a2 = times(g, a1)
+        let a3 = times(g, a2)
+        let gains = std.simd.f32x4.from_array(r.weights(tones, hz))
+        let step = hz * (1.0 + r.sway * r.drift) / RATE
+        let gain = r.loud + (whole - r.loud) * (age - start).to_f32() / STEP.to_f32()
+        let grow = (whole - r.loud) / STEP.to_f32()
+        let a = r.a
+        let b = r.b
+        let phase = r.phase
+        let dice = r.dice
+        let turn = step * r.pace
+        for i in now - at..next - at {
+            phase += turn
+            if phase >= 1.0 {
+                phase -= 1.0
+                r.beat = (r.beat + 1) % 4
+                r.pace = 1.0 + r.shake * dice.swing()
+                turn = step * r.pace
+            }
+            let x: f32 = match r.wave {
+                // Klatt 1990: the change of a flow that grows with t^2 - t^3.
+                .Pulse => (if phase < r.open { phase / r.open * (2.0 - 3.0 * phase / r.open) } else { 0.0 }) + edge((phase - r.open) / turn)
+                .Sine => std.f32.sin(phase * std.f32.TAU)
+                .Square => (if phase < 0.5 { 1.0 } else { -1.0 }) + 2.0 * (edge(phase / turn) + edge((phase - 1.0) / turn) - edge((phase - 0.5) / turn))
+            }
+            x *= r.beats[r.beat]
+            if r.breath > 0.0 { x += r.breath * dice.swing() * (if phase < r.open { 1.0 } else { 0.3 }) }
+            gain += grow
+            if r.throat == .Open {
+                out[i] = out[i] + x * gain
+                continue
+            }
+            let v3 = less(even(x), b)
+            let v1 = plus(times(a1, a), times(a2, v3))
+            let v2 = plus(b, plus(times(a2, a), times(a3, v3)))
+            a = less(plus(v1, v1), a)
+            b = less(plus(v2, v2), b)
+            out[i] = out[i] + std.simd.f32x4.reduce_add(times(gains, if r.throat == .Mouth { v2 } else { v1 })) * gain
+        }
+        r.a = a
+        r.b = b
+        r.phase = phase
+        r.dice = dice
+        if (next - r.from_) % STEP == 0 {
+            r.loud = whole
+            r.hz += (goal - r.hz) * 0.06
+            r.drift += (r.dice.swing() * 3.0 - r.drift) * 0.02
+        }
+        now = next
+    }
+}

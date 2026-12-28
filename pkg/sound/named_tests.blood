@@ -1,0 +1,144 @@
+namespace ichor.sound
+
+priv fn whole(name: str, loud: f32, seed: u32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let .Some(m) = Maker.named(name, loud, seed) else { return move out }
+    let block: Vec<f32> = std.Vec.filled(BLOCK, 0.0f32)
+    // Nothing of a game goes on for longer than this.
+    while !m.is_over() && out.len() < (8.0 * RATE).to_u64() {
+        m.fill(mut block)
+        for x in block { out.push(x) }
+    }
+    assert m.is_over()
+    out
+}
+
+/// The decibels of the loudest eighth of a second.
+priv fn eighth(x: [f32]) -> f32 {
+    let n: u64 = 6000
+    let best: f32 = -200.0
+    let at: u64 = 0
+    while at == 0 || at + n / 2 < x.len() {
+        let one: Vec<f32> = []
+        for i in at..at + n {
+            one.push(if i < x.len() { x[i] } else { 0.0 })
+            one.push(0.0)
+        }
+        best = std.f32.max(best, 94.0 + loudness(one))
+        at += 960
+    }
+    best
+}
+
+test "every sound of a game has its level, and ends" {
+    for n in NAMED {
+        let sum: f32 = 0.0
+        for seed in 1..7u32 {
+            let db = eighth(whole(n.0, 1.0, seed * 7919))
+            assert (db - n.1).abs() < 3.0
+            sum += db / 6.0
+        }
+        assert (sum - n.1).abs() < 1.5
+    }
+}
+
+test "a louder sound is as much louder" {
+    for n in NAMED {
+        let more = to_db(peak(whole(n.0, 2.0, 5)) / peak(whole(n.0, 1.0, 5)))
+        // Someone who runs has another step.
+        assert (more - 6.02).abs() < (if n.0 == "steps" { 2.0 } else { 0.01 })
+    }
+    assert peak(whole("bell", 0.0, 5)) == 0.0
+}
+
+test "a quiet voice whispers at its level" {
+    let sum: f32 = 0.0
+    for seed in 1..9u32 { sum += eighth(whole("voice", 0.1, seed * 7919)) / 8.0 }
+    assert (sum - 40.0).abs() < 2.0
+}
+
+test "sounds begin and end without a click" {
+    for n in NAMED {
+        for seed in 1..4u32 {
+            let x = whole(n.0, 1.0, seed)
+            let high = peak(x)
+            assert high > 0.0
+            assert x[0].abs() < high * 0.02
+            assert peak(x[x.len() - 32..x.len()]) < high * 0.003
+        }
+    }
+}
+
+test "the same seed gives the same sound, and another one a little other" {
+    for n in NAMED {
+        let a = whole(n.0, 1.0, 11)
+        let b = whole(n.0, 1.0, 11)
+        let c = whole(n.0, 1.0, 12)
+        assert a.len() == b.len()
+        let same = a.len() == c.len()
+        for i in 0..a.len() {
+            assert a[i] == b[i]
+            if same && a[i] != c[i] { same = false }
+        }
+        assert !same
+    }
+}
+
+test "a sound is the same in blocks of any size" {
+    for n in NAMED {
+        let want = whole(n.0, 1.0, 3)
+        let .Some(m) = Maker.named(n.0, 1.0, 3) else { continue }
+        let high = peak(want)
+        let at: u64 = 0
+        let size: u64 = 1
+        while at < want.len() {
+            size = std.num.min(size * 7 % 613 + 1, want.len() - at)
+            let block: Vec<f32> = std.Vec.filled(size, 0.0f32)
+            m.fill(mut block)
+            for i in 0..size { assert (block[i] - want[at + i]).abs() < high * 0.002 }
+            at += size
+        }
+    }
+}
+
+/// The share of the energy below `hz`.
+priv fn below(x: [f32], hz: f32) -> f32 {
+    let t = tune(hz, 1.4142)
+    let f = Svf {}
+    let part: f32 = 0.0
+    let all: f32 = 1.0e-12
+    for s in x {
+        let (l, _) = f.run(t, s)
+        part += l * l
+        all += s * s
+    }
+    part / all
+}
+
+test "heavy things are dark and small ones are bright" {
+    for n in ["thud", "heartbeat"] { assert below(whole(n, 1.0, 9), 250.0) > 0.7 }
+    for n in ["glass", "coins", "lock", "paper", "tick"] { assert below(whole(n, 1.0, 9), 1000.0) < 0.35 }
+}
+
+test "no other name has a sound" {
+    assert Maker.named("nothing", 1.0, 1) is .None
+}
+
+test "scripts and the engine have the same sounds with the same levels" {
+    provide { std.sys.SystemFs } {
+        let count: u64 = 0
+        for line in std.sys.Fs.read_text("script/runtime/sounds.ts")?.lines() {
+            if !line.starts_with("  ") { continue }
+            for part in line.split(",") {
+                let pair = part.split(":")
+                if pair.len() < 2 { continue }
+                let db = std.num.parse_f64(pair[1].trim())?
+                let found = false
+                for n in NAMED { if n.0 == pair[0].trim() && n.1.to_f64() == db { found = true } }
+                assert found
+                count += 1
+            }
+        }
+        assert count == NAMED.len()
+    }
+}

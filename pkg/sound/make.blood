@@ -1,7 +1,7 @@
 /// Sounds made by computation, one sample after the other.
 namespace ichor.sound
 
-@derive(Copy, Eq) priv enum Kind { Struck, Car, Talk, Tone }
+@derive(Copy, Eq) priv enum Kind { Struck, Car, Talk, Tone, Parts }
 
 /// Tones that die away, four at a time.
 @derive(Copy) priv struct Tones { y1: simd<f32, 4>, y2: simd<f32, 4>, a1: simd<f32, 4>, a2: simd<f32, 4> }
@@ -35,6 +35,10 @@ pub struct Maker {
     priv hiss: f32 = 0.0
     priv hiss_goal: f32 = 0.0
     priv voice: f32 = 120.0
+    /// The parts of a sound that has a name.
+    priv chords: Vec<Chord> = []
+    priv rushes: Vec<Rush> = []
+    priv reeds: Vec<Reed> = []
 }
 
 /// One thing that meets another.
@@ -220,6 +224,7 @@ pub fn Maker.fill(mut m: Maker, mut out: [f32]) {
         .Struck => m.fill_struck(mut out)
         .Car => m.fill_car(mut out)
         .Talk => m.fill_talk(mut out)
+        .Parts => m.fill_parts(mut out)
         .Tone => {
             for i in 0..out.len() {
                 out[i] = std.f32.sin(m.phase * std.f32.TAU) * m.level
@@ -250,6 +255,15 @@ priv fn Maker.fill_struck(mut m: Maker, mut out: [f32]) {
         let n = std.num.min(out.len(), m.clip.len() - m.at)
         for i in 0..n { out[i] = out[i] + m.clip[m.at + i] }
     }
+}
+
+priv fn Maker.fill_parts(mut m: Maker, mut out: [f32]) {
+    for i in 0..out.len() { out[i] = 0.0 }
+    let at = m.at
+    for c in mut m.chords { c.add(at, mut out) }
+    for r in mut m.rushes { r.add(at, mut out) }
+    for r in mut m.reeds { r.add(at, mut out) }
+    for i in 0..out.len() { out[i] = out[i] * m.level }
 }
 
 priv fn Maker.fill_car(mut m: Maker, mut out: [f32]) {
