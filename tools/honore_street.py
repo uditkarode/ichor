@@ -332,6 +332,14 @@ LANTERNS = [(-22.0, -14.8), (-36.0, -13.2), (-36.0, 9.4), (-22.5, 2.9), (-49.0, 
 BINS = [(-24.6, 4.4), (-33.8, -8.0), (-14.0, 0.9), (CURB + 0.33, 5.4), (-46.8, 3.4), (CURB + 0.33, 24.4), (-14.0, 28.0)]
 
 
+def small_candle():
+    """A candle in a glass, of few triangles and few parts that shine: each of those costs time in every frame."""
+    b = Bag()
+    b.turned("candle_glass", [(0.027, 0.0), (0.035, 0.030), (0.034, 0.050), (0.0325, 0.050), (0.029, 0.008)], sides=10, smooth=50)
+    b.ball("flame", (0, 0.049, 0), 0.0055, 6, stretch=(1, 2.7, 1))
+    return b
+
+
 def signals(b):
     """The lights at the crossings."""
     signal(b, -13.95, 8.5, 180, True)
@@ -385,7 +393,7 @@ def terraces(s, table):
     """Tables and chairs in front of the places to eat on the square."""
     for x, z, turn in ((-37.4, 13.0, 0), (-39.4, 13.1, 8), (-41.4, 12.9, -5), (-38.4, 11.4, 4), (-40.5, 11.3, 0), (-43.4, -13.0, 0), (-45.4, -13.1, 6), (-47.3, -12.9, -4), (-44.4, -11.5, 0)):
         s.add("table", table, (x, 0, z), turn)
-        s.add("candle", honore_night.candle, (x + 0.21, 0.7315, z - 0.12), 0)
+        s.add("small_candle", small_candle, (x + 0.21, 0.7315, z - 0.12), 0)
         for side in (-1, 1):
             s.add("bentwood_chair", honore_night.bentwood_chair, (x + side * 0.56, 0, z + 0.05 * side), turn - 90 * side)
 

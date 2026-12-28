@@ -95,7 +95,7 @@ def balcony(b, f, a, h, look, miter, every):
 def opening(b, f, a, h, look, rng, floor):
     """A window in the wall with what is on both sides of it."""
     one, (w0, w1), (h0, h1) = Bag(), a, h
-    blind = rng.choice([0, 0, 0, 0.3, 0.8])
+    blind = rng.choice([0, 0, 0, 0, 0.3, 0.6]) * (not look.far)
     window(one, f, a, h, depth=0.24, rows=(0.72,), blind=blind, near=False)
     if look.throws:
         glazing(one, f, a, h, -0.17, lean=0.0, fine=False)
@@ -215,7 +215,8 @@ SHOWN = {}
 
 def shop_front(b, f, a, top, name, rng, high=None, cloth=None, shut=False, dark=False, door=1, far=False):
     """The wooden front of a shop below `top`, or lower with `high`: two pilasters, a board with the name and a cornice, and between them windows
-    with a door at the left end (0), the right end (1) or nowhere (None). `shut` shops have a blind of steel in front."""
+    with a door at the left end (0), the right end (1) or nowhere (None). `shut` shops have a blind of steel in front.
+    The engine takes the 2048 strongest lamps of a scene and their number costs time in every frame, so `far` shops have few."""
     (a0, a1), high = a, high or top
     wood = f"wood_{name}"
     goods = f"window_{SHOPS[name][4]}" + ("_dark" if dark or shut else "")
@@ -233,7 +234,7 @@ def shop_front(b, f, a, top, name, rng, high=None, cloth=None, shut=False, dark=
     b.quad(f"sign_{name}", f.at(q0, y0, 0.132), f.at(q1, y0, 0.132), f.at(q1, y1, 0.132), f.at(q0, y1, 0.132), [(0, 1), (1, 1), (1, 0), (0, 0)])
     b.profile(wood, f, [(board, 0.13), (board + 0.05, 0.18), (board + 0.09, 0.28), (board + 0.15, 0.32), (board + 0.17, 0.32), (board + 0.20, 0.0)], (a0 - 0.05, a1 + 0.05), caps=True)
     if not (dark or shut):
-        for x in np.linspace(a0 + 0.5, a1 - 0.5, max(round((a1 - a0) / 1.3), 2)):
+        for x in [(a0 + a1) / 2] if far else np.linspace(a0 + 0.5, a1 - 0.5, max(round((a1 - a0) / 1.5), 2)):
             sign_lamp(b, f, x, board)
     i0, i1 = a0 + 0.24, a1 - 0.24
     # The door, and the windows beside it.
@@ -282,7 +283,7 @@ def shop_front(b, f, a, top, name, rng, high=None, cloth=None, shut=False, dark=
     b.box("shop_floor", f, (i0, i1), (0.0, 0.02), (-deep, -0.1), skip="aAhoO")
     for x, side in ((i0 - 0.01, "a"), (i1, "A")):
         b.box("shop_ceiling", f, (x, x + 0.01), (0.0, under), (-deep, -0.1), skip="ohHO" + side)
-    if not dark:
+    if not (dark or far):
         b.box("shop_strip", f, (i0 + 0.15, i1 - 0.15), (under - 0.012, under - 0.01), (-0.30, -0.27), skip="aAHoO")
     if cloth:
         awning(b, f, (a0 + 0.08, a1 - 0.08), under + 0.02, cloth, far)
@@ -296,7 +297,7 @@ def sign_lamp(b, f, x, h):
     turn = np.stack([f.along, way, side], 1)
     at = f.at(x, h + 0.05, 0.53)
     b.turned("black", [(0.055, 0.0), (0.05, 0.03), (0.02, 0.07), (0.0, 0.075)], at, 12, turn=turn, smooth=50)
-    b.turned("sign_lamp", [(0.0, 0.004), (0.045, 0.004)], at, 10, turn=turn)
+    b.turned("sign_lamp", [(0.0, 0.004), (0.045, 0.004)], at, 6, turn=turn)
 
 
 def awning(b, f, a, high, cloth, far=False):
@@ -353,7 +354,7 @@ def door(b, f, mid, half, high, look, material, lamp=True):
     b.box("black", f, (a1 + 0.38, a1 + 0.44), (1.28, 1.36), (0.018, 0.021), skip="o")
     if lamp:
         b.tube("iron", [f.at(mid, high + 0.62, 0.0), f.at(mid, high + 0.66, 0.16), f.at(mid, high + 0.60, 0.24)], 0.012, 6)
-        b.ball("opal_window", f.at(mid, high + 0.48, 0.24), 0.095, 14)
+        b.ball("opal_window", f.at(mid, high + 0.48, 0.24), 0.095, 6 if look.far else 10)
 
 
 def ground_floor(b, f, long, units, look, rng):
@@ -587,7 +588,7 @@ def passage(b, f, a0, a1):
         b.box("iron", end, (x - 0.03, x + 0.03), (0.0, 3.05), (-0.03, 0.03), skip="h")
     for a, o in ((a0 + 2.4, -2.2), (a1 + 0.7, -3.6)):
         c = f.at(a, 3.35, o)
-        b.ball("opal_window", c, 0.13, 16)
+        b.ball("opal_window", c, 0.13, 12)
         b.turned("in_brass", [(0.06, 0.12), (0.06, 0.15), (0.0, 0.17)], c, 12)
         b.tube("in_brass", [c + (0, 0.15, 0), c + (0, 0.7, 0)], 0.007, 5)
 

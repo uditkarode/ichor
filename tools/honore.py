@@ -373,8 +373,9 @@ def other_houses(b):
     # The far sides of the court, which show through the passage beside the pharmacy.
     plain_house(b, right(-17.0, 24.0), 92.0, 5, rng)
     for start, end in (((24.0, -17.0), (35.5, -2.0)), ((118.0, 72.0), (17.0, 14.0))):
-        f, long = honore_quarter.front(start, end)
-        plain_house(b, f, long, 4, rng)
+        one, (f, long) = Bag(), honore_quarter.front(start, end)
+        plain_house(one, f, long, 4, rng)
+        b.take(one, names={"pane": "pane_unlit"})
     # Where the street ends, a square and houses across it.
     end_house(b, rng)
     one, f = Bag(), Frame((-3.5, 0, -182.0), (0.42, 0, -0.9075), (-0.9075, 0, -0.42))
