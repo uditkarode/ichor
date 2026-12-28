@@ -119,7 +119,7 @@ fn Actor.hold_aimed(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, x: 
     let fills = a.refills()
     if fills > 0.0 { if a.filled_at(c, f, x) is .Some(own) {
         // In the picture of someone's own eyes the hands do it where they can be seen.
-        let off = if a.now.view is .Some(v) { a.in_view(v, 0.1, 0.95, 0.42).sub(own.at) } else { math.Vec3.ZERO }
+        let off = if a.now.view is .Some(v) { a.in_view(v, 0.08, 0.72, 0.42).sub(own.at) } else { math.Vec3.ZERO }
         if a.now.view is .Some(_) { for hand in 0..2u64 { put_hand(k, mut poses, hand, Hold { at: f.at[k.body.arms[hand][2]].add(off), turn: f.turns[k.body.arms[hand][2]], much: fills }) } }
         place = mix_places(place, ichor.scene.Place { at: own.at.add(off), turn: own.turn }, fills)
     } }

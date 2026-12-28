@@ -55,7 +55,7 @@ priv fn Kind.wears(k: Kind, on: WornOn, size: math.Vec3) -> (ichor.scene.Place, 
             let thigh = k.still.at[b.legs[1][0]]
             let long = size.z > LONG
             let turn = if long { ahead.mul(math.Quat.from_rotation_x(-1.05)) } else { ahead }
-            let y = thigh.y + BELT_UP * s - (if long { size.y * 0.5 } else { size.y * 0.5 })
+            let y = thigh.y + BELT_UP * s - size.y * 0.5
             // A long one is held near its back end, so that its front hangs down behind the leg.
             let off = if long { turn.mul_vec3(math.Vec3.new(0.0, 0.0, -size.z * 0.3)) } else { math.Vec3.ZERO }
             (ichor.scene.Place { at: math.Vec3.new(thigh.x - HIP * s - size.x * 0.5, y, thigh.z + 0.02).add(off), turn }, b.pelvis)

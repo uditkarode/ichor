@@ -92,7 +92,7 @@ test "the head of a figure becomes a part of its own" {
     for i in 0..15 { s.add_vertex(math.Vec3.new(i.to_f32(), 0.0, 0.0), math.Vec3.Y, math.Vec3.X, 1.0, 0.0, 0.0) }
     for i in 0..15u32 { s.indices.push(i) }
     s.meshes.push(Mesh { first_vertex: 0, vertices: 15, first_index: 0, triangles: 5, material: skin, bounds: math.Aabb.new(math.Vec3.ZERO, math.Vec3.ONE) })
-    let bones = Skeleton { names: ["Spine2", "Neck", "Head", "MJaw", "L Clavicle"], parents: [NO_BONE, 0, 1, 2, 1], rest: [Pose {}; 5], inverse_bind: [math.Transform.IDENTITY; 5] }
+    let bones = Skeleton { names: ["Spine2", "Neck", "Head", "MJaw", "L Clavicle"], parents: [NO_BONE, 0, 1, 2, 1], rest: std.Vec.filled(5, Pose {}), inverse_bind: std.Vec.filled(5, math.Transform.IDENTITY) }
     assert bones.crown() == [false, true, true, true, false]
     s.rigs.push(Rig { name: "someone", skeleton: bones, parts: [RigPart { mesh: 0, detail: 0, joints: [if i < 9 { 4u32 } else { 3u32 } for i in 0..15], weights: std.Vec.filled(15, 255u32) }] })
     s.part_heads(0)
