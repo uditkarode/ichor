@@ -1,0 +1,212 @@
+/// Lamps, the sky and what surfaces send back, as lux at a point.
+///
+/// A small box stands at the point, and the light on its brightest side counts, which is the one that others see best. Lamps,
+/// the sun and the moon come straight, with rays to what may be in their way. What comes from surfaces and through windows is
+/// found out once for each point of a wide grid, when someone is there for the first time. It depends on the place alone, so
+/// that it does not matter who asks first.
+namespace ichor.light
+
+/// So many of the strongest lamps get rays at the point, and at each place that light bounces off.
+priv const RAYS: u64 = 6
+priv const BOUNCE_RAYS: u64 = 2
+/// How bright a picture of light is on average.
+priv const PICTURED: f32 = 0.25
+/// Meters between the points of the grid, and how far these are off whole meters, where walls often are.
+priv const GRID: f32 = 1.0
+priv const OFF: f32 = 0.43
+/// How much room there is behind them at least.
+priv const ROOM: f32 = 0.08
+/// Rays from each point of the grid, and how far rays go.
+priv const LOOKS: u64 = 48
+priv const FAR: f32 = 80.0
+/// Rays end so many meters before a lamp, since what it is fixed to is not as exact.
+priv const BEFORE_LAMP: f32 = 0.04
+/// Signs dim themselves at night, and those that run have most of their lamps off, as in `shaders/core/scene.h`.
+priv const SIGN_AT_NIGHT: f32 = 0.012
+priv const RUNS_AT_NIGHT: f32 = 0.006
+
+/// `bright` is in candelas for each square meter, once the light has the color of lamps.
+@derive(Copy) priv struct Lamp { shining: ichor.scene.Shining, color: math.Vec3, flags: u32, bright: f32 = 0.0 }
+
+/// The light on the sides of a small box: those that look along x, y and z, and then the ones across from them.
+@derive(Copy) priv struct Sides { to: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, back: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
+
+/// Adds light that comes from the direction `way`, with the lux that what faces it gets.
+priv fn Sides.add(mut s: Sides, way: math.Vec3, lux: f32) {
+    s.to = s.to.add(way.max(math.Vec3.ZERO).scale(lux))
+    s.back = s.back.add(way.scale(-1.0).max(math.Vec3.ZERO).scale(lux))
+}
+
+priv fn Sides.mix(mut s: Sides, other: Sides, share: f32) {
+    s.to = s.to.add(other.to.scale(share))
+    s.back = s.back.add(other.back.scale(share))
+}
+
+priv fn Sides.most(s: Sides) -> f32 {
+    let m = s.to.max(s.back)
+    std.f32.max(m.x, std.f32.max(m.y, m.z))
+}
+
+pub struct Light {
+    priv lamps: Vec<Lamp>
+    priv sky: Sky
+    /// What was found out about points of the grid.
+    priv known: Map<u64, Sides> = Map.new()
+}
+
+/// Finds the lamps of a scene, also those that move.
+pub fn Light.new(s: ichor.scene.Scene, sky: Sky) -> Light {
+    let l = Light { lamps: [], sky }
+    for x in s.lamps() {
+        let m = s.materials[x.material.to_u64()]
+        l.lamps.push(Lamp { shining: x, color: m.emissive.scale(if m.emissive_texture == ichor.scene.NO_TEXTURE { 1000.0 } else { 1000.0 * PICTURED }), flags: m.flags })
+    }
+    l.weigh()
+    l
+}
+
+/// Changes what is in the sky and how strong lamps are.
+pub fn Light.under(mut l: Light, sky: Sky) {
+    if sky == l.sky { return }
+    l.sky = sky
+    l.known.clear()
+    l.weigh()
+}
+
+priv fn Light.weigh(mut l: Light) {
+    let lanterns = l.sky.lanterns()
+    let tint = math.Vec3.new(0.2126, 0.7152 * (1.0 - 0.3 * l.sky.warmth), 0.0722 * (1.0 - 0.62 * l.sky.warmth)).scale(l.sky.emission)
+    for k in 0..l.lamps.len() {
+        let flags = l.lamps[k].flags
+        let power = if flags & ichor.scene.MATERIAL_LANTERN != 0 { lanterns } else if flags & ichor.scene.MATERIAL_SIGN == 0 { 1.0 } else {
+            1.0 + ((if flags & ichor.scene.MATERIAL_RUNS != 0 { RUNS_AT_NIGHT } else { SIGN_AT_NIGHT }) - 1.0) * lanterns
+        }
+        l.lamps[k].bright = l.lamps[k].color.dot(tint) * power
+    }
+}
+
+/// The light that comes straight from the strongest lamps, the sun and the moon.
+priv fn Light.straight(l: Light, m: ichor.motion.Motion, at: math.Vec3, rays: u64, still: bool, side: Option<math.Vec3>) -> Sides {
+    let out = Sides {}
+    // The strongest first: what they give without anything in the way, the direction, and the distance up to them.
+    let best: [(f32, math.Vec3, f32); 6] = [(0.0f32, math.Vec3.ZERO, 0.0f32); 6]
+    let rest: f32 = 0.0
+    for x in l.lamps {
+        if x.bright <= 0.0 { continue }
+        let to = x.shining.middle.sub(at)
+        let wide = x.shining.wide
+        if x.shining.mover is .Some(n) {
+            if still { continue }
+            let .Some(place) = m.place_of(n.to_u64()) else { continue }
+            to = place.transform_point3(x.shining.middle).sub(at)
+            let (a, b, c) = (place.x_axis, place.y_axis, place.z_axis)
+            wide = a.abs().scale(wide.x).add(b.abs().scale(wide.y)).add(c.abs().scale(wide.z))
+        }
+        let d2 = to.length_sq()
+        let most = wide.x + wide.y + wide.z
+        // Without a root, for all that is too weak anyway.
+        if x.bright * most <= best[rays - 1].0 * d2 {
+            rest += 0.5 * x.bright * most / d2
+            continue
+        }
+        let far = std.f32.max(std.f32.sqrt(d2), 0.001)
+        let way = to.scale(1.0 / far)
+        let seen = wide.mul(way.abs()).length()
+        let lux = x.bright * seen / (d2 + seen / std.f32.PI)
+        if side is .Some(n) { if way.dot(n) <= 0.0 { continue } }
+        let k = rays - 1
+        rest += if lux > best[k].0 { best[k].0 } else { lux }
+        if lux <= best[k].0 { continue }
+        while k > 0 && best[k - 1].0 < lux {
+            best[k] = best[k - 1]
+            k -= 1
+        }
+        best[k] = (lux, way, std.f32.max(far - x.shining.radius - BEFORE_LAMP, 0.0))
+    }
+    let (sum, shown) = (0.0f32, 0.0f32)
+    for k in 0..rays {
+        let (lux, way, far) = best[k]
+        if lux <= 0.0 { break }
+        sum += lux
+        if far > 0.0 && m.glance(at, at.add(way.scale(far)), still) is .Some(_) { continue }
+        shown += lux
+        out.add(way, lux)
+    }
+    // As much of the others is hidden, and comes from the same sides.
+    let seen = out
+    if shown > 0.0 { out.mix(seen, rest / sum) }
+    let (high, lux) = l.sky.high_light()
+    if lux > 0.0 && high.y > 0.0 && (if side is .Some(n) { high.dot(n) > 0.0 } else { true }) && m.glance(at, at.add(high.scale(FAR * 2.0)), still) is .None { out.add(high, lux) }
+    out
+}
+
+/// One of `count` directions that are spread evenly.
+priv fn spread(k: u64, count: u64) -> math.Vec3 {
+    let y = 1.0 - (k.to_f32() + 0.5) * 2.0 / count.to_f32()
+    let r = std.f32.sqrt(1.0 - y * y)
+    let a = k.to_f32() * 2.3999632
+    math.Vec3.new(r * std.f32.cos(a), y, r * std.f32.sin(a))
+}
+
+/// The light that comes to a place from the sky and from all surfaces around it, as they are without what moves.
+priv fn Light.around(l: Light, m: ichor.motion.Motion, at: math.Vec3) -> Sides {
+    let out = Sides {}
+    let sky = Sides {}
+    let open = l.sky.open_light()
+    let (hits, white) = (0.0f32, 0.0f32)
+    // Lux from each direction, for what has the brightness of one lux on white.
+    let part = 4.0 / LOOKS.to_f32()
+    for k in 0..LOOKS {
+        let way = spread(k, LOOKS)
+        let .Some(h) = m.glance(at, at.add(way.scale(FAR)), true) else {
+            if way.y > 0.0 { sky.add(way, open * part) }
+            continue
+        }
+        let n = if h.normal.dot(way) > 0.0 { h.normal.scale(-1.0) } else { h.normal }
+        let from_ = h.at.add(n.scale(0.02))
+        let light = l.straight(m, from_, BOUNCE_RAYS, true, .Some(n))
+        let lux = light.to.dot(n.max(math.Vec3.ZERO)) + light.back.dot(n.scale(-1.0).max(math.Vec3.ZERO))
+        // One look at the sky, more often where more of its light comes from.
+        let up = n.add(spread((k * 29 + 7) % LOOKS, LOOKS).scale(0.98)).normalize_or_zero()
+        if up.y > 0.0 && m.glance(from_, from_.add(up.scale(FAR)), true) is .None { lux += open }
+        hits += 1.0
+        white += h.white
+        out.add(way, lux * h.white * part)
+    }
+    // What bounces on: each time as much less as surfaces swallow or the sky takes.
+    let again = white / LOOKS.to_f32()
+    let all = Sides {}
+    all.mix(out, 1.0 / (1.0 - std.f32.min(again, 0.8)))
+    all.mix(sky, 1.0)
+    all
+}
+
+/// The number of a point of the grid.
+priv fn key_of(x: i32, y: i32, z: i32) -> u64 {
+    let part: fn(i32) -> u64 = { v => (v + 1048576).to_u64() & 0x1f_ffff }
+    part(x) | (part(y) << 21) | (part(z) << 42)
+}
+
+/// Lux at a point, on the brightest side of a small box there.
+pub fn Light.lux(mut l: Light, m: ichor.motion.Motion, at: math.Vec3) -> f32 {
+    let out = l.straight(m, at, RAYS, false, .None)
+    let scaled = at.sub(math.Vec3.splat(OFF)).scale(1.0 / GRID)
+    let base = scaled.floor()
+    let part = scaled.sub(base)
+    let (sum, near) = (Sides {}, 0.0f32)
+    for k in 0..8u64 {
+        let corner = math.Vec3.new((k & 1).to_f32(), ((k >> 1) & 1).to_f32(), (k >> 2).to_f32())
+        let w = (1.0 - (part.x - corner.x).abs()) * (1.0 - (part.y - corner.y).abs()) * (1.0 - (part.z - corner.z).abs())
+        if w < 0.02 { continue }
+        let p = base.add(corner)
+        let point = p.scale(GRID).add(math.Vec3.splat(OFF))
+        if m.glance(at, point.add(point.sub(at).normalize_or_zero().scale(ROOM)), true) is .Some(_) { continue }
+        let key = key_of(p.x.to_i32(), p.y.to_i32(), p.z.to_i32())
+        let sides = l.known.lookup(key) ?? l.around(m, point)
+        l.known.insert(key, sides)
+        sum.mix(sides, w)
+        near += w
+    }
+    if near > 0.0 { out.mix(sum, 1.0 / near) } else { out.mix(l.around(m, at), 1.0) }
+    out.most()
+}

@@ -190,6 +190,84 @@ pub fn Scene.light_spots(mut s: Scene) -> u64 {
     count
 }
 
+/// A lamp as others see it from some way off. Lamps that are larger than `LAMP_PIECE` meters are several of these.
+@derive(Copy) pub struct Shining {
+    /// Where its middle is, and how far it goes from there.
+    pub middle: math.Vec3
+    pub radius: f32
+    /// The square meters of it that can be seen along x, y and z.
+    pub wide: math.Vec3
+    pub material: u32
+    /// Its number among the movers if it is one. Its middle is seen from that then.
+    pub mover: Option<u32>
+}
+
+priv const LAMP_PIECE: f32 = 0.6
+
+/// All that shines, but for figures.
+pub fn Scene.lamps(s: Scene) -> Vec<Shining> {
+    let out: Vec<Shining> = []
+    let movers = s.movers()
+    for n in 0..s.instances.len() {
+        let i = s.instances[n]
+        let mesh = s.meshes[i.mesh.to_u64()]
+        let object = s.objects[i.object.to_u64()]
+        if !s.materials[mesh.material.to_u64()].glows() || mesh.proxy || object.bends { continue }
+        let mover: Option<u32> = .None
+        if object.moves {
+            for k in 0..movers.len() { if movers[k].to_u64() == n { mover = .Some(k.to_u32()) } }
+            i.to_world = math.Transform.IDENTITY
+        }
+        let points = s.points(i)
+        let piece_of: Vec<u32> = std.Vec.filled(points.len(), 0u32)
+        let large: Vec<bool> = []
+        for p in s.pieces(mesh, points, 0.0) {
+            for v in p.vertices { piece_of[v.to_u64()] = large.len().to_u32() }
+            large.push(p.low.distance(p.high) > LAMP_PIECE)
+        }
+        // The faces of something closed point to all sides alike.
+        let sums: Vec<(math.Vec3, f32)> = std.Vec.filled(large.len(), (math.Vec3.ZERO, 0.0f32))
+        // For each lamp its triangles, and which one belongs to a piece, or to a part of a large one.
+        let lists: Vec<Vec<u64>> = []
+        let of: Map<(u32, u64), u64> = Map.new()
+        for t in 0..mesh.triangles.to_u64() {
+            let k: Vec<u64> = [s.indices[mesh.first_index.to_u64() + t * 3 + c].to_u64() for c in 0..3u64]
+            let piece = piece_of[k[0]]
+            let face = points[k[1]].sub(points[k[0]]).cross(points[k[2]].sub(points[k[0]])).scale(0.5)
+            let sum = sums[piece.to_u64()]
+            sums[piece.to_u64()] = (sum.0.add(face), sum.1 + face.length())
+            let middle = points[k[0]].add(points[k[1]]).add(points[k[2]]).scale(1.0 / (3.0 * LAMP_PIECE))
+            let key = (piece, if large[piece.to_u64()] { cell_key(whole(middle.x), whole(middle.y), whole(middle.z)) } else { 0u64 })
+            let at = of.lookup(key) ?? lists.len()
+            if at == lists.len() {
+                of.insert(key, at)
+                lists.push([])
+            }
+            lists[at].push(t)
+        }
+        for list in lists {
+            let (middle, wide, area) = (math.Vec3.ZERO, math.Vec3.ZERO, 0.0f32)
+            let corners: Vec<math.Vec3> = []
+            for t in list {
+                let k: Vec<math.Vec3> = [points[s.indices[mesh.first_index.to_u64() + t * 3 + c].to_u64()] for c in 0..3u64]
+                let face = k[1].sub(k[0]).cross(k[2].sub(k[0])).scale(0.5)
+                middle = middle.add(k[0].add(k[1]).add(k[2]).scale(face.length() / 3.0))
+                wide = wide.add(face.abs())
+                area += face.length()
+                for c in k { corners.push(c) }
+            }
+            if !(area > 0.0) { continue }
+            middle = middle.scale(1.0 / area)
+            let radius: f32 = 0.0
+            for c in corners { radius = std.f32.max(radius, c.distance(middle)) }
+            let whole_ = sums[piece_of[s.indices[mesh.first_index.to_u64() + list[0] * 3].to_u64()].to_u64()]
+            // Of something closed, one side hides the other.
+            out.push(Shining { middle, radius, wide: if whole_.0.length() < whole_.1 * 0.02 { wide.scale(0.5) } else { wide }, material: mesh.material, mover })
+        }
+    }
+    out
+}
+
 /// Some number between 0 and 1 that depends on the place alone.
 @overflow(wrap) priv fn chance_at(p: math.Vec3, salt: u64) -> f32 {
     let h = (cell_key(whole(p.x * 2.0), whole(p.y * 2.0), whole(p.z * 2.0)) ^ (salt * 0x9e37_79b9_7f4a_7c15)) * 0xff51_afd7_ed55_8ccd
@@ -316,4 +394,23 @@ test "the pane of a spotlight shines, and a window far from lamps stays" {
     let m = s.materials[s.meshes[s.instances[0].mesh.to_u64()].material.to_u64()]
     assert (m.emissive.x * s.area(s.instances[0]) - before).abs() < 0.001
     assert s.meshes[s.instances[1].mesh.to_u64()].material == glass
+}
+
+test "a ball shines alike to all sides, and a panel to the front" {
+    let s = Scene.new()
+    let glass = s.add_material("glass", Material { emissive: math.Vec3.ONE })
+    let ball = s.add_ball(0.1, glass)
+    let panel = s.add_box(math.Vec3.new(0.5, 0.5, 0.0), glass)
+    s.instances.push(Instance { mesh: ball, object: s.add_object("ball", false), to_world: math.Transform.from_translation(math.Vec3.new(3.0, 2.0, 1.0)) })
+    s.instances.push(Instance { mesh: panel, object: s.add_object("panel", true), to_world: math.Transform.from_translation(math.Vec3.new(9.0, 2.0, 1.0)) })
+    let all = s.lamps()
+    assert all[0].middle.distance(math.Vec3.new(3.0, 2.0, 1.0)) < 0.001 && (all[0].radius - 0.1).abs() < 0.001 && all[0].mover is .None
+    // What is seen of a ball is a circle, whose width along each axis is the same.
+    for x in [all[0].wide.x, all[0].wide.y, all[0].wide.z] { assert (x - 0.0314).abs() < 0.0015 }
+    let front: f32 = 0.0
+    for l in all[1..] {
+        assert l.mover == .Some(0)
+        front += l.wide.z
+    }
+    assert (front - 1.0).abs() < 0.001
 }

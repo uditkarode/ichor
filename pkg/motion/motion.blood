@@ -136,8 +136,9 @@ priv fn join(points: [math.Vec3]) -> (Vec<math.Vec3>, Vec<u32>) {
     (kept, of)
 }
 
-/// The scenery's triangles near the start, as one mesh. Its materials are the kinds.
-priv fn scenery(s: ichor.scene.Scene, kinds: [u8]) -> Option<bbox3d.Mesh> {
+/// The scenery's triangles near the start, as one mesh, and the materials that its triangles have.
+priv fn scenery(s: ichor.scene.Scene, kinds: [u8]) -> (Option<bbox3d.Mesh>, Vec<bbox3d.SurfaceMaterial>) {
+    let ids: Vec<u64> = []
     let points: Vec<bbox3d.Vec3> = []
     let of: Vec<u8> = []
     let indices: Vec<u32> = []
@@ -156,6 +157,11 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8]) -> Option<bbox3d.Mesh> {
         if near.distance(s.view.eye) > SOLID_WITHIN { continue }
         let places = [i.to_world.transform_point3(position(s, mesh.first_vertex.to_u64() + k)) for k in 0..mesh.vertices.to_u64()]
         let joined = join(places)
+        let id = surface_id(kinds[mesh.material.to_u64()], m)
+        let at: u64 = 0
+        while at < ids.len() && ids[at] != id { at += 1 }
+        // A triangle has one byte for its material.
+        if at == 256 { at = 255 } else if at == ids.len() { ids.push(id) }
         let first = points.len().to_u32()
         for p in joined.0 { points.push(vec3(p)) }
         let had: Map<u64, bool> = Map.new()
@@ -168,10 +174,10 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8]) -> Option<bbox3d.Mesh> {
             if had.get_view(one) is .Some(_) { continue }
             had.insert(one, true)
             for x in c { indices.push(first + x.to_u32()) }
-            of.push(kinds[mesh.material.to_u64()])
+            of.push(at.to_u8())
         }
     }
-    bbox3d.Mesh.from_triangles(points, indices, bbox3d.MeshOptions { material_indices: move of, use_median_split: true })
+    (bbox3d.Mesh.from_triangles(points, indices, bbox3d.MeshOptions { material_indices: move of, use_median_split: true }), [bbox3d.SurfaceMaterial { user_material_id: id } for id in ids])
 }
 
 /// Kilograms of a square meter of surface: a millimeter of steel, or a centimeter of wood. Most things are made of sheets,
@@ -259,12 +265,11 @@ priv const KNOCKS_FROM: f32 = 0.35
 priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8], chairs: [Chair]) -> Motion fails { bbox3d.WorldError } {
     let w = bbox3d.World.new(bbox3d.WorldDef { gravity: bbox3d.Vec3 { x: 0.0, y: -9.81, z: 0.0 }, hit_event_threshold: KNOCKS_FROM })?
     let triangles: u64 = 0
-    if scenery(s, kinds) is .Some(mesh) {
-        let most: u8 = 0
-        for k in kinds { most = std.num.max(most, k) }
+    let (solid, materials) = scenery(s, kinds)
+    if solid is .Some(mesh) {
         triangles = mesh.triangle_count()
         let ground = w.create_body(bbox3d.BodyDef {})?
-        let _ = w.create_mesh(ground, bbox3d.ShapeDef { filter: bbox3d.Filter { category_bits: SCENERY }, materials: [surface(k.to_u8()) for k in 0..most.to_u64() + 1] }, mesh, bbox3d.Vec3 { x: 1.0, y: 1.0, z: 1.0 })?
+        let _ = w.create_mesh(ground, bbox3d.ShapeDef { filter: bbox3d.Filter { category_bits: SCENERY }, materials }, mesh, bbox3d.Vec3 { x: 1.0, y: 1.0, z: 1.0 })?
     }
 
     let of_object: Map<u32, u64> = Map.new()
@@ -388,7 +393,7 @@ priv fn forward(mut m: Motion, seconds: f32) fails { bbox3d.WorldError } {
     m.world.step(seconds, 4)?
     for e in m.world.contact_hit_events() {
         let of: [u64; 2] = [m.world.shape_user_data(e.shape_a)?, m.world.shape_user_data(e.shape_b)?]
-        let kinds: [u8; 2] = [e.user_material_id_a.to_u8(), e.user_material_id_b.to_u8()]
+        let kinds: [u8; 2] = [kind_in(e.user_material_id_a), kind_in(e.user_material_id_b)]
         for k in 0..2 {
             if of[k] >= FIRST_PERSON && of[1 - k] == 0 {
                 let limb = m.world.shape_body(if k == 0 { e.shape_a } else { e.shape_b })?
@@ -407,7 +412,7 @@ priv fn forward(mut m: Motion, seconds: f32) fails { bbox3d.WorldError } {
 /// The first solid thing from `from` along the unit vector `direction`, up to `reach` meters away.
 pub fn Motion.ray(m: Motion, from: math.Vec3, direction: math.Vec3, reach: f32) -> Option<Hit> {
     let .Some(h) = (m.world.cast_ray_closest(pos(from), vec3(direction.scale(reach)), bbox3d.QueryFilter { mask_bits: SCENERY | LOOSE | PLACED }) ?? .None) else { return .None }
-    .Some(Hit { distance: h.fraction * reach, normal: math.Vec3.new(h.normal.x, h.normal.y, h.normal.z), kind: h.user_material_id.to_u8() })
+    .Some(Hit { distance: h.fraction * reach, normal: math.Vec3.new(h.normal.x, h.normal.y, h.normal.z), kind: kind_in(h.user_material_id) })
 }
 
 /// The name of a body.
