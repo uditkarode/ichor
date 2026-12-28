@@ -71,7 +71,7 @@ pub fn Game.set(mut g: Game, place: str, library: str) -> Set needs { ichor.scri
 
 /// What to check: all, or one place, or the tests that have a word in their name. With `mark` it is the moment that someone
 /// marked while they played.
-pub struct Aim { pub place: Option<str> = .None, pub tests: Option<str> = .None, pub seed: u64 = 1, pub mark: Option<u64> = .None, pub help: Option<Help> = .None }
+pub struct Aim { pub place: Option<str> = .None, pub tests: Option<str> = .None, pub seed: u64 = 1, pub mark: Option<u64> = .None, pub timeout: Option<u64> = .None, pub help: Option<Help> = .None }
 
 /// The first line of the file of a mark. What was done at the keys follows, one line for each step.
 @derive(std.Json) pub struct Mark { pub place: str, pub how: str, pub brought: str, pub ticks: u64 }
@@ -196,11 +196,11 @@ pub fn trial(folders: Folders, library: str, aim: Aim, code: str) -> str needs {
             let set = g.set(g.place_named(.Some(m.place.clone()))?, library)?
             let _ = g.call(mut set.stage, mut set.motion, "engine_begin", m.how)?
             for l in lines { let _ = g.call(mut set.stage, mut set.motion, "engine_tick", l)? }
-            return g.call(mut set.stage, mut set.motion, "engine_run", "{\"marked\":true}")?
+            return g.call(mut set.stage, mut set.motion, "engine_run", "{\"marked\":true,\"timeout\":${aim.timeout ?? 0}}")?
         }
         let place = g.place_named(aim.place)?
         let set = g.set(place, library)?
-        g.call(mut set.stage, mut set.motion, "engine_run", "{\"seed\":${aim.seed}}")?
+        g.call(mut set.stage, mut set.motion, "engine_run", "{\"seed\":${aim.seed},\"timeout\":${aim.timeout ?? 0}}")?
     } catch { Wrong { json } => json, _ => ? }
 }
 

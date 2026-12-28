@@ -92,7 +92,7 @@ const OWN_FIGURES: str = "assets/figures"
 const OWN_CLIPS: str = "assets/clips"
 
 /// What the commands about games take.
-const GAME_OPTIONS: [str; 10] = ["game", "place", "test", "seed", "engine", "runs", "seconds", "replay", "mark", "out"]
+const GAME_OPTIONS: [str; 11] = ["game", "place", "test", "seed", "engine", "runs", "seconds", "timeout", "replay", "mark", "out"]
 /// The commands about games.
 const GAME_COMMANDS: [str; 10] = ["new", "add", "brief", "help", "find", "plan", "try", "bots", "run", "done"]
 
@@ -109,7 +109,8 @@ fn about_game(command: str, args: [str]) -> str needs { std.os.Libc, ichor.scrip
     if command == "add" { return add_to_game(option(args, "engine") ?? ".", args)? }
     let rest = rest_of(args)
     if rest != "" && (command == "try" || command == "bots" || command == "brief") { fail Refused { why: "\"$rest\" is no option here. There are ${std.text.join([o.clone() for o in GAME_OPTIONS], ", ")}, each with a = behind it", example: "ichor $command game=games/cafe_night" } }
-    let aim = ichor.game.Aim { place: option(args, "place"), tests: option(args, "test"), seed: std.num.parse_u64(option(args, "seed") ?? "1") ?? 1, mark: whole_number(args, "mark", 1000000)? }
+    let aim = ichor.game.Aim { place: option(args, "place"), tests: option(args, "test"), seed: std.num.parse_u64(option(args, "seed") ?? "1") ?? 1, mark: whole_number(args, "mark", 1000000)?, timeout: whole_number(args, "timeout", 120)? }
+    if command != "run" && aim.timeout is .Some(n) { fail Refused { why: "timeout is an option of run. A test has its own, in its file", example: "timeout: $n," } }
     let engine = whole(option(args, "engine") ?? ".")?
     let folders = ichor.game.Folders { engine: engine.clone(), game: whole(option(args, "game") ?? ".")? }
     let library = library_of(engine, folders.game)?

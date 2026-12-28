@@ -1425,6 +1425,8 @@ declare module "ichor" {
     place: PlaceName
     /** Seconds that it may take in the game. 600 by default. */
     within?: number
+    /** Seconds that the computer may work on it, up to 120. 20 by default, which is about ten minutes in the game. */
+    timeout?: number
     play(e: Event & { readonly bot: Bot; expect(fact: boolean, why: string): void }): void
     /** Has to be true in every tick. */
     always?: (e: Event) => boolean

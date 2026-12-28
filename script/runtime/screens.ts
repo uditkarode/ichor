@@ -88,7 +88,10 @@ export class Screens {
   private readonly large: Readonly<Record<string, LargeFont>> = largeFonts(host.letters())
   private language = ""
   private views: View[] = []
-  private laid: Laid | null = null
+  /** Where all is that shows. It is worked out when something asks for it, which each picture does and most ticks of a test do not. */
+  private get laid(): Laid | null { if (this.due) this.lay(this.w!); return this.last }
+  private last: Laid | null = null
+  private due = false
   private size: [number, number] = [1920, 1080]
   /** Where the mouse is, in pixels of the picture, while it is free, and whether it moved since then. */
   private pointer: [number, number] | null = null
@@ -158,19 +161,26 @@ export class Screens {
       this.stale = true
     }
     const held = heldIn(w.s.screens), busy = this.moves.busy
-    if (!this.stale && !busy && !this.moving && this.laid && alike(held, this.laid.held) && same(views, this.views)) { w.s.screens.paused = paused; return }
+    if (!this.stale && !busy && !this.moving && (this.due || this.last && alike(held, this.last.held)) && same(views, this.views)) { w.s.screens.paused = paused; return }
     this.views = views
     this.stale = false
     this.moving = busy
+    w.s.screens = { ...w.s.screens, paused }
+    this.due = this.changed = true
+    // What moves, and what someone picked, goes on from one layout to the next.
+    if (!this.moves.rest || held.focus !== null || held.grab || held.lifted) this.lay(w)
+  }
+  private lay(w: World): void {
+    this.due = false
+    const held = heldIn(w.s.screens), { menu } = w.s.screens
     try {
-      this.laid = lay(views, ...this.size, this.means, held)
+      let all = lay(this.views, ...this.size, this.means, held)
       // The keys begin at the first button of the engine's own screens.
-      const first = menu !== null && this.laid.held.focus === null ? buttons(this.laid)[0] : undefined
-      if (first) this.laid = lay(views, ...this.size, this.means, { ...this.laid.held, focus: first.path })
-    } catch (error) { w.fail("screens", error); return }
-    w.s.screens = { ...holding(w.s.screens, this.laid.held), paused }
-    this.laid = { ...this.laid, held: heldIn(w.s.screens) }
-    this.changed = true
+      const first = menu !== null && all.held.focus === null ? buttons(all)[0] : undefined
+      if (first) all = lay(this.views, ...this.size, this.means, { ...all.held, focus: first.path })
+      w.s.screens = holding(w.s.screens, all.held)
+      this.last = { ...all, held: heldIn(w.s.screens) }
+    } catch (error) { w.fail("screens", error) }
   }
 
   /** What the escape key does: it opens the pause screen, and goes back in it. */
