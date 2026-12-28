@@ -501,6 +501,7 @@ interface Line { readonly from: number; readonly to: number; readonly width: num
 const SPACE = 32, BREAK = 10, HYPHEN = 45, EN_DASH = 0x2013, EM_DASH = 0x2014
 /** Whether a character is one of Japanese or Chinese, between any two of which a line can end, but for the marks that stay at a word. */
 const is_large = (c: number): boolean => c >= 0x2e80 && c <= 0x9fff || c >= 0xf900 && c <= 0xfaff || c >= 0xff00 && c <= 0xffef || c >= 0x20000 && c <= 0x3ffff
+const is_foreign = (c: number): boolean => is_large(c) || c >= 0x1100 && c <= 0x11ff || c >= 0x3130 && c <= 0x318f || c >= 0xac00 && c <= 0xd7af
 const STAYS_BEHIND = new Set([...",.!?)]}:;\u2026\u3001\u3002\u300d\u300f\u3011\u3009\u300b\uff09\uff0c\uff0e\uff1a\uff1b\uff01\uff1f\u30fc\u3041\u3043\u3045\u3047\u3049\u3063\u3083\u3085\u3087\u308e\u30a1\u30a3\u30a5\u30a7\u30a9\u30c3\u30e3\u30e5\u30e7\u30ee"].map(x => x.codePointAt(0)!))
 const STAYS_BEFORE = new Set([..."([{\u300c\u300e\u3010\u3008\u300a\uff08"].map(x => x.codePointAt(0)!))
 const is_letter = (c: number): boolean => c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 0xc0
@@ -1484,7 +1485,7 @@ function wrongs(laid: Laid, add: (what: string, b: Box, why: string, change: str
     const smallest = looks.reduce((x, y) => y.size < x.size ? y : x, l)
     if (smallest.size < SMALLEST) add("small text", b, `its letters are ${smallest.size} px, and less than ${SMALLEST} px are hard to read`, `set its fontSize to ${SMALLEST} or more`)
     const missing = new Set(t.codes.filter((c, i) => c > SPACE && t.fonts[i]!.widths[c] === undefined))
-    if (missing.size) add("missing letters", b, `no font has ${[...missing].map(c => `"${String.fromCodePoint(c)}"`).join(", ")}`, "use other characters, or a picture")
+    if (missing.size) add("missing letters", b, `no font has ${[...missing].map(c => `"${String.fromCodePoint(c)}"`).join(", ")}`, [...missing].some(is_foreign) ? "run `uv run tools/fonts.py GAME` in the folder of the engine, which makes a font with the letters of texts/ja.ts, zh.ts, zh_tw.ts and ko.ts" : "use other characters, or a picture")
 
     const room = b.width - b.pad[1] - b.pad[3], tall = b.height - b.pad[0] - b.pad[2]
     if (wide(a) > room + 0.5) add("text cut off", b, `it is ${n(wide(a))} px wide, and has a place of ${n(room)} px`, `give it ${n(wide(a) - room)} px more, or a fontSize of ${Math.floor(l.size * room / wide(a))}`)

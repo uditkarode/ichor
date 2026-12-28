@@ -31,7 +31,7 @@ import { isExact, keptIn, mended, noSaves, useSaves } from "./saves.js"
 import type { Kept, Row } from "./saves.js"
 import { useSettings } from "./settings.js"
 import type { Settings } from "./settings.js"
-import { Screens } from "./screens.js"
+import { lettersWithoutFont, Screens } from "./screens.js"
 import type { Handling } from "./screens.js"
 import { scenes } from "../bases/all.js"
 import { knownPlaces, levelOf } from "./level.js"
@@ -377,6 +377,7 @@ const calls: Record<string, (text: string) => unknown> = {
     if (w.logs.length) found.log[name] = w.logs.slice(-20)
     for (const place of w.won) found.proven.add(place)
     for (const p of bot.ugly) if (!found.failed.some(f => f.why === p.why)) found.failed.push({ test: name, ...p })
+    for (const p of lettersWithoutFont(game().files)) if (!found.failed.some(f => f.why === p.why)) found.failed.push(p)
     for (const p of w.costs.slow()) if (!found.failed.some(f => f.at === p.at && f.help)) found.failed.push({ test: name, ...p })
     if (error === null) found.passed.push(name)
     else found.failed.push({ test: name, step: bot.step, second: tenth(w.s.time), ...told(error), happened: w.story.told(HAPPENED) })

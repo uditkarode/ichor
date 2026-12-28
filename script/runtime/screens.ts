@@ -49,6 +49,17 @@ function largeFonts(text: string): Record<string, LargeFont> {
   return Object.fromEntries(Object.entries(all).map(([language, { normal, bold }], i) => [language, { normal: font(first + i * 2, normal), bold: font(first + i * 2 + 1, bold) }]))
 }
 
+/** The letters in texts/ that neither the engine nor the game has a font for. */
+export function lettersWithoutFont(files: Files): { why: string; at: string; example: string }[] {
+  const large = largeFonts(host.letters())
+  return [...files.texts].flatMap(([name, { all }]) => {
+    const has = [...Object.values(fonts), large[name] ?? Object.values(large)[0]].flatMap(f => f ? [f.normal.widths] : [])
+    const text = Object.values(all).map(String).join(""), missing = [...new Set(text)].filter(c => c > " " && !has.some(w => w[c.codePointAt(0)!] !== undefined))
+    if (!missing.length) return []
+    return [{ why: `no font has ${missing.slice(0, 12).join(" ")}${missing.length > 12 ? ` and ${missing.length - 12} more` : ""}`, at: `texts/${name}.ts`, example: "uv run tools/fonts.py GAME, in the folder of the engine, for ja, zh, zh_tw and ko" }]
+  })
+}
+
 /** The content of a screen that is gone. */
 const NOTHING = jsx("box", { children: null })
 
