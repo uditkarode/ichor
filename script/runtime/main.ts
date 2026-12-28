@@ -527,7 +527,7 @@ function fresh(seed: number): WorldState {
     place: laid!.name, time: 0, tick: 0, dt: 1 / 60, dice: seed | 0, stage: "play", ending: "", shared: { ...copy(files.game.state), ...copy(arrival?.shared) },
     things: f.things.map(t => ({
       name: t.name, kind: t.kind, state: { ...copy(files.kinds.get(t.kind)!.state), ...copy(brought.get(t.name)?.state ?? def.things[t.name]!.where["state"]) }, home: { at: [...t.at], turn: [...t.turn] },
-      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: brought.has(t.name) ? "player" : null, model: t.model, lit: true, copies: {}, showed: {}, effect: null,
+      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: brought.has(t.name) ? "player" : null, model: t.model, lit: true, effect: null, copies: {}, showed: {},
     })),
     people: f.people.map(p => {
       const where = def.things[p.name]!.where

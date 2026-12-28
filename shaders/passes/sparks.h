@@ -11,7 +11,7 @@ float3 spark_color(float heat) { return mix(mix(float3(1.0f, 0.07f, 0.004f), flo
 KERNEL(clear_sparks) { F.sparks_on[px.y * uint(F.size_out.x) + px.x] = 0u; }
 
 // Fire stays as orange as eyes know it, whatever the camera takes for white. What is brighter than this only glows more.
-#define SPARK_SHOWN 24.0f
+#define SPARK_SHOWN 12.0f
 
 // What sparks add to a pixel of the picture. `exposure` is that of the frame that they were drawn in.
 float3 light_of_sparks(FRAME, uint2 px, float exposure) {

@@ -108,7 +108,7 @@ export const makesEffects = (text: string): boolean => /\.effect\(|\beffect\s*:/
 export const effectsHelp = (): object => ({
   ok: true,
   about: "Sparks, dust, fire and the like by their names. self.effect(NAME) makes one at a thing or a person, world.effect(NAME, at) at a place, and both are over by themselves. In a pose, `effect: NAME` goes on for as long as the pose has it, on top of the thing and with it when it moves.",
-  effects: Object.fromEntries(Object.entries(EFFECTS).map(([n, e]) => [n, `${e.about}. ${e.size} m across, for ${e.burst + e.lasts >= 3 ? Math.round(e.burst + e.lasts) : Math.round((e.burst + e.lasts) * 10) / 10} s${e.colored ? ", and `color` changes its color" : ""}`])),
+  effects: Object.fromEntries(Object.entries(EFFECTS).map(([n, e]) => [n, `${e.about}. ${e.size} m across${e.fits ? ", or as wide as the thing in whose pose it is" : ""}, for ${e.burst + e.lasts >= 3 ? Math.round(e.burst + e.lasts) : Math.round((e.burst + e.lasts) * 10) / 10} s${e.colored ? ", and `color` changes its color" : ""}`])),
   how: "size: meters across. toward: the direction that most of it flies in, such as [0, 1, 0]. They only show: characters see through smoke, and a fire burns nobody unless a rule says so.",
   example: `export default kind({
   model: "oil_drum",
