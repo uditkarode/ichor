@@ -35,6 +35,20 @@ void patch_add(FRAME, uint at, float3 light, float most, float3 dir, float3 ng, 
     atomic_add(F.patch_sums[at].open, uint(open * 255.0f + 0.5f));
 }
 
+// The same for the light of lamps that are apart: what comes by more than one bounce, and whether that of a spot `arrives`.
+void patch_add_apart(FRAME, uint at, float3 rest, bool lit, bool arrives, float up) {
+    float3 c = rest * F.state[0].exposure;
+    c *= min(PATCH_BRIGHTEST / max(luminance(c), 1e-9f), 1.0f);
+    uint3 a = uint3(c * PATCH_UNIT + up);
+    atomic_add(F.patch_sums[at].r, a.x);
+    atomic_add(F.patch_sums[at].g, a.y);
+    atomic_add(F.patch_sums[at].b, a.z);
+    atomic_add(F.patch_sums[at].count, 1u);
+    if (!lit) return;
+    atomic_add(F.patch_sums[at].around, 1u);
+    if (arrives) atomic_add(F.patch_sums[at].open, 1u);
+}
+
 // One of four pixels sends a ray. In cells that have plenty, one of sixteen.
 #define PATCH_SPREAD 2u
 #define PATCH_PLENTY 256.0f
@@ -54,7 +68,7 @@ KERNEL(patch_trace) {
     if (random(rng) > clamp(PATCH_PLENTY / max(have, 1.0f), 0.25f, 1.0f)) return;
     uint nth = F.patches[at].taken + atomic_add(F.patch_sums[at].count, 1u);
     basis(ng, t, b);
-    float3 dir = to_world(sample_cosine(patch_turn(F.patch_keys[at], nth)), t, b, ng), origin = offset_origin(p, ng), light, from_apart = float3(0.0f);
+    float3 dir = to_world(sample_cosine(patch_turn(F.patch_keys[at], nth)), t, b, ng), origin = offset_origin(p, ng), light, rest = float3(0.0f);
     float open = 1.0f;
     Hit h;
     if (!trace_bounce(F, origin, dir, h)) light = sky_radiance(F, dir);
@@ -64,28 +78,32 @@ KERNEL(patch_trace) {
         pick_side(s, rng);
         float3 all, sunless;
         float2 changed;
-        bool known = cache_light_changed(F, s.p, s.ng, 1e6f, rng, all, sunless, from_apart, changed);
+        bool known = cache_light_changed(F, s.p, s.ng, 1e6f, rng, all, sunless, rest, changed);
         light = known ? sent_back(F, s, dir, sunless, max(all - sunless, float3(0.0f))) : sent_back(F, s, dir, fixed_lamps_on(F, s.p, s.n, s.ng, 3, rng), sun_shadowed(F, s.p, s.n, s.ng, rng));
-        if (!known || from_apart.x < 0.0f) from_apart = apart_lamps_on(F, s.p, s.n, s.ng, rng);
-        from_apart *= s.white;
+        if (!known || rest.x < 0.0f) rest = spots_on(F, s.p, s.ng, rng);
+        rest *= s.white;
     }
     light = finite_or_zero(light);
-    from_apart = finite_or_zero(from_apart);
-    float up = random(rng);
+    rest = finite_or_zero(rest);
+    bool apart = lamps_apart(F), arrives = false;
+    uint spot = NO_HIT;
+    if (apart) {
+        spot = spots_around(F, p, ng, random(rng)).picked;
+        arrives = spot != NO_HIT && spot_arrives(F, p, ng, spot);
+    }
+    float up = random(rng), mean = 0.0f;
     // Larger cells stand in for smaller ones that are new.
-    float2 mean = float2(0.0f);
     for (int k = 3; k >= 0; k = k == 1 ? 0 : k - 2) {
         uint one = k == 0 ? at : patch_claim(F, p, ng, level + k), other = one + F.patch_count;
         if (one == NO_HIT) continue;
         if (k > 0) atomic_add(F.patch_sums[one].count, 1u);
-        F.patches[one].n = pack_direction(ng);
-        patch_add(F, one, light, patch_limit(F, one, mean.x), dir, ng, open, up);
-        mean.x = luminance(float3(F.patches[one].light));
-        if (lamps_apart(F)) {
-            atomic_add(F.patch_sums[other].count, 1u);
-            F.patches[other].n = pack_direction(ng);
-            if (max3(from_apart) > 0.0f) patch_add(F, other, from_apart, patch_limit(F, other, mean.y), dir, ng, open, up);
-            mean.y = luminance(float3(F.patches[other].light));
+        // It stays with one normal and one place, so that its light rests on curved surfaces too.
+        if ((F.patches[one].count & 0xffffu) == 0u) F.patches[one].n = pack_direction(ng);
+        patch_add(F, one, light, patch_limit(F, one, mean), dir, ng, open, up);
+        mean = luminance(float3(F.patches[one].light));
+        if (apart) {
+            if (F.patches_apart[one].count == 0u) F.patches_apart[one].p = patch_middle(F, p, ng, level + k);
+            patch_add_apart(F, other, rest, spot != NO_HIT, arrives, up);
         }
         if (k == 0) break;
     }
@@ -118,13 +136,60 @@ void patch_average(FRAME, INOUT(Patch) c, INOUT(uint) have, PatchSum s, uint mos
     c.taken += s.count;
 }
 
+// Adds up the spots at a cell, takes the share of their light that arrives, and adds what comes by more than one bounce.
+void resolve_apart(FRAME, uint at, uint age) {
+    uint other = at + F.patch_count;
+    PatchApart a = F.patches_apart[at];
+    PatchSum s = F.patch_sums[other];
+    if (a.count == 0u && s.count == 0u) return;
+    if (s.count > 0u) F.patch_sums[other] = no_patch_sum();
+    // Another lamp has other spots.
+    if (F.relight != 0u || age > PATCH_STALE || F.patch_keys[at] == 0u || apart_anew(F) || F.changes[0].arrived > 0u) a.count = 0u;
+    if (!lamps_apart(F)) a.count = s.count = 0u;
+    float3 rest = float3(a.rest) * apart_left(F);
+    if (s.count > 0u) {
+        a.count = min(a.count + s.count, min(PATCH_APART + F.changes[0].calm * PATCH_CALMS, PATCH_LONGEST));
+        float w = min(float(s.count) / float(a.count), 1.0f);
+        rest = rest * (1.0f - w) + float3(float(s.r), float(s.g), float(s.b)) * (w / (PATCH_UNIT * float(s.count) * max(F.state[0].exposure, 1e-9f)));
+        a.share = a.share * (1.0f - w) + (s.around > 0u ? float(s.open) / float(s.around) : 0.0f) * w;
+    }
+    a.rest = rest;
+    F.patches_apart[at] = a;
+    Patch c;
+    c.n = F.patches[at].n;
+    c.count = a.count;
+    c.taken = 0u;
+    c.open = c.quick = 0.0f;
+    c.shown = 1.0f;
+    float3 n = unpack_direction(c.n), light = float3(0.0f), way = float3(0.0f);
+    float around = 0.0f;
+    if (a.count > 0u && a.share > 0.0f) {
+        for (uint i = 0u; i < SPOTS; i++) {
+            float3 dir;
+            float facing;
+            float3 e = light_of_spot(F.spots[i], a.p, n, dir, facing);
+            float w = luminance(e) * min(1.0f / max(facing, 1e-3f), 6.0f);
+            light += e;
+            way += dir * w;
+            around += w;
+        }
+    }
+    // The rest comes from all sides alike.
+    float even_ = luminance(rest);
+    c.light = light * a.share + rest;
+    c.way = (way * a.share + n * even_) * 3.0f;
+    c.around = around * a.share + 2.0f * even_;
+    F.patches[other] = c;
+}
+
 KERNEL_LINE(patch_resolve) {
-    uint at = px.x, other = at + F.patch_count;
+    uint at = px.x;
     if (F.patch_keys[at] == 0u) return;
     Patch c = F.patches[at];
     PatchSum s = F.patch_sums[at];
     uint have = c.count & 0xffffu, age = c.count >> 16;
     if (F.relight != 0u) have = 0u;
+    float shown = luminance(float3(c.light)) * c.shown;
     if (s.count == 0u) {
         age++;
         if (age > PATCH_KEPT) {
@@ -139,26 +204,12 @@ KERNEL_LINE(patch_resolve) {
         age = 0u;
         F.patch_sums[at] = no_patch_sum();
     }
+    float bright = luminance(float3(c.light)), ease = age > PATCH_STALE ? 1.0f : clamp(PATCH_SETTLED / float(max(have, 1u)), 1.0f / PATCH_EASES, 1.0f);
+    c.shown = bright > 0.0f ? mix(shown, bright, ease) / bright : 1.0f;
     c.count = min(have, 0xffffu) | (age << 16);
     F.patches[at] = c;
 
-    // The light of lamps that are apart goes with them, and its memory grows while none moves.
-    c = F.patches[other];
-    have = c.count;
-    if (have == 0u && !lamps_apart(F)) return;
-    if (F.relight != 0u || age > PATCH_STALE || F.patch_keys[at] == 0u || !lamps_apart(F) || apart_anew(F)) have = 0u;
-    float left = apart_left(F);
-    c.light = float3(c.light) * left;
-    c.way = float3(c.way) * left;
-    c.around *= left;
-    c.quick *= left;
-    s = F.patch_sums[other];
-    if (s.count > 0u) {
-        patch_average(F, c, have, s, min(PATCH_STIRRED + F.changes[0].calm * PATCH_CALMS, PATCH_LONGEST));
-        F.patch_sums[other] = no_patch_sum();
-    }
-    c.count = have;
-    F.patches[other] = c;
+    resolve_apart(F, at, age);
 }
 
 KERNEL_LINE(clear_patches) {
@@ -168,4 +219,5 @@ KERNEL_LINE(clear_patches) {
         F.patch_sums[at] = no_patch_sum();
         F.patches[at].count = F.patches[at].taken = 0u;
     }
+    F.patches_apart[px.x].count = 0u;
 }

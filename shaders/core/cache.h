@@ -59,8 +59,8 @@ float cell_fell(Cell c) { return (c.count >> 24) == 0u ? 0.0f : (float(c.count >
 uint pack_fell(float fell) { return abs(fell) < 0.03f ? 0u : uint(clamp(fell * 16.0f + 128.5f, 1.0f, 255.0f)) << 24; }
 
 // `all` is the light on a white surface at `p`, over pi. Fails where too little is known, and close to the ray's origin,
-// where a cell is coarser than what it lights. `apart` is the light of the lamps that are apart, which the other two leave out, or -1
-// where that is not known.
+// where a cell is coarser than what it lights. The other two leave out the lamps that are apart. `apart` is what comes from those by way of
+// other surfaces, or -1 where that is not known.
 // `changed` is how much light is gone from there since a moment ago, and how much is new.
 bool cache_light_changed(FRAME, float3 p, float3 n, float t, INOUT(uint) rng, OUT(float3) all, OUT(float3) sunless, OUT(float3) apart, OUT(float2) changed) {
     CellPlace c = cell_place(F, p, n, float3(random2(rng), random(rng)));
@@ -78,16 +78,6 @@ bool cache_light_changed(FRAME, float3 p, float3 n, float t, INOUT(uint) rng, OU
     changed = float2(max(before - now, 0.0f), max(now - before, 0.0f));
     return true;
 }
-// The light of all lamps together.
-bool cache_light(FRAME, float3 p, float3 n, float t, INOUT(uint) rng, OUT(float3) all, OUT(float3) sunless) {
-    float3 apart;
-    float2 changed;
-    if (!cache_light_changed(F, p, n, t, rng, all, sunless, apart, changed)) return false;
-    all += max(apart, float3(0.0f));
-    sunless += max(apart, float3(0.0f));
-    return true;
-}
-
 // `changed` is what no longer comes to `p` from other surfaces since lamps changed, and what is new there. Returns both with what
 // the lamps themselves changed.
 float2 cache_add_changed(FRAME, float3 p, float3 n, float3 all, float3 sunless, float3 apart, float2 changed, INOUT(uint) rng) {

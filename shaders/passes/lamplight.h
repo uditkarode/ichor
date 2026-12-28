@@ -21,9 +21,6 @@
 // How large a lamp looks, squared, where its points begin to differ.
 #define NEAR_LAMP 0.1f
 
-// The share of its whole surface that a lamp shows to a side.
-float lamp_shows_of(LampShape s, float3 d) { return sqrt(max(s.xx * d.x * d.x + s.yy * d.y * d.y + s.zz * d.z * d.z + s.xy * d.x * d.y + s.xz * d.x * d.z + s.yz * d.y * d.z, 1e-6f)); }
-
 // The light that a lamp brings to a pixel if nothing is in the way, as if the lamp were gray and at one point.
 float3 lamp_unshadowed(FRAME, Pixel x, float3 v, Brdf m, uint lamp) {
     LampSpot l = F.lamp_spots[lamp];

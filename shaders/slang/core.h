@@ -19,6 +19,7 @@
 #include "core/section.h"
 #include "core/lamps.h"
 #include "core/changes.h"
+#include "core/spots.h"
 #include "core/ground.h"
 #include "core/age.h"
 #include "core/cache.h"

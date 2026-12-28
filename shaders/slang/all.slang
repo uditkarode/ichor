@@ -6,6 +6,7 @@
 #include "passes/clouds.h"
 #include "passes/lights.h"
 #include "passes/changes.h"
+#include "passes/spots.h"
 #include "passes/facets.h"
 #include "passes/figures.h"
 #include "passes/copies.h"

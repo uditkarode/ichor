@@ -302,7 +302,7 @@ struct Cell {
     uint count;
     // All light but that of lamps which are apart, and the same without what comes straight from the sun.
     packed_float3 light, sunless;
-    // The light of lamps that are apart, and how many samples that averages. Below one the light is out of date.
+    // What comes from lamps that are apart by way of other surfaces, and how many samples that averages. Below one it is out of date.
     packed_float3 apart;
     float apart_known;
 };
@@ -313,8 +313,17 @@ struct CellSum { uint r, g, b, sr, sg, sb, count, changed, ar, ag, ab, pad; };
 // and direction, how open it is to short rays, the normal, and how many rays it averages, with the frames since the last one in
 // the upper half. `taken` counts all of its rays, and
 // `quick` is the luminance of the last few.
-struct Patch { packed_float3 light; float around; packed_float3 way; float open; uint n, count, taken; float quick; };
+// `shown` is how much of `light` the picture has yet, as a share: what a single ray changes comes in over some frames.
+struct Patch { packed_float3 light; float around; packed_float3 way; float open; uint n, count, taken; float quick, shown; };
 struct PatchSum { uint r, g, b, around, x, y, z, open, count; };
+// Of the light of lamps that are apart, a cell keeps where it adds up the spots, the share of their light that arrives, and what comes by
+// more than one bounce: see `core/spots.h`. `count` is how many rays that is from.
+struct PatchApart { packed_float3 p; float share; packed_float3 rest; uint count; };
+
+// A place that a lamp shines on, as a small lamp itself. `front` is its light along the normal, for white surfaces over pi, and `back` that
+// on its other side. `size2` is the square of its radius.
+struct Spot { packed_float3 p; float size2; packed_float3 n; float pad; packed_float3 front; float pad_front; packed_float3 back; float pad_back; };
+#define SPOTS 256u
 
 #define PATH_NONE 0u
 #define PATH_EXISTS 1u

@@ -3,8 +3,12 @@ namespace ichor.render
 
 /// Has to be a power of two.
 priv const PATCHES: u32 = 524288
-priv const PATCH_BYTES: u64 = 48
+priv const PATCH_BYTES: u64 = 52
 priv const PATCH_SUM_BYTES: u64 = 36
+priv const PATCH_APART_BYTES: u64 = 32
+/// As in `shaders/core/types.h`.
+const SPOTS: u32 = 256
+priv const SPOT_BYTES: u64 = 64
 priv const LAMP_SHAPE_BYTES: u64 = 24
 
 /// Pictures of the traced size, some of them for this frame and the one before, and the cells of light in the world.
@@ -34,6 +38,9 @@ struct Lamplight {
     patch_keys: ichor.gpu.Buffer
     patches: ichor.gpu.Buffer
     patch_sums: ichor.gpu.Buffer
+    patches_apart: ichor.gpu.Buffer
+    /// What the lamps that move or were switched shine on.
+    spots: ichor.gpu.Buffer
     /// How large each lamp looks from each side.
     shapes: ichor.gpu.Buffer
 }
@@ -63,9 +70,11 @@ priv fn new_lamplight(dev: ichor.gpu.Device, used: bool, width: u32, height: u32
         calm: storage(dev, w, h, .RGBA16F)?
         facing: storage(dev, w, h, .RGBA8)?
         patch_keys: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?
-        // Two for each: the second one has the light of lamps that move.
+        // Two for each: the second one has the bounced light of lamps that move or were switched.
         patches: ichor.gpu.Gpu.new_buffer(dev, 2 * n * PATCH_BYTES, .Private)?
         patch_sums: ichor.gpu.Gpu.new_buffer(dev, 2 * n * PATCH_SUM_BYTES, .Private)?
+        patches_apart: ichor.gpu.Gpu.new_buffer(dev, n * PATCH_APART_BYTES, .Private)?
+        spots: ichor.gpu.Gpu.new_buffer(dev, SPOTS.to_u64() * SPOT_BYTES, .Private)?
         shapes: ichor.gpu.Gpu.new_buffer(dev, if used { LAMPS_NEAR.to_u64() * LAMP_SHAPE_BYTES } else { 4 }, .Private)?
     }
 }
@@ -127,5 +136,7 @@ fn Lamplight.write(l: Lamplight, mut b: Block, now: u64) {
     b.buffer("uint", "patch_keys", l.patch_keys)
     b.buffer("Patch", "patches", l.patches)
     b.buffer("PatchSum", "patch_sums", l.patch_sums)
+    b.buffer("PatchApart", "patches_apart", l.patches_apart)
+    b.buffer("Spot", "spots", l.spots)
     b.uint("patch_count", PATCHES)
 }

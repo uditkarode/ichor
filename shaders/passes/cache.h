@@ -45,7 +45,7 @@ KERNEL(cache_trace) {
         sun[k] = sun_shadowed(F, s.p, s.n, s.ng, rng);
         sunny[k] = sent_back(F, s, dir, float3(0.0f), sun[k]);
         lamps[k] = fixed_lamps_on(F, s.p, s.n, s.ng, 3, rng);
-        apart[k] = apart_lamps_on(F, s.p, s.n, s.ng, rng);
+        apart[k] = spots_on(F, s.p, s.ng, rng);
         count = k + 1;
         basis(s.n, t, b);
         dir = to_world(sample_cosine(random2(rng)), t, b, s.n);
@@ -59,7 +59,7 @@ KERNEL(cache_trace) {
     }
 }
 
-// How many samples the light of lamps that are apart averages, and the share of those that count on in the next turn, while such a lamp
+// How many samples the bounced light of lamps that are apart averages, and the share of those that count on in the next turn, while such a lamp
 // moves and when none does.
 #define APART_SAMPLES 64.0f
 #define APART_KEEPS 0.85f

@@ -5,7 +5,8 @@
 // there is the light on its surface, and roughly where that comes from, for normals from textures and for dull reflections.
 // After the "world space radiance cache" of Lumen (Wright et al. 2022) and the cells of `cache.h`.
 //
-// Each cell has a second place, `F.patch_count` further on, for the light of lamps that are apart: see `changes.h`.
+// Each cell has a second place, `F.patch_count` further on, for what comes from lamps that are apart by way of other surfaces: see
+// `spots.h`. It is added up anew in each frame, and `F.patches_apart` holds what that needs.
 
 #define PATCH_PROBES 4u
 #define PATCH_SMALLEST 0.06f
@@ -18,11 +19,17 @@
 #define PATCH_LONGEST 32768u
 // And how many when the light has just changed.
 #define PATCH_STIRRED 384u
-// How many more it averages of the lamps that are apart with each frame in which none of them moves.
+// How many rays the share of the spots averages, and how many more with each frame in which no lamp moves.
+#define PATCH_APART 512u
 #define PATCH_CALMS 64u
+// A cell without rays for this many frames may lose its place to a new one.
+#define PATCH_SPARE 4u
 // How many rays the quick average has that finds out about changes, and how far off that has to be.
 #define PATCH_QUICK 256.0f
 #define PATCH_CHANGED 0.15f
+// A cell with more rays than the first number shows a change over time, and at most over as many frames as the second.
+#define PATCH_SETTLED 128.0f
+#define PATCH_EASES 16.0f
 // With fewer rays than this a cell leaves a part of its say to larger cells.
 #define PATCH_SURE 32.0f
 
@@ -56,7 +63,27 @@ uint patch_claim(FRAME, float3 p, float3 ng, int level) {
         uint key = atomic_claim(F.patch_keys[k.first + i], 0u, k.key);
         if (key == 0u || key == k.key) return k.first + i;
     }
-    return NO_HIT;
+    // The cell that has been out of sight for the longest time makes room.
+    uint at = NO_HIT, longest = PATCH_SPARE;
+    for (uint i = 0u; i < PATCH_PROBES; i++) {
+        uint age = F.patches[k.first + i].count >> 16;
+        if (age >= longest) { longest = age; at = k.first + i; }
+    }
+    if (at == NO_HIT) return NO_HIT;
+    uint before = atomic_get(F.patch_keys[at]);
+    if (before == k.key) return at;
+    uint found = atomic_claim(F.patch_keys[at], before, k.key);
+    if (found != before) return found == k.key ? at : NO_HIT;
+    F.patches[at].count = F.patches[at + F.patch_count].count = F.patches_apart[at].count = 0u;
+    return at;
+}
+// The middle of a cell on the plane of a surface in it, or the point `p` of the surface where something is in between.
+float3 patch_middle(FRAME, float3 p, float3 ng, int level) {
+    float size = patch_size(level);
+    float3 middle = (floor(patch_place(p, ng, size)) + 0.5f) * size, from_ = offset_origin(p, ng);
+    middle -= ng * dot(middle - p, ng);
+    float far_ = length(middle - p);
+    return far_ < 1e-4f || trace_open(F, from_, (middle - p) / far_, far_) ? middle : p;
 }
 
 // `light` is what arrives on a white surface over pi, `shine` what a dull mirror shows, `open` the mean share of short rays that
@@ -78,8 +105,9 @@ void add_patch(INOUT(Bounced) b, Patch s, float w, float3 n, float3 to, float be
     float3 way = float3(s.way) / max(s.around, 1e-9f);
     way *= min(2.5f / max(length(way), 1e-4f), 1.0f);
     float own = 1.0f / max(1.0f + 0.667f * dot(way, unpack_direction(s.n)), 0.3f);
-    b.light += float3(s.light) * (k * clamp((1.0f + 0.667f * dot(way, n)) * own, 0.1f, 2.0f));
-    b.shine += float3(s.light) * (k * clamp((1.0f + bend * dot(way, to)) * own, 0.05f, 3.0f));
+    float3 light = float3(s.light) * s.shown;
+    b.light += light * (k * clamp((1.0f + 0.667f * dot(way, n)) * own, 0.1f, 2.0f));
+    b.shine += light * (k * clamp((1.0f + bend * dot(way, to)) * own, 0.05f, 3.0f));
     b.open += s.open * k;
     b.known += k;
 }

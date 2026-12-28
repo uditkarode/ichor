@@ -38,6 +38,9 @@ LightSample light_from(FRAME, Light l, float3 to_point, float chance) {
 // Where a ray to a point on a lamp ends: just before it, so that the front of a bulb is in the way of its back.
 float lamp_reach(float far_) { return max(far_ * 0.998f, far_ - 0.002f); }
 
+// The share of its whole surface that a lamp shows to a side.
+float lamp_shows_of(LampShape s, float3 d) { return sqrt(max(s.xx * d.x * d.x + s.yy * d.y * d.y + s.zz * d.z * d.z + s.xy * d.x * d.y + s.xz * d.x * d.z + s.yz * d.y * d.z, 1e-6f)); }
+
 // Whether smooth surfaces aim rays at lamps. By day the lamps that rays meet by chance are too dim to stand out.
 bool aims_at_lamps(FRAME) { return F.lamp_count > 0u && F.state[0].exposure > 0.1f; }
 

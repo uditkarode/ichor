@@ -157,6 +157,18 @@ float3 apart_lamps_on(FRAME, float3 p, float3 n, float3 ng, INOUT(uint) rng) {
 // The light of all lamps.
 float3 lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng) { return fixed_lamps_on(F, p, n, ng, tries, rng) + apart_lamps_on(F, p, n, ng, rng); }
 
+// The light that the cache has with that of the lamps that are apart.
+bool cache_light(FRAME, float3 p, float3 n, float t, INOUT(uint) rng, OUT(float3) all, OUT(float3) sunless) {
+    float3 apart;
+    float2 changed;
+    if (!cache_light_changed(F, p, n, t, rng, all, sunless, apart, changed)) return false;
+    if (!lamps_apart(F)) return true;
+    apart = max(apart, float3(0.0f)) + apart_lamps_on(F, p, n, n, rng);
+    all += apart;
+    sunless += apart;
+    return true;
+}
+
 // The light that a surface sends back along a ray `dir` towards it. `sun` is the part that comes from the sun: its mirrored
 // share is brightest on the far side, which is how sunny walls light the ground in front of them.
 float3 sent_back(FRAME, Bounce s, float3 dir, float3 sunless, float3 sun) {

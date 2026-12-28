@@ -125,7 +125,7 @@ priv const CLEANING: [str; 9] = [
 /// Those before and after Open Image Denoise.
 priv const HANDING: [str; 2] = ["give_light", "take_light"]
 /// Those of the light for games.
-priv const LAMPLIGHT: [str; 10] = ["patch_trace", "patch_resolve", "clear_patches", "trace_lamps", "trace_gloss", "keep_light", "hold_light", "blur_first", "blur_a", "blur_b"]
+priv const LAMPLIGHT: [str; 11] = ["cast_spots", "patch_trace", "patch_resolve", "clear_patches", "trace_lamps", "trace_gloss", "keep_light", "hold_light", "blur_first", "blur_a", "blur_b"]
 priv const LEARNING: [str; 4] = ["recall_light", "learned_soften", "learned_join", "learned_enlarge"]
 priv const NETWORK: [str; 14] = [
     "learn_tell", "learn_first", "learn_32_32", "learn_32_48", "learn_48_48", "learn_48_64", "learn_64_64", "learn_64_80", "learn_80_80"
@@ -1608,7 +1608,10 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let groups: Vec<Vec<Task>> = []
     if r.resized { groups.push([task("forget_pixels", width * height, 1)]) }
     // The light cache goes by which lamps changed.
-    if r.world.lamps_near > 0 { groups.push([task("watch_lamps", r.world.lamps_near, 1)]) }
+    if r.world.lamps_near > 0 {
+        groups.push([task("watch_lamps", r.world.lamps_near, 1)])
+        if steady { groups.push([task("cast_spots", SPOTS, 1)]) }
+    }
     groups.append_move([
         move begins
         [task("primary", width, height)]
