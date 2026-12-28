@@ -26,6 +26,7 @@ pub struct News {
     /// Whether the mouse belongs to the screens from now on.
     pub mouse_free: Option<bool> = .None
     pub log: Vec<str> = []
+    pub copies: Vec<Copied> = []
 }
 /// The number of `sit` in DOING of script/runtime/host.ts.
 pub const SITS: f64 = 3.0
@@ -50,6 +51,8 @@ pub struct Stage {
     pub eyes: f32 = 1.64
     priv seconds: f32 = 0.0167
     pub news: News = News {}
+    /// Things that show copies, with the model of these.
+    showing: Vec<(u64, str)> = []
     /// Models and figures that are there without a game, as JSON.
     pub library: str
     /// Where the compiler wrote the scripts of the game.
@@ -234,6 +237,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             st.held = []
             m.load(st.fresh)?
             for t in 0..m.things() { st.close(m, t)? }
+            st.hide_copies()
             mark([])
         }
         "stand" => {

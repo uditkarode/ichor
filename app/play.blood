@@ -201,6 +201,8 @@ priv fn Session.hear_out(mut s: Session, answer: str) {
     if answer == "" { return }
     let .Some(v) = (try { std.json.Value.parse_bytes(std.bytes.of_str(answer))? }) .ok() else { return }
     if v.get_view("problems") is .Some(all) { for i in 0..all.len() { if all.at_view(i) is .Some(x) { s.plays[0].tell_once(x.encode()) } } }
+    // States of kernels whose struct is another one in the new files.
+    if v.get_view("remade") is .Some(all) { s.plays[0].tells.push("{\"made_again\":${all.encode()}}") }
     if v.get_view("next") is .Some(place) { if place.as_str() is .Some(x) { s.plays[0].next = .Some(x.clone()) } }
     if v.get_view("turn") is .Some(turn) {
         if turn.at_view(0) is .Some(x) { s.yaw = (x.as_f64() ?? 0.0).to_f32() / RADIANS }

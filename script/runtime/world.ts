@@ -3,9 +3,12 @@
  *
  * All that lasts is in `WorldState`, which is plain data. The rest can be made from it and the files of the game.
  */
+import { Costs } from "./cost.js"
 import type { CharacterDef, Data, Files, KindDef, ModelDef, PlaceDef, PlayerDef, Pose, Rule } from "./defs.js"
 import { DOING, host } from "./host.js"
 import type { Q4, V3 } from "./host.js"
+import { Held, NO_COPIES, State } from "./kernels.js"
+import type { Copies } from "./kernels.js"
 import type { Level } from "./map.js"
 import { moveOn, resting } from "./people.js"
 import type { TaskState } from "./people.js"
@@ -27,6 +30,8 @@ export interface ThingState {
   gone: boolean
   holder: string | null
   model: string
+  /** Copies of models that it shows, by the name of the model. */
+  copies: Record<string, Copies>
 }
 export interface PersonState {
   name: string
@@ -125,6 +130,7 @@ export class World {
   /** Of the tick that runs, for bots and pictures. */
   problems: Problem[] = []
   logs: string[] = []
+  readonly costs = new Costs()
   private faces = new Map<string, any>()
   private numbers = new Map<string, number>()
   private heard: { name: string; at: V3; level: number; by: string | null }[] = []
@@ -198,7 +204,7 @@ export class World {
     if (!f) return undefined
     if (this.depth >= DEEPEST) return void this.fail(rule, new Refusal(`rules call each other without an end here`))
     this.depth++
-    try { return f({ world: this.face, player: this.playerFace, ...more }) } catch (error) { this.fail(rule, error); return undefined } finally { this.depth-- }
+    try { return this.costs.run(rule, f, () => f({ world: this.face, player: this.playerFace, ...more })) } catch (error) { this.fail(rule, error); return undefined } finally { this.depth-- }
   }
   fail(rule: string, error: unknown): void {
     const same = this.problems.find(p => p.rule === rule && String(p.error) === String(error))
@@ -235,6 +241,8 @@ export class World {
   private check(owner: string, key: string, v: unknown): Data {
     if (v === undefined || typeof v === "function" || typeof v === "symbol" || (typeof v === "number" && !Number.isFinite(v))) throw new Refusal(`${owner}.${key} can't be ${String(v)}: state is plain data`)
     if (v && typeof v === "object" && STATE in v) throw new Refusal(`${owner}.${key} can't hold a thing: state is plain data. Keep its name`, { example: `self.${key} = who.name` })
+    // Each place in the state has a state of a kernel for itself.
+    if (v instanceof State) return v.copy() as unknown as Data
     return v as Data
   }
   private makeFace(x: ThingState | PersonState, proto: object): any {
@@ -275,7 +283,8 @@ export class World {
       holder: o => (me(o).holder ? w.faceOf(me(o).holder!) : null),
     }, {
       put: (o, where) => { const t = me(o); const p = w.map.resolve(t.name, t.kind, where); w.letGo(t); w.place(t, p.at, p.turn) },
-      remove: o => { const t = me(o); w.letGo(t); t.gone = true; host.body(w.number(t), 0) },
+      remove: o => { const t = me(o); w.letGo(t); t.gone = true; host.body(w.number(t), 0); for (const model of Object.keys(t.copies)) w.spread(t, NO_COPIES, model) },
+      show: (o, copies: Copies, how: { model: string }) => w.spread(me(o), copies, how.model),
       push: (o, speed: V3) => host.push(w.number(me(o)), speed),
     }))
   }
@@ -402,6 +411,12 @@ export class World {
     host.body(this.number(t), 0)
     host.hold(this.number(t), who === this.s.player ? 1 : 2 + this.s.people.indexOf(who))
     this.tell(t, "taken", { by: this.faceOf(who.name) })
+  }
+  /** Shows copies of a model for a thing. */
+  spread(t: ThingState, copies: Copies, model: string): void {
+    if (copies.count) t.copies[model] = copies
+    else delete t.copies[model]
+    host.copies(this.number(t), model, copies.bytes)
   }
   letGo(t: ThingState): void {
     if (!t.holder) return
@@ -656,6 +671,7 @@ export class World {
   step(i: Input): void {
     const s = this.s
     s.dt = i.dt
+    this.costs.ticks++
     this.touches.clear()
     this.play(i)
     for (const p of s.people) moveOn(this, p, i.dt)
@@ -737,6 +753,7 @@ function nearestSpot(w: World, p: PersonState): number {
 
 export function inWords(x: unknown): string {
   if (typeof x === "string") return x
+  if (x instanceof Held) return x.inWords()
   if (x && typeof x === "object" && STATE in x) { const s = (x as any)[STATE]; return `${s.name}${JSON.stringify(s.state)}` }
   if (typeof x === "number") return String(Math.round(x * 1000) / 1000)
   if (Array.isArray(x)) return `[${x.map(inWords).join(", ")}]`

@@ -194,7 +194,11 @@ declare module "ichor" {
     remove(): void
     /** Changes its speed at once, for loose things. */
     push(speed: Vec3): void
+    /** Shows copies of a model, until the next time with the same model. An empty list shows none. */
+    show(copies: Copies, how: { readonly model: ModelName }): void
   }
+  /** Many places for one model, out of a function that is written for that: `ichor help kernels`. */
+  export interface Copies { readonly count: number }
 
   // ---------------------------------------------------------------------------------------------------------------
   // Characters

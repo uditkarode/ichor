@@ -9,7 +9,7 @@ pub struct Set { pub stage: Stage, pub motion: ichor.motion.Motion }
 /// A text of the scripts that is not as this side expects it.
 fn odd(what: str) -> Wrong { Wrong { json: "{\"ok\":false,\"failed\":[{\"why\":\"the engine's scripts gave $what in a form that the engine can't read\"}]}" } }
 
-priv fn decode<T: std.Json>(text: str, what: str) -> T fails { Wrong } { try { std.json.decode<T>(text)? } catch { std.json.Bad { .. } => fail odd(what) } }
+fn decode<T: std.Json>(text: str, what: str) -> T fails { Wrong } { try { std.json.decode<T>(text)? } catch { std.json.Bad { .. } => fail odd(what) } }
 
 /// The place of that name, or the one that the game begins with.
 pub fn Game.place_named(g: Game, name: Option<str>) -> str fails { Wrong } {
@@ -68,6 +68,8 @@ pub fn Game.check_types(mut g: Game) -> str needs { std.sys.Fs, std.sys.Process 
 
 /// Checks a game and returns the answer as JSON.
 pub fn attempt(folders: Folders, library: str, aim: Aim) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+    // Calls of kernels that failed the last time.
+    if std.sys.Fs.exists(folders.out("try"))? { std.sys.Fs.remove_tree(folders.out("try"))? }
     let g = try { Game.open(folders, library, .None)? } catch { Wrong { json } => return json, _ => ? }
     defer g.close()
     try { g.go_through(library, aim)? } catch { Wrong { json } => json, _ => ? }
