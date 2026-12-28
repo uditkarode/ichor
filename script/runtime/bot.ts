@@ -3,7 +3,7 @@ import type { Files, TestDef } from "./defs.js"
 import { breathe, host } from "./host.js"
 import type { V3 } from "./host.js"
 import { nearest, Refusal } from "./refusal.js"
-import { add, clamp, distance, flat, headingTo, sub, wrapped } from "./vec.js"
+import { add, clamp, distance, flat, headingTo, sub, turned, wrapped } from "./vec.js"
 import { inWords, REST } from "./world.js"
 import type { Input, World } from "./world.js"
 import type { Screens } from "./screens.js"
@@ -24,9 +24,11 @@ const LONGEST_WAY = 180
  * the place began anew.
  */
 export function moment(w: World, screens: Screens, i: Input): boolean {
-  w.keys(i.keys)
+  const plays = !w.s.screens.paused && w.s.stage === "play"
+  if (plays) w.look(i)
+  w.keys(i.keys, i.down)
   if (i.button !== undefined) screens.click(w, i.button)
-  if (!w.s.screens.paused && w.s.stage === "play" && !w.s.next) w.step(i)
+  if (plays && !w.s.screens.paused && w.s.stage === "play" && !w.s.next) w.step(i)
   const again = w.restarts()
   screens.update(w)
   return again
@@ -59,6 +61,8 @@ export class Bot {
   protected yaw: number
   protected pitch = 0
   private low = false
+  /** The game's own keys that the bot keeps down. */
+  private held: string[] = []
   /** Radians a second that the hand on the mouse turns the view. */
   protected turn = 5
   /** The bot's own random numbers. Those of the world would differ when its inputs are played again without it. */
@@ -97,7 +101,7 @@ export class Bot {
   protected act(more: Partial<Input>): Input {
     const { player } = this.w.s
     if (player.heading !== this.faced) this.adopt()
-    const i: Input = { ...REST, dt: TICK, yaw: this.yaw, pitch: this.pitch, sneak: this.low, ...more }
+    const i: Input = { ...REST, dt: TICK, yaw: this.yaw, pitch: this.pitch, sneak: this.low, ...more, down: [...this.held, ...more.down ?? []] }
     breathe()
     this.count++
     if (moment(this.w, this.screens, i) || this.w.turned(i)) this.adopt()
@@ -197,13 +201,25 @@ export class Bot {
       guilty.length ? { blocked: guilty, example: `bot.use("${guilty[0]}")` } : {})
   }
 
+  /** The point that the bot looks at for something. */
+  private pointAt(what: string | V3): V3 {
+    const at = this.point(what)
+    const x = typeof what === "string" ? what : this.w.nameOf(what), t = x ? this.w.thing(x) : null
+    return t ? add(at, turned(t.turn, [0, this.w.map.sizeOf(t.model)[1] / 2, 0])) : x && this.w.person(x) ? add(at, [0, 1.3, 0]) : at
+  }
+  /** Whether something that had a name is not there any more. */
+  private isLost(what: string | V3): boolean {
+    const x = typeof what === "string" ? what : this.w.nameOf(what)
+    return x !== null && !this.w.map.at(x) && (this.w.thing(x)?.gone ?? !this.w.person(x))
+  }
+  /** Turns the view towards something for one tick. Tells whether it is there. */
+  private aimAt(what: string | V3): boolean {
+    const to = this.pointAt(what), eyes = this.w.shoulder ? host.camera(this.yaw, this.pitch, this.w.shoulder) : this.w.eyes(this.w.s.player), way = sub(to, eyes)
+    return this.turnTo(headingTo(eyes, to), Math.atan2(way[1], Math.hypot(way[0], way[2])))
+  }
   lookAt(what: string | V3): void {
     this.step = `look at ${inWords(what)}`
-    const to = (): V3 => {
-      const at = this.point(what)
-      const t = typeof what === "string" ? this.w.thing(what) : null
-      return t ? add(at, [0, this.w.map.sizeOf(t.model)[1] / 2, 0]) : typeof what === "string" && this.w.person(what) ? add(at, [0, 1.3, 0]) : at
-    }
+    const to = (): V3 => this.pointAt(what)
     for (let i = 0; i < 180; i++) {
       const eyes = this.w.eyes(this.w.s.player)
       const way = sub(to(), eyes)
@@ -240,7 +256,7 @@ export class Bot {
     const eyes = w.eyes(w.s.player)
     const middle = w.middle(name)
     const hit = host.ray(eyes, middle, t ? w.number(t) : -1)
-    const before = hit && hit.share < 0.98 ? (hit.thing >= 0 ? w.s.things[hit.thing]!.name : "a wall or something else of the scene") : sees
+    const before = hit && hit.share < 0.98 ? (hit.thing >= 0 ? w.slots[hit.thing]?.name ?? "something" : "a wall or something else of the scene") : sees
     const far = distance(eyes, middle)
     throw new Failed(`the player can't reach ${name}: ${before ? `${before} is in front of it` : far > reach ? `it is ${far.toFixed(1)} m from their eyes, and they reach ${reach} m` : `they look at it from ${far.toFixed(1)} m, and it is not what they aim at`}`, before && w.thing(before) ? { blocked: [before] } : {})
   }
@@ -272,13 +288,25 @@ export class Bot {
     // Until it has left the hand.
     for (let i = 0; i < 40 && w.s.player.items.length === has && !this.over(); i++) this.tick()
   }
-  press(key: string, seconds = 0.1): void {
+  press(key: string, seconds = 0.1, how: { at?: string | V3 } = {}): void {
     this.step = `press ${key}`
+    const { at } = how
+    if (at !== undefined) for (let i = 0; i < 120 && !this.over(); i++) { const there = this.aimAt(at); this.tick(); if (there) break }
     const named = Object.entries(this.files.game.keys ?? {}).filter(([, k]) => k === key).map(([n]) => n)
     const hold = { w: { ahead: 1 }, s: { ahead: -1 }, a: { side: -1 }, d: { side: 1 }, shift: { run: true }, ctrl: { sneak: true } }[key] ?? {}
-    const once = key === "space" ? { jump: true } : key === "e" ? { use: true } : key === "q" ? { throw: true } : {}
-    this.tick({ ...hold, ...once, keys: named })
-    for (let left = seconds - TICK; left > 0; left -= TICK) this.tick(hold)
+    const once = key === "space" ? { jump: true } : key === "e" || (key === "click" && !named.length) ? { use: true } : key === "q" ? { throw: true } : {}
+    const down = named
+    if (at !== undefined && !this.isLost(at)) this.aimAt(at)
+    this.tick({ ...hold, ...once, keys: named, down })
+    for (let left = seconds - TICK; left > 0; left -= TICK) { if (at !== undefined && !this.isLost(at)) this.aimAt(at); this.tick({ ...hold, down }) }
+  }
+  hold(key: string, on = true): void {
+    this.step = `${on ? "hold" : "let go of"} ${key}`
+    const named = Object.entries(this.files.game.keys ?? {}).filter(([, k]) => k === key).map(([n]) => n)
+    if (!named.length) throw new Failed(`the game has no use for the key ${key}`, { valid: Object.values(this.files.game.keys ?? {}), example: `keys: { fire: "${key}" } in game.ts` })
+    const fresh = named.filter(n => !this.held.includes(n))
+    this.held = on ? [...this.held, ...fresh] : this.held.filter(n => !named.includes(n))
+    this.tick(on ? { keys: fresh } : {})
   }
   click(button: string): void {
     this.step = `click ${button}`

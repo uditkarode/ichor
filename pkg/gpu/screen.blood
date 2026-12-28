@@ -19,7 +19,8 @@ pub enum Input {
     Key { name: str, down: bool }
     /// How far the mouse went, in points.
     Mouse { x: f32, y: f32 }
-    Click
+    /// A button of the mouse went down or up: click, right_click or middle_click.
+    Button { name: str, down: bool }
     Scroll { by: f32 }
     /// Whether the keyboard belongs to the window. It comes with every call.
     Focus { on: bool }

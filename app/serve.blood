@@ -99,9 +99,13 @@ priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool, mut focused: 
                 s.turn(x * TURN, -y * TURN)
                 s.stale = true
             }
-            .Click => {
+            .Button { name, down } => {
                 s.stale = true
-                if holds && s.plays.len() > 0 { s.tap("click")? } else if holds {
+                if !down {
+                    s.let_go(name)
+                    continue
+                }
+                if holds && s.plays.len() > 0 { s.hold(name, LONG_AGO)? } else if holds && name == "click" {
                     let at = s.throws_from()
                     let _ = s.motion.throw("ball", at, s.r.camera.forward.scale(14.0))?
                 }

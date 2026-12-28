@@ -43,7 +43,8 @@ pub layer WinWindow: ichor.gpu.Screen needs { Sys, Call, Win, std.Unsafe } {
             match e.kind {
                 0 | 1 => out.push(.Key { name: key_name(e.code.to_u64()), down: e.kind == 1 })
                 2 => out.push(.Mouse { x: e.x, y: e.y })
-                3 => out.push(.Click)
+                // Its code is 0, 2 or 4 for the left, the right and the middle button, and one more when it goes up.
+                3 => out.push(.Button { name: (match e.code / 2 { 0 => "click", 1 => "right_click", _ => "middle_click" }), down: e.code % 2 == 0 })
                 4 => out.push(.Scroll { by: e.y })
                 _ => out.push(.Close)
             }

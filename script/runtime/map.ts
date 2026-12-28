@@ -12,6 +12,11 @@ export interface Level {
   /** Where someone stands who uses a thing or comes to a spot, on a side that they can get to from a point, or nothing for a
    * name that it does not have. */
   before(name: string, from?: V3): V3 | null
+  /** A point of an area that nobody chose, on its floor, or nothing where no part of it is found. */
+  anywhere(area: string, random: () => number): V3 | null
+  /** Counts one more thing or character that relations can be about, with its number in the engine, and forgets it. */
+  enter(name: string, kind: string, at: V3, heading: number, number: number): void
+  leave(name: string): void
   /** The size of a model. */
   sizeOf(model: string): V3
 }

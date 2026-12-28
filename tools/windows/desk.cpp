@@ -112,7 +112,13 @@ static LRESULT CALLBACK heed(HWND window, UINT message, WPARAM a, LPARAM b) {
         case WM_SYSKEYUP: press(p, a, b, false); break;
         case WM_SYSCHAR: return 0;
         case WM_INPUT: move(p, (HRAWINPUT)b); break;
-        case WM_LBUTTONDOWN: p->events.push_back({ CLICK }); return 0;
+        // Two codes for each button: the even one is down.
+        case WM_LBUTTONDOWN: p->events.push_back({ CLICK, 0 }); return 0;
+        case WM_LBUTTONUP: p->events.push_back({ CLICK, 1 }); return 0;
+        case WM_RBUTTONDOWN: p->events.push_back({ CLICK, 2 }); return 0;
+        case WM_RBUTTONUP: p->events.push_back({ CLICK, 3 }); return 0;
+        case WM_MBUTTONDOWN: p->events.push_back({ CLICK, 4 }); return 0;
+        case WM_MBUTTONUP: p->events.push_back({ CLICK, 5 }); return 0;
         case WM_MOUSEWHEEL: p->events.push_back({ SCROLL, 0, 0, GET_WHEEL_DELTA_WPARAM(a) / (float)WHEEL_DELTA * 15.0f }); return 0;
         case WM_SETFOCUS: p->focused = true; p->control = false; hold(p); return 0;
         case WM_KILLFOCUS: p->focused = false; hold(p); return 0;

@@ -295,6 +295,12 @@ fn Actor.use_hands(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, dt: 
             closed[h] = std.f32.max(closed[h], much)
         }
     } }
+    if a.now.aim is .Some(x) { for hand in 0..2u64 {
+        let (hold, fist) = a.hand_at_aim(x, hand)
+        put_hand(k, mut poses, hand, hold)
+        fists[hand] = fists[hand].mix(fist, x.much)
+        closed[hand] = std.f32.max(closed[hand], x.much)
+    } }
     for hand in 0..2u64 { bend_fingers(k, mut poses, hand, fists[hand], closed[hand]) }
     // An arm that breaks off a movement goes on from where it is.
     a.arms_since += dt

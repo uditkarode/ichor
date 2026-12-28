@@ -38,6 +38,8 @@ pub struct Play {
     priv wheel: f32 = 0.0
     /// Whether the mouse belongs to the screens of the game.
     pub mouse_free: bool = false
+    /// Those who aim with something.
+    aims: Vec<ichor.game.Aimer> = []
     /// The screens to draw, when they changed.
     priv painted: Option<Vec<f64>> = .None
     /// The screens that show, where the marks on them were in the last frame, and whether they stood still there.
@@ -281,6 +283,10 @@ priv fn Session.input(mut s: Session, seconds: f32) -> str {
     j.begin_array()
     if on { for k in tapped { j.str(k) } }
     j.end_array()
+    j.key("down")
+    j.begin_array()
+    if on { for h in s.held { j.str(h.key) } }
+    j.end_array()
     let m = s.plays[0].mouse
     j.key("mouse")
     j.begin_array()
@@ -370,16 +376,25 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
     s.plays[0].in_hands = s.held_now(news.acts)?
     s.plays[0].act = s.act_of(news.acts, 1)
     s.plays[0].load = s.load_of(1)
+    s.plays[0].aims = news.aims.clone()
     for i in 0..news.people.len() {
         let p = news.people[i]
         let who = i + 2
+        if p.away {
+            s.people.hide(mut s.motion, i)?
+            continue
+        }
         let doing: ichor.people.Doing = match p.doing { 1 => .Talk, 2 => .Phone, _ => .Stand }
         let falls: Option<math.Vec3> = .None
         if p.doing == ichor.game.LIES {
             falls = .Some(math.Vec3.ZERO)
-            for x in news.acts { if x.who == who && x.name == "fall" { if x.to is .Some(to) { falls = .Some(to.sub(p.at).normalize_or_zero().scale(FALLS)) } } }
+            for x in news.acts { if x.who == who && x.name == "fall" { if x.to is .Some(to) {
+                // The scripts put the place where they come to lie farther away for a harder push: see `fall` in script/runtime/people.ts.
+                let way = to.sub(p.at)
+                falls = .Some(way.normalize_or_zero().scale(std.f32.clamp((way.length() - 0.2) / 0.12, FALLS, FLUNG)))
+            } } }
         }
-        let now = ichor.people.State { at: p.at, heading: p.heading, speed: p.speed, side: p.side, low: p.low, doing, looks: p.looks, act: s.act_of(news.acts, who), load: s.load_of(who) }
+        let now = ichor.people.State { at: p.at, heading: p.heading, speed: p.speed, side: p.side, low: p.low, doing, looks: p.looks, act: s.act_of(news.acts, who), load: s.load_of(who), aim: s.aim_of(who) }
         s.people.tell(mut s.motion, i, now, if p.doing == ichor.game.SITS { .Some(p.seat) } else { .None }, falls)?
     }
     for text in news.looks { s.take_look(text) }
@@ -390,13 +405,21 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
     for line in news.log { s.plays[0].tells.push("{\"log\":${std.json.encode(line)}}") }
     s.player.tall = s.plays[0].stage.eyes
     if s.player.on {
+        s.player.aims = s.plays[0].aims.any(|a| a.who == 1)
         s.player.face(s.yaw * RADIANS, seconds)
         s.look_out(seconds)
     }
 }
 
-/// Meters a second that someone gets who falls.
+/// Meters a second that someone gets who falls, and the most that a push gives them.
 const FALLS: f32 = 1.3
+const FLUNG: f32 = 7.0
+
+/// What someone aims with, for their arms.
+fn Session.aim_of(s: Session, who: u64) -> Option<ichor.people.Aiming> {
+    for a in s.plays[0].aims { if a.who == who { return .Some(ichor.people.Aiming { at: a.at, turn: a.turn, grip: a.grip, rest: a.rest, much: a.much }) } }
+    .None
+}
 
 /// What someone does with their hands or their whole body, of all that is done now. `who` is as in `host.hold`.
 priv fn Session.act_of(s: Session, acts: [ichor.game.Move], who: u64) -> Option<ichor.people.Act> {
@@ -468,6 +491,12 @@ fn Session.show_held(mut s: Session, seconds: f32) fails { ichor.motion.MotionEr
         let body: Option<u64> = if who > 1 { .Some(s.people.first_role() + who - 2) } else if s.player.behind { s.player.body } else { .None }
         let shape = s.plays[0].stage.shape_of(s.motion, thing)
         let hand: Option<ichor.scene.Place> = if body is .Some(b) { s.people.all[b].held(s.people.cast) } else { .Some(s.before_eyes(shape.size)) }
+        for a in s.plays[0].aims {
+            if a.who != who || a.thing != thing { continue }
+            // The eyes in the picture go up and down with the steps, and what is before them does too.
+            let at = a.at.add(a.turn.mul_vec3(shape.middle)).add(if body is .None { s.r.camera.eye.sub(a.eyes) } else { math.Vec3.ZERO })
+            hand = .Some(if hand is .Some(h) { ichor.scene.Place { at: h.at.lerp(at, a.much), turn: h.turn.slerp(a.turn, a.much) } } else { ichor.scene.Place { at, turn: a.turn } })
+        }
         let .Some(to) = hand else { continue }
         let w = s.motion.where_is(thing)?
         let there = ichor.scene.Place { at: w.at.add(w.turn.mul_vec3(shape.middle)), turn: w.turn }

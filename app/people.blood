@@ -148,6 +148,11 @@ priv fn People.is_told(p: People, who: u64) -> bool { who >= p.first_role() }
 /// that they lie on the ground after.
 pub fn People.tell(mut p: People, mut m: ichor.motion.Motion, role: u64, now: ichor.people.State, seat: Option<f32>, falls: Option<math.Vec3>) fails { ichor.motion.MotionError } {
     let who = p.first_role() + role
+    if !p.all[who].shown {
+        p.all[who].now = now
+        p.all[who].moved()
+        p.all[who].shown = true
+    }
     let lies = p.down.any(|d| d.who == who)
     if falls is .Some(push) {
         if lies { return }
@@ -171,6 +176,17 @@ pub fn People.tell(mut p: People, mut m: ichor.motion.Motion, role: u64, now: ic
     p.all[who].now = now
     if far { p.all[who].moved() }
     p.all[who].seat = if seat is .Some(height) { .Some(ichor.people.Seat { object: std.u32.MAX, at: now.at, heading: now.heading, height }) } else { .None }
+}
+
+/// Lets a character of the game be nowhere until `tell` says where they are.
+pub fn People.hide(mut p: People, mut m: ichor.motion.Motion, role: u64) fails { ichor.motion.MotionError } {
+    let who = p.first_role() + role
+    if !p.all[who].shown { return }
+    m.rise(who)?
+    p.down.retain({ d => d.who != who })
+    p.rising.retain({ x => x != who })
+    p.all[who].stop_getting_up()
+    p.all[who].shown = false
 }
 
 /// Sends someone on the way that the scene has for them, from where they are.

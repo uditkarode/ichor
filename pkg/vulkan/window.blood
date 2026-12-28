@@ -4,7 +4,9 @@ namespace ichor.vulkan
 /// Linux numbers keys by place. These begin at 2.
 priv const KEYS: str = "1234567890-=??qwertyuiop[]??asdfghjkl;'`?\\zxcvbnm,./"
 priv const F11: u64 = 87
+/// Linux numbers the left, the right and the middle button of a mouse from here.
 priv const LEFT_BUTTON: u64 = 0x110
+priv const BUTTONS: [str; 3] = ["click", "right_click", "middle_click"]
 priv const MOST_OUTPUTS: u64 = 8
 
 priv fn key_name(code: u64) -> str {
@@ -210,7 +212,10 @@ priv fn Pane.heed(mut p: Pane, n: Note, more: u64, mut out: Vec<ichor.gpu.Input>
             p.hold()
         }
         (POINTER, 1) => { p.entered = 0 }
-        (POINTER, 3) => if word(n.args[2]) == LEFT_BUTTON && word(n.args[3]) == 1 { out.push(.Click) }
+        (POINTER, 3) => {
+            let k = word(n.args[2])
+            if k >= LEFT_BUTTON && k < LEFT_BUTTON + BUTTONS.len() { out.push(.Button { name: BUTTONS[k - LEFT_BUTTON].clone(), down: word(n.args[3]) == 1 }) }
+        }
         (POINTER, 4) => if word(n.args[1]) == 0 { out.push(.Scroll { by: -fixed(n.args[2]) }) }
         (RELATIVE, 0) => out.push(.Mouse { x: fixed(n.args[2]), y: fixed(n.args[3]) })
         // The layout of the keys, in a file.

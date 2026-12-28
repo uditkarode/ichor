@@ -6,6 +6,7 @@ import type { ActState } from "./moves.js"
 import type { PersonState, ThingState, World } from "./world.js"
 import { add, ahead, byHeading, clamp, distance, dot, flat, headingTo, RADIANS, scale, sub, unit, wrapped } from "./vec.js"
 import { short } from "./story.js"
+import { facesAim } from "./shots.js"
 
 export type TaskName = "goTo" | "follow" | "flee" | "patrol" | "lookAt" | "lookAround" | "sit" | "stand" | "fall" | "use" | "pickUp" | "putDown" | "handOver" | "throw" | "knock" | "act" | "wait" | "none"
 export interface TaskState {
@@ -274,6 +275,12 @@ function isHeld(w: World, p: PersonState, dt: number): boolean {
     p.seat = null
   }
   return false
+}
+
+/** Turns someone who stands to what they aim at. */
+function faceAim(w: World, p: PersonState, dt: number): void {
+  const to = facesAim(w, p)
+  if (to !== null && p.posture === "stands") turn(p, to, dt)
 }
 
 /** What someone does without getting up first. */
@@ -549,12 +556,14 @@ function work(w: World, p: PersonState, dt: number): void {
     }
     case "wait":
       halt(p, dt)
+      faceAim(w, p, dt)
       if (now >= t.until) finish(w, p)
       return
     case "none": {
       halt(p, dt)
       const giver = w.s.people.find(o => o.task.name === "handOver" && o.task.who === p.name && flat(o.at, p.at) < BETWEEN + 0.3)
       if (giver && !p.act && p.posture === "stands") turn(p, headingTo(p.at, giver.at), dt)
+      else faceAim(w, p, dt)
     }
   }
 }

@@ -78,9 +78,9 @@ priv struct Moment {
 /// Why a command did nothing, what it could have been, and one that works.
 pub struct Refused { pub why: str, pub valid: Vec<str> = [], pub example: str = "" }
 
-const KEYS: [str; 41] = [
+const KEYS: [str; 43] = [
     "w", "a", "s", "d", "e", "q", "shift", "space", "f", "v", "b", "c", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "r", "t", "u", "x", "y", "z"
-    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "tab", "ctrl", "click"
+    "1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "tab", "ctrl", "click", "right_click", "middle_click"
 ]
 const RADIANS: f32 = 0.017453292519943295
 const DOINGS: [(str, ichor.people.Doing); 6] = [("walk", .Walk), ("stand", .Stand), ("talk", .Talk), ("listen", .Listen), ("phone", .Phone), ("drink", .Drink)]
