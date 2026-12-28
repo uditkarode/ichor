@@ -1,5 +1,5 @@
 /** Tests of the controls of runtime/ui.ts and of what moves in runtime/moving.ts. pkg/script/controls_tests.blood runs them. */
-import { lay, paint, press, UNTOUCHED, type Act, type Box, type Held, type Means, type View } from "../runtime/ui.js"
+import { buttons, lay, paint, press, UNTOUCHED, type Act, type Box, type Held, type Means, type View } from "../runtime/ui.js"
 import { fonts } from "../runtime/metrics.js"
 import { Moves } from "../runtime/moving.js"
 
@@ -89,6 +89,21 @@ const all = ((): JSX.Element => (
 }
 
 equal("a part of a picture, and a color for it", paint(lay([one(<image src="icons.png" cut={[64, 0, 32, 32]} tint="#ff000080" style={{ width: 32, height: 32 }} />)], 1920, 1080, means)).includes(9), true)
+
+{
+  const row = (name: string): JSX.Element => <box style={{ flexDirection: "row", justifyContent: "space-between", height: 40 }}><text>{name}</text><slider name={name} value={0} set={() => {}} /></box>
+  const page = [one(<box style={{ width: 800, height: 600, alignItems: "stretch" }}>
+    <box style={{ flexDirection: "row", gap: 20 }}>{["Sound", "Picture"].map(x => <button key={x} name={x} press={() => {}}><text>{x}</text></button>)}</box>
+    {row("Volume")}{row("Music")}
+    <box style={{ flexDirection: "row", margin: [300, 0, 0, 0] }}><button name="Back" press={() => {}}><text>Back</text></button></box>
+  </box>)]
+  let held: Held = UNTOUCHED
+  const names = (["down", "down", "down", "down", "up", "up", "up"] as const).map(go => {
+    held = press(lay(page, 1920, 1080, means, held), { go }).held
+    return buttons(lay(page, 1920, 1080, means, held)).find(b => b.path === held.focus)?.name
+  })
+  equal("down goes to a control at the far end of its row", names, ["Sound", "Volume", "Music", "Back", "Music", "Volume", "Sound"])
+}
 
 // --- What moves
 

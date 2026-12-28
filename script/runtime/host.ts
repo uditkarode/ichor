@@ -116,6 +116,8 @@ export const host = {
   look(look: object): void { ask("look", JSON.stringify(look)) },
   /** The PNG files in assets/, in the order that `paint` counts them in. */
   pictures(): { name: string; width: number; height: number }[] { return JSON.parse(ask("pictures") as string) },
+  /** How wide the letters of the game's own fonts are, as JSON for each language, or an empty text. */
+  letters(): string { return ask("letters") as string },
   /** Where marks are in a picture of this size, which looks along `yaw` and `pitch` from the player's eyes or from behind
    * their shoulder. A mark is given by the numbers that `paint` has for it. */
   sights(width: number, height: number, yaw: number, pitch: number, shoulder: V3 | null, marks: number[][]): Sight[] {

@@ -99,6 +99,8 @@ pub struct Stage {
     pub scripts: str
     /// The pictures of the game for its screens, as JSON.
     pub pictures: str = "[]"
+    /// How wide the letters of the game's own fonts are, as `tools/fonts.py` writes it.
+    pub letters: str = ""
     /// Where saved games go. Nothing is kept without a `user`.
     pub keeps: Folders = Folders { engine: "", game: "" }
 }

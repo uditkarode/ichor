@@ -76,10 +76,11 @@ pub struct Interface {
 /// In the order of the numbers in script/runtime/metrics.ts.
 priv const FONTS: [str; 6] = ["sans", "sans_bold", "serif", "serif_bold", "mono", "mono_bold"]
 
-/// Reads the fonts from their folder. Pictures are numbered in their order here.
-pub fn Interface.new(fonts: str, pictures: [image.Image]) -> Interface needs { std.sys.Fs } fails { BadFont, std.sys.IoError } {
+/// Reads the fonts from their folder, and those in `more`, which are numbered after them. Pictures are numbered in their order here.
+pub fn Interface.new(fonts: str, pictures: [image.Image], more: [str] = []) -> Interface needs { std.sys.Fs } fails { BadFont, std.sys.IoError } {
     let all: Vec<Font> = []
     for name in FONTS { all.push(Font.new(std.sys.Fs.read(std.path.join(fonts, "$name.ttf"))?)?) }
+    for path in more { all.push(Font.new(std.sys.Fs.read(path)?)?) }
     Interface { fonts: move all, pictures: [picture_of(p) for p in pictures], letters: Map.new(), covers: [] }
 }
 

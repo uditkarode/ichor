@@ -8,7 +8,7 @@ import { Refusal, unknown } from "./refusal.js"
 import { picturesThere } from "./saves.js"
 import { settings } from "./settings.js"
 import { buttonNames, buttons, find, inspect, jsx, lay, mark_numbers, marks, paint, press, problems, same, written } from "./ui.js"
-import type { Act, Held, Laid, Means, Sights, Target, View, Box } from "./ui.js"
+import type { Act, Fonts, Held, Laid, Means, Sights, Target, View, Box } from "./ui.js"
 import { clamp } from "./vec.js"
 import type { ScreensState, World } from "./world.js"
 
@@ -39,6 +39,16 @@ const noted = (line: string): JSX.Element => jsx("box", {
   children: jsx("box", { style: { padding: 14, borderRadius: 8, backgroundColor: "#000000cc" } satisfies JSX.Style, children: jsx("text", { style: { fontSize: 24, color: "#ffffff" } satisfies JSX.Style, children: line }) }),
 })
 
+type LargeFont = NonNullable<Fonts["large"]>
+type Sizes = Pick<LargeFont["normal"], "em" | "up" | "down" | "gap" | "widths">
+/** Fonts of the game are numbered after the engine's own, a normal and a bold one for each language. */
+function largeFonts(text: string): Record<string, LargeFont> {
+  const all = JSON.parse(text || "{}") as Record<string, Record<"normal" | "bold", Sizes>>
+  const font = (number: number, sizes: Sizes): LargeFont["normal"] => ({ ...sizes, number, first: {}, second: {}, between: [] })
+  const first = Math.max(...Object.values(fonts).flatMap(f => [f.normal.number, f.bold.number])) + 1
+  return Object.fromEntries(Object.entries(all).map(([language, { normal, bold }], i) => [language, { normal: font(first + i * 2, normal), bold: font(first + i * 2 + 1, bold) }]))
+}
+
 /** The content of a screen that is gone. */
 const NOTHING = jsx("box", { children: null })
 
@@ -61,6 +71,9 @@ export class Screens {
   /** Whether the pictures of saved games are asked for since the pause screen opened. */
   private asked = false
   private readonly layers = new Map<string, number>()
+  /** The game's own fonts for each language whose letters the engine lacks, and the language that shows. */
+  private readonly large: Readonly<Record<string, LargeFont>> = largeFonts(host.letters())
+  private language = ""
   private views: View[] = []
   private laid: Laid | null = null
   private size: [number, number] = [1920, 1080]
@@ -119,8 +132,13 @@ export class Screens {
     // A screen that went may still fade.
     for (const v of views) this.layers.set(v.name, v.layer)
     for (const name of this.moves.screens()) if (!views.some(v => v.name === name)) views.push({ name, layer: this.layers.get(name) ?? 0, root: NOTHING })
-    const { interface_size: size, subtitles } = settings().face
-    if (this.means.size !== size || this.means.subtitles !== subtitles) { this.means = { ...this.means, size, subtitles }; this.stale = true }
+    const { interface_size: size, subtitles, language } = settings().face
+    if (this.means.size !== size || this.means.subtitles !== subtitles || this.language !== language) {
+      this.language = language
+      const large = this.large[language] ?? Object.values(this.large)[0]
+      this.means = { ...this.means, size, subtitles, fonts: large ? { ...fonts, large } : fonts }
+      this.stale = true
+    }
     const held = heldIn(w.s.screens), busy = this.moves.busy
     if (!this.stale && !busy && !this.moving && this.laid && alike(held, this.laid.held) && same(views, this.views)) { w.s.screens.paused = paused; return }
     this.views = views

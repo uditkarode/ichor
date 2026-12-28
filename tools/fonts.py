@@ -189,6 +189,10 @@ def for_game(game):
             continue
         # The marks that go with these letters, and those that a player can type with a keyboard of the language.
         letters = {ord(c) for c in texts.read_text() if ord(c) > 0x7F and ord(c) not in known} | {*range(0x3000, 0x3003), *range(0x3008, 0x3012), 0xFF01, 0xFF08, 0xFF09, 0xFF0C, 0xFF0E, 0xFF1A, 0xFF1B, 0xFF1F}
+        # The words of the pause screen, and the names of the languages.
+        words = (ROOT / "script/runtime/words.ts").read_text()
+        of_menu = words[words.index("const NAMES"):] + (words[words.index("const ja"):words.index("const ALL")] if language == "ja" else "")
+        letters |= {ord(c) for c in of_menu if ord(c) >= 0x2E80}
         if language == "ja":
             letters |= {*range(0x3041, 0x3097), *range(0x30A1, 0x30FD)}
         source = fetch(folder, name, digest)
@@ -202,7 +206,7 @@ def for_game(game):
             h = font["hhea"]
             widths = {c: font["hmtx"][g][0] for c, g in font.getBestCmap().items()}
             sizes[language][weight] = {"em": font["head"].unitsPerEm, "up": h.ascent, "down": -h.descent, "gap": h.lineGap, "widths": widths}
-            missing = letters - set(widths)
+            missing = {ord(c) for c in texts.read_text() if ord(c) in letters} - set(widths)
             print(f"{path}: {path.stat().st_size // 1024} KB, {len(widths)} characters" + (f", and it lacks {' '.join(map(chr, sorted(missing)))}" if missing else ""))
     if sizes:
         (out / "fonts.json").write_text(json.dumps(sizes, separators=(",", ":")))

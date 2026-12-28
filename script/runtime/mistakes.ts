@@ -75,7 +75,7 @@ export function explain(text: string, game: { files: Files; library: Library } |
       continue
     }
     const number = m[4]!
-    const file = m[1]!.replace(/^.*?((?:kinds|places|ui|assets|tests)\/[^/]+|game\.ts|[^/]+)$/, "$1")
+    const file = m[1]!.replace(/^.*?((?:kinds|places|ui|texts|assets|tests)\/[^/]+|game\.ts|[^/]+)$/, "$1")
     const why = m[5]!.replace(/State<NoInfer<(.*?)>>/g, "$1").replace(/import\("ichor"\)\./g, "").replace(/\(\(index: number\) => string \| undefined\) \| /g, "")
     const t: Told = { why, at: `${file}:${m[2]}` }
     if (!counts(number)) { skipped = true; continue }

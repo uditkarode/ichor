@@ -1206,6 +1206,17 @@ function place_of(b: Box, other: Box): Area {
   return a
 }
 
+/** What is as wide as a button for the keys that go up and down: the row that it is alone in, with its label, or itself. */
+function row_of(all: readonly Box[], b: Box): Box {
+  let row = b
+  for (let p = b.parent; p?.parent && !scrolls(p); p = p.parent) {
+    const at = p
+    if (all.some(x => x !== b && is_in(x, at))) break
+    row = p
+  }
+  return row
+}
+
 /** The button that a step from another one leads to. */
 function step(all: readonly Box[], from: Box | undefined, way: "up" | "down" | "left" | "right" | "next" | "before"): Box | undefined {
   if (!from) return way === "up" || way === "before" ? all[all.length - 1] : all[0]
@@ -1214,8 +1225,14 @@ function step(all: readonly Box[], from: Box | undefined, way: "up" | "down" | "
   if (way === "next" || way === "before") return after
   const down = way === "up" || way === "down", sign = back || way === "left" ? -1 : 1
   let best: Box | undefined, least = Infinity
+  const own = down ? row_of(all, from) : from
   for (const b of all) {
-    const a = place_of(from, b), c = place_of(b, from), i = down ? 1 : 0, o = 1 - i
+    const a = [...place_of(from, b)], c = [...place_of(b, from)], i = down ? 1 : 0, o = 1 - i
+    if (down) {
+      const wide = row_of(all, b)
+      a[0] = own.x; a[2] = own.x + own.width
+      c[0] = wide.x; c[2] = wide.x + wide.width
+    }
     const ahead = ((c[i]! + c[i + 2]!) - (a[i]! + a[i + 2]!)) / 2 * sign
     if (b === from || ahead <= 0.5) continue
     const gap = sign > 0 ? c[i]! - a[i + 2]! : a[i]! - c[i + 2]!, aside = Math.max(0, c[o]! - a[o + 2]!, a[o]! - c[o + 2]!)
