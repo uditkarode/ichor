@@ -362,7 +362,7 @@ function hum(w: World, t: ThingState, driver: PersonState | null, how: { speed: 
 /** A driver has the lamps on while it is dark around them, unless the pose of the kind says when. */
 export function lamps(w: World, t: ThingState, driver: PersonState | null, now = false): void {
   if (t.own_light || (!now && (w.s.tick + t.slot) % 20)) return
-  const lux = driver ? host.light(add(t.at, [0, w.map.sizeOf(t.model)[1] + 1.5, 0])) : 1e6
+  const lux = driver ? host.light(add(t.at, [0, w.map.sizeOf(t.model)[1] + 1.5, 0]), w.s.player.heading) : 1e6
   const lit = t.lit ? lux < BRIGHT : lux < DARK
   if (lit === t.lit) return
   t.lit = lit

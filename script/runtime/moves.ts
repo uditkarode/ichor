@@ -33,7 +33,7 @@ const QUICK = { reach: [0.75, 0.28], take: [0.8, 0.3], put: [0.8, 0.3], give: [0
 export const GESTURES: Record<string, number> = {
   wave: 2.6, point: 2.2, hands_up: 4, startle: 1.3, nod: 1.3, shake_head: 1.6, shrug: 2.2, clap: 5, cheer: 4.8, laugh: 5.2, think: 8, yawn: 5.2,
   cough: 2.8, stretch: 5.9, drink: 7.2, dance: 22, phone: 10,
-  shoot_pistol: 0.46, reload_pistol: 2.5, shoot_rifle: 0.5, reload_rifle: 2.71, punch: 1.21, kick: 1.3, swing: 1.62, slash: 1.88, hit: 0.64, pull_up: 3.46,
+  punch: 1.21, kick: 1.3, swing: 1.62, slash: 1.88, hit: 0.64, pull_up: 3.46,
 }
 /** Seconds of a knock at which the knuckles strike. */
 export const KNOCKS = [0.87, 1.13, 1.35]

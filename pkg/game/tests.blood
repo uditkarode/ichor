@@ -79,6 +79,16 @@ test "an endless loop ends with its line" {
     }
 }
 
+test "a test that takes too long ends with the step it got to" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let slow = OPENS.replace("bot.use(\"box\")", "for (let i = 0; i < 1e6; i++) bot.wait(1)")
+        let long = tried([("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("tests/opens.ts", slow.replace("place: \"yard\",", "place: \"yard\", within: 100000, timeout: 0.3,"))])?
+        assert long.contains("the test takes longer than its timeout of 0.3 seconds") && long.contains("\"at\":\"tests/opens.ts:5\"") && long.contains("\"step\":\"wait")
+        let most = tried([("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS.replace("place: \"yard\",", "place: \"yard\", timeout: 500,"))])?
+        assert most.contains("a test can have a timeout of up to 120 seconds, and not 500") && most.contains("tests/opens")
+    }
+}
+
 /// A screen with a button that opens the box, and a test that presses it.
 priv const PANEL: str = "import { screen } from \"ichor\"\nexport default screen({\n  show: ({ world }) => !world.thing(\"box\").open,\n  view: ({ world }) => (\n    <box style={{ width: 300, height: 200, backgroundColor: \"#101418\", padding: 20 }}>\n      <button press={() => { world.thing(\"box\").open = true }}><text style={{ fontSize: 20 }}>Open</text></button>\n    </box>\n  ),\n})\n"
 

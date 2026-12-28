@@ -1,0 +1,110 @@
+/// The head and the hair of a figure as parts of their own, so that a camera in its eyes can leave them out of the picture.
+namespace ichor.scene
+
+/// Bones whose names say that they are above the shoulders. Those that hang on them are, too.
+priv const ABOVE: [str; 2] = ["Head", "Neck"]
+/// Of 255, how much of a vertex has to hang on such bones for it to be one of the head.
+priv const MOSTLY: u32 = 128
+
+/// For each bone whether it is the head, the neck or hangs on the head. Shoulders hang on the neck, but do not count.
+priv fn Skeleton.crown(s: Skeleton) -> Vec<bool> {
+    let out: Vec<bool> = []
+    for i in 0..s.names.len() {
+        let up = s.parents[i]
+        out.push(ABOVE.any(|n| n == s.names[i]) || (up != NO_BONE && s.names[up.to_u64()] != "Neck" && out[up.to_u64()]))
+    }
+    out
+}
+
+/// Splits the parts of a rig, so that each is either of the head or of the body. It comes before `Scene.add_figure`.
+pub fn Scene.part_heads(mut s: Scene, rig: u64) {
+    let crown = s.rigs[rig].skeleton.crown()
+    let count = s.rigs[rig].parts.len()
+    for p in 0..count {
+        let mesh = s.rigs[rig].parts[p].mesh.to_u64()
+        let of = s.materials[s.meshes[mesh].material.to_u64()]
+        if of.flags & (MATERIAL_HAIR | MATERIAL_STRANDS) != 0 || of.strand_texture != NO_TEXTURE {
+            s.rigs[rig].parts[p].crown = true
+            continue
+        }
+        let on_head: Vec<bool> = [weight_on(s.rigs[rig].parts[p].joints[v], s.rigs[rig].parts[p].weights[v], crown) >= MOSTLY for v in 0..s.rigs[rig].parts[p].joints.len()]
+        let first = s.meshes[mesh].first_index.to_u64()
+        let (body, head): (Vec<u32>, Vec<u32>) = ([], [])
+        for t in 0..s.meshes[mesh].triangles.to_u64() {
+            let c: [u32; 3] = [s.indices[first + t * 3], s.indices[first + t * 3 + 1], s.indices[first + t * 3 + 2]]
+            let n: u64 = 0
+            for i in c { if on_head[i.to_u64()] { n += 1 } }
+            for i in c { if n >= 2 { head.push(i) } else { body.push(i) } }
+        }
+        if body.len() == 0 { s.rigs[rig].parts[p].crown = true }
+        if body.len() == 0 || head.len() == 0 { continue }
+        // The larger share keeps the vertices, and the other one gets copies of those that it has.
+        let is_head = head.len() < body.len()
+        let (keeps, leaves) = if is_head { (move body, move head) } else { (move head, move body) }
+        for i in 0..keeps.len() { s.indices[first + i] = keeps[i] }
+        s.meshes[mesh].triangles = (keeps.len() / 3).to_u32()
+        s.rigs[rig].parts[p].crown = !is_head
+        let part = s.copy_part(rig, p, leaves)
+        part.crown = is_head
+        s.rigs[rig].parts.append_move([move part])
+    }
+    // The parts of one detail stay together, since a figure bends all vertices from its first part to its last one.
+    s.rigs[rig].parts.sort_by { a, b => a.detail.cmp(b.detail) }
+}
+
+/// How much of 255 a vertex hangs on some bones.
+priv fn weight_on(joints: u32, weights: u32, bones: [bool]) -> u32 {
+    let out: u32 = 0
+    for k in 0..4u32 {
+        let bone = ((joints >> (k * 8)) & 255).to_u64()
+        if bone < bones.len() && bones[bone] { out += (weights >> (k * 8)) & 255 }
+    }
+    out
+}
+
+/// A part with some triangles of another one, and with vertices of its own.
+priv fn Scene.copy_part(mut s: Scene, rig: u64, p: u64, triangles: [u32]) -> RigPart {
+    let from_ = s.meshes[s.rigs[rig].parts[p].mesh.to_u64()]
+    let first_vertex = s.vertex_count().to_u32()
+    let first_index = s.indices.len().to_u32()
+    let out = RigPart { mesh: s.meshes.len().to_u32(), detail: s.rigs[rig].parts[p].detail, joints: [], weights: [] }
+    let numbers: Vec<u32> = std.Vec.filled(from_.vertices.to_u64(), std.u32.MAX)
+    for i in triangles {
+        let v = i.to_u64()
+        if numbers[v] == std.u32.MAX {
+            numbers[v] = out.joints.len().to_u32()
+            let at = from_.first_vertex.to_u64() + v
+            for k in 0..3 { s.positions.push(s.positions[at * 3 + k]) }
+            for k in 0..ATTRIBUTE_WORDS { s.attributes.push(s.attributes[at * ATTRIBUTE_WORDS + k]) }
+            out.joints.push(s.rigs[rig].parts[p].joints[v])
+            out.weights.push(s.rigs[rig].parts[p].weights[v])
+        }
+        s.indices.push(numbers[v])
+    }
+    s.meshes.push(Mesh { first_vertex, vertices: out.joints.len().to_u32(), first_index, triangles: (triangles.len() / 3).to_u32(), ..from_ })
+    out
+}
+
+test "the head of a figure becomes a part of its own" {
+    let s = Scene.new()
+    let skin = s.add_material("skin", Material {})
+    // Five triangles in a row, of which the last two hang on the head.
+    for i in 0..15 { s.add_vertex(math.Vec3.new(i.to_f32(), 0.0, 0.0), math.Vec3.Y, math.Vec3.X, 1.0, 0.0, 0.0) }
+    for i in 0..15u32 { s.indices.push(i) }
+    s.meshes.push(Mesh { first_vertex: 0, vertices: 15, first_index: 0, triangles: 5, material: skin, bounds: math.Aabb.new(math.Vec3.ZERO, math.Vec3.ONE) })
+    let bones = Skeleton { names: ["Spine2", "Neck", "Head", "MJaw", "L Clavicle"], parents: [NO_BONE, 0, 1, 2, 1], rest: std.Vec.filled(5, Pose {}), inverse_bind: std.Vec.filled(5, math.Transform.IDENTITY) }
+    assert bones.crown() == [false, true, true, true, false]
+    s.rigs.push(Rig { name: "someone", skeleton: bones, parts: [RigPart { mesh: 0, detail: 0, joints: [if i < 9 { 4u32 } else { 3u32 } for i in 0..15], weights: std.Vec.filled(15, 255u32) }] })
+    s.part_heads(0)
+    assert s.rigs[0].parts.len() == 2
+    for p in s.rigs[0].parts {
+        let m = s.meshes[p.mesh.to_u64()]
+        assert m.triangles == (if p.crown { 2 } else { 3 })
+        for k in 0..m.triangles.to_u64() * 3 {
+            let v = s.indices[m.first_index.to_u64() + k].to_u64()
+            // Each corner is where it was, on the bone that it had.
+            let x = f32.from_bits(s.positions[(m.first_vertex.to_u64() + v) * 3])
+            assert (x >= 9.0) == p.crown && p.joints[v] == (if p.crown { 3 } else { 4 })
+        }
+    }
+}

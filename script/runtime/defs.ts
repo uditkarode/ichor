@@ -9,6 +9,7 @@ import type { Recording } from "./recordings.js"
 import type { AnimalBody } from "./animals.js"
 import type { ClipFacts } from "./stances.js"
 import type { Drives } from "./vehicles.js"
+import type { WornPlace } from "./worn.js"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type Data = string | number | boolean | null | Data[] | { [key: string]: Data }
@@ -24,6 +25,7 @@ export interface KindDef {
   most?: number
   aim?: boolean | { muzzle?: V3; grip?: V3; rest?: V3 }
   carry?: boolean | "one_hand" | "two_hands" | "by_handle"
+  worn?: WornPlace | { on: WornPlace; shift?: V3 }
   hint?: (event: any) => string | null
   pose?: (event: any) => Pose
   travel?: (event: any) => Travel
@@ -77,7 +79,7 @@ export interface MaterialDef { of?: string; color?: string; rough?: number; meta
 export interface ScreenDef { show?: (event: any) => boolean; view: (event: any) => any; pauses?: boolean; layer?: number; cutscenes?: boolean }
 /** What a file in texts/ has. `main` is the one that says which texts there are. */
 export interface TextsDef { main: boolean; all: Record<string, string | ((...given: never[]) => string)> }
-export interface TestDef { place: string; within?: number; play(event: any): void; always?: (event: any) => boolean }
+export interface TestDef { place: string; within?: number; timeout?: number; play(event: any): void; always?: (event: any) => boolean }
 
 export type Made =
   | { of: "game"; def: GameDef } | { of: "kind"; def: KindDef } | { of: "character"; def: CharacterDef } | { of: "place"; def: PlaceDef }
@@ -85,7 +87,8 @@ export type Made =
   | { of: "cutscene"; def: CutsceneDef } | { of: "dialogue"; def: DialogueDef }
 
 export const game = (def: GameDef): Made => ({ of: "game", def })
-export const kind = (def: KindDef): Made => ({ of: "kind", def })
+/** What is worn can be taken, too. */
+export const kind = (def: KindDef): Made => ({ of: "kind", def: def.worn && !def.carry ? { ...def, carry: true } : def })
 export const character = (def: CharacterDef): Made => ({ of: "character", def })
 export const place = (def: PlaceDef): Made => ({ of: "place", def })
 export const model = (def: ModelDef): Made => ({ of: "model", def })
@@ -143,6 +146,9 @@ const FOLDERS: Record<string, { is: readonly Made["of"][]; example: string }> = 
   texts: { is: ["texts"], example: 'export default texts({ begin: "Begin" })' },
 }
 
+/** Seconds that a test can have the computer for at most. */
+const LONGEST_TIMEOUT = 120
+
 /** Sorts the default exports of all files. `made` has them by path, without the ending. */
 export function sorted(made: Record<string, unknown>): { files: Files; problems: Refusal[] } {
   const files: Files = { game: { title: "", first: "" }, kinds: new Map(), plain: new Set(), characters: new Map(), places: new Map(), models: new Map(), materials: new Map(), screens: new Map(), shows: new Set(), tests: new Map(), clips: new Map(), texts: new Map(), sounds: new Map(), recordings: new Map(), cutscenes: new Map(), dialogues: new Map() }
@@ -169,7 +175,11 @@ export function sorted(made: Record<string, unknown>): { files: Files; problems:
     else if (m!.of === "model") files.models.set(name, m!.def)
     else if (m!.of === "material") files.materials.set(name, m!.def)
     else if (m!.of === "screen") files.screens.set(name, m!.def)
-    else if (m!.of === "test") files.tests.set(name, m!.def)
+    else if (m!.of === "test") {
+      files.tests.set(name, m!.def)
+      const { timeout = 1 } = m!.def
+      if (!(timeout > 0 && timeout <= LONGEST_TIMEOUT)) problems.push(new Refusal(`a test can have a timeout of up to ${LONGEST_TIMEOUT} seconds, and not ${timeout}`, { at: path, example: "timeout: 60" }))
+    }
     else if (m!.of === "cutscene") files.cutscenes.set(name, m!.def)
     else if (m!.of === "dialogue") files.dialogues.set(name, m!.def)
     else if (m!.of === "texts") files.texts.set(name, m!.def)

@@ -1,6 +1,7 @@
 /** The level of a place, as main.ts and the world use it. The parts behind it are pure functions of what they are given. */
 import { scenes } from "../bases/all.js"
-import { areaOf, base, baseNames, isIn, names } from "./areas.js"
+import { areaOf, base, baseNames, isIn, names, standingIn } from "./areas.js"
+import { removable } from "./scenery.js"
 import type { Facing, PlaceFacts, WhereFacts } from "./areas.js"
 import type { Files } from "./defs.js"
 import { fill, settle } from "./fill.js"
@@ -16,6 +17,8 @@ import { questions } from "./questions.js"
 import type { Questions } from "./questions.js"
 import { Refusal } from "./refusal.js"
 import { outward, turned } from "./flat.js"
+import { solidsOf } from "./solids.js"
+import type { Solid } from "./solids.js"
 import { entry } from "./trace.js"
 
 export type { Placed, Plan, PlanDef, Questions }
@@ -39,13 +42,31 @@ export interface Laid {
 
 const PERSON: KindFacts = { person: true, model: "", body: "still", use: false }
 
+const known = new WeakMap<object, readonly Solid[]>()
+/** The solid parts of a model, worked out once for as long as its file stays as it is. */
+function partsFor(def: { readonly size: V3; readonly parts?: object[] }): readonly Solid[] {
+  const had = known.get(def)
+  if (had) return had
+  const made = solidsOf(def.parts ?? [], def.size)
+  known.set(def, made)
+  return made
+}
+
+/** Whether the pose of a thing says that it does not show at first. A pose that needs more than its own state counts as shown. */
+function hides(files: Files, name: string, kind: string, state: object): boolean {
+  const k = files.kinds.get(kind)
+  if (!k?.pose) return false
+  try { return k.pose({ self: { ...k.state, ...state, name, kind }, world: { state: { ...files.game.state }, time: 0, stage: "play" } }).shown === false } catch { return false }
+}
+
 /** What a level has to know about the kinds of a game. */
 export function kindFacts(files: Files, sizes: Record<string, V3>): Record<string, KindFacts> {
   const out: Record<string, KindFacts> = {}
   for (const [name, k] of files.kinds) {
     const model = typeof k.model === "string" ? k.model : `box of ${name}`, own = files.models.get(model)
     const size = typeof k.model === "string" ? own?.size ?? sizes[model] : k.model.box
-    out[name] = { person: false, model, body: k.body === "flying" ? "thin" : k.body ?? "still", use: !!k.carry || k.on?.["use"] !== undefined, ...(size ? { size } : {}), ...(own?.top === undefined ? {} : { top: own.top }), ...(own?.hinge && own.hinge !== "middle" ? { hinge: own.hinge } : {}) }
+    const parts = own?.parts && partsFor(own)
+    out[name] = { person: false, ...(parts ? { parts } : {}), model, body: k.body === "flying" ? "thin" : k.body ?? "still", use: !!k.carry || k.on?.["use"] !== undefined, ...(size ? { size } : {}), ...(own?.top === undefined ? {} : { top: own.top }), ...(own?.hinge && own.hinge !== "middle" ? { hinge: own.hinge } : {}) }
   }
   for (const [name, c] of files.characters) out[name] = { person: true, model: c.figure, body: "still", use: false }
   return out
@@ -77,7 +98,7 @@ export function levelOf(files: Files, name: string): Laid {
     if (!moved && Math.abs(Math.sin((heading - p.heading) / 2)) < 0.02) return p
     const c = Math.cos(heading - p.heading), s = Math.sin(heading - p.heading), dx = p.block.at[0] - p.at[0], dz = p.block.at[2] - p.at[2]
     const middle: V3 = [at[0] + dx * c - dz * s, at[1] + p.block.at[1] - p.at[1], at[2] + dx * s + dz * c]
-    return { ...p, at, heading, turn: turned(heading), block: { ...p.block, at: middle, turn: heading }, area: areaOf(layout, [at[0], at[1] + 0.1, at[2]]), on: moved ? null : p.on, top: p.top + at[1] - p.at[1], walled: p.walled && !moved, front: null, swing: null }
+    return { ...p, at, heading, turn: turned(heading), block: { ...p.block, at: middle, turn: heading }, area: areaOf(layout, [at[0], at[1] + 0.1, at[2]]), on: moved ? null : p.on, ...(moved && p.faces ? { faces: false } : {}), top: p.top + at[1] - p.at[1], walled: p.walled && !moved, front: null, swing: null }
   }
   const spots = (): Record<string, V3> => { const player = someone("player"); return player ? { ...filled.spots, player } : filled.spots }
   const ask = questions(layout, { things: now, spots, kinds: () => kinds, number }, onLand)
@@ -122,7 +143,7 @@ export function levelOf(files: Files, name: string): Laid {
     fill(library, problems) {
       sizes = library
       kinds = kindFacts(files, library)
-      filled = placed = fill(place, layout, kinds, onLand)
+      filled = placed = fill(place, layout, kinds, onLand, new Set(Object.entries(place.things).filter(([n, p]) => hides(files, n, p.put, (p.where as { state?: object }).state ?? {})).map(([n]) => n)))
       this.start = filled.start
       problems.push(...[...layout.refused, ...filled.refused].map(r => new Refusal(r.why, { ...r.more, at: entry(`places/${name}.js`, r.more.at ?? "") })))
       return new Map(Object.entries(filled.things))
@@ -134,13 +155,19 @@ export function levelOf(files: Files, name: string): Laid {
   }
 }
 
+/** The spots of a place that someone can come to. */
+export function spotsOf(files: Files, place: string): string[] {
+  const { areas } = names(files.places.get(place)! as unknown as PlaceFacts, scenes)
+  return Object.entries(areas).flatMap(([area, spots]) => [area, ...spots.map(s => `${area}.${s}`)])
+}
 /** The names that out/names.d.ts needs: areas of all places and their scenes with their spots, surfaces and scenes. */
-export function knownPlaces(files: Files): { areas: Record<string, string[]>; surfaces: string[]; bases: string[] } {
-  const areas: Record<string, string[]> = {}, surfaces = new Set<string>()
+export function knownPlaces(files: Files): { areas: Record<string, string[]>; surfaces: string[]; scenery: string[]; bases: string[] } {
+  const areas: Record<string, string[]> = {}, surfaces = new Set<string>(), scenery = new Set<string>()
   for (const p of files.places.values()) {
     const n = names(p as unknown as PlaceFacts, scenes)
     for (const a in n.areas) areas[a] = [...new Set([...areas[a] ?? [], ...n.areas[a]!])]
     for (const s of n.surfaces) surfaces.add(s)
+    if (p.base !== undefined) for (const s of removable(standingIn(p.base, scenes))) scenery.add(s)
   }
-  return { areas, surfaces: [...surfaces], bases: [...baseNames(scenes)] }
+  return { areas, surfaces: [...surfaces], scenery: [...scenery], bases: [...baseNames(scenes)] }
 }

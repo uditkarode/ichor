@@ -1,4 +1,5 @@
 import type { Scene } from "../runtime/areas.js"
+import { things } from "./honore_things.js"
 
 /**
  * The café Le Merle Bavard in the Rue Saint-Honoré, with its terrace and a piece of the street. The numbers come from the
@@ -91,6 +92,7 @@ export const honore = {
     "square_west.tables": { area: "square_west", height: 0.73, tops: [[-41.47, 12.96], [-40.57, 11.36], [-45.47, -13.04], [-44.47, -11.44]], size: [0.4, 0.4], facing: 180 },
     "terrace.front_table": { area: "terrace", height: 0.73, tops: [[-0.74, -2.8]], size: [0.46, 0.46], facing: 270 },
   },
+  things,
   solid: {
     "the house south of the café": { frame: "next_door", from: [-0.4, -8], to: [9.1, 0] },
     "the shop north of the café": { from: [-0.6, -19.2], to: [2.9, -12.2] },

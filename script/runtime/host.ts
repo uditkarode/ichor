@@ -15,8 +15,8 @@ const ask: Ask = (what, text, ...more) => {
   for (const n of more) if (typeof n === "number" && !Number.isFinite(n)) throw new Refusal(`a place, a speed or an angle is ${n} here (in the question "${what}"): something in the calculation before it is missing`)
   return engine(what, text, ...more)
 }
-/** Tells the engine that a call that goes on for long is not stuck. */
-export const breathe = (globalThis as unknown as { breathe: () => void }).breathe
+/** Tells the engine that a call that goes on for long is not stuck. Returns the seconds that the processor worked so far. */
+export const breathe = (globalThis as unknown as { breathe: () => number }).breathe
 
 const numbers = (what: string, text = "", ...n: number[]): number[] => ask(what, text, ...n) as number[]
 
@@ -72,7 +72,7 @@ export const host = {
   /** What is in the way of a box: the numbers of things, and -1 for the scenery. */
   overlaps(b: Block, past = -1): number[] { return numbers("overlaps", "", ...b.at, ...b.half, b.turn, past) },
   /** Lux at a point, from the sky and all lamps that reach it. */
-  light(at: V3): number { return numbers("light", "", ...at)[0]! },
+  light(at: V3, heading: number): number { return numbers("light", "", ...at, heading)[0]! },
 
   // --- Things. They are numbered in the order that the place has them in.
 

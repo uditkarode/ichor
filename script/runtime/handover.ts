@@ -25,7 +25,14 @@ export interface Base {
   clear: number[]
   /** The spots of all areas, three numbers for each. The walkable ground is found from these too, so that people can walk where no way leads from the start. */
   spots: number[]
+  /** What the scene loses, and the roofs of rooms. */
+  gone: GoneMade[]
+  roofs: RoofMade[]
 }
+/** A thing of the scene that the place takes away: its object in the file, and the block that it is in. */
+export interface GoneMade { of: string; block: Block }
+/** `at` is the middle of the top of the walls, `half` half of their size along the ridge and across it, and `high` how far the roof rises. */
+export interface RoofMade { at: V3; half: [number, number]; turn: number; high: number; eaves: number; hip: boolean; material: string; gable: string }
 
 /** The land of a place, as pkg/scene/land.blood reads it. */
 export interface LandMade {
@@ -61,7 +68,7 @@ export interface MaterialMade {
 /** Those with `spare` are not in the world until a rule spawns them, and come after all others. */
 export interface Filling {
   models: ModelMade[]
-  things: { name: string; kind: string; model: string; spare?: boolean; body: "still" | "loose" | "thin" | "flying"; weight: number | null; /** How it is held, when its kind says that. */ grip: "one_hand" | "two_hands" | "by_handle" | null; at: V3; turn: Q4; shown: boolean; /** The models that a pose can show it with, its own first. */ forms: string[]; /** For what drives: see `Drives` in pkg/game/machines.blood. */ drives?: object }[]
+  things: { name: string; kind: string; model: string; spare?: boolean; body: "still" | "loose" | "thin" | "flying"; weight: number | null; /** How it is held, when its kind says that. */ grip: "one_hand" | "two_hands" | "by_handle" | null; worn: { on: string; shift: V3 } | null; at: V3; turn: Q4; shown: boolean; /** The models that a pose can show it with, its own first. */ forms: string[]; /** For what drives: see `Drives` in pkg/game/machines.blood. */ drives?: object }[]
   people: { name: string; kind: string; figure: string; at: V3; heading: number; spare?: boolean }[]
   /** The figure of the player, or nothing for a player whose body is not shown. */
   player: string | null

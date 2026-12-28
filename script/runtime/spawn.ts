@@ -5,12 +5,12 @@
  * are made too, which nobody meets or draws until `spawn` gives them out. `remove` hands them back. The numbers of the spare
  * ones come after those of what the place itself has.
  */
-import type { Data, Files, KindDef } from "./defs.js"
+import type { Data, Files, KindDef, Put } from "./defs.js"
 import { host } from "./host.js"
 import type { Q4, V3 } from "./host.js"
 import { cloned } from "./kernels.js"
 import { resting } from "./people.js"
-import { Refusal, unknown } from "./refusal.js"
+import { badName, Refusal, unknown } from "./refusal.js"
 import { add, byHeading, flat, headingOf, headingTo, RADIANS, times, turned, unit } from "./vec.js"
 import { freshPose } from "./world.js"
 import type { PersonState, ThingState, World } from "./world.js"
@@ -79,10 +79,15 @@ export function spawnedBy(files: Files, paths: readonly string[], place?: string
   for (const text of texts) {
     for (const [kind, names] of spawnedIn(text, isKind, others)) out.set(kind, new Set([...out.get(kind) ?? [], ...names]))
   }
+  // What characters have with them from the first moment on.
+  for (const [name, def] of files.places) if (place === undefined || name === place) for (const p of Object.values(def.things)) for (const item of itemsOf(p)) if (!out.has(item)) out.set(item, new Set())
   // Something that is aimed gives light when it shoots.
   if ([...files.kinds.values()].some(k => k.aim)) out.set(FLASH, new Set())
   return out
 }
+
+/** The kinds of the things that a character of a place comes with. The files are read here before anything is checked, so `put` can be missing. */
+export const itemsOf = (p: Partial<Put>): readonly string[] => (p.where?.["items"] as readonly string[] | undefined) ?? []
 
 /** The light at the muzzle of what shoots, which is a model of the library. */
 export const FLASH = "muzzle_flash"
@@ -110,7 +115,9 @@ function free(w: World, kind: string, list: readonly number[], used: (slot: numb
 
 function nameFor(w: World, kind: string, wanted: string | undefined): string {
   if (wanted !== undefined) {
-    if (wanted === "player" || w.thing(wanted) || w.person(wanted)) throw new Refusal(`there is something named "${wanted}" already`, { example: `leave the name out, and it is called ${kind}_1, ${kind}_2 and so on` })
+    const bad = badName(wanted)
+    if (bad) throw bad
+    if (w.thing(wanted) || w.person(wanted)) throw new Refusal(`there is something named "${wanted}" already`, { example: `leave the name out, and it is called ${kind}_1, ${kind}_2 and so on` })
     return wanted
   }
   let n = w.s.named[kind] ?? 0
@@ -228,9 +235,12 @@ function newPerson(w: World, kind: string, slot: number, name: string, at: V3, h
   }
   if (p.route.spots.length) p.task = { ...resting(w.s.time), name: "patrol", step: 0 }
   w.enter(p)
-  // What they come with is something new too, and the last one is in their hand.
-  for (const item of where.items ?? []) w.take(p, w.stateOf(spawn(w, item, { at: p.at })) as ThingState, false)
+  bring(w, p, where.items ?? [])
   return p
+}
+/** Gives someone what they come with, which is something new too. The last one is in their hand. */
+export function bring(w: World, p: PersonState, items: readonly string[]): void {
+  for (const item of items) w.take(p, w.stateOf(spawn(w, item, { at: p.at })) as ThingState, false)
 }
 
 // --- Taking them away
