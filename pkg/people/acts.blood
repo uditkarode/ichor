@@ -175,7 +175,8 @@ fn Actor.lean_for(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, shift
             let f = frames(k.skeleton, poses)
             let hips = f.at[k.body.root].add(shift)
             let shoulder = f.at[k.body.arms[hand][0]].add(shift)
-            let far = arm_length(k, hand) + 0.05
+            // The wrist does not go to the place itself, but as far before it as the hand is long.
+            let far = arm_length(k, hand) + (if x.deed == .Reach { 0.13 } else { 0.07 })
             // The least angle at which the hand gets there, or else the one that brings it nearest.
             let (last, least) = (shoulder.distance(to) - far, 0.0f32)
             if last > 0.0 { for n in 1..=20u64 {

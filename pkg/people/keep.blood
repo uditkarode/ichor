@@ -155,6 +155,8 @@ pub fn Actor.keep(mut a: Actor, mut t: ichor.scene.Tape, c: Cast) {
     t.poses(mut a.lying)
     t.real(mut a.up)
     t.real(mut a.shut)
+    t.poses(mut a.rising)
+    for i in 0..4 { t.maybe_vector(mut a.joints[i]) }
     t.real(mut a.pace)
     t.real(mut a.phase)
     t.real(mut a.going)

@@ -46,15 +46,36 @@ fn Session.beside(s: Session, w: Words) -> Option<Beside> fails { Refused } {
     .Some(Beside { who, way: s.people.all[who].now.heading + turn, far: std.f32.clamp(w.number("far", 3.0)?, 0.3, 50.0), above: from_ == "above" })
 }
 
+/// The ground below someone. Someone who lies is as high as their hips.
+priv fn Session.below(s: Session, who: u64) -> math.Vec3 {
+    let feet = s.people.all[who].now.at
+    math.Vec3.new(feet.x, s.motion.floor(feet.add(math.Vec3.new(0.0, 0.3, 0.0))) ?? feet.y, feet.z)
+}
+
+priv fn Beside.out(b: Beside) -> math.Vec3 { if b.above { math.Vec3.new(0.0, 1.0, 0.001).normalize_or_zero() } else { way_of(b.way) } }
+
+/// How much of the way from someone to that camera is free, from 0 to 1.
+priv fn Session.free_way(s: Session, b: Beside) -> f32 {
+    let head = s.below(b.who).add(math.Vec3.new(0.0, HAS_ROOM, 0.0))
+    s.motion.clear(head, head.add(b.out().scale(b.far)), 0.1)
+}
+
+/// The camera with room to look: where a wall is close behind it, it goes around to the next side that is free.
+fn Session.with_room(s: Session, b: Beside) -> Beside {
+    if b.above || s.free_way(b) > 0.4 { return b }
+    for k in 1..=6u64 { for side in [1.0f32, -1.0] {
+        let c = b
+        c.way += side * k.to_f32() * 30.0 * RADIANS
+        if s.free_way(c) > 0.8 { return c }
+    } }
+    b
+}
+
 /// Where that camera is now. It comes nearer where a wall is in the way.
 fn Session.camera_beside(s: Session, b: Beside) -> ichor.render.Camera {
-    // Someone who lies is as high as their hips.
-    let feet = s.people.all[b.who].now.at
-    feet.y = s.motion.floor(feet.add(math.Vec3.new(0.0, 0.3, 0.0))) ?? feet.y
-    let to = feet.add(math.Vec3.new(0.0, MIDDLE, 0.0))
-    let out = if b.above { math.Vec3.new(0.0, 1.0, 0.001).normalize_or_zero() } else { way_of(b.way) }
-    let head = feet.add(math.Vec3.new(0.0, HAS_ROOM, 0.0))
-    let far = std.f32.max(s.motion.clear(head, head.add(out.scale(b.far)), 0.1) * b.far, 0.3)
+    let to = s.below(b.who).add(math.Vec3.new(0.0, MIDDLE, 0.0))
+    let out = b.out()
+    let far = std.f32.max(s.free_way(b) * b.far, 0.3)
     let eye = to.add(out.scale(far)).add(math.Vec3.new(0.0, if b.above { 0.0 } else { LOOKS_FROM - MIDDLE }, 0.0))
     ichor.render.Camera { eye, forward: to.sub(eye).normalize_or_zero(), fov_y: TAKES_IN, roll: 0.0 }
 }

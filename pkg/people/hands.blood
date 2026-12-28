@@ -177,7 +177,7 @@ fn put_hand(k: Kind, mut poses: Vec<ichor.scene.Pose>, hand: u64, h: Hold) {
     let f = frames(k.skeleton, poses)
     let arm = Limb { upper: b.arms[hand][0], lower: b.arms[hand][1], end: b.arms[hand][2] }
     let before = arm.turns(poses)
-    arm.bend(k, k.still, f, mut poses, k.elbows[hand], Aim { to: h.at, turn: h.turn, side: h.elbow, much: h.sure })
+    let _ = arm.bend(k, k.still, f, mut poses, k.elbows[hand], Aim { to: h.at, turn: h.turn, side: h.elbow, much: h.sure })
     // How far the hand is turned around the forearm, beside how it is at rest.
     let q = poses[arm.end].turn.mul(k.skeleton.rest[arm.end].turn.conjugate())
     let roll = math.Quat.from_rotation_x(wrapped(2.0 * std.f32.atan2(q.x, q.w)) * 0.55)

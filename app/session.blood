@@ -273,7 +273,11 @@ pub fn Session.head(s: Session) -> ichor.sound.Head { ichor.sound.Head { at: s.r
 pub fn Session.advance(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.come_to(seconds)?
     let own = s.r.camera
-    if s.eyes_on is .Some(b) { s.r.camera = s.camera_beside(b) }
+    if s.eyes_on is .Some(b) {
+        let c = s.with_room(b)
+        s.eyes_on = .Some(c)
+        s.r.camera = s.camera_beside(c)
+    }
     defer s.r.camera = own
     s.gpu_ms = s.r.draw(seconds)?
     s.stale = false
@@ -415,6 +419,7 @@ fn Session.live(mut s: Session, seconds: f32) needs { ichor.script.Js, std.sys.F
     s.people.step(mut s.motion, if s.player.on { s.player.eyes() } else { s.r.camera.eye }, seconds)?
     s.people_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     s.people.settle(mut s.r.world)
+    if plays { s.show_held(seconds)? }
     if s.hearing.on {
         for a in s.people.all {
             if !a.shown || a.now.at.distance(s.r.camera.eye) > STEPS_HEARD { continue }

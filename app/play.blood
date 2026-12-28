@@ -246,7 +246,10 @@ fn Session.play_on(mut s: Session, seconds: f32) needs { ichor.script.Js, std.sy
 
 /// Shows what the rules told since the last picture.
 priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.MotionError } {
-    for p in s.motion.places()? { s.r.world.place(p.mover, p.to_world, p.shown) }
+    // What people have in their hands is placed after they moved.
+    let in_hands: Vec<u64> = []
+    for g in s.plays[0].grasps { for m in s.motion.movers_of(g.thing) { in_hands.push(m.0) } }
+    for p in s.motion.places()? { if p.shown || !in_hands.contains(p.mover) { s.r.world.place(p.mover, p.to_world, p.shown) } }
     let news = std.mem.replace(mut s.plays[0].stage.news, ichor.game.News {})
     s.plays[0].act = s.act_of(news.acts, 1)
     s.plays[0].load = s.load_of(1)
@@ -272,7 +275,6 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
         s.player.face(s.yaw * RADIANS, seconds)
         s.look_out(seconds)
     }
-    s.show_held(seconds)?
 }
 
 /// Meters a second that someone gets who falls.
@@ -316,7 +318,7 @@ priv fn Session.before_eyes(s: Session, size: math.Vec3) -> ichor.scene.Place {
 }
 
 /// Shows what people have in their hands. Of several things it is the last one.
-priv fn Session.show_held(mut s: Session, seconds: f32) fails { ichor.motion.MotionError } {
+fn Session.show_held(mut s: Session, seconds: f32) fails { ichor.motion.MotionError } {
     let held = s.plays[0].stage.held.clone()
     let before = std.mem.replace(mut s.plays[0].grasps, [])
     for k in 0..held.len() {
@@ -453,6 +455,8 @@ fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
     let tick: u64 = 0
     for k in 0..ends.len() {
         while tick < ends[k] {
+            // The side of someone is the one that they have at the first picture.
+            if tick + LEAD <= ends[0] { s.eyes_on = s.beside(w)? }
             if ends[k] - tick <= LEAD { s.advance(1.0 / 60.0)? } else { s.live(1.0 / 60.0)? }
             tick += 1
             if s.eyes_on is .Some(_) && tick > ends[0] { measure.look(s.people, tick.to_f64() / 60.0) }

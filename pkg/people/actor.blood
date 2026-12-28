@@ -60,6 +60,9 @@ pub struct Actor {
     lying: Vec<ichor.scene.Pose> = []
     up: f32 = 1.0e6
     shut: f32 = 0.0
+    /// Their pose meanwhile without its steps on hands and feet, and where their knees and elbows point.
+    rising: Vec<ichor.scene.Pose> = []
+    joints: [Option<math.Vec3>; 4] = [.None, .None, .None, .None]
     /// Steps: how fast, and which part of two steps is done.
     priv pace: f32 = 0.0
     priv phase: f32
@@ -330,7 +333,7 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
     a.hold(c, mut poses, dt)
     a.use_hands(c, mut poses, dt)
     if a.gets_up() {
-        a.come_up(k, mut poses)
+        a.come_up(k, mut poses, dt)
         a.up += dt
     }
     a.shut *= 1.0 - part(3.0, dt)

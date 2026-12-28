@@ -48,8 +48,8 @@ const BETWEEN = 0.95
 const APART = 0.65
 /** Meters a second of the last small steps to a place. */
 const SMALL_STEPS = 0.7
-/** From the feet of someone who stands to their hips when they lie, for a fall without a push. */
-const FALLS = 0.5
+/** From where someone stands to where they stand after a fall without a push. */
+const FALLS = 0.2
 
 /** Turns someone towards a heading. Returns how much is left. */
 function turn(p: PersonState, to: number, dt: number): number {
@@ -69,7 +69,12 @@ function halt(p: PersonState, dt: number): void {
   p.side *= left
 }
 
-/** Small steps to a place near by, in any direction. Returns how far it is, or 0 when they can't get nearer. */
+/** Whether someone who stands still has room there. They can be nearer to things than those who walk. */
+function fits(p: PersonState, to: V3): boolean {
+  return !host.overlaps({ at: [to[0], p.at[1] + 0.95, to[2]], half: [0.17, 0.9, 0.17], turn: p.heading }).length
+}
+
+/** Small steps to a place near by, in any direction. Returns how far it is. */
 function glide(p: PersonState, to: V3, dt: number): number {
   const d = flat(p.at, to)
   const right = p.heading + Math.PI / 2
@@ -101,16 +106,22 @@ function walk(w: World, p: PersonState, to: V3, near: number, dt: number): "ther
   let left = 0
   let from = p.at
   for (const c of t.way) { left += flat(from, c); from = c }
-  // Others are walked around on the side where they are not.
+  // Others, and what lies on the floor, are walked around on the side where they are not.
   let way = headingTo(p.at, next)
   let slow = 1
-  for (const o of [w.s.player, ...w.s.people]) {
-    if (o === p || o.name === t.who) continue
-    const d = flat(p.at, o.at)
-    const off = wrapped(headingTo(p.at, o.at) - way)
-    if (d > 1.4 || Math.abs(off) > 1.2) continue
-    way -= (off >= 0 ? 1 : -1) * 0.9 * (1 - d / 1.4)
-    if (d < APART) slow = 0.35
+  const pass = (at: V3, wide: number): number => {
+    const d = flat(p.at, at) - wide
+    const off = wrapped(headingTo(p.at, at) - way)
+    if (d > 1.4 || Math.abs(off) > 1.2) return 9
+    way -= (off >= 0 ? 1 : -1) * 0.9 * (1 - Math.max(d, 0) / 1.4)
+    return d
+  }
+  for (const o of [w.s.player, ...w.s.people]) if (o !== p && o.name !== t.who && pass(o.at, 0) < APART) slow = 0.35
+  for (const o of w.s.things) {
+    if (o.holder || o.gone || o.name === t.who || w.kindOf(o).body !== "loose" || flat(p.at, o.at) > 2.5) continue
+    const [wide, tall, deep] = w.map.sizeOf(o.model)
+    const half = Math.hypot(wide, deep) / 2
+    if (tall > 0.12 && Math.abs(o.at[1] - p.at[1]) < 0.5 && flat(o.at, next) > half + 0.3) pass(o.at, half)
   }
   p.side = 0
   const off = turn(p, way, dt)
@@ -148,15 +159,36 @@ function giveUp(w: World, p: PersonState): void {
   w.tell(p, "stuck", { task: name })
 }
 
-/** Open ground beside a point, the nearest to where someone is that they can get to. */
-function beside(p: PersonState, at: V3): V3 | null {
+/** Whether a hand gets from someone at `at` to `hand` past other things than the one it is about. */
+const isFree = (w: World, about: string | null, at: V3, hand: V3): boolean =>
+  (host.ray(add(at, [0, 1.1, 0]), [hand[0], at[1] + 1.1, hand[2]], about ? w.numberOf(about) : -1)?.share ?? 1) > 0.7
+
+/** Open ground beside a point, the nearest to where someone is that they can get to and that their hand gets there from. */
+function beside(w: World, p: PersonState, at: V3): V3 | null {
   const all: V3[] = []
   for (const far of [0.45, 0.65, 0.85, 1.05]) for (let k = 0; k < 12; k++) {
     const to = add(at, scale(ahead((k / 6) * Math.PI), far))
     const ground = host.open(to[0], to[2])
     if (ground !== null && Math.abs(ground - p.at[1]) < 1) all.push([to[0], ground, to[2]])
   }
-  return all.sort((a, b) => flat(p.at, a) - flat(p.at, b)).find(to => host.way(p.at, to) !== null) ?? null
+  return all.sort((a, b) => flat(p.at, a) - flat(p.at, b)).find(to => isFree(w, p.task.who, to, at) && host.way(p.at, to) !== null) ?? null
+}
+
+/** The place a few steps from someone where they stand best to reach `hand`: about `far` from it. Null when they stay. */
+function standing(w: World, p: PersonState, hand: V3, far: number): V3 | null {
+  const d = flat(p.at, hand)
+  // Someone who is a little nearer or farther than they would be stays.
+  if (d < far + 0.06 && d > far - 0.16) return null
+  const from = headingTo(hand, p.at)
+  let best: V3 | null = null
+  let least = Math.max(d - far, 0) * 3
+  for (const more of [0, 0.08, 0.16, 0.24]) for (let k = -6; k <= 6; k++) {
+    const flatly = add(hand, scale(ahead(from + k * 15 * RADIANS), far + more))
+    const to: V3 = [flatly[0], p.at[1], flatly[2]]
+    const cost = more * 3 + flat(p.at, to) * 0.5
+    if (cost < least && fits(p, to) && isFree(w, p.task.who, to, hand)) { best = to; least = cost }
+  }
+  return best
 }
 
 /** Goes to where a hand gets to `hand` from, and faces it. `from` is where the way there ends, and `far` how far from the
@@ -165,24 +197,17 @@ function comeNear(w: World, p: PersonState, hand: V3, far: number, from: () => V
   const t = p.task
   const now = w.s.time
   if (t.step === 0) {
-    const d = flat(p.at, hand)
-    const chest = add(p.at, [0, 1.1, 0])
-    const near = d < Math.max(ARM, far + 0.15) && (host.ray(chest, [hand[0], chest[1], hand[2]], t.who ? w.numberOf(t.who) : -1)?.share ?? 1) > 0.7
-    if (!near) {
+    if (flat(p.at, hand) > Math.max(ARM, far + 0.15) || !isFree(w, t.who, p.at, hand)) {
       if (!t.to && !(t.to = from())) return "stuck"
       const how = walk(w, p, t.to, 0.15, dt)
       if (how !== "there") return how
     }
     t.step = 1
-    t.until = now + 1.6
+    t.until = now + 2
+    t.to = standing(w, p, hand, far)
   }
   const left = turn(p, headingTo(p.at, hand), dt)
-  const back = unit([p.at[0] - hand[0], 0, p.at[2] - hand[2]])
-  const d = flat(p.at, hand)
-  const to = add(p.at, scale(back, far - d))
-  // Someone who is a little nearer or farther than they would be stays.
-  const steps = d > far + 0.06 || d < far - 0.16
-  if (steps && now < t.until && host.open(to[0], to[2]) !== null) { glide(p, to, dt); return "on" }
+  if (t.to && now < t.until && glide(p, t.to, dt) > 0.03) return "on"
   halt(p, dt)
   return left < 0.05 && Math.hypot(p.speed, p.side) < 0.05 ? "there" : "on"
 }
@@ -198,7 +223,7 @@ function isHeld(w: World, p: PersonState, dt: number): boolean {
     if (!WHOLE.has(a.name)) return false
     p.speed = p.side = p.spin = 0
     if (a.name === "fall" && a.to) {
-      // Where the hips will lie.
+      // Where they will get up.
       const to = add(p.at, scale(sub(a.to, p.at), 1 - Math.exp(-4 * dt)))
       const ground = host.open(to[0], to[2])
       if (ground !== null) p.at = [to[0], ground, to[2]]
@@ -317,7 +342,7 @@ function work(w: World, p: PersonState, dt: number): void {
       const heading = w.headingOfThing(chair)
       const front = add([chair.at[0], p.at[1], chair.at[2]], scale(ahead(heading), CHAIR_FRONT))
       if (t.step === 0) {
-        if (!t.to && !(t.to = w.map.before(t.who!, p.at) ?? beside(p, chair.at))) return giveUp(w, p)
+        if (!t.to && !(t.to = w.map.before(t.who!, p.at) ?? beside(w, p, chair.at))) return giveUp(w, p)
         const how = flat(p.at, front) < 0.35 ? "there" : walk(w, p, t.to, 0.12, dt)
         if (how === "stuck") return giveUp(w, p)
         if (how === "on") return
@@ -359,7 +384,7 @@ function work(w: World, p: PersonState, dt: number): void {
         const takes = t.name === "pickUp" || (thing !== null && !!w.kindOf(thing).carry)
         const hand = !thing ? add(x.at, [0, 1.15, 0]) : takes ? middleOf(w, thing) : handle(w, p, thing, 1.15)
         const half = thing && takes ? Math.min(...w.map.sizeOf(thing.model).filter((_, i) => i !== 1)) / 2 : 0
-        const how = comeNear(w, p, hand, standOff(hand[1] - p.at[1], takes ? (isLarge(w, thing!) ? half + 0.05 : 0) : thing ? 0 : 0.25), () => w.map.before(t.who!, p.at) ?? beside(p, x.at), dt)
+        const how = comeNear(w, p, hand, standOff(hand[1] - p.at[1], takes ? (isLarge(w, thing!) ? half + 0.05 : 0) : thing ? 0 : 0.25), () => (takes ? beside(w, p, hand) : null) ?? w.map.before(t.who!, p.at) ?? beside(w, p, hand), dt)
         if (how === "stuck") return giveUp(w, p)
         if (how === "on") return
         t.step = 2
@@ -382,7 +407,7 @@ function work(w: World, p: PersonState, dt: number): void {
         if (!thing) return giveUp(w, p)
         const size = w.map.sizeOf(thing.model)
         const hand = add(t.place!.at, [0, size[1] / 2, 0])
-        const how = comeNear(w, p, hand, standOff(hand[1] - p.at[1], isLarge(w, thing) ? Math.min(size[0], size[2]) / 2 + 0.05 : 0), () => beside(p, t.place!.at), dt)
+        const how = comeNear(w, p, hand, standOff(hand[1] - p.at[1], isLarge(w, thing) ? Math.min(size[0], size[2]) / 2 + 0.05 : 0), () => beside(w, p, t.place!.at), dt)
         if (how === "stuck") return giveUp(w, p)
         if (how === "on") return
         t.step = 2
@@ -448,7 +473,7 @@ function work(w: World, p: PersonState, dt: number): void {
       if (!p.act) {
         if (t.step > 1) return finish(w, p)
         const hand = handle(w, p, x, 1.5, false)
-        const how = comeNear(w, p, hand, KNOCKS_FROM, () => w.map.before(t.who!, p.at) ?? beside(p, x.at), dt)
+        const how = comeNear(w, p, hand, KNOCKS_FROM, () => w.map.before(t.who!, p.at) ?? beside(w, p, x.at), dt)
         if (how === "stuck") return giveUp(w, p)
         if (how === "on") return
         t.step = 2

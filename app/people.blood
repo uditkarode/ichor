@@ -155,7 +155,13 @@ pub fn People.tell(mut p: People, mut m: ichor.motion.Motion, role: u64, now: ic
         for d in mut p.down { if d.who == who { d.stays = true } }
         return
     }
-    if lies { p.get_up(mut m, who, now.at)? }
+    if lies {
+        // Their legs fold best when they stand where their body tells. From there they go over to where the game has them.
+        let own = p.all[who].above_feet(p.cast)
+        let off = math.Vec3.new(now.at.x - own.x, 0.0, now.at.z - own.z)
+        let stand = own.add(off.scale(std.f32.min(0.15 / std.f32.max(off.length(), 0.001), 1.0)))
+        p.get_up(mut m, who, math.Vec3.new(stand.x, now.at.y, stand.z))?
+    }
     if p.all[who].gets_up() {
         p.all[who].come_to(now, p.tick)
         return
