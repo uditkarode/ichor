@@ -967,7 +967,10 @@ priv fn new_cleaner(dev: ichor.gpu.Device, set: Settings, width: u32, height: u3
     if set.oidn { ichor.gpu.Gpu.new_cleaner(dev, width, height, false)? } else { ichor.gpu.Cleaner {} }
 }
 
-priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declaration: str, blocks: ichor.gpu.Buffer) -> Map<str, ichor.gpu.Pipeline> needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+/// Shaders that are made in one call while something loads.
+priv const AT_ONCE: u64 = 24
+
+priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declaration: str, blocks: ichor.gpu.Buffer, told: f32 -> ()) -> Map<str, ichor.gpu.Pipeline> needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let language = ichor.gpu.Gpu.language()
     let compiled = ichor.gpu.Gpu.compile(dev, shader_source(shaders, "$language/all.$language", declaration)?)?
     let out: Map<str, ichor.gpu.Pipeline> = Map.new()
@@ -979,8 +982,17 @@ priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declara
     if set.learned && !products { for k in NETWORK { names.push(k.clone()) } }
     let looking: Vec<str> = [k.clone() for k in HOLE_KERNELS]
     let plain: Vec<str> = [k.clone() for k in names if !looking.contains(k)]
-    let made = ichor.gpu.Gpu.new_pipelines(dev, compiled, plain)?
-    for i in 0..plain.len() { out.insert(plain[i].clone(), made[i]) }
+    let all = (plain.len() + looking.len()).to_f32()
+    told(0.02)
+    // Those that a backend makes at the same time come in one call, so each call has many of them.
+    let at: u64 = 0
+    while at < plain.len() {
+        let end = std.num.min(at + AT_ONCE, plain.len())
+        let made = ichor.gpu.Gpu.new_pipelines(dev, compiled, plain[at..end])?
+        for i in 0..made.len() { out.insert(plain[at + i].clone(), made[i]) }
+        at = end
+        told(at.to_f32() / all)
+    }
     let made = ichor.gpu.Gpu.new_ray_pipelines(dev, compiled, looking, HOLE_TESTS, blocks, BLOCK_BYTES)?
     for i in 0..looking.len() { out.insert(looking[i].clone(), made[i]) }
     if products {
@@ -998,7 +1010,10 @@ priv fn write_first_state(s: Store) needs { ichor.gpu.Gpu } {
     ichor.gpu.Gpu.write(s.state, 0, state)
 }
 
-pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene.View, move settings: Settings, shaders: str) -> Renderer needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene.View, move settings: Settings, shaders: str) -> Renderer needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } { Renderer.new_told(dev, move world, view_, move settings, shaders, |_| {})? }
+
+/// The same, and calls `told` now and then with how much of the work is done, from 0 to 1.
+pub fn Renderer.new_told(dev: ichor.gpu.Device, move world: World, view_: ichor.scene.View, move settings: Settings, shaders: str, told: f32 -> ()) -> Renderer needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let info = ichor.gpu.Gpu.info(dev)
     settings.upscaler = info.upscaler
     let paints = info.uses.contains("dlss5")
@@ -1037,7 +1052,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         speed: 3.0
         samples: 0
         steps: []
-        kernels: load_kernels(dev, settings, shaders, b.declaration(), blocks)?
+        kernels: load_kernels(dev, settings, shaders, b.declaration(), blocks, told)?
         shaders: shaders.clone()
         denoiser: new_denoiser(dev, settings, width, height)?
         cleaner
@@ -1961,11 +1976,18 @@ pub fn Renderer.source(r: Renderer, language: str) -> str needs { std.sys.Fs } f
     shader_source(r.shaders, "$language/all.$language", b.declaration())?
 }
 
+/// The sources of all shaders that a card can ask for, for one that compiles them ahead of time.
+pub fn Renderer.all_sources(r: Renderer, language: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let b = Block.new(true)
+    write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, resized: false, seconds: 0.0, time: r.time, blown: r.blown, cache_memory: 1, tune: r.tune, sky: r.clouds, drift: r.drift() })
+    [shader_source(r.shaders, "$language/all.$language", b.declaration())?, shader_source(r.shaders, "$language/matrices.$language", b.declaration())?, bake_source(r.shaders, language)?]
+}
+
 /// Shows another scene from the next frame on, seen from where the camera is. This is quick for one that has most of its pictures
 /// and of what stands still from the scene before, which goes on when the new one can't be loaded.
 pub fn Renderer.change_scene(mut r: Renderer, move s: ichor.scene.Scene) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     r.land(0)?
-    let new = World.load_after(r.dev, move s, r.settings.texture_limit, r.shaders, r.world.kept)?
+    let new = World.load_after(r.dev, move s, r.settings.texture_limit, r.shaders, r.world.kept, |_| {})?
     let old = std.mem.replace(mut r.world, move new)
     old.free(r.dev, r.world.kept)
     r.forget()
@@ -1976,7 +1998,7 @@ pub fn Renderer.change_scene(mut r: Renderer, move s: ichor.scene.Scene) needs {
 pub fn Renderer.reload(mut r: Renderer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
     let b = Block.new(true)
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, Moment { look: r.look, camera: r.camera, camera_before: r.camera, frame: 0, samples: 0, reset: true, relight: true, resized: false, seconds: 0.0, time: r.time, blown: r.blown, cache_memory: 1, tune: r.tune, sky: r.clouds, drift: r.drift() })
-    r.kernels = load_kernels(r.dev, r.settings, r.shaders, b.declaration(), r.blocks)?
+    r.kernels = load_kernels(r.dev, r.settings, r.shaders, b.declaration(), r.blocks, |_| {})?
     r.sky_of = .None
     r.baked = false
     r.forget()

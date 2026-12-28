@@ -119,7 +119,7 @@ priv fn models_there(folders: ichor.game.Folders, library: str, names: [str]) ->
 }
 
 priv fn draw_models_in(folders: ichor.game.Folders, models: str, path: str) -> Vec<str> needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
-    let dev = ichor.gpu.Gpu.open(Set.new())?
+    let dev = ichor.gpu.Gpu.open(Set.new(), ichor.vulkan.CACHE)?
     defer ichor.gpu.Gpu.close(dev)
     draw_models(dev, folders, models, path)?
 }

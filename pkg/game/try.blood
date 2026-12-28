@@ -1,7 +1,7 @@
 /// Checks a game without a picture: how it is written, its types, its places, and its tests.
 namespace ichor.game
 
-@derive(std.Json) priv struct About { names: str, first: str, places: Vec<str>, tests: Vec<TestName> }
+@derive(std.Json) struct About { title: str, names: str, first: str, places: Vec<str>, tests: Vec<TestName> }
 @derive(std.Json) priv struct TestName { name: str, place: str }
 /// A place without a picture, ready to run.
 pub struct Set { pub stage: Stage, pub motion: ichor.motion.Motion }
@@ -27,7 +27,7 @@ pub fn Game.place_of_test(g: Game, name: str) -> Option<str> {
 }
 
 /// The names of all places.
-fn Game.places(g: Game) -> Vec<str> fails { Wrong } {
+pub fn Game.places(g: Game) -> Vec<str> fails { Wrong } {
     let about: About = decode(g.about, "what the game has")?
     [p.clone() for p in about.places]
 }
@@ -103,7 +103,7 @@ priv fn marks_of(folders: Folders) -> Vec<u64> needs { std.sys.Fs } fails { std.
 /// Writes the names of a game and checks its types with them. Returns the mistakes for `engine_found` or `engine_runs`.
 pub fn Game.check_types(mut g: Game) -> str needs { std.sys.Fs, std.sys.Process } fails { Wrong, Broken, std.sys.IoError } {
     let about: About = decode(g.about, "what the game has")?
-    std.sys.Fs.write(g.folders.out("names.d.ts"), std.bytes.of_str(about.names))?
+    if !g.folders.packed { std.sys.Fs.write(g.folders.out("names.d.ts"), std.bytes.of_str(about.names))? }
     checked(g.folders, g.code)?
 }
 

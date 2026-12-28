@@ -31,7 +31,7 @@ priv const SHRUNK_SIZE: u32 = 1000150000
 }
 
 /// Turns the instances of `ichor.gpu.Gpu.new_scene_accel` into those of Vulkan.
-priv const PLACE_INSTANCES: str = """
+pub const PLACE_INSTANCES: str = """
     struct Placement { float x[3], y[3], z[3], at[3]; uint options, mask, offset, mesh; };
     struct Row { float m[12]; uint index_and_mask, options; uint2 mesh; };
     struct Constants { Placement* placements; Row* rows; uint2* meshes; uint count, pad; };

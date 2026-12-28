@@ -51,6 +51,8 @@ priv const CACHED: u32 = 8
     labels: u64
     /// `VkPipelineCache`.
     pipelines: u64 = 0
+    /// The folder for the file of `State.keep_pipelines`, as a text for C.
+    keeps: u64 = 0
 }
 
 /// `made` counts pipelines that may not be in the file of the cache yet, which has `kept` bytes, and `sent` the orders of the engine.
@@ -89,7 +91,7 @@ priv fn failed(what: str, code: i32) -> ichor.gpu.GpuError {
         -1 => "out of memory"
         -2 => "out of graphics memory"
         LOST => "the graphics card stopped"
-        -9 => "the driver is too old"
+        -9 => "its driver is missing or too old"
         _ => "Vulkan answers $code"
     }
     ichor.gpu.GpuError { what: "$what: $why", lost: code == LOST }
@@ -127,12 +129,12 @@ priv fn choose(mut d: Desk, get: u64, instance: u64) -> u64 needs { Sys, Call, s
     let (list, n) = listing(mut d, proc(get, instance, c"vkEnumeratePhysicalDevices")?, instance, .None, 8)
     let best: u64 = 0
     let best_rank: u32 = 0
-    let seen = ""
+    let seen: Vec<str> = []
     for i in 0..n.to_u64() {
         let card: u64 = load(list + i * 8)
         let about = d.room(840, 8)
         let _ = Call.c2(properties, card, about)
-        seen.push(" ${c_text(about + 20, 256)}.")
+        seen.push(c_text(about + 20, 256))
         let able = extensions_of(mut d, get, instance, card)?.contains("VK_KHR_ray_query")
         let kind: u32 = load(about + 16)
         let rank: u32 = if !able { 0 } else if kind == 2 { 4 } else if kind == 1 { 3 } else if kind == 3 { 2 } else { 1 }
@@ -141,7 +143,7 @@ priv fn choose(mut d: Desk, get: u64, instance: u64) -> u64 needs { Sys, Call, s
             best_rank = rank
         }
     }
-    if best == 0 { fail ichor.gpu.GpuError { what: "there is no graphics card with ray queries. Vulkan lists:$seen" } }
+    if best == 0 { fail ichor.gpu.GpuError { what: "there is no graphics card with ray queries", found: std.text.join(seen, ", ") } }
     best
 }
 
