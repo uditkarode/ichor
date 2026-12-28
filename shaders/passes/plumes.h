@@ -9,7 +9,7 @@
 #define SMOKE_SPREADS 0.18f
 // Thousands of candelas for each square meter of a thick flame, and what a picture shows of that at most.
 #define FLAME_LIGHT 24.0f
-#define FLAME_SHOWN 2.4f
+#define FLAME_SHOWN 2.0f
 
 float dust_grown(Plume q) { return 1.0f - exp(-2.2f * q.since); }
 
@@ -128,7 +128,7 @@ float4 look_through_smoke(FRAME, Plume q, float3 origin, float3 dir, float from,
 
 // Fire stays as orange as eyes know it when its own light is what the camera takes for white.
 float3 of_fire(FRAME, float3 color) { return color * mix(float3(1.0f), max(float3(F.state[0].white), float3(0.05f)) / max(luminance(float3(F.state[0].white)), 0.05f), 0.85f); }
-float3 flame_color(float heat) { return mix(mix(float3(1.0f, 0.08f, 0.004f), float3(1.0f, 0.2f, 0.012f), smoothstep(0.0f, 0.5f, heat)), float3(1.0f, 0.46f, 0.07f), smoothstep(0.45f, 1.0f, heat)); }
+float3 flame_color(float heat) { return mix(mix(float3(1.0f, 0.08f, 0.004f), float3(1.0f, 0.16f, 0.01f), smoothstep(0.0f, 0.55f, heat)), float3(1.0f, 0.38f, 0.05f), smoothstep(0.45f, 1.0f, heat)); }
 
 float4 look_through_fire(FRAME, Plume q, float3 origin, float3 dir, float from, float to, float u) {
     float step_ = (to - from) / float(PLUME_STEPS), through = 1.0f, tall = 2.3f * q.size * max(q.strength, 0.05f), flows = q.rise * q.since;

@@ -360,7 +360,8 @@ priv fn Effects.plumes_of(mut all: Effects, st: ichor.game.Stage, m: ichor.motio
             _ => {
                 let burns = e.burns(st.clock)
                 if burns > 0.0 { out.push(ichor.render.Plume { id: e.id * 2 + 1, kind: .Fire, rise: 1.9 * root, strength: burns, drift: math.Vec3.ZERO, windy: windy * 0.3, ..p }) }
-                out.push(ichor.render.Plume { at: p.at.add(math.Vec3.new(0.0, size * 1.3, 0.0)), size: size * 0.8, color: DARK_SMOKE, thick: 0.9, rise: over, drift: math.Vec3.ZERO, lasts: gone(std.f32.max(free - size * 1.3, 0.1), over, 5.0), ..p })
+                // A small flame burns without smoke.
+                if size > 0.15 { out.push(ichor.render.Plume { at: p.at.add(math.Vec3.new(0.0, size * 1.3, 0.0)), size: size * 0.8, color: DARK_SMOKE, thick: 0.9 * std.f32.min(size * 2.0, 1.0), rise: over, drift: math.Vec3.ZERO, lasts: gone(std.f32.max(free - size * 1.3, 0.1), over, 5.0), ..p }) }
             }
         }
     }
