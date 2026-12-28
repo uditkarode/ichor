@@ -14,6 +14,8 @@ priv const STEP: i32 = 5
 priv const HEAD: i32 = 36
 /// Triangles that lean more than this are too steep to stand on: the y of their normal.
 priv const FLAT: f32 = 0.7
+/// Those that lean so much are cut at the sides of a cell, since they can go far up or down within it.
+priv const STEEP: f32 = 0.4
 /// The rise from a street to its sidewalk.
 priv const CURB_LEAST: f32 = 0.07
 priv const CURB_MOST: f32 = 0.26
@@ -85,6 +87,41 @@ priv fn is_clear(words: [u64], column: u64, from_: i32, to: i32) -> bool {
     true
 }
 
+/// The range of heights of the part of a triangle that is within a cell, or nothing where none is.
+priv fn within_cell(corners: [math.Vec3; 3], x: f32, z: f32) -> Option<(f32, f32)> {
+    let half = CELL * 0.5
+    // A side of the cell adds one corner at most.
+    let piece: [math.Vec3; 8] = [math.Vec3.ZERO; 8]
+    let count: u64 = 3
+    for k in 0..3 { piece[k] = corners[k] }
+    for side in 0..4u64 {
+        let beyond: fn(math.Vec3, u64, f32, f32, f32) -> f32 = { p, side, x, z, half => match side { 0 => p.x - x - half, 1 => x - half - p.x, 2 => p.z - z - half, _ => z - half - p.z } }
+        let next: [math.Vec3; 8] = [math.Vec3.ZERO; 8]
+        let kept: u64 = 0
+        for k in 0..count {
+            let (p, q) = (piece[k], piece[(k + 1) % count])
+            let (d, e) = (beyond(p, side, x, z, half), beyond(q, side, x, z, half))
+            if d <= 0.0 {
+                next[kept] = p
+                kept += 1
+            }
+            if d * e < 0.0 {
+                next[kept] = p.lerp(q, d / (d - e))
+                kept += 1
+            }
+        }
+        if kept == 0 { return .None }
+        piece = next
+        count = kept
+    }
+    let (low, high) = (piece[0].y, piece[0].y)
+    for k in 1..count {
+        low = std.f32.min(low, piece[k].y)
+        high = std.f32.max(high, piece[k].y)
+    }
+    .Some((low, high))
+}
+
 /// The range of heights that a triangle has over a cell, or nothing where it misses the cell. `n` is its normal, not
 /// normalized.
 priv fn heights_over(a: math.Vec3, b: math.Vec3, c: math.Vec3, n: math.Vec3, x: f32, z: f32) -> Option<(f32, f32)> {
@@ -104,7 +141,7 @@ priv fn heights_over(a: math.Vec3, b: math.Vec3, c: math.Vec3, n: math.Vec3, x: 
     }
     let low = std.f32.min(a.y, std.f32.min(b.y, c.y))
     let high = std.f32.max(a.y, std.f32.max(b.y, c.y))
-    if n.y.abs() < 1.0e-9 { return .Some((low, high)) }
+    if n.y.abs() < STEEP * n.length() { return if high - low > LAYER { within_cell(ps, x, z) } else { .Some((low, high)) } }
     let y = a.y - (n.x * (x - a.x) + n.z * (z - a.z)) / n.y
     let spread = (n.x.abs() + n.z.abs()) * half / n.y.abs()
     .Some((std.f32.clamp(y - spread, low, high), std.f32.clamp(y + spread, low, high)))

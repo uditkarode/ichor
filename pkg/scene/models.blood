@@ -22,8 +22,8 @@ pub enum Shape {
 /// A part of a model. `at` is the middle of its bottom, and `turn` has degrees around y, clockwise from above, x and z.
 pub struct ModelPart { pub shape: Shape, pub at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub turn: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub finish: Finish = Finish {} }
 
-/// What a thing looks like. It stands on y = 0 around the origin, and its front looks to -z. `Scene.place_model` puts it into the scene as
-/// often as it is needed.
+/// What a thing looks like. It stands on y = 0 around the origin, and its front looks to -z. All models are made before people
+/// come into the scene, whose vertices are the last ones. `Scene.place_model` puts them there as often as they are needed.
 pub struct Model {
     pub name: str
     /// The box around it, and where the middle of that is.

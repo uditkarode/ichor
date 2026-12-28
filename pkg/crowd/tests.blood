@@ -118,6 +118,18 @@ test "a door closes its doorway and opens it again, and stands in the room then"
     }
 }
 
+test "a doorway that is cut into a wall leads through it, wherever it is" {
+    for x in [-9.0f32, -3.0, 0.0, 3.0, 9.0] {
+        let s = square()
+        block(mut s, math.Vec3.new(-15.0, 0.0, -0.1), math.Vec3.new(15.0, 3.0, 0.1))
+        let (from, to) = (math.Vec3.new(x, 0.0, -2.0), math.Vec3.new(x, 0.0, 2.0))
+        assert way_between(Ground.new(s, EYE), from, to) is .None
+        assert s.cut([ichor.scene.Block { at: math.Vec3.new(x, 1.05, 0.0), half: math.Vec3.new(0.45, 1.05, 0.2) }]) == 1
+        let way = way_between(Ground.new(s, EYE), from, to) ?? []
+        assert way.len() > 1 && length(way) < 4.6
+    }
+}
+
 test "nobody walks under a table" {
     let s = square()
     block(mut s, math.Vec3.new(-0.6, 0.7, -0.4), math.Vec3.new(0.6, 0.75, 0.4))
