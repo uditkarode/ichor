@@ -53,6 +53,8 @@ pub struct Model {
     pub material: u32
     /// Its meshes, with where each is on it.
     pub pieces: Vec<(u32, math.Transform)>
+    /// How these move in the clips of its file, when it has any.
+    pub reel: Option<Reel> = .None
 }
 
 fn turned(degrees: math.Vec3) -> math.Quat {
@@ -209,6 +211,7 @@ pub fn Scene.add_model_file(mut s: Scene, name: str, path: str, size: Option<mat
     s.view = view_
     let around = math.Transform.from_quat(turned(math.Vec3.new(turn, 0.0, 0.0)))
     let found = [Instance { to_world: around.mul(s.instances[i].to_world), ..s.instances[i] } for i in first..s.instances.len()]
+    let moving = found.len()
     // What has bones stands still in the pose that it was made in.
     for i in rigs..s.rigs.len() { for p in s.rigs[i].parts { if p.detail == 0 { found.push(Instance { mesh: p.mesh, object: 0, to_world: around }) } } }
     s.rigs.truncate(rigs)
@@ -226,7 +229,9 @@ pub fn Scene.add_model_file(mut s: Scene, name: str, path: str, size: Option<mat
     // It stands on the middle of its bottom.
     let bottom = math.Vec3.new((low.x + high.x) * 0.5, low.y, (low.z + high.z) * 0.5)
     let fit = math.Transform.from_scale_rotation_translation(scale, math.Quat.IDENTITY, bottom.mul(scale).scale(-1.0))
-    s.model_of(name, [(i.mesh, fit.mul(i.to_world)) for i in found], .None, [])
+    let m = s.model_of(name, [(i.mesh, fit.mul(i.to_world)) for i in found], .None, [])
+    if reel_of(path)? is .Some(r) { m.reel = .Some(r.put(fit.mul(around), [m.pieces[i].1 for i in moving..m.pieces.len()])) }
+    m
 }
 
 /// Makes a model out of a thing in the library in `folder`, or returns nothing where it is not there.
@@ -314,7 +319,7 @@ pub fn Scene.without_glow(mut s: Scene, m: Model, name: str) -> Model {
         s.meshes.push(mesh)
         pieces.push(((s.meshes.len() - 1).to_u32(), p.1))
     }
-    Model { name: name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, solids: m.solids.clone(), material: m.material, pieces }
+    Model { name: name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, solids: m.solids.clone(), material: m.material, pieces, reel: m.reel.clone() }
 }
 
 /// Puts a model into the scene as something that moves and begins at `at`. Returns its object, and its movers with the places

@@ -1,6 +1,8 @@
 /** What `ichor help` says about words that are no names in ichor.d.ts: the commands, the sounds, the figures, and lamps. */
 import type { Scene } from "./areas.js"
 import type { Library } from "./library.js"
+import { animalTopic } from "./animals.js"
+import { effectsHelp } from "./effects.js"
 import { LOOKS, SEATED } from "./figures.js"
 import { GESTURES } from "./moves.js"
 import { FAINT, SOUNDS } from "./sounds.js"
@@ -20,14 +22,14 @@ export const COMMANDS: Record<string, { about: string; more?: string; example: s
   done: { about: "Tries the whole game, and when that is ok writes the sentence into journal.md, which brief tells", more: "mark=N takes a mark of the human off the list.", example: "ichor done 'The guard hears a glass that breaks' game=games/cafe_night" },
   play: { about: "Opens the game in a window for a human", more: "place=NAME begins in another place. Files that change are read again while it runs, and what goes on stays. The M key marks a moment, which brief lists then. Commands of `ichor do` work with it too.", example: "ichor play game=games/cafe_night" },
   serve: { about: "Runs the game without a window, for `ichor do`", more: "It takes some seconds to begin, prints a line when it is ready and runs until `ichor do quit`, so start it in the background. name=NAME lets several run side by side, and then each command is ichor do name=NAME .... size=1280x720 makes it faster. Files that change are read again while it runs.", example: "ichor serve game=games/cafe_night size=1280x720 name=mine" },
-  do: { about: "Sends a command to the game that runs: look at it, press keys, take pictures", more: "In a game these are of use: game tells what goes on, shot out=FILE.png takes a picture, press w seconds=1 holds a key, put bar.middle puts the player somewhere, look right=30 turns the view, click \"Again\" presses a button, screens tells what the screens show, replay TEST pictures=6 strip=1 shows a test, strip of=guard count=8 shows a movement, mark, restart and quit. `ichor do help shot` tells more about one of them.", example: "ichor do shot out=out/now.png" },
+  do: { about: "Sends a command to the game that runs: look at it, press keys, take pictures", more: "In a game these are of use: game tells what goes on, shot out=FILE.png takes a picture, press w seconds=1 holds a key, put bar.middle puts the player somewhere, look right=30 turns the view, click \"Again\" presses a button, screens tells what the screens show, replay TEST pictures=6 strip=1 shows a test, strip of=guard count=8 shows a movement, cost tells what a frame takes and which rules take most of it, mark, restart and quit. `ichor do help shot` tells more about one of them.", example: "ichor do shot out=out/now.png" },
   mcp: { about: "Offers all this as tools of the Model Context Protocol", example: "ichor mcp game=games/cafe_night" },
 }
 
 /** Tenths of a second that each sound lasts. */
 const LASTS: Record<string, number> = {
   steps: 3, door: 8, lock: 4, knock: 4, thud: 3, wood: 3, metal: 16, glass: 12, crash: 13, paper: 6, coins: 6, click: 1, drawer: 6, switch: 1, voice: 7, shout: 5, whistle: 7, bell: 51, alarm: 40,
-  splash: 9, engine: 56, pop: 2, whoosh: 4, beep: 1, buzz: 7, chime: 19, heartbeat: 4, phone: 22, tick: 1, horn: 6, bang: 9,
+  splash: 9, engine: 56, pop: 2, whoosh: 4, beep: 1, buzz: 7, chime: 19, heartbeat: 4, phone: 22, tick: 1, horn: 6, bang: 9, bark: 5, howl: 31,
 }
 /** Meters from where a character makes a sound out that loses some decibels on the way. */
 const far = (level: number, less = 0): number => Math.max(Math.round(10 ** ((level - less - FAINT) / 20)), 0)
@@ -76,11 +78,13 @@ export function topic(word: string, library: Library, scenes: Readonly<Record<st
     how: "loud: 2 doubles the distance and loud: 0.5 halves it. only_player: true is for what only the player hears, such as a heartbeat. For a sound that goes on, make it again with `after`.",
     example: 'self.sound("glass", { loud: 0.5 })',
   }
+  if (/^(effects?|particles?|sparks?|embers?|splinters?|chips?|shards?|drops?|dust|smoke|steam|fires?|flames?)$/.test(w)) return effectsHelp()
   if (/^figures?$/.test(w)) return {
     ok: true, about: "Figures for `figure:` of a character and of the player in game.ts.",
-    figures: Object.fromEntries(library.figures.filter(f => !SEATED.includes(f)).map(f => [f, LOOKS[f] ?? "a figure of this game"])),
+    figures: Object.fromEntries(library.figures.filter(f => !SEATED.includes(f)).map(f => [f, LOOKS[f] ?? (library.animals[f] ? "an animal" : "a figure of this game")])),
     only_for_sitting: library.figures.filter(f => SEATED.includes(f)).join(", ") || undefined,
-    more: "ichor add character from=FILE makes one out of a model of a person",
+    animals: Object.keys(library.animals).length ? "ichor help animals tells about these" : undefined,
+    more: "ichor add character from=FILE makes one out of a model of a person or an animal",
   }
   if (/^(stances?|aim|aiming|crawl|climb|swim|ride|drive|clips?|gestures?|fight|shoot)$/.test(w)) return {
     ok: true, about: "stance is how someone carries their whole body until stance(null), and act is what they do once. Both only show: what a shot or a punch does is up to your rules.",
@@ -90,6 +94,7 @@ export function topic(word: string, library: Library, scenes: Readonly<Record<st
     more: "ichor add clip from=FILE makes one out of an animation in FBX, glTF or BVH",
     example: 'see({ self, who }) { self.stance("aim_pistol", { at: who }); self.act("shoot_pistol") }',
   }
+  if (/^(animals?|creatures?|birds?)$/.test(w) || w in library.animals) return animalTopic(library)
   if (/^(lamps?|lights?|lit|glow|switch(es)?|dark|darkness)$/.test(w)) return {
     ok: true,
     about: "Each room has a lamp of its own in its ceiling, and `light` in room(...) is how bright that makes the floor in lux, 0 for none. Things give light too when their model has a material with `glow`: lamps of the library do. With `lit: false` in its pose a thing gives none.",

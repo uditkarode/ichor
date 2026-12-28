@@ -31,6 +31,7 @@ fn library_of(engine: str, game: str) -> str needs { std.sys.Fs } fails { std.sy
     j.end_array()
     j.key("clips")
     put_clips(mut j, std.path.join(game, OWN_CLIPS))?
+    put_animals(mut j, folders)?
     j.end_object()
     j.finish()
 }
@@ -55,8 +56,35 @@ priv fn put_clips(mut j: std.json.Writer, folder: str) needs { std.sys.Fs } fail
     j.end_object()
 }
 
-/// Where the figures of people are.
-const FIGURES: [str; 2] = ["assets/people", "assets/honore/people"]
+/// Which of the figures are animals, with the sizes of their bodies and what they can do.
+priv fn put_animals(mut j: std.json.Writer, folders: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    j.key("animals")
+    j.begin_object()
+    for path in folders {
+        if !std.sys.Fs.exists(path)? { continue }
+        for e in std.sys.Fs.list(path)? {
+            let file = std.path.join(path, "${e.name}/creature.json")
+            if e.name.contains(".") || !std.sys.Fs.exists(file)? { continue }
+            let .Some(b) = (try std.json.decode<ichor.people.CreatureFacts>(std.sys.Fs.read_text(file) ?? "")).ok() else { continue }
+            j.key(e.name)
+            j.begin_object()
+            for (key, x) in [("eyes", b.eye_height), ("tall", b.shoulder), ("long", b.long), ("wide", b.wide), ("mouth", b.reach)] { j.field_f64(key, x) }
+            j.key("does")
+            j.begin_object()
+            for c in b.clips { j.field_f64(c.name, c.seconds) }
+            j.end_object()
+            j.key("speeds")
+            j.begin_object()
+            for c in b.clips { if c.speed > 0.0 && !c.name.contains("_") { j.field_f64(c.name, c.speed) } }
+            j.end_object()
+            j.end_object()
+        }
+    }
+    j.end_object()
+}
+
+/// Where the figures of people are, and those of animals.
+const FIGURES: [str; 3] = ["assets/people", "assets/honore/people", "assets/animals"]
 /// Where those are, in the folder of a game, that `ichor add character` made for it.
 const OWN_FIGURES: str = "assets/figures"
 /// And the movements that `ichor add clip` made for it.

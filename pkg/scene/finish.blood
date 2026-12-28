@@ -11,7 +11,7 @@ const LAMP_TINT: math.Vec3 = math.Vec3 { x: 1.0, y: 0.745, z: 0.473 }
 /// What the surface of something is. Without `of` it is plain.
 pub struct Finish {
     /// `oak`, `walnut`, `pine`, `steel`, `brass`, `iron`, `paper`, `leather`, `plaster`, `brick`, `concrete`, `tiles`, `glass`,
-    /// `rubber`, `cloth` or `plastic`.
+    /// `rubber`, `cloth`, `plastic` or `paint`.
     pub of: str = ""
     /// The shares of red, green and blue light that it gives back on average, in place of its own.
     pub color: Option<math.Vec3> = .None
@@ -27,7 +27,7 @@ pub struct Finish {
 /// `folder` is that of the pictures `color`, `normal` and `shine`, for those that are not in `PICTURES`. `now` changes it.
 priv struct Kind { of: str, file: str, folder: str = "", clear: bool = false, glow: f32 = 0.0, wide: f32, color: math.Vec3, rough: f32, metal: bool = false, colored: bool = true, shines: bool = true, floor: bool = false, like: str = "", now: Option<Finish> = .None }
 
-priv const KINDS: [Kind; 19] = [
+priv const KINDS: [Kind; 20] = [
     Kind { of: "oak", file: "oak", wide: 1.83, color: math.Vec3 { x: 0.400, y: 0.255, z: 0.135 }, rough: 0.42, like: "wood" },
     Kind { of: "walnut", file: "walnut", wide: 1.80, color: math.Vec3 { x: 0.150, y: 0.082, z: 0.046 }, rough: 0.40, like: "wood" },
     Kind { of: "pine", file: "pine", wide: 0.74, color: math.Vec3 { x: 0.560, y: 0.360, z: 0.170 }, rough: 0.45, like: "wood" },
@@ -43,6 +43,7 @@ priv const KINDS: [Kind; 19] = [
     Kind { of: "rubber", file: "rubber", wide: 0.15, color: math.Vec3 { x: 0.026, y: 0.026, z: 0.027 }, rough: 0.80, colored: false },
     Kind { of: "cloth", file: "cloth", wide: 0.27, color: math.Vec3 { x: 0.430, y: 0.400, z: 0.350 }, rough: 0.95 },
     Kind { of: "plastic", file: "plastic", wide: 0.15, color: math.Vec3 { x: 0.600, y: 0.590, z: 0.560 }, rough: 0.42, colored: false },
+    Kind { of: "paint", file: "paint", wide: 0.80, color: math.Vec3 { x: 0.790, y: 0.775, z: 0.735 }, rough: 0.72, colored: false, like: "plaster" },
     // Wood and tiles below the feet are laid in another way.
     Kind { of: "oak", file: "oak_floor", wide: 2.08, color: math.Vec3 { x: 0.340, y: 0.205, z: 0.105 }, rough: 0.38, floor: true, like: "wood" },
     Kind { of: "walnut", file: "walnut_floor", wide: 1.70, color: math.Vec3 { x: 0.130, y: 0.072, z: 0.040 }, rough: 0.36, floor: true, like: "wood" },
@@ -75,8 +76,13 @@ pub fn read_color(text: str) -> Option<math.Vec3> {
     .Some(math.Vec3.new(part(n >> 16), part(n >> 8), part(n)))
 }
 
-/// A finish from the name of a material or from a color.
-pub fn Finish.read(text: str) -> Finish { if read_color(text) is .Some(c) { Finish { color: .Some(c) } } else { Finish { of: text.clone() } } }
+/// A finish from the name of a material, from a color, or from both with a space between them: `paint #c8d4d0`.
+pub fn Finish.read(text: str) -> Finish {
+    if read_color(text) is .Some(c) { return Finish { color: .Some(c) } }
+    let parts = text.splitn(" ", 2)
+    if parts.len() == 2 { if read_color(parts[1]) is .Some(c) { return Finish { of: parts[0].clone(), color: .Some(c) } } }
+    Finish { of: text.clone() }
+}
 
 /// The path of a picture of a material, if it is there. `what` is `color`, `normal` or `shine`.
 priv fn Kind.picture(k: Kind, what: str) -> Option<str> needs { std.sys.Fs } {

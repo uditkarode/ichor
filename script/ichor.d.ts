@@ -21,6 +21,8 @@ declare module "ichor" {
   /** Materials of the game, from assets/. */
   export interface Materials {}
   /** Figures that a character can have: those of the library, and those that `ichor add character from=FILE game=FOLDER` made out of a model for this game. */
+  /** Clips of the animals that the game can use, which the engine fills in. */
+  export interface AnimalClips {}
   export interface Figures {}
   /** Movements that `ichor add clip from=FILE game=FOLDER` made for this game, for `act` and `stance`. */
   export interface Clips {}
@@ -168,7 +170,26 @@ declare module "ichor" {
     model?: ModelName
     /** Whether what glows on its model gives light. true by default. `ichor help light` has a lamp with a switch. */
     lit?: boolean
+    /** How fast the clips in the glTF file of its model run: 1 as they were made, 0 to stand still, and less than 0 backwards. All parts
+     * with a clip of their own move, over and over, such as the sails of a windmill: `play: self.wind`. What is solid stays as it is without them. */
+    play?: number
+    /** An effect that goes on for as long as the pose has it, on top of the thing and as wide as that: `effect: self.burns ? "fire" : null`. `ichor help effects` lists them all. */
+    effect?: EffectName | PoseEffect | null
   }
+
+  /** What `ichor help effects` lists. */
+  export type EffectName = "sparks" | "embers" | "splinters" | "chips" | "shards" | "drops" | "dust" | "smoke" | "steam" | "fire"
+  /** How an effect differs from what is usual. Its name decides all the rest. */
+  export interface EffectLook {
+    /** About how many meters it is across. */
+    readonly size?: number
+    /** For dust, smoke and steam. */
+    readonly color?: Color
+    /** The direction that most of it flies in, up by default. */
+    readonly toward?: Vec3
+  }
+  /** `at` is where it begins beside the thing's place, in meters to its right, up and behind it, on top of it by default. */
+  export interface PoseEffect extends EffectLook { readonly name: EffectName; readonly at?: Vec3 }
 
   /** What each rule gets. */
   export interface Event { readonly world: World; readonly player: Player }
@@ -211,6 +232,8 @@ declare module "ichor" {
     send(event: string): void
     /** Makes a sound here. `ichor help sounds` lists them all. */
     sound(name: SoundName, how?: Loudness): void
+    /** Lets sparks, dust or the like come out of its middle, once: `self.effect("sparks")`. `ichor help effects` lists them all, and one that goes on is in its pose. */
+    effect(name: EffectName, how?: EffectLook): void
     /** Puts it somewhere else at once. */
     put(where: Where): void
   }
@@ -256,11 +279,12 @@ declare module "ichor" {
   export function character<const S extends Record<string, Data> = {}>(def: CharacterDef<S, State<NoInfer<S>>>): CharacterKind<State<S>>
   export interface CharacterKind<S> { readonly character: S }
   export interface CharacterDef<S, T> {
-    /** Of the library, or made for this game out of a model from anywhere: ichor add character from=thief.glb game=games/heist */
+    /** Of the library, or made for this game out of a model from anywhere: ichor add character from=thief.glb game=games/heist
+     * With the figure of an animal, such as "dog", the character walks on four legs, carries things in its mouth and does an AnimalAct. ichor help animals */
     figure: FigureName
     label?: string
     state?: S
-    /** Meters a second: 1.3, 3.6 and 0.9 by default. */
+    /** Meters a second: 1.3, 3.6 and 0.9 by default, and for an animal what its body is made for. */
     walk?: number
     run?: number
     sneak?: number
@@ -308,6 +332,9 @@ declare module "ichor" {
     | ClipName
   /** How someone carries their whole body. `ichor help stance` tells about each. */
   export type Stance = "aim_pistol" | "aim_rifle" | "block" | "crouch" | "crawl" | "climb" | "swim" | "push" | "drive" | "ride" | ClipName
+  /** What a character with the figure of an animal does with `act`, and what its figure has clips for. Others hear `bark` and
+   * `howl`. `at` is what it eats, sniffs at or attacks, as in `self.act("sniff", { at: "bag" })`: it turns there, and is to be near. */
+  export type AnimalAct = "eat" | "drink" | "sniff" | "bark" | "howl" | "attack" | "shake" | "wag" | "sit" | "lie" | "sleep" | "die" | keyof AnimalClips
 
   /** The player or a character. */
   export interface Person extends Body {
@@ -332,7 +359,7 @@ declare module "ichor" {
     hint(text: string): void
     /** Makes a gesture, and `at` tells what it is about: `self.act("point", { at: who })`. For a character it is a task, and the
      * player goes on meanwhile. `seconds` is for those that can go on for longer, such as hands_up. */
-    act(gesture: Gesture, how?: { readonly at?: Body | Spot | ThingName | Vec3; readonly seconds?: number }): void
+    act(gesture: Gesture | AnimalAct, how?: { readonly at?: Body | Spot | ThingName | Vec3; readonly seconds?: number }): void
     /** Carries their body another way from now on, until `stance(null)`, whatever else they do: `self.stance("aim_rifle", { at: who })`,
      * and then `self.act("shoot_rifle")`. Tasks go on in it: with "crawl", `goTo` crawls there. It only shows, and makes them as slow as
      * that is. With `at` they look there and turn to it. */
@@ -351,8 +378,8 @@ declare module "ichor" {
     lookAt(what: Body | ThingName | Spot | Vec3): void
     /** Looks here and there, as someone who heard something. */
     lookAround(seconds: number): void
-    /** Goes to a chair and sits down on it. They stay there until a task needs them to stand. */
-    sit(on: Thing | ThingName): void
+    /** Goes to a chair and sits down on it. They stay there until a task needs them to stand. An animal sits down where it is: `self.sit()`. */
+    sit(on?: Thing | ThingName): void
     /** Gets up from a chair or from the ground. Tasks that need that do it by themselves. */
     stand(): void
     /** Falls and stays on the ground, away from `push` in meters a second, until another task lets them get up. */
@@ -416,6 +443,8 @@ declare module "ichor" {
     pick<T>(list: readonly T[]): T
     /** Makes a sound at a place. */
     sound(name: SoundName, at: Vec3 | Spot, how?: Loudness): void
+    /** Lets sparks, dust or the like come out of a place, once: `world.effect("dust", at, { size: 2 })`. `ichor help effects` lists them all. */
+    effect(name: EffectName, at: Vec3 | Spot, how?: EffectLook): void
     /** Lux at a point, with all lamps as they were after the last tick. A lit room has 100, a street at night 5, and moonlight 0.2. */
     light(at: Vec3): number
     win(text?: string): void
@@ -544,10 +573,12 @@ declare module "ichor" {
     /** Meters along the shared wall, from its middle to the east or south. */
     readonly shift?: number
     readonly height?: number
-    /** Materials, by name or color. */
+    /** Materials, by name or color. Walls and the ceiling are painted by default, and a color such as "#b9c8c4" is that of the paint. */
     readonly walls?: string
     readonly floor?: string
     readonly ceiling?: string
+    /** What skirting boards and the frames of doors and windows are of: white paint in a painted room. A room of brick, concrete or tiles has no skirting boards, and its frames are oak. */
+    readonly trim?: string
     /** How bright its lamp is in lux on the floor, 150 by default, and 0 for a dark room. */
     readonly light?: number
     /** Windows to the outside. */
@@ -576,7 +607,7 @@ declare module "ichor" {
   export interface ModelDef {
     /** Width, height and depth. Its front looks to -z, and it stands on y = 0. */
     size: Vec3
-    /** A glTF file in assets/. It is scaled to `size`. */
+    /** A glTF file in assets/. It is scaled to `size`. `play` in a pose runs its clips. */
     file?: string
     /** Degrees that the file is turned by, clockwise from above, so that its front looks to -z. */
     turn?: number
@@ -680,7 +711,7 @@ declare module "ichor" {
     /** Other names of it, with commas between them, that `ichor make` finds it by. */
     words?: string
   }
-  export type EngineMaterial = "oak" | "walnut" | "pine" | "steel" | "brass" | "iron" | "paper" | "leather" | "plaster" | "brick" | "concrete" | "tiles" | "glass" | "rubber" | "cloth" | "plastic"
+  export type EngineMaterial = "oak" | "walnut" | "pine" | "steel" | "brass" | "iron" | "paper" | "leather" | "plaster" | "brick" | "concrete" | "tiles" | "glass" | "rubber" | "cloth" | "plastic" | "paint"
   /** The materials of the engine, and those of the game. */
   export type MaterialName = EngineMaterial | keyof Materials
   export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; /** Lux that it shines with. */ readonly glow?: number }

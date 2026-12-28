@@ -33,6 +33,17 @@ The same scripts run with and without a picture. A test has no renderer, and the
 
 Rules and tests can ask how bright a place is (`world.light`, `player.lit`), also without a picture. `pkg/light` works that out from the lamps, the sky and what stands between, with light that bounces off walls. Doors that are shut, furniture and lamps that are off or carried around all count. `lit: false` in a `pose` turns off what glows in a model, in the picture and for the rules.
 
+## Effects
+
+`self.effect("sparks")`, `world.effect("dust", at)` and `effect: "fire"` in a pose are effects by their names, and `ichor help effects` lists them. There is no editor for them: a name decides how something looks, and `size`, `color` and `toward` are all that a rule can change.
+
+- The world keeps of each one its name, its place, when it began and a number (`EffectState` in `runtime/effects.ts`). All that is by chance in it follows from that number, so a replay shows the same.
+- `app/effects.blood` works out the picture: pieces that fly and bounce, as copies of models or as sparks, and plumes of fire, smoke and dust. `pkg/render/effects.blood` hands the last two to `shaders/passes/sparks.h` and `shaders/passes/plumes.h`. A test does none of this.
+- `pkg/game/effects.blood` has the light of fire, sparks and embers. It is one of four lamps that no ray meets, in the picture and for `world.light` alike, and the brightest effects have them.
+- Smoke and sparks are drawn over the picture, so mirrors do not show them, and they throw no shadows. Pieces that are copies do both.
+
+A new effect needs a line in `EFFECTS` of `runtime/effects.ts` and in `EffectName` of `ichor.d.ts`, and its look in `flights_of` or `plumes_of` of `app/effects.blood`.
+
 ## Marks
 
 Whoever plays in a window presses M at a moment that is wrong. `app/again.blood` then writes `out/marks/N.play`, which has how the place began and one line for each step since, with what `engine_tick` got. The same lines give the same world again, so `ichor do replay mark=N` shows it, and `ichor run mark=N` plays it without a picture and runs code at its end. `N.json` has what the game was like at that moment, for `ichor brief`, and `N.png` is the picture. `ichor done "SENTENCE" mark=N` removes them.
@@ -57,6 +68,8 @@ A `#[state]` struct is bytes for the scripts, with a text of all its fields and 
 - With bones it finds out which is which, by their names or by where they are. The skin keeps its weights, and bones that people of the library lack go with their nearest one. Without bones it finds the joints from the shape, which has to stand upright, best in a T-pose or an A-pose.
 - The figure keeps its own lengths. `skins[0].extras` in its glTF file says how the places in a clip become those of the figure, and `Clip.at` in `pkg/scene/bones.blood` applies that.
 - It is in `GAME/assets/figures/NAME`, with `recipe.json`, which says where it came from and what was guessed. `GAME/out/NAME.png` shows it in poses. Look at that before you use it.
+
+A model with bones that are not those of a person becomes an animal or another creature. `tools/creature.py` finds its legs, neck, head and tail, takes its clips by their names or their movement, and cuts those that walk to one round of the feet. `creature_borrow.py` gives it the clips of the wolf in `assets/animals` that it lacks, and `creature_gait.py` makes a trot out of its walk. `creature.json` beside the figure tells `pkg/people/creature.blood` and `runtime/animals.ts` how it is built. `uv run tools/animals.py` makes the animals of the library.
 
 ## Movements from other files
 

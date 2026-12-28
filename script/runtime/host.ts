@@ -66,6 +66,8 @@ export const host = {
   body(thing: number, as: 0 | 1 | 2 | 3): void { ask("body", "", thing, as) },
   /** Another model for a thing. Tells whether it is one that the thing can have. */
   model(thing: number, model: string): boolean { return numbers("model", model, thing).length > 0 },
+  /** Shows the clips of a thing's model as they are after some seconds. Tells whether it has any. */
+  play(thing: number, seconds: number): boolean { return numbers("play", "", thing, seconds).length > 0 },
   /** Where a thing is, for loose ones, and how fast. */
   where(thing: number): { at: V3; turn: Q4; speed: V3 } {
     const n = numbers("where", "", thing)
@@ -130,6 +132,8 @@ export const host = {
   /** Copies of a model that a thing shows from now on, in place of those of the same model that it showed before. The bytes are
    * those of `Copies` in script/kernels/ichor.rs. */
   copies(thing: number, model: string, copies: ArrayBuffer): void { ask("copies", `${thing} ${model}`, copies) },
+  /** All effects that there are, in place of those of the last time. `time` is that of the world, and `thing` a number or null. */
+  effects(time: number, all: object[]): void { ask("effects", JSON.stringify({ time, all })) },
   log(text: string): void { ask("log", text) },
 
   /** Lets the engine draw a frame of a test that plays again, for eyes that look there. Returns whether the test goes on. */

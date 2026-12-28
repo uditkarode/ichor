@@ -6,11 +6,14 @@
 import { Costs } from "./cost.js"
 import type { CharacterDef, Data, Files, KindDef, ModelDef, PlaceDef, PlayerDef, Pose, Rule } from "./defs.js"
 import { unlit } from "./handover.js"
+import { isOver, MOST_EFFECTS, newEffect } from "./effects.js"
+import type { EffectLook, EffectState, PoseEffect } from "./effects.js"
 import { DOING, host } from "./host.js"
 import type { Q4, V3 } from "./host.js"
 import { Held, NO_COPIES, State } from "./kernels.js"
 import type { Copies } from "./kernels.js"
 import type { Level } from "./map.js"
+import { actOf, bodyOf, eyesOf, noHands } from "./animals.js"
 import { handle, handOn, layDown, middleOf, pointOf, SEAT, startAct, touches, WHOLE } from "./moves.js"
 import type { ActState } from "./moves.js"
 import { moveOn, resting } from "./people.js"
@@ -38,10 +41,14 @@ export interface ThingState {
   model: string
   /** Whether what glows on it does. */
   lit: boolean
+  /** Seconds that the clips of its model played. */
+  played?: number
   /** Copies of models that it shows, by the name of the model. */
   copies: Record<string, Copies>
   /** The last two ticks in which it showed copies of a model. */
   showed: Record<string, readonly [last: number, before: number]>
+  /** The effect that its pose asks for, as text, and the number of that among `effects`. */
+  effect: { as: string; id: number } | null
 }
 export interface PersonState {
   name: string
@@ -96,6 +103,9 @@ export interface WorldState {
   people: PersonState[]
   player: PlayerState
   timers: { at: number; who: string; event: string }[]
+  /** Sparks, fire and the like, and how many there were since the place began. */
+  effects: EffectState[]
+  effects_made: number
   /** Who touches whom, and who is in which area, so that rules hear of the beginning. */
   touching: string[]
   inside: Record<string, string>
@@ -168,6 +178,8 @@ export class World {
   private numbers = new Map<string, number>()
   private heard: { name: string; at: V3; level: number; by: string | null }[] = []
   private depth = 0
+  /** Whether the engine still has to hear of an effect that began or ended. */
+  private news = false
   private readonly fresh: () => WorldState
   private readonly body: object = this.makeBodies()
   private readonly thingFace: object = this.makeThings()
@@ -321,6 +333,7 @@ export class World {
       },
       send: (o, event: string) => w.send(me(o), event),
       sound: (o, name: string, how?: Loud) => w.emit(name, add(me(o).at, [0, 0.5, 0]), how, me(o).name),
+      effect: (o, name: string, how?: EffectLook) => { const x = me(o); w.effect(name, "home" in x ? middleOf(w, x) : add(x.at, [0, 1.1, 0]), how) },
     }))
   }
   private makeThings(): object {
@@ -333,7 +346,7 @@ export class World {
       holder: o => (me(o).holder ? w.faceOf(me(o).holder!) : null),
     }, {
       put: (o, where) => { const t = me(o); const p = w.map.resolve(t.name, t.kind, where); const who = w.person(t.holder ?? ""); w.letGo(t); w.place(t, p.at, p.turn); if (who) layDown(w, who, t) },
-      remove: o => { const t = me(o); w.letGo(t); t.gone = true; host.body(w.number(t), 0); for (const model of Object.keys(t.copies)) w.spread(t, NO_COPIES, model) },
+      remove: o => { const t = me(o); w.letGo(t); t.gone = true; host.body(w.number(t), 0); w.letBurn(t, null); for (const model of Object.keys(t.copies)) w.spread(t, NO_COPIES, model) },
       show: (o, copies: Copies, how: { model: string }) => w.spread(me(o), copies, how.model),
       push: (o, speed: V3) => host.push(w.number(me(o)), speed),
     }))
@@ -391,7 +404,11 @@ export class World {
       },
       lookAt: (o, what) => begin(o, { name: "lookAt", from: w.point(what) }),
       lookAround: (o, seconds: number) => begin(o, { name: "lookAround", until: w.s.time + seconds, heading: me(o).heading }),
-      sit: (o, on) => begin(o, { name: "sit", who: w.thingOf(on).name }),
+      sit: (o, on) => {
+        if (!on && !bodyOf(w, me(o))) throw new Refusal(`${me(o).name} needs a thing to sit on. Only animals sit down where they are`, { example: 'self.sit("chair")' })
+        if (on && bodyOf(w, me(o))) throw new Refusal(`${me(o).name} is an animal and sits on the ground`, { example: "self.sit()" })
+        begin(o, { name: "sit", who: on ? w.thingOf(on).name : null })
+      },
       stand: o => begin(o, { name: "stand" }),
       fall: (o, how?: { push?: V3 }) => begin(o, { name: "fall", from: how?.push ?? scale(ahead(me(o).heading), -0.6) }),
       use: (o, what) => begin(o, { name: "use", who: typeof what === "string" ? what : what[STATE].name }),
@@ -404,15 +421,18 @@ export class World {
       },
       handOver: (o, what, to) => begin(o, { name: "handOver", what: held(o, what), who: typeof to === "string" ? w.someone(to).name : to[STATE].name }),
       throw: (o, what, at) => {
+        if (bodyOf(w, me(o))) throw noHands(me(o), "throw")
         const t = w.thing(held(o, what))!
         if (w.kindOf(t).body !== "loose") throw new Refusal(`${t.name} can't be thrown: its kind ${t.kind} is not loose`, { at: `kinds/${t.kind}`, example: 'body: "loose", carry: true' })
         const x = at && typeof at === "object" && STATE in at ? at[STATE] : typeof at === "string" ? w.thing(at) ?? w.person(at) : null
         begin(o, { name: "throw", what: t.name, to: x ? ("home" in x ? middleOf(w, x) : add(x.at, [0, 1.2, 0])) : [...w.point(at)] as V3 })
       },
-      knock: (o, on) => begin(o, { name: "knock", who: w.thingOf(on).name }),
+      knock: (o, on) => { if (bodyOf(w, me(o))) throw noHands(me(o), "knock"); begin(o, { name: "knock", who: w.thingOf(on).name }) },
       act: (o, gesture: string, how?: { at?: any; seconds?: number }) => {
-        if (!isGesture(w, gesture)) throw unknown("gesture", gesture, gestureNames(w))
         const p = me(o)
+        const body = bodyOf(w, p)
+        if (body) actOf(body, gesture)
+        else if (!isGesture(w, gesture)) throw unknown("gesture", gesture, gestureNames(w))
         const at = how?.at
         const who = typeof at === "string" ? (w.thing(at) ?? w.person(at))?.name ?? null : at && typeof at === "object" && STATE in at ? at[STATE].name as string : null
         const to = at === undefined || who ? null : [...w.point(at)] as V3
@@ -423,13 +443,14 @@ export class World {
       stance: (o, name: string | null, how?: { at?: any }) => {
         const p = me(o)
         if (name === null) { if (p.stance?.to || p.stance?.about) p.looks = null; p.stance = null; return }
+        if (bodyOf(w, p)) throw noHands(p, "take a stance")
         if (!isStance(w, name)) throw unknown("stance", name, stanceNames(w))
         const at = how?.at
         const about = typeof at === "string" ? (w.thing(at) ?? w.person(at))?.name ?? null : at && typeof at === "object" && STATE in at ? at[STATE].name as string : null
         p.stance = { name, begun: p.stance?.name === name ? p.stance.begun : w.s.time, about, to: at === undefined || about ? null : [...w.point(at)] as V3 }
       },
       wait: (o, seconds: number) => begin(o, { name: "wait", until: w.s.time + seconds }),
-      say: (o, text: string, how?: { seconds?: number }) => { const p = me(o); w.tale(`${p.name} says "${text}"`); p.saying = { text, until: w.s.time + (how?.seconds ?? 1.5 + text.length * 0.055) }; w.emit("voice", add(p.at, [0, 1.6, 0]), {}, p.name) },
+      say: (o, text: string, how?: { seconds?: number }) => { const p = me(o); w.tale(`${p.name} says "${text}"`); p.saying = { text, until: w.s.time + (how?.seconds ?? 1.5 + text.length * 0.055) }; w.emit("voice", w.eyes(p), {}, p.name) },
     }))
   }
   private makePlayer(): any {
@@ -470,6 +491,7 @@ export class World {
       random: (_, low = 0, high = 1) => low + (high - low) * w.random(),
       pick: (_, list: unknown[]) => { if (!list.length) throw new Refusal("there is nothing to pick from in an empty list"); return list[Math.floor(w.random() * list.length)] },
       sound: (_, name: string, at, how?: Loud) => w.emit(name, w.point(at), how, null),
+      effect: (_, name: string, at, how?: EffectLook) => w.effect(name, w.point(at), how),
       light: (_, at: V3) => host.light(at),
       win: (_, text = "") => w.end("won", text),
       lose: (_, text = "") => w.end("lost", text),
@@ -550,6 +572,37 @@ export class World {
     else delete t.copies[model]
     host.copies(this.number(t), model, copies.bytes)
   }
+  /** Begins an effect that is over by itself. */
+  effect(name: string, at: V3, look: EffectLook = {}): void { this.addEffect(newEffect(name, look, { id: ++this.s.effects_made, thing: null, at, begun: this.s.time }, false)) }
+  private addEffect(e: EffectState): void {
+    const all = this.s.effects
+    all.push(e)
+    if (all.length > MOST_EFFECTS) all.splice(Math.max(all.findIndex(x => x.until !== null), 0), 1)
+    this.news = true
+  }
+  /** Lets an effect go on at a thing until the next time with another one, or with none. */
+  private letBurn(t: ThingState, want: string | PoseEffect | null): void {
+    const as = want === null ? null : typeof want === "string" ? want : JSON.stringify(want)
+    if (as === (t.effect?.as ?? null)) return
+    const was = this.s.effects.find(e => e.id === t.effect?.id)
+    if (was) was.until = this.s.time
+    this.news = true
+    t.effect = null
+    if (want === null) return
+    const { name, at, ...look } = typeof want === "string" ? { name: want } as PoseEffect : want
+    const size = this.map.sizeOf(t.model)
+    const e = newEffect(name, look, { id: ++this.s.effects_made, thing: t.name, at: at ?? [0, this.modelOf(t)?.top ?? size[1], 0], begun: this.s.time }, true, Math.min(size[0], size[2]))
+    t.effect = { as: as!, id: e.id }
+    this.addEffect(e)
+  }
+  /** Tells the engine of the effects that are there now, when others are than the last time. */
+  tellEffects(always = false): void {
+    const s = this.s
+    if (s.effects.some(e => isOver(e, s.time))) { s.effects = s.effects.filter(e => !isOver(e, s.time)); this.news = true }
+    if (!this.news && !always) return
+    this.news = false
+    host.effects(s.time, s.effects.map(e => ({ ...e, thing: e.thing === null ? null : this.numberOf(e.thing) })))
+  }
   letGo(t: ThingState): void {
     if (!t.holder) return
     const p = this.person(t.holder)
@@ -585,12 +638,17 @@ export class World {
           t.shown = shown
           if (!t.holder) host.body(this.number(t), !shown ? 0 : (def.body ?? "still") === "still" ? 1 : def.body === "loose" ? 2 : 3)
         }
+        this.letBurn(t, shown ? want.effect ?? null : null)
         const [model, lit] = [want.model ?? t.model, want.lit ?? true]
         if (model !== t.model || lit !== t.lit) {
           t.model = model
           t.lit = lit
           if (!host.model(this.number(t), lit ? model : unlit(model))) this.fail(`${t.kind}.pose`, new Refusal(`${t.name} can't have the model ${model}: the file of its kind does not name it`, { at: `kinds/${t.kind}`, example: `pose: ({ self }) => ({ model: self.full ? "${model}" : "${t.model}" })` }))
         }
+      }
+      if (want?.play !== undefined) {
+        t.played = (t.played ?? 0) + want.play * this.s.dt
+        if (!host.play(this.number(t), t.played)) this.fail(`${t.kind}.pose`, new Refusal(`${t.name} can't play: its model ${t.model} has no clip that moves its parts`, { at: `kinds/${t.kind}`, example: 'model({ size: [2, 3, 2], file: "windmill.glb" })' }))
       }
     }
     const p = t.pose
@@ -618,7 +676,7 @@ export class World {
   // --- Senses
 
   eyes(p: PersonState): V3 { return add(p.at, [0, this.tall(p), 0]) }
-  private tall(p: PersonState): number { return p === this.s.player ? this.s.player.height : p.posture === "lies" ? EYES_LYING : p.posture === "sits" ? EYES_SITTING : p.sneaks ? EYES_LOW : EYES }
+  private tall(p: PersonState): number { const body = bodyOf(this, p); return body ? eyesOf(p, body) : p === this.s.player ? this.s.player.height : p.posture === "lies" ? EYES_LYING : p.posture === "sits" ? EYES_SITTING : p.sneaks ? EYES_LOW : EYES }
   /** How well someone makes something out, from 0 for not at all to 1. */
   sees(who: PersonState, what: ThingState | PersonState): number {
     const def = who === this.s.player ? null : this.characterOf(who)
@@ -839,6 +897,7 @@ export class World {
     for (const p of this.s.people) if (p.route.spots.length && p.task.name === "none") p.task = { ...resting(0), name: "patrol", step: 0 }
     for (const x of [...this.s.things, ...this.s.people]) this.tell(x, "start")
     for (const t of this.s.things) this.pose(t)
+    this.tellEffects()
   }
 
   /** Begins the place anew when a rule asked for that. */
@@ -890,6 +949,7 @@ export class World {
     for (const p of s.people) this.tell(p, "tick")
     for (const { thing, model } of this.flowing.splice(0)) if (thing.showed[model]?.[0] !== s.tick) this.spread(thing, NO_COPIES, model)
     for (const t of s.things) this.pose(t)
+    this.tellEffects()
     if (this.def.goal && s.stage === "play" && this.call(`${s.place}.goal`, this.def.goal, {}) === true) this.end("won", s.ending)
   }
 

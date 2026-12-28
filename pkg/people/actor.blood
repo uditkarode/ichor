@@ -26,6 +26,9 @@ namespace ichor.people
     /// What they do beside all this, and what they have in their hands.
     pub act: Option<Act> = .None
     pub load: Option<Load> = .None
+    /// The same for an animal, and whether it lies on the ground because it fell.
+    pub stunt: Option<Stunt> = .None
+    pub down: bool = false
     /// How they carry their body, as someone who aims, crawls or swims.
     pub stance: Option<Stance> = .None
 }
@@ -137,6 +140,8 @@ pub struct Actor {
     /// The pose that arms leave when they break off a movement, and seconds since.
     arms: Vec<ichor.scene.Pose> = []
     arms_since: f32 = 1.0e6
+    /// What an animal has instead of all this.
+    wild: Wild = Wild {}
 }
 
 /// Seconds from one clip to the next.
@@ -282,6 +287,7 @@ fn Actor.origin(a: Actor) -> math.Vec3 { math.Vec3.new(a.now.at.x, a.base, a.now
 /// Where their feet came down in the last step of time.
 pub fn Actor.landings(a: Actor) -> Vec<math.Vec3> {
     let out: Vec<math.Vec3> = []
+    if a.wild.feet.len() > 0 { return [math.Vec3.new(a.now.at.x, a.base, a.now.at.z) for f in a.wild.feet if f.landed] }
     for f in a.feet { if f.landed { out.push(math.Vec3.new(f.at.x, a.base + f.floor.at, f.at.z)) } }
     out
 }
@@ -293,6 +299,7 @@ fn Actor.lift_feet(mut a: Actor) { for s in 0..2 { a.feet[s].reset() } }
 /// ground below a place.
 pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.Vec3 -> Option<f32>) -> Vec<ichor.scene.Pose> {
     let k = c.kinds[a.kind]
+    if k.creature is .Some(b) { return a.step_creature(k, b, eye, dt, ground) }
     let way = math.Vec3.new(a.now.at.x - a.was_at.x, 0.0, a.now.at.z - a.was_at.z).length()
     let fresh = a.fresh || way > 1.0
     let rises = if fresh { 0.0 } else { a.now.at.y - a.was_at.y }

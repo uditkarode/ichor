@@ -545,9 +545,10 @@ priv fn Actor.points(a: Actor) -> bool { if a.carriage.last is .Some(s) { s.aims
 
 /// Where the thing in someone's hands is in the world, with its middle at the origin, or nothing without one.
 pub fn Actor.held(a: Actor, c: Cast) -> Option<ichor.scene.Place> {
-    let .Some(l) = a.load else { return .None }
+    let .Some(l) = (if c.kinds[a.kind].creature is .Some(_) { a.now.load } else { a.load }) else { return .None }
     if a.worn.poses.len() == 0 { return .None }
     let k = c.kinds[a.kind]
+    if k.creature is .Some(_) { return .Some(a.in_mouth()) }
     let bones = k.skeleton.bones(a.worn.poses)
     let palm: fn(ichor.scene.Place) -> math.Vec3 = { p => p.at.add(p.turn.mul_vec3(math.Vec3.new(PALM_AT, SKIN, 0.0))) }
     let (right, left) = (bones[k.body.arms[1][2]], bones[k.body.arms[0][2]])

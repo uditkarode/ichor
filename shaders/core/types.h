@@ -318,6 +318,20 @@ struct Found {
 struct Vessel { packed_float3 at; float radius; float height; uint frames; uint due; uint pad; };
 #define VESSELS 24
 
+// A spark or an ember: where it is, the way that it came while the shutter was open, how wide it is, from 0 for dark red to 1 for
+// white how hot, and how much of its light is left. See `pkg/render/effects.blood`.
+struct Spark { packed_float3 at; float wide; packed_float3 way; float heat; float strength; };
+
+// Smoke, a flame or a cloud of dust: see `passes/plumes.h` and `pkg/render/effects.blood`. It begins at `at`, `size` wide, rises by
+// `rise` and is carried by `drift` meters a second, and `low` and `high` are the corners of a box around it. `since` is for how
+// long it is there, and `ended` since when nothing more comes, below zero while it goes on.
+#define PLUME_SMOKE 0u
+#define PLUME_FIRE 1u
+#define PLUME_DUST 2u
+struct Plume { packed_float3 at; float size; packed_float3 color; float thick; packed_float3 drift; float rise; packed_float3 low; float since; packed_float3 high; float ended; uint kind; float seed; float lasts; float strength; uint slot; uint fresh; };
+// The light at one height of a plume, and for how many frames it was gathered.
+struct PlumeLight { packed_float3 light; float known; };
+
 // A reflection in a pane of glass or in a smooth surface. The tag holds the frame in its lower half, then the roughness, and
 // whether it is of a surface. PANE_SUN is for flat glass, where the ray also shows the sun and the moon. `shade` adds them in
 // smooth surfaces, and `sun_in_glass` in curved glass. PANE_COAT is for the varnish on a surface, which `Pixel` holds
