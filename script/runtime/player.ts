@@ -196,6 +196,11 @@ export class Player extends Bot {
       for (const x of w.problems) this.trouble({ what: "error", why: `the rule ${x.rule} failed`, key: `${x.rule} ${String(x.error)}`, error: x.error })
       w.problems = []
     }
+    // What is used in this tick may bring up a screen that stops the world from the next one on.
+    if (!this.paused) {
+      if (i.use && p.target) this.used.add(p.target)
+      for (const name of p.items) this.used.add(name)
+    }
     this.paused = w.s.screens.paused ? this.paused + 1 : 0
     if (this.paused) return
     if (p.grounded) { this.ground = [...p.at]; this.falls = false }
@@ -203,8 +208,6 @@ export class Player extends Bot {
       this.falls = true
       this.trouble({ what: "fell", why: "the player falls out of the world", key: "fell", at: this.ground })
     }
-    if (i.use && p.target) this.used.add(p.target)
-    for (const name of p.items) this.used.add(name)
     this.hold(i, p.at)
     this.measure(i, p)
     if (n % 6 === 0) {
@@ -288,7 +291,7 @@ export class Player extends Bot {
   private isShut(): boolean {
     const { at } = this.w.s.player
     const here = this.w.map.areaOf(at)
-    const others = this.known.filter(k => k.name !== here && flat(k.at, at) > 3)
+    const others = this.known.filter(k => k.name !== here && flat(k.at, at) > 3).sort((a, b) => flat(a.at, at) - flat(b.at, at))
     return others.length > 0 && !others.some(k => host.way(at, k.at))
   }
   /** At the end of a run: whether someone who is shut in can open a way with what is in reach. */
@@ -330,7 +333,7 @@ export class Player extends Bot {
       for (let t = 0; t < 8 && w.s.screens.paused; t++) this.tick()
     }
     if (!w.s.screens.paused) return
-    const names = [...this.files.screens].filter(([, d]) => d.pauses && (!d.show || d.show({ world: w.face, player: w.playerFace }))).map(([n]) => n)
+    const names = this.stoppers()
     this.trouble({ what: "stuck", why: `the screen ${names.join(" and ")} stops the world, and ${pressed.size ? "none of its buttons and no key ends that" : "it has no button that could end that"}`, key: `screen ${names.join(" ")}`, tick: begun })
     throw new Over()
   }

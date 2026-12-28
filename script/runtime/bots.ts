@@ -51,6 +51,8 @@ const MOST = 12
 const APART = 6
 /** Seconds that someone does odd things for. */
 const ODD = [4, 20] as const
+/** Seconds that someone who does not get to the goal by the known way looks for another one. */
+const LOOKS = 25
 
 const rounded = (x: number): number => Math.round(x * 10) / 10
 
@@ -129,17 +131,17 @@ export class Bots {
     const { p, sort, way, turned } = this.go(seed, 0)
     const { w } = p
     const troubles = [...p.troubles]
-    const { stage } = w.s
+    const { stage, ending } = w.s
     const stuck = troubles.some(t => t.what === "stuck")
     if (way && stage === "play" && !w.s.next && !stuck && !troubles.some(t => t.what === "error" && !t.why)) {
       const lost = this.why(p, way, turned)
-      if (lost && (lost.sure || !this.isLuck(seed))) troubles.push(lost.trouble)
+      if (lost.sure || !this.isLuck(seed)) troubles.push(lost.trouble)
     }
     this.now = p
     if (stage !== "play") { p.epilogue(); troubles.push(...p.troubles.filter(t => !troubles.includes(t))) }
     this.note(w, p)
     this.ran.push({
-      seed, sort, ending: w.s.ending, ticks: p.ticks, quiet: quiet(p),
+      seed, sort, ending, ticks: p.ticks, quiet: quiet(p),
       end: stage === "won" || stage === "lost" ? stage : w.s.next ? "left" : stuck ? "stuck" : "time",
       troubles: troubles.map(t => ({ ...t, told: t.error === undefined ? null : told(t.error) })),
     })
@@ -161,8 +163,11 @@ export class Bots {
       const long = ODD[0] + (ODD[1] - ODD[0]) * p.toss()
       p.strays(Math.floor(p.toss() * way.ticks), long, () => { turned = p.ticks; if (again) p.reseed(seed + again * 1009) })
     }
-    p.play(way.ticks * 3 + (ODD[1] + 40) * SECOND, () => { p.follow(way.def); p.follow(way.def) })
-    if (!p.isOver) p.play(this.seconds * SECOND, () => p.explore(this.seconds, 0))
+    const long = way.ticks * 2 + (ODD[1] + 20) * SECOND
+    p.play(long, () => p.follow(way.def))
+    // What was used the other way round, such as a door that is shut now, is right again the second time.
+    if (!p.isOver && !this.why(p, way, turned).sure) p.play(long, () => p.follow(way.def))
+    if (!p.isOver) p.play(LOOKS * SECOND, () => p.explore(LOOKS, 0))
     this.close(p)
     return { p, sort, way, turned }
   }
@@ -171,10 +176,9 @@ export class Bots {
   private isLuck(seed: number): boolean { return [1, 2].some(k => this.go(seed, k).p.w.s.stage === "won") }
 
   /** Why the goal is not reached any more. It is sure when something that the way needs is out of reach. */
-  private why(p: Player, way: Way, turned: number): { sure: boolean; trouble: Trouble } | null {
+  private why(p: Player, way: Way, turned: number): { sure: boolean; trouble: Trouble } {
     const { w } = p
-    const wanted = [...p.failed.flatMap(f => (f.thing ? [f.thing] : [])), ...way.needs]
-    for (const name of wanted) {
+    for (const name of way.needs) {
       const why = away(p, name)
       if (!why || (w.thing(name)?.gone && way.end[name] === "gone")) continue
       const lay = p.rested.get(name)

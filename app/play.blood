@@ -372,6 +372,7 @@ fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
     how.begin_object()
     how.field_str("name", w.plain[0])
     how.field_u64("seed", w.count("seed", 1, 1000000)?)
+    if w.text("seconds") is .Some(_) { how.field_u64("seconds", w.count("seconds", 60, 3600)?) }
     how.end_object()
     let told = s.ask_play("engine_replay", how.finish())?
     let .Some(r) = (try std.json.decode<Replay>(told)).ok() else { fail Refused { why: "the test can't be read: $told" } }
