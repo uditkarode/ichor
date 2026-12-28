@@ -123,7 +123,7 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
     let s = ichor.game.scene_of(base, folders)?
     let chairs = ichor.people.find_seats(s)
     let motion = ichor.motion.Motion.new(s, [], ichor.game.kinds_of(s), [])?
-    let stage = ichor.game.Stage.new(s, s.view.eye.sub(math.Vec3.new(0.0, 1.6, 0.0)), library, folders.out("js"))
+    let stage = ichor.game.Stage.new(s, s.view.eye.sub(math.Vec3.new(0.0, 1.6, 0.0)), base.stands(), library, folders.out("js"))
     stage.pictures = std.json.encode(ichor.game.pictures_of(folders)?)
     stage.keeps = folders.clone()
     stage.letters = ichor.game.letters_of(folders)
@@ -415,6 +415,7 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
     if news.paint is .Some(_) { s.plays[0].painted = news.paint }
     for c in news.copies { s.r.world.show_copies(c.thing, c.model, c.list) }
     for x in news.sounds { s.hearing.play(s.motion, x.0, x.1, x.2) }
+    s.stir_water(news.people)?
     for line in news.log { s.plays[0].tells.push("{\"log\":${std.json.encode(line)}}") }
     s.player.tall = s.plays[0].stage.eyes
     if s.player.on {

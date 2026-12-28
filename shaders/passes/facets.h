@@ -13,7 +13,7 @@ KERNEL_LINE(build_facets) {
 
     float3 base = float3(1.0f), spec = float3(1.0f);
     float gloss = 1.0f;
-    if (m.base_texture != NO_TEXTURE) {
+    if (m.base_texture != NO_TEXTURE && (m.flags & MATERIAL_LAND) == 0u) {
         float2 size = tex_size(F.textures[m.base_texture].t);
         float lod = max(0.0f, 0.5f * log2(max(texels * size.x * size.y, 1e-6f)));
         float4 sum = float4(0.0f);
@@ -60,6 +60,11 @@ KERNEL_LINE(build_facets) {
         float k = dust_on(F, m.dust, float3(F.positions[v.x]), area > 0.0f ? abs(n.y) / area : 1.0f, 0.5f);
         diffuse = mix(diffuse, DUST_COLOR, k);
         rough = mix(rough, 1.0f, k);
+    }
+    if ((m.flags & MATERIAL_LAND) != 0u) {
+        float3 at = p0 + (e1 + e2) / 3.0f;
+        diffuse = land_mean_at(F, at, area > 0.0f ? abs(n.y) / area : 1.0f, m.depth > 0.5f);
+        if (F.land_map != NO_TEXTURE) land_by_water(F, at, diffuse, rough, f0);
     }
     if ((m.flags & MATERIAL_WALL) != 0u) diffuse = wall_color(diffuse, p0 + (e1 + e2) / 3.0f, area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f), no_stone(), sqrt(area), 1e6f);
     if ((m.flags & MATERIAL_GROUND) != 0u) walk_on(F, diffuse, rough, p0 + (e1 + e2) / 3.0f, area > 0.0f ? n / area : float3(0.0f, 1.0f, 0.0f), no_stone(), sqrt(area));

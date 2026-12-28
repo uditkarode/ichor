@@ -53,6 +53,15 @@ export const host = {
     const n = numbers("ray", "", ...from, ...to, past)
     return n.length ? { share: n[0]!, thing: n[1]! } : null
   },
+  /** Hands the land of a place over, before the place is there. `landAt` is about the last one. */
+  land(land: object): void { ask("land", JSON.stringify(land)) },
+  /** The height of the land, that of the water there or nothing, and the meters to the shore of that, below 0 in the water. */
+  landAt(x: number, z: number): { y: number; water: number | null; shore: number } {
+    const n = numbers("land_at", "", x, z)
+    return { y: n[0] ?? 0, water: n[1] === undefined || n[1] < -1e5 ? null : n[1], shore: n[2] ?? 1e6 }
+  },
+  /** The cells that the engine walks on: how many there are on each side, how wide each one is, and the corner in the north west. */
+  cells(): { side: number; wide: number; x: number; z: number } { const n = numbers("cells"); return { side: n[0]!, wide: n[1]!, x: n[2]!, z: n[3]! } },
   /** What is in the way of a box: the numbers of things, and -1 for the scenery. */
   overlaps(b: Block, past = -1): number[] { return numbers("overlaps", "", ...b.at, ...b.half, b.turn, past) },
   /** Lux at a point, from the sky and all lamps that reach it. */

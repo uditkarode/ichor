@@ -97,6 +97,8 @@ pub struct World {
     /// The structures that `accel` is over.
     structures: Vec<ichor.gpu.Accel>
     copies: Copies
+    /// The open ground, if there is some.
+    land: Option<LandShown> = .None
     /// Sparks, fire and smoke.
     glowing: Glowing
     /// Where one of the structures that bend is built anew.
@@ -618,6 +620,8 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     handles.push(edges_texture.handle.to_u32())
     handles.push((edges_texture.handle >> 32).to_u32())
     list.push(edges_texture)
+    let edges_map = list.len().to_u32() - 1
+    let land: Option<LandShown> = if s.land is .Some(l) { .Some(LandShown.new(dev, l, mut list, mut handles)?) } else { .None }
     let textures = upload(dev, handles)?
     let materials = upload(dev, material_words(s.materials))?
     add_proxies(dev, mut s, textures, materials, bake)?
@@ -918,7 +922,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let light_count = (refs.len() / 2).to_u32()
     if refs.len() == 0 { refs.push(0) }
     let placed = upload(dev, placements)?
-    World {
+    let w = World {
         positions
         vertices: upload(dev, s.attributes)?
         indices
@@ -974,7 +978,8 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         fresh_of: (0, 0, 0)
         bone_count: std.num.max(s.bones, 1)
         names: names_of(s, order)
-        edges_map: list.len().to_u32() - 1
+        edges_map
+        land
         vessels: find_vessels(s, order, first_mover, s.movers().len())
         vessel_words: ichor.gpu.Gpu.new_buffer(dev, FRAMES_ON_THEIR_WAY * VESSELS * VESSEL_WORDS * 4, .Shared)?
         glowing: Glowing.new(dev)?
@@ -984,6 +989,8 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         kept: move kept
         room
     }
+    w.plant()
+    w
 }
 
 /// Fills the tables that pick lights by power, once the graphics card has worked out their colors.

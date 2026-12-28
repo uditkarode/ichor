@@ -30,6 +30,10 @@
 
 `tools/fetch_tsrs.sh` downloads [tsrs](https://github.com/oxc-project/tsrs), a TypeScript compiler under Apache 2.0.
 
+## Pictures of open ground
+
+`tools/nature.py` downloads these scans from [Poly Haven](https://polyhaven.com), all under CC0, and makes the pictures of the ground of a `land` and of bark out of them: [leafy_grass](https://polyhaven.com/a/leafy_grass), [dirt_floor](https://polyhaven.com/a/dirt_floor), [rock_face](https://polyhaven.com/a/rock_face), [coast_sand_01](https://polyhaven.com/a/coast_sand_01), [snow_02](https://polyhaven.com/a/snow_02), [gravel_ground_01](https://polyhaven.com/a/gravel_ground_01), [forrest_ground_01](https://polyhaven.com/a/forrest_ground_01), [ganges_river_pebbles](https://polyhaven.com/a/ganges_river_pebbles), [bark_willow](https://polyhaven.com/a/bark_willow) and [pine_bark](https://polyhaven.com/a/pine_bark). The plants and rocks themselves are grown by `pkg/scene/plants.blood`.
+
 ## Things in the street
 
 `tools/props.py` downloads these models, takes away triangles, makes their pictures smaller and compresses them. It repaints the cars, puts `car_dark` on the wheels of `car_red`, gives `car_dark` and `van_white` other number plates, leaves out parts of some scenes, and makes other props out of parts of some models: a slice of bread in a basket, a piece of a pizza on a plate.

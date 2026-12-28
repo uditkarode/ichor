@@ -19,7 +19,28 @@ export interface Base {
   lamps: { at: V3; lumen: number }[]
   /** What the game calls a material of its own. */
   materials?: MaterialMade[]
+  /** The open ground that the place declares. */
+  land?: LandMade
+  /** Boxes on open ground in which no plant stands: five numbers for each, which are x, z, half its size along each side and how it is turned. */
+  clear: number[]
+  /** The spots of all areas, three numbers for each. The walkable ground is found from these too, so that people can walk where no way leads from the start. */
+  spots: number[]
 }
+
+/** The land of a place, as pkg/scene/land.blood reads it. */
+export interface LandMade {
+  size: number
+  ground: string
+  rough: number
+  seed: number
+  beyond: string
+  snow: number | null
+  shapes: LandShapeMade[]
+  heights: number[]
+  plants: PlantsMade[]
+}
+export interface LandShapeMade { name: string; is: string; line: number[]; wide: number; high: number; soft: number; height: number | null; of: string; side: number }
+export interface PlantsMade { kind: string; on: string[]; from_to: number[]; every: number; least: number; most: number; away: { of: string; meters: number }[]; groups: number; color: string | null }
 
 /** A material of the game. What it leaves out is that of `of`. */
 export interface MaterialMade {

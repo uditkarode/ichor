@@ -150,6 +150,8 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8], cloth: bool) -> (Option<bbox3
         if s.objects[o].moves || s.objects[o].bends || s.objects[o].thin { continue }
         let mesh = s.meshes[i.mesh.to_u64()]
         let m = s.materials[mesh.material.to_u64()]
+        // `add_land` does the ground of a land, and water has a floor of its own.
+        if (m.flags & ichor.scene.MATERIAL_LAND != 0 && m.depth == 0.0) || m.flags & ichor.scene.MATERIAL_WATER != 0 { continue }
         if m.flags & (ichor.scene.MATERIAL_CUTOUT | ichor.scene.MATERIAL_BLEND | ichor.scene.MATERIAL_FOLIAGE) != 0 || (m.flags & ichor.scene.MATERIAL_CLOTH != 0) != cloth { continue }
         let b = s.bounds(i)
         let size = b.max.sub(b.min)
@@ -157,7 +159,7 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8], cloth: bool) -> (Option<bbox3
         let near = math.Vec3.new(
             std.f32.clamp(s.view.eye.x, b.min.x, b.max.x), std.f32.clamp(s.view.eye.y, b.min.y, b.max.y), std.f32.clamp(s.view.eye.z, b.min.z, b.max.z)
         )
-        if near.distance(s.view.eye) > SOLID_WITHIN { continue }
+        if near.distance(s.view.eye) > (if s.land is .Some(_) { SOLID_WITHIN * 8.0 } else { SOLID_WITHIN }) { continue }
         let places = [i.to_world.transform_point3(position(s, mesh.first_vertex.to_u64() + k)) for k in 0..mesh.vertices.to_u64()]
         let joined = join(places)
         let id = surface_id(kinds[mesh.material.to_u64()], s, m)
@@ -180,7 +182,39 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8], cloth: bool) -> (Option<bbox3
             of.push(at.to_u8())
         }
     }
+    if !cloth { add_land(s, kinds, mut points, mut indices, mut of, mut ids) }
     (bbox3d.Mesh.from_triangles(points, indices, bbox3d.MeshOptions { material_indices: move of, use_median_split: true }), [bbox3d.SurfaceMaterial { user_material_id: id } for id in ids])
+}
+
+/// Adds the ground of a land with what stands on it that is solid. Of what is behind the end of the land, only a little counts.
+priv fn add_land(s: ichor.scene.Scene, kinds: [u8], mut points: Vec<bbox3d.Vec3>, mut indices: Vec<u32>, mut of: Vec<u8>, mut ids: Vec<u64>) {
+    let .Some(l) = s.land else { return }
+    let end = l.half + 12.0
+    for drawn in [true, false] { for i in if drawn { s.instances } else { s.unseen } {
+        let mesh = s.meshes[i.mesh.to_u64()]
+        let m = s.materials[mesh.material.to_u64()]
+        if drawn {
+            if m.flags & ichor.scene.MATERIAL_LAND == 0 || m.depth != 0.0 { continue }
+            if mesh.bounds.min.x > end || mesh.bounds.max.x < -end || mesh.bounds.min.z > end || mesh.bounds.max.z < -end { continue }
+        }
+        let id = surface_id(kinds[mesh.material.to_u64()], s, m)
+        let at: u64 = 0
+        while at < ids.len() && ids[at] != id { at += 1 }
+        if at == 256 { at = 255 } else if at == ids.len() { ids.push(id) }
+        // Pieces of ground share their points between the layers on them, so each takes only those that it has.
+        let own: Vec<u32> = std.Vec.filled(mesh.vertices.to_u64(), 0xffff_ffffu32)
+        for t in 0..mesh.triangles.to_u64() {
+            for k in 0..3 {
+                let v = s.indices[mesh.first_index.to_u64() + t * 3 + k].to_u64()
+                if own[v] == 0xffff_ffff {
+                    own[v] = points.len().to_u32()
+                    points.push(vec3(i.to_world.transform_point3(position(s, mesh.first_vertex.to_u64() + v))))
+                }
+                indices.push(own[v])
+            }
+            of.push(at.to_u8())
+        }
+    } }
 }
 
 /// Kilograms of a square meter of surface: a millimeter of steel, or a centimeter of wood. Most things are made of sheets,

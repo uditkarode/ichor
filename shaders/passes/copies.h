@@ -1,6 +1,7 @@
 // Puts the copies of a model into the scene. `pkg/render/copies.blood` writes their words, which begin at `push.a`: where the
 // copies go in `instances`, the parts of the model, where these are there, its structures, where the copies go among those of the
 // scene, and how many copies were there in the last frame. For each structure follow its first part, its mask and its number.
+// Before these are how far the copies lean in the wind and, in tenths of a meter, from where on and up to where they are drawn.
 // Then come the place, the turn and the size of each copy.
 #define FLOCK_WORDS 32u
 #define COPY_WORDS 8u
@@ -23,6 +24,23 @@ KERNEL_LINE(place_copies) {
     t.y = float3(2.0f * (q.x * q.y - q.w * q.z), 1.0f - 2.0f * (q.x * q.x + q.z * q.z), 2.0f * (q.y * q.z + q.w * q.x)) * size;
     t.z = float3(2.0f * (q.x * q.z + q.w * q.y), 2.0f * (q.y * q.z - q.w * q.x), 1.0f - 2.0f * (q.x * q.x + q.y * q.y)) * size;
     t.at = float3(asfloat(own[0]), asfloat(own[1]), asfloat(own[2]));
+
+    // Plants lean with the gusts, which run over the land with the wind, and each one shivers on its own.
+    float sway = asfloat(head[6]);
+    if (sway > 0.0f) {
+        float2 go = t.at.xz - F.wind_way.xz;
+        float4 gust = noise4(float3(go * 0.14f, 3.0f)), shiver = noise4(float3(t.at.xz * 3.7f, F.time * 1.9f));
+        float2 lean = F.wind.xz * (sway * (0.25f + 1.6f * gust.x * gust.x)) + (shiver.xy - 0.5f) * (sway * 0.9f * min(length(F.wind.xz), 5.0f) * (0.4f + gust.y));
+        t.x.xz += lean * t.x.y;
+        t.y.xz += lean * t.y.y;
+        t.z.xz += lean * t.z.y;
+    }
+    // One detail takes the place of another at a distance that differs from plant to plant.
+    if (head[7] != 0u) {
+        float away = distance(t.at, float3(F.camera_position)), mine = 1.0f - 0.22f * dice4(hash1(asuint(own[0]) ^ hash1(asuint(own[2])))).x;
+        float near = float(head[7] & 0xffffu) * 0.1f * mine, far_ = float(head[7] >> 16) * 0.1f * mine;
+        shown = shown && away >= near && (far_ <= 0.0f || away < far_);
+    }
 
     uint first = head[0] + px.x * head[1];
     for (uint k = 0u; k < head[1]; k++) {

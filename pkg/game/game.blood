@@ -14,6 +14,8 @@ pub struct Game {
     kernels: Option<ichor.script.Kernels> = .None
     /// The bytes of a call of a kernel that is to run again.
     kept: Vec<u8> = []
+    /// The land that the scripts asked about last.
+    land: Option<ichor.scene.Land> = .None
     /// Nanoseconds that the kernels took so far.
     pub kernels_ns: u64 = 0
 }
@@ -215,8 +217,9 @@ fn Game.finish(mut g: Game, move first: ichor.script.Event, outside: Outside) ->
         match e {
             .Done { text } => return text.clone()
             .Failed { why, stack } => fail Wrong { json: g.traced(why, stack, outside) }
-            .Asks { what, text, .. } => {
+            .Asks { what, text, numbers } => {
                 e = match what {
+                    "land" | "land_at" => g.answer_land(what, text, numbers)
                     "kernel" | "keep_call" | "kept_call" => g.answer_kernel(what, text)
                     "library" => g.script.answer_text(outside.library)
                     "file" => g.script.answer_text(std.sys.Fs.read_text(std.path.join(outside.scripts, text)) ?? "")
@@ -283,6 +286,7 @@ priv fn Game.drive(mut g: Game, mut st: Stage, mut m: ichor.motion.Motion, move 
             .Asks { what, text, numbers } => {
                 if what == "frame" { return .Frame { yaw: numbers[0], pitch: numbers[1] } }
                 e = match what {
+                    "land" | "land_at" => g.answer_land(what, text, numbers)
                     "kernel" | "keep_call" | "kept_call" => g.answer_kernel(what, text)
                     "copies" => {
                         st.show_copies(text, g.script.asked_bytes())

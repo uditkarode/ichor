@@ -3,6 +3,7 @@ import type { Scene } from "./areas.js"
 import type { Library } from "./library.js"
 import { effectsHelp } from "./effects.js"
 import { LOOKS, SEATED } from "./figures.js"
+import { FEATURES } from "./land.js"
 import { FAINT, SOUNDS } from "./sounds.js"
 
 /** Each command in one line, with an example. `game=FOLDER` is the folder that the shell is in when it is left out. */
@@ -52,6 +53,36 @@ export default kind({
   },
 })`
 
+const LAND = `land: {
+  size: 200, rough: 2, beyond: "hills",
+  features: {
+    hill: { is: "hill", at: [-50, -40], wide: 80, high: 14 },
+    lake: { is: "lake", at: [30, -30], wide: 60, deep: 4 },
+    yard: { is: "level", at: [0, 20], wide: 12 },
+    trail: { is: "path", along: [[0, 80], [4, 40], [0, 27]] },
+    fence: { is: "fence", along: [[-10, 14], [-10, 30]] },
+  },
+  plants: {
+    grass: { grow: "grass" },
+    wood: { grow: "spruce", in: "hill", every: 6 },
+    birches: { grow: "birch", every: 12, groups: 0.6, away_from: { yard: 5 } },
+    reeds: { grow: "reeds", in: "lake" },
+  },
+},
+areas: { cabin: room("5x4 m", { door_to: "yard", windows: ["north"] }) },
+start: "trail.start",`
+const WALKS_IN = `on: {
+  enter({ who, area, player }) {
+    if (area === "lake" && who.is_player) player.hint("The water is cold.")
+  },
+},`
+const DAY = `// In a place: a day takes ten minutes, and the sun is up from 6 to 18.
+on: {
+  tick({ world }) {
+    const hour = (8 + world.time / 25) % 24
+    world.look({ sun: { height: 50 * Math.sin((hour - 6) / 12 * Math.PI), heading: hour * 15 } })
+  },
+},`
 const TORCH = `// kinds/torch.ts. The flashlight of the library shines straight ahead of whoever holds it.
 export default kind({
   model: "flashlight",
@@ -119,7 +150,7 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
   if (/^(scenes?|bases?)$/.test(w)) return {
     ok: true, about: "Scenes to build a place on, for its `base`. Each has areas with names and surfaces to put things on. Rooms and zones of the place add areas of its own.",
     scenes: Object.fromEntries(Object.entries(scenes).map(([n, s]) => [n, s.about])), more: `ichor help ${Object.keys(scenes)[0]} lists the areas, spots and surfaces of that scene`,
-    without: "A place without `base` is an open floor below the sky.",
+    without: "A place without `base` is open ground: ichor help land.",
   }
   const scene = scenes[w]
   if (scene) return {
@@ -127,6 +158,29 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
     areas: Object.fromEntries(Object.entries(scene.areas).map(([n, a]) => [n, Object.keys(a.spots ?? {}).filter(s => !EVERY.includes(s)).join(" ")])),
     spots: `Each area also has ${EVERY.join(", ")}, as in "${Object.keys(scene.areas)[0]}.middle".`, surfaces: Object.keys(scene.surfaces ?? {}).join(" "),
     example: `base: "${w}"`,
+  }
+  if (/^(land|ground|nature|outdoors?|outside|terrain|hills?|valleys?|cliffs?|paths?|roads?|fences?|features?)$/.test(w)) return {
+    ok: true, about: "A place without `base` stands on open ground. `land` gives it a shape: features by name, each of which is an area with spots, and plants by rules. Without `land` it is 60 x 60 m of level grass with trees around it.",
+    features: Object.fromEntries(Object.entries(FEATURES).map(([n, f]) => [n, `{ is: "${n}", ${f.needs} }`])),
+    where: "x is meters to the east and z to the south of the middle. Heights come from the features: later ones lie on those before them. For a shape of your own give height: (x, z) => meters.",
+    spots: "lake.north, hill.middle, trail.start and so on. A lake's north, east, south and west are on dry ground at its shore.",
+    rooms: "A new room stands on a level feature: room(..., { door_to: \"yard\" }).", example: LAND, more: "ichor help plants, ichor help water, ichor help day",
+  }
+  if (/^(plants?|trees?|grass|forests?|woods?|flowers?|rocks?|bush(es)?|reeds?)$/.test(w)) return {
+    ok: true, about: "Rules in `plants` of a land, by any name. They keep away from water, ways, rooms and the start by themselves, and lean in the `wind` of the look. Trunks and rocks are solid, and the rest can be walked through.",
+    grow: "grass, tall_grass, flowers, clover, fern, reeds, bush, oak, birch, pine, spruce, rocks, boulders, stones",
+    how: "every: meters between two of them. size: [least, most] beside their usual size. in: the features that they grow in. from and to: two corners. away_from: { yard: 4 }. groups: from 0 to 1.",
+    example: 'plants: { grass: { grow: "grass" }, wood: { grow: "pine", in: "hill", every: 8, size: [0.7, 1.2] }, poppies: { grow: "flowers", groups: 0.8, color: "#c02818" } }',
+  }
+  if (/^(water|lakes?|rivers?|seas?|ocean|beach|shore|swim)$/.test(w)) return {
+    ok: true, about: "Features of a land with water: lake, river and sea. Each is an area that someone is in while their feet are in its water, and its spots are on dry ground at the shore. Wind makes waves, and whoever walks in it makes rings.",
+    lake: `{ is: "lake", ${FEATURES["lake"]!.needs} }`, river: `{ is: "river", ${FEATURES["river"]!.needs} }`, sea: `{ is: "sea", ${FEATURES["sea"]!.needs} }`,
+    island: 'beyond: "sea" puts the whole land into the sea, whose water is at a height of -1.',
+    example: WALKS_IN,
+  }
+  if (/^(day|time of day|daytime|morning|evening|sunset|sunrise|fog)$/.test(w)) return {
+    ok: true, about: "The time of day and the weather are parts of the look, which a rule can change in each tick. Fog is thickest in low places: fog: 0.004 fills a valley, and hills stand out of it.",
+    example: DAY,
   }
   if (/^sounds?$/.test(w)) return {
     ok: true,
