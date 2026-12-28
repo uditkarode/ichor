@@ -8,6 +8,10 @@ import type { Block, V3 } from "./host.js"
 import { Refusal, unknown } from "./refusal.js"
 import { landNames, layLand, levelLand } from "./land.js"
 import type { AskLand, LandFacts, Uneven } from "./land.js"
+import { DOOR, doorwaysTold, FRAME, holeOf, panesIn, readOpenings, readRoof, WINDOW } from "./openings.js"
+import type { DoorwayFacts, OpeningFacts, Pane } from "./openings.js"
+import { madeGone, standing, taken as takenAway, under } from "./scenery.js"
+import type { SceneThing, StandsAt } from "./scenery.js"
 import { axes, block, freeSpans, HEADING, inward, meet, meters, nearestFirst, OPPOSITE, outward, RADIANS, SIDES, slab, within, wrap } from "./flat.js"
 import type { Axes, Rect, Side, Slab, Span } from "./flat.js"
 
@@ -29,21 +33,23 @@ export interface WhereFacts {
   readonly facing?: Facing
 }
 export interface PutFacts { readonly put: string; readonly where: WhereFacts & { readonly patrol?: readonly string[] } }
-export interface RoomFacts {
+export interface RoomFacts extends OpeningFacts {
   readonly room: string
+  /** The middle of a room that stands by itself, and its turn in degrees. */
+  readonly at?: readonly [x: number, z: number]
+  readonly turn?: number
   readonly north_of?: string
   readonly east_of?: string
   readonly south_of?: string
   readonly west_of?: string
-  readonly door_to?: string | readonly string[]
   readonly shift?: number
   readonly height?: number
   readonly walls?: string
+  readonly outside?: string
   readonly floor?: string
   readonly ceiling?: string
   readonly trim?: string
   readonly light?: number
-  readonly windows?: readonly string[]
 }
 export interface ZoneFacts {
   readonly zone: true
@@ -56,6 +62,7 @@ export type AreaFacts = RoomFacts | ZoneFacts
 export interface PlaceFacts {
   readonly base?: string
   readonly land?: LandFacts
+  readonly without?: readonly string[]
   readonly look?: string | object
   readonly areas?: Readonly<Record<string, AreaFacts>>
   readonly things: Readonly<Record<string, PutFacts>>
@@ -77,6 +84,8 @@ export interface Scene {
   readonly surfaces?: Readonly<Record<string, SceneSurface>>
   /** What new rooms can't cut through, by what people call it. */
   readonly solid?: Readonly<Record<string, SceneBlock>>
+  /** What stands in it by itself and can be taken away. */
+  readonly things?: readonly SceneThing[]
 }
 /** A rectangle between two corners, x to the east and z to the south. */
 export interface SceneBlock { readonly frame?: string; readonly from: readonly [x: number, z: number]; readonly to: readonly [x: number, z: number] }
@@ -187,6 +196,9 @@ export interface Layout {
   readonly surfaces: Readonly<Record<string, SurfaceAt>>
   /** The places of all spots, "office" and "office.middle" alike. */
   readonly spots: Readonly<Record<string, V3>>
+  /** What of the scene stands there, and what the place or its rooms took away. */
+  readonly standing: readonly StandsAt[]
+  readonly gone: readonly StandsAt[]
   /** Where the player begins: the spot, if it was told by one, its area, and where they look. */
   readonly start: { readonly spot: string | null; readonly at: V3; readonly area: string | null; readonly facing: Facing | null }
   /** All that is wrong with the areas and the start. `at` of each is where in the place: "areas.office". */
@@ -195,9 +207,10 @@ export interface Layout {
 
 export const WALL = 0.12
 const SLAB = 0.1
-const FRAME = 0.06
-export const DOOR = { wide: 0.9, high: 2.1 } as const
-const WINDOW = { wide: 1.2, low: 0.9, high: 1.2 } as const
+/** How thick the layer is that lies on the outer side of a wall with another material there. */
+const SKIN = 0.03
+/** Slates. */
+const ROOF = "concrete #59606a"
 const HEIGHT = 2.8
 const LUX = 150
 /** Skirting boards, and how far the sill of a window comes into the room. */
@@ -206,15 +219,12 @@ const SILL = { deep: 0.04, thick: 0.03 } as const
 const WHITE = "paint #ece9e1"
 /** A material of a wall. One that is told by a color is painted. */
 const painted = (material: string): string => material.startsWith("#") ? `paint ${material}` : material
-/** Half of what a doorway takes of a wall. */
-const HOLE = DOOR.wide / 2 + FRAME
 const MATERIALS = ["oak", "walnut", "pine", "steel", "brass", "iron", "paper", "leather", "plaster", "brick", "concrete", "tiles", "glass", "rubber", "cloth", "plastic", "paint"] as const satisfies readonly MaterialName[]
 const HANGS = { north_of: "north", east_of: "east", south_of: "south", west_of: "west" } as const satisfies Record<string, Side>
 const EVERYWHERE = ["middle", "north", "east", "south", "west"] as const
 
 const isRoom = (a: AreaFacts): a is RoomFacts => "room" in a
 const isAlong = (s: Side): boolean => s === "north" || s === "south"
-const list = (x: string | readonly string[] | undefined): readonly string[] => x === undefined ? [] : typeof x === "string" ? [x] : x
 const quoted = (names: readonly string[]): string => names.length === 1 ? JSON.stringify(names[0]) : `[${names.map(n => JSON.stringify(n)).join(", ")}]`
 
 export const slabOf = (a: AreaAt): Slab => ({ x: a.axes.x, z: a.axes.z, hu: a.hu, hv: a.hv, turn: a.axes.turn })
@@ -238,7 +248,7 @@ export function isIn(level: Pick<Layout, "areas" | "doors">, at: V3, area: strin
   if (a.kind === "room") return true
   for (const n in level.areas) {
     const r = level.areas[n]!
-    if (r.kind === "room" && r !== a && covers(r, at[0], at[2], WALL) && !covers(r, a.axes.x, a.axes.z, WALL)) return false
+    if (r.kind === "room" && r !== a && covers(r, at[0], at[2], WALL) && !(a.kind === "zone" && covers(r, a.axes.x, a.axes.z, WALL))) return false
   }
   return true
 }
@@ -276,10 +286,12 @@ export function names(place: Pick<PlaceFacts, "base" | "areas" | "land">, scenes
   else for (const n in scene.areas) areas[n] = [...new Set([...EVERYWHERE, ...Object.keys(scene.areas[n]!.spots ?? {}), ...doorwaysOf(scene, n)])]
   for (const n in place.areas) {
     const a = place.areas[n]!
-    areas[n] = [...EVERYWHERE, ...(isRoom(a) ? doorNames(list(a.door_to)) : Object.keys(a.spots ?? {}))]
+    areas[n] = [...EVERYWHERE, ...(isRoom(a) ? doorNames(doorwaysTold(a).map(d => d.to)) : Object.keys(a.spots ?? {}))]
   }
   return { areas, surfaces: Object.keys(scene.surfaces ?? {}) }
 }
+/** What stands in a scene, without any place on it. */
+export const standingIn = (scene: string, scenes: Readonly<Record<string, Scene>>): readonly StandsAt[] => scenes[scene]?.things ? base({ base: scene, things: {}, start: scenes[scene].start.at }, scenes).standing : []
 export const baseNames = (scenes: Readonly<Record<string, Scene>>): readonly string[] => Object.keys(scenes)
 
 const doorwaysOf = (scene: Scene, area: string): string[] => Object.keys(scene.doorways ?? {}).filter(d => scene.doorways![d]!.of === area || scene.doorways![d]!.to === area)
@@ -296,14 +308,14 @@ function named(place: PlaceFacts, surfaces: Readonly<Record<string, SceneSurface
     if (surfaces[name]) out.add(surfaces[name].area)
   }
   add(typeof place.start === "string" ? place.start : place.start.at)
-  for (const a of Object.values(place.areas ?? {})) if (isRoom(a)) for (const x of [a.north_of, a.east_of, a.south_of, a.west_of, ...list(a.door_to)]) add(x)
+  for (const a of Object.values(place.areas ?? {})) if (isRoom(a)) for (const x of [a.north_of, a.east_of, a.south_of, a.west_of, ...doorwaysTold(a).map(d => d.to)]) add(x)
   for (const { where: t } of Object.values(place.things)) for (const x of [t.in, t.on, t.next_to, t.at, t.fills, t.facing, ...(t.patrol ?? [])]) add(x)
   return out
 }
 
 // --- Rooms
 
-interface Plan { name: string; how: RoomFacts; wide: number; deep: number; high: number; hangs: [side: Side, on: string][]; doors: readonly string[] }
+interface Plan { name: string; how: RoomFacts; wide: number; deep: number; high: number; hangs: [side: Side, on: string][]; doors: readonly DoorwayFacts[]; panes: readonly Pane[]; roof: ReturnType<typeof readRoof> }
 /** A part of a side of a room behind which another area is. */
 interface Contact { side: Side; from: number; to: number; thick: number; gap: number; doors: Span[] | null; open: boolean }
 
@@ -361,7 +373,11 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
     usual(a)
     for (const n in s.spots) spotIn(a, n, s.spots[n]![0] - u, s.spots[n]![1] - v)
   }
-  const solid = Object.entries(scene.solid ?? {}).map(([name, b]) => { const [a, hu, hv] = middleOf(b); return { name, at: { x: a.x, z: a.z, hu, hv, turn: a.turn } } })
+  const stands = standing(scene, areas), gone = takenAway(stands, place.without ?? [], refused)
+  if (place.without?.length && !scene.things) refuse("without", "it takes away what stands in the scene of a base, such as lamp posts and tables, and this place has none", { example: `base: "honore", without: ["square.lamp_posts"]` })
+  /** What of a scene is only solid as long as a thing stands there that can be taken away. */
+  const isSmall = (s: Slab): boolean => Math.max(s.hu, s.hv) < 3, isOn = (s: Slab, t: StandsAt): boolean => isSmall(s) && meet(s, { ...t.foot, hu: 0.05, hv: 0.05 })
+  const solid = Object.entries(scene.solid ?? {}).map(([name, b]) => { const [a, hu, hv] = middleOf(b); return { name, at: { x: a.x, z: a.z, hu, hv, turn: a.turn } } }).filter(s => ![...gone].some(t => isOn(s.at, t)))
 
   // What the place adds, read and checked by itself.
   const plans: Record<string, Plan> = {}
@@ -378,15 +394,17 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
     const size = /^(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?) m$/.exec(a.room), wide = Number(size?.[1]), deep = Number(size?.[2]), high = a.height ?? HEIGHT
     if (!size || Math.min(wide, deep) < 1.2 || Math.max(wide, deep) > 60) { refuse(at, `"${a.room}" is no size for a room: it needs its width and depth, from 1.2 to 60 m`, { example: `${name}: room("4x3 m", { ... })` }); continue }
     if (high < DOOR.high + 0.2 || high > 20) { refuse(at, `${name} can't be ${meters(high)} high: from 2.3 to 20 m is possible`); continue }
-    for (const part of ["walls", "floor", "ceiling", "trim"] as const) {
+    for (const part of ["walls", "outside", "floor", "ceiling", "trim"] as const) {
       const m = a[part]
       if (m !== undefined && !/^#[0-9a-fA-F]{6}$/.test(m) && !materials.includes(m)) refused.push(unknown("material", m, materials, { at, example: `${part}: "${part === "floor" ? "oak" : "paint"}"  or  ${part}: "#c8b89a"` }))
     }
     const hangs = (Object.keys(HANGS) as (keyof typeof HANGS)[]).flatMap((k): [Side, string][] => a[k] === undefined ? [] : [[HANGS[k], a[k]]])
-    plans[name] = { name, how: a, wide, deep, high, hangs, doors: [...new Set(list(a.door_to))] }
+    if (a.at && hangs.length) { refuse(at, `at already says where ${name} is, so ${hangs[0]![0]}_of can't be told too`, { example: `${name}: room("${a.room}", { at: [${a.at.join(", ")}] })` }); continue }
+    if (a.turn !== undefined && !a.at) { refuse(at, `only a room with at can have a turn. One beside another room or area is turned as that is`, { example: `${name}: room("${a.room}", { at: [0, 0], turn: ${a.turn} })` }); continue }
+    plans[name] = { name, how: a, wide, deep, high, hangs, ...readOpenings(name, a, wide / 2, deep / 2, high, refused), roof: readRoof(name, a, materials, refused) }
   }
   const all = [...Object.keys(areas), ...Object.keys(place.areas ?? {})]
-  for (const p of Object.values(plans)) for (const n of new Set([...p.hangs.map(h => h[1]), ...p.doors])) {
+  for (const p of Object.values(plans)) for (const n of new Set([...p.hangs.map(h => h[1]), ...p.doors.map(d => d.to)])) {
     if (n === p.name) refuse(`areas.${p.name}`, `${n} can't hang on itself or have a door to itself`)
     else if (!all.includes(n)) refused.push(unknown("area", n, all.filter(x => x !== p.name), { at: `areas.${p.name}` }))
   }
@@ -396,11 +414,31 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
     const wall: WallAt = { thick: WALL, gap: 0.01, doors: null }
     return { name: p.name, kind: "room", axes: axes(x, z, turn), hu: p.wide / 2, hv: p.deep / 2, floor, height: p.high, walls: { north: wall, east: wall, south: wall, west: wall }, without: [], empty: true, ground: false }
   }
+  /** Rooms under the open sky of a scene, such as on its street, with the lowest ground below them. Beside one there is place for others. */
+  const outdoors = new Map<string, number>()
+  /** A street, a square or the like. */
+  const isOpen = (a: AreaAt): boolean => a.kind === "scene" && a.height === null
   /** What a room would cut through. */
-  const inWay = (r: AreaAt): string | null => {
+  const inWay = (r: AreaAt, outdoor = false): string | null => {
     const mine = outer(r)
-    for (const n in areas) if (n !== r.name && !areas[n]!.ground && !areas[n]!.uneven && areas[n]!.kind !== "zone" && meet(mine, outer(areas[n]!), 0.01)) return n
-    return solid.find(s => meet(mine, s.at, 0.01))?.name ?? null
+    for (const n in areas) if (n !== r.name && !areas[n]!.ground && !areas[n]!.uneven && areas[n]!.kind !== "zone" && !(outdoor && isOpen(areas[n]!)) && meet(mine, outer(areas[n]!), 0.01)) return n
+    const s = solid.find(s => meet(mine, s.at, 0.01)), on = s && stands.find(t => isOn(s.at, t))
+    return s ? on ? `${s.name}, which without: ["${on.name}"] takes away` : s.name : null
+  }
+  /** The heights of the ground below a room that stands on a street, on a square or on open ground, or why it can't stand there. */
+  const groundBelow = (r: AreaAt): { low: number; high: number; uneven: boolean } | string => {
+    const o = outer(r), ax = axes(o.x, o.z, o.turn), open = Object.values(areas).filter(a => isOpen(a)), nearest = (x: number, z: number, more: number): AreaAt | null => open.filter(a => covers(a, x, z, more)).sort((a, b) => a.hu * a.hv - b.hu * b.hv)[0] ?? null
+    const point = (x: number, z: number): string => `[${Math.round(x * 10) / 10}, ${Math.round(z * 10) / 10}]`, all = open.slice(0, 8).map(a => a.name).join(", "), home = nearest(o.x, o.z, 0.2)
+    if (!home) return `${point(o.x, o.z)} is on none of the ground that is open to the sky: ${all}`
+    let low = Infinity, high = -Infinity, uneven = false
+    for (const u of [-1, 0, 1]) for (const v of [-1, 0, 1]) {
+      const [x, z] = outward(ax, u * o.hu, v * o.hv), a = nearest(x, z, 0) ?? nearest(x, z, 0.6)
+      if (!a) return `its corner at ${point(x, z)} would be outside of ${home.name}, which goes from ${point(home.axes.x - home.hu, home.axes.z - home.hv)} to ${point(home.axes.x + home.hu, home.axes.z + home.hv)}`
+      const y = floorAt(a, x, z)
+      ;[low, high, uneven] = [Math.min(low, y), Math.max(high, y), uneven || !!a.uneven]
+    }
+    if (uneven && high - low > 0.3) return `the ground goes up by ${meters(high - low)} below it. Give the land a feature there such as yard: { is: "level", at: ${point(o.x, o.z)}, wide: ${Math.ceil(2 * Math.max(o.hu, o.hv) + 3)} }`
+    return { low, high: uneven ? high + 0.02 : high, uneven }
   }
 
   /** Where another area is behind the sides of a room. */
@@ -442,29 +480,40 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
 
   const doors: DoorAt[] = []
   /** Where on the sides of a room a doorway to another area can be: the side and meters along it, or why there is none. */
-  const doorway = (r: AreaAt, t: AreaAt): { contact: Contact; at: number } | string => {
-    const touching = contacts(r, t)
-    if (!touching.length) return "apart"
+  const doorway = (r: AreaAt, t: AreaAt, how: Omit<DoorwayFacts, "to"> = {}): { contact: Contact; at: number } | string => {
+    const all = contacts(r, t), touching = how.side === undefined ? all : all.filter(c => c.side === how.side), half = holeOf(how), panes = plans[r.name]?.panes ?? []
+    if (!all.length) return "apart"
+    if (!touching.length) return "side"
+    // A room that stands by itself opens to the middle of what it leads to.
+    if (outdoors.has(r.name) && all.length > 1) {
+      const [u, v] = inward(r.axes, t.axes.x, t.axes.z), far = (c: Contact): number => (c.side === "east" ? u : c.side === "west" ? -u : 0) / r.hu + (c.side === "south" ? v : c.side === "north" ? -v : 0) / r.hv
+      touching.sort((a, b) => far(b) - far(a))
+    }
     let why = "narrow"
     for (const c of touching) {
       const taken: Span[] = doors.flatMap((d): Span[] => {
         const [u, v] = inward(r.axes, d.at[0], d.at[2]), [a, across] = isAlong(c.side) ? [u, v] : [v, u]
         const face = (isAlong(c.side) ? r.hv : r.hu) * (c.side === "south" || c.side === "east" ? 1 : -1)
-        return Math.abs(across - face) < 0.4 ? [[a - 2 * HOLE - 0.1, a + 2 * HOLE + 0.1]] : []
+        return Math.abs(across - face) < 0.4 ? [[a - holeOf(d) - half - 0.1, a + holeOf(d) + half + 0.1]] : []
       })
-      let spans = freeSpans(c.from + HOLE + 0.02, c.to - HOLE - 0.02, taken)
+      const beside = panes.filter(p => p.side === c.side).map((p): Span => [p.at - p.wide / 2 - half - 0.1, p.at + p.wide / 2 + half + 0.1])
+      let spans = freeSpans(c.from + half + 0.02, c.to - half - 0.02, [...taken, ...beside])
+      if (!spans.length && freeSpans(c.from + half + 0.02, c.to - half - 0.02, taken).length) why = "window"
       if (c.doors) {
         const can = c.doors
-        spans = spans.flatMap(([p, q]) => can.flatMap(([d, e]): Span[] => { const from = Math.max(p, d + HOLE - 0.02), to = Math.min(q, e - HOLE + 0.02); return to >= from ? [[from, to]] : [] }))
+        spans = spans.flatMap(([p, q]) => can.flatMap(([d, e]): Span[] => { const from = Math.max(p, d + half - 0.02), to = Math.min(q, e - half + 0.02); return to >= from ? [[from, to]] : [] }))
         if (!spans.length) why = "wall"
       }
-      const wish = c.open ? 0 : (c.from + c.to) / 2
-      const at = nearestFirst(spans, wish, 0.1).find(a => {
+      if (how.shift !== undefined) { const s = how.shift; if (!spans.some(([p, q]) => s >= p - 0.005 && s <= q + 0.005)) { why = "shift"; continue } spans = [[s, s]] }
+      const places = nearestFirst(spans, c.open ? 0 : (c.from + c.to) / 2, 0.1)
+      const isFree = (a: number, strict: boolean): boolean => {
         if (!c.open) return true
         const ahead = (isAlong(c.side) ? r.hv : r.hu) + WALL + 0.5, sign = c.side === "south" || c.side === "east" ? 1 : -1
         const [x, z] = isAlong(c.side) ? outward(r.axes, a, sign * ahead) : outward(r.axes, sign * ahead, a)
         return !Object.values(areas).some(o => o.kind === "room" && o.name !== r.name && covers(o, x, z, WALL + 0.3)) && !solid.some(s => meet(s.at, { x, z, hu: 0.3, hv: 0.3, turn: 0 }))
-      })
+          && !(outdoors.has(r.name) && (!covers(t, x, z, 0.1) || strict && stands.some(s => !gone.has(s) && meet(s.foot, { x, z, hu: half, hv: half, turn: r.axes.turn }))))
+      }
+      const at = places.find(a => isFree(a, true)) ?? places.find(a => isFree(a, false))
       if (at !== undefined) return { contact: c, at }
     }
     return why
@@ -472,11 +521,11 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
 
   /** A room beside the areas that it hangs on, or why it can't be there. */
   const beside = (p: Plan, hangs: Plan["hangs"], shift: number | undefined): AreaAt | string => {
-    const [side, on] = hangs[0]!, a = areas[on]!, along = isAlong(side), sign = side === "south" || side === "east" ? 1 : -1
+    const [side, on] = hangs[0]!, a = areas[on]!, outdoor = outdoors.has(on) || isOpen(a), along = isAlong(side), sign = side === "south" || side === "east" ? 1 : -1
     const across = sign * ((along ? a.hv + p.deep / 2 : a.hu + p.wide / 2) + (a.walls[side]?.thick ?? 0) + WALL)
     const half = along ? p.wide / 2 : p.deep / 2, long = along ? a.hu : a.hv
-    const toIt = p.doors.includes(on)
-    const reach = long + half - (toIt ? 2 * HOLE + 0.04 : Math.min(1, half, long))
+    const toIt = p.doors.find(d => d.to === on)
+    const reach = long + half - (toIt ? 2 * holeOf(toIt) + 0.04 : Math.min(1, half, long))
     let wishes: number[]
     const second = hangs[1]
     if (second) {
@@ -492,17 +541,40 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
     let why = ""
     for (const w of wishes) {
       const [x, z] = along ? outward(a.axes, w, across) : outward(a.axes, across, w)
-      const r = roomAt(p, x, z, a.axes.turn, a.floor), blocker = inWay(r)
+      let r = roomAt(p, x, z, a.axes.turn, a.floor)
+      const blocker = inWay(r, outdoor), below = outdoor && !blocker ? groundBelow(r) : null
       if (blocker) { why ||= `it would cut into ${blocker}`; continue }
-      if (toIt && typeof doorway(r, a) === "string") { why ||= `no doorway fits between it and ${on}: ${doorHint(a, side)}`; continue }
+      if (typeof below === "string") { why ||= below; continue }
+      // Rooms of one house have one floor, and the first one tells how high that is.
+      if (below && isOpen(a)) r = { ...r, floor: below.high }
+      if (below && Math.abs(below.high - r.floor) > 0.3) { why ||= `the ground there is ${meters(Math.abs(below.high - r.floor))} ${below.high > r.floor ? "higher" : "lower"} than the floor of ${on}`; continue }
+      if (below) outdoors.set(p.name, below.low); else outdoors.delete(p.name)
+      if (toIt && typeof doorway(r, a, toIt) === "string") { why ||= `no doorway fits between it and ${on}: ${doorHint(a, side, toIt)}`; continue }
       return r
     }
     return why
   }
-  const doorHint = (a: AreaAt, side: Side): string => {
-    const can = a.walls[side]?.doors
-    if (!can) return `it needs ${meters(2 * HOLE)} of wall that both share`
-    return can.length ? `the ${side} wall of ${a.name} has room for one only at a shift of ${can.map(([p, q]) => q - p < 2 * HOLE + 0.1 ? meters((p + q) / 2) : `${meters(p + HOLE)} to ${meters(q - HOLE)}`).join(" or ")}` : `the ${side} wall of ${a.name} can't have doorways`
+  const doorHint = (a: AreaAt, side: Side, how: { readonly wide?: number } = {}): string => {
+    const can = a.walls[side]?.doors, half = holeOf(how)
+    if (!can) return `it needs ${meters(2 * half)} of wall that both share`
+    return can.length ? `the ${side} wall of ${a.name} has room for one only at a shift of ${can.map(([p, q]) => q - p < 2 * half + 0.1 ? meters((p + q) / 2) : `${meters(p + half)} to ${meters(q - half)}`).join(" or ")}` : `the ${side} wall of ${a.name} can't have doorways`
+  }
+  /** A room by itself at a point. */
+  const standAt = (p: Plan, x: number, z: number): AreaAt | string => {
+    const r = roomAt(p, x, z, wrap((p.how.turn ?? 0) * RADIANS), 0), blocker = inWay(r, true)
+    if (blocker) return `it would cut into ${blocker}`
+    const below = groundBelow(r)
+    if (typeof below === "string") return below
+    outdoors.set(p.name, below.low)
+    return { ...r, floor: below.high }
+  }
+  /** The nearest point beside one where it can't stand, for the refusal. */
+  const nearestFor = (p: Plan, [x, z]: readonly [number, number]): readonly [number, number] | null => {
+    for (let far = 1; far <= 20; far++) for (let k = 0; k < 16; k++) {
+      const q = [Math.round((x + far * Math.sin(k * Math.PI / 8)) * 10) / 10, Math.round((z - far * Math.cos(k * Math.PI / 8)) * 10) / 10] as const
+      if (typeof standAt(p, ...q) !== "string") return q
+    }
+    return null
   }
   /** A room on open ground, as near to its middle as there is room. */
   const onGround = (p: Plan, a: AreaAt): AreaAt | string => {
@@ -518,8 +590,8 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
     return best ?? `there is no room for it on ${a.name}`
   }
 
-  const write = (p: Plan, hangs: Plan["hangs"], doorTo = p.doors, size = p.how.room): string => {
-    const parts = hangs.map(([s, on]) => `${s}_of: "${on}"`)
+  const write = (p: Plan, hangs: Plan["hangs"], doorTo: readonly string[] = p.doors.map(d => d.to), size = p.how.room, at = p.how.at): string => {
+    const parts = hangs.length || !at ? hangs.map(([s, on]) => `${s}_of: "${on}"`) : [`at: [${at.join(", ")}]`, ...(p.how.turn ? [`turn: ${p.how.turn}`] : [])]
     if (doorTo.length) parts.push(`door_to: ${quoted(doorTo)}`)
     return `${p.name}: room("${size}", { ${parts.join(", ")} })`
   }
@@ -542,23 +614,30 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
       if (!p.hangs.every(h => areas[h[1]])) continue
       waiting.delete(name)
       moved = true
-      const grounds = Object.values(areas).filter(a => a.ground), doorOn = p.doors.filter(d => areas[d])
+      const grounds = Object.values(areas).filter(a => a.ground), doorOn = p.doors.map(d => d.to).filter(d => areas[d])
       let r: AreaAt | string
-      if (p.hangs.length) r = beside(p, p.hangs, p.how.shift)
+      if (p.how.at) r = standAt(p, ...p.how.at)
+      else if (p.hangs.length) r = beside(p, p.hangs, p.how.shift)
       else {
         // Without a word about where it is, it goes to a side of an area that its doorway leads to, or onto open ground.
-        const on = grounds.find(g => p.doors.includes(g.name)) ?? grounds[0]
-        r = on ? onGround(p, on) : land ? "the land has no level ground for it. Give it a feature such as yard: { is: \"level\", at: [0, 0], wide: 14 }" : "it does not say where it is: north_of, east_of, south_of or west_of an area"
-        for (const d of doorOn) if (!areas[d]!.ground && areas[d]!.kind !== "zone") for (const s of SIDES) if (typeof r === "string" || !p.doors.some(x => x === d && typeof doorway(r as AreaAt, areas[d]!) !== "string")) { const b = beside(p, [[s, d]], p.how.shift); if (typeof b !== "string") r = b }
+        const on = grounds.find(g => doorOn.includes(g.name)) ?? grounds[0]
+        r = on ? onGround(p, on) : land ? "the land has no level ground for it. Give it a feature such as yard: { is: \"level\", at: [0, 0], wide: 14 }" : "it does not say where it is: at: [x, z] on the ground, or north_of, east_of, south_of or west_of an area"
+        for (const d of doorOn) if (!areas[d]!.ground && areas[d]!.kind !== "zone") for (const s of SIDES) if (typeof r === "string" || !doorOn.some(x => x === d && typeof doorway(r as AreaAt, areas[d]!) !== "string")) { const b = beside(p, [[s, d]], p.how.shift); if (typeof b !== "string") r = b }
       }
       if (typeof r !== "string") { areas[name] = r; usual(r); continue }
       failed.add(name)
+      if (p.how.at) {
+        const q = nearestFor(p, p.how.at)
+        refuse(`areas.${name}`, `${name} can't stand at [${p.how.at.join(", ")}]: ${r}`, { valid: q ? [`at: [${q.join(", ")}]`] : [], example: write(p, [], undefined, undefined, q ?? p.how.at) })
+        outdoors.delete(name)
+        continue
+      }
       // Other sides, and without a shift, that would work.
       const on = p.hangs[0]?.[1] ?? doorOn[0] ?? Object.keys(scene.areas)[0]!, valid: string[] = []
       let example = ""
       if (p.how.shift !== undefined && p.hangs.length && typeof beside(p, p.hangs, undefined) !== "string") { valid.push("no shift"); example = write(p, p.hangs) }
       if (areas[on]!.kind !== "zone" && !areas[on]!.ground) for (const s of SIDES) if (typeof beside(p, [[s, on]], undefined) !== "string") { valid.push(`${s}_of: "${on}"`); example ||= write(p, [[s, on]]) }
-      refuse(`areas.${name}`, `there is no room for ${name}${p.hangs.length ? ` ${p.hangs[0]![0]} of ${p.hangs[0]![1]}` : ""}: ${r}`, { valid, example: example || write(p, [["north", on]], p.doors.length ? p.doors : [on], "3x2.5 m") })
+      refuse(`areas.${name}`, `there is no room for ${name}${p.hangs.length ? ` ${p.hangs[0]![0]} of ${p.hangs[0]![1]}` : ""}: ${r}`, { valid, example: example || write(p, [["north", on]], p.doors.length ? undefined : [on], "3x2.5 m") })
     }
   }
   for (const name of waiting) {
@@ -595,36 +674,44 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   for (const p of Object.values(plans)) {
     const r = areas[p.name]
     if (!r) continue
-    p.doors.forEach((to, i) => {
-      const t = areas[to]
+    p.doors.forEach((how, i) => {
+      const { to } = how, t = areas[to], wide = how.wide ?? DOOR.wide, high = how.high ?? DOOR.high, half = holeOf(how)
       if (!t || to === p.name) return
       const spot = [...(i === 0 ? [`${p.name}.door`] : []), ...(p.doors.length > 1 ? [`${p.name}.door_to_${to}`] : [])]
       const same = doors.findIndex(d => d.of === to && d.to === p.name)
       if (same >= 0) { doors[same] = { ...doors[same]!, spots: [...doors[same]!.spots, ...spot] }; return }
-      const d = doorway(r, t)
+      const d = doorway(r, t, how)
       if (typeof d === "string") {
+        if (d === "window" || d === "shift" || d === "side") {
+          const sides = SIDES.filter(s => typeof doorway(r, t, { ...how, side: s }) !== "string"), free = typeof doorway(r, t, { wide, high }) !== "string", what = `a doorway of ${meters(wide)} to ${to} does not fit into ${how.side === undefined ? "a" : `the ${how.side}`} wall of ${p.name}`
+          refuse(`areas.${p.name}`, d === "window" ? `${what}: the window beside it leaves too little wall` : d === "side" ? `${to} is not behind the ${how.side} wall of ${p.name}` : `${what} with a shift of ${meters(how.shift!)}`, { valid: sides.map(s => `side: "${s}"`), example: `door_to: { to: "${to}"${sides[0] ? `, side: "${sides[0]}"` : ""}${free && wide !== DOOR.wide ? `, wide: ${wide}` : ""} }` })
+          return
+        }
         const touching = Object.values(areas).filter(o => o !== r && typeof doorway(r, o) !== "string").map(o => o.name)
-        const why = d === "apart" ? `${p.name} does not touch ${to}` : d === "wall" ? `no doorway fits between ${p.name} and ${to}: ${doorHint(t, OPPOSITE[contacts(r, t)[0]!.side])}` : `${p.name} and ${to} share too little free wall for a doorway: it needs ${meters(2 * HOLE)}`
+        const why = d === "apart" ? `${p.name} does not touch ${to}` : d === "wall" ? `no doorway fits between ${p.name} and ${to}: ${doorHint(t, OPPOSITE[contacts(r, t)[0]!.side], how)}` : `${p.name} and ${to} share too little free wall for a doorway: it needs ${meters(2 * half)}`
         refuse(`areas.${p.name}`, `${why}${d === "apart" ? `: ${touching.length ? `it touches ${touching.join(" and ")}` : "it touches no area"}` : ""}`, { valid: touching.map(n => `door_to: "${n}"`), example: touching.length ? write(p, p.hangs, [touching[0]!]) : write(p, [["north", to]], [to]) })
         return
       }
       const { contact: c, at: along } = d, sign = c.side === "south" || c.side === "east" ? 1 : -1
       const face = sign * (isAlong(c.side) ? r.hv : r.hu), deep = WALL + c.thick, mid = face + sign * deep / 2
       const [x, z] = isAlong(c.side) ? outward(r.axes, along, mid) : outward(r.axes, mid, along)
-      const door: DoorAt = { spots: spot, of: p.name, to, at: [x, r.floor, z], heading: wrap(r.axes.turn + HEADING[c.side]), wide: DOOR.wide, high: DOOR.high, deep }
+      const door: DoorAt = { spots: spot, of: p.name, to, at: [x, r.floor, z], heading: wrap(r.axes.turn + HEADING[c.side]), wide, high, deep }
+      if (t.kind === "room" && high > (t.height ?? high) - 0.1) { refuse(`areas.${p.name}`, `a doorway of ${meters(high)} is too high for ${to}, whose ceiling is at ${meters(t.height!)}`, { example: `door_to: { to: "${to}", wide: ${wide}, high: ${Math.floor((t.height! - 0.1) * 10) / 10} }` }); return }
       doors.push(door)
-      holes.push({ area: p.name, side: c.side, at: along, half: HOLE, low: 0, high: DOOR.high + FRAME })
+      holes.push({ area: p.name, side: c.side, at: along, half, low: 0, high: high + FRAME })
+      // Nothing of the scene stands right before the way in from outside.
+      if (c.open && outdoors.has(p.name)) { const [ax, az] = isAlong(c.side) ? outward(r.axes, along, mid + sign * (deep / 2 + 0.6)) : outward(r.axes, mid + sign * (deep / 2 + 0.6), along); for (const s of under(stands, { x: ax, z: az, hu: isAlong(c.side) ? half : 0.6, hv: isAlong(c.side) ? 0.6 : half, turn: r.axes.turn }, r.floor, r.floor + high)) gone.add(s) }
       const other = t.kind === "zone" ? underZone(t)! : t
       if (other.kind === "room" && other !== r && !c.open) {
         const [u, v] = inward(other.axes, x, z)
-        holes.push({ area: other.name, side: OPPOSITE[c.side], at: isAlong(c.side) ? u : v, half: HOLE, low: 0, high: DOOR.high + FRAME })
+        holes.push({ area: other.name, side: OPPOSITE[c.side], at: isAlong(c.side) ? u : v, half, low: 0, high: high + FRAME })
       }
       // The axes of the doorway look out of the room, which is their -v.
       const a = axes(x, z, door.heading), out = deep / 2 + Math.max(c.gap, 0.01), in_ = deep / 2 + 0.01
-      jambs(a, DOOR.wide, DOOR.high, r.floor, -out, in_, trimOf(p.how) ?? "oak")
+      jambs(a, wide, high, r.floor, c.open && p.how.outside !== undefined ? -out - SKIN : -out, in_, trimOf(p.how) ?? "oak")
       if (other.kind === "scene" && !c.open) {
-        cuts.push(block(a, { u0: -HOLE, u1: HOLE, v0: -deep / 2 - c.gap - 0.1, v1: deep / 2 - WALL + 0.06 }, r.floor + 0.005, r.floor + DOOR.high + FRAME))
-        box(a, { u0: -HOLE, u1: HOLE, v0: -deep / 2, v1: c.thick - deep / 2 }, r.floor - SLAB, r.floor, p.how.floor ?? "oak")
+        cuts.push(block(a, { u0: -half, u1: half, v0: -deep / 2 - c.gap - 0.1, v1: deep / 2 - WALL + 0.06 }, r.floor + 0.005, r.floor + high + FRAME))
+        box(a, { u0: -half, u1: half, v0: -deep / 2, v1: c.thick - deep / 2 }, r.floor - SLAB, r.floor, p.how.floor ?? "oak")
       }
     })
   }
@@ -642,18 +729,26 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   }
   for (const d of doors) for (const s of d.spots) spots[s] = d.at
 
-  // Windows, spread over the parts of a side that nothing else is behind.
+  /** Parts of a side of a room that another room, or a part of a building, is behind. */
+  const behind = (r: AreaAt, side: Side): Span[] => Object.values(areas).flatMap((o): Span[] => o === r || o.kind === "zone" || o.ground || o.height === null && o.kind === "scene" ? [] : contacts(r, o).filter(c => c.side === side).map((c): Span => [c.from, c.to]))
+
+  // Windows: first those with a size, and then usual ones, spread over the parts of a side that nothing else is behind.
   const windows: WindowAt[] = []
   for (const p of Object.values(plans)) {
     const r = areas[p.name]
     if (!r) continue
-    const seen = new Set(p.how.windows ?? [])
+    for (const w of p.panes) {
+      const other = Object.values(areas).find(o => o !== r && o.kind !== "zone" && !o.ground && !(o.height === null && o.kind === "scene") && contacts(r, o).some(c => c.side === w.side && c.from < w.at + w.wide / 2 && c.to > w.at - w.wide / 2))
+      if (other) { refuse(`areas.${p.name}`, `${p.name} can't have a window there in its ${w.side} wall: ${other.name} is behind it`, { valid: SIDES.filter(s => !behind(r, s).length).map(s => `side: "${s}"`), example: `door_to: { to: "${other.name}", wide: ${w.wide} }  makes a wide opening between both` }); continue }
+      windows.push({ area: r.name, side: w.side, at: w.at, wide: w.wide, low: w.low, high: w.high })
+      holes.push({ area: r.name, side: w.side, at: w.at, half: w.wide / 2, low: w.low, high: w.low + w.high })
+    }
+    const seen = new Set((p.how.windows ?? []).filter(w => typeof w === "string"))
     for (const w of seen) if (!(SIDES as readonly string[]).includes(w)) refused.push(unknown("side", w, SIDES, { at: `areas.${p.name}` }))
     const spansOf = (side: Side): Span[] => {
       const half = isAlong(side) ? r.hu : r.hv
-      const behind = Object.values(areas).flatMap((o): Span[] => o === r || o.kind === "zone" || o.ground || o.height === null && o.kind === "scene" ? [] : contacts(r, o).filter(c => c.side === side).map((c): Span => [c.from - 0.2, c.to + 0.2]))
       const mine = holes.filter(h => h.area === r.name && h.side === side).map((h): Span => [h.at - h.half - 0.15, h.at + h.half + 0.15])
-      return freeSpans(-half + 0.2, half - 0.2, [...behind, ...mine]).filter(([a, b]) => b - a >= 0.8)
+      return freeSpans(-half + 0.2, half - 0.2, [...behind(r, side).map(([a, b]): Span => [a - 0.2, b + 0.2]), ...mine]).filter(([a, b]) => b - a >= 0.8)
     }
     for (const side of SIDES) if (seen.has(side)) {
       const spans = spansOf(side)
@@ -673,15 +768,18 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   }
 
   // The rooms themselves: floor, ceiling, walls around the holes, windows and lamps.
-  const lamps: Base["lamps"] = []
+  const lamps: Base["lamps"] = [], roofs: Base["roofs"] = []
   for (const p of Object.values(plans)) {
     const r = areas[p.name]
     if (!r) continue
     const f = r.floor, top = f + p.high, whole: Rect = { u0: -r.hu - WALL, u1: r.hu + WALL, v0: -r.hv - WALL, v1: r.hv + WALL }
     cuts.push(block(r.axes, { u0: whole.u0 + 0.005, u1: whole.u1 - 0.005, v0: whole.v0 + 0.005, v1: whole.v1 - 0.005 }, f - SLAB, top + SLAB))
-    box(r.axes, whole, f - SLAB, f, p.how.floor ?? "oak")
+    // What the room stands on goes, and its floor goes down to the lowest ground around it.
+    for (const s of under(stands, outer(r), f - SLAB, top)) gone.add(s)
+    const bottom = Math.min(f - SLAB, (outdoors.get(p.name) ?? f) - 0.05)
+    box(r.axes, whole, bottom, f, p.how.floor ?? "oak")
     box(r.axes, whole, top, top + SLAB, painted(p.how.ceiling ?? WHITE))
-    const walls = painted(p.how.walls ?? "paint"), trim = trimOf(p.how), frames = trim ?? "oak"
+    const walls = painted(p.how.walls ?? "paint"), trim = trimOf(p.how), frames = trim ?? "oak", outside = p.how.outside === undefined ? null : painted(p.how.outside)
     for (const side of SIDES) {
       const along = isAlong(side), sign = side === "south" || side === "east" ? 1 : -1, half = along ? r.hu + WALL : r.hv, face = along ? r.hv : r.hu
       const [n0, n1] = sign > 0 ? [face, face + WALL] : [-face - WALL, -face]
@@ -696,23 +794,51 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
         const ends = holes.filter(h => h.area === r.name && h.side === side && !h.low).map((h): Span => [h.at - h.half, h.at + h.half])
         for (const [a0, a1] of freeSpans(-(along ? r.hu : r.hv), along ? r.hu : r.hv, ends)) inside(a0, a1, 0, SKIRTING.high, SKIRTING.thick, trim)
       }
+      // The outer layer, where nothing else touches the wall, from the ground to the top of the ceiling.
+      const end = (along ? r.hu + SKIN : r.hv) + WALL, out = outside ? freeSpans(-end, end, behind(r, side).map(([b0, b1]): Span => [b0 - WALL, b1 + WALL])) : []
+      const skin = (a0: number, a1: number, y0: number, y1: number): void => {
+        for (const [p0, p1] of out) {
+          const from = Math.max(a0, p0), to = Math.min(a1, p1), [o0, o1] = sign > 0 ? [n1, n1 + SKIN] : [n0 - SKIN, n0]
+          if (to > from) box(r.axes, along ? { u0: from, u1: to, v0: o0, v1: o1 } : { u0: o0, u1: o1, v0: from, v1: to }, f + y0, f + y1, outside!)
+        }
+      }
+      skin(-end, end, bottom - f, 0)
+      skin(-end, end, p.high, p.high + SLAB)
+      skin(-end, -half, 0, p.high)
+      skin(half, end, 0, p.high)
+      const wall = (a0: number, a1: number, y0: number, y1: number): void => { part(a0, a1, y0, y1); if (y1 > y0 && a1 > a0) skin(a0, a1, y0, y1) }
       let at = -half
       for (const h of holes.filter(h => h.area === r.name && h.side === side).sort((a, b) => a.at - b.at)) {
-        part(at, h.at - h.half, 0, p.high)
-        part(h.at - h.half, h.at + h.half, 0, h.low)
-        part(h.at - h.half, h.at + h.half, h.high, p.high)
+        wall(at, h.at - h.half, 0, p.high)
+        wall(h.at - h.half, h.at + h.half, 0, h.low)
+        wall(h.at - h.half, h.at + h.half, h.high, p.high)
         at = h.at + h.half
         if (!h.low) continue
-        const b = 0.04
-        inside(h.at - h.half - SILL.deep, h.at + h.half + SILL.deep, h.low - SILL.thick, h.low, SILL.deep, frames)
-        for (const [a0, a1] of [[-h.half, -h.half + b], [-b / 2, b / 2], [h.half - b, h.half]] as const) part(h.at + a0, h.at + a1, h.low, h.high, frames, 0.03)
-        for (const [q0, q1] of [[-h.half + b, -b / 2], [b / 2, h.half - b]] as const) {
+        const b = 0.04, long = 2 * h.half, n = Math.max(panesIn(long), long > 0.69 && long <= WINDOW.wide ? 2 : 1)
+        if (h.low > 0.3) inside(h.at - h.half - SILL.deep, h.at + h.half + SILL.deep, h.low - SILL.thick, h.low, SILL.deep, frames)
+        // The bars between the panes, and each pane in its frame.
+        const bars = Array.from({ length: n + 1 }, (_, i): Span => i === 0 ? [-h.half, -h.half + b] : i === n ? [h.half - b, h.half] : [long * i / n - h.half - b / 2, long * i / n - h.half + b / 2])
+        for (const [a0, a1] of bars) part(h.at + a0, h.at + a1, h.low, h.high, frames, 0.03)
+        for (let i = 0; i < n; i++) {
+          const q0 = bars[i]![1], q1 = bars[i + 1]![0]
           part(h.at + q0, h.at + q1, h.low, h.low + b, frames, 0.03)
           part(h.at + q0, h.at + q1, h.high - b, h.high, frames, 0.03)
           part(h.at + q0, h.at + q1, h.low + b, h.high - b, "glass", WALL / 2 - 0.004)
         }
       }
-      part(at, half, 0, p.high)
+      wall(at, half, 0, p.high)
+    }
+    if (p.roof) {
+      const { is, pitch, eaves } = p.roof, of = p.roof.of ? painted(p.roof.of) : ROOF, y = top + SLAB, grown = (e: number): Rect => ({ u0: whole.u0 - e, u1: whole.u1 + e, v0: whole.v0 - e, v1: whole.v1 + e })
+      const skin = outside ? SKIN : 0, over = grown(skin + eaves), body = grown(skin)
+      if (is === "flat") box(r.axes, over, y, y + 0.12, of)
+      else {
+        // The ridge goes along the longer side. The walls go on up to the roof, so that its eaves end above the ceiling.
+        const wide = body.u1, deep = body.v1, turned = deep > wide, [long, short] = turned ? [deep, wide] : [wide, deep], slope = Math.tan(pitch * RADIANS), lift = eaves * slope, high = short * slope, gable = outside ?? walls
+        for (const e of [{ ...body, v1: body.v0 + WALL }, { ...body, v0: body.v1 - WALL }, { ...body, u1: body.u0 + WALL, v0: body.v0 + WALL, v1: body.v1 - WALL }, { ...body, u0: body.u1 - WALL, v0: body.v0 + WALL, v1: body.v1 - WALL }]) box(r.axes, e, y, y + lift, gable)
+        roofs.push({ at: [r.axes.x, y + lift, r.axes.z], half: [long, short], turn: wrap(r.axes.turn + (turned ? Math.PI / 2 : 0)), high, eaves, hip: is === "hip", material: of, gable })
+        cuts.push(block(r.axes, over, y, y + lift + high + 0.2))
+      }
     }
     const lux = p.how.light ?? LUX
     if (lux > 0) {
@@ -726,11 +852,25 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
     }
   }
 
-  // Surfaces of the scene.
+  // Surfaces of the scene, without those that were taken away.
   const surfaces: Record<string, SurfaceAt> = {}
   for (const name in scene.surfaces) {
     const s = scene.surfaces[name]!, f = frame(s.frame)
-    surfaces[name] = { name, area: s.area, height: s.height, heading: wrap(f.turn + s.facing * RADIANS), tops: s.tops.map(([u, v]) => { const [x, z] = outward(f, u, v); return { x, z, hu: s.size[0] / 2, hv: s.size[1] / 2, turn: f.turn } }) }
+    const tops = s.tops.map(([u, v]) => { const [x, z] = outward(f, u, v); return { x, z, hu: s.size[0] / 2, hv: s.size[1] / 2, turn: f.turn } }).filter(t => ![...gone].some(g => meet(g.foot, { ...t, hu: 0.05, hv: 0.05 })))
+    if (tops.length) surfaces[name] = { name, area: s.area, height: s.height, heading: wrap(f.turn + s.facing * RADIANS), tops }
+  }
+
+  // A spot of the ground that a room stands on now goes to the nearest free ground beside it.
+  const housed = (x: number, z: number, but: string): boolean => [...outdoors.keys()].some(n => n !== but && areas[n] && covers(areas[n], x, z, WALL + 0.45))
+  for (const s in spots) {
+    const home = areas[s.split(".")[0]!], [x, , z] = spots[s]!
+    if (!home || home.kind === "room" || home.kind === "zone" && housed(home.axes.x, home.axes.z, "") || doors.some(d => d.spots.includes(s)) || !housed(x, z, home.name)) continue
+    for (let far = 0.5, found = false; far < 30 && !found; far += 0.5) for (let k = 0; k < 24 && !found; k++) {
+      const q = [x + far * Math.sin(k * Math.PI / 12), z - far * Math.cos(k * Math.PI / 12)] as const
+      if (!covers(home, q[0], q[1], -0.3) || housed(...q, home.name) || solid.some(o => meet(o.at, { x: q[0], z: q[1], hu: 0.4, hv: 0.4, turn: 0 }))) continue
+      spots[s] = [q[0], floorAt(home, ...q), q[1]]
+      found = true
+    }
   }
 
   /** Nothing grows in rooms, before their doorways and where the player begins. */
@@ -754,7 +894,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   }
   const look = place.look
   return {
-    base: { ...(land ? { land: land.made } : {}), clear: scene.file === null ? clearings() : [], spots: Object.values(spots).flat(), scene: scene.file, look: typeof look === "string" ? { from: look } : look ?? {}, start: start.at, cuts, boxes, lamps, doorways: doors.map(d => ({ at: [d.at[0], d.at[1] + d.high / 2, d.at[2]], half: [d.wide / 2, d.high / 2, d.deep / 2], turn: d.heading })) },
-    areas, doors, windows, surfaces, spots, start, refused,
+    base: { ...(land ? { land: land.made } : {}), clear: scene.file === null ? clearings() : [], spots: Object.values(spots).flat(), scene: scene.file, look: typeof look === "string" ? { from: look } : look ?? {}, start: start.at, cuts, boxes, lamps, gone: madeGone(gone), roofs, doorways: doors.map(d => ({ at: [d.at[0], d.at[1] + d.high / 2, d.at[2]], half: [d.wide / 2, d.high / 2, d.deep / 2], turn: d.heading })) },
+    areas, doors, windows, surfaces, spots, standing: stands.filter(s => !gone.has(s)), gone: [...gone], start, refused,
   }
 }

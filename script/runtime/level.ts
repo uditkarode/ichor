@@ -1,6 +1,7 @@
 /** The level of a place, as main.ts and the world use it. The parts behind it are pure functions of what they are given. */
 import { scenes } from "../bases/all.js"
-import { areaOf, base, baseNames, isIn, names } from "./areas.js"
+import { areaOf, base, baseNames, isIn, names, standingIn } from "./areas.js"
+import { removable } from "./scenery.js"
 import type { Facing, PlaceFacts, WhereFacts } from "./areas.js"
 import type { Files } from "./defs.js"
 import { fill, settle } from "./fill.js"
@@ -131,12 +132,13 @@ export function levelOf(files: Files, name: string): Laid {
 }
 
 /** The names that out/names.d.ts needs: areas of all places and their scenes with their spots, surfaces and scenes. */
-export function knownPlaces(files: Files): { areas: Record<string, string[]>; surfaces: string[]; bases: string[] } {
-  const areas: Record<string, string[]> = {}, surfaces = new Set<string>()
+export function knownPlaces(files: Files): { areas: Record<string, string[]>; surfaces: string[]; scenery: string[]; bases: string[] } {
+  const areas: Record<string, string[]> = {}, surfaces = new Set<string>(), scenery = new Set<string>()
   for (const p of files.places.values()) {
     const n = names(p as unknown as PlaceFacts, scenes)
     for (const a in n.areas) areas[a] = [...new Set([...areas[a] ?? [], ...n.areas[a]!])]
     for (const s of n.surfaces) surfaces.add(s)
+    if (p.base !== undefined) for (const s of removable(standingIn(p.base, scenes))) scenery.add(s)
   }
-  return { areas, surfaces: [...surfaces], bases: [...baseNames(scenes)] }
+  return { areas, surfaces: [...surfaces], scenery: [...scenery], bases: [...baseNames(scenes)] }
 }

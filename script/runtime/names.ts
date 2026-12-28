@@ -5,6 +5,8 @@ export interface Known {
   /** Areas of all places with their spots, surfaces to put things on, and scenes to build on. */
   areas: Record<string, string[]>
   surfaces: string[]
+  /** What stands in the scenes and can be taken away. */
+  scenery: string[]
   bases: string[]
   /** Kinds that rules spawn, with the names that they give to them. */
   spawned: Map<string, Set<string>>
@@ -38,6 +40,7 @@ ${main === undefined ? "" : "  interface TextFile { texts: typeof the_texts }\n"
   interface Things { ${[...things].map(([n, k]) => `${JSON.stringify(n)}: ${quoted(k)}`).concat(numbered.map(k => `[spawned: \`${k}_\${number}\`]: ${JSON.stringify(k)}`)).join("; ")} }
   interface Areas { ${Object.entries(known.areas).map(([a, spots]) => `${JSON.stringify(a)}: ${quoted(spots)}`).join("; ")} }
   interface Surfaces { ${all(known.surfaces)} }
+  interface Scenery { ${all(known.scenery)} }
   interface Models { ${all(new Set([...files.models.keys(), ...known.models]))} }
   interface Materials { ${all(files.materials.keys())} }
   interface AnimalClips { ${all(known.animalClips)} }
