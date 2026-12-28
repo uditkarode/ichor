@@ -26,12 +26,15 @@ namespace ichor.people
     /// What they do beside all this, and what they have in their hands.
     pub act: Option<Act> = .None
     pub load: Option<Load> = .None
-    /// What they aim with.
+    /// What they have in their right hand that is made to be aimed, up or not.
     pub aim: Option<Aiming> = .None
+    /// What is in their left hand by itself, and the camera in their eyes.
+    pub left: Option<Load> = .None
+    pub view: Option<View> = .None
     /// The same for an animal, and whether it lies on the ground because it fell.
     pub stunt: Option<Stunt> = .None
     pub down: bool = false
-    /// How they carry their body, as someone who aims, crawls or swims.
+    /// How they carry their body, as someone who crawls or swims.
     pub stance: Option<Stance> = .None
 }
 
@@ -140,6 +143,15 @@ pub struct Actor {
     /// What is in their hands, and how much their arms are at it.
     load: Option<Load> = .None
     holding: f32 = 0.0
+    /// The same for the left hand alone.
+    left: Option<Load> = .None
+    has_left: f32 = 0.0
+    /// Where the things in the right and the left hand are in the space of the figure, for things that the hands go to.
+    fixed: Option<ichor.scene.Place> = .None
+    left_fixed: Option<ichor.scene.Place> = .None
+    /// How far the figure is moved over the ground and down for its eyes to be where the camera is.
+    slid: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    ducks: f32 = 0.0
     /// What goes on of their stance.
     carriage: Carriage = Carriage {}
     /// The pose that arms leave when they break off a movement, and seconds since.
@@ -287,7 +299,7 @@ priv fn Actor.choose(mut a: Actor, c: Cast, dt: f32) {
 pub fn Actor.to_world(a: Actor) -> math.Transform { math.Transform.from_rotation_translation(a.turn(), a.origin()) }
 
 fn Actor.turn(a: Actor) -> math.Quat { math.Quat.from_rotation_y(std.f32.PI - a.now.heading) }
-fn Actor.origin(a: Actor) -> math.Vec3 { math.Vec3.new(a.now.at.x, a.base, a.now.at.z) }
+fn Actor.origin(a: Actor) -> math.Vec3 { math.Vec3.new(a.now.at.x + a.slid.x, a.base, a.now.at.z + a.slid.z) }
 
 /// Where their feet came down in the last step of time.
 pub fn Actor.landings(a: Actor) -> Vec<math.Vec3> {
@@ -320,6 +332,7 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
         a.lift_feet()
         a.fresh = false
     } else if way > PUT_FROM { a.carry_over(k.body.root) }
+    let ducks = a.come_to_view(fresh, dt)
     a.was_at = a.now.at
     if dt > 0.0 { a.spin += (wrapped(a.now.heading - a.was_heading) / dt - a.spin) * part(14.0, dt) }
     a.was_heading = a.now.heading
@@ -336,10 +349,11 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
     }
 
     a.choose(c, dt)
-    if a.now.stance is .Some(s) { if s.way == .Low { a.now.low = true } }
+    if a.now.stance is .Some(s) { if s.way == .Low { a.now.low = true } } else { a.now.stance = a.stance_of_aim(c) }
     let poses = a.stride(c, dt)
     let going = a.going
     a.take_stance(c, mut poses, going, rises, fresh, dt)
+    a.recoil(c, mut poses)
     if a.has_cup() {
         if a.holds is .Some(clip) {
             let arm = c.moves[clip].clip.at(k.skeleton, k.tracks[clip], a.time)
@@ -357,6 +371,7 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
     if a.seat is .Some(s) { shift.y = (s.height - (if k.woman { SEAT_WOMAN } else { SEAT_MAN }) * k.skeleton.size()) * a.on_seat() }
     let steps = (!sits || a.on_seat() < 1.0) && !a.now.aloft && !(a.now.doing == .Own && c.moves[a.clip].clip.speed > 0.0)
     shift = shift.add(math.Vec3.new(0.0, -CROUCH, -BACK).scale(crouch)).add(a.keep_low(k, mut poses, dt))
+    if steps && a.carriage.loose < 0.5 { shift.y += ducks }
     a.lean_for(k, mut poses, shift, dt)
     a.square_up(k, mut poses, dt)
     let f = frames(k.skeleton, poses)

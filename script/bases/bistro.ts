@@ -1,4 +1,5 @@
 import type { Scene } from "../runtime/areas.js"
+import { things } from "./bistro_things.js"
 
 /**
  * The bistro Le Petit Coin at the corner of a small square, with its dining room, bar and terraces, and the streets around
@@ -58,6 +59,7 @@ export const bistro = {
     "terrace.tables": { area: "terrace", frame: "terrace", height: 1.09, tops: [[-3.56, 16.9], [-0.55, 16.95], [2.4, 17], [-4.65, 18.65], [-2.2, 18.65], [0.75, 18.75], [3.8, 18.8]], size: [0.7, 0.7], facing: 180 },
     "side_terrace.tables": { area: "side_terrace", frame: "bistro", height: 1.09, tops: [[-7.45, 6.4], [-7.5, 9.35], [-7.5, 12.2]], size: [0.7, 0.7], facing: 270 },
   },
+  things,
   solid: {
     "the house above the archway": { frame: "terrace", from: [6.7, 4.2], to: [18, 30] },
     "the house north of the bistro": { frame: "north", from: [-6.3, -21.5], to: [-2.5, 6] },

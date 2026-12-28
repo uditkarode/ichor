@@ -5,7 +5,7 @@ export default screen({
   layer: 10,
   pauses: true,
   show: ({ world }) => world.stage !== "play",
-  view: ({ world }) => {
+  view: ({ world, player }) => {
     const { diamond, mask, portrait, seen, took } = world.state
     const won = world.stage === "won"
     const works = [diamond, mask, portrait].filter(x => x).length
@@ -18,6 +18,7 @@ export default screen({
           press={() => {
             const { tries } = world.state
             Object.assign(world.state, { tries: tries + 1, help: "none", mask: false, portrait: false, diamond: false, seen: 0, leaving: false, took: 0 })
+            for (const t of player.items) t.remove()
             world.goTo("museum")
           }}
           style={{ backgroundColor: GOLD, borderRadius: 10, padding: [16, 52], margin: [20, 0, 0, 0] }}

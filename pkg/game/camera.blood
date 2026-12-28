@@ -1,8 +1,8 @@
 /// The camera behind the player: where it is, and how near a wall lets it get.
 namespace ichor.game
 
-/// Meters from the player's head to the camera: back, to the right, and up.
-@derive(Copy) pub struct Shoulder { pub back: f32 = 2.2, pub right: f32 = 0.75, pub up: f32 = 0.15 }
+/// Meters from the player's head to the camera: back, to the right, and up. The thing `past` is not in its way.
+@derive(Copy) pub struct Shoulder { pub back: f32 = 2.2, pub right: f32 = 0.75, pub up: f32 = 0.15, pub past: Option<u64> = .None }
 
 /// The room that the camera needs around it.
 const LENS_ROOM: f32 = 0.14
@@ -12,8 +12,8 @@ pub fn Shoulder.room(s: Shoulder, m: ichor.motion.Motion, head: math.Vec3, forwa
     let right = math.Vec3.new(-forward.z, 0.0, forward.x).normalize_or_zero()
     let beside = head.add(right.scale(s.right)).add(math.Vec3.new(0.0, s.up, 0.0))
     // A little less than there is room for, so that the way back does not begin in a wall.
-    let from_ = head.lerp(beside, std.f32.max(m.clear(head, beside, LENS_ROOM) - 0.05, 0.0))
-    (from_, m.clear(from_, from_.sub(forward.scale(s.back)), LENS_ROOM) * s.back)
+    let from_ = head.lerp(beside, std.f32.max(m.clear_past(head, beside, LENS_ROOM, s.past) - 0.05, 0.0))
+    (from_, m.clear_past(from_, from_.sub(forward.scale(s.back)), LENS_ROOM, s.past) * s.back)
 }
 
 /// What `engine_begin` told about the camera, or none when it is in the player's eyes.

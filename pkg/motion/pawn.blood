@@ -23,6 +23,10 @@ pub struct Pawn {
     pub turned: f32 = 0.0
     /// How far down the ground lets them go, for what comes from above.
     priv down: f32 = 0.0
+    /// Whether it swims, the meters of water above its feet, and whether it goes down in it.
+    pub swims: bool = false
+    pub deep: f32 = 0.0
+    pub dives: bool = false
     /// The thing that moves and presses into them where they have no room to give way.
     pub pressed: Option<u64> = .None
     /// The last place with ground, for those who fall out of the world.
@@ -132,10 +136,16 @@ pub fn Motion.walk(mut m: Motion, mut p: Pawn, goal: math.Vec3, jump: f32, secon
 
 priv fn go(mut m: Motion, mut p: Pawn, goal: math.Vec3, jump: f32, dt: f32) fails { bbox3d.WorldError } {
     let v = p.velocity
+    p.deep = depth_at(m, p.at)
+    let swims = p.swims_in(p.deep)
+    if swims != p.swims {
+        p.swims = swims
+        if swims { p.on_ground = false }
+    }
     let more = math.Vec3.new(goal.x - v.x, 0.0, goal.z - v.z)
     let most = (if p.on_ground { GRIP } else { AIR_GRIP }) * dt
     // In the air the speed stays when nobody steers.
-    if p.on_ground || goal.length_sq() > 0.0 { v = v.add(if more.length() > most { more.normalize_or_zero().scale(most) } else { more }) }
+    if swims { v = p.stroke(v, goal, p.deep, dt) } else if p.on_ground || goal.length_sq() > 0.0 { v = v.add(if more.length() > most { more.normalize_or_zero().scale(most) } else { more }) }
     let stood = p.on_ground
     if p.on_ground {
         v.y = 0.0
@@ -145,14 +155,18 @@ priv fn go(mut m: Motion, mut p: Pawn, goal: math.Vec3, jump: f32, dt: f32) fail
         }
     }
     p.landed = 0.0
-    p.ground(mut m, mut v, dt)?
+    if !swims || p.deep < AFLOAT + 0.05 { p.ground(mut m, mut v, dt)? } else if under(m, p.at, 0.0)? is .Some(u) {
+        // The bottom holds whoever dives.
+        v.y = std.f32.max(v.y, -u.above * 4.0)
+        p.lift = 0.0
+    } else { p.lift = 0.0 }
     // The speed of someone on the ground is that beside what they stand on, and in the air it is that beside the world.
     if stood && !p.on_ground { v = v.add(p.carried) }
     if !stood && p.on_ground { if p.stands_on is .Some(b) {
         p.carried = speed_under(m, b, p.at, dt)?
         v = v.sub(math.Vec3.new(p.carried.x, 0.0, p.carried.z))
     } }
-    if !p.on_ground { v.y -= GRAVITY * dt }
+    if !p.on_ground && !swims { v.y -= GRAVITY * dt }
 
     let met = meet(m, p.at)?
     for x in met { push(mut m, p.at, x, mut v, dt)? }
@@ -176,7 +190,7 @@ priv fn go(mut m: Motion, mut p: Pawn, goal: math.Vec3, jump: f32, dt: f32) fail
     p.velocity = from3(bbox3d.clip_vector(planes, vec3(v)))
     p.touches = touches_of(m, met, planes)?
     p.pressed = if met.len() > 0 { pressed_by(m, meet(m, p.at)?)? } else { .None }
-    if p.on_ground { p.safe = p.at }
+    if p.on_ground || swims { p.safe = p.at }
     if p.at.y < LOST_BELOW || p.at.y < p.safe.y - 40.0 { p.put(p.safe.add(math.Vec3.new(0.0, 0.1, 0.0))) }
 }
 

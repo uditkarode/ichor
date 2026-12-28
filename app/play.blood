@@ -147,7 +147,7 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
     // Clips of the game are in its folder assets/clips.
     from_.push(std.path.join(folders.game, "assets"))
     let people = load_people(mut s, from_, 0, chairs, roles)?
-    people.enter(mut s)
+    people.enter(mut s, filling.player is .Some(_))
     motion.host(people.all.len(), ichor.sound.Stuff.Cloth.index())?
     stage.first = people.first_role()
     stage.fill(mut motion, filling, movers)?
@@ -410,13 +410,16 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
     // What people have in their hands is placed after they moved.
     let in_hands: Vec<u64> = []
     for g in s.plays[0].grasps { for m in s.motion.movers_of(g.thing) { in_hands.push(m.0) } }
-    for p in s.motion.places()? { if !in_hands.contains(p.mover) { s.r.world.place(p.mover, s.plays[0].stage.reeled(p.mover, p.to_world), p.shown) } }
+    for p in s.motion.places()? { if !in_hands.contains(p.mover) { s.r.world.place(p.mover, s.plays[0].stage.reeled(s.motion, p.mover, p.to_world), p.shown) } }
     let news = std.mem.replace(mut s.plays[0].stage.news, ichor.game.News {})
-    s.plays[0].in_hands = s.held_now(news.acts)?
-    s.plays[0].act = s.act_of(news.acts, 1)
-    s.plays[0].load = s.load_of(1)
-    s.plays[0].aims = news.aims.clone()
-    s.plays[0].stance = s.stance_of(news.acts, 1).0
+    // A frame in which no time goes by tells nothing of them, and all stays as it was.
+    if news.told {
+        s.plays[0].in_hands = s.held_now(news.acts)?
+        s.plays[0].aims = news.aims.clone()
+        s.plays[0].act = s.act_of(news.acts, 1)
+        s.plays[0].load = s.load_of(1)
+        s.plays[0].stance = s.stance_of(news.acts, 1).0
+    }
     for i in 0..news.people.len() {
         let p = news.people[i]
         let who = i + 2
@@ -434,8 +437,8 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
                 falls = .Some(way.normalize_or_zero().scale(std.f32.clamp((way.length() - 0.2) / 0.12, FALLS, FLUNG)))
             } } }
         }
-        let now = ichor.people.State { at: p.at, heading: p.heading, speed: p.speed, side: p.side, low: p.low, doing, looks: p.looks, act: s.act_of(news.acts, who), load: s.load_of(who), stunt: s.stunt_of(news.acts, who, i), stance: s.stance_of(news.acts, who).0, aim: s.aim_of(who) }
-        s.people.tell(mut s.motion, i, now, if p.doing == ichor.game.SITS { .Some(p.seat) } else { .None }, falls)?
+        let now = ichor.people.State { at: p.at, heading: p.heading, speed: p.speed, side: p.side, low: p.low, doing, looks: p.looks, act: s.act_of(news.acts, who), load: s.load_of(who), left: s.left_of(who), stunt: s.stunt_of(news.acts, who, i), stance: s.stance_of(news.acts, who).0, aim: s.aim_of(who) }
+        s.people.tell(mut s.motion, i, now, if p.doing == ichor.game.SITS || (p.doing == ichor.game.RIDES && p.seat > 0.0) { .Some(p.seat) } else { .None }, falls)?
     }
     for x in news.names { if x.0 < s.plays[0].names.len() { s.plays[0].names[x.0] = x.1.clone() } }
     if news.scene_look { s.take_scene_look() }
@@ -458,9 +461,15 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
 const FALLS: f32 = 1.3
 const FLUNG: f32 = 7.0
 
-/// What someone aims with, for their arms.
+/// What someone has in their hand to aim with, for their arms.
 fn Session.aim_of(s: Session, who: u64) -> Option<ichor.people.Aiming> {
-    for a in s.plays[0].aims { if a.who == who { return .Some(ichor.people.Aiming { at: a.at, turn: a.turn, grip: a.grip, rest: a.rest, much: a.much }) } }
+    for a in s.plays[0].aims {
+        if a.who != who || !s.plays[0].in_hands.any(|h| h.0 == a.thing && h.1 == who) { continue }
+        let middle = s.plays[0].stage.shape_of(s.motion, a.thing).middle
+        // The eyes in the picture go up and down with the steps, and what is before them does too.
+        let nods = if who == 1 && s.player.in_eyes() { s.r.camera.eye.sub(a.eyes) } else { math.Vec3.ZERO }
+        return .Some(ichor.people.Aiming { at: a.at.add(a.turn.mul_vec3(middle)).add(nods), turn: a.turn, grip: a.grip.sub(middle), rest: a.rest.sub(middle), much: a.much, shot: a.shot, kick: a.kick, alone: s.left_of(who) is .Some(_) })
+    }
     .None
 }
 
@@ -469,6 +478,11 @@ priv fn Session.act_of(s: Session, acts: [ichor.game.Move], who: u64) -> Option<
     for x in acts {
         if x.who != who { continue }
         if x.name.starts_with(STANCE_MARK) { continue }
+        if x.name == RELOADS {
+            let .Some(aim) = s.aim_of(who) else { continue }
+            let .Some(clip) = s.people.cast.refill(s.kind_of(who), aim) else { continue }
+            return .Some(ichor.people.Act { deed: .Play, since: x.since, seconds: x.seconds, clip, refills: true })
+        }
         let .Some(deed) = ichor.people.Deed.named(x.name) else {
             let .Some(clip) = s.people.cast.done_by(s.kind_of(who), x.name) else { return .None }
             return .Some(ichor.people.Act { deed: .Play, since: x.since, seconds: x.seconds, to: x.to, clip, loose: x.name == "pull_up" })
@@ -478,6 +492,8 @@ priv fn Session.act_of(s: Session, acts: [ichor.game.Move], who: u64) -> Option<
     .None
 }
 
+/// What someone does in that list who fills what they aim with.
+const RELOADS: str = "reload"
 /// What is before the names of stances in the list of what people do.
 const STANCE_MARK: str = "stance."
 
@@ -504,7 +520,7 @@ priv fn Session.stunt_of(s: Session, acts: [ichor.game.Move], who: u64, role: u6
 /// How someone holds a thing.
 priv fn Session.load_of_thing(s: Session, thing: u64) -> ichor.people.Load {
     let shape = s.plays[0].stage.shape_of(s.motion, thing)
-    ichor.people.Load.of(shape.size, s.plays[0].stage.grips[thing]).made_of([(x.middle.sub(shape.middle), x.size) for x in shape.solids])
+    ichor.people.Load.of(shape.size, s.plays[0].stage.grips[thing]).made_of([(x.middle.sub(shape.middle), x.size) for x in shape.solids]).shining(s.plays[0].stage.beam_of(thing))
 }
 
 /// Whether a thing of the place is there to be seen, beside what people hold.
@@ -518,7 +534,7 @@ priv fn Session.held_now(s: Session, acts: [ichor.game.Move]) -> Vec<(u64, u64)>
     let out = s.plays[0].stage.held.clone()
     for g in s.plays[0].grasps {
         let .Some(who) = g.who else { continue }
-        if who == 1 && !s.player.behind && !s.player.filmed { continue }
+        if who == 1 && s.player.body is .None { continue }
         if !acts.any(|x| x.who == who && x.thing == .Some(g.thing) && (x.name == "give" || x.name == "put") && x.since < x.touch) { continue }
         if !out.any(|h| h.0 == g.thing) && !s.is_shown(g.thing)? { continue }
         out.retain({ h => h.0 != g.thing })
@@ -527,10 +543,23 @@ priv fn Session.held_now(s: Session, acts: [ichor.game.Move]) -> Vec<(u64, u64)>
     out
 }
 
-/// What someone has in their hands. Of several things it is the last one.
+/// What someone has in their hands. Of several things it is the last one that is not worn.
 priv fn Session.load_of(s: Session, who: u64) -> Option<ichor.people.Load> {
     let out: Option<ichor.people.Load> = .None
-    for h in s.plays[0].in_hands { if h.1 == who { out = .Some(s.load_of_thing(h.0)) } }
+    for h in s.plays[0].in_hands { if h.1 == who && s.plays[0].stage.worn[h.0] is .None { out = .Some(s.load_of_thing(h.0)) } }
+    out
+}
+
+/// Where a thing is worn, for one whose kind says that.
+priv fn Session.worn_on(s: Session, thing: u64) -> Option<(ichor.people.WornOn, math.Vec3)> {
+    let .Some(x) = s.plays[0].stage.worn[thing] else { return .None }
+    if ichor.people.WornOn.named(x.0) is .Some(on) { .Some((on, x.1)) } else { .None }
+}
+
+/// What someone wears in their left hand.
+fn Session.left_of(s: Session, who: u64) -> Option<ichor.people.Load> {
+    let out: Option<ichor.people.Load> = .None
+    for h in s.plays[0].in_hands { if h.1 == who { if s.worn_on(h.0) is .Some(x) { if x.0 == .LeftHand { out = .Some(s.load_of_thing(h.0)) } } } }
     out
 }
 
@@ -539,34 +568,49 @@ priv fn Session.load_of(s: Session, who: u64) -> Option<ichor.people.Load> {
 const IN_HAND: math.Vec3 = math.Vec3 { x: 0.2, y: -0.2, z: 0.38 }
 const LARGER: f32 = 0.7
 
-/// Where something is in the hands of a body that is not shown, with its middle at the origin.
-priv fn Session.before_eyes(s: Session, size: math.Vec3) -> ichor.scene.Place {
+/// Where something is in the hands of a body that is not shown, with its middle at the origin. `side` is -1 for the left hand.
+priv fn Session.before_eyes(s: Session, size: math.Vec3, side: f32) -> ichor.scene.Place {
     let c = s.r.camera
     let f = c.forward
     let right = math.Vec3.new(-f.z, 0.0, f.x).normalize_or_zero()
     let ahead = math.Vec3.new(f.x, 0.0, f.z).normalize_or_zero()
     let large = std.f32.max(size.x, std.f32.max(size.y, size.z)) * LARGER
     // It follows the head up and down, but less than the eyes do.
-    let place = c.eye.add(right.scale(IN_HAND.x + large * 0.3)).add(math.Vec3.new(0.0, IN_HAND.y - large * 0.3 + f.y * 0.25, 0.0)).add(ahead.scale(IN_HAND.z + large))
+    let place = c.eye.add(right.scale((IN_HAND.x + large * 0.3) * side)).add(math.Vec3.new(0.0, IN_HAND.y - large * 0.3 + f.y * 0.25, 0.0)).add(ahead.scale(IN_HAND.z + large))
     ichor.scene.Place { at: place, turn: math.Quat.from_rotation_y(-heading_to(ahead)) }
 }
 
-/// Shows what people have in their hands, and what just left them. Of several things it is the last one.
+/// The same for something that is worn: over the eyes, and below them what is on the back and at the belt.
+priv fn Session.beside_eyes(s: Session, on: ichor.people.WornOn, size: math.Vec3) -> ichor.scene.Place {
+    if on == .LeftHand { return s.before_eyes(size, -1.0) }
+    let f = s.r.camera.forward
+    let ahead = math.Vec3.new(f.x, 0.0, f.z).normalize_or_zero()
+    let off: (f32, f32) = match on { .Head => (0.1, 0.0), .Face => (0.0, 0.06), .Back => (-0.4, -0.25), _ => (-0.7, 0.0) }
+    let turn = math.Quat.from_rotation_y(-heading_to(ahead))
+    // A lamp on the head shines to where they look.
+    let tilt = if on == .Head || on == .Face { math.Quat.from_rotation_x(std.f32.asin(std.f32.clamp(f.y, -1.0, 1.0))) } else { math.Quat.IDENTITY }
+    ichor.scene.Place { at: s.r.camera.eye.add(math.Vec3.new(0.0, off.0, 0.0)).add(ahead.scale(off.1)), turn: turn.mul(tilt) }
+}
+
+/// Shows what people have in their hands and what they wear, and what just left them. Of several things for one place it is the last one.
 fn Session.show_held(mut s: Session, seconds: f32) fails { ichor.motion.MotionError } {
     let held = s.plays[0].in_hands.clone()
     let before = std.mem.replace(mut s.plays[0].grasps, [])
     for k in 0..held.len() {
         let (thing, who) = held[k]
-        if held[k + 1..].any(|h| h.1 == who) { continue }
-        let body: Option<u64> = if who > 1 { .Some(s.people.first_role() + who - 2) } else if s.player.behind || s.player.filmed { s.player.body } else { .None }
+        let worn = s.worn_on(thing)
+        let on: Option<ichor.people.WornOn> = if worn is .Some(x) { .Some(x.0) } else { .None }
+        if held[k + 1..].any(|h| h.1 == who && (if s.worn_on(h.0) is .Some(x) { on == .Some(x.0) } else { on is .None })) { continue }
+        let is_seen = who > 1 || !s.player.in_eyes() || s.eyes_on is .Some(_) || s.player.body is .None
+        let body: Option<u64> = if who > 1 { .Some(s.people.first_role() + who - 2) } else { s.player.body }
         let shape = s.plays[0].stage.shape_of(s.motion, thing)
-        let hand: Option<ichor.scene.Place> = if body is .Some(b) { s.people.all[b].held(s.people.cast) } else { .Some(s.before_eyes(shape.size)) }
-        for a in s.plays[0].aims {
-            if a.who != who || a.thing != thing { continue }
+        let hand: Option<ichor.scene.Place> = if body is .Some(b) {
+            if worn is .Some(x) { s.people.all[b].wears(s.people.cast, x.0, shape.size, x.1) } else { s.people.all[b].held(s.people.cast) }
+        } else if on is .Some(x) { .Some(s.beside_eyes(x, shape.size)) } else { .Some(s.before_eyes(shape.size, 1.0)) }
+        if body is .None { for a in s.plays[0].aims { if a.who == who && a.thing == thing {
             // The eyes in the picture go up and down with the steps, and what is before them does too.
-            let at = a.at.add(a.turn.mul_vec3(shape.middle)).add(if body is .None { s.r.camera.eye.sub(a.eyes) } else { math.Vec3.ZERO })
-            hand = .Some(if hand is .Some(h) { ichor.scene.Place { at: h.at.lerp(at, a.much), turn: h.turn.slerp(a.turn, a.much) } } else { ichor.scene.Place { at, turn: a.turn } })
-        }
+            hand = .Some(ichor.scene.Place { at: a.at.add(a.turn.mul_vec3(shape.middle)).add(s.r.camera.eye.sub(a.eyes)), turn: a.turn })
+        } } }
         let .Some(to) = hand else { continue }
         let w = s.motion.where_is(thing)?
         let there = ichor.scene.Place { at: w.at.add(w.turn.mul_vec3(shape.middle)), turn: w.turn }
@@ -576,7 +620,9 @@ fn Session.show_held(mut s: Session, seconds: f32) fails { ichor.motion.MotionEr
         let act: Option<ichor.people.Act> = if body is .Some(b) { s.people.all[b].now.act } else { .None }
         let waits = if act is .Some(x) { x.deed == .Take && x.since < x.touch } else { false }
         if !waits { g.since += seconds }
-        s.glide(g, to, shape.middle)
+        // What is on the head of the player is over their eyes, and what is near a body that hides the camera is not in the picture.
+        let own = who == 1 && ((!is_seen || body is .None) && (on == .Some(.Head) || on == .Some(.Face)) || s.is_inside())
+        s.glide(g, to, shape.middle, own)
     }
     for b in before {
         if held.any(|h| h.0 == b.thing) || !s.is_shown(b.thing)? { continue }
@@ -584,17 +630,20 @@ fn Session.show_held(mut s: Session, seconds: f32) fails { ichor.motion.MotionEr
         g.since += seconds
         let w = s.motion.where_is(b.thing)?
         let middle = s.plays[0].stage.shape_of(s.motion, b.thing).middle
-        if g.since < INTO_HAND { s.glide(g, ichor.scene.Place { at: w.at.add(w.turn.mul_vec3(middle)), turn: w.turn }, middle) }
+        if g.since < INTO_HAND { s.glide(g, ichor.scene.Place { at: w.at.add(w.turn.mul_vec3(middle)), turn: w.turn }, middle, false) } else { for m in s.motion.movers_of(b.thing) { s.r.world.unhide(m.0) } }
     }
 }
 
-/// Shows a thing on its way into a hand or out of it. `middle` is that of its shape.
-priv fn Session.glide(mut s: Session, g: Grasp, to: ichor.scene.Place, middle: math.Vec3) {
+/// Whether the camera behind the player came so near that their body is left out of the picture.
+priv fn Session.is_inside(s: Session) -> bool { if s.people.led is .Some(l) { l.own && s.player.behind } else { false } }
+
+/// Shows a thing on its way into a hand or out of it. `middle` is that of its shape, and `own` whether only light and mirrors meet it.
+priv fn Session.glide(mut s: Session, g: Grasp, to: ichor.scene.Place, middle: math.Vec3, own: bool) {
     let part_ = std.f32.min(g.since / INTO_HAND, 1.0)
     let at = ichor.scene.Place { at: g.from_.at.lerp(to.at, part_ * part_ * (3.0 - 2.0 * part_)), turn: g.from_.turn.slerp(to.turn, part_) }
     s.plays[0].grasps.push(Grasp { at, ..g })
-    let own = math.Transform.from_rotation_translation(at.turn, at.at.sub(at.turn.mul_vec3(middle)))
-    for m in s.motion.movers_of(g.thing) { s.r.world.place(m.0, own.mul(m.1), true) }
+    let whole = math.Transform.from_rotation_translation(at.turn, at.at.sub(at.turn.mul_vec3(middle)))
+    for m in s.motion.movers_of(g.thing) { s.r.world.place_unseen(m.0, whole.mul(m.1), own) }
 }
 
 /// The settings of a scene that looks of a game can change.

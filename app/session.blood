@@ -855,7 +855,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             s.run_on(1, 1.0 / 60.0)?
         }
         "type" => {
-            if s.plays.len() == 0 { fail Refused { why: "no game runs here", example: "ichor play game=games/cafe_night" } }
+            let _ = s.ask_play("engine_types", "")?
             s.plays[0].typed = w.plain[0].clone()
             s.run_on(1, 1.0 / 60.0)?
         }

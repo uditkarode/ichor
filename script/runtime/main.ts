@@ -9,10 +9,11 @@ import { freshCamera, hasPointer, keepCamera, pointed, shownAt } from "./camera.
 import { play as playCutscene, running as filmRunning } from "./cutscene.js"
 import { choose } from "./dialogue.js"
 import { sorted } from "./defs.js"
-import type { Data, Files, KindDef, ModelDef, PlaceDef } from "./defs.js"
+import type { Data, Files, KindDef, ModelDef, PlaceDef, TestDef } from "./defs.js"
 import { forEffects, makesEffects } from "./effects.js"
 import { unlit } from "./handover.js"
 import type { Base, Filling, MaterialMade, ModelMade } from "./handover.js"
+import { drivesMade, factsOf, lampsOff, seatAll, takeVehicles, withWheels } from "./vehicles.js"
 import { host } from "./host.js"
 import type { V3 } from "./host.js"
 import { add, ahead, RADIANS, scale } from "./vec.js"
@@ -23,11 +24,11 @@ import { kernelHelp } from "./kernel_help.js"
 import { topic } from "./topics.js"
 import { callAgain, cloned, fits, openKernels, renewed, revived, saved, useWorld } from "./kernels.js"
 import { declared } from "./names.js"
-import { Refusal, unknown } from "./refusal.js"
+import { badName, Refusal, unknown } from "./refusal.js"
 import { explainRust } from "./rust.js"
 import { takeSounds } from "./recordings.js"
 import { partsOf } from "./plan.js"
-import { places, told } from "./trace.js"
+import { entry, places, told } from "./trace.js"
 import type { Told } from "./trace.js"
 import { resting } from "./people.js"
 import { carrySpawned, FLASH, mostOf, NO_SPARES, spawnedBy } from "./spawn.js"
@@ -48,6 +49,7 @@ import type { Laid } from "./level.js"
 import { clipsOf } from "./animals.js"
 import { plainKinds, readLibrary, takeUsed } from "./library.js"
 import { readClips } from "./stances.js"
+import { wornOf } from "./worn.js"
 import type { Library } from "./library.js"
 
 /** What stays for as long as the scripts are loaded. */
@@ -120,11 +122,14 @@ function wrong(files: Files): Refusal[] {
   }
   if (files.places.size && !files.places.has(files.game.first)) out.push(new Refusal(`game.ts begins with the place "${files.game.first}", which is not there`, { at: "game.ts", valid: [...files.places.keys()] }))
   for (const name of files.kinds.keys()) if (files.characters.has(name)) out.push(new Refusal(`two files have the name ${name}`, { at: `kinds/${name}` }))
+  const named = (name: string, at: string): void => { const bad = badName(name); if (bad) out.push(new Refusal(bad.why, { ...bad.more, at })) }
+  for (const name of [...files.kinds.keys(), ...files.characters.keys()]) if (!files.plain.has(name)) named(name, `kinds/${name}.ts`)
+  for (const [place, p] of files.places) for (const part of ["things", "areas"] as const) for (const name of Object.keys(p[part] ?? {})) named(name, entry(`places/${place}.js`, `${part}.${name}`))
   return out
 }
 
 /** What `try` found so far. */
-interface Found { cutscene?: string; shot?: number; test?: string; step?: string; second?: number; happened?: string[] }
+interface Found { cutscene?: string; shot?: number; test?: string; /** For a place that no test is about. */ place?: string; step?: string; second?: number; happened?: string[] }
 interface AllFound<T> { failed: (Told & Found)[]; passed: string[]; proven: T; filmed: T; log: Record<string, string[]>; took: Record<string, number> }
 const found: AllFound<Set<string>> & { began: number } = { failed: [], passed: [], proven: new Set(), filmed: new Set(), log: {}, took: {}, began: 0 }
 /** The same as text, for the process that this one helps. */
@@ -163,6 +168,7 @@ const calls: Record<string, (text: string) => unknown> = {
     plainKinds(files, library)
     if ([...files.kinds.values()].some(k => k.aim) && !files.kinds.has(FLASH)) { files.kinds.set(FLASH, { model: FLASH, body: "thin", most: 6 }); files.plain.add(FLASH) }
     takeUsed(files, library, Object.keys(made))
+    takeVehicles(files.kinds, m => (typeof m === "string" ? files.models.get(m)?.size ?? library.models[m] ?? null : m.box))
     loaded = { files, library, paths: Object.keys(made) }
     problems.push(...takeSounds(files, library.sounds), ...hidden(made), ...wrong(files))
     loadProblems = [...rustProblems, ...problems.map(told)]
@@ -189,7 +195,7 @@ const calls: Record<string, (text: string) => unknown> = {
       // The place can stay as it was made when the save is about the same things.
       return coming.filling === filled ? { stays: true } : undefined
     }
-    arrival = was.next && was.next.place !== was.place ? { shared: was.shared, items: was.things.filter(t => t.holder === "player"), at: was.next.at ?? null } : was.arrival
+    arrival = was.next && !was.next.anew ? { shared: was.shared, items: was.player.items.flatMap(n => was.things.find(t => t.name === n) ?? []), at: was.next.at ?? null } : was.arrival
     return undefined
   },
 
@@ -206,7 +212,7 @@ const calls: Record<string, (text: string) => unknown> = {
       const kind = files.kinds.get(t.kind)
       if (!kind) continue
       models.add(t.model)
-      things.push({ name: t.name, kind: t.kind, model: t.model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), at: BELOW, turn: [0, 0, 0, 1], shown: true, forms: formsOf(t.kind, t.model) })
+      things.push({ name: t.name, kind: t.kind, model: t.model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), worn: wornOf(kind), at: BELOW, turn: [0, 0, 0, 1], shown: true, forms: formsOf(t.kind, t.model) })
     }
     for (const [n, p] of Object.entries(def.things)) {
       const at = placed.get(n)
@@ -216,7 +222,7 @@ const calls: Record<string, (text: string) => unknown> = {
       if (!kind) { people.push({ name: n, kind: p.put, figure: files.characters.get(p.put)!.figure, at: at.at, heading: at.heading }); continue }
       const model = modelName(p.put, kind.model)
       models.add(model)
-      things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), at: at.at, turn: at.turn, shown: true, forms: formsOf(p.put, model, p.where["state"]) })
+      things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), worn: wornOf(kind), at: at.at, turn: at.turn, shown: true, forms: formsOf(p.put, model, p.where["state"]), ...drivesOf(kind, model) })
     }
     // Spare ones of the kinds that rules spawn here.
     spares = { things: {}, people: {}, models: {} }
@@ -226,7 +232,7 @@ const calls: Record<string, (text: string) => unknown> = {
       ;(k ? spares.things : spares.people)[kind] = at
       if (k) { spares.models[kind] = model; models.add(model) }
       for (let i = 0; i < most; i++) {
-        if (k) things.push({ name: `${kind} spare ${i}`, kind, model, spare: true, body: k.body ?? "still", weight: k.weight || null, grip: gripOf(k), at: BELOW, turn: [0, 0, 0, 1], shown: true, forms: formsOf(kind, model) })
+        if (k) things.push({ name: `${kind} spare ${i}`, kind, model, spare: true, body: k.body ?? "still", weight: k.weight || null, grip: gripOf(k), worn: wornOf(k), at: BELOW, turn: [0, 0, 0, 1], shown: true, forms: formsOf(kind, model), ...drivesOf(k, model) })
         else people.push({ name: `${kind} spare ${i}`, kind, figure: files.characters.get(kind)!.figure, at: laid!.start.at, heading: 0, spare: true })
       }
     }
@@ -240,7 +246,9 @@ const calls: Record<string, (text: string) => unknown> = {
     const { figure } = files.game.player ?? {}
     // All views but that out of the player's eyes show them.
     const seen = (files.game.player?.view ?? def.view ?? "eyes") !== "eyes" || (def.view ?? "eyes") !== "eyes"
-    const made = (m: string): ModelMade => (m.startsWith("box of ") ? boxMade(files, m) : modelMade(files.models.get(m), m, library.models[m]!))
+    const plain = (m: string): ModelMade => (m.startsWith("box of ") ? boxMade(files, m) : modelMade(files.models.get(m), m, library.models[m]!))
+    const drivers = new Map([...files.kinds].flatMap(([n, k]) => (k.drives ? [[modelName(n, k.model), k] as const] : [])))
+    const made = (m: string): ModelMade => { const k = drivers.get(m), x = plain(m), f = k && factsOf(k, m, x.size); return f ? withWheels(x, f, m.startsWith("box of ")) : x }
     const lit = [...models].filter(m => !m.endsWith(unlit("")))
     filling = { models: [...lit.map(made), ...lit.filter(m => all.has(unlit(m))).map(m => ({ ...made(m), name: unlit(m), off: m }))], things, people, player: figure === "none" ? null : figure ?? (seen ? library.figures[0] ?? null : null) }
     filled = mark(`${name} ${JSON.stringify([things, people])}`)
@@ -325,6 +333,7 @@ const calls: Record<string, (text: string) => unknown> = {
     const pressed = i.keys
     const down = i.down ?? []
     i.escape = pressed.includes("escape")
+    i.brake = down.includes("space")
     i.keys = Object.keys(own).filter(name => pressed.includes(own[name]!))
     i.down = Object.keys(own).filter(name => down.includes(own[name]!))
     // A click that the game has a use for is that alone.
@@ -423,7 +432,7 @@ const calls: Record<string, (text: string) => unknown> = {
     if (!def) throw unknown("test", name, [...files.tests.keys(), "bots"])
     if (def.place !== laid!.name) throw new Refusal(`the test ${name} is about the place ${def.place}, and ${laid!.name} is open`, { example: `ichor play place=${def.place}` })
     let went: ReturnType<typeof playTest> | null = null
-    plays(() => { went = playTest(name, seed) })
+    plays(() => { went = playTest(def, seed) })
     const { error, bot } = went!
     return { ticks: bot.ticks, passed: error === null, ...(error === null ? {} : { failed: { step: bot.step, ...told(error) } }) }
   },
@@ -463,6 +472,8 @@ const calls: Record<string, (text: string) => unknown> = {
   },
   /** The screens that show now as text, and what is wrong with them. */
   engine_screens() { return screens!.told(running()) },
+  /** Refuses when there is no input for a text that is typed. */
+  engine_types() { screens!.needInput(running()); return undefined },
 
   /** What goes on in the live game, for `ichor do game`. */
   engine_now() {
@@ -480,21 +491,22 @@ const calls: Record<string, (text: string) => unknown> = {
     return told
   },
 
-  /** Plays one test from the start of its place. */
+  /** Plays one test from the start of its place, or without a name one second of a place that no test is about, to find rules that fail. */
   engine_test(text: string) {
-    const { name, seed } = JSON.parse(text) as { name: string; seed?: number }
-    const { error, bot, w } = playTest(name, seed ?? 1)
-    if (w.logs.length) found.log[name] = w.logs.slice(-20)
+    const { name, seed } = JSON.parse(text) as { name?: string; seed?: number }
+    const { files } = game(), place = laid!.name, who = name === undefined ? { place } : { test: name }
+    const { error, bot, w } = playTest(name === undefined ? { place, play: ({ bot }: { bot: Bot }) => bot.wait(1) } : files.tests.get(name)!, seed ?? 1)
+    if (w.logs.length) found.log[name ?? place] = w.logs.slice(-20)
     if (!w.meddled) for (const place of w.won) found.proven.add(place)
     framing(w)
-    for (const p of bot.ugly) if (!found.failed.some(f => f.why === p.why)) found.failed.push({ test: name, ...p })
-    for (const p of lettersWithoutFont(game().files)) if (!found.failed.some(f => f.why === p.why)) found.failed.push(p)
-    for (const p of w.costs.slow()) if (!found.failed.some(f => f.at === p.at && f.help)) found.failed.push({ test: name, ...p })
-    if (error === null) { found.passed.push(name); return undefined }
+    for (const p of bot.ugly) if (!found.failed.some(f => f.why === p.why)) found.failed.push({ ...who, ...p })
+    for (const p of lettersWithoutFont(files)) if (!found.failed.some(f => f.why === p.why)) found.failed.push(p)
+    for (const p of w.costs.slow()) if (!found.failed.some(f => f.at === p.at && f.help)) found.failed.push({ ...who, ...p })
+    if (error === null) { if (name !== undefined) found.passed.push(name); return undefined }
     // A thing that found no place is told about already.
-    const lost = Object.keys(game().files.places.get(w.s.place)!.things).filter(n => !w.thing(n) && !w.person(n)), why = told(error).why
+    const lost = Object.keys(files.places.get(w.s.place)!.things).filter(n => !w.thing(n) && !w.person(n)), why = told(error).why
     if (lost.some(n => why.includes(`"${n}"`))) return undefined
-    found.failed.push({ test: name, step: bot.step, second: tenth(w.s.time), ...told(error), happened: w.story.told(HAPPENED) })
+    found.failed.push({ ...who, step: bot.step, second: tenth(w.s.time), ...told(error), happened: w.story.told(HAPPENED) })
     return undefined
   },
 
@@ -565,7 +577,7 @@ const calls: Record<string, (text: string) => unknown> = {
     if (text) {
       const order = JSON.parse(text) as string[], of = (f: Found): number => (f.test === undefined ? -1 : order.indexOf(f.test)), told = new Set<string>()
       // What is wrong with a screen or a place is told once, by the first test that came to it.
-      found.failed = found.failed.sort((a, b) => of(a) - of(b)).filter(f => { const key = f.step === undefined ? `${f.cutscene ?? ""} ${f.shot ?? ""} ${f.why} ${f.at ?? ""}` : `${f.test}`; return !told.has(key) && told.add(key) })
+      found.failed = found.failed.sort((a, b) => of(a) - of(b)).filter(f => { const key = f.step === undefined ? `${f.cutscene ?? ""} ${f.shot ?? ""} ${f.why} ${f.at ?? ""}` : f.test ?? `the place ${f.place}`; return !told.has(key) && told.add(key) })
       found.log = Object.fromEntries(Object.entries(found.log).sort(([a], [b]) => order.indexOf(a) - order.indexOf(b)))
     }
     const slow = Object.entries(found.took).filter(([, ms]) => ms > SLOW).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, ms]) => [n, Math.round(ms / 1000)])
@@ -579,14 +591,14 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** Runs a piece of code against a fresh place, and returns what it returns. */
   engine_run(text: string) {
-    const { seed, marked } = JSON.parse(text || "{}") as { seed?: number; marked?: boolean }
+    const { seed, marked, timeout } = JSON.parse(text || "{}") as { seed?: number; marked?: boolean; timeout?: number }
     const { files } = game()
     const f = (globalThis as unknown as { code_to_run: (e: object) => unknown }).code_to_run
     // At a mark, the place that runs is the one that someone played up to there.
     if (!marked) noSaves()
     const w = marked ? running() : (world = begin(seed ?? 1, null))
     if (!marked) screens = new Screens(files)
-    const bot = new Bot(w, files, { place: w.s.place, play() {} }, screens!)
+    const bot = new Bot(w, files, { place: w.s.place, ...(timeout ? { timeout } : {}), play() {} }, screens!)
     try {
       const result = f({ bot, world: w.face, player: w.playerFace, level: asked(laid!) })
       const problems = [...found.failed, ...takeProblems(w)]
@@ -653,9 +665,8 @@ function now(since: number): object {
 }
 
 /** Lets a bot play a test from the start of the place that is open. */
-function playTest(name: string, seed: number): { error: unknown; bot: Bot; w: World } {
+function playTest(def: TestDef, seed: number): { error: unknown; bot: Bot; w: World } {
   const { files } = game()
-  const def = files.tests.get(name)!
   noSaves()
   const w = (world = begin(seed, null))
   const bot = new Bot(w, files, def, new Screens(files))
@@ -686,10 +697,17 @@ function modelsIn(text: string): string[] {
 /** The models that a thing can have, its own first: those that the file of its kind and its state name, and the same without light when a pose can switch it off. */
 function formsOf(kind: string, own: string, state: Record<string, Data> = {}): string[] {
   const def = game().files.kinds.get(kind)!
-  if (!def.pose) return [own]
+  if (!def.pose) return def.drives ? [own, unlit(own)] : [own]
   const text = host.file(`kinds/${kind}.js`)
   const all = [...new Set([own, ...modelsIn(text), ...Object.values(state).filter(v => typeof v === "string" && isModel(v)) as string[]])]
-  return /\blit\b/.test(text) ? all.flatMap(m => [m, unlit(m)]) : all
+  return def.drives || /\blit\b/.test(text) ? all.flatMap(m => [m, unlit(m)]) : all
+}
+
+/** What the engine has to hear of how a kind drives, when it does. */
+function drivesOf(def: KindDef, model: string): { drives?: object } {
+  const { files, library } = game()
+  const made = def.drives ? drivesMade(def, model, typeof def.model === "string" ? files.models.get(model)?.size ?? library.models[model]! : def.model.box) : null
+  return made ? { drives: made } : {}
 }
 
 /** A model that a kind describes as a box has the kind's name. */
@@ -735,17 +753,12 @@ function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, 
     w.show()
   }
   if (from) goOn(w, kept)
-  else {
-    holdAll(w)
-    w.begin()
-  }
+  else w.begin()
   return w
 }
-const holdAll = (w: World): void => { for (const p of [w.s.player, ...w.s.people]) for (const name of p.items) host.hold(w.numberOf(name), p === w.s.player ? 1 : p.slot + 2) }
 /** Tells the engine about a world that did not just begin. */
 function goOn(w: World, kept: Kept | null): void {
   const { s } = w
-  holdAll(w)
   keepCamera(w)
   s.camera.jumps = true
   // What the files of the game have no more is over.
@@ -758,6 +771,8 @@ function goOn(w: World, kept: Kept | null): void {
     if (t.falls && w.kindOf(t).body === "loose" && !t.gone && !t.holder) host.push(t.slot, t.falls)
     delete t.falls
   }
+  w.afoot()
+  if (!kept) lampsOff(w)
   w.tellEffects(true)
   s.things.forEach(t => {
     for (const [model, copies] of Object.entries(t.copies)) {
@@ -768,9 +783,10 @@ function goOn(w: World, kept: Kept | null): void {
   })
   if (s.look) host.look(s.look)
   host.music(s.music?.name ?? null, s.music?.loud ?? 1, SOFT)
-  if (!kept) return
+  if (!kept) { seatAll(w); return }
   w.heard = kept.heard as World["heard"]
-  host.standAs(s.player.at, s.player.velocity, s.player.grounded)
+  host.standAs(s.player.at, s.player.velocity, s.player.grounded, !!s.player.swims)
+  seatAll(w)
   if (!isExact(kept, filled) || !host.bringMotion(kept.motion)) for (const [name, { speed, spin }] of Object.entries(kept.speeds)) { const t = w.thing(name); if (t && !t.holder && !t.gone) host.moveAs(w.number(t), speed, spin) }
 }
 /** A short text that is another one for another content. */
@@ -811,7 +827,6 @@ function fresh(seed: number): WorldState {
     host.put(i, t.at, t.turn)
     host.model(i, t.model)
     host.body(i, brought.has(t.name) ? 0 : t.body === "still" ? 1 : t.body === "loose" ? 2 : 3)
-    if (brought.has(t.name)) host.hold(i, 1)
   })
   host.stand(s.player.at)
   if (def.look) host.look(typeof def.look === "string" ? { from: def.look } : def.look)
@@ -828,44 +843,36 @@ function carryOver(from: WorldState, to: WorldState, kept: Kept | null = null): 
   Object.assign(to, { turns: from.turns ?? {}, named: from.named ?? {}, time: from.time, tick: from.tick, dt: from.dt, dice: from.dice, stage: from.stage, ending: from.ending, touching: from.touching, inside: from.inside, screens: { ...NO_SCREENS, ...from.screens }, look: from.look ?? null, camera: from.camera ?? to.camera, going: from.going ?? null, cutscene: from.cutscene ?? null, talk: from.talk ?? null })
   if (kept && from.next && from.next.saved === undefined && files.places.has(from.next.place)) to.next = from.next
   keepState(from.shared, to.shared)
-  for (const was of from.removed ?? []) { const p = to.people.find(x => x.name === was.name); if (p) { to.people = to.people.filter(x => x !== p); to.removed.push(p) } }
   const exact = kept !== null && isExact(kept, filled)
+  // All goes on as it was, beside the numbers of the engine and what the files tell.
+  to.things = to.things.map(t => {
+    const was = from.things.find(x => x.name === t.name && x.kind === t.kind)
+    if (!was) return t
+    keepState(was.state, t.state)
+    const { state, slot, placed, model } = t
+    // What moved since the place put it stays there, unless the place puts it elsewhere now.
+    const stays = exact || (kept ? kept.moved.includes(t.name) : !was.track && same(was.placed, placed))
+    return { ...t, ...was, state, slot, placed, home: stays ? was.home : t.home, ...(exact ? {} : { model, lit: true, shown: true }) }
+  })
+  const removed = new Map((from.removed ?? []).map(p => [p.name, p])), spots = laid!.map.spots()
+  const people = to.people.map(p => {
+    const was = [...from.people, ...removed.values()].find(x => x.name === p.name && x.kind === p.kind)
+    if (!was) return p
+    keepState(was.state, p.state)
+    const { state, slot } = p
+    return { ...p, ...was, state, slot, route: was.route.told && was.route.spots.every(x => spots.includes(x)) ? was.route : p.route }
+  })
+  to.people = people.filter(p => !removed.has(p.name))
+  to.removed = people.filter(p => removed.has(p.name))
   carrySpawned(files, spares, from, to, keepState, exact)
-  for (const t of to.things) if (t.spawned) {
-    host.model(t.slot, t.model)
-    host.body(t.slot, t.holder ? 0 : t.stuck ? 3 : { still: 1, loose: 2, thin: 3, flying: 3 }[files.kinds.get(t.kind)!.body ?? "still"] as 0 | 1 | 2 | 3)
-    if (!t.holder) host.put(t.slot, t.at, t.turn)
-  }
+  for (const t of to.things) if (t.holder && t.holder !== "player" && !to.people.some(p => p.name === t.holder)) t.holder = null
   to.effects = (from.effects ?? []).filter(e => e.thing === null || to.things.some(t => t.name === e.thing))
   to.effects_made = from.effects_made ?? 0
   to.loops = (from.loops ?? []).filter(l => files.sounds.has(l.name) && (l.who === null || [...to.things, ...to.people].some(x => x.name === l.who)))
   if (from.music === null || (from.music && files.recordings.has(from.music.name))) to.music = from.music
-  to.player = { ...to.player, ...from.player, items: from.player.items.filter(i => to.things.some(t => t.name === i)) }
+  to.player = { ...to.player, ...from.player }
+  for (const p of [to.player, ...to.people]) p.items = p.items.filter(n => to.things.some(t => t.name === n && t.holder === p.name))
   host.stand(to.player.at)
-  to.things.forEach(t => {
-    const was = from.things.find(x => x.name === t.name && x.kind === t.kind)
-    if (!was || t.spawned) return
-    keepState(was.state, t.state)
-    Object.assign(t, { holder: was.holder, gone: was.gone, copies: was.copies, showed: was.showed, effect: was.effect ?? null, track: was.track ?? null, held: was.held ?? 0 })
-    if (kept || same(was.home, t.home) || same(was.pose.now, t.pose.now)) t.pose = was.pose
-    if (kept && exact) Object.assign(t, { home: was.home, at: was.at, turn: was.turn, shown: was.shown, model: was.model, lit: was.lit })
-    else if (kept?.moved.includes(t.name)) {
-      Object.assign(t, { home: was.home, at: was.home.at, turn: was.home.turn })
-      host.put(t.slot, t.at, t.turn)
-    }
-    // What moved since the place put it stays there, unless the place puts it elsewhere now.
-    else if (!kept && !t.track && same(was.placed, t.placed)) t.home = was.home
-    if (was.falls) t.falls = was.falls
-    if (t.holder && t.holder !== "player" && !to.people.some(p => p.name === t.holder)) t.holder = null
-    if (t.holder || t.gone) host.body(t.slot, 0)
-  })
-  to.people.forEach((p, i) => {
-    const was = from.people.find(x => x.name === p.name && x.kind === p.kind)
-    if (!was || p.spawned) return
-    const { route, slot } = p
-    to.people[i] = { ...p, ...was, state: p.state, route, slot, items: was.items.filter(n => to.things.some(t => t.name === n && t.holder === p.name)) }
-    keepState(was.state, p.state)
-  })
   // What is not there in these files any more is nobody's aim, and no event waits for it.
   const there = new Set(["player", ...to.things.map(t => t.name), ...to.people.map(p => p.name)])
   for (const p of [to.player, ...to.people]) mended(p, there, to.time)

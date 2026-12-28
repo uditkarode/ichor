@@ -1,0 +1,9 @@
+/// `ichor.sound.Device` on Linux with PulseAudio or ALSA, and on Windows with WASAPI.
+Package {
+    name: "ichor_speaker"
+    deps: [Dep { name: "ichor_sound", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["dlopen", "dlsym", "calloc", "free", "memcpy", "ichor_alsa_says", "@indirect"]
+        linux: Link { libs: ["dl"] }
+    }
+}

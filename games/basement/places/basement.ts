@@ -58,8 +58,7 @@ export default place({
     lamp_storage: put("ceiling_lamp", { at: [4.2, 0, -2.2], height: 2.4 }),
     lamp_stairs: put("ceiling_lamp", { at: [0, 0, -7.7], height: 2.4 }),
 
-    walker: put("walker", { at: "storage", patrol: ["storage", "hall.north", "laundry", "hall.middle", "boiler_room"], wait: 3 }),
-    sack: put("sack", { at: [4.24, 0, -1], height: 1.43, facing: "north" }),
+    walker: put("walker", { at: "storage", items: ["sack"], patrol: ["storage", "hall.north", "laundry", "hall.middle", "boiler_room"], wait: 3 }),
   },
   start: { at: "cell.east", facing: "lantern" },
   goal: ({ player, world }) => world.state.power && world.isIn(player, "stairs"),

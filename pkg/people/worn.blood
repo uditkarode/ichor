@@ -1,0 +1,116 @@
+/// Things that people wear: on the head, before the face, on the back, at the belt and in the left hand. Each goes with a bone.
+namespace ichor.people
+
+@derive(Copy, Eq, Show) pub enum WornOn { Head, Face, Back, Belt, LeftHand }
+
+pub const WORN_ON: [(str, WornOn); 5] = [("head", .Head), ("face", .Face), ("back", .Back), ("belt", .Belt), ("left_hand", .LeftHand)]
+pub fn WornOn.named(name: str) -> Option<WornOn> {
+    for x in WORN_ON { if x.0 == name { return .Some(x.1) } }
+    .None
+}
+
+/// How high above the eyes a hat begins, and how far the middle of the skull is behind them, for someone whose eyes are 1.64 meters high.
+priv const HAT_AT: f32 = 0.052
+priv const SKULL_BACK: f32 = 0.088
+/// From the eyes to the forehead and to the tip of the nose.
+priv const FOREHEAD: f32 = 0.022
+priv const NOSE: f32 = 0.056
+/// What is narrower than this is fastened to the forehead and does not go around the head.
+priv const NARROW: f32 = 0.13
+/// From the shoulders to the back, with clothes, and how far above them something on the back ends at most.
+priv const TO_BACK: f32 = 0.105
+priv const OVER_SHOULDERS: f32 = 0.06
+/// From the thighs to the belt and to the side of the hip.
+priv const BELT_UP: f32 = 0.1
+priv const HIP: f32 = 0.085
+/// What is longer than this from its front to its back is worn with its front up on the back, and down at the belt.
+priv const LONG: f32 = 0.4
+
+/// Where the middle of something is that someone of this kind wears while they stand straight, in the space of the figure, and the bone
+/// that it goes with.
+priv fn Kind.wears(k: Kind, on: WornOn, size: math.Vec3) -> (ichor.scene.Place, u64) {
+    let b = k.body
+    let tall = k.eyes()
+    let s = tall / EYES_AT
+    // Its front is at -z, and that of a figure at z.
+    let ahead = math.Quat.from_rotation_y(std.f32.PI)
+    let eyes_z = if k.face.eyes[0] == 0 { k.still.at[b.head].z + 0.09 * s } else { k.still.at[k.face.eyes[0]].z }
+    match on {
+        .Head => {
+            let at = if size.x < NARROW { math.Vec3.new(0.0, tall + 0.055 * s, eyes_z + FOREHEAD * s + size.z * 0.5) } else { math.Vec3.new(0.0, tall + HAT_AT * s + size.y * 0.5, eyes_z - SKULL_BACK * s) }
+            (ichor.scene.Place { at, turn: ahead }, b.head)
+        }
+        .Face => {
+            // Glasses are before the eyes, and a mask goes from the brows to the chin. Its front is before the nose, or its back at the brows.
+            let y = tall - (if size.y > 0.08 { 0.035 } else { 0.004 }) * s
+            (ichor.scene.Place { at: math.Vec3.new(0.0, y, eyes_z + std.f32.max(NOSE * s - size.z * 0.5, FOREHEAD * s + size.z * 0.5 - std.f32.max(size.z - 0.05, 0.0))), turn: ahead }, b.head)
+        }
+        .Back => {
+            let shoulders = k.still.at[b.arms[1][0]]
+            let (deep, turn, high) = if size.z > LONG { (size.x, math.Quat.from_rotation_z(0.45).mul(math.Quat.from_rotation_x(std.f32.PI * 0.5)).mul(math.Quat.from_rotation_z(std.f32.PI * 0.5)), size.z) } else { (size.z, math.Quat.IDENTITY, size.y) }
+            let y = std.f32.max(shoulders.y + OVER_SHOULDERS * s - high * 0.5, shoulders.y - 0.2 * s)
+            (ichor.scene.Place { at: math.Vec3.new(0.0, y, shoulders.z - TO_BACK * s - deep * 0.5), turn }, b.spine2)
+        }
+        _ => {
+            let thigh = k.still.at[b.legs[1][0]]
+            let long = size.z > LONG
+            let turn = if long { ahead.mul(math.Quat.from_rotation_x(-1.05)) } else { ahead }
+            let y = thigh.y + BELT_UP * s - size.y * 0.5
+            // A long one is held near its back end, so that its front hangs down behind the leg.
+            let off = if long { turn.mul_vec3(math.Vec3.new(0.0, 0.0, -size.z * 0.3)) } else { math.Vec3.ZERO }
+            (ichor.scene.Place { at: math.Vec3.new(thigh.x - HIP * s - size.x * 0.5, y, thigh.z + 0.02).add(off), turn }, b.pelvis)
+        }
+    }
+}
+/// The height of the eyes of someone whom the numbers above are for.
+priv const EYES_AT: f32 = 1.64
+
+/// Where something is that someone wears, with its middle at the origin, or nothing for an animal. `shift` is how far a game moved it: to its
+/// right, up and to its front.
+pub fn Actor.wears(a: Actor, c: Cast, on: WornOn, size: math.Vec3, shift: math.Vec3) -> Option<ichor.scene.Place> {
+    let k = c.kinds[a.kind]
+    if k.creature is .Some(_) { return .None }
+    let w = a.pose_shown()
+    if w.poses.len() == 0 { return .None }
+    let moved: fn(ichor.scene.Place, math.Vec3) -> ichor.scene.Place = { p, by => ichor.scene.Place { at: p.at.add(p.turn.mul_vec3(math.Vec3.new(by.x, by.y, -by.z))), turn: p.turn } }
+    if on == .LeftHand { return if a.left_held(k, w) is .Some(p) { .Some(moved(p, shift)) } else { .None } }
+    let (still, bone) = k.wears(on, size)
+    let p = k.skeleton.bones(w.poses)[bone]
+    let turn = p.turn.mul(k.still.turns[bone].conjugate())
+    let own = ichor.scene.Place { at: p.at.add(turn.mul_vec3(still.at.sub(k.still.at[bone]))), turn: turn.mul(still.turn) }
+    .Some(moved(w.in_world(own.at, own.turn), shift))
+}
+
+/// Where the thing in their left hand is.
+priv fn Actor.left_held(a: Actor, k: Kind, w: Worn) -> Option<ichor.scene.Place> {
+    let .Some(l) = a.left else { return .None }
+    if a.left_fixed is .Some(p) { if a.up != 0.0 { return .Some(w.in_world(p.at, p.turn)) } }
+    let hand = k.skeleton.bones(w.poses)[k.body.arms[0][2]]
+    .Some(l.in_hand(w, hand, -1.0, a.carriage.arms > 0.5))
+}
+
+/// Moves the left arm to what is in that hand.
+fn Actor.use_left(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, mut fists: [Fist; 2], mut closed: [f32; 2], dt: f32) {
+    a.has_left += std.f32.clamp((if a.now.left is .Some(_) { 1.0 } else { 0.0 }) - a.has_left, -dt / 0.3, dt / 0.3)
+    if a.now.left is .Some(_) { a.left = a.now.left } else if a.has_left <= 0.0 { a.left = .None }
+    a.left_fixed = .None
+    let .Some(l) = a.left else { return }
+    let has = soft(a.has_left)
+    // The clip of someone who aims leaves this arm free until they fill what is in the other hand.
+    let aims = if a.carriage.last is .Some(s) { s.aims } else { false }
+    let moved = if aims { a.refills() } else { soft(a.carriage.arms) }
+    // Both hands at something large have it with them.
+    let much = has * (1.0 - moved) * (if a.now.aim is .None && a.is_laden() { 1.0 - soft(a.holding) } else { 1.0 })
+    if l.points_ahead() {
+        let (place, hold, fist) = a.point_with(k, frames(k.skeleton, poses), l, 0)
+        put_hand(k, mut poses, 0, Hold { much, ..hold })
+        if much > 0.5 { a.left_fixed = .Some(place) }
+        fists[0] = fist
+    } else {
+        put_hand(k, mut poses, 0, a.hold_of(k, poses, l, 0, much))
+        fists[0] = l.fist()
+    }
+    closed[0] = has
+}
+
+test "what is worn has a place of its own" { for x in WORN_ON { assert WornOn.named(x.0) == .Some(x.1) } }

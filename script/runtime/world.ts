@@ -3,11 +3,11 @@
  *
  * All that lasts is in `WorldState`, which is plain data. The rest can be made from it and the files of the game.
  */
-import { beginCamera, cameraFace, direct, isBodiless, looksOn, pace as paceOf, setPace } from "./camera.js"
+import { beginCamera, cameraFace, direct, isBodiless, looksOn, pace as paceOf, setPace, turnFrom } from "./camera.js"
 import type { CameraState, Pose as CameraPose } from "./camera.js"
 import { aimAround, needsBody, pan, point, send as sendPlayer, steer } from "./control.js"
 import type { Going, PointerState } from "./control.js"
-import { Costs } from "./cost.js"
+import { Costs, lineOf } from "./cost.js"
 import { filmed, play as playCutscene, roll } from "./cutscene.js"
 import type { CutsceneState, Unframed } from "./cutscene.js"
 import { dialogueFace, goOn as nextLine, listens, overheard, speaks, talk } from "./dialogue.js"
@@ -18,10 +18,13 @@ import { isOver, MOST_EFFECTS, newEffect } from "./effects.js"
 import type { EffectLook, EffectState, PoseEffect } from "./effects.js"
 import { DOING, host } from "./host.js"
 import type { Q4, V3 } from "./host.js"
+import { eyesIn, wade, wet } from "./swimming.js"
+import type { SwimState } from "./swimming.js"
 import { giveWay, goOn, resume, ridersOf, takeAlong, trackOf } from "./carriers.js"
 import type { TrackState, Travel } from "./carriers.js"
 import { Held, NO_COPIES, State } from "./kernels.js"
 import type { Copies } from "./kernels.js"
+import { spotsOf } from "./level.js"
 import type { Level } from "./map.js"
 import { actOf, bodyOf, eyesOf, noHands } from "./animals.js"
 import { handle, handOn, layDown, middleOf, pointOf, SEAT, startAct, touches, WHOLE } from "./moves.js"
@@ -32,17 +35,21 @@ import { AUTO, checkSlot, list, read, write } from "./saves.js"
 import type { Kept } from "./saves.js"
 import { settings } from "./settings.js"
 import { Story, short } from "./story.js"
-import { nearest, Refusal, unknown } from "./refusal.js"
+import { nearest, noNumber, notNumber, Refusal, unknown } from "./refusal.js"
 import { CLEAR, FAINT } from "./sounds.js"
-import { aim, around, blast, fly, FAR, hitFor, isOnTarget, launch, shoot, showAims, slide, stick, trace, traceTo } from "./shots.js"
+import { aim, around, blast, fly, FAR, hitFor, isOnTarget, launch, reload, reloads, shoot, showAims, slide, stick, trace, traceTo } from "./shots.js"
 import type { AimState, Flight, Shot, Stuck } from "./shots.js"
-import { expire, removePerson, removeThing, spawn } from "./spawn.js"
+import { bring, expire, itemsOf, removePerson, removeThing, spawn } from "./spawn.js"
 import type { Spares, SpawnDef } from "./spawn.js"
 import { gestureNames, isGesture, isStance, mostOf, secondsOf, showStance, STANCES, stanceNames } from "./stances.js"
 import type { StanceState } from "./stances.js"
 import { MENUS } from "./menu.js"
 import type { Menu } from "./menu.js"
 import type { Held as UiHeld } from "./ui.js"
+import { drive, driverOf, getIn, getOut, isVehicle, lampsOff, isLost, ride, ridersIn, seatLeft, SEATED_EYES, speedOf, vehicleOf, driveTask } from "./vehicles.js"
+import type { RideState } from "./vehicles.js"
+import { catchOn, climb, climbOnto, pullUpHere } from "./climbing.js"
+import type { ClimbState } from "./climbing.js"
 import { headingTo, wrapped, add, ahead, byHeading, byTilt, clamp, degrees, distance, dot, flat, headingOf, RADIANS, scale, sub, times, turned, unit } from "./vec.js"
 
 export interface ThingState {
@@ -84,6 +91,9 @@ export interface ThingState {
   held: number
   /** The effect that its pose asks for, as text, and the number of that among `effects`. */
   effect: { as: string; id: number } | null
+  /** For what drives: whether its motor or its tires are heard, and whether the pose of its kind says when its lamps are on. */
+  runs?: boolean
+  own_light?: boolean
 }
 export interface PersonState {
   name: string
@@ -105,7 +115,8 @@ export interface PersonState {
   stance: StanceState | null
   items: string[]
   task: TaskState
-  route: { spots: string[]; wait: number }
+  /** Where they patrol, and whether a rule told that. */
+  route: { spots: string[]; wait: number; told?: boolean }
   /** How far they made out the player. */
   notice: number
   /** What they have in sight, or had a moment ago: where it was, and for how long it is gone. */
@@ -121,11 +132,21 @@ export interface PersonState {
   spawned: boolean
   until: number | null
   aim: AimState | null
+  /** Since when they fill what they aim with, and for how long. */
+  reload?: { begun: number; seconds: number } | null
   /** How fast they slide after a push. */
   pushed: V3
+  /** What they ride in, and until when nothing that drives hits them again. */
+  rides?: RideState | null
+  /** What they climb, and until when they get on nothing after that. */
+  climbs?: ClimbState | null
+  /** How they swim, while the water is deep where they are. */
+  swims?: SwimState | null
+  free?: number
+  struck?: number
 }
 /** A sound that goes on: of a thing or a character, or at a point. */
-export interface Loop { name: string; who: string | null; at: V3; loud: number; only_player: boolean; speech: boolean }
+export interface Loop { name: string; who: string | null; at: V3; loud: number; only_player: boolean; speech: boolean; pitch?: number }
 export const keyOf = (l: Loop): string => `${l.name}:${l.who ?? l.at.join(",")}`
 export interface PlayerState extends PersonState {
   pitch: number
@@ -174,7 +195,7 @@ export interface WorldState {
   /** The sound file that plays as music. */
   music: { name: string; loud: number } | null
   /** What the program has to do next: another place, the same one from the start, or the saved game of another place, as its text. */
-  next: { place: string; at?: string; saved?: string } | null
+  next: { place: string; at?: string; saved?: string; /** The place that is open begins again, with what the player came with. */ anew?: boolean } | null
   /** What came along from another place. */
   arrival: Arrival | null
   camera: CameraState
@@ -208,6 +229,8 @@ export interface Input {
   run: boolean
   sneak: boolean
   jump: boolean
+  /** The hand brake of what they drive. */
+  brake?: boolean
   use: boolean
   throw: boolean
   /** Names of the game's own keys that went down, and of all that are down. */
@@ -261,6 +284,8 @@ export const freshPose = (): ThingState["pose"] => ({ now: [0, 0, 0, 0, 0], from
 
 /** The other way around, for what a rule gives as `who` or `by`. */
 const STATE = Symbol("state")
+/** What things and people have from the engine that a state can have under the same name, for games that count it by themselves. */
+const OWN_NAMES = new Set(["speed", "driver", "riders", "vehicle", "climbs", "swims", "dives"])
 
 export class World {
   /** Copies from before a change of the files that a rule showed in each tick. They go when no rule does that any more. */
@@ -374,6 +399,10 @@ export class World {
     if (x.spawned) this.faces.delete(x.name)
     this.map.leave(x.name)
     for (const p of this.s.people) delete p.sees[x.name]
+    // Someone new can get the name.
+    delete this.s.inside[x.name]
+    this.s.touching = this.s.touching.filter(pair => !pair.split(" ").includes(x.name))
+    if (x.spawned) this.s.timers = this.s.timers.filter(t => t.who !== x.name)
     if (this.s.player.target === x.name) this.s.player.target = null
   }
   /** Whether it is in the world, or a thing of the place that can come back. */
@@ -390,7 +419,7 @@ export class World {
 
   kindOf(t: ThingState): KindDef { return this.files.kinds.get(t.kind)! }
   characterOf(p: PersonState): CharacterDef { return this.files.characters.get(p.kind)! }
-  get hands(): Required<Pick<PlayerDef, "walk" | "run" | "sneak" | "reach" | "throws" | "camera_back" | "camera_right" | "camera_up">> { return { walk: 1.6, run: 4, sneak: 0.9, reach: 2, throws: 9, camera_back: 2.2, camera_right: 0.75, camera_up: 0.15, ...this.files.game.player } }
+  get hands(): Required<Pick<PlayerDef, "walk" | "run" | "sneak" | "reach" | "throws" | "camera_back" | "camera_right" | "camera_up" | "pulls_up">> { return { walk: 1.6, run: 4, sneak: 0.9, reach: 2, throws: 9, camera_back: 2.2, camera_right: 0.75, camera_up: 0.15, pulls_up: 0, ...this.files.game.player } }
   /** Meters back, to the right and up from the player's head to the camera, or null when that is in their eyes. */
   get shoulder(): V3 | null { const h = this.hands; return this.s.camera.view.name === "behind" ? [Math.max(h.camera_back, 0), h.camera_right, h.camera_up] : null }
   modelOf(t: ThingState): ModelDef | null { return this.files.models.get(t.model) ?? null }
@@ -465,9 +494,9 @@ export class World {
   }
 
   /** Something is heard. `loud` is 1 for the sound as it is. */
-  emit(name: string, at: V3, { loud = 1, only_player = false, on, speech = SPOKEN.includes(name) }: Loud = {}, by: string | null): void {
+  emit(name: string, at: V3, { loud = 1, only_player = false, on, speech = SPOKEN.includes(name), pitch = 1 }: Loud & { pitch?: number } = {}, by: string | null): void {
     if (!this.files.sounds.has(name)) throw unknown("sound", name, [...this.files.sounds.keys()])
-    if (on !== undefined) return this.goOn({ name, who: by, at: [...at], loud, only_player, speech }, on)
+    if (on !== undefined) return this.goOn({ name, who: by, at: [...at], loud, only_player, speech, pitch }, on)
     if (!this.s.cutscene?.skipping) host.sound(name, at, loud, speech)
     if (!only_player) this.reach(name, at, loud, by)
   }
@@ -475,7 +504,7 @@ export class World {
   private goOn(l: Loop, on: boolean): void {
     const key = keyOf(l)
     const was = this.s.loops.find(x => keyOf(x) === key)
-    if (was && on) { was.loud = l.loud; was.only_player = l.only_player; return }
+    if (was && on) { was.loud = l.loud; was.pitch = l.pitch ?? 1; was.only_player = l.only_player; return }
     if (!was && !on) return
     this.tale(key, `${l.name}${l.who ? ` of ${l.who}` : ` at ${short(l.at)}`} ${on ? "goes on from now" : "ends"}`)
     this.s.loops = on ? [...this.s.loops, l] : this.s.loops.filter(x => x !== was)
@@ -522,7 +551,10 @@ export class World {
 
   private check(owner: string, key: string, v: unknown): Data {
     if (v === undefined || typeof v === "function" || typeof v === "symbol" || (typeof v === "number" && !Number.isFinite(v))) throw new Refusal(`${owner}.${key} can't be ${String(v)}: state is plain data`)
-    if (v && typeof v === "object" && STATE in v) throw new Refusal(`${owner}.${key} can't hold a thing: state is plain data. Keep its name`, { example: `self.${key} = who.name` })
+    const hold = (x: unknown, deep: number): boolean => !!x && typeof x === "object" && (STATE in x || (deep > 0 && Array.isArray(x) && x.some(y => hold(y, deep - 1))))
+    if (hold(v, 3)) throw new Refusal(`${owner}.${key} can't hold a thing: state is plain data. Keep its name`, { example: `self.${key} = who.name` })
+    const odd = noNumber(v)
+    if (odd) throw notNumber(`${owner}.${key} gets`, odd)
     // Each place in the state has a state of a kernel for itself.
     if (v instanceof State) return v.copy() as unknown as Data
     return v as Data
@@ -535,7 +567,7 @@ export class World {
   private makeFace(x: ThingState | PersonState, proto: object): any {
     const face = Object.create(proto, { [STATE]: { value: x } })
     for (const key of Object.keys(x.state)) {
-      if (key in proto) throw new Refusal(`the state of ${x.kind} can't have the name "${key}", since every thing has that`, { at: `kinds/${x.kind}`, valid: [`${key}_`, `my_${key}`] })
+      if (key in proto && !OWN_NAMES.has(key)) throw new Refusal(`the state of ${x.kind} can't have the name "${key}", since every thing has that`, { at: `kinds/${x.kind}`, valid: [`${key}_`, `my_${key}`] })
       Object.defineProperty(face, key, { enumerable: true, get: () => x.state[key], set: v => { this.note(x.name, key, x.state[key], v); x.state[key] = this.check(x.name, key, v) } })
     }
     return Object.preventExtensions(face)
@@ -557,7 +589,7 @@ export class World {
         const x = me(o)
         const events = (w.files.kinds.get(x.kind) ?? w.files.characters.get(x.kind))?.events ?? {}
         if (!(event in events)) throw unknown(`event of ${x.kind}`, event, Object.keys(events), { example: `events: { ${event}({ self }) { } }` })
-        w.s.timers.push({ at: w.s.time + seconds, who: x.name, event })
+        if (w.isThere(x) || !x.spawned) w.s.timers.push({ at: w.s.time + seconds, who: x.name, event })
       },
       send: (o, event: string) => w.send(me(o), event),
       sound: (o, name: string, how?: Loud) => w.emit(name, w.mouth(me(o)), how, me(o).name),
@@ -573,6 +605,9 @@ export class World {
       shown: o => me(o).shown && !me(o).gone && !me(o).holder,
       removed: o => me(o).gone,
       holder: o => (me(o).holder ? w.faceOf(me(o).holder!) : null),
+      speed: o => (isVehicle(w, me(o)) ? speedOf(me(o)) : size3(w.kindOf(me(o)).body === "loose" ? host.where(me(o).slot).speed : me(o).flight?.speed ?? [0, 0, 0])),
+      driver: o => { const p = driverOf(w, me(o)); return p && w.shapeOf(p) },
+      riders: o => ridersIn(w, me(o)).map(p => w.shapeOf(p)),
     }, {
       put: (o, to) => {
         w.meddle()
@@ -613,9 +648,14 @@ export class World {
       shown: o => w.isThere(me(o)),
       removed: o => !w.isThere(me(o)),
       on_target: o => isOnTarget(w, me(o)),
+      reloads: o => reloads(w, me(o)),
       is_player: o => me(o) === w.s.player,
       facing: o => ahead(me(o).heading, me(o) === w.s.player ? w.s.player.pitch : 0),
-      speed: o => Math.hypot(me(o).speed, me(o).side),
+      speed: o => { const t = vehicleOf(w, me(o)); return t ? Math.abs(speedOf(t)) : Math.hypot(me(o).speed, me(o).side) },
+      climbs: o => { const c = me(o).climbs; return c && w.thing(c.on) ? w.faceOf(c.on) : null },
+      swims: o => !!me(o).swims,
+      dives: o => me(o).swims?.under === true,
+      vehicle: o => { const t = vehicleOf(w, me(o)); return t && w.shapeOf(t) },
       sneaks: o => me(o).sneaks,
       posture: o => me(o).posture,
       items: o => me(o).items.map(n => w.faceOf(n)),
@@ -629,9 +669,10 @@ export class World {
         const p = me(o), x = what === null ? null : w.one(what)
         p.aim = what === null ? null : { who: x?.name ?? null, to: x ? null : [...w.point(what)] as V3, begun: p.aim ? p.aim.begun : w.s.time, shot: p.aim?.shot ?? -9, kick: p.aim?.kick ?? 0 }
       },
+      reload: (o, how?: { seconds?: number }) => reload(w, me(o), how?.seconds),
       shoot: (o, how?: Shot) => hitFor(w, shoot(w, me(o), how)),
       launch: (o, kind: string, speed: number, how?: object) => launch(w, me(o), kind, speed, how as Shot & Record<string, unknown>),
-      put: (o, where) => { w.meddle(); const p = me(o); w.comeBack(p); const r = w.resting(p, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
+      put: (o, where) => { w.meddle(); const p = me(o); w.comeBack(p); if (p.rides) getOut(w, p, true); w.letGoOf(p); const r = w.resting(p, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
       has: (o, what: string) => me(o).items.some(n => n === what || w.thing(n)?.kind === what),
       give: (o, what) => { w.meddle(); w.take(me(o), w.thingOf(what), true) },
       drop: (o, what) => {
@@ -649,7 +690,7 @@ export class World {
       flee: (o, from, how?: { meters?: number }) => begin(o, { name: "flee", from: w.point(from), distance: how?.meters ?? 12, run: true }),
       patrol: (o, spots?: string[], how?: Pace & { wait?: number }) => {
         const p = me(o)
-        if (spots) p.route = { spots: [...spots], wait: how?.wait ?? p.route.wait }
+        if (spots) p.route = { spots: [...spots], wait: how?.wait ?? p.route.wait, told: true }
         if (!p.route.spots.length) throw new Refusal(`${p.name} has no spots to patrol`, { example: `${p.name}: put("${p.kind}", { at: "bar", patrol: ["bar", "terrace"] })` })
         for (const x of p.route.spots) w.point(x)
         begin(o, { name: "patrol", step: nearestSpot(w, p), ...pace(how) })
@@ -663,6 +704,15 @@ export class World {
       },
       stand: o => begin(o, { name: "stand" }),
       fall: (o, how?: { push?: V3 }) => begin(o, { name: "fall", from: how?.push ?? scale(ahead(me(o).heading), -0.6) }),
+      getIn: (o, what) => { const p = me(o), t = w.thingOf(what); if (!isVehicle(w, t)) throw new Refusal(`nobody can get into ${t.name}`, { at: `kinds/${t.kind}`, example: "drives: true" }); if (bodyOf(w, p)) throw noHands(p, "get into something"); if (p === w.s.player) getIn(w, p, t); else begin(o, { name: "getIn", who: t.name }) },
+      getOut: o => { const p = me(o); if (p === w.s.player) getOut(w, p, true); else begin(o, { name: "getOut" }) },
+      drive: (o, what, along: unknown[], how?: { speed?: number; round?: boolean }) => {
+        const t = w.thingOf(what)
+        if (!isVehicle(w, t)) throw new Refusal(`${t.name} does not drive`, { at: `kinds/${t.kind}`, example: "drives: true" })
+        if (!Array.isArray(along) || !along.length) throw new Refusal("drive needs the points that it goes along", { example: `self.drive("${t.name}", ["street.corner", [12, 0, 4]], { speed: 8 })` })
+        if (bodyOf(w, me(o))) throw noHands(me(o), "drive")
+        begin(o, driveTask(t.name, along.map(x => [...w.point(x)] as V3), how))
+      },
       use: (o, what) => begin(o, { name: "use", who: typeof what === "string" ? what : what[STATE].name }),
       pickUp: (o, what) => begin(o, { name: "pickUp", who: w.thingOf(what).name }),
       putDown: (o, what, where?) => {
@@ -777,11 +827,16 @@ export class World {
       pick: (_, list: unknown[]) => { if (!list.length) throw new Refusal("there is nothing to pick from in an empty list"); return list[Math.floor(w.random() * list.length)] },
       sound: (_, name: string, at, how?: Loud) => w.emit(name, w.point(at), how, null),
       effect: (_, name: string, at, how?: EffectLook) => w.effect(name, w.point(at), how),
-      light: (_, at: V3) => host.light(at),
+      light: (_, at: V3) => host.light(at, w.s.player.heading),
       win: (_, text = "") => { w.meddle(); w.end("won", text) },
       lose: (_, text = "") => w.end("lost", text),
-      goTo: (_, place: string, how?: { at?: string }) => { if (!w.files.places.has(place)) throw unknown("place", place, [...w.files.places.keys()]); w.s.next = { place, ...how } },
-      restart: () => { w.s.next = { place: w.s.place } },
+      goTo: (_, place: string, how?: { at?: string }) => {
+        if (!w.files.places.has(place)) throw unknown("place", place, [...w.files.places.keys()])
+        const spots = how?.at === undefined ? [] : spotsOf(w.files, place)
+        if (how?.at !== undefined && !spots.includes(how.at)) throw unknown(`spot in ${place}`, how.at, spots)
+        w.s.next = { place, ...how }
+      },
+      restart: () => { w.s.next = { place: w.s.place, anew: true } },
       speed: (_, times: number, how?: { seconds?: number }) => setPace(w, times, how),
       play: (_, name: string) => playCutscene(w, name),
       talk: (_, name: string) => talk(w, name),
@@ -804,6 +859,8 @@ export class World {
   end(stage: "won" | "lost", text: string): void {
     if (this.s.stage !== "play") return
     this.s.stage = stage
+    // The world stands still from here on, so a cutscene or a dialogue would stay on the screen in place of what the game shows at its end.
+    if (this.s.cutscene || this.s.talk) { this.s.cutscene = this.s.talk = this.filming = null; turnFrom(this, 0) }
     if (stage === "won") this.won.add(this.s.place)
     this.s.ending = text
     this.tale(stage, `the game is ${stage}${text ? `: ${text}` : ""}`)
@@ -833,19 +890,20 @@ export class World {
     t.home = { at: [...at], turn: [...turn] }
     t.gone = false
     t.flight = t.stuck = null
-    const body = this.kindOf(t).body ?? "still"
-    host.body(this.number(t), body === "still" ? 1 : body === "loose" ? 2 : 3)
+    host.body(t.slot, bodyFor(this.kindOf(t), t))
     this.settle(t)
   }
   /** Changes the speed of something loose, or of something that flies. */
   push(t: ThingState, speed: V3): void {
-    if (this.kindOf(t).body !== "flying") return host.push(t.slot, speed)
     if (t.holder || t.gone) return
+    if (this.kindOf(t).body !== "flying") return host.push(t.slot, speed)
     t.flight = { speed: add(t.flight?.speed ?? [0, 0, 0], speed), by: t.flight?.by ?? null }
     t.stuck = null
   }
   /** Lets a character fall with a push. */
-  fall(p: PersonState, push: V3): void { p.task = { ...resting(this.s.time), name: "fall", from: push }; p.act = null; p.sneaks = false }
+  fall(p: PersonState, push: V3): void { if (p.rides) getOut(this, p, true); if (p.climbs) { this.letGoOf(p); p.at[1] = host.open(p.at[0], p.at[2]) ?? p.at[1] } p.task = { ...resting(this.s.time), name: "fall", from: push }; p.act = null; p.sneaks = false }
+  /** Someone does not climb any more, because they are put somewhere else or fall. */
+  letGoOf(p: PersonState): void { if (!p.climbs) return; p.stance = p.climbs.before; p.climbs = null; if (p === this.s.player) host.ride(null) }
   /** Puts a character of the place back that a rule took away. */
   comeBack(p: PersonState): void {
     if (this.isThere(p)) return
@@ -860,8 +918,11 @@ export class World {
   /** Gives someone a thing into their hand, or into their pockets, where what is in their hand stays there. */
   take(who: PersonState, t: ThingState, pocket = false): void {
     if (t.holder === who.name) return
+    if (t.spawned && t.gone) throw new Refusal(`${t.name} was removed, and what was spawned does not come back`, { example: `world.spawn("${t.kind}", { at: self.at })` })
+    if (!this.isThere(who)) throw new Refusal(`${who.name} was removed and can't have ${t.name}`)
     const before = this.person(t.holder ?? "")
     this.letGo(t)
+    t.gone = false
     t.flight = t.stuck = null
     t.holder = who.name
     if (pocket) who.items.unshift(t.name)
@@ -875,6 +936,7 @@ export class World {
   }
   /** Shows copies of a model for a thing. */
   spread(t: ThingState, copies: Copies, model: string): void {
+    if (t.spawned && t.gone && copies.count) return
     if (!(model in t.showed) && !host.size(model)) {
       const there = [...new Set([...this.files.models.keys(), ...this.s.things.map(x => x.model)])]
       throw new Refusal(`there is no model "${model}" here to show copies of`, { valid: nearest(model, there) })
@@ -938,41 +1000,31 @@ export class World {
     host.put(this.number(t), t.at, t.turn)
     if (this.s.people.length && this.s.tick && !t.holder && t.shown && (this.kindOf(t).body ?? "still") === "still" && distance(was.at, t.at) < 1.5) takeAlong(this, t, was, riders)
   }
-  /** Puts things that came with a pose where that is, for the engine has them where the place put them. */
+  /** Tells the engine, which has all things as the place put them, how they are in a state that goes on. */
   resettle(): void {
+    this.fillHands()
+    for (const p of this.s.removed) host.away(p.slot)
     for (const t of this.s.things) {
       const way = this.def.things[t.name]?.where["way"] as unknown[] | undefined
       if (t.track) { if (way) resume(this, t, way, this.travelOf(t) ?? { speed: 0 }); else t.track = null }
-      if (!t.holder && !t.gone && (t.track || t.pose.now.some(x => x !== 0) || t.home.at.some((x, i) => x !== t.placed[i]))) this.settle(t)
+      this.ask(t)
+      host.model(t.slot, t.lit ? t.model : unlit(t.model))
+      host.body(t.slot, bodyFor(this.kindOf(t), t))
+      if (!t.holder && !t.gone) this.settle(t)
     }
+  }
+  /** What a rule gives back, or nothing when there is a number in it that is none. Things stay as they are then. */
+  private given<T>(rule: string, f: Function, got: T): T | undefined {
+    const odd = noNumber(got)
+    if (odd) this.fail(rule, notNumber(`${rule} gives`, odd, { at: lineOf(f) }))
+    return odd ? undefined : got
   }
   /** Moves things to the pose that their state asks for. */
   pose(t: ThingState): void {
-    const def = this.kindOf(t)
-    if (def.pose && !t.gone) {
-      const want = this.call(`${t.kind}.pose`, def.pose, { self: this.shapeOf(t) }) as Pose | undefined
-      if (want) {
-        const slide = want.slide ?? [0, 0, 0]
-        const to = [want.turn ?? 0, want.tilt ?? 0, slide[0], slide[1], slide[2]]
-        const p = t.pose
-        if (to.some((x, i) => x !== p.to[i])) t.pose = { now: p.now, from: [...p.now], to, begun: this.s.time, seconds: this.s.tick ? want.seconds ?? 0 : 0 }
-        const shown = want.shown ?? true
-        if (shown !== t.shown) {
-          t.shown = shown
-          if (!t.holder) host.body(this.number(t), !shown ? 0 : (def.body ?? "still") === "still" ? 1 : def.body === "loose" ? 2 : 3)
-        }
-        this.letBurn(t, shown ? want.effect ?? null : null)
-        const [model, lit] = [want.model ?? t.model, want.lit ?? true]
-        if (model !== t.model || lit !== t.lit) {
-          t.model = model
-          t.lit = lit
-          if (!host.model(this.number(t), lit ? model : unlit(model))) this.fail(`${t.kind}.pose`, new Refusal(`${t.name} can't have the model ${model}: the file of its kind does not name it`, { at: `kinds/${t.kind}`, example: `pose: ({ self }) => ({ model: self.full ? "${model}" : "${t.model}" })` }))
-        }
-      }
-      if (want?.play !== undefined) {
-        t.played = (t.played ?? 0) + want.play * this.s.dt
-        if (!host.play(this.number(t), t.played)) this.fail(`${t.kind}.pose`, new Refusal(`${t.name} can't play: its model ${t.model} has no clip that moves its parts`, { at: `kinds/${t.kind}`, example: 'model({ size: [2, 3, 2], file: "windmill.glb" })' }))
-      }
+    const want = this.ask(t)
+    if (want?.play !== undefined) {
+      t.played = (t.played ?? 0) + want.play * this.s.dt
+      if (!host.play(t.slot, t.played)) this.fail(`${t.kind}.pose`, new Refusal(`${t.name} can't play: its model ${t.model} has no clip that moves its parts`, { at: `kinds/${t.kind}`, example: 'model({ size: [2, 3, 2], file: "windmill.glb" })' }))
     }
     const p = t.pose
     // While someone is in its way, its time stands still.
@@ -985,6 +1037,32 @@ export class World {
     p.now = part >= 1 ? [...p.to] : p.from.map((x, i) => x + (p.to[i]! - x) * eased)
     this.settle(t)
   }
+  /** Asks the kind of a thing for its pose, and shows all of it that takes no time. */
+  private ask(t: ThingState): Pose | undefined {
+    const def = this.kindOf(t)
+    if (!def.pose || t.gone) return undefined
+    const want = this.given(`${t.kind}.pose`, def.pose, this.call(`${t.kind}.pose`, def.pose, { self: this.shapeOf(t) }) as Pose | undefined)
+    if (want) {
+      const slide = want.slide ?? [0, 0, 0]
+      const to = [want.turn ?? 0, want.tilt ?? 0, slide[0], slide[1], slide[2]]
+      const p = t.pose
+      if (to.some((x, i) => x !== p.to[i])) t.pose = { now: p.now, from: [...p.now], to, begun: this.s.time, seconds: this.s.tick ? want.seconds ?? 0 : 0 }
+      const shown = want.shown ?? true
+      if (shown !== t.shown) {
+        t.shown = shown
+        if (!t.holder) host.body(t.slot, bodyFor(def, t))
+      }
+      this.letBurn(t, shown ? want.effect ?? null : null)
+      t.own_light = want.lit !== undefined
+      const [model, lit] = [want.model ?? t.model, want.lit ?? (this.kindOf(t).drives ? t.lit : true)]
+      if (model !== t.model || lit !== t.lit) {
+        t.model = model
+        t.lit = lit
+        if (!host.model(this.number(t), lit ? model : unlit(model))) this.fail(`${t.kind}.pose`, new Refusal(`${t.name} can't have the model ${model}: the file of its kind does not name it`, { at: `kinds/${t.kind}`, example: `pose: ({ self }) => ({ model: self.full ? "${model}" : "${t.model}" })` }))
+      }
+    }
+    return want
+  }
 
   /** Moves a thing on along the way that the place gave it. */
   private travel(t: ThingState): boolean {
@@ -996,7 +1074,7 @@ export class World {
   }
   travelOf(t: ThingState): Travel | undefined {
     const { travel } = this.kindOf(t)
-    return travel ? this.call(`${t.kind}.travel`, travel, { self: this.faceOf(t.name) }) as Travel | undefined : { speed: 1 }
+    return travel ? this.given(`${t.kind}.travel`, travel, this.call(`${t.kind}.travel`, travel, { self: this.faceOf(t.name) }) as Travel | undefined) : { speed: 1 }
   }
   /** A thing that moves presses someone against something: it stops, or its rule tells what happens. */
   press(t: ThingState, who: PersonState): void {
@@ -1023,7 +1101,7 @@ export class World {
   // --- Senses
 
   eyes(p: PersonState): V3 { return add(p.at, [0, this.tall(p), 0]) }
-  private tall(p: PersonState): number { const body = bodyOf(this, p); return body ? eyesOf(p, body) : p === this.s.player ? this.s.player.height : p.posture === "lies" ? EYES_LYING : p.posture === "sits" ? EYES_SITTING : p.sneaks ? EYES_LOW : EYES }
+  private tall(p: PersonState): number { const body = bodyOf(this, p); return body ? eyesOf(p, body) : p.rides && (p.rides.seat === 0 || p === this.s.player) ? SEATED_EYES : p === this.s.player ? this.s.player.height : p.posture === "lies" ? EYES_LYING : p.posture === "sits" ? EYES_SITTING : p.sneaks ? EYES_LOW : EYES }
   /** How well someone makes something out, from 0 for not at all to 1. */
   sees(who: PersonState, what: ThingState | PersonState): number {
     const def = who === this.s.player ? null : this.characterOf(who)
@@ -1042,7 +1120,7 @@ export class World {
     const past = person ? -1 : this.number(what)
     const free = (to: V3): boolean => host.ray(from, to, past) === null
     if (!free(top) && !(person && free(add(what.at, [0, height * 0.6, 0])))) return 0
-    const lit = what === this.s.player ? this.s.player.lit : lightness(host.light(add(what.at, [0, height * 0.7, 0])))
+    const lit = what === this.s.player ? this.s.player.lit : lightness(host.light(add(what.at, [0, height * 0.7, 0]), this.s.player.heading))
     const near = 1 - (d / far) * 0.85
     const edge = 1 - 0.7 * (off / (wide / 2))
     const low = person && what.sneaks ? 0.7 : 1
@@ -1118,8 +1196,9 @@ export class World {
 
   /** What the player looks at and can use. */
   private aim(): string | null {
-    if (!this.eyed) return aimAround(this)
     const p = this.s.player
+    if (p.rides || p.climbs) return null
+    if (!this.eyed) return aimAround(this)
     const from = this.eyes(p)
     const look = ahead(p.heading, p.pitch)
     let best: string | null = null
@@ -1147,12 +1226,15 @@ export class World {
     for (const t of this.s.things) {
       if (t.holder || t.gone || !t.shown) continue
       const def = this.kindOf(t)
-      if (!def.carry && !def.on?.["use"]) continue
+      if (!def.carry && !def.on?.["use"] && !def.drives && !def.climb) continue
       const size = this.map.sizeOf(t.model)
       if (flat(t.at, from) > reach + Math.max(size[0], size[2])) continue
       const [x, y, z] = turned([-t.turn[0], -t.turn[1], -t.turn[2], t.turn[3]], sub(from, t.at))
       const near_side = add(t.at, turned(t.turn, [clamp(x, -size[0] / 2, size[0] / 2), clamp(y, 0, size[1]), clamp(z, -size[2] / 2, size[2] / 2)]))
-      consider(t, add(t.at, turned(t.turn, [0, size[1] / 2, 0])), Math.min(Math.hypot(...size) / 2, 0.8), near_side)
+      // Something as large as a car is looked at wherever a look meets it.
+      const met = def.drives || def.climb ? sub(add(from, scale(look, reach * 0.6)), t.at) : null
+      const there = met && turned([-t.turn[0], -t.turn[1], -t.turn[2], t.turn[3]], met)
+      consider(t, there ? add(t.at, turned(t.turn, [clamp(there[0], -size[0] / 2, size[0] / 2), clamp(there[1], 0, size[1]), clamp(there[2], -size[2] / 2, size[2] / 2)])) : add(t.at, turned(t.turn, [0, size[1] / 2, 0])), Math.min(Math.hypot(...size) / 2, 0.8), near_side)
     }
     for (const q of this.s.people) if (this.rule(q, "use") && flat(q.at, from) < reach + 0.4) consider(q, add(q.at, [0, 1.2, 0]), 0.4)
     return best
@@ -1172,6 +1254,8 @@ export class World {
   hint(x: ThingState | PersonState): string | null {
     const def = this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind)!
     if (def.hint) return (this.call(`${x.kind}.hint`, def.hint, { self: this.faceOf(x.name) }) as string | null | undefined) ?? null
+    if ("home" in x && isVehicle(this, x) && !this.rule(x, "use")) return seatLeft(this, x) === null ? null : `Get into the ${this.labelOf(x)}`
+    if ("climb" in def && def.climb && !this.rule(x, "use")) return `Climb the ${this.labelOf(x)}`
     return `${"carry" in def && def.carry ? "Take" : "Use"} the ${this.labelOf(x)}`
   }
   private play(given: Input): void {
@@ -1179,6 +1263,7 @@ export class World {
     point(this, given)
     this.eyed = !looksOn(this) || given.by_yaw === true
     if (isBodiless(this)) { if (!this.s.cutscene && !this.s.talk) pan(this, given); return }
+    if (p.rides) { ride(this, given); return }
     const i = steer(this, given)
     if (i !== given) { p.heading = i.yaw; p.pitch = clamp(i.pitch, -1.5, 1.5) }
     const h = this.hands
@@ -1188,23 +1273,27 @@ export class World {
       p.settles += up * 0.8 - back
       p.pitch = clamp(p.pitch + up - back, -1.5, 1.5)
     }
-    p.sneaks = i.sneak
+    if (climb(this, given) || (i.jump && pullUpHere(this, p.swims ? Math.max(h.pulls_up, 1.7) : h.pulls_up))) return
+    p.sneaks = i.sneak && !p.swims
     p.runs = i.run && !i.sneak && i.ahead > 0
     const want = add(scale(ahead(p.heading), i.ahead), scale(ahead(p.heading + Math.PI / 2), i.side))
     const much = Math.min(size3(want), 1)
     const pace = Math.min(p.sneaks ? h.sneak : p.runs ? h.run : i.ahead < 0 ? h.walk * 0.8 : h.walk, mostOf(p)) * much
     const way = scale(unit(want), pace)
-    const goal = (p.stance ? STANCES[p.stance.name]?.eyes : null) ?? (p.sneaks ? EYES_LOW : EYES)
+    const goal = p.swims ? eyesIn(i.sneak || much > 0) : (p.stance ? STANCES[p.stance.name]?.eyes : null) ?? (p.sneaks ? EYES_LOW : EYES)
     p.height += (goal - p.height) * (1 - Math.exp(-10 * i.dt))
-    const r = host.walk(way[0], way[2], i.jump ? 1 : 0, p.height, i.dt)
+    const r = host.walk(way[0], way[2], i.jump && !p.swims ? 1 : 0, p.height, i.dt, i.sneak)
     const went = flat(p.at, r.at)
     p.at = r.at
     p.velocity = r.speed
+    const fell = -p.velocity[1]
     p.speed = Math.hypot(r.speed[0], r.speed[2])
+    if (r.swims || p.swims) wet(this, p, r.swims, r.deep, r.swims && !p.swims ? Math.max(fell, 0) : 0)
     if (r.grounded && !p.grounded && r.speed[1] < -1) this.reach("steps", p.at, 2.5, "player")
     p.grounded = r.grounded
     if (p.grounded) this.tread(p, went, p.sneaks ? 0.12 : p.runs ? 3 : 1)
     if (r.pressed >= 0) this.press(this.slots[r.pressed]!, p)
+    if (catchOn(this, i)) return
     if (r.touches >= 0) this.touches.add(`player ${this.slots[r.touches]?.name}`)
     if (p.act && this.s.time >= p.act.begun + p.act.seconds) p.act = null
     if (i.use) {
@@ -1213,7 +1302,8 @@ export class World {
     }
     if (p.act?.name === "throw") { if (touches(this, p)) this.throw(p.act.thing!) }
     else if (i.throw) {
-      const name = [...p.items].reverse().find(n => this.kindOf(this.thing(n)!).body === "loose")
+      // What is in the hand, or else the last thing of the pockets that can be thrown. What is worn stays on.
+      const name = [...p.items].reverse().find(n => { const k = this.kindOf(this.thing(n)!); return k.body === "loose" && !k.worn })
       if (name) startAct(this, p, "throw", { thing: name })
     }
   }
@@ -1279,6 +1369,8 @@ export class World {
     this.tale(`${who.name} uses ${x.name}`)
     this.tell(x, "use", { by: this.faceOf(who.name) })
     if (t && this.kindOf(t).carry && !t.holder && !t.gone) this.take(who, t)
+    else if (t && isVehicle(this, t) && !this.rule(t, "use")) getIn(this, who, t)
+    else if (t && this.kindOf(t).climb && !this.rule(t, "use")) climbOnto(this, who, t)
   }
   private throw(name: string): void {
     const p = this.s.player
@@ -1294,21 +1386,26 @@ export class World {
 
   touches = new Set<string>()
 
+  /** Tells the engine who has what in their hands. */
+  private fillHands(): void { for (const p of [this.s.player, ...this.s.people]) for (const name of p.items) host.hold(this.numberOf(name), p === this.s.player ? 1 : p.slot + 2) }
   /** Begins: `start` rules, and the first poses. */
   begin(): void {
+    this.fillHands()
     beginCamera(this)
+    for (const p of [...this.s.people]) { const put = p.spawned ? undefined : this.def.things[p.name]; if (put) bring(this, p, itemsOf(put)) }
     this.call(`${this.s.place}.start`, this.def.on?.["start"], {})
     for (const p of this.s.people) if (p.route.spots.length && p.task.name === "none") p.task = { ...resting(0), name: "patrol", step: 0 }
-    for (const x of [...this.s.things, ...this.s.people]) if (!x.spawned) this.tell(x, "start")
+    for (const x of [...this.s.things, ...this.s.people]) if (!x.spawned && this.isThere(x) && !("home" in x && x.gone)) this.tell(x, "start")
     for (const t of this.s.things) this.pose(t)
+    lampsOff(this)
     this.tellEffects()
   }
 
   /** Whether a rule asked for another place, or for a saved game that the engine has to begin with. */
-  leaves(): boolean { return this.s.next !== null && (this.s.next.place !== this.s.place || this.s.next.saved !== undefined) }
+  leaves(): boolean { return this.s.next !== null && !this.s.next.anew }
   /** Begins the place anew when a rule asked for that. */
   restarts(): boolean {
-    if (this.s.next?.place !== this.s.place || this.s.next.saved !== undefined) return false
+    if (!this.s.next?.anew) return false
     this.s = this.fresh()
     this.name()
     this.heard = []
@@ -1360,6 +1457,9 @@ export class World {
     this.story.clear()
   }
 
+  /** Lets those who ride in something get out that is not there any more, as after a change of the files. */
+  afoot(): void { for (const p of [this.s.player, ...this.s.people]) if (isLost(this, p)) { p.rides = null; p.stance = null; p.posture = "stands" } }
+
   /** One moment of the world. */
   step(given: Input): void {
     const s = this.s
@@ -1369,7 +1469,11 @@ export class World {
     this.costs.ticks++
     this.touches.clear()
     this.play(i)
-    for (const p of s.people) if (this.isThere(p)) { if (!listens(this, p, i.dt)) moveOn(this, p, i.dt); slide(p, i.dt) }
+    for (const p of s.people) {
+      if (!this.isThere(p)) continue
+      // A task that can't go on ends, so that the time of the world goes on.
+      try { if (p.rides || !listens(this, p, i.dt)) moveOn(this, p, i.dt); if (!p.rides) slide(p, i.dt); wade(this, p, i.dt) } catch (e) { this.fail(`${p.kind}, task ${p.task.name}`, e); p.task = resting(s.time); p.pushed = [0, 0, 0] }
+    }
     this.show()
     for (const k of host.step(i.dt)) {
       const t = this.slots[k.thing]
@@ -1380,10 +1484,11 @@ export class World {
       if (met && k.who >= 0) this.tell(met, "hit", { speed: k.speed, at: k.at, normal: k.normal, part: k.at[1] > this.eyes(met as PersonState)[1] - 0.15 ? "head" : "body", other: this.shapeOf(t) })
     }
     for (const m of host.moved()) { const t = this.slots[m.thing]; if (t) { t.at = m.at; t.turn = m.turn; t.home = { at: m.at, turn: m.turn } } }
+    drive(this, i.dt)
     fly(this, i.dt)
     this.meet()
     this.roam()
-    if (s.tick % EVERY.light === 0) s.player.lit = lightness(host.light(add(s.player.at, [0, s.player.height * 0.7, 0])))
+    if (s.tick % EVERY.light === 0) s.player.lit = lightness(host.light(add(s.player.at, [0, s.player.height * 0.7, 0]), s.player.heading))
     if (s.tick % EVERY.target === 0) s.player.target = this.aim()
     s.people.forEach((p, k) => { if ((s.tick + k) % EVERY.sight === 0) this.watch(p, i.dt * EVERY.sight) })
     this.listen()
@@ -1404,9 +1509,11 @@ export class World {
     for (const p of s.people) this.tell(p, "tick")
     for (const { thing, model } of this.flowing.splice(0)) if (thing.showed[model]?.[0] !== s.tick) this.spread(thing, NO_COPIES, model)
     for (const t of s.things) this.pose(t)
-    const { at, turned: spin } = host.carry(i.dt)
-    if (!isBodiless(this)) s.player.at = at
-    if (spin) s.player.heading = wrapped(s.player.heading + spin)
+    if (!s.player.rides && !s.player.climbs) {
+      const { at, turned: spin } = host.carry(i.dt)
+      if (!isBodiless(this)) s.player.at = at
+      if (spin) s.player.heading = wrapped(s.player.heading + spin)
+    }
     this.tellEffects()
     if (s.cutscene) roll(this)
     this.judge()
@@ -1432,7 +1539,7 @@ export class World {
       this.squared = this.s.tick
       this.squares.clear()
       for (const t of this.s.things) {
-        if (t.gone || t.holder || this.kindOf(t).body !== "loose") continue
+        if (t.gone || t.holder || this.kindOf(t).body !== "loose" || isVehicle(this, t)) continue
         const n = square(t.at[0], t.at[2]), there = this.squares.get(n)
         if (there) there.push(t); else this.squares.set(n, [t])
       }
@@ -1453,7 +1560,7 @@ export class World {
   }
   /** Tells rules of those who begin to touch. */
   private meet(): void {
-    const all: PersonState[] = [...(isBodiless(this) ? [] : [this.s.player]), ...this.s.people]
+    const all: PersonState[] = [...(isBodiless(this) ? [] : [this.s.player]), ...this.s.people].filter(p => !p.rides)
     for (let i = 0; i < all.length; i++) for (let k = i + 1; k < all.length; k++) if (Math.abs(all[i]!.at[1] - all[k]!.at[1]) < 1.5 && flat(all[i]!.at, all[k]!.at) < TOUCH) this.touches.add(`${all[i]!.name} ${all[k]!.name}`)
     // Nobody runs into what is thin, so whoever stands in it touches it.
     for (const t of this.s.things) if (!t.gone && t.shown && !t.holder && this.kindOf(t).body === "thin" && this.rule(t, "touch")) for (const p of all) if (this.isInside(p, t)) this.touches.add(`${p.name} ${t.name}`)
@@ -1488,6 +1595,7 @@ export class World {
     this.s.people.forEach(p => {
       last = Math.max(last, p.slot)
       if (!this.isThere(p)) return
+      if (p.rides) return
       const doing = p.posture === "lies" ? DOING.lie : p.posture === "sits" ? DOING.sit : p.act?.name === "phone" ? DOING.phone : p.saying || speaks(this, p.name) ? DOING.talk : DOING.stand
       const seat = p.seat ? this.thing(p.seat) : null
       host.person(p.slot, p.at, p.heading, p.speed, p.side, p.sneaks, doing, (seat && this.modelOf(seat)?.top) ?? SEAT, p.looks)
@@ -1500,6 +1608,10 @@ export class World {
     const numbers: number[] = []
     for (const p of [this.s.player, ...this.s.people]) {
       if (p !== this.s.player && !this.isThere(p)) continue
+      if (!p.act && reloads(this, p)) {
+        names.push("reload")
+        numbers.push(p === this.s.player ? 1 : p.slot + 2, this.s.time - p.reload!.begun, p.reload!.seconds, 0, -1, 0, 0, 0, 0)
+      }
       showStance(this, p, p === this.s.player ? 1 : p.slot + 2, names, numbers)
       if (!p.act) continue
       const to = pointOf(this, p.act)
@@ -1507,13 +1619,15 @@ export class World {
       numbers.push(p === this.s.player ? 1 : p.slot + 2, this.s.time - p.act.begun, p.act.seconds, p.act.touch, p.act.thing ? this.numberOf(p.act.thing) : -1, to ? 1 : 0, ...(to ?? [0, 0, 0]))
     }
     host.acts(names, numbers)
-    host.loops(this.s.loops.map(keyOf), this.s.loops.flatMap(l => [...this.placeOf(l), l.loud, l.speech ? 1 : 0]))
+    host.loops(this.s.loops.map(keyOf), this.s.loops.flatMap(l => [...this.placeOf(l), l.loud, l.speech ? 1 : 0, l.pitch ?? 1]))
   }
 }
 
 const size3 = (a: V3): number => Math.hypot(a[0], a[1], a[2])
 /** From 0 for the dark at half a lux to 1 for a lit room with 100. Eyes count in steps of ten. */
 export const lightness = (lux: number): number => clamp((Math.log10(Math.max(lux, 1e-4)) + 0.3) / 2.3, 0, 1)
+/** What a thing is for the engine, as `host.body` has it. */
+const bodyFor = ({ body = "still" }: KindDef, t: ThingState): 0 | 1 | 2 | 3 => (t.gone || t.holder || !t.shown ? 0 : t.stuck ? 3 : body === "still" ? 1 : body === "loose" ? 2 : 3)
 /** A name as someone would read it. */
 export const words = (name: string): string => name.replace(/_/g, " ")
 
@@ -1544,10 +1658,17 @@ export function inWords(x: unknown): string {
   return JSON.stringify(x) ?? String(x)
 }
 
+/** Functions that take numbers of any sort. */
+const ANYTHING = new Set(["log", "pick"])
 /** Getters and functions for the objects that rules get. Both get the object first. */
 function props(get: Record<string, (o: any) => unknown>, call: Record<string, (o: any, ...more: any[]) => unknown>): PropertyDescriptorMap {
   const out: PropertyDescriptorMap = {}
   for (const [k, f] of Object.entries(get)) out[k] = { get() { return f(this) }, enumerable: false }
-  for (const [k, f] of Object.entries(call)) out[k] = { value(...more: unknown[]) { return f(this, ...more) } }
+  for (const [k, f] of Object.entries(call)) out[k] = {
+    value(...more: unknown[]) {
+      if (!ANYTHING.has(k)) for (const x of more) { const odd = noNumber(x); if (odd) throw notNumber(`${k} gets`, odd) }
+      return f(this, ...more)
+    },
+  }
   return out
 }

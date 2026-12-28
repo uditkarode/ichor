@@ -11,17 +11,28 @@ export const WAVES = [
 /** Paint on the player that it takes to be out, and the seconds between two waves. */
 export const MOST_HITS = 8
 export const PAUSE = 4
+/** Balls that the marker holds. */
+export const BALLS = 60
 /** Seconds between two balls while the button is held. */
 const EVERY = 0.14
 
 /** One ball of paint from the player's marker, if it is ready. */
 export function fire(world: World, player: Player): void {
   const s = world.state
-  if (!s.begun || world.stage !== "play" || world.time - s.fired < EVERY) return
+  if (!s.begun || world.stage !== "play" || player.reloads || world.time - s.fired < EVERY) return
+  if (s.balls === 0) return fill(world, player)
   s.fired = world.time
+  s.balls -= 1
   s.shots += 1
   player.launch("blue", 55, { spread: 0.35, kick: 0.5 })
   player.sound("pop", { loud: 0.7 })
+}
+/** Fills the player's marker. */
+export function fill(world: World, player: Player): void {
+  if (!world.state.begun || world.stage !== "play" || player.reloads || world.state.balls === BALLS) return
+  world.state.balls = BALLS
+  player.reload({ seconds: 1.8 })
+  player.sound("click")
 }
 /** Throws a bomb over the crates. */
 export function throwBomb(world: World, player: Player): void {

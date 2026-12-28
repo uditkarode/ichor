@@ -1,0 +1,354 @@
+/// Things on wheels: cars, vans, mopeds. Each one is a loose thing whose body hangs on a spring over each wheel, and tires that hold on
+/// to the ground as well as that lets them.
+namespace ichor.motion
+
+/// A wheel of a thing, seen from the place that the thing is put by.
+@derive(Copy) pub struct Wheel {
+    /// Its middle while the thing stands on level ground, and its radius.
+    pub at: math.Vec3
+    pub radius: f32
+    pub steers: bool = false
+    /// Meters that it is higher on the thing now than `at`, the radians that it rolled ahead, and how many a second.
+    pub up: f32 = 0.0
+    pub rolled: f32 = 0.0
+    pub spin: f32 = 0.0
+    /// Whether it is on the ground, and the meters a second that it slides over it.
+    pub grounded: bool = false
+    pub slides: f32 = 0.0
+    /// Newtons that it carried in the last step, and what held it there, which the next step begins with.
+    priv carries: f32 = 0.0
+    priv spring: f32 = 0.0
+    priv stop: f32 = 0.0
+    priv aside: f32 = 0.0
+    priv along: f32 = 0.0
+}
+
+/// A thing that drives.
+pub struct Rig {
+    pub thing: u64
+    pub wheels: Vec<Wheel>
+    /// The most meters a second that it gets to, and how many it gains in a second at first.
+    pub speed: f32 = 40.0
+    pub speeds_up: f32 = 4.5
+    /// Radians that the front wheels turn.
+    pub steers: f32 = 0.6
+    /// How well its tires hold, where 1 is a usual car on a street.
+    pub grip: f32 = 1.0
+    /// What the driver does: from -1 for back to 1, from -1 for left to 1, and from 0 to 1 for the hand brake.
+    pub gas: f32 = 0.0
+    pub steer: f32 = 0.0
+    pub hand: f32 = 0.0
+    /// Radians clockwise that the front wheels are turned now.
+    pub turned: f32 = 0.0
+    /// Seconds that it lies on its side or its roof while someone wants to go on.
+    priv upset: f32 = 0.0
+}
+
+/// A wheel of a thing that stands on level ground.
+pub fn Wheel.new(at: math.Vec3, radius: f32, steers: bool) -> Wheel { Wheel { at, radius, steers } }
+pub fn Rig.new(thing: u64, move wheels: Vec<Wheel>) -> Rig { Rig { thing, wheels: move wheels } }
+
+/// Meters that a wheel goes up from where it is at rest, and those from its highest to its lowest place.
+priv const BUMP: f32 = 0.11
+priv const TRAVEL: f32 = 0.24
+/// How fast the springs swing, in cycles a second, and how much of that the dampers take.
+priv const SPRINGS: f32 = 1.9
+priv const DAMPERS: f32 = 0.55
+/// Rays for each wheel go down beside each other, from this far above its highest place.
+priv const FEELERS: u64 = 5
+priv const FEELS_FROM: f32 = 0.2
+/// Kilograms of a loose thing from which on wheels go over it. They push away what is lighter.
+priv const ROLLS_OVER: f32 = 80.0
+/// Meters a second for each second that the brakes take, that the engine takes without gas, and the part of it that is left for backwards.
+priv const BRAKES: f32 = 9.0
+priv const DRAGS: f32 = 0.5
+priv const BACKWARDS: f32 = 0.22
+/// The part of the highest speed up to which all of the engine's force is there.
+priv const STRONG: f32 = 0.4
+/// Slower than this it stands when nobody gives gas.
+priv const STANDS: f32 = 0.6
+/// How the share of the grip that is left for curves gets less for back wheels that the hand brake holds, and more without.
+priv const HELD: f32 = 0.5
+priv const REAR: f32 = 1.1
+/// How much faster than its tires hold a driver can steer into a curve.
+priv const OVERSTEERS: f32 = 1.25
+/// How the wheels of something with one track keep it upright: the spring and the damper of that, for each kilogram and meter.
+priv const UPRIGHT: (f32, f32) = (70.0, 13.0)
+/// A turn that takes x to up, y to back and z to the right, as a tire has its axes.
+priv const AXES: math.Quat = math.Quat { x: 0.5, y: 0.5, z: 0.5, w: 0.5 }
+
+/// Lets a thing drive on wheels. It has to be loose.
+pub fn Motion.add_rig(mut m: Motion, move r: Rig) { m.rigs.append_move([move r]) }
+
+/// The number of the rig of a thing, when it has one.
+pub fn Motion.rig_of(m: Motion, thing: u64) -> Option<u64> {
+    for n in 0..m.rigs.len() { if m.rigs[n].thing == thing { return .Some(n) } }
+    .None
+}
+
+/// Tells what the driver does from now on.
+pub fn Motion.drive(mut m: Motion, thing: u64, gas: f32, steer: f32, hand: f32) {
+    let .Some(n) = m.rig_of(thing) else { return }
+    m.rigs[n].gas = std.f32.clamp(gas, -1.0, 1.0)
+    m.rigs[n].steer = std.f32.clamp(steer, -1.0, 1.0)
+    m.rigs[n].hand = std.f32.clamp(hand, 0.0, 1.0)
+}
+
+/// Meters a second along its front, and those that its wheels slide.
+pub fn Motion.drives_at(m: Motion, thing: u64) -> (f32, f32) fails { MotionError } {
+    let .Some(n) = m.rig_of(thing) else { return (0.0, 0.0) }
+    let w = m.where_is(thing)?
+    let slides: f32 = 0.0
+    for x in m.rigs[n].wheels { slides = std.f32.max(slides, x.slides) }
+    (w.speed.dot(w.turn.mul_vec3(math.Vec3.new(0.0, 0.0, -1.0))), slides)
+}
+
+/// Whether a thing that drives stands somewhere and nothing moves it.
+pub fn Motion.is_parked(m: Motion, thing: u64) -> bool fails { MotionError } { m.rig_of(thing) is .Some(_) && m.roles[thing].mode == .Loose && !m.is_awake(thing)? }
+
+/// How a wheel is beside where its model has it.
+pub fn Motion.wheel_turn(m: Motion, rig: u64, wheel: u64) -> math.Transform {
+    let r = m.rigs[rig]
+    let w = r.wheels[wheel]
+    let turn = math.Quat.from_rotation_y(if w.steers { -r.turned } else { 0.0 }).mul(math.Quat.from_rotation_x(-w.rolled))
+    math.Transform.from_rotation_translation(turn, w.at.add(math.Vec3.new(0.0, w.up, 0.0)).sub(turn.mul_vec3(w.at)))
+}
+
+/// Which wheel and what a joint is that is there for one step.
+@derive(Copy) struct Tire { rig: u64, wheel: u64, joint: bbox3d.JointId, normal: math.Vec3, ahead: math.Vec3, at: math.Vec3, over: f32 }
+
+/// What a wheel stands on: how far its spring is out there, and the way up.
+@derive(Copy) priv struct Rest { out: f32, normal: math.Vec3, shape: bbox3d.ShapeId, grip: f32 }
+
+priv fn feel(m: Motion, own: u64, mount: math.Vec3, up: math.Vec3, ahead: math.Vec3, radius: f32) -> Option<Rest> fails { bbox3d.WorldError } {
+    let best: Option<Rest> = .None
+    for k in 0..FEELERS {
+        let x = (k.to_f32() / (FEELERS - 1).to_f32() * 2.0 - 1.0) * 0.8 * radius
+        // How far below the middle of the wheel its edge is there.
+        let below = std.f32.sqrt(radius * radius - x * x)
+        let long = FEELS_FROM + TRAVEL + below
+        let hit: Option<bbox3d.RayHit> = .None
+        let _ = m.world.cast_ray(pos(mount.add(ahead.scale(x)).add(up.scale(FEELS_FROM))), vec3(up.scale(-long)), bbox3d.QueryFilter { mask_bits: SCENERY | LOOSE | PLACED }, { h =>
+            let data = m.world.shape_user_data(h.shape) ?? 0
+            let light = data > 0 && data < FIRST_PERSON && m.bodies[data - 1].mass < ROLLS_OVER && (m.world.body_type(m.bodies[data - 1].id) ?? .Static) == .Dynamic
+            if h.fraction == 0.0 || data == own || light { -1.0 } else {
+                hit = Option.Some(h)
+                h.fraction
+            }
+        })?
+        let .Some(h) = hit else { continue }
+        let normal = from3(h.normal)
+        if normal.dot(up) < 0.4 { continue }
+        let out = h.fraction * long - FEELS_FROM - below
+        if out < TRAVEL && (best is .None || (best is .Some(b) && out < b.out)) { best = Option.Some(Rest { out: std.f32.max(out, 0.0), normal, shape: h.shape, grip: grip_in(h.user_material_id) }) }
+    }
+    best
+}
+
+/// The weight of something that drives is low, so that it stays on its wheels in curves.
+priv fn weigh_down(mut m: Motion, id: bbox3d.BodyId, middle: math.Vec3) fails { bbox3d.WorldError } {
+    let d = m.world.body_mass_data(id)?
+    if from3(d.center).distance(middle) < 0.001 { return }
+    d.center = vec3(middle)
+    m.world.set_mass_data(id, d)?
+}
+
+/// Where the weight is: between the wheels, a little above their middles.
+priv fn middle_of(r: Rig) -> math.Vec3 {
+    let sum = math.Vec3.ZERO
+    for w in r.wheels { sum = sum.add(w.at.add(math.Vec3.new(0.0, w.radius * 0.45, 0.0))) }
+    sum.scale(1.0 / r.wheels.len().to_f32())
+}
+
+/// Before a step: lets springs, tires, engines and brakes work on all that drives and does not sleep. The joints are for that step.
+fn roll(mut m: Motion, dt: f32) -> Vec<Tire> fails { bbox3d.WorldError } {
+    let out: Vec<Tire> = []
+    for n in 0..m.rigs.len() {
+        let thing = m.rigs[n].thing
+        if m.roles[thing].mode != .Loose || m.rigs[n].wheels.len() == 0 { continue }
+        let id = m.body_with(thing)?
+        let gas = m.rigs[n].gas
+        if !m.world.is_body_awake(id)? {
+            if gas.abs() < 0.01 { continue }
+            m.world.set_awake(id, true)?
+        }
+        weigh_down(mut m, id, middle_of(m.rigs[n]))?
+        go_on_wheels(mut m, n, id, dt, mut out)?
+    }
+    out
+}
+
+priv fn go_on_wheels(mut m: Motion, n: u64, id: bbox3d.BodyId, dt: f32, mut out: Vec<Tire>) fails { bbox3d.WorldError } {
+    let (at, turn) = frame_parts(m.world.body_transform(id)?)
+    let mass = m.world.body_mass(id)?
+    let count = m.rigs[n].wheels.len()
+    let (front, back) = (1.0e9f32, -1.0e9f32)
+    let single = true
+    for w in m.rigs[n].wheels {
+        front = std.f32.min(front, w.at.z)
+        back = std.f32.max(back, w.at.z)
+        if w.at.x.abs() > 0.15 { single = false }
+    }
+    let base = std.f32.max(back - front, 0.3)
+    let up = turn.mul_vec3(math.Vec3.Y)
+    let ahead = turn.mul_vec3(math.Vec3.new(0.0, 0.0, -1.0))
+    let v = from3(m.world.body_linear_velocity(id)?)
+    let speed = v.dot(ahead)
+    let grip = m.rigs[n].grip
+    let gas = m.rigs[n].gas
+    let hand = m.rigs[n].hand
+
+    // The faster it goes the less the wheels turn, up to a little more than the tires can hold.
+    let most = std.f32.min(m.rigs[n].steers, std.f32.atan(base * GRAVITY * grip * OVERSTEERS / std.f32.max(speed * speed, 0.1)))
+    let off = m.rigs[n].steer * most - m.rigs[n].turned
+    let hurry = (if m.rigs[n].steer == 0.0 { 6.0f32 } else { 3.8 }) * most + 0.15
+    m.rigs[n].turned = m.rigs[n].turned + std.f32.clamp(off, -hurry * dt, hurry * dt)
+    let turned = m.rigs[n].turned
+
+    // Against the way that it goes the pedal is the brake.
+    let brakes = (gas < 0.0 && speed > STANDS) || (gas > 0.0 && speed < -STANDS)
+    let rests = gas.abs() < 0.01 && speed.abs() < STANDS
+    let top = m.rigs[n].speed
+    let left_over = if gas < 0.0 { std.f32.clamp((top * BACKWARDS + speed) * 0.5, 0.0, 1.0) } else { std.f32.min(1.0, STRONG * top / std.f32.max(speed, 0.1)) }
+    let push = if brakes { 0.0f32 } else { gas * mass * m.rigs[n].speeds_up * left_over }
+    let air = STRONG * mass * m.rigs[n].speeds_up / (top * top)
+    m.world.apply_force_to_center(id, vec3(v.scale(-v.length() * air)), true)?
+
+    let middle = from3(m.world.body_world_center(id)?.to_vec3())
+    let high = middle.sub(at).dot(up)
+    let grounded: u64 = 0
+    let firm: f32 = 0.0
+    for k in 0..count {
+        let w = m.rigs[n].wheels[k]
+        let angle = if w.steers { turned } else { 0.0 }
+        let mount = w.at.add(math.Vec3.new(0.0, BUMP, 0.0))
+        let there = at.add(turn.mul_vec3(mount))
+        let way = turn.mul_vec3(math.Vec3.new(std.f32.sin(angle), 0.0, -std.f32.cos(angle)))
+        let .Some(rest) = feel(m, m.first_thing() + m.rigs[n].thing + 1, there, up, way, w.radius)? else {
+            let goal = if hand > 0.5 { 0.0f32 } else if gas.abs() > 0.01 { gas * m.rigs[n].speed * 0.5 / w.radius } else { w.spin }
+            let spin = w.spin + std.f32.clamp(goal - w.spin, -60.0 * dt, 60.0 * dt)
+            m.rigs[n].wheels[k] = Wheel { at: w.at, radius: w.radius, steers: w.steers, up: w.up + std.f32.max(BUMP - TRAVEL - w.up, -1.5 * dt), rolled: turned_on(w.rolled, spin * dt), spin }
+            continue
+        }
+        grounded += 1
+        firm += rest.grip
+        // The meeting point that gives this length of the spring.
+        let point = there.sub(up.scale(rest.out)).sub(rest.normal.scale(w.radius))
+        let ground = m.world.shape_body(rest.shape)?
+        let (own, own_turn) = frame_parts(m.world.body_transform(ground)?)
+        let arm = point.sub(middle)
+        let lever = from3(m.world.body_world_inverse_inertia(id)?.mul_vec(vec3(arm.cross(rest.normal)))).cross(arm).dot(rest.normal)
+        let felt = 1.0 / (1.0 / mass + std.f32.max(lever, 0.0))
+        let swing = std.f32.TAU * SPRINGS
+        let sag = mass * GRAVITY / count.to_f32() / (felt * swing * swing)
+
+        let hold = grip * rest.grip
+        let is_back = !w.steers
+        // The engine works on all wheels, as hard as each one can take it.
+        let own_push = push / count.to_f32()
+        let can = hold * std.f32.max(w.carries, mass * GRAVITY / count.to_f32() * 0.2)
+        let over = std.f32.max(own_push.abs() - can, 0.0) / std.f32.max(can, 1.0)
+        let pushes = std.f32.clamp(own_push, -can, can)
+        let left = std.f32.sqrt(std.f32.max(1.0 - (pushes / can) * (pushes / can), 0.2))
+        let locked = is_back && hand > 0.05
+        let brake = if locked { hand * mass * BRAKES } else if brakes || rests { mass * BRAKES * (if brakes { gas.abs() } else { 1.0 }) * (if is_back { 0.8 } else { 1.2 }) / count.to_f32() } else if gas.abs() < 0.01 { mass * DRAGS / count.to_f32() } else { 0.0 }
+        let joint = m.world.create_tire_joint(bbox3d.TireJointDef {
+            base: bbox3d.JointDef {
+                body_a: ground, body_b: id, collide_connected: true
+                local_frame_a: bbox3d.Transform { p: vec3(own_turn.conjugate().mul_vec3(point.sub(own))) }
+                local_frame_b: bbox3d.Transform { p: vec3(mount), q: quat_of(math.Quat.from_rotation_y(-angle).mul(AXES)) }
+            }
+            normal: vec3(rest.normal), radius: w.radius, half_width: w.radius * 0.25, max_suspension_length: TRAVEL, rest_length: BUMP + sag
+            suspension_hertz: SPRINGS, suspension_damping_ratio: DAMPERS, bump_damping_ratio: DAMPERS * 0.7
+            lateral_friction: hold * (if locked { HELD } else if is_back { REAR * left } else { left }), rolling_friction: hold, rolling_resistance: 0.012, brake_force: brake
+            tire_force_height: high * 0.4, suspension_impulse: w.spring, stop_impulse: w.stop, lateral_impulse: w.aside, rolling_impulse: w.along
+        })?
+        let along = way.sub(rest.normal.scale(way.dot(rest.normal))).normalize_or_zero()
+        if pushes != 0.0 && !locked { m.world.apply_force(id, vec3(along.scale(pushes)), pos(point.add(rest.normal.scale(high * 0.4))), true)? }
+        out.push(Tire { rig: n, wheel: k, joint, normal: rest.normal, ahead: along, at: point, over: if locked { 0.0 } else { over * (if push < 0.0 { -1.0 } else { 1.0 }) } })
+    }
+    let spin = from3(m.world.body_angular_velocity(id)?)
+    if grounded * 2 > count && hand < 0.05 {
+        // The driver catches it when it turns faster than its wheels ask for.
+        let fastest = GRAVITY * grip * firm / grounded.to_f32() * OVERSTEERS / std.f32.max(speed.abs(), 1.0)
+        let want = std.f32.clamp(-speed * std.f32.tan(turned) / base, -fastest, fastest)
+        let too_fast = spin.dot(up) - want
+        let much = std.f32.clamp(speed.abs() / 6.0, 0.0, 1.0) * 4.0
+        m.world.apply_angular_impulse(id, vec3(up.scale(-too_fast * much * mass * base * base * 0.3 * dt)), true)?
+    }
+    if single && grounded > 0 {
+        // Something with one track leans into the curve that it drives.
+        let lean = std.f32.clamp(std.f32.atan(speed * spin.y / GRAVITY), -0.6, 0.6)
+        let flat = math.Vec3.new(ahead.x, 0.0, ahead.z).normalize_or_zero()
+        let wants = math.Vec3.Y.scale(std.f32.cos(lean)).add(flat.cross(math.Vec3.Y).scale(-std.f32.sin(lean)))
+        let away = up.cross(wants).dot(ahead)
+        let r = m.rigs[n].wheels[0].radius + 0.35
+        m.world.apply_angular_impulse(id, vec3(ahead.scale((away * UPRIGHT.0 - spin.dot(ahead) * UPRIGHT.1) * mass * r * r * dt)), true)?
+    }
+    // Whoever wants to go on with it on its roof gets it back on its wheels.
+    let lies = up.y < 0.35 && v.length() < 2.0 && (gas.abs() > 0.01 || m.rigs[n].steer.abs() > 0.01)
+    m.rigs[n].upset = if lies { m.rigs[n].upset + dt } else { 0.0 }
+    if m.rigs[n].upset > 1.2 {
+        m.rigs[n].upset = 0.0
+        let flat = if std.f32.hypot(ahead.x, ahead.z) > 0.1 { ahead } else { up }
+        m.world.set_transform(id, pos(at.add(math.Vec3.new(0.0, 0.7, 0.0))), quat_of(math.Quat.from_rotation_y(-std.f32.atan2(flat.x, -flat.z))))?
+        m.world.set_linear_velocity(id, bbox3d.Vec3 {})?
+        m.world.set_angular_velocity(id, bbox3d.Vec3 {})?
+    }
+}
+
+/// An angle that stays small, so that it does not lose its last digits.
+priv fn turned_on(angle: f32, by: f32) -> f32 {
+    let a = angle + by
+    a - std.f32.floor(a / std.f32.TAU) * std.f32.TAU
+}
+
+/// After a step: keeps what the tires did, and takes their joints away.
+fn unroll(mut m: Motion, tires: [Tire], dt: f32) fails { bbox3d.WorldError } {
+    for t in tires {
+        let id = m.world.joint_body_b(t.joint)?
+        let ground = m.world.joint_body_a(t.joint)?
+        let v = from3(m.world.world_point_velocity(id, pos(t.at))?).sub(from3(m.world.world_point_velocity(ground, pos(t.at))?))
+        let along = v.dot(t.ahead)
+        let aside = v.sub(t.normal.scale(v.dot(t.normal))).sub(t.ahead.scale(along)).length()
+        let w = m.rigs[t.rig].wheels[t.wheel]
+        let slips = m.world.is_tire_saturated(t.joint)?
+        let locked = !w.steers && m.rigs[t.rig].hand > 0.5
+        let spin = if locked { 0.0f32 } else { along / w.radius + std.f32.clamp(t.over, -1.0, 1.0) * 25.0 }
+        w.spin += std.f32.clamp(spin - w.spin, -400.0 * dt, 400.0 * dt)
+        w.rolled = turned_on(w.rolled, w.spin * dt)
+        w.up = BUMP - std.f32.clamp(m.world.tire_suspension_length(t.joint)?, 0.0, TRAVEL)
+        w.grounded = true
+        w.slides = std.f32.max(if locked && slips { along.abs() } else { 0.0 }, std.f32.max(if slips { aside } else { 0.0 }, std.f32.min(t.over.abs(), 1.0) * 5.0))
+        w.carries = m.world.tire_normal_force(t.joint)?
+        w.spring = m.world.tire_suspension_impulse(t.joint)?
+        w.stop = m.world.tire_stop_impulse(t.joint)?
+        w.aside = m.world.tire_lateral_impulse(t.joint)?
+        w.along = m.world.tire_rolling_impulse(t.joint)?
+        m.rigs[t.rig].wheels[t.wheel] = w
+        m.world.destroy_joint(t.joint, false)?
+    }
+}
+
+/// How things that drive are, for `Motion.save`.
+fn Motion.keep_rigs(mut m: Motion, mut t: ichor.scene.Tape) {
+    for r in mut m.rigs {
+        for x in [0u64, 1, 2, 3, 4] {
+            let v = match x { 0 => r.gas, 1 => r.steer, 2 => r.hand, 3 => r.turned, _ => r.upset }
+            t.real(mut v)
+            match x { 0 => { r.gas = v }, 1 => { r.steer = v }, 2 => { r.hand = v }, 3 => { r.turned = v }, _ => { r.upset = v } }
+        }
+        for w in mut r.wheels {
+            t.flag(mut w.grounded)
+            t.real(mut w.up)
+            t.real(mut w.rolled)
+            t.real(mut w.spin)
+            t.real(mut w.slides)
+            t.real(mut w.carries)
+            t.real(mut w.spring)
+            t.real(mut w.stop)
+            t.real(mut w.aside)
+            t.real(mut w.along)
+        }
+    }
+}

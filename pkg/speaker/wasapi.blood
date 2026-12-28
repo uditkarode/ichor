@@ -1,0 +1,179 @@
+/// Windows. WASAPI in shared mode, through the tables of functions that its COM objects begin with.
+namespace ichor.speaker
+
+/// What an open device is at. `finder` tells which device is the default one, and `name` is the text that Windows calls this one.
+@repr(C) @derive(Copy) priv struct Played { finder: u64 = 0, device: u64 = 0, client: u64 = 0, writer: u64 = 0, name: u64 = 0, forget: u64 = 0, room: u32 = 0, channels: u32 = 0, look_at: u64 = 0 }
+
+/// `GUID`.
+@repr(C) @derive(Copy) priv struct Kind { a: u32, b: u16, c: u16, d: [u8; 8] }
+priv const ENUMERATOR: Kind = Kind { a: 0xBCDE0395, b: 0xE52F, c: 0x467C, d: [0x8E, 0x3D, 0xC4, 0x57, 0x92, 0x91, 0x69, 0x2E] }
+priv const I_ENUMERATOR: Kind = Kind { a: 0xA95664D2, b: 0x9614, c: 0x4F35, d: [0xA7, 0x46, 0xDE, 0x8D, 0xB6, 0x36, 0x17, 0xE6] }
+priv const I_CLIENT: Kind = Kind { a: 0x1CB9AD4C, b: 0xDBFA, c: 0x4C32, d: [0xB1, 0x78, 0xC2, 0xF5, 0x68, 0xA7, 0x03, 0xB2] }
+priv const I_WRITER: Kind = Kind { a: 0xF294ACFC, b: 0x3146, c: 0x4483, d: [0xA7, 0xBF, 0xAD, 0xDC, 0xA7, 0xC2, 0x60, 0xE2] }
+
+/// The places of methods in the tables.
+priv const RELEASE: u64 = 2
+priv const DEFAULT_DEVICE: u64 = 4
+priv const ACTIVATE: u64 = 3
+priv const NAME: u64 = 5
+priv const INITIALIZE: u64 = 3
+priv const BUFFER_SIZE: u64 = 4
+priv const PADDING: u64 = 6
+priv const MIX_FORMAT: u64 = 8
+priv const START: u64 = 10
+priv const SERVICE: u64 = 14
+priv const GET_BUFFER: u64 = 3
+priv const RELEASE_BUFFER: u64 = 4
+
+/// `CLSCTX_ALL`.
+priv const ANYWHERE: u64 = 23
+/// How long the buffer lasts, in units of 100 ns, which is longer than what the engine keeps ready.
+priv const LASTS: u64 = 1_280_000
+/// Nanoseconds between two looks at which device is the default one.
+priv const LOOK_NS: u64 = 500_000_000
+
+priv fn method(object: u64, place: u64) -> u64 needs { std.Unsafe } { load(load<u64>(object) + place * 8) }
+
+priv fn succeed(result: i32, what: str) fails { ichor.sound.SoundError } {
+    if result >= 0 { return }
+    let code = ""
+    for k in 0..4i64 { std.enc.push_hex(mut code, [((result.to_i64() >> (24 - k * 8)) & 255).to_u8()], 1) }
+    fail ichor.sound.SoundError { what: "$what (Windows says 0x$code)" }
+}
+
+/// The default device, at `out`, and its name behind that.
+priv fn ask_default(finder: u64, out: u64) -> i32 needs { Call, std.Unsafe } {
+    let r = Call.c4(method(finder, DEFAULT_DEVICE), finder, 0, 0, out)
+    if r < 0 { return r }
+    let device: u64 = load(out)
+    let n = Call.c2(method(device, NAME), device, out + 8)
+    if n < 0 { let _ = Call.c1(method(device, RELEASE), device) }
+    n
+}
+
+/// Whether two texts of 16 bits a letter are the same.
+priv fn is_same(a: u64, b: u64) -> bool needs { std.Unsafe } {
+    let i: u64 = 0
+    loop {
+        let (x, y): (u16, u16) = (load(a + i), load(b + i))
+        if x != y { return false }
+        if x == 0 { return true }
+        i += 2
+    }
+}
+
+priv fn Played.let_go(p: Played) needs { Call, std.Unsafe } {
+    if p.name != 0 { Call.v1(p.forget, p.name) }
+    for object in [p.writer, p.client, p.device, p.finder] { if object != 0 { let _ = Call.c1(method(object, RELEASE), object) } }
+}
+
+/// Opens the device piece by piece, so that `p` has what is there when one of them fails.
+priv fn Played.begin(mut p: Played, out: u64) -> u32 needs { Lib, Memory, Call, std.Unsafe } fails { ichor.sound.SoundError } {
+    let com = Lib.open_library(c"ole32.dll", 0)
+    if com == 0 { fail ichor.sound.SoundError { what: "ole32.dll is missing" } }
+    p.forget = Lib.find(com, c"CoTaskMemFree")
+    // It says no when the thread has begun already in another way, which works as well.
+    let _ = Call.c2(Lib.find(com, c"CoInitializeEx"), 0, 0)
+    let kinds = Memory.allocate(2, 16)
+    defer Memory.free(kinds)
+    store(kinds, ENUMERATOR)
+    store(kinds + 16, I_ENUMERATOR)
+    succeed(Call.c5(Lib.find(com, c"CoCreateInstance"), kinds, 0, ANYWHERE, kinds + 16, out), "Windows does not tell its sound devices")?
+    p.finder = load(out)
+    succeed(ask_default(p.finder, out), "there is no sound device")?
+    p.device = load(out)
+    p.name = load(out + 8)
+    store(kinds, I_CLIENT)
+    let closed = "the sound device does not open"
+    succeed(Call.c5(method(p.device, ACTIVATE), p.device, kinds, ANYWHERE, 0, out), closed)?
+    p.client = load(out)
+    succeed(Call.c2(method(p.client, MIX_FORMAT), p.client, out), closed)?
+    let format: u64 = load(out)
+    p.channels = load<u16>(format + 2).to_u32()
+    let rate: u32 = load(format + 4)
+    make_floats(format)
+    // Mode 0 is the shared one.
+    let begun = Call.c7(method(p.client, INITIALIZE), p.client, 0, 0, LASTS, 0, format, 0)
+    Call.v1(p.forget, format)
+    succeed(begun, closed)?
+    succeed(Call.c2(method(p.client, BUFFER_SIZE), p.client, out), closed)?
+    p.room = load(out)
+    store(kinds, I_WRITER)
+    succeed(Call.c3(method(p.client, SERVICE), p.client, kinds, out), closed)?
+    p.writer = load(out)
+    succeed(Call.c1(method(p.client, START), p.client), "the sound device does not start")?
+    rate
+}
+
+/// Changes a `WAVEFORMATEX`, or the `WAVEFORMATEXTENSIBLE` that it can begin, to samples of 32 bit floats. The engine of Windows
+/// mixes in those, so it takes them at the rate and with the channels of the device.
+priv fn make_floats(format: u64) needs { std.Unsafe } {
+    let channels: u16 = load(format + 2)
+    let is_long = load<u16>(format) == 0xFFFE
+    if is_long {
+        store(format + 18, 32u16)
+        store(format + 24, 3u32)
+    } else { store(format, 3u16) }
+    store(format + 14, 32u16)
+    store(format + 12, channels * 4)
+    store(format + 8, load<u32>(format + 4) * channels.to_u32() * 4)
+}
+
+pub layer Wasapi: ichor.sound.Device needs { Lib, Memory, Call, std.Unsafe } {
+    fn open_line(way: u32) -> ichor.sound.Line fails { ichor.sound.SoundError } {
+        let out = Memory.allocate(2, 8)
+        defer Memory.free(out)
+        let p = Played { look_at: std.perf.now_ns() + LOOK_NS }
+        let rate = try { p.begin(out)? } catch { ichor.sound.SoundError { what } => {
+            p.let_go()
+            fail ichor.sound.SoundError { what }
+        } }
+        ichor.sound.Line { at: record(p), rate }
+    }
+
+    fn held(l: ichor.sound.Line) -> ichor.sound.Held {
+        let p: Played = load(l.at)
+        let out = Memory.allocate(2, 8)
+        defer Memory.free(out)
+        let now = std.perf.now_ns()
+        if now >= p.look_at {
+            p.look_at = now + LOOK_NS
+            store(l.at, p)
+            if ask_default(p.finder, out) < 0 { return .Gone { why: "there is no sound device" } }
+            let (device, name): (u64, u64) = (load(out), load(out + 8))
+            let same = is_same(name, p.name)
+            Call.v1(p.forget, name)
+            let _ = Call.c1(method(device, RELEASE), device)
+            if !same { return .Gone { why: "Windows plays to another device now" } }
+        }
+        if Call.c2(method(p.client, PADDING), p.client, out) < 0 { return .Gone { why: "the sound device went away" } }
+        .Waits { samples: load<u32>(out).to_u64() }
+    }
+
+    fn put(l: ichor.sound.Line, samples: [f32]) -> u64 {
+        let p: Played = load(l.at)
+        let out = Memory.allocate(1, 8)
+        defer Memory.free(out)
+        if Call.c2(method(p.client, PADDING), p.client, out) < 0 { return 0 }
+        let n = std.num.min((p.room - load<u32>(out)).to_u64(), samples.len() / 2)
+        if n == 0 || Call.c3(method(p.writer, GET_BUFFER), p.writer, n, out) < 0 { return 0 }
+        let to: u64 = load(out)
+        let channels = p.channels.to_u64()
+        // The first two channels are left and right. A device with one gets both together, and further ones stay silent.
+        let all: Vec<f32> = std.Vec.filled(n * channels, 0.0f32)
+        for i in 0..n {
+            if channels == 1 { all[i] = (samples[i * 2] + samples[i * 2 + 1]) * 0.5 } else {
+                all[i * channels] = samples[i * 2]
+                all[i * channels + 1] = samples[i * 2 + 1]
+            }
+        }
+        let _ = Memory.put_floats(to, all, all.len() * 4)
+        let _ = Call.c3(method(p.writer, RELEASE_BUFFER), p.writer, n, 0)
+        n
+    }
+
+    fn close_line(l: ichor.sound.Line) {
+        load<Played>(l.at).let_go()
+        Memory.free(l.at)
+    }
+}

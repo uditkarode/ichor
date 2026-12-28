@@ -102,6 +102,7 @@ export function roll(w: World): void {
     if (who !== null) w.faceOf(who).say(text, { seconds: reads(text) - 0.1 })
   }
   const waits = shot.until !== undefined && w.call(`${c.name}.until`, shot.until, {}) !== true
+  if (w.s.cutscene !== c) return
   const late = since >= (shot.within ?? WAITS)
   if (waits && late) w.unframed.push({ cutscene: c.name, shot: c.shot + 1, why: `what it waits for with \`until\` does not happen within ${shot.within ?? WAITS} seconds`, example: "within: 20" })
   if (since >= lengthOf(shot) && c.said >= lines.length && w.s.time >= c.quiet && (!waits || late)) next(w)

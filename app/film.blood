@@ -25,7 +25,7 @@ fn Session.direct(mut s: Session, seconds: f32) fails { ichor.motion.MotionError
         s.set_behind(f.behind)?
         s.player.boom = -1.0
     }
-    s.player.face(s.yaw * RADIANS, seconds)
+    if s.plays[0].stage.riding is .Some(r) { s.player.sit_along(r.heading) } else { s.player.face(s.yaw * RADIANS, seconds) }
     s.look_out(seconds)
     if f.jumps { s.r.jumps = true }
     if !f.has_lens() { return }

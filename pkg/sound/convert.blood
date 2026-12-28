@@ -1,0 +1,85 @@
+/// Changes the rate of sound, for devices that do not play 48 kHz.
+namespace ichor.sound
+
+/// How many samples on each side of a moment its value comes from, when the new rate is higher.
+priv const SIDE: f64 = 32.0
+/// The shape of Kaiser's window. This one leaves 86 dB less of what the new rate cannot hold.
+priv const SHAPE: f64 = 8.5
+
+/// From 48 kHz in stereo to another rate, piece by piece. The values between two samples come from a sinc filter with one row of
+/// weights for each place between them where a new sample can be.
+pub struct Converter {
+    /// `step` / `places` samples of 48 kHz pass from one new sample to the next.
+    priv step: u64
+    priv places: u64
+    priv weights: Vec<f32>
+    priv width: u64
+    /// Samples that later values still need, left and right in turn, and the place of the next new sample after the first of them.
+    priv old: Vec<f32>
+    priv place: u64 = 0
+}
+
+pub fn Converter.new(rate: u32) -> Converter {
+    let own = RATE.to_u64()
+    let shared = common(own, rate.to_u64())
+    let places = rate.to_u64() / shared
+    // Below half of the lower rate, with some room for the slope of the filter.
+    let part_ = std.f64.min(rate.to_f64() / RATE.to_f64(), 1.0)
+    let cut = part_ * 0.98
+    let reach = std.f64.ceil(SIDE / part_)
+    let width = reach.to_u64() * 2
+    let weights: Vec<f32> = Vec.with_capacity(places * width)
+    for p in 0..places {
+        let row: Vec<f64> = []
+        let sum: f64 = 0.0
+        for k in 0..width {
+            let x = k.to_f64() - reach + 1.0 - p.to_f64() / places.to_f64()
+            let u = x / reach
+            let w = if u.abs() >= 1.0 { 0.0 } else { sinc(x * cut) * bessel(SHAPE * std.f64.sqrt(1.0 - u * u)) }
+            row.push(w)
+            sum += w
+        }
+        for w in row { weights.push((w / sum).to_f32()) }
+    }
+    Converter { step: own / shared, places, weights, width, old: std.Vec.filled((width - 1) * 2, 0.0f32) }
+}
+
+priv fn common(a: u64, b: u64) -> u64 { if b == 0 { a } else { common(b, a % b) } }
+
+priv fn sinc(x: f64) -> f64 {
+    let a = x * std.f64.PI
+    if a.abs() < 1.0e-9 { 1.0 } else { std.f64.sin(a) / a }
+}
+
+/// The modified Bessel function of order 0.
+priv fn bessel(x: f64) -> f64 {
+    let (sum, term): (f64, f64) = (1.0, 1.0)
+    for k in 1..40u32 {
+        let h = x * 0.5 / k.to_f64()
+        term *= h * h
+        sum += term
+    }
+    sum
+}
+
+/// Adds the samples at the new rate to `out`, both left and right in turn. The last ones wait for what follows.
+pub fn Converter.convert(mut c: Converter, samples: [f32], mut out: Vec<f32>) {
+    for x in samples { c.old.push(x) }
+    let have = c.old.len() / 2
+    let first: u64 = 0
+    while first + c.width <= have {
+        let row = c.place * c.width
+        let (l, r): (f32, f32) = (0.0, 0.0)
+        for k in 0..c.width {
+            let w = c.weights[row + k]
+            l += c.old[(first + k) * 2] * w
+            r += c.old[(first + k) * 2 + 1] * w
+        }
+        out.push(l)
+        out.push(r)
+        c.place += c.step
+        first += c.place / c.places
+        c.place = c.place % c.places
+    }
+    c.old = c.old[first * 2..].to_vec()
+}

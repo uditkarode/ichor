@@ -30,6 +30,8 @@ pub fn Deed.named(name: str) -> Option<Deed> {
     /// The clip that is played once, and whether it has the whole figure, whose feet are off the ground.
     pub clip: u64 = 0
     pub loose: bool = false
+    /// Whether they fill what they aim with, which the clip has in their right hand meanwhile.
+    pub refills: bool = false
 }
 
 /// Seconds that a movement takes to come in and to go out, and to give way to another one.
@@ -86,7 +88,7 @@ priv fn Actor.hand_for(a: Actor, x: Act) -> u64 {
 }
 
 /// Whether both hands carry something large, and can't do anything else.
-priv fn Actor.is_laden(a: Actor) -> bool { if a.load is .Some(l) { l.grip == .Both && a.holding > 0.5 } else { false } }
+fn Actor.is_laden(a: Actor) -> bool { if a.load is .Some(l) { l.grip == .Both && a.holding > 0.5 } else { false } }
 
 /// The place that they have to look at for what they do.
 fn Actor.act_sight(a: Actor) -> Option<math.Vec3> {
@@ -174,7 +176,8 @@ fn Actor.overlay(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, going:
             }
         } }
     }
-    let deep = if act is .Some(x) { a.depth(x) } else { 0.0 }
+    // The camera in someone's eyes stays where it is while they reach for something.
+    let deep = if act is .Some(x) { if a.now.view is .None { a.depth(x) } else { 0.0 } } else { 0.0 }
     a.deep += std.f32.clamp(deep - a.deep, -1.9 * dt, 1.9 * dt)
     if a.deep > 0.001 && !seated { if c.find(a.kind, "act_crouch") is .Some(clip) {
         let low = c.pose(a.kind, clip, a.deep * c.moves[clip].clip.seconds * 0.9999)
@@ -245,6 +248,10 @@ fn Actor.lean_for(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, shift
         }
         if x.deed == .Startle { bend = -0.16 * start_of(x) }
     }
+    if a.now.view is .Some(_) {
+        bend *= 0.25
+        turn *= 0.6
+    }
     let rate: f32 = if a.now.act is .Some(x) { if x.deed == .Throw || x.deed == .Startle { 28.0 } else { BOWS } } else { BOWS }
     a.bend.go(bend, rate, dt)
     a.wrench.go(turn, rate, dt)
@@ -277,7 +284,7 @@ fn Actor.use_hands(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, dt: 
     let k = c.kinds[a.kind]
     let b = k.body
     a.holding += std.f32.clamp((if a.now.load is .Some(_) { 1.0 } else { 0.0 }) - a.holding, -dt / 0.3, dt / 0.3)
-    if a.now.load is .Some(_) { a.load = a.now.load } else if a.holding <= 0.0 { a.load = .None }
+    if a.now.load is .Some(l) { a.load = .Some(if a.now.view is .Some(_) { l.held_high() } else { l }) } else if a.holding <= 0.0 { a.load = .None }
     // A clip that moves the arms takes what they hold along.
     let has = soft(a.holding)
     let own = has * (1.0 - soft(a.carriage.arms))
@@ -286,15 +293,27 @@ fn Actor.use_hands(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, dt: 
     let shown = frames(k.skeleton, poses)
     let fists: [Fist; 2] = [LOOSE, LOOSE]
     let closed: [f32; 2] = [0.0, 0.0]
-    if a.load is .Some(l) {
-        for hand in 0..2u64 {
+    a.fixed = .None
+    if a.now.aim is .Some(x) { a.hold_aimed(c, mut poses, x, if a.load is .Some(_) { has } else { 1.0 }, mut fists, mut closed) } else if a.load is .Some(l) {
+        if l.points_ahead() {
+            let (place, hold, fist) = a.point_with(k, frames(k.skeleton, poses), l, 1)
+            put_hand(k, mut poses, 1, Hold { much: own, ..hold })
+            if own > 0.5 { a.fixed = .Some(place) }
+            fists[1] = fist
+            closed[1] = has
+        } else { for hand in 0..2u64 {
             if hand == 0 && l.grip != .Both { continue }
             put_hand(k, mut poses, hand, a.hold_of(k, poses, l, hand, own))
-            if a.now.act is .Some(x) { if x.deed == .Drink && (l.grip == .Around || l.grip == .Level) { put_hand(k, mut poses, hand, sip(k, poses, l, x)) } }
+            if a.now.act is .Some(x) { if x.deed == .Drink && (l.grip == .Around || l.grip == .Level) {
+                let sips = sip(k, poses, l, x)
+                // In their own eyes it is back before them between the sips.
+                put_hand(k, mut poses, hand, if a.now.view is .Some(_) { Hold { much: sips.much * x.tips(), ..sips } } else { sips })
+            } }
             fists[hand] = l.fist()
             closed[hand] = has
-        }
+        } }
     }
+    a.use_left(k, mut poses, mut fists, mut closed, dt)
     if a.now.act is .Some(x) { if !a.is_laden() || x.deed.is_reach() || x.deed == .Throw {
         let hand = a.hand_for(x)
         let whole = frames(k.skeleton, poses)
@@ -306,12 +325,6 @@ fn Actor.use_hands(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, dt: 
             fists[h] = if closed[h] > 0.0 && (x.deed == .Put || x.deed == .Give || x.deed == .Throw) { fists[h] } else { fists[h].mix(fist, much) }
             closed[h] = std.f32.max(closed[h], much)
         }
-    } }
-    if a.now.aim is .Some(x) { for hand in 0..2u64 {
-        let (hold, fist) = a.hand_at_aim(x, hand)
-        put_hand(k, mut poses, hand, hold)
-        fists[hand] = fists[hand].mix(fist, x.much)
-        closed[hand] = std.f32.max(closed[hand], x.much)
     } }
     for hand in 0..2u64 { bend_fingers(k, mut poses, hand, fists[hand], closed[hand]) }
     // An arm that breaks off a movement goes on from where it is.
@@ -391,12 +404,13 @@ priv fn sip(k: Kind, poses: [ichor.scene.Pose], l: Load, x: Act) -> Hold {
 
 /// How high above the ground two hands carry something, for someone whose shoulders are 1.42 meters high.
 priv const CARRIED: f32 = 0.98
-priv const TALL: f32 = 1.42
+const TALL: f32 = 1.42
 /// From the middle of a thigh to its side, with the clothes of someone as tall as that.
 priv const THIGH: f32 = 0.115
 
 /// Where a hand is that holds something.
-priv fn Actor.hold_of(a: Actor, k: Kind, poses: [ichor.scene.Pose], l: Load, hand: u64, has: f32) -> Hold {
+fn Actor.hold_of(a: Actor, k: Kind, poses: [ichor.scene.Pose], l: Load, hand: u64, has: f32) -> Hold {
+    if a.now.view is .Some(v) { if l.is_lifted() { return a.hold_in_view(v, l, hand, has) } }
     let side: f32 = if hand == 1 { 1.0 } else { -1.0 }
     let f = frames(k.skeleton, poses)
     let shoulder = f.at[k.body.arms[hand][0]]
@@ -535,40 +549,39 @@ priv fn Actor.act_of(a: Actor, k: Kind, f: Frames, x: Act, hand: u64, first: u64
     }
 }
 
-priv fn Worn.in_world(w: Worn, at: math.Vec3, turn: math.Quat) -> ichor.scene.Place { ichor.scene.Place { at: w.at.add(w.turn.mul_vec3(at)), turn: w.turn.mul(turn) } }
+fn Worn.in_world(w: Worn, at: math.Vec3, turn: math.Quat) -> ichor.scene.Place { ichor.scene.Place { at: w.at.add(w.turn.mul_vec3(at)), turn: w.turn.mul(turn) } }
 
-/// What is longer than this, in meters, is aimed with both hands, along the line between them.
-priv const LONG_GUN: f32 = 0.4
+/// The pose that shows. Whoever lies has things in the hand that lies there.
+fn Actor.pose_shown(a: Actor) -> Worn { if a.up == 0.0 && a.lying.len() > 0 { Worn { poses: [p for p in a.lying], turn: a.turn(), at: a.origin() } } else { Worn { poses: [p for p in a.worn.poses], turn: a.worn.turn, at: a.worn.at } } }
 
-/// The turn of something whose front, which is at -z, looks along `way`, with its top up.
-priv fn pointing(way: math.Vec3) -> math.Quat {
-    let level = math.Vec3.new(way.x, 0.0, way.z).length()
-    math.Quat.from_rotation_y(std.f32.atan2(-way.x, -way.z)).mul(math.Quat.from_rotation_x(std.f32.atan2(way.y, level)))
+/// Where something is that is in one hand. `side` is 1 for the right one and -1 for the left one. The top of what stands there stays up,
+/// whatever the hand does on the way, unless a clip moves the `arms`.
+fn Load.in_hand(l: Load, w: Worn, hand: ichor.scene.Place, side: f32, arms: bool) -> ichor.scene.Place {
+    let own = l.beside(side)
+    let turn = hand.turn.mul(own.turn)
+    if l.grip == .Handle {
+        // It hangs from the hand, with its light ahead.
+        let hangs = if l.shines.length() > 0.5 && l.shines.y.abs() < 0.7 { pointing(math.Vec3.Z).mul(ichor.scene.beam_ahead(math.Vec3.new(l.shines.x, 0.0, l.shines.z))) } else { math.Quat.from_rotation_arc(turn.mul_vec3(math.Vec3.Y), math.Vec3.Y).mul(turn) }
+        return w.in_world(hand.at.add(hand.turn.mul_vec3(HANDLE)).sub(math.Vec3.new(0.0, l.size.y * 0.5, 0.0)), hangs)
+    }
+    if l.stands() && !arms {
+        let along = hand.turn.mul_vec3(math.Vec3.X)
+        turn = math.Quat.from_rotation_y(std.f32.atan2(-along.z, along.x))
+    }
+    w.in_world(hand.at.add(hand.turn.mul_vec3(own.at)), turn)
 }
-
-/// Whether they aim with what is in their hands.
-priv fn Actor.aims_in_stance(a: Actor) -> bool { if a.carriage.last is .Some(s) { s.aims && a.carriage.much > 0.5 } else { false } }
 
 /// Where the thing in someone's hands is in the world, with its middle at the origin, or nothing without one.
 pub fn Actor.held(a: Actor, c: Cast) -> Option<ichor.scene.Place> {
     let k = c.kinds[a.kind]
     if k.creature is .Some(_) { return if a.now.load is .Some(_) && a.worn.poses.len() > 0 { .Some(a.in_mouth()) } else { .None } }
     let .Some(l) = a.load else { return .None }
-    // Whoever lies has it in the hand that lies there.
-    let w = if a.up == 0.0 && a.lying.len() > 0 { Worn { poses: [p for p in a.lying], turn: a.turn(), at: a.origin() } } else { Worn { poses: [p for p in a.worn.poses], turn: a.worn.turn, at: a.worn.at } }
+    let w = a.pose_shown()
     if w.poses.len() == 0 { return .None }
+    if a.fixed is .Some(p) { if a.up != 0.0 { return .Some(w.in_world(p.at, p.turn)) } }
     let bones = k.skeleton.bones(w.poses)
     let palm: fn(ichor.scene.Place) -> math.Vec3 = { p => p.at.add(p.turn.mul_vec3(math.Vec3.new(PALM_AT, SKIN, 0.0))) }
     let (right, left) = (bones[k.body.arms[1][2]], bones[k.body.arms[0][2]])
-    let arms = a.carriage.arms > 0.5
-    if a.aims_in_stance() {
-        // It points where they aim. The hand has it near its back end, below its middle.
-        let way = right.turn.mul_vec3(math.Vec3.X)
-        let from_ = palm(right)
-        let ahead = if l.size.z > LONG_GUN { palm(left).sub(from_).normalize_or_zero() } else { math.Vec3.new(way.x, way.y, way.z).normalize_or_zero() }
-        let turn = pointing(ahead)
-        return .Some(w.in_world(from_.add(turn.mul_vec3(math.Vec3.new(0.0, 0.25 * l.size.y, -0.22 * l.size.z))), turn))
-    }
     if l.grip == .Both {
         let (p, q) = (palm(right), palm(left))
         let across = q.sub(p)
@@ -576,20 +589,12 @@ pub fn Actor.held(a: Actor, c: Cast) -> Option<ichor.scene.Place> {
         let turn = math.Quat.from_rotation_y(std.f32.atan2(-across.z, across.x)).mul(math.Quat.from_rotation_y(std.f32.PI))
         return .Some(w.in_world(p.lerp(q, 0.5).add(math.Vec3.new(0.0, 0.0, 0.03)).sub(turn.mul_vec3(l.between)), turn))
     }
-    let own = l.beside(1.0)
-    let turn = right.turn.mul(own.turn)
-    if l.grip == .Handle {
-        // It hangs from the hand.
-        let hangs = math.Quat.from_rotation_arc(turn.mul_vec3(math.Vec3.Y), math.Vec3.Y).mul(turn)
-        return .Some(w.in_world(right.at.add(right.turn.mul_vec3(HANDLE)).sub(math.Vec3.new(0.0, l.size.y * 0.5, 0.0)), hangs))
-    }
-    if l.stands() && !arms {
-        // Its top stays up, whatever the hand does on the way, and it is tipped with each sip.
+    if l.stands() && a.carriage.arms <= 0.5 { if a.now.act is .Some(x) { if x.deed == .Drink {
+        // It is tipped with each sip.
         let along = right.turn.mul_vec3(math.Vec3.X)
-        turn = math.Quat.from_rotation_y(std.f32.atan2(-along.z, along.x))
-        if a.now.act is .Some(x) { if x.deed == .Drink { turn = l.tip(x.tips()).mul(turn) } }
-    }
-    .Some(w.in_world(right.at.add(right.turn.mul_vec3(own.at)), turn))
+        return .Some(w.in_world(right.at.add(right.turn.mul_vec3(l.beside(1.0).at)), l.tip(x.tips()).mul(math.Quat.from_rotation_y(std.f32.atan2(-along.z, along.x)))))
+    } } }
+    .Some(l.in_hand(w, right, 1.0, a.carriage.arms > 0.5))
 }
 
 test "every deed has a name of its own" {

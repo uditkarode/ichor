@@ -1,4 +1,4 @@
-/// Rings on the water of a land, around whoever walks in it and what falls into it.
+/// Rings on water, around whoever walks in it and what falls into it.
 namespace ichor
 
 /// Meters a second below which a thing leaves the water around it still.

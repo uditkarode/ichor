@@ -1,0 +1,59 @@
+/// The barrel of what someone aims with, and where their shots go.
+namespace ichor.game
+
+/// Rules of the yard that let guards aim at points in all directions, up and down, and the player at what is before them.
+priv const AIMING: str = "  on: {\n    start({ world, player }) {\n      player.give(world.spawn(\"blaster\", { at: player.at }))\n      const goals = [[8, 1, 4], [4, 3, 0], [4, 0.2, 1.4], [10, 1.4, 8]] as const\n      goals.forEach((to, i) => world.spawn(\"guard\", { at: [4, 0, 4], facing: to, name: `gunner_$${i}`, items: [\"blaster\"] }).aimAt([to[0], to[1], to[2]]))\n    },\n"
+priv const GOALS: [math.Vec3; 4] = [math.Vec3 { x: 8.0, y: 1.0, z: 4.0 }, math.Vec3 { x: 4.0, y: 3.0, z: 0.0 }, math.Vec3 { x: 4.0, y: 0.2, z: 1.4 }, math.Vec3 { x: 10.0, y: 1.4, z: 8.0 }]
+/// The middle of the muzzle of the blaster beside its own middle at the ground.
+priv const MUZZLE: math.Vec3 = math.Vec3 { x: 0.0, y: 0.128, z: -0.15 }
+
+/// Degrees between the barrel of something and the line from its muzzle to a point.
+priv fn off(a: Aimer, goal: math.Vec3) -> f32 {
+    let to = goal.sub(a.at.add(a.turn.mul_vec3(MUZZLE))).normalize_or_zero()
+    std.f32.acos(std.f32.min(a.turn.mul_vec3(math.Vec3.NEG_Z).dot(to), 1.0)) * 180.0 / std.f32.PI
+}
+
+test "barrels point at what shots hit, for the player and for characters, near and far" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = range([("places/yard.ts", "  on: {\n", AIMING)])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        let l = live(folders)?
+        defer l.game.close()
+        let _ = l.ask("engine_begin", "{\"seed\":7}")?
+        l.ticks(120)?
+        // The one at the post has something, too, and aims at nothing.
+        let aims: Vec<Aimer> = [a for a in l.set.stage.news.aims if a.much > 0.0]
+        assert aims.len() == 5
+        let eyes = aims[0].eyes
+        for i in 0..GOALS.len() { assert aims[i + 1].much == 1.0 && off(aims[i + 1], GOALS[i]) < 0.5 }
+        // The player looks up and down, and to the wall, whose front is 13 meters ahead of them at 6 meters to the right.
+        for (yaw, pitch, far) in [(0.0f32, 0.0f32, 40.0f32), (0.0, 0.3, 40.0), (1.0, -0.1, 14.0), (std.f32.atan2(6.0, 12.95), 0.0, 14.27)] {
+            let _ = l.ask("engine_tick", TICK.replace("\"yaw\":0", "\"yaw\":$yaw").replace("\"pitch\":0", "\"pitch\":$pitch"))?
+            let way = math.Vec3.new(std.f32.sin(yaw) * std.f32.cos(pitch), std.f32.sin(pitch), -std.f32.cos(yaw) * std.f32.cos(pitch))
+            let a = l.set.stage.news.aims[0]
+            assert a.who == 1 && a.much == 1.0 && a.eyes.distance(eyes) < 0.05
+            assert off(a, a.eyes.add(way.scale(far))) < 2.0
+        }
+    }
+}
+
+test "a wall before someone draws back what they aim with, and a shot lifts it for a moment" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let near = "  on: {\n    start({ world, player }) { player.give(world.spawn(\"blaster\", { at: player.at })); world.spawn(\"wall\", { at: [0, 0, 7.4] }) },\n"
+        let folders = range([("places/yard.ts", "  on: {\n", near)])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        let l = live(folders)?
+        defer l.game.close()
+        let _ = l.ask("engine_begin", "{\"seed\":7}")?
+        l.ticks(30)?
+        let a = l.set.stage.news.aims[0]
+        // The front of the wall is there.
+        assert a.at.add(a.turn.mul_vec3(MUZZLE)).z > 7.44
+        assert a.shot > 1.0
+        let _ = l.ask("engine_tick", TICK.replace("\"keys\":[]", "\"keys\":[\"click\"],\"down\":[\"click\"]"))?
+        let b = l.set.stage.news.aims[0]
+        assert b.shot < 0.05 && b.kick == 1.0 && b.turn.mul_vec3(math.Vec3.NEG_Z).y > a.turn.mul_vec3(math.Vec3.NEG_Z).y + 0.02
+        l.ticks(40)?
+        assert (l.set.stage.news.aims[0].turn.mul_vec3(math.Vec3.NEG_Z).y - a.turn.mul_vec3(math.Vec3.NEG_Z).y).abs() < 0.03
+    }
+}

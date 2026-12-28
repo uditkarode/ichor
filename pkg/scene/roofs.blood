@@ -1,0 +1,110 @@
+/// Roofs over rooms, with rows of slates or tiles that lie on each other.
+namespace ichor.scene
+
+/// A roof over a rectangle of walls. `at` is the middle of their top, `half` half of their size along the ridge and across it, and
+/// `heading` the turn of the ridge, which runs along x. It rises `high` meters and sticks out by `eaves` on all sides. With `hip` it
+/// leans to the short sides too, and without it walls of the material `gable` close these.
+pub struct Roof { pub at: math.Vec3, pub half: math.Vec2, pub heading: f32, pub high: f32, pub eaves: f32, pub hip: bool, pub material: str, pub gable: str }
+
+/// How thick a roof is, how long a row of slates is from its lower edge to the next one, and how far each lies above the row below it.
+priv const THICK: f32 = 0.10
+priv const ROW: f32 = 0.24
+priv const LAP: f32 = 0.016
+/// How thick the walls at the short sides are.
+priv const GABLE: f32 = 0.12
+
+/// A flat piece with corners in a circle and a normal out of it.
+priv fn Faces.piece(mut f: Faces, corners: [math.Vec3], out: math.Vec3) {
+    let n = out.normalize_or_zero()
+    let up = math.Vec3.Y.sub(n.scale(n.y)).normalize_or_zero()
+    if up.length() < 0.5 { up = math.Vec3.Z }
+    f.add([f.flat(p, n, n, up) for p in corners])
+}
+
+/// One slope from its lower edge `a` to `b` up to `c` over `b` and `d` over `a`, in rows.
+priv fn Faces.slope(mut f: Faces, a: math.Vec3, b: math.Vec3, c: math.Vec3, d: math.Vec3) {
+    let n = b.sub(a).cross(d.lerp(c, 0.5).sub(a.lerp(b, 0.5))).normalize_or_zero()
+    if n.y < 0.0 { n = n.scale(-1.0) }
+    let rows = std.num.max(std.f32.round(a.lerp(b, 0.5).distance(d.lerp(c, 0.5)) / ROW).to_u64(), 1)
+    let raised = n.scale(LAP)
+    let level = math.Vec3.new(n.x, 0.0, n.z)
+    for r in 0..rows {
+        let (low, high) = (r.to_f32() / rows.to_f32(), (r + 1).to_f32() / rows.to_f32())
+        let (p, q, s, t) = (a.lerp(d, low), b.lerp(c, low), b.lerp(c, high), a.lerp(d, high))
+        f.piece([p.add(raised), q.add(raised), s, t], n)
+        // The lower edge of the row.
+        f.piece([p, q, q.add(raised), p.add(raised)], level)
+    }
+}
+
+/// Adds a roof as a part of the scenery.
+pub fn Scene.add_roof(mut s: Scene, r: Roof) needs { std.sys.Fs } {
+    let object = s.add_object("roof", false)
+    s.objects[object.to_u64()].built = true
+    let to_world = Block { at: r.at, half: math.Vec3.ZERO, heading: r.heading }.frame()
+    let (x, z) = (r.half.x + r.eaves, r.half.y + r.eaves)
+    let low = -r.eaves * r.high / r.half.y
+    // Where the ridge ends.
+    let end = if r.hip { std.f32.max(r.half.x - r.half.y, 0.0) } else { x }
+    let up = math.Vec3.new(0.0, THICK * std.f32.hypot(r.high, r.half.y) / r.half.y, 0.0)
+    let at: fn(f32, f32, f32) -> math.Vec3 = { x, y, z => math.Vec3.new(x, y, z) }
+    let cover = Faces { coating: s.add_finish(Finish.read(r.material), false) }
+    let below = Faces { coating: s.add_finish(Finish.read(r.material), false) }
+    // The lower corners in a circle, and the end of the ridge over each.
+    let corners = [at(-x, low, z), at(x, low, z), at(x, low, -z), at(-x, low, -z)]
+    let ridge = [at(-end, r.high, 0.0), at(end, r.high, 0.0), at(end, r.high, 0.0), at(-end, r.high, 0.0)]
+    for k in 0..4u64 {
+        let n = (k + 1) % 4
+        let (a, b, c, d) = (corners[k], corners[n], ridge[n], ridge[k])
+        let out = math.Vec3.new((a.x + b.x) * 0.5, 0.0, (a.z + b.z) * 0.5)
+        if k % 2 == 0 || r.hip {
+            cover.slope(a.add(up), b.add(up), c.add(up), d.add(up))
+            let n = b.sub(a).cross(d.lerp(c, 0.5).sub(a.lerp(b, 0.5)))
+            below.piece([a, b, c, d], if n.y > 0.0 { n.scale(-1.0) } else { n })
+            below.piece([a, b, b.add(up), a.add(up)], out)
+            continue
+        }
+        // The ends of both slopes at a gable, on either side of the ridge.
+        for p in [a, b] { below.piece([p, d, d.add(up), p.add(up)], out) }
+    }
+    let pieces: Vec<Faces> = []
+    pieces.append_move([cover, below])
+    if !r.hip {
+        let wall = Faces { coating: s.add_finish(Finish.read(r.gable), false) }
+        for side in [-1.0f32, 1.0] {
+            for (x, way) in [(r.half.x, 1.0f32), (r.half.x - GABLE, -1.0f32)] {
+                wall.piece([at(side * x, 0.0, -r.half.y), at(side * x, 0.0, r.half.y), at(side * x, r.high, 0.0)], math.Vec3.new(side * way, 0.0, 0.0))
+            }
+        }
+        pieces.append_move([wall])
+    }
+    for f in pieces {
+        let mesh = s.add_faces(f)
+        s.instances.push(Instance { mesh, object, to_world })
+    }
+}
+
+test "a roof covers its walls and sticks out over them" { provide { std.sys.MemFs } {
+    for hip in [false, true] {
+        let s = Scene.new()
+        s.add_roof(Roof { at: math.Vec3.new(10.0, 3.0, -4.0), half: math.Vec2.new(3.0, 2.0), heading: 0.0, high: 1.5, eaves: 0.4, hip, material: "#50555c", gable: "#d8d0c0" })
+        let (low, high) = (math.Vec3.splat(1.0e9), math.Vec3.splat(-1.0e9))
+        for i in s.instances {
+            let b = s.bounds(i)
+            low = low.min(b.min)
+            high = high.max(b.max)
+        }
+        assert (low.x - 6.6).abs() < 0.03 && (high.x - 13.4).abs() < 0.03 && (low.z + 6.4).abs() < 0.03 && (high.z + 1.6).abs() < 0.03
+        // The eaves hang below the walls, and the ridge is as high as asked for and as thick as the roof.
+        assert (low.y - 2.7).abs() < 0.01 && high.y > 4.5 && high.y < 4.7
+        assert s.objects[0].name == "roof" && s.objects[0].built && !s.objects[0].thin
+        // Seen from above, the slopes cover the whole rectangle, and each row a centimeter of the one below it.
+        let cover = s.meshes[s.instances[0].mesh.to_u64()]
+        let sum: f32 = 0.0
+        for t in 0..cover.triangles.to_u64() {
+            let k = [(cover.first_vertex + s.indices[cover.first_index.to_u64() + t * 3 + n]).to_u64() for n in 0..3u64]
+            sum += std.f32.max(s.position(k[1]).sub(s.position(k[0])).cross(s.position(k[2]).sub(s.position(k[0]))).y * 0.5, 0.0)
+        }
+        assert sum >= 6.8 * 4.8 - 0.01 && sum < 6.8 * 4.8 * 1.08
+    }
+} }

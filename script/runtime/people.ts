@@ -9,8 +9,12 @@ import { add, ahead, byHeading, clamp, distance, dot, flat, headingTo, RADIANS, 
 import { short } from "./story.js"
 import { facesAim } from "./shots.js"
 import { mostOf, pullUpAt, secondsOf } from "./stances.js"
+import { climbs, getOn, isStraight, onward, wayTo } from "./climbing.js"
+import type { Via } from "./climbing.js"
+import { getIn, rideOn } from "./vehicles.js"
+import type { Route } from "./vehicles.js"
 
-export type TaskName = "goTo" | "follow" | "flee" | "patrol" | "lookAt" | "lookAround" | "sit" | "stand" | "fall" | "use" | "pickUp" | "putDown" | "handOver" | "throw" | "knock" | "act" | "wait" | "none"
+export type TaskName = "goTo" | "follow" | "flee" | "patrol" | "lookAt" | "lookAround" | "sit" | "stand" | "fall" | "use" | "pickUp" | "putDown" | "handOver" | "throw" | "knock" | "act" | "wait" | "getIn" | "getOut" | "drive" | "none"
 export interface TaskState {
   name: TaskName
   begun: number
@@ -34,6 +38,9 @@ export interface TaskState {
   planned: number
   /** Seconds without getting on. */
   held: number
+  /** For someone who drives, and for someone whose way goes up or down a ladder. */
+  route?: Route
+  via?: Via | null
 }
 export const resting = (time: number): TaskState => ({ name: "none", begun: time, run: false, sneak: false, to: null, who: null, from: null, distance: 0, until: 0, heading: 0, step: 0, what: null, place: null, gesture: null, way: null, planned: -1, held: 0 })
 
@@ -55,6 +62,8 @@ const APART = 0.65
 const SMALL_STEPS = 0.7
 /** Animals trot when they have farther to go than this. */
 const TROTS_FROM = 2.5
+/** Seconds without a way until it is told that someone who follows is stuck. */
+const GIVES_UP = 2
 /** From where someone stands to where they stand after a fall without a push. */
 const FALLS = 0.2
 
@@ -96,8 +105,23 @@ function glide(p: PersonState, to: V3, dt: number): number {
   return d
 }
 
-/** Goes on along a way to `to`. Returns "there", "on" or "stuck". */
+/** Goes on along a way to `to`, up and down ladders too. Returns "there", "on" or "stuck". */
 function walk(w: World, p: PersonState, to: V3, near: number, dt: number): "there" | "on" | "stuck" {
+  const t = p.task
+  if (t.via) {
+    const { via } = t, how = walkTo(w, p, via.from, 0.15, dt), ladder = w.thing(via.on)
+    if (how === "on" && ladder) return how
+    t.via = t.way = null
+    if (how === "there" && ladder) getOn(w, p, ladder, via.rises)
+    return how === "stuck" ? how : "on"
+  }
+  const how = walkTo(w, p, to, near, dt)
+  if (how !== "stuck") return how
+  t.via = onward(w, p.at, to)
+  return t.via ? "on" : how
+}
+/** The same over the ground alone. */
+function walkTo(w: World, p: PersonState, to: V3, near: number, dt: number): "there" | "on" | "stuck" {
   const t = p.task
   const now = w.s.time
   const body = bodyOf(w, p)
@@ -107,7 +131,7 @@ function walk(w: World, p: PersonState, to: V3, near: number, dt: number): "ther
   // A goal that moves needs a new way now and then, and so does someone who does not get on.
   if (!t.way || (last && flat(last, to) > 0.5 && now - t.planned > 0.4) || t.held > 0.8) {
     if (t.held > 0.8) t.held = 0
-    t.way = host.way(p.at, to)
+    t.way = wayTo(w, p.at, to) ?? (p.free !== undefined && isStraight(p.at, to) ? [to] : null)
     t.planned = now
     if (!t.way) return "stuck"
   }
@@ -159,16 +183,20 @@ function walk(w: World, p: PersonState, to: V3, near: number, dt: number): "ther
 
 const speedOf = (w: World, who: string): number => { const x = w.person(who); return x ? Math.hypot(x.speed, x.side) : 0 }
 
-function finish(w: World, p: PersonState): void {
+export function finish(w: World, p: PersonState): void {
   const name = p.task.name
   p.task = resting(w.s.time)
   p.sneaks = false
   w.tell(p, "done", { task: name })
 }
-function giveUp(w: World, p: PersonState): void {
-  const { name, to, who } = p.task
+export function giveUp(w: World, p: PersonState): void {
+  const { task } = p
   p.task = resting(w.s.time)
   p.sneaks = false
+  tellStuck(w, p, task)
+}
+/** Tells that someone does not get where a task sends them. */
+function tellStuck(w: World, p: PersonState, { name, to, who }: TaskState): void {
   const goal = to ?? (who ? (w.thing(who) ?? w.person(who))?.at ?? null : null)
   const what = `${p.name} is stuck`
   // Rules can send someone there again at once, and what is in the way takes a while to find.
@@ -309,6 +337,8 @@ const GLANCE = 1.05
 
 /** Moves someone on with their task. */
 export function moveOn(w: World, p: PersonState, dt: number): void {
+  if (p.rides) { rideOn(w, p, dt); return }
+  if (p.climbs && climbs(w, p, dt)) return
   const { heading } = p
   if (!isHeld(w, p, dt)) {
     if ((p.posture === "sits" && (!SEATED.has(p.task.name) || (p.task.name === "act" && bodyOf(w, p) && !SITTING.has(p.task.gesture!))) && !(p.task.name === "sit" && p.task.step > 1)) || (p.posture === "lies" && !LYING.has(p.task.name))) getUp(w, p)
@@ -353,8 +383,15 @@ function work(w: World, p: PersonState, dt: number): void {
       const d = flat(p.at, who.at)
       // They let someone go a step ahead before they set off again.
       p.looks = d < 5 ? add(w.eyes(who), [0, -0.05, 0]) : null
-      if (d <= t.distance || (p.speed < 0.05 && d < t.distance + 0.5 && t.distance > 1)) { halt(p, dt); p.sneaks = t.sneak; turn(p, headingTo(p.at, who.at), dt); t.way = null; return }
-      if (walk(w, p, who.at, t.distance * 0.9, dt) === "stuck") { halt(p, dt); t.planned = now; if ((t.held += dt) > 2) giveUp(w, p) }
+      if (d <= t.distance || (p.speed < 0.05 && d < t.distance + 0.5 && t.distance > 1)) { halt(p, dt); p.sneaks = t.sneak; turn(p, headingTo(p.at, who.at), dt); t.way = null; t.until = t.step = 0; return }
+      // `until` is since when there is no way, and `step` whether that was told.
+      const how = t.until && now - t.planned < 0.4 ? "stuck" : walk(w, p, who.at, t.distance * 0.9, dt)
+      if (how !== "stuck") { t.until = t.step = 0; return }
+      halt(p, dt)
+      t.until ||= now
+      if (t.step || now - t.until < GIVES_UP) return
+      t.step = 1
+      tellStuck(w, p, t)
       return
     }
     case "flee": {
@@ -450,7 +487,8 @@ function work(w: World, p: PersonState, dt: number): void {
       startAct(w, p, "sit", { aside: t.from })
       return
     }
-    case "stand": return finish(w, p)
+    case "stand":
+    case "getOut": return finish(w, p)
     case "fall": {
       if (t.step > 0) return finish(w, p)
       t.step = 1
@@ -462,6 +500,8 @@ function work(w: World, p: PersonState, dt: number): void {
       return
     }
     case "use":
+    case "getIn":
+    case "drive":
     case "pickUp": {
       const x = w.thing(t.who!) ?? w.person(t.who!)
       if (!x) return giveUp(w, p)
@@ -484,6 +524,7 @@ function work(w: World, p: PersonState, dt: number): void {
       halt(p, dt)
       if (!touches(w, p)) return
       if (t.name === "use") return w.use(p, t.who!)
+      if (t.name === "getIn" || t.name === "drive") { if (!getIn(w, p, x as ThingState, t.name === "drive" ? 0 : undefined)) giveUp(w, p); return }
       const thing = x as ThingState
       // It may have gone from there meanwhile.
       if (thing.gone || (thing.holder && thing.holder !== p.name) || distance(middleOf(w, thing), p.act.to!) > 0.35) { p.act = null; return giveUp(w, p) }

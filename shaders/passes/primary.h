@@ -80,8 +80,10 @@ Pane image_of(FRAME, Hit h, Surface s, float3 to, float3 weight, float roughness
 // The most roughness that images in water get, below `SHINE_ROUGHNESS`.
 #define WATER_IMAGE 0.09f
 
-// The share of light that a meter of clear air takes away.
+// The share of light that a meter of clear air takes away, and the meters after which that counts. Before them it can't be seen
+// outdoors, but in a dim room by day the light of the sky in it would show on the walls.
 #define LAND_HAZE 1.7e-4f
+#define LAND_CLEAR 60.0f
 
 KERNEL_HOLES(primary) {
     uint rng = random_seed(px, F.frame, 11u), at = pixel_index(F, px);
@@ -261,7 +263,7 @@ KERNEL_HOLES(primary) {
     }
     // The air in front of distant hills has the light of the sky above the horizon.
     if (found && F.land_map != NO_TEXTURE) {
-        float clear_ = exp(-x.t * LAND_HAZE);
+        float clear_ = exp(-max(x.t - LAND_CLEAR, 0.0f) * LAND_HAZE);
         base = base * clear_ + sky_radiance(F, normalize(float3(r.dir.x, max(r.dir.y, 0.0f) + 0.03f, r.dir.z))) * (1.0f - clear_);
         through *= clear_;
     }

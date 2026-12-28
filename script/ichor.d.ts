@@ -16,6 +16,7 @@ declare module "ichor" {
   export interface Areas {}
   /** Surfaces of base scenes to put things on, such as "bar.counter". */
   export interface Surfaces {}
+  export interface Scenery {}
   /** Models, from assets/ and from the library. */
   export interface Models {}
   /** Materials of the game, from assets/. */
@@ -48,6 +49,8 @@ declare module "ichor" {
   export type ThingName = keyof Things & string
   /** A room or a zone from `areas` of a place, or an area of its base. `ichor help honore` lists those of a base. */
   export type AreaName = keyof Areas & string
+  /** What stands in a base and can be taken away, such as "square.trees" or "square.lamp_post_2": see `without` of a place. */
+  export type SceneryName = keyof Scenery & string
   /** A counter or a table top of a base that things can go on, such as "bar.counter". `ichor help honore` lists them. */
   export type SurfaceName = keyof Surfaces & string
   /** A file in assets/ that exports a model, or a model of the library. */
@@ -179,6 +182,8 @@ declare module "ichor" {
     reach?: number
     /** How hard they throw, in meters a second. 9 by default. */
     throws?: number
+    /** Meters: how high the edges are that they pull themselves up to with the jump key, 2.2 at most. 0 by default. `ichor help climbing`. */
+    pulls_up?: number
   }
 
   /**
@@ -235,9 +240,9 @@ declare module "ichor" {
     most?: number
     /**
      * Whether it is made to be aimed, as a gun, a bow or a camera. Whoever has it in their hand points its front at what they aim
-     * at: the player at the middle of the picture, and a character at who `aimAt` names. It needs `carry`. The points are in meters of
-     * its model, and by default come from its size: where shots leave it, and where the right and the left hand have it.
-     * `ichor help shooting` has an example.
+     * at: the player at the middle of the picture, and a character at who `aimAt` names. Both hands go to it, as to a rifle when it is
+     * longer than 0.42 m from its front to its back, and else as to a pistol. It needs `carry`. The points are in meters of its model, and
+     * by default come from its size: where shots leave it, and where the right and the left hand have it. `ichor help aiming` has an example.
      */
     aim?: boolean | { readonly muzzle?: Vec3; readonly grip?: Vec3; readonly rest?: Vec3 }
     /**
@@ -245,17 +250,47 @@ declare module "ichor" {
      * between both hands when it is large. "by_handle" is for what hangs from the hand, as a bucket or a suitcase.
      */
     carry?: boolean | "one_hand" | "two_hands" | "by_handle"
+    /**
+     * Where it is worn, for a hat, a headlamp, a mask, a backpack, a holster, or a flashlight that stays in the left hand: `worn: "head"`.
+     * `use` and `give` put it on, and it shows there and shines for as long as it is among someone's `items`, whatever their hands do.
+     * Of several things for one place the last one shows. `shift` moves it by meters to its right, up and to its front.
+     * `ichor help worn` has an example.
+     */
+    worn?: WornPlace | { readonly on: WornPlace; readonly shift?: Vec3 }
     /** What the player reads beside the use key, E, while they look at it and can use it. While it returns null it can't be used, and what is in or behind it can. */
     hint?: (e: ThingEvent<T>) => string | null
     /** How the thing stands beside how it was placed, as a function of its state. The engine moves it there. */
     pose?: (e: ThingEvent<T>) => Pose
     /** How it goes along the `way` that a place gives it, as a function of its state. */
     travel?: (e: ThingEvent<T>) => Travel
+    /**
+     * Whether people can get into it and drive it, as a car, a van or a moped: `drives: true` finds its wheels and its seats. `use` gets
+     * in and out, and the walk keys drive. It is loose then. `ichor help vehicles` has examples.
+     */
+    drives?: boolean | Drives
+    /** Whether people climb it, as a ladder, a vine or a rope: `ichor help climbing`. */
+    climb?: boolean
     /** Rules: what happens when. */
     on?: ThingRules<T>
     /** Rules of your own, for `after` and `send`. */
     events?: Readonly<Record<string, (e: ThingEvent<T>) => void>>
   }
+  /** How something drives, where it is not as usual for its size. Points are in meters of its model, whose front is at -z. */
+  export interface Drives {
+    /** The most meters a second that it gets to: 40 by default, which is 144 km/h. */
+    readonly speed?: number
+    /** Meters a second that it gains in a second at first. 4.5 by default. */
+    readonly speeds_up?: number
+    /** Degrees that its front wheels turn. 34 by default. */
+    readonly steers?: number
+    /** How well its tires hold: 1 by default, 0.5 for old ones and 1.6 for a race car. On gravel, grass and snow all of them hold less. */
+    readonly grip?: number
+    /** The tops of its seats, that of the driver first. */
+    readonly seats?: readonly Vec3[]
+    /** The middles of its wheels, and their radius. */
+    readonly wheels?: readonly { readonly at: Vec3; readonly radius: number }[]
+  }
+  export type WornPlace = "head" | "face" | "back" | "belt" | "left_hand"
   export interface BoxModel { readonly box: Vec3; readonly color?: Color }
   export interface Pose {
     /** Degrees around its hinge, clockwise from above. The hinge is that of the model, or its middle. */
@@ -266,7 +301,7 @@ declare module "ichor" {
     slide?: Vec3
     /** How long the way there takes. 0 by default. */
     seconds?: number
-    /** Whether it is there at all. true by default. */
+    /** Whether it is there at all. true by default. What does not show at the start takes no room, so others can be put where it is. */
     shown?: boolean
     /** Another model for it, from assets/ or the library, such as a broken one. Its name has to be written in this file. */
     model?: ModelName
@@ -342,6 +377,9 @@ declare module "ichor" {
     arrive?(e: ThingEvent<S> & { readonly point: number }): void
     /** It moves and presses someone against something. Without this rule it stops until they are out of its way. */
     crush?(e: ThingEvent<S> & { readonly by: Person }): void
+    /** Someone got into it, for what drives. `self.driver === by` tells whether they drive. */
+    get_in?(e: ThingEvent<S> & { readonly by: Person }): void
+    get_out?(e: ThingEvent<S> & { readonly by: Person }): void
   }
 
   /** `speed` is in meters a second. `other` is what it met, or null for the level, `normal` the way out of the surface there, and `part` where someone was hit. */
@@ -415,6 +453,11 @@ declare module "ichor" {
     readonly is_player: false
     /** Who holds it. */
     readonly holder: Person | null
+    /** Meters a second. For what drives it is along its front, and below 0 backwards. */
+    readonly speed: number
+    /** Who drives it, and all who are in it, for a kind that `drives`. */
+    readonly driver: Person | null
+    readonly riders: readonly Person[]
     /** Takes it out of the world. One that was spawned does not come back. */
     remove(): void
     /** Changes its speed at once, for loose things and for what flies. */
@@ -493,13 +536,14 @@ declare module "ichor" {
     done?(e: CharacterEvent<S> & { readonly task: Task }): void
     /** The player clicks on them with the pointer. */
     click?(e: CharacterEvent<S> & { readonly by: Person }): void
-    /** They can't get where the task sends them. A shut door is in their way like a wall: `self.use("office_door")` opens it, and they can go through once it is open. */
+    /** They can't get where the task sends them. A shut door is in their way like a wall: `self.use("office_door")` opens it, and they can go through once it is open.
+     * goTo and other tasks end with that. Those who follow or patrol go on as soon as there is a way again. */
     stuck?(e: CharacterEvent<S> & { readonly task: Task }): void
     /** Something loose or something that flies hits them. */
     hit?(e: CharacterEvent<S> & Strike): void
   }
   export interface Heard { readonly name: SoundName; readonly at: Vec3; readonly area: AreaName | null; /** From 0 to 1. */ readonly level: number; readonly by: Person | Thing | null }
-  export type Task = "goTo" | "follow" | "flee" | "patrol" | "lookAt" | "lookAround" | "sit" | "stand" | "fall" | "use" | "pickUp" | "putDown" | "handOver" | "throw" | "knock" | "act" | "wait" | "none"
+  export type Task = "goTo" | "follow" | "flee" | "patrol" | "lookAt" | "lookAround" | "sit" | "stand" | "fall" | "use" | "pickUp" | "putDown" | "handOver" | "throw" | "knock" | "act" | "wait" | "getIn" | "getOut" | "drive" | "none"
   /** Gestures for `act`. They only show, and change nothing in the world. */
   export type Gesture =
     | "wave" | "point" | "nod" | "shake_head" | "shrug" | "clap" | "cheer" | "laugh" | "think" | "yawn" | "cough" | "stretch"
@@ -507,12 +551,10 @@ declare module "ichor" {
     /** To fight. The blow lands about 0.4 s after a punch or a kick begins, 0.55 s after a swing with both hands, as of a bat, and 0.5 s
      * after a slash with one hand, as of a sword. `hit` is what someone does who was struck. */
     | "punch" | "kick" | "swing" | "slash" | "hit"
-    /** They fit the stances aim_pistol and aim_rifle, and go on from there. */
-    | "shoot_pistol" | "reload_pistol" | "shoot_rifle" | "reload_rifle"
     /** Those of this game, made by `ichor add clip`. */
     | ClipName
   /** How someone carries their whole body. `ichor help stance` tells about each. */
-  export type Stance = "aim_pistol" | "aim_rifle" | "block" | "crouch" | "crawl" | "climb" | "swim" | "push" | "drive" | "ride" | ClipName
+  export type Stance = "block" | "crouch" | "crawl" | "climb" | "swim" | "push" | "drive" | "ride" | ClipName
   /** What a character with the figure of an animal does with `act`, and what its figure has clips for. Others hear `bark` and
    * `howl`. `at` is what it eats, sniffs at or attacks, as in `self.act("sniff", { at: "bag" })`: it turns there, and is to be near. */
   export type AnimalAct = "eat" | "drink" | "sniff" | "bark" | "howl" | "attack" | "shake" | "wag" | "sit" | "lie" | "sleep" | "die" | keyof AnimalClips
@@ -528,7 +570,15 @@ declare module "ichor" {
     readonly sneaks: boolean
     /** Someone who lies sees and hears nothing. */
     readonly posture: "stands" | "sits" | "lies"
-    /** Things in their hands and pockets. The last one is in their hand, as long as it is one to be seen there. */
+    /** What they climb. */
+    readonly climbs: Thing | null
+    /** Whether they swim, which everybody does where the water is deeper than 1.25 m. */
+    readonly swims: boolean
+    /** Whether their eyes are below the water. The player dives while they sneak. */
+    readonly dives: boolean
+    /** What they ride in. */
+    readonly vehicle: Thing | null
+    /** Things in their hands and pockets, and what they wear. The last one that is not worn is in their hand, as long as it is one to be seen there. */
     readonly items: readonly Thing[]
     /** Whether they have a thing, by its name or its kind. */
     has(what: ThingName | KindName): boolean
@@ -543,10 +593,15 @@ declare module "ichor" {
     /** Makes a gesture, and `at` tells what it is about: `self.act("point", { at: who })`. For a character it is a task, and the
      * player goes on meanwhile. `seconds` is for those that can go on for longer, such as hands_up. */
     act(gesture: Act, how?: { readonly at?: Body | Spot | ThingName | Vec3; readonly seconds?: number }): void
-    /** Carries their body another way from now on, until `stance(null)`, whatever else they do: `self.stance("aim_rifle", { at: who })`,
-     * and then `self.act("shoot_rifle")`. Tasks go on in it: with "crawl", `goTo` crawls there. It only shows, and makes them as slow as
-     * that is. With `at` they look there and turn to it. */
+    /** Carries their body another way from now on, until `stance(null)`, whatever else they do: `self.stance("block", { at: who })`. Tasks
+     * go on in it: with "crawl", `goTo` crawls there. It only shows, and makes them as slow as that is. With `at` they look there and turn
+     * to it. To aim with something is `aimAt`. */
     stance(how: Stance | null, more?: { readonly at?: Body | Spot | ThingName | Vec3 }): void
+    /** Gets into something that `drives`, on the first seat that is free, which is that of the driver when nobody drives. The player is in it at once, and a character
+     * goes there first. */
+    getIn(vehicle: Thing | ThingName): void
+    /** Gets out where there is room. A character stops it first when they drive. */
+    getOut(): void
     /** Pushes them, in meters a second. They keep on their feet: `fall` lets a character fall. */
     push(speed: Vec3): void
     /** What they aim at, up to `far` meters away, 100 by default: for the player what is in the middle of the picture, also beyond their reach. Null for the sky. */
@@ -558,7 +613,11 @@ declare module "ichor" {
      * const hit = player.shoot({ spread: 0.5 })
      */
     shoot(how?: Shot): Hit | null
-    /** The same for what takes time to get there, as an arrow or a ball of paint: a new thing of a kind whose body is flying or loose, so many meters a second fast. Its `hit` rule tells the rest. */
+    /** Fills what they aim with, as with a new magazine: their hands do that for `seconds`, 2.5 by default. What it changes is up to the rule. A shot breaks it off. */
+    reload(how?: { readonly seconds?: number }): void
+    /** Whether they do that now: `if (player.reloads) return` in the rule that shoots. */
+    readonly reloads: boolean
+    /** The same as `shoot` for what takes time to get there, as an arrow or a ball of paint: a new thing of a kind whose body is flying or loose, so many meters a second fast. Its `hit` rule tells the rest. */
     launch<K extends KindName>(kind: K, speed: number, how?: Shot & Start<K> & { readonly seconds?: number }): ThingOf<K>
   }
   export interface Shot {
@@ -595,6 +654,9 @@ declare module "ichor" {
     wait(seconds: number): void
     /** Goes there and reaches out. The `use` rule runs when the hand is there, and `done` right after that, when a door only begins to open. */
     use(what: Thing | ThingName): void
+    /** Gets into something that `drives` and drives it along some places, at 9 meters a second at most by default, slower in curves, and stops for whoever is in
+     * its way. They stay in it at the end: `self.drive("van", ["street.corner", [12, 0, 4]])`. With `round` they go on from the first one again. */
+    drive(vehicle: Thing | ThingName, along: readonly (Spot | ThingName | Vec3)[], how?: { readonly speed?: number; readonly round?: boolean }): void
     /** Goes there, bends for it as far as it takes, and has it in the hand. */
     pickUp(what: Thing | ThingName): void
     /** Puts something that they have down: where `put` in a place could have it, or right before them. */
@@ -919,12 +981,17 @@ declare module "ichor" {
     base?: BaseName
     /** The open ground of a place without a `base`: its shape, its water and what grows on it. */
     land?: Land
+    /**
+     * What of the base is taken away: single things such as "square.lamp_post_2", or all of a kind in an area, as "bar.tables" and
+     * "square.trees". What stands on them goes too. `ichor plan square` draws them with their names, and `ichor help honore` lists them.
+     */
+    without?: readonly SceneryName[]
     look?: LookName | Look
     /** A sound file that plays as music, as `world.music` has it. It goes on over a change of places when both ask for the same. */
     music?: RecordingName
     areas?: Readonly<Record<string, Area>>
     things: Readonly<Record<string, Put>>
-    /** Where the player begins, and where they look. */
+    /** Where the player begins, and where they look. On a `land` the height of a point counts from the ground there. */
     start: Spot | { readonly at: Spot | Vec3; readonly facing?: Facing }
     /**
      * The game is won at the first moment that this is true, and the world stops then. For last words or a last look, let a rule
@@ -957,7 +1024,7 @@ declare module "ichor" {
    * in kinds/: it stands still, is solid, and has no rules. `ichor help models` lists them.
    */
   export function put<K extends KindName>(kind: K, where: Where & Start<K> & Going<K>): Put
-  type Start<K extends KindName> = { /** What of its state is different at first from that in its kind: `put("jar", { on: "shelf", state: { holds: "flour" } })`. */ readonly state?: Partial<StateOf<K>> } & (Kinds[K] extends CharacterKind<infer _> ? { readonly patrol?: readonly Spot[]; readonly wait?: number; readonly items?: readonly KindName[] } : {})
+  type Start<K extends KindName> = { /** What of its state is different at first from that in its kind: `put("jar", { on: "shelf", state: { holds: "flour" } })`. */ readonly state?: Partial<StateOf<K>> } & (Kinds[K] extends CharacterKind<infer _> ? { readonly patrol?: readonly Spot[]; readonly wait?: number; /** What they come with: `items: ["hat", "blaster"]`. The last one that is not worn is in their hand. */ readonly items?: readonly KindName[] } : {})
   /** What a place can tell about a thing beside where it goes at first. */
   type Going<K extends KindName> = Kinds[K] extends CharacterKind<infer _> ? {} : { /** Points that it goes through by itself, from where it is put: see `travel` of its kind. */ readonly way?: readonly (Spot | Vec3)[] }
   /** What `spawn` can tell beside where it goes. */
@@ -983,7 +1050,7 @@ declare module "ichor" {
     readonly corner?: "north_east" | "south_east" | "south_west" | "north_west"
     /** Beside something, as near as it fits. Small things beside what hangs on a wall hang at that height too, unless `height` tells another one. */
     readonly next_to?: ThingName | SurfaceName | Spot
-    /** At a spot, or at a point of the world, which can be above the floor. */
+    /** At a spot, or at a point of the world, which can be above the floor. On a `land` the height of a point counts from the ground there. */
     readonly at?: Spot | Vec3
     /** In a doorway, as a door is: "office.door". */
     readonly fills?: Spot
@@ -995,35 +1062,93 @@ declare module "ichor" {
     readonly height?: number
     /** Meters from the middle along the wall or the surface, to the right as one faces it. */
     readonly shift?: number
-    /** Where its front looks. Away from the wall by default. */
+    /** Where its front looks. Away from the wall by default. What stands on a counter is used from the side that it is told to face. */
     readonly facing?: Facing
   }
   export type Area = Room | Zone
   export interface Room { readonly room: string }
   export interface Zone { readonly zone: true }
-  /** A new room with walls, a floor, a ceiling and a lamp. The size is that of the floor inside, west to east and north to south. */
+  /**
+   * A new room with walls, a floor, a ceiling and a lamp. The size is that of the floor inside, west to east and north to south. It
+   * stands beside an area or another room, or by itself at a point of a street, a square or open ground, where it takes away the
+   * lamp posts and trees that are in it. Rooms beside each other make a house.
+   * @example
+   * areas: {
+   *   shop: room("8x6 m", {
+   *     at: [-26, 2], turn: 10,
+   *     door_to: { to: "square", side: "east" },
+   *     windows: [{ side: "east", wide: 3, high: 2, low: 0.4 }, "south"],
+   *     outside: "brick", roof: "hip",
+   *   }),
+   *   kitchen: room("4x6 m", { west_of: "shop", door_to: { to: "shop", wide: 1.6, high: 2.3 }, outside: "brick", roof: "hip" }),
+   * }
+   */
   export function room(size: `${number}x${number} m`, how: RoomDef): Room
   export interface RoomDef {
     readonly north_of?: AreaName
     readonly east_of?: AreaName
     readonly south_of?: AreaName
     readonly west_of?: AreaName
-    /** The area that a doorway leads to. */
-    readonly door_to?: AreaName | readonly AreaName[]
+    /** The point of the ground that its middle is at, for a room by itself. With it `turn` are degrees clockwise. */
+    readonly at?: readonly [x: number, z: number]
+    readonly turn?: number
+    /** The area that a doorway leads to. With a size it can be a wide opening between two rooms: `{ to: "hall", wide: 2.5 }`. */
+    readonly door_to?: AreaName | Doorway | readonly (AreaName | Doorway)[]
     /** Meters along the shared wall, from its middle to the east or south. */
     readonly shift?: number
     readonly height?: number
     /** Materials, by name or color. Walls and the ceiling are painted by default, and a color such as "#b9c8c4" is that of the paint. */
     readonly walls?: string
+    /** What the walls are of on the outer side, where people see the house. That of `walls` by default. */
+    readonly outside?: string
+    /** Flat by default. */
+    readonly roof?: RoofShape | Roof
     readonly floor?: string
     readonly ceiling?: string
     /** What skirting boards and the frames of doors and windows are of: white paint in a painted room. A room of brick, concrete or tiles has no skirting boards, and its frames are oak. */
     readonly trim?: string
     /** How bright its lamp is in lux on the floor, 150 by default, and 0 for a dark room. */
     readonly light?: number
-    /** Windows to the outside. */
-    readonly windows?: readonly Direction[]
+    /** Windows to the outside. A direction alone puts usual ones along that wall, and with a size it is one window, as for the front of a shop. */
+    readonly windows?: readonly (Direction | Window)[]
   }
+  export interface Doorway {
+    readonly to: AreaName
+    /** The wall that it is in, and meters along that from its middle to the east or south. By default it is where there is room. */
+    readonly side?: Direction
+    readonly shift?: number
+    /** 0.9 and 2.1 by default. The doors of the library are for that. */
+    readonly wide?: number
+    readonly high?: number
+  }
+  export interface Window {
+    readonly side: Direction
+    /** 1.2 by default. A wide one has bars about every 1.3 m. */
+    readonly wide?: number
+    /** Meters from its lower to its upper edge, 1.2 by default, and from the floor to its lower edge, 0.9 by default. */
+    readonly high?: number
+    readonly low?: number
+    /** Meters along the wall, from its middle to the east or south. By default it is near to the middle and leaves room for the doorway. */
+    readonly shift?: number
+  }
+  /** A gable roof leans to two sides, and a hip roof to all four. The ridge goes along the longer side of the room. */
+  export type RoofShape = "flat" | "gable" | "hip"
+  export interface Roof {
+    readonly is: RoofShape
+    /** A material or a color. Gray slate by default. */
+    readonly of?: string
+    /** Degrees that it leans, 35 by default. */
+    readonly pitch?: number
+    /** Meters that it sticks out over the walls, 0.35 by default. */
+    readonly eaves?: number
+  }
+  /** Water with walls around it that stand on the floor of a room or on the ground. Between its corners it is full of water that is `deep` meters high, 1.4 by default. Whoever gets over the walls swims, and things in it float. */
+  export function pool(from: readonly [x: number, z: number], to: readonly [x: number, z: number], how?: {
+    readonly deep?: number
+    /** The material of the walls, "tiles" by default, or null for no walls, such as in a room that is full of water. */
+    readonly walls?: string | null
+    readonly spots?: Readonly<Record<string, readonly [x: number, z: number]>>
+  }): Zone
   /** A part of the ground with a name, between two corners: x and z. */
   export function zone(from: readonly [x: number, z: number], to: readonly [x: number, z: number], spots?: Readonly<Record<string, readonly [x: number, z: number]>>): Zone
 
@@ -1266,7 +1391,10 @@ declare module "ichor" {
     file?: string
     /** Degrees that the file is turned by, clockwise from above, so that its front looks to -z. */
     turn?: number
-    /** Room that they leave free, as in a shelf, is free for rays, hands and other things. What sticks out of `size` is only seen. */
+    /**
+     * Room that they leave free, as in a shelf, is free for rays, hands and other things. A house, a tent or a car can be one
+     * model: things, people and the start can be `at` points inside of it. What sticks out of `size` is only seen.
+     */
     parts?: readonly Part[]
     /** Where `turn` of a pose turns it: the middle by default, or its left or right edge as seen from the front. */
     hinge?: "middle" | "left" | "right"
@@ -1425,6 +1553,8 @@ declare module "ichor" {
     place: PlaceName
     /** Seconds that it may take in the game. 600 by default. */
     within?: number
+    /** Seconds that the computer may work on it, up to 120. 20 by default, which is about ten minutes in the game. */
+    timeout?: number
     play(e: Event & { readonly bot: Bot; expect(fact: boolean, why: string): void }): void
     /** Has to be true in every tick. */
     always?: (e: Event) => boolean
@@ -1453,6 +1583,11 @@ declare module "ichor" {
     lookAt(what: Body | Spot | ThingName | Vec3): void
     /** Goes to a thing or a character and presses the use key at it. */
     use(what: ThingName): void
+    /** Drives what the player is in to a place, or through some after each other, and stops there. `use` gets in, and `goTo` and `leave` get out: `bot.use("car"); bot.drive("street.end")`. */
+    drive(where: Spot | ThingName | Vec3 | readonly (Spot | ThingName | Vec3)[], how?: { /** Meters a second at most, 9 by default. */ readonly speed?: number; /** Meters from the last place that are near enough, 2.5 by default. */ readonly near?: number }): void
+    leave(): void
+    /** Climbs something from the end where the player is to the other one. `goTo` takes ladders by itself. */
+    climb(what: ThingName): void
     /** `use` for something that can be carried, and checks that the player has it then. */
     take(what: ThingName): void
     /** Throws what is in the player's hands. */
