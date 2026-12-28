@@ -91,16 +91,16 @@ export class Bot {
   }
 
   /** Looks where a rule or the test turned the player to. */
-  private follow(): void { this.yaw = this.w.s.player.heading; this.pitch = this.w.s.player.pitch }
+  private adopt(): void { this.yaw = this.w.s.player.heading; this.pitch = this.w.s.player.pitch }
 
   /** What the hands do in one tick, with the view as it is. */
   protected act(more: Partial<Input>): Input {
     const { player } = this.w.s
-    if (player.heading !== this.faced) this.follow()
+    if (player.heading !== this.faced) this.adopt()
     const i: Input = { ...REST, dt: TICK, yaw: this.yaw, pitch: this.pitch, sneak: this.low, ...more }
     breathe()
     this.count++
-    if (moment(this.w, this.screens, i) || this.w.s.player.heading !== i.yaw) this.follow()
+    if (moment(this.w, this.screens, i) || this.w.s.player.heading !== i.yaw) this.adopt()
     this.faced = this.w.s.player.heading
     watcher?.(this.w, this.screens, i)
     return i
