@@ -154,6 +154,7 @@ priv fn write_digits(mut cell: image.Image, text: str) {
 
 /// Lets the world run and saves moments of it side by side in one picture.
 fn Session.strip(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
+    if w.text("cutscene") is .Some(_) { return s.strip_film(w, mut j)? }
     let count = std.num.clamp(w.count("count", 8, 64)?, 1, 64)
     let every = std.num.max(s.frames_in(w.number("every", 0.15)?)?, 1)
     let keys = w.text("press") ?? ""

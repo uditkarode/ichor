@@ -1,5 +1,7 @@
 /** Plays a game through the controls of a player, for tests. */
 import type { Files, TestDef } from "./defs.js"
+import { hasPointer, isBodiless, shownAt } from "./camera.js"
+import { choices, choose } from "./dialogue.js"
 import { breathe, host } from "./host.js"
 import type { V3 } from "./host.js"
 import { nearest, Refusal } from "./refusal.js"
@@ -18,15 +20,18 @@ export class Failed extends Error {
 
 export const TICK = 1 / 60
 const LONGEST_WAY = 180
+/** Ticks of a cutscene that is skipped, for each tick that someone waits for its end. */
+const SKIPS = 240
 
 /**
  * One tick of a game with its screens. While one of them pauses it, or after its end, only keys and buttons count. Tells whether
  * the place began anew.
  */
 export function moment(w: World, screens: Screens, i: Input): boolean {
-  w.keys(i.keys)
+  if (!w.s.cutscene && !w.s.talk) w.keys(i.keys)
   if (i.button !== undefined) screens.click(w, i.button)
   if (!w.s.screens.paused && w.s.stage === "play" && !w.s.next) w.step(i)
+  for (let k = 0; k < SKIPS && w.s.cutscene?.skipping && w.s.stage === "play" && !w.s.next; k++) { if (k % 60 === 0) breathe(); w.step({ ...REST, yaw: w.s.player.heading, by_yaw: true }) }
   const again = w.restarts()
   screens.update(w)
   return again
@@ -71,6 +76,9 @@ export class Bot {
     this.doing = text
   }
   private count = 0
+  /** Whether cutscenes run to their end, and where the pointer is in the picture. */
+  private watches = false
+  private aim: readonly [number, number] | null = null
   get ticks(): number { return this.count }
   /** The heading of the player after the last tick. */
   private faced: number
@@ -97,7 +105,9 @@ export class Bot {
   protected act(more: Partial<Input>): Input {
     const { player } = this.w.s
     if (player.heading !== this.faced) this.adopt()
-    const i: Input = { ...REST, dt: TICK, yaw: this.yaw, pitch: this.pitch, sneak: this.low, ...more }
+    const i: Input = { ...REST, dt: TICK, yaw: this.yaw, pitch: this.pitch, sneak: this.low, by_yaw: true, ...(this.aim ? { pointer: this.aim } : {}), ...more }
+    // A player who has seen it all skips what they can.
+    if (this.w.s.cutscene ? !this.watches : this.w.s.talk && !this.w.s.talk.chooses) i.skip = true
     breathe()
     this.count++
     if (moment(this.w, this.screens, i) || this.w.turned(i)) this.adopt()
@@ -149,12 +159,13 @@ export class Bot {
     const begun = w.s.time
     while (flat(p.at, to) > near) {
       if (this.over()) return
+      this.free()
       if (w.s.screens.paused) this.goOn()
       if (!way || held > 0.7 || w.s.time - planned > 4) {
         if (held > 0.7) this.around()
         held = 0
         planned = w.s.time
-        way = host.way(p.at, to)
+        way = isBodiless(w) || w.s.camera.view.name === "side" ? [to] : host.way(p.at, to)
         // A door may still be on its way.
         for (let k = 0; !way && k < 180 && w.turns(); k++) { this.tick(); way = host.way(p.at, to) }
         if (!way) throw this.noWay(to, name)
@@ -182,6 +193,11 @@ export class Bot {
     if (!this.w.s.screens.paused) return
     const valid = this.screens.buttons()
     throw new Failed(`the player can't walk while the screen ${this.stoppers().join(" and ")} stops the world`, valid.length ? { valid, example: `bot.click(${JSON.stringify(valid[0])})` } : { example: "a button in it whose press changes what show looks at" })
+  }
+  /** Waits until a cutscene or the lines of a dialogue are over. */
+  protected free(): void {
+    for (let t = 0; t < 600 && (this.w.s.cutscene || (this.w.s.talk && !this.w.s.talk.chooses)); t++) this.tick()
+    if (this.w.s.talk) { const valid = choices(this.w).map(c => c.text); throw new Failed(`the player can't do that while the dialogue ${this.w.s.talk.name} waits for a choice`, { valid, example: `bot.choose(${JSON.stringify(valid[0] ?? "")})` }) }
   }
   /** A step to the side, away from what holds the player up. */
   protected around(): void { const side = this.chance() < 0.5 ? -1 : 1; for (let i = 0; i < 25; i++) this.tick({ side, ahead: -0.3 }) }
@@ -219,6 +235,7 @@ export class Bot {
     if (!x) throw new Failed(`there is no thing "${name}"`, { valid: nearest(name, [...w.s.things, ...w.s.people].map(o => o.name)) })
     if (t?.holder) throw new Failed(`${t.holder === "player" ? "the player" : t.holder} has ${name} already`)
     if (t && (t.gone || !t.shown)) throw new Failed(`${name} is not there`)
+    this.free()
     const reach = w.hands.reach
     for (let i = 0; i < 6; i++) {
       if (flat(w.s.player.at, x.at) > reach * 0.75) this.goNear(t ? w.map.before(name, w.s.player.at) ?? x.at : x.at, t ? 0.25 : 1.2, name, {})
@@ -286,6 +303,51 @@ export class Bot {
     this.judge()
     try { this.tick({ button }) } catch (e) { throw e instanceof Refusal ? new Failed(e.why, { ...(e.more.valid ? { valid: [...e.more.valid] } : {}) }) : e }
   }
+  /** Chooses what the player says in a dialogue. */
+  choose(text: string): void {
+    this.step = `choose ${text}`
+    for (let t = 0; t < 1800 && !this.w.s.talk?.chooses && !this.over(); t++) this.tick()
+    const all = choices(this.w).map(c => c.text)
+    const n = all.indexOf(text)
+    if (n < 0) throw new Failed(this.w.s.talk ? `there is no choice "${text}" now` : "nobody talks to the player", all.length ? { valid: all } : { example: 'world.talk("NAME")' })
+    if (!this.reads(text)) throw new Failed(`no screen shows the choice "${text}"`, { example: "world.dialogue.choices.map(c => <button press={c.choose}><text>{c.text}</text></button>)" })
+    choose(this.w, n)
+    this.tick()
+  }
+  /** Lets a cutscene run to its end, as someone who does not skip it. */
+  watch(): void {
+    this.step = "watch the cutscene"
+    if (!this.w.s.cutscene) throw new Failed("there is no cutscene to watch now", { valid: [...this.files.cutscenes.keys()], example: 'world.play("NAME")' })
+    this.watches = true
+    try { while (this.w.s.cutscene && !this.over()) this.tick() } finally { this.watches = false }
+  }
+  /** Points at something with the mouse and clicks it. */
+  clickOn(what: string | V3): void {
+    this.step = `click on ${inWords(what)}`
+    this.free()
+    const w = this.w
+    if (!hasPointer(w)) throw new Failed("the mouse does not point at the world in this view", { example: 'player: { view: "above", pointer: true }' })
+    const x = typeof what === "string" ? w.thing(what) ?? w.person(what) : null
+    const at = (): readonly [number, number] => {
+      const to = x ? w.middle(what) : this.point(what)
+      const p = shownAt(w, "home" in (x ?? {}) || !x ? to : add(x.at, [0, 1.1, 0]))
+      if (p) return p
+      if (!isBodiless(w)) throw new Failed(`${inWords(what)} is out of the picture, so the player can't click on it`, { example: `bot.goTo(${JSON.stringify(what)}, { near: 3 })` })
+      // The camera goes there first.
+      this.goNear(to, 0.5, inWords(what), {})
+      return shownAt(w, to) ?? [w.size[0] / 2, w.size[1] / 2]
+    }
+    this.aim = at()
+    this.tick()
+    this.aim = at()
+    this.tick({ click: true, pointer: this.aim })
+    const got = w.s.pointer?.over
+    if (x && got !== x.name && !w.s.next) throw new Failed(`${got ?? "something of the scene"} is in front of ${x.name} in the picture, so the click does not meet it`)
+  }
+  /** Turns the wheel of the mouse: below 0 the camera comes nearer. */
+  turnWheel(by: number): void { this.tick({ wheel: by }) }
+  /** Goes on until the player stands after a click, and a cutscene is over. */
+  arrive(): void { this.step = "wait for the player to get there"; for (let t = 0; t < 7200 && (this.w.s.going || this.w.s.cutscene) && !this.over(); t++) this.tick(); this.wait(0.2) }
   reads(text: string): boolean { const all = this.screens.text(this.w); this.heed(); return all.includes(text) }
   happened(): string[] { return this.w.story.told(400) }
   sneak(on: boolean): void { this.low = on }

@@ -133,6 +133,7 @@ priv fn Game.go_through(mut g: Game, library: str, aim: Aim) -> str needs { icho
                 j.end_object()
                 let _ = g.call(mut set.stage, mut set.motion, "engine_test", j.finish())?
             }
+            if aim.tests is .None { let _ = g.call(mut set.stage, mut set.motion, "engine_cutscenes", "")? }
         }
     }
     g.tell("engine_answer", "", library)?

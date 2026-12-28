@@ -1,7 +1,9 @@
 /** The screens of a game while it runs: which of them show, what the mouse and the keys do with them, and what is drawn. */
+import { hasPointer } from "./camera.js"
 import type { Files } from "./defs.js"
 import { host } from "./host.js"
 import { fonts } from "./metrics.js"
+import { overlays } from "./overlay.js"
 import { Refusal } from "./refusal.js"
 import { buttonNames, buttons, find, inspect, jsx, lay, mark_numbers, marks, paint, press, problems, same, written } from "./ui.js"
 import type { Act, Laid, Means, Sights, Target, View } from "./ui.js"
@@ -63,13 +65,17 @@ export class Screens {
     const event = { world: w.face, player: w.playerFace }
     const views: View[] = []
     let paused = false
+    const film = w.s.cutscene !== null
     for (const [name, def] of this.files.screens) {
+      // In a cutscene there are only the screens that say so, and these two are for what they are named after.
+      if (name === "captions" ? !film : name === "dialogue" ? !w.s.talk : film && !def.cutscenes) continue
       if (def.show && w.call(`${name}.show`, def.show, event) !== true) continue
       const root = w.call(`${name}.view`, def.view, event) as View["root"] | undefined
       if (!root) continue
       views.push({ name, layer: def.layer ?? 0, root })
       if (def.pauses) paused = true
     }
+    views.push(...overlays(w))
     if (this.left > 0) {
       if (--this.left === 0) this.stale = true
       else views.push({ name: "note", layer: 1000, root: noted(this.line) })
@@ -86,7 +92,7 @@ export class Screens {
   }
 
   /** Whether the mouse belongs to the screens. */
-  isFree(w: World): boolean { return w.s.screens.paused || (w.s.stage !== "play" && this.laid !== null && buttons(this.laid).length > 0) }
+  isFree(w: World): boolean { return w.s.screens.paused || hasPointer(w) || w.s.talk?.chooses === true || (w.s.stage !== "play" && this.laid !== null && buttons(this.laid).length > 0) }
 
   resize(width: number, height: number): void {
     if (this.size[0] === width && this.size[1] === height) return
@@ -94,9 +100,11 @@ export class Screens {
     this.stale = true
   }
 
-  /** Takes what someone did while the mouse is free. */
-  handle(w: World, h: Handling): void {
-    if (!this.laid) return
+  /** Where the mouse is in the picture. */
+  get mouse(): readonly [number, number] { return this.pointer ?? [this.size[0] / 2, this.size[1] / 2] }
+  /** Takes what someone did while the mouse is free. Tells whether a button took the click. */
+  handle(w: World, h: Handling): boolean {
+    if (!this.laid) return false
     const [width, height] = this.size
     const at = (this.pointer ??= [width / 2, height / 2])
     if (h.mouse[0] || h.mouse[1]) {
@@ -106,13 +114,15 @@ export class Screens {
       this.act(w, { point: [at[0], at[1]] })
     }
     if (h.wheel) this.act(w, { wheel: h.wheel, at: [at[0], at[1]] })
-    if (h.click) this.act(w, { click: [at[0], at[1]] })
+    const taken = h.click && this.act(w, { click: [at[0], at[1]] })
     for (const k of h.keys) { const go = KEYS[k]; if (go) this.act(w, { go }) }
+    return taken
   }
-  private act(w: World, a: Act): void {
+  private act(w: World, a: Act): boolean {
     const { held, pressed } = press(this.laid!, a)
     if (held !== this.laid!.held) { w.s.screens = { ...w.s.screens, focus: held.focus, scroll: { ...held.scroll } }; this.update(w) }
     if (pressed?.press) w.call(pressed.path.split("/")[0]!, pressed.press, {})
+    return pressed !== null && pressed !== undefined
   }
 
   /** All that can be read on the screens now, in one line. */
@@ -144,9 +154,10 @@ export class Screens {
     if (!this.laid) return []
     const out = this.views.length ? paint(this.laid) : [...this.size]
     if (!free) { this.pointer = null; this.pointed = false }
-    if (!free || !this.pointer || !this.pointed) return this.views.length ? out : []
-    const [x, y] = this.pointer
-    const r = Math.max(this.size[1] / 150, 4)
+    const p = this.w?.s.pointer
+    if (!free || (!p && (!this.pointer || !this.pointed))) return this.views.length ? out : []
+    const [x, y] = this.pointer ?? [this.size[0] / 2, this.size[1] / 2]
+    const r = Math.max(this.size[1] / 150, 4) * (p?.over && p.over === this.w!.s.player.target ? 1.6 : 1)
     return [...out, 1, Math.round(x - r), Math.round(y - r), Math.round(r * 2), Math.round(r * 2), Math.round(r), Math.max(Math.round(r / 4), 1), 0xffffffff, 0x000000c0]
   }
 

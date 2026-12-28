@@ -32,6 +32,8 @@ declare module "ichor" {
   interface Materials { ${all(files.materials.keys())} }
   interface Figures { ${all(known.figures)} }
   interface Places { ${all(files.places.keys())} }
+  interface Cutscenes { ${all(files.cutscenes.keys())} }
+  interface Dialogues { ${all(files.dialogues.keys())} }
   interface Bases { ${all(known.bases)} }
   interface Sounds { ${all(Object.keys(SOUNDS))} }
 }

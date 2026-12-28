@@ -90,14 +90,18 @@ fn Stage.sight(st: Stage, m: ichor.motion.Motion, l: Lens, n: [f64], drawn: bool
 /// Answers `host.sights`: the size of the picture, yaw and pitch, whether the camera is behind the player and where, and the numbers
 /// of the marks. The camera is where it comes to rest.
 fn Stage.sights(st: Stage, m: ichor.motion.Motion, n: [f64]) -> Vec<f64> fails { ichor.motion.MotionError } {
-    let (yaw, pitch) = (n[2].to_f32(), n[3].to_f32())
-    let forward = math.Vec3.new(std.f32.cos(pitch) * std.f32.sin(yaw), std.f32.sin(pitch), -std.f32.cos(pitch) * std.f32.cos(yaw))
+    let forward = way_along(n[2].to_f32(), n[3].to_f32())
     let eye = st.pawn.at.add(math.Vec3.new(0.0, st.eyes, 0.0))
     if n[4] != 0.0 {
         let (from_, room) = Shoulder { back: n[5].to_f32(), right: n[6].to_f32(), up: n[7].to_f32() }.room(m, eye, forward)
         eye = from_.sub(forward.scale(room))
     }
-    let l = Lens { eye, forward, fov_y: st.fov_y, width: n[0].to_f32(), height: n[1].to_f32() }
+    let fov_y = if st.film.fov_y > 0.0 { st.film.fov_y } else { st.fov_y }
+    if st.film.directed {
+        eye = st.film.eye
+        forward = way_along(st.film.yaw, st.film.pitch)
+    }
+    let l = Lens { eye, forward, fov_y, width: n[0].to_f32(), height: n[1].to_f32() }
     let out: Vec<f64> = []
     let at: u64 = 8
     while at + MARK_NUMBERS <= n.len() {

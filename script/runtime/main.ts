@@ -4,6 +4,9 @@
  */
 import { Bot, Failed, moment, watched } from "./bot.js"
 import { Bots } from "./bots.js"
+import { freshCamera, hasPointer, keepCamera, pointed, shownAt } from "./camera.js"
+import { play as playCutscene, running as filmRunning } from "./cutscene.js"
+import { choose } from "./dialogue.js"
 import { sorted } from "./defs.js"
 import type { Data, Files, KindDef, ModelDef, PlaceDef } from "./defs.js"
 import { unlit } from "./handover.js"
@@ -96,8 +99,8 @@ function wrong(files: Files): Refusal[] {
 }
 
 /** What `try` found so far. */
-interface Found { test?: string; step?: string; second?: number; happened?: string[] }
-const found: { failed: (Told & Found)[]; passed: string[]; proven: Set<string>; log: Record<string, string[]>; began: number } = { failed: [], passed: [], proven: new Set(), log: {}, began: 0 }
+interface Found { cutscene?: string; shot?: number; test?: string; step?: string; second?: number; happened?: string[] }
+const found: { failed: (Told & Found)[]; passed: string[]; proven: Set<string>; log: Record<string, string[]>; began: number; filmed: Set<string> } = { filmed: new Set(), failed: [], passed: [], proven: new Set(), log: {}, began: 0 }
 /** Mistakes in one answer. The rest is counted. */
 const MOST_FAILED = 12
 /** How many lines of what happened are told of a test that failed, and of the live game. */
@@ -178,10 +181,12 @@ const calls: Record<string, (text: string) => unknown> = {
       const text = host.file(f)
       if (/\.show\(/.test(text)) for (const m of modelsIn(text)) models.add(m)
     }
-    const { view, figure } = files.game.player ?? {}
+    const { figure } = files.game.player ?? {}
+    // All views but that out of the player's eyes show them.
+    const seen = (files.game.player?.view ?? def.view ?? "eyes") !== "eyes" || (def.view ?? "eyes") !== "eyes"
     const made = (m: string): ModelMade => (m.startsWith("box of ") ? boxMade(files, m) : modelMade(files.models.get(m), m, library.models[m]!))
     const lit = [...models].filter(m => !m.endsWith(unlit("")))
-    filling = { models: [...lit.map(made), ...lit.filter(m => all.has(unlit(m))).map(m => ({ ...made(m), name: unlit(m), off: m }))], things, people, player: figure ?? (view === "behind" ? library.figures[0] ?? null : null) }
+    filling = { models: [...lit.map(made), ...lit.filter(m => all.has(unlit(m))).map(m => ({ ...made(m), name: unlit(m), off: m }))], things, people, player: figure === "none" ? null : figure ?? (seen ? library.figures[0] ?? null : null) }
     laid!.count(things.map(t => t.name))
     laidOut.add(name)
     found.failed.push(...problems.map(told))
@@ -203,6 +208,8 @@ const calls: Record<string, (text: string) => unknown> = {
     world = begin(seed ?? 1, keep ?? null)
     screens = new Screens(game().files)
     world.show()
+    world.size = [1920, 1080]
+    world.film(0)
     screens.update(world)
     free = false
     host.mouse(false)
@@ -211,7 +218,9 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** Shows the screens of a place that just began, in the size of the picture. */
   engine_paint(text: string) {
-    screens!.resize(...(JSON.parse(text) as [number, number]))
+    const size = JSON.parse(text) as [number, number]
+    screens!.resize(...size)
+    running().size = size
     screens!.update(running())
     return shown(running(), false)
   },
@@ -221,7 +230,16 @@ const calls: Record<string, (text: string) => unknown> = {
     const w = running()
     const i = JSON.parse(text) as Input & Handling & { size: [number, number]; pressed?: string; put?: string | V3 }
     // What `ichor do click` and `ichor do put` did between two frames.
-    if (i.pressed !== undefined) { screens!.click(w, i.pressed); return undefined }
+    if (i.pressed !== undefined) {
+      const what = i.pressed
+      const x = screens!.buttons().includes(what) || !hasPointer(w) ? null : w.stateOf(what) ? w.middle(what) : w.map.at(what)
+      if (!x) { screens!.click(w, what); return undefined }
+      const at = shownAt(w, x)
+      if (!at) throw new Refusal(`${what} is out of the picture`)
+      if (w.stateOf(what) && pointed(w, ...at).over !== what) throw new Refusal(`${pointed(w, ...at).over ?? "something of the scene"} is in front of ${what} in the picture`)
+      w.step({ ...i, dt: 1 / 60, yaw: w.s.player.heading, pitch: 0, ahead: 0, side: 0, run: false, sneak: false, jump: false, use: false, throw: false, keys: [], pointer: at, click: true })
+      return shown(w, true)
+    }
     if (i.put !== undefined) {
       const x = typeof i.put === "string" && (w.thing(i.put) ?? w.person(i.put)) ? i.put : null
       const who = x === null ? undefined : w.person(x)
@@ -229,13 +247,28 @@ const calls: Record<string, (text: string) => unknown> = {
       if (who) putBefore(w, who)
       else w.playerFace.put(at ? { at } : x ? { next_to: x } : { at: i.put })
       if (x) w.playerFace.lookAt(x)
+      w.s.camera.jumps = true
+      w.film(0)
       return shown(w, true)
     }
     const own = game().files.game.keys ?? {}
     const pressed = i.keys
     i.keys = Object.keys(own).filter(name => pressed.includes(own[name]!))
     screens!.resize(...i.size)
-    if (free) screens!.handle(w, { ...i, keys: pressed.filter(k => !Object.values(own).includes(k)) })
+    w.size = i.size
+    const { talk, cutscene, stage } = w.s
+    // A pointer over the world leaves the keys to the player, and what no button takes is a click at the world.
+    const over = hasPointer(w) && !w.s.screens.paused && !talk && stage === "play"
+    const { click, wheel } = i
+    i.click = click && !cutscene
+    if (free) {
+      if (screens!.handle(w, { mouse: i.mouse, click, wheel, keys: over ? [] : pressed.filter(k => !Object.values(own).includes(k)) })) i.click = false
+      i.pointer = screens!.mouse
+      if (click && !holdsUse(pressed)) i.use = false
+    }
+    if (cutscene) i.skip = i.jump
+    else if (talk?.chooses) { for (const k of pressed) if (/^[1-9]$/.test(k)) choose(w, Number(k) - 1) }
+    else if (talk) i.skip = i.jump || i.use || click
     const plays = !w.s.screens.paused && w.s.stage === "play"
     const again = moment(w, screens!, i)
     return shown(w, again || (plays && w.turned(i)))
@@ -272,7 +305,7 @@ const calls: Record<string, (text: string) => unknown> = {
       places: Object.fromEntries([...files.places].map(([n, p]) => [n, line(`base ${p.base ?? "none"}`, `areas ${Object.keys(p.areas ?? {}).join(" ") || "none of its own"}`, `things ${Object.entries(p.things).map(([k, v]) => (k === v.put ? k : `${k}:${v.put}`)).join(" ")}`, p.goal ? "has a goal" : "no goal")])),
       kinds: Object.fromEntries([...files.kinds].filter(([n]) => !files.plain.has(n)).map(([n, k]) => [n, line(typeof k.model === "string" ? `model ${k.model}` : "a plain box", state(k.state), rules(k))])),
       characters: Object.fromEntries([...files.characters].map(([n, k]) => [n, line(`figure ${k.figure}`, state(k.state), rules(k))])),
-      screens: [...files.screens.keys()], models: [...files.models.keys()], tests: [...files.tests.keys()],
+      screens: [...files.screens.keys()], ...(files.cutscenes.size ? { cutscenes: [...files.cutscenes.keys()] } : {}), ...(files.dialogues.size ? { dialogues: [...files.dialogues.keys()] } : {}), models: [...files.models.keys()], tests: [...files.tests.keys()],
       last_try: result ?? "never", done,
       ...(marks.length ? {
         marks: marks.map(({ mark, now: { place, time, player, happened } }) => ({ mark, place, second: time, in: player.area, picture: `out/marks/${mark}.png`, happened: happened?.slice(-4) ?? [] })),
@@ -308,6 +341,25 @@ const calls: Record<string, (text: string) => unknown> = {
     return { ticks: bot.ticks, passed: error === null, ...(error === null ? {} : { failed: { step: bot.step, ...told(error) } }) }
   },
 
+  /** Begins a cutscene in the live game, or tells how far the one is that runs, for strips. */
+  engine_film(text: string) {
+    const w = running()
+    if (text) { if (!game().files.cutscenes.has(text)) throw unknown("cutscene", text, [...game().files.cutscenes.keys()]); playCutscene(w, text); w.film(0); return undefined }
+    const now = filmRunning(w)
+    return { ...(now ?? { shot: 0, since: 0, seconds: 0, moves: false }), wrong: w.unframed }
+  },
+  /** Plays the cutscenes of the place that is open which no test played, to look at their cameras. */
+  engine_cutscenes() {
+    for (const [name, def] of game().files.cutscenes) {
+      if (def.place !== laid!.name || found.filmed.has(name)) continue
+      const w = (world = begin(1, null))
+      const bot = new Bot(w, game().files, { place: def.place, within: 900, play() {} }, new Screens(game().files))
+      try { playCutscene(w, name); bot.watch() } catch (error) { found.failed.push({ cutscene: name, ...told(error) }) }
+      framing(w)
+    }
+    return undefined
+  },
+
   engine_save() { return saved(running().s) },
 
   /** The screens that show now as text, and what is wrong with them. */
@@ -335,6 +387,7 @@ const calls: Record<string, (text: string) => unknown> = {
     const { error, bot, w } = playTest(name, seed ?? 1)
     if (w.logs.length) found.log[name] = w.logs.slice(-20)
     for (const place of w.won) found.proven.add(place)
+    framing(w)
     for (const p of bot.ugly) if (!found.failed.some(f => f.why === p.why)) found.failed.push({ test: name, ...p })
     for (const p of w.costs.slow()) if (!found.failed.some(f => f.at === p.at && f.help)) found.failed.push({ test: name, ...p })
     if (error === null) found.passed.push(name)
@@ -409,6 +462,14 @@ const calls: Record<string, (text: string) => unknown> = {
     return { why, ...(at[0] ? { at: at[0] } : {}), ...(at[1] ? { from: at[1] } : {}) }
   },
 }
+
+/** Keeps what is wrong with the cameras of the cutscenes that a world played. */
+function framing(w: World): void {
+  for (const name of w.played) found.filmed.add(name)
+  for (const p of w.unframed) if (!found.failed.some(f => f.cutscene === p.cutscene && f.shot === p.shot && f.why === p.why)) found.failed.push({ ...p, at: `cutscenes/${p.cutscene}.ts` })
+}
+/** Whether the use key itself went down, and not only the mouse. */
+const holdsUse = (pressed: readonly string[]): boolean => pressed.includes("e")
 
 /** The questions about a place, for code of `ichor run`. */
 const asked = ({ questions: q }: Laid): object => ({
@@ -500,9 +561,13 @@ function begin(seed: number, keep: WorldState | null): World {
   remade = keep ? [...renewed("world.state", s.shared), ...[...s.things, ...s.people].flatMap(x => renewed(x.name, x.state))] : []
   const w = new World(files, laid!.map, s, () => fresh(seed))
   useWorld(w)
+  w.shows = filling!.player !== null
   for (const [i, p] of [s.player, ...s.people].entries()) for (const name of p.items) host.hold(w.numberOf(name), i + 1)
   if (!keep) w.begin()
   else {
+    keepCamera(w)
+    if (s.cutscene && !files.cutscenes.has(s.cutscene.name)) s.cutscene = null
+    if (s.talk && !(s.talk.step in (files.dialogues.get(s.talk.name)?.steps ?? {}))) s.talk = null
     w.resettle()
     s.things.forEach((t, i) => {
       for (const [model, copies] of Object.entries(t.copies)) {
@@ -538,6 +603,7 @@ function fresh(seed: number): WorldState {
     }),
     player: { ...person("player", "player", start.at, start.heading, {}, [], 0), items: [...brought.keys()], pitch: 0, velocity: [0, 0, 0], grounded: true, runs: false, height: 1.64, lit: 1, target: null, hint: null },
     timers: [], touching: [], inside: {}, screens: { focus: null, scroll: {}, paused: false }, next: null, arrival,
+    camera: freshCamera(), pointer: null, going: null, cutscene: null, talk: null,
   }
   host.reset()
   f.things.forEach((t, i) => {
@@ -556,7 +622,7 @@ function carryOver(from: WorldState, to: WorldState): void {
   if (from.place !== to.place) return
   const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
   const keepState = (was: Record<string, Data>, now: Record<string, Data>): void => { for (const k of Object.keys(now)) if (k in was && fits(was[k], now[k]) && (typeof was[k] === typeof now[k] || now[k] === null || was[k] === null)) now[k] = was[k]! }
-  Object.assign(to, { time: from.time, tick: from.tick, dt: from.dt, dice: from.dice, stage: from.stage, ending: from.ending, timers: from.timers, touching: from.touching, inside: from.inside, screens: from.screens })
+  Object.assign(to, { time: from.time, tick: from.tick, dt: from.dt, dice: from.dice, stage: from.stage, ending: from.ending, timers: from.timers, touching: from.touching, inside: from.inside, screens: from.screens, camera: from.camera ?? to.camera, going: from.going ?? null, cutscene: from.cutscene ?? null, talk: from.talk ?? null })
   keepState(from.shared, to.shared)
   to.player = { ...to.player, ...from.player, items: from.player.items.filter(i => to.things.some(t => t.name === i)) }
   host.stand(to.player.at)
