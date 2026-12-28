@@ -16,6 +16,8 @@
 | `pkg/script/wasm3` | [wasm3](https://github.com/wasm3/wasm3) 0.9.1-beta.1 by Steven Massey, Volodymyr Shymanskyy and others | MIT |
 | `script/fonts` | parts of [Inter](https://github.com/rsms/inter) by the Inter Project Authors, [Source Serif 4](https://github.com/adobe-fonts/source-serif) by Adobe, and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) by the JetBrains Mono Project Authors | OFL 1.1 |
 
+`pkg/script/quickjs/quickjs.c` has a change that is marked there: the count of work goes down for the length of loops and for new objects too.
+
 `pkg/script/wasm3` holds the folder `source` of the archive of the tag `v0.9.1-beta.1` (sha256 `378f0c815f9cbacb372661804366ae4c90e819e2c2b23f6aa609d3d05ae5d8af`) with these changes:
 
 - `m3_exec_defs.h`, `m3_exec.h`: numbers of 32 bits and of 64 bits have a register each.

@@ -40,7 +40,7 @@ pub enum Event {
 pub struct Script { priv at: u64 }
 
 /// How often a call may be looked at before it counts as endless. Each time is some ten thousand steps of a script.
-pub const PATIENT: i64 = 3000
+pub const PATIENT: i64 = 10000
 
 pub fn Script.new() -> Script needs { Js } { Script { at: Js.new() } }
 
@@ -147,4 +147,4 @@ priv fn counted() -> str needs { Js } {
     in_words(s.call("go", "1000000", PATIENT))
 }
 
-test "the work of scripts is counted the same each time" { provide { Js } { assert counted() == counted() && counted() == "done 3010000" } }
+test "the work of scripts is counted the same each time" { provide { Js } { assert counted() == counted() && counted() == "done 4010000" } }

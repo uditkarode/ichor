@@ -33,11 +33,11 @@ pub fn Kernels.new(move wasm: Vec<u8>) -> Result<Kernels, str> needs { Js } {
 pub fn Kernels.drop(k: Kernels) needs { Js } { Js.kernels_drop(k.at) }
 
 /// Runs a kernel, by a name such as `moths.step`.
-pub fn Kernels.call(mut k: Kernels, name: str, input: [u8], budget: f64) -> Ran needs { Js } {
+pub fn Kernels.call(k: Kernels, name: str, input: [u8], budget: f64) -> Ran needs { Js } {
     let ended = Js.kernels_call(k.at, std.bytes.of_str(name), input, budget)
     let steps = Js.kernels_spent(k.at)
     if ended == 0 { return .Done { bytes: k.bytes(MADE), steps } }
-    let file = k.text(FILE)
+    let file = k.text(FILE).replace("\\", "/")
     let line = Js.kernels_line(k.at)
     if !file.starts_with(OWN) {
         // The mistake came up in a library. The line that called it says more.
@@ -172,7 +172,8 @@ priv fn lines_of_unit(b: [u8], mut r: Reader, end: u64, place: u64) -> Option<(s
         let folder = r.number(b)
         let _ = r.number(b)
         let _ = r.number(b)
-        files.push(if folder == 0 || folder >= folders.len() { name } else { "${folders[folder]}/$name" })
+        // A compiler on Windows writes the paths of Windows.
+        files.push((if folder == 0 || folder >= folders.len() { name } else { "${folders[folder]}/$name" }).replace("\\", "/"))
     }
     r.at = begin
     let at: u64 = 0

@@ -35,8 +35,8 @@ typedef struct {
     // How often the engine may look up before a call counts as endless.
     long patience, waited;
     int ran_out;
-    // How often it looked up at all.
-    double looked;
+    // How often it looked up at all, and how many questions there were.
+    double looked, questions;
 } Script;
 
 static void put(Text *t, const char *from, size_t length) {
@@ -100,6 +100,7 @@ static void need(double **list, size_t *room, size_t count) {
 static JSValue ask(JSContext *c, JSValueConst self, int count, JSValueConst *args) {
     Script *s = JS_GetContextOpaque(c);
     (void)self;
+    s->questions++;
     put_value(c, &s->name, count > 0 ? args[0] : JS_UNDEFINED);
     if (count > 1 && !JS_IsUndefined(args[1])) put_value(c, &s->asked, args[1]);
     else put(&s->asked, "", 0);
@@ -143,10 +144,13 @@ static JSValue breathe(JSContext *c, JSValueConst self, int count, JSValueConst 
     return JS_UNDEFINED;
 }
 
-// steps(): how much work the scripts did so far, in calls of functions and jumps between lines. It goes up by ten thousand at a time.
+// steps(): how much work the scripts did so far. A step is a call of a function, a jump in the code or an eighth of a new object,
+// and some hundred take a microsecond. The engine looks up after ten thousand of them, so it goes up by that.
+#define QUESTION_STEPS 80
 static JSValue steps(JSContext *c, JSValueConst self, int count, JSValueConst *args) {
     (void)self, (void)count, (void)args;
-    return JS_NewFloat64(c, ((Script *)JS_GetContextOpaque(c))->looked * 10000);
+    Script *s = JS_GetContextOpaque(c);
+    return JS_NewFloat64(c, s->looked * 10000 + s->questions * QUESTION_STEPS);
 }
 
 static int fail(Script *s) {
