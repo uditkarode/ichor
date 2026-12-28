@@ -269,7 +269,7 @@ declare module "ichor" {
     slide?: Vec3
     /** How long the way there takes. 0 by default. */
     seconds?: number
-    /** Whether it is there at all. true by default. */
+    /** Whether it is there at all. true by default. What does not show at the start takes no room, so others can be put where it is. */
     shown?: boolean
     /** Another model for it, from assets/ or the library, such as a broken one. Its name has to be written in this file. */
     model?: ModelName
