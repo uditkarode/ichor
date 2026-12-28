@@ -56,6 +56,14 @@ paint = lambda color, coat=0.12: {"color": color, "rough": 0.5, "coat": coat}
 wall = lambda color: {"color": color, "rough": 0.92, "maps": {"color": "washed", "normal": "washed_normal"}, "project": standing(8.0)}
 stone = lambda color: {"color": color, "rough": 0.9, "maps": {"color": "ashlar", "normal": "ashlar_normal"}, "project": standing(8.0)}
 
+# Candelas per square meter of white paper with a lamp behind it.
+POSTER = 4
+# The colors of leaves and of the flowers in the tubs.
+LEAVES = {
+    "leaf_gold": (0.30, 0.19, 0.030), "leaf_green": (0.105, 0.135, 0.022), "leaf_brown": (0.17, 0.080, 0.022), "leaf_box": (0.035, 0.075, 0.018),
+    "flower_red": (0.55, 0.030, 0.040), "flower_white": (0.78, 0.76, 0.70), "flower_violet": (0.28, 0.08, 0.36),
+}
+
 MATERIALS = {
     # Fronts of houses.
     "ashlar_warm": stone((1.0, 1.0, 1.0)),
@@ -112,17 +120,12 @@ MATERIALS = {
     "bollard_ring": {"color": (0.70, 0.70, 0.68), "rough": 0.4},
     "bin_sack": {"color": (0.30, 0.42, 0.34), "rough": 0.35, "thin": 0.5},
     "bark_of_plane": {"rough": 0.9, "maps": {"color": "plane_bark"}, "size": 1.2},
-    "crown_gold": {"color": (0.30, 0.19, 0.030), "rough": 0.6, "thin": 0.5},
-    "crown_green": {"color": (0.105, 0.135, 0.022), "rough": 0.6, "thin": 0.5},
-    "crown_brown": {"color": (0.17, 0.080, 0.022), "rough": 0.6, "thin": 0.5},
-    "box_tree": {"color": (0.035, 0.075, 0.018), "rough": 0.6, "thin": 0.4},
-    "bloom_red": {"color": (0.55, 0.030, 0.040), "rough": 0.6, "thin": 0.4},
-    "bloom_white": {"color": (0.78, 0.76, 0.70), "rough": 0.6, "thin": 0.4},
-    "bloom_violet": {"color": (0.28, 0.08, 0.36), "rough": 0.6, "thin": 0.4},
+    # The wind moves what is cut out and has "leaf" or "flower" in its name, and the engine lets light through it.
+    **{name: {"rough": 0.6, "cut": True, "maps": {"color": name}} for name in LEAVES},
     "planter": {"color": (0.36, 0.35, 0.33), "rough": 0.8},
-    **{f"show_{k}": {"rough": 0.35, "coat": 0.05, "maps": {"color": f"show_{k}", "glow": f"show_{k}"}, "glow": glow((1.0, 0.97, 0.90), 45), "shines": "night"} for k in range(3)},
-    "advert": {"rough": 0.3, "coat": 0.03, "maps": {"color": "advert", "glow": "advert"}, "glow": glow((1.0, 1.0, 1.0), 80), "shines": "night"},
-    "magazines": {"rough": 0.4, "maps": {"color": "magazines", "glow": "magazines"}, "glow": glow((1.0, 0.95, 0.86), 24), "shines": "night"},
+    **{f"show_{k}": {"rough": 0.35, "coat": 0.05, "maps": {"color": f"show_{k}", "glow": f"show_{k}_lit"}, "glow": glow((1.0, 0.97, 0.90), POSTER), "shines": "night"} for k in range(3)},
+    "advert": {"rough": 0.3, "coat": 0.03, "maps": {"color": "advert", "glow": "advert_lit"}, "glow": glow((1.0, 1.0, 1.0), POSTER), "shines": "night"},
+    "magazines": {"rough": 0.4, "maps": {"color": "magazines", "glow": "magazines_lit"}, "glow": glow((1.0, 0.95, 0.86), 16), "shines": "night"},
     "signal_off": {"color": (0.03, 0.02, 0.01), "rough": 0.2},
     "signal_go": {"color": (0.02, 0.10, 0.05), "rough": 0.2, "glow": glow((0.25, 1.5, 0.8), 3000), "shines": "dims"},
     "no_parking": {"rough": 0.4, "maps": {"color": "no_parking"}},
@@ -445,6 +448,25 @@ def shop_signs(save):
     save("blue_sign", im, "bc7", True)
 
 
+def save_lit(save, name, image):
+    """Saves a picture with a lamp behind it twice: as the color of the paper and as its light. The engine takes one picture
+    for both as a curtain, whose light is up to three times as strong in some places as in others."""
+    save(name, image, "bc7", True)
+    save(f"{name}_lit", image, "bc7", True)
+
+
+def leaves(save):
+    """One leaf with its veins for each color, from its stem at the top to its tip."""
+    n = 128
+    y, x = np.mgrid[0:n, 0:n].astype(np.float32) / n
+    aside = np.abs(x - 0.5)
+    veins = np.exp(-((aside / 0.014) ** 2)) + 0.6 * np.exp(-((np.abs((y - 1.1 * aside) * 7 % 1 - 0.5) / 0.07) ** 2))
+    for k, (name, color) in enumerate(LEAVES.items()):
+        spots = waves(np.random.default_rng(120 + k), (n, n), 5, 4)
+        shade = 0.92 + 0.12 * spots + 0.22 * veins
+        save(name, picture(np.array(color) * shade[..., None]), "bc7", True)
+
+
 def shows(save):
     """Posters of plays that nobody will see, for the round column, and one for a scent."""
     w, h = 768, 1280
@@ -466,7 +488,7 @@ def shows(save):
     d.text((w / 2, 880), "La Nuit", font=font(190, "Didot.ttc"), fill=(244, 234, 208), anchor="mm")
     d.text((w / 2, 1050), "des merles", font=font(150, "Didot.ttc"), fill=(244, 234, 208), anchor="mm")
     d.text((w / 2, 1200), "à partir du 4 novembre", font=font(50, "GillSans.ttc"), fill=(236, 200, 120), anchor="mm")
-    save("show_0", im, "bc7", True)
+    save_lit(save, "show_0", im)
     im, d = drawn((w, h), (226, 206, 160))
     for k in range(18):
         a0 = k * 20
@@ -479,7 +501,7 @@ def shows(save):
     d.text((w / 2, 930), "CIRQUE", font=font(170, "Rockwell.ttc"), fill=(238, 214, 150), anchor="mm")
     d.text((w / 2, 1080), "PIVOINE", font=font(150, "Rockwell.ttc"), fill=(214, 52, 38), anchor="mm")
     d.text((w / 2, 1205), "Porte des Lilas, tous les soirs", font=font(46, "GillSans.ttc"), fill=(238, 224, 196), anchor="mm")
-    save("show_1", im, "bc7", True)
+    save_lit(save, "show_1", im)
     color = np.zeros((h, w, 3)) + np.array([0.62, 0.58, 0.48])
     for k in range(60):
         cx, cy, s = rng.uniform(0, w), rng.uniform(120, 860), rng.uniform(40, 150)
@@ -491,7 +513,7 @@ def shows(save):
     d.text((40, 980), "Lumières d'automne", font=font(78, "Baskerville.ttc"), fill=(36, 34, 32), anchor="lm")
     d.text((40, 1075), "Dessins et aquarelles", font=font(52, "GillSans.ttc"), fill=(80, 74, 68), anchor="lm")
     d.text((40, 1190), "Musée du Vieux Pont", font=font(52, "GillSans.ttc"), fill=(176, 60, 30), anchor="lm")
-    save("show_2", im, "bc7", True)
+    save_lit(save, "show_2", im)
     # The scent.
     fall = np.exp(-(((x - 384) / 330) ** 2 + ((y - 560) / 480) ** 2))[..., None]
     im = picture(np.array([0.09, 0.02, 0.035]) + np.array([0.62, 0.24, 0.12]) * fall)
@@ -502,7 +524,7 @@ def shows(save):
     d.text((384, 680), "sorbier", font=font(58, "Didot.ttc"), fill=(50, 30, 30), anchor="mm")
     d.text((384, 170), "SORBIER", font=font(140, "Didot.ttc"), fill=(250, 236, 220), anchor="mm")
     d.text((384, 1080), "l'hiver sera doux", font=font(70, "SnellRoundhand.ttc"), fill=(250, 226, 200), anchor="mm")
-    save("advert", im, "bc7", True)
+    save_lit(save, "advert", im)
 
 
 def magazines(save):
@@ -522,7 +544,7 @@ def magazines(save):
             d.text((x + 42, y + 15), names[rng.integers(len(names))], font=font(19, "Arial Bold.ttf"), fill=(250, 250, 246) if sum(back) < 420 else (20, 20, 24), anchor="mm")
             for k in range(2):
                 d.line([(x + 8, y + 120 + 8 * k), (x + rng.integers(40, 78), y + 120 + 8 * k)], fill=(240, 240, 236), width=3)
-    save("magazines", im, "bc7", True)
+    save_lit(save, "magazines", im)
 
 
 # --- Cloth, the ground and trees
@@ -611,4 +633,4 @@ def plane_bark(save):
     save("plane_bark", picture(color * (1 + 0.10 * waves(rng, (n, n), 90, 3))[..., None]), "bc7", True)
 
 
-ALL = (ashlar, washed, louvre, rollers, show_windows, shop_signs, shows, magazines, weave, setts, road_paint, iron_covers, plane_bark)
+ALL = (ashlar, washed, louvre, rollers, show_windows, shop_signs, shows, magazines, weave, setts, road_paint, iron_covers, plane_bark, leaves)
