@@ -208,7 +208,9 @@ fn Session.look_out(mut s: Session, seconds: f32) {
         at: p.at, heading: s.player.heading, aloft: !p.on_ground, low: s.plays.len() > 0 && s.player.tall < SNEAKS
         speed: p.velocity.dot(way_of(s.player.heading)), side: p.velocity.dot(way_of(s.player.heading + std.f32.PI * 0.5))
         act: if s.plays.len() > 0 { s.plays[0].act } else { .None }, load: if s.plays.len() > 0 { s.plays[0].load } else { .None }, aim: if s.plays.len() > 0 { s.aim_of(1) } else { .None }
+        stance: if s.plays.len() > 0 { s.plays[0].stance } else { .None }
     }
+    if now.stance is .Some(x) { if x.aims { now.looks = .Some(eyes.add(f.scale(20.0))) } }
     s.people.lead(now, eyes.add(f.scale(3.0)), s.eyes_on is .None && (!s.player.behind || s.r.camera.eye.distance(eyes) < TOO_NEAR))
 }
 

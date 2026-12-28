@@ -223,7 +223,7 @@ function newThing(w: World, kind: string, def: KindDef, slot: number, name: stri
 }
 function newPerson(w: World, kind: string, slot: number, name: string, at: V3, heading: number, where: SpawnDef): PersonState {
   const p: PersonState = {
-    name, kind, state: { ...cloned(w.files.characters.get(kind)!.state ?? {}), ...cloned(where.state ?? {}) }, at: [...at], heading, speed: 0, side: 0, spin: 0, sneaks: false, posture: "stands", seat: null, act: null, items: [], task: resting(w.s.time),
+    name, kind, state: { ...cloned(w.files.characters.get(kind)!.state ?? {}), ...cloned(where.state ?? {}) }, at: [...at], heading, speed: 0, side: 0, spin: 0, sneaks: false, posture: "stands", seat: null, act: null, stance: null, items: [], task: resting(w.s.time),
     route: { spots: [...where.patrol ?? []], wait: where.wait ?? 2 }, notice: 0, sees: {}, saying: null, looks: null, stride: 0, slot, spawned: true, until: where.seconds === undefined ? null : w.s.time + where.seconds, aim: null, pushed: [0, 0, 0],
   }
   if (p.route.spots.length) p.task = { ...resting(w.s.time), name: "patrol", step: 0 }

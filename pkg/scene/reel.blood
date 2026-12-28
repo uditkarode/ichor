@@ -1,0 +1,43 @@
+/// Models whose parts move, as the wheel of a windmill does in the clips of its glTF file.
+namespace ichor.scene
+
+/// Moments a second that are kept of each part.
+priv const REEL_RATE: f32 = 30.0
+/// Clips that are longer are cut off there.
+priv const LONGEST: f32 = 60.0
+
+/// Where each piece of a model is at each moment of its clips, on the model as it stands.
+pub struct Reel { pub seconds: f32, places: Vec<Vec<math.Transform>> }
+
+/// Where a piece is after some seconds. The clips begin again when they are over, and go backwards for less than 0.
+pub fn Reel.at(r: Reel, piece: u64, seconds: f32) -> math.Transform {
+    let last = r.places.len() - 1
+    let t = (seconds / r.seconds - std.f32.floor(seconds / r.seconds)) * last.to_f32()
+    let k = std.num.min(t.to_u64(), last - 1)
+    let (a, b, much) = (r.places[k][piece], r.places[k + 1][piece], t - k.to_f32())
+    math.Transform.from_cols(a.x_axis.lerp(b.x_axis, much), a.y_axis.lerp(b.y_axis, much), a.z_axis.lerp(b.z_axis, much), a.translation.lerp(b.translation, much))
+}
+
+/// The same moments of a model that is put into another place or size. `still` are pieces after the moving ones that stay where they are.
+fn Reel.put(move r: Reel, by: math.Transform, still: [math.Transform]) -> Reel {
+    let places = [[by.mul(p) for p in moment] for moment in r.places]
+    for m in mut places { for p in still { m.push(p) } }
+    Reel { seconds: r.seconds, places }
+}
+
+/// Where the meshes of a file are at each moment of all of its clips together, in the order in which `Scene.add_gltf` adds them, or
+/// nothing when no mesh moves.
+fn reel_of(path: str) -> Option<Reel> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    if !has_clips(path)? { return .None }
+    // A clip without length moves nothing.
+    let clips = (try load_clips(path)).ok() ?? []
+    if clips.len() == 0 { return .None }
+    let seconds: f32 = 0.0
+    for c in clips { seconds = std.f32.max(seconds, std.f32.min(c.seconds, LONGEST)) }
+    let nodes = nodes_of(path)?
+    let places: Vec<Vec<math.Transform>> = []
+    let count = std.f32.ceil(seconds * REEL_RATE).to_u64() + 1
+    for n in 0..count { places.push(nodes.meshes_at(clips, n.to_f32() / (count - 1).to_f32() * seconds)) }
+    if places[0].len() == 0 || !places.any(|m| m != places[0]) { return .None }
+    .Some(Reel { seconds, places })
+}

@@ -34,6 +34,15 @@
 
 `tools/nature.py` downloads these scans from [Poly Haven](https://polyhaven.com), all under CC0, and makes the pictures of the ground of a `land` and of bark out of them: [leafy_grass](https://polyhaven.com/a/leafy_grass), [dirt_floor](https://polyhaven.com/a/dirt_floor), [rock_face](https://polyhaven.com/a/rock_face), [coast_sand_01](https://polyhaven.com/a/coast_sand_01), [snow_02](https://polyhaven.com/a/snow_02), [gravel_ground_01](https://polyhaven.com/a/gravel_ground_01), [forrest_ground_01](https://polyhaven.com/a/forrest_ground_01), [ganges_river_pebbles](https://polyhaven.com/a/ganges_river_pebbles), [bark_willow](https://polyhaven.com/a/bark_willow) and [pine_bark](https://polyhaven.com/a/pine_bark). The plants and rocks themselves are grown by `pkg/scene/plants.blood`.
 
+## Movements
+
+`tools/moves.py` makes the clips `stance_*` and `act_*` in `assets/people/clips` out of motions of others. It puts them onto the skeleton of the people, cuts them, and turns some of them.
+
+| What | From | License |
+| --- | --- | --- |
+| `stance_block`, `stance_crawl`, `act_kick` | The [Open Motion Project](https://accad.osu.edu/research/motion-lab/mocap-system-and-data) by ACCAD, The Ohio State University | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| all others | [Mesh2Motion](https://github.com/Mesh2Motion/mesh2motion-app) | CC0 |
+
 ## Things in the street
 
 `tools/props.py` downloads these models, takes away triangles, makes their pictures smaller and compresses them. It repaints the cars, puts `car_dark` on the wheels of `car_red`, gives `car_dark` and `van_white` other number plates, leaves out parts of some scenes, and makes other props out of parts of some models: a slice of bread in a basket, a piece of a pizza on a plate.
@@ -86,6 +95,11 @@ The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come 
 | `crate_low` | [Plastic crate 03](https://polyhaven.com/a/plastic_crate_03) by Pacific Penguin | CC0 |
 | `box` | [Cardboard box 01](https://polyhaven.com/a/cardboard_box_01) by Rahul Chaudhary | CC0 |
 | `box_open` | [Cardboard Box](https://sketchfab.com/3d-models/c4e96709c1c9469bace0dceec55ae608) by ArtDmitriyK | CC BY 4.0 |
+| `assets/animals/wolf` | [Animated Wolf Scene](https://sketchfab.com/3d-models/5d55506494e5460eaadf04370e07cd5c) by roo3d, with other clips and gaits | CC BY 4.0 |
+| `assets/animals/dog` | [Dog rigged](https://sketchfab.com/3d-models/c421cc55801544d1b40d30478fb9d88f) by Nyilonelycompany, with other clips and gaits | CC BY 4.0 |
+| `assets/animals/cat` | [cat Walk](https://sketchfab.com/3d-models/fc6e597a81ce4dc291dcca6a9e6888ba) by erinaekasyaharani, with other clips and gaits | CC BY 4.0 |
+| `assets/animals/cow` | [Cow+motions](https://sketchfab.com/3d-models/cfacf56db7934b6cb7382fd1c3e428f1) by Kapi777, with other clips and gaits | CC BY 4.0 |
+| `assets/animals/chicken` | [Chicken- Free](https://sketchfab.com/3d-models/f0acb761248b489689ef87c726d43959) by animated3d.us, with other clips and gaits | CC BY 4.0 |
 | `bin_bag` | [Trashbag](https://polyhaven.com/a/trashbag) by Benny Weimer | CC0 |
 | the letters on `menu`, `receipt`, `bill`, `mustard_pot`, `sign_post` and the posters | the fonts [Anton](https://fonts.google.com/specimen/Anton), [EB Garamond](https://fonts.google.com/specimen/EB+Garamond) and [Share Tech Mono](https://fonts.google.com/specimen/Share+Tech+Mono) | OFL 1.1 |
 

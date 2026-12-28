@@ -3,11 +3,13 @@ import { Refusal } from "./refusal.js"
 import type { PoseEffect } from "./effects.js"
 import type { LandFacts } from "./land.js"
 import type { V3 } from "./host.js"
+import type { AnimalBody } from "./animals.js"
+import type { ClipFacts } from "./stances.js"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type Data = string | number | boolean | null | Data[] | { [key: string]: Data }
 export type Rule = (event: any) => void
-export interface Pose { turn?: number; tilt?: number; slide?: V3; seconds?: number; shown?: boolean; model?: string; lit?: boolean; effect?: string | PoseEffect | null }
+export interface Pose { turn?: number; tilt?: number; slide?: V3; seconds?: number; shown?: boolean; model?: string; lit?: boolean; effect?: string | PoseEffect | null; play?: number }
 
 export interface KindDef {
   model: string | { box: V3; color?: string }
@@ -91,6 +93,10 @@ export interface Files {
   materials: Map<string, MaterialDef>
   screens: Map<string, ScreenDef>
   tests: Map<string, TestDef>
+  /** The movements in assets/clips. */
+  clips: Map<string, ClipFacts>
+  /** The figures that are animals. */
+  animals?: Record<string, AnimalBody>
   /** By the short names of their languages. */
   texts: Map<string, TextsDef>
 }
@@ -107,7 +113,7 @@ const FOLDERS: Record<string, { is: readonly Made["of"][]; example: string }> = 
 
 /** Sorts the default exports of all files. `made` has them by path, without the ending. */
 export function sorted(made: Record<string, unknown>): { files: Files; problems: Refusal[] } {
-  const files: Files = { game: { title: "", first: "" }, kinds: new Map(), plain: new Set(), characters: new Map(), places: new Map(), models: new Map(), materials: new Map(), screens: new Map(), tests: new Map(), texts: new Map() }
+  const files: Files = { game: { title: "", first: "" }, kinds: new Map(), plain: new Set(), characters: new Map(), places: new Map(), models: new Map(), materials: new Map(), screens: new Map(), tests: new Map(), clips: new Map(), texts: new Map() }
   const problems: Refusal[] = []
   for (const [path, value] of Object.entries(made)) {
     const [folder, name] = path.includes("/") ? [path.slice(0, path.indexOf("/")), path.slice(path.lastIndexOf("/") + 1)] : ["", path]

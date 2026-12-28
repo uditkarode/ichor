@@ -21,7 +21,11 @@ declare module "ichor" {
   /** Materials of the game, from assets/. */
   export interface Materials {}
   /** Figures that a character can have: those of the library, and those that `ichor add character from=FILE game=FOLDER` made out of a model for this game. */
+  /** Clips of the animals that the game can use, which the engine fills in. */
+  export interface AnimalClips {}
   export interface Figures {}
+  /** Movements that `ichor add clip from=FILE game=FOLDER` made for this game, for `act` and `stance`. */
+  export interface Clips {}
   export interface Places {}
   export interface Bases {}
   export interface Sounds {}
@@ -44,6 +48,8 @@ declare module "ichor" {
   export type ModelName = keyof Models & string
   /** Someone's looks. `ichor help figures` lists them. */
   export type FigureName = keyof Figures & string
+  /** A movement of the game's own, made with `ichor add clip`. */
+  export type ClipName = keyof Clips & string
   /** The name of a file in places/. */
   export type PlaceName = keyof Places & string
   export type BaseName = keyof Bases & string
@@ -213,6 +219,9 @@ declare module "ichor" {
     model?: ModelName
     /** Whether what glows on its model gives light. true by default. `ichor help light` has a lamp with a switch. */
     lit?: boolean
+    /** How fast the clips in the glTF file of its model run: 1 as they were made, 0 to stand still, and less than 0 backwards. All parts
+     * with a clip of their own move, over and over, such as the sails of a windmill: `play: self.wind`. What is solid stays as it is without them. */
+    play?: number
     /** An effect that goes on for as long as the pose has it, on top of the thing and as wide as that: `effect: self.burns ? "fire" : null`. `ichor help effects` lists them all. */
     effect?: EffectName | PoseEffect | null
   }
@@ -346,13 +355,14 @@ declare module "ichor" {
   export function character<const S extends Record<string, Data> = {}>(def: CharacterDef<S, State<NoInfer<S>>>): CharacterKind<State<S>>
   export interface CharacterKind<S> { readonly character: S }
   export interface CharacterDef<S, T> {
-    /** Of the library, or made for this game out of a model from anywhere: ichor add character from=thief.glb game=games/heist */
+    /** Of the library, or made for this game out of a model from anywhere: ichor add character from=thief.glb game=games/heist
+     * With the figure of an animal, such as "dog", the character walks on four legs, carries things in its mouth and does an AnimalAct. ichor help animals */
     figure: FigureName
     label?: string | ((e: Event) => string)
     state?: S
     /** How many of them can be there at a time that rules spawned: 8 by default. */
     most?: number
-    /** Meters a second: 1.3, 3.6 and 0.9 by default. */
+    /** Meters a second: 1.3, 3.6 and 0.9 by default, and for an animal what its body is made for. */
     walk?: number
     run?: number
     sneak?: number
@@ -392,6 +402,20 @@ declare module "ichor" {
   export type Gesture =
     | "wave" | "point" | "nod" | "shake_head" | "shrug" | "clap" | "cheer" | "laugh" | "think" | "yawn" | "cough" | "stretch"
     | "hands_up" | "startle" | "drink" | "dance" | "phone"
+    /** To fight. The blow lands about 0.4 s after a punch or a kick begins, 0.55 s after a swing with both hands, as of a bat, and 0.5 s
+     * after a slash with one hand, as of a sword. `hit` is what someone does who was struck. */
+    | "punch" | "kick" | "swing" | "slash" | "hit"
+    /** They fit the stances aim_pistol and aim_rifle, and go on from there. */
+    | "shoot_pistol" | "reload_pistol" | "shoot_rifle" | "reload_rifle"
+    /** Those of this game, made by `ichor add clip`. */
+    | ClipName
+  /** How someone carries their whole body. `ichor help stance` tells about each. */
+  export type Stance = "aim_pistol" | "aim_rifle" | "block" | "crouch" | "crawl" | "climb" | "swim" | "push" | "drive" | "ride" | ClipName
+  /** What a character with the figure of an animal does with `act`, and what its figure has clips for. Others hear `bark` and
+   * `howl`. `at` is what it eats, sniffs at or attacks, as in `self.act("sniff", { at: "bag" })`: it turns there, and is to be near. */
+  export type AnimalAct = "eat" | "drink" | "sniff" | "bark" | "howl" | "attack" | "shake" | "wag" | "sit" | "lie" | "sleep" | "die" | keyof AnimalClips
+  /** What `act` takes: gestures for a person, the others for an animal. */
+  export type Act = Gesture | AnimalAct
 
   /** The player or a character. */
   export interface Person extends Body {
@@ -416,7 +440,11 @@ declare module "ichor" {
     hint(text: string): void
     /** Makes a gesture, and `at` tells what it is about: `self.act("point", { at: who })`. For a character it is a task, and the
      * player goes on meanwhile. `seconds` is for those that can go on for longer, such as hands_up. */
-    act(gesture: Gesture, how?: { readonly at?: Body | Spot | ThingName | Vec3; readonly seconds?: number }): void
+    act(gesture: Act, how?: { readonly at?: Body | Spot | ThingName | Vec3; readonly seconds?: number }): void
+    /** Carries their body another way from now on, until `stance(null)`, whatever else they do: `self.stance("aim_rifle", { at: who })`,
+     * and then `self.act("shoot_rifle")`. Tasks go on in it: with "crawl", `goTo` crawls there. It only shows, and makes them as slow as
+     * that is. With `at` they look there and turn to it. */
+    stance(how: Stance | null, more?: { readonly at?: Body | Spot | ThingName | Vec3 }): void
     /** Pushes them, in meters a second. They keep on their feet: `fall` lets a character fall. */
     push(speed: Vec3): void
     /** What they aim at, up to `far` meters away, 100 by default: for the player what is in the middle of the picture, also beyond their reach. Null for the sky. */
@@ -454,8 +482,8 @@ declare module "ichor" {
     lookAt(what: Body | ThingName | Spot | Vec3): void
     /** Looks here and there, as someone who heard something. */
     lookAround(seconds: number): void
-    /** Goes to a chair and sits down on it. They stay there until a task needs them to stand. */
-    sit(on: Thing | ThingName): void
+    /** Goes to a chair and sits down on it. They stay there until a task needs them to stand. An animal sits down where it is: `self.sit()`. */
+    sit(on?: Thing | ThingName): void
     /** Gets up from a chair or from the ground. Tasks that need that do it by themselves. */
     stand(): void
     /** Falls and stays on the ground, away from `push` in meters a second, until another task lets them get up. */
@@ -937,7 +965,7 @@ declare module "ichor" {
   export interface ModelDef {
     /** Width, height and depth. Its front looks to -z, and it stands on y = 0. */
     size: Vec3
-    /** A glTF file in assets/. It is scaled to `size`. */
+    /** A glTF file in assets/. It is scaled to `size`. `play` in a pose runs its clips. */
     file?: string
     /** Degrees that the file is turned by, clockwise from above, so that its front looks to -z. */
     turn?: number

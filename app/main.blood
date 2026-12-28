@@ -40,6 +40,10 @@ const USAGE: str = """
     ichor add character from=FILE_OR_FOLDER_OR_ZIP game=FOLDER [name=NAME] [height=METERS] [moves=man|woman]
         Makes a figure for a game out of a model of a person: glTF, GLB, VRM, FBX, OBJ or USD, with or without bones. All
         clips of the library then fit it. The answer tells what was guessed, and has a picture of the figure in poses.
+    ichor add clip from=FILE game=FOLDER [name=NAME] [clip=CLIP] [begin=SECONDS] [end=SECONDS] [loop=yes|no]
+        Makes a movement for all figures of a game out of the animation of any person in an FBX, glTF, GLB, VRM or BVH file.
+        The game plays it with self.act("NAME") or self.stance("NAME"). The answer tells how long it is, when feet are on the
+        ground and whether it can go on without a jump, and has a picture of it in steps.
     ichor do [name=main] COMMAND ...
         Sends a command to either and prints the answer, one line of JSON. Begin with: ichor do help
     ichor mcp [name=main] [folder=.] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf]

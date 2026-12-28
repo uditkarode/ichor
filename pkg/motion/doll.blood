@@ -33,6 +33,9 @@ priv struct Limb {
 /// How to make a doll of the people with one skeleton.
 pub struct DollPlan { limbs: Vec<Limb> }
 
+/// The plan of those who do not fall as a doll, such as animals.
+pub fn DollPlan.none() -> DollPlan { DollPlan { limbs: [] } }
+
 pub struct Doll { pub who: u64, ids: Vec<bbox3d.BodyId>, bones: Vec<u64> }
 
 /// Kilograms of a cubic meter of a person.

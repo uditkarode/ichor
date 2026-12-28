@@ -225,7 +225,7 @@ The agent uses these commands. Each one prints one line of JSON.
 | `ichor bots game=FOLDER` | Lets many computer players try the game, and tells where they got stuck |
 | `ichor run 'CODE' game=FOLDER` | Runs some code in the game and prints the result |
 | `ichor make "old leather armchair" game=FOLDER` | Finds a model or a material and adds it to the game. It looks in the game, in Ichor's own models, and on [Poly Haven](https://polyhaven.com) |
-| `ichor add character from=FILE game=FOLDER` | Adds a character from a model file, like FBX, VRM or glTF |
+| `ichor add character from=FILE game=FOLDER` | Adds a person or an animal from a model file, like FBX, VRM or glTF |
 | `ichor done "WHAT CHANGED" game=FOLDER` | Runs all tests and writes the change down |
 | `ichor play game=FOLDER` | Opens the game in a window |
 | `ichor serve game=FOLDER` | Runs the game without a window, so that the agent can control it with `ichor do` |

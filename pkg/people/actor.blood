@@ -28,6 +28,11 @@ namespace ichor.people
     pub load: Option<Load> = .None
     /// What they aim with.
     pub aim: Option<Aiming> = .None
+    /// The same for an animal, and whether it lies on the ground because it fell.
+    pub stunt: Option<Stunt> = .None
+    pub down: bool = false
+    /// How they carry their body, as someone who aims, crawls or swims.
+    pub stance: Option<Stance> = .None
 }
 
 pub struct Actor {
@@ -135,9 +140,13 @@ pub struct Actor {
     /// What is in their hands, and how much their arms are at it.
     load: Option<Load> = .None
     holding: f32 = 0.0
+    /// What goes on of their stance.
+    carriage: Carriage = Carriage {}
     /// The pose that arms leave when they break off a movement, and seconds since.
     arms: Vec<ichor.scene.Pose> = []
     arms_since: f32 = 1.0e6
+    /// What an animal has instead of all this.
+    wild: Wild = Wild {}
 }
 
 /// Seconds from one clip to the next.
@@ -283,6 +292,7 @@ fn Actor.origin(a: Actor) -> math.Vec3 { math.Vec3.new(a.now.at.x, a.base, a.now
 /// Where their feet came down in the last step of time.
 pub fn Actor.landings(a: Actor) -> Vec<math.Vec3> {
     let out: Vec<math.Vec3> = []
+    if a.wild.feet.len() > 0 { return [math.Vec3.new(a.now.at.x, a.base, a.now.at.z) for f in a.wild.feet if f.landed] }
     for f in a.feet { if f.landed { out.push(math.Vec3.new(f.at.x, a.base + f.floor.at, f.at.z)) } }
     out
 }
@@ -294,7 +304,12 @@ fn Actor.lift_feet(mut a: Actor) { for s in 0..2 { a.feet[s].reset() } }
 /// ground below a place.
 pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.Vec3 -> Option<f32>) -> Vec<ichor.scene.Pose> {
     let k = c.kinds[a.kind]
+    if k.creature is .Some(b) { return a.step_creature(k, b, eye, dt, ground) }
     let way = math.Vec3.new(a.now.at.x - a.was_at.x, 0.0, a.now.at.z - a.was_at.z).length()
+    let fresh = a.fresh || way > 1.0
+    let rises = if fresh { 0.0 } else { a.now.at.y - a.was_at.y }
+    let loose = a.carriage.loose > 0.5
+    if loose { a.now.aloft = false }
     if a.fresh || way > 1.0 {
         a.base = a.now.at.y
         a.drop = Spring {}
@@ -308,7 +323,10 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
     a.was_at = a.now.at
     if dt > 0.0 { a.spin += (wrapped(a.now.heading - a.was_heading) / dt - a.spin) * part(14.0, dt) }
     a.was_heading = a.now.heading
-    if a.now.aloft {
+    if loose {
+        a.base = a.now.at.y
+        a.falls = 0.0
+    } else if a.now.aloft {
         a.falls = if dt > 0.0 { std.f32.max((a.base - a.now.at.y) / dt, 0.0) } else { a.falls }
         a.base = a.now.at.y
     } else {
@@ -318,8 +336,10 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
     }
 
     a.choose(c, dt)
+    if a.now.stance is .Some(s) { if s.way == .Low { a.now.low = true } }
     let poses = a.stride(c, dt)
     let going = a.going
+    a.take_stance(c, mut poses, going, rises, fresh, dt)
     if a.has_cup() {
         if a.holds is .Some(clip) {
             let arm = c.moves[clip].clip.at(k.skeleton, k.tracks[clip], a.time)
@@ -327,6 +347,8 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
         }
     }
     a.overlay(c, mut poses, going, dt)
+    a.aim(k, mut poses, dt)
+    going *= 1.0 - a.carriage.loose
     a.breathe(k, mut poses, going, dt)
     let crouch = a.crouch()
     if crouch > 0.0 { bow(k, mut poses, BOW * crouch) }
@@ -338,7 +360,9 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
     a.lean_for(k, mut poses, shift, dt)
     a.square_up(k, mut poses, dt)
     let f = frames(k.skeleton, poses)
-    shift.y += a.stand(k, f, mut poses, shift, going, steps, dt, ground)
+    let own = if a.carriage.loose > 0.0 { [p for p in poses] } else { [] }
+    shift.y += a.stand(k, f, mut poses, shift, going, steps && a.carriage.loose < 0.5, dt, ground) * (1.0 - a.carriage.loose)
+    if a.carriage.loose > 0.0 { for leg in k.body.legs { for i in leg { poses[i] = poses[i].mix(own[i], a.carriage.loose) } } }
     poses[k.body.root].at = poses[k.body.root].at.add(shift)
     a.look(c, f, shift, mut poses, eye, dt)
     a.hold(c, mut poses, dt)
@@ -368,10 +392,11 @@ priv fn Actor.on_seat(a: Actor) -> f32 {
 priv fn Actor.keep_low(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, dt: f32) -> math.Vec3 {
     a.low.go(if a.now.low && a.seat is .None { 1.0 } else { 0.0 }, 7.0, dt)
     let to = std.f32.sqrt(a.now.speed * a.now.speed + a.now.side * a.now.side) * (if a.backs { -1.0 } else { 1.0 })
-    a.push.go(if a.seat is .Some(_) || a.now.aloft { 0.0 } else { std.f32.clamp((to - a.pace) * 0.16, -0.12, 0.16) + 0.02 * a.pace }, 7.0, dt)
+    a.push.go(if a.seat is .Some(_) || a.now.aloft || a.carriage.loose > 0.5 { 0.0 } else { std.f32.clamp((to - a.pace) * 0.16, -0.12, 0.16) + 0.02 * a.pace }, 7.0, dt)
     a.bend_in.go(std.f32.clamp(a.pace.abs() * a.spin * 0.05, -0.16, 0.16), 6.0, dt)
     let size = k.still.at[k.body.root].y
-    let angle = LOW_BOW * a.low.at + a.push.at
+    let low = a.low.at * (1.0 - a.crouches())
+    let angle = LOW_BOW * low + a.push.at
     lean(k, mut poses, math.Quat.from_rotation_x(angle).mul(math.Quat.from_rotation_z(-a.bend_in.at)))
     if a.hips.at.abs() > 0.0005 {
         let q = math.Quat.from_rotation_y(-a.hips.at)
@@ -381,7 +406,7 @@ priv fn Actor.keep_low(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, 
     // The chest is a little ahead of the feet in a turn.
     twist(k, mut poses, -std.f32.clamp(a.spin * 0.06, -0.2, 0.2))
     let turns = soft(a.spin.abs() / 1.5) * (1.0 - std.f32.min(a.pace.abs(), 1.0))
-    math.Vec3.new(0.0, -LOW, -LOW_BACK).scale(a.low.at * size).sub(math.Vec3.new(0.0, TURNS_LOW * turns, 0.0))
+    math.Vec3.new(0.0, -LOW, -LOW_BACK).scale(low * size).sub(math.Vec3.new(0.0, TURNS_LOW * turns, 0.0))
 }
 
 /// The clip, and steps as fast as the person moves.
@@ -394,6 +419,7 @@ priv fn Actor.stride(mut a: Actor, c: Cast, dt: f32) -> Vec<ichor.scene.Pose> {
         a.backs = way.abs() > BACKWARDS + (if a.backs { -0.3 } else { 0.0 })
         along = if a.backs { wrapped(way + std.f32.PI) } else { way }
     }
+    if a.carriage.loose > 0.5 { along = 0.0 }
     a.hips.go(std.f32.clamp(along, -HIPS, HIPS), 9.0, dt)
     a.slant.go(along - std.f32.clamp(along, -HIPS, HIPS), 9.0, dt)
     a.pace += ((if a.backs { -v } else { v }) - a.pace) * part(10.0, dt)

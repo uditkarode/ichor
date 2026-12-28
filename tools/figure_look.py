@@ -349,13 +349,18 @@ def levels_of(fitted, groups):
 
 def write(fitted, to, name):
     """Writes the figure into a folder of its own, and returns how many triangles it has at each distance and what it shows."""
-    std = fitted.std
-    to.mkdir(parents=True, exist_ok=True)
     tone = tone_of(fitted)
     pictured, plain = groups_of(fitted)
     for g in pictured:
         finish(fitted, g, tone)
     groups = pictured + plain_groups(fitted, plain, tone)
+    return save(fitted, groups, to, name), groups, tone
+
+
+def save(fitted, groups, to, name, clips=()):
+    """Writes the skin and the bones of a figure, and clips of its own. Returns how many triangles it has at each distance."""
+    std = fitted.std
+    to.mkdir(parents=True, exist_ok=True)
     levels = levels_of(fitted, groups)
 
     g = Gltf("tools/add_character.py")
@@ -421,6 +426,7 @@ def write(fitted, to, name):
     g.g["nodes"].append({"name": name, "mesh": 0, "skin": 0, "extensions": {"MSFT_lod": {"ids": [bones + d for d in range(1, len(DETAILS))]}}})
     g.g["nodes"] += [{"name": f"{name}_{d}", "mesh": d, "skin": 0} for d in range(1, len(DETAILS))]
     g.g["scenes"], g.g["scene"] = [{"nodes": [0, bones]}], 0
+    for clip in clips:
+        clip.put(g, fitted)
     g.save(to / f"{name}.gltf")
-    counts = [sum(g.g["accessors"][p["indices"]]["count"] // 3 for p in m["primitives"]) for m in g.g["meshes"]]
-    return counts, groups, tone
+    return [sum(g.g["accessors"][p["indices"]]["count"] // 3 for p in m["primitives"]) for m in g.g["meshes"]]

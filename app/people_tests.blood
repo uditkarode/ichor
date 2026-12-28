@@ -222,3 +222,60 @@ test "a case hangs beside the leg, and a cup and a bottle stay upright" {
         }
     }
 }
+
+/// Someone with clips of the library and of a game, in each of which one bone is turned up.
+priv fn with_clips() -> ichor.people.Cast {
+    let body = someone()
+    let clips: Vec<ichor.scene.Clip> = []
+    for (name, speed, bone, loops) in [("m_idle_neutral_01", 0.0f32, "", true), ("m_walk_neutral_01", 1.3, "", true), ("m_stance_aim_pistol", 0.0, "R UpperArm", true), ("m_salute", 0.0, "R UpperArm", false), ("m_wade", 0.5, "R Thigh", true)] {
+        let poses = [x for x in body.rest]
+        for i in 0..poses.len() { if body.names[i] == bone { poses[i].turn = math.Quat.from_rotation_x(-1.4) } }
+        clips.push(ichor.scene.Clip { name: name.clone(), seconds: 1.0, speed, loops, names: [n.clone() for n in body.names], poses })
+    }
+    let cast = ichor.people.Cast.new(move clips)
+    cast.add("Male_Someone", body)
+    cast
+}
+
+/// How high a bone is in a pose.
+priv fn height_of(cast: ichor.people.Cast, poses: [ichor.scene.Pose], bone: str) -> f32 {
+    let s = cast.kinds[0].skeleton
+    s.bones(poses)[s.names.index_of(bone) ?? 0].at.y
+}
+
+test "a stance has the arms of someone who walks, and goes when it is over" {
+    let cast = with_clips()
+    let .Some(aims) = cast.stance(0, "aim_pistol") else { std.test.fail_msg("there is no such stance"); return }
+    let a = ichor.people.Actor.new(cast, 0, 1)
+    let (hand, foot): (Vec<f32>, Vec<f32>) = ([], [])
+    for n in 0..240 {
+        let goes = n >= 60 && n < 180
+        a.now.speed = if goes { 1.3 } else { 0.0 }
+        if goes { a.now.at.z -= 1.3 / 60.0 }
+        a.now.stance = if n < 120 { .Some(aims) } else { .None }
+        let poses = a.step(cast, FAR_AWAY, TICK, { _ => .Some(0.0) })
+        hand.push(height_of(cast, poses, "R Hand"))
+        foot.push(height_of(cast, poses, "R Foot"))
+    }
+    assert hand[50] > hand[230] + 0.15 && hand[110] > hand[230] + 0.15
+    assert (hand[170] - hand[230]).abs() < 0.06
+}
+
+test "a clip of a game is done once over the pose, and a stance out of one goes on as far as they get" {
+    let cast = with_clips()
+    assert cast.done_by(0, "salute") == .Some(3) && cast.done_by(0, "bow") is .None && cast.stance(0, "bow") is .None
+    let a = ichor.people.Actor.new(cast, 0, 1)
+    let hand: Vec<f32> = []
+    for n in 0..120 {
+        a.now.act = if n >= 10 && n < 70 { .Some(ichor.people.Act { deed: .Play, since: (n - 10).to_f32() * TICK, seconds: 1.0, clip: 3 }) } else { .None }
+        hand.push(height_of(cast, a.step(cast, FAR_AWAY, TICK, { _ => .Some(0.0) }), "R Hand"))
+    }
+    assert hand[40] > hand[5] + 0.15 && (hand[115] - hand[5]).abs() < 0.03
+    let .Some(wades) = cast.stance(0, "wade") else { std.test.fail_msg("there is no such stance"); return }
+    assert wades.way == .Along && !wades.aims
+    // The feet are where the clip has them: one of them off the ground.
+    a.now.stance = .Some(wades)
+    let foot = 0.0f32
+    for _ in 0..60 { foot = height_of(cast, a.step(cast, FAR_AWAY, TICK, { _ => .Some(0.0) }), "R Foot") }
+    assert foot > 0.4
+}

@@ -1,0 +1,188 @@
+/// How people carry their whole body until they are told otherwise: they aim, crawl, climb, swim, push, drive or ride. Also what they do
+/// once by a clip of the library or of a game.
+namespace ichor.people
+
+/// `Arms` is above the waist, and the legs walk meanwhile. `Low` is a pose of someone who stays, who keeps low when they walk. `Along` goes
+/// on as far as they move over the ground, and `Up` as far as they move up or down. `Stays` goes on by itself.
+@derive(Copy, Eq, Show) pub enum Way { Arms, Low, Along, Up, Stays }
+
+/// `clip` is a number in `Cast.moves`, and `still` that of someone who does not move, when there is one.
+@derive(Copy) pub struct Stance { pub way: Way, pub clip: u64, pub still: Option<u64> = .None, pub aims: bool = false }
+
+priv const STANCES: [(str, Way); 10] = [
+    ("aim_pistol", .Arms), ("aim_rifle", .Arms), ("block", .Arms), ("crouch", .Low), ("crawl", .Along), ("climb", .Up), ("swim", .Along), ("push", .Along), ("drive", .Stays), ("ride", .Stays)
+]
+
+/// The stance of that name for someone of this kind: one of the library, or a clip of the game.
+pub fn Cast.stance(c: Cast, kind: u64, name: str) -> Option<Stance> {
+    for s in STANCES {
+        if s.0 != name { continue }
+        let .Some(clip) = c.find(kind, "stance_$name") else { return .None }
+        return .Some(Stance { way: s.1, clip, still: if name == "swim" { c.find(kind, "stance_float") } else { .None }, aims: name.starts_with("aim") })
+    }
+    let .Some(clip) = c.find(kind, name) else { return .None }
+    .Some(Stance { way: if c.moves[clip].clip.speed > 0.0 { .Along } else { .Stays }, clip })
+}
+
+/// The number of the clip that someone does once under that name: one of the library, or a clip of the game.
+pub fn Cast.done_by(c: Cast, kind: u64, name: str) -> Option<u64> {
+    if c.find(kind, "act_$name") is .Some(clip) { return .Some(clip) }
+    c.find(kind, name)
+}
+
+/// Whether their weight is not on their feet, so that these go where the clip has them. Whoever pushes something walks.
+priv fn Stance.is_loose(s: Stance, c: Cast) -> bool { match s.way { .Arms | .Low => false, .Along => !c.moves[s.clip].clip.name.ends_with("push"), _ => true } }
+
+/// How much of the pose is that of a clip in which they are down already.
+fn Actor.crouches(a: Actor) -> f32 {
+    let .Some(s) = a.carriage.last else { return 0.0 }
+    if s.way == .Low { soft(a.carriage.much) * (1.0 - a.going) } else { 0.0 }
+}
+
+/// Seconds that it takes to get into a stance and out of it.
+priv const GETS_IN: f32 = 0.35
+/// The part of the clip's own speed from which on they move as in the clip.
+priv const MOVES: f32 = 0.4
+/// Radians that a trunk turns aside and up or down for those who aim.
+priv const AIMS_ASIDE: f32 = 0.7
+priv const AIMS_UP: f32 = 0.9
+
+/// What a stance needs from one step to the next.
+@derive(Copy) pub struct Carriage {
+    /// The last stance, which stays while it fades away, and how much of it there is.
+    last: Option<Stance> = .None
+    much: f32 = 0.0
+    /// The part of the clip that is done, how much they move, and seconds in the clip of someone who stays.
+    phase: f32 = 0.0
+    moves: f32 = 0.0
+    time: f32 = 0.0
+    /// How much their weight is off their feet, and how much a clip has their arms.
+    loose: f32 = 0.0
+    arms: f32 = 0.0
+    yaw: Spring = Spring {}
+    pitch: Spring = Spring {}
+}
+
+/// Lays the pose `over` on another one. Above the waist it counts `much`, and `below` for the rest. The trunk looks where the clip has
+/// it, whatever the hips do.
+fn lay_over(k: Kind, mut poses: Vec<ichor.scene.Pose>, over: [ichor.scene.Pose], much: f32, below: f32) {
+    let to = frames(k.skeleton, over).turns[k.body.spine1]
+    let from_ = frames(k.skeleton, poses).turns[k.body.spine1]
+    for i in 0..poses.len() { poses[i] = poses[i].mix(over[i], if k.body.upper[i] { much } else { below }) }
+    if much == below { return }
+    let hips = frames(k.skeleton, poses).turns[k.skeleton.parents[k.body.spine1].to_u64()]
+    poses[k.body.spine1].turn = hips.conjugate().mul(from_.nlerp(to, much)).normalize_or_identity()
+}
+
+/// Goes on with the stance by `dt`, and lays it over the pose. `rises` is how many meters they went
+/// up since the last step, and `fresh` whether they were put somewhere, so that they are in the stance at once.
+fn Actor.take_stance(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, going: f32, rises: f32, fresh: bool, dt: f32) {
+    let s = a.now.stance
+    if s is .Some(x) {
+        if a.carriage.last is .Some(was) { if was.clip != x.clip && a.carriage.much > 0.0 { a.change_stance() } }
+        a.carriage.last = s
+    }
+    let to: f32 = if s is .Some(_) { 1.0 } else { 0.0 }
+    a.carriage.much = if fresh { to } else { a.carriage.much + std.f32.clamp(to - a.carriage.much, -dt / GETS_IN, dt / GETS_IN) }
+    let .Some(x) = a.carriage.last else { return }
+    let much = soft(a.carriage.much)
+    a.carriage.loose = if x.is_loose(c) { much } else { 0.0 }
+    if a.carriage.much <= 0.0 {
+        a.carriage = Carriage {}
+        return
+    }
+    let k = c.kinds[a.kind]
+    let clip = c.moves[x.clip].clip
+    let v = match x.way { .Up => if dt > 0.0 { rises / dt } else { 0.0 }, .Along => a.pace, _ => 0.0 }
+    let moves: f32 = if clip.speed > 0.0 { std.f32.min(v.abs() / (clip.speed * MOVES), 1.0) } else { 0.0 }
+    a.carriage.moves += (moves - a.carriage.moves) * part(6.0, dt)
+    a.carriage.time += dt
+    if clip.speed > 0.0 { a.carriage.phase += v * dt / (clip.speed * clip.seconds * k.skeleton.size()) } else { a.carriage.phase += dt / clip.seconds }
+    a.carriage.phase -= std.f32.floor(a.carriage.phase)
+    let over = c.pose(a.kind, x.clip, a.carriage.phase * clip.seconds)
+    if x.still is .Some(still) { ichor.scene.mix_poses(mut over, c.pose(a.kind, still, a.carriage.time), 1.0 - soft(a.carriage.moves)) }
+    match x.way {
+        .Arms => lay_over(k, mut poses, over, much, much * (1.0 - going))
+        .Low => ichor.scene.mix_poses(mut poses, over, much * (1.0 - going))
+        _ => ichor.scene.mix_poses(mut poses, over, much)
+    }
+}
+
+/// Lets the pose of now fade away, for someone who goes over to another stance.
+priv fn Actor.change_stance(mut a: Actor) {
+    a.leaving = [p for p in a.before]
+    a.left_since = 0.0
+    a.carriage.phase = 0.0
+    a.carriage.time = 0.0
+}
+
+/// Turns the trunk of those who aim to what they look at.
+fn Actor.aim(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, dt: f32) {
+    let aims = if a.carriage.last is .Some(x) { x.aims } else { false }
+    let (yaw, pitch) = (0.0f32, 0.0f32)
+    if aims { if a.now.looks is .Some(p) {
+        let way = a.turn().conjugate().mul_vec3(p.sub(a.eyes))
+        yaw = std.f32.clamp(std.f32.atan2(way.x, way.z), -AIMS_ASIDE, AIMS_ASIDE)
+        pitch = std.f32.clamp(std.f32.atan2(way.y, std.f32.sqrt(way.x * way.x + way.z * way.z)), -AIMS_UP, AIMS_UP)
+    } }
+    a.carriage.yaw.go(yaw, 14.0, dt)
+    a.carriage.pitch.go(pitch, 14.0, dt)
+    let much = soft(a.carriage.much)
+    if !aims || much <= 0.0 { return }
+    let f = frames(k.skeleton, poses)
+    let by = math.Quat.from_rotation_y(a.carriage.yaw.at * much).mul(math.Quat.from_rotation_x(-a.carriage.pitch.at * much))
+    let hips = f.turns[k.skeleton.parents[k.body.spine1].to_u64()]
+    poses[k.body.spine1].turn = hips.conjugate().mul(by).mul(f.turns[k.body.spine1]).normalize_or_identity()
+}
+
+/// How a clip that is done once is over: `t` seconds of it, and how much of it there is.
+fn Act.of_clip(x: Act, clip: ichor.scene.Clip) -> (f32, f32) {
+    let rate = clip.seconds / std.f32.max(x.seconds, 0.05)
+    let t = if rate > 0.6 && rate < 1.6 { x.since * rate } else { x.since }
+    let much = x.shown(std.f32.min(0.14, x.seconds * 0.15), std.f32.min(0.3, x.seconds * 0.3))
+    (if clip.loops { t } else { std.f32.min(t, clip.seconds * 0.9999) }, much)
+}
+
+pub fn Carriage.keep(mut s: Carriage, mut t: ichor.scene.Tape) {
+    stance_on(mut t, mut s.last)
+    t.real(mut s.much)
+    t.real(mut s.phase)
+    t.real(mut s.moves)
+    t.real(mut s.time)
+    t.real(mut s.loose)
+    t.real(mut s.arms)
+    s.yaw.keep(mut t)
+    s.pitch.keep(mut t)
+}
+
+priv const WAYS: [Way; 5] = [.Arms, .Low, .Along, .Up, .Stays]
+
+fn stance_on(mut t: ichor.scene.Tape, mut x: Option<Stance>) {
+    let has = x is .Some(_)
+    let s = x ?? Stance { way: .Stays, clip: 0 }
+    t.flag(mut has)
+    if !has {
+        x = .None
+        return
+    }
+    let n: u64 = 0
+    for i in 0..WAYS.len() { if WAYS[i] == s.way { n = i } }
+    t.choice(mut n, WAYS.len())
+    s.way = WAYS[n]
+    t.long(mut s.clip)
+    let rests = s.still is .Some(_)
+    let still = s.still ?? 0
+    t.flag(mut rests)
+    t.long(mut still)
+    s.still = if rests { .Some(still) } else { .None }
+    t.flag(mut s.aims)
+    x = .Some(s)
+}
+
+/// Leaves out clips that there are not, as after a file that was damaged.
+fn Actor.only_known(mut a: Actor, clips: u64) {
+    if a.now.act is .Some(x) { if x.clip >= clips { a.now.act = .None } }
+    if a.acted is .Some(x) { if x.clip >= clips { a.acted = .None } }
+    if a.now.stance is .Some(x) { if x.clip >= clips || (x.still ?? 0) >= clips { a.now.stance = .None } }
+    if a.carriage.last is .Some(x) { if x.clip >= clips || (x.still ?? 0) >= clips { a.carriage = Carriage {} } }
+}
