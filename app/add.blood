@@ -27,11 +27,12 @@ priv fn not_added(why: str, valid: [str], example: str) -> str {
 
 /// Checks what follows `ichor add` and returns the arguments of the tool, or why there are none.
 priv fn arguments_of(args: [str]) -> Result<Vec<str>, str> {
-    let what = if args.len() > 0 { args[0].clone() } else { "" }
+    let words = [a.clone() for a in args if !a.contains("=")]
+    let what = if words.len() > 0 { words[0].clone() } else { "" }
     if what != "character" { return .Err { error: not_added(if what == "" { "add needs to know what" } else { "there is no way to add \"$what\"" }, ["character"], ADD_EXAMPLE) } }
     let out: Vec<str> = []
-    for a in args[1..] {
-        if a.starts_with("engine=") { continue }
+    for a in args {
+        if a == what || a.starts_with("engine=") { continue }
         let before = out.len()
         // One argument each, so that a value that begins with a dash is still a value.
         for o in ADD_OPTIONS { if a.starts_with("${o.0}=") { out.push("${o.1}=${a[o.0.len() + 1..]}") } }
@@ -71,10 +72,11 @@ test "add says what it takes" {
     assert why(["character", "from=a.glb"]).contains("needs game=")
     assert why(["character", "from=a.glb", "size=2"]).contains("\\\"size=2\\\" is no option")
     assert why(["character", "from=a.glb", "game=g"]) == ""
+    assert why(["character", "thief.glb", "game=g"]).contains("\\\"thief.glb\\\" is no option")
     assert is_refusal(why(["dog"]))
 }
 
 test "values of add keep what is behind the first equals sign" {
-    let .Ok { value } = arguments_of(["character", "from=a=b.glb", "game=-g", "engine=x"]) else { std.test.fail_msg("refused"); return }
+    let .Ok { value } = arguments_of(["engine=x", "character", "from=a=b.glb", "game=-g"]) else { std.test.fail_msg("refused"); return }
     assert value == ["--from=a=b.glb", "--game=-g"]
 }

@@ -30,11 +30,12 @@ const WELCOME_GAME: str = """
 const WITH_GAME: [str; 14] = ["game", "press", "replay", "shot", "photo", "listen", "step", "wait", "look", "go", "walk", "set", "list", "state"]
 
 /// The commands about games as tools: the command, what it is for, what it takes and whether it needs that.
-const GAME_TOOLS: [(str, str, str, str, str); 5] = [
+const GAME_TOOLS: [(str, str, str, str, str); 6] = [
     ("brief", "brief", "The game on one screen: places, kinds, characters, tests, how the last try went, and what is done", "", "")
     ("help", "help", "What the language of games has for a word, with an example", "word", "such as kind, sound or patrol")
     ("try", "try", "Checks how all files are written, their types, whether everything fits where it goes, and plays the tests. Answers what is wrong, where, and what would be right", "", "")
     ("run_code", "run", "Runs a piece of TypeScript at the first moment of a place and answers what it returns. It can use world, player, bot and level", "code", "such as: return world.thing(\"door\").at")
+    ("add_character", "add", "Makes a figure for the game out of a model of a person, with or without bones, that all clips fit. Answers what was guessed, and where a picture of it in poses is", "from", "a file, folder or zip with glTF, GLB, VRM, FBX, OBJ or USD")
     ("done", "done", "Tries the whole game, and writes the sentence into its journal when nothing fails", "sentence", "what works now, in a sentence")
 ]
 
@@ -96,6 +97,11 @@ priv fn game_tools() -> Vec<mcp.Tool> fails { mcp.Error } {
         if t.3 != "" { c.plain = .Some(Arg { name: t.3.clone(), kind: .Text, what: t.4.clone(), needed: true }) }
         if t.0 == "try" || t.0 == "run_code" { c.args.push(Arg { name: "place", kind: .Text, what: "only this place" }) }
         if t.0 == "try" { c.args.push(Arg { name: "test", kind: .Text, what: "only tests with this in their name" }) }
+        if t.1 == "add" {
+            c.args.push(Arg { name: "name", kind: .Text, what: "what characters call it" })
+            c.args.push(Arg { name: "height", kind: .Number, what: "in meters" })
+            c.args.push(Arg { name: "moves", kind: .Text, what: "man or woman, whose clips it plays" })
+        }
         out.push(mcp.Tool.new(c.name.clone(), c.what.clone(), mcp.Schema.parse(schema_of(c))?))
     }
     out
@@ -110,8 +116,10 @@ priv fn Display.call_game(d: Display, name: str, arguments: str) -> mcp.Tool.Res
         for t in GAME_TOOLS {
             if t.0 != name { continue }
             command = t.1.clone()
-            for field in ["place", "test"] { if v.get_view(field) is .Some(x) { if x.as_str() is .Some(text) { args.push("$field=$text") } } }
-            if t.3 != "" { if v.get_view(t.3) is .Some(x) { args.push(x.as_str() ?? "") } }
+            for field in ["place", "test", "name", "moves"] { if v.get_view(field) is .Some(x) { if x.as_str() is .Some(text) { args.push("$field=$text") } } }
+            if v.get_view("height") is .Some(x) { if x.as_f64() is .Some(meters) { args.push("height=$meters") } }
+            if t.3 != "" { if v.get_view(t.3) is .Some(x) { args.push("${if command == "add" { "from=" } else { "" }}${x.as_str() ?? ""}") } }
+            if command == "add" { args.push("character") }
         }
         about_game(command, args)?
     } catch {
