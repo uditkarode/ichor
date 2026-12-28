@@ -15,6 +15,11 @@ struct Crossing {
     float3 tint;
 };
 
+// The light that comes out of deep water, from the sun and the sky above it.
+float3 water_light(FRAME, float3 p, float strong) {
+    return water_returns(strong) * (sun_at(F, p) * (max(F.sun_direction.y, 0.0f) * INV_PI) + sky_radiance(F, float3(0.0f, 1.0f, 0.0f)));
+}
+
 Crossing cross_glass(FRAME, Hit h, Surface s, float3 dir) {
     Crossing c;
     float facing = saturate(-dot(s.n, dir));

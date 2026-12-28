@@ -204,6 +204,14 @@ priv fn Grower.needles(mut g: Grower, a: math.Vec3, b: math.Vec3, long: f32, cou
     let side = way.cross(math.Vec3.Y).normalize_or_zero()
     let n = std.num.max(std.f32.round(count * g.fine).to_u64(), 2)
     let more = 1.0 / std.f32.sqrt(std.f32.min(g.fine, 1.0))
+    if !round {
+        // The needles along the middle of a twig, which hide each other, are one piece.
+        let w = std.f32.min(0.052 * std.f32.max(more * 0.7, 1.0), 0.15)
+        let first = g.leaves.points.len().to_u32()
+        let up = side.cross(way).normalize_or_zero()
+        for (at, s) in [(a, -0.6f32), (a, 0.6), (a.lerp(b, 0.6), 1.0), (a.lerp(b, 0.6), -1.0), (b.add(way.scale(0.05)), 0.0)] { g.leaves.points.push(Point { p: at.add(side.scale(s * w)), n: up.add(side.scale(s * 0.5)).normalize_or_zero(), t: way }) }
+        for c in [0u32, 1, 2, 0, 2, 3, 3, 2, 4] { g.leaves.corners.push(first + c) }
+    }
     for i in 0..n {
         let t = (i.to_f32() + g.dice()) / n.to_f32()
         let p = a.add(d.scale(t))
@@ -211,7 +219,7 @@ priv fn Grower.needles(mut g: Grower, a: math.Vec3, b: math.Vec3, long: f32, cou
         let out_ = side.scale(std.f32.cos(around)).add(side.cross(way).scale(std.f32.sin(around) * 0.8))
         let q = way.scale(0.55).add(out_).normalize_or_zero()
         let l = long * g.from_to(0.75, 1.15) * (if g.fine > 0.9 { 1.0 } else { std.f32.min(more, 1.6) })
-        let w = (if round { 0.017 } else { 0.024 }) * more * (if g.fine > 0.9 { 1.0 } else { 1.6 })
+        let w = (if round { 0.024 } else { 0.026 }) * more * (if g.fine > 0.9 { 1.0 } else { 1.6 })
         let across = q.cross(math.Vec3.Y.add(g.way().scale(0.4))).normalize_or_zero()
         let first = g.leaves.points.len().to_u32()
         let light = out_.scale(0.4).add(math.Vec3.Y.scale(0.8)).normalize_or_zero()
@@ -238,14 +246,14 @@ priv fn Grower.spruce(mut g: Grower, high: f32, trunk: f32) {
             // They hang, and turn up again at their ends.
             let hang = mix(0.42, -0.35, t)
             let line = [from_, from_.add(out_.scale(l * 0.5)).add(math.Vec3.new(0.0, -l * 0.5 * hang, 0.0)), from_.add(out_.scale(l)).add(math.Vec3.new(0.0, -l * 0.72 * hang, 0.0))]
-            if g.fine > 0.2 { tube(mut g.wood, line, [0.012 + l * 0.010, 0.008 + l * 0.005, 0.004], if g.fine > 0.9 { 4 } else { 3 }) }
-            let twigs = std.num.max(std.f32.round(l * 6.5).to_u64(), 2)
+            if g.fine > 0.2 { tube(mut g.wood, line, [0.007 + l * 0.0055, 0.005 + l * 0.003, 0.003], if g.fine > 0.9 { 4 } else { 3 }) }
+            let twigs = std.num.max(std.f32.round(l * 9.0).to_u64(), 3)
             let side = out_.cross(math.Vec3.Y)
             for m in 0..twigs * 2 {
                 let u = 0.12 + 0.88 * ((m / 2).to_f32() + 0.5) / twigs.to_f32()
                 let p = if u < 0.5 { line[0].lerp(line[1], u * 2.0) } else { line[1].lerp(line[2], u * 2.0 - 1.0) }
                 let s: f32 = if m % 2 == 0 { 1.0 } else { -1.0 }
-                let w = l * 0.42 * (1.08 - u) + 0.10
+                let w = l * 0.44 * (1.08 - u) + 0.13
                 let tip = p.add(side.scale(s * w * 0.85)).add(out_.scale(w * 0.6)).add(math.Vec3.new(0.0, -w * g.from_to(0.15, 0.55), 0.0))
                 g.needles(p, tip, 0.105, 9.0 + 52.0 * w, false)
             }
@@ -280,13 +288,13 @@ priv fn Grower.pine(mut g: Grower, high: f32, trunk: f32) {
         let out_ = math.Vec3.new(std.f32.cos(a), up, std.f32.sin(a)).normalize_or_zero()
         let mid = from_.add(out_.scale(long * 0.55)).add(g.way().scale(long * 0.10))
         let tip = from_.add(out_.scale(long)).add(math.Vec3.new(0.0, long * 0.16, 0.0))
-        if g.fine > 0.05 { tube(mut g.wood, [from_, mid, tip], [0.02 + long * 0.016, 0.014 + long * 0.008, 0.008], if g.fine > 0.9 { 5 } else { 3 }) }
-        let count = std.f32.round(5.0 + long * 5.0).to_u64()
+        if g.fine > 0.05 { tube(mut g.wood, [from_, mid, tip], [0.012 + long * 0.010, 0.009 + long * 0.005, 0.006], if g.fine > 0.9 { 5 } else { 3 }) }
+        let count = std.f32.round(9.0 + long * 8.0).to_u64()
         for m in 0..count {
             let u = 0.35 + 0.65 * (m.to_f32() + g.dice()) / count.to_f32()
             let q = if u < 0.55 { from_.lerp(mid, u / 0.55) } else { mid.lerp(tip, (u - 0.55) / 0.45) }
             let to = q.add(g.way().add(out_.scale(0.7)).add(math.Vec3.new(0.0, 0.7, 0.0)).normalize_or_zero().scale(0.34 + 0.28 * g.dice()))
-            g.needles(q.lerp(to, 0.1), to, 0.17, 84.0, true)
+            g.needles(q.lerp(to, 0.1), to, 0.19, 78.0, true)
         }
     }
 }
@@ -478,8 +486,8 @@ priv fn Scene.grow(mut s: Scene, kind: str, form: u64, detail: u64, looks: Looks
                 for k in 0..7u64 { g.bunch(tip.scale(0.45 + 0.09 * k.to_f32()).add(g.way().scale(0.20)), math.Vec3.new(0.0, 0.4, 0.0), 62.0, 0.24, 0.055, 0.0) }
             }
         }
-        "oak" => g.tree(Habit { high: g.from_to(9.5, 12.0), trunk: 0.30, crown: 0.24, spread: g.from_to(4.2, 5.2), branches: 26, up: 0.45, twigs: 11, leaves: 86.0, leaf: 0.135, droop: 0.05, wander: 0.10 })
-        "birch" => g.tree(Habit { high: g.from_to(10.0, 13.0), trunk: 0.13, crown: 0.26, spread: g.from_to(2.2, 2.8), branches: 30, up: 0.75, twigs: 9, leaves: 56.0, leaf: 0.085, droop: 0.42, wander: 0.05 })
+        "oak" => g.tree(Habit { high: g.from_to(9.5, 12.0), trunk: 0.30, crown: 0.24, spread: g.from_to(4.2, 5.2), branches: 28, up: 0.45, twigs: 11, leaves: 86.0, leaf: 0.150, droop: 0.05, wander: 0.10 })
+        "birch" => g.tree(Habit { high: g.from_to(10.0, 13.0), trunk: 0.13, crown: 0.26, spread: g.from_to(2.2, 2.8), branches: 40, up: 0.75, twigs: 11, leaves: 64.0, leaf: 0.098, droop: 0.42, wander: 0.05 })
         "pine" => g.pine(g.from_to(13.0, 16.5), 0.21)
         "spruce" => g.spruce(g.from_to(11.0, 15.0), 0.18)
         "rocks" => g.rock(if detail == 0 { 26 } else { 9 }, 1.0)
