@@ -75,6 +75,38 @@ static int look_up(JSContext *c, void *opaque) {
     return 1;
 }
 
+static int has_module(Script *s, const char *name, size_t length) {
+    for (size_t i = 0; i < s->module_count; i++) if (!strncmp(s->modules[i].name, name, length) && !s->modules[i].name[length]) return 1;
+    return 0;
+}
+
+// The full name of what a module imports. A name that begins with a dot is beside the module, and .js at its end can be left out.
+static char *full_name(JSContext *c, const char *from, const char *name, void *opaque) {
+    char *out = js_malloc(c, strlen(from) + strlen(name) + 4);
+    if (!out) return NULL;
+    size_t n = 0;
+    if (*name == '.') {
+        const char *slash = strrchr(from, '/');
+        n = slash ? (size_t)(slash - from) : 0;
+        memcpy(out, from, n);
+        for (;;) {
+            if (!strncmp(name, "./", 2)) name += 2;
+            else if (!strncmp(name, "../", 3)) {
+                name += 3;
+                while (n && out[--n] != '/') {}
+            } else break;
+        }
+        if (n) out[n++] = '/';
+    }
+    strcpy(out + n, name);
+    n = strlen(out);
+    if (!has_module(opaque, out, n)) {
+        strcpy(out + n, ".js");
+        if (!has_module(opaque, out, n + 3)) out[n] = 0;
+    }
+    return out;
+}
+
 static JSModuleDef *load_module(JSContext *c, const char *name, void *opaque) {
     Script *s = opaque;
     for (size_t i = 0; i < s->module_count; i++) {
@@ -223,7 +255,7 @@ void *ichor_script_new(void) {
     JS_SetMaxStackSize(s->runtime, STACK_FOR_SCRIPTS);
     JS_SetMemoryLimit(s->runtime, MOST_MEMORY);
     JS_SetInterruptHandler(s->runtime, look_up, s);
-    JS_SetModuleLoaderFunc(s->runtime, NULL, load_module, s);
+    JS_SetModuleLoaderFunc(s->runtime, full_name, load_module, s);
     JSValue all = JS_GetGlobalObject(s->context);
     JS_SetPropertyStr(s->context, all, "ask", JS_NewCFunction(s->context, ask, "ask", 2));
     JS_SetPropertyStr(s->context, all, "breathe", JS_NewCFunction(s->context, breathe, "breathe", 0));

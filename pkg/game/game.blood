@@ -233,7 +233,7 @@ priv fn Game.traced(mut g: Game, why: str, stack: str, outside: Outside) -> str 
     j.field_str("stack", stack)
     j.end_object()
     // Without the engine's own scripts there is nobody who could read the trace.
-    let told = try { g.look_up(j.finish(), outside)? } catch { Wrong { .. } => std.json.encode(why) }
+    let told = try { g.look_up(j.finish(), outside)? } catch { Wrong { .. } => "{\"why\":${std.json.encode(why)}}" }
     "{\"ok\":false,\"failed\":[$told]}"
 }
 

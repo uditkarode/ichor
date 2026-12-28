@@ -32,7 +32,7 @@ const TOGETHER: Record<string, string> = {
 }
 /** Words for the same thing, or nearly. */
 const SAME = [
-  "bin trashcan dustbin garbage rubbish waste", "sofa couch settee", "rug carpet", "television telly", "safe strongbox vault", "lamp light", "lantern", "box crate case", "cupboard wardrobe closet",
+  "bin trashcan dustbin garbage rubbish waste", "sofa couch settee", "rug carpet", "television telly", "safe strongbox vault", "lamp light", "lantern", "box crate case parcel package carton cardboard", "cupboard wardrobe closet",
   "bookshelf shelf shelving rack", "picture painting", "mug cup", "telephone phone", "fridge refrigerator", "stone rock boulder", "medkit", "computer pc", "monitor screen display", "sign signboard",
   "flashlight", "bag sack", "suitcase luggage", "cable wire", "faucet tap", "stove cooker oven", "pot planter", "machete", "gun pistol handgun revolver", "ladder", "barrel cask keg", "drum",
   "chest coffer", "plank board", "dirt soil earth mud", "pavement sidewalk paving", "cobblestone cobble", "plaster stucco", "cloth fabric textile", "grass lawn", "path trail", "jewel gem", "ingot", "coin", "cash money banknote",

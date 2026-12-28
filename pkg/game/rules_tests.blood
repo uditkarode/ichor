@@ -33,7 +33,7 @@ test "lamps, pockets, sounds, doors and points do what rules tell" {
 
 test "a look that a rule asks for at the start is added to that of the place" {
     provide { std.sys.Host, ichor.script.Js } {
-        let yard = "import { place } from \"ichor\"\nexport default place({\n  look: \"night\",\n  start: { at: [0, 0, 1] },\n  on: { start({ world }) { world.look({ exposure: -2 }) } },\n})\n"
+        let yard = "import { place } from \"ichor\"\nexport default place({\n  look: \"night\",\n  things: {},\n  start: { at: [0, 0, 1] },\n  on: { start({ world }) { world.look({ exposure: -2 }) } },\n})\n"
         let folders = write_game([("game.ts", GAME), ("places/yard.ts", yard)])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         let g = Game.open(folders, LIBRARY, .None)?

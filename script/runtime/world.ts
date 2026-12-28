@@ -472,9 +472,12 @@ export class World {
   }
 
   log(text: string): void { this.logs.push(text); host.log(text) }
+  /** The places that were won since the first one began. */
+  readonly won = new Set<string>()
   end(stage: "won" | "lost", text: string): void {
     if (this.s.stage !== "play") return
     this.s.stage = stage
+    if (stage === "won") this.won.add(this.s.place)
     this.s.ending = text
     this.tale(stage, `the game is ${stage}${text ? `: ${text}` : ""}`)
   }

@@ -1,4 +1,5 @@
 /** What `ichor help` says about words that are no names in ichor.d.ts: the commands, the sounds, the figures, and lamps. */
+import type { Scene } from "./areas.js"
 import type { Library } from "./library.js"
 import { LOOKS, SEATED } from "./figures.js"
 import { FAINT, SOUNDS } from "./sounds.js"
@@ -48,8 +49,23 @@ export default kind({
   },
 })`
 
-export function topic(word: string, library: Library): object | null {
+/** The spots that every area has. */
+const EVERY = ["middle", "north", "east", "south", "west"]
+
+export function topic(word: string, library: Library, scenes: Readonly<Record<string, Scene>>): object | null {
   const w = word.trim().toLowerCase()
+  if (/^(scenes?|bases?|areas?|spots?|surfaces?)$/.test(w)) return {
+    ok: true, about: "Scenes to build a place on, for its `base`. Each has areas with names and surfaces to put things on. Rooms and zones of the place add areas of its own.",
+    scenes: Object.fromEntries(Object.entries(scenes).map(([n, s]) => [n, s.about])), more: `ichor help ${Object.keys(scenes)[0]} lists the areas, spots and surfaces of that scene`,
+    without: "A place without `base` is an open floor below the sky.",
+  }
+  const scene = scenes[w]
+  if (scene) return {
+    ok: true, scene: w, about: scene.about, start: scene.start,
+    areas: Object.fromEntries(Object.entries(scene.areas).map(([n, a]) => [n, Object.keys(a.spots ?? {}).filter(s => !EVERY.includes(s)).join(" ")])),
+    spots: `Each area also has ${EVERY.join(", ")}, as in "${Object.keys(scene.areas)[0]}.middle".`, surfaces: Object.keys(scene.surfaces ?? {}).join(" "),
+    example: `base: "${w}"`,
+  }
   if (/^sounds?$/.test(w)) return {
     ok: true,
     about: "The names for self.sound(NAME), world.sound(NAME, at) and `sound.name` in a hear rule. The engine makes the sounds of feet, and of loose things that strike something.",

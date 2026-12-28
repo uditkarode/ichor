@@ -456,7 +456,10 @@ declare module "ichor" {
     things: Readonly<Record<string, Put>>
     /** Where the player begins, and where they look. */
     start: Spot | { readonly at: Spot | Vec3; readonly facing?: Facing }
-    /** When it is won. `try` calls a place unproven until a test gets there. */
+    /**
+     * The game is won at the first moment that this is true, and the world stops then. For last words or a last look, let a rule
+     * keep the time when all is done and let the goal be true some seconds later. `try` calls a place unproven until a test wins it.
+     */
     goal?: (e: Event) => boolean
     on?: {
       start?(e: Event): void
@@ -728,7 +731,7 @@ declare module "ichor" {
   export type Somewhere = Spot | ThingName | Vec3
   export interface Bot {
     /** Walks there as a player would. The test fails when there is no way. */
-    goTo(where: Spot | ThingName | Vec3, how?: { readonly run?: boolean; readonly sneak?: boolean; /** Meters from the middle of it, up to which it goes. By default it stands in front of a thing. */ readonly near?: number }): void
+    goTo(where: Spot | ThingName | Vec3, how?: { readonly run?: boolean; readonly sneak?: boolean; /** Meters from the middle of it, up to which it goes. By default it stands in front of a thing, and 1 meter from a character. */ readonly near?: number }): void
     lookAt(what: Spot | ThingName | Vec3): void
     /** Goes to a thing or a character and presses the use key at it. */
     use(what: ThingName): void

@@ -10,6 +10,7 @@ import { unlit } from "./handover.js"
 import type { Base, Filling, MaterialMade, ModelMade } from "./handover.js"
 import { host } from "./host.js"
 import type { V3 } from "./host.js"
+import { add, ahead, RADIANS, scale } from "./vec.js"
 import { help } from "./help.js"
 import { find, listOf } from "./find.js"
 import type { Asked } from "./find.js"
@@ -23,9 +24,10 @@ import { places, told } from "./trace.js"
 import type { Told } from "./trace.js"
 import { resting } from "./people.js"
 import { freshPose, inWords, World } from "./world.js"
-import type { Input, Arrival, WorldState } from "./world.js"
+import type { Input, Arrival, PersonState, WorldState } from "./world.js"
 import { Screens } from "./screens.js"
 import type { Handling } from "./screens.js"
+import { scenes } from "../bases/all.js"
 import { knownPlaces, levelOf } from "./level.js"
 import { explain, IMPORTS, SHAPES, UNUSED } from "./mistakes.js"
 import type { Laid } from "./level.js"
@@ -190,9 +192,17 @@ const calls: Record<string, (text: string) => unknown> = {
     world = begin(seed ?? 1, keep ?? null)
     screens = new Screens(game().files)
     world.show()
+    screens.update(world)
     free = false
     host.mouse(false)
     return { problems: takeProblems(world), turn: [world.s.player.heading, world.s.player.pitch], behind: game().files.game.player?.view === "behind", ...(remade.length ? { remade } : {}) }
+  },
+
+  /** Shows the screens of a place that just began, in the size of the picture. */
+  engine_paint(text: string) {
+    screens!.resize(...(JSON.parse(text) as [number, number]))
+    screens!.update(running())
+    return shown(running(), false)
   },
 
   /** One frame of the live game. The engine gives the keys that went down as they are called on the keyboard. */
@@ -203,8 +213,10 @@ const calls: Record<string, (text: string) => unknown> = {
     if (i.pressed !== undefined) { screens!.click(w, i.pressed); return undefined }
     if (i.put !== undefined) {
       const x = typeof i.put === "string" && (w.thing(i.put) ?? w.person(i.put)) ? i.put : null
+      const who = x === null ? undefined : w.person(x)
       const at = x && w.map.before(x)
-      w.playerFace.put(at ? { at } : x ? { next_to: x } : { at: i.put })
+      if (who) putBefore(w, who)
+      else w.playerFace.put(at ? { at } : x ? { next_to: x } : { at: i.put })
       if (x) w.playerFace.lookAt(x)
       return shown(w, true)
     }
@@ -229,7 +241,7 @@ const calls: Record<string, (text: string) => unknown> = {
   /** What there is to know about a word. */
   engine_help(text: string) {
     const { word, types, own, kernels } = JSON.parse(text) as { word: string; types: string; own: Asked["own"]; kernels: Record<string, string> }
-    return listOf(word, own) ?? kernelHelp(word, kernels) ?? topic(word, readLibrary()) ?? help(word, types)
+    return listOf(word, own) ?? kernelHelp(word, kernels) ?? topic(word, readLibrary(), scenes) ?? help(word, types)
   },
 
   /** What fits a few words, for `ichor make`. */
@@ -311,7 +323,7 @@ const calls: Record<string, (text: string) => unknown> = {
     const { name, seed } = JSON.parse(text) as { name: string; seed?: number }
     const { error, bot, w } = playTest(name, seed ?? 1)
     if (w.logs.length) found.log[name] = w.logs.slice(-20)
-    if (w.s.stage === "won") found.proven.add(w.s.place)
+    for (const place of w.won) found.proven.add(place)
     for (const p of bot.ugly) if (!found.failed.some(f => f.why === p.why)) found.failed.push({ test: name, ...p })
     for (const p of w.costs.slow()) if (!found.failed.some(f => f.at === p.at && f.help)) found.failed.push({ test: name, ...p })
     if (error === null) found.passed.push(name)
@@ -562,6 +574,15 @@ function plain(x: unknown, depth = 0): unknown {
   if (Array.isArray(x)) return x.slice(0, 200).map(y => plain(y, depth + 1))
   if (Object.getPrototypeOf(x) !== Object.prototype) return inWords(x)
   return Object.fromEntries(Object.entries(x).slice(0, 100).map(([k, v]) => [k, plain(v, depth + 1)]))
+}
+
+/** Puts the player in front of someone, or at the side of them that is free. */
+function putBefore(w: World, who: PersonState): void {
+  let refused: unknown
+  for (const [side, far] of [0, 40, -40, 80, -80, 130, -130, 180].flatMap(a => [1.2, 0.8].map(d => [a, d] as const))) {
+    try { return w.playerFace.put({ at: add(who.at, scale(ahead(who.heading + side * RADIANS), far)) }) } catch (e) { refused ??= e }
+  }
+  throw refused
 }
 
 /** Hands the screens to the engine when they changed, and tells what the engine has to do beside showing the world. */

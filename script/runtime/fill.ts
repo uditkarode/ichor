@@ -563,7 +563,7 @@ class Filler {
     const at = w.at!
     if (typeof at !== "string") {
       const area = w.in ?? areaOf(this.level, [at[0], at[1] + 0.1, at[2]])
-      if (!area) { this.why = "that point is in no area"; return null }
+      if (!area) { this.why = `that point is in no area. Give the ground around it a name in the areas of the place, such as here: zone([${Math.floor(at[0]) - 2}, ${Math.floor(at[2]) - 2}], [${Math.floor(at[0]) + 3}, ${Math.floor(at[2]) + 3}])`; return null }
       const b = this.board(area), [u, v] = inward(b.area.axes, at[0], at[2]), up = at[1] - b.area.floor
       // A point above the floor tells how high it is.
       return this.free(t, w.height === undefined && !t.facts.person && up > 0.05 ? { ...w, height: up } : w, b, u, v, how)

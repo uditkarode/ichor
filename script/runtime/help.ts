@@ -25,6 +25,8 @@ export function entries(text: string): Entry[] {
     let end = i
     const deep = (s: string): number => (s.match(/[{(]/g)?.length ?? 0) - (s.match(/[})]/g)?.length ?? 0)
     for (let open = deep(l); open > 0 && end + 1 < lines.length;) open += deep(lines[++end]!)
+    // A list of words can be on several lines.
+    while (/^\s*\|/.test(lines[end + 1] ?? "")) end++
     const body = lines.slice(i, end + 1)
     const [about, example] = clean(comment).split("@example")
     const members: Entry["members"] = []
@@ -54,11 +56,11 @@ export function help(word: string, text: string): object {
       ok: true,
       files: {
         "game.ts": "game({ title, first, state })", "kinds/NAME.ts": "kind({ ... }) for a thing with rules or a state, character({ ... }) for someone. What only stands there needs no file: a place puts any model by its name", "places/NAME.ts": "place({ areas, things, start, goal })",
-        "ui/NAME.tsx": "screen({ show, view })", "assets/NAME.ts": "model({ size, parts }) or material({ of, color, rough }). ichor make \"WORDS\" finds either", "tests/NAME.ts": "test({ place, play })", "brief.md": "what the game is, in the words of whoever asked for it",
+        "ui/NAME.tsx": "screen({ show, view })", "assets/NAME.ts": "model({ size, parts }) or material({ of, color, rough }). ichor make \"WORDS\" finds either", "tests/NAME.ts": "test({ place, play })", "shared/NAME.ts": "what several files import, as in import { x } from \"../shared/NAME.js\"", "brief.md": "what the game is, in the words of whoever asked for it",
       },
       commands: Object.fromEntries(Object.entries(COMMANDS).map(([n, c]) => [n, c.about])),
       begin: "Write brief.md, then the files, and after each change run ichor try. Look at the game with ichor serve and ichor do shot",
-      lists: "ichor help models, materials, sounds and figures list what is there, and ichor help light tells about lamps and the dark",
+      lists: "ichor help scenes, models, materials, sounds and figures list what is there, and ichor help light tells about lamps and the dark",
       more: "ichor help WORD tells about one of: " + all.filter(e => e.example).map(e => e.name).join(", ") + ", or any word that a rule can use",
     }
   }
@@ -77,5 +79,5 @@ export function help(word: string, text: string): object {
     ...all.flatMap(e => e.members.filter(m => m.name.toLowerCase().includes(w) || m.about.toLowerCase().includes(w)).map(m => ({ name: `${e.name}.${m.name}`, code: m.code, ...(m.about ? { about: m.about } : {}) }))),
   ]
   if (about.length) return { ok: true, found: about.slice(0, 12), ...(about.length > 12 ? { more: about.length - 12 } : {}) }
-  return { ok: false, error: `nothing here is about "${word}"`, valid: [...all.filter(e => e.example).map(e => e.name), ...Object.keys(COMMANDS), "models", "materials", "sounds", "figures", "light", "kernels"], example: "ichor help kind" }
+  return { ok: false, error: `nothing here is about "${word}"`, valid: [...all.filter(e => e.example).map(e => e.name), ...Object.keys(COMMANDS), "scenes", "models", "materials", "sounds", "figures", "light", "kernels"], example: "ichor help kind" }
 }
