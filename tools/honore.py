@@ -879,7 +879,7 @@ def mat_model():
 TABLES = [(1.28, -3.90), (-0.74, -2.80), (-0.72, -4.50), (1.06, -5.20), (0.86, -8.35), (-0.78, -5.98), (1.40, -6.45)]
 
 # Chairs that nobody sits on, and stools: x, z and where they face, clockwise from the street.
-CHAIRS = [(0.69, -1.60, -2), (0.10, -7.6, -80), (1.6, -8.3, -90), (-1.3, -7.6, 85), (0.10, -3.56, -88)]
+CHAIRS = [(0.69, -1.60, -2), (0.10, -7.6, -80), (1.6, -8.3, -90), (-1.3, -7.6, 85), (0.10, -3.44, -88)]
 STOOLS = [(1.04, -3.52), (-0.98, -2.62), (0.47, -7.0), (0.55, -7.7)]
 
 
@@ -951,7 +951,7 @@ def furniture(s):
     s.prop("bag_suede", (1.57, 0.590, -3.47), 118, size=0.85)
     s.prop("cardigan", (1.81, 0, -3.415), -48, paint={"": {"color": (0.47, 0.46, 0.46)}})
     # A coat on the free chair between two tables and a backpack keep the evening sun off the stool and the ground behind them.
-    s.prop("coat_wool", (0.10, 0, -3.56), -88, name="coat_black", paint={"": {"color": (0.35, 0.35, 0.38)}})
+    s.prop("coat_wool", (0.10, 0, -3.44), -88, name="coat_black", paint={"": {"color": (0.35, 0.35, 0.38)}})
     s.prop("backpack", (0.86, 0, -4.38), 65, name="backpack_black", paint={"": {"color": (0.12, 0.12, 0.13)}})
     s.prop("sweatshirt", (-1.05, 0.46 * 0.28, -2.62), 48, size=0.72)
     s.prop("sign_post", (-2.585, 0, -9.14), 0, paint={"back": {"color": (1.6, 1.4, 1.05)}})
