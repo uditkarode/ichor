@@ -15,8 +15,8 @@ const ask: Ask = (what, text, ...more) => {
   for (const n of more) if (typeof n === "number" && !Number.isFinite(n)) throw new Refusal(`a place, a speed or an angle is ${n} here (in the question "${what}"): something in the calculation before it is missing`)
   return engine(what, text, ...more)
 }
-/** Tells the engine that a call that goes on for long is not stuck. */
-export const breathe = (globalThis as unknown as { breathe: () => void }).breathe
+/** Tells the engine that a call that goes on for long is not stuck. Returns the seconds that the processor worked so far. */
+export const breathe = (globalThis as unknown as { breathe: () => number }).breathe
 
 const numbers = (what: string, text = "", ...n: number[]): number[] => ask(what, text, ...n) as number[]
 

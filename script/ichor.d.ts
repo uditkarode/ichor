@@ -16,6 +16,7 @@ declare module "ichor" {
   export interface Areas {}
   /** Surfaces of base scenes to put things on, such as "bar.counter". */
   export interface Surfaces {}
+  export interface Scenery {}
   /** Models, from assets/ and from the library. */
   export interface Models {}
   /** Materials of the game, from assets/. */
@@ -48,6 +49,8 @@ declare module "ichor" {
   export type ThingName = keyof Things & string
   /** A room or a zone from `areas` of a place, or an area of its base. `ichor help honore` lists those of a base. */
   export type AreaName = keyof Areas & string
+  /** What stands in a base and can be taken away, such as "square.trees" or "square.lamp_post_2": see `without` of a place. */
+  export type SceneryName = keyof Scenery & string
   /** A counter or a table top of a base that things can go on, such as "bar.counter". `ichor help honore` lists them. */
   export type SurfaceName = keyof Surfaces & string
   /** A file in assets/ that exports a model, or a model of the library. */
@@ -266,7 +269,7 @@ declare module "ichor" {
     slide?: Vec3
     /** How long the way there takes. 0 by default. */
     seconds?: number
-    /** Whether it is there at all. true by default. */
+    /** Whether it is there at all. true by default. What does not show at the start takes no room, so others can be put where it is. */
     shown?: boolean
     /** Another model for it, from assets/ or the library, such as a broken one. Its name has to be written in this file. */
     model?: ModelName
@@ -493,7 +496,8 @@ declare module "ichor" {
     done?(e: CharacterEvent<S> & { readonly task: Task }): void
     /** The player clicks on them with the pointer. */
     click?(e: CharacterEvent<S> & { readonly by: Person }): void
-    /** They can't get where the task sends them. A shut door is in their way like a wall: `self.use("office_door")` opens it, and they can go through once it is open. */
+    /** They can't get where the task sends them. A shut door is in their way like a wall: `self.use("office_door")` opens it, and they can go through once it is open.
+     * goTo and other tasks end with that. Those who follow or patrol go on as soon as there is a way again. */
     stuck?(e: CharacterEvent<S> & { readonly task: Task }): void
     /** Something loose or something that flies hits them. */
     hit?(e: CharacterEvent<S> & Strike): void
@@ -928,13 +932,18 @@ declare module "ichor" {
     base?: BaseName
     /** The open ground of a place without a `base`: its shape, its water and what grows on it. */
     land?: Land
+    /**
+     * What of the base is taken away: single things such as "square.lamp_post_2", or all of a kind in an area, as "bar.tables" and
+     * "square.trees". What stands on them goes too. `ichor plan square` draws them with their names, and `ichor help honore` lists them.
+     */
+    without?: readonly SceneryName[]
     /** The sky and the weather. What one hears of the outside goes by it too: `ichor help outside`. */
     look?: LookName | Look
     /** A sound file that plays as music, as `world.music` has it. It goes on over a change of places when both ask for the same. */
     music?: RecordingName
     areas?: Readonly<Record<string, Area>>
     things: Readonly<Record<string, Put>>
-    /** Where the player begins, and where they look. */
+    /** Where the player begins, and where they look. On a `land` the height of a point counts from the ground there. */
     start: Spot | { readonly at: Spot | Vec3; readonly facing?: Facing }
     /**
      * The game is won at the first moment that this is true, and the world stops then. For last words or a last look, let a rule
@@ -993,7 +1002,7 @@ declare module "ichor" {
     readonly corner?: "north_east" | "south_east" | "south_west" | "north_west"
     /** Beside something, as near as it fits. Small things beside what hangs on a wall hang at that height too, unless `height` tells another one. */
     readonly next_to?: ThingName | SurfaceName | Spot
-    /** At a spot, or at a point of the world, which can be above the floor. */
+    /** At a spot, or at a point of the world, which can be above the floor. On a `land` the height of a point counts from the ground there. */
     readonly at?: Spot | Vec3
     /** In a doorway, as a door is: "office.door". */
     readonly fills?: Spot
@@ -1005,34 +1014,85 @@ declare module "ichor" {
     readonly height?: number
     /** Meters from the middle along the wall or the surface, to the right as one faces it. */
     readonly shift?: number
-    /** Where its front looks. Away from the wall by default. */
+    /** Where its front looks. Away from the wall by default. What stands on a counter is used from the side that it is told to face. */
     readonly facing?: Facing
   }
   export type Area = Room | Zone
   export interface Room { readonly room: string }
   export interface Zone { readonly zone: true }
-  /** A new room with walls, a floor, a ceiling and a lamp. The size is that of the floor inside, west to east and north to south. */
+  /**
+   * A new room with walls, a floor, a ceiling and a lamp. The size is that of the floor inside, west to east and north to south. It
+   * stands beside an area or another room, or by itself at a point of a street, a square or open ground, where it takes away the
+   * lamp posts and trees that are in it. Rooms beside each other make a house.
+   * @example
+   * areas: {
+   *   shop: room("8x6 m", {
+   *     at: [-26, 2], turn: 10,
+   *     door_to: { to: "square", side: "east" },
+   *     windows: [{ side: "east", wide: 3, high: 2, low: 0.4 }, "south"],
+   *     outside: "brick", roof: "hip",
+   *   }),
+   *   kitchen: room("4x6 m", { west_of: "shop", door_to: { to: "shop", wide: 1.6, high: 2.3 }, outside: "brick", roof: "hip" }),
+   * }
+   */
   export function room(size: `${number}x${number} m`, how: RoomDef): Room
   export interface RoomDef {
     readonly north_of?: AreaName
     readonly east_of?: AreaName
     readonly south_of?: AreaName
     readonly west_of?: AreaName
-    /** The area that a doorway leads to. */
-    readonly door_to?: AreaName | readonly AreaName[]
+    /** The point of the ground that its middle is at, for a room by itself. With it `turn` are degrees clockwise. */
+    readonly at?: readonly [x: number, z: number]
+    readonly turn?: number
+    /** The area that a doorway leads to. With a size it can be a wide opening between two rooms: `{ to: "hall", wide: 2.5 }`. */
+    readonly door_to?: AreaName | Doorway | readonly (AreaName | Doorway)[]
     /** Meters along the shared wall, from its middle to the east or south. */
     readonly shift?: number
     readonly height?: number
     /** Materials, by name or color. Walls and the ceiling are painted by default, and a color such as "#b9c8c4" is that of the paint. */
     readonly walls?: string
+    /** What the walls are of on the outer side, where people see the house. That of `walls` by default. */
+    readonly outside?: string
+    /** Flat by default. */
+    readonly roof?: RoofShape | Roof
     readonly floor?: string
     readonly ceiling?: string
     /** What skirting boards and the frames of doors and windows are of: white paint in a painted room. A room of brick, concrete or tiles has no skirting boards, and its frames are oak. */
     readonly trim?: string
     /** How bright its lamp is in lux on the floor, 150 by default, and 0 for a dark room. */
     readonly light?: number
-    /** Windows to the outside. */
-    readonly windows?: readonly Direction[]
+    /** Windows to the outside. A direction alone puts usual ones along that wall, and with a size it is one window, as for the front of a shop. */
+    readonly windows?: readonly (Direction | Window)[]
+  }
+  export interface Doorway {
+    readonly to: AreaName
+    /** The wall that it is in, and meters along that from its middle to the east or south. By default it is where there is room. */
+    readonly side?: Direction
+    readonly shift?: number
+    /** 0.9 and 2.1 by default. The doors of the library are for that. */
+    readonly wide?: number
+    readonly high?: number
+  }
+  export interface Window {
+    readonly side: Direction
+    /** 1.2 by default. A wide one has bars about every 1.3 m. */
+    readonly wide?: number
+    /** Meters from its lower to its upper edge, 1.2 by default, and from the floor to its lower edge, 0.9 by default. */
+    readonly high?: number
+    readonly low?: number
+    /** Meters along the wall, from its middle to the east or south. By default it is near to the middle and leaves room for the doorway. */
+    readonly shift?: number
+  }
+  /** A gable roof leans to two sides, and a hip roof to all four. The ridge goes along the longer side of the room. */
+  export type RoofShape = "flat" | "gable" | "hip"
+  export interface Roof {
+    readonly is: RoofShape
+    /** A material or a color. Gray slate by default. */
+    readonly of?: string
+    /** Degrees that it leans, 35 by default. */
+    readonly pitch?: number
+    /** Meters that it sticks out over the walls, 0.35 by default. */
+    readonly eaves?: number
   }
   /** A part of the ground with a name, between two corners: x and z. */
   export function zone(from: readonly [x: number, z: number], to: readonly [x: number, z: number], spots?: Readonly<Record<string, readonly [x: number, z: number]>>): Zone
@@ -1276,7 +1336,10 @@ declare module "ichor" {
     file?: string
     /** Degrees that the file is turned by, clockwise from above, so that its front looks to -z. */
     turn?: number
-    /** Room that they leave free, as in a shelf, is free for rays, hands and other things. What sticks out of `size` is only seen. */
+    /**
+     * Room that they leave free, as in a shelf, is free for rays, hands and other things. A house, a tent or a car can be one
+     * model: things, people and the start can be `at` points inside of it. What sticks out of `size` is only seen.
+     */
     parts?: readonly Part[]
     /** Where `turn` of a pose turns it: the middle by default, or its left or right edge as seen from the front. */
     hinge?: "middle" | "left" | "right"
@@ -1435,6 +1498,8 @@ declare module "ichor" {
     place: PlaceName
     /** Seconds that it may take in the game. 600 by default. */
     within?: number
+    /** Seconds that the computer may work on it, up to 120. 20 by default, which is about ten minutes in the game. */
+    timeout?: number
     play(e: Event & { readonly bot: Bot; expect(fact: boolean, why: string): void }): void
     /** Has to be true in every tick. */
     always?: (e: Event) => boolean

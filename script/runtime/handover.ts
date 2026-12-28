@@ -25,7 +25,14 @@ export interface Base {
   clear: number[]
   /** The spots of all areas, three numbers for each. The walkable ground is found from these too, so that people can walk where no way leads from the start. */
   spots: number[]
+  /** What the scene loses, and the roofs of rooms. */
+  gone: GoneMade[]
+  roofs: RoofMade[]
 }
+/** A thing of the scene that the place takes away: its object in the file, and the block that it is in. */
+export interface GoneMade { of: string; block: Block }
+/** `at` is the middle of the top of the walls, `half` half of their size along the ridge and across it, and `high` how far the roof rises. */
+export interface RoofMade { at: V3; half: [number, number]; turn: number; high: number; eaves: number; hip: boolean; material: string; gable: string }
 
 /** The land of a place, as pkg/scene/land.blood reads it. */
 export interface LandMade {

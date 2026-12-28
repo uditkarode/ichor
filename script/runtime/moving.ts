@@ -58,6 +58,8 @@ export class Moves {
   pass(seconds: number): void { this.now += seconds }
   /** Whether something is on its way, so that the next frame shows another look. */
   get busy(): boolean { for (const m of this.all.values()) if (this.now < m.begun + m.seconds || m.leaves) return true; return false }
+  /** Whether nothing that can move shows. */
+  get rest(): boolean { return this.all.size === 0 }
   begin(): void { this.lap++ }
   /** Forgets what the last layout did not have, but for what still leaves. */
   end(): void { for (const [path, m] of this.all) if (m.lap !== this.lap) this.all.delete(path) }
