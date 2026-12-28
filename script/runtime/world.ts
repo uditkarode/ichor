@@ -342,6 +342,10 @@ export class World {
     this.map.leave(x.name)
     for (const p of this.s.people) delete p.sees[x.name]
     if (this.s.player.target === x.name) this.s.player.target = null
+    // Someone new can get the name.
+    delete this.s.inside[x.name]
+    this.s.touching = this.s.touching.filter(pair => !pair.split(" ").includes(x.name))
+    if (x.spawned) this.s.timers = this.s.timers.filter(t => t.who !== x.name)
   }
   /** Whether it is in the world, or a thing of the place that can come back. */
   isThere(x: ThingState | PersonState): boolean { return x === this.s.player || ("home" in x ? this.slots[x.slot] === x : this.roles[x.slot] === x) }
@@ -522,7 +526,7 @@ export class World {
         const x = me(o)
         const events = (w.files.kinds.get(x.kind) ?? w.files.characters.get(x.kind))?.events ?? {}
         if (!(event in events)) throw unknown(`event of ${x.kind}`, event, Object.keys(events), { example: `events: { ${event}({ self }) { } }` })
-        w.s.timers.push({ at: w.s.time + seconds, who: x.name, event })
+        if (w.isThere(x) || !x.spawned) w.s.timers.push({ at: w.s.time + seconds, who: x.name, event })
       },
       send: (o, event: string) => w.send(me(o), event),
       sound: (o, name: string, how?: Loud) => w.emit(name, w.mouth(me(o)), how, me(o).name),
@@ -792,15 +796,14 @@ export class World {
     t.home = { at: [...at], turn: [...turn] }
     t.gone = false
     t.flight = t.stuck = null
-    const body = this.kindOf(t).body ?? "still"
-    host.body(this.number(t), body === "still" ? 1 : body === "loose" ? 2 : 3)
+    host.body(t.slot, bodyFor(this.kindOf(t), t))
     this.settle(t)
   }
   /** Changes the speed of something loose, or of something that flies. */
   push(t: ThingState, speed: V3): void {
-    if (this.kindOf(t).body !== "flying") return host.push(t.slot, speed)
     if (t.holder || t.gone) return
     t.flight = { speed: add(t.flight?.speed ?? [0, 0, 0], speed), by: t.flight?.by ?? null }
+    if (this.kindOf(t).body !== "flying") return host.push(t.slot, speed)
     t.stuck = null
   }
   /** Lets a character fall with a push. */
@@ -820,8 +823,11 @@ export class World {
   take(who: PersonState, t: ThingState, pocket = false): void {
     if (t.holder === who.name) return
     const before = this.person(t.holder ?? "")
+    if (t.spawned && t.gone) throw new Refusal(`${t.name} was removed, and what was spawned does not come back`, { example: `world.spawn("${t.kind}", { at: self.at })` })
+    if (!this.isThere(who)) throw new Refusal(`${who.name} was removed and can't have ${t.name}`)
     this.letGo(t)
     t.flight = t.stuck = null
+    t.gone = false
     t.holder = who.name
     if (pocket) who.items.unshift(t.name)
     else who.items.push(t.name)
@@ -835,6 +841,7 @@ export class World {
   /** Shows copies of a model for a thing. */
   spread(t: ThingState, copies: Copies, model: string): void {
     if (!(model in t.showed) && !host.size(model)) {
+    if (t.spawned && t.gone && copies.count) return
       const there = [...new Set([...this.files.models.keys(), ...this.s.things.map(x => x.model)])]
       throw new Refusal(`there is no model "${model}" here to show copies of`, { valid: nearest(model, there) })
     }
@@ -1251,7 +1258,7 @@ export class World {
   begin(): void {
     this.call(`${this.s.place}.start`, this.def.on?.["start"], {})
     for (const p of this.s.people) if (p.route.spots.length && p.task.name === "none") p.task = { ...resting(0), name: "patrol", step: 0 }
-    for (const x of [...this.s.things, ...this.s.people]) if (!x.spawned) this.tell(x, "start")
+    for (const x of [...this.s.things, ...this.s.people]) if (!x.spawned && this.isThere(x) && !("home" in x && x.gone)) this.tell(x, "start")
     for (const t of this.s.things) this.pose(t)
     this.tellEffects()
   }
@@ -1469,6 +1476,8 @@ function bothLooks(first: Record<string, unknown>, then: Record<string, unknown>
 function nearestSpot(w: World, p: PersonState): number {
   let best = 0
   p.route.spots.forEach((s, i) => { if (flat(w.point(s), p.at) < flat(w.point(p.route.spots[best]!), p.at)) best = i })
+/** What a thing is for the engine, as `host.body` has it. */
+const bodyFor = ({ body = "still" }: KindDef, t: ThingState): 0 | 1 | 2 | 3 => (t.gone || t.holder || !t.shown ? 0 : t.stuck ? 3 : body === "still" ? 1 : body === "loose" ? 2 : 3)
   return best
 }
 

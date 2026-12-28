@@ -222,3 +222,132 @@ test "a spot that the other place lacks is refused with those that it has" {
         assert answer.contains("\"ok\":true,\"passed\":1")
     }
 }
+
+test "a thing that does not show is in nobody's way after a rule puts it somewhere" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let answer = tried([
+            ("kinds/ghost.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [1, 2, 1] }, state: { there: false }, pose: ({ self }) => ({ shown: self.there }) })\n"),
+            ("places/yard.ts", """
+    import { place, put } from "ichor"
+    export default place({
+      things: {
+        ghost: put("ghost", { at: [6, 0, 6] }),
+      },
+      start: { at: [0, 0, 1] },
+    })
+    """),
+            ("tests/walks.ts", """
+    import { test } from "ichor"
+    export default test({
+      place: "yard",
+      play({ bot, world, player, expect }) {
+        world.thing("ghost").put({ at: [0, 0, -2] })
+        bot.press("w", 3)
+        expect(player.at[2] < -3, `the player goes through: $${player.at[2]}`)
+      },
+    })
+    """),
+        ])?
+        assert answer.contains("\"ok\":true,\"passed\":1")
+    }
+}
+
+test "a thing that was removed can be given to someone, and one that was spawned is refused" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let answer = tried([
+            ("kinds/coin.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.1, 0.02, 0.1] }, body: \"loose\", carry: true })\n"),
+            ("places/yard.ts", """
+    import { place, put } from "ichor"
+    export default place({
+      things: {
+        coin: put("coin", { at: [2, 0, 2] }),
+      },
+      start: { at: [0, 0, 1] },
+    })
+    """),
+            ("tests/gives.ts", """
+    import { test } from "ichor"
+    export default test({
+      place: "yard",
+      play({ bot, world, player, expect }) {
+        const coin = world.thing("coin")
+        coin.remove()
+        player.give(coin)
+        expect(player.has("coin"), "the player has the coin")
+        coin.put({ at: [2, 0, 2] })
+        bot.take("coin")
+        const other = world.spawn("coin", { at: [1, 0, 1] })
+        other.remove()
+        let why = ""
+        try { player.give(other) } catch (e) { why = String(e) }
+        expect(why.includes("does not come back"), `it is refused: $${why}`)
+        expect(player.items.length === 1, "the player has one thing")
+      },
+    })
+    """),
+        ])?
+        assert answer.contains("\"ok\":true,\"passed\":1")
+    }
+}
+
+test "what another thing removes at the start does not start" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let answer = tried([
+            ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\", state: { starts: 0 } })\n"),
+            ("kinds/bin.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"crate\", on: { start({ world }) { world.thing(\"coin\").remove() } } })\n"),
+            ("kinds/coin.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.1, 0.02, 0.1] }, on: { start({ world }) { world.state.starts += 1 } } })\n"),
+            ("places/yard.ts", """
+    import { place, put } from "ichor"
+    export default place({
+      things: {
+        bin: put("bin", { at: [0, 0, -2] }),
+        coin: put("coin", { at: [2, 0, 2] }),
+      },
+      start: { at: [0, 0, 1] },
+    })
+    """),
+            ("tests/starts.ts", """
+    import { test } from "ichor"
+    export default test({
+      place: "yard",
+      play({ bot, world, expect }) {
+        bot.wait(0.1)
+        expect(world.state.starts === 0, `$${world.state.starts} started`)
+      },
+    })
+    """),
+        ])?
+        assert answer.contains("\"ok\":true,\"passed\":1")
+    }
+}
+
+test "one that is spawned with the name of one that is gone begins without what waited for that one" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let answer = tried([
+            ("kinds/imp.ts", """
+    import { kind } from "ichor"
+    export default kind({
+      model: { box: [0.4, 0.4, 0.4] },
+      state: { rings: 0 },
+      events: { ring({ self }) { self.rings += 1 } },
+    })
+    """),
+            ("places/yard.ts", SKY),
+            ("tests/twice.ts", """
+    import { test } from "ichor"
+    export default test({
+      place: "yard",
+      play({ bot, world, expect }) {
+        const first = world.spawn("imp", { at: [2, 0, 2], name: "imp" })
+        first.after(0.5, "ring")
+        first.remove()
+        const second = world.spawn("imp", { at: [2, 0, 2], name: "imp" })
+        bot.wait(1)
+        expect(second.rings === 0, `it rang $${second.rings} times`)
+      },
+    })
+    """),
+        ])?
+        assert answer.contains("\"ok\":true,\"passed\":1")
+    }
+}
