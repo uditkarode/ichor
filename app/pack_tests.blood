@@ -37,3 +37,10 @@ test "what may not be passed on stays out" {
     assert without_maker(files, "/g/assets", words) == ["chair", "yuna", "walk", "radio"]
     assert without_maker(files, "/g/assets", "$words\nchair, walk, radio and yuna: made for this game").len() == 0
 }
+
+test "an engine for another system that is older than the sources is told" {
+    provide { std.sys.Host } {
+        assert newer_than(0, ".", ["app"])? is .Some(_)
+        assert newer_than(std.i64.MAX, ".", ["app", "pkg", "shaders"])? is .None
+    }
+}

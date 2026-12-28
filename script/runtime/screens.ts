@@ -9,7 +9,7 @@ import { Moves } from "./moving.js"
 import { Refusal, unknown } from "./refusal.js"
 import { picturesThere } from "./saves.js"
 import { settings } from "./settings.js"
-import { buttonNames, buttons, find, inspect, jsx, lay, mark_numbers, marks, paint, press, problems, same, written } from "./ui.js"
+import { buttonNames, buttons, FAINT, find, inspect, jsx, lay, mark_numbers, marks, paint, press, problems, same, written } from "./ui.js"
 import type { Act, Fonts, Held, Laid, Means, Sights, Target, View, Box } from "./ui.js"
 import { clamp } from "./vec.js"
 import type { ScreensState, World } from "./world.js"
@@ -338,6 +338,10 @@ export class Screens {
     const last = this.checked.get(key)
     if (!key || (last !== undefined && w.s.time - last < LOOKS_AGAIN)) return []
     this.checked.set(key, w.s.time)
-    return this.wrong(w)
+    // What fades in or out is hard to read for a moment. Only what is as faint the next time stays that way.
+    const all = this.wrong(w), faint = new Set(all.filter(p => p.why.includes(FAINT)).map(p => p.why)), before = this.faint
+    this.faint = faint
+    return all.filter(p => !faint.has(p.why) || before.has(p.why))
   }
+  private faint: ReadonlySet<string> = new Set()
 }
