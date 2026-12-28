@@ -12,6 +12,9 @@ pub struct Game {
     /// Whether it came with code for `ichor run`.
     code: bool = false
     kernels: Option<ichor.script.Kernels> = .None
+    /// The module that scripts import kernels from, and the names in it.
+    kernel_module: str = ""
+    kernel_names: Vec<str> = []
     /// The bytes of a call of a kernel that is to run again.
     kept: Vec<u8> = []
 }

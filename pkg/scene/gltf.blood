@@ -474,6 +474,15 @@ priv fn open_file(path: str) -> Opened needs { std.sys.Fs } fails { std.sys.IoEr
     Opened { g, files, pictures }
 }
 
+@derive(std.Json) priv struct GBuffers { buffers: Vec<GBuffer> = [] }
+
+/// The files with the buffers of a `.gltf` file. One that holds its buffer itself, as `.glb` files do, has none.
+pub fn buffers_of(path: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    if path.ends_with(".glb") { return [] }
+    let g = try { std.json.decode_bytes<GBuffers>(std.sys.Fs.read(path)?)? } catch { std.json.Bad { .. } => fail BadFile { path: path.clone(), why: "it is not valid glTF" }, _ => ? }
+    [file_beside(std.path.parent(path) ?? ".", b.uri) for b in g.buffers if b.uri != ""]
+}
+
 /// The clips in a `.gltf` file.
 pub fn load_clips(path: str) -> Vec<Clip> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let o = open_file(path)?

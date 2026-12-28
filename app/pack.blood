@@ -1,0 +1,470 @@
+/// `ichor pack` makes a folder and a zip of a game that a person without any tools can start with a double click.
+///
+/// The package has the program and beside it the folder `data`, or the resources of an app on the Mac. That folder is laid out as the
+/// engine's own one, with the game in `game`, and has only the files that the places of the game read. app/start.blood runs it.
+namespace ichor
+
+priv const PACK_OPTIONS: [str; 7] = ["game", "for", "out", "textures", "dlss", "anyway", "engine"]
+priv const SYSTEMS: [str; 3] = ["mac", "windows", "linux"]
+priv const PACK_EXAMPLE: str = "ichor pack game=games/cafe_night for=windows"
+/// A program that takes this long has stopped.
+priv const PACK_NS: u64 = 1_800_000_000_000
+
+/// A file for the package: where it is, where it goes below `data`, and what it counts as in the answer.
+priv struct Load { from_: str, to: str, of: str }
+
+priv struct Cargo {
+    folders: ichor.game.Folders
+    files: Map<str, Load> = Map.new()
+    inside: Inside = Inside {}
+    /// Files of the game that nobody says where they come from.
+    unknown: Vec<str> = []
+}
+
+/// The whole path of a file, by which it is listed once. Links in it stay as they are.
+priv fn Cargo.whole(c: Cargo, path: str) -> str { std.path.normalize_in(std.path.host_flavor(), std.path.join(c.folders.engine, path)) }
+
+/// Adds a file of the engine or of the game.
+priv fn Cargo.add(mut c: Cargo, path: str, of: str) {
+    let path = c.whole(path)
+    if c.files.contains(path) { return }
+    let to = if path.starts_with("${c.folders.game}/") { "game/${path[c.folders.game.len() + 1..]}" } else if path.starts_with("${c.folders.engine}/") { path[c.folders.engine.len() + 1..].clone() } else { path.clone() }
+    c.files.insert(path.clone(), Load { from_: path.clone(), to, of: of.clone() })
+}
+
+/// Adds a glTF file with its buffers. Its pictures come with those of the scene.
+priv fn Cargo.add_model(mut c: Cargo, path: str, of: str) needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
+    if c.files.contains(c.whole(path)) { return }
+    c.add(path, of)
+    for b in ichor.scene.buffers_of(path)? { c.add(b, of) }
+}
+
+/// What the place of a game names, in the form of script/runtime/handover.ts.
+@derive(std.Json) priv struct NamedModel { name: str, file: Option<str>, off: Option<str> }
+@derive(std.Json) priv struct NamedBy { models: Vec<NamedModel> }
+
+/// Adds all that a place reads.
+priv fn Cargo.add_place(mut c: Cargo, made: Made) needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed, ichor.scene.BadFile } {
+    let base = try { std.json.decode<ichor.game.Base>(made.base)? } catch { std.json.Bad { .. } => fail Refused { why: "the engine's scripts told a scene that can't be read" } }
+    let named = try { std.json.decode<NamedBy>(made.filling)? } catch { std.json.Bad { .. } => fail Refused { why: "the engine's scripts told models that can't be read" } }
+    let filling = try { ichor.game.filling_in(made.filling)? } catch { ichor.game.Wrong { json } => fail refusal_in(json) }
+    let own = "assets/people"
+    if base.scene is .Some(scene) {
+        c.inside.scenes.insert(scene.clone())
+        c.add_model(std.path.join(c.folders.engine, scene), "scene")?
+        own = std.path.join(std.path.parent(scene) ?? ".", "people")
+    }
+    for m in named.models {
+        if m.file is .Some(file) {
+            let path = std.path.join(c.folders.game, "assets/$file")
+            c.add_model(path, "models")?
+        } else {
+            let path = std.path.join(c.folders.engine, "assets/props/${m.name}/${m.name}.gltf")
+            if !std.sys.Fs.exists(path)? { continue }
+            c.add_model(path, "models")?
+            c.inside.models.insert(m.name.clone())
+        }
+    }
+    let figures = [p.figure.clone() for p in filling.people]
+    if filling.player is .Some(f) { figures.push(f.clone()) }
+    if figures.len() > 0 {
+        let from_ = [std.path.join(c.folders.engine, f) for f in FIGURES]
+        if !FIGURES.any(|f| f == own) { from_.push(std.path.join(c.folders.engine, own)) }
+        from_.push(std.path.join(c.folders.game, OWN_FIGURES))
+        let looks = ichor.scene.Scene.new()
+        let women: Vec<bool> = []
+        for name in figures {
+            if name.contains("_MH_") { fail Refused { why: "the figure $name is made of MetaHuman files of Epic Games, and nothing in THIRD_PARTY.md allows to pass these on. Give that character another figure", example: "ichor help figures" } }
+            let .Some(path) = figure_file(from_, name)? else { continue }
+            c.add_model(path, "figures")?
+            c.inside.figures.insert(name.clone())
+            looks.add_gltf(path)?
+            women.push(ichor.people.is_woman(name, looks.rigs[looks.rigs.len() - 1].skeleton))
+        }
+        // The clips of scenes are for the people whom these place. A game has its own characters there.
+        for f in [from_[0].clone(), from_[from_.len() - 1].clone()] {
+            let clips = std.path.join(f, "clips")
+            if !std.sys.Fs.exists(clips)? { continue }
+            for e in std.sys.Fs.list(clips)? { if e.name.ends_with(".gltf") && women.any(|w| ichor.people.is_for(e.name, w)) { c.add_model(std.path.join(clips, e.name), "movements")? } }
+        }
+    }
+    for t in made.scene.textures {
+        let path = c.whole(t.path)
+        let of = if path.contains("/people/") || path.contains("/scans/") || path.contains("/figures/") { "figures" } else if path.contains("/props/") { "models" } else if path.contains("/materials/") { "materials" } else if path.starts_with("${c.folders.game}/") { "models" } else { "scene" }
+        if of == "materials" { c.inside.materials = true }
+        c.add(path, of)
+    }
+}
+
+/// A DDS file without the mips above `limit` pixels.
+fn smaller_dds(path: str, move bytes: Vec<u8>, limit: u32) -> Vec<u8> fails { ichor.scene.BadFile } {
+    let h = ichor.scene.read_dds_header(path, bytes)?
+    let first: u32 = 0
+    let at = h.data_at
+    while first + 1 < h.mips && std.num.max(h.width >> first, h.height >> first) > limit {
+        at += ichor.scene.mip_bytes(h.format, std.num.max(h.width >> first, 1), std.num.max(h.height >> first, 1))
+        first += 1
+    }
+    if first == 0 { return bytes }
+    let (width, height) = (std.num.max(h.width >> first, 1), std.num.max(h.height >> first, 1))
+    let out = bytes[0..h.data_at].to_vec()
+    // The height, the width, the bytes of the largest mip and the number of mips.
+    for x in [(12u64, height), (16, width), (20, ichor.scene.mip_bytes(h.format, width, height).to_u32()), (28, h.mips - first)] { for k in 0..4u64 { out[x.0 + k] = ((x.1 >> (k * 8).to_u32()) & 255).to_u8() } }
+    for b in bytes[at..] { out.push(b) }
+    out
+}
+
+/// The title in plain letters, for the names of files, or `otherwise` when it has too few of these.
+fn file_name_of(title: str, otherwise: str) -> str {
+    let plain_: [(str, str); 12] = [("àáâãäåā", "a"), ("ÀÁÂÃÄÅ", "A"), ("èéêëē", "e"), ("ÈÉÊË", "E"), ("ìíîï", "i"), ("òóôõöø", "o"), ("ÒÓÔÕÖØ", "O"), ("ùúûü", "u"), ("ÙÚÛÜ", "U"), ("çć", "c"), ("ñ", "n"), ("ß", "ss")]
+    let out = ""
+    let lost: u64 = 0
+    for c in title.chars() {
+        if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 32 || c == 45 || c == 95 {
+            out.push_char(c)
+            continue
+        }
+        let found = false
+        for p in plain_ { for x in p.0.chars() { if x == c { found = true; out.push(p.1) } } }
+        // Marks such as an apostrophe can go. Letters can't.
+        if !found && c > 191 { lost += 1 }
+    }
+    let words = [w.trim().clone() for w in out.split(" ") if w.trim() != ""]
+    let name = std.text.join(words, " ")
+    if name == "" || lost > 0 { otherwise.clone() } else { name }
+}
+
+/// Runs a program of the system and fails with what it says.
+priv fn tool(program: str, args: [str], folder: str) needs { std.sys.Process } fails { Refused, std.sys.IoError } {
+    let c = std.sys.command(program)
+    c.args = [a.clone() for a in args]
+    if folder != "" { c.cwd = folder.clone() }
+    c.timeout_ns = PACK_NS
+    try { let _ = std.sys.Process.run(c)? } catch {
+        std.sys.Nonzero { output } => fail Refused { why: "$program failed: ${output.stderr.trim()}" }
+        std.sys.IoError { kind: .NotFound, .. } => fail Refused { why: "$program is not installed here" }
+        _ => ?
+    }
+}
+
+/// Bytes of all files below a folder, or of a file.
+priv fn weight(path: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let s = std.sys.Fs.stat(path)?
+    if !(s.kind is .Dir) { return s.len }
+    let sum: u64 = 0
+    for e in std.sys.Fs.list(path)? { sum += weight(std.path.join(path, e.name))? }
+    sum
+}
+
+priv fn copy_to(from_: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(to) ?? ".")?
+    let _ = std.sys.Fs.copy_file(from_, to)?
+}
+
+/// Copies the files of a folder whose names end as one of `ends`.
+priv fn copy_some(from_: str, to: str, ends: [str]) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    let n: u64 = 0
+    for e in std.sys.Fs.list(from_)? {
+        let path = std.path.join(from_, e.name)
+        if std.sys.Fs.stat(path)?.kind is .Dir { n += copy_some(path, std.path.join(to, e.name), ends)? }
+        else if ends.any(|x| e.name.contains(x)) {
+            copy_to(path, std.path.join(to, e.name))?
+            n += 1
+        }
+    }
+    n
+}
+
+/// The system that this program runs on.
+priv fn own_system() -> str { if std.os.target() is .MacOs { "mac" } else if std.os.target() is .Windows { "windows" } else { "linux" } }
+
+/// Makes the package and tells about it.
+fn pack(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Env, std.sys.Process } {
+    try { pack_game(args)? } catch {
+        Refused { why, valid, example } => Refused { why, valid, example }.answer()
+        ichor.game.Wrong { json } => json
+        ichor.game.Broken { why } => Refused { why }.answer()
+        ichor.gpu.GpuError { what, .. } | ichor.motion.MotionError { what } => Refused { why: what }.answer()
+        ichor.scene.BadFile { path, why } => Refused { why: "$path: $why" }.answer()
+        std.sys.IoError { path, kind } => Refused { why: "$path: $kind" }.answer()
+        std.Malformed { .. } => Refused { why: "a file can't be read" }.answer()
+        _ => Refused { why: "the icon can't be written" }.answer()
+    }
+}
+
+priv fn pack_game(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Env, std.sys.Process } fails { Refused, ichor.game.Wrong, ichor.game.Broken, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed, image.Error } {
+    for a in args { if !PACK_OPTIONS.any(|o| a.starts_with("$o=")) { fail Refused { why: "\"$a\" is no option of pack", valid: ["${o}=" for o in PACK_OPTIONS], example: PACK_EXAMPLE } } }
+    let system = option(args, "for") ?? own_system()
+    if !SYSTEMS.any(|s| s == system) { fail Refused { why: "there are no packages for \"$system\"", valid: [s.clone() for s in SYSTEMS], example: PACK_EXAMPLE } }
+    if system == "mac" && own_system() != "mac" { fail Refused { why: "a package for the Mac needs Apple's tools for its signature, so make it on a Mac" } }
+    let anyway = (option(args, "anyway") ?? "0") != "0"
+    let dlss = (option(args, "dlss") ?? "0") != "0"
+    let limit = number("textures", option(args, "textures") ?? "2048")?
+    if limit < 64.0 || limit > 16384.0 { fail Refused { why: "textures goes from 64 to 16384 pixels", example: "$PACK_EXAMPLE textures=1024" } }
+    let engine = std.path.resolve(option(args, "engine") ?? ".")?
+    let folders = ichor.game.Folders { engine: engine.clone(), game: std.path.resolve(option(args, "game") ?? ".")? }
+    if !std.sys.Fs.exists(std.path.join(folders.game, "game.ts"))? { fail Refused { why: "there is no game in ${folders.game}", example: PACK_EXAMPLE } }
+
+    let tried = about_game("try", ["game=${folders.game}", "engine=$engine"])?
+    if is_refusal(tried) && !anyway { return "{\"ok\":false,\"error\":\"ichor try finds mistakes, so players would too. Mend them, or pack it all the same with anyway=1\",\"try\":$tried}" }
+
+    // The program and what it loads besides, which other systems have in a folder of their own.
+    let is_own = system == own_system()
+    let built = if is_own { engine.clone() } else { std.path.join(engine, "build/$system") }
+    let program = if is_own { std.sys.Process.self_path()? } else { std.path.join(built, if system == "windows" { "ichor.exe" } else { "ichor" }) }
+    if !std.sys.Fs.exists(program)? { fail Refused { why: "$program is missing. ${if system == "windows" { "tools/windows/build.sh makes it" } else { "Build the engine on Linux, and copy build/ichor from there" }}" } }
+
+    let library = library_of(engine, folders.game)?
+    let cargo = Cargo { folders: folders.clone() }
+    cargo.inside.system = system.clone()
+    let g = ichor.game.Game.open(folders, library, .None)?
+    for place in g.places()? {
+        let made = make_place(mut g, folders, library, place)?
+        cargo.add_place(made)?
+    }
+    g.close()
+
+    // The own files of the game, and what it says about them.
+    let own_words = ""
+    let words_at = std.path.join(folders.game, "credits.txt")
+    if std.sys.Fs.exists(words_at)? { own_words = "${std.sys.Fs.read_text(words_at)?.trim()}\n" }
+    let assets = std.path.join(folders.game, "assets")
+    if std.sys.Fs.exists(assets)? { for e in std.sys.Fs.list(assets)? {
+        let path = std.path.join(assets, e.name)
+        if e.name.ends_with(".png") { cargo.add(path, "pictures") }
+        if !e.name.ends_with(".ts") { continue }
+        for l in std.sys.Fs.read_text(path)?.split("\n") { if l.trim().starts_with("credit:") {
+            let text = l.trim()["credit:".len()..].trim()
+            if text.len() > 3 && !text.contains(HOLDS_PLACE) { own_words.push("\n${e.name[0..e.name.len() - 3]}: ${text[1..text.len() - if text.ends_with(",") { 2u64 } else { 1 }]}\n") }
+        } }
+    } }
+    for f in cargo.files.keys_view() {
+        if !f.starts_with("$assets/") || !(f.ends_with(".gltf") || f.ends_with(".glb")) || f.contains("/clips/") { continue }
+        let below = f[assets.len() + 1..].clone()
+        let name = below.split("/")
+        // The folder of the file, or the file itself.
+        let word = if name.len() > 1 { name[name.len() - 2].clone() } else { name[0].split(".")[0].clone() }
+        if !own_words.contains(word) && !cargo.unknown.contains(word) { cargo.unknown.push(word) }
+    }
+    if cargo.unknown.len() > 0 && !anyway { fail Refused { why: "nobody says who made ${std.text.join(cargo.unknown.clone(), ", ")} and whether that may be passed on. Write a line about each into $words_at, with its name, or pack it all the same with anyway=1", example: "old_chair: \"Old chair\" by Someone, CC BY 4.0, https://example.com/old_chair" } }
+
+    let title = ""
+    let out = std.path.resolve(option(args, "out") ?? folders.out("pack"))?
+    std.sys.Fs.make_dir_all(out)?
+    let work = std.path.join(out, "making-$system")
+    if std.sys.Fs.exists(work)? { std.sys.Fs.remove_tree(work)? }
+    let data = std.path.join(work, "data")
+    std.sys.Fs.make_dir_all(data)?
+    errdefer remove_quietly(work)
+    let p = ichor.game.pack_scripts(folders, library, data)?
+    title = p.title.clone()
+    p.name = file_name_of(title, std.path.file_name(folders.game) ?? "Game")
+    std.sys.Fs.write(std.path.join(data, ichor.game.PACK), std.bytes.of_str(std.json.encode(p)))?
+
+    let room: Map<str, u64> = Map.new()
+    let largest: Vec<(u64, str)> = []
+    for f in cargo.files.keys_view() {
+        let .Some(l) = cargo.files.lookup(f) else { continue }
+        let to = std.path.join(data, l.to)
+        let bytes: u64 = 0
+        if l.to.ends_with(".dds") {
+            let small = smaller_dds(l.from_, std.sys.Fs.read(l.from_)?, limit.to_u32())?
+            bytes = small.len()
+            std.sys.Fs.make_dir_all(std.path.parent(to) ?? ".")?
+            std.sys.Fs.write(to, small)?
+        } else {
+            copy_to(l.from_, to)?
+            bytes = std.sys.Fs.stat(to)?.len
+        }
+        room.insert(l.of.clone(), (room.lookup(l.of) ?? 0) + bytes)
+        largest.push((bytes, l.to.clone()))
+    }
+
+    // The engine: shaders, letters, and on RTX cards NVIDIA's and Intel's networks.
+    let _ = copy_some(std.path.join(engine, "shaders"), std.path.join(data, "shaders"), [".h", ".bin", if system == "mac" { ".metal" } else { ".slang" }])?
+    let _ = copy_some(std.path.join(engine, "script/fonts"), std.path.join(data, "script/fonts"), [".ttf"])?
+    if system != "mac" {
+        for f in shaders_for_cards(folders)? { copy_to(std.path.join(engine, "${ichor.vulkan.CACHE}/$f"), std.path.join(data, "${ichor.vulkan.CACHE}/$f"))? }
+    }
+    let texts: Vec<(str, str)> = []
+    for t in LICENSES { if t.2 == "" || t.2 == system || (t.2 == "scene" && cargo.inside.scenes.contains("assets/bistro/bistro.gltf")) || (t.2 == "people" && cargo.inside.figures.len() > 0) { texts.push((t.0.clone(), std.sys.Fs.read_text(std.path.join(engine, t.1))?)) } }
+    if dlss {
+        cargo.inside.dlss = true
+        texts.append_move(add_networks(system, built, data)?)
+    }
+    let third_party = std.sys.Fs.read_text(std.path.join(engine, "THIRD_PARTY.md"))?
+    let credits = credits_of(title, third_party, cargo.inside, own_words, texts)
+    room.insert("engine", weight(data)? + std.sys.Fs.stat(program)?.len - [x.0 for x in largest].fold(0u64, |a, b| a + b))
+
+    let icons = icon_of(folders.game, title)?
+    let made = finish_for(system, program, p, work, out, icons, credits)?
+    if std.sys.Fs.exists(work)? { std.sys.Fs.remove_tree(work)? }
+    let zip = "$made${if system == "mac" { "" } else { " ($system)" }}.zip"
+    if std.sys.Fs.exists(zip)? { std.sys.Fs.remove(zip)? }
+    let name = std.path.file_name(made) ?? ""
+    if own_system() == "mac" { tool("ditto", ["-c", "-k", "--norsrc", "--keepParent", made.clone(), zip.clone()], "")? }
+    else if own_system() == "windows" { tool("tar", ["-a", "-c", "-f", zip.clone(), name.clone()], out)? }
+    else { tool("zip", ["-q", "-r", "-X", zip.clone(), name.clone()], out)? }
+
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_bool("ok", true)
+    j.field_str("folder", made)
+    j.field_str("zip", zip)
+    j.field_f64("mb", megabytes(weight(made)?))
+    j.field_f64("zip_mb", megabytes(std.sys.Fs.stat(zip)?.len))
+    j.key("room_mb")
+    j.begin_object()
+    let kinds = room.entries()
+    kinds.sort_by { a, b => b.1.cmp(a.1) }
+    for k in kinds { j.field_f64(k.0, megabytes(k.1)) }
+    j.end_object()
+    j.key("largest_mb")
+    j.begin_object()
+    largest.sort_by { a, b => b.0.cmp(a.0) }
+    for x in largest[0..std.num.min(largest.len(), 6)] { j.field_f64(x.1, megabytes(x.0)) }
+    j.end_object()
+    let notes: Vec<str> = []
+    if is_refusal(tried) { notes.push("ichor try finds mistakes in this game") }
+    if cargo.unknown.len() > 0 { notes.push("nobody says who made ${std.text.join(cargo.unknown.clone(), ", ")}, so do not pass this package on") }
+    if dlss { notes.push(NVIDIA_ASKS.clone()) } else if system != "mac" { notes.push("The engine's own denoiser cleans the picture. dlss=1 puts NVIDIA's DLSS and Open Image Denoise inside, for a better picture on RTX cards. NVIDIA's license has rules for that, which the answer then tells") }
+    if system == "mac" { notes.push("It has a local signature. macOS stops it once when it comes from the internet: the player opens System Settings, Privacy & Security, and clicks Open Anyway") }
+    if system == "windows" { notes.push("Windows may say that it protected the PC. The player clicks More info, and then Run anyway") }
+    if notes.len() > 0 {
+        j.key("notes")
+        j.begin_array()
+        for n in notes { j.str(n) }
+        j.end_array()
+    }
+    j.end_object()
+    j.finish()
+}
+
+priv const NVIDIA_ASKS: str = "NVIDIA's license lets DLSS be passed on inside of a game, and not by itself. It asks for NVIDIA's marks on the start screen and in the credits, and for a notice to NVIDIA before a commercial release: https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt. DLSS 5 stays out, because NVIDIA gives it away only as a part of RTX Remix"
+
+/// Licenses whose text has to come along, with the file that has it, and what it is for when it is not for all packages.
+priv const LICENSES: [(str, str, str); 11] = [
+    ("License of Blood, the language of the engine", "licenses/blood.txt", "")
+    ("License of bbox3d", "licenses/bbox3d.txt", "")
+    ("License of QuickJS-ng", "pkg/script/quickjs/LICENSE", "")
+    ("License of wasm3", "pkg/script/wasm3/LICENSE", "")
+    ("License of the font Inter", "script/fonts/sans.license.txt", "")
+    ("License of the font Source Serif 4", "script/fonts/serif.license.txt", "")
+    ("License of the font JetBrains Mono", "script/fonts/mono.license.txt", "")
+    ("License of Microsoft Rocketbox", "licenses/rocketbox.txt", "people")
+    ("License of niagara_bistro", "licenses/niagara_bistro.txt", "scene")
+    ("Licenses of the libraries of LLVM and MinGW-w64", "licenses/llvm-mingw.txt", "windows")
+    ("License of the way that letters are filled, from font-rs", "licenses/apache.txt", "")
+]
+
+priv fn megabytes(bytes: u64) -> f64 { std.f64.round(bytes.to_f64() / 100000.0) / 10.0 }
+
+priv fn remove_quietly(folder: str) needs { std.sys.Fs } { try { std.sys.Fs.remove_tree(folder)? } catch { std.sys.IoError { .. } => {} } }
+
+/// The compiled shaders for the cards of Windows and Linux, by their names in `ichor.vulkan.CACHE`. A small world tells what
+/// they are made of.
+priv fn shaders_for_cards(folders: ichor.game.Folders) -> Vec<str> needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+    let dev = ichor.gpu.Gpu.open(Set.new(), ichor.vulkan.CACHE)?
+    defer ichor.gpu.Gpu.close(dev)
+    let s = ichor.scene.Scene.new()
+    let gray = s.add_material("floor", ichor.scene.Material { base: math.Vec3.splat(0.4) })
+    let mesh = s.add_box(math.Vec3.new(4.0, 0.2, 4.0), gray)
+    let object = s.add_object("floor", false)
+    s.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.IDENTITY })
+    let view_ = s.view
+    let world = ichor.render.World.load(dev, move s, 64, "shaders")?
+    let r = ichor.render.Renderer.new(dev, move world, view_, ichor.render.Settings { width: 256, height: 144 }, "shaders")?
+    let out = ichor.vulkan.compiled(ichor.vulkan.PLACE_INSTANCES)?
+    for x in r.all_sources("slang")? { out.append_move(ichor.vulkan.compiled(x)?) }
+    out
+}
+
+/// Puts NVIDIA's and Intel's networks into a package. Returns their licenses.
+priv fn add_networks(system: str, built: str, data: str) -> Vec<(str, str)> needs { std.sys.Fs } fails { Refused, std.sys.IoError, std.Malformed } {
+    if system == "mac" { fail Refused { why: "DLSS is for NVIDIA cards, and Macs have none. On a Mac, MetalFX does the same work" } }
+    let out: Vec<(str, str)> = []
+    let ends = if system == "windows" { [".dll"] } else { [".so"] }
+    for x in [("dlss", "License of NVIDIA DLSS"), ("oidn", "License of Open Image Denoise")] {
+        let from_ = std.path.join(built, "build/${x.0}")
+        let license = std.path.join(from_, "LICENSE.txt")
+        if !std.sys.Fs.exists(license)? { fail Refused { why: "$license is missing. tools/fetch_${x.0}.sh fetches it for Linux with the files that it is for, and the README tells where the files for Windows come from" } }
+        let _ = copy_some(from_, std.path.join(data, "build/${x.0}"), ends)?
+        out.push((x.1.clone(), std.sys.Fs.read_text(license)?))
+        let more = std.path.join(from_, "third-party-programs.txt")
+        if std.sys.Fs.exists(more)? { out.push(("Licenses inside of Open Image Denoise", std.sys.Fs.read_text(more)?)) }
+    }
+    out
+}
+
+/// Puts the program beside its data in the way of a system. Returns the folder that people get.
+priv fn finish_for(system: str, program: str, p: ichor.game.Pack, work: str, out: str, icons: [Vec<u8>], credits: str) -> str needs { std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let made = std.path.join(out, if system == "mac" { "${p.name}.app" } else { "$system/${p.name}" })
+    if std.sys.Fs.exists(made)? { std.sys.Fs.remove_tree(made)? }
+    if system == "mac" {
+        let contents = std.path.join(made, "Contents")
+        std.sys.Fs.make_dir_all(std.path.join(contents, "MacOS"))?
+        std.sys.Fs.rename(std.path.join(work, "data"), std.path.join(contents, "Resources"))?
+        let to = std.path.join(contents, "MacOS/${p.name}")
+        let _ = std.sys.Fs.copy_file(program, to)?
+        make_runnable(to)?
+        std.sys.Fs.write(std.path.join(contents, "Resources/icon.icns"), mac_icon(icons))?
+        std.sys.Fs.write(std.path.join(contents, "Resources/CREDITS.txt"), std.bytes.of_str(credits))?
+        std.sys.Fs.write(std.path.join(contents, "Info.plist"), std.bytes.of_str(info_plist(p)))?
+        std.sys.Fs.write(std.path.join(contents, "PkgInfo"), std.bytes.of_str("APPL????"))?
+        tool("codesign", ["--force", "--sign", "-", made.clone()], "")?
+        return made
+    }
+    std.sys.Fs.make_dir_all(made)?
+    std.sys.Fs.rename(std.path.join(work, "data"), std.path.join(made, "data"))?
+    let to = std.path.join(made, if system == "windows" { "${p.name}.exe" } else { p.name.clone() })
+    if system == "windows" { std.sys.Fs.write(to, windows_program(std.sys.Fs.read(program)?, icons)?)? } else {
+        let _ = std.sys.Fs.copy_file(program, to)?
+        make_runnable(to)?
+        std.sys.Fs.write(std.path.join(made, "data/icon.png"), icons[icons.len() - 1].clone())?
+    }
+    // Editors of Windows need both marks at the end of a line.
+    std.sys.Fs.write(std.path.join(made, "CREDITS.txt"), std.bytes.of_str(if system == "windows" { credits.replace("\r\n", "\n").replace("\n", "\r\n") } else { credits.clone() }))?
+    made
+}
+
+priv fn make_runnable(path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.set_file_mode(fd, 0o755)?
+}
+
+priv fn info_plist(p: ichor.game.Pack) -> str {
+    let safe: fn(str) -> str = { t => t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;") }
+    let id = p.name.replace(" ", "-").replace("_", "-").lower()
+    let entries: [(str, str); 12] = [
+        ("CFBundleName", p.title.clone()), ("CFBundleDisplayName", p.title.clone()), ("CFBundleExecutable", p.name.clone()), ("CFBundleIdentifier", "game.ichor.$id"), ("CFBundleIconFile", "icon")
+        ("CFBundlePackageType", "APPL"), ("CFBundleShortVersionString", "1.0"), ("CFBundleVersion", "1"), ("CFBundleInfoDictionaryVersion", "6.0"), ("LSMinimumSystemVersion", "15.0")
+        ("LSApplicationCategoryType", "public.app-category.games"), ("NSPrincipalClass", "NSApplication")
+    ]
+    let out = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n"
+    for e in entries { out.push("    <key>${e.0}</key>\n    <string>${safe(e.1)}</string>\n") }
+    out.push("    <key>NSHighResolutionCapable</key>\n    <true/>\n    <key>LSArchitecturePriority</key>\n    <array><string>arm64</string></array>\n</dict>\n</plist>\n")
+    out
+}
+
+test "titles become names that every system takes" {
+    assert file_name_of("Night at the café", "cafe_night") == "Night at the cafe"
+    assert file_name_of("Who? Me: \"yes\"/no", "x") == "Who Me yesno"
+    assert file_name_of("夜のカフェ", "cafe_night") == "cafe_night" && file_name_of("!!", "x") == "x"
+}
+
+test "a picture loses its largest mips" {
+    let file = std.bytes.Bytes.new()
+    for w in [0x2053_4444u32, 124, 0, 16, 32, 512, 0, 3] { file.push_u32_le(w) }
+    while file.len() < 84 { file.push_byte(0) }
+    file.push_u32_le(0x3031_5844)
+    while file.len() < 128 { file.push_byte(0) }
+    file.push_u32_le(98)
+    while file.len() < 148 { file.push_byte(0) }
+    // 32x16, 16x8 and 8x4 pixels in blocks of 4x4 with 16 bytes each.
+    for m in [(1u8, 512u64), (2, 128), (3, 32)] { for _ in 0..m.1 { file.push_byte(m.0) } }
+    let small = smaller_dds("a.dds", file.view_of().to_vec(), 16) ?? []
+    let h = ichor.scene.read_dds_header("a.dds", small)?
+    assert (h.width, h.height, h.mips) == (16, 8, 2) && small.len() == 148 + 160 && small[148] == 2 && small[small.len() - 1] == 3
+    assert (smaller_dds("a.dds", file.view_of().to_vec(), 64) ?? []).len() == file.len()
+}

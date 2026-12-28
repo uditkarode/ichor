@@ -1,0 +1,21 @@
+/// The calls into the system that a program makes when someone starts it with a double click.
+namespace ichor.start
+
+pub shareable extern service Start {
+    fn enter(folder: std.ffi.CStr) -> i32 = "ichor_start_enter";
+    fn log(file: std.ffi.CStr) -> i32 = "ichor_start_log";
+    fn tell(title: std.ffi.CStr, text: std.ffi.CStr) -> i32 = "ichor_start_tell";
+    fn again(program: std.ffi.CStr, words: std.ffi.CStr) -> i32 = "ichor_start_again";
+}
+
+/// Makes `folder` the one that paths begin in. Returns whether that worked, as all of these do.
+pub fn enter(folder: str) -> bool needs { Start } { provide { std.mem.Arena } { Start.enter(std.ffi.CStr.from_str(folder) ?? c".") != 0 } }
+
+/// Writes all that the program prints from now on to a new file.
+pub fn log_to(file: str) -> bool needs { Start } { provide { std.mem.Arena } { Start.log(std.ffi.CStr.from_str(file) ?? c"log.txt") != 0 } }
+
+/// Shows a message in a window and waits until someone closes it. False where the system has no way to show one.
+pub fn tell(title: str, text: str) -> bool needs { Start } { provide { std.mem.Arena } { Start.tell(std.ffi.CStr.from_str(title) ?? c"ichor", std.ffi.CStr.from_str(text) ?? c"It does not run on this computer.") != 0 } }
+
+/// Ends this program and starts it anew with the same words behind its name. It only returns when that does not work.
+pub fn start_again(program: str, words: [str]) needs { Start } { provide { std.mem.Arena } { let _ = Start.again(std.ffi.CStr.from_str(program) ?? c"", std.ffi.CStr.from_str(std.text.join([w.clone() for w in words], "\n")) ?? c"") } }

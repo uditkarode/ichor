@@ -1,0 +1,157 @@
+/// Who made what is inside of a packed game, for its file CREDITS.txt. The table and the texts come from THIRD_PARTY.md.
+namespace ichor
+
+/// What a package has of the work of others.
+struct Inside {
+    /// The names of things out of assets/props, and of figures.
+    models: Set<str> = Set.new()
+    figures: Set<str> = Set.new()
+    /// The files of the scenes.
+    scenes: Set<str> = Set.new()
+    materials: bool = false
+    system: str = ""
+    dlss: bool = false
+}
+
+/// Text without the marks of Markdown. A link has its address behind it.
+fn plain(text: str) -> str {
+    let out = ""
+    let rest = text.replace("`", "").replace("**", "")
+    loop {
+        let open = rest.find("](") ?? break
+        let start = open
+        while start > 0 && rest.byte(start) != '[' { start -= 1 }
+        let end = rest.find_from(")", open) ?? break
+        out.push(rest[0..start])
+        out.push(rest[start + 1..open])
+        out.push(" (${rest[open + 2..end]})")
+        rest = rest[end + 1..].clone()
+    }
+    out.push(rest)
+    out
+}
+
+/// The lines below a heading, up to the next one.
+priv fn section(all: str, heading: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let on = false
+    for l in all.split("\n") {
+        if l.starts_with("## ") { on = l == "## $heading" } else if on && l.trim() != "" { out.push(l.clone()) }
+    }
+    out
+}
+
+/// The cells of the rows of a table, without its head.
+priv fn rows(lines: [str]) -> Vec<Vec<str>> {
+    let out: Vec<Vec<str>> = []
+    let head = true
+    for l in lines {
+        if !l.starts_with("|") { continue }
+        if l.starts_with("|---") { head = false }
+        else if !head {
+            let cells: Vec<str> = []
+            let row = l[1..l.len() - 1].clone()
+            for c in row.split(" | ") { cells.push(c.trim().clone()) }
+            out.push(cells)
+        }
+    }
+    out
+}
+
+priv fn prose(lines: [str]) -> Vec<str> { [plain(l) for l in lines if !l.starts_with("|")] }
+
+/// A heading, and lines below it with an empty one between them.
+priv fn add_part(mut out: str, heading: str, lines: [str]) {
+    if lines.len() == 0 { return }
+    out.push("\n\n${heading.upper()}\n")
+    for l in lines { out.push("\n$l\n") }
+}
+
+/// The text of CREDITS.txt. `own` is what the game says about its own files, and `texts` are licenses with a heading each.
+fn credits_of(title: str, third_party: str, x: Inside, own: str, texts: [(str, str)]) -> str {
+    let out = "$title\n\nMade with Ichor, a path traced game engine.\n"
+    if own.trim() != "" { add_part(mut out, "This game", [own.trim().clone()]) }
+
+    let things = section(third_party, "Things in the street")
+    // The café has things of this table inside of its own file.
+    let cafe = x.scenes.contains("assets/honore/honore.gltf")
+    let found: Vec<str> = []
+    for r in rows(things) {
+        if r.len() < 3 { continue }
+        let named = r[0].split("`")
+        let is_in = cafe
+        for k in 0..named.len() { if k % 2 == 1 && x.models.contains(named[k]) { is_in = true } }
+        if is_in { found.push("${plain(r[0])}: ${plain(r[1])}. License: ${plain(r[2])}") }
+    }
+    if found.len() > 0 {
+        let all = prose(things)
+        all.append_move(found)
+        add_part(mut out, "Things", all)
+    }
+
+    let downloads = rows(section(third_party, "Files that the tools download"))
+    let from: Vec<str> = []
+    for r in downloads {
+        if r.len() < 3 { continue }
+        if (r[0].contains("street") && x.scenes.contains("assets/bistro/bistro.gltf")) || (r[0].contains("people") && x.figures.len() > 0) { from.push("${plain(r[0])}: ${plain(r[1])}. License: ${plain(r[2])}") }
+    }
+    for l in prose(section(third_party, "The café")) {
+        let scanned = l.starts_with("The people whom")
+        if if scanned { x.figures.items_view().any(|f| f.contains("_Scan_")) } else { cafe } { from.push(l.clone()) }
+    }
+    add_part(mut out, "The scene and the people", from)
+
+    if x.materials {
+        let materials = section(third_party, "Materials of rooms")
+        let all = prose(materials)
+        for r in rows(materials) { if r.len() > 1 { all.push("${plain(r[0])}: ${plain(r[1])}. License: CC0") } }
+        add_part(mut out, "Materials", all)
+    }
+
+    let code: Vec<str> = ["${plain(r[1])}. License: ${plain(r[2])}" for r in rows(section(third_party, "Code in this repository")) if r.len() > 2]
+    let packages = section(third_party, "Packages")
+    for r in rows(packages) { if r.len() > 1 && !r[0].contains("used by") { code.push("${plain(r[0])}. License: ${plain(r[1])}") } }
+    if x.dlss { for l in prose(packages) { if l.starts_with("DLSS (") || l.starts_with("Open Image Denoise") { code.push(l.clone()) } } }
+    add_part(mut out, "The engine", code)
+
+    for t in texts { add_part(mut out, t.0, [t.1.trim().clone()]) }
+    out
+}
+
+test "credits name what is inside and leave out the rest" {
+    let text = """
+        ## Files that the tools download
+
+        | What | From | License |
+        |---|---|---|
+        | The street | [bistro](https://a.b/c) | MIT |
+        | The people and their motion | [Rocketbox](https://r.b) | MIT |
+
+        ## Things in the street
+
+        The tools make them smaller.
+
+        | Prop | From | License |
+        |---|---|---|
+        | `knife`, `fork` | [Cutlery](https://x.y/z) by A | CC BY 4.0 |
+        | `van` | [Van](https://v.w) by B | CC0 |
+
+        ## Packages
+
+        | What | License |
+        |---|---|
+        | [physics](https://p.q) | MIT |
+        | [paint](https://p.r), used by the tools | MIT |
+
+        [DLSS](https://n.v) is of NVIDIA.
+        """
+    let x = Inside {}
+    x.models.insert("fork")
+    let c = credits_of("Game", text, x, "The song is mine.", [("License of it", "Do what you want.")])
+    for part_ in ["The song is mine.", "knife, fork: Cutlery (https://x.y/z) by A. License: CC BY 4.0", "smaller", "physics (https://p.q). License: MIT", "LICENSE OF IT", "Do what you want."] { assert c.contains(part_) }
+    for part_ in ["Van", "bistro", "Rocketbox", "paint", "DLSS"] { assert !c.contains(part_) }
+    x.dlss = true
+    x.scenes.insert("assets/bistro/bistro.gltf")
+    let c = credits_of("Game", text, x, "", [])
+    assert c.contains("DLSS (https://n.v) is of NVIDIA.") && c.contains("bistro") && !c.contains("THIS GAME")
+}

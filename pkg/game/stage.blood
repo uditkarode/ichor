@@ -172,7 +172,7 @@ pub fn Stage.furnish(mut st: Stage, mut s: ichor.scene.Scene, folders: Folders, 
     st.shapes = shapes_of(s, models)
     let movers = [[s.place_model(models[k], .None, math.Transform.IDENTITY).1.clone() for k in st.forms_of(t)] for t in filling.things]
     // Only kernels make copies.
-    if rust_files(folders)?.len() > 0 { s.copied = models.clone() }
+    if has_kernels(folders)? { s.copied = models.clone() }
     s.find_colors()
     st.light = ichor.light.Light.new(s, st.sky)
     movers

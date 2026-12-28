@@ -101,6 +101,7 @@ priv fn rust_files(f: Folders) -> Vec<RustFile> needs { std.sys.Fs } fails { std
 
 /// Gets the kernels of the game ready before its scripts run. Returns the names that these can import.
 fn Game.open_kernels(mut g: Game, outside: Outside) -> Vec<str> needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError } {
+    if g.folders.packed { return g.open_packed_kernels()? }
     let files = rust_files(g.folders)?
     let types = g.folders.out("kernels.d.ts")
     if files.len() == 0 {
@@ -114,6 +115,8 @@ fn Game.open_kernels(mut g: Game, outside: Outside) -> Vec<str> needs { ichor.sc
     let w: Written = decode(told, "the kernels")?
     std.sys.Fs.write(types, std.bytes.of_str(w.types))?
     g.script.add("kernels", w.module)
+    g.kernel_module = w.module.clone()
+    g.kernel_names = [n.clone() for n in w.names]
     let wrong = build(g.folders, w.rust)?
     if wrong != "" { let _ = g.finish(g.script.call("engine_rust", wrong, PATIENT), outside)? }
     else {

@@ -18,8 +18,8 @@ priv const LONGEST_NS: u64 = 60_000_000_000
 /// Why a game can't be loaded: the compiler or a file is missing.
 pub struct Broken { pub why: str }
 
-/// Where the engine keeps its scripts and tools, and where a game is.
-pub struct Folders { pub engine: str, pub game: str }
+/// Where the engine keeps its scripts and tools, and where a game is. In a `packed` game all of that is compiled: see packed.blood.
+pub struct Folders { pub engine: str, pub game: str, pub packed: bool = false }
 
 pub fn Folders.out(f: Folders, name: str) -> str { std.path.join(f.game, "out/$name") }
 
@@ -67,6 +67,7 @@ priv fn run(f: Folders, more: [str]) -> str needs { std.sys.Fs, std.sys.Process 
 /// Writes the JavaScript of all scripts of a game to its folder `out/js`, and with `code` that of the file `CODE` too. Returns
 /// their names, and the mistakes in how they are written. Types are not looked at yet.
 pub fn emit(f: Folders, code: bool) -> (Vec<str>, str) needs { std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError } {
+    if f.packed { return (read_pack(f.engine)?.scripts.clone(), "") }
     let files = sources(f.game)?
     if !files.contains("game.ts") { fail Broken { why: "there is no game in ${f.game}: it has no game.ts. Begin one with: ichor new ${f.game}" } }
     let args: Vec<str> = ["--noCheck", "--rootDir", f.game.clone(), "--outDir", f.out("js"), std.path.join(f.engine, "script/ichor.d.ts")]
@@ -77,6 +78,7 @@ pub fn emit(f: Folders, code: bool) -> (Vec<str>, str) needs { std.sys.Fs, std.s
 
 /// Checks the types of a game, with the names in `out/names.d.ts` and those of its kernels.
 pub fn check(f: Folders, code: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError } {
+    if f.packed { return "" }
     let args: Vec<str> = ["--noEmit", std.path.join(f.engine, "script/ichor.d.ts")]
     for x in ["names.d.ts", "kernels.d.ts"] { if std.sys.Fs.exists(f.out(x))? { args.push(f.out(x)) } }
     for x in sources(f.game)? { args.push(std.path.join(f.game, x)) }
@@ -86,6 +88,7 @@ pub fn check(f: Folders, code: bool) -> str needs { std.sys.Fs, std.sys.Process 
 
 /// Compiles the engine's own scripts when one of them is newer than what was made of them. Returns their names.
 pub fn emit_engine(f: Folders) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError } {
+    if f.packed { return read_pack(f.engine)?.engine.clone() }
     let from_ = std.path.join(f.engine, "script")
     let to = std.path.join(f.engine, "build/script")
     let made = std.path.join(to, "made")

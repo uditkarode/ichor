@@ -7,7 +7,22 @@ priv fn hash(text: str) -> u64 {
     h
 }
 
-priv const CACHE: str = "build/spirv"
+/// Where compiled shaders are, and what the driver makes of them when nobody names another folder for that.
+pub const CACHE: str = "build/spirv"
+
+/// The source as a card with or without micromaps compiles it.
+fn source_for(source: str, micromaps: bool) -> str { if micromaps { "#define MICROMAPS\n$source" } else { source.clone() } }
+
+/// The names of the files in `CACHE` that cards need for a source, which are compiled where they are missing.
+pub fn compiled(source: str) -> Vec<str> needs { std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError } {
+    let out: Vec<str> = []
+    for micromaps in [false, true] {
+        let text = source_for(source, micromaps)
+        let _ = spirv(text)?
+        out.push("${hash(text)}.spv")
+    }
+    out
+}
 
 /// SPIR-V for a Slang source, from `build/spirv` when it was compiled before, there or on another machine.
 priv fn spirv(source: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError } {
@@ -30,7 +45,7 @@ priv fn spirv(source: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fail
 /// A shader module. `MICROMAPS` is defined in its source where the card has them.
 fn State.compile(s: State, source: str) -> u64 needs { Sys, Call, std.Unsafe, std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError } {
     let d = s.desk()
-    let bytes = spirv(if s.has.micromaps { "#define MICROMAPS\n$source" } else { source })?
+    let bytes = spirv(source_for(source, s.has.micromaps))?
     let code = Sys.allocate(1, bytes.len())
     let _ = Sys.put_bytes(code, bytes, bytes.len())
     let out = d.result()
@@ -40,12 +55,14 @@ fn State.compile(s: State, source: str) -> u64 needs { Sys, Call, std.Unsafe, st
     load(out)
 }
 
-priv const PIPELINES: str = "$CACHE/pipelines.bin"
+/// The file for `keep_pipelines`.
+priv fn State.pipelines_file(s: State) -> str needs { std.Unsafe } { std.path.join(c_text(s.keeps, 4096), "pipelines.bin") }
 
 /// What the driver made of the shaders when they last ran here. It checks by itself whether that still fits.
 fn State.open_pipelines(s: State) -> u64 needs { Sys, Call, std.Unsafe, std.sys.Fs } {
     let bytes: Vec<u8> = []
-    try { if std.sys.Fs.exists(PIPELINES)? { bytes = std.sys.Fs.read(PIPELINES)? } } catch { _ => {} }
+    let file = s.pipelines_file()
+    try { if std.sys.Fs.exists(file)? { bytes = std.sys.Fs.read(file)? } } catch { _ => {} }
     let data = Sys.allocate(1, bytes.len() + 1)
     let _ = Sys.put_bytes(data, bytes, bytes.len())
     let d = s.desk()
@@ -76,7 +93,7 @@ fn State.keep_pipelines(s: State) needs { Sys, Call, std.Unsafe, std.sys.Fs } {
     let out = std.bytes.Bytes.with_capacity(count + 4)
     for w in words { out.push_u32_le(w) }
     // Without the file the next start only takes longer.
-    try { std.sys.Fs.write(PIPELINES, out.into_vec())? } catch { _ => {} }
+    try { std.sys.Fs.write(s.pipelines_file(), out.into_vec())? } catch { _ => {} }
 }
 
 /// A compute pipeline for each entry of a module. The driver takes about a second for one, so all threads share the work.

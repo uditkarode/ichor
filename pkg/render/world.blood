@@ -554,15 +554,23 @@ priv fn own_geometry(s: ichor.scene.Scene, m: u32, positions: ichor.gpu.Buffer, 
     if holes.first.lookup(m) is .Some(first_hole) { ichor.gpu.TriangleGeometry { holes: holes.map, first_hole, ..g } } else { g }
 }
 
-pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limit: u32, shaders: str) -> World needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed, ichor.scene.BadFile } { World.load_after(dev, move s, texture_limit, shaders, Kept {})? }
+pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limit: u32, shaders: str) -> World needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed, ichor.scene.BadFile } { World.load_after(dev, move s, texture_limit, shaders, Kept {}, |_| {})? }
+
+/// The same, and calls `told` now and then with how much of the work is done, from 0 to 1.
+pub fn World.load_told(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limit: u32, shaders: str, told: f32 -> ()) -> World needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed, ichor.scene.BadFile } { World.load_after(dev, move s, texture_limit, shaders, Kept {}, told)? }
+
+/// The share of the time to load a world that its pictures take.
+priv const PICTURES_SHARE: f32 = 0.6
 
 /// Loads a scene and takes over what the world before it has too.
-fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limit: u32, shaders: str, had: Kept) -> World needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed, ichor.scene.BadFile } {
+fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limit: u32, shaders: str, had: Kept, told: f32 -> ()) -> World needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed, ichor.scene.BadFile } {
     let kept = Kept {}
     let list: Vec<ichor.gpu.Texture> = Vec.with_capacity(s.textures.len())
     let handles: Vec<u32> = []
     let keys: Vec<str> = Vec.with_capacity(s.textures.len())
+    let step = std.num.max(s.textures.len() / 20, 1)
     for f in s.textures {
+        if list.len() % step == 0 { told(PICTURES_SHARE * list.len().to_f32() / s.textures.len().to_f32()) }
         let key = picture_key(f, texture_limit)?
         let t = match had.pictures.lookup(key) {
             .Some(t) => t
@@ -578,6 +586,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         list.push(t)
     }
     if handles.len() == 0 { handles.push(0) }
+    told(PICTURES_SHARE)
     let ways = pane_ways(s)
     let bake = bake_shaders(dev, shaders)?
     let first_textures = upload(dev, handles)?
