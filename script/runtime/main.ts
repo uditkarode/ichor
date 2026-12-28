@@ -144,8 +144,8 @@ const calls: Record<string, (text: string) => unknown> = {
     screens!.resize(...i.size)
     if (free) screens!.handle(w, { ...i, keys: pressed.filter(k => !Object.values(own).includes(k)) })
     const plays = !w.s.screens.paused && w.s.stage === "play"
-    moment(w, screens!, i)
-    return shown(w, plays && w.s.player.heading !== i.yaw)
+    const again = moment(w, screens!, i)
+    return shown(w, again || (plays && w.s.player.heading !== i.yaw))
   },
 
   /** What there is to know about a word. */
@@ -311,6 +311,16 @@ function modelMade(files: Files, name: string): ModelMade {
 /** The world of a place at its first moment. `keep` is a state that goes on, as after a change of the files. */
 function begin(seed: number, keep: WorldState | null): World {
   const { files } = game()
+  const s = fresh(seed)
+  if (keep) carryOver(keep, s)
+  const w = new World(files, laid!.map, s, () => fresh(seed))
+  if (!keep) w.begin()
+  else s.things.forEach((t, i) => { if (t.holder) host.hold(i, t.holder === "player" ? 1 : 2 + s.people.findIndex(p => p.name === t.holder)) })
+  return w
+}
+/** The place that is open as it is at its beginning, with its things where they were put. */
+function fresh(seed: number): WorldState {
+  const { files } = game()
   const f = filling!
   const def: PlaceDef = files.places.get(laid!.name)!
   const copy = (d: Record<string, Data> | undefined): Record<string, Data> => JSON.parse(JSON.stringify(d ?? {}))
@@ -335,11 +345,7 @@ function begin(seed: number, keep: WorldState | null): World {
   f.things.forEach((t, i) => { host.body(i, t.body === "still" ? 1 : t.body === "loose" ? 2 : 3); host.put(i, t.at, t.turn); host.model(i, t.model) })
   host.stand(s.player.at)
   if (def.look) host.look(typeof def.look === "string" ? { from: def.look } : def.look)
-  if (keep) carryOver(keep, s)
-  const w = new World(files, laid!.map, s)
-  if (!keep) w.begin()
-  else s.things.forEach((t, i) => { if (t.holder) host.hold(i, t.holder === "player" ? 1 : 2 + s.people.findIndex(p => p.name === t.holder)) })
-  return w
+  return s
 }
 
 /** Lets what was going on in `from` go on in `to`, as far as the same things are in both. */
@@ -393,9 +399,16 @@ function explain(text: string): Told[] {
     BaseName: () => knownPlaces(files).bases,
   }
   const out: Told[] = []
-  for (const line of text.split("\n")) {
+  const lines = text.split("\n").map(l => l.replace(/ with 'exactOptionalPropertyTypes: true'\. Consider adding 'undefined' to the types? of the target('s properties)?/, "")).filter(l => l.trim())
+  for (const [i, line] of lines.entries()) {
     const m = /^(.*?)\((\d+),(\d+)\): error TS(\d+): (.*)$/.exec(line)
-    if (!m) { if (line.trim() && out.length) out[out.length - 1]!.why += `. ${line.trim()}`; else if (line.trim()) out.push({ why: line.trim() }); continue }
+    if (!m) {
+      // The lines below a mistake lead from the whole type down to the part that is wrong, which the last one tells.
+      const last = out[out.length - 1]
+      if (!last) out.push({ why: line.trim() })
+      else if (!lines[i + 1]?.startsWith(" ") && !last.valid) last.why = `${last.why.length > 160 ? "" : `${last.why} `}${line.trim()}`
+      continue
+    }
     const file = m[1]!.replace(/^.*?((?:kinds|places|ui|assets|tests)\/[^/]+|game\.ts|[^/]+)$/, "$1")
     const why = m[5]!.replace(/State<NoInfer<(.*?)>>/g, "$1").replace(/import\("ichor"\)\./g, "").replace(/\(\(index: number\) => string \| undefined\) \| /g, "")
     const t: Told = { why, at: `${file}:${m[2]}` }

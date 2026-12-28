@@ -129,22 +129,29 @@ export class World {
   private numbers = new Map<string, number>()
   private heard: { name: string; at: V3; level: number; by: string | null }[] = []
   private depth = 0
+  private readonly fresh: () => WorldState
   private readonly body: object = this.makeBodies()
   private readonly thingFace: object = this.makeThings()
   private readonly personFace: object = this.makePeople()
   readonly face: any
   readonly playerFace: any
 
-  constructor(files: Files, map: Level, state: WorldState) {
+  /** `fresh` gives the place as it is at its beginning. */
+  constructor(files: Files, map: Level, state: WorldState, fresh: () => WorldState) {
     this.files = files
     this.map = map
     this.s = state
+    this.fresh = fresh
     this.def = files.places.get(state.place)!
     this.playerFace = this.makePlayer()
-    for (const t of state.things) this.faces.set(t.name, this.makeFace(t, this.thingFace))
-    for (const p of state.people) this.faces.set(p.name, this.makeFace(p, this.personFace))
-    state.things.forEach((t, i) => this.numbers.set(t.name, i))
+    this.name()
     this.face = this.makeWorld()
+  }
+  private name(): void {
+    this.faces.clear()
+    for (const t of this.s.things) this.faces.set(t.name, this.makeFace(t, this.thingFace))
+    for (const p of this.s.people) this.faces.set(p.name, this.makeFace(p, this.personFace))
+    this.s.things.forEach((t, i) => this.numbers.set(t.name, i))
   }
 
   // --- Looking things up
@@ -632,6 +639,17 @@ export class World {
     for (const p of this.s.people) if (p.route.spots.length && p.task.name === "none") p.task = { ...resting(0), name: "patrol", step: 0 }
     for (const x of [...this.s.things, ...this.s.people]) this.tell(x, "start")
     for (const t of this.s.things) this.pose(t)
+  }
+
+  /** Begins the place anew when a rule asked for that. */
+  restarts(): boolean {
+    if (this.s.next?.place !== this.s.place) return false
+    this.s = this.fresh()
+    this.name()
+    this.heard = []
+    this.begin()
+    this.show()
+    return true
   }
 
   /** One moment of the world. */
