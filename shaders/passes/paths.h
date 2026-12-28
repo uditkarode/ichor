@@ -277,6 +277,13 @@ KERNEL_LINE(look_before) {
 KERNEL(reuse_before) {
     uint at = pixel_index(F, px), past = F.past[at], from = past & PAST_PIXEL;
     Pixel x = F.pixels[at];
+    // `push.a` tells that lamps changed a moment ago. A denoiser forgets a pixel that seems to come from outside of the picture.
+    if (push.a != 0u) {
+        float2 motion = tex_read(F.motion, px).xy, was = pixel_before(F, px, motion);
+        bool inside_ = all(was >= 0.0f) && all(was < F.size);
+        if (inside_ && history_lost(F, at, pixel_index(F, uint2(was)), x) > MOSTLY_LOST) motion = float2(4.0f);
+        tex_write(F.motion_lit_out, px, float4(motion, 0.0f, 0.0f));
+    }
     if (from == PAST_PIXEL) {
         F.surfaces[at] = x;
         F.paths_shared[at] = F.paths[at];

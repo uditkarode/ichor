@@ -175,6 +175,25 @@ float history_worth(FRAME, uint at, uint count) {
     return min(float(count), mix(MOST_PATHS, 1.0f, pow(copies, 0.3f)));
 }
 
+// The same share for the cells of the light cache around a point of a surface. Single cells have few samples, and neighbors that
+// come to different answers would show as spots.
+#define LOST_PLACES 8
+#define LOST_REACH 1.2f
+float cells_lost(FRAME, float3 p, float3 n, uint at) {
+    uint rng = random_seed(uint2(at, 0u), F.frame, 64u);
+    float3 t, b;
+    basis(n, t, b);
+    float sum = 0.0f, known = 0.0f;
+    for (int i = 0; i < LOST_PLACES; i++) {
+        float2 u = (random2(rng) - 0.5f) * LOST_REACH;
+        uint cell = cache_find(F, cell_place(F, p + t * u.x + b * u.y, n, float3(random2(rng), random(rng))));
+        if (cell == NO_HIT) continue;
+        sum += 1.0f - exp2(-abs(cell_fell(F.cells[cell])));
+        known += 1.0f;
+    }
+    return known > 0.0f ? sum / known : 0.0f;
+}
+
 // How much of the light that a pixel had in the last frame is no longer right, from 0 to 1, since lamps changed: from what they
 // do to its surface, and from what the light cache found out about all light around it.
 float history_lost(FRAME, uint at, uint before, Pixel x) {
@@ -184,11 +203,12 @@ float history_lost(FRAME, uint at, uint before, Pixel x) {
     Path q = F.paths_before[before];
     if ((q.tag & PATH_LIGHT) != 0u && is_from_changed(F, float3(q.p))) return 1.0f;
     float lost = share_changed_from(luminance(max(unpack_signed_light(q.color), float3(0.0f))) / white, light_changed(F, x.p, n, -1));
-    uint rng = random_seed(uint2(at, 0u), F.frame, 64u), cell = cache_find(F, cell_place(F, x.p, unpack_direction(x.ng), float3(random2(rng), random(rng))));
-    return cell == NO_HIT ? lost : max(lost, 1.0f - exp2(-abs(cell_fell(F.cells[cell]))));
+    return max(lost, cells_lost(F, x.p, unpack_direction(x.ng), at));
 }
 // From here on the past of a pixel is not worth a look.
 #define ALL_LOST 0.9f
+// And from here on the past of a denoiser is not.
+#define MOSTLY_LOST 0.3f
 
 // Whether a pixel gets new paths in this frame. Where the past is worth a lot, every other frame is enough. In between, a
 // pixel holds on to the light it had, together with the surface that this light was found for. That surface has to be where
