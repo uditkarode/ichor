@@ -6,6 +6,8 @@ pub struct Gone { pub of: str, pub block: Block }
 
 /// How far something may stick out of its block.
 priv const OVER: f32 = 0.03
+/// A mesh that is so many times as wide as a block has more things in it than the one in the block.
+priv const MANY: f32 = 2.0
 
 priv fn Block.holds(b: Block, back: math.Transform, p: math.Vec3) -> bool {
     let q = back.transform_point3(p)
@@ -37,7 +39,14 @@ pub fn Scene.take(mut s: Scene, all: [Gone]) -> u64 {
             count += 1
             continue
         }
-        // Of an object with many things the triangles in the blocks go.
+        // Of an object with many things the triangles in the blocks go. A chair that reaches into the block of a table is one thing.
+        let far = i.to_world.transform_vector3(high.sub(low))
+        let wide = std.f32.hypot(far.x, far.z)
+        mine = [k for k in mine if wide > MANY * std.f32.hypot(all[k].block.half.x, all[k].block.half.z) * 2.0]
+        if mine.len() == 0 {
+            left.push(i)
+            continue
+        }
         let points: Vec<math.Vec3> = [i.to_world.transform_point3(s.position(mesh.first_vertex.to_u64() + v)) for v in 0..mesh.vertices.to_u64()]
         let inside: Vec<bool> = std.Vec.filled(points.len(), false)
         for v in 0..points.len() { inside[v] = mine.any(|k| all[k].block.holds(backs[k], points[v])) }
@@ -100,4 +109,8 @@ test "one post of many goes, and so does a table with its name" {
         assert s.position((i.first_vertex + s.indices[i.first_index.to_u64() + t * 3]).to_u64()).x < 1.0
     }
     assert s.take([]) == 0
+    // The first table is gone, and a block that the second one only reaches into leaves it whole.
+    let left = s.triangle_count()
+    assert s.take([Gone { of: "table", block: Block { at: math.Vec3.new(7.7, 0.4, 0.0), half: math.Vec3.new(0.5, 0.5, 0.5) } }]) == 0
+    assert s.triangle_count() == left
 }

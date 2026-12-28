@@ -2,10 +2,11 @@
 # requires-python = ">=3.12"
 # dependencies = ["numpy>=2.3.4", "scipy>=1.16.3"]
 # ///
-"""Lists what stands in the scene of a base and can be taken away by a place: lamp posts, trees, tables and so on.
+"""Lists what stands in the scenes of the bases and can be taken away by a place: lamp posts, trees, tables and so on.
 
 Run it with: uv run tools/base_things.py
-It reads assets/honore/honore.gltf and writes script/bases/honore_things.ts. Run it again when the scene changes.
+It reads the scenes in assets/honore and assets/bistro and writes script/bases/honore_things.ts and bistro_things.ts. Run it again
+when a scene changes.
 """
 import json
 import math
@@ -17,10 +18,8 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 ROOT = Path(__file__).resolve().parent.parent
-FOLDER = ROOT / "assets/honore"
-OUT = ROOT / "script/bases/honore_things.ts"
 
-# What the objects of the scene are called in a place, by how their names in the file begin.
+# What the objects of honore are called in a place, by how their names in the file begin.
 KINDS = [
     (r"bentwood_chair|chair_\d", "chair"), (r"table$", "table"), (r"stool_\d", "stool"), (r"plane_\d", "tree"), (r"bollard", "bollard"), (r"bench", "bench"),
     (r"poster_column", "column"), (r"kiosk", "kiosk"), (r"fountain", "fountain"), (r"advert_case", "advert"), (r"bin_bag", "bin_bag"), (r"bin$", "bin"),
@@ -31,12 +30,103 @@ KINDS = [
 MERGED = {"square_lanterns": "lamp_post", "night_street": "lamp_post", "lanterns": "lamp_post", "signals": "signal"}
 # Lights of parked cars are in one mesh for all of them.
 CAR_LIGHTS = "night_cars"
+# The same for the nodes of the bistro. What is below such a node belongs to the thing.
+BISTRO = [
+    (r"Paris_Bistro_(Interior_)?Chair_\d", "chair"), (r"paris_barstool", "stool"), (r"Paris_Table_\d|Paris_Bistro_Interior_Table", "table"), (r"Paris_Bollard|paris_streetPivot_", "bollard"),
+    (r"paris_streetlight_\d", "lamp_post"), (r"Conifer_\d|Tree_Large", "tree"), (r"Barrier_\d", "barrier"), (r"Paris_Plant_Pot_\d|paris_flower_pot_01a", "planter"),
+    (r"paris_trashcan", "bin"), (r"Vespa", "scooter"), (r"Menusign_Large", "sign"), (r"bux_hedge_(box|cylinder).*\d$", "hedge"), (r"paris_coat_rack_01a", "coat_rack"), (r"Bar_Trolley", "trolley"),
+    (r"paris_electricbox_\d", "cabinet"),
+]
+# How much wider what stands on such a thing can be, and from where to where it is, from the top of the thing. A table has all
+# that is there, and the others what is called so.
+ON = {"table": (0.1, -0.03, 0.5, ""), "planter": (0.8, -0.4, 1.4, "bux_hedge_ball"), "barrier": (1.3, -0.95, 0.6, "Flower"), "lamp_post": (1.4, -2.8, 0.0, "lowers|Wicker")}
 TYPES = {5126: np.float32, 5125: np.uint32, 5123: np.uint16, 5121: np.uint8}
 
 
-def main():
-    g = json.loads((FOLDER / "honore.gltf").read_text())
-    data = np.fromfile(FOLDER / "honore.bin", dtype=np.uint8)
+def bistro():
+    """What stands in the bistro, whose nodes are turned and scaled by those above them."""
+    g = json.loads((ROOT / "assets/bistro/bistro.gltf").read_text())
+    nodes, above, places = g["nodes"], {}, {}
+    for i, n in enumerate(nodes):
+        above |= {c: i for c in n.get("children", [])}
+
+    def place(i):
+        if i not in places:
+            n, m = nodes[i], np.eye(4)
+            x, y, z, w = n.get("rotation", [0, 0, 0, 1])
+            turn = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)], [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)], [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
+            m[:3, :3], m[:3, 3] = turn * np.array(n.get("scale", [1, 1, 1])), n.get("translation", [0, 0, 0])
+            places[i] = place(above[i]) @ m if i in above else m
+        return places[i]
+
+    def corners(i):
+        out = []
+        for p in g["meshes"][nodes[i]["mesh"]]["primitives"]:
+            a = g["accessors"][p["attributes"]["POSITION"]]
+            ends = [a["min"], a["max"]]
+            out += [(place(i) @ [ends[k & 1][0], ends[k >> 1 & 1][1], ends[k >> 2 & 1][2], 1])[:3] for k in range(8)]
+        return np.array(out)
+
+    def box_of(points, turn):
+        c, s = math.cos(turn), math.sin(turn)
+        u, v = points[:, 0] * c + points[:, 2] * s, points[:, 2] * c - points[:, 0] * s
+        a, b = (u.min() + u.max()) / 2, (v.min() + v.max()) / 2
+        return dict(x=a * c - b * s, z=a * s + b * c, wide=np.ptp(u), deep=np.ptp(v), low=points[:, 1].min(), high=points[:, 1].max(), turn=math.degrees(turn))
+
+    # The engine calls an object by the node above its meshes.
+    things, loose = [], []
+
+    def walk(i, thing, path):
+        n = nodes[i]
+        path += "/" + n.get("name", "")
+        if thing is None:
+            kind = next((k for pattern, k in BISTRO if re.match(pattern, n.get("name", ""))), None)
+            if kind:
+                x = place(i)[:3, 0]
+                thing = dict(kind=kind, turn=math.atan2(x[2], x[0]), points=[], objects=[])
+                things.append(thing)
+        if "mesh" in n:
+            name = nodes[above[i]]["name"]
+            if thing is None:
+                loose.append((name, path, corners(i)))
+            else:
+                thing["points"].append(corners(i))
+                thing["objects"] += [name] if name not in thing["objects"] else []
+        for c in n.get("children", []):
+            walk(c, thing, path)
+
+    for i in range(len(nodes)):
+        if i not in above:
+            walk(i, None, "")
+    out = []
+    for t in things:
+        if not t["points"]:
+            continue
+        b, objects = box_of(np.concatenate(t["points"]), t["turn"]), t["objects"]
+        more = [b | {"object": o} for o in objects[1:]]
+        if t["kind"] in ON:
+            # What stands on it or hangs on it, by the names of the objects there.
+            more_wide, low, high, called = ON[t["kind"]]
+            on = b | {"wide": b["wide"] + more_wide, "deep": b["deep"] + more_wide, "low": b["high"] + low, "high": b["high"] + high}
+            c, s = math.cos(t["turn"]), math.sin(t["turn"])
+            names = set()
+            for name, path, p in loose:
+                if not re.search(called, path):
+                    continue
+                dx, dz = p[:, 0] - b["x"], p[:, 2] - b["z"]
+                if np.abs(dx * c + dz * s).max() < on["wide"] / 2 and np.abs(dz * c - dx * s).max() < on["deep"] / 2 and on["low"] < p[:, 1].min() + 0.01 and p[:, 1].max() < on["high"]:
+                    if called:
+                        more.append(box_of(p, t["turn"]) | {"object": name})
+                    else:
+                        names.add(name)
+            more += [on | {"object": o} for o in sorted(names)]
+        out.append(b | {"kind": t["kind"], "object": objects[0], "with": more})
+    return out
+
+
+def honore():
+    g = json.loads((ROOT / "assets/honore/honore.gltf").read_text())
+    data = np.fromfile(ROOT / "assets/honore/honore.bin", dtype=np.uint8)
 
     def read(i):
         a = g["accessors"][i]
@@ -131,20 +221,26 @@ def main():
     for t in things:
         if t["kind"] in ("car", "van", "bus"):
             t["with"].append(t | {"wide": t["wide"] + 0.2, "deep": t["deep"] + 0.2, "low": t["low"] - 0.05, "high": t["high"] + 0.1, "object": CAR_LIGHTS})
+    return things
+
+
+def write(name, things):
+    out = ROOT / f"script/bases/{name}_things.ts"
 
     def row(b):
         return f'"{b["object"]}", {", ".join(f"{round(float(b[k]), 2) + 0:g}" for k in ("x", "z", "wide", "deep", "low", "high"))}, {round(b["turn"]) % 360}'
 
     things.sort(key=lambda t: (t["kind"], round(t["z"], 1), t["x"]))
     lines = "\n".join(f'  ["{t["kind"]}", {row(t)}{"".join(", [" + row(w) + "]" for w in t["with"])}],' for t in things)
-    OUT.write_text(f"""import type {{ SceneThing }} from "../runtime/scenery.js"
+    out.write_text(f"""import type {{ SceneThing }} from "../runtime/scenery.js"
 
-/** What stands in assets/honore/honore.gltf by itself. tools/base_things.py writes this file. */
+/** What stands in assets/{name}/{name}.gltf by itself. tools/base_things.py writes this file. */
 export const things: readonly SceneThing[] = [
 {lines}
 ]
 """)
-    print(f"{len(things)} things in {OUT}")
+    print(f"{len(things)} things in {out}")
 
 
-main()
+write("honore", honore())
+write("bistro", bistro())
