@@ -15,7 +15,7 @@ Time to draw one frame of the café in real time:
 | | Picture size | Day | Night |
 |---|---|---|---|
 | Apple M4 | 1620x1080 | 33 ms | 34 ms |
-| RTX 5070 | 2560x1440 | 12 ms | 12 ms |
+| RTX 5070 | 2560x1440 | 13 ms | 13 ms |
 | RTX 5070 with DLSS 5 | 2560x1440 | 20 ms | 20 ms |
 
 In these tests, the light is traced at half the width and height, and then the picture is scaled up.
@@ -95,13 +95,14 @@ MINGW=llvm-mingw DLSS=DLSS OIDN=oidn VULKAN=Vulkan-Headers/include sh tools/wind
 
 This makes `build/windows`. Copy these into it:
 
-- `shaders`, `script` and `assets`
+- `shaders`, `script`, `games` and `assets`
 - the `nvngx_dlss` files from `lib/Windows_x86_64/rel` of DLSS, into `build/dlss`
 - the `OpenImageDenoise` files from `bin` of Open Image Denoise, into `build/oidn`
 - `nvngx_dlssnr.dll`, which `tools/fetch_dlss5.sh` downloads, into `build/dlss5`
 - your `build/spirv` folder from Linux, into `build`. Without it, you need `slangc` on Windows
+- the TypeScript compiler for Windows, into `build/tsrs`, if you want to play games. `sh tools/fetch_tsrs.sh windows` downloads it. This replaces the one for your own computer in `build/tsrs`, so move it and then run `sh tools/fetch_tsrs.sh` again
 
-Start it on Windows with `ichor.exe open`. So far it has only been tested in Proton. The commands of `ichor do` and `ichor mcp` do not work on Windows yet, but `run=` can start with a list of commands from a file.
+Start it on Windows with `ichor.exe open`, or play a game with `ichor.exe play game=games/parcels`. So far it has only been tested in Proton. The commands of `ichor do` and `ichor mcp` do not work on Windows yet, but `run=` can start with a list of commands from a file.
 
 ### The café
 
