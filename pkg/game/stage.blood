@@ -26,6 +26,7 @@ pub struct News {
     /// Whether the mouse belongs to the screens from now on.
     pub mouse_free: Option<bool> = .None
     pub log: Vec<str> = []
+    pub copies: Vec<Copied> = []
 }
 /// The number of `sit` in DOING of script/runtime/host.ts.
 pub const SITS: f64 = 3.0
@@ -49,7 +50,12 @@ pub struct Stage {
     /// How high the eyes of the player are, and the seconds of the last step.
     pub eyes: f32 = 1.64
     priv seconds: f32 = 0.0167
+    /// The lamps of the place and what is above it, once it is furnished.
+    priv light: ichor.light.Light
+    priv sky: ichor.light.Sky
     pub news: News = News {}
+    /// Things that show copies, with the model of these.
+    showing: Vec<(u64, str)> = []
     /// Models and figures that are there without a game, as JSON.
     pub library: str
     /// Where the compiler wrote the scripts of the game.
@@ -77,6 +83,8 @@ pub fn scene_of(b: Base, engine: str) -> ichor.scene.Scene needs { std.sys.Fs } 
     let _ = s.light_windows()
     s.doorways = [block_of(p) for p in b.doorways]
     s.view.eye = vec(b.start, 0).add(math.Vec3.new(0.0, 1.6, 0.0))
+    // The physics keep which color each surface sends back.
+    s.find_colors()
     s
 }
 
@@ -107,7 +115,12 @@ pub fn Stage.clear(mut st: Stage, mut m: ichor.motion.Motion) fails { ichor.moti
 }
 
 pub fn Stage.new(s: ichor.scene.Scene, start: math.Vec3, library: str, scripts: str) -> Stage {
-    Stage { ground: ichor.crowd.Ground.under(s, start.add(math.Vec3.new(0.0, 1.6, 0.0))), pawn: ichor.motion.Pawn.new(start), library: library.clone(), scripts: scripts.clone() }
+    let sky = ichor.light.Sky {}
+    for x in s.settings { sky.put(x.0, x.1) }
+    let ground = ichor.crowd.Ground.under(s, start.add(math.Vec3.new(0.0, 1.6, 0.0)))
+    // Someone in a game crosses a road where that is the shortest way.
+    ground.road = 1.0
+    Stage { sky, light: ichor.light.Light.outside(sky), ground, pawn: ichor.motion.Pawn.new(start), library: library.clone(), scripts: scripts.clone() }
 }
 
 /// The shapes that a thing can have, by their numbers: that of its own model first, and then those that a pose may ask for.
@@ -117,8 +130,19 @@ pub fn Stage.forms_of(st: Stage, t: Placement) -> Vec<u64> {
     order
 }
 
-/// Puts the things of a place into the world. `movers` tells, for each thing and each of `forms_of`, the parts in the scene
-/// that move with it. Without a picture there are none.
+/// Puts the models of a place into the scene, and finds its lamps. Each thing has all of its forms there, of which one at a time
+/// is shown. Returns the parts in the scene that move with them, for each thing and each of `forms_of`. `text` is what
+/// `filling` was read from.
+pub fn Stage.furnish(mut st: Stage, mut s: ichor.scene.Scene, folders: Folders, filling: Filling, text: str) -> Vec<Vec<Vec<(u64, math.Transform)>>> needs { std.sys.Fs } fails { Wrong, Broken, std.sys.IoError } {
+    let models = add_models(mut s, folders, text)?
+    st.shapes = shapes_of(s, models)
+    let movers = [[s.place_model(models[k], .None, math.Transform.IDENTITY).1.clone() for k in st.forms_of(t)] for t in filling.things]
+    s.find_colors()
+    st.light = ichor.light.Light.new(s, st.sky)
+    movers
+}
+
+/// Puts the things of a place into the world. `movers` are those of `furnish`.
 pub fn Stage.fill(mut st: Stage, mut m: ichor.motion.Motion, f: Filling, movers: [Vec<Vec<(u64, math.Transform)>>]) fails { ichor.motion.MotionError } {
     for i in 0..f.things.len() {
         let t = f.things[i]
@@ -180,7 +204,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             if w.scenery { out.push(-1.0) }
             mark(out)
         }
-        "light" => mark([100.0])
+        "light" => mark([st.light.lux(m, vec(n, 0)).to_f64()])
         "size" => {
             for s in st.shapes { if s.name == text { return mark([s.size.x.to_f64(), s.size.y.to_f64(), s.size.z.to_f64(), s.middle.x.to_f64(), s.middle.y.to_f64(), s.middle.z.to_f64()]) } }
             mark([])
@@ -237,6 +261,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             st.held = []
             m.load(st.fresh)?
             for t in 0..m.things() { st.close(m, t)? }
+            st.hide_copies()
             mark([])
         }
         "stand" => {
@@ -262,6 +287,8 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         }
         "look" => {
             st.news.look = .Some(text.clone())
+            for c in ichor.light.changes_in(text) { st.sky.put(c.0, c.1) }
+            st.light.under(st.sky)
             mark([])
         }
         "paint" => {

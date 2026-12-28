@@ -3,15 +3,19 @@
  *
  * All that lasts is in `WorldState`, which is plain data. The rest can be made from it and the files of the game.
  */
+import { Costs } from "./cost.js"
 import type { CharacterDef, Data, Files, KindDef, ModelDef, PlaceDef, PlayerDef, Pose, Rule } from "./defs.js"
 import { DOING, host } from "./host.js"
 import type { Q4, V3 } from "./host.js"
+import { Held, NO_COPIES, State } from "./kernels.js"
+import type { Copies } from "./kernels.js"
 import type { Level } from "./map.js"
 import { moveOn, resting } from "./people.js"
 import type { TaskState } from "./people.js"
+import { Story, short } from "./story.js"
 import { Refusal, unknown } from "./refusal.js"
 import { CLEAR, FAINT, SOUNDS } from "./sounds.js"
-import { add, ahead, byHeading, byTilt, clamp, degrees, distance, dot, flat, headingOf, RADIANS, scale, sub, times, turned, unit } from "./vec.js"
+import { headingTo, wrapped, add, ahead, byHeading, byTilt, clamp, degrees, distance, dot, flat, headingOf, RADIANS, scale, sub, times, turned, unit } from "./vec.js"
 
 export interface ThingState {
   name: string
@@ -27,6 +31,8 @@ export interface ThingState {
   gone: boolean
   holder: string | null
   model: string
+  /** Copies of models that it shows, by the name of the model. */
+  copies: Record<string, Copies>
 }
 export interface PersonState {
   name: string
@@ -127,6 +133,8 @@ export class World {
   /** Of the tick that runs, for bots and pictures. */
   problems: Problem[] = []
   logs: string[] = []
+  readonly story = new Story()
+  readonly costs = new Costs()
   private faces = new Map<string, any>()
   private numbers = new Map<string, number>()
   private heard: { name: string; at: V3; level: number; by: string | null }[] = []
@@ -200,7 +208,7 @@ export class World {
     if (!f) return undefined
     if (this.depth >= DEEPEST) return void this.fail(rule, new Refusal(`rules call each other without an end here`))
     this.depth++
-    try { return f({ world: this.face, player: this.playerFace, ...more }) } catch (error) { this.fail(rule, error); return undefined } finally { this.depth-- }
+    try { return this.costs.run(rule, f, () => f({ world: this.face, player: this.playerFace, ...more })) } catch (error) { this.fail(rule, error); return undefined } finally { this.depth-- }
   }
   fail(rule: string, error: unknown): void {
     const same = this.problems.find(p => p.rule === rule && String(p.error) === String(error))
@@ -237,13 +245,17 @@ export class World {
   private check(owner: string, key: string, v: unknown): Data {
     if (v === undefined || typeof v === "function" || typeof v === "symbol" || (typeof v === "number" && !Number.isFinite(v))) throw new Refusal(`${owner}.${key} can't be ${String(v)}: state is plain data`)
     if (v && typeof v === "object" && STATE in v) throw new Refusal(`${owner}.${key} can't hold a thing: state is plain data. Keep its name`, { example: `self.${key} = who.name` })
+    // Each place in the state has a state of a kernel for itself.
+    if (v instanceof State) return v.copy() as unknown as Data
     return v as Data
   }
+  private note(owner: string, key: string, was: unknown, now: unknown): void { if (was !== now) this.tale(`${owner}.${key}`, `${owner}.${key} = ${JSON.stringify(now)}`) }
+  private tale(what: string, text?: string): void { this.story.add(this.s.time, what, text) }
   private makeFace(x: ThingState | PersonState, proto: object): any {
     const face = Object.create(proto, { [STATE]: { value: x } })
     for (const key of Object.keys(x.state)) {
       if (key in proto) throw new Refusal(`the state of ${x.kind} can't have the name "${key}", since every thing has that`, { at: `kinds/${x.kind}`, valid: [`${key}_`, `my_${key}`] })
-      Object.defineProperty(face, key, { enumerable: true, get: () => x.state[key], set: v => { x.state[key] = this.check(x.name, key, v) } })
+      Object.defineProperty(face, key, { enumerable: true, get: () => x.state[key], set: v => { this.note(x.name, key, x.state[key], v); x.state[key] = this.check(x.name, key, v) } })
     }
     return Object.preventExtensions(face)
   }
@@ -258,6 +270,7 @@ export class World {
       area: o => w.map.areaOf(me(o).at),
     }, {
       distance: (o, to) => distance(me(o).at, w.point(to)),
+      bearing: (o, of) => { const x = me(o); const [at, front] = "home" in x ? [x.home.at, headingOf(x.home.turn)] : [x.at, x.heading]; return wrapped(headingTo(at, w.point(of)) - front) / RADIANS },
       after: (o, seconds: number, event: string) => {
         const x = me(o)
         const events = (w.files.kinds.get(x.kind) ?? w.files.characters.get(x.kind))?.events ?? {}
@@ -277,14 +290,15 @@ export class World {
       holder: o => (me(o).holder ? w.faceOf(me(o).holder!) : null),
     }, {
       put: (o, where) => { const t = me(o); const p = w.map.resolve(t.name, t.kind, where); w.letGo(t); w.place(t, p.at, p.turn) },
-      remove: o => { const t = me(o); w.letGo(t); t.gone = true; host.body(w.number(t), 0) },
+      remove: o => { const t = me(o); w.letGo(t); t.gone = true; host.body(w.number(t), 0); for (const model of Object.keys(t.copies)) w.spread(t, NO_COPIES, model) },
+      show: (o, copies: Copies, how: { model: string }) => w.spread(me(o), copies, how.model),
       push: (o, speed: V3) => host.push(w.number(me(o)), speed),
     }))
   }
   private makePeople(): object {
     const w = this
     const me = (o: any): PersonState => o[STATE]
-    const begin = (o: any, task: Partial<TaskState> & { name: string }): void => { const p = me(o); p.task = { ...resting(w.s.time), ...task }; p.doing = DOING.stand; p.looks = null }
+    const begin = (o: any, task: Partial<TaskState> & { name: string }): void => { const p = me(o); w.tale(`${p.name}.${task.name}`, `${p.name}.${task.name}(${task.who ?? (task.to ? short(task.to) : "")})`); p.task = { ...resting(w.s.time), ...task }; p.doing = DOING.stand; p.looks = null }
     return Object.create(this.body, props({
       heading: o => degrees(me(o).heading),
       shown: () => true,
@@ -306,7 +320,7 @@ export class World {
         w.place(t, [at[0], host.top([at[0], at[1] + 1, at[2]]) ?? at[1], at[2]], byHeading(me(o).heading))
       },
       canSee: (o, what) => w.sees(me(o), what[STATE]) > 0,
-      hint: (o, text: string) => { if (me(o) === w.s.player) w.s.player.hint = { text, until: w.s.time + HINT_SECONDS } },
+      hint: (o, text: string) => { if (me(o) !== w.s.player) return; w.tale(`the player reads "${text}"`); w.s.player.hint = { text, until: w.s.time + HINT_SECONDS } },
       goTo: (o, where, how?: { run?: boolean }) => begin(o, { name: "goTo", to: w.target(me(o), where), run: how?.run ?? false }),
       follow: (o, who, how?: { run?: boolean; distance?: number }) => begin(o, { name: "follow", who: who[STATE].name, run: how?.run ?? false, distance: how?.distance ?? 1.5 }),
       flee: (o, from, how?: { meters?: number }) => begin(o, { name: "flee", from: w.point(from), distance: how?.meters ?? 12, run: true }),
@@ -322,7 +336,7 @@ export class World {
       sit: (o, on) => begin(o, { name: "sit", who: w.thingOf(on).name }),
       use: (o, what) => begin(o, { name: "use", who: typeof what === "string" ? what : what[STATE].name }),
       wait: (o, seconds: number) => begin(o, { name: "wait", until: w.s.time + seconds }),
-      say: (o, text: string, how?: { seconds?: number }) => { const p = me(o); p.saying = { text, until: w.s.time + (how?.seconds ?? 1.5 + text.length * 0.055) }; w.emit("voice", add(p.at, [0, 1.6, 0]), 1, p.name) },
+      say: (o, text: string, how?: { seconds?: number }) => { const p = me(o); w.tale(`${p.name} says "${text}"`); p.saying = { text, until: w.s.time + (how?.seconds ?? 1.5 + text.length * 0.055) }; w.emit("voice", add(p.at, [0, 1.6, 0]), 1, p.name) },
     }))
   }
   private makePlayer(): any {
@@ -369,12 +383,17 @@ export class World {
   private get sharedFace(): any {
     const w = this
     return new Proxy(this.s.shared, {
-      set(all, key, v) { all[key as string] = w.check("state", key as string, v); return true },
+      set(all, key, v) { w.note("world.state", key as string, all[key as string], v); all[key as string] = w.check("state", key as string, v); return true },
     })
   }
 
   log(text: string): void { this.logs.push(text); host.log(text) }
-  end(stage: "won" | "lost", text: string): void { if (this.s.stage === "play") { this.s.stage = stage; this.s.ending = text } }
+  end(stage: "won" | "lost", text: string): void {
+    if (this.s.stage !== "play") return
+    this.s.stage = stage
+    this.s.ending = text
+    this.tale(stage, `the game is ${stage}${text ? `: ${text}` : ""}`)
+  }
 
   // --- Things
 
@@ -403,7 +422,14 @@ export class World {
     who.items.push(t.name)
     host.body(this.number(t), 0)
     host.hold(this.number(t), who === this.s.player ? 1 : 2 + this.s.people.indexOf(who))
+    this.tale(`${who.name} takes ${t.name}`)
     this.tell(t, "taken", { by: this.faceOf(who.name) })
+  }
+  /** Shows copies of a model for a thing. */
+  spread(t: ThingState, copies: Copies, model: string): void {
+    if (copies.count) t.copies[model] = copies
+    else delete t.copies[model]
+    host.copies(this.number(t), model, copies.bytes)
   }
   letGo(t: ThingState): void {
     if (!t.holder) return
@@ -503,7 +529,9 @@ export class World {
         if (sound.name === "steps" && by !== this.s.player) continue
         if (by && p.sees[by.name]) continue
         const level = this.hears(p, sound)
-        if (level > 0) this.tell(p, "hear", { sound: { name: sound.name, at: [...sound.at], area: this.map.areaOf(sound.at), level, by: by ? this.faceOf(by.name) : null } })
+        if (level <= 0) continue
+        this.tale(`${p.name} hears ${sound.name}`, `${p.name} hears ${sound.name}${sound.by ? ` of ${sound.by}` : ""} at ${short(sound.at)}, level ${level.toFixed(2)}`)
+        this.tell(p, "hear", { sound: { name: sound.name, at: [...sound.at], area: this.map.areaOf(sound.at), level, by: by ? this.faceOf(by.name) : null } })
       }
     }
   }
@@ -516,6 +544,7 @@ export class World {
         if (had) { had.last = [...x.at]; had.gone = 0; if (x === this.s.player) p.notice = 1; return }
         if (x === this.s.player) { p.notice = Math.min(p.notice + clear * dt * 3, 1); if (p.notice < 1) return }
         p.sees[x.name] = { last: [...x.at], gone: 0 }
+        this.tale(`${p.name} sees ${x.name}`, `${p.name} sees ${x.name} from ${distance(p.at, x.at).toFixed(1)} m`)
         this.tell(p, "see", { who: this.faceOf(x.name) })
         return
       }
@@ -523,6 +552,7 @@ export class World {
         had.gone += dt
         if (had.gone < 1) return
         delete p.sees[x.name]
+        this.tale(`${p.name} loses sight of ${x.name}`)
         this.tell(p, "lose", { who: this.faceOf(x.name), last: [...had.last] })
       }
       if (x === this.s.player) p.notice = Math.max(p.notice - dt * 0.25, 0)
@@ -580,6 +610,8 @@ export class World {
     const x = this.s.stage === "play" && this.s.player.target ? this.thing(this.s.player.target) ?? this.person(this.s.player.target) : null
     return x && this.hint(x)
   }
+  /** Whether something is still on the way to its pose. */
+  turns(): boolean { return this.s.things.some(t => !t.gone && t.pose.now.some((x, i) => x !== t.pose.to[i])) }
   /** What using something does now, in words, or null while it has no use. */
   hint(x: ThingState | PersonState): string | null {
     const def = this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind)!
@@ -625,6 +657,7 @@ export class World {
     const t = this.thing(name)
     const x = t ?? this.person(name)
     if (!x) return
+    this.tale(`${who.name} uses ${x.name}`)
     this.tell(x, "use", { by: this.faceOf(who.name) })
     if (t && this.kindOf(t).carry && !t.holder && !t.gone) this.take(who, t)
   }
@@ -657,6 +690,7 @@ export class World {
     this.s = this.fresh()
     this.name()
     this.heard = []
+    this.story.clear()
     this.begin()
     this.show()
     return true
@@ -666,6 +700,7 @@ export class World {
   step(i: Input): void {
     const s = this.s
     s.dt = i.dt
+    this.costs.ticks++
     this.touches.clear()
     this.play(i)
     for (const p of s.people) moveOn(this, p, i.dt)
@@ -710,6 +745,7 @@ export class World {
       if (before.includes(pair)) continue
       const [a, b] = pair.split(" ").map(n => this.person(n) ?? this.thing(n))
       if (!a || !b) continue
+      if (this.person(a.name) && this.person(b.name)) this.tale(`${a.name} and ${b.name} touch`)
       this.tell(a, "touch", { by: this.faceOf(b.name) })
       this.tell(b, "touch", { by: this.faceOf(a.name) })
     }
@@ -723,6 +759,7 @@ export class World {
       if (now === was) continue
       this.s.inside[p.name] = now
       if (was) this.call(`${this.s.place}.leave`, this.def.on?.["leave"], { who: this.faceOf(p.name), area: was })
+      if (now && p === this.s.player) this.tale("the player is in", `the player is in ${now}`)
       if (now) this.call(`${this.s.place}.enter`, this.def.on?.["enter"], { who: this.faceOf(p.name), area: now })
     }
   }
@@ -734,8 +771,8 @@ export class World {
 }
 
 const size3 = (a: V3): number => Math.hypot(a[0], a[1], a[2])
-/** From 0 for pitch dark to 1 for a lit room, for lux. Eyes count in steps of ten. */
-export const lightness = (lux: number): number => clamp((Math.log10(Math.max(lux, 1e-4)) + 1) / 3, 0, 1)
+/** From 0 for the dark at half a lux to 1 for a lit room with 100. Eyes count in steps of ten. */
+export const lightness = (lux: number): number => clamp((Math.log10(Math.max(lux, 1e-4)) + 0.3) / 2.3, 0, 1)
 /** A name as someone would read it. */
 export const words = (name: string): string => name.replace(/_/g, " ")
 
@@ -747,6 +784,7 @@ function nearestSpot(w: World, p: PersonState): number {
 
 export function inWords(x: unknown): string {
   if (typeof x === "string") return x
+  if (x instanceof Held) return x.inWords()
   if (x && typeof x === "object" && STATE in x) { const s = (x as any)[STATE]; return `${s.name}${JSON.stringify(s.state)}` }
   if (typeof x === "number") return String(Math.round(x * 1000) / 1000)
   if (Array.isArray(x)) return `[${x.map(inWords).join(", ")}]`

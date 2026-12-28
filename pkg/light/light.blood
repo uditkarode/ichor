@@ -67,6 +67,9 @@ pub fn Light.new(s: ichor.scene.Scene, sky: Sky) -> Light {
     l
 }
 
+/// The light below a sky without any lamp.
+pub fn Light.outside(sky: Sky) -> Light { Light { lamps: [], sky } }
+
 /// Changes what is in the sky and how strong lamps are.
 pub fn Light.under(mut l: Light, sky: Sky) {
     if sky == l.sky { return }

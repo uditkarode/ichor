@@ -21,6 +21,19 @@ A game is a folder of TypeScript files. This folder has what runs them.
 
 The same scripts run with and without a picture. A test has no renderer, and the host drops what is only for eyes and ears.
 
+## Kernels
+
+A game can have Rust files in `kernels/` for work on many numbers. `ichor help kernels` tells how to write one, and `games/moths` is a game with one.
+
+1. `runtime/rust.ts` reads the Rust files. It finds the functions with `#[kernel]` and the structs with `#[state]`, and refuses types that can't go between Rust and a rule. It writes `out/kernels.d.ts` with their types for TypeScript, and copies of the files in `out/kernels/` with the code around each kernel behind the last line, so all lines keep their numbers.
+2. `pkg/game/kernels.blood` calls `rustc` for `wasm32-unknown-unknown`, and `clippy-driver` when it is there. A game whose files are the same as last time needs neither. `kernels/ichor.rs` is the crate that kernels use. It is compiled into `build/kernels` once for each version of Rust.
+3. `runtime/kernels.ts` turns what a rule gives into bytes, and the bytes that come back into values. The order of the bytes is that of `Data` in `kernels/ichor.rs`.
+4. `pkg/script/kernels.blood` runs the WebAssembly in wasm3, inside the engine. Each call begins with the same memory and ends after a fixed number of steps, so it gives the same bytes on every system.
+
+A `#[state]` struct is bytes for the scripts, with a text of all its fields and how it was made. `saved` in `runtime/kernels.ts` puts it into plain data, and `revived` takes it out again. Everything that writes the state of a world into a file has to use them. `JSON.stringify` alone gives a few words such as "moths.Swarm, 469 KB".
+
+`runtime/cost.ts` counts the work of each rule. A rule that takes more than 2 ms in each tick of a test is a failure, which points to kernels. It counts steps of the scripts, so it is the same in every run.
+
 ## Rules for the runtime
 
 - All that can change is plain data in the state of the world, so that it can be saved and compared. No hidden variables.

@@ -79,10 +79,7 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         stage.pictures = std.json.encode(files)
         let filling_text = g.ask_filling(mut stage, mut motion, which)?
         let filling = ichor.game.filling_in(filling_text)?
-        let models = ichor.game.add_models(mut s, folders, filling_text)?
-        stage.shapes = ichor.game.shapes_of(s, models)
-        // Each thing has all of its forms in the scene, of which one at a time is shown.
-        let movers = [[s.place_model(models[k], .None, math.Transform.IDENTITY).1.clone() for k in stage.forms_of(t)] for t in filling.things]
+        let movers = stage.furnish(mut s, folders, filling, filling_text)?
 
         let roles = [role_of(p) for p in filling.people]
         if filling.player is .Some(figure) { roles.append_move([role_of(ichor.game.Role { name: "player", kind: "player", figure: figure.clone(), at: [x for x in base.start], heading: 0.0 })]) }
@@ -201,6 +198,8 @@ priv fn Session.hear_out(mut s: Session, answer: str) {
     if answer == "" { return }
     let .Some(v) = (try { std.json.Value.parse_bytes(std.bytes.of_str(answer))? }) .ok() else { return }
     if v.get_view("problems") is .Some(all) { for i in 0..all.len() { if all.at_view(i) is .Some(x) { s.plays[0].tell_once(x.encode()) } } }
+    // States of kernels whose struct is another one in the new files.
+    if v.get_view("remade") is .Some(all) { s.plays[0].tells.push("{\"made_again\":${all.encode()}}") }
     if v.get_view("next") is .Some(place) { if place.as_str() is .Some(x) { s.plays[0].next = .Some(x.clone()) } }
     if v.get_view("turn") is .Some(turn) {
         if turn.at_view(0) is .Some(x) { s.yaw = (x.as_f64() ?? 0.0).to_f32() / RADIANS }
@@ -285,26 +284,8 @@ priv fn Session.show_held(mut s: Session) {
     }
 }
 
-/// The parts of a look that a rule can set, with the fields that they are.
-const LOOK_PARTS: [(str, str); 9] = [("clouds", "clouds"), ("fog", "fog"), ("rain", "rain"), ("wet", "wet"), ("wind", "wind"), ("exposure", "exposure"), ("warmth", "warmth"), ("lamps", "lamps"), ("haze", "haze")]
-
 /// Sets the time of day and the weather as a rule or a place told it.
-priv fn Session.take_look(mut s: Session, text: str) {
-    let .Some(v) = (try std.json.Value.parse(text)).ok() else { return }
-    let changes: Vec<(str, f32)> = []
-    if v.get_view("from") is .Some(name) { changes = (try look_named(name.as_str() ?? "")).ok() ?? [] }
-    // The first value of a field counts in a named look, so those of the rule come last.
-    let seen: Set<str> = Set.new()
-    for c in changes {
-        if seen.contains(c.0) { continue }
-        seen.insert(c.0.clone())
-        s.put(c.0, c.1)
-    }
-    if v.get_view("sun") is .Some(sun) {
-        for part_ in ["height", "heading"] { if sun.get_view(part_) is .Some(x) { s.put("sun.$part_", (x.as_f64() ?? 0.0).to_f32()) } }
-    }
-    for x in LOOK_PARTS { if v.get_view(x.0) is .Some(n) { s.put(x.1, (n.as_f64() ?? 0.0).to_f32()) } }
-}
+priv fn Session.take_look(mut s: Session, text: str) { for c in ichor.light.changes_in(text) { s.put(c.0, c.1) } }
 
 /// Reads the files of the game again when one of them changed. What goes on in the game stays, as far as the new files have a
 /// place for it. Files that can't run change nothing.

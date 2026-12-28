@@ -94,14 +94,15 @@ declare module "ichor" {
    * @example
    * export default kind({
    *   model: "oak_door",
-   *   state: { locked: true, open: false },
-   *   hint: ({ self }) => self.locked ? "Unlock" : self.open ? "Close" : "Open",
-   *   pose: ({ self }) => ({ turn: self.open ? 95 : 0, seconds: 0.7 }),
+   *   state: { locked: true, turn: 0 },
+   *   hint: ({ self }) => self.locked ? "Unlock" : self.turn ? "Close" : "Open",
+   *   pose: ({ self }) => ({ turn: self.turn, seconds: 0.7 }),
    *   on: {
    *     use({ self, by }) {
    *       if (self.locked && !by.has("office_key")) return by.hint("Locked.")
    *       self.locked = false
-   *       self.open = !self.open
+   *       // It opens away from whoever stands there.
+   *       self.turn = self.turn ? 0 : Math.abs(self.bearing(by)) < 90 ? -95 : 95
    *     },
    *   },
    * })
@@ -176,7 +177,9 @@ declare module "ichor" {
     readonly area: AreaName | null
     readonly shown: boolean
     /** Meters to something. */
-    distance(to: Body | Spot | Vec3): number
+    distance(to: Body | ThingName | Spot | Vec3): number
+    /** Degrees from its front to something, clockwise from above, from -180 to 180: 0 is right in front of it, 90 to its right and 180 behind it. */
+    bearing(of: Body | ThingName | Spot | Vec3): number
     /** Calls one of `events` after some seconds. */
     after(seconds: number, event: string): void
     /** Calls one of `events` now. */
@@ -194,7 +197,11 @@ declare module "ichor" {
     remove(): void
     /** Changes its speed at once, for loose things. */
     push(speed: Vec3): void
+    /** Shows copies of a model, until the next time with the same model. An empty list shows none. */
+    show(copies: Copies, how: { readonly model: ModelName }): void
   }
+  /** Many places for one model, out of a function that is written for that: `ichor help kernels`. */
+  export interface Copies { readonly count: number }
 
   // ---------------------------------------------------------------------------------------------------------------
   // Characters
@@ -286,7 +293,7 @@ declare module "ichor" {
     flee(from: Person | Vec3, how?: { readonly meters?: number }): void
     /** Goes from spot to spot again and again. Without spots, those that the place gave to it. */
     patrol(spots?: readonly Spot[], how?: { readonly wait?: number }): void
-    lookAt(what: Body | Spot | Vec3): void
+    lookAt(what: Body | ThingName | Spot | Vec3): void
     lookAround(seconds: number): void
     sit(on: Thing | ThingName): void
     /** Says a line while they go on with their task. The player reads it, and others near hear it. */
@@ -566,7 +573,7 @@ declare module "ichor" {
   export type Somewhere = Spot | ThingName | Vec3
   export interface Bot {
     /** Walks there as a player would. The test fails when there is no way. */
-    goTo(where: Spot | ThingName | Vec3, how?: { readonly run?: boolean; readonly sneak?: boolean; /** Meters. */ readonly near?: number }): void
+    goTo(where: Spot | ThingName | Vec3, how?: { readonly run?: boolean; readonly sneak?: boolean; /** Meters from the middle of it, up to which it goes. By default it stands in front of a thing. */ readonly near?: number }): void
     lookAt(what: Spot | ThingName | Vec3): void
     /** Goes to a thing or a character and presses the use key at it. */
     use(what: ThingName): void
@@ -580,6 +587,8 @@ declare module "ichor" {
     click(button: string): void
     sneak(on: boolean): void
     wait(seconds: number): void
+    /** What happened so far, a line each with its second: who saw or heard whom, what rules changed, where the player went. A test that fails tells the last ones. */
+    happened(): readonly string[]
     /** Waits until something is true. The test fails when it takes longer than `within`, 30 seconds by default. */
     waitUntil(fact: (e: Event) => boolean, why: string, within?: number): void
   }
