@@ -60,7 +60,7 @@ pub fn Game.open(folders: Folders, library: str, code: Option<str>) -> Game need
     let (files, mistakes) = emit(folders, code is .Some(_))?
     if mistakes != "" {
         s.drop()
-        fail Wrong { json: mistakes_in(mistakes, folders) }
+        fail Wrong { json: mistakes_in(mistakes, folders)? }
     }
     for x in files { s.add(x, read(std.path.join(folders.out("js"), x))?) }
     let start = "import 'runtime/main.js'\n"
@@ -82,8 +82,9 @@ pub fn Game.close(g: Game) needs { ichor.script.Js } { g.script.drop() }
 /// What answers when no place is loaded.
 priv struct Outside { library: str, scripts: str }
 
-/// Mistakes in how a file is written, which come before anything can run.
-priv fn mistakes_in(lines: str, f: Folders) -> str {
+/// Mistakes in how a file is written, which come before anything can run. The compiler writes them as
+/// `PATH(LINE,COLUMN): error CODE: TEXT`.
+priv fn mistakes_in(lines: str, f: Folders) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     let j = std.json.Writer.new()
     j.begin_object()
     j.field_bool("ok", false)
@@ -94,8 +95,11 @@ priv fn mistakes_in(lines: str, f: Folders) -> str {
         let parts = l.splitn(": error ", 2)
         j.begin_object()
         if parts.len() == 2 {
-            j.field_str("why", parts[1])
-            j.field_str("at", parts[0].replace("${f.game}/", ""))
+            let why = parts[1].splitn(": ", 2)
+            j.field_str("why", why[why.len() - 1])
+            let place = parts[0].splitn("(", 2)
+            let line = if place.len() == 2 { ":${place[1].split(",")[0]}" } else { "" }
+            j.field_str("at", "${std.path.resolve(place[0])?.replace("${f.game}/", "")}$line")
         } else { j.field_str("why", l) }
         j.end_object()
     }

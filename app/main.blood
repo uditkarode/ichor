@@ -31,7 +31,8 @@ const USAGE: str = """
         Sends a command to either and prints the answer, one line of JSON. Begin with: ichor do help
     ichor mcp [name=main] [folder=.] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf]
         Offers the commands as tools of the Model Context Protocol, over stdin and stdout. The first call starts a
-        virtual display when none of that name runs, and that display ends when stdin does.
+        virtual display when none of that name runs, and that display ends when stdin does. With game=FOLDER they are
+        about that game, and there are tools to check, test and ask it.
     """
 
 priv fn say(line: str) needs { std.sys.Stdio } fails { std.sys.IoError } { std.sys.Stdio.write_out("$line\n")? }
@@ -131,8 +132,10 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
         check_options(args[1..])?
         let _ = size_of(option(args, "size") ?? "1920x1080")?
         let given: Vec<str> = ["serve", "name=$name"]
-        for a in args[1..] { if !a.starts_with("name=") && !a.starts_with("folder=") { given.push(a.clone()) } }
-        serve_tools(Display { path, args: given, folder: option(args, "folder") ?? "", log: "$path.log" })?
+        for a in args[1..] { if !a.starts_with("name=") && !a.starts_with("folder=") && !a.starts_with("game=") { given.push(a.clone()) } }
+        let game = if option(args, "game") is .Some(g) { std.path.resolve(g)? } else { "" }
+        if game != "" { given.push("game=$game") }
+        serve_tools(Display { path, args: given, folder: option(args, "folder") ?? "", log: "$path.log", game })?
         return 0
     }
     let opens = command == "open" || command == "play"
