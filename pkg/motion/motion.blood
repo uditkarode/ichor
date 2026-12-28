@@ -16,10 +16,12 @@ const DOLL: u64 = 4
 const PERSON: u64 = 8
 /// What was thrown is loose as well.
 const PROP: u64 = 16
+/// Solid things that scripts place.
+const PLACED: u64 = 32
 const LOST_BELOW: f32 = -50.0
 
 /// An instance that moves with a body. `mover` is its place in `ichor.scene.Scene.movers`.
-priv struct Part { mover: u64, offset: math.Transform }
+@derive(Copy) priv struct Part { mover: u64, offset: math.Transform }
 
 priv struct Body {
     name: str
@@ -100,6 +102,8 @@ pub struct Motion {
     clothes: u8 = 0
     /// The solid shapes of all saved states, which are too large to save with each.
     priv shapes: bbox3d.GeometryTable
+    /// One for each of the last bodies, which are things that scripts place.
+    roles: Vec<Role> = []
 }
 
 fn vec3(v: math.Vec3) -> bbox3d.Vec3 { bbox3d.Vec3 { x: v.x, y: v.y, z: v.z } }
@@ -373,7 +377,11 @@ pub fn Motion.step(mut m: Motion, seconds: f32) fails { MotionError } {
     m.thuds.clear()
     if seconds <= 0.0 { return }
     let (n, dt) = steps_of(seconds)
-    try { for _ in 0..n { forward(mut m, dt)? } } catch { e => fail told(e) }
+    try {
+        begin_sweeps(mut m, dt * n.to_f32())?
+        for _ in 0..n { forward(mut m, dt)? }
+        end_sweeps(mut m)?
+    } catch { e => fail told(e) }
 }
 
 priv fn forward(mut m: Motion, seconds: f32) fails { bbox3d.WorldError } {
@@ -398,7 +406,7 @@ priv fn forward(mut m: Motion, seconds: f32) fails { bbox3d.WorldError } {
 
 /// The first solid thing from `from` along the unit vector `direction`, up to `reach` meters away.
 pub fn Motion.ray(m: Motion, from: math.Vec3, direction: math.Vec3, reach: f32) -> Option<Hit> {
-    let .Some(h) = (m.world.cast_ray_closest(pos(from), vec3(direction.scale(reach)), bbox3d.QueryFilter { mask_bits: SCENERY | LOOSE }) ?? .None) else { return .None }
+    let .Some(h) = (m.world.cast_ray_closest(pos(from), vec3(direction.scale(reach)), bbox3d.QueryFilter { mask_bits: SCENERY | LOOSE | PLACED }) ?? .None) else { return .None }
     .Some(Hit { distance: h.fraction * reach, normal: math.Vec3.new(h.normal.x, h.normal.y, h.normal.z), kind: h.user_material_id.to_u8() })
 }
 
@@ -414,6 +422,10 @@ priv fn places_of(m: Motion) -> Vec<Placed> fails { bbox3d.WorldError } {
         let t = frame_of(m.world.body_transform(b.id)?)
         let shown = b.shown && t.translation.y > LOST_BELOW
         for p in b.parts { out.push(Placed { mover: p.mover, to_world: t.mul(p.offset), shown }) }
+    }
+    // The forms that things do not have now.
+    for r in m.roles {
+        for k in 0..r.shapes.len() { if k != r.form { for p in r.shapes[k].parts { out.push(Placed { mover: p.mover, to_world: p.offset, shown: false }) } } }
     }
     out
 }
@@ -462,6 +474,7 @@ pub fn Motion.push(mut m: Motion, body: u64, velocity: math.Vec3) -> bool fails 
 priv fn kick(mut m: Motion, body: u64, velocity: math.Vec3) -> bool fails { bbox3d.WorldError } {
     if body >= m.bodies.len() || !m.bodies[body].shown { return false }
     let id = m.bodies[body].id
+    if m.world.body_type(id)? == .Kinematic { return false }
     let v = m.world.body_linear_velocity(id)?
     m.world.set_awake(id, true)?
     m.world.set_linear_velocity(id, bbox3d.Vec3 { x: v.x + velocity.x, y: v.y + velocity.y, z: v.z + velocity.z })?
@@ -472,7 +485,7 @@ priv fn kick(mut m: Motion, body: u64, velocity: math.Vec3) -> bool fails { bbox
 pub fn Motion.floor(m: Motion, from: math.Vec3) -> Option<f32> { m.below(from, SCENERY) }
 
 /// The height of the scenery or of a thing under a point.
-pub fn Motion.ground(m: Motion, from: math.Vec3) -> Option<f32> { m.below(from, SCENERY | LOOSE) }
+pub fn Motion.ground(m: Motion, from: math.Vec3) -> Option<f32> { m.below(from, SCENERY | LOOSE | PLACED) }
 
 priv fn Motion.below(m: Motion, from: math.Vec3, mask: u64) -> Option<f32> {
     let hit = try { m.world.cast_ray_closest(pos(from), bbox3d.Vec3 { x: 0.0, y: -100.0, z: 0.0 }, bbox3d.QueryFilter { mask_bits: mask })? } catch { _ => .None }
@@ -483,7 +496,7 @@ priv fn Motion.below(m: Motion, from: math.Vec3, mask: u64) -> Option<f32> {
 pub fn Motion.clear(m: Motion, from: math.Vec3, to: math.Vec3, radius: f32) -> f32 {
     let least: f32 = 1.0
     try {
-        let _ = m.world.cast_shape(pos(from), bbox3d.ShapeProxy.new([bbox3d.Vec3 {}], radius), vec3(to.sub(from)), bbox3d.QueryFilter { mask_bits: SCENERY | LOOSE }, { hit =>
+        let _ = m.world.cast_shape(pos(from), bbox3d.ShapeProxy.new([bbox3d.Vec3 {}], radius), vec3(to.sub(from)), bbox3d.QueryFilter { mask_bits: SCENERY | LOOSE | PLACED }, { hit =>
             least = std.f32.min(least, hit.fraction)
             hit.fraction
         })?
@@ -495,7 +508,7 @@ pub fn Motion.clear(m: Motion, from: math.Vec3, to: math.Vec3, radius: f32) -> f
 pub fn Motion.rolling(m: Motion, from: math.Vec3, within: f32) -> Vec<math.Vec3> {
     let out: Vec<math.Vec3> = []
     for b in m.bodies {
-        if !b.shown || !(m.world.is_body_awake(b.id) ?? false) { continue }
+        if !b.shown || !(m.world.is_body_awake(b.id) ?? false) || (m.world.body_type(b.id) ?? .Static) == .Kinematic { continue }
         let t = m.world.body_transform(b.id) ?? continue
         let at = frame_of(t).translation
         if at.distance(from) < within { out.push(at) }

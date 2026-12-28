@@ -71,6 +71,42 @@ test "people step onto curbs but not onto walls, and like the sidewalk" {
     for i in g.spots { assert g.place(i).x > 3.0 || g.place(i).x < -8.0 || g.place(i).z.abs() > 10.0 }
 }
 
+test "a door closes its doorway and opens it again, and stands in the room then" {
+    // The place of a doorway beside the grid, and how far its wall is turned, may be anything.
+    for (shift, heading) in [(0.0f32, 0.0f32), (0.05, 0.0), (0.1, 0.05), (0.15, -0.05)] {
+        let turn = math.Quat.from_rotation_y(-heading)
+        let s = square()
+        for side in [-1.0f32, 1.0] {
+            let mesh = s.add_box(math.Vec3.new(6.0, 1.5, 0.1), 0)
+            let at = turn.mul_vec3(math.Vec3.new(side * 6.45 + shift, 1.5, 0.0))
+            s.instances.push(ichor.scene.Instance { mesh, object: s.add_object("wall", false), to_world: math.Transform.from_rotation_translation(turn, at) })
+        }
+        let g = Ground.new(s, EYE)
+        let before = g.room.clone()
+        let from = turn.mul_vec3(math.Vec3.new(0.0, 0.0, -2.0))
+        let to = turn.mul_vec3(math.Vec3.new(0.0, 0.0, 2.0))
+        assert length(g.way(from, to)) < 4.6
+        let leaf = Block {}
+        let half = math.Vec3.new(0.45, 1.0, 0.0225)
+        g.block(mut leaf, turn.mul_vec3(math.Vec3.new(shift, 1.0, 0.0)), half, turn)
+        assert length(g.way(from, to)) > 10.0
+        // Open, it stands beside the way, from the edge of the wall into the room.
+        let hinge = math.Vec3.new(shift - 0.45, 1.0, 0.1)
+        g.block(mut leaf, turn.mul_vec3(hinge.add(math.Vec3.new(0.0225, 0.0, 0.45))), half, turn.mul(math.Quat.from_rotation_y(std.f32.PI * 0.5)))
+        assert length(g.way(from, to)) < 4.8
+        let stands = turn.mul_vec3(math.Vec3.new(shift - 0.45, 0.0, 0.6))
+        assert !g.is_open(stands.x, stands.z)
+        // A second one on the same cells, and a third one that lies on the floor.
+        let (other, rug) = (Block {}, Block {})
+        g.block(mut other, turn.mul_vec3(math.Vec3.new(shift, 1.0, 0.3)), math.Vec3.new(0.5, 1.0, 0.5), turn)
+        g.unblock(mut leaf)
+        assert !g.is_open(stands.x, stands.z)
+        g.unblock(mut other)
+        g.block(mut rug, from, math.Vec3.new(1.0, 0.02, 1.0), turn)
+        assert g.room == before
+    }
+}
+
 test "nobody walks under a table" {
     let s = square()
     block(mut s, math.Vec3.new(-0.6, 0.7, -0.4), math.Vec3.new(0.6, 0.75, 0.4))

@@ -37,6 +37,9 @@ pub struct Ground {
     height: Vec<f32>
     /// Cells to the nearest place where a body does not fit. Zero is such a place.
     room: Vec<u8>
+    /// The same without any `Block`, and how many of those are on each cell.
+    free_room: Vec<u8>
+    blocks: Vec<u16>
     kind: Vec<u8>
     /// Cells on the sidewalk to stop at, where others still get past.
     spots: Vec<u32>
@@ -464,7 +467,7 @@ pub fn Ground.new(s: ichor.scene.Scene, start: math.Vec3) -> Ground {
         if wide { spots.push(i.to_u32()) }
     }
     if spots.len() < 100 { for i in 0..room.len() { if room[i] > 0 { spots.push(i.to_u32()) } } }
-    Ground { x: v.x, z: v.z, height, room, kind, spots }
+    Ground { x: v.x, z: v.z, height, free_room: room.clone(), blocks: std.Vec.filled(room.len(), 0u16), room, kind, spots }
 }
 
 /// The cell that a place is in. Places outside the grid take the nearest cell.
