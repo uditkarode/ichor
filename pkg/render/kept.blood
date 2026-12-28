@@ -62,6 +62,7 @@ fn World.free(w: World, dev: ichor.gpu.Device, next: Kept) needs { ichor.gpu.Gpu
     for b in [w.positions, w.vertices, w.indices, w.instances, w.materials, w.textures, w.light_refs, w.lights, w.facets, w.first_facet, w.aliases, w.lamps, w.lamp_parts, w.placements, w.groups, w.before, w.waiting, w.bent, w.bones, w.blown, w.positions_before, w.vessel_words, w.room] {
         ichor.gpu.Gpu.free_buffer(dev, b)
     }
+    for b in w.glowing.buffers() { ichor.gpu.Gpu.free_buffer(dev, b) }
     ichor.gpu.Gpu.free_accel(dev, w.accel)
     w.copies.free(dev)
     for l in w.levels { for a in l.meshes { ichor.gpu.Gpu.free_accel(dev, a) } }

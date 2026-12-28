@@ -424,7 +424,10 @@ fn Session.live(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.scrip
     s.people.step(mut s.motion, if s.player.on { s.player.eyes() } else { s.r.camera.eye }, seconds)?
     s.people_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     s.people.settle(mut s.r.world)
-    if plays { s.show_held(seconds)? }
+    if plays {
+        s.show_held(seconds)?
+        s.show_effects()?
+    }
     if s.hearing.on {
         for a in s.people.all {
             if !a.shown || a.now.at.distance(s.r.camera.eye) > STEPS_HEARD { continue }
@@ -609,7 +612,10 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         }
         "look" => {
             s.remember()
-            if w.text("x") is .Some(_) {
+            if w.plain.len() > 0 {
+                if !s.player.on || s.plays.len() == 0 { fail Refused { why: "only the player of a game can look at something by its name", example: "look x=-14 y=1.2 z=12" } }
+                s.move_player("look", std.json.encode(w.plain[0]))?
+            } else if w.text("x") is .Some(_) {
                 let e = s.r.camera.eye
                 let d = math.Vec3.new(w.number("x", 0.0)?, w.number("y", e.y)?, w.number("z", 0.0)?).sub(e).normalize_or_zero()
                 s.yaw = std.f32.atan2(d.x, -d.z) / RADIANS

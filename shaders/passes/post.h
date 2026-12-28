@@ -214,6 +214,10 @@ KERNEL(tonemap) {
         c *= target_ * target_ / max(now * now, 1e-6f);
     }
     if (F.rain > 0.0f) c = lay_rain(F, px, c);
+    if (F.spark_count > 0u) {
+        c += light_of_sparks(F, px, F.state[0].exposure_before);
+        F.sparks_on[px.y * uint(F.size_out.x) + px.x] = 0u;
+    }
     c = mix(c, tex_clamp(F.bloom_levels[0].t, uv).rgb, F.bloom);
     // The fourth power of the cosine to the axis.
     float3 along = F.camera_right * from_middle.x - F.camera_up * from_middle.y;

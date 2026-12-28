@@ -165,7 +165,23 @@ declare module "ichor" {
     model?: ModelName
     /** Whether what glows on its model gives light. true by default. `ichor help light` has a lamp with a switch. */
     lit?: boolean
+    /** An effect that goes on for as long as the pose has it, on top of the thing and as wide as that: `effect: self.burns ? "fire" : null`. `ichor help effects` lists them all. */
+    effect?: EffectName | PoseEffect | null
   }
+
+  /** What `ichor help effects` lists. */
+  export type EffectName = "sparks" | "embers" | "splinters" | "chips" | "shards" | "drops" | "dust" | "smoke" | "steam" | "fire"
+  /** How an effect differs from what is usual. Its name decides all the rest. */
+  export interface EffectLook {
+    /** About how many meters it is across. */
+    readonly size?: number
+    /** For dust, smoke and steam. */
+    readonly color?: Color
+    /** The direction that most of it flies in, up by default. */
+    readonly toward?: Vec3
+  }
+  /** `at` is where it begins beside the thing's place, in meters to its right, up and behind it, on top of it by default. */
+  export interface PoseEffect extends EffectLook { readonly name: EffectName; readonly at?: Vec3 }
 
   /** What each rule gets. */
   export interface Event { readonly world: World; readonly player: Player }
@@ -208,6 +224,8 @@ declare module "ichor" {
     send(event: string): void
     /** Makes a sound here. `ichor help sounds` lists them all. */
     sound(name: SoundName, how?: Loudness): void
+    /** Lets sparks, dust or the like come out of its middle, once: `self.effect("sparks")`. `ichor help effects` lists them all, and one that goes on is in its pose. */
+    effect(name: EffectName, how?: EffectLook): void
     /** Puts it somewhere else at once. */
     put(where: Where): void
   }
@@ -400,6 +418,8 @@ declare module "ichor" {
     pick<T>(list: readonly T[]): T
     /** Makes a sound at a place. */
     sound(name: SoundName, at: Vec3 | Spot, how?: Loudness): void
+    /** Lets sparks, dust or the like come out of a place, once: `world.effect("dust", at, { size: 2 })`. `ichor help effects` lists them all. */
+    effect(name: EffectName, at: Vec3 | Spot, how?: EffectLook): void
     /** Lux at a point, with all lamps as they were after the last tick. A lit room has 100, a street at night 5, and moonlight 0.2. */
     light(at: Vec3): number
     win(text?: string): void
