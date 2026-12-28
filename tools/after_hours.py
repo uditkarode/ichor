@@ -2,11 +2,11 @@
 # requires-python = ">=3.12,<3.14"
 # dependencies = ["pillow", "numpy"]
 # ///
-"""Downloads the models, materials and paintings of games/after_hours into its folder assets, 70 MB.
+"""Downloads the models, materials and paintings of games/after_hours into its folder assets, 58 MB.
 
 Run it with: uv run tools/after_hours.py
 It needs bin/ichor, whose `make` downloads the models and materials from Poly Haven. The paintings are from the open collection of the
-Metropolitan Museum of Art, and hang in frames from Poly Haven. All of it is CC0. What was downloaded stays in assets/cache/after_hours, 700 MB.
+Metropolitan Museum of Art, and hang in frames from Poly Haven. All of it is CC0. What was downloaded stays in assets/cache/after_hours, 430 MB.
 """
 import concurrent.futures as cf
 import json

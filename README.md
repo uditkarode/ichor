@@ -165,7 +165,7 @@ There are more games:
 - `games/parcels`: you bring parcels to people in the street, and you have 3 minutes
 - `games/moths`: 20,000 moths fly around a lamp
 - `games/after_closing`: you steal a diamond from a museum at night, seen from above
-- `games/after_hours`: another museum at night, with paintings, statues, cameras and guards. Run `uv run tools/after_hours.py` first, which downloads its art, 700 MB
+- `games/after_hours`: another museum at night, with paintings, statues, cameras and guards. Run `uv run tools/after_hours.py` first, which downloads its art, 430 MB
 - `games/paint_yard`: you hold a yard against drones and people with paint guns
 - `games/lake_cabin`: you look for a lantern at a lake while the sun goes down
 - `games/good_dog`: you throw a stick for your dog, and it barks at a stranger
