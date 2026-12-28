@@ -24,10 +24,9 @@ float3 film(FRAME, float3 c) {
     float low = min(c.x, min(c.y, c.z)), wide = max(max3(c) - low, 1e-6f), dark = min(each.x, min(each.y, each.z));
     float3 kept = dark + (max3(each) - dark) * ((c - low) / wide);
     c = mix(each, kept, 0.5f * saturate(0.5f + 0.5f * (c.x - c.z) / wide));
-    // Photographs keep what is light a little below white, and are less colorful there. Cold colors lose the most.
-    float bright = luminance(c), cold = saturate((max(c.y, c.z) - c.x) / max(max3(c), 1e-6f)), lit = smoothstep(0.01f, 0.12f, bright);
-    c = mix(float3(bright), c, F.saturation * (1.0f - lit * (0.07f + 0.2f * cold)));
-    c *= 1.0f - 0.11f * smoothstep(0.15f, 0.7f, bright);
+    // Cold colors that are bright are less colorful in photographs.
+    float bright = luminance(c), cold = saturate((max(c.y, c.z) - c.x) / max(max3(c), 1e-6f));
+    c = mix(float3(bright), c, F.saturation * (1.0f - 0.2f * cold * smoothstep(0.01f, 0.12f, bright)));
     return linear_to_screen(saturate(c));
 }
 float3 develop(FRAME, float3 c) { return film(F, c / float3(F.state[0].white) * F.state[0].exposure); }
@@ -163,8 +162,8 @@ KERNEL_LINE(exposure_resolve) {
         }
         ev = weight > 0.0f ? sum / weight : 0.0f;
     }
-    // Cameras give flat scenes more contrast and hold it back between sun and shade.
-    float steep = F.contrast * clamp(pow(2.8f / max(bright - ev, 1.0f), 0.35f), 0.95f, 1.25f), fast = 1.0f - exp(-F.delta_time * 2.0f);
+    // Photographs have more contrast by day than by night. Cameras give flat scenes more of it and hold it back between sun and shade.
+    float steep = F.contrast * clamp(pow(2.8f / max(bright - ev, 1.0f), 0.35f) * mix(1.0f, 1.14f, day), 0.95f, 1.25f), fast = 1.0f - exp(-F.delta_time * 2.0f);
     F.state[0].contrast = F.reset != 0u ? steep : mix(F.state[0].contrast, steep, fast);
     // From some darkness on, the camera makes up for only a part of what is missing.
     float stops = mix(-2.45f - ev, 0.35f - bright, mix(0.5f, 0.3f, day)), used_to = mix(4.8f, 8.3f, min(F.adapts * 2.0f, 1.0f));

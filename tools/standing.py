@@ -24,7 +24,7 @@ import numpy as np
 import open3d as o3d
 from PIL import Image, ImageDraw
 from scipy import ndimage, sparse
-from scipy.sparse.csgraph import connected_components
+from scipy.sparse.csgraph import connected_components, dijkstra
 
 import hair
 import people
@@ -36,13 +36,13 @@ from pack import Gltf, put, tangents
 CREDIT = "HSRD-100 by Digital Reality Lab, CC BY 4.0"
 # The people of games/still, by what they are called there.
 STILL = {
-    "HSR0015-Body-009": "red_beanie",
+    "HSR0023-Body-017": "blue_sweater",
     "HSR0027-Body-006": "pink_hat",
     "HSR0028-Body-010": "gray_coat",
     "HSR0040-Body-012": "olive_jacket",
     "HSR0042-Body-007": "varsity_jacket",
     "HSR0081-Body-004": "photographer",
-    "HSR0112-Body-007": "black_parka",
+    "HSR0112-Body-018": "green_sweater",
     "HSR0161-Body-007": "brimmed_hat",
 }
 WIDE = 4096
@@ -59,10 +59,10 @@ HAIR = {
     "HSR0028": ("straight", LONG | dict(back=0.35)),
     "HSR0040": ("cropped", SHORT | dict(way="back", long=0.030, short=0.012)),
     "HSR0081": ("wavy", LONG | dict(back=0.35)),
-    "HSR0112": ("short", SHORT | dict(long=0.035, short=0.020)),
+    "HSR0112": ("short", SHORT | dict(long=0.035, short=0.020, under=0.8)),
 }
 # Whose clothes have fur, which grows strands as hair does.
-FUR = {"HSR0112"}
+FUR = {"HSR0112-Body-007"}
 # Scans of phones have holes where the screen is. A new phone with a lit screen takes their place. This has the middle of its
 # front, which way its top is, and which way its screen looks.
 PHONES = {
@@ -72,6 +72,8 @@ PHONES = {
     "HSR0112-Body-007": ((-0.0090, 1.1857, -0.2206), (-0.130, 0.710, -0.690), (0.237, 0.692, 0.682)),
     "HSR0161-Body-007": ((0.0275, 1.1764, -0.1920), (0.000, 0.130, -0.990), (-0.119, 0.984, 0.129)),
 }
+# How steep the detail of skin can be.
+SKIN_LEAN = 0.25
 PHONE = np.array([0.072, 0.150, 0.009])
 # The light of a screen in lux on its own surface, as `glow` in script/ichor.d.ts.
 SCREEN_GLOW = 500
@@ -117,10 +119,11 @@ def closest(scene, p):
     return a["primitive_ids"].numpy().astype(np.int64), np.stack([1 - uv.sum(-1), uv[..., 0], uv[..., 1]], -1), np.linalg.norm(a["points"].numpy() - p, axis=1)
 
 
-def hit(scene, p, n):
+def hit(scene, p, n, reach=REACH):
     """The triangle of a scan at places on another surface, and the weights of its corners."""
-    ids, share, far = scan_maps.cast(scene, p + n * REACH, -n)
-    lost = np.flatnonzero((ids < 0) | (far > 2 * REACH))
+    reach = np.broadcast_to(reach, len(p))
+    ids, share, far = scan_maps.cast(scene, p + n * reach[:, None], -n)
+    lost = np.flatnonzero((ids < 0) | (far > 2 * reach))
     if len(lost):
         ids[lost], share[lost], _ = closest(scene, p[lost])
     return ids, share
@@ -146,6 +149,15 @@ def links(count, tris):
     m = sparse.coo_matrix((np.ones(len(pairs)), pairs.T), (count, count)).tocsr()
     m.data[:] = 1
     return sparse.diags(1 / np.maximum(np.asarray(m.sum(1)).ravel(), 1)) @ m
+
+
+def along_edges(pos, tris, begin, most):
+    """How far it is along the edges of a surface from the vertices in `begin` to the others, up to `most` meters."""
+    pairs = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
+    pairs = np.unique(np.sort(pairs, 1), axis=0)
+    long = np.maximum(np.linalg.norm(pos[pairs[:, 0]] - pos[pairs[:, 1]], axis=1), 1e-7)
+    graph = sparse.coo_matrix((long, pairs.T), (len(pos), len(pos))).tocsr()
+    return np.minimum(dijkstra(graph, False, np.flatnonzero(begin), min_only=True, limit=most), most)
 
 
 def closed(pos, tris, most=80):
@@ -213,9 +225,9 @@ class Person:
         keep = (at > PHONE / 2 + [0.012, 0.012, 0.010]).any(1) | (skin > 0.6)
         f.tris, f.corners = f.tris[keep], f.corners[keep]
 
-    def of_coarse(self, kind, p, n):
+    def of_coarse(self, kind, p, n, reach=REACH):
         """What a map of the coarse scan has at places on the surface, from 0 to 1."""
-        ids, share = hit(self.coarse_scene, p, n)
+        ids, share = hit(self.coarse_scene, p, n, reach)
         return shown(self.maps[kind], mixed(self.coarse.uv, self.coarse.corners, ids, share)) / 255
 
     def shape(self):
@@ -225,7 +237,7 @@ class Person:
         pos, tris = closed(f.pos[used], back.reshape(-1, 3))
         nor, near = props.normals(pos, tris), links(len(pos), tris)
         mask, self.fur = self.of_coarse("mask", pos, nor), np.zeros(len(pos))
-        if self.name.split("-")[0] in FUR:
+        if self.name in FUR:
             # Fur is where the surface is rough and no skin, around the shoulders.
             mean = nor
             for _ in range(6):
@@ -234,6 +246,7 @@ class Person:
             for _ in range(25):
                 rough = near @ rough
             self.fur = np.clip((rough - 0.10) / 0.04, 0, 1) * (1 - mask[:, 0]) * np.clip((pos[:, 1] / pos[:, 1].max() - 0.73) / 0.02, 0, 1)
+            self.fur = np.clip(self.evenly(near, self.fur, 40) * 3 - 0.5, 0, 1)
             mask[:, 1] = np.maximum(mask[:, 1], self.fur)
         marks = np.clip(self.of_coarse("gloss", pos, nor)[:, 0] * 4 - 2, 0, 1) * mask[:, 0]
         for _ in range(8):
@@ -241,24 +254,49 @@ class Person:
         z_up = lambda p: np.stack([p[:, 0], -p[:, 2], p[:, 1]], 1)
         smooth, self.shaved = scan_maps.shaved(z_up(pos), tris, mask[:, 0], marks)
         pos = np.stack([smooth[:, 0], smooth[:, 2], -smooth[:, 1]], 1)
-        # Scans show hair as lumps, which end in cliffs where bare skin begins.
-        self.hair = mask[:, 1]
-        for _ in range(8):
-            self.hair = near @ self.hair
-        self.hair, even = np.clip(self.hair * 2.5, 0, 1) * (1 - np.clip(marks * 4, 0, 1)), pos
-        # Strands begin where hair may be, and take their colors from where tools/hair.py is sure of it, above 0.8.
-        self.grows = 0.79 * self.hair + 0.21 * mask[:, 1]
-        for _ in range(60):
+        # Black cloth gives a scanner little to go by, and its surface comes out full of dents.
+        ids, share = hit(self.fine_scene, pos, nor)
+        light = (shown(self.fine.picture, mixed(self.fine.uv, self.fine.corners, ids, share)) / 255) ** 2.2
+        black = hair.smooth((0.04 - self.evenly(near, light.mean(1), 15)) / 0.02) * (1 - self.evenly(near, np.maximum(mask[:, 0], mask[:, 1]))) * (1 - self.fur)
+        even = pos
+        for _ in range(40):
             even = even + 0.5 * (near @ even - even)
             even = even - 0.51 * (near @ even - even)
-        pos = pos + (even - pos) * self.hair[:, None]
-        cliff, flat = mask[:, 1], pos
-        for _ in range(40):
-            flat = flat + 0.5 * (near @ flat - flat)
+        pos = pos + (even - pos) * black[:, None]
+        self.shaved = np.maximum(self.shaved, 0.8 * black)
+        # Creases in skin are fine lines in the photos. In the shape they get shallower by up to a millimeter.
+        was, out = pos, props.normals(pos, tris)
         for _ in range(12):
-            cliff = near @ cliff
-        cliff = np.clip(8 * cliff * (1 - cliff), 0, 1) * (1 - np.clip(marks * 4, 0, 1)) * (1 - self.fur)
-        pos = pos + (flat - pos) * cliff[:, None]
+            pos = pos + out * np.maximum(np.sum((near @ pos - pos) * out, 1), 0)[:, None] * 0.7
+        filled = np.linalg.norm(pos - was, axis=1)
+        pos = was + (pos - was) * (np.minimum(1, 0.001 / np.maximum(filled, 1e-9)) * np.clip(2 * mask[:, 0] - 1, 0, 1) * (marks < 0.7))[:, None]
+        # Scans show hair as lumps, which end in cliffs where bare skin begins. The surface below the strands is even, and leaves
+        # the skin without a step: what is bare holds it in place, and hair does so little by little farther from its edge.
+        hairy = self.evenly(near, mask[:, 1]) > 0.5
+        # Specks on hats and clothes are no hair.
+        both = tris[hairy[tris].all(1)]
+        _, piece = connected_components(sparse.coo_matrix((np.ones(2 * len(both)), np.concatenate([both[:, :2], both[:, 1:]]).T), near.shape), False)
+        hairy &= np.bincount(piece)[piece] > 300
+        out, deep = along_edges(pos, tris, hairy, 0.03), along_edges(pos, tris, ~hairy, 0.03)
+        free = hairy | (self.evenly(near, mask[:, 0] + mask[:, 1]) > 0.7) & (marks < 0.7)
+        # Ears are thin, and larger than locks that hang over skin. More than their edge would lose its shape.
+        nor = props.normals(pos, tris)
+        _, _, thick = scan_maps.cast(scan_maps.rays(pos, tris), pos - nor * 1e-3, -nor)
+        ear = np.clip(self.evenly(near, (thick < 0.025).astype(float), 60) * 4 - 1.6, 0, 1)
+        bound = 0.020 - 0.016 * ear
+        held = np.where(hairy, 0.04 * np.maximum(hair.smooth((deep - 0.004) / 0.02), self.fur), np.where(free, hair.smooth((out - bound) / 0.006), 1))
+        was = pos
+        for _ in range(500):
+            pos = was * held[:, None] + (near @ pos) * (1 - held[:, None])
+        # The photos show what is far above or below the new surface there.
+        loose = self.evenly(near, (held < 0.99).astype(float))
+        self.reach, self.shaved = REACH + 0.010 * loose, np.maximum(self.shaved, np.clip(loose * 1.5, 0, 1))
+        # Hair gets thin towards its edge on the new surface. tools/hair.py is sure of hair above 0.8, and has none below 0.3.
+        there = np.maximum(self.of_coarse("mask", pos, props.normals(pos, tris), self.reach)[:, 1], self.fur)
+        hairy = self.evenly(near, there) > 0.5
+        self.grows = np.clip(0.55 + (along_edges(pos, tris, ~hairy, 0.02) - along_edges(pos, tris, hairy, 0.02)) / 0.024, 0, 1)
+        # Fur begins at a seam.
+        self.grows[~hairy & (self.evenly(near, self.fur, 60) > 0.02)] = 0
         bare, top = np.maximum(mask[:, 0], mask[:, 1]), pos[:, 1].max()
         bare = np.maximum(bare, np.clip((pos[:, 1] - top + 0.22) / 0.01, 0, 1))
         for _ in range(30):
@@ -268,6 +306,12 @@ class Person:
         self.parts = [fewer(pos, self.nor, tris[some], *how) for some, how in zip((close, ~close), TRIANGLES)]
         # The normals of the new surface, on which the normal map lies.
         self.nor = props.normals(pos, np.concatenate(self.parts))
+
+    @staticmethod
+    def evenly(near, values, times=8):
+        for _ in range(times):
+            values = near @ values
+        return values
 
     def baked(self, tris):
         """The layout of a part of the surface, with its maps, and its vertices as a file has them."""
@@ -289,16 +333,17 @@ class Person:
             at, z = mix(p), props.unit(mix(n))
             x = mix(along[:, :3])
             x = props.unit(x - z * np.sum(x * z, 1, keepdims=True))
+            reach = mix(self.reach[used][key[:, 0], None])[:, 0]
             y = np.cross(z, x) * np.where(along[faces[new.ids[some]], 3].mean(1) < 0, -1, 1)[:, None]
             for dx, dy in ((-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)):
-                ids, share = hit(self.fine_scene, at + (x * dx + y * dy) * pixel, z)
+                ids, share = hit(self.fine_scene, at + (x * dx + y * dy) * pixel, z, reach)
                 color[some] += shown(self.fine.picture, mixed(self.fine.uv, self.fine.corners, ids, share)) / 4
-            ids, share = hit(self.fine_scene, at, z)
+            ids, share = hit(self.fine_scene, at, z, reach)
             m = props.unit(mixed(self.fine_nor, self.fine.tris, ids, share))
             up = np.maximum(np.sum(m * z, 1), 0.25)
             slope[some] = np.stack([np.sum(m * x, 1) / up, np.sum(m * y, 1) / up], 1) * (np.sum(m * z, 1) > 0)[:, None]
             for k in maps:
-                maps[k][some] = self.of_coarse(k, at, z)
+                maps[k][some] = self.of_coarse(k, at, z, reach)
         maps["mask"][:, 1] = np.maximum(maps["mask"][:, 1], new.mix(self.fur[used][:, None], tris)[:, 0])
         maps = {k: new.filled(v) for k, v in maps.items()}
         color = self.repaired(new, new.filled(color), maps.pop("color") * 255)
@@ -324,20 +369,44 @@ class Person:
         as_picture = lambda a: Image.fromarray((np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8))
         mask, raw = maps["mask"], as_picture(color / 255)
         picture = as_picture(self.toned(props.linear(scans.with_darks(scans.unlit(raw, as_picture(maps["light"])))), mask[..., 0]) ** (1 / 2.2))
-        # Between hair and bare skin the scan shows deep, dark gaps, which strands do not have below them.
-        near = ndimage.gaussian_filter(mask[..., 1], 12)
-        edge = np.clip(6 * near * (1 - near), 0, 1)[..., None]
-        light = props.linear(picture)
-        soft = np.dstack([ndimage.gaussian_filter(light[..., k], 16) for k in range(3)])
-        # Dark places count less, or the gaps would stay as a shadow.
-        full = np.dstack([ndimage.maximum_filter(ndimage.gaussian_filter(light[..., k], 4), 25) for k in range(3)])
-        picture = as_picture((light * (1 - edge) + (0.5 * soft + 0.5 * ndimage.gaussian_filter(full, (12, 12, 0))) * edge) ** (1 / 2.2))
+        size, luma = 1 / new.scale / WIDE, np.array([0.2126, 0.7152, 0.0722], np.float32)
+        p, _, _, uv, faces, grows = geometry
+        light, skin, hairy = props.linear(picture), mask[..., 0] * (1 - mask[..., 1]), mask[..., 1]
+        if (hairy[new.at] > 0.9).mean() > 0.01:
+            # Beside hair, skin is in the shadow of its locks, and the scan has scraps of those on it. It gets the color of the
+            # skin farther away, and keeps its pores and single hairs.
+            near = lambda a, wide: np.dstack([ndimage.gaussian_filter(a[..., k], wide / size) for k in range(a.shape[2])])
+            here = near(light * skin[..., None], 0.0012) / np.maximum(near(skin[..., None], 0.0012), 1e-3)
+            _, first, one = np.unique(np.round(p, 6), axis=0, return_index=True, return_inverse=True)
+            spread, at = links(len(first), one.ravel()[faces]), np.clip((uv[first] * WIDE).astype(int), 0, WIDE - 1)
+            bare = (skin[at[:, 1], at[:, 0]] * (grows[first] < 0.02))[:, None]
+            far, known, close = here[at[:, 1], at[:, 0]] * bare, bare, (grows[first] > 0.55).astype(float)[:, None]
+            for _ in range(80):
+                far, known, close = (0.5 * (a + spread @ a) for a in (far, known, close))
+            over = lambda a: new.filled(new.mix(a[one.ravel()], faces))
+            far = over((far / np.maximum(known, 1e-6)).astype(np.float32))
+            sure = np.clip(known * 1e3, 0, 1)
+            much = over(np.clip(grows[first][:, None] * 6, 0, 1) * sure)[..., 0]
+            # Scraps that are farther away are lighter than skin, and gray, as only eyes are too.
+            hue = lambda a: np.maximum(a[..., 0], 1e-3) / np.maximum(a[..., 2], 1e-3)
+            scrap = np.clip(5 * (here @ luma) / np.maximum(far @ luma, 1e-3) - 4.5, 0, 1) * np.clip(3 - 4 * hue(here) / hue(far), 0, 1)
+            eyes = np.clip(20 * ndimage.gaussian_filter((maps["gloss"][..., 0] > 0.75).astype(np.float32), 0.003 / size), 0, 1)
+            much = np.maximum(much, ndimage.gaussian_filter(scrap, 0.001 / size) * over(sure * np.clip(close * 20, 0, 1))[..., 0]) * skin * (1 - eyes)
+            # Single hairs are as light or as dark as the others.
+            dark, of_skin = (np.median(light[a > 0.95] @ luma) for a in (hairy, skin))
+            detail = np.clip(light / np.maximum(here, 1e-3), 0.65, np.clip(0.8 + dark / of_skin, 1.15, 1.8))
+            light = light + (far * detail - light) * much[..., None]
+            # Scans of hair have dark pits.
+            light = np.maximum(light, 0.5 * near(light, 0.003) * hairy[..., None])
+            picture = as_picture(light ** (1 / 2.2))
         # Threads and stitches in clothes, pores and lines in skin.
         used = np.zeros((WIDE, WIDE), bool)
         used[new.at] = True
-        size = 1 / new.scale / WIDE
         fine = scan_maps.fine_heights(np.asarray(raw), used, size) * (1 - mask[..., 1])
         slope = slope * (1 - mask[..., 1:2])
+        # The sky lights up whatever leans to it in a crease of the skin, since shadows begin a little above the surface.
+        lean = np.linalg.norm(slope, axis=-1, keepdims=True)
+        slope = slope * (1 + (SKIN_LEAN * np.tanh(lean / SKIN_LEAN) / np.maximum(lean, 1e-6) - 1) * mask[..., :1])
         slope[..., 0] -= ndimage.sobel(fine, 1) / 8 / size
         slope[..., 1] += ndimage.sobel(fine, 0) / 8 / size
         normal = props.unit(np.dstack([slope, np.ones(slope.shape[:2], np.float32)]))
@@ -353,13 +422,28 @@ class Person:
         return out
 
 
-def grown(name, geometry, picture):
-    """Strands on hair that no hat covers: a picture with their colors, one level of them, and the picture of what is below."""
+def of_hair(picture, hairy, size):
+    """A picture in which hair has one hue, most of all near its edge, where skin shows between strands, and no light scraps.
+    `size` is meters for a pixel."""
+    light = props.linear(picture)
+    lum = np.maximum(light @ np.array([0.2126, 0.7152, 0.0722], np.float32), 1e-4)
+    deep = np.clip((ndimage.gaussian_filter(hairy, 0.006 / size) - 0.6) / 0.38, 0, 1)
+    sure = deep > 0.95
+    hue, most = np.median(light[sure] / lum[sure][:, None], 0), 1.6 * np.median(lum[sure])
+    light = light + (lum[..., None] * hue - light) * (hairy * (1 - 0.6 * deep))[..., None]
+    light *= (1 + (np.minimum(most / ndimage.gaussian_filter(lum, 0.0015 / size), 1) - 1) * hairy)[..., None]
+    return Image.fromarray((np.clip(light, 0, 1) ** (1 / 2.2) * 255 + 0.5).astype(np.uint8))
+
+
+def grown(name, geometry, picture, paint):
+    """Strands on hair that no hat covers: a picture with their colors, which are those of `paint`, one level of them, and
+    the picture of what is below them."""
     style, change = HAIR[name.split("-")[0]]
     p, n, _, uv, faces, hairy = geometry
     # tools/hair.py has faces look along +z.
     turn = np.array([-1.0, 1.0, -1.0])
-    colors, (level,), below = hair.cover(p * turn, n * turn, uv, faces, picture.resize((WIDE // 2, WIDE // 2), Image.BOX), hairy, style, change, sum(name.encode()), hair.DETAILS[:1])
+    paint = paint.resize((WIDE // 2, WIDE // 2), Image.BOX)
+    colors, (level,), below = hair.cover(p * turn, n * turn, uv, faces, paint, hairy, style, change, sum(name.encode()), hair.DETAILS[:1], picture)
     q, m, along, *rest = level
     return colors, (q * turn, m * turn, np.column_stack([along[:, :3] * turn, along[:, 3]]), *rest), below
 
@@ -425,9 +509,7 @@ def make(job):
         off.append(person.wrong)
         pictures = person.pictures(new, color, slope, maps, geometry)
         if part == "near" and name.split("-")[0] in HAIR:
-            colors, strands, below = grown(name, geometry, pictures[0])
-            much = ndimage.zoom(maps["mask"][::2, ::2, 1], 2, order=1)[..., None]
-            pictures[0] = Image.fromarray((np.asarray(pictures[0]) * (1 - much) + np.asarray(below.resize((WIDE, WIDE), Image.BICUBIC)) * much).astype(np.uint8))
+            colors, strands, pictures[0] = grown(name, geometry, pictures[0], of_hair(pictures[0], maps["mask"][..., 1], 1 / new.scale / WIDE))
         kinds = [dict(format="JPEG", quality=93, subsampling=0)] * 2 + [dict(format="PNG")] * 2
         texture = [{"index": g.picture(img, **how)} for img, how in zip(pictures, kinds)]
         look = {"layer": "body", "gloss": texture[2]} | ({"strands": texture[3]} if len(texture) > 3 else {})

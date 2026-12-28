@@ -409,12 +409,13 @@ def linear(img):
     return (np.asarray(img.convert("RGB")).astype(np.float32) / 255) ** 2.2
 
 
-def cover(pos, nor, uv, tris, img, hair, style, change=None, seed=1, details=DETAILS):
+def cover(pos, nor, uv, tris, img, hair, style, change=None, seed=1, details=DETAILS, skin=None):
     """Hair for any surface with y up whose face looks along +z, in meters. `img` is its color texture, `uv` has its origin at
     the top left, `hair` says for each vertex from 0 to 1 whether there is hair, and `style` is one of STYLES, with values that
     `change` replaces. Returns a small texture with the colors of the strands; for each of `details` the positions, normals,
     tangents with four numbers, uv, triangles, and the vertex of the surface that each vertex moves with; and the color
-    texture with the hair darker, as it is between strands. The material needs extras {"layer": "strands"}."""
+    texture, or the one that is given as `skin`, with the hair darker, as it is between strands. The material needs extras
+    {"layer": "strands"}."""
     rng = np.random.default_rng(seed)
     if "color" in (change or {}):
         img = recolored(img, uv, tris, hair, change["color"])
@@ -424,7 +425,7 @@ def cover(pos, nor, uv, tris, img, hair, style, change=None, seed=1, details=DET
     for much in details:
         p, n, along, at, from_, t = ribbons(strands, *much)
         made.append((p, n, np.column_stack([along, np.ones(len(along))]), at, t, from_))
-    return color_picture(strands), made, shaded(img, uv, tris, hair, (change or {}).get("under", 0.72) * s.gaps)
+    return color_picture(strands), made, shaded(skin or img, uv, tris, hair, (change or {}).get("under", 0.72) * s.gaps)
 
 
 # --- Figures
