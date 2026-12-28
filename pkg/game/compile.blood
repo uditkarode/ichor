@@ -20,8 +20,8 @@ pub struct Broken { pub why: str }
 
 /// Where the engine keeps its scripts and tools, and where a game is. In a `packed` game all of that is compiled: see packed.blood.
 /// `user` is where someone who plays keeps saved games and settings, or empty where nothing is kept, and `ahead` how many seconds
-/// their clock is ahead of UTC.
-pub struct Folders { pub engine: str, pub game: str, pub user: str = "", pub ahead: i64 = 0, pub packed: bool = false }
+/// their clock is ahead of UTC. A process that `helps` another one finds the scripts compiled and checked.
+pub struct Folders { pub engine: str, pub game: str, pub user: str = "", pub ahead: i64 = 0, pub packed: bool = false, pub helps: bool = false }
 
 pub fn Folders.out(f: Folders, name: str) -> str { std.path.join(f.game, "out/$name") }
 
@@ -72,6 +72,7 @@ pub fn emit(f: Folders, code: bool) -> (Vec<str>, str) needs { std.sys.Fs, std.s
     if f.packed { return (read_pack(f.engine)?.scripts.clone(), "") }
     let files = sources(f.game)?
     if !files.contains("game.ts") { fail Broken { why: "there is no game in ${f.game}: it has no game.ts. Begin one with: ichor new ${f.game}" } }
+    if f.helps { return ([script_name(x) for x in files], "") }
     let args: Vec<str> = ["--noCheck", "--rootDir", f.game.clone(), "--outDir", f.out("js"), std.path.join(f.engine, "script/ichor.d.ts")]
     if code { files.push(CODE.clone()) }
     for x in files { args.push(std.path.join(f.game, x)) }
@@ -80,7 +81,7 @@ pub fn emit(f: Folders, code: bool) -> (Vec<str>, str) needs { std.sys.Fs, std.s
 
 /// Checks the types of a game, with the names in `out/names.d.ts` and those of its kernels.
 pub fn check(f: Folders, code: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError } {
-    if f.packed { return "" }
+    if f.packed || f.helps { return "" }
     let args: Vec<str> = ["--noEmit", std.path.join(f.engine, "script/ichor.d.ts")]
     for x in ["names.d.ts", "kernels.d.ts"] { if std.sys.Fs.exists(f.out(x))? { args.push(f.out(x)) } }
     for x in sources(f.game)? { args.push(std.path.join(f.game, x)) }

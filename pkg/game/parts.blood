@@ -1,0 +1,85 @@
+/// Shares the tests of a game, or the players of a place, among more processes of the engine. Each of them writes down what it
+/// found, and the first one puts it all together in the order that it would have come in from one process.
+namespace ichor.game
+
+/// The program that helpers are started from, and how many of them there may be beside the first process.
+pub struct Help { pub program: str, pub most: u64 }
+
+/// What a helper does: the tests with these names, or without any the players of a place with the seeds `first`, `first + step`, and so on.
+@derive(std.Json) pub struct Part {
+    pub engine: str
+    pub game: str
+    pub out: str
+    pub tests: Vec<str>
+    pub seed: u64
+    pub place: str
+    /// The ways to the goal that the first process found, as JSON.
+    pub ways: str
+    pub players: Players
+}
+
+/// Which players of a place one process has: `runs` is 0 where nobody said how many there are.
+@derive(std.Json, Copy) pub struct Players { pub first: u64 = 0, pub step: u64 = 1, pub runs: u64 = 0, pub seconds: u64 = 60, pub seed: u64 = 1, pub long_ns: u64 = 0 }
+
+/// A helper at work.
+struct Helper { child: std.sys.IoChild, part: Part }
+
+/// Starts a helper for each part.
+fn Help.begin(h: Help, parts: [Part]) -> Vec<Helper> needs { std.sys.Process } fails { std.sys.IoError } {
+    let out: Vec<Helper> = []
+    for p in parts {
+        let c = std.sys.command(h.program)
+        c.args = ["part", std.json.encode(p)]
+        let child = try { std.sys.spawn_io(c, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: false })? } catch {
+            e => {
+                stop(move out)
+                fail e
+            }
+        }
+        out.push(Helper { child: move child, part: p.clone() })
+    }
+    out
+}
+
+/// Ends helpers whose answers nobody needs any more.
+fn stop(move all: Vec<Helper>) needs { std.sys.Process } {
+    Vec.drain_with(move all) { move h =>
+        let Helper { child: c, .. } = move h
+        c.abort()
+    }
+}
+
+/// Takes one of the helpers out, or nothing when there are no more.
+fn one_of(mut all: Vec<Helper>) -> Option<Helper> { (try Vec.pop_linear(mut all)).ok() }
+
+/// Waits for a helper. Returns its part, and what it wrote down, or nothing when it did not get to its end.
+fn finished(move h: Helper) -> (Part, Option<str>) needs { std.sys.Fs, std.sys.Process } {
+    let Helper { child: c, part } = move h
+    let well = try { c.wait()? is .Code { code: 0 } } catch { _ => false }
+    let text: Option<str> = if well { (try std.sys.Fs.read_text(part.out)).ok() } else { .None }
+    if text is .Some(t) { if t.starts_with("{\"ok\":false") { text = .None } }
+    let _ = (try std.sys.Fs.remove(part.out)).ok()
+    (part, text)
+}
+
+/// The part that the first process gave to this one.
+pub fn read_part(text: str) -> Part fails { Broken } { try { std.json.decode<Part>(text)? } catch { std.json.Bad { .. } => fail Broken { why: "a part of the work is not in the form that this engine gives it" } } }
+
+/// Does a part, and writes down what it found.
+pub fn do_part(p: Part, library: str) needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+    let folders = Folders { engine: p.engine.clone(), game: p.game.clone(), helps: true }
+    let found = try {
+        let g = Game.open(folders, library, .None)?
+        defer g.close()
+        if p.tests.len() > 0 {
+            g.play_tests(p.tests, .None, p.seed, library)?
+            g.tell("engine_told", "", library)?
+        } else {
+            let set = g.set(p.place, library)?
+            let _ = g.call(mut set.stage, mut set.motion, "engine_bots_know", p.ways)?
+            g.play_seeds(mut set, p.players)?
+            g.call(mut set.stage, mut set.motion, "engine_bots_told", "")?
+        }
+    } catch { Wrong { json } => json, _ => ? }
+    std.sys.Fs.write(p.out, std.bytes.of_str(found))?
+}

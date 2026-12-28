@@ -105,7 +105,7 @@ fn Game.open_kernels(mut g: Game, outside: Outside) -> Vec<str> needs { ichor.sc
     let files = if packed { read_pack(g.folders.engine)?.kernels } else { rust_files(g.folders)? }
     let types = g.folders.out("kernels.d.ts")
     if files.len() == 0 {
-        if !packed && std.sys.Fs.exists(types)? { std.sys.Fs.remove(types)? }
+        if !packed && !g.folders.helps && std.sys.Fs.exists(types)? { std.sys.Fs.remove(types)? }
         return []
     }
     if !packed { std.sys.Fs.make_dir_all(g.folders.out("kernels"))? }
@@ -113,9 +113,9 @@ fn Game.open_kernels(mut g: Game, outside: Outside) -> Vec<str> needs { ichor.sc
     let told = g.finish(g.script.call("engine_kernels", std.json.encode(files), PATIENT), outside)?
     if told.starts_with("{\"ok\":false") { fail Wrong { json: told } }
     let w: Written = decode(told, "the kernels")?
-    if !packed { std.sys.Fs.write(types, std.bytes.of_str(w.types))? }
+    if !packed && !g.folders.helps { std.sys.Fs.write(types, std.bytes.of_str(w.types))? }
     g.script.add("kernels", w.module)
-    let wrong = if packed { "" } else { build(g.folders, w.rust)? }
+    let wrong = if packed || g.folders.helps { "" } else { build(g.folders, w.rust)? }
     if wrong != "" { let _ = g.finish(g.script.call("engine_rust", wrong, PATIENT), outside)? }
     else {
         match ichor.script.Kernels.new(std.sys.Fs.read(g.folders.out("kernels/kernels.wasm"))?) {

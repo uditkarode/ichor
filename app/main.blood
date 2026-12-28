@@ -99,7 +99,7 @@ fn quote_arg(a: str) -> str {
     if parts.len() == 2 { "${parts[0]}=${quote(parts[1])}" } else { quote(a) }
 }
 
-pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
     let args = std.os.args()
     if std.os.target() is .MacOs {
         provide { ichor.metal.Mtl, ichor.metal.Metal, ichor.metal.Window, ichor.coreaudio.Av, ichor.coreaudio.CoreAudio, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) }
@@ -110,7 +110,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix
     }
 }
 
-priv fn report(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
+priv fn report(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
     if packed_game() is .Some(folder) { return start_packed(folder, args) }
     try { start(args)? } catch {
         ichor.gpu.GpuError { what, found, .. } => wrong(if found == "" { what } else { "$what. This computer has: $found" })
@@ -130,12 +130,20 @@ priv fn wrong(what: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, ichor.sound.SoundError, std.sys.IoError, std.Malformed, Refused, mcp.Error, mcp.stdio.Error } {
+priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, ichor.sound.SoundError, std.sys.IoError, std.Malformed, Refused, mcp.Error, mcp.stdio.Error } {
     let command = if args.len() > 0 { args[0].clone() } else { "" }
     if GAME_COMMANDS.any(|c| c == command) {
         let answer = about_game(command, args[1..])?
         say(answer)?
         return if is_refusal(answer) { 1 } else { 0 }
+    }
+    // A process that `try` or `bots` started gives it a hand.
+    if command == "part" {
+        try {
+            let part = ichor.game.read_part(if args.len() > 1 { args[1] } else { "" })?
+            ichor.game.do_part(part, library_of(part.engine, part.game)?)?
+        } catch { ichor.game.Broken { why } => fail Refused { why }, _ => ? }
+        return 0
     }
     if command == "pack" {
         let answer = pack(args[1..])
