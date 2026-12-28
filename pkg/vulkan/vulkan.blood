@@ -561,7 +561,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         ichor.gpu.Accel { raw: record(t), handle: t.address }
     }
 
-    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel, timer: u64) {
+    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel, fit: bool, timer: u64) {
         let s: State = load(dev.raw)
         s.stamp(cmd.raw, timer, false)
         let d = s.desk()

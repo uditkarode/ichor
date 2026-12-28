@@ -390,19 +390,19 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         Mtl.set_instanced(d, list)
         Mtl.set_instance_buffer(d, obj(instances.raw))
         Mtl.set_instance_count(d, count.to_u64())
-        Mtl.set_usage(d, ACCEL_FAST_INTERSECTION)
+        Mtl.set_usage(d, ACCEL_REFIT | ACCEL_FAST_INTERSECTION)
         Mtl.release(list)
         let s = Mtl.accel_sizes(obj(dev.raw), d)
         let .Some(a) = Mtl.new_accel(obj(dev.raw), s.structure) else { fail ichor.gpu.GpuError { what: "out of graphics memory: the scene structure" } }
         keep(dev, a)
-        let scratch = raw_buffer(dev, s.scratch, OPTION_PRIVATE)?
+        let scratch = raw_buffer(dev, std.num.max(s.scratch, s.refit), OPTION_PRIVATE)?
         ichor.gpu.Accel { raw: a.raw, handle: Mtl.handle(a), scratch: scratch.raw, descriptor: d.raw }
     }
 
-    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel, timer: u64) {
+    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel, fit: bool, timer: u64) {
         let e = timed_accel_encoder(cmd, dev, timer)
         Mtl.wait_fence(e, obj(dev.fence))
-        Mtl.accel_build(e, obj(scene.raw), obj(scene.descriptor), obj(scene.scratch), 0)
+        if fit { Mtl.accel_refit(e, obj(scene.raw), obj(scene.descriptor), obj(scene.raw), obj(scene.scratch), 0) } else { Mtl.accel_build(e, obj(scene.raw), obj(scene.descriptor), obj(scene.scratch), 0) }
         Mtl.update_fence(e, obj(dev.fence))
         Mtl.end(e)
     }

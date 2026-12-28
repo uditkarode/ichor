@@ -118,6 +118,8 @@ priv const CACHE_LONGEST: u32 = 1024
 priv const CACHE_SAMPLES: u32 = 4
 /// Cells that keep the lamps that matter to them, as in `shaders/core/lamps.h`, and the bytes of each.
 priv const LAMP_CELLS: u32 = 65536
+/// Frames after which the structure over all instances is built anew, when none came or went before.
+priv const SCENE_LASTS: u32 = 8
 priv const LAMP_CELL_BYTES: u64 = 392
 /// How many lamps a frame weighs, counted anew for each cell, and how many when the camera jumped.
 priv const LAMPS_WEIGHED: u64 = 1000000
@@ -1060,7 +1062,7 @@ priv fn Renderer.finish(mut r: Renderer, w: Work) -> f64 needs { ichor.gpu.Gpu }
 
 priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let w = r.start(0.0, false)?
-    ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, ichor.gpu.TIMER_SLOTS)
+    ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, false, ichor.gpu.TIMER_SLOTS)
     r.step(w, "clear_words", CACHE_CELLS * 4, 1)
     let .Some(kernel) = r.kernels.get_view("build_facets") else { return }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "build_facets", ichor.gpu.TIMER_SLOTS)
@@ -1296,7 +1298,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
     if bending.vertices.len() + bending.rested.len() + bending.blown.len() + bending.held.len() > 0 || bending.lights_move { r.bend(w, bending) }
     if r.world.mover_count > 0 {
-        ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, r.steps.len())
+        ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, r.world.stayed && r.frame % SCENE_LASTS != 0, r.steps.len())
         r.steps.push("build_scene")
     }
     r.steps_sky(w, fresh)

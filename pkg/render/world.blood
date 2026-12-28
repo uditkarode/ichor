@@ -39,6 +39,8 @@ pub struct World {
     /// The movers' words in `instances` and `placements`.
     priv mover_instances: Vec<u32>
     priv mover_placements: Vec<u32>
+    /// Whether what is shown is the same as in the last frame, and nearly where it was.
+    pub stayed: bool = false
     priv movers: Vec<Mover>
     /// The first structure in `accel` that belongs to a mover, and the first mover in each one from there on.
     priv first_group: u64
@@ -477,6 +479,9 @@ pub fn World.settle_wind(mut w: World, mut b: Bending, c: Camera, aspect: f32, w
     w.turns += 1
 }
 
+/// Meters that something moves in one frame when it did not walk or roll there.
+priv const FAR_MOVE: f32 = 0.5
+
 /// Where an instance of the scene is in `instances`.
 pub fn World.place_of(w: World, instance: u32) -> u32 { w.places[instance.to_u64()] }
 
@@ -496,16 +501,20 @@ pub fn World.settle(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, tur
     let n = w.movers.len()
     if n == 0 { return }
     let words: Vec<u32> = Vec.with_capacity(n * TRANSFORM_WORDS)
+    w.stayed = true
     for i in 0..n {
         let m = w.movers[i]
         push_transform(mut words, m.was)
         put_transform(mut w.mover_instances, i * INSTANCE_WORDS, m.now)
         w.movers[i].was = m.now
+        if m.shown && m.was.translation.distance_sq(m.now.translation) > FAR_MOVE * FAR_MOVE { w.stayed = false }
     }
     for g in 0..w.group_movers.len() {
         let m = w.movers[w.group_movers[g]]
         put_transform(mut w.mover_placements, g * PLACEMENT_WORDS, m.now)
-        w.mover_placements[g * PLACEMENT_WORDS + MASK_WORD] = if !m.shown { 0 } else if m.own { m.mask << MASK_SELF_SHIFT } else { m.mask }
+        let mask = if !m.shown { 0 } else if m.own { m.mask << MASK_SELF_SHIFT } else { m.mask }
+        if w.mover_placements[g * PLACEMENT_WORDS + MASK_WORD] != mask { w.stayed = false }
+        w.mover_placements[g * PLACEMENT_WORDS + MASK_WORD] = mask
     }
     let start = turn * w.waiting.size / FRAMES_ON_THEIR_WAY
     let instances = start + words.len() * 4

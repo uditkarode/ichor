@@ -200,7 +200,9 @@ pub service Gpu {
     /// A structure over instances. `instances` holds 16 words for each: the x, y and z axes
     /// and the translation, then options, the mask that rays test, an offset and the index of the mesh.
     fn new_scene_accel(dev: Device, meshes: [Accel], instances: Buffer, count: u32) -> Accel fails { GpuError }
-    fn build_scene(cmd: Cmd, dev: Device, scene: Accel, timer: u64)
+    /// Builds the structure for where its instances are now. With `fit` it may keep the order of the last build, which is
+    /// quicker, and as good as long as they have moved little and none came or went.
+    fn build_scene(cmd: Cmd, dev: Device, scene: Accel, fit: bool, timer: u64)
 
     /// A command is open from here until `commit`, and only one can be open at a time.
     fn begin(dev: Device) -> Cmd
