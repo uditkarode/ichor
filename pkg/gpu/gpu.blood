@@ -246,10 +246,12 @@ pub service Gpu {
     /// in which word of it a triangle begins, and how often that is split into four. The parts follow each other as in Vulkan
     /// and Direct3D 12. `triangles` holds places in `split`, or `HOLE_OPEN` and the like.
     fn new_hole_map(dev: Device, parts: Buffer, split: [(u32, u32)], triangles: [u32]) -> HoleMap fails { GpuError }
+    /// The structures that were built with it have to go first.
+    fn free_hole_map(dev: Device, map: HoleMap)
     /// Builds one structure for each entry of `parts`, which says how many of `geometries` belong to it.
     fn build_meshes(dev: Device, geometries: [TriangleGeometry], parts: [u32]) -> Vec<Accel> fails { GpuError }
-    /// One structure over triangles whose vertices change, as they are now.
-    fn new_bending_mesh(dev: Device, geometries: [TriangleGeometry]) -> Accel fails { GpuError }
+    /// The same for triangles whose vertices change, as they are now.
+    fn new_bending_meshes(dev: Device, geometries: [TriangleGeometry], parts: [u32]) -> Vec<Accel> fails { GpuError }
     /// Fits such structures to their vertices again. The one at `fresh` is built anew in `room`, which makes rays
     /// faster. `timer` is that of a pass, as in `begin_pass`.
     fn bend_meshes(cmd: Cmd, dev: Device, meshes: [Accel], fresh: u64, room: Buffer, timer: u64)
@@ -259,6 +261,7 @@ pub service Gpu {
     /// Builds the structure for where its instances are now. With `fit` it may keep the order of the last build, which is
     /// quicker, and as good as long as they have moved little and none came or went.
     fn build_scene(cmd: Cmd, dev: Device, scene: Accel, fit: bool, timer: u64)
+    fn free_accel(dev: Device, a: Accel)
 
     /// A command is open from here until `commit`, and only one can be open at a time.
     fn begin(dev: Device) -> Cmd
