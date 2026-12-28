@@ -28,7 +28,9 @@ priv const CACHED: u32 = 8
     calls: Calls
     has: Abilities
     dlss: Dlss
-    physical: u64, device: u64, queue: u64
+    /// `vkGetInstanceProcAddr`, which finds the calls that only a window needs.
+    get: u64, instance: u64
+    physical: u64, device: u64, queue: u64, family: u32
     /// `VkPhysicalDeviceMemoryProperties`.
     memory_kinds: u64
     name: u64
@@ -49,8 +51,8 @@ priv const CACHED: u32 = 8
     pipelines: u64 = 0
 }
 
-/// `made` counts pipelines that are not in the file of the cache yet.
-@repr(C) @derive(Copy) priv struct Moving { next_texture: u32 = 1, uploading: u32 = 0, staged: u64 = 0, trouble: i32 = 0, made: u32 = 0, spares: u32 = 0 }
+/// `made` counts pipelines that are not in the file of the cache yet, and `sent` the orders of the engine.
+@repr(C) @derive(Copy) priv struct Moving { next_texture: u32 = 1, uploading: u32 = 0, staged: u64 = 0, trouble: i32 = 0, made: u32 = 0, spares: u32 = 0, sent: u64 = 0 }
 
 /// A command buffer. `Cmd.raw` and `Pass.raw` are its address.
 @repr(C) @derive(Copy) priv struct Order {
@@ -170,6 +172,12 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     for e in dlss.needs_of(mut d, 0, 0) { wanted.insert(e.clone()) }
     let asked = [d.text(e) for e in wanted.items_view()]
     let application = d.put(ApplicationInfo {})
+    let left_out = without.clone()
+    if !left_out.contains("window") && shows_windows(mut d, get)? {
+        for x in SURFACES { asked.push(d.text(x)) }
+    } else {
+        for x in ["window", "pacing"] { left_out.insert(x.clone()) }
+    }
     check(Call.c3(proc(get, 0, c"vkCreateInstance")?, d.put(InstanceInfo { application, extension_count: asked.len().to_u32(), extensions: d.list(asked) }), 0, out), "Vulkan does not start")?
     let instance: u64 = load(out)
     let physical = choose(mut d, get, instance)?
@@ -184,7 +192,7 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     let .Some(queues) = family else { fail ichor.gpu.GpuError { what: "the graphics card has no queue for graphics and compute" } }
     let names: Set<str> = Set.new()
     for n in ["VK_KHR_deferred_host_operations", "VK_KHR_acceleration_structure", "VK_KHR_ray_query", "VK_KHR_push_descriptor"] { names.insert(n.clone()) }
-    let extras = usable(mut d, get, instance, physical, without)?
+    let extras = usable(mut d, get, instance, physical, left_out)?
     for x in extras { for e in x.extensions { names.insert(e.clone()) } }
     for e in dlss.needs_of(mut d, instance, physical) { names.insert(e.clone()) }
     let on: Set<str> = Set.new()
@@ -215,7 +223,7 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     let s = State {
         calls: load_calls(of_device, device, has)?
         has, dlss
-        physical, device, queue, memory_kinds, name, desk, layout, heap, sets
+        get, instance, physical, device, queue, family: queues, memory_kinds, name, desk, layout, heap, sets
         nanoseconds: period.to_f64()
         orders: new_orders(mut d, of_device, device, queues)?
         staging: 0, staging_at: 0

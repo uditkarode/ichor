@@ -1,0 +1,325 @@
+/// `ichor.gpu.Screen` on Wayland.
+namespace ichor.vulkan
+
+/// Linux numbers keys by place. These begin at 2.
+priv const KEYS: str = "1234567890-=??qwertyuiop[]??asdfghjkl;'`?\\zxcvbnm,./"
+priv const CONTROL: [u64; 2] = [29, 97]
+priv const F11: u64 = 87
+priv const LEFT_BUTTON: u64 = 0x110
+priv const MOST_OUTPUTS: u64 = 8
+
+priv fn key_name(code: u64) -> str {
+    match code {
+        1 => "escape"
+        15 => "tab"
+        28 => "return"
+        42 | 54 => "shift"
+        57 => "space"
+        _ => if code >= 2 && code - 2 < KEYS.len() { KEYS[code - 2..code - 1].clone() } else { "?" }
+    }
+}
+
+/// `rate` is in thousandths of a picture a second.
+@repr(C) @derive(Copy) priv struct Output { object: u64 = 0, rate: u64 = 0 }
+
+/// A window. `Window.raw` is its address. Sizes are in points of the desktop, apart from that of the picture.
+@repr(C) @derive(Copy) priv struct Pane {
+    t: Desktop
+    surface: u64 = 0, frame: u64 = 0, toplevel: u64 = 0, stretch: u64 = 0
+    pointer: u64 = 0, keyboard: u64 = 0, relative: u64 = 0, shape: u64 = 0, lock: u64 = 0
+    picture_width: u32, picture_height: u32
+    width: u32 = 0, height: u32 = 0
+    /// What the desktop asked for last, or 0 where it leaves that to the window.
+    asked_width: u32 = 0, asked_height: u32 = 0
+    /// The size to go back to from the full screen.
+    free_width: u32 = 0, free_height: u32 = 0
+    /// The largest size that fits the screen, or 0 when the desktop does not say.
+    most_width: u32 = 0, most_height: u32 = 0
+    /// Pixels to 120 points.
+    scale: u32 = 120
+    /// The desktop sets both sides, as for the full screen.
+    fixed: bool = false
+    full: bool = false
+    hidden: bool = false
+    ready: bool = false
+    focused: bool = false
+    grabbed: bool = false
+    control: bool = false
+    lost: bool = false
+    /// The serial number of the event with which the pointer came in, or 0.
+    entered: u64 = 0
+    outputs: [Output; 8] = [Output {}; 8]
+    output_count: u64 = 0
+    on: u64 = 0
+}
+
+/// The largest size in `width` x `height` that has the shape of the picture.
+priv fn shaped(picture: (u32, u32), width: u32, height: u32) -> (u32, u32) {
+    let (pw, ph) = (picture.0.to_u64(), picture.1.to_u64())
+    let (w, h) = (width.to_u64(), height.to_u64())
+    if w * ph >= h * pw { (std.num.max((h * pw + ph / 2) / ph, 1).to_u32(), height) } else { (width, std.num.max((w * ph + pw / 2) / pw, 1).to_u32()) }
+}
+
+/// Pixels of the swapchain for a window of that size: the picture, with black next to it where the window has another shape.
+fn canvas(picture: (u32, u32), width: u32, height: u32) -> (u32, u32) {
+    let (w, h) = shaped(picture, width, height)
+    if width - w > 1 { return ((picture.1.to_u64() * width.to_u64() / height.to_u64()).to_u32(), picture.1) }
+    if height - h > 1 { return (picture.0, (picture.0.to_u64() * height.to_u64() / width.to_u64()).to_u32()) }
+    picture
+}
+
+test "a picture keeps its shape in a window" {
+    assert shaped((2560, 1440), 1280, 720) == (1280, 720)
+    assert shaped((900, 600), 700, 464) == (696, 464)
+    assert shaped((1000, 563), 500, 900) == (500, 282)
+    assert canvas((2560, 1440), 1707, 960) == (2560, 1440)
+    assert canvas((900, 600), 1280, 720) == (1066, 600)
+    assert canvas((900, 600), 600, 600) == (900, 900)
+}
+
+test "keys have the names of their places" {
+    assert key_name(17) == "w" && key_name(33) == "f" && key_name(12) == "-" && key_name(43) == "\\" && key_name(53) == "/"
+    assert key_name(1) == "escape" && key_name(54) == "shift" && key_name(57) == "space" && key_name(87) == "?"
+}
+
+/// Takes on the size that the desktop asked for, or one pixel of the picture to one of the screen.
+priv fn Pane.settle(mut p: Pane) needs { Call, std.Unsafe } {
+    let w = p.asked_width
+    let h = p.asked_height
+    let given = w > 0 && h > 0
+    if !given {
+        w = p.free_width
+        h = p.free_height
+    }
+    if w == 0 {
+        w = (p.picture_width * 120 + p.scale / 2) / p.scale
+        h = (p.picture_height * 120 + p.scale / 2) / p.scale
+        if p.most_width > 0 && p.most_height > 0 && (w > p.most_width || h > p.most_height) {
+            w = p.most_width
+            h = p.most_height
+        }
+    }
+    if !p.fixed {
+        let fit = shaped((p.picture_width, p.picture_height), w, h)
+        w = fit.0
+        h = fit.1
+        if given {
+            p.free_width = w
+            p.free_height = h
+        }
+    }
+    if (w, h) == (p.width, p.height) { return }
+    p.width = w
+    p.height = h
+    p.t.ask(p.stretch, 2, [w.to_u64(), h.to_u64()])
+}
+
+/// Hides the pointer and holds it in its place, or lets it go.
+priv fn Pane.hold(mut p: Pane) needs { Sys, Call, std.Unsafe } {
+    if p.grabbed && p.lock == 0 && p.pointer != 0 && p.t.offers[LOCKS] != 0 {
+        p.lock = p.t.make(p.t.offers[LOCKS], 1, interface("zwp_locked_pointer_v1", 1, ["", "ff", "?o"], ["", ""]), QUIET, [0, p.surface, p.pointer, 0, 2])
+    }
+    if !p.grabbed && p.lock != 0 {
+        p.t.end(p.lock, 0)
+        p.lock = 0
+    }
+    if p.pointer == 0 || p.entered == 0 { return }
+    if p.grabbed { p.t.ask(p.pointer, 0, [p.entered, 0, 0, 0]) } else if p.shape != 0 { p.t.ask(p.shape, 1, [p.entered, 1]) }
+}
+
+/// Takes the mouse and the keyboard that are there, and lets go of those that are gone.
+priv fn Pane.equip(mut p: Pane, has: u64) needs { Sys, Call, std.Unsafe } {
+    let seat = p.t.offers[SEAT]
+    if has & 1 != 0 && p.pointer == 0 {
+        p.pointer = p.t.make(seat, 0, p.t.calls.pointer, POINTER, [0])
+        if p.t.offers[RELATIVES] != 0 { p.relative = p.t.make(p.t.offers[RELATIVES], 1, interface("zwp_relative_pointer_v1", 1, [""], ["uuffff"]), RELATIVE, [0, p.pointer]) }
+        if p.t.offers[SHAPES] != 0 { p.shape = p.t.make(p.t.offers[SHAPES], 1, interface("wp_cursor_shape_device_v1", 1, ["", "uu"], []), QUIET, [0, p.pointer]) }
+        p.hold()
+    }
+    if has & 1 == 0 && p.pointer != 0 {
+        for x in [p.lock, p.shape, p.relative] { p.t.end(x, 0) }
+        p.t.end(p.pointer, 1)
+        p.lock = 0
+        p.shape = 0
+        p.relative = 0
+        p.pointer = 0
+        p.entered = 0
+    }
+    if has & 2 != 0 && p.keyboard == 0 { p.keyboard = p.t.make(seat, 1, p.t.calls.keyboard, KEYBOARD, [0]) }
+    if has & 2 == 0 && p.keyboard != 0 {
+        p.t.end(p.keyboard, 0)
+        p.keyboard = 0
+        p.focused = false
+    }
+}
+
+/// An argument that has 32 bits.
+priv fn word(x: u64) -> u64 { x & 0xffff_ffff }
+/// An argument in 256ths, with a sign.
+priv fn fixed(x: u64) -> f32 { word(x).to_u32().to_i32().to_f32() / 256.0 }
+
+/// Deals with one event of the desktop. `more` is where its text or its array is.
+priv fn Pane.heed(mut p: Pane, n: Note, more: u64, mut out: Vec<ichor.gpu.Input>) needs { Sys, Call, std.Unsafe } {
+    match (n.sender, n.event) {
+        (REGISTRY, 0) => if p.t.take(n, c_text(more, NOTE_TEXT)) is .Some(object) {
+            if p.output_count < MOST_OUTPUTS {
+                p.outputs[p.output_count] = Output { object }
+                p.output_count += 1
+            }
+        }
+        (SHELL, 0) => p.t.ask(p.t.offers[SHELL], 3, [n.args[0]])
+        (SEAT, 0) => p.equip(n.args[0])
+        // The mode that the screen is in, out of those that it has.
+        (OUTPUT, 1) => if n.args[0] & 1 != 0 { for i in 0..p.output_count { if p.outputs[i].object == n.object { p.outputs[i].rate = word(n.args[3]) } } }
+        (SURFACE, 0) => { p.on = n.args[0] }
+        (SCALE, 0) => {
+            p.scale = std.num.max(word(n.args[0]).to_u32(), 1)
+            if p.ready { p.settle() }
+        }
+        (TOPLEVEL, 0) => {
+            p.asked_width = word(n.args[0]).to_u32()
+            p.asked_height = word(n.args[1]).to_u32()
+            p.fixed = false
+            p.full = false
+            p.hidden = false
+            for i in 0..n.args[2] / 4 {
+                match load<u32>(more + i * 4) {
+                    2 => {
+                        p.fixed = true
+                        p.full = true
+                    }
+                    // Fills the screen but for its bars, or a part of it.
+                    1 | 5 | 6 | 7 | 8 => { p.fixed = true }
+                    9 => { p.hidden = true }
+                    _ => {}
+                }
+            }
+        }
+        (TOPLEVEL, 1) => out.push(.Close)
+        (TOPLEVEL, 2) => {
+            p.most_width = word(n.args[0]).to_u32()
+            p.most_height = word(n.args[1]).to_u32()
+        }
+        (FRAME, 0) => {
+            p.ready = true
+            p.settle()
+            p.t.ask(p.frame, 4, [n.args[0]])
+        }
+        (POINTER, 0) => {
+            p.entered = word(n.args[0])
+            p.hold()
+        }
+        (POINTER, 1) => { p.entered = 0 }
+        (POINTER, 3) => if word(n.args[2]) == LEFT_BUTTON && word(n.args[3]) == 1 { out.push(.Click) }
+        (POINTER, 4) => if word(n.args[1]) == 0 { out.push(.Scroll { by: -fixed(n.args[2]) }) }
+        (RELATIVE, 0) => out.push(.Mouse { x: fixed(n.args[2]), y: fixed(n.args[3]) })
+        // The layout of the keys, in a file.
+        (KEYBOARD, 0) => { let _ = Sys.close(word(n.args[1]).to_i32()) }
+        (KEYBOARD, 1) => {
+            p.focused = true
+            p.control = false
+        }
+        (KEYBOARD, 2) => { p.focused = false }
+        (KEYBOARD, 3) => {
+            let code = word(n.args[2])
+            let down = word(n.args[3]) == 1
+            let name = key_name(code)
+            if CONTROL.any(|c| c == code) { p.control = down }
+            if down && (code == F11 || (p.control && name == "f")) {
+                if p.full { p.t.ask(p.toplevel, 12, []) } else { p.t.ask(p.toplevel, 11, [0]) }
+            } else if down && p.control {
+                if name == "q" { out.push(.Close) }
+            } else {
+                out.push(.Key { name, down })
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Takes in what the desktop has sent.
+priv fn Pane.listen(mut p: Pane, milliseconds: i32) -> Vec<ichor.gpu.Input> needs { Sys, Call, std.Unsafe } {
+    let out: Vec<ichor.gpu.Input> = []
+    p.lost = !p.t.receive(milliseconds)
+    p.heed_all(mut out)
+    out
+}
+
+priv fn Pane.heed_all(mut p: Pane, mut out: Vec<ichor.gpu.Input>) needs { Sys, Call, std.Unsafe } {
+    while p.t.next() is .Some(at) {
+        p.heed(load(at), at + std.mem.size_of<Note>(), mut out)
+        Sys.free(at)
+    }
+}
+
+/// Pictures a second that the screen of the window shows.
+priv fn Pane.rate(p: Pane) -> f64 {
+    for o in p.outputs { if o.object == p.on && o.rate > 0 { return o.rate.to_f64() / 1000.0 } }
+    60.0
+}
+
+pub layer Window: ichor.gpu.Screen needs { Sys, Call, std.Unsafe } {
+    /// Opens with one pixel of the picture to one of the screen. The desktop decides which window has the keyboard.
+    fn open_window(dev: ichor.gpu.Device, title: str, desc: ichor.gpu.WindowDesc) -> ichor.gpu.Window fails { ichor.gpu.GpuError } {
+        let s: State = load(dev.raw)
+        if !s.has.window { fail ichor.gpu.GpuError { what: "a window needs a Wayland desktop, and there is none here. Use serve" } }
+        let p = Pane { t: open_desktop()?, picture_width: desc.shown_width, picture_height: desc.shown_height }
+        let out: Vec<ichor.gpu.Input> = []
+        // First comes what the desktop offers, and then what its parts have to say.
+        for _ in 0..2 {
+            let _ = Call.c1(p.t.calls.round_trip, p.t.display)
+            p.heed_all(mut out)
+        }
+        for x in [(COMPOSITOR, "wl_compositor"), (SHELL, "xdg_wm_base"), (STRETCHER, "wp_viewporter")] { if p.t.offers[x.0] == 0 { fail ichor.gpu.GpuError { what: "the desktop has no ${x.1}, which a window needs" } } }
+        let t = p.t
+        let d = s.desk()
+        p.surface = t.make(t.offers[COMPOSITOR], 0, t.calls.surface, SURFACE, [0])
+        p.stretch = t.make(t.offers[STRETCHER], 1, interface("wp_viewport", 1, ["", "ffff", "ii"], []), QUIET, [0, p.surface])
+        if t.offers[SCALES] != 0 { let _ = t.make(t.offers[SCALES], 1, interface("wp_fractional_scale_v1", 1, [""], ["u"]), SCALE, [0, p.surface]) }
+        p.frame = t.make(t.offers[SHELL], 2, interface("xdg_surface", 6, ["", "n", "n?oo", "iiii", "u"], ["u"]), FRAME, [0, p.surface])
+        p.toplevel = t.make(p.frame, 1, interface("xdg_toplevel", 6, ["", "?o", "s", "s", "ouii", "ou", "ouu", "ii", "ii", "", "", "?o", "", ""], ["iia", "", "4ii", "5a"]), TOPLEVEL, [0])
+        t.ask(p.toplevel, 2, [d.text(title)])
+        t.ask(p.toplevel, 3, [d.text("ichor")])
+        // The desktop draws the title bar.
+        if t.offers[TITLES] != 0 { t.ask(t.make(t.offers[TITLES], 1, interface("zxdg_toplevel_decoration_v1", 1, ["", "u", ""], ["u"]), QUIET, [0, p.toplevel]), 1, [2]) }
+        t.ask(p.surface, 6, [])
+        for _ in 0..100 { if !p.ready { let _ = p.listen(50) } }
+        if !p.ready { fail ichor.gpu.GpuError { what: "the desktop gives the window no place" } }
+        ichor.gpu.Window { raw: record(p), layer: s.open_chain(mut d, dev.raw, t.display, p.surface)? }
+    }
+
+    fn input(w: ichor.gpu.Window) -> Vec<ichor.gpu.Input> {
+        let p: Pane = load(w.raw)
+        catch_up(w.layer, 1.0 / p.rate())
+        let out = p.listen(0)
+        store(w.raw, p)
+        out.push(.Focus { on: p.focused })
+        if p.lost { out.push(.Close) }
+        out
+    }
+
+    fn is_shown(w: ichor.gpu.Window) -> bool { !load<Pane>(w.raw).hidden && is_up(w.layer) }
+
+    fn grab_mouse(w: ichor.gpu.Window, yes: bool) {
+        let p: Pane = load(w.raw)
+        p.grabbed = yes
+        p.hold()
+        store(w.raw, p)
+    }
+
+    fn present(dev: ichor.gpu.Device, w: ichor.gpu.Window, t: ichor.gpu.Texture, hold: f64) {
+        let p: Pane = load(w.raw)
+        load<State>(dev.raw).show(w.layer, t, (p.width, p.height), hold * p.rate())
+    }
+
+    fn screen_rate(w: ichor.gpu.Window) -> f64 { load<Pane>(w.raw).rate() }
+
+    fn close_window(w: ichor.gpu.Window) {
+        let p: Pane = load(w.raw)
+        close_chain(w.layer)
+        let _ = p.equip(0)
+        for x in [p.toplevel, p.frame, p.stretch, p.surface] { p.t.end(x, 0) }
+        let _ = Call.c1(p.t.calls.round_trip, p.t.display)
+        let _ = Call.c1(p.t.calls.disconnect, p.t.display)
+    }
+}

@@ -4,7 +4,7 @@ Package {
     deps: [Dep { name: "ichor_gpu" }]
     caps: [.Fs, .Process]
     ffi: Ffi {
-        symbols: ["dlopen", "dlsym", "calloc", "free", "memcpy", "memset", "@indirect"]
+        symbols: ["dlopen", "dlsym", "calloc", "free", "memcpy", "memset", "poll", "close", "ichor_wayland_event", "@indirect"]
         linux: Link { libs: ["dl"] }
     }
 }

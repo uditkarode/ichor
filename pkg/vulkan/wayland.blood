@@ -1,0 +1,214 @@
+/// The desktop, through libwayland, which loads at run time.
+///
+/// The library brings the interfaces of the core of Wayland. Those of its extensions are put together here from the
+/// signatures in the XML files of the wayland-protocols project.
+namespace ichor.vulkan
+
+@repr(C) @derive(Copy) priv struct WaylandCalls {
+    connect: u64, disconnect: u64, error: u64, file: u64, flush: u64
+    prepare: u64, read: u64, cancel: u64, dispatch: u64, round_trip: u64
+    ask: u64, listen: u64, version: u64
+    compositor: u64, surface: u64, seat: u64, pointer: u64, keyboard: u64, output: u64, registry: u64
+}
+
+/// What the desktop offers, by its place in `Desktop.offers`.
+priv const COMPOSITOR: u64 = 0
+priv const SHELL: u64 = 1
+priv const STRETCHER: u64 = 2
+priv const SCALES: u64 = 3
+priv const TITLES: u64 = 4
+priv const LOCKS: u64 = 5
+priv const RELATIVES: u64 = 6
+priv const SHAPES: u64 = 7
+priv const SEAT: u64 = 8
+priv const OFFERS: u64 = 9
+/// The other objects that send events.
+priv const REGISTRY: u64 = 9
+priv const SURFACE: u64 = 10
+priv const FRAME: u64 = 11
+priv const TOPLEVEL: u64 = 12
+priv const SCALE: u64 = 13
+priv const POINTER: u64 = 14
+priv const RELATIVE: u64 = 15
+priv const KEYBOARD: u64 = 16
+priv const OUTPUT: u64 = 17
+/// Whose events are of no use here.
+priv const QUIET: u64 = 18
+priv const SENDERS: u64 = 19
+
+/// A connection to the desktop.
+@repr(C) @derive(Copy) struct Desktop {
+    calls: WaylandCalls
+    display: u64
+    registry: u64
+    /// Memory for the arguments of one request.
+    desk: u64
+    /// A `Listener` for each of the senders.
+    listeners: u64
+    notes: u64
+    offers: [u64; 9]
+}
+
+/// Events that wait to be looked at. `first` and `last` are addresses of `Note`.
+@repr(C) @derive(Copy) priv struct Notes { first: u64 = 0, last: u64 = 0 }
+@repr(C) @derive(Copy) priv struct Listener { notes: u64, sender: u64 }
+/// An event: number `event` in the interface of `object`. The start of a text or an array among the arguments lies behind it, as `NOTE_TEXT` bytes.
+@repr(C) @derive(Copy) struct Note { next: u64 = 0, sender: u64, object: u64, event: u64, args: [u64; 8] = [0; 8] }
+priv const NOTE_TEXT: u64 = 64
+
+/// `wl_message`, `wl_interface` and `wl_array`.
+@repr(C) @derive(Copy) priv struct Message { name: u64, signature: u64, kinds: u64 }
+@repr(C) @derive(Copy) priv struct Interface { name: u64, version: i32, request_count: i32, requests: u64, event_count: i32, events: u64 }
+@repr(C) @derive(Copy) priv struct Words { size: u64, room: u64, data: u64 }
+/// `pollfd`. `wants` is for data to read.
+@repr(C) @derive(Copy) priv struct Watched { file: i32, wants: u16 = 1, has: u16 = 0 }
+
+/// Writes down an event for `Desktop.receive`. libwayland calls it with the address of the `Listener`.
+@c_fn("ichor_wayland_event") fn note_event(listener: u64, object: u64, event: u32, message: u64, args: u64) -> i32 {
+    provide { std.Unsafe } { provide { Sys } {
+        let l: Listener = load(listener)
+        let at = Sys.allocate(1, std.mem.size_of<Note>() + NOTE_TEXT)
+        let text = at + std.mem.size_of<Note>()
+        let n = Note { sender: l.sender, object, event: event.to_u64() }
+        let signature: u64 = load<Message>(message).signature
+        let k: u64 = 0
+        while load<u8>(signature) != 0 && k < 8 {
+            let kind: u8 = load(signature)
+            signature += 1
+            // The version that brought the event, and that the argument can be missing.
+            if kind < 'a' { continue }
+            n.args[k] = load(args + k * 8)
+            if kind == 's' {
+                for i in 0..NOTE_TEXT - 1 {
+                    let c: u8 = load(n.args[k] + i)
+                    if c == 0 { break }
+                    store(text + i, c)
+                }
+            }
+            if kind == 'a' {
+                let words: Words = load(n.args[k])
+                n.args[k] = std.num.min(words.size, NOTE_TEXT)
+                for i in 0..n.args[k] { store(text + i, load<u8>(words.data + i)) }
+            }
+            k += 1
+        }
+        store(at, n)
+        let all: Notes = load(l.notes)
+        if all.first == 0 { all.first = at } else { store(all.last, at) }
+        all.last = at
+        store(l.notes, all)
+    } }
+    0
+}
+
+/// Whether there is a desktop to open windows on.
+priv fn has_desktop() -> bool needs { Sys, Call } {
+    let library = Sys.open_library(c"libwayland-client.so.0", 2)
+    if library == 0 { return false }
+    let display = Call.a1(Sys.find(library, c"wl_display_connect"), 0)
+    if display != 0 { let _ = Call.c1(Sys.find(library, c"wl_display_disconnect"), display) }
+    display != 0
+}
+
+/// An interface of an extension. The signatures of its messages are in the order of the protocol.
+priv fn interface(name: str, version: i32, requests: [str], events: [str]) -> u64 needs { Sys, std.Unsafe } {
+    let text = Sys.allocate(1, name.len() + 1)
+    let _ = Sys.put_bytes(text, name, name.len())
+    record(Interface { name: text, version, request_count: requests.len().to_i32(), requests: messages(text, requests), event_count: events.len().to_i32(), events: messages(text, events) })
+}
+
+priv fn messages(name: u64, signatures: [str]) -> u64 needs { Sys, std.Unsafe } {
+    let kinds = Sys.allocate(8, 8)
+    let at = Sys.allocate(signatures.len() + 1, std.mem.size_of<Message>())
+    for i in 0..signatures.len() {
+        let text = Sys.allocate(1, signatures[i].len() + 1)
+        let _ = Sys.put_bytes(text, signatures[i], signatures[i].len())
+        store(at + i * std.mem.size_of<Message>(), Message { name, signature: text, kinds })
+    }
+    at
+}
+
+/// Connects to the desktop and asks for all that it offers.
+priv fn open_desktop() -> Desktop needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let l = Sys.open_library(c"libwayland-client.so.0", 2)
+    let calls = WaylandCalls {
+        connect: Sys.find(l, c"wl_display_connect"), disconnect: Sys.find(l, c"wl_display_disconnect"), error: Sys.find(l, c"wl_display_get_error")
+        file: Sys.find(l, c"wl_display_get_fd"), flush: Sys.find(l, c"wl_display_flush")
+        prepare: Sys.find(l, c"wl_display_prepare_read"), read: Sys.find(l, c"wl_display_read_events"), cancel: Sys.find(l, c"wl_display_cancel_read"), dispatch: Sys.find(l, c"wl_display_dispatch_pending"), round_trip: Sys.find(l, c"wl_display_roundtrip")
+        ask: Sys.find(l, c"wl_proxy_marshal_array_flags"), listen: Sys.find(l, c"wl_proxy_add_dispatcher"), version: Sys.find(l, c"wl_proxy_get_version")
+        compositor: Sys.find(l, c"wl_compositor_interface"), surface: Sys.find(l, c"wl_surface_interface"), seat: Sys.find(l, c"wl_seat_interface"), pointer: Sys.find(l, c"wl_pointer_interface")
+        keyboard: Sys.find(l, c"wl_keyboard_interface"), output: Sys.find(l, c"wl_output_interface"), registry: Sys.find(l, c"wl_registry_interface")
+    }
+    if calls.ask == 0 { fail ichor.gpu.GpuError { what: "a window needs libwayland-client 1.20 or later" } }
+    let display = Call.a1(calls.connect, 0)
+    if display == 0 { fail ichor.gpu.GpuError { what: "the desktop does not take the connection" } }
+    let notes = record(Notes {})
+    let listeners = Sys.allocate(SENDERS, std.mem.size_of<Listener>())
+    for i in 0..SENDERS { store(listeners + i * std.mem.size_of<Listener>(), Listener { notes, sender: i }) }
+    let t = Desktop { calls, display, registry: 0, desk: Sys.allocate(1, 256), listeners, notes, offers: [0; 9] }
+    t.registry = t.make(display, 1, calls.registry, REGISTRY, [0])
+    t
+}
+
+/// Sends a request: number `request` in the interface of `object`. An argument that is a text is its address.
+fn Desktop.ask(t: Desktop, object: u64, request: u64, args: [u64]) needs { Call, std.Unsafe } { let _ = t.send(object, request, 0, 0, args) }
+
+/// Sends the request that ends an object.
+fn Desktop.end(t: Desktop, object: u64, request: u64) needs { Call } { if object != 0 { let _ = Call.a6(t.calls.ask, object, request, 0, 0, 1, t.desk) } }
+
+/// Sends a request that makes an object of the interface `kind`, for which there is a 0 among the arguments. `sender` is by what its events are known.
+fn Desktop.make(t: Desktop, object: u64, request: u64, kind: u64, sender: u64, args: [u64]) -> u64 needs { Sys, Call, std.Unsafe } {
+    t.hear(t.send(object, request, kind, Call.c1(t.calls.version, object).to_u64(), args), sender)
+}
+
+priv fn Desktop.send(t: Desktop, object: u64, request: u64, kind: u64, version: u64, args: [u64]) -> u64 needs { Call, std.Unsafe } {
+    for i in 0..args.len() { store(t.desk + i * 8, args[i]) }
+    Call.a6(t.calls.ask, object, request, kind, version, 0, t.desk)
+}
+
+priv fn Desktop.hear(t: Desktop, object: u64, sender: u64) -> u64 needs { Sys, Call } {
+    let _ = Call.c4(t.calls.listen, object, Sys.note_event().raw(), t.listeners + sender * std.mem.size_of<Listener>(), 0)
+    object
+}
+
+/// Takes what the event `n` offers when the engine has a use for it. Returns the object when it is a screen.
+fn Desktop.take(mut t: Desktop, n: Note, name: str) -> Option<u64> needs { Sys, Call, std.Unsafe } {
+    let (place, kind, newest): (u64, u64, u64) = match name {
+        "wl_compositor" => (COMPOSITOR, t.calls.compositor, 4)
+        "wl_seat" => (SEAT, t.calls.seat, 5)
+        "wl_output" => (OUTPUT, t.calls.output, 2)
+        "xdg_wm_base" => (SHELL, interface(name, 6, ["", "n", "no", "u"], ["u"]), 6)
+        "wp_viewporter" => (STRETCHER, interface(name, 1, ["", "no"], []), 1)
+        "wp_fractional_scale_manager_v1" => (SCALES, interface(name, 1, ["", "no"], []), 1)
+        "zxdg_decoration_manager_v1" => (TITLES, interface(name, 1, ["", "no"], []), 1)
+        "zwp_pointer_constraints_v1" => (LOCKS, interface(name, 1, ["", "noo?ou", "noo?ou"], []), 1)
+        "zwp_relative_pointer_manager_v1" => (RELATIVES, interface(name, 1, ["", "no"], []), 1)
+        "wp_cursor_shape_manager_v1" => (SHAPES, interface(name, 1, ["", "no", "no"], []), 1)
+        _ => return .None
+    }
+    let title: u64 = load<Interface>(kind).name
+    let version = std.num.min(n.args[2] & 0xffff_ffff, newest)
+    let object = t.hear(t.send(t.registry, 0, kind, version, [n.args[0], title, version, 0]), place)
+    if place == OUTPUT { return .Some(object) }
+    t.offers[place] = object
+    .None
+}
+
+/// Sends what is waiting and takes in what the desktop has sent, which it waits for as long as `milliseconds`. Returns whether the connection still stands.
+fn Desktop.receive(t: Desktop, milliseconds: i32) -> bool needs { Sys, Call, std.Unsafe } {
+    while Call.c1(t.calls.prepare, t.display) != 0 { if Call.c1(t.calls.dispatch, t.display) < 0 { return false } }
+    let _ = Call.c1(t.calls.flush, t.display)
+    store(t.desk, Watched { file: Call.c1(t.calls.file, t.display) })
+    if Sys.wait_for(t.desk, 1, milliseconds) > 0 { let _ = Call.c1(t.calls.read, t.display) } else { let _ = Call.c1(t.calls.cancel, t.display) }
+    Call.c1(t.calls.dispatch, t.display) >= 0
+}
+
+/// The address of the oldest event that nobody looked at yet, which belongs to the caller.
+fn Desktop.next(t: Desktop) -> Option<u64> needs { std.Unsafe } {
+    let all: Notes = load(t.notes)
+    if all.first == 0 { return .None }
+    let at = all.first
+    all.first = load<Note>(at).next
+    store(t.notes, all)
+    .Some(at)
+}

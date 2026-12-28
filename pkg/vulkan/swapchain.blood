@@ -1,0 +1,350 @@
+/// Shows pictures in a window, through a swapchain.
+namespace ichor.vulkan
+
+@repr(C) @derive(Copy) priv struct SurfaceInfo { kind: u32 = 1000006000, next: u64 = 0, flags: u32 = 0, display: u64, surface: u64 }
+@repr(C) @derive(Copy) priv struct SwapchainInfo {
+    kind: u32 = 1000001000, next: u64 = 0, flags: u32 = 0, surface: u64, count: u32, format: u32 = 44, colors: u32 = 0, width: u32, height: u32, layers: u32 = 1, usage: u32 = 2, sharing: u32 = 0
+    family_count: u32 = 0, families: u64 = 0, transform: u32 = 1, alpha: u32 = 1, mode: u32, clipped: u32 = 1, old: u64 = 0
+}
+@repr(C) @derive(Copy) priv struct PresentInfo { kind: u32 = 1000001001, next: u64 = 0, wait_count: u32 = 1, waits: u64, count: u32 = 1, swapchains: u64, images: u64, results: u64 = 0 }
+@repr(C) @derive(Copy) priv struct PresentId { kind: u32 = 1000294000, next: u64 = 0, count: u32 = 1, ids: u64 }
+@repr(C) @derive(Copy) priv struct SemaphoreInfo { kind: u32 = 9, next: u64 = 0, flags: u32 = 0 }
+@repr(C) @derive(Copy) priv struct ImageCopy { from_: Layers, ax: i32 = 0, ay: i32 = 0, az: i32 = 0, to: Layers, bx: i32, by: i32, bz: i32 = 0, width: u32, height: u32, depth: u32 = 1 }
+
+/// The layout in which the screen takes an image.
+priv const LAYOUT_SCREEN: u32 = 1000001002
+/// `VK_PRESENT_MODE_FIFO_KHR`: each picture stays for one refresh of the screen or longer.
+priv const IN_ORDER: u32 = 2
+/// `VK_SUBOPTIMAL_KHR`.
+priv const POOR_FIT: i32 = 1000001003
+/// Images of the swapchain. With `pacing` there is room for two frames of four pictures each, of which `catch_up` lets few wait. Without
+/// it, the images themselves are the limit: one on the screen, one that waits for its turn, and one to fill.
+priv const PICTURES: u32 = 8
+priv const FEWEST_PICTURES: u32 = 3
+priv const MOST_PICTURES: u64 = 16
+/// Nanoseconds to wait for the screen, which takes no pictures while a window is hidden.
+priv const PATIENCE: u64 = 100_000_000
+/// The most refreshes of the screen before the last picture of a frame.
+priv const MOST_REFRESHES: f64 = 6.0
+priv const NO_PICTURE: u32 = 0xffff_ffff
+
+@repr(C) @derive(Copy) priv struct ChainCalls { create: u64, delete: u64, images: u64, acquire: u64, present: u64, copy: u64, new_fence: u64, delete_fence: u64, new_semaphore: u64, delete_semaphore: u64, delete_surface: u64, delete_pool: u64, wait: u64 }
+
+/// When frames begin.
+@repr(C) @derive(Copy) priv struct Pace {
+    /// Refreshes of the screen by which the next frame begins earlier than its time on the graphics card alone asks for. More of them make
+    /// the mouse slower, and too few make pictures late, since a desktop can take a picture more than a refresh before it shows it.
+    ahead: u64 = 0
+    /// When the last frame began, in nanoseconds, how many began since the window changed, and how many since one was late.
+    began: u64 = 0, frames: u64 = 0, on_time: u64 = TRIAL
+    /// Frames without a late one after which the next ones try to begin later.
+    calm: u64 = 1800
+    /// Seconds that a frame takes the graphics card, averaged.
+    load: f64 = 0.0
+}
+/// Frames begin earlier when two are late within so many.
+priv const TRIAL: u64 = 600
+/// Frames after a change of the window that do not count, while the desktop moves it.
+priv const SETTLING: u64 = 30
+
+/// Learns from a frame of so many images that came `late` refreshes later than it had to.
+priv fn Pace.learn(mut p: Pace, late: f64, images: u64) {
+    p.frames += 1
+    p.on_time += 1
+    if p.frames <= SETTLING { return }
+    // Longer gaps have other reasons, like a command that takes its time.
+    if late > 0.5 && late < 2.5 {
+        if p.on_time < TRIAL && p.ahead <= images {
+            p.ahead += 1
+            p.calm *= 2
+            p.on_time = TRIAL
+        } else {
+            p.on_time = 0
+        }
+    } else if p.ahead > 0 && p.on_time > p.calm {
+        p.ahead -= 1
+        p.on_time = 0
+    }
+}
+
+test "frames begin earlier when they are late, and try again later" {
+    let p = Pace {}
+    for _ in 0..SETTLING { p.learn(1.0, 1) }
+    assert p.ahead == 0
+    p.learn(1.0, 1)
+    p.learn(0.0, 1)
+    assert p.ahead == 0
+    p.learn(1.0, 1)
+    assert p.ahead == 1
+    p.learn(9.0, 1)
+    assert p.ahead == 1
+    for _ in 0..3000 { p.learn(0.0, 1) }
+    assert p.ahead == 0
+    p.learn(1.0, 1)
+    assert p.ahead == 1
+}
+
+/// The swapchain of a window. `Window.layer` is its address.
+@repr(C) @derive(Copy) priv struct Chain {
+    state: u64
+    calls: ChainCalls
+    surface: u64
+    swapchain: u64 = 0
+    width: u32 = 0, height: u32 = 0
+    count: u32
+    /// The image to fill next, and whether the screen is done with it.
+    turn: u32 = NO_PICTURE
+    free: bool = false
+    /// The window has changed, so that the images fit no more.
+    worn: bool = false
+    /// The fence that opens when the screen is done with the image.
+    freed: u64 = 0
+    pool: u64
+    slots: u64
+    /// Number of the last image that went to the screen, and of the last one of the swapchain before this.
+    last: u64 = 0, gone: u64 = 0
+    /// `Moving.sent` when the last picture was shown, and how many images and how many pictures its frame had so far.
+    frame: u64 = 0, of_frame: u64 = 0, pictures: u64 = 0
+    /// The picture that does not come to the screen, as while the window is minimized, or 0.
+    stuck: u64 = 0
+    /// Points of the window when the last picture was shown.
+    points_wide: u32 = 0, points_high: u32 = 0
+    pace: Pace = Pace {}
+    /// The last picture.
+    picture: ichor.gpu.Texture = ichor.gpu.Texture {}
+}
+
+/// An image of the swapchain and the commands that fill it. `filled` is the semaphore that the screen waits for.
+@repr(C) @derive(Copy) priv struct Slot { image: u64 = 0, commands: u64, sent: u64, filled: u64 = 0 }
+
+priv fn slot_at(c: Chain, i: u64) -> u64 { c.slots + i * std.mem.size_of<Slot>() }
+
+/// The extensions of Vulkan itself that windows need.
+priv const SURFACES: [str; 2] = ["VK_KHR_surface", "VK_KHR_wayland_surface"]
+
+/// Whether there is a desktop, and a driver that can show pictures on it.
+priv fn shows_windows(mut d: Desk, get: u64) -> bool needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    if !has_desktop() { return false }
+    let (names, count) = listing(mut d, proc(get, 0, c"vkEnumerateInstanceExtensionProperties")?, 0, .None, 260)
+    let offered: Set<str> = Set.new()
+    for k in 0..count.to_u64() { offered.insert(c_text(names + k * 260, 256)) }
+    offered.contains(SURFACES[0]) && offered.contains(SURFACES[1])
+}
+
+/// Returns the address of a `Chain` for a window of the desktop. `state` is that of `s`.
+fn State.open_chain(s: State, mut d: Desk, state: u64, display: u64, window: u64) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let what = "the window"
+    let out = d.result()
+    check(Call.c4(proc(s.get, s.instance, c"vkCreateWaylandSurfaceKHR")?, s.instance, d.put(SurfaceInfo { display, surface: window }), 0, out), what)?
+    let surface: u64 = load(out)
+    let _ = Call.c4(proc(s.get, s.instance, c"vkGetPhysicalDeviceSurfaceSupportKHR")?, s.physical, s.family.to_u64(), surface, out)
+    let (formats, format_count) = listing(mut d, proc(s.get, s.instance, c"vkGetPhysicalDeviceSurfaceFormatsKHR")?, s.physical, .Some(surface), 8)
+    // BGRA8 with the colors of sRGB, as the pictures are.
+    let fits = false
+    for i in 0..format_count.to_u64() { if load<u64>(formats + i * 8) == 44 { fits = true } }
+    if load<u32>(out) == 0 || !fits { fail ichor.gpu.GpuError { what: "the graphics card cannot show pictures on this desktop" } }
+    let about = d.room(52, 8)
+    check(Call.c3(proc(s.get, s.instance, c"vkGetPhysicalDeviceSurfaceCapabilitiesKHR")?, s.physical, surface, about), what)?
+    let count = std.num.max(if s.has.pacing { PICTURES } else { FEWEST_PICTURES }, load<u32>(about))
+    let most: u32 = load(about + 4)
+    if most > 0 { count = std.num.min(count, most) }
+
+    let get = proc(s.get, s.instance, c"vkGetDeviceProcAddr")?
+    let calls = ChainCalls {
+        create: proc(get, s.device, c"vkCreateSwapchainKHR")?
+        delete: proc(get, s.device, c"vkDestroySwapchainKHR")?
+        images: proc(get, s.device, c"vkGetSwapchainImagesKHR")?
+        acquire: proc(get, s.device, c"vkAcquireNextImageKHR")?
+        present: proc(get, s.device, c"vkQueuePresentKHR")?
+        copy: proc(get, s.device, c"vkCmdCopyImage")?
+        new_fence: proc(get, s.device, c"vkCreateFence")?
+        delete_fence: proc(get, s.device, c"vkDestroyFence")?
+        new_semaphore: proc(get, s.device, c"vkCreateSemaphore")?
+        delete_semaphore: proc(get, s.device, c"vkDestroySemaphore")?
+        delete_surface: proc(s.get, s.instance, c"vkDestroySurfaceKHR")?
+        delete_pool: proc(get, s.device, c"vkDestroyCommandPool")?
+        wait: proc_if(s.has.pacing, get, s.device, c"vkWaitForPresentKHR")?
+    }
+    check(Call.c4(proc(get, s.device, c"vkCreateCommandPool")?, s.device, d.put(CommandPoolInfo { family: s.family }), 0, out), what)?
+    let pool: u64 = load(out)
+    let allocate = proc(get, s.device, c"vkAllocateCommandBuffers")?
+    let c = Chain { state, calls, surface, count, pool, slots: Sys.allocate(MOST_PICTURES, std.mem.size_of<Slot>()) }
+    for i in 0..MOST_PICTURES {
+        check(Call.c3(allocate, s.device, d.put(CommandsInfo { pool, count: 1 }), out), what)?
+        let commands: u64 = load(out)
+        // Open, as if the commands had run.
+        check(Call.c4(calls.new_fence, s.device, d.put(FenceInfo { flags: 1 }), 0, out), what)?
+        store(slot_at(c, i), Slot { commands, sent: load(out) })
+    }
+    record(c)
+}
+
+/// Ends the swapchain and what belongs to its images.
+priv fn State.drop_chain(s: State, mut c: Chain) needs { Call, std.Unsafe } {
+    if c.swapchain == 0 { return }
+    let _ = Call.c1(s.calls.wait_idle, s.device)
+    let _ = Call.c3(c.calls.delete, s.device, c.swapchain, 0)
+    let _ = Call.c3(c.calls.delete_fence, s.device, c.freed, 0)
+    for i in 0..MOST_PICTURES {
+        let x: Slot = load(slot_at(c, i))
+        let _ = Call.c3(c.calls.delete_semaphore, s.device, x.filled, 0)
+        x.filled = 0
+        store(slot_at(c, i), x)
+    }
+    c.swapchain = 0
+    c.turn = NO_PICTURE
+    c.stuck = 0
+    c.gone = c.last
+}
+
+/// Makes a swapchain of that size. Returns false when the window takes none right now.
+priv fn State.new_chain(s: State, mut d: Desk, mut c: Chain, width: u32, height: u32) -> bool needs { Sys, Call, std.Unsafe } {
+    s.drop_chain(mut c)
+    let out = d.result()
+    if Call.c4(c.calls.create, s.device, d.put(SwapchainInfo { surface: c.surface, count: c.count, width, height, mode: IN_ORDER }), 0, out) < 0 { return false }
+    c.swapchain = load(out)
+    c.width = width
+    c.height = height
+    c.worn = false
+    let _ = Call.c4(c.calls.new_fence, s.device, d.put(FenceInfo {}), 0, out)
+    c.freed = load(out)
+    let (images, n) = listing(mut d, c.calls.images, s.device, .Some(c.swapchain), 8)
+    assert n.to_u64() <= MOST_PICTURES
+    for i in 0..n.to_u64() {
+        let _ = Call.c4(c.calls.new_semaphore, s.device, d.put(SemaphoreInfo {}), 0, out)
+        let x: Slot = load(slot_at(c, i))
+        store(slot_at(c, i), Slot { image: load(images + i * 8), filled: load(out), ..x })
+    }
+    true
+}
+
+/// Waits until the screen has let go of an image. Returns false when it keeps them all.
+priv fn State.next_turn(s: State, mut d: Desk, mut c: Chain) -> bool needs { Call, std.Unsafe } {
+    if c.turn == NO_PICTURE {
+        let out = d.put(0u32)
+        let _ = Call.c3(s.calls.reset_fences, s.device, 1, d.put(c.freed))
+        let answer = Call.c6(c.calls.acquire, s.device, c.swapchain, PATIENCE, 0, c.freed, out)
+        if answer < 0 || answer == POOR_FIT { c.worn = true }
+        if answer != 0 && answer != POOR_FIT { return false }
+        c.turn = load(out)
+        c.free = false
+    }
+    if !c.free { c.free = Call.c5(s.calls.wait_fences, s.device, 1, d.put(c.freed), 1, PATIENCE) == 0 }
+    c.free
+}
+
+/// Shows a texture in the middle of a window whose size is `points`, and black around it. `hold` is above 0 for the pictures of a frame
+/// that has several: half a refresh of the screen less than the share of the frame's refreshes that each of them has.
+fn State.show(s: State, at: u64, t: ichor.gpu.Texture, points: (u32, u32), hold: f64) needs { Sys, Call, std.Unsafe } {
+    let c: Chain = load(at)
+    let size = canvas((t.width, t.height), points.0, points.1)
+    if points != (c.points_wide, c.points_high) {
+        c.points_wide = points.0
+        c.points_high = points.1
+        c.pace = Pace { load: c.pace.load }
+    }
+    let sent = load<Moving>(s.moving).sent
+    if sent != c.frame || hold == 0.0 {
+        c.frame = sent
+        c.of_frame = 0
+        c.pictures = 0
+    } else {
+        // All pictures of a frame are done at the same time, and each image takes the next refresh. So the refreshes of the frame are shared
+        // out among its pictures, and one that has more than one of them comes again.
+        let begins = std.f64.floor(c.pictures.to_f64() * (hold + 0.5) + 0.3)
+        let before = c.picture
+        for _ in c.of_frame..std.num.max(std.f64.min(begins, MOST_REFRESHES).to_u64(), c.of_frame) { s.put_up(mut c, before, size) }
+    }
+    s.put_up(mut c, t, size)
+    c.pictures += 1
+    store(at, c)
+}
+
+priv fn State.put_up(s: State, mut c: Chain, t: ichor.gpu.Texture, size: (u32, u32)) needs { Sys, Call, std.Unsafe } {
+    let d = s.desk()
+    if c.swapchain == 0 || c.worn || size != (c.width, c.height) { if !s.new_chain(mut d, mut c, size.0, size.1) { return } }
+    if !s.next_turn(mut d, mut c) { return }
+
+    let x: Slot = load(slot_at(c, c.turn.to_u64()))
+    let from_: Picture = load(t.raw)
+    let _ = Call.c5(s.calls.wait_fences, s.device, 1, d.put(x.sent), 1, FOREVER)
+    let _ = Call.c3(s.calls.reset_fences, s.device, 1, d.put(x.sent))
+    let _ = Call.c2(s.calls.begin, x.commands, d.put(BeginInfo {}))
+    let range = Range { mips: 1 }
+    let ready = d.put(ImageBarrier { after: ACCESS_WRITE, old_layout: 0, new_layout: 1, image: x.image, range })
+    let _ = Call.c10(s.calls.barrier, x.commands, STAGE_ALL, STAGE_ALL, 0, 0, 0, 0, 0, 1, ready)
+    if size != (t.width, t.height) {
+        let _ = Call.c6(s.calls.clear, x.commands, x.image, LAYOUT_GENERAL, d.blank(0, 16, 0), 1, d.put(range))
+        s.barrier(mut d, x.commands)
+    }
+    let layers = Layers { mip: 0 }
+    let part = d.put(ImageCopy { from_: layers, to: layers, bx: ((size.0 - t.width) / 2).to_i32(), by: ((size.1 - t.height) / 2).to_i32(), width: t.width, height: t.height })
+    let _ = Call.c7(c.calls.copy, x.commands, from_.image, LAYOUT_GENERAL, x.image, LAYOUT_GENERAL, 1, part)
+    let done = d.put(ImageBarrier { before: ACCESS_WRITE, after: 0, old_layout: 1, new_layout: LAYOUT_SCREEN, image: x.image, range })
+    let _ = Call.c10(s.calls.barrier, x.commands, STAGE_ALL, STAGE_ALL, 0, 0, 0, 0, 0, 1, done)
+    let _ = Call.c1(s.calls.end, x.commands)
+    let filled = d.put(x.filled)
+    let _ = Call.c4(s.calls.submit, s.queue, 1, d.put(SubmitInfo { commands: d.put(x.commands), signal_count: 1, signals: filled }), x.sent)
+    c.last += 1
+    c.of_frame += 1
+    c.picture = t
+    let next = if s.has.pacing { d.put(PresentId { ids: d.put(c.last) }) } else { 0 }
+    let answer = Call.c2(c.calls.present, s.queue, d.put(PresentInfo { next, waits: filled, swapchains: d.put(c.swapchain), images: d.put(c.turn) }))
+    c.turn = NO_PICTURE
+    if answer != 0 { c.worn = true } else if !s.has.pacing { let _ = s.next_turn(mut d, mut c) }
+}
+
+/// Waits while enough pictures wait for the screen, so that what is read after it, like the mouse, is on the screen soon. `refresh` is how
+/// many seconds the screen shows a picture for.
+fn catch_up(at: u64, refresh: f64) needs { Call, std.Unsafe } {
+    let c: Chain = load(at)
+    let s: State = load(c.state)
+    if !s.has.pacing || c.swapchain == 0 { return }
+    if c.stuck != 0 {
+        if Call.c4(c.calls.wait, s.device, c.swapchain, c.stuck, 0) != 0 { return }
+        c.stuck = 0
+    }
+    let p = c.pace
+    p.load += (s.frame_seconds() - p.load) * (if p.load == 0.0 { 1.0 } else { 0.1 })
+    // Where the graphics card takes longer than the screen, it has to have the next frame before it is done with this one.
+    let slow = p.load > c.of_frame.to_f64() * refresh * 0.97
+    let waiting = if slow { c.of_frame * 2 + 1 } else { (p.load / refresh).to_u64() + p.ahead }
+    if c.last > c.gone + waiting && Call.c4(c.calls.wait, s.device, c.swapchain, c.last - waiting, PATIENCE) != 0 { c.stuck = c.last - waiting }
+    let now = std.perf.now_ns()
+    let late = (now - p.began).to_f64() / 1.0e9 / refresh - c.of_frame.to_f64()
+    p.began = now
+    if !slow { p.learn(late, c.of_frame) }
+    c.pace = p
+    store(at, c)
+}
+
+/// Whether the screen takes the pictures.
+fn is_up(at: u64) -> bool needs { std.Unsafe } { load<Chain>(at).stuck == 0 }
+
+/// How long the graphics card took for the last frame that is done.
+priv fn State.frame_seconds(s: State) -> f64 needs { std.Unsafe } {
+    let last = Order { state: 0, commands: 0, fence: 0, queries: 0 }
+    let before: f64 = 0.0
+    for i in 0..ORDERS {
+        let o: Order = load(s.order(i))
+        if o.sent == 1 || o.timed == 0 { continue }
+        if o.ended > last.ended {
+            before = last.ended
+            last = o
+        } else {
+            before = std.f64.max(before, o.ended)
+        }
+    }
+    last.ended - std.f64.max(last.began, before)
+}
+
+fn close_chain(at: u64) needs { Sys, Call, std.Unsafe } {
+    let c: Chain = load(at)
+    let s: State = load(c.state)
+    s.drop_chain(mut c)
+    for i in 0..MOST_PICTURES { let _ = Call.c3(c.calls.delete_fence, s.device, load<Slot>(slot_at(c, i)).sent, 0) }
+    let _ = Call.c3(c.calls.delete_pool, s.device, c.pool, 0)
+    let _ = Call.c3(c.calls.delete_surface, s.instance, c.surface, 0)
+    Sys.free(c.slots)
+    Sys.free(at)
+}

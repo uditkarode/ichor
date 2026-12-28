@@ -5,7 +5,8 @@ const USAGE: str = """
     ichor open [name=main] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf] [loose=NAMES] [focus=1]
                 [props=assets/street.txt] [people=17] [between=1] [budget=MILLISECONDS] [sound=0] [volume=1]
         Opens a scene in a window. Click to look around, w a s d e q to move, shift to run, scroll for the pace,
-        escape to let the mouse go, command f for the full screen. Click again to throw a ball.
+        escape to let the mouse go, command f for the full screen, command q to end. On Linux these are f11 or control f,
+        and control q. Click again to throw a ball.
         f goes from flying to walking and back. Space jumps, v shows the player from behind, and b lets them be the next
         one of the people.
         between= is how many pictures to make up between every two drawn ones. With a budget, the traced size follows
@@ -70,7 +71,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix
     if std.os.target() is .MacOs {
         provide { ichor.metal.Mtl, ichor.metal.Metal, ichor.metal.Window, ichor.coreaudio.Av, ichor.coreaudio.CoreAudio } { report(args) }
     } else {
-        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Vulkan, ichor.vulkan.NoWindows, ichor.sound.Silent } { report(args) } }
+        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Vulkan, ichor.vulkan.Window, ichor.sound.Silent } { report(args) } }
     }
 }
 
@@ -151,7 +152,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
     s.mark_beginning()?
     let window: Option<ichor.gpu.Window> = .None
     if command == "open" {
-        // Two pixels to a point, as on most Mac screens.
+        // Two pixels to a point, as on most Mac screens. On Linux the pixels of the picture alone set the size.
         window = .Some(ichor.gpu.Screen.open_window(s.r.dev, "ichor", ichor.gpu.WindowDesc {
             width: std.num.max(s.r.settings.width / 2, 640)
             height: std.num.max(s.r.settings.width / 2, 640) * s.r.settings.height / s.r.settings.width

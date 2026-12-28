@@ -403,6 +403,9 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let s: State = load(o.state)
         let d = s.desk()
         s.send(mut d, cmd.raw)
+        let m: Moving = load(s.moving)
+        m.sent += 1
+        store(s.moving, m)
     }
 
     fn wait(cmd: ichor.gpu.Cmd) fails { ichor.gpu.GpuError } {
@@ -467,15 +470,4 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let _ = Call.c1(s.dlss.free_between, g.feature)
         Sys.free(i.raw)
     }
-}
-
-/// For machines where pictures only leave through files.
-pub layer NoWindows: ichor.gpu.Screen {
-    fn open_window(dev: ichor.gpu.Device, title: str, desc: ichor.gpu.WindowDesc) -> ichor.gpu.Window fails { ichor.gpu.GpuError } { fail ichor.gpu.GpuError { what: "windows only open on macOS so far. Use serve" } }
-    fn input(w: ichor.gpu.Window) -> Vec<ichor.gpu.Input> { [] }
-    fn is_shown(w: ichor.gpu.Window) -> bool { false }
-    fn grab_mouse(w: ichor.gpu.Window, yes: bool) {}
-    fn present(dev: ichor.gpu.Device, w: ichor.gpu.Window, t: ichor.gpu.Texture, hold: f64) {}
-    fn screen_rate(w: ichor.gpu.Window) -> f64 { 60.0 }
-    fn close_window(w: ichor.gpu.Window) {}
 }

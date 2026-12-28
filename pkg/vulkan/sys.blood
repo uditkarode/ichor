@@ -10,9 +10,12 @@ pub shareable extern service Sys {
     fn put_words(to: u64, @ptr from_: [u32], bytes: u64) -> u64 = "memcpy";
     fn put_bytes(to: u64, @ptr from_: [u8], bytes: u64) -> u64 = "memcpy";
     fn get_words(@ptr mut to: [u32], from_: u64, bytes: u64) -> u64 = "memcpy";
+    fn wait_for(files: u64, count: u64, milliseconds: i32) -> i32 = "poll";
+    fn close(file: i32) -> i32 = "close";
+    @c_symbol("ichor_wayland_event") fn note_event() -> std.ffi.CFn<fn(u64, u64, u32, u64, u64) -> i32>;
 }
 
-/// Vulkan passes only integers and addresses, each in a register or slot of 64 bits.
+/// Vulkan passes only integers and addresses, each in a register or slot of 64 bits. So does libwayland.
 pub shareable extern service Call {
     @indirect fn c0(f: u64) -> i32;
     @indirect fn c1(f: u64, a: u64) -> i32;
@@ -24,6 +27,8 @@ pub shareable extern service Call {
     @indirect fn c7(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64) -> i32;
     @indirect fn c8(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64, i: u64) -> i32;
     @indirect fn c10(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64, h: u64, i: u64, j: u64, k: u64) -> i32;
+    @indirect fn a1(f: u64, a: u64) -> u64;
+    @indirect fn a6(f: u64, a: u64, b: u64, c: u64, d: u64, e: u64, g: u64) -> u64;
     @indirect fn address(f: u64, device: u64, info: u64) -> u64;
     @indirect fn find(f: u64, owner: u64, name: std.ffi.CStr) -> u64;
 }

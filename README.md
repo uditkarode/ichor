@@ -1,6 +1,6 @@
 # Ichor
 
-A game engine that lights everything with path tracing, in real time. It is written in [Blood](https://github.com/anomalyco/blood) and runs on Metal. A Vulkan backend draws the same pictures on NVIDIA cards and still lacks a window.
+A game engine that lights everything with path tracing, in real time. It is written in [Blood](https://github.com/anomalyco/blood) and runs on Metal, and on NVIDIA cards through Vulkan.
 
 ![A sidewalk café in Paris in the afternoon sun](docs/cafe-day.jpg)
 ![The same café at dusk](docs/cafe-dusk.jpg)
@@ -11,7 +11,7 @@ The engine draws these pictures live. On an Apple M4 a frame of the café takes 
 
 ## Run
 
-It needs a Mac with Apple silicon, Blood 0.0.25 and [uv](https://docs.astral.sh/uv/).
+It needs Blood 0.0.25, [uv](https://docs.astral.sh/uv/), and a Mac with Apple silicon, or Linux with an NVIDIA card that traces rays and [`slangc`](https://github.com/shader-slang/slang).
 
 ```sh
 tools/fetch_bistro.sh       # the street, 2.3 GB
@@ -22,6 +22,8 @@ build/ichor open
 ```
 
 Click to look around, `w a s d e q` to move, shift to run, and click again to throw a ball. `f` puts you on the ground: space jumps, `v` shows you from behind, and `b` lets you be the next one of the people. `build/ichor` lists the options.
+
+On Linux the window needs a Wayland desktop. `f11` or `control f` fills the screen and `control q` ends the engine, for which the Mac has `command f` and `command q`. A pixel of the picture is a pixel of the screen when the window opens, and on the full screen when `size=` is the size of the screen.
 
 ### The café
 
