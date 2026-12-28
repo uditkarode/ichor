@@ -82,16 +82,16 @@ priv fn Cargo.add_place(mut c: Cargo, made: Made) needs { std.sys.Fs } fails { R
             women.push(ichor.people.is_woman(name, looks.rigs[looks.rigs.len() - 1].skeleton))
         }
         // The clips of scenes are for the people whom these place. A game has its own characters there.
-        for f in [from_[0].clone(), from_[from_.len() - 1].clone()] {
-            let clips = std.path.join(f, "clips")
+        for clips in [std.path.join(c.folders.engine, "${FIGURES[0]}/clips"), std.path.join(c.folders.game, OWN_CLIPS)] {
             if !std.sys.Fs.exists(clips)? { continue }
             for e in std.sys.Fs.list(clips)? { if e.name.ends_with(".gltf") && women.any(|w| ichor.people.is_for(e.name, w)) { c.add_model(std.path.join(clips, e.name), "movements")? } }
         }
     }
     for t in made.scene.textures {
         let path = c.whole(t.path)
-        let of = if path.contains("/people/") || path.contains("/scans/") || path.contains("/figures/") { "figures" } else if path.contains("/props/") { "models" } else if path.contains("/materials/") { "materials" } else if path.starts_with("${c.folders.game}/") { "models" } else { "scene" }
+        let of = if path.contains("/people/") || path.contains("/animals/") || path.contains("/scans/") || path.contains("/figures/") { "figures" } else if path.contains("/props/") { "models" } else if path.contains("/materials/") { "materials" } else if path.starts_with("${c.folders.game}/") { "models" } else { "scene" }
         if of == "materials" { c.inside.materials = true }
+        if path.contains("/nature/") { c.inside.land = true }
         c.add(path, of)
     }
 }
@@ -226,14 +226,14 @@ fn check_figure(name: str) fails { Refused } {
     if name.contains("_MH_") { fail Refused { why: "the figure $name is made of MetaHuman files of Epic Games, and nothing in THIRD_PARTY.md allows to pass these on. Give that character another figure", example: "ichor help figures" } }
 }
 
-/// The models and figures in the folder `assets` of a game that `words` do not name. Each has a file or a folder of that name.
+/// The models, figures and movements in the folder `assets` of a game that `words` do not name. Each has a file or a folder of that name.
 fn without_maker(files: [str], assets: str, words: str) -> Vec<str> {
     let out: Vec<str> = []
     for f in files {
-        if !f.starts_with("$assets/") || !(f.ends_with(".gltf") || f.ends_with(".glb")) || f.contains("/clips/") { continue }
+        if !f.starts_with("$assets/") || !(f.ends_with(".gltf") || f.ends_with(".glb")) { continue }
         let below = f[assets.len() + 1..].clone()
         let name = below.split("/")
-        let word = if name.len() > 1 { name[name.len() - 2].clone() } else { name[0].split(".")[0].clone() }
+        let word = if name.len() > 1 && name[0] != "clips" { name[name.len() - 2].clone() } else { name[name.len() - 1].split(".")[0].clone() }
         if !words.contains(word) && !out.contains(word) { out.push(word) }
     }
     out

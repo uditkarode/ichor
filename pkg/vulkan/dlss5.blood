@@ -97,7 +97,7 @@ fn State.wait_brush(s: State, at: u64) needs { Sys, Call, std.Unsafe } fails { i
     }
     if b.memory == 0 { fail failed(what, -2) }
     check(Call.c4(s.calls.bind_buffer, s.device, b.buffer, b.memory, 0), what)?
-    b.turns = s.new_turns(mut d)?
+    b.turns = s.new_turns(mut d, 0)?
     let _ = Call.c5(s.dlss5.follow, b.helper, s.device, b.turns, proc(of_device, s.device, c"vkWaitSemaphores")?, proc(of_device, s.device, c"vkSignalSemaphore")?)
     store(at, b)
 }

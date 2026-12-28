@@ -105,5 +105,6 @@ export function mended(p: PersonState, there: ReadonlySet<string>, now: number):
   if (gone(task.who) || gone(task.what) || (task.name === "patrol" && !p.route.spots.length)) p.task = resting(now)
   else if (task.name === "patrol" && (task.step ?? 0) >= p.route.spots.length) task.step = 0
   if (p.act && (gone(p.act.thing) || gone(p.act.about))) p.act = null
+  if (gone(p.aim?.who)) p.aim = null
   if (gone(p.seat)) { p.seat = null; p.posture = "stands" }
 }

@@ -308,7 +308,7 @@ def unpacked(x, data):
         out = np.ascontiguousarray(meshoptimizer.decode_vertex_buffer(count, step, raw))
         way = {"OCTAHEDRAL": meshoptimizer.decode_filter_oct, "QUATERNION": meshoptimizer.decode_filter_quat, "EXPONENTIAL": meshoptimizer.decode_filter_exp}.get(x.get("filter", "NONE"))
         if way:
-            way(out, count, step)
+            out = way(out, count, step)
         return out.tobytes()
     if x["mode"] == "TRIANGLES":
         return np.asarray(meshoptimizer.decode_index_buffer(count, step, raw)).astype({2: np.uint16, 4: np.uint32}[step]).tobytes()

@@ -36,6 +36,8 @@ pub struct Kind {
     /// The figure at rest, and where its elbows point then.
     still: Frames
     elbows: [math.Vec3; 2]
+    /// The body and the clips of one that is no person.
+    pub creature: Option<Creature> = .None
 }
 
 pub struct Cast { pub kinds: Vec<Kind> = [], pub moves: Vec<Move> = [] }
@@ -158,8 +160,19 @@ pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) {
     c.kinds.push(Kind { name: name.clone(), skeleton: skeleton.clone(), woman, face, body, tracks, first, ahead, ball, chest: still.turns[place_of(skeleton, "Spine2")], still, elbows })
 }
 
+/// Adds a kind of animal.
+pub fn Cast.add_creature(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton, move facts: CreatureFacts, move clips: Vec<ichor.scene.Clip>) {
+    let body = Body { root: 0, arm: [], spine1: 0, spine2: 0, neck: 0, head: 0, clavicles: [0, 0], arms: [[0; 3]; 2], legs: [[0; 4]; 2], hand: 0, phone: 0, cup: 0, fingers: [[[0; 3]; 5]; 2], upper: [] }
+    let creature = Creature.new(skeleton, facts, clips)
+    c.kinds.push(Kind {
+        name: name.clone(), skeleton: skeleton.clone(), woman: false, face: Face.new(skeleton), body, tracks: [], first: [], ahead: math.Vec3.Z, ball: 0.0, chest: math.Quat.IDENTITY
+        still: frames(skeleton, skeleton.rest), elbows: [math.Vec3.ZERO; 2], creature: .Some(creature)
+    })
+}
+
 /// How high the eyes are of someone who stands straight.
 pub fn Kind.eyes(k: Kind) -> f32 {
+    if k.creature is .Some(b) { return b.facts.eye_height.to_f32() }
     let at = frames(k.skeleton, k.skeleton.rest).at
     if k.face.eyes[0] == 0 { at[k.body.head].y + 0.1 } else { at[k.face.eyes[0]].y }
 }

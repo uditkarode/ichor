@@ -7,9 +7,15 @@ export interface Known {
   areas: Record<string, string[]>
   surfaces: string[]
   bases: string[]
+  /** Kinds that rules spawn, with the names that they give to them. */
+  spawned: Map<string, Set<string>>
   /** What the library has. */
   models: string[]
   figures: string[]
+  /** The movements that the game brings itself. */
+  clips: string[]
+  /** Clips of the figures that are animals. */
+  animalClips: string[]
 }
 
 const quoted = (names: Iterable<string>): string => [...names].map(n => JSON.stringify(n)).join(" | ") || "never"
@@ -20,6 +26,9 @@ export function declared(files: Files, known: Known): string {
   const main = [...files.texts].find(([, t]) => t.main)?.[0]
   const things = new Map<string, Set<string>>()
   for (const p of files.places.values()) for (const [name, put] of Object.entries(p.things)) things.set(name, (things.get(name) ?? new Set()).add(put.put))
+  // What is spawned without a name is called after its kind, with a number.
+  const numbered = [...known.spawned.keys()].filter(k => !files.plain.has(k)).filter(k => [...things].every(([n, of]) => !new RegExp(`^${k}_\\d+$`).test(n) || [...of].every(x => x === k)))
+  for (const [kind, names] of known.spawned) for (const n of names) things.set(n, (things.get(n) ?? new Set()).add(kind))
   return `// The engine writes this file from the files of the game. Changes to it are lost.
 ${kinds.map((k, i) => `import type kind_${i} from "../kinds/${k}.js"`).join("\n")}
 import type the_game from "../game.js"
@@ -27,12 +36,14 @@ ${main === undefined ? "" : `import type the_texts from "../texts/${main}.js"\n`
   interface Shared { game: typeof the_game }
   interface Languages { ${all(files.texts.keys())} }
 ${main === undefined ? "" : "  interface TextFile { texts: typeof the_texts }\n"}  interface Kinds { ${[...kinds.map((k, i) => `${JSON.stringify(k)}: typeof kind_${i}`), ...[...files.plain].map(k => `${JSON.stringify(k)}: Kind<{}>`)].join("; ")} }
-  interface Things { ${[...things].map(([n, k]) => `${JSON.stringify(n)}: ${quoted(k)}`).join("; ")} }
+  interface Things { ${[...things].map(([n, k]) => `${JSON.stringify(n)}: ${quoted(k)}`).concat(numbered.map(k => `[spawned: \`${k}_\${number}\`]: ${JSON.stringify(k)}`)).join("; ")} }
   interface Areas { ${Object.entries(known.areas).map(([a, spots]) => `${JSON.stringify(a)}: ${quoted(spots)}`).join("; ")} }
   interface Surfaces { ${all(known.surfaces)} }
   interface Models { ${all(new Set([...files.models.keys(), ...known.models]))} }
   interface Materials { ${all(files.materials.keys())} }
+  interface AnimalClips { ${all(known.animalClips)} }
   interface Figures { ${all(known.figures)} }
+  interface Clips { ${all(known.clips)} }
   interface Places { ${all(files.places.keys())} }
   interface Bases { ${all(known.bases)} }
   interface Sounds { ${all(Object.keys(SOUNDS))} }

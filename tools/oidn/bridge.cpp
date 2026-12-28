@@ -2,8 +2,10 @@
 // `tools/windows/build.sh` does for Windows.
 //
 // The light is in memory of the graphics card that Vulkan and the denoiser both have open. The engine sends the commands of a
-// frame in parts. One ends when a timeline semaphore has the number of a turn, and the next begins when it has one more. A
-// thread waits for the first, has the denoiser work, and then sets the second.
+// frame in parts. One ends when a timeline semaphore has the number of a turn, and the next begins when it has one more. The
+// denoiser has that semaphore open too, so its work is queued on the graphics card between both, and the processor waits for
+// nothing. Where it can't open the semaphore, a thread waits for the first number, has the denoiser work, and then sets the
+// second.
 #include <condition_variable>
 #include <cstdio>
 #include <deque>
@@ -19,8 +21,8 @@
 #define SHOWN extern "C" __attribute__((visibility("default")))
 #endif
 
-// As `CleanerDesc` in `pkg/vulkan/oidn.blood`. `file` stands for the shared memory: a file that belongs to the denoiser from
-// then on, or a handle of Windows.
+// As `CleanerDesc` in `pkg/vulkan/oidn.blood`. `file` stands for the shared memory, and `turns_file` for the semaphore: files
+// that belong to the denoiser from then on, or handles of Windows.
 typedef struct {
     const void *card;
     uint64_t bytes;
@@ -30,12 +32,15 @@ typedef struct {
     PFN_vkSignalSemaphore signal;
     uint64_t file;
     uint32_t width, height, fine;
+    uint64_t turns_file;
 } Desc;
 
 struct Cleaner {
     Desc d;
     OIDNDevice device = nullptr;
     OIDNBuffer memory = nullptr;
+    // Null where the thread waits instead.
+    OIDNSemaphore turns = nullptr;
     // What runs in turn. The last one cleans the light, and those before it clean its hints: the color and the normal of what
     // is seen, which are noisy where glass and varnish mirror something.
     std::vector<OIDNFilter> filters;
@@ -45,6 +50,13 @@ struct Cleaner {
     std::deque<uint64_t> asked;
     bool ends = false, failed = false;
 };
+
+static void tell_trouble(Cleaner *c) {
+    const char *why;
+    if (oidnGetDeviceError(c->device, &why) == OIDN_ERROR_NONE || c->failed) return;
+    c->failed = true;
+    fprintf(stderr, "Open Image Denoise: %s\n", why);
+}
 
 static void follow(Cleaner *c) {
     for (;;) {
@@ -59,11 +71,7 @@ static void follow(Cleaner *c) {
         VkSemaphoreWaitInfo w = { VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, nullptr, 0, 1, &c->d.turns, &turn };
         c->d.wait(c->d.device, &w, UINT64_MAX);
         for (OIDNFilter f : c->filters) oidnExecuteFilter(f);
-        const char *why;
-        if (oidnGetDeviceError(c->device, &why) != OIDN_ERROR_NONE && !c->failed) {
-            c->failed = true;
-            fprintf(stderr, "Open Image Denoise: %s\n", why);
-        }
+        tell_trouble(c);
         VkSemaphoreSignalInfo s = { VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO, nullptr, c->d.turns, turn + 1 };
         c->d.signal(c->d.device, &s);
     }
@@ -75,6 +83,8 @@ SHOWN void ichor_oidn_free(Cleaner *c) {
         c->more.notify_one();
         c->thread.join();
     }
+    if (c->device) oidnSyncDevice(c->device);
+    if (c->turns) oidnReleaseSemaphore(c->turns);
     for (OIDNFilter f : c->filters) oidnReleaseFilter(f);
     if (c->memory) oidnReleaseBuffer(c->memory);
     if (c->device) oidnReleaseDevice(c->device);
@@ -126,12 +136,26 @@ SHOWN Cleaner *ichor_oidn_new(const Desc *d, char *why, unsigned room) {
         ichor_oidn_free(c);
         return nullptr;
     }
-    c->thread = std::thread(follow, c);
+#ifdef _WIN32
+    c->turns = oidnNewSharedSemaphoreFromWin32Handle(c->device, OIDN_EXTERNAL_SEMAPHORE_TYPE_FLAG_TIMELINE_SEMAPHORE_WIN32, (void *)d->turns_file, nullptr);
+#else
+    c->turns = oidnNewSharedSemaphoreFromFD(c->device, OIDN_EXTERNAL_SEMAPHORE_TYPE_FLAG_TIMELINE_SEMAPHORE_FD, (int)d->turns_file);
+#endif
+    if (oidnGetDeviceError(c->device, &trouble) != OIDN_ERROR_NONE) c->turns = nullptr;
+    if (!c->turns) c->thread = std::thread(follow, c);
     return c;
 }
 
 // Has it work once the semaphore has `turn`, and sets that to one more after that.
 SHOWN void ichor_oidn_ask(Cleaner *c, uint64_t turn, const void *) {
+    if (c->turns) {
+        uint64_t done = turn + 1;
+        oidnWaitSemaphoresAsync(c->device, &c->turns, &turn, nullptr, 1);
+        for (OIDNFilter f : c->filters) oidnExecuteFilterAsync(f);
+        oidnSignalSemaphoresAsync(c->device, &c->turns, &done, 1);
+        tell_trouble(c);
+        return;
+    }
     std::lock_guard<std::mutex> l(c->lock);
     c->asked.push_back(turn);
     c->more.notify_one();

@@ -9,6 +9,8 @@ struct Inside {
     /// The files of the scenes.
     scenes: Set<str> = Set.new()
     materials: bool = false
+    /// Whether there is open ground, with pictures out of assets/nature.
+    land: bool = false
     system: str = ""
     dlss: bool = false
 }
@@ -67,6 +69,17 @@ priv fn add_part(mut out: str, heading: str, lines: [str]) {
     for l in lines { out.push("\n$l\n") }
 }
 
+/// How the table of things names animals.
+priv const ANIMALS: str = "assets/animals/"
+
+/// A section with its table, one line for each row.
+priv fn whole_section(third_party: str, heading: str) -> Vec<str> {
+    let text = section(third_party, heading)
+    let all = prose(text)
+    for r in rows(text) { all.push(std.text.join([plain(c) for c in r], ". ")) }
+    all
+}
+
 /// The text of CREDITS.txt. `own` is what the game says about its own files, and `texts` are licenses with a heading each.
 fn credits_of(title: str, third_party: str, x: Inside, own: str, texts: [(str, str)]) -> str {
     let out = "$title\n\nMade with Ichor, a path traced game engine.\n"
@@ -80,7 +93,7 @@ fn credits_of(title: str, third_party: str, x: Inside, own: str, texts: [(str, s
         if r.len() < 3 { continue }
         let named = r[0].split("`")
         let is_in = cafe
-        for k in 0..named.len() { if k % 2 == 1 && x.models.contains(named[k]) { is_in = true } }
+        for k in 0..named.len() { if k % 2 == 1 && (x.models.contains(named[k]) || (named[k].starts_with(ANIMALS) && x.figures.contains(named[k][ANIMALS.len()..]))) { is_in = true } }
         if is_in { found.push("${plain(r[0])}: ${plain(r[1])}. License: ${plain(r[2])}") }
     }
     if found.len() > 0 {
@@ -101,6 +114,8 @@ fn credits_of(title: str, third_party: str, x: Inside, own: str, texts: [(str, s
     }
     add_part(mut out, "The scene and the people", from)
 
+    if x.figures.len() > 0 { add_part(mut out, "Movements", whole_section(third_party, "Movements")) }
+    if x.land { add_part(mut out, "Open ground", whole_section(third_party, "Pictures of open ground")) }
     if x.materials {
         let materials = section(third_party, "Materials of rooms")
         let all = prose(materials)

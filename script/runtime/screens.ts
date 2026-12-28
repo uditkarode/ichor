@@ -69,8 +69,8 @@ function target(w: World, over: string | readonly [number, number, number]): Tar
   const thing = w.numberOf(over)
   if (thing >= 0) return [1, thing, 0, 0]
   if (over === "player") return [2, 1, 0, 0]
-  const person = w.s.people.findIndex(p => p.name === over)
-  return person >= 0 ? [2, person + 2, 0, 0] : [0, ...w.point(over)]
+  const person = w.person(over)
+  return person ? [2, person.slot + 2, 0, 0] : [0, ...w.point(over)]
 }
 
 export class Screens {

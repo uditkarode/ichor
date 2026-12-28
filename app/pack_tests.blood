@@ -34,6 +34,6 @@ test "what may not be passed on stays out" {
     assert (try check_figure("Female_MH_03")).ok() is .None && (try check_figure("Female_Adult_03")).ok() is .Some(_)
     let files = ["/g/assets/chair.glb", "/g/assets/thief/thief.gltf", "/g/assets/figures/yuna/yuna.gltf", "/g/assets/clips/walk.gltf", "/e/assets/props/cup/cup.gltf", "/g/assets/chair.dds"]
     let words = "thief: \"Thief\" by Someone, CC BY 4.0"
-    assert without_maker(files, "/g/assets", words) == ["chair", "yuna"]
-    assert without_maker(files, "/g/assets", "$words\nchair and yuna: made for this game").len() == 0
+    assert without_maker(files, "/g/assets", words) == ["chair", "yuna", "walk"]
+    assert without_maker(files, "/g/assets", "$words\nchair, walk and yuna: made for this game").len() == 0
 }

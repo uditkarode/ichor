@@ -1,9 +1,22 @@
-/// `ichor add character`: a figure for a game out of a model from anywhere. tools/add_character.py does the work.
+/// `ichor add character` and `ichor add clip`: a figure or a movement for a game out of a file from anywhere. tools/add_character.py and
+/// tools/add_clip.py do the work.
 namespace ichor
 
-priv const ADD_EXAMPLE: str = "ichor add character from=downloads/thief.glb game=games/heist name=thief height=1.75"
-/// What it takes, and the options of the tool for that.
-priv const ADD_OPTIONS: [(str, str); 5] = [("from", "--from"), ("game", "--game"), ("name", "--name"), ("height", "--height"), ("moves", "--moves")]
+/// Something that can be added: its word, the tool for it, what it takes with the options of the tool for that, and an example.
+priv struct Addition { what: str, tool: str, options: Vec<(str, str)>, example: str }
+
+priv fn additions() -> Vec<Addition> {
+    [
+        Addition {
+            what: "character", tool: "tools/add_character.py", example: "ichor add character from=downloads/thief.glb game=games/heist name=thief height=1.75"
+            options: [("from", "--from"), ("game", "--game"), ("name", "--name"), ("height", "--height"), ("moves", "--moves")]
+        }
+        Addition {
+            what: "clip", tool: "tools/add_clip.py", example: "ichor add clip from=downloads/salute.fbx game=games/heist name=salute"
+            options: [("from", "--from"), ("game", "--game"), ("name", "--name"), ("clip", "--clip"), ("begin", "--begin"), ("end", "--end"), ("loop", "--loop")]
+        }
+    ]
+}
 /// The first time, uv fetches what the tool needs.
 priv const LONGEST_ADD_NS: u64 = 1_200_000_000_000
 const GET_UV: str = "uv is missing, which runs the tool for this. On macOS and Linux get it with: curl -LsSf https://astral.sh/uv/install.sh | sh, or with: brew install uv. On Windows with: winget install astral-sh.uv. Then run this again"
@@ -25,30 +38,35 @@ priv fn not_added(why: str, valid: [str], example: str) -> str {
     j.finish()
 }
 
-/// Checks what follows `ichor add` and returns the arguments of the tool, or why there are none.
+/// Checks what follows `ichor add` and returns the tool with its arguments, or why there are none.
 priv fn arguments_of(args: [str]) -> Result<Vec<str>, str> {
     let words = [a.clone() for a in args if !a.contains("=")]
     let what = if words.len() > 0 { words[0].clone() } else { "" }
-    if what != "character" { return .Err { error: not_added(if what == "" { "add needs to know what" } else { "there is no way to add \"$what\"" }, ["character"], ADD_EXAMPLE) } }
-    let out: Vec<str> = []
+    let known = additions()
+    let fitting = [i for i in 0..known.len() if known[i].what == what]
+    if fitting.len() == 0 {
+        return .Err { error: not_added(if what == "" { "add needs to know what" } else { "there is no way to add \"$what\"" }, [k.what.clone() for k in known], known[0].example) }
+    }
+    let k = known[fitting[0]]
+    let out: Vec<str> = [k.tool.clone()]
     for a in args {
         if a == what || a.starts_with("engine=") { continue }
         let before = out.len()
         // One argument each, so that a value that begins with a dash is still a value.
-        for o in ADD_OPTIONS { if a.starts_with("${o.0}=") { out.push("${o.1}=${a[o.0.len() + 1..]}") } }
-        if out.len() == before { return .Err { error: not_added("\"$a\" is no option of add character", ["${o.0}=" for o in ADD_OPTIONS], ADD_EXAMPLE) } }
+        for o in k.options { if a.starts_with("${o.0}=") { out.push("${o.1}=${a[o.0.len() + 1..]}") } }
+        if out.len() == before { return .Err { error: not_added("\"$a\" is no option of add $what", ["${o.0}=" for o in k.options], k.example) } }
     }
-    for need in ["from", "game"] { if option(args, need) is .None { return .Err { error: not_added("add character needs $need=", ["${o.0}=" for o in ADD_OPTIONS], ADD_EXAMPLE) } } }
+    for need in ["from", "game"] { if option(args, need) is .None { return .Err { error: not_added("add $what needs $need=", ["${o.0}=" for o in k.options], k.example) } } }
     .Ok { value: out }
 }
 
-/// Makes a figure for a game and returns what the tool answers.
+/// Makes a figure or a movement for a game and returns what the tool answers.
 fn add_to_game(engine: str, args: [str]) -> str needs { std.sys.Process } fails { std.sys.IoError } {
     let given = match arguments_of(args) { .Ok { value } => value, .Err { error } => { return error } }
     let c = std.sys.command("uv")
     c.args = ["run", "--quiet"]
-    c.args.push(std.path.join(engine, "tools/add_character.py"))
-    c.args.append_move(move given)
+    c.args.push(std.path.join(engine, given[0]))
+    for a in given[1..] { c.args.push(a.clone()) }
     c.timeout_ns = LONGEST_ADD_NS
     let output = try { std.sys.Process.run_status(c)? } catch {
         std.sys.IoError { kind, .. } => {
@@ -68,15 +86,19 @@ priv fn last_lines(text: str) -> str {
 
 test "add says what it takes" {
     let why: fn([str]) -> str = { args => match arguments_of(args) { .Ok { .. } => "", .Err { error } => error } }
-    assert why([]).contains("\"valid\":[\"character\"]")
+    assert why([]).contains("\"valid\":[\"character\",\"clip\"]")
     assert why(["character", "from=a.glb"]).contains("needs game=")
     assert why(["character", "from=a.glb", "size=2"]).contains("\\\"size=2\\\" is no option")
     assert why(["character", "from=a.glb", "game=g"]) == ""
     assert why(["character", "thief.glb", "game=g"]).contains("\\\"thief.glb\\\" is no option")
+    assert why(["clip", "from=a.fbx"]).contains("add clip needs game=")
+    assert why(["clip", "from=a.fbx", "game=g", "height=2"]).contains("\\\"height=2\\\" is no option of add clip")
     assert is_refusal(why(["dog"]))
 }
 
 test "values of add keep what is behind the first equals sign" {
     let .Ok { value } = arguments_of(["engine=x", "character", "from=a=b.glb", "game=-g"]) else { std.test.fail_msg("refused"); return }
-    assert value == ["--from=a=b.glb", "--game=-g"]
+    assert value == ["tools/add_character.py", "--from=a=b.glb", "--game=-g"]
+    let .Ok { value: clip } = arguments_of(["clip", "from=a.fbx", "game=g", "clip=Armature|wave", "begin=0.5", "loop=yes"]) else { std.test.fail_msg("refused"); return }
+    assert clip == ["tools/add_clip.py", "--from=a.fbx", "--game=g", "--clip=Armature|wave", "--begin=0.5", "--loop=yes"]
 }

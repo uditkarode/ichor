@@ -6,6 +6,8 @@ import type { MaterialName } from "ichor"
 import type { Base } from "./handover.js"
 import type { Block, V3 } from "./host.js"
 import { Refusal, unknown } from "./refusal.js"
+import { landNames, layLand, levelLand } from "./land.js"
+import type { AskLand, LandFacts, Uneven } from "./land.js"
 import { axes, block, freeSpans, HEADING, inward, meet, meters, nearestFirst, OPPOSITE, outward, RADIANS, SIDES, slab, within, wrap } from "./flat.js"
 import type { Axes, Rect, Side, Slab, Span } from "./flat.js"
 
@@ -53,6 +55,7 @@ export type AreaFacts = RoomFacts | ZoneFacts
 /** The part of PlaceDef that says where things are. */
 export interface PlaceFacts {
   readonly base?: string
+  readonly land?: LandFacts
   readonly look?: string | object
   readonly areas?: Readonly<Record<string, AreaFacts>>
   readonly things: Readonly<Record<string, PutFacts>>
@@ -88,6 +91,10 @@ export interface SceneArea extends SceneBlock {
   readonly without?: readonly string[]
   /** An empty floor that new rooms can stand on. */
   readonly empty?: boolean
+  /** For a part of a land, whose ground goes up and down. */
+  readonly uneven?: Uneven
+  /** The surface of the water in it. */
+  readonly water?: { readonly height: number }
 }
 export interface SceneWall {
   readonly thick: number
@@ -125,7 +132,7 @@ export interface SceneSurface {
 
 export const OPEN: Scene = {
   file: null,
-  about: "An open floor of 60 x 60 m below the sky. Rooms can stand on it.",
+  about: "Level grass of 60 x 60 m below the sky, with hills in the distance. Rooms can stand on it.",
   start: { at: "ground.south", facing: 0 },
   areas: { ground: { from: [-30, -30], to: [30, 30], floor: 0, empty: true, spots: { north: [0, -8], east: [8, 0], south: [0, 8], west: [-8, 0] } } },
 }
@@ -149,7 +156,13 @@ export interface AreaAt {
   readonly empty: boolean
   /** Whether new rooms can stand in it. */
   readonly ground: boolean
+  /** For a part of a land, whose ground goes up and down. `floor` is then the height at its middle. */
+  readonly uneven?: Uneven | undefined
+  /** The surface of the water in it. */
+  readonly water?: { readonly height: number } | undefined
 }
+/** The height of the floor of an area at a point. */
+export const floorAt = (a: AreaAt, x: number, z: number): number => a.uneven ? a.uneven.height(x, z) : a.floor
 export interface DoorAt {
   /** The spots that mean it: "office.door". */
   readonly spots: readonly string[]
@@ -219,7 +232,8 @@ const covers = (a: AreaAt, x: number, z: number, slack = 0): boolean => {
 export function isIn(level: Pick<Layout, "areas" | "doors">, at: V3, area: string): boolean {
   const a = level.areas[area], door = throughDoor(level, at)
   if (a && a.kind !== "zone" && door !== null) return door === area
-  if (!a || !covers(a, at[0], at[2]) || at[1] < a.floor - 0.5 || at[1] > a.floor + (a.height ?? 100)) return false
+  if (!a || !covers(a, at[0], at[2])) return false
+  if (a.uneven ? !a.uneven.holds(at[0], at[2], at[1]) : at[1] < a.floor - 0.5 || at[1] > a.floor + (a.height ?? 100)) return false
   if (a.without.some(n => level.areas[n] && covers(level.areas[n], at[0], at[2]))) return false
   if (a.kind === "room") return true
   for (const n in level.areas) {
@@ -255,10 +269,11 @@ export function areaOf(level: Pick<Layout, "areas" | "doors">, at: V3): string |
 export interface Names { readonly areas: Readonly<Record<string, readonly string[]>>; readonly surfaces: readonly string[] }
 
 /** The areas of a place with their spots, and its surfaces, for out/names.d.ts. It works for places with mistakes too. */
-export function names(place: Pick<PlaceFacts, "base" | "areas">, scenes: Readonly<Record<string, Scene>>): Names {
+export function names(place: Pick<PlaceFacts, "base" | "areas" | "land">, scenes: Readonly<Record<string, Scene>>): Names {
   const scene = place.base === undefined ? OPEN : scenes[place.base] ?? OPEN
   const areas: Record<string, readonly string[]> = {}
-  for (const n in scene.areas) areas[n] = [...new Set([...EVERYWHERE, ...Object.keys(scene.areas[n]!.spots ?? {}), ...doorwaysOf(scene, n)])]
+  if (place.land) { const n = landNames(place.land); for (const a in n) areas[a] = [...EVERYWHERE, ...n[a]!] }
+  else for (const n in scene.areas) areas[n] = [...new Set([...EVERYWHERE, ...Object.keys(scene.areas[n]!.spots ?? {}), ...doorwaysOf(scene, n)])]
   for (const n in place.areas) {
     const a = place.areas[n]!
     areas[n] = [...EVERYWHERE, ...(isRoom(a) ? doorNames(list(a.door_to)) : Object.keys(a.spots ?? {}))]
@@ -293,7 +308,7 @@ interface Plan { name: string; how: RoomFacts; wide: number; deep: number; high:
 interface Contact { side: Side; from: number; to: number; thick: number; gap: number; doors: Span[] | null; open: boolean }
 
 /** Lays out the areas of a place. `own` are the names of the game's own materials. */
-export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>, own: readonly string[] = []): Layout {
+export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>, own: readonly string[] = [], ask: AskLand = levelLand): Layout {
   const refused: Refusal[] = [], materials = [...own, ...MATERIALS]
   const refuse = (at: string, why: string, more: { valid?: readonly string[]; example?: string } = {}): void => { refused.push(new Refusal(why, { at, ...more })) }
 
@@ -301,6 +316,12 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   if (place.base !== undefined) {
     if (scenes[place.base]) scene = scenes[place.base]!
     else refused.push(unknown("base", place.base, Object.keys(scenes), { at: "base" }))
+    if (place.land) refuse("land", `a place on the scene ${place.base} has its ground already, so it can't have a land too`)
+  }
+  const land = place.land && place.base === undefined ? layLand(place.land, ask) : null
+  if (land) {
+    refused.push(...land.refused)
+    scene = { file: null, about: "", start: { at: "ground.middle", facing: 0 }, areas: land.areas }
   }
 
   const frame = (name: string | undefined): Axes => {
@@ -318,8 +339,9 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   const spots: Record<string, V3> = {}
   const spotIn = (a: AreaAt, name: string, u: number, v: number): void => {
     const [x, z] = outward(a.axes, u, v)
-    spots[`${a.name}.${name}`] = [x, a.floor, z]
-    if (name === "middle") spots[a.name] = [x, a.floor, z]
+    const y = floorAt(a, x, z)
+    spots[`${a.name}.${name}`] = [x, y, z]
+    if (name === "middle") spots[a.name] = [x, y, z]
   }
   const usual = (a: AreaAt): void => {
     const u = a.hu - Math.min(0.6, a.hu / 2), v = a.hv - Math.min(0.6, a.hv / 2)
@@ -332,7 +354,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
       return w ? { thick: w.thick, gap: w.gap ?? 0.01, doors: (w.doors ?? []).map(([p, q]): Span => isAlong(side) ? [p - u, q - u] : [p - v, q - v]) } : null
     }
     const a: AreaAt = {
-      name, kind: "scene", axes: ax, hu, hv, floor: s.floor, height: s.height ?? null, without: s.without ?? [], empty: s.empty ?? false, ground: s.empty ?? false,
+      name, kind: "scene", axes: ax, hu, hv, floor: s.floor, height: s.height ?? null, without: s.without ?? [], empty: s.empty ?? false, ground: s.empty ?? false, uneven: s.uneven, water: s.water,
       walls: { north: wall("north"), east: wall("east"), south: wall("south"), west: wall("west") },
     }
     areas[name] = a
@@ -377,7 +399,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   /** What a room would cut through. */
   const inWay = (r: AreaAt): string | null => {
     const mine = outer(r)
-    for (const n in areas) if (n !== r.name && !areas[n]!.ground && areas[n]!.kind !== "zone" && meet(mine, outer(areas[n]!), 0.01)) return n
+    for (const n in areas) if (n !== r.name && !areas[n]!.ground && !areas[n]!.uneven && areas[n]!.kind !== "zone" && meet(mine, outer(areas[n]!), 0.01)) return n
     return solid.find(s => meet(mine, s.at, 0.01))?.name ?? null
   }
 
@@ -508,7 +530,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
     const a = { name, kind: "zone", axes: axes(x, y, 0), hu: Math.abs(z.from[0] - z.to[0]) / 2, hv: Math.abs(z.from[1] - z.to[1]) / 2, floor: 0, height: null, walls: { north: null, east: null, south: null, west: null }, without: [], empty: false, ground: false } as const
     areas[name] = a
     const u = underZone(a)
-    areas[name] = { ...a, floor: u?.floor ?? 0, height: u?.height ?? null, empty: u?.empty ?? false }
+    areas[name] = { ...a, floor: u?.floor ?? 0, height: u?.height ?? null, empty: u?.empty ?? false, uneven: u?.uneven && { ...u.uneven, holds: () => true } }
   }
   const waiting = new Set(Object.values(plans).filter(p => p.hangs.every(h => h[1] !== p.name && all.includes(h[1]))).map(p => p.name))
   const failed = new Set(Object.keys(place.areas ?? {}).filter(n => !areas[n] && !waiting.has(n)))
@@ -525,7 +547,8 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
       if (p.hangs.length) r = beside(p, p.hangs, p.how.shift)
       else {
         // Without a word about where it is, it goes to a side of an area that its doorway leads to, or onto open ground.
-        r = grounds[0] ? onGround(p, grounds[0]) : "it does not say where it is: north_of, east_of, south_of or west_of an area"
+        const on = grounds.find(g => p.doors.includes(g.name)) ?? grounds[0]
+        r = on ? onGround(p, on) : land ? "the land has no level ground for it. Give it a feature such as yard: { is: \"level\", at: [0, 0], wide: 14 }" : "it does not say where it is: north_of, east_of, south_of or west_of an area"
         for (const d of doorOn) if (!areas[d]!.ground && areas[d]!.kind !== "zone") for (const s of SIDES) if (typeof r === "string" || !p.doors.some(x => x === d && typeof doorway(r as AreaAt, areas[d]!) !== "string")) { const b = beside(p, [[s, d]], p.how.shift); if (typeof b !== "string") r = b }
       }
       if (typeof r !== "string") { areas[name] = r; usual(r); continue }
@@ -547,7 +570,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   // Spots of zones, and a part that lies in another area takes its floor.
   for (const [name, z] of zones) {
     const a = areas[name]!, u = underZone(a)
-    if (u) areas[name] = { ...a, floor: u.floor, height: u.height, empty: u.empty }
+    if (u) areas[name] = { ...a, floor: u.uneven ? u.uneven.height(a.axes.x, a.axes.z) : u.floor, height: u.height, empty: u.empty, uneven: u.uneven && { ...u.uneven, holds: () => true } }
     usual(areas[name]!)
     for (const n in z.spots) {
       const [x, y] = z.spots[n]!
@@ -710,6 +733,12 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
     surfaces[name] = { name, area: s.area, height: s.height, heading: wrap(f.turn + s.facing * RADIANS), tops: s.tops.map(([u, v]) => { const [x, z] = outward(f, u, v); return { x, z, hu: s.size[0] / 2, hv: s.size[1] / 2, turn: f.turn } }) }
   }
 
+  /** Nothing grows in rooms, before their doorways and where the player begins. */
+  const clearings = (): number[] => [
+    ...Object.values(plans).flatMap(p => { const r = areas[p.name]; return r ? [r.axes.x, r.axes.z, r.hu + WALL + 0.12, r.hv + WALL + 0.12, r.axes.turn] : [] }),
+    ...doors.flatMap(d => [d.at[0], d.at[2], d.wide / 2 + 0.2, 1.3, d.heading]), start.at[0], start.at[2], 0.5, 0.5, 0,
+  ]
+
   // Where the player begins.
   const told = typeof place.start === "string" ? { at: place.start } : place.start
   const begin = (at: string, facing: Facing | null): Layout["start"] => ({ spot: at, at: spots[at]!, area: at.split(".")[0]!, facing })
@@ -725,7 +754,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   }
   const look = place.look
   return {
-    base: { scene: scene.file, look: typeof look === "string" ? { from: look } : look ?? {}, start: start.at, cuts, boxes, lamps, doorways: doors.map(d => ({ at: [d.at[0], d.at[1] + d.high / 2, d.at[2]], half: [d.wide / 2, d.high / 2, d.deep / 2], turn: d.heading })) },
+    base: { ...(land ? { land: land.made } : {}), clear: scene.file === null ? clearings() : [], spots: Object.values(spots).flat(), scene: scene.file, look: typeof look === "string" ? { from: look } : look ?? {}, start: start.at, cuts, boxes, lamps, doorways: doors.map(d => ({ at: [d.at[0], d.at[1] + d.high / 2, d.at[2]], half: [d.wide / 2, d.high / 2, d.deep / 2], turn: d.heading })) },
     areas, doors, windows, surfaces, spots, start, refused,
   }
 }

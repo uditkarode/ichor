@@ -29,14 +29,66 @@ fn library_of(engine: str, game: str) -> str needs { std.sys.Fs } fails { std.sy
         for n in names { j.str(n) }
     }
     j.end_array()
+    j.key("clips")
+    put_clips(mut j, std.path.join(game, OWN_CLIPS))?
+    put_animals(mut j, folders)?
     j.end_object()
     j.finish()
 }
 
-/// Where the figures of people are.
-const FIGURES: [str; 2] = ["assets/people", "assets/honore/people"]
+/// The movements in a folder, by name: how long each takes, whether it goes on, and at how many meters a second.
+priv fn put_clips(mut j: std.json.Writer, folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    j.begin_object()
+    if std.sys.Fs.exists(folder)? {
+        let names = [e.name.clone() for e in std.sys.Fs.list(folder)? if e.name.ends_with(".gltf")]
+        names.sort()
+        for n in names {
+            let clips = try { ichor.scene.load_clips(std.path.join(folder, n))? } catch { ichor.scene.BadFile { .. } => continue, _ => ? }
+            if clips.len() == 0 { continue }
+            j.key(n[..n.len() - 5])
+            j.begin_object()
+            j.field_f64("seconds", std.f64.round(clips[0].seconds.to_f64() * 100.0) / 100.0)
+            j.field_bool("loops", clips[0].loops)
+            j.field_f64("speed", std.f64.round(clips[0].speed.to_f64() * 100.0) / 100.0)
+            j.end_object()
+        }
+    }
+    j.end_object()
+}
+
+/// Which of the figures are animals, with the sizes of their bodies and what they can do.
+priv fn put_animals(mut j: std.json.Writer, folders: [str]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    j.key("animals")
+    j.begin_object()
+    for path in folders {
+        if !std.sys.Fs.exists(path)? { continue }
+        for e in std.sys.Fs.list(path)? {
+            let file = std.path.join(path, "${e.name}/creature.json")
+            if e.name.contains(".") || !std.sys.Fs.exists(file)? { continue }
+            let .Some(b) = (try std.json.decode<ichor.people.CreatureFacts>(std.sys.Fs.read_text(file) ?? "")).ok() else { continue }
+            j.key(e.name)
+            j.begin_object()
+            for (key, x) in [("eyes", b.eye_height), ("tall", b.shoulder), ("long", b.long), ("wide", b.wide), ("mouth", b.reach)] { j.field_f64(key, x) }
+            j.key("does")
+            j.begin_object()
+            for c in b.clips { j.field_f64(c.name, c.seconds) }
+            j.end_object()
+            j.key("speeds")
+            j.begin_object()
+            for c in b.clips { if c.speed > 0.0 && !c.name.contains("_") { j.field_f64(c.name, c.speed) } }
+            j.end_object()
+            j.end_object()
+        }
+    }
+    j.end_object()
+}
+
+/// Where the figures of people are, and those of animals.
+const FIGURES: [str; 3] = ["assets/people", "assets/honore/people", "assets/animals"]
 /// Where those are, in the folder of a game, that `ichor add character` made for it.
 const OWN_FIGURES: str = "assets/figures"
+/// And the movements that `ichor add clip` made for it.
+const OWN_CLIPS: str = "assets/clips"
 
 /// What the commands about games take.
 const GAME_OPTIONS: [str; 10] = ["game", "place", "test", "seed", "engine", "runs", "seconds", "replay", "mark", "out"]
@@ -109,6 +161,7 @@ priv fn whole_number(args: [str], name: str, most: u64) -> Option<u64> fails { R
 /// Begins a game in a new folder: a room with a box in it, and a test that opens the box.
 priv fn begin_game(engine: str, folder: str) -> str needs { std.sys.Fs } fails { Refused, std.sys.IoError } {
     if folder == "" { fail Refused { why: "new needs the folder for the game", example: "ichor new games/night_at_the_cafe" } }
+    let folder = std.path.resolve(folder)?
     if std.sys.Fs.exists(folder)? { fail Refused { why: "$folder is there already" } }
     let name = std.path.file_name(folder) ?? folder
     let title = name.replace("_", " ")
@@ -123,3 +176,13 @@ priv fn begin_game(engine: str, folder: str) -> str needs { std.sys.Fs } fails {
     }
     "{\"ok\":true,\"game\":${std.json.encode(folder)},\"next\":\"ichor try game=$folder\"}"
 }
+
+test "the movements in the folder of a game have a name, a length and a speed" { provide { std.sys.MemFs } {
+    let b = std.bytes.Bytes.new()
+    for x in [0.0f32, 1.5, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0] { b.push_u32_le(x.to_bits()) }
+    std.sys.Fs.make_dir_all("g/assets/clips")?
+    std.sys.Fs.write("g/assets/clips/wade.bin", b.view_of().to_vec())?
+    std.sys.Fs.write("g/assets/clips/wade.gltf", std.bytes.of_str("{\"buffers\":[{\"uri\":\"wade.bin\"}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":8},{\"buffer\":0,\"byteOffset\":8,\"byteLength\":32}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":2,\"min\":[0],\"max\":[1.5]},{\"bufferView\":1,\"componentType\":5126,\"count\":2}],\"nodes\":[{\"name\":\"Root\"}],\"animations\":[{\"name\":\"m_wade\",\"channels\":[{\"sampler\":0,\"target\":{\"node\":0,\"path\":\"rotation\"}}],\"samplers\":[{\"input\":0,\"output\":1}],\"extras\":{\"speed\":0.5,\"loops\":false}}]}"))?
+    assert library_of("e", "g")?.contains("\"clips\":{\"wade\":{\"seconds\":1.5,\"loops\":false,\"speed\":0.5}}")
+    assert library_of("e", "h")?.contains("\"clips\":{}")
+} }

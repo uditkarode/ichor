@@ -68,6 +68,8 @@ pub struct Clip {
     pub seconds: f32
     /// Meters a second at which feet stay in place while the clip plays, or zero.
     pub speed: f32 = 0.0
+    /// Whether it can begin again at its end without a jump.
+    pub loops: bool = true
     pub names: Vec<str>
     /// All bones of the first moment, then of the next.
     pub poses: Vec<Pose>

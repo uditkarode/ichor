@@ -27,6 +27,7 @@ export interface PlanDef {
 
 const INK = "#1f2430", FAINT = "#9aa0ab", PAPER = "#ffffff"
 const FILL = { scene: "#eef0f3", room: "#fdf3e1", zone: "#e8f1fb", goal: "#dff3df" } as const
+const LAND = { water: "#c3dff0", way: "#dccbb0", high: "#e2ead8" } as const
 const THING = { still: "#7d8fa8", loose: "#d99a4e", thin: "#c9d3df" } as const
 const PEOPLE = ["#b3363e", "#7a3fa0", "#1d7f86", "#a35a12", "#3659b8"] as const
 const FOOT = 34
@@ -69,8 +70,15 @@ export function plan(place: PlaceFacts, level: Layout, filled: Filled, def: Plan
     return along ? [outward(a.axes, from * h, v), outward(a.axes, to * h, v)] : [outward(a.axes, v, from * h), outward(a.axes, v, to * h)]
   }
 
-  for (const a of areas) fill(slabOf(a), a.name === def.goal ? FILL.goal : FILL[a.kind])
-  for (const a of areas) for (const s of SIDES) {
+  for (const a of areas) {
+    const land = a.uneven?.along
+    if (!land) { fill(slabOf(a), a.name === def.goal ? FILL.goal : a.uneven?.water != null ? LAND.water : FILL[a.kind]); continue }
+    // A feature of a land has the shape of its line.
+    const color = a.name === def.goal ? FILL.goal : a.uneven!.water !== null ? LAND.water : land.half < 4 ? LAND.way : LAND.high
+    if (land.line.length > 1) line(land.line, Math.max(land.half * 2 * scale, 2), color)
+    else shapes.push({ circle: [...px(...land.line[0]!), land.half * scale], color })
+  }
+  for (const a of areas) if (!a.uneven?.along) for (const s of SIDES) {
     const wall = a.walls[s], along = 1 + (wall ? wall.thick / 2 / (s === "north" || s === "south" ? a.hu : a.hv) : 0)
     line(sideOf(a, s, -along, along, wall ? wall.thick / 2 : 0), wall ? Math.max(2, Math.min(wall.thick, 0.2) * scale) : 1, wall ? INK : FAINT)
   }
