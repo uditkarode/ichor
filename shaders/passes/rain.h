@@ -242,6 +242,9 @@ KERNEL(draw_rings) {
     // ground.
     float wide = z * 2.0f * length(F.camera_up) / F.size_out.y;
     if (water <= 0.0f || wide * 3.0f > RING_WAVE || tex_read(F.normal, px).y < 0.7f) return;
+    // Cars and other things that move or have varnish are smooth without water on them.
+    uint thing = F.seen[pixel_index(F, px)].instance;
+    if (thing == NO_HIT || thing >= F.first_mover || F.materials[F.instances[thing].material].coat > 0.0f) return;
     float3 dir = camera_direction(F, float2(px) + 0.5f + F.jitter, F.size), way = dir * (z / dot(dir, F.camera_forward)), p = F.camera_position + way;
     if (p.y + 0.1f < roof_height(F, rain_foot(F, p))) return;
     // Rings fade as a whole where a pixel is too deep for them. Their sides alone would look like dashes.
