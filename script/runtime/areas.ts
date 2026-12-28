@@ -56,6 +56,8 @@ export interface ZoneFacts {
   readonly from: readonly [x: number, z: number]
   readonly to: readonly [x: number, z: number]
   readonly spots?: Readonly<Record<string, readonly [x: number, z: number]>>
+  /** It is full of water up to `deep`, inside of walls that are a little higher. */
+  readonly water?: { readonly deep: number; readonly walls: string | null }
 }
 export type AreaFacts = RoomFacts | ZoneFacts
 /** The part of PlaceDef that says where things are. */
@@ -393,6 +395,9 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) { refuse(at, `"${name}" can't be the name of an area: letters, digits and _ can be in it`); continue }
     if (!isRoom(a)) {
       if (Math.min(Math.abs(a.from[0] - a.to[0]), Math.abs(a.from[1] - a.to[1])) < 0.3) refuse(at, `zone ${name} is only ${meters(Math.abs(a.from[0] - a.to[0]))} x ${meters(Math.abs(a.from[1] - a.to[1]))}`, { example: `${name}: zone([0, 0], [4, 3])` })
+      else if (a.water && !(a.water.deep >= 0.1 && a.water.deep <= 10)) refuse(at, `the water of ${name} can't be ${meters(a.water.deep)} deep: from 0.1 to 10 m is possible`)
+      else if (a.water && scene.file !== null) refuse(at, "pools stand on the open ground and in rooms on it, not in a scene from a file", { example: `base: "open"` })
+      else if (a.water?.walls && !/^#[0-9a-fA-F]{6}$/.test(a.water.walls) && !materials.includes(a.water.walls)) refused.push(unknown("material", a.water.walls, materials, { at, example: `walls: "tiles"` }))
       else zones.push([name, a])
       continue
     }
@@ -672,6 +677,17 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   const holes: { area: string; side: Side; at: number; half: number; low: number; high: number }[] = []
   const boxes: Base["boxes"] = [], cuts: Block[] = []
   const box = (a: Axes, r: Rect, y0: number, y1: number, material: string, thin = false): void => { if (r.u1 - r.u0 > 0.001 && r.v1 - r.v0 > 0.001 && y1 - y0 > 0.001) boxes.push({ block: block(a, r, y0, y1), material, ...(thin ? { thin } : {}) }) }
+  for (const [name, z] of zones) {
+    const a = areas[name]
+    if (!a || !z.water) continue
+    const { deep, walls } = z.water, t = 0.4, { hu: u, hv: v } = a, high = a.floor + deep + 0.15
+    box(a.axes, { u0: -u, u1: u, v0: -v, v1: v }, a.floor, a.floor + deep, "water")
+    if (walls === null) continue
+    for (const s of [-1, 1]) {
+      box(a.axes, { u0: s < 0 ? -u - t : u, u1: s < 0 ? -u : u + t, v0: -v - t, v1: v + t }, a.floor, high, painted(walls))
+      box(a.axes, { u0: -u, u1: u, v0: s < 0 ? -v - t : v, v1: s < 0 ? -v : v + t }, a.floor, high, painted(walls))
+    }
+  }
   /** The boards and frames of a room, or nothing when it has none of its own: white in a painted room. */
   const trimOf = (how: RoomFacts): string | null => how.trim ? painted(how.trim) : /^(paint|plaster|#.*)$/.test(how.walls ?? "paint") ? WHITE : null
   /** A frame around an opening whose axes look out of it, from `v0` to `v1`. */

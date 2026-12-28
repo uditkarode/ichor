@@ -181,6 +181,7 @@ If something looks wrong while you play, press `m` at that moment, and then tell
 - **Places:** rooms, houses with roofs and windows, streets, or land with hills, lakes, paths and plants. A game can have many places, and the player can travel between them
 - **Light and weather:** day, night, rain and fog, and the time of day can change while you play. Lamps and flashlights work, and guards see less in the dark
 - **People and animals:** they walk around, follow you, talk and sit. They can see and hear the player
+- **Ways to move:** cars, vans and mopeds that the player and others drive, ladders and ropes to climb, and lakes and pools to swim and dive in, where light things float
 - **Cameras:** through the eyes of the player, from behind, from the side or from above
 - **Stories:** talks where the player picks an answer, and short films with their own cameras
 - **Fights:** things that shoot, fly, hit and explode, and enemies that come in waves
@@ -304,7 +305,7 @@ The first time that someone starts the game, it measures how fast the graphics c
 - Windows: `%APPDATA%`
 - Linux: `~/.local/share`
 
-Games have sound only on a Mac for now, because Ichor cannot play sound on Windows and Linux yet.
+On Linux, sound goes through PipeWire or PulseAudio, or through ALSA when neither runs. A game on a computer without sound still runs, and its `log.txt` tells why there is no sound.
 
 Macs and Windows warn people about programs that they do not know. On a Mac, open System Settings, then Privacy & Security, and click "Open Anyway". On Windows, click "More info" and then "Run anyway".
 
@@ -368,7 +369,7 @@ build/ichor do help                                # list all commands
 | `pkg/scene` | Loads scene files |
 | `pkg/motion` | Physics |
 | `pkg/crowd`, `pkg/people` | Where people go and how they move |
-| `pkg/sound`, `pkg/coreaudio` | Sound |
+| `pkg/sound` | Sound. `pkg/coreaudio` plays it on a Mac, and `pkg/speaker` on Linux and Windows |
 | `shaders` | Shaders, shared by Metal and Slang |
 | `tools` | Scripts that download and build the assets, and train the denoiser |
 | `licenses` | The licenses of other people's work that `ichor pack` puts into packages |

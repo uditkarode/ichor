@@ -116,6 +116,11 @@ priv fn Scene.add_waters(mut s: Scene, l: Land) {
         sheet(mut f, FAR_LINES, FAR_LINES, SEA_LEVEL, math.Quat.IDENTITY, math.Vec3.ZERO)
         done(mut s, object, f)
     }
+    for p in l.pools() {
+        let f = Faces { coating: s.water_material(0.12) }
+        sheet(mut f, [-p[2], p[2]], [-p[3], p[3]], p[5], math.Quat.from_rotation_y(-p[4]), math.Vec3.new(p[0], 0.0, p[1]))
+        done(mut s, object, f)
+    }
     for n in 0..l.forms.len() {
         let x = l.forms[n]
         let y = if x.ys.len() > 0 { x.ys[0] } else { 0.0 }
@@ -418,6 +423,10 @@ pub fn Land.maps(l: Land, side: u64) -> LandMaps {
         }
         out.first.push(word(w, 0))
         out.last.push(word(w, 4))
+        if l.pool(x, z) is .Some((level, edge)) {
+            for v in [level, std.f32.clamp(edge - 1.0, -60.0, 60.0), 0.12, g.y] { out.water.push(v) }
+            continue
+        }
         for v in [if g.shore < SHORE * 1.5 { g.water } else { NO_WATER * 0.01 }, std.f32.clamp(g.shore, -60.0, 60.0), g.flows, g.y] { out.water.push(v) }
     } }
     out

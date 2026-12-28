@@ -1,0 +1,114 @@
+/// Linux with a sound server. All common desktops have one that speaks the protocol of PulseAudio: PipeWire does too. The
+/// device `default` of ALSA leads to PipeWire only where its plugin is installed, and is otherwise the sound card, which
+/// PipeWire holds. So `Linux` asks the server first. The server changes rates, and it moves what plays to another output by
+/// itself, as when headphones are plugged in.
+namespace ichor.speaker
+
+/// What a stream is at: the functions of libpulse by address, and its objects.
+@repr(C) @derive(Copy) struct Pulse {
+    iterate: u64, context_state: u64, error: u64, told: u64
+    new_stream: u64, play: u64, stream_state: u64, sizes: u64, writable: u64, write: u64
+    disconnect_stream: u64, drop_stream: u64, disconnect: u64, drop_context: u64, free: u64
+    loop_: u64 = 0, context: u64 = 0, stream: u64 = 0
+}
+
+/// `pa_sample_spec` and `pa_buffer_attr`. Sizes are in bytes, and all bits set leave one to the server.
+@repr(C) @derive(Copy) priv struct Spec { format: u32 = 5, rate: u32, channels: u8 = 2 }
+@repr(C) @derive(Copy) priv struct Sizes { most: u32 = 0xffff_ffff, target: u32, before: u32, piece: u32, record: u32 = 0xffff_ffff }
+
+/// Bytes of a sample for both ears.
+priv const FRAME: u32 = 8
+/// Samples of one ear that the server holds, which is more than what the engine keeps ready, and those that it takes at once.
+priv const HOLDS: u32 = 6144
+priv const TAKES: u32 = 512
+/// `PA_STREAM_EARLY_REQUESTS`. The device then works in pieces of `TAKES` as well. Otherwise the server derives longer ones
+/// from `HOLDS`, and all is heard later.
+priv const IN_PIECES: u64 = 0x4000
+
+/// `PA_CONTEXT_READY` and `PA_STREAM_READY`. What is above has failed or ended.
+priv const CONTEXT_READY: i32 = 4
+priv const STREAM_READY: i32 = 2
+
+fn open_pulse(library: u64) -> ichor.sound.Line needs { Lib, Memory, Call, std.Unsafe } fails { ichor.sound.SoundError } {
+    let p = Pulse {
+        iterate: need(library, c"pa_mainloop_iterate")?
+        context_state: need(library, c"pa_context_get_state")?
+        error: need(library, c"pa_context_errno")?
+        told: need(library, c"pa_strerror")?
+        new_stream: need(library, c"pa_stream_new")?
+        play: need(library, c"pa_stream_connect_playback")?
+        stream_state: need(library, c"pa_stream_get_state")?
+        sizes: need(library, c"pa_stream_get_buffer_attr")?
+        writable: need(library, c"pa_stream_writable_size")?
+        write: need(library, c"pa_stream_write")?
+        disconnect_stream: need(library, c"pa_stream_disconnect")?
+        drop_stream: need(library, c"pa_stream_unref")?
+        disconnect: need(library, c"pa_context_disconnect")?
+        drop_context: need(library, c"pa_context_unref")?
+        free: need(library, c"pa_mainloop_free")?
+    }
+    let (new_loop, api, new_context, connect) = (need(library, c"pa_mainloop_new")?, need(library, c"pa_mainloop_get_api")?, need(library, c"pa_context_new")?, need(library, c"pa_context_connect")?)
+    p.loop_ = Call.a0(new_loop)
+    // Without a name it gets that of the program.
+    p.context = Call.a2(new_context, Call.a1(api, p.loop_), 0)
+    let _ = Call.c4(connect, p.context, 0, 0, 0)
+    // Whether a server is there turns out at once.
+    p.catch_up()
+    if Call.c1(p.context_state, p.context) > CONTEXT_READY {
+        let what = p.reason()
+        p.close()
+        fail ichor.sound.SoundError { what }
+    }
+    ichor.sound.Line { at: record(p), rate: ichor.sound.RATE.to_u32(), way: PULSE }
+}
+
+/// Goes through what the server has said, without waiting for more.
+priv fn Pulse.catch_up(p: Pulse) needs { Call } { while Call.c3(p.iterate, p.loop_, 0, 0) > 0 {} }
+
+priv fn Pulse.reason(p: Pulse) -> str needs { Call } { "the sound server says: ${Call.text(p.told, Call.c1(p.error, p.context)).to_str() ?? "?"}" }
+
+/// `at` is where `p` is kept.
+fn Pulse.held(mut p: Pulse, at: u64) -> ichor.sound.Held needs { Memory, Call, std.Unsafe } {
+    p.catch_up()
+    let state = Call.c1(p.context_state, p.context)
+    if state > CONTEXT_READY { return .Gone { why: p.reason() } }
+    if state < CONTEXT_READY { return .Opens }
+    if p.stream == 0 {
+        let spec = record(Spec { rate: ichor.sound.RATE.to_u32() })
+        // It begins with the first sample, and again after it ran dry.
+        let sizes = record(Sizes { target: HOLDS * FRAME, before: FRAME, piece: TAKES * FRAME })
+        p.stream = Call.new_stream(p.new_stream, p.context, c"sound", spec, 0)
+        if p.stream != 0 { let _ = Call.c6(p.play, p.stream, 0, sizes, IN_PIECES, 0, 0) }
+        Memory.free(spec)
+        Memory.free(sizes)
+        store(at, p)
+        if p.stream == 0 { return .Gone { why: p.reason() } }
+        p.catch_up()
+    }
+    let stream = Call.c1(p.stream_state, p.stream)
+    if stream > STREAM_READY { return .Gone { why: p.reason() } }
+    if stream < STREAM_READY { return .Opens }
+    let holds: u64 = load<Sizes>(Call.a1(p.sizes, p.stream)).target.to_u64()
+    let held = (holds - std.num.min(Call.a1(p.writable, p.stream), holds)) / FRAME.to_u64()
+    // The device still plays the piece that it took last.
+    .Waits { samples: if held == 0 { 0 } else { held + TAKES.to_u64() } }
+}
+
+fn Pulse.put(p: Pulse, samples: [f32]) -> u64 needs { Call } {
+    if p.stream == 0 || Call.c1(p.stream_state, p.stream) != STREAM_READY { return 0 }
+    let n = std.num.min(samples.len() / 2, Call.a1(p.writable, p.stream) / FRAME.to_u64())
+    if n == 0 || Call.give(p.write, p.stream, samples[0..n * 2], n * FRAME.to_u64(), 0, 0, 0) < 0 { return 0 }
+    // The samples leave now.
+    p.catch_up()
+    n
+}
+
+fn Pulse.close(p: Pulse) needs { Call } {
+    if p.stream != 0 {
+        let _ = Call.c1(p.disconnect_stream, p.stream)
+        Call.v1(p.drop_stream, p.stream)
+    }
+    Call.v1(p.disconnect, p.context)
+    Call.v1(p.drop_context, p.context)
+    Call.v1(p.free, p.loop_)
+}

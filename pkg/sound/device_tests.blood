@@ -1,0 +1,231 @@
+/// `Desktop` on a device that a test moves by hand, and the converter.
+namespace ichor.sound
+
+/// What a test does to the device: whether there is one, whether it answers, how many samples fit, its rate. And what happened:
+/// how many samples wait, how often it was opened and closed, the way that was asked for, and all that it got.
+struct Bench { there: bool = true, ready: bool = true, room: u64 = 6000, rate: u32 = 48000, waits: u64 = 0, gone: bool = false, opened: u64 = 0, closed: u64 = 0, way: u32 = 0, got: Vec<f32> = [] }
+
+service Hands { fn change(f: fn(mut Bench)) }
+
+layer Pretended: Device, Hands {
+    let state: std.sync.Shared<std.sync.Mutex<Bench>> = std.sync.Shared.new_mutex<Bench>(Bench {})
+    fn change(f: fn(mut Bench)) { std.sync.Shared.with_mutex(state, { mut b => f(mut b) }) }
+    fn open_line(way: u32) -> Line fails { SoundError } {
+        let rate: Option<u32> = std.sync.Shared.with_mutex(state, { mut b =>
+            b.way = way
+            if !b.there { return .None }
+            b.opened += 1
+            b.gone = false
+            b.waits = 0
+            .Some(b.rate)
+        })
+        match rate {
+            .Some(r) => Line { at: 0, rate: r, way: 2 }
+            .None => fail SoundError { what: "nothing is plugged in" }
+        }
+    }
+    fn held(l: Line) -> Held {
+        std.sync.Shared.with_mutex(state, { mut b => if b.gone { .Gone { why: "unplugged" } } else if !b.ready { .Opens } else { .Waits { samples: b.waits } } })
+    }
+    fn put(l: Line, samples: [f32]) -> u64 {
+        std.sync.Shared.with_mutex(state, { mut b =>
+            let n = if b.gone || !b.ready { 0 } else { std.num.min(b.room - b.waits, samples.len() / 2) }
+            b.waits += n
+            for x in samples[0..n * 2] { b.got.push(x) }
+            n
+        })
+    }
+    fn close_line(l: Line) { std.sync.Shared.with_mutex(state, { mut b => b.closed += 1 }) }
+}
+
+priv const SECOND: u64 = 1_000_000_000
+
+priv fn piece(n: u64, v: f32) -> Vec<f32> { std.Vec.filled(n * 2, v) }
+
+test "a computer without a device goes on, and a device that comes later plays" {
+    provide { Pretended, Desktop } {
+        Hands.change({ mut b => b.there = false })
+        let o = Speaker.open_speaker(1.0)?
+        assert o.waiting_at(0) == .None
+        assert o.wrong == "nothing is plugged in"
+        o.take(piece(100, 0.5))
+        Hands.change({ mut b => b.there = true })
+        // It tries once in a second.
+        assert o.waiting_at(SECOND / 2) == .None
+        assert o.waiting_at(SECOND) == .Some(0)
+        assert o.wrong == ""
+        o.take(piece(100, 0.5))
+        assert o.waiting_at(SECOND) == .Some(100)
+        Hands.change({ mut b =>
+            assert b.opened == 1
+            assert b.got.len() == 200
+        })
+    }
+}
+
+test "a device that is still opening is no trouble, and one that does not answer is" {
+    provide { Pretended, Desktop } {
+        Hands.change({ mut b => b.ready = false })
+        let o = Speaker.open_speaker(1.0)?
+        assert o.waiting_at(0) == .None
+        assert o.wrong == ""
+        assert o.waiting_at(SECOND * 2) == .None
+        assert o.wrong == "the sound device does not answer"
+        Hands.change({ mut b => b.ready = true })
+        assert o.waiting_at(SECOND * 3) == .Some(0)
+        Hands.change({ mut b => assert b.opened == b.closed + 1 })
+    }
+}
+
+test "a device that goes away is opened again at once, the way that played before" {
+    provide { Pretended, Desktop } {
+        let o = Speaker.open_speaker(1.0)?
+        assert o.waiting_at(0) == .Some(0)
+        o.take(piece(3000, 0.5))
+        assert o.waiting_at(SECOND) == .Some(3000)
+        Hands.change({ mut b =>
+            assert b.way == 0
+            b.gone = true
+        })
+        assert o.waiting_at(SECOND * 2) == .Some(0)
+        Hands.change({ mut b =>
+            assert b.way == 2
+            assert b.opened == 2
+            assert b.closed == 1
+            b.gone = true
+            b.there = false
+        })
+        assert o.waiting_at(SECOND * 4) == .None
+        assert o.wrong == "nothing is plugged in"
+        Hands.change({ mut b => b.there = true })
+        assert o.waiting_at(SECOND * 5) == .Some(0)
+    }
+}
+
+test "after the buffer ran dry the next samples play" {
+    provide { Pretended, Desktop } {
+        let o = Speaker.open_speaker(1.0)?
+        assert o.waiting_at(0) == .Some(0)
+        o.take(piece(1000, 0.25))
+        Hands.change({ mut b => b.waits = 0 })
+        assert o.waiting_at(SECOND / 10) == .Some(0)
+        o.take(piece(500, 0.5))
+        assert o.waiting_at(SECOND / 10) == .Some(500)
+        Hands.change({ mut b =>
+            assert b.got.len() == 3000
+            assert b.got[2999] == 0.5
+            assert b.opened == 1
+        })
+    }
+}
+
+test "a device that plays nothing for a second counts as none until it goes on" {
+    provide { Pretended, Desktop } {
+        let o = Speaker.open_speaker(1.0)?
+        assert o.waiting_at(0) == .Some(0)
+        o.take(piece(3000, 0.5))
+        assert o.waiting_at(SECOND / 10) == .Some(3000)
+        assert o.waiting_at(SECOND) == .Some(3000)
+        assert o.waiting_at(SECOND * 2) == .None
+        assert o.wrong == "the sound device stands still"
+        Hands.change({ mut b => b.waits = 2000 })
+        assert o.waiting_at(SECOND * 9) == .Some(2000)
+        Hands.change({ mut b => assert b.closed == 0 })
+    }
+}
+
+test "samples that do not fit wait for their turn, in order, and the volume counts" {
+    provide { Pretended, Desktop } {
+        Hands.change({ mut b => b.room = 256 })
+        let o = Speaker.open_speaker(0.5)?
+        assert o.waiting_at(0) == .Some(0)
+        let all: Vec<f32> = [i.to_f32() for i in 0..2000u64]
+        o.take(all)
+        assert o.waiting_at(1) == .Some(1000)
+        for k in 0..4u64 {
+            Hands.change({ mut b => b.waits = 0 })
+            let _ = o.waiting_at(k)
+        }
+        Hands.change({ mut b =>
+            assert b.got.len() == 2000
+            for i in 0..2000u64 { assert b.got[i] == i.to_f32() * 0.5 }
+        })
+    }
+}
+
+test "a device with another rate tells its samples as those of 48 kHz" {
+    provide { Pretended, Desktop } {
+        Hands.change({ mut b => b.rate = 96000 })
+        let o = Speaker.open_speaker(1.0)?
+        assert o.waiting_at(0) == .Some(0)
+        o.take(piece(1000, 0.5))
+        let waits = o.waiting_at(1) ?? 0
+        // The converter keeps the last few until it knows what follows.
+        assert waits > 960 && waits <= 1000
+        Hands.change({ mut b => assert (b.got[1500] - 0.5).abs() < 0.001 })
+    }
+}
+
+/// A tone of `hz` at 48 kHz, converted to `rate` in uneven pieces.
+priv fn converted(hz: f64, rate: u32, seconds: f64) -> Vec<f32> {
+    let n = (seconds * 48000.0).to_u64()
+    let tone: Vec<f32> = []
+    for i in 0..n {
+        let x = std.f64.sin(std.f64.TAU * hz * i.to_f64() / 48000.0).to_f32() * 0.5
+        tone.push(x)
+        tone.push(-x)
+    }
+    let c = Converter.new(rate)
+    let out: Vec<f32> = []
+    let at: u64 = 0
+    let size: u64 = 1
+    while at < n {
+        let to = std.num.min(at + size, n)
+        c.convert(tone[at * 2..to * 2], mut out)
+        at = to
+        size = size * 7 % 1013 + 1
+    }
+    out
+}
+
+/// The best fit of a tone of `hz` to the left ear: its strength, and that of what is left.
+priv fn fit(samples: [f32], hz: f64, rate: u32) -> (f64, f64) {
+    let from_ = samples.len() / 8
+    let count = samples.len() / 2 - from_ * 2
+    let (a, b): (f64, f64) = (0.0, 0.0)
+    for i in 0..count {
+        let w = std.f64.TAU * hz * i.to_f64() / rate.to_f64()
+        a += samples[(from_ + i) * 2].to_f64() * std.f64.sin(w)
+        b += samples[(from_ + i) * 2].to_f64() * std.f64.cos(w)
+    }
+    a *= 2.0 / count.to_f64()
+    b *= 2.0 / count.to_f64()
+    let left: f64 = 0.0
+    for i in 0..count {
+        let w = std.f64.TAU * hz * i.to_f64() / rate.to_f64()
+        let e = samples[(from_ + i) * 2].to_f64() - a * std.f64.sin(w) - b * std.f64.cos(w)
+        left += e * e
+    }
+    (std.f64.sqrt(a * a + b * b), std.f64.sqrt(left * 2.0 / count.to_f64()))
+}
+
+test "the converter keeps tones as they are and adds nothing that can be heard" {
+    for rate in [44100u32, 96000, 88200, 192000, 32000] {
+        for hz in [100.0f64, 1000.0, 12000.0] {
+            let out = converted(hz, rate, 0.5)
+            assert (out.len().to_i64() / 2 - (rate / 2).to_i64()).abs() < 200
+            let (loud, rest) = fit(out, hz, rate)
+            // Within 0.1 dB, and 80 dB above all else.
+            assert (loud - 0.5).abs() < 0.006
+            assert rest < 0.00005
+            assert out[101] == -out[100]
+        }
+    }
+}
+
+test "the converter leaves out tones that the new rate cannot hold" {
+    let out = converted(21000.0, 32000, 0.25)
+    let most: f32 = 0.0
+    for x in out[4000..12000] { most = std.f32.max(most, x.abs()) }
+    assert most < 0.0001
+}

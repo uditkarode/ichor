@@ -1,0 +1,115 @@
+namespace ichor.motion
+
+/// A long street of a material with this name, with a curb across it 40 m to the north when `curb` is more than 0, and a car on it.
+priv fn track(name: str, curb: f32) -> Motion fails { MotionError } {
+    let s = ichor.scene.Scene.new()
+    let m = s.add_material(name, ichor.scene.Material {})
+    let ground = s.add_object("street", false)
+    let floor = s.add_box(math.Vec3.new(400.0, 0.5, 400.0), m)
+    s.instances.push(ichor.scene.Instance { mesh: floor, object: ground, to_world: math.Transform.from_translation(math.Vec3.new(0.0, -0.5, 0.0)) })
+    if curb > 0.0 {
+        let step = s.add_box(math.Vec3.new(20.0, curb * 0.5, 2.0), m)
+        s.instances.push(ichor.scene.Instance { mesh: step, object: ground, to_world: math.Transform.from_translation(math.Vec3.new(0.0, curb * 0.5, -40.0)) })
+    }
+    let w = Motion.new(s, [], [0], [])?
+    let _ = w.add_thing(Thing { name: "car", forms: [Form { size: math.Vec3.new(1.8, 1.1, 4.1), middle: math.Vec3.new(0.0, 0.8, 0.0) }], mode: .Loose, weight: .Some(1200.0), at: math.Vec3.ZERO })?
+    let wheels = [Wheel { at: math.Vec3.new(x.0, 0.3, x.1), radius: 0.3, steers: x.1 < 0.0 } for x in [(-0.75f32, -1.25f32), (0.75f32, -1.25f32), (-0.75f32, 1.25f32), (0.75f32, 1.25f32)]]
+    w.add_rig(Rig { thing: 0, wheels: move wheels })
+    w
+}
+
+priv fn drive_on(mut m: Motion, seconds: f32, gas: f32, steer: f32, hand: f32) fails { MotionError } {
+    m.drive(0, gas, steer, hand)
+    for _ in 0..(seconds * 60.0).to_u64() { m.step(1.0 / 60.0)? }
+}
+
+priv fn upright(m: Motion) -> f32 fails { MotionError } { m.where_is(0)?.turn.mul_vec3(math.Vec3.Y).y }
+
+test "a car stands still as its model has it, sleeps, and gets to 60 km/h in a few seconds" {
+    let m = track("asphalt", 0.0)?
+    drive_on(mut m, 3.0, 0.0, 0.0, 0.0)?
+    let w = m.where_is(0)?
+    assert w.at.length() < 0.02
+    assert m.is_parked(0)?
+    drive_on(mut m, 4.5, 1.0, 0.0, 0.0)?
+    assert m.drives_at(0)?.0 > 16.7 && m.drives_at(0)?.0 < 24.0
+    assert m.where_is(0)?.at.x.abs() < 0.2
+    // The brakes take it to a stop within some 20 meters from 60 km/h.
+    let from_ = m.where_is(0)?.at.z
+    let fast = m.drives_at(0)?.0
+    let t: u64 = 0
+    while m.drives_at(0)?.0 > 0.5 && t < 400 {
+        drive_on(mut m, 0.017, -1.0, 0.0, 0.0)?
+        t += 1
+    }
+    let way = from_ - m.where_is(0)?.at.z
+    assert way > fast * fast / 2.0 / 11.0 && way < fast * fast / 2.0 / 7.0
+}
+
+test "a car goes round a curve at 50 km/h on its wheels, and slides farther out on gravel" {
+    let radii: Vec<f32> = []
+    let slid: Vec<f32> = []
+    for name in ["asphalt", "land gravel"] {
+        let m = track(name, 0.0)?
+        drive_on(mut m, 6.0, 1.0, 0.0, 0.0)?
+        while m.drives_at(0)?.0 > 14.0 { drive_on(mut m, 0.05, -0.5, 0.0, 0.0)? }
+        let least: f32 = 1.0
+        let turned: f32 = 0.0
+        let far: f32 = 0.0
+        let slides: f32 = 0.0
+        for _ in 0..120 {
+            let a = m.where_is(0)?
+            drive_on(mut m, 0.017, 0.4, 1.0, 0.0)?
+            let b = m.where_is(0)?
+            least = std.f32.min(least, upright(m)?)
+            slides = std.f32.max(slides, m.drives_at(0)?.1)
+            turned += a.speed.normalize_or_zero().cross(b.speed.normalize_or_zero()).length()
+            far += a.at.distance(b.at)
+        }
+        assert least > 0.97
+        radii.push(far / turned)
+        slid.push(slides)
+        // It goes where its front is, give or take what a driver would call a slide.
+        let w = m.where_is(0)?
+        assert w.speed.normalize_or_zero().dot(w.turn.mul_vec3(math.Vec3.new(0.0, 0.0, -1.0))) > 0.8
+    }
+    assert radii[0] > 15.0 && radii[0] < 30.0
+    assert radii[1] > radii[0] * 1.5 && slid[1] > slid[0]
+}
+
+test "wheels climb a curb, and a car that lies on its roof gets back on its wheels" {
+    let m = track("asphalt", 0.12)?
+    drive_on(mut m, 4.6, 0.5, 0.0, 0.0)?
+    let high: f32 = 0.0
+    for _ in 0..200 {
+        drive_on(mut m, 0.017, 0.3, 0.0, 0.0)?
+        high = std.f32.max(high, m.where_is(0)?.at.y)
+        assert upright(m)? > 0.9
+    }
+    assert m.where_is(0)?.at.z < -43.0
+    assert high > 0.09
+    m.put(0, math.Vec3.new(0.0, 1.6, 20.0), math.Quat.from_rotation_z(3.1))?
+    drive_on(mut m, 2.0, 0.0, 0.0, 0.0)?
+    assert upright(m)? < 0.0
+    drive_on(mut m, 4.0, 0.5, 0.0, 0.0)?
+    assert upright(m)? > 0.95
+}
+
+test "a hand brake lets a car slide around, and it does the same after a save" {
+    let m = track("asphalt", 0.0)?
+    drive_on(mut m, 4.0, 1.0, 0.0, 0.0)?
+    let saved = m.save()
+    let ends: Vec<Where> = []
+    for _ in 0..2 {
+        m.load(saved)?
+        let slides: f32 = 0.0
+        for _ in 0..60 {
+            drive_on(mut m, 0.017, 0.0, 1.0, 1.0)?
+            slides = std.f32.max(slides, m.drives_at(0)?.1)
+        }
+        assert slides > 3.0
+        ends.push(m.where_is(0)?)
+    }
+    assert ends[0].at == ends[1].at && ends[0].turn == ends[1].turn
+    assert ends[0].turn.mul_vec3(math.Vec3.new(0.0, 0.0, -1.0)).x > 0.6
+}

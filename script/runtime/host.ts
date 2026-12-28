@@ -119,10 +119,13 @@ export const host = {
   /** Walks for a moment towards a speed over the ground, and jumps. `eyes` is how high these are. Returns the feet, the
    * speed, whether they are on the ground, and the thing that they stand against, or -1. `pressed` is the thing
    * that moves and presses them against something, or -1. */
-  walk(speedX: number, speedZ: number, jump: number, eyes: number, seconds: number): { at: V3; speed: V3; grounded: boolean; touches: number; pressed: number } {
-    const n = numbers("walk", "", speedX, speedZ, jump, eyes, seconds)
-    return { at: [n[0]!, n[1]!, n[2]!], speed: [n[3]!, n[4]!, n[5]!], grounded: n[6] !== 0, touches: n[7]!, pressed: n[8]! }
+  walk(speedX: number, speedZ: number, jump: number, eyes: number, seconds: number, dives = false): { at: V3; speed: V3; grounded: boolean; touches: number; pressed: number; swims: boolean; deep: number } {
+    const n = numbers("walk", "", speedX, speedZ, jump, eyes, seconds, dives ? 1 : 0)
+    return { at: [n[0]!, n[1]!, n[2]!], speed: [n[3]!, n[4]!, n[5]!], grounded: n[6] !== 0, touches: n[7]!, pressed: n[8]!, swims: n[9] !== 0, deep: n[10]! }
   },
+  /** Whether there is water in the place, and the height of its surface at a point, or null where there is none. */
+  wet(): boolean { return numbers("wet", "")[0] === 1 },
+  water(x: number, z: number): number | null { return numbers("water", "", x, z)[0] ?? null },
   /** Takes the player along with what they stand on, after that moved. Returns the feet, and the radians clockwise that it turned them. */
   carry(seconds: number): { at: V3; turned: number } { const n = numbers("carry", "", seconds); return { at: [n[0]!, n[1]!, n[2]!], turned: n[3]! } },
 
@@ -166,12 +169,18 @@ export const host = {
   paint(list: number[]): void { ask("paint", "", list) },
   sound(name: string, at: V3, loud: number, speech: boolean): void { ask("sound", name, ...at, loud, speech ? 1 : 0) },
   /** All sounds that go on now. A key is the name of the sound, a colon, and what tells it from others. For each there are its place,
-   * how loud it is, and 1 for speech. */
+   * how loud it is, 1 for speech, and how high it is. */
   loops(keys: string[], list: number[]): void { ask("loops", keys.join(" "), list) },
   /** Changes the music within some seconds. Without a name it ends. */
   music(name: string | null, loud: number, seconds: number): void { ask("music", name ?? "", loud, seconds) },
   /** Whether the mouse is free, for screens with buttons. */
   mouse(free: boolean): void { ask("mouse", "", free ? 1 : 0) },
+  /** What the driver of a thing does: gas and steering from -1 to 1, and the hand brake from 0 to 1. */
+  drive(thing: number, gas: number, side: number, brake: number): void { ask("drive", "", thing, gas, side, brake) },
+  /** Meters a second along the front of something that drives, those that its tires slide, and the gas that it has. */
+  drivesAt(thing: number): { speed: number; slides: number; gas: number } { const n = numbers("drives_at", "", thing); return { speed: n[0]!, slides: n[1]!, gas: n[2]! } },
+  /** Puts the player's body into a thing, or takes it out: the top of the seat, the heading of the thing, the eyes above the seat, and where the camera is behind and above them. */
+  ride(r: { thing: number; at: V3; heading: number; eyes: number; back: number; up: number } | null): void { if (r) ask("ride", "", r.thing, ...r.at, r.heading, r.eyes, r.back, r.up); else ask("ride") },
   /** Copies of a model that a thing shows from now on, in place of those of the same model that it showed before. The bytes are
    * those of `Copies` in script/kernels/ichor.rs. */
   copies(thing: number, model: string, copies: ArrayBuffer): void { ask("copies", `${thing} ${model}`, copies) },
@@ -200,7 +209,7 @@ export const host = {
   },
   moveAs(thing: number, speed: V3, spin: V3): void { ask("move_as", "", thing, ...speed, ...spin) },
   /** The player's body in the middle of a movement. */
-  standAs(at: V3, speed: V3, grounded: boolean): void { ask("stand_as", "", ...at, ...speed, grounded ? 1 : 0) },
+  standAs(at: V3, speed: V3, grounded: boolean, swims = false): void { ask("stand_as", "", ...at, ...speed, grounded ? 1 : 0, swims ? 1 : 0) },
 
   /** Lets the engine draw a frame of a test that plays again, for eyes that look there. Returns whether the test goes on. */
   frame(yaw: number, pitch: number): boolean { return numbers("frame", "", yaw, pitch)[0] !== 0 },
@@ -223,4 +232,4 @@ export const host = {
 }
 
 /** What a character does beside walking. */
-export const DOING = { stand: 0, talk: 1, phone: 2, sit: 3, lie: 4 } as const
+export const DOING = { stand: 0, talk: 1, phone: 2, sit: 3, lie: 4, ride: 5 } as const

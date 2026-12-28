@@ -311,11 +311,11 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
     how: "every: meters between two of them. size: [least, most] beside their usual size. in: the features that they grow in. from and to: two corners. away_from: { yard: 4 }. groups: from 0 to 1.",
     example: 'plants: { grass: { grow: "grass" }, wood: { grow: "pine", in: "hill", every: 8, size: [0.7, 1.2] }, poppies: { grow: "flowers", groups: 0.8, color: "#c02818" } }',
   }
-  if (/^(water|lakes?|rivers?|seas?|ocean|beach|shore|swim)$/.test(w)) return {
+  if (/^(water|lakes?|rivers?|seas?|ocean|beach|shore)$/.test(w)) return {
     ok: true, about: "Features of a land with water: lake, river and sea. Each is an area that someone is in while their feet are in its water, and its spots are on dry ground at the shore. Wind makes waves, and whoever walks in it makes rings.",
     lake: `{ is: "lake", ${FEATURES["lake"]!.needs} }`, river: `{ is: "river", ${FEATURES["river"]!.needs} }`, sea: `{ is: "sea", ${FEATURES["sea"]!.needs} }`,
     island: 'beyond: "sea" puts the whole land into the sea, whose water is at a height of -1.',
-    example: WALKS_IN,
+    example: WALKS_IN, more: "ichor help swim",
   }
   if (/^(outside|outside_loud|ambien(t|ce)|background( sounds?)?|weather|rain|wind|birds?|crickets?|traffic|noise|quiet|silence)$/.test(w)) return {
     ok: true, about: "What one hears of the outside comes from the place itself and from its look: nothing has to be started, and it changes softly when a rule changes the look.",
@@ -463,7 +463,7 @@ export default kind({ model: { box: [0.5, 0.04, 0.35], color: "#9aa0a6" }, body:
     most: "The bodies and pictures of what files spawn are made when the place is loaded: 64 for each kind of thing and 8 for each kind of character, or `most` in the kind. A new one takes the place of the oldest that flies or has `seconds`.",
     bots: 'bot.press("click", 0.1, { at: "drone_1" }) aims and shoots in a test.', game: "games/paint_yard is a whole game of this",
   }
-  if (/^(stances?|crawl|climb|swim|ride|drive|clips?|gestures?|fight|shoot)$/.test(w)) return {
+  if (/^(stances?|crawl|ride|clips?|gestures?|fight|shoot)$/.test(w)) return {
     ok: true, about: "stance is how someone carries their whole body until stance(null), and act is what they do once. Both only show: what a shot or a punch does is up to your rules.",
     stances: Object.fromEntries(Object.entries(STANCES).map(([n, s]) => [n, s.about + (s.most ? `. Up to ${s.most} m/s` : "")])),
     gestures: Object.fromEntries(Object.entries(GESTURES).filter(([n]) => n !== "pull_up").map(([n, s]) => [n, `${s} s`])),

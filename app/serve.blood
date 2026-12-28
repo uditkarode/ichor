@@ -173,6 +173,8 @@ pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool
     let grabbed = false
     let focused = false
     let samples: Vec<f32> = []
+    // Whether the speaker has a reason for not playing.
+    let silent = false
     while !s.quit {
         if s.plays.len() > 0 {
             s.follow_files()?
@@ -219,10 +221,14 @@ pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool
         }
         for o in mut speakers {
             let .Some(ready) = ichor.sound.Speaker.waiting(mut o) else {
-                if s.hearing.on { std.sys.Stdio.eprintln("no sound for now: ${o.wrong}") }
+                // It says so once, and again only after there was sound in between.
+                if o.wrong != "" && !silent { std.sys.Stdio.eprintln("no sound for now: ${o.wrong}") }
+                silent = o.wrong != ""
                 s.hearing.on = false
                 continue
             }
+            if silent { std.sys.Stdio.eprintln("the sound is back") }
+            silent = false
             s.hearing.begin()
             if ready >= AHEAD { continue }
             if ready == 0 { s.hearing.gaps += 1 }
