@@ -44,6 +44,8 @@ pub struct Play {
     priv sheet: ichor.game.Sheet = ichor.game.Sheet {}
     priv sights: Vec<ichor.game.Sight> = []
     priv rests: bool = false
+    /// Whether the screens are hidden, for a camera beside someone.
+    priv bare: bool = false
     /// What there is to tell, one line of JSON each, until someone prints it.
     pub tells: Vec<str> = []
     /// Mistakes of rules that were told already.
@@ -583,6 +585,13 @@ fn Session.paint_screens(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.g
         s.plays[0].sheet = ichor.game.Sheet.of(list)
         is_new = true
     }
+    // A camera beside someone shows them and not what the player reads.
+    if s.eyes_on is .Some(_) {
+        if !s.plays[0].bare { try { s.r.set_interface([], [])? } catch { ichor.interface.BadList { .. } => {}, _ => ? } }
+        s.plays[0].bare = true
+        return
+    }
+    if std.mem.replace(mut s.plays[0].bare, false) { is_new = true }
     if !is_new && !s.plays[0].sheet.has_marks() { return }
     let (width, height) = (s.r.settings.width.to_f32(), s.r.settings.height.to_f32())
     let now: Vec<ichor.game.Sight> = []
