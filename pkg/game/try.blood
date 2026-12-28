@@ -49,10 +49,9 @@ pub fn Game.set(mut g: Game, place: str, library: str) -> Set needs { ichor.scri
     st.pictures = std.json.encode(try { pictures_of(g.folders)? } catch { std.sys.IoError { path, kind } => fail Broken { why: "$path: $kind" } })
     let text = g.ask_filling(mut st, mut m, place)?
     let f = filling_in(text)?
-    let models = try { add_models(mut s, g.folders, text)? } catch { std.sys.IoError { path, kind } => fail Broken { why: "$path: $kind" }, _ => ? }
-    st.shapes = shapes_of(s, models)
+    let movers = try { st.furnish(mut s, g.folders, f, text)? } catch { std.sys.IoError { path, kind } => fail Broken { why: "$path: $kind" }, _ => ? }
     m.host(f.people.len(), ichor.sound.Stuff.Cloth.index())?
-    st.fill(mut m, f, [])?
+    st.fill(mut m, f, movers)?
     Set { stage: st, motion: m }
 }
 

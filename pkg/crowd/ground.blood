@@ -353,14 +353,17 @@ priv fn in_doorways(s: ichor.scene.Scene, v: Voxels) -> Vec<bool> {
     out
 }
 
-/// Marks the cells where a body of 0.3 meters fits and that belong together with the ones at the start.
+/// Marks the cells where a body of 0.3 meters fits and that belong together with the ones at the start. Beside something higher
+/// than a step it does not fit, so nobody goes up the side of a car whose front begins low.
 priv fn connected(floor: [u16], doorway: [bool], least: u64) -> Vec<bool> {
     let fits: Vec<bool> = std.Vec.filled(floor.len(), false)
     let last = SIDE.to_i32() - 1
+    // Two stairs that run across the grid can be between a cell and the one at its corner.
+    let near: fn(u16, u16, u64) -> bool = { a, b, k => b != NO_FLOOR && (a.to_i32() - b.to_i32()).abs() <= STEP + (if k < 4 { 0 } else { 3 }) }
     for z in 1..last {
         for x in 1..last {
             let ok = floor[index(x, z)] != NO_FLOOR
-            for k in 0..8 { ok = ok && floor[index(x + AROUND[k].0, z + AROUND[k].1)] != NO_FLOOR }
+            for k in 0..8 { ok = ok && near(floor[index(x, z)], floor[index(x + AROUND[k].0, z + AROUND[k].1)], k) }
             fits[index(x, z)] = ok || doorway[index(x, z)] && floor[index(x, z)] != NO_FLOOR
         }
     }

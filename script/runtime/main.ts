@@ -70,10 +70,14 @@ function wrong(files: Files): Refusal[] {
 }
 
 /** What `try` found so far. */
-interface Found { test?: string; step?: string; second?: number; ending?: string }
+interface Found { test?: string; step?: string; second?: number; happened?: string[] }
 const found: { failed: (Told & Found)[]; passed: string[]; proven: Set<string>; log: Record<string, string[]>; began: number } = { failed: [], passed: [], proven: new Set(), log: {}, began: 0 }
 /** Mistakes in one answer. The rest is counted. */
 const MOST_FAILED = 12
+/** How many lines of what happened are told of a test that failed, and of the live game. */
+const HAPPENED = 14
+/** When the live game was last asked about. */
+let asked_at = -1
 
 const calls: Record<string, (text: string) => unknown> = {
   /** Reads what the files export. Returns the names as types, and what is wrong. */
@@ -203,13 +207,16 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** What goes on in the live game, for `ichor do game`. */
   engine_now() {
-    const { s, map } = running()
+    const { s, map, story } = running()
+    const happened = story.told(HAPPENED, asked_at > s.time ? -1 : asked_at)
+    asked_at = s.time
     const at = (p: number[]): number[] => p.map(x => Math.round(x * 100) / 100)
     return {
       place: s.place, time: tenth(s.time), stage: s.stage, ...(s.ending ? { ending: s.ending } : {}), state: s.shared,
       player: { at: at(s.player.at), area: map.areaOf(s.player.at), items: s.player.items, target: s.player.target, lit: tenth(s.player.lit) },
       characters: Object.fromEntries(s.people.map(p => [p.name, { at: at(p.at), area: map.areaOf(p.at), task: p.task.name, notice: tenth(p.notice), sees: Object.keys(p.sees), ...p.state }])),
       things: Object.fromEntries(s.things.filter(t => Object.keys(t.state).length || t.holder).map(t => [t.name, { ...t.state, ...(t.holder ? { holder: t.holder } : {}) }])),
+      ...(happened.length ? { happened } : {}),
     }
   },
 
@@ -221,7 +228,7 @@ const calls: Record<string, (text: string) => unknown> = {
     if (w.s.stage === "won") found.proven.add(w.s.place)
     for (const p of bot.ugly) if (!found.failed.some(f => f.why === p.why)) found.failed.push({ test: name, ...p })
     if (error === null) found.passed.push(name)
-    else found.failed.push({ test: name, step: bot.step, second: tenth(w.s.time), ...told(error), ...(w.s.stage !== "play" ? { ending: `${w.s.stage}: ${w.s.ending}` } : {}) })
+    else found.failed.push({ test: name, step: bot.step, second: tenth(w.s.time), ...told(error), happened: w.story.told(HAPPENED) })
     return undefined
   },
 
@@ -252,7 +259,7 @@ const calls: Record<string, (text: string) => unknown> = {
     try {
       const result = f({ bot, world: w.face, player: w.playerFace, level: asked(laid!) })
       return { ok: true, result: plain(result), ...(w.logs.length ? { log: w.logs.slice(-40) } : {}), ...(w.problems.length ? { problems: takeProblems(w) } : {}) }
-    } catch (e) { return { ok: false, failed: [{ step: bot.step, ...told(e) }], ...(w.logs.length ? { log: w.logs.slice(-40) } : {}) } }
+    } catch (e) { return { ok: false, failed: [{ step: bot.step, second: tenth(w.s.time), ...told(e), happened: w.story.told(HAPPENED) }], ...(w.logs.length ? { log: w.logs.slice(-40) } : {}) } }
   },
 
   /** Puts the lines of the compiler into the form that all answers have. */
@@ -412,6 +419,8 @@ function explain(text: string): Told[] {
     const file = m[1]!.replace(/^.*?((?:kinds|places|ui|assets|tests)\/[^/]+|game\.ts|[^/]+)$/, "$1")
     const why = m[5]!.replace(/State<NoInfer<(.*?)>>/g, "$1").replace(/import\("ichor"\)\./g, "").replace(/\(\(index: number\) => string \| undefined\) \| /g, "")
     const t: Told = { why, at: `${file}:${m[2]}` }
+    // Code for `ichor run` may return something in some cases only.
+    if (m[4] === "7030" && file === "run.ts") continue
     // What follows from a mistake that is already told.
     if (/on type 'never'/.test(why) && out[out.length - 1]?.at === t.at) continue
     const word = /^(?:Type|Argument of type) '"([^"]*)"' is not assignable to (?:type|parameter of type) '(.*?)'/.exec(why)

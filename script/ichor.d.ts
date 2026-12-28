@@ -94,14 +94,15 @@ declare module "ichor" {
    * @example
    * export default kind({
    *   model: "oak_door",
-   *   state: { locked: true, open: false },
-   *   hint: ({ self }) => self.locked ? "Unlock" : self.open ? "Close" : "Open",
-   *   pose: ({ self }) => ({ turn: self.open ? 95 : 0, seconds: 0.7 }),
+   *   state: { locked: true, turn: 0 },
+   *   hint: ({ self }) => self.locked ? "Unlock" : self.turn ? "Close" : "Open",
+   *   pose: ({ self }) => ({ turn: self.turn, seconds: 0.7 }),
    *   on: {
    *     use({ self, by }) {
    *       if (self.locked && !by.has("office_key")) return by.hint("Locked.")
    *       self.locked = false
-   *       self.open = !self.open
+   *       // It opens away from whoever stands there.
+   *       self.turn = self.turn ? 0 : Math.abs(self.bearing(by)) < 90 ? -95 : 95
    *     },
    *   },
    * })
@@ -177,6 +178,8 @@ declare module "ichor" {
     readonly shown: boolean
     /** Meters to something. */
     distance(to: Body | Spot | Vec3): number
+    /** Degrees from its front to something, clockwise from above, from -180 to 180: 0 is right in front of it, 90 to its right and 180 behind it. */
+    bearing(of: Body | Spot | Vec3): number
     /** Calls one of `events` after some seconds. */
     after(seconds: number, event: string): void
     /** Calls one of `events` now. */
@@ -579,6 +582,8 @@ declare module "ichor" {
     click(button: string): void
     sneak(on: boolean): void
     wait(seconds: number): void
+    /** What happened so far, a line each with its second: who saw or heard whom, what rules changed, where the player went. A test that fails tells the last ones. */
+    happened(): readonly string[]
     /** Waits until something is true. The test fails when it takes longer than `within`, 30 seconds by default. */
     waitUntil(fact: (e: Event) => boolean, why: string, within?: number): void
   }

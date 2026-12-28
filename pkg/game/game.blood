@@ -70,7 +70,7 @@ pub fn Game.open(folders: Folders, library: str, code: Option<str>) -> Game need
         let names: Vec<str> = [n.clone() for n in HANDED if has_word(c, n)]
         std.sys.Fs.make_dir_all(folders.out(""))?
         // On one line with the start of the code, so that its lines keep their numbers.
-        std.sys.Fs.write(std.path.join(folders.game, CODE), std.bytes.of_str("import type { Trial } from \"ichor\"; export default ({ ${std.text.join(names, ", ")} }: Trial): unknown => { $c\n}\n"))?
+        std.sys.Fs.write(std.path.join(folders.game, CODE), std.bytes.of_str("import type { Trial } from \"ichor\"; export default ({ ${std.text.join(names, ", ")} }: Trial) => { $c\n}\n"))?
     }
     let s = engine_scripts(folders)?
     let (files, mistakes) = emit(folders, code is .Some(_))?

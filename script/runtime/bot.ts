@@ -41,7 +41,12 @@ export class Bot {
   private pitch = 0
   private low = false
   /** What the bot does now, for the answer when it goes wrong. */
-  step = "start"
+  private doing = "start"
+  get step(): string { return this.doing }
+  set step(text: string) {
+    if (text !== this.doing) this.w.story.add(this.w.s.time, `bot: ${text}`)
+    this.doing = text
+  }
   /** All that it did, one entry for each tick, to play it again with a picture. */
   readonly inputs: Input[] = []
   private readonly screens: Screens
@@ -92,7 +97,7 @@ export class Bot {
   goTo(where: string | V3, how: { run?: boolean; sneak?: boolean; near?: number } = {}): void {
     const name = inWords(where)
     this.step = `go to ${name}`
-    const to = typeof where === "string" ? this.w.map.before(where) ?? this.point(where) : where
+    const to = typeof where === "string" ? this.w.map.before(where, this.w.s.player.at) ?? this.point(where) : where
     this.goNear(to, how.near ?? 0.3, name, how)
   }
   private goNear(to: V3, near: number, name: string, how: { run?: boolean; sneak?: boolean }): void {
@@ -109,6 +114,8 @@ export class Bot {
         held = 0
         planned = w.s.time
         way = host.way(p.at, to)
+        // A door may still be on its way.
+        for (let k = 0; !way && k < 180 && w.turns(); k++) { this.tick(); way = host.way(p.at, to) }
         if (!way) throw this.noWay(to, name)
       }
       while (way.length > 1 && flat(p.at, way[0]!) < 0.25) way.shift()
@@ -169,7 +176,7 @@ export class Bot {
     if (t && (t.gone || !t.shown)) throw new Failed(`${name} is not there`)
     const reach = w.hands.reach
     for (let i = 0; i < 6; i++) {
-      if (flat(w.s.player.at, x.at) > reach * 0.75) this.goNear(t ? w.map.before(name) ?? x.at : x.at, t ? 0.25 : 1.2, name, {})
+      if (flat(w.s.player.at, x.at) > reach * 0.75) this.goNear(t ? w.map.before(name, w.s.player.at) ?? x.at : x.at, t ? 0.25 : 1.2, name, {})
       if (this.over()) return
       this.step = `use ${name}`
       this.lookAt(name)
@@ -223,6 +230,7 @@ export class Bot {
     this.judge()
     try { this.tick({ button }) } catch (e) { throw e instanceof Refusal ? new Failed(e.why, { ...(e.more.valid ? { valid: [...e.more.valid] } : {}) }) : e }
   }
+  happened(): string[] { return this.w.story.told(400) }
   sneak(on: boolean): void { this.low = on }
   wait(seconds: number): void { this.step = `wait ${seconds} seconds`; for (let left = seconds; left > 0; left -= TICK) this.tick() }
   waitUntil(fact: (e: { world: unknown; player: unknown }) => boolean, why: string, within = 30): void {
