@@ -23,6 +23,8 @@ pub struct News {
     /// What they and the player do with their hands or their whole body now.
     pub acts: Vec<Move> = []
     pub sounds: Vec<(str, math.Vec3, f32)> = []
+    /// The music from now on, how loud it is, and the seconds of the change. An empty name ends it.
+    pub music: Option<(str, f32, f32)> = .None
     /// The looks that were asked for, as JSON. Each one changes some fields, so all of them count.
     pub looks: Vec<str> = []
     pub paint: Option<Vec<f64>> = .None
@@ -393,6 +395,10 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         }
         "sound" => {
             st.news.sounds.push((text.clone(), vec(n, 0), n[3].to_f32()))
+            mark([])
+        }
+        "music" => {
+            st.news.music = .Some((text.clone(), n[0].to_f32(), n[1].to_f32()))
             mark([])
         }
         "mouse" => {

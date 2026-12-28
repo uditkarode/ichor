@@ -115,6 +115,8 @@ export const host = {
   /** A picture over the picture: see ui.ts. */
   paint(list: number[]): void { ask("paint", "", list) },
   sound(name: string, at: V3, loud: number): void { ask("sound", name, ...at, loud) },
+  /** Changes the music within some seconds. Without a name it ends. */
+  music(name: string | null, loud: number, seconds: number): void { ask("music", name ?? "", loud, seconds) },
   /** Whether the mouse is free, for screens with buttons. */
   mouse(free: boolean): void { ask("mouse", "", free ? 1 : 0) },
   /** Copies of a model that a thing shows from now on, in place of those of the same model that it showed before. The bytes are

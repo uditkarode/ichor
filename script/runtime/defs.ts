@@ -40,6 +40,7 @@ export interface Put { put: string; where: Record<string, any> }
 export interface PlaceDef {
   base?: string
   look?: string | object
+  music?: string
   areas?: Record<string, any>
   things: Record<string, Put>
   start: string | { at: string | V3; facing?: string | number }

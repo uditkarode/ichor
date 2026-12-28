@@ -55,9 +55,8 @@ pub fn Hearing.begin(mut h: Hearing) {
     if h.on { return }
     h.on = true
     let (volume, town, wind) = (h.mixer.volume, h.mixer.town, h.mixer.wind)
-    let recordings = h.mixer.unload()
-    h.mixer = ichor.sound.Mixer.new(h.mixer.seed())
-    h.mixer.load(move recordings)
+    let before = std.mem.replace(mut h.mixer, ichor.sound.Mixer.new(h.mixer.seed()))
+    h.mixer.take_over(mut before)
     h.mixer.volume = volume
     h.mixer.town = town
     h.mixer.wind = wind
@@ -166,7 +165,10 @@ const QUIET_WIND: f32 = 9.0
 /// Moves the sounds on by `seconds` and traces up to `rounds` rounds of their acoustics, as long as the clock allows. `wind`
 /// is that of the world in meters a second.
 pub fn Hearing.update(mut h: Hearing, m: ichor.motion.Motion, ear: math.Vec3, wind: f32, seconds: f32, rounds: u64, budget_ns: u64) {
-    if !h.on { return }
+    if !h.on {
+        h.mixer.skip_music(seconds)
+        return
+    }
     h.time += seconds
     // Curle 1955: the sound that wind makes at edges and branches has a pressure that grows with the cube of its speed.
     h.mixer.wind = std.f32.pow(std.f32.clamp(wind / QUIET_WIND, 0.0, 4.0), 3.0)

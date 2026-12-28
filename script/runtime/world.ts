@@ -97,6 +97,8 @@ export interface WorldState {
   inside: Record<string, string>
   /** Which button has the focus, and how far lists are scrolled. */
   screens: { focus: string | null; scroll: { readonly [path: string]: number }; paused: boolean }
+  /** The sound file that plays as music. */
+  music: { name: string; loud: number } | null
   /** What the program has to do next: another place, or the same one from the start. */
   next: { place: string; at?: string } | null
   /** What came along from another place. */
@@ -129,6 +131,8 @@ export const REST: Input = { dt: 1 / 60, yaw: 0, pitch: 0, ahead: 0, side: 0, ru
 export interface Problem { rule: string; error: unknown; count: number }
 
 const HINT_SECONDS = 3.5
+/** How long a change of the music takes. */
+export const SOFT = 2
 const EYES = 1.64
 const EYES_LOW = 1.05
 /** The same for someone who sits and someone who lies. */
@@ -268,6 +272,13 @@ export class World {
     if (!this.files.sounds.has(name)) throw unknown("sound", name, [...this.files.sounds.keys()])
     host.sound(name, at, loud)
     if (!only_player) this.reach(name, at, loud, by)
+  }
+  /** Changes the music. */
+  private tune(name: string | null, loud: number, seconds: number): void {
+    if (name !== null && !this.files.recordings.has(name)) throw unknown("sound file", name, [...this.files.recordings.keys()], { example: `assets/${name}.ogg` })
+    if (name !== this.s.music?.name) this.tale("music", name ? `the music is ${name}` : "the music ends")
+    this.s.music = name === null ? null : { name, loud }
+    host.music(name, loud, seconds)
   }
   /** Lets characters hear a sound. The engine itself makes the sound of feet as they come down. */
   private reach(name: string, at: V3, loud: number, by: string | null): void {
@@ -461,6 +472,7 @@ export class World {
       goTo: (_, place: string, how?: { at?: string }) => { if (!w.files.places.has(place)) throw unknown("place", place, [...w.files.places.keys()]); w.s.next = { place, ...how } },
       restart: () => { w.s.next = { place: w.s.place } },
       look: (_, look) => host.look(typeof look === "string" ? { from: look } : look),
+      music: (_, name: string | null, how?: { loud?: number; seconds?: number }) => w.tune(name, how?.loud ?? 1, how?.seconds ?? SOFT),
       log: (_, ...what: unknown[]) => w.log(what.map(inWords).join(" ")),
     }))
   }

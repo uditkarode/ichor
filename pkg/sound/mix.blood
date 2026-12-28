@@ -84,6 +84,7 @@ pub struct Mixer {
     pub voices: Vec<Voice> = []
     /// The sound files of a game.
     priv recordings: Vec<Recording> = []
+    pub music: Music = Music {}
     priv next: u64 = 1
     priv head: Option<Head> = .None
     priv ear: Follower = Follower { at: math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, goal: math.Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
@@ -144,14 +145,16 @@ pub fn Mixer.add(mut m: Mixer, name: str, move maker: Maker, at: math.Vec3) -> u
 /// Takes sound files in the place of those that it had, whose sounds end.
 pub fn Mixer.load(mut m: Mixer, move recordings: Vec<Recording>) {
     m.voices.retain({ v => !v.maker.is_recorded() })
+    let music = std.mem.replace(mut m.music, Music {})
     m.recordings = move recordings
+    m.keep_music(move music)
 }
 
-/// Takes the sound files out, for another mixer.
-pub fn Mixer.unload(mut m: Mixer) -> Vec<Recording> {
-    let out = std.mem.replace(mut m.recordings, [])
-    m.load([])
-    out
+/// Takes the sound files and the music over from another mixer, which has none then.
+pub fn Mixer.take_over(mut m: Mixer, mut from_: Mixer) {
+    let music = std.mem.replace(mut from_.music, Music {})
+    m.load(std.mem.replace(mut from_.recordings, []))
+    m.keep_music(move music)
 }
 
 /// The number of a sound file by its name.
@@ -495,6 +498,7 @@ pub fn Mixer.render(mut m: Mixer, to: Head, a: Acoustics, mut out: Vec<f32>, fra
         m.voices.retain({ v => v.ended <= v.under_way })
         m.linger(n, a.tail, std.f32.clamp(a.side.dot(right), -0.8, 0.8) * 0.6)
         m.breathe(n, a.sky)
+        m.play_music(n)
         m.counted += n
         m.master(n, mut out)
         done += n
@@ -525,6 +529,7 @@ pub fn Mixer.listen(mut m: Mixer) {
     m.air_heard = 0.0
     m.gone.clear()
     for v in mut m.voices { v.heard = 0.0 }
+    for p in mut m.music.pieces { p.heard = 0.0 }
 }
 
 /// What was heard since `listen`, loudest first. Levels are the mean over that time.
@@ -532,6 +537,7 @@ pub fn Mixer.hearing(m: Mixer) -> Vec<Heard> {
     let n = std.num.max(m.counted, 1).to_f64() * 2.0
     let out: Vec<Heard> = [Heard { name: v.name.clone(), db: 94.0 + to_db(std.f32.sqrt((v.heard / n).to_f32())), at: v.at } for v in m.voices]
     for g in m.gone { out.push(Heard { name: g.0.clone(), db: 94.0 + to_db(std.f32.sqrt((g.2 / n).to_f32())), at: g.1 }) }
+    for p in m.music.pieces { out.push(Heard { name: "the music ${p.name}", db: 94.0 + to_db(std.f32.sqrt((p.heard / n).to_f32())), at: math.Vec3.ZERO }) }
     out.push(Heard { name: "wind and far traffic", db: 94.0 + to_db(std.f32.sqrt((m.air_heard / n).to_f32())), at: math.Vec3.ZERO })
     out.sort_by { a, b => if a.db > b.db { Ordering.Less } else if a.db < b.db { Ordering.Greater } else { Ordering.Equal } }
     out

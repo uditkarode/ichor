@@ -373,6 +373,7 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
     if news.mouse_free is .Some(yes) { s.plays[0].mouse_free = yes }
     if news.paint is .Some(_) { s.plays[0].painted = news.paint }
     for c in news.copies { s.r.world.show_copies(c.thing, c.model, c.list) }
+    if news.music is .Some(x) { s.hearing.mixer.tune(x.0, x.1, x.2) }
     for x in news.sounds { s.hearing.play(s.motion, x.0, x.1, x.2) }
     for line in news.log { s.plays[0].tells.push("{\"log\":${std.json.encode(line)}}") }
     s.player.tall = s.plays[0].stage.eyes

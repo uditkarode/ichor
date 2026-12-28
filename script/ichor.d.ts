@@ -393,6 +393,11 @@ declare module "ichor" {
     pick<T>(list: readonly T[]): T
     /** Makes a sound at a place. */
     sound(name: SoundName, at: Vec3 | Spot, how?: Loudness): void
+    /**
+     * Changes the music to a sound file, softly within 2 seconds or as many as `seconds` says. null ends it. It is for the player alone,
+     * has no place, and begins again at its end. All files are played equally loud: with `loud` 1 it is a voice beside the player.
+     */
+    music(name: RecordingName | null, how?: { readonly loud?: number; readonly seconds?: number }): void
     /** Lux at a point, with all lamps as they were after the last tick. A lit room has 100, a street at night 5, and moonlight 0.2. */
     light(at: Vec3): number
     win(text?: string): void
@@ -456,6 +461,8 @@ declare module "ichor" {
     /** A scene to build on. Without one there is an open floor below the sky. */
     base?: BaseName
     look?: LookName | Look
+    /** A sound file that plays as music, as `world.music` has it. It goes on over a change of places when both ask for the same. */
+    music?: RecordingName
     areas?: Readonly<Record<string, Area>>
     things: Readonly<Record<string, Put>>
     /** Where the player begins, and where they look. */
