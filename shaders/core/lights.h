@@ -28,10 +28,10 @@ LightSample light_from(FRAME, Light l, float3 to_point, float chance) {
     float d2 = max(dot(to_point, to_point), 1e-8f);
     s.distance = sqrt(d2);
     s.dir = to_point / s.distance;
-    float3 n = cross(float3(l.e1), float3(l.e2));
+    float3 n = light_normal(l);
     float c = abs(dot(n, s.dir)) / max(length(n), 1e-20f);
     s.pdf = c > 1e-5f ? chance * d2 / (c * l.area) : 0.0f;
-    s.radiance = c > 1e-5f ? float3(l.radiance) * lamp_power(F, l.flags) : float3(0.0f);
+    s.radiance = c > 1e-5f ? float3(l.radiance) * lamp_power(F, l.flags) * beam_towards(l.flags, n, -s.dir) : float3(0.0f);
     return s;
 }
 
@@ -131,7 +131,7 @@ LampLight aim_at_lamp(FRAME, Gloss g, uint met, float3 dir, float t, INOUT(uint)
         float d = length(to), pdf = aimed_pdf(l, at, to, best / all_);
         if (pdf <= 0.0f || dot(to, g.n) <= 0.0f) continue;
         float mirrored = gloss_towards(g, to / d), w = mirrored / (float(LAMP_POINTS) * pdf + mirrored);
-        r.light += float3(at.radiance) * lamp_power(F, at.flags) * w;
+        r.light += float3(at.radiance) * lamp_power(F, at.flags) * (beam_towards(at.flags, light_normal(at), -to / d) * w);
         // The ray goes to one of the points, picked by its share of the light.
         total += w;
         if (random(rng) * total <= w) {

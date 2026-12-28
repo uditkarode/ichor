@@ -14,6 +14,8 @@ import { dialogueFace, goOn, listens, overheard, speaks, talk } from "./dialogue
 import type { TalkState } from "./dialogue.js"
 import type { CharacterDef, Data, Files, KindDef, ModelDef, PlaceDef, PlayerDef, Pose, Rule } from "./defs.js"
 import { unlit } from "./handover.js"
+import { isOver, MOST_EFFECTS, newEffect } from "./effects.js"
+import type { EffectLook, EffectState, PoseEffect } from "./effects.js"
 import { DOING, host } from "./host.js"
 import type { Q4, V3 } from "./host.js"
 import { Held, NO_COPIES, State } from "./kernels.js"
@@ -48,6 +50,8 @@ export interface ThingState {
   copies: Record<string, Copies>
   /** The last two ticks in which it showed copies of a model. */
   showed: Record<string, readonly [last: number, before: number]>
+  /** The effect that its pose asks for, as text, and the number of that among `effects`. */
+  effect: { as: string; id: number } | null
 }
 export interface PersonState {
   name: string
@@ -100,6 +104,9 @@ export interface WorldState {
   people: PersonState[]
   player: PlayerState
   timers: { at: number; who: string; event: string }[]
+  /** Sparks, fire and the like, and how many there were since the place began. */
+  effects: EffectState[]
+  effects_made: number
   /** Who touches whom, and who is in which area, so that rules hear of the beginning. */
   touching: string[]
   inside: Record<string, string>
@@ -157,6 +164,8 @@ const EYES_LOW = 1.05
 const EYES_SITTING = 1.2
 const EYES_LYING = 0.2
 export const TOUCH = 0.8
+/** Meters around the middle of someone that their feet take. */
+const FEET = 0.15
 /** How far beside the middle of the view something can be to be used, as a cosine. */
 const AIM = Math.cos(24 * RADIANS)
 const EVERY = { light: 6, sight: 4, target: 3 }
@@ -198,6 +207,8 @@ export class World {
   private numbers = new Map<string, number>()
   private heard: { name: string; at: V3; level: number; by: string | null }[] = []
   private depth = 0
+  /** Whether the engine still has to hear of an effect that began or ended. */
+  private news = false
   private readonly fresh: () => WorldState
   private readonly body: object = this.makeBodies()
   private readonly thingFace: object = this.makeThings()
@@ -353,6 +364,7 @@ export class World {
       },
       send: (o, event: string) => w.send(me(o), event),
       sound: (o, name: string, how?: Loud) => w.emit(name, add(me(o).at, [0, 0.5, 0]), how, me(o).name),
+      effect: (o, name: string, how?: EffectLook) => { const x = me(o); w.effect(name, "home" in x ? middleOf(w, x) : add(x.at, [0, 1.1, 0]), how) },
     }))
   }
   private makeThings(): object {
@@ -364,8 +376,8 @@ export class World {
       shown: o => me(o).shown && !me(o).gone && !me(o).holder,
       holder: o => (me(o).holder ? w.faceOf(me(o).holder!) : null),
     }, {
-      put: (o, where) => { const t = me(o); const p = w.map.resolve(t.name, t.kind, where); const who = w.person(t.holder ?? ""); w.letGo(t); w.place(t, p.at, p.turn); if (who) layDown(w, who, t) },
-      remove: o => { const t = me(o); w.letGo(t); t.gone = true; host.body(w.number(t), 0); for (const model of Object.keys(t.copies)) w.spread(t, NO_COPIES, model) },
+      put: (o, where) => { const t = me(o); const p = w.map.resolve(t.name, t.kind, w.relation(where)); const who = w.person(t.holder ?? ""); w.letGo(t); w.place(t, p.at, p.turn); if (who) layDown(w, who, t) },
+      remove: o => { const t = me(o); w.letGo(t); t.gone = true; host.body(w.number(t), 0); w.letBurn(t, null); for (const model of Object.keys(t.copies)) w.spread(t, NO_COPIES, model) },
       show: (o, copies: Copies, how: { model: string }) => w.spread(me(o), copies, how.model),
       push: (o, speed: V3) => host.push(w.number(me(o)), speed),
     }))
@@ -398,7 +410,7 @@ export class World {
       task: o => me(o).task.name,
       notice: o => me(o).notice,
     }, {
-      put: (o, where) => { const p = me(o); const r = w.map.resolve(p.name, p.kind, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
+      put: (o, where) => { const p = me(o); const r = w.resting(p, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
       has: (o, what: string) => me(o).items.some(n => n === what || w.thing(n)?.kind === what),
       give: (o, what) => w.take(me(o), w.thingOf(what), true),
       drop: (o, what) => {
@@ -500,6 +512,7 @@ export class World {
       random: (_, low = 0, high = 1) => low + (high - low) * w.random(),
       pick: (_, list: unknown[]) => { if (!list.length) throw new Refusal("there is nothing to pick from in an empty list"); return list[Math.floor(w.random() * list.length)] },
       sound: (_, name: string, at, how?: Loud) => w.emit(name, w.point(at), how, null),
+      effect: (_, name: string, at, how?: EffectLook) => w.effect(name, w.point(at), how),
       light: (_, at: V3) => host.light(at),
       win: (_, text = "") => w.end("won", text),
       lose: (_, text = "") => w.end("lost", text),
@@ -584,6 +597,37 @@ export class World {
     else delete t.copies[model]
     host.copies(this.number(t), model, copies.bytes)
   }
+  /** Begins an effect that is over by itself. */
+  effect(name: string, at: V3, look: EffectLook = {}): void { this.addEffect(newEffect(name, look, { id: ++this.s.effects_made, thing: null, at, begun: this.s.time }, false)) }
+  private addEffect(e: EffectState): void {
+    const all = this.s.effects
+    all.push(e)
+    if (all.length > MOST_EFFECTS) all.splice(Math.max(all.findIndex(x => x.until !== null), 0), 1)
+    this.news = true
+  }
+  /** Lets an effect go on at a thing until the next time with another one, or with none. */
+  private letBurn(t: ThingState, want: string | PoseEffect | null): void {
+    const as = want === null ? null : typeof want === "string" ? want : JSON.stringify(want)
+    if (as === (t.effect?.as ?? null)) return
+    const was = this.s.effects.find(e => e.id === t.effect?.id)
+    if (was) was.until = this.s.time
+    this.news = true
+    t.effect = null
+    if (want === null) return
+    const { name, at, ...look } = typeof want === "string" ? { name: want } as PoseEffect : want
+    const size = this.map.sizeOf(t.model)
+    const e = newEffect(name, look, { id: ++this.s.effects_made, thing: t.name, at: at ?? [0, this.modelOf(t)?.top ?? size[1], 0], begun: this.s.time }, true, Math.min(size[0], size[2]))
+    t.effect = { as: as!, id: e.id }
+    this.addEffect(e)
+  }
+  /** Tells the engine of the effects that are there now, when others are than the last time. */
+  tellEffects(always = false): void {
+    const s = this.s
+    if (s.effects.some(e => isOver(e, s.time))) { s.effects = s.effects.filter(e => !isOver(e, s.time)); this.news = true }
+    if (!this.news && !always) return
+    this.news = false
+    host.effects(s.time, s.effects.map(e => ({ ...e, thing: e.thing === null ? null : this.numberOf(e.thing) })))
+  }
   letGo(t: ThingState): void {
     if (!t.holder) return
     const p = this.person(t.holder)
@@ -619,6 +663,7 @@ export class World {
           t.shown = shown
           if (!t.holder) host.body(this.number(t), !shown ? 0 : (def.body ?? "still") === "still" ? 1 : def.body === "loose" ? 2 : 3)
         }
+        this.letBurn(t, shown ? want.effect ?? null : null)
         const [model, lit] = [want.model ?? t.model, want.lit ?? true]
         if (model !== t.model || lit !== t.lit) {
           t.model = model
@@ -685,7 +730,8 @@ export class World {
     let d = distance(ear, sound.at)
     let level = sound.level + 20 * Math.log10(good)
     if (level - 20 * Math.log10(Math.max(d, 1)) < FAINT) return 0
-    if (host.ray(ear, sound.at)) {
+    // What is on the floor sounds from just above it, so that the floor is not in between.
+    if (host.ray(ear, add(sound.at, [0, 0.25, 0]))) {
       // Around the corner and through the door, or dampened by the wall.
       const way = host.way(who.at, sound.at)
       let around = Infinity
@@ -842,6 +888,28 @@ export class World {
   }
   /** Tells the place of the game's own keys, also while a screen lets the world stand still. */
   keys(keys: readonly string[]): void { for (const key of keys) this.call(`${this.s.place}.press`, this.def.on?.["press"], { key }) }
+  /** Sets a part of the state from outside of the rules, such as "state.fuses" or "safe.open". */
+  change(path: string, value: Data): void {
+    const at = path.indexOf("."), who = path.slice(0, at), key = path.slice(at + 1), x = this.thing(who) ?? this.person(who)
+    const state = who === "state" ? this.s.shared : x && x !== this.s.player ? x.state : null
+    const all = [...Object.keys(this.s.shared).map(k => `state.${k}`), ...[...this.s.things, ...this.s.people].flatMap(t => Object.keys(t.state).map(k => `${t.name}.${k}`))]
+    if (!state || !(key in state)) throw unknown("part of the state", path, all, { example: `set ${all[0] ?? "state.found"}=${JSON.stringify(all[0] ? 1 : true)}` })
+    const was = state[key]
+    if (was !== null && value !== null && typeof was !== typeof value) throw new Refusal(`${path} is ${JSON.stringify(was)}, and ${JSON.stringify(value)} is of another kind`, { example: `set ${path}=${JSON.stringify(was)}` })
+    state[key] = value
+    this.note(who === "state" ? "world.state" : who, key, was, value)
+  }
+  /** What `put` was given as a relation: a name of a spot, of a thing, or a point. */
+  relation(where: unknown): Record<string, unknown> {
+    if (typeof where === "string") return this.thing(where) || this.person(where) ? { next_to: where } : { at: where }
+    return Array.isArray(where) ? { at: where } : where as Record<string, unknown>
+  }
+  /** Where someone goes who is put somewhere. At a thing they stand where they can use it. */
+  resting(p: PersonState, where: unknown): ReturnType<Level["resolve"]> {
+    const front = typeof where === "string" && this.thing(where) ? this.map.before(where) : null
+    if (front) try { return this.map.resolve(p.name, p.kind, { at: front }) } catch (e) { if (!(e instanceof Refusal)) throw e }
+    return this.map.resolve(p.name, p.kind, this.relation(where))
+  }
   /** Footsteps, which come with the meters. */
   tread(p: PersonState, meters: number, loud: number): void {
     p.stride += meters
@@ -879,6 +947,7 @@ export class World {
     for (const p of this.s.people) if (p.route.spots.length && p.task.name === "none") p.task = { ...resting(0), name: "patrol", step: 0 }
     for (const x of [...this.s.things, ...this.s.people]) this.tell(x, "start")
     for (const t of this.s.things) this.pose(t)
+    this.tellEffects()
   }
 
   /** Begins the place anew when a rule asked for that. */
@@ -932,6 +1001,7 @@ export class World {
     for (const p of s.people) this.tell(p, "tick")
     for (const { thing, model } of this.flowing.splice(0)) if (thing.showed[model]?.[0] !== s.tick) this.spread(thing, NO_COPIES, model)
     for (const t of s.things) this.pose(t)
+    this.tellEffects()
     if (s.cutscene) roll(this)
     if (this.def.goal && !s.cutscene && s.stage === "play" && this.call(`${s.place}.goal`, this.def.goal, {}) === true) this.end("won", s.ending)
     this.film(given.dt)
@@ -942,10 +1012,20 @@ export class World {
     direct(this, seconds)
   }
 
+  /** Whether someone stands on or in a thing. */
+  private isInside(p: PersonState, t: ThingState): boolean {
+    const [w, h, d] = this.map.sizeOf(t.model), middle = middleOf(this, t)
+    if (flat(p.at, middle) > Math.hypot(w, h, d) / 2 + FEET) return false
+    // The nearest point of the thing's box to someone, whose body goes from the feet up.
+    const back: Q4 = [-t.turn[0], -t.turn[1], -t.turn[2], t.turn[3]], tall = p.posture === "stands" ? 1.7 : 1
+    return [0.05, 0.5, 1].some(k => { const [x, y, z] = turned(back, sub(add(p.at, [0, tall * k, 0]), middle)); return Math.abs(x) < w / 2 + FEET && Math.abs(y) < h / 2 + tall / 4 && Math.abs(z) < d / 2 + FEET })
+  }
   /** Tells rules of those who begin to touch. */
   private meet(): void {
     const all: PersonState[] = [...(isBodiless(this) ? [] : [this.s.player]), ...this.s.people]
     for (let i = 0; i < all.length; i++) for (let k = i + 1; k < all.length; k++) if (Math.abs(all[i]!.at[1] - all[k]!.at[1]) < 1.5 && flat(all[i]!.at, all[k]!.at) < TOUCH) this.touches.add(`${all[i]!.name} ${all[k]!.name}`)
+    // Nobody runs into what is thin, so whoever stands in it touches it.
+    for (const t of this.s.things) if (!t.gone && t.shown && !t.holder && this.kindOf(t).body === "thin" && this.rule(t, "touch")) for (const p of all) if (this.isInside(p, t)) this.touches.add(`${p.name} ${t.name}`)
     const before = this.s.touching
     this.s.touching = [...this.touches].sort()
     for (const pair of this.s.touching) {

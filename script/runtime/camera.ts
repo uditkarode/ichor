@@ -63,6 +63,7 @@ const VIEWS: Record<ViewName, ViewState> = {
 }
 /** Meters above the feet that a camera looks at which looks on from outside. */
 const LOOKS_AT = 0.9
+const LOOKS_AT_SIDE = 1.7
 /** Meters above the feet that the world is cut off at when something is before the camera, and those of walls toward the camera. */
 const CUT = 2.35
 const CUT_LEAST = 0.95
@@ -142,7 +143,7 @@ function posed(w: World): Pose {
     if (def) return framed(w, def).pose
   }
   const [yaw, pitch] = [c.turned * RADIANS, -v.down * RADIANS]
-  const at = add(c.at, [0, isBodiless(w) ? 0 : LOOKS_AT, 0])
+  const at = add(c.at, [0, isBodiless(w) ? 0 : v.name === "side" ? LOOKS_AT_SIDE : LOOKS_AT, 0])
   return { eye: sub(at, scale(ahead(yaw, pitch), v.far * c.wheel)), yaw, pitch, fov: (v.fov ?? 40) * RADIANS }
 }
 

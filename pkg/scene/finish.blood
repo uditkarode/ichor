@@ -11,7 +11,7 @@ const LAMP_TINT: math.Vec3 = math.Vec3 { x: 1.0, y: 0.745, z: 0.473 }
 /// What the surface of something is. Without `of` it is plain.
 pub struct Finish {
     /// `oak`, `walnut`, `pine`, `steel`, `brass`, `iron`, `paper`, `leather`, `plaster`, `brick`, `concrete`, `tiles`, `glass`,
-    /// `rubber`, `cloth` or `plastic`.
+    /// `rubber`, `cloth`, `plastic` or `paint`.
     pub of: str = ""
     /// The shares of red, green and blue light that it gives back on average, in place of its own.
     pub color: Option<math.Vec3> = .None
@@ -20,14 +20,40 @@ pub struct Finish {
     pub metal: Option<bool> = .None
     /// Lux that it shines with.
     pub glow: f32 = 0.0
+    /// How many degrees wide the beam is that this light goes into, or 0 where it goes all around.
+    pub beam: f32 = 0.0
+}
+
+/// The number of a beam so many degrees wide, from 1 to 15. Each is a third of a doubling wider than the one before.
+fn beam_of(degrees: f32) -> u32 { if degrees <= 0.0 { 0 } else { std.f32.min(std.f32.max(std.f32.round(std.f32.log2(degrees / 6.0) * 3.0) + 1.0, 1.0), 15.0).to_u32() } }
+
+/// How wide it is: one less the cosine of the angle from its middle at which it is half as bright, as in `shaders/core/scene.h`.
+priv fn beam_width(beam: u32) -> f32 { 1.0 - std.f32.cos(0.05236 * std.f32.exp2((beam.to_f32() - 1.0) / 3.0)) }
+
+/// The number of the beam in the flags of a material.
+priv fn beam_in(flags: u32) -> u32 { (flags >> BEAM_SHIFT) & 15 }
+
+/// The share of the brightness in the middle of the beam that light has whose way has this cosine to where the lamp looks.
+pub fn beam_share(flags: u32, cosine: f32) -> f32 {
+    let beam = beam_in(flags)
+    if beam == 0 { return 1.0 }
+    if cosine <= 0.0 { return 0.0 }
+    let x = (1.0 - cosine) / beam_width(beam)
+    std.f32.exp2(-x * x) + 0.02 * std.f32.exp2(-0.2 * x)
+}
+
+/// All of the light of a beam, beside that of a lamp which is as bright and shines all around.
+pub fn beam_light(flags: u32) -> f32 {
+    let beam = beam_in(flags)
+    if beam == 0 { 1.0 } else { std.f32.min(2.42 * beam_width(beam), 1.0) }
 }
 
 /// A material with pictures of its color, its relief and its shine, if they are there. A picture is `wide` meters wide.
 /// `color`, `rough` and `metal` are those of the pictures on average. `like` is the kind of stuff, where the name does not say it.
 /// `folder` is that of the pictures `color`, `normal` and `shine`, for those that are not in `PICTURES`. `now` changes it.
-priv struct Kind { of: str, file: str, folder: str = "", clear: bool = false, glow: f32 = 0.0, wide: f32, color: math.Vec3, rough: f32, metal: bool = false, colored: bool = true, shines: bool = true, floor: bool = false, like: str = "", now: Option<Finish> = .None }
+priv struct Kind { of: str, file: str, folder: str = "", clear: bool = false, glow: f32 = 0.0, beam: f32 = 0.0, wide: f32, color: math.Vec3, rough: f32, metal: bool = false, colored: bool = true, shines: bool = true, floor: bool = false, like: str = "", now: Option<Finish> = .None }
 
-priv const KINDS: [Kind; 19] = [
+priv const KINDS: [Kind; 20] = [
     Kind { of: "oak", file: "oak", wide: 1.83, color: math.Vec3 { x: 0.400, y: 0.255, z: 0.135 }, rough: 0.42, like: "wood" },
     Kind { of: "walnut", file: "walnut", wide: 1.80, color: math.Vec3 { x: 0.150, y: 0.082, z: 0.046 }, rough: 0.40, like: "wood" },
     Kind { of: "pine", file: "pine", wide: 0.74, color: math.Vec3 { x: 0.560, y: 0.360, z: 0.170 }, rough: 0.45, like: "wood" },
@@ -43,6 +69,7 @@ priv const KINDS: [Kind; 19] = [
     Kind { of: "rubber", file: "rubber", wide: 0.15, color: math.Vec3 { x: 0.026, y: 0.026, z: 0.027 }, rough: 0.80, colored: false },
     Kind { of: "cloth", file: "cloth", wide: 0.27, color: math.Vec3 { x: 0.430, y: 0.400, z: 0.350 }, rough: 0.95 },
     Kind { of: "plastic", file: "plastic", wide: 0.15, color: math.Vec3 { x: 0.600, y: 0.590, z: 0.560 }, rough: 0.42, colored: false },
+    Kind { of: "paint", file: "paint", wide: 0.80, color: math.Vec3 { x: 0.790, y: 0.775, z: 0.735 }, rough: 0.72, colored: false, like: "plaster" },
     // Wood and tiles below the feet are laid in another way.
     Kind { of: "oak", file: "oak_floor", wide: 2.08, color: math.Vec3 { x: 0.340, y: 0.205, z: 0.105 }, rough: 0.38, floor: true, like: "wood" },
     Kind { of: "walnut", file: "walnut_floor", wide: 1.70, color: math.Vec3 { x: 0.130, y: 0.072, z: 0.040 }, rough: 0.36, floor: true, like: "wood" },
@@ -75,8 +102,13 @@ pub fn read_color(text: str) -> Option<math.Vec3> {
     .Some(math.Vec3.new(part(n >> 16), part(n >> 8), part(n)))
 }
 
-/// A finish from the name of a material or from a color.
-pub fn Finish.read(text: str) -> Finish { if read_color(text) is .Some(c) { Finish { color: .Some(c) } } else { Finish { of: text.clone() } } }
+/// A finish from the name of a material, from a color, or from both with a space between them: `paint #c8d4d0`.
+pub fn Finish.read(text: str) -> Finish {
+    if read_color(text) is .Some(c) { return Finish { color: .Some(c) } }
+    let parts = text.splitn(" ", 2)
+    if parts.len() == 2 { if read_color(parts[1]) is .Some(c) { return Finish { of: parts[0].clone(), color: .Some(c) } } }
+    Finish { of: text.clone() }
+}
 
 /// The path of a picture of a material, if it is there. `what` is `color`, `normal` or `shine`.
 priv fn Kind.picture(k: Kind, what: str) -> Option<str> needs { std.sys.Fs } {
@@ -103,6 +135,7 @@ pub struct NewMaterial {
     pub rough: Option<f32> = .None
     pub metal: Option<bool> = .None
     pub glow: f32 = 0.0
+    pub beam: f32 = 0.0
     /// `wood`, `metal`, `stone` and so on, for its sound and its grain.
     pub like: str = ""
 }
@@ -117,7 +150,7 @@ pub fn Scene.name_material(mut s: Scene, x: NewMaterial) {
             k.shines = true
         }
         // Pictures of the engine keep their own average, and a new color changes them.
-        let made = Kind { of: x.name.clone(), file: if x.pictures != "" { x.name.clone() } else { k.file.clone() }, floor, glow: x.glow, wide: x.wide ?? k.wide, like: if x.like == "" { k.like.clone() } else { x.like.clone() }, ..k }
+        let made = Kind { of: x.name.clone(), file: if x.pictures != "" { x.name.clone() } else { k.file.clone() }, floor, glow: x.glow, beam: x.beam, wide: x.wide ?? k.wide, like: if x.like == "" { k.like.clone() } else { x.like.clone() }, ..k }
         if x.pictures != "" {
             made.color = x.color ?? PLAIN
             made.rough = x.rough ?? 0.8
@@ -144,8 +177,9 @@ pub fn Scene.add_finish(mut s: Scene, f: Finish, floor: bool) -> Coating needs {
     let rough = f.rough ?? own.rough ?? k.rough
     let metal = f.metal ?? own.metal ?? k.metal
     let glow = if f.glow > 0.0 { f.glow } else { k.glow }
+    let beam = if f.beam > 0.0 { f.beam } else { k.beam }
     let grained = k.like == "wood" || k.of == "steel"
-    let name = "made ${k.file} ${k.like} ${color.x} ${color.y} ${color.z} $rough $metal $glow"
+    let name = "made ${k.file} ${k.like} ${color.x} ${color.y} ${color.z} $rough $metal $glow $beam"
     for i in 0..s.material_names.len() { if s.material_names[i] == name { return Coating { material: i.to_u32(), wide: k.wide, grained } } }
 
     let m = Material { base: color, roughness: rough, specular: math.Vec3.new(if metal { 1.0 } else { 0.0 }, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH }
@@ -155,7 +189,9 @@ pub fn Scene.add_finish(mut s: Scene, f: Finish, floor: bool) -> Coating needs {
     }
     if glow > 0.0 {
         let bright = std.f32.max(0.2126 * color.x + 0.7152 * color.y + 0.0722 * color.z, 0.01)
-        m.emissive = color.scale(glow / (std.f32.PI * 1000.0 * bright)).div(LAMP_TINT)
+        // The narrower the beam is, the brighter the same light makes it.
+        m.flags |= beam_of(beam) << BEAM_SHIFT
+        m.emissive = color.scale(glow / (std.f32.PI * 1000.0 * bright * beam_light(m.flags))).div(LAMP_TINT)
     }
     if k.picture("normal") is .Some(normal) {
         m.normal_texture = s.add_texture(TextureFile { path: normal, srgb: false })
@@ -180,6 +216,12 @@ test "a finish is added once, with a name that tells how it sounds" { provide { 
     assert a.material != b.material && a.material != c.material
     assert s.add_finish(Finish.read("oak"), false).material == a.material
     assert s.material_names[a.material.to_u64()].contains("wood")
+    let lens = s.materials[s.add_finish(Finish { color: .Some(math.Vec3.splat(0.5)), glow: 1000.0, beam: 30.0 }, false).material.to_u64()]
+    let bulb = s.materials[s.add_finish(Finish { color: .Some(math.Vec3.splat(0.5)), glow: 1000.0 }, false).material.to_u64()]
+    // Within 15 degrees of its middle a beam is more than ten times as bright as the same light that goes all around.
+    assert beam_of(30.0) == 8 && beam_of(1.0) == 1 && beam_of(500.0) == 15 && beam_of(0.0) == 0
+    assert lens.emissive.x > bulb.emissive.x * 10.0 && beam_share(bulb.flags, -1.0) == 1.0
+    assert (beam_share(lens.flags, std.f32.cos(0.2618)) - 0.51).abs() < 0.03 && beam_share(lens.flags, std.f32.cos(0.6)) < 0.02 && beam_share(lens.flags, -0.1) == 0.0
     let red = s.add_finish(Finish.read("#ff0000"), false)
     assert s.materials[red.material.to_u64()].base == math.Vec3.new(WHITEST, 0.0, 0.0)
     let lit = s.materials[s.add_finish(Finish { color: .Some(math.Vec3.splat(0.5)), glow: 3141.5927 }, false).material.to_u64()].emissive

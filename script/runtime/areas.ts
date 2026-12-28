@@ -39,6 +39,7 @@ export interface RoomFacts {
   readonly walls?: string
   readonly floor?: string
   readonly ceiling?: string
+  readonly trim?: string
   readonly light?: number
   readonly windows?: readonly string[]
 }
@@ -186,9 +187,15 @@ export const DOOR = { wide: 0.9, high: 2.1 } as const
 const WINDOW = { wide: 1.2, low: 0.9, high: 1.2 } as const
 const HEIGHT = 2.8
 const LUX = 150
+/** Skirting boards, and how far the sill of a window comes into the room. */
+const SKIRTING = { high: 0.09, thick: 0.015 } as const
+const SILL = { deep: 0.04, thick: 0.03 } as const
+const WHITE = "paint #ece9e1"
+/** A material of a wall. One that is told by a color is painted. */
+const painted = (material: string): string => material.startsWith("#") ? `paint ${material}` : material
 /** Half of what a doorway takes of a wall. */
 const HOLE = DOOR.wide / 2 + FRAME
-const MATERIALS = ["oak", "walnut", "pine", "steel", "brass", "iron", "paper", "leather", "plaster", "brick", "concrete", "tiles", "glass", "rubber", "cloth", "plastic"] as const satisfies readonly MaterialName[]
+const MATERIALS = ["oak", "walnut", "pine", "steel", "brass", "iron", "paper", "leather", "plaster", "brick", "concrete", "tiles", "glass", "rubber", "cloth", "plastic", "paint"] as const satisfies readonly MaterialName[]
 const HANGS = { north_of: "north", east_of: "east", south_of: "south", west_of: "west" } as const satisfies Record<string, Side>
 const EVERYWHERE = ["middle", "north", "east", "south", "west"] as const
 
@@ -209,8 +216,9 @@ const covers = (a: AreaAt, x: number, z: number, slack = 0): boolean => {
 }
 
 /** Whether a point is in an area: neither in another room that stands in it nor in a part that has a name of its own. */
-export function isIn(level: Pick<Layout, "areas">, at: V3, area: string): boolean {
-  const a = level.areas[area]
+export function isIn(level: Pick<Layout, "areas" | "doors">, at: V3, area: string): boolean {
+  const a = level.areas[area], door = throughDoor(level, at)
+  if (a && a.kind !== "zone" && door !== null) return door === area
   if (!a || !covers(a, at[0], at[2]) || at[1] < a.floor - 0.5 || at[1] > a.floor + (a.height ?? 100)) return false
   if (a.without.some(n => level.areas[n] && covers(level.areas[n], at[0], at[2]))) return false
   if (a.kind === "room") return true
@@ -221,8 +229,19 @@ export function isIn(level: Pick<Layout, "areas">, at: V3, area: string): boolea
   return true
 }
 
+/** For a point in a doorway, the area on that side of it. */
+function throughDoor(level: Pick<Layout, "doors">, at: V3): string | null {
+  for (const d of level.doors) {
+    const [u, v] = inward(axes(d.at[0], d.at[2], d.heading), at[0], at[2])
+    if (Math.abs(u) <= d.wide / 2 + 0.05 && Math.abs(v) <= d.deep / 2 + 0.01 && at[1] >= d.at[1] - 0.3 && at[1] <= d.at[1] + d.high) return v < 0 ? d.to : d.of
+  }
+  return null
+}
+
 /** The smallest area that a point is in. */
-export function areaOf(level: Pick<Layout, "areas">, at: V3): string | null {
+export function areaOf(level: Pick<Layout, "areas" | "doors">, at: V3): string | null {
+  const door = throughDoor(level, at)
+  if (door !== null) return door
   let best: string | null = null, size = Infinity
   for (const n in level.areas) {
     const a = level.areas[n]!
@@ -337,9 +356,9 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
     const size = /^(\d+(?:\.\d+)?)x(\d+(?:\.\d+)?) m$/.exec(a.room), wide = Number(size?.[1]), deep = Number(size?.[2]), high = a.height ?? HEIGHT
     if (!size || Math.min(wide, deep) < 1.2 || Math.max(wide, deep) > 60) { refuse(at, `"${a.room}" is no size for a room: it needs its width and depth, from 1.2 to 60 m`, { example: `${name}: room("4x3 m", { ... })` }); continue }
     if (high < DOOR.high + 0.2 || high > 20) { refuse(at, `${name} can't be ${meters(high)} high: from 2.3 to 20 m is possible`); continue }
-    for (const part of ["walls", "floor", "ceiling"] as const) {
+    for (const part of ["walls", "floor", "ceiling", "trim"] as const) {
       const m = a[part]
-      if (m !== undefined && !/^#[0-9a-fA-F]{6}$/.test(m) && !materials.includes(m)) refused.push(unknown("material", m, materials, { at, example: `${part}: "plaster"  or  ${part}: "#c8b89a"` }))
+      if (m !== undefined && !/^#[0-9a-fA-F]{6}$/.test(m) && !materials.includes(m)) refused.push(unknown("material", m, materials, { at, example: `${part}: "${part === "floor" ? "oak" : "paint"}"  or  ${part}: "#c8b89a"` }))
     }
     const hangs = (Object.keys(HANGS) as (keyof typeof HANGS)[]).flatMap((k): [Side, string][] => a[k] === undefined ? [] : [[HANGS[k], a[k]]])
     plans[name] = { name, how: a, wide, deep, high, hangs, doors: [...new Set(list(a.door_to))] }
@@ -540,7 +559,9 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   // Doorways. A hole is what they take out of the walls of rooms.
   const holes: { area: string; side: Side; at: number; half: number; low: number; high: number }[] = []
   const boxes: Base["boxes"] = [], cuts: Block[] = []
-  const box = (a: Axes, r: Rect, y0: number, y1: number, material: string): void => { if (r.u1 - r.u0 > 0.001 && r.v1 - r.v0 > 0.001 && y1 - y0 > 0.001) boxes.push({ block: block(a, r, y0, y1), material }) }
+  const box = (a: Axes, r: Rect, y0: number, y1: number, material: string, thin = false): void => { if (r.u1 - r.u0 > 0.001 && r.v1 - r.v0 > 0.001 && y1 - y0 > 0.001) boxes.push({ block: block(a, r, y0, y1), material, ...(thin ? { thin } : {}) }) }
+  /** The boards and frames of a room, or nothing when it has none of its own: white in a painted room. */
+  const trimOf = (how: RoomFacts): string | null => how.trim ? painted(how.trim) : /^(paint|plaster|#.*)$/.test(how.walls ?? "paint") ? WHITE : null
   /** A frame around an opening whose axes look out of it, from `v0` to `v1`. */
   const jambs = (a: Axes, wide: number, high: number, floor: number, v0: number, v1: number, material: string): void => {
     const h = wide / 2
@@ -577,7 +598,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
       }
       // The axes of the doorway look out of the room, which is their -v.
       const a = axes(x, z, door.heading), out = deep / 2 + Math.max(c.gap, 0.01), in_ = deep / 2 + 0.01
-      jambs(a, DOOR.wide, DOOR.high, r.floor, -out, in_, "oak")
+      jambs(a, DOOR.wide, DOOR.high, r.floor, -out, in_, trimOf(p.how) ?? "oak")
       if (other.kind === "scene" && !c.open) {
         cuts.push(block(a, { u0: -HOLE, u1: HOLE, v0: -deep / 2 - c.gap - 0.1, v1: deep / 2 - WALL + 0.06 }, r.floor + 0.005, r.floor + DOOR.high + FRAME))
         box(a, { u0: -HOLE, u1: HOLE, v0: -deep / 2, v1: c.thick - deep / 2 }, r.floor - SLAB, r.floor, p.how.floor ?? "oak")
@@ -636,12 +657,22 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
     const f = r.floor, top = f + p.high, whole: Rect = { u0: -r.hu - WALL, u1: r.hu + WALL, v0: -r.hv - WALL, v1: r.hv + WALL }
     cuts.push(block(r.axes, { u0: whole.u0 + 0.005, u1: whole.u1 - 0.005, v0: whole.v0 + 0.005, v1: whole.v1 - 0.005 }, f - SLAB, top + SLAB))
     box(r.axes, whole, f - SLAB, f, p.how.floor ?? "oak")
-    box(r.axes, whole, top, top + SLAB, p.how.ceiling ?? "plaster")
+    box(r.axes, whole, top, top + SLAB, painted(p.how.ceiling ?? WHITE))
+    const walls = painted(p.how.walls ?? "paint"), trim = trimOf(p.how), frames = trim ?? "oak"
     for (const side of SIDES) {
       const along = isAlong(side), sign = side === "south" || side === "east" ? 1 : -1, half = along ? r.hu + WALL : r.hv, face = along ? r.hv : r.hu
       const [n0, n1] = sign > 0 ? [face, face + WALL] : [-face - WALL, -face]
-      const part = (a0: number, a1: number, y0: number, y1: number, material = p.how.walls ?? "plaster", thin = 0): void =>
+      const part = (a0: number, a1: number, y0: number, y1: number, material = walls, thin = 0): void =>
         box(r.axes, along ? { u0: a0, u1: a1, v0: n0 + thin, v1: n1 - thin } : { u0: n0 + thin, u1: n1 - thin, v0: a0, v1: a1 }, f + y0, f + y1, material)
+      /** Something on the inner side of the wall, that sticks out by `out`. */
+      const inside = (a0: number, a1: number, y0: number, y1: number, out: number, material: string): void => {
+        const [i0, i1] = sign > 0 ? [face - out, face] : [-face, -face + out]
+        box(r.axes, along ? { u0: a0, u1: a1, v0: i0, v1: i1 } : { u0: i0, u1: i1, v0: a0, v1: a1 }, f + y0, f + y1, material, true)
+      }
+      if (trim) {
+        const ends = holes.filter(h => h.area === r.name && h.side === side && !h.low).map((h): Span => [h.at - h.half, h.at + h.half])
+        for (const [a0, a1] of freeSpans(-(along ? r.hu : r.hv), along ? r.hu : r.hv, ends)) inside(a0, a1, 0, SKIRTING.high, SKIRTING.thick, trim)
+      }
       let at = -half
       for (const h of holes.filter(h => h.area === r.name && h.side === side).sort((a, b) => a.at - b.at)) {
         part(at, h.at - h.half, 0, p.high)
@@ -650,10 +681,11 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
         at = h.at + h.half
         if (!h.low) continue
         const b = 0.04
-        for (const [a0, a1] of [[-h.half, -h.half + b], [-b / 2, b / 2], [h.half - b, h.half]] as const) part(h.at + a0, h.at + a1, h.low, h.high, "oak", 0.03)
+        inside(h.at - h.half - SILL.deep, h.at + h.half + SILL.deep, h.low - SILL.thick, h.low, SILL.deep, frames)
+        for (const [a0, a1] of [[-h.half, -h.half + b], [-b / 2, b / 2], [h.half - b, h.half]] as const) part(h.at + a0, h.at + a1, h.low, h.high, frames, 0.03)
         for (const [q0, q1] of [[-h.half + b, -b / 2], [b / 2, h.half - b]] as const) {
-          part(h.at + q0, h.at + q1, h.low, h.low + b, "oak", 0.03)
-          part(h.at + q0, h.at + q1, h.high - b, h.high, "oak", 0.03)
+          part(h.at + q0, h.at + q1, h.low, h.low + b, frames, 0.03)
+          part(h.at + q0, h.at + q1, h.high - b, h.high, frames, 0.03)
           part(h.at + q0, h.at + q1, h.low + b, h.high - b, "glass", WALL / 2 - 0.004)
         }
       }
@@ -683,7 +715,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   const begin = (at: string, facing: Facing | null): Layout["start"] => ({ spot: at, at: spots[at]!, area: at.split(".")[0]!, facing })
   const facing = ("facing" in told ? told.facing : undefined) ?? null
   let start = begin(scene.start.at, scene.start.facing)
-  if (typeof told.at !== "string") start = { spot: null, at: told.at, area: areaOf({ areas }, [told.at[0], told.at[1] + 0.1, told.at[2]]), facing }
+  if (typeof told.at !== "string") start = { spot: null, at: told.at, area: areaOf({ areas, doors }, [told.at[0], told.at[1] + 0.1, told.at[2]]), facing }
   else if (spots[told.at]) start = begin(told.at, facing)
   else if (!failed.has(told.at.split(".")[0]!)) refused.push(unknown("spot", told.at, Object.keys(spots), { at: "start", example: `start: "${scene.start.at}"` }))
   // Someone has to be able to get into each room, unless they begin in it.

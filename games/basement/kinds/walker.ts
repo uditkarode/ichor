@@ -6,7 +6,7 @@ export default character({
   walk: 1.1,
   run: 3,
   sight: false,
-  hearing: 3,
+  hearing: 1.5,
   state: { hunting: false, heard: 0, has_you: false },
   on: {
     start({ self }) {
