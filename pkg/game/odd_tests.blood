@@ -60,3 +60,78 @@ test "a rule that fails in a place without a test is told" {
         assert answer.contains("the rule box.ends failed")
     }
 }
+
+test "a number that is none is refused where a rule gives it to a function" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let answer = tried([
+            ("kinds/ann.ts", COUNTS),
+            ("kinds/ball.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.2, 0.2, 0.2] }, body: \"loose\", state: { size: 1 } })\n"),
+            ("places/yard.ts", "import { place, put } from \"ichor\"\nexport default place({ things: { ann: put(\"ann\", { at: [3, 0, -3] }), ball: put(\"ball\", { at: [2, 0, 2] }) }, start: { at: [0, 0, 1] } })\n"),
+            ("tests/none.ts", """
+    import { test } from "ichor"
+    export default test({
+      place: "yard",
+      play({ bot, world, player, expect }) {
+        const none = Number.NaN
+        const ann = world.thing("ann")
+        const ball = world.thing("ball")
+        const tries: Record<string, () => void> = {
+          goTo: () => ann.goTo({ at: [0, none, 0] }),
+          wait: () => ann.wait(none),
+          push: () => player.push([0, none, 0]),
+          put: () => ball.put({ at: [none, 0, 0] }),
+          follow: () => ann.follow(player, { distance: none }),
+          sound: () => world.sound("glass", [0, none, 0]),
+          spawn: () => world.spawn("ball", { at: [0, none, 0] }),
+          state: () => { ball.size = none },
+        }
+        for (const [name, attempt] of Object.entries(tries)) {
+          let why = ""
+          try { attempt() } catch (e) { why = String(e) }
+          expect(why.includes("NaN") && why.includes("where a number has to be") || name === "state" && why.includes("can't be NaN"), `$${name}: $${why}`)
+        }
+        bot.wait(0.2)
+      },
+    })
+    """),
+        ])?
+        assert answer.contains("\"ok\":true,\"passed\":1")
+    }
+}
+
+test "time goes on, and the line is told, when a pose gives a number that is none" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = write_game([
+            ("game.ts", GAME),
+            ("kinds/wheel.ts", """
+    import { kind } from "ichor"
+    export default kind({
+      model: { box: [0.2, 1, 0.2] },
+      state: { turns: 0, seconds: 0 },
+      pose: ({ self }) => ({ turn: self.turns / self.seconds }),
+    })
+    """),
+            ("places/yard.ts", "import { place, put } from \"ichor\"\nexport default place({ things: { wheel: put(\"wheel\", { at: [2, 0, 2] }) }, start: { at: [0, 0, 1] } })\n"),
+        ])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        let g = Game.open(folders, LIBRARY, .None)?
+        defer g.close()
+        let set = g.set("yard", LIBRARY)?
+        let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"seed\":1}")?
+        let state = state_after(mut g, mut set, 30)?
+        assert state.contains("\"tick\":30")
+        let told = tried([
+            ("game.ts", GAME),
+            ("kinds/wheel.ts", """
+    import { kind } from "ichor"
+    export default kind({
+      model: { box: [0.2, 1, 0.2] },
+      state: { turns: 0, seconds: 0 },
+      pose: ({ self }) => ({ turn: self.turns / self.seconds }),
+    })
+    """),
+            ("places/yard.ts", "import { place, put } from \"ichor\"\nexport default place({ things: { wheel: put(\"wheel\", { at: [2, 0, 2] }) }, start: { at: [0, 0, 1] } })\n"),
+        ])?
+        assert told.contains("kinds/wheel.ts:5") && told.contains("wheel.pose gives NaN for turn")
+    }
+}

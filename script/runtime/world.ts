@@ -3,7 +3,7 @@
  *
  * All that lasts is in `WorldState`, which is plain data. The rest can be made from it and the files of the game.
  */
-import { Costs } from "./cost.js"
+import { Costs, lineOf } from "./cost.js"
 import type { CharacterDef, Data, Files, KindDef, ModelDef, PlaceDef, PlayerDef, Pose, Rule } from "./defs.js"
 import { unlit } from "./handover.js"
 import { isOver, MOST_EFFECTS, newEffect } from "./effects.js"
@@ -24,7 +24,7 @@ import { AUTO, checkSlot, list, read, write } from "./saves.js"
 import type { Kept } from "./saves.js"
 import { settings } from "./settings.js"
 import { Story, short } from "./story.js"
-import { nearest, Refusal, unknown } from "./refusal.js"
+import { nearest, noNumber, notNumber, Refusal, unknown } from "./refusal.js"
 import { CLEAR, FAINT } from "./sounds.js"
 import { aim, around, blast, fly, FAR, hitFor, isOnTarget, launch, shoot, showAims, slide, stick, trace, traceTo } from "./shots.js"
 import type { AimState, Flight, Shot, Stuck } from "./shots.js"
@@ -486,7 +486,10 @@ export class World {
 
   private check(owner: string, key: string, v: unknown): Data {
     if (v === undefined || typeof v === "function" || typeof v === "symbol" || (typeof v === "number" && !Number.isFinite(v))) throw new Refusal(`${owner}.${key} can't be ${String(v)}: state is plain data`)
-    if (v && typeof v === "object" && STATE in v) throw new Refusal(`${owner}.${key} can't hold a thing: state is plain data. Keep its name`, { example: `self.${key} = who.name` })
+    const hold = (x: unknown, deep: number): boolean => !!x && typeof x === "object" && (STATE in x || (deep > 0 && Array.isArray(x) && x.some(y => hold(y, deep - 1))))
+    if (hold(v, 3)) throw new Refusal(`${owner}.${key} can't hold a thing: state is plain data. Keep its name`, { example: `self.${key} = who.name` })
+    const odd = noNumber(v)
+    if (odd) throw notNumber(`${owner}.${key} gets`, odd)
     // Each place in the state has a state of a kernel for itself.
     if (v instanceof State) return v.copy() as unknown as Data
     return v as Data
@@ -896,11 +899,17 @@ export class World {
       if (!t.holder && !t.gone && (t.track || t.pose.now.some(x => x !== 0) || t.home.at.some((x, i) => x !== t.placed[i]))) this.settle(t)
     }
   }
+  /** What a rule gives back, or nothing when there is a number in it that is none. Things stay as they are then. */
+  private given<T>(rule: string, f: Function, got: T): T | undefined {
+    const odd = noNumber(got)
+    if (odd) this.fail(rule, notNumber(`${rule} gives`, odd, { at: lineOf(f) }))
+    return odd ? undefined : got
+  }
   /** Moves things to the pose that their state asks for. */
   pose(t: ThingState): void {
     const def = this.kindOf(t)
     if (def.pose && !t.gone) {
-      const want = this.call(`${t.kind}.pose`, def.pose, { self: this.shapeOf(t) }) as Pose | undefined
+      const want = this.given(`${t.kind}.pose`, def.pose, this.call(`${t.kind}.pose`, def.pose, { self: this.shapeOf(t) }) as Pose | undefined)
       if (want) {
         const slide = want.slide ?? [0, 0, 0]
         const to = [want.turn ?? 0, want.tilt ?? 0, slide[0], slide[1], slide[2]]
@@ -946,7 +955,7 @@ export class World {
   }
   travelOf(t: ThingState): Travel | undefined {
     const { travel } = this.kindOf(t)
-    return travel ? this.call(`${t.kind}.travel`, travel, { self: this.faceOf(t.name) }) as Travel | undefined : { speed: 1 }
+    return travel ? this.given(`${t.kind}.travel`, travel, this.call(`${t.kind}.travel`, travel, { self: this.faceOf(t.name) }) as Travel | undefined) : { speed: 1 }
   }
   /** A thing that moves presses someone against something: it stops, or its rule tells what happens. */
   press(t: ThingState, who: PersonState): void {
@@ -1304,7 +1313,11 @@ export class World {
     this.costs.ticks++
     this.touches.clear()
     this.play(i)
-    for (const p of s.people) if (this.isThere(p)) { moveOn(this, p, i.dt); slide(p, i.dt) }
+    for (const p of s.people) {
+      if (!this.isThere(p)) continue
+      // A task that can't go on ends, so that the time of the world goes on.
+      try { moveOn(this, p, i.dt); slide(p, i.dt) } catch (e) { this.fail(`${p.kind}, task ${p.task.name}`, e); p.task = resting(s.time); p.pushed = [0, 0, 0] }
+    }
     this.show()
     for (const k of host.step(i.dt)) {
       const t = this.slots[k.thing]
@@ -1468,10 +1481,17 @@ export function inWords(x: unknown): string {
   return JSON.stringify(x) ?? String(x)
 }
 
+/** Functions that take numbers of any sort. */
+const ANYTHING = new Set(["log", "pick"])
 /** Getters and functions for the objects that rules get. Both get the object first. */
 function props(get: Record<string, (o: any) => unknown>, call: Record<string, (o: any, ...more: any[]) => unknown>): PropertyDescriptorMap {
   const out: PropertyDescriptorMap = {}
   for (const [k, f] of Object.entries(get)) out[k] = { get() { return f(this) }, enumerable: false }
-  for (const [k, f] of Object.entries(call)) out[k] = { value(...more: unknown[]) { return f(this, ...more) } }
+  for (const [k, f] of Object.entries(call)) out[k] = {
+    value(...more: unknown[]) {
+      if (!ANYTHING.has(k)) for (const x of more) { const odd = noNumber(x); if (odd) throw notNumber(`${k} gets`, odd) }
+      return f(this, ...more)
+    },
+  }
   return out
 }
