@@ -1,0 +1,300 @@
+/**
+ * What the engine calls. Each function takes one text and returns one, as JSON where it is more than a word. The engine's
+ * side is pkg/game.
+ */
+import { Bot, Failed } from "./bot.js"
+import type { Played } from "./bot.js"
+import { sorted } from "./defs.js"
+import type { Data, Files, PlaceDef } from "./defs.js"
+import type { Base, Filling, ModelMade } from "./handover.js"
+import { host } from "./host.js"
+import { declared } from "./names.js"
+import { nearest, Refusal } from "./refusal.js"
+import { places, told } from "./trace.js"
+import type { Told } from "./trace.js"
+import { resting } from "./people.js"
+import { freshPose, inWords, World } from "./world.js"
+import type { Input, WorldState } from "./world.js"
+import { knownPlaces, levelOf } from "./level.js"
+import type { Laid } from "./level.js"
+
+/** What stays for as long as the scripts are loaded. */
+interface Loaded { files: Files; library: { models: Record<string, [number, number, number]>; figures: string[] } }
+let loaded: Loaded | null = null
+let laid: Laid | null = null
+let filling: Filling | null = null
+let world: World | null = null
+
+const game = (): Loaded => { if (!loaded) throw new Refusal("no game is loaded"); return loaded }
+const running = (): World => { if (!world) throw new Refusal("no place is running"); return world }
+
+/** Takes away what would make two runs of a game differ. */
+function tame(): void {
+  const no = (what: string, example: string) => () => { throw new Refusal(`${what} differs from run to run. Use the world's own`, { example }) }
+  Math.random = no("Math.random", "world.random()") as () => number
+  const all = globalThis as unknown as Record<string, unknown>
+  all["Date"] = new Proxy(function () {}, { construct: no("the clock", "world.time"), get: no("the clock", "world.time"), apply: no("the clock", "world.time") })
+  delete all["performance"]
+}
+tame()
+
+/** Variables of a file last longer than the state of the world, so that a saved game would miss them. */
+function hidden(made: Record<string, unknown>): Refusal[] {
+  const out: Refusal[] = []
+  for (const path of Object.keys(made)) {
+    const lines = host.file(`${path}.js`).split("\n")
+    lines.forEach((l, i) => {
+      const m = /^(?:export )?(?:let|var) (\w+)/.exec(l)
+      if (m) out.push(new Refusal(`${m[1]} is a variable outside of the state, which saving and reloading lose`, { at: `${path}.js:${i + 1}`, example: `state: { ${m[1]}: 0 }` }))
+    })
+  }
+  return out
+}
+
+/** What the types can't tell about a game. */
+function wrong(files: Files): Refusal[] {
+  const out: Refusal[] = []
+  if (files.places.size && !files.places.has(files.game.first)) out.push(new Refusal(`game.ts begins with the place "${files.game.first}", which is not there`, { at: "game.ts", valid: [...files.places.keys()] }))
+  for (const [name, k] of files.kinds) if (typeof k.model === "string" && !files.models.has(k.model) && !game().library.models[k.model]) out.push(new Refusal(`there is no model "${k.model}"`, { at: `kinds/${name}.ts`, valid: nearest(k.model, [...files.models.keys(), ...Object.keys(game().library.models)]), example: `model: { box: [0.5, 1, 0.5] }` }))
+  for (const name of files.kinds.keys()) if (files.characters.has(name)) out.push(new Refusal(`two files have the name ${name}`, { at: `kinds/${name}` }))
+  return out
+}
+
+const calls: Record<string, (text: string) => unknown> = {
+  /** Reads what the files export. Returns the names as types, and what is wrong. */
+  engine_load() {
+    const made = (globalThis as unknown as { files_of_game: Record<string, unknown> }).files_of_game
+    const library = JSON.parse(host.library()) as Loaded["library"]
+    const { files, problems } = sorted(made)
+    loaded = { files, library }
+    problems.push(...hidden(made), ...wrong(files))
+    const known = knownPlaces(files)
+    return {
+      names: declared(files, { ...known, models: Object.keys(library.models), figures: library.figures }),
+      problems: problems.map(told),
+      title: files.game.title, first: files.game.first, places: [...files.places.keys()],
+      tests: [...files.tests].map(([name, t]) => ({ name, place: t.place })),
+    }
+  },
+
+  /** The scene that a place stands on. */
+  engine_base(name: string): Base { return (laid = levelOf(game().files, name)).base },
+
+  /** Works out where all things are, with questions about the scene. */
+  engine_fill(name: string) {
+    const { files, library } = game()
+    const problems: Refusal[] = []
+    const placed = laid!.fill(library.models, problems)
+    const def = files.places.get(name)!
+    const things: Filling["things"] = []
+    const people: Filling["people"] = []
+    const models = new Set<string>()
+    for (const [n, p] of Object.entries(def.things)) {
+      const at = placed.get(n)
+      if (!at) continue
+      const kind = files.kinds.get(p.put)
+      if (!kind) { people.push({ name: n, kind: p.put, figure: files.characters.get(p.put)!.figure, at: at.at, heading: at.heading }); continue }
+      const model = modelName(p.put, kind.model)
+      models.add(model)
+      things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, at: at.at, turn: at.turn, shown: true })
+    }
+    // A pose can show any of the game's own models later.
+    for (const m of files.models.keys()) models.add(m)
+    filling = { models: [...models].map(m => modelMade(files, m)), things, people }
+    return { filling, problems: problems.map(told) }
+  },
+
+  /** Begins the place anew. */
+  engine_begin(text: string) {
+    const { seed, keep } = JSON.parse(text || "{}") as { seed?: number; keep?: WorldState }
+    world = begin(seed ?? 1, keep ?? null)
+    return { problems: takeProblems(world) }
+  },
+
+  /** One frame of the live game. */
+  engine_tick(text: string) {
+    const w = running()
+    const i = JSON.parse(text) as Input
+    if (!w.s.screens.paused && w.s.stage === "play") w.step(i)
+    w.show()
+    const problems = takeProblems(w)
+    return w.s.next || problems.length ? { next: w.s.next, problems } : undefined
+  },
+
+  engine_save() {
+    const w = running()
+    return w.s
+  },
+
+  /** Plays one test from the start of its place. */
+  engine_test(text: string) {
+    const { name, seed } = JSON.parse(text) as { name: string; seed?: number }
+    const { files } = game()
+    const def = files.tests.get(name)!
+    const w = (world = begin(seed ?? 1, null))
+    const bot = new Bot(w, files, def, () => ({ found: false, there: [] }))
+    let error: unknown = null
+    const tell = (): void => { const p = w.problems[0]; if (p) throw new Failed(`the rule ${p.rule} failed`, { from: p.error }) }
+    try {
+      tell()
+      def.play({ bot, world: w.face, player: w.playerFace, expect(fact: boolean, why: string) { if (!fact) throw new Failed(`expected: ${why}`) } })
+    } catch (e) { error = e }
+    const p = w.s.player
+    const out: Omit<Played, "error" | "inputs" | "path"> & Record<string, unknown> = {
+      name, ok: error === null, seconds: Math.round(w.s.time * 10) / 10, step: bot.step, log: w.logs.slice(-20), won: w.s.stage === "won", stage: w.s.stage,
+      state: { player: { at: p.at.map(x => Math.round(x * 100) / 100), area: w.map.areaOf(p.at), items: p.items }, time: Math.round(w.s.time * 10) / 10 },
+      path: bot.path.map(x => Math.round(x * 10) / 10), inputs: bot.inputs.map(x => Math.round(x * 1e5) / 1e5),
+      ...(error === null ? {} : { failed: { step: bot.step, second: Math.round(w.s.time * 10) / 10, ...told(error), ...(w.s.ending ? { ending: w.s.ending } : {}) } }),
+    }
+    return out
+  },
+
+  /** Runs a piece of code against a fresh place, and returns what it returns. */
+  engine_run(text: string) {
+    const { seed } = JSON.parse(text || "{}") as { seed?: number }
+    const { files } = game()
+    const f = (globalThis as unknown as { code_to_run: (e: object) => unknown }).code_to_run
+    const w = (world = begin(seed ?? 1, null))
+    const bot = new Bot(w, files, { place: w.s.place, play() {} }, () => ({ found: false, there: [] }))
+    try {
+      const result = f({ bot, world: w.face, player: w.playerFace, level: laid!.map })
+      return { ok: true, result: plain(result), ...(w.logs.length ? { log: w.logs.slice(-40) } : {}), ...(w.problems.length ? { problems: takeProblems(w) } : {}) }
+    } catch (e) { return { ok: false, failed: [{ step: bot.step, ...told(e) }], ...(w.logs.length ? { log: w.logs.slice(-40) } : {}) } }
+  },
+
+  /** Puts the lines of the compiler into the form that all answers have. */
+  engine_explain(text: string) { return explain(text) },
+
+  /** The place in the TypeScript for the trace of an error that ended a call. */
+  engine_trace(text: string) {
+    const { why, stack } = JSON.parse(text) as { why: string; stack: string }
+    const at = places(stack)
+    return { why, ...(at[0] ? { at: at[0] } : {}), ...(at[1] ? { from: at[1] } : {}) }
+  },
+}
+
+const takeProblems = (w: World): (Told & { rule: string; count: number })[] => {
+  const out = w.problems.map(p => ({ rule: p.rule, count: p.count, ...told(p.error) }))
+  w.problems = []
+  return out
+}
+
+/** A model that a kind describes as a box has the kind's name. */
+const modelName = (kind: string, m: string | { box: [number, number, number] }): string => (typeof m === "string" ? m : `box of ${kind}`)
+function modelMade(files: Files, name: string): ModelMade {
+  if (name.startsWith("box of ")) {
+    const m = files.kinds.get(name.slice(7))!.model as { box: [number, number, number]; color?: string }
+    return { name, size: m.box, file: null, parts: [{ box: m.box, round: 0.004, material: { color: m.color ?? "#9a9a96", rough: 0.7 } }] }
+  }
+  const own = files.models.get(name)
+  if (own) return { name, size: own.size, file: own.file ?? null, parts: own.parts ?? null }
+  return { name, size: game().library.models[name]!, file: null, parts: null }
+}
+
+/** The world of a place at its first moment. `keep` is a state that goes on, as after a change of the files. */
+function begin(seed: number, keep: WorldState | null): World {
+  const { files } = game()
+  const f = filling!
+  const def: PlaceDef = files.places.get(laid!.name)!
+  const copy = (d: Record<string, Data> | undefined): Record<string, Data> => JSON.parse(JSON.stringify(d ?? {}))
+  const person = (name: string, kind: string, at: [number, number, number], heading: number, state: Record<string, Data>, route: string[], wait: number): WorldState["people"][number] => ({
+    name, kind, state, at: [...at], heading, speed: 0, items: [], task: resting(0), route: { spots: route, wait }, notice: 0, sees: {}, saying: null, doing: 0, looks: null, stride: 0,
+  })
+  const start = laid!.start
+  const s: WorldState = {
+    place: laid!.name, time: 0, tick: 0, dt: 1 / 60, dice: seed | 0, stage: "play", ending: "", shared: copy(files.game.state),
+    things: f.things.map(t => ({
+      name: t.name, kind: t.kind, state: { ...copy(files.kinds.get(t.kind)!.state), ...copy(def.things[t.name]!.where["state"]) }, home: { at: [...t.at], turn: [...t.turn] },
+      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: null, model: t.model,
+    })),
+    people: f.people.map(p => {
+      const where = def.things[p.name]!.where
+      return person(p.name, p.kind, p.at, p.heading, { ...copy(files.characters.get(p.kind)!.state), ...copy(where["state"]) }, (where["patrol"] as string[] | undefined) ?? [], (where["wait"] as number | undefined) ?? 2)
+    }),
+    player: { ...person("player", "player", start.at, start.heading, {}, [], 0), pitch: 0, velocity: [0, 0, 0], grounded: true, sneaks: false, runs: false, height: 1.64, lit: 1, target: null, hint: null },
+    timers: [], touching: [], inside: {}, screens: { focus: null, scroll: {}, paused: false }, next: null,
+  }
+  host.reset()
+  f.things.forEach((t, i) => { host.body(i, t.body === "still" ? 1 : t.body === "loose" ? 2 : 3); host.put(i, t.at, t.turn); host.model(i, t.model) })
+  host.stand(s.player.at)
+  if (def.look) host.look(typeof def.look === "string" ? { from: def.look } : def.look)
+  if (keep) carryOver(keep, s)
+  const w = new World(files, laid!.map, s)
+  if (!keep) w.begin()
+  return w
+}
+
+/** Lets what was going on in `from` go on in `to`, as far as the same things are in both. */
+function carryOver(from: WorldState, to: WorldState): void {
+  if (from.place !== to.place) return
+  const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
+  const keepState = (was: Record<string, Data>, now: Record<string, Data>): void => { for (const k of Object.keys(now)) if (k in was && (typeof was[k] === typeof now[k] || now[k] === null || was[k] === null)) now[k] = was[k]! }
+  Object.assign(to, { time: from.time, tick: from.tick, dice: from.dice, stage: from.stage, ending: from.ending, timers: from.timers, touching: from.touching, inside: from.inside, screens: from.screens })
+  keepState(from.shared, to.shared)
+  to.player = { ...to.player, ...from.player, items: from.player.items.filter(i => to.things.some(t => t.name === i)) }
+  host.stand(to.player.at)
+  to.things.forEach((t, i) => {
+    const was = from.things.find(x => x.name === t.name && x.kind === t.kind)
+    if (!was) return
+    keepState(was.state, t.state)
+    Object.assign(t, { holder: was.holder, gone: was.gone })
+    if (same(was.home, t.home) || same(was.pose.now, t.pose.now)) t.pose = was.pose
+    if (t.holder || t.gone) host.body(i, 0)
+  })
+  to.people.forEach((p, i) => {
+    const was = from.people.find(x => x.name === p.name && x.kind === p.kind)
+    if (!was) return
+    const { route } = p
+    to.people[i] = { ...was, state: p.state, route }
+    keepState(was.state, p.state)
+  })
+}
+
+/** What code gave back, as data that can be printed: things by their names. */
+function plain(x: unknown, depth = 0): unknown {
+  if (x === undefined) return null
+  if (x === null || typeof x !== "object") return typeof x === "number" ? Math.round(x * 1000) / 1000 : typeof x === "function" ? "a function" : x
+  if (depth > 6) return "..."
+  if (Array.isArray(x)) return x.slice(0, 200).map(y => plain(y, depth + 1))
+  if (Object.getPrototypeOf(x) !== Object.prototype) return inWords(x)
+  return Object.fromEntries(Object.entries(x).slice(0, 100).map(([k, v]) => [k, plain(v, depth + 1)]))
+}
+
+/** One mistake that the compiler found, in a line of its own and the lines below it that begin with a space. */
+function explain(text: string): Told[] {
+  const { files, library } = game()
+  const lists: Record<string, () => string[]> = {
+    KindName: () => [...files.kinds.keys(), ...files.characters.keys()],
+    ThingName: () => [...files.places.values()].flatMap(p => Object.keys(p.things)),
+    AreaName: () => Object.keys(knownPlaces(files).areas),
+    Spot: () => Object.entries(knownPlaces(files).areas).flatMap(([a, spots]) => [a, ...spots.map(s => `${a}.${s}`)]),
+    SurfaceName: () => knownPlaces(files).surfaces,
+    ModelName: () => [...files.models.keys(), ...Object.keys(library.models)],
+    FigureName: () => library.figures,
+    PlaceName: () => [...files.places.keys()],
+    BaseName: () => knownPlaces(files).bases,
+  }
+  const out: Told[] = []
+  for (const line of text.split("\n")) {
+    const m = /^(.*?)\((\d+),(\d+)\): error TS(\d+): (.*)$/.exec(line)
+    if (!m) { if (line.trim() && out.length) out[out.length - 1]!.why += `. ${line.trim()}`; else if (line.trim()) out.push({ why: line.trim() }); continue }
+    const file = m[1]!.replace(/^.*?((?:kinds|places|ui|assets|tests)\/[^/]+|game\.ts|[^/]+)$/, "$1")
+    const why = m[5]!.replace(/State<NoInfer<(.*?)>>/g, "$1").replace(/import\("ichor"\)\./g, "")
+    const t: Told = { why, at: `${file}:${m[2]}` }
+    const word = /^(?:Type|Argument of type) '"([^"]*)"' is not assignable to (?:type|parameter of type) '(.*?)'/.exec(why)
+    if (word) {
+      const names = Object.keys(lists).filter(n => new RegExp(`\\b${n}\\b`).test(word[2]!))
+      const all = names.length ? names.flatMap(n => lists[n]!()) : [...word[2]!.matchAll(/"([^"]*)"/g)].map(x => x[1]!)
+      if (all.length) { t.valid = nearest(word[1]!, [...new Set(all)]); t.why = `"${word[1]}" is not a name that fits here${names.length ? ` (${names.join(" or ")})` : ""}` }
+    }
+    out.push(t)
+  }
+  return out
+}
+
+for (const [name, f] of Object.entries(calls)) {
+  (globalThis as unknown as Record<string, unknown>)[name] = (text: string): string => {
+    const out = f(text)
+    return out === undefined ? "" : JSON.stringify(out)
+  }
+}

@@ -68,6 +68,16 @@ export const host = {
     return out
   },
 
+  /** The loose things that moved in the last step, and how they lie. */
+  moved(): { thing: number; at: V3; turn: Q4 }[] {
+    const n = numbers("moved")
+    const out = []
+    for (let i = 0; i < n.length; i += 8) out.push({ thing: n[i]!, at: [n[i + 1]!, n[i + 2]!, n[i + 3]!] as V3, turn: [n[i + 4]!, n[i + 5]!, n[i + 6]!, n[i + 7]!] as Q4 })
+    return out
+  },
+  /** Puts all loose things of the scene back to where they were when the place was loaded. */
+  reset(): void { ask("reset") },
+
   // --- The player's body
 
   stand(at: V3): void { ask("stand", "", ...at) },
@@ -78,13 +88,12 @@ export const host = {
     return { at: [n[0]!, n[1]!, n[2]!], speed: [n[3]!, n[4]!, n[5]!], grounded: n[6] !== 0, touches: n[7]! }
   },
 
-  // --- What is shown and heard. Tests go without it.
+  // --- What is shown and heard. In a test only the bodies of characters count.
 
-  /** Where a character is and what they do. `doing` is one of DOING. */
+  /** Where a character is and what they do. `doing` is one of DOING, and `looks` is the point that their eyes are on. */
   person(who: number, at: V3, heading: number, speed: number, doing: number, looks: V3 | null): void {
     ask("person", "", who, ...at, heading, speed, doing, ...(looks ?? []))
   },
-  camera(eye: V3, yaw: number, pitch: number): void { ask("camera", "", ...eye, yaw, pitch) },
   look(look: object): void { ask("look", JSON.stringify(look)) },
   /** A picture over the picture: see ui.ts. */
   paint(list: number[]): void { ask("paint", "", list) },
@@ -92,6 +101,10 @@ export const host = {
   /** Whether the mouse is free, for screens with buttons. */
   mouse(free: boolean): void { ask("mouse", "", free ? 1 : 0) },
   log(text: string): void { ask("log", text) },
+  /** What is there without a game: models with their sizes, and figures. */
+  library(): string { return ask("library") as string },
+  /** The text of a file that the compiler wrote, or an empty one. */
+  file(path: string): string { return ask("file", path) as string },
 }
 
 /** What a character does beside walking. */

@@ -254,7 +254,7 @@ declare module "ichor" {
     hit?(e: CharacterEvent<S> & { readonly speed: number }): void
   }
   export interface Heard { readonly name: SoundName; readonly at: Vec3; readonly area: AreaName | null; /** From 0 to 1. */ readonly level: number; readonly by: Person | Thing | null }
-  export type Task = "goTo" | "follow" | "flee" | "patrol" | "lookAt" | "lookAround" | "sit" | "say" | "wait" | "none"
+  export type Task = "goTo" | "follow" | "flee" | "patrol" | "lookAt" | "lookAround" | "sit" | "use" | "wait" | "none"
 
   /** The player or a character. */
   export interface Person extends Body {
@@ -281,6 +281,7 @@ declare module "ichor" {
     /** From 0 for calm to 1 for certain: how far they made out the player. */
     readonly notice: number
     goTo(where: Where | Spot | ThingName | Vec3, how?: { readonly run?: boolean }): void
+    /** Stays within some meters of someone, 1.5 by default. `touch` begins at 0.8. */
     follow(who: Person, how?: { readonly run?: boolean; readonly distance?: number }): void
     flee(from: Person | Vec3, how?: { readonly meters?: number }): void
     /** Goes from spot to spot again and again. Without spots, those that the place gave to it. */
@@ -288,7 +289,7 @@ declare module "ichor" {
     lookAt(what: Body | Spot | Vec3): void
     lookAround(seconds: number): void
     sit(on: Thing | ThingName): void
-    /** Says a line, which the player reads and others near hear. */
+    /** Says a line while they go on with their task. The player reads it, and others near hear it. */
     say(text: string, how?: { readonly seconds?: number }): void
     wait(seconds: number): void
     use(what: Thing | ThingName): void
