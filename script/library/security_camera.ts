@@ -6,7 +6,7 @@ const black = { color: "#0d0e10", rough: 0.3 } as const
 
 export default model({
   size: [w, h, d],
-  words: "cctv surveillance camera wall watch video",
+  words: "cctv, cctv camera, surveillance camera, wall camera, camera",
   parts: [
     // The plate on the wall, an arm with its joints, and a cable.
     { parts: [

@@ -8,7 +8,7 @@ const half = [[0, 0.004], [0.208, 0.004], [0.2095, 0.0075], [0.204, 0.0145], [0.
 
 export default model({
   size: [w, h, d],
-  words: "accounts open book records register logbook writing",
+  words: "open book, account book, logbook, register, record book, guest book",
   parts: [
     // The covers with corners of brass, and the pages that lie open.
     { box: [w, 0.004, d], round: 0.0014, material: { of: "leather", color: "#3a2417" } },

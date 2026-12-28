@@ -5,7 +5,7 @@ const wood = "walnut"
 
 export default model({
   size: [w, h, d],
-  words: "standing looking glass bedroom dressing reflection",
+  words: "standing mirror, dressing mirror, full length mirror",
   parts: [
     // The glass in its frame leans between two posts.
     { parts: [

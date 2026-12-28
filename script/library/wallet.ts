@@ -7,7 +7,7 @@ const note = { of: "paper", color: "#9fb08c" } as const
 
 export default model({
   size: [w, h, d],
-  words: "purse money leather billfold pocket",
+  words: "purse, billfold, leather wallet",
   parts: [
     // Folded once, with the fold on the left, and notes that stick out.
     { box: [w - 0.003, 0.0075, d], round: 0.0032, swell: 0.001, at: [-0.0015, 0.0003, 0], material: hide },

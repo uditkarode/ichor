@@ -5,7 +5,7 @@ const ink = { color: "#16181b", rough: 0.6 } as const
 
 export default model({
   size: [0.12, 0.165, 0.062],
-  words: "clock bell ring bedside time wake",
+  words: "bedside clock, bell clock",
   parts: [
     // A drum on two feet, with bells and a hammer on top.
     { parts: [

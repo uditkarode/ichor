@@ -6,7 +6,7 @@ const thick = 0.0026
 
 export default model({
   size: [w, h, d],
-  words: "novel diary reading hardcover volume notebook",
+  words: "novel, diary, red book, closed book, old book",
   parts: [
     // It lies on its back cover, with the spine on the left.
     { box: [w - 0.007, thick, d], round: 0.0009, at: [-0.0035, 0, 0], material: cover },

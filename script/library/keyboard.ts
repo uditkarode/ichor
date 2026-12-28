@@ -22,7 +22,7 @@ const keys = rows.flatMap((row, r) => {
 
 export default model({
   size: [w, h, d],
-  words: "keys computer pc typing",
+  words: "computer keyboard, pc keyboard",
   parts: [
     // It leans to the front on two feet.
     { parts: [

@@ -7,7 +7,7 @@ const front = -d / 2
 
 export default model({
   size: [w, h, d],
-  words: "computer notebook portable pc macbook screen",
+  words: "notebook computer, portable computer, laptop computer",
   parts: [
     // The base with its keys and the pad.
     { outline: [[-w / 2, 0], [w / 2, 0], [w / 2, 0.215], [-w / 2, 0.215]], depth: 0.013, corners: 0.01, round: 0.003, at: [0, 0.0085, front], turn: [0, 90, 0], material: metal },

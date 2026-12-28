@@ -5,7 +5,7 @@ const metal = { color: "#a6a8a7", rough: 0.42, metal: true } as const
 
 export default model({
   size: [w, h, d],
-  words: "air duct grille shaft ventilation grate crawl",
+  words: "air vent, air duct, ventilation grille, ventilation shaft, grate, air grille",
   parts: [
     // A frame with slats that lean, and the dark of the duct behind them.
     { outline: [[-w / 2, 0], [w / 2, 0], [w / 2, h], [-w / 2, h]], holes: [[[-w / 2 + 0.036, 0.036], [w / 2 - 0.036, 0.036], [w / 2 - 0.036, h - 0.036], [-w / 2 + 0.036, h - 0.036]]], depth: 0.012, corners: 0.004, round: 0.003, at: [0, 0, d / 2 - 0.02], material: metal },

@@ -18,6 +18,8 @@ declare module "ichor" {
   export interface Surfaces {}
   /** Models, from assets/ and from the library. */
   export interface Models {}
+  /** Materials of the game, from assets/. */
+  export interface Materials {}
   /** Figures that a character can have. */
   export interface Figures {}
   export interface Places {}
@@ -479,7 +481,7 @@ declare module "ichor" {
     top?: number
     /** Who made it and the license, for files from elsewhere. */
     credit?: string
-    /** Other words that `ichor make` finds it by. */
+    /** Other names of it, with commas between them, that `ichor make` finds it by. */
     words?: string
   }
   /** A point of a flat line, in meters. */
@@ -542,7 +544,38 @@ declare module "ichor" {
    */
   export function each(count: number, part: (i: number) => Part | readonly Part[]): Part
   export function each<const T>(list: readonly T[], part: (item: T, i: number) => Part | readonly Part[]): Part
-  export type MaterialName = "oak" | "walnut" | "pine" | "steel" | "brass" | "iron" | "paper" | "leather" | "plaster" | "brick" | "concrete" | "tiles" | "glass" | "rubber" | "cloth" | "plastic"
+  /**
+   * A material of the game by a name of its own, the default export of a file in assets/. Models and rooms use it by the name of the file.
+   * `ichor make` writes one for words such as "mossy stone floor".
+   * @example
+   * export default material({ of: "steel", color: "#24405c", rough: 0.6 })
+   */
+  export function material(def: MaterialDef): OwnMaterial
+  export interface OwnMaterial { readonly like?: string }
+  export interface MaterialDef {
+    /** What it is but for the rest of what is said here. */
+    of?: EngineMaterial
+    /** In place of its own color, or the average color of `pictures`. */
+    color?: Color
+    /** From 0 for a mirror to 1 for chalk, or the average of `pictures`. */
+    rough?: number
+    metal?: boolean
+    /** Lux that it shines with. */
+    glow?: number
+    /** A folder in assets/ with the pictures color, normal and shine, as jpg or png: its color, its relief, and how rough it is in green and whether it is metal in blue. */
+    pictures?: string
+    /** How many meters the pictures are wide. */
+    wide?: number
+    /** How it sounds. */
+    like?: "stone" | "plaster" | "brick" | "wood" | "metal" | "fabric" | "ceramic" | "plastic" | "rubber" | "grass"
+    /** Who made it and the license, for pictures from elsewhere. */
+    credit?: string
+    /** Other names of it, with commas between them, that `ichor make` finds it by. */
+    words?: string
+  }
+  export type EngineMaterial = "oak" | "walnut" | "pine" | "steel" | "brass" | "iron" | "paper" | "leather" | "plaster" | "brick" | "concrete" | "tiles" | "glass" | "rubber" | "cloth" | "plastic"
+  /** The materials of the engine, and those of the game. */
+  export type MaterialName = EngineMaterial | keyof Materials
   export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; /** Lux that it shines with. */ readonly glow?: number }
 
   // ---------------------------------------------------------------------------------------------------------------

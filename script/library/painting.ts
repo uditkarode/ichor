@@ -8,7 +8,7 @@ const paint = (layer: number, color: Color, outline: readonly Vec2[], corners = 
 
 export default model({
   size: [w, h, d],
-  words: "picture art frame landscape canvas museum gallery wall",
+  words: "picture, framed picture, art, landscape painting, oil painting, picture frame, seascape",
   parts: [
     // A frame of steps with ornaments at its corners.
     { outline: [[-w / 2, 0], [w / 2, 0], [w / 2, h], [-w / 2, h]], holes: [[[-w / 2 + 0.034, 0.034], [w / 2 - 0.034, 0.034], [w / 2 - 0.034, h - 0.034], [-w / 2 + 0.034, h - 0.034]]], depth: 0.032, corners: 0.002, round: 0.006, at: [0, 0, d / 2 - 0.02], material: gold },

@@ -4,7 +4,7 @@ const glaze = { color: "#c9c4b6", rough: 0.16 } as const
 
 export default model({
   size: [0.118, 0.096, 0.084],
-  words: "mug coffee tea drink hot",
+  words: "mug, coffee cup, coffee mug, tea cup, cup of coffee, coffee",
   parts: [
     // The mug with an unglazed foot, its handle on the left, and coffee in it.
     { lathe: [[0.028, 0], [0.0305, 0.0006], [0.031, 0.003], [0, 0.003]], at: [-0.017, 0, 0], round: 0.0004, material: { color: "#a08a6c", rough: 0.8 } },

@@ -5,9 +5,11 @@
 import { Bot, Failed, moment } from "./bot.js"
 import { sorted } from "./defs.js"
 import type { Data, Files, ModelDef, PlaceDef } from "./defs.js"
-import type { Base, Filling, ModelMade } from "./handover.js"
+import type { Base, Filling, MaterialMade, ModelMade } from "./handover.js"
 import { host } from "./host.js"
 import { help } from "./help.js"
+import { find, listOf } from "./find.js"
+import type { Asked } from "./find.js"
 import { declared } from "./names.js"
 import { nearest, Refusal, unknown } from "./refusal.js"
 import { places, told } from "./trace.js"
@@ -97,7 +99,7 @@ const calls: Record<string, (text: string) => unknown> = {
   },
 
   /** The scene that a place stands on. */
-  engine_base(name: string): Base { return (laid = levelOf(game().files, name)).base },
+  engine_base(name: string): Base { return { ...(laid = levelOf(game().files, name)).base, materials: materialsMade(game().files) } },
 
   /** Works out where all things are, with questions about the scene. */
   engine_fill(name: string) {
@@ -156,11 +158,17 @@ const calls: Record<string, (text: string) => unknown> = {
     const { files, library } = loaded ?? { files: null, library: readLibrary() }
     const names = JSON.parse(text) as string[]
     for (const n of names) if (!files?.models.has(n) && !(n in library.models)) throw unknown("model", n, [...(files?.models.keys() ?? []), ...Object.keys(library.models)])
-    return { models: names.map(n => modelMade(files?.models.get(n) ?? library.parts.get(n), n, library.models[n]!)) }
+    return { materials: files ? materialsMade(files) : [], models: names.map(n => modelMade(files?.models.get(n) ?? library.parts.get(n), n, library.models[n]!)) }
   },
 
   /** What there is to know about a word. */
-  engine_help(text: string) { const { word, types } = JSON.parse(text) as { word: string; types: string }; return help(word, types) },
+  engine_help(text: string) {
+    const { word, types, own } = JSON.parse(text) as { word: string; types: string; own: Asked["own"] }
+    return listOf(word, own) ?? help(word, types)
+  },
+
+  /** What fits a few words, for `ichor make`. */
+  engine_find(text: string) { return find(JSON.parse(text) as Asked) },
 
   /** The game on one screen. */
   engine_brief(text: string) {
@@ -304,6 +312,10 @@ function boxMade(files: Files, name: string): ModelMade {
   const m = files.kinds.get(name.slice(7))!.model as { box: [number, number, number]; color?: string }
   return { name, size: m.box, file: null, turn: 0, parts: [{ box: m.box, round: 0.004, material: { color: m.color ?? "#9a9a96", rough: 0.7 } }] }
 }
+/** The materials that files in assets/ describe. */
+const materialsMade = (files: Files): MaterialMade[] => [...files.materials].map(([name, m]) => ({
+  name, of: m.of ?? null, pictures: m.pictures ?? null, wide: m.wide ?? null, color: m.color ?? null, rough: m.rough ?? null, metal: m.metal ?? null, glow: m.glow ?? null, like: m.like ?? null,
+}))
 /** A model as the engine makes it. One without a definition is a file of the library, with the size `size`. */
 const modelMade = (def: ModelDef | undefined, name: string, size: [number, number, number]): ModelMade => ({ name, size: def?.size ?? size, file: def?.file ?? null, turn: def?.turn ?? 0, parts: def?.parts ?? null })
 

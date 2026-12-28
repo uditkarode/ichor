@@ -6,7 +6,7 @@ const front = -d / 2
 
 export default model({
   size: [w, h, d],
-  words: "strongbox vault",
+  words: "strongbox, vault, steel safe, bank safe",
   parts: [
     { box: [w, h - 0.03, d - 0.05], round: 0.012, at: [0, 0.03, 0.025], material: paint },
     each([-1, 1], x => each([-1, 1], z => ({ cylinder: [0.028, 0.032], at: [x * (w / 2 - 0.05), 0, z * (d / 2 - 0.07)], material: "rubber" }))),

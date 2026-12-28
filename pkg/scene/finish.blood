@@ -24,7 +24,8 @@ pub struct Finish {
 
 /// A material with pictures of its color, its relief and its shine, if they are there. A picture is `wide` meters wide.
 /// `color`, `rough` and `metal` are those of the pictures on average. `like` is the kind of stuff, where the name does not say it.
-priv struct Kind { of: str, file: str, wide: f32, color: math.Vec3, rough: f32, metal: bool = false, colored: bool = true, shines: bool = true, floor: bool = false, like: str = "" }
+/// `folder` is that of the pictures `color`, `normal` and `shine`, for those that are not in `PICTURES`. `now` changes it.
+priv struct Kind { of: str, file: str, folder: str = "", clear: bool = false, glow: f32 = 0.0, wide: f32, color: math.Vec3, rough: f32, metal: bool = false, colored: bool = true, shines: bool = true, floor: bool = false, like: str = "", now: Option<Finish> = .None }
 
 priv const KINDS: [Kind; 19] = [
     Kind { of: "oak", file: "oak", wide: 1.83, color: math.Vec3 { x: 0.400, y: 0.255, z: 0.135 }, rough: 0.42, like: "wood" },
@@ -77,40 +78,96 @@ pub fn read_color(text: str) -> Option<math.Vec3> {
 /// A finish from the name of a material or from a color.
 pub fn Finish.read(text: str) -> Finish { if read_color(text) is .Some(c) { Finish { color: .Some(c) } } else { Finish { of: text.clone() } } }
 
-priv fn picture(file: str, end: str) -> str { "$PICTURES/$file$end.dds" }
+/// The path of a picture of a material, if it is there. `what` is `color`, `normal` or `shine`.
+priv fn Kind.picture(k: Kind, what: str) -> Option<str> needs { std.sys.Fs } {
+    if k.folder == "" {
+        let path = "$PICTURES/${k.file}${if what == "color" { "" } else { "_$what" }}.dds"
+        return if std.sys.Fs.exists(path) ?? false { .Some(path) } else { .None }
+    }
+    for end in ["jpg", "png", "webp", "dds"] {
+        let path = std.path.join(k.folder, "$what.$end")
+        if std.sys.Fs.exists(path) ?? false { return .Some(path) }
+    }
+    .None
+}
+
+/// A material that a game describes. What it leaves out is that of the material `of`, or plain.
+pub struct NewMaterial {
+    pub name: str
+    pub of: str = ""
+    /// A folder with the pictures `color`, `normal` and `shine`, or an empty text.
+    pub pictures: str = ""
+    /// How many meters wide the pictures are, and their average color, roughness and metal.
+    pub wide: Option<f32> = .None
+    pub color: Option<math.Vec3> = .None
+    pub rough: Option<f32> = .None
+    pub metal: Option<bool> = .None
+    pub glow: f32 = 0.0
+    /// `wood`, `metal`, `stone` and so on, for its sound and its grain.
+    pub like: str = ""
+}
+
+/// Makes a material known by its name, for what is added to the scene from now on.
+pub fn Scene.name_material(mut s: Scene, x: NewMaterial) {
+    for floor in [false, true] {
+        let k = s.kind_of(x.of, floor)
+        if x.pictures != "" {
+            k.folder = x.pictures.clone()
+            k.colored = true
+            k.shines = true
+        }
+        // Pictures of the engine keep their own average, and a new color changes them.
+        let made = Kind { of: x.name.clone(), file: if x.pictures != "" { x.name.clone() } else { k.file.clone() }, floor, glow: x.glow, wide: x.wide ?? k.wide, like: if x.like == "" { k.like.clone() } else { x.like.clone() }, ..k }
+        if x.pictures != "" {
+            made.color = x.color ?? PLAIN
+            made.rough = x.rough ?? 0.8
+            made.metal = x.metal ?? false
+        } else { made.now = .Some(Finish { of: "", color: x.color, rough: x.rough, metal: x.metal }) }
+        s.kinds.push(made)
+    }
+}
+
+/// The material of a name, or a plain one.
+priv fn Scene.kind_of(s: Scene, of: str, floor: bool) -> Kind {
+    let clear = of == "glass"
+    let k = Kind { of: of.clone(), file: if of == "" { "plain" } else { of.clone() }, wide: 1.0, color: if clear { GLASS } else { PLAIN }, rough: if clear { 0.0 } else { 0.6 }, clear }
+    for x in KINDS { if x.of == of && (!x.floor || floor) { k = x.clone() } }
+    for x in s.kinds { if x.of == of && x.floor == floor { k = x.clone() } }
+    k
+}
 
 /// The material that a finish is, added once. `floor` is for what one walks on.
 pub fn Scene.add_finish(mut s: Scene, f: Finish, floor: bool) -> Coating needs { std.sys.Fs } {
-    let clear = f.of == "glass"
-    let k = Kind { of: f.of.clone(), file: if f.of == "" { "plain" } else { f.of.clone() }, wide: 1.0, color: if clear { GLASS } else { PLAIN }, rough: if clear { 0.0 } else { 0.6 } }
-    for x in KINDS { if x.of == f.of && (!x.floor || floor) { k = x.clone() } }
-    let color = (f.color ?? k.color).min(math.Vec3.splat(WHITEST))
-    let rough = f.rough ?? k.rough
-    let metal = f.metal ?? k.metal
+    let k = s.kind_of(f.of, floor)
+    let own = k.now ?? Finish {}
+    let color = (f.color ?? own.color ?? k.color).min(math.Vec3.splat(WHITEST))
+    let rough = f.rough ?? own.rough ?? k.rough
+    let metal = f.metal ?? own.metal ?? k.metal
+    let glow = if f.glow > 0.0 { f.glow } else { k.glow }
     let grained = k.like == "wood" || k.of == "steel"
-    let name = "made ${k.file} ${k.like} ${color.x} ${color.y} ${color.z} $rough $metal ${f.glow}"
+    let name = "made ${k.file} ${k.like} ${color.x} ${color.y} ${color.z} $rough $metal $glow"
     for i in 0..s.material_names.len() { if s.material_names[i] == name { return Coating { material: i.to_u32(), wide: k.wide, grained } } }
 
     let m = Material { base: color, roughness: rough, specular: math.Vec3.new(if metal { 1.0 } else { 0.0 }, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH }
-    if clear {
+    if k.clear {
         m.flags |= MATERIAL_GLASS | MATERIAL_SOLID
         m.depth = GLASS_DEPTH
     }
-    if f.glow > 0.0 {
+    if glow > 0.0 {
         let bright = std.f32.max(0.2126 * color.x + 0.7152 * color.y + 0.0722 * color.z, 0.01)
-        m.emissive = color.scale(f.glow / (std.f32.PI * 1000.0 * bright)).div(LAMP_TINT)
+        m.emissive = color.scale(glow / (std.f32.PI * 1000.0 * bright)).div(LAMP_TINT)
     }
-    if std.sys.Fs.exists(picture(k.file, "_normal")) ?? false {
-        m.normal_texture = s.add_texture(TextureFile { path: picture(k.file, "_normal"), srgb: false })
-        if k.colored {
-            m.base_texture = s.add_texture(TextureFile { path: picture(k.file, ""), srgb: true })
+    if k.picture("normal") is .Some(normal) {
+        m.normal_texture = s.add_texture(TextureFile { path: normal, srgb: false })
+        if k.colored { if k.picture("color") is .Some(path) {
+            m.base_texture = s.add_texture(TextureFile { path, srgb: true })
             m.base = color.div(k.color)
-        }
+        } }
         // The picture of the shine says that all of it is metal, or that none of it is.
-        if k.shines && metal == k.metal {
-            m.specular_texture = s.add_texture(TextureFile { path: picture(k.file, "_shine"), srgb: false })
+        if k.shines && metal == k.metal { if k.picture("shine") is .Some(path) {
+            m.specular_texture = s.add_texture(TextureFile { path, srgb: false })
             m.roughness = rough / k.rough
-        }
+        } }
     }
     Coating { material: s.add_material(name, m), wide: k.wide, grained }
 }
@@ -128,4 +185,21 @@ test "a finish is added once, with a name that tells how it sounds" { provide { 
     let lit = s.materials[s.add_finish(Finish { color: .Some(math.Vec3.splat(0.5)), glow: 3141.5927 }, false).material.to_u64()].emissive
     // A thousand candelas for each square meter, once the light has the color of lamps.
     assert (lit.x - 1.0).abs() < 0.01 && (lit.y * 0.745 - 1.0).abs() < 0.01
+} }
+
+test "a game can name materials of its own" { provide { std.sys.MemFs } {
+    let s = Scene.new()
+    std.sys.Fs.make_dir_all("moss")?
+    for file in ["moss/color.jpg", "moss/normal.jpg", "moss/shine.png"] { std.sys.Fs.write(file, [])? }
+    s.name_material(NewMaterial { name: "moss", pictures: "moss", wide: .Some(2.5), color: .Some(math.Vec3.new(0.1, 0.2, 0.1)), rough: .Some(0.9), like: "stone" })
+    s.name_material(NewMaterial { name: "hull", of: "steel", color: .Some(math.Vec3.new(0.1, 0.1, 0.4)), rough: .Some(0.7) })
+    s.name_material(NewMaterial { name: "pane", of: "glass" })
+    let a = s.add_finish(Finish.read("moss"), true)
+    let m = s.materials[a.material.to_u64()].clone()
+    assert a.wide == 2.5 && s.textures.len() == 3 && s.textures[m.specular_texture.to_u64()].path == "moss/shine.png" && m.base.distance(math.Vec3.ONE) < 0.001 && (m.roughness - 1.0).abs() < 0.001
+    assert s.material_names[a.material.to_u64()].contains("stone")
+    let b = s.materials[s.add_finish(Finish.read("hull"), false).material.to_u64()].clone()
+    assert b.base.z == 0.4 && b.roughness == 0.7 && b.specular.x == 1.0
+    assert s.materials[s.add_finish(Finish { of: "hull", rough: .Some(0.2) }, false).material.to_u64()].roughness == 0.2
+    assert s.materials[s.add_finish(Finish.read("pane"), false).material.to_u64()].flags & MATERIAL_GLASS != 0
 } }

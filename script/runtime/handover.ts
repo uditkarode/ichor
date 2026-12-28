@@ -14,6 +14,22 @@ export interface Base {
   boxes: { block: Block; material: string }[]
   /** Lamps of rooms: a ball or a panel of glowing material with its light in lumen. */
   lamps: { at: V3; lumen: number }[]
+  /** What the game calls a material of its own. */
+  materials?: MaterialMade[]
+}
+
+/** A material of the game. What it leaves out is that of `of`. */
+export interface MaterialMade {
+  name: string
+  of: string | null
+  /** A folder in assets/ with its pictures. */
+  pictures: string | null
+  wide: number | null
+  color: string | null
+  rough: number | null
+  metal: boolean | null
+  glow: number | null
+  like: string | null
 }
 
 /** Things and characters in the order that the host's numbers count them in. */

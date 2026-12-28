@@ -5,7 +5,7 @@ const front = -d / 2 + 0.006
 
 export default model({
   size: [w, h, d],
-  words: "code lock panel number pad door access alarm entry",
+  words: "code lock, number pad, door keypad, access panel, alarm panel",
   parts: [
     // The case on the wall, its face, and a screen under a dark glass.
     { box: [w, h, 0.012], round: 0.003, at: [0, 0, d / 2 - 0.006], material: { of: "plastic", color: "#2a2d30", rough: 0.5 } },

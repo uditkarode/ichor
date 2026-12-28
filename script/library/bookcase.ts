@@ -24,7 +24,7 @@ const row = (board: number): { x: number; thick: number; high: number; deep: num
 
 export default model({
   size: [w, h, d],
-  words: "bookshelf with books library shelf",
+  words: "bookshelf, shelf with books, books, shelf of books, library shelf",
   parts: [
     each([-1, 1], x => ({ box: [0.026, h - 0.05, d - 0.02], round: 0.002, at: [x * (w / 2 - 0.02), 0, 0.01], material: "walnut" })),
     // A moulding on top, and a plinth.

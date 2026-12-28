@@ -6,7 +6,7 @@ const alu = { color: "#a9abad", rough: 0.32, metal: true } as const
 
 export default model({
   size: [w, h, d],
-  words: "case attache money documents business agent",
+  words: "attache case, black briefcase, money case, document case",
   parts: [
     // Shells of black leather in frames of aluminium.
     each([-1, 1], z => [

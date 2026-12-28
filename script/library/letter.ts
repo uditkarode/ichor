@@ -9,7 +9,7 @@ const tilt = 8
 
 export default model({
   size: [w, h, d],
-  words: "paper note document page sheet message contract",
+  words: "paper, note, written letter, document, page, sheet of paper, handwritten note, contract",
   parts: [
     // It was folded in three, and its outer thirds stand up a little.
     { box: [w, 0.0006, third], round: 0.0002, at: [0, 0, 0], material: page },

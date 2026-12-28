@@ -8,7 +8,7 @@ const front = -d / 2
 
 export default model({
   size: [w, h, d],
-  words: "office cabinet drawers files archive",
+  words: "office cabinet, file drawers, archive cabinet, cabinet, drawer cabinet",
   parts: [
     { box: [w - 0.03, 0.04, d - 0.05], at: [0, 0, 0.01], material: { color: "#1c1d1c", rough: 0.6 } },
     { box: [w, h - 0.04, d - 0.022], round: 0.005, at: [0, 0.04, 0.011], material: paint },

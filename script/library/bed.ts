@@ -6,7 +6,7 @@ const wood = "pine"
 export default model({
   size: [w, h, d],
   top: 0.55,
-  words: "single bed bunk bedroom sleeping",
+  words: "single bed, wooden bed, bunk",
   parts: [
     // The head is at the back, and the lower foot of the bed at the front.
     each([-1, 1], x => [

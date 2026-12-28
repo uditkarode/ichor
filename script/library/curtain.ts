@@ -13,7 +13,7 @@ const half = [...folds(-0.0022), ...folds(0.0022).reverse()]
 
 export default model({
   size: [w, h, d],
-  words: "drapes window blind theater red cloth stage",
+  words: "red curtain, drapes, window curtain, stage curtain, curtains",
   parts: [
     // Two halves that are open in the middle, on rings on a rod.
     each([-1, 1], x => [

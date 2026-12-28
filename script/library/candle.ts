@@ -4,7 +4,7 @@ const wax = { color: "#e8dcc0", rough: 0.35 } as const
 
 export default model({
   size: [0.12, 0.2, 0.15],
-  words: "candlestick holder flame light wax fire",
+  words: "candlestick, burning candle, wax candle, candle holder",
   parts: [
     // A dish of brass with a handle, and the socket for the candle.
     { lathe: [[0.034, 0], [0.036, 0.002], [0.044, 0.004], [0.057, 0.011], [0.06, 0.017], [0.0585, 0.0175], [0.055, 0.013], [0.043, 0.0065], [0.02, 0.006], [0.0165, 0.008], [0.0165, 0.03], [0.021, 0.034], [0.021, 0.0365], [0.0135, 0.036], [0, 0.035]], round: 0.0008, at: [0, 0, 0.015], material: "brass" },

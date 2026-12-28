@@ -6,7 +6,7 @@ const plate = { of: "iron", color: "#5d6263", rough: 0.5 } as const
 
 export default model({
   size: [w, h, d],
-  words: "switch handle pull power breaker wall mechanism",
+  words: "wall lever, pull switch, power switch, handle, knife switch",
   parts: [
     // The plate on the wall with its bolts, and a box with a slot that the arm moves in.
     { outline: [[-w / 2, 0.02], [w / 2, 0.02], [w / 2, 0.36], [-w / 2, 0.36]], depth: 0.008, corners: 0.012, round: 0.001, at: [0, 0, back - 0.004], material: plate },

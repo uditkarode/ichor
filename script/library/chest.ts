@@ -11,7 +11,7 @@ const bow = (r: number, flat = 0.82): (readonly [number, number])[] => Array.fro
 
 export default model({
   size: [w, h, d],
-  words: "treasure chest trunk wooden box with lid coffer",
+  words: "treasure chest, wooden chest, coffer, trunk, pirate chest",
   parts: [
     // The box, out of boards.
     each([-1, 1], z => each(3, i => ({ box: [w - 0.04, low / 3 - 0.0015, 0.02], round: 0.002, at: [0, 0.02 + i * ((low - 0.02) / 3), z * (half - 0.01)], material: wood }))),

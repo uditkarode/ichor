@@ -2,7 +2,7 @@ import { each, model } from "ichor"
 
 export default model({
   size: [0.05, 0.088, 0.026],
-  words: "lock brass shackle gate locked security",
+  words: "lock, brass lock, brass padlock",
   parts: [
     // Plates of brass in a body, a shackle of steel, and the keyhole in front.
     { outline: [[-0.025, 0.006], [-0.018, 0], [0.018, 0], [0.025, 0.006], [0.025, 0.04], [0.02, 0.0455], [-0.02, 0.0455], [-0.025, 0.04]], depth: 0.024, corners: 0.004, round: 0.0025, material: "brass" },

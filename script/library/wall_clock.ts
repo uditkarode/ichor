@@ -11,7 +11,7 @@ const hand = (minutes: number, long: number, wide: number, z: number) => ({
 
 export default model({
   size: [w, w, d],
-  words: "clock time station kitchen school watch",
+  words: "clock, round clock, station clock, kitchen clock",
   parts: [
     // The case, lying on its back while it is turned, and the glass over the face.
     { parts: [

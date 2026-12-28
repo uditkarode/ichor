@@ -6,7 +6,7 @@ const cloth = { of: "cloth", color: "#2b3036" } as const
 export default model({
   size: [0.64, 1.08, 0.64],
   top: 0.5,
-  words: "swivel chair desk chair computer chair",
+  words: "swivel chair, desk chair, computer chair",
   parts: [
     // Five arms with wheels.
     each(5, i => ({

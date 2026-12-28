@@ -5,7 +5,7 @@ const guard = { of: "iron", color: "#6e6a60", rough: 0.4 } as const
 
 export default model({
   size: [0.21, 0.05, 1.05],
-  words: "blade weapon knight medieval longsword fight",
+  words: "longsword, knight sword, steel sword, blade",
   parts: [
     // It lies on its side with the point to the front.
     { parts: [

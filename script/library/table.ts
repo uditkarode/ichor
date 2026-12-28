@@ -4,7 +4,7 @@ const [w, h, d] = [1.6, 0.75, 0.85]
 
 export default model({
   size: [w, h, d],
-  words: "dining table kitchen table wooden table meeting table",
+  words: "dining table, kitchen table, wooden table, meeting table",
   parts: [
     // Five boards make the top, with a cross piece at both ends.
     each(5, i => ({ box: [w - 0.17, 0.034, d / 5 - 0.0008], round: 0.0022, at: [0, h - 0.034, (i - 2) * (d / 5)], material: "oak" })),

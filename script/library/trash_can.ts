@@ -5,7 +5,7 @@ const r = (y: number) => 0.21 + y * 0.062
 
 export default model({
   size: [0.56, 0.72, 0.52],
-  words: "bin garbage rubbish waste dustbin trashcan litter metal",
+  words: "bin, metal bin, garbage can, rubbish bin, dustbin, waste bin",
   parts: [
     // Sheet metal with ribs, hoops, and a rim.
     { lathe: [[0.2, 0], [0.207, 0.004], [r(0.02), 0.02], [r(0.63), 0.63], [0.243, 0.6305]], round: 0.0015, material: zinc },

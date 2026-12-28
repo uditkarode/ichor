@@ -4,7 +4,7 @@ const brew = { color: "#c2203a", rough: 0.05, glow: 500 } as const
 
 export default model({
   size: [0.09, 0.145, 0.09],
-  words: "flask bottle magic elixir health healing vial",
+  words: "flask, magic potion, health potion, red potion, elixir, vial",
   parts: [
     // A round flask with a neck, what is in it with bubbles, and a cork.
     { lathe: [[0.018, 0.0005], [0.024, 0], [0.036, 0.009], [0.0445, 0.028], [0.045, 0.043], [0.038, 0.065], [0.022, 0.08], [0.0145, 0.092], [0.014, 0.115], [0.019, 0.119], [0.019, 0.1235], [0.0165, 0.1255], [0.012, 0.125], [0.0115, 0.092], [0.02, 0.0775], [0.0355, 0.063], [0.0424, 0.0425], [0.0419, 0.0285], [0.034, 0.0112], [0.022, 0.003], [0, 0.0035], [0, 0.001]], round: 0.0006, material: "glass" },

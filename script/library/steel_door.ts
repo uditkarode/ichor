@@ -7,7 +7,7 @@ const dark = { color: "#0c0d0e", rough: 0.6 } as const
 export default model({
   size: [w, h, d],
   hinge: "left",
-  words: "metal door security door fire door industrial door cell door",
+  words: "metal door, security door, fire door, industrial door, cell door, iron door",
   parts: [
     // A hollow door of sheet metal with a narrow window.
     {

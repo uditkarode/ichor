@@ -7,7 +7,7 @@ const bars = 9
 export default model({
   size: [w, h, 0.05],
   hinge: "left",
-  words: "metal gate garden gate prison bars entrance",
+  words: "gate, metal gate, garden gate, prison bars, prison door, iron bars",
   parts: [
     // The frame and its rails.
     each([-1, 1], x => ({ box: [0.036, 1.86, 0.036], round: 0.003, at: [x * (w / 2 - 0.018), 0.04, 0], material: iron })),

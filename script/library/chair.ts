@@ -3,7 +3,7 @@ import { each, model } from "ichor"
 export default model({
   size: [0.44, 0.88, 0.5],
   top: 0.455,
-  words: "wooden chair kitchen chair dining chair seat",
+  words: "wooden chair, kitchen chair, dining chair, seat",
   parts: [
     { box: [0.43, 0.026, 0.41], round: 0.011, at: [0, 0.43, -0.03], material: "oak" },
     // Legs that spread, with rungs between them.

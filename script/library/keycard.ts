@@ -4,7 +4,7 @@ const dark = { color: "#16191d", rough: 0.5 } as const
 
 export default model({
   size: [0.054, 0.0016, 0.0856],
-  words: "access card id badge pass swipe credit hotel",
+  words: "access card, id card, badge, swipe card, door pass, credit card, hotel key",
   parts: [
     // It lies on its back, with the slot for a clip at the far end.
     { parts: [

@@ -7,7 +7,7 @@ const front = -d / 2 + 0.045
 
 export default model({
   size: [w, h, d],
-  words: "refrigerator freezer kitchen cold food icebox",
+  words: "refrigerator, freezer, icebox, white fridge",
   parts: [
     // The body, a small door above a large one, and dark rubber between them.
     { box: [w, h - 0.055, 0.54], round: 0.03, at: [0, 0.05, d / 2 - 0.272], material: enamel },

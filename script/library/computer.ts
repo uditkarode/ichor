@@ -7,7 +7,7 @@ const face = { of: "plastic", color: "#1b1c1e", rough: 0.5 } as const
 
 export default model({
   size: [w, h, d],
-  words: "pc tower desktop server case workstation",
+  words: "pc, pc tower, desktop computer, server, computer case, workstation",
   parts: [
     each([-1, 1], x => each([-1, 1], z => ({ cylinder: [0.014, 0.014], round: 0.003, at: [x * 0.07, 0, z * 0.17], material: "rubber" }))),
     { box: [w - 0.008, h - 0.012, d - 0.026], round: 0.002, at: [0, 0.012, 0.013], material: metal },

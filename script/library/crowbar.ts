@@ -5,7 +5,7 @@ const steel = { color: "#8c8f91", rough: 0.32, metal: true } as const
 
 export default model({
   size: [0.1, 0.034, 0.62],
-  words: "pry bar tool break lever weapon jimmy",
+  words: "pry bar, jimmy, iron bar",
   parts: [
     // It lies on its side: a hook at the back, a flat chisel at the front, and worn ends without paint.
     { parts: [

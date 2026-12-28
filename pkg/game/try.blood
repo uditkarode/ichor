@@ -40,7 +40,7 @@ pub fn filling_in(text: str) -> Filling fails { Wrong } { decode(text, "things")
 /// Loads a place without a picture, up to where its first moment can begin.
 pub fn Game.set(mut g: Game, place: str, library: str) -> Set needs { ichor.script.Js, std.sys.Fs } fails { Wrong, Broken, ichor.motion.MotionError } {
     let (base, _) = g.lay(place, library)?
-    let s = try { scene_of(base, g.folders.engine)? } catch {
+    let s = try { scene_of(base, g.folders)? } catch {
         std.sys.IoError { path, kind } => fail Broken { why: "$path: $kind" }
         ichor.scene.BadFile { path, why } => fail Broken { why: "$path: $why" }
     }

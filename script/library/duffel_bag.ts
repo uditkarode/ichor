@@ -6,7 +6,7 @@ const strap = { of: "cloth", color: "#15181a" } as const
 
 export default model({
   size: [w, h, d],
-  words: "bag money bag sports holdall loot gym travel",
+  words: "bag, money bag, sports bag, holdall, gym bag, travel bag, black bag",
   parts: [
     // A soft roll with flat ends, seams around its ends and a zip on top.
     { parts: [{ lathe: [[0.1, 0], [0.122, 0.006], [0.131, 0.03], [0.136, 0.14], [0.138, 0.28], [0.135, 0.42], [0.131, 0.53], [0.122, 0.554], [0.1, 0.56], [0, 0.56]], oval: 1, round: 0.004, material: cloth }], at: [0.28, 0.135, 0], turn: [0, 0, 90] },

@@ -5,7 +5,7 @@ const shell = { of: "plastic", color: "#17181a", rough: 0.24 } as const
 
 export default model({
   size: [w, h, d],
-  words: "phone dial rotary call receiver handset old",
+  words: "phone, rotary phone, dial phone, desk phone, old phone",
   parts: [
     // The body rises from the front to the cradle at the back.
     { outline: [[-0.1, 0.008], [0.092, 0.008], [0.092, 0.02], [0.066, 0.064], [0.052, 0.086], [0.012, 0.09], [0.0, 0.082], [-0.086, 0.034], [-0.1, 0.02]], depth: 0.176, corners: 0.012, round: 0.012, at: [0, 0, 0.004], turn: [90, 0, 0], material: shell },

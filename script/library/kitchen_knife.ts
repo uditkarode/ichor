@@ -2,7 +2,7 @@ import { each, model } from "ichor"
 
 export default model({
   size: [0.05, 0.022, 0.33],
-  words: "chef blade cook weapon stab sharp",
+  words: "knife, chef knife, butcher knife, sharp knife",
   parts: [
     // It lies on its side with the point to the front.
     { parts: [

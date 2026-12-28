@@ -6,7 +6,7 @@ const wax = { color: "#7c1712", rough: 0.28 } as const
 
 export default model({
   size: [w, h, d],
-  words: "letter mail post sealed wax invitation",
+  words: "sealed letter, mail, sealed envelope, invitation",
   parts: [
     // It lies on its face, so that the flap and its seal show.
     { box: [w, 0.0022, d], round: 0.001, swell: 0.0012, at: [0, 0.0004, 0], material: paper },

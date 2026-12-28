@@ -5,7 +5,7 @@ const black = { of: "plastic", color: "#141516", rough: 0.4 } as const
 
 export default model({
   size: [0.22, 0.54, 0.17],
-  words: "safety emergency red foam spray",
+  words: "red extinguisher, extinguisher",
   parts: [
     { lathe: [[0.074, 0], [0.076, 0.003], [0.076, 0.028], [0.0735, 0.03]], round: 0.001, material: black },
     { lathe: [[0.0735, 0.026], [0.075, 0.034], [0.075, 0.365], [0.069, 0.394], [0.048, 0.418], [0.026, 0.428], [0.0195, 0.436], [0.0195, 0.446], [0, 0.446]], material: red },

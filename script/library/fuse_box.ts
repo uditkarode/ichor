@@ -8,7 +8,7 @@ const x0 = -0.182
 
 export default model({
   size: [w, h, d],
-  words: "fusebox breaker electric power panel switchboard circuit",
+  words: "fusebox, breaker, switchboard, electric box, power box, electrical box",
   parts: [
     // The box on the wall, open to the front.
     { outline: [[-0.2, 0.02], [0.2, 0.02], [0.2, 0.53], [-0.2, 0.53]], holes: [[[-0.194, 0.026], [0.194, 0.026], [0.194, 0.524], [-0.194, 0.524]]], depth: 0.11, corners: 0.004, round: 0.0012, at: [x0, 0, d / 2 - 0.055], material: paint },

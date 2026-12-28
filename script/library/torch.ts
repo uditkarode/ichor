@@ -4,7 +4,7 @@ const iron = { of: "iron", color: "#33363a", rough: 0.55 } as const
 
 export default model({
   size: [0.11, 0.62, 0.11],
-  words: "burning fire flame medieval light dungeon",
+  words: "burning torch, fire torch, flaming torch, wall torch, medieval torch",
   parts: [
     // A shaft of wood that gets wider, wound with cloth, in a basket of iron.
     { lathe: [[0.0125, 0], [0.0155, 0.004], [0.0165, 0.02], [0.0148, 0.12], [0.0165, 0.24], [0.0205, 0.36], [0.022, 0.37]], round: 0.002, material: { of: "oak", color: "#5c3d22" } },

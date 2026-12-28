@@ -6,7 +6,7 @@ const front = -d / 2
 
 export default model({
   size: [w, h, d],
-  words: "metal locker changing room school wardrobe hiding place",
+  words: "metal locker, school locker, tall locker",
   parts: [
     each([-1, 1], x => each([-1, 1], z => ({ box: [0.03, 0.1, 0.03], at: [x * (w / 2 - 0.02), 0, z * (d / 2 - 0.03)], material: paint }))),
     { box: [w, h - 0.08, d - 0.012], round: 0.003, at: [0, 0.08, 0.006], material: paint },

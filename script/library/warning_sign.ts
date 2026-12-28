@@ -7,7 +7,7 @@ const triangle = (r: number, y: number) => [[-r * 0.866, y - r / 2], [r * 0.866,
 
 export default model({
   size: [w, h, d],
-  words: "sign danger caution electric high voltage hazard board",
+  words: "danger sign, high voltage sign, hazard sign, sign, yellow sign",
   parts: [
     { outline: [[-w / 2, 0], [w / 2, 0], [w / 2, h], [-w / 2, h]], depth: 0.003, corners: 0.014, round: 0.0008, at: [0, 0, d / 2 - 0.004], material: { color: "#d9a514", rough: 0.4 } },
     { outline: [[-0.142, 0.008], [0.142, 0.008], [0.142, h - 0.008], [-0.142, h - 0.008]], holes: [[[-0.137, 0.013], [0.137, 0.013], [0.137, h - 0.013], [-0.137, h - 0.013]]], depth: 0.0006, corners: 0.008, at: [0, 0, d / 2 - 0.0057], material: black },

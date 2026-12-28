@@ -11,7 +11,7 @@ const leaves = Array.from({ length: 34 }, (_, i) => {
 
 export default model({
   size: [0.62, 1.16, 0.62],
-  words: "plant pot tree houseplant green office flower ficus",
+  words: "plant, pot plant, houseplant, green plant, office plant, ficus",
   parts: [
     // A pot of clay on its dish, with soil in it.
     { lathe: [[0.13, 0], [0.142, 0.004], [0.15, 0.022], [0.146, 0.024], [0.136, 0.01], [0, 0.009]], round: 0.0015, material: { of: "brick", color: "#9a5636", rough: 0.75 } },

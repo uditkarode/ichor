@@ -4,7 +4,7 @@ const gold = { color: "#d39a2c", rough: 0.24, metal: true } as const
 
 export default model({
   size: [0.075, 0.038, 0.26],
-  words: "ingot bullion treasure loot money gold",
+  words: "gold ingot, bullion, gold, treasure",
   parts: [
     // Narrower at the top, as it came out of its mold, with stamps in a frame.
     { outline: [[-0.0375, 0], [0.0375, 0], [0.0305, 0.037], [-0.0305, 0.037]], depth: 0.26, corners: 0.004, round: 0.006, material: gold },

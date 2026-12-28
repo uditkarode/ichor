@@ -14,7 +14,7 @@ const flange = (y: number) => ({ parts: [
 
 export default model({
   size: [w, h, d],
-  words: "pipes valve water steam plumbing industrial tube",
+  words: "water pipe, steam pipe, pipe with a valve, valve, metal pipe, industrial pipe",
   parts: [
     { cylinder: [0.055, h], round: 0.002, at: [0, 0, z], material: paint },
     flange(0.42),

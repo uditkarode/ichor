@@ -2,7 +2,7 @@ import { each, model } from "ichor"
 
 export default model({
   size: [0.38, 1, 0.38],
-  words: "hanging lamp pendant light industrial lamp",
+  words: "hanging lamp, pendant lamp, industrial lamp, ceiling light, pendant light",
   parts: [
     // It hangs from its top, which goes to the ceiling.
     { lathe: [[0.05, 0.975], [0.055, 0.985], [0.055, 1]], at: [0, 0, 0], material: { of: "iron", color: "#20211f" } },

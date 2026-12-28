@@ -5,7 +5,7 @@ const shell = { of: "plastic", color: "#1d1f21", rough: 0.45 } as const
 
 export default model({
   size: [w, h, d],
-  words: "screen display computer pc television tv terminal",
+  words: "computer screen, computer monitor, display, flat screen, television, terminal",
   parts: [
     // The foot, the neck, and the shell behind the screen.
     { outline: [[-0.12, -0.075], [0.12, -0.075], [0.12, 0.075], [-0.12, 0.075]], depth: 0.012, corners: 0.03, round: 0.003, at: [0, 0.006, 0.02], turn: [0, 90, 0], material: shell },

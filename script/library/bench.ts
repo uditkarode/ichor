@@ -7,7 +7,7 @@ const wood = { of: "oak", color: "#8a5e36" } as const
 export default model({
   size: [w, h, d],
   top: 0.44,
-  words: "park seat outdoor garden wooden",
+  words: "park bench, wooden bench, garden bench",
   parts: [
     // Two sides of cast iron, and slats that follow the curve of the seat and the back.
     each([-1, 1], x => ({ parts: [

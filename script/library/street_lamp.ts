@@ -4,7 +4,7 @@ const iron = { of: "iron", color: "#26322d", rough: 0.42 } as const
 
 export default model({
   size: [0.52, 3.6, 0.52],
-  words: "lamppost street light park lantern post outdoor victorian",
+  words: "lamppost, lamp post, park lamp, victorian street lamp, outdoor lamp",
   parts: [
     // A foot with steps, a post with flutes and collars, and arms for a ladder.
     { lathe: [[0.19, 0], [0.2, 0.01], [0.2, 0.07], [0.175, 0.1], [0.15, 0.12], [0.145, 0.42], [0.155, 0.44], [0.15, 0.47], [0.1, 0.52], [0.075, 0.62], [0.085, 0.65], [0.085, 0.68], [0.062, 0.71], [0.05, 0.9], [0.042, 2.3], [0.055, 2.32], [0.055, 2.36], [0.04, 2.39], [0.036, 2.62], [0.05, 2.65], [0.075, 2.74], [0.1, 2.77], [0.1, 2.79], [0, 2.79]], round: 0.003, material: iron },

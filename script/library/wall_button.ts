@@ -4,7 +4,7 @@ const [w, d] = [0.1, 0.062]
 
 export default model({
   size: [w, w, d],
-  words: "push button emergency stop red switch press alarm",
+  words: "button, push button, red button, emergency button, emergency stop, alarm button",
   parts: [
     { box: [w, w, 0.03], round: 0.005, at: [0, 0, d / 2 - 0.015], material: { of: "plastic", color: "#c99a1c", rough: 0.42 } },
     each([-1, 1], x => each([-1, 1], y => ({ parts: [{ cylinder: [0.004, 0.001], round: 0.0004, material: "steel" }, { box: [0.0055, 0.0004, 0.001], at: [0, 0.0009, 0], turn: [35 * x + 20 * y, 0, 0], material: { color: "#141414" } }], at: [x * 0.04, w / 2 + y * 0.04, d / 2 - 0.03], turn: [0, -90, 0] }))),

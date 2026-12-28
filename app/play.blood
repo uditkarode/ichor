@@ -71,7 +71,7 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         let which = g.place_named(place)?
         let (base, base_text) = g.lay(which, library)?
 
-        let s = ichor.game.scene_of(base, folders.engine)?
+        let s = ichor.game.scene_of(base, folders)?
         let chairs = ichor.people.find_seats(s)
         let motion = ichor.motion.Motion.new(s, [], ichor.game.kinds_of(s), [])?
         let stage = ichor.game.Stage.new(s, s.view.eye.sub(math.Vec3.new(0.0, 1.6, 0.0)), library, folders.out("js"))

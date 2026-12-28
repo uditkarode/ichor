@@ -6,7 +6,7 @@ const wood = "walnut"
 
 export default model({
   size: [w, h, d],
-  words: "music old speaker receiver tuner vintage transistor",
+  words: "old radio, vintage radio, music player, tuner",
   parts: [
     // A case of wood with a round-cornered front, on four feet.
     { outline: [[-w / 2, 0.01], [w / 2, 0.01], [w / 2, 0.198], [-w / 2, 0.198]], holes: [[[-w / 2 + 0.012, 0.022], [w / 2 - 0.012, 0.022], [w / 2 - 0.012, 0.186], [-w / 2 + 0.012, 0.186]]], depth: 0.112, corners: 0.024, round: 0.003, at: [0, 0, 0.0055], material: wood },

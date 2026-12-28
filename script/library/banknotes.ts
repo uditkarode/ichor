@@ -6,7 +6,7 @@ const ink = { color: "#37503a", rough: 0.8 } as const
 
 export default model({
   size: [w, h, d],
-  words: "money cash bills stack bundle dollars loot",
+  words: "money, cash, stack of money, bills, bundle of cash, dollars, loot",
   parts: [
     // Three bundles that do not lie quite on each other, each with a band of paper around it.
     each([[0, 0, 0], [0.002, 0.0125, 3.5], [-0.001, 0.025, -2.5]] as const, ([x, y, a]) => ({

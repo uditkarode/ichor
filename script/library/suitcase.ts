@@ -6,7 +6,7 @@ const trim = { of: "leather", color: "#3a2114" } as const
 
 export default model({
   size: [w, h, d],
-  words: "luggage travel case trunk bag baggage",
+  words: "leather suitcase, luggage, travel case, baggage",
   parts: [
     // Two shells that meet in a seam, with corners of darker leather.
     each([-1, 1], z => ({ box: [w, 0.366, 0.083], round: 0.012, swell: 0.004, at: [0, 0.006, z * 0.0428], material: hide })),

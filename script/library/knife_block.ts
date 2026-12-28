@@ -6,7 +6,7 @@ const lean = 28
 
 export default model({
   size: [w, h, d],
-  words: "kitchen knives holder chef cutlery",
+  words: "knives, kitchen knives, knife holder",
   parts: [
     // The block leans back, with a foot below it.
     { outline: [[-0.095, 0], [0.045, 0], [0.045, 0.012], [0.094, 0.144], [-0.005, 0.2], [-0.095, 0.03]], depth: w - 0.006, round: 0.003, corners: 0.004, at: [0, 0, 0], turn: [90, 0, 0], material: { of: "oak", color: "#b98a55" } },

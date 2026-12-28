@@ -4,7 +4,7 @@ const gold = "brass"
 
 export default model({
   size: [0.032, 0.0026, 0.032],
-  words: "money gold token treasure currency pickup",
+  words: "gold coin, token, golden coin, money",
   parts: [
     // The rim with its fine cuts, a ring of beads, and a crown.
     { lathe: [[0.0152, 0], [0.0159, 0.0004], [0.0159, 0.0022], [0.0152, 0.0026], [0.0138, 0.0026], [0.0134, 0.0021]], round: 0.0002, material: gold },

@@ -7,7 +7,7 @@ const panels = [[-0.185, 1.42, 0.25, 0.94], [0.185, 1.42, 0.25, 0.94], [-0.185, 
 export default model({
   size: [w, h, d],
   hinge: "left",
-  words: "wooden door panel door room door",
+  words: "door, wooden door, panel door, room door, front door",
   parts: [
     {
       outline: [[-w / 2, 0], [w / 2, 0], [w / 2, h], [-w / 2, h]],

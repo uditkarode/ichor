@@ -2,7 +2,7 @@ import { each, model } from "ichor"
 
 export default model({
   size: [0.05, 0.044, 0.05],
-  words: "jewel emerald diamond crystal treasure ruby precious stone",
+  words: "jewel, emerald, green gem, diamond, crystal, gemstone",
   parts: [
     // A cut stone with a flat top and a point below, in a ring with four claws.
     { lathe: [[0, 0.0035], [0.0115, 0.0155], [0.0248, 0.0305], [0.0248, 0.0318], [0.0205, 0.038], [0.0148, 0.0415], [0, 0.0415]], round: 0.0002, sides: 10, material: { of: "glass", color: "#0f8a55" } },

@@ -2,7 +2,7 @@ import { each, model } from "ichor"
 
 export default model({
   size: [0.42, 1.62, 0.42],
-  words: "standing lamp light living room",
+  words: "standing lamp, floor light, living room lamp, lamp",
   parts: [
     { lathe: [[0.145, 0], [0.145, 0.012], [0.135, 0.02], [0.05, 0.028], [0.018, 0.045], [0.013, 0.07]], round: 0.003, material: "brass" },
     { cylinder: [0.0105, 1.25], at: [0, 0.05, 0], material: "brass" },

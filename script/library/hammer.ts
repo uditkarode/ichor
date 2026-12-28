@@ -4,7 +4,7 @@ const steel = { color: "#8c8e90", rough: 0.3, metal: true } as const
 
 export default model({
   size: [0.13, 0.036, 0.33],
-  words: "tool claw nail build repair weapon",
+  words: "claw hammer",
   parts: [
     // It lies on its side: the handle to the front, the face of the head to the left, the claw to the right.
     { parts: [

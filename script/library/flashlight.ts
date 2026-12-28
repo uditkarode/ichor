@@ -5,7 +5,7 @@ const r = 0.022
 
 export default model({
   size: [0.044, 0.044, 0.19],
-  words: "torch electric hand lamp light led",
+  words: "electric torch, hand lamp, led flashlight, pocket lamp",
   parts: [
     // It lies on its side and shines to the front.
     { parts: [

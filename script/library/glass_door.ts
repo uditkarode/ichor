@@ -6,7 +6,7 @@ const frame = { of: "steel", color: "#3a3b3d", rough: 0.36 } as const
 export default model({
   size: [w, h, d],
   hinge: "left",
-  words: "shop door entrance glazed door office door",
+  words: "shop door, glazed door, office door, shop entrance",
   parts: [
     {
       outline: [[-w / 2, 0], [w / 2, 0], [w / 2, h], [-w / 2, h]], holes: [[[-w / 2 + 0.075, 0.18], [w / 2 - 0.075, 0.18], [w / 2 - 0.075, h - 0.08], [-w / 2 + 0.075, h - 0.08]]],

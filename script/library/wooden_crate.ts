@@ -5,7 +5,7 @@ const wood = { of: "pine", color: "#a98350", rough: 0.75 } as const
 
 export default model({
   size: [w, h, d],
-  words: "wood box shipping crate cargo case",
+  words: "crate, box, wooden box, shipping crate, cargo crate",
   parts: [
     // A dark box behind the gaps of the boards.
     { box: [w - 0.045, h - 0.03, d - 0.045], at: [0, 0.015, 0], material: { color: "#1d1409", rough: 0.9 } },
