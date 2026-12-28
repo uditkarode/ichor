@@ -100,7 +100,7 @@ export function questions(level: Layout, now: Now, asked: Asked & Pick<typeof ho
       const things = now.things(), kind = typeof what === "string" ? what : "thing"
       let n = 2
       while (things[`${kind}_${n}`]) n++
-      return settle(level, things, typeof what === "string" ? now.kinds() : { thing: { person: false, model: "", size: what, body: "still", use: false } }, asked, `${kind}_${n}`, { put: kind, where })
+      return settle(level, things, typeof what === "string" ? now.kinds() : { thing: { person: false, model: "", size: what, body: "still", use: false } }, asked, `${kind}_${n}`, { put: kind, where }, now.number)
     },
   }
 }

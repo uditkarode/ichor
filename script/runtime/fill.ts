@@ -8,6 +8,7 @@ import type { Block, host, Q4, V3 } from "./host.js"
 import { axes, chance, freeSpans, HEADING, inward, meters, nearestFirst, outward, overlap, RADIANS, SIDES, sideOf, slab, towards, turned, within, wrap } from "./flat.js"
 import type { Axes, Rect, Side, Slab, Span } from "./flat.js"
 import { areaOf, isIn, outer } from "./areas.js"
+import { Ground, Scenery } from "./ground.js"
 import type { AreaAt, DoorAt, Facing, Layout, PlaceFacts, PutFacts, WhereFacts } from "./areas.js"
 import { Refusal, unknown } from "./refusal.js"
 
@@ -23,6 +24,8 @@ export interface KindFacts {
   readonly body: "still" | "loose" | "thin"
   /** Whether someone has to get at it: it has a rule for `use`, or can be carried. */
   readonly use: boolean
+  /** The edge that it turns about, as seen from its front, for doors and lids. They need room to swing open. */
+  readonly hinge?: "left" | "right"
 }
 export type KindsFacts = Readonly<Record<string, KindFacts>>
 /** The questions that are asked here. */
@@ -48,6 +51,8 @@ export interface Placed {
   readonly walled: boolean
   /** Where someone stands to use it, on the ground before it, or nothing when nobody has to. */
   readonly front: V3 | null
+  /** The ground that it swings over, for what has a hinge and is in no doorway. */
+  readonly swing: Slab | null
 }
 export interface Filled {
   readonly things: Readonly<Record<string, Placed>>
@@ -63,9 +68,6 @@ export interface Filled {
 export const FRONT = 0.8
 const PERSON: V3 = [0.5, 1.8, 0.5]
 const BODY = 0.3
-const CELL = 0.2
-/** Cells of a corner that is too small to be missed when something closes it. */
-const SMALL = 25
 /** How much two things may share and still not cut into each other. */
 const TOUCH = 0.005
 /** Heights that a foot steps over. */
@@ -107,137 +109,7 @@ const isSide = (s: string | undefined): s is Side => (SIDES as readonly string[]
 const doorName = (d: DoorAt, area: string): string => d.spots.includes(`${area}.door`) ? "the door" : `the door to ${d.of === area ? d.to : d.of}`
 
 /** One area with all that is in it. */
-class Board {
-  readonly area: AreaAt
-  readonly taken: Taken[] = []
-  private readonly host: Asked
-  private readonly nu: number
-  private readonly nv: number
-  /** For each cell of the ground 0 when it is not known, 1 when a body can stand there, and 2 when it can't. */
-  private readonly cells: Uint8Array
-  private readonly seen: Uint32Array
-  private round = 0
-  private readonly needed = new Map<number, string>()
-
-  constructor(area: AreaAt, host: Asked) {
-    this.area = area
-    this.host = host
-    this.nu = Math.max(1, Math.ceil(2 * area.hu / CELL - 0.01))
-    this.nv = Math.max(1, Math.ceil(2 * area.hv / CELL - 0.01))
-    this.cells = new Uint8Array(this.nu * this.nv)
-    this.seen = new Uint32Array(this.nu * this.nv)
-  }
-
-  private u(i: number): number { return -this.area.hu + (i + 0.5) * CELL }
-  private v(k: number): number { return -this.area.hv + (k + 0.5) * CELL }
-  cell(u: number, v: number): number {
-    const i = Math.floor((u + this.area.hu) / CELL), k = Math.floor((v + this.area.hv) / CELL)
-    return i < 0 || k < 0 || i >= this.nu || k >= this.nv ? -1 : k * this.nu + i
-  }
-  /** 1 when a body can stand in a cell, 2 when it can't, and 3 beyond the area where nothing closes it. */
-  private state(i: number, k: number): number {
-    const w = this.area.walls
-    if (i < 0) return w.west ? 2 : 3
-    if (i >= this.nu) return w.east ? 2 : 3
-    if (k < 0) return w.north ? 2 : 3
-    if (k >= this.nv) return w.south ? 2 : 3
-    const c = k * this.nu + i
-    let s = this.cells[c]!
-    if (!s) {
-      const u = this.u(i), v = this.v(k), a = this.area, r = BODY - 0.05
-      if (w.west && u < r - a.hu || w.east && u > a.hu - r || w.north && v < r - a.hv || w.south && v > a.hv - r) s = 2
-      else if (a.empty) s = 1
-      else { const [x, z] = outward(a.axes, u, v); s = this.host.open(x, z) === null ? 2 : 1 }
-      this.cells[c] = s
-    }
-    return s
-  }
-  isOpen(u: number, v: number): boolean {
-    const c = this.cell(u, v)
-    return c >= 0 && this.state(c % this.nu, Math.floor(c / this.nu)) === 1
-  }
-  need(u: number, v: number, name: string): void { const c = this.cell(u, v); if (c >= 0) this.needed.set(c, name) }
-  forget(name: string): void { for (const [c, n] of this.needed) if (n === name) this.needed.delete(c) }
-
-  private range(r: Rect): [i0: number, i1: number, k0: number, k1: number] {
-    const b = BODY - 0.02, a = this.area
-    return [Math.ceil((r.u0 - b + a.hu) / CELL - 0.5), Math.floor((r.u1 + b + a.hu) / CELL - 0.5), Math.ceil((r.v0 - b + a.hv) / CELL - 0.5), Math.floor((r.v1 + b + a.hv) / CELL - 0.5)]
-  }
-  block(r: Rect): void {
-    const [i0, i1, k0, k1] = this.range(r)
-    for (let k = Math.max(k0, 0); k <= Math.min(k1, this.nv - 1); k++) for (let i = Math.max(i0, 0); i <= Math.min(i1, this.nu - 1); i++) this.cells[k * this.nu + i] = 2
-  }
-
-  /**
-   * What would be cut off from the rest if something stood there: its name, or nothing when all stays connected. The
-   * ground can only fall apart when what is free around the thing does. `pockets` gets the cells of small corners that nobody needs
-   * and that would be closed.
-   */
-  cutsOff(r: Rect, pockets: number[]): string | null {
-    const [i0, i1, k0, k1] = this.range(r), nu = this.nu
-    // The cells around it in turn, as parts that are free without a gap.
-    const around: number[] = []
-    let last = 2, parts = 0
-    const step = (i: number, k: number): void => {
-      const s = this.state(i, k)
-      if (s !== 2) {
-        if (last === 2) parts++
-        around.push(parts, i, k, s)
-      }
-      last = s
-    }
-    for (let i = i0 - 1; i <= i1 + 1; i++) step(i, k0 - 1)
-    for (let k = k0; k <= k1 + 1; k++) step(i1 + 1, k)
-    for (let i = i1; i >= i0 - 1; i--) step(i, k1 + 1)
-    for (let k = k1; k >= k0; k--) step(i0 - 1, k)
-    if (last !== 2 && around.length && around[1] === i0 - 1 && around[2] === k0 - 1 && parts > 1) {
-      for (let n = around.length - 4; n >= 0 && around[n] === parts; n -= 4) around[n] = 1
-      parts--
-    }
-    if (parts < 2) return null
-    // Whether the parts meet somewhere else: walks from one of them until all are found.
-    const at = new Map<number, number>(), beyond: number[] = [], reached = new Set<number>()
-    for (let n = 0; n < around.length; n += 4) {
-      if (around[n + 3] === 3) beyond.push(around[n]!)
-      else at.set(around[n + 2]! * nu + around[n + 1]!, around[n]!)
-    }
-    this.round++
-    const grounds: { size: number; needs: string | null; cells: number[] }[] = []
-    let out = false
-    for (const [first, part] of at) {
-      if (reached.has(part)) continue
-      const cells = [first], most = grounds.length ? SMALL + 1 : Infinity
-      let needs: string | null = null, leaves = false
-      this.seen[first] = this.round
-      for (let n = 0; n < cells.length && cells.length < most; n++) {
-        const c = cells[n]!, i = c % nu, k = (c - i) / nu, p = at.get(c)
-        if (p !== undefined) reached.add(p)
-        needs ??= this.needed.get(c) ?? null
-        for (let d = 0; d < 4; d++) {
-          const i2 = i + (d === 0 ? 1 : d === 1 ? -1 : 0), k2 = k + (d === 2 ? 1 : d === 3 ? -1 : 0)
-          if (i2 >= i0 && i2 <= i1 && k2 >= k0 && k2 <= k1) continue
-          const s = this.state(i2, k2)
-          if (s === 3) { if (!leaves) { leaves = true; for (const b of beyond) reached.add(b) } }
-          else if (s === 1 && this.seen[k2 * nu + i2] !== this.round) { this.seen[k2 * nu + i2] = this.round; cells.push(k2 * nu + i2) }
-        }
-        if (!grounds.length && reached.size === parts) return null
-      }
-      // All that leads out of the area is one ground.
-      if (leaves && out) continue
-      if (leaves) out = true
-      grounds.push({ size: leaves ? Infinity : cells.length, needs, cells })
-    }
-    if (beyond.length && !out) grounds.push({ size: Infinity, needs: null, cells: [] })
-    // Several grounds that are not connected: the largest stays, and the others have to be small and of no use.
-    grounds.sort((a, b) => b.size - a.size || Number(b.needs !== null) - Number(a.needs !== null))
-    for (const g of grounds.slice(1)) {
-      if (g.needs || g.size > SMALL) return g.needs ?? "a part of the ground"
-      pockets.push(...g.cells)
-    }
-    return null
-  }
-  close(cells: readonly number[]): void { for (const c of cells) this.cells[c] = 2 }
-}
+interface Board { readonly area: AreaAt; readonly taken: Taken[] }
 
 class Filler {
   readonly level: Layout
@@ -252,24 +124,34 @@ class Filler {
   private readonly sizes: Record<string, { size: V3; middle: V3 } | null>
   private readonly zones: { slab: Slab; name: string; of: string; what: Taken["what"]; hard: boolean; y0: number; y1: number }[] = []
 
-  /** While a place runs the engine tells what is in the way, and this is the number of the thing that is put. */
-  private readonly running: number | null
+  readonly ground: Ground
+  /** While a place runs the engine tells what is in the way, and this is how it counts the things. */
+  private readonly running: ((name: string) => number) | null
 
-  constructor(level: Layout, kinds: KindsFacts, host: Asked, sizes: Record<string, { size: V3; middle: V3 } | null>, patrols: readonly (readonly [spot: string, who: string])[], running: number | null = null) {
+  constructor(level: Layout, kinds: KindsFacts, host: Asked, scenery: Scenery, sizes: Record<string, { size: V3; middle: V3 } | null>, patrols: readonly (readonly [spot: string, who: string])[], running: ((name: string) => number) | null = null) {
     this.level = level
+    this.ground = new Ground(scenery)
     this.running = running
     this.kinds = kinds
     this.host = host
     this.sizes = sizes
+    if (running) return
     const s = level.start.at
+    this.ground.need(s[0], s[2], "the start")
     this.zones.push({ slab: { x: s[0], z: s[2], hu: 0.35, hv: 0.35, turn: 0 }, name: "the start", of: "", what: "start", hard: true, y0: s[1], y1: s[1] + 1.8 })
-    for (const [spot, who] of patrols) { const p = level.spots[spot]; if (p) this.zones.push({ slab: { x: p[0], z: p[2], hu: 0.35, hv: 0.35, turn: 0 }, name: `${spot}, where ${who} goes`, of: who, what: "patrol", hard: false, y0: p[1], y1: p[1] + 1.8 }) }
+    for (const [spot, who] of patrols) {
+      const p = level.spots[spot], name = `${spot}, where ${who} goes`
+      if (!p) continue
+      this.zones.push({ slab: { x: p[0], z: p[2], hu: 0.35, hv: 0.35, turn: 0 }, name, of: who, what: "patrol", hard: false, y0: p[1], y1: p[1] + 1.8 })
+      this.ground.need(p[0], p[2], name)
+    }
+    for (const d of level.doors) for (const s of [-1, 1]) this.ground.need(...outward(axes(d.at[0], d.at[2], d.heading), 0, s * (d.deep / 2 + 0.45)), doorName(d, s > 0 ? d.of : d.to))
   }
 
   board(name: string): Board {
     const had = this.boards[name]
     if (had) return had
-    const it = this.level.areas[name]!, a = this.running === null ? it : { ...it, empty: false }, b = new Board(a, this.host), mine = { u0: -a.hu, u1: a.hu, v0: -a.hv, v1: a.hv }
+    const it = this.level.areas[name]!, a = this.running === null ? it : { ...it, empty: false }, b: Board = { area: a, taken: [] }, mine = { u0: -a.hu, u1: a.hu, v0: -a.hv, v1: a.hv }
     this.boards[name] = b
     const add = (r: Rect, t: Omit<Taken, keyof Rect>): void => { if (overlap(r, mine)) b.taken.push({ ...r, ...t }) }
     for (const d of this.level.doors) {
@@ -277,14 +159,13 @@ class Filler {
       for (const s of [-1, 1]) {
         const near = d.deep / 2, far = near + 0.9
         add(within(a.axes, slab(x, { u0: -w, u1: w, v0: s < 0 ? -far : near, v1: s < 0 ? -near : far })), { y0: d.at[1], y1: d.at[1] + d.high, name: doorName(d, name), of: "", what: "door", hard: true })
-        if (d.of === name || d.to === name) { const [u, v] = inward(a.axes, ...outward(x, 0, s * (near + 0.45))); b.need(u, v, doorName(d, name)) }
       }
     }
     for (const n in this.level.areas) {
       const r = this.level.areas[n]!
       if (r.kind !== "room" || r === it || Math.abs(inward(r.axes, a.axes.x, a.axes.z)[0]) < r.hu && Math.abs(inward(r.axes, a.axes.x, a.axes.z)[1]) < r.hv) continue
       const o = within(a.axes, outer(r))
-      if (overlap(o, mine)) { add(o, { y0: r.floor, y1: r.floor + (r.height ?? 0), name: n, of: "", what: "thing", hard: true }); b.block(o) }
+      add(o, { y0: r.floor, y1: r.floor + (r.height ?? 0), name: n, of: "", what: "thing", hard: true })
     }
     for (const w of this.level.windows) if (w.area === name) {
       const s = signOf(w.side), half = isAlong(w.side) ? a.hv : a.hu, [p, q] = s > 0 ? [half - 0.3, half] : [-half, 0.3 - half]
@@ -305,28 +186,55 @@ class Filler {
   /** Takes a thing into the picture, so that others stay clear of it. */
   add(p: Placed): void {
     this.placed[p.name] = p
+    if (this.running) return
     for (const n in this.boards) this.mark(this.boards[n]!, p)
+    if (p.person) this.ground.need(p.at[0], p.at[2], p.name)
+    else if (isObstacle(p.person, p.body, p.block.half) && !this.level.doors.some(d => Math.hypot(d.at[0] - p.block.at[0], d.at[2] - p.block.at[2]) < 0.05)) {
+      const y0 = p.block.at[1] - p.block.half[1], floor = this.level.areas[p.area ?? ""]?.floor ?? y0, cells = this.ground.under(p.block), pockets: number[] = []
+      if (y0 < floor + 1.8 && y0 + 2 * p.block.half[1] > floor + 0.25) {
+        this.ground.cuts(cells, pockets)
+        this.ground.close(cells)
+        this.ground.close(pockets)
+        // Whoever uses what it was put before stands behind it from now on.
+        for (const n in this.placed) {
+          const o = this.placed[n]!, near = o.front && !this.ground.isOpen(o.front[0], o.front[2]) ? this.standing(axes(o.block.at[0], o.block.at[2], o.heading), o.block.half, []) : null
+          if (!near) continue
+          this.placed[n] = { ...o, front: [near[0], o.front![1], near[1]] }
+          this.ground.forget(`the front of ${n}`)
+          if (this.kinds[o.kind]?.use) this.ground.need(...near, `the front of ${n}`)
+        }
+      }
+    }
+    if (p.front && this.kinds[p.kind]?.use) this.ground.need(p.front[0], p.front[2], `the front of ${p.name}`)
+  }
+  /** The nearest open ground before something, or else at another side of it, when some cells are closed too. */
+  private standing(at: Axes, half: V3, closes: readonly number[]): [x: number, z: number] | null {
+    const isOpen = (u: number, v: number): [number, number] | null => { const [x, z] = outward(at, u, v); return this.ground.isOpen(x, z) && !closes.includes(this.ground.cell(x, z)) ? [x, z] : null }
+    for (let d = 0.4; d < 1.05; d += 0.1) { const p = isOpen(0, -half[2] - d); if (p) return p }
+    for (const d of [0.4, 0.5, 0.6]) { const p = isOpen(half[0] + d, 0) ?? isOpen(-half[0] - d, 0) ?? isOpen(0, half[2] + d); if (p) return p }
+    return null
   }
   private mark(b: Board, p: Placed): void {
-    if (this.running !== null) return
     const a = b.area, k = p.block
     const r = within(a.axes, { x: k.at[0], z: k.at[2], hu: k.half[0], hv: k.half[2], turn: k.turn }), mine = { u0: -a.hu, u1: a.hu, v0: -a.hv, v1: a.hv }
     if (!overlap(r, mine)) return
     const y0 = k.at[1] - k.half[1], y1 = k.at[1] + k.half[1]
     b.taken.push({ ...r, y0, y1, name: p.name, of: p.name, what: "thing", hard: true })
-    if (isObstacle(p.person, p.body, k.half) && y0 < a.floor + 1.8 && y1 > a.floor + 0.25 && !(p.walled && y0 > a.floor + 0.5 && k.half[2] < 0.15)) b.block(r)
-    if (p.person) { const [u, v] = inward(a.axes, p.at[0], p.at[2]); b.need(u, v, p.name) }
+    if (p.swing) b.taken.push({ ...within(a.axes, p.swing), y0, y1, name: `the room that ${p.name} swings in`, of: p.name, what: "front", hard: true })
     if (p.front && !p.person) {
       const f = this.before(p.block, p.heading, p.block.half)
       b.taken.push({ ...within(a.axes, f), y0: p.front[1], y1: p.front[1] + 1.8, name: `the room before ${p.name}`, of: p.name, what: "front", hard: this.kinds[p.kind]?.use ?? false })
-      const [u, v] = inward(a.axes, p.front[0], p.front[2])
-      if (this.kinds[p.kind]?.use) b.need(u, v, `the front of ${p.name}`)
     }
   }
   /** The free ground before something. */
   private before(b: Block, heading: number, half: V3): Slab {
     const wide = Math.min(Math.max(half[0], BODY), 0.45), x = axes(b.at[0], b.at[2], heading)
     return slab(x, { u0: -wide, u1: wide, v0: -half[2] - FRONT, v1: -half[2] })
+  }
+  /** What something with a hinge swings over up to 120 degrees: to its front, or to its back when what it belongs to is before it. */
+  private swing(at: Axes, half: V3, hinge: "left" | "right", back: boolean): Slab {
+    const more = half[0], [v0, v1] = back ? [half[2], half[2] + 2 * half[0]] : [-half[2] - 2 * half[0], -half[2]]
+    return slab(at, { u0: -half[0] - (hinge === "right" ? more : 0), u1: half[0] + (hinge === "left" ? more : 0), v0, v1 })
   }
 
   /** The heading of a front that is told where to look, or nothing when that is not there yet. */
@@ -367,7 +275,7 @@ class Filler {
     const isThin = t.facts.body === "thin" && high < 0.1, isFlat = !onGround && t.size[2] < 0.3
     for (const o of b.taken) {
       if (o.u0 >= u + hu + air - TOUCH || o.u1 <= u - hu - air + TOUCH || o.v0 >= v + hv + air - TOUCH || o.v1 <= v - hv - air + TOUCH || o.y0 >= y1 - TOUCH || o.y1 <= y0) continue
-      if (o.of === t.name) continue
+      if (o.of === t.name || o.what === "thing" && o.of === how.on) continue
       if (o.what !== "thing") {
         if (isThin || how.on || isFlat && o.what !== "door" && o.what !== "window" || !o.hard && !how.loose || o.of !== "" && o.of === how.beside) continue
         if (o.what === "door" && how.doors) continue
@@ -380,13 +288,22 @@ class Filler {
     // What uses it has to have room before it.
     let front: V3 | null = null
     const faces = how.beside !== null && how.on === null && this.isBefore(xz, how.beside)
+    const closes = onGround && t.blocks ? this.ground.under({ at: [x, floor + high / 2, z], half, turn: heading }) : []
     const wants = onGround && !t.facts.person && t.facts.body === "still" && !faces && (t.facts.use || how.loose && high > 0.3)
     if (wants) {
       const f = this.before({ at: [x, 0, z], half, turn: heading }, heading, half), r = within(a.axes, f), slack = 0.01
       for (const o of b.taken) if (o.what === "thing" && o.of !== t.name && o.u0 < r.u1 - slack && o.u1 > r.u0 + slack && o.v0 < r.v1 - slack && o.v1 > r.v0 + slack && o.y0 < floor + 1.7 && o.y1 > floor + 0.25) { this.why = `nobody could stand before it, because ${o.name} is there`; return null }
-      const [fx, fz] = outward(xz, 0, -half[2] - FRONT / 2), [fu, fv] = inward(a.axes, fx, fz)
-      front = [fx, floor, fz]
-      if (Math.abs(fu) > a.hu || Math.abs(fv) > a.hv ? a.walls[sideOf(heading, a.axes.turn)] !== null || this.host.open(fx, fz) === null && !a.empty : !b.isOpen(fu, fv)) { this.why = "nobody could stand before it"; return null }
+      for (let d = 0.4; d < 0.95 && !front; d += 0.1) { const [fx, fz] = outward(xz, 0, -half[2] - d); if (this.ground.isOpen(fx, fz) && !closes.includes(this.ground.cell(fx, fz))) front = [fx, floor, fz] }
+      if (!front) { this.why = "nobody could stand before it"; return null }
+    }
+    let swing: Slab | null = null
+    if (onGround && t.facts.hinge) {
+      swing = this.swing(xz, half, t.facts.hinge, faces)
+      const r = within(a.axes, swing)
+      const into = b.taken.find(o => o.what === "thing" && o.of !== t.name && o.of !== how.beside && o.u0 < r.u1 - TOUCH && o.u1 > r.u0 + TOUCH && o.v0 < r.v1 - TOUCH && o.v1 > r.v0 + TOUCH && o.y0 < y1 && o.y1 > y0)?.name
+        ?? SIDES.map(s => a.walls[s] && (s === "north" ? r.v0 < -a.hv : s === "south" ? r.v1 > a.hv : s === "west" ? r.u0 < -a.hu : r.u1 > a.hu) ? `the ${s} wall` : null).find(s => s !== null)
+        ?? (!a.empty && this.host.overlaps({ at: [swing.x, floor + 0.1 + high / 2, swing.z], half: [swing.hu, high / 2, swing.hv], turn: swing.turn }, this.running?.(t.name) ?? -1).some(n => n < 0 || n !== (how.beside === null ? -1 : this.running?.(how.beside))) ? "the scenery" : null)
+      if (into) { this.why = `it would swing into ${into}`; return null }
     }
     // The scenery.
     if (!a.empty && !(t.facts.person && onGround && !how.narrow)) {
@@ -398,25 +315,26 @@ class Filler {
       }
       const low = floor + (onGround ? 0.05 : 0.015)
       const block: Block = { at: [x, (low + floor + high) / 2, z], half: [Math.max(half[0] - 0.01, 0.005), Math.max((floor + high - low) / 2, 0.005), Math.max(half[2] - 0.01, 0.005)], turn: heading }
-      if (this.host.overlaps(block, this.running ?? -1).length) { this.why = this.running === null ? "the scenery is in the way" : "something is in the way"; return null }
+      if (this.host.overlaps(block, this.running?.(t.name) ?? -1).some(n => n < 0 || n !== (how.on === null ? -1 : this.running?.(how.on)))) { this.why = !this.running ? "the scenery is in the way" : "something is in the way"; return null }
       if (stands) {
         const h = this.under(xz, half, floor, slack)
         if (h === null) return null
         floor = h
       }
       if (how.walled && !this.hasWall(a, how.walled, x, z, floor + Math.min(high / 2, 1), isAlong(how.walled) ? hv : hu)) { this.why = `there is no wall to the ${how.walled}`; return null }
-      if (onGround && !front && t.blocks && !this.isNear(xz, half)) { this.why = "nobody could get to it"; return null }
     }
     if (onGround && t.blocks) {
-      const pockets: number[] = [], cut = b.cutsOff({ u0: u - hu, u1: u + hu, v0: v - hv, v1: v + hv }, pockets)
+      if (!front && !this.standing(xz, half, closes)) { this.why = "nobody could get to it"; return null }
+      const by = how.beside === null ? undefined : this.placed[how.beside]
+      if (by?.front && this.kinds[by.kind]?.use && !this.standing(axes(by.block.at[0], by.block.at[2], by.heading), by.block.half, closes)) { this.why = `nobody could get to ${by.name}`; return null }
+      const cut = this.ground.cuts(closes, [], by && `the front of ${by.name}`)
       if (cut) { this.why = `it would close the way to ${cut}`; return null }
-      if (pockets.length) b.close(pockets)
     }
     if (front) front[1] = floor
     const [ox, oz] = outward(xz, -t.middle[0], -t.middle[2])
     return {
       name: t.name, kind: t.kind, person: t.facts.person, body: t.facts.body, at: [ox, floor + high / 2 - t.middle[1], oz], heading, turn: turned(heading),
-      block: { at: [x, floor + high / 2, z], half, turn: heading }, area: a.name, on: how.on, top: floor + (t.facts.top ?? high), walled: how.walled !== null, front,
+      block: { at: [x, floor + high / 2, z], half, turn: heading }, area: a.name, on: how.on, top: floor + (t.facts.top ?? high), walled: how.walled !== null, front, swing,
     }
   }
   /** The height of the ground below something, which has to be as high at its corners as in its middle. */
@@ -434,11 +352,6 @@ class Filler {
   private hasWall(a: AreaAt, side: Side, x: number, z: number, y: number, deep: number): boolean {
     const [px, pz] = outward(axes(x, z, a.axes.turn + HEADING[side]), 0, -deep - 0.25)
     return this.host.overlaps({ at: [px, y, pz], half: [0.05, 0.05, 0.25], turn: a.axes.turn + HEADING[side] }).length > 0
-  }
-  /** Whether someone can stand at one of its sides. */
-  private isNear(at: Axes, half: V3): boolean {
-    for (const [u, v] of [[0, -half[2] - 0.4], [half[0] + 0.4, 0], [-half[0] - 0.4, 0], [0, half[2] + 0.4]] as const) if (this.host.open(...outward(at, u, v)) !== null) return true
-    return false
   }
   /** Whether a thing is right before something that looks along the axes. */
   private isBefore(at: Axes, name: string): boolean {
@@ -511,13 +424,16 @@ class Filler {
     const area = p ? p.area : s!.area
     if (!area) { this.why = `${on} is in no area`; return null }
     const b = this.board(area), beside = w.next_to ? this.placed[w.next_to]?.block.at ?? this.level.spots[w.next_to] ?? null : null
+    // What has its top below its upper edge holds things inside.
+    const inside = p ? p.block.at[1] + p.block.half[1] - p.top : 0, rim = inside > 0.01 ? 0.05 : -0.02
+    if (inside > 0.01 && t.size[1] > inside) { this.why = `it is ${meters(t.size[1])} high, and there is ${meters(inside)} inside ${on}`; return null }
     let small = true
     for (const top of tops) {
       // Axes that look out of its front, so that u goes to the left of who faces it.
       const x = axes(top.slab.x, top.slab.z, top.heading), r = within(x, top.slab)
       const heading = w.facing === undefined ? top.heading : this.facing(w.facing, b.area, top.slab.x, top.slab.z, null, true) ?? top.heading
       const turn = wrap(heading - x.turn), c = Math.abs(Math.cos(turn)), n = Math.abs(Math.sin(turn))
-      const hu = t.size[0] / 2 * c + t.size[2] / 2 * n, hv = t.size[0] / 2 * n + t.size[2] / 2 * c, lu = r.u1 - hu + 0.02, lv = r.v1 - hv + 0.02
+      const hu = t.size[0] / 2 * c + t.size[2] / 2 * n, hv = t.size[0] / 2 * n + t.size[2] / 2 * c, lu = r.u1 - hu - rim, lv = r.v1 - hv - rim
       if (lu < 0 || lv < 0) continue
       small = false
       const [nu, nv] = beside ? inward(x, beside[0], beside[2]) : [w.shift === undefined ? 0 : -w.shift, 0]
@@ -649,7 +565,7 @@ class Filler {
     const x = axes(d.at[0], d.at[2], heading), [ox, oz] = outward(x, -t.middle[0], -t.middle[2]), high = t.size[1]
     return {
       name: t.name, kind: t.kind, person: t.facts.person, body: t.facts.body, at: [ox, d.at[1] + high / 2 - t.middle[1], oz], heading, turn: turned(heading),
-      block: { at: [d.at[0], d.at[1] + high / 2, d.at[2]], half: [t.size[0] / 2, high / 2, t.size[2] / 2], turn: heading }, area, on: null, top: d.at[1] + high, walled: false, front: null,
+      block: { at: [d.at[0], d.at[1] + high / 2, d.at[2]], half: [t.size[0] / 2, high / 2, t.size[2] / 2], turn: heading }, area, on: null, top: d.at[1] + high, walled: false, front: null, swing: null,
     }
   }
 
@@ -731,7 +647,7 @@ class Filler {
     if (!a.empty) for (let l = -long; l < long; l += 0.2) {
       const [x, z] = flat ? outward(a.axes, l + 0.1, across) : outward(a.axes, across, l + 0.1)
       const wide = 0.09, box: V3 = flat ? [wide, t.size[1] / 2 - 0.04, deep / 2 - 0.01] : [deep / 2 - 0.01, t.size[1] / 2 - 0.04, wide]
-      if (this.host.overlaps({ at: [x, y + t.size[1] / 2 + 0.05, z], half: box, turn: a.axes.turn }, this.running ?? -1).length) marks.push([[l, l + 0.2], this.thingIn(a, flat ? { u0: l, u1: l + 0.2, v0: across - deep / 2, v1: across + deep / 2 } : { u0: across - deep / 2, u1: across + deep / 2, v0: l, v1: l + 0.2 }) ?? "what the scene has there"])
+      if (this.host.overlaps({ at: [x, y + t.size[1] / 2 + 0.05, z], half: box, turn: a.axes.turn }, this.running?.(t.name) ?? -1).length) marks.push([[l, l + 0.2], this.thingIn(a, flat ? { u0: l, u1: l + 0.2, v0: across - deep / 2, v1: across + deep / 2 } : { u0: across - deep / 2, u1: across + deep / 2, v0: l, v1: l + 0.2 }) ?? "what the scene has there"])
     }
     const [low, high] = flat ? ["the west wall", "the east wall"] : ["the north wall", "the south wall"]
     let best = { long: 0, from: low, to: high }
@@ -868,7 +784,8 @@ export function fill(place: PlaceFacts, level: Layout, kinds: KindsFacts, host: 
   const sizes: Record<string, { size: V3; middle: V3 } | null> = {}
 
   // Each put by itself: its names, its kind, and relations that go together.
-  const items: Record<string, Item> = {}, first = new Filler(level, kinds, host, sizes, patrols)
+  const scenery = new Scenery(level.start.at, host.open)
+  const items: Record<string, Item> = {}, first = new Filler(level, kinds, host, scenery, sizes, patrols)
   for (const name in things) {
     const { put: kind, where: w } = things[name]!, wrong = misnamed(name, kind, w, level, things, at(name))
     if (level.areas[name]) wrong.push(new Refusal(`both a thing and an area are called ${name}`, { at: at(name), example: written(`the_${name}`, kind, w) }))
@@ -905,7 +822,7 @@ export function fill(place: PlaceFacts, level: Layout, kinds: KindsFacts, host: 
 
   /** One way through all things, those in `early` first. */
   const run = (early: readonly string[]): { f: Filler; failed: string[]; left: string[] } => {
-    const f = new Filler(level, kinds, host, sizes, patrols), failed: string[] = [], waiting = new Set(Object.keys(items).filter(n => !inCircle.has(n)))
+    const f = new Filler(level, kinds, host, scenery, sizes, patrols), failed: string[] = [], waiting = new Set(Object.keys(items).filter(n => !inCircle.has(n)))
     // What an early one needs is early too.
     const soon = new Set<string>()
     const hurry = (n: string): void => { if (!soon.has(n)) { soon.add(n); for (const d of needs(items[n]!.where, items, n)) hurry(d) } }
@@ -969,12 +886,13 @@ export function fill(place: PlaceFacts, level: Layout, kinds: KindsFacts, host: 
     let covered = false
     for (const o of solids) if (Math.abs(o.x - p[0]) < o.far && Math.abs(o.z - p[2]) < o.far) { covered = true; break }
     if (!covered) continue
-    const b = f.board(area), [u, v] = inward(b.area.axes, p[0], p[2])
-    if (b.isOpen(u, v)) continue
+    if (f.ground.isOpen(p[0], p[2])) continue
     let far = Infinity
     for (let i = -10; i <= 10; i++) for (let k = -10; k <= 10; k++) {
       const d = Math.hypot(i, k) * 0.2
-      if (d < far && b.isOpen(u + i * 0.2, v + k * 0.2)) { far = d; const [x, z] = outward(b.area.axes, u + i * 0.2, v + k * 0.2); spots[s] = [x, p[1], z] }
+      if (d >= far) continue
+      const q: V3 = [p[0] + i * 0.2, p[1], p[2] + k * 0.2]
+      if (f.ground.isOpen(q[0], q[2]) && isIn(level, [q[0], q[1] + 0.05, q[2]], area)) { far = d; spots[s] = q }
     }
   }
 
@@ -1003,10 +921,10 @@ export function fill(place: PlaceFacts, level: Layout, kinds: KindsFacts, host: 
 
 /**
  * A place for one more thing while a place runs, or a refusal: for `put` and `goTo`, and for the question whether something
- * fits. `there` are the things as they are now, and `number` is how the engine counts the one that is put, or -1.
+ * fits. `there` are the things as they are now, and `number` tells how the engine counts a thing, or -1.
  */
-export function settle(level: Layout, there: Readonly<Record<string, Placed>>, kinds: KindsFacts, host: Asked, name: string, put: PutFacts, number = -1): Placed | Refusal {
-  const f = new Filler(level, kinds, host, {}, [], number), wrong = misnamed(name, put.put, put.where, level, there, name)
+export function settle(level: Layout, there: Readonly<Record<string, Placed>>, kinds: KindsFacts, host: Asked, name: string, put: PutFacts, number: (name: string) => number): Placed | Refusal {
+  const f = new Filler(level, kinds, host, new Scenery(level.start.at, host.open), {}, [], number), wrong = misnamed(name, put.put, put.where, level, there, name)
   if (!kinds[put.put]) wrong.push(unknown("kind", put.put, Object.keys(kinds), { at: name }))
   if (wrong.length) return wrong[0]!
   for (const n in there) if (n !== name) f.add(there[n]!)

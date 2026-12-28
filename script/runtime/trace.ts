@@ -42,6 +42,39 @@ export function inSource(file: string, line: number, column: number): string {
   return `${name}:${lineOf(map.mappings, line, column) ?? line}`
 }
 
+/** Where in the JavaScript of a place, or the like, the entry with these keys begins, or as many of them as are written there. */
+function keyAt(js: string, call: string, keys: readonly string[]): number | null {
+  // For each open bracket: what it is, and for an object the key that it is at, and whether it is what `call` was given.
+  const open: { with: string; key: string | null; next: boolean; root: boolean }[] = []
+  let best: number | null = null, most = 0, before = "", last = ""
+  for (const m of js.matchAll(/\/\/.*|\/\*[\s\S]*?\*\/|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|[\w$]+|[^\s\w$]/g)) {
+    const t = m[0], top = open[open.length - 1]
+    if (t.startsWith("//") || t.startsWith("/*")) continue
+    if (t === "{" || t === "(" || t === "[") open.push({ with: t, key: null, next: t === "{", root: t === "{" && last === "(" && before === call })
+    else if (t === "}" || t === ")" || t === "]") open.pop()
+    else if (t === ",") { if (top) top.next = top.with === "{" }
+    else if (top?.next) {
+      top.next = false
+      top.key = /^["']/.test(t) ? t.slice(1, -1) : t
+      let i = open.length - 1
+      while (i >= 0 && open[i]!.with === "{" && !open[i]!.root) i--
+      const path = i >= 0 && open[i]!.root ? open.slice(i).map(o => o.key) : []
+      if (path.length > most && path.length <= keys.length && path.every((k, n) => k === keys[n])) { best = m.index; most = path.length }
+    }
+    before = last
+    last = t
+  }
+  return best
+}
+
+/** The line of the TypeScript where an entry of a place is written, such as "things.safe". */
+export function entry(file: string, name: string): string {
+  const js = host.file(file), found = js ? keyAt(js, "place", name.split(".")) : null
+  if (!js || found === null) return `${file.replace(/js$/, "ts")}${name ? `, ${name}` : ""}`
+  const lines = js.slice(0, found).split("\n")
+  return inSource(file, lines.length, lines[lines.length - 1]!.length + 1)
+}
+
 /** The lines of the game's own files in the trace of an error, the innermost first. */
 export function places(stack: string): string[] {
   const out: string[] = []
