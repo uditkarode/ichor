@@ -147,14 +147,16 @@ priv fn Game.load(mut g: Game, library: str, code: Option<str>) needs { ichor.sc
     for x in files { g.script.add(x, read(std.path.join(folders.out("js"), x))?) }
     let start = "import 'runtime/main.js'\nimport 'library.js'\n${gathered("", files, "files_of_game")}"
     if code is .Some(_) { start.push("\nglobalThis.code_to_run = f${files.len() - 1}.default") }
-    let _ = try { g.finish(g.script.run("start.js", start), outside)? } catch {
+    g.about = try {
+        let _ = g.finish(g.script.run("start.js", start), outside)?
+        g.finish(g.script.call("engine_load", "", PATIENT), outside)?
+    } catch {
         Wrong { json } => {
-            // An import that leads to nothing ends all scripts before they run, without a word about where it is.
-            let told = ask_engine(folders, library, "engine_unread", checked(folders, code is .Some(_))?)?
-            fail Wrong { json: if told == "" { json } else { told } }
+            // The error of a script says little when its cause is a wrong import or a part that is missing. The types tell where that is.
+            let mistakes = checked(folders, code is .Some(_))?
+            fail Wrong { json: if mistakes == "" { json } else { ask_engine(folders, library, "engine_unread", "{\"failed\":$json,\"mistakes\":$mistakes}")? } }
         }
     }
-    g.about = g.finish(g.script.call("engine_load", "", PATIENT), outside)?
 }
 
 pub fn Game.close(g: Game) needs { ichor.script.Js } {

@@ -23,8 +23,8 @@ pub struct News {
     /// What they and the player do with their hands or their whole body now.
     pub acts: Vec<Move> = []
     pub sounds: Vec<(str, math.Vec3, f32)> = []
-    /// The last look that was asked for, as JSON.
-    pub look: Option<str> = .None
+    /// The looks that were asked for, as JSON. Each one changes some fields, so all of them count.
+    pub looks: Vec<str> = []
     pub paint: Option<Vec<f64>> = .None
     /// Whether the mouse belongs to the screens from now on.
     pub mouse_free: Option<bool> = .None
@@ -382,7 +382,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             mark([])
         }
         "look" => {
-            st.news.look = .Some(text.clone())
+            st.news.looks.push(text.clone())
             for c in ichor.light.changes_in(text) { st.sky.put(c.0, c.1) }
             st.light.under(st.sky)
             mark([])

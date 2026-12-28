@@ -10,11 +10,10 @@ import type { Told } from "./trace.js"
 /** The numbers of what the compiler says about names that nothing uses. */
 export const UNUSED = ["6133", "6192", "6196", "6198", "6199", "6205"]
 
-/** Those of imports that lead to nothing. No file of a game runs as long as there is one. */
-const UNREAD = ["1192", "2305", "2307", "2613", "2614", "2724"]
-
-/** `unread` is there for a mistake that keeps the files from being loaded. */
-type Mistake = Told & { unread?: true }
+/** Those of imports that lead to nothing. */
+export const IMPORTS = ["1192", "2305", "2307", "2613", "2614", "2724"]
+/** Those of parts of an object or a call that are missing or unknown. */
+export const SHAPES = ["2353", "2554", "2555", "2561", "2739", "2740", "2741"]
 
 /** The words of each type that is only words, such as LookName. */
 function wordsOf(types: string): Record<string, () => string[]> {
@@ -39,9 +38,10 @@ function membersOf(type: string, types: string): string[] {
 
 /**
  * What `text` tells, which is empty or has the `lines` of the compiler and the `types` of the engine. Each mistake is one line,
- * and the lines below it that begin with a space belong to it. Those with the numbers in `but` are left out.
+ * and the lines below it that begin with a space belong to it. `counts` tells which numbers of the compiler to tell about.
+ * Without `game` its names are not known yet, and mistakes about them can't be told from others.
  */
-export function explain(text: string, game: { files: Files; library: Library } | null, but: readonly string[] = []): Mistake[] {
+export function explain(text: string, game: { files: Files; library: Library } | null, counts: (number: string) => boolean): Told[] {
   if (!text) return []
   const { lines: printed, types } = JSON.parse(text) as { lines: string; types: string }
   const lists: Record<string, () => string[]> = wordsOf(types)
@@ -61,12 +61,14 @@ export function explain(text: string, game: { files: Files; library: Library } |
       SoundName: () => Object.keys(SOUNDS),
     })
   }
-  const out: Mistake[] = []
+  const out: Told[] = []
+  let skipped = false
   const lines = printed.split("\n").map(l => l.replace(/ with 'exactOptionalPropertyTypes: true'\. Consider adding 'undefined' to the types? of the target('s properties)?/, "")).filter(l => l.trim())
   for (const [i, line] of lines.entries()) {
     const m = /^(.*?)\((\d+),(\d+)\): error TS(\d+): (.*)$/.exec(line)
     if (!m) {
       // The lines below a mistake lead from the whole type down to the part that is wrong, which the last one tells.
+      if (skipped) continue
       const last = out[out.length - 1]
       if (!last) out.push({ why: line.trim() })
       else if (!lines[i + 1]?.startsWith(" ") && !last.valid) last.why = `${last.why.length > 160 ? "" : `${last.why} `}${line.trim()}`
@@ -75,9 +77,9 @@ export function explain(text: string, game: { files: Files; library: Library } |
     const number = m[4]!
     const file = m[1]!.replace(/^.*?((?:kinds|places|ui|assets|tests)\/[^/]+|game\.ts|[^/]+)$/, "$1")
     const why = m[5]!.replace(/State<NoInfer<(.*?)>>/g, "$1").replace(/import\("ichor"\)\./g, "").replace(/\(\(index: number\) => string \| undefined\) \| /g, "")
-    const t: Mistake = { why, at: `${file}:${m[2]}` }
-    if (but.includes(number)) continue
-    if (UNREAD.includes(number)) t.unread = true
+    const t: Told = { why, at: `${file}:${m[2]}` }
+    if (!counts(number)) { skipped = true; continue }
+    skipped = false
     // Code for `ichor run` may return something in some cases only.
     if (number === "7030" && file === "run.ts") continue
     // What follows from a mistake that is already told.

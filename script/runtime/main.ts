@@ -27,7 +27,7 @@ import type { Input, Arrival, WorldState } from "./world.js"
 import { Screens } from "./screens.js"
 import type { Handling } from "./screens.js"
 import { knownPlaces, levelOf } from "./level.js"
-import { explain, UNUSED } from "./mistakes.js"
+import { explain, IMPORTS, SHAPES, UNUSED } from "./mistakes.js"
 import type { Laid } from "./level.js"
 import { plainKinds, readLibrary, takeUsed } from "./library.js"
 import type { Library } from "./library.js"
@@ -334,12 +334,12 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** Mistakes of the compiler and of `engine_load`, for `engine_answer`. Returns something when there are any. */
   engine_found(text: string) {
-    found.failed.push(...loadProblems, ...explain(text, game()))
+    found.failed.push(...loadProblems, ...explain(text, game(), () => true))
     return found.failed.length ? found.failed.length : undefined
   },
   /** The same for a game that is to run, which names that nothing uses are no hindrance for. */
   engine_runs(text: string) {
-    found.failed.push(...loadProblems, ...explain(text, game(), UNUSED))
+    found.failed.push(...loadProblems, ...explain(text, game(), n => !UNUSED.includes(n)))
     return found.failed.length ? found.failed.length : undefined
   },
 
@@ -371,10 +371,11 @@ const calls: Record<string, (text: string) => unknown> = {
   },
 
   /** Puts the lines of the compiler into the form that all answers have. */
-  /** The mistakes that keep the files of a game from being loaded, as an answer, or nothing when there are none of that kind. */
+  /** The answer for files that could not be loaded. A wrong import is the whole reason, and other mistakes come beside how the loading ended. */
   engine_unread(text: string) {
-    const failed = explain(text, null).filter(t => t.unread).map(({ unread, ...t }) => t)
-    return failed.length ? { ok: false, failed } : undefined
+    const { failed, mistakes } = JSON.parse(text) as { failed: { failed: Told[] }; mistakes: object }
+    const told = JSON.stringify(mistakes), imports = explain(told, null, n => IMPORTS.includes(n))
+    return { ok: false, failed: imports.length ? imports : [...explain(told, null, n => SHAPES.includes(n)), ...failed.failed] }
   },
 
   /** The place in the TypeScript for the trace of an error that ended a call. */
