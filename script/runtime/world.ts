@@ -837,6 +837,17 @@ export class World {
   }
   /** Tells the place of the game's own keys, also while a screen lets the world stand still. */
   keys(keys: readonly string[]): void { for (const key of keys) this.call(`${this.s.place}.press`, this.def.on?.["press"], { key }) }
+  /** Sets a part of the state from outside of the rules, such as "state.fuses" or "safe.open". */
+  change(path: string, value: Data): void {
+    const at = path.indexOf("."), who = path.slice(0, at), key = path.slice(at + 1), x = this.thing(who) ?? this.person(who)
+    const state = who === "state" ? this.s.shared : x && x !== this.s.player ? x.state : null
+    const all = [...Object.keys(this.s.shared).map(k => `state.${k}`), ...[...this.s.things, ...this.s.people].flatMap(t => Object.keys(t.state).map(k => `${t.name}.${k}`))]
+    if (!state || !(key in state)) throw unknown("part of the state", path, all, { example: `set ${all[0] ?? "state.found"}=${JSON.stringify(all[0] ? 1 : true)}` })
+    const was = state[key]
+    if (was !== null && value !== null && typeof was !== typeof value) throw new Refusal(`${path} is ${JSON.stringify(was)}, and ${JSON.stringify(value)} is of another kind`, { example: `set ${path}=${JSON.stringify(was)}` })
+    state[key] = value
+    this.note(who === "state" ? "world.state" : who, key, was, value)
+  }
   /** What `put` was given as a relation: a name of a spot, of a thing, or a point. */
   relation(where: unknown): Record<string, unknown> {
     if (typeof where === "string") return this.thing(where) || this.person(where) ? { next_to: where } : { at: where }

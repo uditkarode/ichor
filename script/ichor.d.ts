@@ -28,14 +28,22 @@ declare module "ichor" {
   /** What game.ts gives to `game`. */
   export interface Shared {}
 
+  /** The name of a file in kinds/, or of a model, which then only stands there. `ichor help models` lists those of the library. */
   export type KindName = keyof Kinds & string
+  /** A name on the left side of `things` in a place: "safe" for `safe: put("safe", { ... })`. */
   export type ThingName = keyof Things & string
+  /** A room or a zone from `areas` of a place, or an area of its base. `ichor help honore` lists those of a base. */
   export type AreaName = keyof Areas & string
+  /** A counter or a table top of a base that things can go on, such as "bar.counter". `ichor help honore` lists them. */
   export type SurfaceName = keyof Surfaces & string
+  /** A file in assets/ that exports a model, or a model of the library. */
   export type ModelName = keyof Models & string
+  /** Someone's looks. `ichor help figures` lists them. */
   export type FigureName = keyof Figures & string
+  /** The name of a file in places/. */
   export type PlaceName = keyof Places & string
   export type BaseName = keyof Bases & string
+  /** `ichor help sounds` lists them. */
   export type SoundName = keyof Sounds & string
   /** An area, or a spot in it such as "office.door". Every area has the spots middle, north, east, south and west. */
   export type Spot = { [A in AreaName]: A | `${A}.${Areas[A] & string}` }[AreaName]
