@@ -8,7 +8,7 @@ import { LOOKS, SEATED } from "./figures.js"
 import { FEATURES } from "./land.js"
 import { GESTURES } from "./moves.js"
 import { machineHelp } from "./machines.js"
-import { FAINT, SOUNDS } from "./sounds.js"
+import { COVERS, FAINT, SOUNDS } from "./sounds.js"
 import type { Recording } from "./recordings.js"
 import { readClips, STANCES } from "./stances.js"
 
@@ -39,6 +39,9 @@ const LASTS: Record<string, number> = {
 }
 /** Meters from where a character makes a sound out that loses some decibels on the way. */
 const far = (level: number, less = 0): number => Math.max(Math.round(10 ** ((level - less - FAINT) / 20)), 0)
+
+/** The same for someone who walks, where so many decibels are around. */
+const through = (noise: number): number => Math.round(10 ** ((SOUNDS["steps"]! - Math.max(noise - COVERS, FAINT)) / 20) * 10) / 10
 
 const heard = (level: number): string => `characters hear it up to ${far(level)} m away, or ${far(level, 25)} m through a wall`
 const file = ({ seconds, level }: Recording): string => `${Math.round(seconds * 10) / 10} s, ${Math.round(level)} dB, ${heard(level)}`
@@ -295,7 +298,7 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
     as_a_model: "A tent, a car or a house that is one model of parts works too: what is put at a point, and the start, can be between its parts. Things that lie flat with body: \"thin\" can be below others.",
     more: "ichor help room has all options, ichor help stairs tells about more floors, and ichor help land about hills and yards. games/corner_shop is a game with the shop above.",
   }
-  if (/^(land|ground|nature|outdoors?|outside|terrain|hills?|valleys?|cliffs?|paths?|roads?|fences?|features?)$/.test(w)) return {
+  if (/^(land|ground|nature|outdoors?|terrain|hills?|valleys?|cliffs?|paths?|roads?|fences?|features?)$/.test(w)) return {
     ok: true, about: "A place without `base` stands on open ground. `land` gives it a shape: features by name, each of which is an area with spots, and plants by rules. Without `land` it is 60 x 60 m of level grass with trees around it.",
     features: Object.fromEntries(Object.entries(FEATURES).map(([n, f]) => [n, `{ is: "${n}", ${f.needs} }`])),
     where: "x is meters to the east and z to the south of the middle. Heights come from the features: later ones lie on those before them. For a shape of your own give height: (x, z) => meters.",
@@ -313,6 +316,17 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
     lake: `{ is: "lake", ${FEATURES["lake"]!.needs} }`, river: `{ is: "river", ${FEATURES["river"]!.needs} }`, sea: `{ is: "sea", ${FEATURES["sea"]!.needs} }`,
     island: 'beyond: "sea" puts the whole land into the sea, whose water is at a height of -1.',
     example: WALKS_IN, more: "ichor help swim",
+  }
+  if (/^(outside|outside_loud|ambien(t|ce)|background( sounds?)?|weather|rain|wind|birds?|crickets?|traffic|noise|quiet|silence)$/.test(w)) return {
+    ok: true, about: "What one hears of the outside comes from the place itself and from its look: nothing has to be started, and it changes softly when a rule changes the look.",
+    by_itself: "A base in a town has far traffic, cars and sparrows. Open ground has birds in its trees by day (most of them around sunrise, few in rain and snow), crickets and an owl at night, wind in its leaves, needles and grass, and its lakes, rivers and sea from where they are.",
+    weather: "`rain` and `wind` of the look are heard as strong as they are: rain on the ground and on leaves outside, on the roof and on the windows inside. A room gets what comes in through its windows and doors.",
+    outside: 'look: { from: "night", outside: "forest" } lets a place sound like a "town", the "country", a "forest" or the "sea", and "none" is silence, also without rain and wind. outside_loud: 0.5 is 6 dB quieter. world.look({ outside: "none" }) in a rule changes it.',
+    characters: `Loud rain, wind and water, and sounds of a game that go on, cover what is quieter. Someone who walks is heard from ${far(SOUNDS["steps"]!)} m away on a quiet evening, from ${through(47)} m in rain: 0.5, from ${through(53)} m in rain: 0.7, and from ${through(58)} m in rain: 1. What is more than ${COVERS} dB quieter than all that is not heard at all. In a room below the roof rain is about 8 dB quieter than outside, and a storey deeper it is as quiet as an evening.`,
+    levels: "Decibels: a quiet evening 26 to 37, rain: 0.5 47, rain: 1 58, the shore of a sea 59 and of a river 46, wind: 20 in a forest 55.",
+    example: 'look: { from: "night", rain: 0.6, wet: 1, clouds: 1, outside: "forest" },',
+    walls: "The `outside` of a room is what its outer walls are of: ichor help buildings",
+    more: "ichor help sounds, ichor help Look, and `ichor do listen seconds=5` names all that one hears",
   }
   if (/^(time_?outs?|slow_?tests?|time_?limits?|hangs?)$/.test(w)) return {
     timeout: "Each test has 20 seconds. A test that takes longer fails, with the step and the second of the game that it got to. `timeout: 60` in the file of a test gives it more, up to 120.",
@@ -333,6 +347,7 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
     files: library.sounds.length ? Object.fromEntries(library.sounds.map(r => [r.name, r.why ? `${r.file} can't be played: ${r.why}` : file(r)])) : "none yet",
     your_own: "assets/creak.wav, assets/creak.ogg (Vorbis) or assets/creak.mp3 is the sound \"creak\". A meter away it is as loud as the file itself, so a file with little in it is quiet. After you add one, `files` here tells its decibels and how far it is heard. A voice has 60, a door 56 and a bell 78, and loud: 0.1 makes it 20 dB quieter.",
     music: 'music: "theme" in a place plays assets/theme.ogg for the player alone, and world.music("chase", { loud: 0.7, seconds: 1 }) changes it. It goes on when the next place asks for the same.',
+    covered: "Rain, wind, water and sounds that go on cover quieter ones: see `ichor help outside`.",
     how: "loud: 2 doubles the distance and loud: 0.5 halves it. only_player: true is for what only the player hears, such as a heartbeat.",
     goes_on: 'self.sound("radio", { on: true }) goes on as a loop that moves with the thing, and { on: false } ends it. world.sound("rain", "hall.middle", { on: true }) stays there. A file begins again right at its end, so let its end fit its beginning.',
     example: RADIO,

@@ -260,7 +260,7 @@ priv fn Session.film(mut s: Session, path: str, steps: [f32], from_: f64, mut j:
             }
             s.advance(d)?
             while from_ + drawn.to_f64() / FILMED.to_f64() <= time {
-                s.hearing.update(s.motion, s.r.camera.eye, s.r.look.wind, 1.0 / FILMED.to_f32(), ROUNDS_FILMED, std.u64.MAX / 2)
+                s.hearing.update(s.motion, s.r.camera.eye, s.weather(), 1.0 / FILMED.to_f32(), ROUNDS_FILMED, std.u64.MAX / 2)
                 s.hearing.render(s.head(), mut samples, SAMPLES)
                 maker.write_all(bytes_of(s.r.picture()?))?
                 drawn += 1

@@ -1,0 +1,111 @@
+namespace ichor.sound
+
+/// What a mixer makes in a minute of a weather, in dB(A).
+priv fn heard_of(w: Weather, n: Near, s: Shelter) -> f32 {
+    let m = Mixer.new(5)
+    m.outside.levels = w.levels(n)
+    m.outside.shelter = s
+    let out: Vec<f32> = []
+    m.render(Head { at: math.Vec3.ZERO, forward: math.Vec3.X }, Acoustics.new(1), mut out, 2880000)
+    loudness_a(out, m.pascals())
+}
+
+/// A room of brick around the origin, 6 m long, 4 m wide and 3 m high, below the sky. With `window`, one of its walls has a pane of a
+/// meter and a half.
+priv fn in_room(window: bool, p: math.Vec3, d: math.Vec3, far: f32) -> Option<Met> {
+    let (low, high) = (math.Vec3.new(-3.0, -1.5, -2.0), math.Vec3.new(3.0, 1.5, 2.0))
+    let thick: f32 = 0.2
+    let best: Option<Met> = .None
+    let least = far
+    for axis in 0..3u64 {
+        let of: fn(math.Vec3, u64) -> f32 = { v, k => if k == 0 { v.x } else if k == 1 { v.y } else { v.z } }
+        if of(d, axis).abs() < 1.0e-6 { continue }
+        for side in 0..4u64 {
+            let at = if side == 0 { of(low, axis) } else if side == 1 { of(low, axis) - thick } else if side == 2 { of(high, axis) } else { of(high, axis) + thick }
+            let t = (at - of(p, axis)) / of(d, axis)
+            if t <= 1.0e-4 || t >= least { continue }
+            let q = p.add(d.scale(t))
+            let on = true
+            for k in 0..3u64 { if k != axis && (of(q, k) < of(low, k) - thick || of(q, k) > of(high, k) + thick) { on = false } }
+            if !on { continue }
+            let pane = window && axis == 0 && side >= 2 && q.y.abs() < 0.75 && q.z.abs() < 0.75
+            let way: f32 = if side == 0 || side == 3 { 1.0 } else { -1.0 }
+            let n = math.Vec3.new(if axis == 0 { way } else { 0.0 }, if axis == 1 { way } else { 0.0 }, if axis == 2 { way } else { 0.0 })
+            least = t
+            best = .Some(Met { distance: t, normal: n, stuff: if pane { .Glass } else { .Brick } })
+        }
+    }
+    best
+}
+
+priv fn field(p: math.Vec3, d: math.Vec3, far: f32) -> Option<Met> {
+    if d.y >= -1.0e-4 { return .None }
+    let t = (-1.6 - p.y) / d.y
+    if t > 0.0 && t < far { .Some(Met { distance: t, normal: math.Vec3.Y, stuff: .Plants }) } else { .None }
+}
+
+priv fn sheltered(ask: |math.Vec3, math.Vec3, f32| -> Option<Met>) -> Shelter {
+    let s = Shelter {}
+    let dice = Dice { state: 3 }
+    s.look_out(math.Vec3.ZERO, mut dice, 0.0, 600, ask)
+    s
+}
+
+test "wind, rain and insects are as loud as characters take them for" {
+    let wood = Near { leaves: 0.6, needles: 0.4, grass: 0.6 }
+    for x in [(Weather { sun: -9.0 }, wood), (Weather { rain: 0.6 }, wood), (Weather { rain: 1.0 }, Near { grass: 0.6 }), (Weather { wind: 22.0 }, wood), (Weather {}, Near { street: true })] {
+        assert (heard_of(x.0, x.1, Shelter {}) - x.0.noise(x.1, Shelter {})).abs() < 3.0
+    }
+}
+
+test "a quiet evening covers nothing, and rain and storms do" {
+    for s in SETTINGS { for sun in [-9.0f32, 30.0] {
+        assert Weather { sun, setting: s }.noise(Near { leaves: 0.5, needles: 0.5, grass: 1.0 }, Shelter {}) < 38.0
+    } }
+    let n = Near { grass: 0.6 }
+    let noise: fn(f32) -> f32 = { rain => Weather { rain }.noise(Near { grass: 0.6 }, Shelter {}) }
+    assert noise(0.5) > 44.0 && noise(1.0) > noise(0.5) + 8.0 && noise(1.0) < 62.0
+    assert Weather { rain: 1.0, setting: .Nothing }.noise(n, Shelter {}) < 0.0
+    assert Weather { rain: 1.0, loud: 0.0 }.noise(n, Shelter {}) < 0.0
+    assert (Weather { rain: 1.0, loud: 0.5 }.noise(n, Shelter {}) - noise(1.0) + 6.0).abs() < 0.1
+    // Water is loud at its shore.
+    assert Weather {}.noise(Near { sea: 2.0 }, Shelter {}) > 56.0
+}
+
+test "a room keeps rain out, a window lets some of it in, and the roof drums" {
+    let open = sheltered({ p, d, far => field(p, d, far) })
+    let closed = sheltered({ p, d, far => in_room(false, p, d, far) })
+    let window = sheltered({ p, d, far => in_room(true, p, d, far) })
+    assert open.inside < 0.6 && band(open.lets(0), 1) > 0.85 && open.roof == 0.0
+    assert closed.inside == 1.0 && band(closed.lets(0), 1) < 0.001 && closed.panes == 0.0 && closed.roof > 0.5
+    assert band(window.lets(0), 1) > band(closed.lets(0), 1) * 2.0 && window.panes > 0.1 && window.side.x > 0.0
+    let rain = Weather { rain: 0.6 }
+    let n = Near { grass: 0.6 }
+    let (outside, inside) = (rain.noise(n, open), rain.noise(n, window))
+    assert inside < outside - 4.0 && inside > 30.0
+}
+
+test "shores are heard from their nearest place on, and less with the distance" {
+    let shores: Vec<Shore> = [Shore { at: math.Vec3.new(k.to_f32() * 2.0 - 100.0, 0.0, 0.0), long: 2.0, of: .River } for k in 0..101]
+    let g = Grounds { shores }
+    let near: fn(Grounds, f32) -> f32 = { g, z => Weather {}.waters(g.near(math.Vec3.new(0.0, 0.0, z)))[0] }
+    // Twice as far from a long shore is 3 dB less.
+    assert (near(g, 4.0) - near(g, 8.0) - 3.0).abs() < 0.6
+    assert g.near(math.Vec3.ZERO).lake == 0.0
+}
+
+test "each call of an animal is another one, as loud as it is, and ends" {
+    for c in [Creature.Blackbird, .Tit, .Chaffinch, .Robin, .Sparrow, .Pigeon, .Owl, .Gull] {
+        let (a, b) = (Maker.call(c, 9, 1), Maker.call(c, 9, 2))
+        assert a.seconds() > 0.04 && a.seconds() < 14.0
+        let out: Vec<f32> = std.Vec.filled(48000, 0.0f32)
+        let other: Vec<f32> = std.Vec.filled(48000, 0.0f32)
+        a.fill(mut out)
+        b.fill(mut other)
+        let same = true
+        for i in 0..out.len() { if out[i] != other[i] { same = false } }
+        assert !same
+        let top = 94.0 + to_db(peak(out))
+        assert top > c.level() - 5.0 && top < c.level() + 10.5
+    }
+}

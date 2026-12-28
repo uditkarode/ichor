@@ -9,3 +9,5 @@ export const SOUNDS: Record<string, number> = {
 export const FAINT = 30
 /** Decibels from there to where it can't be missed. */
 export const CLEAR = 40
+/** So many decibels quieter than what goes on around someone, a sound can still be made out. A quiet evening has less than 38, and covers nothing. */
+export const COVERS = 8

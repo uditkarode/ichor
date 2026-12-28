@@ -1,0 +1,86 @@
+/// What there is to hear outside in a place, and how loud it is where someone stands. The picture and the rules both go by it.
+namespace ichor.game
+
+/// Points along each side of a land at which its water is looked for, and the meters between them at least.
+priv const LOOKS: f32 = 150.0
+priv const NEAREST: f32 = 1.5
+
+/// What the scenery of a place has outside. A scene from a file is a street.
+pub fn grounds_of(s: ichor.scene.Scene) -> ichor.sound.Grounds {
+    let .Some(l) = s.land else { return ichor.sound.Grounds { street: true } }
+    let out = ichor.sound.Grounds { half: l.half }
+    let bare = l.def.ground == "sand" || l.def.ground == "rock" || l.def.ground == "pebbles" || l.def.ground == "gravel"
+    out.snow = l.def.ground == "snow" || (l.def.snow ?? 1.0e6) < 3.0
+    out.grass = if out.snow { 0.0 } else if l.def.plants.any(|p| p.kind == "tall_grass" || p.kind == "reeds") { 1.0 } else if bare { 0.1 } else { 0.6 }
+    for g in l.growths {
+        // How high a grown one is, how much there is of it to move in the wind, and whether it has needles.
+        let (high, much, needles): (f32, f32, bool) = match g.kind { "oak" => (9.0, 1.0, false), "birch" => (9.0, 0.6, false), "pine" => (12.0, 0.8, true), "spruce" => (10.0, 0.8, true), "bush" => (1.5, 0.12, false), _ => continue }
+        for f in g.forms { for i in 0..f.places.len() / 8 {
+            let size = f.places[i * 8 + 7]
+            out.trees.push(ichor.sound.Tree { at: math.Vec3.new(f.places[i * 8], f.places[i * 8 + 1], f.places[i * 8 + 2]), high: high * size, much: much * size * size, needles })
+        } }
+    }
+    out.shores = shores_of(l)
+    out
+}
+
+/// The shores of all water, in pieces as long as the points are apart.
+priv fn shores_of(l: ichor.scene.Land) -> Vec<ichor.sound.Shore> {
+    let out: Vec<ichor.sound.Shore> = []
+    if l.def.beyond != "sea" && !l.def.shapes.any(|s| s.is == "lake" || s.is == "river" || s.is == "sea") { return out }
+    let step = std.f32.max(l.half * 2.0 / LOOKS, NEAREST)
+    let side = (l.half * 2.0 / step).to_u64() + 1
+    let above: Vec<f32> = std.Vec.filled(side, 1.0f32)
+    for k in 0..side {
+        let left: f32 = 1.0
+        for i in 0..side {
+            let (x, z) = (i.to_f32() * step - l.half, k.to_f32() * step - l.half)
+            let g = l.at(x, z)
+            let of: ichor.sound.Nature = if g.flows >= 0.99 { .Surf } else if g.flows > 0.5 { .River } else { .Lake }
+            // The shore is where the way over the water to it goes through zero, between this point and the one before it on each axis.
+            for (before, dx, dz) in [(left, step, 0.0f32), (above[i], 0.0f32, step)] {
+                if (i == 0 && dx > 0.0) || (k == 0 && dz > 0.0) || (before < 0.0) == (g.shore < 0.0) { continue }
+                let back = g.shore / (g.shore - before)
+                // A line that goes through a grid at any angle crosses 4 / pi lines of it for each of its steps.
+                out.push(ichor.sound.Shore { at: math.Vec3.new(x - dx * back, g.water, z - dz * back), long: step * 0.785, of })
+            }
+            left = g.shore
+            above[i] = g.shore
+        }
+    }
+    out
+}
+
+/// How loud it was somewhere, at a quarter of a second.
+@derive(Copy) struct Noise { at: math.Vec3, quarter: u64, db: f32 }
+
+/// Ways out that are followed for the ears of a character. They are the same ones each time.
+priv const WAYS: u64 = 48
+/// Below this nothing covers a sound: see `COVERS` in script/runtime/world.ts.
+priv const QUIET: f32 = 36.0
+
+/// The decibels, dB(A), of wind, rain, water and what else goes on around a point. Rays find what of it gets there.
+fn Stage.noise_at(mut st: Stage, m: ichor.motion.Motion, at: math.Vec3) -> f32 {
+    let quarter = (st.clock * 4.0).to_u64()
+    st.noises.retain({ n => n.quarter == quarter })
+    for n in st.noises { if n.at.distance(at) < 0.01 { return n.db } }
+    let near = st.grounds.near(at)
+    let db = st.weather.most(near)
+    if db > QUIET {
+        let shelter = ichor.sound.Shelter {}
+        let dice = ichor.sound.Dice { state: 7 }
+        let half = st.grounds.half
+        shelter.look_out(at, mut dice, 0.0, WAYS, { from, toward, reach => heard_from(m, half, from, toward, reach) })
+        db = st.weather.noise(near, shelter)
+    }
+    st.noises.push(Noise { at, quarter, db })
+    db
+}
+
+/// What a ray meets, for the sound, which goes on over the end of a land that is `half` meters from its middle.
+pub fn heard_from(m: ichor.motion.Motion, half: f32, from: math.Vec3, toward: math.Vec3, reach: f32) -> Option<ichor.sound.Met> {
+    match m.ray(from, toward, reach) {
+        .Some(hit) => if std.f32.max((from.x + toward.x * hit.distance).abs(), (from.z + toward.z * hit.distance).abs()) > half - 0.1 { .None } else { .Some(ichor.sound.Met { distance: hit.distance, normal: hit.normal, stuff: ichor.sound.Stuff.from_index(hit.kind.to_u64()) }) }
+        .None => .None
+    }
+}

@@ -1,7 +1,7 @@
 /// Sounds made by computation, one sample after the other.
 namespace ichor.sound
 
-@derive(Copy, Eq) priv enum Kind { Struck, Car, Talk, Tone, Parts, Recorded, Motor, Tires, Skid }
+@derive(Copy, Eq) priv enum Kind { Struck, Car, Talk, Tone, Parts, Recorded, Water, Cricket, Motor, Tires, Skid }
 
 /// Tones that die away, four at a time.
 @derive(Copy) priv struct Tones { y1: simd<f32, 4>, y2: simd<f32, 4>, a1: simd<f32, 4>, a2: simd<f32, 4> }
@@ -39,6 +39,8 @@ pub struct Maker {
     priv chords: Vec<Chord> = []
     priv rushes: Vec<Rush> = []
     priv reeds: Vec<Reed> = []
+    /// Water that has a place.
+    priv bed: Vec<Bed> = []
     /// The number of its recording in the mixer, and whether that begins again at its end.
     priv recording: u64 = 0
     priv again: bool = false
@@ -233,6 +235,9 @@ fn Maker.is_recorded(m: Maker) -> bool { m.kind == .Recorded }
 
 pub fn Maker.is_over(m: Maker) -> bool { m.at >= m.life }
 
+/// How long it is, for one that ends.
+pub fn Maker.seconds(m: Maker) -> f32 { m.life.to_f32() / RATE }
+
 /// Seconds in which a car that is told to stop goes silent.
 pub const CAR_GOES: f32 = 5.0
 
@@ -253,6 +258,8 @@ pub fn Maker.fill(mut m: Maker, mut out: [f32]) {
         .Car => m.fill_car(mut out)
         .Talk => m.fill_talk(mut out)
         .Parts => m.fill_parts(mut out)
+        .Water => m.bed[0].fill(m.level, mut out)
+        .Cricket => m.fill_cricket(mut out)
         .Motor | .Tires | .Skid => m.fill_driving(mut out)
         .Recorded => for i in 0..out.len() { out[i] = 0.0 }
         .Tone => {

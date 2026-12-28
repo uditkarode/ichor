@@ -22,6 +22,11 @@ pub struct Hearing {
     pub worst_trace_ms: f64 = 0.0
     pub gaps: u64 = 0
     priv tables: Vec<math.Vec3>
+    /// What there is outside, what is asked for in a look, and what calls or runs there: see outdoors.blood.
+    pub grounds: ichor.sound.Grounds = ichor.sound.Grounds { street: true }
+    pub setting: ichor.sound.Setting = .Own
+    pub outside_loud: f32 = 1.0
+    wild: Wild = Wild {}
     priv cars: Vec<Drive> = []
     priv until_car: f32 = 3.0
     priv until_clink: f32 = 1.0
@@ -56,13 +61,12 @@ pub fn Hearing.new(tables: Vec<math.Vec3>) -> Hearing { Hearing { mixer: ichor.s
 pub fn Hearing.begin(mut h: Hearing) {
     if h.on { return }
     h.on = true
-    let (volume, town, wind) = (h.mixer.volume, h.mixer.town, h.mixer.wind)
+    let volume = h.mixer.volume
     let before = std.mem.replace(mut h.mixer, ichor.sound.Mixer.new(h.mixer.seed()))
     h.mixer.take_over(mut before)
     for l in mut h.loops { l.voice = .None }
     h.mixer.volume = volume
-    h.mixer.town = town
-    h.mixer.wind = wind
+    h.wild = Wild {}
     h.cars.clear()
     h.struck.clear()
     h.worst_trace_ms = 0.0
@@ -136,11 +140,11 @@ priv fn Hearing.knock(mut h: Hearing, m: ichor.motion.Motion) {
     }
 }
 
-/// Cars that pass at a distance, and things on tables.
-priv fn Hearing.town(mut h: Hearing, ear: math.Vec3, seconds: f32) {
+/// Cars that pass at a distance in a town, and things on tables.
+priv fn Hearing.town(mut h: Hearing, ear: math.Vec3, street: bool, seconds: f32) {
     let dice = ichor.sound.Dice { state: h.mixer.seed() }
     h.until_car -= seconds
-    if h.until_car <= 0.0 && h.cars.len() < 3 {
+    if street && h.until_car <= 0.0 && h.cars.len() < 3 {
         h.until_car = dice.between(8.0, 25.0)
         let a = dice.between(0.0, std.f32.TAU)
         let along = math.Vec3.new(std.f32.cos(a), 0.0, std.f32.sin(a))
@@ -148,13 +152,14 @@ priv fn Hearing.town(mut h: Hearing, ear: math.Vec3, seconds: f32) {
         let at = ear.add(aside).sub(along.scale(140.0)).sub(math.Vec3.new(0.0, 1.0, 0.0))
         let speed = dice.between(9.0, 14.0)
         let id = h.mixer.add("a car", ichor.sound.Maker.car(dice.state), at)
+        h.mixer.is_outside(id)
         h.cars.push(Drive { id, at, velocity: along.scale(speed), left: 280.0 / speed })
     }
     for c in mut h.cars {
         c.at = c.at.add(c.velocity.scale(seconds))
         c.left -= seconds
         h.mixer.move_to(c.id, c.at)
-        if c.left <= ichor.sound.CAR_GOES { h.mixer.stop(c.id) }
+        if c.left <= ichor.sound.CAR_GOES || !street { h.mixer.stop(c.id) }
     }
     h.cars.retain({ c => c.left > 0.0 })
     h.until_clink -= seconds
@@ -165,30 +170,22 @@ priv fn Hearing.town(mut h: Hearing, ear: math.Vec3, seconds: f32) {
     }
 }
 
-/// Meters a second of the wind on a quiet evening, which `Mixer.wind` counts in.
-const QUIET_WIND: f32 = 9.0
-
-/// Moves the sounds on by `seconds` and traces up to `rounds` rounds of their acoustics, as long as the clock allows. `wind`
-/// is that of the world in meters a second.
-pub fn Hearing.update(mut h: Hearing, m: ichor.motion.Motion, ear: math.Vec3, wind: f32, seconds: f32, rounds: u64, budget_ns: u64) {
+/// Moves the sounds on by `seconds` and traces up to `rounds` rounds of their acoustics, as long as the clock allows.
+pub fn Hearing.update(mut h: Hearing, m: ichor.motion.Motion, ear: math.Vec3, weather: ichor.sound.Weather, seconds: f32, rounds: u64, budget_ns: u64) {
     h.run_loops(ear, seconds)
     if !h.on {
         h.mixer.skip_music(seconds)
         return
     }
     h.time += seconds
-    // Curle 1955: the sound that wind makes at edges and branches has a pressure that grows with the cube of its speed.
-    h.mixer.wind = std.f32.pow(std.f32.clamp(wind / QUIET_WIND, 0.0, 4.0), 3.0)
     h.knock(m)
-    h.town(ear, seconds)
     let began = std.perf.now_ns()
+    let near = h.grounds.near(ear)
+    let half = h.grounds.half
+    h.town(ear, weather.around(near).street && weather.loud > 0.0, seconds)
+    h.go_outside(m, ear, weather, near, seconds, rounds)
     let places = h.mixer.places(ear)
-    h.acoustics.update(ear, places, rounds, began + budget_ns, { from, toward, reach =>
-        match m.ray(from, toward, reach) {
-            .Some(hit) => .Some(ichor.sound.Met { distance: hit.distance, normal: hit.normal, stuff: ichor.sound.Stuff.from_index(hit.kind.to_u64()) })
-            .None => .None
-        }
-    })
+    h.acoustics.update(ear, places, rounds, began + budget_ns, { from, toward, reach => ichor.game.heard_from(m, half, from, toward, reach) })
     h.acoustics.fade(seconds)
     h.trace_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     h.worst_trace_ms = std.f64.max(h.worst_trace_ms, h.trace_ms)

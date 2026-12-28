@@ -351,7 +351,7 @@ build/ichor do help                                # list all commands
 - **Camera:** automatic brightness and white balance, depth of field, motion blur and film grain
 - **People:** they walk, talk, sit and look around. If something hits them hard, they fall down and get up again
 - **Player:** you can walk, climb steps, jump, kick things and play as one of the people
-- **Sound:** sound is traced through the street too. Turn it on with `sound=1`
+- **Sound:** sound is traced through the street too. Places sound like what is there: birds, crickets, wind in trees, water and rain, which is quieter in a room and drums on its roof. Turn it on with `sound=1`
 
 ## Folders
 

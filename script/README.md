@@ -17,6 +17,7 @@ A game is a folder of TypeScript files. This folder has what runs them.
 - `new/` is what `ichor new` puts into a new game, with the notes for the agent that makes it.
 - `runtime/library.ts` makes a kind out of each model that a place puts by its name and that has no file in `kinds/`.
 - `runtime/topics.ts` has the answers of `ichor help` that are about more than one entry of `ichor.d.ts`, such as `light`, `sounds` and `figures`.
+- What a place sounds like by itself is on the engine's side: `pkg/sound/outside.blood` says how loud wind, rain and water are and how much of it gets into a room, `pkg/sound/nature.blood` and `pkg/sound/creatures.blood` make the sounds, `pkg/game/outdoors.blood` finds the trees and shores of a land, and `app/outdoors.blood` lets animals and water be heard from their places. The rules ask how loud it is around a character with `host.noise`.
 - `runtime/recordings.ts` makes the sound files in a game's `assets/` sounds by their names. `pkg/sound/recording.blood` decodes and measures them, `pkg/game/sounds.blood` keeps what was measured in `out/`, and `pkg/sound/music.blood` plays music. Which sounds go on, and the music, are in the state of the world, and the engine is told the sounds that go on in each tick.
 - `fonts/` has the letters of screens, with their licenses. `tools/fonts.py` makes them, and `runtime/metrics.ts`, which has their widths.
 - `tests/` tests the runtime. `blood test pkg/script` runs it.

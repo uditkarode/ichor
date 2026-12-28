@@ -36,7 +36,7 @@ import type { Kept } from "./saves.js"
 import { settings } from "./settings.js"
 import { Story, short } from "./story.js"
 import { nearest, noNumber, notNumber, Refusal, unknown } from "./refusal.js"
-import { CLEAR, FAINT } from "./sounds.js"
+import { CLEAR, COVERS, FAINT } from "./sounds.js"
 import { aim, around, blast, fly, FAR, hitFor, isOnTarget, launch, reload, reloads, shoot, showAims, slide, stick, trace, traceTo } from "./shots.js"
 import type { AimState, Flight, Shot, Stuck } from "./shots.js"
 import { bring, expire, itemsOf, removePerson, removeThing, spawn } from "./spawn.js"
@@ -528,7 +528,7 @@ export class World {
       const key = keyOf(l)
       const at = this.placeOf(l)
       const knew = known.includes(key)
-      const level = this.hears(p, { at, level: this.files.sounds.get(l.name)! + 20 * Math.log10(Math.max(l.loud, 1e-3)) + (knew ? FORGETS : 0) })
+      const level = this.hears(p, { at, level: this.levelOf(l) + (knew ? FORGETS : 0) }, key)
       if (level <= 0) continue
       p.loops.push(key)
       if (!knew && !(l.who && p.sees[l.who])) this.hearing(p, l.name, at, l.who, level)
@@ -1126,14 +1126,12 @@ export class World {
     const low = person && what.sneaks ? 0.7 : 1
     return clamp(near * Math.max(edge, 0.3) * low * Math.max(lit, d < 1.5 ? 0.5 : 0), 0, 1)
   }
-  /** How loud something is where someone stands, from 0 for not to be heard to 1. */
-  private hears(who: PersonState, sound: { at: V3; level: number }): number {
-    const good = who.posture === "lies" ? 0 : this.characterOf(who).hearing ?? 1
-    if (good <= 0) return 0
-    const ear = this.eyes(who)
-    let d = distance(ear, sound.at)
-    let level = sound.level + 20 * Math.log10(good)
-    if (level - 20 * Math.log10(Math.max(d, 1)) < FAINT) return 0
+  /** How loud a sound that goes on is a meter away. */
+  private levelOf(l: Loop): number { return this.files.sounds.get(l.name)! + 20 * Math.log10(Math.max(l.loud, 1e-3)) }
+  /** The decibels that come to someone from a sound, or -Infinity when they are too few for a silent night. */
+  private arriving(who: PersonState, ear: V3, sound: { at: V3; level: number }): number {
+    let d = distance(ear, sound.at), level = sound.level
+    if (level - 20 * Math.log10(Math.max(d, 1)) < FAINT) return -Infinity
     // What is on the floor sounds from just above it, so that the floor is not in between.
     if (host.ray(ear, add(sound.at, [0, 0.25, 0]))) {
       // Around the corner and through the door, or dampened by the wall.
@@ -1142,7 +1140,18 @@ export class World {
       if (way) { around = 0; let from = who.at; for (const p of way) { around += flat(from, p); from = p } }
       if (around < d * 3) { d = Math.max(around, d); level -= 6 } else level -= 25
     }
-    return clamp((level - 20 * Math.log10(Math.max(d, 1)) - FAINT) / CLEAR, 0, 1)
+    return level - 20 * Math.log10(Math.max(d, 1))
+  }
+  /** How loud something is where someone stands, from 0 for not to be heard to 1. `own` is the key of a sound that goes on, which does not cover itself. */
+  private hears(who: PersonState, sound: { at: V3; level: number }, own?: string): number {
+    const good = who.posture === "lies" ? 0 : this.characterOf(who).hearing ?? 1
+    if (good <= 0) return 0
+    const ear = this.eyes(who), level = this.arriving(who, ear, { at: sound.at, level: sound.level + 20 * Math.log10(good) })
+    if (level <= FAINT) return 0
+    // Rain, wind, water and machines cover what is much quieter than they are.
+    let noise = 10 ** (host.noise(ear) / 10)
+    for (const l of this.s.loops) if (!l.only_player && l.who !== who.name && keyOf(l) !== own) noise += 10 ** (this.arriving(who, ear, { at: this.placeOf(l), level: this.levelOf(l) }) / 10)
+    return clamp((level - Math.max(FAINT, 10 * Math.log10(noise) - COVERS)) / CLEAR, 0, 1)
   }
   private listen(): void {
     const all = this.heard
@@ -1633,7 +1642,7 @@ export const words = (name: string): string => name.replace(/_/g, " ")
 
 /** One look that does what two do after each other. A time of day by its name leaves only the lamps as they were. */
 function bothLooks(first: Record<string, unknown>, then: Record<string, unknown>): Record<string, unknown> {
-  if ("from" in then) return { ...Object.fromEntries(["lamps", "warmth"].flatMap(k => (k in first ? [[k, first[k]]] : []))), ...then }
+  if ("from" in then) return { ...Object.fromEntries(["lamps", "warmth", "outside", "outside_loud"].flatMap(k => (k in first ? [[k, first[k]]] : []))), ...then }
   return { ...first, ...then, ...("sun" in first || "sun" in then ? { sun: { ...first["sun"] as object, ...then["sun"] as object } } : {}) }
 }
 

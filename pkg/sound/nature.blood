@@ -1,0 +1,299 @@
+/// Wind, rain, water and insects. They are made of noise and of many small drops by chance, so they go on without an end and
+/// without a moment that comes twice.
+namespace ichor.sound
+
+@derive(Copy, Eq, Show) pub enum Nature { Hum, Wind, Leaves, Needles, Grass, Rain, RainOnLeaves, RainOnRoof, RainOnPanes, Crickets, Room, River, Lake, Surf, FarSurf }
+/// Those that come from all around, in the order of `Outside.levels`. The others have a place.
+pub const AROUND: [Nature; 12] = [.Hum, .Wind, .Leaves, .Needles, .Grass, .Rain, .RainOnLeaves, .RainOnRoof, .RainOnPanes, .Crickets, .Room, .FarSurf]
+
+/// As one says it, for people.
+pub fn Nature.word(n: Nature) -> str {
+    match n {
+        .Hum => "far traffic"
+        .Wind => "wind"
+        .Leaves => "wind in the leaves"
+        .Needles => "wind in the needles"
+        .Grass => "wind in the grass"
+        .Rain => "rain on the ground"
+        .RainOnLeaves => "rain on leaves"
+        .RainOnRoof => "rain on the roof"
+        .RainOnPanes => "rain on the windows"
+        .Crickets => "far crickets"
+        .Room => "the quiet of a room"
+        .River => "a river"
+        .Lake => "water at the shore"
+        .Surf => "the surf"
+        .FarSurf => "the far surf"
+    }
+}
+
+/// Noise through a filter. With `grains`, so many samples a second have some and all others none.
+@derive(Copy) priv struct Layer { hz: f32 = 1000.0, k: f32 = 1.0, low: bool = false, grains: f32 = 0.0, loud: f32 = 0.0 }
+
+/// Drops and bubbles that ring for a moment: how many a second, between which tones, and the seconds in which they fade by 60 dB.
+@derive(Copy) priv struct Drips { every: f32 = 0.0, low: f32 = 1000.0, high: f32 = 3000.0, fade: f32 = 0.02, loud: f32 = 0.0 }
+
+/// What one of them is made of. The loudness of the parts is beside each other, and `whole` brings them to 0 dB(A) together.
+@derive(Copy) priv struct Recipe { a: Layer = Layer {}, b: Layer = Layer {}, c: Layer = Layer {}, drips: Drips = Drips {}, whole: f32 = 0.0 }
+
+priv fn Nature.recipe(n: Nature) -> Recipe {
+    match n {
+        .Hum => Recipe { a: Layer { hz: 95.0, k: 1.4, low: true, loud: 1.0 }, b: Layer { hz: 420.0, k: 1.6, loud: 0.16 }, whole: 16.9 }
+        .Wind => Recipe { a: Layer { hz: 170.0, k: 0.75, loud: 0.8 }, b: Layer { hz: 420.0, k: 0.75, loud: 0.5 }, whole: 3.0 }
+        .Leaves => Recipe { a: Layer { hz: 850.0, k: 1.5, loud: 0.6 }, b: Layer { hz: 4300.0, k: 1.4, loud: 1.0 }, c: Layer { hz: 6500.0, k: 1.1, grains: 1500.0, loud: 0.5 }, whole: -0.7 }
+        .Needles => Recipe { a: Layer { hz: 480.0, k: 1.0, loud: 1.0 }, b: Layer { hz: 1200.0, k: 1.2, loud: 0.7 }, c: Layer { hz: 3200.0, k: 1.4, loud: 0.16 }, whole: -2.8 }
+        .Grass => Recipe { a: Layer { hz: 2300.0, k: 1.4, loud: 0.5 }, b: Layer { hz: 6200.0, k: 1.2, loud: 1.0 }, whole: 0.5 }
+        .Rain => Recipe {
+            a: Layer { hz: 560.0, k: 1.8, loud: 1.25 }, b: Layer { hz: 2500.0, k: 1.6, loud: 0.5 }, c: Layer { hz: 1700.0, k: 1.0, grains: 900.0, loud: 0.65 }
+            drips: Drips { every: 16.0, low: 1300.0, high: 5200.0, fade: 0.012, loud: 0.6 }, whole: -3.5
+        }
+        .RainOnLeaves => Recipe {
+            a: Layer { hz: 620.0, k: 1.5, loud: 1.0 }, b: Layer { hz: 4700.0, k: 1.9, loud: 0.8 }, c: Layer { hz: 1400.0, k: 1.0, grains: 420.0, loud: 0.8 }
+            drips: Drips { every: 11.0, low: 600.0, high: 3200.0, fade: 0.006, loud: 1.2 }, whole: -2.5
+        }
+        .RainOnRoof => Recipe {
+            a: Layer { hz: 300.0, k: 1.2, loud: 1.0 }, b: Layer { hz: 1700.0, k: 1.7, loud: 0.5 }, c: Layer { hz: 700.0, k: 0.9, grains: 320.0, loud: 0.9 }
+            drips: Drips { every: 10.0, low: 280.0, high: 1300.0, fade: 0.024, loud: 0.55 }, whole: -2.0
+        }
+        .RainOnPanes => Recipe {
+            a: Layer { hz: 400.0, k: 1.5, loud: 1.5 }, b: Layer { hz: 1700.0, k: 1.2, grains: 320.0, loud: 0.4 }, c: Layer { hz: 900.0, k: 0.8, grains: 190.0, loud: 0.8 }
+            drips: Drips { every: 13.0, low: 700.0, high: 2500.0, fade: 0.014, loud: 0.6 }, whole: -3.8
+        }
+        .Crickets => Recipe { a: Layer { hz: 4350.0, k: 0.07, loud: 1.0 }, b: Layer { hz: 4900.0, k: 0.05, loud: 0.5 }, c: Layer { hz: 2900.0, k: 0.05, loud: 0.12 }, whole: -1.7 }
+        .Room => Recipe { a: Layer { hz: 110.0, k: 1.2, low: true, loud: 1.0 }, b: Layer { hz: 380.0, k: 1.5, loud: 0.12 }, whole: 17.4 }
+        .River => Recipe {
+            a: Layer { hz: 480.0, k: 1.2, loud: 0.65 }, b: Layer { hz: 1500.0, k: 1.2, loud: 0.6 }, c: Layer { hz: 4600.0, k: 1.3, loud: 0.5 }
+            drips: Drips { every: 75.0, low: 420.0, high: 2300.0, fade: 0.045, loud: 1.7 }, whole: -1.7
+        }
+        .Lake => Recipe {
+            a: Layer { hz: 420.0, k: 1.2, loud: 0.75 }, b: Layer { hz: 1500.0, k: 1.3, loud: 0.8 }, c: Layer { hz: 3300.0, k: 1.2, loud: 0.4 }
+            drips: Drips { every: 18.0, low: 400.0, high: 1700.0, fade: 0.06, loud: 2.6 }, whole: 8.5
+        }
+        .Surf | .FarSurf => Recipe { a: Layer { hz: 200.0, k: 1.3, loud: 1.0 }, b: Layer { hz: 850.0, k: 1.5, loud: 0.8 }, c: Layer { hz: 3800.0, k: 1.5, loud: 0.6 }, whole: 6.2 }
+    }
+}
+
+/// Four drops at once, each a tone that fades. The next one takes the place of the oldest.
+@derive(Copy) priv struct Ringing { now: simd<f32, 4> = even(0.0), before: simd<f32, 4> = even(0.0), turn: simd<f32, 4> = even(0.0), left: simd<f32, 4> = even(0.0) }
+
+/// What one ear hears of it. The noise is another one for each ear, and the drops are the same.
+@derive(Copy) priv struct Ear {
+    /// -1 for the left one, 1 for the right one, and 0 for a sound that comes from one place.
+    side: f32
+    dice: Dice
+    luck: Dice
+    a: simd<f32, 4> = even(0.0)
+    b: simd<f32, 4> = even(0.0)
+    rings: [Ringing; 2] = [Ringing {}, Ringing {}]
+    slot: u64 = 0
+    until_drop: u64 = 0
+}
+
+/// Waves that break at a shore, two of them at once.
+@derive(Copy) priv struct Breaker { age: f32 = 1000.0, strong: f32 = 0.0, slow: f32 = 1.0 }
+
+/// How loud the three layers and the drops are, as shares of how loud they are usually.
+@derive(Copy) priv struct Shares { a: f32 = 0.0, b: f32 = 0.0, c: f32 = 0.0, drips: f32 = 0.0 }
+
+pub struct Bed {
+    pub of: Nature
+    priv dice: Dice
+    priv ears: [Ear; 2]
+    priv now: Shares = Shares {}
+    /// How loud it is by itself beside its mean, in dB, which goes up and down over seconds.
+    priv drift: f32 = 0.0
+    priv drift_goal: f32 = 0.0
+    priv wait: f32 = 0.0
+    priv waves: [Breaker; 2] = [Breaker {}, Breaker {}]
+    priv until_wave: f32 = 0.0
+}
+
+/// One that two ears hear from all around.
+pub fn Bed.around(of: Nature, seed: u32) -> Bed {
+    let dice = Dice { state: seed }
+    let _ = dice.next()
+    let luck = Dice { state: dice.state ^ 0x9e37_79b9 }
+    let left = Ear { side: -1.0, dice: Dice { state: dice.state ^ 0x5bd1_e995 }, luck }
+    let right = Ear { side: 1.0, dice: Dice { state: dice.state ^ 0x1b87_3593 }, luck }
+    Bed { of, dice, ears: [left, right], until_wave: dice.next() * 3.0 }
+}
+
+/// One that comes from a place.
+pub fn Bed.at_place(of: Nature, seed: u32) -> Bed {
+    let b = Bed.around(of, seed)
+    b.ears[0].side = 0.0
+    b
+}
+
+/// The rise and the fall of a wave that breaks: the crash, and the water that runs up the beach and back with a hiss.
+priv fn Breaker.shares(w: Breaker) -> Shares {
+    let t = w.age / w.slow
+    let rises = std.f32.clamp(t / 1.3, 0.0, 1.0)
+    let crash = w.strong * rises * rises * (if t > 1.3 { std.f32.exp(-(t - 1.3) / 1.1) } else { 1.0 })
+    let runs = std.f32.clamp((t - 0.7) / 1.4, 0.0, 1.0)
+    let hiss = w.strong * runs * (if t > 2.1 { std.f32.exp(-(t - 2.1) / 2.0) } else { 1.0 })
+    Shares { a: crash, b: 0.75 * crash + 0.25 * hiss, c: hiss, drips: hiss }
+}
+
+/// What the parts are like after `seconds` more. `blows` is how strong the gust is now, where 1 is its mean.
+priv fn Bed.next_shares(mut b: Bed, seconds: f32, blows: f32) -> Shares {
+    b.wait -= seconds
+    if b.wait <= 0.0 {
+        b.wait = b.dice.between(1.5, 7.0)
+        let deep: f32 = match b.of { .Hum => 4.0, .Rain | .RainOnLeaves => 3.0, .RainOnRoof => 4.0, .RainOnPanes => 6.0, .Crickets => 2.5, .River => 1.2, .Room => 0.8, _ => 2.0 }
+        b.drift_goal = b.dice.swing() * deep
+    }
+    b.drift += (b.drift_goal - b.drift) * (1.0 - std.f32.exp(-seconds / 1.8))
+    let own = from_db(b.drift)
+    match b.of {
+        .Wind | .Leaves | .Needles | .Grass => {
+            // Stronger wind makes the high parts grow more than the low ones.
+            let x = blows * from_db(b.drift * 0.6)
+            Shares { a: x, b: x * std.f32.sqrt(std.f32.max(blows, 0.0)), c: x * blows }
+        }
+        .Surf | .FarSurf | .Lake => {
+            let small = b.of == .Lake
+            b.until_wave -= seconds
+            if b.until_wave <= 0.0 {
+                b.until_wave = if small { b.dice.between(0.9, 2.9) } else { b.dice.between(5.0, 10.0) }
+                let next = Breaker { age: 0.0, strong: b.dice.between(0.35, 1.0), slow: if small { b.dice.between(0.14, 0.3) } else { b.dice.between(0.8, 1.3) } }
+                b.waves = [b.waves[1], next]
+            }
+            let out = if small { Shares { a: 0.05, b: 0.05, c: 0.05, drips: 0.05 } } else { Shares { a: 0.16, b: 0.13, c: 0.12 } }
+            for i in 0..2 {
+                let w = b.waves[i]
+                w.age += seconds
+                b.waves[i] = w
+                let s = w.shares()
+                out = Shares { a: out.a + s.a, b: out.b + s.b, c: out.c + s.c, drips: out.drips + s.drips }
+            }
+            out
+        }
+        _ => Shares { a: own, b: own, c: own, drips: own }
+    }
+}
+
+/// The three layers as filters that run side by side: see `tune`. `low` and `middle` are what their parts are multiplied by.
+@derive(Copy) priv struct Bank { a1: simd<f32, 4>, a2: simd<f32, 4>, a3: simd<f32, 4>, low: simd<f32, 4>, middle: simd<f32, 4>, grains: [f32; 4] }
+
+priv fn Recipe.bank(r: Recipe) -> Bank {
+    let of: [Layer; 3] = [r.a, r.b, r.c]
+    let v: [[f32; 4]; 5] = [[0.0; 4]; 5]
+    let grains: [f32; 4] = [0.0; 4]
+    for k in 0..3 {
+        let l = of[k]
+        let t = tune(l.hz, l.k)
+        // Noise through a filter keeps the energy within the width of that, and grains have less of it the fewer there are.
+        grains[k] = l.grains / RATE
+        let loud = l.loud * std.f32.sqrt(3.0 * l.k * RATE / (std.f32.PI * l.hz)) * (if l.grains > 0.0 { std.f32.sqrt(2.33 / grains[k]) } else { 1.0 })
+        v[0][k] = t.a1
+        v[1][k] = t.a2
+        v[2][k] = t.a3
+        let part_: u64 = if l.low { 3 } else { 4 }
+        v[part_][k] = loud
+    }
+    Bank { a1: std.simd.f32x4.from_array(v[0]), a2: std.simd.f32x4.from_array(v[1]), a3: std.simd.f32x4.from_array(v[2]), low: std.simd.f32x4.from_array(v[3]), middle: std.simd.f32x4.from_array(v[4]), grains }
+}
+
+/// Noise as it goes into a layer. Of grains, few are large.
+@inline(always) priv fn grain(u: f32, share: f32) -> f32 {
+    if share <= 0.0 { return u * 2.0 - 1.0 }
+    if u >= share { return 0.0 }
+    let v = u / share * 2.0 - 1.0
+    v * v * v
+}
+
+/// Adds the layers for one ear, with gains that go from `from_` to `to`.
+priv fn Ear.rush(mut e: Ear, k: Bank, from_: simd<f32, 4>, to: simd<f32, 4>, mut out: [f32]) {
+    let step = scaled(less(to, from_), 1.0 / out.len().to_f32())
+    let gain = from_
+    let (a, b, dice) = (e.a, e.b, e.dice)
+    let (ga, gb, gc) = (k.grains[0], k.grains[1], k.grains[2])
+    let smooth = ga <= 0.0 && gb <= 0.0 && gc <= 0.0
+    for i in 0..out.len() {
+        let u = dice.next()
+        let x = if smooth { even(u * 2.0 - 1.0) } else { bands(grain(u, ga), grain(u, gb), grain(u, gc), 0.0) }
+        let v3 = less(x, b)
+        let v1 = plus(times(k.a1, a), times(k.a2, v3))
+        let v2 = plus(b, plus(times(k.a2, a), times(k.a3, v3)))
+        a = less(plus(v1, v1), a)
+        b = less(plus(v2, v2), b)
+        gain = plus(gain, step)
+        out[i] = out[i] + std.simd.f32x4.reduce_add(times(gain, plus(times(k.low, v2), times(k.middle, v1))))
+    }
+    e.a = a
+    e.b = b
+    e.dice = dice
+}
+
+/// Adds the drops for one ear.
+priv fn Ear.drip(mut e: Ear, d: Drips, from_: f32, to: f32, mut out: [f32]) {
+    if d.every <= 0.0 { return }
+    let n = out.len()
+    let at: u64 = 0
+    while at < n {
+        if e.until_drop == 0 {
+            // The time between two drops that know nothing of each other.
+            e.until_drop = std.num.max((-std.f32.ln(std.f32.max(e.luck.next(), 1.0e-6)) / d.every * RATE).to_u64(), 1)
+            let hz = d.low * std.f32.pow(d.high / d.low, e.luck.next())
+            let fade = d.fade * e.luck.between(0.5, 1.6)
+            let big = e.luck.next()
+            let where_ = e.luck.swing()
+            let loud = d.loud * (0.12 + 1.6 * big * big * big * big) * (from_ + (to - from_) * at.to_f32() / n.to_f32())
+            let pan = std.f32.sqrt(1.0 + 0.8 * where_ * e.side)
+            let left = std.f32.exp(-6.91 / (fade * RATE))
+            let (s, c) = std.f32.sin_cos(std.f32.TAU * hz / RATE)
+            let r = e.rings[e.slot / 4]
+            let (now, before, turn, stays) = (std.simd.f32x4.to_array(r.now), std.simd.f32x4.to_array(r.before), std.simd.f32x4.to_array(r.turn), std.simd.f32x4.to_array(r.left))
+            let j = e.slot % 4
+            now[j] = 0.0
+            before[j] = -loud * pan * s / left
+            turn[j] = 2.0 * left * c
+            stays[j] = left * left
+            e.rings[e.slot / 4] = Ringing { now: std.simd.f32x4.from_array(now), before: std.simd.f32x4.from_array(before), turn: std.simd.f32x4.from_array(turn), left: std.simd.f32x4.from_array(stays) }
+            e.slot = (e.slot + 1) % 8
+        }
+        let next = std.num.min(n, at + e.until_drop)
+        for k in 0..2 {
+            let r = e.rings[k]
+            for i in at..next {
+                let y = less(times(r.turn, r.now), times(r.left, r.before))
+                r.before = r.now
+                r.now = y
+                out[i] = out[i] + std.simd.f32x4.reduce_add(y)
+            }
+            e.rings[k] = r
+        }
+        e.until_drop -= next - at
+        at = next
+    }
+}
+
+priv fn Bed.sound(mut b: Bed, ear: u64, k: Bank, d: Drips, was: Shares, next: Shares, from_: f32, to: f32, mut out: [f32]) {
+    let e = b.ears[ear]
+    e.rush(k, bands(was.a * from_, was.b * from_, was.c * from_, 0.0), bands(next.a * to, next.b * to, next.c * to, 0.0), mut out)
+    e.drip(d, was.drips * from_, next.drips * to, mut out)
+    b.ears[ear] = e
+}
+
+/// Adds the next samples for both ears. How loud it is, in pascals, goes from `from_` to `to` within them, and `blows` is how strong
+/// the gust is now.
+pub fn Bed.add(mut b: Bed, from_: f32, to: f32, blows: f32, mut left: [f32], mut right: [f32]) {
+    let was = b.now
+    b.now = b.next_shares(left.len().to_f32() / RATE, blows)
+    let r = b.of.recipe()
+    let k = from_db(r.whole)
+    let bank = r.bank()
+    b.sound(0, bank, r.drips, was, b.now, from_ * k, to * k, mut left)
+    b.sound(1, bank, r.drips, was, b.now, from_ * k, to * k, mut right)
+}
+
+/// The next samples of one that comes from a place, a meter away, at 0 dB(A) without `level`.
+fn Bed.fill(mut b: Bed, level: f32, mut out: [f32]) {
+    for i in 0..out.len() { out[i] = 0.0 }
+    let was = b.now
+    b.now = b.next_shares(out.len().to_f32() / RATE, 1.0)
+    let r = b.of.recipe()
+    let k = from_db(r.whole) * level
+    b.sound(0, r.bank(), r.drips, was, b.now, k, k, mut out)
+}

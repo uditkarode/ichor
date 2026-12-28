@@ -1,0 +1,363 @@
+/// What a place sounds like by itself: which winds, waters, insects and rains there are, how loud each one is, and how much of that
+/// comes to someone in the open, below a roof or in a room. A picture and the ears of the characters go by the same numbers.
+namespace ichor.sound
+
+/// What a game says that a place sounds like. `Own` is what is there.
+@derive(Copy, Eq, Show) pub enum Setting { Own, Town, Country, Forest, Sea, Nothing }
+priv const SETTINGS: [Setting; 6] = [.Own, .Town, .Country, .Forest, .Sea, .Nothing]
+/// One by its number in a look: see `ichor.light.OUTSIDES`.
+pub fn Setting.numbered(n: f32) -> Setting { SETTINGS[std.f32.clamp(n + 1.0, 0.0, 5.0).to_u64()] }
+
+/// The weather and the time of day, and what a game wants to have of all that.
+@derive(Copy) pub struct Weather {
+    /// Meters a second.
+    pub wind: f32 = 9.0
+    /// From 0 to 1.
+    pub rain: f32 = 0.0
+    /// Degrees of the sun above the horizon, and its direction.
+    pub sun: f32 = 35.0
+    pub sun_heading: f32 = 290.0
+    pub setting: Setting = .Own
+    /// How loud all of it is, where 1 is as it is.
+    pub loud: f32 = 1.0
+}
+
+/// What is around a point outside. Plants go from 0 to 1 for as thick as they grow. Water is the sum over its shore of meters over the
+/// square of how far they are away, which is how the loudness of a long source goes.
+@derive(Copy) pub struct Near { pub leaves: f32 = 0.0, pub needles: f32 = 0.0, pub grass: f32 = 0.0, pub river: f32 = 0.0, pub lake: f32 = 0.0, pub sea: f32 = 0.0, pub street: bool = false, pub snow: bool = false }
+
+/// A tree of a place: its foot, how high it is, how much of it there is beside a grown oak, and whether it has needles.
+@derive(Copy) pub struct Tree { pub at: math.Vec3, pub high: f32, pub much: f32, pub needles: bool }
+/// A piece of a shore with its meters. `of` is `River`, `Lake` or `Surf`.
+@derive(Copy) pub struct Shore { pub at: math.Vec3, pub long: f32, pub of: Nature }
+
+/// What there is outside in a place.
+pub struct Grounds {
+    pub trees: Vec<Tree> = []
+    pub shores: Vec<Shore> = []
+    /// How much of the ground has grass, from 0 to 1.
+    pub grass: f32 = 0.0
+    pub snow: bool = false
+    /// Whether it is a street of a town.
+    pub street: bool = false
+    /// Meters from the middle to each end of a land, where bodies are held back and sound goes on.
+    pub half: f32 = 1.0e6
+}
+
+/// How far leaves are heard, and what a thick forest adds up to.
+priv const RUSTLES: f32 = 60.0
+priv const THICKET: f32 = 15.0
+
+/// How much a piece of shore adds to the sum of `Near`, at `ear`: that of a straight line of its length.
+pub fn Shore.share(s: Shore, ear: math.Vec3) -> f32 {
+    let d = std.f32.max(s.at.distance(ear), 1.0)
+    2.0 / d * std.f32.atan2(s.long * 0.5, d)
+}
+
+pub fn Grounds.near(g: Grounds, ear: math.Vec3) -> Near {
+    let out = Near { grass: g.grass, snow: g.snow, street: g.street }
+    for t in g.trees {
+        let (dx, dz) = (t.at.x - ear.x, t.at.z - ear.z)
+        let d2 = dx * dx + dz * dz
+        if d2 > RUSTLES * RUSTLES { continue }
+        let share_ = t.much / (1.0 + d2 / 144.0) / THICKET
+        if t.needles { out.needles += share_ } else { out.leaves += share_ }
+    }
+    out.leaves = std.f32.min(out.leaves, 1.0)
+    out.needles = std.f32.min(out.needles, 1.0)
+    for s in g.shores {
+        let x = s.share(ear)
+        match s.of { .River => { out.river += x }, .Lake => { out.lake += x }, _ => { out.sea += x } }
+    }
+    out
+}
+
+/// Meters a second of the wind on a quiet evening.
+pub const QUIET_WIND: f32 = 9.0
+/// The decibels, dB(A), of each of `AROUND` where it is 1, in a wind of `QUIET_WIND` and in the heaviest rain. A quiet evening stays
+/// below what characters hear through: see `COVERS`.
+priv const TRAFFIC: f32 = 35.0
+priv const OPEN_AIR: f32 = 24.0
+priv const IN_LEAVES: f32 = 33.0
+priv const IN_NEEDLES: f32 = 33.0
+priv const IN_GRASS: f32 = 25.0
+priv const RAINS: f32 = 58.0
+priv const ON_ROOF: f32 = 52.0
+priv const ON_PANES: f32 = 54.0
+priv const INSECTS: f32 = 31.0
+priv const IN_ROOM: f32 = 19.0
+priv const FAR_SURF: f32 = 33.0
+/// The same for a shore whose sum of `Near` is 1.
+const RIVER: f32 = 44.0
+const LAKE: f32 = 33.0
+const SURF: f32 = 57.0
+/// What stands for silence.
+pub const SILENT: f32 = -40.0
+
+/// Changes a field by its name, as `Sky.put` of pkg/light does.
+pub fn Weather.put(mut w: Weather, name: str, v: f32) {
+    match name {
+        "wind" => { w.wind = v }
+        "rain" => { w.rain = v }
+        "sun.height" => { w.sun = v }
+        "sun.heading" => { w.sun_heading = v }
+        "outside" => { w.setting = Setting.numbered(v) }
+        "outside.loud" => { w.loud = std.f32.clamp(v, 0.0, 4.0) }
+        _ => {}
+    }
+}
+
+/// How warm and dark it is for insects, from 0 to 1.
+pub fn Weather.is_night(w: Weather) -> f32 { std.f32.clamp((2.0 - w.sun) / 5.0, 0.0, 1.0) }
+
+/// Decibels for a share of something.
+priv fn share(of: f32) -> f32 { if of < 1.0e-4 { SILENT - 60.0 } else { 10.0 * std.f32.log10(of) } }
+/// Curle 1955: the sound that wind makes at edges and branches has a pressure that grows with the cube of its speed.
+priv fn blown(wind: f32) -> f32 { 60.0 * std.f32.log10(std.f32.clamp(wind / QUIET_WIND, 0.03, 4.0)) }
+/// How much quieter less rain is than the heaviest.
+priv fn rained(rain: f32) -> f32 { if rain <= 0.005 { SILENT - 60.0 } else { 35.0 * std.f32.log10(std.f32.min(rain, 1.0)) } }
+
+/// What is near a point in a place that a game wants to sound like something: what is there, and what belongs to that.
+pub fn Weather.around(w: Weather, n: Near) -> Near {
+    match w.setting {
+        .Town => Near { street: true, ..n }
+        .Country => Near { street: false, leaves: std.f32.max(n.leaves, 0.15), grass: std.f32.max(n.grass, 0.8), ..n }
+        .Forest => Near { street: false, leaves: std.f32.max(n.leaves, 0.6), needles: std.f32.max(n.needles, 0.4), ..n }
+        .Sea => Near { street: false, ..n }
+        _ => n
+    }
+}
+
+/// The decibels, dB(A), of each of `AROUND` in the open, or for those of a room where someone hears all of it.
+pub fn Weather.levels(w: Weather, near: Near) -> [f32; 12] {
+    let out: [f32; 12] = [SILENT; 12]
+    if w.setting == .Nothing || w.loud <= 0.0 { return out }
+    let n = w.around(near)
+    let (blows, rain) = (blown(w.wind), rained(w.rain))
+    let plants = std.f32.min(n.leaves + n.needles, 1.0)
+    // Insects are quiet in rain, in strong wind and in snow.
+    let sings = if n.snow || n.street { 0.0 } else { w.is_night() * std.f32.max(1.0 - w.rain * 4.0, 0.0) * std.f32.clamp((16.0 - w.wind) / 5.0, 0.0, 1.0) * std.f32.max(n.grass, 0.3 * plants) }
+    let own: [f32; 12] = [
+        if n.street { TRAFFIC } else { SILENT }
+        OPEN_AIR + blows
+        IN_LEAVES + blows + share(n.leaves)
+        IN_NEEDLES + blows + share(n.needles)
+        IN_GRASS + blows + share(n.grass)
+        RAINS + rain + share(1.0 - 0.6 * plants)
+        RAINS + rain + share(0.8 * plants)
+        ON_ROOF + rain
+        ON_PANES + rain
+        INSECTS + share(sings)
+        IN_ROOM
+        if w.setting == .Sea && n.sea < 0.02 { FAR_SURF + 0.25 * blows } else { SILENT }
+    ]
+    let gain = to_db(w.loud)
+    for i in 0..12 { out[i] = std.f32.max(own[i] + gain, SILENT) }
+    out
+}
+
+/// The decibels, dB(A), of the river, the lake and the sea that are near.
+pub fn Weather.waters(w: Weather, n: Near) -> [f32; 3] {
+    if w.setting == .Nothing || w.loud <= 0.0 { return [SILENT; 3] }
+    let gain = to_db(w.loud)
+    [std.f32.max(RIVER + share(n.river) + gain, SILENT), std.f32.max(LAKE + share(n.lake) + 0.33 * blown(w.wind) + gain, SILENT), std.f32.max(SURF + share(n.sea) + 0.25 * blown(w.wind) + gain, SILENT)]
+}
+
+/// What comes from outside to a point: the share of the energy in each band, how much of the rain on a roof and on windows, how much of
+/// a room is around it, and the side that most of it comes from.
+@derive(Copy) pub struct Shelter { pub open: simd<f32, 4> = even(1.0), pub roof: f32 = 0.0, pub panes: f32 = 0.0, pub inside: f32 = 0.0, pub side: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
+
+priv const REACH_OUT: f32 = 60.0
+/// How often a way out is thrown back until it is given up.
+priv const TURNS: u64 = 14
+/// Meters behind a surface from where the way goes on, on its other side.
+priv const THICK: f32 = 0.3
+/// The energy that gets through walls and roofs anywhere, and through panes and doors.
+priv const WALL_LETS: [f32; 4] = [0.0006, 0.00012, 0.00003, 0.00001]
+priv const PANE_LETS: [f32; 4] = [0.02, 0.006, 0.0025, 0.0012]
+priv const DOOR_LETS: [f32; 4] = [0.012, 0.005, 0.003, 0.0015]
+/// Meters of a storey, which leaves a hundredth of the rain on the roof.
+priv const STOREY: f32 = 3.0
+/// What is left after each turn by what stands and hangs in a room and is no part of the scene's surfaces.
+priv const FURNISHED: f32 = 0.9
+/// The share that comes back to someone in an open field, where the ground swallows a part.
+priv const FIELD: f32 = 0.77
+
+/// Follows one way out from an ear. Sound from everywhere outside comes in along the same ways.
+priv fn way_out(ear: math.Vec3, mut dice: Dice, ask: |math.Vec3, math.Vec3, f32| -> Option<Met>) -> Shelter {
+    let toward = dice.direction()
+    let (p, d) = (ear, toward)
+    let left = even(1.0)
+    let out = Shelter { open: std.simd.f32x4.from_array(WALL_LETS), inside: 1.0 }
+    for _ in 0..TURNS {
+        let .Some(m) = ask(p, d, REACH_OUT) else {
+            out.open = plus(out.open, left)
+            out.side = toward
+            out.inside = 0.0
+            break
+        }
+        let n = if m.normal.dot(d) > 0.0 { m.normal.scale(-1.0) } else { m.normal }
+        let q = p.add(d.scale(m.distance))
+        left = times(left, through_air(m.distance))
+        let mean = std.simd.f32x4.reduce_add(left) * 0.25
+        if m.stuff == .Glass || m.stuff == .Wood {
+            // A pane or a door with the open behind it.
+            if ask(q.sub(n.scale(THICK)), d, REACH_OUT) is .None {
+                out.open = plus(out.open, times(left, std.simd.f32x4.from_array(if m.stuff == .Glass { PANE_LETS } else { DOOR_LETS })))
+                out.side = out.side.add(toward.scale(0.02))
+                if m.stuff == .Glass { out.panes += mean }
+            }
+        }
+        if n.y < -0.5 {
+            // The first thing that rain meets above this ceiling.
+            if ask(q.add(math.Vec3.new(0.0, REACH_OUT, 0.0)), math.Vec3.new(0.0, -1.0, 0.0), REACH_OUT + 0.5) is .Some(top) {
+                let thick = std.f32.max(REACH_OUT - top.distance - 0.8, 0.0)
+                let drums: f32 = match top.stuff { .Metal => 12.0, .Cloth | .Plastic | .Glass => 6.0, _ => 1.0 }
+                out.roof += mean * drums * std.f32.pow(10.0, -2.0 * thick / STOREY)
+            }
+        }
+        left = scaled(times(left, less(even(1.0), m.stuff.absorption())), FURNISHED)
+        if loudest(left) < 0.03 { break }
+        p = q.add(n.scale(0.01))
+        d = if dice.next() < std.f32.max(m.stuff.scattering(), 0.3) { n.add(dice.direction()).normalize_or_zero() } else { d.sub(n.scale(2.0 * d.dot(n))) }
+        if d.dot(n) <= 0.0 { d = n }
+    }
+    out
+}
+
+priv fn Shelter.toward(a: Shelter, b: Shelter, k: f32) -> Shelter {
+    Shelter { open: mixed(a.open, b.open, k), roof: a.roof + (b.roof - a.roof) * k, panes: a.panes + (b.panes - a.panes) * k, inside: a.inside + (b.inside - a.inside) * k, side: a.side.lerp(b.side, k) }
+}
+
+/// Follows `ways` ways out and adds them to what `known` ways told before.
+pub fn Shelter.look_out(mut s: Shelter, ear: math.Vec3, mut dice: Dice, known: f32, ways: u64, ask: |math.Vec3, math.Vec3, f32| -> Option<Met>) {
+    for i in 0..ways { s = s.toward(way_out(ear, mut dice, ask), 1.0 / (known + (i + 1).to_f32())) }
+}
+
+/// How much of `AROUND[i]` comes to the ears, in each band.
+fn Shelter.lets(s: Shelter, i: u64) -> simd<f32, 4> {
+    match AROUND[i] {
+        // Most ways up from a room meet the roof or windows several times.
+        .RainOnRoof => even(std.f32.min(s.roof * 0.4, 12.0))
+        .RainOnPanes => even(std.f32.min(s.panes * 0.6, 1.0))
+        // A room is where nearly no way leads out.
+        .Room => even(std.f32.clamp((s.inside - 0.75) / 0.2, 0.0, 1.0))
+        _ => std.simd.f32x4.min(scaled(s.open, 1.0 / FIELD), even(1.0))
+    }
+}
+
+/// The share of the energy of something outside that lingers around the ears. In the open there is little to throw it back.
+fn Shelter.lingers(s: Shelter) -> simd<f32, 4> { scaled(s.lets(0), 0.08 + 0.6 * s.inside) }
+
+/// Decibels, dB(A), of all that goes on around someone in the open or behind `s`.
+pub fn Weather.noise(w: Weather, n: Near, s: Shelter) -> f32 {
+    let sum: f32 = 0.0
+    let levels = w.levels(n)
+    for i in 0..12 { sum += std.f32.pow(10.0, levels[i] * 0.1) * middle(s.lets(i)) }
+    for l in w.waters(n) { sum += std.f32.pow(10.0, l * 0.1) * middle(s.lets(0)) }
+    10.0 * std.f32.log10(std.f32.max(sum, 1.0e-4))
+}
+/// The share between 500 and 2000 Hz, where nearly all of the loudness of these is.
+priv fn middle(gains: simd<f32, 4>) -> f32 { (band(gains, 1) + band(gains, 2)) * 0.5 }
+
+/// The most that can be heard anywhere in this weather, for what needs no rays to be known as quiet.
+pub fn Weather.most(w: Weather, n: Near) -> f32 {
+    let sum: f32 = 0.0
+    let levels = w.levels(n)
+    for i in 0..12 { sum += std.f32.pow(10.0, (levels[i] + (if AROUND[i] == .RainOnRoof { 11.0 } else { 0.0 })) * 0.1) }
+    for l in w.waters(n) { sum += std.f32.pow(10.0, l * 0.1) }
+    10.0 * std.f32.log10(std.f32.max(sum, 1.0e-4))
+}
+
+/// What is so many decibels quieter than the loudest of them is not made.
+priv const HIDDEN: f32 = 17.0
+
+/// All of `AROUND` as one hears it.
+pub struct Outside {
+    beds: Vec<Bed>
+    /// How loud each one shall be in the open, in dB(A), and the pressure in the four bands that it has by now.
+    pub levels: [f32; 12] = [SILENT; 12]
+    pub shelter: Shelter = Shelter {}
+    priv by_now: [f32; 12] = [0.0; 12]
+    priv open: simd<f32, 4> = even(0.0)
+    priv side: f32 = 0.0
+    priv fresh: bool = true
+    dice: Dice
+    /// How strong the gust is, where 1 is its mean, and what it goes to.
+    priv gust: f32 = 0.8
+    priv goal: f32 = 0.8
+    priv wait: f32 = 0.0
+    priv state: [simd<f32, 4>; 2] = [even(0.0); 2]
+    priv left: Vec<f32>
+    priv right: Vec<f32>
+    /// The energy that each brought to the ears.
+    heard: [f64; 12] = [0.0; 12]
+}
+
+pub fn Outside.new(seed: u32) -> Outside {
+    let dice = Dice { state: seed }
+    let beds: Vec<Bed> = []
+    for n in AROUND {
+        let _ = dice.next()
+        beds.push(Bed.around(n, dice.state))
+    }
+    Outside { beds, dice, left: std.Vec.filled(BLOCK, 0.0f32), right: std.Vec.filled(BLOCK, 0.0f32) }
+}
+
+/// Whether one of these is heard as it is and does not come in from the open.
+priv fn is_inside(i: u64) -> bool { AROUND[i] == .RainOnRoof || AROUND[i] == .RainOnPanes || AROUND[i] == .Room }
+
+/// Adds the next samples for both ears. `loud` is what a listener chose for effects, and `right_` the direction of their right ear.
+fn Outside.add(mut o: Outside, loud: f32, right_: math.Vec3, mut left: [f32], mut right: [f32]) {
+    let n = left.len()
+    let seconds = n.to_f32() / RATE
+    o.wait -= seconds
+    if o.wait <= 0.0 {
+        o.wait = o.dice.between(1.2, 5.5)
+        let u = o.dice.next()
+        // Mostly a little below the mean, and now and then far above it.
+        o.goal = 0.45 + 1.35 * u * u * u + 0.3 * o.dice.next()
+    }
+    o.gust += (o.goal - o.gust) * (1.0 - std.f32.exp(-seconds / 1.1))
+    // Everything changes within some seconds, but for the first sample.
+    let k: f32 = if o.fresh { 1.0 } else { 1.0 - std.f32.exp(-seconds / 1.2) }
+    let quick: f32 = if o.fresh { 1.0 } else { 1.0 - std.f32.exp(-seconds / 0.2) }
+    let open = mixed(o.open, std.simd.f32x4.sqrt(o.shelter.lets(0)), quick)
+    let side = o.side + (std.f32.clamp(o.shelter.side.dot(right_), -0.8, 0.8) * o.shelter.inside * 0.7 - o.side) * quick
+    for i in 0..n {
+        o.left[i] = 0.0
+        o.right[i] = 0.0
+    }
+    let loudest_: f32 = 0.0
+    for l in o.levels { loudest_ = std.f32.max(loudest_, l) }
+    for i in 0..12 {
+        let inside = is_inside(i)
+        let hidden = !inside && o.levels[i] < loudest_ - HIDDEN
+        let goal = if o.levels[i] <= SILENT || hidden { 0.0 } else { from_db(o.levels[i] - 94.0) } * loud * (if inside { std.f32.sqrt(band(o.shelter.lets(i), 0)) } else { 1.0 })
+        let from_ = o.by_now[i]
+        let to = from_ + (goal - from_) * (if inside { quick * 0.2 + k * 0.8 } else { k })
+        if to < 1.0e-7 { to = 0.0 }
+        o.by_now[i] = to
+        if from_ <= 0.0 && to <= 0.0 { continue }
+        if inside { o.beds[i].add(from_, to, o.gust, mut left[0..n], mut right[0..n]) } else { o.beds[i].add(from_, to, o.gust, mut o.left[0..n], mut o.right[0..n]) }
+        let through = if inside { 1.0 } else { let b = band(open, 1); b * b }
+        o.heard[i] = o.heard[i] + (to * to * through * 2.0 * n.to_f32()).to_f64()
+    }
+    let follow = std.simd.f32x4.from_array(FOLLOW)
+    let step = 1.0 / n.to_f32()
+    for ear in 0..2u64 {
+        let turn: f32 = if ear == 0 { -1.0 } else { 1.0 }
+        let g = scaled(weights(o.open), 1.0 + o.side * turn)
+        let dg = scaled(less(scaled(weights(open), 1.0 + side * turn), g), step)
+        let state = o.state[ear]
+        for i in 0..n {
+            g = plus(g, dg)
+            let y = filter(mut state, follow, g, if ear == 0 { o.left[i] } else { o.right[i] })
+            if ear == 0 { left[i] = left[i] + y } else { right[i] = right[i] + y }
+        }
+        o.state[ear] = state
+    }
+    o.open = open
+    o.side = side
+    o.fresh = false
+}

@@ -1,0 +1,199 @@
+/// What calls, runs and laps outside: birds in the trees, crickets in the grass, and water at its shores. Each has a place, so that it
+/// comes from there, around corners and through windows.
+namespace ichor
+
+/// The weather that shows, as far as one hears it, with what the place or a rule wants.
+pub fn Session.weather(s: Session) -> ichor.sound.Weather {
+    let l = s.r.look
+    ichor.sound.Weather { wind: l.wind, rain: l.rain, sun: l.sun_height / RADIANS, sun_heading: l.sun_heading / RADIANS, setting: s.hearing.setting, loud: s.hearing.outside_loud }
+}
+
+struct Wild {
+    singers: Vec<Singer> = []
+    until_next: f32 = 0.0
+    /// For the river, the lake and the sea: the voices of the shore that is nearest, and of what is to the left and to the right of it.
+    waters: [Option<u64>; 9] = [Option.None; 9]
+    /// How many ways out were followed for what the ears get of all that is outside.
+    known: f32 = 0.0
+    ear: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    dice: ichor.sound.Dice = ichor.sound.Dice { state: 11 }
+}
+
+/// An animal that calls again and again from one place, and then leaves. A cricket has one voice that goes on.
+@derive(Copy) struct Singer { of: ichor.sound.Creature, at: math.Vec3, own: u32, until: f32, calls: u32, voice: Option<u64> = .None }
+
+/// Lets the ears come to another place, where all is new.
+fn Hearing.come_to(mut h: Hearing, move grounds: ichor.sound.Grounds) {
+    h.grounds = move grounds
+    for s in h.wild.singers { if s.voice is .Some(id) { h.mixer.end(id) } }
+    for w in h.wild.waters { if w is .Some(id) { h.mixer.end(id) } }
+    h.wild = Wild {}
+}
+
+/// Ways out that are followed in each frame, and those that count at most.
+priv const WAYS_OUT: u64 = 3
+priv const MOST_WAYS: f32 = 200.0
+/// Water that is not as loud as this, in dB(A), has no voice.
+priv const FAINT_WATER: f32 = 14.0
+/// Meters around the ears in which animals are heard.
+priv const NEAREST_BIRD: f32 = 7.0
+priv const FARTHEST: f32 = 75.0
+priv const LEFT_BEHIND: f32 = 110.0
+
+/// Moves all of it on.
+fn Hearing.go_outside(mut h: Hearing, m: ichor.motion.Motion, ear: math.Vec3, w: ichor.sound.Weather, near: ichor.sound.Near, seconds: f32, rounds: u64) {
+    h.mixer.outside.levels = w.levels(near)
+    let half = h.grounds.half
+    let known = h.wild.known * std.f32.exp(-h.wild.ear.distance(ear) * 0.6)
+    let ways = std.num.min(rounds, WAYS_OUT)
+    let (shelter, dice) = (h.mixer.outside.shelter, h.wild.dice)
+    shelter.look_out(ear, mut dice, known, ways, { from, toward, reach => ichor.game.heard_from(m, half, from, toward, reach) })
+    h.mixer.outside.shelter = shelter
+    h.wild.dice = dice
+    h.wild.known = std.f32.min(known + ways.to_f32(), MOST_WAYS)
+    h.wild.ear = ear
+    h.run_waters(ear, w)
+    h.sing(m, ear, w, w.around(near), seconds)
+}
+
+/// Lets each water be heard from three places of its shore, as loud together as all of that shore is.
+priv fn Hearing.run_waters(mut h: Hearing, ear: math.Vec3, w: ichor.sound.Weather) {
+    if h.grounds.shores.len() == 0 { return }
+    let kinds: [ichor.sound.Nature; 3] = [.River, .Lake, .Surf]
+    for k in 0..3u64 {
+        // The way to the nearest piece.
+        let best: f32 = 0.0
+        let toward = math.Vec3.X
+        for s in h.grounds.shores {
+            if s.of != kinds[k] { continue }
+            let x = s.share(ear)
+            if x > best {
+                best = x
+                toward = s.at.sub(ear)
+            }
+        }
+        let sums: [f32; 3] = [0.0; 3]
+        let weights: [f32; 3] = [0.0; 3]
+        let places: [math.Vec3; 3] = [math.Vec3.ZERO; 3]
+        if best > 0.0 {
+            for s in h.grounds.shores {
+                if s.of != kinds[k] { continue }
+                let d = s.at.sub(ear)
+                let (ahead, aside) = (d.x * toward.x + d.z * toward.z, d.x * toward.z - d.z * toward.x)
+                let part_: u64 = if ahead > aside.abs() * 1.2 { 0 } else if aside > 0.0 { 1 } else { 2 }
+                let x = s.share(ear)
+                sums[part_] = sums[part_] + x
+                weights[part_] = weights[part_] + x * x
+                places[part_] = places[part_].add(s.at.scale(x * x))
+            }
+        }
+        for p in 0..3u64 {
+            let slot = k * 3 + p
+            let near = ichor.sound.Near { river: if k == 0 { sums[p] } else { 0.0 }, lake: if k == 1 { sums[p] } else { 0.0 }, sea: if k == 2 { sums[p] } else { 0.0 } }
+            let db = if sums[p] > 0.0 { w.waters(near)[k] } else { ichor.sound.SILENT }
+            if db < FAINT_WATER {
+                if h.wild.waters[slot] is .Some(id) { h.mixer.end(id) }
+                h.wild.waters[slot] = .None
+                continue
+            }
+            let at = places[p].scale(1.0 / weights[p])
+            // A meter away it is as much louder as its distance takes from it.
+            let loud = ichor.sound.from_db(db - 94.0) * std.f32.max(at.distance(ear), 1.0)
+            if h.wild.waters[slot] is .Some(id) {
+                h.mixer.move_to(id, at)
+                h.mixer.set_loud(id, loud)
+            } else {
+                let seed = h.mixer.seed()
+                let id = h.mixer.go_on_as(kinds[k].word(), ichor.sound.Maker.water(kinds[k], seed), at, loud)
+                h.mixer.is_outside(id)
+                h.wild.waters[slot] = .Some(id)
+            }
+        }
+    }
+}
+
+/// How many animals of each kind call around now, on average.
+priv fn callers(w: ichor.sound.Weather, n: ichor.sound.Near) -> [(ichor.sound.Creature, f32); 9] {
+    // Most birds sing around sunrise, some at sunset, and few in the middle of the day.
+    let morning = std.f32.sin(w.sun_heading * RADIANS) > 0.0
+    let light = std.f32.clamp((w.sun + 7.0) / 5.0, 0.0, 1.0)
+    let low = std.f32.clamp((22.0 - w.sun) / 16.0, 0.0, 1.0)
+    let much = light * (0.45 + low * (if morning { 1.5 } else { 0.6 })) * std.f32.max(1.0 - w.rain * 1.6, 0.04) * (if n.snow { 0.12 } else { 1.0 }) * std.f32.clamp((26.0 - w.wind) / 14.0, 0.0, 1.0)
+    let night = w.is_night() * std.f32.max(1.0 - w.rain * 4.0, 0.0)
+    let trees = std.f32.min((n.leaves + n.needles) * 1.6 + 0.12, 1.0)
+    let (town, sea) = (if n.street { 1.0f32 } else { 0.0f32 }, if w.setting == .Sea || n.sea > 0.03 { 1.0f32 } else { 0.0f32 })
+    let wild = if n.street { 0.25 } else { 1.0 }
+    // Blackbirds go on when the sun is gone, and pigeons begin late.
+    [
+        (.Blackbird, much * trees * wild * (0.4 + low)), (.Tit, much * trees * wild * 0.9), (.Chaffinch, much * trees * wild * 0.9), (.Robin, much * trees * wild * (0.3 + 0.8 * low))
+        (.Sparrow, much * (0.35 + 0.5 * town)), (.Pigeon, much * trees * 0.4), (.Owl, night * (if n.street { 0.0 } else { trees * 0.8 }) * (if n.snow { 0.5 } else { 1.0 }))
+        (.Gull, light * sea * 1.2 * std.f32.max(1.0 - w.rain, 0.2)), (.Cricket, if n.snow || n.street { 0.0 } else { night * std.f32.clamp((16.0 - w.wind) / 5.0, 0.0, 1.0) * std.f32.min(n.grass * 3.0 + 0.6, 3.5) })
+    ]
+}
+
+/// Lets animals come, call and leave.
+priv fn Hearing.sing(mut h: Hearing, m: ichor.motion.Motion, ear: math.Vec3, w: ichor.sound.Weather, n: ichor.sound.Near, seconds: f32) {
+    let silent = w.setting == .Nothing || w.loud <= 0.0
+    let dice = h.wild.dice
+    h.wild.until_next -= seconds
+    if h.wild.until_next <= 0.0 && !silent {
+        h.wild.until_next = dice.between(0.7, 2.2)
+        for c in callers(w, n) {
+            let here: f32 = 0.0
+            for s in h.wild.singers { if s.of == c.0 { here += 1.0 } }
+            // It comes to its number little by little, and as soon as the place begins.
+            if c.1 <= here || dice.next() > std.f32.min((c.1 - here) * 0.5, 1.0) { continue }
+            let (least, most) = c.0.rests()
+            let at = h.perch(m, ear, c.0, mut dice)
+            let _ = dice.next()
+            h.wild.singers.push(Singer { of: c.0, at, own: dice.state, until: dice.between(0.0, (least + most) * 0.5), calls: dice.between(5.0, 26.0).to_u32() })
+        }
+    }
+    for s in mut h.wild.singers {
+        s.until -= seconds
+        let far = s.at.distance(ear)
+        // They go when someone comes close or walks far away, and when their time of day is over.
+        if silent || far < (if s.of == .Cricket { 2.5 } else { NEAREST_BIRD * 0.6 }) || far > LEFT_BEHIND { s.calls = 0 }
+        for c in callers(w, n) { if c.0 == s.of && c.1 <= 0.02 { s.calls = 0 } }
+        if s.of == .Cricket {
+            if s.voice is .Some(id) {
+                h.mixer.set_loud(id, w.loud)
+                if s.calls == 0 { h.mixer.end(id) }
+            } else if s.calls > 0 && s.until <= 0.0 {
+                let _ = dice.next()
+                let id = h.mixer.go_on_as(s.of.word(), ichor.sound.Maker.call(s.of, s.own, dice.state), s.at, w.loud)
+                h.mixer.is_outside(id)
+                s.voice = .Some(id)
+            }
+        } else if s.calls > 0 && s.until <= 0.0 && h.mixer.voices.len() < MOST_SOUNDS {
+            let (least, most) = s.of.rests()
+            let _ = dice.next()
+            let maker = ichor.sound.Maker.call(s.of, s.own, dice.state)
+            s.until = maker.seconds() + dice.between(least, most)
+            s.calls -= 1
+            let id = h.mixer.add(s.of.word(), move maker, s.at)
+            h.mixer.begin_at(id, w.loud)
+            h.mixer.is_outside(id)
+        }
+    }
+    h.wild.singers.retain({ s => s.calls > 0 || s.until > 0.0 && s.voice is .None && s.of != .Cricket })
+    h.wild.dice = dice
+}
+
+/// Where an animal calls from: a tree, the grass or the sky, some way off.
+priv fn Hearing.perch(h: Hearing, m: ichor.motion.Motion, ear: math.Vec3, of: ichor.sound.Creature, mut dice: ichor.sound.Dice) -> math.Vec3 {
+    if of == .Owl || (of != .Cricket && of != .Gull && of != .Sparrow) {
+        let trees: Vec<u64> = [i for i in 0..h.grounds.trees.len() if h.grounds.trees[i].high > 3.0 && h.grounds.trees[i].at.distance(ear) > NEAREST_BIRD + 3.0 && h.grounds.trees[i].at.distance(ear) < FARTHEST]
+        if trees.len() > 0 {
+            let t = h.grounds.trees[trees[(dice.next() * trees.len().to_f32() * 0.999).to_u64()]]
+            return t.at.add(math.Vec3.new(0.0, t.high * dice.between(0.6, 0.95), 0.0))
+        }
+    }
+    let a = dice.between(0.0, std.f32.TAU)
+    let (from_, to, up): (f32, f32, f32) = match of { .Cricket => (5.0, 24.0, 0.1), .Gull => (25.0, 90.0, 22.0), .Owl => (50.0, 95.0, 9.0), .Sparrow => (9.0, 40.0, 5.0), _ => (22.0, FARTHEST, 7.0) }
+    let far = from_ + (to - from_) * std.f32.sqrt(dice.next())
+    let at = ear.add(math.Vec3.new(std.f32.cos(a) * far, 0.0, std.f32.sin(a) * far))
+    // From above, onto the ground or a roof.
+    let floor = match m.ray(at.add(math.Vec3.new(0.0, 60.0, 0.0)), math.Vec3.new(0.0, -1.0, 0.0), 120.0) { .Some(hit) => ear.y + 60.0 - hit.distance, .None => ear.y - 1.6 }
+    math.Vec3.new(at.x, floor + up, at.z)
+}

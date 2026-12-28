@@ -199,6 +199,8 @@ struct Reed {
     drift: f32 = 0.0
     /// The pitch by now, which comes a little after that of the course and has no corners.
     hz: f32 = 0.0
+    /// The share of the way to the pitch of the course that it goes with each step.
+    glide: f32 = 0.06
     loud: f32 = 0.0
     a: simd<f32, 4> = even(0.0)
     b: simd<f32, 4> = even(0.0)
@@ -314,7 +316,7 @@ fn Reed.add(mut r: Reed, at: u64, mut out: [f32]) {
         r.dice = dice
         if (next - r.from_) % STEP == 0 {
             r.loud = whole
-            r.hz += (goal - r.hz) * 0.06
+            r.hz += (goal - r.hz) * r.glide
             r.drift += (r.dice.swing() * 3.0 - r.drift) * 0.02
         }
         now = next
