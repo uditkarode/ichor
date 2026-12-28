@@ -213,9 +213,13 @@ export class World {
 
   /** Something is heard. `loud` is 1 for the sound as it is. */
   emit(name: string, at: V3, loud: number, by: string | null): void {
-    const base = SOUNDS[name]
-    if (base === undefined) throw unknown("sound", name, Object.keys(SOUNDS))
+    if (SOUNDS[name] === undefined) throw unknown("sound", name, Object.keys(SOUNDS))
     host.sound(name, at, loud)
+    this.reach(name, at, loud, by)
+  }
+  /** Lets characters hear a sound. The engine itself makes the sound of feet as they come down. */
+  private reach(name: string, at: V3, loud: number, by: string | null): void {
+    const base = SOUNDS[name]!
     this.heard.push({ name, at, level: base + 20 * Math.log10(Math.max(loud, 1e-3)), by })
   }
 
@@ -583,7 +587,7 @@ export class World {
     p.at = r.at
     p.velocity = r.speed
     p.speed = Math.hypot(r.speed[0], r.speed[2])
-    if (r.grounded && !p.grounded && r.speed[1] < -1) this.emit("steps", p.at, 2.5, "player")
+    if (r.grounded && !p.grounded && r.speed[1] < -1) this.reach("steps", p.at, 2.5, "player")
     p.grounded = r.grounded
     if (p.grounded) this.tread(p, went, p.sneaks ? 0.12 : p.runs ? 3 : 1)
     if (r.touches >= 0) this.touches.add(`player ${this.s.things[r.touches]?.name}`)
@@ -598,7 +602,7 @@ export class World {
     const step = 0.45 + p.speed * 0.17
     if (p.stride < step) return
     p.stride -= step
-    this.emit("steps", p.at, loud, p.name)
+    this.reach("steps", p.at, loud, p.name)
   }
   use(who: PersonState, name: string): void {
     const t = this.thing(name)

@@ -27,6 +27,8 @@ pub struct Play {
     pub tells: Vec<str> = []
     /// Mistakes of rules that were told already.
     priv known: Set<str> = Set.new()
+    /// The place that the rules go to after this step.
+    priv next: Option<str> = .None
     /// Why the files as they are now can't run, as the answer of `try`. The game goes on with the last ones that can.
     pub wrong: str = ""
 }
@@ -194,16 +196,25 @@ priv fn Session.input(mut s: Session, seconds: f32) -> str {
     j.finish()
 }
 
-/// Reads what a tick told: mistakes of rules, where a rule turned the player to, and the place to go to.
+/// Reads what a tick told: mistakes of rules, and where a rule turned the player to.
 priv fn Session.hear_out(mut s: Session, answer: str) {
     if answer == "" { return }
     let .Some(v) = (try { std.json.Value.parse_bytes(std.bytes.of_str(answer))? }) .ok() else { return }
     if v.get_view("problems") is .Some(all) { for i in 0..all.len() { if all.at_view(i) is .Some(x) { s.plays[0].tell_once(x.encode()) } } }
+    if v.get_view("next") is .Some(place) { if place.as_str() is .Some(x) { s.plays[0].next = .Some(x.clone()) } }
     if v.get_view("turn") is .Some(turn) {
         if turn.at_view(0) is .Some(x) { s.yaw = (x.as_f64() ?? 0.0).to_f32() / RADIANS }
         if turn.at_view(1) is .Some(x) { s.pitch = (x.as_f64() ?? 0.0).to_f32() / RADIANS }
         s.aim()
     }
+}
+
+/// Begins a place anew, which is the one that shows or another one.
+priv fn Session.go_to(mut s: Session, place: str) needs { ichor.script.Js, std.sys.Fs } fails { ichor.motion.MotionError } {
+    s.plays[0].known = Set.new()
+    s.stale = true
+    if place != s.plays[0].place { s.plays[0].tell_once("{\"why\":\"$place is another scene, and this one still shows\"}"); return }
+    try { s.begin_play("{\"seed\":1}")? } catch { ichor.game.Wrong { json } => s.plays[0].tell_once(json), _ => ? }
 }
 
 priv fn Play.tell_once(mut p: Play, line: str) {
@@ -220,6 +231,7 @@ fn Session.play_on(mut s: Session, seconds: f32) needs { ichor.script.Js, std.sy
         try { s.hear_out(s.plays[0].ask(mut s.motion, if s.plays[0].replays { "engine_next" } else { "engine_tick" }, input)?) } catch { ichor.game.Wrong { json } => s.plays[0].tell_once(json), _ => ? }
         s.player.pawn = s.plays[0].stage.pawn.clone()
         s.player.nod(seconds)
+        if std.mem.replace(mut s.plays[0].next, .None) is .Some(place) && !s.plays[0].replays { s.go_to(place)? }
     }
     s.show_play(seconds)?
 }
@@ -236,7 +248,7 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
     if news.look is .Some(text) { s.take_look(text) }
     if news.mouse_free is .Some(yes) { s.plays[0].mouse_free = yes }
     if news.paint is .Some(_) { s.plays[0].painted = news.paint }
-    for x in news.sounds { if x.0 == "steps" { s.hearing.footstep("someone", x.1, surface_at(s.motion, x.1), 1.4 * x.2) } }
+    for x in news.sounds { s.hearing.play(s.motion, x.0, x.1, x.2) }
     for line in news.log { s.plays[0].tells.push("{\"log\":${std.json.encode(line)}}") }
     s.player.tall = s.plays[0].stage.eyes
     if s.player.on {

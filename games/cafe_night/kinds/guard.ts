@@ -8,7 +8,7 @@ export default character({
     see({ self, who, world }) {
       if (!("is_player" in who)) return
       self.mood = "alert"
-      self.follow(who, { run: true })
+      self.follow(who, { run: true, distance: 0.5 })
       world.state.seen += 1
     },
     lose({ self }) { self.lookAround(4); self.after(4, "calm_down") },

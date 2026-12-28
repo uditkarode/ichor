@@ -43,6 +43,9 @@ export class Bot {
   /** What is wrong with the screens that showed. */
   readonly ugly: { why: string; at: string; example: string }[] = []
 
+  /** Keeps what is wrong with the screens that show now. */
+  private judge(): void { for (const p of this.screens.check(this.w)) if (!this.ugly.some(x => x.why === p.why)) this.ugly.push(p) }
+
   constructor(w: World, files: Files, def: TestDef, screens: Screens) {
     this.w = w
     this.files = files
@@ -57,7 +60,7 @@ export class Bot {
     breathe()
     this.inputs.push(i)
     moment(this.w, this.screens, i)
-    for (const p of this.screens.check(this.w)) if (!this.ugly.some(x => x.why === p.why)) this.ugly.push(p)
+    this.judge()
     const bad = this.w.problems[0]
     if (bad) throw new Failed(`the rule ${bad.rule} failed`, { from: bad.error })
     if (this.def.always && !this.def.always({ world: this.w.face, player: this.w.playerFace })) throw new Failed("`always` is not true any more")
@@ -211,6 +214,8 @@ export class Bot {
   }
   click(button: string): void {
     this.step = `click ${button}`
+    this.screens.update(this.w)
+    this.judge()
     try { this.tick({ button }) } catch (e) { throw e instanceof Refusal ? new Failed(e.why, { ...(e.more.valid ? { valid: [...e.more.valid] } : {}) }) : e }
   }
   sneak(on: boolean): void { this.low = on }
