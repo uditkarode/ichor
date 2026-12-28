@@ -190,6 +190,13 @@ priv fn Session.begin_play(mut s: Session, how: str) needs { ichor.script.Js, st
     s.show_play(0.0)?
 }
 
+/// Begins the place that shows anew.
+fn Session.begin_again(mut s: Session) needs { ichor.script.Js, std.sys.Fs } fails { Refused, ichor.motion.MotionError } {
+    try { s.begin_play("{\"seed\":1}")? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
+    s.plays[0].known = Set.new()
+    s.stale = true
+}
+
 fn Play.ask(mut p: Play, mut m: ichor.motion.Motion, function: str, text: str) -> str needs { ichor.script.Js, std.sys.Fs } fails { ichor.game.Wrong, ichor.motion.MotionError } { p.game.call(mut p.stage, mut m, function, text)? }
 
 /// Asks the scripts of the game that runs.

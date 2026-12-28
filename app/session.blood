@@ -750,7 +750,10 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         "run" => s.run_script(w, mut j)?
         "save" => s.save(w.text("file") ?? "", mut j)?
         "load" => s.load(w.text("file") ?? "", mut j)?
-        "restart" => s.restart(mut j)?
+        "restart" => if s.plays.len() > 0 {
+            s.begin_again()?
+            s.put_state(mut j)
+        } else { s.restart(mut j)? }
         "play" => {
             s.playing = true
             s.chosen = .Some(true)
