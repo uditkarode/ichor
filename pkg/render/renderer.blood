@@ -1338,7 +1338,8 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         lights.push(light_rain(rain_begins))
         finds.push(Task { name: "find_roofs", push: [ROOF_PARTS, r.frame % ROOF_PARTS, 0, 0], over: .Threads { width: ROOF_SIDE, height: ROOF_SIDE / ROOF_PARTS } })
     }
-    let begins: Vec<Task> = [task("see", width, height), task("cache_resolve", CACHE_CELLS, 1), r.weigh_lamps()]
+    // The lamps run on beside the others when they start first.
+    let begins: Vec<Task> = [r.weigh_lamps(), task("see", width, height), task("cache_resolve", CACHE_CELLS, 1)]
     if r.world.vessels_due > 0 {
         begins.push(task("cast_light", VESSEL_RAYS * r.world.vessels_due, 1))
         lights.push(task("gather_caustics", r.world.vessels_due * VESSEL_TEXELS, 1))
