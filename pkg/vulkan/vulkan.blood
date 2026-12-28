@@ -18,9 +18,17 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         ichor.gpu.Device { raw, queue: s.queue, residency: 0, fence: 0, timers: s.timers }
     }
 
+    /// The driver goes on improving shaders on threads of its own, which end with the device.
+    fn close(dev: ichor.gpu.Device) {
+        let s: State = load(dev.raw)
+        let _ = Call.c1(s.calls.wait_idle, s.device)
+        if s.has.dlss { let _ = Call.c0(s.dlss.close) }
+        let _ = Call.c2(s.calls.close, s.device, 0)
+    }
+
     fn info(dev: ichor.gpu.Device) -> ichor.gpu.Info {
         let s: State = load(dev.raw)
-        ichor.gpu.Info { name: c_text(s.name, 256), ray_tracing: true, upscale_max: 0.0, uses: s.has.names() }
+        ichor.gpu.Info { name: c_text(s.name, 256), ray_tracing: true, upscaler: if s.has.dlss { .Dlss } else { .None }, uses: s.has.names() }
     }
 
     fn language() -> str { "slang" }
@@ -128,7 +136,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let writes = d.put(SetWrite { set: s.heap, binding: 2, element: index, resource: 2, images })
         let _ = d.put(SetWrite { set: s.heap, binding: 3, element: index, resource: 3, images })
         let _ = Call.c5(s.calls.update_sets, s.device, if desc.storage { 2 } else { 1 }, writes, 0, 0)
-        ichor.gpu.Texture { raw: record(Picture { state: dev.raw, image, memory, view_, index, mips: desc.mips }), handle: index.to_u64(), width: desc.width, height: desc.height, format: desc.format }
+        ichor.gpu.Texture { raw: record(Picture { state: dev.raw, image, memory, view_, index, mips: desc.mips, format }), handle: index.to_u64(), width: desc.width, height: desc.height, format: desc.format }
     }
 
     fn write_texture(t: ichor.gpu.Texture, mip: u32, bytes: [u8]) {
@@ -420,26 +428,45 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         store(cmd.raw, o)
     }
 
-    fn new_denoiser(dev: ichor.gpu.Device, desc: ichor.gpu.DenoiserDesc) -> ichor.gpu.Denoiser fails { ichor.gpu.GpuError } { ichor.gpu.Denoiser {} }
+    fn new_denoiser(dev: ichor.gpu.Device, desc: ichor.gpu.DenoiserDesc) -> ichor.gpu.Denoiser fails { ichor.gpu.GpuError } { ichor.gpu.Denoiser { raw: load<State>(dev.raw).new_reconstruction(dev.raw, desc)? } }
 
-    /// Stretches the picture to the size of the output, noise and all.
-    fn denoise(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, d: ichor.gpu.Denoiser, frame: ichor.gpu.DenoiseFrame) {
+    fn denoise(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, d: ichor.gpu.Denoiser, frame: ichor.gpu.DenoiseFrame, timer: u64) {
         let s: State = load(dev.raw)
-        let desk = s.desk()
         let o: Order = load(cmd.raw)
-        let from_: Picture = load(frame.color.raw)
-        let to: Picture = load(frame.output.raw)
-        let layers = Layers { mip: 0 }
-        let part = desk.put(ImageBlit { from_: layers, bx: frame.width.to_i32(), by: frame.height.to_i32(), to: layers, dx: frame.output.width.to_i32(), dy: frame.output.height.to_i32() })
-        let _ = Call.c8(s.calls.blit, o.commands, from_.image, LAYOUT_GENERAL, to.image, LAYOUT_GENERAL, 1, part, 1)
-        s.barrier(mut desk, o.commands)
+        s.mark(o.commands, "denoise", timer)
+        s.stamp(cmd.raw, timer, false)
+        s.reconstruct(o.commands, load(d.raw), frame)
+        s.stamp(cmd.raw, timer, true)
     }
 
-    fn free_denoiser(d: ichor.gpu.Denoiser) {}
+    fn free_denoiser(d: ichor.gpu.Denoiser) {
+        if d.raw == 0 { return }
+        let r: Reconstruction = load(d.raw)
+        let s: State = load(r.state)
+        let _ = Call.c1(s.calls.wait_idle, s.device)
+        let _ = Call.c1(s.dlss.free, r.feature)
+        Sys.free(d.raw)
+    }
 
-    fn new_interpolator(dev: ichor.gpu.Device, desc: ichor.gpu.InterpolatorDesc) -> ichor.gpu.Interpolator fails { ichor.gpu.GpuError } { fail ichor.gpu.GpuError { what: "frames between others are only made up on macOS so far" } }
-    fn interpolate(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, i: ichor.gpu.Interpolator, frame: ichor.gpu.InterpolateFrame) {}
-    fn free_interpolator(i: ichor.gpu.Interpolator) {}
+    fn new_interpolator(dev: ichor.gpu.Device, desc: ichor.gpu.InterpolatorDesc) -> ichor.gpu.Interpolator fails { ichor.gpu.GpuError } { load<State>(dev.raw).new_generation(dev.raw, desc)? }
+
+    fn interpolate(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, i: ichor.gpu.Interpolator, frame: ichor.gpu.InterpolateFrame, timer: u64) {
+        let s: State = load(dev.raw)
+        let o: Order = load(cmd.raw)
+        s.mark(o.commands, "interpolate", timer)
+        s.stamp(cmd.raw, timer, false)
+        s.generate(o.commands, load(i.raw), frame)
+        s.stamp(cmd.raw, timer, true)
+    }
+
+    fn free_interpolator(i: ichor.gpu.Interpolator) {
+        if i.raw == 0 { return }
+        let g: Reconstruction = load(i.raw)
+        let s: State = load(g.state)
+        let _ = Call.c1(s.calls.wait_idle, s.device)
+        let _ = Call.c1(s.dlss.free_between, g.feature)
+        Sys.free(i.raw)
+    }
 }
 
 /// For machines where pictures only leave through files.

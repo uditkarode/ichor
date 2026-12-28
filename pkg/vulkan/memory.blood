@@ -2,7 +2,7 @@
 namespace ichor.vulkan
 
 @repr(C) @derive(Copy) priv struct Held { state: u64, buffer: u64, memory: u64, mapped: u64, address: u64, size: u64 }
-@repr(C) @derive(Copy) priv struct Picture { state: u64, image: u64, memory: u64, view_: u64, index: u32, mips: u32 }
+@repr(C) @derive(Copy) priv struct Picture { state: u64, image: u64, memory: u64, view_: u64, index: u32, mips: u32, format: u32 }
 
 /// `VkFormat`. No card writes to sRGB images, so those are kept as linear light in half floats.
 priv fn image_format(f: ichor.gpu.Format, storage: bool) -> u32 {

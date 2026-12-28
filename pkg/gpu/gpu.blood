@@ -63,13 +63,16 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
 @derive(Copy, Eq) pub struct Cmd { pub raw: u64 = 0, pub pool: u64 = 0 }
 @derive(Copy, Eq) pub struct Pass { pub raw: u64 }
 @derive(Copy, Eq) pub struct Denoiser { pub raw: u64 = 0 }
-@derive(Copy, Eq) pub struct Interpolator { pub raw: u64 = 0 }
+/// `most` is how many pictures it can make up between two drawn ones.
+@derive(Copy, Eq) pub struct Interpolator { pub raw: u64 = 0, pub most: u32 = 0 }
+
+/// A denoiser that also enlarges the picture. They are fed differently: see `denoiser` in `shaders/core/types.h`.
+@derive(Copy, Eq) pub enum Upscaler { None, MetalFx, Dlss }
 
 pub struct Info {
     pub name: str
     pub ray_tracing: bool
-    /// The largest ratio of output to input per axis that the denoising upscaler takes, or 0 without one.
-    pub upscale_max: f32
+    pub upscaler: Upscaler
     /// What the backend makes use of that not every card has, by name.
     pub uses: Vec<str>
 }
@@ -140,14 +143,16 @@ pub struct Info {
     pub output_height: u32
 }
 
-/// Two finished pictures, one frame apart, to make up the one between them. `depth` and `motion` are those that the
-/// denoiser had for `color`.
+/// Two finished pictures, one frame apart, to make up picture `at` of `count` between them, from 1 on. `depth` and
+/// `motion` are those that the denoiser had for `color`.
 pub struct InterpolateFrame {
     pub color: Texture
     pub color_before: Texture
     pub depth: Texture
     pub motion: Texture
     pub output: Texture
+    pub at: u32
+    pub count: u32
     pub jitter_x: f32
     pub jitter_y: f32
     pub width: u32
@@ -159,6 +164,20 @@ pub struct InterpolateFrame {
     /// Between the two pictures.
     pub seconds: f32
     pub reset: bool
+    pub camera: CameraStep
+}
+
+/// Where the camera is and how it came there. The matrices are by columns and have no jitter: from what the camera has in
+/// front of it to the picture and back, and from this picture to where the one before showed the same place and back.
+@derive(Copy) pub struct CameraStep {
+    pub view_to_clip: [f32; 16]
+    pub clip_to_view: [f32; 16]
+    pub clip_to_before: [f32; 16]
+    pub before_to_clip: [f32; 16]
+    pub eye: [f32; 3]
+    pub up: [f32; 3]
+    pub right: [f32; 3]
+    pub forward: [f32; 3]
 }
 
 @derive(Copy) pub struct BufferCopy { pub from_: Buffer, pub from_at: u64, pub to: Buffer, pub to_at: u64, pub size: u64 }
@@ -171,6 +190,8 @@ pub const TIMER_SLOTS: u64 = 256
 pub service Gpu {
     /// Leaves alone what is in `without`, out of the names in `Info.uses`.
     fn open(without: Set<str>) -> Device fails { GpuError }
+    /// The last call of a process.
+    fn close(dev: Device)
     fn info(dev: Device) -> Info
     /// The language that `compile` takes, which is also the folder of the shaders: "metal" or "slang".
     fn language() -> str
@@ -233,11 +254,12 @@ pub service Gpu {
     fn release(cmd: Cmd)
 
     fn new_denoiser(dev: Device, desc: DenoiserDesc) -> Denoiser fails { GpuError }
-    fn denoise(cmd: Cmd, dev: Device, d: Denoiser, frame: DenoiseFrame)
+    /// `timer` measures it where the backend can.
+    fn denoise(cmd: Cmd, dev: Device, d: Denoiser, frame: DenoiseFrame, timer: u64)
     fn free_denoiser(d: Denoiser)
 
     /// Makes up frames between drawn ones.
     fn new_interpolator(dev: Device, desc: InterpolatorDesc) -> Interpolator fails { GpuError }
-    fn interpolate(cmd: Cmd, dev: Device, i: Interpolator, frame: InterpolateFrame)
+    fn interpolate(cmd: Cmd, dev: Device, i: Interpolator, frame: InterpolateFrame, timer: u64)
     fn free_interpolator(i: Interpolator)
 }

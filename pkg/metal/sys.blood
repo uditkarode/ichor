@@ -159,7 +159,6 @@ pub shareable extern service Mtl {
     @objc("bytes") fn data_bytes(o: Obj) -> u64
     @objc("length") fn data_len(o: Obj) -> u64
     @objc("supportsDevice:") fn fx_supported(c: Cls, d: Obj) -> bool
-    @objc("supportedInputContentMaxScaleForDevice:") fn fx_max_scale(c: Cls, d: Obj) -> f32
     @objc("setColorTextureFormat:") fn fx_color_format(o: Obj, f: u64)
     @objc("setDepthTextureFormat:") fn fx_depth_format(o: Obj, f: u64)
     @objc("setMotionTextureFormat:") fn fx_motion_format(o: Obj, f: u64)

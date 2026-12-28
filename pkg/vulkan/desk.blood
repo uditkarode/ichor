@@ -22,6 +22,13 @@ fn Desk.put<T: std.Copy>(mut d: Desk, move v: T) -> u64 needs { std.Unsafe } {
     at
 }
 
+/// An array of addresses.
+fn Desk.list(mut d: Desk, items: [u64]) -> u64 needs { std.Unsafe } {
+    let at = d.room(items.len() * 8, 8)
+    for i in 0..items.len() { store(at + i * 8, items[i]) }
+    at
+}
+
 fn Desk.text(mut d: Desk, s: str) -> u64 needs { Sys, std.Unsafe } {
     let at = d.room(s.len() + 1, 1)
     let _ = Sys.put_bytes(at, s, s.len())

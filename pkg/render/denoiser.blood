@@ -31,7 +31,7 @@ fn Cleaning.free(c: Cleaning, dev: ichor.gpu.Device) needs { ichor.gpu.Gpu } {
     for t in [c.light_new, c.sun_new, c.light[0], c.light[1], c.quick[0], c.quick[1], c.spread[0], c.spread[1], c.soft[0], c.soft[1], c.clean] { ichor.gpu.Gpu.free_texture(dev, t) }
 }
 
-fn Cleaning.write(c: Cleaning, mut b: Block, own: bool, now: u64) {
+fn Cleaning.write(c: Cleaning, mut b: Block, now: u64) {
     b.texture("light_new", c.light_new)
     b.image("light_new_out", c.light_new)
     b.texture("sun_new", c.sun_new)
@@ -51,5 +51,4 @@ fn Cleaning.write(c: Cleaning, mut b: Block, own: bool, now: u64) {
     b.image("soft_b_out", c.soft[1])
     b.texture("clean", c.clean)
     b.image("clean_out", c.clean)
-    b.uint("own_denoiser", if own { 1 } else { 0 })
 }

@@ -83,6 +83,8 @@ The people whom `tools/scans.py`, `tools/seated.py` and `tools/walkers.py` put t
 | [Open3D](https://github.com/isl-org/Open3D), used by `tools/scan_maps.py` | MIT |
 | [PyTorch](https://github.com/pytorch/pytorch), used by `tools/denoiser` | BSD-3-Clause |
 
+[DLSS](https://github.com/NVIDIA/DLSS) of NVIDIA cleans, enlarges and makes up pictures on RTX cards. `tools/fetch_dlss.sh` downloads it, and no file of it is in this repository. It comes under [NVIDIA's own license](https://github.com/NVIDIA/DLSS/blob/main/LICENSE.txt), which allows to ship its libraries inside of an application. Before a commercial release it asks for a notice to NVIDIA and for NVIDIA's marks in the product.
+
 The player on foot follows the geometric character mover that [Box2D's documentation](https://box2d.org/documentation/md_character.html) describes, on top of the queries of bbox3d.
 
 ## Papers that the code follows

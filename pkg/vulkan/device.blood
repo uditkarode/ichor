@@ -27,6 +27,7 @@ priv const CACHED: u32 = 8
 @repr(C) @derive(Copy) struct State {
     calls: Calls
     has: Abilities
+    dlss: Dlss
     physical: u64, device: u64, queue: u64
     /// `VkPhysicalDeviceMemoryProperties`.
     memory_kinds: u64
@@ -164,8 +165,12 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     let d = Desk { at: desk, size: DESK_BYTES }
     let out = d.result()
 
+    let dlss = find_dlss(without)
+    let wanted: Set<str> = Set.new()
+    for e in dlss.needs_of(mut d, 0, 0) { wanted.insert(e.clone()) }
+    let asked = [d.text(e) for e in wanted.items_view()]
     let application = d.put(ApplicationInfo {})
-    check(Call.c3(proc(get, 0, c"vkCreateInstance")?, d.put(InstanceInfo { application }), 0, out), "Vulkan does not start")?
+    check(Call.c3(proc(get, 0, c"vkCreateInstance")?, d.put(InstanceInfo { application, extension_count: asked.len().to_u32(), extensions: d.list(asked) }), 0, out), "Vulkan does not start")?
     let instance: u64 = load(out)
     let physical = choose(mut d, get, instance)?
 
@@ -177,14 +182,15 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
         if flags & 3 == 3 && family is .None { family = .Some(i) }
     }
     let .Some(queues) = family else { fail ichor.gpu.GpuError { what: "the graphics card has no queue for graphics and compute" } }
-    let names: Vec<u64> = [d.text("VK_KHR_deferred_host_operations"), d.text("VK_KHR_acceleration_structure"), d.text("VK_KHR_ray_query"), d.text("VK_KHR_push_descriptor")]
+    let names: Set<str> = Set.new()
+    for n in ["VK_KHR_deferred_host_operations", "VK_KHR_acceleration_structure", "VK_KHR_ray_query", "VK_KHR_push_descriptor"] { names.insert(n.clone()) }
     let extras = usable(mut d, get, instance, physical, without)?
-    for x in extras { for e in x.extensions { names.push(d.text(e)) } }
+    for x in extras { for e in x.extensions { names.insert(e.clone()) } }
+    for e in dlss.needs_of(mut d, instance, physical) { names.insert(e.clone()) }
     let on: Set<str> = Set.new()
     for x in extras { on.insert(x.name.clone()) }
     let has = abilities(on)
-    let extensions = d.room(names.len() * 8, 8)
-    for i in 0..names.len() { store(extensions + i * 8, names[i]) }
+    let extensions = d.list([d.text(n) for n in names.items_view()])
     let priorities = d.put(1.0f32)
     let queue_info = d.put(QueueInfo { family: queues, priorities })
     let wanted = features(mut d, get, instance, physical, extras)?
@@ -192,6 +198,7 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     check(Call.c4(proc(get, instance, c"vkCreateDevice")?, physical, info, 0, out), "the graphics card does not open")?
     let device: u64 = load(out)
     let of_device = proc(get, instance, c"vkGetDeviceProcAddr")?
+    has.dlss = dlss.begins(mut d, instance, physical, device, get, of_device)
     let _ = Call.c4(proc(of_device, device, c"vkGetDeviceQueue")?, device, queues.to_u64(), 0, out)
     let queue: u64 = load(out)
 
@@ -207,7 +214,7 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     let (layout, heap, sets) = new_tables(mut d, of_device, device)?
     let s = State {
         calls: load_calls(of_device, device, has)?
-        has
+        has, dlss
         physical, device, queue, memory_kinds, name, desk, layout, heap, sets
         nanoseconds: period.to_f64()
         orders: new_orders(mut d, of_device, device, queues)?
@@ -293,12 +300,15 @@ fn State.barrier(s: State, mut d: Desk, commands: u64) needs { Call, std.Unsafe 
     let _ = Call.c10(s.calls.barrier, commands, STAGE_ALL, STAGE_ALL, 0, 1, memory, 0, 0, 0, 0)
 }
 
+/// Gives commands the tables of textures and samplers.
+fn State.bind_tables(s: State, commands: u64) needs { Call } { let _ = Call.c8(s.calls.bind_sets, commands, COMPUTE, s.layout, 0, 2, s.sets, 0, 0) }
+
 fn State.start(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
     let o: Order = load(at)
     let _ = Call.c2(s.calls.begin, o.commands, d.put(BeginInfo {}))
     let _ = Call.c4(s.calls.reset_queries, o.commands, o.queries, 0, QUERIES.to_u64())
     let _ = Call.c4(s.calls.stamp, o.commands, STAGE_TOP, o.queries, QUERY_START)
-    let _ = Call.c8(s.calls.bind_sets, o.commands, COMPUTE, s.layout, 0, 2, s.sets, 0, 0)
+    s.bind_tables(o.commands)
     o.taken = 1
     o.timed = 0
     o.trouble = 0

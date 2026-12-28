@@ -14,6 +14,7 @@ pub shareable extern service Sys {
 
 /// Vulkan passes only integers and addresses, each in a register or slot of 64 bits.
 pub shareable extern service Call {
+    @indirect fn c0(f: u64) -> i32;
     @indirect fn c1(f: u64, a: u64) -> i32;
     @indirect fn c2(f: u64, a: u64, b: u64) -> i32;
     @indirect fn c3(f: u64, a: u64, b: u64, c: u64) -> i32;

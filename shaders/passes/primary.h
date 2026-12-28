@@ -171,7 +171,7 @@ KERNEL_HOLES(primary) {
         x.f0 = pack_color(s.f0, s.roughness);
         float3 glow = through * s.emissive;
         float bright = max3(glow) * F.state[0].exposure;
-        if (F.own_denoiser == 0u && bright > DENOISED_MOST) lamp = glow * (1.0f - DENOISED_MOST / bright);
+        if (F.denoiser != DENOISER_OWN && bright > DENOISED_MOST) lamp = glow * (1.0f - DENOISED_MOST / bright);
         base += glow - lamp;
         if (is_mirror(F, x)) {
             Brdf m = whole_brdf(x, -r.dir);
@@ -183,10 +183,10 @@ KERNEL_HOLES(primary) {
         diffuse = s.diffuse;
         specular = specular_albedo(f0, rough, max(-dot(seen, r.dir), 1e-3f));
         n = seen;
-        // The denoiser keeps the grain of all that is as smooth as a mirror. Where a surface gives back more light from below its
+        // MetalFX keeps the grain of all that is as smooth as a mirror. Where a surface gives back more light from below its
         // gloss, as paint does, that is noise. What it mirrors comes on its own.
         float below = luminance(diffuse);
-        roughness = max(rough, 0.35f * smoothstep(0.2f, 0.45f, below / (below + 2.0f * luminance(specular) + 1e-4f)));
+        roughness = F.denoiser == DENOISER_DLSS ? rough : max(rough, 0.35f * smoothstep(0.2f, 0.45f, below / (below + 2.0f * luminance(specular) + 1e-4f)));
         depth = F.near / max(t * dot(r.dir, F.camera_forward), F.near);
         if (s.light != NO_LIGHT) {
             // What a sign or a lamp gives off counts as its color, which keeps letters and patterns sharp. `0.18` is the middle gray
@@ -231,7 +231,7 @@ KERNEL_HOLES(primary) {
     tex_write(F.motion_out, px, float4(before - now, 0.0f, 0.0f));
     tex_write(F.normal_out, px, float4(n, 0.0f));
     // MetalFX leaves blotches on surfaces whose roughness is close to one.
-    tex_write(F.roughness_out, px, float4(F.own_denoiser == 0u && found ? min(roughness, 0.5f) : roughness));
+    tex_write(F.roughness_out, px, float4(F.denoiser == DENOISER_METALFX && found ? min(roughness, 0.5f) : roughness));
     tex_write(F.settled_out, px, float4(settled));
     tex_write(F.diffuse_out, px, float4(diffuse * through, 1.0f));
     tex_write(F.specular_out, px, float4(specular * through, 1.0f));
@@ -359,7 +359,7 @@ KERNEL_LINE_HOLES(reflect_panes) {
     }
     light = finite_or_zero(tame(F, light * float3(w.weight)));
     bool image = rough < SHINE_ROUGHNESS;
-    if (first && F.own_denoiser == 0u && (image || aims)) {
+    if (first && F.denoiser == DENOISER_METALFX && (image || aims)) {
         // Lamps are small and bright in a mirror, and stay sharp apart from other light. On a surface that is too rough for a
         // mirror image they are glints on its bumps, which move along with it.
         float3 p = float3(w.p) + dir * h.t;

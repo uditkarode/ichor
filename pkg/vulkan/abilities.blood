@@ -11,6 +11,8 @@ namespace ichor.vulkan
     micromaps: bool = false
     /// Products of whole matrices, for the network of the denoiser.
     matrices: bool = false
+    /// NVIDIA's denoiser is there: see `dlss.blood`.
+    dlss: bool = false
 }
 
 /// `parts` are the structures of its features, each as its `sType` and its size in bytes. The first feature of each has to be there.
@@ -32,6 +34,7 @@ fn Abilities.names(a: Abilities) -> Vec<str> {
     if a.reorder { out.push("reorder") }
     if a.micromaps { out.push("micromaps") }
     if a.matrices { out.push("matrices") }
+    if a.dlss { out.push("dlss") }
     out
 }
 

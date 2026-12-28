@@ -81,7 +81,7 @@ fn Session.watch(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor
                 if names.len() > 0 { put_names(mut j, if started { "started" } else { "stopped" }, names[0..std.num.min(names.len(), 8)]) }
             }
         } else { j.field_f64("share_changed", round_to(share.to_f64(), 1000.0)) }
-        s.shot(.Some(std.path.join(folder, "frame-${s.frames}.png")), .None, wide, false, mut j)?
+        s.shot(.Some(std.path.join(folder, "frame-${s.frames}.png")), .None, wide, 0, mut j)?
         j.end_object()
         news.clear()
     }

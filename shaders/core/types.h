@@ -116,6 +116,11 @@ struct LampCell {
     uint tried[32];
 };
 
+// What cleans the picture of a frame, in `denoiser`.
+#define DENOISER_METALFX 0u
+#define DENOISER_OWN 1u
+#define DENOISER_DLSS 2u
+
 #define NO_TEXTURE 0xffffffffu
 #define NO_LIGHT 0xffffffffu
 #define NO_HIT 0xffffffffu

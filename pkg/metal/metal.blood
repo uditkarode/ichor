@@ -243,6 +243,8 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         ichor.gpu.Device { raw: d.raw, queue: q.raw, residency: set.raw, fence: Mtl.new_fence(d).raw, timers: new_timers(d), denoises: !without.contains("metalfx") }
     }
 
+    fn close(dev: ichor.gpu.Device) {}
+
     fn info(dev: ichor.gpu.Device) -> ichor.gpu.Info {
         let d = obj(dev.raw)
         let fx = Mtl.c_denoiser_desc()
@@ -250,7 +252,7 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         ichor.gpu.Info {
             name: words_of(Mtl.name(d))
             ray_tracing: Mtl.supports_ray_tracing(d)
-            upscale_max: if denoises { Mtl.fx_max_scale(fx, d) } else { 0.0 }
+            upscaler: if denoises { .MetalFx } else { .None }
             uses: if denoises { ["metalfx"] } else { [] }
         }
     }
@@ -524,7 +526,7 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         ichor.gpu.Denoiser { raw: o.raw }
     }
 
-    fn denoise(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, d: ichor.gpu.Denoiser, frame: ichor.gpu.DenoiseFrame) {
+    fn denoise(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, d: ichor.gpu.Denoiser, frame: ichor.gpu.DenoiseFrame, timer: u64) {
         let o = obj(d.raw)
         Mtl.fx_color(o, obj(frame.color.raw))
         Mtl.fx_depth(o, obj(frame.depth.raw))
@@ -568,10 +570,10 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         Mtl.release(d)
         let .Some(o) = made else { fail ichor.gpu.GpuError { what: "MetalFX made no frame interpolator for ${desc.output_width}x${desc.output_height}" } }
         Mtl.fx_fence(o, obj(dev.fence))
-        ichor.gpu.Interpolator { raw: o.raw }
+        ichor.gpu.Interpolator { raw: o.raw, most: 1 }
     }
 
-    fn interpolate(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, i: ichor.gpu.Interpolator, frame: ichor.gpu.InterpolateFrame) {
+    fn interpolate(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, i: ichor.gpu.Interpolator, frame: ichor.gpu.InterpolateFrame, timer: u64) {
         let o = obj(i.raw)
         Mtl.fx_color(o, obj(frame.color.raw))
         Mtl.fx_color_before(o, obj(frame.color_before.raw))

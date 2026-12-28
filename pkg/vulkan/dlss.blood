@@ -1,0 +1,149 @@
+/// NVIDIA's DLSS: Ray Reconstruction, a network that cleans and enlarges the picture in one go, and frame generation, which
+/// makes up frames between drawn ones. RTX cards use them once `tools/fetch_dlss.sh` has fetched them.
+namespace ichor.vulkan
+
+/// The folder of NVIDIA's files, and the bridge to them that is built from `tools/dlss/bridge.cpp`.
+priv const DLSS: str = "build/dlss"
+
+/// The functions of the bridge, by address. Zeros without it.
+@repr(C) @derive(Copy) struct Dlss { extensions: u64 = 0, open: u64 = 0, close: u64 = 0, new: u64 = 0, run: u64 = 0, free: u64 = 0, most_between: u64 = 0, new_between: u64 = 0, run_between: u64 = 0, free_between: u64 = 0 }
+
+priv fn find_dlss(without: Set<str>) -> Dlss needs { Sys } {
+    if without.contains("dlss") { return Dlss {} }
+    let bridge = Sys.open_library(c"build/dlss/libichor_dlss.so", 2)
+    if bridge == 0 { return Dlss {} }
+    Dlss {
+        extensions: Sys.find(bridge, c"ichor_dlss_extensions")
+        open: Sys.find(bridge, c"ichor_dlss_open")
+        close: Sys.find(bridge, c"ichor_dlss_close")
+        new: Sys.find(bridge, c"ichor_rr_new")
+        run: Sys.find(bridge, c"ichor_rr_run")
+        free: Sys.find(bridge, c"ichor_rr_free")
+        most_between: Sys.find(bridge, c"ichor_fg_most")
+        new_between: Sys.find(bridge, c"ichor_fg_new")
+        run_between: Sys.find(bridge, c"ichor_fg_run")
+        free_between: Sys.find(bridge, c"ichor_fg_free")
+    }
+}
+
+/// The extensions that it needs of the instance, or of the device when there is a `physical` one. None when the card or the
+/// driver cannot run it.
+fn Dlss.needs_of(x: Dlss, mut d: Desk, instance: u64, physical: u64) -> Vec<str> needs { Sys, Call, std.Unsafe } {
+    let out: Vec<str> = []
+    if x.extensions == 0 { return out }
+    for frames in 0..2u64 {
+        let names = d.blank(0, NAMES_BYTES, 0)
+        if Call.c6(x.extensions, d.text(DLSS), frames, instance, physical, names, NAMES_BYTES) < 0 { continue }
+        for n in c_text(names, NAMES_BYTES).split(" ") { if n != "" { out.push(n.clone()) } }
+    }
+    out
+}
+
+priv const NAMES_BYTES: u64 = 4096
+
+/// Whether it can be used on a device that is open.
+fn Dlss.begins(x: Dlss, mut d: Desk, instance: u64, physical: u64, device: u64, of_instance: u64, of_device: u64) -> bool needs { Sys, Call, std.Unsafe } { x.open != 0 && Call.c6(x.open, d.text(DLSS), instance, physical, device, of_instance, of_device) == 0 }
+
+/// As `Image` and `Frame` in the bridge.
+@repr(C) @derive(Copy) priv struct DlssImage { view_: u64 = 0, image: u64 = 0, format: u32 = 0, width: u32 = 0, height: u32 = 0, writes: u32 = 0 }
+@repr(C) @derive(Copy) priv struct DlssFrame {
+    color: DlssImage, depth: DlssImage, motion: DlssImage, normal: DlssImage, roughness: DlssImage, diffuse: DlssImage, specular: DlssImage
+    reach: DlssImage, overlay: DlssImage, output: DlssImage
+    jitter: [f32; 2], motion_scale: [f32; 2]
+    width: u32, height: u32, reset: u32, ms: f32 = 0.0
+    world_to_view: [f32; 16], view_to_clip: [f32; 16]
+}
+
+priv fn dlss_image(t: ichor.gpu.Texture, writes: bool) -> DlssImage needs { std.Unsafe } {
+    let p: Picture = load(t.raw)
+    DlssImage { view_: p.view_, image: p.image, format: p.format, width: t.width, height: t.height, writes: if writes { 1 } else { 0 } }
+}
+
+/// What `Denoiser.raw` is the address of.
+@repr(C) @derive(Copy) priv struct Reconstruction { state: u64, feature: u64 }
+
+fn State.new_reconstruction(s: State, state: u64, desc: ichor.gpu.DenoiserDesc) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let d = s.desk()
+    let out = d.result()
+    let answer = Call.c6(s.dlss.new, s.uploads(mut d), desc.input_width.to_u64(), desc.input_height.to_u64(), desc.output_width.to_u64(), desc.output_height.to_u64(), out)
+    if answer != 0 { fail ichor.gpu.GpuError { what: "DLSS made no denoiser for ${desc.input_width}x${desc.input_height} to ${desc.output_width}x${desc.output_height}: it answers $answer" } }
+    let feature: u64 = load(out)
+    s.flush(mut d)
+    record(Reconstruction { state, feature })
+}
+
+fn State.reconstruct(s: State, commands: u64, r: Reconstruction, f: ichor.gpu.DenoiseFrame) needs { Sys, Call, std.Unsafe } {
+    let d = s.desk()
+    let frame = d.put(DlssFrame {
+        color: dlss_image(f.color, false)
+        depth: dlss_image(f.depth, false)
+        motion: dlss_image(f.motion, false)
+        normal: dlss_image(f.normal, false)
+        roughness: dlss_image(f.roughness, false)
+        diffuse: dlss_image(f.diffuse_albedo, false)
+        specular: dlss_image(f.specular_albedo, false)
+        reach: dlss_image(f.specular_distance, false)
+        overlay: dlss_image(f.overlay, false)
+        output: dlss_image(f.output, true)
+        jitter: [f.jitter_x, f.jitter_y]
+        motion_scale: [f.width.to_f32(), f.height.to_f32()]
+        width: f.width
+        height: f.height
+        reset: if f.reset { 1 } else { 0 }
+        world_to_view: f.world_to_view
+        view_to_clip: f.view_to_clip
+    })
+    let _ = Call.c3(s.dlss.run, commands, r.feature, frame)
+    // It leaves its own tables bound.
+    s.bind_tables(commands)
+    s.barrier(mut d, commands)
+}
+
+/// As `Between` in the bridge.
+@repr(C) @derive(Copy) priv struct DlssBetween {
+    color: DlssImage, depth: DlssImage, motion: DlssImage, output: DlssImage
+    count: u32, at: u32, width: u32, height: u32, reset: u32
+    jitter: [f32; 2]
+    view_to_clip: [f32; 16], clip_to_view: [f32; 16], clip_to_before: [f32; 16], before_to_clip: [f32; 16]
+    eye: [f32; 3], up: [f32; 3], right: [f32; 3], forward: [f32; 3]
+    near: f32, far: f32, fov: f32, aspect: f32
+}
+
+fn State.new_generation(s: State, state: u64, desc: ichor.gpu.InterpolatorDesc) -> ichor.gpu.Interpolator needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let most = if s.has.dlss { Call.c0(s.dlss.most_between) } else { 0 }
+    if most < 1 { fail ichor.gpu.GpuError { what: "frames between others need DLSS here. Fetch it with tools/fetch_dlss.sh, for RTX cards from the 40 series on" } }
+    let d = s.desk()
+    let out = d.result()
+    let answer = Call.c7(s.dlss.new_between, s.uploads(mut d), desc.output_width.to_u64(), desc.output_height.to_u64(), desc.input_width.to_u64(), desc.input_height.to_u64(), image_format(desc.color, true).to_u64(), out)
+    if answer != 0 { fail ichor.gpu.GpuError { what: "DLSS makes up no frames for ${desc.output_width}x${desc.output_height}: it answers $answer" } }
+    let feature: u64 = load(out)
+    s.flush(mut d)
+    ichor.gpu.Interpolator { raw: record(Reconstruction { state, feature }), most: most.to_u32() }
+}
+
+fn State.generate(s: State, commands: u64, g: Reconstruction, f: ichor.gpu.InterpolateFrame) needs { Sys, Call, std.Unsafe } {
+    let d = s.desk()
+    let c = f.camera
+    let between = d.put(DlssBetween {
+        color: dlss_image(f.color, false)
+        depth: dlss_image(f.depth, false)
+        motion: dlss_image(f.motion, false)
+        output: dlss_image(f.output, true)
+        count: f.count
+        at: f.at
+        width: f.width
+        height: f.height
+        reset: if f.reset { 1 } else { 0 }
+        // In the space of the picture, from -1 to 1.
+        jitter: [2.0 * f.jitter_x / f.width.to_f32(), -2.0 * f.jitter_y / f.height.to_f32()]
+        view_to_clip: c.view_to_clip, clip_to_view: c.clip_to_view, clip_to_before: c.clip_to_before, before_to_clip: c.before_to_clip
+        eye: c.eye, up: c.up, right: c.right, forward: c.forward
+        near: f.near
+        far: 100000.0
+        fov: f.fov_y
+        aspect: f.aspect
+    })
+    let _ = Call.c3(s.dlss.run_between, commands, g.feature, between)
+    s.bind_tables(commands)
+    s.barrier(mut d, commands)
+}

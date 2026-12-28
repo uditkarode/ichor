@@ -249,8 +249,8 @@ KERNEL_HOLES(shade) {
         Pixel y = F.surfaces[at];
         if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(F, x, v) / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(WHITER_MOST));
         if ((pixel_flags(x) & MATERIAL_HAIR) != 0u) light = paths_on_hair(F, px, x);
-        else if (F.own_denoiser == 0u) light = paths_without_specks(F, px, x, light);
-        if (F.own_denoiser == 0u && (pixel_flags(x) & PIXEL_MOVED) != 0u) light = paths_on_mover(F, px, x, light);
+        else if (F.denoiser != DENOISER_OWN) light = paths_without_specks(F, px, x, light);
+        if (F.denoiser == DENOISER_METALFX && (pixel_flags(x) & PIXEL_MOVED) != 0u) light = paths_on_mover(F, px, x, light);
         else tex_write(F.calm_out, px, float4(0.0f));
         paths = light;
         float3 whole = sun_at(F, x.p), sun = whole;
@@ -283,7 +283,7 @@ KERNEL_HOLES(shade) {
                 else if (open) light += direct;
                 given = around;
             }
-            if (F.own_denoiser == 0u) {
+            if (F.denoiser != DENOISER_OWN) {
                 // The denoiser keeps edges that its guides have. With the sun's light in them, thin shadows and highlights stay
                 // sharp, and what is in the shade keeps its grain.
                 float r = around * (m.hair ? hair_spread(m.nd, d) * PI : abs(dot(d, m.nd))), dark = shade_share(F, whole), share = mix(dark, 1.0f, r);
@@ -303,7 +303,7 @@ KERNEL_HOLES(shade) {
         }
         color += light * unpack_color(F.through[at]).rgb;
     } else tex_write(F.calm_out, px, float4(0.0f));
-    if (F.own_denoiser != 0u) {
+    if (F.denoiser == DENOISER_OWN) {
         float3 through = unpack_color(F.through[at]).rgb;
         tex_write(F.light_new_out, px, float4(finite_or_zero(paths * through / light_color(F, px)), given));
         tex_write(F.sun_new_out, px, float4(finite_or_zero(max(direct, float3(0.0f)) * through), 1.0f));

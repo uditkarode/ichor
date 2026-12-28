@@ -76,7 +76,7 @@ priv fn field_what(name: str) -> str {
         "local" => "how far bright and dark parts are exposed on their own, from 0 to 1"
         "speed" => "the pace of the camera, in meters a second"
         "average" => "1 adds frames up in the view average"
-        "double" => "1 makes up a picture between every two drawn ones"
+        "between" => "how many pictures to make up between every two drawn ones. MetalFX makes 1, and DLSS up to 3 on newer cards"
         "upscale" => "how many times wider the picture is than what is traced, from 1 to 3"
         "budget" => "milliseconds that a frame may take the graphics card, which picks upscale, or 0"
         _ => ""
@@ -133,7 +133,7 @@ pub fn commands() -> Vec<Command> { [
     cmd("shot", "saves the picture of the world as it is now", "shot out=out/cafe.png", [
         text("out", "the PNG file to write"), num("wide", "the width of the saved picture in pixels, when it should be smaller than the display")
         choice("view", views(), "what to show: the picture, or something that it is made of"), num("frames", "frames to draw first, in which the world runs on")
-        num("between", "1 saves the picture that is made up before the last frame")
+        num("between", "saves a picture that is made up before the last frame, 1 for the first of them")
     ])
     cmd("photo", "stops the world and takes a picture without the shortcuts of a frame, each path traced to its end, as the photo mode of a game does. It takes about half a minute", "photo samples=400 out=out/cafe.png", [
         num("samples", "paths for each pixel, 300 by default. Twice as many make a quarter less noise"), text("out", "the PNG file to write")

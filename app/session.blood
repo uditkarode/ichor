@@ -27,8 +27,8 @@ pub struct Session {
     priv past: Vec<Moment> = []
     priv last_shot: Vec<u32> = []
     priv shots: u64 = 0
-    /// Whether a picture is made up between every two drawn ones.
-    pub double: bool = false
+    /// How many pictures to make up between every two drawn ones.
+    pub between: u32 = 0
     /// Milliseconds that a frame may take the graphics card, or 0 to keep the traced size as it is.
     pub budget: f64 = 0.0
     /// The scale from the traced size to the picture that was asked for.
@@ -65,7 +65,7 @@ priv struct Moment {
     speed: f32
     tune: [f32; 4]
     averaging: bool
-    double: bool
+    between: u32
     upscale: f32
     budget: f64
 }
@@ -96,7 +96,7 @@ const FIELDS: [str; 47] = [
     "eye.x", "eye.y", "eye.z", "yaw", "pitch", "roll", "fov",
     "sun.height", "sun.heading", "sun.strength", "haze", "clouds", "wind", "wind.heading", "night", "moon", "moon.height", "moon.heading", "moon.strength", "stars", "lamps", "warmth", "fog", "wet", "rain", "bloom",
     "exposure", "exposure.fixed", "contrast", "saturation", "local", "balance", "aperture", "focus", "shutter", "sharpness", "vignette", "grain",
-    "speed", "tune0", "tune1", "tune2", "tune3", "average", "double", "upscale", "budget",
+    "speed", "tune0", "tune1", "tune2", "tune3", "average", "between", "upscale", "budget",
 ]
 
 const LOOKS: [str; 7] = ["clear", "noon", "golden", "dusk", "night", "overcast", "rain"]
@@ -161,7 +161,7 @@ fn Session.get(s: Session, name: str) -> Option<f32> {
         "vignette" => .Some(l.vignette)
         "grain" => .Some(l.grain)
         "speed" => .Some(s.r.speed)
-        "double" => .Some(if s.double { 1.0 } else { 0.0 })
+        "between" => .Some(s.between.to_f32())
         "upscale" => .Some(s.upscale)
         "budget" => .Some(s.budget.to_f32())
         "tune0" => .Some(s.r.tune[0])
@@ -218,7 +218,7 @@ fn Session.put(mut s: Session, name: str, v: f32) {
         "tune1" => { s.r.tune[1] = v }
         "tune2" => { s.r.tune[2] = v }
         "tune3" => { s.r.tune[3] = v }
-        "double" => { s.double = v != 0.0 }
+        "between" => { s.between = v.to_u32() }
         "upscale" => { s.upscale = std.f32.clamp(v, s.r.finest, SCALES[SCALES.len() - 1]) }
         "budget" => { s.budget = std.f64.max(v.to_f64(), 0.0) }
         "average" => { s.r.averaging = v != 0.0; s.r.samples = 0 }
@@ -290,7 +290,7 @@ priv fn Session.come_to(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu } fa
     s.hearing.update(s.motion, s.r.camera.eye, s.r.look.wind, seconds, 1000, TRACE_NS)
     s.frames += 1
     s.fit()?
-    s.r.double = s.double
+    s.r.between = s.between
 }
 
 /// Draws the world once more as it is, without time going by.
@@ -319,13 +319,29 @@ pub fn Session.flow(mut s: Session, seconds: f32, rate: f64) needs { ichor.gpu.G
     s.hearing.update(s.motion, s.r.camera.eye, s.r.look.wind, seconds, 1000, TRACE_NS)
     s.frames += 1
     s.fit()?
-    // Where drawn frames alone come about as fast as the screen shows them, made-up ones would only take their place.
-    let refresh = 1000.0 / rate
-    s.r.double = s.double && s.load > refresh * (if s.r.double { 1.1 } else { 1.2 })
+    s.r.between = worth_making(s.load * rate / 1000.0, s.between, s.r.between)
     s.r.draw_ahead(seconds)?
     s.stale = false
     s.gpu_ms = s.r.gpu_ms
     s.load += (s.gpu_ms - s.load) * 0.1
+}
+
+/// How many of the `asked` pictures to make up between two frames when the screen shows `pictures` in the time that a
+/// frame takes. More than fit would only take the place of drawn ones. `now` is how many there are, which stay for longer
+/// than it takes to begin, so that the number does not change with every frame.
+priv fn worth_making(pictures: f64, asked: u32, now: u32) -> u32 {
+    let begin = std.f64.max(pictures - 0.2, 0.0).to_u32()
+    let stay = std.f64.max(pictures - 0.1, 0.0).to_u32()
+    std.num.min(asked, std.num.max(begin, std.num.min(now, stay)))
+}
+
+test "made-up pictures fill the time that drawn ones leave" {
+    assert worth_making(0.9, 3, 0) == 0
+    assert worth_making(1.15, 3, 0) == 0
+    assert worth_making(1.15, 3, 1) == 1
+    assert worth_making(2.4, 1, 0) == 1
+    assert worth_making(2.4, 3, 0) == 2
+    assert worth_making(9.0, 3, 0) == 3
 }
 
 /// The scales that `fit` chooses from.
@@ -465,7 +481,7 @@ fn round_to(x: f64, steps: f64) -> f64 { std.f64.round(x * steps) / steps }
 fn Session.remember(mut s: Session) {
     s.past.push(Moment {
         look: s.r.look, camera: s.r.camera, yaw: s.yaw, pitch: s.pitch, speed: s.r.speed, tune: s.r.tune
-        averaging: s.r.averaging, double: s.double, upscale: s.upscale, budget: s.budget
+        averaging: s.r.averaging, between: s.between, upscale: s.upscale, budget: s.budget
     })
     if s.past.len() > 64 { s.past = s.past.slice(1, s.past.len()) }
 }
@@ -494,7 +510,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             j.field_u64("traced_height", s.r.input_height.to_u64())
             j.field_u64("triangles", s.r.world.triangles)
             j.field_u64("lamps", s.r.world.light_count.to_u64())
-            j.field_bool("doubles", s.r.double)
+            j.field_u64("made_up", s.r.made_up().to_u64())
             j.field_u64("shown", s.shown)
             j.field_f64("people_ms", round_to(s.people_ms, 1000.0))
             j.field_f64("motion_ms", round_to(s.motion_ms, 1000.0))
@@ -528,7 +544,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             if w.text("look") is .Some(look) {
                 for c in look_named(look)? { if !changes.any(|x| x.0 == c.0) { changes.push((c.0.clone(), c.1)) } }
             }
-            if changes.any(|c| c.0 == "double" && c.1 != 0.0) { s.need_between()? }
+            for c in changes { if c.0 == "between" { s.need_between(c.1)? } }
             s.remember()
             for c in changes { s.put(c.0, c.1) }
             for c in changes { if s.get(c.0) is .Some(v) { j.field_f64(c.0, round_to(v.to_f64(), 100000.0)) } }
@@ -542,7 +558,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             s.r.speed = m.speed
             s.r.tune = m.tune
             if s.r.averaging != m.averaging { s.put("average", if m.averaging { 1.0 } else { 0.0 }) }
-            s.double = m.double
+            s.between = m.between
             // A budget chooses the scale by itself.
             if m.budget == 0.0 || m.budget != s.budget { s.upscale = m.upscale }
             s.budget = m.budget
@@ -740,17 +756,17 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             s.put_state(mut j)
         }
         "shot" => {
-            let between = w.number("between", 0.0)? != 0.0
+            let at = w.number("between", 0.0)?
             let n = w.count("frames", 0, MOST_FRAMES)?
-            let double = s.double
-            defer s.double = double
-            if between {
-                s.need_between()?
-                s.double = true
-                if s.stale || !s.r.has_between() { n = std.num.max(n, 2) }
+            let before = s.between
+            defer s.between = before
+            if at > 0.0 {
+                s.need_between(at)?
+                s.between = std.num.max(before, at.to_u32())
+                if s.stale || s.r.made_up() != s.between { n = std.num.max(n, 2) }
             }
             s.run_on(n, 1.0 / 60.0)?
-            s.shot(w.text("out"), w.text("view"), s.wide_of(w)?, between, mut j)?
+            s.shot(w.text("out"), w.text("view"), s.wide_of(w)?, at.to_u32(), mut j)?
         }
         "photo" => s.photo(w, mut j)?
         "shots" => s.shots_at_random(w, mut j)?
@@ -771,8 +787,15 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
     }
 }
 
-/// Refuses where pictures between others cannot be made up.
-priv fn Session.need_between(mut s: Session) needs { ichor.gpu.Gpu } fails { Refused } { if s.r.prepare_between() is .Some(why) { fail Refused { why } } }
+/// Refuses where `count` pictures between others cannot be made up.
+pub fn Session.need_between(mut s: Session, count: f32) needs { ichor.gpu.Gpu } fails { Refused } {
+    if count == 0.0 { return }
+    if count < 0.0 || count != std.f32.floor(count) { fail Refused { why: "between is a whole number of pictures" } }
+    if s.r.prepare_between(1) is .Some(why) { fail Refused { why } }
+    let most = s.r.most_between()
+    if count > most.to_f32() { fail Refused { why: "this graphics card makes up at most $most between two" } }
+    if s.r.prepare_between(count.to_u32()) is .Some(why) { fail Refused { why } }
+}
 
 /// What a command is for and what it takes.
 priv fn explain(name: str, mut j: std.json.Writer) fails { Refused } {
@@ -865,7 +888,7 @@ fn distance(a: u32, b: u32) -> u64 {
     sum.to_u64()
 }
 
-fn Session.shot(mut s: Session, out: Option<str>, view_: Option<str>, wide: u64, between: bool, mut j: std.json.Writer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
+fn Session.shot(mut s: Session, out: Option<str>, view_: Option<str>, wide: u64, between: u32, mut j: std.json.Writer) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
     let index: Option<u32> = .None
     if view_ is .Some(v) {
         for i in 0..ichor.render.VIEWS.len() { if ichor.render.VIEWS[i] == v { index = .Some(i.to_u32()) } }
@@ -876,7 +899,7 @@ fn Session.shot(mut s: Session, out: Option<str>, view_: Option<str>, wide: u64,
     s.shots += 1
     let path = out ?? "out/shot-${s.shots}.png"
     if index is .Some(i) { s.r.show(i)? }
-    let made: Option<Vec<u32>> = if between { s.r.picture_between()? } else { .None }
+    let made: Option<Vec<u32>> = if between > 0 { s.r.picture_between(between)? } else { .None }
     let p = made ?? s.r.picture()?
     let (w, h) = save_png(path, s.r.settings.width, s.r.settings.height, p, wide)?
     j.field_str("path", std.path.join(s.folder, path))
@@ -929,7 +952,7 @@ priv fn Session.shots_at_random(mut s: Session, w: Words, mut j: std.json.Writer
         if random(mut dice) * (frames - f).to_f32() < left.to_f32() {
             left -= 1
             j.begin_object()
-            s.shot(.Some(std.path.join(folder, "frame-${s.frames}.png")), .None, wide, false, mut j)?
+            s.shot(.Some(std.path.join(folder, "frame-${s.frames}.png")), .None, wide, 0, mut j)?
             j.end_object()
         }
     }
@@ -966,7 +989,8 @@ priv fn Session.bench(mut s: Session, w: Words, mut j: std.json.Writer) needs { 
     j.field_f64("worst_ms", round_to(all[n - 1], 100.0))
     j.key("steps")
     j.begin_object()
-    for i in 0..sums.len() { j.field_f64(names[i], round_to(sums[i] / n.to_f64(), 1000.0)) }
+    // Metal has no time for its denoiser.
+    for i in 0..sums.len() { if sums[i] > 0.0 { j.field_f64(names[i], round_to(sums[i] / n.to_f64(), 1000.0)) } }
     j.end_object()
 }
 
