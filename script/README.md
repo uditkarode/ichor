@@ -5,6 +5,8 @@ A game is a folder of TypeScript files. This folder has what runs them.
 - `ichor.d.ts` is all that a game can use. `ichor help WORD` reads it, so every entry says what it does, and the larger ones have an example.
 - `runtime/` is the code behind it. It runs in QuickJS (`pkg/script`), inside the engine.
 - `runtime/ui.ts` turns screens into boxes, texts and buttons, with flexbox as CSS defines it. It has the format of the list that `host.paint` takes. `pkg/interface` reads that list, and `pkg/render` draws it.
+- `runtime/moving.ts` works out `transition`, `enter` and `leave` of a style from the time of the world, so a replay shows the same.
+- `runtime/menu.tsx` is the pause screen with its settings, and `runtime/words.ts` has its texts in each language. `runtime/settings.ts` has what the player chose, and `app/keeping.blood` applies it.
 - A `<mark>` is laid out beside the point 0, 0, and the list has what it is over beside its records. `pkg/game/marks.blood` puts these where the camera of each picture has that, so a mark that moves needs no script and no layout. Tests ask the same code with `host.sights`, for a camera that came to rest.
 - `pkg/game/camera.blood` works out where the camera behind the player is, for the picture and for `host.sights`.
 - `library/` has models out of parts that every game can use by their name, in the form of a game's own `assets/*.ts`. Their fronts look to -z, and `words` are other names that `ichor make` finds them by. `ichor make "NAME" picture=PATH` shows one from all sides.
@@ -43,6 +45,15 @@ Rules and tests can ask how bright a place is (`world.light`, `player.lit`), als
 - Smoke and sparks are drawn over the picture, so mirrors do not show them, and they throw no shadows. Pieces that are copies do both.
 
 A new effect needs a line in `EFFECTS` of `runtime/effects.ts` and in `EffectName` of `ichor.d.ts`, and its look in `flights_of` or `plumes_of` of `app/effects.blood`.
+
+## Saved games
+
+`runtime/saves.ts` keeps the list of slots and writes and reads them, with `pkg/game/saves.blood` behind it. A saved game is the text of `engine_save`, which hot reload uses too, together with what moves in the physics.
+
+- While the world stands still, as behind the pause screen, it has the exact state of the physics. That takes 30 to 50 ms. A save of a rule while someone plays has places, speeds and spins in its stead, which takes a millisecond or two.
+- Writing the file takes less than a millisecond. The small picture comes from the graphics card some frames later (`pkg/render/small.blood`).
+- Loading a game in the place that is open keeps the place and changes only what is in it. In a test it goes on inside of the same tick.
+- Files are in `out/saves` of a game that `ichor play` runs, in `out/saves_of_agents` for `ichor serve`, and in the folder of the player for a packaged game (`user_folder`). `settings.json` is beside them. Tests, bots and replays write no files.
 
 ## Marks
 

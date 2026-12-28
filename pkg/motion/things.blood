@@ -300,6 +300,12 @@ pub fn Motion.where_is(m: Motion, thing: u64) -> Where fails { MotionError } {
     } catch { e => fail told(e) }
 }
 
+/// How a loose thing turns, in radians a second about each axis.
+pub fn Motion.spin_of(m: Motion, thing: u64) -> math.Vec3 fails { MotionError } { try { from3(m.world.body_angular_velocity(m.body_with(thing)?)?) } catch { e => fail told(e) } }
+
+/// Lets a loose thing turn like that.
+pub fn Motion.spin_thing(mut m: Motion, thing: u64, spin: math.Vec3) fails { MotionError } { try { m.world.set_angular_velocity(m.body_with(thing)?, vec3(spin))? } catch { e => fail told(e) } }
+
 /// Changes the speed of a loose thing at once. Others stay where they are.
 pub fn Motion.push_thing(mut m: Motion, thing: u64, velocity: math.Vec3) fails { MotionError } {
     if thing >= m.roles.len() { fail told(.InvalidInput) }

@@ -19,7 +19,9 @@ priv const LONGEST_NS: u64 = 60_000_000_000
 pub struct Broken { pub why: str }
 
 /// Where the engine keeps its scripts and tools, and where a game is. In a `packed` game all of that is compiled: see packed.blood.
-pub struct Folders { pub engine: str, pub game: str, pub packed: bool = false }
+/// `user` is where someone who plays keeps saved games and settings, or empty where nothing is kept, and `ahead` how many seconds
+/// their clock is ahead of UTC.
+pub struct Folders { pub engine: str, pub game: str, pub user: str = "", pub ahead: i64 = 0, pub packed: bool = false }
 
 pub fn Folders.out(f: Folders, name: str) -> str { std.path.join(f.game, "out/$name") }
 

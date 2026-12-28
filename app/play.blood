@@ -34,6 +34,12 @@ pub struct Play {
     pub again_at: u64 = 0
     /// The key that someone pressed to mark the moment.
     pub marking: Option<str> = .None
+    /// What someone who plays chose and saves: see keeping.blood.
+    pub keeping: Keeping = Keeping {}
+    /// Keys as they are on the keyboard, letters that were typed, and whether the button of the mouse went up, since the last step.
+    pub raw: Vec<str> = []
+    pub typed: str = ""
+    pub released: bool = false
     /// Keys that went down since the last step, how far the mouse went, and how far its wheel turned.
     priv tapped: Vec<str> = []
     priv mouse: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
@@ -119,6 +125,8 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
     let motion = ichor.motion.Motion.new(s, [], ichor.game.kinds_of(s), [])?
     let stage = ichor.game.Stage.new(s, s.view.eye.sub(math.Vec3.new(0.0, 1.6, 0.0)), library, folders.out("js"))
     stage.pictures = std.json.encode(ichor.game.pictures_of(folders)?)
+    stage.keeps = folders.clone()
+    stage.letters = ichor.game.letters_of(folders)
     let filling_text = g.ask_filling(mut stage, mut motion, place)?
     let filling = ichor.game.filling_in(filling_text)?
     let movers = stage.furnish(mut s, folders, filling, filling_text)?
@@ -156,10 +164,11 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         let world = ichor.render.World.load_told(dev, move scene, settings.texture_limit, "shaders", |x| told(0.25 + x * 0.35))?
         let session = Session.new(ichor.render.Renderer.new_told(dev, move world, view_, move settings, "shaders", |x| told(0.6 + x * 0.35))?, move motion, move people, Hearing.new([]))
         for x in settings_ { session.put(x.0, x.1) }
-        session.open_screens(folders)?
+        session.open_screens(folders, [])?
         session.plays.push(Play { game: move g, stage: move stage, folders: folders.clone(), library, place: which, names, base, filling, drawn: stamp_of_drawn(folders)?, stamp })
         session.player.on = true
         session.give_body(bodied)?
+        session.plays[0].keeping = Keeping.read(folders, session.r.settings.upscale)?
         session.begin_play("{\"seed\":1}")?
         session
     } catch {
@@ -169,12 +178,13 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
     }
 }
 
-/// Gets the letters and the pictures of a game ready for its screens.
-priv fn Session.open_screens(mut s: Session, folders: ichor.game.Folders) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, std.sys.IoError } {
+/// Gets the letters and the pictures of a game ready for its screens, with those of the saved games in some slots.
+fn Session.open_screens(mut s: Session, folders: ichor.game.Folders, slots: [str]) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, std.sys.IoError } {
     try {
         let pictures: Vec<image.Image> = []
         for f in ichor.game.pictures_of(folders)? { pictures.append_move([image.decode(std.sys.Fs.read(std.path.join(folders.game, "assets/${f.name}"))?, image.Caps {})?]) }
-        s.r.open_interface("script/fonts", pictures)?
+        for slot in slots { pictures.append_move([image.decode(std.sys.Fs.read(std.path.join(folders.user, "$slot.png"))?, image.Caps {})?]) }
+        s.r.open_interface("script/fonts", pictures, ichor.game.fonts_of(folders)?)?
     } catch {
         ichor.interface.BadFont { .. } => fail Refused { why: "the letters in script/fonts can't be read" }
         image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => fail Refused { why: "a picture in assets/ can't be read. Screens show PNG files" }
@@ -230,8 +240,14 @@ priv fn role_of(p: ichor.game.Role) -> ichor.scene.Placed {
     }
 }
 
-/// Begins the place that is loaded, anew or with the state in `how`.
+/// Begins the place that is loaded for someone who plays, anew or with the state in `how`.
 fn Session.begin_play(mut s: Session, how: str) needs { ichor.script.Js, std.sys.Fs } fails { ichor.game.Wrong, ichor.motion.MotionError } {
+    s.plays[0].stage.keeps = s.plays[0].folders.clone()
+    s.begin_with("${how[0..how.len() - 1]},\"person\":${s.plays[0].keeping.person(s.plays[0].folders)}}")?
+}
+
+/// Begins the place with all that is in `how`, which can be about what someone played before.
+fn Session.begin_with(mut s: Session, how: str) needs { ichor.script.Js, std.sys.Fs } fails { ichor.game.Wrong, ichor.motion.MotionError } {
     s.plays[0].played.how = how.clone()
     s.plays[0].played.lines = []
     let answer = s.plays[0].ask(mut s.motion, "engine_begin", how)?
@@ -250,7 +266,7 @@ fn Session.begin_play(mut s: Session, how: str) needs { ichor.script.Js, std.sys
 
 /// Begins the place that shows anew.
 fn Session.begin_again(mut s: Session) needs { ichor.script.Js, std.sys.Fs } fails { Refused, ichor.motion.MotionError } {
-    try { s.begin_play("{\"seed\":1}")? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
+    try { s.begin_play("{\"seed\":1,\"anew\":true}")? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
     s.plays[0].known = Set.new()
     s.stale = true
 }
@@ -294,6 +310,11 @@ priv fn Session.input(mut s: Session, seconds: f32) -> str {
     j.f64(m.y.to_f64())
     j.end_array()
     j.field_bool("click", holds(tapped, "click"))
+    if std.mem.replace(mut s.plays[0].released, false) { j.field_bool("release", true) }
+    let raw = std.mem.replace(mut s.plays[0].raw, [])
+    if raw.len() > 0 { put_names(mut j, "raw", raw) }
+    let typed = std.mem.replace(mut s.plays[0].typed, "")
+    if typed != "" { j.field_str("typed", typed) }
     j.field_f64("wheel", s.plays[0].wheel.to_f64())
     j.key("size")
     j.begin_array()
@@ -326,10 +347,12 @@ fn Session.go_to(mut s: Session, place: str, carries: bool) needs { ichor.gpu.Gp
     let began = std.perf.now_ns()
     try {
         let now = if carries { s.plays[0].ask(mut s.motion, "engine_save", "")? } else { "" }
-        let _ = s.plays[0].ask(mut s.motion, "engine_bring", now)?
+        let stays = s.plays[0].ask(mut s.motion, "engine_bring", now)? != ""
         s.plays[0].played.brought = now
-        let made = make_place(mut s.plays[0].game, s.plays[0].folders.clone(), s.plays[0].library.clone(), place)?
-        s.show_place(move made, place)?
+        if stays && place == s.plays[0].place { s.stale = true } else {
+            let made = make_place(mut s.plays[0].game, s.plays[0].folders.clone(), s.plays[0].library.clone(), place)?
+            s.show_place(move made, place)?
+        }
         s.begin_play("{\"seed\":1}")?
         s.plays[0].known = Set.new()
         s.plays[0].tells.push("{\"place\":\"$place\",\"ms\":${(std.perf.now_ns() - began) / 1000000}}")
@@ -364,6 +387,7 @@ fn Session.play_on(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.sc
         if std.mem.replace(mut s.plays[0].next, .None) is .Some(place) && s.plays[0].source is .Player { s.go_to(place, true)? }
     }
     s.show_play(seconds)?
+    s.heed_player()?
 }
 
 /// Shows what the rules told since the last picture.
@@ -388,6 +412,7 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
         let now = ichor.people.State { at: p.at, heading: p.heading, speed: p.speed, side: p.side, low: p.low, doing, looks: p.looks, act: s.act_of(news.acts, who), load: s.load_of(who) }
         s.people.tell(mut s.motion, i, now, if p.doing == ichor.game.SITS { .Some(p.seat) } else { .None }, falls)?
     }
+    s.plays[0].keeping.hear(news)
     for text in news.looks { s.take_look(text) }
     if news.mouse_free is .Some(yes) { s.plays[0].mouse_free = yes }
     if news.paint is .Some(_) { s.plays[0].painted = news.paint }
@@ -542,7 +567,8 @@ priv fn Session.renew(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, st
             let made = make_place(mut s.plays[0].game, s.plays[0].folders.clone(), s.plays[0].library.clone(), place)?
             s.show_place(move made, place)?
         }
-        if ichor.game.pictures_of(s.plays[0].folders)?.len() > 0 { s.open_screens(s.plays[0].folders.clone())? }
+        if ichor.game.pictures_of(s.plays[0].folders)?.len() > 0 { s.open_screens(s.plays[0].folders.clone(), [])? }
+        s.plays[0].keeping.pictured = []
         s.begin_play(how)?
         old.close()
     } catch {

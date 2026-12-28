@@ -275,7 +275,7 @@ The files are in `out/pack` in the folder of your game. Use `out=` to choose ano
 - **Credits:** `pack` writes a `CREDITS.txt` with everyone whose work is inside. If your game has its own models, write who made each one in a file called `credits.txt` next to `game.ts`. Use one line for each model, with the name of its file. If a line is missing, `pack` stops, because maybe you are not allowed to share that model.
 - **DLSS:** on RTX cards, `dlss=1` puts DLSS and Open Image Denoise into the package. NVIDIA has rules for sharing DLSS, and the answer tells you about them. Without `dlss=1`, the game uses the denoiser of Ichor.
 
-The first time that someone starts the game, it measures how fast the graphics card is. Then it picks a picture size that runs at 60 frames per second, or at 30 on slow cards. If the game cannot start, a window says why. A file called `log.txt` says more. It is in this folder, which has the name of your game:
+The first time that someone starts the game, it measures how fast the graphics card is. Then it picks a picture size that runs at 60 frames per second, or at 30 on slow cards. If the game cannot start, a window says why. A file called `log.txt` says more. It is in a folder with the name of your game, together with the saved games and settings. You find that folder here:
 
 - Mac: `~/Library/Application Support`
 - Windows: `%APPDATA%`

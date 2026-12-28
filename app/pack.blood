@@ -272,6 +272,9 @@ priv fn pack_game(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, st
             if text.len() > 3 && !text.contains(HOLDS_PLACE) { own_words.push("\n${e.name[0..e.name.len() - 3]}: ${text[1..text.len() - if text.ends_with(",") { 2u64 } else { 1 }]}\n") }
         } }
     } }
+    let fonts = std.path.join(assets, "fonts")
+    let has_fonts = ichor.game.fonts_of(folders)?.len() > 0
+    if has_fonts { for e in std.sys.Fs.list(fonts)? { if e.name.ends_with(".ttf") || e.name.ends_with(".json") { cargo.add(std.path.join(fonts, e.name), "fonts") } } }
     cargo.unknown = without_maker([f.clone() for f in cargo.files.keys_view()], assets, own_words)
     if cargo.unknown.len() > 0 && !anyway { fail Refused { why: "nobody says who made ${std.text.join(cargo.unknown.clone(), ", ")} and whether that may be passed on. Write a line about each into $words_at, with its name, or pack it all the same with anyway=1", example: "old_chair: \"Old chair\" by Someone, CC BY 4.0, https://example.com/old_chair" } }
 
@@ -319,6 +322,7 @@ priv fn pack_game(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, st
         cargo.inside.dlss = true
         texts.append_move(add_networks(system, built, data)?)
     }
+    if has_fonts && std.sys.Fs.exists(std.path.join(fonts, "license.txt"))? { texts.push(("License of the font Noto Sans", std.sys.Fs.read_text(std.path.join(fonts, "license.txt"))?)) }
     let third_party = std.sys.Fs.read_text(std.path.join(engine, "THIRD_PARTY.md"))?
     let credits = credits_of(title, third_party, cargo.inside, own_words, texts)
     room.insert("engine", weight(data)? + std.sys.Fs.stat(program)?.len - [x.0 for x in largest].fold(0u64, |a, b| a + b))

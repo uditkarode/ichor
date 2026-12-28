@@ -31,6 +31,13 @@ pub struct News {
     pub mouse_free: Option<bool> = .None
     pub log: Vec<str> = []
     pub copies: Vec<Copied> = []
+    /// What someone who plays asked for: see saves.blood. The settings as JSON, the slot of a game that was saved just now, the slots
+    /// whose pictures the screens show, the end of the program, and the mouse back.
+    pub settings: Option<str> = .None
+    pub snapshot: Option<str> = .None
+    pub small: Option<Vec<str>> = .None
+    pub quit: bool = false
+    pub leaves: bool = false
 }
 /// The numbers of `sit` and `lie` in DOING of script/runtime/host.ts.
 pub const SITS: u64 = 3
@@ -92,6 +99,10 @@ pub struct Stage {
     pub scripts: str
     /// The pictures of the game for its screens, as JSON.
     pub pictures: str = "[]"
+    /// How wide the letters of the game's own fonts are, as `tools/fonts.py` writes it.
+    pub letters: str = ""
+    /// Where saved games go. Nothing is kept without a `user`.
+    pub keeps: Folders = Folders { engine: "", game: "" }
 }
 
 fn vec(n: [f64], at: u64) -> math.Vec3 { math.Vec3.new(n[at].to_f32(), n[at + 1].to_f32(), n[at + 2].to_f32()) }
@@ -235,7 +246,7 @@ priv fn Stage.shift(mut st: Stage, thing: u64) { if st.matters[thing] { st.shift
 pub fn Stage.shape_of(st: Stage, m: ichor.motion.Motion, thing: u64) -> Shape { st.shapes[st.forms[thing][m.form(thing)]].clone() }
 
 /// Closes the ground below a thing that stands on it, or opens it when the thing is gone.
-priv fn Stage.close(mut st: Stage, m: ichor.motion.Motion, thing: u64) fails { ichor.motion.MotionError } {
+fn Stage.close(mut st: Stage, m: ichor.motion.Motion, thing: u64) fails { ichor.motion.MotionError } {
     if m.mode(thing) != .Still {
         st.ground.unblock(mut st.closed[thing])
         return
@@ -436,8 +447,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             mark([])
         }
         "library" => .Text { text: st.library.clone() }
-        "pictures" => .Text { text: st.pictures.clone() }
         "file" => .Text { text: std.sys.Fs.read_text(std.path.join(st.scripts, text)) ?? "" }
-        _ => fail ichor.motion.MotionError { what: "the scripts asked for \"$what\", which the engine does not have" }
+        _ => st.answer_player(mut m, what, text, n)? ?? fail ichor.motion.MotionError { what: "the scripts asked for \"$what\", which the engine does not have" }
     }
 }

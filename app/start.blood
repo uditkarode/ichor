@@ -18,15 +18,6 @@ fn packed_game() -> Option<str> needs { std.sys.Fs, std.sys.Process } {
     .None
 }
 
-/// The folder for what a game keeps for its player, which is made when it is not there.
-fn folder_for_player(name: str) -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
-    let home = std.sys.Env.var("HOME") ?? "."
-    let all = if std.os.target() is .MacOs { std.path.join(home, "Library/Application Support") } else if std.os.target() is .Windows { std.sys.Env.var("APPDATA") ?? "." } else { std.sys.Env.var("XDG_DATA_HOME") ?? std.path.join(home, ".local/share") }
-    let folder = std.path.join(all, name)
-    std.sys.Fs.make_dir_all(folder)?
-    folder
-}
-
 /// The picture that a computer can draw fast enough. It is measured at the first start, and again with another graphics card.
 @derive(std.Json, Eq) struct Quality { card: str, width: u32, height: u32, frames: u32 }
 
@@ -150,7 +141,9 @@ fn start_packed(folder: str, args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu
         let program = std.sys.Process.self_path()?
         let pack = ichor.game.read_pack(folder)?
         title = pack.title.clone()
-        let own = folder_for_player(pack.name)?
+        // Saved games and settings are there too.
+        let own = ichor.game.user_folder(title)
+        std.sys.Fs.make_dir_all(own)?
         log = std.path.join(own, "log.txt")
         let _ = ichor.start.log_to(log)
         if !ichor.start.enter(folder) { fail Refused { why: "its folder $folder can't be opened" } }
@@ -176,7 +169,7 @@ priv const NEEDS_CARD: str = if std.os.target() is .MacOs { "It needs a Mac with
 /// Writes a line into the log, with the time since the start.
 priv fn note(began: u64, what: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("${(std.perf.now_ns() - began) / 1000000} ms: $what") }
 
-priv fn play_packed(pack: ichor.game.Pack, own: str, program: str, args: [str]) needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.game.Broken, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+priv fn play_packed(pack: ichor.game.Pack, own: str, program: str, args: [str]) needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { Refused, ichor.gpu.GpuError, ichor.game.Broken, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     let began = std.perf.now_ns()
     // Systems can add words of their own.
     let given = [a.clone() for a in args if PACKED_OPTIONS.any(|o| a.starts_with("$o="))]
@@ -199,8 +192,10 @@ priv fn play_packed(pack: ichor.game.Pack, own: str, program: str, args: [str]) 
     let _ = loading.show(dev, 0.02)
     note(began, "the window is open")
     let engine = std.path.resolve(".")?
-    let settings = ichor.render.Settings { width, height, upscale: number("upscale", option(given, "upscale") ?? "2")?, texture_limit: 16384 }
-    let s = open_play(dev, ichor.game.Folders { engine: engine.clone(), game: std.path.join(engine, "game"), packed: true }, option(given, "place"), move settings, |share| { if !loading.show(dev, share) { std.sys.Process.exit(0) } })?
+    let folders = ichor.game.Folders { engine: engine.clone(), game: std.path.join(engine, "game"), user: own.clone(), ahead: ichor.game.clock_ahead(), packed: true }
+    let upscale = number("upscale", option(given, "upscale") ?? wanted_scale(folders))?
+    let settings = ichor.render.Settings { width, height, upscale, texture_limit: 16384 }
+    let s = open_play(dev, folders, option(given, "place"), move settings, |share| { if !loading.show(dev, share) { std.sys.Process.exit(0) } })?
     s.folder = own.clone()
     note(began, "the game is loaded")
 
@@ -220,7 +215,7 @@ priv fn play_packed(pack: ichor.game.Pack, own: str, program: str, args: [str]) 
             std.sys.Process.exit(1)
         }
         frames = q.frames
-        s.put("upscale", 2.0)
+        s.put("upscale", upscale)
     }
     s.budget = if option(given, "budget") is .Some(x) { number("budget", x)?.to_f64() } else { 1000.0 / frames.to_f64() * BUSY }
     s.r.warm_up(SCALES)?
