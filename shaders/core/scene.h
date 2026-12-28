@@ -65,7 +65,7 @@ bool is_worn(Material m) { return (m.flags & MATERIAL_PERSON) != 0u && m.strand_
 float3 dye_of(uint x) { return float3(float(x & 1023u), float((x >> 10) & 1023u), float((x >> 20) & 1023u)) / 256.0f; }
 // The color of a person's clothes and hair, whose skin stays as it is.
 float3 dyed(Material m, float3 base, float skin) {
-    if (!is_worn(m) && m.strand_texture == NO_TEXTURE && (m.flags & MATERIAL_STRANDS) == 0u) return base;
+    if ((!is_worn(m) && m.strand_texture == NO_TEXTURE && (m.flags & MATERIAL_STRANDS) == 0u) || (m.flags & MATERIAL_LAND) != 0u) return base;
     return mix(mix(float3(luminance(base)), base, m.dye_keeps) * dye_of(m.dye), base, skin);
 }
 // Skin carries a film of oil, and cloth is matte next to leather. `gloss` comes from the texture.
@@ -191,7 +191,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     float3 base = m.base, spec = m.specular;
     float rough = m.roughness, skin = 0.0f;
     uint cloth = 0u;
-    if (m.base_texture != NO_TEXTURE) base *= texture_rgb(F, m.base_texture, at);
+    if (m.base_texture != NO_TEXTURE && (m.flags & MATERIAL_LAND) == 0u) base *= texture_rgb(F, m.base_texture, at);
     if (m.specular_texture != NO_TEXTURE) {
         float4 x = texture_rgba(F, m.specular_texture, at);
         if ((m.flags & MATERIAL_PERSON) != 0u) {
@@ -218,6 +218,19 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     if ((m.flags & MATERIAL_EYE) != 0u) rough = 0.06f;
     if ((m.flags & MATERIAL_PAINT) != 0u) { rough = gloss_paint(rough); s.f0 = max(s.f0, float3(0.04f)); }
 
+    LandLook land;
+    bool ground = (m.flags & MATERIAL_LAND) != 0u, layered = ground && m.strand_texture != NO_TEXTURE;
+    if (layered) {
+        land = land_look(F, m.strand_texture, s.p, dot(n, s.ng) < 0.0f ? -n : n, fp.width, fp.dx, fp.dy, m.depth > 0.5f);
+        base = land.color;
+        rough = land.rough;
+    } else if (ground) base = land_mean_at(F, s.p, n.y, m.depth > 0.5f);
+    if (ground) {
+        s.f0 = float3(0.03f);
+        if (F.land_map != NO_TEXTURE) land_by_water(F, s.p, base, rough, s.f0);
+        s.diffuse = base;
+    }
+
     bool matte = is_worn(m) ? skin < 0.5f : rough >= 0.75f && max3(s.f0) < 0.1f && (m.flags & (MATERIAL_PERSON | MATERIAL_FOLIAGE | MATERIAL_HAIR)) == 0u;
     s.relief = 0.0f;
 
@@ -225,6 +238,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     if (dot(n, s.ng) < 0.0f && (m.flags & MATERIAL_STRANDS) == 0u) n = -n;
     s.smooth_ = n;
     if ((m.flags & MATERIAL_PERSON) != 0u) s.ng = n;
+    if (layered) n = land.n;
     if (m.normal_texture != NO_TEXTURE) {
         float3 mean = texture_rgb(F, m.normal_texture, at) * 2.0f - 1.0f;
         float2 xy = mean.xy;
@@ -285,7 +299,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     // The texture has the color of hair on the whole, with the light in it that single fibers mirror. Some of the rest goes
     // on into the hair, as `hair_spread` says, and does not come back.
     if ((m.flags & MATERIAL_STRANDS) != 0u) s.diffuse = min(max(s.diffuse - float3(0.6f * HAIR_F0), s.diffuse * 0.3f) * 1.4f, float3(0.95f));
-    if (m.strand_texture != NO_TEXTURE && fp.width == 0.0f && skin < 0.5f) {
+    if (m.strand_texture != NO_TEXTURE && !ground && fp.width == 0.0f && skin < 0.5f) {
         float2 x = texture_rgb(F, m.strand_texture, at).xy * 2.0f - 1.0f;
         float clear_ = length(x);
         if (clear_ > 0.2f) {
@@ -316,6 +330,20 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     }
     s.depth = m.depth;
     s.tint = base;
+    if ((m.flags & MATERIAL_WATER) != 0u) {
+        // `depth` becomes the share of foam, `relief` the slopes that are too small for the pixel, and `coat_roughness` how
+        // much water there is below the surface.
+        Water w = water_at(F, s.p, m.cutoff, s.wide);
+        float below = dir.y > 0.0f ? -1.0f : 1.0f;
+        s.n = normalize(float3(-w.slope.x, 1.0f, -w.slope.y)) * below;
+        s.smooth_ = float3(0.0f, below, 0.0f);
+        float facing_ = -dot(s.n, dir);
+        if (facing_ < 0.02f) s.n = normalize(s.n + dir * (facing_ - 0.02f));
+        s.depth = w.foam;
+        s.relief = w.rest;
+        s.coat_roughness = w.depth;
+        s.tint = float3(1.0f);
+    }
     s.flags = m.flags | (skin > 0.5f ? MATERIAL_SKIN : 0u) | (matte ? SURFACE_MATTE : 0u);
     return s;
 }

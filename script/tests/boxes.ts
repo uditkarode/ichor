@@ -4,7 +4,7 @@ import type { Base } from "../runtime/handover.js"
 import { axes, inward, meet, outward, within } from "../runtime/flat.js"
 import type { Slab } from "../runtime/flat.js"
 
-type Asked = Pick<typeof host, "size" | "floor" | "open" | "way" | "overlaps" | "ray">
+type Asked = Pick<typeof host, "size" | "floor" | "open" | "way" | "overlaps" | "ray" | "cells">
 export interface Boxes extends Asked {
   /** How often each question was asked. */
   readonly count: Record<string, number>
@@ -70,6 +70,7 @@ export function engine(base: Base, walls: readonly Block[], things: readonly (Bl
 
   return {
     count,
+    cells: () => ({ side: 600, wide: CELL, x: base.start[0] - 300 * CELL, z: base.start[2] - 300 * CELL }),
     size(model) { tick("size"); const s = sizes[model]; return s ? { size: s, middle: [0, s[1] / 2, 0] } : null },
     floor([x, y, z]) {
       tick("floor")

@@ -1,0 +1,450 @@
+/// Puts a land into a scene: its ground, its water, what stands along its lines, and where its plants are.
+namespace ichor.scene
+
+/// Cells along each side of the pieces that the ground is made of.
+priv const TILE: u64 = 64
+/// The mean light that each of `LAYERS` gives back, as `tools/nature.py` makes them.
+priv const MEANS: [math.Vec3; 8] = [
+    math.Vec3 { x: 0.082, y: 0.098, z: 0.034 }, math.Vec3 { x: 0.125, y: 0.088, z: 0.056 }, math.Vec3 { x: 0.215, y: 0.195, z: 0.168 }, math.Vec3 { x: 0.430, y: 0.345, z: 0.235 }
+    math.Vec3 { x: 0.800, y: 0.830, z: 0.880 }, math.Vec3 { x: 0.260, y: 0.230, z: 0.190 }, math.Vec3 { x: 0.105, y: 0.078, z: 0.043 }, math.Vec3 { x: 0.240, y: 0.215, z: 0.180 }
+]
+/// The most plants that one rule puts somewhere.
+priv const MOST_PLANTS: u64 = 60000
+/// Meters behind the end of the ground up to which trees grow that have no place of their own.
+priv const WOODS_BEYOND: f32 = 220.0
+
+/// The materials of the ground, one for each layer, so that steps on each sound as they should. The last one is for rocks.
+priv fn Scene.land_materials(mut s: Scene) -> Vec<u32> needs { std.sys.Fs } {
+    let first = NO_TEXTURE
+    if LAYERS.all(|n| std.sys.Fs.exists("${NATURE}/${n}_relief.dds") ?? false) {
+        first = s.textures.len().to_u32()
+        for n in LAYERS {
+            s.textures.push(TextureFile { path: "${NATURE}/$n.dds", srgb: true })
+            s.textures.push(TextureFile { path: "${NATURE}/${n}_relief.dds", srgb: false })
+        }
+    }
+    let out: Vec<u32> = []
+    for k in 0..LAYERS.len() + 1 {
+        let of = if k == LAYERS.len() { ROCK } else { k }
+        let m = Material { roughness: 0.9, specular: math.Vec3.new(0.0, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH | MATERIAL_LAND, strand_texture: first, depth: if k == LAYERS.len() { 1.0 } else { 0.0 } }
+        if first == NO_TEXTURE { m.base = MEANS[of] } else { m.base_texture = first + of.to_u32() * 2 }
+        out.push(s.add_material(if k == LAYERS.len() { "stone of rocks" } else { "land ${LAYERS[k]}" }, m))
+    }
+    out
+}
+
+/// Adds the ground as pieces, each as one mesh for each layer that covers some of it.
+priv fn Scene.add_ground(mut s: Scene, l: Land, materials: [u32], object: u32) {
+    let n = l.lines.len()
+    let normal: fn(Land, u64, u64) -> math.Vec3 = { l, i, k =>
+        let n = l.lines.len()
+        let (a, b) = (std.num.max(i, 1) - 1, std.num.min(i + 1, n - 1))
+        let (c, d) = (std.num.max(k, 1) - 1, std.num.min(k + 1, n - 1))
+        math.Vec3.new((l.ys[k * n + a] - l.ys[k * n + b]) / (l.lines[b] - l.lines[a]), 1.0, (l.ys[c * n + i] - l.ys[d * n + i]) / (l.lines[d] - l.lines[c])).normalize_or_zero()
+    }
+    let k0: u64 = 0
+    while k0 < n - 1 {
+        let k1 = std.num.min(k0 + TILE, n - 1)
+        let i0: u64 = 0
+        while i0 < n - 1 {
+            let i1 = std.num.min(i0 + TILE, n - 1)
+            let first_vertex = s.vertex_count().to_u32()
+            let wide = i1 - i0 + 1
+            let (low, high) = (math.Vec3.splat(1.0e30), math.Vec3.splat(-1.0e30))
+            for k in k0..k1 + 1 { for i in i0..i1 + 1 {
+                let p = math.Vec3.new(l.lines[i], l.ys[k * n + i], l.lines[k])
+                low = low.min(p)
+                high = high.max(p)
+                s.add_vertex(p, normal(l, i, k), math.Vec3.X, 1.0, p.x, p.z)
+            } }
+            let lists: [Vec<u32>; 8] = [[], [], [], [], [], [], [], []]
+            for k in k0..k1 { for i in i0..i1 {
+                let (x, z) = ((l.lines[i] + l.lines[i + 1]) * 0.5, (l.lines[k] + l.lines[k + 1]) * 0.5)
+                let layer = l.layer
+                if x.abs() < l.half && z.abs() < l.half { layer = most_of(l.layers(x, z, l.at(x, z), normal(l, i, k).y)) }
+                let a = ((k - k0) * wide + i - i0).to_u32()
+                let (b, c, d) = (a + 1, a + wide.to_u32(), a + wide.to_u32() + 1)
+                for v in if (i + k) % 2 == 0 { [a, d, b, a, c, d] } else { [a, c, b, b, c, d] } { lists[layer].push(v) }
+            } }
+            for layer in 0..8u64 {
+                if lists[layer].len() == 0 { continue }
+                let first_index = s.indices.len().to_u32()
+                for v in lists[layer] { s.indices.push(v) }
+                s.meshes.push(Mesh { first_vertex, vertices: (wide * (k1 - k0 + 1)).to_u32(), first_index, triangles: (lists[layer].len() / 3).to_u32(), material: materials[layer], bounds: math.Aabb.new(low, high) })
+                s.instances.push(Instance { mesh: (s.meshes.len() - 1).to_u32(), object, to_world: math.Transform.IDENTITY })
+            }
+            i0 = i1
+        }
+        k0 = k1
+    }
+}
+
+/// A flat piece of water with its corners on a grid.
+priv fn sheet(mut f: Faces, xs: [f32], zs: [f32], y: f32, turn: math.Quat, at: math.Vec3) {
+    for k in 0..zs.len() - 1 { for i in 0..xs.len() - 1 {
+        let piece: Vec<Point> = [Point { p: at.add(turn.mul_vec3(math.Vec3.new(x, y, z))), n: math.Vec3.Y, t: math.Vec3.X } for (x, z) in [(xs[i], zs[k]), (xs[i], zs[k + 1]), (xs[i + 1], zs[k + 1]), (xs[i + 1], zs[k])]]
+        f.add(piece)
+    } }
+}
+priv const FAR_LINES: [f32; 10] = [-5200.0, -1600.0, -500.0, -160.0, -50.0, 50.0, 160.0, 500.0, 1600.0, 5200.0]
+
+priv fn Scene.water_material(mut s: Scene, flows: f32) -> Coating {
+    let name = "water $flows"
+    for i in 0..s.material_names.len() { if s.material_names[i] == name { return Coating { material: i.to_u32(), wide: 1.0 } } }
+    Coating { material: s.add_material(name, Material { base: math.Vec3.ONE, roughness: 0.0, index: 1.333, cutoff: flows, flags: MATERIAL_METAL_ROUGH | MATERIAL_GLASS | MATERIAL_WATER | MATERIAL_TWO_SIDED }), wide: 1.0 }
+}
+
+/// Adds the surfaces of all water.
+priv fn Scene.add_waters(mut s: Scene, l: Land) {
+    let object = s.add_object("water", false)
+    let done: fn(mut Scene, u32, Faces) -> () = { s, object, f =>
+        if f.corners.len() == 0 { return }
+        let mesh = s.add_faces(f)
+        s.instances.push(Instance { mesh, object, to_world: math.Transform.IDENTITY })
+    }
+    if l.def.beyond == "sea" {
+        let f = Faces { coating: s.water_material(1.0) }
+        sheet(mut f, FAR_LINES, FAR_LINES, SEA_LEVEL, math.Quat.IDENTITY, math.Vec3.ZERO)
+        done(mut s, object, f)
+    }
+    for n in 0..l.forms.len() {
+        let x = l.forms[n]
+        let y = if x.ys.len() > 0 { x.ys[0] } else { 0.0 }
+        match x.is {
+            .Sea => {
+                let f = Faces { coating: s.water_material(1.0) }
+                let turn = math.Quat.from_rotation_y(-std.f32.atan2(x.way.x, -x.way.y))
+                // Up to the shore and what of it is cut by coves.
+                let zs: Vec<f32> = [-5200.0, -1600.0, -500.0, -160.0, -50.0, x.half * 0.5 + 6.0]
+                sheet(mut f, FAR_LINES, zs, y, turn, math.Vec3.new(x.points[0].x, 0.0, x.points[0].y))
+                done(mut s, object, f)
+            }
+            .Lake => {
+                let f = Faces { coating: s.water_material(0.35) }
+                let wide = std.f32.max(x.half / 24.0, 1.0)
+                let reach = x.half * 1.3 + wide
+                let (low, high) = (x.points[0], x.points[0])
+                for p in x.points {
+                    low = math.Vec2.new(std.f32.min(low.x, p.x), std.f32.min(low.y, p.y))
+                    high = math.Vec2.new(std.f32.max(high.x, p.x), std.f32.max(high.y, p.y))
+                }
+                let z = low.y - reach
+                while z < high.y + reach {
+                    let u = low.x - reach
+                    while u < high.x + reach {
+                        let wet = false
+                        for (a, b) in [(0.0f32, 0.0f32), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0), (0.5, 0.5)] {
+                            let g = l.at(u + a * wide, z + b * wide)
+                            wet = wet || (g.water == y && g.shore < 0.6)
+                        }
+                        if wet { sheet(mut f, [u, u + wide], [z, z + wide], y, math.Quat.IDENTITY, math.Vec3.ZERO) }
+                        u += wide
+                    }
+                    z += wide
+                }
+                done(mut s, object, f)
+            }
+            .River => {
+                let f = Faces { coating: s.water_material(0.6) }
+                let rows: Vec<Point> = []
+                let reach = x.half * 1.35 + 0.8
+                let last = x.points.len() - 1
+                for i in 0..x.points.len() {
+                    let d = x.points[std.num.min(i + 1, last)].sub(x.points[if i > 0 { i - 1 } else { 0 }])
+                    let side = math.Vec2.new(-d.y, d.x).scale(1.0 / std.f32.max(d.length(), 1.0e-4))
+                    let p = x.points[i]
+                    let g = l.at(p.x, p.y)
+                    // Other water goes on from here.
+                    if g.water != x.ys[i] && g.shore < -1.0 && (g.water - x.ys[i]).abs() < 0.3 && rows.len() > 0 { break }
+                    for k in 0..5u64 {
+                        let q = p.add(side.scale(reach * (k.to_f32() * 0.5 - 1.0)))
+                        rows.push(Point { p: math.Vec3.new(q.x, x.ys[i], q.y), n: math.Vec3.Y, t: math.Vec3.X })
+                    }
+                }
+                let first = f.points.len()
+                for p in rows { f.points.push(p) }
+                for r in 1..rows.len() / 5 { for k in 1..5u64 {
+                    let (a, b) = ((first + (r - 1) * 5 + k - 1).to_u32(), (first + r * 5 + k - 1).to_u32())
+                    for c in [a, a + 1, b + 1, a, b + 1, b] { f.corners.push(c) }
+                } }
+                done(mut s, object, f)
+            }
+            _ => {}
+        }
+    }
+}
+
+/// A plank from one point to another, `wide` across and `high` from its lower to its upper side.
+priv fn plank(mut f: Faces, a: math.Vec3, b: math.Vec3, wide: f32, high: f32) {
+    let d = b.sub(a).normalize_or_zero()
+    let side = (if d.y.abs() > 0.95 { math.Vec3.X } else { math.Vec3.Y.cross(d) }).normalize_or_zero()
+    let up = d.cross(side)
+    let at: fn(math.Vec3, math.Vec3, math.Vec3, f32, f32) -> math.Vec3 = { p, s, u, x, y => p.add(s.scale(x)).add(u.scale(y)) }
+    let ring: [(f32, f32); 4] = [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)]
+    for k in 0..4u64 {
+        let (p, q) = (ring[k], ring[(k + 1) % 4])
+        let n = side.scale((p.0 + q.0) * 0.5).add(up.scale((p.1 + q.1) * 0.5)).normalize_or_zero()
+        f.add([f.flat(at(e, side, up, x * wide, y * high), n, n, d) for (e, x, y) in [(a, p.0, p.1), (b, p.0, p.1), (b, q.0, q.1), (a, q.0, q.1)]])
+    }
+    for (e, n) in [(a, d.scale(-1.0)), (b, d)] { f.add([f.flat(at(e, side, up, x * wide, y * high), n, n, up) for (x, y) in ring]) }
+}
+
+/// Points along a shape, `every` meters apart, on the ground.
+priv fn Land.along(l: Land, f: Form, every: f32) -> Vec<math.Vec3> {
+    let long: f32 = 0.0
+    for i in 1..f.points.len() { long += f.points[i].distance(f.points[i - 1]) }
+    let n = std.num.max(std.f32.round(long / every).to_u64(), 1)
+    let out: Vec<math.Vec3> = []
+    let (i, gone) = (1u64, 0.0f32)
+    for k in 0..n + 1 {
+        let want = long * k.to_f32() / n.to_f32()
+        while i + 1 < f.points.len() && gone + f.points[i].distance(f.points[i - 1]) < want {
+            gone += f.points[i].distance(f.points[i - 1])
+            i += 1
+        }
+        let p = f.points[i - 1].lerp(f.points[i], std.f32.clamp((want - gone) / std.f32.max(f.points[i].distance(f.points[i - 1]), 1.0e-4), 0.0, 1.0))
+        out.push(math.Vec3.new(p.x, l.height(p.x, p.y), p.y))
+    }
+    out
+}
+
+/// Adds fences, walls and steps.
+priv fn Scene.add_lines(mut s: Scene, l: Land, rock: u32) needs { std.sys.Fs } {
+    let steps: Vec<(Block, str)> = []
+    let lists: Vec<Faces> = []
+    for x in l.forms {
+        if x.points.len() < 2 { continue }
+        let of = ""
+        for d in l.def.shapes { if d.name == x.name { of = d.of.clone() } }
+        match x.is {
+            .Fence => {
+                let k = faces_with(mut lists, s.add_finish(Finish.read(if of == "" { "pine" } else { of }), false))
+                let at = l.along(x, 2.2)
+                for i in 0..at.len() {
+                    let tilt = math.Vec3.new((dice(i.to_i32(), 3, x.seed) - 0.5) * 0.05, x.high + 0.06, (dice(i.to_i32(), 4, x.seed) - 0.5) * 0.05)
+                    plank(mut lists[k], at[i].sub(math.Vec3.new(0.0, 0.4, 0.0)), at[i].add(tilt), 0.10, 0.10)
+                    if i == 0 { continue }
+                    for level in [0.42f32, 0.88] {
+                        let lift: fn(math.Vec3, math.Vec3, f32) -> math.Vec3 = { p, q, y => p.add(math.Vec3.new(0.0, y, 0.0)).add(p.sub(q).normalize_or_zero().scale(0.07)) }
+                        plank(mut lists[k], lift(at[i - 1], at[i], x.high * level), lift(at[i], at[i - 1], x.high * level + (dice(i.to_i32(), 5, x.seed) - 0.5) * 0.04), 0.035, 0.11)
+                    }
+                }
+            }
+            .Wall => {
+                let k = faces_with(mut lists, if of == "" || of == "stone" { Coating { material: rock, wide: 1.0 } } else { s.add_finish(Finish.read(of), false) })
+                let at = l.along(x, 0.22)
+                let rows: Vec<Point> = []
+                // Up on one side, over the top and down on the other.
+                let line: [(f32, f32); 10] = [(-0.54, -0.3), (-0.52, 0.2), (-0.50, 0.45), (-0.47, 0.7), (-0.42, 0.98), (0.42, 0.98), (0.47, 0.7), (0.50, 0.45), (0.52, 0.2), (0.54, -0.3)]
+                for i in 0..at.len() {
+                    let d = at[std.num.min(i + 1, at.len() - 1)].sub(at[if i > 0 { i - 1 } else { 0 }])
+                    let side = math.Vec3.new(-d.z, 0.0, d.x).normalize_or_zero()
+                    for j in 0..line.len() {
+                        let out_ = side.scale(line[j].0).add(math.Vec3.new(0.0, if j == 4 || j == 5 { 0.7 } else { 0.1 }, 0.0)).normalize_or_zero()
+                        let rough = if of == "" || of == "stone" { 0.05 * noise(i.to_f32() * 0.55 + 30.0 * j.to_f32(), j.to_f32() * 3.1, x.seed) + 0.03 * (dice(i.to_i32(), j.to_i32(), x.seed) - 0.5) } else { 0.0 }
+                        rows.push(Point { p: at[i].add(side.scale(line[j].0 * x.half * 2.0)).add(math.Vec3.new(0.0, line[j].1 * x.high, 0.0)).add(out_.scale(rough)), n: out_, t: d.normalize_or_zero(), u: i.to_f32() * 0.22 / lists[k].coating.wide, v: j.to_f32() * 0.2 })
+                    }
+                }
+                let first = lists[k].points.len()
+                for p in rows { lists[k].points.push(p) }
+                for r in 1..at.len() { for j in 1..line.len() {
+                    let (a, b) = ((first + (r - 1) * line.len() + j - 1).to_u32(), (first + r * line.len() + j - 1).to_u32())
+                    for c in [a, b + 1, a + 1, a, b, b + 1] { lists[k].corners.push(c) }
+                } }
+            }
+            .Steps => {
+                let (a, b) = (x.points[0], x.points[x.points.len() - 1])
+                let (ya, yb) = (x.ys[0], x.ys[x.ys.len() - 1])
+                let n = std.num.max(std.f32.ceil((yb - ya).abs() / 0.17).to_u64(), 1)
+                let d = b.sub(a)
+                let deep = d.length() / n.to_f32()
+                for i in 0..n {
+                    let t = (i.to_f32() + 0.5) / n.to_f32()
+                    let top = mix(ya, yb, if yb > ya { (i.to_f32() + 1.0) / n.to_f32() } else { i.to_f32() / n.to_f32() })
+                    let p = a.lerp(b, t)
+                    steps.push((Block { at: math.Vec3.new(p.x, top - 0.25, p.y), half: math.Vec3.new(x.half, 0.25, deep * 0.5 + 0.02), heading: std.f32.atan2(d.x, -d.y) }, if of == "" { "concrete".clone() } else { of.clone() }))
+                }
+            }
+            _ => {}
+        }
+    }
+    let object = s.add_object("along the land", false)
+    for f in lists {
+        if f.corners.len() == 0 { continue }
+        let mesh = s.add_faces(f)
+        s.instances.push(Instance { mesh, object, to_world: math.Transform.IDENTITY })
+    }
+    if steps.len() > 0 { s.add_blocks(steps) }
+}
+
+/// Whether something of a rule can grow at a point, where `up` says how much the ground faces up.
+pub fn Land.grows(l: Land, r: PlantRule, x: f32, z: f32, g: GroundAt, up: f32) -> bool {
+    let trunk = trunk_of(r.kind) is .Some(_)
+    let rock = is_rock(r.kind)
+    if r.kind == "reeds" { if g.shore > 0.9 || g.shore < -2.2 || g.water - g.y > 0.55 { return false } } else {
+        if g.shore < 0.25 || (g.shore < 30.0 && g.y < g.water + (if trunk { 0.35 } else { 0.10 })) { return false }
+        if !rock && g.flows >= 0.99 && g.shore < 6.0 { return false }
+    }
+    if up < (if rock { 0.35 } else if trunk { 0.80 } else { 0.74 }) { return false }
+    // Nothing grows on ways, on bare rock and in sand.
+    if g.cover > 0.35 && (g.layer != GRASS && g.layer != 6 && g.layer != SNOW) && !(rock && g.layer == ROCK) { return false }
+    if !trunk && !rock && r.kind != "reeds" && g.shore < 4.0 && g.y < g.water + 0.22 { return false }
+    if l.def.snow is .Some(high) { if !trunk && !rock && g.y > high.to_f32() - 1.0 { return false } }
+    if r.from_to.len() == 4 {
+        let (a, b, c, d) = (r.from_to[0].to_f32(), r.from_to[1].to_f32(), r.from_to[2].to_f32(), r.from_to[3].to_f32())
+        if x < std.f32.min(a, c) || x > std.f32.max(a, c) || z < std.f32.min(b, d) || z > std.f32.max(b, d) { return false }
+    }
+    if r.on.len() > 0 && !r.on.any(|n| match l.form(n) { .Some(i) => l.forms[i].away(l, x, z) < (if r.kind == "reeds" { 3.0 } else { 0.0 }), .None => false }) { return false }
+    for a in r.away { if l.form(a.of) is .Some(i) { if l.forms[i].away(l, x, z) < a.meters.to_f32() { return false } } }
+    if trunk || rock { for f in l.forms { if (f.is == .Level || f.is == .Steps || f.is == .Fence || f.is == .Wall) && f.away(l, x, z) < (if trunk { 1.4 } else { 0.5 }) { return false } } }
+    for k in 0..l.def.clear.len() / 5 {
+        let c = l.def.clear
+        let (u, v, turn, more) = (x - c[k * 5].to_f32(), z - c[k * 5 + 1].to_f32(), c[k * 5 + 4].to_f32(), if trunk { 1.4f32 } else if rock { 0.6f32 } else { 0.0f32 })
+        if u.abs() + v.abs() > 60.0 { continue }
+        let (p, q) = (std.f32.cos(turn), std.f32.sin(turn))
+        if (u * p + v * q).abs() < c[k * 5 + 2].to_f32() + more && (v * p - u * q).abs() < c[k * 5 + 3].to_f32() + more { return false }
+    }
+    true
+}
+
+/// The plant in one square of the pattern of a rule, whose squares are `every` meters wide: its eight numbers and its form, or
+/// nothing where none grows.
+pub fn Land.plant_in(l: Land, rule: u64, every: f32, i: i32, k: i32, forms: u64) -> Option<([f32; 8], u64)> {
+    let r = l.def.plants[rule]
+    let seed = l.seed + rule.to_u32() * 1009 + 5
+    let x = (i.to_f32() + dice(i, k, seed)) * every
+    let z = (k.to_f32() + dice(i, k, seed + 1)) * every
+    let groups = r.groups.to_f32()
+    if groups > 0.0 {
+        let wide = std.f32.max(r.every.to_f32() * 5.0, 5.0)
+        if 0.5 + 0.9 * rolling(x / wide, z / wide, seed + 2, 3) < groups * 0.75 + 0.1 * dice(i, k, seed + 3) { return .None }
+    }
+    let up = l.normal(x, z).y
+    let g = l.at(x, z)
+    if !l.grows(r, x, z, g, up) { return .None }
+    let size = mix(r.least.to_f32(), r.most.to_f32(), dice(i, k, seed + 4))
+    let a = dice(i, k, seed + 5) * std.f32.TAU
+    let y = l.height(x, z)
+    // Stones lie as they fell, and what grows stands upright.
+    let turn = math.Quat.from_rotation_y(a)
+    if is_rock(r.kind) {
+        y -= 0.10 * size
+        turn = turn.mul(math.Quat.from_rotation_x((dice(i, k, seed + 6) - 0.5) * 0.6))
+    } else if trunk_of(r.kind) is .None && r.kind != "reeds" { turn = math.Quat.from_rotation_arc(math.Vec3.Y, l.normal(x, z)).mul(turn) }
+    .Some(([x, y, z, turn.x, turn.y, turn.z, turn.w, size], (dice(i, k, seed + 7) * forms.to_f32()).to_u64() % std.num.max(forms, 1)))
+}
+
+/// Lets everything grow that stands in a place of its own, and makes trunks and rocks solid.
+priv fn Scene.plant(mut s: Scene, mut l: Land, rock: u32) needs { std.sys.Fs } {
+    let post: Option<u32> = .None
+    let object: Option<u32> = .None
+    for n in 0..l.def.plants.len() {
+        let r = l.def.plants[n]
+        let grown = s.growths_of(r, n, Coating { material: rock, wide: 1.0 })
+        for g in mut grown {
+            if g.every > 0.0 {
+                l.growths.push(g.clone())
+                continue
+            }
+            let every = std.f32.max(r.every.to_f32(), 0.2)
+            let trunk = trunk_of(r.kind)
+            let reach = if trunk is .Some(_) && r.on.len() == 0 && r.from_to.len() == 0 && l.def.beyond != "sea" { l.half + WOODS_BEYOND } else { l.half }
+            let last = std.f32.ceil(reach / every).to_i32()
+            let count: u64 = 0
+            for k in -last..last { for i in -last..last {
+                if count >= MOST_PLANTS { break }
+                let (x, z) = ((i.to_f32() + 0.5) * every, (k.to_f32() + 0.5) * every)
+                let .Some((p, form)) = l.plant_in(n, every, i, k, g.forms.len()) else { continue }
+                count += 1
+                for v in p { g.forms[form].places.push(v) }
+                if x.abs() > l.half + 4.0 || z.abs() > l.half + 4.0 { continue }
+                let owner = object ?? s.add_object("trunks and rocks", false)
+                object = .Some(owner)
+                if trunk is .Some((radius, high)) {
+                    let mesh = post ?? s.add_post(rock)
+                    post = .Some(mesh)
+                    s.unseen.push(Instance { mesh, object: owner, to_world: math.Transform.from_translation(math.Vec3.new(p[0], p[1] - 0.5, p[2])).mul(math.Transform.from_scale(math.Vec3.new(radius * p[7], high * p[7] + 0.5, radius * p[7]))) })
+                } else if is_rock(r.kind) && p[7] > 0.5 && r.kind != "stones" {
+                    let name = g.forms[form].models[g.forms[form].models.len() - 1].clone()
+                    for m in s.copied { if m.name == name { s.unseen.push(Instance { mesh: m.pieces[0].0, object: owner, to_world: math.Transform.from_scale_rotation_translation(math.Vec3.splat(p[7]), math.Quat.from_xyzw(p[3], p[4], p[5], p[6]), math.Vec3.new(p[0], p[1], p[2])) }) } }
+                }
+            } }
+            l.growths.push(g.clone())
+        }
+    }
+}
+
+/// A post with a radius of one meter and a height of one meter.
+priv fn Scene.add_post(mut s: Scene, material: u32) -> u32 {
+    let f = Faces { coating: Coating { material, wide: 1.0 } }
+    f.add_cylinder(1.0, 1.0, math.Transform.IDENTITY)
+    s.add_faces(f)
+}
+
+/// Adds a land with all that is on it.
+pub fn Scene.add_land(mut s: Scene, move l: Land) needs { std.sys.Fs } {
+    let materials = s.land_materials()
+    let object = s.add_object("land", false)
+    s.add_ground(l, materials, object)
+    s.add_waters(l)
+    s.add_lines(l, materials[8])
+    s.plant(mut l, materials[8])
+    // Nobody gets past the end of the land.
+    let end = s.add_box(math.Vec3.new(l.half + 1.0, 200.0, 0.5), materials[0])
+    for k in 0..4 {
+        let turn = math.Quat.from_rotation_y(k.to_f32() * std.f32.PI * 0.5)
+        s.unseen.push(Instance { mesh: end, object, to_world: math.Transform.from_rotation_translation(turn, turn.mul_vec3(math.Vec3.new(0.0, 0.0, l.half + 0.5))) })
+    }
+    s.land = .Some(l)
+}
+
+/// The maps that the shaders read the ground from: how much of the first and of the last four layers covers each texel, from 0 to
+/// 255, and the height of the water, how far its shore is and how strong its waves are, as floats.
+pub struct LandMaps { pub first: Vec<u32>, pub last: Vec<u32>, pub water: Vec<f32> }
+
+pub fn Land.maps(l: Land, side: u64) -> LandMaps {
+    let out = LandMaps { first: Vec.with_capacity(side * side), last: Vec.with_capacity(side * side), water: Vec.with_capacity(side * side * 4) }
+    let step = l.half * 2.0 / side.to_f32()
+    for k in 0..side { for i in 0..side {
+        let (x, z) = ((i.to_f32() + 0.5) * step - l.half, (k.to_f32() + 0.5) * step - l.half)
+        let g = l.at(x, z)
+        let w = l.layers(x, z, g, l.normal(x, z).y)
+        let word: fn([f32; 8], u64) -> u32 = { w, from_ =>
+            let out: u32 = 0
+            for j in 0..4u64 { out |= std.f32.round(std.f32.clamp(w[from_ + j], 0.0, 1.0) * 255.0).to_u32() << (j * 8).to_u32() }
+            out
+        }
+        out.first.push(word(w, 0))
+        out.last.push(word(w, 4))
+        for v in [if g.shore < SHORE * 1.5 { g.water } else { NO_WATER * 0.01 }, std.f32.clamp(g.shore, -60.0, 60.0), g.flows, g.y] { out.water.push(v) }
+    } }
+    out
+}
+
+test "a land has ground, water and trees, and each tree has a trunk" { provide { std.sys.MemFs } {
+    let s = Scene.new()
+    s.add_land(Land.new(LandDef { size: 80.0, ground: "grass", rough: 1.0, seed: 2.0, beyond: "hills", clear: [0.0, 0.0, 5.0, 5.0, 0.0], shapes: [
+        LandShape { name: "pond", is: "lake", line: [20.0, 0.0], wide: 20.0, high: 2.0, soft: 8.0 }, LandShape { name: "trail", is: "level", line: [-30.0, -30.0, -10.0, 30.0], wide: 1.6, high: 0.0, soft: 1.5, of: "soil" }
+        LandShape { name: "fence", is: "fence", line: [-20.0, 0.0, -20.0, 20.0], wide: 0.1, high: 1.1, soft: 0.0 }, LandShape { name: "wall", is: "wall", line: [-25.0, 0.0, -25.0, 20.0], wide: 0.5, high: 1.0, soft: 0.0 }
+    ], plants: [PlantRule { kind: "birch", every: 6.0, least: 0.8, most: 1.2, on: [], from_to: [-40.0, -40.0, 40.0, 40.0] }, PlantRule { kind: "grass", every: 0.3, least: 1.0, most: 1.0 }] }))
+    let .Some(l) = s.land else { return }
+    let trees: u64 = 0
+    for g in l.growths { if g.kind == "birch" { for f in g.forms { for i in 0..f.places.len() / 8 {
+        trees += 1
+        let (x, z) = (f.places[i * 8], f.places[i * 8 + 2])
+        assert l.water(x, z) is .None && x * x + z * z > 25.0
+        assert (f.places[i * 8 + 1] - l.height(x, z)).abs() < 0.001
+    } } } }
+    assert trees > 60 && s.unseen.len() == trees + 4
+    // There is grass beside the trail and none on it.
+    let (on, beside) = (0u64, 0u64)
+    for i in -120i32..120 { for k in -120i32..120 {
+        let .Some((p, _)) = l.plant_in(1, 0.3, i, k, 3) else { continue }
+        let .Some(n) = l.form("trail") else { continue }
+        let d = l.forms[n].away(l, p[0], p[2])
+        if d < -0.4 { on += 1 } else if d > 0.5 && d < 3.0 { beside += 1 }
+    } }
+    assert on == 0 && beside > 500
+    let water = s.instances.any(|i| s.materials[s.meshes[i.mesh.to_u64()].material.to_u64()].flags & MATERIAL_WATER != 0)
+    assert water
+} }

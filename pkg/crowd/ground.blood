@@ -4,8 +4,11 @@
 /// walkable floors are those that small steps reach from the start.
 namespace ichor.crowd
 
+/// Meters of a cell, and how many there are on each side. A land has as many as it needs. Where these would be more than the
+/// most, they are larger.
 priv const CELL: f32 = 0.2
 priv const SIDE: u64 = 600
+priv const MOST_SIDE: u64 = 1250
 priv const LAYER: f32 = 0.05
 priv const LAYERS: i32 = 256
 priv const WORDS: u64 = 4
@@ -37,12 +40,16 @@ priv const SIDEWALK: u8 = 1
 priv const ROAD: u8 = 2
 priv const ROAD_COST: f32 = 3.0
 
+/// The cells of a ground.
+@derive(Copy) pub struct Grid { pub side: u64, pub cell: f32 }
+
 pub struct Ground {
+    pub grid: Grid
     /// What a meter on the road costs beside one on the sidewalk.
     pub road: f32 = ROAD_COST
     /// The corner of the grid with the lowest x and z.
-    x: f32
-    z: f32
+    pub x: f32
+    pub z: f32
     /// The height of the floor in each cell. Cells without one have that of the nearest floor.
     height: Vec<f32>
     /// Cells to the nearest place where a body does not fit. Zero is such a place.
@@ -60,6 +67,11 @@ pub struct Ground {
 
 /// The voxels of the grid, `WORDS` words of bits for each column.
 priv struct Voxels {
+    grid: Grid
+    /// The cell that the start is in.
+    start: (i32, i32)
+    /// Where the lowest layer of each column is, for a land, whose columns follow the ground. It is `y` for all without one.
+    low: Vec<f32> = []
     x: f32
     y: f32
     z: f32
@@ -72,9 +84,9 @@ priv struct Voxels {
 priv const ACROSS: [(i32, i32); 2] = [(2, 0), (0, 2)]
 priv const AROUND: [(i32, i32); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (-1, 1), (1, -1), (-1, -1)]
 
-priv fn cell_along(at: f32, corner: f32) -> i32 { std.f32.floor((at - corner) / CELL).to_i32() }
-priv fn inside(x: i32, z: i32) -> bool { x >= 0 && z >= 0 && x < SIDE.to_i32() && z < SIDE.to_i32() }
-priv fn index(x: i32, z: i32) -> u64 { z.to_u64() * SIDE + x.to_u64() }
+priv fn cell_along(grid: Grid, at: f32, corner: f32) -> i32 { std.f32.floor((at - corner) / grid.cell).to_i32() }
+priv fn inside(grid: Grid, x: i32, z: i32) -> bool { x >= 0 && z >= 0 && x < grid.side.to_i32() && z < grid.side.to_i32() }
+priv fn index(grid: Grid, x: i32, z: i32) -> u64 { z.to_u64() * grid.side + x.to_u64() }
 
 /// Bits `from_` to `to` of one word, where the word begins at bit `first`.
 @inline priv fn bits(from_: i32, to: i32, first: i32) -> u64 {
@@ -97,8 +109,8 @@ priv fn is_clear(words: [u64], column: u64, from_: i32, to: i32) -> bool {
 }
 
 /// The range of heights of the part of a triangle that is within a cell, or nothing where none is.
-priv fn within_cell(corners: [math.Vec3; 3], x: f32, z: f32) -> Option<(f32, f32)> {
-    let half = CELL * 0.5
+priv fn within_cell(grid: Grid, corners: [math.Vec3; 3], x: f32, z: f32) -> Option<(f32, f32)> {
+    let half = grid.cell * 0.5
     // A side of the cell adds one corner at most.
     let piece: [math.Vec3; 8] = [math.Vec3.ZERO; 8]
     let count: u64 = 3
@@ -133,8 +145,8 @@ priv fn within_cell(corners: [math.Vec3; 3], x: f32, z: f32) -> Option<(f32, f32
 
 /// The range of heights that a triangle has over a cell, or nothing where it misses the cell. `n` is its normal, not
 /// normalized.
-priv fn heights_over(a: math.Vec3, b: math.Vec3, c: math.Vec3, n: math.Vec3, x: f32, z: f32) -> Option<(f32, f32)> {
-    let half = CELL * 0.5
+priv fn heights_over(grid: Grid, a: math.Vec3, b: math.Vec3, c: math.Vec3, n: math.Vec3, x: f32, z: f32) -> Option<(f32, f32)> {
+    let half = grid.cell * 0.5
     let ps: [math.Vec3; 3] = [a, b, c]
     for i in 0..3 {
         let p = ps[i]
@@ -150,25 +162,28 @@ priv fn heights_over(a: math.Vec3, b: math.Vec3, c: math.Vec3, n: math.Vec3, x: 
     }
     let low = std.f32.min(a.y, std.f32.min(b.y, c.y))
     let high = std.f32.max(a.y, std.f32.max(b.y, c.y))
-    if n.y.abs() < STEEP * n.length() { return if high - low > LAYER { within_cell(ps, x, z) } else { .Some((low, high)) } }
+    if n.y.abs() < STEEP * n.length() { return if high - low > LAYER { within_cell(grid, ps, x, z) } else { .Some((low, high)) } }
     let y = a.y - (n.x * (x - a.x) + n.z * (z - a.z)) / n.y
     let spread = (n.x.abs() + n.z.abs()) * half / n.y.abs()
     .Some((std.f32.clamp(y - spread, low, high), std.f32.clamp(y + spread, low, high)))
 }
 
 /// The cells that a triangle may touch, or nothing when it is outside: first and last x, first and last z.
-priv fn cells_of(a: math.Vec3, b: math.Vec3, c: math.Vec3, x: f32, z: f32) -> Option<(i32, i32, i32, i32)> {
-    let last = SIDE.to_i32() - 1
-    let x0 = cell_along(std.f32.min(a.x, std.f32.min(b.x, c.x)), x)
-    let x1 = cell_along(std.f32.max(a.x, std.f32.max(b.x, c.x)), x)
-    let z0 = cell_along(std.f32.min(a.z, std.f32.min(b.z, c.z)), z)
-    let z1 = cell_along(std.f32.max(a.z, std.f32.max(b.z, c.z)), z)
+priv fn cells_of(grid: Grid, a: math.Vec3, b: math.Vec3, c: math.Vec3, x: f32, z: f32) -> Option<(i32, i32, i32, i32)> {
+    let last = grid.side.to_i32() - 1
+    let x0 = cell_along(grid, std.f32.min(a.x, std.f32.min(b.x, c.x)), x)
+    let x1 = cell_along(grid, std.f32.max(a.x, std.f32.max(b.x, c.x)), x)
+    let z0 = cell_along(grid, std.f32.min(a.z, std.f32.min(b.z, c.z)), z)
+    let z1 = cell_along(grid, std.f32.max(a.z, std.f32.max(b.z, c.z)), z)
     if x1 < 0 || z1 < 0 || x0 > last || z0 > last { return .None }
     .Some((std.num.max(x0, 0), std.num.min(x1, last), std.num.max(z0, 0), std.num.min(z1, last)))
 }
 
+priv fn Voxels.base(v: Voxels, column: u64) -> f32 { if v.low.len() > 0 { v.low[column] } else { v.y } }
+
 priv fn add_triangle(mut v: Voxels, a: math.Vec3, b: math.Vec3, c: math.Vec3) {
-    let .Some(range) = cells_of(a, b, c, v.x, v.z) else { return }
+    let grid = v.grid
+    let .Some(range) = cells_of(grid, a, b, c, v.x, v.z) else { return }
     let (x0, x1, z0, z1) = range
     let n = b.sub(a).cross(c.sub(a))
     let area = n.length()
@@ -185,36 +200,52 @@ priv fn add_triangle(mut v: Voxels, a: math.Vec3, b: math.Vec3, c: math.Vec3) {
             let low = std.f32.min(a.y, std.f32.min(b.y, c.y))
             let high = std.f32.max(a.y, std.f32.max(b.y, c.y))
             if !single {
-                let .Some(h) = heights_over(a, b, c, n, v.x + (x.to_f32() + 0.5) * CELL, v.z + (z.to_f32() + 0.5) * CELL) else { continue }
+                let .Some(h) = heights_over(grid, a, b, c, n, v.x + (x.to_f32() + 0.5) * grid.cell, v.z + (z.to_f32() + 0.5) * grid.cell) else { continue }
                 low = h.0
                 high = h.1
             }
-            let from_ = std.f32.floor((low - v.y) / LAYER).to_i32()
-            let to = std.f32.floor((high - v.y) / LAYER).to_i32()
+            let base = v.base(index(grid, x, z))
+            let from_ = std.f32.floor((low - base) / LAYER).to_i32()
+            let to = std.f32.floor((high - base) / LAYER).to_i32()
             if to < 0 || from_ >= LAYERS { continue }
-            mark(mut v.solid, index(x, z), std.num.max(from_, 0), std.num.min(to, LAYERS - 1))
-            if flat { mark(mut v.flat, index(x, z), std.num.max(from_, 0), std.num.min(to, LAYERS - 1)) }
+            mark(mut v.solid, index(grid, x, z), std.num.max(from_, 0), std.num.min(to, LAYERS - 1))
+            if flat { mark(mut v.flat, index(grid, x, z), std.num.max(from_, 0), std.num.min(to, LAYERS - 1)) }
         }
     }
 }
 
+/// The layer that the ground of a land is in.
+priv const GROUND_LAYER: i32 = 128
+/// Meters of water that people walk through.
+priv const WADES: f32 = 0.45
+
 /// Puts everything in the scene into voxels but paint on other surfaces.
 priv fn voxels(s: ichor.scene.Scene, start: math.Vec3) -> Voxels {
-    let reach = SIDE.to_f32() * CELL * 0.5
-    let v = Voxels {
-        x: start.x - reach
-        y: start.y - LAYERS.to_f32() * LAYER * 0.5
-        z: start.z - reach
-        solid: std.Vec.filled(SIDE * SIDE * WORDS, 0u64)
-        flat: std.Vec.filled(SIDE * SIDE * WORDS, 0u64)
+    let grid = Grid { side: SIDE, cell: CELL }
+    if s.land is .Some(l) {
+        grid.side = std.num.clamp(std.f32.ceil(l.half * 2.0 / CELL).to_u64() + 2, SIDE / 2, MOST_SIDE)
+        grid.cell = std.f32.max(CELL, l.half * 2.0 / (grid.side - 2).to_f32())
     }
+    let reach = grid.side.to_f32() * grid.cell * 0.5
+    let (x, z) = if s.land is .Some(_) { (-reach, -reach) } else { (start.x - reach, start.z - reach) }
+    let v = Voxels {
+        grid
+        start: (cell_along(grid, start.x, x), cell_along(grid, start.z, z))
+        x
+        y: start.y - LAYERS.to_f32() * LAYER * 0.5
+        z
+        solid: std.Vec.filled(grid.side * grid.side * WORDS, 0u64)
+        flat: std.Vec.filled(grid.side * grid.side * WORDS, 0u64)
+    }
+    if s.land is .Some(l) { mark_land(mut v, l) }
     let points: Vec<math.Vec3> = []
-    for i in s.instances {
+    for drawn in [true, false] { for i in if drawn { s.instances } else { s.unseen } {
         let mesh = s.meshes[i.mesh.to_u64()]
-        if s.materials[mesh.material.to_u64()].flags & ichor.scene.MATERIAL_BLEND != 0 { continue }
+        let m = s.materials[mesh.material.to_u64()]
+        if m.flags & (ichor.scene.MATERIAL_BLEND | ichor.scene.MATERIAL_WATER) != 0 || (drawn && m.flags & ichor.scene.MATERIAL_LAND != 0 && m.depth == 0.0) { continue }
         let b = s.bounds(i)
         if b.max.x < v.x || b.min.x > v.x + reach * 2.0 || b.max.z < v.z || b.min.z > v.z + reach * 2.0 { continue }
-        if b.max.y < v.y || b.min.y > v.y + LAYERS.to_f32() * LAYER { continue }
+        if v.low.len() == 0 && (b.max.y < v.y || b.min.y > v.y + LAYERS.to_f32() * LAYER) { continue }
         points.clear()
         for k in 0..mesh.vertices.to_u64() {
             let at = (mesh.first_vertex.to_u64() + k) * 3
@@ -224,8 +255,27 @@ priv fn voxels(s: ichor.scene.Scene, start: math.Vec3) -> Voxels {
         for k in 0..mesh.triangles.to_u64() {
             add_triangle(mut v, points[s.indices[first + k * 3].to_u64()], points[s.indices[first + k * 3 + 1].to_u64()], points[s.indices[first + k * 3 + 2].to_u64()])
         }
-    }
+    } }
     v
+}
+
+/// Puts the ground of a land into the voxels. Each column begins so far below it that the ground is in the same layer of all, so
+/// a land can go up and down by any height. Where it is steep or below deep water, nobody can stand on it.
+priv fn mark_land(mut v: Voxels, l: ichor.scene.Land) {
+    let grid = v.grid
+    let last = grid.side.to_i32()
+    v.low = std.Vec.filled(grid.side * grid.side, 0.0f32)
+    for z in 0i32..last { for x in 0i32..last {
+        let (px, pz) = (v.x + (x.to_f32() + 0.5) * grid.cell, v.z + (z.to_f32() + 0.5) * grid.cell)
+        let at = index(grid, x, z)
+        let y = l.height(px, pz)
+        v.low[at] = y - (GROUND_LAYER.to_f32() + 0.5) * LAYER
+        if px.abs() > l.half - BODY || pz.abs() > l.half - BODY { continue }
+        mark(mut v.solid, at, GROUND_LAYER, GROUND_LAYER)
+        if l.normal(px, pz).y < FLAT { continue }
+        if l.water(px, pz) is .Some(level) { if level - y > WADES { continue } }
+        mark(mut v.flat, at, GROUND_LAYER, GROUND_LAYER)
+    } }
 }
 
 /// The highest floor of a column within one step of the layer `near`. What is lower than a step does not block it.
@@ -242,20 +292,21 @@ priv fn floor_near(v: Voxels, column: u64, near: i32) -> u16 {
 
 /// Spreads out from one floor by small steps. Returns the cells that it reached.
 priv fn spread(v: Voxels, mut floor: Vec<u16>, x: i32, z: i32, layer: u16) -> Vec<u32> {
-    floor[index(x, z)] = layer
-    let queue: Vec<u32> = [index(x, z).to_u32()]
+    let grid = v.grid
+    floor[index(grid, x, z)] = layer
+    let queue: Vec<u32> = [index(grid, x, z).to_u32()]
     let next: u64 = 0
     while next < queue.len() {
         let at = queue[next].to_u64()
         next += 1
         for k in 0..4 {
-            let nx = (at % SIDE).to_i32() + AROUND[k].0
-            let nz = (at / SIDE).to_i32() + AROUND[k].1
-            if !inside(nx, nz) || floor[index(nx, nz)] != NO_FLOOR { continue }
-            let f = floor_near(v, index(nx, nz), floor[at].to_i32())
+            let nx = (at % grid.side).to_i32() + AROUND[k].0
+            let nz = (at / grid.side).to_i32() + AROUND[k].1
+            if !inside(grid, nx, nz) || floor[index(grid, nx, nz)] != NO_FLOOR { continue }
+            let f = floor_near(v, index(grid, nx, nz), floor[at].to_i32())
             if f == NO_FLOOR { continue }
-            floor[index(nx, nz)] = f
-            queue.push(index(nx, nz).to_u32())
+            floor[index(grid, nx, nz)] = f
+            queue.push(index(grid, nx, nz).to_u32())
         }
     }
     queue
@@ -264,21 +315,22 @@ priv fn spread(v: Voxels, mut floor: Vec<u16>, x: i32, z: i32, layer: u16) -> Ve
 /// The layer of the floor in each cell that small steps reach from the start. The first floor under the start can be a
 /// roof or a table, so pieces of less than `least` cells only count when there is nothing larger close by.
 priv fn reach(v: Voxels, least: u64) -> Vec<u16> {
-    let floor: Vec<u16> = std.Vec.filled(SIDE * SIDE, NO_FLOOR)
-    let tried: Vec<u16> = std.Vec.filled(SIDE * SIDE, NO_FLOOR)
+    let grid = v.grid
+    let floor: Vec<u16> = std.Vec.filled(grid.side * grid.side, NO_FLOOR)
+    let tried: Vec<u16> = std.Vec.filled(grid.side * grid.side, NO_FLOOR)
     let best: Vec<(u32, u16)> = []
-    let middle = SIDE.to_i32() / 2
+    let (mx, mz) = v.start
     for r in 0i32..40 {
         for dz in -r..=r {
             for dx in -r..=r {
-                if std.num.max(dx.abs(), dz.abs()) != r { continue }
-                let column = index(middle + dx, middle + dz)
+                if std.num.max(dx.abs(), dz.abs()) != r || !inside(grid, mx + dx, mz + dz) { continue }
+                let column = index(grid, mx + dx, mz + dz)
                 let layer = LAYERS / 2
                 while layer >= 0 {
                     let f = floor_near(v, column, layer)
                     layer -= STEP
                     if f == NO_FLOOR || tried[column] == f { continue }
-                    let cells = spread(v, mut floor, middle + dx, middle + dz, f)
+                    let cells = spread(v, mut floor, mx + dx, mz + dz, f)
                     if cells.len() >= least { return floor }
                     if cells.len() > best.len() { best = [(i, floor[i.to_u64()]) for i in cells] }
                     for i in cells {
@@ -295,39 +347,40 @@ priv fn reach(v: Voxels, least: u64) -> Vec<u16> {
 
 /// The exact height of each floor, from the triangles that made it. The others take the height of the nearest floor.
 priv fn heights(v: Voxels, floor: [u16]) -> Vec<f32> {
+    let grid = v.grid
     let out: Vec<f32> = std.Vec.filled(floor.len(), -1.0e9f32)
     for t in 0..v.flats.len() / 3 {
         let a = v.flats[t * 3]
         let b = v.flats[t * 3 + 1]
         let c = v.flats[t * 3 + 2]
-        let .Some(range) = cells_of(a, b, c, v.x, v.z) else { continue }
+        let .Some(range) = cells_of(grid, a, b, c, v.x, v.z) else { continue }
         let (x0, x1, z0, z1) = range
         let n = b.sub(a).cross(c.sub(a))
         for z in z0..=z1 {
             for x in x0..=x1 {
-                let at = index(x, z)
+                let at = index(grid, x, z)
                 if floor[at] == NO_FLOOR { continue }
-                let .Some(h) = heights_over(a, b, c, n, v.x + (x.to_f32() + 0.5) * CELL, v.z + (z.to_f32() + 0.5) * CELL) else { continue }
+                let .Some(h) = heights_over(grid, a, b, c, n, v.x + (x.to_f32() + 0.5) * grid.cell, v.z + (z.to_f32() + 0.5) * grid.cell) else { continue }
                 let y = (h.0 + h.1) * 0.5
-                if (y - (v.y + (floor[at].to_f32() + 0.5) * LAYER)).abs() < LAYER * 1.5 { out[at] = std.f32.max(out[at], y) }
+                if (y - (v.base(at) + (floor[at].to_f32() + 0.5) * LAYER)).abs() < LAYER * 1.5 { out[at] = std.f32.max(out[at], y) }
             }
         }
     }
     let queue: Vec<u32> = Vec.with_capacity(floor.len())
     for i in 0..floor.len() {
         if floor[i] == NO_FLOOR { continue }
-        if out[i] < -1.0e8 { out[i] = v.y + (floor[i].to_f32() + 0.5) * LAYER }
+        if out[i] < -1.0e8 { out[i] = v.base(i) + (floor[i].to_f32() + 0.5) * LAYER }
         queue.push(i.to_u32())
     }
     let next: u64 = 0
     while next < queue.len() {
         let at = queue[next].to_u64()
         next += 1
-        let x = (at % SIDE).to_i32()
-        let z = (at / SIDE).to_i32()
+        let x = (at % grid.side).to_i32()
+        let z = (at / grid.side).to_i32()
         for k in 0..4 {
-            if !inside(x + AROUND[k].0, z + AROUND[k].1) { continue }
-            let j = index(x + AROUND[k].0, z + AROUND[k].1)
+            if !inside(grid, x + AROUND[k].0, z + AROUND[k].1) { continue }
+            let j = index(grid, x + AROUND[k].0, z + AROUND[k].1)
             if out[j] > -1.0e8 { continue }
             out[j] = out[at]
             queue.push(j.to_u32())
@@ -338,17 +391,18 @@ priv fn heights(v: Voxels, floor: [u16]) -> Vec<f32> {
 
 /// The cells in the middle of doorways, where a body gets through.
 priv fn in_doorways(s: ichor.scene.Scene, v: Voxels) -> Vec<bool> {
-    let out: Vec<bool> = std.Vec.filled(SIDE * SIDE, false)
+    let grid = v.grid
+    let out: Vec<bool> = std.Vec.filled(grid.side * grid.side, false)
     for d in s.doorways {
         let (side, along) = (d.half.x - BODY, d.half.z + DOORSTEP)
         let (c, n) = (std.f32.cos(d.heading), std.f32.sin(d.heading))
         let reach = side + along
-        for z in cell_along(d.at.z - reach, v.z)..=cell_along(d.at.z + reach, v.z) {
-            for x in cell_along(d.at.x - reach, v.x)..=cell_along(d.at.x + reach, v.x) {
-                if !inside(x, z) { continue }
-                let dx = v.x + (x.to_f32() + 0.5) * CELL - d.at.x
-                let dz = v.z + (z.to_f32() + 0.5) * CELL - d.at.z
-                if (dx * c + dz * n).abs() <= side && (dz * c - dx * n).abs() <= along { out[index(x, z)] = true }
+        for z in cell_along(grid, d.at.z - reach, v.z)..=cell_along(grid, d.at.z + reach, v.z) {
+            for x in cell_along(grid, d.at.x - reach, v.x)..=cell_along(grid, d.at.x + reach, v.x) {
+                if !inside(grid, x, z) { continue }
+                let dx = v.x + (x.to_f32() + 0.5) * grid.cell - d.at.x
+                let dz = v.z + (z.to_f32() + 0.5) * grid.cell - d.at.z
+                if (dx * c + dz * n).abs() <= side && (dz * c - dx * n).abs() <= along { out[index(grid, x, z)] = true }
             }
         }
     }
@@ -357,39 +411,39 @@ priv fn in_doorways(s: ichor.scene.Scene, v: Voxels) -> Vec<bool> {
 
 /// Marks the cells where a body of 0.3 meters fits and that belong together with the ones at the start. Beside something higher
 /// than a step it does not fit, so nobody goes up the side of a car whose front begins low.
-priv fn connected(floor: [u16], doorway: [bool], least: u64) -> Vec<bool> {
+priv fn connected(grid: Grid, start: (i32, i32), floor: [u16], doorway: [bool], least: u64) -> Vec<bool> {
     let fits: Vec<bool> = std.Vec.filled(floor.len(), false)
-    let last = SIDE.to_i32() - 1
+    let last = grid.side.to_i32() - 1
     // Two stairs that run across the grid can be between a cell and the one at its corner.
     let near: fn(u16, u16, u64) -> bool = { a, b, k => b != NO_FLOOR && (a.to_i32() - b.to_i32()).abs() <= STEP + (if k < 4 { 0 } else { 3 }) }
     for z in 1..last {
         for x in 1..last {
-            let ok = floor[index(x, z)] != NO_FLOOR
-            for k in 0..8 { ok = ok && near(floor[index(x, z)], floor[index(x + AROUND[k].0, z + AROUND[k].1)], k) }
-            fits[index(x, z)] = ok || doorway[index(x, z)] && floor[index(x, z)] != NO_FLOOR
+            let ok = floor[index(grid, x, z)] != NO_FLOOR
+            for k in 0..8 { ok = ok && near(floor[index(grid, x, z)], floor[index(grid, x + AROUND[k].0, z + AROUND[k].1)], k) }
+            fits[index(grid, x, z)] = ok || doorway[index(grid, x, z)] && floor[index(grid, x, z)] != NO_FLOOR
         }
     }
     // The start itself can be in a corner that leads nowhere, so small pieces do not count.
     let seen: Vec<bool> = std.Vec.filled(floor.len(), false)
     let best: Vec<u32> = []
-    let middle = SIDE.to_i32() / 2
-    for r in 0i32..middle {
+    let (mx, mz) = start
+    for r in 0i32..grid.side.to_i32() {
         for dz in -r..=r {
             let wide = if dz.abs() == r { 1 } else { std.num.max(r * 2, 1) }
             let dx = -r
             while dx <= r {
-                let x = middle + dx
-                let z = middle + dz
+                let x = mx + dx
+                let z = mz + dz
                 dx += wide
-                if !inside(x, z) || !fits[index(x, z)] || seen[index(x, z)] { continue }
-                let piece: Vec<u32> = [index(x, z).to_u32()]
-                seen[index(x, z)] = true
+                if !inside(grid, x, z) || !fits[index(grid, x, z)] || seen[index(grid, x, z)] { continue }
+                let piece: Vec<u32> = [index(grid, x, z).to_u32()]
+                seen[index(grid, x, z)] = true
                 let next: u64 = 0
                 while next < piece.len() {
                     let at = piece[next].to_u64()
                     next += 1
                     for k in 0..4 {
-                        let j = index((at % SIDE).to_i32() + AROUND[k].0, (at / SIDE).to_i32() + AROUND[k].1)
+                        let j = index(grid, (at % grid.side).to_i32() + AROUND[k].0, (at / grid.side).to_i32() + AROUND[k].1)
                         if !fits[j] || seen[j] { continue }
                         seen[j] = true
                         piece.push(j.to_u32())
@@ -406,7 +460,7 @@ priv fn connected(floor: [u16], doorway: [bool], least: u64) -> Vec<bool> {
 }
 
 /// Cells to the nearest cell that is not open.
-priv fn rooms(open: [bool]) -> Vec<u8> {
+priv fn rooms(grid: Grid, open: [bool]) -> Vec<u8> {
     let out: Vec<u8> = std.Vec.filled(open.len(), ROOM_MOST)
     let queue: Vec<u32> = Vec.with_capacity(open.len())
     for i in 0..open.len() {
@@ -421,36 +475,35 @@ priv fn rooms(open: [bool]) -> Vec<u8> {
         next += 1
         if out[at] + 1 >= ROOM_MOST { continue }
         for k in 0..8 {
-            let x = (at % SIDE).to_i32() + AROUND[k].0
-            let z = (at / SIDE).to_i32() + AROUND[k].1
-            if !inside(x, z) || out[index(x, z)] <= out[at] + 1 { continue }
-            out[index(x, z)] = out[at] + 1
-            queue.push(index(x, z).to_u32())
+            let x = (at % grid.side).to_i32() + AROUND[k].0
+            let z = (at / grid.side).to_i32() + AROUND[k].1
+            if !inside(grid, x, z) || out[index(grid, x, z)] <= out[at] + 1 { continue }
+            out[index(grid, x, z)] = out[at] + 1
+            queue.push(index(grid, x, z).to_u32())
         }
     }
     out
 }
 
 priv const BLOCK: u64 = 10
-priv const BLOCKS: u64 = 60
 
-priv fn block_of(cell: u64) -> u64 { cell / SIDE / BLOCK * BLOCKS + cell % SIDE / BLOCK }
+priv fn block_of(grid: Grid, cell: u64) -> u64 { cell / grid.side / BLOCK * (grid.side / BLOCK) + cell % grid.side / BLOCK }
 
 /// The lowest of the cells around each block of `BLOCK` by `BLOCK` cells.
-priv fn lowest_around(cells: [u32], height: [f32]) -> Vec<f32> {
-    let own: Vec<f32> = std.Vec.filled(BLOCKS * BLOCKS, 1.0e9f32)
+priv fn lowest_around(grid: Grid, cells: [u32], height: [f32]) -> Vec<f32> {
+    let own: Vec<f32> = std.Vec.filled((grid.side / BLOCK) * (grid.side / BLOCK), 1.0e9f32)
     for i in cells {
-        let b = block_of(i.to_u64())
+        let b = block_of(grid, i.to_u64())
         own[b] = std.f32.min(own[b], height[i.to_u64()])
     }
     let out: Vec<f32> = [x for x in own]
-    let last = BLOCKS.to_i32() - 1
+    let last = (grid.side / BLOCK).to_i32() - 1
     for z in 0..=last {
         for x in 0..=last {
             for dz in -2i32..3 {
                 for dx in -2i32..3 {
-                    let j = std.num.clamp(z + dz, 0, last).to_u64() * BLOCKS + std.num.clamp(x + dx, 0, last).to_u64()
-                    let at = z.to_u64() * BLOCKS + x.to_u64()
+                    let j = std.num.clamp(z + dz, 0, last).to_u64() * (grid.side / BLOCK) + std.num.clamp(x + dx, 0, last).to_u64()
+                    let at = z.to_u64() * (grid.side / BLOCK) + x.to_u64()
                     out[at] = std.f32.min(out[at], own[j])
                 }
             }
@@ -461,17 +514,17 @@ priv fn lowest_around(cells: [u32], height: [f32]) -> Vec<f32> {
 
 /// Tells sidewalks from the road. The upper side of a curb is sidewalk and the lower side is road, and each other cell is
 /// what the nearest curb says. Far from the curbs of a street, sidewalks are where walls are near.
-priv fn kinds(floor: [u16], height: [f32], room: [u8]) -> Vec<u8> {
+priv fn kinds(grid: Grid, floor: [u16], height: [f32], room: [u8]) -> Vec<u8> {
     let out: Vec<u8> = std.Vec.filled(floor.len(), 0u8)
     let up: Vec<u32> = []
     let down: Vec<u32> = []
-    let last = SIDE.to_i32() - 2
+    let last = grid.side.to_i32() - 2
     for z in 0..last {
         for x in 0..last {
-            let at = index(x, z)
+            let at = index(grid, x, z)
             if floor[at] == NO_FLOOR { continue }
             for step in ACROSS {
-                let j = index(x + step.0, z + step.1)
+                let j = index(grid, x + step.0, z + step.1)
                 if floor[j] == NO_FLOOR { continue }
                 let rise = height[j] - height[at]
                 if rise.abs() < CURB_LEAST || rise.abs() > CURB_MOST { continue }
@@ -487,10 +540,10 @@ priv fn kinds(floor: [u16], height: [f32], room: [u8]) -> Vec<u8> {
         if out[i.to_u64()] == 0 { queue.push(i) }
         out[i.to_u64()] = SIDEWALK
     }
-    let lowest = lowest_around(down, height)
+    let lowest = lowest_around(grid, down, height)
     for i in down {
         // Under a doorstep there is sidewalk, not road, and the road is lower still.
-        if height[i.to_u64()] > lowest[block_of(i.to_u64())] + CURB_LEAST { continue }
+        if height[i.to_u64()] > lowest[block_of(grid, i.to_u64())] + CURB_LEAST { continue }
         if out[i.to_u64()] == 0 {
             queue.push(i)
             out[i.to_u64()] = ROAD
@@ -503,11 +556,11 @@ priv fn kinds(floor: [u16], height: [f32], room: [u8]) -> Vec<u8> {
         let at = queue[next].to_u64()
         next += 1
         for k in 0..4 {
-            let x = (at % SIDE).to_i32() + AROUND[k].0
-            let z = (at / SIDE).to_i32() + AROUND[k].1
-            if !inside(x, z) || floor[index(x, z)] == NO_FLOOR || out[index(x, z)] != 0 { continue }
-            out[index(x, z)] = out[at]
-            queue.push(index(x, z).to_u32())
+            let x = (at % grid.side).to_i32() + AROUND[k].0
+            let z = (at / grid.side).to_i32() + AROUND[k].1
+            if !inside(grid, x, z) || floor[index(grid, x, z)] == NO_FLOOR || out[index(grid, x, z)] != 0 { continue }
+            out[index(grid, x, z)] = out[at]
+            queue.push(index(grid, x, z).to_u32())
         }
         if next == round {
             round = queue.len()
@@ -529,30 +582,32 @@ priv fn Ground.of_least(s: ichor.scene.Scene, start: math.Vec3, least: u64) -> G
     let floor = reach(v, least)
     let height = heights(v, floor)
     let doorway = in_doorways(s, v)
-    let room = rooms(connected(floor, doorway, least))
-    let kind = kinds(floor, height, room)
+    let grid = v.grid
+    let room = rooms(grid, connected(grid, v.start, floor, doorway, least))
+    let kind = if s.land is .Some(_) { std.Vec.filled(floor.len(), SIDEWALK) } else { kinds(grid, floor, height, room) }
     let spots: Vec<u32> = []
     for i in 0..room.len() {
         if room[i] < 2 || kind[i] != SIDEWALK { continue }
         let wide = false
         for k in 0..4 {
-            let x = (i % SIDE).to_i32() + AROUND[k].0 * 3
-            let z = (i / SIDE).to_i32() + AROUND[k].1 * 3
-            wide = wide || (inside(x, z) && room[index(x, z)] >= 4)
+            let x = (i % grid.side).to_i32() + AROUND[k].0 * 3
+            let z = (i / grid.side).to_i32() + AROUND[k].1 * 3
+            wide = wide || (inside(grid, x, z) && room[index(grid, x, z)] >= 4)
         }
         if wide { spots.push(i.to_u32()) }
     }
     if spots.len() < 100 { for i in 0..room.len() { if room[i] > 0 { spots.push(i.to_u32()) } } }
-    Ground { x: v.x, z: v.z, height, free_room: room.clone(), blocks: std.Vec.filled(room.len(), 0u16), doorway, tight: std.Vec.filled(room.len(), 0u16), room, kind, spots }
+    Ground { grid, x: v.x, z: v.z, height, free_room: room.clone(), blocks: std.Vec.filled(room.len(), 0u16), doorway, tight: std.Vec.filled(room.len(), 0u16), room, kind, spots }
 }
 
 /// The cell that a place is in. Places outside the grid take the nearest cell.
 pub fn Ground.cell(g: Ground, x: f32, z: f32) -> u32 {
-    let last = SIDE.to_i32() - 1
-    index(std.num.clamp(cell_along(x, g.x), 0, last), std.num.clamp(cell_along(z, g.z), 0, last)).to_u32()
+    let grid = g.grid
+    let last = grid.side.to_i32() - 1
+    index(grid, std.num.clamp(cell_along(grid, x, g.x), 0, last), std.num.clamp(cell_along(grid, z, g.z), 0, last)).to_u32()
 }
 
-pub fn Ground.is_open(g: Ground, x: f32, z: f32) -> bool { inside(cell_along(x, g.x), cell_along(z, g.z)) && g.room[g.cell(x, z).to_u64()] > 0 }
+pub fn Ground.is_open(g: Ground, x: f32, z: f32) -> bool { inside(g.grid, cell_along(g.grid, x, g.x), cell_along(g.grid, z, g.z)) && g.room[g.cell(x, z).to_u64()] > 0 }
 
 /// Whether a place is open or right beside an open cell. Bodies can touch the edges of open ground, where ways run along
 /// them.
@@ -563,20 +618,22 @@ pub fn Ground.is_free(g: Ground, x: f32, z: f32) -> bool {
 
 /// The middle of a cell, on its floor.
 pub fn Ground.place(g: Ground, cell: u32) -> math.Vec3 {
+    let grid = g.grid
     let i = cell.to_u64()
-    math.Vec3.new(g.x + ((i % SIDE).to_f32() + 0.5) * CELL, g.height[i], g.z + ((i / SIDE).to_f32() + 0.5) * CELL)
+    math.Vec3.new(g.x + ((i % grid.side).to_f32() + 0.5) * grid.cell, g.height[i], g.z + ((i / grid.side).to_f32() + 0.5) * grid.cell)
 }
 
 /// The height of the ground, smooth from cell to cell.
 pub fn Ground.height_at(g: Ground, x: f32, z: f32) -> f32 {
-    let last = SIDE.to_f32() - 1.001
-    let u = std.f32.clamp((x - g.x) / CELL - 0.5, 0.0, last)
-    let v = std.f32.clamp((z - g.z) / CELL - 0.5, 0.0, last)
+    let grid = g.grid
+    let last = grid.side.to_f32() - 1.001
+    let u = std.f32.clamp((x - g.x) / grid.cell - 0.5, 0.0, last)
+    let v = std.f32.clamp((z - g.z) / grid.cell - 0.5, 0.0, last)
     let i = std.f32.floor(u)
     let j = std.f32.floor(v)
-    let at = j.to_u64() * SIDE + i.to_u64()
+    let at = j.to_u64() * grid.side + i.to_u64()
     let a = g.height[at] + (g.height[at + 1] - g.height[at]) * (u - i)
-    let b = g.height[at + SIDE] + (g.height[at + SIDE + 1] - g.height[at + SIDE]) * (u - i)
+    let b = g.height[at + grid.side] + (g.height[at + grid.side + 1] - g.height[at + grid.side]) * (u - i)
     a + (b - a) * (v - j)
 }
 
@@ -589,7 +646,8 @@ pub fn Ground.cost(g: Ground, cell: u64) -> f32 {
 
 /// Whether a body can go straight from one place to another.
 pub fn Ground.sees(g: Ground, ax: f32, az: f32, bx: f32, bz: f32) -> bool {
-    let steps = std.num.max(std.f32.ceil(std.f32.sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az)) / (CELL * 0.2)).to_u64(), 1)
+    let grid = g.grid
+    let steps = std.num.max(std.f32.ceil(std.f32.sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az)) / (grid.cell * 0.2)).to_u64(), 1)
     for k in 1..=steps {
         let t = k.to_f32() / steps.to_f32()
         if !g.is_free(ax + (bx - ax) * t, az + (bz - az) * t) { return false }
@@ -599,8 +657,9 @@ pub fn Ground.sees(g: Ground, ax: f32, az: f32, bx: f32, bz: f32) -> bool {
 
 /// The cost of the straight way between two places, or nothing where something is in the way.
 pub fn Ground.line(g: Ground, ax: f32, az: f32, bx: f32, bz: f32) -> Option<f32> {
+    let grid = g.grid
     let far_ = std.f32.sqrt((bx - ax) * (bx - ax) + (bz - az) * (bz - az))
-    let steps = std.num.max(std.f32.ceil(far_ / (CELL * 0.5)).to_u64(), 1)
+    let steps = std.num.max(std.f32.ceil(far_ / (grid.cell * 0.5)).to_u64(), 1)
     let sum: f32 = 0.0
     for k in 0..=steps {
         let t = k.to_f32() / steps.to_f32()
@@ -614,14 +673,15 @@ pub fn Ground.line(g: Ground, ax: f32, az: f32, bx: f32, bz: f32) -> Option<f32>
 
 /// The open cell nearest to a place.
 pub fn Ground.open_near(g: Ground, at: math.Vec3) -> u32 {
+    let grid = g.grid
     let own = g.cell(at.x, at.z)
-    let x = (own.to_u64() % SIDE).to_i32()
-    let z = (own.to_u64() / SIDE).to_i32()
+    let x = (own.to_u64() % grid.side).to_i32()
+    let z = (own.to_u64() / grid.side).to_i32()
     for r in 0i32..30 {
         for dz in -r..=r {
             for dx in -r..=r {
-                if std.num.max(dx.abs(), dz.abs()) != r || !inside(x + dx, z + dz) { continue }
-                if g.room[index(x + dx, z + dz)] > 0 { return index(x + dx, z + dz).to_u32() }
+                if std.num.max(dx.abs(), dz.abs()) != r || !inside(grid, x + dx, z + dz) { continue }
+                if g.room[index(grid, x + dx, z + dz)] > 0 { return index(grid, x + dx, z + dz).to_u32() }
             }
         }
     }

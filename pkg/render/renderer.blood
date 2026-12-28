@@ -754,6 +754,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float("sharpness", look.sharpness)
     b.float("vignette", look.vignette)
     b.float("grain", look.grain)
+    write_land(mut b, w)
 }
 
 priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32, height: u32) -> Store needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError } {
@@ -1401,6 +1402,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if r.between > 0 && r.prepare_between(r.between) is .Some(_) { r.between = 0 }
     if r.paint > 0.0 { let _ = r.prepare_paint() }
     r.world.settle_wind(mut bending, r.camera, aspect, street_wind(r.look), street_way(r.blown), r.time.to_f32(), seconds == 0.0)
+    r.world.settle_land(r.camera.eye, seconds)
     r.world.make_room(r.dev)?
     let w = r.start(seconds, true)?
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)

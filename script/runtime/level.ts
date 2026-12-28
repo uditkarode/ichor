@@ -49,7 +49,7 @@ export function kindFacts(files: Files, sizes: Record<string, V3>): Record<strin
 }
 
 export function levelOf(files: Files, name: string): Laid {
-  const def = files.places.get(name)!, place = def as unknown as PlaceFacts, layout = base(place, scenes, [...files.materials.keys()])
+  const def = files.places.get(name)!, place = def as unknown as PlaceFacts, layout = base(place, scenes, [...files.materials.keys()], { begin: land => host.land(land), at: (x, z) => host.landAt(x, z) })
   let sizes: Record<string, V3> = {}, kinds: Record<string, KindFacts> = {}
   let filled: Filled = { things: {}, start: { at: layout.start.at, heading: 0 }, spots: layout.spots, refused: [] }
   let numbers = new Map<string, number>()

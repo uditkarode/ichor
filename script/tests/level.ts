@@ -420,7 +420,7 @@ export const functions = {
     asked = []
     const noted = <A extends unknown[], R>(ask: (...a: A) => R) => (...a: A): R => { asked.push(() => ask(...a)); return ask(...a) }
     const { size, floor, open, way, overlaps } = crowded
-    fill(p, level, KINDS, { size: noted(size), floor: noted(floor), open: noted(open), way: noted(way), overlaps: noted(overlaps) })
+    fill(p, level, KINDS, { size: noted(size), floor: noted(floor), open: noted(open), way: noted(way), overlaps: noted(overlaps), cells: crowded.cells })
     return ""
   },
   sixty(which: string): string { const f = fill(PLACES[which as "room"], level, KINDS, crowded); return `${Object.keys(f.things).length} things, ${f.refused.length} refused, ${asked.length} questions` },

@@ -38,6 +38,10 @@ pub const MATERIAL_STRANDS: u32 = 65536
 pub const MATERIAL_SIGN: u32 = 131072
 /// A sign of lamps whose pattern moves.
 pub const MATERIAL_RUNS: u32 = 262144
+/// Open ground, whose layers `shaders/core/land.h` works out from where it is. With a `depth` of 1 it is rock everywhere.
+pub const MATERIAL_LAND: u32 = 524288
+/// With `MATERIAL_GLASS`: the surface of a lake, a river or a sea. `cutoff` says how strong its waves are, from 0 to 1.
+pub const MATERIAL_WATER: u32 = 1048576
 
 @derive(Copy) pub struct Material {
     pub base: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }
@@ -160,6 +164,9 @@ pub struct Scene {
     pub copied: Vec<Model> = []
     /// Materials beside those of the engine, for rooms and models that name them.
     priv kinds: Vec<Kind> = []
+    /// The open ground, if there is some, and what is solid of it without being drawn, such as the trunks of trees.
+    pub land: Option<Land> = .None
+    pub unseen: Vec<Instance> = []
     /// Doorways that people walk through, from one side of their wall to the other, with the way through along z.
     pub doorways: Vec<Block> = []
 }

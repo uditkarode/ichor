@@ -20,7 +20,7 @@ struct Search {
 
 @derive(Copy) enum Progress { Looking, Found, Nowhere }
 
-fn Search.new() -> Search { Search { cost: std.Vec.filled(SIDE * SIDE, 0.0f32), back: std.Vec.filled(SIDE * SIDE, 0u32), round: std.Vec.filled(SIDE * SIDE, 0u32) } }
+fn Search.new(grid: Grid) -> Search { Search { cost: std.Vec.filled(grid.side * grid.side, 0.0f32), back: std.Vec.filled(grid.side * grid.side, 0u32), round: std.Vec.filled(grid.side * grid.side, 0u32) } }
 
 priv fn push(mut h: Vec<Open>, o: Open) {
     let i = h.len()
@@ -50,24 +50,25 @@ priv fn pop(mut h: Vec<Open>) -> u32 {
 }
 
 /// The cost of the way between two cells when nothing is in between.
-priv fn guess(a: u32, b: u32) -> f32 {
-    let dx = ((a.to_u64() % SIDE).to_f32() - (b.to_u64() % SIDE).to_f32()).abs()
-    let dz = ((a.to_u64() / SIDE).to_f32() - (b.to_u64() / SIDE).to_f32()).abs()
-    (std.f32.max(dx, dz) + 0.4142 * std.f32.min(dx, dz)) * CELL
+priv fn guess(grid: Grid, a: u32, b: u32) -> f32 {
+    let dx = ((a.to_u64() % grid.side).to_f32() - (b.to_u64() % grid.side).to_f32()).abs()
+    let dz = ((a.to_u64() / grid.side).to_f32() - (b.to_u64() / grid.side).to_f32()).abs()
+    (std.f32.max(dx, dz) + 0.4142 * std.f32.min(dx, dz)) * grid.cell
 }
 
-fn Search.begin(mut s: Search, from: u32, to: u32) {
+fn Search.begin(mut s: Search, grid: Grid, from: u32, to: u32) {
     s.from = from
     s.to = to
     s.now += 1
     s.open.clear()
     s.cost[from.to_u64()] = 0.0
     s.round[from.to_u64()] = s.now
-    push(mut s.open, Open { score: guess(from, to) * HURRY, cell: from })
+    push(mut s.open, Open { score: guess(grid, from, to) * HURRY, cell: from })
 }
 
 /// Goes on for up to `steps` cells.
 fn Search.run(mut s: Search, g: Ground, steps: u64) -> Progress {
+    let grid = g.grid
     for _ in 0..steps {
         if s.open.len() == 0 { return .Nowhere }
         let score = s.open[0].score
@@ -75,21 +76,21 @@ fn Search.run(mut s: Search, g: Ground, steps: u64) -> Progress {
         if cell == s.to { return .Found }
         let at = cell.to_u64()
         // A cell is in the heap once for each way that was the best one so far, and only the last counts.
-        if score > s.cost[at] + guess(cell, s.to) * HURRY + 1.0e-3 { continue }
-        let x = (at % SIDE).to_i32()
-        let z = (at / SIDE).to_i32()
+        if score > s.cost[at] + guess(grid, cell, s.to) * HURRY + 1.0e-3 { continue }
+        let x = (at % grid.side).to_i32()
+        let z = (at / grid.side).to_i32()
         for k in 0..8 {
             let nx = x + AROUND[k].0
             let nz = z + AROUND[k].1
-            if !inside(nx, nz) || g.room[index(nx, nz)] == 0 { continue }
-            if k >= 4 && (g.room[index(nx, z)] == 0 || g.room[index(x, nz)] == 0) { continue }
-            let j = index(nx, nz)
-            let c = s.cost[at] + (g.cost(at) + g.cost(j)) * 0.5 * CELL * (if k >= 4 { 1.4142 } else { 1.0 })
+            if !inside(grid, nx, nz) || g.room[index(grid, nx, nz)] == 0 { continue }
+            if k >= 4 && (g.room[index(grid, nx, z)] == 0 || g.room[index(grid, x, nz)] == 0) { continue }
+            let j = index(grid, nx, nz)
+            let c = s.cost[at] + (g.cost(at) + g.cost(j)) * 0.5 * grid.cell * (if k >= 4 { 1.4142 } else { 1.0 })
             if s.round[j] == s.now && s.cost[j] <= c { continue }
             s.round[j] = s.now
             s.cost[j] = c
             s.back[j] = cell
-            push(mut s.open, Open { score: c + guess(j.to_u32(), s.to) * HURRY, cell: j.to_u32() })
+            push(mut s.open, Open { score: c + guess(grid, j.to_u32(), s.to) * HURRY, cell: j.to_u32() })
         }
     }
     .Looking
@@ -141,11 +142,11 @@ priv const TURN: u64 = 500
 pub fn Ground.way(g: Ground, from: math.Vec3, to: math.Vec3) -> Vec<math.Vec3> {
     let a = g.open_near(from)
     let b = g.open_near(to)
-    let s = Search.new()
-    s.begin(a, b)
+    let s = Search.new(g.grid)
+    s.begin(g.grid, a, b)
     // A search from the other end runs out of ground soon when the goal is in a closed room, however large the rest is.
-    let back = Search.new()
-    back.begin(b, a)
+    let back = Search.new(g.grid)
+    back.begin(g.grid, b, a)
     let open = false
     while true {
         match s.run(g, TURN) {

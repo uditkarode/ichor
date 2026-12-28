@@ -1,7 +1,7 @@
 // Fog near the ground, and what rain does to it.
 
 #define FOG_HEIGHT 25.0f
-#define FOG_REACH 400.0f
+#define FOG_REACH F.fog_reach
 #define FOG_FORWARD 0.55f
 #define FOG_TRIES 8
 

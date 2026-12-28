@@ -460,8 +460,10 @@ declare module "ichor" {
   export function place(def: PlaceDef): PlaceKind
   export interface PlaceKind { readonly place: true }
   export interface PlaceDef {
-    /** A scene to build on. Without one there is an open floor below the sky. */
+    /** A scene to build on. Without one there is open ground: that of `land`, or 60 x 60 m of level grass with hills in the distance. */
     base?: BaseName
+    /** The open ground of a place without a `base`: its shape, its water and what grows on it. */
+    land?: Land
     look?: LookName | Look
     areas?: Readonly<Record<string, Area>>
     things: Readonly<Record<string, Put>>
@@ -539,6 +541,98 @@ declare module "ichor" {
   }
   /** A part of the ground with a name, between two corners: x and z. */
   export function zone(from: readonly [x: number, z: number], to: readonly [x: number, z: number], spots?: Readonly<Record<string, readonly [x: number, z: number]>>): Zone
+
+  /** What ground is covered with. Steep parts of all of them are rock, and shores are sand or pebbles. */
+  export type Ground = "grass" | "soil" | "rock" | "sand" | "snow" | "gravel" | "forest" | "pebbles"
+  /**
+   * Open ground with a shape, in place of a `base`. Its middle is at x 0 and z 0, and north is -z. Each feature is an area with the
+   * spots middle, north, east, south and west, and lines have start and end too, so things, people and the start can be put there:
+   * `{ at: "lake.south" }`. The shape comes from all features in their order: a later one lies on those before it.
+   * @example
+   * export default place({
+   *   land: {
+   *     size: 200, rough: 2, beyond: "hills",
+   *     features: {
+   *       hill: { is: "hill", at: [-50, -40], wide: 80, high: 14 },
+   *       lake: { is: "lake", at: [30, -30], wide: 60, deep: 4 },
+   *       yard: { is: "level", at: [0, 20], wide: 12 },
+   *       trail: { is: "path", along: [[0, 80], [4, 40], [0, 27]] },
+   *     },
+   *     plants: {
+   *       grass: { grow: "grass" },
+   *       wood: { grow: "spruce", in: "hill", every: 6 },
+   *       reeds: { grow: "reeds", in: "lake" },
+   *     },
+   *   },
+   *   areas: { cabin: room("5x4 m", { door_to: "yard", windows: ["north"] }) },
+   *   things: { rock: put("crate", { at: "hill" }) },
+   *   start: "trail.start",
+   * })
+   */
+  export interface Land {
+    /** Meters along each side, from 20 to 1000. Nobody gets past its end, and what is `beyond` goes on to the horizon. */
+    readonly size: number
+    /** Grass by default. */
+    readonly ground?: Ground
+    /** Meters that the ground rolls up and down by itself, 0 by default. */
+    readonly rough?: number
+    /** Another number makes other hills and puts plants elsewhere. */
+    readonly seed?: number
+    /** What is behind the end of the land, hills by default. With "sea" the land is an island whose water is at a height of -1. */
+    readonly beyond?: "hills" | "mountains" | "flat" | "sea"
+    /** Snow lies above this height. */
+    readonly snow?: number
+    /** The height of the ground in meters at a point, for a shape of your own in place of `rough`. Features lie on top of it. */
+    readonly height?: (x: number, z: number) => number
+    readonly features?: Readonly<Record<string, Feature>>
+    readonly plants?: Readonly<Record<string, Plants>>
+  }
+  type OnLand = readonly [x: number, z: number]
+  /** Meters over which it goes over into the ground around it are `soft`. */
+  type Lies = { readonly wide?: number; readonly soft?: number }
+  export type Feature =
+    | ({ readonly is: "hill"; readonly at: OnLand; readonly high?: number } & Lies)
+    | ({ readonly is: "valley"; readonly along: readonly OnLand[]; readonly deep?: number } & Lies)
+    /** A level square with sides of `wide`. New rooms stand on one: `room("5x4 m", { door_to: "yard" })`. */
+    | ({ readonly is: "level"; readonly at: OnLand; readonly height?: number; readonly of?: Ground } & Lies)
+    /** Its water is about as high as the lower ground around it, or at `height`. */
+    | ({ readonly is: "lake"; readonly at: OnLand; readonly deep?: number; readonly height?: number } & Lies)
+    /** It runs from the first point to the last one and never uphill. */
+    | ({ readonly is: "river"; readonly along: readonly OnLand[]; readonly deep?: number } & Lies)
+    /** Open water on one side of the land, whose shore is `from` meters away from the middle. `soft` is how wide the beach is. */
+    | ({ readonly is: "sea"; readonly side: Direction; readonly from?: number; readonly deep?: number; readonly height?: number } & Lies)
+    /** The ground on one side of the line is `high` meters higher, and gets lower again `wide` meters behind it. */
+    | ({ readonly is: "cliff"; readonly along: readonly OnLand[]; readonly side: Direction; readonly high?: number } & Lies)
+    /** Trodden soil, or a road of gravel. Both follow the ground, and nothing grows on them. */
+    | ({ readonly is: "path" | "road"; readonly along: readonly OnLand[]; readonly of?: Ground } & Lies)
+    /** Steps from one point to another, as high as the ground at both ends. `of` is a material. */
+    | ({ readonly is: "steps"; readonly along: readonly [OnLand, OnLand]; readonly of?: string } & Lies)
+    /** Another cover on a round piece of ground. */
+    | ({ readonly is: "patch"; readonly at: OnLand; readonly of: Ground } & Lies)
+    /** Posts with two rails, or a wall of stones, that follow the ground. `of` is a material. */
+    | ({ readonly is: "fence" | "wall"; readonly along: readonly OnLand[]; readonly high?: number; readonly of?: string } & Lies)
+  /**
+   * Plants or stones that stand in many places, by a rule. They keep away from water, ways, steep rock, rooms and the start by
+   * themselves, and lean in the `wind` of the look. Trunks and rocks are solid.
+   */
+  export interface Plants {
+    readonly grow: "grass" | "tall_grass" | "flowers" | "clover" | "fern" | "reeds" | "bush" | "oak" | "birch" | "pine" | "spruce" | "rocks" | "boulders" | "stones"
+    /** Features that they grow in, or none for everywhere. */
+    readonly in?: string | readonly string[]
+    /** Two corners of the ground that they grow in. */
+    readonly from?: OnLand
+    readonly to?: OnLand
+    /** Meters between two of them. Each kind has a number of its own by default, such as 0.3 for grass and 7 for spruces. */
+    readonly every?: number
+    /** How large they are at least and at most beside their usual size, [0.8, 1.2] by default. */
+    readonly size?: readonly [least: number, most: number]
+    /** Meters that they keep away from features: `{ yard: 4 }`. */
+    readonly away_from?: Readonly<Record<string, number>>
+    /** From 0 for even to 1 for groups with open ground between them. */
+    readonly groups?: number
+    /** The color of the blossoms of flowers, or of the leaves of others. */
+    readonly color?: string
+  }
 
   // ---------------------------------------------------------------------------------------------------------------
   // Models

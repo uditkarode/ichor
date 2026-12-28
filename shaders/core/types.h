@@ -156,6 +156,8 @@ struct LampCell {
 #define MATERIAL_SIGN 131072u
 // A sign of small lamps. Every eight seconds its pattern runs once across it, in steps.
 #define MATERIAL_RUNS 262144u
+#define MATERIAL_LAND 524288u
+#define MATERIAL_WATER 1048576u
 #define SIGN_STEPS 8.0f
 // Stone, plaster and cloth. Set for surfaces, from what the material and its textures say.
 #define SURFACE_MATTE 0x80000000u
