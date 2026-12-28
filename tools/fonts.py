@@ -5,12 +5,18 @@
 """Makes the fonts for the screens of games in script/fonts, and their metrics in script/runtime/metrics.ts.
 
 Run it with: uv run tools/fonts.py
+With a game, as in `uv run tools/fonts.py games/moths`, it makes fonts for the letters of Japanese, Chinese and Korean that the texts of
+that game use, in its folder assets/fonts: one file for each of texts/ja.ts, texts/zh.ts, texts/zh_tw.ts and texts/ko.ts that is there.
+Run it again when these texts change.
+
 The fonts come from https://github.com/google/fonts, and a file that is not the one listed here is refused. Each becomes small files with
 one weight and the characters below, without hints, ligatures, kerning and letters that are composed of others. `metrics.ts` has the kerning.
 """
 import hashlib
 import io
+import json
 import pathlib
+import sys
 import urllib.parse
 import urllib.request
 
@@ -34,12 +40,23 @@ FAMILIES = [
 ]
 WEIGHTS = [("normal", 400), ("bold", 700)]
 
-LETTERS = [*range(0x20, 0x7F), *range(0xA0, 0x180), 0x192, *range(0x218, 0x21C), *range(0x2C6, 0x2C8), *range(0x2D8, 0x2DE), 0x1E9E]
+LETTERS = [
+    *range(0x20, 0x7F), *range(0xA0, 0x180), 0x192, *range(0x218, 0x21C), *range(0x2C6, 0x2C8), *range(0x2D8, 0x2DE), 0x1E9E,
+    # Greek, and the letters of all languages that write Cyrillic.
+    *range(0x384, 0x3CF), *range(0x400, 0x460), *range(0x48A, 0x530),
+]
 SIGNS = [
     *range(0x2010, 0x2028), *range(0x2030, 0x203B), 0x203D, 0x2044, 0x2070, *range(0x2074, 0x208F), *range(0x20A0, 0x20C0), 0x2113, 0x2116, 0x2117, 0x2120,
     0x2122, 0x2126, 0x212E, *range(0x2150, 0x215F), *range(0x2190, 0x2200), 0x2202, 0x2206, 0x220F, 0x2211, 0x2212, 0x2215, 0x2219, 0x221A, 0x221E,
     0x222B, 0x2248, 0x2260, 0x2264, 0x2265, *range(0x2300, 0x2400), *range(0x2460, 0x2474), *range(0x25A0, 0x27C0),
 ]
+# Fonts for the languages whose letters are too many to have them all, by the name of the file in texts/.
+LARGE = {
+    "ja": ("notosansjp", "NotoSansJP[wght].ttf", "c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f"),
+    "zh": ("notosanssc", "NotoSansSC[wght].ttf", "a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da"),
+    "zh_tw": ("notosanstc", "NotoSansTC[wght].ttf", "864727d210d54f2537bbe23b3a839436c3992af72de9322af5270897246bd44f"),
+    "ko": ("notosanskr", "NotoSansKR[wght].ttf", "194018e6b2b293a7964f037b25c0249ce1418bc9ab3c971060a03aa57861e252"),
+}
 # Characters that are moved closer to each other or apart.
 KERNED = [*range(0x20, 0x7F), *range(0xA1, 0x180), 0x2010, 0x2013, 0x2014, 0x2018, 0x2019, 0x201A, 0x201C, 0x201D, 0x201E, 0x2026]
 
@@ -57,8 +74,8 @@ def saved(font):
     return out.getvalue()
 
 
-def small(font):
-    """The font with only what draws the characters."""
+def small(font, letters):
+    """The font with only what draws these characters."""
     options = subset.Options()
     options.layout_features = []
     options.hinting = False
@@ -67,7 +84,7 @@ def small(font):
     options.name_IDs = [0, 1, 2, 14]
     options.drop_tables += ["BASE", "GPOS", "GSUB", "GDEF", "STAT", "DSIG", "MVAR", "HVAR", "avar", "gasp", "meta"]
     s = subset.Subsetter(options)
-    s.populate(unicodes=LETTERS + SIGNS)
+    s.populate(unicodes=letters)
     s.subset(font)
     # One contour lies in another only where it is a hole.
     removeOverlaps(font)
@@ -129,7 +146,7 @@ def main():
         for k, (weight, value) in enumerate(WEIGHTS):
             whole = instancer.instantiateVariableFont(TTFont(io.BytesIO(source)), {**axes, "wght": value}, inplace=True)
             kern = kerning(saved(whole), whole.getBestCmap())
-            font = small(whole)
+            font = small(whole, LETTERS + SIGNS)
             path = OUT / (f"{family}.ttf" if weight == "normal" else f"{family}_bold.ttf")
             font.save(path)
             cmap = font.getBestCmap()
@@ -161,4 +178,39 @@ def main():
     print(f"{path.name}: {len(text) // 1024} KB")
 
 
-main()
+def for_game(game):
+    """Writes the fonts for the large alphabets that the texts of a game use, and `fonts.json` with the sizes of their letters."""
+    known = {*LETTERS, *SIGNS}
+    out = game / "assets/fonts"
+    sizes = {}
+    for language, (folder, name, digest) in LARGE.items():
+        texts = game / "texts" / f"{language}.ts"
+        if not texts.exists():
+            continue
+        # The marks that go with these letters, and those that a player can type with a keyboard of the language.
+        letters = {ord(c) for c in texts.read_text() if ord(c) > 0x7F and ord(c) not in known} | {*range(0x3000, 0x3003), *range(0x3008, 0x3012), 0xFF01, 0xFF08, 0xFF09, 0xFF0C, 0xFF0E, 0xFF1A, 0xFF1B, 0xFF1F}
+        if language == "ja":
+            letters |= {*range(0x3041, 0x3097), *range(0x30A1, 0x30FD)}
+        source = fetch(folder, name, digest)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "license.txt").write_bytes(urllib.request.urlopen(SOURCE + folder + "/OFL.txt").read())
+        sizes[language] = {}
+        for weight, value in WEIGHTS:
+            font = small(instancer.instantiateVariableFont(TTFont(io.BytesIO(source)), {"wght": value}, inplace=True), letters)
+            path = out / (f"{language}.ttf" if weight == "normal" else f"{language}_bold.ttf")
+            font.save(path)
+            h = font["hhea"]
+            widths = {c: font["hmtx"][g][0] for c, g in font.getBestCmap().items()}
+            sizes[language][weight] = {"em": font["head"].unitsPerEm, "up": h.ascent, "down": -h.descent, "gap": h.lineGap, "widths": widths}
+            missing = letters - set(widths)
+            print(f"{path}: {path.stat().st_size // 1024} KB, {len(widths)} characters" + (f", and it lacks {' '.join(map(chr, sorted(missing)))}" if missing else ""))
+    if sizes:
+        (out / "fonts.json").write_text(json.dumps(sizes, separators=(",", ":")))
+    else:
+        print(f"{game}/texts has none of {', '.join(f'{x}.ts' for x in LARGE)}")
+
+
+if len(sys.argv) > 1:
+    for_game(pathlib.Path(sys.argv[1]))
+else:
+    main()

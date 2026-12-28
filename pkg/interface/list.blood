@@ -254,11 +254,12 @@ pub fn Interface.read(mut i: Interface, list: [f64]) -> Drawing fails { BadList 
                     tiles.add(shapes, shapes.len().to_u32() - 1, groups.len() > 0)
                 }
             }
-            3 => {
+            // A tinted picture has the numbers of a picture, and a color.
+            3 | 9 => {
                 let data = r.whole(list)?
                 if data.to_u64() >= i.pictures.len() { fail BadList { why: "there is no picture $data" } }
                 let (x, y, w, h) = (r.near(list)?, r.near(list)?, r.near(list)?, r.near(list)?)
-                shapes.push(Shape { kind: .Picture, x0: x, y0: y, x1: x + w, y1: y + h, radius: r.near(list)?, edge: r.near(list)?, clip, color: 0, edge_color: 0, data, across: 0 })
+                shapes.push(Shape { kind: .Picture, x0: x, y0: y, x1: x + w, y1: y + h, radius: r.near(list)?, edge: r.near(list)?, clip, color: if kind == 9 { r.whole(list)? } else { 0 }, edge_color: 0, data, across: 0 })
                 tiles.add(shapes, n, groups.len() > 0)
             }
             4 => {

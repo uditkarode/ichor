@@ -65,7 +65,8 @@ priv fn Session.begin_replay(mut s: Session, w: Words) -> Again needs { ichor.gp
         if m.place != s.plays[0].place { s.go_to(m.place, false)? }
         let _ = s.ask_play("engine_bring", m.brought)?
         s.plays[0].played.brought = m.brought.clone()
-        try { s.begin_play(m.how)? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
+        s.plays[0].stage.keeps = ichor.game.Folders { engine: "", game: "" }
+        try { s.begin_with(m.how)? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
         let steps = [match (try std.json.decode<Step>(l)).ok() { .Some(x) => x.dt.to_f32(), .None => TEST_TICK } for l in all if is_step(l)]
         s.plays[0].again = move all
         s.plays[0].again_at = 0

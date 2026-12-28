@@ -132,6 +132,22 @@ export const host = {
   copies(thing: number, model: string, copies: ArrayBuffer): void { ask("copies", `${thing} ${model}`, copies) },
   log(text: string): void { ask("log", text) },
 
+  // --- The player at the computer. The engine's side is in pkg/game/saves.blood.
+
+  /** All settings, for the engine to apply and to keep. */
+  settings(all: object): void { ask("settings", JSON.stringify(all)) },
+  /** Writes a saved game, with a picture of what shows now. Returns the day and the time. */
+  save(slot: string, text: string): string { return ask("save", `${slot}\n${text}`) as string },
+  load(slot: string): string { return ask("load", slot) as string },
+  quit(): void { ask("quit") },
+  /** Gives the mouse back to the system. */
+  release(): void { ask("release") },
+  /** All loose things and bodies as they move, and back to that. It tells whether that is of this place. */
+  motion(): string { return ask("motion") as string },
+  bringMotion(text: string): boolean { return numbers("bring_motion", text).length > 0 },
+  /** The player's body in the middle of a movement. */
+  standAs(at: V3, speed: V3, grounded: boolean): void { ask("stand_as", "", ...at, ...speed, grounded ? 1 : 0) },
+
   /** Lets the engine draw a frame of a test that plays again, for eyes that look there. Returns whether the test goes on. */
   frame(yaw: number, pitch: number): boolean { return numbers("frame", "", yaw, pitch)[0] !== 0 },
 

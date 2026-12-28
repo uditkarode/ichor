@@ -251,6 +251,8 @@ pub shareable extern service Mtl {
     @objc("screen") fn window_screen(w: Obj) -> Option<Obj>
     @objc("maximumFramesPerSecond") fn screen_rate(s: Obj) -> i64
     @objc("type") fn event_type(e: Obj) -> u64
+    @objc("characters") fn event_letters(e: Obj) -> Option<Obj>
+    @objc("styleMask") fn window_style(w: Obj) -> u64
     @objc("keyCode") fn event_key(e: Obj) -> u16
     @objc("isARepeat") fn event_repeat(e: Obj) -> bool
     @objc("modifierFlags") fn event_modifiers(e: Obj) -> u64

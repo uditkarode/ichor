@@ -90,14 +90,14 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 76] = [
+priv const KERNELS: [str; 77] = [
     "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "weigh_lamps", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
     "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "find_sun", "shade", "lay_shine", "steady_picture",
     "find_fog", "smooth_fog", "cover_fog", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings",
-    "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "lay_interface", "copy_picture", "show_view", "add_input", "note_exact", "seek",
+    "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "take_small", "lay_interface", "copy_picture", "show_view", "add_input", "note_exact", "seek",
 ]
 /// Those whose rays look at the holes in leaves and hair, with the shaders that do so. `Holes` in `shaders/metal/platform.h`
 /// has them in the same order.
@@ -257,6 +257,7 @@ priv struct Store {
     /// The made-up pictures between those two.
     between: Vec<ichor.gpu.Texture>
     /// What is in front of all that.
+    small: Small
     screens: Screens
     state: ichor.gpu.Buffer
     histogram: ichor.gpu.Buffer
@@ -657,6 +658,8 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.image("blurred_out", s.blurred)
     b.image("display_out", s.display[now])
     s.screens.write(mut b, m.frame)
+    b.texture("display_now", s.display[now])
+    b.buffer("uint", "small_words", s.small.words)
 
     b.float3("camera_position", m.camera.eye)
     b.float3("camera_forward", forward)
@@ -821,6 +824,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         display: [storage(dev, set.width, set.height, .BGRA8)?, storage(dev, set.width, set.height, .BGRA8)?]
         between: []
         screens: new_screens(dev)?
+        small: Small { words: ichor.gpu.Gpu.new_buffer(dev, SMALL_WIDTH.to_u64() * SMALL_HEIGHT.to_u64() * 4, .Shared)? }
         state: ichor.gpu.Gpu.new_buffer(dev, 256, .Shared)?
         histogram: ichor.gpu.Gpu.new_buffer(dev, EXPOSURE_BINS.to_u64() * 4, .Shared)?
         pixels: ichor.gpu.Gpu.new_buffer(dev, n * PIXEL_BYTES, .Private)?
@@ -1464,6 +1468,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.paint_over(w, r.reset || r.cut)
     r.made = 0
     if r.between > 0 { r.make_up_between(w, seconds) }
+    r.shrink(w)
     r.lay_interface(w)?
     r.latest = (r.frame % 2).to_u64()
     r.pictured = .Some(r.frame)
