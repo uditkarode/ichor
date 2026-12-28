@@ -43,7 +43,7 @@ pub struct Kind {
 pub struct Cast { pub kinds: Vec<Kind> = [], pub moves: Vec<Move> = [] }
 
 /// Which clips are for women and which are for men.
-fn is_for(clip: str, woman: bool) -> bool { !(clip.starts_with("f_") || clip.starts_with("m_")) || clip.starts_with(if woman { "f_" } else { "m_" }) }
+pub fn is_for(clip: str, woman: bool) -> bool { !(clip.starts_with("f_") || clip.starts_with("m_")) || clip.starts_with(if woman { "f_" } else { "m_" }) }
 
 /// Turn and place of each bone in the space of the figure. Only things in hands have another size.
 struct Frames { turns: Vec<math.Quat>, at: Vec<math.Vec3> }
@@ -112,9 +112,12 @@ priv fn above(s: ichor.scene.Skeleton, name: str) -> Vec<bool> {
     out
 }
 
+/// Whether a figure plays the clips for women.
+pub fn is_woman(name: str, skeleton: ichor.scene.Skeleton) -> bool { if skeleton.fit is .Some(f) { f.woman } else { name.contains("Female") } }
+
 /// Adds a kind of person.
 pub fn Cast.add(mut c: Cast, name: str, skeleton: ichor.scene.Skeleton) {
-    let woman = if skeleton.fit is .Some(f) { f.woman } else { name.contains("Female") }
+    let woman = is_woman(name, skeleton)
     // The right arm, from below the shoulder to the fingers.
     let arm: Vec<u64> = []
     let first_of_arm = place_of(skeleton, "R UpperArm")

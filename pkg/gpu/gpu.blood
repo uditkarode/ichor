@@ -208,14 +208,15 @@ pub struct InterpolateFrame {
 
 @derive(Copy) pub struct BufferCopy { pub from_: Buffer, pub from_at: u64, pub to: Buffer, pub to_at: u64, pub size: u64 }
 
-/// `lost` says that the graphics card takes no more work from this process.
-@derive(Show) pub struct GpuError { pub what: str, pub lost: bool = false }
+/// `lost` says that the graphics card takes no more work from this process, and `found` which cards there are when none will do.
+@derive(Show) pub struct GpuError { pub what: str, pub lost: bool = false, pub found: str = "" }
 
 pub const TIMER_SLOTS: u64 = 256
 
 pub service Gpu {
-    /// Leaves alone what is in `without`, out of the names in `Info.uses`.
-    fn open(without: Set<str>) -> Device fails { GpuError }
+    /// Leaves alone what is in `without`, out of the names in `Info.uses`. `keeps` is the folder for what the driver makes of the
+    /// shaders, so that the next start is quicker, for backends whose system does not keep that by itself.
+    fn open(without: Set<str>, keeps: str) -> Device fails { GpuError }
     /// The last call of a process.
     fn close(dev: Device)
     fn info(dev: Device) -> Info

@@ -178,7 +178,7 @@ fn Session.tap(mut s: Session, key: str) fails { ichor.motion.MotionError } {
     if s.plays.len() > 0 {
         s.plays[0].tapped.push(key.clone())
         if s.plays[0].raw.len() == 0 { s.plays[0].raw.push(key.clone()) }
-        if key == MARK_KEY { s.plays[0].marking = .Some(key.clone()) }
+        if key == MARK_KEY && !s.plays[0].folders.packed { s.plays[0].marking = .Some(key.clone()) }
         return
     }
     match key {
