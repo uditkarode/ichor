@@ -212,7 +212,7 @@ export function spawn(w: World, kind: string, where: SpawnDef): any {
 function newThing(w: World, kind: string, def: KindDef, slot: number, name: string, at: V3, turn: Q4, where: SpawnDef): ThingState {
   const model = w.spares.models[kind]!
   const t: ThingState = {
-    name, kind, state: { ...cloned(def.state ?? {}), ...cloned(where.state ?? {}) }, home: { at: [...at], turn: [...turn] }, at: [...at], turn: [...turn], pose: freshPose(), shown: true, gone: false, holder: null,
+    name, kind, state: { ...cloned(def.state ?? {}), ...cloned(where.state ?? {}) }, home: { at: [...at], turn: [...turn] }, placed: [...at], track: null, held: 0, at: [...at], turn: [...turn], pose: freshPose(), shown: true, gone: false, holder: null,
     model, lit: true, effect: null, copies: {}, showed: {}, slot, spawned: true, until: where.seconds === undefined ? null : w.s.time + where.seconds, flight: null, stuck: null,
   }
   host.model(slot, model)

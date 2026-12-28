@@ -202,6 +202,8 @@ declare module "ichor" {
     hint?: (e: ThingEvent<T>) => string | null
     /** How the thing stands beside how it was placed, as a function of its state. The engine moves it there. */
     pose?: (e: ThingEvent<T>) => Pose
+    /** How it goes along the `way` that a place gives it, as a function of its state. */
+    travel?: (e: ThingEvent<T>) => Travel
     /** Rules: what happens when. */
     on?: ThingRules<T>
     /** Rules of your own, for `after` and `send`. */
@@ -228,6 +230,33 @@ declare module "ichor" {
     play?: number
     /** An effect that goes on for as long as the pose has it, on top of the thing and as wide as that: `effect: self.burns ? "fire" : null`. `ichor help effects` lists them all. */
     effect?: EffectName | PoseEffect | null
+  }
+
+  /**
+   * How a train, a ferry, a cable car or a platform goes along the points that its place gives it: `ichor help platforms`. Whoever and
+   * whatever stands on it goes along.
+   * @example
+   * // kinds/ferry.ts
+   * export default kind({
+   *   model: "ferry",
+   *   state: { runs: true },
+   *   travel: ({ self }) => ({ speed: self.runs ? 3 : 0, wait: 5 }),
+   *   on: { arrive({ self, point }) { self.sound("horn") } },
+   * })
+   * // In a place, from where it is put over these points and back:
+   * ferry: put("ferry", { at: [0, 0, 0], way: [[0, 0, -20], [12, 0, -30]] })
+   */
+  export interface Travel {
+    /** Meters a second. With 0 it stops where it is, and goes on from there later. */
+    readonly speed: number
+    /** After the last point: "back" the same way, which is the default, "round" to where it began, or "stop". */
+    readonly then?: "back" | "round" | "stop"
+    /** Seconds that it stands at each point. Without it, it only stands where it turns back. */
+    readonly wait?: number
+    /** Whether its front looks to where it goes, up and down slopes too. false by default. */
+    readonly turns?: boolean
+    /** Meters a second for each second that it speeds up. 1.2 by default. */
+    readonly speeds_up?: number
   }
 
   /** What `ichor help effects` lists. */
@@ -260,6 +289,10 @@ declare module "ichor" {
     hit?(e: ThingEvent<S> & Strike): void
     /** Someone took it, after it is in their hands. */
     taken?(e: ThingEvent<S> & { readonly by: Person }): void
+    /** It came to a point of its way: 0 is where the place put it, 1 the first point of `way`. */
+    arrive?(e: ThingEvent<S> & { readonly point: number }): void
+    /** It moves and presses someone against something. Without this rule it stops until they are out of its way. */
+    crush?(e: ThingEvent<S> & { readonly by: Person }): void
   }
 
   /** `speed` is in meters a second. `other` is what it met, or null for the level, `normal` the way out of the surface there, and `part` where someone was hit. */
@@ -806,8 +839,10 @@ declare module "ichor" {
    * Puts a thing or a character of a kind into a place. A model of assets/ or the library can go there by its name too, without a file
    * in kinds/: it stands still, is solid, and has no rules. `ichor help models` lists them.
    */
-  export function put<K extends KindName>(kind: K, where: Where & Start<K>): Put
+  export function put<K extends KindName>(kind: K, where: Where & Start<K> & Going<K>): Put
   type Start<K extends KindName> = { readonly state?: Partial<StateOf<K>> } & (Kinds[K] extends CharacterKind<infer _> ? { readonly patrol?: readonly Spot[]; readonly wait?: number; readonly items?: readonly KindName[] } : {})
+  /** What a place can tell about a thing beside where it goes at first. */
+  type Going<K extends KindName> = Kinds[K] extends CharacterKind<infer _> ? {} : { /** Points that it goes through by itself, from where it is put: see `travel` of its kind. */ readonly way?: readonly (Spot | Vec3)[] }
   /** What `spawn` can tell beside where it goes. */
   export interface Spawned {
     /** A name of its own, such as "boss". Without one it is called after its kind, as in "drone_7". */

@@ -387,9 +387,8 @@ const calls: Record<string, (text: string) => unknown> = {
 
   engine_save() {
     const w = running()
-    // How fast loose things that were spawned are, which only the engine has.
-    for (const t of w.s.things) if (t.spawned && !t.holder && w.kindOf(t).body === "loose") t.falls = host.where(t.slot).speed
-    return saved(w.s)
+    // How fast loose things are, which only the engine has.
+    return saved({ ...w.s, things: w.s.things.map(t => !t.gone && !t.holder && w.kindOf(t).body === "loose" ? { ...t, falls: host.where(t.slot).speed } : t) })
   },
 
   /** What the rules cost in each tick since the call with "begin", in milliseconds. */
@@ -630,6 +629,11 @@ function goOn(w: World, kept: Kept | null): void {
   const { s } = w
   holdAll(w)
   w.resettle()
+  if (!kept) host.stand(s.player.at)
+  for (const t of s.things) {
+    if (t.falls && w.kindOf(t).body === "loose" && !t.gone && !t.holder) host.push(t.slot, t.falls)
+    delete t.falls
+  }
   w.tellEffects(true)
   s.things.forEach(t => {
     for (const [model, copies] of Object.entries(t.copies)) {
@@ -666,8 +670,8 @@ function fresh(seed: number): WorldState {
   const s: WorldState = {
     place: laid!.name, time: 0, tick: 0, dt: 1 / 60, dice: seed | 0, stage: "play", ending: "", shared: { ...copy(files.game.state), ...copy(arrival?.shared) },
     things: f.things.filter(t => !t.spare).map((t, slot) => ({
-      name: t.name, kind: t.kind, state: { ...copy(files.kinds.get(t.kind)!.state), ...copy(brought.get(t.name)?.state ?? def.things[t.name]!.where["state"]) }, home: { at: [...t.at], turn: [...t.turn] },
-      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: brought.has(t.name) ? "player" : null, model: t.model, lit: true, effect: null, copies: {}, showed: {}, slot, spawned: false, until: null, flight: null, stuck: null,
+      name: t.name, kind: t.kind, state: { ...copy(files.kinds.get(t.kind)!.state), ...copy(brought.get(t.name)?.state ?? def.things[t.name]!.where["state"]) }, home: { at: [...t.at], turn: [...t.turn] }, placed: [...t.at],
+      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: brought.has(t.name) ? "player" : null, model: t.model, lit: true, effect: null, track: null, held: 0, copies: {}, showed: {}, slot, spawned: false, until: null, flight: null, stuck: null,
     })),
     people: f.people.filter(p => !p.spare).map((p, slot) => {
       const where = def.things[p.name]!.where
@@ -706,8 +710,6 @@ function carryOver(from: WorldState, to: WorldState, kept: Kept | null = null): 
     host.model(t.slot, t.model)
     host.body(t.slot, t.holder ? 0 : t.stuck ? 3 : { still: 1, loose: 2, thin: 3, flying: 3 }[files.kinds.get(t.kind)!.body ?? "still"] as 0 | 1 | 2 | 3)
     if (!t.holder) host.put(t.slot, t.at, t.turn)
-    if (t.falls && files.kinds.get(t.kind)!.body === "loose") host.push(t.slot, t.falls)
-    delete t.falls
   }
   to.effects = (from.effects ?? []).filter(e => e.thing === null || to.things.some(t => t.name === e.thing))
   to.effects_made = from.effects_made ?? 0
@@ -719,13 +721,16 @@ function carryOver(from: WorldState, to: WorldState, kept: Kept | null = null): 
     const was = from.things.find(x => x.name === t.name && x.kind === t.kind)
     if (!was || t.spawned) return
     keepState(was.state, t.state)
-    Object.assign(t, { holder: was.holder, gone: was.gone, copies: was.copies, showed: was.showed, effect: was.effect ?? null })
+    Object.assign(t, { holder: was.holder, gone: was.gone, copies: was.copies, showed: was.showed, effect: was.effect ?? null, track: was.track ?? null, held: was.held ?? 0 })
     if (kept || same(was.home, t.home) || same(was.pose.now, t.pose.now)) t.pose = was.pose
     if (kept && exact) Object.assign(t, { home: was.home, at: was.at, turn: was.turn, shown: was.shown, model: was.model, lit: was.lit })
     else if (kept?.moved.includes(t.name)) {
       Object.assign(t, { home: was.home, at: was.home.at, turn: was.home.turn })
       host.put(t.slot, t.at, t.turn)
     }
+    // What moved since the place put it stays there, unless the place puts it elsewhere now.
+    else if (!kept && !t.track && same(was.placed, t.placed)) t.home = was.home
+    if (was.falls) t.falls = was.falls
     if (t.holder && t.holder !== "player" && !to.people.some(p => p.name === t.holder)) t.holder = null
     if (t.holder || t.gone) host.body(t.slot, 0)
   })

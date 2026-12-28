@@ -6,6 +6,7 @@ import { effectsHelp } from "./effects.js"
 import { LOOKS, SEATED } from "./figures.js"
 import { FEATURES } from "./land.js"
 import { GESTURES } from "./moves.js"
+import { machineHelp } from "./machines.js"
 import { FAINT, SOUNDS } from "./sounds.js"
 import type { Recording } from "./recordings.js"
 import { readClips, STANCES } from "./stances.js"
@@ -344,7 +345,7 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     outside: 'look: "night" in a place sets the sky, and `ichor help Look` has its parts. `adapts` there says how far the camera gets used to the dark.',
     one_way: "`ichor help beam` tells about flashlights and other lamps that shine one way.",
   }
-  return null
+  return machineHelp(w)
 }
 
 /** What a command does, when the word is one. */
