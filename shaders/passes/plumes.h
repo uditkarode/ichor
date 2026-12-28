@@ -49,7 +49,7 @@ KERNEL_LINE(light_plumes) {
     float3 sum = float3(0.0f);
     for (int i = 0; i < tries; i++) {
         float high = mix(q.low.y, q.high.y, (float(node) + random(rng)) / float(PLUME_NODES)) - q.at.y;
-        float3 p = q.kind == PLUME_DUST ? mix(float3(q.low), float3(q.high), float3(0.3f) + 0.4f * float3(random2(rng), 0.0f).xzy) : plume_middle(q, high);
+        float3 p = q.kind == PLUME_DUST ? float3(q.low) + (float3(q.high) - float3(q.low)) * float3(0.3f + 0.4f * random(rng), 0.0f, 0.3f + 0.4f * random(rng)) : plume_middle(q, high);
         p.y = max(q.at.y + high, q.low.y + 0.03f);
         sum += light_in_plume(F, p, normalize(p - F.camera_position), rng);
     }
