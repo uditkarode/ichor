@@ -528,10 +528,12 @@ declare module "ichor" {
     /** Meters along the shared wall, from its middle to the east or south. */
     readonly shift?: number
     readonly height?: number
-    /** Materials, by name or color. */
+    /** Materials, by name or color. Walls and the ceiling are painted by default, and a color such as "#b9c8c4" is that of the paint. */
     readonly walls?: string
     readonly floor?: string
     readonly ceiling?: string
+    /** What skirting boards and the frames of doors and windows are of: white paint in a painted room. A room of brick, concrete or tiles has no skirting boards, and its frames are oak. */
+    readonly trim?: string
     /** How bright its lamp is in lux on the floor, 150 by default, and 0 for a dark room. */
     readonly light?: number
     /** Windows to the outside. */
@@ -664,7 +666,7 @@ declare module "ichor" {
     /** Other names of it, with commas between them, that `ichor make` finds it by. */
     words?: string
   }
-  export type EngineMaterial = "oak" | "walnut" | "pine" | "steel" | "brass" | "iron" | "paper" | "leather" | "plaster" | "brick" | "concrete" | "tiles" | "glass" | "rubber" | "cloth" | "plastic"
+  export type EngineMaterial = "oak" | "walnut" | "pine" | "steel" | "brass" | "iron" | "paper" | "leather" | "plaster" | "brick" | "concrete" | "tiles" | "glass" | "rubber" | "cloth" | "plastic" | "paint"
   /** The materials of the engine, and those of the game. */
   export type MaterialName = EngineMaterial | keyof Materials
   export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; /** Lux that it shines with. */ readonly glow?: number }

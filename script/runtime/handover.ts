@@ -13,7 +13,8 @@ export interface Base {
   /** Doorways that someone can walk through, with the way through along the depth. The ground is as wide there as a body needs. */
   doorways: Block[]
   /** Walls, floors, ceilings and what else a room is made of. They are solid. */
-  boxes: { block: Block; material: string }[]
+  /** `thin` ones are only seen. */
+  boxes: { block: Block; material: string; thin?: boolean }[]
   /** Lamps of rooms: a ball or a panel of glowing material with its light in lumen. */
   lamps: { at: V3; lumen: number }[]
   /** What the game calls a material of its own. */

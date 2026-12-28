@@ -95,24 +95,29 @@ float3 light_color(FRAME) {
         float4 guide = tex_clamp(F.diffuse, uv);
         float3 own = guide.rgb / max(guide.a, 1e-3f);
         if (max3(own) > 0.0f) places += 1.0f / (16.0f * 9.0f);
-        if (min(own.x, min(own.y, own.z)) < 0.01f) continue;
+        float least = min(own.x, min(own.y, own.z));
+        if (least < 0.01f) continue;
         float4 c = tex_clamp(F.bloom_levels[2].t, uv);
         float3 l = c.rgb * (c.a / max(luminance(c.rgb), 1e-9f)) / own;
         float bright = luminance(l);
         // Strong light counts more, after Finlayson and Trezzi 2004, "Shades of Gray". So the sun decides where it shines on
-        // more than a few things, and else the shade. What would be far brighter than white is a lamp.
-        if (bright > 0.0f) sum += l / bright * sq(min(bright * F.state[0].exposure, 4.0f));
+        // more than a few things, and else the shade. What would be far brighter than white is a lamp. A surface that gives back
+        // hardly any of one color, as red cloth does of blue, says little about how much of that is in the light.
+        if (bright > 0.0f) sum += l / bright * sq(min(bright * F.state[0].exposure, 4.0f)) * smoothstep(0.01f, 0.08f, least);
     }
     float bright = luminance(sum);
     return bright > 0.0f ? mix(float3(1.0f), sum / bright, smoothstep(0.05f, 0.4f, places)) : float3(1.0f);
 }
 
-// What a camera takes for white, where `day` is one by day and zero at night. Shade and sunlight become neutral. Of what is
-// warmer than daylight, as a low sun is, a part stays, and so does most of the warmth of lamps at night.
+// What a camera takes for white, where `day` is one in bright places and zero at night. Shade and sunlight become neutral. Of
+// what is warmer than daylight, as a low sun is, a part stays, and so does most of the warmth of lamps at night. In a bright
+// room no more than WARMEST stays, as eyes get used to its lamps and to the light from a wooden floor.
 #define DAYLIGHT_WARM 0.27f
+#define WARMEST 0.2f
 float3 camera_white(float3 light, float balance, float day) {
     float3 l = log(light);
-    float warm = 0.5f * (l.x - l.z), full = min(warm, DAYLIGHT_WARM * day), taken = balance * (full + mix(0.55f, 0.4f, day) * (warm - full));
+    float warm = 0.5f * (l.x - l.z), full = min(warm, DAYLIGHT_WARM * day), more = max(warm - full, 0.0f);
+    float stays = mix(0.45f * more, WARMEST * (1.0f - exp(-0.6f / WARMEST * more)), day), taken = balance * (warm - stays);
     // The green that daylight and glowing things have, over the root of their red times their blue. What is found beyond that
     // is by day mostly the color of the things around. At night it is also what sky and lamps lack together.
     float green = mix(warm > 0.0f ? 0.21f * warm * warm : 0.25f * warm, 0.3f * warm, day);
@@ -131,24 +136,30 @@ KERNEL_LINE(exposure_resolve) {
     white /= luminance(white);
     if (luminance(F.fixed_white) > 0.0f) white = F.fixed_white;
     F.state[0].white = packed_float3(F.reset != 0u || luminance(F.fixed_white) > 0.0f ? white : mix(float3(F.state[0].white), white, 1.0f - exp(-F.delta_time * 2.0f)));
-    float total = 0.0f;
+    float total = 0.0f, ev = 0.0f, bright = EXPOSURE_MIN;
     for (int i = 0; i < EXPOSURE_BINS; i++) total += float(F.histogram[i]);
-    float low = total * 0.1f, high = total * 0.95f, seen = 0.0f, sum = 0.0f, weight = 0.0f, bright = EXPOSURE_MIN;
-    for (int i = 0; i < EXPOSURE_BINS; i++) {
-        float n = float(F.histogram[i]), take = max(0.0f, min(seen + n, high) - max(seen, low));
-        float stop = EXPOSURE_MIN + (float(i) + 0.5f) / float(EXPOSURE_BINS) * (EXPOSURE_MAX - EXPOSURE_MIN);
-        seen += n;
-        sum += take * stop;
-        weight += take;
-        if (take > 0.0f) bright = stop;
+    // In a room, what is behind the windows is far brighter than all else, and so are lamps. They may be white, so a second
+    // round takes them for no more than twice as bright as the rest.
+    for (int round = 0; round < (F.indoors > 0.0f ? 2 : 1); round++) {
+        float low = total * 0.1f, high = total * 0.95f, seen = 0.0f, sum = 0.0f, weight = 0.0f;
+        float most = round == 0 ? EXPOSURE_MAX : ev + mix(8.0f, 1.5f, F.indoors * day);
+        for (int i = 0; i < EXPOSURE_BINS; i++) {
+            float n = float(F.histogram[i]), take = max(0.0f, min(seen + n, high) - max(seen, low));
+            float stop = min(EXPOSURE_MIN + (float(i) + 0.5f) / float(EXPOSURE_BINS) * (EXPOSURE_MAX - EXPOSURE_MIN), most);
+            seen += n;
+            sum += take * stop;
+            weight += take;
+            if (take > 0.0f) bright = stop;
+        }
+        ev = weight > 0.0f ? sum / weight : 0.0f;
     }
-    float ev = weight > 0.0f ? sum / weight : 0.0f;
     // Cameras give flat scenes more contrast and hold it back between sun and shade.
     float steep = F.contrast * clamp(pow(2.8f / max(bright - ev, 1.0f), 0.35f), 0.95f, 1.25f), fast = 1.0f - exp(-F.delta_time * 2.0f);
     F.state[0].contrast = F.reset != 0u ? steep : mix(F.state[0].contrast, steep, fast);
     float target_ = exp2(mix(-2.45f - ev, 0.35f - bright, mix(0.5f, 0.3f, day)) + F.exposure_bias);
-    // Night stays darker than day: below the light of a day in shade the target follows only in part.
-    target_ *= exp2(clamp(ev, -8.0f, 0.0f) * 0.13f);
+    // Night stays darker than day: below the light of a day in shade the target follows only in part. A room with its lamps on is
+    // about as light as by day.
+    target_ *= exp2(clamp(ev, -8.0f, 0.0f) * mix(0.13f, 0.03f, F.indoors * day));
     float now = F.state[0].exposure;
     F.state[0].exposure_before = now;
     if (F.fixed_exposure > 0.0f) { F.state[0].exposure = F.fixed_exposure; return; }

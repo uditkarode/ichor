@@ -5,7 +5,8 @@ namespace ichor.game
 /// What the scripts hand over about the scene of a place: see script/runtime/handover.ts.
 @derive(std.Json) pub struct Base { pub scene: Option<str>, pub start: Vec<f64>, pub cuts: Vec<Piece>, pub doorways: Vec<Piece>, pub boxes: Vec<Slab>, pub lamps: Vec<Lamp>, pub materials: Vec<Surface> = [] }
 @derive(std.Json) pub struct Piece { pub at: Vec<f64>, pub half: Vec<f64>, pub turn: f64 }
-@derive(std.Json) pub struct Slab { pub block: Piece, pub material: str }
+/// `thin` boxes are only seen, as skirting boards are.
+@derive(std.Json) pub struct Slab { pub block: Piece, pub material: str, pub thin: bool = false }
 @derive(std.Json) pub struct Lamp { pub at: Vec<f64>, pub lumen: f64 }
 @derive(std.Json) pub struct Surface { pub name: str, pub of: Option<str>, pub pictures: Option<str>, pub wide: Option<f64>, pub color: Option<str>, pub rough: Option<f64>, pub metal: Option<bool>, pub glow: Option<f64>, pub like: Option<str> }
 
@@ -101,7 +102,8 @@ pub fn scene_of(b: Base, folders: Folders) -> ichor.scene.Scene needs { std.sys.
     let _ = s.settle_ground()
     if b.cuts.len() > 0 { let _ = s.cut([block_of(p) for p in b.cuts]) }
     name_materials(mut s, folders, b.materials)
-    s.add_blocks([(block_of(x.block), x.material.clone()) for x in b.boxes])
+    s.add_blocks([(block_of(x.block), x.material.clone()) for x in b.boxes if !x.thin])
+    s.add_blocks_as("trim", true, [(block_of(x.block), x.material.clone()) for x in b.boxes if x.thin])
     for l in b.lamps { s.add_lamp(vec(l.at, 0), l.lumen.to_f32()) }
     let _ = s.light_lanterns()
     let _ = s.light_spots()
