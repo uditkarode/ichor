@@ -17,7 +17,7 @@ fn Session.listen(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
     if !was_on {
         // The rays look around, and echoes build up, before the first sample counts.
         for _ in 0..30 {
-            s.hearing.update(s.motion, s.r.camera.eye, s.r.look.wind, 1.0 / 60.0, ROUNDS * 2, forever)
+            s.hearing.update(s.motion, s.r.camera.eye, s.weather(), 1.0 / 60.0, ROUNDS * 2, forever)
             s.hearing.render(s.head(), mut out, STEP)
         }
         out.clear()
@@ -28,7 +28,7 @@ fn Session.listen(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
     let rays = s.hearing.acoustics.rays
     for _ in 0..steps {
         s.live(1.0 / 60.0)?
-        s.hearing.update(s.motion, s.r.camera.eye, s.r.look.wind, 1.0 / 60.0, ROUNDS, forever)
+        s.hearing.update(s.motion, s.r.camera.eye, s.weather(), 1.0 / 60.0, ROUNDS, forever)
         s.hearing.render(s.head(), mut out, STEP)
         trace += s.hearing.trace_ms
         mix += s.hearing.mix_ms
@@ -39,6 +39,7 @@ fn Session.listen(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
     std.sys.Fs.write(path, ichor.sound.wav(out))?
     j.field_str("path", std.path.join(s.folder, path))
     j.field_f64("lufs", round_to(ichor.sound.loudness(out).to_f64(), 10.0))
+    j.field_f64("dba", round_to(ichor.sound.loudness_a(out, s.hearing.mixer.pascals()).to_f64(), 10.0))
     j.field_f64("peak_db", round_to(ichor.sound.to_db(ichor.sound.peak(out)).to_f64(), 10.0))
     j.key("loudest")
     j.begin_array()

@@ -4,8 +4,6 @@ namespace ichor.sound
 priv fn with_music() -> Mixer needs { Decoder } fails { BadSound } {
     let tone: fn(f32, f32) -> Vec<f32> = { hz, a => [std.f32.sin(std.f32.TAU * hz * (i / 2).to_f32() / RATE) * a for i in 0..48000u64] }
     let m = Mixer.new(3)
-    m.town = 0.0
-    m.wind = 0.0
     m.load([Recording.read("low", "low.wav", wav(tone(500.0, 0.8)))?, Recording.read("high", "high.wav", wav(tone(1500.0, 0.05)))?])
     m
 }

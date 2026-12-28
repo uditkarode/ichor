@@ -176,6 +176,7 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         session.open_screens(folders, [])?
         session.hearing.mixer.load(ichor.game.recordings_of(folders)?)
         session.plays.push(Play { game: move g, stage: move stage, folders: folders.clone(), library, place: which, names, base, filling, drawn: stamp_of_drawn(folders)?, stamp, scene_look: look_in(settings_) })
+        session.hearing.grounds = session.plays[0].stage.grounds.clone()
         session.player.on = true
         session.give_body(bodied)?
         session.plays[0].keeping = Keeping.read(folders, session.r.settings.upscale)?
@@ -217,6 +218,7 @@ priv fn Session.show_place(mut s: Session, move made: Made, place: str) needs { 
     s.motion = move motion
     s.people = move people
     s.plays[0].stage = move stage
+    s.hearing.come_to(s.plays[0].stage.grounds.clone())
     s.plays[0].place = place.clone()
     s.plays[0].names = names
     s.plays[0].grasps = []
@@ -608,6 +610,8 @@ priv fn Session.take_scene_look(mut s: Session) {
         moon_heading: d.moon_heading, stars: d.stars, fog: d.fog, wet: d.wet, rain: d.rain, emission: d.emission, warmth: d.warmth, exposure: d.exposure
         fixed_exposure: d.fixed_exposure, adapts: d.adapts, aperture: d.aperture, shutter: d.shutter, ..s.r.look
     }
+    s.hearing.setting = .Own
+    s.hearing.outside_loud = 1.0
     for x in s.plays[0].scene_look.clone() { s.put(x.0, x.1) }
 }
 

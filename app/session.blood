@@ -202,6 +202,8 @@ fn Session.put(mut s: Session, name: str, v: f32) {
         "fog" => { s.r.look.fog = std.f32.max(v, 0.0) }
         "wet" => { s.r.look.wet = std.f32.clamp(v, 0.0, 1.0) }
         "rain" => { s.r.look.rain = std.f32.clamp(v, 0.0, 1.0) }
+        "outside" => { s.hearing.setting = ichor.sound.Setting.numbered(v) }
+        "outside.loud" => { s.hearing.outside_loud = std.f32.clamp(v, 0.0, 4.0) }
         "bloom" => { s.r.look.bloom = std.f32.clamp(v, 0.0, 1.0) }
         "exposure" => { s.r.look.exposure = v }
         "exposure.fixed" => { s.r.look.fixed_exposure = std.f32.max(v, 0.0) }
@@ -302,7 +304,7 @@ fn Session.come_to(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.sc
         left -= ichor.motion.LONGEST
     }
     s.live(left)?
-    s.hearing.update(s.motion, s.ear(), s.r.look.wind, seconds, 1000, TRACE_NS)
+    s.hearing.update(s.motion, s.ear(), s.weather(), seconds, 1000, TRACE_NS)
     s.frames += 1
     s.fit()?
     s.r.between = s.between
@@ -338,14 +340,14 @@ fn Session.refresh(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, std.s
 /// Moves the world on by `seconds` while nobody looks.
 pub fn Session.pass(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.live(seconds)?
-    s.hearing.update(s.motion, s.ear(), s.r.look.wind, seconds, 1000, TRACE_NS)
+    s.hearing.update(s.motion, s.ear(), s.weather(), seconds, 1000, TRACE_NS)
     s.stale = true
 }
 
 /// Like `advance`, for a window whose screen shows `rate` pictures a second: it does not wait for the graphics card.
 pub fn Session.flow(mut s: Session, seconds: f32, rate: f64) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.live(seconds)?
-    s.hearing.update(s.motion, s.ear(), s.r.look.wind, seconds, 1000, TRACE_NS)
+    s.hearing.update(s.motion, s.ear(), s.weather(), seconds, 1000, TRACE_NS)
     s.frames += 1
     s.fit()?
     s.r.indoors = s.room_around(s.r.camera.eye)

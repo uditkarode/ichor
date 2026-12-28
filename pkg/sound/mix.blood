@@ -74,18 +74,6 @@ priv const LINES: u64 = 8
 priv const LENGTHS: [u64; 8] = [1123, 1367, 1627, 1949, 2287, 2683, 3119, 3613]
 priv const LONGEST_LINE: u64 = 4096
 
-/// The noise of a town that has no place: far traffic and the wind.
-@derive(Copy) priv struct Air {
-    dice: Dice
-    low: [f32; 4] = [0.0; 4]
-    rush: [Svf; 2] = [Svf {}, Svf {}]
-    gust: f32 = 0.3
-    goal: f32 = 0.3
-    wait: f32 = 0.0
-    swell: f32 = 1.0
-    swell_goal: f32 = 1.0
-}
-
 /// How loud each sort of sound is, from 0 to 1, as someone who listens wants it.
 @derive(Copy) pub struct Groups { pub music: f32 = 1.0, pub speech: f32 = 1.0, pub effects: f32 = 1.0 }
 
@@ -106,13 +94,8 @@ pub struct Mixer {
     priv tank_state: [simd<f32, 4>; 8] = [even(0.0); 8]
     priv tank_gain: [simd<f32, 4>; 8] = [even(0.0); 8]
     priv tank_side: f32 = 0.0
-    priv air: Air
-    priv air_gain: f32 = 0.0
-    /// How loud the town and the wind are, where 1 is a quiet evening.
-    pub town: f32 = 1.0
-    pub wind: f32 = 1.0
-    /// How loud the wind is by now. It is no number before the first sample.
-    priv blows: f32 = std.f32.NAN
+    /// What comes from all around, such as wind and rain. It is silent until someone tells how loud each is.
+    pub outside: Outside
     /// How loud a room of 86 dB is played, where 1 is the loudest that a speaker can do.
     pub volume: f32 = 1.0
     priv dry: Vec<f32>
@@ -122,7 +105,6 @@ pub struct Mixer {
     priv hold: f32 = 1.0
     /// Samples that were mixed for `hearing`.
     priv counted: u64 = 0
-    priv air_heard: f64 = 0.0
     /// Voices that ended since `listen`, with the energy they brought.
     priv gone: Vec<(str, math.Vec3, f64)> = []
 }
@@ -133,12 +115,15 @@ pub struct Heard { pub name: str, pub db: f32, pub at: math.Vec3 }
 /// The pressure that the loudest sample stands for: 86 dB.
 priv const FULL: f32 = 0.563
 
+/// The pascals of a sample of 1 as it comes out of the mixer.
+pub fn Mixer.pascals(m: Mixer) -> f32 { FULL * 1.41421 / std.f32.max(m.volume, 1.0e-3) }
+
 pub fn Mixer.new(seed: u32) -> Mixer {
     let zeros: Vec<f32> = std.Vec.filled(BLOCK, 0.0f32)
     Mixer {
         dice: Dice { state: seed }
         tanks: std.Vec.filled(LINES * LONGEST_LINE, 0.0f32)
-        air: Air { dice: Dice { state: seed ^ 0x5bd1e995 } }
+        outside: Outside.new(seed ^ 0x5bd1e995)
         dry: zeros.clone()
         bus: zeros.clone()
         left: zeros.clone()
@@ -202,6 +187,23 @@ pub fn Mixer.go_on(mut m: Mixer, name: str, at: math.Vec3, loud: f32, seconds: f
         v.loud_goal = loud
     }
     .Some(id)
+}
+
+/// Adds a sound without an end that is made already. It comes in within a moment, and is `loud` times as loud as it is made.
+pub fn Mixer.go_on_as(mut m: Mixer, name: str, move maker: Maker, at: math.Vec3, loud: f32) -> u64 {
+    let id = m.add(name, move maker, at)
+    m.begin_at(id, 0.0)
+    m.set_loud(id, loud)
+    id
+}
+
+/// Sets how loud a sound is that did not begin yet.
+pub fn Mixer.begin_at(mut m: Mixer, id: u64, loud: f32) {
+    for v in mut m.voices {
+        if v.id != id { continue }
+        v.loud = loud
+        v.loud_goal = loud
+    }
 }
 
 /// Changes how loud a sound is that goes on.
@@ -487,52 +489,6 @@ pub fn Mixer.linger(mut m: Mixer, n: u64, tail: simd<f32, 4>, side: f32) {
     m.tank_at += n
 }
 
-/// Far traffic and the wind. Under a roof they come from the open side and are weaker.
-priv fn Mixer.breathe(mut m: Mixer, n: u64, sky: f32) {
-    let seconds = n.to_f32() / RATE
-    let open = 0.25 + 0.75 * std.f32.sqrt(std.f32.clamp(sky * 2.5, 0.0, 1.0))
-    let a = m.air_gain
-    let da = (open - a) / n.to_f32()
-    m.air_gain = open
-    m.air.wait -= seconds
-    if m.air.wait <= 0.0 {
-        m.air.wait = m.air.dice.between(1.2, 5.0)
-        let u = m.air.dice.next()
-        m.air.goal = 0.12 + 0.88 * u * u
-        m.air.swell_goal = m.air.dice.between(0.6, 1.4)
-    }
-    let k = 1.0 - std.f32.exp(-seconds / 0.9)
-    m.air.gust += (m.air.goal - m.air.gust) * k
-    m.air.swell += (m.air.swell_goal - m.air.swell) * k * 0.4
-    let t = tune(170.0 + 420.0 * m.air.gust, 0.75)
-    m.blows = if m.blows.is_nan() { m.wind } else { m.blows + (m.wind - m.blows) * k }
-    let rush_level = m.by_now.effects * m.blows * m.air.gust * m.air.gust * 0.0135
-    let hum_level = m.by_now.effects * m.town * m.air.swell * 0.030
-    let dice = m.air.dice
-    let sum: f32 = 0.0
-    for ear in 0..2u64 {
-        let l1 = m.air.low[ear * 2]
-        let l2 = m.air.low[ear * 2 + 1]
-        let f = m.air.rush[ear]
-        let g = a
-        for i in 0..n {
-            g += da
-            let x = dice.swing()
-            l1 += (x - l1) * 0.017
-            l2 += (l1 - l2) * 0.017
-            let (low, middle) = f.run(t, x)
-            let y = (l2 * hum_level * 4.0 + l1 * hum_level * 0.22 + (middle * 0.8 + low * 0.35) * rush_level) * g
-            sum += y * y
-            if ear == 0 { m.left[i] = m.left[i] + y } else { m.right[i] = m.right[i] + y }
-        }
-        m.air.low[ear * 2] = l1
-        m.air.low[ear * 2 + 1] = l2
-        m.air.rush[ear] = f
-    }
-    m.air.dice = dice
-    m.air_heard += sum.to_f64()
-}
-
 /// Mixes the next samples into `out`, left and right in turn. The head and the sounds move to their places during them.
 pub fn Mixer.render(mut m: Mixer, to: Head, a: Acoustics, mut out: Vec<f32>, frames: u64) {
     if m.head is .None { m.ear = Follower.new(to.at) }
@@ -566,7 +522,7 @@ pub fn Mixer.render(mut m: Mixer, to: Head, a: Acoustics, mut out: Vec<f32>, fra
         for v in m.voices { if v.ended > v.under_way && m.gone.len() < 256 { m.gone.push((v.name.clone(), v.at, v.heard)) } }
         m.voices.retain({ v => v.ended <= v.under_way })
         m.linger(n, a.tail, std.f32.clamp(a.side.dot(right), -0.8, 0.8) * 0.6)
-        m.breathe(n, a.sky)
+        m.outside.add(m.by_now.effects, right, mut m.left[0..n], mut m.right[0..n])
         m.play_music(n, before.music, m.by_now.music)
         m.counted += n
         m.master(n, mut out)
@@ -595,7 +551,7 @@ priv fn Mixer.master(mut m: Mixer, n: u64, mut out: Vec<f32>) {
 /// Begins to count what each sound brings to the ears.
 pub fn Mixer.listen(mut m: Mixer) {
     m.counted = 0
-    m.air_heard = 0.0
+    m.outside.heard = [0.0; 12]
     m.gone.clear()
     for v in mut m.voices { v.heard = 0.0 }
     for p in mut m.music.pieces { p.heard = 0.0 }
@@ -607,7 +563,7 @@ pub fn Mixer.hearing(m: Mixer) -> Vec<Heard> {
     let out: Vec<Heard> = [Heard { name: v.name.clone(), db: 94.0 + to_db(std.f32.sqrt((v.heard / n).to_f32())), at: v.at } for v in m.voices]
     for g in m.gone { out.push(Heard { name: g.0.clone(), db: 94.0 + to_db(std.f32.sqrt((g.2 / n).to_f32())), at: g.1 }) }
     for p in m.music.pieces { out.push(Heard { name: "the music ${p.name}", db: 94.0 + to_db(std.f32.sqrt((p.heard / n).to_f32())), at: math.Vec3.ZERO }) }
-    out.push(Heard { name: "wind and far traffic", db: 94.0 + to_db(std.f32.sqrt((m.air_heard / n).to_f32())), at: math.Vec3.ZERO })
+    for i in 0..AROUND.len() { if m.outside.heard[i] > 0.0 { out.push(Heard { name: AROUND[i].word(), db: 94.0 + to_db(std.f32.sqrt((m.outside.heard[i] / n).to_f32())), at: math.Vec3.ZERO }) } }
     out.sort_by { a, b => if a.db > b.db { Ordering.Less } else if a.db < b.db { Ordering.Greater } else { Ordering.Equal } }
     out
 }

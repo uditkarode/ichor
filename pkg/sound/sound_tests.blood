@@ -44,8 +44,6 @@ priv fn level(out: [f32], ear: u64, skip: u64) -> f32 {
 /// One quiet tone and nothing else.
 priv fn with_tone(hz: f32, at: math.Vec3) -> (Mixer, u64) {
     let m = Mixer.new(7)
-    m.town = 0.0
-    m.wind = 0.0
     let id = m.add("tone", Maker.tone(hz, 70.0), at)
     (m, id)
 }
@@ -317,8 +315,6 @@ test "uneven frames do not shake the speed that is heard" {
 
 test "nothing of a sound is heard before it arrives, not even its echo" {
     let m = Mixer.new(7)
-    m.town = 0.0
-    m.wind = 0.0
     let _ = m.add("a knock", Maker.strike(Strike { stuff: .Wood, mass: 20.0, speed: 9.0 }, 5), math.Vec3.new(0.0, 0.0, -50.0))
     let a = Acoustics.new(1)
     a.strength = even(0.1)
@@ -361,8 +357,6 @@ test "walking out from behind a wall makes no clicks" {
 
 test "loud moments are held back without grit" {
     let m = Mixer.new(7)
-    m.town = 0.0
-    m.wind = 0.0
     let id = m.add("loud", Maker.tone(200.0, 100.0), math.Vec3.new(0.0, 0.0, -1.0))
     let _ = m.add("soft", Maker.tone(200.0, 80.0), math.Vec3.new(0.0, 0.0, -1.0))
     let a = Acoustics.new(1)

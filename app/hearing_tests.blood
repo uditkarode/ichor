@@ -13,8 +13,6 @@ priv fn step(stuff: ichor.sound.Stuff) -> f32 fails { ichor.motion.MotionError }
     let m = square(stuff)?
     let sum: f32 = 0.0
     let h = Hearing.new([])
-    h.mixer.town = 0.0
-    h.mixer.wind = 0.0
     for _ in 0..8 {
         h.on = false
         h.begin()

@@ -28,6 +28,26 @@ pub fn loudness(samples: [f32]) -> f32 {
     -0.691 + 10.0 * std.f32.log10(std.f32.max(mean.to_f32(), 1.0e-12))
 }
 
+/// IEC 61672: how loud the ear takes each frequency at low levels, as a filter for `RATE`.
+priv const A_AHEAD: [f64; 7] = [0.234301792299513, -0.468603584599025, -0.234301792299513, 0.937207169198054, -0.234301792299515, -0.468603584599025, 0.234301792299512]
+priv const A_BACK: [f64; 7] = [1.0, -4.113043408775871, 6.553121752655046, -4.990849294163381, 1.785737302937573, -0.246190595319487, 0.011224250033231]
+
+/// The mean pressure in dB(A) of samples left and right in turn, where 1 is `full` pascals.
+pub fn loudness_a(samples: [f32], full: f32) -> f32 {
+    let sum: f64 = 0.0
+    for ear in 0..2u64 {
+        let s: [f64; 7] = [0.0; 7]
+        for i in 0..samples.len() / 2 {
+            let x = samples[i * 2 + ear].to_f64()
+            let y = A_AHEAD[0] * x + s[0]
+            for k in 0..6 { s[k] = A_AHEAD[k + 1] * x - A_BACK[k + 1] * y + s[k + 1] }
+            sum += y * y
+        }
+    }
+    let mean = sum / std.num.max(samples.len(), 1).to_f64()
+    94.0 + 10.0 * std.f32.log10(std.f32.max(mean.to_f32(), 1.0e-14)) + to_db(full)
+}
+
 pub fn peak(samples: [f32]) -> f32 {
     let p: f32 = 0.0
     for x in samples { p = std.f32.max(p, x.abs()) }

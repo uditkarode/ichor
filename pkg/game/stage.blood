@@ -111,6 +111,11 @@ pub struct Stage {
     priv sky: ichor.light.Sky
     /// The sky as the scene has it, before the place or a rule asked for a look.
     priv scene_sky: ichor.light.Sky
+    /// What there is outside, and how loud the weather is: see outdoors.blood.
+    pub grounds: ichor.sound.Grounds = ichor.sound.Grounds {}
+    pub weather: ichor.sound.Weather = ichor.sound.Weather {}
+    priv scene_weather: ichor.sound.Weather = ichor.sound.Weather {}
+    noises: Vec<Noise> = []
     /// For each thing whether it matters for the light around it, as a door, a cupboard or a lamp does. When one of them
     /// changes, `shifted` counts the steps until they stand again.
     priv matters: Vec<bool> = []
@@ -213,11 +218,15 @@ pub fn Stage.clear(mut st: Stage, mut m: ichor.motion.Motion) fails { ichor.moti
 /// Makes a stage on a scene. People can walk around `start` and around each of `spots`.
 pub fn Stage.new(s: ichor.scene.Scene, start: math.Vec3, spots: [math.Vec3], library: str, scripts: str) -> Stage {
     let sky = ichor.light.Sky {}
-    for x in s.settings { sky.put(x.0, x.1) }
+    let weather = ichor.sound.Weather {}
+    for x in s.settings {
+        sky.put(x.0, x.1)
+        weather.put(x.0, x.1)
+    }
     let ground = ichor.crowd.Ground.under(s, start.add(math.Vec3.new(0.0, 1.6, 0.0)), spots)
     // Someone in a game crosses a road where that is the shortest way.
     ground.road = 1.0
-    Stage { fov_y: s.view.fov_y, sky, scene_sky: sky, light: ichor.light.Light.outside(sky), ground, pawn: ichor.motion.Pawn.new(start), library: library.clone(), scripts: scripts.clone() }
+    Stage { fov_y: s.view.fov_y, grounds: grounds_of(s), weather, scene_weather: weather, sky, scene_sky: sky, light: ichor.light.Light.outside(sky), ground, pawn: ichor.motion.Pawn.new(start), library: library.clone(), scripts: scripts.clone() }
 }
 
 /// The shapes that a thing can have, by their numbers: that of its own model first, and then those that a pose may ask for.
@@ -376,6 +385,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             if !st.arranged { st.arrange(m)? }
             mark([st.light.lux(m, vec(n, 0), st.carried(m)).to_f64()])
         }
+        "noise" => mark([st.noise_at(m, vec(n, 0)).to_f64()])
         "size" => {
             for s in st.shapes { if s.name == text { return mark([s.size.x.to_f64(), s.size.y.to_f64(), s.size.z.to_f64(), s.middle.x.to_f64(), s.middle.y.to_f64(), s.middle.z.to_f64()]) } }
             mark([])
@@ -456,6 +466,8 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             st.arranged = false
             for t in 0..m.things() { st.close(m, t)? }
             st.sky = st.scene_sky
+            st.weather = st.scene_weather
+            st.noises.clear()
             st.light.under(st.sky)
             st.news.looks = []
             st.news.scene_look = true
@@ -521,7 +533,11 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         }
         "look" => {
             st.news.looks.push(text.clone())
-            for c in ichor.light.changes_in(text) { st.sky.put(c.0, c.1) }
+            for c in ichor.light.changes_in(text) {
+                st.sky.put(c.0, c.1)
+                st.weather.put(c.0, c.1)
+            }
+            st.noises.clear()
             st.light.under(st.sky)
             mark([])
         }
