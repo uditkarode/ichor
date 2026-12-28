@@ -34,12 +34,6 @@ export const host = {
     const n = numbers("size", model)
     return n.length ? { size: [n[0]!, n[1]!, n[2]!], middle: [n[3]!, n[4]!, n[5]!] } : null
   },
-  /** The boxes around the solid parts of a model, along its own axes: none for one that is solid as a whole. */
-  parts(model: string): { size: V3; middle: V3 }[] {
-    const n = numbers("parts", model), out: { size: V3; middle: V3 }[] = []
-    for (let i = 0; i < n.length; i += 6) out.push({ size: [n[i]!, n[i + 1]!, n[i + 2]!], middle: [n[i + 3]!, n[i + 4]!, n[i + 5]!] })
-    return out
-  },
   /** The height of the scenery's first surface below a point. */
   floor(at: V3): number | null { return numbers("floor", "", ...at)[0] ?? null },
   /** The same, where loose and placed things count too. */

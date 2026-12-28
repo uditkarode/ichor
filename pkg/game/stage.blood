@@ -380,11 +380,6 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             for s in st.shapes { if s.name == text { return mark([s.size.x.to_f64(), s.size.y.to_f64(), s.size.z.to_f64(), s.middle.x.to_f64(), s.middle.y.to_f64(), s.middle.z.to_f64()]) } }
             mark([])
         }
-        "parts" => {
-            let out: Vec<f64> = []
-            for s in st.shapes { if s.name == text { for x in s.solids { for v in numbers(x.size) { out.push(v) }; for v in numbers(x.middle) { out.push(v) } } } }
-            mark(out)
-        }
         "put" => {
             let t = n[0].to_u64()
             m.put(t, vec(n, 1), turn_in(n, 4))?

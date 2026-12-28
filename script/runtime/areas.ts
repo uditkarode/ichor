@@ -377,7 +377,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   if (place.without?.length && !scene.things) refuse("without", "it takes away what stands in the scene of a base, such as lamp posts and tables, and this place has none", { example: `base: "honore", without: ["square.lamp_posts"]` })
   /** What of a scene is only solid as long as a thing stands there that can be taken away. */
   const isSmall = (s: Slab): boolean => Math.max(s.hu, s.hv) < 3, isOn = (s: Slab, t: StandsAt): boolean => isSmall(s) && meet(s, { ...t.foot, hu: 0.05, hv: 0.05 })
-  const solid = Object.entries(scene.solid ?? {}).map(([name, b]) => { const [a, hu, hv] = middleOf(b); return { name, at: { x: a.x, z: a.z, hu, hv, turn: a.turn } } }).filter(s => ![...gone].some(t => isOn(s.at, t)))
+  const solid = Object.entries(scene.solid ?? {}).map(([name, b]) => { const [a, hu, hv] = middleOf(b); return { name, at: { x: a.x, z: a.z, hu, hv, turn: a.turn } } }).filter(s => ![...gone].some(t => isOn(s.at, t))).map(s => ({ ...s, at: stands.find(t => isOn(s.at, t))?.foot ?? s.at }))
 
   // What the place adds, read and checked by itself.
   const plans: Record<string, Plan> = {}

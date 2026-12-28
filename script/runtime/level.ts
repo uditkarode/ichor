@@ -16,6 +16,8 @@ import { questions } from "./questions.js"
 import type { Questions } from "./questions.js"
 import { Refusal } from "./refusal.js"
 import { outward, turned } from "./flat.js"
+import { solidsOf } from "./solids.js"
+import type { Solid } from "./solids.js"
 import { entry } from "./trace.js"
 
 export type { Placed, Plan, PlanDef, Questions }
@@ -29,7 +31,7 @@ export interface Laid {
   /** Tells how the engine counts the things, by the names of all in their order. */
   count(names: readonly string[]): void
   /** Tells where the people are while the place runs, "player" among them. */
-  follow(someone: (name: string) => V3 | null): void
+  follow(someone: (name: string) => V3 | null, isHidden: (thing: string) => boolean): void
   /** A labelled picture and the facts of the place as it was filled. */
   plan(how: Omit<PlanDef, "name">): Plan
   /** The names of all areas. */
@@ -39,13 +41,31 @@ export interface Laid {
 
 const PERSON: KindFacts = { person: true, model: "", body: "still", use: false }
 
+const known = new WeakMap<object, readonly Solid[]>()
+/** The solid parts of a model, worked out once for as long as its file stays as it is. */
+function partsFor(def: { readonly size: V3; readonly parts?: object[] }): readonly Solid[] {
+  const had = known.get(def)
+  if (had) return had
+  const made = solidsOf(def.parts ?? [], def.size)
+  known.set(def, made)
+  return made
+}
+
+/** Whether the pose of a thing says that it does not show at first. A pose that needs more than its own state counts as shown. */
+function hides(files: Files, name: string, kind: string, state: object): boolean {
+  const k = files.kinds.get(kind)
+  if (!k?.pose) return false
+  try { return k.pose({ self: { ...k.state, ...state, name, kind }, world: { state: { ...files.game.state }, time: 0, stage: "play" } }).shown === false } catch { return false }
+}
+
 /** What a level has to know about the kinds of a game. */
 export function kindFacts(files: Files, sizes: Record<string, V3>): Record<string, KindFacts> {
   const out: Record<string, KindFacts> = {}
   for (const [name, k] of files.kinds) {
     const model = typeof k.model === "string" ? k.model : `box of ${name}`, own = files.models.get(model)
     const size = typeof k.model === "string" ? own?.size ?? sizes[model] : k.model.box
-    out[name] = { person: false, model, body: k.body === "flying" ? "thin" : k.body ?? "still", use: !!k.carry || k.on?.["use"] !== undefined, ...(size ? { size } : {}), ...(own?.top === undefined ? {} : { top: own.top }), ...(own?.hinge && own.hinge !== "middle" ? { hinge: own.hinge } : {}) }
+    const parts = own?.parts && partsFor(own)
+    out[name] = { person: false, ...(parts ? { parts } : {}), model, body: k.body === "flying" ? "thin" : k.body ?? "still", use: !!k.carry || k.on?.["use"] !== undefined, ...(size ? { size } : {}), ...(own?.top === undefined ? {} : { top: own.top }), ...(own?.hinge && own.hinge !== "middle" ? { hinge: own.hinge } : {}) }
   }
   for (const [name, c] of files.characters) out[name] = { person: true, model: c.figure, body: "still", use: false }
   return out
@@ -58,7 +78,7 @@ export function levelOf(files: Files, name: string): Laid {
   let numbers = new Map<string, number>()
   /** The same without what rules changed. */
   let placed = filled, counted = numbers
-  let someone: (name: string) => V3 | null = () => null
+  let someone: (name: string) => V3 | null = () => null, isHidden: (thing: string) => boolean = () => false
   const number = (n: string): number => numbers.get(n) ?? -1
   /** The things as they are now, for those that a question is about. */
   const now = (): Record<string, Placed> => {
@@ -89,7 +109,8 @@ export function levelOf(files: Files, name: string): Laid {
       isIn: (at, area) => isIn(layout, at, area),
       resolve(who, kind, where) {
         // The player has no kind of their own.
-        const got = settle({ ...layout, spots: filled.spots }, now(), { player: PERSON, ...kinds }, host, who, { put: kind, where: where as WhereFacts & { facing?: Facing } }, number)
+        const there = Object.fromEntries(Object.entries(Object.getOwnPropertyDescriptors(now())).filter(([n]) => n === who || !isHidden(n)))
+        const got = settle({ ...layout, spots: filled.spots }, Object.defineProperties({}, there) as Record<string, Placed>, { player: PERSON, ...kinds }, host, who, { put: kind, where: where as WhereFacts & { facing?: Facing } }, number)
         if (!(got instanceof Refusal)) return got
         const { at: _, ...more } = got.more
         throw new Refusal(got.why, more)
@@ -119,13 +140,13 @@ export function levelOf(files: Files, name: string): Laid {
     fill(library, problems) {
       sizes = library
       kinds = kindFacts(files, library)
-      filled = placed = fill(place, layout, kinds, host)
+      filled = placed = fill(place, layout, kinds, host, new Set(Object.entries(place.things).filter(([n, p]) => hides(files, n, p.put, (p.where as { state?: object }).state ?? {})).map(([n]) => n)))
       this.start = filled.start
       problems.push(...[...layout.refused, ...filled.refused].map(r => new Refusal(r.why, { ...r.more, at: entry(`places/${name}.js`, r.more.at ?? "") })))
       return new Map(Object.entries(filled.things))
     },
     count(names) { counted = new Map(names.map((n, i) => [n, i])); numbers = new Map(counted) },
-    follow(find) { someone = find },
+    follow(find, hidden) { someone = find; isHidden = hidden },
     plan: how => plan(place, layout, filled, { name, ...how }),
     areas: Object.keys(layout.areas),
   }

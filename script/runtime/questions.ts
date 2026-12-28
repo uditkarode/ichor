@@ -1,6 +1,6 @@
 /** What rules, tests and agents can ask about a place that is filled: where things are, who gets where, and who sees what. */
 import type { host, V3 } from "./host.js"
-import { axes, outward } from "./flat.js"
+import { axes, outward, within } from "./flat.js"
 import { settle } from "./fill.js"
 import type { Asked, KindsFacts, Placed } from "./fill.js"
 import { areaOf, isIn } from "./areas.js"
@@ -64,9 +64,10 @@ export function questions(level: Layout, now: Now, asked: Asked & Pick<typeof ho
     if (p.person) return [p.at]
     let base = p
     while (base.on && things[base.on]) base = things[base.on]!
-    const x = axes(base.block.at[0], base.block.at[2], base.heading), [hu, , hv] = base.block.half, y = base.block.at[1] - base.block.half[1]
+    // What stands on something is used from the side that its own front looks to, over the edge of that.
+    const x = axes(p.block.at[0], p.block.at[2], p.heading), e = within(x, { x: base.block.at[0], z: base.block.at[2], hu: base.block.half[0], hv: base.block.half[2], turn: base.block.turn }), y = base.block.at[1] - base.block.half[1]
     const out: V3[] = p.front ? [p.front] : []
-    for (const more of [0.4, 0.8]) for (const [u, v] of [[0, -hv - more], [-hu - more, 0], [hu + more, 0], [-hu, -hv - more], [hu, -hv - more], [0, hv + more]] as const) {
+    for (const more of [0.4, 0.8]) for (const [u, v] of [[0, e.v0 - more], [e.u0 - more, 0], [e.u1 + more, 0], [e.u0, e.v0 - more], [e.u1, e.v0 - more], [0, e.v1 + more]] as const) {
       const [gx, gz] = outward(x, u, v)
       if (Math.hypot(gx - p.block.at[0], gz - p.block.at[2]) > REACH) continue
       const hit = asked.ray([gx, y + 1.2, gz], p.block.at, -1)

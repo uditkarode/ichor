@@ -601,7 +601,7 @@ function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, 
   remade = from ? [...renewed("world.state", s.shared), ...[...s.things, ...s.people].flatMap(x => renewed(x.name, x.state))] : []
   const w = new World(files, laid!.map, s, () => fresh(seed), spares)
   useWorld(w)
-  laid!.follow(name => w.person(name)?.at ?? null)
+  laid!.follow(name => w.person(name)?.at ?? null, name => w.thing(name)?.shown === false)
   w.keeps = () => ({
     filling: filled, motion: person && !w.wants.still ? "" : host.motion(), heard: w.heard,
     moved: w.s.things.filter(t => { if (t.spawned) return false; const p = filling!.things[t.slot]!; return t.home.at.some((x, k) => x !== p.at[k]) || t.home.turn.some((x, k) => x !== p.turn[k]) }).map(t => t.name),
