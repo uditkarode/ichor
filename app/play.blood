@@ -24,6 +24,8 @@ pub struct Play {
     priv filling: str
     /// What the pictures, the sounds and the glTF files in assets/ were like when the world was made.
     priv drawn: u64
+    /// Fields of the look that the scene of the place comes with.
+    priv scene_look: Vec<(str, f32)> = []
     /// What the files of the game were like when they were read, and when they were last looked at.
     priv stamp: u64
     priv looked: u64 = 0
@@ -152,25 +154,28 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
     Made { scene: move s, stage: move stage, motion: move motion, people: move people, names: [p.name.clone() for p in filling.people], base: base_text, filling: filling_text, bodied: filling.player is .Some(_) }
 }
 
-/// Opens a place of a game: the first one when `place` is none.
-fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<str>, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+/// Opens a place of a game: the first one when `place` is none. `told` hears now and then how much of the work is done, from 0 to 1.
+fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<str>, move settings: ichor.render.Settings, told: f32 -> ()) -> Session needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     try {
-        let library = library_of(folders.engine, folders.game)?
+        // A packed game has only the models that it can use inside, and its rules go by the list that there was before.
+        let library = if folders.packed { ichor.game.read_pack(folders.engine)?.library.clone() } else { library_of(folders.engine, folders.game)? }
         let stamp = stamp_of(folders)?
         let g = ichor.game.Game.open(folders, library, .None)?
         let mistakes = g.check_types()?
         if g.tell("engine_runs", mistakes, library)? != "" { fail ichor.game.Wrong { json: g.tell("engine_answer", "", library)? } }
         let which = g.place_named(place)?
+        told(0.05)
         let Made { scene, stage, motion, people, names, base, filling, bodied } = make_place(mut g, folders, library, which)?
 
         let view_ = scene.view
         let settings_ = [(x.0.clone(), x.1) for x in scene.settings]
-        let world = ichor.render.World.load(dev, move scene, settings.texture_limit, "shaders")?
-        let session = Session.new(ichor.render.Renderer.new(dev, move world, view_, move settings, "shaders")?, move motion, move people, Hearing.new([]))
+        told(0.25)
+        let world = ichor.render.World.load_told(dev, move scene, settings.texture_limit, "shaders", |x| told(0.25 + x * 0.35))?
+        let session = Session.new(ichor.render.Renderer.new_told(dev, move world, view_, move settings, "shaders", |x| told(0.6 + x * 0.35))?, move motion, move people, Hearing.new([]))
         for x in settings_ { session.put(x.0, x.1) }
         session.open_screens(folders, [])?
         session.hearing.mixer.load(ichor.game.recordings_of(folders)?)
-        session.plays.push(Play { game: move g, stage: move stage, folders: folders.clone(), library, place: which, names, base, filling, drawn: stamp_of_drawn(folders)?, stamp })
+        session.plays.push(Play { game: move g, stage: move stage, folders: folders.clone(), library, place: which, names, base, filling, drawn: stamp_of_drawn(folders)?, stamp, scene_look: look_in(settings_) })
         session.player.on = true
         session.give_body(bodied)?
         session.plays[0].keeping = Keeping.read(folders, session.r.settings.upscale)?
@@ -219,6 +224,7 @@ priv fn Session.show_place(mut s: Session, move made: Made, place: str) needs { 
     s.plays[0].base = base
     s.plays[0].filling = filling
     s.plays[0].drawn = stamp_of_drawn(s.plays[0].folders)?
+    s.plays[0].scene_look = look_in(settings_)
     for x in settings_ { s.put(x.0, x.1) }
     s.give_body(bodied)?
     s.stale = true
@@ -433,6 +439,7 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
         s.people.tell(mut s.motion, i, now, if p.doing == ichor.game.SITS { .Some(p.seat) } else { .None }, falls)?
     }
     for x in news.names { if x.0 < s.plays[0].names.len() { s.plays[0].names[x.0] = x.1.clone() } }
+    if news.scene_look { s.take_scene_look() }
     s.plays[0].keeping.hear(news)
     for text in news.looks { s.take_look(text) }
     if news.mouse_free is .Some(yes) { s.plays[0].mouse_free = yes }
@@ -595,13 +602,27 @@ priv fn Session.glide(mut s: Session, g: Grasp, to: ichor.scene.Place, middle: m
     for m in s.motion.movers_of(g.thing) { s.r.world.place(m.0, own.mul(m.1), true) }
 }
 
+/// The settings of a scene that looks of a game can change.
+priv fn look_in(settings: [(str, f32)]) -> Vec<(str, f32)> { [(x.0.clone(), x.1) for x in settings if ichor.light.is_in_looks(x.0)] }
+
+/// Sets the time of day and the weather as the scene of the place has them.
+priv fn Session.take_scene_look(mut s: Session) {
+    let d = ichor.render.Look {}
+    s.r.look = ichor.render.Look {
+        sun_height: d.sun_height, sun_heading: d.sun_heading, haze: d.haze, night: d.night, clouds: d.clouds, wind: d.wind, moon: d.moon, moon_height: d.moon_height
+        moon_heading: d.moon_heading, stars: d.stars, fog: d.fog, wet: d.wet, rain: d.rain, emission: d.emission, warmth: d.warmth, exposure: d.exposure
+        fixed_exposure: d.fixed_exposure, adapts: d.adapts, aperture: d.aperture, shutter: d.shutter, ..s.r.look
+    }
+    for x in s.plays[0].scene_look.clone() { s.put(x.0, x.1) }
+}
+
 /// Sets the time of day and the weather as a rule or a place told it.
 priv fn Session.take_look(mut s: Session, text: str) { for c in ichor.light.changes_in(text) { s.put(c.0, c.1) } }
 
 /// Reads the files of the game again when one of them changed. What goes on in the game stays, as far as the new files have a
 /// place for it. Files that can't run change nothing.
 pub fn Session.follow_files(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, ichor.gpu.GpuError } {
-    if s.plays.len() == 0 || std.perf.now_ns() - s.plays[0].looked < LOOKS_AGAIN { return }
+    if s.plays.len() == 0 || s.plays[0].folders.packed || std.perf.now_ns() - s.plays[0].looked < LOOKS_AGAIN { return }
     s.plays[0].looked = std.perf.now_ns()
     let stamp = stamp_of(s.plays[0].folders)?
     if stamp == s.plays[0].stamp { return }

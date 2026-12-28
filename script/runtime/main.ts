@@ -4,6 +4,7 @@
  */
 import { Bot, Failed, moment, watched } from "./bot.js"
 import { Bots } from "./bots.js"
+import type { PlayersTold, WayTold } from "./bots.js"
 import { sorted } from "./defs.js"
 import type { Data, Files, KindDef, ModelDef, PlaceDef } from "./defs.js"
 import { isButton } from "./buttons.js"
@@ -124,7 +125,11 @@ function wrong(files: Files): Refusal[] {
 
 /** What `try` found so far. */
 interface Found { test?: string; step?: string; second?: number; happened?: string[] }
-const found: { failed: (Told & Found)[]; passed: string[]; proven: Set<string>; log: Record<string, string[]>; began: number } = { failed: [], passed: [], proven: new Set(), log: {}, began: 0 }
+const found: { failed: (Told & Found)[]; passed: string[]; proven: Set<string>; log: Record<string, string[]>; took: Record<string, number>; began: number } = { failed: [], passed: [], proven: new Set(), log: {}, took: {}, began: 0 }
+/** The same as text, for the process that this one helps. */
+interface Part { failed: (Told & Found)[]; passed: string[]; proven: string[]; log: Record<string, string[]>; took: Record<string, number>; places: string[] }
+/** Milliseconds that a test counts for before it was ever played, those that a helper has to save to be worth its start, and those from which on the answer tells how long one took. */
+const [UNPLAYED, WORTH, SLOW] = [4000, 4000, 10000]
 /** Mistakes in one answer. The rest is counted. */
 const MOST_FAILED = 12
 /** How many lines of what happened are told of a test that failed, and of the live game. */
@@ -437,6 +442,35 @@ const calls: Record<string, (text: string) => unknown> = {
     return undefined
   },
 
+  /** Notes how many milliseconds a test took. */
+  engine_took(text: string) { const { name, ms } = JSON.parse(text) as { name: string; ms: number }; found.took[name] = ms; return undefined },
+  /** How long each test took the last time that it was played, as a text for the next time. */
+  engine_times(before: string) {
+    const all = { ...(before ? JSON.parse(before) as Record<string, number> : {}), ...found.took }
+    return Object.fromEntries(Object.entries(all).filter(([n]) => game().files.tests.has(n)))
+  },
+  /** Shares tests among processes that take about as long as each other, the longest tests first. */
+  engine_shares(text: string) {
+    const { tests, took, most } = JSON.parse(text) as { tests: string[]; took: string; most: number }
+    const last = took ? JSON.parse(took) as Record<string, number> : {}, ms = (t: string): number => last[t] ?? UNPLAYED
+    const total = tests.reduce((a, t) => a + ms(t), 0), shares = Array.from({ length: Math.max(1, Math.min(most, tests.length, 1 + Math.floor(total / WORTH))) }, () => ({ ms: 0, tests: [] as string[] }))
+    for (const t of [...tests].sort((a, b) => ms(b) - ms(a))) { const least = shares.reduce((a, b) => (b.ms < a.ms ? b : a)); least.ms += ms(t); least.tests.push(t) }
+    return shares.map(s => s.tests).filter((t, i) => !i || t.length)
+  },
+  /** What this process found, for the one that it helps. */
+  engine_told(): Part { return { ...found, proven: [...found.proven], places: [...laidOut] } },
+  /** Puts what a helper found to the rest. */
+  engine_add(text: string) {
+    const part = JSON.parse(text) as Part
+    found.failed.push(...part.failed)
+    found.passed.push(...part.passed)
+    for (const p of part.proven) found.proven.add(p)
+    for (const p of part.places) laidOut.add(p)
+    Object.assign(found.log, part.log)
+    Object.assign(found.took, part.took)
+    return undefined
+  },
+
   /** Finds ways to the goal of the place that is open, for the bots that play it with the next calls. */
   engine_bots(text: string) { bots = botsHere((JSON.parse(text) as { seconds: number }).seconds); return undefined },
   /** Lets one bot play. Returns the seconds that it played. */
@@ -447,8 +481,14 @@ const calls: Record<string, (text: string) => unknown> = {
     bots!.broke(seed, answer.failed[0]!)
     return undefined
   },
-  /** All that the bots found, with a note beside it. */
-  engine_bots_answer(text: string) { return bots!.answer(JSON.parse(text) as string) },
+  /** The ways to the goal for a helper, and how that one gets them. */
+  engine_bots_ways() { return bots!.ways_told() },
+  engine_bots_know(text: string) { bots = botsHere(...(JSON.parse(text) as [number, WayTold[]])); return undefined },
+  /** What the players of a helper found, and how that comes to the rest. */
+  engine_bots_told() { return bots!.told() },
+  engine_bots_add(text: string) { bots!.add(JSON.parse(text) as PlayersTold); return undefined },
+  /** All that the bots found. The text is how many should have played, or 0 where someone asked for a number. */
+  engine_bots_answer(text: string) { return bots!.answer(Number(text)) },
 
   /** Mistakes of the compiler and of `engine_load`, for `engine_answer`. Returns something when the tests can't be played with them. */
   engine_found(text: string) {
@@ -462,14 +502,21 @@ const calls: Record<string, (text: string) => unknown> = {
     return found.failed.length ? found.failed.length : undefined
   },
 
-  /** All that `try` found. */
-  engine_answer() {
+  /** All that `try` found, in the order of the tests that the text names, however many processes played them. */
+  engine_answer(text: string) {
     const { files } = game()
+    if (text) {
+      const order = JSON.parse(text) as string[], of = (f: Found): number => (f.test === undefined ? -1 : order.indexOf(f.test)), told = new Set<string>()
+      // What is wrong with a screen or a place is told once, by the first test that came to it.
+      found.failed = found.failed.sort((a, b) => of(a) - of(b)).filter(f => { const key = f.step === undefined ? `${f.why} ${f.at ?? ""}` : `${f.test}`; return !told.has(key) && told.add(key) })
+      found.log = Object.fromEntries(Object.entries(found.log).sort(([a], [b]) => order.indexOf(a) - order.indexOf(b)))
+    }
+    const slow = Object.entries(found.took).filter(([, ms]) => ms > SLOW).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, ms]) => [n, Math.round(ms / 1000)])
     const places = [...files.places].filter(([n]) => laidOut.has(n)).map(([n, p]) => ({ place: n, goal: !p.goal ? "none" : found.proven.has(n) ? "reached by a test" : "unproven: no test gets there" }))
     return {
       ok: !found.failed.length, passed: found.passed.length, ...(found.failed.length ? { failed: found.failed.slice(0, MOST_FAILED) } : {}),
       ...(found.failed.length > MOST_FAILED ? { more_failed: found.failed.length - MOST_FAILED } : {}),
-      ...(places.length ? { places } : {}), ...(Object.keys(found.log).length ? { log: found.log } : {}),
+      ...(places.length ? { places } : {}), ...(slow.length ? { seconds: Object.fromEntries(slow) } : {}), ...(Object.keys(found.log).length ? { log: found.log } : {}),
     }
   },
 
@@ -516,9 +563,10 @@ const asked = ({ questions: q }: Laid): object => ({
   },
 })
 
-function botsHere(seconds: number): Bots {
+/** `ways` is what another process found already. */
+function botsHere(seconds: number, ways?: WayTold[]): Bots {
   const all = new Bots(game().files, laid!.name, seed => { noSaves(); return (world = begin(seed, null)) }, seconds)
-  all.prepare()
+  all.prepare(ways)
   return all
 }
 
@@ -606,7 +654,7 @@ function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, 
   settings().by = s.pad.by
   const w = new World(files, laid!.map, s, () => fresh(seed), spares)
   useWorld(w)
-  laid!.follow(name => w.person(name)?.at ?? null)
+  laid!.follow(name => w.person(name)?.at ?? null, name => { const t = w.thing(name); return !!t && (t.gone || !t.shown || t.holder !== null) })
   w.keeps = () => ({
     filling: filled, motion: person && !w.wants.still ? "" : host.motion(), heard: w.heard,
     moved: w.s.things.filter(t => { if (t.spawned) return false; const p = filling!.things[t.slot]!; return t.home.at.some((x, k) => x !== p.at[k]) || t.home.turn.some((x, k) => x !== p.turn[k]) }).map(t => t.name),

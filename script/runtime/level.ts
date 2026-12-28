@@ -27,8 +27,8 @@ export interface Laid {
   fill(sizes: Record<string, V3>, problems: Refusal[]): Map<string, Placed>
   /** Tells how the engine counts the things, by the names of all in their order. */
   count(names: readonly string[]): void
-  /** Tells where the people are while the place runs, "player" among them. */
-  follow(someone: (name: string) => V3 | null): void
+  /** Tells where the people are while the place runs, "player" among them, and which things take no room: those that are hidden or in a hand. */
+  follow(someone: (name: string) => V3 | null, away: (name: string) => boolean): void
   /** A labelled picture and the facts of the place as it was filled. */
   plan(how: Omit<PlanDef, "name">): Plan
   /** The names of all areas. */
@@ -58,6 +58,7 @@ export function levelOf(files: Files, name: string): Laid {
   /** The same without what rules changed. */
   let placed = filled, counted = numbers
   let someone: (name: string) => V3 | null = () => null
+  let away: (name: string) => boolean = () => false
   const number = (n: string): number => numbers.get(n) ?? -1
   /** The things as they are now, for those that a question is about. */
   const now = (): Record<string, Placed> => {
@@ -88,7 +89,9 @@ export function levelOf(files: Files, name: string): Laid {
       isIn: (at, area) => isIn(layout, at, area),
       resolve(who, kind, where) {
         // The player has no kind of their own.
-        const got = settle({ ...layout, spots: filled.spots }, now(), { player: PERSON, ...kinds }, host, who, { put: kind, where: where as WhereFacts & { facing?: Facing } }, number)
+        const things = now(), asked = Object.values(where)
+        for (const n in things) if (n !== who && !asked.includes(n) && away(n)) delete things[n]
+        const got = settle({ ...layout, spots: filled.spots }, things, { player: PERSON, ...kinds }, host, who, { put: kind, where: where as WhereFacts & { facing?: Facing } }, number)
         if (!(got instanceof Refusal)) return got
         const { at: _, ...more } = got.more
         throw new Refusal(got.why, more)
@@ -124,7 +127,7 @@ export function levelOf(files: Files, name: string): Laid {
       return new Map(Object.entries(filled.things))
     },
     count(names) { counted = new Map(names.map((n, i) => [n, i])); numbers = new Map(counted) },
-    follow(find) { someone = find },
+    follow(find, isAway) { someone = find; away = isAway },
     plan: how => plan(place, layout, filled, { name, ...how }),
     areas: Object.keys(layout.areas),
   }

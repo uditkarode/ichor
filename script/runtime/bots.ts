@@ -21,7 +21,13 @@ interface Way {
   needs: string[]
   /** The state at its end. */
   end: Record<string, string>
+  /** Whose way it is: a test, or the player with this seed, of whose steps these are needed. */
+  from: { test: string } | { seed: number; steps: number[] }
 }
+/** A way as text, for another process. */
+export type WayTold = Omit<Way, "def">
+/** What some of the players found, for another process. */
+export interface PlayersTold { ran: Ran[]; went: string[]; used: string[]; rules: string[]; speeds: Player["speeds"] }
 
 /**
  * strong: someone who knows the way to the goal goes there. weak: the same for someone who is slow, slips and throws badly.
@@ -98,28 +104,39 @@ export class Bots {
   /** Whether the game is won, or went on from a place that has no goal of its own. */
   private reached(w: World): boolean { return w.s.stage === "won" || (!this.def.goal && w.s.next !== null) }
   /** Finds ways to the goal: the tests that get there, or else what a bot does that gets there. */
-  prepare(): void {
+  prepare(known?: readonly WayTold[]): void {
+    for (const w of known ?? []) {
+      const steps = "seed" in w.from ? this.explorer(w.from.seed).steps : []
+      this.ways.push({ ...w, def: "test" in w.from ? this.files.tests.get(w.from.test)! : through(this.place, w.from.steps.map(i => steps[i]!)) })
+    }
+    if (known) return
     for (const [name, def] of this.files.tests) {
       if (def.place !== this.place) continue
       const w = this.begin(1)
       const bot = new Noting(w, this.files, def, new Screens(this.files))
       try { def.play({ bot, world: w.face, player: w.playerFace, expect() {} }) } catch { /* `try` tells about it. */ }
       this.note(w)
-      if (this.reached(w)) this.ways.push({ name: `the test ${name}`, def, ticks: bot.ticks, needs: bot.needs, end: state(w) })
+      if (this.reached(w)) this.ways.push({ name: `the test ${name}`, def, ticks: bot.ticks, needs: bot.needs, end: state(w), from: { test: name } })
     }
     for (let seed = 1; seed <= TRIES && !this.ways.length; seed++) this.find(seed)
   }
   private player(seed: number, sort: Sort, needs: readonly string[]): Player {
     return (this.now = new Player(this.begin(seed), this.files, new Screens(this.files), seed, sort === "weak" ? SKILLS.weak : SKILLS.strong, needs))
   }
-  private find(seed: number): void {
+  /** Someone who looks for the goal alone. */
+  private explorer(seed: number): Player {
     const p = this.player(seed, "strong", [])
     p.play(this.seconds * 2 * SECOND, () => p.explore(this.seconds * 2, 0))
+    return p
+  }
+  private find(seed: number): void {
+    const p = this.explorer(seed)
     if (!this.reached(p.w)) return
-    let steps = p.steps
-    const wins = (some: Player["steps"], most: number): Player | null => {
+    const all = p.steps
+    let steps = all.map((_, i) => i)
+    const wins = (some: readonly number[], most: number): Player | null => {
       const q = this.player(1, "strong", [])
-      q.play(most, () => q.playThrough({ place: this.place, play: ({ bot }) => { for (const s of some) s(bot) } }))
+      q.play(most, () => q.playThrough(through(this.place, some.map(i => all[i]!))))
       return this.reached(q.w) ? q : null
     }
     let best = wins(steps, p.ticks * 2)
@@ -129,8 +146,19 @@ export class Bots {
       const q = wins(less, best.ticks + SECOND)
       if (q) { steps = less; best = q }
     }
-    const def: TestDef = { place: this.place, play: ({ bot }) => { for (const s of steps) s(bot) } }
-    this.ways.push({ name: "a bot", def, ticks: best.ticks, needs: [...best.used], end: state(best.w) })
+    this.ways.push({ name: "a bot", def: through(this.place, steps.map(i => all[i]!)), ticks: best.ticks, needs: [...best.used], end: state(best.w), from: { seed, steps } })
+  }
+
+  // --- More processes
+
+  ways_told(): [number, WayTold[]] { return [this.seconds, this.ways.map(({ def: _, ...w }) => w)] }
+  told(): PlayersTold { return { ran: this.ran, went: [...this.went], used: [...this.used], rules: [...this.rules], speeds: this.speeds } }
+  add(of: PlayersTold): void {
+    this.ran.push(...of.ran)
+    for (const a of of.went) this.went.add(a)
+    for (const u of of.used) this.used.add(u)
+    for (const r of of.rules) this.rules.add(r)
+    for (const k of ["walk", "run", "sneak"] as const) this.speeds[k].push(...of.speeds[k])
   }
 
   // --- Runs
@@ -218,8 +246,11 @@ export class Bots {
 
   // --- The answer
 
-  answer(note: string): object {
+  /** `wanted` is how many should have played, or 0 where someone asked for a number. */
+  answer(wanted: number): object {
     const { ran, def } = this
+    ran.sort((a, b) => a.seed - b.seed)
+    const note = ran.length < wanted && ran.length > 0 ? `a tick of this place takes long, so there was time for ${ran.length} players only. More play with runs=${wanted}` : ""
     const all = new Map<string, { t: Ran["troubles"][number]; seed: number; runs: number; spots: V3[] }>()
     for (const r of ran) for (const t of r.troubles) {
       const had = all.get(t.key)
@@ -292,6 +323,9 @@ export class Bots {
     return { ...(Object.keys(areas).length ? { areas } : {}), ...(things.length ? { unused: things } : {}), ...(rules.length ? { rules } : {}) }
   }
 }
+
+/** What someone does who takes these steps. */
+const through = (place: string, steps: Player["steps"]): TestDef => ({ place, play: ({ bot }) => { for (const s of steps) s(bot) } })
 
 /** The state of all things and of the game, for a comparison. */
 function state(w: World): Record<string, string> {

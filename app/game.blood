@@ -104,7 +104,7 @@ priv fn rest_of(args: [str]) -> str { std.text.join([a.clone() for a in args if 
 priv fn whole(x: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } { std.path.resolve(x)? }
 
 /// Runs a command about a game and returns its answer.
-fn about_game(command: str, args: [str]) -> str needs { ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError, ichor.motion.MotionError } {
+fn about_game(command: str, args: [str]) -> str needs { std.os.Libc, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError, ichor.motion.MotionError } {
     if command == "find" { return look_for(args)? }
     if command == "add" { return add_to_game(option(args, "engine") ?? ".", args)? }
     let rest = rest_of(args)
@@ -125,14 +125,16 @@ fn about_game(command: str, args: [str]) -> str needs { ichor.script.Js, ichor.s
                 ichor.game.trial(folders, library, aim, rest)?
             }
             "try" => {
+                aim.help = .Some(help()?)
                 let answer = ichor.game.attempt(folders, library, aim)?
                 // What only looked at a part is not what the last whole check found.
                 if aim.place is .None && aim.tests is .None { std.sys.Fs.write(folders.out("try.json"), std.bytes.of_str(answer))? }
                 answer
             }
-            "bots" => ichor.game.play_alone(folders, library, aim.place, ichor.game.Crew { runs: whole_number(args, "runs", 1000)?, seconds: whole_number(args, "seconds", 3600)? ?? 60, seed: aim.seed })?
+            "bots" => ichor.game.play_alone(folders, library, aim.place, ichor.game.Crew { runs: whole_number(args, "runs", 1000)?, seconds: whole_number(args, "seconds", 3600)? ?? 60, seed: aim.seed, help: .Some(help()?) })?
             "done" => {
                 if rest == "" { fail Refused { why: "done needs a sentence about what works now", example: "ichor done 'The guard hears a glass that breaks' game=$engine/games/cafe_night" } }
+                aim.help = .Some(help()?)
                 let answer = ichor.game.attempt(folders, library, aim)?
                 std.sys.Fs.write(folders.out("try.json"), std.bytes.of_str(answer))?
                 if is_refusal(answer) { return answer }
@@ -150,6 +152,12 @@ fn about_game(command: str, args: [str]) -> str needs { ichor.script.Js, ichor.s
         ichor.game.Wrong { json } => json
         _ => ?
     }
+}
+
+/// Half of the cores play tests, so that the rest of the computer goes on.
+priv fn help() -> ichor.game.Help needs { std.os.Libc, std.sys.Process } fails { std.sys.IoError } {
+    let cores = std.os.cpu_count()
+    ichor.game.Help { program: std.sys.Process.self_path()?, most: std.num.max(cores / 2, 1) - 1 }
 }
 
 priv fn whole_number(args: [str], name: str, most: u64) -> Option<u64> fails { Refused } {
