@@ -36,6 +36,7 @@ import { explain, IMPORTS, SHAPES, UNUSED } from "./mistakes.js"
 import type { Laid } from "./level.js"
 import { clipsOf } from "./animals.js"
 import { plainKinds, readLibrary, takeUsed } from "./library.js"
+import { readClips } from "./stances.js"
 import type { Library } from "./library.js"
 
 /** What stays for as long as the scripts are loaded. */
@@ -123,6 +124,7 @@ const calls: Record<string, (text: string) => unknown> = {
     const made = (globalThis as unknown as { files_of_game: Record<string, unknown> }).files_of_game
     const library = readLibrary()
     const { files, problems } = sorted(made)
+    files.clips = readClips()
     files.animals = library.animals
     plainKinds(files, library)
     takeUsed(files, library, Object.keys(made))
@@ -131,7 +133,7 @@ const calls: Record<string, (text: string) => unknown> = {
     loadProblems = [...rustProblems, ...problems.map(told)]
     const known = knownPlaces(files)
     return {
-      names: declared(files, { ...known, models: Object.keys(library.models), figures: library.figures, animalClips: clipsOf(library.animals) }),
+      names: declared(files, { ...known, models: Object.keys(library.models), figures: library.figures, clips: [...files.clips.keys()], animalClips: clipsOf(library.animals) }),
       problems: loadProblems,
       title: files.game.title, first: files.game.first, places: [...files.places.keys()],
       tests: [...files.tests].map(([name, t]) => ({ name, place: t.place })),
@@ -539,7 +541,7 @@ function fresh(seed: number): WorldState {
   const brought = new Map((arrival?.items ?? []).filter(i => f.things.some(t => t.name === i.name)).map(i => [i.name, i]))
   const copy = (d: Record<string, Data> | undefined): Record<string, Data> => cloned(d ?? {})
   const person = (name: string, kind: string, at: [number, number, number], heading: number, state: Record<string, Data>, route: string[], wait: number): WorldState["people"][number] => ({
-    name, kind, state, at: [...at], heading, speed: 0, side: 0, spin: 0, sneaks: false, posture: "stands", seat: null, act: null, items: [], task: resting(0), route: { spots: route, wait }, notice: 0, sees: {}, saying: null, looks: null, stride: 0,
+    name, kind, state, at: [...at], heading, speed: 0, side: 0, spin: 0, sneaks: false, posture: "stands", seat: null, act: null, stance: null, items: [], task: resting(0), route: { spots: route, wait }, notice: 0, sees: {}, saying: null, looks: null, stride: 0,
   })
   const came = arrival?.at ? laid!.map.at(arrival.at) : null
   const start = { at: came ?? laid!.start.at, heading: laid!.start.heading }

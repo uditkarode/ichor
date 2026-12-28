@@ -11,6 +11,7 @@ pub struct Play {
     names: Vec<str>
     /// What the player does with their hands, and what is in them.
     act: Option<ichor.people.Act> = .None
+    stance: Option<ichor.people.Stance> = .None
     load: Option<ichor.people.Load> = .None
     /// Things that people have in their hands, as they were shown last.
     grasps: Vec<Grasp> = []
@@ -129,6 +130,8 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
     let from_ = [std.path.join(folders.engine, f) for f in FIGURES]
     if !FIGURES.any(|f| f == own) { from_.push(std.path.join(folders.engine, own)) }
     from_.push(std.path.join(folders.game, OWN_FIGURES))
+    // Clips of the game are in its folder assets/clips.
+    from_.push(std.path.join(folders.game, "assets"))
     let people = load_people(mut s, from_, 0, chairs, roles)?
     people.enter(mut s)
     motion.host(people.all.len(), ichor.sound.Stuff.Cloth.index())?
@@ -373,6 +376,7 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
     s.plays[0].in_hands = s.held_now(news.acts)?
     s.plays[0].act = s.act_of(news.acts, 1)
     s.plays[0].load = s.load_of(1)
+    s.plays[0].stance = s.stance_of(news.acts, 1).0
     for i in 0..news.people.len() {
         let p = news.people[i]
         let who = i + 2
@@ -382,7 +386,7 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
             falls = .Some(math.Vec3.ZERO)
             for x in news.acts { if x.who == who && x.name == "fall" { if x.to is .Some(to) { falls = .Some(to.sub(p.at).normalize_or_zero().scale(FALLS)) } } }
         }
-        let now = ichor.people.State { at: p.at, heading: p.heading, speed: p.speed, side: p.side, low: p.low, doing, looks: p.looks, act: s.act_of(news.acts, who), load: s.load_of(who), stunt: s.stunt_of(news.acts, who, i) }
+        let now = ichor.people.State { at: p.at, heading: p.heading, speed: p.speed, side: p.side, low: p.low, doing, looks: p.looks, act: s.act_of(news.acts, who), load: s.load_of(who), stunt: s.stunt_of(news.acts, who, i), stance: s.stance_of(news.acts, who).0 }
         s.people.tell(mut s.motion, i, now, if p.doing == ichor.game.SITS { .Some(p.seat) } else { .None }, falls)?
     }
     for text in news.looks { s.take_look(text) }
@@ -405,17 +409,36 @@ const FALLS: f32 = 1.3
 priv fn Session.act_of(s: Session, acts: [ichor.game.Move], who: u64) -> Option<ichor.people.Act> {
     for x in acts {
         if x.who != who { continue }
-        let .Some(deed) = ichor.people.Deed.named(x.name) else { return .None }
+        if x.name.starts_with(STANCE_MARK) { continue }
+        let .Some(deed) = ichor.people.Deed.named(x.name) else {
+            let .Some(clip) = s.people.cast.done_by(s.kind_of(who), x.name) else { return .None }
+            return .Some(ichor.people.Act { deed: .Play, since: x.since, seconds: x.seconds, to: x.to, clip, loose: x.name == "pull_up" })
+        }
         return .Some(ichor.people.Act { deed, since: x.since, seconds: x.seconds, touch: x.touch, to: x.to, load: if x.thing is .Some(t) { .Some(s.load_of_thing(t)) } else { .None } })
     }
     .None
+}
+
+/// What is before the names of stances in the list of what people do.
+const STANCE_MARK: str = "stance."
+
+/// How someone carries their body, and the place that they aim at.
+priv fn Session.stance_of(s: Session, acts: [ichor.game.Move], who: u64) -> (Option<ichor.people.Stance>, Option<math.Vec3>) {
+    for x in acts { if x.who == who && x.name.starts_with(STANCE_MARK) { return (s.people.cast.stance(s.kind_of(who), x.name[STANCE_MARK.len()..]), x.to) } }
+    (.None, .None)
+}
+
+/// The kind of figure that someone has, numbered as in `host.hold`. A player without a body has that of the first one.
+priv fn Session.kind_of(s: Session, who: u64) -> u64 {
+    let i = if who == 1 { s.player.body ?? 0 } else { s.people.first_role() + who - 2 }
+    if i < s.people.all.len() { s.people.all[i].kind } else { 0 }
 }
 
 /// The same for an animal, which is the character of that number.
 priv fn Session.stunt_of(s: Session, acts: [ichor.game.Move], who: u64, role: u64) -> Option<ichor.people.Stunt> {
     let kind = s.people.all[s.people.first_role() + role].kind
     let .Some(b) = s.people.cast.kinds[kind].creature else { return .None }
-    for x in acts { if x.who == who { return b.stunt(x.name, x.since, x.seconds, x.to) } }
+    for x in acts { if x.who == who && !x.name.starts_with(STANCE_MARK) { return b.stunt(x.name, x.since, x.seconds, x.to) } }
     .None
 }
 

@@ -71,6 +71,15 @@ A `#[state]` struct is bytes for the scripts, with a text of all its fields and 
 
 A model with bones that are not those of a person becomes an animal or another creature. `tools/creature.py` finds its legs, neck, head and tail, takes its clips by their names or their movement, and cuts those that walk to one round of the feet. `creature_borrow.py` gives it the clips of the wolf in `assets/animals` that it lacks, and `creature_gait.py` makes a trot out of its walk. `creature.json` beside the figure tells `pkg/people/creature.blood` and `runtime/animals.ts` how it is built. `uv run tools/animals.py` makes the animals of the library.
 
+## Movements from other files
+
+`ichor add clip from=FILE game=GAME` makes a movement out of the animation of a person in an FBX, glTF, GLB, VRM or BVH file. `tools/add_clip.py` does the work, with the bones that `add character` finds.
+
+- Each bone turns as in the file, beginning from the pose at rest, or from the straightest moment where a recording has no such pose. The length of the legs says how far the hips go. Hands keep their distance to each other and to the body.
+- It is in `GAME/assets/clips/NAME.gltf`, once for women as `f_NAME` and once for men as `m_NAME`. `extras` in it has `speed`, in meters a second, and `loops`.
+- `act` plays it once and `stance` until something else is said: its last pose stays when it does not loop. `runtime/stances.ts` has the stances of the engine, and `pkg/people/stances.blood` plays them. While someone walks, a stance that is about the arms has only those, and one with a speed goes on as fast as they get on.
+- `tools/moves.py` made the movements for action games that way, for the library.
+
 ## Rules for the runtime
 
 - All that can change is plain data in the state of the world, so that it can be saved and compared. No hidden variables.

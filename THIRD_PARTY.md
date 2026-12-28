@@ -29,6 +29,15 @@
 
 `tools/fetch_tsrs.sh` downloads [tsrs](https://github.com/oxc-project/tsrs), a TypeScript compiler under Apache 2.0.
 
+## Movements
+
+`tools/moves.py` makes the clips `stance_*` and `act_*` in `assets/people/clips` out of motions of others. It puts them onto the skeleton of the people, cuts them, and turns some of them.
+
+| What | From | License |
+| --- | --- | --- |
+| `stance_block`, `stance_crawl`, `act_kick` | The [Open Motion Project](https://accad.osu.edu/research/motion-lab/mocap-system-and-data) by ACCAD, The Ohio State University | [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| all others | [Mesh2Motion](https://github.com/Mesh2Motion/mesh2motion-app) | CC0 |
+
 ## Things in the street
 
 `tools/props.py` downloads these models, takes away triangles, makes their pictures smaller and compresses them. It repaints the cars, puts `car_dark` on the wheels of `car_red`, gives `car_dark` and `van_white` other number plates, leaves out parts of some scenes, and makes other props out of parts of some models: a slice of bread in a basket, a piece of a pizza on a plate.

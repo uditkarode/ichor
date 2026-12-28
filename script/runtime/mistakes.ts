@@ -1,10 +1,12 @@
 /** Turns what the compiler prints into answers with the names that would have been right. */
+import { clipsOf } from "./animals.js"
 import type { Files } from "./defs.js"
 import { entries } from "./help.js"
 import { knownPlaces } from "./level.js"
 import type { Library } from "./library.js"
 import { nearest } from "./refusal.js"
 import { SOUNDS } from "./sounds.js"
+import { STANCES } from "./stances.js"
 import type { Told } from "./trace.js"
 
 /** The numbers of what the compiler says about names that nothing uses. */
@@ -17,7 +19,7 @@ export const SHAPES = ["2353", "2554", "2555", "2561", "2739", "2740", "2741"]
 
 /** The words of each type that is only words, such as LookName. */
 function wordsOf(types: string): Record<string, () => string[]> {
-  return Object.fromEntries([...types.matchAll(/^ {2}export type (\w+) =((?:\s*\|?\s*"[^"\n]*")+)/gm)].map(([, name, list]) => [name!, () => [...list!.matchAll(/"([^"]*)"/g)].map(w => w[1]!)]))
+  return Object.fromEntries([...types.replace(/\/\*[^]*?\*\//g, "").matchAll(/^ {2}export type (\w+) =((?:\s*\|?\s*"[^"\n]*")+)/gm)].map(([, name, list]) => [name!, () => [...list!.matchAll(/"([^"]*)"/g)].map(w => w[1]!)]))
 }
 
 /** All that a value of a type has, with what it takes over from other types. */
@@ -56,6 +58,9 @@ export function explain(text: string, game: { files: Files; library: Library } |
       ModelName: () => [...files.models.keys(), ...Object.keys(library.models)],
       MaterialName: () => [...files.materials.keys(), ...lists["EngineMaterial"]!()],
       FigureName: () => library.figures,
+      ClipName: () => [...files.clips.keys()],
+      Stance: () => [...Object.keys(STANCES), ...files.clips.keys()],
+      Act: () => [...lists["Gesture"]!(), ...files.clips.keys(), ...lists["AnimalAct"]!(), ...clipsOf(library.animals)],
       PlaceName: () => [...files.places.keys()],
       BaseName: () => knownPlaces(files).bases,
       SoundName: () => Object.keys(SOUNDS),

@@ -10,6 +10,8 @@ export interface Known {
   /** What the library has. */
   models: string[]
   figures: string[]
+  /** The movements that the game brings itself. */
+  clips: string[]
   /** Clips of the figures that are animals. */
   animalClips: string[]
 }
@@ -34,6 +36,7 @@ declare module "ichor" {
   interface Materials { ${all(files.materials.keys())} }
   interface AnimalClips { ${all(known.animalClips)} }
   interface Figures { ${all(known.figures)} }
+  interface Clips { ${all(known.clips)} }
   interface Places { ${all(files.places.keys())} }
   interface Bases { ${all(known.bases)} }
   interface Sounds { ${all(Object.keys(SOUNDS))} }

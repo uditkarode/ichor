@@ -2,11 +2,12 @@
 import { host } from "./host.js"
 import type { Q4, V3 } from "./host.js"
 import { actOf, alongside, bodyOf, CALLS, mouthOff, roomOf, speedsOf } from "./animals.js"
-import { CHAIR_FRONT, GESTURES, handle, isLarge, KNOCKS, middleOf, standOff, startAct, touches, WHOLE } from "./moves.js"
+import { CHAIR_FRONT, handle, isLarge, KNOCKS, middleOf, pointOf, standOff, startAct, touches, WHOLE } from "./moves.js"
 import type { ActState } from "./moves.js"
 import type { PersonState, ThingState, World } from "./world.js"
 import { add, ahead, byHeading, clamp, distance, dot, flat, headingTo, RADIANS, scale, sub, unit, wrapped } from "./vec.js"
 import { short } from "./story.js"
+import { mostOf, pullUpAt, secondsOf } from "./stances.js"
 
 export type TaskName = "goTo" | "follow" | "flee" | "patrol" | "lookAt" | "lookAround" | "sit" | "stand" | "fall" | "use" | "pickUp" | "putDown" | "handOver" | "throw" | "knock" | "act" | "wait" | "none"
 export interface TaskState {
@@ -136,7 +137,7 @@ function walk(w: World, p: PersonState, to: V3, near: number, dt: number): "ther
   const off = turn(p, way, dt)
   p.sneaks = t.sneak
   // Whoever has to turn far does that first, on the spot.
-  const pace = (t.sneak ? def.sneak : t.run ? def.run : body && t.name === "follow" ? alongside(speedOf(w, t.who!), left - near, def.walk, def.run) : body && left > TROTS_FROM && w.characterOf(p).walk === undefined ? def.trot : def.walk) * clamp((1.25 - off) / 0.7, 0, 1) * slow
+  const pace = Math.min(t.sneak ? def.sneak : t.run ? def.run : body && t.name === "follow" ? alongside(speedOf(w, t.who!), left - near, def.walk, def.run) : body && left > TROTS_FROM && w.characterOf(p).walk === undefined ? def.trot : def.walk, mostOf(p)) * clamp((1.25 - off) / 0.7, 0, 1) * slow
   const up = t.run || (body && t.name === "follow") ? RUN_UP : WALK_UP
   const most = Math.min(pace, Math.sqrt(2 * up * Math.max(left - near, 0)) + 0.15)
   p.speed += clamp(most - p.speed, -(up + STOPS) * dt, up * dt)
@@ -306,7 +307,24 @@ export function moveOn(w: World, p: PersonState, dt: number): void {
     if ((p.posture === "sits" && (!SEATED.has(p.task.name) || (p.task.name === "act" && bodyOf(w, p) && !SITTING.has(p.task.gesture!))) && !(p.task.name === "sit" && p.task.step > 1)) || (p.posture === "lies" && !LYING.has(p.task.name))) getUp(w, p)
     else work(w, p, dt)
   }
+  pullUp(w, p)
+  aimOn(w, p, dt)
   if (p.heading === heading) p.spin = 0
+}
+
+/** Takes someone who pulls up on an edge along the way of that movement, to the place on top that `to` is. */
+function pullUp(w: World, p: PersonState): void {
+  if (p.act?.name !== "pull_up" || !p.act.to) return
+  const { up, ahead: on } = pullUpAt(w.s.time - p.act.begun)
+  p.at = add(add(p.act.to, scale(ahead(p.heading), on)), [0, up, 0])
+}
+
+/** Lets those who aim look at it, and turn to it while they stay where they are. */
+function aimOn(w: World, p: PersonState, dt: number): void {
+  const at = p.stance && pointOf(w, p.stance)
+  if (!at) return
+  p.looks = at
+  if (p.posture === "stands" && p.speed < 0.05 && ["none", "wait", "act"].includes(p.task.name)) turn(p, headingTo(p.at, at), dt)
 }
 
 /** The thing that a task needs in their hands, or nothing when they do not have it any more. */
@@ -565,7 +583,7 @@ function work(w: World, p: PersonState, dt: number): void {
       }
       t.step = 1
       const body = bodyOf(w, p)
-      startAct(w, p, t.gesture!, { to: t.to, about: t.who, seconds: t.distance || (body ? actOf(body, t.gesture!) : GESTURES[t.gesture!]!) })
+      startAct(w, p, t.gesture!, { to: t.to, about: t.who, seconds: t.distance || (body ? actOf(body, t.gesture!) : secondsOf(w, t.gesture!)) })
       if (body && CALLS.has(t.gesture!)) w.emit(t.gesture!, w.eyes(p), {}, p.name)
       return
     }
