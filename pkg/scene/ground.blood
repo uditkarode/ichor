@@ -3,6 +3,10 @@ namespace ichor.scene
 
 /// Cells along each side of the pieces that the ground is made of.
 priv const TILE: u64 = 64
+/// How far a piece of the ground goes on under those beside it, and how far below them. Rays that hit the line between two meshes
+/// can miss both.
+priv const HEM: f32 = 0.01
+priv const HEM_DOWN: f32 = 0.05
 /// The mean light that each of `LAYERS` gives back, as `tools/nature.py` makes them.
 priv const MEANS: [math.Vec3; 8] = [
     math.Vec3 { x: 0.082, y: 0.098, z: 0.034 }, math.Vec3 { x: 0.125, y: 0.088, z: 0.056 }, math.Vec3 { x: 0.215, y: 0.195, z: 0.168 }, math.Vec3 { x: 0.430, y: 0.345, z: 0.235 }
@@ -49,28 +53,33 @@ priv fn Scene.add_ground(mut s: Scene, l: Land, materials: [u32], object: u32) {
         while i0 < n - 1 {
             let i1 = std.num.min(i0 + TILE, n - 1)
             let first_vertex = s.vertex_count().to_u32()
-            let wide = i1 - i0 + 1
+            // The corners of the piece, with one more row around them for its hem.
+            let (wide, deep) = (i1 - i0 + 3, k1 - k0 + 3)
             let (low, high) = (math.Vec3.splat(1.0e30), math.Vec3.splat(-1.0e30))
-            for k in k0..k1 + 1 { for i in i0..i1 + 1 {
-                let p = math.Vec3.new(l.lines[i], l.ys[k * n + i], l.lines[k])
+            for r in 0..deep { for c in 0..wide {
+                let (i, k) = (i0 + std.num.clamp(c, 1, wide - 2) - 1, k0 + std.num.clamp(r, 1, deep - 2) - 1)
+                let x = if c == 0 { -HEM } else if c == wide - 1 { HEM } else { 0.0 }
+                let z = if r == 0 { -HEM } else if r == deep - 1 { HEM } else { 0.0 }
+                let p = math.Vec3.new(l.lines[i] + x, l.ys[k * n + i] - (if x != 0.0 || z != 0.0 { HEM_DOWN } else { 0.0 }), l.lines[k] + z)
                 low = low.min(p)
                 high = high.max(p)
                 s.add_vertex(p, normal(l, i, k), math.Vec3.X, 1.0, p.x, p.z)
             } }
             let lists: [Vec<u32>; 8] = [[], [], [], [], [], [], [], []]
-            for k in k0..k1 { for i in i0..i1 {
+            for r in 0..deep - 1 { for c in 0..wide - 1 {
+                let (i, k) = (i0 + std.num.clamp(c, 1, wide - 3) - 1, k0 + std.num.clamp(r, 1, deep - 3) - 1)
                 let (x, z) = ((l.lines[i] + l.lines[i + 1]) * 0.5, (l.lines[k] + l.lines[k + 1]) * 0.5)
                 let layer = l.layer
                 if x.abs() < l.half && z.abs() < l.half { layer = most_of(l.layers(x, z, l.at(x, z), normal(l, i, k).y)) }
-                let a = ((k - k0) * wide + i - i0).to_u32()
-                let (b, c, d) = (a + 1, a + wide.to_u32(), a + wide.to_u32() + 1)
-                for v in if (i + k) % 2 == 0 { [a, d, b, a, c, d] } else { [a, c, b, b, c, d] } { lists[layer].push(v) }
+                let first = (r * wide + c).to_u32()
+                let (right, below) = (first + 1, first + wide.to_u32())
+                for v in if (i + k) % 2 == 0 { [first, below + 1, right, first, below, below + 1] } else { [first, below, right, right, below, below + 1] } { lists[layer].push(v) }
             } }
             for layer in 0..8u64 {
                 if lists[layer].len() == 0 { continue }
                 let first_index = s.indices.len().to_u32()
                 for v in lists[layer] { s.indices.push(v) }
-                s.meshes.push(Mesh { first_vertex, vertices: (wide * (k1 - k0 + 1)).to_u32(), first_index, triangles: (lists[layer].len() / 3).to_u32(), material: materials[layer], bounds: math.Aabb.new(low, high) })
+                s.meshes.push(Mesh { first_vertex, vertices: (wide * deep).to_u32(), first_index, triangles: (lists[layer].len() / 3).to_u32(), material: materials[layer], bounds: math.Aabb.new(low, high) })
                 s.instances.push(Instance { mesh: (s.meshes.len() - 1).to_u32(), object, to_world: math.Transform.IDENTITY })
             }
             i0 = i1

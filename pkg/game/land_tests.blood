@@ -1,0 +1,75 @@
+/// Plays small games on open ground.
+namespace ichor.game
+
+/// A hill with a box on it, a lake, and a cabin on level ground, whose door is on the way from the start to the hill.
+priv const MEADOW: str = """
+    import { place, put, room } from "ichor"
+    export default place({
+      land: {
+        size: 90,
+        features: {
+          hill: { is: "hill", at: [-22, -18], wide: 26, high: 7 },
+          lake: { is: "lake", at: [22, 0], wide: 26, deep: 3 },
+          yard: { is: "level", at: [0, 20], wide: 12 },
+        },
+        plants: { grass: { grow: "grass" }, wood: { grow: "spruce", every: 5, away_from: { hill: 1, yard: 3 } } },
+      },
+      areas: { cabin: room("4x4 m", { door_to: "yard" }) },
+      things: { box: put("box", { at: "hill" }) },
+      start: "cabin.middle",
+      goal: ({ world }) => world.thing("box").open,
+    })
+    """
+priv const CLIMBS: str = """
+    import { test } from "ichor"
+    export default test({
+      place: "yard",
+      within: 60,
+      play({ bot, world, player, expect }) {
+        expect(!world.isIn(player, "lake") && world.isIn(player, "cabin"), "the player begins in the cabin")
+        bot.use("box")
+        expect(world.thing("box").open && player.at[1] > 5, "the box is open and the player is on the hill")
+      },
+    })
+    """
+priv const WADES: str = """
+    import { test } from "ichor"
+    export default test({
+      place: "yard",
+      within: 60,
+      play({ bot, world, player, expect }) {
+        bot.goTo("lake.west")
+        expect(!world.isIn(player, "lake"), "the shore is dry")
+        const [x, y, z] = world.at("lake.west")
+        bot.goTo([x + 1.6, y, z])
+        expect(world.isIn(player, "lake"), "the player is in the lake")
+      },
+    })
+    """
+
+test "a hill, a lake and a cabin on open ground can be walked" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let answer = tried([("kinds/box.ts", BOX), ("places/yard.ts", MEADOW), ("tests/climbs.ts", CLIMBS), ("tests/wades.ts", WADES)])?
+        assert answer.contains("\"ok\":true,\"passed\":2")
+    }
+}
+
+test "a wrong word in a land is refused with the words that fit" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let word = tried([("kinds/box.ts", BOX), ("places/yard.ts", MEADOW.replace("\"spruce\"", "\"sprice\""))])?
+        assert word.contains("\"ok\":false") && word.contains("\"spruce\"") && word.contains("\"at\":\"places/yard.ts:")
+    }
+}
+
+test "a place without words about its ground has level grass, trees around it and hills in the distance" {
+    provide { std.sys.Host } {
+        let s = scene_of(Base { scene: .None, start: [0.0, 0.0, 0.0], cuts: [], doorways: [], boxes: [], lamps: [] }, Folders { engine: std.path.resolve(".")?, game: "" })?
+        let .Some(l) = s.land else { fail odd("no land") }
+        for (x, z) in [(0.0f32, 0.0f32), (20.0, -20.0), (-25.0, 10.0)] { assert l.height(x, z).abs() < 0.01 && l.water(x, z) is .None }
+        let highest: f32 = 0.0
+        for y in l.ys { highest = std.f32.max(highest, y) }
+        assert highest > 20.0
+        // Trunks are solid, and stand in woods behind the open ground.
+        assert s.unseen.len() > 4
+    }
+}

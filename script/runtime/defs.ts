@@ -1,6 +1,7 @@
 /** The functions that a game's files call. Each returns what it was given with a mark, and world.ts does the rest. */
 import { Refusal } from "./refusal.js"
 import type { PoseEffect } from "./effects.js"
+import type { LandFacts } from "./land.js"
 import type { V3 } from "./host.js"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -39,6 +40,7 @@ export interface GameDef { title: string; first: string; state?: Record<string, 
 export interface Put { put: string; where: Record<string, any> }
 export interface PlaceDef {
   base?: string
+  land?: LandFacts
   look?: string | object
   areas?: Record<string, any>
   things: Record<string, Put>
