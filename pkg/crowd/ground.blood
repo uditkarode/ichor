@@ -37,7 +37,7 @@ pub struct Ground {
     height: Vec<f32>
     /// Cells to the nearest place where a body does not fit. Zero is such a place.
     room: Vec<u8>
-    /// The same without any `Block`, and how many of those are on each cell.
+    /// The same without any `Closed`, and how many of those are on each cell.
     free_room: Vec<u8>
     blocks: Vec<u16>
     kind: Vec<u8>

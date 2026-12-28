@@ -1,0 +1,213 @@
+/// Letters of TrueType files as solid shapes.
+namespace ichor.scene
+
+/// How far a line may be from the curve that it stands for, in units of the size of a letter.
+priv const NEAR_CURVE: f32 = 0.002
+
+/// A piece of the outline of a letter, with the inside on its right.
+@derive(Copy) priv struct Stroke { a: math.Vec2, b: math.Vec2 }
+@derive(Copy) priv struct Knot { p: math.Vec2, on: bool }
+
+struct Letters { bytes: Vec<u8>, characters: u64, places: u64, outlines: u64, widths: u64, wide_ones: u64, long: bool, em: f32 }
+
+priv fn short(b: [u8], at: u64) -> u64 { std.bytes.load_u16_be(b, at).to_u64() }
+
+fn Letters.read(path: str) -> Letters needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let bytes = std.sys.Fs.read(path)?
+    if bytes.len() < 12 || std.bytes.load_u32_be(bytes, 0) != 0x0001_0000 { fail BadFile { path: path.clone(), why: "it is no TrueType font" } }
+    let at: Vec<u64> = []
+    for name in ["cmap", "loca", "glyf", "hmtx", "hhea", "head"] {
+        for i in 0..short(bytes, 4) {
+            let entry = 12 + i * 16
+            if bytes[entry..entry + 4] == std.bytes.of_str(name).view_of() { at.push(std.bytes.load_u32_be(bytes, entry + 8).to_u64()) }
+        }
+    }
+    if at.len() != 6 { fail BadFile { path: path.clone(), why: "a table is missing in it" } }
+    let characters: u64 = 0
+    for i in 0..short(bytes, at[0] + 2) {
+        let t = at[0] + std.bytes.load_u32_be(bytes, at[0] + 8 + i * 8).to_u64()
+        if short(bytes, t) == 4 { characters = t }
+    }
+    if characters == 0 { fail BadFile { path: path.clone(), why: "it has no table of characters in format 4" } }
+    Letters {
+        characters, places: at[1], outlines: at[2], widths: at[3], wide_ones: short(bytes, at[4] + 34), long: short(bytes, at[5] + 50) == 1
+        em: short(bytes, at[5] + 18).to_f32(), bytes: move bytes
+    }
+}
+
+/// The number of the shape of a character. 0 is a box.
+priv fn Letters.shape(l: Letters, character: u32) -> u64 {
+    let (c, t) = (character.to_u64(), l.characters)
+    let twice = short(l.bytes, t + 6)
+    for k in 0..twice / 2 {
+        let end = t + 14 + k * 2
+        if short(l.bytes, end) < c { continue }
+        let begin = short(l.bytes, end + twice + 2)
+        if begin > c { return 0 }
+        let (delta, range) = (short(l.bytes, end + twice * 2 + 2), end + twice * 3 + 2)
+        let offset = short(l.bytes, range)
+        if offset == 0 { return (c + delta) % 65536 }
+        let shape = short(l.bytes, range + offset + (c - begin) * 2)
+        return if shape == 0 { 0 } else { (shape + delta) % 65536 }
+    }
+    0
+}
+
+/// How far the next letter is, where the size of a letter is 1.
+priv fn Letters.width(l: Letters, shape: u64) -> f32 { short(l.bytes, l.widths + std.num.min(shape, l.wide_ones - 1) * 4).to_f32() / l.em }
+
+priv fn Letters.place(l: Letters, shape: u64) -> u64 { l.outlines + if l.long { std.bytes.load_u32_be(l.bytes, l.places + shape * 4).to_u64() } else { short(l.bytes, l.places + shape * 2) * 2 } }
+
+/// Adds the outline of a letter whose size is 1, with y up from the line that it stands on. Letters that are put together from
+/// others stay empty.
+priv fn Letters.trace(l: Letters, shape: u64, shift: f32, mut out: Vec<Stroke>) {
+    let b = l.bytes.view_of()
+    let at = l.place(shape)
+    if l.place(shape + 1) <= at { return }
+    let contours = short(b, at)
+    if contours == 0 || contours >= 32768 { return }
+    at += 10
+    let ends: Vec<u64> = [short(b, at + i * 2) for i in 0..contours]
+    let count = ends[contours - 1] + 1
+    at += contours * 2
+    at += 2 + short(b, at)
+    let flags: Vec<u8> = Vec.with_capacity(count)
+    while flags.len() < count {
+        let flag = b[at]
+        at += 1
+        flags.push(flag)
+        if flag & 8 != 0 {
+            for _ in 0..b[at] { flags.push(flag) }
+            at += 1
+        }
+    }
+    let knots: Vec<Knot> = [Knot { p: math.Vec2.new(shift, 0.0), on: f & 1 != 0 } for f in flags]
+    for axis in 0..2u8 {
+        // One byte whose sign is in the flag, the same as before, or a step of two bytes.
+        let (small, same) = (2u8 << axis, 16u8 << axis)
+        let v: i32 = 0
+        for i in 0..count {
+            if flags[i] & small != 0 {
+                v += if flags[i] & same != 0 { b[at].to_i32() } else { -b[at].to_i32() }
+                at += 1
+            } else if flags[i] & same == 0 {
+                v += std.bytes.load_i16_be(b, at).to_i32()
+                at += 2
+            }
+            if axis == 0 { knots[i].p.x += v.to_f32() / l.em } else { knots[i].p.y = v.to_f32() / l.em }
+        }
+    }
+    let first: u64 = 0
+    for end in ends {
+        if end > first { add_contour(knots[first..end + 1], mut out) }
+        first = end + 1
+    }
+}
+
+/// Knots that are not on a contour pull it towards them, and between two of those is one that is on it.
+priv fn add_contour(k: [Knot], mut out: Vec<Stroke>) {
+    let last = k[k.len() - 1]
+    let start = if k[0].on { k[0].p } else if last.on { last.p } else { k[0].p.lerp(last.p, 0.5) }
+    let at = start
+    let pull: Option<math.Vec2> = .None
+    for n in 0..k.len() + 1 {
+        let q = if n == k.len() { Knot { p: start, on: true } } else { k[n] }
+        if pull is .Some(c) {
+            let to = if q.on { q.p } else { c.lerp(q.p, 0.5) }
+            let parts = std.num.clamp(std.f32.ceil(std.f32.sqrt(at.sub(c.scale(2.0)).add(to).length() / (8.0 * NEAR_CURVE) * 2.0)).to_u32(), 1, 16)
+            let from_ = at
+            for i in 1..parts + 1 {
+                let t = i.to_f32() / parts.to_f32()
+                let p = from_.lerp(c, t).lerp(c.lerp(to, t), t)
+                out.push(Stroke { a: at, b: p })
+                at = p
+            }
+            pull = if q.on { .None } else { .Some(q.p) }
+        } else if q.on {
+            if q.p != at { out.push(Stroke { a: at, b: q.p }) }
+            at = q.p
+        } else { pull = .Some(q.p) }
+    }
+}
+
+/// Adds a text whose capitals are `height` high. It stands on its lowest middle point, and sticks out of what is behind it by
+/// `depth`, towards -z.
+fn Faces.add_text(mut f: Faces, l: Letters, text: str, height: f32, depth: f32, place: math.Transform) {
+    let strokes: Vec<Stroke> = []
+    let wide: f32 = 0.0
+    let big: Vec<Stroke> = []
+    l.trace(l.shape(72), 0.0, mut big)
+    let tall: f32 = 0.0
+    for s in big { tall = std.f32.max(tall, s.a.y) }
+    let scale = height / (if tall > 0.0 { tall } else { 0.7 })
+    for c in text.chars() {
+        let shape = l.shape(c)
+        l.trace(shape, wide, mut strokes)
+        wide += l.width(shape)
+    }
+    // Who reads it looks towards +z, so that it goes on towards -x.
+    let at: fn(math.Vec2, f32, f32, f32) -> math.Vec3 = { p, z, wide, scale => math.Vec3.new((wide * 0.5 - p.x) * scale, p.y * scale, z) }
+    let point: fn(Faces, math.Vec3, math.Vec3, math.Transform) -> Point = { f, p, n, place =>
+        let q = f.flat(p, n, math.Vec3.NEG_Z, math.Vec3.Y)
+        Point { p: place.transform_point3(p), n: place.transform_vector3(n), t: place.transform_vector3(q.t), u: q.u, v: q.v }
+    }
+    for s in strokes {
+        let along = s.b.sub(s.a)
+        // The inside is on the right, and seen from behind the page, left is right.
+        let n = math.Vec3.new(along.y, along.x, 0.0).normalize_or_zero()
+        let (a, b, c, d) = (at(s.a, 0.0, wide, scale), at(s.b, 0.0, wide, scale), at(s.b, -depth, wide, scale), at(s.a, -depth, wide, scale))
+        f.add([point(f, a, n, place), point(f, b, n, place), point(f, c, n, place), point(f, d, n, place)])
+    }
+
+    // The front, in rows between the heights at which any line ends.
+    let rows: Vec<f32> = [s.a.y for s in strokes]
+    rows.sort_by { a, b => if a < b { Ordering.Less } else if a > b { Ordering.Greater } else { Ordering.Equal } }
+    for r in 1..rows.len() {
+        let (low, high) = (rows[r - 1], rows[r])
+        if high - low < 1.0e-6 { continue }
+        // Where lines cross the row at its bottom and its top, from left to right, and whether they go up.
+        let crossed: Vec<(f32, f32, i32)> = []
+        for s in strokes {
+            let (bottom, top) = if s.a.y < s.b.y { (s.a, s.b) } else { (s.b, s.a) }
+            if bottom.y > low || top.y < high || bottom.y == top.y { continue }
+            let slope = (top.x - bottom.x) / (top.y - bottom.y)
+            crossed.push((bottom.x + (low - bottom.y) * slope, bottom.x + (high - bottom.y) * slope, if s.a.y < s.b.y { 1 } else { -1 }))
+        }
+        crossed.sort_by { a, b => if a.0 + a.1 < b.0 + b.1 { Ordering.Less } else if a.0 + a.1 > b.0 + b.1 { Ordering.Greater } else { Ordering.Equal } }
+        let around: i32 = 0
+        let begin = (0.0f32, 0.0f32)
+        for c in crossed {
+            if around == 0 { begin = (c.0, c.1) }
+            around += c.2
+            if around != 0 { continue }
+            let piece: Vec<Point> = []
+            for p in [math.Vec2.new(begin.0, low), math.Vec2.new(c.0, low), math.Vec2.new(c.1, high), math.Vec2.new(begin.1, high)] {
+                piece.push(point(f, at(p, -depth, wide, scale), math.Vec3.NEG_Z, place))
+            }
+            f.add(piece)
+        }
+    }
+}
+
+test "letters are flat shapes whose capitals have the height that they are given" { provide { std.sys.Host } {
+    if !std.sys.Fs.exists(FONT)? { return }
+    let l = Letters.read(FONT)?
+    let f = Faces { coating: Coating { material: 0, wide: 1.0 } }
+    f.add_text(l, "HO", 0.1, 0.01, math.Transform.IDENTITY)
+    let (low, high) = (math.Vec3.splat(9.0), math.Vec3.splat(-9.0))
+    for p in f.points {
+        low = low.min(p.p)
+        high = high.max(p.p)
+    }
+    assert (high.y - 0.1).abs() < 0.003 && low.y > -0.003 && low.z == -0.01 && high.z == 0.0
+    // The O is on the side of -x, for someone who looks at it from the north.
+    let (left, right) = (0.0f32, 0.0f32)
+    for t in 0..f.corners.len() / 3 {
+        let k: Vec<Point> = [f.points[f.corners[t * 3 + n].to_u64()] for n in 0..3u64]
+        let way = k[1].p.sub(k[0].p).cross(k[2].p.sub(k[0].p)).scale(0.5)
+        assert way.dot(k[0].n) >= 0.0
+        if k[0].n.z < -0.9 { if k[0].p.x + k[1].p.x + k[2].p.x > 0.0 { left += way.length() } else { right += way.length() } }
+    }
+    // Both have a hole or a gap in the middle.
+    assert left > 0.0025 && left < 0.007 && right > 0.0025 && right < 0.007
+} }

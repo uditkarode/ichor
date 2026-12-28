@@ -86,7 +86,7 @@ test "a door closes its doorway and opens it again, and stands in the room then"
         let from = turn.mul_vec3(math.Vec3.new(0.0, 0.0, -2.0))
         let to = turn.mul_vec3(math.Vec3.new(0.0, 0.0, 2.0))
         assert length(g.way(from, to)) < 4.6
-        let leaf = Block {}
+        let leaf = Closed {}
         let half = math.Vec3.new(0.45, 1.0, 0.0225)
         g.block(mut leaf, turn.mul_vec3(math.Vec3.new(shift, 1.0, 0.0)), half, turn)
         assert length(g.way(from, to)) > 10.0
@@ -97,7 +97,7 @@ test "a door closes its doorway and opens it again, and stands in the room then"
         let stands = turn.mul_vec3(math.Vec3.new(shift - 0.45, 0.0, 0.6))
         assert !g.is_open(stands.x, stands.z)
         // A second one on the same cells, and a third one that lies on the floor.
-        let (other, rug) = (Block {}, Block {})
+        let (other, rug) = (Closed {}, Closed {})
         g.block(mut other, turn.mul_vec3(math.Vec3.new(shift, 1.0, 0.3)), math.Vec3.new(0.5, 1.0, 0.5), turn)
         g.unblock(mut leaf)
         assert !g.is_open(stands.x, stands.z)
