@@ -1,0 +1,551 @@
+/// Trees and bushes, grown after how the real ones are built: whorls and their angles, length of branches by height, twigs that
+/// hang, bare trunks inside of a forest, and leaves in the number and size that a tree of that age has. Each kind has several forms
+/// of different ages, and each form four details. All details of a form have the same branches, and those for far away have fewer
+/// and larger leaves on them, so that a tree keeps its shape and its color with the distance.
+namespace ichor.scene
+
+/// How one form of a tree grows. Lengths are meters for a tree of its usual size.
+@derive(Copy) struct Age {
+    high: f32
+    /// The radius of the trunk above its roots.
+    trunk: f32
+    /// The share of its height where the living crown begins.
+    crown: f32
+    /// The radius of the crown where it is widest.
+    spread: f32
+    /// How far twigs hang, from 0 to 1.
+    hang: f32
+    /// How many leaves and branches it has beside a healthy one.
+    full: f32 = 1.0
+    stems: u64 = 1
+}
+
+/// Meters around a tree in which others take its light, and how many of them make it one that grew up inside of a forest.
+priv const CROWDED_WITHIN: f32 = 7.5
+priv const CROWD: u64 = 4
+
+/// Gives each tree a form that fits how close the others are. Where they stand and how large they are stays as it is.
+fn choose_forms(mut all: Vec<Growth>, seed: u32) {
+    let cells: Map<(i32, i32), Vec<(f32, f32)>> = Map.new()
+    let cell: fn(f32) -> i32 = { x => std.f32.floor(x / CROWDED_WITHIN).to_i32() }
+    for g in all { if trunk_of(g.kind) is .Some(_) { for f in g.forms { for i in 0..f.places.len() / 8 {
+        let (x, z) = (f.places[i * 8], f.places[i * 8 + 2])
+        let list = cells.lookup((cell(x), cell(z))) ?? []
+        list.push((x, z))
+        cells.insert((cell(x), cell(z)), list)
+    } } } }
+    for n in 0..all.len() {
+        if trunk_of(all[n].kind) is .None { continue }
+        let forms = all[n].forms.len()
+        let old: Vec<Vec<f32>> = []
+        for k in 0..forms {
+            old.push(all[n].forms[k].places.clone())
+            all[n].forms[k].places = []
+        }
+        let edge = forms - INSIDE
+        for list in old { for i in 0..list.len() / 8 {
+            let (x, z) = (list[i * 8], list[i * 8 + 2])
+            let near: u64 = 0
+            for a in cell(x) - 1..cell(x) + 2 { for b in cell(z) - 1..cell(z) + 2 { if cells.lookup((a, b)) is .Some(l) { for p in l { if std.f32.hypot(p.0 - x, p.1 - z) < CROWDED_WITHIN { near += 1 } } } } }
+            let (a, b) = (std.f32.floor(x * 16.0).to_i32(), std.f32.floor(z * 16.0).to_i32())
+            // Some young ones grow between the others.
+            let inside = near > CROWD && dice(a, b, seed + 31) > 0.16
+            let k = std.num.min((dice(a, b, seed + 32) * (if inside { INSIDE } else { edge }).to_f32()).to_u64(), (if inside { INSIDE } else { edge }) - 1) + (if inside { edge } else { 0 })
+            for j in 0..8u64 { all[n].forms[k].places.push(list[i * 8 + j]) }
+        } }
+    }
+}
+
+/// The first forms of each kind stand at the edge of a forest or alone, with branches down to the ground. The last `INSIDE` ones
+/// grew up between others: they are slender, and their lower branches are dead or gone.
+pub const INSIDE: u64 = 3
+priv const SPRUCES: [Age; 7] = [
+    Age { high: 14.0, trunk: 0.19, crown: 0.03, spread: 2.55, hang: 0.55 }, Age { high: 17.5, trunk: 0.22, crown: 0.06, spread: 2.9, hang: 0.95, full: 0.86 }
+    Age { high: 9.0, trunk: 0.13, crown: 0.02, spread: 1.9, hang: 0.25 }, Age { high: 5.6, trunk: 0.085, crown: 0.01, spread: 1.35, hang: 0.10 }
+    Age { high: 16.5, trunk: 0.18, crown: 0.36, spread: 1.95, hang: 0.75, full: 0.82 }, Age { high: 14.5, trunk: 0.16, crown: 0.45, spread: 1.6, hang: 0.45, full: 0.80 }
+    Age { high: 18.5, trunk: 0.21, crown: 0.30, spread: 2.3, hang: 0.90, full: 0.85 }
+]
+priv const PINES: [Age; 6] = [
+    Age { high: 13.0, trunk: 0.21, crown: 0.30, spread: 3.3, hang: 0.3 }, Age { high: 15.0, trunk: 0.22, crown: 0.42, spread: 3.0, hang: 0.4 }, Age { high: 8.5, trunk: 0.13, crown: 0.14, spread: 2.0, hang: 0.0 }
+    Age { high: 17.0, trunk: 0.20, crown: 0.62, spread: 2.5, hang: 0.4, full: 0.9 }, Age { high: 18.5, trunk: 0.21, crown: 0.68, spread: 2.7, hang: 0.5, full: 0.85 }, Age { high: 15.5, trunk: 0.17, crown: 0.60, spread: 2.0, hang: 0.3, full: 0.85 }
+]
+priv const BIRCHES: [Age; 7] = [
+    Age { high: 13.0, trunk: 0.14, crown: 0.16, spread: 2.9, hang: 0.8 }, Age { high: 15.0, trunk: 0.16, crown: 0.20, spread: 3.3, hang: 1.0 }, Age { high: 8.0, trunk: 0.075, crown: 0.12, spread: 1.7, hang: 0.35 }
+    Age { high: 12.0, trunk: 0.11, crown: 0.18, spread: 2.7, hang: 0.7, stems: 3 }
+    Age { high: 15.5, trunk: 0.125, crown: 0.48, spread: 2.1, hang: 0.7, full: 0.85 }, Age { high: 13.5, trunk: 0.105, crown: 0.42, spread: 1.8, hang: 0.5, full: 0.85 }, Age { high: 16.5, trunk: 0.14, crown: 0.52, spread: 2.4, hang: 0.9, full: 0.9 }
+]
+priv const OAKS: [Age; 6] = [
+    Age { high: 11.0, trunk: 0.31, crown: 0.20, spread: 5.0, hang: 0.15 }, Age { high: 12.5, trunk: 0.34, crown: 0.24, spread: 5.6, hang: 0.2 }, Age { high: 8.0, trunk: 0.18, crown: 0.18, spread: 3.2, hang: 0.05 }
+    Age { high: 14.5, trunk: 0.29, crown: 0.42, spread: 3.9, hang: 0.1, full: 0.9 }, Age { high: 13.0, trunk: 0.25, crown: 0.40, spread: 3.4, hang: 0.1, full: 0.9 }, Age { high: 15.5, trunk: 0.31, crown: 0.46, spread: 4.2, hang: 0.15, full: 0.9 }
+]
+priv const BUSHES: [Age; 6] = [
+    Age { high: 1.35, trunk: 0.016, crown: 0.10, spread: 0.85, hang: 0.3 }, Age { high: 1.75, trunk: 0.020, crown: 0.15, spread: 1.00, hang: 0.4 }, Age { high: 0.95, trunk: 0.012, crown: 0.05, spread: 0.80, hang: 0.2 }
+    Age { high: 1.55, trunk: 0.018, crown: 0.20, spread: 0.70, hang: 0.1 }, Age { high: 1.15, trunk: 0.014, crown: 0.05, spread: 1.05, hang: 0.5 }, Age { high: 2.10, trunk: 0.024, crown: 0.20, spread: 1.05, hang: 0.4 }
+]
+priv const YOUNG_SPRUCES: [Age; 4] = [
+    Age { high: 1.7, trunk: 0.024, crown: 0.01, spread: 0.62, hang: 0.0 }, Age { high: 2.6, trunk: 0.036, crown: 0.01, spread: 0.85, hang: 0.05 }
+    Age { high: 0.9, trunk: 0.014, crown: 0.01, spread: 0.40, hang: 0.0 }, Age { high: 3.6, trunk: 0.050, crown: 0.01, spread: 1.05, hang: 0.1 }
+]
+priv const YOUNG_BIRCHES: [Age; 4] = [
+    Age { high: 2.3, trunk: 0.016, crown: 0.15, spread: 0.55, hang: 0.1 }, Age { high: 3.4, trunk: 0.026, crown: 0.18, spread: 0.75, hang: 0.2 }
+    Age { high: 1.5, trunk: 0.011, crown: 0.10, spread: 0.42, hang: 0.0 }, Age { high: 4.5, trunk: 0.034, crown: 0.22, spread: 0.95, hang: 0.3 }
+]
+
+/// The forms of a tree or a bush.
+fn ages_of(kind: str) -> Vec<Age> {
+    match kind { "spruce" => [a for a in SPRUCES], "young_spruce" => [a for a in YOUNG_SPRUCES], "pine" => [a for a in PINES], "birch" => [a for a in BIRCHES], "young_birch" => [a for a in YOUNG_BIRCHES], "oak" => [a for a in OAKS], "bush" => [a for a in BUSHES], _ => [] }
+}
+
+/// What a leaf is, which its corners carry in `u` and `v` beside where they are on it: `u` is a number of its own for each leaf
+/// plus how far across it a corner is, and `v` one of these plus how far along. See `grown_color` in `shaders/core/leaf.h`.
+priv const IS_LEAF: f32 = 0.0
+priv const IS_NEEDLE: f32 = 1.0
+priv const IS_BLADE: f32 = 2.0
+priv const IS_DRY: f32 = 3.0
+priv const IS_OAK: f32 = 4.0
+/// The most that a corner can be across or along, below one so that the whole part stays what it is.
+priv const MOST: f32 = 0.98
+
+/// The random numbers of one part of a plant, which are the same in all details.
+priv fn Grower.begin(mut g: Grower, a: u64, b: u64, c: u64) {
+    g.rng = (g.own ^ (a.to_u32() + 1).wrapping_mul(0x9e37_79b1) ^ (b.to_u32() + 1).wrapping_mul(0x85eb_ca77) ^ (c.to_u32() + 1).wrapping_mul(0xc2b2_ae3d))
+    let _ = g.dice()
+}
+/// A number for a leaf that is its own.
+priv fn Grower.shade(mut g: Grower) -> f32 { std.f32.floor(g.dice() * 63.99) }
+/// A count that is `x` on average.
+priv fn Grower.about(mut g: Grower, x: f32) -> u64 { std.f32.floor(x + g.dice()).to_u64() }
+
+priv fn on_line(line: [math.Vec3], t: f32) -> math.Vec3 {
+    let x = std.f32.clamp(t, 0.0, 0.9999) * (line.len() - 1).to_f32()
+    let i = x.to_u64()
+    line[i].lerp(line[i + 1], x - i.to_f32())
+}
+priv fn way_on(line: [math.Vec3], t: f32) -> math.Vec3 {
+    let i = std.num.min((std.f32.clamp(t, 0.0, 0.9999) * (line.len() - 1).to_f32()).to_u64(), line.len() - 2)
+    line[i + 1].sub(line[i]).normalize_or_zero()
+}
+/// The point of a trunk at a height.
+priv fn at_height(line: [math.Vec3], y: f32) -> math.Vec3 {
+    for i in 1..line.len() { if line[i].y >= y { return line[i - 1].lerp(line[i], std.f32.clamp((y - line[i - 1].y) / std.f32.max(line[i].y - line[i - 1].y, 1.0e-4), 0.0, 1.0)) } }
+    line[line.len() - 1]
+}
+priv fn flat_way(a: f32) -> math.Vec3 { math.Vec3.new(std.f32.cos(a), 0.0, std.f32.sin(a)) }
+priv fn upward(v: math.Vec3, y: f32) -> math.Vec3 { v.add(math.Vec3.new(0.0, y, 0.0)) }
+
+/// A trunk whose foot spreads into roots, and which is a little uneven all over. Between the heights `thin` its bark goes over into
+/// the one of its branches, flake by flake.
+priv fn Grower.stem(mut g: Grower, line: [math.Vec3], radii: [f32], roots: f32, foot: f32, thin: (f32, f32)) {
+    let sides: u64 = [14u64, 8, 5, 3][g.detail]
+    let first = g.wood.points.len()
+    let over = thin.0 < line[line.len() - 1].y
+    let (turn, seed) = (g.from_to(0.0, std.f32.TAU), g.rng >> 12)
+    let lobes = std.f32.round(g.from_to(4.0, 6.0))
+    let along = std.f32.max(std.f32.round(std.f32.TAU * radii[1] / g.wood.coating.wide), 1.0)
+    let far: f32 = 0.0
+    let a = math.Vec3.X
+    for i in 0..line.len() {
+        let d = way_on(line, i.to_f32() / (line.len() - 1).to_f32())
+        a = a.sub(d.scale(a.dot(d))).normalize_or_zero()
+        let b = a.cross(d)
+        if i > 0 { far += line[i].distance(line[i - 1]) }
+        let near = std.f32.exp(-std.f32.max(line[i].y - line[0].y - 0.4, 0.0) / foot)
+        for k in 0..sides + 1 {
+            let t = std.f32.TAU * (k % sides).to_f32() / sides.to_f32()
+            let n = a.scale(std.f32.cos(t)).add(b.scale(std.f32.sin(t)))
+            let lobe = 0.5 + 0.5 * std.f32.cos(lobes * t + turn)
+            let r = radii[i] * (1.0 + roots * near * (0.25 + 0.95 * lobe * lobe)) * (1.0 + 0.05 * noise(t * 1.3 + 9.0, line[i].y * 1.7, seed))
+            g.wood.points.push(Point { p: line[i].add(n.scale(r)), n: upward(n, 0.5 * roots * near).normalize_or_zero(), t: b.scale(std.f32.cos(t)).sub(a.scale(std.f32.sin(t))), u: k.to_f32() / sides.to_f32() * along, v: -far / g.wood.coating.wide })
+        }
+    }
+    // Both barks have the points, and each one of the pieces between them.
+    let start = g.more.points.len()
+    if over { for i in first..g.wood.points.len() { g.more.points.push(g.wood.points[i]) } }
+    for r in 0..line.len() - 1 { for c in 0..sides {
+        let other = over && smooth(thin.0, thin.1, line[r].y) > 0.02 + 0.96 * dice(r.to_i32(), c.to_i32(), seed)
+        let (x, y) = (r * (sides + 1) + c, (r + 1) * (sides + 1) + c)
+        for i in [x, y + 1, x + 1, x, y, y + 1] { if other { g.more.corners.push((start + i).to_u32()) } else { g.wood.corners.push((first + i).to_u32()) } }
+    } }
+}
+
+/// The line of a trunk of a height that leans and wanders, with closer points at its foot and `rows` parts above it, and its radii.
+priv fn Grower.trunk_line(mut g: Grower, rows: u64, high: f32, trunk: f32, lean: f32, wander: f32, tip: f32) -> (Vec<math.Vec3>, Vec<f32>) {
+    let line: Vec<math.Vec3> = []
+    let radii: Vec<f32> = []
+    let to = flat_way(g.from_to(0.0, std.f32.TAU)).scale(lean)
+    let (a, b) = (g.from_to(0.0, 50.0), g.rng >> 10)
+    let heights: Vec<f32> = [-0.4, 0.0, 0.12, 0.30, 0.6, 1.1]
+    for k in 1..rows + 1 { heights.push(1.1 + (high - 1.1) * k.to_f32() / rows.to_f32()) }
+    for y in heights {
+        let t = std.f32.max(y, 0.0) / high
+        // Trees that lean at their foot grow back towards the light.
+        let p = to.scale(high * 0.5 * (t - 0.45 * t * t)).add(math.Vec3.new(noise(t * 3.1 + a, 0.5, b), 0.0, noise(t * 3.1 + a, 9.5, b)).scale(wander * smooth(0.0, 0.25, t)))
+        line.push(math.Vec3.new(p.x, y, p.z))
+        radii.push(mix(trunk, tip, std.f32.pow(t, 0.85)))
+    }
+    (line, radii)
+}
+
+/// A limb that bends by chance, and turns up by `lift` or down below zero.
+priv fn Grower.limb(mut g: Grower, from_: math.Vec3, way: math.Vec3, long: f32, steps: u64, bend: f32, lift: f32) -> Vec<math.Vec3> {
+    let out: Vec<math.Vec3> = [from_]
+    let (d, p) = (way, from_)
+    for _ in 0..steps {
+        d = upward(d.add(g.way().scale(bend)), lift).normalize_or_zero()
+        p = p.add(d.scale(long / steps.to_f32()))
+        out.push(p)
+    }
+    out
+}
+priv fn thinner(n: u64, thick: f32, end: f32) -> Vec<f32> { [mix(thick, end, std.f32.pow(i.to_f32() / (n - 1).to_f32(), 0.8)) for i in 0..n] }
+
+/// A shoot full of needles from `a` to `b`: teeth to both sides of its axis, `wide` from the axis to their tips. The sides hang
+/// down a little from the axis, whose upper side is `up`.
+priv fn Grower.shoot(mut g: Grower, a: math.Vec3, b: math.Vec3, up: math.Vec3, wide: f32, teeth: u64, what: f32) {
+    let d = b.sub(a)
+    let way = d.normalize_or_zero()
+    let side = way.cross(up).normalize_or_zero()
+    let n = side.cross(way)
+    let first = g.leaves.points.len().to_u32()
+    let own = g.shade()
+    let count = teeth.to_f32()
+    for i in 0..teeth + 1 {
+        let t = i.to_f32() / count
+        g.leaves.points.push(Point { p: a.add(d.scale(t)).add(way.scale(if i == teeth { wide * 0.5 } else { 0.0 })), n, t: way, u: own + 0.02, v: what + 0.02 + 0.94 * t })
+    }
+    for s in [-1.0f32, 1.0] { for i in 0..teeth {
+        let t = (i.to_f32() + 0.5) / count
+        let w = wide * (1.0 - 0.45 * t * t) * g.from_to(0.75, 1.15)
+        let tip = a.add(d.scale(t)).add(way.scale(w * 0.75)).add(side.scale(s * w * 0.9)).sub(n.scale(w * g.from_to(0.0, 0.5)))
+        g.leaves.points.push(Point { p: tip, n: n.add(side.scale(0.55 * s)).normalize_or_zero(), t: way, u: own + MOST, v: what + 0.02 + 0.94 * t })
+        let k = first + i.to_u32()
+        let c = (g.leaves.points.len() - 1).to_u32()
+        for x in if s < 0.0 { [k, k + 1, c] } else { [k, c, k + 1] } { g.leaves.corners.push(x) }
+    } }
+}
+
+/// The share of the needles and leaves that each detail has, and how much longer they are for it, which keeps the area that a crown
+/// covers.
+priv const SHARE: [f32; 4] = [1.0, 0.30, 0.065, 0.016]
+priv const LARGER: [f32; 4] = [1.0, 1.75, 3.5, 6.6]
+/// The sides of the tubes that branches are.
+priv const ROUND: [u64; 4] = [5, 3, 3, 3]
+
+/// One branch of a spruce: it hangs and turns up at its end, and its twigs hang from both sides of it like the teeth of a comb.
+priv fn Grower.spruce_branch(mut g: Grower, from_: math.Vec3, a: f32, long: f32, up: f32, hang: f32) {
+    let (out_, side) = (flat_way(a), flat_way(a + std.f32.PI * 0.5))
+    let line: Vec<math.Vec3> = [from_]
+    let p = from_
+    let steps: u64 = [6u64, 5, 3, 2][g.detail]
+    let sweep = g.from_to(-0.25, 0.25)
+    let sag = (0.30 + 0.75 * hang) * smooth(0.3, 2.2, long)
+    for k in 0..steps {
+        let u = (k.to_f32() + 0.5) / steps.to_f32()
+        let pitch = up - sag * smooth(0.0, 0.55, u) + (sag * 0.9 + 0.15) * smooth(0.55, 1.0, u)
+        p = p.add(out_.add(side.scale(sweep * u)).scale(std.f32.cos(pitch)).add(math.Vec3.new(0.0, std.f32.sin(pitch), 0.0)).scale(long / steps.to_f32()))
+        line.push(p)
+    }
+    if g.detail < 3 { tube(mut g.wood, line, thinner(line.len(), 0.006 + long * 0.0075, 0.002), ROUND[g.detail]) }
+    let up_: math.Vec3 = math.Vec3.Y
+    if g.detail >= 2 {
+        // Far away a branch is a few large teeth, and what hangs from it a few more.
+        let n: u64 = if g.detail == 2 { 6 } else { 3 }
+        let w = std.f32.min(long * 0.32, 0.62) + 0.06
+        g.shoot(line[0].lerp(line[1], 0.35), line[line.len() - 1], up_, w, n, IS_NEEDLE)
+        if hang > 0.2 || g.detail == 2 { g.shoot(upward(on_line(line, 0.25), -0.02), upward(on_line(line, 0.92), -0.06), side, w * (0.45 + 0.6 * hang), n, IS_NEEDLE) }
+        return
+    }
+    // Twigs of the second order.
+    let every: f32 = if g.detail == 0 { 0.078 } else { 0.115 }
+    let count = std.num.max((long * 0.9 / every).to_u64(), 2)
+    for m in 0..count {
+        let u = 0.10 + 0.90 * (m.to_f32() + g.dice() * 0.8) / count.to_f32()
+        let s: f32 = if m % 2 == 0 { 1.0 } else { -1.0 }
+        let w = (std.f32.min(long * 0.36, 0.52) * std.f32.min((1.06 - u) * 1.7, 1.0) * std.f32.min(0.45 + u * 2.4, 1.0) + 0.06) * g.from_to(0.6, 1.15)
+        let q = on_line(line, u)
+        let d = way_on(line, u)
+        let way = d.scale(0.62).add(side.scale(s * 0.80)).normalize_or_zero()
+        let down = hang * g.from_to(0.35, 1.25) * smooth(0.06, 0.4, w)
+        let mid = upward(q.add(way.scale(w * 0.5)), -down * w * 0.26)
+        let tip = upward(q.add(way.scale(w * (1.0 - 0.45 * down))), -down * w * 0.85)
+        let lies = mix(1.0, 0.35, down)
+        let top = upward(way.scale(1.0 - lies), lies).normalize_or_zero()
+        if g.detail == 1 {
+            g.shoot(q, tip, upward(top, 0.0).add(g.way().scale(0.35)).normalize_or_zero(), 0.026 + w * 0.15, std.num.max((w / 0.055).to_u64(), 2), IS_NEEDLE)
+            continue
+        }
+        g.shoot(q, mid, top, 0.020, std.num.max((w * 0.5 / 0.034).to_u64(), 2), IS_NEEDLE)
+        g.shoot(mid, tip, top, 0.020, std.num.max((w * 0.5 / 0.034).to_u64(), 2), IS_NEEDLE)
+        let thirds = std.f32.round((w - 0.05) / 0.046).to_u64()
+        for k in 0..thirds {
+            let t = 0.12 + 0.80 * (k.to_f32() + 0.5 * g.dice()) / thirds.to_f32()
+            let e = if t < 0.5 { q.lerp(mid, t * 2.0) } else { mid.lerp(tip, t * 2.0 - 1.0) }
+            let along = (if t < 0.5 { mid.sub(q) } else { tip.sub(mid) }).normalize_or_zero()
+            let across = along.cross(top).normalize_or_zero().scale(if k % 2 == 0 { 1.0 } else { -1.0 })
+            let l = (0.045 + 0.24 * w * (1.0 - t)) * g.from_to(0.7, 1.2)
+            let to = upward(e.add(along.scale(l * 0.72)).add(across.scale(l * 0.70)), -l * (0.10 + 0.55 * down))
+            g.shoot(e, to, top.add(g.way().scale(0.45)).normalize_or_zero(), 0.019, std.num.max((l / 0.036).to_u64(), 2), IS_NEEDLE)
+        }
+    }
+}
+
+/// A branch that died in the shade: gray, short and with bare twigs.
+priv fn Grower.dead_branch(mut g: Grower, from_: math.Vec3, a: f32, long: f32, up: f32) {
+    if g.detail > 2 { return }
+    let line = g.limb(from_, upward(flat_way(a), up).normalize_or_zero(), long, 4, 0.12, -0.05)
+    tube(mut g.wood, line, thinner(5, 0.005 + long * 0.006, 0.002), 3)
+    if g.detail > 0 { return }
+    for k in 0..(long * 7.0).to_u64() {
+        let q = on_line(line, g.from_to(0.25, 1.0))
+        let to = q.add(way_on(line, 0.6).scale(0.5).add(g.way().scale(0.8)).normalize_or_zero().scale(long * g.from_to(0.10, 0.28)))
+        tube(mut g.wood, [q, q.lerp(to, 0.5).add(g.way().scale(0.012)), to], [0.0035, 0.0025, 0.0012], 3)
+    }
+}
+
+fn Grower.grow_spruce(mut g: Grower, h: Age) {
+    let (line, radii) = g.trunk_line(9, h.high, h.trunk, 0.010, 0.05, 0.010)
+    g.stem(line, radii, 0.75, 0.20, (99.0, 99.0))
+    let lopsided = g.from_to(0.0, std.f32.TAU)
+    let y = std.f32.max(h.high * h.crown, 0.18)
+    let whorl: u64 = 0
+    // The share of the way from the foot of the crown to its top.
+    let bottom = y
+    while y < h.high * 0.985 {
+        g.begin(1, whorl, 0)
+        let t = (y - bottom) / (h.high - bottom)
+        let top = 1.0 - t
+        // Crowns get wide fast below the top and lose their lowest branches to the shade.
+        let profile = std.f32.min(1.0, 1.42 * std.f32.pow(top, 0.86)) * (1.0 - 0.26 * smooth(0.80, 1.0, top) * (if h.crown > 0.1 { 1.6 } else { 0.7 }))
+        let gap = mix(0.20, if h.high > 10.0 { 0.46 } else { 0.32 }, std.f32.min(top * 1.8, 1.0)) * g.from_to(0.72, 1.3)
+        let n = 4 + g.about(1.6)
+        let turn = g.from_to(0.0, std.f32.TAU)
+        for k in 0..n + (if g.detail < 3 { 3u64 } else { 1 }) {
+            g.begin(2, whorl, k)
+            // Between the whorls there are smaller ones.
+            let small = k >= n
+            if g.dice() > h.full && top > 0.12 { continue }
+            let a = if small { g.from_to(0.0, std.f32.TAU) } else { turn + (k.to_f32() + g.from_to(-0.28, 0.28)) * std.f32.TAU / n.to_f32() }
+            let l = (h.spread * profile * (1.0 + 0.14 * std.f32.cos(a - lopsided)) + 0.07) * (if small { g.from_to(0.35, 0.7) } else { g.from_to(0.74, 1.14) })
+            let at = if small { y + gap * g.from_to(0.2, 0.8) } else { y + g.from_to(-0.07, 0.07) }
+            let up = mix(-0.10 - 0.30 * h.hang, 0.85, std.f32.pow(t, 1.6)) + g.from_to(-0.12, 0.12)
+            g.spruce_branch(at_height(line, at), a, l, up, h.hang * smooth(0.02, 0.45, top) * g.from_to(0.7, 1.2))
+        }
+        whorl += 1
+        y += gap * (if g.detail == 3 { 1.45 } else { 1.0 })
+    }
+    if h.crown > 0.1 { for k in 0..(h.high * h.crown * 4.5).to_u64() {
+        g.begin(3, k, 0)
+        let at = g.from_to(0.9, bottom)
+        g.dead_branch(at_height(line, at), g.from_to(0.0, std.f32.TAU), g.from_to(0.25, 1.0) * (0.5 + at / bottom) * 0.9, g.from_to(-0.45, 0.05))
+    } }
+    // The shoot of this year.
+    g.begin(4, 0, 0)
+    let tip = line[line.len() - 1]
+    for k in 0..3u64 { g.shoot(upward(tip, -0.45), upward(tip, 0.08), flat_way(k.to_f32() * 1.05), 0.03 * LARGER[g.detail], 5, IS_NEEDLE) }
+}
+
+/// The needles at the end of a pine's twig, which stand off to all sides like those of a bottle brush.
+priv fn Grower.brush(mut g: Grower, at: math.Vec3, way: math.Vec3, middle: math.Vec3) {
+    let count = [15.0f32, 6.0, 1.7, 0.42][g.detail]
+    let long: f32 = [0.085f32, 0.115, 0.17, 0.30][g.detail]
+    let wide: f32 = [0.0085f32, 0.021, 0.075, 0.17][g.detail]
+    let side = across_of(way)
+    let other = way.cross(side)
+    let light = at.sub(middle).normalize_or_zero()
+    let own = g.shade()
+    for i in 0..g.about(count) {
+        let a = i.to_f32() * GOLDEN + g.from_to(-0.4, 0.4)
+        let out_ = side.scale(std.f32.cos(a)).add(other.scale(std.f32.sin(a)))
+        let p = at.add(way.scale(g.from_to(-0.10, 0.05)))
+        let q = way.scale(g.from_to(0.45, 1.1)).add(out_).normalize_or_zero()
+        let across = q.cross(upward(g.way().scale(0.6), 0.7)).normalize_or_zero()
+        let n = out_.scale(0.45).add(light.scale(0.55)).add(math.Vec3.Y.scale(0.35)).normalize_or_zero()
+        let l = long * g.from_to(0.75, 1.15)
+        let first = g.leaves.points.len().to_u32()
+        g.leaves.points.push(Point { p, n, t: q, u: own + MOST, v: IS_NEEDLE + 0.02 })
+        for s in [-1.0f32, 1.0] { g.leaves.points.push(Point { p: p.add(q.scale(l)).add(across.scale(wide * 0.5 * s)), n, t: q, u: own + MOST, v: IS_NEEDLE + MOST }) }
+        for c in [0u32, 1, 2] { g.leaves.corners.push(first + c) }
+    }
+}
+
+fn Grower.grow_pine(mut g: Grower, h: Age) {
+    let (line, radii) = g.trunk_line(if g.detail < 2 { 40 } else { 9 }, h.high * 0.97, h.trunk, 0.05, 0.22, 0.030)
+    g.stem(line, radii, 0.5, 0.18, (h.high * 0.16, h.high * 0.55))
+    let crown = h.high * h.crown
+    let n = std.f32.round(mix(26.0, 34.0, smooth(8.0, 14.0, h.high)) * h.full).to_u64()
+    let lopsided = g.from_to(0.0, std.f32.TAU)
+    let old = smooth(9.0, 14.0, h.high)
+    for b in 0..n {
+        g.begin(1, b, 0)
+        let t = (b.to_f32() + g.dice()) / n.to_f32()
+        let y = mix(crown, h.high * 0.965, std.f32.pow(t, 0.9))
+        let from_ = at_height(line, y)
+        let a = b.to_f32() * GOLDEN + g.from_to(-0.5, 0.5)
+        // Old crowns are round at the top, and young ones are pointed.
+        let round = mix(std.f32.min(1.25 * (1.03 - t), 1.0), std.f32.sqrt(std.f32.max(1.03 - t * t, 0.0)), old) * (0.55 + 0.45 * smooth(0.0, 0.3, t))
+        let long = h.spread * round * (1.0 + 0.22 * std.f32.cos(a - lopsided)) * g.from_to(0.55, 1.12)
+        let up = mix(-0.05 - 0.2 * h.hang, 1.0, t * t) + g.from_to(-0.15, 0.2)
+        let own = g.limb(from_, upward(flat_way(a), up).normalize_or_zero(), long, 6, 0.17, 0.06)
+        let thick = 0.012 + long * 0.013
+        if g.detail < 3 || long > 1.4 { tube(mut g.more, own, thinner(7, thick, 0.006), ROUND[g.detail]) }
+        let subs = std.f32.round(4.0 + long * 4.2).to_u64()
+        for m in 0..subs {
+            g.begin(2, b, m)
+            let u = 0.36 + 0.64 * (m.to_f32() + g.dice() * 0.9) / subs.to_f32()
+            let q = on_line(own, u)
+            let d = way_on(own, u)
+            let side = d.cross(math.Vec3.Y).normalize_or_zero().scale(if m % 2 == 0 { 1.0 } else { -1.0 })
+            let l = (0.22 + long * 0.26 * std.f32.min((1.12 - u) * 1.8, 1.0)) * g.from_to(0.65, 1.2)
+            let twig = g.limb(q, upward(d.scale(0.75).add(side.scale(0.8)), 0.12 + 0.3 * g.dice()).normalize_or_zero(), l, 3, 0.22, 0.20)
+            if g.detail == 0 { tube(mut g.more, twig, [0.0075, 0.006, 0.005, 0.004], 3) }
+            // The needles are at the last third of each twig, on short shoots that turn up.
+            let shoots = std.f32.round(3.0 + l * 13.0).to_u64()
+            for k in 0..shoots {
+                let e = on_line(twig, 0.28 + 0.72 * (k.to_f32() + g.dice()) / shoots.to_f32())
+                let way = upward(way_on(twig, 0.9).scale(0.5).add(g.way().scale(0.75)), 0.55).normalize_or_zero()
+                let tip = e.add(way.scale(g.from_to(0.06, 0.20)))
+                g.brush(tip, way, from_.lerp(on_line(own, 0.75), 0.75))
+            }
+        }
+    }
+    for k in 0..(crown * 1.3).to_u64() {
+        g.begin(3, k, 0)
+        let y = g.from_to(crown * 0.45, crown)
+        g.dead_branch(at_height(line, y), g.from_to(0.0, std.f32.TAU), g.from_to(0.15, 1.1), g.from_to(-0.2, 0.35))
+    }
+}
+
+/// Leaves around a point of a twig. `down` says how much they hang, and `middle` is where the crown is thickest.
+priv fn Grower.foliage(mut g: Grower, at: math.Vec3, way: math.Vec3, middle: math.Vec3, count: f32, reach: f32, long: f32, wide: f32, down: f32, what: f32) {
+    let out_ = at.sub(middle).normalize_or_zero()
+    let (more, soft) = (LARGER[g.detail], [0.25f32, 0.5, 0.8, 1.0][g.detail])
+    for _ in 0..g.about(count * SHARE[g.detail]) {
+        let p = at.add(g.way().scale(reach * g.dice()))
+        let d = upward(way.scale(0.35).add(out_.scale(0.25)).add(g.way().scale(0.75)), 0.10 - down).normalize_or_zero()
+        let side = d.cross(math.Vec3.Y.add(out_.scale(0.35)).add(g.way().scale(0.55))).normalize_or_zero()
+        let l = long * more * g.from_to(0.62, 1.18)
+        let n = side.cross(d)
+        let light = n.scale(if n.dot(out_) < 0.0 { -1.0 } else { 1.0 }).add(upward(out_, 0.4).scale(soft)).normalize_or_zero()
+        let first = g.leaves.points.len().to_u32()
+        let own = g.shade()
+        let fold = n.scale(l * wide * g.from_to(0.05, 0.22))
+        let bent = d.scale(l).sub(n.scale(l * g.from_to(0.0, 0.25)))
+        g.leaves.points.push(Point { p, n: light, t: d, u: own + 0.5, v: what + 0.02 })
+        for s in [-1.0f32, 1.0] { g.leaves.points.push(Point { p: p.add(bent.scale(if what == IS_OAK { 0.6 } else { 0.40 })).add(side.scale(l * wide * 0.5 * s)).add(fold), n: light.add(side.scale(0.25 * s)).normalize_or_zero(), t: d, u: own + 0.5 + 0.48 * s, v: what + 0.4 }) }
+        g.leaves.points.push(Point { p: p.add(bent), n: light, t: d, u: own + 0.5, v: what + MOST })
+        for c in [0u32, 1, 3, 0, 3, 2] { g.leaves.corners.push(first + c) }
+    }
+}
+
+fn Grower.grow_birch(mut g: Grower, h: Age) {
+    for s in 0..h.stems {
+        g.begin(9, s, 0)
+        let high = h.high * (if s == 0 { 1.0 } else { g.from_to(0.72, 0.95) })
+        let (line, radii) = g.trunk_line(9, high * 0.97, h.trunk, if h.stems > 1 { 0.30 } else { 0.07 }, 0.20, 0.006)
+        if h.stems > 1 { for i in 0..line.len() { line[i] = line[i].add(flat_way(s.to_f32() * 2.1 + 0.4).scale(0.16)) } }
+        g.stem(line, radii, 0.35, 0.16, (99.0, 99.0))
+        let crown = high * h.crown
+        let middle = on_line(line, 0.62)
+        let n = std.f32.round((if h.stems > 1 { 20.0 } else { 34.0 }) * h.full * smooth(-6.0, 12.0, high)).to_u64()
+        for b in 0..n {
+            g.begin(1 + s * 16, b, 0)
+            let t = (b.to_f32() + g.dice()) / n.to_f32()
+            let y = mix(crown, high * 0.95, std.f32.pow(t, 0.85))
+            let from_ = at_height(line, y)
+            let a = b.to_f32() * GOLDEN + g.from_to(-0.5, 0.5)
+            // Widest a third of the way up, and narrow at the top.
+            let round = std.f32.min(std.f32.pow(std.f32.max(1.04 - t, 0.0) * 1.42, 0.8), 1.0) * (0.72 + 0.28 * smooth(0.0, 0.3, t))
+            let long = (h.spread * round + 0.15) * 1.22 * g.from_to(0.66, 1.12)
+            let own = g.limb(from_, upward(flat_way(a), mix(0.75, 1.7, t) + g.from_to(-0.2, 0.25)).normalize_or_zero(), long, 6, 0.13, -0.10 * h.hang - 0.02)
+            let thick = thinner(7, std.f32.min(0.007 + long * 0.0105, h.trunk * 0.5), 0.003)
+            if g.detail < 3 { if long > 2.2 { tube(mut g.wood, own, thick, ROUND[g.detail]) } else { tube(mut g.more, own, thick, ROUND[g.detail]) } }
+            let subs = std.f32.round(4.0 + long * 4.6).to_u64()
+            for m in 0..subs {
+                g.begin(2 + s * 16, b, m)
+                let u = 0.22 + 0.80 * (m.to_f32() + g.dice() * 0.9) / subs.to_f32()
+                let q = on_line(own, u)
+                let l = (0.26 + long * 0.20 * std.f32.min((1.15 - u) * 1.8, 1.0)) * g.from_to(0.6, 1.25)
+                let way = way_on(own, u).scale(0.55).add(g.way().scale(0.75)).normalize_or_zero()
+                let twig = g.limb(q, way, l, 3, 0.16, -0.12 - 0.22 * h.hang)
+                if g.detail == 0 { tube(mut g.more, twig, [0.0050, 0.0036, 0.0026, 0.0018], 3) }
+                // Long thin twigs hang from it.
+                let threads = 2 + g.about(l * 3.4)
+                for k in 0..threads {
+                    let e = on_line(twig, 0.25 + 0.75 * (k.to_f32() + g.dice()) / threads.to_f32())
+                    let drop = (0.12 + 0.55 * h.hang * g.dice()) * (0.6 + 0.5 * l)
+                    let side = way_on(twig, 0.5).scale(0.5).add(g.way().scale(0.45))
+                    let mid = upward(e.add(side.scale(drop * 0.5)), -drop * 0.30)
+                    let end = upward(e.add(side.scale(drop * 0.72)), -drop)
+                    if g.detail == 0 { tube(mut g.more, [e, mid, end], [0.0018, 0.0014, 0.0009], 3) }
+                    let hung = 0.35 + 0.5 * h.hang
+                    for (x, p) in [(0.45f32, e.lerp(mid, 0.6)), (0.55, mid.lerp(end, 0.55))] { g.foliage(p, side, middle, (6.5 + drop * 27.0) * x * 2.0, 0.050 + drop * 0.26, 0.056, 0.82, hung, IS_LEAF) }
+                }
+            }
+        }
+    }
+}
+
+fn Grower.grow_oak(mut g: Grower, h: Age) {
+    let (line, radii) = g.trunk_line(9, h.high * 0.80, h.trunk, 0.10, 0.45, h.trunk * 0.16)
+    g.stem(line, radii, 0.75, 0.24, (99.0, 99.0))
+    let crown = h.high * h.crown
+    let middle = math.Vec3.new(0.0, h.high * (h.crown + (1.0 - h.crown) * 0.45), 0.0)
+    let n = std.f32.round(17.0 * h.full).to_u64()
+    for b in 0..n {
+        g.begin(1, b, 0)
+        let t = (b.to_f32() + g.dice() * 0.9) / n.to_f32()
+        let y = mix(crown, h.high * 0.79, std.f32.pow(t, 0.8))
+        let from_ = at_height(line, y)
+        let a = b.to_f32() * GOLDEN + g.from_to(-0.4, 0.4)
+        let round = std.f32.sqrt(std.f32.max(1.0 - std.f32.pow((t - 0.28).abs() / (if t > 0.28 { 0.95 } else { 0.62 }), 2.0), 0.10))
+        let long = h.spread * round * g.from_to(0.78, 1.10)
+        let own = g.limb(from_, upward(flat_way(a), mix(0.22, 1.5, t) + g.from_to(-0.15, 0.2)).normalize_or_zero(), long, 8, 0.30, 0.03)
+        let thick = std.f32.min(h.trunk * mix(0.52, 0.30, t), 0.03 + long * 0.026)
+        if g.detail < 3 || long > 2.5 { tube(mut g.wood, own, thinner(9, thick, 0.012), [7u64, 4, 3, 3][g.detail]) }
+        let subs = std.f32.round(6.0 + long * 2.0).to_u64()
+        for m in 0..subs {
+            g.begin(2, b, m)
+            let u = 0.30 + 0.72 * (m.to_f32() + g.dice() * 0.9) / subs.to_f32()
+            let q = on_line(own, u)
+            let l = (0.45 + long * 0.26 * std.f32.min((1.2 - u) * 1.6, 1.0)) * g.from_to(0.65, 1.2)
+            let side = g.way()
+            let sub = g.limb(q, upward(way_on(own, u).scale(0.6).add(side.scale(0.85)), 0.25).normalize_or_zero(), l, 4, 0.26, 0.05 - 0.1 * h.hang)
+            if g.detail < 2 { tube(mut g.wood, sub, thinner(5, 0.009 + l * 0.011, 0.005), ROUND[g.detail]) }
+            let twigs = std.f32.round(5.0 + l * 4.2).to_u64()
+            for k in 0..twigs {
+                let e = on_line(sub, 0.22 + 0.78 * (k.to_f32() + g.dice()) / twigs.to_f32())
+                let w = way_on(sub, 0.7).scale(0.5).add(g.way().scale(0.85)).normalize_or_zero()
+                let reach = g.from_to(0.16, 0.46)
+                let end = upward(e.add(w.scale(reach)), reach * 0.15)
+                if g.detail == 0 { tube(mut g.wood, [e, e.lerp(end, 0.55).add(g.way().scale(0.02)), end], [0.0055, 0.0040, 0.0025], 3) }
+                // Oaks have most of their leaves in rosettes at the ends of twigs.
+                g.foliage(end, w, middle, 19.0, 0.14, 0.112, 0.60, 0.12, IS_OAK)
+                g.foliage(e.lerp(end, 0.5), w, middle, 13.0, 0.13, 0.105, 0.60, 0.12, IS_OAK)
+            }
+        }
+    }
+}
+
+fn Grower.grow_bush(mut g: Grower, h: Age) {
+    let middle = math.Vec3.new(0.0, h.high * 0.35, 0.0)
+    for i in 0..18u64 {
+        g.begin(1, i, 0)
+        let a = i.to_f32() * GOLDEN + g.from_to(-0.4, 0.4)
+        let far = std.f32.sqrt((i.to_f32() + 0.5) / 18.0)
+        let foot = flat_way(a).scale(0.10 * far * h.spread)
+        let long = h.high * g.from_to(0.72, 1.10)
+        let own = g.limb(math.Vec3.new(foot.x, -0.08, foot.z), upward(flat_way(a).scale(far * h.spread / h.high * 1.25), 1.0).normalize_or_zero(), long, 5, 0.13, -0.05 - 0.10 * h.hang * far)
+        if g.detail < 2 { tube(mut g.wood, own, thinner(6, h.trunk * g.from_to(0.6, 1.0), 0.003), if g.detail == 0 { 5 } else { 3 }) }
+        let subs = std.f32.round(9.0 * std.f32.sqrt(h.high / 1.35)).to_u64()
+        for m in 0..subs {
+            g.begin(2, i, m)
+            let u = h.crown + 0.14 + (0.88 - h.crown) * (m.to_f32() + g.dice()) / subs.to_f32()
+            let q = on_line(own, u)
+            let way = upward(way_on(own, u).scale(0.6).add(g.way().scale(0.8)), 0.25).normalize_or_zero()
+            let l = h.high * g.from_to(0.14, 0.30)
+            let twig = g.limb(q, way, l, 3, 0.18, -0.06 * h.hang)
+            if g.detail == 0 { tube(mut g.wood, twig, [0.0035, 0.0028, 0.0022, 0.0014], 3) }
+            for k in 0..4u64 { g.foliage(on_line(twig, 0.25 + 0.25 * k.to_f32()), way, middle, 9.0, 0.060 + 0.025 * k.to_f32(), 0.056, 0.62, 0.05 + 0.3 * h.hang, IS_LEAF) }
+        }
+    }
+}

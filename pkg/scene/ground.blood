@@ -374,6 +374,7 @@ priv fn Scene.plant(mut s: Scene, mut l: Land, rock: u32) needs { std.sys.Fs } {
             l.growths.push(g.clone())
         }
     }
+    choose_forms(mut l.growths, l.seed)
 }
 
 /// A post with a radius of one meter and a height of one meter.

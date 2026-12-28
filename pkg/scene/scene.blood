@@ -42,6 +42,9 @@ pub const MATERIAL_RUNS: u32 = 262144
 pub const MATERIAL_LAND: u32 = 524288
 /// With `MATERIAL_GLASS`: the surface of a lake, a river or a sea. `cutoff` says how strong its waves are, from 0 to 1.
 pub const MATERIAL_WATER: u32 = 16777216
+/// With `MATERIAL_FOLIAGE`: leaves that a program grew. The coordinates of each corner say which leaf it is and where on it, as
+/// `shaders/core/leaf.h` reads them.
+pub const MATERIAL_GROWN: u32 = 33554432
 /// Lamps that shine one way have the number of their beam in the four bits from here on, or 0 for those that shine all around.
 pub const BEAM_SHIFT: u32 = 20
 
