@@ -21,7 +21,8 @@ test "barrels point at what shots hit, for the player and for characters, near a
         defer l.game.close()
         let _ = l.ask("engine_begin", "{\"seed\":7}")?
         l.ticks(120)?
-        let aims = l.set.stage.news.aims
+        // The one at the post has something, too, and aims at nothing.
+        let aims: Vec<Aimer> = [a for a in l.set.stage.news.aims if a.much > 0.0]
         assert aims.len() == 5
         let eyes = aims[0].eyes
         for i in 0..GOALS.len() { assert aims[i + 1].much == 1.0 && off(aims[i + 1], GOALS[i]) < 0.5 }

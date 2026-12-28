@@ -363,7 +363,7 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
   }
   if (/^(hands?|arms?|carry(ing)?|hold(ing)?|held|first.?person|body)$/.test(w)) return {
     ok: true, about: "`carry` in a kind lets `use` put it into the hands of the player, and pickUp into those of a character. The last one of player.items that is not worn is in the hands, and the others are in the pockets.",
-    how: "With carry: true its size decides: fingers go around a bottle, a plate lies on the flat hand, and a crate is between both hands. What is long from its front to its back, as a flashlight, points to where they look. \"by_handle\" is for a bucket or a suitcase, and \"one_hand\" and \"two_hands\" are for the rest.",
+    how: "With carry: true its size decides: fingers go around a bottle, a plate lies on the flat hand, and a crate is between both hands. A lamp with a `beam` shines to where they look, whichever way its model is built, and what is long from its front to its back, as a wand, points there. \"by_handle\" is for a bucket or a suitcase, and \"one_hand\" and \"two_hands\" are for the rest.",
     eyes: 'With a `figure` for the player in game.ts and view: "eyes", the player has their own arms, hands and body before them: what they carry, aim, throw, use and drink. Without a figure only the thing is to be seen.',
     example: `export default game({ title: "Bakery", first: "shop", player: { view: "eyes", figure: "Chef_Female_01" } })
 // kinds/tray.ts

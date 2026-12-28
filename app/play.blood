@@ -601,7 +601,7 @@ fn Session.show_held(mut s: Session, seconds: f32) fails { ichor.motion.MotionEr
         let worn = s.worn_on(thing)
         let on: Option<ichor.people.WornOn> = if worn is .Some(x) { .Some(x.0) } else { .None }
         if held[k + 1..].any(|h| h.1 == who && (if s.worn_on(h.0) is .Some(x) { on == .Some(x.0) } else { on is .None })) { continue }
-        let is_seen = who > 1 || !s.player.in_eyes() || s.player.body is .None
+        let is_seen = who > 1 || !s.player.in_eyes() || s.eyes_on is .Some(_) || s.player.body is .None
         let body: Option<u64> = if who > 1 { .Some(s.people.first_role() + who - 2) } else { s.player.body }
         let shape = s.plays[0].stage.shape_of(s.motion, thing)
         let hand: Option<ichor.scene.Place> = if body is .Some(b) {

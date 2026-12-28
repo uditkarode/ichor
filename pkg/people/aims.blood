@@ -49,7 +49,7 @@ fn Actor.stance_of_aim(a: Actor, c: Cast) -> Option<Stance> {
 }
 
 /// How much their arms are at another thing than aiming: they fill what is in their hands.
-priv fn Actor.refills(a: Actor) -> f32 { if a.now.act is .Some(x) { if x.refills { x.shown(0.25, 0.35) } else { 0.0 } } else { 0.0 } }
+fn Actor.refills(a: Actor) -> f32 { if a.now.act is .Some(x) { if x.refills { x.shown(0.25, 0.35) } else { 0.0 } } else { 0.0 } }
 
 /// The clip that fills what they aim with.
 pub fn Cast.refill(c: Cast, kind: u64, x: Aiming) -> Option<u64> { c.find(kind, "act_reload_${x.sort()}") }

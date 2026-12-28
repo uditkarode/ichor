@@ -86,8 +86,8 @@ export function spawnedBy(files: Files, paths: readonly string[], place?: string
   return out
 }
 
-/** The kinds of the things that a character of a place comes with. */
-export const itemsOf = (p: Put): readonly string[] => (p.where["items"] as readonly string[] | undefined) ?? []
+/** The kinds of the things that a character of a place comes with. The files are read here before anything is checked, so `put` can be missing. */
+export const itemsOf = (p: Partial<Put>): readonly string[] => (p.where?.["items"] as readonly string[] | undefined) ?? []
 
 /** The light at the muzzle of what shoots, which is a model of the library. */
 export const FLASH = "muzzle_flash"

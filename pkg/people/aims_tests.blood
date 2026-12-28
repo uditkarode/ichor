@@ -24,7 +24,7 @@ priv fn cast_in(size: f32) -> Cast {
         let back = turns[up.to_u64()].conjugate()
         s.rest[i] = ichor.scene.Pose { at: back.mul_vec3(at[i].sub(at[up.to_u64()])), turn: back.mul(turns[i]) }
     }
-    let c = Cast.new([ichor.scene.Clip { name: name.clone(), seconds: 1.0, speed, names: [n.clone() for n in s.names], poses: [p for p in s.rest] } for (name, speed) in [("m_idle_neutral_01", 0.0f32), ("m_walk_neutral_01", 1.2)]])
+    let c = Cast.new([ichor.scene.Clip { name: name.clone(), seconds: 1.0, speed, names: [n.clone() for n in s.names], poses: [p for p in s.rest] } for (name, speed) in [("m_idle_neutral_01", 0.0f32), ("m_walk_neutral_01", 1.2), ("m_stance_aim_pistol", 0.0), ("m_stance_aim_rifle", 0.0)]])
     c.add("Male_Someone", s)
     c
 }
@@ -65,6 +65,10 @@ test "a left hand that has something else stays away from what is aimed" {
     let short = Aiming { rest: math.Vec3.new(0.0, -0.02, 0.12), ..GUN }
     let lamp = Load.of(math.Vec3.new(0.04, 0.04, 0.2), "")
     let both = after_a_second(c, with_gun(short))
+    // Something that is as large as what two hands carry is aimed with one hand, too, when the other one has a lamp.
+    let large = after_a_second(c, State { left: .Some(lamp), load: .Some(Load.of(math.Vec3.new(0.09, 0.3, 0.56), "")), ..with_gun(Aiming { alone: true, ..GUN }) })
+    let .Some(ahead) = large.wears(c, .LeftHand, lamp.size, math.Vec3.ZERO) else { std.test.fail_msg("nothing is in their left hand"); return }
+    assert ahead.turn.mul_vec3(math.Vec3.NEG_Z).z < -0.9
     let one = after_a_second(c, State { left: .Some(lamp), ..with_gun(Aiming { alone: true, ..short }) })
     let at = short.at.add(short.rest)
     assert hand_of(both, c, "L Hand").distance(at) < 0.16 && hand_of(one, c, "L Hand").distance(at) > 0.2

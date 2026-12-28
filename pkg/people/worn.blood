@@ -96,8 +96,11 @@ fn Actor.use_left(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, mut f
     a.left_fixed = .None
     let .Some(l) = a.left else { return }
     let has = soft(a.has_left)
+    // The clip of someone who aims leaves this arm free until they fill what is in the other hand.
+    let aims = if a.carriage.last is .Some(s) { s.aims } else { false }
+    let moved = if aims { a.refills() } else { soft(a.carriage.arms) }
     // Both hands at something large have it with them.
-    let much = has * (1.0 - soft(a.carriage.arms)) * (if a.is_laden() { 1.0 - soft(a.holding) } else { 1.0 })
+    let much = has * (1.0 - moved) * (if a.now.aim is .None && a.is_laden() { 1.0 - soft(a.holding) } else { 1.0 })
     if l.points_ahead() {
         let (place, hold, fist) = a.point_with(k, frames(k.skeleton, poses), l, 0)
         put_hand(k, mut poses, 0, Hold { much, ..hold })
