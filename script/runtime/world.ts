@@ -76,7 +76,7 @@ export interface WorldState {
   touching: string[]
   inside: Record<string, string>
   /** Which button has the focus, and how far lists are scrolled. */
-  screens: { focus: string | null; scroll: Record<string, number>; paused: boolean }
+  screens: { focus: string | null; scroll: { readonly [path: string]: number }; paused: boolean }
   /** What the program has to do next: another place, or the same one from the start. */
   next: { place: string } | null
 }
@@ -96,6 +96,8 @@ export interface Input {
   throw: boolean
   /** Names of the game's own keys that went down. */
   keys: string[]
+  /** The text of a button that is pressed, by a bot. */
+  button?: string
 }
 export const REST: Input = { dt: 1 / 60, yaw: 0, pitch: 0, ahead: 0, side: 0, run: false, sneak: false, jump: false, use: false, throw: false, keys: [] }
 
@@ -587,8 +589,9 @@ export class World {
     if (r.touches >= 0) this.touches.add(`player ${this.s.things[r.touches]?.name}`)
     if (i.use && p.target) this.use(p, p.target)
     if (i.throw) this.throw()
-    for (const key of i.keys) this.call(`${this.s.place}.press`, this.def.on?.["press"], { key })
   }
+  /** Tells the place of the game's own keys, also while a screen lets the world stand still. */
+  keys(keys: readonly string[]): void { for (const key of keys) this.call(`${this.s.place}.press`, this.def.on?.["press"], { key }) }
   /** Footsteps, which come with the meters. */
   tread(p: PersonState, meters: number, loud: number): void {
     p.stride += meters

@@ -318,6 +318,12 @@ declare module "ichor" {
     readonly stage: "play" | "won" | "lost"
     /** What `win` or `lose` was told. */
     readonly ending: string
+    /** What the player was told with `hint`, while it shows. */
+    readonly message: string | null
+    /** What the use key does with the thing in front of the player, such as "Take the key". */
+    readonly prompt: string | null
+    /** What people say now. */
+    readonly lines: readonly { readonly who: string; readonly text: string }[]
     thing<N extends ThingName>(name: N): ThingOf<Things[N] & KindName>
     /** All things of a kind. */
     all<K extends KindName>(kind: K): readonly ThingOf<K>[]

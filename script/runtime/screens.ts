@@ -1,0 +1,126 @@
+/** The screens of a game while it runs: which of them show, what the mouse and the keys do with them, and what is drawn. */
+import type { Files } from "./defs.js"
+import { host } from "./host.js"
+import { fonts } from "./metrics.js"
+import { Refusal } from "./refusal.js"
+import { buttons, find, inspect, lay, paint, press, problems, same } from "./ui.js"
+import type { Act, Laid, Means, View } from "./ui.js"
+import { clamp } from "./vec.js"
+import type { World } from "./world.js"
+
+/** What someone does with a screen in one frame: how far the mouse went, whether it was pressed, the wheel, and keys. */
+export interface Handling { mouse: readonly [number, number]; click: boolean; wheel: number; keys: readonly string[] }
+
+/** What keys do while the mouse is free, apart from those that the game has a use for. */
+const KEYS: Readonly<Record<string, "up" | "down" | "left" | "right" | "next" | "enter">> = { w: "up", s: "down", a: "left", d: "right", tab: "next", return: "enter", space: "enter", e: "enter" }
+/** Seconds between two checks of how the screens look in a test. */
+const LOOKS_AGAIN = 2
+
+export class Screens {
+  private readonly files: Files
+  private readonly means: Means
+  private views: View[] = []
+  private laid: Laid | null = null
+  private size: [number, number] = [1920, 1080]
+  /** Where the mouse is, in pixels of the picture, while it is free. */
+  private pointer: [number, number] | null = null
+  private stale = true
+  /** Whether what shows is other than what `picture` gave last. */
+  changed = true
+  /** For tests: the screens that were looked at, when, and what was wrong. */
+  private readonly checked = new Map<string, number>()
+
+  constructor(files: Files) {
+    this.files = files
+    this.means = { fonts, pictures: files.screens.size ? host.pictures() : [] }
+  }
+
+  /** Works out what shows now. */
+  update(w: World): void {
+    const event = { world: w.face, player: w.playerFace }
+    const views: View[] = []
+    let paused = false
+    for (const [name, def] of this.files.screens) {
+      if (def.show && w.call(`${name}.show`, def.show, event) !== true) continue
+      const root = w.call(`${name}.view`, def.view, event) as View["root"] | undefined
+      if (!root) continue
+      views.push({ name, layer: def.layer ?? 0, root })
+      if (def.pauses) paused = true
+    }
+    const { focus, scroll } = w.s.screens
+    const moved = !this.laid || focus !== this.laid.held.focus || scroll !== this.laid.held.scroll
+    if (!this.stale && !moved && same(views, this.views)) return
+    this.views = views
+    this.stale = false
+    try { this.laid = lay(views, ...this.size, this.means, { focus, scroll }) } catch (error) { w.fail("screens", error); return }
+    w.s.screens = { ...this.laid.held, scroll: { ...this.laid.held.scroll }, paused }
+    this.laid = { ...this.laid, held: w.s.screens }
+    this.changed = true
+  }
+
+  /** Whether the mouse belongs to the screens. */
+  isFree(w: World): boolean { return w.s.screens.paused || (w.s.stage !== "play" && this.laid !== null && buttons(this.laid).length > 0) }
+
+  resize(width: number, height: number): void {
+    if (this.size[0] === width && this.size[1] === height) return
+    this.size = [width, height]
+    this.stale = true
+  }
+
+  /** Takes what someone did while the mouse is free. */
+  handle(w: World, h: Handling): void {
+    if (!this.laid) return
+    const [width, height] = this.size
+    const at = (this.pointer ??= [width / 2, height / 2])
+    if (h.mouse[0] || h.mouse[1]) {
+      at[0] = clamp(at[0] + h.mouse[0], 0, width - 1)
+      at[1] = clamp(at[1] + h.mouse[1], 0, height - 1)
+      this.act(w, { point: [at[0], at[1]] })
+    }
+    if (h.wheel) this.act(w, { wheel: h.wheel, at: [at[0], at[1]] })
+    if (h.click) this.act(w, { click: [at[0], at[1]] })
+    for (const k of h.keys) { const go = KEYS[k]; if (go) this.act(w, { go }) }
+  }
+  private act(w: World, a: Act): void {
+    const { held, pressed } = press(this.laid!, a)
+    if (held !== this.laid!.held) { w.s.screens = { ...w.s.screens, focus: held.focus, scroll: { ...held.scroll } }; this.update(w) }
+    if (pressed?.press) w.call(pressed.path.split("/")[0]!, pressed.press, {})
+  }
+
+  /** Presses the button with that text, for bots. */
+  click(w: World, text: string): void {
+    this.update(w)
+    if (!this.laid) throw new Refusal(`there is no button "${text}", since no screen shows`)
+    w.call(text, find(this.laid, text).press ?? undefined, {})
+  }
+
+  /** The picture of the screens, with the mouse when it is free. */
+  picture(free: boolean): number[] {
+    this.changed = false
+    if (!this.laid) return []
+    const out = this.views.length ? paint(this.laid) : [...this.size]
+    if (!free) { this.pointer = null; return this.views.length ? out : [] }
+    const [x, y] = (this.pointer ??= [this.size[0] / 2, this.size[1] / 2])
+    const r = Math.max(this.size[1] / 150, 4)
+    return [...out, 1, Math.round(x - r), Math.round(y - r), Math.round(r * 2), Math.round(r * 2), Math.round(r), Math.max(Math.round(r / 4), 1), 0xffffffff, 0x000000c0]
+  }
+
+  /** The screens as text, and what is wrong with them. */
+  told(w: World): { screens: string; problems: { why: string; at: string; example: string }[] } {
+    this.stale = true
+    this.update(w)
+    return { screens: this.laid ? inspect(this.laid) : "", problems: this.wrong(w) }
+  }
+  private wrong(w: World): { why: string; at: string; example: string }[] {
+    const { focus, scroll } = w.s.screens
+    return problems(this.views, this.means, { focus, scroll }).map(p => ({ why: `${p.element}: ${p.why} (at ${p.at.join(", ")})`, at: `ui/${/\(([^/)]+)/.exec(p.element)?.[1] ?? ""}.tsx`, example: p.change }))
+  }
+  /** Looks at the screens in a test: those that were not there yet, and the others now and then. */
+  check(w: World): { why: string; at: string; example: string }[] {
+    const key = this.views.map(v => v.name).join(" ")
+    const last = this.checked.get(key)
+    if (!key || (last !== undefined && w.s.time - last < LOOKS_AGAIN)) return []
+    this.checked.set(key, w.s.time)
+    return this.wrong(w)
+  }
+}
