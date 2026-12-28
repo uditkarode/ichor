@@ -406,7 +406,10 @@ fn Session.live(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.scrip
     s.people.step(mut s.motion, if s.player.on { s.player.eyes() } else { s.r.camera.eye }, seconds)?
     s.people_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     s.people.settle(mut s.r.world)
-    if plays { s.show_held(seconds)? }
+    if plays {
+        s.show_held(seconds)?
+        s.show_effects()?
+    }
     if s.hearing.on {
         for a in s.people.all {
             if !a.shown || a.now.at.distance(s.r.camera.eye) > STEPS_HEARD { continue }

@@ -93,6 +93,8 @@ pub struct World {
     /// The structures that `accel` is over.
     structures: Vec<ichor.gpu.Accel>
     copies: Copies
+    /// Sparks, fire and smoke.
+    glowing: Glowing
     /// Where one of the structures that bend is built anew.
     room: ichor.gpu.Buffer
 }
@@ -176,7 +178,7 @@ priv fn names_of(s: ichor.scene.Scene, order: [u64]) -> Names {
 
 /// `was` is where it was in the last frame.
 /// `own` is for parts of the person whose eyes the camera has.
-@derive(Copy) priv struct Mover { now: math.Transform, was: math.Transform, mask: u32, shown: bool, own: bool = false, glows: bool = false }
+@derive(Copy) priv struct Mover { now: math.Transform, was: math.Transform, mask: u32, shown: bool, own: bool = false, glows: bool = false, bare: bool = false }
 
 /// Words of an `Instance` in the shaders, and of a placement for the acceleration structure.
 priv const INSTANCE_WORDS: u64 = 16
@@ -340,6 +342,12 @@ pub fn World.place(mut w: World, mover: u64, to_world: math.Transform, shown: bo
     if shown && (!w.movers[mover].shown || is_put(w.movers[mover].now, to_world)) { w.movers[mover].was = to_world }
     w.movers[mover].now = to_world
     w.movers[mover].shown = shown
+}
+
+/// The same for a lamp that nothing shows but its light, as that of a flame: no ray meets it.
+pub fn World.place_light(mut w: World, mover: u64, to_world: math.Transform, shown: bool) {
+    w.movers[mover].bare = true
+    w.place(mover, to_world, shown)
 }
 
 /// Puts a figure somewhere for the next frame, in the pose that `ichor.scene.Skeleton.matrices` made of its bones. The
@@ -527,7 +535,7 @@ pub fn World.settle(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, tur
     for g in 0..w.group_movers.len() {
         let m = w.movers[w.group_movers[g]]
         put_transform(mut w.mover_placements, g * PLACEMENT_WORDS, m.now)
-        let mask = if !m.shown { 0 } else if m.own { m.mask << MASK_SELF_SHIFT } else { m.mask }
+        let mask = if !m.shown || m.bare { 0 } else if m.own { m.mask << MASK_SELF_SHIFT } else { m.mask }
         if w.mover_placements[g * PLACEMENT_WORDS + MASK_WORD] != mask { w.stayed = false }
         w.mover_placements[g * PLACEMENT_WORDS + MASK_WORD] = mask
     }
@@ -961,6 +969,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         edges_map: list.len().to_u32() - 1
         vessels: find_vessels(s, order, first_mover, s.movers().len())
         vessel_words: ichor.gpu.Gpu.new_buffer(dev, FRAMES_ON_THEIR_WAY * VESSELS * VESSEL_WORDS * 4, .Shared)?
+        glowing: Glowing.new(dev)?
         pane_ways: ways
         edges: (edges.x, edges.z, 1.0 / (edges.step * ichor.scene.EDGES_SIDE.to_f32()))
         edges_texture

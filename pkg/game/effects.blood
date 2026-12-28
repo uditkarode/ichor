@@ -1,0 +1,109 @@
+/// Effects that rules began, such as sparks and fire, and the light that they give: see script/runtime/effects.ts. What they
+/// look like is in app/effects.blood.
+namespace ichor.game
+
+/// `thing` is what it stays with, and `at` is beside that one's place then. `until` is when nothing more comes out of it.
+@derive(std.Json) pub struct Effect { pub id: u64, pub name: str, pub thing: Option<u64>, pub at: Vec<f64>, pub toward: Vec<f64>, pub size: f64, pub color: Option<str>, pub begun: f64, pub until: Option<f64> }
+@derive(std.Json) priv struct Told { time: f64, all: Vec<Effect> }
+
+/// The lamp of effects and how many of it a place has.
+@derive(std.Json) pub struct Glows { pub model: str, pub count: u64 }
+
+/// Lumen of a lamp of the size one: the light of a ball with a radius of 5 cm and the `glow` that effects.ts gives it.
+priv const LAMP_LUMEN: f32 = 1885.0
+/// Lumen of a fire that is a meter wide, of sparks that just flew off, and of embers.
+priv const FIRE: f32 = 9000.0
+priv const SPARKS: f32 = 500.0
+priv const EMBERS: f32 = 60.0
+/// Seconds that a fire takes to grow, to go out, and in which the light of sparks falls by two thirds.
+priv const GROWS: f32 = 0.7
+priv const GOES_OUT: f32 = 0.5
+priv const COOLS: f32 = 0.22
+
+pub fn Effect.place(e: Effect) -> math.Vec3 { vec(e.at, 0) }
+pub fn Effect.way(e: Effect) -> math.Vec3 { vec(e.toward, 0) }
+
+/// How strongly a flame burns at a moment, from 0 to 1, as it grows and goes out.
+pub fn Effect.burns(e: Effect, time: f64) -> f32 {
+    let grown = std.f32.clamp((time - e.begun).to_f32() / GROWS, 0.0, 1.0)
+    let left = if e.until is .Some(t) { std.f32.clamp(1.0 - (time - t).to_f32() / GOES_OUT, 0.0, 1.0) } else { 1.0 }
+    std.f32.sqrt(grown) * left
+}
+
+/// How a flame's light goes up and down, around 1.
+priv fn flicker(id: u64, time: f64) -> f32 {
+    let t = (time % 1000.0).to_f32() + (id % 97).to_f32() * 1.7
+    1.0 + 0.09 * std.f32.sin(t * 11.3) + 0.07 * std.f32.sin(t * 17.9 + 1.3) + 0.05 * std.f32.sin(t * 29.1 + 0.4)
+}
+
+/// Lumen that an effect gives at a moment.
+priv fn Effect.lumen(e: Effect, time: f64) -> f32 {
+    let size = e.size.to_f32()
+    let since = (time - e.begun).to_f32()
+    if since < 0.0 { return 0.0 }
+    let left = if e.until is .Some(t) { std.f32.exp(-std.f32.max((time - t).to_f32(), 0.0) / COOLS) } else { 1.0 }
+    match e.name {
+        "fire" => FIRE * size * size * e.burns(time) * flicker(e.id, time)
+        "sparks" => SPARKS * size * left * flicker(e.id, time * 2.0)
+        "embers" => EMBERS * size * left
+        _ => 0.0
+    }
+}
+
+/// How far above its beginning the middle of its light is.
+priv fn Effect.lamp_height(e: Effect) -> f32 { if e.name == "fire" { 0.75 * e.size.to_f32() } else { 0.08 } }
+
+/// Reads what the scripts told.
+fn Stage.tell_effects(mut st: Stage, text: str) {
+    let .Some(x) = (try std.json.decode<Told>(text)).ok() else { return }
+    st.clock = x.time
+    st.effects = x.all
+}
+
+/// Where the thing of an effect is, or the place of the effect itself when it has none. `held` has the places of things that
+/// someone has in their hands.
+pub fn Stage.effect_place(st: Stage, m: ichor.motion.Motion, e: Effect, held: [(u64, ichor.scene.Place)]) -> ichor.scene.Place fails { ichor.motion.MotionError } {
+    let .Some(thing) = e.thing else { return ichor.scene.Place { at: e.place(), turn: math.Quat.IDENTITY } }
+    for h in held { if h.0 == thing { return ichor.scene.Place { at: h.1.at.add(h.1.turn.mul_vec3(e.place())), turn: h.1.turn } } }
+    let w = m.where_is(thing)?
+    ichor.scene.Place { at: w.at.add(w.turn.mul_vec3(e.place())), turn: w.turn }
+}
+
+/// The lamps of the effects that shine the most now: the part of the scene for each and its place, which is larger the more light
+/// it gives. The others are not in the list.
+pub fn Stage.lamps_of_effects(st: Stage, m: ichor.motion.Motion, held: [(u64, ichor.scene.Place)]) -> Vec<(u64, math.Transform)> fails { ichor.motion.MotionError } {
+    let out: Vec<(u64, math.Transform)> = []
+    if st.glows.len() == 0 || st.effects.len() == 0 { return out }
+    let bright: Vec<(f32, u64)> = []
+    for i in 0..st.effects.len() {
+        let lumen = st.effects[i].lumen(st.clock)
+        if lumen > 1.0 { bright.push((lumen, i)) }
+    }
+    bright.sort_by { a, b => if a.0 > b.0 { Ordering.Less } else { Ordering.Greater } }
+    // A lamp stays with its effect from frame to frame, as far as others leave it to that one.
+    let taken: Vec<bool> = std.Vec.filled(st.glows.len(), false)
+    for k in 0..std.num.min(bright.len(), st.glows.len()) {
+        let e = st.effects[bright[k].1]
+        let slot = e.id % st.glows.len()
+        while taken[slot] { slot = (slot + 1) % st.glows.len() }
+        taken[slot] = true
+        let p = st.effect_place(m, e, held)?
+        let size = std.f32.sqrt(bright[k].0 / LAMP_LUMEN)
+        let own = math.Transform.from_cols(math.Vec3.X.scale(size), math.Vec3.Y.scale(size), math.Vec3.Z.scale(size), p.at.add(math.Vec3.new(0.0, e.lamp_height(), 0.0)))
+        for x in st.glows[slot] { out.push((x.0, own.mul(x.1))) }
+    }
+    out
+}
+
+test "a fire grows, burns and goes out" {
+    let e = Effect { id: 3, name: "fire", thing: .None, at: [0.0, 1.0, 0.0], toward: [0.0, 1.0, 0.0], size: 0.5, color: .None, begun: 10.0, until: .None }
+    assert e.burns(10.0) == 0.0 && e.burns(12.0) == 1.0 && e.lumen(12.0) > 1500.0 && e.lumen(12.0) < 3000.0
+    e.until = .Some(12.0)
+    assert e.burns(12.25) == 0.5 && e.burns(13.0) == 0.0 && e.lumen(13.0) == 0.0
+}
+test "sparks shine for a moment" {
+    let e = Effect { id: 3, name: "sparks", thing: .None, at: [0.0, 1.0, 0.0], toward: [0.0, 1.0, 0.0], size: 1.0, color: .None, begun: 10.0, until: .Some(10.04) }
+    assert e.lumen(10.02) > 350.0 && e.lumen(11.5) < 1.0
+    e.name = "dust"
+    assert e.lumen(10.02) == 0.0
+}

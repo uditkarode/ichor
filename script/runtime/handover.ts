@@ -41,6 +41,9 @@ export interface Filling {
   people: { name: string; kind: string; figure: string; at: V3; heading: number }[]
   /** The figure of the player, or nothing for a player whose body is not shown. */
   player: string | null
+  /** The models that fly in effects, and the lamp of these with how many there are of it. */
+  pieces?: string[]
+  glows?: { model: string; count: number }
 }
 
 /** A model that things use. Those with neither a file nor parts are in the library under their name. */
