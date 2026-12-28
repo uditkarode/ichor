@@ -53,7 +53,7 @@ export function help(word: string, text: string): object {
     return {
       ok: true,
       files: {
-        "game.ts": "game({ title, first, state })", "kinds/NAME.ts": "kind({ ... }) for a thing, character({ ... }) for someone", "places/NAME.ts": "place({ areas, things, start, goal })",
+        "game.ts": "game({ title, first, state })", "kinds/NAME.ts": "kind({ ... }) for a thing with rules or a state, character({ ... }) for someone. What only stands there needs no file: a place puts any model by its name", "places/NAME.ts": "place({ areas, things, start, goal })",
         "ui/NAME.tsx": "screen({ show, view })", "assets/NAME.ts": "model({ size, parts }) or material({ of, color, rough }). ichor make \"WORDS\" finds either", "tests/NAME.ts": "test({ place, play })", "brief.md": "what the game is, in the words of whoever asked for it",
       },
       commands: Object.fromEntries(Object.entries(COMMANDS).map(([n, c]) => [n, c.about])),

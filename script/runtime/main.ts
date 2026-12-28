@@ -28,7 +28,7 @@ import { Screens } from "./screens.js"
 import type { Handling } from "./screens.js"
 import { knownPlaces, levelOf } from "./level.js"
 import type { Laid } from "./level.js"
-import { readLibrary, takeUsed } from "./library.js"
+import { plainKinds, readLibrary, takeUsed } from "./library.js"
 import type { Library } from "./library.js"
 
 /** What stays for as long as the scripts are loaded. */
@@ -116,6 +116,7 @@ const calls: Record<string, (text: string) => unknown> = {
     const made = (globalThis as unknown as { files_of_game: Record<string, unknown> }).files_of_game
     const library = readLibrary()
     const { files, problems } = sorted(made)
+    plainKinds(files, library)
     takeUsed(files, library, Object.keys(made))
     loaded = { files, library }
     problems.push(...hidden(made), ...wrong(files))
@@ -132,8 +133,9 @@ const calls: Record<string, (text: string) => unknown> = {
   /** The scene that a place stands on. */
   engine_base(name: string): Base { return { ...(laid = levelOf(game().files, name)).base, materials: materialsMade(game().files) } },
 
-  /** Takes over what comes along from a saved state: to the place that it goes on to, or to the same one after a change of the files. */
+  /** Takes over what comes along from a saved state: to the place that it goes on to, or to the same one after a change of the files. Without a state the player comes with nothing. */
   engine_bring(text: string) {
+    if (!text) { arrival = null; return undefined }
     const was = revived(JSON.parse(text) as WorldState)
     arrival = was.next && was.next.place !== was.place ? { shared: was.shared, items: was.things.filter(t => t.holder === "player"), at: was.next.at ?? null } : was.arrival
     return undefined
@@ -199,7 +201,10 @@ const calls: Record<string, (text: string) => unknown> = {
     // What `ichor do click` and `ichor do put` did between two frames.
     if (i.pressed !== undefined) { screens!.click(w, i.pressed); return undefined }
     if (i.put !== undefined) {
-      w.playerFace.put(typeof i.put === "string" && (w.thing(i.put) ?? w.person(i.put)) ? { next_to: i.put } : { at: i.put })
+      const x = typeof i.put === "string" && (w.thing(i.put) ?? w.person(i.put)) ? i.put : null
+      const at = x && w.map.before(x)
+      w.playerFace.put(at ? { at } : x ? { next_to: x } : { at: i.put })
+      if (x) w.playerFace.lookAt(x)
       return shown(w, true)
     }
     const own = game().files.game.keys ?? {}
@@ -241,7 +246,7 @@ const calls: Record<string, (text: string) => unknown> = {
       ok: true, title: files.game.title, about,
       ...(files.game.state ? { state: state(files.game.state) } : {}),
       places: Object.fromEntries([...files.places].map(([n, p]) => [n, line(`base ${p.base ?? "none"}`, `areas ${Object.keys(p.areas ?? {}).join(" ") || "none of its own"}`, `things ${Object.entries(p.things).map(([k, v]) => (k === v.put ? k : `${k}:${v.put}`)).join(" ")}`, p.goal ? "has a goal" : "no goal")])),
-      kinds: Object.fromEntries([...files.kinds].map(([n, k]) => [n, line(typeof k.model === "string" ? `model ${k.model}` : "a plain box", state(k.state), rules(k))])),
+      kinds: Object.fromEntries([...files.kinds].filter(([n]) => !files.plain.has(n)).map(([n, k]) => [n, line(typeof k.model === "string" ? `model ${k.model}` : "a plain box", state(k.state), rules(k))])),
       characters: Object.fromEntries([...files.characters].map(([n, k]) => [n, line(`figure ${k.figure}`, state(k.state), rules(k))])),
       screens: [...files.screens.keys()], models: [...files.models.keys()], tests: [...files.tests.keys()],
       last_try: result ?? "never", done,
@@ -560,7 +565,7 @@ const UNUSED = ["6133", "6192", "6196", "6198", "6199", "6205"]
 function explain(text: string, but: readonly string[] = []): Told[] {
   const { files, library } = game()
   const lists: Record<string, () => string[]> = {
-    KindName: () => [...files.kinds.keys(), ...files.characters.keys()],
+    KindName: () => [...new Set([...files.kinds.keys(), ...files.characters.keys(), ...files.models.keys(), ...Object.keys(library.models)])],
     ThingName: () => [...files.places.values()].flatMap(p => Object.keys(p.things)),
     AreaName: () => Object.keys(knownPlaces(files).areas),
     Spot: () => Object.entries(knownPlaces(files).areas).flatMap(([a, spots]) => [a, ...spots.map(s => `${a}.${s}`)]),

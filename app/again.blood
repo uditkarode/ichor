@@ -55,15 +55,15 @@ const TEST_TICK: f32 = 1.0 / 60.0
 priv struct Again { told: str, steps: Vec<f32> }
 
 /// Begins what `w` names, a test or a mark, at its start.
-priv fn Session.begin_replay(mut s: Session, w: Words) -> Again needs { ichor.script.Js, std.sys.Fs } fails { Refused, ichor.motion.MotionError, std.sys.IoError } {
+priv fn Session.begin_replay(mut s: Session, w: Words) -> Again needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError } {
     if s.plays.len() == 0 { fail Refused { why: "no game runs here", example: "ichor play game=games/cafe_night" } }
     s.time = 0.0
     s.plays[0].stage.news = ichor.game.News {}
     if w.text("mark") is .Some(_) {
         let n = w.count("mark", 1, 1000000)?
         let .Some((m, all)) = ichor.game.read_mark(s.plays[0].folders, n) else { fail Refused { why: "there is no mark $n. ichor brief tells which there are" } }
-        if m.place != s.plays[0].place { fail Refused { why: "the mark $n is in the place ${m.place}, and ${s.plays[0].place} is open", example: "ichor serve place=${m.place}" } }
-        if m.brought != "" { let _ = s.ask_play("engine_bring", m.brought)? }
+        if m.place != s.plays[0].place { s.go_to(m.place, false)? }
+        let _ = s.ask_play("engine_bring", m.brought)?
         s.plays[0].played.brought = m.brought.clone()
         try { s.begin_play(m.how)? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
         let steps = [match (try std.json.decode<Step>(l)).ok() { .Some(x) => x.dt.to_f32(), .None => TEST_TICK } for l in all if is_step(l)]
@@ -73,6 +73,8 @@ priv fn Session.begin_replay(mut s: Session, w: Words) -> Again needs { ichor.sc
         return Again { told: "{\"mark\":$n,\"ticks\":${m.ticks}}", steps: move steps }
     }
     if w.plain.len() == 0 { fail Refused { why: "replay needs the name of a test, or mark=", example: "replay finish pictures=4" } }
+    let place = w.text("place") ?? s.plays[0].place_of(w.plain[0])
+    if place != s.plays[0].place || s.plays[0].played.brought != "" { s.go_to(place, false)? }
     let how = std.json.Writer.new()
     how.begin_object()
     how.field_str("name", w.plain[0])

@@ -467,7 +467,10 @@ declare module "ichor" {
     }
   }
   export interface Put { readonly put: KindName }
-  /** Puts a thing or a character of a kind into a place. */
+  /**
+   * Puts a thing or a character of a kind into a place. A model of assets/ or the library can go there by its name too, without a file
+   * in kinds/: it stands still, is solid, and has no rules. `ichor help models` lists them.
+   */
   export function put<K extends KindName>(kind: K, where: Where & Start<K>): Put
   type Start<K extends KindName> = { readonly state?: Partial<StateOf<K>> } & (Kinds[K] extends CharacterKind<infer _> ? { readonly patrol?: readonly Spot[]; readonly wait?: number; readonly items?: readonly KindName[] } : {})
   export type Facing = Direction | ThingName | Spot | "wall" | "middle" | number

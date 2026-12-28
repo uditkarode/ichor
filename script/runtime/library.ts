@@ -19,6 +19,15 @@ export function readLibrary(): Library {
   return { models: { ...models, ...Object.fromEntries([...parts].map(([name, def]) => [name, def.size])) }, parts, figures: figures ?? [] }
 }
 
+/** Makes a kind of each model that a place puts by its name, for things that only stand there. */
+export function plainKinds(files: Files, library: Library): void {
+  for (const p of files.places.values()) for (const { put } of Object.values(p.things)) {
+    if (files.kinds.has(put) || files.characters.has(put) || !(files.models.has(put) || put in library.models)) continue
+    files.kinds.set(put, { model: put })
+    files.plain.add(put)
+  }
+}
+
 /** Adds the models out of parts that kinds of the game name to those of the game, for their model and for poses with another one. */
 export function takeUsed(files: Files, library: Library, paths: readonly string[]): void {
   const text = paths.filter(p => p.startsWith("kinds/")).map(p => host.file(`${p}.js`)).join("\n")

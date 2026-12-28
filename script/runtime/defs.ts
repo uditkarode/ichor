@@ -73,6 +73,8 @@ export const zone = (from: number[], to: number[], spots?: object): object => ({
 export interface Files {
   game: GameDef
   kinds: Map<string, KindDef>
+  /** Those of `kinds` that have no file, because a place puts their model by its name. */
+  plain: Set<string>
   characters: Map<string, CharacterDef>
   places: Map<string, PlaceDef>
   models: Map<string, ModelDef>
@@ -92,7 +94,7 @@ const FOLDERS: Record<string, { is: readonly Made["of"][]; example: string }> = 
 
 /** Sorts the default exports of all files. `made` has them by path, without the ending. */
 export function sorted(made: Record<string, unknown>): { files: Files; problems: Refusal[] } {
-  const files: Files = { game: { title: "", first: "" }, kinds: new Map(), characters: new Map(), places: new Map(), models: new Map(), materials: new Map(), screens: new Map(), tests: new Map() }
+  const files: Files = { game: { title: "", first: "" }, kinds: new Map(), plain: new Set(), characters: new Map(), places: new Map(), models: new Map(), materials: new Map(), screens: new Map(), tests: new Map() }
   const problems: Refusal[] = []
   for (const [path, value] of Object.entries(made)) {
     const [folder, name] = path.includes("/") ? [path.slice(0, path.indexOf("/")), path.slice(path.lastIndexOf("/") + 1)] : ["", path]

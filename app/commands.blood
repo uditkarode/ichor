@@ -106,7 +106,7 @@ pub fn commands() -> Vec<Command> { [
         out.append_move(strip_args())
         out
     }), text("test", "its name"), false)
-    takes(cmd("put", "puts the player of the game somewhere at once: at a spot, before a thing, or at a point", "put bar.middle", [num("x", "of the point"), num("y", "of the point, 0 by default"), num("z", "of the point")]), text("where", "the spot or the thing"), false)
+    takes(cmd("put", "puts the player of the game somewhere at once: at a spot, before a thing with their eyes on it, or at a point", "put bar.middle", [num("x", "of the point"), num("y", "of the point, 0 by default"), num("z", "of the point")]), text("where", "the spot or the thing"), false)
     cmd("mark", "keeps this moment of the game with all that was done before it, as the M key does for whoever plays in a window. brief lists the marks", "mark", [])
     cmd("strip", "lets the world run on and saves moments of it side by side in one picture, each with its number and its second, to judge a movement by. With of the camera stays beside someone", "strip of=player from=right count=8 every=0.15 press=w", {
         let out: Vec<Arg> = [num("count", "how many, 8 by default"), num("every", "seconds from one to the next, 0.15 by default"), text("press", "keys to hold down meanwhile, with a comma between them"), num("seconds", "how long to hold them, to the end by default"), text("out", "the file, out/strip.png by default")]

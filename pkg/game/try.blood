@@ -19,6 +19,13 @@ pub fn Game.place_named(g: Game, name: Option<str>) -> str fails { Wrong } {
     place
 }
 
+/// The place that a test is about.
+pub fn Game.place_of_test(g: Game, name: str) -> Option<str> {
+    let .Some(about) = (try std.json.decode<About>(g.about)).ok() else { return .None }
+    for t in about.tests { if t.name == name { return .Some(t.place.clone()) } }
+    .None
+}
+
 /// The names of all places.
 fn Game.places(g: Game) -> Vec<str> fails { Wrong } {
     let about: About = decode(g.about, "what the game has")?

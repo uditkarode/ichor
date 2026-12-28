@@ -110,7 +110,7 @@ priv fn begin_game(engine: str, folder: str) -> str needs { std.sys.Fs } fails {
     if std.sys.Fs.exists(folder)? { fail Refused { why: "$folder is there already" } }
     let name = std.path.file_name(folder) ?? folder
     let title = name.replace("_", " ")
-    for f in ["game.ts", "brief.md", "places/home.ts", "kinds/box.ts", "tests/finish.ts", "gitignore"] {
+    for f in ["game.ts", "AGENTS.md", "brief.md", "places/home.ts", "kinds/box.ts", "tests/finish.ts", "gitignore"] {
         let to = std.path.join(folder, if f == "gitignore" { ".gitignore" } else { f })
         std.sys.Fs.make_dir_all(std.path.parent(to) ?? folder)?
         let text = try { std.sys.Fs.read_text(std.path.join(engine, "script/new/$f"))? } catch { std.Malformed { .. } => "", _ => ? }

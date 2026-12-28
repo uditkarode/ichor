@@ -1,0 +1,31 @@
+#!/bin/bash
+# Runs ichor from any folder. In the folder of a game, commands are about that game. Paths are those of the folder that it is called in.
+here=$PWD
+file=$0
+while [ -L "$file" ]; do
+  to=$(readlink "$file")
+  case $to in /*) file=$to ;; *) file=$(dirname "$file")/$to ;; esac
+done
+cd "$(dirname "$file")/.." || exit 1
+
+whole() { case $1 in /*) echo "$1" ;; *) echo "$here/$1" ;; esac; }
+
+command=$1
+args=()
+named=
+for a in "$@"; do
+  value=${a#*=}
+  case $a in
+    game=*) named=1; a="game=$(whole "$value")" ;;
+    out=* | film=* | picture=*) a="${a%%=*}=$(whole "$value")" ;;
+    # These can also be something that is no file, or a file of the engine.
+    from=* | replay=* | run=* | props=*) [ -e "$here/$value" ] && a="${a%%=*}=$(whole "$value")" ;;
+  esac
+  args+=("$a")
+done
+if [ "$command" = new ] && [ -n "$2" ]; then args[1]=$(whole "$2"); fi
+case $command in
+  brief | help | try | bots | run | done | make | add | play | serve | mcp)
+    if [ -z "$named" ] && [ -f "$here/game.ts" ]; then args+=("game=$here"); fi ;;
+esac
+exec ./build/ichor ${args[@]+"${args[@]}"}
