@@ -33,6 +33,14 @@ The same scripts run with and without a picture. A test has no renderer, and the
 
 Rules and tests can ask how bright a place is (`world.light`, `player.lit`), also without a picture. `pkg/light` works that out from the lamps, the sky and what stands between, with light that bounces off walls. Doors that are shut, furniture and lamps that are off or carried around all count. `lit: false` in a `pose` turns off what glows in a model, in the picture and for the rules.
 
+## Spawning, lines and shots
+
+- `runtime/spawn.ts`: the bodies and the pictures of all things are made when a place is loaded. For each kind that a file spawns there are spare ones, as many as `most` says, whose numbers come after those of what the place has. `world.spawn` gives one out, and `remove` hands it back. Which kinds these are comes from the text of the files: the names in quotes in the calls of `spawn` and `launch`, or all that the files hand around in quotes when a call has only a variable.
+- `runtime/shots.ts`: a line first asks the engine what it meets (`host.strike`), and then goes through the people, each of whom is a capsule for the body and a ball for the head. So a test without a picture gives the same as the game.
+- What flies (`body: "flying"`) goes along one such line in each tick, so nothing is too fast to meet a wall. In the engine it is thin.
+- `heldAim` in `shots.ts` works out where something is that someone aims with, and hands that to the engine with the places for both hands. `pkg/people/aims.blood` puts the chest and the arms there. A clip of someone who aims can take the place of `Actor.square_up` in it, and the hands still go to the thing.
+- `pkg/game/range` is a small game that `pkg/game/spawn_tests.blood` plays, with all of this in its tests.
+
 ## Effects
 
 `self.effect("sparks")`, `world.effect("dust", at)` and `effect: "fire"` in a pose are effects by their names, and `ichor help effects` lists them. There is no editor for them: a name decides how something looks, and `size`, `color` and `toward` are all that a rule can change.
