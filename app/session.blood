@@ -482,6 +482,12 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         "help" => if w.plain.len() > 0 { explain(w.plain[0], mut j)? } else { put_names(mut j, "commands", ["${c.name}: ${c.what}" for c in commands()]) }
         "state" => {
             s.put_state(mut j)
+            let card = ichor.gpu.Gpu.info(s.r.dev)
+            j.field_str("card", card.name)
+            j.key("uses")
+            j.begin_array()
+            for u in card.uses { j.str(u) }
+            j.end_array()
             j.field_u64("width", s.r.settings.width.to_u64())
             j.field_u64("height", s.r.settings.height.to_u64())
             j.field_u64("traced_width", s.r.input_width.to_u64())

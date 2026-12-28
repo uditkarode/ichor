@@ -1,0 +1,66 @@
+/// Extensions that only some cards have. The backend works without them, and uses those that are there.
+namespace ichor.vulkan
+
+/// Which of them are on.
+@repr(C) @derive(Copy) struct Abilities {
+    /// The driver says how far the card came when it stops.
+    checkpoints: bool = false
+    /// Threads that found the same material run next to each other.
+    reorder: bool = false
+    /// The card itself skips the holes of leaves and hair.
+    micromaps: bool = false
+    /// Products of whole matrices, for the network of the denoiser.
+    matrices: bool = false
+}
+
+/// `parts` are the structures of its features, each as its `sType` and its size in bytes. The first feature of each has to be there.
+priv struct Extra { name: str, extensions: Vec<str>, parts: Vec<(u32, u64)> }
+
+priv fn extras() -> Vec<Extra> {
+    [
+        Extra { name: "checkpoints", extensions: ["VK_NV_device_diagnostic_checkpoints"], parts: [] }
+        Extra { name: "reorder", extensions: ["VK_KHR_ray_tracing_pipeline", "VK_EXT_ray_tracing_invocation_reorder"], parts: [(1000347000, 40), (1000581000, 24)] }
+        Extra { name: "micromaps", extensions: ["VK_EXT_opacity_micromap"], parts: [(1000396005, 32)] }
+        Extra { name: "matrices", extensions: ["VK_KHR_cooperative_matrix"], parts: [(1000506000, 24)] }
+    ]
+}
+
+/// What `Info.uses` lists.
+fn Abilities.names(a: Abilities) -> Vec<str> {
+    let out: Vec<str> = []
+    if a.checkpoints { out.push("checkpoints") }
+    if a.reorder { out.push("reorder") }
+    if a.micromaps { out.push("micromaps") }
+    if a.matrices { out.push("matrices") }
+    out
+}
+
+priv fn abilities(on: Set<str>) -> Abilities { Abilities { checkpoints: on.contains("checkpoints"), reorder: on.contains("reorder"), micromaps: on.contains("micromaps"), matrices: on.contains("matrices") } }
+
+/// The extras of a card that are there, whose names are not in `without`.
+priv fn usable(mut d: Desk, get: u64, instance: u64, card: u64, without: Set<str>) -> Vec<Extra> needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let offered = extensions_of(mut d, get, instance, card)?
+    let ask = proc(get, instance, c"vkGetPhysicalDeviceFeatures2")?
+    let out: Vec<Extra> = []
+    for x in extras() {
+        let there = !without.contains(x.name)
+        for e in x.extensions { if !offered.contains(e) { there = false } }
+        if !there { continue }
+        for p in x.parts {
+            let part = d.blank(p.0, p.1, 0)
+            let _ = Call.c2(ask, card, d.blank(1000059000, 240, part))
+            if load<u32>(part + 16) == 0 { there = false }
+        }
+        if there { out.push(x.clone()) }
+    }
+    out
+}
+
+/// The names of all extensions that a card has.
+priv fn extensions_of(mut d: Desk, get: u64, instance: u64, card: u64) -> Set<str> needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    // The names are 260 bytes apart.
+    let (names, count) = listing(mut d, proc(get, instance, c"vkEnumerateDeviceExtensionProperties")?, card, .Some(0), 260)
+    let out: Set<str> = Set.new()
+    for k in 0..count.to_u64() { out.insert(c_text(names + k * 260, 256)) }
+    out
+}

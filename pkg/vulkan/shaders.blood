@@ -1,0 +1,99 @@
+/// From Slang to pipelines, and what a pipeline gets with each dispatch.
+namespace ichor.vulkan
+
+priv fn hash(text: str) -> u64 {
+    let h: u64 = 0xcbf2_9ce4_8422_2325
+    for i in 0..text.len() { h = (h ^ text.byte(i).to_u64()).wrapping_mul(0x100_0000_01b3) }
+    h
+}
+
+priv const CACHE: str = "build/spirv"
+
+/// SPIR-V for a Slang source, from `build/spirv` when it was compiled before, there or on another machine.
+priv fn spirv(source: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError } {
+    let name = "$CACHE/${hash(source)}"
+    try {
+        if !std.sys.Fs.exists("$name.spv")? {
+            std.sys.Fs.make_dir_all(CACHE)?
+            std.sys.Fs.write("$name.slang", std.bytes.of_str(source))?
+            let c = std.sys.command("slangc")
+            c.args = ["$name.slang", "-target", "spirv", "-fvk-use-entrypoint-name", "-fvk-use-scalar-layout", "-o", "$name.spv"]
+            let _ = std.sys.Process.run(c)?
+        }
+        std.sys.Fs.read("$name.spv")?
+    } catch {
+        std.sys.Nonzero { output } => { fail ichor.gpu.GpuError { what: "$name.slang does not compile: ${std.text.from_utf8_lossy(output.stderr)}" } }
+        std.sys.IoError { path, kind } => { fail ichor.gpu.GpuError { what: "$path: $kind. The shaders need slangc on the path, or $name.spv from a machine that has it" } }
+    }
+}
+
+/// A shader module.
+fn State.compile(s: State, source: str) -> u64 needs { Sys, Call, std.Unsafe, std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError } {
+    let d = s.desk()
+    let bytes = spirv(source)?
+    let code = Sys.allocate(1, bytes.len())
+    let _ = Sys.put_bytes(code, bytes, bytes.len())
+    let out = d.result()
+    let answer = Call.c4(s.calls.new_module, s.device, d.put(ModuleInfo { size: bytes.len(), code }), 0, out)
+    Sys.free(code)
+    check(answer, "the shaders")?
+    load(out)
+}
+
+priv const PIPELINES: str = "$CACHE/pipelines.bin"
+
+/// What the driver made of the shaders when they last ran here. It checks by itself whether that still fits.
+fn State.open_pipelines(s: State) -> u64 needs { Sys, Call, std.Unsafe, std.sys.Fs } {
+    let bytes: Vec<u8> = []
+    try { if std.sys.Fs.exists(PIPELINES)? { bytes = std.sys.Fs.read(PIPELINES)? } } catch { _ => {} }
+    let data = Sys.allocate(1, bytes.len() + 1)
+    let _ = Sys.put_bytes(data, bytes, bytes.len())
+    let d = s.desk()
+    let out = d.result()
+    let _ = Call.c4(s.calls.new_pipeline_cache, s.device, d.put(PipelineCacheInfo { size: bytes.len(), data }), 0, out)
+    Sys.free(data)
+    load(out)
+}
+
+fn State.keep_pipelines(s: State) needs { Sys, Call, std.Unsafe, std.sys.Fs } {
+    let d = s.desk()
+    let size = d.result()
+    if s.pipelines == 0 || Call.c4(s.calls.pipeline_cache_data, s.device, s.pipelines, size, 0) != 0 { return }
+    let count: u64 = load(size)
+    let data = Sys.allocate(1, count + 4)
+    let _ = Call.c4(s.calls.pipeline_cache_data, s.device, s.pipelines, size, data)
+    let words: Vec<u32> = std.Vec.filled((count + 3) / 4, 0u32)
+    let _ = Sys.get_words(mut words, data, count)
+    Sys.free(data)
+    let out = std.bytes.Bytes.with_capacity(count + 4)
+    for w in words { out.push_u32_le(w) }
+    // Without the file the next start only takes longer.
+    try { std.sys.Fs.write(PIPELINES, out.into_vec())? } catch { _ => {} }
+}
+
+/// A compute pipeline for each entry of a module. The driver takes about a second for one, so all threads share the work.
+fn State.pipelines_of(s: State, module: u64, entries: [str]) -> Vec<u64> needs { Sys, Call, std.Unsafe, std.tasks.Tasks } fails { ichor.gpu.GpuError } {
+    let d = s.desk()
+    let out = d.room(entries.len() * 8, 8)
+    // Where the driver finds what one pipeline is made of, and where it leaves the pipeline.
+    let orders = [(d.put(PipelineInfo { stage: StageInfo { module, name: d.text(entries[i]) }, layout: s.layout }), out + i * 8) for i in 0..entries.len()]
+    let answers = std.tasks.par_map_dynamic(orders, 1, |o| Call.c6(s.calls.new_pipelines, s.device, s.pipelines, 1, o.0, 0, o.1))
+    for i in 0..entries.len() { check(answers[i], "the shader ${entries[i]}")? }
+    let m: Moving = load(s.moving)
+    m.made += entries.len().to_u32()
+    store(s.moving, m)
+    [load<u64>(o.1) for o in orders]
+}
+
+/// The most that shaders can read of the frame block.
+priv const FRAME_BYTES: u64 = 16384
+
+fn State.write_push(s: State, mut d: Desk, commands: u64, frame: ichor.gpu.Buffer, frame_at: u64, push: [u32], width: u32, height: u32) needs { Call, std.Unsafe } {
+    let h: Held = load(frame.raw)
+    let part = d.put(BufferRef { buffer: h.buffer, at: frame_at, size: std.num.min(h.size - frame_at, FRAME_BYTES) })
+    let _ = Call.c6(s.calls.push_set, commands, COMPUTE, s.layout, 2, 1, d.put(SetWrite { set: 0, binding: 0, element: 0, resource: 6, buffers: part }))
+    let p: [u32; 4] = [0; 4]
+    for i in 0..push.len() { p[i] = push[i] }
+    let data = d.put(PushData { a: p[0], b: p[1], c: p[2], d: p[3], width, height })
+    let _ = Call.c6(s.calls.push, commands, s.layout, 32, 0, std.mem.size_of<PushData>(), data)
+}

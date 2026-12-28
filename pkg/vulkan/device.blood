@@ -23,19 +23,10 @@ priv const IN_CARD: u32 = 1
 priv const FOR_HOST: u32 = 6
 priv const CACHED: u32 = 8
 
-@repr(C) @derive(Copy) priv struct Calls {
-    allocate: u64, free: u64, map: u64, bind_buffer: u64, bind_image: u64, buffer_needs: u64, image_needs: u64
-    new_buffer: u64, delete_buffer: u64, buffer_address: u64, new_image: u64, delete_image: u64, new_view: u64, delete_view: u64
-    update_sets: u64, new_module: u64, new_pipelines: u64, new_pipeline_cache: u64, pipeline_cache_data: u64
-    begin: u64, end: u64, submit: u64, wait_fences: u64, reset_fences: u64, wait_idle: u64, new_queries: u64, delete_queries: u64, query_results: u64
-    reset_queries: u64, stamp: u64, bind_pipeline: u64, bind_sets: u64, push: u64, push_set: u64, dispatch: u64, dispatch_indirect: u64
-    barrier: u64, fill: u64, copy: u64, clear: u64, copy_to_image: u64, copy_to_buffer: u64, blit: u64
-    accel_sizes: u64, new_accel: u64, delete_accel: u64, accel_address: u64, build_accels: u64, measure_accels: u64, copy_accel: u64
-}
-
 /// What stays the same while the device is open. `Device.raw` is its address.
 @repr(C) @derive(Copy) struct State {
     calls: Calls
+    has: Abilities
     physical: u64, device: u64, queue: u64
     /// `VkPhysicalDeviceMemoryProperties`.
     memory_kinds: u64
@@ -51,6 +42,8 @@ priv const CACHED: u32 = 8
     spare: u64
     /// Milliseconds for each timer.
     timers: u64
+    /// The name of the pass that each timer measures, `LABEL_BYTES` for each.
+    labels: u64
     /// `VkPipelineCache`.
     pipelines: u64 = 0
 }
@@ -73,88 +66,27 @@ priv const CACHED: u32 = 8
     ended: f64 = 0.0
 }
 
-@repr(C) @derive(Copy) priv struct Held { state: u64, buffer: u64, memory: u64, mapped: u64, address: u64, size: u64 }
-@repr(C) @derive(Copy) priv struct Picture { state: u64, image: u64, memory: u64, view_: u64, index: u32, mips: u32 }
-
 priv fn record<T: std.Copy>(move v: T) -> u64 needs { Sys, std.Unsafe } {
     let at = Sys.allocate(1, std.mem.size_of<T>())
     store(at, move v)
     at
 }
 
+/// `VK_ERROR_DEVICE_LOST`.
+priv const LOST: i32 = -4
+
 priv fn failed(what: str, code: i32) -> ichor.gpu.GpuError {
     let why = match code {
         -1 => "out of memory"
         -2 => "out of graphics memory"
-        -4 => "the graphics card stopped"
+        LOST => "the graphics card stopped"
         -9 => "the driver is too old"
         _ => "Vulkan answers $code"
     }
-    ichor.gpu.GpuError { what: "$what: $why", lost: code == -4 }
+    ichor.gpu.GpuError { what: "$what: $why", lost: code == LOST }
 }
 
 priv fn check(code: i32, what: str) fails { ichor.gpu.GpuError } { if code < 0 { fail failed(what, code) } }
-
-priv fn proc(get: u64, owner: u64, name: std.ffi.CStr) -> u64 needs { Call } fails { ichor.gpu.GpuError } {
-    let f = Call.find(get, owner, name)
-    if f == 0 { fail ichor.gpu.GpuError { what: "the driver has no ${name.to_str() ?? "?"}" } }
-    f
-}
-
-priv fn load_calls(get: u64, dev: u64) -> Calls needs { Call } fails { ichor.gpu.GpuError } {
-    Calls {
-        allocate: proc(get, dev, c"vkAllocateMemory")?
-        free: proc(get, dev, c"vkFreeMemory")?
-        map: proc(get, dev, c"vkMapMemory")?
-        bind_buffer: proc(get, dev, c"vkBindBufferMemory")?
-        bind_image: proc(get, dev, c"vkBindImageMemory")?
-        buffer_needs: proc(get, dev, c"vkGetBufferMemoryRequirements")?
-        image_needs: proc(get, dev, c"vkGetImageMemoryRequirements")?
-        new_buffer: proc(get, dev, c"vkCreateBuffer")?
-        delete_buffer: proc(get, dev, c"vkDestroyBuffer")?
-        buffer_address: proc(get, dev, c"vkGetBufferDeviceAddress")?
-        new_image: proc(get, dev, c"vkCreateImage")?
-        delete_image: proc(get, dev, c"vkDestroyImage")?
-        new_view: proc(get, dev, c"vkCreateImageView")?
-        delete_view: proc(get, dev, c"vkDestroyImageView")?
-        update_sets: proc(get, dev, c"vkUpdateDescriptorSets")?
-        new_module: proc(get, dev, c"vkCreateShaderModule")?
-        new_pipelines: proc(get, dev, c"vkCreateComputePipelines")?
-        new_pipeline_cache: proc(get, dev, c"vkCreatePipelineCache")?
-        pipeline_cache_data: proc(get, dev, c"vkGetPipelineCacheData")?
-        begin: proc(get, dev, c"vkBeginCommandBuffer")?
-        end: proc(get, dev, c"vkEndCommandBuffer")?
-        submit: proc(get, dev, c"vkQueueSubmit")?
-        wait_fences: proc(get, dev, c"vkWaitForFences")?
-        reset_fences: proc(get, dev, c"vkResetFences")?
-        wait_idle: proc(get, dev, c"vkDeviceWaitIdle")?
-        new_queries: proc(get, dev, c"vkCreateQueryPool")?
-        delete_queries: proc(get, dev, c"vkDestroyQueryPool")?
-        query_results: proc(get, dev, c"vkGetQueryPoolResults")?
-        reset_queries: proc(get, dev, c"vkCmdResetQueryPool")?
-        stamp: proc(get, dev, c"vkCmdWriteTimestamp")?
-        bind_pipeline: proc(get, dev, c"vkCmdBindPipeline")?
-        bind_sets: proc(get, dev, c"vkCmdBindDescriptorSets")?
-        push: proc(get, dev, c"vkCmdPushConstants")?
-        push_set: proc(get, dev, c"vkCmdPushDescriptorSetKHR")?
-        dispatch: proc(get, dev, c"vkCmdDispatch")?
-        dispatch_indirect: proc(get, dev, c"vkCmdDispatchIndirect")?
-        barrier: proc(get, dev, c"vkCmdPipelineBarrier")?
-        fill: proc(get, dev, c"vkCmdFillBuffer")?
-        copy: proc(get, dev, c"vkCmdCopyBuffer")?
-        clear: proc(get, dev, c"vkCmdClearColorImage")?
-        copy_to_image: proc(get, dev, c"vkCmdCopyBufferToImage")?
-        copy_to_buffer: proc(get, dev, c"vkCmdCopyImageToBuffer")?
-        blit: proc(get, dev, c"vkCmdBlitImage")?
-        accel_sizes: proc(get, dev, c"vkGetAccelerationStructureBuildSizesKHR")?
-        new_accel: proc(get, dev, c"vkCreateAccelerationStructureKHR")?
-        delete_accel: proc(get, dev, c"vkDestroyAccelerationStructureKHR")?
-        accel_address: proc(get, dev, c"vkGetAccelerationStructureDeviceAddressKHR")?
-        build_accels: proc(get, dev, c"vkCmdBuildAccelerationStructuresKHR")?
-        measure_accels: proc(get, dev, c"vkCmdWriteAccelerationStructuresPropertiesKHR")?
-        copy_accel: proc(get, dev, c"vkCmdCopyAccelerationStructureKHR")?
-    }
-}
 
 fn State.desk(s: State) -> Desk { Desk { at: s.desk, size: DESK_BYTES } }
 
@@ -183,7 +115,6 @@ priv fn listing(mut d: Desk, f: u64, owner: u64, extra: Option<u64>, bytes: u64)
 /// Picks a graphics card with ray queries, a dedicated one before others.
 priv fn choose(mut d: Desk, get: u64, instance: u64) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let properties = proc(get, instance, c"vkGetPhysicalDeviceProperties")?
-    let extensions = proc(get, instance, c"vkEnumerateDeviceExtensionProperties")?
     let (list, n) = listing(mut d, proc(get, instance, c"vkEnumeratePhysicalDevices")?, instance, .None, 8)
     let best: u64 = 0
     let best_rank: u32 = 0
@@ -193,10 +124,7 @@ priv fn choose(mut d: Desk, get: u64, instance: u64) -> u64 needs { Sys, Call, s
         let about = d.room(840, 8)
         let _ = Call.c2(properties, card, about)
         seen.push(" ${c_text(about + 20, 256)}.")
-        // The names of extensions are 260 bytes apart.
-        let (names, count) = listing(mut d, extensions, card, .Some(0), 260)
-        let able = false
-        for k in 0..count.to_u64() { if c_text(names + k * 260, 256) == "VK_KHR_ray_query" { able = true } }
+        let able = extensions_of(mut d, get, instance, card)?.contains("VK_KHR_ray_query")
         let kind: u32 = load(about + 16)
         let rank: u32 = if !able { 0 } else if kind == 2 { 4 } else if kind == 1 { 3 } else if kind == 3 { 2 } else { 1 }
         if rank > best_rank {
@@ -208,8 +136,13 @@ priv fn choose(mut d: Desk, get: u64, instance: u64) -> u64 needs { Sys, Call, s
     best
 }
 
-/// Features, all that the card has, apart from checks and captures that cost time.
-priv fn features(mut d: Desk, get: u64, instance: u64, physical: u64) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+/// Features, all that the card has, apart from checks and captures that cost time. Of `extras` only the first of each part.
+priv fn features(mut d: Desk, get: u64, instance: u64, physical: u64, extras: [Extra]) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let last: u64 = 0
+    for x in extras { for p in x.parts {
+        last = d.blank(p.0, p.1, last)
+        store(last + 16, 1u32)
+    } }
     let ray_query = d.blank(1000348013, 24, 0)
     let accel = d.blank(1000150013, 40, ray_query)
     let v13 = d.blank(53, 80, accel)
@@ -219,10 +152,11 @@ priv fn features(mut d: Desk, get: u64, instance: u64, physical: u64) -> u64 nee
     let _ = Call.c2(proc(get, instance, c"vkGetPhysicalDeviceFeatures2")?, physical, all)
     // robustBufferAccess, robustImageAccess, bufferDeviceAddressCaptureReplay, bufferDeviceAddressMultiDevice, accelerationStructureCaptureReplay
     for at in [all + 16, v13 + 16, v12 + 172, v12 + 176, accel + 20] { store(at, 0u32) }
+    store(ray_query + 8, last)
     all
 }
 
-priv fn open_device() -> State needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let library = Sys.open_library(c"libvulkan.so.1", 2)
     if library == 0 { fail ichor.gpu.GpuError { what: "there is no Vulkan here: libvulkan.so.1 does not load" } }
     let get = Sys.find(library, c"vkGetInstanceProcAddr")
@@ -244,11 +178,16 @@ priv fn open_device() -> State needs { Sys, Call, std.Unsafe } fails { ichor.gpu
     }
     let .Some(queues) = family else { fail ichor.gpu.GpuError { what: "the graphics card has no queue for graphics and compute" } }
     let names: Vec<u64> = [d.text("VK_KHR_deferred_host_operations"), d.text("VK_KHR_acceleration_structure"), d.text("VK_KHR_ray_query"), d.text("VK_KHR_push_descriptor")]
+    let extras = usable(mut d, get, instance, physical, without)?
+    for x in extras { for e in x.extensions { names.push(d.text(e)) } }
+    let on: Set<str> = Set.new()
+    for x in extras { on.insert(x.name.clone()) }
+    let has = abilities(on)
     let extensions = d.room(names.len() * 8, 8)
     for i in 0..names.len() { store(extensions + i * 8, names[i]) }
     let priorities = d.put(1.0f32)
     let queue_info = d.put(QueueInfo { family: queues, priorities })
-    let wanted = features(mut d, get, instance, physical)?
+    let wanted = features(mut d, get, instance, physical, extras)?
     let info = d.put(DeviceInfo { next: wanted, queues: queue_info, extension_count: names.len().to_u32(), extensions })
     check(Call.c4(proc(get, instance, c"vkCreateDevice")?, physical, info, 0, out), "the graphics card does not open")?
     let device: u64 = load(out)
@@ -267,7 +206,8 @@ priv fn open_device() -> State needs { Sys, Call, std.Unsafe } fails { ichor.gpu
 
     let (layout, heap, sets) = new_tables(mut d, of_device, device)?
     let s = State {
-        calls: load_calls(of_device, device)?
+        calls: load_calls(of_device, device, has)?
+        has
         physical, device, queue, memory_kinds, name, desk, layout, heap, sets
         nanoseconds: period.to_f64()
         orders: new_orders(mut d, of_device, device, queues)?
@@ -275,6 +215,7 @@ priv fn open_device() -> State needs { Sys, Call, std.Unsafe } fails { ichor.gpu
         moving: record(Moving {})
         spare: Sys.allocate(MAX_TEXTURES.to_u64(), 4)
         timers: Sys.allocate(ichor.gpu.TIMER_SLOTS, 8)
+        labels: Sys.allocate(ichor.gpu.TIMER_SLOTS / 2 + 1, LABEL_BYTES)
     }
     let staging = s.buffer(mut d, STAGING_BYTES, [FOR_HOST], BUFFER_USES)?
     s.staging = staging.buffer
@@ -346,46 +287,6 @@ priv fn new_orders(mut d: Desk, get: u64, device: u64, family: u32) -> u64 needs
 priv const QUERIES: u32 = QUERY_START.to_u32() + 2
 priv const QUERY_START: u64 = ichor.gpu.TIMER_SLOTS
 
-/// Allocates memory for a buffer or an image. Takes the first of the `wanted` kinds that it can use and that has room.
-fn State.allocate(s: State, mut d: Desk, requirements: u64, wanted: [u32]) -> Option<u64> needs { Sys, Call, std.Unsafe } {
-    let size: u64 = load(requirements)
-    let bits: u32 = load(requirements + 16)
-    let count: u32 = load(s.memory_kinds)
-    let out = d.result()
-    for flags in wanted {
-        for i in 0..count {
-            let has: u32 = load(s.memory_kinds + 4 + i.to_u64() * 8)
-            if (bits >> i) & 1 == 0 || has & flags != flags { continue }
-            let next = d.put(AllocateFlags {})
-            if Call.c4(s.calls.allocate, s.device, d.put(AllocateInfo { next, size, memory_type: i }), 0, out) == 0 { return .Some(load(out)) }
-        }
-    }
-    .None
-}
-
-fn State.buffer(s: State, mut d: Desk, bytes: u64, wanted: [u32], usage: u32) -> Held needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
-    let size = std.num.max(bytes, 16)
-    let out = d.result()
-    check(Call.c4(s.calls.new_buffer, s.device, d.put(BufferInfo { size, usage }), 0, out), "a buffer of $size bytes")?
-    let buffer: u64 = load(out)
-    let requirements = d.room(24, 8)
-    let _ = Call.c3(s.calls.buffer_needs, s.device, buffer, requirements)
-    let .Some(memory) = s.allocate(mut d, requirements, wanted) else { fail failed("a buffer of $size bytes", -2) }
-    check(Call.c4(s.calls.bind_buffer, s.device, buffer, memory, 0), "a buffer of $size bytes")?
-    let mapped: u64 = 0
-    if wanted[0] & 2 != 0 {
-        check(Call.c6(s.calls.map, s.device, memory, 0, FOREVER, 0, out), "a buffer of $size bytes")?
-        mapped = load(out)
-    }
-    let address = Call.address(s.calls.buffer_address, s.device, d.put(BufferAddressInfo { buffer }))
-    Held { state: 0, buffer, memory, mapped, address, size }
-}
-
-fn State.drop_buffer(s: State, h: Held) needs { Call } {
-    let _ = Call.c3(s.calls.delete_buffer, s.device, h.buffer, 0)
-    let _ = Call.c3(s.calls.free, s.device, h.memory, 0)
-}
-
 /// Lets all work before it end before any work after it begins.
 fn State.barrier(s: State, mut d: Desk, commands: u64) needs { Call, std.Unsafe } {
     let memory = d.put(MemoryBarrier { before: ACCESS_WRITE, after: ACCESS_READ | ACCESS_WRITE })
@@ -402,6 +303,15 @@ fn State.start(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
     o.timed = 0
     o.trouble = 0
     store(at, o)
+}
+
+/// Writes the time at which a step begins or ends.
+fn State.stamp(s: State, order: u64, timer: u64, ends: bool) needs { Call, std.Unsafe } {
+    if timer >= ichor.gpu.TIMER_SLOTS / 2 { return }
+    let o: Order = load(order)
+    o.timed = std.num.max(o.timed, timer + 1)
+    store(order, o)
+    let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, timer * 2 + (if ends { 1u64 } else { 0 }))
 }
 
 fn State.send(s: State, mut d: Desk, at: u64) needs { Call, std.Unsafe } {
@@ -438,42 +348,3 @@ fn State.seconds(s: State, times: u64, query: u64) -> f64 needs { std.Unsafe } {
 
 fn State.order(s: State, i: u64) -> u64 { s.orders + i * std.mem.size_of<Order>() }
 fn State.uploader(s: State) -> u64 { s.order(ORDERS) }
-
-/// Commands for filling buffers and textures. They run before the next order begins.
-fn State.uploads(s: State, mut d: Desk) -> u64 needs { Call, std.Unsafe } {
-    let m: Moving = load(s.moving)
-    if m.uploading == 0 {
-        s.start(mut d, s.uploader())
-        m.uploading = 1
-        store(s.moving, m)
-    }
-    let o: Order = load(s.uploader())
-    o.commands
-}
-
-fn State.flush(s: State, mut d: Desk) needs { Sys, Call, std.Unsafe } {
-    let m: Moving = load(s.moving)
-    if m.uploading == 0 { return }
-    s.send(mut d, s.uploader())
-    s.finish(mut d, s.uploader())
-    let o: Order = load(s.uploader())
-    m.uploading = 0
-    m.staged = 0
-    if m.trouble == 0 { m.trouble = o.trouble }
-    store(s.moving, m)
-}
-
-/// Room in the staging buffer for so many bytes: where it starts.
-fn State.stage(s: State, mut d: Desk, bytes: u64) -> u64 needs { Sys, Call, std.Unsafe } {
-    assert bytes <= STAGING_BYTES
-    let m: Moving = load(s.moving)
-    if m.staged + bytes > STAGING_BYTES {
-        s.flush(mut d)
-        m = load(s.moving)
-    }
-    let at = m.staged
-    // The offset of a copy has to be a multiple of a block's size.
-    m.staged = (at + bytes + 15) / 16 * 16
-    store(s.moving, m)
-    at
-}

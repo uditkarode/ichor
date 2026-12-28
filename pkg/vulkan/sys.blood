@@ -1,7 +1,7 @@
 /// Calls into the C library and into functions whose address the driver gives.
 namespace ichor.vulkan
 
-pub extern service Sys {
+pub shareable extern service Sys {
     fn open_library(name: std.ffi.CStr, flags: i32) -> u64 = "dlopen";
     fn find(library: u64, name: std.ffi.CStr) -> u64 = "dlsym";
     fn allocate(count: u64, size: u64) -> u64 = "calloc";
@@ -13,7 +13,7 @@ pub extern service Sys {
 }
 
 /// Vulkan passes only integers and addresses, each in a register or slot of 64 bits.
-pub extern service Call {
+pub shareable extern service Call {
     @indirect fn c1(f: u64, a: u64) -> i32;
     @indirect fn c2(f: u64, a: u64, b: u64) -> i32;
     @indirect fn c3(f: u64, a: u64, b: u64, c: u64) -> i32;

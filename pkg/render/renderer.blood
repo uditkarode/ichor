@@ -868,10 +868,11 @@ priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declara
     if set.own_denoiser { for k in CLEANING { names.push(k.clone()) } }
     if set.learned { for k in LEARNING { names.push(k.clone()) } }
     let looking: Vec<str> = [k.clone() for k in HOLE_KERNELS]
-    for k in names {
-        let made = if looking.contains(k) { ichor.gpu.Gpu.new_ray_pipeline(dev, compiled, k, HOLE_TESTS, blocks, BLOCK_BYTES)? } else { ichor.gpu.Gpu.new_pipeline(dev, compiled, k)? }
-        out.insert(k.clone(), made)
-    }
+    let plain: Vec<str> = [k.clone() for k in names if !looking.contains(k)]
+    let made = ichor.gpu.Gpu.new_pipelines(dev, compiled, plain)?
+    for i in 0..plain.len() { out.insert(plain[i].clone(), made[i]) }
+    let made = ichor.gpu.Gpu.new_ray_pipelines(dev, compiled, looking, HOLE_TESTS, blocks, BLOCK_BYTES)?
+    for i in 0..looking.len() { out.insert(looking[i].clone(), made[i]) }
     out
 }
 

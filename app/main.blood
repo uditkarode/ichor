@@ -14,6 +14,8 @@ const USAGE: str = """
         Loads a scene onto a virtual display, without a window.
         All of them take denoiser=learned, for the engine's own denoiser with a small network, and denoiser=own, for the
         one without. Otherwise MetalFX does it where there is a Mac, and one of the two elsewhere.
+        without=reorder,micromaps leaves alone what the engine makes use of on this graphics card, by the names under
+        \"uses\" in the answer to state.
     ichor do [name=main] COMMAND ...
         Sends a command to either and prints the answer, one line of JSON. Begin with: ichor do help
     ichor mcp [name=main] [folder=.] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf]
@@ -31,7 +33,7 @@ priv fn option(args: [str], name: str) -> Option<str> {
 const STREET: str = "assets/bistro/bistro.gltf"
 
 /// What `open`, `serve` and `mcp` take.
-const OPTIONS: [str; 16] = ["name", "size", "upscale", "textures", "scene", "loose", "props", "people", "focus", "folder", "frames", "budget", "sound", "volume", "denoiser", "parent"]
+const OPTIONS: [str; 17] = ["name", "size", "upscale", "textures", "scene", "loose", "props", "people", "focus", "folder", "frames", "budget", "sound", "volume", "denoiser", "without", "parent"]
 
 /// What `serve` ends with when another display has the name.
 const TAKEN: u8 = 3
@@ -68,7 +70,7 @@ pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix
     if std.os.target() is .MacOs {
         provide { ichor.metal.Mtl, ichor.metal.Metal, ichor.metal.Window, ichor.coreaudio.Av, ichor.coreaudio.CoreAudio } { report(args) }
     } else {
-        provide { std.Unsafe } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Vulkan, ichor.vulkan.NoWindows, ichor.sound.Silent } { report(args) } }
+        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Vulkan, ichor.vulkan.NoWindows, ichor.sound.Silent } { report(args) } }
     }
 }
 
@@ -135,7 +137,10 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
     // The list names places in the street, so another scene brings its own.
     let list = option(args, "props") ?? (if scene == STREET { "assets/street.txt" } else { "" })
     if !std.sys.Fs.exists(scene)? { fail Refused { why: "there is no scene $scene in ${std.path.resolve(".")?}. Start ichor in its own folder, or name that to ichor mcp with folder=" } }
-    let s = open_session(scene, list, option(args, "loose") ?? LOOSE, people.to_u64(), move settings)?
+    let without: Set<str> = Set.new()
+    for x in (option(args, "without") ?? "").split(",") { without.insert(x.clone()) }
+    let dev = ichor.gpu.Gpu.open(without)?
+    let s = open_session(dev, scene, list, option(args, "loose") ?? LOOSE, people.to_u64(), move settings)?
     s.folder = std.path.resolve(".")?
     s.double = (option(args, "frames") ?? "") == "double"
     s.budget = number("budget", option(args, "budget") ?? "0")?.to_f64()
@@ -188,7 +193,7 @@ priv fn add_props(mut s: ichor.scene.Scene) -> Vec<(str, u64, ichor.motion.PropS
     out
 }
 
-priv fn open_session(scene: str, list: str, loose: str, count: u64, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+priv fn open_session(dev: ichor.gpu.Device, scene: str, list: str, loose: str, count: u64, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     let s = ichor.scene.load_gltf(scene)?
     let _ = s.settle_ground()
     let _ = s.light_lanterns()
@@ -206,7 +211,6 @@ priv fn open_session(scene: str, list: str, loose: str, count: u64, move setting
     let view_ = s.view
     let settings_ = [(x.0.clone(), x.1) for x in s.settings]
     let hearing = Hearing.new(tables_of(s, "_Paris_Table_cloth_01"))
-    let dev = ichor.gpu.Gpu.open()?
     let world = ichor.render.World.load(dev, move s, settings.texture_limit, "shaders")?
     let session = Session.new(ichor.render.Renderer.new(dev, move world, view_, move settings, "shaders")?, move motion, move people, move hearing)
     for x in settings_ {

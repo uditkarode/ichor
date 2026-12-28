@@ -52,6 +52,8 @@ LampPick pick_lamp(FRAME, uint cell, float u, float v) {
     LampPick o;
     o.slot = NO_HIT;
     float rest = cell == NO_HIT ? 1.0f : F.lamp_cells[cell].rest;
+    // Rounding may bring `u` to one, and there is no lamp from there on.
+    u = min(u, 0.9999999f);
     if (u < rest) {
         o.light = pick_light(F, v, o.common);
         o.chance = o.common * rest;
@@ -67,8 +69,6 @@ LampPick pick_lamp(FRAME, uint cell, float u, float v) {
         return o;
     }
     uint slot = 0u;
-    // Rounding may bring `u` to one, and there is no lamp from there on.
-    u = min(u, 0.9999999f);
     for (uint step_ = LAMPS_KEPT / 2u; step_ > 0u; step_ /= 2u) if (u >= F.lamp_cells[cell].upto[slot + step_ - 1u]) slot += step_;
     Lamp l = F.lamps[F.lamp_cells[cell].lamps[slot] & LAMP_INDEX];
     float chance = F.lamp_cells[cell].upto[slot] - (slot > 0u ? F.lamp_cells[cell].upto[slot - 1u] : rest);

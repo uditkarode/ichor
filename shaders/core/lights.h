@@ -64,7 +64,7 @@ bool aims_at(Lamp l, Gloss g, float3 to) { return sq(l.radius) < sq(8.0f * g.alp
 uint part_of_lamp(FRAME, Lamp l, float u) {
     uint low = l.first_part, high = l.first_part + l.parts - 1u;
     while (low < high) {
-        uint mid = (low + high) / 2u;
+        uint mid = low + (high - low) / 2u;
         if (F.lamp_parts[mid].upto < u) low = mid + 1u; else high = mid;
     }
     return F.lamp_parts[low].light;

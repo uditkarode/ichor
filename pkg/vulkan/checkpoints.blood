@@ -1,0 +1,35 @@
+/// VK_NV_device_diagnostic_checkpoints: the name of the pass in which the card stopped.
+namespace ichor.vulkan
+
+priv const LABEL_BYTES: u64 = 64
+
+@repr(C) @derive(Copy) priv struct CheckpointData { kind: u32 = 1000206000, next: u64 = 0, stage: u32 = 0, marker: u64 = 0 }
+
+/// Notes that the card has come to this pass.
+fn State.mark(s: State, commands: u64, label: str, timer: u64) needs { Sys, Call, std.Unsafe } {
+    if !s.has.checkpoints { return }
+    // The passes without a timer share the last place.
+    let at = s.labels + std.num.min(timer, ichor.gpu.TIMER_SLOTS / 2) * LABEL_BYTES
+    let n = std.num.min(label.len(), LABEL_BYTES - 1)
+    let _ = Sys.put_bytes(at, label, n)
+    store(at + n, 0u8)
+    let _ = Call.c2(s.calls.checkpoint, commands, at)
+}
+
+/// The passes that had begun and had not ended when the card stopped.
+fn State.where_stopped(s: State, mut d: Desk) -> str needs { Sys, Call, std.Unsafe } {
+    if !s.has.checkpoints { return "" }
+    let count = d.put(0u32)
+    let _ = Call.c3(s.calls.checkpoints, s.queue, count, 0)
+    let n: u32 = load(count)
+    let size = std.mem.size_of<CheckpointData>()
+    let at = d.room((n.to_u64() + 1) * size, 8)
+    for i in 0..n.to_u64() { store(at + i * size, CheckpointData {}) }
+    let _ = Call.c3(s.calls.checkpoints, s.queue, count, at)
+    let out: Vec<str> = []
+    for i in 0..load<u32>(count).to_u64() {
+        let c: CheckpointData = load(at + i * size)
+        if c.marker != 0 { out.push("${c_text(c.marker, LABEL_BYTES)} (stage ${c.stage})") }
+    }
+    std.text.join(out, ", ")
+}

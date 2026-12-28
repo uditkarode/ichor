@@ -1,0 +1,79 @@
+/// The functions of the driver, by address.
+namespace ichor.vulkan
+
+@repr(C) @derive(Copy) priv struct Calls {
+    allocate: u64, free: u64, map: u64, bind_buffer: u64, bind_image: u64, buffer_needs: u64, image_needs: u64
+    new_buffer: u64, delete_buffer: u64, buffer_address: u64, new_image: u64, delete_image: u64, new_view: u64, delete_view: u64
+    update_sets: u64, new_module: u64, new_pipelines: u64, new_pipeline_cache: u64, pipeline_cache_data: u64
+    begin: u64, end: u64, submit: u64, wait_fences: u64, reset_fences: u64, wait_idle: u64, new_queries: u64, delete_queries: u64, query_results: u64
+    reset_queries: u64, stamp: u64, bind_pipeline: u64, bind_sets: u64, push: u64, push_set: u64, dispatch: u64, dispatch_indirect: u64
+    barrier: u64, fill: u64, copy: u64, clear: u64, copy_to_image: u64, copy_to_buffer: u64, blit: u64
+    accel_sizes: u64, new_accel: u64, delete_accel: u64, accel_address: u64, build_accels: u64, measure_accels: u64, copy_accel: u64
+    checkpoint: u64, checkpoints: u64
+}
+
+priv fn proc(get: u64, owner: u64, name: std.ffi.CStr) -> u64 needs { Call } fails { ichor.gpu.GpuError } {
+    let f = Call.find(get, owner, name)
+    if f == 0 { fail ichor.gpu.GpuError { what: "the driver has no ${name.to_str() ?? "?"}" } }
+    f
+}
+
+/// A call of an extension: 0 when that is off.
+priv fn proc_if(on: bool, get: u64, owner: u64, name: std.ffi.CStr) -> u64 needs { Call } fails { ichor.gpu.GpuError } { if on { proc(get, owner, name)? } else { 0 } }
+
+priv fn load_calls(get: u64, dev: u64, has: Abilities) -> Calls needs { Call } fails { ichor.gpu.GpuError } {
+    Calls {
+        allocate: proc(get, dev, c"vkAllocateMemory")?
+        free: proc(get, dev, c"vkFreeMemory")?
+        map: proc(get, dev, c"vkMapMemory")?
+        bind_buffer: proc(get, dev, c"vkBindBufferMemory")?
+        bind_image: proc(get, dev, c"vkBindImageMemory")?
+        buffer_needs: proc(get, dev, c"vkGetBufferMemoryRequirements")?
+        image_needs: proc(get, dev, c"vkGetImageMemoryRequirements")?
+        new_buffer: proc(get, dev, c"vkCreateBuffer")?
+        delete_buffer: proc(get, dev, c"vkDestroyBuffer")?
+        buffer_address: proc(get, dev, c"vkGetBufferDeviceAddress")?
+        new_image: proc(get, dev, c"vkCreateImage")?
+        delete_image: proc(get, dev, c"vkDestroyImage")?
+        new_view: proc(get, dev, c"vkCreateImageView")?
+        delete_view: proc(get, dev, c"vkDestroyImageView")?
+        update_sets: proc(get, dev, c"vkUpdateDescriptorSets")?
+        new_module: proc(get, dev, c"vkCreateShaderModule")?
+        new_pipelines: proc(get, dev, c"vkCreateComputePipelines")?
+        new_pipeline_cache: proc(get, dev, c"vkCreatePipelineCache")?
+        pipeline_cache_data: proc(get, dev, c"vkGetPipelineCacheData")?
+        begin: proc(get, dev, c"vkBeginCommandBuffer")?
+        end: proc(get, dev, c"vkEndCommandBuffer")?
+        submit: proc(get, dev, c"vkQueueSubmit")?
+        wait_fences: proc(get, dev, c"vkWaitForFences")?
+        reset_fences: proc(get, dev, c"vkResetFences")?
+        wait_idle: proc(get, dev, c"vkDeviceWaitIdle")?
+        new_queries: proc(get, dev, c"vkCreateQueryPool")?
+        delete_queries: proc(get, dev, c"vkDestroyQueryPool")?
+        query_results: proc(get, dev, c"vkGetQueryPoolResults")?
+        reset_queries: proc(get, dev, c"vkCmdResetQueryPool")?
+        stamp: proc(get, dev, c"vkCmdWriteTimestamp")?
+        bind_pipeline: proc(get, dev, c"vkCmdBindPipeline")?
+        bind_sets: proc(get, dev, c"vkCmdBindDescriptorSets")?
+        push: proc(get, dev, c"vkCmdPushConstants")?
+        push_set: proc(get, dev, c"vkCmdPushDescriptorSetKHR")?
+        dispatch: proc(get, dev, c"vkCmdDispatch")?
+        dispatch_indirect: proc(get, dev, c"vkCmdDispatchIndirect")?
+        barrier: proc(get, dev, c"vkCmdPipelineBarrier")?
+        fill: proc(get, dev, c"vkCmdFillBuffer")?
+        copy: proc(get, dev, c"vkCmdCopyBuffer")?
+        clear: proc(get, dev, c"vkCmdClearColorImage")?
+        copy_to_image: proc(get, dev, c"vkCmdCopyBufferToImage")?
+        copy_to_buffer: proc(get, dev, c"vkCmdCopyImageToBuffer")?
+        blit: proc(get, dev, c"vkCmdBlitImage")?
+        accel_sizes: proc(get, dev, c"vkGetAccelerationStructureBuildSizesKHR")?
+        new_accel: proc(get, dev, c"vkCreateAccelerationStructureKHR")?
+        delete_accel: proc(get, dev, c"vkDestroyAccelerationStructureKHR")?
+        accel_address: proc(get, dev, c"vkGetAccelerationStructureDeviceAddressKHR")?
+        build_accels: proc(get, dev, c"vkCmdBuildAccelerationStructuresKHR")?
+        measure_accels: proc(get, dev, c"vkCmdWriteAccelerationStructuresPropertiesKHR")?
+        copy_accel: proc(get, dev, c"vkCmdCopyAccelerationStructureKHR")?
+        checkpoint: proc_if(has.checkpoints, get, dev, c"vkCmdSetCheckpointNV")?
+        checkpoints: proc_if(has.checkpoints, get, dev, c"vkGetQueueCheckpointDataNV")?
+    }
+}

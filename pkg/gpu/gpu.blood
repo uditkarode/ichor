@@ -51,7 +51,8 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
     Private
 }
 
-@derive(Copy, Eq) pub struct Device { pub raw: u64, pub queue: u64, pub residency: u64, pub fence: u64, pub timers: u64 }
+/// `denoises` is whether the denoising upscaler of the platform may be used.
+@derive(Copy, Eq) pub struct Device { pub raw: u64, pub queue: u64, pub residency: u64, pub fence: u64, pub timers: u64, pub denoises: bool = true }
 @derive(Copy, Eq) pub struct Buffer { pub raw: u64 = 0, pub address: u64 = 0, pub size: u64 = 0 }
 @derive(Copy, Eq) pub struct Texture { pub raw: u64 = 0, pub handle: u64 = 0, pub width: u32 = 0, pub height: u32 = 0, pub format: Format = .RGBA8 }
 @derive(Copy, Eq) pub struct Shaders { pub raw: u64 }
@@ -69,6 +70,8 @@ pub struct Info {
     pub ray_tracing: bool
     /// The largest ratio of output to input per axis that the denoising upscaler takes, or 0 without one.
     pub upscale_max: f32
+    /// What the backend makes use of that not every card has, by name.
+    pub uses: Vec<str>
 }
 
 @derive(Copy) pub struct TextureDesc {
@@ -166,7 +169,8 @@ pub struct InterpolateFrame {
 pub const TIMER_SLOTS: u64 = 256
 
 pub service Gpu {
-    fn open() -> Device fails { GpuError }
+    /// Leaves alone what is in `without`, out of the names in `Info.uses`.
+    fn open(without: Set<str>) -> Device fails { GpuError }
     fn info(dev: Device) -> Info
     /// The language that `compile` takes, which is also the folder of the shaders: "metal" or "slang".
     fn language() -> str
@@ -184,11 +188,12 @@ pub service Gpu {
     fn free_texture(dev: Device, t: Texture)
 
     fn compile(dev: Device, source: str) -> Shaders fails { GpuError }
-    fn new_pipeline(dev: Device, shaders: Shaders, entry: str) -> Pipeline fails { GpuError }
-    /// A pipeline whose rays meet triangles that are not opaque. `tests` are the shaders that decide whether a ray stops at
+    /// One pipeline for each entry.
+    fn new_pipelines(dev: Device, shaders: Shaders, entries: [str]) -> Vec<Pipeline> fails { GpuError }
+    /// Pipelines whose rays meet triangles that are not opaque. `tests` are the shaders that decide whether a ray stops at
     /// one, for backends where the hardware calls them. They read the frame blocks, of which `frames` has one every
     /// `frame_bytes`.
-    fn new_ray_pipeline(dev: Device, shaders: Shaders, entry: str, tests: [str], frames: Buffer, frame_bytes: u64) -> Pipeline fails { GpuError }
+    fn new_ray_pipelines(dev: Device, shaders: Shaders, entries: [str], tests: [str], frames: Buffer, frame_bytes: u64) -> Vec<Pipeline> fails { GpuError }
 
     /// Builds one structure for each entry of `parts`, which says how many of `geometries` belong to it.
     fn build_meshes(dev: Device, geometries: [TriangleGeometry], parts: [u32]) -> Vec<Accel> fails { GpuError }

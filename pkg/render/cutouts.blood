@@ -54,7 +54,7 @@ fn bake_shaders(dev: ichor.gpu.Device, shaders: str) -> ichor.gpu.Shaders needs 
 
 /// Runs one of them, and returns the word that it has written for each of `width` times `height` places.
 fn run_bake(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders, name: str, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, work: ichor.gpu.Buffer, push: [u32; 4], width: u32, height: u32) -> Vec<u32> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    let kernel = ichor.gpu.Gpu.new_pipeline(dev, bake, name)?
+    let kernel = ichor.gpu.Gpu.new_pipelines(dev, bake, [name.clone()])?[0]
     let n = width.to_u64() * height.to_u64()
     let found = ichor.gpu.Gpu.new_buffer(dev, n * 4, .Host)?
     let b = Block.new(false)

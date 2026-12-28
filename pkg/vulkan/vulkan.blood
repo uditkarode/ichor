@@ -4,286 +4,9 @@
 /// stay in the general layout, and a barrier ends each pass.
 namespace ichor.vulkan
 
-/// `VkFormat`. No card writes to sRGB images, so those are kept as linear light in half floats.
-priv fn image_format(f: ichor.gpu.Format, storage: bool) -> u32 {
-    match f {
-        .R8 => 9
-        .R16F => 76
-        .R32F => 100
-        .RG16F => 83
-        .RGBA8 => 37
-        .RGBA8Srgb => if storage { 97 } else { 43 }
-        .BGRA8 => 44
-        .RGB10A2 => 64
-        .RGBA16F => 97
-        .RGBA32F => 109
-        .BC1 => 133
-        .BC1Srgb => 134
-        .BC3 => 137
-        .BC3Srgb => 138
-        .BC4 => 139
-        .BC5 => 141
-        .BC7 => 145
-        .BC7Srgb => 146
-    }
-}
-
-/// Sampled, and copied from and to.
-priv const IMAGE_READ: u32 = 7
-priv const IMAGE_WRITE: u32 = 8
-/// Scratch memory for acceleration structures begins at a multiple of this.
-priv const SCRATCH_ALIGN: u64 = 256
-priv fn aligned(address: u64) -> u64 { (address + SCRATCH_ALIGN - 1) / SCRATCH_ALIGN * SCRATCH_ALIGN }
-priv const MESH: u32 = 1
-priv const SCENE: u32 = 0
-
-/// `VkBuildAccelerationStructureFlagsKHR`.
-priv const MAY_CHANGE: u32 = 1
-priv const MAY_SHRINK: u32 = 2
-priv const FAST_TRACE: u32 = 4
-/// `VK_QUERY_TYPE_ACCELERATION_STRUCTURE_COMPACTED_SIZE_KHR`.
-priv const SHRUNK_SIZE: u32 = 1000150000
-
-/// An acceleration structure. `Accel.raw` is its address.
-@repr(C) @derive(Copy) priv struct Tree {
-    structure: u64, address: u64
-    /// What holds it.
-    buffer: u64 = 0, memory: u64 = 0
-    scratch: u64 = 0
-    /// For a mesh that bends: its geometries, how many there are, and their `BuildRange`s.
-    geometries: u64 = 0, ranges: u64 = 0
-    /// Geometries of a mesh, or instances of a scene.
-    count: u32 = 0
-    /// For a scene: the instances as they come, as Vulkan takes them, the addresses of the meshes, and the shader between them.
-    placements: u64 = 0, rows: u64 = 0, meshes: u64 = 0, pipeline: u64 = 0
-}
-
-/// Turns the instances of `ichor.gpu.Gpu.new_scene_accel` into those of Vulkan.
-priv const PLACE_INSTANCES: str = """
-    struct Placement { float x[3], y[3], z[3], at[3]; uint options, mask, offset, mesh; };
-    struct Row { float m[12]; uint index_and_mask, options; uint2 mesh; };
-    struct Constants { Placement* placements; Row* rows; uint2* meshes; uint count, pad; };
-    [[vk::push_constant]] ConstantBuffer<Constants> constants;
-    [shader("compute")] [numthreads(64, 1, 1)] void place_instances(uint3 id : SV_DispatchThreadID) {
-        if (id.x >= constants.count) return;
-        Placement p = constants.placements[id.x];
-        Row r;
-        for (int i = 0; i < 3; i++) { r.m[i * 4] = p.x[i]; r.m[i * 4 + 1] = p.y[i]; r.m[i * 4 + 2] = p.z[i]; r.m[i * 4 + 3] = p.at[i]; }
-        r.index_and_mask = id.x | (p.mask << 24);
-        // Triangles count from both sides.
-        r.options = (p.options | 1u) << 24;
-        r.mesh = constants.meshes[p.mesh];
-        constants.rows[id.x] = r;
-    }
-    """
-
-/// What the sizes of a structure depend on, and what builds it.
-@derive(Copy) priv struct Plan { build: u64, ranges: u64, sizes: AccelSizes }
-
-fn State.plan(s: State, mut d: Desk, level: u32, flags: u32, geometries: u64, triangles: [u32]) -> Plan needs { Sys, Call, std.Unsafe } {
-    let build = d.put(AccelBuild { level, flags, count: triangles.len().to_u32(), geometries })
-    let counts = d.room(triangles.len() * 4, 4)
-    let ranges = d.room(triangles.len() * 16, 4)
-    for i in 0..triangles.len() {
-        store(counts + i * 4, triangles[i])
-        store(ranges + i * 16, BuildRange { triangles: triangles[i] })
-    }
-    let sizes = d.put(AccelSizes {})
-    let _ = Call.c5(s.calls.accel_sizes, s.device, 1, build, counts, sizes)
-    Plan { build, ranges, sizes: load(sizes) }
-}
-
-fn State.new_tree(s: State, mut d: Desk, level: u32, bytes: u64) -> Tree needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
-    let b = s.buffer(mut d, bytes, [IN_CARD], STRUCTURE_USES)?
-    let out = d.result()
-    check(Call.c4(s.calls.new_accel, s.device, d.put(AccelInfo { buffer: b.buffer, at: 0, size: bytes, level }), 0, out), "an acceleration structure")?
-    let structure: u64 = load(out)
-    Tree { structure, address: Call.address(s.calls.accel_address, s.device, d.put(AccelAddressInfo { structure })), buffer: b.buffer, memory: b.memory }
-}
-
-/// Copies of structures without the space that they turned out not to need. The originals go.
-fn State.shrink(s: State, trees: [Tree]) -> Vec<Tree> needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
-    let d = s.desk()
-    let n = trees.len()
-    let out = d.result()
-    check(Call.c4(s.calls.new_queries, s.device, d.put(QueryPoolInfo { queries: SHRUNK_SIZE, count: n.to_u32() }), 0, out), "the sizes of acceleration structures")?
-    let queries: u64 = load(out)
-    let list = d.room(n * 8, 8)
-    for i in 0..n { store(list + i * 8, trees[i].structure) }
-    let commands = s.uploads(mut d)
-    let _ = Call.c4(s.calls.reset_queries, commands, queries, 0, n)
-    let _ = Call.c6(s.calls.measure_accels, commands, n, list, SHRUNK_SIZE.to_u64(), queries, 0)
-    s.flush(mut d)
-    let sizes = d.room(n * 8, 8)
-    // Sixty-four bits each, and wait for them.
-    let _ = Call.c8(s.calls.query_results, s.device, queries, 0, n, n * 8, sizes, 8, 3)
-    let small: Vec<Tree> = []
-    for i in 0..n {
-        let t = s.new_tree(mut d, MESH, load<u64>(sizes + i * 8))?
-        let _ = Call.c2(s.calls.copy_accel, s.uploads(mut d), d.put(AccelCopy { from_: trees[i].structure, to: t.structure }))
-        small.push(t)
-    }
-    let last = s.uploads(mut d)
-    s.barrier(mut d, last)
-    s.flush(mut d)
-    let _ = Call.c3(s.calls.delete_queries, s.device, queries, 0)
-    for t in trees {
-        let _ = Call.c3(s.calls.delete_accel, s.device, t.structure, 0)
-        let _ = Call.c3(s.calls.delete_buffer, s.device, t.buffer, 0)
-        let _ = Call.c3(s.calls.free, s.device, t.memory, 0)
-    }
-    small
-}
-
-fn State.build(s: State, mut d: Desk, commands: u64, p: Plan, t: Tree, scratch: u64) needs { Call, std.Unsafe } {
-    let b: AccelBuild = load(p.build)
-    b.to = t.structure
-    b.scratch = scratch
-    store(p.build, b)
-    let _ = Call.c4(s.calls.build_accels, commands, 1, p.build, d.put(p.ranges))
-    s.barrier(mut d, commands)
-}
-
-priv fn mesh_geometry(g: ichor.gpu.TriangleGeometry, transform: u64) -> TriangleGeometryInfo {
-    let from_ = g.first_vertex.to_u64() * 12
-    TriangleGeometryInfo {
-        triangles: TriangleData {
-            vertices: g.positions.address + from_
-            last_vertex: ((g.positions.size - from_) / 12 - 1).to_u32()
-            indices: g.indices.address + g.first_index.to_u64() * 4
-            transform
-        }
-        flags: if g.opaque { 1 } else { 0 }
-    }
-}
-
-/// Each geometry has its transform at `transforms`, if it has one.
-fn State.plan_mesh(s: State, mut d: Desk, flags: u32, geometries: [ichor.gpu.TriangleGeometry], transforms: u64) -> Plan needs { Sys, Call, std.Unsafe } {
-    let size = std.mem.size_of<TriangleGeometryInfo>()
-    let at = d.room(geometries.len() * size, 8)
-    let triangles: Vec<u32> = []
-    for i in 0..geometries.len() {
-        let g = geometries[i]
-        store(at + i * size, mesh_geometry(g, if g.transforms.raw == 0 { 0 } else { transforms + i * 48 }))
-        triangles.push(g.triangles)
-    }
-    s.plan(mut d, MESH, flags, at, triangles)
-}
-
-/// Twelve words from three axes and a translation to the three rows of a matrix.
-priv fn turn(from_: u64, to: u64) needs { std.Unsafe } {
-    for row in 0..3u64 { for column in 0..4u64 {
-        let v: u32 = load(from_ + (column * 3 + row) * 4)
-        store(to + (row * 4 + column) * 4, v)
-    } }
-}
-
-priv fn hash(text: str) -> u64 {
-    let h: u64 = 0xcbf2_9ce4_8422_2325
-    for i in 0..text.len() { h = (h ^ text.byte(i).to_u64()).wrapping_mul(0x100_0000_01b3) }
-    h
-}
-
-priv const CACHE: str = "build/spirv"
-
-/// SPIR-V for a Slang source, from `build/spirv` when it was compiled before, there or on another machine.
-priv fn spirv(source: str) -> Vec<u8> needs { std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError } {
-    let name = "$CACHE/${hash(source)}"
-    try {
-        if !std.sys.Fs.exists("$name.spv")? {
-            std.sys.Fs.make_dir_all(CACHE)?
-            std.sys.Fs.write("$name.slang", std.bytes.of_str(source))?
-            let c = std.sys.command("slangc")
-            c.args = ["$name.slang", "-target", "spirv", "-fvk-use-entrypoint-name", "-fvk-use-scalar-layout", "-o", "$name.spv"]
-            let _ = std.sys.Process.run(c)?
-        }
-        std.sys.Fs.read("$name.spv")?
-    } catch {
-        std.sys.Nonzero { output } => { fail ichor.gpu.GpuError { what: "$name.slang does not compile: ${std.text.from_utf8_lossy(output.stderr)}" } }
-        std.sys.IoError { path, kind } => { fail ichor.gpu.GpuError { what: "$path: $kind. The shaders need slangc on the path, or $name.spv from a machine that has it" } }
-    }
-}
-
-/// A shader module.
-fn State.compile(s: State, source: str) -> u64 needs { Sys, Call, std.Unsafe, std.sys.Fs, std.sys.Process } fails { ichor.gpu.GpuError } {
-    let d = s.desk()
-    let bytes = spirv(source)?
-    let code = Sys.allocate(1, bytes.len())
-    let _ = Sys.put_bytes(code, bytes, bytes.len())
-    let out = d.result()
-    let answer = Call.c4(s.calls.new_module, s.device, d.put(ModuleInfo { size: bytes.len(), code }), 0, out)
-    Sys.free(code)
-    check(answer, "the shaders")?
-    load(out)
-}
-
-priv const PIPELINES: str = "$CACHE/pipelines.bin"
-
-/// What the driver made of the shaders when they last ran here. It checks by itself whether that still fits.
-fn State.open_pipelines(s: State) -> u64 needs { Sys, Call, std.Unsafe, std.sys.Fs } {
-    let bytes: Vec<u8> = []
-    try { if std.sys.Fs.exists(PIPELINES)? { bytes = std.sys.Fs.read(PIPELINES)? } } catch { _ => {} }
-    let data = Sys.allocate(1, bytes.len() + 1)
-    let _ = Sys.put_bytes(data, bytes, bytes.len())
-    let d = s.desk()
-    let out = d.result()
-    let _ = Call.c4(s.calls.new_pipeline_cache, s.device, d.put(PipelineCacheInfo { size: bytes.len(), data }), 0, out)
-    Sys.free(data)
-    load(out)
-}
-
-fn State.keep_pipelines(s: State) needs { Sys, Call, std.Unsafe, std.sys.Fs } {
-    let d = s.desk()
-    let size = d.result()
-    if s.pipelines == 0 || Call.c4(s.calls.pipeline_cache_data, s.device, s.pipelines, size, 0) != 0 { return }
-    let count: u64 = load(size)
-    let data = Sys.allocate(1, count + 4)
-    let _ = Call.c4(s.calls.pipeline_cache_data, s.device, s.pipelines, size, data)
-    let words: Vec<u32> = std.Vec.filled((count + 3) / 4, 0u32)
-    let _ = Sys.get_words(mut words, data, count)
-    Sys.free(data)
-    let out = std.bytes.Bytes.with_capacity(count + 4)
-    for w in words { out.push_u32_le(w) }
-    // Without the file the next start only takes longer.
-    try { std.sys.Fs.write(PIPELINES, out.into_vec())? } catch { _ => {} }
-}
-
-fn State.pipeline(s: State, module: u64, entry: str) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
-    let d = s.desk()
-    let out = d.result()
-    let info = PipelineInfo { stage: StageInfo { module, name: d.text(entry) }, layout: s.layout }
-    check(Call.c6(s.calls.new_pipelines, s.device, s.pipelines, 1, d.put(info), 0, out), "the shader $entry")?
-    let m: Moving = load(s.moving)
-    m.made += 1
-    store(s.moving, m)
-    load(out)
-}
-
-/// The most that shaders can read of the frame block.
-priv const FRAME_BYTES: u64 = 16384
-
-fn State.write_push(s: State, mut d: Desk, commands: u64, frame: ichor.gpu.Buffer, frame_at: u64, push: [u32], width: u32, height: u32) needs { Call, std.Unsafe } {
-    let h: Held = load(frame.raw)
-    let part = d.put(BufferRef { buffer: h.buffer, at: frame_at, size: std.num.min(h.size - frame_at, FRAME_BYTES) })
-    let _ = Call.c6(s.calls.push_set, commands, COMPUTE, s.layout, 2, 1, d.put(SetWrite { set: 0, binding: 0, element: 0, resource: 6, buffers: part }))
-    let p: [u32; 4] = [0; 4]
-    for i in 0..push.len() { p[i] = push[i] }
-    let data = d.put(PushData { a: p[0], b: p[1], c: p[2], d: p[3], width, height })
-    let _ = Call.c6(s.calls.push, commands, s.layout, 32, 0, std.mem.size_of<PushData>(), data)
-}
-
-/// Writes the time at which a step begins or ends.
-fn State.stamp(s: State, order: u64, timer: u64, ends: bool) needs { Call, std.Unsafe } {
-    if timer >= ichor.gpu.TIMER_SLOTS / 2 { return }
-    let o: Order = load(order)
-    o.timed = std.num.max(o.timed, timer + 1)
-    store(order, o)
-    let _ = Call.c4(s.calls.stamp, o.commands, STAGE_BOTTOM, o.queries, timer * 2 + (if ends { 1u64 } else { 0 }))
-}
-
-pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.sys.Process } {
-    fn open() -> ichor.gpu.Device fails { ichor.gpu.GpuError } {
-        let raw = record(open_device()?)
+pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.sys.Process, std.tasks.Tasks } {
+    fn open(without: Set<str>) -> ichor.gpu.Device fails { ichor.gpu.GpuError } {
+        let raw = record(open_device(without)?)
         let s: State = load(raw)
         s.pipelines = s.open_pipelines()
         store(raw, s)
@@ -297,7 +20,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
 
     fn info(dev: ichor.gpu.Device) -> ichor.gpu.Info {
         let s: State = load(dev.raw)
-        ichor.gpu.Info { name: c_text(s.name, 256), ray_tracing: true, upscale_max: 0.0 }
+        ichor.gpu.Info { name: c_text(s.name, 256), ray_tracing: true, upscale_max: 0.0, uses: s.has.names() }
     }
 
     fn language() -> str { "slang" }
@@ -451,9 +174,9 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
 
     fn compile(dev: ichor.gpu.Device, source: str) -> ichor.gpu.Shaders fails { ichor.gpu.GpuError } { ichor.gpu.Shaders { raw: load<State>(dev.raw).compile(source)? } }
 
-    fn new_pipeline(dev: ichor.gpu.Device, shaders: ichor.gpu.Shaders, entry: str) -> ichor.gpu.Pipeline fails { ichor.gpu.GpuError } { ichor.gpu.Pipeline { raw: load<State>(dev.raw).pipeline(shaders.raw, entry)? } }
-    /// The shaders test such triangles in a loop of their own.
-    fn new_ray_pipeline(dev: ichor.gpu.Device, shaders: ichor.gpu.Shaders, entry: str, tests: [str], frames: ichor.gpu.Buffer, frame_bytes: u64) -> ichor.gpu.Pipeline fails { ichor.gpu.GpuError } { ichor.gpu.Pipeline { raw: load<State>(dev.raw).pipeline(shaders.raw, entry)? } }
+    fn new_pipelines(dev: ichor.gpu.Device, shaders: ichor.gpu.Shaders, entries: [str]) -> Vec<ichor.gpu.Pipeline> fails { ichor.gpu.GpuError } { [ichor.gpu.Pipeline { raw: p } for p in load<State>(dev.raw).pipelines_of(shaders.raw, entries)?] }
+
+    fn new_ray_pipelines(dev: ichor.gpu.Device, shaders: ichor.gpu.Shaders, entries: [str], tests: [str], frames: ichor.gpu.Buffer, frame_bytes: u64) -> Vec<ichor.gpu.Pipeline> fails { ichor.gpu.GpuError } { [ichor.gpu.Pipeline { raw: p } for p in load<State>(dev.raw).pipelines_of(shaders.raw, entries)?] }
 
     fn build_meshes(dev: ichor.gpu.Device, geometries: [ichor.gpu.TriangleGeometry], parts: [u32]) -> Vec<ichor.gpu.Accel> fails { ichor.gpu.GpuError } {
         let s: State = load(dev.raw)
@@ -543,7 +266,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
 
     fn new_scene_accel(dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], instances: ichor.gpu.Buffer, count: u32) -> ichor.gpu.Accel fails { ichor.gpu.GpuError } {
         let s: State = load(dev.raw)
-        let pipeline = s.pipeline(s.compile(PLACE_INSTANCES)?, "place_instances")?
+        let pipeline = s.pipelines_of(s.compile(PLACE_INSTANCES)?, ["place_instances"])?[0]
         let d = s.desk()
         let rows = s.buffer(mut d, count.to_u64() * 64, [IN_CARD, 0], BUFFER_USES)?
         let addresses = s.buffer(mut d, meshes.len() * 8, [FOR_HOST | IN_CARD, FOR_HOST], BUFFER_USES)?
@@ -603,6 +326,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let o: Order = load(cmd.raw)
         o.timer = timer
         store(cmd.raw, o)
+        s.mark(o.commands, label, timer)
         s.stamp(cmd.raw, timer, false)
         ichor.gpu.Pass { raw: cmd.raw }
     }
@@ -677,7 +401,9 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         let s: State = load(load<Order>(cmd.raw).state)
         let d = s.desk()
         s.finish(mut d, cmd.raw)
-        check(load<Order>(cmd.raw).trouble, "a frame")?
+        let trouble = load<Order>(cmd.raw).trouble
+        if trouble == LOST { fail failed("a frame, in ${s.where_stopped(mut d)}", trouble) }
+        check(trouble, "a frame")?
         check(load<Moving>(s.moving).trouble, "an upload")?
     }
 
