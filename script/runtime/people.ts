@@ -51,6 +51,8 @@ const BETWEEN = 0.95
 const APART = 0.65
 /** Meters a second of the last small steps to a place. */
 const SMALL_STEPS = 0.7
+/** Animals trot when they have farther to go than this. */
+const TROTS_FROM = 2.5
 /** From where someone stands to where they stand after a fall without a push. */
 const FALLS = 0.2
 
@@ -97,8 +99,7 @@ function walk(w: World, p: PersonState, to: V3, near: number, dt: number): "ther
   const t = p.task
   const now = w.s.time
   const body = bodyOf(w, p)
-  const own = body ? speedsOf(body) : { walk: 1.3, run: 3.6, sneak: 0.9 }
-  const def = { ...own, ...w.characterOf(p) }
+  const def = { ...(body ? speedsOf(body) : { walk: 1.3, trot: 1.3, run: 3.6, sneak: 0.9 }), ...w.characterOf(p) }
   if (flat(p.at, to) <= near) { t.way = null; return "there" }
   const last = t.way?.at(-1)
   // A goal that moves needs a new way now and then, and so does someone who does not get on.
@@ -135,7 +136,7 @@ function walk(w: World, p: PersonState, to: V3, near: number, dt: number): "ther
   const off = turn(p, way, dt)
   p.sneaks = t.sneak
   // Whoever has to turn far does that first, on the spot.
-  const pace = (t.sneak ? def.sneak : t.run ? def.run : body && t.name === "follow" ? alongside(speedOf(w, t.who!), left - near, def.walk, def.run) : def.walk) * clamp((1.25 - off) / 0.7, 0, 1) * slow
+  const pace = (t.sneak ? def.sneak : t.run ? def.run : body && t.name === "follow" ? alongside(speedOf(w, t.who!), left - near, def.walk, def.run) : body && left > TROTS_FROM && w.characterOf(p).walk === undefined ? def.trot : def.walk) * clamp((1.25 - off) / 0.7, 0, 1) * slow
   const up = t.run || (body && t.name === "follow") ? RUN_UP : WALK_UP
   const most = Math.min(pace, Math.sqrt(2 * up * Math.max(left - near, 0)) + 0.15)
   p.speed += clamp(most - p.speed, -(up + STOPS) * dt, up * dt)

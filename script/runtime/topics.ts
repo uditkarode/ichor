@@ -1,6 +1,7 @@
 /** What `ichor help` says about words that are no names in ichor.d.ts: the commands, the sounds, the figures, and lamps. */
 import type { Scene } from "./areas.js"
 import type { Library } from "./library.js"
+import { animalTopic } from "./animals.js"
 import { LOOKS, SEATED } from "./figures.js"
 import { FAINT, SOUNDS } from "./sounds.js"
 
@@ -25,7 +26,7 @@ export const COMMANDS: Record<string, { about: string; more?: string; example: s
 /** Tenths of a second that each sound lasts. */
 const LASTS: Record<string, number> = {
   steps: 3, door: 8, lock: 4, knock: 4, thud: 3, wood: 3, metal: 16, glass: 12, crash: 13, paper: 6, coins: 6, click: 1, drawer: 6, switch: 1, voice: 7, shout: 5, whistle: 7, bell: 51, alarm: 40,
-  splash: 9, engine: 56, pop: 2, whoosh: 4, beep: 1, buzz: 7, chime: 19, heartbeat: 4, phone: 22, tick: 1, horn: 6, bang: 9,
+  splash: 9, engine: 56, pop: 2, whoosh: 4, beep: 1, buzz: 7, chime: 19, heartbeat: 4, phone: 22, tick: 1, horn: 6, bang: 9, bark: 5, howl: 31,
 }
 /** Meters from where a character makes a sound out that loses some decibels on the way. */
 const far = (level: number, less = 0): number => Math.max(Math.round(10 ** ((level - less - FAINT) / 20)), 0)
@@ -76,10 +77,12 @@ export function topic(word: string, library: Library, scenes: Readonly<Record<st
   }
   if (/^figures?$/.test(w)) return {
     ok: true, about: "Figures for `figure:` of a character and of the player in game.ts.",
-    figures: Object.fromEntries(library.figures.filter(f => !SEATED.includes(f)).map(f => [f, LOOKS[f] ?? "a figure of this game"])),
+    figures: Object.fromEntries(library.figures.filter(f => !SEATED.includes(f)).map(f => [f, LOOKS[f] ?? (library.animals[f] ? "an animal" : "a figure of this game")])),
     only_for_sitting: library.figures.filter(f => SEATED.includes(f)).join(", ") || undefined,
-    more: "ichor add character from=FILE makes one out of a model of a person",
+    animals: Object.keys(library.animals).length ? "ichor help animals tells about these" : undefined,
+    more: "ichor add character from=FILE makes one out of a model of a person or an animal",
   }
+  if (/^(animals?|creatures?|birds?)$/.test(w) || w in library.animals) return animalTopic(library)
   if (/^(lamps?|lights?|lit|glow|switch(es)?|dark|darkness)$/.test(w)) return {
     ok: true,
     about: "Each room has a lamp of its own in its ceiling, and `light` in room(...) is how bright that makes the floor in lux, 0 for none. Things give light too when their model has a material with `glow`: lamps of the library do. With `lit: false` in its pose a thing gives none.",

@@ -169,7 +169,7 @@ priv fn Creature.stride(b: Creature, clip: u64) -> f32 { std.f32.max((b.facts.cl
 priv fn Creature.speed(b: Creature, clip: u64) -> f32 { b.facts.clips[clip].speed.to_f32() }
 
 /// Turns the row of bones from the shoulders to the head by some angles, each bone by its part. Returns how high the mouth is.
-priv fn Creature.turn_neck(b: Creature, mut f: Frames, yaw: f32, pitch: f32, by_head: f32 = 0.4) {
+priv fn Creature.turn_neck(b: Creature, mut f: Frames, yaw: f32, pitch: f32, by_head: f32) {
     let all = b.facts.neck.len() + 1
     let side = f.turns[b.facts.chest].mul(b.rest.turns[b.facts.chest].conjugate()).mul_vec3(math.Vec3.X)
     let level = math.Vec3.new(side.x, 0.0, side.z).normalize_or_zero()
@@ -187,7 +187,8 @@ priv fn Creature.mouth(b: Creature, f: Frames) -> math.Vec3 { f.at[b.facts.head]
 priv fn Creature.bow(b: Creature, mut f: Frames, much: f32) {
     let hips = f.at[b.facts.hips]
     if b.facts.legs.len() > 2 { swing_all(mut f, math.Quat.from_rotation_x(0.3 * much * much), hips, math.Vec3.ZERO) } else { swing_all(mut f, math.Quat.from_rotation_x(0.9 * much), hips, math.Vec3.ZERO) }
-    b.turn_neck(mut f, 0.0, (if b.facts.legs.len() > 2 { 1.6 } else { 0.9 }) * much, by_head: 0.2)
+    // The neck goes farther down than the head, so that the nose points ahead of the feet.
+    if b.facts.legs.len() > 2 { b.turn_neck(mut f, 0.0, 0.95 * much, -0.2) } else { b.turn_neck(mut f, 0.0, 0.9 * much, 0.4) }
 }
 
 /// How far it has to bow for its mouth to get to a height.
@@ -368,12 +369,12 @@ priv fn Wild.habits(mut w: Wild, b: Creature, mut f: Frames, stunt: Option<Stunt
                 let t = x.since * 2.1
                 let u = t - std.f32.floor(t)
                 let jerk = if u < 0.42 { std.f32.sin(u / 0.42 * std.f32.PI) } else { 0.0 }
-                b.turn_neck(mut f, 0.0, -0.32 * jerk * much)
+                b.turn_neck(mut f, 0.0, -0.32 * jerk * much, 0.4)
                 jaw = 0.55 * jerk * much
             }
             .Howl => {
                 let up = x.shown(0.8, 0.7)
-                b.turn_neck(mut f, 0.0, -1.25 * up)
+                b.turn_neck(mut f, 0.0, -1.25 * up, 0.4)
                 jaw = 0.32 * up
             }
             .Attack => {
@@ -393,7 +394,7 @@ priv fn Wild.habits(mut w: Wild, b: Creature, mut f: Frames, stunt: Option<Stunt
             }
             .Eat => { jaw = (0.12 + 0.1 * std.f32.sin(x.since * 11.0)) * w.bows.at }
             .Drink => { jaw = (0.08 + 0.07 * std.f32.sin(x.since * 19.0)) * w.bows.at }
-            .Sniff => { b.turn_neck(mut f, 0.16 * std.f32.sin(x.since * 2.6) * w.bows.at, 0.03 * std.f32.sin(x.since * 15.0) * w.bows.at) }
+            .Sniff => { b.turn_neck(mut f, 0.16 * std.f32.sin(x.since * 2.6) * w.bows.at, 0.03 * std.f32.sin(x.since * 15.0) * w.bows.at, 0.4) }
             .Take => { jaw = 0.4 * soft(x.since / 0.25) * (1.0 - soft((x.since - x.seconds * 0.5) / 0.1)) }
             _ => {}
         }
@@ -515,7 +516,7 @@ priv fn Wild.look(mut w: Wild, b: Creature, mut f: Frames, mut dice: Dice, turn:
     } else if w.pace.abs() < 0.4 { yaw = w.glance } else { yaw = std.f32.clamp(-w.curve.at, -0.5, 0.5) } }
     w.yaw.go(yaw, 6.0, dt)
     w.nod.go(pitch, 6.0, dt)
-    b.turn_neck(mut f, w.yaw.at, w.nod.at)
+    b.turn_neck(mut f, w.yaw.at, w.nod.at, 0.4)
 }
 
 /// Where the thing is that a creature has in its mouth.

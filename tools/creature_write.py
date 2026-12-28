@@ -97,8 +97,11 @@ def groups_of(fitted, fur):
 def facts(own, kind):
     """What the engine and the scripts know about a body."""
     at = own.rest[:, :3, 3]
-    head = own.main == own.head
+    head = np.isin(own.main, np.flatnonzero(own.tree.below(own.head)))
     face = own.pos[head] if head.any() else at[[own.head]]
+    long = np.ptp(face[:, 2])
+    snout = face[face[:, 2] > face[:, 2].max() - 0.2 * long]
+    mouth = np.array([0.0, np.percentile(snout[:, 1], 30), snout[:, 2].max() - 0.12 * long])
     names = own.tree.names
     eyes = [i for i, n in enumerate(names) if re.search(r"eye|\baug", n, re.IGNORECASE) and not re.search(r"lid|brow|braun", n, re.IGNORECASE)]
     eye = at[eyes].mean(0) if eyes else np.array([0.0, np.percentile(face[:, 1], 70), np.percentile(face[:, 2], 60)])
@@ -107,8 +110,8 @@ def facts(own, kind):
     back = np.linalg.inv(own.rest[own.head])
     return {
         "kind": kind, "height": own.height, "shoulder": own.shoulder, "long": float(np.ptp(own.pos[:, 2])), "wide": wide,
-        "reach": float(face[:, 2].max() - at[[own.hips, own.chest], 2].mean()),
-        "eyes": [float(x) for x in (back[:3, :3] @ (eye - at[own.head]))], "eye_height": float(eye[1]), "mouth": [float(x) for x in back[:3, :3] @ (np.array([0.0, np.percentile(face[:, 1], 25), face[:, 2].max()]) - at[own.head])],
+        "reach": float(mouth[2] - at[[own.hips, own.chest], 2].mean()),
+        "eyes": [float(x) for x in (back[:3, :3] @ (eye - at[own.head]))], "eye_height": float(eye[1]), "mouth": [float(x) for x in back[:3, :3] @ (mouth - at[own.head])],
         "hips": own.hips, "chest": own.chest, "spine": own.spine, "neck": own.neck, "head": own.head, "jaw": own.jaw, "tail": own.tail,
         "legs": [{"bones": leg.bones, "bend": leg.bend or [], "sole": [float(x) for x in leg.sole]} for leg in own.legs],
         "wings": len(own.wings) > 1,

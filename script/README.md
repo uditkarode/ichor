@@ -58,6 +58,8 @@ A `#[state]` struct is bytes for the scripts, with a text of all its fields and 
 - The figure keeps its own lengths. `skins[0].extras` in its glTF file says how the places in a clip become those of the figure, and `Clip.at` in `pkg/scene/bones.blood` applies that.
 - It is in `GAME/assets/figures/NAME`, with `recipe.json`, which says where it came from and what was guessed. `GAME/out/NAME.png` shows it in poses. Look at that before you use it.
 
+A model with bones that are not those of a person becomes an animal or another creature. `tools/creature.py` finds its legs, neck, head and tail, takes its clips by their names or their movement, and cuts those that walk to one round of the feet. `creature_borrow.py` gives it the clips of the wolf in `assets/animals` that it lacks, and `creature_gait.py` makes a trot out of its walk. `creature.json` beside the figure tells `pkg/people/creature.blood` and `runtime/animals.ts` how it is built. `uv run tools/animals.py` makes the animals of the library.
+
 ## Rules for the runtime
 
 - All that can change is plain data in the state of the world, so that it can be saved and compared. No hidden variables.

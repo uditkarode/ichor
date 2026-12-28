@@ -81,6 +81,11 @@ The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come 
 | `crate_low` | [Plastic crate 03](https://polyhaven.com/a/plastic_crate_03) by Pacific Penguin | CC0 |
 | `box` | [Cardboard box 01](https://polyhaven.com/a/cardboard_box_01) by Rahul Chaudhary | CC0 |
 | `box_open` | [Cardboard Box](https://sketchfab.com/3d-models/c4e96709c1c9469bace0dceec55ae608) by ArtDmitriyK | CC BY 4.0 |
+| `assets/animals/wolf` | [Animated Wolf Scene](https://sketchfab.com/3d-models/5d55506494e5460eaadf04370e07cd5c) by roo3d, with other clips and gaits | CC BY 4.0 |
+| `assets/animals/dog` | [Dog rigged](https://sketchfab.com/3d-models/c421cc55801544d1b40d30478fb9d88f) by Nyilonelycompany, with other clips and gaits | CC BY 4.0 |
+| `assets/animals/cat` | [cat Walk](https://sketchfab.com/3d-models/fc6e597a81ce4dc291dcca6a9e6888ba) by erinaekasyaharani, with other clips and gaits | CC BY 4.0 |
+| `assets/animals/cow` | [Cow+motions](https://sketchfab.com/3d-models/cfacf56db7934b6cb7382fd1c3e428f1) by Kapi777, with other clips and gaits | CC BY 4.0 |
+| `assets/animals/chicken` | [Chicken- Free](https://sketchfab.com/3d-models/f0acb761248b489689ef87c726d43959) by animated3d.us, with other clips and gaits | CC BY 4.0 |
 | `bin_bag` | [Trashbag](https://polyhaven.com/a/trashbag) by Benny Weimer | CC0 |
 | the letters on `menu`, `receipt`, `bill`, `mustard_pot`, `sign_post` and the posters | the fonts [Anton](https://fonts.google.com/specimen/Anton), [EB Garamond](https://fonts.google.com/specimen/EB+Garamond) and [Share Tech Mono](https://fonts.google.com/specimen/Share+Tech+Mono) | OFL 1.1 |
 
