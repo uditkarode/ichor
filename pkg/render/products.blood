@@ -1,0 +1,90 @@
+/// The network of `learned.blood` on cards that multiply matrices, through `shaders/slang/matrices.slang`. Maps hold all numbers
+/// of a pixel next to each other here, with a border of zeros.
+namespace ichor.render
+
+/// The largest tile. Lines of a map are padded to whole tiles, and so is their number.
+priv const RUN: u32 = 32
+priv const RUNS: u32 = 4
+
+/// The tile that a group of threads makes, as in the shader.
+priv fn tile_of(l: Layer) -> (u32, u32) { if l.from_ == NOTES || l.to == NOTES { (16, 4) } else if l.taps == 9 && l.makes >= 16 { (RUN, 2) } else { (RUN, RUNS) } }
+
+/// The shaders that take the place of `NETWORK`, and one that clears the maps.
+priv const PRODUCTS: [str; 13] = [
+    "learn_first", "learn_32_32", "learn_32_48", "learn_48_48", "learn_48_64", "learn_64_64", "learn_64_80", "learn_80_80", "rise_80_64", "rise_64_48", "rise_48_32", "learn_last"
+    "clear_maps"
+]
+
+fn multiplies(dev: ichor.gpu.Device) -> bool needs { ichor.gpu.Gpu } { ichor.gpu.Gpu.info(dev).uses.contains("matrices") }
+
+/// Where each map begins, and where the last one ends. The first and the last layer keep what goes in and out to themselves.
+priv fn product_places(width: u32, height: u32) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    let at: u64 = 0
+    for i in 0..NOTES {
+        let (w, h) = level_size(width, height, MAPS[i].0)
+        at += ((w + RUN - 1) / RUN * RUN + 2).to_u64() * ((h + RUNS - 1) / RUNS * RUNS + 2).to_u64() * MAPS[i].1
+        out.push(at)
+    }
+    out
+}
+
+priv fn half_at(words: [u32], i: u64) -> u32 { (words[i / 2] >> (i % 2 * 16).to_u32()) & 0xffff }
+
+/// The weights with those of a layer as matrices: the biases, then for each pixel that the layer looks at a row for each number
+/// it takes, with what that adds to each number it makes.
+priv fn weights_for_products(words: [u32]) -> Vec<u32> {
+    let halves: Vec<u32> = [half_at(words, i) for i in 0..GUIDE_GROUPS * 4]
+    let begin = GUIDE_GROUPS * 4
+    for l in layers() {
+        // Groups that a part makes, and the halves of its weights.
+        let own = l.makes / l.parts.to_u64()
+        let size = weight_groups(l) / l.parts.to_u64() * 4
+        for i in 0..l.makes * 4 { halves.push(half_at(words, begin + i / 4 / own * size + i % (own * 4))) }
+        for tap in 0..l.taps {
+            for in_ in 0..l.takes * 4 {
+                for out in 0..l.makes * 4 {
+                    let column = ((in_ / 4 * l.taps + tap) * own + out / 4 % own) * 4 + in_ % 4
+                    halves.push(half_at(words, begin + out / 4 / own * size + own * 4 + column * 4 + out % 4))
+                }
+            }
+        }
+        begin += weight_groups(l) * 4
+    }
+    [halves[i * 2] | halves[i * 2 + 1] << 16 for i in 0..halves.len() / 2]
+}
+
+/// From the input of the network to what the filter reads.
+priv fn product_groups(width: u32, height: u32, resized: bool) -> Vec<Vec<Task>> {
+    let places = [p.to_u32() * 4 for p in product_places(width, height)]
+    let groups: Vec<Vec<Task>> = []
+    // The borders are elsewhere at another size.
+    if resized { groups.push([Task { name: "clear_maps", push: [places[NOTES], 0, 0, 0], over: .Threads { width: (places[NOTES] + CLEARED - 1) / CLEARED, height: 1 } }]) }
+    let weights = GUIDE_GROUPS
+    for l in layers() {
+        let (across, down) = level_size(width, height, l.level.to_u64())
+        let (wide, high) = tile_of(l)
+        let push: [u32; 4] = [weights.to_u32() * 4, if l.from_ == NOTES { 0 } else { places[l.from_] }, if l.to == NOTES { 0 } else { places[l.to] }, l.level]
+        // A group of threads makes a tile, and has 8 by 8 of them to `dispatch`.
+        groups.push([Task { name: l.name.clone(), push, over: .Threads { width: (across + wide - 1) / wide * 8, height: (down + high - 1) / high * 8 } }])
+        weights += weight_groups(l)
+    }
+    groups
+}
+
+/// Halves that a thread of `clear_maps` clears.
+priv const CLEARED: u32 = 256
+
+test "weights turn into matrices" {
+    let count: u64 = GUIDE_GROUPS
+    for l in layers() { count += weight_groups(l) }
+    // Each half says where it was.
+    let words: Vec<u32> = [(i * 2 & 0xffff | (i * 2 + 1 & 0xffff) << 16).to_u32() for i in 0..count * 2]
+    let turned = weights_for_products(words)
+    assert turned.len() == words.len()
+    // In `learn_first`: the bias of its number 9 is in its second part, and so is what number 5 of the input adds to it.
+    let first = GUIDE_GROUPS * 4
+    let part = (2 + 32 * 2 * 4) * 4
+    assert half_at(turned, first + 9) == (first + part + 1).to_u32()
+    assert half_at(turned, first + 32 + 5 * 32 + 9) == (first + part + 8 + (1 * 2 + 0) * 16 + 1 * 4 + 1).to_u32()
+}

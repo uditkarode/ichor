@@ -103,9 +103,10 @@ priv const HOLE_TESTS: [str; 2] = ["stops_sight", "stops_light"]
 priv const CLEANING: [str; 9] = [
     "gather_light", "limit_light", "soften_first", "soften_a", "soften_b", "join_light", "enlarge", "note_input", "note_own"
 ]
-priv const LEARNING: [str; 18] = [
-    "recall_light", "learn_tell", "learn_first", "learn_32_32", "learn_32_48", "learn_48_48", "learn_48_64", "learn_64_64", "learn_64_80", "learn_80_80"
-    "rise_80_64", "rise_64_48", "rise_48_32", "learn_last", "learn_heed", "learned_soften", "learned_join", "learned_enlarge"
+priv const LEARNING: [str; 4] = ["recall_light", "learned_soften", "learned_join", "learned_enlarge"]
+priv const NETWORK: [str; 14] = [
+    "learn_tell", "learn_first", "learn_32_32", "learn_32_48", "learn_48_48", "learn_48_64", "learn_64_64", "learn_64_80", "learn_80_80"
+    "rise_80_64", "rise_64_48", "rise_48_32", "learn_last", "learn_heed"
 ]
 
 priv const RING: u64 = FRAMES_ON_THEIR_WAY
@@ -876,13 +877,20 @@ priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declara
     let out: Map<str, ichor.gpu.Pipeline> = Map.new()
     let names: Vec<str> = [k.clone() for k in KERNELS]
     if set.own_denoiser { for k in CLEANING { names.push(k.clone()) } }
+    let products = set.learned && multiplies(dev)
     if set.learned { for k in LEARNING { names.push(k.clone()) } }
+    if set.learned && !products { for k in NETWORK { names.push(k.clone()) } }
     let looking: Vec<str> = [k.clone() for k in HOLE_KERNELS]
     let plain: Vec<str> = [k.clone() for k in names if !looking.contains(k)]
     let made = ichor.gpu.Gpu.new_pipelines(dev, compiled, plain)?
     for i in 0..plain.len() { out.insert(plain[i].clone(), made[i]) }
     let made = ichor.gpu.Gpu.new_ray_pipelines(dev, compiled, looking, HOLE_TESTS, blocks, BLOCK_BYTES)?
     for i in 0..looking.len() { out.insert(looking[i].clone(), made[i]) }
+    if products {
+        let compiled = ichor.gpu.Gpu.compile(dev, shader_source(shaders, "$language/matrices.$language", declaration)?)?
+        let made = ichor.gpu.Gpu.new_pipelines(dev, compiled, PRODUCTS)?
+        for i in 0..PRODUCTS.len() { out.insert(PRODUCTS[i].clone(), made[i]) }
+    }
     out
 }
 
@@ -1469,26 +1477,8 @@ priv fn Renderer.clean(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
 priv fn Renderer.clean_as_learned(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     let width = r.input_width
     let height = r.input_height
-    let places = map_places(width, height)
-    let notes = places[NOTES].to_u32()
-    // Four traced pixels fold into one, also at an odd edge.
-    let whole: Over = .Threads { width: (width + 1) / 2 * 2, height: (height + 1) / 2 * 2 }
-    let groups: Vec<Vec<Task>> = [
-        [task("recall_light", width, height)]
-        [Task { name: "learn_tell", push: [0, 0, notes, 0], over: whole }]
-    ]
-    let weights = GUIDE_GROUPS
-    for l in layers() {
-        let (across, down) = level_size(width, height, l.level.to_u64())
-        let over: Over = .Threads { width: (across + l.tile - 1) / l.tile, height: (down + l.tile - 1) / l.tile }
-        let own: Vec<Task> = []
-        for part in 0..l.parts {
-            own.push(Task { name: l.name.clone(), push: [weights.to_u32(), places[l.from_].to_u32(), places[l.to].to_u32(), l.level | part << 8], over })
-            weights += l.groups / l.parts.to_u64()
-        }
-        groups.push(own)
-    }
-    groups.push([Task { name: "learn_heed", push: [0, notes, 0, 0], over: .Threads { width, height } }])
+    let groups: Vec<Vec<Task>> = [[task("recall_light", width, height)]]
+    groups.append_move(if r.store.learned.products { product_groups(width, height, r.resized) } else { layer_groups(width, height) })
     for i in 0..5u32 { groups.push([task_with("learned_soften", i, width, height)]) }
     groups.append_move([[task("learned_join", width, height)], [task("learned_enlarge", r.settings.width, r.settings.height)]])
     r.run(w, "clean", groups)

@@ -65,12 +65,16 @@ Guides guides_at(FRAME, uint2 px, float seen) {
     return g;
 }
 
-// Writes the network's input for each traced pixel, as groups of the map `push.c`, which has one pixel for four
-// traced ones. The guides also tell pixels apart for the filter by themselves, through the weights at `push.a`.
-KERNEL(learn_tell) {
-    int2 size = level_size(F, 0u), here = int2(px) / 2;
-    if (any(here >= size)) return;
-    uint2 q = min(px, uint2(F.size) - 1u);
+// The network's input for a traced pixel, and what tells the pixel apart for the filter by its guides alone.
+struct Told { half4 pixel[TOLD]; half4 alike[2]; };
+// The weights for the latter: a column for each number of the guides, first for the one group and then for the other.
+struct GuideWeights { half4 column[20]; };
+GuideWeights guide_weights(FRAME, uint at) {
+    GuideWeights w;
+    UNROLL for (int i = 0; i < 20; i++) w.column[i] = load_half4(F.weights, at + uint(i % 10 + i / 10 * 12));
+    return w;
+}
+Told tell(FRAME, uint2 q, GuideWeights w) {
     float e = F.state[0].exposure;
     float4 now = tex_read(F.light_new, q), was = tex_read(F.quick, q);
     float frames = tex_read(F.spread, q).x;
@@ -83,39 +87,55 @@ KERNEL(learn_tell) {
     half4 a = to_log(float4(now.rgb * e, 0.0f)), b = to_log(float4(was.rgb * e, clamp(tex_read(F.specular_distance, q).x, 0.0f, 1000.0f)));
     raw /= 1.0f + max3(raw);
     past.rgb /= 1.0f + max3(past.rgb);
-    half4 told[TOLD];
-    told[0] = half4(a.xyz, b.x);
-    told[1] = half4(b.yz, half2(float2(was.a, frames / PLAIN_FRAMES)));
-    told[2] = half4(half(frames > 1.0f ? 1.0f : 0.0f), g.a.xyz);
-    told[3] = half4(g.a.w, g.b.xyz);
-    told[4] = half4(g.b.w, g.c.xy, b.w);
-    told[5] = half4(half3(raw), half(past.r));
-    told[6] = half4(half2(past.gb), half2(float2(log2(1.0f + length(tex_read(F.motion, q).xy * F.size)) * 0.25f, found)));
-    half4 alike[2], kept[KEPT];
+    Told told;
+    told.pixel[0] = half4(a.xyz, b.x);
+    told.pixel[1] = half4(b.yz, half2(float2(was.a, frames / PLAIN_FRAMES)));
+    told.pixel[2] = half4(half(frames > 1.0f ? 1.0f : 0.0f), g.a.xyz);
+    told.pixel[3] = half4(g.a.w, g.b.xyz);
+    told.pixel[4] = half4(g.b.w, g.c.xy, b.w);
+    told.pixel[5] = half4(half3(raw), half(past.r));
+    told.pixel[6] = half4(half2(past.gb), half2(float2(log2(1.0f + length(tex_read(F.motion, q).xy * F.size)) * 0.25f, found)));
     UNROLL for (int o = 0; o < 2; o++) {
-        uint k = push.a + uint(o * 12);
-        alike[o] = load_half4(F.weights, k) * g.a.x + load_half4(F.weights, k + 1u) * g.a.y + load_half4(F.weights, k + 2u) * g.a.z + load_half4(F.weights, k + 3u) * g.a.w;
-        alike[o] += load_half4(F.weights, k + 4u) * g.b.x + load_half4(F.weights, k + 5u) * g.b.y + load_half4(F.weights, k + 6u) * g.b.z + load_half4(F.weights, k + 7u) * g.b.w;
-        alike[o] += load_half4(F.weights, k + 8u) * g.c.x + load_half4(F.weights, k + 9u) * g.c.y;
+        int k = o * 10;
+        told.alike[o] = w.column[k] * g.a.x + w.column[k + 1] * g.a.y + w.column[k + 2] * g.a.z + w.column[k + 3] * g.a.w;
+        told.alike[o] += w.column[k + 4] * g.b.x + w.column[k + 5] * g.b.y + w.column[k + 6] * g.b.z + w.column[k + 7] * g.b.w;
+        told.alike[o] += w.column[k + 8] * g.c.x + w.column[k + 9] * g.c.y;
     }
-    // One of the four also reads what the network kept there in the last frame, which moves with the picture.
+    return told;
+}
+// Four traced pixels fold into one, and this is what the network kept there in the last frame, which moves with the picture.
+struct Kept { half4 all[KEPT]; };
+Kept kept_at(FRAME, int2 size, int2 here) {
+    Kept kept;
+    UNROLL for (int i = 0; i < KEPT; i++) kept.all[i] = half4(0.0f);
+    uint2 q = uint2(here) * 2u;
+    if (F.reset != 0u || tex_read(F.spread, q).x <= 1.0f) return kept;
+    float2 at = float2(here) + tex_read(F.past_place, q).xy * 0.5f, base = floor(at + 0.001f), u = saturate(at - base);
+    for (int k = 0; k < 4; k++) {
+        int2 from = int2(base) + int2(k & 1, k >> 1);
+        if (any(from < 0) || any(from >= size)) continue;
+        half share = half(((k & 1) != 0 ? u.x : 1.0f - u.x) * ((k >> 1) != 0 ? u.y : 1.0f - u.y));
+        UNROLL for (int i = 0; i < KEPT; i++) kept.all[i] += load_half4(F.kept_before, map_place(0u, size, i, from)) * share;
+    }
+    return kept;
+}
+
+// Writes the network's input as groups of the map `push.c`, which has one pixel for four traced ones. `push.a` is where the
+// weights of the guides are.
+KERNEL(learn_tell) {
+    int2 size = level_size(F, 0u), here = int2(px) / 2;
+    if (any(here >= size)) return;
+    // At an odd edge the last pixels count twice.
+    uint2 q = min(px, uint2(F.size) - 1u);
+    Told told = tell(F, q, guide_weights(F, push.a));
     int part = int(px.x & 1u) + int(px.y & 1u) * 2;
     if (part == 0) {
-        UNROLL for (int i = 0; i < KEPT; i++) kept[i] = half4(0.0f);
-        if (F.reset == 0u && frames > 1.0f) {
-            float2 at = float2(here) + tex_read(F.past_place, q).xy * 0.5f, base = floor(at + 0.001f), u = saturate(at - base);
-            for (int k = 0; k < 4; k++) {
-                int2 from = int2(base) + int2(k & 1, k >> 1);
-                if (any(from < 0) || any(from >= size)) continue;
-                half share = half(((k & 1) != 0 ? u.x : 1.0f - u.x) * ((k >> 1) != 0 ? u.y : 1.0f - u.y));
-                UNROLL for (int i = 0; i < KEPT; i++) kept[i] += load_half4(F.kept_before, map_place(0u, size, i, from)) * share;
-            }
-        }
-        UNROLL for (int i = 0; i < KEPT; i++) store_half4(F.maps, map_place(push.c, size, 4 * TOLD + i, here), kept[i]);
+        Kept kept = kept_at(F, size, here);
+        UNROLL for (int i = 0; i < KEPT; i++) store_half4(F.maps, map_place(push.c, size, 4 * TOLD + i, here), kept.all[i]);
     }
-    UNROLL for (int i = 0; i < TOLD; i++) store_half4(F.maps, map_place(push.c, size, part * TOLD + i, here), told[i]);
+    UNROLL for (int i = 0; i < TOLD; i++) store_half4(F.maps, map_place(push.c, size, part * TOLD + i, here), told.pixel[i]);
     if (any(px != q)) return;
-    UNROLL for (int o = 0; o < 2; o++) store_half4(F.alike, pixel_index(F, q) * 2u + uint(o), alike[o]);
+    UNROLL for (int o = 0; o < 2; o++) store_half4(F.alike, pixel_index(F, q) * 2u + uint(o), told.alike[o]);
 }
 
 // A layer that looks at three by three pixels of the one before. `push.a` is where its weights are, `push.b` and `push.c` the
@@ -223,31 +243,39 @@ RISE(rise_80_64, 20, 16)
 RISE(rise_64_48, 16, 12)
 RISE(rise_48_32, 12, 8)
 
-// Writes the network's output for a traced pixel for the filter, and mixes the new light into the old by it. `push.b` is the map
-// that the network wrote last.
+// The network's output for a traced pixel.
 //
-// Of the six groups for a pixel the first two are what it has in common with others, behind the shares of the new light. Then
+// The first two of its groups are what the pixel has in common with others, behind the shares of the new light. Then
 // come how much that counts in the steps of the filter, the same for the sun's visibility, the pixel's own share, the worth of the
 // past picture in each quarter of the pixel, and the room for it: as a part of how much the new pixels differ, and as such.
+struct Said { half4 pixel[SAID]; };
+
+// Writes it down for the filter, and mixes the new light into the old by it.
+void heed(FRAME, uint2 px, Said said) {
+    float4 now = tex_read(F.light_new, px), was = tex_read(F.quick, px);
+    uint at = pixel_index(F, px), to = at * 3u;
+    store_half4(F.alike, at * 2u, load_half4(F.alike, at * 2u) + half4(said.pixel[0].zw, said.pixel[1].xy));
+    store_half4(F.alike, at * 2u + 1u, load_half4(F.alike, at * 2u + 1u) + half4(said.pixel[1].zw, said.pixel[2].xy));
+    store_half4(F.said, to, exp(clamp(half4(said.pixel[2].zw, said.pixel[3].xy), half4(-8.0f), half4(8.0f))));
+    store_half4(F.said, to + 1u, exp(half4(clamp(said.pixel[3].z, half(-8.0f), half(8.0f)) + half(2.0f), clamp(said.pixel[5].w, half(-4.0f), half(6.0f)) - half(6.0f), clamp(said.pixel[4].x, half(-8.0f), half(3.0f)), clamp(said.pixel[5].y, half(-4.0f), half(4.0f)))));
+    store_half4(F.said, to + 2u, exp(clamp(half4(said.pixel[4].yzw, said.pixel[5].x), half4(-6.0f), half4(4.0f))));
+    float frames = tex_read(F.spread, px).x;
+    float2 share = float2(1.0f);
+    if (frames > 1.0f) share = 1.0f / (1.0f + exp(-float2(said.pixel[0].xy)) * (frames - 1.0f));
+    tex_write(F.soft_a_out, px, float4(mix(was.rgb, now.rgb, share.x), mix(was.a, now.a, share.y)));
+}
+half4 to_keep(half4 v) { return tanh(clamp(v, half4(-9.0f), half4(9.0f))); }
+
+// `push.b` is the map that the network wrote last.
 KERNEL(learn_heed) {
     int2 size = level_size(F, 0u), here = int2(px) / 2;
     int part = int(px.x & 1u) + int(px.y & 1u) * 2;
-    half4 s[SAID];
-    UNROLL for (int i = 0; i < SAID; i++) s[i] = load_half4(F.maps, map_place(push.b, size, KEPT + part * SAID + i, here));
+    Said said;
+    UNROLL for (int i = 0; i < SAID; i++) said.pixel[i] = load_half4(F.maps, map_place(push.b, size, KEPT + part * SAID + i, here));
     if (part == 0) {
-        UNROLL for (int i = 0; i < KEPT; i++) store_half4(F.kept, map_place(0u, size, i, here), tanh(clamp(load_half4(F.maps, map_place(push.b, size, i, here)), half4(-9.0f), half4(9.0f))));
+        UNROLL for (int i = 0; i < KEPT; i++) store_half4(F.kept, map_place(0u, size, i, here), to_keep(load_half4(F.maps, map_place(push.b, size, i, here))));
     }
-    float4 now = tex_read(F.light_new, px), was = tex_read(F.quick, px);
-    uint at = pixel_index(F, px), to = at * 3u;
-    store_half4(F.alike, at * 2u, load_half4(F.alike, at * 2u) + half4(s[0].zw, s[1].xy));
-    store_half4(F.alike, at * 2u + 1u, load_half4(F.alike, at * 2u + 1u) + half4(s[1].zw, s[2].xy));
-    store_half4(F.said, to, exp(clamp(half4(s[2].zw, s[3].xy), half4(-8.0f), half4(8.0f))));
-    store_half4(F.said, to + 1u, exp(half4(clamp(s[3].z, half(-8.0f), half(8.0f)) + half(2.0f), clamp(s[5].w, half(-4.0f), half(6.0f)) - half(6.0f), clamp(s[4].x, half(-8.0f), half(3.0f)), clamp(s[5].y, half(-4.0f), half(4.0f)))));
-    store_half4(F.said, to + 2u, exp(clamp(half4(s[4].yzw, s[5].x), half4(-6.0f), half4(4.0f))));
-    float frames = tex_read(F.spread, px).x;
-    float2 share = float2(1.0f);
-    if (frames > 1.0f) share = 1.0f / (1.0f + exp(-float2(s[0].xy)) * (frames - 1.0f));
-    tex_write(F.soft_a_out, px, float4(mix(was.rgb, now.rgb, share.x), mix(was.a, now.a, share.y)));
+    heed(F, px, said);
 }
 
 // One step of the filter, whose reach doubles each time. `push.a` is its number.

@@ -137,12 +137,12 @@ priv fn choose(mut d: Desk, get: u64, instance: u64) -> u64 needs { Sys, Call, s
     best
 }
 
-/// Features, all that the card has, apart from checks and captures that cost time. Of `extras` only the first of each part.
+/// Features, all that the card has, apart from checks and captures that cost time. Of `extras` only what they ask for.
 priv fn features(mut d: Desk, get: u64, instance: u64, physical: u64, extras: [Extra]) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let last: u64 = 0
     for x in extras { for p in x.parts {
         last = d.blank(p.0, p.1, last)
-        store(last + 16, 1u32)
+        for i in 0..32u64 { if (p.2 >> i.to_u32()) & 1 == 1 { store(last + 16 + i * 4, 1u32) } }
     } }
     let ray_query = d.blank(1000348013, 24, 0)
     let accel = d.blank(1000150013, 40, ray_query)

@@ -9,21 +9,21 @@ namespace ichor.vulkan
     reorder: bool = false
     /// The card itself skips the holes of leaves and hair.
     micromaps: bool = false
-    /// Products of whole matrices, for the network of the denoiser.
+    /// Products of whole matrices, for the network of the denoiser. The threads of a group share matrices of many sizes.
     matrices: bool = false
     /// NVIDIA's denoiser is there: see `dlss.blood`.
     dlss: bool = false
 }
 
-/// `parts` are the structures of its features, each as its `sType` and its size in bytes. The first feature of each has to be there.
-priv struct Extra { name: str, extensions: Vec<str>, parts: Vec<(u32, u64)> }
+/// `parts` are the structures of its features, each as its `sType`, its size in bytes, and a bit for each feature that has to be there.
+priv struct Extra { name: str, extensions: Vec<str>, parts: Vec<(u32, u64, u32)> }
 
 priv fn extras() -> Vec<Extra> {
     [
         Extra { name: "checkpoints", extensions: ["VK_NV_device_diagnostic_checkpoints"], parts: [] }
-        Extra { name: "reorder", extensions: ["VK_KHR_ray_tracing_pipeline", "VK_EXT_ray_tracing_invocation_reorder"], parts: [(1000347000, 40), (1000581000, 24)] }
-        Extra { name: "micromaps", extensions: ["VK_EXT_opacity_micromap"], parts: [(1000396005, 32)] }
-        Extra { name: "matrices", extensions: ["VK_KHR_cooperative_matrix"], parts: [(1000506000, 24)] }
+        Extra { name: "reorder", extensions: ["VK_KHR_ray_tracing_pipeline", "VK_EXT_ray_tracing_invocation_reorder"], parts: [(1000347000, 40, 1), (1000581000, 24, 1)] }
+        Extra { name: "micromaps", extensions: ["VK_EXT_opacity_micromap"], parts: [(1000396005, 32, 1)] }
+        Extra { name: "matrices", extensions: ["VK_KHR_cooperative_matrix", "VK_NV_cooperative_matrix2"], parts: [(1000506000, 24, 1), (1000593000, 48, 0b10011)] }
     ]
 }
 
@@ -52,11 +52,34 @@ priv fn usable(mut d: Desk, get: u64, instance: u64, card: u64, without: Set<str
         for p in x.parts {
             let part = d.blank(p.0, p.1, 0)
             let _ = Call.c2(ask, card, d.blank(1000059000, 240, part))
-            if load<u32>(part + 16) == 0 { there = false }
+            for i in 0..32u64 { if (p.2 >> i.to_u32()) & 1 == 1 && load<u32>(part + 16 + i * 4) == 0 { there = false } }
         }
+        if x.name == "matrices" && there { there = shares_matrices(mut d, get, instance, card) }
         if there { out.push(x.clone()) }
     }
     out
+}
+
+/// Whether groups of 64 threads can share matrices of half floats whose sides are any multiples of 16, as
+/// `shaders/slang/matrices.slang` has them.
+priv fn shares_matrices(mut d: Desk, get: u64, instance: u64, card: u64) -> bool needs { Sys, Call, std.Unsafe } {
+    let list = Call.find(get, instance, c"vkGetPhysicalDeviceCooperativeMatrixFlexibleDimensionsPropertiesNV")
+    if list == 0 { return false }
+    let count = d.result()
+    let _ = Call.c3(list, card, count, 0)
+    // Of `VkCooperativeMatrixFlexibleDimensionsPropertiesNV`, which has 56 bytes.
+    let n = load<u32>(count).to_u64()
+    let kinds = d.room((n + 1) * 56, 8)
+    let _ = Sys.fill(kinds, 0, (n + 1) * 56)
+    for i in 0..n { store(kinds + i * 56, 1000593001u32) }
+    let _ = Call.c3(list, card, count, kinds)
+    for i in 0..load<u32>(count).to_u64() {
+        let word = [load<u32>(kinds + i * 56 + 16 + k * 4) for k in 0..10u64]
+        // The steps of the three sides, half floats for all four matrices, no limit to sums, shared by a group, and its threads.
+        let steps = word[0] > 0 && word[1] > 0 && word[2] > 0 && 16 % word[0] == 0 && 16 % word[1] == 0 && 16 % word[2] == 0
+        if steps && word[3] == 0 && word[4] == 0 && word[5] == 0 && word[6] == 0 && word[7] == 0 && word[8] == 2 && word[9] == 64 { return true }
+    }
+    false
 }
 
 /// The names of all extensions that a card has.

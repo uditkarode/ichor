@@ -1,6 +1,3 @@
-// What surfaces give back of the light, as the picture shows it.
-float3 light_color(FRAME, uint2 px) { return max(tex_read(F.diffuse, px).rgb + tex_read(F.specular, px).rgb, float3(0.01f)); }
-
 // About how much light there is in the shade, over that in the sun.
 float shade_share(FRAME, float3 sun) {
     // The sky, what the street sends back, and what is too dim for the picture to show.

@@ -7,16 +7,17 @@ priv const SAID_GROUPS: u64 = 3
 priv const ALIKE_GROUPS: u64 = 2
 priv const GROUP_BYTES: u64 = 8
 
-/// A layer: its shader, the maps it reads and writes, by their place in `MAPS`, and the level it writes. Level 0 has half the
-/// traced size along each side, and each further one half of that.
+/// A layer: its shader, how many groups of numbers it takes from how many pixels and how many it makes, the maps it reads and
+/// writes, by their place in `MAPS`, and the level it writes. Level 0 has half the traced size along each side, and each further
+/// one half of that.
 /// A thread makes a tile of pixels. A layer runs in `parts`, which each make some of the channels and have weights of their own.
-priv struct Layer { name: str, groups: u64, from_: u64, to: u64, level: u32, tile: u32 = 1, parts: u32 = 1 }
+priv struct Layer { name: str, takes: u64, makes: u64, taps: u64 = 9, from_: u64, to: u64, level: u32, tile: u32 = 1, parts: u32 = 1 }
 
 /// Maps by their level and their groups of four channels.
 priv const MAPS: [(u64, u64); 9] = [(0, 8), (0, 8), (1, 12), (1, 12), (2, 16), (2, 16), (3, 20), (3, 20), (0, 32)]
 
-/// Groups of weights in a layer that looks at `taps` pixels, with one for the bias of each group it makes.
-priv fn wide(from_: u64, to: u64, taps: u64) -> u64 { to + from_ * to * taps * 4 }
+/// Groups of weights in a layer, with one for the bias of each group it makes.
+priv fn weight_groups(l: Layer) -> u64 { l.makes + l.takes * l.makes * l.taps * 4 }
 
 /// The map between the traced pixels and the network, for what goes in and what comes out.
 priv const NOTES: u64 = 8
@@ -25,21 +26,21 @@ priv const NOTES: u64 = 8
 priv const GUIDE_GROUPS: u64 = 24
 
 priv fn layers() -> Vec<Layer> { [
-    Layer { name: "learn_first", groups: wide(32, 8, 1), from_: NOTES, to: 0, level: 0, tile: 4, parts: 4 }
-    Layer { name: "learn_32_32", groups: wide(8, 8, 9), from_: 0, to: 1, level: 0, tile: 4, parts: 4 }
-    Layer { name: "learn_32_48", groups: wide(8, 12, 9), from_: 1, to: 2, level: 1, tile: 2, parts: 3 }
-    Layer { name: "learn_48_48", groups: wide(12, 12, 9), from_: 2, to: 3, level: 1, tile: 4, parts: 6 }
-    Layer { name: "learn_48_64", groups: wide(12, 16, 9), from_: 3, to: 4, level: 2, tile: 2, parts: 4 }
-    Layer { name: "learn_64_64", groups: wide(16, 16, 9), from_: 4, to: 5, level: 2, tile: 4, parts: 8 }
-    Layer { name: "learn_64_80", groups: wide(16, 20, 9), from_: 5, to: 6, level: 3, tile: 2, parts: 5 }
-    Layer { name: "learn_80_80", groups: wide(20, 20, 9), from_: 6, to: 7, level: 3, tile: 4, parts: 10 }
-    Layer { name: "rise_80_64", groups: wide(20, 16, 1), from_: 7, to: 5, level: 2, tile: 2 }
-    Layer { name: "learn_64_64", groups: wide(16, 16, 9), from_: 5, to: 4, level: 2, tile: 4, parts: 8 }
-    Layer { name: "rise_64_48", groups: wide(16, 12, 1), from_: 4, to: 3, level: 1, tile: 2 }
-    Layer { name: "learn_48_48", groups: wide(12, 12, 9), from_: 3, to: 2, level: 1, tile: 4, parts: 6 }
-    Layer { name: "rise_48_32", groups: wide(12, 8, 1), from_: 2, to: 1, level: 0, tile: 2 }
-    Layer { name: "learn_32_32", groups: wide(8, 8, 9), from_: 1, to: 0, level: 0, tile: 4, parts: 4 }
-    Layer { name: "learn_last", groups: wide(8, 28, 1), from_: 0, to: NOTES, level: 0, tile: 4, parts: 14 }
+    Layer { name: "learn_first", takes: 32, makes: 8, taps: 1, from_: NOTES, to: 0, level: 0, tile: 4, parts: 4 }
+    Layer { name: "learn_32_32", takes: 8, makes: 8, from_: 0, to: 1, level: 0, tile: 4, parts: 4 }
+    Layer { name: "learn_32_48", takes: 8, makes: 12, from_: 1, to: 2, level: 1, tile: 2, parts: 3 }
+    Layer { name: "learn_48_48", takes: 12, makes: 12, from_: 2, to: 3, level: 1, tile: 4, parts: 6 }
+    Layer { name: "learn_48_64", takes: 12, makes: 16, from_: 3, to: 4, level: 2, tile: 2, parts: 4 }
+    Layer { name: "learn_64_64", takes: 16, makes: 16, from_: 4, to: 5, level: 2, tile: 4, parts: 8 }
+    Layer { name: "learn_64_80", takes: 16, makes: 20, from_: 5, to: 6, level: 3, tile: 2, parts: 5 }
+    Layer { name: "learn_80_80", takes: 20, makes: 20, from_: 6, to: 7, level: 3, tile: 4, parts: 10 }
+    Layer { name: "rise_80_64", takes: 20, makes: 16, taps: 1, from_: 7, to: 5, level: 2, tile: 2 }
+    Layer { name: "learn_64_64", takes: 16, makes: 16, from_: 5, to: 4, level: 2, tile: 4, parts: 8 }
+    Layer { name: "rise_64_48", takes: 16, makes: 12, taps: 1, from_: 4, to: 3, level: 1, tile: 2 }
+    Layer { name: "learn_48_48", takes: 12, makes: 12, from_: 3, to: 2, level: 1, tile: 4, parts: 6 }
+    Layer { name: "rise_48_32", takes: 12, makes: 8, taps: 1, from_: 2, to: 1, level: 0, tile: 2 }
+    Layer { name: "learn_32_32", takes: 8, makes: 8, from_: 1, to: 0, level: 0, tile: 4, parts: 4 }
+    Layer { name: "learn_last", takes: 8, makes: 28, taps: 1, from_: 0, to: NOTES, level: 0, tile: 4, parts: 14 }
 ] }
 
 /// The size of a level.
@@ -65,7 +66,9 @@ priv fn map_places(width: u32, height: u32) -> Vec<u64> {
     out
 }
 
+/// With `products` the network runs as in `products.blood`.
 struct Learned {
+    products: bool
     weights: ichor.gpu.Buffer
     maps: ichor.gpu.Buffer
     kept: [ichor.gpu.Buffer; 2]
@@ -83,15 +86,17 @@ fn new_learned(dev: ichor.gpu.Device, learned: bool, shaders: str, width: u32, h
         let b = std.sys.Fs.read("$shaders/learned.bin")?
         words = [std.bytes.load_u32_le(b, i * 4) for i in 0..b.len() / 4]
         let groups = GUIDE_GROUPS
-        for l in layers() { groups += l.groups }
+        for l in layers() { groups += weight_groups(l) }
         if words.len() != groups * 2 { fail ichor.gpu.GpuError { what: "learned.bin has ${words.len() / 2} groups of weights, not $groups" } }
     }
+    let products = learned && multiplies(dev)
+    if products { words = weights_for_products(words) }
     let (w, h) = level_size(width, height, 0)
     let folded = if learned { w.to_u64() * h.to_u64() } else { 1 }
-    let places = map_places(width, height)
-    let maps = if learned { places[MAPS.len()] } else { 1 }
+    let maps = if products { product_places(width, height)[NOTES] } else if learned { map_places(width, height)[MAPS.len()] } else { 1 }
     let pixels = if learned { width.to_u64() * height.to_u64() } else { 1 }
     Learned {
+        products
         weights: ichor.gpu.Gpu.new_filled_buffer(dev, words)?
         maps: ichor.gpu.Gpu.new_buffer(dev, maps * GROUP_BYTES, .Private)?
         kept: [ichor.gpu.Gpu.new_buffer(dev, folded * KEPT * GROUP_BYTES, .Private)?, ichor.gpu.Gpu.new_buffer(dev, folded * KEPT * GROUP_BYTES, .Private)?]
@@ -110,4 +115,26 @@ fn Learned.write(l: Learned, mut b: Block, now: u64) {
     b.buffer("half4", "alike", l.alike)
     b.texture("past_place", l.past_place)
     b.image("past_place_out", l.past_place)
+}
+
+/// From the input of the network to what the filter reads.
+priv fn layer_groups(width: u32, height: u32) -> Vec<Vec<Task>> {
+    let places = map_places(width, height)
+    let notes = places[NOTES].to_u32()
+    // Four traced pixels fold into one, also at an odd edge.
+    let whole: Over = .Threads { width: (width + 1) / 2 * 2, height: (height + 1) / 2 * 2 }
+    let groups: Vec<Vec<Task>> = [[Task { name: "learn_tell", push: [0, 0, notes, 0], over: whole }]]
+    let weights = GUIDE_GROUPS
+    for l in layers() {
+        let (across, down) = level_size(width, height, l.level.to_u64())
+        let over: Over = .Threads { width: (across + l.tile - 1) / l.tile, height: (down + l.tile - 1) / l.tile }
+        let own: Vec<Task> = []
+        for part in 0..l.parts {
+            own.push(Task { name: l.name.clone(), push: [weights.to_u32(), places[l.from_].to_u32(), places[l.to].to_u32(), l.level | part << 8], over })
+            weights += weight_groups(l) / l.parts.to_u64()
+        }
+        groups.push(own)
+    }
+    groups.push([Task { name: "learn_heed", push: [0, notes, 0, 0], over: .Threads { width, height } }])
+    groups
 }

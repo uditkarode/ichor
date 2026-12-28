@@ -48,3 +48,5 @@ float3 place_of_hit_before(FRAME, Hit h, float3 p) {
     return float3(b.x) * q.x + float3(b.y) * q.y + float3(b.z) * q.z + float3(b.at);
 }
 uint pixel_index(FRAME, uint2 at) { return at.y * uint(F.size.x) + at.x; }
+// What surfaces give back of the light, as the picture shows it.
+float3 light_color(FRAME, uint2 px) { return max(tex_read(F.diffuse, px).rgb + tex_read(F.specular, px).rgb, float3(0.01f)); }
