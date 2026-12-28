@@ -322,3 +322,13 @@ struct Vessel { packed_float3 at; float radius; float height; uint frames; uint 
 #define PANE_SUN (1u << 25)
 #define PANE_COAT (1u << 26)
 struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint tag; uint instance, primitive; packed_float2 bary; };
+
+// What is drawn in front of the finished picture, and what bounds it: see `pkg/interface/list.blood`.
+#define SCREEN_BOX 0u
+#define SCREEN_LETTER 1u
+#define SCREEN_PICTURE 2u
+#define SCREEN_CLIP 3u
+#define SCREEN_GROUP 4u
+#define SCREEN_END 5u
+struct ScreenShape { packed_float2 from_, to; float radius, edge; uint kind, clip, color, edge_color, data, across; };
+struct ScreenTile { uint x, y, first, count; };
