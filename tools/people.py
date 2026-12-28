@@ -37,6 +37,19 @@ STAYS = [f"{g}_{n}" for g in "fm" for n in """idle_neutral_01 idle_neutral_03 id
 gestic_talk_neutral_01 gestic_talk_neutral_02 gestic_talk_relaxed_01 gestic_listen_neutral_01 gestic_listen_relaxed_01 gestic_laugh_low
 sit_chair_idle_neutral_01 sit_chair_idle_look_around sit_table_idle_neutral_01 sit_table_gestic_thoughtful cell_phone_textmessage
 drink_idle wave_01""".split()] + ["m_cell_phone_talk_01"]
+# What is done once or for a while: the clip of a woman and that of a man, and the seconds between which it goes on. They
+# land in files such as f_act_wave.
+ACTS = {
+    "wave": (("f_wave_01", 0.4, 3.1), ("m_wave_01", 0.1, 2.6)), "shrug": (("f_gestic_shrug_02", 0.9, 3.3), ("m_gestic_shrug_02", 0.7, 2.8)),
+    "clap": (("f_claphands_01", 0.9, 6.1), ("m_claphands_01", 0.2, 5.4)), "cheer": (("f_cheer_01", 0.6, 5.6), ("m_cheer_04", 0.2, 4.9)),
+    "laugh": (("f_gestic_laugh_loud", 0.4, 5.6), ("m_gestic_laugh_loud", 0.4, 5.6)), "think": (("f_gestic_thoughtful_01", 0.5, 8.3), ("m_gestic_thoughtful_01", 0.3, 12.2)),
+    "yawn": (("f_idle_yawn_01", 0.7, 5.7), ("m_idle_yawn_01", 1.6, 7.0)), "cough": (("f_idle_cough_01", 0.15, 3.0), ("m_idle_cough_01", 0.15, 3.0)),
+    "stretch": (("f_idle_stretch_arms_01", 0.3, 6.4), ("m_idle_stretch_arms_01", 0.2, 5.9)), "drink": (("f_drink_drinking", 1.6, 8.6), ("m_drink_drinking", 2.5, 10.0)),
+    "dance": (("f_dancing_neutral", 0.3, 24.9), ("m_dancing_neutral", 0.3, 21.4)), "knock": (("f_knock_door", 0.13, 3.13), ("m_knock_door", 2.3, 5.3)),
+    "crouch": (("f_crouch_in", 0.3, 1.75), ("m_crouch_in", 1.0, 2.5)),
+    "sit": (("f_sit_down_chair_01", 1.05, 4.4), ("m_sit_down_chair_01", 0.25, 2.3)), "rise": (("f_sit_stand_up_chair_01", 0.75, 2.45), ("m_sit_stand_up_chair_01", 0.25, 1.75)),
+}
+CUTS = {f"{g}_act_{act}": pair[i] for act, pair in ACTS.items() for i, g in enumerate("fm")}
 
 HEAD_TEXTURE, BODY_TEXTURE = 2048, 1024
 # How often the triangles of the head and of the rest are split, for people who are near, farther away, and far.
@@ -73,6 +86,7 @@ def download(people):
     want = [p for p in paths if p.startswith("Assets/Avatars/") and p.split("/")[3] in people and p.endswith((".fbx", ".tga"))]
     clips = "Assets/Animations/all_animations_max_motextr_"
     want += [f"{clips}xy/{n}.max.fbx" for n in MOVES] + [f"{clips}static/{n}.max.fbx" for n in STAYS] + ["LICENSE.md"]
+    want += [next(p for w in ("static", "xy", "xyz") if (p := f"{clips}{w}/{n}.max.fbx") in paths) for n, _, _ in CUTS.values()]
     with futures.ThreadPoolExecutor(8) as pool:
         list(pool.map(fetch, want))
     return {n: [CACHE / p.split("/")[-1] for p in want if f"/{n}/" in p] for n in people}
@@ -459,11 +473,13 @@ def person(name, files):
 
 
 def clip(name):
-    scene = load(CACHE / f"{name}.max.fbx")
+    source, begin, end = CUTS.get(name, (name, 0.0, None))
+    scene = load(CACHE / f"{source}.max.fbx")
     stack = scene.anim_stacks[0]
+    begin, end = stack.time_begin + begin, stack.time_end if end is None else stack.time_begin + end
     nodes = [n for n in scene.nodes if n.name.startswith("Bip01") and not n.name.endswith("Nub") and "Footsteps" not in n.name]
-    count = max(int(round((stack.time_end - stack.time_begin) * FPS)), 1) + 1
-    times = np.linspace(stack.time_begin, stack.time_end, count)
+    count = max(int(round((end - begin) * FPS)), 1) + 1
+    times = np.linspace(begin, end, count)
     move, turn = np.zeros((len(nodes), count, 3)), np.zeros((len(nodes), count, 4))
     for i, n in enumerate(nodes):
         for k, t in enumerate(times):
@@ -473,7 +489,7 @@ def clip(name):
             turn[i, k] = -q if k > 0 and np.dot(q, turn[i, k - 1]) < 0 else q
     helper = next((n for n in scene.nodes if n.name == "MotionExtractionHelper"), None)
     gone = 0.0
-    if helper is not None:
+    if helper is not None and name not in CUTS:
         a, b = (np.array(vec(ufbx.evaluate_transform(stack.anim, helper, float(t)).translation)) for t in (times[0], times[-1]))
         gone = float(np.linalg.norm((b - a)[[0, 2]]))
     g = Gltf("tools/people.py")
@@ -499,7 +515,7 @@ def main():
     (OUT / "LICENSE.md").write_bytes((CACHE / "LICENSE.md").read_bytes())
     with futures.ProcessPoolExecutor(6) as pool:
         jobs = [pool.submit(person, n, f) for n, f in files.items()]
-        jobs += [pool.submit(clip, n) for n in MOVES + STAYS if not (OUT / "clips" / f"{n}.gltf").exists()]
+        jobs += [pool.submit(clip, n) for n in [*MOVES, *STAYS, *CUTS] if not (OUT / "clips" / f"{n}.gltf").exists()]
         for j in jobs:
             print(j.result(), flush=True)
     hair.main(people)
