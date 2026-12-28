@@ -19,8 +19,6 @@ const TICK = 1 / 60
 const TURN = 5
 const LONGEST_WAY = 180
 
-export interface Played { name: string; ok: boolean; seconds: number; step: string; error: unknown; log: string[]; path: number[]; inputs: number[]; state: unknown }
-
 export class Bot {
   readonly w: World
   private readonly def: TestDef
@@ -53,9 +51,14 @@ export class Bot {
     const bad = this.w.problems[0]
     if (bad) throw new Failed(`the rule ${bad.rule} failed`, { from: bad.error })
     if (this.def.always && !this.def.always({ world: this.w.face, player: this.w.playerFace })) throw new Failed("`always` is not true any more")
+    this.over()
     if (this.w.s.time > (this.def.within ?? 600)) throw new Failed(`the test takes longer than ${this.def.within ?? 600} seconds in the game`)
   }
-  private over(): boolean { return this.w.s.stage !== "play" }
+  /** Whether there is nothing left to do. A lost game ends the test, unless it waits for that. */
+  private over(): boolean {
+    if (this.w.s.stage === "lost") throw new Failed(`the game is lost${this.w.s.ending ? `: ${this.w.s.ending}` : ""}`)
+    return this.w.s.stage === "won"
+  }
 
   private turnTo(yaw: number, pitch: number): boolean {
     const a = wrapped(yaw - this.yaw)
@@ -206,7 +209,11 @@ export class Bot {
   wait(seconds: number): void { this.step = `wait ${seconds} seconds`; for (let left = seconds; left > 0; left -= TICK) this.tick() }
   waitUntil(fact: (e: { world: unknown; player: unknown }) => boolean, why: string, within = 30): void {
     this.step = `wait until ${why}`
-    for (let left = within; left > 0; left -= TICK) { if (fact({ world: this.w.face, player: this.w.playerFace })) return; this.tick() }
+    const is = (): boolean => fact({ world: this.w.face, player: this.w.playerFace })
+    for (let left = within; left > 0; left -= TICK) {
+      if (is()) return
+      try { this.tick() } catch (e) { if (this.w.s.stage === "lost" && is()) return; throw e }
+    }
     throw new Failed(`it does not happen within ${within} seconds: ${why}`)
   }
 }

@@ -4,6 +4,9 @@ namespace ichor.crowd
 /// What a thing closes now. It belongs to one `Ground`.
 pub struct Block { priv cells: Vec<u32> = [] }
 
+/// Closes nothing yet.
+pub fn Block.new() -> Block { Block {} }
+
 /// Meters over a floor between which things are in the way: what is lower is a step, and what is higher hangs above people.
 priv const LOWEST_BLOCK: f32 = 0.25
 priv const HIGHEST_BLOCK: f32 = 1.8

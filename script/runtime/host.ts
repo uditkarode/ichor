@@ -7,7 +7,7 @@ export type Q4 = [number, number, number, number]
 
 declare const ask: (what: string, text?: string, ...numbers: number[] | [number[]]) => number[] | string
 /** Tells the engine that a call that goes on for long is not stuck. */
-export declare const breathe: () => void
+export const breathe = (globalThis as unknown as { breathe: () => void }).breathe
 
 const numbers = (what: string, text = "", ...n: number[]): number[] => ask(what, text, ...n) as number[]
 

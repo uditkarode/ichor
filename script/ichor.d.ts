@@ -538,6 +538,8 @@ declare module "ichor" {
     /** Has to be true in every tick. */
     always?: (e: Event) => boolean
   }
+  /** What code for `ichor run` gets. It runs at the first moment of a place, and nothing that it changes stays. */
+  export interface Trial extends Event { readonly bot: Bot }
   export interface Bot {
     /** Walks there as a player would. The test fails when there is no way. */
     goTo(where: Spot | ThingName | Vec3, how?: { readonly run?: boolean; readonly sneak?: boolean; /** Meters. */ readonly near?: number }): void

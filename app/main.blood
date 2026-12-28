@@ -74,15 +74,15 @@ fn quote_arg(a: str) -> str {
 pub fn main() -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
     let args = std.os.args()
     if std.os.target() is .MacOs {
-        provide { ichor.metal.Mtl, ichor.metal.Metal, ichor.metal.Window, ichor.coreaudio.Av, ichor.coreaudio.CoreAudio } { report(args) }
+        provide { ichor.metal.Mtl, ichor.metal.Metal, ichor.metal.Window, ichor.coreaudio.Av, ichor.coreaudio.CoreAudio, ichor.script.Js } { report(args) }
     } else if std.os.target() is .Windows {
-        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Win, ichor.vulkan.Vulkan, ichor.vulkan.WinWindow, ichor.sound.Silent } { report(args) } }
+        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Win, ichor.vulkan.Vulkan, ichor.vulkan.WinWindow, ichor.sound.Silent, ichor.script.Js } { report(args) } }
     } else {
-        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Vulkan, ichor.vulkan.Window, ichor.sound.Silent } { report(args) } }
+        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Vulkan, ichor.vulkan.Window, ichor.sound.Silent, ichor.script.Js } { report(args) } }
     }
 }
 
-priv fn report(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
+priv fn report(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.script.Js, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
     try { start(args)? } catch {
         ichor.gpu.GpuError { what, .. } => wrong(what)
         ichor.motion.MotionError { what } => wrong(what)
@@ -101,8 +101,13 @@ priv fn wrong(what: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, ichor.sound.SoundError, std.sys.IoError, std.Malformed, Refused, mcp.Error, mcp.stdio.Error } {
+priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.script.Js, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, ichor.sound.SoundError, std.sys.IoError, std.Malformed, Refused, mcp.Error, mcp.stdio.Error } {
     let command = if args.len() > 0 { args[0].clone() } else { "" }
+    if GAME_COMMANDS.any(|c| c == command) {
+        let answer = about_game(command, args[1..])?
+        say(answer)?
+        return if is_refusal(answer) { 1 } else { 0 }
+    }
     let name = if command == "do" { if names_display(args) { args[1][5..].clone() } else { "main" } } else { option(args, "name") ?? "main" }
     // On Windows there is no way to send commands yet.
     let hears = !(std.os.target() is .Windows)
@@ -231,7 +236,7 @@ priv fn open_session(dev: ichor.gpu.Device, scene: str, list: str, loose: str, c
     let people = load_people(mut s, ["assets/people", std.path.join(std.path.parent(scene) ?? ".", "people")], count, chairs)?
     let props = add_props(mut s)
     people.enter(mut s)
-    let motion = ichor.motion.Motion.new(s, props, kinds_of(s), [ichor.motion.Chair { object: c.object, hips: c.at.add(math.Vec3.new(0.0, c.height, 0.0)), heading: c.heading } for c in chairs])?
+    let motion = ichor.motion.Motion.new(s, props, ichor.game.kinds_of(s), [ichor.motion.Chair { object: c.object, hips: c.at.add(math.Vec3.new(0.0, c.height, 0.0)), heading: c.heading } for c in chairs])?
     motion.host(people.all.len(), ichor.sound.Stuff.Cloth.index())?
     people.sit_down(mut motion)?
     let view_ = s.view

@@ -347,3 +347,8 @@ fn Motion.thing_words(m: Motion) -> Vec<u32> fails { bbox3d.WorldError } {
     }
     out
 }
+
+/// Whether a thing moves, or may move with the next step.
+pub fn Motion.is_awake(m: Motion, thing: u64) -> bool fails { MotionError } {
+    try { m.world.is_body_awake(m.body_with(thing)?)? } catch { e => fail told(e) }
+}

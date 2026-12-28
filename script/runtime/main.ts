@@ -3,11 +3,11 @@
  * side is pkg/game.
  */
 import { Bot, Failed } from "./bot.js"
-import type { Played } from "./bot.js"
 import { sorted } from "./defs.js"
 import type { Data, Files, PlaceDef } from "./defs.js"
 import type { Base, Filling, ModelMade } from "./handover.js"
 import { host } from "./host.js"
+import { help } from "./help.js"
 import { declared } from "./names.js"
 import { nearest, Refusal } from "./refusal.js"
 import { places, told } from "./trace.js"
@@ -24,6 +24,10 @@ let loaded: Loaded | null = null
 let laid: Laid | null = null
 let filling: Filling | null = null
 let world: World | null = null
+let loadProblems: Told[] = []
+let played: { name: string; path: number[]; inputs: number[] } | null = null
+const laidOut = new Set<string>()
+const tenth = (x: number): number => Math.round(x * 10) / 10
 
 const game = (): Loaded => { if (!loaded) throw new Refusal("no game is loaded"); return loaded }
 const running = (): World => { if (!world) throw new Refusal("no place is running"); return world }
@@ -55,10 +59,15 @@ function hidden(made: Record<string, unknown>): Refusal[] {
 function wrong(files: Files): Refusal[] {
   const out: Refusal[] = []
   if (files.places.size && !files.places.has(files.game.first)) out.push(new Refusal(`game.ts begins with the place "${files.game.first}", which is not there`, { at: "game.ts", valid: [...files.places.keys()] }))
-  for (const [name, k] of files.kinds) if (typeof k.model === "string" && !files.models.has(k.model) && !game().library.models[k.model]) out.push(new Refusal(`there is no model "${k.model}"`, { at: `kinds/${name}.ts`, valid: nearest(k.model, [...files.models.keys(), ...Object.keys(game().library.models)]), example: `model: { box: [0.5, 1, 0.5] }` }))
   for (const name of files.kinds.keys()) if (files.characters.has(name)) out.push(new Refusal(`two files have the name ${name}`, { at: `kinds/${name}` }))
   return out
 }
+
+/** What `try` found so far. */
+interface Found { test?: string; step?: string; second?: number; ending?: string }
+const found: { failed: (Told & Found)[]; passed: string[]; proven: Set<string>; log: Record<string, string[]>; began: number } = { failed: [], passed: [], proven: new Set(), log: {}, began: 0 }
+/** Mistakes in one answer. The rest is counted. */
+const MOST_FAILED = 12
 
 const calls: Record<string, (text: string) => unknown> = {
   /** Reads what the files export. Returns the names as types, and what is wrong. */
@@ -68,10 +77,11 @@ const calls: Record<string, (text: string) => unknown> = {
     const { files, problems } = sorted(made)
     loaded = { files, library }
     problems.push(...hidden(made), ...wrong(files))
+    loadProblems = problems.map(told)
     const known = knownPlaces(files)
     return {
       names: declared(files, { ...known, models: Object.keys(library.models), figures: library.figures }),
-      problems: problems.map(told),
+      problems: loadProblems,
       title: files.game.title, first: files.game.first, places: [...files.places.keys()],
       tests: [...files.tests].map(([name, t]) => ({ name, place: t.place })),
     }
@@ -101,6 +111,8 @@ const calls: Record<string, (text: string) => unknown> = {
     // A pose can show any of the game's own models later.
     for (const m of files.models.keys()) models.add(m)
     filling = { models: [...models].map(m => modelMade(files, m)), things, people }
+    laidOut.add(name)
+    found.failed.push(...problems.map(told))
     return { filling, problems: problems.map(told) }
   },
 
@@ -121,6 +133,32 @@ const calls: Record<string, (text: string) => unknown> = {
     return w.s.next || problems.length ? { next: w.s.next, problems } : undefined
   },
 
+  /** What there is to know about a word. */
+  engine_help(text: string) { const { word, types } = JSON.parse(text) as { word: string; types: string }; return help(word, types) },
+
+  /** The game on one screen. */
+  engine_brief(text: string) {
+    const { about, last, done } = JSON.parse(text) as { about: string; last: string; done: string[] }
+    const { files } = game()
+    const state = (d: object | undefined): string => Object.entries(d ?? {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(" ")
+    const rules = (d: { on?: object; events?: object }): string => [...Object.keys(d.on ?? {}), ...Object.keys(d.events ?? {})].join(" ")
+    const line = (...parts: string[]): string => parts.filter(Boolean).join(" | ")
+    const result = last ? (JSON.parse(last) as Record<string, unknown>) : null
+    return {
+      ok: true, title: files.game.title, about,
+      ...(files.game.state ? { state: state(files.game.state) } : {}),
+      places: Object.fromEntries([...files.places].map(([n, p]) => [n, line(`base ${p.base ?? "none"}`, `areas ${Object.keys(p.areas ?? {}).join(" ") || "none of its own"}`, `things ${Object.entries(p.things).map(([k, v]) => (k === v.put ? k : `${k}:${v.put}`)).join(" ")}`, p.goal ? "has a goal" : "no goal")])),
+      kinds: Object.fromEntries([...files.kinds].map(([n, k]) => [n, line(typeof k.model === "string" ? `model ${k.model}` : "a plain box", state(k.state), rules(k))])),
+      characters: Object.fromEntries([...files.characters].map(([n, k]) => [n, line(`figure ${k.figure}`, state(k.state), rules(k))])),
+      screens: [...files.screens.keys()], models: [...files.models.keys()], tests: [...files.tests.keys()],
+      last_try: result ?? "never", done,
+      ...(loadProblems.length ? { problems: loadProblems } : {}),
+    }
+  },
+
+  /** What the bot did in the last test, five numbers for each tick, to play it again with a picture. */
+  engine_played() { return played },
+
   engine_save() {
     const w = running()
     return w.s
@@ -139,14 +177,29 @@ const calls: Record<string, (text: string) => unknown> = {
       tell()
       def.play({ bot, world: w.face, player: w.playerFace, expect(fact: boolean, why: string) { if (!fact) throw new Failed(`expected: ${why}`) } })
     } catch (e) { error = e }
-    const p = w.s.player
-    const out: Omit<Played, "error" | "inputs" | "path"> & Record<string, unknown> = {
-      name, ok: error === null, seconds: Math.round(w.s.time * 10) / 10, step: bot.step, log: w.logs.slice(-20), won: w.s.stage === "won", stage: w.s.stage,
-      state: { player: { at: p.at.map(x => Math.round(x * 100) / 100), area: w.map.areaOf(p.at), items: p.items }, time: Math.round(w.s.time * 10) / 10 },
-      path: bot.path.map(x => Math.round(x * 10) / 10), inputs: bot.inputs.map(x => Math.round(x * 1e5) / 1e5),
-      ...(error === null ? {} : { failed: { step: bot.step, second: Math.round(w.s.time * 10) / 10, ...told(error), ...(w.s.ending ? { ending: w.s.ending } : {}) } }),
+    played = { name, path: bot.path, inputs: bot.inputs }
+    if (w.logs.length) found.log[name] = w.logs.slice(-20)
+    if (w.s.stage === "won") found.proven.add(w.s.place)
+    if (error === null) found.passed.push(name)
+    else found.failed.push({ test: name, step: bot.step, second: tenth(w.s.time), ...told(error), ...(w.s.stage !== "play" ? { ending: `${w.s.stage}: ${w.s.ending}` } : {}) })
+    return undefined
+  },
+
+  /** Mistakes of the compiler and of `engine_load`, for `engine_answer`. Returns something when there are any. */
+  engine_found(text: string) {
+    found.failed.push(...loadProblems, ...explain(text))
+    return found.failed.length ? found.failed.length : undefined
+  },
+
+  /** All that `try` found. */
+  engine_answer() {
+    const { files } = game()
+    const places = [...files.places].filter(([n]) => laidOut.has(n)).map(([n, p]) => ({ place: n, goal: !p.goal ? "none" : found.proven.has(n) ? "reached by a test" : "unproven: no test gets there" }))
+    return {
+      ok: !found.failed.length, passed: found.passed.length, ...(found.failed.length ? { failed: found.failed.slice(0, MOST_FAILED) } : {}),
+      ...(found.failed.length > MOST_FAILED ? { more_failed: found.failed.length - MOST_FAILED } : {}),
+      ...(places.length ? { places } : {}), ...(Object.keys(found.log).length ? { log: found.log } : {}),
     }
-    return out
   },
 
   /** Runs a piece of code against a fresh place, and returns what it returns. */
@@ -281,6 +334,8 @@ function explain(text: string): Told[] {
     const file = m[1]!.replace(/^.*?((?:kinds|places|ui|assets|tests)\/[^/]+|game\.ts|[^/]+)$/, "$1")
     const why = m[5]!.replace(/State<NoInfer<(.*?)>>/g, "$1").replace(/import\("ichor"\)\./g, "")
     const t: Told = { why, at: `${file}:${m[2]}` }
+    // What follows from a mistake that is already told.
+    if (/on type 'never'/.test(why) && out[out.length - 1]?.at === t.at) continue
     const word = /^(?:Type|Argument of type) '"([^"]*)"' is not assignable to (?:type|parameter of type) '(.*?)'/.exec(why)
     if (word) {
       const names = Object.keys(lists).filter(n => new RegExp(`\\b${n}\\b`).test(word[2]!))

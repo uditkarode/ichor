@@ -9,8 +9,10 @@ priv const STRICT: [str; 37] = [
     "--target", "es2023", "--lib", "es2023", "--module", "esnext", "--moduleResolution", "bundler", "--jsx", "react-jsx", "--jsxImportSource", "ichor", "--types", "", "--pretty", "false",
     "--sourceMap",
 ]
-/// Folders of a game that hold no scripts.
-priv const LEFT_OUT: [str; 3] = ["out", "node_modules", "kernels"]
+/// Folders that hold no scripts of a game or of the engine.
+priv const LEFT_OUT: [str; 4] = ["out", "node_modules", "kernels", "new"]
+/// The file that code for `ichor run` is written to.
+const CODE: str = "out/run.ts"
 priv const LONGEST_NS: u64 = 60_000_000_000
 
 /// Why a game can't be loaded: the compiler or a file is missing.
@@ -21,6 +23,11 @@ pub struct Folders { pub engine: str, pub game: str }
 
 pub fn Folders.out(f: Folders, name: str) -> str { std.path.join(f.game, "out/$name") }
 
+priv fn is_left_out(folder: str) -> bool {
+    for x in LEFT_OUT { if x == folder { return true } }
+    false
+}
+
 /// The TypeScript files below a folder, by their path in it, in the order of their names.
 fn sources(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let out: Vec<str> = []
@@ -30,7 +37,7 @@ fn sources(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError
         for e in std.sys.Fs.list(std.path.join(folder, at))? {
             let path = if at == "" { e.name.clone() } else { "$at/${e.name}" }
             if e.name.starts_with(".") { continue }
-            if e.kind is .Dir { if at != "" || !LEFT_OUT.contains(e.name) { open.push(path) } }
+            if e.kind is .Dir { if at != "" || !is_left_out(e.name) { open.push(path) } }
             else if (path.ends_with(".ts") || path.ends_with(".tsx")) && !path.ends_with(".d.ts") { out.push(path) }
         }
     }
@@ -54,23 +61,25 @@ priv fn run(f: Folders, more: [str]) -> str needs { std.sys.Fs, std.sys.Process 
     for x in more { c.args.push(x.clone()) }
     c.timeout_ns = LONGEST_NS
     // It ends with another number than 0 when it found something.
-    try { std.sys.Process.run(c)?.stdout } catch { std.sys.Nonzero { stdout, stderr, .. } => stdout + stderr, _ => ? }
+    try { std.sys.Process.run(c)?.stdout } catch { std.sys.Nonzero { output } => "${output.stdout}${output.stderr}", _ => ? }
 }
 
-/// Writes the JavaScript of all scripts of a game to its folder `out/js`. Returns their names, and the mistakes in how they
-/// are written. Types are not looked at yet.
-pub fn emit(f: Folders) -> (Vec<str>, str) needs { std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError } {
+/// Writes the JavaScript of all scripts of a game to its folder `out/js`, and with `code` that of the file `CODE` too. Returns
+/// their names, and the mistakes in how they are written. Types are not looked at yet.
+pub fn emit(f: Folders, code: bool) -> (Vec<str>, str) needs { std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError } {
     let files = sources(f.game)?
     if !files.contains("game.ts") { fail Broken { why: "there is no game in ${f.game}: it has no game.ts. Begin one with: ichor new ${f.game}" } }
     let args: Vec<str> = ["--noCheck", "--rootDir", f.game.clone(), "--outDir", f.out("js"), std.path.join(f.engine, "script/ichor.d.ts")]
+    if code { files.push(CODE.clone()) }
     for x in files { args.push(std.path.join(f.game, x)) }
     ([script_name(x) for x in files], run(f, args)?)
 }
 
 /// Checks the types of a game, with the names in `out/names.d.ts`.
-pub fn check(f: Folders) -> str needs { std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError } {
+pub fn check(f: Folders, code: bool) -> str needs { std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError } {
     let args: Vec<str> = ["--noEmit", std.path.join(f.engine, "script/ichor.d.ts"), f.out("names.d.ts")]
     for x in sources(f.game)? { args.push(std.path.join(f.game, x)) }
+    if code { args.push(std.path.join(f.game, CODE)) }
     run(f, args)?
 }
 

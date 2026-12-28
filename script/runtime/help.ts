@@ -1,0 +1,75 @@
+/** Finds what ichor.d.ts says about a word. */
+interface Entry { name: string; about: string; example: string | null; code: string; members: { name: string; about: string; code: string }[] }
+
+const clean = (comment: string): string => comment.replace(/^\s*\/\*\*|\*\/\s*$/g, "").split("\n").map(l => l.replace(/^\s*\* ?/, "")).join("\n").trim()
+const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim()
+
+/** All that the file declares, with the comment above each. */
+function entries(text: string): Entry[] {
+  const lines = text.split("\n")
+  const out: Entry[] = []
+  let comment = ""
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i]!
+    if (/^\s*\/\*\*/.test(l)) {
+      let end = i
+      while (!lines[end]!.includes("*/")) end++
+      comment = lines.slice(i, end + 1).join("\n")
+      i = end
+      continue
+    }
+    const m = /^  (?:export )?(?:function|interface|type|const) (\w+)/.exec(l)
+    if (!m) { if (l.trim()) comment = ""; continue }
+    let end = i
+    const deep = (s: string): number => (s.match(/[{(]/g)?.length ?? 0) - (s.match(/[})]/g)?.length ?? 0)
+    for (let open = deep(l); open > 0 && end + 1 < lines.length;) open += deep(lines[++end]!)
+    const body = lines.slice(i, end + 1)
+    const [about, example] = clean(comment).split("@example")
+    const members: Entry["members"] = []
+    let above = ""
+    for (let k = 1; k < body.length - 1; k++) {
+      const b = body[k]!
+      if (/^\s*\/\*\*/.test(b)) { let e = k; while (!body[e]!.includes("*/")) e++; above = clean(body.slice(k, e + 1).join("\n")); k = e; continue }
+      const f = /^ {4}(?:readonly )?(\w+)\??\s*[(:<]/.exec(b)
+      if (f) members.push({ name: f[1]!, about: oneLine(above), code: b.trim() })
+      above = ""
+    }
+    out.push({ name: m[1]!, about: oneLine(about ?? ""), example: example?.trim() ?? null, code: body.map(b => b.replace(/^ {2}/, "")).join("\n"), members })
+    comment = ""
+    i = end
+  }
+  return out
+}
+
+/** Lines of code in one answer. */
+const LONGEST = 70
+
+export function help(word: string, text: string): object {
+  const all = entries(text)
+  const w = word.toLowerCase()
+  if (!w) {
+    return {
+      ok: true,
+      files: {
+        "game.ts": "game({ title, first, state })", "kinds/NAME.ts": "kind({ ... }) for a thing, character({ ... }) for someone", "places/NAME.ts": "place({ areas, things, start, goal })",
+        "ui/NAME.tsx": "screen({ show, view })", "assets/NAME.ts": "model({ size, parts })", "tests/NAME.ts": "test({ place, play })", "brief.md": "what the game is, in the words of whoever asked for it",
+      },
+      more: "ichor help WORD tells about one of: " + all.filter(e => e.example).map(e => e.name).join(", ") + ", or any word that a rule can use",
+    }
+  }
+  const told = (e: Entry): object => {
+    const code = e.code.split("\n")
+    return { name: e.name, ...(e.about ? { about: e.about } : {}), ...(e.example ? { example: e.example } : {}), code: code.length > LONGEST ? [...code.slice(0, LONGEST), "..."].join("\n") : e.code }
+  }
+  const exact = all.filter(e => e.name.toLowerCase() === w)
+  // A function such as kind says little without what it takes.
+  const near = exact.flatMap(e => all.filter(x => x.name === `${e.name[0]!.toUpperCase()}${e.name.slice(1)}Def` || (e.name === "put" && x.name === "Where")))
+  const members = all.flatMap(e => e.members.filter(m => m.name.toLowerCase() === w).map(m => ({ name: `${e.name}.${m.name}`, ...(m.about ? { about: m.about } : {}), code: m.code })))
+  if (exact.length || members.length) return { ok: true, found: [...exact, ...near].map(told).concat(members).slice(0, 8) }
+  const about = [
+    ...all.filter(e => e.name.toLowerCase().includes(w) || e.about.toLowerCase().includes(w)).map(e => ({ name: e.name, ...(e.about ? { about: e.about } : {}) })),
+    ...all.flatMap(e => e.members.filter(m => m.name.toLowerCase().includes(w) || m.about.toLowerCase().includes(w)).map(m => ({ name: `${e.name}.${m.name}`, code: m.code, ...(m.about ? { about: m.about } : {}) }))),
+  ]
+  if (about.length) return { ok: true, found: about.slice(0, 12), ...(about.length > 12 ? { more: about.length - 12 } : {}) }
+  return { ok: false, error: `nothing here is about "${word}"`, valid: all.filter(e => e.example).map(e => e.name), example: "ichor help kind" }
+}

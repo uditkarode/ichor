@@ -1,0 +1,113 @@
+/// Checks a game without a picture: how it is written, its types, its places, and its tests.
+namespace ichor.game
+
+@derive(std.Json) priv struct About { names: str, first: str, places: Vec<str>, tests: Vec<TestName> }
+@derive(std.Json) priv struct TestName { name: str, place: str }
+/// A model as the scripts describe it.
+@derive(std.Json) priv struct ModelSize { name: str, size: Vec<f64> }
+@derive(std.Json) priv struct Models { models: Vec<ModelSize> }
+
+/// A place without a picture, ready to run.
+pub struct Set { pub stage: Stage, pub motion: ichor.motion.Motion }
+
+/// A text of the scripts that is not as this side expects it.
+priv fn odd(what: str) -> Wrong { Wrong { json: "{\"ok\":false,\"failed\":[{\"why\":\"the engine's scripts gave $what in a form that the engine can't read\"}]}" } }
+
+priv fn decode<T: std.Json>(text: str, what: str) -> T fails { Wrong } { try { std.json.decode<T>(text)? } catch { std.json.Bad { .. } => fail odd(what) } }
+
+/// Loads a place without a picture, up to where its first moment can begin.
+pub fn Game.set(mut g: Game, place: str, library: str) -> Set needs { ichor.script.Js, std.sys.Fs } fails { Wrong, Broken, ichor.motion.MotionError } {
+    let base: Base = decode(g.tell("engine_base", place, library)?, "a scene")?
+    let s = try { scene_of(base, g.folders.engine)? } catch {
+        std.sys.IoError { path, kind } => fail Broken { why: "$path: $kind" }
+        ichor.scene.BadFile { path, why } => fail Broken { why: "$path: $why" }
+    }
+    let m = ichor.motion.Motion.new(s, [], kinds_of(s), [])?
+    let st = Stage.new(s, vec(base.start, 0), library, g.folders.out("js"))
+    let text = g.call(mut st, mut m, "engine_fill", place)?
+    let v = try { std.json.Value.parse_bytes(std.bytes.of_str(text))? } catch { std.json.Bad { .. } => fail odd("things") }
+    let .Some(part_) = v.get_view("filling") else { fail odd("things") }
+    let part = part_.encode()
+    let sizes: Models = decode(part, "models")?
+    for x in sizes.models { st.shapes.push(Shape { name: x.name.clone(), size: vec(x.size, 0), middle: math.Vec3.new(0.0, x.size[1].to_f32() * 0.5, 0.0) }) }
+    let f: Filling = decode(part, "things")?
+    m.host(f.people.len(), ichor.sound.Stuff.Cloth.index())?
+    st.fill(mut m, f, [], [])?
+    Set { stage: st, motion: m }
+}
+
+/// What to check: all, or one place, or the tests that have a word in their name.
+pub struct Aim { pub place: Option<str> = .None, pub tests: Option<str> = .None, pub seed: u64 = 1 }
+
+/// Writes the names of a game and checks its types with them. Returns the mistakes.
+pub fn Game.check_types(mut g: Game) -> str needs { std.sys.Fs, std.sys.Process } fails { Wrong, Broken, std.sys.IoError } {
+    let about: About = decode(g.about, "what the game has")?
+    std.sys.Fs.write(g.folders.out("names.d.ts"), std.bytes.of_str(about.names))?
+    check(g.folders, g.code)?
+}
+
+/// Checks a game and returns the answer as JSON.
+pub fn attempt(folders: Folders, library: str, aim: Aim) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+    let g = try { Game.open(folders, library, .None)? } catch { Wrong { json } => return json, _ => ? }
+    defer g.close()
+    try { g.go_through(library, aim)? } catch { Wrong { json } => json, _ => ? }
+}
+
+priv fn Game.go_through(mut g: Game, library: str, aim: Aim) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Wrong, Broken, std.sys.IoError, ichor.motion.MotionError } {
+    let mistakes = g.check_types()?
+    let found = g.tell("engine_found", mistakes, library)?
+    if found == "" {
+        let about: About = decode(g.about, "what the game has")?
+        for p in about.places {
+            if aim.place is .Some(only) { if only != p { continue } }
+            let tests: Vec<str> = [t.name.clone() for t in about.tests if t.place == p && (aim.tests is .None || t.name.contains(aim.tests ?? ""))]
+            if aim.tests is .Some(_) && tests.len() == 0 { continue }
+            let set = g.set(p, library)?
+            for t in tests {
+                let j = std.json.Writer.new()
+                j.begin_object()
+                j.field_str("name", t)
+                j.field_u64("seed", aim.seed)
+                j.end_object()
+                let _ = g.call(mut set.stage, mut set.motion, "engine_test", j.finish())?
+            }
+        }
+    }
+    g.tell("engine_answer", "", library)?
+}
+
+/// Runs a piece of code against the first moment of a place, and returns what it returned as JSON. Nothing that it changes
+/// stays.
+pub fn trial(folders: Folders, library: str, aim: Aim, code: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+    let g = try { Game.open(folders, library, .Some(code.clone()))? } catch { Wrong { json } => return json, _ => ? }
+    defer g.close()
+    try {
+        let mistakes = g.check_types()?
+        if g.tell("engine_found", mistakes, library)? != "" { return g.tell("engine_answer", "", library)? }
+        let about: About = decode(g.about, "what the game has")?
+        let place = aim.place ?? about.first
+        if !about.places.contains(place) { fail Wrong { json: "{\"ok\":false,\"failed\":[{\"why\":\"there is no place ${place}\",\"valid\":${std.json.encode(about.places)}}]}" } }
+        let set = g.set(place, library)?
+        g.call(mut set.stage, mut set.motion, "engine_run", "{\"seed\":${aim.seed}}")?
+    } catch { Wrong { json } => json, _ => ? }
+}
+
+/// The game on one screen, as JSON.
+pub fn brief(folders: Folders, library: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError } {
+    let g = try { Game.open(folders, library, .None)? } catch { Wrong { json } => return json, _ => ? }
+    defer g.close()
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_str("about", read(std.path.join(folders.game, "brief.md"))?)
+    j.field_str("last", read(folders.out("try.json"))?)
+    j.key("done")
+    j.begin_array()
+    let lines = read(std.path.join(folders.game, "journal.md"))?.split("\n")
+    for i in (if lines.len() > SHOWN_DONE { lines.len() - SHOWN_DONE } else { 0 })..lines.len() { if lines[i].trim() != "" { j.str(lines[i]) } }
+    j.end_array()
+    j.end_object()
+    try { g.tell("engine_brief", j.finish(), library)? } catch { Wrong { json } => json }
+}
+
+/// Lines of the journal that `brief` tells.
+priv const SHOWN_DONE: u64 = 6
