@@ -1,7 +1,7 @@
 /// A JavaScript engine whose code can ask the program around it something and wait for the answer.
 ///
-/// In a script, `ask(what, text, ...numbers)` is such a question, where one array can stand for the numbers. It ends the call for now, with `Event.Asks`, and
-/// `Script.answer` goes on with it.
+/// In a script, `ask(what, text, ...numbers)` is such a question, where one array can stand for the numbers, and one or more
+/// `ArrayBuffer`s for bytes. It ends the call for now, with `Event.Asks`, and `Script.answer` goes on with it.
 namespace ichor.script
 
 pub shareable extern service Js {
@@ -13,6 +13,18 @@ pub shareable extern service Js {
     fn length(s: u64, which: i32) -> u64 = "ichor_script_length";
     fn text(s: u64, which: i32, @ptr mut to: [u8]) = "ichor_script_text";
     fn numbers(s: u64, @ptr mut to: [f64]) = "ichor_script_numbers";
+    fn bytes_length(s: u64) -> u64 = "ichor_script_bytes_length";
+    fn bytes(s: u64, @ptr mut to: [u8]) = "ichor_script_bytes";
+    fn answer_bytes(s: u64, bytes: [u8]) -> i32 = "ichor_script_answer_bytes";
+
+    fn kernels_new(wasm: [u8]) -> u64 = "ichor_script_kernels_new";
+    fn kernels_drop(k: u64) = "ichor_script_kernels_drop";
+    fn kernels_call(k: u64, name: [u8], input: [u8], budget: f64) -> i32 = "ichor_script_kernels_call";
+    fn kernels_length(k: u64, which: i32) -> u64 = "ichor_script_kernels_length";
+    fn kernels_bytes(k: u64, which: i32, @ptr mut to: [u8]) = "ichor_script_kernels_bytes";
+    fn kernels_trace(k: u64, @ptr mut to: [u32]) = "ichor_script_kernels_trace";
+    fn kernels_line(k: u64) -> u32 = "ichor_script_kernels_line";
+    fn kernels_spent(k: u64) -> f64 = "ichor_script_kernels_spent";
 }
 
 pub enum Event {
@@ -46,6 +58,16 @@ pub fn Script.call(mut s: Script, function: str, argument: str, patience: i64) -
 
 /// Answers a question with numbers.
 pub fn Script.answer(mut s: Script, numbers: [f64]) -> Event needs { Js } { s.told(Js.answer(s.at, numbers, [], 0)) }
+
+/// The bytes of the question that waits: those of all `ArrayBuffer`s that it came with, one after the other.
+pub fn Script.asked_bytes(s: Script) -> Vec<u8> needs { Js } {
+    let out: Vec<u8> = std.Vec.filled(Js.bytes_length(s.at), 0u8)
+    if out.len() > 0 { Js.bytes(s.at, mut out) }
+    out
+}
+
+/// Answers a question with an `ArrayBuffer`.
+pub fn Script.answer_bytes(mut s: Script, bytes: [u8]) -> Event needs { Js } { s.told(Js.answer_bytes(s.at, bytes)) }
 
 /// Answers a question with a text.
 pub fn Script.answer_text(mut s: Script, text: str) -> Event needs { Js } { s.told(Js.answer(s.at, [], std.bytes.of_str(text), 1)) }
@@ -108,3 +130,21 @@ test "a script that waits for an answer can be dropped" { provide { Js } {
     let _ = s.run("a.js", "ask('never')")
     s.drop()
 } }
+
+test "a question can carry bytes, and so can its answer" { provide { Js } {
+    let s = Script.new()
+    defer s.drop()
+    let _ = s.run("a.js", "globalThis.go = () => { const a = new Uint8Array([1, 2, 3]).buffer; const b = ask('put', 'x', a, a.slice(1)); return `$${b.byteLength} $${new Uint8Array(b)[1]}` }")
+    assert in_words(s.call("go", "", PATIENT)) == "asks put x []"
+    assert s.asked_bytes() == [1, 2, 3, 2, 3]
+    assert in_words(s.answer_bytes([7, 8])) == "done 2 8"
+} }
+
+priv fn counted() -> str needs { Js } {
+    let s = Script.new()
+    defer s.drop()
+    let _ = s.run("a.js", "globalThis.go = n => { let a = 0; for (let i = 0; i < Number(n); i++) a += i; return `$${steps()}` }")
+    in_words(s.call("go", "1000000", PATIENT))
+}
+
+test "the work of scripts is counted the same each time" { provide { Js } { assert counted() == counted() && counted() == "done 3010000" } }

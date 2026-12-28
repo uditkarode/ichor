@@ -13,6 +13,21 @@
 |---|---|---|
 | `pkg/script/quickjs` | [QuickJS-ng](https://github.com/quickjs-ng/quickjs) 0.19.0 by Fabrice Bellard, Charlie Gordon, Ben Noordhuis, Saúl Ibarra Corretgé and others | MIT |
 | `pkg/script/minicoro` | [minicoro](https://github.com/edubart/minicoro) by Eduardo Bart | Public domain or MIT-0 |
+| `pkg/script/wasm3` | [wasm3](https://github.com/wasm3/wasm3) 0.9.1-beta.1 by Steven Massey, Volodymyr Shymanskyy and others | MIT |
+
+`pkg/script/wasm3` is the folder `source` of the archive of the tag `v0.9.1-beta.1` (sha256 `378f0c815f9cbacb372661804366ae4c90e819e2c2b23f6aa609d3d05ae5d8af`) with these changes:
+
+- `m3_exec_defs.h`, `m3_exec.h`: numbers of 32 and of 64 bits have a register each.
+- `m3_math_utils.h`: `+`, `-`, `*` and `/` leave the one form of "not a number" to the processor on arm64, which `kernels.c` asks for it.
+- `m3_core.c`: new memory comes from `calloc`, so that pages without use cost no time.
+- `m3_compile.c`, `m3_env.h`, `m3_exec.h`: each instruction costs one step, and copying or filling memory costs one step for each 8 bytes.
+
+`pkg/script/wasm3` holds the folder `source` of the archive of the tag `v0.9.1-beta.1` (sha256 `378f0c815f9cbacb372661804366ae4c90e819e2c2b23f6aa609d3d05ae5d8af`) with these changes:
+
+- `m3_exec_defs.h`, `m3_exec.h`: numbers of 32 bits and of 64 bits have a register each.
+- `m3_math_utils.h`: on arm64 the processor makes the one form of "not a number" for `+`, `-`, `*` and `/`, as `kernels.c` sets it up.
+- `m3_core.c`: new memory comes from `calloc`, so pages that a kernel leaves alone cost no time.
+- `m3_compile.c`, `m3_env.h`, `m3_exec.h`: each instruction costs one step, and copying or filling memory costs one step for each 8 bytes.
 
 `tools/fetch_tsrs.sh` downloads [tsrs](https://github.com/oxc-project/tsrs), a TypeScript compiler under Apache 2.0.
 
