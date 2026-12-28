@@ -134,9 +134,31 @@ fn Search.way(s: Search, g: Ground) -> Vec<math.Vec3> {
     out
 }
 
+/// The cells that each end of a way gets to look at in turn.
+priv const TURN: u64 = 500
+
 /// The corners of the way from one place to the open ground nearest to another, or none when there is no way.
 pub fn Ground.way(g: Ground, from: math.Vec3, to: math.Vec3) -> Vec<math.Vec3> {
+    let a = g.open_near(from)
+    let b = g.open_near(to)
     let s = Search.new()
-    s.begin(g.open_near(from), g.open_near(to))
-    if s.run(g, SIDE * SIDE * 8) is .Found { s.way(g) } else { [] }
+    s.begin(a, b)
+    // A search from the other end runs out of ground soon when the goal is in a closed room, however large the rest is.
+    let back = Search.new()
+    back.begin(b, a)
+    let open = false
+    while true {
+        match s.run(g, TURN) {
+            .Found => { return s.way(g) }
+            .Nowhere => { return [] }
+            .Looking => {}
+        }
+        if open { continue }
+        match back.run(g, TURN) {
+            .Found => { open = true }
+            .Nowhere => { return [] }
+            .Looking => {}
+        }
+    }
+    []
 }
