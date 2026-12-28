@@ -58,7 +58,7 @@ float gloss_towards(Gloss g, float3 dir) {
 }
 
 // Lamps that look much larger to a mirror than the spot that it blurs a point to are left to the mirror's own ray.
-bool aims_at(Lamp l, Gloss g, float3 to) { return sq(l.radius) < sq(8.0f * g.alpha) * dot(to, to); }
+bool aims_at(LampSpot l, Gloss g, float3 to) { return sq(l.radius) < sq(8.0f * g.alpha) * dot(to, to); }
 
 // A light of the lamp, by its share of the lamp's light.
 uint part_of_lamp(FRAME, Lamp l, float u) {
@@ -99,19 +99,17 @@ LampLight aim_at_lamp(FRAME, Gloss g, uint met, float3 dir, float t, INOUT(uint)
     r.dir = g.n;
     r.reach = 0.0f;
     r.by_chance = 1.0f;
-    // By how much plain lamps, lanterns and signs are brighter than their material says.
-    float plain = luminance(lamp_power(F, 0u)), lantern = luminance(lamp_power(F, MATERIAL_LANTERN)), sign_ = luminance(lamp_power(F, MATERIAL_SIGN));
     float u = random(rng), all_ = 0.0f, best = 0.0f, of_met = 0.0f;
     uint lamp = 0u, met_lamp = met != NO_LIGHT && F.lights[met].share > 0.0f ? F.lights[met].lamp : NO_LIGHT;
     for (uint i = 0u; i < F.lamp_count; i++) {
-        Lamp l = F.lamps[i];
-        float3 to = float3(F.lights[l.light].p) + float3(l.middle) - g.p;
+        LampSpot l = F.lamp_spots[i];
+        float3 to = float3(l.at) - g.p;
         if (!aims_at(l, g, to) || dot(to, g.n) <= -l.radius) continue;
         // As if the mirror were rougher by the size of the lamp, some of which may be mirrored where its middle is not.
         float d2 = dot(to, to);
         Gloss wide = g;
         wide.alpha = sqrt(sq(g.alpha) + 0.25f * sq(l.radius) / d2);
-        float w = l.power * ((l.flags & MATERIAL_LANTERN) != 0u ? lantern : (l.flags & MATERIAL_SIGN) != 0u ? sign_ : plain) * gloss_towards(wide, to / sqrt(d2)) / d2;
+        float w = l.strength * gloss_towards(wide, to / sqrt(d2)) / d2;
         if (!(w > 0.0f)) continue;
         all_ += w;
         if (i == met_lamp) of_met = w;

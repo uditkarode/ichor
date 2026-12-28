@@ -90,10 +90,10 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 76] = [
+priv const KERNELS: [str; 77] = [
     "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
-    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "weigh_lamps", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
+    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
     "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "find_sun", "shade", "lay_shine", "steady_picture",
     "find_fog", "smooth_fog", "cover_fog", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings",
@@ -534,6 +534,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Light", "lights", w.lights)
     b.buffer("Alias", "aliases", w.aliases)
     b.buffer("Lamp", "lamps", w.lamps)
+    b.buffer("LampSpot", "lamp_spots", w.lamp_spots)
     b.buffer("LampPart", "lamp_parts", w.lamp_parts)
     b.buffer("Facet", "facets", w.facets)
     b.buffer("uint", "first_facet", w.first_facet)
@@ -1261,7 +1262,8 @@ priv fn Renderer.steps_sky(mut r: Renderer, w: Work, fresh: bool) needs { ichor.
         }
         r.step(w, "cast_cloud_shadows", CLOUD_SHADOW_SIDE, CLOUD_SHADOW_SIDE)
     }
-    r.step(w, "prepare", 1, 1)
+    let groups: Vec<Vec<Task>> = [[task("prepare", 1, 1), task("place_lamps", std.num.max(r.world.lamp_count, r.world.lamps_near), 1)]]
+    r.run(w, "prepare", groups)
     r.draw_clouds(w, fresh)
 }
 

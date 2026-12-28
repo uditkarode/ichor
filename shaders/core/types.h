@@ -85,6 +85,9 @@ struct Lamp {
     uint closed;
 };
 
+// What a look at many lamps needs of each one: its middle where it is now, and its power times what `lamp_power` says.
+struct LampSpot { packed_float3 at; float radius; float strength; };
+
 // `upto` is the share of the lamp's light up to and with this one.
 struct LampPart { uint light; float upto; };
 

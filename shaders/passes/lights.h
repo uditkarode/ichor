@@ -29,6 +29,16 @@ KERNEL_LINE(build_lights) {
     F.lights[at] = l;
 }
 
+// Writes down where each lamp is now and how strong it is.
+KERNEL_LINE(place_lamps) {
+    Lamp l = F.lamps[px.x];
+    LampSpot s;
+    s.at = float3(F.lights[l.light].p) + float3(l.middle);
+    s.radius = l.radius;
+    s.strength = l.power * luminance(lamp_power(F, l.flags));
+    F.lamp_spots[px.x] = s;
+}
+
 // Finds the lamps that matter to a cell, `push.a` cells further on in the grid. What rays found out stays with a cell for as
 // long as it is around the camera, unless `push.b` says to begin anew.
 KERNEL_LINE(weigh_lamps) {
@@ -42,24 +52,25 @@ KERNEL_LINE(weigh_lamps) {
     uint lamps[LAMPS_KEPT];
     float weights[LAMPS_KEPT];
     uint kept = 0u, least = 0u;
-    float others = 0.0f;
+    // `low` is the weight of `least`.
+    float others = 0.0f, low = 1e30f;
     for (uint i = 0u; i < F.lamps_near; i++) {
-        Lamp l = F.lamps[i];
-        float3 d = float3(F.lights[l.light].p) + float3(l.middle) - p;
-        float w = l.power * luminance(lamp_power(F, l.flags)) / (dot(d, d) + sq(0.5f * size + l.radius));
+        LampSpot l = F.lamp_spots[i];
+        float3 d = float3(l.at) - p;
+        float w = l.strength / (dot(d, d) + sq(0.5f * size + l.radius));
         if (!(w > 0.0f)) continue;
         if (kept < LAMPS_KEPT) {
             lamps[kept] = i;
             weights[kept] = w;
-            if (w < weights[least]) least = kept;
+            if (w < low) { least = kept; low = w; }
             kept++;
             continue;
         }
-        if (w <= weights[least]) { others += w; continue; }
-        others += weights[least];
+        if (w <= low) { others += w; continue; }
+        others += low;
         lamps[least] = i;
-        weights[least] = w;
-        for (uint k = 0u; k < LAMPS_KEPT; k++) if (weights[k] < weights[least]) least = k;
+        weights[least] = low = w;
+        for (uint k = 0u; k < LAMPS_KEPT; k++) if (weights[k] < low) { least = k; low = weights[k]; }
     }
 
     // A dozen new tries count as much as all that was known of a lamp before.
