@@ -172,8 +172,9 @@ float local_exposure(FRAME, float2 uv) {
 
 // Noise with a deviation of one, whose colors go together for the most part.
 float3 grain(FRAME, uint2 px) {
-    uint rng = random_seed(px, F.frame, 5u);
-    float3 n = float3(random(rng) + random(rng), random(rng) + random(rng), random(rng) + random(rng)) - 1.0f;
+    // Each half of a random word is a number of its own.
+    uint rng = random_seed(px, F.frame, 5u), r = hash1(rng), g = hash1(rng + 1u), b = hash1(rng + 2u);
+    float3 n = float3(float((r & 0xffffu) + (r >> 16)), float((g & 0xffffu) + (g >> 16)), float((b & 0xffffu) + (b >> 16))) / 65535.0f - 1.0f;
     return mix(float3((n.x + n.y + n.z) * 0.577f), n, 0.4f) * 2.45f;
 }
 
