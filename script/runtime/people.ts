@@ -448,7 +448,7 @@ function work(w: World, p: PersonState, dt: number): void {
         const to: V3 = [(p.at[0] + who.at[0]) / 2, p.at[1] + 1.12, (p.at[2] + who.at[2]) / 2]
         startAct(w, p, "give", { to, thing: thing.name })
         // The other one reaches out, too, when they face each other.
-        if (!who.act && who.posture === "stands" && Math.abs(wrapped(headingTo(who.at, p.at) - who.heading)) < 0.8) startAct(w, who, "take", { to, thing: thing.name, seconds: p.act!.seconds })
+        if (!who.act && who.posture === "stands" && Math.abs(wrapped(headingTo(who.at, p.at) - who.heading)) < 0.8) startAct(w, who, "take", { to, thing: thing.name, seconds: p.act!.seconds, touch: p.act!.touch })
         return
       }
       halt(p, dt)

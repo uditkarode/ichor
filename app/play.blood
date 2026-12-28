@@ -14,6 +14,8 @@ pub struct Play {
     load: Option<ichor.people.Load> = .None
     /// Things that people have in their hands, as they were shown last.
     priv grasps: Vec<Grasp> = []
+    /// What is in whose hands in the picture: a thing, and who has it as in `host.hold`.
+    priv in_hands: Vec<(u64, u64)> = []
     /// How the scripts told the scene and the things of the place. The world is made of these.
     priv base: str
     priv filling: str
@@ -49,7 +51,7 @@ pub struct Play {
 }
 
 /// Something in someone's hands, where it was before, how long it is on its way there, and where it is now.
-@derive(Copy) priv struct Grasp { thing: u64, who: u64, from_: ichor.scene.Place, since: f32 = 0.0, at: ichor.scene.Place }
+@derive(Copy) priv struct Grasp { thing: u64, who: Option<u64>, from_: ichor.scene.Place, since: f32 = 0.0, at: ichor.scene.Place }
 
 /// Seconds that something takes from where it was into a hand.
 const INTO_HAND: f32 = 0.22
@@ -350,8 +352,9 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
     // What people have in their hands is placed after they moved.
     let in_hands: Vec<u64> = []
     for g in s.plays[0].grasps { for m in s.motion.movers_of(g.thing) { in_hands.push(m.0) } }
-    for p in s.motion.places()? { if p.shown || !in_hands.contains(p.mover) { s.r.world.place(p.mover, p.to_world, p.shown) } }
+    for p in s.motion.places()? { if !in_hands.contains(p.mover) { s.r.world.place(p.mover, p.to_world, p.shown) } }
     let news = std.mem.replace(mut s.plays[0].stage.news, ichor.game.News {})
+    s.plays[0].in_hands = s.held_now(news.acts)?
     s.plays[0].act = s.act_of(news.acts, 1)
     s.plays[0].load = s.load_of(1)
     for i in 0..news.people.len() {
@@ -395,10 +398,30 @@ priv fn Session.act_of(s: Session, acts: [ichor.game.Move], who: u64) -> Option<
 /// How someone holds a thing.
 priv fn Session.load_of_thing(s: Session, thing: u64) -> ichor.people.Load { ichor.people.Load.of(s.plays[0].stage.shape_of(s.motion, thing).size, s.plays[0].stage.grips[thing]) }
 
+/// Whether a thing of the place is there to be seen, beside what people hold.
+priv fn Session.is_shown(s: Session, thing: u64) -> bool fails { ichor.motion.MotionError } {
+    let movers = s.motion.movers_of(thing)
+    s.motion.places()?.any(|p| p.shown && movers.any(|m| m.0 == p.mover))
+}
+
+/// What is in whose hands. A thing that someone gives away or puts down stays in theirs until the hand is where it goes.
+priv fn Session.held_now(s: Session, acts: [ichor.game.Move]) -> Vec<(u64, u64)> fails { ichor.motion.MotionError } {
+    let out = s.plays[0].stage.held.clone()
+    for g in s.plays[0].grasps {
+        let .Some(who) = g.who else { continue }
+        if who == 1 && !s.player.behind { continue }
+        if !acts.any(|x| x.who == who && x.thing == .Some(g.thing) && (x.name == "give" || x.name == "put") && x.since < x.touch) { continue }
+        if !out.any(|h| h.0 == g.thing) && !s.is_shown(g.thing)? { continue }
+        out.retain({ h => h.0 != g.thing })
+        out.push((g.thing, who))
+    }
+    out
+}
+
 /// What someone has in their hands. Of several things it is the last one.
 priv fn Session.load_of(s: Session, who: u64) -> Option<ichor.people.Load> {
     let out: Option<ichor.people.Load> = .None
-    for h in s.plays[0].stage.held { if h.1 == who { out = .Some(s.load_of_thing(h.0)) } }
+    for h in s.plays[0].in_hands { if h.1 == who { out = .Some(s.load_of_thing(h.0)) } }
     out
 }
 
@@ -419,9 +442,9 @@ priv fn Session.before_eyes(s: Session, size: math.Vec3) -> ichor.scene.Place {
     ichor.scene.Place { at: place, turn: math.Quat.from_rotation_y(-heading_to(ahead)) }
 }
 
-/// Shows what people have in their hands. Of several things it is the last one.
+/// Shows what people have in their hands, and what just left them. Of several things it is the last one.
 fn Session.show_held(mut s: Session, seconds: f32) fails { ichor.motion.MotionError } {
-    let held = s.plays[0].stage.held.clone()
+    let held = s.plays[0].in_hands.clone()
     let before = std.mem.replace(mut s.plays[0].grasps, [])
     for k in 0..held.len() {
         let (thing, who) = held[k]
@@ -432,18 +455,31 @@ fn Session.show_held(mut s: Session, seconds: f32) fails { ichor.motion.MotionEr
         let .Some(to) = hand else { continue }
         let w = s.motion.where_is(thing)?
         let there = ichor.scene.Place { at: w.at.add(w.turn.mul_vec3(shape.middle)), turn: w.turn }
-        let g = Grasp { thing, who, from_: there, at: there }
-        for b in before { if b.thing == thing { g = if b.who == who { b } else { Grasp { from_: b.at, ..g } } } }
+        let g = Grasp { thing, who: .Some(who), from_: there, at: there }
+        for b in before { if b.thing == thing { g = if b.who == g.who { b } else { Grasp { from_: b.at, ..g } } } }
         // It stays where it is until the hand is there.
         let act: Option<ichor.people.Act> = if body is .Some(b) { s.people.all[b].now.act } else { .None }
         let waits = if act is .Some(x) { x.deed == .Take && x.since < x.touch } else { false }
         if !waits { g.since += seconds }
-        let part_ = std.f32.min(g.since / INTO_HAND, 1.0)
-        g.at = ichor.scene.Place { at: g.from_.at.lerp(to.at, part_ * part_ * (3.0 - 2.0 * part_)), turn: g.from_.turn.slerp(to.turn, part_) }
-        s.plays[0].grasps.push(g)
-        let own = math.Transform.from_rotation_translation(g.at.turn, g.at.at.sub(g.at.turn.mul_vec3(shape.middle)))
-        for m in s.motion.movers_of(thing) { s.r.world.place(m.0, own.mul(m.1), true) }
+        s.glide(g, to, shape.middle)
     }
+    for b in before {
+        if held.any(|h| h.0 == b.thing) || !s.is_shown(b.thing)? { continue }
+        let g = if b.who is .None { b } else { Grasp { who: .None, from_: b.at, since: 0.0, ..b } }
+        g.since += seconds
+        let w = s.motion.where_is(b.thing)?
+        let middle = s.plays[0].stage.shape_of(s.motion, b.thing).middle
+        if g.since < INTO_HAND { s.glide(g, ichor.scene.Place { at: w.at.add(w.turn.mul_vec3(middle)), turn: w.turn }, middle) }
+    }
+}
+
+/// Shows a thing on its way into a hand or out of it. `middle` is that of its shape.
+priv fn Session.glide(mut s: Session, g: Grasp, to: ichor.scene.Place, middle: math.Vec3) {
+    let part_ = std.f32.min(g.since / INTO_HAND, 1.0)
+    let at = ichor.scene.Place { at: g.from_.at.lerp(to.at, part_ * part_ * (3.0 - 2.0 * part_)), turn: g.from_.turn.slerp(to.turn, part_) }
+    s.plays[0].grasps.push(Grasp { at, ..g })
+    let own = math.Transform.from_rotation_translation(at.turn, at.at.sub(at.turn.mul_vec3(middle)))
+    for m in s.motion.movers_of(g.thing) { s.r.world.place(m.0, own.mul(m.1), true) }
 }
 
 /// Sets the time of day and the weather as a rule or a place told it.
