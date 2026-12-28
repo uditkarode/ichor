@@ -26,6 +26,8 @@ pub struct Hearing {
     priv until_car: f32 = 3.0
     priv until_clink: f32 = 1.0
     priv time: f32 = 0.0
+    /// Sounds of a game that go on.
+    loops: Vec<Lasting> = []
     /// Bodies and people who knocked a moment ago, with the time and the speed.
     priv struck: Vec<(Striker, f32, f32)> = []
 }
@@ -57,6 +59,7 @@ pub fn Hearing.begin(mut h: Hearing) {
     let (volume, town, wind) = (h.mixer.volume, h.mixer.town, h.mixer.wind)
     let before = std.mem.replace(mut h.mixer, ichor.sound.Mixer.new(h.mixer.seed()))
     h.mixer.take_over(mut before)
+    for l in mut h.loops { l.voice = .None }
     h.mixer.volume = volume
     h.mixer.town = town
     h.mixer.wind = wind
@@ -165,6 +168,7 @@ const QUIET_WIND: f32 = 9.0
 /// Moves the sounds on by `seconds` and traces up to `rounds` rounds of their acoustics, as long as the clock allows. `wind`
 /// is that of the world in meters a second.
 pub fn Hearing.update(mut h: Hearing, m: ichor.motion.Motion, ear: math.Vec3, wind: f32, seconds: f32, rounds: u64, budget_ns: u64) {
+    h.run_loops(ear, seconds)
     if !h.on {
         h.mixer.skip_music(seconds)
         return

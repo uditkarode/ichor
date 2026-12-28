@@ -115,6 +115,9 @@ export const host = {
   /** A picture over the picture: see ui.ts. */
   paint(list: number[]): void { ask("paint", "", list) },
   sound(name: string, at: V3, loud: number): void { ask("sound", name, ...at, loud) },
+  /** All sounds that go on now. A key is the name of the sound, a colon, and what tells it from others. For each there are its place and
+   * how loud it is. */
+  loops(keys: string[], list: number[]): void { ask("loops", keys.join(" "), list) },
   /** Changes the music within some seconds. Without a name it ends. */
   music(name: string | null, loud: number, seconds: number): void { ask("music", name ?? "", loud, seconds) },
   /** Whether the mouse is free, for screens with buttons. */

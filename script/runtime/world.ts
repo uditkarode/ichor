@@ -68,7 +68,12 @@ export interface PersonState {
   looks: V3 | null
   /** Meters walked since the last foot came down. */
   stride: number
+  /** The sounds that go on and that they know of, by `keyOf`. */
+  loops: string[]
 }
+/** A sound that goes on: of a thing or a character, or at a point. */
+export interface Loop { name: string; who: string | null; at: V3; loud: number; only_player: boolean }
+export const keyOf = (l: Loop): string => `${l.name}:${l.who ?? l.at.join(",")}`
 export interface PlayerState extends PersonState {
   pitch: number
   velocity: V3
@@ -97,6 +102,7 @@ export interface WorldState {
   inside: Record<string, string>
   /** Which button has the focus, and how far lists are scrolled. */
   screens: { focus: string | null; scroll: { readonly [path: string]: number }; paused: boolean }
+  loops: Loop[]
   /** The sound file that plays as music. */
   music: { name: string; loud: number } | null
   /** What the program has to do next: another place, or the same one from the start. */
@@ -141,7 +147,9 @@ const EYES_LYING = 0.2
 export const TOUCH = 0.8
 /** How far beside the middle of the view something can be to be used, as a cosine. */
 const AIM = Math.cos(24 * RADIANS)
-const EVERY = { light: 6, sight: 4, target: 3 }
+const EVERY = { light: 6, sight: 4, target: 3, loops: 20 }
+/** Decibels that a sound that goes on has to become quieter before someone who knows of it forgets it. */
+const FORGETS = 6
 /** How deep rules can call rules. */
 const DEEPEST = 32
 
@@ -268,10 +276,45 @@ export class World {
   }
 
   /** Something is heard. `loud` is 1 for the sound as it is. */
-  emit(name: string, at: V3, { loud = 1, only_player = false }: Loud = {}, by: string | null): void {
+  emit(name: string, at: V3, { loud = 1, only_player = false, on }: Loud = {}, by: string | null): void {
     if (!this.files.sounds.has(name)) throw unknown("sound", name, [...this.files.sounds.keys()])
+    if (on !== undefined) return this.goOn({ name, who: by, at: [...at], loud, only_player }, on)
     host.sound(name, at, loud)
     if (!only_player) this.reach(name, at, loud, by)
+  }
+  /** Begins or ends a sound that goes on, or changes how loud it is. */
+  private goOn(l: Loop, on: boolean): void {
+    const key = keyOf(l)
+    const was = this.s.loops.find(x => keyOf(x) === key)
+    if (was && on) { was.loud = l.loud; was.only_player = l.only_player; return }
+    if (!was && !on) return
+    this.tale(key, `${l.name}${l.who ? ` of ${l.who}` : ` at ${short(l.at)}`} ${on ? "goes on from now" : "ends"}`)
+    this.s.loops = on ? [...this.s.loops, l] : this.s.loops.filter(x => x !== was)
+  }
+  /** Where the sound of a thing or a character comes from. What someone has is where they are. */
+  private mouth(x: ThingState | PersonState): V3 {
+    const holder = "home" in x && x.holder ? this.person(x.holder) : null
+    return holder ? add(holder.at, [0, 1.1, 0]) : add(x.at, [0, 0.5, 0])
+  }
+  private placeOf(l: Loop): V3 {
+    const x = l.who === null ? null : this.thing(l.who) ?? this.person(l.who)
+    return x ? this.mouth(x) : l.at
+  }
+  /** Tells someone of sounds that go on when they begin to hear them. */
+  private notice(p: PersonState): void {
+    if (!this.s.loops.length && !p.loops.length) return
+    const known = p.loops
+    p.loops = []
+    for (const l of this.s.loops) {
+      if (l.only_player || l.who === p.name || !this.rule(p, "hear")) continue
+      const key = keyOf(l)
+      const at = this.placeOf(l)
+      const knew = known.includes(key)
+      const level = this.hears(p, { at, level: this.files.sounds.get(l.name)! + 20 * Math.log10(Math.max(l.loud, 1e-3)) + (knew ? FORGETS : 0) })
+      if (level <= 0) continue
+      p.loops.push(key)
+      if (!knew && !(l.who && p.sees[l.who])) this.hearing(p, l.name, at, l.who, level)
+    }
   }
   /** Changes the music. */
   private tune(name: string | null, loud: number, seconds: number): void {
@@ -325,7 +368,7 @@ export class World {
         w.s.timers.push({ at: w.s.time + seconds, who: x.name, event })
       },
       send: (o, event: string) => w.send(me(o), event),
-      sound: (o, name: string, how?: Loud) => w.emit(name, add(me(o).at, [0, 0.5, 0]), how, me(o).name),
+      sound: (o, name: string, how?: Loud) => w.emit(name, w.mouth(me(o)), how, me(o).name),
     }))
   }
   private makeThings(): object {
@@ -338,7 +381,7 @@ export class World {
       holder: o => (me(o).holder ? w.faceOf(me(o).holder!) : null),
     }, {
       put: (o, where) => { const t = me(o); const p = w.map.resolve(t.name, t.kind, where); w.letGo(t); w.place(t, p.at, p.turn) },
-      remove: o => { const t = me(o); w.letGo(t); t.gone = true; host.body(w.number(t), 0); for (const model of Object.keys(t.copies)) w.spread(t, NO_COPIES, model) },
+      remove: o => { const t = me(o); w.letGo(t); t.gone = true; w.s.loops = w.s.loops.filter(l => l.who !== t.name); host.body(w.number(t), 0); for (const model of Object.keys(t.copies)) w.spread(t, NO_COPIES, model) },
       show: (o, copies: Copies, how: { model: string }) => w.spread(me(o), copies, how.model),
       push: (o, speed: V3) => host.push(w.number(me(o)), speed),
     }))
@@ -665,10 +708,13 @@ export class World {
         if (by && p.sees[by.name]) continue
         const level = this.hears(p, sound)
         if (level <= 0) continue
-        this.tale(`${p.name} hears ${sound.name}`, `${p.name} hears ${sound.name}${sound.by ? ` of ${sound.by}` : ""} at ${short(sound.at)}, level ${level.toFixed(2)}`)
-        this.tell(p, "hear", { sound: { name: sound.name, at: [...sound.at], area: this.map.areaOf(sound.at), level, by: by ? this.faceOf(by.name) : null } })
+        this.hearing(p, sound.name, sound.at, sound.by, level)
       }
     }
+  }
+  private hearing(p: PersonState, name: string, at: V3, by: string | null, level: number): void {
+    this.tale(`${p.name} hears ${name}`, `${p.name} hears ${name}${by ? ` of ${by}` : ""} at ${short(at)}, level ${level.toFixed(2)}`)
+    this.tell(p, "hear", { sound: { name, at: [...at], area: this.map.areaOf(at), level, by: by && (this.person(by) ?? this.thing(by)) ? this.faceOf(by) : null } })
   }
   private watch(p: PersonState, dt: number): void {
     const def = this.characterOf(p)
@@ -869,6 +915,7 @@ export class World {
     if (s.tick % EVERY.target === 0) s.player.target = this.aim()
     s.people.forEach((p, k) => { if ((s.tick + k) % EVERY.sight === 0) this.watch(p, i.dt * EVERY.sight) })
     this.listen()
+    s.people.forEach((p, k) => { if ((s.tick + k) % EVERY.loops === 0) this.notice(p) })
     s.time += i.dt
     s.tick++
     if (s.timers.length) {
@@ -932,6 +979,7 @@ export class World {
       numbers.push(i + 1, this.s.time - p.act.begun, p.act.seconds, p.act.touch, p.act.thing ? this.numberOf(p.act.thing) : -1, to ? 1 : 0, ...(to ?? [0, 0, 0]))
     }
     host.acts(names, numbers)
+    host.loops(this.s.loops.map(keyOf), this.s.loops.flatMap(l => [...this.placeOf(l), l.loud]))
   }
 }
 
@@ -948,7 +996,7 @@ function nearestSpot(w: World, p: PersonState): number {
 }
 
 /** How a rule makes a sound. */
-interface Loud { loud?: number; only_player?: boolean }
+interface Loud { loud?: number; only_player?: boolean; on?: boolean }
 const headingOfWay = (way: V3): number => headingTo([0, 0, 0], way)
 type Pace = { run?: boolean; sneak?: boolean }
 const pace = (how?: Pace): { run: boolean; sneak: boolean } => ({ run: how?.run ?? false, sneak: how?.sneak ?? false })

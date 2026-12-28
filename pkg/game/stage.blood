@@ -23,6 +23,8 @@ pub struct News {
     /// What they and the player do with their hands or their whole body now.
     pub acts: Vec<Move> = []
     pub sounds: Vec<(str, math.Vec3, f32)> = []
+    /// All sounds that go on now.
+    pub loops: Option<Vec<Loop>> = .None
     /// The music from now on, how loud it is, and the seconds of the change. An empty name ends it.
     pub music: Option<(str, f32, f32)> = .None
     /// The looks that were asked for, as JSON. Each one changes some fields, so all of them count.
@@ -40,6 +42,9 @@ pub const LIES: u64 = 4
 /// A character: where they are, their speed along the heading and to the right of it, whether they keep low, what they do, how
 /// high they sit, and the point that they look at.
 @derive(Copy) pub struct Shown { pub at: math.Vec3, pub heading: f32 = 0.0, pub speed: f32 = 0.0, pub side: f32 = 0.0, pub low: bool = false, pub doing: u64 = 0, pub seat: f32 = 0.0, pub looks: Option<math.Vec3> = .None }
+
+/// A sound that goes on. `key` is the same for as long as it does.
+pub struct Loop { pub key: str, pub name: str, pub at: math.Vec3, pub loud: f32 }
 
 /// A movement by its name in script/runtime/moves.ts. `who` is as in `host.hold`, `since` the seconds that it goes on already,
 /// `touch` the moment that the hand is where it goes to, and `to` the point that it is about.
@@ -395,6 +400,17 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         }
         "sound" => {
             st.news.sounds.push((text.clone(), vec(n, 0), n[3].to_f32()))
+            mark([])
+        }
+        "loops" => {
+            let all: Vec<Loop> = []
+            let i: u64 = 0
+            for key in text.split(" ") {
+                if i + 4 > n.len() { break }
+                all.push(Loop { key: key.clone(), name: key.split(":")[0].clone(), at: vec(n, i), loud: n[i + 3].to_f32() })
+                i += 4
+            }
+            st.news.loops = .Some(move all)
             mark([])
         }
         "music" => {

@@ -42,3 +42,23 @@ test "music changes softly, goes on when the same is asked for, and ends" {
         assert next(mut m).1 < 0.0 && m.music.pieces.len() == 0
     }
 }
+
+test "a sound goes on over its end without a gap until it is ended" {
+    provide { Decoder } {
+        let m = with_music()?
+        let .Some(id) = m.go_on("low", AHEAD, 0.1, 0.0) else { assert false }
+        for _ in 0..2 { let _ = next(mut m) }
+        let level = next(mut m).0
+        for _ in 0..12 { assert (next(mut m).0 - level).abs() < 0.5 }
+        m.set_loud(id, 0.01)
+        for _ in 0..2 { let _ = next(mut m) }
+        assert (next(mut m).0 - level + 20.0).abs() < 0.5
+        m.end(id)
+        for _ in 0..12 { let _ = next(mut m) }
+        assert !m.has(id)
+        // One of the engine's begins again too.
+        let .Some(clock) = m.go_on("tick", AHEAD, 1.0, 0.0) else { assert false }
+        for _ in 0..30 { let _ = next(mut m) }
+        assert m.has(clock)
+    }
+}

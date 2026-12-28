@@ -39,8 +39,9 @@ pub struct Maker {
     priv chords: Vec<Chord> = []
     priv rushes: Vec<Rush> = []
     priv reeds: Vec<Reed> = []
-    /// The number of its recording in the mixer.
+    /// The number of its recording in the mixer, and whether that begins again at its end.
     priv recording: u64 = 0
+    priv again: bool = false
 }
 
 /// One thing that meets another.
@@ -212,17 +213,21 @@ fn Maker.recorded(recording: u64, frames: u64, loud: f32) -> Maker { Maker { kin
 fn Maker.play(mut m: Maker, recordings: [Recording], mut out: [f32]) {
     if m.kind != .Recorded { return m.fill(mut out) }
     let r = recordings[m.recording]
+    let frames = r.frames()
     for i in 0..out.len() {
         let at = m.at + i
         if at >= m.life {
             out[i] = 0.0
             continue
         }
-        let (left, right) = r.frame(at)
+        let (left, right) = r.frame(if m.again { at % frames } else { at })
         out[i] = (left + right) * 0.5 * m.level
     }
     m.at += out.len()
 }
+
+/// The same without an end, from `seconds` after its beginning on.
+fn Maker.without_end(move m: Maker, seconds: f32) -> Maker { Maker { again: true, life: std.u64.MAX, at: (seconds * RATE).to_u64(), ..m } }
 
 fn Maker.is_recorded(m: Maker) -> bool { m.kind == .Recorded }
 

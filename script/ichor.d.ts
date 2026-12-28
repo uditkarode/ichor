@@ -205,7 +205,16 @@ declare module "ichor" {
     put(where: Where): void
   }
   /** `loud` is 1 for how loud a sound usually is, and 0.1 is 20 dB quieter. Characters hear it too, but with `only_player` it is for the player alone, as a heartbeat is. */
-  export interface Loudness { readonly loud?: number; readonly only_player?: boolean }
+  export interface Loudness {
+    readonly loud?: number
+    readonly only_player?: boolean
+    /**
+     * With true the sound goes on as a loop: it moves with the thing or stays at its point, until the same call with `on: false`, and ends when
+     * the thing is removed. The same call again only changes how loud it is, so `self.sound("radio", { on: self.playing })` can be in a tick.
+     * Characters get `hear` once, when it begins to reach them.
+     */
+    readonly on?: boolean
+  }
   /** A thing with its state: `self.open`, `world.thing("safe").open`. */
   export type Thing<S = {}> = S & Body & {
     readonly is_player: false

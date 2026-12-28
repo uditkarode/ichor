@@ -45,3 +45,43 @@ test "a wrong name of a sound and a broken file are refused" {
         assert broken.contains("\"at\":\"assets/rain.ogg\"") && broken.contains("\"at\":\"assets/bell.wav\"") && broken.contains("\"at\":\"assets/song.flac\"") && !broken.contains("creak")
     }
 }
+
+/// Who plays a file, lets it go on, and ends it, at a second each.
+priv const RADIO: str = "import { kind } from \"ichor\"\nexport default kind({\n  model: \"crate\",\n  state: { open: false },\n  on: { start({ self }) { self.sound(\"creak\", { on: true }); self.after(1, \"ends\"); self.after(2, \"again\"); self.after(3, \"goes\") }, use({ self }) { self.open = true } },\n  events: {\n    ends({ self }) { self.sound(\"creak\", { on: false }) },\n    again({ self, world }) { self.sound(\"creak\", { on: true, loud: 0.5 }); world.sound(\"creak\", [0, 1, 0], { on: true, only_player: true }) },\n    goes({ self }) { self.remove() },\n  },\n})\n"
+
+test "a sound of a rule goes on, is told to characters once each time it begins, and ends" {
+    provide { std.sys.Host, ichor.script.Js, ichor.sound.Decoder } {
+        let all: Vec<(str, str)> = [("game.ts", GAME), ("kinds/box.ts", RADIO), ("kinds/ear.ts", EAR), ("places/yard.ts", YARD.replace("[0, 0, -2] }) }", "[0, 0, -2] }), ear: put(\"ear\", { at: [0, 0, -12], facing: \"north\" }) }").replace("  start:", "  music: \"creak\",\n  start:"))]
+        let folders = write_game(all)?
+        std.sys.Fs.make_dir_all(std.path.join(folders.game, "assets"))?
+        std.sys.Fs.write(std.path.join(folders.game, "assets/creak.wav"), std.sys.Fs.read("pkg/sound/samples/tone_16.wav")?)?
+        let j = std.json.Writer.new()
+        j.begin_object()
+        try {
+            j.field_raw("models", "{\"crate\":[0.6,0.5,0.5]}")?
+            j.field_raw("figures", "[\"Ann\"]")?
+        } catch { std.json.Bad { .. } => {} }
+        put_sounds(mut j, folders.game)?
+        j.end_object()
+        let library = j.finish()
+        try {
+            let g = Game.open(folders, library, .None)?
+            assert g.check_types()? == ""
+            let set = g.set("yard", library)?
+            let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"seed\":1}")?
+            if set.stage.news.music is .Some(x) { assert x.0 == "creak" } else { assert false }
+            // How many sounds go on after each second.
+            let counts: Vec<u64> = []
+            for _ in 0..4 {
+                for _ in 0..58 { let _ = g.call(mut set.stage, mut set.motion, "engine_tick", TICK)? }
+                counts.push(if set.stage.news.loops is .Some(l) { l.len() } else { 99 })
+                for _ in 0..2 { let _ = g.call(mut set.stage, mut set.motion, "engine_tick", TICK)? }
+            }
+            assert counts == [1, 0, 2, 1]
+            // Both times that it began, and the one for the player alone is not among them.
+            assert g.call(mut set.stage, mut set.motion, "engine_save", "")?.contains("\"heard\":\"creak creak \"")
+            g.close()
+        } catch { Wrong { json } => { assert json == "" }, _ => ? }
+        std.sys.Fs.remove_tree(folders.game)?
+    }
+}

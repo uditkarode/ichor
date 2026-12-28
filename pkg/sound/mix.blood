@@ -61,6 +61,10 @@ pub struct Voice {
     priv under_way: u64 = 0
     /// The energy that reached the ears, for `Mixer.hearing`.
     priv heard: f64 = 0.0
+    /// A sound that goes on is made again at its end. How loud it is, and what that goes to.
+    priv goes_on: bool = false
+    priv loud: f32 = 1.0
+    priv loud_goal: f32 = 1.0
 }
 
 /// Jot and Chaigne 1991: eight delays that feed each other, where each band fades at its own pace.
@@ -170,6 +174,42 @@ pub fn Mixer.maker(mut m: Mixer, name: str, loud: f32) -> Option<Maker> {
     Maker.named(name, loud, seed)
 }
 
+/// How much the loudness of a sound that goes on changes within a block, so that it begins and ends without a click.
+priv const LOUDER: f32 = 0.1
+
+/// Adds a sound that goes on until `end`, from `seconds` after its beginning on. A file begins again right at its end, and a sound
+/// of the engine is made anew each time.
+pub fn Mixer.go_on(mut m: Mixer, name: str, at: math.Vec3, loud: f32, seconds: f32) -> Option<u64> {
+    let .Some(made) = m.maker(name, 1.0) else { return .None }
+    let id = m.add(name, if made.is_recorded() { made.without_end(seconds) } else { made }, at)
+    for v in mut m.voices {
+        if v.id != id { continue }
+        v.goes_on = true
+        v.loud = 0.0
+        v.loud_goal = loud
+    }
+    .Some(id)
+}
+
+/// Changes how loud a sound is that goes on.
+pub fn Mixer.set_loud(mut m: Mixer, id: u64, loud: f32) { for v in mut m.voices { if v.id == id { v.loud_goal = loud } } }
+
+/// Lets a sound that goes on fade away.
+pub fn Mixer.end(mut m: Mixer, id: u64) {
+    for v in mut m.voices {
+        if v.id != id { continue }
+        v.goes_on = false
+        v.loud_goal = 0.0
+    }
+}
+
+/// Makes the sound of a voice again when it is over.
+priv fn Mixer.go_again(mut m: Mixer, k: u64) {
+    if !m.voices[k].maker.is_over() { return }
+    let name = m.voices[k].name.clone()
+    if m.maker(name, 1.0) is .Some(made) { m.voices[k].maker = made }
+}
+
 pub fn Mixer.seed(mut m: Mixer) -> u32 {
     let _ = m.dice.next()
     m.dice.state
@@ -277,6 +317,15 @@ priv fn Voice.render(mut v: Voice, recordings: [Recording], at: math.Vec3, h: He
         v.ended += n
     } else {
         v.maker.play(recordings, mut dry)
+    }
+    if v.loud != 1.0 || v.loud_goal != 1.0 {
+        let step = std.f32.clamp(v.loud_goal - v.loud, -LOUDER, LOUDER) / BLOCK.to_f32()
+        for i in 0..n {
+            v.loud += step
+            dry[i] = dry[i] * v.loud
+        }
+        if (v.loud - v.loud_goal).abs() <= LOUDER / BLOCK.to_f32() { v.loud = v.loud_goal }
+        if v.loud <= 0.0 && v.loud_goal <= 0.0 && !v.goes_on { v.maker.stop() }
     }
     let start = v.written
     for i in 0..n { v.line[(start + i) & (LINE - 1)] = dry[i] }
@@ -489,6 +538,7 @@ pub fn Mixer.render(mut m: Mixer, to: Head, a: Acoustics, mut out: Vec<f32>, fra
         let right = h.forward.cross(math.Vec3.new(0.0, 1.0, 0.0)).normalize_or_zero()
         let ring = ring_of(a.tail)
         for k in 0..m.voices.len() {
+            if m.voices[k].goes_on { m.go_again(k) }
             m.voices[k].heard_at.advance(seconds)
             let at = m.voices[k].heard_at.at
             m.voices[k].render(m.recordings, at, h, right, a, ring, mut m.dry[0..n], mut m.bus[0..n], mut m.left[0..n], mut m.right[0..n])
