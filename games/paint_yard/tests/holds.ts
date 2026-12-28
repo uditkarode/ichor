@@ -11,6 +11,7 @@ export default test({
       const others = [...painters, ...world.all("drone")]
       const near = others.filter(x => world.ray(player, x)?.what === x).sort((a, b) => a.distance(player) - b.distance(player))[0]
       const hidden = painters.find(p => p.distance(player) > 5 && p.distance(player) < 11)
+      if (world.state.next_wave > 0 && world.state.balls < 40 && !player.reloads) bot.press("r")
       if (near) bot.press("click", 0.2, { at: near })
       else if (hidden && world.state.bombs > 0) { bot.press("right_click", 0.1, { at: hidden }); bot.wait(1) }
       else bot.wait(0.2)

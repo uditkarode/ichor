@@ -31,6 +31,7 @@ priv fn load_on(mut t: ichor.scene.Tape, mut x: Option<Load>) {
     t.vector(mut l.size)
     t.vector(mut l.between)
     t.real(mut l.half)
+    t.vector(mut l.shines)
     let n: u64 = 0
     for i in 0..GRIPS.len() { if GRIPS[i] == l.grip { n = i } }
     t.choice(mut n, GRIPS.len())
@@ -57,6 +58,7 @@ priv fn act_on(mut t: ichor.scene.Tape, mut x: Option<Act>) {
     load_on(mut t, mut a.load)
     t.long(mut a.clip)
     t.flag(mut a.loose)
+    t.flag(mut a.refills)
     x = .Some(a)
 }
 
@@ -268,11 +270,17 @@ pub fn Actor.keep(mut a: Actor, mut t: ichor.scene.Tape, c: Cast) {
     t.real(mut a.deep)
     a.bend.keep(mut t)
     a.wrench.keep(mut t)
+    a.aims.keep(mut t)
+    a.aims_up.keep(mut t)
     a.flies.keep(mut t)
     a.sinks.keep(mut t)
     t.vector(mut a.knock_at)
     load_on(mut t, mut a.load)
     t.real(mut a.holding)
+    load_on(mut t, mut a.left)
+    t.real(mut a.has_left)
+    t.vector(mut a.slid)
+    t.real(mut a.ducks)
     t.poses(mut a.arms)
     t.real(mut a.arms_since)
     a.wild.keep(mut t)

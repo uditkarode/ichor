@@ -2,12 +2,14 @@
  * What a line through the world meets, and what goes along such lines: shots, arrows and blasts. Everyone has a shape for that,
  * a body and a head, which comes from where they are and how they stand. So a test without a picture gives the same.
  */
+import { bodyOf } from "./animals.js"
 import { host } from "./host.js"
 import type { Q4, V3 } from "./host.js"
 import { Refusal } from "./refusal.js"
 import { FLASH, offsetOf, removeThing, spawn } from "./spawn.js"
 import { add, ahead, byHeading, byTilt, clamp, distance, dot, flat, headingTo, mix, RADIANS, scale, size, sub, times, turned, unit, wrapped } from "./vec.js"
 import type { PersonState, ThingState, World } from "./world.js"
+import { inHands } from "./worn.js"
 
 /** A line and what it met: a thing, someone, or the level itself when both are null. */
 export interface Struck { at: V3; normal: V3; meters: number; like: string; thing: ThingState | null; person: PersonState | null; part: "head" | "body" | null }
@@ -242,17 +244,23 @@ function follow(w: World, t: ThingState): void {
 /** What someone aims at, since when, and when they shot last. */
 export interface AimState { who: string | null; to: V3 | null; begun: number; shot: number; kick: number }
 
-/** Seconds until something that is aimed is up, and until it is back after a shot. */
+/** Seconds until something that is aimed is up, and until it is back and points there again after a shot. */
 const RAISES = 0.28
 const SETTLES = 0.16
+const POINTS_AGAIN = 0.06
+/** Meters from the eyes to the nearest point that both hands can aim at, and how far a wall draws them back. */
+const NEAREST = 1.2
+const DRAWN_BACK = 0.35
 /** Degrees from the way that someone faces to the farthest that they aim. */
 const TURNS = 75
 
 /** The thing in someone's hand that is made to be aimed, or nothing. */
 export function aimed(w: World, p: PersonState): ThingState | null {
-  const t = w.thing(p.items[p.items.length - 1] ?? "")
+  const t = p.items.length && !bodyOf(w, p) ? inHands(w, p) : null
   return t && w.kindOf(t).aim ? t : null
 }
+/** From there someone looks along what they aim with. */
+const sightOf = (w: World, p: PersonState): V3 => (p === w.s.player ? w.eyes(p) : add(w.eyes(p), [0, -0.19, 0]))
 /** The parts of something that is aimed, in its own space: where it shoots from, where the right hand has it, and the left one. */
 function partsOf(w: World, t: ThingState): { muzzle: V3; grip: V3; rest: V3 } {
   const [, tall, deep] = w.map.sizeOf(t.model), how = w.kindOf(t).aim
@@ -269,12 +277,13 @@ function goalOf(w: World, p: PersonState): V3 | null {
 function wayOf(w: World, p: PersonState): V3 {
   if (p === w.s.player) return ahead(p.heading, w.s.player.pitch)
   const to = goalOf(w, p)
-  return to ? unit(sub(to, add(p.at, [0, 1.45, 0]))) : ahead(p.heading)
+  return to ? unit(sub(to, sightOf(w, p))) : ahead(p.heading)
 }
 /** The camera behind the player, or their eyes. */
 function viewFrom(w: World): V3 { return w.shoulder ? host.camera(w.s.player.heading, w.s.player.pitch, w.shoulder) : w.eyes(w.s.player) }
 
-/** What someone aims at, up to `far` meters away. For the player it is what is in the middle of the picture. */
+/** What someone aims at, up to `far` meters away. For the player it is what is in the middle of the picture, and for a character what the
+ * thing in their hand points at. */
 export function aim(w: World, p: PersonState, far = FAR, spread = 0): { way: V3; hit: Struck | null; from: V3 } {
   let way = wayOf(w, p)
   const loose = (v: V3): V3 => {
@@ -284,8 +293,15 @@ export function aim(w: World, p: PersonState, far = FAR, spread = 0): { way: V3;
     return unit(add(v, scale(add(scale(side, Math.cos(turn)), scale(up, Math.sin(turn))), Math.tan(off))))
   }
   const past = [p.name, ...p.items]
-  const eyes = p === w.s.player ? w.eyes(p) : add(p.at, [0, 1.45, 0])
-  if (p !== w.s.player || !w.shoulder) { way = loose(way); return { way, from: eyes, hit: trace(w, eyes, add(eyes, scale(way, far)), past) } }
+  const eyes = sightOf(w, p)
+  if (p !== w.s.player) {
+    const held = heldAim(w, p), goal = goalOf(w, p)
+    // A shot goes along the barrel, but not through a wall that this is in.
+    const begin = held && goal && held.much > 0 && !trace(w, eyes, held.bore, past, false) ? held.bore : eyes
+    way = loose(goal ? unit(sub(goal, begin)) : way)
+    return { way, from: begin, hit: trace(w, begin, add(begin, scale(way, far)), past) }
+  }
+  if (!w.shoulder) { way = loose(way); return { way, from: eyes, hit: trace(w, eyes, add(eyes, scale(way, far)), past) } }
   // The camera has a point in its middle, and the shot goes there from the hand. What is between the camera and the player is not in its way.
   const camera = viewFrom(w), begin = add(camera, scale(way, Math.max(dot(sub(eyes, camera), way), 0) + 0.1))
   const seen = trace(w, begin, add(begin, scale(way, far)), past)
@@ -300,30 +316,38 @@ function raised(w: World, p: PersonState, way: V3): number {
   if (!p.aim || p.posture === "lies") return 0
   return Math.abs(wrapped(headingTo([0, 0, 0], way) - p.heading)) > TURNS * RADIANS ? 0 : clamp((w.s.time - p.aim.begun) / RAISES, 0, 1)
 }
-/** Where something that someone aims is, and which part of the way up it has come. */
-export function heldAim(w: World, p: PersonState): { thing: ThingState; at: V3; turn: Q4; muzzle: V3; grip: V3; rest: V3; much: number } | null {
+/** Something that someone has in their hand to aim with: where it is once it is up, the place beside the hands where shots begin their way
+ * along it, its muzzle, and which part of the way up it has come. */
+export interface HeldAim { thing: ThingState; at: V3; turn: Q4; muzzle: V3; bore: V3; grip: V3; rest: V3; much: number }
+export function heldAim(w: World, p: PersonState): HeldAim | null {
   const t = aimed(w, p)
-  if (!t || p.posture === "lies" || (p !== w.s.player && !p.aim)) return null
-  const a = p.aim, now = w.s.time
+  if (!t || p.posture === "lies") return null
+  const a = p.aim, now = w.s.time, isPlayer = p === w.s.player, isEyes = isPlayer && w.s.camera.view.name === "eyes"
+  const { muzzle, grip, rest } = partsOf(w, t)
+  const placed = (at: V3, turn: Q4, much: number): HeldAim => ({ thing: t, at, turn, much, muzzle: offsetOf(turn, muzzle, at), bore: offsetOf(turn, [muzzle[0], muzzle[1], 0], at), grip, rest })
   // The player aims at what is in the middle of the picture, and a character at what they were told.
-  const { way, from, hit } = p === w.s.player ? aim(w, p) : { way: wayOf(w, p), from: add(p.at, [0, 1.45, 0]), hit: null }
-  const seen = hit?.at ?? (p === w.s.player ? null : goalOf(w, p))
-  const much = raised(w, p, way)
+  const line = isPlayer ? aim(w, p) : null, way = line?.way ?? wayOf(w, p), much = raised(w, p, way)
+  if (much <= 0) return placed(p.at, [0, 0, 0, 1], 0)
+  const from = line?.from ?? sightOf(w, p), told = isPlayer ? null : goalOf(w, p)
+  const far = line ? line.hit?.meters ?? 40 : told ? distance(from, told) : 40
+  const goal = add(from, scale(way, Math.max(far, NEAREST)))
   const since = a ? now - a.shot : 9
-  const kick = (a?.kick ?? 0) * Math.exp(-since / SETTLES) * clamp(since / 0.012, 0.6, 1)
+  const kick = (a?.kick ?? 0) * clamp(since / 0.012, 0.6, 1)
   const [, tall, deep] = w.map.sizeOf(t.model), long = deep > 0.42
   const eyes = w.eyes(p), side = ahead(headingTo([0, 0, 0], way) + Math.PI / 2)
-  const isEyes = p === w.s.player && !w.shoulder
-  // In front of the right shoulder. Without a body in the picture it is nearer to the middle, where the eyes see it.
-  const near = isEyes ? add(add(eyes, scale(side, long ? 0.16 : 0.12)), add(scale(way, (long ? deep / 2 + 0.16 : 0.46) - kick * 0.05), [0, (long ? -0.19 : -0.15) - tall * 0.35, 0])) : add(add(eyes, scale(side, long ? 0.11 : 0.05)), add(scale(way, (long ? 0.4 : 0.5) - kick * 0.06), [0, long ? -0.17 - tall * 0.3 : -0.1 - tall * 0.5, 0]))
-  // Its front looks to where the middle of the view is.
-  const goal = seen && distance(seen, from) > 1.5 ? seen : add(from, scale(way, Math.min(FAR, 40)))
-  const turn = times(along(unit(sub(goal, near))), byTilt(kick * (isEyes ? 5 : 7) * RADIANS))
-  const { muzzle, grip, rest } = partsOf(w, t)
-  return { thing: t, at: near, turn, much, muzzle: offsetOf(turn, muzzle, near), grip: offsetOf(turn, grip, near), rest: offsetOf(turn, rest, near) }
+  // In front of the right shoulder. In the player's own eyes it is nearer to the middle, where they see it.
+  const [right, on, up] = isEyes ? [long ? 0.16 : 0.12, long ? deep / 2 + 0.16 : 0.46, (long ? -0.19 : -0.15) - tall * 0.35] : [long ? 0.11 : 0.05, long ? 0.4 : 0.5, long ? -0.17 - tall * 0.3 : -0.1 - tall * 0.5]
+  // A wall before them draws it back and down.
+  const front = on - muzzle[2] + 0.04, wall = far > front + 0.6 ? null : trace(w, eyes, add(eyes, scale(way, front)), [p.name, ...p.items], false)
+  const back = wall ? Math.min(front - wall.meters, DRAWN_BACK) : 0
+  const near = add(add(eyes, scale(side, right)), add(scale(way, on - back - kick * Math.exp(-since / SETTLES) * 0.055), [0, up - back * 0.3, 0]))
+  // The line along its barrel goes through the point, wherever the barrel is on it.
+  let turn = along(unit(sub(goal, near)))
+  for (let i = 0; i < 3; i++) turn = along(unit(sub(goal, offsetOf(turn, [muzzle[0], muzzle[1], 0], near))))
+  return placed(near, times(turn, byTilt(kick * Math.exp(-since / POINTS_AGAIN) * (isEyes ? 5 : 7) * RADIANS)), much)
 }
 /** Whether what someone aims with points there by now. */
-export const isOnTarget = (w: World, p: PersonState): boolean => (p === w.s.player ? aimed(w, p) !== null : !!p.aim && p.posture === "stands" && !p.act && aimed(w, p) !== null && raised(w, p, wayOf(w, p)) >= 1)
+export const isOnTarget = (w: World, p: PersonState): boolean => (p === w.s.player ? aimed(w, p) !== null : !!p.aim && p.posture === "stands" && !p.act && !reloads(w, p) && aimed(w, p) !== null && raised(w, p, wayOf(w, p)) >= 1)
 
 const needsAim = (p: PersonState): Refusal => new Refusal(`${p.name} has nothing in their hand that can be aimed`, { example: 'kinds/blaster.ts: export default kind({ model: "blaster", carry: true, aim: true }), and then player.give(world.spawn("blaster", { at: player.at }))' })
 
@@ -332,8 +356,9 @@ export interface Shot { spread?: number; kick?: number; far?: number; flash?: bo
 /** What each shot does to who shoots: the light at the muzzle, and the kick of the hands and of the view. */
 function fire(w: World, p: PersonState, how: Shot): NonNullable<ReturnType<typeof heldAim>> {
   const now = heldAim(w, p)
-  if (!now) throw aimed(w, p) ? new Refusal(`${p.name} aims at nothing yet`, { example: "self.aimAt(who) first, and self.shoot() when self.on_target is true" }) : needsAim(p)
+  if (!now || (p !== w.s.player && !p.aim)) throw aimed(w, p) ? new Refusal(`${p.name} aims at nothing yet`, { example: "self.aimAt(who) first, and self.shoot() when self.on_target is true" }) : needsAim(p)
   const kick = how.kick ?? 1
+  p.reload = null
   p.aim = { who: null, to: null, begun: w.s.time, ...p.aim, shot: w.s.time, kick }
   if (p === w.s.player) w.s.player.recoil += kick * 1.1 * RADIANS
   if ((how.flash ?? true) && w.spares.things[FLASH]) {
@@ -370,6 +395,16 @@ export function launch(w: World, p: PersonState, kind: string, speed: number, ho
   return face
 }
 
+/** Seconds that it takes to fill something short and something long, as the recorded movements do. */
+const FILLS = [2.5, 2.71] as const
+/** Lets someone fill what they aim with. A shot breaks it off. */
+export function reload(w: World, p: PersonState, seconds?: number): void {
+  const t = aimed(w, p)
+  if (!t) throw needsAim(p)
+  p.reload = { begun: w.s.time, seconds: clamp(seconds ?? FILLS[w.map.sizeOf(t.model)[2] > 0.42 ? 1 : 0], 0.3, 60) }
+}
+export const reloads = (w: World, p: PersonState): boolean => !!p.reload && p.posture !== "lies" && w.s.time < p.reload.begun + p.reload.seconds && aimed(w, p) !== null
+
 /** Turns someone who aims at something and has nothing else to do. Returns whether they aim. */
 export function facesAim(w: World, p: PersonState): number | null {
   if (!p.aim || (!p.aim.who && !p.aim.to)) return null
@@ -377,12 +412,12 @@ export function facesAim(w: World, p: PersonState): number | null {
   return headingTo([0, 0, 0], wayOf(w, p))
 }
 
-/** Tells the engine who aims, and where it has what they aim with. */
+/** Tells the engine who has something to aim with, and where that is. */
 export function showAims(w: World): void {
   const out: number[] = []
   for (const p of [w.s.player, ...w.s.people]) {
     const a = p.items.length ? heldAim(w, p) : null
-    if (a) out.push(p === w.s.player ? 1 : p.slot + 2, a.thing.slot, ...a.at, ...a.turn, ...a.grip, ...a.rest, a.much, ...w.eyes(p))
+    if (a) out.push(p === w.s.player ? 1 : p.slot + 2, a.thing.slot, ...a.at, ...a.turn, ...a.grip, ...a.rest, a.much, ...w.eyes(p), w.s.time - (p.aim?.shot ?? -9), p.aim?.kick ?? 0)
   }
   if (out.length || w.aiming) host.aims(out)
   w.aiming = out.length > 0
