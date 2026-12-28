@@ -10,7 +10,7 @@ namespace ichor.vulkan
     barrier: u64, fill: u64, copy: u64, clear: u64, copy_to_image: u64, copy_to_buffer: u64, blit: u64
     accel_sizes: u64, new_accel: u64, delete_accel: u64, accel_address: u64, build_accels: u64, measure_accels: u64, copy_accel: u64
     checkpoint: u64, checkpoints: u64, close: u64, delete_semaphore: u64
-    micromap_sizes: u64, new_micromap: u64, build_micromaps: u64
+    micromap_sizes: u64, new_micromap: u64, delete_micromap: u64, build_micromaps: u64
 }
 
 priv fn proc(get: u64, owner: u64, name: std.ffi.CStr) -> u64 needs { Call } fails { ichor.gpu.GpuError } {
@@ -80,6 +80,7 @@ priv fn load_calls(get: u64, dev: u64, has: Abilities) -> Calls needs { Call } f
         checkpoints: proc_if(has.checkpoints, get, dev, c"vkGetQueueCheckpointDataNV")?
         micromap_sizes: proc_if(has.micromaps, get, dev, c"vkGetMicromapBuildSizesEXT")?
         new_micromap: proc_if(has.micromaps, get, dev, c"vkCreateMicromapEXT")?
+        delete_micromap: proc_if(has.micromaps, get, dev, c"vkDestroyMicromapEXT")?
         build_micromaps: proc_if(has.micromaps, get, dev, c"vkCmdBuildMicromapsEXT")?
     }
 }

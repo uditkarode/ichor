@@ -65,6 +65,90 @@ pub fn mip_bytes(f: TextureFormat, width: u32, height: u32) -> u64 {
     }
 }
 
+/// For each mode of BC7 the bits before the ends of its lines: which parts of the block they are for, whether a color changes
+/// places with the alpha, and which indices are for what. Then how many lines there are, and the bits of a color and of an alpha.
+priv const MODES: [(u64, u64, u64, u64, u64, u64); 8] = [(4, 0, 0, 3, 4, 0), (6, 0, 0, 2, 6, 0), (6, 0, 0, 3, 5, 0), (6, 0, 0, 2, 7, 0), (0, 2, 1, 1, 5, 6), (0, 2, 0, 1, 7, 8), (0, 0, 0, 1, 7, 7), (6, 0, 0, 2, 5, 5)]
+
+/// About the color of a block: the middle of the lines that its colors are on, from 0 to 1.
+priv fn middle_of(format: TextureFormat, b: [u8]) -> Option<math.Vec3> {
+    let bits: fn([u8], u64, u64) -> f32 = { b, at, count =>
+        let v: u64 = 0
+        for i in 0..count { v |= ((b[(at + i) / 8] >> ((at + i) % 8).to_u8()) & 1).to_u64() << i }
+        v.to_f32() / ((1u64 << count) - 1).to_f32()
+    }
+    match format {
+        .Bc1 | .Bc3 => {
+            let at: u64 = if format == .Bc3 { 64 } else { 0 }
+            let color: fn([u8], u64, fn([u8], u64, u64) -> f32) -> math.Vec3 = { b, at, bits => math.Vec3.new(bits(b, at + 11, 5), bits(b, at + 5, 6), bits(b, at, 5)) }
+            .Some(color(b, at, bits).lerp(color(b, at + 16, bits), 0.5))
+        }
+        .Bc7 => {
+            let mode: u64 = 0
+            while mode < 8 && (b[0] >> mode.to_u8()) & 1 == 0 { mode += 1 }
+            if mode == 8 { return .None }
+            let (parts, turn, choice, lines, wide, wide_alpha) = MODES[mode]
+            let turned = if turn == 0 { 0u64 } else { ((b[0] >> (mode + 1).to_u8()) & 3).to_u64() }
+            let at = mode + 1 + parts + turn + choice
+            let mean: Vec<f32> = []
+            for k in 0..4u64 {
+                let count = if k == 3 { wide_alpha } else { wide }
+                let sum: f32 = 0.0
+                if count > 0 { for i in 0..lines * 2 { sum += bits(b, at + i * count, count) } }
+                at += lines * 2 * count
+                mean.push(sum / (lines * 2).to_f32())
+            }
+            if turned > 0 { mean[turned - 1] = mean[3] }
+            .Some(math.Vec3.new(mean[0], mean[1], mean[2]))
+        }
+        _ => .None
+    }
+}
+
+/// The color of a DDS file on average, which is that of its smallest mip.
+priv fn mean_color(path: str) -> Option<math.Vec3> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = std.sys.Fs.size(fd)?
+    let h = read_dds_header(path, std.sys.Fs.read_exact_at(fd, 0, std.num.min(size, 148))?)?
+    let last = h.data_at
+    for i in 0..h.mips - 1 { last += mip_bytes(h.format, std.num.max(h.width >> i, 1), std.num.max(h.height >> i, 1)) }
+    let block = mip_bytes(h.format, 1, 1)
+    if last + block > size { return .None }
+    middle_of(h.format, std.sys.Fs.read_exact_at(fd, last, block)?)
+}
+
+/// Finds out which color the pictures of materials have on average, for whoever has to know about light without a graphics card.
+/// Those that can't be read stay unknown.
+pub fn Scene.find_colors(mut s: Scene) needs { std.sys.Fs } {
+    for m in s.materials {
+        for t in [m.base_texture, m.emissive_texture] {
+            if t == NO_TEXTURE || s.textures[t.to_u64()].mean is .Some(_) || !s.textures[t.to_u64()].path.ends_with(".dds") { continue }
+            let found = try { mean_color(s.textures[t.to_u64()].path)? } catch { _ => .None }
+            if found is .Some(c) {
+                let light: fn(f32) -> f32 = { x => std.f32.pow(x, 2.2) }
+                s.textures[t.to_u64()].mean = .Some(if s.textures[t.to_u64()].srgb { math.Vec3.new(light(c.x), light(c.y), light(c.z)) } else { c })
+            }
+        }
+    }
+}
+
+/// The share of light that a material gives back on average, if its picture is known.
+pub fn Scene.color_of(s: Scene, m: Material) -> Option<math.Vec3> {
+    if m.base_texture == NO_TEXTURE { return .Some(m.base) }
+    if s.textures[m.base_texture.to_u64()].mean is .Some(c) { .Some(c.mul(m.base)) } else { .None }
+}
+
+test "the middle of a block is about its color" {
+    // Red and blue as the ends of a line in BC1, and one gray in mode 6 of BC7, whose colors have seven bits.
+    let ends: Vec<u8> = [0x00, 0xf8, 0x1f, 0x00, 0, 0, 0, 0]
+    assert middle_of(.Bc1, ends) == .Some(math.Vec3.new(0.5, 0.0, 0.5))
+    let gray: Vec<u8> = std.Vec.filled(16, 0u8)
+    gray[0] = 64
+    for k in 0..6u64 { gray[(13 + k * 7) / 8] = gray[(13 + k * 7) / 8] | (1u8 << ((13 + k * 7) % 8).to_u8()) }
+    let c = middle_of(.Bc7, gray) ?? math.Vec3.ZERO
+    assert (c.x - 64.0 / 127.0).abs() < 1.0e-5 && c.x == c.y && c.y == c.z
+}
+
 test "a mip never takes less than one block" {
     assert mip_bytes(.Bc7, 1, 1) == 16
     assert mip_bytes(.Bc1, 2, 8) == 16

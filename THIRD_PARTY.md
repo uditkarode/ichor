@@ -74,6 +74,26 @@ The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come 
 | `bin_bag` | [Trashbag](https://polyhaven.com/a/trashbag) by Benny Weimer | CC0 |
 | the letters on `menu`, `receipt`, `bill`, `mustard_pot`, `sign_post` and the posters | the fonts [Anton](https://fonts.google.com/specimen/Anton), [EB Garamond](https://fonts.google.com/specimen/EB+Garamond) and [Share Tech Mono](https://fonts.google.com/specimen/Share+Tech+Mono) | OFL 1.1 |
 
+## Materials of rooms
+
+`tools/materials.py` makes the materials that games build rooms and things with out of scans of [Poly Haven](https://polyhaven.com), which are CC0. It changes their colors and how rough they are. Steel, brass, iron, paper, plastic and rubber are its own work.
+
+| Material | From |
+|---|---|
+| oak | [Oak Veneer 01](https://polyhaven.com/a/oak_veneer_01) by Jenelle van Heerden |
+| oak, as a floor | [Laminate Floor 03](https://polyhaven.com/a/laminate_floor_03) by Dario Barresi and Charlotte Baglioni |
+| walnut | [Walnut Veneer](https://polyhaven.com/a/walnut_veneer) by Jenelle van Heerden |
+| walnut, as a floor | [Wood Floor](https://polyhaven.com/a/wood_floor) by Dimitrios Savva |
+| pine | [Coated Pine](https://polyhaven.com/a/coated_pine) by Charlotte Baglioni and Rico Cilliers |
+| pine, as a floor | [Hinoki Planks](https://polyhaven.com/a/hinoki_planks) by Charlotte Baglioni |
+| plaster | [Painted Plaster Wall](https://polyhaven.com/a/painted_plaster_wall) by Amal Kumar |
+| brick | [Red Brick](https://polyhaven.com/a/red_brick) by Rob Tuytel |
+| concrete | [Concrete Wall 008](https://polyhaven.com/a/concrete_wall_008) by Dario Barresi and Charlotte Baglioni |
+| tiles | [Long White Tiles](https://polyhaven.com/a/long_white_tiles) by Jenelle van Heerden and Sergej Majboroda |
+| tiles, as a floor | [Floor Tiles 06](https://polyhaven.com/a/floor_tiles_06) by Rob Tuytel |
+| leather | [Brown Leather](https://polyhaven.com/a/brown_leather) by Rob Tuytel |
+| cloth | [Rough Linen](https://polyhaven.com/a/rough_linen) by colormass and Rico Cilliers |
+
 ## The café
 
 The scene is modeled after the photograph [Paris 75001 Rue Saint-Honoré Sidewalk café](https://commons.wikimedia.org/wiki/File:Paris_75001_Rue_Saint-Honor%C3%A9_Sidewalk_caf%C3%A9.jpg) by Maria Eklind, [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/). The photograph gave the camera, the place of things and their colors.
