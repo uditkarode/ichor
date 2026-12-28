@@ -2,7 +2,7 @@
  * What a place is built of: the areas of its scene, new rooms and zones, with their walls, doorways, spots and surfaces.
  * `base` asks the engine nothing. fill.ts puts the things into what it returns.
  */
-import type { Area, MaterialName, Put, Room, RoomDef, Zone } from "ichor"
+import type { MaterialName } from "ichor"
 import type { Base } from "./handover.js"
 import type { Block, V3 } from "./host.js"
 import { Refusal, unknown } from "./refusal.js"
@@ -26,10 +26,7 @@ export interface WhereFacts {
   readonly shift?: number
   readonly facing?: Facing
 }
-export interface PutFacts extends WhereFacts {
-  readonly put: string
-  readonly patrol?: readonly string[]
-}
+export interface PutFacts { readonly put: string; readonly where: WhereFacts & { readonly patrol?: readonly string[] } }
 export interface RoomFacts {
   readonly room: string
   readonly north_of?: string
@@ -56,15 +53,10 @@ export type AreaFacts = RoomFacts | ZoneFacts
 export interface PlaceFacts {
   readonly base?: string
   readonly look?: string | object
-  readonly areas?: Readonly<Record<string, Area | AreaFacts>>
-  readonly things: Readonly<Record<string, Put | PutFacts>>
-  readonly start: string | { readonly at: string; readonly facing?: Facing }
+  readonly areas?: Readonly<Record<string, AreaFacts>>
+  readonly things: Readonly<Record<string, PutFacts>>
+  readonly start: string | { readonly at: string | V3; readonly facing?: Facing }
 }
-
-/** `room`, `zone` and `put` of the contract. They keep what they are told. */
-export const room = (size: string, how: RoomDef): Room & RoomFacts => ({ room: size, ...how })
-export const zone = (from: readonly [x: number, z: number], to: readonly [x: number, z: number], spots: Readonly<Record<string, readonly [x: number, z: number]>> = {}): Zone & ZoneFacts => ({ zone: true, from, to, spots })
-export const put = <K extends string>(kind: K, where: WhereFacts): PutFacts & { readonly put: K } => ({ put: kind, ...where })
 
 // --- What a scene offers. The files in bases/ are written in it.
 
@@ -173,7 +165,7 @@ export interface DoorAt {
 }
 export interface SurfaceAt { readonly name: string; readonly area: string; readonly height: number; readonly tops: readonly Slab[]; readonly heading: number }
 export interface WindowAt { readonly area: string; readonly side: Side; readonly at: number; readonly wide: number; readonly low: number; readonly high: number }
-export interface Level {
+export interface Layout {
   readonly base: Base
   readonly areas: Readonly<Record<string, AreaAt>>
   readonly doors: readonly DoorAt[]
@@ -181,7 +173,8 @@ export interface Level {
   readonly surfaces: Readonly<Record<string, SurfaceAt>>
   /** The places of all spots, "office" and "office.middle" alike. */
   readonly spots: Readonly<Record<string, V3>>
-  readonly start: { readonly at: string; readonly facing: Facing | null }
+  /** Where the player begins: the spot, if it was told by one, its area, and where they look. */
+  readonly start: { readonly spot: string | null; readonly at: V3; readonly area: string | null; readonly facing: Facing | null }
   /** All that is wrong with the areas and the start. `at` of each is where in the place: "areas.office". */
   readonly refused: readonly Refusal[]
 }
@@ -199,7 +192,7 @@ const MATERIALS = ["oak", "walnut", "pine", "steel", "brass", "iron", "paper", "
 const HANGS = { north_of: "north", east_of: "east", south_of: "south", west_of: "west" } as const satisfies Record<string, Side>
 const EVERYWHERE = ["middle", "north", "east", "south", "west"] as const
 
-const isRoom = (a: Area | AreaFacts): a is RoomFacts => "room" in a
+const isRoom = (a: AreaFacts): a is RoomFacts => "room" in a
 const isAlong = (s: Side): boolean => s === "north" || s === "south"
 const list = (x: string | readonly string[] | undefined): readonly string[] => x === undefined ? [] : typeof x === "string" ? [x] : x
 const quoted = (names: readonly string[]): string => names.length === 1 ? JSON.stringify(names[0]) : `[${names.map(n => JSON.stringify(n)).join(", ")}]`
@@ -216,7 +209,7 @@ const covers = (a: AreaAt, x: number, z: number, slack = 0): boolean => {
 }
 
 /** Whether a point is in an area: neither in another room that stands in it nor in a part that has a name of its own. */
-export function isIn(level: Pick<Level, "areas">, at: V3, area: string): boolean {
+export function isIn(level: Pick<Layout, "areas">, at: V3, area: string): boolean {
   const a = level.areas[area]
   if (!a || !covers(a, at[0], at[2]) || at[1] < a.floor - 0.5 || at[1] > a.floor + (a.height ?? 100)) return false
   if (a.without.some(n => level.areas[n] && covers(level.areas[n], at[0], at[2]))) return false
@@ -229,7 +222,7 @@ export function isIn(level: Pick<Level, "areas">, at: V3, area: string): boolean
 }
 
 /** The smallest area that a point is in. */
-export function areaOf(level: Pick<Level, "areas">, at: V3): string | null {
+export function areaOf(level: Pick<Layout, "areas">, at: V3): string | null {
   let best: string | null = null, size = Infinity
   for (const n in level.areas) {
     const a = level.areas[n]!
@@ -249,7 +242,7 @@ export function names(place: Pick<PlaceFacts, "base" | "areas">, scenes: Readonl
   for (const n in scene.areas) areas[n] = [...new Set([...EVERYWHERE, ...Object.keys(scene.areas[n]!.spots ?? {}), ...doorwaysOf(scene, n)])]
   for (const n in place.areas) {
     const a = place.areas[n]!
-    areas[n] = [...EVERYWHERE, ...(isRoom(a) ? doorNames(list(a.door_to)) : Object.keys((a as ZoneFacts).spots ?? {}))]
+    areas[n] = [...EVERYWHERE, ...(isRoom(a) ? doorNames(list(a.door_to)) : Object.keys(a.spots ?? {}))]
   }
   return { areas, surfaces: Object.keys(scene.surfaces ?? {}) }
 }
@@ -270,7 +263,7 @@ function named(place: PlaceFacts, surfaces: Readonly<Record<string, SceneSurface
   }
   add(typeof place.start === "string" ? place.start : place.start.at)
   for (const a of Object.values(place.areas ?? {})) if (isRoom(a)) for (const x of [a.north_of, a.east_of, a.south_of, a.west_of, ...list(a.door_to)]) add(x)
-  for (const t of Object.values(place.things) as PutFacts[]) for (const x of [t.in, t.on, t.next_to, t.at, t.fills, t.facing, ...(t.patrol ?? [])]) add(x)
+  for (const { where: t } of Object.values(place.things)) for (const x of [t.in, t.on, t.next_to, t.at, t.fills, t.facing, ...(t.patrol ?? [])]) add(x)
   return out
 }
 
@@ -280,7 +273,7 @@ interface Plan { name: string; how: RoomFacts; wide: number; deep: number; high:
 /** A part of a side of a room behind which another area is. */
 interface Contact { side: Side; from: number; to: number; thick: number; gap: number; doors: Span[] | null; open: boolean }
 
-export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>): Level {
+export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>): Layout {
   const refused: Refusal[] = []
   const refuse = (at: string, why: string, more: { valid?: readonly string[]; example?: string } = {}): void => { refused.push(new Refusal(why, { at, ...more })) }
 
@@ -332,7 +325,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>)
   const plans: Record<string, Plan> = {}
   const zones: [string, ZoneFacts][] = []
   for (const name in place.areas) {
-    const a = place.areas[name]! as AreaFacts, at = `areas.${name}`
+    const a = place.areas[name]!, at = `areas.${name}`
     if (scene.areas[name]) { refuse(at, `the scene has an area called ${name} already`, { example: `my_${name}: ...` }); continue }
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) { refuse(at, `"${name}" can't be the name of an area: letters, digits and _ can be in it`); continue }
     if (!isRoom(a)) {
@@ -585,16 +578,11 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>)
       const a = axes(x, z, door.heading), out = deep / 2 + Math.max(c.gap, 0.01), in_ = deep / 2 + 0.01
       jambs(a, DOOR.wide, DOOR.high, r.floor, -out, in_, "oak")
       if (other.kind === "scene" && !c.open) {
-        cuts.push(block(a, { u0: -HOLE, u1: HOLE, v0: -deep / 2 - c.gap - 0.1, v1: WALL - deep / 2 }, r.floor + 0.005, r.floor + DOOR.high + FRAME))
+        cuts.push(block(a, { u0: -HOLE, u1: HOLE, v0: -deep / 2 - c.gap - 0.1, v1: deep / 2 - WALL + 0.06 }, r.floor + 0.005, r.floor + DOOR.high + FRAME))
         box(a, { u0: -HOLE, u1: HOLE, v0: -deep / 2, v1: c.thick - deep / 2 }, r.floor - SLAB, r.floor, p.how.floor ?? "oak")
       }
     })
   }
-  for (const p of Object.values(plans)) if (areas[p.name] && !doors.some(d => d.of === p.name || d.to === p.name) && !p.doors.length) {
-    const touching = Object.values(areas).filter(o => o.name !== p.name && typeof doorway(areas[p.name]!, o) !== "string").map(o => o.name)
-    refuse(`areas.${p.name}`, `${p.name} has no doorway, so nobody can get in`, { valid: touching.map(n => `door_to: "${n}"`), example: write(p, p.hangs, [touching[0] ?? p.hangs[0]?.[1] ?? "ground"]) })
-  }
-
   // Doorways of the scene itself, and those that it can have.
   const wanted = named(place, scene.surfaces ?? {})
   for (const [name] of zones) { const u = underZone(areas[name]!); if (u) wanted.add(u.name) }
@@ -691,14 +679,20 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>)
 
   // Where the player begins.
   const told = typeof place.start === "string" ? { at: place.start } : place.start
-  let start: Level["start"] = { at: told.at, facing: ("facing" in told ? told.facing : undefined) ?? null }
-  if (!spots[told.at]) {
-    if (!failed.has(told.at.split(".")[0]!)) refused.push(unknown("spot", told.at, Object.keys(spots), { at: "start", example: `start: "${scene.start.at}"` }))
-    start = scene.start
+  const begin = (at: string, facing: Facing | null): Layout["start"] => ({ spot: at, at: spots[at]!, area: at.split(".")[0]!, facing })
+  const facing = ("facing" in told ? told.facing : undefined) ?? null
+  let start = begin(scene.start.at, scene.start.facing)
+  if (typeof told.at !== "string") start = { spot: null, at: told.at, area: areaOf({ areas }, [told.at[0], told.at[1] + 0.1, told.at[2]]), facing }
+  else if (spots[told.at]) start = begin(told.at, facing)
+  else if (!failed.has(told.at.split(".")[0]!)) refused.push(unknown("spot", told.at, Object.keys(spots), { at: "start", example: `start: "${scene.start.at}"` }))
+  // Someone has to be able to get into each room, unless they begin in it.
+  for (const p of Object.values(plans)) if (areas[p.name] && p.name !== start.area && !p.doors.length && !doors.some(d => d.of === p.name || d.to === p.name)) {
+    const touching = Object.values(areas).filter(o => o.name !== p.name && typeof doorway(areas[p.name]!, o) !== "string").map(o => o.name)
+    refuse(`areas.${p.name}`, `${p.name} has no doorway, so nobody can get in`, { valid: touching.map(n => `door_to: "${n}"`), example: write(p, p.hangs, [touching[0] ?? p.hangs[0]?.[1] ?? "ground"]) })
   }
   const look = place.look
   return {
-    base: { scene: scene.file, look: typeof look === "string" ? { from: look } : look ?? {}, start: spots[start.at]!, cuts, boxes, lamps },
+    base: { scene: scene.file, look: typeof look === "string" ? { from: look } : look ?? {}, start: start.at, cuts, boxes, lamps },
     areas, doors, windows, surfaces, spots, start, refused,
   }
 }

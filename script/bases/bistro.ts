@@ -20,7 +20,7 @@ export const bistro = {
     bar: {
       frame: "bistro", from: [-1.4, 7.95], to: [5.85, 11.25], floor: 0.518, height: 2.7,
       walls: { north: { thick: 0.9, gap: 0.05 } },
-      spots: { middle: [-0.95, 10.9], north: [-0.8, 8.5], east: [3.7, 9], south: [2.65, 11.05], west: [-1, 9.1] },
+      spots: { middle: [-0.85, 10.3], north: [-0.8, 8.5], east: [3.7, 9], south: [2.65, 11.05], west: [-1, 9.1] },
     },
     behind_bar: { frame: "bistro", from: [0.4, 8], to: [5.7, 9.6], floor: 0.518, height: 2.7, walls: { north: { thick: 0.9, gap: 0.05 } }, spots: { east: [5.2, 8.9], west: [0.8, 8.6] } },
     // The way to the toilets, with a painted door on each side.
@@ -32,7 +32,7 @@ export const bistro = {
     terrace: {
       frame: "terrace", from: [-6, 16.35], to: [5.2, 20.2], floor: 0.232, height: 2.3,
       walls: { north: { thick: 0.3, gap: 0.1 } },
-      spots: { middle: [-1.9, 17.8], north: [-1.9, 17.2], east: [4.2, 17.5], south: [-6.3, 18.9], west: [-5.4, 17.3] },
+      spots: { middle: [-1.9, 17.8], north: [4.3, 16.9], east: [4.3, 17.6], south: [-5.8, 18], west: [-5.4, 17.3] },
     },
     // The tables below the windows, north of the corner door.
     side_terrace: {
@@ -46,7 +46,7 @@ export const bistro = {
     south_street: { frame: "terrace", from: [-11, 20.8], to: [6.8, 24.6], floor: 0.19, spots: { middle: [-1.5, 22.6], north: [-1.5, 21.4], west: [-10, 22.4], east: [5.4, 22.6], south: [-1.5, 24] } },
     // The vaulted way below the house, from the street to the court.
     archway: { frame: "terrace", from: [6.9, 20.2], to: [17.6, 25.4], floor: 0.2, height: 4 },
-    court: { frame: "terrace", from: [17.8, 19.8], to: [33, 26], floor: 0.19, spots: { middle: [24, 22.8], north: [24, 20.5], east: [32, 22.8], south: [24, 25.2], west: [19, 22.8] } },
+    court: { frame: "terrace", from: [17.8, 19.8], to: [33, 26], floor: 0.19, spots: { middle: [24, 22.8], north: [24.3, 21.2], east: [32, 22.8], south: [24, 25.2], west: [19, 22.8] } },
   },
   doorways: {
     // The door at the corner stands open.

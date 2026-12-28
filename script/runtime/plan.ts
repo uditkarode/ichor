@@ -4,7 +4,7 @@ import { axes, outward, SIDES, slab, wrap } from "./flat.js"
 import type { Rect, Side, Slab } from "./flat.js"
 import type { Filled, Placed } from "./fill.js"
 import { slabOf } from "./areas.js"
-import type { AreaAt, Level, PlaceFacts, PutFacts } from "./areas.js"
+import type { AreaAt, Layout, PlaceFacts } from "./areas.js"
 
 /** Places are in pixels from the left and the top. */
 export type Shape =
@@ -40,10 +40,10 @@ const WINDS = ["north", "north-east", "east", "south-east", "south", "south-west
 const wind = (heading: number): string => WINDS[((Math.round(heading / (Math.PI / 4)) % 8) + 8) % 8]!
 const corners = (s: Slab): [number, number][] => { const a = axes(s.x, s.z, s.turn); return [outward(a, -s.hu, -s.hv), outward(a, s.hu, -s.hv), outward(a, s.hu, s.hv), outward(a, -s.hu, s.hv)] }
 
-export function plan(place: PlaceFacts, level: Level, filled: Filled, def: PlanDef): Plan {
-  const things = Object.values(filled.things), puts = place.things as Readonly<Record<string, PutFacts>>
-  const patrolOf = (p: Placed): readonly string[] => puts[p.name]?.patrol ?? []
-  const used = new Set<string>([level.start.at.split(".")[0]!, ...(def.goal ? [def.goal] : [])])
+export function plan(place: PlaceFacts, level: Layout, filled: Filled, def: PlanDef): Plan {
+  const things = Object.values(filled.things), puts = place.things
+  const patrolOf = (p: Placed): readonly string[] => puts[p.name]?.where.patrol ?? []
+  const used = new Set<string>([...(level.start.area ? [level.start.area] : []), ...(def.goal ? [def.goal] : [])])
   for (const p of things) { if (p.area) used.add(p.area); for (const s of patrolOf(p)) used.add(s.split(".")[0]!) }
   const shown = Object.values(level.areas).filter(a => def.areas ? def.areas.includes(a.name) : a.kind !== "scene" || used.has(a.name))
   const areas = (shown.length ? shown : Object.values(level.areas)).sort((a, b) => b.hu * b.hv - a.hu * a.hv)
@@ -191,12 +191,12 @@ export function plan(place: PlaceFacts, level: Level, filled: Filled, def: PlanD
 
 const LINES = 60
 /** The facts of the plan in at most 60 lines. */
-function told(place: PlaceFacts, level: Level, filled: Filled, def: PlanDef, numbers: ReadonlyMap<string, number>): string {
-  const puts = place.things as Readonly<Record<string, PutFacts>>, things = Object.values(filled.things)
+function told(place: PlaceFacts, level: Layout, filled: Filled, def: PlanDef, numbers: ReadonlyMap<string, number>): string {
+  const puts = place.things, things = Object.values(filled.things)
   const at = (p: V3): string => `(${round(p[0])}, ${round(p[2])})`
   const head = [
     `${def.name}${place.base ? ` on ${place.base}` : ""}. Points are (x to the east, z to the south) in meters.`,
-    `start: ${level.start.at} ${at(filled.start.at)}, looks ${wind(filled.start.heading)}`,
+    `start: ${level.start.spot ?? ""} ${at(filled.start.at)}, looks ${wind(filled.start.heading)}`,
     ...(def.goal ? [`goal: ${def.goal}`] : []),
   ]
   const areas = Object.values(level.areas).map(a => {
@@ -205,7 +205,7 @@ function told(place: PlaceFacts, level: Level, filled: Filled, def: PlanDef, num
     return `${a.name}: ${a.kind === "scene" ? "" : `new ${a.kind}, `}${round(2 * a.hu)} x ${round(2 * a.hv)} m around ${at([a.axes.x, 0, a.axes.z])}${turn ? `, turned ${turn}°` : ""}${a.kind !== "room" && walls ? `, walls ${SIDES.filter(s => a.walls[s]).join(" ")}` : ""}${doors.length ? `; ${doors.join("; ")}` : ""}`
   })
   const item = (p: Placed): string => `${numbers.has(p.name) ? `${numbers.get(p.name)} ` : ""}${p.name}${p.kind === p.name ? "" : ` (${p.kind})`} ${p.on ? `on ${p.on}` : at(p.block.at)} faces ${wind(p.heading)}`
-  const people = things.filter(p => p.person).map(p => { const way = puts[p.name]?.patrol ?? []; return `${item(p)}${p.area ? ` in ${p.area}` : ""}${way.length ? `, patrols ${way.join(" > ")}` : ""}` })
+  const people = things.filter(p => p.person).map(p => { const way = puts[p.name]?.where.patrol ?? []; return `${item(p)}${p.area ? ` in ${p.area}` : ""}${way.length ? `, patrols ${way.join(" > ")}` : ""}` })
   const groups = new Map<string, string[]>()
   for (const p of things) if (!p.person) { const key = p.area ?? "elsewhere"; groups.set(key, [...groups.get(key) ?? [], item(p)]) }
   const missing = Object.keys(puts).filter(n => !filled.things[n])

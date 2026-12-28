@@ -8,7 +8,7 @@ import type { Block, host, Q4, V3 } from "./host.js"
 import { axes, chance, freeSpans, HEADING, inward, meters, nearestFirst, outward, overlap, RADIANS, SIDES, sideOf, slab, towards, turned, within, wrap } from "./flat.js"
 import type { Axes, Rect, Side, Slab, Span } from "./flat.js"
 import { areaOf, isIn, outer } from "./areas.js"
-import type { AreaAt, DoorAt, Facing, Level, PlaceFacts, PutFacts, WhereFacts } from "./areas.js"
+import type { AreaAt, DoorAt, Facing, Layout, PlaceFacts, PutFacts, WhereFacts } from "./areas.js"
 import { Refusal, unknown } from "./refusal.js"
 
 /** What has to be known about a kind to put things of it somewhere. */
@@ -78,7 +78,7 @@ interface Item {
   name: string
   kind: string
   facts: KindFacts
-  where: PutFacts
+  where: PutFacts["where"]
   size: V3
   middle: V3
   /** Whether it belongs to the ways on the ground: it stands there, and nobody walks through or pushes it aside. */
@@ -238,7 +238,7 @@ class Board {
 }
 
 class Filler {
-  readonly level: Level
+  readonly level: Layout
   readonly host: Asked
   readonly kinds: KindsFacts
   readonly placed: Record<string, Placed> = {}
@@ -250,12 +250,16 @@ class Filler {
   private readonly sizes: Record<string, { size: V3; middle: V3 } | null>
   private readonly zones: { slab: Slab; name: string; of: string; what: Taken["what"]; hard: boolean; y0: number; y1: number }[] = []
 
-  constructor(level: Level, kinds: KindsFacts, host: Asked, sizes: Record<string, { size: V3; middle: V3 } | null>, patrols: readonly (readonly [spot: string, who: string])[]) {
+  /** While a place runs the engine tells what is in the way, and this is the number of the thing that is put. */
+  private readonly running: number | null
+
+  constructor(level: Layout, kinds: KindsFacts, host: Asked, sizes: Record<string, { size: V3; middle: V3 } | null>, patrols: readonly (readonly [spot: string, who: string])[], running: number | null = null) {
     this.level = level
+    this.running = running
     this.kinds = kinds
     this.host = host
     this.sizes = sizes
-    const s = level.spots[level.start.at]!
+    const s = level.start.at
     this.zones.push({ slab: { x: s[0], z: s[2], hu: 0.35, hv: 0.35, turn: 0 }, name: "the start", of: "", what: "start", hard: true, y0: s[1], y1: s[1] + 1.8 })
     for (const [spot, who] of patrols) { const p = level.spots[spot]; if (p) this.zones.push({ slab: { x: p[0], z: p[2], hu: 0.35, hv: 0.35, turn: 0 }, name: `${spot}, where ${who} goes`, of: who, what: "patrol", hard: false, y0: p[1], y1: p[1] + 1.8 }) }
   }
@@ -263,7 +267,7 @@ class Filler {
   board(name: string): Board {
     const had = this.boards[name]
     if (had) return had
-    const a = this.level.areas[name]!, b = new Board(a, this.host), mine = { u0: -a.hu, u1: a.hu, v0: -a.hv, v1: a.hv }
+    const it = this.level.areas[name]!, a = this.running === null ? it : { ...it, empty: false }, b = new Board(a, this.host), mine = { u0: -a.hu, u1: a.hu, v0: -a.hv, v1: a.hv }
     this.boards[name] = b
     const add = (r: Rect, t: Omit<Taken, keyof Rect>): void => { if (overlap(r, mine)) b.taken.push({ ...r, ...t }) }
     for (const d of this.level.doors) {
@@ -276,7 +280,7 @@ class Filler {
     }
     for (const n in this.level.areas) {
       const r = this.level.areas[n]!
-      if (r.kind !== "room" || r === a || Math.abs(inward(r.axes, a.axes.x, a.axes.z)[0]) < r.hu && Math.abs(inward(r.axes, a.axes.x, a.axes.z)[1]) < r.hv) continue
+      if (r.kind !== "room" || r === it || Math.abs(inward(r.axes, a.axes.x, a.axes.z)[0]) < r.hu && Math.abs(inward(r.axes, a.axes.x, a.axes.z)[1]) < r.hv) continue
       const o = within(a.axes, outer(r))
       if (overlap(o, mine)) { add(o, { y0: r.floor, y1: r.floor + (r.height ?? 0), name: n, of: "", what: "thing", hard: true }); b.block(o) }
     }
@@ -302,6 +306,7 @@ class Filler {
     for (const n in this.boards) this.mark(this.boards[n]!, p)
   }
   private mark(b: Board, p: Placed): void {
+    if (this.running !== null) return
     const a = b.area, k = p.block
     const r = within(a.axes, { x: k.at[0], z: k.at[2], hu: k.half[0], hv: k.half[2], turn: k.turn }), mine = { u0: -a.hu, u1: a.hu, v0: -a.hv, v1: a.hv }
     if (!overlap(r, mine)) return
@@ -383,18 +388,20 @@ class Filler {
     }
     // The scenery.
     if (!a.empty && !(t.facts.person && onGround)) {
-      const low = floor + (onGround ? 0.05 : 0.015)
-      if (onGround) {
-        const h = this.under(xz, half, floor, 0.07)
-        if (h === null) return null
+      const slack = onGround ? 0.07 : 0.02, stands = onGround || how.on !== null && !this.placed[how.on]
+      if (stands) {
+        const h = this.host.floor([x, floor + 0.4, z])
+        if (h === null || Math.abs(h - floor) > (onGround ? 0.3 : slack)) { this.why = h === null || h < floor ? "nothing is below it there" : "the scenery is in the way"; return null }
         floor = h
-      } else if (how.on && !this.placed[how.on]) {
-        const h = this.under(xz, half, floor, 0.02)
+      }
+      const low = floor + (onGround ? 0.05 : 0.015)
+      const block: Block = { at: [x, (low + floor + high) / 2, z], half: [Math.max(half[0] - 0.01, 0.005), Math.max((floor + high - low) / 2, 0.005), Math.max(half[2] - 0.01, 0.005)], turn: heading }
+      if (this.host.overlaps(block, this.running ?? -1).length) { this.why = this.running === null ? "the scenery is in the way" : "something is in the way"; return null }
+      if (stands) {
+        const h = this.under(xz, half, floor, slack)
         if (h === null) return null
         floor = h
       }
-      const block: Block = { at: [x, (low + floor + high) / 2, z], half: [Math.max(half[0] - 0.01, 0.005), Math.max((floor + high - low) / 2, 0.005), Math.max(half[2] - 0.01, 0.005)], turn: heading }
-      if (this.host.overlaps(block).length) { this.why = "the scenery is in the way"; return null }
       if (how.walled && !this.hasWall(a, how.walled, x, z, floor + Math.min(high / 2, 1), isAlong(how.walled) ? hv : hu)) { this.why = `there is no wall to the ${how.walled}`; return null }
       if (onGround && !front && t.blocks && !this.isNear(xz, half)) { this.why = "nobody could get to it"; return null }
     }
@@ -410,13 +417,12 @@ class Filler {
       block: { at: [x, floor + high / 2, z], half, turn: heading }, area: a.name, on: how.on, top: floor + (t.facts.top ?? high), walled: how.walled !== null, front,
     }
   }
-  /** The height of an even ground below something, near to one that is expected. */
+  /** The height of the ground below something, which has to be as high at its corners as in its middle. */
   private under(at: Axes, half: V3, y: number, slack: number): number | null {
-    let low = Infinity, high = -Infinity
-    for (let i = 0; i < 5; i++) {
-      const u = i ? (i & 1 ? 0.8 : -0.8) * half[0] : 0, v = i ? (i & 2 ? 0.8 : -0.8) * half[2] : 0
-      const [x, z] = outward(at, u, v), h = this.host.floor([x, y + 0.4, z])
-      if (h === null || Math.abs(h - y) > (slack < 0.05 ? slack : 0.3)) { this.why = h === null || h < y ? "nothing is below it there" : "the scenery is in the way"; return null }
+    let low = y, high = y
+    for (let i = 0; i < 4; i++) {
+      const [x, z] = outward(at, (i & 1 ? 0.8 : -0.8) * half[0], (i & 2 ? 0.8 : -0.8) * half[2]), h = this.host.floor([x, y + 0.4, z])
+      if (h === null || Math.abs(h - y) > slack) { this.why = "the ground is not even there"; return null }
       low = Math.min(low, h)
       high = Math.max(high, h)
     }
@@ -541,8 +547,9 @@ class Filler {
       : s!.tops.map(o => ({ at: [o.x, o.z] as const, hu: o.hu, hv: o.hv, turn: o.turn, heading: s!.heading }))
     const area = only ?? (p ? p.area : s!.area)
     if (!area) { this.why = `${to} is in no area`; return null }
-    const gap = w.gap ?? (t.facts.person ? 0.3 : 0.05)
-    for (const o of anchors) {
+    // Beside what belongs to the scene there can be a rail or a foot in the way.
+    const least = t.facts.person ? 0.3 : 0.05, gaps = w.gap !== undefined ? [w.gap] : s ? [least, least + 0.1, least + 0.2] : [least]
+    for (const gap of gaps) for (const o of anchors) {
       const x = axes(o.at[0], o.at[1], o.heading)
       const r = within(x, { x: o.at[0], z: o.at[1], hu: o.hu, hv: o.hv, turn: o.turn })
       for (const side of w.side === undefined ? ["right", "left", "front", "behind"] : [w.side]) {
@@ -724,11 +731,11 @@ const isObstacle = (person: boolean, body: string, half: V3): boolean => !person
 
 const KEYS = ["in", "on", "against", "corner", "next_to", "side", "at", "fills", "gap", "height", "shift", "facing", "patrol"] as const
 /** A put as it is in a file. */
-const written = (name: string, kind: string, w: WhereFacts & { patrol?: readonly string[] }): string =>
+const written = (name: string, kind: string, w: PutFacts["where"]): string =>
   `${name}: put("${kind}", { ${KEYS.filter(k => w[k] !== undefined).map(k => `${k}: ${JSON.stringify(w[k]).replaceAll(",", ", ")}`).join(", ")} })`
 
 /** The areas, things and spots that a put names, and what is wrong with them. */
-function misnamed(name: string, w: PutFacts, level: Level, things: Readonly<Record<string, unknown>>, at: string): Refusal[] {
+function misnamed(name: string, kind: string, w: PutFacts["where"], level: Layout, things: Readonly<Record<string, unknown>>, at: string): Refusal[] {
   const out: Refusal[] = [], areas = Object.keys(level.areas), spots = Object.keys(level.spots), surfaces = Object.keys(level.surfaces), others = Object.keys(things).filter(n => n !== name)
   // A room that was refused has its own refusal, so what names it is not wrong too.
   const gone = level.refused.map(r => r.more.at ?? "").filter(a => a.startsWith("areas.")).map(a => a.slice(6))
@@ -743,7 +750,7 @@ function misnamed(name: string, w: PutFacts, level: Level, things: Readonly<Reco
   check("corner", w.corner, ["north_east", "south_east", "south_west", "north_west"])
   if (w.side !== undefined) check("side", w.side, ["left", "right", "front", "behind", ...SIDES])
   const doors = level.doors.flatMap(d => d.spots)
-  if (w.fills !== undefined && spots.includes(w.fills) && !doors.includes(w.fills)) out.push(new Refusal(`${w.fills} is no doorway, so ${name} can't fill it`, { at, valid: doors.map(d => `fills: "${d}"`), example: written(name, w.put, { ...w, fills: doors[0] ?? "office.door" }) }))
+  if (w.fills !== undefined && spots.includes(w.fills) && !doors.includes(w.fills)) out.push(new Refusal(`${w.fills} is no doorway, so ${name} can't fill it`, { at, valid: doors.map(d => `fills: "${d}"`), example: written(name, kind, { ...w, fills: doors[0] ?? "office.door" }) }))
   else check("doorway", w.fills, doors)
   if (typeof w.facing === "string") check("thing, spot or direction", w.facing, [...others, ...spots, ...SIDES, "wall", "middle"])
   for (const p of w.patrol ?? []) check("spot", p, spots)
@@ -751,7 +758,7 @@ function misnamed(name: string, w: PutFacts, level: Level, things: Readonly<Reco
 }
 
 /** What a put needs before it can be looked at. */
-const needs = (w: PutFacts, things: Readonly<Record<string, unknown>>, name: string): string[] => [w.on, w.next_to].filter((n): n is string => n !== undefined && n in things && n !== name)
+const needs = (w: WhereFacts, things: Readonly<Record<string, unknown>>, name: string): string[] => [w.on, w.next_to].filter((n): n is string => n !== undefined && n in things && n !== name)
 
 /** Relations that can't be told together, by what a thing is put with first. */
 const ALONE: Readonly<Record<string, readonly (keyof WhereFacts)[]>> = {
@@ -834,34 +841,34 @@ function explain(f: Filler, t: Item, place: string): Refusal {
   return new Refusal(`${what}: ${why}`, { at, valid, ...(example ? { example } : {}) })
 }
 
-const itemOf = (f: Filler, name: string, where: PutFacts): Item | null => {
-  const facts = f.kinds[where.put], s = facts && f.size(facts)
-  return s ? { name, kind: where.put, facts, where, size: s.size, middle: s.middle, blocks: isObstacle(facts.person, facts.body, [s.size[0] / 2, 0, s.size[2] / 2]) && s.size[1] > 0.25 } : null
+const itemOf = (f: Filler, name: string, put: PutFacts): Item | null => {
+  const facts = f.kinds[put.put], s = facts && f.size(facts)
+  return s ? { name, kind: put.put, facts, where: put.where, size: s.size, middle: s.middle, blocks: isObstacle(facts.person, facts.body, [s.size[0] / 2, 0, s.size[2] / 2]) && s.size[1] > 0.25 } : null
 }
 /** What is bound the most comes first: doorways, points, corners, walls, what refers to others, and last what can be anywhere. */
-const rank = (w: PutFacts): number => w.fills !== undefined ? 0 : w.at !== undefined ? (typeof w.at === "string" ? 2 : 1) : w.corner !== undefined ? 3 : w.on !== undefined ? 5 : w.against !== undefined ? (w.shift !== undefined ? 1 : 4) : w.next_to !== undefined ? 6 : 7
+const rank = (w: WhereFacts): number => w.fills !== undefined ? 0 : w.at !== undefined ? (typeof w.at === "string" ? 2 : 1) : w.corner !== undefined ? 3 : w.on !== undefined ? 5 : w.against !== undefined ? (w.shift !== undefined ? 1 : 4) : w.next_to !== undefined ? 6 : 7
 
-export function fill(place: PlaceFacts, level: Level, kinds: KindsFacts, host: Asked): Filled {
-  const things = place.things as Readonly<Record<string, PutFacts>>, refused: Refusal[] = []
+export function fill(place: PlaceFacts, level: Layout, kinds: KindsFacts, host: Asked): Filled {
+  const things = place.things, refused: Refusal[] = []
   const at = (n: string): string => `things.${n}`
-  const patrols = Object.keys(things).flatMap(n => (things[n]!.patrol ?? []).map(s => [s, n] as const))
+  const patrols = Object.keys(things).flatMap(n => (things[n]!.where.patrol ?? []).map(s => [s, n] as const))
   const sizes: Record<string, { size: V3; middle: V3 } | null> = {}
 
   // Each put by itself: its names, its kind, and relations that go together.
   const items: Record<string, Item> = {}, first = new Filler(level, kinds, host, sizes, patrols)
   for (const name in things) {
-    const w = things[name]!, wrong = misnamed(name, w, level, things, at(name))
-    if (level.areas[name]) wrong.push(new Refusal(`both a thing and an area are called ${name}`, { at: at(name), example: written(`the_${name}`, w.put, w) }))
-    if (!kinds[w.put]) wrong.push(unknown("kind", w.put, Object.keys(kinds), { at: at(name) }))
-    const item = wrong.length ? null : itemOf(first, name, w)
-    if (!item && !wrong.length) wrong.push(new Refusal(`${w.put} has the model ${kinds[w.put]!.model}, whose size is not known`, { at: at(name) }))
+    const { put: kind, where: w } = things[name]!, wrong = misnamed(name, kind, w, level, things, at(name))
+    if (level.areas[name]) wrong.push(new Refusal(`both a thing and an area are called ${name}`, { at: at(name), example: written(`the_${name}`, kind, w) }))
+    if (!kinds[kind]) wrong.push(unknown("kind", kind, Object.keys(kinds), { at: at(name) }))
+    const item = wrong.length ? null : itemOf(first, name, things[name]!)
+    if (!item && !wrong.length) wrong.push(new Refusal(`${kind} has the model ${kinds[kind]!.model}, whose size is not known`, { at: at(name) }))
     for (const k in ALONE) if (w[k as keyof WhereFacts] !== undefined) {
       const bad = ALONE[k]!.filter(o => w[o] !== undefined && !(k === "on" && o === "height"))
-      if (bad.length) { const { put: _, ...rest } = w, kept = Object.fromEntries(Object.entries(rest).filter(([o]) => !(bad as string[]).includes(o))); wrong.push(new Refusal(`${k} already says where ${name} is, so ${bad.join(" and ")} can't be told too`, { at: at(name), example: written(name, w.put, kept) })) }
+      if (bad.length) { const kept = Object.fromEntries(Object.entries(w).filter(([o]) => !(bad as string[]).includes(o))); wrong.push(new Refusal(`${k} already says where ${name} is, so ${bad.join(" and ")} can't be told too`, { at: at(name), example: written(name, kind, kept) })) }
       break
     }
     const named = w.in !== undefined && level.areas[w.in] ? w.in : null, inner = named && typeof w.at === "string" ? level.spots[w.at] : named && w.at ? w.at as V3 : null
-    if (named && inner && !isIn(level, [inner[0], inner[1] + 0.05, inner[2]], named)) wrong.push(new Refusal(`${name} is told to be in ${named} and at ${JSON.stringify(w.at)}, which is not in ${named}`, { at: at(name), example: written(name, w.put, { in: named }) }))
+    if (named && inner && !isIn(level, [inner[0], inner[1] + 0.05, inner[2]], named)) wrong.push(new Refusal(`${name} is told to be in ${named} and at ${JSON.stringify(w.at)}, which is not in ${named}`, { at: at(name), example: written(name, kind, { in: named }) }))
     if (wrong.length) refused.push(...wrong)
     else items[name] = item!
   }
@@ -959,38 +966,38 @@ export function fill(place: PlaceFacts, level: Level, kinds: KindsFacts, host: A
   }
 
   // The player's way to all that has a use, and to everyone and where they go.
-  const begin = spots[level.start.at]!, from: V3 = [begin[0], begin[1], begin[2]]
-  const reach = (n: string, to: V3, what: string): void => {
-    if (host.way(from, to) === null) refused.push(new Refusal(`nobody can walk from the start to ${what}`, { at: at(n) }))
-  }
-  if (host.open(from[0], from[2]) === null) refused.push(new Refusal(`nobody can stand at the start, ${level.start.at}`, { at: "start", valid: Object.keys(level.areas).filter(a => { const p = level.spots[a]!; return host.open(p[0], p[2]) !== null }) }))
+  const from = level.start.at
+  const apart: [thing: string, what: string][] = []
+  const reach = (n: string, to: V3, what: string): void => { if (host.way(from, to) === null) apart.push([n, what]) }
+  if (host.open(from[0], from[2]) === null) refused.push(new Refusal(`nobody can stand at the start, ${level.start.spot ?? `[${from.join(", ")}]`}`, { at: "start", valid: Object.keys(level.areas).filter(a => { const p = level.spots[a]!; return host.open(p[0], p[2]) !== null }) }))
   else {
     const asked = new Set<string>()
     for (const n in f.placed) {
       const p = f.placed[n]!
       if (p.person) reach(n, p.at, n)
       else if (p.front && kinds[p.kind]!.use) reach(n, p.front, n)
-      for (const s of items[n]!.where.patrol ?? []) if (!asked.has(s)) { asked.add(s); if (spots[s]) reach(n, spots[s], `${s}, where ${n} goes`) }
+      for (const s of items[n]!.where.patrol ?? []) if (!asked.has(s)) { asked.add(s); if (spots[s]) reach(n, spots[s], s) }
     }
+    if (apart.length) refused.push(new Refusal(`nobody can walk from the start, ${level.start.spot ?? "where it is"}, to ${apart.map(a => a[1]).join(", ")}`, { at: at(apart[0]![0]) }))
   }
 
   // Which way the player looks: where they are told, or to the middle of where they are.
-  const home = level.areas[level.start.at.split(".")[0]!]!
+  const home = level.areas[level.start.area ?? Object.keys(level.areas)[0]!]!
   const look = level.start.facing ?? "middle"
   if (typeof look === "string" && look !== "middle" && look !== "wall" && !isSide(look) && !f.placed[look] && !level.spots[look] && !(look in things)) refused.push(unknown("thing, spot or direction", look, [...Object.keys(things), ...Object.keys(level.spots), ...SIDES, "middle"], { at: "start" }))
   return { things: Object.fromEntries(Object.keys(things).filter(n => f.placed[n]).map(n => [n, f.placed[n]!])), start: { at: from, heading: f.facing(look, home, from[0], from[2], null, false) ?? 0 }, spots, refused }
 }
 
 /**
- * A place for one more thing beside those that are there, or a refusal: for `put` and `goTo` while a place runs, and for the question whether something fits. `there` are
- * the things as they are now.
+ * A place for one more thing while a place runs, or a refusal: for `put` and `goTo`, and for the question whether something
+ * fits. `there` are the things as they are now, and `number` is how the engine counts the one that is put, or -1.
  */
-export function settle(level: Level, there: Readonly<Record<string, Placed>>, kinds: KindsFacts, host: Asked, name: string, where: PutFacts): Placed | Refusal {
-  const f = new Filler(level, kinds, host, {}, []), wrong = misnamed(name, where, level, there, name)
-  if (!kinds[where.put]) wrong.push(unknown("kind", where.put, Object.keys(kinds), { at: name }))
+export function settle(level: Layout, there: Readonly<Record<string, Placed>>, kinds: KindsFacts, host: Asked, name: string, put: PutFacts, number = -1): Placed | Refusal {
+  const f = new Filler(level, kinds, host, {}, [], number), wrong = misnamed(name, put.put, put.where, level, there, name)
+  if (!kinds[put.put]) wrong.push(unknown("kind", put.put, Object.keys(kinds), { at: name }))
   if (wrong.length) return wrong[0]!
   for (const n in there) if (n !== name) f.add(there[n]!)
-  const t = itemOf(f, name, where)
-  if (!t) return new Refusal(`the size of ${where.put} is not known`, { at: name })
-  return f.find(t, where) ?? explain(f, t, name)
+  const t = itemOf(f, name, put)
+  if (!t) return new Refusal(`the size of ${put.put} is not known`, { at: name })
+  return f.find(t, put.where) ?? explain(f, t, name)
 }

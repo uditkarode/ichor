@@ -4,7 +4,7 @@ import { axes, outward } from "./flat.js"
 import { settle } from "./fill.js"
 import type { Asked, KindsFacts, Placed } from "./fill.js"
 import { areaOf, isIn } from "./areas.js"
-import type { Level, WhereFacts } from "./areas.js"
+import type { Layout, WhereFacts } from "./areas.js"
 import { Refusal, unknown } from "./refusal.js"
 
 /** A spot, an area for its middle, the name of a thing, or a point. */
@@ -19,6 +19,8 @@ export interface Questions {
   secondsToWalk(from: Somewhere, to: Somewhere, speed?: number): number | null
   /** Whether someone can walk from one to where they have the other in reach. */
   canReach(from: Somewhere, to: Somewhere): boolean
+  /** Where someone stands who uses a thing or comes to a spot, on a side that can be reached from a point. */
+  before(what: string, from?: V3): V3 | null
   /** Whether something is seen by the eyes of someone who stands somewhere, light aside. */
   canSee(from: Somewhere, to: Somewhere): boolean
   /** Where one more thing would go, for a kind or a size, or a refusal that tells why it does not fit. */
@@ -29,20 +31,25 @@ const EYES = 1.64
 const WALK = 1.6
 const REACH = 2
 
-/**
- * `now` gives the things as they are at that moment, `spots` those of the filled place, and `number` how the engine counts a
- * thing, or -1.
- */
-export function questions(level: Level, spots: Readonly<Record<string, V3>>, now: () => Readonly<Record<string, Placed>>, number: (name: string) => number, kinds: KindsFacts, asked: Asked & Pick<typeof host, "ray">): Questions {
+/** What changes while a place runs: its things as they are now, the spots, and the kinds with their sizes. */
+export interface Now {
+  things(): Readonly<Record<string, Placed>>
+  spots(): Readonly<Record<string, V3>>
+  kinds(): KindsFacts
+  /** How the engine counts a thing, or -1. */
+  number(name: string): number
+}
+
+export function questions(level: Layout, now: Now, asked: Asked & Pick<typeof host, "ray">): Questions {
   const at = (what: Somewhere): V3 => {
     if (typeof what !== "string") return what
-    const p = now()[what]?.at ?? spots[what]
-    if (!p) throw unknown("thing or spot", what, [...Object.keys(now()), ...Object.keys(spots)])
+    const p = now.things()[what]?.at ?? now.spots()[what]
+    if (!p) throw unknown("thing or spot", what, [...Object.keys(now.things()), ...Object.keys(now.spots())])
     return p
   }
   /** Points of the ground from which something is in reach, the best first. */
   const ground = (what: Somewhere): V3[] => {
-    const things = now(), p = typeof what === "string" ? things[what] : undefined
+    const things = now.things(), p = typeof what === "string" ? things[what] : undefined
     if (!p) return [at(what)]
     if (p.person) return [p.at]
     let base = p
@@ -56,18 +63,20 @@ export function questions(level: Level, spots: Readonly<Record<string, V3>>, now
     return out
   }
   const way = (from: Somewhere, to: Somewhere): V3[] | null => {
-    for (const a of ground(from)) {
-      if (asked.open(a[0], a[2]) === null) continue
-      for (const b of ground(to)) {
-        const w = asked.open(b[0], b[2]) === null ? null : asked.way(a, b)
-        if (w) return [a, ...w]
-      }
-      return null
+    const a = ground(from).find(p => asked.open(p[0], p[2]) !== null)
+    if (a) for (const b of ground(to)) {
+      const w = asked.open(b[0], b[2]) === null ? null : asked.way(a, b)
+      if (w) return [a, ...w]
     }
     return null
   }
   return {
     at,
+    before(what, from) {
+      if (!now.things()[what]) return now.spots()[what] ?? null
+      const open = ground(what).filter(p => asked.open(p[0], p[2]) !== null)
+      return (from && open.find(p => asked.way(from, p) !== null)) ?? open[0] ?? null
+    },
     areaOf: what => areaOf(level, at(what)),
     isIn: (what, area) => {
       if (!level.areas[area]) throw unknown("area", area, Object.keys(level.areas))
@@ -81,14 +90,14 @@ export function questions(level: Level, spots: Readonly<Record<string, V3>>, now
     },
     canReach: (from, to) => way(from, to) !== null,
     canSee(from, to) {
-      const things = now(), a = typeof from === "string" ? things[from] : undefined, b = typeof to === "string" ? things[to] : undefined
+      const things = now.things(), a = typeof from === "string" ? things[from] : undefined, b = typeof to === "string" ? things[to] : undefined
       const [x, y, z] = a && !a.person ? a.block.at : at(from), eye: V3 = [x, y + (a && !a.person ? 0 : EYES), z]
       const points: V3[] = !b ? [[at(to)[0], at(to)[1] + 1, at(to)[2]]] : [0, 0.8].map((h): V3 => [b.block.at[0], b.block.at[1] + h * b.block.half[1], b.block.at[2]])
-      const self = typeof from === "string" && a ? number(from) : -1, wanted = b && typeof to === "string" ? number(to) : -1
+      const self = typeof from === "string" && a ? now.number(from) : -1, wanted = b && typeof to === "string" ? now.number(to) : -1
       return points.some(p => { const hit = asked.ray(eye, p, self); return !hit || hit.thing >= 0 && hit.thing === wanted || hit.share > 0.99 })
     },
     fits: (what, where) => typeof what === "string"
-      ? settle(level, now(), kinds, asked, `one more ${what}`, { put: what, ...where })
-      : settle(level, now(), { thing: { person: false, model: "", size: what, body: "still", use: false } }, asked, "it", { put: "thing", ...where }),
+      ? settle(level, now.things(), now.kinds(), asked, `one more ${what}`, { put: what, where })
+      : settle(level, now.things(), { thing: { person: false, model: "", size: what, body: "still", use: false } }, asked, "it", { put: "thing", where }),
   }
 }
