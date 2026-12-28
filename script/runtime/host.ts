@@ -117,10 +117,13 @@ export const host = {
   /** Walks for a moment towards a speed over the ground, and jumps. `eyes` is how high these are. Returns the feet, the
    * speed, whether they are on the ground, and the thing that they stand against, or -1. `pressed` is the thing
    * that moves and presses them against something, or -1. */
-  walk(speedX: number, speedZ: number, jump: number, eyes: number, seconds: number): { at: V3; speed: V3; grounded: boolean; touches: number; pressed: number } {
-    const n = numbers("walk", "", speedX, speedZ, jump, eyes, seconds)
-    return { at: [n[0]!, n[1]!, n[2]!], speed: [n[3]!, n[4]!, n[5]!], grounded: n[6] !== 0, touches: n[7]!, pressed: n[8]! }
+  walk(speedX: number, speedZ: number, jump: number, eyes: number, seconds: number, dives = false): { at: V3; speed: V3; grounded: boolean; touches: number; pressed: number; swims: boolean; deep: number } {
+    const n = numbers("walk", "", speedX, speedZ, jump, eyes, seconds, dives ? 1 : 0)
+    return { at: [n[0]!, n[1]!, n[2]!], speed: [n[3]!, n[4]!, n[5]!], grounded: n[6] !== 0, touches: n[7]!, pressed: n[8]!, swims: n[9] !== 0, deep: n[10]! }
   },
+  /** Whether there is water in the place, and the height of its surface at a point, or null where there is none. */
+  wet(): boolean { return numbers("wet", "")[0] === 1 },
+  water(x: number, z: number): number | null { return numbers("water", "", x, z)[0] ?? null },
   /** Takes the player along with what they stand on, after that moved. Returns the feet, and the radians clockwise that it turned them. */
   carry(seconds: number): { at: V3; turned: number } { const n = numbers("carry", "", seconds); return { at: [n[0]!, n[1]!, n[2]!], turned: n[3]! } },
 
@@ -204,7 +207,7 @@ export const host = {
   },
   moveAs(thing: number, speed: V3, spin: V3): void { ask("move_as", "", thing, ...speed, ...spin) },
   /** The player's body in the middle of a movement. */
-  standAs(at: V3, speed: V3, grounded: boolean): void { ask("stand_as", "", ...at, ...speed, grounded ? 1 : 0) },
+  standAs(at: V3, speed: V3, grounded: boolean, swims = false): void { ask("stand_as", "", ...at, ...speed, grounded ? 1 : 0, swims ? 1 : 0) },
 
   /** Lets the engine draw a frame of a test that plays again, for eyes that look there. Returns whether the test goes on. */
   frame(yaw: number, pitch: number): boolean { return numbers("frame", "", yaw, pitch)[0] !== 0 },

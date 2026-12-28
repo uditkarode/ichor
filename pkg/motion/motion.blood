@@ -101,6 +101,7 @@ pub struct Motion {
     /// What struck what in the last step.
     pub knocks: Vec<Knock> = []
     pub thuds: Vec<Thud> = []
+    pub splashes: Vec<Splash> = []
     pub solid_triangles: u64
     /// Those who fell.
     dolls: Vec<Doll> = []
@@ -113,6 +114,7 @@ pub struct Motion {
     roles: Vec<Role> = []
     /// The things among them that drive.
     pub rigs: Vec<Rig> = []
+    waters: Waters = Waters {}
 }
 
 fn vec3(v: math.Vec3) -> bbox3d.Vec3 { bbox3d.Vec3 { x: v.x, y: v.y, z: v.z } }
@@ -408,7 +410,7 @@ priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8],
             })
         }
     }
-    Motion { world: move w, bodies, shelves, solid_triangles: triangles, shapes: bbox3d.GeometryTable.new() }
+    Motion { world: move w, bodies, shelves, solid_triangles: triangles, shapes: bbox3d.GeometryTable.new(), waters: waters_of(s) }
 }
 
 /// The most seconds that one call makes up for.
@@ -425,6 +427,7 @@ fn steps_of(seconds: f32) -> (u64, f32) {
 pub fn Motion.step(mut m: Motion, seconds: f32) fails { MotionError } {
     m.knocks.clear()
     m.thuds.clear()
+    m.splashes.clear()
     if seconds <= 0.0 { return }
     let (n, dt) = steps_of(seconds)
     try {
@@ -436,6 +439,7 @@ pub fn Motion.step(mut m: Motion, seconds: f32) fails { MotionError } {
 }
 
 priv fn forward(mut m: Motion, seconds: f32) fails { bbox3d.WorldError } {
+    float(mut m, seconds)?
     let tires = roll(mut m, seconds)?
     m.world.step(seconds, 4)?
     unroll(mut m, tires, seconds)?

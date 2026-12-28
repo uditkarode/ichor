@@ -114,6 +114,7 @@ priv fn Hearing.is_known(mut h: Hearing, who: Striker, speed: f32) -> bool {
 priv fn Hearing.knock(mut h: Hearing, m: ichor.motion.Motion) {
     let now = h.time
     h.struck.retain({ s => now - s.1 < 0.09 })
+    for x in m.splashes { h.play(m, "splash", x.at, std.f32.clamp(x.speed * std.f32.sqrt(x.mass) * 0.03, 0.05, 1.5), false) }
     let thuds = m.thuds.clone()
     thuds.sort_by { a, b => if a.mass * a.speed * a.speed > b.mass * b.speed * b.speed { Ordering.Less } else { Ordering.Greater } }
     for t in thuds {

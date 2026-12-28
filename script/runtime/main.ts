@@ -784,7 +784,7 @@ function goOn(w: World, kept: Kept | null): void {
   host.music(s.music?.name ?? null, s.music?.loud ?? 1, SOFT)
   if (!kept) { seatAll(w); return }
   w.heard = kept.heard as World["heard"]
-  host.standAs(s.player.at, s.player.velocity, s.player.grounded)
+  host.standAs(s.player.at, s.player.velocity, s.player.grounded, !!s.player.swims)
   seatAll(w)
   if (!isExact(kept, filled) || !host.bringMotion(kept.motion)) for (const [name, { speed, spin }] of Object.entries(kept.speeds)) { const t = w.thing(name); if (t && !t.holder && !t.gone) host.moveAs(w.number(t), speed, spin) }
 }

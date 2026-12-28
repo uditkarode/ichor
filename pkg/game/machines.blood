@@ -82,6 +82,8 @@ fn Stage.answer_machine(mut st: Stage, mut m: ichor.motion.Motion, what: str, n:
             m.drive(n[0].to_u64(), n[1].to_f32(), n[2].to_f32(), n[3].to_f32())
             .Some(done)
         }
+        "wet" => .Some(.Numbers { list: [if m.has_water() { 1.0 } else { 0.0 }] })
+        "water" => .Some(.Numbers { list: if m.water_at(n[0].to_f32(), n[1].to_f32()) is .Some(y) { [y.to_f64()] } else { [] } })
         "drives_at" => {
             let (along, slides) = m.drives_at(n[0].to_u64())?
             .Some(.Numbers { list: [along.to_f64(), slides.to_f64(), if m.rig_of(n[0].to_u64()) is .Some(r) { m.rigs[r].gas.to_f64() } else { 0.0 }] })

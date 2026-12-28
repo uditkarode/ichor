@@ -18,6 +18,8 @@ import { isOver, MOST_EFFECTS, newEffect } from "./effects.js"
 import type { EffectLook, EffectState, PoseEffect } from "./effects.js"
 import { DOING, host } from "./host.js"
 import type { Q4, V3 } from "./host.js"
+import { eyesIn, wade, wet } from "./swimming.js"
+import type { SwimState } from "./swimming.js"
 import { giveWay, goOn, resume, ridersOf, takeAlong, trackOf } from "./carriers.js"
 import type { TrackState, Travel } from "./carriers.js"
 import { Held, NO_COPIES, State } from "./kernels.js"
@@ -134,6 +136,8 @@ export interface PersonState {
   rides?: RideState | null
   /** What they climb, and until when they get on nothing after that. */
   climbs?: ClimbState | null
+  /** How they swim, while the water is deep where they are. */
+  swims?: SwimState | null
   free?: number
   struck?: number
 }
@@ -277,7 +281,7 @@ export const freshPose = (): ThingState["pose"] => ({ now: [0, 0, 0, 0, 0], from
 /** The other way around, for what a rule gives as `who` or `by`. */
 const STATE = Symbol("state")
 /** What things and people have from the engine that a state can have under the same name, for games that count it by themselves. */
-const OWN_NAMES = new Set(["speed", "driver", "riders", "vehicle", "climbs"])
+const OWN_NAMES = new Set(["speed", "driver", "riders", "vehicle", "climbs", "swims", "dives"])
 
 export class World {
   /** Copies from before a change of the files that a rule showed in each tick. They go when no rule does that any more. */
@@ -637,6 +641,8 @@ export class World {
       facing: o => ahead(me(o).heading, me(o) === w.s.player ? w.s.player.pitch : 0),
       speed: o => { const t = vehicleOf(w, me(o)); return t ? Math.abs(speedOf(t)) : Math.hypot(me(o).speed, me(o).side) },
       climbs: o => { const c = me(o).climbs; return c && w.thing(c.on) ? w.faceOf(c.on) : null },
+      swims: o => !!me(o).swims,
+      dives: o => me(o).swims?.under === true,
       vehicle: o => { const t = vehicleOf(w, me(o)); return t && w.shapeOf(t) },
       sneaks: o => me(o).sneaks,
       posture: o => me(o).posture,
@@ -1229,20 +1235,22 @@ export class World {
       p.settles += up * 0.8 - back
       p.pitch = clamp(p.pitch + up - back, -1.5, 1.5)
     }
-    if (climb(this, given) || (i.jump && pullUpHere(this, h.pulls_up))) return
-    p.sneaks = i.sneak
+    if (climb(this, given) || (i.jump && pullUpHere(this, p.swims ? Math.max(h.pulls_up, 1.7) : h.pulls_up))) return
+    p.sneaks = i.sneak && !p.swims
     p.runs = i.run && !i.sneak && i.ahead > 0
     const want = add(scale(ahead(p.heading), i.ahead), scale(ahead(p.heading + Math.PI / 2), i.side))
     const much = Math.min(size3(want), 1)
     const pace = Math.min(p.sneaks ? h.sneak : p.runs ? h.run : i.ahead < 0 ? h.walk * 0.8 : h.walk, mostOf(p)) * much
     const way = scale(unit(want), pace)
-    const goal = (p.stance ? STANCES[p.stance.name]?.eyes : null) ?? (p.sneaks ? EYES_LOW : EYES)
+    const goal = p.swims ? eyesIn(i.sneak || much > 0) : (p.stance ? STANCES[p.stance.name]?.eyes : null) ?? (p.sneaks ? EYES_LOW : EYES)
     p.height += (goal - p.height) * (1 - Math.exp(-10 * i.dt))
-    const r = host.walk(way[0], way[2], i.jump ? 1 : 0, p.height, i.dt)
+    const r = host.walk(way[0], way[2], i.jump && !p.swims ? 1 : 0, p.height, i.dt, i.sneak)
     const went = flat(p.at, r.at)
     p.at = r.at
     p.velocity = r.speed
+    const fell = -p.velocity[1]
     p.speed = Math.hypot(r.speed[0], r.speed[2])
+    if (r.swims || p.swims) wet(this, p, r.swims, r.deep, r.swims && !p.swims ? Math.max(fell, 0) : 0)
     if (r.grounded && !p.grounded && r.speed[1] < -1) this.reach("steps", p.at, 2.5, "player")
     p.grounded = r.grounded
     if (p.grounded) this.tread(p, went, p.sneaks ? 0.12 : p.runs ? 3 : 1)
@@ -1418,7 +1426,7 @@ export class World {
     this.costs.ticks++
     this.touches.clear()
     this.play(i)
-    for (const p of s.people) if (this.isThere(p)) { if (p.rides || !listens(this, p, i.dt)) moveOn(this, p, i.dt); if (!p.rides) slide(p, i.dt) }
+    for (const p of s.people) if (this.isThere(p)) { if (p.rides || !listens(this, p, i.dt)) moveOn(this, p, i.dt); if (!p.rides) slide(p, i.dt); wade(this, p, i.dt) }
     this.show()
     for (const k of host.step(i.dt)) {
       const t = this.slots[k.thing]

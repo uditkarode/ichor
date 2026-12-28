@@ -100,6 +100,8 @@ export const texts = (all: TextsDef["all"]): Made => ({ of: "texts", def: { main
 export const translation = (all: TextsDef["all"]): Made => ({ of: "texts", def: { main: false, all } })
 export const put = (name: string, where: Record<string, any>): Put => ({ put: name, where })
 export const room = (size: string, how: object): object => ({ room: size, ...how })
+/** A zone full of water, with walls around it that stand on the ground. */
+export const pool = (from: number[], to: number[], how: { deep?: number; walls?: string | null; spots?: object } = {}): object => ({ zone: true, from, to, spots: how.spots ?? {}, water: { deep: how.deep ?? 1.4, walls: how.walls === undefined ? "tiles" : how.walls } })
 export const zone = (from: number[], to: number[], spots?: object): object => ({ zone: true, from, to, spots: spots ?? {} })
 
 /** All files of a game by what they are, with the name that their file gives them. */

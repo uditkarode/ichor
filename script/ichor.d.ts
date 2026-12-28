@@ -562,6 +562,10 @@ declare module "ichor" {
     readonly posture: "stands" | "sits" | "lies"
     /** What they climb. */
     readonly climbs: Thing | null
+    /** Whether they swim, which everybody does where the water is deeper than 1.25 m. */
+    readonly swims: boolean
+    /** Whether their eyes are below the water. The player dives while they sneak. */
+    readonly dives: boolean
     /** What they ride in. */
     readonly vehicle: Thing | null
     /** Things in their hands and pockets. The last one is in their hand, as long as it is one to be seen there. */
@@ -1068,6 +1072,13 @@ declare module "ichor" {
     /** Windows to the outside. */
     readonly windows?: readonly Direction[]
   }
+  /** Water with walls around it that stand on the floor of a room or on the ground. Between its corners it is full of water that is `deep` meters high, 1.4 by default. Whoever gets over the walls swims, and things in it float. */
+  export function pool(from: readonly [x: number, z: number], to: readonly [x: number, z: number], how?: {
+    readonly deep?: number
+    /** The material of the walls, "tiles" by default, or null for no walls, such as in a room that is full of water. */
+    readonly walls?: string | null
+    readonly spots?: Readonly<Record<string, readonly [x: number, z: number]>>
+  }): Zone
   /** A part of the ground with a name, between two corners: x and z. */
   export function zone(from: readonly [x: number, z: number], to: readonly [x: number, z: number], spots?: Readonly<Record<string, readonly [x: number, z: number]>>): Zone
 

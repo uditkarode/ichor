@@ -160,8 +160,8 @@ pub fn scene_of(b: Base, folders: Folders) -> ichor.scene.Scene needs { std.sys.
     let _ = s.settle_ground()
     if b.cuts.len() > 0 { let _ = s.cut([block_of(p) for p in b.cuts]) }
     name_materials(mut s, folders, b.materials)
-    if b.scene is .None { s.add_land(ichor.scene.Land.new(ichor.scene.LandDef { clear: b.clear.clone(), ..(b.land.clone() ?? open_land()) })) }
-    s.add_blocks([(block_of(x.block), x.material.clone()) for x in b.boxes if !x.thin])
+    if b.scene is .None { s.add_land(ichor.scene.Land.new(ichor.scene.LandDef { clear: b.clear.clone(), pools: pools_of(b), ..(b.land.clone() ?? open_land()) })) }
+    s.add_blocks([(block_of(x.block), x.material.clone()) for x in b.boxes if !x.thin && x.material != "water"])
     s.add_blocks_as("trim", true, [(block_of(x.block), x.material.clone()) for x in b.boxes if x.thin])
     for l in b.lamps { s.add_lamp(vec(l.at, 0), l.lumen.to_f32()) }
     let _ = s.light_lanterns()
@@ -172,6 +172,13 @@ pub fn scene_of(b: Base, folders: Folders) -> ichor.scene.Scene needs { std.sys.
     // The physics keep which color each surface sends back.
     s.find_colors()
     s
+}
+
+/// The boxes of water, as in `LandDef.pools`.
+priv fn pools_of(b: Base) -> Vec<f64> {
+    let out: Vec<f64> = []
+    for x in b.boxes { if x.material == "water" { for v in [x.block.at[0], x.block.at[2], x.block.half[0], x.block.half[2], x.block.turn, x.block.at[1] + x.block.half[1]] { out.push(v) } } }
+    out
 }
 
 /// Makes the materials of a game known to a scene.
@@ -479,12 +486,13 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             mark([])
         }
         "walk" => {
+            st.pawn.dives = n[5] != 0.0
             m.walk(mut st.pawn, math.Vec3.new(n[0].to_f32(), 0.0, n[1].to_f32()), if n[2] > 0.0 { ichor.motion.JUMP } else { 0.0 }, n[4].to_f32())?
             st.eyes = n[3].to_f32()
             let p = st.pawn
             let touches: f64 = -1.0
             for t in p.touches { if t.body is .Some(b) { if m.thing_of(b) is .Some(x) { touches = x.to_f64() } } }
-            mark([p.at.x.to_f64(), p.at.y.to_f64(), p.at.z.to_f64(), p.velocity.x.to_f64(), p.velocity.y.to_f64(), p.velocity.z.to_f64(), if p.on_ground { 1.0 } else { 0.0 }, touches, if p.pressed is .Some(t) { t.to_f64() } else { -1.0 }])
+            mark([p.at.x.to_f64(), p.at.y.to_f64(), p.at.z.to_f64(), p.velocity.x.to_f64(), p.velocity.y.to_f64(), p.velocity.z.to_f64(), if p.on_ground { 1.0 } else { 0.0 }, touches, if p.pressed is .Some(t) { t.to_f64() } else { -1.0 }, if p.swims { 1.0 } else { 0.0 }, p.deep.to_f64()])
         }
         "carry" => {
             m.carry(mut st.pawn, n[0].to_f32())?

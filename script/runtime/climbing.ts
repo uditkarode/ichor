@@ -206,13 +206,14 @@ export function catchOn(w: World, i: Input): boolean {
 /** The player pulls up on the edge before them. Returns whether there is one that they get to. */
 export function pullUpHere(w: World, highest: number): boolean {
   const p = w.s.player, way = ahead(p.heading)
-  if (!(highest > 0) || p.stance || !p.grounded) return false
-  for (const far of [0.35, 0.5, 0.65, 0.8]) {
+  if (!(highest > 0) || (p.swims ? p.swims.under : p.stance || !p.grounded)) return false
+  for (const far of [0.2, 0.35, 0.5, 0.65, 0.8]) {
     const over = add(p.at, scale(way, far + 0.28)), y = host.top([over[0], p.at[1] + highest + 0.3, over[2]])
     if (y === null || y - p.at[1] < LOW_LEDGE || y - p.at[1] > Math.min(highest, 2.2)) continue
     // The wall below the edge is right before them, and there is room above both places.
     const hit = host.ray(add(p.at, [0, y - p.at[1] - 0.12, 0]), add(over, [0, y - p.at[1] - 0.12, 0])), to: V3 = [over[0], y, over[2]]
     if (!hit || !fits(to, -1) || host.ray(add(p.at, [0, 0.5, 0]), [p.at[0], y + 1.5, p.at[2]])) continue
+    if (p.swims) { p.stance = p.swims.before; p.swims = null }
     startAct(w, p, "pull_up", { to })
     // A lower edge is a later part of the same movement.
     let since = 0
