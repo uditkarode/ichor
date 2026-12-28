@@ -945,10 +945,11 @@ def furniture(s):
     # Clothes and bags, most of them on chairs.
     for name, at, turn in (
         ("jacket_navy", (0.619, 0, -5.1762), 72), ("coat_wool", (-0.0385, 0, -2.6725), -112), 
-        ("scarf", (0.10, 0, -7.6), -80), ("jacket_beige", (-1.3, 0, -7.6), 85), ("bag_suede", (1.50, 0.60, -3.42), 100), ("bag_canvas", (-0.45, 0, -2.35), 30),
+        ("scarf", (0.10, 0, -7.6), -80), ("jacket_beige", (-1.3, 0, -7.6), 85), ("bag_canvas", (-0.45, 0, -2.35), 30),
     ):
         s.prop(name, at, turn)
-    s.prop("cardigan", (1.81, 0, -3.415), -48, paint={"": {"color": (0.42, 0.41, 0.42)}})
+    s.prop("bag_suede", (1.57, 0.590, -3.47), 118, size=0.85)
+    s.prop("cardigan", (1.81, 0, -3.415), -48, paint={"": {"color": (0.47, 0.46, 0.46)}})
     # A coat on the free chair between two tables and a backpack keep the evening sun off the stool and the ground behind them.
     s.prop("coat_wool", (0.10, 0, -3.56), -88, name="coat_black", paint={"": {"color": (0.35, 0.35, 0.38)}})
     s.prop("backpack", (0.86, 0, -4.38), 65, name="backpack_black", paint={"": {"color": (0.12, 0.12, 0.13)}})
