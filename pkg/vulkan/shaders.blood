@@ -52,14 +52,22 @@ fn State.open_pipelines(s: State) -> u64 needs { Sys, Call, std.Unsafe, std.sys.
     let out = d.result()
     let _ = Call.c4(s.calls.new_pipeline_cache, s.device, d.put(PipelineCacheInfo { size: bytes.len(), data }), 0, out)
     Sys.free(data)
+    let m: Moving = load(s.moving)
+    m.kept = bytes.len()
+    store(s.moving, m)
     load(out)
 }
 
+/// Writes the file, unless it holds as much already.
 fn State.keep_pipelines(s: State) needs { Sys, Call, std.Unsafe, std.sys.Fs } {
     let d = s.desk()
     let size = d.result()
     if s.pipelines == 0 || Call.c4(s.calls.pipeline_cache_data, s.device, s.pipelines, size, 0) != 0 { return }
     let count: u64 = load(size)
+    let m: Moving = load(s.moving)
+    if count == m.kept { return }
+    m.kept = count
+    store(s.moving, m)
     let data = Sys.allocate(1, count + 4)
     let _ = Call.c4(s.calls.pipeline_cache_data, s.device, s.pipelines, size, data)
     let words: Vec<u32> = std.Vec.filled((count + 3) / 4, 0u32)

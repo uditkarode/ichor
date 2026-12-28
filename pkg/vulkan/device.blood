@@ -51,8 +51,8 @@ priv const CACHED: u32 = 8
     pipelines: u64 = 0
 }
 
-/// `made` counts pipelines that are not in the file of the cache yet, and `sent` the orders of the engine.
-@repr(C) @derive(Copy) priv struct Moving { next_texture: u32 = 1, uploading: u32 = 0, staged: u64 = 0, trouble: i32 = 0, made: u32 = 0, spares: u32 = 0, sent: u64 = 0 }
+/// `made` counts pipelines that may not be in the file of the cache yet, which has `kept` bytes, and `sent` the orders of the engine.
+@repr(C) @derive(Copy) priv struct Moving { next_texture: u32 = 1, uploading: u32 = 0, staged: u64 = 0, trouble: i32 = 0, made: u32 = 0, spares: u32 = 0, kept: u64 = 0, sent: u64 = 0 }
 
 /// A command buffer. `Cmd.raw` and `Pass.raw` are its address.
 @repr(C) @derive(Copy) priv struct Order {
