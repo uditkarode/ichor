@@ -574,7 +574,7 @@ export class World {
     const way = scale(unit(want), pace)
     const goal = p.sneaks ? EYES_LOW : EYES
     p.height += (goal - p.height) * (1 - Math.exp(-10 * i.dt))
-    const r = host.walk(way[0], way[2], i.jump ? 1 : 0, p.sneaks ? 1.2 : 1.8, i.dt)
+    const r = host.walk(way[0], way[2], i.jump ? 1 : 0, p.height, i.dt)
     const went = flat(p.at, r.at)
     p.at = r.at
     p.velocity = r.speed
@@ -632,6 +632,7 @@ export class World {
     this.touches.clear()
     this.play(i)
     for (const p of s.people) moveOn(this, p, i.dt)
+    this.show()
     for (const k of host.step(i.dt)) {
       const t = s.things[k.thing]
       if (!t) continue
@@ -689,7 +690,7 @@ export class World {
     }
   }
 
-  /** Hands what is shown to the engine. */
+  /** Tells the engine where everyone is. They are solid to the player and to things that roll. */
   show(): void {
     this.s.people.forEach((p, i) => host.person(i, p.at, p.heading, p.speed, p.saying && p.doing === DOING.stand ? DOING.talk : p.doing, p.looks))
   }

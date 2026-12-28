@@ -120,17 +120,21 @@ const calls: Record<string, (text: string) => unknown> = {
   engine_begin(text: string) {
     const { seed, keep } = JSON.parse(text || "{}") as { seed?: number; keep?: WorldState }
     world = begin(seed ?? 1, keep ?? null)
-    return { problems: takeProblems(world) }
+    world.show()
+    return { problems: takeProblems(world), turn: [world.s.player.heading, world.s.player.pitch] }
   },
 
   /** One frame of the live game. */
   engine_tick(text: string) {
     const w = running()
     const i = JSON.parse(text) as Input
-    if (!w.s.screens.paused && w.s.stage === "play") w.step(i)
-    w.show()
+    const plays = !w.s.screens.paused && w.s.stage === "play"
+    if (plays) w.step(i)
     const problems = takeProblems(w)
-    return w.s.next || problems.length ? { next: w.s.next, problems } : undefined
+    // A rule can turn the player, as by a `put`.
+    const turned = plays && w.s.player.heading !== i.yaw
+    if (!w.s.next && !problems.length && !turned) return undefined
+    return { next: w.s.next?.place ?? null, problems, turn: turned ? [w.s.player.heading, w.s.player.pitch] : null }
   },
 
   /** What there is to know about a word. */
@@ -159,9 +163,18 @@ const calls: Record<string, (text: string) => unknown> = {
   /** What the bot did in the last test, five numbers for each tick, to play it again with a picture. */
   engine_played() { return played },
 
-  engine_save() {
-    const w = running()
-    return w.s
+  engine_save() { return running().s },
+
+  /** What goes on in the live game, for `ichor do game`. */
+  engine_now() {
+    const { s, map } = running()
+    const at = (p: number[]): number[] => p.map(x => Math.round(x * 100) / 100)
+    return {
+      place: s.place, time: tenth(s.time), stage: s.stage, ...(s.ending ? { ending: s.ending } : {}), state: s.shared,
+      player: { at: at(s.player.at), area: map.areaOf(s.player.at), items: s.player.items, target: s.player.target, lit: tenth(s.player.lit) },
+      characters: Object.fromEntries(s.people.map(p => [p.name, { at: at(p.at), area: map.areaOf(p.at), task: p.task.name, notice: tenth(p.notice), sees: Object.keys(p.sees), ...p.state }])),
+      things: Object.fromEntries(s.things.filter(t => Object.keys(t.state).length || t.holder).map(t => [t.name, { ...t.state, ...(t.holder ? { holder: t.holder } : {}) }])),
+    }
   },
 
   /** Plays one test from the start of its place. */

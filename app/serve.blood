@@ -101,7 +101,7 @@ priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool, mut focused: 
             }
             .Click => {
                 s.stale = true
-                if holds {
+                if holds && s.plays.len() > 0 { s.tap("click")? } else if holds {
                     let at = s.throws_from()
                     let _ = s.motion.throw("ball", at, s.r.camera.forward.scale(14.0))?
                 }
@@ -142,7 +142,7 @@ const PARENT: std.sys.Token = std.sys.Token { raw: 2 }
 /// Runs the session until someone says quit. `claimed` is what `claim` gave for the path, and without it nobody can send
 /// commands. With `parent`, stdin belongs to the
 /// program that started this one, and the display ends with it.
-pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>) needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Stdio } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
+pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>) needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.script.Js, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
     let poller = std.sys.Poll.open()?
     let listener: Option<std.os.Fd> = if claimed is .Some(_) { .Some(listen_at(path)?) } else { .None }
     defer close_any(move listener)
@@ -156,6 +156,10 @@ pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool
     let focused = false
     let samples: Vec<f32> = []
     while !s.quit {
+        if s.plays.len() > 0 {
+            s.follow_files()?
+            for line in std.mem.replace(mut s.plays[0].tells, []) { std.sys.Stdio.write_out("$line\n")? }
+        }
         if s.playing && window is .Some(_) { s.r.wait_turn()? }
         if window is .Some(w) { grabbed = follow(mut s, w, grabbed, mut focused)? }
         let shown = if window is .Some(w) { ichor.gpu.Screen.is_shown(w) } else { false }
@@ -223,10 +227,12 @@ priv fn give_up(path: str, claimed: std.os.Fd) needs { std.sys.Fs } fails { std.
     std.sys.Fs.lock(claimed, .Unlock)?
 }
 
-priv fn answer(mut s: Session, listener: std.os.Fd, path: str, claimed: std.os.Fd, mut listens: bool) needs { ichor.gpu.Gpu, std.sys.Fs, std.sys.Unix, std.sys.Poll } fails { std.sys.IoError } {
+priv fn answer(mut s: Session, listener: std.os.Fd, path: str, claimed: std.os.Fd, mut listens: bool) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Poll } fails { std.sys.IoError } {
     let fd = std.sys.Unix.accept(listener)?
     defer std.sys.Fs.close_quiet(move fd)
     let .Some(line) = read_line(fd)? else { return }
+    // Whoever changed a file and asks right after that is told about the game as it is with the new file.
+    s.follow_files()?
     let reply = if line.len() < LONGEST_LINE { s.run(line) } else { Refused { why: "a command has at most $LONGEST_LINE letters. Longer lists go into a file, for run file=" }.answer() }
     // Whoever hears that the display ended may start another one of the same name at once.
     if s.quit && listens {

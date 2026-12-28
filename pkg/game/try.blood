@@ -15,22 +15,47 @@ priv fn odd(what: str) -> Wrong { Wrong { json: "{\"ok\":false,\"failed\":[{\"wh
 
 priv fn decode<T: std.Json>(text: str, what: str) -> T fails { Wrong } { try { std.json.decode<T>(text)? } catch { std.json.Bad { .. } => fail odd(what) } }
 
+/// The place of that name, or the one that the game begins with.
+pub fn Game.place_named(g: Game, name: Option<str>) -> str fails { Wrong } {
+    let about: About = decode(g.about, "what the game has")?
+    let place = (name ?? about.first).clone()
+    if !about.places.contains(place) { fail Wrong { json: "{\"ok\":false,\"failed\":[{\"why\":\"there is no place ${place}\",\"valid\":${std.json.encode(about.places)}}]}" } }
+    place
+}
+
+/// Begins a place with the scene that it stands on. Returns that, and how the scripts told it.
+pub fn Game.lay(mut g: Game, place: str, library: str) -> (Base, str) needs { ichor.script.Js, std.sys.Fs } fails { Wrong } {
+    let text = g.tell("engine_base", place, library)?
+    let base: Base = decode(text, "a scene")?
+    (base, text)
+}
+
+/// Asks the scripts what goes where in the place that `lay` began. Returns how they told it, for `filling_in`.
+pub fn Game.ask_filling(mut g: Game, mut st: Stage, mut m: ichor.motion.Motion, place: str) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } {
+    let text = g.call(mut st, mut m, "engine_fill", place)?
+    let v = try { std.json.Value.parse_bytes(std.bytes.of_str(text))? } catch { std.json.Bad { .. } => fail odd("things") }
+    let .Some(part) = v.get_view("filling") else { fail odd("things") }
+    part.encode()
+}
+
+/// The things, characters and models of a place, and the shapes of the models for the physics.
+pub fn filling_in(text: str) -> (Filling, Vec<Shape>) fails { Wrong } {
+    let sizes: Models = decode(text, "models")?
+    let f: Filling = decode(text, "things")?
+    (f, [Shape { name: x.name.clone(), size: vec(x.size, 0), middle: math.Vec3.new(0.0, x.size[1].to_f32() * 0.5, 0.0) } for x in sizes.models])
+}
+
 /// Loads a place without a picture, up to where its first moment can begin.
 pub fn Game.set(mut g: Game, place: str, library: str) -> Set needs { ichor.script.Js, std.sys.Fs } fails { Wrong, Broken, ichor.motion.MotionError } {
-    let base: Base = decode(g.tell("engine_base", place, library)?, "a scene")?
+    let (base, _) = g.lay(place, library)?
     let s = try { scene_of(base, g.folders.engine)? } catch {
         std.sys.IoError { path, kind } => fail Broken { why: "$path: $kind" }
         ichor.scene.BadFile { path, why } => fail Broken { why: "$path: $why" }
     }
     let m = ichor.motion.Motion.new(s, [], kinds_of(s), [])?
     let st = Stage.new(s, vec(base.start, 0), library, g.folders.out("js"))
-    let text = g.call(mut st, mut m, "engine_fill", place)?
-    let v = try { std.json.Value.parse_bytes(std.bytes.of_str(text))? } catch { std.json.Bad { .. } => fail odd("things") }
-    let .Some(part_) = v.get_view("filling") else { fail odd("things") }
-    let part = part_.encode()
-    let sizes: Models = decode(part, "models")?
-    for x in sizes.models { st.shapes.push(Shape { name: x.name.clone(), size: vec(x.size, 0), middle: math.Vec3.new(0.0, x.size[1].to_f32() * 0.5, 0.0) }) }
-    let f: Filling = decode(part, "things")?
+    let (f, shapes) = filling_in(g.ask_filling(mut st, mut m, place)?)?
+    st.shapes = move shapes
     m.host(f.people.len(), ichor.sound.Stuff.Cloth.index())?
     st.fill(mut m, f, [], [])?
     Set { stage: st, motion: m }
@@ -84,9 +109,7 @@ pub fn trial(folders: Folders, library: str, aim: Aim, code: str) -> str needs {
     try {
         let mistakes = g.check_types()?
         if g.tell("engine_found", mistakes, library)? != "" { return g.tell("engine_answer", "", library)? }
-        let about: About = decode(g.about, "what the game has")?
-        let place = aim.place ?? about.first
-        if !about.places.contains(place) { fail Wrong { json: "{\"ok\":false,\"failed\":[{\"why\":\"there is no place ${place}\",\"valid\":${std.json.encode(about.places)}}]}" } }
+        let place = g.place_named(aim.place)?
         let set = g.set(place, library)?
         g.call(mut set.stage, mut set.motion, "engine_run", "{\"seed\":${aim.seed}}")?
     } catch { Wrong { json } => json, _ => ? }

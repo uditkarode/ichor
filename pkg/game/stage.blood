@@ -29,6 +29,9 @@ pub struct News {
     pub mouse_free: bool = false
     pub log: Vec<str> = []
 }
+/// The number of `sit` in DOING of script/runtime/host.ts.
+pub const SITS: f64 = 3.0
+
 /// A character: where they are, what they do, and the point that they look at.
 pub struct Shown { pub at: math.Vec3, pub heading: f32, pub speed: f32, pub doing: u64, pub looks: Option<math.Vec3> }
 
@@ -41,6 +44,11 @@ pub struct Stage {
     priv closed: Vec<ichor.crowd.Block> = []
     /// The loose things of the scene before anything happened.
     priv fresh: Vec<u8> = []
+    /// The number of the first character of the game among all people who have a body.
+    pub first: u64 = 0
+    /// How high the eyes of the player are, and the seconds of the last step.
+    pub eyes: f32 = 1.64
+    priv seconds: f32 = 0.0167
     pub news: News = News {}
     /// Models and figures that are there without a game, as JSON.
     pub library: str
@@ -77,6 +85,14 @@ pub fn kinds_of(s: ichor.scene.Scene) -> Vec<u8> {
     let loose: Vec<bool> = std.Vec.filled(s.materials.len(), false)
     for i in s.instances { if s.objects[i.object.to_u64()].moves { loose[s.meshes[i.mesh.to_u64()].material.to_u64()] = true } }
     [(ichor.sound.Stuff.of_name(s.material_names[m]) ?? (if loose[m] { ichor.sound.Stuff.Wood } else { ichor.sound.Stuff.Stone })).index() for m in 0..s.materials.len()]
+}
+
+/// Takes all things out of the way, for scripts that work out anew where they go.
+pub fn Stage.clear(mut st: Stage, mut m: ichor.motion.Motion) fails { ichor.motion.MotionError } {
+    for t in 0..m.things() {
+        m.set_mode(t, .Gone)?
+        st.close(m, t)?
+    }
 }
 
 pub fn Stage.new(s: ichor.scene.Scene, start: math.Vec3, library: str, scripts: str) -> Stage {
@@ -175,7 +191,8 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             mark([])
         }
         "step" => {
-            m.step(n[0].to_f32())?
+            st.seconds = n[0].to_f32()
+            m.step(st.seconds)?
             let out: Vec<f64> = []
             for k in m.knocks { if m.thing_of(k.body) is .Some(t) { for x in [t.to_f64(), k.speed.to_f64(), k.at.x.to_f64(), k.at.y.to_f64(), k.at.z.to_f64()] { out.push(x) } } }
             mark(out)
@@ -202,6 +219,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         }
         "walk" => {
             m.walk(mut st.pawn, math.Vec3.new(n[0].to_f32(), 0.0, n[1].to_f32()), if n[2] > 0.0 { ichor.motion.JUMP } else { 0.0 }, n[4].to_f32())?
+            st.eyes = n[3].to_f32()
             let p = st.pawn
             let touches: f64 = -1.0
             for t in p.touches { if t.body is .Some(b) { if m.thing_of(b) is .Some(x) { touches = x.to_f64() } } }
@@ -210,6 +228,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         "person" => {
             let who = n[0].to_u64()
             while st.news.people.len() <= who { st.news.people.push(Shown { at: math.Vec3.ZERO, heading: 0.0, speed: 0.0, doing: 0, looks: .None }) }
+            m.outline(st.first + who, .Some(vec(n, 1)), n[6] == SITS, st.seconds)?
             st.news.people[who] = Shown { at: vec(n, 1), heading: n[4].to_f32(), speed: n[5].to_f32(), doing: n[6].to_u64(), looks: if n.len() > 9 { .Some(vec(n, 7)) } else { .None } }
             mark([])
         }
