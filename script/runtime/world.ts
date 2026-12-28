@@ -10,6 +10,8 @@ import type { Q4, V3 } from "./host.js"
 import { Held, NO_COPIES, State } from "./kernels.js"
 import type { Copies } from "./kernels.js"
 import type { Level } from "./map.js"
+import { GESTURES, handle, middleOf, pointOf, SEAT, startAct, touches, WHOLE } from "./moves.js"
+import type { ActState } from "./moves.js"
 import { moveOn, resting } from "./people.js"
 import type { TaskState } from "./people.js"
 import { Story, short } from "./story.js"
@@ -40,7 +42,16 @@ export interface PersonState {
   state: Record<string, Data>
   at: V3
   heading: number
+  /** Meters a second along the heading and to the right of it, and radians a second that they turn. */
   speed: number
+  side: number
+  spin: number
+  sneaks: boolean
+  posture: "stands" | "sits" | "lies"
+  /** What they sit on. */
+  seat: string | null
+  /** What they do with their hands or their whole body right now. */
+  act: ActState | null
   items: string[]
   task: TaskState
   route: { spots: string[]; wait: number }
@@ -49,7 +60,6 @@ export interface PersonState {
   /** What they have in sight, or had a moment ago: where it was, and for how long it is gone. */
   sees: Record<string, { last: V3; gone: number }>
   saying: { text: string; until: number } | null
-  doing: number
   looks: V3 | null
   /** Meters walked since the last foot came down. */
   stride: number
@@ -58,7 +68,6 @@ export interface PlayerState extends PersonState {
   pitch: number
   velocity: V3
   grounded: boolean
-  sneaks: boolean
   runs: boolean
   height: number
   lit: number
@@ -117,6 +126,9 @@ export interface Problem { rule: string; error: unknown; count: number }
 const HINT_SECONDS = 3.5
 const EYES = 1.64
 const EYES_LOW = 1.05
+/** The same for someone who sits and someone who lies. */
+const EYES_SITTING = 1.2
+const EYES_LYING = 0.2
 export const TOUCH = 0.8
 /** How far beside the middle of the view something can be to be used, as a cosine. */
 const AIM = Math.cos(24 * RADIANS)
@@ -303,18 +315,32 @@ export class World {
   private makePeople(): object {
     const w = this
     const me = (o: any): PersonState => o[STATE]
-    const begin = (o: any, task: Partial<TaskState> & { name: string }): void => { const p = me(o); w.tale(`${p.name}.${task.name}`, `${p.name}.${task.name}(${task.who ?? (task.to ? short(task.to) : "")})`); p.task = { ...resting(w.s.time), ...task }; p.doing = DOING.stand; p.looks = null }
+    const begin = (o: any, task: Partial<TaskState> & Pick<TaskState, "name">): void => {
+      const p = me(o)
+      w.tale(`${p.name}.${task.name}`, `${p.name}.${task.name}(${task.who ?? (task.to ? short(task.to) : "")})`)
+      p.task = { ...resting(w.s.time), ...task }
+      p.looks = null
+      p.sneaks = false
+      if (p.act && !WHOLE.has(p.act.name)) p.act = null
+    }
+    const held = (o: any, what: any): string => {
+      const t = w.thingOf(what)
+      if (t.holder !== me(o).name) throw new Refusal(`${me(o).name} does not have ${t.name}`, { valid: me(o).items, example: `self.pickUp("${t.name}")` })
+      return t.name
+    }
     return Object.create(this.body, props({
       heading: o => degrees(me(o).heading),
       shown: () => true,
       is_player: o => me(o) === w.s.player,
       facing: o => ahead(me(o).heading, me(o) === w.s.player ? w.s.player.pitch : 0),
-      speed: o => me(o).speed,
+      speed: o => Math.hypot(me(o).speed, me(o).side),
+      sneaks: o => me(o).sneaks,
+      posture: o => me(o).posture,
       items: o => me(o).items.map(n => w.faceOf(n)),
       task: o => me(o).task.name,
       notice: o => me(o).notice,
     }, {
-      put: (o, where) => { const p = me(o); const r = w.map.resolve(p.name, p.kind, where); p.at = r.at; p.heading = headingOf(r.turn); if (p === w.s.player) host.stand(p.at) },
+      put: (o, where) => { const p = me(o); const r = w.map.resolve(p.name, p.kind, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
       has: (o, what: string) => me(o).items.some(n => n === what || w.thing(n)?.kind === what),
       give: (o, what) => w.take(me(o), w.thingOf(what)),
       drop: (o, what) => {
@@ -326,20 +352,47 @@ export class World {
       },
       canSee: (o, what) => w.sees(me(o), what[STATE]) > 0,
       hint: (o, text: string) => { if (me(o) !== w.s.player) return; w.tale(`the player reads "${text}"`); w.s.player.hint = { text, until: w.s.time + HINT_SECONDS } },
-      goTo: (o, where, how?: { run?: boolean }) => begin(o, { name: "goTo", to: w.target(me(o), where), run: how?.run ?? false }),
-      follow: (o, who, how?: { run?: boolean; distance?: number }) => begin(o, { name: "follow", who: who[STATE].name, run: how?.run ?? false, distance: how?.distance ?? 1.5 }),
+      goTo: (o, where, how?: Pace) => begin(o, { name: "goTo", to: w.target(me(o), where), ...pace(how) }),
+      follow: (o, who, how?: Pace & { distance?: number }) => begin(o, { name: "follow", who: who[STATE].name, ...pace(how), distance: how?.distance ?? 1.5 }),
       flee: (o, from, how?: { meters?: number }) => begin(o, { name: "flee", from: w.point(from), distance: how?.meters ?? 12, run: true }),
-      patrol: (o, spots?: string[], how?: { wait?: number }) => {
+      patrol: (o, spots?: string[], how?: Pace & { wait?: number }) => {
         const p = me(o)
         if (spots) p.route = { spots: [...spots], wait: how?.wait ?? p.route.wait }
         if (!p.route.spots.length) throw new Refusal(`${p.name} has no spots to patrol`, { example: `${p.name}: put("${p.kind}", { at: "bar", patrol: ["bar", "terrace"] })` })
         for (const x of p.route.spots) w.point(x)
-        begin(o, { name: "patrol", step: nearestSpot(w, p) })
+        begin(o, { name: "patrol", step: nearestSpot(w, p), ...pace(how) })
       },
       lookAt: (o, what) => begin(o, { name: "lookAt", from: w.point(what) }),
       lookAround: (o, seconds: number) => begin(o, { name: "lookAround", until: w.s.time + seconds, heading: me(o).heading }),
       sit: (o, on) => begin(o, { name: "sit", who: w.thingOf(on).name }),
+      stand: o => begin(o, { name: "stand" }),
+      fall: (o, how?: { push?: V3 }) => begin(o, { name: "fall", from: how?.push ?? scale(ahead(me(o).heading), -0.6) }),
       use: (o, what) => begin(o, { name: "use", who: typeof what === "string" ? what : what[STATE].name }),
+      pickUp: (o, what) => begin(o, { name: "pickUp", who: w.thingOf(what).name }),
+      putDown: (o, what, where?) => {
+        const p = me(o)
+        const name = held(o, what)
+        const at = add(p.at, scale(ahead(p.heading), 0.55))
+        begin(o, { name: "putDown", what: name, place: where === undefined ? { at: [at[0], host.top([at[0], at[1] + 1.3, at[2]]) ?? at[1], at[2]], turn: byHeading(p.heading) } : w.map.resolve(name, w.thing(name)!.kind, typeof where === "string" || Array.isArray(where) ? { at: where } : where) })
+      },
+      handOver: (o, what, to) => begin(o, { name: "handOver", what: held(o, what), who: typeof to === "string" ? w.someone(to).name : to[STATE].name }),
+      throw: (o, what, at) => {
+        const t = w.thing(held(o, what))!
+        if (w.kindOf(t).body !== "loose") throw new Refusal(`${t.name} can't be thrown: its kind ${t.kind} is not loose`, { at: `kinds/${t.kind}`, example: 'body: "loose", carry: true' })
+        const x = at && typeof at === "object" && STATE in at ? at[STATE] : typeof at === "string" ? w.thing(at) ?? w.person(at) : null
+        begin(o, { name: "throw", what: t.name, to: x ? ("home" in x ? middleOf(w, x) : add(x.at, [0, 1.2, 0])) : [...w.point(at)] as V3 })
+      },
+      knock: (o, on) => begin(o, { name: "knock", who: w.thingOf(on).name }),
+      act: (o, gesture: string, how?: { at?: any; seconds?: number }) => {
+        if (!(gesture in GESTURES)) throw unknown("gesture", gesture, Object.keys(GESTURES))
+        const p = me(o)
+        const at = how?.at
+        const who = typeof at === "string" ? (w.thing(at) ?? w.person(at))?.name ?? null : at && typeof at === "object" && STATE in at ? at[STATE].name as string : null
+        const to = at === undefined || who ? null : [...w.point(at)] as V3
+        const seconds = how?.seconds === undefined ? undefined : clamp(how.seconds, 0.3, 1e6)
+        if (p === w.s.player) startAct(w, p, gesture, { to, about: who, ...(seconds === undefined ? {} : { seconds }) })
+        else begin(o, { name: "act", gesture, who, to, distance: seconds ?? 0 })
+      },
       wait: (o, seconds: number) => begin(o, { name: "wait", until: w.s.time + seconds }),
       say: (o, text: string, how?: { seconds?: number }) => { const p = me(o); w.tale(`${p.name} says "${text}"`); p.saying = { text, until: w.s.time + (how?.seconds ?? 1.5 + text.length * 0.055) }; w.emit("voice", add(p.at, [0, 1.6, 0]), 1, p.name) },
     }))
@@ -350,7 +403,6 @@ export class World {
       [STATE]: { get: () => w.s.player },
       ...props({
         lit: () => w.s.player.lit,
-        sneaks: () => w.s.player.sneaks,
         runs: () => w.s.player.runs,
         target: () => (w.s.player.target ? w.faceOf(w.s.player.target) : null),
       }, {}),
@@ -402,6 +454,13 @@ export class World {
 
   // --- Things
 
+  /** The number of a thing, or -1 for a character. */
+  numberOf(name: string): number { return this.numbers.get(name) ?? -1 }
+  someone(name: string): PersonState {
+    const p = this.person(name)
+    if (!p) throw unknown("character", name, ["player", ...this.s.people.map(x => x.name)])
+    return p
+  }
   thingOf(what: any): ThingState {
     if (typeof what === "string") { const t = this.thing(what); if (t) return t; throw unknown("thing", what, this.s.things.map(t => t.name)) }
     const t = what[STATE]
@@ -482,16 +541,17 @@ export class World {
 
   // --- Senses
 
-  eyes(p: PersonState): V3 { return add(p.at, [0, p === this.s.player ? this.s.player.height : EYES, 0]) }
+  eyes(p: PersonState): V3 { return add(p.at, [0, this.tall(p), 0]) }
+  private tall(p: PersonState): number { return p === this.s.player ? this.s.player.height : p.posture === "lies" ? EYES_LYING : p.posture === "sits" ? EYES_SITTING : p.sneaks ? EYES_LOW : EYES }
   /** How well someone makes something out, from 0 for not at all to 1. */
   sees(who: PersonState, what: ThingState | PersonState): number {
     const def = who === this.s.player ? null : this.characterOf(who)
-    if (def?.sight === false) return 0
+    if (def?.sight === false || who.posture === "lies") return 0
     const far = def?.sight?.far ?? 14
     const wide = (def?.sight?.wide ?? 120) * RADIANS
     const from = this.eyes(who)
     const person = !("home" in what)
-    const height = person ? (what === this.s.player ? this.s.player.height : EYES) : 0.1
+    const height = person ? this.tall(what) : 0.1
     const top = add(what.at, [0, height, 0])
     const way = sub(top, from)
     const d = size3(way)
@@ -504,12 +564,12 @@ export class World {
     const lit = what === this.s.player ? this.s.player.lit : lightness(host.light(add(what.at, [0, height * 0.7, 0])))
     const near = 1 - (d / far) * 0.85
     const edge = 1 - 0.7 * (off / (wide / 2))
-    const low = what === this.s.player && this.s.player.sneaks ? 0.7 : 1
+    const low = person && what.sneaks ? 0.7 : 1
     return clamp(near * Math.max(edge, 0.3) * low * Math.max(lit, d < 1.5 ? 0.5 : 0), 0, 1)
   }
   /** How loud something is where someone stands, from 0 for not to be heard to 1. */
   private hears(who: PersonState, sound: { at: V3; level: number }): number {
-    const good = this.characterOf(who).hearing ?? 1
+    const good = who.posture === "lies" ? 0 : this.characterOf(who).hearing ?? 1
     if (good <= 0) return 0
     const ear = this.eyes(who)
     let d = distance(ear, sound.at)
@@ -646,8 +706,21 @@ export class World {
     p.grounded = r.grounded
     if (p.grounded) this.tread(p, went, p.sneaks ? 0.12 : p.runs ? 3 : 1)
     if (r.touches >= 0) this.touches.add(`player ${this.s.things[r.touches]?.name}`)
-    if (i.use && p.target) this.use(p, p.target)
-    if (i.throw) this.throw()
+    if (p.act && this.s.time >= p.act.begun + p.act.seconds) p.act = null
+    if (i.use && p.target) this.reachFor(p.target)
+    if (p.act?.name === "throw") { if (touches(this, p)) this.throw(p.act.thing!) }
+    else if (i.throw) {
+      const name = [...p.items].reverse().find(n => this.kindOf(this.thing(n)!).body === "loose")
+      if (name) startAct(this, p, "throw", { thing: name })
+    }
+  }
+  /** The player uses something at once, and their hand goes there. */
+  private reachFor(name: string): void {
+    const p = this.s.player
+    const t = this.thing(name)
+    const takes = t !== null && !!this.kindOf(t).carry
+    startAct(this, p, takes ? "take" : "reach", { to: !t ? add(this.person(name)!.at, [0, 1.15, 0]) : takes ? middleOf(this, t) : handle(this, p, t, 1.15), thing: takes ? name : null })
+    this.use(p, name)
   }
   /** Tells the place of the game's own keys, also while a screen lets the world stand still. */
   keys(keys: readonly string[]): void { for (const key of keys) this.call(`${this.s.place}.press`, this.def.on?.["press"], { key }) }
@@ -667,11 +740,10 @@ export class World {
     this.tell(x, "use", { by: this.faceOf(who.name) })
     if (t && this.kindOf(t).carry && !t.holder && !t.gone) this.take(who, t)
   }
-  private throw(): void {
+  private throw(name: string): void {
     const p = this.s.player
-    const name = [...p.items].reverse().find(n => this.kindOf(this.thing(n)!).body === "loose")
-    if (!name) return
     const t = this.thing(name)!
+    if (t.holder !== p.name) return
     const look = ahead(p.heading, p.pitch)
     this.letGo(t)
     this.place(t, add(this.eyes(p), scale(look, 0.55)), byHeading(p.heading))
@@ -770,9 +842,22 @@ export class World {
     }
   }
 
-  /** Tells the engine where everyone is. They are solid to the player and to things that roll. */
+  /** Tells the engine where everyone is and what they do. Those who do not lie are solid to the player and to things that roll. */
   show(): void {
-    this.s.people.forEach((p, i) => host.person(i, p.at, p.heading, p.speed, p.saying && p.doing === DOING.stand ? DOING.talk : p.doing, p.looks))
+    this.s.people.forEach((p, i) => {
+      const doing = p.posture === "lies" ? DOING.lie : p.posture === "sits" ? DOING.sit : p.act?.name === "phone" ? DOING.phone : p.saying ? DOING.talk : DOING.stand
+      const seat = p.seat ? this.thing(p.seat) : null
+      host.person(i, p.at, p.heading, p.speed, p.side, p.sneaks, doing, (seat && this.modelOf(seat)?.top) ?? SEAT, p.looks)
+    })
+    const names: string[] = []
+    const numbers: number[] = []
+    for (const [i, p] of [this.s.player, ...this.s.people].entries()) {
+      if (!p.act) continue
+      const to = pointOf(this, p.act)
+      names.push(p.act.name)
+      numbers.push(i + 1, this.s.time - p.act.begun, p.act.seconds, p.act.touch, p.act.thing ? this.numberOf(p.act.thing) : -1, to ? 1 : 0, ...(to ?? [0, 0, 0]))
+    }
+    host.acts(names, numbers)
   }
 }
 
@@ -787,6 +872,9 @@ function nearestSpot(w: World, p: PersonState): number {
   p.route.spots.forEach((s, i) => { if (flat(w.point(s), p.at) < flat(w.point(p.route.spots[best]!), p.at)) best = i })
   return best
 }
+
+type Pace = { run?: boolean; sneak?: boolean }
+const pace = (how?: Pace): { run: boolean; sneak: boolean } => ({ run: how?.run ?? false, sneak: how?.sneak ?? false })
 
 export function inWords(x: unknown): string {
   if (typeof x === "string") return x

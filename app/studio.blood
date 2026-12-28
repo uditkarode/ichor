@@ -13,7 +13,7 @@ priv const OPENING: f32 = 26.0
 
 /// Where the camera of a view is: degrees around the model, clockwise from above with 0 in front of it, and degrees above it.
 priv struct Side { name: str, around: f32, above: f32 }
-priv const SIDES: [Side; 6] = [
+priv const ALL_SIDES: [Side; 6] = [
     Side { name: "front and east", around: 35.0, above: 22.0 }, Side { name: "front", around: 0.0, above: 6.0 }, Side { name: "back and west", around: 215.0, above: 22.0 }
     Side { name: "east", around: 90.0, above: 6.0 }, Side { name: "west", around: 270.0, above: 6.0 }, Side { name: "above", around: 0.0, above: 80.0 }
 ]
@@ -50,7 +50,7 @@ fn draw_models(dev: ichor.gpu.Device, folders: ichor.game.Folders, models: str, 
     let r = ichor.render.Renderer.new(dev, move world, view_, ichor.render.Settings { width: VIEW.0, height: VIEW.1, upscale: 1.0, texture_limit: 1024 }, "shaders")?
     r.look = ichor.render.Look { sun_height: 0.8, sun_heading: 5.6, sun: 90.0, haze: 2.0, clouds: 0.3, aperture: 0.0, shutter: 0.0, grain: 0.0, vignette: 0.0, contrast: 1.2, saturation: 1.0, ..ichor.render.Look {} }
 
-    let shots: Vec<(u64, Side)> = if made.len() == 1 { [(0, x.clone()) for x in SIDES] } else { [(i, SIDES[0].clone()) for i in 0..made.len()] }
+    let shots: Vec<(u64, Side)> = if made.len() == 1 { [(0, x.clone()) for x in ALL_SIDES] } else { [(i, ALL_SIDES[0].clone()) for i in 0..made.len()] }
     let across = if shots.len() < 3 { shots.len() } else { 3 }
     let down = (shots.len() + across - 1) / across
     let (w, h) = (VIEW.0.to_u64(), VIEW.1.to_u64())
@@ -65,7 +65,7 @@ fn draw_models(dev: ichor.gpu.Device, folders: ichor.game.Folders, models: str, 
         for row in 0..h { for k in 0..w { sheet[(y + row) * across * w + x + k] = p[row * w + k] } }
     }
     let _ = save_png(path, (across * w).to_u32(), (down * h).to_u32(), sheet, 0)?
-    if made.len() == 1 { [x.name.clone() for x in SIDES] } else { [m.name.clone() for m in made] }
+    if made.len() == 1 { [x.name.clone() for x in ALL_SIDES] } else { [m.name.clone() for m in made] }
 }
 
 /// A camera that has all of a box in its view.

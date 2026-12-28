@@ -10,7 +10,8 @@ A game is a folder of TypeScript files. This folder has what runs them.
 - `tests/` tests the runtime. `blood test pkg/script` runs it.
 - `bases/` has the scenes that places can be built on, with their named areas and surfaces.
 - `runtime/level.ts` works out a place: `areas.ts` its areas, walls, doorways and spots, `fill.ts` where each thing goes, `ground.ts` what stays open to walk on, `questions.ts` what tests and rules ask about it, and `plan.ts` the plan of it as shapes and as text. `tests/boxes.ts` stands in for the engine in the tests of these.
-- `runtime/host.ts` has the questions that the scripts can ask the engine, and `runtime/handover.ts` what they hand over when a place is loaded. The engine's side of both is in `app/game`.
+- `runtime/people.ts` has what characters do for each task, and `runtime/moves.ts` how long their movements take and where their hands go. `pkg/people` makes the poses: `acts.blood` from clips and in code, `hands.blood` for arms and fingers. To judge a movement, look at it as a strip: `ichor do name=… replay TEST of=ann from=right at=2 every=0.15 pictures=8 strip=1`. The answer also has numbers about it, such as how far feet slid.
+- `runtime/host.ts` has the questions that the scripts can ask the engine, and `runtime/handover.ts` what they hand over when a place is loaded. The engine's side of both is in `pkg/game`.
 
 ## How a game is loaded
 
@@ -21,6 +22,10 @@ A game is a folder of TypeScript files. This folder has what runs them.
 5. From then on the engine calls a tick for each frame, or a test calls ticks by itself.
 
 The same scripts run with and without a picture. A test has no renderer, and the host drops what is only for eyes and ears.
+
+## Marks
+
+Whoever plays in a window presses M at a moment that is wrong. `app/again.blood` then writes `out/marks/N.play`, which has how the place began and one line for each step since, with what `engine_tick` got. The same lines give the same world again, so `ichor do replay mark=N` shows it, and `ichor run mark=N` plays it without a picture and runs code at its end. `N.json` has what the game was like at that moment, for `ichor brief`, and `N.png` is the picture. `ichor done "SENTENCE" mark=N` removes them.
 
 ## Kernels
 

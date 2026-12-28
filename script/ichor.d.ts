@@ -124,8 +124,11 @@ declare module "ichor" {
     body?: "still" | "loose" | "thin"
     /** Kilograms, for loose things. By default it comes from the size. */
     weight?: number
-    /** Whether `use` puts it into the player's hands. */
-    carry?: boolean
+    /**
+     * Whether `use` puts it into the player's hands. With true its size decides how it is held: around it, on the flat hand, or
+     * between both hands when it is large. "by_handle" is for what hangs from the hand, as a bucket or a suitcase.
+     */
+    carry?: boolean | "one_hand" | "two_hands" | "by_handle"
     /** What the player reads while they look at it and can use it. While it returns null it can't be used, and what is in or behind it can. */
     hint?: (e: ThingEvent<T>) => string | null
     /** How the thing stands beside how it was placed, as a function of its state. The engine moves it there. */
@@ -211,8 +214,8 @@ declare module "ichor" {
   // Characters
 
   /**
-   * A kind of character, the default export of a file in kinds/. It does one task at a time: goTo, follow, patrol and so on
-   * begin one, and the last one counts.
+   * A kind of character, the default export of a file in kinds/. It does one task at a time: goTo, follow, pickUp, act and so on
+   * begin one, and the last one counts. `done` tells when it is over, so that a rule can begin the next.
    * @example
    * export default character({
    *   figure: "guard",
@@ -233,9 +236,10 @@ declare module "ichor" {
     figure: FigureName
     label?: string
     state?: S
-    /** Meters a second: 1.3 and 3.6 by default. */
+    /** Meters a second: 1.3, 3.6 and 0.9 by default. */
     walk?: number
     run?: number
+    sneak?: number
     /** How far they make someone out in good light, and the degrees from left to right that they take in. Darkness, distance
      * and the edge of the eye make it slower. false for someone who takes no notice. */
     sight?: { readonly far?: number; readonly wide?: number } | false
@@ -266,7 +270,11 @@ declare module "ichor" {
     hit?(e: CharacterEvent<S> & { readonly speed: number }): void
   }
   export interface Heard { readonly name: SoundName; readonly at: Vec3; readonly area: AreaName | null; /** From 0 to 1. */ readonly level: number; readonly by: Person | Thing | null }
-  export type Task = "goTo" | "follow" | "flee" | "patrol" | "lookAt" | "lookAround" | "sit" | "use" | "wait" | "none"
+  export type Task = "goTo" | "follow" | "flee" | "patrol" | "lookAt" | "lookAround" | "sit" | "stand" | "fall" | "use" | "pickUp" | "putDown" | "handOver" | "throw" | "knock" | "act" | "wait" | "none"
+  /** Gestures for `act`. They only show, and change nothing in the world. */
+  export type Gesture =
+    | "wave" | "point" | "nod" | "shake_head" | "shrug" | "clap" | "cheer" | "laugh" | "think" | "yawn" | "cough" | "stretch"
+    | "hands_up" | "startle" | "drink" | "dance" | "phone"
 
   /** The player or a character. */
   export interface Person extends Body {
@@ -275,7 +283,10 @@ declare module "ichor" {
     readonly facing: Vec3
     /** Meters a second. */
     readonly speed: number
-    /** Things in their hands and pockets. */
+    readonly sneaks: boolean
+    /** Someone who lies sees and hears nothing. */
+    readonly posture: "stands" | "sits" | "lies"
+    /** Things in their hands and pockets. The last one is in their hand, as long as it is one to be seen there. */
     readonly items: readonly Thing[]
     /** Whether they have a thing, by its name or its kind. */
     has(what: ThingName | KindName): boolean
@@ -287,24 +298,44 @@ declare module "ichor" {
     canSee(what: Body): boolean
     /** Shows a line of text to the player. For characters nothing happens. */
     hint(text: string): void
+    /** Makes a gesture, and `at` tells what it is about: `self.act("point", { at: who })`. For a character it is a task, and the
+     * player goes on meanwhile. `seconds` is for those that can go on for longer, such as hands_up. */
+    act(gesture: Gesture, how?: { readonly at?: Body | Spot | ThingName | Vec3; readonly seconds?: number }): void
   }
   export type Character<S = {}> = S & Person & {
     readonly task: Task
     /** From 0 for calm to 1 for certain: how far they made out the player. */
     readonly notice: number
-    goTo(where: Where | Spot | ThingName | Vec3, how?: { readonly run?: boolean }): void
+    goTo(where: Where | Spot | ThingName | Vec3, how?: { readonly run?: boolean; readonly sneak?: boolean }): void
     /** Stays within some meters of someone, 1.5 by default. `touch` begins at 0.8, so a chase needs less than that. */
-    follow(who: Person, how?: { readonly run?: boolean; readonly distance?: number }): void
+    follow(who: Person, how?: { readonly run?: boolean; readonly sneak?: boolean; readonly distance?: number }): void
     flee(from: Person | Vec3, how?: { readonly meters?: number }): void
     /** Goes from spot to spot again and again. Without spots, those that the place gave to it. */
-    patrol(spots?: readonly Spot[], how?: { readonly wait?: number }): void
+    patrol(spots?: readonly Spot[], how?: { readonly wait?: number; readonly run?: boolean; readonly sneak?: boolean }): void
     lookAt(what: Body | ThingName | Spot | Vec3): void
+    /** Looks here and there, as someone who heard something. */
     lookAround(seconds: number): void
+    /** Goes to a chair and sits down on it. They stay there until a task needs them to stand. */
     sit(on: Thing | ThingName): void
+    /** Gets up from a chair or from the ground. Tasks that need that do it by themselves. */
+    stand(): void
+    /** Falls and stays on the ground, away from `push` in meters a second, until another task lets them get up. */
+    fall(how?: { readonly push?: Vec3 }): void
     /** Says a line while they go on with their task. The player reads it, and others near hear it. */
     say(text: string, how?: { readonly seconds?: number }): void
     wait(seconds: number): void
+    /** Goes there and reaches out. The `use` rule runs when the hand is there. */
     use(what: Thing | ThingName): void
+    /** Goes there, bends for it as far as it takes, and has it in the hand. */
+    pickUp(what: Thing | ThingName): void
+    /** Puts something that they have down: where `put` in a place could have it, or right before them. */
+    putDown(what: Thing | ThingName, where?: Where | Spot | Vec3): void
+    /** Goes to someone and gives them something. */
+    handOver(what: Thing | ThingName, to: Person | ThingName | "player"): void
+    /** Throws something that they have, so that it comes down there. Its kind has to be loose. */
+    throw(what: Thing | ThingName, at: Body | Spot | ThingName | Vec3): void
+    /** Goes to a door and knocks on it, which others hear. */
+    knock(on: Thing | ThingName): void
   }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -313,7 +344,6 @@ declare module "ichor" {
   export interface Player extends Person {
     /** How much light falls on them, from 0 for pitch dark to 1 for a lit room. */
     readonly lit: number
-    readonly sneaks: boolean
     readonly runs: boolean
     /** What they look at and can reach. */
     readonly target: Thing | Character | null
@@ -471,7 +501,7 @@ declare module "ichor" {
    *   hinge: "left",
    *   parts: [
    *     { box: [0.9, 2.05, 0.045], material: "oak" },
-   *     { ball: 0.03, at: [0.38, 1.0, 0.05], material: "brass" },
+   *     { ball: 0.03, at: [-0.38, 1.0, -0.05], material: "brass" },
    *   ],
    * })
    */

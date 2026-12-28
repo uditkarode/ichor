@@ -4,7 +4,7 @@
  */
 import { Bot, Failed, moment } from "./bot.js"
 import { sorted } from "./defs.js"
-import type { Data, Files, ModelDef, PlaceDef } from "./defs.js"
+import type { Data, Files, KindDef, ModelDef, PlaceDef } from "./defs.js"
 import type { Base, Filling, MaterialMade, ModelMade } from "./handover.js"
 import { host } from "./host.js"
 import { help } from "./help.js"
@@ -47,6 +47,7 @@ let replay: { inputs: Input[]; next: number } | null = null
 const laidOut = new Set<string>()
 /** Where a thing is while someone carries it. */
 const BELOW: [number, number, number] = [0, -60, 0]
+const gripOf = (k: KindDef): Filling["things"][number]["grip"] => typeof k.carry === "string" ? k.carry : null
 const tenth = (x: number): number => Math.round(x * 10) / 10
 
 const game = (): Loaded => { if (!loaded) throw new Refusal("no game is loaded"); return loaded }
@@ -145,7 +146,7 @@ const calls: Record<string, (text: string) => unknown> = {
       const kind = files.kinds.get(t.kind)
       if (!kind) continue
       models.add(t.model)
-      things.push({ name: t.name, kind: t.kind, model: t.model, body: kind.body ?? "still", weight: kind.weight ?? null, at: BELOW, turn: [0, 0, 0, 1], shown: true })
+      things.push({ name: t.name, kind: t.kind, model: t.model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), at: BELOW, turn: [0, 0, 0, 1], shown: true })
     }
     for (const [n, p] of Object.entries(def.things)) {
       const at = placed.get(n)
@@ -155,7 +156,7 @@ const calls: Record<string, (text: string) => unknown> = {
       if (!kind) { people.push({ name: n, kind: p.put, figure: files.characters.get(p.put)!.figure, at: at.at, heading: at.heading }); continue }
       const model = modelName(p.put, kind.model)
       models.add(model)
-      things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, at: at.at, turn: at.turn, shown: true })
+      things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), at: at.at, turn: at.turn, shown: true })
     }
     // A pose can show any of the game's own models later.
     for (const m of files.models.keys()) models.add(m)
@@ -180,7 +181,9 @@ const calls: Record<string, (text: string) => unknown> = {
   /** One frame of the live game. The engine gives the keys that went down as they are called on the keyboard. */
   engine_tick(text: string) {
     const w = running()
-    const i = JSON.parse(text) as Input & Handling & { size: [number, number] }
+    const i = JSON.parse(text) as Input & Handling & { size: [number, number]; pressed?: string }
+    // What `ichor do click` did between two frames.
+    if (i.pressed !== undefined) { screens!.click(w, i.pressed); return undefined }
     const own = game().files.game.keys ?? {}
     const pressed = i.keys
     i.keys = Object.keys(own).filter(name => pressed.includes(own[name]!))
@@ -210,7 +213,7 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** The game on one screen. */
   engine_brief(text: string) {
-    const { about, last, done } = JSON.parse(text) as { about: string; last: string; done: string[] }
+    const { about, last, done, marks } = JSON.parse(text) as { about: string; last: string; done: string[]; marks: { mark: number; now: Now }[] }
     const { files } = game()
     const state = (d: object | undefined): string => Object.entries(d ?? {}).map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(" ")
     const rules = (d: { on?: object; events?: object }): string => [...Object.keys(d.on ?? {}), ...Object.keys(d.events ?? {})].join(" ")
@@ -224,6 +227,10 @@ const calls: Record<string, (text: string) => unknown> = {
       characters: Object.fromEntries([...files.characters].map(([n, k]) => [n, line(`figure ${k.figure}`, state(k.state), rules(k))])),
       screens: [...files.screens.keys()], models: [...files.models.keys()], tests: [...files.tests.keys()],
       last_try: result ?? "never", done,
+      ...(marks.length ? {
+        marks: marks.map(({ mark, now: { place, time, player, happened } }) => ({ mark, place, second: time, in: player.area, picture: `out/marks/${mark}.png`, happened: happened?.slice(-4) ?? [] })),
+        about_marks: "The human pressed M at these moments because something is wrong there. ichor run mark=1 'CODE' runs code at that moment, ichor do replay mark=1 last=8 pictures=6 shows the seconds before it, and ichor done \"SENTENCE\" mark=1 takes it off the list",
+      } : {}),
       ...(loadProblems.length ? { problems: loadProblems } : {}),
     }
   },
@@ -256,22 +263,21 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** The screens that show now as text, and what is wrong with them. */
   engine_screens() { return screens!.told(running()) },
-  /** Presses a button of a screen by its text. */
-  engine_click(text: string) { screens!.click(running(), text); return undefined },
 
   /** What goes on in the live game, for `ichor do game`. */
   engine_now() {
-    const { s, map, story } = running()
-    const happened = story.told(HAPPENED, asked_at > s.time ? -1 : asked_at)
+    const { s } = running()
+    const told = now(asked_at > s.time ? -1 : asked_at)
     asked_at = s.time
-    const at = (p: number[]): number[] => p.map(x => Math.round(x * 100) / 100)
-    return {
-      place: s.place, time: tenth(s.time), stage: s.stage, ...(s.ending ? { ending: s.ending } : {}), state: s.shared,
-      player: { at: at(s.player.at), area: map.areaOf(s.player.at), items: s.player.items, target: s.player.target, lit: tenth(s.player.lit) },
-      characters: Object.fromEntries(s.people.map(p => [p.name, { at: at(p.at), area: map.areaOf(p.at), task: p.task.name, notice: tenth(p.notice), sees: Object.keys(p.sees), ...p.state }])),
-      things: Object.fromEntries(s.things.filter(t => Object.keys(t.state).length || t.holder).map(t => [t.name, { ...t.state, ...(t.holder ? { holder: t.holder } : {}) }])),
-      ...(happened.length ? { happened } : {}),
-    }
+    return told
+  },
+
+  /** What a mark keeps beside the inputs, and a word on the screen for whoever pressed `key`. Nothing when the game has its own use for the key. */
+  engine_mark(key: string) {
+    if (key && Object.values(game().files.game.keys ?? {}).some(k => k === key)) return undefined
+    const told = now(-1)
+    if (key) screens!.note("Marked. Now tell your agent what is wrong.")
+    return told
   },
 
   /** Plays one test from the start of its place. */
@@ -306,11 +312,13 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** Runs a piece of code against a fresh place, and returns what it returns. */
   engine_run(text: string) {
-    const { seed } = JSON.parse(text || "{}") as { seed?: number }
+    const { seed, marked } = JSON.parse(text || "{}") as { seed?: number; marked?: boolean }
     const { files } = game()
     const f = (globalThis as unknown as { code_to_run: (e: object) => unknown }).code_to_run
-    const w = (world = begin(seed ?? 1, null))
-    const bot = new Bot(w, files, { place: w.s.place, play() {} }, (screens = new Screens(files)))
+    // At a mark, the place that runs is the one that someone played up to there.
+    const w = marked ? running() : (world = begin(seed ?? 1, null))
+    if (!marked) screens = new Screens(files)
+    const bot = new Bot(w, files, { place: w.s.place, play() {} }, screens!)
     try {
       const result = f({ bot, world: w.face, player: w.playerFace, level: asked(laid!) })
       return { ok: true, result: plain(result), ...(w.logs.length ? { log: w.logs.slice(-40) } : {}), ...(w.problems.length ? { problems: takeProblems(w) } : {}) }
@@ -337,6 +345,23 @@ const asked = ({ questions: q }: Laid): object => ({
     return got instanceof Refusal ? { why: got.why, ...got.more } : { at: got.at, area: got.area }
   },
 })
+
+/** The parts of `now` that `brief` tells. */
+interface Now { place: string; time: number; player: { area: string | null }; happened?: string[] }
+
+/** What goes on in the place that runs, with what happened after the second `since`. */
+function now(since: number): object {
+  const { s, map, story } = running()
+  const happened = story.told(HAPPENED, since)
+  const at = (p: number[]): number[] => p.map(x => Math.round(x * 100) / 100)
+  return {
+    place: s.place, time: tenth(s.time), stage: s.stage, ...(s.ending ? { ending: s.ending } : {}), state: s.shared,
+    player: { at: at(s.player.at), area: map.areaOf(s.player.at), items: s.player.items, target: s.player.target, lit: tenth(s.player.lit) },
+    characters: Object.fromEntries(s.people.map(p => [p.name, { at: at(p.at), area: map.areaOf(p.at), task: p.task.name, notice: tenth(p.notice), sees: Object.keys(p.sees), ...p.state }])),
+    things: Object.fromEntries(s.things.filter(t => Object.keys(t.state).length || t.holder).map(t => [t.name, { ...t.state, ...(t.holder ? { holder: t.holder } : {}) }])),
+    ...(happened.length ? { happened } : {}),
+  }
+}
 
 /** Lets a bot play a test from the start of the place that is open. */
 function playTest(name: string, seed: number): { error: unknown; bot: Bot; w: World } {
@@ -394,7 +419,7 @@ function fresh(seed: number): WorldState {
   const brought = new Map((arrival?.items ?? []).filter(i => f.things.some(t => t.name === i.name)).map(i => [i.name, i]))
   const copy = (d: Record<string, Data> | undefined): Record<string, Data> => cloned(d ?? {})
   const person = (name: string, kind: string, at: [number, number, number], heading: number, state: Record<string, Data>, route: string[], wait: number): WorldState["people"][number] => ({
-    name, kind, state, at: [...at], heading, speed: 0, items: [], task: resting(0), route: { spots: route, wait }, notice: 0, sees: {}, saying: null, doing: 0, looks: null, stride: 0,
+    name, kind, state, at: [...at], heading, speed: 0, side: 0, spin: 0, sneaks: false, posture: "stands", seat: null, act: null, items: [], task: resting(0), route: { spots: route, wait }, notice: 0, sees: {}, saying: null, looks: null, stride: 0,
   })
   const came = arrival?.at ? laid!.map.at(arrival.at) : null
   const start = { at: came ?? laid!.start.at, heading: laid!.start.heading }
@@ -408,7 +433,7 @@ function fresh(seed: number): WorldState {
       const where = def.things[p.name]!.where
       return person(p.name, p.kind, p.at, p.heading, { ...copy(files.characters.get(p.kind)!.state), ...copy(where["state"]) }, (where["patrol"] as string[] | undefined) ?? [], (where["wait"] as number | undefined) ?? 2)
     }),
-    player: { ...person("player", "player", start.at, start.heading, {}, [], 0), items: [...brought.keys()], pitch: 0, velocity: [0, 0, 0], grounded: true, sneaks: false, runs: false, height: 1.64, lit: 1, target: null, hint: null },
+    player: { ...person("player", "player", start.at, start.heading, {}, [], 0), items: [...brought.keys()], pitch: 0, velocity: [0, 0, 0], grounded: true, runs: false, height: 1.64, lit: 1, target: null, hint: null },
     timers: [], touching: [], inside: {}, screens: { focus: null, scroll: {}, paused: false }, next: null, arrival,
   }
   host.reset()

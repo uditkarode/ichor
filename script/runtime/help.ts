@@ -64,7 +64,7 @@ export function help(word: string, text: string): object {
   }
   const exact = all.filter(e => e.name.toLowerCase() === w)
   // A function such as kind says little without what it takes.
-  const near = exact.flatMap(e => all.filter(x => x.name === `${e.name[0]!.toUpperCase()}${e.name.slice(1)}Def` || (e.name === "put" && x.name === "Where")))
+  const near = all.filter(x => exact.some(e => x.name === `${e.name[0]!.toUpperCase()}${e.name.slice(1)}Def` || (e.name === "put" && x.name === "Where")))
   const members = all.flatMap(e => e.members.filter(m => m.name.toLowerCase() === w).map(m => ({ name: `${e.name}.${m.name}`, ...(m.about ? { about: m.about } : {}), code: m.code })))
   if (exact.length || members.length) return { ok: true, found: [...exact, ...near].map(told).concat(members).slice(0, 8) }
   const about = [

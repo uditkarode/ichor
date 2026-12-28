@@ -3,7 +3,7 @@ import type { Files } from "./defs.js"
 import { host } from "./host.js"
 import { fonts } from "./metrics.js"
 import { Refusal } from "./refusal.js"
-import { buttons, find, inspect, lay, paint, press, problems, same } from "./ui.js"
+import { buttons, find, inspect, jsx, lay, paint, press, problems, same } from "./ui.js"
 import type { Act, Laid, Means, View } from "./ui.js"
 import { clamp } from "./vec.js"
 import type { World } from "./world.js"
@@ -15,6 +15,13 @@ export interface Handling { mouse: readonly [number, number]; click: boolean; wh
 const KEYS: Readonly<Record<string, "up" | "down" | "left" | "right" | "next" | "enter">> = { w: "up", s: "down", a: "left", d: "right", tab: "next", return: "enter", space: "enter", e: "enter" }
 /** Seconds between two checks of how the screens look in a test. */
 const LOOKS_AGAIN = 2
+/** Frames that a line from the engine shows for. */
+const NOTED = 180
+
+const noted = (line: string): JSX.Element => jsx("box", {
+  style: { position: "absolute", top: 40, left: 0, right: 0, alignItems: "center" } satisfies JSX.Style,
+  children: jsx("box", { style: { padding: 14, borderRadius: 8, backgroundColor: "#000000cc" } satisfies JSX.Style, children: jsx("text", { style: { fontSize: 24, color: "#ffffff" } satisfies JSX.Style, children: line }) }),
+})
 
 export class Screens {
   private readonly files: Files
@@ -29,6 +36,9 @@ export class Screens {
   changed = true
   /** For tests: the screens that were looked at, when, and what was wrong. */
   private readonly checked = new Map<string, number>()
+  /** A line from the engine for the player, and for how many more frames it shows. It is no part of the game. */
+  private line = ""
+  private left = 0
 
   constructor(files: Files) {
     this.files = files
@@ -46,6 +56,10 @@ export class Screens {
       if (!root) continue
       views.push({ name, layer: def.layer ?? 0, root })
       if (def.pauses) paused = true
+    }
+    if (this.left > 0) {
+      if (--this.left === 0) this.stale = true
+      else views.push({ name: "note", layer: 1000, root: noted(this.line) })
     }
     const { focus, scroll } = w.s.screens
     const moved = !this.laid || focus !== this.laid.held.focus || scroll !== this.laid.held.scroll
@@ -93,6 +107,9 @@ export class Screens {
     if (!this.laid) throw new Refusal(`there is no button "${text}", since no screen shows`)
     w.call(text, find(this.laid, text).press ?? undefined, {})
   }
+
+  /** Shows a line at the top of the picture for a while. */
+  note(line: string): void { this.line = line; this.left = NOTED; this.stale = true }
 
   /** The picture of the screens, with the mouse when it is free. */
   picture(free: boolean): number[] {

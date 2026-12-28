@@ -96,9 +96,22 @@ pub fn commands() -> Vec<Command> { [
     cmd("game", "what goes on in the game: where the player and the characters are and what they do, and the state of things", "game", [])
     cmd("screens", "what the screens of the game show now as text, with the place and size of each element, and what is wrong with them", "screens", [])
     takes(cmd("click", "presses a button on a screen of the game", "click \"Again\"", []), needed(text("button", "its text")), false)
-    takes(cmd("replay", "plays a test of the game again and saves pictures of it, the last one of its end, where a test that failed went wrong", "replay finish pictures=4", [
-        num("pictures", "how many, spread over the test"), num("at", "seconds into the test, for a picture of that moment"), num("seed", "as for try"), text("out", "the file, out/TEST.png by default"), num("wide", "the width of the pictures")
-    ]), needed(text("test", "its name")), false)
+    takes(cmd("replay", "plays a test of the game again, or with mark= what the human did before the moment that they marked. Saves pictures of it, the last one of its end, or a film", "replay finish pictures=4", {
+        let out: Vec<Arg> = [
+            num("mark", "the number of a mark, as brief tells it, in place of a test"), num("last", "only so many seconds before the end"), num("pictures", "how many, spread over the time")
+            num("at", "seconds after its start, for a picture of that moment"), num("every", "seconds from one picture to the next, from at on"), num("strip", "1 puts all pictures side by side into one file")
+            text("film", "a file such as out/finish.mp4, for a film with sound. It takes about as long as the film is, and needs ffmpeg"), num("seed", "as for try")
+            text("out", "the file, out/TEST.png by default"), num("wide", "the width of the pictures")
+        ]
+        out.append_move(strip_args())
+        out
+    }), text("test", "its name"), false)
+    cmd("mark", "keeps this moment of the game with all that was done before it, as the M key does for whoever plays in a window. brief lists the marks", "mark", [])
+    cmd("strip", "lets the world run on and saves moments of it side by side in one picture, each with its number and its second, to judge a movement by. With of the camera stays beside someone", "strip of=player from=right count=8 every=0.15 press=w", {
+        let out: Vec<Arg> = [num("count", "how many, 8 by default"), num("every", "seconds from one to the next, 0.15 by default"), text("press", "keys to hold down meanwhile, with a comma between them"), num("seconds", "how long to hold them, to the end by default"), text("out", "the file, out/strip.png by default")]
+        out.append_move(strip_args())
+        out
+    })
     cmd("list", "everything that set can change, with its value", "list", [])
     cmd("set", "changes the camera, the light or the look", "set sun.height=5 sun.heading=120", set_args())
     cmd("undo", "takes back the last set, go, look or load, except for where things are", "undo", [])
