@@ -37,7 +37,7 @@ priv const PLUME_WORDS: u64 = 26
 priv const PLUME_NODES: u64 = 4
 priv const PLUME_LIGHT_BYTES: u64 = 16
 /// As in `shaders/passes/plumes.h`: how much wider smoke gets for each meter that it rises.
-priv const SMOKE_SPREADS: f32 = 0.2
+priv const SMOKE_SPREADS: f32 = 0.25
 
 /// All of them for the next frame, and their words for each frame on its way.
 struct Glowing {

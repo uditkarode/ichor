@@ -6,9 +6,9 @@
 #define PLUME_MEMORY 24.0f
 #define PLUME_STEPS 22
 // How much wider smoke gets for each meter that it rises.
-#define SMOKE_SPREADS 0.2f
+#define SMOKE_SPREADS 0.25f
 // Thousands of candelas for each square meter of a thick flame, and what a picture shows of that at most.
-#define FLAME_LIGHT 14.0f
+#define FLAME_LIGHT 24.0f
 #define FLAME_SHOWN 2.4f
 
 float dust_grown(Plume q) { return 1.0f - exp(-2.2f * q.since); }
@@ -91,7 +91,24 @@ float smoke_at(FRAME, Plume q, float3 p, bool fine) {
     return shape * fades * smoothstep(0.0f, 0.15f * q.size, high) * pow(q.size * 0.5f / r, 1.2f);
 }
 
+// The part of a way that smoke can be on. The box around a plume that the wind bends is mostly empty.
+#define PLUME_LOOKS 16
+bool find_smoke(Plume q, float3 origin, float3 dir, INOUT(float) from, INOUT(float) to) {
+    float step_ = (to - from) / float(PLUME_LOOKS), first = 1e9f, last = -1e9f;
+    for (int i = 0; i <= PLUME_LOOKS; i++) {
+        float t = from + float(i) * step_;
+        float3 p = origin + dir * t, v = p - plume_middle(q, max(p.y - q.at.y, 0.0f));
+        if (length(v.xz) > (q.size * 0.5f + SMOKE_SPREADS * max(p.y - q.at.y, 0.0f)) * 1.6f + step_ * 0.7f) continue;
+        first = min(first, t);
+        last = max(last, t);
+    }
+    from = max(from, first - step_ * 0.5f);
+    to = min(to, last + step_ * 0.5f);
+    return from < to;
+}
+
 float4 look_through_smoke(FRAME, Plume q, float3 origin, float3 dir, float from, float to, float u) {
+    if (q.kind == PLUME_SMOKE && !find_smoke(q, origin, dir, from, to)) return float4(0.0f);
     float step_ = (to - from) / float(PLUME_STEPS), through = 1.0f;
     float3 light = float3(0.0f);
     for (int i = 0; i < PLUME_STEPS && through > 0.02f; i++) {

@@ -42,18 +42,18 @@ priv fn flights_of(name: str) -> Vec<Flight> {
         "embers" => [Flight { heat: .Some((0.55, 0.05)), count: 18.0, rate: 11.0, speed: (0.4, 1.0), spread: 0.35, lasts: (1.2, 3.2), size: (0.0014, 0.0036), pull: -0.9, drag: 1.1, sways: 0.06, from_: 0.35 }]
         "fire" => [Flight { heat: .Some((0.6, 0.05)), rate: 8.0, speed: (0.8, 1.6), spread: 0.3, lasts: (0.8, 2.4), size: (0.0014, 0.0036), pull: -1.6, drag: 1.0, sways: 0.07, from_: 0.35 }]
         "splinters" => [
-            Flight { molds: ["splinter long"], count: 14.0, rate: 8.0, speed: (1.0, 4.0), spread: 0.8, lasts: (5.5, 9.0), size: (0.03, 0.1), drag: 0.9, bounce: 0.35, spin: 4.0, flat: true }
-            Flight { molds: ["splinter short"], count: 24.0, rate: 16.0, speed: (1.0, 5.0), spread: 0.8, lasts: (5.0, 9.0), size: (0.01, 0.035), drag: 1.1, bounce: 0.35, spin: 6.0, flat: true }
+            Flight { molds: ["splinter long"], count: 20.0, rate: 8.0, speed: (1.0, 4.0), spread: 0.8, lasts: (5.5, 9.0), size: (0.04, 0.13), drag: 0.9, bounce: 0.35, spin: 4.0, flat: true }
+            Flight { molds: ["splinter short"], count: 34.0, rate: 16.0, speed: (1.0, 5.0), spread: 0.8, lasts: (5.0, 9.0), size: (0.012, 0.045), drag: 1.1, bounce: 0.35, spin: 6.0, flat: true }
         ]
         "chips" => [
-            Flight { molds: ["chip"], count: 12.0, rate: 6.0, speed: (0.8, 3.5), spread: 0.75, lasts: (5.5, 9.0), size: (0.012, 0.035), drag: 0.4, bounce: 0.35, spin: 4.0 }
-            Flight { molds: ["crumb"], count: 30.0, rate: 20.0, speed: (0.8, 4.5), spread: 0.8, lasts: (5.0, 9.0), size: (0.004, 0.012), drag: 0.9, bounce: 0.3, spin: 6.0 }
+            Flight { molds: ["chip"], count: 18.0, rate: 6.0, speed: (0.8, 3.5), spread: 0.75, lasts: (5.5, 9.0), size: (0.014, 0.045), drag: 0.4, bounce: 0.35, spin: 4.0 }
+            Flight { molds: ["crumb"], count: 44.0, rate: 20.0, speed: (0.8, 4.5), spread: 0.8, lasts: (5.0, 9.0), size: (0.005, 0.015), drag: 0.9, bounce: 0.3, spin: 6.0 }
         ]
         "shards" => [
-            Flight { molds: ["shard"], count: 12.0, rate: 6.0, speed: (0.8, 3.2), spread: 0.8, lasts: (5.5, 9.0), size: (0.025, 0.07), drag: 0.5, bounce: 0.25, spin: 3.0, flat: true }
-            Flight { molds: ["shard small"], count: 32.0, rate: 20.0, speed: (0.8, 4.2), spread: 0.85, lasts: (5.0, 9.0), size: (0.006, 0.02), drag: 0.8, bounce: 0.3, spin: 5.0, flat: true }
+            Flight { molds: ["shard"], count: 18.0, rate: 6.0, speed: (0.8, 3.2), spread: 0.8, lasts: (5.5, 9.0), size: (0.03, 0.09), drag: 0.5, bounce: 0.25, spin: 3.0, flat: true }
+            Flight { molds: ["shard small"], count: 44.0, rate: 20.0, speed: (0.8, 4.2), spread: 0.85, lasts: (5.0, 9.0), size: (0.008, 0.028), drag: 0.8, bounce: 0.3, spin: 5.0, flat: true }
         ]
-        "drops" => [Flight { molds: ["drop"], count: 44.0, rate: 60.0, speed: (0.8, 3.2), spread: 0.65, lasts: (1.9, 2.0), size: (0.003, 0.01), drag: 0.35 }]
+        "drops" => [Flight { molds: ["drop"], count: 70.0, rate: 60.0, speed: (0.8, 3.2), spread: 0.65, lasts: (1.9, 2.0), size: (0.004, 0.014), drag: 0.35 }]
         _ => []
     }
 }
@@ -347,13 +347,13 @@ priv fn Effects.plumes_of(mut all: Effects, st: ichor.game.Stage, m: ichor.motio
         }
         let p = ichor.render.Plume { id: e.id * 2, kind: .Smoke, at: place.at, size, rise: 1.0, drift: math.Vec3.new(toward.x, 0.0, toward.z).scale(0.6), windy, since, ended, lasts: 6.0 }
         match e.name {
-            "dust" => out.push(ichor.render.Plume { kind: .Dust, color: own ?? GRAY_DUST, thick: 2.6, rise: toward.y * 0.3 * size, drift: math.Vec3.new(toward.x, 0.0, toward.z).scale(0.5 * size), windy: 0.0, lasts: 4.0, ..p })
-            "smoke" => out.push(ichor.render.Plume { color: own ?? DARK_SMOKE, thick: 2.6, rise: 0.75 + 0.5 * std.f32.sqrt(size), ..p })
-            "steam" => out.push(ichor.render.Plume { color: own ?? WHITE_STEAM, thick: 1.3, rise: 0.5 + 0.7 * std.f32.sqrt(size), lasts: 2.2, ..p })
+            "dust" => out.push(ichor.render.Plume { kind: .Dust, color: own ?? GRAY_DUST, thick: 8.0, rise: toward.y * 0.3 * size, drift: math.Vec3.new(toward.x, 0.0, toward.z).scale(0.5 * size), windy: 0.0, lasts: 4.0, ..p })
+            "smoke" => out.push(ichor.render.Plume { color: own ?? DARK_SMOKE, thick: 5.0, rise: 0.75 + 0.5 * std.f32.sqrt(size), ..p })
+            "steam" => out.push(ichor.render.Plume { color: own ?? WHITE_STEAM, thick: 2.2, rise: 0.5 + 0.7 * std.f32.sqrt(size), lasts: 2.2, ..p })
             _ => {
                 let burns = e.burns(st.clock)
                 if burns > 0.0 { out.push(ichor.render.Plume { id: e.id * 2 + 1, kind: .Fire, rise: 1.9 * std.f32.sqrt(size), strength: burns, drift: math.Vec3.ZERO, windy: windy * 0.3, ..p }) }
-                out.push(ichor.render.Plume { at: p.at.add(math.Vec3.new(0.0, size * 1.3, 0.0)), size: size * 0.8, color: DARK_SMOKE, thick: 0.55, rise: 0.9 + 0.6 * std.f32.sqrt(size), drift: math.Vec3.ZERO, lasts: 5.0, ..p })
+                out.push(ichor.render.Plume { at: p.at.add(math.Vec3.new(0.0, size * 1.3, 0.0)), size: size * 0.8, color: DARK_SMOKE, thick: 0.9, rise: 0.9 + 0.6 * std.f32.sqrt(size), drift: math.Vec3.ZERO, lasts: 5.0, ..p })
             }
         }
     }
