@@ -152,7 +152,13 @@ bin/ichor play game=games/cafe_night
 
 You play someone who has to take a book out of a safe and leave before the guard catches them.
 
-There are two more games. In `games/basement` you look for fuses in the dark, and something in there can hear you run. `games/moths` shows 20,000 moths around a lamp. AI agents made the café game and the basement game with the commands below.
+There are more games:
+
+- `games/basement`: you look for fuses in the dark, and something in there can hear you run
+- `games/parcels`: you bring parcels to people in the street, and you have 3 minutes
+- `games/moths`: 20,000 moths fly around a lamp
+
+AI agents made all of these games with the commands below. The agents of the first two had never used Ichor before, and the delivery game took 13 minutes.
 
 To make your own game, open this folder in an AI agent like Claude Code and say what the game is about. The agent reads [AGENTS.md](AGENTS.md) first, which tells it where to start. Your game can be in any folder, because `bin/ichor` works from everywhere.
 
@@ -205,7 +211,7 @@ The agent uses these commands. Each one prints one line of JSON.
 | Command | What it does |
 |---|---|
 | `ichor new games/my_game` | Makes a new game |
-| `ichor help door` | Explains a word that games can use. `ichor help models` lists all models |
+| `ichor help door` | Explains a word that games can use. `ichor help models` lists all models, and `ichor help scenes` lists the streets to build on |
 | `ichor brief game=FOLDER` | Tells what is in the game and what is broken |
 | `ichor try game=FOLDER` | Checks the types, looks for mistakes in the places, and runs all tests. The example game takes about 1 second |
 | `ichor bots game=FOLDER` | Lets many computer players try the game, and tells where they got stuck |

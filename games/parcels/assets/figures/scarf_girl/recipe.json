@@ -1,0 +1,21 @@
+{
+ "source": "dorposefbx.zip",
+ "model": "DorPose.fbx",
+ "title": "",
+ "author": "",
+ "license": "",
+ "height": 1.66,
+ "moves": "woman",
+ "matched": [
+  "its bones, by the names of the bones: 12 of arms and legs, 3 of the spine, 10 fingers",
+  "bones that people of the library lack, with their nearest one: leg_stretch.l moves with L Thigh; thigh_twist.l moves with L Thigh; leg_stretch.r moves with R Thigh; thigh_twist.r moves with R Thigh; leg_twist.l moves with L Thigh; leg_twist.r moves with R Thigh and 7 more"
+ ],
+ "guessed": [
+  "joints that the model lacks, by the shape of the body: Head, L Clavicle, L Calf, R Clavicle, R Calf"
+ ],
+ "missing": [
+  "bones or blend shapes of the face, so it never blinks or moves its mouth when it talks or turns its eyes",
+  "a color of skin on its face, so skin is lit like cloth",
+  "normal maps, so its cloth has no fine folds"
+ ]
+}

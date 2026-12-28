@@ -112,6 +112,10 @@ The scene is modeled after the photograph [Paris 75001 Rue Saint-Honoré Sidewal
 
 The people whom `tools/scans.py`, `tools/seated.py` and `tools/walkers.py` put there are scans of real people in their own clothes, who agreed to it: Digital Reality Lab, [HSRD-100: 100 High-Quality 3D Human Scans Dataset](https://huggingface.co/datasets/digitalrealitylab/HSRD-100), 2025, full repository at [humanscanrepository.com](https://humanscanrepository.com/), under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). The tools turn them, take away the floor and some of their triangles, repair and resize their pictures, take the light of the scanner's room out of them, smooth what hair left on their skin, grow strands of hair where they have hair, change the colors of some of the clothes, hair and skin, put a print on one shirt, add glasses and a phone, and bend them into other poses, to sit or to walk. `tools/scan_maps.py` finds out where their skin, hair, eyes and clothes are with two networks of Google's [MediaPipe](https://ai.google.dev/edge/mediapipe/solutions/vision/image_segmenter), which it downloads: the selfie multiclass segmenter and the face landmarker. `tools/joints.py` finds their joints with two more, the pose landmarker and the hand landmarker, and writes them to `tools/joints.json`. All of these networks are Apache 2.0.
 
+## Example games
+
+Yuna in `games/parcels` is [Asian Girl](https://mcpato.itch.io/asian-girl-ps2-style-character) by McPato, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). `ichor add character` scaled the model and gave it the bones that the other people have.
+
 ## Packages
 
 | What | License |
