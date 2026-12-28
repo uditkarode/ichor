@@ -251,7 +251,7 @@ KERNEL_HOLES(shade) {
         if ((pixel_flags(x) & MATERIAL_HAIR) != 0u) light = paths_on_hair(F, px, x);
         else if (F.denoiser != DENOISER_OWN) light = paths_without_specks(F, px, x, light);
         if (F.denoiser == DENOISER_METALFX && (pixel_flags(x) & PIXEL_MOVED) != 0u) light = paths_on_mover(F, px, x, light);
-        else tex_write(F.calm_out, px, float4(0.0f));
+        else if (F.denoiser == DENOISER_METALFX) tex_write(F.calm_out, px, float4(0.0f));
         paths = light;
         float3 whole = sun_at(F, x.p), sun = whole;
         if (min(whole.x, min(whole.y, whole.z)) > 0.0f) {
@@ -302,7 +302,7 @@ KERNEL_HOLES(shade) {
             }
         }
         color += light * unpack_color(F.through[at]).rgb;
-    } else tex_write(F.calm_out, px, float4(0.0f));
+    } else if (F.denoiser == DENOISER_METALFX) tex_write(F.calm_out, px, float4(0.0f));
     if (F.denoiser == DENOISER_OWN) {
         float3 through = unpack_color(F.through[at]).rgb;
         tex_write(F.light_new_out, px, float4(finite_or_zero(paths * through / light_color(F, px)), given));
