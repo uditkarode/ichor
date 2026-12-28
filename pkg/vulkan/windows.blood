@@ -8,11 +8,17 @@ pub shareable extern service Win {
     fn grab(window: u64, yes: u64) = "ichor_window_grab";
     fn fill(window: u64, yes: u64) = "ichor_window_fill";
     fn close(window: u64) = "ichor_window_close";
+    fn pad(number: u64, state: u64) -> i32 = "ichor_pad_read";
+    fn rumble(number: u64, strong: u64, milliseconds: u64) = "ichor_pad_rumble";
 }
 
 /// As `Event` and `About` there.
 @repr(C) @derive(Copy) priv struct WinEvent { kind: u32 = 0, code: u32 = 0, x: f32 = 0.0, y: f32 = 0.0 }
 @repr(C) @derive(Copy) priv struct WinAbout { program: u64 = 0, window: u64 = 0, rate: f64 = 60.0, width: u32 = 0, height: u32 = 0, focused: u32 = 0, hidden: u32 = 0 }
+
+/// Windows has four places for gamepads, each with 16 bytes.
+priv const PADS: u64 = 4
+priv const PAD_STATE: u64 = 16
 
 /// `Window.raw` is its address. `place` has room for one result of a call.
 @repr(C) @derive(Copy) priv struct WinPane { at: u64, place: u64 }
@@ -51,6 +57,7 @@ pub layer WinWindow: ichor.gpu.Screen needs { Sys, Call, Win, std.Unsafe } {
                 _ => out.push(.Close)
             }
         }
+        for i in 0..PADS { if Win.pad(i, p.place) != 0 { out.push(.Pad { pad: ichor.gpu.Pad.of_xinput(i.to_u32(), [load<u8>(p.place + k) for k in 0..PAD_STATE]) }) } }
         out.push(.Focus { on: p.about().focused != 0 })
         out
     }
@@ -60,6 +67,8 @@ pub layer WinWindow: ichor.gpu.Screen needs { Sys, Call, Win, std.Unsafe } {
     fn grab_mouse(w: ichor.gpu.Window, yes: bool) { Win.grab(load<WinPane>(w.raw).at, if yes { 1 } else { 0 }) }
 
     fn fill_screen(w: ichor.gpu.Window, yes: bool) { Win.fill(load<WinPane>(w.raw).at, if yes { 1 } else { 0 }) }
+
+    fn rumble(w: ichor.gpu.Window, pad: u32, much: f32, seconds: f32) { Win.rumble(pad.to_u64(), (much * 65535.0).to_u64(), (seconds * 1000.0).to_u64()) }
 
     fn present(dev: ichor.gpu.Device, w: ichor.gpu.Window, t: ichor.gpu.Texture, hold: f64) {
         let x = load<WinPane>(w.raw).about()

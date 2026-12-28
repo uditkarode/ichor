@@ -35,6 +35,8 @@ pub struct News {
     pub paint: Option<Vec<f64>> = .None
     /// Whether the mouse belongs to the screens from now on.
     pub mouse_free: Option<bool> = .None
+    /// How much a gamepad shakes from now on, from 0 to 1, and for how many seconds.
+    pub shake: Option<(f32, f32)> = .None
     pub log: Vec<str> = []
     pub copies: Vec<Copied> = []
     /// The names of characters that rules spawned, with the number of each.
@@ -541,6 +543,12 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         }
         "mouse" => {
             st.news.mouse_free = .Some(n[0] != 0.0)
+            mark([])
+        }
+        "rumble" => {
+            // Of several in one step the strongest one counts.
+            let before = if st.news.shake is .Some(x) { x.0 } else { 0.0 }
+            if n[0].to_f32() > before { st.news.shake = .Some((n[0].to_f32(), n[1].to_f32())) }
             mark([])
         }
         "effects" => {

@@ -3,7 +3,10 @@ import type { Files, TestDef } from "./defs.js"
 import { breathe, host } from "./host.js"
 import type { V3 } from "./host.js"
 import { nearest, Refusal } from "./refusal.js"
-import { settings } from "./settings.js"
+import { BUTTONS, isButton } from "./buttons.js"
+import { takePad } from "./pads.js"
+import type { PadInput } from "./pads.js"
+import { keyboardKeys, ownKeys, settings } from "./settings.js"
 import { add, clamp, distance, flat, headingTo, sub, turned, wrapped } from "./vec.js"
 import { inWords, REST } from "./world.js"
 import type { Input, World } from "./world.js"
@@ -18,6 +21,8 @@ export class Failed extends Error {
 }
 
 export const TICK = 1 / 60
+/** How far a trigger goes down before it counts as pressed, as in pkg/gpu/pad.blood. */
+const PRESSED = 0.35
 const LONGEST_WAY = 180
 
 /**
@@ -26,6 +31,7 @@ const LONGEST_WAY = 180
  */
 export function moment(w: World, screens: Screens, i: Input): boolean {
   screens.pass(i.dt)
+  takePad(w, screens, i)
   if (i.escape) screens.escape(w)
   const plays = !w.s.screens.paused && w.s.stage === "play"
   if (plays) w.look(i)
@@ -72,6 +78,8 @@ export class Bot {
   private low = false
   /** The game's own keys that the bot keeps down. */
   private held: string[] = []
+  /** Buttons of the gamepad that the bot keeps down. */
+  private buttons: string[] = []
   /** Radians a second that the hand on the mouse turns the view. */
   protected turn = 5
   /** The bot's own random numbers. Those of the world would differ when its inputs are played again without it. */
@@ -110,10 +118,10 @@ export class Bot {
   protected act(more: Partial<Input>): Input {
     const { player } = this.w.s
     if (player.heading !== this.faced) this.adopt()
-    const i: Input = { ...REST, dt: TICK, yaw: this.yaw, pitch: this.pitch, sneak: this.low, ...more, down: [...this.held, ...more.down ?? []] }
+    const i: Input = { ...REST, dt: TICK, yaw: this.yaw, pitch: this.pitch, sneak: this.low, ...more, down: [...this.held, ...more.down ?? []], ...(more.pad || this.buttons.length ? { pad: { ...more.pad, down: [...this.buttons, ...more.pad?.down ?? []] } } : {}) }
     breathe()
     this.count++
-    if (moment(this.w, this.screens, i) || this.w.turned(i)) this.adopt()
+    if (moment(this.w, this.screens, i) || i.looked || this.w.turned(i)) this.adopt()
     this.faced = this.w.s.player.heading
     watcher?.(this.w, this.screens, i)
     return i
@@ -297,26 +305,46 @@ export class Bot {
     // Until it has left the hand.
     for (let i = 0; i < 40 && w.s.player.items.length === has && !this.over(); i++) this.tick()
   }
-  press(key: string, seconds = 0.1, how: { at?: string | V3 } = {}): void {
+  press(key: string, seconds = 0.1, how: { at?: string | V3; pull?: number } = {}): void {
     this.step = `press ${key}`
-    if (key === "escape") { this.tick({ escape: true }); return }
-    const { at } = how
+    if (key === "escape") { this.tick({ escape: true, keyboard: true }); return }
+    const { at, pull = 1 } = how
+    if (pull !== 1 && !key.endsWith("_trigger")) throw new Failed(`${key} is down or not. Only a trigger goes down in part`, { valid: ["left_trigger", "right_trigger"], example: 'bot.press("right_trigger", 1, { pull: 0.5 })' })
     if (at !== undefined) for (let i = 0; i < 120 && !this.over(); i++) { const there = this.aimAt(at); this.tick(); if (there) break }
-    const named = Object.entries(this.files.game.keys ?? {}).filter(([, k]) => k === key).map(([n]) => n)
+    if (isButton(key)) {
+      // As far down as it counts as pressed.
+      const down = pull < PRESSED ? [] : [key], pulls: PadInput["pulls"] = key === "left_trigger" ? [pull, 0] : key === "right_trigger" ? [0, pull] : [0, 0]
+      for (let left = seconds, first = true; left > 0; left -= TICK, first = false) { if (at !== undefined && !this.isLost(at)) this.aimAt(at); this.tick({ pad: { pressed: first ? down : [], down, pulls } }) }
+      return
+    }
+    const named = this.named(key)
     const hold = { w: { ahead: 1 }, s: { ahead: -1 }, a: { side: -1 }, d: { side: 1 }, shift: { run: true }, ctrl: { sneak: true } }[key] ?? {}
     const once = key === "space" ? { jump: true } : key === "e" || (key === "click" && !named.length) ? { use: true } : key === "q" ? { throw: true } : {}
     const down = named
     if (at !== undefined && !this.isLost(at)) this.aimAt(at)
-    this.tick({ ...hold, ...once, keys: named, down })
+    this.tick({ ...hold, ...once, keys: named, down, keyboard: true })
     for (let left = seconds - TICK; left > 0; left -= TICK) { if (at !== undefined && !this.isLost(at)) this.aimAt(at); this.tick({ ...hold, down }) }
   }
   hold(key: string, on = true): void {
     this.step = `${on ? "hold" : "let go of"} ${key}`
-    const named = Object.entries(this.files.game.keys ?? {}).filter(([, k]) => k === key).map(([n]) => n)
-    if (!named.length) throw new Failed(`the game has no use for the key ${key}`, { valid: Object.values(this.files.game.keys ?? {}), example: `keys: { fire: "${key}" } in game.ts` })
+    if (isButton(key)) {
+      const pressed = on && !this.buttons.includes(key) ? [key] : []
+      this.buttons = [...this.buttons.filter(b => b !== key), ...(on ? [key] : [])]
+      this.tick({ pad: { pressed } })
+      return
+    }
+    const named = this.named(key)
+    if (!named.length) throw new Failed(`the game has no use for the key ${key}`, { valid: [...Object.values(keyboardKeys(this.files)).flat(), ...BUTTONS], example: `keys: { fire: "${key}" } in game.ts` })
     const fresh = named.filter(n => !this.held.includes(n))
     this.held = on ? [...this.held, ...fresh] : this.held.filter(n => !named.includes(n))
-    this.tick(on ? { keys: fresh } : {})
+    this.tick(on ? { keys: fresh, keyboard: true } : {})
+  }
+  /** The names that the game has for a key. */
+  private named(key: string): string[] { return Object.entries(ownKeys(this.files)).filter(([, all]) => all.includes(key)).map(([n]) => n) }
+  /** Holds a stick of the gamepad to one side. */
+  stick(which: "left" | "right", to: readonly [number, number], seconds = 0.5): void {
+    this.step = `hold the ${which} stick at ${to.join(", ")}`
+    for (let left = seconds; left > 0; left -= TICK) this.tick({ pad: { [which]: to } })
   }
   click(button: string): void {
     this.step = `click ${button}`

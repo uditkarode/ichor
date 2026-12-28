@@ -8,6 +8,7 @@ import { host } from "./host.js"
 import type { V3 } from "./host.js"
 import { Refusal } from "./refusal.js"
 import type { Screens } from "./screens.js"
+import { keyboardKeys } from "./settings.js"
 import { clamp, flat, headingTo, wrapped } from "./vec.js"
 import type { Input, PersonState, ThingState, World } from "./world.js"
 
@@ -417,7 +418,7 @@ export class Player extends Bot {
     for (const k of this.known) if (k.name !== w.map.areaOf(w.s.player.at)) { const run = this.chance() < 0.5; deeds.push({ name: `go to ${k.name}`, to: k.at, what: b => b.goTo(k.at, { run }) }) }
     for (const name of Object.keys(this.place.areas ?? {})) { const at = w.map.at(name); if (at && !this.known.some(k => k.name === name)) deeds.push({ name: `go to ${name}`, to: at, what: b => b.goTo(at) }) }
     if (this.isArmed()) { const to = this.pick([...this.known.map(k => k.at), ...w.s.things.filter(t => !t.gone && !t.holder).map(t => t.at)]); deeds.push({ name: "throw", to: w.s.player.at, what: b => b.throwAt(to) }) }
-    for (const [name, key] of Object.entries(this.files.game.keys ?? {})) deeds.push({ name: `press ${name}`, to: w.s.player.at, what: b => b.press(key) })
+    for (const [name, [key]] of Object.entries(keyboardKeys(this.files))) if (key !== undefined) deeds.push({ name: `press ${name}`, to: w.s.player.at, what: b => b.press(key) })
     const order = deeds.map(d => ({ d, by: (tried.get(d.name) ?? 0) + (this.used.has(d.name.slice(4)) ? 0.5 : 0) + this.chance() })).sort((a, b) => a.by - b.by)
     for (const { d } of order.slice(0, 10)) {
       tried.set(d.name, (tried.get(d.name) ?? 0) + 1)
@@ -437,7 +438,7 @@ export class Player extends Bot {
     const deeds: [number, () => void][] = [
       [3, () => this.wander()], [2, () => this.climb()], [2, () => this.mash(this.between(1, 3))], [0.5, () => this.wait(this.between(0.5, 3))],
       [this.isArmed() ? 4 : 0, () => this.fling()], [near.length ? 3 : 0, () => { const x = this.pick(near); this.use(x.name); if (this.chance() < 0.5) this.use(x.name) }],
-      [this.files.game.keys ? 1 : 0, () => this.press(this.pick(Object.values(this.files.game.keys!)))],
+      [this.files.game.keys ? 1 : 0, () => this.press(this.pick(Object.values(keyboardKeys(this.files)).flat()))],
     ]
     let at = this.chance() * deeds.reduce((sum, d) => sum + d[0], 0)
     for (const [much, what] of deeds) if ((at -= much) < 0) return what()

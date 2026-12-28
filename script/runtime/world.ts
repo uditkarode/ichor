@@ -18,6 +18,7 @@ import type { Level } from "./map.js"
 import { actOf, bodyOf, eyesOf, noHands } from "./animals.js"
 import { handle, handOn, layDown, middleOf, pointOf, SEAT, startAct, touches, WHOLE } from "./moves.js"
 import type { ActState } from "./moves.js"
+import type { PadInput, PadState } from "./pads.js"
 import { moveOn, resting } from "./people.js"
 import type { TaskState } from "./people.js"
 import { AUTO, checkSlot, list, read, write } from "./saves.js"
@@ -158,6 +159,8 @@ export interface WorldState {
   removed: PersonState[]
   /** The game's own keys that are down, with the second at which each went down. */
   keys: Record<string, number>
+  /** What the player does with a gamepad. */
+  pad: PadState
   /** What has the focus and so on, whether a screen lets the world stand still, and where the player is in the pause screen. */
   screens: ScreensState
   /** What a rule changed about the look of the place, all in one. */
@@ -206,6 +209,10 @@ export interface Input {
   drag?: readonly [from: string, to: string]
   /** Whether the escape key went down. */
   escape?: boolean
+  /** The gamepad, when it is not at rest, whether the keyboard or the mouse was used, and whether the gamepad turned the view. */
+  pad?: PadInput
+  keyboard?: boolean
+  looked?: boolean
 }
 export const REST: Input = { dt: 1 / 60, yaw: 0, pitch: 0, ahead: 0, side: 0, run: false, sneak: false, jump: false, use: false, throw: false, keys: [], down: [] }
 
@@ -672,6 +679,7 @@ export class World {
       ...props({
         lit: () => w.s.player.lit,
         runs: () => w.s.player.runs,
+        stick: () => ({ x: w.s.pad.stick[0], y: w.s.pad.stick[1] }),
         target: () => (w.s.player.target ? w.faceOf(w.s.player.target) : null),
       }, {
         isDown: (_, key: string) => {
@@ -679,6 +687,8 @@ export class World {
           if (!all.includes(key)) throw unknown("key of the game", key, all, { at: "game.ts", example: `keys: { ${key}: "click" }` })
           return key in w.s.keys
         },
+        amount: (_, key: string) => { const is = w.playerFace.isDown(key) as boolean; return w.s.pad.pulls[key] ?? (is ? 1 : 0) },
+        rumble: (_, much = 0.5, seconds = 0.2) => { w.rumble(much, seconds) },
         lookAt: (_, what) => {
           const p = w.s.player
           const way = sub(w.middle(what), w.eyes(p))
@@ -1172,6 +1182,8 @@ export class World {
     startAct(this, p, takes ? "take" : "reach", { to: !t ? add(this.person(name)!.at, [0, 1.15, 0]) : takes ? middleOf(this, t) : handle(this, p, t, 1.15), thing: takes ? name : null })
     this.use(p, name)
   }
+  /** Shakes the gamepad that the player has in their hands, unless they do not want that. */
+  rumble(much: number, seconds: number): void { if (this.s.pad.by !== "keys" && settings().face.rumble && much > 0) host.rumble(clamp(much, 0, 1), clamp(seconds, 0, 5)) }
   /** Turns the player's view to where the mouse has it. It comes before all rules, so that a shot goes where the picture shows. */
   look(i: Input): void { this.s.player.heading = i.yaw; this.s.player.pitch = clamp(i.pitch, -1.5, 1.5) }
   /** Tells the place of the game's own keys, also while a screen lets the world stand still: those that went down, and those that are not down any more. */

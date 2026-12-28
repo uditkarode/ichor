@@ -3,6 +3,7 @@
 #include <string>
 #include <windows.h>
 #include <windowsx.h>
+#include <xinput.h>
 
 static std::wstring wide(const char *text) {
     int n = MultiByteToWideChar(CP_UTF8, 0, text, -1, nullptr, 0);
@@ -213,7 +214,41 @@ extern "C" void ichor_window_grab(Pane *p, uint64_t yes) {
 
 extern "C" void ichor_window_fill(Pane *p, uint64_t yes) { if (p->full != (yes != 0)) change_size(p); }
 
+// Gamepads. The library that reads them comes with Windows, and is loaded by its name so that the engine starts without it too.
+static const uint64_t PADS = 4;
+// Milliseconds until a place without a gamepad is asked again, which takes Windows long.
+static const ULONGLONG ASKS_AGAIN = 1500;
+struct Slot { ULONGLONG empty_until = 0, shakes_until = 0; };
+static Slot slots[PADS];
+static HMODULE xinput() {
+    static HMODULE library = LoadLibraryExW(L"xinput1_4.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    return library;
+}
+static void shake(uint64_t i, WORD strong, WORD weak) {
+    static auto set = (DWORD(WINAPI *)(DWORD, XINPUT_VIBRATION *))(xinput() ? (void *)GetProcAddress(xinput(), "XInputSetState") : nullptr);
+    XINPUT_VIBRATION v = { strong, weak };
+    if (set) set((DWORD)i, &v);
+}
+
+// Copies the state of a gamepad, which `Pad.of_xinput` reads. Returns 0 when there is none in that place.
+extern "C" int ichor_pad_read(uint64_t i, XINPUT_STATE *out) {
+    static auto get = (DWORD(WINAPI *)(DWORD, XINPUT_STATE *))(xinput() ? (void *)GetProcAddress(xinput(), "XInputGetState") : nullptr);
+    ULONGLONG now = GetTickCount64();
+    if (!get || i >= PADS || now < slots[i].empty_until) return 0;
+    if (get((DWORD)i, out) != ERROR_SUCCESS) { slots[i] = { now + ASKS_AGAIN, 0 }; return 0; }
+    if (slots[i].shakes_until && now >= slots[i].shakes_until) { slots[i].shakes_until = 0; shake(i, 0, 0); }
+    return 1;
+}
+
+// Shakes a gamepad until that many milliseconds are over. `ichor_pad_read` ends it.
+extern "C" void ichor_pad_rumble(uint64_t i, uint64_t strong, uint64_t milliseconds) {
+    if (i >= PADS || !milliseconds) return;
+    slots[i].shakes_until = GetTickCount64() + milliseconds;
+    shake(i, (WORD)strong, (WORD)(strong * 3 / 4));
+}
+
 extern "C" void ichor_window_close(Pane *p) {
+    for (uint64_t i = 0; i < PADS; i++) if (slots[i].shakes_until) shake(i, 0, 0);
     ClipCursor(nullptr);
     SetWindowLongPtrW(p->window, GWLP_USERDATA, 0);
     DestroyWindow(p->window);

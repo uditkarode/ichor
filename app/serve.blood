@@ -88,6 +88,7 @@ const LONG_AGO: f64 = 1.0e18
 /// whether the mouse still belongs to the camera.
 priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool, mut focused: bool) -> bool needs { ichor.gpu.Screen } fails { ichor.motion.MotionError } {
     let holds = grabbed
+    let pads: Vec<ichor.gpu.Pad> = []
     for i in ichor.gpu.Screen.input(w) {
         match i {
             .Key { name, down } if s.plays.len() > 0 => {
@@ -130,10 +131,14 @@ priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool, mut focused: 
                 }
                 focused = on
             }
+            // Another program in front has it to itself.
+            .Pad { pad } => if focused { pads.push(pad) }
             .Close => { s.quit = true }
         }
     }
     if s.plays.len() > 0 {
+        s.plays[0].hands.take(pads)
+        if std.mem.replace(mut s.plays[0].hands.shake, .None) is .Some(x) { if s.plays[0].hands.now is .Some(p) { ichor.gpu.Screen.rumble(w, p.id, x.0, x.1) } }
         if std.mem.replace(mut s.plays[0].keeping.leaves, false) { holds = false }
         if std.mem.replace(mut s.plays[0].keeping.fills, .None) is .Some(yes) { ichor.gpu.Screen.fill_screen(w, yes) }
     }

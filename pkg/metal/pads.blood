@@ -1,0 +1,129 @@
+/// Gamepads on macOS, which its framework GameController finds by itself.
+namespace ichor.metal
+
+pub shareable extern service Pads {
+    @objc_class("GCController") fn c_controller() -> Cls
+    @objc_class("CHHapticEvent") fn c_haptic_event() -> Cls
+    @objc_class("CHHapticEventParameter") fn c_haptic_parameter() -> Cls
+    @objc_class("CHHapticPattern") fn c_haptic_pattern() -> Cls
+    fn keep_with(o: Obj, key: u64, x: Obj, how: u64) = "objc_setAssociatedObject"
+    fn kept_with(o: Obj, key: u64) -> Option<Obj> = "objc_getAssociatedObject"
+    @objc("controllers") fn all(c: Cls) -> Obj
+    @objc("controllerWithExtendedGamepad") fn made_up(c: Cls) -> Obj
+    @objc("productCategory") fn sort(o: Obj) -> Obj
+    @objc("extendedGamepad") fn parts(o: Obj) -> Option<Obj>
+    @objc("buttonA") fn a(o: Obj) -> Option<Obj>
+    @objc("buttonB") fn b(o: Obj) -> Option<Obj>
+    @objc("buttonX") fn x(o: Obj) -> Option<Obj>
+    @objc("buttonY") fn y(o: Obj) -> Option<Obj>
+    @objc("dpad") fn arrows(o: Obj) -> Obj
+    @objc("up") fn up(o: Obj) -> Option<Obj>
+    @objc("down") fn down(o: Obj) -> Option<Obj>
+    @objc("left") fn left(o: Obj) -> Option<Obj>
+    @objc("right") fn right(o: Obj) -> Option<Obj>
+    @objc("leftShoulder") fn left_bumper(o: Obj) -> Option<Obj>
+    @objc("rightShoulder") fn right_bumper(o: Obj) -> Option<Obj>
+    @objc("leftTrigger") fn left_trigger(o: Obj) -> Option<Obj>
+    @objc("rightTrigger") fn right_trigger(o: Obj) -> Option<Obj>
+    @objc("leftThumbstickButton") fn left_stick_button(o: Obj) -> Option<Obj>
+    @objc("rightThumbstickButton") fn right_stick_button(o: Obj) -> Option<Obj>
+    @objc("buttonMenu") fn menu(o: Obj) -> Option<Obj>
+    @objc("buttonOptions") fn options(o: Obj) -> Option<Obj>
+    @objc("leftThumbstick") fn left_stick(o: Obj) -> Obj
+    @objc("rightThumbstick") fn right_stick(o: Obj) -> Obj
+    @objc("xAxis") fn across(o: Obj) -> Option<Obj>
+    @objc("yAxis") fn along(o: Obj) -> Option<Obj>
+    @objc("value") fn value(o: Obj) -> f32
+    @objc("setValue:") fn set_value(o: Obj, v: f32)
+    @objc("setValueForXAxis:yAxis:") fn set_stick(o: Obj, x: f32, y: f32)
+    @objc("haptics") fn haptics(o: Obj) -> Option<Obj>
+    @objc("createEngineWithLocality:") fn shaker(o: Obj, where_: Obj) -> Option<Obj>
+    @objc("setAutoShutdownEnabled:") fn rests_itself(o: Obj, yes: bool)
+    @objc("startAndReturnError:") fn start(o: Obj, mut err: Option<Obj>) -> bool
+    @objc("initWithParameterID:value:") fn parameter(o: Obj, name: Obj, v: f32) -> Obj
+    @objc("initWithEventType:parameters:relativeTime:duration:") fn event(o: Obj, name: Obj, with: Obj, at: f64, seconds: f64) -> Obj
+    @objc("initWithEvents:parameters:error:") fn pattern(o: Obj, events: Obj, with: Obj, mut err: Option<Obj>) -> Option<Obj>
+    @objc("createPlayerWithPattern:error:") fn player(o: Obj, pattern: Obj, mut err: Option<Obj>) -> Option<Obj>
+    @objc("startAtTime:error:") fn play(o: Obj, at: f64, mut err: Option<Obj>) -> bool
+}
+
+priv fn value_of(part: Option<Obj>) -> f32 needs { Pads } { match part { .Some(o) => Pads.value(o), .None => 0.0 } }
+
+/// What a controller is like now, or none for one with too few buttons, such as a remote control.
+priv fn pad_of(c: Obj, id: u32) -> Option<ichor.gpu.Pad> needs { Mtl, Pads } {
+    let .Some(p) = Pads.parts(c) else { return .None }
+    let arrows = Pads.arrows(p)
+    let (left, right) = (Pads.left_stick(p), Pads.right_stick(p))
+    let parts: Vec<Option<Obj>> = [
+        Pads.a(p), Pads.b(p), Pads.x(p), Pads.y(p), Pads.up(arrows), Pads.down(arrows), Pads.left(arrows), Pads.right(arrows)
+        Pads.left_bumper(p), Pads.right_bumper(p), Pads.left_trigger(p), Pads.right_trigger(p), Pads.left_stick_button(p), Pads.right_stick_button(p), Pads.menu(p), Pads.options(p)
+        Pads.across(left), Pads.along(left), Pads.across(right), Pads.along(right)
+    ]
+    let sort = words_of(Pads.sort(c))
+    let make: ichor.gpu.Make = if sort.starts_with("Dual") { .Playstation } else if sort.contains("Switch") || sort.contains("Joy-Con") { .Nintendo } else { .Xbox }
+    .Some(ichor.gpu.Pad.of_values(id, make, [value_of(x) for x in parts]))
+}
+
+/// All gamepads that are there. They are numbered from 0.
+priv fn pads_now() -> Vec<ichor.gpu.Pad> needs { Mtl, Pads } {
+    let all = Pads.all(Pads.c_controller())
+    let out: Vec<ichor.gpu.Pad> = []
+    for i in 0..Mtl.array_len(all) { if pad_of(Mtl.array_at(all, i), i.to_u32()) is .Some(p) { out.push(p) } }
+    out
+}
+
+/// The engine that shakes a controller, which is kept with it. `key` is any number that is the same each time. A controller that can't shake has
+/// none.
+priv fn shaker_of(c: Obj, key: u64) -> Option<Obj> needs { Mtl, Pads } {
+    if Pads.kept_with(c, key) is .Some(e) { return .Some(e) }
+    let .Some(h) = Pads.haptics(c) else { return .None }
+    let .Some(e) = Pads.shaker(h, text("Default")) else { return .None }
+    Pads.rests_itself(e, true)
+    Pads.keep_with(c, key, e, 1)
+    .Some(e)
+}
+
+/// Shakes a controller for some seconds.
+priv fn shake(id: u32, key: u64, much: f32, seconds: f32) needs { Mtl, Pads } {
+    let all = Pads.all(Pads.c_controller())
+    if id.to_u64() >= Mtl.array_len(all) { return }
+    let .Some(e) = shaker_of(Mtl.array_at(all, id.to_u64()), key) else { return }
+    let err: Option<Obj> = .None
+    if !Pads.start(e, mut err) { return }
+    let strength = Pads.parameter(Mtl.alloc(Pads.c_haptic_parameter()), text("HapticIntensity"), much)
+    let (with, events) = (Mtl.new(Mtl.c_array()), Mtl.new(Mtl.c_array()))
+    Mtl.array_add(with, strength)
+    let event = Pads.event(Mtl.alloc(Pads.c_haptic_event()), text("HapticContinuous"), with, 0.0, seconds.to_f64())
+    Mtl.array_add(events, event)
+    let nothing = Mtl.new(Mtl.c_array())
+    if Pads.pattern(Mtl.alloc(Pads.c_haptic_pattern()), events, nothing, mut err) is .Some(p) {
+        if Pads.player(e, p, mut err) is .Some(player) { let _ = Pads.play(player, 0.0, mut err) }
+        Mtl.release(p)
+    }
+    for o in [strength, with, event, events, nothing] { Mtl.release(o) }
+}
+
+test "a controller of macOS becomes a gamepad" {
+    provide { Mtl, Pads } {
+        let pool = Mtl.pool_push()
+        let c = Pads.made_up(Pads.c_controller())
+        let .Some(p) = Pads.parts(c) else {
+            assert false
+            return
+        }
+        if Pads.x(p) is .Some(x) { Pads.set_value(x, 1.0) }
+        if Pads.right_trigger(p) is .Some(x) { Pads.set_value(x, 0.5) }
+        if Pads.menu(p) is .Some(x) { Pads.set_value(x, 1.0) }
+        Pads.set_stick(Pads.left_stick(p), 0.25, -1.0)
+        Pads.set_stick(Pads.arrows(p), -1.0, 0.0)
+        let now = pad_of(c, 3) ?? ichor.gpu.Pad {}
+        let names = [n.clone() for n in ichor.gpu.PAD_BUTTONS if now.has(n)]
+        assert names == ["pad_x", "pad_left", "right_trigger", "pad_menu"]
+        assert now.id == 3 && now.left.x == 0.25 && now.left.y == -1.0 && now.right.x == 0.0 && now.right_pull == 0.5
+        // One that nobody made can't shake, and nothing goes wrong.
+        assert shaker_of(c, 1) is .None
+        shake(99, 1, 1.0, 0.1)
+        let _ = pads_now()
+        Mtl.pool_pop(pool)
+    }
+}

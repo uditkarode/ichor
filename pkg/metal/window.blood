@@ -42,7 +42,7 @@ priv fn typed_in(t: str) -> Option<str> {
 
 priv const FULL: u64 = 0x4000
 
-pub layer Window: ichor.gpu.Screen needs { Mtl } {
+pub layer Window: ichor.gpu.Screen needs { Mtl, Pads } {
     fn open_window(dev: ichor.gpu.Device, title: str, desc: ichor.gpu.WindowDesc) -> ichor.gpu.Window fails { ichor.gpu.GpuError } {
         let app = Mtl.shared_app(Mtl.c_app())
         let _ = Mtl.app_policy(app, 0)
@@ -114,6 +114,7 @@ pub layer Window: ichor.gpu.Screen needs { Mtl } {
             }
             Mtl.app_send(app, e)
         }
+        for pad in pads_now() { out.push(.Pad { pad }) }
         Mtl.pool_pop(pool)
         out.push(.Focus { on: Mtl.window_key(obj(w.raw)) })
         // A window in the Dock and those of a hidden program are not visible either.
@@ -129,6 +130,12 @@ pub layer Window: ichor.gpu.Screen needs { Mtl } {
     }
 
     fn fill_screen(w: ichor.gpu.Window, yes: bool) { if (Mtl.window_style(obj(w.raw)) & FULL != 0) != yes { Mtl.window_full(obj(w.raw), .None) } }
+
+    fn rumble(w: ichor.gpu.Window, pad: u32, much: f32, seconds: f32) {
+        let pool = Mtl.pool_push()
+        shake(pad, w.raw, much, seconds)
+        Mtl.pool_pop(pool)
+    }
 
     fn present(dev: ichor.gpu.Device, w: ichor.gpu.Window, t: ichor.gpu.Texture, hold: f64) {
         let pool = Mtl.pool_push()

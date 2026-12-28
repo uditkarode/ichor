@@ -25,6 +25,8 @@ pub enum Input {
     /// Letters that were typed, as the layout of the keyboard has them.
     Typed { text: str }
     Scroll { by: f32 }
+    /// A gamepad as it is now. It comes with every call for each one that is there.
+    Pad { pad: Pad }
     /// Whether the keyboard belongs to the window. It comes with every call.
     Focus { on: bool }
     Close
@@ -40,6 +42,8 @@ pub service Screen {
     fn grab_mouse(w: Window, yes: bool)
     /// Goes to the full screen, or back to a window.
     fn fill_screen(w: Window, yes: bool)
+    /// Shakes the gamepad with that number, from 0 to 1, for some seconds. A new call takes the place of the one before.
+    fn rumble(w: Window, pad: u32, much: f32, seconds: f32)
     /// Shows a `BGRA8` texture of the size that the window was opened for, once the picture before it was there for
     /// `hold` seconds. Waits for the screen when it is behind.
     fn present(dev: Device, w: Window, t: Texture, hold: f64)

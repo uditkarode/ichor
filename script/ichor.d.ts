@@ -92,8 +92,12 @@ declare module "ichor" {
     /** State that all places and rules share, as `world.state`. */
     state?: S
     player?: PlayerDef
-    /** More keys for the player, with a name for each. `on.press` and `on.release` of the place get the name, and `player.isDown` asks for it: `keys: { fire: "click", aim: "right_click" }`. */
-    keys?: Readonly<Record<string, Key>>
+    /**
+     * More keys for the player, with a name for each. `on.press` and `on.release` of the place get the name, and `player.isDown` asks for it:
+     * `keys: { fire: "click", aim: "right_click" }`. Each one gets a button of a gamepad by itself, which `ichor help gamepad` lists. A list has
+     * several keys, or says which button it is: `keys: { gas: ["w", "right_trigger"] }`.
+     */
+    keys?: Readonly<Record<string, Key | Button | readonly (Key | Button)[]>>
     /** The pause screen, which the escape key opens. It is there without this. false for a game without one. */
     menu?: false | MenuDef
   }
@@ -121,6 +125,8 @@ declare module "ichor" {
     quit?: boolean
   }
   export type Key = "a" | "b" | "c" | "d" | "e" | "f" | "g" | "h" | "i" | "j" | "k" | "l" | "m" | "n" | "o" | "p" | "q" | "r" | "s" | "t" | "u" | "v" | "w" | "x" | "y" | "z" | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "0" | "tab" | "space" | "shift" | "ctrl" | "click" | "right_click" | "middle_click" | "up" | "down" | "left" | "right" | "return"
+  /** The buttons of a gamepad by their place: `pad_a` is the lower one of the four at the right thumb. `left_stick` and `right_stick` are the sticks pressed down. `pad_menu` opens the pause screen. */
+  export type Button = "pad_a" | "pad_b" | "pad_x" | "pad_y" | "pad_up" | "pad_down" | "pad_left" | "pad_right" | "left_bumper" | "right_bumper" | "left_trigger" | "right_trigger" | "left_stick" | "right_stick" | "pad_view"
   /**
    * The player, in game.ts.
    * @example
@@ -572,6 +578,12 @@ declare module "ichor" {
     lookAt(what: Body | ThingName | Spot | Vec3): void
     /** Whether one of the game's own keys is held down, by its name in game.ts: `if (player.isDown("fire")) ...` in a tick. */
     isDown(key: string): boolean
+    /** How far one of the game's own keys is down, from 0 to 1. A trigger of a gamepad can be down in part, and all other keys are at 0 or 1: `car.speed += player.amount("gas") * 8 * world.dt`. */
+    amount(key: string): number
+    /** Where the player steers, with the left stick of a gamepad or with W A S D: x from -1 at the left to 1 at the right, and y from -1 at the back to 1 ahead. For a car or a plane, with the player in the stance "drive" or "ride", which does not walk. */
+    readonly stick: { readonly x: number; readonly y: number }
+    /** Shakes the gamepad, from 0 to 1, for some seconds. 0.5 for 0.2 seconds by default. `shoot`, `launch` and `world.blast` do it by themselves. */
+    rumble(much?: number, seconds?: number): void
   }
   export interface World {
     /** Seconds since the place began. */
@@ -697,7 +709,8 @@ declare module "ichor" {
   }
   /**
    * What the player chose in the settings. The engine applies all of it and keeps it for the next time. `keys` can be read with the
-   * names of `keys` in game.ts and "forward", "back", "left", "right", "run", "sneak", "jump", "use" and "throw".
+   * names of `keys` in game.ts and "forward", "back", "left", "right", "run", "sneak", "jump", "use" and "throw". It has the names of keys, such
+   * as "e", and once the player takes a gamepad what is printed on its buttons, such as "X", "RT" or "Cross".
    * @example
    * <text>{`${world.settings.keys.use} to open`}</text>
    * <slider value={world.settings.volume} set={v => { world.settings.volume = v }} />
@@ -712,6 +725,10 @@ declare module "ichor" {
     mouse_speed: number
     /** Whether the view goes down when the mouse goes up. */
     invert_look: boolean
+    /** The same two for the right stick of a gamepad, and whether it shakes. */
+    stick_speed: number
+    invert_stick: boolean
+    rumble: boolean
     /** How finely the picture is drawn. "auto" is as the program was started. */
     quality: "auto" | "low" | "medium" | "high"
     full_screen: boolean
@@ -722,8 +739,8 @@ declare module "ichor" {
     camera_shake: boolean
     /** The name of a file in texts/. */
     language: Language
-    /** What each action is on. To change one: `world.settings.keys = { ...world.settings.keys, use: "f" }`. */
-    keys: Readonly<Record<string, Key>>
+    /** What each action is on. To change one: `world.settings.keys = { ...world.settings.keys, use: "f" }`, or `use: "pad_y"` for its button on a gamepad. */
+    keys: Readonly<Record<string, string>>
   }
   export type Language = keyof Languages & string
   type Text = string | ((...given: never[]) => string)
@@ -1215,10 +1232,12 @@ declare module "ichor" {
     take(what: ThingName): void
     /** Throws what is in the player's hands. */
     throwAt(what: Spot | ThingName | Vec3): void
-    /** Holds a key down, 0.1 seconds by default. With `at` it turns to something first and keeps it in the middle of the picture meanwhile: `bot.press("click", 0.1, { at: "drone_1" })`. */
-    press(key: Key | "escape", seconds?: number, how?: { readonly at?: Body | Spot | ThingName | Vec3 }): void
-    /** Holds one of the game's own keys down while the test goes on, until `hold(key, false)`. */
-    hold(key: Key, on?: boolean): void
+    /** Holds a key or a button of a gamepad down, 0.1 seconds by default. With `pull` a trigger is down in part, such as 0.5. With `at` it turns to something first and keeps it in the middle of the picture meanwhile: `bot.press("click", 0.1, { at: "drone_1" })`. */
+    press(key: Key | Button | "escape" | "pad_menu", seconds?: number, how?: { readonly at?: Body | Spot | ThingName | Vec3; readonly pull?: number }): void
+    /** Holds a stick of a gamepad to one side for some seconds, 0.5 by default. The first number is to the right and the second one up, from -1 to 1: `bot.stick("left", [0, 1], 2)` walks ahead, and `bot.stick("right", [0.5, 0])` looks to the right. */
+    stick(which: "left" | "right", to: readonly [number, number], seconds?: number): void
+    /** Holds one of the game's own keys or a button of a gamepad down while the test goes on, until `hold(key, false)`. */
+    hold(key: Key | Button, on?: boolean): void
     /** Presses a button of a screen, by its text. */
     click(button: string): void
     /** Gives a slider, a switch, a choice, tabs or an input another value, by the `name` of the element. */

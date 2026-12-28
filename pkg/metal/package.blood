@@ -47,7 +47,14 @@ Package {
             "MTLComputePipelineDescriptor", "MTLLinkedFunctions", "MTLIntersectionFunctionTableDescriptor", "newComputePipelineStateWithDescriptor:options:reflection:error:",
             "setComputeFunction:", "setFunctions:", "setLinkedFunctions:", "functionHandleWithFunction:", "setFunctionCount:", "newIntersectionFunctionTableWithDescriptor:", "setFunction:atIndex:",
             "updateFence:", "waitForFence:", "waitUntilCompleted", "width", "writeCompactedAccelerationStructureSize:toBuffer:offset:",
+            "GCController", "CHHapticEvent", "CHHapticEventParameter", "CHHapticPattern", "objc_setAssociatedObject", "objc_getAssociatedObject",
+            "controllers", "controllerWithExtendedGamepad", "productCategory", "extendedGamepad", "buttonA", "buttonB", "buttonX", "buttonY", "dpad",
+            "up", "down", "left", "right", "leftShoulder", "rightShoulder", "leftTrigger", "rightTrigger", "leftThumbstickButton",
+            "rightThumbstickButton", "buttonMenu", "buttonOptions", "leftThumbstick", "rightThumbstick", "xAxis", "yAxis", "value", "setValue:",
+            "setValueForXAxis:yAxis:", "haptics", "createEngineWithLocality:", "setAutoShutdownEnabled:", "startAndReturnError:",
+            "initWithParameterID:value:", "initWithEventType:parameters:relativeTime:duration:", "initWithEvents:parameters:error:",
+            "createPlayerWithPattern:error:", "startAtTime:error:",
         ]
-        macos: Link { frameworks: ["Foundation", "AppKit", "Metal", "MetalFX", "QuartzCore", "CoreGraphics"] }
+        macos: Link { frameworks: ["Foundation", "AppKit", "Metal", "MetalFX", "QuartzCore", "CoreGraphics", "GameController", "CoreHaptics"] }
     }
 }
