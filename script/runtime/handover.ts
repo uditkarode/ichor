@@ -5,6 +5,8 @@ import type { Block, Q4, V3 } from "./host.js"
 export interface Base {
   /** A glTF file, or nothing for an open floor below the sky. */
   scene: string | null
+  /** Whether that file is in assets/ of the game. */
+  own: boolean
   look: object
   /** Where the player begins. The walkable ground is found from here. */
   start: V3

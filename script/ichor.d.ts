@@ -1437,6 +1437,44 @@ declare module "ichor" {
     /** Other names of it, with commas between them, that `ichor make` finds it by. */
     words?: string
   }
+  /**
+   * A scene of your own to build places on, the default export of a file in assets/: a glTF file with a street, a yard or a whole house, and
+   * names for the parts of it. Places name it as their `base`, by the name of the file. What it looks like is what is solid.
+   * @example
+   * export default base({
+   *   file: "yard/yard.gltf",
+   *   about: "A yard between two brick houses.",
+   *   start: { at: "yard.south", facing: "north" },
+   *   areas: { yard: { from: [-4, -12], to: [4, 6], floor: 0, spots: { gate: [0, 5] } } },
+   * })
+   */
+  export function base(def: BaseDef): Base
+  export interface Base { readonly base: true }
+  export interface BaseDef {
+    /** A glTF file in assets/. It is used as it is: in meters, with y up and the ground near y = 0. */
+    file: string
+    /** What it is, in a sentence. */
+    about: string
+    start: { readonly at: string; readonly facing: Direction | string | number }
+    /** Its parts with their names, as rectangles between two corners, x to the east and z to the south. */
+    areas: Readonly<Record<string, BaseArea>>
+    /** What new rooms can't cut through, by what people call it. */
+    solid?: Readonly<Record<string, { readonly from: readonly [x: number, z: number]; readonly to: readonly [x: number, z: number] }>>
+    /** Who made it and the license, for files from elsewhere. */
+    credit?: string
+  }
+  export interface BaseArea {
+    readonly from: readonly [x: number, z: number]
+    readonly to: readonly [x: number, z: number]
+    /** The height of its floor. */
+    readonly floor: number
+    /** Meters from the floor to the ceiling. Without it there is the sky. */
+    readonly height?: number
+    /** Its walls, for things that stand `against` them: how thick each is, and how far things stay away from it. */
+    readonly walls?: { readonly [S in Direction]?: { readonly thick: number; readonly gap?: number } }
+    /** Points beside middle, north, east, south and west, or in place of them. */
+    readonly spots?: Readonly<Record<string, readonly [x: number, z: number]>>
+  }
   /** A point of a flat line, in meters. */
   export type Vec2 = readonly [number, number]
   /**

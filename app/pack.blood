@@ -49,9 +49,9 @@ priv fn Cargo.add_place(mut c: Cargo, made: Made) needs { std.sys.Fs } fails { R
     let named = try { std.json.decode<NamedBy>(made.filling)? } catch { std.json.Bad { .. } => fail Refused { why: "the engine's scripts told models that can't be read" } }
     let filling = try { ichor.game.filling_in(made.filling)? } catch { ichor.game.Wrong { json } => fail refusal_in(json) }
     let own = "assets/people"
-    if base.scene is .Some(scene) {
+    if base.file(c.folders) is .Some(file) { c.add_model(file, "scene")? }
+    if base.scene is .Some(scene) && !base.own {
         c.inside.scenes.insert(scene.clone())
-        c.add_model(std.path.join(c.folders.engine, scene), "scene")?
         own = std.path.join(std.path.parent(scene) ?? ".", "people")
     }
     for m in named.models {

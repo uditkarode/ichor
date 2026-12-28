@@ -44,7 +44,7 @@ import type { Settings } from "./settings.js"
 import { lettersWithoutFont, Screens } from "./screens.js"
 import type { Handling } from "./screens.js"
 import { scenes } from "../bases/all.js"
-import { knownPlaces, levelOf } from "./level.js"
+import { knownPlaces, levelOf, scenesOf } from "./level.js"
 import { fonts } from "./metrics.js"
 import { explain, IMPORTS, SHAPES, UNUSED } from "./mistakes.js"
 import type { Laid } from "./level.js"
@@ -379,7 +379,7 @@ const calls: Record<string, (text: string) => unknown> = {
   /** What there is to know about a word. */
   engine_help(text: string) {
     const { word, types, names, own, kernels } = JSON.parse(text) as { word: string; types: string; names: string; own: Asked["own"]; kernels: Record<string, string> }
-    const known = listOf(word, own) ?? kernelHelp(word, kernels) ?? (isType(word, types) ? null : topic(word, readLibrary(), scenes)) ?? help(word, types, names)
+    const known = listOf(word, own) ?? kernelHelp(word, kernels) ?? (isType(word, types) ? null : topic(word, readLibrary(), loaded ? scenesOf(loaded.files) : scenes)) ?? help(word, types, names)
     if ((known as { ok: boolean }).ok) return known
     // Many words that are asked about are things.
     const { here } = find({ words: word, want: "model", size: null, own, list: "" }), first = here.list[0]

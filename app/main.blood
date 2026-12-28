@@ -12,7 +12,7 @@ const USAGE: str = """
         between= is how many pictures to make up between every two drawn ones. With a budget, the traced size follows
         the time that a frame may take the graphics card.
         run= is a file with commands to begin with, one on each line.
-        textures= is the longest side in pixels of a picture on a surface. Larger ones are made smaller. A game has 4096.
+        textures= is the longest side in pixels of a picture on a surface. Larger ones are made smaller. A game has 8192.
         dlss5= is how far DLSS 5 paints over the picture so that it looks like a photo, from 0 to 1, on an RTX card once
         tools/fetch_dlss5.sh has fetched it.
     ichor serve [name=main] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf]
@@ -200,7 +200,7 @@ priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.S
     } else { ichor.game.Folders { engine: "", game: "" } }
     let upscale = if option(args, "upscale") is .Some(x) { number("upscale", x)? } else { wanted_scale(folders) ?? (if plays { 1.5f32 } else { 2.0 }) }
     if upscale < 1.0 || upscale > 3.0 { fail Refused { why: "upscale must be between 1 and 3" } }
-    let textures = number("textures", option(args, "textures") ?? (if folders.game != "" { "4096" } else { "2048" }))?
+    let textures = number("textures", option(args, "textures") ?? (if folders.game != "" { "8192" } else { "2048" }))?
     if textures < 16.0 || textures > 16384.0 { fail Refused { why: "textures must be between 16 and 16384" } }
     let people = number("people", option(args, "people") ?? "17")?
     if people < 0.0 || people > 1000.0 { fail Refused { why: "people must be between 0 and 1000" } }

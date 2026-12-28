@@ -1,5 +1,6 @@
 /** The level of a place, as main.ts and the world use it. The parts behind it are pure functions of what they are given. */
 import { scenes } from "../bases/all.js"
+import type { Scene } from "./areas.js"
 import { areaOf, base, baseNames, isIn, names, standingIn } from "./areas.js"
 import { removable } from "./scenery.js"
 import type { Facing, PlaceFacts, WhereFacts } from "./areas.js"
@@ -59,6 +60,9 @@ function hides(files: Files, name: string, kind: string, state: object): boolean
   try { return k.pose({ self: { ...k.state, ...state, name, kind }, world: { state: { ...files.game.state }, time: 0, stage: "play" } }).shown === false } catch { return false }
 }
 
+/** The scenes that a place can be built on: those of the engine and those of the game. */
+export const scenesOf = (files: Files): Readonly<Record<string, Scene>> => ({ ...scenes, ...Object.fromEntries(files.bases) })
+
 /** What a level has to know about the kinds of a game. */
 export function kindFacts(files: Files, sizes: Record<string, V3>): Record<string, KindFacts> {
   const out: Record<string, KindFacts> = {}
@@ -73,7 +77,7 @@ export function kindFacts(files: Files, sizes: Record<string, V3>): Record<strin
 }
 
 export function levelOf(files: Files, name: string): Laid {
-  const def = files.places.get(name)!, place = def as unknown as PlaceFacts, layout = base(place, scenes, [...files.materials.keys()], { begin: land => host.land(land), at: (x, z) => host.landAt(x, z) })
+  const def = files.places.get(name)!, place = def as unknown as PlaceFacts, layout = base(place, scenesOf(files), [...files.materials.keys()], { begin: land => host.land(land), at: (x, z) => host.landAt(x, z) })
   let sizes: Record<string, V3> = {}, kinds: Record<string, KindFacts> = {}
   let filled: Filled = { things: {}, start: { at: layout.start.at, heading: 0 }, spots: layout.spots, refused: [] }
   let numbers = new Map<string, number>()
@@ -157,17 +161,17 @@ export function levelOf(files: Files, name: string): Laid {
 
 /** The spots of a place that someone can come to. */
 export function spotsOf(files: Files, place: string): string[] {
-  const { areas } = names(files.places.get(place)! as unknown as PlaceFacts, scenes)
+  const { areas } = names(files.places.get(place)! as unknown as PlaceFacts, scenesOf(files))
   return Object.entries(areas).flatMap(([area, spots]) => [area, ...spots.map(s => `${area}.${s}`)])
 }
 /** The names that out/names.d.ts needs: areas of all places and their scenes with their spots, surfaces and scenes. */
 export function knownPlaces(files: Files): { areas: Record<string, string[]>; surfaces: string[]; scenery: string[]; bases: string[] } {
-  const areas: Record<string, string[]> = {}, surfaces = new Set<string>(), scenery = new Set<string>()
+  const areas: Record<string, string[]> = {}, surfaces = new Set<string>(), scenery = new Set<string>(), all = scenesOf(files)
   for (const p of files.places.values()) {
-    const n = names(p as unknown as PlaceFacts, scenes)
+    const n = names(p as unknown as PlaceFacts, all)
     for (const a in n.areas) areas[a] = [...new Set([...areas[a] ?? [], ...n.areas[a]!])]
     for (const s of n.surfaces) surfaces.add(s)
-    if (p.base !== undefined) for (const s of removable(standingIn(p.base, scenes))) scenery.add(s)
+    if (p.base !== undefined) for (const s of removable(standingIn(p.base, all))) scenery.add(s)
   }
-  return { areas, surfaces: [...surfaces], scenery: [...scenery], bases: [...baseNames(scenes)] }
+  return { areas, surfaces: [...surfaces], scenery: [...scenery], bases: [...baseNames(all)] }
 }

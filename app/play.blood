@@ -142,7 +142,7 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
 
     let roles = [role_of(p) for p in filling.people]
     if filling.player is .Some(figure) { roles.append_move([role_of(ichor.game.Role { name: "player", kind: "player", figure: figure.clone(), at: [x for x in base.start], heading: 0.0 })]) }
-    let own = std.path.join(std.path.parent(base.scene ?? "assets/none.gltf") ?? ".", "people")
+    let own = std.path.join(std.path.parent(if base.own { "assets/none.gltf" } else { base.scene ?? "assets/none.gltf" }) ?? ".", "people")
     let from_ = [std.path.join(folders.engine, f) for f in FIGURES]
     if !FIGURES.any(|f| f == own) { from_.push(std.path.join(folders.engine, own)) }
     from_.push(std.path.join(folders.game, OWN_FIGURES))

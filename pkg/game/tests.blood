@@ -114,3 +114,22 @@ test "a text that fades in is read when it is there, and one that stays faint is
         assert faint.contains("contrast") && faint.contains("at an opacity of 0.20")
     }
 }
+
+test "a game can build on a scene of its own" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let corners: [f32; 12] = [-10.0, 0.0, -10.0, -10.0, 0.0, 10.0, 10.0, 0.0, 10.0, 10.0, 0.0, -10.0]
+        let shape = std.bytes.Bytes.new()
+        for x in corners { shape.push_u32_le(x.to_bits()) }
+        for i in [0u16, 1, 2, 0, 2, 3] { shape.push_u16_le(i) }
+        let folders = write_game([
+            ("game.ts", GAME), ("kinds/box.ts", BOX), ("tests/opens.ts", OPENS)
+            ("places/yard.ts", YARD.replace("  things:", "  base: \"plot\",\n  things:").replace("at: [0, 0, 1]", "at: \"plot.south\""))
+            ("assets/plot.ts", "import { base } from \"ichor\"\nexport default base({ file: \"plot.gltf\", about: \"A flat plot.\", start: { at: \"plot.south\", facing: \"north\" }, areas: { plot: { from: [-9, -9], to: [9, 9], floor: 0, spots: { south: [0, 1] } } } })\n")
+            ("assets/plot.gltf", "{\"asset\":{\"version\":\"2.0\"},\"buffers\":[{\"uri\":\"plot.bin\",\"byteLength\":60}],\"bufferViews\":[{\"buffer\":0,\"byteLength\":48},{\"buffer\":0,\"byteOffset\":48,\"byteLength\":12}],\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":4,\"type\":\"VEC3\",\"min\":[-10,0,-10],\"max\":[10,0,10]},{\"bufferView\":1,\"componentType\":5123,\"count\":6,\"type\":\"SCALAR\"}],\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0},\"indices\":1}]}],\"nodes\":[{\"name\":\"plot\",\"mesh\":0}],\"scenes\":[{\"nodes\":[0]}],\"scene\":0}")
+        ])?
+        std.sys.Fs.write(std.path.join(folders.game, "assets/plot.bin"), [b for b in shape.view_of()])?
+        let answer = attempt(folders, LIBRARY, Aim {})?
+        std.sys.Fs.remove_tree(folders.game)?
+        assert answer.contains("\"ok\":true,\"passed\":1")
+    }
+}

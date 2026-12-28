@@ -32,6 +32,9 @@ priv fn levels_of(width: u32, height: u32, limit: u32) -> Vec<Mip> {
     }
 }
 
+/// The most pixels that a picture can have: 8192x8192, for walls and ground that are one picture.
+priv const MOST_PIXELS: u64 = 67_108_864
+
 /// Loads a picture without the mips above `limit` pixels.
 fn load_picture(dev: ichor.gpu.Device, packer: Packer, file: ichor.scene.TextureFile, limit: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, ichor.scene.BadFile } {
     let bytes = if file.size == 0 { std.sys.Fs.read(file.path)? } else {
@@ -39,7 +42,7 @@ fn load_picture(dev: ichor.gpu.Device, packer: Packer, file: ichor.scene.Texture
         defer std.sys.Fs.close_quiet(move fd)
         std.sys.Fs.read_exact_at(fd, file.at, file.size)?
     }
-    let picture = try { image.decode(bytes, image.Caps {})? } catch { _ => fail ichor.scene.BadFile { path: file.path.clone(), why: "it is no picture that can be read" } }
+    let picture = try { image.decode(bytes, image.Caps { max_pixels: MOST_PIXELS })? } catch { _ => fail ichor.scene.BadFile { path: file.path.clone(), why: "it is no picture that can be read" } }
     pack(dev, packer, picture, file, limit)?
 }
 

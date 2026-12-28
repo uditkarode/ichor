@@ -1,4 +1,5 @@
 /** The functions that a game's files call. Each returns what it was given with a mark, and world.ts does the rest. */
+import type { Scene } from "./areas.js"
 import type { Travel } from "./carriers.js"
 import { Refusal } from "./refusal.js"
 import type { CameraDef } from "./camera.js"
@@ -84,7 +85,7 @@ export interface TestDef { place: string; within?: number; timeout?: number; pla
 export type Made =
   | { of: "game"; def: GameDef } | { of: "kind"; def: KindDef } | { of: "character"; def: CharacterDef } | { of: "place"; def: PlaceDef }
   | { of: "model"; def: ModelDef } | { of: "material"; def: MaterialDef } | { of: "screen"; def: ScreenDef } | { of: "test"; def: TestDef } | { of: "texts"; def: TextsDef }
-  | { of: "cutscene"; def: CutsceneDef } | { of: "dialogue"; def: DialogueDef }
+  | { of: "cutscene"; def: CutsceneDef } | { of: "dialogue"; def: DialogueDef } | { of: "base"; def: Scene }
 
 export const game = (def: GameDef): Made => ({ of: "game", def })
 /** What is worn can be taken, too. */
@@ -93,6 +94,7 @@ export const character = (def: CharacterDef): Made => ({ of: "character", def })
 export const place = (def: PlaceDef): Made => ({ of: "place", def })
 export const model = (def: ModelDef): Made => ({ of: "model", def })
 export const material = (def: MaterialDef): Made => ({ of: "material", def })
+export const base = (def: Scene): Made => ({ of: "base", def: { ...def, own: true } })
 export const each = <T>(of: number | readonly T[], part: (item: T | number, i: number) => object | readonly object[]): object =>
   ({ parts: (typeof of === "number" ? Array.from({ length: of }, (_, i) => i) : of).flatMap((x: T | number, i) => part(x, i)) })
 export const screen = (def: ScreenDef): Made => ({ of: "screen", def })
@@ -117,6 +119,8 @@ export interface Files {
   places: Map<string, PlaceDef>
   models: Map<string, ModelDef>
   materials: Map<string, MaterialDef>
+  /** Its own scenes to build places on. */
+  bases: Map<string, Scene>
   screens: Map<string, ScreenDef>
   /** What the screens show of what the engine has for them: "prompt", "message" and "lines". */
   shows: ReadonlySet<string>
@@ -138,7 +142,7 @@ export interface Files {
 const FOLDERS: Record<string, { is: readonly Made["of"][]; example: string }> = {
   kinds: { is: ["kind", "character"], example: 'export default kind({ model: "chair" })' },
   places: { is: ["place"], example: 'export default place({ things: {}, start: "ground.middle" })' },
-  assets: { is: ["model", "material"], example: "export default model({ size: [1, 1, 1], parts: [{ box: [1, 1, 1] }] })" },
+  assets: { is: ["model", "material", "base"], example: "export default model({ size: [1, 1, 1], parts: [{ box: [1, 1, 1] }] })" },
   ui: { is: ["screen"], example: "export default screen({ view: () => <text>Hello</text> })" },
   tests: { is: ["test"], example: 'export default test({ place: "home", play({ bot }) { bot.wait(1) } })' },
   cutscenes: { is: ["cutscene"], example: 'export default cutscene({ place: "home", shots: [{ camera: { look: "player", size: "body" }, seconds: 3 }] })' },
@@ -151,7 +155,7 @@ const LONGEST_TIMEOUT = 120
 
 /** Sorts the default exports of all files. `made` has them by path, without the ending. */
 export function sorted(made: Record<string, unknown>): { files: Files; problems: Refusal[] } {
-  const files: Files = { game: { title: "", first: "" }, kinds: new Map(), plain: new Set(), characters: new Map(), places: new Map(), models: new Map(), materials: new Map(), screens: new Map(), shows: new Set(), tests: new Map(), clips: new Map(), texts: new Map(), sounds: new Map(), recordings: new Map(), cutscenes: new Map(), dialogues: new Map() }
+  const files: Files = { game: { title: "", first: "" }, kinds: new Map(), plain: new Set(), characters: new Map(), places: new Map(), models: new Map(), materials: new Map(), bases: new Map(), screens: new Map(), shows: new Set(), tests: new Map(), clips: new Map(), texts: new Map(), sounds: new Map(), recordings: new Map(), cutscenes: new Map(), dialogues: new Map() }
   const problems: Refusal[] = []
   for (const [path, value] of Object.entries(made)) {
     const [folder, name] = path.includes("/") ? [path.slice(0, path.indexOf("/")), path.slice(path.lastIndexOf("/") + 1)] : ["", path]
@@ -174,6 +178,7 @@ export function sorted(made: Record<string, unknown>): { files: Files; problems:
     else if (m!.of === "place") files.places.set(name, m!.def)
     else if (m!.of === "model") files.models.set(name, m!.def)
     else if (m!.of === "material") files.materials.set(name, m!.def)
+    else if (m!.of === "base") files.bases.set(name, m!.def)
     else if (m!.of === "screen") files.screens.set(name, m!.def)
     else if (m!.of === "test") {
       files.tests.set(name, m!.def)
