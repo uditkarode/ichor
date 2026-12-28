@@ -147,7 +147,7 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8], cloth: bool) -> (Option<bbox3
     let indices: Vec<u32> = []
     for i in s.instances {
         let o = i.object.to_u64()
-        if s.objects[o].moves || s.objects[o].bends { continue }
+        if s.objects[o].moves || s.objects[o].bends || s.objects[o].thin { continue }
         let mesh = s.meshes[i.mesh.to_u64()]
         let m = s.materials[mesh.material.to_u64()]
         if m.flags & (ichor.scene.MATERIAL_CUTOUT | ichor.scene.MATERIAL_BLEND | ichor.scene.MATERIAL_FOLIAGE) != 0 || (m.flags & ichor.scene.MATERIAL_CLOTH != 0) != cloth { continue }

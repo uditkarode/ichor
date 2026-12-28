@@ -122,6 +122,9 @@ pub struct Actor {
     deep: f32 = 0.0
     bend: Spring = Spring {}
     wrench: Spring = Spring {}
+    /// How much their arms are up because they are in the air, and how much of that is for the way down.
+    flies: Spring = Spring {}
+    sinks: Spring = Spring {}
     /// How far the clip that knocks is from the door.
     knock_at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     /// What is in their hands, and how much their arms are at it.
@@ -165,6 +168,8 @@ priv const NEAR: f32 = 4.5
 /// The seat below the middle of the figure in the clips that sit, for women and men.
 priv const SEAT_WOMAN: f32 = 0.455
 priv const SEAT_MAN: f32 = 0.442
+/// By so many meters a seat can be too high for someone whose feet are on the ground. On a higher one they hang.
+priv const REACHES_DOWN: f32 = 0.03
 
 priv fn clips_for(d: Doing) -> Vec<str> {
     match d {
@@ -236,7 +241,7 @@ priv fn Actor.has_cup(a: Actor) -> bool { a.carries && a.holds is .Some(_) && a.
 
 /// Which clips fit what someone does.
 priv fn Actor.choices(a: Actor, c: Cast, d: Doing) -> Vec<u64> {
-    if a.seat is .Some(s) { return if s.table { c.some(a.kind, AT_TABLES) } else { c.some(a.kind, ON_CHAIRS) } }
+    if a.seat is .Some(s) && a.stays_seated() { return if s.table { c.some(a.kind, AT_TABLES) } else { c.some(a.kind, ON_CHAIRS) } }
     c.some(a.kind, clips_for(if d == .Phone && a.has_cup() { .Drink } else { d }))
 }
 
@@ -247,7 +252,7 @@ priv fn Actor.choose(mut a: Actor, c: Cast, dt: f32) {
     a.since += dt
     let first = a.doing is .None
     let other = a.doing != .Some(a.now.doing)
-    let sits = a.seat is .Some(_)
+    let sits = a.stays_seated()
     // Those who sit stay in their clip while they talk.
     let changes = first || (other && !sits) || sits != a.sat
     a.sat = sits
@@ -342,6 +347,9 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
     a.worn = Worn { poses: [p for p in poses], turn: a.turn(), at: a.origin() }
     poses
 }
+
+/// Whether they sit, and are not on their way up.
+priv fn Actor.stays_seated(a: Actor) -> bool { a.seat is .Some(_) && !(if a.now.act is .Some(x) { x.deed == .Rise } else { false }) }
 
 /// How much of their weight is on the seat, for someone who sits down on it or gets up.
 priv fn Actor.on_seat(a: Actor) -> f32 {
@@ -460,6 +468,7 @@ priv fn Actor.stand(mut a: Actor, k: Kind, f: Frames, mut poses: Vec<ichor.scene
     let origin = a.origin()
     let ahead = turn.mul_vec3(math.Vec3.Z)
     let sits = a.seat is .Some(_) || a.now.aloft
+    let hangs = if a.seat is .Some(_) { std.f32.max(shift.y - REACHES_DOWN * k.skeleton.size(), 0.0) } else { 0.0 }
     let slips = [a.slip(k, f, 0, going), a.slip(k, f, 1, going)]
     let facing = a.now.heading + a.hips.at
     for s in 0..2 {
@@ -472,9 +481,9 @@ priv fn Actor.stand(mut a: Actor, k: Kind, f: Frames, mut poses: Vec<ichor.scene
         if steps { a.feet[s].go(there, origin, facing, a.spin, low, going > 0.2, !a.feet[1 - s].steps(), dt) } else { a.feet[s].loosen(dt) }
         let toe = if sits { 0.0 } else { rise(there.add(a.feet[s].off), ahead, origin.y, ground) }
         let heel = if sits { 0.0 } else { rise(origin.add(turn.mul_vec3(ankle)).add(a.feet[s].off).sub(ahead.scale(0.03)), ahead, origin.y, ground) }
-        let to = if a.now.aloft { TUCK[s] } else { std.f32.max(toe, heel) }
+        let to = if a.now.aloft { TUCK[s] } else if sits { hangs } else { std.f32.max(toe, heel) }
         let slope: f32 = 0.0
-        if a.now.aloft {} else if low {
+        if sits {} else if low {
             // A larger rise than this under one foot is an edge.
             if (toe - heel).abs() < 0.07 {
                 to = toe
@@ -484,7 +493,7 @@ priv fn Actor.stand(mut a: Actor, k: Kind, f: Frames, mut poses: Vec<ichor.scene
         a.feet[s].floor.go(to, 26.0, dt)
         a.feet[s].slope.go(slope, 18.0, dt)
     }
-    let down = if a.now.aloft { 0.0 } else { std.f32.min(a.feet[0].floor.at, a.feet[1].floor.at) }
+    let down = if sits { 0.0 } else { std.f32.min(a.feet[0].floor.at, a.feet[1].floor.at) }
     a.drop.go(down, 13.0, dt)
 
     let moved = shift.add(math.Vec3.new(0.0, a.drop.at, 0.0))

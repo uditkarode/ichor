@@ -17,8 +17,9 @@ namespace ichor.people
     Both
 }
 
-/// Something that someone holds: the box around it, and how they hold it.
-@derive(Copy) pub struct Load { pub size: math.Vec3, pub grip: Grip }
+/// Something that someone holds: the box around it, and how they hold it. Two hands have a point between them that is `between`
+/// beside its middle, and are `half` to the left and to the right of that.
+@derive(Copy) pub struct Load { pub size: math.Vec3, pub grip: Grip, pub between: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub half: f32 = 0.0 }
 
 /// Meters from which a hand can't go around something, from which something is held between two hands, and up to which
 /// something is flat.
@@ -30,6 +31,8 @@ priv const WIDE_ENOUGH: f32 = 0.06
 /// From the wrist to the middle of the palm along the fingers, and from there to the skin.
 priv const PALM_AT: f32 = 0.095
 priv const SKIN: f32 = 0.014
+/// Half the width of a palm.
+priv const PALM_HALF: f32 = 0.04
 
 /// Something of that size. `how` is what a game says about it: one_hand, two_hands, by_handle, or nothing.
 pub fn Load.of(size: math.Vec3, how: str) -> Load {
@@ -44,8 +47,39 @@ pub fn Load.of(size: math.Vec3, how: str) -> Load {
         "one_hand" => one
         _ => if s[1] > LARGE || s[2] > 1.6 { .Both } else { one }
     }
-    Load { size, grip }
+    Load { size, grip, between: math.Vec3.new(0.0, low_on(size), 0.0), half: std.f32.min(size.x * 0.5, WIDEST) }
 }
+
+/// The farthest that a hand is from the middle of what two hands carry.
+priv const WIDEST: f32 = 0.35
+/// Two hands are at the lower half of something, at this height beside its middle.
+priv fn low_on(size: math.Vec3) -> f32 { -std.f32.clamp(size.y * 0.5 - 0.1, 0.0, 0.12) }
+
+/// The same with both hands at the sides of what it is made of: boxes with their middles beside its own, and their sizes.
+/// They go to a height at which it is about as wide as it gets, so that they hold a chair by its seat.
+pub fn Load.made_of(l: Load, parts: [(math.Vec3, math.Vec3)]) -> Load {
+    let (out, least) = (l, f32.INFINITY)
+    for p in parts {
+        let room = std.f32.max(p.1.y * 0.5 - PALM_HALF, 0.0)
+        let y = std.f32.clamp(low_on(l.size), p.0.y - room, p.0.y + room)
+        let (from_, to) = (f32.INFINITY, -f32.INFINITY)
+        for q in parts {
+            if (q.0.y - y).abs() > q.1.y * 0.5 || q.0.z.abs() > q.1.z * 0.5 + PALM_HALF { continue }
+            from_ = std.f32.min(from_, q.0.x - q.1.x * 0.5)
+            to = std.f32.max(to, q.0.x + q.1.x * 0.5)
+        }
+        if from_ >= to { continue }
+        let cost = (y - low_on(l.size)).abs() + 2.0 * (l.size.x - to + from_)
+        if cost < least {
+            least = cost
+            out = Load { between: math.Vec3.new((from_ + to) * 0.5, y, 0.0), half: std.f32.min((to - from_) * 0.5, WIDEST), ..l }
+        }
+    }
+    out
+}
+
+/// Whether it stands in the hand with its top up, as a cup or a bottle.
+fn Load.stands(l: Load) -> bool { l.grip == .Level || (l.grip == .Around && longest(l.size) == 1) }
 
 /// The turn that takes x to `along` and y to `out`, as far as these stand upright on each other: that of a hand whose fingers
 /// go along `along`, with the palm towards `out`.
@@ -65,6 +99,9 @@ fn Load.thick(l: Load) -> f32 {
     match longest(s) { 0 => std.f32.min(s.y, s.z), 1 => std.f32.min(s.x, s.z), _ => std.f32.min(s.x, s.y) }
 }
 
+/// Where a handle is beside the bone of the hand that has it.
+priv const HANDLE: math.Vec3 = math.Vec3 { x: 0.075, y: 0.026, z: 0.0 }
+
 /// Where the middle of the thing is beside the bone of a hand. `side` is 1 for the right hand and -1 for the left one.
 fn Load.beside(l: Load, side: f32) -> ichor.scene.Pose {
     let s = l.size
@@ -80,7 +117,7 @@ fn Load.beside(l: Load, side: f32) -> ichor.scene.Pose {
             ichor.scene.Pose { at: math.Vec3.new(0.055 + wide * 0.5, SKIN + thin * 0.5, 0.0), turn }
         }
         .Level => ichor.scene.Pose { at: math.Vec3.new(if s.x > 0.3 { PALM_AT + 0.02 } else { 0.06 + std.f32.max(s.x, s.z) * 0.5 }, SKIN + 0.006 + s.y * 0.5, 0.0), turn: math.Quat.IDENTITY }
-        .Handle => ichor.scene.Pose { at: math.Vec3.new(0.075 + s.y * 0.5, SKIN + 0.012, 0.0), turn: facing(if s.x > s.z { math.Vec3.Z } else { math.Vec3.Y }, math.Vec3.NEG_X) }
+        .Handle => ichor.scene.Pose { at: HANDLE.add(math.Vec3.new(s.y * 0.5, 0.0, 0.0)), turn: facing(if s.x > s.z { math.Vec3.Z } else { math.Vec3.Y }, math.Vec3.NEG_X) }
         _ => {
             let turn = match longest(s) { 0 => math.Quat.from_rotation_y(-half * side), 1 => math.Quat.from_rotation_x(half * side), _ => if side > 0.0 { math.Quat.from_rotation_y(std.f32.PI) } else { math.Quat.IDENTITY } }
             ichor.scene.Pose { at: math.Vec3.new(PALM_AT + 0.009, SKIN + l.thick() * 0.5, -0.02 * side), turn }
@@ -209,6 +246,17 @@ test "things are held as their size asks for" {
     assert of(0.125, 0.068, 0.124) == .Level
     assert of(0.45, 0.9, 0.5) == .Both && of(0.3, 0.26, 0.4) == .Both
     assert Load.of(math.Vec3.new(0.4, 0.25, 0.13), "by_handle").grip == .Handle
+}
+
+test "two hands hold a chair by its seat, and a box by its sides" {
+    let size = math.Vec3.new(0.5, 0.9, 0.5)
+    let parts: Vec<(math.Vec3, math.Vec3)> = [(math.Vec3.new(0.0, 0.0, 0.0), math.Vec3.new(0.44, 0.04, 0.44)), (math.Vec3.new(0.0, 0.25, -0.24), math.Vec3.new(0.5, 0.4, 0.02))]
+    for x in [-0.2f32, 0.2] { for z in [-0.2f32, 0.2] { parts.push((math.Vec3.new(x, -0.235, z), math.Vec3.new(0.04, 0.43, 0.04))) } }
+    let chair = Load.of(size, "").made_of(parts)
+    assert chair.between.y.abs() < 0.021 && (chair.half - 0.22).abs() < 0.001
+    let box = Load.of(math.Vec3.new(0.4, 0.3, 0.3), "")
+    let same = box.made_of([(math.Vec3.ZERO, box.size)])
+    assert (same.half - 0.2).abs() < 0.001 && (same.between.y - box.between.y).abs() < 0.001
 }
 
 test "what goes around something thick bends less" {

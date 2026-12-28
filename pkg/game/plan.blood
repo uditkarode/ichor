@@ -1,0 +1,29 @@
+/// The plan of a place: a picture from above with names, and the same as text.
+namespace ichor.game
+
+priv const PLAN_WIDE: u32 = 1400
+priv const PLAN_HIGH: u32 = 1000
+
+/// Draws a place as it is at its first moment into the PNG file `out` and returns what it shows as JSON. `areas` are those
+/// to show alone.
+pub fn plan(folders: Folders, library: str, place: Option<str>, areas: Vec<str>, out: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+    let g = try { Game.open(folders, library, .None)? } catch { Wrong { json } => return json, _ => ? }
+    defer g.close()
+    let text = try {
+        let set = g.set(g.place_named(place)?, library)?
+        g.call(mut set.stage, mut set.motion, "engine_plan", "{\"wide\":$PLAN_WIDE,\"high\":$PLAN_HIGH,\"areas\":${std.json.encode(areas)}}")?
+    } catch { Wrong { json } => return json, _ => ? }
+    let parts: Vec<ichor.interface.Part> = try { decode(part_of(text, "parts")?, "a plan")? } catch { Wrong { json } => return json }
+    let answer = try { part_of(text, "answer")? } catch { Wrong { json } => return json }
+    let font = try { ichor.interface.Font.new(std.sys.Fs.read(std.path.join(folders.engine, "script/fonts/sans.ttf"))?)? } catch { ichor.interface.BadFont { why } => fail Broken { why: "script/fonts/sans.ttf: $why" }, _ => ? }
+    let png = try { ichor.interface.draw(font, PLAN_WIDE, PLAN_HIGH, parts)? } catch { _ => fail Broken { why: "the plan can't be written as a PNG file" } }
+    std.sys.Fs.make_dir_all(std.path.parent(out) ?? ".")?
+    std.sys.Fs.write(out, png)?
+    "{\"picture\":${std.json.encode(out)},${answer[1..]}"
+}
+
+priv fn part_of(text: str, name: str) -> str fails { Wrong } {
+    let v = try { std.json.Value.parse_bytes(std.bytes.of_str(text))? } catch { std.json.Bad { .. } => fail odd("a plan") }
+    let .Some(part) = v.get_view(name) else { fail odd("a plan") }
+    part.encode()
+}

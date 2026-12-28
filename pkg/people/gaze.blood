@@ -47,6 +47,9 @@ const NECK_PART: f32 = 0.45
     yaw: Spring = Spring {}
     pitch: Spring = Spring {}
     roll: Spring = Spring {}
+    /// Where the clip and the trunk turned the head a moment ago.
+    was_yaw: f32 = 0.0
+    was_pitch: f32 = 0.0
     tilt: f32 = 0.0
     tilt_left: f32 = 0.0
     /// Where the eyes are in the head.
@@ -150,6 +153,13 @@ fn Gaze.head(mut g: Gaze, mut d: Dice, clip_yaw: f32, clip_pitch: f32, yaw: f32,
     let to_pitch = std.f32.clamp(clip_pitch + head_part(pitch - clip_pitch), -NECK_DOWN, NECK_UP)
     // Ahead, the head does what the clip does.
     let own = g.goal == .Ahead
+    // The neck makes up at once for a trunk that moves.
+    if !own {
+        g.yaw.at -= wrapped(clip_yaw - g.was_yaw) * HEAD_PART
+        g.pitch.at -= (clip_pitch - g.was_pitch) * HEAD_PART
+    }
+    g.was_yaw = clip_yaw
+    g.was_pitch = clip_pitch
     g.yaw.go(if own { 0.0 } else { to_yaw - clip_yaw }, 6.5, dt)
     g.pitch.go(if own { 0.0 } else { to_pitch - clip_pitch }, 6.5, dt)
     g.tilt_left -= dt
@@ -196,6 +206,16 @@ test "eyes get there first, then the head takes over" {
     assert head > 0.5 && head < 0.75
     // Together they look at the goal.
     assert (head + g.eye_yaw - yaw).abs() < 0.01
+}
+
+test "a head stays level while the trunk bends and comes up again" {
+    let g = Gaze { goal: .Camera, left: 100.0, tilt_left: 100.0 }
+    let d = Dice.new(1)
+    for i in 0..180 {
+        let bow = -0.9 * soft(i.to_f32() / 25.0) * (1.0 - soft((i.to_f32() - 60.0) / 25.0))
+        let (_, more, _) = g.head(mut d, 0.0, bow, 0.0, 0.0, false, 1.0 / 60.0)
+        assert (bow + more).abs() < 0.25
+    }
 }
 
 test "a neck does not turn too far" {

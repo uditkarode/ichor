@@ -29,8 +29,10 @@ pub struct Player {
     /// Whether they turn on the spot to where they look.
     priv turns: bool = false
     priv speed: f32 = 0.0
-    /// Meters from the shoulder to the camera behind it.
-    priv boom: f32 = 0.0
+    /// Where the camera is while it is behind the body.
+    pub shoulder: ichor.game.Shoulder = ichor.game.Shoulder {}
+    /// Meters from the shoulder to the camera behind it. Below 0, the camera goes at once to where there is room for it.
+    boom: f32 = 0.0
     /// Where the camera was left. When it is somewhere else, someone has moved it, and the player goes there.
     priv left: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     /// Corners of a way that they walk by themselves.
@@ -60,12 +62,7 @@ const SNEAKS: f32 = 1.35
 const BOB: f32 = 0.013
 const SWAY: f32 = 0.008
 
-/// Where the camera behind the shoulder is from the head: to the right and up, and back when there is room.
-const SHOULDER: f32 = 0.4
-const OVER: f32 = 0.05
-const BACK: f32 = 2.7
-/// The room that it needs around it, and how near it gets to the body before it looks through it.
-const LENS_ROOM: f32 = 0.14
+/// How near the camera behind the shoulder gets to the body before it looks through it.
 const TOO_NEAR: f32 = 0.65
 
 fn way_of(heading: f32) -> math.Vec3 { math.Vec3.new(std.f32.sin(heading), 0.0, -std.f32.cos(heading)) }
@@ -176,6 +173,7 @@ priv fn Session.next_body(mut s: Session) fails { ichor.motion.MotionError } {
 fn Session.tap(mut s: Session, key: str) fails { ichor.motion.MotionError } {
     if s.plays.len() > 0 {
         s.plays[0].tapped.push(key.clone())
+        if s.plays[0].raw.len() == 0 { s.plays[0].raw.push(key.clone()) }
         if key == MARK_KEY { s.plays[0].marking = .Some(key.clone()) }
         return
     }
@@ -195,11 +193,8 @@ fn Session.look_out(mut s: Session, seconds: f32) {
     let eyes = s.player.eyes()
     if s.player.behind {
         let head = s.player.pawn.at.add(math.Vec3.new(0.0, s.player.tall + s.player.dip * 0.5, 0.0))
-        let shoulder = head.add(right.scale(SHOULDER)).add(math.Vec3.new(0.0, OVER, 0.0))
-        // A little less than there is room for, so that the way back does not begin in a wall.
-        let from_ = head.lerp(shoulder, std.f32.max(s.motion.clear(head, shoulder, LENS_ROOM) - 0.05, 0.0))
-        let room = s.motion.clear(from_, from_.sub(f.scale(BACK)), LENS_ROOM) * BACK
-        s.player.boom = if room < s.player.boom { room } else { s.player.boom + (room - s.player.boom) * part(5.0, seconds) }
+        let (from_, room) = s.player.shoulder.room(s.motion, head, f)
+        s.player.boom = if s.player.boom < 0.0 || room < s.player.boom { room } else { s.player.boom + (room - s.player.boom) * part(5.0, seconds) }
         s.r.camera.eye = from_.sub(f.scale(s.player.boom))
     } else {
         s.r.camera.eye = eyes.add(right.scale(std.f32.sin(s.player.phase * std.f32.TAU) * SWAY * s.player.sway))

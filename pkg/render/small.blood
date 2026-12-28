@@ -1,0 +1,33 @@
+/// A small picture of a frame without the screens of the game, for a list of saved games. The graphics card makes it while it
+/// draws the frame, and it is read some frames later, so nothing waits for it.
+namespace ichor.render
+
+/// As in `shaders/passes/interface.h`.
+pub const SMALL_WIDTH: u32 = 320
+pub const SMALL_HEIGHT: u32 = 180
+
+struct Small {
+    words: ichor.gpu.Buffer
+    asked: bool = false
+    /// The frame that it is of, until someone reads it.
+    at: Option<u32> = .None
+}
+
+/// Lets the next frame make one.
+pub fn Renderer.ask_small(mut r: Renderer) { r.store.small.asked = true }
+
+fn Renderer.shrink(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+    if !std.mem.replace(mut r.store.small.asked, false) { return }
+    r.store.small.at = .Some(r.frame)
+    r.run(w, "small picture", [[task("take_small", SMALL_WIDTH, SMALL_HEIGHT)]])
+}
+
+/// The picture, once the graphics card is done with it: one word for each pixel, red in the lowest byte.
+pub fn Renderer.small(mut r: Renderer) -> Option<Vec<u32>> needs { ichor.gpu.Gpu } {
+    let .Some(at) = r.store.small.at else { return .None }
+    if r.frame.to_u64() < at.to_u64() + RING { return .None }
+    r.store.small.at = .None
+    let out: Vec<u32> = std.Vec.filled(SMALL_WIDTH.to_u64() * SMALL_HEIGHT.to_u64(), 0u32)
+    ichor.gpu.Gpu.read(r.store.small.words, 0, mut out)
+    .Some(out)
+}

@@ -6,18 +6,26 @@
 import { Costs } from "./cost.js"
 import type { CharacterDef, Data, Files, KindDef, ModelDef, PlaceDef, PlayerDef, Pose, Rule } from "./defs.js"
 import { unlit } from "./handover.js"
+import { isOver, MOST_EFFECTS, newEffect } from "./effects.js"
+import type { EffectLook, EffectState, PoseEffect } from "./effects.js"
 import { DOING, host } from "./host.js"
 import type { Q4, V3 } from "./host.js"
 import { Held, NO_COPIES, State } from "./kernels.js"
 import type { Copies } from "./kernels.js"
 import type { Level } from "./map.js"
-import { GESTURES, handle, middleOf, pointOf, SEAT, startAct, touches, WHOLE } from "./moves.js"
+import { GESTURES, handle, handOn, layDown, middleOf, pointOf, SEAT, startAct, touches, WHOLE } from "./moves.js"
 import type { ActState } from "./moves.js"
 import { moveOn, resting } from "./people.js"
 import type { TaskState } from "./people.js"
+import { AUTO, checkSlot, list, read, write } from "./saves.js"
+import type { Kept } from "./saves.js"
+import { settings } from "./settings.js"
 import { Story, short } from "./story.js"
 import { nearest, Refusal, unknown } from "./refusal.js"
 import { CLEAR, FAINT } from "./sounds.js"
+import { MENUS } from "./menu.js"
+import type { Menu } from "./menu.js"
+import type { Held as UiHeld } from "./ui.js"
 import { headingTo, wrapped, add, ahead, byHeading, byTilt, clamp, degrees, distance, dot, flat, headingOf, RADIANS, scale, sub, times, turned, unit } from "./vec.js"
 
 export interface ThingState {
@@ -40,6 +48,8 @@ export interface ThingState {
   copies: Record<string, Copies>
   /** The last two ticks in which it showed copies of a model. */
   showed: Record<string, readonly [last: number, before: number]>
+  /** The effect that its pose asks for, as text, and the number of that among `effects`. */
+  effect: { as: string; id: number } | null
 }
 export interface PersonState {
   name: string
@@ -72,7 +82,7 @@ export interface PersonState {
   loops: string[]
 }
 /** A sound that goes on: of a thing or a character, or at a point. */
-export interface Loop { name: string; who: string | null; at: V3; loud: number; only_player: boolean }
+export interface Loop { name: string; who: string | null; at: V3; loud: number; only_player: boolean; speech: boolean }
 export const keyOf = (l: Loop): string => `${l.name}:${l.who ?? l.at.join(",")}`
 export interface PlayerState extends PersonState {
   pitch: number
@@ -97,19 +107,34 @@ export interface WorldState {
   people: PersonState[]
   player: PlayerState
   timers: { at: number; who: string; event: string }[]
+  /** Sparks, fire and the like, and how many there were since the place began. */
+  effects: EffectState[]
+  effects_made: number
   /** Who touches whom, and who is in which area, so that rules hear of the beginning. */
   touching: string[]
   inside: Record<string, string>
-  /** Which button has the focus, and how far lists are scrolled. */
-  screens: { focus: string | null; scroll: { readonly [path: string]: number }; paused: boolean }
+  /** What has the focus and so on, whether a screen lets the world stand still, and where the player is in the pause screen. */
+  screens: ScreensState
+  /** What a rule changed about the look of the place, all in one. */
+  look?: Readonly<Record<string, unknown>> | null
   loops: Loop[]
   /** The sound file that plays as music. */
   music: { name: string; loud: number } | null
-  /** What the program has to do next: another place, or the same one from the start. */
-  next: { place: string; at?: string } | null
+  /** What the program has to do next: another place, the same one from the start, or the saved game of another place, as its text. */
+  next: { place: string; at?: string; saved?: string } | null
   /** What came along from another place. */
   arrival: Arrival | null
 }
+export interface ScreensState extends UiHeld {
+  paused: boolean
+  /** The part of the pause screen that is open, whether it was opened from the first one, and the page of the settings. */
+  menu: Menu | null
+  within: boolean
+  page: string
+  /** The action that the next key is for. */
+  asks: string | null
+}
+export const NO_SCREENS: ScreensState = { focus: null, scroll: {}, paused: false, menu: null, within: false, page: "sound", asks: null }
 /** The shared state and the things of the player as they were on the way in, and the spot that they come in at. */
 export interface Arrival { shared: Record<string, Data>; items: ThingState[]; at: string | null }
 
@@ -130,6 +155,11 @@ export interface Input {
   keys: string[]
   /** The text of a button that is pressed, by a bot. */
   button?: string
+  /** A control that a bot gives another value, by its name, and slots that it drags something between. */
+  set?: readonly [name: string, value: number | boolean | string]
+  drag?: readonly [from: string, to: string]
+  /** Whether the escape key went down. */
+  escape?: boolean
 }
 export const REST: Input = { dt: 1 / 60, yaw: 0, pitch: 0, ahead: 0, side: 0, run: false, sneak: false, jump: false, use: false, throw: false, keys: [] }
 
@@ -145,11 +175,15 @@ const EYES_LOW = 1.05
 const EYES_SITTING = 1.2
 const EYES_LYING = 0.2
 export const TOUCH = 0.8
+/** Meters around the middle of someone that their feet take. */
+const FEET = 0.15
 /** How far beside the middle of the view something can be to be used, as a cosine. */
 const AIM = Math.cos(24 * RADIANS)
 const EVERY = { light: 6, sight: 4, target: 3, loops: 20 }
 /** Decibels that a sound that goes on has to become quieter before someone who knows of it forgets it. */
 const FORGETS = 6
+/** Sounds of the engine that the loudness of speech in the settings counts for. */
+const SPOKEN = ["voice", "shout"]
 /** How deep rules can call rules. */
 const DEEPEST = 32
 
@@ -165,6 +199,12 @@ export class World {
   readonly def: PlaceDef
   readonly map: Level
   s: WorldState
+  /** What rules and screens asked for in this tick, which happens at its end, and a word for the player. */
+  wants: { save: string | null; still: boolean; load: string | null | undefined; quit: boolean; word: string | null } = { save: null, still: false, load: undefined, quit: false, word: null }
+  /** Goes on from a saved game of this place, in a test. For whoever plays, the engine begins the place with it. */
+  bringBack: ((text: string) => void) | null = null
+  /** What `write` keeps beside the state. */
+  keeps: (() => Omit<Kept, "state">) | null = null
   /** Of the tick that runs, for bots and pictures. */
   problems: Problem[] = []
   /** Names of the rules that ran. */
@@ -174,8 +214,10 @@ export class World {
   readonly costs = new Costs()
   private faces = new Map<string, any>()
   private numbers = new Map<string, number>()
-  private heard: { name: string; at: V3; level: number; by: string | null }[] = []
+  heard: { name: string; at: V3; level: number; by: string | null }[] = []
   private depth = 0
+  /** Whether the engine still has to hear of an effect that began or ended. */
+  private news = false
   private readonly fresh: () => WorldState
   private readonly body: object = this.makeBodies()
   private readonly thingFace: object = this.makeThings()
@@ -205,7 +247,9 @@ export class World {
 
   kindOf(t: ThingState): KindDef { return this.files.kinds.get(t.kind)! }
   characterOf(p: PersonState): CharacterDef { return this.files.characters.get(p.kind)! }
-  get hands(): Required<Omit<PlayerDef, "figure">> { return { view: "eyes", walk: 1.6, run: 4, sneak: 0.9, reach: 2, throws: 9, ...this.files.game.player } }
+  get hands(): Required<Omit<PlayerDef, "figure">> { return { view: "eyes", walk: 1.6, run: 4, sneak: 0.9, reach: 2, throws: 9, camera_back: 2.2, camera_right: 0.75, camera_up: 0.15, ...this.files.game.player } }
+  /** Meters back, to the right and up from the player's head to the camera, or null when that is in their eyes. */
+  get shoulder(): V3 | null { const h = this.hands; return h.view === "behind" ? [Math.max(h.camera_back, 0), h.camera_right, h.camera_up] : null }
   modelOf(t: ThingState): ModelDef | null { return this.files.models.get(t.model) ?? null }
   thing(name: string): ThingState | null { const i = this.numbers.get(name); return i === undefined ? null : this.s.things[i]! }
   person(name: string): PersonState | null { return name === "player" ? this.s.player : this.s.people.find(p => p.name === name) ?? null }
@@ -276,10 +320,10 @@ export class World {
   }
 
   /** Something is heard. `loud` is 1 for the sound as it is. */
-  emit(name: string, at: V3, { loud = 1, only_player = false, on }: Loud = {}, by: string | null): void {
+  emit(name: string, at: V3, { loud = 1, only_player = false, on, speech = SPOKEN.includes(name) }: Loud = {}, by: string | null): void {
     if (!this.files.sounds.has(name)) throw unknown("sound", name, [...this.files.sounds.keys()])
-    if (on !== undefined) return this.goOn({ name, who: by, at: [...at], loud, only_player }, on)
-    host.sound(name, at, loud)
+    if (on !== undefined) return this.goOn({ name, who: by, at: [...at], loud, only_player, speech }, on)
+    host.sound(name, at, loud, speech)
     if (!only_player) this.reach(name, at, loud, by)
   }
   /** Begins or ends a sound that goes on, or changes how loud it is. */
@@ -369,6 +413,7 @@ export class World {
       },
       send: (o, event: string) => w.send(me(o), event),
       sound: (o, name: string, how?: Loud) => w.emit(name, w.mouth(me(o)), how, me(o).name),
+      effect: (o, name: string, how?: EffectLook) => { const x = me(o); w.effect(name, "home" in x ? middleOf(w, x) : add(x.at, [0, 1.1, 0]), how) },
     }))
   }
   private makeThings(): object {
@@ -380,8 +425,8 @@ export class World {
       shown: o => me(o).shown && !me(o).gone && !me(o).holder,
       holder: o => (me(o).holder ? w.faceOf(me(o).holder!) : null),
     }, {
-      put: (o, where) => { const t = me(o); const p = w.map.resolve(t.name, t.kind, where); w.letGo(t); w.place(t, p.at, p.turn) },
-      remove: o => { const t = me(o); w.letGo(t); t.gone = true; w.s.loops = w.s.loops.filter(l => l.who !== t.name); host.body(w.number(t), 0); for (const model of Object.keys(t.copies)) w.spread(t, NO_COPIES, model) },
+      put: (o, where) => { const t = me(o); const p = w.map.resolve(t.name, t.kind, w.relation(where)); const who = w.person(t.holder ?? ""); w.letGo(t); w.place(t, p.at, p.turn); if (who) layDown(w, who, t) },
+      remove: o => { const t = me(o); w.letGo(t); t.gone = true; w.s.loops = w.s.loops.filter(l => l.who !== t.name); host.body(w.number(t), 0); w.letBurn(t, null); for (const model of Object.keys(t.copies)) w.spread(t, NO_COPIES, model) },
       show: (o, copies: Copies, how: { model: string }) => w.spread(me(o), copies, how.model),
       push: (o, speed: V3) => host.push(w.number(me(o)), speed),
     }))
@@ -414,7 +459,7 @@ export class World {
       task: o => me(o).task.name,
       notice: o => me(o).notice,
     }, {
-      put: (o, where) => { const p = me(o); const r = w.map.resolve(p.name, p.kind, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
+      put: (o, where) => { const p = me(o); const r = w.resting(p, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
       has: (o, what: string) => me(o).items.some(n => n === what || w.thing(n)?.kind === what),
       give: (o, what) => w.take(me(o), w.thingOf(what), true),
       drop: (o, what) => {
@@ -423,6 +468,7 @@ export class World {
         w.letGo(t)
         const at = add(me(o).at, scale(ahead(me(o).heading), 0.5))
         w.place(t, [at[0], host.top([at[0], at[1] + 1, at[2]]) ?? at[1], at[2]], byHeading(me(o).heading))
+        layDown(w, me(o), t)
       },
       canSee: (o, what) => w.sees(me(o), what[STATE]) > 0,
       hint: (o, text: string) => { if (me(o) !== w.s.player) return; w.tale(`the player reads "${text}"`); w.s.player.hint = { text, until: w.s.time + HINT_SECONDS } },
@@ -501,7 +547,16 @@ export class World {
       message: () => (w.s.player.hint && w.s.player.hint.until > w.s.time ? w.s.player.hint.text : null),
       prompt: () => w.prompt(),
       lines: () => w.s.people.filter(p => p.saying).map(p => ({ who: w.labelOf(p), text: p.saying!.text })),
+      saves: () => list(w.files),
+      settings: () => settings().face,
+      texts: () => w.files.texts.get(settings().face.language)?.all ?? {},
+      menu: () => w.s.screens.menu,
     }, {
+      save: (_, slot: string = AUTO) => { checkSlot(slot); w.askSave(slot) },
+      load: (_, slot: string | null = null) => { w.wants.load = slot },
+      openMenu: (_, which: Menu = "pause") => { if (!MENUS.includes(which)) throw unknown("part of the menu", which, MENUS); w.openMenu(which) },
+      closeMenu: () => w.closeMenu(),
+      quit: () => { w.wants.quit = true },
       thing: (_, name: string) => w.faceOf(name),
       all: (_, kind: string) => [...w.s.things.filter(t => t.kind === kind && !t.gone), ...w.s.people.filter(p => p.kind === kind)].map(x => w.faceOf(x.name)),
       isIn: (_, what, area: string) => w.map.isIn(what[STATE].at, area),
@@ -509,12 +564,17 @@ export class World {
       random: (_, low = 0, high = 1) => low + (high - low) * w.random(),
       pick: (_, list: unknown[]) => { if (!list.length) throw new Refusal("there is nothing to pick from in an empty list"); return list[Math.floor(w.random() * list.length)] },
       sound: (_, name: string, at, how?: Loud) => w.emit(name, w.point(at), how, null),
+      effect: (_, name: string, at, how?: EffectLook) => w.effect(name, w.point(at), how),
       light: (_, at: V3) => host.light(at),
       win: (_, text = "") => w.end("won", text),
       lose: (_, text = "") => w.end("lost", text),
       goTo: (_, place: string, how?: { at?: string }) => { if (!w.files.places.has(place)) throw unknown("place", place, [...w.files.places.keys()]); w.s.next = { place, ...how } },
       restart: () => { w.s.next = { place: w.s.place } },
-      look: (_, look) => host.look(typeof look === "string" ? { from: look } : look),
+      look: (_, look) => {
+        const now = typeof look === "string" ? { from: look } : look, old = w.s.look ?? {}
+        w.s.look = now.from ? now : { ...old, ...now, ...(now.sun ? { sun: { ...(old["sun"] as object | undefined), ...now.sun } } : {}) }
+        host.look(now)
+      },
       music: (_, name: string | null, how?: { loud?: number; seconds?: number }) => w.tune(name, how?.loud ?? 1, how?.seconds ?? SOFT),
       log: (_, ...what: unknown[]) => w.log(what.map(inWords).join(" ")),
     }))
@@ -567,13 +627,16 @@ export class World {
   /** Gives someone a thing into their hand, or into their pockets, where what is in their hand stays there. */
   take(who: PersonState, t: ThingState, pocket = false): void {
     if (t.holder === who.name) return
+    const before = this.person(t.holder ?? "")
     this.letGo(t)
     t.holder = who.name
     if (pocket) who.items.unshift(t.name)
     else who.items.push(t.name)
     host.body(this.number(t), 0)
-    host.hold(this.number(t), who === this.s.player ? 1 : 2 + this.s.people.indexOf(who))
+    // The last one that the engine hears of is in the hand.
+    for (const name of pocket ? who.items : [t.name]) host.hold(this.numberOf(name), who === this.s.player ? 1 : 2 + this.s.people.indexOf(who))
     this.tale(`${who.name} takes ${t.name}`)
+    if (before) handOn(this, before, who, t)
     this.tell(t, "taken", { by: this.faceOf(who.name) })
   }
   /** Shows copies of a model for a thing. */
@@ -586,6 +649,37 @@ export class World {
     if (copies.count) t.copies[model] = copies
     else delete t.copies[model]
     host.copies(this.number(t), model, copies.bytes)
+  }
+  /** Begins an effect that is over by itself. */
+  effect(name: string, at: V3, look: EffectLook = {}): void { this.addEffect(newEffect(name, look, { id: ++this.s.effects_made, thing: null, at, begun: this.s.time }, false)) }
+  private addEffect(e: EffectState): void {
+    const all = this.s.effects
+    all.push(e)
+    if (all.length > MOST_EFFECTS) all.splice(Math.max(all.findIndex(x => x.until !== null), 0), 1)
+    this.news = true
+  }
+  /** Lets an effect go on at a thing until the next time with another one, or with none. */
+  private letBurn(t: ThingState, want: string | PoseEffect | null): void {
+    const as = want === null ? null : typeof want === "string" ? want : JSON.stringify(want)
+    if (as === (t.effect?.as ?? null)) return
+    const was = this.s.effects.find(e => e.id === t.effect?.id)
+    if (was) was.until = this.s.time
+    this.news = true
+    t.effect = null
+    if (want === null) return
+    const { name, at, ...look } = typeof want === "string" ? { name: want } as PoseEffect : want
+    const size = this.map.sizeOf(t.model)
+    const e = newEffect(name, look, { id: ++this.s.effects_made, thing: t.name, at: at ?? [0, this.modelOf(t)?.top ?? size[1], 0], begun: this.s.time }, true, Math.min(size[0], size[2]))
+    t.effect = { as: as!, id: e.id }
+    this.addEffect(e)
+  }
+  /** Tells the engine of the effects that are there now, when others are than the last time. */
+  tellEffects(always = false): void {
+    const s = this.s
+    if (s.effects.some(e => isOver(e, s.time))) { s.effects = s.effects.filter(e => !isOver(e, s.time)); this.news = true }
+    if (!this.news && !always) return
+    this.news = false
+    host.effects(s.time, s.effects.map(e => ({ ...e, thing: e.thing === null ? null : this.numberOf(e.thing) })))
   }
   letGo(t: ThingState): void {
     if (!t.holder) return
@@ -622,6 +716,7 @@ export class World {
           t.shown = shown
           if (!t.holder) host.body(this.number(t), !shown ? 0 : (def.body ?? "still") === "still" ? 1 : def.body === "loose" ? 2 : 3)
         }
+        this.letBurn(t, shown ? want.effect ?? null : null)
         const [model, lit] = [want.model ?? t.model, want.lit ?? true]
         if (model !== t.model || lit !== t.lit) {
           t.model = model
@@ -688,7 +783,8 @@ export class World {
     let d = distance(ear, sound.at)
     let level = sound.level + 20 * Math.log10(good)
     if (level - 20 * Math.log10(Math.max(d, 1)) < FAINT) return 0
-    if (host.ray(ear, sound.at)) {
+    // What is on the floor sounds from just above it, so that the floor is not in between.
+    if (host.ray(ear, add(sound.at, [0, 0.25, 0]))) {
       // Around the corner and through the door, or dampened by the wall.
       const way = host.way(who.at, sound.at)
       let around = Infinity
@@ -793,7 +889,10 @@ export class World {
   }
   /** Whether something is still on the way to its pose. */
   turns(): boolean { return this.s.things.some(t => !t.gone && t.pose.now.some((x, i) => x !== t.pose.to[i])) }
-  labelOf(x: ThingState | PersonState): string { return (this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind))?.label ?? words(x.kind) }
+  labelOf(x: ThingState | PersonState): string {
+    const label = (this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind))?.label
+    return (typeof label === "function" ? this.call(`${x.kind}.label`, label, {}) as string | undefined : label) ?? words(x.kind)
+  }
   /** What using something does now, in words, or null while it has no use. */
   hint(x: ThingState | PersonState): string | null {
     const def = this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind)!
@@ -843,6 +942,28 @@ export class World {
   }
   /** Tells the place of the game's own keys, also while a screen lets the world stand still. */
   keys(keys: readonly string[]): void { for (const key of keys) this.call(`${this.s.place}.press`, this.def.on?.["press"], { key }) }
+  /** Sets a part of the state from outside of the rules, such as "state.fuses" or "safe.open". */
+  change(path: string, value: Data): void {
+    const at = path.indexOf("."), who = path.slice(0, at), key = path.slice(at + 1), x = this.thing(who) ?? this.person(who)
+    const state = who === "state" ? this.s.shared : x && x !== this.s.player ? x.state : null
+    const all = [...Object.keys(this.s.shared).map(k => `state.${k}`), ...[...this.s.things, ...this.s.people].flatMap(t => Object.keys(t.state).map(k => `${t.name}.${k}`))]
+    if (!state || !(key in state)) throw unknown("part of the state", path, all, { example: `set ${all[0] ?? "state.found"}=${JSON.stringify(all[0] ? 1 : true)}` })
+    const was = state[key]
+    if (was !== null && value !== null && typeof was !== typeof value) throw new Refusal(`${path} is ${JSON.stringify(was)}, and ${JSON.stringify(value)} is of another kind`, { example: `set ${path}=${JSON.stringify(was)}` })
+    state[key] = value
+    this.note(who === "state" ? "world.state" : who, key, was, value)
+  }
+  /** What `put` was given as a relation: a name of a spot, of a thing, or a point. */
+  relation(where: unknown): Record<string, unknown> {
+    if (typeof where === "string") return this.thing(where) || this.person(where) ? { next_to: where } : { at: where }
+    return Array.isArray(where) ? { at: where } : where as Record<string, unknown>
+  }
+  /** Where someone goes who is put somewhere. At a thing they stand where they can use it. */
+  resting(p: PersonState, where: unknown): ReturnType<Level["resolve"]> {
+    const front = typeof where === "string" && this.thing(where) ? this.map.before(where) : null
+    if (front) try { return this.map.resolve(p.name, p.kind, { at: front }) } catch (e) { if (!(e instanceof Refusal)) throw e }
+    return this.map.resolve(p.name, p.kind, this.relation(where))
+  }
   /** Footsteps, which come with the meters. */
   tread(p: PersonState, meters: number, loud: number): void {
     p.stride += meters
@@ -879,11 +1000,12 @@ export class World {
     for (const p of this.s.people) if (p.route.spots.length && p.task.name === "none") p.task = { ...resting(0), name: "patrol", step: 0 }
     for (const x of [...this.s.things, ...this.s.people]) this.tell(x, "start")
     for (const t of this.s.things) this.pose(t)
+    this.tellEffects()
   }
 
   /** Begins the place anew when a rule asked for that. */
   restarts(): boolean {
-    if (this.s.next?.place !== this.s.place) return false
+    if (this.s.next?.place !== this.s.place || this.s.next.saved !== undefined) return false
     this.s = this.fresh()
     this.name()
     this.heard = []
@@ -891,6 +1013,48 @@ export class World {
     this.begin()
     this.show()
     return true
+  }
+
+  // --- Saved games and the pause screen
+
+  openMenu(which: Menu): void { const { screens } = this.s; this.s.screens = { ...screens, menu: which, within: screens.menu !== null, asks: null, focus: null, scroll: {} } }
+  closeMenu(): void { this.s.screens = { ...this.s.screens, menu: null, within: false, asks: null, focus: null, scroll: {} } }
+  /** From a part of the pause screen to its first one, or back to the game. */
+  back(): void {
+    if (!this.s.screens.within) return this.closeMenu()
+    this.openMenu("pause")
+    this.s.screens = { ...this.s.screens, within: false }
+  }
+  /** Saves at the end of the tick. While the world stands still nobody is held up by a save that keeps all to the last bit. */
+  askSave(slot: string): void { this.wants.save = slot; this.wants.still = this.s.screens.paused }
+  /** Does what this tick asked for: saves, and loads. Returns whether another moment of this place goes on now. */
+  keep(): boolean {
+    const { save, load } = this.wants
+    this.wants.save = null
+    this.wants.load = undefined
+    try {
+      // A game that is over has nothing to go on with.
+      if (save !== null && this.keeps && this.s.stage === "play") {
+        write(save, this.files.game.title, this.keeps(), { ...this.s, screens: NO_SCREENS })
+        this.tale("saved", `the game is saved as ${save}`)
+      }
+      if (load === undefined) return false
+      const { place, text } = read(load, this.files)
+      if (!this.bringBack || place !== this.s.place) { this.s.next = { place, saved: text }; return false }
+      this.bringBack(text)
+      return true
+    } catch (e) {
+      if (!(e instanceof Refusal)) throw e
+      this.wants.word = e.why.charAt(0).toUpperCase() + e.why.slice(1)
+      this.log(e.why)
+      return false
+    }
+  }
+  /** Takes over another state of the same place. */
+  goOnAs(s: WorldState): void {
+    this.s = s
+    this.name()
+    this.story.clear()
   }
 
   /** One moment of the world. */
@@ -931,13 +1095,24 @@ export class World {
     for (const p of s.people) this.tell(p, "tick")
     for (const { thing, model } of this.flowing.splice(0)) if (thing.showed[model]?.[0] !== s.tick) this.spread(thing, NO_COPIES, model)
     for (const t of s.things) this.pose(t)
+    this.tellEffects()
     if (this.def.goal && s.stage === "play" && this.call(`${s.place}.goal`, this.def.goal, {}) === true) this.end("won", s.ending)
   }
 
+  /** Whether someone stands on or in a thing. */
+  private isInside(p: PersonState, t: ThingState): boolean {
+    const [w, h, d] = this.map.sizeOf(t.model), middle = middleOf(this, t)
+    if (flat(p.at, middle) > Math.hypot(w, h, d) / 2 + FEET) return false
+    // The nearest point of the thing's box to someone, whose body goes from the feet up.
+    const back: Q4 = [-t.turn[0], -t.turn[1], -t.turn[2], t.turn[3]], tall = p.posture === "stands" ? 1.7 : 1
+    return [0.05, 0.5, 1].some(k => { const [x, y, z] = turned(back, sub(add(p.at, [0, tall * k, 0]), middle)); return Math.abs(x) < w / 2 + FEET && Math.abs(y) < h / 2 + tall / 4 && Math.abs(z) < d / 2 + FEET })
+  }
   /** Tells rules of those who begin to touch. */
   private meet(): void {
     const all: PersonState[] = [this.s.player, ...this.s.people]
     for (let i = 0; i < all.length; i++) for (let k = i + 1; k < all.length; k++) if (Math.abs(all[i]!.at[1] - all[k]!.at[1]) < 1.5 && flat(all[i]!.at, all[k]!.at) < TOUCH) this.touches.add(`${all[i]!.name} ${all[k]!.name}`)
+    // Nobody runs into what is thin, so whoever stands in it touches it.
+    for (const t of this.s.things) if (!t.gone && t.shown && !t.holder && this.kindOf(t).body === "thin" && this.rule(t, "touch")) for (const p of all) if (this.isInside(p, t)) this.touches.add(`${p.name} ${t.name}`)
     const before = this.s.touching
     this.s.touching = [...this.touches].sort()
     for (const pair of this.s.touching) {
@@ -979,7 +1154,7 @@ export class World {
       numbers.push(i + 1, this.s.time - p.act.begun, p.act.seconds, p.act.touch, p.act.thing ? this.numberOf(p.act.thing) : -1, to ? 1 : 0, ...(to ?? [0, 0, 0]))
     }
     host.acts(names, numbers)
-    host.loops(this.s.loops.map(keyOf), this.s.loops.flatMap(l => [...this.placeOf(l), l.loud]))
+    host.loops(this.s.loops.map(keyOf), this.s.loops.flatMap(l => [...this.placeOf(l), l.loud, l.speech ? 1 : 0]))
   }
 }
 
@@ -996,7 +1171,7 @@ function nearestSpot(w: World, p: PersonState): number {
 }
 
 /** How a rule makes a sound. */
-interface Loud { loud?: number; only_player?: boolean; on?: boolean }
+interface Loud { loud?: number; only_player?: boolean; on?: boolean; speech?: boolean }
 const headingOfWay = (way: V3): number => headingTo([0, 0, 0], way)
 type Pace = { run?: boolean; sneak?: boolean }
 const pace = (how?: Pace): { run: boolean; sneak: boolean } => ({ run: how?.run ?? false, sneak: how?.sneak ?? false })

@@ -17,6 +17,7 @@
 | `pkg/sound/decode/stb_vorbis.c` | [stb_vorbis](https://github.com/nothings/stb) 1.25 by Sean Barrett and others | Public domain or MIT |
 | `pkg/sound/decode/dr_mp3.h` | [dr_mp3](https://github.com/mackron/dr_libs) 0.7.5 by David Reid, after [minimp3](https://github.com/lieff/minimp3) by Lion | Public domain or MIT-0 |
 | `script/fonts` | parts of [Inter](https://github.com/rsms/inter) by the Inter Project Authors, [Source Serif 4](https://github.com/adobe-fonts/source-serif) by Adobe, and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) by the JetBrains Mono Project Authors | OFL 1.1 |
+| `assets/fonts` of a game, when `tools/fonts.py GAME` made them | parts of [Noto Sans JP, SC, TC and KR](https://github.com/notofonts/noto-cjk) by Adobe | OFL 1.1 |
 
 `pkg/script/quickjs/quickjs.c` has a change that is marked there: the count of work goes down for the length of loops and for new objects too.
 

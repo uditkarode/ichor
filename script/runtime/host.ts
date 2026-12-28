@@ -3,6 +3,7 @@
  * numbers. Places are in meters, headings in radians clockwise from north, and turns are quaternions x, y, z, w.
  */
 import { Refusal } from "./refusal.js"
+import type { Sight } from "./ui.js"
 
 export type V3 = [number, number, number]
 export type Q4 = [number, number, number, number]
@@ -21,6 +22,9 @@ const numbers = (what: string, text = "", ...n: number[]): number[] => ask(what,
 
 /** A box that may be turned around its middle: middle, half sizes, heading. */
 export interface Block { at: V3; half: V3; turn: number }
+
+/** In the order of `Seen` in pkg/game/marks.blood. */
+const SEEN: readonly Sight["seen"][] = ["shows", "at the edge", "behind a wall", "out of view", "gone"]
 
 export const host = {
   // --- Questions about the world
@@ -112,11 +116,19 @@ export const host = {
   look(look: object): void { ask("look", JSON.stringify(look)) },
   /** The PNG files in assets/, in the order that `paint` counts them in. */
   pictures(): { name: string; width: number; height: number }[] { return JSON.parse(ask("pictures") as string) },
+  /** How wide the letters of the game's own fonts are, as JSON for each language, or an empty text. */
+  letters(): string { return ask("letters") as string },
+  /** Where marks are in a picture of this size, which looks along `yaw` and `pitch` from the player's eyes or from behind
+   * their shoulder. A mark is given by the numbers that `paint` has for it. */
+  sights(width: number, height: number, yaw: number, pitch: number, shoulder: V3 | null, marks: number[][]): Sight[] {
+    const n = numbers("sights", "", width, height, yaw, pitch, shoulder ? 1 : 0, ...(shoulder ?? [0, 0, 0]), ...marks.flat())
+    return marks.map((_, i) => ({ seen: SEEN[n[i * 4]!]!, x: n[i * 4 + 1]!, y: n[i * 4 + 2]!, turn: n[i * 4 + 3]! }))
+  },
   /** A picture over the picture: see ui.ts. */
   paint(list: number[]): void { ask("paint", "", list) },
-  sound(name: string, at: V3, loud: number): void { ask("sound", name, ...at, loud) },
-  /** All sounds that go on now. A key is the name of the sound, a colon, and what tells it from others. For each there are its place and
-   * how loud it is. */
+  sound(name: string, at: V3, loud: number, speech: boolean): void { ask("sound", name, ...at, loud, speech ? 1 : 0) },
+  /** All sounds that go on now. A key is the name of the sound, a colon, and what tells it from others. For each there are its place,
+   * how loud it is, and 1 for speech. */
   loops(keys: string[], list: number[]): void { ask("loops", keys.join(" "), list) },
   /** Changes the music within some seconds. Without a name it ends. */
   music(name: string | null, loud: number, seconds: number): void { ask("music", name ?? "", loud, seconds) },
@@ -125,7 +137,32 @@ export const host = {
   /** Copies of a model that a thing shows from now on, in place of those of the same model that it showed before. The bytes are
    * those of `Copies` in script/kernels/ichor.rs. */
   copies(thing: number, model: string, copies: ArrayBuffer): void { ask("copies", `${thing} ${model}`, copies) },
+  /** All effects that there are, in place of those of the last time. `time` is that of the world, and `thing` a number or null. */
+  effects(time: number, all: object[]): void { ask("effects", JSON.stringify({ time, all })) },
   log(text: string): void { ask("log", text) },
+
+  // --- The player at the computer. The engine's side is in pkg/game/saves.blood.
+
+  /** All settings, for the engine to apply and to keep. */
+  settings(all: object): void { ask("settings", JSON.stringify(all)) },
+  /** Writes a saved game, with a picture of what shows now. Returns the day and the time. */
+  save(slot: string, text: string): string { return ask("save", `${slot}\n${text}`) as string },
+  load(slot: string): string { return ask("load", slot) as string },
+  quit(): void { ask("quit") },
+  /** Gives the mouse back to the system. */
+  release(): void { ask("release") },
+  /** All loose things and bodies as they move, and back to that. It tells whether that is of this place. */
+  motion(): string { return ask("motion") as string },
+  bringMotion(text: string): boolean { return numbers("bring_motion", text).length > 0 },
+  /** The loose things that move, with their speed and their spin about each axis, and a movement like that for one of them. */
+  speeds(): { thing: number; speed: V3; spin: V3 }[] {
+    const n = numbers("speeds"), out = []
+    for (let i = 0; i < n.length; i += 7) out.push({ thing: n[i]!, speed: [n[i + 1]!, n[i + 2]!, n[i + 3]!] as V3, spin: [n[i + 4]!, n[i + 5]!, n[i + 6]!] as V3 })
+    return out
+  },
+  moveAs(thing: number, speed: V3, spin: V3): void { ask("move_as", "", thing, ...speed, ...spin) },
+  /** The player's body in the middle of a movement. */
+  standAs(at: V3, speed: V3, grounded: boolean): void { ask("stand_as", "", ...at, ...speed, grounded ? 1 : 0) },
 
   /** Lets the engine draw a frame of a test that plays again, for eyes that look there. Returns whether the test goes on. */
   frame(yaw: number, pitch: number): boolean { return numbers("frame", "", yaw, pitch)[0] !== 0 },

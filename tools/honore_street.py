@@ -23,6 +23,10 @@ def picture_box(b, material, f, a, h, o, uv_a=None):
 # --- Trees
 
 
+# Where the corners of a leaf are on its picture: the stem, a side, the tip and the other side.
+LEAF = ((0.5, 0.0), (1.0, 0.47), (0.5, 1.0), (0.0, 0.47))
+
+
 def plane_tree(seed, high=8.4, wide=3.0, leaves=8000):
     """A plane tree as they stand on squares: a tall trunk, limbs that rise, and the leaves of late October."""
     rng = np.random.default_rng(seed)
@@ -67,14 +71,14 @@ def plane_tree(seed, high=8.4, wide=3.0, leaves=8000):
     fold = rng.uniform(0.15, 0.5, (leaves, 1))
     p = np.stack([at, at + (0.9 * down + 0.75 * side + fold * face) * size, at + 1.9 * down * size, at + (0.9 * down - 0.75 * side + fold * face) * size], 1)
     kinds = rng.choice(3, leaves, p=[0.46, 0.36, 0.18])
-    for k, name in enumerate(("crown_gold", "crown_green", "crown_brown")):
+    for k, name in enumerate(("leaf_gold", "leaf_green", "leaf_brown")):
         some = p[kinds == k]
         n = len(some)
         first = unit(np.cross(some[:, 1] - some[:, 0], some[:, 2] - some[:, 0]))
         second = unit(np.cross(some[:, 2] - some[:, 0], some[:, 3] - some[:, 0]))
-        pos = np.concatenate([some[:, [0, 1, 2]], some[:, [0, 2, 3]]]).reshape(-1, 3)
-        nor = np.repeat(np.concatenate([first, second]), 3, 0)
-        b.add(name, pos, nor, np.tile([(0.5, 0), (1, 0.5), (0.5, 1)], (2 * n, 1)), np.arange(6 * n).reshape(-1, 3))
+        nor = np.stack([unit(first + second), first, unit(first + second), second], 1)
+        tris = (np.arange(n)[:, None, None] * 4 + np.array([(0, 1, 2), (0, 2, 3)])).reshape(-1, 3)
+        b.add(name, some.reshape(-1, 3), nor.reshape(-1, 3), np.tile(LEAF, (n, 1)), tris)
     return b
 
 
@@ -95,7 +99,7 @@ def tree_grate():
     return b
 
 
-def shrub(b, center, radius, rng, material="box_tree", count=900, flowers=None):
+def shrub(b, center, radius, rng, material="leaf_box", count=900, flowers=None):
     """A clipped bush: small leaves close below its surface."""
     way = unit(rng.normal(size=(count, 3)))
     at = np.asarray(center) + way * np.asarray(radius) * rng.uniform(0.80, 1.03, (count, 1))
@@ -108,7 +112,7 @@ def shrub(b, center, radius, rng, material="box_tree", count=900, flowers=None):
         p = np.stack([at[part] + lift + (x * d[part] + y * s[part]) * big for x, y in ((-1, -0.6), (1, -0.6), (1, 0.6), (-1, 0.6))], 1)
         n = len(p)
         tris = (np.arange(n)[:, None, None] * 4 + np.array([(0, 1, 2), (0, 2, 3)])).reshape(-1, 3)
-        b.add(name, p.reshape(-1, 3), np.repeat(unit(np.cross(p[:, 1] - p[:, 0], p[:, 3] - p[:, 0])), 4, 0), np.zeros((4 * n, 2)), tris)
+        b.add(name, p.reshape(-1, 3), np.repeat(unit(np.cross(p[:, 1] - p[:, 0], p[:, 3] - p[:, 0])), 4, 0), np.tile(LEAF, (n, 1)), tris)
 
 
 def planter(seed, flowers):
@@ -171,7 +175,7 @@ def bin_():
     b.sheet("bin_sack", np.stack(np.broadcast_arrays(r * np.cos(t), 0.20 + 0.71 * v, -r * np.sin(t)), 2))
     b.turned("bin_sack", [(0.0, 0.20), (0.12, 0.21)][::-1], sides=24)
     b.ball("napkin", (0.03, 0.42, 0.02), 0.09, 10, stretch=(1, 0.7, 1))
-    b.ball("box_tree", (-0.05, 0.36, 0.05), 0.08, 10, stretch=(1, 0.6, 1))
+    b.ball("city_green", (-0.05, 0.36, 0.05), 0.08, 10, stretch=(1, 0.6, 1))
     return b
 
 
@@ -382,7 +386,7 @@ def furnish(s, table):
     s.prop("bicycle", (-18.65, 0, -19.1), -88)
     tubs = [(-0.42, 17.2, 0), (-0.42, 24.5, 1), (2.0, 5.5, 2), (-17.4, 21.5, 1), (-33.8, 14.6, 0), (-39.4, 14.6, 2), (-41.0, -13.6, 1), (-46.0, -13.6, 0)]
     for x, z, k in tubs:
-        s.add(f"planter_{k}", lambda: planter(320 + k, ("bloom_red", "bloom_white", "bloom_violet")[k]), (x, 0, z), 0)
+        s.add(f"planter_{k}", lambda: planter(320 + k, ("flower_red", "flower_white", "flower_violet")[k]), (x, 0, z), 0)
     terraces(s, table)
     parked(s)
     shown(s)

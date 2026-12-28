@@ -4,6 +4,7 @@
  *
  * Boxes are in pixels of a screen that is 1080 high, so a screen looks the same at all sizes of one shape.
  */
+import type { Moves } from "./moving.js"
 import { Refusal, unknown } from "./refusal.js"
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -25,14 +26,41 @@ export interface Font {
 }
 type Family = "sans" | "serif" | "mono"
 type Weight = "normal" | "bold"
-export type Fonts = Readonly<Record<Family, Readonly<Record<Weight, Font>>>>
+/** `large` has the letters of Japanese, Chinese or Korean that a game uses. */
+export type Fonts = Readonly<Record<Family, Readonly<Record<Weight, Font>>>> & { readonly large?: Readonly<Record<Weight, Font>> }
 /** A PNG file in assets/, by its name there. The engine counts them in this order. */
 export interface Picture { readonly name: string; readonly width: number; readonly height: number }
-export interface Means { readonly fonts: Fonts; readonly pictures: readonly Picture[] }
+export interface Means {
+  readonly fonts: Fonts
+  readonly pictures: readonly Picture[]
+  /** What a <mark> is over, as the numbers that Stage.place_of in pkg/game/marks.blood reads: a name, or a point of the world. */
+  readonly find?: (over: string | Point) => Target
+  /** How large the player wants all screens and what people say, where 1 is as the game has it. */
+  readonly size?: number
+  readonly subtitles?: number
+  /** What is on its way from one look to the next. */
+  readonly moves?: Moves
+}
+/** What a layout knows beside that. */
+interface Now extends Means { readonly focus: string | null; readonly caret: number | null; /** Whether what is made here is gone already and only fades. */ readonly dead?: boolean }
+type Point = readonly [x: number, y: number, z: number]
+export type Target = readonly [kind: number, a: number, b: number, c: number]
 /** A screen that shows, with what its `view` returned. */
 export interface View { readonly name: string; readonly layer: number; readonly root: JSX.Element }
-/** The button that has the focus, and how far lists are scrolled, by the paths of their boxes. */
-export type Held = { readonly focus: string | null; readonly scroll: { readonly [path: string]: number } }
+/** What a person has picked and scrolled, by the paths of the boxes. */
+export type Held = {
+  /** The button or another control that has the focus. */
+  readonly focus: string | null
+  readonly scroll: { readonly [path: string]: number }
+  /** What the mouse is on that has a `tip`. */
+  readonly hover?: string | null
+  /** The slider or the slot that the mouse holds since it went down. */
+  readonly grab?: string | null
+  /** The slot whose content is on its way to another one. */
+  readonly lifted?: string | null
+  /** How many letters of the input with the focus are before the next one that is typed, or null for all. */
+  readonly caret?: number | null
+}
 export const UNTOUCHED: Held = { focus: null, scroll: {} }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -43,15 +71,25 @@ interface Props { readonly [name: string]: unknown; readonly style?: JSX.Style; 
 interface Made extends JSX.Element { readonly tag: Tag | "fragment"; readonly key: string | null; readonly props: Props }
 
 const TAKES: Readonly<Record<Tag, readonly string[]>> = {
-  box: ["children"], text: ["children"], image: ["src"], button: ["press", "children"], list: ["children"], bar: ["value"],
+  box: ["children"], text: ["children", "subtitles"], image: ["src", "cut", "tint"], button: ["press", "children", "focused"], list: ["children"], bar: ["value"],
+  mark: ["over", "up", "out_of_view", "behind_walls", "children"], arrow: [],
+  slider: ["value", "set", "from", "to", "step"], switch: ["on", "set"], choice: ["value", "of", "set", "say"], tabs: ["value", "of", "set", "say"],
+  input: ["value", "set", "most", "hint"], grid: ["columns", "children"], slot: ["id", "drop", "press", "children", "focused"],
 }
-const SHARED = ["style", "key", "name"]
+const SHARED = ["style", "key", "name", "tip"]
+/** What can have the focus. */
+const CONTROLS: readonly string[] = ["button", "slider", "switch", "choice", "input", "slot"]
 const EXAMPLES: Readonly<Record<Tag, string>> = {
   box: `<box style={{ padding: 16, gap: 8 }}>...</box>`, text: `<text style={{ fontSize: 24 }}>Hello</text>`, image: `<image src="map.png" />`,
   button: `<button press={() => world.restart()}>Again</button>`, list: `<list style={{ height: 400 }}>...</list>`, bar: `<bar value={0.5} />`,
+  mark: `<mark over="guard" out_of_view="edge"><text>Guard</text></mark>`, arrow: `<mark over="guard"><arrow /></mark>`,
+  slider: `<slider value={world.state.heat} set={v => { world.state.heat = v }} />`, switch: `<switch on={world.state.lamp} set={on => { world.state.lamp = on }} />`,
+  choice: `<choice value={world.state.level} of={["easy", "hard"]} set={v => { world.state.level = v }} />`, tabs: `<tabs value={world.state.page} of={["map", "notes"]} set={v => { world.state.page = v }} />`,
+  input: `<input value={world.state.name} set={t => { world.state.name = t }} most={12} />`, grid: `<grid columns={4} style={{ gap: 8 }}>...</grid>`,
+  slot: `<slot id="bag.0" drop={from => { move(from, "bag.0") }}>{item && <image src="key.png" />}</slot>`,
 }
 
-type Rule = readonly string[] | "length" | "number" | "share" | "size" | "place" | "inside" | "around" | "color"
+type Rule = readonly string[] | "length" | "number" | "share" | "size" | "place" | "inside" | "around" | "color" | "style"
 const ALIGNS = ["stretch", "flex-start", "center", "flex-end"]
 const STYLE: Readonly<Record<keyof JSX.Style, Rule>> = {
   display: ["flex", "none"], flexDirection: ["row", "column"], flexWrap: ["nowrap", "wrap"],
@@ -60,7 +98,7 @@ const STYLE: Readonly<Record<keyof JSX.Style, Rule>> = {
   left: "place", right: "place", top: "place", bottom: "place", width: "size", height: "size", minWidth: "size", minHeight: "size", maxWidth: "size", maxHeight: "size",
   padding: "inside", margin: "around", backgroundColor: "color", borderColor: "color", borderWidth: "length", borderRadius: "length", opacity: "share",
   color: "color", fontSize: "length", fontWeight: ["normal", "bold"], fontFamily: ["sans", "serif", "mono"], letterSpacing: "number", lineHeight: "length",
-  textAlign: ["left", "center", "right"],
+  textAlign: ["left", "center", "right"], transition: "length", enter: "style", leave: "style",
 }
 
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v)
@@ -80,6 +118,7 @@ function wrong(rule: Rule, v: unknown): string | null {
         ? null : `a number, [top and bottom, left and right], or [top, right, bottom, left]${rule === "inside" ? ", and not below 0" : ""}`
     }
     case "color": return typeof v === "string" && /^#([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(v) ? null : `a color such as "#ffcc00", or "#ffcc0080" for half of it`
+    case "style": return v !== null && typeof v === "object" ? null : "a style, such as { opacity: 0 }"
     default: return rule.includes(v as string) ? null : `one of ${rule.map(x => `"${x}"`).join(", ")}`
   }
 }
@@ -88,17 +127,54 @@ function check(tag: Tag, props: Props): void {
   for (const name in props) {
     if (!SHARED.includes(name) && !TAKES[tag].includes(name)) throw new Refusal(`<${tag}> does not take "${name}"`, { valid: [...TAKES[tag], ...SHARED], example: EXAMPLES[tag] })
   }
-  const style = props.style ?? {}
+  check_style(tag, props.style)
+  if (props["focused"] !== undefined) check_style(tag, props["focused"] as JSX.Style)
+  if (tag === "button" && typeof props["press"] !== "function") throw new Refusal("a <button> needs `press`, a function that runs when it is pressed", { example: EXAMPLES.button })
+  if (tag in NEEDS) for (const [name, is, what] of NEEDS[tag]!) if (!is(props[name])) throw new Refusal(`a <${tag}> needs \`${name}\`, ${what}, and got ${typeof props[name] === "function" ? "a function" : JSON.stringify(props[name]) ?? "none"}`, { example: EXAMPLES[tag] })
+  if (tag === "choice" || tag === "tabs") { const of = props["of"] as readonly unknown[]; if (!of.includes(props["value"])) throw new Refusal(`the value of a <${tag}> is ${JSON.stringify(props["value"]) ?? "none"}, and that is not in \`of\``, { valid: of.map(String), example: EXAMPLES[tag] }) }
+  if (tag === "bar" && !finite(props["value"])) throw new Refusal(`the value of a <bar> is ${String(props["value"])}, and has to be a number from 0 to 1`, { example: EXAMPLES.bar })
+  if (tag === "mark") check_mark(props)
+}
+
+const is_function = (v: unknown): boolean => typeof v === "function"
+/** What the controls can't do without: the name, whether something is that, and what it is in words. */
+const NEEDS: { readonly [tag: string]: readonly (readonly [name: string, is: (v: unknown) => boolean, what: string])[] } = {
+  slider: [["value", finite, "a number"], ["set", is_function, "a function that gets the new number"]],
+  switch: [["on", v => typeof v === "boolean", "true or false"], ["set", is_function, "a function that gets true or false"]],
+  choice: [["of", v => Array.isArray(v) && v.length > 0, "a list of what there is to choose from"], ["set", is_function, "a function that gets the one that is chosen"]],
+  tabs: [["of", v => Array.isArray(v) && v.length > 0, "a list of what there is to choose from"], ["set", is_function, "a function that gets the one that is chosen"]],
+  input: [["value", v => typeof v === "string", "a text"], ["set", is_function, "a function that gets the new text"]],
+  grid: [["columns", v => Number.isInteger(v) && v as number > 0, "a whole number"]],
+  slot: [["id", v => typeof v === "string", "a name of its own, which `drop` of other slots gets"], ["drop", is_function, "a function that gets the `id` of the slot that something comes from"]],
+}
+
+function check_style(tag: Tag, style: JSX.Style = {}): void {
   for (const name in style) {
     const rule = STYLE[name as keyof JSX.Style], v = style[name as keyof JSX.Style]
     if (rule === undefined) throw unknown("style", name, Object.keys(STYLE))
     if (v === undefined) continue
     const should = wrong(rule, v)
     if (should) throw new Refusal(`${name} of <${tag}> is ${JSON.stringify(v) ?? String(v)}, and has to be ${should}`, Array.isArray(rule) ? { valid: rule } : {})
+    if (rule === "style") check_style(tag, v as JSX.Style)
   }
-  if (tag === "button" && typeof props["press"] !== "function") throw new Refusal("a <button> needs `press`, a function that runs when it is pressed", { example: EXAMPLES.button })
-  if (tag === "bar" && !finite(props["value"])) throw new Refusal(`the value of a <bar> is ${String(props["value"])}, and has to be a number from 0 to 1`, { example: EXAMPLES.bar })
 }
+
+const PLACES = ["position", "left", "right", "top", "bottom"] as const
+const CHOICES = { out_of_view: ["hide", "edge"], behind_walls: ["show", "hide"] } as const
+
+function check_mark(props: Props): void {
+  const { over, up } = props, more = { example: EXAMPLES.mark }
+  const is_point = Array.isArray(over) && over.length === 3 && over.every(finite)
+  if (!is_point && typeof over !== "string" && typeof (over as { name?: unknown } | null | undefined)?.name !== "string") throw new Refusal(`a <mark> needs \`over\`, a thing, a character, a spot or a point of the world, and got ${JSON.stringify(over) ?? "none"}`, more)
+  if (up !== undefined && !finite(up)) throw new Refusal(`up of <mark> is ${String(up)}, and has to be a number of meters`, more)
+  for (const [name, valid] of Object.entries(CHOICES)) {
+    const v = props[name]
+    if (v !== undefined && !(valid as readonly unknown[]).includes(v)) throw new Refusal(`${name} of <mark> is ${JSON.stringify(v)}, and has to be ${valid.map(x => `"${x}"`).join(" or ")}`, { valid })
+  }
+  for (const name of PLACES) if (props.style?.[name] !== undefined) throw new Refusal(`a <mark> goes to what it is over, so its style can't have ${name}`, { example: `<mark over="guard" up={0.3}>...</mark>` })
+}
+/** The same mark with the name of what it is over, by which two of them can be compared. */
+const named = (props: Props): Props => { const { over } = props; return typeof over === "string" || Array.isArray(over) ? props : { ...props, over: (over as { name: string }).name } }
 
 export const Fragment: unique symbol = Symbol("fragment")
 
@@ -112,9 +188,99 @@ export function jsx(tag: unknown, props: unknown, key?: string): JSX.Element {
   if (tag === Fragment) return { tag: "fragment", ...made } as Made
   if (typeof tag !== "string" || !(tag in TAKES)) throw unknown("element", String(tag), Object.keys(TAKES), { example: EXAMPLES.box })
   check(tag as Tag, given)
-  return { tag, ...made } as Made
+  if (tag === "grid") return { tag: "box", ...made, props: rows_of(given) } as Made
+  if (tag === "tabs") return { tag: "box", ...made, props: tabs_of(given) } as Made
+  return { tag, ...made, props: tag === "mark" ? named(given) : given } as Made
 }
 export const jsxs = jsx
+
+const box = (style: JSX.Style, ...children: JSX.Child[]): JSX.Element => jsx("box", { style, children })
+/** The children of an element one by one, without those that show nothing. */
+const listed = (c: JSX.Child): JSX.Child[] => Array.isArray(c) ? (c as readonly JSX.Child[]).flatMap(listed) : c === null || c === undefined || typeof c === "boolean" ? [] : (c as Made).tag === "fragment" ? listed((c as Made).props.children) : [c]
+
+/** A grid is a box with a row for each so many children. */
+function rows_of(p: Props): Props {
+  const columns = p["columns"] as number, all = listed(p.children), rows: JSX.Element[] = []
+  for (let i = 0; i < all.length; i += columns) rows.push(box({ flexDirection: "row", ...(p.style?.gap === undefined ? {} : { gap: p.style.gap }) }, ...all.slice(i, i + columns)))
+  const { columns: _, ...rest } = p as Props & { columns: unknown }
+  return { ...rest, children: rows }
+}
+
+const said = (p: Props, v: unknown): string => typeof p["say"] === "function" ? (p["say"] as (v: unknown) => string)(v) : words_of(String(v))
+/** A name as someone would read it. */
+const words_of = (name: string): string => { const t = name.replace(/_/g, " "); return t.charAt(0).toUpperCase() + t.slice(1) }
+
+/** Tabs are a button for each value, with a line below the one that counts. */
+function tabs_of(p: Props): Props {
+  const set = p["set"] as (v: unknown) => void, color = p.style?.color ?? LOOK.color
+  const all = (p["of"] as readonly (string | number)[]).map(v => jsx("button", {
+    press: () => { set(v) }, name: String(v), style: { position: "relative", padding: [8, 0], borderRadius: 0, opacity: v === p["value"] ? 1 : 0.6 },
+    children: [jsx("text", { children: said(p, v) }), box({ position: "absolute", left: 0, right: 0, bottom: 0, height: 2, backgroundColor: v === p["value"] ? color : "#00000000" })],
+  }, String(v)))
+  return { style: { flexDirection: "row", gap: 28, ...p.style }, ...(p.name === undefined ? {} : { name: p.name }), children: all }
+}
+
+/** What someone can do with something that has the focus. */
+type Control =
+  | { readonly is: "button"; readonly press: () => void }
+  | { readonly is: "slider"; readonly value: number; readonly from: number; readonly to: number; readonly step: number; readonly set: (v: number) => void }
+  | { readonly is: "switch"; readonly on: boolean; readonly set: (on: boolean) => void }
+  | { readonly is: "choice"; readonly value: unknown; readonly of: readonly unknown[]; readonly set: (v: unknown) => void }
+  | { readonly is: "input"; readonly value: string; readonly most: number; readonly set: (text: string) => void }
+  | { readonly is: "slot"; readonly id: string; readonly holds: boolean; readonly drop: (from: string) => void; readonly press: (() => void) | null }
+
+/** Letters that an input takes when it does not say. */
+const MOST = 60
+function control_of(tag: Tag, p: Props): Control | null {
+  switch (tag) {
+    case "button": return { is: tag, press: p["press"] as () => void }
+    case "slider": {
+      const from = Number(p["from"] ?? 0), to = Number(p["to"] ?? 1)
+      return { is: tag, from, to, step: Number(p["step"] ?? (to - from) / 20), value: Math.max(Math.min(from, to), Math.min(Math.max(from, to), p["value"] as number)), set: p["set"] as (v: number) => void }
+    }
+    case "switch": return { is: tag, on: p["on"] as boolean, set: p["set"] as (on: boolean) => void }
+    case "choice": return { is: tag, value: p["value"], of: p["of"] as readonly unknown[], set: p["set"] as (v: unknown) => void }
+    case "input": return { is: tag, value: p["value"] as string, most: Number(p["most"] ?? MOST), set: p["set"] as (text: string) => void }
+    case "slot": return { is: tag, id: p["id"] as string, holds: listed(p.children).length > 0, drop: p["drop"] as (from: string) => void, press: (p["press"] as (() => void) | undefined) ?? null }
+    default: return null
+  }
+}
+
+/** The style that a control has where the game says nothing else. */
+const USUAL: { readonly [tag: string]: JSX.Style } = {
+  button: { justifyContent: "center", alignItems: "center", textAlign: "center" },
+  slider: { width: 240, height: 32, padding: [0, 10], justifyContent: "center" },
+  switch: { width: 56, height: 30, borderRadius: 15, borderWidth: 2, padding: 4 },
+  choice: { width: 240, flexDirection: "row", justifyContent: "space-between", alignItems: "center", padding: [4, 8] },
+  input: { width: 320, flexDirection: "row", alignItems: "center", padding: [8, 12], borderWidth: 2, borderRadius: 4 },
+  slot: { width: 72, height: 72, justifyContent: "center", alignItems: "center", borderRadius: 6, backgroundColor: "#ffffff1c" },
+}
+/** What stands on what is switched on, and what a control is made of. */
+const DARK: Color = "#14171c"
+function parts_of(tag: Tag, p: Props, look: Look, has_focus: boolean, caret: number | null): JSX.Child {
+  const { color } = look
+  switch (tag) {
+    case "slider": {
+      const c = control_of(tag, p) as Control & { is: "slider" }, share = c.to === c.from ? 0 : (c.value - c.from) / (c.to - c.from), at = `${share * 100}%` as const
+      return box({ position: "relative", height: 20 },
+        box({ position: "absolute", left: 0, right: 0, top: 8, height: 4, borderRadius: 2, backgroundColor: color, opacity: 0.3 }),
+        box({ position: "absolute", left: 0, width: at, top: 8, height: 4, borderRadius: 2, backgroundColor: color }),
+        box({ position: "absolute", left: at, top: 0, width: 20, height: 20, margin: [0, 0, 0, -10], borderRadius: 10, backgroundColor: color }))
+    }
+    case "switch": {
+      const on = p["on"] === true
+      return box({ width: 18, height: 18, borderRadius: 9, position: "relative", left: on ? 26 : 0, backgroundColor: on ? DARK : color, transition: 0.12 })
+    }
+    case "choice": return [jsx("text", { style: { opacity: 0.7 }, children: "\u2039" }), jsx("text", { children: said(p, p["value"]) }), jsx("text", { style: { opacity: 0.7 }, children: "\u203a" })]
+    case "input": {
+      const text = [...p["value"] as string], at = Math.min(caret ?? text.length, text.length), whole = (t: string[]): string => t.join("").replace(/ /g, "\u00a0")
+      const line = has_focus ? box({ width: 2, height: look.size * 1.2, margin: [0, -1], backgroundColor: color }) : null
+      if (!text.length) return [line, p["hint"] ? jsx("text", { style: { opacity: 0.6 }, children: String(p["hint"]) }) : jsx("text", { children: "\u00a0" })]
+      return [at > 0 && jsx("text", { style: { flexShrink: 0 }, children: whole(text.slice(0, at)) }), line, at < text.length && jsx("text", { style: { flexShrink: 0 }, children: whole(text.slice(at)) })]
+    }
+    default: return p.children
+  }
+}
 
 /** Whether these views show the same, so that nothing has to be laid out and painted again. */
 export function same(a: readonly View[], b: readonly View[]): boolean {
@@ -133,7 +299,8 @@ function equal(a: unknown, b: unknown): boolean {
 // Boxes
 
 /** The style of letters, which boxes take over from the one around them. */
-interface Look { readonly color: string; readonly size: number; readonly weight: Weight; readonly family: Family; readonly spacing: number; readonly line: number | null; readonly align: "left" | "center" | "right" }
+type Color = `#${string}`
+interface Look { readonly color: Color; readonly size: number; readonly weight: Weight; readonly family: Family; readonly spacing: number; readonly line: number | null; readonly align: "left" | "center" | "right" }
 const LOOK: Look = { color: "#ffffff", size: 20, weight: "normal", family: "sans", spacing: 0, line: null, align: "left" }
 
 type Four = readonly [top: number, right: number, bottom: number, left: number]
@@ -150,12 +317,25 @@ export interface Box {
   /** From its edge to its content, border included, and from its edge to the others. */
   readonly pad: Four
   readonly margin: Four
-  readonly press: (() => void) | null
+  readonly control: Control | null
+  /** Whether it shows by its own style that it has the focus. */
+  readonly tells: boolean
+  /** A line that shows while the mouse or the focus is on it. */
+  readonly tip: string | null
+  /** Whether it is gone already and only fades. */
+  readonly dead: boolean
   readonly value: number
+  /** The part of its picture that shows, and the color that it is multiplied with. */
+  readonly cut: Four | null
+  /** The size of all of its picture. */
+  readonly whole: { readonly width: number; readonly height: number }
+  readonly tint: string | null
   /** Which one of the pictures, and its size. */
   readonly picture: number
   readonly natural: readonly [width: number, height: number]
   readonly letters: Letters | null
+  /** What it follows, when it is a mark. The places of all that is in it are beside the point that it stands on. */
+  readonly mark: Mark | null
   x: number
   y: number
   width: number
@@ -172,6 +352,11 @@ export interface Box {
   readonly tall: Map<number, number>
 }
 
+interface Mark { readonly over: string | Point; readonly target: Target; readonly up: number; readonly edge: boolean; readonly walls: boolean }
+
+/** Where a mark is in the picture. `x` and `y` are how far its box moves, and `turn` is where its arrows point, clockwise from up. */
+export interface Sight { readonly seen: "shows" | "at the edge" | "behind a wall" | "out of view" | "gone"; readonly x: number; readonly y: number; readonly turn: number }
+
 export interface Laid {
   /** The size of the picture, and how many of its pixels make up one of the boxes'. */
   readonly width: number
@@ -184,30 +369,52 @@ export interface Laid {
 
 const four = (v: JSX.Sides | undefined): Four => v === undefined ? [0, 0, 0, 0] : typeof v === "number" ? [v, v, v, v] : v.length === 2 ? [v[0], v[1], v[0], v[1]] : v
 const NOTHING: readonly [number, number] = [0, 0]
-/** The size of a bar without one. */
+/** The size of a bar and of an arrow without one. */
 const BAR: readonly [number, number] = [160, 8]
+const ARROW: readonly [number, number] = [24, 24]
 
 function look_of(s: JSX.Style, l: Look): Look {
   if (s.color === undefined && s.fontSize === undefined && s.fontWeight === undefined && s.fontFamily === undefined && s.letterSpacing === undefined && s.lineHeight === undefined && s.textAlign === undefined) return l
   return { color: s.color ?? l.color, size: s.fontSize ?? l.size, weight: s.fontWeight ?? l.weight, family: s.fontFamily ?? l.family, spacing: s.letterSpacing ?? l.spacing, line: s.lineHeight ?? l.line, align: s.textAlign ?? l.align }
 }
 
-function new_box(tag: Tag, path: string, parent: Box | null, props: Props, look: Look, means: Means, letters: Letters | null): Box {
-  const given = props.style ?? {}
-  const style: JSX.Style = tag === "button" ? { justifyContent: "center", alignItems: "center", textAlign: "center", ...given } : given
+function new_box(tag: Tag, path: string, parent: Box | null, props: Props, look: Look, means: Now, letters: Letters | null, given: JSX.Style = props.style ?? {}): Box {
+  const has_focus = means.focus === path && !means.dead
+  let style: JSX.Style = tag in USUAL ? { ...USUAL[tag], ...(tag === "switch" && props["on"] === true ? { backgroundColor: given.color ?? look.color } : {}), ...given } : given
+  if (has_focus && props["focused"]) style = { ...style, ...(props["focused"] as JSX.Style) }
   const p = four(style.padding), b = style.borderWidth ?? 0
   let picture = -1
   if (tag === "image") {
     const src = String(props["src"])
     picture = means.pictures.findIndex(x => x.name === src)
+    const cut = props["cut"]
+    if (cut !== undefined && !(Array.isArray(cut) && cut.length === 4 && cut.every(finite) && cut[2]! > 0 && cut[3]! > 0)) throw new Refusal(`cut of <image> is ${JSON.stringify(cut)}, and has to be the pixels [left, top, width, height] of the part that shows`, { example: `<image src="icons.png" cut={[64, 0, 32, 32]} />` })
+    const tint = props["tint"]
+    if (tint !== undefined && wrong("color", tint)) throw new Refusal(`tint of <image> is ${JSON.stringify(tint)}, and has to be ${wrong("color", tint)}`)
     if (picture < 0) throw unknown("picture", src, means.pictures.map(x => x.name), { example: EXAMPLES.image })
   }
   return {
-    tag, path, name: props.name ?? null, style, look: look_of(style, look), parent, children: [], pad: [p[0] + b, p[1] + b, p[2] + b, p[3] + b], margin: four(style.margin),
-    press: (props["press"] as (() => void) | undefined) ?? null, value: Math.max(0, Math.min(1, Number(props["value"] ?? 0))),
-    picture, natural: picture >= 0 ? [means.pictures[picture]!.width, means.pictures[picture]!.height] : tag === "bar" ? BAR : NOTHING,
-    letters, x: 0, y: 0, width: 0, height: 0, sure: false, lines: [], long: 0, scrolled: 0, range: null, tall: new Map(),
+    tag, path, name: props.name ?? (tag === "slot" ? String(props["id"]) : null), style, look: look_of(style, look), parent, children: [], pad: [p[0] + b, p[1] + b, p[2] + b, p[3] + b], margin: four(style.margin),
+    control: means.dead ? null : control_of(tag, props), tells: props["focused"] !== undefined, tip: means.dead ? null : (props["tip"] as string | undefined) ?? null, dead: means.dead === true,
+    value: tag === "bar" ? Math.max(0, Math.min(1, Number(props["value"] ?? 0))) : 0, cut: (props["cut"] as Four | undefined) ?? null, whole: picture >= 0 ? means.pictures[picture]! : { width: 0, height: 0 }, tint: (props["tint"] as string | undefined) ?? null,
+    picture, natural: picture >= 0 ? props["cut"] ? [(props["cut"] as Four)[2], (props["cut"] as Four)[3]] : [means.pictures[picture]!.width, means.pictures[picture]!.height] : tag === "bar" ? BAR : tag === "arrow" ? ARROW : NOTHING,
+    letters, mark: tag === "mark" ? mark_of(props, means, path) : null, x: 0, y: 0, width: 0, height: 0, sure: false, lines: [], long: 0, scrolled: 0, range: null, tall: new Map(),
   }
+}
+
+function mark_of(p: Props, means: Means, path: string): Mark {
+  const over = p["over"] as string | Point
+  let target: Target = [0, 0, 0, 0]
+  try { if (means.find) target = means.find(over) } catch (e) { throw e instanceof Refusal ? new Refusal(e.why, { ...e.more, at: `ui/${path.split("/")[0]}.tsx` }) : e }
+  return { over, target, up: Number(p["up"] ?? 0.1), edge: p["out_of_view"] === "edge", walls: p["behind_walls"] === "hide" }
+}
+
+/** Marks go anywhere in the picture, so they can't be part of a list or a button, and nobody can press what moves with the world. */
+function check_place(tag: Tag, parent: Box): void {
+  const around = (...tags: Tag[]): Box | null => { for (let b: Box | null = parent; b; b = b.parent) if (tags.includes(b.tag)) return b; return null }
+  if (tag === "arrow" && !around("mark")) throw new Refusal("an <arrow> points to what the <mark> around it is over, so it has to be in one", { example: EXAMPLES.arrow })
+  if (tag === "mark") { const b = around("list", "mark", "button", "slot"); if (b) throw new Refusal(`a <mark> can't be inside of a <${b.tag}>`, { example: EXAMPLES.mark }) }
+  if ((tag === "list" || CONTROLS.includes(tag)) && around("mark")) throw new Refusal(`a <${tag}> can't be inside of a <mark>`, { valid: ["box", "text", "image", "bar", "arrow"], example: EXAMPLES.mark })
 }
 
 /** Text of one look, inside of a text or beside boxes. */
@@ -227,8 +434,9 @@ function runs_of(c: JSX.Child, look: Look, into: Run[]): Run[] {
 }
 
 /** Makes boxes of children. Words beside each other become one text. */
-function fill(parent: Box, children: JSX.Child, means: Means): void {
+function fill(parent: Box, children: JSX.Child, means: Now): void {
   const taken = new Set<string>()
+  let count = 0
   let words: Run[] = [], words_at = ""
   const end_words = (): void => {
     if (words.some(r => r.text.trim() !== "")) parent.children.push(new_box("text", words_at, parent, {}, parent.look, means, letters_of(words, parent.look, means.fonts)))
@@ -245,18 +453,29 @@ function fill(parent: Box, children: JSX.Child, means: Means): void {
       if (tag === "fragment") return add(props.children, place)
       end_words()
       if (props.style?.display === "none") return
-      if (tag === "button") for (let b: Box | null = parent; b; b = b.parent) if (b.tag === "button") throw new Refusal("a <button> can't be inside of a <button>", { example: EXAMPLES.button })
+      if (CONTROLS.includes(tag)) for (let b: Box | null = parent; b; b = b.parent) if (CONTROLS.includes(b.tag)) throw new Refusal(`a <${tag}> can't be inside of a <${b.tag}>`, { example: EXAMPLES[tag] })
+      check_place(tag, parent)
       let path = `${parent.path}/${place}`
       while (taken.has(path)) path += "'"
       taken.add(path)
-      const look = look_of(props.style ?? {}, parent.look)
-      const made = new_box(tag, path, parent, props, parent.look, means, tag === "text" ? letters_of(runs_of(props.children, look, []), look, means.fonts) : null)
-      parent.children.push(made)
-      if (tag !== "text") fill(made, props.children, means)
+      grow(path, c as Made, style_now(path, c as Made))
     }
+  }
+  const style_now = (path: string, c: Made): JSX.Style => {
+    const s = c.tag === "bar" && c.props.style?.transition !== undefined ? { ...c.props.style, $value: c.props["value"] } as JSX.Style : c.props.style ?? {}
+    return means.moves && !means.dead ? means.moves.style(path, parent.path, count++, c, s) : s
+  }
+  const grow = (path: string, { tag: of_what, props }: Made, style: JSX.Style, how = means, at = parent.children.length): void => {
+    const tag = of_what as Tag, value = (style as Props)["$value"], given = value === undefined ? props : { ...props, value }
+    let look = look_of(style, parent.look)
+    if (tag === "text" && props["subtitles"] === true) look = { ...look, size: look.size * (means.subtitles ?? 1) }
+    const made = new_box(tag, path, parent, given, parent.look, how, tag === "text" ? letters_of(runs_of(props.children, look, []), look, means.fonts) : null, style)
+    parent.children.splice(at, 0, made)
+    if (tag !== "text") fill(made, parts_of(tag, props, made.look, how.focus === path && !how.dead, how.caret), how)
   }
   add(children, "")
   end_words()
+  if (means.moves && !means.dead) for (const g of means.moves.gone(parent.path)) grow(g.path, g.made as Made, g.style, { ...means, dead: true }, Math.min(g.index, parent.children.length))
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -280,6 +499,11 @@ interface Letters {
 interface Line { readonly from: number; readonly to: number; readonly width: number; readonly x: number; readonly y: number; readonly height: number; readonly base: number }
 
 const SPACE = 32, BREAK = 10, HYPHEN = 45, EN_DASH = 0x2013, EM_DASH = 0x2014
+/** Whether a character is one of Japanese or Chinese, between any two of which a line can end, but for the marks that stay at a word. */
+const is_large = (c: number): boolean => c >= 0x2e80 && c <= 0x9fff || c >= 0xf900 && c <= 0xfaff || c >= 0xff00 && c <= 0xffef || c >= 0x20000 && c <= 0x3ffff
+const is_foreign = (c: number): boolean => is_large(c) || c >= 0x1100 && c <= 0x11ff || c >= 0x3130 && c <= 0x318f || c >= 0xac00 && c <= 0xd7af
+const STAYS_BEHIND = new Set([...",.!?)]}:;\u2026\u3001\u3002\u300d\u300f\u3011\u3009\u300b\uff09\uff0c\uff0e\uff1a\uff1b\uff01\uff1f\u30fc\u3041\u3043\u3045\u3047\u3049\u3063\u3083\u3085\u3087\u308e\u30a1\u30a3\u30a5\u30a7\u30a9\u30c3\u30e3\u30e5\u30e7\u30ee"].map(x => x.codePointAt(0)!))
+const STAYS_BEFORE = new Set([..."([{\u300c\u300e\u3010\u3008\u300a\uff08"].map(x => x.codePointAt(0)!))
 const is_letter = (c: number): boolean => c >= 65 && c <= 90 || c >= 97 && c <= 122 || c >= 0xc0
 
 /** The font that has a character: that of the look, or another one that does. */
@@ -287,6 +511,7 @@ function font_for(c: number, l: Look, fonts: Fonts): Font {
   const own = fonts[l.family][l.weight]
   if (own.widths[c] !== undefined) return own
   for (const f of ["sans", "mono", "serif"] as const) if (fonts[f][l.weight].widths[c] !== undefined) return fonts[f][l.weight]
+  if (fonts.large?.[l.weight].widths[c] !== undefined) return fonts.large[l.weight]
   return own
 }
 
@@ -323,6 +548,7 @@ function letters_of(runs: readonly Run[], look: Look, all: Fonts): Letters {
   for (let i = 0; i < codes.length; i++) {
     const c = codes[i]!, next = codes[i + 1] ?? 0
     const end = c === SPACE || c === BREAK || c === EN_DASH && next !== SPACE || c === EM_DASH && next !== SPACE || next === EM_DASH && c !== SPACE || c === HYPHEN && is_letter(next) && is_letter(codes[i - 1] ?? 0)
+      || (is_large(c) || is_large(next)) && next !== 0 && !STAYS_BEHIND.has(next) && !STAYS_BEFORE.has(c)
     ends.push(end)
     line += steps[i]!
     if (c !== SPACE) word += steps[i]!
@@ -391,7 +617,7 @@ const fit_width = (b: Box, v: number, whole: number | null): number => between(v
 const fit_height = (b: Box, v: number, whole: number | null): number => between(v, Math.max(of(b.style.minHeight, whole) ?? 0, b.pad[0] + b.pad[2]), of(b.style.maxHeight, whole) ?? Infinity)
 
 const is_row = (b: Box): boolean => b.style.flexDirection === "row"
-const is_loose = (b: Box): boolean => b.style.position === "absolute"
+const is_loose = (b: Box): boolean => b.style.position === "absolute" || b.tag === "mark"
 const align_of = (b: Box, c: Box): "stretch" | "flex-start" | "center" | "flex-end" => c.style.alignSelf ?? b.style.alignItems ?? "stretch"
 
 /** The least and the greatest width that the content asks for, with padding and border. */
@@ -400,7 +626,7 @@ function range_of(b: Box): readonly [least: number, most: number] {
   const pad = b.pad[1] + b.pad[3]
   let least = 0, most = 0
   if (b.letters) { least = b.letters.least; most = b.letters.most }
-  else if (b.tag === "bar") least = most = b.natural[0]
+  else if (b.tag === "bar" || b.tag === "arrow") least = most = b.natural[0]
   else if (b.tag === "image") least = most = wide_for(b, fit_height(b, pixels(b.style.height) ?? b.natural[1] + b.pad[0] + b.pad[2], null)) - pad
   else {
     const row = is_row(b), wraps = b.style.flexWrap === "wrap", high = pixels(b.style.height), high_in = high === undefined || wraps ? null : high - b.pad[0] - b.pad[2]
@@ -434,7 +660,7 @@ function height_of(b: Box, width: number, means: Means): number {
   let h = 0
   if (b.letters) for (const l of lines_of(b.letters, inner, means.fonts)) h += l.height
   else if (b.tag === "image") h = inner * b.natural[1] / b.natural[0]
-  else if (b.tag === "bar") h = b.natural[1]
+  else if (b.tag === "bar" || b.tag === "arrow") h = b.natural[1]
   else h = flow(b, inner, null, false, false, means)
   h += b.pad[0] + b.pad[2]
   b.tall.set(width, h)
@@ -600,6 +826,9 @@ function settle(b: Box, x: number, y: number, held: Held, means: Means): void {
   b.x = x
   b.y = y
   if (b.tag === "list") b.scrolled = between(held.scroll[b.path] ?? 0, 0, Math.max(0, b.long - b.height))
+  // A text that is longer than its input shows where the letters go in, or its beginning.
+  const line = b.control?.is === "input" ? b.children.find(c => c.tag === "box") : undefined
+  const slid = line ? Math.max(0, line.x + line.width - (b.width - b.pad[1])) : 0
   const width = b.width - b.pad[1] - b.pad[3], height = b.sure ? b.height - b.pad[0] - b.pad[2] : null
   for (const c of b.children) {
     const s = c.style
@@ -609,7 +838,7 @@ function settle(b: Box, x: number, y: number, held: Held, means: Means): void {
       dx = of(s.left, width) ?? -(of(s.right, width) ?? 0)
       dy = of(s.top, height) ?? -(of(s.bottom, height) ?? 0)
     }
-    settle(c, x + c.x + dx, y + c.y + dy - b.scrolled, held, means)
+    settle(c, x + c.x + dx - slid, y + c.y + dy - b.scrolled, held, means)
   }
 }
 
@@ -621,6 +850,7 @@ function alone(how: "flex-start" | "center" | "flex-end", from: number, to: numb
 
 /** Something with `position: "absolute"` goes by the edges of the nearest box around it that has a position, or of the screen. */
 function lay_loose(c: Box, parent: Box, held: Held, means: Means): void {
+  if (c.mark) { lay_mark(c, held, means); return }
   let around = parent
   while (around.parent && around.style.position === undefined) around = around.parent
   const s = c.style, m = c.margin, p = parent.pad, b = around.style.borderWidth ?? 0, w = around.width - b * 2, h = around.height - b * 2
@@ -642,23 +872,53 @@ function lay_loose(c: Box, parent: Box, held: Held, means: Means): void {
     top !== null ? y + top + m[0] : bottom !== null ? y + h - bottom - m[2] - height : begin_y(height + m[0] + m[2]) + m[0], held, means)
 }
 
+/** A mark stands with the middle of its lower edge on the point 0, 0, and is as large as what is in it. */
+function lay_mark(c: Box, held: Held, means: Means): void {
+  const { width: w, height: h } = root_of(c), s = c.style, own = of(s.height, h)
+  const width = fit_width(c, of(s.width, w) ?? shrunk(c, w), w), height = fit_height(c, own ?? height_of(c, width, means), h)
+  arrange(c, width, height, own !== null, means)
+  settle(c, -width / 2, -height, held, means)
+}
+
 /** Gives all that shows a place on a picture of this size. What is held of things that are gone is gone too. */
 export function lay(views: readonly View[], width: number, height: number, means: Means, held: Held = UNTOUCHED): Laid {
-  const scale = height / 1080
-  const screens = [...views].sort((a, b) => a.layer - b.layer).map(v => {
-    const root = new_box("box", v.name, null, { name: v.name }, LOOK, means, null)
-    fill(root, v.root, means)
-    arrange(root, width / scale, 1080, true, means)
+  const scale = height / 1080 * (means.size ?? 1), now: Now = { ...means, focus: held.focus, caret: held.caret ?? null }
+  means.moves?.begin()
+  const lay_root = (name: string, made: JSX.Element): Box => {
+    const root = new_box("box", name, null, { name }, LOOK, now, null)
+    fill(root, made, now)
+    arrange(root, width / scale, height / scale, true, means)
     settle(root, 0, 0, held, means)
     return root
-  })
-  const scroll: Record<string, number> = {}
-  let focus: string | null = null
+  }
+  const screens = [...views].sort((a, b) => a.layer - b.layer).map(v => lay_root(v.name, v.root))
+  means.moves?.end()
+  const scroll: Record<string, number> = {}, there = new Map<string, Box>()
   for (const root of screens) each(root, b => {
     if (b.scrolled > 0) scroll[b.path] = b.scrolled
-    if (b.tag === "button" && b.path === held.focus) focus = b.path
+    if (b.control || b.tip !== null) there.set(b.path, b)
   })
-  return { width, height, scale, screens, held: { focus, scroll } }
+  const kept = (path: string | null | undefined): Box | undefined => typeof path === "string" ? there.get(path) : undefined
+  const focus = kept(held.focus), hover = kept(held.hover), about = hover ?? focus
+  if (about?.tip) screens.push(lay_tip(about, about.tip, lay_root))
+  const next: { focus: string | null; scroll: Record<string, number>; hover?: string; grab?: string; lifted?: string; caret?: number } = { focus: focus?.control ? focus.path : null, scroll }
+  if (hover) next.hover = hover.path
+  if (kept(held.grab)?.control) next.grab = held.grab!
+  if (kept(held.lifted)?.control) next.lifted = held.lifted!
+  if (focus?.control?.is === "input" && typeof held.caret === "number") next.caret = Math.min(held.caret, [...focus.control.value].length)
+  return { width, height, scale, screens, held: next }
+}
+
+/** The name of the screen that shows the line for what the mouse or the focus is on. */
+export const TIP = "tip"
+/** Pixels between that line and what it is about. */
+const BESIDE = 10
+/** Puts a line above what it is about, or below that where there is no room. */
+function lay_tip(b: Box, text: string, lay_root: (name: string, made: JSX.Element) => Box): Box {
+  const line = (at: JSX.Style): JSX.Element => box({ position: "absolute", maxWidth: 420, padding: [8, 12], borderRadius: 6, backgroundColor: "#0e1013f2", borderWidth: 1, borderColor: "#ffffff30", ...at }, jsx("text", { style: { fontSize: 18 }, children: text }))
+  const whole = root_of(b), { width, height } = lay_root(TIP, line({ left: 0, top: 0 })).children[0]!
+  const above = b.y - BESIDE - height
+  return lay_root(TIP, line({ left: between(b.x + b.width / 2 - width / 2, BESIDE, Math.max(whole.width - width - BESIDE, BESIDE)), top: above >= BESIDE ? above : b.y + b.height + BESIDE, width: width + 0.5 }))
 }
 
 function each(b: Box, what: (b: Box) => void): void {
@@ -680,10 +940,19 @@ const is_there = (a: Area): boolean => wide(a) >= 1 && high(a) >= 1
 /** The part of a list that shows what is in it. */
 const window_of = (b: Box): Area => { const e = b.style.borderWidth ?? 0; return [b.x + e, b.y + e, b.x + b.width - e, b.y + b.height - e] }
 const root_of = (b: Box): Box => { while (b.parent) b = b.parent; return b }
+const mark_around = (b: Box): Box | null => { for (let p: Box | null = b; p; p = p.parent) if (p.mark) return p; return null }
+/** The marks of a screen, with the opacity of the boxes that they are in. */
+function marks_in(b: Box, outside = 1): (readonly [mark: Box, outside: number])[] {
+  const opacity = outside * (b.style.opacity ?? 1)
+  return b.children.flatMap(c => c.mark ? [[c, opacity] as const] : marks_in(c, opacity))
+}
+/** All marks, in the order that `paint` has them in. */
+export const marks = (laid: Laid): Box[] => laid.screens.flatMap(root => marks_in(root).map(m => m[0]))
 const scrolls = (b: Box): boolean => b.tag === "list" && b.long > b.height + 0.01
 
 /** What shows of an area in a box. With `ever`, how far lists are scrolled does not matter. */
 function shown(b: Box, a: Area, ever = false): Area {
+  if (mark_around(b)) return a
   for (let p = b.parent; p; p = p.parent) {
     if (p.tag !== "list") continue
     const w = window_of(p)
@@ -707,25 +976,44 @@ function shown(b: Box, a: Area, ever = false): Area {
  *   5 group    x, y, width, height, opacity: what follows is blended by itself, and then all at once onto what is behind it.
  *              Nothing in it is outside of this area. There can be GROUPS in each other.
  *   6 end      of the group that began last
+ *   7 arrow    x and y of its middle, size, where it points in radians clockwise from up, color
+ *   8 mark     how many numbers its records have, which follow, and then MARK_NUMBERS numbers about it: what it is over (see
+ *              `Target`), how many meters above that, 1 to stay at the edge of the picture and 1 to hide behind walls, its
+ *              width and height, and the room to the edge. The places in its records are beside the point that it stands on.
+ *              `Stage.lay_marks` in pkg/game/marks.blood puts these records where the mark is in each picture. The marks of a
+ *              screen are behind the rest of it.
+ *   9 tinted   the numbers of a picture, and a color that all of its pixels are multiplied with
  */
-const BOX = 1, TEXT = 2, PICTURE = 3, CLIP = 4, GROUP = 5, END = 6
+const BOX = 1, TEXT = 2, PICTURE = 3, CLIP = 4, GROUP = 5, END = 6, ARROW_RECORD = 7, MARK_RECORD = 8, TINTED = 9
+export const MARK_NUMBERS = 10
+/** Pixels between a mark and the edge of the picture. */
+const EDGE = 24
+/** Reaches over all places that something beside a point can have. */
+const EVERYWHERE: Area = [-50000, -50000, 50000, 50000]
+
+/** What `paint` writes about a mark. */
+export function mark_numbers(b: Box, scale: number): number[] {
+  const m = b.mark!
+  return [...m.target, m.up, m.edge ? 1 : 0, m.walls ? 1 : 0, Math.round(b.width * scale), Math.round(b.height * scale), Math.round(EDGE * scale)]
+}
 const GROUPS = 7
 
 /** Pixels around the button that has the focus. */
 const RING = 3
-/** How wide the mark is that shows how far a list is scrolled. */
-const MARK = 4
+/** How wide the line is that shows how far a list is scrolled. */
+const TRACK = 4
 
 const rgba = (color: string, opacity = 1): number => {
   const h = color.slice(1), all = h.length < 6 ? [...h].map(x => x + x).join("") : h
   return parseInt(all.slice(0, 6), 16) * 256 + Math.round((all.length === 8 ? parseInt(all.slice(6), 16) : 255) * opacity)
 }
 
-export function paint(laid: Laid): number[] {
+export function paint(laid: Laid, pointer: readonly [x: number, y: number] | null = null): number[] {
   const { scale } = laid, out: number[] = [laid.width, laid.height], all: Area = [0, 0, laid.width, laid.height]
   const at = (v: number): number => Math.round(v * scale)
   const thick = (v: number): number => v > 0 ? Math.max(1, Math.round(v * scale)) : 0
   let clip = all, round = 0, groups = 0
+  const lifted = laid.held.lifted == null ? undefined : laid.screens.flatMap(boxes_of).find(b => b.path === laid.held.lifted)
   // How far all since the last group reaches.
   let far: Area = [Infinity, Infinity, -Infinity, -Infinity]
 
@@ -765,10 +1053,10 @@ export function paint(laid: Laid): number[] {
   }
 
   const draw = (b: Box, outside: number): void => {
-    const s = b.style, own = s.opacity ?? 1
+    const s = b.style, own = (s.opacity ?? 1) * (b.path === laid.held.lifted && b !== lifted ? 0.35 : 1)
     if (own === 0) return
     // One thing alone needs no group.
-    const apart = own < 1 && (b.children.length > 0 || b.tag === "bar" || (b.tag === "text" || b.tag === "image") && (s.backgroundColor !== undefined || s.borderWidth !== undefined))
+    const apart = own < 1 && (b.children.length > 0 || b.tag === "bar" || (b.tag === "text" || b.tag === "arrow" || b.tag === "image") && (s.backgroundColor !== undefined || s.borderWidth !== undefined))
     const opacity = apart ? 1 : own * outside, begin = out.length, before = far
     if (apart) {
       if (++groups > GROUPS) throw new Refusal(`more than ${GROUPS} boxes with an opacity are in each other, at ${told(b)}`)
@@ -778,9 +1066,28 @@ export function paint(laid: Laid): number[] {
     const a: Area = [at(b.x), at(b.y), at(b.x + b.width), at(b.y + b.height)], edge = thick(s.borderWidth ?? 0), radius = (s.borderRadius ?? 0) * scale
     if (s.backgroundColor !== undefined || edge) box(a, radius, edge, s.backgroundColor === undefined ? 0 : rgba(s.backgroundColor, opacity), rgba(s.borderColor ?? b.look.color, opacity))
     if (b.letters) text(b, b.letters, opacity)
-    else if (b.tag === "image" || b.tag === "bar") {
+    else if (b.tag === "arrow") {
+      const w = b.width - b.pad[1] - b.pad[3], h = b.height - b.pad[0] - b.pad[2], x = (b.x + b.pad[3] + w / 2) * scale, y = (b.y + b.pad[0] + h / 2) * scale, size = Math.min(w, h) * scale
+      if (size > 0 && reaches([x - size / 2, y - size / 2, x + size / 2, y + size / 2])) out.push(ARROW_RECORD, x, y, size, Math.PI, rgba(b.look.color, opacity))
+    } else if (b.tag === "image" || b.tag === "bar") {
       const inside: Area = [at(b.x + b.pad[3]), at(b.y + b.pad[0]), at(b.x + b.width - b.pad[1]), at(b.y + b.height - b.pad[2])], inner = Math.max(0, radius - Math.max(...b.pad) * scale)
-      if (b.tag === "image") { if (reaches(inside)) out.push(PICTURE, b.picture, inside[0], inside[1], wide(inside), high(inside), Math.min(inner, wide(inside) / 2, high(inside) / 2), opacity) }
+      if (b.tag === "image") {
+        const picture = (a: Area, round: number): void => {
+          out.push(b.tint === null ? PICTURE : TINTED, b.picture, a[0], a[1], wide(a), high(a), round, opacity)
+          if (b.tint !== null) out.push(rgba(b.tint))
+        }
+        const round_in = Math.min(inner, wide(inside) / 2, high(inside) / 2)
+        if (reaches(inside)) {
+          if (!b.cut) picture(inside, round_in)
+          else {
+            const [left, top, w, h] = b.cut, x = wide(inside) / w, y = high(inside) / h, { width, height } = b.whole, old = clip, old_round = round
+            const seen = both(clip, inside)
+            set_clip(seen, seen.every((v, i) => v === inside[i]) ? round_in : 0)
+            picture([inside[0] - left * x, inside[1] - top * y, inside[0] + (width - left) * x, inside[1] + (height - top) * y], 0)
+            set_clip(old, old_round)
+          }
+        }
+      }
       else if (b.value > 0) {
         const old = clip, old_round = round, filled: Area = [inside[0], inside[1], inside[0] + wide(inside) * b.value, inside[3]]
         const cuts = b.value < 1 && inner > 0
@@ -790,16 +1097,17 @@ export function paint(laid: Laid): number[] {
       }
     } else {
       const old = clip, old_round = round
-      if (b.tag === "list") {
+      const cuts = b.tag === "list" || b.tag === "input"
+      if (cuts) {
         const w: Area = [a[0] + edge, a[1] + edge, a[2] - edge, a[3] - edge], seen = both(clip, w)
         set_clip(seen, seen.every((v, i) => v === w[i]) ? Math.max(0, radius - edge) : 0)
       }
-      for (const c of b.children) draw(c, opacity)
+      for (const c of b.children) if (!c.mark) draw(c, opacity)
       if (scrolls(b)) {
-        const track = high(clip) - 2 * MARK, size = Math.max(MARK * 4, track * b.height / b.long), y = b.y + MARK + (b.height - 2 * MARK - size / scale) * b.scrolled / (b.long - b.height)
-        box([a[2] - edge - at(MARK * 2), at(y), a[2] - edge - at(MARK), at(y) + Math.round(size)], MARK * scale / 2, 0, rgba(b.look.color, 0.5 * opacity), 0)
+        const track = high(clip) - 2 * TRACK, size = Math.max(TRACK * 4, track * b.height / b.long), y = b.y + TRACK + (b.height - 2 * TRACK - size / scale) * b.scrolled / (b.long - b.height)
+        box([a[2] - edge - at(TRACK * 2), at(y), a[2] - edge - at(TRACK), at(y) + Math.round(size)], TRACK * scale / 2, 0, rgba(b.look.color, 0.5 * opacity), 0)
       }
-      if (b.tag === "list") set_clip(old, old_round)
+      if (cuts) set_clip(old, old_round)
     }
     if (apart) {
       groups--
@@ -811,9 +1119,18 @@ export function paint(laid: Laid): number[] {
   }
 
   for (const root of laid.screens) {
+    for (const [m, outside] of marks_in(root)) {
+      const begin = out.length
+      out.push(MARK_RECORD, 0, ...mark_numbers(m, scale))
+      clip = EVERYWHERE
+      draw(m, outside)
+      clip = all
+      out[begin + 1] = out.length - begin - 2 - MARK_NUMBERS
+      if (!out[begin + 1]) out.length = begin
+    }
     draw(root, 1)
     each(root, b => {
-      if (b.path !== laid.held.focus || b.tag !== "button") return
+      if (b.path !== laid.held.focus || !b.control || b.tells) return
       const seen = shown(b, area_of(b)), ring = thick(RING), a: Area = [at(b.x) - ring * 2, at(b.y) - ring * 2, at(b.x + b.width) + ring * 2, at(b.y + b.height) + ring * 2]
       if (!is_there(seen)) return
       const radius = (b.style.borderRadius ?? 0) * scale + ring * 2
@@ -823,8 +1140,15 @@ export function paint(laid: Laid): number[] {
       set_clip(all, 0)
     })
   }
+  if (lifted) {
+    // What is on its way follows the mouse, or stands a bit above the slot that the keys are at.
+    const over = laid.screens.flatMap(boxes_of).find(b => b.path === laid.held.focus) ?? lifted
+    const dx = (pointer ? pointer[0] / scale : over.x + over.width / 2 + 10) - lifted.x - lifted.width / 2, dy = (pointer ? pointer[1] / scale : over.y + over.height / 2 - 10) - lifted.y - lifted.height / 2
+    for (const c of lifted.children) { shift(c, dx, dy); draw(c, 1); shift(c, -dx, -dy) }
+  }
   return out
 }
+function shift(b: Box, dx: number, dy: number): void { each(b, c => { c.x += dx; c.y += dy }) }
 
 // ---------------------------------------------------------------------------------------------------------------------
 // Pressing
@@ -835,6 +1159,11 @@ export type Act =
   | { readonly click: readonly [x: number, y: number] }
   | { readonly wheel: number; readonly at?: readonly [x: number, y: number] }
   | { readonly go: "up" | "down" | "left" | "right" | "next" | "before" | "enter" }
+  /** The mouse button goes up. */
+  | { readonly let_go: readonly [x: number, y: number] }
+  /** Letters that are typed, and keys that change a text. */
+  | { readonly type: string }
+  | { readonly edit: "back" | "delete" | "left" | "right" | "home" | "end" }
 
 const boxes_of = (root: Box): Box[] => { const out: Box[] = []; each(root, b => { out.push(b) }); return out }
 /** Whether something in it hides what is behind. */
@@ -845,6 +1174,7 @@ function under(laid: Laid, at: readonly [number, number]): Box[] {
   const x = at[0] / laid.scale, y = at[1] / laid.scale, out: Box[] = []
   let cover: Box | null = null
   for (const root of [...laid.screens].reverse()) for (const b of boxes_of(root).reverse()) {
+    if (mark_around(b)) continue
     const a = shown(b, area_of(b))
     if (x < a[0] || x >= a[2] || y < a[1] || y >= a[3]) continue
     // Behind something that hides the rest there is only what it is in.
@@ -859,7 +1189,7 @@ const is_in = (b: Box, a: Box): boolean => { for (let p = b.parent; p; p = p.par
 /** The buttons that the focus goes through, in their order: those of the front screen that has any. */
 export function buttons(laid: Laid): readonly Box[] {
   for (const root of [...laid.screens].reverse()) {
-    const all = boxes_of(root).filter(b => b.tag === "button")
+    const all = boxes_of(root).filter(b => b.control)
     if (all.length) return all.filter(b => is_there(shown(b, area_of(b), true)))
   }
   return []
@@ -877,6 +1207,17 @@ function place_of(b: Box, other: Box): Area {
   return a
 }
 
+/** What is as wide as a button for the keys that go up and down: the row that it is alone in, with its label, or itself. */
+function row_of(all: readonly Box[], b: Box): Box {
+  let row = b
+  for (let p = b.parent; p?.parent && !scrolls(p); p = p.parent) {
+    const at = p
+    if (all.some(x => x !== b && is_in(x, at))) break
+    row = p
+  }
+  return row
+}
+
 /** The button that a step from another one leads to. */
 function step(all: readonly Box[], from: Box | undefined, way: "up" | "down" | "left" | "right" | "next" | "before"): Box | undefined {
   if (!from) return way === "up" || way === "before" ? all[all.length - 1] : all[0]
@@ -885,8 +1226,14 @@ function step(all: readonly Box[], from: Box | undefined, way: "up" | "down" | "
   if (way === "next" || way === "before") return after
   const down = way === "up" || way === "down", sign = back || way === "left" ? -1 : 1
   let best: Box | undefined, least = Infinity
+  const own = down ? row_of(all, from) : from
   for (const b of all) {
-    const a = place_of(from, b), c = place_of(b, from), i = down ? 1 : 0, o = 1 - i
+    const a = [...place_of(from, b)], c = [...place_of(b, from)], i = down ? 1 : 0, o = 1 - i
+    if (down) {
+      const wide = row_of(all, b)
+      a[0] = own.x; a[2] = own.x + own.width
+      c[0] = wide.x; c[2] = wide.x + wide.width
+    }
     const ahead = ((c[i]! + c[i + 2]!) - (a[i]! + a[i + 2]!)) / 2 * sign
     if (b === from || ahead <= 0.5) continue
     const gap = sign > 0 ? c[i]! - a[i + 2]! : a[i]! - c[i + 2]!, aside = Math.max(0, c[o]! - a[o + 2]!, a[o]! - c[o + 2]!)
@@ -917,35 +1264,111 @@ function focused(held: Held, b: Box): Held {
   return { focus: b.path, scroll }
 }
 
-/** What is held after an act, and the button whose `press` has to run now. */
-export function press(laid: Laid, act: Act): { readonly held: Held; readonly pressed: Box | null } {
+/** What comes of an act: what is held then, the button whose `press` has to run, and what to run for any control. */
+export interface Pressed { readonly held: Held; readonly pressed: Box | null; readonly run: { readonly by: Box; readonly what: () => void } | null }
+
+/** The number that a slider has with its knob at some x. */
+function slid(b: Box, c: Control & { is: "slider" }, x: number): number {
+  const left = b.x + b.pad[3], share = between((x - left) / Math.max(b.width - b.pad[1] - b.pad[3], 1), 0, 1)
+  return stepped(c, c.from + (c.to - c.from) * share)
+}
+/** The nearest number that a slider can have. */
+function stepped(c: Control & { is: "slider" }, v: number): number {
+  const n = c.step > 0 ? c.from + Math.round((v - c.from) / c.step) * c.step : v
+  return Number(between(n, Math.min(c.from, c.to), Math.max(c.from, c.to)).toFixed(6))
+}
+
+export function press(laid: Laid, act: Act): Pressed {
   const held = laid.held
+  const none = (h: Held = held): Pressed => ({ held: h, pressed: null, run: null })
+  const does = (b: Box, what: () => void, h: Held = held, pressed: Box | null = null): Pressed => ({ held: h, pressed, run: { by: b, what } })
   if ("wheel" in act) {
     const all = act.at ? under(laid, act.at) : boxes_of(laid.screens[laid.screens.length - 1]!).reverse()
     const list = all.find(scrolls)
-    return { held: list ? { ...held, scroll: { ...held.scroll, [list.path]: between(list.scrolled + act.wheel, 0, list.long - list.height) } } : held, pressed: null }
+    return none(list ? { ...held, scroll: { ...held.scroll, [list.path]: between(list.scrolled + act.wheel, 0, list.long - list.height) } } : held)
+  }
+  const all = buttons(laid), now = all.find(b => b.path === held.focus), c = now?.control
+  if ("type" in act || "edit" in act) {
+    if (!now || c?.is !== "input") return none()
+    const text = [...c.value], at = held.caret ?? text.length
+    const put = (next: string[], caret: number): Pressed => does(now, () => c.set(next.join("")), { ...held, caret: caret >= next.length ? null : caret })
+    if ("type" in act) {
+      const more = [...act.type].filter(x => x >= " " && x !== "\u007f").slice(0, Math.max(c.most - text.length, 0))
+      return more.length ? put([...text.slice(0, at), ...more, ...text.slice(at)], at + more.length) : none()
+    }
+    switch (act.edit) {
+      case "back": return at > 0 ? put([...text.slice(0, at - 1), ...text.slice(at)], at - 1) : none()
+      case "delete": return at < text.length ? put([...text.slice(0, at), ...text.slice(at + 1)], at) : none()
+      default: { const to = act.edit === "home" ? 0 : act.edit === "end" ? text.length : between(at + (act.edit === "left" ? -1 : 1), 0, text.length); return none({ ...held, caret: to >= text.length ? null : to }) }
+    }
+  }
+  const { lifted: _, grab: __, ...free } = held
+  /** Lets go of what was in the slot `lifted`, over `onto`. */
+  const drop = (onto: Box | undefined, h: Held): Pressed => {
+    const from = all.find(b => b.path === held.lifted)?.control
+    return onto?.control?.is === "slot" && from?.is === "slot" && onto.path !== held.lifted ? does(onto, () => (onto.control as Control & { is: "slot" }).drop(from.id), h) : none(h)
   }
   if ("go" in act) {
-    const all = buttons(laid), now = all.find(b => b.path === held.focus)
-    if (act.go === "enter" && now) return { held, pressed: now }
-    const next = act.go === "enter" ? all[0] : step(all, now, act.go)
-    return { held: next ? focused(held, next) : held, pressed: null }
+    if (act.go === "enter") {
+      if (!now || !c) return none(all[0] ? focused(held, all[0]) : held)
+      switch (c.is) {
+        case "button": return does(now, c.press, held, now)
+        case "switch": return does(now, () => c.set(!c.on))
+        case "choice": return does(now, () => c.set(c.of[(c.of.indexOf(c.value) + 1) % c.of.length]))
+        case "slot": return held.lifted != null ? drop(now, free) : c.holds ? none({ ...held, lifted: now.path }) : c.press ? does(now, c.press) : none()
+        default: return none()
+      }
+    }
+    const way = act.go === "left" ? -1 : act.go === "right" ? 1 : 0
+    if (now && way && c?.is === "slider") return does(now, () => c.set(stepped(c, c.value + way * (c.step || (c.to - c.from) / 20))))
+    if (now && way && c?.is === "choice") return does(now, () => c.set(c.of[(c.of.indexOf(c.value) + way + c.of.length) % c.of.length]))
+    const { caret: ___, hover: ____, ...moved } = held
+    const next = step(all, now, act.go)
+    return none(next ? { ...moved, ...focused(held, next) } : held)
   }
-  const b = under(laid, "point" in act ? act.point : act.click).find(b => b.tag === "button")
-  return { held: b ? { ...held, focus: b.path } : held, pressed: b && "click" in act ? b : null }
+  const at = "point" in act ? act.point : "click" in act ? act.click : act.let_go, x = at[0] / laid.scale
+  const there = under(laid, at), b = there.find(b => b.control), k = b?.control
+  const grabbed = held.grab == null ? undefined : all.find(b => b.path === held.grab)
+  if ("let_go" in act) {
+    if (held.lifted != null && grabbed) return drop(b, free)
+    if (grabbed?.control?.is === "slot" && grabbed.control.press && b === grabbed) return does(grabbed, grabbed.control.press, free)
+    return held.grab == null ? none() : none(free)
+  }
+  if ("point" in act) {
+    if (grabbed?.control?.is === "slider") { const s = grabbed.control, v = slid(grabbed, s, x); return v === s.value ? none() : does(grabbed, () => s.set(v)) }
+    const tip = there.find(b => b.tip !== null)?.path, { hover: ___, ...rest } = held
+    const next: Held = { ...rest, ...(tip === undefined ? {} : { hover: tip }), ...(b && held.focus !== b.path && now?.control?.is !== "input" ? { focus: b.path } : {}), ...(grabbed?.control?.is === "slot" && grabbed.control.holds && b !== grabbed ? { lifted: grabbed.path } : {}) }
+    return none(JSON.stringify(next) === JSON.stringify(held) ? held : next)
+  }
+  if (!b || !k) return none()
+  const { caret: ___, ...before } = held, h: Held = { ...before, focus: b.path }
+  switch (k.is) {
+    case "button": return does(b, k.press, h, b)
+    case "switch": return does(b, () => k.set(!k.on), h)
+    case "slider": return does(b, () => k.set(slid(b, k, x)), { ...h, grab: b.path })
+    case "choice": { const way = x < b.x + b.width / 3 ? -1 : 1; return does(b, () => k.set(k.of[(k.of.indexOf(k.value) + way + k.of.length) % k.of.length]), h) }
+    case "slot": return none({ ...h, grab: b.path })
+    case "input": return none({ ...h, caret: null })
+  }
 }
 
+/** Where each mark is. */
+export type Sights = ReadonlyMap<Box, Sight>
+const NO_SIGHTS: Sights = new Map()
+const is_seen = (s: Sight | undefined): boolean => !s || s.seen === "shows" || s.seen === "at the edge"
+
 /** What stands in a box, as one line. */
-function words(b: Box): string {
-  if (b.letters) return String.fromCodePoint(...b.letters.codes).replace(/\n/g, " ")
-  return b.children.map(words).filter(x => x !== "").join(" ")
+function words(b: Box, sights = NO_SIGHTS): string {
+  if (b.dead || !is_seen(sights.get(b))) return ""
+  if (b.letters) return String.fromCodePoint(...b.letters.codes).replace(/[\n\u00a0]/g, " ")
+  return b.children.map(c => words(c, sights)).filter(x => x !== "").join(" ")
 }
 
 /** All that can be read on the screens, one text after the other. */
-export const written = (laid: Laid): string => laid.screens.map(words).join(" ")
+export const written = (laid: Laid, sights = NO_SIGHTS): string => laid.screens.map(b => words(b, sights)).join(" ")
 
 /** What `find` finds each button by. */
-export const buttonNames = (laid: Laid): string[] => buttons(laid).map(b => words(b) || b.name).filter(n => n !== null)
+export const buttonNames = (laid: Laid): string[] => buttons(laid).map(b => b.control!.is === "button" ? words(b) || b.name : b.name ?? words(b)).filter(n => n !== null)
 
 /** The button that has this text or name. */
 export function find(laid: Laid, text: string): Box {
@@ -974,16 +1397,31 @@ function ink(b: Box): Area {
 }
 
 /** All that is on the screens, with places and sizes in pixels of a screen that is 1080 high. */
-export function inspect(laid: Laid): string {
+export function inspect(laid: Laid, sights = NO_SIGHTS): string {
   const out: string[] = [], n = (v: number): string => String(Math.round(v)), order = buttons(laid)
+  // How far the mark moves that it is in.
+  let by: readonly [number, number] = [0, 0]
   const write = (b: Box, deep: number): void => {
+    if (b.mark) {
+      const s = sights.get(b), over = typeof b.mark.over === "string" ? b.mark.over : `[${b.mark.over.map(v => Math.round(v * 100) / 100).join(", ")}]`
+      by = s ? [s.x / laid.scale, s.y / laid.scale] : [0, 0]
+      const place = is_seen(s) ? ` ${n(b.x + by[0])},${n(b.y + by[1])} ${n(b.width)}x${n(b.height)}` : ""
+      out.push(`${"  ".repeat(deep)}mark${b.name ? ` ${b.name}` : ""} over ${over}${place}${s ? `, ${s.seen}` : ""}${s?.seen === "at the edge" ? `, its arrow points ${n(s.turn * 180 / Math.PI)} degrees clockwise from up` : ""}`)
+      if (is_seen(s)) for (const c of b.children) write(c, deep + 1)
+      by = [0, 0]
+      return
+    }
     const notes: string[] = [], text = b.letters ? ink(b) : null
     if (b.letters) {
       const l = b.letters.look
       notes.push(`${n(l.size)} px${l.weight === "bold" ? " bold" : ""}${l.family === "sans" ? "" : ` ${l.family}`} ${l.color}${b.lines.length > 1 ? `, ${b.lines.length} lines` : ""}`)
     }
     if (b.tag === "bar") notes.push(`${n(b.value * 100)}%`)
-    if (b.tag === "button") {
+    if (b.control) {
+      const c = b.control
+      if (c.is === "slider") notes.push(`${c.value} of ${c.from} to ${c.to}`)
+      if (c.is === "switch") notes.push(c.on ? "on" : "off")
+      if (c.is === "slot") notes.push(`slot ${c.id}${b.path === laid.held.lifted ? ", its content is on its way" : c.holds ? "" : ", empty"}`)
       const k = order.indexOf(b)
       notes.push(k < 0 ? "no focus" : `focus ${k + 1}${b.path === laid.held.focus ? ", has it" : ""}`)
     }
@@ -994,7 +1432,7 @@ export function inspect(laid: Laid): string {
       else if (wide(a) - wide(seen) > 1 || high(a) - high(seen) > 1) notes.push(`cut off to ${n(seen[0])},${n(seen[1])} ${n(wide(seen))}x${n(high(seen))}`)
     }
     const name = b.name ? ` ${b.name}` : "", says = b.letters ? ` "${short(words(b))}"` : ""
-    out.push(b.parent ? `${"  ".repeat(deep)}${b.tag}${name}${says} ${n(b.x)},${n(b.y)} ${n(b.width)}x${n(b.height)}${notes.map(x => `, ${x}`).join("")}` : `screen${name} ${n(b.width)}x${n(b.height)}`)
+    out.push(b.parent ? `${"  ".repeat(deep)}${b.tag}${name}${says} ${n(b.x + by[0])},${n(b.y + by[1])} ${n(b.width)}x${n(b.height)}${notes.map(x => `, ${x}`).join("")}` : `screen${name} ${n(b.width)}x${n(b.height)}`)
     for (const c of b.children) write(c, deep + 1)
   }
   for (const root of laid.screens) write(root, 0)
@@ -1027,10 +1465,10 @@ function contrast(a: Light, b: Light): number {
 
 /** What is wrong with these screens on pictures of these sizes. */
 export function problems(views: readonly View[], means: Means, held: Held = UNTOUCHED, sizes = SIZES): Problem[] {
-  const found = new Map<string, Problem & { at: string[] }>()
+  const found = new Map<string, Problem & { at: string[] }>(), { moves: _, ...still } = means
   for (const [width, height] of sizes) {
     const size = `${width}x${height}`
-    wrongs(lay(views, width, height, means, held), (what, b, why, change) => {
+    wrongs(lay(views, width, height, still, held), (what, b, why, change) => {
       const key = `${what} ${b.path}`, old = found.get(key)
       if (!old) found.set(key, { what, element: told(b), why, change, at: [size] })
       else if (!old.at.includes(size)) old.at.push(size)
@@ -1040,18 +1478,20 @@ export function problems(views: readonly View[], means: Means, held: Held = UNTO
 }
 
 function wrongs(laid: Laid, add: (what: string, b: Box, why: string, change: string) => void): void {
-  const n = (v: number): string => String(Math.ceil(v)), painted: { readonly area: Area; readonly color: number | null }[] = []
+  const n = (v: number): string => String(Math.ceil(v))
+  let painted: { readonly area: Area; readonly color: number | null }[] = []
   const check_text = (b: Box, t: Letters, opacity: number): void => {
     const a = ink(b), l = t.look, looks = [...new Set(t.looks)]
     const smallest = looks.reduce((x, y) => y.size < x.size ? y : x, l)
     if (smallest.size < SMALLEST) add("small text", b, `its letters are ${smallest.size} px, and less than ${SMALLEST} px are hard to read`, `set its fontSize to ${SMALLEST} or more`)
     const missing = new Set(t.codes.filter((c, i) => c > SPACE && t.fonts[i]!.widths[c] === undefined))
-    if (missing.size) add("missing letters", b, `no font has ${[...missing].map(c => `"${String.fromCodePoint(c)}"`).join(", ")}`, "use other characters, or a picture")
+    if (missing.size) add("missing letters", b, `no font has ${[...missing].map(c => `"${String.fromCodePoint(c)}"`).join(", ")}`, [...missing].some(is_foreign) ? "run `uv run tools/fonts.py GAME` in the folder of the engine, which makes a font with the letters of texts/ja.ts, zh.ts, zh_tw.ts and ko.ts" : "use other characters, or a picture")
 
     const room = b.width - b.pad[1] - b.pad[3], tall = b.height - b.pad[0] - b.pad[2]
     if (wide(a) > room + 0.5) add("text cut off", b, `it is ${n(wide(a))} px wide, and has a place of ${n(room)} px`, `give it ${n(wide(a) - room)} px more, or a fontSize of ${Math.floor(l.size * room / wide(a))}`)
     else if (high(a) > tall + 1) add("text cut off", b, `its ${b.lines.length === 1 ? "line is" : `${b.lines.length} lines are`} ${n(high(a))} px high, and it has a place of ${n(tall)} px`, `make it ${n(high(a) - tall)} px higher, wider, or its fontSize smaller`)
     else for (let c = b, p = b.parent; p && !is_loose(c); c = p, p = p.parent) {
+      if (p.tag === "input") break
       if (p.tag !== "button" && p.tag !== "list" && p.style.backgroundColor === undefined && p.style.borderWidth === undefined) continue
       const w = window_of(p), sides = [w[0] - a[0], scrolls(p) ? 0 : w[1] - a[1], a[2] - w[2], scrolls(p) ? 0 : a[3] - w[3]], most = Math.max(...sides)
       if (most > 1) {
@@ -1103,7 +1543,14 @@ function wrongs(laid: Laid, add: (what: string, b: Box, why: string, change: str
     if (b.tag === "image") painted.push({ area: shown(b, area_of(b)), color: null })
     if (b.tag === "bar" && b.value > 0) painted.push({ area: shown(b, [b.x, b.y, b.x + b.width * b.value, b.y + b.height]), color: rgba(b.look.color, opacity) })
     if (b.letters && b.letters.codes.length) check_text(b, b.letters, opacity)
-    for (const c of b.children) go(c, opacity, told_out)
+    for (const c of b.children) {
+      if (!c.mark) { go(c, opacity, told_out); continue }
+      // A mark can be before anything, and is at the edge of the picture when it goes over that.
+      const before = painted
+      painted = []
+      go(c, opacity, true)
+      painted = before
+    }
   }
   for (const root of laid.screens) go(root, 1, false)
 
@@ -1111,7 +1558,7 @@ function wrongs(laid: Laid, add: (what: string, b: Box, why: string, change: str
   for (const b of reached) for (const way of ["up", "down", "left", "right"] as const) if (b) reached.add(step(reachable, b, way))
   const front = reachable[0] && root_of(reachable[0])
   for (const root of laid.screens) {
-    const all = boxes_of(root).filter(b => b.tag === "button")
+    const all = boxes_of(root).filter(b => b.control)
     all.forEach((b, i) => {
       if (!reached.has(b)) {
         const why = front && root !== front ? `the screen "${front.path}" is in front and has buttons too` : b.width < 1 || b.height < 1 ? `it is ${n(b.width)} by ${n(b.height)} px` : !reachable.includes(b) ? "it is out of sight" : "no arrow key leads to it"

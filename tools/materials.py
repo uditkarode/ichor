@@ -144,12 +144,19 @@ def plastic():
     save("plastic", normal=slopes(3e-6 * grain(rng, 1024, 12, 4), 0.15), rough=0.42 + 0.03 * grain(rng, 1024, 300, 20))
 
 
+def paint():
+    """What a roller leaves on a wall: low bumps some millimeters wide, on a wall that is not quite flat."""
+    rng = np.random.default_rng(7)
+    height = 2.2e-5 * grain(rng, 1024, 10, 4) + 6e-5 * grain(rng, 1024, 400, 80)
+    save("paint", normal=slopes(height, 0.8), rough=0.72 + 0.03 * grain(rng, 1024, 300, 30))
+
+
 def rubber():
     rng = np.random.default_rng(6)
     save("rubber", normal=slopes(6e-6 * grain(rng, 1024, 16, 3), 0.15), rough=0.80 + 0.05 * grain(rng, 1024, 300, 20))
 
 
-MADE = {f.__name__: f for f in (steel, brass, iron, paper, plastic, rubber)}
+MADE = {f.__name__: f for f in (steel, brass, iron, paper, plastic, paint, rubber)}
 
 
 def main():

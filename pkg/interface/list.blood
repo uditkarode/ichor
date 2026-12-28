@@ -44,6 +44,17 @@ pub struct Drawing {
 
 pub fn Drawing.none() -> Drawing { Drawing { width: 0, height: 0, shapes: [], tiles: [], marks: [] } }
 
+/// Puts another drawing behind this one in the same lists, for another picture of the same size. Returns which one of the tiles is
+/// the first of its own.
+pub fn Drawing.append(mut d: Drawing, other: Drawing) -> u64 {
+    let first = d.tiles.len()
+    let (shapes, marks) = (d.shapes.len().to_u32(), d.marks.len().to_u32())
+    for s in other.shapes { d.shapes.push(Shape { clip: if s.clip == 0 { 0 } else { s.clip + shapes }, ..s }) }
+    for t in other.tiles { d.tiles.push(Tile { first: t.first + marks, ..t }) }
+    for k in other.marks { d.marks.push(k + shapes) }
+    first
+}
+
 pub struct BadList { pub why: str }
 
 /// A PNG file as the picture of a screen, and all smaller ones that are half as large each time. Colors are multiplied by their
@@ -65,10 +76,11 @@ pub struct Interface {
 /// In the order of the numbers in script/runtime/metrics.ts.
 priv const FONTS: [str; 6] = ["sans", "sans_bold", "serif", "serif_bold", "mono", "mono_bold"]
 
-/// Reads the fonts from their folder. Pictures are numbered in their order here.
-pub fn Interface.new(fonts: str, pictures: [image.Image]) -> Interface needs { std.sys.Fs } fails { BadFont, std.sys.IoError } {
+/// Reads the fonts from their folder, and those in `more`, which are numbered after them. Pictures are numbered in their order here.
+pub fn Interface.new(fonts: str, pictures: [image.Image], more: [str] = []) -> Interface needs { std.sys.Fs } fails { BadFont, std.sys.IoError } {
     let all: Vec<Font> = []
     for name in FONTS { all.push(Font.new(std.sys.Fs.read(std.path.join(fonts, "$name.ttf"))?)?) }
+    for path in more { all.push(Font.new(std.sys.Fs.read(path)?)?) }
     Interface { fonts: move all, pictures: [picture_of(p) for p in pictures], letters: Map.new(), covers: [] }
 }
 
@@ -178,17 +190,33 @@ priv fn Tiles.end(mut t: Tiles, group: Shape, begin: u32, end: u32) {
     }
 }
 
+/// Directions of arrows that are told apart, and the font that their letters are kept with, which is none of `FONTS`.
+priv const TURNS: f32 = 256.0
+priv const ARROWS: u64 = 15
+
+/// Finds the arrow of this size and direction, or makes it.
+priv fn Interface.arrow(mut i: Interface, size: f32, turn: f32) -> Letter {
+    let step = std.f32.round((turn / std.f32.TAU - std.f32.floor(turn / std.f32.TAU)) * TURNS).to_u64() % TURNS.to_u64()
+    let key = (std.num.min((size * 64.0 + 0.5).to_u64(), 0xf_ffff) << 28) | (ARROWS << 24) | step
+    if i.letters.lookup(key) is .Some(l) { return l }
+    i.keep(key, arrow(size, step.to_f32() / TURNS * std.f32.TAU))
+}
+
+/// Keeps how a letter covers its pixels.
+priv fn Interface.keep(mut i: Interface, key: u64, c: Cover) -> Letter {
+    let l = Letter { left: c.left, top: c.top, width: c.width, height: c.height, at: i.covers.len().to_u32() }
+    i.covers.append_copy(c.pixels)
+    i.letters.insert(key, l)
+    l
+}
+
 /// Finds a letter whose corner is `quarters` of a pixel from the left of the picture, or makes it.
 priv fn Interface.letter(mut i: Interface, font: u32, size: f32, character: u32, quarter: u32) -> Letter fails { BadList } {
     if font.to_u64() >= i.fonts.len() { fail BadList { why: "there is no font $font" } }
     // Sizes go in steps of 1/64 pixel.
     let key = (std.num.min((size * 64.0 + 0.5).to_u64(), 0xf_ffff) << 28) | (font.to_u64() << 24) | (quarter.to_u64() << 21) | (character & 0x1f_ffff).to_u64()
     if i.letters.lookup(key) is .Some(l) { return l }
-    let c = i.fonts[font.to_u64()].cover(character, size, quarter.to_f32() * 0.25)
-    let l = Letter { left: c.left, top: c.top, width: c.width, height: c.height, at: i.covers.len().to_u32() }
-    i.covers.append_copy(c.pixels)
-    i.letters.insert(key, l)
-    l
+    i.keep(key, i.fonts[font.to_u64()].cover(character, size, quarter.to_f32() * 0.25))
 }
 
 /// Makes a drawing of a list. A list without numbers draws nothing.
@@ -227,11 +255,12 @@ pub fn Interface.read(mut i: Interface, list: [f64]) -> Drawing fails { BadList 
                     tiles.add(shapes, shapes.len().to_u32() - 1, groups.len() > 0)
                 }
             }
-            3 => {
+            // A tinted picture has the numbers of a picture, and a color.
+            3 | 9 => {
                 let data = r.whole(list)?
                 if data.to_u64() >= i.pictures.len() { fail BadList { why: "there is no picture $data" } }
                 let (x, y, w, h) = (r.near(list)?, r.near(list)?, r.near(list)?, r.near(list)?)
-                shapes.push(Shape { kind: .Picture, x0: x, y0: y, x1: x + w, y1: y + h, radius: r.near(list)?, edge: r.near(list)?, clip, color: 0, edge_color: 0, data, across: 0 })
+                shapes.push(Shape { kind: .Picture, x0: x, y0: y, x1: x + w, y1: y + h, radius: r.near(list)?, edge: r.near(list)?, clip, color: if kind == 9 { r.whole(list)? } else { 0 }, edge_color: 0, data, across: 0 })
                 tiles.add(shapes, n, groups.len() > 0)
             }
             4 => {
@@ -253,6 +282,17 @@ pub fn Interface.read(mut i: Interface, list: [f64]) -> Drawing fails { BadList 
                 let group = shapes[begin.to_u64()]
                 shapes.push(Shape { kind: .End, ..group })
                 tiles.end(group, begin, n)
+            }
+            7 => {
+                let (x, y, size, turn, color) = (r.near(list)?, r.near(list)?, r.near(list)?, r.near(list)?, r.whole(list)?)
+                if size <= 0.0 { fail BadList { why: "the list has an arrow of $size pixels" } }
+                let l = i.arrow(std.f32.min(size, 4000.0), turn)
+                if l.width > 0 {
+                    let left = std.f32.round(x) + l.left.to_f32()
+                    let top = std.f32.round(y) - l.top.to_f32()
+                    shapes.push(Shape { kind: .Letter, x0: left, y0: top, x1: left + l.width.to_f32(), y1: top + l.height.to_f32(), radius: 0.0, edge: 0.0, clip, color, edge_color: 0, data: l.at, across: l.width })
+                    tiles.add(shapes, n, groups.len() > 0)
+                }
             }
             _ => fail BadList { why: "the list has a record of kind $kind" }
         }

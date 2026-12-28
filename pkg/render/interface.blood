@@ -25,6 +25,8 @@ struct Screens {
     shown: ichor.gpu.Texture
     shapes: u64
     tiles: u64
+    /// The tiles for the frame and for each made-up picture before it that has its own: the first one, and how many.
+    parts: Vec<(u32, u32)>
 }
 
 /// The interface as it is until the next `Renderer.set_interface`.
@@ -47,6 +49,7 @@ priv fn new_screens(dev: ichor.gpu.Device) -> Screens needs { ichor.gpu.Gpu } fa
         shown: ichor.gpu.Texture {}
         shapes: 0
         tiles: 0
+        parts: []
     }
 }
 
@@ -74,9 +77,9 @@ priv fn words_of(d: ichor.interface.Drawing) -> Vec<u32> {
     out
 }
 
-/// Gets ready to show screens with these fonts and pictures, which lists number in this order.
-pub fn Renderer.open_interface(mut r: Renderer, fonts: str, pictures: [image.Image]) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.interface.BadFont, std.sys.IoError } {
-    let maker = ichor.interface.Interface.new(fonts, pictures)?
+/// Gets ready to show screens with these fonts and pictures, and with the fonts of a game in `more`, which lists number in this order.
+pub fn Renderer.open_interface(mut r: Renderer, fonts: str, pictures: [image.Image], more: [str] = []) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.interface.BadFont, std.sys.IoError } {
+    let maker = ichor.interface.Interface.new(fonts, pictures, more)?
     r.land(0)?
     for t in r.store.screens.pictures { ichor.gpu.Gpu.free_texture(r.dev, t) }
     r.store.screens.pictures = []
@@ -100,17 +103,19 @@ priv fn push_long(mut out: Vec<u32>, v: u64) {
 }
 
 /// Shows a list of numbers, which script/runtime/ui.ts explains, in front of all frames from the next one on. An empty list shows
-/// nothing.
-pub fn Renderer.set_interface(mut r: Renderer, list: [f64]) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.interface.BadList } {
+/// nothing. `between` has a list for each picture that is made up before the frame, in their order, or none when these show the same.
+pub fn Renderer.set_interface(mut r: Renderer, list: [f64], between: [Vec<f64>]) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError, ichor.interface.BadList } {
     let .Some(shown) = std.mem.take(mut r.interface) else { fail ichor.gpu.GpuError { what: "open_interface has to come before set_interface" } }
     defer r.interface = .Some(move shown)
     r.store.screens.tiles = 0
-    let drawing = shown.maker.read(list)?
+    let (drawing, parts) = shown.maker.read_all(list, between)?
     if shown.maker.covers.len() > MOST_LETTERS {
         r.land(0)?
         shown.maker.forget()
         shown.there = 0
-        drawing = shown.maker.read(list)?
+        let again = shown.maker.read_all(list, between)?
+        drawing = again.0
+        parts = again.1
     }
     if drawing.tiles.len() == 0 { return }
     if drawing.width != r.settings.width || drawing.height != r.settings.height {
@@ -136,11 +141,24 @@ pub fn Renderer.set_interface(mut r: Renderer, list: [f64]) needs { ichor.gpu.Gp
     shown.there = covers
     r.store.screens.shapes = drawing.shapes.len()
     r.store.screens.tiles = drawing.tiles.len()
+    r.store.screens.parts = parts
 }
 
-/// Goes through the tiles, `SCREEN_TILES` in a row, for one of the pictures.
-priv fn lay_over(picture: u64, tiles: u32) -> Task {
-    Task { name: "lay_interface", push: [picture.to_u32(), tiles, 0, 0], over: .Threads { width: std.num.min(tiles, SCREEN_TILES) * ichor.interface.TILE, height: (tiles + SCREEN_TILES - 1) / SCREEN_TILES * ichor.interface.TILE } }
+/// Reads the lists of a frame and of the pictures before it into one drawing. Returns that with the tiles of each.
+priv fn ichor.interface.Interface.read_all(mut i: ichor.interface.Interface, list: [f64], between: [Vec<f64>]) -> (ichor.interface.Drawing, Vec<(u32, u32)>) fails { ichor.interface.BadList } {
+    let all = i.read(list)?
+    let parts: Vec<(u32, u32)> = [(0, all.tiles.len().to_u32())]
+    for other in between {
+        let d = i.read(other)?
+        parts.push((all.append(d).to_u32(), d.tiles.len().to_u32()))
+    }
+    (all, parts)
+}
+
+/// Goes through some of the tiles, `SCREEN_TILES` in a row, for one of the pictures.
+priv fn lay_over(picture: u64, part_: (u32, u32)) -> Task {
+    let (first, tiles) = part_
+    Task { name: "lay_interface", push: [picture.to_u32(), tiles, first, 0], over: .Threads { width: std.num.min(tiles, SCREEN_TILES) * ichor.interface.TILE, height: (tiles + SCREEN_TILES - 1) / SCREEN_TILES * ichor.interface.TILE } }
 }
 
 /// Lays the interface over the picture of this frame and over the made-up ones before it.
@@ -161,8 +179,10 @@ fn Renderer.lay_interface(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } fail
     ichor.gpu.Gpu.write(r.store.screens.words, at + SCREEN_IMAGES * 8, shown.words)
 
     let now = r.frame % 2
-    let last: Vec<Task> = [lay_over(if keeps { SHOWN } else { now.to_u64() }, tiles.to_u32())]
-    for k in 0..r.made.to_u64() { last.push(lay_over(FIRST_BETWEEN + k, tiles.to_u32())) }
+    let parts = r.store.screens.parts
+    let last: Vec<Task> = [lay_over(if keeps { SHOWN } else { now.to_u64() }, parts[0])]
+    for k in 0..r.made.to_u64() { last.push(lay_over(FIRST_BETWEEN + k, if k + 1 < parts.len() { parts[k + 1] } else { parts[0] })) }
+    last.retain({ t => t.push[1] > 0 })
     let groups: Vec<Vec<Task>> = []
     if keeps { groups.push([Task { name: "copy_picture", push: [now, SHOWN.to_u32(), 0, 0], over: .Threads { width: r.settings.width, height: r.settings.height } }]) }
     groups.push(move last)

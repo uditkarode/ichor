@@ -6,6 +6,7 @@ import { Bot, Failed, moment, watched } from "./bot.js"
 import { Bots } from "./bots.js"
 import { sorted } from "./defs.js"
 import type { Data, Files, KindDef, ModelDef, PlaceDef } from "./defs.js"
+import { forEffects, makesEffects } from "./effects.js"
 import { unlit } from "./handover.js"
 import type { Base, Filling, MaterialMade, ModelMade } from "./handover.js"
 import { host } from "./host.js"
@@ -21,15 +22,21 @@ import { declared } from "./names.js"
 import { Refusal, unknown } from "./refusal.js"
 import { explainRust } from "./rust.js"
 import { takeSounds } from "./recordings.js"
+import { partsOf } from "./plan.js"
 import { places, told } from "./trace.js"
 import type { Told } from "./trace.js"
 import { resting } from "./people.js"
-import { freshPose, inWords, keyOf, SOFT, World } from "./world.js"
+import { freshPose, inWords, keyOf, NO_SCREENS, SOFT, World } from "./world.js"
 import type { Input, Arrival, PersonState, WorldState } from "./world.js"
-import { Screens } from "./screens.js"
+import { isExact, keptIn, mended, noSaves, useSaves } from "./saves.js"
+import type { Kept, Row } from "./saves.js"
+import { useSettings } from "./settings.js"
+import type { Settings } from "./settings.js"
+import { lettersWithoutFont, Screens } from "./screens.js"
 import type { Handling } from "./screens.js"
 import { scenes } from "../bases/all.js"
 import { knownPlaces, levelOf } from "./level.js"
+import { fonts } from "./metrics.js"
 import { explain, IMPORTS, SHAPES, UNUSED } from "./mistakes.js"
 import type { Laid } from "./level.js"
 import { plainKinds, readLibrary, takeUsed } from "./library.js"
@@ -44,6 +51,11 @@ let world: World | null = null
 let screens: Screens | null = null
 /** What the player brought to the place that is open. */
 let arrival: Arrival | null = null
+/** The saved game that the place begins with, and which filling is there, to tell whether a save fits it. */
+let coming: Kept | null = null
+let filled = ""
+/** Whoever plays: their settings and their saved games. A test has none. */
+interface Person { settings: Partial<Settings> | null; saves: Row[] }
 /** Whether the mouse was free in the last frame. */
 let free = false
 let loadProblems: Told[] = []
@@ -89,6 +101,13 @@ function hidden(made: Record<string, unknown>): Refusal[] {
 /** What the types can't tell about a game. */
 function wrong(files: Files): Refusal[] {
   const out: Refusal[] = []
+  const main = [...files.texts].filter(([, t]) => t.main).map(([n]) => n)
+  if (files.texts.size && main.length !== 1) out.push(new Refusal(main.length ? `the files ${main.map(n => `texts/${n}.ts`).join(" and ")} both begin with texts(...). One of them says which texts there are, and the others are a translation(...) of it` : "no file in texts/ begins with texts(...), which says which texts there are", { at: `texts/${main[1] ?? [...files.texts.keys()][0]!}.ts`, example: "export default translation({ ... })" }))
+  else for (const [name, t] of files.texts) {
+    const all = files.texts.get(main[0]!)!.all, missing = Object.keys(all).filter(k => !(k in t.all)), odd = Object.keys(t.all).filter(k => !(k in all))
+    if (missing.length) out.push(new Refusal(`the language ${name} lacks ${missing.join(", ")}`, { at: `texts/${name}.ts`, example: `${missing[0]!}: ${typeof all[missing[0]!] === "string" ? JSON.stringify(all[missing[0]!]) : "(...) => `...`"}` }))
+    if (odd.length) out.push(new Refusal(`${odd.join(", ")} in the language ${name} is not in texts/${main[0]!}.ts`, { at: `texts/${name}.ts`, valid: Object.keys(all) }))
+  }
   if (files.places.size && !files.places.has(files.game.first)) out.push(new Refusal(`game.ts begins with the place "${files.game.first}", which is not there`, { at: "game.ts", valid: [...files.places.keys()] }))
   for (const name of files.kinds.keys()) if (files.characters.has(name)) out.push(new Refusal(`two files have the name ${name}`, { at: `kinds/${name}` }))
   return out
@@ -139,8 +158,15 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** Takes over what comes along from a saved state: to the place that it goes on to, or to the same one after a change of the files. Without a state the player comes with nothing. */
   engine_bring(text: string) {
+    coming = null
     if (!text) { arrival = null; return undefined }
     const was = revived(JSON.parse(text) as WorldState)
+    if (was.next?.saved !== undefined) {
+      coming = keptIn(was.next.saved)
+      arrival = coming.state.arrival
+      // The place can stay as it was made when the save is about the same things.
+      return coming.filling === filled ? { stays: true } : undefined
+    }
     arrival = was.next && was.next.place !== was.place ? { shared: was.shared, items: was.things.filter(t => t.holder === "player"), at: was.next.at ?? null } : was.arrival
     return undefined
   },
@@ -181,22 +207,36 @@ const calls: Record<string, (text: string) => unknown> = {
     const made = (m: string): ModelMade => (m.startsWith("box of ") ? boxMade(files, m) : modelMade(files.models.get(m), m, library.models[m]!))
     const lit = [...models].filter(m => !m.endsWith(unlit("")))
     filling = { models: [...lit.map(made), ...lit.filter(m => all.has(unlit(m))).map(m => ({ ...made(m), name: unlit(m), off: m }))], things, people, player: figure ?? (view === "behind" ? library.figures[0] ?? null : null) }
+    filled = mark(`${name} ${JSON.stringify([things, people])}`)
+    if (scripts().some(f => makesEffects(host.file(`${f}.js`)))) {
+      const { models: more, ...others } = forEffects()
+      filling = { ...filling, ...others, models: [...filling.models, ...more] }
+    }
     laid!.count(things.map(t => t.name))
     laidOut.add(name)
     found.failed.push(...problems.map(told))
     return { filling, problems: problems.map(told) }
   },
 
+  /** The plan of the place that was filled last, for a person or an agent to look at: what to answer, and the parts of its picture. */
+  engine_plan(text: string) {
+    const { wide, high, areas } = JSON.parse(text) as { wide: number; high: number; areas: string[] }
+    const valid = laid!.areas, odd = areas.find(a => !valid.includes(a))
+    if (odd !== undefined) throw new Refusal(`${laid!.name} has no area ${odd}`, { valid })
+    const made = laid!.plan({ wide, high, ...(areas.length ? { areas } : {}) })
+    return { answer: { ok: !found.failed.length, ...(found.failed.length ? { failed: found.failed } : {}), plan: made.text.split("\n") }, parts: partsOf(made.shapes, fonts.sans.normal) }
+  },
+
   /** Begins the place anew. */
   engine_begin(text: string) {
-    const { seed, keep } = JSON.parse(text || "{}") as { seed?: number; keep?: WorldState }
-    world = begin(seed ?? 1, keep ?? null)
+    const { seed, keep, anew, person } = JSON.parse(text || "{}") as { seed?: number; keep?: WorldState; anew?: boolean; person?: Person }
+    world = begin(seed ?? 1, keep ?? null, anew || keep ? null : coming, person ?? null)
     screens = new Screens(game().files)
     world.show()
     screens.update(world)
     free = false
     host.mouse(false)
-    return { problems: takeProblems(world), turn: [world.s.player.heading, world.s.player.pitch], behind: game().files.game.player?.view === "behind", ...(remade.length ? { remade } : {}) }
+    return { problems: takeProblems(world), turn: [world.s.player.heading, world.s.player.pitch], behind: world.shoulder, ...(remade.length ? { remade } : {}) }
   },
 
   /** Shows the screens of a place that just began, in the size of the picture. */
@@ -209,23 +249,37 @@ const calls: Record<string, (text: string) => unknown> = {
   /** One frame of the live game. The engine gives the keys that went down as they are called on the keyboard. */
   engine_tick(text: string) {
     const w = running()
-    const i = JSON.parse(text) as Input & Handling & { size: [number, number]; pressed?: string; put?: string | V3 }
-    // What `ichor do click` and `ichor do put` did between two frames.
+    const i = JSON.parse(text) as Input & Handling & { size: [number, number]; pressed?: string; put?: string | V3; look?: string; change?: Record<string, string> }
+    // What `ichor do click`, `ichor do put`, `ichor do look` and `ichor do set` did between two frames.
     if (i.pressed !== undefined) { screens!.click(w, i.pressed); return undefined }
+    if (i.change !== undefined) {
+      for (const [path, text] of Object.entries(i.change)) {
+        let value: Data = text
+        // A text needs no quotes.
+        try { value = JSON.parse(text) as Data } catch { /* It is a text. */ }
+        w.change(path, value)
+      }
+      return shown(w, true)
+    }
+    if (i.look !== undefined) { w.playerFace.lookAt(i.look); return shown(w, true) }
     if (i.put !== undefined) {
       const x = typeof i.put === "string" && (w.thing(i.put) ?? w.person(i.put)) ? i.put : null
       const who = x === null ? undefined : w.person(x)
-      const at = x && w.map.before(x)
       if (who) putBefore(w, who)
-      else w.playerFace.put(at ? { at } : x ? { next_to: x } : { at: i.put })
+      else w.playerFace.put(i.put)
       if (x) w.playerFace.lookAt(x)
       return shown(w, true)
     }
     const own = game().files.game.keys ?? {}
     const pressed = i.keys
+    i.escape = pressed.includes("escape")
     i.keys = Object.keys(own).filter(name => pressed.includes(own[name]!))
     screens!.resize(...i.size)
-    if (free) screens!.handle(w, { ...i, keys: pressed.filter(k => !Object.values(own).includes(k)) })
+    if (free) {
+      // The keys belong to a text that someone types, and to the pause screen.
+      if (screens!.types() || w.s.screens.menu !== null) i.keys = []
+      screens!.handle(w, { ...i, keys: w.s.screens.menu === null ? pressed.filter(k => !Object.values(own).includes(k)) : pressed })
+    }
     const plays = !w.s.screens.paused && w.s.stage === "play"
     const again = moment(w, screens!, i)
     return shown(w, again || (plays && w.turned(i)))
@@ -242,7 +296,15 @@ const calls: Record<string, (text: string) => unknown> = {
   /** What there is to know about a word. */
   engine_help(text: string) {
     const { word, types, own, kernels } = JSON.parse(text) as { word: string; types: string; own: Asked["own"]; kernels: Record<string, string> }
-    return listOf(word, own) ?? kernelHelp(word, kernels) ?? topic(word, readLibrary(), scenes) ?? help(word, types)
+    const known = listOf(word, own) ?? kernelHelp(word, kernels) ?? topic(word, readLibrary(), scenes) ?? help(word, types)
+    if ((known as { ok: boolean }).ok) return known
+    // Many words that are asked about are things.
+    const { here } = find({ words: word, want: "model", size: null, own, list: "" }), first = here.list[0]
+    if (!first || !here.sure) return known
+    return {
+      ok: true, about: `"${word}" is no word of the rules, but there are models of it`, models: here.list.map(c => `${c.id}${c.size ? ` ${c.size.map(x => Number(x.toPrecision(2))).join("x")}` : ""}`),
+      in_a_place: `${first.id}: put("${first.id}", { ... })`, with_rules: `kinds/${first.id}.ts: export default kind({ model: "${first.id}", ... })`, more: `ichor find "${word}" looks at Poly Haven too`,
+    }
   },
 
   /** What fits a few words, for `ichor make`. */
@@ -300,6 +362,12 @@ const calls: Record<string, (text: string) => unknown> = {
 
   engine_save() { return saved(running().s) },
 
+  /** What the rules cost in each tick since the call with "begin", in milliseconds. */
+  engine_costs(text: string) {
+    const { costs } = running()
+    if (text === "begin") { costs.again(); return undefined }
+    return costs.most(8)
+  },
   /** The screens that show now as text, and what is wrong with them. */
   engine_screens() { return screens!.told(running()) },
 
@@ -326,9 +394,13 @@ const calls: Record<string, (text: string) => unknown> = {
     if (w.logs.length) found.log[name] = w.logs.slice(-20)
     for (const place of w.won) found.proven.add(place)
     for (const p of bot.ugly) if (!found.failed.some(f => f.why === p.why)) found.failed.push({ test: name, ...p })
+    for (const p of lettersWithoutFont(game().files)) if (!found.failed.some(f => f.why === p.why)) found.failed.push(p)
     for (const p of w.costs.slow()) if (!found.failed.some(f => f.at === p.at && f.help)) found.failed.push({ test: name, ...p })
-    if (error === null) found.passed.push(name)
-    else found.failed.push({ test: name, step: bot.step, second: tenth(w.s.time), ...told(error), happened: w.story.told(HAPPENED) })
+    if (error === null) { found.passed.push(name); return undefined }
+    // A thing that found no place is told about already.
+    const lost = Object.keys(game().files.places.get(w.s.place)!.things).filter(n => !w.thing(n) && !w.person(n)), why = told(error).why
+    if (lost.some(n => why.includes(`"${n}"`))) return undefined
+    found.failed.push({ test: name, step: bot.step, second: tenth(w.s.time), ...told(error), happened: w.story.told(HAPPENED) })
     return undefined
   },
 
@@ -345,10 +417,11 @@ const calls: Record<string, (text: string) => unknown> = {
   /** All that the bots found, with a note beside it. */
   engine_bots_answer(text: string) { return bots!.answer(JSON.parse(text) as string) },
 
-  /** Mistakes of the compiler and of `engine_load`, for `engine_answer`. Returns something when there are any. */
+  /** Mistakes of the compiler and of `engine_load`, for `engine_answer`. Returns something when the tests can't be played with them. */
   engine_found(text: string) {
-    found.failed.push(...loadProblems, ...explain(text, game(), () => true))
-    return found.failed.length ? found.failed.length : undefined
+    const all = explain(text, game(), () => true), stops = loadProblems.length + explain(text, game(), n => !UNUSED.includes(n)).length
+    found.failed.push(...loadProblems, ...all)
+    return stops || undefined
   },
   /** The same for a game that is to run, which names that nothing uses are no hindrance for. */
   engine_runs(text: string) {
@@ -373,6 +446,7 @@ const calls: Record<string, (text: string) => unknown> = {
     const { files } = game()
     const f = (globalThis as unknown as { code_to_run: (e: object) => unknown }).code_to_run
     // At a mark, the place that runs is the one that someone played up to there.
+    if (!marked) noSaves()
     const w = marked ? running() : (world = begin(seed ?? 1, null))
     if (!marked) screens = new Screens(files)
     const bot = new Bot(w, files, { place: w.s.place, play() {} }, screens!)
@@ -410,7 +484,7 @@ const asked = ({ questions: q }: Laid): object => ({
 })
 
 function botsHere(seconds: number): Bots {
-  const all = new Bots(game().files, laid!.name, seed => (world = begin(seed, null)), seconds)
+  const all = new Bots(game().files, laid!.name, seed => { noSaves(); return (world = begin(seed, null)) }, seconds)
   all.prepare()
   return all
 }
@@ -436,6 +510,7 @@ function now(since: number): object {
 function playTest(name: string, seed: number): { error: unknown; bot: Bot; w: World } {
   const { files } = game()
   const def = files.tests.get(name)!
+  noSaves()
   const w = (world = begin(seed, null))
   const bot = new Bot(w, files, def, new Screens(files))
   try {
@@ -453,6 +528,8 @@ const takeProblems = (w: World): (Told & { rule: string; count: number })[] => {
   return out
 }
 
+/** The files of the game that the scripts were read from. */
+const scripts = (): string[] => Object.keys((globalThis as unknown as { files_of_game: Record<string, unknown> }).files_of_game)
 const isModel = (name: string): boolean => game().files.models.has(name) || name in game().library.models
 /** The models that a file names. A name that is put together from parts can be that of any model of the game. */
 function modelsIn(text: string): string[] {
@@ -477,32 +554,72 @@ function boxMade(files: Files, name: string): ModelMade {
 }
 /** The materials that files in assets/ describe. */
 const materialsMade = (files: Files): MaterialMade[] => [...files.materials].map(([name, m]) => ({
-  name, of: m.of ?? null, pictures: m.pictures ?? null, wide: m.wide ?? null, color: m.color ?? null, rough: m.rough ?? null, metal: m.metal ?? null, glow: m.glow ?? null, like: m.like ?? null,
+  name, of: m.of ?? null, pictures: m.pictures ?? null, wide: m.wide ?? null, color: m.color ?? null, rough: m.rough ?? null, metal: m.metal ?? null, glow: m.glow ?? null, beam: m.beam ?? null, like: m.like ?? null,
 }))
 /** A model as the engine makes it. One without a definition is a file of the library, with the size `size`. */
 const modelMade = (def: ModelDef | undefined, name: string, size: [number, number, number]): ModelMade => ({ name, size: def?.size ?? size, file: def?.file ?? null, turn: def?.turn ?? 0, parts: def?.parts ?? null })
 
-/** The world of a place at its first moment. `keep` is a state that goes on, as after a change of the files. */
-function begin(seed: number, keep: WorldState | null): World {
+/**
+ * The world of a place at its first moment. `keep` is a state that goes on, as after a change of the files, and `kept` a saved
+ * game. Without a person, settings are the usual ones and saves stay in memory.
+ */
+function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, person: Person | null = null): World {
   const { files } = game()
-  const s = fresh(seed)
-  if (keep) carryOver(revived(keep), s)
-  remade = keep ? [...renewed("world.state", s.shared), ...[...s.things, ...s.people].flatMap(x => renewed(x.name, x.state))] : []
+  useSettings(files, person?.settings ?? null, person !== null)
+  useSaves(person?.saves ?? null)
+  const s = fresh(seed), from = kept?.state ?? (keep && revived(keep))
+  if (from) carryOver(from, s, kept)
+  remade = from ? [...renewed("world.state", s.shared), ...[...s.things, ...s.people].flatMap(x => renewed(x.name, x.state))] : []
   const w = new World(files, laid!.map, s, () => fresh(seed))
   useWorld(w)
-  if (!keep) w.begin()
+  laid!.follow(name => w.person(name)?.at ?? null)
+  w.keeps = () => ({
+    filling: filled, motion: person && !w.wants.still ? "" : host.motion(), heard: w.heard,
+    moved: w.s.things.filter((t, i) => { const p = filling!.things[i]!; return t.home.at.some((x, k) => x !== p.at[k]) || t.home.turn.some((x, k) => x !== p.turn[k]) }).map(t => t.name),
+    speeds: Object.fromEntries(host.speeds().map(({ thing, ...how }) => [w.s.things[thing]!.name, how])),
+  })
+  if (!person) w.bringBack = text => {
+    const k = keptIn(text)
+    arrival = k.state.arrival
+    const now = fresh(seed)
+    carryOver(k.state, now, k)
+    w.goOnAs(now)
+    goOn(w, k)
+    w.show()
+  }
+  if (from) goOn(w, kept)
   else {
-    w.resettle()
-    s.things.forEach((t, i) => {
-      if (t.holder) host.hold(i, t.holder === "player" ? 1 : 2 + s.people.findIndex(p => p.name === t.holder))
-      for (const [model, copies] of Object.entries(t.copies)) {
-        host.copies(i, model, copies.bytes)
-        const [last, before] = t.showed[model]!
-        if (last === s.tick && before === last - 1) w.flowing.push({ thing: t, model })
-      }
-    })
+    holdAll(w)
+    w.begin()
   }
   return w
+}
+const holdAll = (w: World): void => { for (const [i, p] of [w.s.player, ...w.s.people].entries()) for (const name of p.items) host.hold(w.numberOf(name), i + 1) }
+/** Tells the engine about a world that did not just begin. */
+function goOn(w: World, kept: Kept | null): void {
+  const { s } = w
+  holdAll(w)
+  w.resettle()
+  w.tellEffects(true)
+  s.things.forEach((t, i) => {
+    for (const [model, copies] of Object.entries(t.copies)) {
+      host.copies(i, model, copies.bytes)
+      const [last, before] = t.showed[model]!
+      if (last === s.tick && before === last - 1) w.flowing.push({ thing: t, model })
+    }
+  })
+  if (s.look) host.look(s.look)
+  host.music(s.music?.name ?? null, s.music?.loud ?? 1, SOFT)
+  if (!kept) return
+  w.heard = kept.heard as World["heard"]
+  host.standAs(s.player.at, s.player.velocity, s.player.grounded)
+  if (!isExact(kept, filled) || !host.bringMotion(kept.motion)) for (const [name, { speed, spin }] of Object.entries(kept.speeds)) { const t = w.thing(name); if (t && !t.holder && !t.gone) host.moveAs(w.number(t), speed, spin) }
+}
+/** A short text that is another one for another content. */
+function mark(text: string): string {
+  let a = 0x811c9dc5, b = 0x9e3779b9
+  for (let i = 0; i < text.length; i++) { const c = text.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b ^ c, 0x85ebca6b) ^ (b >>> 13) }
+  return (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0")
 }
 /** The place that is open as it is at its beginning, with its things where they were put. */
 function fresh(seed: number): WorldState {
@@ -520,14 +637,14 @@ function fresh(seed: number): WorldState {
     place: laid!.name, time: 0, tick: 0, dt: 1 / 60, dice: seed | 0, stage: "play", ending: "", shared: { ...copy(files.game.state), ...copy(arrival?.shared) },
     things: f.things.map(t => ({
       name: t.name, kind: t.kind, state: { ...copy(files.kinds.get(t.kind)!.state), ...copy(brought.get(t.name)?.state ?? def.things[t.name]!.where["state"]) }, home: { at: [...t.at], turn: [...t.turn] },
-      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: brought.has(t.name) ? "player" : null, model: t.model, lit: true, copies: {}, showed: {},
+      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: brought.has(t.name) ? "player" : null, model: t.model, lit: true, effect: null, copies: {}, showed: {},
     })),
     people: f.people.map(p => {
       const where = def.things[p.name]!.where
       return person(p.name, p.kind, p.at, p.heading, { ...copy(files.characters.get(p.kind)!.state), ...copy(where["state"]) }, (where["patrol"] as string[] | undefined) ?? [], (where["wait"] as number | undefined) ?? 2)
     }),
     player: { ...person("player", "player", start.at, start.heading, {}, [], 0), items: [...brought.keys()], pitch: 0, velocity: [0, 0, 0], grounded: true, runs: false, height: 1.64, lit: 1, target: null, hint: null },
-    timers: [], touching: [], inside: {}, screens: { focus: null, scroll: {}, paused: false }, loops: [], music: def.music ? { name: def.music, loud: 1 } : null, next: null, arrival,
+    timers: [], effects: [], effects_made: 0, touching: [], inside: {}, screens: NO_SCREENS, look: null, loops: [], music: def.music ? { name: def.music, loud: 1 } : null, next: null, arrival,
   }
   host.reset()
   f.things.forEach((t, i) => {
@@ -542,35 +659,47 @@ function fresh(seed: number): WorldState {
   return s
 }
 
-/** Lets what was going on in `from` go on in `to`, as far as the same things are in both. */
-function carryOver(from: WorldState, to: WorldState): void {
+/** Lets what was going on in `from` go on in `to`, as far as the same things are in both. `kept` is the saved game that `from` is of. */
+function carryOver(from: WorldState, to: WorldState, kept: Kept | null = null): void {
   if (from.place !== to.place) return
+  const { files } = game()
   const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
   const keepState = (was: Record<string, Data>, now: Record<string, Data>): void => { for (const k of Object.keys(now)) if (k in was && fits(was[k], now[k]) && (typeof was[k] === typeof now[k] || now[k] === null || was[k] === null)) now[k] = was[k]! }
-  Object.assign(to, { time: from.time, tick: from.tick, dt: from.dt, dice: from.dice, stage: from.stage, ending: from.ending, timers: from.timers, touching: from.touching, inside: from.inside, screens: from.screens })
+  Object.assign(to, { time: from.time, tick: from.tick, dt: from.dt, dice: from.dice, stage: from.stage, ending: from.ending, touching: from.touching, inside: from.inside, screens: { ...NO_SCREENS, ...from.screens }, look: from.look ?? null })
+  if (kept && from.next && from.next.saved === undefined && files.places.has(from.next.place)) to.next = from.next
   keepState(from.shared, to.shared)
-  to.loops = from.loops.filter(l => game().files.sounds.has(l.name) && (l.who === null || [...to.things, ...to.people].some(x => x.name === l.who)))
-  if (!from.music || game().files.recordings.has(from.music.name)) {
-    to.music = from.music
-    host.music(to.music?.name ?? null, to.music?.loud ?? 1, SOFT)
-  }
+  to.effects = (from.effects ?? []).filter(e => e.thing === null || to.things.some(t => t.name === e.thing))
+  to.effects_made = from.effects_made ?? 0
+  to.loops = (from.loops ?? []).filter(l => files.sounds.has(l.name) && (l.who === null || [...to.things, ...to.people].some(x => x.name === l.who)))
+  if (from.music === null || (from.music && files.recordings.has(from.music.name))) to.music = from.music
   to.player = { ...to.player, ...from.player, items: from.player.items.filter(i => to.things.some(t => t.name === i)) }
   host.stand(to.player.at)
   to.things.forEach((t, i) => {
     const was = from.things.find(x => x.name === t.name && x.kind === t.kind)
     if (!was) return
     keepState(was.state, t.state)
-    Object.assign(t, { holder: was.holder, gone: was.gone, copies: was.copies, showed: was.showed })
-    if (same(was.home, t.home) || same(was.pose.now, t.pose.now)) t.pose = was.pose
+    Object.assign(t, { holder: was.holder, gone: was.gone, copies: was.copies, showed: was.showed, effect: was.effect ?? null })
+    if (kept || same(was.home, t.home) || same(was.pose.now, t.pose.now)) t.pose = was.pose
+    if (kept && isExact(kept, filled)) Object.assign(t, { home: was.home, at: was.at, turn: was.turn, shown: was.shown, model: was.model, lit: was.lit })
+    else if (kept?.moved.includes(t.name)) {
+      Object.assign(t, { home: was.home, at: was.home.at, turn: was.home.turn })
+      host.put(i, t.at, t.turn)
+    }
+    if (t.holder && t.holder !== "player" && !to.people.some(p => p.name === t.holder)) t.holder = null
     if (t.holder || t.gone) host.body(i, 0)
   })
   to.people.forEach((p, i) => {
     const was = from.people.find(x => x.name === p.name && x.kind === p.kind)
     if (!was) return
     const { route } = p
-    to.people[i] = { ...was, state: p.state, route }
+    to.people[i] = { ...p, ...was, state: p.state, route, items: was.items.filter(n => to.things.some(t => t.name === n && t.holder === p.name)) }
     keepState(was.state, p.state)
   })
+  // What is not there in these files any more is nobody's aim, and no event waits for it.
+  const there = new Set(["player", ...to.things.map(t => t.name), ...to.people.map(p => p.name)])
+  for (const p of [to.player, ...to.people]) mended(p, there, to.time)
+  const events = new Map([...to.things, ...to.people].map(x => [x.name, Object.keys((files.kinds.get(x.kind) ?? files.characters.get(x.kind))?.events ?? {})]))
+  to.timers = from.timers.filter(t => events.get(t.who)?.includes(t.event))
 }
 
 /** What code gave back, as data that can be printed: things by their names. */

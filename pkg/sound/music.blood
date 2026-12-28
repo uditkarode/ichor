@@ -27,7 +27,7 @@ pub struct Music { priv pieces: Vec<Piece> = [] }
 /// Two pieces that have nothing in common are together as loud as one while they change.
 priv fn Piece.gain(p: Piece) -> f32 { p.loud * std.f32.sin(p.share * std.f32.HALF_PI) }
 
-priv fn toward(from_: f32, goal: f32, most: f32) -> f32 { from_ + std.f32.clamp(goal - from_, -most, most) }
+fn toward(from_: f32, goal: f32, most: f32) -> f32 { from_ + std.f32.clamp(goal - from_, -most, most) }
 
 /// Moves a piece on by `n` samples.
 priv fn Piece.advance(mut p: Piece, frames: u64, n: u64) {
@@ -70,16 +70,16 @@ fn Mixer.keep_music(mut m: Mixer, move music: Music) {
     m.music.pieces = move kept
 }
 
-/// Adds the next `n` samples of the music to both ears.
-fn Mixer.play_music(mut m: Mixer, n: u64) {
+/// Adds the next `n` samples of the music to both ears. Its loudness in the settings goes from `was` to `now` meanwhile.
+fn Mixer.play_music(mut m: Mixer, n: u64, was: f32, now: f32) {
     for p in mut m.music.pieces {
         let r = m.recordings[p.recording]
         let frames = r.frames()
         let even_ = from_db(MUSIC_DB - r.mean_db)
         let at = p.at
-        let g = p.gain() * even_
+        let g = p.gain() * even_ * was
         p.advance(frames, n)
-        let step = (p.gain() * even_ - g) / n.to_f32()
+        let step = (p.gain() * even_ * now - g) / n.to_f32()
         let sum: f32 = 0.0
         for i in 0..n {
             g += step

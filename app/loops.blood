@@ -5,10 +5,10 @@ namespace ichor
 const MOST_LOOPS: u64 = 24
 
 /// One of them, with the seconds since it began and its voice in the mixer, while it has one.
-struct Lasting { asked: ichor.game.Loop, since: f32 = 0.0, voice: Option<u64> = .None }
+struct Lasting { asked: ichor.game.Sounding, since: f32 = 0.0, voice: Option<u64> = .None }
 
 /// Lets these sounds go on from now on, and no others.
-fn Hearing.keep_on(mut h: Hearing, all: [ichor.game.Loop]) {
+fn Hearing.keep_on(mut h: Hearing, all: [ichor.game.Sounding]) {
     for l in mut h.loops {
         let found = false
         for x in all {
@@ -40,6 +40,6 @@ fn Hearing.run_loops(mut h: Hearing, ear: math.Vec3, seconds: f32) {
                 h.mixer.set_loud(id, loud)
             }
         }
-        if h.loops[i].voice is .None && before < MOST_LOOPS { h.loops[i].voice = h.mixer.go_on(h.loops[i].asked.name, at, loud, h.loops[i].since) }
+        if h.loops[i].voice is .None && before < MOST_LOOPS { h.loops[i].voice = h.mixer.go_on(h.loops[i].asked.name, at, loud, h.loops[i].since, h.loops[i].asked.speech) }
     }
 }

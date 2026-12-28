@@ -1,0 +1,25 @@
+/// The camera behind the player: where it is, and how near a wall lets it get.
+namespace ichor.game
+
+/// Meters from the player's head to the camera: back, to the right, and up.
+@derive(Copy) pub struct Shoulder { pub back: f32 = 2.2, pub right: f32 = 0.75, pub up: f32 = 0.15 }
+
+/// The room that the camera needs around it.
+const LENS_ROOM: f32 = 0.14
+
+/// The point beside the head that the camera looks past, and how many meters behind that it can be.
+pub fn Shoulder.room(s: Shoulder, m: ichor.motion.Motion, head: math.Vec3, forward: math.Vec3) -> (math.Vec3, f32) {
+    let right = math.Vec3.new(-forward.z, 0.0, forward.x).normalize_or_zero()
+    let beside = head.add(right.scale(s.right)).add(math.Vec3.new(0.0, s.up, 0.0))
+    // A little less than there is room for, so that the way back does not begin in a wall.
+    let from_ = head.lerp(beside, std.f32.max(m.clear(head, beside, LENS_ROOM) - 0.05, 0.0))
+    (from_, m.clear(from_, from_.sub(forward.scale(s.back)), LENS_ROOM) * s.back)
+}
+
+/// What `engine_begin` told about the camera, or none when it is in the player's eyes.
+pub fn Shoulder.told(answer: str) -> Option<Shoulder> {
+    let .Some(v) = (try std.json.Value.parse(answer)).ok() else { return .None }
+    let .Some(list) = v.get_view("behind") else { return .None }
+    let n: Vec<f32> = [if list.at_view(i) is .Some(x) { (x.as_f64() ?? 0.0).to_f32() } else { 0.0 } for i in 0..3u64 if list.len() == 3]
+    if n.len() == 3 { .Some(Shoulder { back: n[0], right: n[1], up: n[2] }) } else { .None }
+}

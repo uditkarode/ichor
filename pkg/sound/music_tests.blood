@@ -46,7 +46,7 @@ test "music changes softly, goes on when the same is asked for, and ends" {
 test "a sound goes on over its end without a gap until it is ended" {
     provide { Decoder } {
         let m = with_music()?
-        let .Some(id) = m.go_on("low", AHEAD, 0.1, 0.0) else { assert false }
+        let .Some(id) = m.go_on("low", AHEAD, 0.1, 0.0, false) else { assert false }
         for _ in 0..2 { let _ = next(mut m) }
         let level = next(mut m).0
         for _ in 0..12 { assert (next(mut m).0 - level).abs() < 0.5 }
@@ -57,8 +57,27 @@ test "a sound goes on over its end without a gap until it is ended" {
         for _ in 0..12 { let _ = next(mut m) }
         assert !m.has(id)
         // One of the engine's begins again too.
-        let .Some(clock) = m.go_on("tick", AHEAD, 1.0, 0.0) else { assert false }
+        let .Some(clock) = m.go_on("tick", AHEAD, 1.0, 0.0, false) else { assert false }
         for _ in 0..30 { let _ = next(mut m) }
         assert m.has(clock)
+    }
+}
+
+test "music, speech and effects have a loudness each" {
+    provide { Decoder } {
+        let m = with_music()?
+        m.tune("low", 1.0, 0.0)
+        let .Some(id) = m.go_on("high", AHEAD, 1.0, 0.0, false) else { assert false }
+        for _ in 0..3 { let _ = next(mut m) }
+        let (low, high) = next(mut m)
+        m.groups = Groups { music: 0.1, speech: 0.5 }
+        let _ = next(mut m)
+        let quiet = next(mut m)
+        assert (quiet.0 - low + 20.0).abs() < 1.0 && (quiet.1 - high).abs() < 1.0
+        m.is_speech(id)
+        m.groups = Groups { speech: 0.1, effects: 0.0 }
+        let _ = next(mut m)
+        let spoken = next(mut m)
+        assert (spoken.0 - low).abs() < 1.0 && (spoken.1 - high + 20.0).abs() < 1.0
     }
 }
