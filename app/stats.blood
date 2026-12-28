@@ -1,0 +1,156 @@
+/// Where the time and the memory of the graphics card go, as a file that can come from any computer that runs a game.
+namespace ichor
+
+/// A step of a frame: its milliseconds when it runs by itself, and its rays, when those were counted.
+struct StepCost { name: str, ms: f64, kinds: Vec<u32> }
+
+/// Frames whose steps are timed, and frames whose rays are counted.
+priv const TIMED: u64 = 10
+priv const COUNTED: u64 = 4
+
+fn StepCost.rays(c: StepCost) -> u64 { if c.kinds.len() == 0 { 0 } else { ichor.render.RayCount { step: "", kinds: c.kinds.clone() }.rays() } }
+
+priv fn add_step(mut all: Vec<StepCost>, name: str, ms: f64, kinds: [u32]) {
+    for k in 0..all.len() { if all[k].name == name {
+        all[k].ms += ms
+        if all[k].kinds.len() == 0 { all[k].kinds = [x for x in kinds] } else { for i in 0..kinds.len() { all[k].kinds[i] += kinds[i] } }
+        return
+    } }
+    all.push(StepCost { name: name.clone(), ms, kinds: [x for x in kinds] })
+}
+
+/// All steps of a frame, those that take most first. The world stands still meanwhile.
+fn Session.steps_cost(mut s: Session, rays: bool) -> Vec<StepCost> needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed } {
+    let all: Vec<StepCost> = []
+    s.r.apart = true
+    defer s.r.apart = false
+    for _ in 0..TIMED {
+        s.advance(0.0)?
+        let t = ichor.gpu.Gpu.timers_ms(s.r.dev, s.r.steps.len())
+        for i in 0..t.len() { add_step(mut all, s.r.steps[i], t[i] / TIMED.to_f64(), []) }
+    }
+    if rays {
+        s.r.count_rays(true)?
+        for _ in 0..COUNTED {
+            s.advance(0.0)?
+            for c in s.r.rays_sent() { add_step(mut all, c.step, 0.0, c.kinds) }
+        }
+        s.r.count_rays(false)?
+        for a in mut all { for k in mut a.kinds { k = k / COUNTED.to_u32() } }
+    }
+    all.sort_by { a, b => if a.ms > b.ms { Ordering.Less } else if a.ms < b.ms { Ordering.Greater } else { Ordering.Equal } }
+    all
+}
+
+/// How many of the things that slow rays down the most are told.
+priv const THINGS_TOLD: u64 = 12
+
+/// What rays around the camera take, and the things without which they are quicker, the worst one first.
+priv fn Session.put_things(mut s: Session, mut j: std.json.Writer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let all = s.r.probe_things()?
+    let with_all = all[0].1
+    let rest: Vec<(str, f64)> = [(all[i].0.clone(), all[i].1) for i in 1..all.len()]
+    rest.sort_by { a, b => if a.1 < b.1 { Ordering.Less } else if a.1 > b.1 { Ordering.Greater } else { Ordering.Equal } }
+    j.field_f64("test_rays_ms", round_to(with_all, 1000.0))
+    let slow = s.r.slowest_ray()?
+    let place: fn(math.Vec3) -> str = { v => "${round_to(v.x.to_f64(), 1000.0)} ${round_to(v.y.to_f64(), 1000.0)} ${round_to(v.z.to_f64(), 1000.0)}" }
+    j.key("slowest_ray")
+    j.begin_object()
+    j.field_str("from", place(slow.from_))
+    j.field_str("way", place(slow.way))
+    j.field_f64("meters", round_to(slow.far_.to_f64(), 1000.0))
+    j.field_f64("ms", round_to(slow.ms, 10000.0))
+    j.field_f64("group_ms", round_to(slow.most, 10000.0))
+    j.field_f64("usual_group_ms", round_to(slow.usual, 10000.0))
+    j.end_object()
+    j.key("without")
+    j.begin_array()
+    for x in rest[0..std.num.min(rest.len(), THINGS_TOLD)] {
+        j.begin_object()
+        j.field_str("thing", x.0)
+        j.field_f64("test_rays_ms", round_to(x.1, 1000.0))
+        j.end_object()
+    }
+    j.end_array()
+}
+
+/// Everything about a frame here: the card, its memory, the sizes, the world and each step.
+fn Session.put_stats(mut s: Session, rays: bool, things: bool, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed } {
+    let card = ichor.gpu.Gpu.info(s.r.dev)
+    let memory = ichor.gpu.Gpu.memory(s.r.dev)
+    let all = s.steps_cost(rays)?
+    let megabytes: fn(u64) -> u64 = { x => x / 1048576 }
+    j.field_str("card", card.name)
+    j.field_str("uses", std.text.join(card.uses, " "))
+    j.field_bool("shares_memory", card.shares_memory)
+    j.field_u64("memory_mb", megabytes(memory.used))
+    j.field_u64("memory_most_mb", megabytes(memory.most))
+    j.field_str("picture", "${s.r.settings.width}x${s.r.settings.height}")
+    j.field_str("traced", "${s.r.input_width}x${s.r.input_height}")
+    if s.plays.len() > 0 { j.field_str("place", s.plays[0].place) }
+    let c = s.r.camera
+    j.field_str("camera", "${round_to(c.eye.x.to_f64(), 100.0)} ${round_to(c.eye.y.to_f64(), 100.0)} ${round_to(c.eye.z.to_f64(), 100.0)}, yaw ${round_to((s.yaw * RADIANS).to_f64(), 1.0)}, pitch ${round_to((s.pitch * RADIANS).to_f64(), 1.0)}")
+    j.field_u64("triangles", s.r.world.triangles)
+    j.field_u64("instances", s.r.world.instance_count.to_u64())
+    j.field_u64("copies", s.r.world.copy_count())
+    j.field_u64("lamps", s.r.world.lamp_count.to_u64())
+    j.field_f64("frame_ms", round_to(s.gpu_ms, 100.0))
+    let sum: f64 = 0.0
+    for a in all { sum += a.ms }
+    j.field_f64("steps_ms", round_to(sum, 100.0))
+    j.key("steps")
+    j.begin_array()
+    for a in all {
+        if a.ms <= 0.0 { continue }
+        j.begin_object()
+        j.field_str("step", a.name)
+        j.field_f64("ms", round_to(a.ms, 1000.0))
+        let n = a.rays()
+        if n > 0 {
+            j.field_u64("rays", n)
+            j.field_f64("ns_per_ray", round_to(a.ms * 1000000.0 / n.to_f64(), 10.0))
+            for k in 0..a.kinds.len() { if a.kinds[k] > 0 { j.field_u64(ichor.render.RAY_KINDS[k], a.kinds[k].to_u64()) } }
+        }
+        j.end_object()
+    }
+    j.end_array()
+    if things { s.put_things(mut j)? }
+}
+
+/// The key that writes such a file for someone at the window.
+const STATS_KEY: str = "f3"
+
+/// Writes the file for someone at the window and tells them where it is. A packed game has no terminal, so it tells in a window.
+fn Session.keep_stats(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.start.Start, std.sys.Fs, std.sys.Stdio } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+    let folder = if s.plays.len() == 0 { std.path.join(s.folder, "out/stats") } else if s.plays[0].folders.packed { std.path.join(s.plays[0].folders.user, "stats") } else { s.plays[0].folders.out("stats") }
+    let told: str = try {
+        std.sys.Fs.make_dir_all(folder)?
+        let n: u64 = 1
+        while std.sys.Fs.exists(std.path.join(folder, "$n.json"))? { n += 1 }
+        let path = std.path.join(folder, "$n.json")
+        let file = std.json.Writer.new()
+        file.begin_object()
+        s.put_stats(false, false, mut file)?
+        file.end_object()
+        std.sys.Fs.write(path, std.bytes.of_str("${file.finish()}\n"))?
+        "The speed of the game was saved in this file: $path"
+    } catch {
+        std.sys.IoError { path, kind } => "The speed of the game can't be saved in $path: $kind"
+        std.Malformed { .. } => "The speed of the game can't be saved."
+        _ => ?
+    }
+    if s.plays.len() == 0 || !s.plays[0].folders.packed || !ichor.start.tell("Game speed", told) { std.sys.Stdio.eprintln(told) }
+}
+
+/// The command: into the answer, or into the file `out`.
+fn Session.stats(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, std.Malformed } {
+    let rays = w.number("rays", 0.0)? != 0.0
+    let things = w.number("things", 0.0)? != 0.0
+    let .Some(path) = w.text("out") else { return s.put_stats(rays, things, mut j)? }
+    let file = std.json.Writer.new()
+    file.begin_object()
+    s.put_stats(rays, things, mut file)?
+    file.end_object()
+    std.sys.Fs.write(path, std.bytes.of_str("${file.finish()}\n"))?
+    j.field_str("stats", std.path.join(s.folder, path))
+}

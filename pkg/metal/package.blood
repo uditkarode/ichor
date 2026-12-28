@@ -43,7 +43,7 @@ Package {
             "setSpecularHitDistanceTextureFormat:", "setStartOfEncoderSampleIndex:", "setStorageMode:", "setTitle:", "setDenoiseStrengthMaskTexture:", "setTransparencyOverlayTexture:", "setDenoiseStrengthMaskTextureEnabled:", "setTransparencyOverlayTextureEnabled:", "setDenoiseStrengthMaskTextureFormat:", "setTransparencyOverlayTextureFormat:", "setTriangleCount:",
             "setUsage:", "setVertexBuffer:", "setVertexBufferOffset:", "setVertexStride:", "setViewToClipMatrix:", "setWantsLayer:",
             "setWorldToViewMatrix:", "sharedApplication", "stringWithUTF8String:", "supportsDevice:",
-            "supportsRaytracing", "texture", "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", "toggleFullScreen:", "type",
+            "supportsRaytracing", "currentAllocatedSize", "recommendedMaxWorkingSetSize", "texture", "texture2DDescriptorWithPixelFormat:width:height:mipmapped:", "toggleFullScreen:", "type",
             "MTLComputePipelineDescriptor", "MTLLinkedFunctions", "MTLIntersectionFunctionTableDescriptor", "newComputePipelineStateWithDescriptor:options:reflection:error:",
             "setComputeFunction:", "setFunctions:", "setLinkedFunctions:", "functionHandleWithFunction:", "setFunctionCount:", "newIntersectionFunctionTableWithDescriptor:", "setFunction:atIndex:",
             "updateFence:", "waitForFence:", "waitUntilCompleted", "width", "writeCompactedAccelerationStructureSize:toBuffer:offset:",

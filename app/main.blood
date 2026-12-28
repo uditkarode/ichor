@@ -28,6 +28,8 @@ const USAGE: str = """
         runs. With serve instead of play there is no window.
         The picture has the size of the screen, unless there is a size=. How much of that is traced follows the speed of
         the graphics card, or upscale=, or what the player chose in the settings of the game.
+        detail=low has small textures and simpler light, for computers that are slow or have little memory, and detail=high
+        has all of it. Without either it goes by the settings of the game and by the graphics card.
         Games have light that is steady from frame to frame. light=paths traces whole paths in place of it, as photos do.
     ichor new FOLDER | try | plan | run CODE | brief | help WORD, each with game=FOLDER
         Begin a game, check and test it, ask it something, and read about it. script/README.md tells more.
@@ -71,7 +73,7 @@ priv fn option(args: [str], name: str) -> Option<str> {
 const STREET: str = "assets/bistro/bistro.gltf"
 
 /// What `open`, `serve` and `mcp` take.
-const OPTIONS: [str; 22] = ["light", "game", "place", "name", "size", "upscale", "textures", "scene", "loose", "props", "people", "focus", "folder", "between", "budget", "dlss5", "sound", "volume", "denoiser", "without", "parent", "run"]
+const OPTIONS: [str; 23] = ["light", "game", "place", "name", "size", "upscale", "textures", "scene", "loose", "props", "people", "focus", "folder", "between", "budget", "dlss5", "sound", "volume", "denoiser", "without", "parent", "run", "detail"]
 
 /// What `serve` ends with when another display has the name.
 const TAKEN: u8 = 3
@@ -134,7 +136,7 @@ priv fn wrong(what: str) -> u8 needs { std.sys.Stdio } {
     1
 }
 
-priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, ichor.sound.SoundError, std.sys.IoError, std.Malformed, Refused, mcp.Error, mcp.stdio.Error } {
+priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } fails { ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, ichor.sound.SoundError, std.sys.IoError, std.Malformed, Refused, mcp.Error, mcp.stdio.Error } {
     let command = if args.len() > 0 { args[0].clone() } else { "" }
     if GAME_COMMANDS.any(|c| c == command) {
         let answer = about_game(command, args[1..])?
@@ -221,6 +223,13 @@ priv fn start(args: [str]) -> u8 needs { std.os.Libc, ichor.gpu.Gpu, ichor.gpu.S
     for x in (option(args, "without") ?? "").split(",") { without.insert(x.clone()) }
     let dev = ichor.gpu.Gpu.open(without, ichor.vulkan.CACHE)?
     defer ichor.gpu.Gpu.close(dev)
+    settings.low = match option(args, "detail") {
+        .Some("low") => true
+        .Some("high") => false
+        .None => plays && wants_low(folders, dev)
+        _ => fail Refused { why: "detail must be low or high", example: "ichor play game=games/cafe_night detail=low" }
+    }
+    if settings.low && option(args, "textures") is .None { settings.texture_limit = LOW_TEXTURES }
     let s = if folders.game != "" {
         try { open_play(dev, folders, option(args, "place"), move settings, |_| {})? } catch {
             Refused { why, valid, example } => {

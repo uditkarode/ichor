@@ -902,6 +902,8 @@ declare module "ichor" {
     rumble: boolean
     /** How many pixels are drawn before the picture is enlarged to the size of the screen, with DLSS where the graphics card has it: "native" draws all of them, "quality" 1 / 1.5 of the width, "balanced" 58 percent, "performance" half and "ultra_performance" a third. "auto" follows the speed of the computer. */
     upscaling: "auto" | "native" | "quality" | "balanced" | "performance" | "ultra_performance"
+    /** "low" has small textures and simpler light, for computers that are slow or have little memory. "auto" picks it on graphics cards that have less than 6 GB or share the memory of the computer. Another choice counts from the next start of the game on. */
+    detail: "auto" | "high" | "low"
     full_screen: boolean
     /** How large texts with `subtitles` are, and all screens: 1 is as the game has them. */
     subtitles: number

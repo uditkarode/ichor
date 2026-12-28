@@ -108,7 +108,7 @@ To play games, it also needs the TypeScript compiler for Windows:
 sh tools/fetch_tsrs.sh windows build/windows/build/tsrs
 ```
 
-Start it on Windows with `ichor.exe open`, or play a game with `ichor.exe play game=games/parcels`. So far it has only been tested in Proton. The commands of `ichor do` and `ichor mcp` do not work on Windows yet, but `run=` can start with a list of commands from a file.
+Start it on Windows with `ichor.exe open`, or play a game with `ichor.exe play game=games/parcels`. It has been tested on Windows and in Proton. The commands of `ichor do` and `ichor mcp` do not work on Windows yet, but `run=` can start with a list of commands from a file.
 
 ### The café
 
@@ -165,6 +165,7 @@ There are more games:
 - `games/parcels`: you bring parcels to people in the street, and you have 3 minutes
 - `games/moths`: 20,000 moths fly around a lamp
 - `games/after_closing`: you steal a diamond from a museum at night, seen from above
+- `games/after_hours`: another museum at night, with paintings, statues, cameras and guards. Run `uv run tools/after_hours.py` first, which downloads its art, 700 MB
 - `games/paint_yard`: you hold a yard against drones and people with paint guns
 - `games/lake_cabin`: you look for a lantern at a lake while the sun goes down
 - `games/good_dog`: you throw a stick for your dog, and it barks at a stranger
@@ -175,6 +176,10 @@ AI agents made all of these games with the commands below. The agents of the fir
 To make your own game, open this folder in an AI agent like Claude Code and say what the game is about. The agent reads [AGENTS.md](AGENTS.md) first, which tells it where to start. Your game can be in any folder, because `bin/ichor` works from everywhere.
 
 If something looks wrong while you play, press `m` at that moment, and then tell the agent what is wrong. Ichor saves what you did, so the agent can play those seconds again and look at them.
+
+If a game is slow, press `F3` while you play. Ichor then writes a file that tells how long each step of a frame takes and how much memory it uses. It is in the folder `out/stats` of the game.
+
+On a computer with little graphics memory, like many laptops, games start with smaller textures and simpler light. You can change this in the settings under "Detail", or start the game with `detail=high` or `detail=low`.
 
 ### What a game can have
 
@@ -253,6 +258,7 @@ The agent uses these commands. Each one prints one line of JSON.
 | `ichor serve game=FOLDER` | Runs the game without a window, so that the agent can control it with `ichor do` |
 | `ichor do put office.middle` | Puts the player somewhere, to look at that place |
 | `ichor do cost` | Tells how long a frame takes, and which rules and steps take the most time |
+| `ichor do stats` | Lists all steps of a frame with their times, and the memory of the graphics card |
 | `ichor do replay TEST film=FILE.mp4` | Makes a film of a test, with sound. Needs [ffmpeg](https://ffmpeg.org) |
 
 When a file changes, the running game changes too. You do not have to start it again.

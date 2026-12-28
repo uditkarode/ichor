@@ -323,7 +323,6 @@ struct PatchApart { packed_float3 p; float share; packed_float3 rest; uint count
 // A place that a lamp shines on, as a small lamp itself. `front` is its light along the normal, for white surfaces over pi, and `back` that
 // on its other side. `size2` is the square of its radius.
 struct Spot { packed_float3 p; float size2; packed_float3 n; float pad; packed_float3 front; float pad_front; packed_float3 back; float pad_back; };
-#define SPOTS 256u
 
 #define PATH_NONE 0u
 #define PATH_EXISTS 1u

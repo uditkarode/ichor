@@ -2,6 +2,7 @@
 #include "core/types.h"
 #include "frame"
 #include "core/math.h"
+#include "core/counts.h"
 #include "core/wear.h"
 #include "core/leaf.h"
 #include "core/hair.h"

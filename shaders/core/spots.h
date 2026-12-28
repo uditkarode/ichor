@@ -20,7 +20,7 @@ SpotsAround spots_around(FRAME, float3 p, float3 n, float u) {
     o.light = float3(0.0f);
     o.picked = NO_HIT;
     float total = 0.0f;
-    for (uint i = 0u; i < SPOTS; i++) {
+    for (uint i = 0u; i < F.spot_count; i++) {
         float3 dir;
         float facing;
         float3 light = light_of_spot(F.spots[i], p, n, dir, facing);

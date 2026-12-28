@@ -94,6 +94,8 @@ pub struct World {
     vessel_words: ichor.gpu.Buffer
     edges_texture: ichor.gpu.Texture
     kept: Kept
+    /// What is in each placement of `accel` before those of the copies, in words.
+    placed_names: Vec<str>
     /// The structures that `accel` is over.
     structures: Vec<ichor.gpu.Accel>
     copies: Copies
@@ -285,7 +287,7 @@ priv fn load_texture(dev: ichor.gpu.Device, file: ichor.scene.TextureFile, limit
 }
 
 /// Instances that stay where they are get merged by what rays do with them, which spares rays the many overlapping boxes of a scene.
-@derive(Copy, Eq) priv enum Kind { Solid, Glass, Holes, Proxy, Decal, Strands }
+@derive(Copy, Eq, Show) priv enum Kind { Solid, Glass, Holes, Proxy, Decal, Strands }
 
 priv const KINDS: [Kind; 6] = [.Solid, .Glass, .Holes, .Proxy, .Decal, .Strands]
 
@@ -330,6 +332,10 @@ priv fn put_transform(mut to: Vec<u32>, at: u64, t: math.Transform) {
         to[at + k * 3 + 2] = columns[k].z.to_bits()
     }
 }
+
+/// Rays test the boxes of hidden things too, so those have next to no size.
+priv const HIDDEN_SIZE: f32 = 0.0001220703125
+priv fn shrunk(t: math.Transform) -> math.Transform { math.Transform { x_axis: t.x_axis.scale(HIDDEN_SIZE), y_axis: t.y_axis.scale(HIDDEN_SIZE), z_axis: t.z_axis.scale(HIDDEN_SIZE), translation: t.translation } }
 
 /// As `ichor.gpu.Gpu.new_scene_accel` reads it.
 priv fn push_placement(mut out: Vec<u32>, t: math.Transform, mask: u32, mesh: u32) {
@@ -551,8 +557,8 @@ pub fn World.settle(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, tur
     }
     for g in 0..w.group_movers.len() {
         let m = w.movers[w.group_movers[g]]
-        put_transform(mut w.mover_placements, g * PLACEMENT_WORDS, m.now)
         let mask = if !m.shown || m.bare { 0 } else if m.own { m.mask << MASK_SELF_SHIFT } else { m.mask }
+        put_transform(mut w.mover_placements, g * PLACEMENT_WORDS, if mask == 0 { shrunk(m.now) } else { m.now })
         if w.mover_placements[g * PLACEMENT_WORDS + MASK_WORD] != mask { w.stayed = false }
         w.mover_placements[g * PLACEMENT_WORDS + MASK_WORD] = mask
     }
@@ -947,6 +953,12 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
     let light_count = (refs.len() / 2).to_u32()
     if refs.len() == 0 { refs.push(0) }
     let placed = upload(dev, placements)?
+    let placed_names: Vec<str> = []
+    for g in 0..groups.len() {
+        let end = if g + 1 < groups.len() { groups[g + 1].to_u64() } else { order.len() }
+        let name = s.objects[s.instances[order[groups[g].to_u64()]].object.to_u64()].name
+        placed_names.push(if g < first_group { "${kinds[g]} parts of all that stands still, ${end - groups[g].to_u64()} from $name on" } else { name.clone() })
+    }
     let w = World {
         positions
         vertices: upload(dev, s.attributes)?
@@ -969,6 +981,7 @@ fn World.load_after(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_li
         placements: placed
         groups: upload(dev, groups)?
         accel: ichor.gpu.Gpu.new_scene_accel(dev, meshes, placed, groups.len().to_u32())?
+        placed_names
         structures: meshes
         copies: Copies { molds, first: (order.len() + mold_parts.len()).to_u32(), fixed: groups.len().to_u32(), structures: groups.len().to_u32() }
         instance_count: s.instances.len().to_u32()

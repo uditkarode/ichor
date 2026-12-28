@@ -43,3 +43,46 @@ KERNEL(note_exact) {
 
 // The picture of the frame before this one.
 KERNEL(note_own) { F.notes[px.y * uint(F.size_out.x) + px.x] = pack_exact(tex_read(F.linear_before, px).rgb); }
+
+// Keeps the rays of the step before this one, whose number is `push.a`, and begins to count anew.
+KERNEL_LINE(keep_counts) { F.ray_counts[(push.a + 1u) * COUNT_KINDS + px.x] = atomic_take(F.ray_counts[px.x], 0u); }
+
+// Takes structures out of the way of rays from number `push.a` on, or puts them back.
+KERNEL_LINE(hide_structures) {
+    uint at = push.a + px.x;
+    float size = push.b != 0u ? HIDDEN_SIZE : 1.0f / HIDDEN_SIZE;
+    Placement p = F.placements[at].place;
+    p.x = packed_float3(float3(p.x) * size);
+    p.y = packed_float3(float3(p.y) * size);
+    p.z = packed_float3(float3(p.z) * size);
+    F.placements[at].place = p;
+}
+
+// The same paths each time, from what the camera sees on over a few surfaces, to compare how long they take. `push.a` and `push.b` are where
+// a part of them begins, and `push.c` is how many rays each path has. With `push.d` its last ray is written down.
+KERNEL(probe_rays) {
+    uint2 path = px + uint2(push.a, push.b);
+    uint rng = random_seed(path, 0u, 91u), rays = 0u;
+    uint2 at = min(uint2(random2(rng) * F.size), uint2(F.size) - 1u);
+    Pixel x = F.pixels[pixel_index(F, at)];
+    if (x.t < 0.0f) return;
+    float3 n = unpack_direction(x.ng), p = x.p, t, b, origin = p, dir = n;
+    float far_ = 0.0f;
+    for (uint k = 0u; k < push.c; k++) {
+        basis(n, t, b);
+        origin = offset_origin(p, n);
+        dir = to_world(sample_cosine(random2(rng)), t, b, n);
+        Hit h;
+        rays++;
+        far_ = 0.0f;
+        if (!trace_bounce(F, origin, dir, h)) break;
+        far_ = h.t;
+        p = origin + dir * h.t;
+        n = rough_bounce(F, p, dir, h).ng;
+    }
+    atomic_add(F.ray_counts[COUNT_BOUNCES], rays);
+    if (push.d == 0u) return;
+    float3 all[2] = { origin, dir };
+    for (uint k = 0u; k < 6u; k++) F.ray_counts[k] = asuint(all[k / 3u][k % 3u]);
+    F.ray_counts[6] = asuint(far_);
+}

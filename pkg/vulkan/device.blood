@@ -36,6 +36,8 @@ priv const CACHED: u32 = 8
     /// `VkPhysicalDeviceMemoryProperties`.
     memory_kinds: u64
     name: u64
+    /// Whether it is a part of the processor.
+    integrated: u32
     nanoseconds: f64
     desk: u64
     layout: u64, heap: u64, sets: u64
@@ -237,12 +239,13 @@ priv fn open_device(without: Set<str>) -> State needs { Sys, Call, std.Unsafe } 
     let title = c_text(about + 36, 255)
     let _ = Sys.put_bytes(name, title, title.len())
     let period: f32 = load(about + 736)
+    let integrated: u32 = if load<u32>(about + 32) == 1 { 1 } else { 0 }
 
     let (layout, heap, sets) = new_tables(mut d, of_device, device)?
     let s = State {
         calls: load_calls(of_device, device, has)?
         has, dlss, dlss5, oidn
-        get, instance, physical, device, queue, family: queues, memory_kinds, name, desk, layout, heap, sets
+        get, instance, physical, device, queue, family: queues, memory_kinds, name, integrated, desk, layout, heap, sets
         nanoseconds: period.to_f64()
         orders: new_orders(mut d, of_device, device, queues)?
         staging: 0, staging_at: 0

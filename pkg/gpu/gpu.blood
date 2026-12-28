@@ -78,7 +78,12 @@ pub struct Info {
     pub upscaler: Upscaler
     /// What the backend makes use of that not every card has, by name.
     pub uses: Vec<str>
+    /// Whether the card has no memory of its own and takes that of the computer.
+    pub shares_memory: bool
 }
+
+/// Bytes that this process has on the graphics card, and how many it can have there before things get slow. 0 where the system does not tell.
+@derive(Copy) pub struct MemoryUse { pub used: u64 = 0, pub most: u64 = 0 }
 
 @derive(Copy) pub struct TextureDesc {
     pub width: u32
@@ -220,6 +225,7 @@ pub service Gpu {
     /// The last call of a process.
     fn close(dev: Device)
     fn info(dev: Device) -> Info
+    fn memory(dev: Device) -> MemoryUse
     /// The language that `compile` takes, which is also the folder of the shaders: "metal" or "slang".
     fn language() -> str
 

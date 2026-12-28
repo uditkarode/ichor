@@ -39,6 +39,8 @@ pub struct Session {
     fixed: bool = false
     /// The scale from the traced size to the picture that was asked for.
     priv upscale: f32
+    /// Whether someone at the window wants the file of `keep_stats`.
+    asks_stats: bool = false
     /// Frames since the traced size last changed.
     priv settled: u32 = 0
     /// Whether the last picture shows another world, camera or light than those of now.
@@ -850,6 +852,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         "compare" => s.compare(w, mut j)?
         "bench" => s.bench(w, mut j)?
         "cost" => s.cost(w, mut j)?
+        "stats" => s.stats(w, mut j)?
         "flicker" => s.flicker(w, mut j)?
         "record" => s.record(w, mut j)?
         "game" => {

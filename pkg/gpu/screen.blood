@@ -15,8 +15,8 @@ namespace ichor.gpu
 }
 
 pub enum Input {
-    /// Keys go by the letter they print, or by name: shift, ctrl, escape, space, tab, return, back, delete, home, end, up, down, left and
-    /// right.
+    /// Keys go by the letter they print, or by name: shift, ctrl, escape, space, tab, return, back, delete, home, end, up, down, left,
+    /// right and f3.
     Key { name: str, down: bool }
     /// How far the mouse went, in points.
     Mouse { x: f32, y: f32 }

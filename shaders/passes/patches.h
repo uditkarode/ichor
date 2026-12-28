@@ -164,7 +164,7 @@ void resolve_apart(FRAME, uint at, uint age) {
     float3 n = unpack_direction(c.n), light = float3(0.0f), way = float3(0.0f);
     float around = 0.0f;
     if (a.count > 0u && a.share > 0.0f) {
-        for (uint i = 0u; i < SPOTS; i++) {
+        for (uint i = 0u; i < F.spot_count; i++) {
             float3 dir;
             float facing;
             float3 e = light_of_spot(F.spots[i], a.p, n, dir, facing);

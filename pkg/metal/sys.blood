@@ -62,6 +62,8 @@ pub shareable extern service Mtl {
     @objc("localizedDescription") fn describe(o: Obj) -> Obj
     @objc("setLabel:") fn set_label(o: Obj, name: Obj)
     @objc("supportsRaytracing") fn supports_ray_tracing(d: Obj) -> bool
+    @objc("currentAllocatedSize") fn allocated(d: Obj) -> u64
+    @objc("recommendedMaxWorkingSetSize") fn most_memory(d: Obj) -> u64
     @objc("newCommandQueueWithMaxCommandBufferCount:") fn new_queue(d: Obj, n: u64) -> Obj
     @objc("newResidencySetWithDescriptor:error:") fn new_residency(d: Obj, desc: Obj, mut err: Option<Obj>) -> Option<Obj>
     @objc("setInitialCapacity:") fn set_initial_capacity(o: Obj, n: u64)

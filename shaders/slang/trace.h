@@ -35,27 +35,45 @@ bool query_holes(FRAME, RayDesc r, uint mask, uint flags, bool light, OUT(Hit) h
     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> q;
     q.TraceRayInline(F.accel, flags, mask, r);
     while (q.Proceed()) {
+        COUNT(COUNT_HOLES);
         uint instance = F.groups[q.CandidateInstanceIndex()] + q.CandidateGeometryIndex();
         if (alpha_stops(F, instance, q.CandidatePrimitiveIndex(), q.CandidateTriangleBarycentrics(), q.CandidateTriangleRayT(), light)) q.CommitNonOpaqueTriangleHit();
     }
     return hit_of(F, q, h);
 }
 
-bool trace_closest(FRAME, HOLES, Ray r, uint mask, OUT(Hit) h) { return query_holes(F, ray_desc(r.origin, r.dir, r.t_min, r.t_max), mask, RAY_FLAG_NONE, false, h); }
+bool trace_closest(FRAME, HOLES, Ray r, uint mask, OUT(Hit) h) {
+    COUNT_RAY(COUNT_LOOKS, r.origin, r.dir)
+    return query_holes(F, ray_desc(r.origin, r.dir, r.t_min, r.t_max), mask, RAY_FLAG_NONE, false, h);
+}
 
 float trace_until(FRAME, HOLES, float3 origin, float3 dir, float t_max) {
+    COUNT_RAY(COUNT_SUN, origin, dir)
     Hit h;
     return query_holes(F, ray_desc(origin, dir, 0.0f, t_max), MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, true, h) ? min(h.t, t_max * 0.999f) : t_max;
 }
 bool trace_visible(FRAME, HOLES, float3 origin, float3 dir, float t_max) { return trace_until(F, holes, origin, dir, t_max) == t_max; }
 
-bool trace_solid(FRAME, Ray r, uint mask, OUT(Hit) h) { return query_solid(F, ray_desc(r.origin, r.dir, r.t_min, r.t_max), mask, RAY_FLAG_NONE, h); }
+bool trace_solid(FRAME, Ray r, uint mask, OUT(Hit) h) {
+    COUNT_RAY(COUNT_LOOKS, r.origin, r.dir)
+    return query_solid(F, ray_desc(r.origin, r.dir, r.t_min, r.t_max), mask, RAY_FLAG_NONE, h);
+}
 
-bool trace_bounce(FRAME, float3 origin, float3 dir, OUT(Hit) h) { return query_solid(F, ray_desc(origin, dir, 0.0f, 1e6f), MASK_SOLID | MASK_PROXY | MASK_SELF, RAY_FLAG_NONE, h); }
+bool trace_bounce(FRAME, float3 origin, float3 dir, OUT(Hit) h) {
+    COUNT_RAY(COUNT_BOUNCES, origin, dir)
+    return query_solid(F, ray_desc(origin, dir, 0.0f, 1e6f), MASK_SOLID | MASK_PROXY | MASK_SELF, RAY_FLAG_NONE, h);
+}
 // The first solid thing or glass.
-bool trace_pane(FRAME, float3 origin, float3 dir, OUT(Hit) h) { return query_solid(F, ray_desc(origin, dir, 0.0f, 1e6f), MASK_SOLID | MASK_GLASS | MASK_PROXY | MASK_SELF, RAY_FLAG_NONE, h); }
-bool trace_near(FRAME, float3 origin, float3 dir, float t_max, OUT(Hit) h) { return query_solid(F, ray_desc(origin, dir, 0.0f, t_max), MASK_SOLID, RAY_FLAG_NONE, h); }
+bool trace_pane(FRAME, float3 origin, float3 dir, OUT(Hit) h) {
+    COUNT_RAY(COUNT_BOUNCES, origin, dir)
+    return query_solid(F, ray_desc(origin, dir, 0.0f, 1e6f), MASK_SOLID | MASK_GLASS | MASK_PROXY | MASK_SELF, RAY_FLAG_NONE, h);
+}
+bool trace_near(FRAME, float3 origin, float3 dir, float t_max, OUT(Hit) h) {
+    COUNT_RAY(COUNT_CORNERS, origin, dir)
+    return query_solid(F, ray_desc(origin, dir, 0.0f, t_max), MASK_SOLID, RAY_FLAG_NONE, h);
+}
 bool trace_open(FRAME, float3 origin, float3 dir, float t_max) {
+    COUNT_RAY(COUNT_LAMPS, origin, dir)
     Hit h;
     return !query_solid(F, ray_desc(origin, dir, 0.0f, t_max), MASK_SOLID | MASK_PROXY | MASK_SELF, RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH, h);
 }

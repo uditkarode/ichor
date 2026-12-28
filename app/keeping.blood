@@ -31,6 +31,8 @@ pub struct Keeping {
     priv filled: bool = false
     /// What is chosen for the traced size.
     priv upscaling: str = ""
+    /// What was chosen for the detail when the game was opened.
+    priv detail: str = "auto"
 }
 
 priv const FILE: str = "settings.json"
@@ -51,15 +53,36 @@ fn wanted_scale(f: ichor.game.Folders) -> Option<f32> needs { std.sys.Fs } {
     scale_of(text_in(v, "upscaling"))
 }
 
+/// The longest side of a picture on a surface, with little detail.
+const LOW_TEXTURES: u32 = 1024
+/// Graphics cards with less memory than this get little detail, in bytes.
+priv const LITTLE_MEMORY: u64 = 6442450944
+
+/// Whether a game opens with little detail: by what someone chose, and otherwise by the graphics card.
+fn wants_low(f: ichor.game.Folders, dev: ichor.gpu.Device) -> bool needs { ichor.gpu.Gpu, std.sys.Fs } { low_for(detail_of(f), ichor.gpu.Gpu.info(dev).shares_memory && !(std.os.target() is .MacOs), ichor.gpu.Gpu.memory(dev).most) }
+priv fn low_for(choice: str, shares: bool, memory: u64) -> bool { choice == "low" || (choice != "high" && (shares || (memory > 0 && memory < LITTLE_MEMORY))) }
+priv fn detail_of(f: ichor.game.Folders) -> str needs { std.sys.Fs } {
+    let .Some(v) = (try std.json.Value.parse(settings_of(f))).ok() else { return "auto" }
+    let choice = text_in(v, "detail")
+    if choice == "" { "auto" } else { choice }
+}
+
+test "little detail is for those who chose it, and for cards with little memory" {
+    let gigabyte: u64 = 1073741824
+    assert low_for("low", false, 12 * gigabyte) && !low_for("high", true, 4 * gigabyte)
+    assert low_for("auto", true, 9 * gigabyte) && low_for("auto", false, 4 * gigabyte)
+    assert !low_for("auto", false, 12 * gigabyte) && !low_for("auto", false, 0)
+}
+
 priv fn text_in(v: std.json.Value, name: str) -> str { if v.get_view(name) is .Some(x) { x.as_str() ?? "" } else { "" } }
 priv fn share_in(v: std.json.Value, name: str) -> f32 { if v.get_view(name) is .Some(x) { (x.as_f64() ?? 1.0).to_f32() } else { 1.0 } }
 priv fn yes_in(v: std.json.Value, name: str) -> bool { if v.get_view(name) is .Some(x) { x.as_bool() ?? false } else { false } }
 
-fn Keeping.read(f: ichor.game.Folders, scale: f32) -> Keeping needs { std.sys.Fs } fails { std.sys.IoError } { Keeping { settings: settings_of(f), scale } }
+fn Keeping.read(f: ichor.game.Folders, scale: f32) -> Keeping needs { std.sys.Fs } fails { std.sys.IoError } { Keeping { settings: settings_of(f), scale, detail: detail_of(f) } }
 
 /// What the scripts get about whoever plays.
 fn Keeping.person(k: Keeping, f: ichor.game.Folders, upscaler: str) -> str needs { std.sys.Fs } {
-    "{\"upscaler\":\"$upscaler\",\"settings\":${k.settings},\"saves\":${std.json.encode(ichor.game.saved_games(f) ?? [])}}"
+    "{\"upscaler\":\"$upscaler\",\"detail\":${std.json.encode(k.detail)},\"settings\":${k.settings},\"saves\":${std.json.encode(ichor.game.saved_games(f) ?? [])}}"
 }
 
 /// What a key counts as for the game: another one, or an empty text for none.

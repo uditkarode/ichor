@@ -32,7 +32,28 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
 
     fn info(dev: ichor.gpu.Device) -> ichor.gpu.Info {
         let s: State = load(dev.raw)
-        ichor.gpu.Info { name: c_text(s.name, 256), ray_tracing: true, upscaler: if s.has.dlss { .Dlss } else { .None }, uses: s.has.names() }
+        ichor.gpu.Info { name: c_text(s.name, 256), ray_tracing: true, upscaler: if s.has.dlss { .Dlss } else { .None }, uses: s.has.names(), shares_memory: s.integrated != 0 }
+    }
+
+    fn memory(dev: ichor.gpu.Device) -> ichor.gpu.MemoryUse {
+        let s: State = load(dev.raw)
+        if !s.has.budget { return ichor.gpu.MemoryUse {} }
+        let ask = Call.find(s.get, s.instance, c"vkGetPhysicalDeviceMemoryProperties2")
+        if ask == 0 { return ichor.gpu.MemoryUse {} }
+        let d = s.desk()
+        // `VkPhysicalDeviceMemoryBudgetPropertiesEXT` has the room of each heap, and then what is in use.
+        let budget = d.blank(1000237000, 272, 0)
+        let kinds = d.blank(1000059006, 536, budget)
+        let _ = Call.c2(ask, s.physical, kinds)
+        let out = ichor.gpu.MemoryUse {}
+        let heaps: u32 = load(kinds + 16 + 260)
+        for i in 0..heaps.to_u64() {
+            // The heaps that are on the card.
+            if load<u32>(kinds + 16 + 264 + i * 16 + 8) & 1 == 0 { continue }
+            out.most += load<u64>(budget + 16 + i * 8)
+            out.used += load<u64>(budget + 144 + i * 8)
+        }
+        out
     }
 
     fn language() -> str { "slang" }

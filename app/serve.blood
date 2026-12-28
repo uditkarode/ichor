@@ -91,6 +91,7 @@ priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool, mut focused: 
     let pads: Vec<ichor.gpu.Pad> = []
     for i in ichor.gpu.Screen.input(w) {
         match i {
+            .Key { name, down } if name == STATS_KEY => { s.asks_stats = s.asks_stats || down }
             .Key { name, down } if s.plays.len() > 0 => {
                 s.stale = true
                 // The keys belong to the screens of the game first.
@@ -165,7 +166,7 @@ const PARENT: std.sys.Token = std.sys.Token { raw: 2 }
 /// Runs the session until someone says quit. `claimed` is what `claim` gave for the path, and without it nobody can send
 /// commands. With `parent`, stdin belongs to the
 /// program that started this one, and the display ends with it.
-pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>) needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
+pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>) needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
     let poller = std.sys.Poll.open()?
     let listener: Option<std.os.Fd> = if claimed is .Some(_) { .Some(listen_at(path)?) } else { .None }
     defer close_any(move listener)
@@ -186,6 +187,7 @@ pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool
             if std.mem.replace(mut s.plays[0].marking, .None) is .Some(key) { s.keep_mark(key)? }
             for line in std.mem.replace(mut s.plays[0].tells, []) { std.sys.Stdio.write_out("$line\n")? }
         }
+        if std.mem.replace(mut s.asks_stats, false) { s.keep_stats()? }
         if s.playing && window is .Some(_) { s.r.wait_turn()? }
         if window is .Some(w) { grabbed = follow(mut s, w, grabbed, mut focused)? }
         let shown = if window is .Some(w) { ichor.gpu.Screen.is_shown(w) } else { false }

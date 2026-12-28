@@ -6,8 +6,9 @@ priv const PATCHES: u32 = 524288
 priv const PATCH_BYTES: u64 = 52
 priv const PATCH_SUM_BYTES: u64 = 36
 priv const PATCH_APART_BYTES: u64 = 32
-/// As in `shaders/core/types.h`.
+/// How many spots there are, and with `Settings.low`. All of them are added up for each cell of light.
 const SPOTS: u32 = 256
+const SPOTS_LOW: u32 = 96
 priv const SPOT_BYTES: u64 = 64
 priv const LAMP_SHAPE_BYTES: u64 = 24
 

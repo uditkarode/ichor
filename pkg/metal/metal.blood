@@ -280,8 +280,11 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
             ray_tracing: Mtl.supports_ray_tracing(d)
             upscaler: if denoises { .MetalFx } else { .None }
             uses: if denoises { ["metalfx"] } else { [] }
+            shares_memory: true
         }
     }
+
+    fn memory(dev: ichor.gpu.Device) -> ichor.gpu.MemoryUse { ichor.gpu.MemoryUse { used: Mtl.allocated(obj(dev.raw)), most: Mtl.most_memory(obj(dev.raw)) } }
 
     fn language() -> str { "metal" }
 

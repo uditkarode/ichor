@@ -7,6 +7,8 @@
 #define COPY_WORDS 8u
 // A copy that gets farther than so many meters in a frame was put there.
 #define COPY_PUT 3.0f
+// Rays test the boxes of hidden things too, so those have next to no size. As in `pkg/render/world.blood`.
+#define HIDDEN_SIZE (1.0f / 8192.0f)
 
 struct Turn { float3 x, y, z, at; };
 float3 turned(Turn t, float3 v) { return t.x * v.x + t.y * v.y + t.z * v.z; }
@@ -66,9 +68,11 @@ KERNEL_LINE(place_copies) {
         DEVICE_PTR(uint) structure = head + 8u + s * 4u;
         F.groups[to] = first + structure[0];
         Placed p;
-        p.place.x = packed_float3(t.x);
-        p.place.y = packed_float3(t.y);
-        p.place.z = packed_float3(t.z);
+        // Thousands of hidden copies can have the same place.
+        float box = shown ? 1.0f : HIDDEN_SIZE;
+        p.place.x = packed_float3(t.x * box);
+        p.place.y = packed_float3(t.y * box);
+        p.place.z = packed_float3(t.z * box);
         p.place.at = packed_float3(t.at);
         p.options = p.offset = 0u;
         p.mask = shown ? structure[1] : 0u;

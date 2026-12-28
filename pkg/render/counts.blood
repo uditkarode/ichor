@@ -1,0 +1,149 @@
+/// How many rays each step of a frame sends, for `ichor do cost`.
+namespace ichor.render
+
+/// As in `shaders/core/counts.h`, by the names that people get to read.
+pub const RAY_KINDS: [str; 7] = ["looks", "past_leaves", "bounces", "corners", "to_lamps", "holes_looked_at", "broken"]
+priv const RAY_KINDS_COUNT: u64 = 7
+/// The kinds that are rays. What comes after them are looks at triangles with holes.
+priv const RAYS: u64 = 5
+
+/// Shaders that count, which are only made when someone asks for it.
+priv struct Counting {
+    /// Those that a frame uses now: while a frame is counted, the others are here.
+    others: Map<str, ichor.gpu.Pipeline>
+    on: bool = false
+}
+
+pub struct RayCount { pub step: str, pub kinds: Vec<u32> }
+
+pub fn RayCount.rays(c: RayCount) -> u64 {
+    let sum: u64 = 0
+    for i in 0..RAYS { sum += c.kinds[i].to_u64() }
+    sum
+}
+
+priv fn count_bytes() -> u64 { (ichor.gpu.TIMER_SLOTS / 2 + 1) * RAY_KINDS_COUNT * 4 }
+
+/// Lets the next frames count their rays, or no longer. The first time this makes the shaders for it.
+pub fn Renderer.count_rays(mut r: Renderer, on: bool) needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
+    if r.counting.on == on { return }
+    r.land(0)?
+    if r.counting.others.len() == 0 { r.counting.others = load_kernels(r.dev, r.settings, r.shaders, "#define COUNT_RAYS\n${r.declaration()}", r.blocks, |_| {})? }
+    std.mem.swap(mut r.kernels, mut r.counting.others)
+    r.counting.on = on
+    r.apart = on
+    if on { ichor.gpu.Gpu.write(r.store.ray_counts, 0, std.Vec.filled(count_bytes() / 4, 0u32)) }
+}
+
+/// Keeps the count of the last step by itself.
+fn Renderer.keep_counts(r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+    if !r.counting.on || r.steps.len() > ichor.gpu.TIMER_SLOTS / 2 { return }
+    let .Some(kernel) = r.kernels.get_view("keep_counts") else { return }
+    let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "keep_counts", ichor.gpu.TIMER_SLOTS)
+    ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [r.steps.len().to_u32() - 1, 0, 0, 0], RAY_KINDS_COUNT.to_u32(), 1)
+    ichor.gpu.Gpu.end_pass(pass, r.dev)
+}
+
+/// Paths of `probe_rays`, how many structures are tried in one command, and how often each is, of which the quickest time counts.
+priv const PROBES: (u32, u32) = (96, 64)
+priv const PROBE_RAYS: u32 = 4
+priv const TRIED_AT_ONCE: u64 = 32
+priv const TRIES: u64 = 2
+
+/// Takes `count` structures out of the way of rays from the next `build_scene` on, or puts them back.
+priv fn Renderer.hide(r: Renderer, cmd: ichor.gpu.Cmd, block: u64, first: u32, count: u32, hides: bool) needs { ichor.gpu.Gpu } {
+    let .Some(kernel) = r.kernels.get_view("hide_structures") else { return }
+    if count == 0 { return }
+    let pass = ichor.gpu.Gpu.begin_pass(cmd, r.dev, "hide_structures", ichor.gpu.TIMER_SLOTS)
+    ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, block, [first, if hides { 1 } else { 0 }, 0, 0], count, 1)
+    ichor.gpu.Gpu.end_pass(pass, r.dev)
+}
+
+/// What the same rays around the camera take without each thing that they can meet: its name, and milliseconds. The first one is with all
+/// of them. Copies of a model for one thing go together.
+pub fn Renderer.probe_things(mut r: Renderer) -> Vec<(str, f64)> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let fixed = r.world.placed_names.len().to_u32()
+    let all = r.world.copies.structures
+    let tried: Vec<(str, u32, u32)> = [("", 0, 0), ("all copies of models", fixed, all - fixed)]
+    for g in 0..r.world.placed_names.len() { tried.push((r.world.placed_names[g].clone(), g.to_u32(), 1)) }
+    for f in r.world.copies.flocks { if f.count > 0 { tried.push(("${f.count} copies of ${r.world.copies.molds[f.mold].name}", f.structure, f.count * r.world.copies.molds[f.mold].structures.len().to_u32())) } }
+    let out: Vec<(str, f64)> = [(t.0.clone(), 1.0e9) for t in tried]
+    let .Some(probe) = r.kernels.get_view("probe_rays") else { return out }
+    r.land(0)?
+    // The block of the last frame, whose pixels are still there.
+    let block = (r.frame.to_u64() + RING - 1) % RING * BLOCK_BYTES
+    for n in 0..TRIES * tried.len() {
+        if n % TRIED_AT_ONCE != 0 { continue }
+        let end = std.num.min(n + TRIED_AT_ONCE, TRIES * tried.len())
+        let cmd = ichor.gpu.Gpu.begin(r.dev)
+        defer ichor.gpu.Gpu.release(cmd)
+        for k in n..end {
+            let (_, first, count) = tried[k % tried.len()]
+            r.hide(cmd, block, first, count, true)
+            ichor.gpu.Gpu.build_scene(cmd, r.dev, r.world.accel, all, false, ichor.gpu.TIMER_SLOTS)
+            let pass = ichor.gpu.Gpu.begin_pass(cmd, r.dev, "probe_rays", k - n)
+            ichor.gpu.Gpu.dispatch(pass, probe, r.blocks, block, [0, 0, PROBE_RAYS, 0], PROBES.0, PROBES.1)
+            ichor.gpu.Gpu.end_pass(pass, r.dev)
+            r.hide(cmd, block, first, count, false)
+        }
+        ichor.gpu.Gpu.build_scene(cmd, r.dev, r.world.accel, all, false, ichor.gpu.TIMER_SLOTS)
+        ichor.gpu.Gpu.commit(cmd)
+        ichor.gpu.Gpu.wait(cmd)?
+        let t = ichor.gpu.Gpu.timers_ms(r.dev, end - n)
+        for k in n..end { out[k % tried.len()].1 = std.f64.min(out[k % tried.len()].1, t[k - n]) }
+    }
+    out
+}
+
+/// The ray among those of `probe_things` that takes longest: where it begins, its way, how far it gets, or 0 for the sky, and its milliseconds.
+/// `usual` is what a group of 64 paths takes in the middle, and `most` what the slowest group does.
+pub struct SlowRay { pub from_: math.Vec3, pub way: math.Vec3, pub far_: f32, pub ms: f64, pub usual: f64, pub most: f64 }
+
+/// Milliseconds of parts of the probe, each as its corner, its sides and the rays of a path.
+priv fn Renderer.probe_parts(r: Renderer, block: u64, parts: [(u32, u32, u32, u32)], notes: bool) -> Vec<f64> needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let .Some(probe) = r.kernels.get_view("probe_rays") else { return [] }
+    let cmd = ichor.gpu.Gpu.begin(r.dev)
+    defer ichor.gpu.Gpu.release(cmd)
+    for i in 0..parts.len() {
+        let pass = ichor.gpu.Gpu.begin_pass(cmd, r.dev, "probe_rays", i)
+        ichor.gpu.Gpu.dispatch(pass, probe, r.blocks, block, [parts[i].0, parts[i].1, parts[i].3, if notes { 1 } else { 0 }], parts[i].2, parts[i].2)
+        ichor.gpu.Gpu.end_pass(pass, r.dev)
+    }
+    ichor.gpu.Gpu.commit(cmd)
+    ichor.gpu.Gpu.wait(cmd)?
+    ichor.gpu.Gpu.timers_ms(r.dev, parts.len())
+}
+
+priv fn most_of(t: [f64]) -> u64 {
+    let k: u64 = 0
+    for i in 0..t.len() { if t[i] > t[k] { k = i } }
+    k
+}
+
+pub fn Renderer.slowest_ray(mut r: Renderer) -> SlowRay needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    r.land(0)?
+    let block = (r.frame.to_u64() + RING - 1) % RING * BLOCK_BYTES
+    let groups: Vec<(u32, u32, u32, u32)> = [(i % (PROBES.0 / 8) * 8, i / (PROBES.0 / 8) * 8, 8, PROBE_RAYS) for i in 0..PROBES.0 * PROBES.1 / 64]
+    let t = r.probe_parts(block, groups, false)?
+    let worst = groups[most_of(t)]
+    let sorted: Vec<f64> = [x for x in t]
+    sorted.sort()
+    let paths: Vec<(u32, u32, u32, u32)> = [(worst.0 + i % 8, worst.1 + i / 8, 1, PROBE_RAYS) for i in 0..64u32]
+    let path = paths[most_of(r.probe_parts(block, paths, false)?)]
+    // How much each ray of it adds.
+    let upto = r.probe_parts(block, [(path.0, path.1, 1, k + 1) for k in 0..PROBE_RAYS], false)?
+    let added: Vec<f64> = [upto[k] - (if k > 0 { upto[k - 1] } else { 0.0 }) for k in 0..upto.len()]
+    let k = most_of(added)
+    let _ = r.probe_parts(block, [(path.0, path.1, 1, k.to_u32() + 1)], true)?
+    let words: [u32; 7] = [0; 7]
+    ichor.gpu.Gpu.read(r.store.ray_counts, 0, mut words)
+    let f: Vec<f32> = [f32.from_bits(w) for w in words]
+    SlowRay { from_: math.Vec3.new(f[0], f[1], f[2]), way: math.Vec3.new(f[3], f[4], f[5]), far_: f[6], ms: added[k], usual: sorted[sorted.len() / 2], most: sorted[sorted.len() - 1] }
+}
+
+/// The rays of each step of the last frame, while `count_rays` is on.
+pub fn Renderer.rays_sent(r: Renderer) -> Vec<RayCount> needs { ichor.gpu.Gpu } {
+    let words: Vec<u32> = std.Vec.filled(count_bytes() / 4, 0u32)
+    ichor.gpu.Gpu.read(r.store.ray_counts, 0, mut words)
+    [RayCount { step: r.steps[i].clone(), kinds: [words[(i + 1) * RAY_KINDS_COUNT + k] for k in 0..RAY_KINDS_COUNT] } for i in 0..std.num.min(r.steps.len(), ichor.gpu.TIMER_SLOTS / 2)]
+}

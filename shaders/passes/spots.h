@@ -15,7 +15,7 @@ KERNEL_LINE(cast_spots) {
         if (x != 0u && F.lamps_watched[x - 1u].strength > 0.0f) lamps[count++] = x - 1u;
     }
     if (count == 0u) { F.spots[at] = s; return; }
-    uint lamp = lamps[at % count], nth = at / count, many = (SPOTS - at % count + count - 1u) / count;
+    uint lamp = lamps[at % count], nth = at / count, many = (F.spot_count - at % count + count - 1u) / count;
     LampSpot l = F.lamp_spots[lamp];
     Lamp whole = F.lamps[lamp];
     Light first = F.lights[whole.light];

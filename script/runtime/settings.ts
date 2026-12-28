@@ -9,13 +9,14 @@ export interface Settings {
   volume: number; music: number; speech: number; effects: number
   mouse_speed: number; invert_look: boolean
   stick_speed: number; invert_stick: boolean; rumble: boolean
-  upscaling: string; full_screen: boolean; subtitles: number; interface_size: number; camera_shake: boolean
+  upscaling: string; detail: string; full_screen: boolean; subtitles: number; interface_size: number; camera_shake: boolean
   language: string
   keys: Readonly<Record<string, string>>
 }
 /** `buttons` has the button of a gamepad for each action that is on one. Rules read and write it with `keys`. */
 interface Kept extends Settings { buttons: Readonly<Record<string, Button>> }
 export const UPSCALINGS = ["auto", "native", "quality", "balanced", "performance", "ultra_performance"] as const
+export const DETAILS = ["auto", "high", "low"] as const
 export type Upscaling = (typeof UPSCALINGS)[number]
 const RANGES: Readonly<Record<string, readonly [least: number, most: number]>> = { volume: [0, 1], music: [0, 1], speech: [0, 1], effects: [0, 1], mouse_speed: [0.1, 5], stick_speed: [0.1, 5], subtitles: [0.5, 2], interface_size: [0.7, 1.4] }
 /** What each action of the engine is on. The engine's side goes by these, whatever a player put in their place. */
@@ -48,7 +49,7 @@ class Choices {
     this.tells = tells
     const languages = [...files.texts.keys()], first = mainLanguage(files)
     this.now = {
-      volume: 1, music: 1, speech: 1, effects: 1, mouse_speed: 1, invert_look: false, stick_speed: 1, invert_stick: false, rumble: true, upscaling: "auto", full_screen: false, subtitles: 1, interface_size: 1, camera_shake: true,
+      volume: 1, music: 1, speech: 1, effects: 1, mouse_speed: 1, invert_look: false, stick_speed: 1, invert_stick: false, rumble: true, upscaling: "auto", detail: "auto", full_screen: false, subtitles: 1, interface_size: 1, camera_shake: true,
       language: first, keys: this.usualKeys(), buttons: usualButtons(ownKeys(files)),
     }
     // What does not fit this version of the game stays as it is usual.
@@ -81,6 +82,7 @@ class Choices {
     if (range && !(typeof v === "number" && v >= range[0] && v <= range[1])) throw new Refusal(`settings.${name} goes from ${range[0]} to ${range[1]}, and not to ${JSON.stringify(v)}`, example)
     if (typeof this.now[name] === "boolean" && typeof v !== "boolean") throw new Refusal(`settings.${name} is true or false, and not ${JSON.stringify(v)}`, example)
     if (name === "upscaling" && !UPSCALINGS.includes(v as Upscaling)) throw unknown("upscaling", String(v), UPSCALINGS, example)
+    if (name === "detail" && !(DETAILS as readonly unknown[]).includes(v)) throw unknown("detail", String(v), DETAILS, example)
     if (name === "language" && !this.files.texts.has(v as string) && this.files.texts.size) throw unknown("language", String(v), [...this.files.texts.keys()])
     if (name === "keys") return this.putKeys(v as object)
     this.keep(name, v)
@@ -148,7 +150,10 @@ let choices: Choices
 /** What enlarges the picture, or an empty text where that has no name that players know. */
 let upscaler = ""
 export const upscalerName = (): string => upscaler
+/** The detail that was chosen when the game was opened. Another one comes with the next start. */
+let opened = "auto"
+export const detailNow = (): string => opened
 /** Begins with the settings that a player has, or with the usual ones for a test. */
-export function useSettings(files: Files, given: Partial<Settings> | null, tells: boolean, enlarges = ""): void { upscaler = enlarges; choices = new Choices(files, given, tells); choices.tell(true) }
+export function useSettings(files: Files, given: Partial<Settings> | null, tells: boolean, enlarges = "", detail = "auto"): void { upscaler = enlarges; opened = detail; choices = new Choices(files, given, tells); choices.tell(true) }
 export const settings = (): Choices => choices
 export const actionsOf = (files: Files): string[] => [...Object.keys(ACTIONS), ...Object.keys(files.game.keys ?? {})]
