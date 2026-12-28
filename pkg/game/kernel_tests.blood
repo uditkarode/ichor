@@ -23,14 +23,14 @@ priv fn tried_moths(edits: [(str, str, str)]) -> str needs { ichor.script.Js, st
 priv const TICK: str = "{\"dt\":0.0166,\"yaw\":0,\"pitch\":0,\"ahead\":0,\"side\":0,\"run\":false,\"sneak\":false,\"jump\":false,\"use\":false,\"throw\":false,\"keys\":[],\"mouse\":[0,0],\"click\":false,\"wheel\":0,\"size\":[1280,720]}"
 
 /// A game that runs in its first place.
-priv struct Live { game: Game, set: Set }
+struct Live { game: Game, set: Set }
 priv fn live(folders: Folders) -> Live needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError } {
     let g = Game.open(folders, LIBRARY, .None)?
     let set = g.set("yard", LIBRARY)?
     Live { game: g, set }
 }
-priv fn Live.ask(mut l: Live, function: str, text: str) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } { l.game.call(mut l.set.stage, mut l.set.motion, function, text)? }
-priv fn Live.ticks(mut l: Live, count: u64) needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } { for _ in 0..count { let _ = l.ask("engine_tick", TICK)? } }
+fn Live.ask(mut l: Live, function: str, text: str) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } { l.game.call(mut l.set.stage, mut l.set.motion, function, text)? }
+fn Live.ticks(mut l: Live, count: u64) needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } { for _ in 0..count { let _ = l.ask("engine_tick", TICK)? } }
 
 test "the game with moths passes, and the engine gets a place, a turn and a size for each" {
     provide { std.sys.Host, ichor.script.Js } {
@@ -180,7 +180,7 @@ test "a kernel that never ends stops at the same step each time, and changes not
         let l = live(folders)?
         defer l.game.close()
         let _ = l.ask("engine_begin", "{\"seed\":7}")?
-        let before = l.ask("engine_save", "")?.splitn("\"$$kernel\"", 2)[1].splitn("}}", 2)[0].clone()
+        let before = l.ask("engine_save", "")?.splitn("\"$$kernel\"", 2)[1].splitn("}", 2)[0].clone()
         l.ticks(1)?
         assert l.ask("engine_save", "")?.contains(before)
         std.sys.Fs.remove_tree(folders.game)?
