@@ -397,3 +397,38 @@ test "one that is spawned with the name of one that is gone begins without what 
         assert answer.contains("\"ok\":true,\"passed\":1")
     }
 }
+
+test "a test ends well when a screen of a lost game leads to another place" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let answer = tried([
+            ("places/yard.ts", """
+    import { place } from "ichor"
+    export default place({
+      things: {
+
+      },
+      start: { at: [0, 0, 1] },
+      on: { start({ world }) { world.lose() } },
+    })
+    """),
+            ("places/home.ts", SKY),
+            ("ui/lost.tsx", """
+    import { screen } from "ichor"
+    export default screen({
+      show: ({ world }) => world.stage === "lost",
+      view: ({ world }) => <button press={() => { world.goTo("home") }}><text>Home</text></button>,
+    })
+    """),
+            ("tests/goes.ts", """
+    import { test } from "ichor"
+    export default test({
+      place: "yard",
+      play({ bot }) {
+        bot.click("Home")
+      },
+    })
+    """),
+        ])?
+        assert answer.contains("\"ok\":true,\"passed\":1")
+    }
+}

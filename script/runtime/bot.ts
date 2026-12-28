@@ -148,8 +148,9 @@ export class Bot {
   }
   /** Whether there is nothing left to do, since the game is won or went on to another place. A lost game ends the test, unless it waits for that. */
   protected over(): boolean {
+    if (this.w.leaves()) return true
     if (this.w.s.stage === "lost") throw new Failed(`the game is lost${this.w.s.ending ? `: ${this.w.s.ending}` : ""}`)
-    return this.w.s.stage === "won" || this.w.leaves()
+    return this.w.s.stage === "won"
   }
 
   protected turnTo(yaw: number, pitch: number): boolean {
