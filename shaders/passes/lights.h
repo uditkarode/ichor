@@ -36,6 +36,7 @@ KERNEL_LINE(place_lamps) {
     s.at = float3(F.lights[l.light].p) + float3(l.middle);
     s.radius = l.radius;
     s.strength = l.power * luminance(lamp_power(F, l.flags));
+    s.way = (l.flags & MATERIAL_BEAM) != 0u ? pack_lamp_normal(normalize(light_normal(F.lights[l.light])), l.flags) : 0u;
     F.lamp_spots[px.x] = s;
 }
 
@@ -57,7 +58,13 @@ KERNEL_LINE(weigh_lamps) {
     for (uint i = 0u; i < F.lamps_near; i++) {
         LampSpot l = F.lamp_spots[i];
         float3 d = float3(l.at) - p;
-        float w = l.strength / (dot(d, d) + sq(0.5f * size + l.radius));
+        float d2 = dot(d, d), w = l.strength / (d2 + sq(0.5f * size + l.radius));
+        if (l.way != 0u) {
+            // For the point of the cell that is nearest to the middle of the beam.
+            uint beam = packed_beam(l.way);
+            float off = acos(clamp(-dot(unpack_direction(l.way), d) / sqrt(max(d2, 1e-8f)), -1.0f, 1.0f)) - atan(0.87f * size / sqrt(max(d2, 1e-8f)));
+            w *= max(beam_share(beam, cos(max(off, 0.0f))), 0.002f) / min(2.42f * beam_width(beam), 1.0f);
+        }
         if (!(w > 0.0f)) continue;
         if (kept < LAMPS_KEPT) {
             lamps[kept] = i;

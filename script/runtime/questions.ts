@@ -47,10 +47,20 @@ export function questions(level: Layout, now: Now, asked: Asked & Pick<typeof ho
     if (!p) throw unknown("thing or spot", what, [...Object.keys(now.things()), ...Object.keys(now.spots())])
     return p
   }
+  /** A spot, or the free place nearest to it in its area where something stands on it. */
+  const free = (spot: string): V3 => {
+    const p = at(spot), area = spot.split(".")[0]!
+    if (asked.open(p[0], p[2]) !== null) return p
+    for (const far of [0.4, 0.8, 1.2, 1.6, 2]) for (let k = 0; k < 12; k++) {
+      const q: V3 = [p[0] + Math.sin(k * Math.PI / 6) * far, p[1], p[2] - Math.cos(k * Math.PI / 6) * far]
+      if (asked.open(q[0], q[2]) !== null && (!level.areas[area] || isIn(level, [q[0], q[1] + 0.1, q[2]], area))) return q
+    }
+    return p
+  }
   /** Points of the ground from which something is in reach, the best first. */
   const ground = (what: Somewhere): V3[] => {
     const things = now.things(), p = typeof what === "string" ? things[what] : undefined
-    if (!p) return [at(what)]
+    if (!p) return [typeof what === "string" ? free(what) : what]
     if (p.person) return [p.at]
     let base = p
     while (base.on && things[base.on]) base = things[base.on]!
@@ -75,7 +85,7 @@ export function questions(level: Layout, now: Now, asked: Asked & Pick<typeof ho
   return {
     at,
     before(what, from) {
-      if (!now.things()[what]) return now.spots()[what] ?? null
+      if (!now.things()[what]) return now.spots()[what] ? free(what) : null
       const open = ground(what).filter(p => asked.open(p[0], p[2]) !== null)
       return (from && open.find(p => asked.way(from, p) !== null)) ?? open[0] ?? null
     },

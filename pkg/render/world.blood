@@ -1001,7 +1001,7 @@ pub fn World.weigh_lights(mut w: World, dev: ichor.gpu.Device) needs { ichor.gpu
         let r = f32.from_bits(words[at + 12])
         let g = f32.from_bits(words[at + 13])
         let b = f32.from_bits(words[at + 14])
-        let p = (r * 0.2126 + g * 0.7152 + b * 0.0722) * f32.from_bits(words[at + 3])
+        let p = (r * 0.2126 + g * 0.7152 + b * 0.0722) * f32.from_bits(words[at + 3]) * ichor.scene.beam_light(words[at + 7])
         power.push(if p > 0.0 && p < 1.0e30 { p.to_f64() } else { 0.0 })
     }
     let table = upload(dev, alias_table(power))?

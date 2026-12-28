@@ -36,6 +36,8 @@ float4 screen_shape(FRAME, ScreenShape s, float2 p) {
             TEXTURE t = F.screen_pictures[s.data].t;
             float2 size = float2(s.to) - float2(s.from_), smaller = tex_size(t) / size;
             c = tex_clamp_lod(t, (p - float2(s.from_)) / size, log2(max(max(smaller.x, smaller.y), 1.0f))) * (all * s.edge);
+            // A tint, which is without color where nobody asked for one.
+            if (s.color != 0u) c *= screen_ink(s.color);
         } else {
             float4 fill = screen_ink(s.color), edge = screen_ink(s.edge_color);
             float inside = s.edge > 0.0f ? min(screen_cover(p, s, s.edge), all) : all;
@@ -75,3 +77,15 @@ KERNEL(lay_interface) {
 
 // Copies picture `push.a` to picture `push.b`.
 KERNEL(copy_picture) { tex_write(F.screen_images[push.b].t, px, tex_read(F.screen_images[push.a].t, px)); }
+
+// The middle of the picture as `Renderer.small` gives it, one word for each pixel. Each is the average of sixteen places.
+#define SMALL_SIZE float2(320.0f, 180.0f)
+KERNEL(take_small) {
+    float2 size = float2(F.size_out);
+    float cell = min(size.x / SMALL_SIZE.x, size.y / SMALL_SIZE.y);
+    float2 from = (size - SMALL_SIZE * cell) * 0.5f;
+    float3 sum = float3(0.0f);
+    for (uint i = 0u; i < 16u; i++) sum += tex_read(F.display_now, uint2(from + (float2(px) + (float2(float(i % 4u), float(i / 4u)) + 0.5f) * 0.25f) * cell)).rgb;
+    uint3 c = uint3(saturate(sum / 16.0f) * 255.0f + 0.5f);
+    F.small_words[px.y * 320u + px.x] = c.r | (c.g << 8u) | (c.b << 16u) | 0xff000000u;
+}

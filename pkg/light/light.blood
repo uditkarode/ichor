@@ -117,7 +117,7 @@ priv fn Light.straight(l: Light, m: ichor.motion.Motion, at: math.Vec3, rays: u6
         let x = l.lamps[n_lamp]
         if x.bright <= 0.0 { continue }
         let to = x.shining.middle.sub(at)
-        let wide = x.shining.wide
+        let (wide, looks) = (x.shining.wide, x.shining.looks)
         if x.shining.mover is .Some(n) {
             let found: Option<math.Transform> = if meets == .All { m.place_of(n.to_u64()) } else if n_lamp < l.standing.len() { l.standing[n_lamp] } else { .None }
             for c in carried { if c.0 == n.to_u64() { found = .Some(c.1) } }
@@ -125,6 +125,7 @@ priv fn Light.straight(l: Light, m: ichor.motion.Motion, at: math.Vec3, rays: u6
             to = place.transform_point3(x.shining.middle).sub(at)
             let (a, b, c) = (place.x_axis, place.y_axis, place.z_axis)
             wide = a.abs().scale(wide.x).add(b.abs().scale(wide.y)).add(c.abs().scale(wide.z))
+            looks = a.scale(looks.x).add(b.scale(looks.y)).add(c.scale(looks.z)).normalize_or_zero()
         }
         let d2 = to.length_sq()
         let most = wide.x + wide.y + wide.z
@@ -136,7 +137,7 @@ priv fn Light.straight(l: Light, m: ichor.motion.Motion, at: math.Vec3, rays: u6
         let far = std.f32.max(std.f32.sqrt(d2), 0.001)
         let way = to.scale(1.0 / far)
         let seen = wide.mul(way.abs()).length()
-        let lux = x.bright * seen / (d2 + seen / std.f32.PI)
+        let lux = x.bright * seen / (d2 + seen / std.f32.PI) * ichor.scene.beam_share(x.flags, -looks.dot(way))
         if side is .Some(n) { if way.dot(n) <= 0.0 { continue } }
         let k = rays - 1
         rest += if lux > best[k].0 { best[k].0 } else { lux }
