@@ -36,11 +36,19 @@ SIZES = tuple((re.compile(rf"(?<![a-z])({p})", re.IGNORECASE), high) for p, high
 
 # Those of them that walk on two legs.
 BIRDS = re.compile(r"crow|raven|pigeon|dove|gull|eagle|hawk|chicken|hen|rooster", re.IGNORECASE)
+# Creatures that come in any size, with the number of their legs.
+OTHERS = tuple((re.compile(rf"(?<![a-z])({p})(?![a-z])", re.IGNORECASE), legs) for p, legs in ((r"spiders?(?![- _]?man)|tarantula|scorpion", 8), ("ants?|beetle|insect", 6), ("dragon|dinosaur|lizard|crocodile", 4)))
 
 
 def kind_of(words):
     """The animal that these words name, or nothing."""
-    return next((p.search(words).group(1).lower() for p, _ in SIZES if p.search(words)), "")
+    return next((p.search(words).group(1).lower() for p, _ in SIZES + OTHERS if p.search(words)), "")
+
+
+def legs_of(words):
+    """How many legs the animal has that these words name, or 0."""
+    kind = kind_of(words)
+    return next((legs for p, legs in OTHERS if p.search(kind)), 2 if BIRDS.search(kind) else 4 if kind else 0)
 
 
 def role_of(name):
@@ -140,8 +148,9 @@ def carrier(tree, bones):
     return max(np.flatnonzero(under > 0.6 * len(bones)), key=lambda b: len(tree.path(b)))
 
 
-def feet_in(pos, tris, main, tree, at):
-    """The parts of a body that touch the ground, each as the bone that carries it and the middle of its sole."""
+def feet_in(pos, tris, main, tree, at, wanted):
+    """The parts of a body that touch the ground, each as the bone that carries it and the middle of its sole.
+    `wanted` is how many the animal has, or 0 for as many as there are."""
     low, high = pos[:, 1].min(), pos[:, 1].max()
     _, same = np.unique(np.round(pos / max(high - low, 1e-9), 4), axis=0, return_inverse=True)
     same = same.ravel()
@@ -165,10 +174,19 @@ def feet_in(pos, tris, main, tree, at):
             feet[foot] = (foot, pos[v].mean(0), len(v))
         feet = whole_feet(list(feet.values()), tree, at, low + 0.25 * (high - low))
         feet = [f for f in feet if not any(g[0] != f[0] and tree.below(g[0])[f[0]] for g in feet)]
-        pairs = paired(feet, tree)
-        if len(pairs) > len(best):
+        # Tails and the tips of wings lie on the ground too.
+        pairs = paired([f for f in feet if not (WING.search(tree.names[f[0]]) or TAIL.search(tree.names[f[0]]))], tree)
+        if wanted:
+            # Fangs and feelers hang close above it.
+            pairs = sorted(pairs, key=lambda p: max(foot[1][1] for foot in p))[: wanted // 2]
+        if closer(pairs, best, wanted):
             best = pairs
     return best
+
+
+def closer(pairs, best, wanted):
+    """If these feet fit better than the best so far."""
+    return abs(2 * len(pairs) - wanted) < abs(2 * len(best) - wanted) if wanted else len(pairs) > len(best)
 
 
 def whole_feet(feet, tree, at, high):
@@ -256,7 +274,7 @@ class Creature:
         self.raw = creature_clips.clips_of(model)
         self.joints = []
         # From where the mesh was made to where the file shows it.
-        self.stand()
+        self.stand(legs_of(words))
         self.find_parts(words)
         self.turn_and_size(height, words)
         self.take_clips()
@@ -270,7 +288,7 @@ class Creature:
         whole = np.einsum("nk,nkab->nab", w, m[top])
         return moved(whole, self.body.pos)
 
-    def stand(self):
+    def stand(self, legs):
         """Finds the moment at which most feet are on the ground."""
         names = [(role_of(c.name), c) for c in self.raw]
         # The mesh can be made in other units than those of the clips.
@@ -290,8 +308,8 @@ class Creature:
                 if not 0.7 < other < 1.4:
                     continue
             at = np.array([(world[n] @ self.back[n] @ self.every[n])[:3, 3] for n in self.tree.nodes])
-            pairs = feet_in(pos, self.body.tris, self.main, self.tree, at)
-            if self.ref is None or len(pairs) > len(self.pairs):
+            pairs = feet_in(pos, self.body.tris, self.main, self.tree, at, legs)
+            if self.ref is None or closer(pairs, self.pairs, legs):
                 self.pairs, self.ref, self.pos, self.seen = pairs, world, pos, name
         self.at = np.array([(self.ref[n] @ self.back[n] @ self.every[n])[:3, 3] for n in self.tree.nodes])
 
@@ -342,7 +360,13 @@ class Creature:
             sign = self.treads(ahead)
         self.ahead = ahead * (1 if sign >= 0 else -1)
         if self.head < 0:
-            front = np.argsort(self.pos @ (self.ahead + [0, 0.3, 0]))[-max(len(self.pos) // 40, 10):]
+            # The legs of spiders and beetles reach farther ahead than their heads.
+            legs = np.zeros(len(tree.nodes), bool)
+            for top, foot, _ in self.legs:
+                legs |= tree.below(next((b for b in tree.path(foot) if tree.parents[b] == top), foot))
+            free = np.flatnonzero(~legs[self.main])
+            free = free if len(free) else np.arange(len(self.pos))
+            front = free[np.argsort(self.pos[free] @ (self.ahead + [0, 0.3, 0]))[-max(len(free) // 40, 10):]]
             bones, much = np.unique(self.main[front], return_counts=True)
             self.head = self.whole_head(int(bones[np.argmax(much)]))
             self.how_head = "as the part that is ahead of all others"
