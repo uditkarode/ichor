@@ -181,7 +181,7 @@ declare module "ichor" {
     after(seconds: number, event: string): void
     /** Calls one of `events` now. */
     send(event: string): void
-    /** Makes a sound here, which characters hear too. `loud` is 1 for a voice, 0.1 for a whisper and 10 for a crash. */
+    /** Makes a sound here, which characters hear too. `loud` is 1 for how loud it usually is, and 0.1 is 20 dB quieter. */
     sound(name: SoundName, how?: { readonly loud?: number }): void
     /** Puts it somewhere else at once. */
     put(where: Where): void
@@ -209,7 +209,7 @@ declare module "ichor" {
    *   sight: { far: 14, wide: 110 },
    *   on: {
    *     hear({ self, sound }) { self.goTo(sound.at) },
-   *     see({ self, who }) { if (who.is_player) self.follow(who, { run: true }) },
+   *     see({ self, who }) { if (who.is_player) self.follow(who, { run: true, distance: 0.5 }) },
    *     lose({ self }) { self.lookAround(4); self.after(4, "calm_down") },
    *   },
    *   events: { calm_down({ self }) { self.calm = true; self.patrol() } },
@@ -281,7 +281,7 @@ declare module "ichor" {
     /** From 0 for calm to 1 for certain: how far they made out the player. */
     readonly notice: number
     goTo(where: Where | Spot | ThingName | Vec3, how?: { readonly run?: boolean }): void
-    /** Stays within some meters of someone, 1.5 by default. `touch` begins at 0.8. */
+    /** Stays within some meters of someone, 1.5 by default. `touch` begins at 0.8, so a chase needs less than that. */
     follow(who: Person, how?: { readonly run?: boolean; readonly distance?: number }): void
     flee(from: Person | Vec3, how?: { readonly meters?: number }): void
     /** Goes from spot to spot again and again. Without spots, those that the place gave to it. */
@@ -318,6 +318,12 @@ declare module "ichor" {
     readonly stage: "play" | "won" | "lost"
     /** What `win` or `lose` was told. */
     readonly ending: string
+    /** What the player was told with `hint`, while it shows. */
+    readonly message: string | null
+    /** What the use key does with the thing in front of the player, such as "Take the key". */
+    readonly prompt: string | null
+    /** What people say now. */
+    readonly lines: readonly { readonly who: string; readonly text: string }[]
     thing<N extends ThingName>(name: N): ThingOf<Things[N] & KindName>
     /** All things of a kind. */
     all<K extends KindName>(kind: K): readonly ThingOf<K>[]
@@ -328,6 +334,7 @@ declare module "ichor" {
     /** A number from 0 to 1, or from `low` to `high`. It is the same in every run of a test. */
     random(low?: number, high?: number): number
     pick<T>(list: readonly T[]): T
+    /** Makes a sound at a place, which characters hear too. */
     sound(name: SoundName, at: Vec3 | Spot, how?: { readonly loud?: number }): void
     /** Lux at a point. A lit room has 100, a street at night 5, and moonlight 0.2. */
     light(at: Vec3): number
@@ -481,7 +488,7 @@ declare module "ichor" {
     readonly at?: Vec3
     /** Degrees around y, x and z. */
     readonly turn?: Vec3
-    readonly material?: MaterialName | Material
+    readonly material?: MaterialName | Color | Material
   }
   export type MaterialName = "oak" | "walnut" | "pine" | "steel" | "brass" | "iron" | "paper" | "leather" | "plaster" | "brick" | "concrete" | "tiles" | "glass" | "rubber" | "cloth" | "plastic"
   export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; /** Lux that it shines with. */ readonly glow?: number }

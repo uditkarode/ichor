@@ -184,3 +184,23 @@ pub fn Game.call(mut g: Game, mut st: Stage, mut m: ichor.motion.Motion, functio
         }
     }
 }
+
+/// The PNG files that a game has for its screens, by their names in assets/, with their sizes.
+@derive(std.Json) pub struct PictureFile { pub name: str, pub width: u32, pub height: u32 }
+
+/// Finds the pictures for screens, in the order of the alphabet.
+pub fn pictures_of(folders: Folders) -> Vec<PictureFile> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = std.path.join(folders.game, "assets")
+    let out: Vec<PictureFile> = []
+    if !std.sys.Fs.exists(folder)? { return out }
+    let names = [e.name.clone() for e in std.sys.Fs.list(folder)? if e.name.ends_with(".png")]
+    names.sort()
+    for name in names {
+        // The size is behind the eight bytes that every PNG begins with, and the length and the name of its first part.
+        let b = std.sys.Fs.read(std.path.join(folder, name))?
+        if b.len() < 24 { continue }
+        let at: fn([u8], u64) -> u32 = { b, i => (b[i].to_u32() << 24) | (b[i + 1].to_u32() << 16) | (b[i + 2].to_u32() << 8) | b[i + 3].to_u32() }
+        out.push(PictureFile { name: name.clone(), width: at(b, 16), height: at(b, 20) })
+    }
+    out
+}

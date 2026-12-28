@@ -15,12 +15,20 @@ pub struct Play {
     priv looked: u64 = 0
     /// Whether a test is played again.
     priv replays: bool = false
-    /// Keys that went down since the last step.
+    /// Keys that went down since the last step, how far the mouse went, and how far its wheel turned.
     priv tapped: Vec<str> = []
+    priv mouse: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
+    priv wheel: f32 = 0.0
+    /// Whether the mouse belongs to the screens of the game.
+    pub mouse_free: bool = false
+    /// The screens to draw, when they changed.
+    priv painted: Option<Vec<f64>> = .None
     /// What there is to tell, one line of JSON each, until someone prints it.
     pub tells: Vec<str> = []
     /// Mistakes of rules that were told already.
     priv known: Set<str> = Set.new()
+    /// The place that the rules go to after this step.
+    priv next: Option<str> = .None
     /// Why the files as they are now can't run, as the answer of `try`. The game goes on with the last ones that can.
     pub wrong: str = ""
 }
@@ -67,6 +75,8 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         let chairs = ichor.people.find_seats(s)
         let motion = ichor.motion.Motion.new(s, [], ichor.game.kinds_of(s), [])?
         let stage = ichor.game.Stage.new(s, s.view.eye.sub(math.Vec3.new(0.0, 1.6, 0.0)), library, folders.out("js"))
+        let files = ichor.game.pictures_of(folders)?
+        stage.pictures = std.json.encode(files)
         let filling_text = g.ask_filling(mut stage, mut motion, which)?
         let filling = ichor.game.filling_in(filling_text)?
         let models = ichor.game.add_models(mut s, folders, filling_text)?
@@ -88,6 +98,9 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         let world = ichor.render.World.load(dev, move s, settings.texture_limit, "shaders")?
         let session = Session.new(ichor.render.Renderer.new(dev, move world, view_, move settings, "shaders")?, move motion, move people, Hearing.new([]))
         for x in settings_ { session.put(x.0, x.1) }
+        let pictures: Vec<image.Image> = []
+        for f in files { pictures.append_move([image.decode(std.sys.Fs.read(std.path.join(folders.game, "assets/${f.name}"))?, image.Caps {})?]) }
+        session.r.open_interface("script/fonts", pictures)?
         session.plays.push(Play { game: move g, stage: move stage, folders: folders.clone(), library, place: which, base: base_text, filling: filling_text, stamp })
         session.player.on = true
         if filling.player is .Some(_) {
@@ -99,6 +112,8 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
     } catch {
         ichor.game.Wrong { json } => fail refusal_in(json)
         ichor.game.Broken { why } => fail Refused { why }
+        ichor.interface.BadFont { .. } => fail Refused { why: "the letters in script/fonts can't be read" }
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => fail Refused { why: "a picture in assets/ can't be read. Screens show PNG files" }
         _ => ?
     }
 }
@@ -135,6 +150,12 @@ priv fn Session.begin_play(mut s: Session, how: str) needs { ichor.script.Js, st
 
 fn Play.ask(mut p: Play, mut m: ichor.motion.Motion, function: str, text: str) -> str needs { ichor.script.Js, std.sys.Fs } fails { ichor.game.Wrong, ichor.motion.MotionError } { p.game.call(mut p.stage, mut m, function, text)? }
 
+/// Asks the scripts of the game that runs.
+fn Session.ask_play(mut s: Session, function: str, text: str) -> str needs { ichor.script.Js, std.sys.Fs } fails { Refused, ichor.motion.MotionError } {
+    if s.plays.len() == 0 { fail Refused { why: "no game runs here", example: "ichor play game=games/cafe_night" } }
+    try { s.plays[0].ask(mut s.motion, function, text)? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
+}
+
 /// What someone does at the keys, for the rules.
 priv fn Session.input(mut s: Session, seconds: f32) -> str {
     let tapped = std.mem.replace(mut s.plays[0].tapped, [])
@@ -156,20 +177,44 @@ priv fn Session.input(mut s: Session, seconds: f32) -> str {
     j.begin_array()
     if on { for k in tapped { j.str(k) } }
     j.end_array()
+    let m = s.plays[0].mouse
+    j.key("mouse")
+    j.begin_array()
+    j.f64(m.x.to_f64())
+    j.f64(m.y.to_f64())
+    j.end_array()
+    j.field_bool("click", holds(tapped, "click"))
+    j.field_f64("wheel", s.plays[0].wheel.to_f64())
+    j.key("size")
+    j.begin_array()
+    j.u64(s.r.settings.width.to_u64())
+    j.u64(s.r.settings.height.to_u64())
+    j.end_array()
+    s.plays[0].mouse = math.Vec2.new(0.0, 0.0)
+    s.plays[0].wheel = 0.0
     j.end_object()
     j.finish()
 }
 
-/// Reads what a tick told: mistakes of rules, where a rule turned the player to, and the place to go to.
+/// Reads what a tick told: mistakes of rules, and where a rule turned the player to.
 priv fn Session.hear_out(mut s: Session, answer: str) {
     if answer == "" { return }
     let .Some(v) = (try { std.json.Value.parse_bytes(std.bytes.of_str(answer))? }) .ok() else { return }
     if v.get_view("problems") is .Some(all) { for i in 0..all.len() { if all.at_view(i) is .Some(x) { s.plays[0].tell_once(x.encode()) } } }
+    if v.get_view("next") is .Some(place) { if place.as_str() is .Some(x) { s.plays[0].next = .Some(x.clone()) } }
     if v.get_view("turn") is .Some(turn) {
         if turn.at_view(0) is .Some(x) { s.yaw = (x.as_f64() ?? 0.0).to_f32() / RADIANS }
         if turn.at_view(1) is .Some(x) { s.pitch = (x.as_f64() ?? 0.0).to_f32() / RADIANS }
         s.aim()
     }
+}
+
+/// Begins a place anew, which is the one that shows or another one.
+priv fn Session.go_to(mut s: Session, place: str) needs { ichor.script.Js, std.sys.Fs } fails { ichor.motion.MotionError } {
+    s.plays[0].known = Set.new()
+    s.stale = true
+    if place != s.plays[0].place { s.plays[0].tell_once("{\"why\":\"$place is another scene, and this one still shows\"}"); return }
+    try { s.begin_play("{\"seed\":1}")? } catch { ichor.game.Wrong { json } => s.plays[0].tell_once(json), _ => ? }
 }
 
 priv fn Play.tell_once(mut p: Play, line: str) {
@@ -186,6 +231,7 @@ fn Session.play_on(mut s: Session, seconds: f32) needs { ichor.script.Js, std.sy
         try { s.hear_out(s.plays[0].ask(mut s.motion, if s.plays[0].replays { "engine_next" } else { "engine_tick" }, input)?) } catch { ichor.game.Wrong { json } => s.plays[0].tell_once(json), _ => ? }
         s.player.pawn = s.plays[0].stage.pawn.clone()
         s.player.nod(seconds)
+        if std.mem.replace(mut s.plays[0].next, .None) is .Some(place) && !s.plays[0].replays { s.go_to(place)? }
     }
     s.show_play(seconds)?
 }
@@ -200,7 +246,9 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
         s.people.tell(i, ichor.people.State { at: p.at, heading: p.heading, speed: p.speed, doing }, p.looks, if p.doing.to_f64() == ichor.game.SITS { .Some(0.45) } else { .None })
     }
     if news.look is .Some(text) { s.take_look(text) }
-    for x in news.sounds { if x.0 == "steps" { s.hearing.footstep("someone", x.1, surface_at(s.motion, x.1), 1.4 * x.2) } }
+    if news.mouse_free is .Some(yes) { s.plays[0].mouse_free = yes }
+    if news.paint is .Some(_) { s.plays[0].painted = news.paint }
+    for x in news.sounds { s.hearing.play(s.motion, x.0, x.1, x.2) }
     for line in news.log { s.plays[0].tells.push("{\"log\":${std.json.encode(line)}}") }
     s.player.tall = s.plays[0].stage.eyes
     if s.player.on {
@@ -323,7 +371,6 @@ const LEAD: u64 = 24
 
 /// Plays a test again and saves pictures of it: at `at` seconds, or `count` of them up to its end. The game goes on from there.
 fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
-    if s.plays.len() == 0 { fail Refused { why: "no game runs here", example: "ichor serve game=games/cafe_night" } }
     let count = std.num.max(w.count("pictures", 1, 100)?, 1)
     let wide = s.wide_of(w)?
     let how = std.json.Writer.new()
@@ -331,7 +378,7 @@ fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
     how.field_str("name", w.plain[0])
     how.field_u64("seed", w.count("seed", 1, 1000000)?)
     how.end_object()
-    let told = try { s.plays[0].ask(mut s.motion, "engine_replay", how.finish())? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
+    let told = s.ask_play("engine_replay", how.finish())?
     let .Some(r) = (try std.json.decode<Replay>(told)).ok() else { fail Refused { why: "the test can't be read: $told" } }
     let ends: Vec<u64> = [r.ticks * (k + 1) / count for k in 0..count]
     if w.text("at") is .Some(_) { ends = [std.num.min((w.number("at", 0.0)? * 60.0).to_u64(), r.ticks)] }
@@ -359,3 +406,19 @@ fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
     }
     j.end_array()
 }
+
+/// Hands the screens of the game to the renderer, for the next picture that is drawn.
+fn Session.paint_screens(mut s: Session) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if s.plays.len() == 0 { return }
+    let .Some(list) = std.mem.replace(mut s.plays[0].painted, .None) else { return }
+    try { s.r.set_interface(list)? } catch { ichor.interface.BadList { .. } => s.plays[0].tell_once("{\"why\":\"the screens can't be drawn\"}"), _ => ? }
+}
+
+/// Moves the mouse over the screens of the game.
+fn Session.point(mut s: Session, x: f32, y: f32) {
+    // Points of the desktop, of which the window has about half as many as the picture has pixels.
+    let m = s.plays[0].mouse
+    let scale = s.r.settings.height.to_f32() / 1080.0 * 1.5
+    s.plays[0].mouse = math.Vec2.new(m.x + x * scale, m.y + y * scale)
+}
+fn Session.turn_wheel(mut s: Session, by: f32) { s.plays[0].wheel -= by }

@@ -23,7 +23,8 @@ pub struct News {
     /// The last look that was asked for, as JSON.
     pub look: Option<str> = .None
     pub paint: Option<Vec<f64>> = .None
-    pub mouse_free: bool = false
+    /// Whether the mouse belongs to the screens from now on.
+    pub mouse_free: Option<bool> = .None
     pub log: Vec<str> = []
 }
 /// The number of `sit` in DOING of script/runtime/host.ts.
@@ -53,6 +54,8 @@ pub struct Stage {
     pub library: str
     /// Where the compiler wrote the scripts of the game.
     pub scripts: str
+    /// The pictures of the game for its screens, as JSON.
+    pub pictures: str = "[]"
 }
 
 fn vec(n: [f64], at: u64) -> math.Vec3 { math.Vec3.new(n[at].to_f32(), n[at + 1].to_f32(), n[at + 2].to_f32()) }
@@ -267,7 +270,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             mark([])
         }
         "mouse" => {
-            st.news.mouse_free = n[0] != 0.0
+            st.news.mouse_free = .Some(n[0] != 0.0)
             mark([])
         }
         "log" => {
@@ -275,6 +278,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             mark([])
         }
         "library" => .Text { text: st.library.clone() }
+        "pictures" => .Text { text: st.pictures.clone() }
         "file" => .Text { text: std.sys.Fs.read_text(std.path.join(st.scripts, text)) ?? "" }
         _ => fail ichor.motion.MotionError { what: "the scripts asked for \"$what\", which the engine does not have" }
     }

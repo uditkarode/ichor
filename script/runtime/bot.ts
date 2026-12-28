@@ -6,6 +6,7 @@ import { nearest, Refusal } from "./refusal.js"
 import { add, clamp, flat, headingTo, sub, wrapped } from "./vec.js"
 import { inWords, REST } from "./world.js"
 import type { Input, World } from "./world.js"
+import type { Screens } from "./screens.js"
 
 /** What a test found wrong. It is thrown out of the test's own code, so that its line is known. */
 export class Failed extends Error {
@@ -19,6 +20,14 @@ const TICK = 1 / 60
 const TURN = 5
 const LONGEST_WAY = 180
 
+/** One tick of a game with its screens. While one of them pauses it, or after its end, only keys and buttons count. */
+export function moment(w: World, screens: Screens, i: Input): void {
+  w.keys(i.keys)
+  if (i.button !== undefined) screens.click(w, i.button)
+  if (!w.s.screens.paused && w.s.stage === "play") w.step(i)
+  screens.update(w)
+}
+
 export class Bot {
   readonly w: World
   private readonly def: TestDef
@@ -30,23 +39,28 @@ export class Bot {
   step = "start"
   /** All that it did, one entry for each tick, to play it again with a picture. */
   readonly inputs: Input[] = []
-  /** Presses a button of a screen by its text. The one who has the screens gives it. */
-  readonly pressButton: (text: string) => { found: boolean; there: string[] }
+  private readonly screens: Screens
+  /** What is wrong with the screens that showed. */
+  readonly ugly: { why: string; at: string; example: string }[] = []
 
-  constructor(w: World, files: Files, def: TestDef, pressButton: Bot["pressButton"]) {
+  /** Keeps what is wrong with the screens that show now. */
+  private judge(): void { for (const p of this.screens.check(this.w)) if (!this.ugly.some(x => x.why === p.why)) this.ugly.push(p) }
+
+  constructor(w: World, files: Files, def: TestDef, screens: Screens) {
     this.w = w
     this.files = files
     this.def = def
     this.yaw = w.s.player.heading
-    this.pressButton = pressButton
+    this.screens = screens
   }
 
   /** Lets one tick pass. */
   tick(more: Partial<Input> = {}): void {
     const i: Input = { ...REST, dt: TICK, yaw: this.yaw, pitch: this.pitch, sneak: this.low, ...more }
     breathe()
-    this.w.step(i)
     this.inputs.push(i)
+    moment(this.w, this.screens, i)
+    this.judge()
     const bad = this.w.problems[0]
     if (bad) throw new Failed(`the rule ${bad.rule} failed`, { from: bad.error })
     if (this.def.always && !this.def.always({ world: this.w.face, player: this.w.playerFace })) throw new Failed("`always` is not true any more")
@@ -200,9 +214,9 @@ export class Bot {
   }
   click(button: string): void {
     this.step = `click ${button}`
-    const { found, there } = this.pressButton(button)
-    if (!found) throw new Failed(`no button on the screen says "${button}"`, { valid: there })
-    this.tick()
+    this.screens.update(this.w)
+    this.judge()
+    try { this.tick({ button }) } catch (e) { throw e instanceof Refusal ? new Failed(e.why, { ...(e.more.valid ? { valid: [...e.more.valid] } : {}) }) : e }
   }
   sneak(on: boolean): void { this.low = on }
   wait(seconds: number): void { this.step = `wait ${seconds} seconds`; for (let left = seconds; left > 0; left -= TICK) this.tick() }

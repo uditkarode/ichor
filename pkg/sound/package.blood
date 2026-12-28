@@ -3,4 +3,5 @@ Package {
     name: "ichor_sound"
     deps: [Dep { name: "math", source: .Blood }]
     caps: []
+    test_caps: [.Fs]
 }

@@ -2,7 +2,7 @@
  * What the engine calls. Each function takes one text and returns one, as JSON where it is more than a word. The engine's
  * side is pkg/game.
  */
-import { Bot, Failed } from "./bot.js"
+import { Bot, Failed, moment } from "./bot.js"
 import { sorted } from "./defs.js"
 import type { Data, Files, PlaceDef } from "./defs.js"
 import type { Base, Filling, ModelMade } from "./handover.js"
@@ -15,6 +15,8 @@ import type { Told } from "./trace.js"
 import { resting } from "./people.js"
 import { freshPose, inWords, World } from "./world.js"
 import type { Input, WorldState } from "./world.js"
+import { Screens } from "./screens.js"
+import type { Handling } from "./screens.js"
 import { knownPlaces, levelOf } from "./level.js"
 import type { Laid } from "./level.js"
 
@@ -24,6 +26,9 @@ let loaded: Loaded | null = null
 let laid: Laid | null = null
 let filling: Filling | null = null
 let world: World | null = null
+let screens: Screens | null = null
+/** Whether the mouse was free in the last frame. */
+let free = false
 let loadProblems: Told[] = []
 /** A test that is played again, tick by tick, and how far it is. */
 let replay: { inputs: Input[]; next: number } | null = null
@@ -122,21 +127,25 @@ const calls: Record<string, (text: string) => unknown> = {
   engine_begin(text: string) {
     const { seed, keep } = JSON.parse(text || "{}") as { seed?: number; keep?: WorldState }
     world = begin(seed ?? 1, keep ?? null)
+    screens = new Screens(game().files)
     world.show()
+    free = false
+    host.mouse(false)
     return { problems: takeProblems(world), turn: [world.s.player.heading, world.s.player.pitch], behind: game().files.game.player?.view === "behind" }
   },
 
-  /** One frame of the live game. */
+  /** One frame of the live game. The engine gives the keys that went down as they are called on the keyboard. */
   engine_tick(text: string) {
     const w = running()
-    const i = JSON.parse(text) as Input
+    const i = JSON.parse(text) as Input & Handling & { size: [number, number] }
+    const own = game().files.game.keys ?? {}
+    const pressed = i.keys
+    i.keys = Object.keys(own).filter(name => pressed.includes(own[name]!))
+    screens!.resize(...i.size)
+    if (free) screens!.handle(w, { ...i, keys: pressed.filter(k => !Object.values(own).includes(k)) })
     const plays = !w.s.screens.paused && w.s.stage === "play"
-    if (plays) w.step(i)
-    const problems = takeProblems(w)
-    // A rule can turn the player, as by a `put`.
-    const turned = plays && w.s.player.heading !== i.yaw
-    if (!w.s.next && !problems.length && !turned) return undefined
-    return { next: w.s.next?.place ?? null, problems, turn: turned ? [w.s.player.heading, w.s.player.pitch] : null }
+    moment(w, screens!, i)
+    return shown(w, plays && w.s.player.heading !== i.yaw)
   },
 
   /** What there is to know about a word. */
@@ -172,19 +181,25 @@ const calls: Record<string, (text: string) => unknown> = {
     const { error, bot } = playTest(name, seed)
     replay = { inputs: bot.inputs, next: 0 }
     world = begin(seed, null)
+    screens = new Screens(files)
     return { ticks: bot.inputs.length, passed: error === null, ...(error === null ? {} : { failed: { step: bot.step, ...told(error) } }) }
   },
   /** One more tick of the test that is played again. */
   engine_next() {
     const w = running()
     const i = replay?.inputs[replay.next++]
-    if (!i) return { turn: null }
-    w.step(i)
-    takeProblems(w)
+    if (!i) return undefined
+    moment(w, screens!, i)
+    shown(w, false)
     return { turn: [i.yaw, i.pitch] }
   },
 
   engine_save() { return running().s },
+
+  /** The screens that show now as text, and what is wrong with them. */
+  engine_screens() { return screens!.told(running()) },
+  /** Presses a button of a screen by its text. */
+  engine_click(text: string) { screens!.click(running(), text); return undefined },
 
   /** What goes on in the live game, for `ichor do game`. */
   engine_now() {
@@ -204,6 +219,7 @@ const calls: Record<string, (text: string) => unknown> = {
     const { error, bot, w } = playTest(name, seed ?? 1)
     if (w.logs.length) found.log[name] = w.logs.slice(-20)
     if (w.s.stage === "won") found.proven.add(w.s.place)
+    for (const p of bot.ugly) if (!found.failed.some(f => f.why === p.why)) found.failed.push({ test: name, ...p })
     if (error === null) found.passed.push(name)
     else found.failed.push({ test: name, step: bot.step, second: tenth(w.s.time), ...told(error), ...(w.s.stage !== "play" ? { ending: `${w.s.stage}: ${w.s.ending}` } : {}) })
     return undefined
@@ -232,7 +248,7 @@ const calls: Record<string, (text: string) => unknown> = {
     const { files } = game()
     const f = (globalThis as unknown as { code_to_run: (e: object) => unknown }).code_to_run
     const w = (world = begin(seed ?? 1, null))
-    const bot = new Bot(w, files, { place: w.s.place, play() {} }, () => ({ found: false, there: [] }))
+    const bot = new Bot(w, files, { place: w.s.place, play() {} }, (screens = new Screens(files)))
     try {
       const result = f({ bot, world: w.face, player: w.playerFace, level: asked(laid!) })
       return { ok: true, result: plain(result), ...(w.logs.length ? { log: w.logs.slice(-40) } : {}), ...(w.problems.length ? { problems: takeProblems(w) } : {}) }
@@ -265,7 +281,7 @@ function playTest(name: string, seed: number): { error: unknown; bot: Bot; w: Wo
   const { files } = game()
   const def = files.tests.get(name)!
   const w = (world = begin(seed, null))
-  const bot = new Bot(w, files, def, () => ({ found: false, there: [] }))
+  const bot = new Bot(w, files, def, new Screens(files))
   try {
     const p = w.problems[0]
     if (p) throw new Failed(`the rule ${p.rule} failed`, { from: p.error })
@@ -394,6 +410,18 @@ function explain(text: string): Told[] {
     out.push(t)
   }
   return out
+}
+
+/** Hands the screens to the engine when they changed, and tells what the engine has to do beside showing the world. */
+function shown(w: World, turned: boolean): object | undefined {
+  const now = screens!.isFree(w)
+  const other = now !== free
+  if (other) host.mouse(now)
+  free = now
+  if (other || free || screens!.changed) host.paint(screens!.picture(free))
+  const problems = takeProblems(w)
+  if (!w.s.next && !problems.length && !turned) return undefined
+  return { next: w.s.next?.place ?? null, problems, turn: turned ? [w.s.player.heading, w.s.player.pitch] : null }
 }
 
 /** What ended the last call, for `engine_trace`. */
