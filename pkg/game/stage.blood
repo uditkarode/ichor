@@ -300,6 +300,12 @@ priv fn Stage.arrange(mut st: Stage, m: ichor.motion.Motion) fails { ichor.motio
 priv fn Stage.shift(mut st: Stage, thing: u64) { if st.matters[thing] { st.shifted = 2 } }
 
 /// The shape that a thing has now.
+/// Where the light of a thing goes in its own space when that goes one way, also while it is off, or zero.
+pub fn Stage.beam_of(st: Stage, thing: u64) -> math.Vec3 {
+    for f in st.forms[thing] { if st.shapes[f].beam != math.Vec3.ZERO { return st.shapes[f].beam } }
+    math.Vec3.ZERO
+}
+
 pub fn Stage.shape_of(st: Stage, m: ichor.motion.Motion, thing: u64) -> Shape { st.shapes[st.forms[thing][m.form(thing)]].clone() }
 
 /// Closes the ground below a thing that stands on it, or opens it when the thing is gone.
@@ -318,15 +324,16 @@ fn Stage.close(mut st: Stage, m: ichor.motion.Motion, thing: u64) fails { ichor.
 /// How high and how far ahead of someone a lamp is that they carry.
 priv const CARRIED: math.Vec3 = math.Vec3 { x: 0.0, y: 1.05, z: -0.35 }
 
-/// What moves with the things that people have in their hands, the lamps of effects, and where all that is.
-priv fn Stage.carried(st: Stage, m: ichor.motion.Motion) -> Vec<(u64, math.Transform)> {
+/// What moves with the things that people have in their hands, the lamps of effects, and where all that is. The player looks along the heading `facing`.
+priv fn Stage.carried(st: Stage, m: ichor.motion.Motion, facing: f32) -> Vec<(u64, math.Transform)> {
     let out: Vec<(u64, math.Transform)> = []
     let hands: Vec<(u64, ichor.scene.Place)> = []
     for h in st.held {
         let who = h.1
-        let (at, heading) = if who < 2 { (st.pawn.at, 0.0f32) } else if who - 2 < st.news.people.len() { (st.news.people[who - 2].at, st.news.people[who - 2].heading) } else { continue }
+        let (at, heading) = if who < 2 { (st.pawn.at, facing) } else if who - 2 < st.news.people.len() { (st.news.people[who - 2].at, st.news.people[who - 2].heading) } else { continue }
         let turn = math.Quat.from_rotation_y(-heading)
-        let hand = math.Transform.from_rotation_translation(turn, at.add(turn.mul_vec3(CARRIED)))
+        let ahead = turn.mul(ichor.scene.beam_ahead(st.beam_of(h.0)))
+        let hand = math.Transform.from_rotation_translation(ahead, at.add(turn.mul_vec3(CARRIED)))
         for x in m.movers_of(h.0) { out.push((x.0, hand.mul(x.1))) }
         hands.push((h.0, ichor.scene.Place { at: at.add(turn.mul_vec3(CARRIED)), turn }))
     }
@@ -379,7 +386,7 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
         }
         "light" => {
             if !st.arranged { st.arrange(m)? }
-            mark([st.light.lux(m, vec(n, 0), st.carried(m)).to_f64()])
+            mark([st.light.lux(m, vec(n, 0), st.carried(m, if n.len() > 3 { n[3].to_f32() } else { 0.0 })).to_f64()])
         }
         "size" => {
             for s in st.shapes { if s.name == text { return mark([s.size.x.to_f64(), s.size.y.to_f64(), s.size.z.to_f64(), s.middle.x.to_f64(), s.middle.y.to_f64(), s.middle.z.to_f64()]) } }

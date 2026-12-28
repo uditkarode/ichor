@@ -858,7 +858,7 @@ declare module "ichor" {
    * in kinds/: it stands still, is solid, and has no rules. `ichor help models` lists them.
    */
   export function put<K extends KindName>(kind: K, where: Where & Start<K> & Going<K>): Put
-  type Start<K extends KindName> = { /** What of its state is different at first from that in its kind: `put("jar", { on: "shelf", state: { holds: "flour" } })`. */ readonly state?: Partial<StateOf<K>> } & (Kinds[K] extends CharacterKind<infer _> ? { readonly patrol?: readonly Spot[]; readonly wait?: number; readonly items?: readonly KindName[] } : {})
+  type Start<K extends KindName> = { /** What of its state is different at first from that in its kind: `put("jar", { on: "shelf", state: { holds: "flour" } })`. */ readonly state?: Partial<StateOf<K>> } & (Kinds[K] extends CharacterKind<infer _> ? { readonly patrol?: readonly Spot[]; readonly wait?: number; /** What they come with: `items: ["hat", "blaster"]`. The last one that is not worn is in their hand. */ readonly items?: readonly KindName[] } : {})
   /** What a place can tell about a thing beside where it goes at first. */
   type Going<K extends KindName> = Kinds[K] extends CharacterKind<infer _> ? {} : { /** Points that it goes through by itself, from where it is put: see `travel` of its kind. */ readonly way?: readonly (Spot | Vec3)[] }
   /** What `spawn` can tell beside where it goes. */

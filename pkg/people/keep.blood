@@ -31,6 +31,7 @@ priv fn load_on(mut t: ichor.scene.Tape, mut x: Option<Load>) {
     t.vector(mut l.size)
     t.vector(mut l.between)
     t.real(mut l.half)
+    t.vector(mut l.shines)
     let n: u64 = 0
     for i in 0..GRIPS.len() { if GRIPS[i] == l.grip { n = i } }
     t.choice(mut n, GRIPS.len())

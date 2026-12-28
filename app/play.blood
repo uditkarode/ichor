@@ -521,7 +521,7 @@ priv fn Session.stunt_of(s: Session, acts: [ichor.game.Move], who: u64, role: u6
 /// How someone holds a thing.
 priv fn Session.load_of_thing(s: Session, thing: u64) -> ichor.people.Load {
     let shape = s.plays[0].stage.shape_of(s.motion, thing)
-    ichor.people.Load.of(shape.size, s.plays[0].stage.grips[thing]).made_of([(x.middle.sub(shape.middle), x.size) for x in shape.solids])
+    ichor.people.Load.of(shape.size, s.plays[0].stage.grips[thing]).made_of([(x.middle.sub(shape.middle), x.size) for x in shape.solids]).shining(s.plays[0].stage.beam_of(thing))
 }
 
 /// Whether a thing of the place is there to be seen, beside what people hold.

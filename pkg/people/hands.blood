@@ -18,8 +18,8 @@ namespace ichor.people
 }
 
 /// Something that someone holds: the box around it, and how they hold it. Two hands have a point between them that is `between`
-/// beside its middle, and are `half` to the left and to the right of that.
-@derive(Copy) pub struct Load { pub size: math.Vec3, pub grip: Grip, pub between: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub half: f32 = 0.0 }
+/// beside its middle, and are `half` to the left and to the right of that. `shines` is where its light goes when that goes one way, or zero.
+@derive(Copy) pub struct Load { pub size: math.Vec3, pub grip: Grip, pub between: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub half: f32 = 0.0, pub shines: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
 
 /// Meters from which a hand can't go around something, from which something is held between two hands, and up to which
 /// something is flat.
@@ -49,6 +49,8 @@ pub fn Load.of(size: math.Vec3, how: str) -> Load {
     }
     Load { size, grip, between: math.Vec3.new(0.0, low_on(size), 0.0), half: std.f32.min(size.x * 0.5, WIDEST) }
 }
+
+pub fn Load.shining(l: Load, way: math.Vec3) -> Load { Load { shines: way, ..l } }
 
 /// The farthest that a hand is from the middle of what two hands carry.
 priv const WIDEST: f32 = 0.35

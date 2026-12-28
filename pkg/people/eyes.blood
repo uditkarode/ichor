@@ -8,7 +8,7 @@ namespace ichor.people
 /// Meters that the eyes of the figure are behind the camera, so that its collar and its chin are.
 priv const BEHIND: f32 = 0.05
 /// How much of the way up and down that they look goes on in what they hold.
-priv const FOLLOWS: f32 = 0.3
+priv const FOLLOWS: f32 = 0.42
 /// Meters that a hand is short of a wall, and the farthest that it is drawn back for one.
 priv const SPARES: f32 = 0.12
 priv const DRAWN_BACK: f32 = 0.24
@@ -23,7 +23,7 @@ fn Actor.in_view(a: Actor, v: View, right: f32, down: f32, ahead: f32) -> math.V
     let level = math.Vec3.new(way.x, 0.0, way.z).normalize_or_zero()
     let off = std.f32.clamp(ahead + SPARES - v.room, 0.0, DRAWN_BACK)
     let up = -down * ahead * std.f32.clamp(v.low, 0.35, 0.65) + way.y * FOLLOWS - off * 0.3
-    back.mul_vec3(v.eye.sub(a.origin())).add(level.cross(math.Vec3.Y).scale(right)).add(level.scale(ahead - off)).add(math.Vec3.new(0.0, up, 0.0))
+    back.mul_vec3(v.eye.sub(a.origin())).add(level.cross(math.Vec3.Y).scale(right * std.f32.max(1.0 - off / ahead, 0.6))).add(level.scale(ahead - off)).add(math.Vec3.new(0.0, up, 0.0))
 }
 
 /// The turn from ahead to where the camera looks, over the ground.

@@ -28,7 +28,7 @@ import { nearest, Refusal, unknown } from "./refusal.js"
 import { CLEAR, FAINT } from "./sounds.js"
 import { aim, around, blast, fly, FAR, hitFor, isOnTarget, launch, reload, reloads, shoot, showAims, slide, stick, trace, traceTo } from "./shots.js"
 import type { AimState, Flight, Shot, Stuck } from "./shots.js"
-import { expire, removePerson, removeThing, spawn } from "./spawn.js"
+import { bring, expire, itemsOf, removePerson, removeThing, spawn } from "./spawn.js"
 import type { Spares, SpawnDef } from "./spawn.js"
 import { gestureNames, isGesture, isStance, mostOf, secondsOf, showStance, STANCES, stanceNames } from "./stances.js"
 import type { StanceState } from "./stances.js"
@@ -735,7 +735,7 @@ export class World {
       pick: (_, list: unknown[]) => { if (!list.length) throw new Refusal("there is nothing to pick from in an empty list"); return list[Math.floor(w.random() * list.length)] },
       sound: (_, name: string, at, how?: Loud) => w.emit(name, w.point(at), how, null),
       effect: (_, name: string, at, how?: EffectLook) => w.effect(name, w.point(at), how),
-      light: (_, at: V3) => host.light(at),
+      light: (_, at: V3) => host.light(at, w.s.player.heading),
       win: (_, text = "") => w.end("won", text),
       lose: (_, text = "") => w.end("lost", text),
       goTo: (_, place: string, how?: { at?: string }) => { if (!w.files.places.has(place)) throw unknown("place", place, [...w.files.places.keys()]); w.s.next = { place, ...how } },
@@ -996,7 +996,7 @@ export class World {
     const past = person ? -1 : this.number(what)
     const free = (to: V3): boolean => host.ray(from, to, past) === null
     if (!free(top) && !(person && free(add(what.at, [0, height * 0.6, 0])))) return 0
-    const lit = what === this.s.player ? this.s.player.lit : lightness(host.light(add(what.at, [0, height * 0.7, 0])))
+    const lit = what === this.s.player ? this.s.player.lit : lightness(host.light(add(what.at, [0, height * 0.7, 0]), this.s.player.heading))
     const near = 1 - (d / far) * 0.85
     const edge = 1 - 0.7 * (off / (wide / 2))
     const low = person && what.sneaks ? 0.7 : 1
@@ -1239,6 +1239,7 @@ export class World {
 
   /** Begins: `start` rules, and the first poses. */
   begin(): void {
+    for (const p of [...this.s.people]) { const put = p.spawned ? undefined : this.def.things[p.name]; if (put) bring(this, p, itemsOf(put)) }
     this.call(`${this.s.place}.start`, this.def.on?.["start"], {})
     for (const p of this.s.people) if (p.route.spots.length && p.task.name === "none") p.task = { ...resting(0), name: "patrol", step: 0 }
     for (const x of [...this.s.things, ...this.s.people]) if (!x.spawned) this.tell(x, "start")
@@ -1323,7 +1324,7 @@ export class World {
     fly(this, i.dt)
     this.meet()
     this.roam()
-    if (s.tick % EVERY.light === 0) s.player.lit = lightness(host.light(add(s.player.at, [0, s.player.height * 0.7, 0])))
+    if (s.tick % EVERY.light === 0) s.player.lit = lightness(host.light(add(s.player.at, [0, s.player.height * 0.7, 0]), s.player.heading))
     if (s.tick % EVERY.target === 0) s.player.target = this.aim()
     s.people.forEach((p, k) => { if ((s.tick + k) % EVERY.sight === 0) this.watch(p, i.dt * EVERY.sight) })
     this.listen()

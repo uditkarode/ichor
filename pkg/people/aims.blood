@@ -155,9 +155,9 @@ priv fn around_handle(point: math.Vec3, ahead: math.Vec3, up: math.Vec3, across:
     (Hold { at: point.sub(turn.mul_vec3(math.Vec3.new(PALM_AT, SKIN + thick * 0.5, 0.0))), turn, much: 1.0, elbow: across.scale(-0.55).add(math.Vec3.new(0.0, -0.8, -0.1)).normalize_or_zero(), sure: 0.8 }, Fist { index, ..around(thick) })
 }
 
-/// Whether it is held with its front ahead, as a flashlight or a sword: it is far longer from its front to its back than it is wide, and
-/// thick enough for fingers to go around it.
-fn Load.points_ahead(l: Load) -> bool { (l.grip == .Around || l.grip == .Flat) && l.size.z > 2.2 * std.f32.max(l.size.x, l.size.y) && std.f32.min(l.size.x, l.size.y) > 0.012 }
+/// Whether it is held with its front ahead, as a flashlight or a sword: its light goes one way, or it is far longer from its front to its
+/// back than it is wide, and thick enough for fingers to go around it.
+fn Load.points_ahead(l: Load) -> bool { l.shines != math.Vec3.ZERO && l.grip != .Handle && l.grip != .Both || (l.grip == .Around || l.grip == .Flat) && l.size.z > 2.2 * std.f32.max(l.size.x, l.size.y) && std.f32.min(l.size.x, l.size.y) > 0.012 }
 /// What is longer than this has its handle at its back end, and is held with its front up.
 priv const BLADE: f32 = 0.34
 
@@ -176,15 +176,17 @@ fn Actor.point_with(a: Actor, k: Kind, f: Frames, l: Load, hand: u64) -> (ichor.
     let side: f32 = if hand == 1 { 1.0 } else { -1.0 }
     let size = k.still.at[k.body.arms[1][0]].y / TALL
     let way = a.shows_way().normalize_or_zero()
-    let is_blade = l.size.z > BLADE
+    let shines = l.shines != math.Vec3.ZERO
+    let is_blade = !shines && l.size.z > BLADE
     if is_blade { way = way.add(math.Vec3.new(0.0, 1.1, 0.0)).add(way.cross(math.Vec3.Y).scale(-0.35 * side)).normalize_or_zero() }
     // From the hand to its middle.
-    let behind = if is_blade { l.size.z * 0.5 - 0.11 } else { l.size.z * 0.12 }
+    let long = if shines { l.size.mul(l.shines).abs().length() } else { l.size.z }
+    let behind = if is_blade { long * 0.5 - 0.11 } else { long * 0.12 }
     let held = if a.now.view is .Some(v) { a.in_view(v, 0.19 * side, 0.74, 0.42) } else {
         f.at[k.body.arms[hand][0]].add(f.turns[k.body.spine2].mul(k.chest.conjugate()).mul_vec3(math.Vec3.new(0.02 * side, -0.27, 0.27).scale(size)))
     }
     let turn = pointing(way)
     let (up, right) = (turn.mul_vec3(math.Vec3.Y), turn.mul_vec3(math.Vec3.X))
     let (hold, fist) = around_handle(held, way, up, right.scale(-side), l.thick(), 1.0)
-    (ichor.scene.Place { at: held.add(way.scale(behind)), turn }, hold, fist)
+    (ichor.scene.Place { at: held.add(way.scale(behind)), turn: turn.mul(ichor.scene.beam_ahead(l.shines)) }, hold, fist)
 }

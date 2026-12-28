@@ -304,7 +304,11 @@ fn Actor.use_hands(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, dt: 
         } else { for hand in 0..2u64 {
             if hand == 0 && l.grip != .Both { continue }
             put_hand(k, mut poses, hand, a.hold_of(k, poses, l, hand, own))
-            if a.now.act is .Some(x) { if x.deed == .Drink && (l.grip == .Around || l.grip == .Level) { put_hand(k, mut poses, hand, sip(k, poses, l, x)) } }
+            if a.now.act is .Some(x) { if x.deed == .Drink && (l.grip == .Around || l.grip == .Level) {
+                let sips = sip(k, poses, l, x)
+                // In their own eyes it is back before them between the sips.
+                put_hand(k, mut poses, hand, if a.now.view is .Some(_) { Hold { much: sips.much * x.tips(), ..sips } } else { sips })
+            } }
             fists[hand] = l.fist()
             closed[hand] = has
         } }
@@ -556,8 +560,8 @@ fn Load.in_hand(l: Load, w: Worn, hand: ichor.scene.Place, side: f32, arms: bool
     let own = l.beside(side)
     let turn = hand.turn.mul(own.turn)
     if l.grip == .Handle {
-        // It hangs from the hand.
-        let hangs = math.Quat.from_rotation_arc(turn.mul_vec3(math.Vec3.Y), math.Vec3.Y).mul(turn)
+        // It hangs from the hand, with its light ahead.
+        let hangs = if l.shines.length() > 0.5 && l.shines.y.abs() < 0.7 { pointing(math.Vec3.Z).mul(ichor.scene.beam_ahead(math.Vec3.new(l.shines.x, 0.0, l.shines.z))) } else { math.Quat.from_rotation_arc(turn.mul_vec3(math.Vec3.Y), math.Vec3.Y).mul(turn) }
         return w.in_world(hand.at.add(hand.turn.mul_vec3(HANDLE)).sub(math.Vec3.new(0.0, l.size.y * 0.5, 0.0)), hangs)
     }
     if l.stands() && !arms {

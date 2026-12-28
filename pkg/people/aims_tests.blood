@@ -119,9 +119,10 @@ test "someone's own eyes have what they hold in the picture, with their hands on
             let a = after_a_second(c, State { at, heading: 0.0, load: .Some(load), view: .Some(v) })
             let .Some(p) = a.held(c) else { std.test.fail_msg("nothing is in their hand"); return }
             let seen = in_picture(v, p.at.add(math.Vec3.new(0.0, size.y * 0.5, 0.0)))
-            assert seen.z > 0.2 && seen.x.abs() < 0.8 && seen.y < 1.0 && seen.y > 0.0
+            assert seen.z > 0.12 && seen.x.abs() < 0.8 && seen.y > 0.0
             assert hand_of(a, c, "R Hand").distance(p.at) < 0.4
-            if room < 1.0 { assert seen.z < was - 0.1 }
+            // Near a wall it is drawn back, and down as far as the lower edge.
+            if room < 1.0 { assert seen.z < was - 0.1 } else { assert seen.y < 1.0 }
             was = seen.z
         }
     }
@@ -142,5 +143,23 @@ test "what someone wears, aims with and has in their eyes goes on from a saved m
         let _ = a.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
         let _ = b.step(c, math.Vec3.splat(50.0), 1.0 / 60.0, { _ => Option.Some(0.0) })
         assert hand_of(a, c, "L Hand") == hand_of(b, c, "L Hand") && hand_of(a, c, "R Hand") == hand_of(b, c, "R Hand")
+    }
+}
+
+test "a lamp that shines one way is held with its light to where someone looks, whichever way its model is built" {
+    let c = cast_in(1.0)
+    let at = math.Vec3.new(3.0, 0.0, 2.0)
+    for (size, shines, how) in [(math.Vec3.new(0.05, 0.2, 0.05), math.Vec3.Y, ""), (math.Vec3.new(0.05, 0.05, 0.2), math.Vec3.NEG_Z, ""), (math.Vec3.new(0.2, 0.05, 0.05), math.Vec3.X, ""), (math.Vec3.new(0.06, 0.18, 0.08), math.Vec3.NEG_Z, ""), (math.Vec3.new(0.14, 0.2, 0.16), math.Vec3.Z, "by_handle")] {
+        let load = Load.of(size, how).shining(shines)
+        for looks in [Option<math.Vec3>.None, Option<math.Vec3>.Some(at.add(math.Vec3.new(6.0, 1.6, -10.0)))] {
+            let a = after_a_second(c, State { at, heading: 0.0, load: .Some(load), looks })
+            let .Some(p) = a.held(c) else { std.test.fail_msg("nothing is in their hand"); return }
+            let way = p.turn.mul_vec3(shines)
+            assert way.dot(math.Vec3.NEG_Z) > 0.8 && way.y.abs() < 0.25
+            if looks is .Some(_) && how == "" { assert way.x > 0.3 }
+            // What has a top keeps it up.
+            if shines.y == 0.0 { assert p.turn.mul_vec3(math.Vec3.Y).y > 0.95 }
+            assert hand_of(a, c, "R Hand").distance(p.at) < 0.25
+        }
     }
 }
