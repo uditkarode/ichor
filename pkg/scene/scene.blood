@@ -41,7 +41,9 @@ pub const MATERIAL_RUNS: u32 = 262144
 /// Open ground, whose layers `shaders/core/land.h` works out from where it is. With a `depth` of 1 it is rock everywhere.
 pub const MATERIAL_LAND: u32 = 524288
 /// With `MATERIAL_GLASS`: the surface of a lake, a river or a sea. `cutoff` says how strong its waves are, from 0 to 1.
-pub const MATERIAL_WATER: u32 = 1048576
+pub const MATERIAL_WATER: u32 = 16777216
+/// Lamps that shine one way have the number of their beam in the four bits from here on, or 0 for those that shine all around.
+pub const BEAM_SHIFT: u32 = 20
 
 @derive(Copy) pub struct Material {
     pub base: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }

@@ -231,9 +231,8 @@ const calls: Record<string, (text: string) => unknown> = {
     if (i.put !== undefined) {
       const x = typeof i.put === "string" && (w.thing(i.put) ?? w.person(i.put)) ? i.put : null
       const who = x === null ? undefined : w.person(x)
-      const at = x && w.map.before(x)
       if (who) putBefore(w, who)
-      else w.playerFace.put(at ? { at } : x ? { next_to: x } : { at: i.put })
+      else w.playerFace.put(i.put)
       if (x) w.playerFace.lookAt(x)
       return shown(w, true)
     }
@@ -349,8 +348,11 @@ const calls: Record<string, (text: string) => unknown> = {
     for (const place of w.won) found.proven.add(place)
     for (const p of bot.ugly) if (!found.failed.some(f => f.why === p.why)) found.failed.push({ test: name, ...p })
     for (const p of w.costs.slow()) if (!found.failed.some(f => f.at === p.at && f.help)) found.failed.push({ test: name, ...p })
-    if (error === null) found.passed.push(name)
-    else found.failed.push({ test: name, step: bot.step, second: tenth(w.s.time), ...told(error), happened: w.story.told(HAPPENED) })
+    if (error === null) { found.passed.push(name); return undefined }
+    // A thing that found no place is told about already.
+    const lost = Object.keys(game().files.places.get(w.s.place)!.things).filter(n => !w.thing(n) && !w.person(n)), why = told(error).why
+    if (lost.some(n => why.includes(`"${n}"`))) return undefined
+    found.failed.push({ test: name, step: bot.step, second: tenth(w.s.time), ...told(error), happened: w.story.told(HAPPENED) })
     return undefined
   },
 
@@ -367,10 +369,11 @@ const calls: Record<string, (text: string) => unknown> = {
   /** All that the bots found, with a note beside it. */
   engine_bots_answer(text: string) { return bots!.answer(JSON.parse(text) as string) },
 
-  /** Mistakes of the compiler and of `engine_load`, for `engine_answer`. Returns something when there are any. */
+  /** Mistakes of the compiler and of `engine_load`, for `engine_answer`. Returns something when the tests can't be played with them. */
   engine_found(text: string) {
-    found.failed.push(...loadProblems, ...explain(text, game(), () => true))
-    return found.failed.length ? found.failed.length : undefined
+    const all = explain(text, game(), () => true), stops = loadProblems.length + explain(text, game(), n => !UNUSED.includes(n)).length
+    found.failed.push(...loadProblems, ...all)
+    return stops || undefined
   },
   /** The same for a game that is to run, which names that nothing uses are no hindrance for. */
   engine_runs(text: string) {
@@ -501,7 +504,7 @@ function boxMade(files: Files, name: string): ModelMade {
 }
 /** The materials that files in assets/ describe. */
 const materialsMade = (files: Files): MaterialMade[] => [...files.materials].map(([name, m]) => ({
-  name, of: m.of ?? null, pictures: m.pictures ?? null, wide: m.wide ?? null, color: m.color ?? null, rough: m.rough ?? null, metal: m.metal ?? null, glow: m.glow ?? null, like: m.like ?? null,
+  name, of: m.of ?? null, pictures: m.pictures ?? null, wide: m.wide ?? null, color: m.color ?? null, rough: m.rough ?? null, metal: m.metal ?? null, glow: m.glow ?? null, beam: m.beam ?? null, like: m.like ?? null,
 }))
 /** A model as the engine makes it. One without a definition is a file of the library, with the size `size`. */
 const modelMade = (def: ModelDef | undefined, name: string, size: [number, number, number]): ModelMade => ({ name, size: def?.size ?? size, file: def?.file ?? null, turn: def?.turn ?? 0, parts: def?.parts ?? null })

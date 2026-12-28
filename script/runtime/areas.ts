@@ -229,8 +229,9 @@ const covers = (a: AreaAt, x: number, z: number, slack = 0): boolean => {
 }
 
 /** Whether a point is in an area: neither in another room that stands in it nor in a part that has a name of its own. */
-export function isIn(level: Pick<Layout, "areas">, at: V3, area: string): boolean {
-  const a = level.areas[area]
+export function isIn(level: Pick<Layout, "areas" | "doors">, at: V3, area: string): boolean {
+  const a = level.areas[area], door = throughDoor(level, at)
+  if (a && a.kind !== "zone" && door !== null) return door === area
   if (!a || !covers(a, at[0], at[2])) return false
   if (a.uneven ? !a.uneven.holds(at[0], at[2], at[1]) : at[1] < a.floor - 0.5 || at[1] > a.floor + (a.height ?? 100)) return false
   if (a.without.some(n => level.areas[n] && covers(level.areas[n], at[0], at[2]))) return false
@@ -242,8 +243,19 @@ export function isIn(level: Pick<Layout, "areas">, at: V3, area: string): boolea
   return true
 }
 
+/** For a point in a doorway, the area on that side of it. */
+function throughDoor(level: Pick<Layout, "doors">, at: V3): string | null {
+  for (const d of level.doors) {
+    const [u, v] = inward(axes(d.at[0], d.at[2], d.heading), at[0], at[2])
+    if (Math.abs(u) <= d.wide / 2 + 0.05 && Math.abs(v) <= d.deep / 2 + 0.01 && at[1] >= d.at[1] - 0.3 && at[1] <= d.at[1] + d.high) return v < 0 ? d.to : d.of
+  }
+  return null
+}
+
 /** The smallest area that a point is in. */
-export function areaOf(level: Pick<Layout, "areas">, at: V3): string | null {
+export function areaOf(level: Pick<Layout, "areas" | "doors">, at: V3): string | null {
+  const door = throughDoor(level, at)
+  if (door !== null) return door
   let best: string | null = null, size = Infinity
   for (const n in level.areas) {
     const a = level.areas[n]!
@@ -732,7 +744,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>,
   const begin = (at: string, facing: Facing | null): Layout["start"] => ({ spot: at, at: spots[at]!, area: at.split(".")[0]!, facing })
   const facing = ("facing" in told ? told.facing : undefined) ?? null
   let start = begin(scene.start.at, scene.start.facing)
-  if (typeof told.at !== "string") start = { spot: null, at: told.at, area: areaOf({ areas }, [told.at[0], told.at[1] + 0.1, told.at[2]]), facing }
+  if (typeof told.at !== "string") start = { spot: null, at: told.at, area: areaOf({ areas, doors }, [told.at[0], told.at[1] + 0.1, told.at[2]]), facing }
   else if (spots[told.at]) start = begin(told.at, facing)
   else if (!failed.has(told.at.split(".")[0]!)) refused.push(unknown("spot", told.at, Object.keys(spots), { at: "start", example: `start: "${scene.start.at}"` }))
   // Someone has to be able to get into each room, unless they begin in it.

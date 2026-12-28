@@ -145,8 +145,11 @@ float3 sent_back(FRAME, Bounce s, float3 dir, float3 sunless, float3 sun) {
 struct Arrival {
     // What the surface gives back, or the sky.
     float3 light;
-    // What a lamp gives off.
+    // What a lamp gives off, in the middle of its beam if it has one, the share of that which comes this way, and for a beam the
+    // normal of the lamp as `pack_lamp_normal` makes it.
     float3 glow;
+    float beam;
+    uint lamp;
     // The point the light comes from, or the direction when it is the sky.
     float3 p;
     float3 n;
@@ -218,6 +221,8 @@ Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sh
     Arrival a;
     a.light_pdf = 0.0f;
     a.glow = float3(0.0f);
+    a.beam = 1.0f;
+    a.lamp = 0u;
     a.matte = true;
     a.open = false;
     a.white = a.sunny = float3(0.0f);
@@ -240,7 +245,10 @@ Arrival arrive(FRAME, bool sky, float3 p, float3 dir, Hit h, float cone, bool sh
     a.lit = s.ng;
     if (s.light != NO_LIGHT) {
         Light l = F.lights[s.light];
-        a.glow = sharp ? s.glow : float3(l.radiance) * lamp_power(F, l.flags);
+        // As bright as in the middle of its beam. `path_light` tells how much of that goes the way of the path.
+        a.beam = beam_towards(l.flags, light_normal(l), -dir);
+        a.glow = sharp ? s.glow / max(a.beam, 1e-6f) : float3(l.radiance) * lamp_power(F, l.flags);
+        if ((l.flags & MATERIAL_BEAM) != 0u) a.lamp = pack_lamp_normal(normalize(light_normal(l)), l.flags);
         a.light_pdf = F.aliases[s.light].pdf / max(l.area, 1e-12f);
     }
     a.matte = !sharp;

@@ -485,6 +485,12 @@ class Filler {
       : s!.tops.map(o => ({ at: [o.x, o.z] as const, hu: o.hu, hv: o.hv, turn: o.turn, heading: s!.heading }))
     const area = only ?? (p ? p.area : s!.area)
     if (!area) { this.why = `${to} is in no area`; return null }
+    // Beside what hangs on a wall, small things hang at the height of its middle. Furniture stands on the floor.
+    if (p && how.y === null && w.height === undefined && !p.on && !t.facts.person && t.facts.body !== "loose" && t.size[2] < 0.3 && t.size[1] < 0.8) {
+      const { floor } = this.level.areas[area]!
+      if (p.block.at[1] - p.block.half[1] > floor + 0.3) how = { ...how, y: Math.max(p.block.at[1] - t.size[1] / 2, floor) }
+    }
+    if (w.height !== undefined) how = { ...how, y: this.level.areas[area]!.floor + w.height }
     // Beside what belongs to the scene there can be a rail or a foot in the way.
     const least = t.facts.person ? 0.3 : 0.05, gaps = w.gap !== undefined ? [w.gap] : s ? [least, least + 0.1, least + 0.2] : [least]
     for (const gap of gaps) for (const o of anchors) {
@@ -496,9 +502,9 @@ class Filler {
         if (!way) { this.why = `there is no side ${side}`; return null }
         const flat = isAlong(way), back = wrap(o.heading + (way === "north" ? Math.PI : 0))
         const home = this.board(area), own = this.spin(t, w, home.area, o.at[0], o.at[1], back, x)
-        const reach = Math.max((flat ? r.u1 + own.hu : r.v1 + own.hv) - 0.1, 0), across = signOf(way) * ((flat ? r.v1 + own.hv : r.u1 + own.hu) + gap)
+        const across = signOf(way) * ((flat ? r.v1 + own.hv : r.u1 + own.hu) + gap)
         // With a wall behind both, their backs are in one line.
-        const wish = !flat && p?.walled ? r.v1 - own.hv : 0
+        const wish = !flat && p?.walled ? r.v1 - own.hv : 0, reach = Math.max((flat ? r.u1 + own.hu : r.v1 + own.hv) - 0.1, Math.abs(wish))
         // A door belongs right before what it closes.
         for (const l of t.facts.hinge ? [0] : nearestFirst([[-reach, reach]], wish, 0.1)) {
           const [wx, wz] = flat ? outward(x, l, across) : outward(x, across, l)
@@ -687,11 +693,13 @@ const KEYS = ["in", "on", "against", "corner", "next_to", "side", "at", "fills",
 const written = (name: string, kind: string, w: PutFacts["where"]): string =>
   `${name}: put("${kind}", { ${KEYS.filter(k => w[k] !== undefined).map(k => `${k}: ${JSON.stringify(w[k]).replaceAll(",", ", ")}`).join(", ")} })`
 
+/** Areas that were refused and are not there. Each has its own refusal, so what names one is not wrong too. */
+const refusedAreas = (level: Layout): string[] => level.refused.map(r => r.more.at ?? "").filter(a => a.startsWith("areas.")).map(a => a.slice(6)).filter(a => !level.areas[a])
+
 /** The areas, things and spots that a put names, and what is wrong with them. */
 function misnamed(name: string, kind: string, w: PutFacts["where"], level: Layout, things: Readonly<Record<string, unknown>>, at: string): Refusal[] {
   const out: Refusal[] = [], areas = Object.keys(level.areas), spots = Object.keys(level.spots), surfaces = Object.keys(level.surfaces), others = Object.keys(things).filter(n => n !== name)
-  // A room that was refused has its own refusal, so what names it is not wrong too.
-  const gone = level.refused.map(r => r.more.at ?? "").filter(a => a.startsWith("areas.")).map(a => a.slice(6))
+  const gone = refusedAreas(level)
   const check = (what: string, word: unknown, names: readonly string[], more: object = {}): void => {
     if (typeof word === "string" && !names.includes(word) && !gone.includes(word.split(".")[0]!)) out.push(unknown(what, word, names, { at, ...more }))
   }
@@ -815,7 +823,17 @@ export function fill(place: PlaceFacts, level: Layout, kinds: KindsFacts, host: 
   // Each put by itself: its names, its kind, and relations that go together.
   const scenery = new Scenery(host.open, host.cells())
   const items: Record<string, Item> = {}, first = new Filler(level, kinds, host, scenery, sizes, patrols)
+  // What goes into a refused area waits for that one, and so does what goes on or beside it.
+  const gone = refusedAreas(level), waits = new Set<string>()
+  for (let before = -1; gone.length && before < waits.size;) {
+    before = waits.size
+    for (const name in things) {
+      const w = things[name]!.where
+      if ([w.in, w.at, w.next_to, w.fills].some(x => typeof x === "string" && gone.includes(x.split(".")[0]!)) || [w.on, w.next_to].some(x => x !== undefined && waits.has(x))) waits.add(name)
+    }
+  }
   for (const name in things) {
+    if (waits.has(name)) continue
     const { put: kind, where: w } = things[name]!, wrong = misnamed(name, kind, w, level, things, at(name))
     if (level.areas[name]) wrong.push(new Refusal(`both a thing and an area are called ${name}`, { at: at(name), example: written(`the_${name}`, kind, w) }))
     if (!kinds[kind]) wrong.push(unknown("kind", kind, Object.keys(kinds), { at: at(name) }))

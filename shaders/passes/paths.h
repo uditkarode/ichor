@@ -37,7 +37,7 @@ KERNEL_LINE(find_lamps) {
         Light l = F.lights[k.light];
         Reservoir c = no_path();
         c.p = light_point(l, random2(rng));
-        c.n = pack_direction(normalize(cross(float3(l.e1), float3(l.e2))));
+        c.n = pack_lamp_normal(normalize(light_normal(l)), l.flags);
         c.light = pack_light(float3(l.radiance) * lamp_power(F, l.flags));
         // Rays that find lamps by themselves are weighed against the chance that a lamp has everywhere.
         c.light_pdf = k.common / max(l.area, 1e-12f);
@@ -164,10 +164,10 @@ KERNEL_LINE(find_paths) {
         uint flags = PATH_EXISTS | (a.sky ? PATH_SKY : 0u) | (specular ? PATH_SPECULAR : 0u);
         // The glow of a lamp is weighed against the rays that aim at lamps, and what it gives back is not. A path carries
         // one of them. Where the cache has no entry for what a lamp gives back, that counts as zero.
-        float shines = luminance(a.glow), gives = luminance(a.light), own = a.light_pdf <= 0.0f ? 0.0f : gives <= 0.0f ? 1.0f : clamp(shines / (shines + gives), 0.1f, 0.9f);
+        float shines = luminance(a.glow) * a.beam, gives = luminance(a.light), own = a.light_pdf <= 0.0f ? 0.0f : gives <= 0.0f ? 1.0f : clamp(shines / (shines + gives), 0.1f, 0.9f);
         if (own > 0.0f && random(rng) < own) {
             // It keeps its strength: its weight already leaves the bright cases to the rays that aim at lamps.
-            c = path_of(a.p, pack_direction(a.n), a.glow / own, a.light_pdf, flags);
+            c = path_of(a.p, a.lamp != 0u ? a.lamp : pack_lamp_normal(a.n, 0u), a.glow / own, a.light_pdf, flags);
             a.open = false;
         } else if (a.open) {
             Pending w;
