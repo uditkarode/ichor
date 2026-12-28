@@ -165,7 +165,7 @@ MATERIALS = {
     "meter": {"rough": 0.4, "maps": {"color": "meter"}},
     "zone": {"rough": 0.4, "maps": {"color": "zone"}},
     "poster_shop": {"rough": 0.12, "maps": {"color": "poster_shop"}},
-    "led_green": {"color": (0.1, 0.3, 0.2), "glow": (0.1, 3.2, 0.9)},
+    "led_green": {"color": (0.1, 0.3, 0.2), "glow": (0.75, 2.3, 1.35)},
     "napkin": {"color": (0.80, 0.79, 0.77), "rough": 0.9},
     "pole": {"rough": 0.45, "maps": {"color": "pole"}, "size": 1.0},
     "signback": {"color": (0.17, 0.155, 0.145), "rough": 0.6},
