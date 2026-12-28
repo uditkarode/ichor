@@ -7,6 +7,8 @@ pub struct Play {
     priv folders: ichor.game.Folders
     priv library: str
     pub place: str
+    /// The characters by their names, in the order that the engine counts them in.
+    names: Vec<str>
     /// How the scripts told the scene and the things of the place. The world is made of these.
     priv base: str
     priv filling: str
@@ -88,7 +90,7 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         let world = ichor.render.World.load(dev, move s, settings.texture_limit, "shaders")?
         let session = Session.new(ichor.render.Renderer.new(dev, move world, view_, move settings, "shaders")?, move motion, move people, Hearing.new([]))
         for x in settings_ { session.put(x.0, x.1) }
-        session.plays.push(Play { game: move g, stage: move stage, folders: folders.clone(), library, place: which, base: base_text, filling: filling_text, stamp })
+        session.plays.push(Play { game: move g, stage: move stage, folders: folders.clone(), library, place: which, names: [p.name.clone() for p in filling.people], base: base_text, filling: filling_text, stamp })
         session.player.on = true
         if filling.player is .Some(_) {
             session.player.pawn = session.plays[0].stage.pawn.clone()
@@ -334,7 +336,15 @@ fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
     let told = try { s.plays[0].ask(mut s.motion, "engine_replay", how.finish())? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
     let .Some(r) = (try std.json.decode<Replay>(told)).ok() else { fail Refused { why: "the test can't be read: $told" } }
     let ends: Vec<u64> = [r.ticks * (k + 1) / count for k in 0..count]
-    if w.text("at") is .Some(_) { ends = [std.num.min((w.number("at", 0.0)? * 60.0).to_u64(), r.ticks)] }
+    if w.text("at") is .Some(_) || w.text("every") is .Some(_) {
+        let (at, every) = (w.number("at", 0.0)?, w.number("every", 0.0)?)
+        let many = if w.text("every") is .Some(_) { count } else { 1 }
+        ends = [std.num.min((std.f32.max(at + every * k.to_f32(), 0.0) * 60.0).to_u64(), r.ticks) for k in 0..many]
+    }
+    s.eyes_on = s.beside(w)?
+    defer s.eyes_on = .None
+    let joined = w.number("strip", 0.0)? != 0.0
+    let strip = Strip.new(s.eyes_on is .Some(_), s.r.settings.width, s.r.settings.height, ends.len())
     try { j.field_raw("test", told)? } catch { std.json.Bad { .. } => {} }
     s.plays[0].stage.news = ichor.game.News {}
     s.plays[0].replays = true
@@ -349,8 +359,15 @@ fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
             tick += 1
         }
         let path = w.text("out") ?? "out/${w.plain[0]}.png"
-        if ends.len() > 1 { path = path.replace(".png", "-${k + 1}.png") }
         let p = s.r.picture()?
+        if joined {
+            strip.add(s.r.settings.width, s.r.settings.height, p, k + 1, tick.to_f64() / 60.0)?
+            if k + 1 < ends.len() { continue }
+            let _ = strip.save(path)?
+            j.str(std.path.join(s.folder, path))
+            break
+        }
+        if ends.len() > 1 { path = path.replace(".png", "-${k + 1}.png") }
         let _ = save_png(path, s.r.settings.width, s.r.settings.height, p, wide)?
         j.begin_object()
         j.field_str("path", std.path.join(s.folder, path))

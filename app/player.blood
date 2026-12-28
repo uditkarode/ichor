@@ -198,7 +198,7 @@ fn Session.look_out(mut s: Session, seconds: f32) {
     if s.player.body is .None { return }
     let p = s.player.pawn
     let now = ichor.people.State { at: p.at, heading: s.player.heading, speed: p.velocity.dot(way_of(s.player.heading)), aloft: !p.on_ground }
-    s.people.lead(now, eyes.add(f.scale(3.0)), !s.player.behind || s.r.camera.eye.distance(eyes) < TOO_NEAR)
+    s.people.lead(now, eyes.add(f.scale(3.0)), s.eyes_on is .None && (!s.player.behind || s.r.camera.eye.distance(eyes) < TOO_NEAR))
 }
 
 /// Moves the player by the keys that are down, or along their way.

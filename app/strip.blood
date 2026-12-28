@@ -1,0 +1,168 @@
+/// Movements as pictures side by side: some moments of a world that runs, with a camera that can go along with someone.
+namespace ichor
+
+/// A camera beside someone, that goes where they go. `way` is where it looks from, in radians clockwise from north.
+@derive(Copy) pub struct Beside { who: u64, way: f32, far: f32, above: bool = false }
+
+/// The sides that someone can be seen from, with the degrees clockwise from the way that they face.
+const SIDES: [(str, f32); 5] = [("front", 0.0), ("right", 90.0), ("back", 180.0), ("left", 270.0), ("above", 0.0)]
+/// The height that the camera is at and looks at, and how much it takes in from top to bottom, in radians.
+const MIDDLE: f32 = 0.95
+const TAKES_IN: f32 = 0.8
+/// Pixels of a strip from left to right, how many pictures of one person are in a row, and how many of all there is.
+const STRIP_WIDE: u32 = 1920
+const OF_ONE: u64 = 8
+const OF_ALL: u64 = 4
+/// The width of a picture of one person beside its height.
+const NARROW: f32 = 0.62
+
+fn strip_args() -> Vec<Arg> { [
+    text("of", "player, the name of a character or the index of a person, whom the camera goes along with"), choice("from", [x.0.clone() for x in SIDES], "the side of them that the camera is on, right by default")
+    num("far", "meters from them to the camera, 3 by default")
+] }
+
+/// The person that a command names: the player's body, a character of the game, or as `people` tells it.
+priv fn Session.someone(s: Session, name: str) -> u64 fails { Refused } {
+    if name == "player" { return s.player.body ?? fail Refused { why: "the player has no figure", example: "player: { figure: \"Male_Adult_04\" }" } }
+    let names: Vec<str> = []
+    if s.plays.len() > 0 {
+        names = s.plays[0].names.clone()
+        for i in 0..names.len() { if names[i] == name { return s.people.first_role() + i } }
+    }
+    names.push("player")
+    s.people.named(name) ?? fail Refused { why: "there is nobody named $name", valid: names }
+}
+
+/// The camera that `of`, `from` and `far` ask for.
+fn Session.beside(s: Session, w: Words) -> Option<Beside> fails { Refused } {
+    let .Some(name) = w.text("of") else { return .None }
+    let who = s.someone(name)?
+    let from_ = w.text("from") ?? "right"
+    let turn: f32 = 0.0
+    for x in SIDES { if x.0 == from_ { turn = x.1 * RADIANS } }
+    .Some(Beside { who, way: s.people.all[who].now.heading + turn, far: std.f32.clamp(w.number("far", 3.0)?, 0.3, 50.0), above: from_ == "above" })
+}
+
+/// Where that camera is now. It comes nearer where a wall is in the way.
+fn Session.camera_beside(s: Session, b: Beside) -> ichor.render.Camera {
+    let to = s.people.all[b.who].now.at.add(math.Vec3.new(0.0, MIDDLE, 0.0))
+    let out = if b.above { math.Vec3.new(0.0, 1.0, 0.001).normalize_or_zero() } else { way_of(b.way) }
+    let eye = to.add(out.scale(std.f32.max(s.motion.clear(to, to.add(out.scale(b.far)), 0.1) * b.far, 0.3)))
+    ichor.render.Camera { eye, forward: out.scale(-1.0), fov_y: TAKES_IN, roll: 0.0 }
+}
+
+/// Pictures that are collected for one file, each with its number and its second.
+pub struct Strip { cells: Vec<image.Image> = [], narrow: bool, wide: u32, high: u32 }
+
+fn Strip.new(narrow: bool, width: u32, height: u32, count: u64) -> Strip {
+    let row = std.num.min(count, if narrow { OF_ONE } else { OF_ALL })
+    let wide = STRIP_WIDE / std.num.max(row, 3).to_u32()
+    let shape = if narrow { NARROW } else { width.to_f32() / height.to_f32() }
+    Strip { narrow, wide, high: std.num.min((wide.to_f32() / shape).to_u32(), height) }
+}
+
+/// Adds a picture: its middle when it is about one person.
+fn Strip.add(mut p: Strip, width: u32, height: u32, pixels: [u32], number: u64, seconds: f64) fails { image.Error } {
+    let part_ = if p.narrow { std.num.min((height.to_f32() * p.wide.to_f32() / p.high.to_f32()).to_u32(), width) } else { width }
+    let left = (width - part_) / 2
+    let bytes: Vec<u8> = Vec.with_capacity(part_.to_u64() * height.to_u64() * 4)
+    for y in 0..height { for x in left..left + part_ {
+        let c = pixels[y.to_u64() * width.to_u64() + x.to_u64()]
+        for shift in [0u32, 8, 16] { bytes.push((c >> shift).to_u8()) }
+        bytes.push(255)
+    } }
+    let cell = image.resize(image.Image { w: part_, h: height, pixels: move bytes }, p.wide, p.high)?
+    let tenths = std.f64.round(seconds * 100.0).to_u64()
+    let (whole, rest) = (tenths / 100, tenths % 100)
+    write_digits(mut cell, "$number  $whole.${if rest < 10 { "0" } else { "" }}$rest")
+    p.cells.append_move([cell])
+}
+
+/// Writes all pictures into one file, in rows. Returns its size.
+fn Strip.save(p: Strip, path: str) -> (u32, u32) needs { std.sys.Fs } fails { std.sys.IoError, image.Error } {
+    let row = std.num.max(std.num.min(p.cells.len(), (STRIP_WIDE / p.wide).to_u64()), 1)
+    let rows = (p.cells.len() + row - 1) / row
+    let (w, h) = (p.wide.to_u64() * row, p.high.to_u64() * rows)
+    let out: Vec<u8> = std.Vec.filled(w * h * 4, 255u8)
+    for k in 0..p.cells.len() {
+        let (x0, y0) = (k % row * p.wide.to_u64(), k / row * p.high.to_u64())
+        for y in 0..p.high.to_u64() { for x in 1..p.wide.to_u64() { for c in 0..3u64 {
+            out[((y0 + y) * w + x0 + x) * 4 + c] = p.cells[k].pixels[(y * p.wide.to_u64() + x) * 4 + c]
+        } } }
+    }
+    let folder = std.path.parent(path) ?? ""
+    if folder != "" { std.sys.Fs.make_dir_all(folder)? }
+    std.sys.Fs.write(path, image.png_encode(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move out })?)?
+    (w.to_u32(), h.to_u32())
+}
+
+/// The digits as rows of five dots, the first dot in the highest bit.
+const DIGITS: [[u8; 7]; 10] = [
+    [14, 17, 19, 21, 25, 17, 14], [4, 12, 4, 4, 4, 4, 14], [14, 17, 1, 2, 4, 8, 31], [31, 2, 4, 2, 1, 17, 14], [2, 6, 10, 18, 31, 2, 2]
+    [31, 16, 30, 1, 1, 17, 14], [6, 8, 16, 30, 17, 17, 14], [31, 1, 2, 4, 8, 8, 8], [14, 17, 17, 14, 17, 17, 14], [14, 17, 17, 15, 1, 2, 12]
+]
+/// Pixels for a dot.
+const DOT: u64 = 2
+
+/// Writes digits, points and spaces into the upper left corner, white on black.
+priv fn write_digits(mut cell: image.Image, text: str) {
+    let w = cell.w.to_u64()
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        for y in 0..9u64 { for x in 0..6u64 {
+            let on = false
+            if y >= 1 && y < 8 && x >= 1 {
+                if c >= '0' && c <= '9' { on = DIGITS[(c - '0').to_u64()][y - 1] >> (5 - x).to_u8() & 1 == 1 } else { on = c == '.' && y == 7 && x == 3 }
+            }
+            for dy in 0..DOT { for dx in 0..DOT {
+                let at = ((y * DOT + dy) * w + (i * 6 + x) * DOT + dx) * 4
+                if (i * 6 + x) * DOT + dx < w && at + 2 < cell.pixels.len() { for k in 0..3u64 { cell.pixels[at + k] = if on { 255 } else { 0 } } }
+            } }
+        } }
+    }
+}
+
+/// Lets the world run and saves moments of it side by side in one picture.
+fn Session.strip(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
+    let count = std.num.clamp(w.count("count", 8, 64)?, 1, 64)
+    let every = std.num.max(s.frames_in(w.number("every", 0.15)?)?, 1)
+    let keys = w.text("press") ?? ""
+    s.eyes_on = s.beside(w)?
+    defer s.eyes_on = .None
+    if keys != "" {
+        let seconds = w.number("seconds", (count * every).to_f32() / 60.0)?
+        for k in keys.split(",") {
+            if !holds(KEYS, k) { fail Refused { why: "there is no key $k", valid: [x.clone() for x in KEYS] } }
+            s.hold(k, s.time + seconds.to_f64())?
+        }
+    }
+    let (width, height) = (s.r.settings.width, s.r.settings.height)
+    let p = Strip.new(s.eyes_on is .Some(_), width, height, count)
+    // The first picture is as clean as the others once the camera has been there for some frames.
+    for _ in 0..LEAD { s.advance(0.0)? }
+    let began = s.time
+    for k in 0..count {
+        if k > 0 { for _ in 0..every { s.advance(1.0 / 60.0)? } }
+        p.add(width, height, s.r.picture()?, k + 1, s.time - began)?
+    }
+    let path = w.text("out") ?? "out/strip.png"
+    let _ = p.save(path)?
+    j.field_str("path", std.path.join(s.folder, path))
+    s.put_state(mut j)
+}
+
+test "digits are written where they belong" {
+    let cell = image.Image { w: 40, h: 20, pixels: std.Vec.filled(40 * 20 * 4, 128u8) }
+    write_digits(mut cell, "1.")
+    // The foot of the 1, the space beside it, and the point.
+    assert cell.pixels[(15 * 40 + 6) * 4] == 255 && cell.pixels[(15 * 40 + 1) * 4] == 0
+    assert cell.pixels[(15 * 40 + 18) * 4] == 255 && cell.pixels[(3 * 40 + 18) * 4] == 0
+    assert cell.pixels[(19 * 40 + 6) * 4] == 128
+}
+
+test "pictures of a strip stand beside each other" {
+    let p = Strip.new(false, 64, 36, 2)
+    for k in 0..2u64 { p.add(64, 36, std.Vec.filled(64 * 36, 0x00ff0000u32), k + 1, 0.5) ?? {} }
+    assert p.cells.len() == 2 && p.cells[0].w == 640
+    assert p.cells[1].pixels[p.cells[1].pixels.len() - 2] == 255
+}
