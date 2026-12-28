@@ -72,7 +72,8 @@ fn fetch_thing(folders: ichor.game.Folders, c: Choice, want: str, name: str, siz
         j.u64(made.triangles)
     }
     j.field_str("license", "CC0")
-    j.field_str("megabytes", short((bytes / 10_000).to_f64() / 100.0))
+    j.key("megabytes")
+    j.f64((bytes / 100_000).to_f64() / 10.0)
     if others.len() > 0 { put_names(mut j, "others", others) }
     j.end_object()
     MadeThing { answer: j.finish(), name: name.clone(), shown: made.shown }
@@ -159,6 +160,7 @@ priv fn checked_model(c: Choice, name: str, wanted: Option<math.Vec3>, stage: st
           turn: ${short(FRONT_AT.to_f64())},
           credit: ${std.json.encode(credit_line(c))},
         })
+
         """
     let shown = "{\"models\":[{\"name\":${std.json.encode(name)},\"size\":${rounded_size(size)},\"file\":\"$name/$file\",\"turn\":$FRONT_AT}]}"
     CheckedThing { script, shown, size, triangles }
@@ -185,6 +187,7 @@ priv fn checked_material(c: Choice, name: str, wide: f32, stage: str) -> Checked
           like: "$like",
           credit: ${std.json.encode(credit_line(c))},
         })
+
         """
     let made = "{\"name\":${std.json.encode(name)},\"pictures\":${std.json.encode(name)},\"wide\":$wide,\"color\":\"$hex\",\"rough\":$rough,\"metal\":$metal,\"like\":\"$like\"}"
     CheckedThing { script, shown: "{\"materials\":[$made],\"models\":[${sample_of(name)}]}" }

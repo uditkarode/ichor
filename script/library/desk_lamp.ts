@@ -3,9 +3,9 @@ import { each, model } from "ichor"
 const paint = { of: "plastic", color: "#1f4a3d", rough: 0.28 } as const
 
 export default model({
-  size: [0.19, 0.5, 0.42],
+  size: [0.18, 0.47, 0.3],
   words: "table lamp, reading lamp, office lamp, desk light, work lamp",
-  parts: [
+  parts: [{ parts: [
     { lathe: [[0.088, 0], [0.09, 0.01], [0.084, 0.02], [0.03, 0.027], [0.018, 0.034]], round: 0.003, at: [0, 0, 0.09], material: paint },
     { cylinder: [0.0105, 0.035], at: [0, 0.02, 0.09], material: "steel" },
     // Two pairs of arms with joints and springs.
@@ -34,5 +34,5 @@ export default model({
       ],
     },
     { tube: [[0, 0.012, 0.17], [0.01, 0.004, 0.19], [0.03, 0.0035, 0.2]], radius: 0.003, material: "rubber" },
-  ],
+  ], at: [0, 0, -0.054] }],
 })

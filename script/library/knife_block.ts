@@ -1,6 +1,6 @@
 import { each, model } from "ichor"
 
-const [w, h, d] = [0.11, 0.34, 0.2]
+const [w, h, d] = [0.11, 0.295, 0.21]
 const handle = { of: "plastic", color: "#17181a", rough: 0.4 } as const
 const lean = 28
 

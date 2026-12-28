@@ -1,6 +1,6 @@
 import { model } from "ichor"
 
-const [w, h, d] = [0.075, 0.118, 0.016]
+const [w, h, d] = [0.075, 0.118, 0.011]
 const white = { of: "plastic", color: "#e4e1d6", rough: 0.3 } as const
 
 export default model({

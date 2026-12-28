@@ -1,6 +1,6 @@
 import { each, model } from "ichor"
 
-const [w, h, d] = [0.3, 0.38, 0.014]
+const [w, h, d] = [0.3, 0.38, 0.0085]
 const black = { color: "#121314", rough: 0.5 } as const
 /** A triangle with its middle at the height of its center of mass. */
 const triangle = (r: number, y: number) => [[-r * 0.866, y - r / 2], [r * 0.866, y - r / 2], [0, y + r]] as const

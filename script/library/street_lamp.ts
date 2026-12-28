@@ -3,7 +3,7 @@ import { each, model } from "ichor"
 const iron = { of: "iron", color: "#26322d", rough: 0.42 } as const
 
 export default model({
-  size: [0.52, 3.6, 0.52],
+  size: [0.52, 3.6, 0.4],
   words: "lamppost, lamp post, park lamp, victorian street lamp, outdoor lamp",
   parts: [
     // A foot with steps, a post with flutes and collars, and arms for a ladder.

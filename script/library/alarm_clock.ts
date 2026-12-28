@@ -4,7 +4,7 @@ const paint = { of: "plastic", color: "#22506b", rough: 0.3 } as const
 const ink = { color: "#16181b", rough: 0.6 } as const
 
 export default model({
-  size: [0.12, 0.165, 0.062],
+  size: [0.112, 0.165, 0.056],
   words: "bedside clock, bell clock",
   parts: [
     // A drum on two feet, with bells and a hammer on top.

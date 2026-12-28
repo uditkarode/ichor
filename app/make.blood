@@ -163,8 +163,8 @@ priv fn with_note(answer: str, notes: [str], without: [str]) -> str {
 
 priv fn others_line(c: Choice) -> str { if c.size is .Some(s) { if s.len() == 3 { if s[1] == 0.0 { "${c.id} ${short(s[0])} m wide" } else { "${c.id} ${size_line([x.to_f32() for x in s])}" } } else { c.id.clone() } } else { c.id.clone() } }
 priv fn short(x: f64) -> str {
-    let n = std.f64.round(x * 1000.0) / 1000.0
-    "$n"
+    let n = "${std.f64.round(x * 1000.0) / 1000.0}"
+    if n.ends_with(".0") { n[0..n.len() - 2].clone() } else { n }
 }
 priv fn size_line(s: [f32]) -> str { std.text.join([short(x.to_f64()) for x in s], "x") }
 priv fn rounded_size(s: math.Vec3) -> str { "[${short(s.x.to_f64())}, ${short(s.y.to_f64())}, ${short(s.z.to_f64())}]" }
@@ -317,8 +317,8 @@ priv fn write_box(folders: ichor.game.Folders, name: str, words: str, size: Opti
     if !is_free(folders, name)? { fail taken(name) }
     let s = size ?? math.Vec3.new(0.5, 0.5, 0.5)
     let label = std.text.ascii_upper_str(name.replace("_", " "))
-    // A letter is about two thirds as wide as it is high.
-    let high: fn(f32, f32, u64) -> str = { wide, tall, letters => short(std.f32.min(tall * 0.3, wide * 1.25 / std.num.max(letters, 1).to_f32()).to_f64()) }
+    // With the gap behind it, a letter is nearly as wide as it is high.
+    let high: fn(f32, f32, u64) -> str = { wide, tall, letters => short(std.f32.min(tall * 0.3, wide * 0.95 / std.num.max(letters, 1).to_f32()).to_f64()) }
     let (front, side) = (high(s.x, s.y, label.len()), high(s.z, s.y, label.len()))
     let half = math.Vec3.new(s.x * 0.5, s.y * 0.5, s.z * 0.5)
     let text = """
@@ -335,6 +335,7 @@ priv fn write_box(folders: ichor.game.Folders, name: str, words: str, size: Opti
             each([90, 270], a => ({ parts: [{ text: ${std.json.encode(label)}, height: $side, at: [0, ${short(half.y.to_f64())}, ${short(-half.x.to_f64())}], material: ink }], turn: [a, 0, 0] })),
           ],
         })
+
         """
     write_asset(folders, name, text)?
     let j = std.json.Writer.new()

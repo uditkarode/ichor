@@ -1,13 +1,13 @@
 import { each, model } from "ichor"
 
-const [w, h, d] = [0.16, 0.38, 0.2]
+const [w, h, d] = [0.16, 0.34, 0.175]
 const back = d / 2
 const plate = { of: "iron", color: "#5d6263", rough: 0.5 } as const
 
 export default model({
   size: [w, h, d],
   words: "wall lever, pull switch, power switch, handle, knife switch",
-  parts: [
+  parts: [{ parts: [
     // The plate on the wall with its bolts, and a box with a slot that the arm moves in.
     { outline: [[-w / 2, 0.02], [w / 2, 0.02], [w / 2, 0.36], [-w / 2, 0.36]], depth: 0.008, corners: 0.012, round: 0.001, at: [0, 0, back - 0.004], material: plate },
     each([-1, 1], x => each([0.04, 0.34], y => ({ parts: [{ cylinder: [0.0085, 0.0015], at: [0, 0, 0], material: "steel" }, { lathe: [[0.0062, 0.001], [0.0062, 0.005], [0, 0.0056]], round: 0.0008, material: "steel" }], at: [x * 0.062, y, back - 0.008], turn: [0, -90, 0] }))),
@@ -23,5 +23,5 @@ export default model({
     ], at: [0, 0.19, back - 0.036], turn: [0, -38, 0] },
     { text: "ON", height: 0.012, at: [0.052, 0.31, back - 0.008], material: { color: "#e5e2d4", rough: 0.6 } },
     { text: "OFF", height: 0.012, at: [0.052, 0.058, back - 0.008], material: { color: "#e5e2d4", rough: 0.6 } },
-  ],
+  ], at: [0, -0.02, 0] }],
 })

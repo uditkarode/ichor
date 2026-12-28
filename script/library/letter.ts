@@ -1,6 +1,6 @@
 import { each, model } from "ichor"
 
-const [w, h, d] = [0.21, 0.022, 0.297]
+const [w, h, d] = [0.21, 0.015, 0.297]
 const ink = { color: "#1b2036", rough: 0.8 } as const
 const page = { of: "paper", color: "#e9e2cc" } as const
 const third = d / 3

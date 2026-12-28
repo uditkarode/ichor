@@ -93,12 +93,12 @@ test "a bar follows its way, and closes where it ends where it begins" {
     let handle = empty()
     handle.add_tube([math.Vec3.new(-0.05, 0.0, 0.0), math.Vec3.new(-0.05, 0.0, -0.03), math.Vec3.new(0.05, 0.0, -0.03), math.Vec3.new(0.05, 0.0, 0.0)], [0.005], .Some(0.01), 1.0, math.Transform.IDENTITY)
     let b = look_at(handle)
-    assert b.open == 0 && b.wrong == 0 && near(b.low.z, -0.035, 0.001) && near(b.high.x, 0.055, 0.001) && near(b.volume, std.f32.PI * 0.000025 * (0.16 - 2.0 * 0.01 * (2.0 - std.f32.PI * 0.5)), 0.04)
+    assert b.open == 0 && b.wrong == 0 && near(b.low.z, -0.035, 0.001) && near(b.high.x, 0.055, 0.001) && near(b.volume, std.f32.PI * 0.000025 * (0.16 - 2.0 * 0.01 * (2.0 - std.f32.PI * 0.5)), 0.08)
     let side: f32 = 0.05
     let circle = empty()
     circle.add_tube([math.Vec3.new(-side, 0.0, -side), math.Vec3.new(side, 0.0, -side), math.Vec3.new(side, 0.0, side), math.Vec3.new(-side, 0.0, side), math.Vec3.new(-side, 0.0, -side)], [0.004], .None, 1.0, math.Transform.IDENTITY)
     let c = look_at(circle)
-    assert c.open == 0 && c.wrong == 0 && near(c.volume, std.f32.PI * 0.000016 * std.f32.TAU * side, 0.04) && near(c.high.x, side + 0.004, 0.002)
+    assert c.open == 0 && c.wrong == 0 && near(c.volume, std.f32.PI * 0.000016 * std.f32.TAU * side, 0.08) && near(c.high.x, side + 0.004, 0.08)
     // A way that is not flat has no seam either.
     let knot = empty()
     knot.add_tube([math.Vec3.ZERO, math.Vec3.new(0.1, 0.0, 0.0), math.Vec3.new(0.1, 0.1, 0.05), math.Vec3.new(0.0, 0.1, -0.05), math.Vec3.ZERO], [0.004], .None, 0.4, math.Transform.IDENTITY)

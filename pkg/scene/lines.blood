@@ -9,10 +9,10 @@ priv const SOFT: f32 = 0.72
 /// The narrowest edge, in meters.
 priv const LEAST_ROUND: f32 = 0.0002
 /// How far a triangle may be from the curve that it stands for, in meters.
-priv const NEAR_ROUND: f32 = 0.0001
+priv const NEAR_ROUND: f32 = 0.0002
 /// The most and the least sides of what is round.
-priv const MOST_SIDES: f32 = 96.0
-priv const LEAST_SIDES: f32 = 12.0
+priv const MOST_SIDES: f32 = 72.0
+priv const LEAST_SIDES: f32 = 10.0
 
 /// Points of a line closer than this are one, in meters.
 priv const SAME_POINT: f32 = 1.0e-5
@@ -22,7 +22,7 @@ priv const SAME_POINT: f32 = 1.0e-5
 @derive(Copy) priv struct Step { p: math.Vec3, way: math.Vec3, along: f32 }
 
 /// Radians from one point of a circle to the next.
-priv fn turn_of(radius: f32) -> f32 { std.f32.clamp(2.0 * std.f32.acos(std.f32.clamp(1.0 - NEAR_ROUND / std.f32.max(radius, 1.0e-5), 0.0, 1.0)), std.f32.TAU / MOST_SIDES, std.f32.TAU / LEAST_SIDES) }
+fn turn_of(radius: f32) -> f32 { std.f32.clamp(2.0 * std.f32.acos(std.f32.clamp(1.0 - NEAR_ROUND / std.f32.max(radius, 1.0e-5), 0.0, 1.0)), std.f32.TAU / MOST_SIDES, std.f32.TAU / LEAST_SIDES) }
 
 /// The points without those that are at the same place as the one before.
 priv fn apart(points: [math.Vec3], closed: bool) -> Vec<(math.Vec3, f32)> {
@@ -197,7 +197,7 @@ fn Faces.add_tube(mut f: Faces, points: [math.Vec3], radii: [f32], bend: Option<
     for k in 1..line.len() {
         let (a, b) = (line[k - 1], line[k])
         if a.p.distance(b.p) < 1.0e-7 { continue }
-        let more = if changes { std.num.max(std.f32.ceil((b.along - a.along) * 8.0).to_u64(), 1) } else { 1 }
+        let more = if changes { std.num.max(std.f32.ceil((b.along - a.along) * 6.0).to_u64(), 1) } else { 1 }
         for i in 1..more + 1 {
             let t = i.to_f32() / more.to_f32()
             steps.push(Step { p: a.p.lerp(b.p, t), way: a.way.lerp(b.way, t).normalize_or_zero(), along: a.along + (b.along - a.along) * t })
@@ -250,7 +250,8 @@ fn Faces.add_tube(mut f: Faces, points: [math.Vec3], radii: [f32], bend: Option<
 
     let most: f32 = 0.0
     for r in sizes { most = std.f32.max(most, r) }
-    let sides = std.f32.ceil(std.f32.TAU / turn_of(most)).to_u64()
+    // A thin band is curved at its rims only.
+    let sides = std.f32.ceil(std.f32.TAU / turn_of(most * std.f32.sqrt(flat))).to_u64()
     let around = std.f32.TAU * most / f.coating.wide
     if around > 1.0 { around = std.f32.round(around) }
     let rows: Vec<Point> = Vec.with_capacity(slices.len() * (sides + 1))

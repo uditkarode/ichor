@@ -1,6 +1,6 @@
 import { each, model } from "ichor"
 
-const [w, h, d] = [0.62, 1.75, 0.46]
+const [w, h, d] = [0.62, 1.645, 0.43]
 const wood = "walnut"
 
 export default model({

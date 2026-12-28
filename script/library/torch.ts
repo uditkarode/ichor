@@ -3,7 +3,7 @@ import { each, model } from "ichor"
 const iron = { of: "iron", color: "#33363a", rough: 0.55 } as const
 
 export default model({
-  size: [0.11, 0.62, 0.11],
+  size: [0.1, 0.605, 0.105],
   words: "burning torch, fire torch, flaming torch, wall torch, medieval torch",
   parts: [
     // A shaft of wood that gets wider, wound with cloth, in a basket of iron.

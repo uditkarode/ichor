@@ -30,6 +30,6 @@ export default model({
       { parts: [diamond(0.036, 0.0099, "#c2a672"), diamond(0.018, 0.0106, "#1f2c3f")], at: [x * 0.6, 0, z * 0.12] },
     ])),
     // Fringes at both ends.
-    each([-1, 1], x => each(78, i => ({ tube: [[x * 1.135, 0.006, 0], [x * 1.16, 0.0045, Math.sin(i * 9.1) * 0.003], [x * (1.188 + Math.sin(i * 5.7) * 0.008), 0.0022, Math.sin(i * 3.7) * 0.009]], radius: [0.0036, 0.0028, 0.0016], at: [0, 0, (i - 38.5) * 0.0203], material: wool("#cfc3a4") }))),
+    each([-1, 1], x => each(78, i => ({ tube: [[x * 1.135, 0.006, 0], [x * 1.16, 0.0045, Math.sin(i * 9.1) * 0.003], [x * (1.188 + Math.sin(i * 5.7) * 0.008), 0.0022, Math.sin(i * 3.7) * 0.009]], radius: 0.0027, at: [0, 0, (i - 38.5) * 0.0203], material: wool("#cfc3a4") }))),
   ],
 })

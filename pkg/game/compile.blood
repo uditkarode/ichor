@@ -95,10 +95,18 @@ pub fn emit_engine(f: Folders) -> Vec<str> needs { std.sys.Fs, std.sys.Process }
     let fresh = std.sys.Fs.stat(std.path.join(from_, "ichor.d.ts"))?.modified.ns < when
     for x in files { fresh = fresh && std.sys.Fs.stat(std.path.join(from_, x))?.modified.ns < when }
     if !fresh {
-        let args: Vec<str> = ["--rootDir", from_.clone(), "--outDir", to.clone(), std.path.join(from_, "ichor.d.ts")]
+        // Another process may read these files at the same time, so that each one comes to its place as a whole.
+        let aside = std.path.join(f.engine, "build/script-${std.perf.now_ns()}")
+        let args: Vec<str> = ["--rootDir", from_.clone(), "--outDir", aside.clone(), std.path.join(from_, "ichor.d.ts")]
         for x in files { args.push(std.path.join(from_, x)) }
         let wrong = run(f, args)?
         if wrong != "" { fail Broken { why: "the engine's scripts have mistakes: $wrong" } }
+        for x in files { for end in ["", ".map"] {
+            let name = "${script_name(x)}$end"
+            std.sys.Fs.make_dir_all(std.path.parent(std.path.join(to, name)) ?? to)?
+            std.sys.Fs.rename(std.path.join(aside, name), std.path.join(to, name))?
+        } }
+        std.sys.Fs.remove_tree(aside)?
         std.sys.Fs.write(made, [])?
     }
     [script_name(x) for x in files]

@@ -1,9 +1,9 @@
 import { each, model } from "ichor"
 
-const [w, h, d] = [0.6, 1.72, 0.66]
+const [w, h, d] = [0.6, 1.72, 0.7]
 const enamel = { color: "#cfd4cf", rough: 0.2 } as const
 const chrome = { color: "#b7babc", rough: 0.12, metal: true } as const
-const front = -d / 2 + 0.045
+const front = -d / 2 + 0.085
 
 export default model({
   size: [w, h, d],

@@ -23,6 +23,6 @@ export default model({
     // A blanket that hangs over the sides, a sheet that is folded back over it, and a pillow.
     { box: [w + 0.004, 0.21, 1.34], round: 0.03, swell: 0.01, at: [0, 0.262, -0.305], material: { of: "cloth", color: "#3c5068" } },
     { box: [w + 0.012, 0.212, 0.25], round: 0.032, swell: 0.004, at: [0, 0.266, 0.3], material: { of: "cloth", color: "#e6e1d4" } },
-    { box: [0.66, 0.06, 0.4], round: 0.029, swell: 0.062, at: [0.01, 0.5, 0.75], turn: [2, 10, 0], material: { of: "cloth", color: "#ece8dd" } },
+    { box: [0.62, 0.1, 0.36], round: 0.048, swell: 0.035, at: [0.01, 0.462, 0.77], turn: [2, 9, 0], material: { of: "cloth", color: "#ece8dd" } },
   ],
 })

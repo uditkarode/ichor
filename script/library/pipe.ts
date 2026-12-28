@@ -1,6 +1,6 @@
 import { each, model } from "ichor"
 
-const [w, h, d] = [0.32, 2.4, 0.26]
+const [w, h, d] = [0.2, 2.4, 0.275]
 const paint = { of: "iron", color: "#5a6a63", rough: 0.5 } as const
 const z = 0.03
 /** Two flat rings with bolts through them. */

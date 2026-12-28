@@ -1,12 +1,12 @@
 import { each, model } from "ichor"
 
-const [w, h, d] = [0.56, 0.44, 0.2]
+const [w, h, d] = [0.56, 0.44, 0.155]
 const shell = { of: "plastic", color: "#1d1f21", rough: 0.45 } as const
 
 export default model({
   size: [w, h, d],
   words: "computer screen, computer monitor, display, flat screen, television, terminal",
-  parts: [
+  parts: [{ parts: [
     // The foot, the neck, and the shell behind the screen.
     { outline: [[-0.12, -0.075], [0.12, -0.075], [0.12, 0.075], [-0.12, 0.075]], depth: 0.012, corners: 0.03, round: 0.003, at: [0, 0.006, 0.02], turn: [0, 90, 0], material: shell },
     { box: [0.06, 0.2, 0.022], round: 0.008, at: [0, 0.008, 0.052], turn: [0, -4, 0], material: shell },
@@ -27,5 +27,5 @@ export default model({
     { cylinder: [0.0022, 0.001], at: [-w / 2 + 0.02, 0.1165, -0.0138], turn: [0, -90, 0], material: { color: "#7fd0ff", glow: 2200 } },
     each(4, i => ({ box: [0.012, 0.0025, 0.002], round: 0.0008, at: [-w / 2 + 0.045 + i * 0.018, 0.1155, -0.0135], material: { of: "plastic", color: "#4a4e52", rough: 0.4 } })),
     { tube: [[0.02, 0.2, 0.034], [0.03, 0.12, 0.09], [0.05, 0.02, 0.085], [0.07, 0.0035, 0.096]], radius: 0.003, material: "rubber" },
-  ],
+  ], at: [0, 0, -0.0217] }],
 })

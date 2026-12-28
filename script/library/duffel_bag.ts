@@ -1,6 +1,6 @@
 import { each, model } from "ichor"
 
-const [w, h, d] = [0.6, 0.38, 0.32]
+const [w, h, d] = [0.56, 0.38, 0.29]
 const cloth = { of: "cloth", color: "#2c3335" } as const
 const strap = { of: "cloth", color: "#15181a" } as const
 
