@@ -21,13 +21,14 @@ import { callAgain, cloned, fits, openKernels, renewed, revived, saved, useWorld
 import { declared } from "./names.js"
 import { Refusal, unknown } from "./refusal.js"
 import { explainRust } from "./rust.js"
+import { takeSounds } from "./recordings.js"
 import { partsOf } from "./plan.js"
 import { places, told } from "./trace.js"
 import type { Told } from "./trace.js"
 import { resting } from "./people.js"
 import { carrySpawned, FLASH, mostOf, NO_SPARES, spawnedBy } from "./spawn.js"
 import type { Spares } from "./spawn.js"
-import { freshPose, inWords, NO_SCREENS, World } from "./world.js"
+import { freshPose, inWords, keyOf, NO_SCREENS, SOFT, World } from "./world.js"
 import type { Input, Arrival, PersonState, WorldState } from "./world.js"
 import { isExact, keptIn, mended, noSaves, useSaves } from "./saves.js"
 import type { Kept, Row } from "./saves.js"
@@ -150,7 +151,7 @@ const calls: Record<string, (text: string) => unknown> = {
     if ([...files.kinds.values()].some(k => k.aim) && !files.kinds.has(FLASH)) { files.kinds.set(FLASH, { model: FLASH, body: "thin", most: 6 }); files.plain.add(FLASH) }
     takeUsed(files, library, Object.keys(made))
     loaded = { files, library, paths: Object.keys(made) }
-    problems.push(...hidden(made), ...wrong(files))
+    problems.push(...takeSounds(files, library.sounds), ...hidden(made), ...wrong(files))
     loadProblems = [...rustProblems, ...problems.map(told)]
     const known = knownPlaces(files)
     return {
@@ -527,7 +528,7 @@ function now(since: number): object {
   const happened = story.told(HAPPENED, since)
   const at = (p: number[]): number[] => p.map(x => Math.round(x * 100) / 100)
   return {
-    place: s.place, time: tenth(s.time), stage: s.stage, ...(s.ending ? { ending: s.ending } : {}), state: s.shared,
+    place: s.place, time: tenth(s.time), stage: s.stage, ...(s.ending ? { ending: s.ending } : {}), state: s.shared, ...(s.music ? { music: s.music.name } : {}), ...(s.loops.length ? { sounds: s.loops.map(keyOf) } : {}),
     player: { at: at(s.player.at), area: map.areaOf(s.player.at), items: s.player.items, target: s.player.target, lit: tenth(s.player.lit) },
     characters: Object.fromEntries(s.people.map(p => [p.name, { at: at(p.at), area: map.areaOf(p.at), task: p.task.name, notice: tenth(p.notice), sees: Object.keys(p.sees), ...p.state }])),
     things: Object.fromEntries(s.things.filter(t => Object.keys(t.state).length || t.holder).map(t => [t.name, { ...t.state, ...(t.holder ? { holder: t.holder } : {}) }])),
@@ -638,6 +639,7 @@ function goOn(w: World, kept: Kept | null): void {
     }
   })
   if (s.look) host.look(s.look)
+  host.music(s.music?.name ?? null, s.music?.loud ?? 1, SOFT)
   if (!kept) return
   w.heard = kept.heard as World["heard"]
   host.standAs(s.player.at, s.player.velocity, s.player.grounded)
@@ -657,7 +659,7 @@ function fresh(seed: number): WorldState {
   const brought = new Map((arrival?.items ?? []).filter(i => f.things.some(t => t.name === i.name)).map(i => [i.name, i]))
   const copy = (d: Record<string, Data> | undefined): Record<string, Data> => cloned(d ?? {})
   const person = (name: string, kind: string, at: [number, number, number], heading: number, state: Record<string, Data>, route: string[], wait: number): WorldState["people"][number] => ({
-    name, kind, state, at: [...at], heading, speed: 0, side: 0, spin: 0, sneaks: false, posture: "stands", seat: null, act: null, stance: null, items: [], task: resting(0), route: { spots: route, wait }, notice: 0, sees: {}, saying: null, looks: null, stride: 0, slot: -1, spawned: false, until: null, aim: null, pushed: [0, 0, 0],
+    name, kind, state, at: [...at], heading, speed: 0, side: 0, spin: 0, sneaks: false, posture: "stands", seat: null, act: null, stance: null, items: [], task: resting(0), route: { spots: route, wait }, notice: 0, sees: {}, saying: null, looks: null, stride: 0, loops: [], slot: -1, spawned: false, until: null, aim: null, pushed: [0, 0, 0],
   })
   const came = arrival?.at ? laid!.map.at(arrival.at) : null
   const start = { at: came ?? laid!.start.at, heading: laid!.start.heading }
@@ -672,7 +674,7 @@ function fresh(seed: number): WorldState {
       return { ...person(p.name, p.kind, p.at, p.heading, { ...copy(files.characters.get(p.kind)!.state), ...copy(where["state"]) }, (where["patrol"] as string[] | undefined) ?? [], (where["wait"] as number | undefined) ?? 2), slot }
     }),
     player: { ...person("player", "player", start.at, start.heading, {}, [], 0), items: [...brought.keys()], pitch: 0, velocity: [0, 0, 0], grounded: true, runs: false, height: 1.64, lit: 1, target: null, hint: null, recoil: 0, settles: 0 },
-    turns: {}, named: {}, removed: [], keys: {}, timers: [], effects: [], effects_made: 0, touching: [], inside: {}, screens: NO_SCREENS, look: null, next: null, arrival,
+    turns: {}, named: {}, removed: [], keys: {}, timers: [], effects: [], effects_made: 0, touching: [], inside: {}, screens: NO_SCREENS, look: null, loops: [], music: def.music ? { name: def.music, loud: 1 } : null, next: null, arrival,
   }
   host.reset()
   f.things.forEach((t, i) => {
@@ -684,6 +686,7 @@ function fresh(seed: number): WorldState {
   })
   host.stand(s.player.at)
   if (def.look) host.look(typeof def.look === "string" ? { from: def.look } : def.look)
+  host.music(def.music ?? null, 1, SOFT)
   return s
 }
 
@@ -708,6 +711,8 @@ function carryOver(from: WorldState, to: WorldState, kept: Kept | null = null): 
   }
   to.effects = (from.effects ?? []).filter(e => e.thing === null || to.things.some(t => t.name === e.thing))
   to.effects_made = from.effects_made ?? 0
+  to.loops = (from.loops ?? []).filter(l => files.sounds.has(l.name) && (l.who === null || [...to.things, ...to.people].some(x => x.name === l.who)))
+  if (from.music === null || (from.music && files.recordings.has(from.music.name))) to.music = from.music
   to.player = { ...to.player, ...from.player, items: from.player.items.filter(i => to.things.some(t => t.name === i)) }
   host.stand(to.player.at)
   to.things.forEach(t => {

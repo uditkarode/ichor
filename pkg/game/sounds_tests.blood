@@ -1,0 +1,138 @@
+/// Games that bring sound files of their own.
+namespace ichor.game
+
+/// What is there for a game: the shapes of tests.blood, and its sound files.
+priv fn library_with(folders: Folders) -> str needs { ichor.sound.Decoder, std.sys.Fs } fails { std.sys.IoError } {
+    let j = std.json.Writer.new()
+    j.begin_object()
+    put_sounds(mut j, folders.game)?
+    j.end_object()
+    "${LIBRARY[0..LIBRARY.len() - 1]},${j.finish()[1..]}"
+}
+
+/// What `try` says about the box in the yard and these files, with sound files out of pkg/sound/samples: the name in assets/,
+/// and the file that is copied there.
+priv fn tried_sounds(files: [(str, str)], sounds: [(str, str)]) -> str needs { ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+    let all: Vec<(str, str)> = [("game.ts", GAME), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS)]
+    for f in files { all.push((f.0.clone(), f.1.clone())) }
+    let folders = write_game(all)?
+    std.sys.Fs.make_dir_all(std.path.join(folders.game, "assets"))?
+    for s in sounds { std.sys.Fs.write(std.path.join(folders.game, "assets/${s.0}"), if s.1 == "" { std.bytes.of_str("no sound") } else { std.sys.Fs.read("pkg/sound/samples/${s.1}")? })? }
+    let answer = attempt(folders, library_with(folders)?, Aim {})?
+    std.sys.Fs.remove_tree(folders.game)?
+    answer
+}
+
+/// Someone who keeps the name of what they hear, behind the box.
+priv const EAR: str = "import { character } from \"ichor\"\nexport default character({\n  figure: \"Ann\",\n  state: { heard: \"\" },\n  on: { hear({ self, sound }) { if (sound.name !== \"steps\") self.heard += `$${sound.name} ` } },\n})\n"
+
+test "a rule plays a file by its name, and characters hear it as far as it is loud" {
+    provide { std.sys.Host, ichor.script.Js, ichor.sound.Decoder } {
+        // The file has 83 dB a meter away, and what comes with less than 30 dB is not heard.
+        let yard = YARD.replace("[0, 0, -2] }) }", "[0, 0, -2] }), ear: put(\"ear\", { at: [0, 0, -12], facing: \"north\" }) }")
+        let ends = "    expect(world.thing(\"ear\").heard === HEARD, `it heard $${world.thing(\"ear\").heard}`)\n  },\n})\n"
+        for x in [("{}", "\"creak \""), ("{ loud: 0.02 }", "\"\""), ("{ only_player: true }", "\"\"")] {
+            let rule = BOX.replace("self.open = true", "self.sound(\"creak\", ${x.0}); self.after(0.5, \"opens\")").replace("  on:", "  events: { opens({ self }) { self.open = true } },\n  on:")
+            let play = OPENS.replace("bot.use(\"box\")", "bot.use(\"box\"); bot.wait(1)").replace("  },\n})\n", ends.replace("HEARD", x.1))
+            let answer = tried_sounds([("kinds/box.ts", rule), ("kinds/ear.ts", EAR), ("places/yard.ts", yard.clone()), ("tests/opens.ts", play)], [("creak.wav", "tone_16.wav")])?
+            assert answer.contains("\"ok\":true,\"passed\":1")
+        }
+    }
+}
+
+test "a wrong name of a sound and a broken file are refused" {
+    provide { std.sys.Host, ichor.script.Js, ichor.sound.Decoder } {
+        let typo = tried_sounds([("kinds/box.ts", BOX.replace("self.open = true", "self.sound(\"craek\")"))], [("creak.ogg", "tone.ogg")])?
+        assert typo.contains("\"at\":\"kinds/box.ts:5\"") && typo.contains("\"creak\"")
+        let broken = tried_sounds([("kinds/box.ts", BOX)], [("creak.mp3", "tone.mp3"), ("rain.ogg", ""), ("bell.wav", "tone_16.wav"), ("song.flac", "")])?
+        assert broken.contains("\"at\":\"assets/rain.ogg\"") && broken.contains("\"at\":\"assets/bell.wav\"") && broken.contains("\"at\":\"assets/song.flac\"") && !broken.contains("creak")
+    }
+}
+
+/// Who plays a file, lets it go on, and ends it, at a second each.
+priv const RADIO: str = "import { kind } from \"ichor\"\nexport default kind({\n  model: \"crate\",\n  state: { open: false },\n  on: { start({ self }) { self.sound(\"creak\", { on: true }); self.after(1, \"ends\"); self.after(2, \"again\"); self.after(3, \"goes\") }, use({ self }) { self.open = true } },\n  events: {\n    ends({ self }) { self.sound(\"creak\", { on: false }) },\n    again({ self, world }) { self.sound(\"creak\", { on: true, loud: 0.5 }); world.sound(\"creak\", [0, 1, 0], { on: true, only_player: true }) },\n    goes({ self }) { self.remove() },\n  },\n})\n"
+
+test "a sound of a rule goes on, is told to characters once each time it begins, and ends" {
+    provide { std.sys.Host, ichor.script.Js, ichor.sound.Decoder } {
+        let all: Vec<(str, str)> = [("game.ts", GAME), ("kinds/box.ts", RADIO), ("kinds/ear.ts", EAR), ("places/yard.ts", YARD.replace("[0, 0, -2] }) }", "[0, 0, -2] }), ear: put(\"ear\", { at: [0, 0, -12], facing: \"north\" }) }").replace("  start:", "  music: \"creak\",\n  start:"))]
+        let folders = write_game(all)?
+        std.sys.Fs.make_dir_all(std.path.join(folders.game, "assets"))?
+        std.sys.Fs.write(std.path.join(folders.game, "assets/creak.wav"), std.sys.Fs.read("pkg/sound/samples/tone_16.wav")?)?
+        let library = library_with(folders)?
+        try {
+            let g = Game.open(folders, library, .None)?
+            assert g.check_types()? == ""
+            let set = g.set("yard", library)?
+            let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"seed\":1}")?
+            if set.stage.news.music is .Some(x) { assert x.0 == "creak" } else { assert false }
+            // How many sounds go on after each second.
+            let counts: Vec<u64> = []
+            for _ in 0..4 {
+                for _ in 0..58 { let _ = g.call(mut set.stage, mut set.motion, "engine_tick", TICK)? }
+                counts.push(if set.stage.news.loops is .Some(l) { l.len() } else { 99 })
+                for _ in 0..2 { let _ = g.call(mut set.stage, mut set.motion, "engine_tick", TICK)? }
+            }
+            assert counts == [1, 0, 2, 1]
+            // Both times that it began, and the one for the player alone is not among them.
+            assert g.call(mut set.stage, mut set.motion, "engine_save", "")?.contains("\"heard\":\"creak creak \"")
+            g.close()
+        } catch { Wrong { json } => { assert json == "" }, _ => ? }
+        std.sys.Fs.remove_tree(folders.game)?
+    }
+}
+
+/// A box that begins music and a sound that goes on, saves, and ends both. The key f loads.
+priv const SAVED: str = "import { kind } from \"ichor\"\nexport default kind({\n  model: \"crate\",\n  state: { open: false },\n  on: { start({ self }) { self.after(0.3, \"begins\"); self.after(1, \"saves\"); self.after(1.2, \"ends\") } },\n  events: {\n    begins({ self, world }) { world.music(\"creak\", { loud: 0.5 }); self.sound(\"creak\", { on: true, loud: 0.8 }) },\n    saves({ world }) { world.save(\"middle\") },\n    ends({ self, world }) { world.music(null); self.sound(\"creak\", { on: false }) },\n  },\n})\n"
+
+/// What the engine was told to play last: the music with its loudness, and how many sounds go on.
+priv fn told_to_play(n: News) -> (str, f32, u64) {
+    let (name, loud) = if n.music is .Some(x) { (x.0.clone(), x.1) } else { ("nothing was told", 0.0f32) }
+    (name, loud, if n.loops is .Some(l) { l.len() } else { 99 })
+}
+
+test "music and sounds that go on are there again after a saved game is loaded" {
+    provide { std.sys.Host, ichor.script.Js, ichor.sound.Decoder } {
+        let yard = YARD.replace("[0, 0, -2] }) }", "[0, 0, -2] }), ear: put(\"ear\", { at: [0, 0, -12], facing: \"north\" }) }").replace("  goal: ({ world }) => world.thing(\"box\").open,\n", "  on: { press({ world }) { world.load(\"middle\") } },\n")
+        let folders = write_game([("game.ts", GAME.replace("first: \"yard\"", "first: \"yard\", keys: { again: \"f\" }")), ("kinds/box.ts", SAVED), ("kinds/ear.ts", EAR), ("places/yard.ts", yard)])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        folders.user = std.path.join(folders.game, "out/saves")
+        std.sys.Fs.make_dir_all(std.path.join(folders.game, "assets"))?
+        std.sys.Fs.write(std.path.join(folders.game, "assets/creak.wav"), std.sys.Fs.read("pkg/sound/samples/tone_16.wav")?)?
+        let library = library_with(folders)?
+        try {
+            // First someone plays, whose saves are files, and then the program begins anew. The last one is a test, with saves in memory.
+            for round in 0..3u64 {
+                let g = Game.open(folders, library, .None)?
+                assert g.check_types()? == ""
+                let set = g.set("yard", library)?
+                set.stage.keeps = folders.clone()
+                let Set { stage, motion, .. } = set
+                let r = Run { game: move g, stage: move stage, motion: move motion }
+                if round < 2 { Run.begin(mut r)? } else { let _ = Run.ask(mut r, "engine_begin", "{\"seed\":1}")? }
+                assert told_to_play(r.stage.news) == ("", 1.0, 0)
+                if round != 1 {
+                    let _ = Run.tick(mut r, 66, "")?
+                    assert told_to_play(r.stage.news) == ("creak", 0.5, 1)
+                    let _ = Run.tick(mut r, 20, "")?
+                    assert told_to_play(r.stage.news).0 == "" && told_to_play(r.stage.news).2 == 0
+                }
+                if round > 0 {
+                    let told = Run.tick(mut r, 1, "\"f\"")?
+                    if round == 1 {
+                        assert told.contains("\"next\":\"yard\"")
+                        let now = Run.ask(mut r, "engine_save", "")?
+                        let _ = Run.ask(mut r, "engine_bring", now)?
+                        Run.begin(mut r)?
+                    }
+                    let _ = Run.tick(mut r, 1, "")?
+                    assert told_to_play(r.stage.news) == ("creak", 0.5, 1)
+                    if r.stage.news.loops is .Some(l) { assert l[0].name == "creak" && l[0].loud == 0.8f32 && l[0].at.z < -1.0 }
+                    // Who heard it before does not hear of it again.
+                    let state = Run.ask(mut r, "engine_save", "")?
+                    assert state.contains("\"heard\":\"creak \"") && state.contains("\"music\":{\"name\":\"creak\",\"loud\":0.5}")
+                }
+                r.game.close()
+            }
+        } catch { Wrong { json } => { assert json == "" }, _ => ? }
+    }
+}

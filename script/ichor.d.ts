@@ -28,7 +28,10 @@ declare module "ichor" {
   export interface Clips {}
   export interface Places {}
   export interface Bases {}
+  /** Sounds of the engine, and those of files in assets/. */
   export interface Sounds {}
+  /** Sound files of the game: assets/NAME.wav, assets/NAME.ogg (Vorbis) or assets/NAME.mp3. */
+  export interface Recordings {}
   /** What game.ts gives to `game`. */
   export interface Shared {}
   /** Languages of the game, from texts/. */
@@ -55,6 +58,7 @@ declare module "ichor" {
   export type BaseName = keyof Bases & string
   /** `ichor help sounds` lists them. */
   export type SoundName = keyof Sounds & string
+  export type RecordingName = keyof Recordings & string
   /** An area, or a spot in it such as "office.door". Every area has the spots middle, north, east, south and west. */
   export type Spot = { [A in AreaName]: A | `${A}.${Areas[A] & string}` }[AreaName]
 
@@ -304,7 +308,7 @@ declare module "ichor" {
     after(seconds: number, event: string): void
     /** Calls one of `events` now. */
     send(event: string): void
-    /** Makes a sound here. `ichor help sounds` lists them all. */
+    /** Makes a sound here: one of the engine's, or a file in assets/ by its name. `ichor help sounds` lists them all. */
     sound(name: SoundName, how?: Loudness): void
     /** Lets sparks, dust or the like come out of its middle, once: `self.effect("sparks")`. `ichor help effects` lists them all, and one that goes on is in its pose. */
     effect(name: EffectName, how?: EffectLook): void
@@ -312,7 +316,18 @@ declare module "ichor" {
     put(where: Where | Spot | ThingName | Vec3): void
   }
   /** `loud` is 1 for how loud a sound usually is, and 0.1 is 20 dB quieter. Characters hear it too, but with `only_player` it is for the player alone, as a heartbeat is. */
-  export interface Loudness { readonly loud?: number; readonly only_player?: boolean }
+  export interface Loudness {
+    readonly loud?: number
+    readonly only_player?: boolean
+    /**
+     * With true the sound goes on as a loop: it moves with the thing or stays at its point, until the same call with `on: false`, and ends when
+     * the thing is removed. The same call again only changes how loud it is, so `self.sound("radio", { on: self.playing })` can be in a tick.
+     * Characters get `hear` once, when it begins to reach them.
+     */
+    readonly on?: boolean
+    /** Whether the loudness of speech in the settings counts for it, as for a file with a spoken line. The one of effects does by default. */
+    readonly speech?: boolean
+  }
   /** A thing with its state: `self.open`, `world.thing("safe").open`. */
   export type Thing<S = {}> = S & Body & {
     readonly is_player: false
@@ -579,6 +594,11 @@ declare module "ichor" {
     pick<T>(list: readonly T[]): T
     /** Makes a sound at a place. */
     sound(name: SoundName, at: Vec3 | Spot, how?: Loudness): void
+    /**
+     * Changes the music to a sound file, softly within 2 seconds or as many as `seconds` says. null ends it. It is for the player alone,
+     * has no place, and begins again at its end. All files are played equally loud: with `loud` 1 it is a voice beside the player.
+     */
+    music(name: RecordingName | null, how?: { readonly loud?: number; readonly seconds?: number }): void
     /** Lets sparks, dust or the like come out of a place, once: `world.effect("dust", at, { size: 2 })`. `ichor help effects` lists them all. */
     effect(name: EffectName, at: Vec3 | Spot, how?: EffectLook): void
     /** Lux at a point, with all lamps as they were after the last tick. A lit room has 100, a street at night 5, and moonlight 0.2. */
@@ -759,6 +779,8 @@ declare module "ichor" {
     /** The open ground of a place without a `base`: its shape, its water and what grows on it. */
     land?: Land
     look?: LookName | Look
+    /** A sound file that plays as music, as `world.music` has it. It goes on over a change of places when both ask for the same. */
+    music?: RecordingName
     areas?: Readonly<Record<string, Area>>
     things: Readonly<Record<string, Put>>
     /** Where the player begins, and where they look. */

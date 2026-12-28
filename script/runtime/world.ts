@@ -23,7 +23,7 @@ import type { Kept } from "./saves.js"
 import { settings } from "./settings.js"
 import { Story, short } from "./story.js"
 import { nearest, Refusal, unknown } from "./refusal.js"
-import { CLEAR, FAINT, SOUNDS } from "./sounds.js"
+import { CLEAR, FAINT } from "./sounds.js"
 import { aim, around, blast, fly, FAR, hitFor, isOnTarget, launch, shoot, showAims, slide, stick, trace, traceTo } from "./shots.js"
 import type { AimState, Flight, Shot, Stuck } from "./shots.js"
 import { expire, removePerson, removeThing, spawn } from "./spawn.js"
@@ -99,6 +99,8 @@ export interface PersonState {
   looks: V3 | null
   /** Meters walked since the last foot came down. */
   stride: number
+  /** The sounds that go on and that they know of, by `keyOf`. */
+  loops: string[]
   /** Their number in the engine, whether a rule brought them in, and the second at which they go by themselves. */
   slot: number
   spawned: boolean
@@ -107,6 +109,9 @@ export interface PersonState {
   /** How fast they slide after a push. */
   pushed: V3
 }
+/** A sound that goes on: of a thing or a character, or at a point. */
+export interface Loop { name: string; who: string | null; at: V3; loud: number; only_player: boolean; speech: boolean }
+export const keyOf = (l: Loop): string => `${l.name}:${l.who ?? l.at.join(",")}`
 export interface PlayerState extends PersonState {
   pitch: number
   velocity: V3
@@ -150,6 +155,9 @@ export interface WorldState {
   screens: ScreensState
   /** What a rule changed about the look of the place, all in one. */
   look?: Readonly<Record<string, unknown>> | null
+  loops: Loop[]
+  /** The sound file that plays as music. */
+  music: { name: string; loud: number } | null
   /** What the program has to do next: another place, the same one from the start, or the saved game of another place, as its text. */
   next: { place: string; at?: string; saved?: string } | null
   /** What came along from another place. */
@@ -198,6 +206,8 @@ export const REST: Input = { dt: 1 / 60, yaw: 0, pitch: 0, ahead: 0, side: 0, ru
 export interface Problem { rule: string; error: unknown; count: number }
 
 const HINT_SECONDS = 3.5
+/** How long a change of the music takes. */
+export const SOFT = 2
 const EYES = 1.64
 const EYES_LOW = 1.05
 /** The same for someone who sits and someone who lies. */
@@ -208,7 +218,11 @@ export const TOUCH = 0.8
 const FEET = 0.15
 /** How far beside the middle of the view something can be to be used, as a cosine. */
 const AIM = Math.cos(24 * RADIANS)
-const EVERY = { light: 6, sight: 4, target: 3 }
+const EVERY = { light: 6, sight: 4, target: 3, loops: 20 }
+/** Decibels that a sound that goes on has to become quieter before someone who knows of it forgets it. */
+const FORGETS = 6
+/** Sounds of the engine that the loudness of speech in the settings counts for. */
+const SPOKEN = ["voice", "shout"]
 /** How deep rules can call rules. */
 const DEEPEST = 32
 
@@ -408,14 +422,56 @@ export class World {
   }
 
   /** Something is heard. `loud` is 1 for the sound as it is. */
-  emit(name: string, at: V3, { loud = 1, only_player = false }: Loud = {}, by: string | null): void {
-    if (SOUNDS[name] === undefined) throw unknown("sound", name, Object.keys(SOUNDS))
-    host.sound(name, at, loud)
+  emit(name: string, at: V3, { loud = 1, only_player = false, on, speech = SPOKEN.includes(name) }: Loud = {}, by: string | null): void {
+    if (!this.files.sounds.has(name)) throw unknown("sound", name, [...this.files.sounds.keys()])
+    if (on !== undefined) return this.goOn({ name, who: by, at: [...at], loud, only_player, speech }, on)
+    host.sound(name, at, loud, speech)
     if (!only_player) this.reach(name, at, loud, by)
+  }
+  /** Begins or ends a sound that goes on, or changes how loud it is. */
+  private goOn(l: Loop, on: boolean): void {
+    const key = keyOf(l)
+    const was = this.s.loops.find(x => keyOf(x) === key)
+    if (was && on) { was.loud = l.loud; was.only_player = l.only_player; return }
+    if (!was && !on) return
+    this.tale(key, `${l.name}${l.who ? ` of ${l.who}` : ` at ${short(l.at)}`} ${on ? "goes on from now" : "ends"}`)
+    this.s.loops = on ? [...this.s.loops, l] : this.s.loops.filter(x => x !== was)
+  }
+  /** Where the sound of a thing or a character comes from. What someone has is where they are. */
+  private mouth(x: ThingState | PersonState): V3 {
+    const holder = "home" in x && x.holder ? this.person(x.holder) : null
+    return holder ? add(holder.at, [0, 1.1, 0]) : add(x.at, [0, 0.5, 0])
+  }
+  private placeOf(l: Loop): V3 {
+    const x = l.who === null ? null : this.thing(l.who) ?? this.person(l.who)
+    return x ? this.mouth(x) : l.at
+  }
+  /** Tells someone of sounds that go on when they begin to hear them. */
+  private notice(p: PersonState): void {
+    if (!this.s.loops.length && !p.loops.length) return
+    const known = p.loops
+    p.loops = []
+    for (const l of this.s.loops) {
+      if (l.only_player || l.who === p.name || !this.rule(p, "hear")) continue
+      const key = keyOf(l)
+      const at = this.placeOf(l)
+      const knew = known.includes(key)
+      const level = this.hears(p, { at, level: this.files.sounds.get(l.name)! + 20 * Math.log10(Math.max(l.loud, 1e-3)) + (knew ? FORGETS : 0) })
+      if (level <= 0) continue
+      p.loops.push(key)
+      if (!knew && !(l.who && p.sees[l.who])) this.hearing(p, l.name, at, l.who, level)
+    }
+  }
+  /** Changes the music. */
+  private tune(name: string | null, loud: number, seconds: number): void {
+    if (name !== null && !this.files.recordings.has(name)) throw unknown("sound file", name, [...this.files.recordings.keys()], { example: `assets/${name}.ogg` })
+    if (name !== this.s.music?.name) this.tale("music", name ? `the music is ${name}` : "the music ends")
+    this.s.music = name === null ? null : { name, loud }
+    host.music(name, loud, seconds)
   }
   /** Lets characters hear a sound. The engine itself makes the sound of feet as they come down. */
   private reach(name: string, at: V3, loud: number, by: string | null): void {
-    const base = SOUNDS[name]!
+    const base = this.files.sounds.get(name)!
     this.heard.push({ name, at, level: base + 20 * Math.log10(Math.max(loud, 1e-3)), by })
   }
 
@@ -458,7 +514,7 @@ export class World {
         w.s.timers.push({ at: w.s.time + seconds, who: x.name, event })
       },
       send: (o, event: string) => w.send(me(o), event),
-      sound: (o, name: string, how?: Loud) => w.emit(name, add(me(o).at, [0, 0.5, 0]), how, me(o).name),
+      sound: (o, name: string, how?: Loud) => w.emit(name, w.mouth(me(o)), how, me(o).name),
       effect: (o, name: string, how?: EffectLook) => { const x = me(o); w.effect(name, "home" in x ? middleOf(w, x) : add(x.at, [0, 1.1, 0]), how) },
     }))
   }
@@ -678,6 +734,7 @@ export class World {
         w.s.look = now.from ? now : { ...old, ...now, ...(now.sun ? { sun: { ...(old["sun"] as object | undefined), ...now.sun } } : {}) }
         host.look(now)
       },
+      music: (_, name: string | null, how?: { loud?: number; seconds?: number }) => w.tune(name, how?.loud ?? 1, how?.seconds ?? SOFT),
       log: (_, ...what: unknown[]) => w.log(what.map(inWords).join(" ")),
     }))
   }
@@ -805,6 +862,8 @@ export class World {
     this.news = false
     host.effects(s.time, s.effects.map(e => ({ ...e, thing: e.thing === null ? null : this.numberOf(e.thing) })))
   }
+  /** Ends the sounds that go on at something. */
+  quiet(who: string): void { this.s.loops = this.s.loops.filter(l => l.who !== who) }
   letGo(t: ThingState): void {
     if (!t.holder) return
     const p = this.person(t.holder)
@@ -932,10 +991,13 @@ export class World {
         if (by && p.sees[by.name]) continue
         const level = this.hears(p, sound)
         if (level <= 0) continue
-        this.tale(`${p.name} hears ${sound.name}`, `${p.name} hears ${sound.name}${sound.by ? ` of ${sound.by}` : ""} at ${short(sound.at)}, level ${level.toFixed(2)}`)
-        this.tell(p, "hear", { sound: { name: sound.name, at: [...sound.at], area: this.map.areaOf(sound.at), level, by: by ? this.faceOf(by.name) : null } })
+        this.hearing(p, sound.name, sound.at, sound.by, level)
       }
     }
+  }
+  private hearing(p: PersonState, name: string, at: V3, by: string | null, level: number): void {
+    this.tale(`${p.name} hears ${name}`, `${p.name} hears ${name}${by ? ` of ${by}` : ""} at ${short(at)}, level ${level.toFixed(2)}`)
+    this.tell(p, "hear", { sound: { name, at: [...at], area: this.map.areaOf(at), level, by: by && (this.person(by) ?? this.thing(by)) ? this.faceOf(by) : null } })
   }
   private watch(p: PersonState, dt: number): void {
     const def = this.characterOf(p)
@@ -1221,6 +1283,7 @@ export class World {
     if (s.tick % EVERY.target === 0) s.player.target = this.aim()
     s.people.forEach((p, k) => { if ((s.tick + k) % EVERY.sight === 0) this.watch(p, i.dt * EVERY.sight) })
     this.listen()
+    s.people.forEach((p, k) => { if ((s.tick + k) % EVERY.loops === 0) this.notice(p) })
     s.time += i.dt
     s.tick++
     expire(this)
@@ -1326,6 +1389,7 @@ export class World {
       numbers.push(p === this.s.player ? 1 : p.slot + 2, this.s.time - p.act.begun, p.act.seconds, p.act.touch, p.act.thing ? this.numberOf(p.act.thing) : -1, to ? 1 : 0, ...(to ?? [0, 0, 0]))
     }
     host.acts(names, numbers)
+    host.loops(this.s.loops.map(keyOf), this.s.loops.flatMap(l => [...this.placeOf(l), l.loud, l.speech ? 1 : 0]))
   }
 }
 
@@ -1342,7 +1406,7 @@ function nearestSpot(w: World, p: PersonState): number {
 }
 
 /** How a rule makes a sound. */
-interface Loud { loud?: number; only_player?: boolean }
+interface Loud { loud?: number; only_player?: boolean; on?: boolean; speech?: boolean }
 const headingOfWay = (way: V3): number => headingTo([0, 0, 0], way)
 type Pace = { run?: boolean; sneak?: boolean }
 const pace = (how?: Pace): { run: boolean; sneak: boolean } => ({ run: how?.run ?? false, sneak: how?.sneak ?? false })

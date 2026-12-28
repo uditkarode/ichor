@@ -1,0 +1,95 @@
+/// Music: sound files that go into both ears of the player, and that have no place in the world.
+namespace ichor.sound
+
+/// The mean decibels of a piece when `loud` is 1, which are those of someone who talks a meter away.
+pub const MUSIC_DB: f32 = 60.0
+
+/// A piece that plays. Its share goes to 1 when it is asked for, and to 0 when another one is.
+priv struct Piece {
+    name: str
+    recording: u64
+    /// The next frame of the file.
+    at: u64 = 0
+    share: f32 = 0.0
+    share_goal: f32 = 1.0
+    loud: f32
+    loud_goal: f32
+    /// How much of the way both go in a second.
+    share_pace: f32
+    loud_pace: f32 = 0.0
+    /// The energy that it brought, for `Mixer.hearing`.
+    heard: f64 = 0.0
+}
+
+/// The piece that plays and those that fade away.
+pub struct Music { priv pieces: Vec<Piece> = [] }
+
+/// Two pieces that have nothing in common are together as loud as one while they change.
+priv fn Piece.gain(p: Piece) -> f32 { p.loud * std.f32.sin(p.share * std.f32.HALF_PI) }
+
+fn toward(from_: f32, goal: f32, most: f32) -> f32 { from_ + std.f32.clamp(goal - from_, -most, most) }
+
+/// Moves a piece on by `n` samples.
+priv fn Piece.advance(mut p: Piece, frames: u64, n: u64) {
+    let seconds = n.to_f32() / RATE
+    p.at = (p.at + n) % frames
+    p.share = toward(p.share, p.share_goal, p.share_pace * seconds)
+    p.loud = toward(p.loud, p.loud_goal, p.loud_pace * seconds)
+}
+
+priv fn Music.drop_silent(mut m: Music) { m.pieces.retain({ p => p.share > 0.0 || p.share_goal > 0.0 }) }
+
+/// Changes the music within `seconds` to the file `name`, or to silence when that is empty. A piece that plays already goes on.
+pub fn Mixer.tune(mut m: Mixer, name: str, loud: f32, seconds: f32) {
+    let pace = 1.0 / std.f32.max(seconds, 0.01)
+    let plays = false
+    for p in mut m.music.pieces {
+        let same = p.name == name
+        plays = plays || same
+        p.share_goal = if same { 1.0 } else { 0.0 }
+        p.share_pace = pace
+        if same {
+            p.loud_goal = loud
+            p.loud_pace = (loud - p.loud).abs() * pace
+        }
+    }
+    if plays { return }
+    if m.recording(name) is .Some(i) { m.music.pieces.push(Piece { name: name.clone(), recording: i, loud, loud_goal: loud, share_pace: pace }) }
+}
+
+/// Lets time pass for the music while nobody listens.
+pub fn Mixer.skip_music(mut m: Mixer, seconds: f32) {
+    for p in mut m.music.pieces { p.advance(m.recordings[p.recording].frames(), (seconds * RATE).to_u64()) }
+    m.music.drop_silent()
+}
+
+/// Lets the music go on with other files, where they have the same names.
+fn Mixer.keep_music(mut m: Mixer, move music: Music) {
+    let kept: Vec<Piece> = []
+    for p in music.pieces { if m.recording(p.name) is .Some(i) { kept.push(Piece { recording: i, at: p.at % m.recordings[i].frames(), ..p.clone() }) } }
+    m.music.pieces = move kept
+}
+
+/// Adds the next `n` samples of the music to both ears. Its loudness in the settings goes from `was` to `now` meanwhile.
+fn Mixer.play_music(mut m: Mixer, n: u64, was: f32, now: f32) {
+    for p in mut m.music.pieces {
+        let r = m.recordings[p.recording]
+        let frames = r.frames()
+        let even_ = from_db(MUSIC_DB - r.mean_db)
+        let at = p.at
+        let g = p.gain() * even_ * was
+        p.advance(frames, n)
+        let step = (p.gain() * even_ * now - g) / n.to_f32()
+        let sum: f32 = 0.0
+        for i in 0..n {
+            g += step
+            let (l, r_) = r.frame((at + i) % frames)
+            m.left[i] = m.left[i] + l * g
+            m.right[i] = m.right[i] + r_ * g
+            sum += (l * l + r_ * r_) * g * g
+        }
+        p.heard += sum.to_f64()
+        if p.share <= 0.0 && p.share_goal <= 0.0 { m.gone.push(("the music ${p.name}", math.Vec3.ZERO, p.heard)) }
+    }
+    m.music.drop_silent()
+}

@@ -26,6 +26,8 @@ pub struct Hearing {
     priv until_car: f32 = 3.0
     priv until_clink: f32 = 1.0
     priv time: f32 = 0.0
+    /// Sounds of a game that go on.
+    loops: Vec<Lasting> = []
     /// Bodies and people who knocked a moment ago, with the time and the speed.
     priv struck: Vec<(Striker, f32, f32)> = []
 }
@@ -55,7 +57,9 @@ pub fn Hearing.begin(mut h: Hearing) {
     if h.on { return }
     h.on = true
     let (volume, town, wind) = (h.mixer.volume, h.mixer.town, h.mixer.wind)
-    h.mixer = ichor.sound.Mixer.new(h.mixer.seed())
+    let before = std.mem.replace(mut h.mixer, ichor.sound.Mixer.new(h.mixer.seed()))
+    h.mixer.take_over(mut before)
+    for l in mut h.loops { l.voice = .None }
     h.mixer.volume = volume
     h.mixer.town = town
     h.mixer.wind = wind
@@ -68,7 +72,8 @@ pub fn Hearing.begin(mut h: Hearing) {
         let around = k.to_f32() * 2.4
         let at = h.tables[k * h.tables.len() / TALKERS].add(math.Vec3.new(std.f32.cos(around) * 0.6, 0.1, std.f32.sin(around) * 0.6))
         let seed = h.mixer.seed()
-        let _ = h.mixer.add("a voice in the café", ichor.sound.Maker.talk(k % 2 == 0, seed), at)
+        let id = h.mixer.add("a voice in the café", ichor.sound.Maker.talk(k % 2 == 0, seed), at)
+        h.mixer.is_speech(id)
     }
 }
 
@@ -79,13 +84,13 @@ pub fn Hearing.footstep(mut h: Hearing, name: str, at: math.Vec3, surface: ichor
     let _ = h.mixer.add("steps of $name", ichor.sound.Maker.footstep(surface, speed, seed), at)
 }
 
-/// Makes a sound of script/runtime/sounds.ts at `at`. `loud` is 1 for its level there.
-pub fn Hearing.play(mut h: Hearing, m: ichor.motion.Motion, name: str, at: math.Vec3, loud: f32) {
+/// Makes a sound of script/runtime/sounds.ts or a file of the game at `at`. `loud` is 1 for its level there, and `speech` tells which setting counts for it.
+pub fn Hearing.play(mut h: Hearing, m: ichor.motion.Motion, name: str, at: math.Vec3, loud: f32, speech: bool) {
     if !h.on || h.mixer.voices.len() >= MOST_SOUNDS { return }
-    let seed = h.mixer.seed()
-    let made = if name == "steps" { Option.Some(ichor.sound.Maker.steps(surface_at(m, at), loud, seed)) } else { ichor.sound.Maker.named(name, loud, seed) }
+    let made = if name == "steps" { Option.Some(ichor.sound.Maker.steps(surface_at(m, at), loud, h.mixer.seed())) } else { h.mixer.maker(name, loud) }
     let .Some(maker) = made else { return }
-    let _ = h.mixer.add(name, move maker, at)
+    let id = h.mixer.add(name, move maker, at)
+    if speech { h.mixer.is_speech(id) }
 }
 
 /// What the ground below `at` is made of.
@@ -165,7 +170,11 @@ const QUIET_WIND: f32 = 9.0
 /// Moves the sounds on by `seconds` and traces up to `rounds` rounds of their acoustics, as long as the clock allows. `wind`
 /// is that of the world in meters a second.
 pub fn Hearing.update(mut h: Hearing, m: ichor.motion.Motion, ear: math.Vec3, wind: f32, seconds: f32, rounds: u64, budget_ns: u64) {
-    if !h.on { return }
+    h.run_loops(ear, seconds)
+    if !h.on {
+        h.mixer.skip_music(seconds)
+        return
+    }
     h.time += seconds
     // Curle 1955: the sound that wind makes at edges and branches has a pressure that grows with the cube of its speed.
     h.mixer.wind = std.f32.pow(std.f32.clamp(wind / QUIET_WIND, 0.0, 4.0), 3.0)

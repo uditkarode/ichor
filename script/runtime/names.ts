@@ -1,6 +1,5 @@
 /** Writes the names of a game as types, so that the compiler can refuse a wrong one. */
 import type { Files } from "./defs.js"
-import { SOUNDS } from "./sounds.js"
 
 export interface Known {
   /** Areas of all places with their spots, surfaces to put things on, and scenes to build on. */
@@ -46,7 +45,8 @@ ${main === undefined ? "" : "  interface TextFile { texts: typeof the_texts }\n"
   interface Clips { ${all(known.clips)} }
   interface Places { ${all(files.places.keys())} }
   interface Bases { ${all(known.bases)} }
-  interface Sounds { ${all(Object.keys(SOUNDS))} }
+  interface Sounds { ${all(files.sounds.keys())} }
+  interface Recordings { ${all(files.recordings.keys())} }
 }
 `
 }

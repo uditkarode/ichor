@@ -1,0 +1,260 @@
+/// Sounds from files: WAV, OGG Vorbis and MP3.
+namespace ichor.sound
+
+/// Decodes whole files in memory. The numbers are those of pkg/sound/decode/decode.c.
+pub shareable extern service Decoder {
+    fn open(bytes: [u8], is_mp3: i32, most: i64) -> u64 = "ichor_sound_open";
+    fn fact(sound: u64, which: i32) -> i64 = "ichor_sound_fact";
+    fn samples(sound: u64, @ptr mut to: [i16]) = "ichor_sound_samples";
+    fn drop(sound: u64) = "ichor_sound_drop";
+}
+
+/// Why a file is no sound that can be played.
+pub struct BadSound { pub why: str }
+
+/// A sound file, in memory at the rate of the mixer.
+pub struct Recording {
+    pub name: str
+    /// Decibels a meter away, over its loudest eighth of a second. The file is played there as loud as it is itself.
+    pub db: f32
+    /// Decibels at an ear when both channels go right into the ears, as a mean that leaves quiet parts out.
+    mean_db: f32
+    /// One sample for each frame, or two: left and right.
+    channels: u64
+    samples: Vec<i16>
+}
+
+/// The endings of files that can be read.
+pub const READ: [str; 3] = [".wav", ".ogg", ".mp3"]
+/// Those of other files with sound.
+pub const NOT_READ: [str; 6] = [".flac", ".m4a", ".aac", ".aiff", ".aif", ".opus"]
+/// The longest file, in seconds.
+priv const LONGEST: f32 = 900.0
+/// The pressure in pascals of the largest sample of a file, a meter from where it is played. The mixer turns it back into the
+/// largest sample that a speaker can do.
+const LOUDEST: f32 = 0.7962
+
+/// Samples as a file has them, at its own rate.
+priv struct Raw { channels: u64, rate: u64, samples: Vec<i16> }
+
+/// Reads a file. `file` is its name, whose ending says what it is.
+pub fn Recording.read(name: str, file: str, bytes: [u8]) -> Recording needs { Decoder } fails { BadSound } {
+    if bytes.len() == 0 { fail BadSound { why: "it is empty" } }
+    let raw = if file.ends_with(".wav") { wav_in(bytes)? } else { decoded(bytes, file.ends_with(".mp3"))? }
+    if raw.rate < 4000 || raw.rate > 192000 { fail BadSound { why: "it has ${raw.rate} samples a second, and 4000 to 192000 can be played" } }
+    let frames = raw.samples.len() / raw.channels
+    if frames == 0 { fail BadSound { why: "it has no samples" } }
+    if frames.to_f32() > LONGEST * raw.rate.to_f32() { fail BadSound { why: "it is longer than ${(LONGEST / 60.0).to_u64()} minutes" } }
+    let samples = resampled(raw)
+    let (db, mean_db) = measured(samples, raw.channels)
+    if db < 0.0 { fail BadSound { why: "it is silent" } }
+    Recording { name: name.clone(), db, mean_db, channels: raw.channels, samples: move samples }
+}
+
+pub fn Recording.frames(r: Recording) -> u64 { r.samples.len() / r.channels }
+pub fn Recording.seconds(r: Recording) -> f32 { r.frames().to_f32() / RATE }
+
+/// A frame as pressure for the left and the right ear.
+@inline(always) fn Recording.frame(r: Recording, at: u64) -> (f32, f32) {
+    let k = LOUDEST / 32768.0
+    if r.channels == 1 {
+        let x = r.samples[at].to_f32() * k
+        (x, x)
+    } else { (r.samples[at * 2].to_f32() * k, r.samples[at * 2 + 1].to_f32() * k) }
+}
+
+priv fn decoded(bytes: [u8], is_mp3: bool) -> Raw needs { Decoder } fails { BadSound } {
+    let what = if is_mp3 { "MP3" } else { "OGG Vorbis" }
+    if !is_mp3 {
+        if holds(bytes[0..std.num.min(bytes.len(), 128)], "OpusHead") { fail BadSound { why: "it has Opus inside, and only Vorbis can be read. ffmpeg -i IN.ogg -c:a libvorbis OUT.ogg makes that out of it" } }
+        if is_cut(bytes) { fail BadSound { why: "it ends in the middle of its sound" } }
+    }
+    let most = LONGEST * 192000.0
+    let h = Decoder.open(bytes, if is_mp3 { 1 } else { 0 }, most.to_i64())
+    if h == 0 { fail BadSound { why: "it is no $what file" } }
+    defer Decoder.drop(h)
+    let channels = Decoder.fact(h, 1).to_u64()
+    let samples: Vec<i16> = std.Vec.filled(Decoder.fact(h, 0).to_u64() * channels, 0i16)
+    Decoder.samples(h, mut samples)
+    Raw { channels, rate: Decoder.fact(h, 2).to_u64(), samples: move samples }
+}
+
+priv fn holds(bytes: [u8], word: str) -> bool {
+    let w = std.bytes.of_str(word)
+    for i in 0..bytes.len() { if i + w.len() <= bytes.len() && bytes[i..i + w.len()] == w[..] { return true } }
+    false
+}
+
+/// Whether the last page of an OGG file is longer than what is left of the file.
+priv fn is_cut(b: [u8]) -> bool {
+    let at = b.len()
+    while at > 0 {
+        at -= 1
+        if b[at] != 79 || at + 4 > b.len() || b[at + 1] != 103 || b[at + 2] != 103 || b[at + 3] != 83 { continue }
+        if at + 27 > b.len() { return true }
+        let parts = b[at + 26].to_u64()
+        if at + 27 + parts > b.len() { return true }
+        let end = at + 27 + parts
+        for k in 0..parts { end += b[at + 27 + k].to_u64() }
+        return end > b.len()
+    }
+    false
+}
+
+priv fn number(b: [u8], at: u64, bytes: u64) -> u64 {
+    let out: u64 = 0
+    for k in 0..bytes { out |= b[at + k].to_u64() << (8 * k) }
+    out
+}
+
+/// The samples of a WAV file with whole numbers of 8 to 32 bits, or with floats.
+priv fn wav_in(b: [u8]) -> Raw fails { BadSound } {
+    if b.len() < 12 || b[0..4] != std.bytes.of_str("RIFF")[..] || b[8..12] != std.bytes.of_str("WAVE")[..] { fail BadSound { why: "it is no WAV file" } }
+    let (form, channels, rate, bits): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    let at: u64 = 12
+    while at + 8 <= b.len() {
+        let name = b[at..at + 4]
+        let long = number(b, at + 4, 4)
+        let from_ = at + 8
+        if name == std.bytes.of_str("fmt ")[..] && long >= 16 && from_ + long <= b.len() {
+            form = number(b, from_, 2)
+            channels = number(b, from_ + 2, 2)
+            rate = number(b, from_ + 4, 4)
+            bits = number(b, from_ + 14, 2)
+            // The longer form has the kind of its samples behind their mask.
+            if form == 0xfffe && long >= 26 { form = number(b, from_ + 24, 2) }
+        } else if name == std.bytes.of_str("data")[..] {
+            let is_float = form == 3 && (bits == 32 || bits == 64)
+            if channels == 0 || !(is_float || (form == 1 && (bits == 8 || bits == 16 || bits == 24 || bits == 32))) { fail BadSound { why: "its samples are packed in a way that can't be read: kind $form with $bits bits. Plain samples of 16 bits can" } }
+            // A program that writes into a pipe does not know the length beforehand.
+            let open = long == 0 || long >= 0xffff_ff00
+            if !open && from_ + long > b.len() { fail BadSound { why: "it ends in the middle of its sound" } }
+            let wide = bits / 8
+            let frames = (if open { b.len() - from_ } else { long }) / (wide * channels)
+            let kept = std.num.min(channels, 2)
+            let out: Vec<i16> = Vec.with_capacity(frames * kept)
+            for i in 0..frames { for c in 0..kept { out.push(sample_in(b, from_ + (i * channels + c) * wide, wide, is_float)) } }
+            return Raw { channels: kept, rate, samples: move out }
+        }
+        at = from_ + long + (long & 1)
+    }
+    fail BadSound { why: "it has no samples" }
+}
+
+priv fn sample_in(b: [u8], at: u64, wide: u64, is_float: bool) -> i16 {
+    if is_float {
+        let x = if wide == 4 { std.f32.from_bits(number(b, at, 4).to_u32()) } else { std.f64.from_bits(number(b, at, 8)).to_f32() }
+        return to_i16(x)
+    }
+    if wide == 1 { return (b[at].to_i32() * 256 - 32768).to_i16() }
+    // The upper two bytes, with their sign.
+    let x = number(b, at + wide - 2, 2).to_i32()
+    (if x > 32767 { x - 65536 } else { x }).to_i16()
+}
+
+priv fn to_i16(x: f32) -> i16 { if x.is_nan() { 0 } else { std.f32.round(std.f32.clamp(x * 32768.0, -32768.0, 32767.0)).to_i32().to_i16() } }
+
+/// Samples of the filter on each side, for a file with the rate of the mixer or less.
+priv const LOBES: u64 = 16
+
+/// The same sound at the rate of the mixer, through a sinc under a window of Blackman.
+priv fn resampled(raw: Raw) -> Vec<i16> {
+    let to = RATE.to_u64()
+    if raw.rate == to { return raw.samples.clone() }
+    // Each sample falls on one of so many places between two samples of the file.
+    let both = divisor(raw.rate, to)
+    let places = to / both
+    let step = raw.rate / both
+    let shrink = std.f32.max(raw.rate.to_f32() / to.to_f32(), 1.0)
+    let side = std.f32.ceil(LOBES.to_f32() * shrink).to_u64()
+    let taps = side * 2
+    let cut = 0.95 / shrink
+    let filter_: Vec<f32> = Vec.with_capacity(places * taps)
+    for p in 0..places {
+        let sum: f32 = 0.0
+        let from_ = filter_.len()
+        for k in 0..taps {
+            let x = k.to_f32() - (side - 1).to_f32() - p.to_f32() / places.to_f32()
+            let w = std.f32.clamp(x / side.to_f32(), -1.0, 1.0) * std.f32.PI
+            let s = std.f32.PI * x * cut
+            let y = (if s.abs() < 1.0e-5 { 1.0 } else { std.f32.sin(s) / s }) * (0.42 + 0.5 * std.f32.cos(w) + 0.08 * std.f32.cos(2.0 * w))
+            filter_.push(y)
+            sum += y
+        }
+        for k in from_..from_ + taps { filter_[k] = filter_[k] / sum }
+    }
+    let frames = raw.samples.len() / raw.channels
+    let count = (frames * places + step - 1) / step
+    let out: Vec<i16> = Vec.with_capacity(count * raw.channels)
+    let (whole, part_): (u64, u64) = (0, 0)
+    for _ in 0..count {
+        for c in 0..raw.channels {
+            let sum: f32 = 0.0
+            for k in 0..taps {
+                let at = whole + k + 1
+                if at < side || at - side >= frames { continue }
+                sum += raw.samples[(at - side) * raw.channels + c].to_f32() * filter_[part_ * taps + k]
+            }
+            out.push(to_i16(sum / 32768.0))
+        }
+        part_ += step
+        whole += part_ / places
+        part_ = part_ % places
+    }
+    out
+}
+
+priv fn divisor(a: u64, b: u64) -> u64 { if b == 0 { a } else { divisor(b, a % b) } }
+
+/// Samples in a fiftieth of a second, and how many of those are an eighth.
+priv const PIECE: u64 = 960
+priv const EIGHTH: u64 = 6
+
+/// The decibels of the loudest eighth of a second as one sound a meter away, and the mean of what both ears get.
+priv fn measured(samples: [i16], channels: u64) -> (f32, f32) {
+    let k = LOUDEST.to_f64() / 32768.0
+    let frames = samples.len() / channels
+    let one = Weigh {}
+    let ears = [Weigh {}, Weigh {}]
+    let mono: Vec<f64> = []
+    let both: Vec<f64> = []
+    let at: u64 = 0
+    while at < frames {
+        let (a, b): (f64, f64) = (0.0, 0.0)
+        // The last piece ends with silence.
+        for i in at..at + PIECE {
+            let l = if i < frames { samples[i * channels].to_f64() * k } else { 0.0 }
+            let r = if channels == 2 && i < frames { samples[i * channels + 1].to_f64() * k } else { l }
+            let x = one.pass((l + r) * 0.5)
+            a += x * x
+            if channels == 2 {
+                let y = ears[0].pass(l)
+                let z = ears[1].pass(r)
+                b += (y * y + z * z) * 0.5
+            } else { b += x * x }
+        }
+        mono.push(a / PIECE.to_f64())
+        both.push(b / PIECE.to_f64())
+        at += PIECE
+    }
+    let best: f64 = 0.0
+    for i in 0..mono.len() {
+        let sum: f64 = 0.0
+        for e in mono[i..std.num.min(i + EIGHTH, mono.len())] { sum += e }
+        best = std.num.max(best, sum / EIGHTH.to_f64())
+    }
+    let all = mean_above(both, 0.0)
+    (decibels(best), decibels(mean_above(both, all * 0.1)))
+}
+
+priv fn mean_above(list: [f64], least: f64) -> f64 {
+    let (sum, n): (f64, u64) = (0.0, 0)
+    for x in list {
+        if x < least { continue }
+        sum += x
+        n += 1
+    }
+    sum / std.num.max(n, 1).to_f64()
+}
+
+priv fn decibels(energy: f64) -> f32 { 94.0 - 0.691 + 10.0 * std.f32.log10(std.f32.max(energy.to_f32(), 1.0e-12)) }

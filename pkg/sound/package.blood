@@ -1,7 +1,11 @@
-/// Sound: a mixer for many sources, acoustics that rays find in the world, and sounds made by computation.
+/// Sound: a mixer for many sources, acoustics that rays find in the world, sounds made by computation, and sound files.
 Package {
     name: "ichor_sound"
     deps: [Dep { name: "math", source: .Blood }]
     caps: []
     test_caps: [.Fs]
+    ffi: Ffi {
+        symbols: ["ichor_sound_*"]
+        common: Link { c_sources: ["decode/decode.c"], c_flags: ["-O3", "-w"] }
+    }
 }

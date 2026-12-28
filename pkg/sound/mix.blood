@@ -61,6 +61,12 @@ pub struct Voice {
     priv under_way: u64 = 0
     /// The energy that reached the ears, for `Mixer.hearing`.
     priv heard: f64 = 0.0
+    /// A sound that goes on is made again at its end. How loud it is, and what that goes to.
+    priv goes_on: bool = false
+    priv loud: f32 = 1.0
+    priv loud_goal: f32 = 1.0
+    /// Whether it is among speech or among effects.
+    priv speech: bool = false
 }
 
 /// Jot and Chaigne 1991: eight delays that feed each other, where each band fades at its own pace.
@@ -80,8 +86,17 @@ priv const LONGEST_LINE: u64 = 4096
     swell_goal: f32 = 1.0
 }
 
+/// How loud each sort of sound is, from 0 to 1, as someone who listens wants it.
+@derive(Copy) pub struct Groups { pub music: f32 = 1.0, pub speech: f32 = 1.0, pub effects: f32 = 1.0 }
+
 pub struct Mixer {
     pub voices: Vec<Voice> = []
+    /// The sound files of a game.
+    priv recordings: Vec<Recording> = []
+    pub music: Music = Music {}
+    pub groups: Groups = Groups {}
+    /// What they are by now, which follows without a click.
+    priv by_now: Groups = Groups {}
     priv next: u64 = 1
     priv head: Option<Head> = .None
     priv ear: Follower = Follower { at: math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, goal: math.Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
@@ -139,6 +154,75 @@ pub fn Mixer.add(mut m: Mixer, name: str, move maker: Maker, at: math.Vec3) -> u
     id
 }
 
+/// Takes sound files in the place of those that it had, whose sounds end.
+pub fn Mixer.load(mut m: Mixer, move recordings: Vec<Recording>) {
+    m.voices.retain({ v => !v.maker.is_recorded() })
+    let music = std.mem.replace(mut m.music, Music {})
+    m.recordings = move recordings
+    m.keep_music(move music)
+}
+
+/// Takes the sound files, the music and the loudness of its groups over from another mixer, which has none then.
+pub fn Mixer.take_over(mut m: Mixer, mut from_: Mixer) {
+    let music = std.mem.replace(mut from_.music, Music {})
+    m.groups = from_.groups
+    m.by_now = from_.groups
+    m.load(std.mem.replace(mut from_.recordings, []))
+    m.keep_music(move music)
+}
+
+/// The number of a sound file by its name.
+fn Mixer.recording(m: Mixer, name: str) -> Option<u64> {
+    for i in 0..m.recordings.len() { if m.recordings[i].name == name { return .Some(i) } }
+    .None
+}
+
+/// The sound of a name: a file of the game, or one of `NAMED`.
+pub fn Mixer.maker(mut m: Mixer, name: str, loud: f32) -> Option<Maker> {
+    if m.recording(name) is .Some(i) { return .Some(Maker.recorded(i, m.recordings[i].frames(), loud)) }
+    let seed = m.seed()
+    Maker.named(name, loud, seed)
+}
+
+priv fn Groups.toward(g: Groups, goal: Groups) -> Groups { Groups { music: toward(g.music, goal.music, LOUDER), speech: toward(g.speech, goal.speech, LOUDER), effects: toward(g.effects, goal.effects, LOUDER) } }
+
+/// How much the loudness of a sound that goes on changes within a block, so that it begins and ends without a click.
+priv const LOUDER: f32 = 0.1
+
+/// Adds a sound that goes on until `end`, from `seconds` after its beginning on. A file begins again right at its end, and a sound
+/// of the engine is made anew each time.
+pub fn Mixer.go_on(mut m: Mixer, name: str, at: math.Vec3, loud: f32, seconds: f32, speech: bool) -> Option<u64> {
+    let .Some(made) = m.maker(name, 1.0) else { return .None }
+    let id = m.add(name, if made.is_recorded() { made.without_end(seconds) } else { made }, at)
+    for v in mut m.voices {
+        if v.id != id { continue }
+        v.goes_on = true
+        v.speech = speech
+        v.loud = 0.0
+        v.loud_goal = loud
+    }
+    .Some(id)
+}
+
+/// Changes how loud a sound is that goes on.
+pub fn Mixer.set_loud(mut m: Mixer, id: u64, loud: f32) { for v in mut m.voices { if v.id == id { v.loud_goal = loud } } }
+
+/// Lets a sound that goes on fade away.
+pub fn Mixer.end(mut m: Mixer, id: u64) {
+    for v in mut m.voices {
+        if v.id != id { continue }
+        v.goes_on = false
+        v.loud_goal = 0.0
+    }
+}
+
+/// Makes the sound of a voice again when it is over.
+priv fn Mixer.go_again(mut m: Mixer, k: u64) {
+    if !m.voices[k].maker.is_over() { return }
+    let name = m.voices[k].name.clone()
+    if m.maker(name, 1.0) is .Some(made) { m.voices[k].maker = made }
+}
+
 pub fn Mixer.seed(mut m: Mixer) -> u32 {
     let _ = m.dice.next()
     m.dice.state
@@ -149,6 +233,9 @@ pub fn Mixer.has(m: Mixer, id: u64) -> bool {
     for v in m.voices { if v.id == id { return true } }
     false
 }
+
+/// Counts a sound among speech.
+pub fn Mixer.is_speech(mut m: Mixer, id: u64) { for v in mut m.voices { if v.id == id { v.speech = true } } }
 
 /// Lets a sound without an end stop.
 pub fn Mixer.stop(mut m: Mixer, id: u64) { for v in mut m.voices { if v.id == id { v.maker.stop() } } }
@@ -239,13 +326,23 @@ priv fn add_way(line: [f32], from_: u64, mut w: Way, old: Leg, next: Leg, fade_f
 /// Samples that a way may change by within one, before it counts as a jump instead of a movement. That is 100 m/s.
 priv const JUMP: f32 = 0.3
 
-priv fn Voice.render(mut v: Voice, at: math.Vec3, h: Head, right_: math.Vec3, a: Acoustics, ring: simd<f32, 4>, mut dry: [f32], mut bus: [f32], mut left: [f32], mut right: [f32]) {
+priv fn Voice.render(mut v: Voice, recordings: [Recording], group: (f32, f32), at: math.Vec3, h: Head, right_: math.Vec3, a: Acoustics, ring: simd<f32, 4>, mut dry: [f32], mut bus: [f32], mut left: [f32], mut right: [f32]) {
     let n = dry.len()
     if v.maker.is_over() {
         for i in 0..n { dry[i] = 0.0 }
         v.ended += n
     } else {
-        v.maker.fill(mut dry)
+        v.maker.play(recordings, mut dry)
+    }
+    if group.0 != 1.0 || group.1 != 1.0 { for i in 0..n { dry[i] = dry[i] * (group.0 + (group.1 - group.0) * (i + 1).to_f32() / n.to_f32()) } }
+    if v.loud != 1.0 || v.loud_goal != 1.0 {
+        let step = std.f32.clamp(v.loud_goal - v.loud, -LOUDER, LOUDER) / BLOCK.to_f32()
+        for i in 0..n {
+            v.loud += step
+            dry[i] = dry[i] * v.loud
+        }
+        if (v.loud - v.loud_goal).abs() <= LOUDER / BLOCK.to_f32() { v.loud = v.loud_goal }
+        if v.loud <= 0.0 && v.loud_goal <= 0.0 && !v.goes_on { v.maker.stop() }
     }
     let start = v.written
     for i in 0..n { v.line[(start + i) & (LINE - 1)] = dry[i] }
@@ -409,8 +506,8 @@ priv fn Mixer.breathe(mut m: Mixer, n: u64, sky: f32) {
     m.air.swell += (m.air.swell_goal - m.air.swell) * k * 0.4
     let t = tune(170.0 + 420.0 * m.air.gust, 0.75)
     m.blows = if m.blows.is_nan() { m.wind } else { m.blows + (m.wind - m.blows) * k }
-    let rush_level = m.blows * m.air.gust * m.air.gust * 0.0135
-    let hum_level = m.town * m.air.swell * 0.030
+    let rush_level = m.by_now.effects * m.blows * m.air.gust * m.air.gust * 0.0135
+    let hum_level = m.by_now.effects * m.town * m.air.swell * 0.030
     let dice = m.air.dice
     let sum: f32 = 0.0
     for ear in 0..2u64 {
@@ -457,16 +554,20 @@ pub fn Mixer.render(mut m: Mixer, to: Head, a: Acoustics, mut out: Vec<f32>, fra
         let h = Head { at: m.ear.at, forward: from_.forward.lerp(to.forward, t).normalize_or_zero() }
         let right = h.forward.cross(math.Vec3.new(0.0, 1.0, 0.0)).normalize_or_zero()
         let ring = ring_of(a.tail)
+        let before = m.by_now
+        m.by_now = before.toward(m.groups)
         for k in 0..m.voices.len() {
+            if m.voices[k].goes_on { m.go_again(k) }
             m.voices[k].heard_at.advance(seconds)
             let at = m.voices[k].heard_at.at
-            m.voices[k].render(at, h, right, a, ring, mut m.dry[0..n], mut m.bus[0..n], mut m.left[0..n], mut m.right[0..n])
+            m.voices[k].render(m.recordings, if m.voices[k].speech { (before.speech, m.by_now.speech) } else { (before.effects, m.by_now.effects) }, at, h, right, a, ring, mut m.dry[0..n], mut m.bus[0..n], mut m.left[0..n], mut m.right[0..n])
         }
         // Sound that is on its way, and echoes, still arrive after the end.
         for v in m.voices { if v.ended > v.under_way && m.gone.len() < 256 { m.gone.push((v.name.clone(), v.at, v.heard)) } }
         m.voices.retain({ v => v.ended <= v.under_way })
         m.linger(n, a.tail, std.f32.clamp(a.side.dot(right), -0.8, 0.8) * 0.6)
         m.breathe(n, a.sky)
+        m.play_music(n, before.music, m.by_now.music)
         m.counted += n
         m.master(n, mut out)
         done += n
@@ -497,6 +598,7 @@ pub fn Mixer.listen(mut m: Mixer) {
     m.air_heard = 0.0
     m.gone.clear()
     for v in mut m.voices { v.heard = 0.0 }
+    for p in mut m.music.pieces { p.heard = 0.0 }
 }
 
 /// What was heard since `listen`, loudest first. Levels are the mean over that time.
@@ -504,6 +606,7 @@ pub fn Mixer.hearing(m: Mixer) -> Vec<Heard> {
     let n = std.num.max(m.counted, 1).to_f64() * 2.0
     let out: Vec<Heard> = [Heard { name: v.name.clone(), db: 94.0 + to_db(std.f32.sqrt((v.heard / n).to_f32())), at: v.at } for v in m.voices]
     for g in m.gone { out.push(Heard { name: g.0.clone(), db: 94.0 + to_db(std.f32.sqrt((g.2 / n).to_f32())), at: g.1 }) }
+    for p in m.music.pieces { out.push(Heard { name: "the music ${p.name}", db: 94.0 + to_db(std.f32.sqrt((p.heard / n).to_f32())), at: math.Vec3.ZERO }) }
     out.push(Heard { name: "wind and far traffic", db: 94.0 + to_db(std.f32.sqrt((m.air_heard / n).to_f32())), at: math.Vec3.ZERO })
     out.sort_by { a, b => if a.db > b.db { Ordering.Less } else if a.db < b.db { Ordering.Greater } else { Ordering.Equal } }
     out

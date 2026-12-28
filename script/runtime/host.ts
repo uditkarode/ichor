@@ -155,7 +155,12 @@ export const host = {
   },
   /** A picture over the picture: see ui.ts. */
   paint(list: number[]): void { ask("paint", "", list) },
-  sound(name: string, at: V3, loud: number): void { ask("sound", name, ...at, loud) },
+  sound(name: string, at: V3, loud: number, speech: boolean): void { ask("sound", name, ...at, loud, speech ? 1 : 0) },
+  /** All sounds that go on now. A key is the name of the sound, a colon, and what tells it from others. For each there are its place,
+   * how loud it is, and 1 for speech. */
+  loops(keys: string[], list: number[]): void { ask("loops", keys.join(" "), list) },
+  /** Changes the music within some seconds. Without a name it ends. */
+  music(name: string | null, loud: number, seconds: number): void { ask("music", name ?? "", loud, seconds) },
   /** Whether the mouse is free, for screens with buttons. */
   mouse(free: boolean): void { ask("mouse", "", free ? 1 : 0) },
   /** Copies of a model that a thing shows from now on, in place of those of the same model that it showed before. The bytes are
