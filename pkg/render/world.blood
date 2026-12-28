@@ -107,7 +107,7 @@ priv struct Bender { levels: (u64, u64), first_bone: u32, pivots: Vec<math.Vec3>
 pub struct Bending { pub vertices: Vec<(u32, u32)>, pub rested: Vec<(u32, u32)>, pub blown: Vec<ichor.scene.Blown>, pub held: Vec<(u32, u32)>, pub meshes: Vec<ichor.gpu.Accel>, pub fresh: u64, pub lights_move: bool }
 
 /// Figures rest until a part of them has moved this far, in pixels of the picture. Four times as far when it is not in view.
-priv const UNSEEN_STEP: f32 = 0.4
+priv const UNSEEN_STEP: f32 = 0.2
 /// Meters from a bone to the skin around it.
 priv const FLESH: f32 = 0.12
 /// A structure that is only ever fitted gets worse as its figure moves away from the pose that it was built in. Beyond
