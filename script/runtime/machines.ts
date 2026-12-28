@@ -1,4 +1,4 @@
-/** What `ichor help` says about things that move, climbing, joints, vehicles and water. */
+/** What `ichor help` says about things that move, vehicles, climbing and swimming. */
 const TOPICS: { words: RegExp; answer: object }[] = [
   {
     words: /^(platforms?|lifts?|elevators?|trains?|ferry|ferries|drawbridges?|moving|moves?|carry|crush|ways?)$/,

@@ -101,7 +101,7 @@ export function levelOf(files: Files, name: string): Laid {
     return { ...p, at, heading, turn: turned(heading), block: { ...p.block, at: middle, turn: heading }, area: areaOf(layout, [at[0], at[1] + 0.1, at[2]]), on: moved ? null : p.on, ...(moved && p.faces ? { faces: false } : {}), top: p.top + at[1] - p.at[1], walled: p.walled && !moved, front: null, swing: null }
   }
   const spots = (): Record<string, V3> => { const player = someone("player"); return player ? { ...filled.spots, player } : filled.spots }
-  const ask = questions(layout, { things: now, spots, kinds: () => kinds, number }, onLand)
+  const ask = questions(layout, { things: now, spots, kinds: () => kinds, number }, onLand())
   return {
     name, base: layout.base, start: filled.start, questions: ask,
     map: {
@@ -113,7 +113,7 @@ export function levelOf(files: Files, name: string): Laid {
         // The player has no kind of their own.
         const things = now(), asked = Object.values(where)
         for (const n in things) if (n !== who && !asked.includes(n) && away(n)) delete things[n]
-        const got = settle({ ...layout, spots: filled.spots }, things, { player: PERSON, ...kinds }, onLand, who, { put: kind, where: where as WhereFacts & { facing?: Facing } }, number)
+        const got = settle({ ...layout, spots: filled.spots }, things, { player: PERSON, ...kinds }, onLand(), who, { put: kind, where: where as WhereFacts & { facing?: Facing } }, number)
         if (!(got instanceof Refusal)) return got
         const { at: _, ...more } = got.more
         throw new Refusal(got.why, more)
@@ -143,7 +143,7 @@ export function levelOf(files: Files, name: string): Laid {
     fill(library, problems) {
       sizes = library
       kinds = kindFacts(files, library)
-      filled = placed = fill(place, layout, kinds, onLand, new Set(Object.entries(place.things).filter(([n, p]) => hides(files, n, p.put, (p.where as { state?: object }).state ?? {})).map(([n]) => n)))
+      filled = placed = fill(place, layout, kinds, onLand(), new Set(Object.entries(place.things).filter(([n, p]) => hides(files, n, p.put, (p.where as { state?: object }).state ?? {})).map(([n]) => n)))
       this.start = filled.start
       problems.push(...[...layout.refused, ...filled.refused].map(r => new Refusal(r.why, { ...r.more, at: entry(`places/${name}.js`, r.more.at ?? "") })))
       return new Map(Object.entries(filled.things))

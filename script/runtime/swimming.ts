@@ -21,7 +21,7 @@ export const eyesIn = (lies: boolean): number => lies ? 1.12 : 1.5
 
 /** The engine as things are placed with it. The open ground goes on along the surface of deep water, where people swim, but things
  * have no places there. */
-export const onLand: typeof host = { ...host, open: (x, z) => { const y = host.open(x, z); return y === null || !host.wet() || (host.landAt(x, z).water ?? -Infinity) - y <= 0.5 ? y : null } }
+export const onLand = (): typeof host => ({ ...host, open: (x, z) => { const y = host.open(x, z); return y === null || !host.wet() || (host.landAt(x, z).water ?? -Infinity) - y <= 0.5 ? y : null } })
 
 /** What water does to someone. `deep` is how much of it is above their feet. */
 export function wet(w: World, p: PersonState, swims: boolean, deep: number, fell = 0): void {

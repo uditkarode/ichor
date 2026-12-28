@@ -401,7 +401,7 @@ test("put while a place runs", () => {
   const files = { game: {}, kinds: new Map([["box", kind({})]]), characters: new Map(), places: new Map([["home", place]]), models: new Map(), materials: new Map() } as unknown as Files
   const laid = levelOf(files, "home"), h = engine(laid.base, [], []), problems: Refusal[] = []
   // Each line comes from the same line of the TypeScript.
-  Object.assign(host, h, { file: (name: string) => name === "places/home.js.map" ? `{"mappings":"AAAA${";AACA".repeat(9)}","sources":["../../places/home.ts"]}` : name === "places/home.js" ? "import { place, put } from \"ichor\";\n// things: { other: 1 }\nexport default place({\n  areas: {},\n  things: {\n    box: put(\"box\", { other: 2 }),\n    \"other\": put(\"box\", { in: \"hal\" }),\n  },\n});\n" : "" })
+  Object.assign(host, h, { wet: () => false, file: (name: string) => name === "places/home.js.map" ? `{"mappings":"AAAA${";AACA".repeat(9)}","sources":["../../places/home.ts"]}` : name === "places/home.js" ? "import { place, put } from \"ichor\";\n// things: { other: 1 }\nexport default place({\n  areas: {},\n  things: {\n    box: put(\"box\", { other: 2 }),\n    \"other\": put(\"box\", { in: \"hal\" }),\n  },\n});\n" : "" })
   const placed = laid.fill({}, problems)
   holds(problems.length === 1 && problems[0]!.more.at === "places/home.ts:7", `the line of a mistake: ${problems.map(p => `${p.more.at} ${p.why}`).join("; ")}`)
   const b = placed.get("box")!, after = engine(laid.base, [], [b.block])
