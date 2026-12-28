@@ -80,17 +80,22 @@ float3 calm_sun_on(FRAME, float3 p, float3 n, float3 ng) {
 
 // Cells that are as sure as this need no help from the light cache.
 #define CALM_SURE 0.3f
+float3 calm_side(FRAME, Bounce s, float3 dir, Bounced b) {
+    float sure = saturate(b.known / CALM_SURE);
+    float3 sunless = float3(0.0f);
+    if (sure > 0.0f) sunless = (b.light + calm_lamps_on(F, s.p, s.n, s.ng)) * sure;
+    if (sure < 1.0f) sunless += calm_cache_on(F, s.p, s.ng) * (1.0f - sure);
+    return sent_back(F, s, dir, sunless, calm_sun_on(F, s.p, s.n, s.ng));
+}
 float3 calm_light(FRAME, Bounce s, float3 dir, bool moves) {
-    float3 light = s.glow;
-    int sides = is_thin(s) ? 2 : 1;
-    for (int i = 0; i < sides; i++) {
-        if (i == 1) turn_over(s);
-        Bounced b = bounced_at(F, s.p, s.ng, s.n, s.n, 1.0f, moves);
-        float sure = saturate(b.known / CALM_SURE);
-        float3 sunless = float3(0.0f);
-        if (sure > 0.0f) sunless = (b.light + calm_lamps_on(F, s.p, s.n, s.ng)) * sure;
-        if (sure < 1.0f) sunless += calm_cache_on(F, s.p, s.ng) * (1.0f - sure);
-        light += sent_back(F, s, dir, sunless, calm_sun_on(F, s.p, s.n, s.ng));
-    }
-    return light;
+    float3 light = s.glow + calm_side(F, s, dir, bounced_at(F, s.p, s.ng, s.n, s.n, 1.0f, moves));
+    if (!is_thin(s)) return light;
+    turn_over(s);
+    return light + calm_side(F, s, dir, bounced_at(F, s.p, s.ng, s.n, s.n, 1.0f, moves));
+}
+// The same with some chance, for reflections that are the mean of many rays.
+float3 dull_light(FRAME, Bounce s, float3 dir, bool moves, INOUT(uint) rng) {
+    pick_side(s, rng);
+    float3 u = float3(random2(rng), random(rng));
+    return s.glow + calm_side(F, s, dir, bounced_by_chance(F, s.p, s.ng, s.n, moves, u, random(rng)));
 }

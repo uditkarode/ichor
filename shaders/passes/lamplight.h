@@ -202,7 +202,7 @@ float4 gloss_of(FRAME, uint2 px, Pixel x, float3 ng, INOUT(uint) rng) {
         Bounce s = sharp_bounce(F, dir, h, sq(pixel_roughness(x)) * 0.5f);
         // Small lamps are in the light of `trace_lamps`.
         if (s.light != NO_LIGHT) s.glow *= lamp_mirrored(F.lamp_spots[F.lights[s.light].lamp], x.p, m.alpha);
-        light = calm_light(F, s, dir, h.instance >= F.first_mover);
+        light = dull_light(F, s, dir, h.instance >= F.first_mover, rng);
         far_ = h.t;
     }
     float4 f0 = unpack_color(x.f0);

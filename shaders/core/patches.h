@@ -195,3 +195,29 @@ Bounced bounced_at(FRAME, float3 p, float3 ng, float3 n, float3 to, float rough,
     all.most.shine += all.apart.shine;
     return all.most;
 }
+
+// The light on a white surface from one cell, that around the point moved by chance: `u` is from 0 to 1. The mean over many rays is the
+// blend of `bounced_at`.
+Bounced bounced_by_chance(FRAME, float3 p, float3 ng, float3 n, bool moves, float3 u, float pick) {
+    float l = patch_level(F, p, moves);
+    int level = int(floor(l)) + (pick < smoothstep(0.6f, 1.0f, fract(l)) ? 1 : 0);
+    uint side = side_of(ng), axis = side >> 1;
+    float3 q = patch_place(p, ng, patch_size(level)), moved = q + u - 0.5f;
+    if (abs(ng[axis]) > 0.985f) moved[axis] = q[axis];
+    Bounced b = no_bounced();
+    uint at = patch_find(F, patch_key(F, int3(floor(moved)), level, side));
+    if (at == NO_HIT) at = patch_find(F, patch_key(F, int3(floor(q)), level, side));
+    // Out of sight there are only the larger ones, if any.
+    if (at == NO_HIT) at = patch_find(F, patch_key(F, int3(floor(patch_place(p, ng, patch_size(level + 3)))), level + 3, side));
+    if (at == NO_HIT) return b;
+    Patch s = F.patches[at];
+    add_patch(b, s, 1.0f, n, n, 0.667f);
+    even_bounced(b);
+    if (lamps_apart(F)) {
+        Bounced apart = no_bounced();
+        add_patch(apart, F.patches[at + F.patch_count], 1.0f, n, n, 0.667f);
+        even_bounced(apart);
+        b.light += apart.light;
+    }
+    return b;
+}
