@@ -229,7 +229,7 @@ def plain_groups(fitted, plain, tone):
         else:
             named = np.array([look is not None and re.search(r"skin|flesh", look.name, re.IGNORECASE) is not None for look in looks])
             skin = named | (like_skin(shown) & (np.linalg.norm(shown / (shown.mean(1, keepdims=True) + 1e-4) - tone / (tone.mean() + 1e-4), axis=1) < 0.25) & (np.abs(np.log((shown.mean(1) + 1e-3) / (tone.mean() + 1e-3))) < 0.7) if tone is not None else False)
-            gloss = np.where(skin, np.clip((0.5 - np.minimum(rough, 0.5)) / 0.3, 0.15, 1), np.clip((0.95 - rough) / 2, 0, 0.33))
+            gloss = np.where(skin, np.clip((0.56 - rough) / 0.36, 0.15, 0.7), np.clip((0.95 - rough) / 2, 0, 0.33))
             g.gloss = Image.fromarray((rows([(a, float(s), 0.0) for a, s in zip(gloss, skin)]) * 255 + 0.5).astype(np.uint8))
             g.skin = float(skin[which].mean())
         out.append(g)
@@ -280,7 +280,7 @@ def finish(fitted, g, tone):
     if look.shine is not None and look.rough is None:
         shine = small(look.shine)
     else:
-        shine = np.where(skin > 0.5, np.clip((0.5 - np.minimum(rough, 0.5)) / 0.3, 0.2, 1), np.clip((0.95 - rough) / 2, 0, 0.33))
+        shine = np.where(skin > 0.5, np.clip((0.56 - rough) / 0.36, 0.2, 0.7), np.clip((0.95 - rough) / 2, 0, 0.33))
     kind = next((n for n, words in CLOTHS if re.search(words, look.name, re.IGNORECASE)), 0) if g.layer == "body" else 0
     cloth = np.where(skin > 0.3, 0, kind) / 3
     g.gloss = Image.fromarray((np.dstack([np.broadcast_to(shine, skin.shape), skin, cloth]) * 255 + 0.5).astype(np.uint8))

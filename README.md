@@ -161,6 +161,7 @@ You play someone who has to take a book out of a safe and leave before the guard
 
 There are more games:
 
+- `games/still`: a back alley where time has stopped and only you can move. It is short, and shows how real a place can look in Ichor. First run `uv run tools/alley.py`, which downloads the alley, 3.2 GB, and `uv run tools/standing.py`, which downloads its people, 2.4 GB
 - `games/basement`: you look for fuses in the dark, and something in there can hear you run
 - `games/parcels`: you bring parcels to people in the street, and you have 3 minutes
 - `games/moths`: 20,000 moths fly around a lamp

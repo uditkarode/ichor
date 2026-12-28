@@ -294,6 +294,9 @@ struct Path { packed_float3 p; uint n; uint light; uint color; float weight; uin
 // What a path of one pixel is worth at its partner. `light` is packed.
 struct Shift { uint light; float jacobian; };
 
+// What the rays of a frame bring to a cell of the fog.
+struct FogSum { uint r, g, b, count; };
+
 // A cell of the light cache.
 struct Cell {
     uint key;

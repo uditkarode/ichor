@@ -4,6 +4,10 @@
 #define FOG_REACH F.fog_reach
 #define FOG_FORWARD 0.55f
 #define FOG_TRIES 8
+// The cells that keep the light in fog, as in `pkg/render/renderer.blood`.
+#define FOG_ACROSS 160
+#define FOG_HIGH 90
+#define FOG_DEEP 64
 
 // The fog along a ray up to `t`: its density at the origin, and how fast it thins out along the way.
 struct FogRay { float density; float thinning; float depth; };
@@ -49,13 +53,9 @@ float3 lamps_in_air(FRAME, float3 p, float3 dir, bool drops, int tries, float sh
     return exact ? lamp : tame(F, lamp * 10.0f) * 0.1f;
 }
 
-// Light that the fog up to `t` sends back along the ray, from one point in it. `through` is what still passes.
-float3 fog_light(FRAME, float3 origin, float3 dir, float t, bool exact, INOUT(uint) rng, OUT(float) through) {
-    FogRay r = fog_ray(F, origin, dir, min(t, FOG_REACH));
-    through = exp(-r.depth);
-    float gone = 1.0f - through;
-    if (gone < 1e-5f) return float3(0.0f);
-    float3 p = origin + dir * fog_distance(r, -log(1.0f - random(rng) * gone)), light = float3(0.0f);
+// Light that fog at `p` sends back along the ray, if it stopped all of it. The picture shows the share `gone` of that.
+float3 light_in_fog(FRAME, float3 p, float3 dir, float gone, bool exact, INOUT(uint) rng) {
+    float3 light = float3(0.0f);
     // By day the sun and the light from all around take turns, which spares a ray.
     float3 sunlight = sun_at(F, p);
     bool day = F.sun_direction.y > -0.02f && shows(F, sunlight), sun = day && random(rng) < 0.5f;
@@ -69,7 +69,7 @@ float3 fog_light(FRAME, float3 origin, float3 dir, float t, bool exact, INOUT(ui
 
     // Light from all around, from the sky or out of the cache. It is about as bright as the sky or as the picture.
     float keep = sun ? 0.0f : worth_a_ray(F, max(luminance(float3(F.state[0].above)), 0.18f / max(F.state[0].exposure, 1e-9f)) * turns * gone);
-    if (random(rng) >= keep) return light * gone;
+    if (random(rng) >= keep) return light;
     float z = 1.0f - 2.0f * random(rng), s = sqrt(max(0.0f, 1.0f - z * z)), phi = TAU * random(rng);
     float3 d = float3(s * cos(phi), z, s * sin(phi)), all, sunless;
     Hit h;
@@ -79,7 +79,16 @@ float3 fog_light(FRAME, float3 origin, float3 dir, float t, bool exact, INOUT(ui
         pick_side(b, rng);
         if (cache_light(F, b.p, b.ng, 1e6f, rng, all, sunless)) light += b.white * all * (turns / keep);
     }
-    return light * gone;
+    return light;
+}
+// Light that the fog up to `t` sends back along the ray, from one point in it. `through` is what still passes.
+float3 fog_light(FRAME, float3 origin, float3 dir, float t, bool exact, INOUT(uint) rng, OUT(float) through) {
+    FogRay r = fog_ray(F, origin, dir, min(t, FOG_REACH));
+    through = exp(-r.depth);
+    float gone = 1.0f - through;
+    if (gone < 1e-5f) return float3(0.0f);
+    float3 p = origin + dir * fog_distance(r, -log(1.0f - random(rng) * gone));
+    return light_in_fog(F, p, dir, gone, exact, rng) * gone;
 }
 
 float lattice(int2 p) { return float(hash1(uint(p.x) * 73856093u ^ uint(p.y) * 19349663u) >> 8) * (1.0f / 16777216.0f); }

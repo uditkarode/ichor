@@ -6,25 +6,9 @@ float2 patch_turn(uint key, uint nth) {
     return float2(float((a + nth * 3242174889u) >> 8), float((b + nth * 2447445414u) >> 8)) * (1.0f / 16777216.0f);
 }
 
-// How much brighter than the mean one ray may be, for a cell with few rays, and by how much more for each that it has. Without a
-// limit a cell flashes when one of its first rays meets something bright.
-#define PATCH_STRAYS 4.0f
-#define PATCH_STRAYS_MORE 0.1f
-#define PATCH_DARK 0.01f
-// The mean that a cell without rays is taken to have, over the exposure. It is about that of a whole picture.
-#define PATCH_NEW 0.25f
-
-// `mean` is that of a larger cell, for one that has few rays of its own.
-float patch_limit(FRAME, uint at, float mean) {
-    float have = float(F.patches[at].count & 0xffffu);
-    mean *= F.state[0].exposure;
-    if (have > 64.0f) mean = luminance(float3(F.patches[at].light)) * F.state[0].exposure;
-    else if (mean <= 0.0f) mean = PATCH_NEW;
-    return min((mean + PATCH_DARK) * max(PATCH_STRAYS, PATCH_STRAYS_MORE * (have + PATCH_SURE)), PATCH_BRIGHTEST);
-}
-void patch_add(FRAME, uint at, float3 light, float most, float3 dir, float3 ng, float open, float up) {
+void patch_add(FRAME, uint at, float3 light, float3 dir, float3 ng, float open, float up) {
     float3 c = light * F.state[0].exposure;
-    c *= min(most / max(luminance(c), 1e-9f), 1.0f);
+    c *= min(PATCH_BRIGHTEST / max(luminance(c), 1e-9f), 1.0f);
     uint3 a = uint3(c * PATCH_UNIT + up);
     atomic_add(F.patch_sums[at].r, a.x);
     atomic_add(F.patch_sums[at].g, a.y);
@@ -96,7 +80,12 @@ KERNEL(patch_trace) {
         float3 all, sunless;
         float2 changed;
         bool known = cache_light_changed(F, s.p, s.ng, 1e6f, rng, all, sunless, rest, changed);
-        light = known ? sent_back(F, s, dir, sunless, max(all - sunless, float3(0.0f))) : sent_back(F, s, dir, fixed_lamps_on(F, s.p, s.n, s.ng, 3, rng), sun_shadowed(F, s.p, s.n, s.ng, rng));
+        if (known) light = sent_back(F, s, dir, sunless, max(all - sunless, float3(0.0f)));
+        else {
+            float3 sun;
+            sunless = explore(F, s.p, s.ng, rng, sun);
+            light = sent_back(F, s, dir, sunless, sun);
+        }
         if (!known || rest.x < 0.0f) rest = spots_on(F, s.p, s.ng, rng);
         rest *= s.white;
     }
@@ -108,7 +97,7 @@ KERNEL(patch_trace) {
         spot = spots_around(F, p, ng, random(rng)).picked;
         arrives = spot != NO_HIT && spot_arrives(F, p, ng, spot);
     }
-    float up = random(rng), mean = 0.0f;
+    float up = random(rng);
     // Larger cells stand in for smaller ones that are new.
     for (int k = 3; k >= 0; k = k == 1 ? 0 : k - 2) {
         uint one = k == 0 ? at : patch_claim(F, p, ng, level + k), other = one + F.patch_count;
@@ -116,8 +105,7 @@ KERNEL(patch_trace) {
         if (k > 0) atomic_add(F.patch_sums[one].count, 1u);
         // It stays with one normal and one place, so that its light rests on curved surfaces too.
         if ((F.patches[one].count & 0xffffu) == 0u) F.patches[one].n = pack_direction(ng);
-        patch_add(F, one, light, patch_limit(F, one, mean), dir, ng, open, up);
-        mean = (F.patches[one].count & 0xffffu) > 64u ? luminance(float3(F.patches[one].light)) : 0.0f;
+        patch_add(F, one, light, dir, ng, open, up);
         if (apart) {
             if (F.patches_apart[one].count == 0u) F.patches_apart[one].p = patch_middle(F, p, ng, level + k);
             patch_add_apart(F, other, rest, spot != NO_HIT, arrives, up);

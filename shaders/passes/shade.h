@@ -54,10 +54,11 @@ float combed_weight(Combed c, float2 off) { return exp(-0.12f * sq(dot(off, c.al
 
 // The share of the sun that a pixel gets, from its own ray and those of its neighbors on the same surface. The farther away the
 // thing that casts a shadow is, the wider is the shadow's edge, and only pixels within that edge are averaged. `full` says that
-// no shadow is near.
-float sun_around(FRAME, uint2 px, Pixel x, OUT(bool) full) {
+// no shadow is near, and `rays` how many rays that is the mean of, or zero away from the edges of shadows.
+float sun_around(FRAME, uint2 px, Pixel x, OUT(bool) full, OUT(float) rays) {
     float own = tex_read(F.sun_far, px).x;
     full = false;
+    rays = 0.0f;
     if (own < 0.0f) return 0.0f;
     int2 size = int2(F.size);
     bool open = own >= SUN_OPEN, mixed = false, hair = (pixel_flags(x) & MATERIAL_HAIR) != 0u;
@@ -83,7 +84,7 @@ float sun_around(FRAME, uint2 px, Pixel x, OUT(bool) full) {
     float depth = tex_read(F.depth, px).x, away = dot(float3(x.p) - F.camera_position, ng);
     float2 slope = float2(dot(F.camera_right, ng), -dot(F.camera_up, ng)) * 2.0f / F.size * F.near / (abs(away) < 1e-3f ? 1e-3f : away);
     Combed c = combed(F, x);
-    float sum = 0.0f, weight = 0.0f, all_sum = 0.0f, all = 0.0f, same = 0.0f;
+    float sum = 0.0f, weight = 0.0f, squares = 0.0f, all_sum = 0.0f, all = 0.0f, same = 0.0f;
     for (int y = -3; y <= 3; y++) {
         for (int k = -3; k <= 3; k++) {
             int2 p = int2(px) + int2(k, y);
@@ -99,11 +100,38 @@ float sun_around(FRAME, uint2 px, Pixel x, OUT(bool) full) {
                      : abs(tex_read(F.depth, uint2(p)).x - depth - dot(slope, float2(float(k), float(y)))) > 0.02f * depth) continue;
             sum += seen * w;
             weight += w;
+            squares += w * w;
             same += 1.0f;
         }
     }
+    rays = weight * weight / max(squares, 1e-9f);
     // Leaves are no planes.
     return hair || same > 8.0f ? sum / weight : all_sum / all;
+}
+
+// So many frames count for the share of the sun at the edge of a shadow.
+#define SUN_KEPT 16.0f
+
+// The share of the sun averaged over time, for games: light that falls through leaves would boil otherwise. `around` is that of
+// this frame out of so many `rays`. The past may stray from it by no more than chance does, so that shadows can move.
+float sun_over_time(FRAME, uint2 px, Pixel x, float around, float rays) {
+    if (rays < 1.0f || F.reset != 0u || F.relight != 0u || F.resized != 0u) return around;
+    float2 at = pixel_before(F, px, tex_read(F.motion, px).xy) - 0.5f, base = floor(at + 0.001f), u = saturate(at - base);
+    float3 n = unpack_direction(x.ng);
+    float past = 0.0f, weight = 0.0f;
+    for (int i = 0; i < 4; i++) {
+        int2 q = int2(base) + int2(i & 1, i >> 1);
+        if (!inside(F, q)) continue;
+        float s = tex_read(F.sunlit_before, uint2(q)).x;
+        Pixel y = F.surfaces_before[pixel_index(F, uint2(q))];
+        if (s < 0.0f || y.t < 0.0f || abs(y.t - x.t) > 0.03f * x.t || dot(unpack_direction(y.ng), n) < 0.7f) continue;
+        float w = ((i & 1) != 0 ? u.x : 1.0f - u.x) * ((i >> 1) != 0 ? u.y : 1.0f - u.y);
+        past += s * w;
+        weight += w;
+    }
+    if (weight < 0.05f) return around;
+    float stray = 2.0f * sqrt(around * (1.0f - around) / rays) + 1.0f / rays;
+    return mix(clamp(past / weight, around - stray, around + stray), around, 1.0f / SUN_KEPT);
 }
 
 // How far a pixel around is on the same surface.
@@ -243,7 +271,7 @@ KERNEL_HOLES(shade) {
     float3 image = has_image(F, at) ? tex_read(F.gloss_soft, px).rgb * float3(F.panes[at].weight) : float3(0.0f);
     float3 color = light_given_off(F, px, image), paths = float3(0.0f), direct = float3(0.0f);
     // The share of the sun's light that arrives.
-    float given = 0.0f;
+    float given = 0.0f, sunlit = -1.0f;
     if (x.t >= 0.0f) {
         uint rng = random_seed(px, F.frame, 62u);
         float3 v = normalize(F.camera_position - float3(x.p)), light;
@@ -265,7 +293,8 @@ KERNEL_HOLES(shade) {
             float pdf;
             bool open = tex_read(F.sun_far, px).x >= SUN_OPEN;
             bool full;
-            float around = sun_around(F, px, x, full);
+            float rays, around = sun_around(F, px, x, full, rays);
+            if (F.steady_light != 0u) sunlit = around = sun_over_time(F, px, x, around, rays);
             if (around > 0.0f) {
                 float3 from_ = unpack_direction(x.ng);
                 if (dot(d, from_) <= 0.0f) from_ = -from_;
@@ -308,6 +337,7 @@ KERNEL_HOLES(shade) {
         }
         color += light * unpack_color(F.through[at]).rgb;
     } else if (F.denoiser == DENOISER_METALFX) tex_write(F.calm_out, px, float4(0.0f));
+    if (F.steady_light != 0u) tex_write(F.sunlit_out, px, float4(sunlit));
     color = min(finite_or_zero(color), float3(60000.0f));
     if (F.steady_light != 0u && F.denoiser != DENOISER_METALFX) {
         if (luminance(image) > 0.5f * luminance(color)) tex_write(F.motion_lit_out, px, float4(tex_read(F.shine_motion, px).xy, 0.0f, 0.0f));

@@ -28,6 +28,8 @@ struct Lamplight {
     gloss: [ichor.gpu.Texture; 2]
     known: [ichor.gpu.Texture; 2]
     quick: [ichor.gpu.Texture; 2]
+    /// The share of the sun that a pixel gets.
+    sunlit: [ichor.gpu.Texture; 2]
     /// How open a pixel is to short rays.
     open: ichor.gpu.Texture
     /// How far the quick average is from the slow one.
@@ -66,6 +68,7 @@ priv fn new_lamplight(dev: ichor.gpu.Device, used: bool, width: u32, height: u32
         gloss: [storage(dev, w, h, .RGBA16F)?, storage(dev, w, h, .RGBA16F)?]
         known: [storage(dev, w, h, .RGBA16F)?, storage(dev, w, h, .RGBA16F)?]
         quick: [storage(dev, w, h, .RGBA16F)?, storage(dev, w, h, .RGBA16F)?]
+        sunlit: [storage(dev, w, h, .R16F)?, storage(dev, w, h, .R16F)?]
         open: storage(dev, w, h, .R32F)?
         drift: storage(dev, w, h, .RGBA16F)?
         calm: storage(dev, w, h, .RGBA16F)?
@@ -98,6 +101,7 @@ fn Lamplight.resize(mut l: Lamplight, dev: ichor.gpu.Device, width: u32, height:
         l.gloss[i] = again(dev, l.gloss[i], width, height)?
         l.known[i] = again(dev, l.known[i], width, height)?
         l.quick[i] = again(dev, l.quick[i], width, height)?
+        l.sunlit[i] = again(dev, l.sunlit[i], width, height)?
     }
 }
 
@@ -126,6 +130,8 @@ fn Lamplight.write(l: Lamplight, mut b: Block, now: u64) {
     b.texture("lit_quick", l.quick[now])
     b.image("lit_quick_out", l.quick[now])
     b.texture("lit_quick_before", l.quick[1 - now])
+    b.image("sunlit_out", l.sunlit[now])
+    b.texture("sunlit_before", l.sunlit[1 - now])
     b.texture("open_new", l.open)
     b.image("open_new_out", l.open)
     b.texture("lit_drift", l.drift)

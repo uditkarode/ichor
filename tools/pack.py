@@ -110,3 +110,24 @@ class Gltf:
         put(path.with_suffix(".bin"), self.data)
         self.g["buffers"] = [{"uri": path.with_suffix(".bin").name, "byteLength": len(self.data)}]
         put(path, json.dumps(self.g).encode())
+
+    def picture(self, img, **how):
+        """Puts a picture into the file itself, and returns the number of its texture. `how` is what Pillow saves it with."""
+        raw = io.BytesIO()
+        img.save(raw, **how)
+        while len(self.data) % 4:
+            self.data.append(0)
+        self.g["bufferViews"].append({"buffer": 0, "byteOffset": len(self.data), "byteLength": len(raw.getvalue())})
+        self.data += raw.getvalue()
+        self.g.setdefault("images", []).append({"bufferView": len(self.g["bufferViews"]) - 1, "mimeType": Image.MIME[how["format"]]})
+        self.g.setdefault("textures", []).append({"source": len(self.g["images"]) - 1})
+        return len(self.g["textures"]) - 1
+
+    def save_glb(self, path):
+        """Writes one `.glb` file with all in it."""
+        self.data += bytes(-len(self.data) % 4)
+        self.g["buffers"] = [{"byteLength": len(self.data)}]
+        text = json.dumps(self.g).encode()
+        text += b" " * (-len(text) % 4)
+        head = struct.pack("<4sII", b"glTF", 2, 28 + len(text) + len(self.data))
+        put(path, head + struct.pack("<I4s", len(text), b"JSON") + text + struct.pack("<I4s", len(self.data), b"BIN\0") + self.data)

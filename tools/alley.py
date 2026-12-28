@@ -46,7 +46,7 @@ HANGING = 90
 # Where one can walk, in the axes of Blender.
 WALK = ((-2.2, 3.6), (-4.6, 13.6), (0.6, 2.2))
 PANES = ("blocking_glass_fake", "modular_factory_facade_windows_glass", "modular_urban_apartments_facade_glass")
-BULBS = {"security_light_bulb": 900, "street_lamp_01_bulb": 900, "street_lamp_02_bulb": 900}
+BULBS = {"security_light_bulb": 450, "street_lamp_01_bulb": 900, "street_lamp_02_bulb": 900}
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SCENE = "https://dl.polyhaven.org/file/ph-assets/Scenes/hidden_alley.zip"

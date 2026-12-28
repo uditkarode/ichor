@@ -84,18 +84,22 @@ bool alpha_stops(FRAME, uint instance, uint primitive, float2 bary, float t, boo
     return chance > random(rng);
 }
 
-// Whether a person's material is what they wear. Heads have hair, and its strands.
-bool is_worn(Material m) { return (m.flags & MATERIAL_PERSON) != 0u && m.strand_texture == NO_TEXTURE; }
+// Whether a person's material is what they wear. Heads have hair, and its strands, and cloth is rougher than either.
+#define CLOTH_ROUGHNESS 0.9f
+bool is_worn(Material m) { return (m.flags & MATERIAL_PERSON) != 0u && (m.strand_texture == NO_TEXTURE || m.roughness > CLOTH_ROUGHNESS); }
 float3 dye_of(uint x) { return float3(float(x & 1023u), float((x >> 10) & 1023u), float((x >> 20) & 1023u)) / 256.0f; }
 // The color of a person's clothes and hair, whose skin stays as it is.
 float3 dyed(Material m, float3 base, float skin) {
     if ((!is_worn(m) && m.strand_texture == NO_TEXTURE && (m.flags & MATERIAL_STRANDS) == 0u) || (m.flags & MATERIAL_LAND) != 0u) return base;
     return mix(mix(float3(luminance(base)), base, m.dye_keeps) * dye_of(m.dye), base, skin);
 }
-// Skin carries a film of oil, and cloth is matte next to leather. `gloss` comes from the texture.
+// Skin carries a film of oil, and cloth is matte next to leather. `gloss` comes from the texture. Eyes, which are wet, have
+// more of it than any skin.
+#define EYE_ROUGHNESS 0.06f
+float is_wet(float gloss) { return smoothstep(0.75f, 0.95f, gloss); }
 float person_roughness(Material m, float gloss, float skin) {
     float other = is_worn(m) ? max(0.95f - 2.0f * gloss, 0.3f) : m.roughness - 0.25f * gloss;
-    return mix(other, 0.5f - 0.3f * gloss, skin);
+    return mix(other, mix(0.56f - 0.36f * gloss, EYE_ROUGHNESS, is_wet(gloss)), skin);
 }
 
 // Where a point of a leaf is on its plant when there is no wind, in meters.
@@ -130,7 +134,7 @@ float3 fine_slope(FRAME, uint3 v, float2 bary, float3 e1, float3 e2, uint cloth,
         shade = mix(1.0f, 0.55f + 0.9f * h, seen);
         // Fibers take up dye unevenly, which shows as flecks along the yarn.
         float4 a = noise4(float3(at.x * 620.0f, at.y * 130.0f, float(cloth))), b = noise4(float3(at.x * 210.0f, at.y * 40.0f, float(cloth) + 0.5f));
-        shade *= 1.0f + flecks * (0.55f * (a.x - 0.5f) + 0.35f * (b.x - 0.5f));
+        shade *= 1.0f + flecks * (0.16f * (a.x - 0.5f) + 0.1f * (b.x - 0.5f));
     }
     // The same mix of the triangle's edges as it is now.
     float a = dot(r1, r1), b = dot(r1, r2), c = dot(r2, r2), x = dot(slope, r1), y = dot(slope, r2), k = seen / max(a * c - b * b, 1e-20f);
@@ -214,7 +218,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     }
 
     float3 base = m.base, spec = m.specular;
-    float rough = m.roughness, skin = 0.0f;
+    float rough = m.roughness, skin = 0.0f, wet = 0.0f;
     uint cloth = 0u;
     if (m.base_texture != NO_TEXTURE && (m.flags & MATERIAL_LAND) == 0u) base *= texture_rgb(F, m.base_texture, at);
     if (m.specular_texture != NO_TEXTURE) {
@@ -222,6 +226,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         if ((m.flags & MATERIAL_PERSON) != 0u) {
             skin = x.g;
             rough = person_roughness(m, x.r, skin);
+            wet = skin * is_wet(x.r);
             if (is_worn(m) && skin < 0.5f) cloth = uint(x.b * 3.0f + 0.5f);
         }
         else if ((m.flags & MATERIAL_METAL_ROUGH) != 0u) { rough *= x.g; spec.x *= x.b; }
@@ -240,7 +245,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     // What one yarn mirrors falls on the next, so dark cloth keeps most of it.
     if (is_worn(m)) s.f0 *= mix(0.3f, 1.0f, saturate(luminance(s.diffuse) * 4.0f));
     if (skin > 0.0f) s.f0 = mix(s.f0, float3(0.028f), skin);
-    if ((m.flags & MATERIAL_EYE) != 0u) rough = 0.06f;
+    if ((m.flags & MATERIAL_EYE) != 0u) rough = EYE_ROUGHNESS;
     if ((m.flags & MATERIAL_PAINT) != 0u) { rough = gloss_paint(rough); s.f0 = max(s.f0, float3(0.04f)); }
 
     LandLook land;
@@ -281,7 +286,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         }
     }
     s.wide = fp.width > 0.0f ? fp.width : max(length(fp.dx), length(fp.dy));
-    if (skin > 0.5f || cloth != 0u) {
+    if ((skin > 0.5f && wet < 0.5f) || cloth != 0u) {
         float shade, seen;
         n = normalize(n + fine_slope(F, v, h.bary, e1, e2, cloth, s.wide, shade, seen));
         s.diffuse *= shade;

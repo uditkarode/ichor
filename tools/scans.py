@@ -201,12 +201,13 @@ def pieces(pos, tris, reach=0.25):
     return piece
 
 
-def packed(sizes, gap=16):
-    """Places for boxes in rows, inside a square as wide as 1, and by how much the boxes have to shrink for that."""
+def packed(sizes, wide, gap=16):
+    """Places for boxes in rows, inside a square as wide as 1, and by how much the boxes have to shrink for that. The square is
+    `wide` pixels across, and `gap` of those stay free between the boxes."""
     order = np.argsort(-sizes[:, 1])
 
     def rows(scale):
-        at, x, y, row, gap_ = np.zeros_like(sizes), 0.0, 0.0, 0.0, gap / WIDE
+        at, x, y, row, gap_ = np.zeros_like(sizes), 0.0, 0.0, 0.0, gap / wide
         for i in order:
             w, h = sizes[i] * scale + gap_
             if x + w > 1:
@@ -215,61 +216,81 @@ def packed(sizes, gap=16):
             x, row = x + w, max(row, h)
         return at, y + row
 
-    lo, hi = 0.0, (1 - gap / WIDE) / sizes.max()
+    lo, hi = 0.0, (1 - gap / wide) / sizes.max()
     for _ in range(30):
         middle = (lo + hi) / 2
         lo, hi = (middle, hi) if rows(middle)[1] <= 1 else (lo, middle)
     return rows(lo)[0], lo
 
 
-def laid_out(s):
+class Layout:
     """The scans come with thousands of tiny parts in their pictures, and those mix in the small versions of a picture. This
-    lays a scan out again in few large parts. Returns a function that brings pictures of the old layout into the new one."""
-    was = s.uv[s.corners]
-    piece, p = pieces(s.pos, s.tris), s.pos[s.tris]
-    out = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
-    high, turned = np.zeros(len(p)), np.zeros(len(p), bool)
-    key, corners = np.unique(np.stack([np.repeat(piece, 3), s.tris.ravel()], 1), axis=0, return_inverse=True)
-    corners, flat, sizes = corners.reshape(-1, 3), np.zeros((len(key), 2)), np.zeros((piece.max() + 1, 2))
-    for i in range(len(sizes)):
-        mine, of = key[:, 0] == i, piece == i
-        axis = props.unit(out[of].sum(0))
-        high[of], turned[of] = p[of].mean(1) @ axis, out[of] @ axis < 0
-        q = s.pos[key[mine, 1]]
-        q = q - q.mean(0)
-        q = q - np.outer(q @ axis, axis)
-        long = np.linalg.svd(q, full_matrices=False)[2][0]
-        q = np.stack([q @ long, q @ np.cross(axis, long)], 1)
-        flat[mine], sizes[i] = q - q.min(0), np.ptp(q, 0)
-    at, scale = packed(sizes)
-    uv = flat * scale + at[key[:, 0]]
+    lays a surface out in few large parts, in a square picture that is `wide` across. `uv` belongs to `corners`. For the pixels
+    in use, whose rows and columns are `at`, it has the triangle in `ids` and the weights of its corners in `share`."""
 
-    # Where a piece folds over itself, the outer side wins.
-    face = drawn(uv, corners, WIDE, np.lexsort([high, ~turned]))
-    y, x = np.nonzero(face >= 0)
-    ids = face[y, x]
-    a, b, c = np.moveaxis(uv[corners[ids]] * WIDE, 1, 0)
-    here, cross = np.stack([x, y], 1) + 0.5, lambda u, v: u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
-    whole = cross(b - a, c - a)
-    whole = np.where(np.abs(whole) < 1e-6, 1e-6, whole)
-    share = np.clip(np.stack([cross(b - here, c - here), cross(c - here, a - here), cross(a - here, b - here)], 1) / whole[:, None], 0, 1)
-    share /= np.maximum(share.sum(1, keepdims=True), 1e-6)
-    old = np.einsum("nk,nkd->nd", share, was[ids])
-    near = ndimage.distance_transform_edt(face < 0, return_distances=False, return_indices=True)
+    def __init__(self, pos, tris, wide):
+        piece, p = pieces(pos, tris), pos[tris]
+        out = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+        # A brim or a hem folds back under itself. Its lower side gets a piece of its own.
+        for _ in range(2):
+            axis = np.stack([np.bincount(piece, out[:, k]) for k in range(3)], 1)
+            piece = np.unique(piece * 2 + (np.sum(out * axis[piece], 1) < 0), return_inverse=True)[1]
+        high, turned = np.zeros(len(p)), np.zeros(len(p), bool)
+        key, corners = np.unique(np.stack([np.repeat(piece, 3), tris.ravel()], 1), axis=0, return_inverse=True)
+        corners, flat, sizes = corners.reshape(-1, 3), np.zeros((len(key), 2)), np.zeros((piece.max() + 1, 2))
+        for i in range(len(sizes)):
+            mine, of = key[:, 0] == i, piece == i
+            axis = props.unit(out[of].sum(0))
+            high[of], turned[of] = p[of].mean(1) @ axis, out[of] @ axis < 0
+            q = pos[key[mine, 1]]
+            q = q - q.mean(0)
+            q = q - np.outer(q @ axis, axis)
+            long = np.linalg.svd(q, full_matrices=False)[2][0]
+            q = np.stack([q @ long, q @ np.cross(axis, long)], 1)
+            flat[mine], sizes[i] = q - q.min(0), np.ptp(q, 0)
+        places, self.scale = packed(sizes, wide)
+        uv = flat * self.scale + places[key[:, 0]]
+
+        # Where a piece folds over itself, the outer side wins.
+        face = drawn(uv, corners, wide, np.lexsort([high, ~turned]))
+        y, x = np.nonzero(face >= 0)
+        ids = face[y, x]
+        a, b, c = np.moveaxis(uv[corners[ids]] * wide, 1, 0)
+        here, cross = np.stack([x, y], 1) + 0.5, lambda u, v: u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0]
+        whole = cross(b - a, c - a)
+        whole = np.where(np.abs(whole) < 1e-6, 1e-6, whole)
+        share = np.clip(np.stack([cross(b - here, c - here), cross(c - here, a - here), cross(a - here, b - here)], 1) / whole[:, None], 0, 1)
+        share /= np.maximum(share.sum(1, keepdims=True), 1e-6)
+        self.wide, self.uv, self.corners, self.at, self.ids, self.share = wide, uv, corners, (y, x), ids, share
+        self.near = ndimage.distance_transform_edt(face < 0, return_distances=False, return_indices=True)
+
+    def mix(self, values, tris, some=slice(None)):
+        """What lies between the `values` of the corners of triangles, for `some` of the pixels in use."""
+        return np.einsum("nk,nkd->nd", self.share[some], values[tris[self.ids[some]]])
+
+    def filled(self, values):
+        """A picture out of what each pixel in use has. The others take the nearest."""
+        new = np.zeros((self.wide, self.wide, values.shape[1]), np.float32)
+        new[self.at] = values
+        return new[self.near[0], self.near[1]]
+
+
+def laid_out(s):
+    """Lays a scan out again. Returns a function that brings pictures of the old layout into the new one."""
+    new = Layout(s.pos, s.tris, WIDE)
+    old = new.mix(s.uv, s.corners)
 
     def carried(picture, first=None, colors=None):
         """Triangles from the number `first` on get `colors` of vertices instead of what the picture has."""
         a = np.asarray(picture).astype(np.float32)
         spot = (old * [a.shape[1], a.shape[0]] - 0.5).T[::-1]
-        new = np.zeros((WIDE, WIDE, a.shape[2]), np.float32)
-        for k in range(a.shape[2]):
-            new[y, x, k] = ndimage.map_coordinates(a[..., k], spot, order=1, mode="nearest")
+        out = np.stack([ndimage.map_coordinates(a[..., k], spot, order=1, mode="nearest") for k in range(a.shape[2])], 1)
         if colors is not None:
-            fresh = ids >= first
-            new[y[fresh], x[fresh]] = np.einsum("nk,nkd->nd", share[fresh], colors[s.tris[ids[fresh]]])
-        return Image.fromarray((new[near[0], near[1]] + 0.5).astype(np.uint8))
+            fresh = new.ids >= first
+            out[fresh] = new.mix(colors, s.tris, fresh)
+        return Image.fromarray((new.filled(out) + 0.5).astype(np.uint8))
 
-    s.uv, s.corners = uv, corners
+    s.uv, s.corners = new.uv, new.corners
     return carried
 
 

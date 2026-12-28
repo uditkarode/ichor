@@ -40,7 +40,8 @@ MOST_STRANDS = 12000
 # shape. `loose` is the share of strands that leave the others, and `white` that of white ones. `back` is how far long hair is
 # combed out of the face. At 0.3 it falls into it, as a fringe does. Hair that `bends` hangs on more bones than that of the
 # head. A sharp hairline has a small `edge`, and hair of another `color` keeps the light and dark that it has.
-# `deep` is how much darker strands are that others lie on, and `under` how much darker the skin is below them.
+# `deep` is how much darker strands are that others lie on, and `under` how much darker the skin is below them. There are at
+# `most` so many strands.
 STYLES = {
     "cropped": dict(way="whorl", dense=108000, points=4, long=0.018, short=0.010, lift=0.010, wide=0.0013, locks=0.011, clump=0.35, mess=0.14, stand=0.75, uneven=0.3, loose=0.04),
     "short": dict(way="whorl", dense=69000, points=7, long=0.050, short=0.028, lift=0.015, wide=0.0013, locks=0.019, clump=0.75, mess=0.15, stand=0.5, uneven=0.45, loose=0.04),
@@ -260,7 +261,7 @@ def gathered(p, area, apart, rng):
 
 def groom(s, style, change, rng):
     x = STYLES[style] | change
-    count, points = int(min(x["dense"] * s.area, MOST_STRANDS)), x["points"]
+    count, points = int(min(x["dense"] * s.area, x.get("most", MOST_STRANDS))), x["points"]
     combed = s.flow(guess_way(s, x["way"], x), x.get("follow", 0.85))
     # Hair gets thin, short and flat towards its edge, so that the hairline is no line.
     edge = x.get("edge", 0.5)

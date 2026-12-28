@@ -109,12 +109,12 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 88] = [
+priv const KERNELS: [str; 89] = [
     "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "watch_lamps", "build_facets", "reference", "reference_resolve", "give_photo", "take_photo", "clear_words", "forget_pixels",
     "see", "primary", "catch_thrown_sun", "size_list", "aim_mirrors", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "find_sun", "shade", "lay_shine", "steady_picture",
-    "find_fog", "smooth_fog", "cover_fog", "light_plumes", "draw_plumes", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
+    "find_fog", "keep_fog", "sum_fog", "cover_fog", "light_plumes", "draw_plumes", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings", "clear_sparks", "draw_sparks",
     "bloom_down", "bloom_up", "exposure_clear", "exposure_count", "exposure_resolve", "tonemap", "take_small", "lay_interface", "copy_picture", "show_view", "add_input", "note_exact", "seek", "hide_structures", "probe_rays",
 ]
@@ -213,6 +213,8 @@ priv const ROOF_SIDE: u32 = 512
 /// A frame looks at one of so many parts of the map of roofs.
 priv const ROOF_PARTS: u32 = 128
 priv const RAIN_LIGHT: (u32, u32, u32) = (64, 36, 16)
+/// The cells that keep the light in fog, as in `shaders/core/weather.h`.
+priv const FOG_CELLS: (u32, u32, u32) = (160, 90, 64)
 /// Seconds.
 priv const RAIN_CLOCK: f64 = 64.0
 /// Boxes of rain in front of the camera, each twice as large as the one before: their sides in meters, and the smallest and
@@ -260,7 +262,8 @@ priv struct Store {
     /// How far rays to the sun get.
     sun_far: ichor.gpu.Texture
     fog: [ichor.gpu.Texture; 2]
-    fog_smooth: ichor.gpu.Texture
+    fog_whole: ichor.gpu.Texture
+    fog_sums: ichor.gpu.Buffer
     settled: ichor.gpu.Texture
     overlay: ichor.gpu.Texture
     bloom: Vec<ichor.gpu.Texture>
@@ -518,8 +521,8 @@ priv fn storage(dev: ichor.gpu.Device, width: u32, height: u32, format: ichor.gp
     ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width, height, format, storage: true })?
 }
 
-priv fn rain_volume(dev: ichor.gpu.Device) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
-    ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: RAIN_LIGHT.0, height: RAIN_LIGHT.1, depth: RAIN_LIGHT.2, format: .RGBA16F, storage: true })?
+priv fn volume(dev: ichor.gpu.Device, size: (u32, u32, u32)) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: size.0, height: size.1, depth: size.2, format: .RGBA16F, storage: true })?
 }
 
 /// The radical inverse of `i`, which fills the space between 0 and 1 evenly.
@@ -682,11 +685,12 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.texture("sun_far", s.sun_far)
     b.image("sun_far_out", s.sun_far)
     b.image("exposure_out", s.exposure)
-    b.texture("fog_now", s.fog[now])
-    b.image("fog_out", s.fog[now])
-    b.texture("fog_before", s.fog[1 - now])
-    b.texture("fog_smooth", s.fog_smooth)
-    b.image("fog_smooth_out", s.fog_smooth)
+    b.volume("fog_air", s.fog[now])
+    b.volume_out("fog_air_out", s.fog[now])
+    b.volume("fog_air_before", s.fog[1 - now])
+    b.volume("fog_whole", s.fog_whole)
+    b.volume_out("fog_whole_out", s.fog_whole)
+    b.buffer("FogSum", "fog_sums", s.fog_sums)
     b.image("settled_out", s.settled)
     b.image("overlay_out", s.overlay)
     b.buffer("Tex", "bloom_levels", s.bloom_handles)
@@ -855,8 +859,6 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         bloom_handles.push((t.handle >> 32).to_u32())
         bloom.push(t)
     }
-    let fog_width = (width + 1) / 2
-    let fog_height = (height + 1) / 2
     Store {
         sky_transmittance: storage(dev, 256, 64, .RGBA16F)?
         sky_multiple: storage(dev, 32, 32, .RGBA16F)?
@@ -885,15 +887,16 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         color: storage(dev, width, height, .RGBA16F)?
         sun_far: storage(dev, width, height, .R16F)?
         exposure: storage(dev, 1, 1, .R16F)?
-        fog: [storage(dev, fog_width, fog_height, .RGBA16F)?, storage(dev, fog_width, fog_height, .RGBA16F)?]
-        fog_smooth: storage(dev, fog_width, fog_height, .RGBA16F)?
+        fog: [volume(dev, FOG_CELLS)?, volume(dev, FOG_CELLS)?]
+        fog_whole: volume(dev, FOG_CELLS)?
+        fog_sums: ichor.gpu.Gpu.new_filled_buffer(dev, std.Vec.filled(FOG_CELLS.0.to_u64() * FOG_CELLS.1.to_u64() * FOG_CELLS.2.to_u64() * 4, 0u32))?
         settled: storage(dev, width, height, .R8)?
         overlay: storage(dev, width, height, .RGBA16F)?
         bloom
         bloom_handles: upload(dev, bloom_handles)?
         accumulated: storage(dev, 1, 1, .RGBA32F)?
         roofs: storage(dev, ROOF_SIDE, ROOF_SIDE, .R32F)?
-        rain_light: [rain_volume(dev)?, rain_volume(dev)?]
+        rain_light: [volume(dev, RAIN_LIGHT)?, volume(dev, RAIN_LIGHT)?]
         rain_sum: ichor.gpu.Gpu.new_buffer(dev, 4, .Private)?
         sparks_on: ichor.gpu.Gpu.new_buffer(dev, set.width.to_u64() * set.height.to_u64() * 4, .Private)?
         linear: [storage(dev, set.width, set.height, .RGBA16F)?, storage(dev, set.width, set.height, .RGBA16F)?]
@@ -989,10 +992,6 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, own: bool, width: u32,
     s.settled = again(dev, s.settled, width, height)?
     s.sun_far = again(dev, s.sun_far, width, height)?
     s.overlay = again(dev, s.overlay, width, height)?
-    let fog_width = (width + 1) / 2
-    let fog_height = (height + 1) / 2
-    for i in 0..2 { s.fog[i] = again(dev, s.fog[i], fog_width, fog_height)? }
-    s.fog_smooth = again(dev, s.fog_smooth, fog_width, fog_height)?
     if s.lamplight.lit_new.width > 1 { s.lamplight.resize(dev, width, height)? }
     if own {
         s.cleaning.free(dev)
@@ -1602,7 +1601,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     let steady = r.settings.steady
     let lights: Vec<Task> = [task_list("aim_mirrors", LIST_PANES), task_list("aim_mirrors", LIST_REST), task_list("look_through_glass", LIST_GLASS), task("find_fog", (width + 1) / 2, (height + 1) / 2)]
     lights.append_move(if steady { [task("trace_lamps", width, height)] } else { [task_list("find_lamps", LIST_PATHS), task("pick_before", width, height), task_list("send_paths", LIST_PATHS)] })
-    let finds: Vec<Task> = [task_list("reflect_panes", LIST_REST), task("smooth_fog", (width + 1) / 2, (height + 1) / 2), task("find_sun", width, height)]
+    let finds: Vec<Task> = [task_list("reflect_panes", LIST_REST), task("sum_fog", FOG_CELLS.0, FOG_CELLS.1), task("find_sun", width, height)]
     finds.push(if steady { task("trace_gloss", (width + 1) / 2, height) } else { task_list("find_paths", LIST_PATHS) })
     let plumes = r.world.plume_count()
     if plumes > 0 { lights.push(task("light_plumes", plumes * PLUME_NODES.to_u32(), 1)) }
@@ -1616,7 +1615,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
         begins.push(task("cast_light", VESSEL_RAYS * r.world.vessels_due, 1))
         lights.push(task("gather_caustics", r.world.vessels_due * VESSEL_TEXELS, 1))
     }
-    let lamps: Vec<Task> = [task_list("reflect_panes", LIST_PANES), task("cache_trace", (width + 7) / 8, (height + 7) / 8)]
+    let lamps: Vec<Task> = [task_list("reflect_panes", LIST_PANES), task("cache_trace", (width + 7) / 8, (height + 7) / 8), task("keep_fog", FOG_CELLS.0, FOG_CELLS.1 * FOG_CELLS.2)]
     lamps.push(if steady { task("patch_trace", (width + 1) / 2, (height + 1) / 2) } else { task_list("look_at_lamps", LIST_LAMPS) })
     if r.look.sun_height > DUSK && r.world.pane_ways.len() > 0 { lamps.push(task("catch_thrown_sun", width, height)) }
     let groups: Vec<Vec<Task>> = []

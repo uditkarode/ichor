@@ -32,7 +32,7 @@ from scipy import ndimage, sparse
 from scipy.spatial import cKDTree
 
 import scans
-from pack import tangents
+from pack import put, tangents
 
 MODEL = "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite"
 FACES = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
@@ -435,12 +435,17 @@ def painted_light(v, f, vt, ft, mask, small, count=128):
     return Image.fromarray((np.clip(out, 0, 1) * 255 + 0.5).astype(np.uint8))
 
 
-def fine_mesh(name):
+def fine_file(name):
+    """The scan with a million triangles, as it was downloaded."""
     path = scans.CACHE / f"{name}_fine.zip"
     if not path.exists():
         with urllib.request.urlopen(f"{scans.SOURCE}{name.split('-')[0]}/{name}/scans/{name}-Scan-LOD0.zip", timeout=900) as r:
-            path.write_bytes(r.read())
-    with zipfile.ZipFile(path) as z:
+            put(path, r.read())
+    return path
+
+
+def fine_mesh(name):
+    with zipfile.ZipFile(fine_file(name)) as z:
         lines = z.read(f"{name}_LOD0.obj").decode().splitlines()
     v = np.array([x.split()[1:4] for x in lines if x.startswith("v ")], float)
     f = np.array([[c.split("/")[0] for c in x.split()[1:]] for x in lines if x.startswith("f ")], np.int64) - 1

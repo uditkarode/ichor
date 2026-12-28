@@ -1,0 +1,490 @@
+# /// script
+# requires-python = ">=3.12,<3.13"
+# dependencies = ["mediapipe==1.5.0", "open3d==0.20.0", "etcpak==0.9.15", "meshoptimizer==0.2.30a0", "ufbx==0.0.13", "numba", "pillow", "numpy", "scipy"]
+# ///
+"""Makes people that stand still, for close pictures, out of HSRD-100, photogrammetry scans of people in their clothes by
+Digital Reality Lab (CC BY 4.0).
+
+Run it with: uv run tools/standing.py [POSE=NAME ...] [--out FOLDER]
+Each pose, such as HSR0042-Body-007, becomes FOLDER/NAME.glb in meters, with its feet on the ground and its front towards -z,
+and FOLDER/NAME.ts, which makes it a model of a game when both are in the game's assets/. Without poses it makes the people of
+games/still. Downloads and what tools/scan_maps.py finds out go to assets/cache/scans.
+
+The shape and the color come from a scan of a million triangles. Skin and heads have half of the triangles and a picture of
+their own. What gets lost of the shape is in a normal map.
+"""
+import argparse
+import concurrent.futures as futures
+import io
+import multiprocessing
+import pathlib
+import zipfile
+
+import numpy as np
+import open3d as o3d
+from PIL import Image, ImageDraw
+from scipy import ndimage, sparse
+from scipy.sparse.csgraph import connected_components
+
+import hair
+import people
+import props
+import scan_maps
+import scans
+from pack import Gltf, put, tangents
+
+CREDIT = "HSRD-100 by Digital Reality Lab, CC BY 4.0"
+# The people of games/still, by what they are called there.
+STILL = {
+    "HSR0015-Body-009": "red_beanie",
+    "HSR0027-Body-006": "pink_hat",
+    "HSR0028-Body-010": "gray_coat",
+    "HSR0040-Body-012": "olive_jacket",
+    "HSR0042-Body-007": "varsity_jacket",
+    "HSR0081-Body-004": "photographer",
+    "HSR0112-Body-007": "black_parka",
+    "HSR0161-Body-007": "brimmed_hat",
+}
+WIDE = 4096
+# How many triangles heads and hands get, and clothes, and by how many meters fewer triangles may change the shape.
+TRIANGLES = ((70000, 0.0006), (80000, 0.0015))
+# Hair grows strands in a style of tools/hair.py with values that differ. They are finer than on people who move. Without them
+# the hair of a scan is a smooth surface.
+SHORT = dict(dense=320000, wide=0.0005, most=42000, under=0.35)
+LONG = dict(dense=130000, wide=0.0007, most=16000, under=0.35, points=11, lift=0.005, loose=0.05)
+HAIR = {
+    "HSR0015": ("wavy", LONG | dict(back=0.35)),
+    "HSR0023": ("cropped", SHORT | dict(way="back", long=0.026, short=0.012)),
+    "HSR0027": ("straight", LONG | dict(long=0.12, short=0.10, back=0.35)),
+    "HSR0028": ("straight", LONG | dict(back=0.35)),
+    "HSR0040": ("cropped", SHORT | dict(way="back", long=0.030, short=0.012)),
+    "HSR0081": ("wavy", LONG | dict(back=0.35)),
+    "HSR0112": ("short", SHORT | dict(long=0.035, short=0.020)),
+}
+# Whose clothes have fur, which grows strands as hair does.
+FUR = {"HSR0112"}
+# Scans of phones have holes where the screen is. A new phone with a lit screen takes their place. This has the middle of its
+# front, which way its top is, and which way its screen looks.
+PHONES = {
+    "HSR0015-Body-009": ((0.0310, 1.2395, -0.1796), (0.411, 0.636, -0.653), (-0.136, 0.751, 0.646)),
+    "HSR0028-Body-010": ((0.0973, 1.1504, -0.2550), (0.414, 0.384, -0.825), (-0.174, 0.923, 0.342)),
+    "HSR0042-Body-007": ((0.0485, 1.1200, -0.3060), (0.000, 0.316, -0.947), (0.065, 0.947, 0.316)),
+    "HSR0112-Body-007": ((-0.0090, 1.1857, -0.2206), (-0.130, 0.710, -0.690), (0.237, 0.692, 0.682)),
+    "HSR0161-Body-007": ((0.0275, 1.1764, -0.1920), (0.000, 0.130, -0.990), (-0.119, 0.984, 0.129)),
+}
+PHONE = np.array([0.072, 0.150, 0.009])
+# The light of a screen in lux on its own surface, as `glow` in script/ichor.d.ts.
+SCREEN_GLOW = 500
+# How far apart the surfaces of the scan and of the model can be, in meters.
+REACH = 0.006
+
+
+def fine_scan(name):
+    """The scan with a million triangles and its picture."""
+    with zipfile.ZipFile(scan_maps.fine_file(name)) as z:
+        text = z.read(f"{name}_LOD0.obj")
+        picture = np.asarray(Image.open(io.BytesIO(z.read(f"{name}_LOD0_u0_v0_diffuse.png"))).convert("RGB"))
+    kinds = {b"v": [], b"vt": [], b"f": []}
+    for line in text.splitlines():
+        kind, _, rest = line.partition(b" ")
+        if kind in kinds:
+            kinds[kind].append(rest)
+    v = np.loadtxt(kinds[b"v"], usecols=range(6), ndmin=2)
+    uv = np.loadtxt(kinds[b"vt"], usecols=(0, 1), ndmin=2)
+    f = np.loadtxt([x.replace(b"/", b" ") for x in kinds[b"f"]], np.int64, ndmin=2) - 1
+    pos = np.stack([v[:, 0], v[:, 2], -v[:, 1]], 1)
+    return scans.Scan(pos, v[:, 3:], np.stack([uv[:, 0], 1 - uv[:, 1]], 1), f[:, [0, 2, 4]], f[:, [1, 3, 5]], picture)
+
+
+def without_floor(f):
+    """Takes away what is left of the scanner's floor around the shoes: low triangles that are large, or outside of the outline that the shoes have from above."""
+    p = f.pos[f.tris]
+    longest, low, flat = np.linalg.norm(p - np.roll(p, 1, axis=1), axis=2).max(1), p[:, :, 1].min(1), p[:, :, [0, 2]]
+    shoes, fine = (longest < 0.006) & (low > 0.008) & (low < 0.07), 0.001
+    lo = flat[shoes].min((0, 1)) - 0.03
+    size = np.ceil((flat[shoes].max((0, 1)) + 0.03 - lo) / fine).astype(int)
+    at = np.clip((flat - lo) / fine, 0, size - 1).astype(int)
+    outline = np.zeros(size, bool)
+    outline[at[shoes][..., 0], at[shoes][..., 1]] = True
+    outline = ndimage.binary_opening(ndimage.binary_fill_holes(ndimage.binary_closing(outline, iterations=4)), iterations=4)
+    keep = (low > 0.02) | (longest < 0.015) & ndimage.binary_dilation(outline)[at[..., 0], at[..., 1]].all(1)
+    f.tris, f.corners = f.tris[keep], f.corners[keep]
+
+
+def closest(scene, p):
+    a = scene.compute_closest_points(o3d.core.Tensor(p.astype(np.float32)))
+    uv = a["primitive_uvs"].numpy()
+    return a["primitive_ids"].numpy().astype(np.int64), np.stack([1 - uv.sum(-1), uv[..., 0], uv[..., 1]], -1), np.linalg.norm(a["points"].numpy() - p, axis=1)
+
+
+def hit(scene, p, n):
+    """The triangle of a scan at places on another surface, and the weights of its corners."""
+    ids, share, far = scan_maps.cast(scene, p + n * REACH, -n)
+    lost = np.flatnonzero((ids < 0) | (far > 2 * REACH))
+    if len(lost):
+        ids[lost], share[lost], _ = closest(scene, p[lost])
+    return ids, share
+
+
+def mixed(values, tris, ids, share):
+    return np.einsum("nk,nkd->nd", share, values[tris[ids]])
+
+
+def shown(picture, uv):
+    """The colors of a picture at places, between its pixels."""
+    h, w = picture.shape[:2]
+    x, y = uv[:, 0] * w - 0.5, uv[:, 1] * h - 0.5
+    x0, y0 = np.floor(x).astype(int), np.floor(y).astype(int)
+    a, b = (x - x0)[:, None].astype(np.float32), (y - y0)[:, None].astype(np.float32)
+    at = lambda i, j: picture[np.clip(y0 + j, 0, h - 1), np.clip(x0 + i, 0, w - 1)].reshape(len(uv), -1).astype(np.float32)
+    return (at(0, 0) * (1 - a) + at(1, 0) * a) * (1 - b) + (at(0, 1) * (1 - a) + at(1, 1) * a) * b
+
+
+def links(count, tris):
+    pairs = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
+    pairs = np.concatenate([pairs, pairs[:, ::-1]])
+    m = sparse.coo_matrix((np.ones(len(pairs)), pairs.T), (count, count)).tocsr()
+    m.data[:] = 1
+    return sparse.diags(1 / np.maximum(np.asarray(m.sum(1)).ravel(), 1)) @ m
+
+
+def closed(pos, tris, most=80):
+    """The surface without its small holes, which have up to `most` edges. Large ones are where clothes and shoes end."""
+    ways = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
+    key = lambda e: e[:, 0] * len(pos) + e[:, 1]
+    edge = ways[~np.isin(key(ways), key(ways[:, ::-1]))]
+    # The hole is on the other side of its edges, so its own run backwards.
+    after, points, more = dict(zip(edge[:, 1].tolist(), edge[:, 0].tolist())), [pos], [tris]
+    count = len(pos)
+    while after:
+        start, at = after.popitem()
+        ring = [start]
+        while at != start and at in after:
+            ring.append(at)
+            at = after.pop(at)
+        if at == start and 2 < len(ring) <= most:
+            points.append(pos[ring].mean(0)[None])
+            more.append(np.stack([ring, np.roll(ring, -1), np.full(len(ring), count)], 1))
+            count += 1
+    return np.concatenate(points), np.concatenate(more)
+
+
+def fewer(pos, nor, tris, most, off):
+    """Fewer triangles for a part of a surface, whose border stays as it is."""
+    index, p, n = tris.astype(np.uint32).ravel(), pos.astype(np.float32), nor.astype(np.float32)
+    out, weights = np.zeros_like(index), np.full(3, 0.25, np.float32)
+    options = props.meshoptimizer.SIMPLIFY_ERROR_ABSOLUTE | props.meshoptimizer.SIMPLIFY_LOCK_BORDER | props.meshoptimizer.SIMPLIFY_SPARSE
+    got = props.SIMPLIFY(out.ctypes, index.ctypes, len(index), p.ctypes, len(p), 12, n.ctypes, 12, weights.ctypes, 3, None, min(most * 3, len(index)), off, options, None)
+    return out[:got].astype(np.int64).reshape(-1, 3)
+
+
+class Person:
+    """A pose with the maps of its coarse scan, and a new surface out of its fine one."""
+
+    def __init__(self, name):
+        if not (scans.MAPS / f"{name}_light.png").exists():
+            scan_maps.make(name)
+        self.name, self.coarse, self.fine = name, scans.prepared(name, False), fine_scan(name)
+        self.maps = {k: np.asarray(scans.map_of(name, k)) for k in ("mask", "gloss", "light")} | {"color": np.asarray(self.coarse.picture)}
+        self.coarse_scene = scan_maps.rays(self.coarse.pos, self.coarse.tris)
+        f = self.fine
+        # The floor of the scanner is gone in the coarse scan, and goes here.
+        _, _, far = closest(self.coarse_scene, f.pos[f.tris].mean(1))
+        keep = far < 0.004
+        n = len(f.pos)
+        pairs = np.concatenate([f.tris[keep][:, [0, 1]], f.tris[keep][:, [1, 2]]])
+        _, piece = connected_components(sparse.coo_matrix((np.ones(len(pairs)), pairs.T), (n, n)), False)
+        of_face = piece[f.tris[:, 0]]
+        keep &= np.bincount(of_face[keep], minlength=piece.max() + 1)[of_face] > 3000
+        f.tris, f.corners = f.tris[keep], f.corners[keep]
+        without_floor(f)
+        if name in PHONES:
+            self.without_phone()
+        self.fine_scene, self.fine_nor = scan_maps.rays(f.pos, f.tris), props.normals(f.pos, f.tris)
+        self.shape()
+
+    def without_phone(self):
+        f = self.fine
+        middle, axes = phone_axes(self.name)
+        p = f.pos[f.tris].mean(1)
+        at = np.abs((p - middle) @ axes.T + [0, 0, PHONE[2] / 2])
+        skin = self.of_coarse("mask", p, props.unit(props.normals(f.pos, f.tris)[f.tris].mean(1)))[:, 0]
+        # Fingers stay.
+        keep = (at > PHONE / 2 + [0.012, 0.012, 0.010]).any(1) | (skin > 0.6)
+        f.tris, f.corners = f.tris[keep], f.corners[keep]
+
+    def of_coarse(self, kind, p, n):
+        """What a map of the coarse scan has at places on the surface, from 0 to 1."""
+        ids, share = hit(self.coarse_scene, p, n)
+        return shown(self.maps[kind], mixed(self.coarse.uv, self.coarse.corners, ids, share)) / 255
+
+    def shape(self):
+        """Sets the vertices, the triangles of skin and heads, and those of the rest."""
+        f = self.fine
+        used, back = np.unique(f.tris, return_inverse=True)
+        pos, tris = closed(f.pos[used], back.reshape(-1, 3))
+        nor, near = props.normals(pos, tris), links(len(pos), tris)
+        mask, self.fur = self.of_coarse("mask", pos, nor), np.zeros(len(pos))
+        if self.name.split("-")[0] in FUR:
+            # Fur is where the surface is rough and no skin, around the shoulders.
+            mean = nor
+            for _ in range(6):
+                mean = near @ mean
+            rough = 1 - np.linalg.norm(mean, axis=1)
+            for _ in range(25):
+                rough = near @ rough
+            self.fur = np.clip((rough - 0.10) / 0.04, 0, 1) * (1 - mask[:, 0]) * np.clip((pos[:, 1] / pos[:, 1].max() - 0.73) / 0.02, 0, 1)
+            mask[:, 1] = np.maximum(mask[:, 1], self.fur)
+        marks = np.clip(self.of_coarse("gloss", pos, nor)[:, 0] * 4 - 2, 0, 1) * mask[:, 0]
+        for _ in range(8):
+            marks = np.maximum(near @ marks, marks)
+        z_up = lambda p: np.stack([p[:, 0], -p[:, 2], p[:, 1]], 1)
+        smooth, self.shaved = scan_maps.shaved(z_up(pos), tris, mask[:, 0], marks)
+        pos = np.stack([smooth[:, 0], smooth[:, 2], -smooth[:, 1]], 1)
+        # Scans show hair as lumps, which end in cliffs where bare skin begins.
+        self.hair = mask[:, 1]
+        for _ in range(8):
+            self.hair = near @ self.hair
+        self.hair, even = np.clip(self.hair * 2.5, 0, 1) * (1 - np.clip(marks * 4, 0, 1)), pos
+        # Strands begin where hair may be, and take their colors from where tools/hair.py is sure of it, above 0.8.
+        self.grows = 0.79 * self.hair + 0.21 * mask[:, 1]
+        for _ in range(60):
+            even = even + 0.5 * (near @ even - even)
+            even = even - 0.51 * (near @ even - even)
+        pos = pos + (even - pos) * self.hair[:, None]
+        cliff, flat = mask[:, 1], pos
+        for _ in range(40):
+            flat = flat + 0.5 * (near @ flat - flat)
+        for _ in range(12):
+            cliff = near @ cliff
+        cliff = np.clip(8 * cliff * (1 - cliff), 0, 1) * (1 - np.clip(marks * 4, 0, 1)) * (1 - self.fur)
+        pos = pos + (flat - pos) * cliff[:, None]
+        bare, top = np.maximum(mask[:, 0], mask[:, 1]), pos[:, 1].max()
+        bare = np.maximum(bare, np.clip((pos[:, 1] - top + 0.22) / 0.01, 0, 1))
+        for _ in range(30):
+            bare = near @ bare
+        close = bare[tris].mean(1) > 0.4
+        self.pos, self.nor = pos, props.normals(pos, tris)
+        self.parts = [fewer(pos, self.nor, tris[some], *how) for some, how in zip((close, ~close), TRIANGLES)]
+        # The normals of the new surface, on which the normal map lies.
+        self.nor = props.normals(pos, np.concatenate(self.parts))
+
+    def baked(self, tris):
+        """The layout of a part of the surface, with its maps, and its vertices as a file has them."""
+        used, back = np.unique(tris, return_inverse=True)
+        pos, nor, tris = self.pos[used], self.nor[used], back.reshape(-1, 3)
+        new = scans.Layout(pos, tris, WIDE)
+        key, back = np.unique(np.stack([tris.ravel(), new.corners.ravel()], 1), axis=0, return_inverse=True)
+        faces, uv = back.reshape(-1, 3), new.uv[key[:, 1]]
+        p, n = pos[key[:, 0]], nor[key[:, 0]]
+        along = tangents(p, n, uv, faces)
+        count, step = len(new.ids), 1 << 20
+        color = np.zeros((count, 3), np.float32)
+        slope, maps = np.zeros((count, 2), np.float32), {k: np.zeros((count, 3), np.float32) for k in self.maps}
+        # A pixel here covers several of the scan's where the layout is coarser.
+        pixel = 1 / new.scale / WIDE
+        for i in range(0, count, step):
+            some = slice(i, i + step)
+            mix = lambda a: np.einsum("nk,nkd->nd", new.share[some], a[faces[new.ids[some]]])
+            at, z = mix(p), props.unit(mix(n))
+            x = mix(along[:, :3])
+            x = props.unit(x - z * np.sum(x * z, 1, keepdims=True))
+            y = np.cross(z, x) * np.where(along[faces[new.ids[some]], 3].mean(1) < 0, -1, 1)[:, None]
+            for dx, dy in ((-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)):
+                ids, share = hit(self.fine_scene, at + (x * dx + y * dy) * pixel, z)
+                color[some] += shown(self.fine.picture, mixed(self.fine.uv, self.fine.corners, ids, share)) / 4
+            ids, share = hit(self.fine_scene, at, z)
+            m = props.unit(mixed(self.fine_nor, self.fine.tris, ids, share))
+            up = np.maximum(np.sum(m * z, 1), 0.25)
+            slope[some] = np.stack([np.sum(m * x, 1) / up, np.sum(m * y, 1) / up], 1) * (np.sum(m * z, 1) > 0)[:, None]
+            for k in maps:
+                maps[k][some] = self.of_coarse(k, at, z)
+        maps["mask"][:, 1] = np.maximum(maps["mask"][:, 1], new.mix(self.fur[used][:, None], tris)[:, 0])
+        maps = {k: new.filled(v) for k, v in maps.items()}
+        color = self.repaired(new, new.filled(color), maps.pop("color") * 255)
+        shaved = new.filled(new.mix(self.shaved[used][:, None], tris))
+        return new, (p, n, along, uv, faces, self.grows[used][key[:, 0]]), color, new.filled(slope) * (1 - shaved), maps
+
+    def repaired(self, new, color, should):
+        """Some of the scans' pictures use one place for two parts of the body. `scans.repaired` found those in the coarse one,
+        and where the fine one is far from that, it gets its colors."""
+        far = np.max([np.abs(ndimage.gaussian_filter(color[..., k] - should[..., k], 6)) for k in range(3)], 0)
+        wrong = ndimage.binary_opening(far > 22, iterations=3)
+        wrong = ndimage.gaussian_filter(ndimage.binary_dilation(wrong, iterations=12).astype(np.float32), 3)[..., None]
+        self.wrong = float((wrong[new.at] > 0.5).mean())
+        return color * (1 - wrong) + should * wrong
+
+    def toned(self, light, skin):
+        """`scans.unlit` brings dark things to what black cloth gives back, and skin would get too light by that."""
+        lum = light @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+        return light * (1 - skin * np.clip(0.36 - 0.6 * lum, 0.12, 0.3))[..., None]
+
+    def pictures(self, new, color, slope, maps, geometry):
+        """The color, the normal map, the gloss and which way hair runs."""
+        as_picture = lambda a: Image.fromarray((np.clip(a, 0, 1) * 255 + 0.5).astype(np.uint8))
+        mask, raw = maps["mask"], as_picture(color / 255)
+        picture = as_picture(self.toned(props.linear(scans.with_darks(scans.unlit(raw, as_picture(maps["light"])))), mask[..., 0]) ** (1 / 2.2))
+        # Between hair and bare skin the scan shows deep, dark gaps, which strands do not have below them.
+        near = ndimage.gaussian_filter(mask[..., 1], 12)
+        edge = np.clip(6 * near * (1 - near), 0, 1)[..., None]
+        light = props.linear(picture)
+        soft = np.dstack([ndimage.gaussian_filter(light[..., k], 16) for k in range(3)])
+        # Dark places count less, or the gaps would stay as a shadow.
+        full = np.dstack([ndimage.maximum_filter(ndimage.gaussian_filter(light[..., k], 4), 25) for k in range(3)])
+        picture = as_picture((light * (1 - edge) + (0.5 * soft + 0.5 * ndimage.gaussian_filter(full, (12, 12, 0))) * edge) ** (1 / 2.2))
+        # Threads and stitches in clothes, pores and lines in skin.
+        used = np.zeros((WIDE, WIDE), bool)
+        used[new.at] = True
+        size = 1 / new.scale / WIDE
+        fine = scan_maps.fine_heights(np.asarray(raw), used, size) * (1 - mask[..., 1])
+        slope = slope * (1 - mask[..., 1:2])
+        slope[..., 0] -= ndimage.sobel(fine, 1) / 8 / size
+        slope[..., 1] += ndimage.sobel(fine, 0) / 8 / size
+        normal = props.unit(np.dstack([slope, np.ones(slope.shape[:2], np.float32)]))
+        gloss = maps["gloss"].copy()
+        gloss[..., 2] = 0
+        half = lambda a: a.reshape(WIDE // 2, 2, WIDE // 2, 2, -1).mean((1, 3))
+        out = [picture, as_picture(normal * 0.5 + 0.5), as_picture(half(gloss))]
+        hair = np.clip(half(mask)[..., 1] * 2 - 0.5, 0, 1)
+        if hair[half(used)[..., 0] > 0.5].mean() > 0.01:
+            p, _, _, uv, faces, _ = geometry
+            hangs = people.hanging(p, uv, faces, WIDE // 2)
+            out.append(people.strands(raw.resize((WIDE // 2, WIDE // 2), Image.BOX), hair, hangs))
+        return out
+
+
+def grown(name, geometry, picture):
+    """Strands on hair that no hat covers: a picture with their colors, one level of them, and the picture of what is below."""
+    style, change = HAIR[name.split("-")[0]]
+    p, n, _, uv, faces, hairy = geometry
+    # tools/hair.py has faces look along +z.
+    turn = np.array([-1.0, 1.0, -1.0])
+    colors, (level,), below = hair.cover(p * turn, n * turn, uv, faces, picture.resize((WIDE // 2, WIDE // 2), Image.BOX), hairy, style, change, sum(name.encode()), hair.DETAILS[:1])
+    q, m, along, *rest = level
+    return colors, (q * turn, m * turn, np.column_stack([along[:, :3] * turn, along[:, 3]]), *rest), below
+
+
+def phone(name):
+    """The case of a phone and its screen, as positions, normals, places in the picture and triangles."""
+    middle, axes = phone_axes(name)
+    # Rounded corners, and an edge that is round from the side as well.
+    turn = np.linspace(0, 2 * np.pi, 48, endpoint=False)
+    side = np.stack([np.cos(turn), np.sin(turn)], 1)
+    rings = []
+    for a in np.linspace(-np.pi / 2, np.pi / 2, 9):
+        radius = 0.010 - PHONE[2] / 2 * (1 - np.cos(a))
+        rings.append(np.column_stack([np.sign(side) * (PHONE[:2] / 2 - 0.010) + side * radius, np.full(48, np.sin(a) * PHONE[2] / 2)]))
+    p = np.concatenate([[[0, 0, -PHONE[2] / 2]], *rings, [[0, 0, PHONE[2] / 2]]])
+    around, last = np.arange(48), len(p) - 1
+    after = (around + 1) % 48
+    tris = [np.stack([np.zeros(48, int), 1 + after, 1 + around], 1), np.stack([np.full(48, last), last - 48 + around, last - 48 + after], 1)]
+    for k in range(8):
+        a, b = 1 + k * 48 + around, 1 + k * 48 + after
+        tris += [np.stack([a, b, b + 48], 1), np.stack([a, b + 48, a + 48], 1)]
+    tris = np.concatenate(tris)
+    wide, high = PHONE[:2] / 2 - 0.0035
+    glass = np.array([[-wide, -high, 0], [wide, -high, 0], [wide, high, 0], [-wide, high, 0]]) + [0, 0, PHONE[2] / 2 + 0.0002]
+    place = lambda q: middle + (q - [0, 0, PHONE[2] / 2]) @ axes
+    case = (place(p), props.normals(p, tris) @ axes, np.zeros((len(p), 2)), tris)
+    return case, (place(glass), np.tile(axes[2], (4, 1)), np.array([[0, 1], [1, 1], [1, 0], [0, 0]], float), np.array([[0, 1, 2], [0, 2, 3]]))
+
+
+def screen():
+    """A page with a photo and some lines of text, as a phone shows it."""
+    img = Image.new("RGB", (256, 544), (236, 238, 242))
+    pen = ImageDraw.Draw(img)
+    pen.rectangle((0, 0, 256, 56), fill=(250, 250, 252))
+    pen.ellipse((14, 20, 42, 48), fill=(96, 130, 190))
+    pen.rounded_rectangle((52, 28, 150, 38), 4, fill=(60, 64, 72))
+    sky = np.linspace(0, 1, 200)[:, None, None] * np.array([70, 30, -50]) + np.array([120, 160, 215])
+    img.paste(Image.fromarray(np.broadcast_to(sky, (200, 256, 3)).astype(np.uint8)), (0, 64))
+    pen.polygon([(0, 264), (0, 205), (70, 160), (130, 215), (190, 175), (256, 225), (256, 264)], fill=(52, 70, 66))
+    for y, w in ((284, 200), (304, 224), (324, 150), (364, 214), (384, 186), (404, 226), (424, 90)):
+        pen.rounded_rectangle((16, y, 16 + w, y + 9), 4, fill=(120, 126, 136))
+    pen.rounded_rectangle((16, 460, 240, 500), 18, fill=(66, 122, 214))
+    return img
+
+
+def phone_axes(name):
+    """The middle of a phone's front, and its ways to the right, to the top and out of the screen."""
+    middle, up, out = (np.array(x) for x in PHONES[name])
+    out = props.unit(out)
+    up = props.unit(up - out * (up @ out))
+    return middle, np.stack([np.cross(up, out), up, out])
+
+
+def make(job):
+    name, called, to = job
+    person, g, meshes, off, strands = Person(name), Gltf("tools/standing.py"), [], [], None
+    low = person.pos[np.unique(np.concatenate(person.parts))].min(0)
+    high = person.pos[np.unique(np.concatenate(person.parts))].max(0)
+    middle = np.array([(low[0] + high[0]) / 2, low[1], (low[2] + high[2]) / 2])
+    g.g |= {"materials": [], "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"name": name, "mesh": 0}]}
+    for part, tris in zip(("near", "clothes"), person.parts):
+        new, geometry, color, slope, maps = person.baked(tris)
+        off.append(person.wrong)
+        pictures = person.pictures(new, color, slope, maps, geometry)
+        if part == "near" and name.split("-")[0] in HAIR:
+            colors, strands, below = grown(name, geometry, pictures[0])
+            much = ndimage.zoom(maps["mask"][::2, ::2, 1], 2, order=1)[..., None]
+            pictures[0] = Image.fromarray((np.asarray(pictures[0]) * (1 - much) + np.asarray(below.resize((WIDE, WIDE), Image.BICUBIC)) * much).astype(np.uint8))
+        kinds = [dict(format="JPEG", quality=93, subsampling=0)] * 2 + [dict(format="PNG")] * 2
+        texture = [{"index": g.picture(img, **how)} for img, how in zip(pictures, kinds)]
+        look = {"layer": "body", "gloss": texture[2]} | ({"strands": texture[3]} if len(texture) > 3 else {})
+        g.g["materials"].append({"name": f"{name}_{part}", "extras": look, "normalTexture": texture[1], "pbrMetallicRoughness": {"baseColorTexture": texture[0], "metallicFactor": 0.0, "roughnessFactor": 0.8}})
+        p, n, along, uv, faces, _ = geometry
+        p = p - middle
+        meshes.append({
+            "attributes": {
+                "POSITION": g.floats(p, "VEC3", {"min": p.min(0).tolist(), "max": p.max(0).tolist()}),
+                "NORMAL": g.floats(n, "VEC3"),
+                "TANGENT": g.floats(along, "VEC4"),
+                "TEXCOORD_0": g.floats(uv, "VEC2"),
+            },
+            "indices": g.add(faces.astype(np.uint32).ravel(), "SCALAR", 5125),
+            "material": len(meshes),
+        })
+    if strands:
+        look = {"baseColorTexture": {"index": g.picture(colors, format="PNG")}, "metallicFactor": 0.0, "roughnessFactor": 0.4}
+        g.g["materials"].append({"name": f"{name}_strands", "doubleSided": True, "extras": {"layer": "strands"}, "pbrMetallicRoughness": look})
+        meshes.append(hair.strands_of(g, (strands[0] - middle, *strands[1:])))
+    if name in PHONES:
+        # White as a screen has it, under the tint that the engine gives to all lamps.
+        glow = SCREEN_GLOW / (np.pi * 1000) / 0.6 * np.array([0.92, 1.0, 1.12]) / [1.0, 0.745, 0.473]
+        looks = [
+            {"name": f"{name}_case", "pbrMetallicRoughness": {"baseColorFactor": [0.012, 0.012, 0.014, 1], "metallicFactor": 0.0, "roughnessFactor": 0.35}},
+            {"name": f"{name}_screen", "extras": {"shines": "screen"}, "emissiveFactor": glow.tolist(), "emissiveTexture": {"index": g.picture(screen(), format="PNG")}, "pbrMetallicRoughness": {"baseColorFactor": [0.006, 0.006, 0.007, 1], "metallicFactor": 0.0, "roughnessFactor": 0.06}},
+        ]
+        for look, (p, n, uv, faces) in zip(looks, phone(name)):
+            p = p - middle
+            g.g["materials"].append(look)
+            meshes.append({
+                "attributes": {
+                    "POSITION": g.floats(p, "VEC3", {"min": p.min(0).tolist(), "max": p.max(0).tolist()}),
+                    "NORMAL": g.floats(n, "VEC3"),
+                    "TEXCOORD_0": g.floats(uv, "VEC2"),
+                },
+                "indices": g.add(faces.astype(np.uint32).ravel(), "SCALAR", 5125),
+                "material": len(g.g["materials"]) - 1,
+            })
+    g.g["meshes"] = [{"primitives": meshes}]
+    to.mkdir(parents=True, exist_ok=True)
+    g.save_glb(to / f"{called}.glb")
+    size = ", ".join(f"{x:.3f}" for x in high - low)
+    put(to / f"{called}.ts", f'import {{ model }} from "ichor"\n\nexport default model({{ size: [{size}], file: "{called}.glb", credit: "{CREDIT}" }})\n'.encode())
+    return f"{name}: {' + '.join(str(len(t)) for t in person.parts)} triangles, {(to / f'{called}.glb').stat().st_size / 1e6:.0f} MB, size {size}, painted {off[0]:.3f} {off[1]:.3f}"
+
+
+def main():
+    a = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    a.add_argument("poses", nargs="*", default=[f"{pose}={name}" for pose, name in STILL.items()])
+    a.add_argument("--out", type=pathlib.Path, default=scans.ROOT / "games/still/assets")
+    a = a.parse_args()
+    jobs = [(pose, name or pose, a.out) for pose, _, name in (p.partition("=") for p in a.poses)]
+    with futures.ProcessPoolExecutor(min(3, len(jobs)), multiprocessing.get_context("spawn")) as pool:
+        for line in pool.map(make, jobs):
+            print(line, flush=True)
+
+
+if __name__ == "__main__":
+    main()
