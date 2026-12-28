@@ -44,7 +44,7 @@ export interface PlaceDef {
   goal?: (event: any) => boolean
   on?: Record<string, Rule>
 }
-export interface ModelDef { size: V3; file?: string; parts?: object[]; hinge?: "middle" | "left" | "right"; top?: number; credit?: string }
+export interface ModelDef { size: V3; file?: string; turn?: number; words?: string; parts?: object[]; hinge?: "middle" | "left" | "right"; top?: number; credit?: string }
 export interface ScreenDef { show?: (event: any) => boolean; view: (event: any) => any; pauses?: boolean; layer?: number }
 export interface TestDef { place: string; within?: number; play(event: any): void; always?: (event: any) => boolean }
 
@@ -57,6 +57,8 @@ export const kind = (def: KindDef): Made => ({ of: "kind", def })
 export const character = (def: CharacterDef): Made => ({ of: "character", def })
 export const place = (def: PlaceDef): Made => ({ of: "place", def })
 export const model = (def: ModelDef): Made => ({ of: "model", def })
+export const each = <T>(of: number | readonly T[], part: (item: T | number, i: number) => object | readonly object[]): object =>
+  ({ parts: (typeof of === "number" ? Array.from({ length: of }, (_, i) => i) : of).flatMap((x: T | number, i) => part(x, i)) })
 export const screen = (def: ScreenDef): Made => ({ of: "screen", def })
 export const test = (def: TestDef): Made => ({ of: "test", def })
 export const put = (name: string, where: Record<string, any>): Put => ({ put: name, where })

@@ -22,10 +22,25 @@ fn read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     try { std.sys.Fs.read_text(path)? } catch { std.Malformed { .. } => "", _ => ? }
 }
 
+/// A script that hands over what the files in a folder export, as an object with the name `into`: each path without its ending.
+priv fn gathered(folder: str, files: [str], into: str) -> str {
+    let out = ""
+    for i in 0..files.len() { out.push("import * as f$i from '$folder${files[i]}'\n") }
+    out.push("globalThis.$into = {")
+    for i in 0..files.len() { out.push("'${files[i][0..files[i].len() - 3]}': f$i.default,") }
+    out.push("}")
+    out
+}
+
 /// The engine's own scripts, without a game.
 priv fn engine_scripts(folders: Folders) -> ichor.script.Script needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError } {
     let s = ichor.script.Script.new()
-    for x in emit_engine(folders)? { s.add(x, read(std.path.join(folders.engine, "build/script/$x"))?) }
+    let library: Vec<str> = []
+    for x in emit_engine(folders)? {
+        s.add(x, read(std.path.join(folders.engine, "build/script/$x"))?)
+        if x.starts_with("library/") { library.push(x["library/".len()..].clone()) }
+    }
+    s.add("library.js", gathered("library/", library, "files_of_library"))
     s.add("ichor", "export * from 'runtime/defs.js'")
     s.add("ichor/jsx-runtime", "export * from 'runtime/jsx.js'")
     s
@@ -36,13 +51,20 @@ pub fn help(folders: Folders, word: str) -> str needs { ichor.script.Js, std.sys
     let g = Game { folders: folders.clone(), script: engine_scripts(folders)? }
     defer g.close()
     let outside = Outside { library: "{}", scripts: "" }
-    let _ = g.finish(g.script.run("start.js", "import 'runtime/main.js'"), outside)?
+    let _ = g.finish(g.script.run("start.js", "import 'runtime/main.js'\nimport 'library.js'"), outside)?
     let j = std.json.Writer.new()
     j.begin_object()
     j.field_str("word", word)
     j.field_str("types", read(std.path.join(folders.engine, "script/ichor.d.ts"))?)
     j.end_object()
     g.finish(g.script.call("engine_help", j.finish(), PATIENT), outside)?
+}
+
+/// Models by their names, as `add_models` reads them. `names` is a list in JSON.
+pub fn models_named(folders: Folders, library: str, names: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError } {
+    let g = Game.open(folders, library, .None)?
+    defer g.close()
+    g.tell("engine_models", names, library)?
 }
 
 /// The names of what code for `ichor run` can use. It gets those that it has a word of.
@@ -63,11 +85,7 @@ pub fn Game.open(folders: Folders, library: str, code: Option<str>) -> Game need
         fail Wrong { json: mistakes_in(mistakes, folders)? }
     }
     for x in files { s.add(x, read(std.path.join(folders.out("js"), x))?) }
-    let start = "import 'runtime/main.js'\n"
-    for i in 0..files.len() { start.push("import * as f$i from '${files[i]}'\n") }
-    start.push("globalThis.files_of_game = {")
-    for i in 0..files.len() { start.push("'${files[i][0..files[i].len() - 3]}': f$i.default,") }
-    start.push("}")
+    let start = "import 'runtime/main.js'\nimport 'library.js'\n${gathered("", files, "files_of_game")}"
     if code is .Some(_) { start.push("\nglobalThis.code_to_run = f${files.len() - 1}.default") }
     let g = Game { folders: folders.clone(), script: s, code: code is .Some(_) }
     // The files of a game run before there is a world, and can only ask for what is there without one.

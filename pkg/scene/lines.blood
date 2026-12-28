@@ -1,0 +1,417 @@
+/// Parts of models that are made from lines: turned around an axis, thick along a way, or cut out of a sheet.
+///
+/// The points of a line are its corners. All corners are rounded, so that the light on a part changes without a break. Soft ones become
+/// curves as wide as the lines beside them allow, and sharp ones get narrow edges.
+namespace ichor.scene
+
+/// Corners that turn by less than this many radians are soft.
+priv const SOFT: f32 = 0.72
+/// The narrowest edge, in meters.
+priv const LEAST_ROUND: f32 = 0.0002
+/// How far a triangle may be from the curve that it stands for, in meters.
+priv const NEAR_ROUND: f32 = 0.0001
+/// The most and the least sides of what is round.
+priv const MOST_SIDES: f32 = 96.0
+priv const LEAST_SIDES: f32 = 12.0
+
+/// Points of a line closer than this are one, in meters.
+priv const SAME_POINT: f32 = 1.0e-5
+
+/// A point of a line whose corners are rounded, and the way that the line goes there. `along` counts the points that it was made of:
+/// 1.5 is halfway between the second and the third one.
+@derive(Copy) priv struct Step { p: math.Vec3, way: math.Vec3, along: f32 }
+
+/// Radians from one point of a circle to the next.
+priv fn turn_of(radius: f32) -> f32 { std.f32.clamp(2.0 * std.f32.acos(std.f32.clamp(1.0 - NEAR_ROUND / std.f32.max(radius, 1.0e-5), 0.0, 1.0)), std.f32.TAU / MOST_SIDES, std.f32.TAU / LEAST_SIDES) }
+
+/// The points without those that are at the same place as the one before.
+priv fn apart(points: [math.Vec3], closed: bool) -> Vec<(math.Vec3, f32)> {
+    let out: Vec<(math.Vec3, f32)> = []
+    for i in 0..points.len() { if out.len() == 0 || points[i].distance(out[out.len() - 1].0) > 1.0e-6 { out.push((points[i], i.to_f32())) } }
+    if closed && out.len() > 1 { if out[0].0.distance(out[out.len() - 1].0) <= 1.0e-6 { out.truncate(out.len() - 1) } }
+    out
+}
+
+/// Rounds the corners of a line. Those that turn by less than `soft` radians become as wide as they can, and the others get the radius
+/// `round`, or less where the lines beside them are short.
+priv fn rounded(points: [math.Vec3], closed: bool, round: f32, soft: f32) -> Vec<Step> {
+    let k = apart(points, closed)
+    let n = k.len()
+    let out: Vec<Step> = []
+    if n < 2 { return out }
+    let count = points.len().to_f32()
+    for i in 0..n {
+        let (p, own) = k[i]
+        if !closed && (i == 0 || i + 1 == n) {
+            let way = if i == 0 { k[1].0.sub(p) } else { p.sub(k[i - 1].0) }
+            out.push(Step { p, way: way.normalize_or_zero(), along: own })
+            continue
+        }
+        let (before, after) = (k[(i + n - 1) % n], k[(i + 1) % n])
+        let (from_, to) = (p.sub(before.0), after.0.sub(p))
+        let (a, b) = (from_.normalize_or_zero(), to.normalize_or_zero())
+        let angle = std.f32.acos(std.f32.clamp(a.dot(b), -1.0, 1.0))
+        let side = b.sub(a.scale(a.dot(b))).normalize_or_zero()
+        if angle < 0.002 || side == math.Vec3.ZERO {
+            out.push(Step { p, way: a, along: own })
+            continue
+        }
+        // The end of an open line needs none of its length for itself.
+        let room = std.f32.min(from_.length() * (if !closed && i == 1 { 1.0 } else { 0.5 }), to.length() * (if !closed && i + 2 == n { 1.0 } else { 0.5 }))
+        let steep = std.f32.tan(std.f32.min(angle, 3.1) * 0.5)
+        let reach = if angle < soft { room } else { std.f32.min(round * steep, room) }
+        let radius = reach / steep
+        let steps = std.num.max(std.f32.ceil(angle / turn_of(radius)).to_u64(), 1)
+        let middle = p.sub(a.scale(reach)).add(side.scale(radius))
+        for s in 0..steps + 1 {
+            let share = s.to_f32() / steps.to_f32()
+            let (sin, cos) = std.f32.sin_cos(angle * share)
+            let far = (share * 2.0 - 1.0) * reach
+            // The number of the point before the first one of a closed line is below 0, and that of the one behind the last one above the rest.
+            let gap = if far < 0.0 { own - (if i == 0 { before.1 - count } else { before.1 }) } else { (if i + 1 == n { after.1 + count } else { after.1 }) - own }
+            let at = middle.add(a.scale(sin * radius)).sub(side.scale(cos * radius))
+            // Two curves that meet have one point in common.
+            if out.len() > 0 { if at.distance(out[out.len() - 1].p) < SAME_POINT || (closed && i + 1 == n && at.distance(out[0].p) < SAME_POINT) { continue } }
+            out.push(Step {
+                p: at, way: a.scale(cos).add(side.scale(sin))
+                along: own + far / (if far < 0.0 { from_.length() } else { to.length() }) * gap
+            })
+        }
+    }
+    out
+}
+
+/// A point of a loop on a flat sheet, and the way out of what is solid there.
+@derive(Copy) priv struct Rim { p: math.Vec2, out: math.Vec2, far: f32 }
+
+/// How much a loop of points holds, which is above 0 when it goes around counterclockwise.
+priv fn held(p: [math.Vec2]) -> f32 {
+    let sum: f32 = 0.0
+    for i in 0..p.len() {
+        let q = p[(i + 1) % p.len()]
+        sum += p[i].x * q.y - q.x * p[i].y
+    }
+    sum * 0.5
+}
+
+/// Adds what an outline makes that is turned around y. Its points have their distance from there and their height, and what they hold is
+/// solid. Where the outline begins or ends away from the axis, a flat piece closes it. `oval` is the depth over the width.
+fn Faces.add_lathe(mut f: Faces, outline: [math.Vec2], round: f32, oval: f32, place: math.Transform) {
+    if outline.len() < 2 { return }
+    let (first, last) = (outline[0], outline[outline.len() - 1])
+    let closed = first.distance(last) < 1.0e-6
+    let p: Vec<math.Vec2> = if !closed && first.x > 0.0 { [math.Vec2.new(0.0, first.y)] } else { [] }
+    for q in outline { p.push(math.Vec2.new(std.f32.max(q.x, 0.0), q.y)) }
+    if !closed && last.x > 0.0 { p.push(math.Vec2.new(0.0, last.y)) }
+    if held(p) < 0.0 { p.reverse() }
+    let steps = rounded([q.extend(0.0) for q in p], closed, std.f32.max(round, LEAST_ROUND), SOFT)
+    if steps.len() < 2 { return }
+    if closed { steps.push(steps[0]) }
+    let most: f32 = 0.0
+    for s in steps { most = std.f32.max(most, s.p.x) }
+    let sides = std.f32.ceil(std.f32.TAU / turn_of(most)).to_u64()
+    let around = std.f32.TAU * most / f.coating.wide
+    // What is thick enough for more than one picture has no seam.
+    if around > 1.0 { around = std.f32.round(around) }
+    let points: Vec<Point> = Vec.with_capacity(steps.len() * (sides + 1))
+    let far: f32 = 0.0
+    for k in 0..steps.len() {
+        let s = steps[k]
+        if k > 0 { far += s.p.distance(steps[k - 1].p) }
+        for i in 0..sides + 1 {
+            let part = i.to_f32() / sides.to_f32()
+            let (x, z) = std.f32.sin_cos(part * std.f32.TAU)
+            points.push(Point {
+                p: place.transform_point3(math.Vec3.new(x * s.p.x, s.p.y, z * s.p.x * oval))
+                n: place.transform_vector3(math.Vec3.new(x * s.way.y, -s.way.x, z * s.way.y / oval).normalize_or_zero())
+                t: place.transform_vector3(math.Vec3.new(z, 0.0, -x * oval).normalize_or_zero()), u: part * around, v: -far / f.coating.wide
+            })
+        }
+    }
+    f.add_rows(points, sides + 1)
+}
+
+/// The values between those at the points of a line, without going beyond them. `along` counts the points.
+priv fn value_at(values: [f32], along: f32, closed: bool) -> f32 {
+    let n = values.len()
+    if n == 1 { return values[0] }
+    let spans = if closed { n } else { n - 1 }
+    let at = if closed { std.f32.rem_euclid(along, n.to_f32()) } else { std.f32.clamp(along, 0.0, spans.to_f32()) }
+    let i = std.num.min(std.f32.floor(at).to_u64(), spans - 1)
+    let t = at - i.to_f32()
+    let value: fn([f32], i64, bool) -> f32 = { v, i, closed =>
+        let n = v.len().to_i64()
+        v[(if closed { (i + n) % n } else { std.num.clamp(i, 0, n - 1) }).to_u64()]
+    }
+    let slope: fn(f32, f32) -> f32 = { a, b => if a * b <= 0.0 { 0.0 } else { 2.0 * a * b / (a + b) } }
+    let (w, x, y, z) = (value(values, i.to_i64() - 1, closed), value(values, i.to_i64(), closed), value(values, i.to_i64() + 1, closed), value(values, i.to_i64() + 2, closed))
+    // At an open end the curve goes straight on.
+    let a = if !closed && i == 0 { y - x } else { slope(x - w, y - x) }
+    let b = if !closed && i + 1 == spans { y - x } else { slope(y - x, z - y) }
+    let (t2, t3) = (t * t, t * t * t)
+    x * (2.0 * t3 - 3.0 * t2 + 1.0) + a * (t3 - 2.0 * t2 + t) + y * (3.0 * t2 - 2.0 * t3) + b * (t3 - t2)
+}
+
+/// A slice through a tube: its middle, the way that the tube goes there, the side that a band is wide to, its radius, and how much that
+/// grows with each meter. Slices of the ends say how far their surface looks along the way, from -1 to 1.
+@derive(Copy) priv struct Slice { p: math.Vec3, way: math.Vec3, side: math.Vec3, radius: f32, grows: f32 = 0.0, end: Option<f32> = .None }
+
+/// The part of the edge at the ends of a tube, in shares of its radius, and the most of it in meters.
+priv const END_ROUND: f32 = 0.35
+priv const MOST_END_ROUND: f32 = 0.0015
+
+/// Adds a bar along a way. `radii` has its radius at each point, or one for all. Corners have the radius `bend`, or are as wide as they
+/// can be. With `flat` below 1 it is a band, whose thickness is that share of its width. It is wide across the plane that it bends in, and
+/// where it goes straight it is wide from side to side. One that ends where it begins is closed.
+fn Faces.add_tube(mut f: Faces, points: [math.Vec3], radii: [f32], bend: Option<f32>, flat: f32, place: math.Transform) {
+    if points.len() < 2 || radii.len() == 0 { return }
+    let closed = points.len() > 3 && points[0].distance(points[points.len() - 1]) < 1.0e-6
+    let own = if closed { points[0..points.len() - 1] } else { points }
+    let sizes: Vec<f32> = [radii[std.num.min(i, radii.len() - 1)] for i in 0..own.len()]
+    let line = rounded(own, closed, bend ?? 1.0e9, if bend is .None { 9.0 } else { 0.0 })
+    if line.len() < 2 { return }
+    if closed { line.push(Step { along: line[0].along + own.len().to_f32(), ..line[0] }) }
+    // A radius that changes needs more slices than the way.
+    let changes = false
+    for r in sizes { if (r - sizes[0]).abs() > 1.0e-6 { changes = true } }
+    let steps: Vec<Step> = [line[0]]
+    for k in 1..line.len() {
+        let (a, b) = (line[k - 1], line[k])
+        if a.p.distance(b.p) < 1.0e-7 { continue }
+        let more = if changes { std.num.max(std.f32.ceil((b.along - a.along) * 8.0).to_u64(), 1) } else { 1 }
+        for i in 1..more + 1 {
+            let t = i.to_f32() / more.to_f32()
+            steps.push(Step { p: a.p.lerp(b.p, t), way: a.way.lerp(b.way, t).normalize_or_zero(), along: a.along + (b.along - a.along) * t })
+        }
+    }
+    let n = steps.len()
+
+    // The side that the band is wide to: across the plane of its first bend.
+    let first = steps[0].way
+    let side = math.Vec3.ZERO
+    for s in steps { if side == math.Vec3.ZERO && first.cross(s.way).length() > 0.02 { side = first.cross(s.way).normalize_or_zero() } }
+    if side == math.Vec3.ZERO { side = first.cross(math.Vec3.Y).normalize_or_zero() }
+    if side == math.Vec3.ZERO { side = math.Vec3.X }
+    let slices: Vec<Slice> = []
+    for k in 0..n {
+        let s = steps[k]
+        if k > 0 { side = math.Quat.from_rotation_arc(steps[k - 1].way, s.way).mul_vec3(side) }
+        side = side.sub(s.way.scale(side.dot(s.way))).normalize_or_zero()
+        let (low, high) = (steps[if k == 0 { 0 } else { k - 1 }], steps[std.num.min(k + 1, n - 1)])
+        let grows = (value_at(sizes, high.along, closed) - value_at(sizes, low.along, closed)) / std.f32.max(high.p.distance(low.p), 1.0e-6)
+        slices.push(Slice { p: s.p, way: s.way, side, radius: std.f32.max(value_at(sizes, s.along, closed), 0.0), grows })
+    }
+    if closed {
+        // A way that is not flat comes back turned, and each slice takes a share of that.
+        let (a, b) = (slices[0].side, slices[n - 1].side)
+        let off = std.f32.atan2(a.cross(b).dot(slices[0].way), a.dot(b))
+        for k in 0..n { slices[k].side = math.Quat.from_axis_angle(slices[k].way, -off * k.to_f32() / (n - 1).to_f32()).mul_vec3(slices[k].side) }
+    } else {
+        for begins in [true, false] {
+            let end = slices[if begins { 0 } else { slices.len() - 1 }]
+            let next = slices[if begins { 1 } else { slices.len() - 2 }]
+            let out: f32 = if begins { -1.0 } else { 1.0 }
+            let edge = std.f32.min(std.f32.min(end.radius * flat * END_ROUND, MOST_END_ROUND), end.p.distance(next.p) * 0.5)
+            let round_end: Vec<Slice> = []
+            for i in 0..4u64 {
+                let (sin, cos) = std.f32.sin_cos(std.f32.PI * 0.5 * i.to_f32() / 3.0)
+                round_end.push(Slice { p: end.p.sub(end.way.scale(out * edge * (1.0 - sin))), radius: end.radius - edge * (1.0 - cos), end: if i == 0 { .None } else { .Some(out * sin) }, ..end })
+            }
+            round_end.push(Slice { p: end.p, radius: 0.0, end: .Some(out), ..end })
+            if begins {
+                round_end.reverse()
+                for s in slices[1..] { round_end.push(s) }
+                slices = round_end
+            } else {
+                slices.truncate(slices.len() - 1)
+                for s in round_end { slices.push(s) }
+            }
+        }
+    }
+
+    let most: f32 = 0.0
+    for r in sizes { most = std.f32.max(most, r) }
+    let sides = std.f32.ceil(std.f32.TAU / turn_of(most)).to_u64()
+    let around = std.f32.TAU * most / f.coating.wide
+    if around > 1.0 { around = std.f32.round(around) }
+    let rows: Vec<Point> = Vec.with_capacity(slices.len() * (sides + 1))
+    let far: f32 = 0.0
+    for k in 0..slices.len() {
+        let s = slices[k]
+        if k > 0 { far += s.p.distance(slices[k - 1].p) + (s.radius - slices[k - 1].radius).abs() }
+        let other = s.way.cross(s.side)
+        for i in 0..sides + 1 {
+            let part = i.to_f32() / sides.to_f32()
+            let (sin, cos) = std.f32.sin_cos(part * std.f32.TAU)
+            let across = s.side.scale(cos * flat).add(other.scale(sin))
+            let away = across.normalize_or_zero()
+            let normal = if s.end is .Some(x) { away.scale(std.f32.sqrt(std.f32.max(1.0 - x * x, 0.0))).add(s.way.scale(x)) } else { across.sub(s.way.scale(s.grows * flat)).normalize_or_zero() }
+            rows.push(Point {
+                p: place.transform_point3(s.p.add(s.side.scale(cos * s.radius)).add(other.scale(sin * s.radius * flat)))
+                n: place.transform_vector3(normal)
+                t: place.transform_vector3(s.way.cross(away).normalize_or_zero()), u: part * around, v: -far / f.coating.wide
+            })
+        }
+    }
+    f.add_rows(rows, sides + 1)
+}
+
+/// The radius of a corner is at least so many times that of the edges at the front, so that some of it is left where those end.
+priv const WIDER: f32 = 1.25
+
+/// Adds a sheet that stands upright, `depth` thick, with its middle at z = 0. The first of `loops` is its outline, and the others are holes
+/// in it. Sharp corners have the radius `corners`, and the edges at the front and at the back have the radius `round`.
+fn Faces.add_sheet(mut f: Faces, loops: [Vec<math.Vec2>], depth: f32, round: f32, corners: f32, up: math.Vec3, place: math.Transform) {
+    let edge = std.f32.clamp(round, LEAST_ROUND, std.f32.max(depth * 0.5, LEAST_ROUND))
+    let rims: Vec<Vec<Rim>> = []
+    for k in 0..loops.len() {
+        let p = loops[k].clone()
+        if p.len() < 3 { continue }
+        // What is solid is on the left of each line.
+        if (held(p) < 0.0) == (k == 0) { p.reverse() }
+        let rim: Vec<Rim> = []
+        let far: f32 = 0.0
+        for s in rounded([q.extend(0.0) for q in p], true, std.f32.max(corners, edge * WIDER), SOFT) {
+            let q = math.Vec2.new(s.p.x, s.p.y)
+            if rim.len() > 0 {
+                let step = q.distance(rim[rim.len() - 1].p)
+                if step < 1.0e-6 { continue }
+                far += step
+            }
+            rim.push(Rim { p: q, out: math.Vec2.new(s.way.y, -s.way.x), far })
+        }
+        if rim.len() > 2 { rims.push(rim) }
+    }
+    if rims.len() == 0 { return }
+
+    let bows: u64 = if edge < 0.001 { 2 } else if edge < 0.006 { 4 } else { 8 }
+    let slices: Vec<(f32, f32, f32)> = []
+    for back in [false, true] { for i in 0..bows + 1 {
+        let (sin, cos) = std.f32.sin_cos(std.f32.PI * 0.5 * (if back { bows - i } else { i }).to_f32() / bows.to_f32())
+        // How far in, how deep, and how much it looks to the front.
+        slices.push(if back { (edge * (1.0 - sin), depth * 0.5 - edge * (1.0 - cos), -cos) } else { (edge * (1.0 - sin), -depth * 0.5 + edge * (1.0 - cos), cos) })
+    } }
+    for rim in rims {
+        let whole = rim[rim.len() - 1].far + rim[rim.len() - 1].p.distance(rim[0].p)
+        // From the back to the front, the loop goes from left to right for someone outside.
+        let rows: Vec<Point> = Vec.with_capacity(slices.len() * (rim.len() + 1))
+        for k in 0..slices.len() {
+            let (inside, z, front) = slices[slices.len() - 1 - k]
+            for i in 0..rim.len() + 1 {
+                let r = rim[i % rim.len()]
+                let q = r.p.sub(r.out.scale(inside))
+                let away = r.out.scale(std.f32.sqrt(std.f32.max(1.0 - front * front, 0.0)))
+                rows.push(Point {
+                    p: place.transform_point3(math.Vec3.new(q.x, q.y, z)), n: place.transform_vector3(math.Vec3.new(away.x, away.y, -front))
+                    t: place.transform_vector3(math.Vec3.new(-r.out.y, r.out.x, 0.0)), u: (if i == rim.len() { whole } else { r.far }) / f.coating.wide, v: -z / f.coating.wide
+                })
+            }
+        }
+        // Rows go up from the back to the front when the way of the loop, that direction and the way out are right-handed.
+        f.add_rows(flipped(rows, rim.len() + 1), rim.len() + 1)
+    }
+    let flat_loops: Vec<Vec<math.Vec2>> = [[r.p.sub(r.out.scale(edge)) for r in rim] for rim in rims]
+    let (points, corners_) = filled(flat_loops)
+    for back in [false, true] {
+        let n = if back { math.Vec3.Z } else { math.Vec3.NEG_Z }
+        let first = f.points.len().to_u32()
+        for p in points {
+            let at = math.Vec3.new(p.x, p.y, if back { depth * 0.5 } else { -depth * 0.5 })
+            let q = f.flat(at, n, n, up)
+            f.points.push(Point { p: place.transform_point3(at), n: place.transform_vector3(n), t: place.transform_vector3(q.t), u: q.u, v: q.v })
+        }
+        // Counterclockwise in x and y looks to +z.
+        for t in 0..corners_.len() / 3 { for k in if back { [0u64, 1, 2] } else { [0u64, 2, 1] } { f.corners.push(first + corners_[t * 3 + k]) } }
+    }
+}
+
+/// The rows with each of them the other way around.
+priv fn flipped(points: [Point], wide: u64) -> Vec<Point> {
+    let out: Vec<Point> = Vec.with_capacity(points.len())
+    for r in 0..points.len() / wide { for c in 0..wide { out.push(points[r * wide + wide - 1 - c]) } }
+    out
+}
+
+priv fn cross2(a: math.Vec2, b: math.Vec2, c: math.Vec2) -> f32 { (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x) }
+
+/// Whether two lines cross between their ends.
+priv fn crosses(a: math.Vec2, b: math.Vec2, c: math.Vec2, d: math.Vec2) -> bool {
+    if a == c || a == d || b == c || b == d { return false }
+    (cross2(a, b, c) > 0.0) != (cross2(a, b, d) > 0.0) && (cross2(c, d, a) > 0.0) != (cross2(c, d, b) > 0.0)
+}
+
+/// Triangles with less than this many square meters are lines.
+priv const NO_AREA: f32 = 1.0e-10
+
+/// Fills an outline with triangles, except for its holes. The outline goes around counterclockwise, and the holes clockwise. Returns all
+/// points and three numbers of them for each triangle, which are counterclockwise too.
+priv fn filled(loops: [Vec<math.Vec2>]) -> (Vec<math.Vec2>, Vec<u32>) {
+    let points: Vec<math.Vec2> = []
+    let starts: Vec<u64> = []
+    for l in loops {
+        starts.push(points.len())
+        for p in l { points.push(p) }
+    }
+    // One loop goes through all of them, over a line there and back to each hole.
+    let ring: Vec<u64> = [i for i in 0..loops[0].len()]
+    let left: Vec<u64> = [i for i in 1..loops.len()]
+    while left.len() > 0 {
+        // The hole that is nearest, by the shortest line that no other line crosses.
+        let best: Option<(u64, u64, u64)> = .None
+        let least: f32 = 1.0e30
+        for h in 0..left.len() { for a in 0..ring.len() { for b in 0..loops[left[h]].len() {
+            let (p, q) = (points[ring[a]], loops[left[h]][b])
+            let far = p.distance_sq(q)
+            if far >= least { continue }
+            let free = true
+            for l in loops { for i in 0..l.len() { if free && crosses(p, q, l[i], l[(i + 1) % l.len()]) { free = false } } }
+            if free {
+                best = .Some((h, a, b))
+                least = far
+            }
+        } } }
+        let .Some((h, a, b)) = best else { break }
+        let hole = left[h]
+        let _ = try left.remove(h)
+        let n = loops[hole].len()
+        let next: Vec<u64> = [i for i in ring[0..a + 1]]
+        for i in 0..n + 1 { next.push(starts[hole] + (b + i) % n) }
+        for i in ring[a..] { next.push(i) }
+        ring = next
+    }
+
+    let out: Vec<u32> = []
+    // How many corners in a row were none that could be cut off, and how strict the look at them is.
+    let (at, missed, strict) = (0u64, 0u64, true)
+    while ring.len() > 2 {
+        let n = ring.len()
+        let (i, j, k) = (ring[(at + n - 1) % n], ring[at % n], ring[(at + 1) % n])
+        let (a, b, c) = (points[i], points[j], points[k])
+        let size = cross2(a, b, c)
+        // A corner where the line is straight can be cut off without a look at the others.
+        let cuts = !strict || size > -NO_AREA
+        if strict && size > NO_AREA {
+            for x in ring {
+                let p = points[x]
+                if x == i || x == j || x == k || p == a || p == b || p == c { continue }
+                if cross2(a, b, p) >= 0.0 && cross2(b, c, p) >= 0.0 && cross2(c, a, p) >= 0.0 {
+                    cuts = false
+                    break
+                }
+            }
+        }
+        if !cuts {
+            at = (at + 1) % n
+            missed += 1
+            if missed > n { strict = false }
+            continue
+        }
+        if size > 0.0 { for x in [i, j, k] { out.push(x.to_u32()) } }
+        let _ = try ring.remove(at % n)
+        // On to the corner after the next one, which keeps the triangles from all meeting in one point.
+        at = if ring.len() > 0 { (at + 1) % ring.len() } else { 0 }
+        missed = 0
+        strict = true
+    }
+    (points, out)
+}

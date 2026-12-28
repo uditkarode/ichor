@@ -30,5 +30,7 @@ export interface ModelMade {
   name: string
   size: V3
   file: string | null
+  /** Degrees that the file is turned by, clockwise from above. */
+  turn: number
   parts: object[] | null
 }

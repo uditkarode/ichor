@@ -4,7 +4,7 @@
  */
 import { Bot, Failed, moment } from "./bot.js"
 import { sorted } from "./defs.js"
-import type { Data, Files, PlaceDef } from "./defs.js"
+import type { Data, Files, ModelDef, PlaceDef } from "./defs.js"
 import type { Base, Filling, ModelMade } from "./handover.js"
 import { host } from "./host.js"
 import { help } from "./help.js"
@@ -19,9 +19,11 @@ import { Screens } from "./screens.js"
 import type { Handling } from "./screens.js"
 import { knownPlaces, levelOf } from "./level.js"
 import type { Laid } from "./level.js"
+import { readLibrary, takeUsed } from "./library.js"
+import type { Library } from "./library.js"
 
 /** What stays for as long as the scripts are loaded. */
-interface Loaded { files: Files; library: { models: Record<string, [number, number, number]>; figures: string[] } }
+interface Loaded { files: Files; library: Library }
 let loaded: Loaded | null = null
 let laid: Laid | null = null
 let filling: Filling | null = null
@@ -79,8 +81,9 @@ const calls: Record<string, (text: string) => unknown> = {
   /** Reads what the files export. Returns the names as types, and what is wrong. */
   engine_load() {
     const made = (globalThis as unknown as { files_of_game: Record<string, unknown> }).files_of_game
-    const library = JSON.parse(host.library()) as Loaded["library"]
+    const library = readLibrary()
     const { files, problems } = sorted(made)
+    takeUsed(files, library, Object.keys(made))
     loaded = { files, library }
     problems.push(...hidden(made), ...wrong(files))
     loadProblems = problems.map(told)
@@ -117,7 +120,7 @@ const calls: Record<string, (text: string) => unknown> = {
     // A pose can show any of the game's own models later.
     for (const m of files.models.keys()) models.add(m)
     const { view, figure } = files.game.player ?? {}
-    filling = { models: [...models].map(m => modelMade(files, m)), things, people, player: figure ?? (view === "behind" ? library.figures[0] ?? null : null) }
+    filling = { models: [...models].map(m => (m.startsWith("box of ") ? boxMade(files, m) : modelMade(files.models.get(m), m, library.models[m]!))), things, people, player: figure ?? (view === "behind" ? library.figures[0] ?? null : null) }
     laidOut.add(name)
     found.failed.push(...problems.map(told))
     return { filling, problems: problems.map(told) }
@@ -146,6 +149,14 @@ const calls: Record<string, (text: string) => unknown> = {
     const plays = !w.s.screens.paused && w.s.stage === "play"
     moment(w, screens!, i)
     return shown(w, plays && w.s.player.heading !== i.yaw)
+  },
+
+  /** Models by their names, as the engine makes them. */
+  engine_models(text: string) {
+    const { files, library } = loaded ?? { files: null, library: readLibrary() }
+    const names = JSON.parse(text) as string[]
+    for (const n of names) if (!files?.models.has(n) && !(n in library.models)) throw unknown("model", n, [...(files?.models.keys() ?? []), ...Object.keys(library.models)])
+    return { models: names.map(n => modelMade(files?.models.get(n) ?? library.parts.get(n), n, library.models[n]!)) }
   },
 
   /** What there is to know about a word. */
@@ -289,15 +300,12 @@ const takeProblems = (w: World): (Told & { rule: string; count: number })[] => {
 
 /** A model that a kind describes as a box has the kind's name. */
 const modelName = (kind: string, m: string | { box: [number, number, number] }): string => (typeof m === "string" ? m : `box of ${kind}`)
-function modelMade(files: Files, name: string): ModelMade {
-  if (name.startsWith("box of ")) {
-    const m = files.kinds.get(name.slice(7))!.model as { box: [number, number, number]; color?: string }
-    return { name, size: m.box, file: null, parts: [{ box: m.box, round: 0.004, material: { color: m.color ?? "#9a9a96", rough: 0.7 } }] }
-  }
-  const own = files.models.get(name)
-  if (own) return { name, size: own.size, file: own.file ?? null, parts: own.parts ?? null }
-  return { name, size: game().library.models[name]!, file: null, parts: null }
+function boxMade(files: Files, name: string): ModelMade {
+  const m = files.kinds.get(name.slice(7))!.model as { box: [number, number, number]; color?: string }
+  return { name, size: m.box, file: null, turn: 0, parts: [{ box: m.box, round: 0.004, material: { color: m.color ?? "#9a9a96", rough: 0.7 } }] }
 }
+/** A model as the engine makes it. One without a definition is a file of the library, with the size `size`. */
+const modelMade = (def: ModelDef | undefined, name: string, size: [number, number, number]): ModelMade => ({ name, size: def?.size ?? size, file: def?.file ?? null, turn: def?.turn ?? 0, parts: def?.parts ?? null })
 
 /** The world of a place at its first moment. `keep` is a state that goes on, as after a change of the files. */
 function begin(seed: number, keep: WorldState | null): World {

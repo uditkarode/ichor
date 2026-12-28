@@ -1,0 +1,141 @@
+/// Checks the parts that are made from lines: that they are closed, look outwards and hold as much as they should.
+namespace ichor.scene
+
+priv struct Looked { volume: f32, low: math.Vec3, high: math.Vec3, open: u64, wrong: u64, triangles: u64 }
+
+/// What the triangles of a part are like. `open` counts the sides of triangles that have no other one, and `wrong` the triangles that look
+/// another way than their normals.
+priv fn look_at(f: Faces) -> Looked {
+    let out = Looked { volume: 0.0, low: math.Vec3.splat(1.0e9), high: math.Vec3.splat(-1.0e9), open: 0, wrong: 0, triangles: f.corners.len() / 3 }
+    for p in f.points {
+        out.low = out.low.min(p.p)
+        out.high = out.high.max(p.p)
+        assert (p.n.length() - 1.0).abs() < 0.01 && p.n.dot(p.t).abs() < 0.02
+    }
+    // Points at the same place count as one.
+    let places: Vec<math.Vec3> = []
+    let at: Vec<u64> = []
+    for p in f.points {
+        let found = places.len()
+        for i in 0..places.len() { if places[i].distance_sq(p.p) < 1.0e-11 {
+            found = i
+            break
+        } }
+        if found == places.len() { places.push(p.p) }
+        at.push(found)
+    }
+    let sides: Map<u64, i64> = Map.new()
+    for t in 0..f.corners.len() / 3 {
+        let k = [f.points[f.corners[t * 3 + n].to_u64()] for n in 0..3u64]
+        out.volume += k[0].p.dot(k[1].p.cross(k[2].p)) / 6.0
+        let way = k[1].p.sub(k[0].p).cross(k[2].p.sub(k[0].p))
+        if way.length() > 1.0e-10 && way.normalize_or_zero().dot(k[0].n.add(k[1].n).add(k[2].n)) < 0.0 { out.wrong += 1 }
+        for n in 0..3u64 {
+            let (a, b) = (at[f.corners[t * 3 + n].to_u64()], at[f.corners[t * 3 + (n + 1) % 3].to_u64()])
+            if a == b { continue }
+            let side = std.num.min(a, b) * 1000000 + std.num.max(a, b)
+            let one: i64 = if a < b { 1 } else { -1 }
+            let before = sides.lookup(side) ?? 0
+            sides.insert(side, before + one)
+        }
+    }
+    for v in sides.values_view() { if v != 0 { out.open += 1 } }
+    out
+}
+
+priv fn empty() -> Faces { Faces { coating: Coating { material: 0, wide: 1.0 } } }
+priv fn near(a: f32, b: f32, share: f32) -> bool { (a - b).abs() <= b.abs() * share }
+
+test "a turned outline holds what it says, and is closed" {
+    let rod = empty()
+    rod.add_lathe([math.Vec2.new(0.05, 0.0), math.Vec2.new(0.05, 0.4)], 0.002, 1.0, math.Transform.IDENTITY)
+    let a = look_at(rod)
+    assert a.open == 0 && a.wrong == 0 && near(a.volume, std.f32.PI * 0.0025 * 0.4, 0.01) && near(a.high.y, 0.4, 1.0e-4) && near(a.high.x, 0.05, 0.005)
+    // A cup: up on the outside, and down on the inside. From the top it is the same.
+    let line = [math.Vec2.new(0.0, 0.0), math.Vec2.new(0.04, 0.0), math.Vec2.new(0.04, 0.1), math.Vec2.new(0.036, 0.1), math.Vec2.new(0.036, 0.004), math.Vec2.new(0.0, 0.004)]
+    let cup = empty()
+    cup.add_lathe(line, 0.001, 1.0, math.Transform.IDENTITY)
+    let b = look_at(cup)
+    let back = empty()
+    back.add_lathe([line[5 - i] for i in 0..6], 0.001, 1.0, math.Transform.IDENTITY)
+    let c = look_at(back)
+    let whole = std.f32.PI * (0.0016 * 0.1 - 0.001296 * 0.096)
+    assert b.open == 0 && b.wrong == 0 && near(b.volume, whole, 0.03) && near(c.volume, b.volume, 0.001) && c.wrong == 0
+    // One that ends where it begins is a ring, and one that is oval is less deep.
+    let ring = empty()
+    ring.add_lathe([math.Vec2.new(0.1, 0.0), math.Vec2.new(0.12, 0.0), math.Vec2.new(0.12, 0.02), math.Vec2.new(0.1, 0.02), math.Vec2.new(0.1, 0.0)], 0.001, 0.5, math.Transform.IDENTITY)
+    let d = look_at(ring)
+    assert d.open == 0 && d.wrong == 0 && near(d.volume, std.f32.PI * (0.0144 - 0.01) * 0.02 * 0.5, 0.02) && near(d.high.z, 0.06, 0.001)
+}
+
+test "soft corners become curves" {
+    let vase = empty()
+    vase.add_lathe([math.Vec2.new(0.04, 0.0), math.Vec2.new(0.07, 0.08), math.Vec2.new(0.075, 0.16), math.Vec2.new(0.05, 0.24)], 0.002, 1.0, math.Transform.IDENTITY)
+    let a = look_at(vase)
+    assert a.open == 0 && a.wrong == 0 && a.high.x > 0.069 && a.high.x < 0.075
+}
+
+test "a bar follows its way, and closes where it ends where it begins" {
+    let straight = empty()
+    straight.add_tube([math.Vec3.ZERO, math.Vec3.new(0.0, 0.0, -0.5)], [0.01], .None, 1.0, math.Transform.IDENTITY)
+    let a = look_at(straight)
+    assert a.open == 0 && a.wrong == 0 && near(a.volume, std.f32.PI * 0.0001 * 0.5, 0.03) && near(a.low.z, -0.5, 1.0e-4)
+    let handle = empty()
+    handle.add_tube([math.Vec3.new(-0.05, 0.0, 0.0), math.Vec3.new(-0.05, 0.0, -0.03), math.Vec3.new(0.05, 0.0, -0.03), math.Vec3.new(0.05, 0.0, 0.0)], [0.005], .Some(0.01), 1.0, math.Transform.IDENTITY)
+    let b = look_at(handle)
+    assert b.open == 0 && b.wrong == 0 && near(b.low.z, -0.035, 0.001) && near(b.high.x, 0.055, 0.001) && near(b.volume, std.f32.PI * 0.000025 * (0.16 - 2.0 * 0.01 * (2.0 - std.f32.PI * 0.5)), 0.04)
+    let side: f32 = 0.05
+    let circle = empty()
+    circle.add_tube([math.Vec3.new(-side, 0.0, -side), math.Vec3.new(side, 0.0, -side), math.Vec3.new(side, 0.0, side), math.Vec3.new(-side, 0.0, side), math.Vec3.new(-side, 0.0, -side)], [0.004], .None, 1.0, math.Transform.IDENTITY)
+    let c = look_at(circle)
+    assert c.open == 0 && c.wrong == 0 && near(c.volume, std.f32.PI * 0.000016 * std.f32.TAU * side, 0.04) && near(c.high.x, side + 0.004, 0.002)
+    // A way that is not flat has no seam either.
+    let knot = empty()
+    knot.add_tube([math.Vec3.ZERO, math.Vec3.new(0.1, 0.0, 0.0), math.Vec3.new(0.1, 0.1, 0.05), math.Vec3.new(0.0, 0.1, -0.05), math.Vec3.ZERO], [0.004], .None, 0.4, math.Transform.IDENTITY)
+    let d = look_at(knot)
+    assert d.open == 0 && d.wrong == 0
+}
+
+test "a leaf is wide in the middle and flat" {
+    let leaf = empty()
+    leaf.add_tube([math.Vec3.ZERO, math.Vec3.new(0.0, 0.1, -0.05), math.Vec3.new(0.0, 0.15, -0.15), math.Vec3.new(0.0, 0.13, -0.25)], [0.003, 0.03, 0.04, 0.002], .None, 0.1, math.Transform.IDENTITY)
+    let a = look_at(leaf)
+    assert a.open == 0 && a.wrong == 0 && a.high.x > 0.035 && a.high.x < 0.042 && a.low.x < -0.035
+}
+
+priv fn corners_of(x: f32, y: f32, w: f32, h: f32) -> Vec<math.Vec2> { [math.Vec2.new(x - w, y - h), math.Vec2.new(x + w, y - h), math.Vec2.new(x + w, y + h), math.Vec2.new(x - w, y + h)] }
+
+test "a sheet has its holes, and looks to both sides" {
+    let loops: Vec<Vec<math.Vec2>> = [corners_of(0.0, 0.0, 0.2, 0.1)]
+    for i in 0..3u64 { loops.push(corners_of(i.to_f32() * 0.1 - 0.1, i.to_f32() * 0.01, 0.02, 0.05)) }
+    let grid = empty()
+    grid.add_sheet(loops, 0.01, 0.001, 0.005, math.Vec3.Y, math.Transform.IDENTITY)
+    let a = look_at(grid)
+    assert a.open == 0 && a.wrong == 0 && near(a.volume, (0.08 - 3.0 * 0.004) * 0.01, 0.02) && near(a.low.z, -0.005, 1.0e-3) && near(a.high.z, 0.005, 1.0e-3)
+    // A star has dents, and may go around either way.
+    let star: Vec<math.Vec2> = [math.Vec2.new(std.f32.sin(i.to_f32() * std.f32.TAU / 10.0), std.f32.cos(i.to_f32() * std.f32.TAU / 10.0)).scale(if i % 2 == 0 { 0.1 } else { 0.04 }) for i in 0..10u64]
+    let badge = empty()
+    badge.add_sheet([star], 0.004, 0.0005, 0.0, math.Vec3.Y, math.Transform.IDENTITY)
+    let b = look_at(badge)
+    assert b.open == 0 && b.wrong == 0 && near(b.volume, 10.0 * 0.5 * 0.1 * 0.04 * std.f32.sin(std.f32.PI / 5.0) * 0.004, 0.02)
+}
+
+test "cushions swell and eggs are as large as they say" { provide { std.sys.MemFs } {
+    let s = Scene.new()
+    let soft = s.add_model("soft", math.Vec3.new(0.5, 0.2, 0.5), [ModelPart { shape: .Cushion(math.Vec3.new(0.5, 0.16, 0.5), 0.03, 0.02) }])?
+    let b = s.bounds(Instance { mesh: 0, object: 0, to_world: math.Transform.IDENTITY })
+    assert near(b.min.y, -0.02, 0.01) && near(b.max.y, 0.18, 0.01) && near(b.max.x, 0.27, 0.01) && soft.size.y == 0.2
+    let egg = empty()
+    egg.add_egg(math.Vec3.new(0.05, 0.07, 0.04), math.Transform.IDENTITY)
+    let a = look_at(egg)
+    assert a.open == 0 && a.wrong == 0 && near(a.high.y, 0.07, 0.001) && near(a.volume, std.f32.PI / 6.0 * 0.05 * 0.07 * 0.04, 0.02)
+} }
+
+test "a group is turned as a whole" { provide { std.sys.MemFs } {
+    let s = Scene.new()
+    let post = ModelPart { shape: .Box(math.Vec3.new(0.1, 1.0, 0.1), .None), at: math.Vec3.new(0.0, 0.0, -0.5) }
+    let _ = s.add_model("arm", math.Vec3.ONE, [ModelPart { shape: .Group([post]), at: math.Vec3.new(0.0, 0.2, 0.0), turn: math.Vec3.new(90.0, 0.0, 0.0) }])?
+    let b = s.bounds(Instance { mesh: 0, object: 0, to_world: math.Transform.IDENTITY })
+    // A quarter turn clockwise from above takes what was in the north to the east.
+    assert b.min.distance(math.Vec3.new(0.45, 0.2, -0.05)) < 1.0e-4 && b.max.distance(math.Vec3.new(0.55, 1.2, 0.05)) < 1.0e-4
+} }
