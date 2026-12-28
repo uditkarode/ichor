@@ -37,13 +37,15 @@ export default character({
     stuck({ self }) { self.after(1, "heel") },
   },
   events: {
-    heel({ self, player }) {
+    heel({ self, player, world }) {
       self.doing = "heel"
+      const stick = world.thing("stick")
+      if (stick.thrown && !stick.holder) return self.send("fetch")
       self.follow(player, { distance: 1.4 })
     },
-    /** The stick came down. */
+    /** The stick came down. A dog that barks fetches it later. */
     fetch({ self }) {
-      if (self.doing !== "heel") return
+      if (self.doing !== "heel" && self.doing !== "sit") return
       self.doing = "fetch"
       self.pickUp("stick")
     },
