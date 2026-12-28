@@ -18,6 +18,8 @@ export interface ActState {
   about: string | null
   /** The thing that they reach for or have in their hand. */
   thing: string | null
+  /** From the place before a chair to where they stand who sit down on it or get up. */
+  aside: V3 | null
 }
 
 /** Movements that go to a place or a thing: their seconds, and the moment of the touch. */
@@ -44,11 +46,11 @@ export const SEAT = 0.45
 export const lowness = (height: number): number => clamp((0.72 - height) / 0.57, 0, 1)
 
 /** A movement that begins now. What is near the ground takes longer. */
-export function startAct(w: World, p: PersonState, name: string, more: { to?: V3 | null; about?: string | null; thing?: string | null; seconds?: number; touch?: number } = {}): ActState {
+export function startAct(w: World, p: PersonState, name: string, more: { to?: V3 | null; about?: string | null; thing?: string | null; seconds?: number; touch?: number; aside?: V3 | null } = {}): ActState {
   const quick = p === w.s.player && name in QUICK
   const [seconds, touch] = quick ? QUICK[name as keyof typeof QUICK] : name in REACHES ? REACHES[name as keyof typeof REACHES] : [GESTURES[name] ?? 1, 0]
   const longer = more.to && (name === "take" || name === "put" || name === "reach") ? 1 + (quick ? 0.4 : 0.85) * lowness(more.to[1] - p.at[1]) : 1
-  return (p.act = { name, begun: w.s.time, seconds: more.seconds ?? seconds * longer, touch: more.touch ?? touch * longer, reached: false, to: more.to ?? null, about: more.about ?? null, thing: more.thing ?? null })
+  return (p.act = { name, begun: w.s.time, seconds: more.seconds ?? seconds * longer, touch: more.touch ?? touch * longer, reached: false, to: more.to ?? null, about: more.about ?? null, thing: more.thing ?? null, aside: more.aside ?? null })
 }
 /** Whether the hand is there for the first time. */
 export function touches(w: World, p: PersonState): boolean {

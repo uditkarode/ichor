@@ -241,7 +241,7 @@ priv fn Actor.has_cup(a: Actor) -> bool { a.carries && a.holds is .Some(_) && a.
 
 /// Which clips fit what someone does.
 priv fn Actor.choices(a: Actor, c: Cast, d: Doing) -> Vec<u64> {
-    if a.seat is .Some(s) { return if s.table { c.some(a.kind, AT_TABLES) } else { c.some(a.kind, ON_CHAIRS) } }
+    if a.seat is .Some(s) && a.stays_seated() { return if s.table { c.some(a.kind, AT_TABLES) } else { c.some(a.kind, ON_CHAIRS) } }
     c.some(a.kind, clips_for(if d == .Phone && a.has_cup() { .Drink } else { d }))
 }
 
@@ -252,7 +252,7 @@ priv fn Actor.choose(mut a: Actor, c: Cast, dt: f32) {
     a.since += dt
     let first = a.doing is .None
     let other = a.doing != .Some(a.now.doing)
-    let sits = a.seat is .Some(_)
+    let sits = a.stays_seated()
     // Those who sit stay in their clip while they talk.
     let changes = first || (other && !sits) || sits != a.sat
     a.sat = sits
@@ -347,6 +347,9 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
     a.worn = Worn { poses: [p for p in poses], turn: a.turn(), at: a.origin() }
     poses
 }
+
+/// Whether they sit, and are not on their way up.
+priv fn Actor.stays_seated(a: Actor) -> bool { a.seat is .Some(_) && !(if a.now.act is .Some(x) { x.deed == .Rise } else { false }) }
 
 /// How much of their weight is on the seat, for someone who sits down on it or gets up.
 priv fn Actor.on_seat(a: Actor) -> f32 {
