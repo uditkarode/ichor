@@ -165,11 +165,18 @@ Brdf surface_brdf(Surface s, float3 v) {
 // Light that went from hair to hair until it came out again. It leaves all around, most of it on the side of the light.
 float hair_spread(float3 n, float3 l) { return (1.0f + dot(n, l)) * (0.25f * INV_PI); }
 
+// The share of hairs in sight that light from `l` reaches, where many of them stop light and sight alike: the law of Lommel
+// and Seeliger.
+float hair_lit(float3 n, float3 v, float3 l) {
+    float in_ = abs(dot(n, l)), out_ = abs(dot(n, v));
+    return in_ / max(in_ + out_, 1e-4f);
+}
+
 // The reflected share of light from `l`, times its cosine. `pdf` is that of `brdf_sample`.
 float3 brdf_eval(Brdf m, float3 v, float3 l, OUT(float) pdf) {
     if (m.hair) {
         float shine, spread = hair_spread(m.nd, l);
-        float3 f = hair_mirrors(m.n, m.f0, m.alpha, v, l, shine) + m.diffuse * spread;
+        float3 f = hair_mirrors(m.n, m.f0, m.alpha, v, l, shine) * hair_lit(m.nd, v, l) + m.diffuse * spread;
         pdf = mix(spread, shine, m.specular_chance);
         return f;
     }
@@ -188,7 +195,7 @@ float3 brdf_eval(Brdf m, float3 v, float3 l, OUT(float) pdf) {
 float3 brdf_eval_layer(Brdf m, float3 v, float3 l, bool specular, OUT(float) pdf) {
     if (m.hair) {
         float3 f;
-        if (specular) f = hair_mirrors(m.n, m.f0, m.alpha, v, l, pdf);
+        if (specular) f = hair_mirrors(m.n, m.f0, m.alpha, v, l, pdf) * hair_lit(m.nd, v, l);
         else { pdf = hair_spread(m.nd, l); f = m.diffuse * pdf; }
         pdf *= specular ? m.specular_chance : 1.0f - m.specular_chance;
         return f;
