@@ -38,6 +38,8 @@ pub const MATERIAL_STRANDS: u32 = 65536
 pub const MATERIAL_SIGN: u32 = 131072
 /// A sign of lamps whose pattern moves.
 pub const MATERIAL_RUNS: u32 = 262144
+/// Lamps that shine one way have the number of their beam in the four bits from here on, or 0 for those that shine all around.
+pub const BEAM_SHIFT: u32 = 20
 
 @derive(Copy) pub struct Material {
     pub base: math.Vec3 = math.Vec3 { x: 1.0, y: 1.0, z: 1.0 }

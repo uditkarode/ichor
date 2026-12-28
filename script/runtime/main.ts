@@ -241,16 +241,24 @@ const calls: Record<string, (text: string) => unknown> = {
   /** One frame of the live game. The engine gives the keys that went down as they are called on the keyboard. */
   engine_tick(text: string) {
     const w = running()
-    const i = JSON.parse(text) as Input & Handling & { size: [number, number]; pressed?: string; put?: string | V3; look?: string }
-    // What `ichor do click`, `ichor do put` and `ichor do look` did between two frames.
+    const i = JSON.parse(text) as Input & Handling & { size: [number, number]; pressed?: string; put?: string | V3; look?: string; change?: Record<string, string> }
+    // What `ichor do click`, `ichor do put`, `ichor do look` and `ichor do set` did between two frames.
     if (i.pressed !== undefined) { screens!.click(w, i.pressed); return undefined }
+    if (i.change !== undefined) {
+      for (const [path, text] of Object.entries(i.change)) {
+        let value: Data = text
+        // A text needs no quotes.
+        try { value = JSON.parse(text) as Data } catch { /* It is a text. */ }
+        w.change(path, value)
+      }
+      return shown(w, true)
+    }
     if (i.look !== undefined) { w.playerFace.lookAt(i.look); return shown(w, true) }
     if (i.put !== undefined) {
       const x = typeof i.put === "string" && (w.thing(i.put) ?? w.person(i.put)) ? i.put : null
       const who = x === null ? undefined : w.person(x)
-      const at = x && w.map.before(x)
       if (who) putBefore(w, who)
-      else w.playerFace.put(at ? { at } : x ? { next_to: x } : { at: i.put })
+      else w.playerFace.put(i.put)
       if (x) w.playerFace.lookAt(x)
       return shown(w, true)
     }
@@ -279,7 +287,15 @@ const calls: Record<string, (text: string) => unknown> = {
   /** What there is to know about a word. */
   engine_help(text: string) {
     const { word, types, own, kernels } = JSON.parse(text) as { word: string; types: string; own: Asked["own"]; kernels: Record<string, string> }
-    return listOf(word, own) ?? kernelHelp(word, kernels) ?? topic(word, readLibrary(), scenes) ?? help(word, types)
+    const known = listOf(word, own) ?? kernelHelp(word, kernels) ?? topic(word, readLibrary(), scenes) ?? help(word, types)
+    if ((known as { ok: boolean }).ok) return known
+    // Many words that are asked about are things.
+    const { here } = find({ words: word, want: "model", size: null, own, list: "" }), first = here.list[0]
+    if (!first || !here.sure) return known
+    return {
+      ok: true, about: `"${word}" is no word of the rules, but there are models of it`, models: here.list.map(c => `${c.id}${c.size ? ` ${c.size.map(x => Number(x.toPrecision(2))).join("x")}` : ""}`),
+      in_a_place: `${first.id}: put("${first.id}", { ... })`, with_rules: `kinds/${first.id}.ts: export default kind({ model: "${first.id}", ... })`, more: `ichor find "${word}" looks at Poly Haven too`,
+    }
   },
 
   /** What fits a few words, for `ichor make`. */
@@ -375,8 +391,11 @@ const calls: Record<string, (text: string) => unknown> = {
     for (const place of w.won) found.proven.add(place)
     for (const p of bot.ugly) if (!found.failed.some(f => f.why === p.why)) found.failed.push({ test: name, ...p })
     for (const p of w.costs.slow()) if (!found.failed.some(f => f.at === p.at && f.help)) found.failed.push({ test: name, ...p })
-    if (error === null) found.passed.push(name)
-    else found.failed.push({ test: name, step: bot.step, second: tenth(w.s.time), ...told(error), happened: w.story.told(HAPPENED) })
+    if (error === null) { found.passed.push(name); return undefined }
+    // A thing that found no place is told about already.
+    const lost = Object.keys(game().files.places.get(w.s.place)!.things).filter(n => !w.thing(n) && !w.person(n)), why = told(error).why
+    if (lost.some(n => why.includes(`"${n}"`))) return undefined
+    found.failed.push({ test: name, step: bot.step, second: tenth(w.s.time), ...told(error), happened: w.story.told(HAPPENED) })
     return undefined
   },
 
@@ -393,10 +412,11 @@ const calls: Record<string, (text: string) => unknown> = {
   /** All that the bots found, with a note beside it. */
   engine_bots_answer(text: string) { return bots!.answer(JSON.parse(text) as string) },
 
-  /** Mistakes of the compiler and of `engine_load`, for `engine_answer`. Returns something when there are any. */
+  /** Mistakes of the compiler and of `engine_load`, for `engine_answer`. Returns something when the tests can't be played with them. */
   engine_found(text: string) {
-    found.failed.push(...loadProblems, ...explain(text, game(), () => true))
-    return found.failed.length ? found.failed.length : undefined
+    const all = explain(text, game(), () => true), stops = loadProblems.length + explain(text, game(), n => !UNUSED.includes(n)).length
+    found.failed.push(...loadProblems, ...all)
+    return stops || undefined
   },
   /** The same for a game that is to run, which names that nothing uses are no hindrance for. */
   engine_runs(text: string) {
@@ -527,7 +547,7 @@ function boxMade(files: Files, name: string): ModelMade {
 }
 /** The materials that files in assets/ describe. */
 const materialsMade = (files: Files): MaterialMade[] => [...files.materials].map(([name, m]) => ({
-  name, of: m.of ?? null, pictures: m.pictures ?? null, wide: m.wide ?? null, color: m.color ?? null, rough: m.rough ?? null, metal: m.metal ?? null, glow: m.glow ?? null, like: m.like ?? null,
+  name, of: m.of ?? null, pictures: m.pictures ?? null, wide: m.wide ?? null, color: m.color ?? null, rough: m.rough ?? null, metal: m.metal ?? null, glow: m.glow ?? null, beam: m.beam ?? null, like: m.like ?? null,
 }))
 /** A model as the engine makes it. One without a definition is a file of the library, with the size `size`. */
 const modelMade = (def: ModelDef | undefined, name: string, size: [number, number, number]): ModelMade => ({ name, size: def?.size ?? size, file: def?.file ?? null, turn: def?.turn ?? 0, parts: def?.parts ?? null })
