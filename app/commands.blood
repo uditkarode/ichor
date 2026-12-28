@@ -96,11 +96,11 @@ pub fn commands() -> Vec<Command> { [
     cmd("game", "what goes on in the game: where the player and the characters are and what they do, and the state of things", "game", [])
     cmd("screens", "what the screens of the game show now as text, with the place and size of each element, and what is wrong with them", "screens", [])
     takes(cmd("click", "presses a button on a screen of the game", "click \"Again\"", []), needed(text("button", "its text")), false)
-    takes(cmd("replay", "plays a test of the game again, or with mark= what the human did before the moment that they marked. Saves pictures of it, the last one of its end, or a film", "replay finish pictures=4", {
+    takes(cmd("replay", "plays a test of the game again, or with mark= what the human did before the moment that they marked. Saves pictures of it, the last one of its end, or a film. For what ichor bots found the test is bots, with the place, the seed and the second that it told", "replay finish pictures=4", {
         let out: Vec<Arg> = [
             num("mark", "the number of a mark, as brief tells it, in place of a test"), num("last", "only so many seconds before the end"), num("pictures", "how many, spread over the time")
             num("at", "seconds after its start, for a picture of that moment"), num("every", "seconds from one picture to the next, from at on"), num("strip", "1 puts all pictures side by side into one file")
-            text("film", "a file such as out/finish.mp4, for a film with sound. It takes about as long as the film is, and needs ffmpeg"), num("seed", "as for try")
+            text("film", "a file such as out/finish.mp4, for a film with sound. It takes about as long as the film is, and needs ffmpeg"), num("seed", "as for try and bots"), num("seconds", "as for bots, when that had it"), text("place", "where the bots played")
             text("out", "the file, out/TEST.png by default"), num("wide", "the width of the pictures")
         ]
         out.append_move(strip_args())

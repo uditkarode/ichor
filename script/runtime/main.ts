@@ -3,6 +3,7 @@
  * side is pkg/game.
  */
 import { Bot, Failed, moment } from "./bot.js"
+import { Bots } from "./bots.js"
 import { sorted } from "./defs.js"
 import type { Data, Files, PlaceDef, KindDef } from "./defs.js"
 import type { Base, Filling, ModelMade } from "./handover.js"
@@ -40,6 +41,10 @@ let rustProblems: Told[] = []
 let remade: string[] = []
 /** A test that is played again, tick by tick, and how far it is. */
 let replay: { inputs: Input[]; next: number } | null = null
+/** Players that play by themselves, for `ichor bots`. */
+let bots: Bots | null = null
+/** Seconds that they explore for when nobody says. */
+const EXPLORES = 60
 const laidOut = new Set<string>()
 /** Where a thing is while someone carries it. */
 const BELOW: [number, number, number] = [0, -60, 0]
@@ -218,10 +223,18 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** Plays a test, and begins the place again to show it with `engine_next`. Returns how it went. */
   engine_replay(text: string) {
-    const { name, seed } = JSON.parse(text) as { name: string; seed: number }
+    const { name, seed, seconds, place } = JSON.parse(text) as { name: string; seed: number; seconds?: number; place?: string }
     const { files } = game()
     const def = files.tests.get(name)
-    if (!def) throw unknown("test", name, [...files.tests.keys()])
+    if (!def && name === "bots") {
+      if (place !== undefined && place !== laid!.name) throw new Refusal(`the bots played in the place ${place}, and ${laid!.name} is open`, { example: `ichor play place=${place}` })
+      const p = botsHere(seconds ?? EXPLORES).run(seed)
+      replay = { inputs: p.inputs, next: 0 }
+      world = begin(seed, null)
+      screens = new Screens(files)
+      return { ticks: p.inputs.length, passed: !p.troubles.length }
+    }
+    if (!def) throw unknown("test", name, [...files.tests.keys(), "bots"])
     if (def.place !== laid!.name) throw new Refusal(`the test ${name} is about the place ${def.place}, and ${laid!.name} is open`, { example: `ichor play place=${def.place}` })
     const { error, bot } = playTest(name, seed)
     replay = { inputs: bot.inputs, next: 0 }
@@ -273,6 +286,19 @@ const calls: Record<string, (text: string) => unknown> = {
     else found.failed.push({ test: name, step: bot.step, second: tenth(w.s.time), ...told(error), happened: w.story.told(HAPPENED) })
     return undefined
   },
+
+  /** Finds ways to the goal of the place that is open, for the bots that play it with the next calls. */
+  engine_bots(text: string) { bots = botsHere((JSON.parse(text) as { seconds: number }).seconds); return undefined },
+  /** Lets one bot play. Returns the seconds that it played. */
+  engine_bots_run(text: string) { return Math.round(bots!.run((JSON.parse(text) as { seed: number }).seed).ticks / 60) },
+  /** Tells that the call before this one never ended, with the answer that it had. */
+  engine_bots_broke(text: string) {
+    const { seed, answer } = JSON.parse(text) as { seed: number; answer: { failed: Told[] } }
+    bots!.broke(seed, answer.failed[0]!)
+    return undefined
+  },
+  /** All that the bots found, with a note beside it. */
+  engine_bots_answer(text: string) { return bots!.answer(JSON.parse(text) as string) },
 
   /** Mistakes of the compiler and of `engine_load`, for `engine_answer`. Returns something when there are any. */
   engine_found(text: string) {
@@ -327,6 +353,12 @@ const asked = ({ questions: q }: Laid): object => ({
   },
 })
 
+function botsHere(seconds: number): Bots {
+  const all = new Bots(game().files, laid!.name, seed => (world = begin(seed, null)), seconds)
+  all.prepare()
+  return all
+}
+
 /** The parts of `now` that `brief` tells. */
 interface Now { place: string; time: number; player: { area: string | null }; happened?: string[] }
 
@@ -355,7 +387,8 @@ function playTest(name: string, seed: number): { error: unknown; bot: Bot; w: Wo
     if (p) throw new Failed(`the rule ${p.rule} failed`, { from: p.error })
     def.play({ bot, world: w.face, player: w.playerFace, expect(fact: boolean, why: string) { if (!fact) throw new Failed(`expected: ${why}`) } })
     return { error: null, bot, w }
-  } catch (error) { return { error, bot, w } }
+    // Without any memory left, null is what is thrown.
+  } catch (error) { return { error: error ?? new Failed("the test uses up all memory"), bot, w } }
 }
 
 const takeProblems = (w: World): (Told & { rule: string; count: number })[] => {
