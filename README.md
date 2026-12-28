@@ -1,6 +1,6 @@
 # Ichor
 
-Ichor is a game engine that uses path tracing for all of its light, in real time. It is written in [Blood](https://github.com/anomalyco/blood). It runs on Macs with Metal and on NVIDIA cards with Vulkan.
+Ichor is a game engine that uses path tracing for all of its light, in real time. It is written in [Blood](https://github.com/anomalyco/blood). It runs on Macs with Metal, and on NVIDIA cards with Vulkan on Linux and Windows.
 
 **Real photo** by [Maria Eklind](https://commons.wikimedia.org/wiki/File:Paris_75001_Rue_Saint-Honor%C3%A9_Sidewalk_caf%C3%A9.jpg), made smaller, [CC BY-SA 2.0](https://creativecommons.org/licenses/by-sa/2.0/):
 
@@ -49,8 +49,8 @@ build/ichor open
 | `space` | Jump |
 | `v` | Switch between first person and third person |
 | `b` | Play as the next person |
-| `command f` on Mac, `f11` or `control f` on Linux | Full screen |
-| `command q` on Mac, `control q` on Linux | Quit |
+| `command f` on Mac, `f11` or `control f` on Linux and Windows | Full screen |
+| `command q` on Mac, `control q` on Linux and Windows | Quit |
 
 On Linux, you need a Wayland desktop to open the window. For the sharpest full screen picture, set `size=` to the size of your screen. To see all the options, run `build/ichor`.
 
@@ -76,6 +76,31 @@ Pick the settings that fit your screen:
 - **60 Hz:** use `upscale=1.5 between=1`. Ichor draws 30 frames per second, and DLSS adds one extra frame between every two, so you get 60. Without `between=1`, you get 37 frames per second and no extra frames.
 - **60 Hz without DLSS 5:** use `dlss5=0 upscale=1.5 budget=15`. Ichor draws 60 frames per second and changes the quality to keep that speed.
 - **120 Hz or more:** use `upscale=2 between=1`. One drawn frame and one extra frame take 22 ms together. RTX 50 cards can add up to 5 extra frames.
+
+### On Windows
+
+You build the Windows version on a Mac or on Linux. Download these first:
+
+- [llvm-mingw](https://github.com/mstorsjo/llvm-mingw/releases), the compiler
+- [DLSS](https://github.com/NVIDIA/DLSS)
+- [Open Image Denoise](https://github.com/RenderKit/oidn/releases) for Windows
+- the [Vulkan headers](https://github.com/KhronosGroup/Vulkan-Headers)
+
+Then give the script their folders:
+
+```sh
+MINGW=llvm-mingw DLSS=DLSS OIDN=oidn VULKAN=Vulkan-Headers/include sh tools/windows/build.sh
+```
+
+This makes `build/windows`. Copy these into it:
+
+- `shaders` and `assets`
+- the `nvngx_dlss` files from `lib/Windows_x86_64/rel` of DLSS, into `build/dlss`
+- the `OpenImageDenoise` files from `bin` of Open Image Denoise, into `build/oidn`
+- `nvngx_dlssnr.dll`, which `tools/fetch_dlss5.sh` downloads, into `build/dlss5`
+- your `build/spirv` folder from Linux, into `build`. Without it, you need `slangc` on Windows
+
+Start it on Windows with `ichor.exe open`. So far it has only been tested in Proton. The commands of `ichor do` and `ichor mcp` do not work on Windows yet, but `run=` can start with a list of commands from a file.
 
 ### The café
 
