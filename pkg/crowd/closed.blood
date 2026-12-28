@@ -7,9 +7,6 @@ pub struct Closed { priv cells: Vec<u32> = [] }
 /// It closes no cells yet.
 pub fn Closed.new() -> Closed { Closed {} }
 
-/// Closes nothing yet.
-pub fn Block.new() -> Block { Block {} }
-
 /// Meters over a floor between which things are in the way: what is lower is a step, and what is higher hangs above people.
 priv const LOWEST_BLOCK: f32 = 0.25
 priv const HIGHEST_BLOCK: f32 = 1.8
