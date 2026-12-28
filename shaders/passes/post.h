@@ -85,13 +85,16 @@ KERNEL(exposure_count) {
 }
 
 // The color of the light on what the camera looks at, with a luminance of one: what comes from the surfaces over their own color.
+// Where there is little but sky, that says less, and white is that of daylight.
 float3 light_color(FRAME) {
     float3 sum = float3(0.0f);
+    float places = 0.0f;
     for (int i = 0; i < 16 * 9; i++) {
         float2 uv = (float2(float(i % 16), float(i / 16)) + 0.5f) / float2(16.0f, 9.0f);
         // `shade` has made the guide darker by its fourth number.
         float4 guide = tex_clamp(F.diffuse, uv);
         float3 own = guide.rgb / max(guide.a, 1e-3f);
+        if (max3(own) > 0.0f) places += 1.0f / (16.0f * 9.0f);
         if (min(own.x, min(own.y, own.z)) < 0.01f) continue;
         float4 c = tex_clamp(F.bloom_levels[2].t, uv);
         float3 l = c.rgb * (c.a / max(luminance(c.rgb), 1e-9f)) / own;
@@ -101,7 +104,7 @@ float3 light_color(FRAME) {
         if (bright > 0.0f) sum += l / bright * sq(min(bright * F.state[0].exposure, 4.0f));
     }
     float bright = luminance(sum);
-    return bright > 0.0f ? sum / bright : float3(1.0f);
+    return bright > 0.0f ? mix(float3(1.0f), sum / bright, smoothstep(0.05f, 0.4f, places)) : float3(1.0f);
 }
 
 // What a camera takes for white, where `day` is one by day and zero at night. Shade and sunlight become neutral. Of what is

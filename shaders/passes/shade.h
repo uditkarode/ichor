@@ -112,13 +112,13 @@ float sun_around(FRAME, uint2 px, Pixel x, OUT(bool) full) {
 // The light of a pixel's paths without specks: no color of it is much brighter than in at least two of the pixels around, by
 // the colors of their surfaces. A tighter limit would take light from places that lamps reach by few paths. The tint of light
 // changes little along a surface, so it is that of the pixels around, which leaves the denoiser less to clean. What moves
-// leaves it little time too, so there they share how much light there is as well.
+// leaves it little time too, so there the light is the plain average of the pixels around.
 float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
     float3 first = float3(0.0f), second = float3(0.0f), sum = float3(0.0f), n = unpack_direction(x.n);
     float3 color = pixel_diffuse(x) + unpack_color(x.f0).rgb + 0.02f;
-    float2 around[TINT_ACROSS * TINT_ACROSS];
+    half4 around[TINT_ACROSS * TINT_ACROSS];
     for (int i = 0; i < TINT_ACROSS * TINT_ACROSS; i++) {
-        around[i] = float2(0.0f);
+        around[i] = half4(0.0f);
         int2 off = int2(i % TINT_ACROSS, i / TINT_ACROSS) - TINT_ACROSS / 2, p = int2(px) + off;
         if (all(off == 0) || any(p < int2(0)) || any(p >= int2(F.size))) continue;
         uint j = pixel_index(F, uint2(p));
@@ -132,16 +132,19 @@ float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
         float alike = saturate(4.0f * dot(unpack_direction(y.n), n) - 3.0f) * (abs(y.t - x.t) < 0.02f * x.t ? 1.0f : 0.0f);
         // Each pixel counts by its tint more than by its strength, so that a speck does not color all others.
         sum += l * (alike / (luminance(l) + 0.2f * luminance(light / color) + 1e-9f));
-        around[i] = float2(luminance(l), alike);
+        around[i] = half4(float4(min(l, float3(60000.0f)), alike));
     }
     light = min(light, 4.0f * second * color) / color;
     float bright = luminance(light);
     sum += light / (1.2f * bright + 1e-9f);
     if ((pixel_flags(x) & PIXEL_MOVED) != 0u) {
         float most = 4.0f * luminance(second);
-        float2 all_ = float2(bright, 1.0f);
-        for (int k = 0; k < TINT_ACROSS * TINT_ACROSS; k++) all_ += float2(min(around[k].x, most), 1.0f) * around[k].y;
-        bright = all_.x / all_.y;
+        float4 all_ = float4(light, 1.0f);
+        for (int k = 0; k < TINT_ACROSS * TINT_ACROSS; k++) {
+            float4 l = float4(around[k]);
+            all_ += float4(l.rgb * min(1.0f, most / max(luminance(l.rgb), 1e-9f)), 1.0f) * l.a;
+        }
+        return all_.rgb / all_.a * color;
     }
     return sum * (bright / max(luminance(sum), 1e-9f)) * color;
 }
@@ -199,6 +202,40 @@ float3 paths_on_hair(FRAME, uint2 px, Pixel x) {
     return sum.rgb / max(sum.w, 1e-6f) * (pixel_diffuse(x) + unpack_color(x.f0).rgb + 0.02f);
 }
 
+// So many frames count for the light of paths on what moves.
+#define CALM_FRAMES 12.0f
+
+// The light of a pixel's paths on something that moves, averaged over what its place had in the frames before. The denoiser
+// keeps less of the past there than elsewhere, and turns noise into blur and ghosts. The average is without the color of the
+// surface, so that patterns stay sharp. Its fourth number counts the frames, and is zero on what stands still.
+float3 paths_on_mover(FRAME, uint2 px, Pixel x, float3 light) {
+    float3 color = pixel_diffuse(x) + unpack_color(x.f0).rgb + 0.02f, n = unpack_direction(x.ng);
+    float4 past = float4(0.0f);
+    float weight = 0.0f;
+    if (F.reset == 0u && F.relight == 0u && F.resized == 0u) {
+        float2 at = float2(px) + tex_read(F.motion, px).xy * F.size, base = floor(at + 0.001f), u = saturate(at - base);
+        for (int i = 0; i < 4; i++) {
+            int2 q = int2(base) + int2(i & 1, i >> 1);
+            if (any(q < int2(0)) || any(q >= int2(F.size))) continue;
+            float4 l = tex_read(F.calm_before, uint2(q));
+            Pixel y = F.surfaces_before[pixel_index(F, uint2(q))];
+            if (l.a <= 0.0f || y.t < 0.0f || abs(y.t - x.t) > 0.02f * x.t || dot(unpack_direction(y.ng), n) < 0.7f) continue;
+            float w = ((i & 1) != 0 ? u.x : 1.0f - u.x) * ((i >> 1) != 0 ? u.y : 1.0f - u.y);
+            past += l * w;
+            weight += w;
+        }
+    }
+    light /= color;
+    float frames = 1.0f;
+    if (weight > 0.01f) {
+        past /= weight;
+        frames = min(past.a + 1.0f, CALM_FRAMES);
+        light = mix(past.rgb, light, 1.0f / frames);
+    }
+    tex_write(F.calm_out, px, float4(min(finite_or_zero(light), float3(60000.0f)), frames));
+    return light * color;
+}
+
 // Puts the light of a pixel together: what it gives off, the sun, and the paths.
 KERNEL_HOLES(shade) {
     uint at = pixel_index(F, px);
@@ -213,6 +250,8 @@ KERNEL_HOLES(shade) {
         if ((pixel_flags(y) & PIXEL_HELD) != 0u) light *= min(pixel_white(F, x, v) / pixel_white(F, y, normalize(F.camera_position - float3(y.p))), float3(WHITER_MOST));
         if ((pixel_flags(x) & MATERIAL_HAIR) != 0u) light = paths_on_hair(F, px, x);
         else if (F.own_denoiser == 0u) light = paths_without_specks(F, px, x, light);
+        if (F.own_denoiser == 0u && (pixel_flags(x) & PIXEL_MOVED) != 0u) light = paths_on_mover(F, px, x, light);
+        else tex_write(F.calm_out, px, float4(0.0f));
         paths = light;
         float3 whole = sun_at(F, x.p), sun = whole;
         if (min(whole.x, min(whole.y, whole.z)) > 0.0f) {
@@ -263,7 +302,7 @@ KERNEL_HOLES(shade) {
             }
         }
         color += light * unpack_color(F.through[at]).rgb;
-    }
+    } else tex_write(F.calm_out, px, float4(0.0f));
     if (F.own_denoiser != 0u) {
         float3 through = unpack_color(F.through[at]).rgb;
         tex_write(F.light_new_out, px, float4(finite_or_zero(paths * through / light_color(F, px)), given));

@@ -1,0 +1,89 @@
+/// Textures from PNG, JPEG and WebP files, which bring no mips of their own.
+namespace ichor.render
+
+priv const FINE: u64 = 4096
+
+/// How much light each value of a byte stands for, and the byte for each of `FINE` steps of light.
+priv struct Curve { light: Vec<f32>, byte: Vec<u8> }
+
+priv fn to_light(v: f32) -> f32 { if v <= 0.04045 { v / 12.92 } else { std.f32.pow((v + 0.055) / 1.055, 2.4) } }
+priv fn from_light(v: f32) -> f32 { if v <= 0.0031308 { v * 12.92 } else { 1.055 * std.f32.pow(v, 1.0 / 2.4) - 0.055 } }
+
+priv fn curve(srgb: bool) -> Curve {
+    let c = Curve { light: [i.to_f32() / 255.0 for i in 0..256], byte: [] }
+    if srgb { for i in 0..256 { c.light[i] = to_light(c.light[i]) } }
+    for i in 0..FINE {
+        let v = i.to_f32() / (FINE - 1).to_f32()
+        c.byte.push(((if srgb { from_light(v) } else { v }) * 255.0 + 0.5).to_u8())
+    }
+    c
+}
+
+/// The next smaller mip. Pixels that a cutout leaves away give little of their color.
+priv fn next_mip(p: [u8], width: u32, height: u32, c: Curve) -> Vec<u8> {
+    let (w, h) = (width.to_u64(), height.to_u64())
+    let (nw, nh) = (std.num.max(w / 2, 1), std.num.max(h / 2, 1))
+    let out: Vec<u8> = Vec.with_capacity(nw * nh * 4)
+    for y in 0..nh {
+        let rows = [std.num.min(2 * y, h - 1) * w, std.num.min(2 * y + 1, h - 1) * w]
+        for x in 0..nw {
+            let sides = [std.num.min(2 * x, w - 1), std.num.min(2 * x + 1, w - 1)]
+            let (red, green, blue, alpha, all) = (0.0f32, 0.0f32, 0.0f32, 0u32, 0.0f32)
+            for row in rows {
+                for side in sides {
+                    let at = (row + side) * 4
+                    let a = p[at + 3].to_u32()
+                    let share = a.to_f32() + 1.0
+                    red += c.light[p[at].to_u64()] * share
+                    green += c.light[p[at + 1].to_u64()] * share
+                    blue += c.light[p[at + 2].to_u64()] * share
+                    alpha += a
+                    all += share
+                }
+            }
+            for v in [red, green, blue] { out.push(c.byte[std.num.min((v / all * (FINE - 1).to_f32() + 0.5).to_u64(), FINE - 1)]) }
+            out.push(((alpha + 2) / 4).to_u8())
+        }
+    }
+    out
+}
+
+/// Loads a picture without the mips above `limit` pixels.
+fn load_picture(dev: ichor.gpu.Device, file: ichor.scene.TextureFile, limit: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, ichor.scene.BadFile } {
+    let bytes = if file.size == 0 { std.sys.Fs.read(file.path)? } else {
+        let fd = std.sys.Fs.open(file.path, .Read)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.read_exact_at(fd, file.at, file.size)?
+    }
+    let picture = try { image.decode(bytes, image.Caps {})? } catch { _ => fail ichor.scene.BadFile { path: file.path.clone(), why: "it is no picture that can be read" } }
+    let (w, h) = (picture.w, picture.h)
+    let pixels = move picture.pixels
+    let c = curve(file.srgb)
+    while std.num.max(w, h) > limit {
+        pixels = next_mip(pixels, w, h, c)
+        w = std.num.max(w / 2, 1)
+        h = std.num.max(h / 2, 1)
+    }
+    let mips: u32 = 1
+    while std.num.max(w, h) >> mips > 0 { mips += 1 }
+    let t = ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: w, height: h, format: if file.srgb { .RGBA8Srgb } else { .RGBA8 }, mips })?
+    for i in 0..mips {
+        if i > 0 {
+            pixels = next_mip(pixels, ichor.gpu.mip_size(w, i - 1), ichor.gpu.mip_size(h, i - 1), c)
+        }
+        ichor.gpu.Gpu.write_texture(t, i, pixels)
+    }
+    t
+}
+
+test "a mip averages light and not bytes" {
+    let p: Vec<u8> = [0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255]
+    assert next_mip(p, 2, 2, curve(false)) == [128, 128, 128, 255]
+    assert next_mip(p, 2, 2, curve(true)) == [188, 188, 188, 255]
+}
+
+test "what is cut out lends little color" {
+    let p: Vec<u8> = [200, 0, 0, 255, 0, 255, 0, 0]
+    let m = next_mip(p, 2, 1, curve(false))
+    assert m[0] > 197 && m[1] < 3 && m[3] == 128
+}

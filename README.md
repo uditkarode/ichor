@@ -36,6 +36,14 @@ build/ichor open scene=assets/honore/honore.gltf size=1620x1080
 
 At night its lamps burn: `build/ichor do set look=night`, or `look=dusk`. `tools/honore_night.py` holds the lamps, the room behind the windows and the lights in the street. `tools/honore_rooms.py` makes the pictures of the rooms and shops that are seen in lit windows.
 
+### Other scenes
+
+`scene=` takes `.gltf` and `.glb` files with DDS, PNG, JPEG or WebP textures. `people=0` leaves the people of the street out. Figures with bones in such files stand still.
+
+```sh
+build/ichor open scene=Sponza/glTF/Sponza.gltf people=0
+```
+
 ## Drive it from a script or an agent
 
 `ichor serve` loads the street onto a virtual display without a window. `ichor do` sends it commands, and each answer is a line of JSON.
