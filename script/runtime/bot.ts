@@ -20,12 +20,17 @@ const TICK = 1 / 60
 const TURN = 5
 const LONGEST_WAY = 180
 
-/** One tick of a game with its screens. While one of them pauses it, or after its end, only keys and buttons count. */
-export function moment(w: World, screens: Screens, i: Input): void {
+/**
+ * One tick of a game with its screens. While one of them pauses it, or after its end, only keys and buttons count. Tells whether
+ * the place began anew.
+ */
+export function moment(w: World, screens: Screens, i: Input): boolean {
   w.keys(i.keys)
   if (i.button !== undefined) screens.click(w, i.button)
   if (!w.s.screens.paused && w.s.stage === "play") w.step(i)
+  const again = w.restarts()
   screens.update(w)
+  return again
 }
 
 export class Bot {
@@ -59,7 +64,7 @@ export class Bot {
     const i: Input = { ...REST, dt: TICK, yaw: this.yaw, pitch: this.pitch, sneak: this.low, ...more }
     breathe()
     this.inputs.push(i)
-    moment(this.w, this.screens, i)
+    if (moment(this.w, this.screens, i)) { this.yaw = this.w.s.player.heading; this.pitch = this.w.s.player.pitch }
     this.judge()
     const bad = this.w.problems[0]
     if (bad) throw new Failed(`the rule ${bad.rule} failed`, { from: bad.error })
@@ -164,8 +169,7 @@ export class Bot {
     if (t && (t.gone || !t.shown)) throw new Failed(`${name} is not there`)
     const reach = w.hands.reach
     for (let i = 0; i < 6; i++) {
-      const before = w.map.before(name) ?? x.at
-      if (flat(w.s.player.at, x.at) > reach * 0.75) this.goNear(before, 0.25, name, {})
+      if (flat(w.s.player.at, x.at) > reach * 0.75) this.goNear(t ? w.map.before(name) ?? x.at : x.at, t ? 0.25 : 1.2, name, {})
       if (this.over()) return
       this.step = `use ${name}`
       this.lookAt(name)

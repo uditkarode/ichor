@@ -626,7 +626,9 @@ declare namespace JSX {
     readonly lineHeight?: number
     readonly textAlign?: "left" | "center" | "right"
   }
-  interface Shared { readonly style?: Style; readonly key?: string | number; /** What `try` calls it. */ readonly name?: string }
+  /** Undefined counts as not there, so `color: hurt ? "#ff0000" : undefined` is fine. */
+  type Loose<T> = { readonly [K in keyof T]?: T[K] | undefined }
+  interface Shared { readonly style?: Loose<Style> | undefined; readonly key?: string | number | undefined; /** What `try` calls it. */ readonly name?: string | undefined }
   interface IntrinsicElements {
     /** Holds others, in a column unless the style says otherwise. */
     box: Shared & { readonly children?: Child }

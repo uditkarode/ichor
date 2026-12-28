@@ -48,10 +48,26 @@ pub fn help(folders: Folders, word: str) -> str needs { ichor.script.Js, std.sys
 /// The names of what code for `ichor run` can use. It gets those that it has a word of.
 priv const HANDED: [str; 4] = ["bot", "world", "player", "level"]
 
+/// Whether `word` is in the code by itself, so "bot" is not in "bottle".
+priv fn has_word(code: str, word: str) -> bool {
+    let text = std.bytes.of_str(" $code ")
+    let w = std.bytes.of_str(word)
+    for i in 1..text.len() - w.len() {
+        if text[i..i + w.len()] == w[..] && !in_word(text[i - 1]) && !in_word(text[i + w.len()]) { return true }
+    }
+    false
+}
+priv fn in_word(c: u8) -> bool { (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 36 }
+
+test "a word is by itself" {
+    assert has_word("return bot.items", "bot") && has_word("bot", "bot")
+    assert !has_word("world.thing(\"bottle\")", "bot") && !has_word("robot", "bot")
+}
+
 /// Compiles a game and runs its files once. `code` is some for `ichor run`. The types are not checked by this.
 pub fn Game.open(folders: Folders, library: str, code: Option<str>) -> Game needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError } {
     if code is .Some(c) {
-        let names: Vec<str> = [n.clone() for n in HANDED if c.contains(n)]
+        let names: Vec<str> = [n.clone() for n in HANDED if has_word(c, n)]
         std.sys.Fs.make_dir_all(folders.out(""))?
         // On one line with the start of the code, so that its lines keep their numbers.
         std.sys.Fs.write(std.path.join(folders.game, CODE), std.bytes.of_str("import type { Trial } from \"ichor\"; export default ({ ${std.text.join(names, ", ")} }: Trial): unknown => { $c\n}\n"))?
