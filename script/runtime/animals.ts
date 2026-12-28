@@ -46,10 +46,10 @@ export function actOf(body: AnimalBody, name: string): number {
 export function speedsOf(body: AnimalBody): { walk: number; trot: number; run: number; sneak: number } {
   const size = Math.sqrt(9.81 * body.tall)
   const walk = body.speeds["walk"] ?? size * 0.35
-  return { walk: Math.max(walk, size * 0.35), trot: body.speeds["trot"] ?? walk * 1.6, run: body.speeds["run"] ?? size * 1.5, sneak: body.speeds["creep"] ?? walk * 0.7 }
+  return { walk: Math.max(walk, size * 0.35), trot: body.speeds["trot"] ?? walk * 1.6, run: Math.max(body.speeds["run"] ?? 0, size * 2.2), sneak: body.speeds["creep"] ?? walk * 0.7 }
 }
 /** The pace of an animal that follows someone: theirs, and more the farther they are ahead. */
-export const alongside = (theirs: number, ahead: number, slow: number, fast: number): number => clamp(theirs + ahead * 0.9, slow, fast)
+export const alongside = (theirs: number, ahead: number, slow: number, fast: number): number => clamp(theirs + ahead * 1.5, slow, fast)
 
 /** How high the eyes of an animal are. */
 export const eyesOf = (p: PersonState, body: AnimalBody): number =>
