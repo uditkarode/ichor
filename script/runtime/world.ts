@@ -5,6 +5,7 @@
  */
 import { Costs } from "./cost.js"
 import type { CharacterDef, Data, Files, KindDef, ModelDef, PlaceDef, PlayerDef, Pose, Rule } from "./defs.js"
+import { unlit } from "./handover.js"
 import { DOING, host } from "./host.js"
 import type { Q4, V3 } from "./host.js"
 import { Held, NO_COPIES, State } from "./kernels.js"
@@ -33,6 +34,8 @@ export interface ThingState {
   gone: boolean
   holder: string | null
   model: string
+  /** Whether what glows on it does. */
+  lit: boolean
   /** Copies of models that it shows, by the name of the model. */
   copies: Record<string, Copies>
 }
@@ -212,6 +215,15 @@ export class World {
     throw new Refusal(`${JSON.stringify(where)} is no place`, { example: 'self.goTo("office.door")' })
   }
 
+  /** Where eyes go to that look at something: the middle of a thing, the face of someone, or a point. */
+  middle(what: any): V3 {
+    const x = typeof what === "string" ? this.thing(what) ?? this.person(what) : what && typeof what === "object" && STATE in what ? what[STATE] as ThingState | PersonState : null
+    if (!x) return this.point(what)
+    return "home" in x ? add(x.at, turned(x.turn, [0, this.map.sizeOf(x.model)[1] / 2, 0])) : add(x.at, [0, this.tall(x) - 0.15, 0])
+  }
+  /** Whether a rule turned the player away from where the hands on the mouse had the view. */
+  turned(i: Input): boolean { return this.s.player.heading !== i.yaw || Math.abs(this.s.player.pitch - clamp(i.pitch, -1.5, 1.5)) > 1e-9 }
+
   random(): number {
     let a = (this.s.dice = (this.s.dice + 0x6d2b79f5) | 0)
     a = Math.imul(a ^ (a >>> 15), a | 1)
@@ -248,10 +260,10 @@ export class World {
   }
 
   /** Something is heard. `loud` is 1 for the sound as it is. */
-  emit(name: string, at: V3, loud: number, by: string | null): void {
+  emit(name: string, at: V3, { loud = 1, only_player = false }: Loud = {}, by: string | null): void {
     if (SOUNDS[name] === undefined) throw unknown("sound", name, Object.keys(SOUNDS))
     host.sound(name, at, loud)
-    this.reach(name, at, loud, by)
+    if (!only_player) this.reach(name, at, loud, by)
   }
   /** Lets characters hear a sound. The engine itself makes the sound of feet as they come down. */
   private reach(name: string, at: V3, loud: number, by: string | null): void {
@@ -298,13 +310,14 @@ export class World {
         w.s.timers.push({ at: w.s.time + seconds, who: x.name, event })
       },
       send: (o, event: string) => w.send(me(o), event),
-      sound: (o, name: string, how?: { loud?: number }) => w.emit(name, add(me(o).at, [0, 0.5, 0]), how?.loud ?? 1, me(o).name),
+      sound: (o, name: string, how?: Loud) => w.emit(name, add(me(o).at, [0, 0.5, 0]), how, me(o).name),
     }))
   }
   private makeThings(): object {
     const w = this
     const me = (o: any): ThingState => o[STATE]
     return Object.create(this.body, props({
+      is_player: () => false,
       heading: o => degrees(headingOf(me(o).turn)),
       shown: o => me(o).shown && !me(o).gone && !me(o).holder,
       holder: o => (me(o).holder ? w.faceOf(me(o).holder!) : null),
@@ -345,7 +358,7 @@ export class World {
     }, {
       put: (o, where) => { const p = me(o); const r = w.map.resolve(p.name, p.kind, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
       has: (o, what: string) => me(o).items.some(n => n === what || w.thing(n)?.kind === what),
-      give: (o, what) => w.take(me(o), w.thingOf(what)),
+      give: (o, what) => w.take(me(o), w.thingOf(what), true),
       drop: (o, what) => {
         const t = w.thingOf(what)
         if (t.holder !== me(o).name) return
@@ -397,7 +410,7 @@ export class World {
         else begin(o, { name: "act", gesture, who, to, distance: seconds ?? 0 })
       },
       wait: (o, seconds: number) => begin(o, { name: "wait", until: w.s.time + seconds }),
-      say: (o, text: string, how?: { seconds?: number }) => { const p = me(o); w.tale(`${p.name} says "${text}"`); p.saying = { text, until: w.s.time + (how?.seconds ?? 1.5 + text.length * 0.055) }; w.emit("voice", add(p.at, [0, 1.6, 0]), 1, p.name) },
+      say: (o, text: string, how?: { seconds?: number }) => { const p = me(o); w.tale(`${p.name} says "${text}"`); p.saying = { text, until: w.s.time + (how?.seconds ?? 1.5 + text.length * 0.055) }; w.emit("voice", add(p.at, [0, 1.6, 0]), {}, p.name) },
     }))
   }
   private makePlayer(): any {
@@ -408,7 +421,14 @@ export class World {
         lit: () => w.s.player.lit,
         runs: () => w.s.player.runs,
         target: () => (w.s.player.target ? w.faceOf(w.s.player.target) : null),
-      }, {}),
+      }, {
+        lookAt: (_, what) => {
+          const p = w.s.player
+          const way = sub(w.middle(what), w.eyes(p))
+          p.heading = headingOfWay(way)
+          p.pitch = clamp(Math.atan2(way[1], Math.hypot(way[0], way[2])), -1.5, 1.5)
+        },
+      }),
     })
   }
   private makeWorld(): any {
@@ -430,7 +450,7 @@ export class World {
       at: (_, where) => w.point(where),
       random: (_, low = 0, high = 1) => low + (high - low) * w.random(),
       pick: (_, list: unknown[]) => { if (!list.length) throw new Refusal("there is nothing to pick from in an empty list"); return list[Math.floor(w.random() * list.length)] },
-      sound: (_, name: string, at, how?: { loud?: number }) => w.emit(name, w.point(at), how?.loud ?? 1, null),
+      sound: (_, name: string, at, how?: Loud) => w.emit(name, w.point(at), how, null),
       light: (_, at: V3) => host.light(at),
       win: (_, text = "") => w.end("won", text),
       lose: (_, text = "") => w.end("lost", text),
@@ -482,11 +502,13 @@ export class World {
     host.body(this.number(t), body === "still" ? 1 : body === "loose" ? 2 : 3)
     this.settle(t)
   }
-  take(who: PersonState, t: ThingState): void {
+  /** Gives someone a thing into their hand, or into their pockets, where what is in their hand stays there. */
+  take(who: PersonState, t: ThingState, pocket = false): void {
     if (t.holder === who.name) return
     this.letGo(t)
     t.holder = who.name
-    who.items.push(t.name)
+    if (pocket) who.items.unshift(t.name)
+    else who.items.push(t.name)
     host.body(this.number(t), 0)
     host.hold(this.number(t), who === this.s.player ? 1 : 2 + this.s.people.indexOf(who))
     this.tale(`${who.name} takes ${t.name}`)
@@ -533,7 +555,12 @@ export class World {
           t.shown = shown
           if (!t.holder) host.body(this.number(t), !shown ? 0 : (def.body ?? "still") === "still" ? 1 : def.body === "loose" ? 2 : 3)
         }
-        if (want.model && want.model !== t.model) { t.model = want.model; host.model(this.number(t), want.model) }
+        const [model, lit] = [want.model ?? t.model, want.lit ?? true]
+        if (model !== t.model || lit !== t.lit) {
+          t.model = model
+          t.lit = lit
+          if (!host.model(this.number(t), lit ? model : unlit(model))) this.fail(`${t.kind}.pose`, new Refusal(`${t.name} can't have the model ${model}: the file of its kind does not name it`, { at: `kinds/${t.kind}`, example: `pose: ({ self }) => ({ model: self.full ? "${model}" : "${t.model}" })` }))
+        }
       }
     }
     const p = t.pose
@@ -542,6 +569,20 @@ export class World {
     const eased = part * part * (3 - 2 * part)
     p.now = part >= 1 ? [...p.to] : p.from.map((x, i) => x + (p.to[i]! - x) * eased)
     this.settle(t)
+  }
+
+  /** The things without any one of which there would be a way. */
+  blockers(from: V3, to: V3): string[] {
+    const out: string[] = []
+    for (const t of this.s.things) {
+      if (t.gone || t.holder || !t.shown || (this.kindOf(t).body ?? "still") !== "still") continue
+      const n = this.number(t)
+      host.body(n, 0)
+      if (host.way(from, to)) out.push(t.name)
+      host.body(n, 1)
+      host.put(n, t.at, t.turn)
+    }
+    return out
   }
 
   // --- Senses
@@ -794,7 +835,7 @@ export class World {
     for (const k of host.step(i.dt)) {
       const t = s.things[k.thing]
       if (!t) continue
-      this.emit("knock", k.at, clamp(k.speed / 4, 0.05, 2), t.name)
+      this.emit("knock", k.at, { loud: clamp(k.speed / 4, 0.05, 2) }, t.name)
       this.tell(t, "hit", { speed: k.speed })
     }
     for (const m of host.moved()) { const t = s.things[m.thing]!; t.at = m.at; t.turn = m.turn; t.home = { at: m.at, turn: m.turn } }
@@ -881,6 +922,9 @@ function nearestSpot(w: World, p: PersonState): number {
   return best
 }
 
+/** How a rule makes a sound. */
+interface Loud { loud?: number; only_player?: boolean }
+const headingOfWay = (way: V3): number => headingTo([0, 0, 0], way)
 type Pace = { run?: boolean; sneak?: boolean }
 const pace = (how?: Pace): { run: boolean; sneak: boolean } => ({ run: how?.run ?? false, sneak: how?.sneak ?? false })
 

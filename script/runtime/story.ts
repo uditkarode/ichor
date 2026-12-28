@@ -22,6 +22,9 @@ export class Story {
     this.lines.push({ at, what, text })
   }
 
+  /** Whether there is a line about `what` from after some second. */
+  has(what: string, after: number): boolean { return this.lines.some(l => l.at > after && l.what === what) }
+
   /** The last lines, those after some second of the game. */
   told(most: number, after = -1): string[] { return this.lines.filter(l => l.at > after).slice(-most).map(l => `${l.at.toFixed(1)} ${l.text}`) }
   clear(): void { this.lines.length = 0 }

@@ -52,7 +52,12 @@ priv struct Shaped { id: bbox3d.BodyId, shapes: Vec<bbox3d.ShapeId>, parts: Vec<
 
 /// What is known about a thing beside its body. `from_` is where `Motion.put` found it, if that moved it a little since the
 /// last step.
-struct Role { mode: Mode, form: u64 = 0, shapes: Vec<Shaped>, from_: Option<bbox3d.WorldTransform> = .None }
+/// `fast` says that it was thrown and is still on its way, when the physics look for all that is between two steps of it.
+struct Role { mode: Mode, form: u64 = 0, shapes: Vec<Shaped>, from_: Option<bbox3d.WorldTransform> = .None, fast: bool = false }
+
+/// Meters a second from which something small would get through a door between two steps, and those below which it lies still soon.
+priv const THROWN: f32 = 3.0
+priv const SLOW: f32 = 1.0
 
 /// Where a thing is and how fast.
 @derive(Copy) pub struct Where { pub at: math.Vec3, pub turn: math.Quat, pub speed: math.Vec3 }
@@ -147,7 +152,7 @@ pub fn Motion.thing_of(m: Motion, body: u64) -> Option<u64> { if body >= m.first
 /// The movers of a thing in its present form, and where each of them is beside its place.
 pub fn Motion.movers_of(m: Motion, thing: u64) -> Vec<(u64, math.Transform)> { [(p.mover, p.offset) for p in m.bodies[m.first_thing() + thing].parts] }
 
-priv fn Motion.first_thing(m: Motion) -> u64 { m.bodies.len() - m.roles.len() }
+fn Motion.first_thing(m: Motion) -> u64 { m.bodies.len() - m.roles.len() }
 
 /// The body that a thing has in its present form.
 priv fn Motion.body_with(m: Motion, thing: u64) -> bbox3d.BodyId fails { bbox3d.WorldError } {
@@ -213,6 +218,17 @@ priv fn end_sweeps(mut m: Motion) fails { bbox3d.WorldError } {
         m.world.set_angular_velocity(id, bbox3d.Vec3 {})?
         m.world.set_transform(id, to.p, to.q)?
         m.roles[n].from_ = .None
+    }
+}
+
+/// After a step: what was thrown and is slow now is like all others again, so that doors push it ahead of them.
+fn calm(mut m: Motion) fails { bbox3d.WorldError } {
+    for n in 0..m.roles.len() {
+        if !m.roles[n].fast { continue }
+        let id = m.body_with(n)?
+        if m.roles[n].mode == .Loose && from3(m.world.body_linear_velocity(id)?).length() > SLOW { continue }
+        m.world.set_bullet(id, false)?
+        m.roles[n].fast = false
     }
 }
 
@@ -287,7 +303,10 @@ pub fn Motion.where_is(m: Motion, thing: u64) -> Where fails { MotionError } {
 /// Changes the speed of a loose thing at once. Others stay where they are.
 pub fn Motion.push_thing(mut m: Motion, thing: u64, velocity: math.Vec3) fails { MotionError } {
     if thing >= m.roles.len() { fail told(.InvalidInput) }
-    let _ = m.push(m.first_thing() + thing, velocity)?
+    if m.push(m.first_thing() + thing, velocity)? && velocity.length() > THROWN {
+        try { m.world.set_bullet(m.body_with(thing)?, true)? } catch { e => fail told(e) }
+        m.roles[thing].fast = true
+    }
 }
 
 /// The first solid thing on the straight way from one place to another. The thing `past` is not in its way.

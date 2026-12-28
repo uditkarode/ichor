@@ -1,0 +1,32 @@
+/// Tests of what rules can do with things, lamps, sounds and the player.
+namespace ichor.game
+
+/// A dark cellar with a lamp and its switch, a lantern and two coins to carry, a picture that is given, and a keeper behind a shut door.
+priv const CELLAR: [(str, str); 12] = [
+    ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\", state: { heard: 0 } })\n")
+    ("kinds/lamp.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"ceiling_lamp\", body: \"thin\", state: { on: false }, pose: ({ self }) => ({ lit: self.on }) })\n")
+    ("kinds/switch.ts", "import { kind } from \"ichor\"\nexport default kind({\n  model: \"light_switch\",\n  body: \"thin\",\n  on: { use({ world }) { const lamp = world.thing(\"lamp\"); lamp.on = !lamp.on } },\n})\n")
+    ("kinds/lantern.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"lantern\", body: \"loose\", carry: true, pose: ({ self }) => ({ lit: self.holder !== null }) })\n")
+    ("kinds/coin.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.1, 0.02, 0.1] }, body: \"loose\", carry: true })\n")
+    ("kinds/stain.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.8, 0.004, 0.8] }, body: \"thin\" })\n")
+    ("kinds/shelf.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.5, 0.04, 0.3] } })\n")
+    ("kinds/door.ts", "import { kind } from \"ichor\"\nexport default kind({\n  model: \"oak_door\",\n  state: { open: false },\n  pose: ({ self }) => ({ turn: self.open ? -95 : 0, seconds: 0.5 }),\n  on: { use({ self }) { self.open = !self.open } },\n})\n")
+    ("kinds/keeper.ts", "import { character } from \"ichor\"\nexport default character({\n  figure: \"Ann\",\n  sight: false,\n  state: { stuck: false },\n  on: {\n    see({ self, who }) { if (who.is_player) self.follow(who) },\n    hear({ world }) { world.state.heard += 1 },\n    stuck({ self }) { self.stuck = true },\n  },\n})\n")
+    ("places/yard.ts", "import { place, put, room } from \"ichor\"\nexport default place({\n  areas: { cellar: room(\"5x4 m\", { light: 0 }), store: room(\"3x3 m\", { east_of: \"cellar\", door_to: \"cellar\" }) },\n  things: {\n    lamp: put(\"lamp\", { at: \"cellar.middle\", height: 1.75 }),\n    switch: put(\"switch\", { in: \"cellar\", against: \"west\", height: 1.2 }),\n    lantern: put(\"lantern\", { in: \"cellar\", corner: \"north_west\" }),\n    coin: put(\"coin\", { in: \"cellar\", corner: \"south_west\" }),\n    other_coin: put(\"coin\", { in: \"store\", corner: \"south_east\" }),\n    shelf: put(\"shelf\", { at: [-1.5, 1.4, 1.8] }),\n    door: put(\"door\", { fills: \"store.door\" }),\n    keeper: put(\"keeper\", { at: \"store.middle\", facing: \"east\" }),\n    stain: put(\"stain\", { at: \"store.middle\" }),\n  },\n  start: \"cellar.middle\",\n})\n")
+    ("tests/lamps.ts", "import { test } from \"ichor\"\nexport default test({\n  place: \"yard\",\n  play({ bot, world, player, expect }) {\n    bot.wait(0.5)\n    expect(player.lit < 0.2, `it is dark: $${player.lit}`)\n    bot.use(\"switch\")\n    bot.wait(0.5)\n    expect(player.lit > 0.4, `the lamp is on: $${player.lit}`)\n    bot.use(\"switch\")\n    bot.wait(0.5)\n    expect(player.lit < 0.2, `the lamp is off again: $${player.lit}`)\n    bot.take(\"lantern\")\n    bot.wait(0.5)\n    expect(player.lit > 0.4, `the lantern gives light to who carries it: $${player.lit}`)\n    player.give(\"other_coin\")\n    expect(player.items.at(-1)?.name === \"lantern\", \"what is given goes into the pockets\")\n    expect(world.thing(\"stain\").distance(\"keeper\") < 0.3, \"a stain can be below someone\")\n    expect(Math.abs(world.thing(\"shelf\").at[1] - 1.4) < 0.01, \"a point can be above the floor\")\n  },\n})\n")
+    ("tests/doors.ts", "import { test } from \"ichor\"\nexport default test({\n  place: \"yard\",\n  play({ bot, world, player, expect }) {\n    const keeper = world.thing(\"keeper\")\n    world.sound(\"glass\", \"store.north\", { only_player: true })\n    bot.wait(0.2)\n    expect(world.state.heard === 0, \"nobody else hears it\")\n    world.sound(\"glass\", \"store.north\")\n    bot.wait(0.2)\n    expect(world.state.heard === 1, \"the keeper hears it\")\n    keeper.goTo(\"cellar.west\")\n    bot.wait(1)\n    expect(keeper.stuck, \"a shut door stops the keeper\")\n    expect(bot.happened().some(l => l.includes(\"door is in the way\")), \"it is told what is in the way\")\n    player.lookAt(\"door\")\n    bot.tick()\n    expect(Math.abs(player.bearing(\"door\")) < 20, \"the player looks at the door\")\n    player.put({ at: \"cellar.west\" })\n    bot.use(\"door\")\n    bot.wait(1)\n    keeper.goTo(\"cellar.west\")\n    bot.waitUntil(() => world.isIn(keeper, \"cellar\"), \"the keeper comes through the open door\", 15)\n  },\n})\n")
+]
+
+test "lamps, pockets, sounds, doors and points do what rules tell" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = write_game([(f.0.clone(), f.1.replace("    bot.tick()\n", "    bot.wait(0.02)\n")) for f in CELLAR])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        assert attempt(folders, LIBRARY, Aim {})?.contains("\"ok\":true,\"passed\":2")
+        // Code to run tells what did not fit, and does not mind names that nothing uses.
+        std.sys.Fs.write(std.path.join(folders.game, "places/yard.ts"), std.bytes.of_str(CELLAR[9].1.replace("height: 1.75", "height: 9")))?
+        let ran = trial(folders, LIBRARY, Aim {}, "const unused = 1; return world.thing(\"shelf\").at")?
+        assert ran.contains("\"ok\":true") && ran.contains("lamp can't be at cellar.middle") && ran.contains("height: 1.")
+        let lost = trial(folders, LIBRARY, Aim {}, "return world.light([Number.NaN, 0, 0])")?
+        assert lost.contains("in the calculation before it is missing")
+    }
+}

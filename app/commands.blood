@@ -106,6 +106,7 @@ pub fn commands() -> Vec<Command> { [
         out.append_move(strip_args())
         out
     }), text("test", "its name"), false)
+    takes(cmd("put", "puts the player of the game somewhere at once: at a spot, before a thing, or at a point", "put bar.middle", [num("x", "of the point"), num("y", "of the point, 0 by default"), num("z", "of the point")]), text("where", "the spot or the thing"), false)
     cmd("mark", "keeps this moment of the game with all that was done before it, as the M key does for whoever plays in a window. brief lists the marks", "mark", [])
     cmd("strip", "lets the world run on and saves moments of it side by side in one picture, each with its number and its second, to judge a movement by. With of the camera stays beside someone", "strip of=player from=right count=8 every=0.15 press=w", {
         let out: Vec<Arg> = [num("count", "how many, 8 by default"), num("every", "seconds from one to the next, 0.15 by default"), text("press", "keys to hold down meanwhile, with a comma between them"), num("seconds", "how long to hold them, to the end by default"), text("out", "the file, out/strip.png by default")]
@@ -120,7 +121,7 @@ pub fn commands() -> Vec<Command> { [
         num("right", "degrees to the right"), num("up", "degrees up"), num("x", "of the point to face"), num("y", "of the point to face"), num("z", "of the point to face")
     ])
     takes(cmd("press", "holds keys down for a while, as someone at the window would", "press w shift seconds=1.5", [num("seconds", "how long, 0.25 by default")]), needed(choice("keys", KEYS, "one or more of w a s d e q, shift to run, space to jump, f to go from flying to walking and back, v to go from the player's eyes to the camera behind them and back, b to be the next one of the people. In a game e uses what is in front of the player, q throws, ctrl sneaks, and the game can have keys of its own")), true)
-    takes(cmd("walk", "puts the player on their feet below the camera, or lets the camera fly again, and tells where they are, whether they stand on the ground and what they touch. With to, x and z they walk there on their own. The keys of press move them", "walk to x=-14 z=12", [
+    takes(cmd("walk", "puts the player on their feet below the camera, or lets the camera fly again, and tells where they are, whether they stand on the ground and what they touch. With to, x and z they walk there on their own, but for the player of a game, whom the rules move: press and put are for that. The keys of press move them", "walk to x=-14 z=12", [
         num("on", "1 to walk, 0 to fly"), text("body", "the name or the index of one of the people, who becomes the player's body, or none"), choice("view", ["eyes", "behind"], "where the camera is, behind when a body is given")
         num("x", "of the place to walk to"), num("z", "of the place to walk to"), num("run", "1 to run there")
     ]), choice("to", ["to"], "before x= and z="), false)

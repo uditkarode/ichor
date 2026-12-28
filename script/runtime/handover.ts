@@ -37,7 +37,7 @@ export interface MaterialMade {
 /** Things and characters in the order that the host's numbers count them in. */
 export interface Filling {
   models: ModelMade[]
-  things: { name: string; kind: string; model: string; body: "still" | "loose" | "thin"; weight: number | null; /** How it is held, when its kind says that. */ grip: "one_hand" | "two_hands" | "by_handle" | null; at: V3; turn: Q4; shown: boolean }[]
+  things: { name: string; kind: string; model: string; body: "still" | "loose" | "thin"; weight: number | null; /** How it is held, when its kind says that. */ grip: "one_hand" | "two_hands" | "by_handle" | null; at: V3; turn: Q4; shown: boolean; /** The models that a pose can show it with, its own first. */ forms: string[] }[]
   people: { name: string; kind: string; figure: string; at: V3; heading: number }[]
   /** The figure of the player, or nothing for a player whose body is not shown. */
   player: string | null
@@ -51,4 +51,9 @@ export interface ModelMade {
   /** Degrees that the file is turned by, clockwise from above. */
   turn: number
   parts: object[] | null
+  /** The model before it in the list that this one is, without any glow. */
+  off?: string
 }
+
+/** What the model of a thing is called while its lamps are off. */
+export const unlit = (model: string): string => `${model} (off)`

@@ -2,10 +2,18 @@
  * What the engine does for the scripts. Each function is one question to the program, by its name, with a text and
  * numbers. Places are in meters, headings in radians clockwise from north, and turns are quaternions x, y, z, w.
  */
+import { Refusal } from "./refusal.js"
+
 export type V3 = [number, number, number]
 export type Q4 = [number, number, number, number]
 
-declare const ask: (what: string, text?: string, ...numbers: number[] | [number[]] | ArrayBuffer[]) => number[] | string | ArrayBuffer
+type Ask = (what: string, text?: string, ...numbers: number[] | [number[]] | ArrayBuffer[]) => number[] | string | ArrayBuffer
+const engine = (globalThis as unknown as { ask: Ask }).ask
+/** A number that is none, as after a calculation with something that is missing, is refused here, where the trace still leads to it. */
+const ask: Ask = (what, text, ...more) => {
+  for (const n of more) if (typeof n === "number" && !Number.isFinite(n)) throw new Refusal(`a place, a speed or an angle is ${n} here (in the question "${what}"): something in the calculation before it is missing`)
+  return engine(what, text, ...more)
+}
 /** Tells the engine that a call that goes on for long is not stuck. */
 export const breathe = (globalThis as unknown as { breathe: () => void }).breathe
 
@@ -52,8 +60,8 @@ export const host = {
   put(thing: number, at: V3, turn: Q4): void { ask("put", "", thing, ...at, ...turn) },
   /** 0: gone. 1: solid and still. 2: loose. 3: drawn, but not solid. */
   body(thing: number, as: 0 | 1 | 2 | 3): void { ask("body", "", thing, as) },
-  /** Another model for a thing. */
-  model(thing: number, model: string): void { ask("model", model, thing) },
+  /** Another model for a thing. Tells whether it is one that the thing can have. */
+  model(thing: number, model: string): boolean { return numbers("model", model, thing).length > 0 },
   /** Where a thing is, for loose ones, and how fast. */
   where(thing: number): { at: V3; turn: Q4; speed: V3 } {
     const n = numbers("where", "", thing)

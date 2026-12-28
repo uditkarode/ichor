@@ -624,7 +624,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             }
             if w.text("view") is .Some(v) { s.set_behind(v == "behind")? }
             if w.plain.len() > 0 || w.text("x") is .Some(_) || w.text("z") is .Some(_) {
-                if s.plays.len() > 0 { fail Refused { why: "in a game the rules move the player", valid: ["press", "replay"], example: "press w seconds=1" } }
+                if s.plays.len() > 0 { fail Refused { why: "in a game the rules move the player", valid: ["press", "put", "replay"], example: "put bar.middle" } }
                 if w.text("x") is .None || w.text("z") is .None { fail Refused { why: "walk to needs x= and z=, the place to walk to", example: "walk to x=-14 z=12" } }
                 let to = math.Vec3.new(w.number("x", 0.0)?, 0.0, w.number("z", 0.0)?)
                 s.walk_to(to.x, to.z, w.number("run", 0.0)? != 0.0)?
@@ -808,6 +808,14 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         "click" => {
             s.click(w.plain[0])?
             s.run_on(1, 1.0 / 60.0)?
+        }
+        "put" => {
+            s.put_somewhere(if w.plain.len() > 0 { std.json.encode(w.plain[0]) } else {
+                if w.text("x") is .None || w.text("z") is .None { fail Refused { why: "put needs a spot, a thing, or x= and z=", example: "put bar.middle" } }
+                "[${w.number("x", 0.0)?},${w.number("y", 0.0)?},${w.number("z", 0.0)?}]"
+            })?
+            s.run_on(1, 1.0 / 60.0)?
+            s.put_player(mut j)
         }
         "replay" => s.replay(w, mut j)?
         "mark" => {

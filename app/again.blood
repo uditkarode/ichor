@@ -66,7 +66,7 @@ priv fn Session.begin_replay(mut s: Session, w: Words) -> Again needs { ichor.sc
         if m.brought != "" { let _ = s.ask_play("engine_bring", m.brought)? }
         s.plays[0].played.brought = m.brought.clone()
         try { s.begin_play(m.how)? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
-        let steps = [match (try std.json.decode<Step>(l)).ok() { .Some(x) => x.dt.to_f32(), .None => TEST_TICK } for l in all if !l.starts_with(PRESSED)]
+        let steps = [match (try std.json.decode<Step>(l)).ok() { .Some(x) => x.dt.to_f32(), .None => TEST_TICK } for l in all if is_step(l)]
         s.plays[0].again = move all
         s.plays[0].again_at = 0
         s.plays[0].source = .Before
@@ -118,13 +118,20 @@ priv fn Session.give_back(mut s: Session) needs { ichor.script.Js, std.sys.Fs } 
     s.plays[0].source = .Player
 }
 
-/// How the entry of a button begins that `click` pressed between two steps.
-const PRESSED: str = "{\"pressed\":"
+/// Whether an entry is what someone did at the keys in one step. The others are what commands did between two steps.
+priv fn is_step(line: str) -> bool { line.starts_with("{\"dt\":") }
 
 /// Presses a button on a screen of the game.
 fn Session.click(mut s: Session, button: str) needs { ichor.script.Js, std.sys.Fs } fails { Refused, ichor.motion.MotionError } {
-    let line = "$PRESSED${std.json.encode(button)}}"
+    let line = "{\"pressed\":${std.json.encode(button)}}"
     let _ = s.ask_play("engine_tick", line)?
+    s.plays[0].played.lines.push(line)
+}
+
+/// Puts the player of the game somewhere. `where_` is the name of a spot or a thing, or a point, as JSON.
+fn Session.put_somewhere(mut s: Session, where_: str) needs { ichor.script.Js, std.sys.Fs } fails { Refused, ichor.motion.MotionError } {
+    let line = "{\"put\":$where_}"
+    s.hear_out(s.ask_play("engine_tick", line)?)
     s.plays[0].played.lines.push(line)
 }
 
@@ -136,7 +143,7 @@ fn Session.next_line(mut s: Session) -> str needs { ichor.script.Js, std.sys.Fs 
         if at >= s.plays[0].again.len() { return "" }
         s.plays[0].again_at += 1
         line = s.plays[0].again[at].clone()
-        if !line.starts_with(PRESSED) { break }
+        if is_step(line) { break }
         let _ = s.plays[0].ask(mut s.motion, "engine_tick", line)?
         s.plays[0].played.lines.push(line.clone())
     }

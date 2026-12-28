@@ -2,8 +2,8 @@
 ///
 /// A small box stands at the point, and the light on its brightest side counts, which is the one that others see best. Lamps,
 /// the sun and the moon come straight, with rays to what may be in their way. What comes from surfaces and through windows is
-/// found out once for each point of a wide grid, when someone is there for the first time. It depends on the place alone, so
-/// that it does not matter who asks first.
+/// found out once for each point of a wide grid, when someone is there for the first time, and again when doors, furniture or
+/// lamps of a game are arranged in another way.
 namespace ichor.light
 
 /// So many of the strongest lamps get rays at the point, and at each place that light bounces off.
@@ -50,8 +50,11 @@ priv fn Sides.most(s: Sides) -> f32 {
 pub struct Light {
     priv lamps: Vec<Lamp>
     priv sky: Sky
-    /// What was found out about points of the grid.
-    priv known: Map<u64, Sides> = Map.new()
+    /// What was found out about points of the grid, for each way in which things stood then.
+    priv known: Map<(u64, u64), Sides> = Map.new()
+    priv arrangement: u64 = 0
+    /// Where the lamps are that belong to things which stand somewhere.
+    priv standing: Vec<Option<math.Transform>> = []
 }
 
 /// Finds the lamps of a scene, also those that move. It is more exact after `ichor.scene.Scene.find_colors`, as `ichor.motion.Motion.new`
@@ -69,6 +72,20 @@ pub fn Light.new(s: ichor.scene.Scene, sky: Sky) -> Light {
 
 /// The light below a sky without any lamp.
 pub fn Light.outside(sky: Sky) -> Light { Light { lamps: [], sky } }
+
+/// Whether something that moves gives light.
+pub fn Light.shines(l: Light, mover: u64) -> bool { l.lamps.any(|x| x.shining.mover == .Some(mover.to_u32())) }
+
+/// Points of the grid that are kept, for all arrangements together.
+priv const MOST_KNOWN: u64 = 20000
+
+/// Tells that things stand in another way. `arrangement` is a number for the way in which they do.
+pub fn Light.arrange(mut l: Light, m: ichor.motion.Motion, arrangement: u64) {
+    if arrangement == l.arrangement { return }
+    l.arrangement = arrangement
+    l.standing = [if x.shining.mover is .Some(n) { m.standing_place_of(n.to_u64()) } else { .None } for x in l.lamps]
+    if l.known.len() > MOST_KNOWN { l.known.clear() }
+}
 
 /// Changes what is in the sky and how strong lamps are.
 pub fn Light.under(mut l: Light, sky: Sky) {
@@ -91,18 +108,20 @@ priv fn Light.weigh(mut l: Light) {
 }
 
 /// The light that comes straight from the strongest lamps, the sun and the moon.
-priv fn Light.straight(l: Light, m: ichor.motion.Motion, at: math.Vec3, rays: u64, still: bool, side: Option<math.Vec3>) -> Sides {
+priv fn Light.straight(l: Light, m: ichor.motion.Motion, at: math.Vec3, rays: u64, meets: ichor.motion.Meets, side: Option<math.Vec3>, carried: [(u64, math.Transform)]) -> Sides {
     let out = Sides {}
     // The strongest first: what they give without anything in the way, the direction, and the distance up to them.
     let best: [(f32, math.Vec3, f32); 12] = [(0.0f32, math.Vec3.ZERO, 0.0f32); 12]
     let rest: f32 = 0.0
-    for x in l.lamps {
+    for n_lamp in 0..l.lamps.len() {
+        let x = l.lamps[n_lamp]
         if x.bright <= 0.0 { continue }
         let to = x.shining.middle.sub(at)
         let wide = x.shining.wide
         if x.shining.mover is .Some(n) {
-            if still { continue }
-            let .Some(place) = m.place_of(n.to_u64()) else { continue }
+            let found: Option<math.Transform> = if meets == .All { m.place_of(n.to_u64()) } else if n_lamp < l.standing.len() { l.standing[n_lamp] } else { .None }
+            for c in carried { if c.0 == n.to_u64() { found = .Some(c.1) } }
+            let .Some(place) = found else { continue }
             to = place.transform_point3(x.shining.middle).sub(at)
             let (a, b, c) = (place.x_axis, place.y_axis, place.z_axis)
             wide = a.abs().scale(wide.x).add(b.abs().scale(wide.y)).add(c.abs().scale(wide.z))
@@ -134,14 +153,14 @@ priv fn Light.straight(l: Light, m: ichor.motion.Motion, at: math.Vec3, rays: u6
         let (lux, way, far) = best[k]
         if lux <= 0.0 { break }
         if k > 0 { sum += lux }
-        if far > 0.0 && m.glance(at, at.add(way.scale(far)), still) is .Some(_) { continue }
+        if far > 0.0 && m.glance(at, at.add(way.scale(far)), meets) is .Some(_) { continue }
         if k > 0 { weaker.add(way, lux) } else { out.add(way, lux) }
     }
     // As much of the others is hidden as of the weaker ones here, and they come from the same sides. The strongest lamp tells
     // little about them, since it may be the only one in a room.
     out.mix(weaker, if sum > 0.0 { 1.0 + rest / sum } else { 1.0 })
     let (high, lux) = l.sky.high_light()
-    if lux > 0.0 && high.y > 0.0 && (if side is .Some(n) { high.dot(n) > 0.0 } else { true }) && m.glance(at, at.add(high.scale(FAR * 2.0)), still) is .None { out.add(high, lux) }
+    if lux > 0.0 && high.y > 0.0 && (if side is .Some(n) { high.dot(n) > 0.0 } else { true }) && m.glance(at, at.add(high.scale(FAR * 2.0)), meets) is .None { out.add(high, lux) }
     out
 }
 
@@ -153,7 +172,7 @@ priv fn spread(k: u64, count: u64) -> math.Vec3 {
     math.Vec3.new(r * std.f32.cos(a), y, r * std.f32.sin(a))
 }
 
-/// The light that comes to a place from the sky and from all surfaces around it, as they are without what moves.
+/// The light that comes to a place from the sky and from all surfaces around it, as they are without what is loose.
 priv fn Light.around(l: Light, m: ichor.motion.Motion, at: math.Vec3) -> Sides {
     let out = Sides {}
     let sky = Sides {}
@@ -163,17 +182,17 @@ priv fn Light.around(l: Light, m: ichor.motion.Motion, at: math.Vec3) -> Sides {
     let part = 4.0 / LOOKS.to_f32()
     for k in 0..LOOKS {
         let way = spread(k, LOOKS)
-        let .Some(h) = m.glance(at, at.add(way.scale(FAR)), true) else {
+        let .Some(h) = m.glance(at, at.add(way.scale(FAR)), .Standing) else {
             if way.y > 0.0 { sky.add(way, open * part) }
             continue
         }
         let n = if h.normal.dot(way) > 0.0 { h.normal.scale(-1.0) } else { h.normal }
         let from_ = h.at.add(n.scale(0.02))
-        let light = l.straight(m, from_, BOUNCE_RAYS, true, .Some(n))
+        let light = l.straight(m, from_, BOUNCE_RAYS, .Standing, .Some(n), [])
         let lux = light.to.dot(n.max(math.Vec3.ZERO)) + light.back.dot(n.scale(-1.0).max(math.Vec3.ZERO))
         // One look at the sky, more often where more of its light comes from.
         let up = n.add(spread((k * 29 + 7) % LOOKS, LOOKS).scale(0.98)).normalize_or_zero()
-        if up.y > 0.0 && m.glance(from_, from_.add(up.scale(FAR)), true) is .None { lux += open }
+        if up.y > 0.0 && m.glance(from_, from_.add(up.scale(FAR)), .Standing) is .None { lux += open }
         hits += 1.0
         white += h.white
         out.add(way, lux * h.white * part)
@@ -192,9 +211,10 @@ priv fn key_of(x: i32, y: i32, z: i32) -> u64 {
     part(x) | (part(y) << 21) | (part(z) << 42)
 }
 
-/// Lux at a point, on the brightest side of a small box there.
-pub fn Light.lux(mut l: Light, m: ichor.motion.Motion, at: math.Vec3) -> f32 {
-    let out = l.straight(m, at, RAYS, false, .None)
+/// Lux at a point, on the brightest side of a small box there. `carried` has the places of what moves with things in someone's
+/// hands, which have none in `m`.
+pub fn Light.lux(mut l: Light, m: ichor.motion.Motion, at: math.Vec3, carried: [(u64, math.Transform)] = []) -> f32 {
+    let out = l.straight(m, at, RAYS, .All, .None, carried)
     let scaled = at.sub(math.Vec3.splat(OFF)).scale(1.0 / GRID)
     let base = scaled.floor()
     let part = scaled.sub(base)
@@ -205,8 +225,8 @@ pub fn Light.lux(mut l: Light, m: ichor.motion.Motion, at: math.Vec3) -> f32 {
         if w < 0.02 { continue }
         let p = base.add(corner)
         let point = p.scale(GRID).add(math.Vec3.splat(OFF))
-        if m.glance(at, point.add(point.sub(at).normalize_or_zero().scale(ROOM)), true) is .Some(_) { continue }
-        let key = key_of(p.x.to_i32(), p.y.to_i32(), p.z.to_i32())
+        if m.glance(at, point.add(point.sub(at).normalize_or_zero().scale(ROOM)), .Standing) is .Some(_) { continue }
+        let key = (l.arrangement, key_of(p.x.to_i32(), p.y.to_i32(), p.z.to_i32()))
         let sides = l.known.lookup(key) ?? l.around(m, point)
         l.known.insert(key, sides)
         sum.mix(sides, w)

@@ -154,10 +154,15 @@ function finish(w: World, p: PersonState): void {
   w.tell(p, "done", { task: name })
 }
 function giveUp(w: World, p: PersonState): void {
-  const name = p.task.name
+  const { name, to, who } = p.task
   p.task = resting(w.s.time)
   p.sneaks = false
-  w.story.add(w.s.time, `${p.name} is stuck`, `${p.name} is stuck at ${short(p.at)}, in the task ${name}`)
+  const goal = to ?? (who ? (w.thing(who) ?? w.person(who))?.at ?? null : null)
+  const what = `${p.name} is stuck`
+  // Rules can send someone there again at once, and what is in the way takes a while to find.
+  const again = w.story.has(what, w.s.time - 1)
+  const guilty = goal && !again && !host.way(p.at, goal) ? w.blockers(p.at, goal) : []
+  if (!again) w.story.add(w.s.time, what, `${what} at ${short(p.at)}, in the task ${name}${guilty.length ? `: ${guilty.join(" and ")} ${guilty.length > 1 ? "are" : "is"} in the way` : ""}`)
   w.tell(p, "stuck", { task: name })
 }
 
@@ -486,7 +491,7 @@ function work(w: World, p: PersonState, dt: number): void {
       }
       halt(p, dt)
       const since = now - p.act.begun
-      if (KNOCKS.some(at => since >= at && since - dt < at)) w.emit("knock", p.act.to!, 1, p.name)
+      if (KNOCKS.some(at => since >= at && since - dt < at)) w.emit("knock", p.act.to!, {}, p.name)
       return
     }
     case "act": {

@@ -19,7 +19,7 @@ export default character({
         world.state.seen += 1
       }
       self.mood = "chasing"
-      if ("is_player" in who) self.follow(who, { run: true, distance: 0.5 })
+      if (who.is_player) self.follow(who, { run: true, distance: 0.5 })
     },
     lose({ self, last }) {
       if (self.mood !== "chasing") return

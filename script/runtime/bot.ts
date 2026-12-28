@@ -3,7 +3,7 @@ import type { Files, TestDef } from "./defs.js"
 import { breathe, host } from "./host.js"
 import type { V3 } from "./host.js"
 import { nearest, Refusal } from "./refusal.js"
-import { add, clamp, flat, headingTo, sub, wrapped } from "./vec.js"
+import { add, clamp, distance, flat, headingTo, sub, wrapped } from "./vec.js"
 import { inWords, REST } from "./world.js"
 import type { Input, World } from "./world.js"
 import type { Screens } from "./screens.js"
@@ -100,7 +100,7 @@ export class Bot {
     const i: Input = { ...REST, dt: TICK, yaw: this.yaw, pitch: this.pitch, sneak: this.low, ...more }
     breathe()
     this.count++
-    if (moment(this.w, this.screens, i) || this.w.s.player.heading !== i.yaw) this.adopt()
+    if (moment(this.w, this.screens, i) || this.w.turned(i)) this.adopt()
     this.faced = this.w.s.player.heading
     watcher?.(this.w, this.screens, i)
     return i
@@ -189,15 +189,7 @@ export class Bot {
   protected noWay(to: V3, name: string): Failed {
     const w = this.w
     const from = w.s.player.at
-    const guilty: string[] = []
-    for (const t of w.s.things) {
-      if (t.gone || t.holder || (w.kindOf(t).body ?? "still") !== "still") continue
-      const n = w.number(t)
-      host.body(n, 0)
-      if (host.way(from, to)) guilty.push(t.name)
-      host.body(n, 1)
-      host.put(n, t.at, t.turn)
-    }
+    const guilty = w.blockers(from, to)
     const here = w.map.areaOf(from) ?? "where the player is"
     const what = guilty.map(n => `${n} ${JSON.stringify(w.thing(n)!.state)}`).join(" and ")
     return new Failed(guilty.length ? `there is no way from ${here} to ${name}: ${what} ${guilty.length > 1 ? "are" : "is"} in the way` : `there is no way from ${here} to ${name}`,
@@ -241,7 +233,12 @@ export class Bot {
     const def = t ? w.kindOf(t) : w.characterOf(w.person(name)!)
     if (!def.on?.["use"] && !("carry" in def && def.carry)) throw new Failed(`${name} can't be used: its kind ${x.kind} has no \`use\` rule and no \`carry\``, { example: "on: { use({ self, by }) { } }" })
     if (w.hint(x) === null) throw new Failed(`${name} can't be used now: the hint of its kind ${x.kind} gives null`)
-    throw new Failed(`the player can't reach ${name}: ${sees ? `${sees} is in front of it` : `it is ${flat(w.s.player.at, x.at).toFixed(1)} m away and ${(x.at[1] - w.s.player.at[1]).toFixed(1)} m high, or behind something`}`)
+    const eyes = w.eyes(w.s.player)
+    const middle = w.middle(name)
+    const hit = host.ray(eyes, middle, t ? w.number(t) : -1)
+    const before = hit && hit.share < 0.98 ? (hit.thing >= 0 ? w.s.things[hit.thing]!.name : "a wall or something else of the scene") : sees
+    const far = distance(eyes, middle)
+    throw new Failed(`the player can't reach ${name}: ${before ? `${before} is in front of it` : far > reach ? `it is ${far.toFixed(1)} m from their eyes, and they reach ${reach} m` : `they look at it from ${far.toFixed(1)} m, and it is not what they aim at`}`, before && w.thing(before) ? { blocked: [before] } : {})
   }
   take(name: string): void {
     this.use(name)

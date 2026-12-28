@@ -289,6 +289,8 @@ class Filler {
     for (const o of b.taken) {
       if (o.u0 >= u + hu + air - TOUCH || o.u1 <= u - hu - air + TOUCH || o.v0 >= v + hv + air - TOUCH || o.v1 <= v - hv - air + TOUCH || o.y0 >= y1 - TOUCH || o.y1 <= y0) continue
       if (o.of === t.name || o.what === "thing" && o.of === how.on) continue
+      // A stain or a rug can be below someone's feet.
+      if (o.what === "thing" && this.placed[o.of] && (t.facts.person && this.placed[o.of]!.body === "thin" || t.facts.body === "thin" && this.placed[o.of]!.person)) continue
       if (o.what !== "thing") {
         if (how.passes || isThin || how.on || isFlat && o.what !== "door" && o.what !== "window" || !o.hard && !how.loose || o.of !== "" && o.of === how.beside) continue
         if (o.what === "door" && how.doors) continue
@@ -562,8 +564,9 @@ class Filler {
     if (typeof at !== "string") {
       const area = w.in ?? areaOf(this.level, [at[0], at[1] + 0.1, at[2]])
       if (!area) { this.why = "that point is in no area"; return null }
-      const b = this.board(area), [u, v] = inward(b.area.axes, at[0], at[2])
-      return this.free(t, w, b, u, v, how)
+      const b = this.board(area), [u, v] = inward(b.area.axes, at[0], at[2]), up = at[1] - b.area.floor
+      // A point above the floor tells how high it is.
+      return this.free(t, w.height === undefined && !t.facts.person && up > 0.05 ? { ...w, height: up } : w, b, u, v, how)
     }
     const p = this.level.spots[at]!, area = w.in ?? at.split(".")[0]!, b = this.board(area), [u, v] = inward(b.area.axes, p[0], p[2])
     return this.around(t, w, b, u, v, 0, 1.6, { ...how, doors: t.facts.person })
@@ -767,6 +770,8 @@ function explain(f: Filler, t: Item, place: string): Refusal {
     if (area) offer(`in: "${area}"`, { in: area })
   } else if (w.at !== undefined) {
     what = `${t.name} can't be at ${typeof w.at === "string" ? w.at : `[${w.at.join(", ")}]`}`
+    const high = f.level.areas[typeof w.at === "string" ? w.at.split(".")[0]! : area ?? areaOf(f.level, w.at as V3) ?? ""]?.height
+    if (w.height !== undefined && high && w.height + t.size[1] > high) { const height = Math.floor((high - t.size[1]) * 100) / 100; offer(`height: ${height}`, { ...w, height }) }
     const home = typeof w.at === "string" ? w.at.split(".")[0]! : areaOf(f.level, w.at as V3)
     if (home) { for (const s in f.level.spots) if (s.startsWith(`${home}.`) && s !== w.at) offer(`at: "${s}"`, { ...w, at: s }); offer(`in: "${home}"`, { in: home }) }
   } else if (w.fills !== undefined) {

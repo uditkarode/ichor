@@ -390,6 +390,7 @@ pub fn Motion.step(mut m: Motion, seconds: f32) fails { MotionError } {
         begin_sweeps(mut m, dt * n.to_f32())?
         for _ in 0..n { forward(mut m, dt)? }
         end_sweeps(mut m)?
+        calm(mut m)?
     } catch { e => fail told(e) }
 }
 

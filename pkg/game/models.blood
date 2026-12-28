@@ -94,6 +94,10 @@ pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<
         let name = word_in(m, "name") ?? ""
         let size = place_in(m, "size") ?? math.Vec3.ONE
         let parts = if m.get_view("parts") is .Some(list) { parts_in(list) } else { [] }
+        if word_in(m, "off") is .Some(lit) {
+            for k in 0..out.len() { if out[k].name == lit { out.append_move([s.without_glow(out[k], name)]) } }
+            continue
+        }
         let made = try {
             if parts.len() > 0 { s.add_model(name, size, parts)? }
             else if word_in(m, "file") is .Some(file) { s.add_model_file(name, std.path.join(folders.game, "assets/$file"), .Some(size), number_in(m, "turn") ?? 0.0)? }

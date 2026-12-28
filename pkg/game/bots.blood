@@ -22,7 +22,7 @@ pub fn play_alone(folders: Folders, library: str, place: Option<str>, crew: Crew
     defer g.close()
     try {
         let mistakes = g.check_types()?
-        if g.tell("engine_found", mistakes, library)? != "" { return g.tell("engine_answer", "", library)? }
+        if g.tell("engine_runs", mistakes, library)? != "" { return g.tell("engine_answer", "", library)? }
         let places: Vec<str> = if place is .None { g.places()? } else { [g.place_named(place)?] }
         let answers: Vec<str> = []
         for p in places { answers.push(g.play_place(p, library, crew, LONG_NS / places.len())?) }

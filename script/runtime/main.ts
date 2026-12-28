@@ -6,12 +6,15 @@ import { Bot, Failed, moment, watched } from "./bot.js"
 import { Bots } from "./bots.js"
 import { sorted } from "./defs.js"
 import type { Data, Files, KindDef, ModelDef, PlaceDef } from "./defs.js"
+import { unlit } from "./handover.js"
 import type { Base, Filling, MaterialMade, ModelMade } from "./handover.js"
 import { host } from "./host.js"
+import type { V3 } from "./host.js"
 import { help } from "./help.js"
 import { find, listOf } from "./find.js"
 import type { Asked } from "./find.js"
 import { kernelHelp } from "./kernel_help.js"
+import { topic } from "./topics.js"
 import { callAgain, cloned, fits, openKernels, renewed, revived, saved, useWorld } from "./kernels.js"
 import { declared } from "./names.js"
 import { nearest, Refusal, unknown } from "./refusal.js"
@@ -149,7 +152,7 @@ const calls: Record<string, (text: string) => unknown> = {
       const kind = files.kinds.get(t.kind)
       if (!kind) continue
       models.add(t.model)
-      things.push({ name: t.name, kind: t.kind, model: t.model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), at: BELOW, turn: [0, 0, 0, 1], shown: true })
+      things.push({ name: t.name, kind: t.kind, model: t.model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), at: BELOW, turn: [0, 0, 0, 1], shown: true, forms: formsOf(t.kind, t.model) })
     }
     for (const [n, p] of Object.entries(def.things)) {
       const at = placed.get(n)
@@ -159,12 +162,15 @@ const calls: Record<string, (text: string) => unknown> = {
       if (!kind) { people.push({ name: n, kind: p.put, figure: files.characters.get(p.put)!.figure, at: at.at, heading: at.heading }); continue }
       const model = modelName(p.put, kind.model)
       models.add(model)
-      things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), at: at.at, turn: at.turn, shown: true })
+      things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), at: at.at, turn: at.turn, shown: true, forms: formsOf(p.put, model, p.where["state"]) })
     }
-    // A pose can show any of the game's own models later.
-    for (const m of files.models.keys()) models.add(m)
+    const all = new Set(things.flatMap(t => t.forms))
+    for (const m of all) models.add(m)
     const { view, figure } = files.game.player ?? {}
-    filling = { models: [...models].map(m => (m.startsWith("box of ") ? boxMade(files, m) : modelMade(files.models.get(m), m, library.models[m]!))), things, people, player: figure ?? (view === "behind" ? library.figures[0] ?? null : null) }
+    const made = (m: string): ModelMade => (m.startsWith("box of ") ? boxMade(files, m) : modelMade(files.models.get(m), m, library.models[m]!))
+    const lit = [...models].filter(m => !m.endsWith(unlit("")))
+    filling = { models: [...lit.map(made), ...lit.filter(m => all.has(unlit(m))).map(m => ({ ...made(m), name: unlit(m), off: m }))], things, people, player: figure ?? (view === "behind" ? library.figures[0] ?? null : null) }
+    laid!.count(things.map(t => t.name))
     laidOut.add(name)
     found.failed.push(...problems.map(told))
     return { filling, problems: problems.map(told) }
@@ -184,9 +190,13 @@ const calls: Record<string, (text: string) => unknown> = {
   /** One frame of the live game. The engine gives the keys that went down as they are called on the keyboard. */
   engine_tick(text: string) {
     const w = running()
-    const i = JSON.parse(text) as Input & Handling & { size: [number, number]; pressed?: string }
-    // What `ichor do click` did between two frames.
+    const i = JSON.parse(text) as Input & Handling & { size: [number, number]; pressed?: string; put?: string | V3 }
+    // What `ichor do click` and `ichor do put` did between two frames.
     if (i.pressed !== undefined) { screens!.click(w, i.pressed); return undefined }
+    if (i.put !== undefined) {
+      w.playerFace.put(typeof i.put === "string" && (w.thing(i.put) ?? w.person(i.put)) ? { next_to: i.put } : { at: i.put })
+      return shown(w, true)
+    }
     const own = game().files.game.keys ?? {}
     const pressed = i.keys
     i.keys = Object.keys(own).filter(name => pressed.includes(own[name]!))
@@ -194,7 +204,7 @@ const calls: Record<string, (text: string) => unknown> = {
     if (free) screens!.handle(w, { ...i, keys: pressed.filter(k => !Object.values(own).includes(k)) })
     const plays = !w.s.screens.paused && w.s.stage === "play"
     const again = moment(w, screens!, i)
-    return shown(w, again || (plays && w.s.player.heading !== i.yaw))
+    return shown(w, again || (plays && w.turned(i)))
   },
 
   /** Models by their names, as the engine makes them. */
@@ -208,7 +218,7 @@ const calls: Record<string, (text: string) => unknown> = {
   /** What there is to know about a word. */
   engine_help(text: string) {
     const { word, types, own, kernels } = JSON.parse(text) as { word: string; types: string; own: Asked["own"]; kernels: Record<string, string> }
-    return listOf(word, own) ?? kernelHelp(word, kernels) ?? help(word, types)
+    return listOf(word, own) ?? kernelHelp(word, kernels) ?? topic(word, readLibrary()) ?? help(word, types)
   },
 
   /** What fits a few words, for `ichor make`. */
@@ -316,6 +326,11 @@ const calls: Record<string, (text: string) => unknown> = {
     found.failed.push(...loadProblems, ...explain(text))
     return found.failed.length ? found.failed.length : undefined
   },
+  /** The same for a game that is to run, which names that nothing uses are no hindrance for. */
+  engine_runs(text: string) {
+    found.failed.push(...loadProblems, ...explain(text, UNUSED))
+    return found.failed.length ? found.failed.length : undefined
+  },
 
   /** All that `try` found. */
   engine_answer() {
@@ -339,8 +354,9 @@ const calls: Record<string, (text: string) => unknown> = {
     const bot = new Bot(w, files, { place: w.s.place, play() {} }, screens!)
     try {
       const result = f({ bot, world: w.face, player: w.playerFace, level: asked(laid!) })
-      return { ok: true, result: plain(result), ...(w.logs.length ? { log: w.logs.slice(-40) } : {}), ...(w.problems.length ? { problems: takeProblems(w) } : {}) }
-    } catch (e) { return { ok: false, failed: [{ step: bot.step, second: tenth(w.s.time), ...told(e), happened: w.story.told(HAPPENED) }], ...(w.logs.length ? { log: w.logs.slice(-40) } : {}) } }
+      const problems = [...found.failed, ...takeProblems(w)]
+      return { ok: true, result: plain(result), ...(w.logs.length ? { log: w.logs.slice(-40) } : {}), ...(problems.length ? { problems } : {}) }
+    } catch (e) { return { ok: false, failed: [{ step: bot.step, second: tenth(w.s.time), ...told(e), happened: w.story.told(HAPPENED) }, ...found.failed], ...(w.logs.length ? { log: w.logs.slice(-40) } : {}) } }
   },
 
   /** Puts the lines of the compiler into the form that all answers have. */
@@ -408,6 +424,19 @@ const takeProblems = (w: World): (Told & { rule: string; count: number })[] => {
   return out
 }
 
+/** The models that a thing can have, its own first: those that the file of its kind and its state name, and the same without light when a pose can switch it off. */
+function formsOf(kind: string, own: string, state: Record<string, Data> = {}): string[] {
+  const { files, library } = game()
+  const def = files.kinds.get(kind)!
+  if (!def.pose) return [own]
+  const text = host.file(`kinds/${kind}.js`)
+  // A name that is put together from parts can be that of any model of the game.
+  const mixed = /\bmodel\s*:[^,\n]*(`|\+)/.test(text)
+  const named = mixed ? [...files.models.keys()] : [...[...text.matchAll(/["'](\w+)["']/g)].map(m => m[1]!), ...Object.values(state).filter(v => typeof v === "string")].filter(m => files.models.has(m) || m in library.models)
+  const all = [...new Set([own, ...named])]
+  return /\blit\b/.test(text) ? all.flatMap(m => [m, unlit(m)]) : all
+}
+
 /** A model that a kind describes as a box has the kind's name. */
 const modelName = (kind: string, m: string | { box: [number, number, number] }): string => (typeof m === "string" ? m : `box of ${kind}`)
 function boxMade(files: Files, name: string): ModelMade {
@@ -455,7 +484,7 @@ function fresh(seed: number): WorldState {
     place: laid!.name, time: 0, tick: 0, dt: 1 / 60, dice: seed | 0, stage: "play", ending: "", shared: { ...copy(files.game.state), ...copy(arrival?.shared) },
     things: f.things.map(t => ({
       name: t.name, kind: t.kind, state: { ...copy(files.kinds.get(t.kind)!.state), ...copy(brought.get(t.name)?.state ?? def.things[t.name]!.where["state"]) }, home: { at: [...t.at], turn: [...t.turn] },
-      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: brought.has(t.name) ? "player" : null, model: t.model, copies: {},
+      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: brought.has(t.name) ? "player" : null, model: t.model, lit: true, copies: {},
     })),
     people: f.people.map(p => {
       const where = def.things[p.name]!.where
@@ -512,8 +541,11 @@ function plain(x: unknown, depth = 0): unknown {
   return Object.fromEntries(Object.entries(x).slice(0, 100).map(([k, v]) => [k, plain(v, depth + 1)]))
 }
 
-/** One mistake that the compiler found, in a line of its own and the lines below it that begin with a space. */
-function explain(text: string): Told[] {
+/** What the compiler says about names that nothing uses. */
+const UNUSED = ["6133", "6192", "6196", "6198", "6199", "6205"]
+
+/** One mistake that the compiler found, in a line of its own and the lines below it that begin with a space. Those with the numbers in `but` are left out. */
+function explain(text: string, but: readonly string[] = []): Told[] {
   const { files, library } = game()
   const lists: Record<string, () => string[]> = {
     KindName: () => [...files.kinds.keys(), ...files.characters.keys()],
@@ -540,6 +572,7 @@ function explain(text: string): Told[] {
     const file = m[1]!.replace(/^.*?((?:kinds|places|ui|assets|tests)\/[^/]+|game\.ts|[^/]+)$/, "$1")
     const why = m[5]!.replace(/State<NoInfer<(.*?)>>/g, "$1").replace(/import\("ichor"\)\./g, "").replace(/\(\(index: number\) => string \| undefined\) \| /g, "")
     const t: Told = { why, at: `${file}:${m[2]}` }
+    if (but.includes(m[4]!)) continue
     // Code for `ichor run` may return something in some cases only.
     if (m[4] === "7030" && file === "run.ts") continue
     // What follows from a mistake that is already told.

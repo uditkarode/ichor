@@ -138,7 +138,7 @@ pub fn trial(folders: Folders, library: str, aim: Aim, code: str) -> str needs {
     defer g.close()
     try {
         let mistakes = g.check_types()?
-        if g.tell("engine_found", mistakes, library)? != "" { return g.tell("engine_answer", "", library)? }
+        if g.tell("engine_runs", mistakes, library)? != "" { return g.tell("engine_answer", "", library)? }
         if aim.mark is .Some(n) {
             let .Some((m, lines)) = read_mark(folders, n) else { return "{\"ok\":false,\"failed\":[{\"why\":\"there is no mark $n\",\"valid\":${std.json.encode(marks_of(folders)?)}}]}" }
             if m.brought != "" { let _ = g.tell("engine_bring", m.brought, library)? }

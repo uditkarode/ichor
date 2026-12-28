@@ -150,8 +150,10 @@ declare module "ichor" {
     seconds?: number
     /** Whether it is there at all. true by default. */
     shown?: boolean
-    /** Another model for it, out of those named in `models` of its asset. */
+    /** Another model for it, from assets/ or the library, such as a broken one. Its name has to be written in this file. */
     model?: ModelName
+    /** Whether what glows on its model gives light. true by default. `ichor help light` has a lamp with a switch. */
+    lit?: boolean
   }
 
   /** What each rule gets. */
@@ -176,6 +178,8 @@ declare module "ichor" {
   export interface Body {
     readonly name: ThingName
     readonly kind: KindName
+    /** Whether it is the player. */
+    readonly is_player: boolean
     /** The `label` of its kind, for what the player reads. */
     readonly label: string
     readonly at: Vec3
@@ -191,13 +195,16 @@ declare module "ichor" {
     after(seconds: number, event: string): void
     /** Calls one of `events` now. */
     send(event: string): void
-    /** Makes a sound here, which characters hear too. `loud` is 1 for how loud it usually is, and 0.1 is 20 dB quieter. */
-    sound(name: SoundName, how?: { readonly loud?: number }): void
+    /** Makes a sound here. `ichor help sounds` lists them all. */
+    sound(name: SoundName, how?: Loudness): void
     /** Puts it somewhere else at once. */
     put(where: Where): void
   }
+  /** `loud` is 1 for how loud a sound usually is, and 0.1 is 20 dB quieter. Characters hear it too, but with `only_player` it is for the player alone, as a heartbeat is. */
+  export interface Loudness { readonly loud?: number; readonly only_player?: boolean }
   /** A thing with its state: `self.open`, `world.thing("safe").open`. */
   export type Thing<S = {}> = S & Body & {
+    readonly is_player: false
     /** Who holds it. */
     readonly holder: Person | null
     /** Takes it out of the world. */
@@ -265,7 +272,7 @@ declare module "ichor" {
     hear?(e: CharacterEvent<S> & { readonly sound: Heard }): void
     /** Their task is done. */
     done?(e: CharacterEvent<S> & { readonly task: Task }): void
-    /** They can't get where the task sends them. */
+    /** They can't get where the task sends them. A shut door is in their way like a wall: `self.use("office_door")` opens it, and they can go through once it is open. */
     stuck?(e: CharacterEvent<S> & { readonly task: Task }): void
     hit?(e: CharacterEvent<S> & { readonly speed: number }): void
   }
@@ -278,7 +285,6 @@ declare module "ichor" {
 
   /** The player or a character. */
   export interface Person extends Body {
-    readonly is_player: boolean
     /** Where they look, as a direction. */
     readonly facing: Vec3
     /** Meters a second. */
@@ -290,7 +296,7 @@ declare module "ichor" {
     readonly items: readonly Thing[]
     /** Whether they have a thing, by its name or its kind. */
     has(what: ThingName | KindName): boolean
-    /** Puts a thing into their pockets. */
+    /** Puts a thing into their pockets. What is in their hand stays there. */
     give(what: Thing | ThingName): void
     /** Takes it out of their pockets and puts it in front of their feet. */
     drop(what: Thing | ThingName): void
@@ -324,7 +330,7 @@ declare module "ichor" {
     /** Says a line while they go on with their task. The player reads it, and others near hear it. */
     say(text: string, how?: { readonly seconds?: number }): void
     wait(seconds: number): void
-    /** Goes there and reaches out. The `use` rule runs when the hand is there. */
+    /** Goes there and reaches out. The `use` rule runs when the hand is there, and `done` right after that, when a door only begins to open. */
     use(what: Thing | ThingName): void
     /** Goes there, bends for it as far as it takes, and has it in the hand. */
     pickUp(what: Thing | ThingName): void
@@ -342,11 +348,13 @@ declare module "ichor" {
   // The world
 
   export interface Player extends Person {
-    /** How much light falls on them, from 0 for pitch dark to 1 for a lit room. */
+    /** How much light falls on them, from 0 for pitch dark to 1 for a lit room. It is found out ten times a second. */
     readonly lit: number
     readonly runs: boolean
     /** What they look at and can reach. */
     readonly target: Thing | Character | null
+    /** Turns their view to something at once. */
+    lookAt(what: Body | ThingName | Spot | Vec3): void
   }
   export interface World {
     /** Seconds since the place began. */
@@ -376,14 +384,15 @@ declare module "ichor" {
     /** A number from 0 to 1, or from `low` to `high`. It is the same in every run of a test. */
     random(low?: number, high?: number): number
     pick<T>(list: readonly T[]): T
-    /** Makes a sound at a place, which characters hear too. */
-    sound(name: SoundName, at: Vec3 | Spot, how?: { readonly loud?: number }): void
-    /** Lux at a point. A lit room has 100, a street at night 5, and moonlight 0.2. */
+    /** Makes a sound at a place. */
+    sound(name: SoundName, at: Vec3 | Spot, how?: Loudness): void
+    /** Lux at a point, with all lamps as they were after the last tick. A lit room has 100, a street at night 5, and moonlight 0.2. */
     light(at: Vec3): number
     win(text?: string): void
     lose(text?: string): void
     /** Goes to another place, at its start or at a spot in it. The player keeps what they carry, and `state` goes on. A place begins anew each time, so what has to last goes into `state`. */
     goTo(place: PlaceName, how?: { readonly at?: Spot }): void
+    /** Begins this place anew, with `world.state` and the things of the player as they were when they came to it. */
     restart(): void
     /** Another time of day or weather, or parts of one. */
     look(look: LookName | Look): void
@@ -391,7 +400,28 @@ declare module "ichor" {
     log(...what: readonly unknown[]): void
   }
   export type LookName = "clear" | "noon" | "golden" | "dusk" | "night" | "overcast" | "rain"
-  export interface Look { readonly from?: LookName; readonly sun?: { readonly height?: number; readonly heading?: number }; readonly clouds?: number; readonly fog?: number; readonly rain?: number; readonly wet?: number; readonly wind?: number; readonly exposure?: number; readonly warmth?: number; readonly lamps?: number }
+  /** The sky, the weather and the camera. What it leaves out is that of `from`, or stays as it is. */
+  export interface Look {
+    readonly from?: LookName
+    /** Degrees above the horizon, below 0 for dusk and night, and the direction that it is in. */
+    readonly sun?: { readonly height?: number; readonly heading?: number }
+    /** From 0 for a clear sky to 1. */
+    readonly clouds?: number
+    /** 0.0003 is clear air, 0.002 a haze over a street, and 0.02 a fog that hides what is 100 m away. */
+    readonly fog?: number
+    /** From 0 to 1. */
+    readonly rain?: number
+    /** How wet the ground is, from 0 to 1. */
+    readonly wet?: number
+    /** Meters a second. */
+    readonly wind?: number
+    /** Steps of the camera beside what it finds by itself: 1 is twice as bright, -1 half as bright. It changes the picture, and not what characters see. */
+    readonly exposure?: number
+    /** From 0 to 1, how yellow lamps are. */
+    readonly warmth?: number
+    /** How strong all lamps are, 1 by default and 0 for a power cut. */
+    readonly lamps?: number
+  }
 
   // ---------------------------------------------------------------------------------------------------------------
   // Places
@@ -443,12 +473,12 @@ declare module "ichor" {
     readonly in?: AreaName
     /** On top of a thing or a surface, or inside a thing whose `top` is below its height, as in an open safe. */
     readonly on?: ThingName | SurfaceName
-    /** With its back to a wall of the area. */
+    /** With its back to a wall of the area, at the free place nearest to the middle of that. */
     readonly against?: Direction
     /** In a corner of the area. */
     readonly corner?: "north_east" | "south_east" | "south_west" | "north_west"
     readonly next_to?: ThingName | SurfaceName | Spot
-    /** At a spot, or at a point of the world. */
+    /** At a spot, or at a point of the world, which can be above the floor. */
     readonly at?: Spot | Vec3
     /** In a doorway, as a door is: "office.door". */
     readonly fills?: Spot
@@ -456,7 +486,7 @@ declare module "ichor" {
     readonly side?: Direction | "left" | "right" | "front" | "behind"
     /** Meters between it and `next_to`, or from the wall. */
     readonly gap?: number
-    /** Meters above the floor, for what hangs on a wall. */
+    /** Meters above the floor, for what hangs on a wall or, with `at`, from the ceiling. */
     readonly height?: number
     /** Meters from the middle along the wall or the surface, to the right as one faces it. */
     readonly shift?: number
@@ -649,7 +679,8 @@ declare module "ichor" {
   // Tests
 
   /**
-   * A test, the default export of a file in tests/. A bot plays through the controls that a player has, without drawing.
+   * A test, the default export of a file in tests/. A bot plays through the controls that a player has, without drawing. A test is
+   * about one place: when a rule goes on to another one, the bot does nothing more.
    * @example
    * export default test({
    *   place: "cafe_night",

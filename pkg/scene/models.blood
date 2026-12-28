@@ -296,6 +296,26 @@ fn hull_corners(points: [math.Vec3], size: math.Vec3) -> Vec<math.Vec3> {
     out
 }
 
+/// The same model with all of its lamps off.
+pub fn Scene.without_glow(mut s: Scene, m: Model, name: str) -> Model {
+    let pieces: Vec<(u32, math.Transform)> = []
+    for p in m.pieces {
+        let mesh = s.meshes[p.0.to_u64()]
+        let material = s.materials[mesh.material.to_u64()]
+        if material.emissive == math.Vec3.ZERO {
+            pieces.push(p)
+            continue
+        }
+        material.emissive = math.Vec3.ZERO
+        s.materials.push(material)
+        s.material_names.push(s.material_names[mesh.material.to_u64()].clone())
+        mesh.material = (s.materials.len() - 1).to_u32()
+        s.meshes.push(mesh)
+        pieces.push(((s.meshes.len() - 1).to_u32(), p.1))
+    }
+    Model { name: name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, solids: m.solids.clone(), material: m.material, pieces }
+}
+
 /// Puts a model into the scene as something that moves and begins at `at`. Returns its object, and its movers with the places
 /// that they have on it. Several models can go into the same object.
 pub fn Scene.place_model(mut s: Scene, m: Model, object: Option<u32>, at: math.Transform) -> (u32, Vec<(u64, math.Transform)>) {

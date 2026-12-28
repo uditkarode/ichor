@@ -63,6 +63,17 @@ test "a door that swings pushes loose things ahead of it, and makes the player g
     assert m.within(p.at.add(math.Vec3.new(0.0, 1.0, 0.0)), math.Vec3.new(0.1, 0.3, 0.1), 0.0, .None)?.things.len() == 0
 }
 
+test "a small thing that is thrown at a shut door stays on this side of it" {
+    for speed in [6.0f32, 9.0, 10.0, 14.0, 20.0] {
+        let m = hall()?
+        let _ = m.add_thing(thing("door", box_of(0.045, 2.0, 0.9), .Still, math.Vec3.ZERO))?
+        let key = m.add_thing(Thing { weight: .Some(0.02), ..thing("key", box_of(0.07, 0.01, 0.03), .Loose, math.Vec3.new(-0.9, 1.2, 0.0)) })?
+        m.push_thing(key, math.Vec3.new(speed, 0.5, 0.0))?
+        for _ in 0..90 { m.step(1.0 / 60.0)? }
+        assert m.where_is(key)?.at.x < 0.0
+    }
+}
+
 test "whoever stands between a door and a wall comes out of there" {
     let m = hall()?
     // The hinge is 0.1 m from the wall, and the door opens until it is along the wall.

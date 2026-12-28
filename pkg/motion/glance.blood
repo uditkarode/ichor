@@ -28,18 +28,39 @@ priv fn white_in(id: u64) -> f32 {
     if w == 0 { USUAL_WHITE } else { (w.to_f32() / WHITEST.to_f32()) * (w.to_f32() / WHITEST.to_f32()) }
 }
 
-/// What light meets on the straight way from one place to another. With `still` only what stands still for good counts.
-pub fn Motion.glance(m: Motion, from: math.Vec3, to: math.Vec3, still: bool) -> Option<Glance> {
+/// What a ray of light can meet: only what the scene itself has, or things that stand somewhere too, such as doors and
+/// furniture, or also those that roll and fall.
+@derive(Eq) pub enum Meets { Scene, Standing, All }
+
+priv fn mask_of(x: Meets) -> u64 {
+    match x {
+        .Scene => SCENERY | SHADE
+        .Standing => SCENERY | SHADE | PLACED
+        .All => SCENERY | SHADE | PLACED | LOOSE
+    }
+}
+
+/// What light meets on the straight way from one place to another.
+pub fn Motion.glance(m: Motion, from: math.Vec3, to: math.Vec3, meets: Meets) -> Option<Glance> {
     let way = to.sub(from)
     let far = std.f32.max(way.length(), 1.0e-6)
     let begin: f32 = 0.0
     for _ in 0..PANES {
         let rest = way.scale(1.0 - begin)
-        let .Some(h) = (m.world.cast_ray_closest(pos(from.add(way.scale(begin))), vec3(rest), bbox3d.QueryFilter { mask_bits: if still { SCENERY | SHADE } else { SCENERY | SHADE | LOOSE | PLACED } }) ?? .None) else { return .None }
+        let .Some(h) = (m.world.cast_ray_closest(pos(from.add(way.scale(begin))), vec3(rest), bbox3d.QueryFilter { mask_bits: mask_of(meets) }) ?? .None) else { return .None }
         let share = begin + h.fraction * (1.0 - begin)
         if h.user_material_id & CLEAR == 0 { return .Some(Glance { share, at: from.add(way.scale(share)), normal: from3(h.normal), white: white_in(h.user_material_id) }) }
         begin = share + BEHIND / far
         if begin >= 1.0 { return .None }
+    }
+    .None
+}
+
+/// Where a mover is that belongs to a thing that is not loose, if it is shown.
+pub fn Motion.standing_place_of(m: Motion, mover: u64) -> Option<math.Transform> {
+    let first = m.first_thing()
+    for i in 0..m.roles.len() {
+        if m.roles[i].mode != .Loose && m.bodies[first + i].parts.any(|p| p.mover == mover) { return m.place_of(mover) }
     }
     .None
 }

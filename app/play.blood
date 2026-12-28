@@ -116,7 +116,10 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
     let roles = [role_of(p) for p in filling.people]
     if filling.player is .Some(figure) { roles.append_move([role_of(ichor.game.Role { name: "player", kind: "player", figure: figure.clone(), at: [x for x in base.start], heading: 0.0 })]) }
     let own = std.path.join(std.path.parent(base.scene ?? "assets/none.gltf") ?? ".", "people")
-    let people = load_people(mut s, [std.path.join(folders.engine, "assets/people"), std.path.join(folders.engine, own), std.path.join(folders.game, OWN_FIGURES)], 0, chairs, roles)?
+    let from_ = [std.path.join(folders.engine, f) for f in FIGURES]
+    if !FIGURES.any(|f| f == own) { from_.push(std.path.join(folders.engine, own)) }
+    from_.push(std.path.join(folders.game, OWN_FIGURES))
+    let people = load_people(mut s, from_, 0, chairs, roles)?
     people.enter(mut s)
     motion.host(people.all.len(), ichor.sound.Stuff.Cloth.index())?
     stage.first = people.first_role()
@@ -131,7 +134,7 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         let stamp = stamp_of(folders)?
         let g = ichor.game.Game.open(folders, library, .None)?
         let mistakes = g.check_types()?
-        if g.tell("engine_found", mistakes, library)? != "" { fail ichor.game.Wrong { json: g.tell("engine_answer", "", library)? } }
+        if g.tell("engine_runs", mistakes, library)? != "" { fail ichor.game.Wrong { json: g.tell("engine_answer", "", library)? } }
         let which = g.place_named(place)?
         let Made { scene, stage, motion, people, names, base, filling, bodied } = make_place(mut g, folders, library, which)?
 
@@ -280,7 +283,7 @@ priv fn Session.input(mut s: Session, seconds: f32) -> str {
 }
 
 /// Reads what a tick told: mistakes of rules, and where a rule turned the player to.
-priv fn Session.hear_out(mut s: Session, answer: str) {
+fn Session.hear_out(mut s: Session, answer: str) {
     if answer == "" { return }
     let .Some(v) = (try { std.json.Value.parse_bytes(std.bytes.of_str(answer))? }) .ok() else { return }
     if v.get_view("problems") is .Some(all) { for i in 0..all.len() { if all.at_view(i) is .Some(x) { s.plays[0].tell_once(x.encode()) } } }
@@ -493,7 +496,7 @@ priv fn Session.renew(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, st
 /// Checks the scripts that were just read. Returns whether they ask for the scene and the things that are there.
 priv fn Play.fits(mut p: Play, mut m: ichor.motion.Motion, keep: str) -> bool needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { ichor.game.Wrong, ichor.game.Broken, ichor.motion.MotionError, std.sys.IoError } {
     let mistakes = p.game.check_types()?
-    if p.game.tell("engine_found", mistakes, p.library)? != "" { fail ichor.game.Wrong { json: p.game.tell("engine_answer", "", p.library)? } }
+    if p.game.tell("engine_runs", mistakes, p.library)? != "" { fail ichor.game.Wrong { json: p.game.tell("engine_answer", "", p.library)? } }
     let _ = p.game.place_named(.Some(p.place.clone()))?
     let _ = p.ask(mut m, "engine_bring", keep)?
     let (_, base) = p.game.lay(p.place, p.library)?

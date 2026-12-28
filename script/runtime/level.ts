@@ -25,6 +25,8 @@ export interface Laid {
   start: { at: V3; heading: number }
   /** Works out where all things are. `sizes` are those of the library's models. What is wrong with the place goes to `problems`. */
   fill(sizes: Record<string, V3>, problems: Refusal[]): Map<string, Placed>
+  /** Tells how the engine counts the things, by the names of all in their order. */
+  count(names: readonly string[]): void
   /** A labelled picture and the facts of the place as it was filled. */
   plan(how: Omit<PlanDef, "name">): Plan
   questions: Questions
@@ -48,8 +50,7 @@ export function levelOf(files: Files, name: string): Laid {
   const def = files.places.get(name)!, place = def as unknown as PlaceFacts, layout = base(place, scenes, [...files.materials.keys()])
   let sizes: Record<string, V3> = {}, kinds: Record<string, KindFacts> = {}
   let filled: Filled = { things: {}, start: { at: layout.start.at, heading: 0 }, spots: layout.spots, refused: [] }
-  // The engine counts the things in the order of the place, without the characters.
-  const numbers = new Map(Object.keys(def.things).filter(n => files.kinds.has(def.things[n]!.put)).map((n, i) => [n, i]))
+  let numbers = new Map<string, number>()
   const number = (n: string): number => numbers.get(n) ?? -1
   /** The things as they are now, for those that a question is about. */
   const now = (): Record<string, Placed> => {
@@ -93,6 +94,7 @@ export function levelOf(files: Files, name: string): Laid {
       problems.push(...[...layout.refused, ...filled.refused].map(r => new Refusal(r.why, { ...r.more, at: entry(`places/${name}.js`, r.more.at ?? "") })))
       return new Map(Object.entries(filled.things))
     },
+    count(names) { numbers = new Map(names.map((n, i) => [n, i])) },
     plan: how => plan(place, layout, filled, { name, ...how }),
   }
 }

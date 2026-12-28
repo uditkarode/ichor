@@ -1,4 +1,6 @@
 /** Finds what ichor.d.ts says about a word. */
+import { COMMANDS, commandHelp } from "./topics.js"
+
 interface Entry { name: string; about: string; example: string | null; code: string; members: { name: string; about: string; code: string }[] }
 
 const clean = (comment: string): string => comment.replace(/^\s*\/\*\*|\*\/\s*$/g, "").split("\n").map(l => l.replace(/^\s*\* ?/, "")).join("\n").trim()
@@ -54,7 +56,9 @@ export function help(word: string, text: string): object {
         "game.ts": "game({ title, first, state })", "kinds/NAME.ts": "kind({ ... }) for a thing, character({ ... }) for someone", "places/NAME.ts": "place({ areas, things, start, goal })",
         "ui/NAME.tsx": "screen({ show, view })", "assets/NAME.ts": "model({ size, parts }) or material({ of, color, rough }). ichor make \"WORDS\" finds either", "tests/NAME.ts": "test({ place, play })", "brief.md": "what the game is, in the words of whoever asked for it",
       },
-      lists: "ichor help models and ichor help materials list what is there, with sizes",
+      commands: Object.fromEntries(Object.entries(COMMANDS).map(([n, c]) => [n, c.about])),
+      begin: "Write brief.md, then the files, and after each change run ichor try. Look at the game with ichor serve and ichor do shot",
+      lists: "ichor help models, materials, sounds and figures list what is there, and ichor help light tells about lamps and the dark",
       more: "ichor help WORD tells about one of: " + all.filter(e => e.example).map(e => e.name).join(", ") + ", or any word that a rule can use",
     }
   }
@@ -66,11 +70,12 @@ export function help(word: string, text: string): object {
   // A function such as kind says little without what it takes.
   const near = all.filter(x => exact.some(e => x.name === `${e.name[0]!.toUpperCase()}${e.name.slice(1)}Def` || (e.name === "put" && x.name === "Where")))
   const members = all.flatMap(e => e.members.filter(m => m.name.toLowerCase() === w).map(m => ({ name: `${e.name}.${m.name}`, ...(m.about ? { about: m.about } : {}), code: m.code })))
-  if (exact.length || members.length) return { ok: true, found: [...exact, ...near].map(told).concat(members).slice(0, 8) }
+  const command = commandHelp(word)
+  if (command || exact.length || members.length) return { ok: true, ...command, ...(exact.length || members.length ? { found: [...exact, ...near].map(told).concat(members).slice(0, 8) } : {}) }
   const about = [
     ...all.filter(e => e.name.toLowerCase().includes(w) || e.about.toLowerCase().includes(w)).map(e => ({ name: e.name, ...(e.about ? { about: e.about } : {}) })),
     ...all.flatMap(e => e.members.filter(m => m.name.toLowerCase().includes(w) || m.about.toLowerCase().includes(w)).map(m => ({ name: `${e.name}.${m.name}`, code: m.code, ...(m.about ? { about: m.about } : {}) }))),
   ]
   if (about.length) return { ok: true, found: about.slice(0, 12), ...(about.length > 12 ? { more: about.length - 12 } : {}) }
-  return { ok: false, error: `nothing here is about "${word}"`, valid: all.filter(e => e.example).map(e => e.name), example: "ichor help kind" }
+  return { ok: false, error: `nothing here is about "${word}"`, valid: [...all.filter(e => e.example).map(e => e.name), ...Object.keys(COMMANDS), "models", "materials", "sounds", "figures", "light", "kernels"], example: "ichor help kind" }
 }
