@@ -222,7 +222,12 @@ fn Session.begin_play(mut s: Session, how: str) needs { ichor.script.Js, std.sys
     s.plays[0].played.lines = []
     let answer = s.plays[0].ask(mut s.motion, "engine_begin", how)?
     s.hear_out(answer)
-    if s.player.body is .Some(_) { s.set_behind(answer.contains("\"behind\":true"))? }
+    let shoulder = ichor.game.Shoulder.told(answer)
+    s.player.shoulder = shoulder ?? ichor.game.Shoulder {}
+    if s.player.body is .Some(_) {
+        s.set_behind(shoulder is .Some(_))?
+        s.player.boom = -1.0
+    }
     let painted = s.plays[0].ask(mut s.motion, "engine_paint", "[${s.r.settings.width},${s.r.settings.height}]")?
     s.hear_out(painted)
     s.player.pawn = s.plays[0].stage.pawn.clone()

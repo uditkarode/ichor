@@ -55,7 +55,9 @@ priv fn Session.go_back(mut s: Session, text: [u8], file: str) needs { ichor.gpu
     }
     let of: Vec<f32> = []
     if v.get_view("player") is .Some(p) { if p is .List { items } { for k in 0..items.len() { of.push((items[k].as_f64() ?? 0.0).to_f32()) } } }
+    let shoulder = s.player.shoulder
     s.player = Player.of_numbers(of)
+    s.player.shoulder = shoulder
     s.player.body = if s.people.led is .Some(l) { .Some(l.who) } else { .None }
     s.player.behind = s.player.behind && s.player.body is .Some(_)
     if s.player.on { s.look_out(0.0) }

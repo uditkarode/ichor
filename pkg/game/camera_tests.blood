@@ -1,0 +1,43 @@
+/// Tests of the camera behind the player and of what follows something in the world on the screens.
+namespace ichor.game
+
+/// A floor with a wall three meters high, whose near side is at `z`.
+priv fn walled(z: f32) -> ichor.motion.Motion fails { ichor.motion.MotionError } {
+    let s = open_floor()
+    let mesh = s.add_box(math.Vec3.new(8.0, 1.5, 0.2), 0)
+    let object = s.add_object("wall", false)
+    s.instances.push(ichor.scene.Instance { mesh, object, to_world: math.Transform.from_translation(math.Vec3.new(0.0, 1.5, z + 0.2)) })
+    ichor.motion.Motion.new(s, [], kinds_of(s), [])?
+}
+
+test "the camera behind the player stays in front of a wall and has its own shoulder" {
+    let head = math.Vec3.new(0.0, 1.6, 0.0)
+    let north = math.Vec3.new(0.0, 0.0, -1.0)
+    let left = Shoulder { back: 3.0, right: -0.5, up: 0.2 }
+    let (beside, free) = left.room(walled(9.0)?, head, north)
+    assert (free - 3.0).abs() < 0.01 && beside.distance(math.Vec3.new(-0.475, 1.79, 0.0)) < 0.02
+    let (_, held) = left.room(walled(1.0)?, head, north)
+    assert held > 0.7 && held < 1.0 - LENS_ROOM + 0.01
+}
+
+test "the player of game.ts tells where the camera is" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let yard = "import { place } from \"ichor\"\nexport default place({ things: {}, start: { at: [0, 0, 1] } })\n"
+        let cases: [(str, Option<Shoulder>); 3] = [("", .None), ("view: \"behind\"", .Some(Shoulder {})), ("view: \"behind\", camera_back: 3, camera_right: -0.5", .Some(Shoulder { back: 3.0, right: -0.5 }))]
+        for c in cases {
+            let folders = write_game([("game.ts", GAME.replace("first:", "player: { ${c.0} }, first:")), ("places/yard.ts", yard.clone())])?
+            defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+            let g = Game.open(folders, LIBRARY, .None)?
+            defer g.close()
+            let set = g.set("yard", LIBRARY)?
+            let told = Shoulder.told(g.call(mut set.stage, mut set.motion, "engine_begin", "{\"seed\":1}")?)
+            match c.1 {
+                .None => assert told is .None
+                .Some(s) => {
+                    let .Some(t) = told else { fail odd("no camera") }
+                    assert (t.back - s.back).abs() < 0.001 && (t.right - s.right).abs() < 0.001 && (t.up - s.up).abs() < 0.001
+                }
+            }
+        }
+    }
+}

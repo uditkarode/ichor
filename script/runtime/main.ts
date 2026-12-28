@@ -195,7 +195,7 @@ const calls: Record<string, (text: string) => unknown> = {
     screens.update(world)
     free = false
     host.mouse(false)
-    return { problems: takeProblems(world), turn: [world.s.player.heading, world.s.player.pitch], behind: game().files.game.player?.view === "behind", ...(remade.length ? { remade } : {}) }
+    return { problems: takeProblems(world), turn: [world.s.player.heading, world.s.player.pitch], behind: world.shoulder, ...(remade.length ? { remade } : {}) }
   },
 
   /** Shows the screens of a place that just began, in the size of the picture. */

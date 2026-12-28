@@ -193,7 +193,9 @@ export class World {
 
   kindOf(t: ThingState): KindDef { return this.files.kinds.get(t.kind)! }
   characterOf(p: PersonState): CharacterDef { return this.files.characters.get(p.kind)! }
-  get hands(): Required<Omit<PlayerDef, "figure">> { return { view: "eyes", walk: 1.6, run: 4, sneak: 0.9, reach: 2, throws: 9, ...this.files.game.player } }
+  get hands(): Required<Omit<PlayerDef, "figure">> { return { view: "eyes", walk: 1.6, run: 4, sneak: 0.9, reach: 2, throws: 9, camera_back: 2.2, camera_right: 0.75, camera_up: 0.15, ...this.files.game.player } }
+  /** Meters back, to the right and up from the player's head to the camera, or null when that is in their eyes. */
+  get shoulder(): V3 | null { const h = this.hands; return h.view === "behind" ? [Math.max(h.camera_back, 0), h.camera_right, h.camera_up] : null }
   modelOf(t: ThingState): ModelDef | null { return this.files.models.get(t.model) ?? null }
   thing(name: string): ThingState | null { const i = this.numbers.get(name); return i === undefined ? null : this.s.things[i]! }
   person(name: string): PersonState | null { return name === "player" ? this.s.player : this.s.people.find(p => p.name === name) ?? null }
