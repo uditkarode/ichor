@@ -124,7 +124,7 @@ test "cushions swell and eggs are as large as they say" { provide { std.sys.MemF
     let s = Scene.new()
     let soft = s.add_model("soft", math.Vec3.new(0.5, 0.2, 0.5), [ModelPart { shape: .Cushion(math.Vec3.new(0.5, 0.16, 0.5), 0.03, 0.02) }])?
     let b = s.bounds(Instance { mesh: 0, object: 0, to_world: math.Transform.IDENTITY })
-    assert near(b.min.y, -0.02, 0.01) && near(b.max.y, 0.18, 0.01) && near(b.max.x, 0.27, 0.01) && soft.size.y == 0.2
+    assert near(b.min.y, -0.02, 0.01) && near(b.max.y, 0.18, 0.01) && near(b.max.x, 0.25 + 0.02 * 0.16 / 0.5, 0.01) && soft.size.y == 0.2
     let egg = empty()
     egg.add_egg(math.Vec3.new(0.05, 0.07, 0.04), math.Transform.IDENTITY)
     let a = look_at(egg)

@@ -17,7 +17,7 @@ pub enum Shape {
     Egg(math.Vec3)
     /// Its radius and its height.
     Cylinder(f32, f32)
-    /// A box with soft sides, as cushions have them: its width, height and depth, how round its edges are, and how far its sides swell.
+    /// A box with soft sides, as cushions have them: its width, height and depth, how round its edges are, and how far its largest sides swell.
     Cushion(math.Vec3, f32, f32)
     /// An outline that is turned around y, of points with their distance from there and their height. Then how round its edges are, and its
     /// depth over its width.
@@ -59,22 +59,24 @@ priv fn turned(degrees: math.Vec3) -> math.Quat {
 /// Points across the side of a box whose sides swell.
 priv const SWELL_STEPS: u64 = 12
 
-/// Adds a box around the origin whose edges are quarters of circles. Its sides swell by `swell` meters towards their middle. Pictures lie
-/// flat on them.
+/// Adds a box around the origin whose edges are quarters of circles. Its largest sides swell by `swell` meters towards their middle, and
+/// narrow ones less. Pictures lie flat on them.
 priv fn Faces.add_rounded_box(mut f: Faces, size: math.Vec3, round: f32, swell: f32, up: math.Vec3, place: math.Transform) {
     let half = size.scale(0.5)
-    let r = std.f32.clamp(round, 0.0002, std.f32.min(half.x, std.f32.min(half.y, half.z)))
+    let r = std.f32.min(std.f32.max(round, 0.0002), std.f32.min(half.x, std.f32.min(half.y, half.z)))
     let core = half.sub(math.Vec3.splat(r))
     // Lines across a side: over the round edge, and from there to the other one.
     let steps: u64 = if r < 0.003 { 1 } else if r < 0.02 { 3 } else { 6 }
     let bends: Vec<f32> = [std.f32.tan(std.f32.PI * 0.25 * i.to_f32() / steps.to_f32()) for i in 0..steps + 1]
     let axes: [math.Vec3; 3] = [math.Vec3.X, math.Vec3.Y, math.Vec3.Z]
+    let widest = std.f32.max(std.f32.min(size.x, size.y), std.f32.max(std.f32.min(size.y, size.z), std.f32.min(size.x, size.z)))
     for axis in 0..3u64 { for sign in [1.0f32, -1.0] {
         let n = axes[axis].scale(sign)
         let y = axes[if axis == 1 { 2 } else { 1 }]
         let x = y.cross(n)
         // The top of the picture is where the grain goes, or upwards.
         let top = if up.dot(n).abs() > 0.5 { if size.dot(x.abs()) > size.dot(y) { x.abs() } else { y } } else { up }
+        let out = swell * std.f32.min(size.dot(x.abs()), size.dot(y)) / widest
         let points: Vec<Point> = []
         let line: Vec<(f32, f32)> = []
         for i in 0..steps + 1 { line.push((-1.0, -bends[steps - i])) }
@@ -86,9 +88,9 @@ priv fn Faces.add_rounded_box(mut f: Faces, size: math.Vec3, round: f32, swell: 
             let p = inner.add(way.scale(r))
             if swell > 0.0 {
                 let (s, t) = (1.0 - a.0 * a.0, 1.0 - b.0 * b.0)
-                p = p.add(n.scale(swell * s * s * t * t))
+                p = p.add(n.scale(out * s * s * t * t))
                 let slope: fn(f32, f32, f32, f32) -> f32 = { a, s, t, long => 4.0 * a * s * t * t / std.f32.max(long, 1.0e-4) }
-                way = way.add(x.scale(swell * slope(a.0, s, t, core.dot(x.abs())))).add(y.scale(swell * slope(b.0, t, s, core.dot(y)))).normalize_or_zero()
+                way = way.add(x.scale(out * slope(a.0, s, t, core.dot(x.abs())))).add(y.scale(out * slope(b.0, t, s, core.dot(y)))).normalize_or_zero()
             }
             // Parts that look the same show other places of the picture.
             let q = f.flat(p.add(place.translation), way, n, top)

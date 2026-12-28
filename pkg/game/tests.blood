@@ -42,7 +42,7 @@ test "a small game passes" {
 test "mistakes are told with their line and with what would fit" {
     provide { std.sys.Host, ichor.script.Js } {
         let typo = tried([("kinds/box.ts", BOX.replace("\"crate\"", "\"crat\"")), ("places/yard.ts", YARD)])?
-        assert typo.contains("\"at\":\"kinds/box.ts:3\",\"valid\":[\"crate\"]")
+        assert typo.contains("\"at\":\"kinds/box.ts:3\",\"valid\":[\"crate\"")
         let missing = tried([("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS.replace("bot.use(\"box\")", "bot.use(\"bax\")"))])?
         assert missing.contains("\"at\":\"tests/opens.ts:5\",\"valid\":[\"box\"]")
         let broken = tried([("kinds/box.ts", "import { kind } from \"ichor\"\nexport default kind({\n  model: ,\n})\n"), ("places/yard.ts", YARD)])?

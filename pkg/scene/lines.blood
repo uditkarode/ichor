@@ -113,22 +113,32 @@ fn Faces.add_lathe(mut f: Faces, outline: [math.Vec2], round: f32, oval: f32, pl
     let around = std.f32.TAU * most / f.coating.wide
     // What is thick enough for more than one picture has no seam.
     if around > 1.0 { around = std.f32.round(around) }
-    let points: Vec<Point> = Vec.with_capacity(steps.len() * (sides + 1))
+    // Pictures go around what stands upright, and lie flat on what looks up or down.
+    let lies: fn(Step, Step) -> bool = { a, b => (b.p.y - a.p.y).abs() < (b.p.x - a.p.x).abs() }
     let far: f32 = 0.0
-    for k in 0..steps.len() {
-        let s = steps[k]
-        if k > 0 { far += s.p.distance(steps[k - 1].p) }
-        for i in 0..sides + 1 {
-            let part = i.to_f32() / sides.to_f32()
-            let (x, z) = std.f32.sin_cos(part * std.f32.TAU)
-            points.push(Point {
-                p: place.transform_point3(math.Vec3.new(x * s.p.x, s.p.y, z * s.p.x * oval))
-                n: place.transform_vector3(math.Vec3.new(x * s.way.y, -s.way.x, z * s.way.y / oval).normalize_or_zero())
-                t: place.transform_vector3(math.Vec3.new(z, 0.0, -x * oval).normalize_or_zero()), u: part * around, v: -far / f.coating.wide
-            })
+    let begin: u64 = 0
+    while begin + 1 < steps.len() {
+        let flat = lies(steps[begin], steps[begin + 1])
+        let end = begin + 1
+        while end + 1 < steps.len() && lies(steps[end], steps[end + 1]) == flat { end += 1 }
+        let points: Vec<Point> = Vec.with_capacity((end - begin + 1) * (sides + 1))
+        for k in begin..end + 1 {
+            let s = steps[k]
+            if k > begin { far += s.p.distance(steps[k - 1].p) }
+            for i in 0..sides + 1 {
+                let part = i.to_f32() / sides.to_f32()
+                // The last points are the first ones again, to the last digit.
+                let (x, z) = std.f32.sin_cos((i % sides).to_f32() / sides.to_f32() * std.f32.TAU)
+                let p = math.Vec3.new(x * s.p.x, s.p.y, z * s.p.x * oval)
+                let n = math.Vec3.new(x * s.way.y, -s.way.x, z * s.way.y / oval).normalize_or_zero()
+                let q = if flat { f.flat(p, n, if steps[begin].p.x < steps[end].p.x { math.Vec3.NEG_Y } else { math.Vec3.Y }, math.Vec3.Z) }
+                    else { Point { p, n, t: math.Vec3.new(z, 0.0, -x * oval).normalize_or_zero(), u: part * around, v: -far / f.coating.wide } }
+                points.push(Point { p: place.transform_point3(p), n: place.transform_vector3(n), t: place.transform_vector3(q.t.sub(n.scale(q.t.dot(n))).normalize_or_zero()), u: q.u, v: q.v })
+            }
         }
+        f.add_rows(points, sides + 1)
+        begin = end
     }
-    f.add_rows(points, sides + 1)
 }
 
 /// The values between those at the points of a line, without going beyond them. `along` counts the points.

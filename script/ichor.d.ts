@@ -496,7 +496,7 @@ declare module "ichor" {
    * ]
    */
   export type Part = (
-    /** Width, height and depth. With `swell` its sides are soft, as those of a cushion, and stick out by so many meters in the middle. */
+    /** Width, height and depth. With `swell` its sides are soft, as those of a cushion: the largest ones stick out by so many meters in the middle. */
     | { readonly box: Vec3; readonly round?: number; readonly swell?: number }
     /** Its radius, or the width, height and depth of an egg. */
     | { readonly ball: number | Vec3 }
