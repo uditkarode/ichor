@@ -188,14 +188,14 @@ priv fn way_out(ear: math.Vec3, mut dice: Dice, ask: |math.Vec3, math.Vec3, f32|
     let toward = dice.direction()
     let (p, d) = (ear, toward)
     let left = even(1.0)
-    let out = Shelter { open: std.simd.f32x4.from_array(WALL_LETS) }
-    for k in 0..TURNS {
+    let out = Shelter { open: std.simd.f32x4.from_array(WALL_LETS), inside: 1.0 }
+    for _ in 0..TURNS {
         let .Some(m) = ask(p, d, REACH_OUT) else {
             out.open = plus(out.open, left)
             out.side = toward
+            out.inside = 0.0
             break
         }
-        if k == 0 { out.inside = 1.0 }
         let n = if m.normal.dot(d) > 0.0 { m.normal.scale(-1.0) } else { m.normal }
         let q = p.add(d.scale(m.distance))
         left = times(left, through_air(m.distance))
@@ -240,7 +240,7 @@ fn Shelter.lets(s: Shelter, i: u64) -> simd<f32, 4> {
         // Most ways up from a room meet the roof or windows several times.
         .RainOnRoof => even(std.f32.min(s.roof * 0.4, 12.0))
         .RainOnPanes => even(std.f32.min(s.panes * 0.6, 1.0))
-        // A room is quiet by itself where nearly all ways end at a wall.
+        // A room is where nearly no way leads out.
         .Room => even(std.f32.clamp((s.inside - 0.75) / 0.2, 0.0, 1.0))
         _ => std.simd.f32x4.min(scaled(s.open, 1.0 / FIELD), even(1.0))
     }
