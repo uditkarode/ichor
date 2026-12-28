@@ -18,6 +18,8 @@ const PERSON: u64 = 8
 const PROP: u64 = 16
 /// Solid things that scripts place.
 const PLACED: u64 = 32
+/// Cloth, such as that of awnings, which only light meets.
+const SHADE: u64 = 64
 const LOST_BELOW: f32 = -50.0
 
 /// An instance that moves with a body. `mover` is its place in `ichor.scene.Scene.movers`.
@@ -136,8 +138,9 @@ priv fn join(points: [math.Vec3]) -> (Vec<math.Vec3>, Vec<u32>) {
     (kept, of)
 }
 
-/// The scenery's triangles near the start, as one mesh, and the materials that its triangles have.
-priv fn scenery(s: ichor.scene.Scene, kinds: [u8]) -> (Option<bbox3d.Mesh>, Vec<bbox3d.SurfaceMaterial>) {
+/// The scenery's triangles near the start, as one mesh, and the materials that its triangles have. `cloth` asks for the cloth
+/// in place of what is solid.
+priv fn scenery(s: ichor.scene.Scene, kinds: [u8], cloth: bool) -> (Option<bbox3d.Mesh>, Vec<bbox3d.SurfaceMaterial>) {
     let ids: Vec<u64> = []
     let points: Vec<bbox3d.Vec3> = []
     let of: Vec<u8> = []
@@ -147,7 +150,7 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8]) -> (Option<bbox3d.Mesh>, Vec<
         if s.objects[o].moves || s.objects[o].bends { continue }
         let mesh = s.meshes[i.mesh.to_u64()]
         let m = s.materials[mesh.material.to_u64()]
-        if m.flags & (ichor.scene.MATERIAL_CUTOUT | ichor.scene.MATERIAL_BLEND | ichor.scene.MATERIAL_FOLIAGE | ichor.scene.MATERIAL_CLOTH) != 0 { continue }
+        if m.flags & (ichor.scene.MATERIAL_CUTOUT | ichor.scene.MATERIAL_BLEND | ichor.scene.MATERIAL_FOLIAGE) != 0 || (m.flags & ichor.scene.MATERIAL_CLOTH != 0) != cloth { continue }
         let b = s.bounds(i)
         let size = b.max.sub(b.min)
         if std.f32.max(std.f32.max(size.x, size.y), size.z) < SOLID_FROM { continue }
@@ -157,7 +160,7 @@ priv fn scenery(s: ichor.scene.Scene, kinds: [u8]) -> (Option<bbox3d.Mesh>, Vec<
         if near.distance(s.view.eye) > SOLID_WITHIN { continue }
         let places = [i.to_world.transform_point3(position(s, mesh.first_vertex.to_u64() + k)) for k in 0..mesh.vertices.to_u64()]
         let joined = join(places)
-        let id = surface_id(kinds[mesh.material.to_u64()], m)
+        let id = surface_id(kinds[mesh.material.to_u64()], s, m)
         let at: u64 = 0
         while at < ids.len() && ids[at] != id { at += 1 }
         // A triangle has one byte for its material.
@@ -265,11 +268,12 @@ priv const KNOCKS_FROM: f32 = 0.35
 priv fn build(s: ichor.scene.Scene, props: [(str, u64, PropShape)], kinds: [u8], chairs: [Chair]) -> Motion fails { bbox3d.WorldError } {
     let w = bbox3d.World.new(bbox3d.WorldDef { gravity: bbox3d.Vec3 { x: 0.0, y: -9.81, z: 0.0 }, hit_event_threshold: KNOCKS_FROM })?
     let triangles: u64 = 0
-    let (solid, materials) = scenery(s, kinds)
-    if solid is .Some(mesh) {
-        triangles = mesh.triangle_count()
+    for (cloth, filter) in [(false, bbox3d.Filter { category_bits: SCENERY }), (true, bbox3d.Filter { category_bits: SHADE, mask_bits: 0 })] {
+        let (all, materials) = scenery(s, kinds, cloth)
+        let .Some(mesh) = all else { continue }
+        if !cloth { triangles = mesh.triangle_count() }
         let ground = w.create_body(bbox3d.BodyDef {})?
-        let _ = w.create_mesh(ground, bbox3d.ShapeDef { filter: bbox3d.Filter { category_bits: SCENERY }, materials }, mesh, bbox3d.Vec3 { x: 1.0, y: 1.0, z: 1.0 })?
+        let _ = w.create_mesh(ground, bbox3d.ShapeDef { filter, materials }, mesh, bbox3d.Vec3 { x: 1.0, y: 1.0, z: 1.0 })?
     }
 
     let of_object: Map<u32, u64> = Map.new()

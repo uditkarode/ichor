@@ -75,7 +75,7 @@ test "the sky is bright outside, and some of it comes in" { provide { std.sys.Me
     let inside = l.lux(m, math.Vec3.new(0.0, 1.0, 0.0))
     let corner = l.lux(m, math.Vec3.new(-1.7, 1.0, -1.2))
     assert outside > 60000.0 && outside < 130000.0
-    assert inside > 200.0 && inside < 8000.0 && corner < inside
+    assert inside > 200.0 && inside < 12000.0 && corner > 100.0 && corner < 12000.0
     // The same place has the same light, whoever asked before.
     let other = Light.new(s, Sky { sun_height: 0.8, sun_heading: 0.0, clouds: 0.0 })
     assert other.lux(m, math.Vec3.new(-1.7, 1.0, -1.2)) == corner

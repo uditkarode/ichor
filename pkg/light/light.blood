@@ -7,9 +7,9 @@
 namespace ichor.light
 
 /// So many of the strongest lamps get rays at the point, and at each place that light bounces off.
-priv const RAYS: u64 = 6
-priv const BOUNCE_RAYS: u64 = 2
-/// How bright a picture of light is on average.
+priv const RAYS: u64 = 12
+priv const BOUNCE_RAYS: u64 = 4
+/// How bright a picture of light is on average, where that is not known.
 priv const PICTURED: f32 = 0.25
 /// Meters between the points of the grid, and how far these are off whole meters, where walls often are.
 priv const GRID: f32 = 1.0
@@ -17,7 +17,7 @@ priv const OFF: f32 = 0.43
 /// How much room there is behind them at least.
 priv const ROOM: f32 = 0.08
 /// Rays from each point of the grid, and how far rays go.
-priv const LOOKS: u64 = 48
+priv const LOOKS: u64 = 96
 priv const FAR: f32 = 80.0
 /// Rays end so many meters before a lamp, since what it is fixed to is not as exact.
 priv const BEFORE_LAMP: f32 = 0.04
@@ -54,12 +54,14 @@ pub struct Light {
     priv known: Map<u64, Sides> = Map.new()
 }
 
-/// Finds the lamps of a scene, also those that move.
+/// Finds the lamps of a scene, also those that move. It is more exact after `ichor.scene.Scene.find_colors`, as `ichor.motion.Motion.new`
+/// is about what light bounces off.
 pub fn Light.new(s: ichor.scene.Scene, sky: Sky) -> Light {
     let l = Light { lamps: [], sky }
     for x in s.lamps() {
         let m = s.materials[x.material.to_u64()]
-        l.lamps.push(Lamp { shining: x, color: m.emissive.scale(if m.emissive_texture == ichor.scene.NO_TEXTURE { 1000.0 } else { 1000.0 * PICTURED }), flags: m.flags })
+        let picture = if m.emissive_texture == ichor.scene.NO_TEXTURE { math.Vec3.ONE } else { s.textures[m.emissive_texture.to_u64()].mean ?? math.Vec3.splat(PICTURED) }
+        l.lamps.push(Lamp { shining: x, color: m.emissive.mul(picture).scale(1000.0), flags: m.flags })
     }
     l.weigh()
     l
@@ -89,7 +91,7 @@ priv fn Light.weigh(mut l: Light) {
 priv fn Light.straight(l: Light, m: ichor.motion.Motion, at: math.Vec3, rays: u64, still: bool, side: Option<math.Vec3>) -> Sides {
     let out = Sides {}
     // The strongest first: what they give without anything in the way, the direction, and the distance up to them.
-    let best: [(f32, math.Vec3, f32); 6] = [(0.0f32, math.Vec3.ZERO, 0.0f32); 6]
+    let best: [(f32, math.Vec3, f32); 12] = [(0.0f32, math.Vec3.ZERO, 0.0f32); 12]
     let rest: f32 = 0.0
     for x in l.lamps {
         if x.bright <= 0.0 { continue }
@@ -123,18 +125,18 @@ priv fn Light.straight(l: Light, m: ichor.motion.Motion, at: math.Vec3, rays: u6
         }
         best[k] = (lux, way, std.f32.max(far - x.shining.radius - BEFORE_LAMP, 0.0))
     }
-    let (sum, shown) = (0.0f32, 0.0f32)
+    let weaker = Sides {}
+    let sum: f32 = 0.0
     for k in 0..rays {
         let (lux, way, far) = best[k]
         if lux <= 0.0 { break }
-        sum += lux
+        if k > 0 { sum += lux }
         if far > 0.0 && m.glance(at, at.add(way.scale(far)), still) is .Some(_) { continue }
-        shown += lux
-        out.add(way, lux)
+        if k > 0 { weaker.add(way, lux) } else { out.add(way, lux) }
     }
-    // As much of the others is hidden, and comes from the same sides.
-    let seen = out
-    if shown > 0.0 { out.mix(seen, rest / sum) }
+    // As much of the others is hidden as of the weaker ones here, and they come from the same sides. The strongest lamp tells
+    // little about them, since it may be the only one in a room.
+    out.mix(weaker, if sum > 0.0 { 1.0 + rest / sum } else { 1.0 })
     let (high, lux) = l.sky.high_light()
     if lux > 0.0 && high.y > 0.0 && (if side is .Some(n) { high.dot(n) > 0.0 } else { true }) && m.glance(at, at.add(high.scale(FAR * 2.0)), still) is .None { out.add(high, lux) }
     out

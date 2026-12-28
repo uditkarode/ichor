@@ -101,6 +101,8 @@ pub struct TextureFile {
     /// Where the picture begins in its file and how many bytes it has, or no bytes for the whole file.
     pub at: u64 = 0
     pub size: u64 = 0
+    /// Its color on average as shares of light, once `Scene.find_colors` has read it.
+    pub mean: Option<math.Vec3> = .None
 }
 
 @derive(Copy) pub struct View {

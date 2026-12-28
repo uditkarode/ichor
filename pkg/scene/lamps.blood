@@ -261,8 +261,8 @@ pub fn Scene.lamps(s: Scene) -> Vec<Shining> {
             let radius: f32 = 0.0
             for c in corners { radius = std.f32.max(radius, c.distance(middle)) }
             let whole_ = sums[piece_of[s.indices[mesh.first_index.to_u64() + list[0] * 3].to_u64()].to_u64()]
-            // Of something closed, one side hides the other.
-            out.push(Shining { middle, radius, wide: if whole_.0.length() < whole_.1 * 0.02 { wide.scale(0.5) } else { wide }, material: mesh.material, mover })
+            // Of something closed, one side hides the other. What is open is between that and a pane.
+            out.push(Shining { middle, radius, wide: wide.scale(0.5 + 0.5 * whole_.0.length() / whole_.1), material: mesh.material, mover })
         }
     }
     out

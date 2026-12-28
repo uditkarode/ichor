@@ -8,16 +8,16 @@ namespace ichor.motion
 /// says so, and then whether light goes through it.
 priv const WHITEST: u64 = 15
 priv const CLEAR: u64 = 0x1000
-/// What nobody says anything about, and pictures on average.
-priv const USUAL_WHITE: f32 = 0.3
+/// What nobody says anything about, and pictures that are not known.
+priv const USUAL_WHITE: f32 = 0.2
 /// Rays go on this far behind glass, in meters, and through so many panes.
 priv const BEHIND: f32 = 0.004
 priv const PANES: u64 = 8
 
-fn surface_id(kind: u8, m: ichor.scene.Material) -> u64 {
+fn surface_id(kind: u8, s: ichor.scene.Scene, m: ichor.scene.Material) -> u64 {
     if m.flags & ichor.scene.MATERIAL_GLASS != 0 { return kind.to_u64() | CLEAR }
-    let bright = 0.2126 * m.base.x + 0.7152 * m.base.y + 0.0722 * m.base.z
-    let white = if m.base_texture == ichor.scene.NO_TEXTURE { std.f32.max(bright, m.specular.x) } else { bright * USUAL_WHITE }
+    let c = s.color_of(m) ?? m.base.scale(USUAL_WHITE)
+    let white = std.f32.clamp(0.2126 * c.x + 0.7152 * c.y + 0.0722 * c.z, 0.0, 1.0)
     kind.to_u64() | (std.num.clamp(std.f32.round(std.f32.sqrt(white) * WHITEST.to_f32()).to_u64(), 1, WHITEST) << 8)
 }
 
@@ -35,7 +35,7 @@ pub fn Motion.glance(m: Motion, from: math.Vec3, to: math.Vec3, still: bool) -> 
     let begin: f32 = 0.0
     for _ in 0..PANES {
         let rest = way.scale(1.0 - begin)
-        let .Some(h) = (m.world.cast_ray_closest(pos(from.add(way.scale(begin))), vec3(rest), bbox3d.QueryFilter { mask_bits: if still { SCENERY } else { SCENERY | LOOSE | PLACED } }) ?? .None) else { return .None }
+        let .Some(h) = (m.world.cast_ray_closest(pos(from.add(way.scale(begin))), vec3(rest), bbox3d.QueryFilter { mask_bits: if still { SCENERY | SHADE } else { SCENERY | SHADE | LOOSE | PLACED } }) ?? .None) else { return .None }
         let share = begin + h.fraction * (1.0 - begin)
         if h.user_material_id & CLEAR == 0 { return .Some(Glance { share, at: from.add(way.scale(share)), normal: from3(h.normal), white: white_in(h.user_material_id) }) }
         begin = share + BEHIND / far
