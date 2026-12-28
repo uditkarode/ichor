@@ -2,12 +2,12 @@ import type { Scene } from "../runtime/areas.js"
 
 /**
  * The café Le Merle Bavard in the Rue Saint-Honoré, with its terrace and a piece of the street. The numbers come from the
- * layout in tools/honore.py and tools/honore_night.py. "cafe" has its x across the front, from the street into the room, and
+ * layout in tools/honore.py, tools/honore_night.py, tools/honore_quarter.py and tools/honore_street.py. "cafe" has its x across the front, from the street into the room, and
  * its z along the front. What is west of the front has an x below zero.
  */
 export const honore = {
   file: "assets/honore/honore.gltf",
-  about: "A café in Paris: the bar room behind its glass front, the terrace under the red awning, the sidewalk and the street.",
+  about: "A café in Paris: the bar room behind its glass front, the terrace under the red awning, the sidewalk, the street, a square with trees across from it, and the narrow streets around.",
   start: { at: "sidewalk.south", facing: "terrace" },
   frames: { cafe: { at: [2.45, 0], turn: -2.66 }, next_door: { at: [2.45, 14], turn: -2.66 } },
   areas: {
@@ -47,6 +47,22 @@ export const honore = {
       spots: { middle: [-8.2, -2], north: [-8.2, -20], east: [-4, -1], south: [-8.2, 14], west: [-12.6, -2], behind_cars: [-5.7, -8.3] },
     },
     far_sidewalk: { from: [-17.3, -22], to: [-13.6, 18], floor: 0, spots: { middle: [-15.3, -2], north: [-15.3, -20], east: [-14.4, -2], south: [-15.3, 14], west: [-16.7, -2] } },
+    // The road farther south, with parked cars on both sides. Houses close its end.
+    south_street: { from: [-13.3, 18], to: [-3.12, 61], floor: -0.13, spots: { middle: [-8.2, 38], north: [-8.2, 19.5], east: [-5.9, 30], south: [-8.2, 59], west: [-10.6, 30] } },
+    // The square across from the café, with trees, benches, a kiosk, an advertising column and a drinking fountain.
+    square: {
+      from: [-39.2, -22.5], to: [-17.4, 14.4], floor: 0,
+      spots: {
+        middle: [-26, 1.8], north: [-29, -19], east: [-18.4, 2], south: [-28, 11.4], west: [-37.6, 2],
+        kiosk: [-19.6, -6.4], column: [-20.4, 8.1], fountain: [-30, -0.9], bench: [-29.3, 6.4], bicycles: [-20.4, -17.8],
+      },
+    },
+    // The rest of the square, up to the houses in the west.
+    square_west: { from: [-83, -15.2], to: [-39.4, 14.4], floor: 0, spots: { middle: [-56, -1], north: [-56, -11.4], east: [-43.4, 1.6], south: [-56, 11.4], west: [-76, -1], bench: [-49.5, 6.4] } },
+    // The road of the narrow street north of the square. A car is parked at its south side near x = -52.
+    lane: { from: [-83, -29.5], to: [-17.6, -26.1], floor: -0.13, spots: { middle: [-40, -28.2], north: [-34, -29], east: [-20, -27.8], south: [-34, -26.7], west: [-76, -27.8] } },
+    // The way through the house beside the pharmacy. It ends at iron bars, and a court is behind them.
+    passage: { from: [0.2, -24], to: [4.6, -19.1], floor: 0, height: 3.9, spots: { middle: [2.3, -21.5], north: [3.6, -23.2], east: [4.1, -21.5], south: [2.3, -19.8], west: [0.5, -21.5] } },
   },
   doorways: {
     // The glass between two posts of the front that no table is near to, inside or outside.
@@ -69,6 +85,10 @@ export const honore = {
       area: "terrace", height: 0.73, size: [0.46, 0.46], facing: 180,
       tops: [[-0.74, -2.8], [1.28, -3.9], [-0.72, -4.5], [1.06, -5.2], [-0.78, -5.98], [1.4, -6.45], [0.86, -8.35]],
     },
+    // Seats of the benches: the side that looks south.
+    "square.benches": { area: "square", height: 0.445, tops: [[-29.3, 5.42], [-29.3, -8.58]], size: [1.8, 0.36], facing: 180 },
+    "square_west.benches": { area: "square_west", height: 0.445, tops: [[-49.5, 5.42], [-42.5, 5.42], [-49.5, -6.38]], size: [1.8, 0.36], facing: 180 },
+    "square_west.tables": { area: "square_west", height: 0.73, tops: [[-41.47, 12.96], [-40.57, 11.36], [-45.47, -13.04], [-44.47, -11.44]], size: [0.4, 0.4], facing: 180 },
     "terrace.front_table": { area: "terrace", height: 0.73, tops: [[-0.74, -2.8]], size: [0.46, 0.46], facing: 270 },
   },
   solid: {
@@ -76,5 +96,17 @@ export const honore = {
     "the shop north of the café": { from: [-0.6, -19.2], to: [2.9, -12.2] },
     "the houses behind the café": { from: [23.5, -110], to: [40, -16.5] },
     "the houses at the south end": { from: [2.4, 14], to: [14, 62] },
+    "the house with the passage": { from: [-0.6, -44], to: [5, -16.4] },
+    "the houses up the street": { from: [-0.6, -110], to: [8, -44] },
+    "the houses that end the south street": { from: [-25, 62], to: [11, 71] },
+    "the houses west of the south street": { from: [-25, 16], to: [-16.1, 62] },
+    "the houses south of the square": { from: [-84, 16], to: [-25, 25] },
+    "the houses west of the square": { from: [-93, -33], to: [-84, 25] },
+    "the houses north of the narrow street": { from: [-84, -41], to: [-30, -32] },
+    "the long house": { from: [-36, -110], to: [-16.1, -35.1] },
+    "the small block in the square": { from: [-60.1, -24.6], to: [-39.9, -15.4] },
+    "the kiosk": { from: [-22.7, -8.3], to: [-20.4, -4.5] },
+    "the advertising column": { from: [-21.2, 8.8], to: [-19.6, 10.4] },
+    "the fountain": { from: [-30.5, -2.4], to: [-29.5, -1.4] },
   },
 } as const satisfies Scene

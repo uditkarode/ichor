@@ -153,7 +153,7 @@ MATERIALS = {
     "rod": {"color": (0.7, 0.7, 0.7), "rough": 0.4},
     "pipe": {"color": (0.02, 0.018, 0.018), "rough": 0.5},
     "cable": {"color": (0.6, 0.6, 0.58), "rough": 0.5},
-    "plaster": {"rough": 0.95, "maps": {"color": "plaster", "normal": "plaster_normal"}, "project": standing(12.0, 5.0)},
+    "plaster": {"color": (0.79, 0.89, 1.0), "rough": 0.95, "maps": {"color": "plaster", "normal": "plaster_normal"}, "project": standing(12.0, 5.0)},
     "render": {"color": (0.215, 0.205, 0.18), "rough": 0.9},
     "cladding": {"color": (0.200, 0.235, 0.235), "rough": 0.5},
     "boards": {"color": (0.78, 0.74, 0.62), "rough": 0.5},
