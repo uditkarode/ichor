@@ -4,7 +4,7 @@
  */
 import { Bot, Failed, moment } from "./bot.js"
 import { sorted } from "./defs.js"
-import type { Data, Files, PlaceDef } from "./defs.js"
+import type { Data, Files, PlaceDef, KindDef } from "./defs.js"
 import type { Base, Filling, ModelMade } from "./handover.js"
 import { host } from "./host.js"
 import { help } from "./help.js"
@@ -43,6 +43,7 @@ let replay: { inputs: Input[]; next: number } | null = null
 const laidOut = new Set<string>()
 /** Where a thing is while someone carries it. */
 const BELOW: [number, number, number] = [0, -60, 0]
+const gripOf = (k: KindDef): Filling["things"][number]["grip"] => typeof k.carry === "string" ? k.carry : null
 const tenth = (x: number): number => Math.round(x * 10) / 10
 
 const game = (): Loaded => { if (!loaded) throw new Refusal("no game is loaded"); return loaded }
@@ -140,7 +141,7 @@ const calls: Record<string, (text: string) => unknown> = {
       const kind = files.kinds.get(t.kind)
       if (!kind) continue
       models.add(t.model)
-      things.push({ name: t.name, kind: t.kind, model: t.model, body: kind.body ?? "still", weight: kind.weight ?? null, at: BELOW, turn: [0, 0, 0, 1], shown: true })
+      things.push({ name: t.name, kind: t.kind, model: t.model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), at: BELOW, turn: [0, 0, 0, 1], shown: true })
     }
     for (const [n, p] of Object.entries(def.things)) {
       const at = placed.get(n)
@@ -150,7 +151,7 @@ const calls: Record<string, (text: string) => unknown> = {
       if (!kind) { people.push({ name: n, kind: p.put, figure: files.characters.get(p.put)!.figure, at: at.at, heading: at.heading }); continue }
       const model = modelName(p.put, kind.model)
       models.add(model)
-      things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, at: at.at, turn: at.turn, shown: true })
+      things.push({ name: n, kind: p.put, model, body: kind.body ?? "still", weight: kind.weight ?? null, grip: gripOf(kind), at: at.at, turn: at.turn, shown: true })
     }
     // A pose can show any of the game's own models later.
     for (const m of files.models.keys()) models.add(m)
@@ -398,7 +399,7 @@ function fresh(seed: number): WorldState {
   const brought = new Map((arrival?.items ?? []).filter(i => f.things.some(t => t.name === i.name)).map(i => [i.name, i]))
   const copy = (d: Record<string, Data> | undefined): Record<string, Data> => cloned(d ?? {})
   const person = (name: string, kind: string, at: [number, number, number], heading: number, state: Record<string, Data>, route: string[], wait: number): WorldState["people"][number] => ({
-    name, kind, state, at: [...at], heading, speed: 0, items: [], task: resting(0), route: { spots: route, wait }, notice: 0, sees: {}, saying: null, doing: 0, looks: null, stride: 0,
+    name, kind, state, at: [...at], heading, speed: 0, side: 0, spin: 0, sneaks: false, posture: "stands", seat: null, act: null, items: [], task: resting(0), route: { spots: route, wait }, notice: 0, sees: {}, saying: null, looks: null, stride: 0,
   })
   const came = arrival?.at ? laid!.map.at(arrival.at) : null
   const start = { at: came ?? laid!.start.at, heading: laid!.start.heading }
@@ -412,7 +413,7 @@ function fresh(seed: number): WorldState {
       const where = def.things[p.name]!.where
       return person(p.name, p.kind, p.at, p.heading, { ...copy(files.characters.get(p.kind)!.state), ...copy(where["state"]) }, (where["patrol"] as string[] | undefined) ?? [], (where["wait"] as number | undefined) ?? 2)
     }),
-    player: { ...person("player", "player", start.at, start.heading, {}, [], 0), items: [...brought.keys()], pitch: 0, velocity: [0, 0, 0], grounded: true, sneaks: false, runs: false, height: 1.64, lit: 1, target: null, hint: null },
+    player: { ...person("player", "player", start.at, start.heading, {}, [], 0), items: [...brought.keys()], pitch: 0, velocity: [0, 0, 0], grounded: true, runs: false, height: 1.64, lit: 1, target: null, hint: null },
     timers: [], touching: [], inside: {}, screens: { focus: null, scroll: {}, paused: false }, next: null, arrival,
   }
   host.reset()

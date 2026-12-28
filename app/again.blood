@@ -122,6 +122,8 @@ const LEAD: u64 = 24
 fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
     let count = std.num.max(w.count("pictures", 1, 100)?, 1)
     let wide = s.wide_of(w)?
+    s.eyes_on = s.beside(w)?
+    defer s.eyes_on = .None
     let a = s.begin_replay(w)?
     defer s.plays[0].source = .Player
     try { j.field_raw("again", a.told)? } catch { std.json.Bad { .. } => {} }
@@ -135,7 +137,13 @@ fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
     let from_ = if w.text("last") is .Some(_) { std.f64.max(all - w.number("last", 0.0)?.to_f64(), 0.0) } else { 0.0 }
     if w.text("film") is .Some(path) { return s.film(path, a.steps, from_, mut j)? }
     let at: Vec<f64> = [from_ + (all - from_) * (k + 1).to_f64() / count.to_f64() for k in 0..count]
-    if w.text("at") is .Some(_) { at = [std.f64.min(w.number("at", 0.0)?.to_f64(), all)] }
+    if w.text("at") is .Some(_) || w.text("every") is .Some(_) {
+        let (first, every) = (w.number("at", 0.0)?.to_f64(), w.number("every", 0.0)?.to_f64())
+        at = [std.f64.min(std.f64.max(first + every * k.to_f64(), 0.0), all) for k in 0..if w.text("every") is .Some(_) { count } else { 1 }]
+    }
+    let measure = Measure { who: if s.eyes_on is .Some(b) { b.who } else { 0 } }
+    let joined = w.number("strip", 0.0)? != 0.0
+    let strip = Strip.new(s.eyes_on is .Some(_), s.r.settings.width, s.r.settings.height, at.len())
     let name = if w.text("mark") is .Some(n) { "mark-$n" } else { w.plain[0].clone() }
     j.key("pictures")
     j.begin_array()
@@ -145,19 +153,31 @@ fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
         while last < ends.len() && ends[last] < at[k] - 0.001 { last += 1 }
         if last < ends.len() { last += 1 }
         while step < last {
+            // The side of someone is the one that they have at the first picture.
+            if ends[step] <= at[0] - LEAD.to_f64() * TEST_TICK.to_f64() { s.eyes_on = s.beside(w)? }
             if last - step <= LEAD { s.advance(a.steps[step])? } else { s.live(a.steps[step])? }
+            if s.eyes_on is .Some(_) && ends[step] > at[0] { measure.look(s.people, ends[step]) }
             step += 1
         }
         let path = w.text("out") ?? "out/$name.png"
-        if at.len() > 1 { path = path.replace(".png", "-${k + 1}.png") }
+        let second = if step > 0 { ends[step - 1] } else { 0.0 }
         let p = s.r.picture()?
+        if joined {
+            strip.add(s.r.settings.width, s.r.settings.height, p, k + 1, second)?
+            if k + 1 < at.len() { continue }
+            let _ = strip.save(path)?
+            j.str(std.path.join(s.folder, path))
+            break
+        }
+        if at.len() > 1 { path = path.replace(".png", "-${k + 1}.png") }
         let _ = save_png(path, s.r.settings.width, s.r.settings.height, p, wide)?
         j.begin_object()
         j.field_str("path", std.path.join(s.folder, path))
-        j.field_f64("at", round_to(if step > 0 { ends[step - 1] } else { 0.0 }, 100.0))
+        j.field_f64("at", round_to(second, 100.0))
         j.end_object()
     }
     j.end_array()
+    if measure.ticks > 0 { measure.put(mut j) }
 }
 
 /// Pictures in each second of a film, and samples of sound for each of them.

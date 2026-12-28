@@ -7,6 +7,13 @@ pub struct Play {
     pub folders: ichor.game.Folders
     priv library: str
     pub place: str
+    /// The characters by their names, in the order that the engine counts them in.
+    names: Vec<str>
+    /// What the player does with their hands, and what is in them.
+    act: Option<ichor.people.Act> = .None
+    load: Option<ichor.people.Load> = .None
+    /// Things that people have in their hands, as they were shown last.
+    priv grasps: Vec<Grasp> = []
     /// How the scripts told the scene and the things of the place. The world is made of these.
     priv base: str
     priv filling: str
@@ -38,6 +45,12 @@ pub struct Play {
     /// Why the files as they are now can't run, as the answer of `try`. The game goes on with the last ones that can.
     pub wrong: str = ""
 }
+
+/// Something in someone's hands, where it was before, how long it is on its way there, and where it is now.
+@derive(Copy) priv struct Grasp { thing: u64, who: u64, from_: ichor.scene.Place, since: f32 = 0.0, at: ichor.scene.Place }
+
+/// Seconds that something takes from where it was into a hand.
+const INTO_HAND: f32 = 0.22
 
 /// Nanoseconds between two looks at the files of a game.
 const LOOKS_AGAIN: u64 = 200_000_000
@@ -72,6 +85,8 @@ priv struct Made {
     stage: ichor.game.Stage
     motion: ichor.motion.Motion
     people: People
+    /// The names of the characters among them.
+    names: Vec<str>
     base: str
     filling: str
     /// Whether the player has a figure, which is the last one of `people`.
@@ -98,7 +113,7 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
     motion.host(people.all.len(), ichor.sound.Stuff.Cloth.index())?
     stage.first = people.first_role()
     stage.fill(mut motion, filling, movers)?
-    Made { scene: move s, stage: move stage, motion: move motion, people: move people, base: base_text, filling: filling_text, bodied: filling.player is .Some(_) }
+    Made { scene: move s, stage: move stage, motion: move motion, people: move people, names: [p.name.clone() for p in filling.people], base: base_text, filling: filling_text, bodied: filling.player is .Some(_) }
 }
 
 /// Opens a place of a game: the first one when `place` is none.
@@ -110,7 +125,7 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         let mistakes = g.check_types()?
         if g.tell("engine_found", mistakes, library)? != "" { fail ichor.game.Wrong { json: g.tell("engine_answer", "", library)? } }
         let which = g.place_named(place)?
-        let Made { scene, stage, motion, people, base, filling, bodied } = make_place(mut g, folders, library, which)?
+        let Made { scene, stage, motion, people, names, base, filling, bodied } = make_place(mut g, folders, library, which)?
 
         let view_ = scene.view
         let settings_ = [(x.0.clone(), x.1) for x in scene.settings]
@@ -118,7 +133,7 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         let session = Session.new(ichor.render.Renderer.new(dev, move world, view_, move settings, "shaders")?, move motion, move people, Hearing.new([]))
         for x in settings_ { session.put(x.0, x.1) }
         session.open_screens(folders)?
-        session.plays.push(Play { game: move g, stage: move stage, folders: folders.clone(), library, place: which, base, filling, stamp })
+        session.plays.push(Play { game: move g, stage: move stage, folders: folders.clone(), library, place: which, names, base, filling, stamp })
         session.player.on = true
         session.give_body(bodied)?
         session.begin_play("{\"seed\":1}")?
@@ -151,7 +166,7 @@ priv fn Session.give_body(mut s: Session, bodied: bool) fails { Refused, ichor.m
 
 /// Shows another place in the window that is open, or the same one made anew.
 priv fn Session.show_place(mut s: Session, move made: Made, place: str) needs { ichor.gpu.Gpu, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
-    let Made { scene, stage, motion, people, base, filling, bodied } = made
+    let Made { scene, stage, motion, people, names, base, filling, bodied } = made
     let settings_ = [(x.0.clone(), x.1) for x in scene.settings]
     s.r.change_scene(move scene)?
     s.set_body(.None)?
@@ -159,6 +174,8 @@ priv fn Session.show_place(mut s: Session, move made: Made, place: str) needs { 
     s.people = move people
     s.plays[0].stage = move stage
     s.plays[0].place = place.clone()
+    s.plays[0].names = names
+    s.plays[0].grasps = []
     s.plays[0].base = base
     s.plays[0].filling = filling
     for x in settings_ { s.put(x.0, x.1) }
@@ -314,12 +331,24 @@ fn Session.play_on(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.sc
 
 /// Shows what the rules told since the last picture.
 priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.MotionError } {
-    for p in s.motion.places()? { s.r.world.place(p.mover, p.to_world, p.shown) }
+    // What people have in their hands is placed after they moved.
+    let in_hands: Vec<u64> = []
+    for g in s.plays[0].grasps { for m in s.motion.movers_of(g.thing) { in_hands.push(m.0) } }
+    for p in s.motion.places()? { if p.shown || !in_hands.contains(p.mover) { s.r.world.place(p.mover, p.to_world, p.shown) } }
     let news = std.mem.replace(mut s.plays[0].stage.news, ichor.game.News {})
+    s.plays[0].act = s.act_of(news.acts, 1)
+    s.plays[0].load = s.load_of(1)
     for i in 0..news.people.len() {
         let p = news.people[i]
+        let who = i + 2
         let doing: ichor.people.Doing = match p.doing { 1 => .Talk, 2 => .Phone, _ => .Stand }
-        s.people.tell(i, ichor.people.State { at: p.at, heading: p.heading, speed: p.speed, doing }, p.looks, if p.doing.to_f64() == ichor.game.SITS { .Some(0.45) } else { .None })
+        let falls: Option<math.Vec3> = .None
+        if p.doing == ichor.game.LIES {
+            falls = .Some(math.Vec3.ZERO)
+            for x in news.acts { if x.who == who && x.name == "fall" { if x.to is .Some(to) { falls = .Some(to.sub(p.at).normalize_or_zero().scale(FALLS)) } } }
+        }
+        let now = ichor.people.State { at: p.at, heading: p.heading, speed: p.speed, side: p.side, low: p.low, doing, looks: p.looks, act: s.act_of(news.acts, who), load: s.load_of(who) }
+        s.people.tell(mut s.motion, i, now, if p.doing == ichor.game.SITS { .Some(p.seat) } else { .None }, falls)?
     }
     if news.look is .Some(text) { s.take_look(text) }
     if news.mouse_free is .Some(yes) { s.plays[0].mouse_free = yes }
@@ -331,7 +360,29 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
         s.player.face(s.yaw * RADIANS, seconds)
         s.look_out(seconds)
     }
-    s.show_held()
+}
+
+/// Meters a second that someone gets who falls.
+const FALLS: f32 = 1.3
+
+/// What someone does with their hands or their whole body, of all that is done now. `who` is as in `host.hold`.
+priv fn Session.act_of(s: Session, acts: [ichor.game.Move], who: u64) -> Option<ichor.people.Act> {
+    for x in acts {
+        if x.who != who { continue }
+        let .Some(deed) = ichor.people.Deed.named(x.name) else { return .None }
+        return .Some(ichor.people.Act { deed, since: x.since, seconds: x.seconds, touch: x.touch, to: x.to, load: if x.thing is .Some(t) { .Some(s.load_of_thing(t)) } else { .None } })
+    }
+    .None
+}
+
+/// How someone holds a thing.
+priv fn Session.load_of_thing(s: Session, thing: u64) -> ichor.people.Load { ichor.people.Load.of(s.plays[0].stage.shape_of(s.motion, thing).size, s.plays[0].stage.grips[thing]) }
+
+/// What someone has in their hands. Of several things it is the last one.
+priv fn Session.load_of(s: Session, who: u64) -> Option<ichor.people.Load> {
+    let out: Option<ichor.people.Load> = .None
+    for h in s.plays[0].stage.held { if h.1 == who { out = .Some(s.load_of_thing(h.0)) } }
+    out
 }
 
 /// Where the player holds something with a body that is not shown: meters to the right, down and ahead of the eyes, and how
@@ -339,29 +390,41 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
 const IN_HAND: math.Vec3 = math.Vec3 { x: 0.2, y: -0.2, z: 0.38 }
 const LARGER: f32 = 0.7
 
+/// Where something is in the hands of a body that is not shown, with its middle at the origin.
+priv fn Session.before_eyes(s: Session, size: math.Vec3) -> ichor.scene.Place {
+    let c = s.r.camera
+    let f = c.forward
+    let right = math.Vec3.new(-f.z, 0.0, f.x).normalize_or_zero()
+    let ahead = math.Vec3.new(f.x, 0.0, f.z).normalize_or_zero()
+    let large = std.f32.max(size.x, std.f32.max(size.y, size.z)) * LARGER
+    // It follows the head up and down, but less than the eyes do.
+    let place = c.eye.add(right.scale(IN_HAND.x + large * 0.3)).add(math.Vec3.new(0.0, IN_HAND.y - large * 0.3 + f.y * 0.25, 0.0)).add(ahead.scale(IN_HAND.z + large))
+    ichor.scene.Place { at: place, turn: math.Quat.from_rotation_y(-heading_to(ahead)) }
+}
+
 /// Shows what people have in their hands. Of several things it is the last one.
-priv fn Session.show_held(mut s: Session) {
+fn Session.show_held(mut s: Session, seconds: f32) fails { ichor.motion.MotionError } {
     let held = s.plays[0].stage.held.clone()
+    let before = std.mem.replace(mut s.plays[0].grasps, [])
     for k in 0..held.len() {
         let (thing, who) = held[k]
         if held[k + 1..].any(|h| h.1 == who) { continue }
         let body: Option<u64> = if who > 1 { .Some(s.people.first_role() + who - 2) } else if s.player.behind { s.player.body } else { .None }
         let shape = s.plays[0].stage.shape_of(s.motion, thing)
-        let at: Option<math.Transform> = match body {
-            .Some(b) => s.people.all[b].palm(s.people.cast)
-            .None => {
-                let c = s.r.camera
-                let f = c.forward
-                let right = math.Vec3.new(-f.z, 0.0, f.x).normalize_or_zero()
-                let ahead = math.Vec3.new(f.x, 0.0, f.z).normalize_or_zero()
-                let large = std.f32.max(shape.size.x, std.f32.max(shape.size.y, shape.size.z)) * LARGER
-                // It follows the head up and down, but less than the eyes do.
-                let place = c.eye.add(right.scale(IN_HAND.x + large * 0.3)).add(math.Vec3.new(0.0, IN_HAND.y - large * 0.3 + f.y * 0.25, 0.0)).add(ahead.scale(IN_HAND.z + large))
-                .Some(math.Transform.from_rotation_translation(math.Quat.from_rotation_y(-heading_to(ahead)), place))
-            }
-        }
-        let .Some(hand) = at else { continue }
-        let own = hand.mul(math.Transform.from_translation(shape.middle.scale(-1.0)))
+        let hand: Option<ichor.scene.Place> = if body is .Some(b) { s.people.all[b].held(s.people.cast) } else { .Some(s.before_eyes(shape.size)) }
+        let .Some(to) = hand else { continue }
+        let w = s.motion.where_is(thing)?
+        let there = ichor.scene.Place { at: w.at.add(w.turn.mul_vec3(shape.middle)), turn: w.turn }
+        let g = Grasp { thing, who, from_: there, at: there }
+        for b in before { if b.thing == thing { g = if b.who == who { b } else { Grasp { from_: b.at, ..g } } } }
+        // It stays where it is until the hand is there.
+        let act: Option<ichor.people.Act> = if body is .Some(b) { s.people.all[b].now.act } else { .None }
+        let waits = if act is .Some(x) { x.deed == .Take && x.since < x.touch } else { false }
+        if !waits { g.since += seconds }
+        let part_ = std.f32.min(g.since / INTO_HAND, 1.0)
+        g.at = ichor.scene.Place { at: g.from_.at.lerp(to.at, part_ * part_ * (3.0 - 2.0 * part_)), turn: g.from_.turn.slerp(to.turn, part_) }
+        s.plays[0].grasps.push(g)
+        let own = math.Transform.from_rotation_translation(g.at.turn, g.at.at.sub(g.at.turn.mul_vec3(shape.middle)))
         for m in s.motion.movers_of(thing) { s.r.world.place(m.0, own.mul(m.1), true) }
     }
 }
