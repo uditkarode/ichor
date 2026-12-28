@@ -19,7 +19,28 @@ export interface Base {
   lamps: { at: V3; lumen: number }[]
   /** What the game calls a material of its own. */
   materials?: MaterialMade[]
+  /** The open ground that the place declares. */
+  land?: LandMade
+  /** Boxes on open ground in which no plant stands: five numbers for each, which are x, z, half its size along each side and how it is turned. */
+  clear: number[]
+  /** The spots of all areas, three numbers for each. The walkable ground is found from these too, so that people can walk where no way leads from the start. */
+  spots: number[]
 }
+
+/** The land of a place, as pkg/scene/land.blood reads it. */
+export interface LandMade {
+  size: number
+  ground: string
+  rough: number
+  seed: number
+  beyond: string
+  snow: number | null
+  shapes: LandShapeMade[]
+  heights: number[]
+  plants: PlantsMade[]
+}
+export interface LandShapeMade { name: string; is: string; line: number[]; wide: number; high: number; soft: number; height: number | null; of: string; side: number }
+export interface PlantsMade { kind: string; on: string[]; from_to: number[]; every: number; least: number; most: number; away: { of: string; meters: number }[]; groups: number; color: string | null }
 
 /** A material of the game. What it leaves out is that of `of`. */
 export interface MaterialMade {
@@ -37,10 +58,11 @@ export interface MaterialMade {
 }
 
 /** Things and characters in the order that the host's numbers count them in. */
+/** Those with `spare` are not in the world until a rule spawns them, and come after all others. */
 export interface Filling {
   models: ModelMade[]
-  things: { name: string; kind: string; model: string; body: "still" | "loose" | "thin"; weight: number | null; /** How it is held, when its kind says that. */ grip: "one_hand" | "two_hands" | "by_handle" | null; at: V3; turn: Q4; shown: boolean; /** The models that a pose can show it with, its own first. */ forms: string[] }[]
-  people: { name: string; kind: string; figure: string; at: V3; heading: number }[]
+  things: { name: string; kind: string; model: string; spare?: boolean; body: "still" | "loose" | "thin" | "flying"; weight: number | null; /** How it is held, when its kind says that. */ grip: "one_hand" | "two_hands" | "by_handle" | null; at: V3; turn: Q4; shown: boolean; /** The models that a pose can show it with, its own first. */ forms: string[] }[]
+  people: { name: string; kind: string; figure: string; at: V3; heading: number; spare?: boolean }[]
   /** The figure of the player, or nothing for a player whose body is not shown. */
   player: string | null
   /** The models that fly in effects, and the lamp of these with how many there are of it. */

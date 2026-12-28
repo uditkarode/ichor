@@ -102,6 +102,14 @@ priv fn People.figure(mut p: People, mut s: ichor.scene.Scene, things: ichor.peo
     let .Some(path) = figure_file(folders, name)? else { fail ichor.scene.BadFile { path: name.clone(), why: "someone has this figure, and it is in neither ${std.text.join([f.clone() for f in folders], " nor ")}" } }
     s.add_gltf(path)?
     let rig = s.rigs.len() - 1
+    let own = std.path.join(std.path.parent(path) ?? ".", "creature.json")
+    if std.sys.Fs.exists(own)? {
+        let text = try { std.sys.Fs.read_text(own)? } catch { std.Malformed { .. } => "", _ => ? }
+        let .Some(facts) = (try std.json.decode<ichor.people.CreatureFacts>(text)).ok() else { fail ichor.scene.BadFile { path: own.clone(), why: "it does not tell how the animal is built. Make the figure again with ichor add character" } }
+        p.cast.add_creature(name, s.rigs[rig].skeleton, facts, ichor.scene.load_clips(path)?)
+        p.plans.append_move([ichor.motion.DollPlan.none()])
+        return p.cast.kinds.len() - 1
+    }
     things.give(mut s, rig)
     p.cast.add(name, s.rigs[rig].skeleton)
     p.plans.append_move([ichor.motion.DollPlan.new(s.rigs[rig].skeleton)])
@@ -144,10 +152,26 @@ pub fn People.first_role(p: People) -> u64 { p.all.len() - p.roles.len() }
 /// Whether the game says where someone goes.
 priv fn People.is_told(p: People, who: u64) -> bool { who >= p.first_role() }
 
+/// Whether someone is an animal or another creature with a body of its own.
+pub fn People.is_creature(p: People, who: u64) -> bool { p.cast.kinds[p.all[who].kind].creature is .Some(_) }
+
 /// Tells a character of the game where they are and what they do. `seat` is the height of what they sit on, and `falls` the push
 /// that they lie on the ground after.
 pub fn People.tell(mut p: People, mut m: ichor.motion.Motion, role: u64, now: ichor.people.State, seat: Option<f32>, falls: Option<math.Vec3>) fails { ichor.motion.MotionError } {
     let who = p.first_role() + role
+    if !p.all[who].shown {
+        p.all[who].now = now
+        p.all[who].moved()
+        p.all[who].shown = true
+    }
+    if p.is_creature(who) {
+        let far = p.all[who].now.at.distance(now.at) > 1.0
+        p.all[who].now = now
+        p.all[who].now.down = falls is .Some(_)
+        if far { p.all[who].moved() }
+        p.all[who].seat = if seat is .Some(height) { .Some(ichor.people.Seat { object: std.u32.MAX, at: now.at, heading: now.heading, height }) } else { .None }
+        return
+    }
     let lies = p.down.any(|d| d.who == who)
     if falls is .Some(push) {
         if lies { return }
@@ -171,6 +195,17 @@ pub fn People.tell(mut p: People, mut m: ichor.motion.Motion, role: u64, now: ic
     p.all[who].now = now
     if far { p.all[who].moved() }
     p.all[who].seat = if seat is .Some(height) { .Some(ichor.people.Seat { object: std.u32.MAX, at: now.at, heading: now.heading, height }) } else { .None }
+}
+
+/// Lets a character of the game be nowhere until `tell` says where they are.
+pub fn People.hide(mut p: People, mut m: ichor.motion.Motion, role: u64) fails { ichor.motion.MotionError } {
+    let who = p.first_role() + role
+    if !p.all[who].shown { return }
+    m.rise(who)?
+    p.down.retain({ d => d.who != who })
+    p.rising.retain({ x => x != who })
+    p.all[who].stop_getting_up()
+    p.all[who].shown = false
 }
 
 /// Sends someone on the way that the scene has for them, from where they are.
@@ -420,7 +455,7 @@ pub fn People.knock_down(mut p: People, mut m: ichor.motion.Motion, who: u64, pu
             return
         }
     }
-    if !p.all[who].shown { return }
+    if !p.all[who].shown || p.is_creature(who) { return }
     // Before their first step of time they have no pose to fall from.
     if !p.all[who].has_pose() {
         let at = p.all[who].now.at

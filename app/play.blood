@@ -11,6 +11,7 @@ pub struct Play {
     names: Vec<str>
     /// What the player does with their hands, and what is in them.
     act: Option<ichor.people.Act> = .None
+    stance: Option<ichor.people.Stance> = .None
     load: Option<ichor.people.Load> = .None
     /// Things that people have in their hands, as they were shown last.
     grasps: Vec<Grasp> = []
@@ -21,8 +22,10 @@ pub struct Play {
     /// How the scripts told the scene and the things of the place. The world is made of these.
     priv base: str
     priv filling: str
-    /// What the pictures and the glTF files in assets/ were like when the world was made.
+    /// What the pictures, the sounds and the glTF files in assets/ were like when the world was made.
     priv drawn: u64
+    /// Fields of the look that the scene of the place comes with.
+    priv scene_look: Vec<(str, f32)> = []
     /// What the files of the game were like when they were read, and when they were last looked at.
     priv stamp: u64
     priv looked: u64 = 0
@@ -46,6 +49,8 @@ pub struct Play {
     priv wheel: f32 = 0.0
     /// Whether the mouse belongs to the screens of the game.
     pub mouse_free: bool = false
+    /// Those who aim with something.
+    aims: Vec<ichor.game.Aimer> = []
     /// The screens to draw, when they changed.
     priv painted: Option<Vec<f64>> = .None
     /// The screens that show, where the marks on them were in the last frame, and whether they stood still there.
@@ -78,7 +83,7 @@ const LOOKS_AGAIN: u64 = 200_000_000
 /// A number that changes when a file of the game or a model of the engine's library does.
 priv fn stamp_of(f: ichor.game.Folders) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } { stamp_in([f.game.clone(), std.path.join(f.engine, "script/library")], "")? }
 
-/// A number that changes when a picture or a glTF file in the game's assets/ does.
+/// A number that changes when a picture, a sound or a glTF file in the game's assets/ does.
 priv fn stamp_of_drawn(f: ichor.game.Folders) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } { stamp_in([std.path.join(f.game, "assets")], ".ts")? }
 
 /// A number that changes when a file in these folders does, but for those whose names end with `but`.
@@ -125,7 +130,7 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
     let s = ichor.game.scene_of(base, folders)?
     let chairs = ichor.people.find_seats(s)
     let motion = ichor.motion.Motion.new(s, [], ichor.game.kinds_of(s), [])?
-    let stage = ichor.game.Stage.new(s, s.view.eye.sub(math.Vec3.new(0.0, 1.6, 0.0)), library, folders.out("js"))
+    let stage = ichor.game.Stage.new(s, s.view.eye.sub(math.Vec3.new(0.0, 1.6, 0.0)), base.stands(), library, folders.out("js"))
     stage.pictures = std.json.encode(ichor.game.pictures_of(folders)?)
     stage.keeps = folders.clone()
     stage.letters = ichor.game.letters_of(folders)
@@ -139,6 +144,8 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
     let from_ = [std.path.join(folders.engine, f) for f in FIGURES]
     if !FIGURES.any(|f| f == own) { from_.push(std.path.join(folders.engine, own)) }
     from_.push(std.path.join(folders.game, OWN_FIGURES))
+    // Clips of the game are in its folder assets/clips.
+    from_.push(std.path.join(folders.game, "assets"))
     let people = load_people(mut s, from_, 0, chairs, roles)?
     people.enter(mut s)
     motion.host(people.all.len(), ichor.sound.Stuff.Cloth.index())?
@@ -148,7 +155,7 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
 }
 
 /// Opens a place of a game: the first one when `place` is none.
-fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<str>, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<str>, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     try {
         let library = library_of(folders.engine, folders.game)?
         let stamp = stamp_of(folders)?
@@ -164,7 +171,8 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         let session = Session.new(ichor.render.Renderer.new(dev, move world, view_, move settings, "shaders")?, move motion, move people, Hearing.new([]))
         for x in settings_ { session.put(x.0, x.1) }
         session.open_screens(folders, [])?
-        session.plays.push(Play { game: move g, stage: move stage, folders: folders.clone(), library, place: which, names, base, filling, drawn: stamp_of_drawn(folders)?, stamp })
+        session.hearing.mixer.load(ichor.game.recordings_of(folders)?)
+        session.plays.push(Play { game: move g, stage: move stage, folders: folders.clone(), library, place: which, names, base, filling, drawn: stamp_of_drawn(folders)?, stamp, scene_look: look_in(settings_) })
         session.player.on = true
         session.give_body(bodied)?
         session.plays[0].keeping = Keeping.read(folders, session.r.settings.upscale)?
@@ -213,6 +221,7 @@ priv fn Session.show_place(mut s: Session, move made: Made, place: str) needs { 
     s.plays[0].base = base
     s.plays[0].filling = filling
     s.plays[0].drawn = stamp_of_drawn(s.plays[0].folders)?
+    s.plays[0].scene_look = look_in(settings_)
     for x in settings_ { s.put(x.0, x.1) }
     s.give_body(bodied)?
     s.stale = true
@@ -301,6 +310,10 @@ priv fn Session.input(mut s: Session, seconds: f32) -> str {
     j.key("keys")
     j.begin_array()
     if on { for k in tapped { j.str(k) } }
+    j.end_array()
+    j.key("down")
+    j.begin_array()
+    if on { for h in s.held { j.str(h.key) } }
     j.end_array()
     let m = s.plays[0].mouse
     j.key("mouse")
@@ -394,44 +407,94 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
     // What people have in their hands is placed after they moved.
     let in_hands: Vec<u64> = []
     for g in s.plays[0].grasps { for m in s.motion.movers_of(g.thing) { in_hands.push(m.0) } }
-    for p in s.motion.places()? { if !in_hands.contains(p.mover) { s.r.world.place(p.mover, p.to_world, p.shown) } }
+    for p in s.motion.places()? { if !in_hands.contains(p.mover) { s.r.world.place(p.mover, s.plays[0].stage.reeled(p.mover, p.to_world), p.shown) } }
     let news = std.mem.replace(mut s.plays[0].stage.news, ichor.game.News {})
     s.plays[0].in_hands = s.held_now(news.acts)?
     s.plays[0].act = s.act_of(news.acts, 1)
     s.plays[0].load = s.load_of(1)
+    s.plays[0].aims = news.aims.clone()
+    s.plays[0].stance = s.stance_of(news.acts, 1).0
     for i in 0..news.people.len() {
         let p = news.people[i]
         let who = i + 2
+        if p.away {
+            s.people.hide(mut s.motion, i)?
+            continue
+        }
         let doing: ichor.people.Doing = match p.doing { 1 => .Talk, 2 => .Phone, _ => .Stand }
         let falls: Option<math.Vec3> = .None
         if p.doing == ichor.game.LIES {
             falls = .Some(math.Vec3.ZERO)
-            for x in news.acts { if x.who == who && x.name == "fall" { if x.to is .Some(to) { falls = .Some(to.sub(p.at).normalize_or_zero().scale(FALLS)) } } }
+            for x in news.acts { if x.who == who && x.name == "fall" { if x.to is .Some(to) {
+                // The scripts put the place where they come to lie farther away for a harder push: see `fall` in script/runtime/people.ts.
+                let way = to.sub(p.at)
+                falls = .Some(way.normalize_or_zero().scale(std.f32.clamp((way.length() - 0.2) / 0.12, FALLS, FLUNG)))
+            } } }
         }
-        let now = ichor.people.State { at: p.at, heading: p.heading, speed: p.speed, side: p.side, low: p.low, doing, looks: p.looks, act: s.act_of(news.acts, who), load: s.load_of(who) }
+        let now = ichor.people.State { at: p.at, heading: p.heading, speed: p.speed, side: p.side, low: p.low, doing, looks: p.looks, act: s.act_of(news.acts, who), load: s.load_of(who), stunt: s.stunt_of(news.acts, who, i), stance: s.stance_of(news.acts, who).0, aim: s.aim_of(who) }
         s.people.tell(mut s.motion, i, now, if p.doing == ichor.game.SITS { .Some(p.seat) } else { .None }, falls)?
     }
+    for x in news.names { if x.0 < s.plays[0].names.len() { s.plays[0].names[x.0] = x.1.clone() } }
+    if news.scene_look { s.take_scene_look() }
     s.plays[0].keeping.hear(news)
     for text in news.looks { s.take_look(text) }
     if news.mouse_free is .Some(yes) { s.plays[0].mouse_free = yes }
     if news.paint is .Some(_) { s.plays[0].painted = news.paint }
     for c in news.copies { s.r.world.show_copies(c.thing, c.model, c.list) }
-    for x in news.sounds { s.hearing.play(s.motion, x.0, x.1, x.2) }
+    if news.loops is .Some(all) { s.hearing.keep_on(all) }
+    if news.music is .Some(x) { s.hearing.mixer.tune(x.0, x.1, x.2) }
+    for x in news.sounds { s.hearing.play(s.motion, x.name, x.at, x.loud, x.speech) }
+    s.stir_water(news.people)?
     for line in news.log { s.plays[0].tells.push("{\"log\":${std.json.encode(line)}}") }
     s.player.tall = s.plays[0].stage.eyes
+    s.player.aims = s.plays[0].aims.any(|a| a.who == 1)
     s.direct(seconds)?
 }
 
-/// Meters a second that someone gets who falls.
+/// Meters a second that someone gets who falls, and the most that a push gives them.
 const FALLS: f32 = 1.3
+const FLUNG: f32 = 7.0
+
+/// What someone aims with, for their arms.
+fn Session.aim_of(s: Session, who: u64) -> Option<ichor.people.Aiming> {
+    for a in s.plays[0].aims { if a.who == who { return .Some(ichor.people.Aiming { at: a.at, turn: a.turn, grip: a.grip, rest: a.rest, much: a.much }) } }
+    .None
+}
 
 /// What someone does with their hands or their whole body, of all that is done now. `who` is as in `host.hold`.
 priv fn Session.act_of(s: Session, acts: [ichor.game.Move], who: u64) -> Option<ichor.people.Act> {
     for x in acts {
         if x.who != who { continue }
-        let .Some(deed) = ichor.people.Deed.named(x.name) else { return .None }
+        if x.name.starts_with(STANCE_MARK) { continue }
+        let .Some(deed) = ichor.people.Deed.named(x.name) else {
+            let .Some(clip) = s.people.cast.done_by(s.kind_of(who), x.name) else { return .None }
+            return .Some(ichor.people.Act { deed: .Play, since: x.since, seconds: x.seconds, to: x.to, clip, loose: x.name == "pull_up" })
+        }
         return .Some(ichor.people.Act { deed, since: x.since, seconds: x.seconds, touch: x.touch, to: x.to, load: if x.thing is .Some(t) { .Some(s.load_of_thing(t)) } else { .None } })
     }
+    .None
+}
+
+/// What is before the names of stances in the list of what people do.
+const STANCE_MARK: str = "stance."
+
+/// How someone carries their body, and the place that they aim at.
+priv fn Session.stance_of(s: Session, acts: [ichor.game.Move], who: u64) -> (Option<ichor.people.Stance>, Option<math.Vec3>) {
+    for x in acts { if x.who == who && x.name.starts_with(STANCE_MARK) { return (s.people.cast.stance(s.kind_of(who), x.name[STANCE_MARK.len()..]), x.to) } }
+    (.None, .None)
+}
+
+/// The kind of figure that someone has, numbered as in `host.hold`. A player without a body has that of the first one.
+priv fn Session.kind_of(s: Session, who: u64) -> u64 {
+    let i = if who == 1 { s.player.body ?? 0 } else { s.people.first_role() + who - 2 }
+    if i < s.people.all.len() { s.people.all[i].kind } else { 0 }
+}
+
+/// The same for an animal, which is the character of that number.
+priv fn Session.stunt_of(s: Session, acts: [ichor.game.Move], who: u64, role: u64) -> Option<ichor.people.Stunt> {
+    let kind = s.people.all[s.people.first_role() + role].kind
+    let .Some(b) = s.people.cast.kinds[kind].creature else { return .None }
+    for x in acts { if x.who == who && !x.name.starts_with(STANCE_MARK) { return b.stunt(x.name, x.since, x.seconds, x.to) } }
     .None
 }
 
@@ -495,6 +558,12 @@ fn Session.show_held(mut s: Session, seconds: f32) fails { ichor.motion.MotionEr
         let body: Option<u64> = if who > 1 { .Some(s.people.first_role() + who - 2) } else if s.player.behind || s.player.filmed { s.player.body } else { .None }
         let shape = s.plays[0].stage.shape_of(s.motion, thing)
         let hand: Option<ichor.scene.Place> = if body is .Some(b) { s.people.all[b].held(s.people.cast) } else { .Some(s.before_eyes(shape.size)) }
+        for a in s.plays[0].aims {
+            if a.who != who || a.thing != thing { continue }
+            // The eyes in the picture go up and down with the steps, and what is before them does too.
+            let at = a.at.add(a.turn.mul_vec3(shape.middle)).add(if body is .None { s.r.camera.eye.sub(a.eyes) } else { math.Vec3.ZERO })
+            hand = .Some(if hand is .Some(h) { ichor.scene.Place { at: h.at.lerp(at, a.much), turn: h.turn.slerp(a.turn, a.much) } } else { ichor.scene.Place { at, turn: a.turn } })
+        }
         let .Some(to) = hand else { continue }
         let w = s.motion.where_is(thing)?
         let there = ichor.scene.Place { at: w.at.add(w.turn.mul_vec3(shape.middle)), turn: w.turn }
@@ -525,12 +594,26 @@ priv fn Session.glide(mut s: Session, g: Grasp, to: ichor.scene.Place, middle: m
     for m in s.motion.movers_of(g.thing) { s.r.world.place(m.0, own.mul(m.1), true) }
 }
 
+/// The settings of a scene that looks of a game can change.
+priv fn look_in(settings: [(str, f32)]) -> Vec<(str, f32)> { [(x.0.clone(), x.1) for x in settings if ichor.light.is_in_looks(x.0)] }
+
+/// Sets the time of day and the weather as the scene of the place has them.
+priv fn Session.take_scene_look(mut s: Session) {
+    let d = ichor.render.Look {}
+    s.r.look = ichor.render.Look {
+        sun_height: d.sun_height, sun_heading: d.sun_heading, haze: d.haze, night: d.night, clouds: d.clouds, wind: d.wind, moon: d.moon, moon_height: d.moon_height
+        moon_heading: d.moon_heading, stars: d.stars, fog: d.fog, wet: d.wet, rain: d.rain, emission: d.emission, warmth: d.warmth, exposure: d.exposure
+        fixed_exposure: d.fixed_exposure, adapts: d.adapts, aperture: d.aperture, shutter: d.shutter, ..s.r.look
+    }
+    for x in s.plays[0].scene_look.clone() { s.put(x.0, x.1) }
+}
+
 /// Sets the time of day and the weather as a rule or a place told it.
 priv fn Session.take_look(mut s: Session, text: str) { for c in ichor.light.changes_in(text) { s.put(c.0, c.1) } }
 
 /// Reads the files of the game again when one of them changed. What goes on in the game stays, as far as the new files have a
 /// place for it. Files that can't run change nothing.
-pub fn Session.follow_files(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, ichor.gpu.GpuError } {
+pub fn Session.follow_files(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { std.sys.IoError, ichor.gpu.GpuError } {
     if s.plays.len() == 0 || std.perf.now_ns() - s.plays[0].looked < LOOKS_AGAIN { return }
     s.plays[0].looked = std.perf.now_ns()
     let stamp = stamp_of(s.plays[0].folders)?
@@ -552,8 +635,10 @@ pub fn Session.follow_files(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.
     s.plays[0].tells.push(if wrong is .Some(json) { json.clone() } else { "{\"ok\":true,\"read_again\":true,\"ms\":${(std.perf.now_ns() - began) / 1000000}}" })
 }
 
-priv fn Session.renew(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { ichor.game.Wrong, ichor.game.Broken, Refused, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
+priv fn Session.renew(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { ichor.game.Wrong, ichor.game.Broken, Refused, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     let keep = s.plays[0].ask(mut s.motion, "engine_save", "")?
+    let drawn = s.plays[0].drawn
+    s.plays[0].library = library_of(s.plays[0].folders.engine, s.plays[0].folders.game)?
     let g = ichor.game.Game.open(s.plays[0].folders, s.plays[0].library, .None)?
     let old = std.mem.replace(mut s.plays[0].game, g)
     let how = "{\"seed\":1,\"keep\":$keep}"
@@ -565,6 +650,7 @@ priv fn Session.renew(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, st
         }
         if ichor.game.pictures_of(s.plays[0].folders)?.len() > 0 { s.open_screens(s.plays[0].folders.clone(), [])? }
         s.plays[0].keeping.pictured = []
+        if s.plays[0].drawn != drawn { s.hearing.mixer.load(ichor.game.recordings_of(s.plays[0].folders)?) }
         s.begin_play(how)?
         old.close()
     } catch {

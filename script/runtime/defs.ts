@@ -1,28 +1,37 @@
 /** The functions that a game's files call. Each returns what it was given with a mark, and world.ts does the rest. */
+import type { Travel } from "./carriers.js"
 import { Refusal } from "./refusal.js"
 import type { CameraDef } from "./camera.js"
 import type { PoseEffect } from "./effects.js"
+import type { LandFacts } from "./land.js"
 import type { V3 } from "./host.js"
+import type { Recording } from "./recordings.js"
+import type { AnimalBody } from "./animals.js"
+import type { ClipFacts } from "./stances.js"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type Data = string | number | boolean | null | Data[] | { [key: string]: Data }
 export type Rule = (event: any) => void
-export interface Pose { turn?: number; tilt?: number; slide?: V3; seconds?: number; shown?: boolean; model?: string; lit?: boolean; effect?: string | PoseEffect | null }
+export interface Pose { turn?: number; tilt?: number; slide?: V3; seconds?: number; shown?: boolean; model?: string; lit?: boolean; effect?: string | PoseEffect | null; play?: number }
 
 export interface KindDef {
   model: string | { box: V3; color?: string }
   label?: string | ((event: any) => string)
   state?: Record<string, Data>
-  body?: "still" | "loose" | "thin"
+  body?: "still" | "loose" | "thin" | "flying"
   weight?: number
+  most?: number
+  aim?: boolean | { muzzle?: V3; grip?: V3; rest?: V3 }
   carry?: boolean | "one_hand" | "two_hands" | "by_handle"
   hint?: (event: any) => string | null
   pose?: (event: any) => Pose
+  travel?: (event: any) => Travel
   on?: Record<string, Rule>
   events?: Record<string, Rule>
 }
 export interface CharacterDef {
   figure: string
+  most?: number
   label?: string | ((event: any) => string)
   state?: Record<string, Data>
   walk?: number
@@ -41,7 +50,9 @@ export interface GameDef { title: string; first: string; state?: Record<string, 
 export interface Put { put: string; where: Record<string, any> }
 export interface PlaceDef {
   base?: string
+  land?: LandFacts
   look?: string | object
+  music?: string
   areas?: Record<string, any>
   things: Record<string, Put>
   start: string | { at: string | V3; facing?: string | number }
@@ -102,6 +113,13 @@ export interface Files {
   tests: Map<string, TestDef>
   cutscenes: Map<string, CutsceneDef>
   dialogues: Map<string, DialogueDef>
+  /** Decibels a meter away of all sounds that the game can make, and those of them that are files in assets/. */
+  sounds: Map<string, number>
+  recordings: Map<string, Recording>
+  /** The movements in assets/clips. */
+  clips: Map<string, ClipFacts>
+  /** The figures that are animals. */
+  animals?: Record<string, AnimalBody>
   /** By the short names of their languages. */
   texts: Map<string, TextsDef>
 }
@@ -120,7 +138,7 @@ const FOLDERS: Record<string, { is: readonly Made["of"][]; example: string }> = 
 
 /** Sorts the default exports of all files. `made` has them by path, without the ending. */
 export function sorted(made: Record<string, unknown>): { files: Files; problems: Refusal[] } {
-  const files: Files = { game: { title: "", first: "" }, kinds: new Map(), plain: new Set(), characters: new Map(), places: new Map(), models: new Map(), materials: new Map(), screens: new Map(), tests: new Map(), texts: new Map(), cutscenes: new Map(), dialogues: new Map() }
+  const files: Files = { game: { title: "", first: "" }, kinds: new Map(), plain: new Set(), characters: new Map(), places: new Map(), models: new Map(), materials: new Map(), screens: new Map(), tests: new Map(), clips: new Map(), texts: new Map(), sounds: new Map(), recordings: new Map(), cutscenes: new Map(), dialogues: new Map() }
   const problems: Refusal[] = []
   for (const [path, value] of Object.entries(made)) {
     const [folder, name] = path.includes("/") ? [path.slice(0, path.indexOf("/")), path.slice(path.lastIndexOf("/") + 1)] : ["", path]

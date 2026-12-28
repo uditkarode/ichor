@@ -137,7 +137,7 @@ const complain = (w: World, why: string, example: string, valid?: string[]): voi
 /** What a camera at this point is inside of. */
 function inside(w: World, eye: V3): string | null {
   const [hit] = host.overlaps({ at: eye, half: [LENS * 0.6, LENS * 0.6, LENS * 0.6], turn: 0 })
-  return hit === undefined ? null : hit < 0 ? "a wall" : w.s.things[hit]?.name ?? "something"
+  return hit === undefined ? null : hit < 0 ? "a wall" : w.slots[hit]?.name ?? "something"
 }
 /** Checks that a camera has room, and that what it looks at can be seen. */
 function judge(w: World, d: CameraDef, f: Framed): void {
@@ -152,7 +152,7 @@ function judge(w: World, d: CameraDef, f: Framed): void {
   const within = inside(w, f.pose.eye)
   if (within) return complain(w, `the camera is inside ${within}`, 'from: "hall.north"')
   const hit = host.ray(f.pose.eye, f.at, past)
-  if (hit && hit.share < 0.97) complain(w, `${hit.thing >= 0 ? w.s.things[hit.thing]!.name : "a wall"} is between the camera and ${about}`, "another `from`, or `up` to look over it")
+  if (hit && hit.share < 0.97) complain(w, `${hit.thing >= 0 ? w.slots[hit.thing]!.name : "a wall"} is between the camera and ${about}`, "another `from`, or `up` to look over it")
   const near = bumped(w, f.pose.eye)
   if (near) complain(w, `the camera is inside ${near}`, "from: 60")
 }

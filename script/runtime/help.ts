@@ -60,7 +60,7 @@ export function help(word: string, text: string): object {
       },
       commands: Object.fromEntries(Object.entries(COMMANDS).map(([n, c]) => [n, c.about])),
       begin: "Write brief.md, then the files, and after each change run ichor try. Look at the game with ichor serve and ichor do shot",
-      lists: "ichor help scenes, models, materials, sounds and figures list what is there, and ichor help light tells about lamps and the dark",
+      lists: "ichor help scenes, models, materials, sounds, figures and animals list what is there, ichor help light tells about lamps and the dark, and ichor help shooting about spawning, aiming and what flies",
       more: "ichor help WORD tells about one of: " + all.filter(e => e.example).map(e => e.name).join(", ") + ", or any word that a rule can use",
     }
   }
@@ -70,7 +70,7 @@ export function help(word: string, text: string): object {
   }
   const exact = all.filter(e => e.name.toLowerCase() === w)
   // A function such as kind says little without what it takes.
-  const near = all.filter(x => exact.some(e => x.name === `${e.name[0]!.toUpperCase()}${e.name.slice(1)}Def` || (e.name === "put" && x.name === "Where")))
+  const near = all.filter(x => exact.some(e => x.name === `${e.name[0]!.toUpperCase()}${e.name.slice(1)}Def` || (e.name === "put" && x.name === "Where") || (e.name === "cutscene" && ["FilmShot", "CameraPlace"].includes(x.name)) || (e.name === "dialogue" && ["Step", "Choice"].includes(x.name))))
   const members = all.flatMap(e => e.members.filter(m => m.name.toLowerCase() === w).map(m => ({ name: `${e.name}.${m.name}`, ...(m.about ? { about: m.about } : {}), code: m.code })))
   const command = commandHelp(word)
   if (command || exact.length || members.length) return { ok: true, ...command, ...(exact.length || members.length ? { found: [...exact, ...near].map(told).concat(members).slice(0, 8) } : {}) }
@@ -79,5 +79,5 @@ export function help(word: string, text: string): object {
     ...all.flatMap(e => e.members.filter(m => m.name.toLowerCase().includes(w) || m.about.toLowerCase().includes(w)).map(m => ({ name: `${e.name}.${m.name}`, code: m.code, ...(m.about ? { about: m.about } : {}) }))),
   ]
   if (about.length) return { ok: true, found: about.slice(0, 12), ...(about.length > 12 ? { more: about.length - 12 } : {}) }
-  return { ok: false, error: `nothing here is about "${word}"`, valid: [...all.filter(e => e.example).map(e => e.name), ...Object.keys(COMMANDS), "scenes", "models", "materials", "sounds", "figures", "light", "kernels"], example: "ichor help kind" }
+  return { ok: false, error: `nothing here is about "${word}"`, valid: [...all.filter(e => e.example).map(e => e.name), ...Object.keys(COMMANDS), "scenes", "models", "materials", "sounds", "figures", "animals", "light", "shooting", "kernels"], example: "ichor help kind" }
 }

@@ -132,7 +132,7 @@ function ownPose(w: World, v: ViewState): Pose {
   const p = w.s.player
   const fov = v.fov ? v.fov * RADIANS : host.lens()
   const shoulder = v.name === "behind" ? w.shoulder : null
-  return { eye: shoulder ? host.behind(p.heading, p.pitch, shoulder) : w.eyes(p), yaw: p.heading, pitch: p.pitch, fov }
+  return { eye: shoulder ? host.camera(p.heading, p.pitch, shoulder) : w.eyes(p), yaw: p.heading, pitch: p.pitch, fov }
 }
 /** Where a view of the player looks from now. */
 function posed(w: World): Pose {
@@ -171,7 +171,7 @@ export const LENS = 0.13
 
 /** Someone or something that a camera looks at: its middle, how large it is, and where its front looks. */
 function subject(w: World, what: any): { at: V3; name: string | null; front: number; person: boolean; tall: number } {
-  const x = w.stateOf(what)
+  const x = w.meant(what)
   if (!x) { const at = w.point(what); return { at: add(at, [0, Array.isArray(what) ? 0 : 1.1, 0]), name: null, front: 0, person: false, tall: 2.2 } }
   if (!("home" in x)) return { at: w.eyes(x), name: x.name, front: x.heading, person: true, tall: 1.8 }
   const [wide, tall, deep] = w.map.sizeOf(x.model)
@@ -245,7 +245,7 @@ export function pointed(w: World, x: number, y: number): { at: V3 | null; over: 
     hit = host.ray(from, add(from, scale(way, 300)))
   }
   let far = hit ? hit.share * 300 : Infinity
-  let over = hit && hit.thing >= 0 ? w.s.things[hit.thing]!.name : null
+  let over = hit && hit.thing >= 0 ? w.slots[hit.thing]!.name : null
   // What is thin or carried is no body that a ray meets, and neither are people.
   for (const p of w.s.people) {
     const d = meets(from, way, add(p.at, [0, p.posture === "lies" ? 0.2 : 0.9, 0]), 0.32, p.posture === "lies" ? 0.25 : 0.95)
@@ -373,7 +373,7 @@ export function direct(w: World, dt: number): void {
   const aperture = blur > 0 ? 4 * (OPEN / 4) ** blur : w.filming && pose.soft ? PORTRAIT : directed && !w.filming && c.view.name !== "fixed" ? 0 : -1
   const ear = w.filming || c.view.name === "fixed" ? pose.eye : add(p.at, [0, 1.6, 0])
   const [back, right, up] = w.shoulder ?? [0, 0, 0]
-  host.camera([
+  host.film([
     directed ? 1 : 0, ...pose.eye, ...(directed ? [seen.yaw, seen.pitch] : [seen.yaw - pose.yaw, seen.pitch - pose.pitch]), directed || zoom !== 1 || c.view.fov ? pose.fov : 0, 0, sharp, aperture, c.jumps ? 1 : 0, pace(w),
     ...(s ? [...s.way, s.from, ...s.slope, s.slope_from, s.least] : [0, 1, 0, FAR, 0, 1, 0, FAR, FAR]), ...ear, c.view.name === "behind" ? 1 : 0, back, right, up,
   ])
@@ -422,7 +422,7 @@ export function cameraFace(w: World): object {
     focus(what: any, how?: { seconds?: number; blur?: number }) {
       if (what === null) { c().blur = glide(c().blur, 0, seconds(how, 0.5), c().time); return }
       w.middle(what)
-      c().focus = w.stateOf(what)?.name ?? (typeof what === "string" ? what : [...what] as V3)
+      c().focus = w.meant(what)?.name ?? (typeof what === "string" ? what : [...what] as V3)
       c().blur = glide(c().blur, clamp(how?.blur ?? 1, 0, 1), seconds(how, 0.5), c().time)
     },
     fade(color: string | null, how?: { seconds?: number }) { const { fade, time } = c(); c().fade = { ...glide(fade, color === null ? 0 : 1, seconds(how, 1), time), color: color ?? fade.color } },

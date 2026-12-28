@@ -103,15 +103,19 @@ priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool, mut focused: 
                 if down { s.hold(name, LONG_AGO)? } else { s.let_go(name) }
             }
             .Typed { text } => if s.plays.len() > 0 { s.plays[0].typed.push(text) }
-            .Release => if s.plays.len() > 0 { s.plays[0].released = true }
             .Mouse { x, y } => if holds && s.plays.len() > 0 && s.plays[0].mouse_free { s.point(x, y) } else if holds {
                 let much = if s.plays.len() > 0 { s.plays[0].keeping.turn } else { math.Vec2.new(1.0, 1.0) }
                 s.turn(x * TURN * much.x, -y * TURN * much.y)
                 s.stale = true
             }
-            .Click => {
+            .Button { name, down } => {
                 s.stale = true
-                if holds && s.plays.len() > 0 { s.tap("click")? } else if holds {
+                if !down {
+                    if name == "click" && s.plays.len() > 0 { s.plays[0].released = true }
+                    s.let_go(name)
+                    continue
+                }
+                if holds && s.plays.len() > 0 { s.hold(name, LONG_AGO)? } else if holds && name == "click" {
                     let at = s.throws_from()
                     let _ = s.motion.throw("ball", at, s.r.camera.forward.scale(14.0))?
                 }
@@ -156,7 +160,7 @@ const PARENT: std.sys.Token = std.sys.Token { raw: 2 }
 /// Runs the session until someone says quit. `claimed` is what `claim` gave for the path, and without it nobody can send
 /// commands. With `parent`, stdin belongs to the
 /// program that started this one, and the display ends with it.
-pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>) needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.script.Js, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
+pub fn serve(mut s: Session, path: str, claimed: Option<std.os.Fd>, parent: bool, window: Option<ichor.gpu.Window>, mut speakers: Vec<ichor.sound.Output>) needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.sound.Speaker, ichor.sound.Decoder, ichor.script.Js, std.sys.Fs, std.sys.Unix, std.sys.Poll, std.sys.Stdio, std.sys.Process } fails { std.sys.IoError, ichor.gpu.GpuError, ichor.motion.MotionError } {
     let poller = std.sys.Poll.open()?
     let listener: Option<std.os.Fd> = if claimed is .Some(_) { .Some(listen_at(path)?) } else { .None }
     defer close_any(move listener)
@@ -242,7 +246,7 @@ priv fn give_up(path: str, claimed: std.os.Fd) needs { std.sys.Fs } fails { std.
     std.sys.Fs.lock(claimed, .Unlock)?
 }
 
-priv fn answer(mut s: Session, listener: std.os.Fd, path: str, claimed: std.os.Fd, mut listens: bool) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Poll } fails { std.sys.IoError, ichor.gpu.GpuError } {
+priv fn answer(mut s: Session, listener: std.os.Fd, path: str, claimed: std.os.Fd, mut listens: bool) needs { ichor.gpu.Gpu, ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process, std.sys.Unix, std.sys.Poll } fails { std.sys.IoError, ichor.gpu.GpuError } {
     let fd = std.sys.Unix.accept(listener)?
     defer std.sys.Fs.close_quiet(move fd)
     let .Some(line) = read_line(fd)? else { return }

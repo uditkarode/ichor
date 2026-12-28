@@ -50,6 +50,11 @@ export const LOOKS: Record<string, string> = {
   Male_Scan_walks_bomber: "young man, black wool cap, brown jacket, black trousers",
   Male_Scan_walks_hoodie: "large man, black hat, black hooded jacket, black trousers, brown shoes",
   Male_Scan_walks_sweater: "man, black hair, dark blue sweater, jeans",
+  dog: "a German shepherd",
+  wolf: "a gray and brown wolf",
+  cat: "a cat with a ginger striped coat",
+  cow: "a black and white cow, plain from near by",
+  chicken: "a rooster with a red comb and a dark green tail",
 }
 
 /** Those whose clothes were made for one way to sit, and tear when they stand or walk. */

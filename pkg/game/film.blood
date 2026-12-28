@@ -33,7 +33,7 @@ namespace ichor.game
     pub shoulder: Shoulder = Shoulder {}
 }
 
-/// How many numbers `host.camera` gives.
+/// How many numbers `host.film` gives.
 const FILM_NUMBERS: u64 = 28
 
 fn Film.of(n: [f64]) -> Film {
@@ -50,10 +50,3 @@ pub fn way_along(yaw: f32, pitch: f32) -> math.Vec3 { math.Vec3.new(std.f32.cos(
 
 /// Whether the camera changes anything about the lens that it would have by itself.
 pub fn Film.has_lens(f: Film) -> bool { f.directed || f.fov_y > 0.0 || f.roll != 0.0 || f.focus > 0.0 || f.aperture >= 0.0 || f.yaw != 0.0 || f.pitch != 0.0 }
-
-/// Where the camera behind the player comes to rest, for `host.behind`: yaw, pitch, and meters back, to the right and up.
-fn Stage.rests_behind(st: Stage, m: ichor.motion.Motion, n: [f64]) -> math.Vec3 {
-    let forward = way_along(n[0].to_f32(), n[1].to_f32())
-    let (from_, room) = Shoulder { back: n[2].to_f32(), right: n[3].to_f32(), up: n[4].to_f32() }.room(m, st.pawn.at.add(math.Vec3.new(0.0, st.eyes, 0.0)), forward)
-    from_.sub(forward.scale(room))
-}

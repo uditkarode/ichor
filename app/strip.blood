@@ -33,6 +33,7 @@ priv fn Session.someone(s: Session, name: str) -> u64 fails { Refused } {
         names = s.plays[0].names.clone()
         for i in 0..names.len() { if names[i] == name { return s.people.first_role() + i } }
     }
+    names.retain({ n => !n.contains(ichor.game.SPARE) })
     names.push("player")
     s.people.named(name) ?? fail Refused { why: "there is nobody named $name", valid: names }
 }

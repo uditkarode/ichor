@@ -4,6 +4,8 @@ namespace ichor.render
 
 /// Words of a `Lamp` in `shaders/core/types.h`.
 const LAMP_WORDS: u64 = 10
+/// Words of a `LampSpot`.
+const LAMP_SPOT_WORDS: u64 = 6
 /// Words of a `LampPart`.
 const LAMP_PART_WORDS: u64 = 2
 /// Corners in the same cell of a grid this fine, in meters, are one point.

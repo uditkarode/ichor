@@ -23,6 +23,11 @@ priv struct Flock {
     /// Whether they are others than in the last frame, and whether they were then.
     fresh: bool = false
     moved: bool = false
+    /// For plants: how far they lean in the wind, as in `ichor.scene.Growth`, and from how many meters away up to how many they
+    /// are drawn, or zero for no end.
+    sway: f32 = 0.0
+    near: f32 = 0.0
+    far_: f32 = 0.0
 }
 
 /// All copies of a world.
@@ -84,6 +89,16 @@ pub fn World.show_copies(mut w: World, thing: u64, model: str, list: [f32]) {
     w.copies.flocks[n].words = copy_words(list)
     w.copies.flocks[n].count = (list.len() / COPY_WORDS).to_u32()
     w.copies.flocks[n].fresh = true
+}
+
+/// Lets copies lean in the wind and shows them at some distances only.
+fn World.grow_copies(mut w: World, thing: u64, model: str, sway: f32, near: f32, far_: f32) {
+    for i in 0..w.copies.flocks.len() {
+        if w.copies.flocks[i].thing != thing || w.copies.molds[w.copies.flocks[i].mold].name != model { continue }
+        w.copies.flocks[i].sway = sway
+        w.copies.flocks[i].near = near
+        w.copies.flocks[i].far_ = far_
+    }
 }
 
 /// How many copies there are of all models.
@@ -162,10 +177,11 @@ fn World.settle_copies(mut w: World, turn: u64) -> Vec<(u32, u32)> needs { ichor
         let count = w.copies.flocks[i].count
         let had = w.copies.flocks[i].had
         // Those that rest have to be written down once more, for where they were in the last frame.
-        let due = w.copies.flocks[i].fresh || w.copies.flocks[i].moved || w.copies.flocks[i].structure != structure
+        let grows = w.copies.flocks[i].sway > 0.0 || w.copies.flocks[i].near > 0.0 || w.copies.flocks[i].far_ > 0.0
+        let due = w.copies.flocks[i].fresh || w.copies.flocks[i].moved || w.copies.flocks[i].structure != structure || grows
         if due && count > 0 {
             let m = w.copies.molds[mold]
-            let head: Vec<u32> = [w.copies.flocks[i].first, m.parts, m.first, m.structures.len().to_u32(), structure, had, 0, 0]
+            let head: Vec<u32> = [w.copies.flocks[i].first, m.parts, m.first, m.structures.len().to_u32(), structure, had, w.copies.flocks[i].sway.to_bits(), std.f32.round(w.copies.flocks[i].near * 10.0).to_u32() | (std.f32.round(w.copies.flocks[i].far_ * 10.0).to_u32() << 16)]
             for s in m.structures { for x in [s.0, s.1, s.2, 0] { head.push(x) } }
             for k in 0..head.len() { w.copies.flocks[i].words[k] = head[k] }
             ichor.gpu.Gpu.write(w.copies.words, at * 4, w.copies.flocks[i].words)

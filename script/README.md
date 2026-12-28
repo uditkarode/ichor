@@ -9,7 +9,7 @@ A game is a folder of TypeScript files. This folder has what runs them.
 - `runtime/menu.tsx` is the pause screen with its settings, and `runtime/words.ts` has its texts in each language. `runtime/settings.ts` has what the player chose, and `app/keeping.blood` applies it.
 - A `<mark>` is laid out beside the point 0, 0, and the list has what it is over beside its records. `pkg/game/marks.blood` puts these where the camera of each picture has that, so a mark that moves needs no script and no layout. Tests ask the same code with `host.sights`, for a camera that came to rest.
 - `pkg/game/camera.blood` works out where the camera behind the player is, for the picture and for `host.sights`.
-- `runtime/camera.ts` works out all other views, once for each tick: from above, at an angle, from the side, from fixed cameras, and those that a cutscene or a dialogue asks for. It also has zoom, shake, focus, fades and the speed of the world. `host.camera` hands it over as numbers, `pkg/game/film.blood` reads them, and `app/film.blood` applies them. The world is the same with and without a picture, so tests can check cameras.
+- `runtime/camera.ts` works out all other views, once for each tick: from above, at an angle, from the side, from fixed cameras, and those that a cutscene or a dialogue asks for. It also has zoom, shake, focus, fades and the speed of the world. `host.film` hands it over as numbers, `pkg/game/film.blood` reads them, and `app/film.blood` applies them. The world is the same with and without a picture, so tests can check cameras.
 - `runtime/control.ts` is what the keys and the mouse do in these views: the way that keys go, what is under the pointer, clicks, and walking to where one clicked.
 - `runtime/cutscene.ts` plays the files of `cutscenes/` and checks their cameras, `runtime/dialogue.ts` those of `dialogues/`, and `runtime/overlay.tsx` draws the bars, the captions, the fade and the dialogue. A cutscene that is skipped runs at 240 ticks a frame without a picture, so the world after it is the same.
 - Roofs and walls before the camera of these views are cut off in `shaders/core/section.h`, for the camera's own rays only. Light still meets the whole house.
@@ -17,11 +17,13 @@ A game is a folder of TypeScript files. This folder has what runs them.
 - `new/` is what `ichor new` puts into a new game, with the notes for the agent that makes it.
 - `runtime/library.ts` makes a kind out of each model that a place puts by its name and that has no file in `kinds/`.
 - `runtime/topics.ts` has the answers of `ichor help` that are about more than one entry of `ichor.d.ts`, such as `light`, `sounds` and `figures`.
+- `runtime/recordings.ts` makes the sound files in a game's `assets/` sounds by their names. `pkg/sound/recording.blood` decodes and measures them, `pkg/game/sounds.blood` keeps what was measured in `out/`, and `pkg/sound/music.blood` plays music. Which sounds go on, and the music, are in the state of the world, and the engine is told the sounds that go on in each tick.
 - `fonts/` has the letters of screens, with their licenses. `tools/fonts.py` makes them, and `runtime/metrics.ts`, which has their widths.
 - `tests/` tests the runtime. `blood test pkg/script` runs it.
 - `bases/` has the scenes that places can be built on, with their named areas and surfaces.
 - `runtime/bots.ts` plays a place with many seeds for `ichor bots` and tells what went wrong. `player.ts` is one player, who uses the controls and nothing else, and `feel.ts` has the usual ranges of speeds and pauses with their sources.
-- `runtime/level.ts` works out a place: `areas.ts` its areas, walls, doorways and spots, `fill.ts` where each thing goes, `ground.ts` what stays open to walk on, `questions.ts` what tests and rules ask about it, and `plan.ts` the plan of it as shapes and as text. `tests/boxes.ts` stands in for the engine in the tests of these.
+- `runtime/level.ts` works out a place: `areas.ts` its areas, walls, doorways and spots, `fill.ts` where each thing goes, `ground.ts` what stays open to walk on, `land.ts` its open ground, `questions.ts` what tests and rules ask about it, and `plan.ts` the plan of it as shapes and as text. `tests/boxes.ts` stands in for the engine in the tests of these.
+- A place without a `base` stands on open ground. `land.ts` hands what it declares to `pkg/scene/land.blood`, which works out the height of each point; `pkg/scene/ground.blood` makes the ground, the water, ways, fences and the places of plants out of that, and `pkg/scene/plants.blood` the plants. `shaders/core/land.h` and `shaders/core/water.h` draw them. `base` asks the engine for heights with `host.landAt`, before the place is loaded. An area with water in it has `water: { height }`, and `world.isIn(who, "lake")` is true below that height.
 - `runtime/people.ts` has what characters do for each task, and `runtime/moves.ts` how long their movements take and where their hands go. `pkg/people` makes the poses: `acts.blood` from clips and in code, `hands.blood` for arms and fingers. To judge a movement, look at it as a strip: `ichor do name=… replay TEST of=ann from=right at=2 every=0.15 pictures=8 strip=1`. The answer also has numbers about it, such as how far feet slid.
 - `runtime/host.ts` has the questions that the scripts can ask the engine, and `runtime/handover.ts` what they hand over when a place is loaded. The engine's side of both is in `pkg/game`.
 
@@ -38,6 +40,14 @@ The same scripts run with and without a picture. A test has no renderer, and the
 ## Light
 
 Rules and tests can ask how bright a place is (`world.light`, `player.lit`), also without a picture. `pkg/light` works that out from the lamps, the sky and what stands between, with light that bounces off walls. Doors that are shut, furniture and lamps that are off or carried around all count. `lit: false` in a `pose` turns off what glows in a model, in the picture and for the rules.
+
+## Spawning, lines and shots
+
+- `runtime/spawn.ts`: the bodies and the pictures of all things are made when a place is loaded. For each kind that a file spawns there are spare ones, as many as `most` says, whose numbers come after those of what the place has. `world.spawn` gives one out, and `remove` hands it back. Which kinds these are comes from the text of the files: the names in quotes in the calls of `spawn` and `launch`, or all that the files hand around in quotes when a call has only a variable.
+- `runtime/shots.ts`: a line first asks the engine what it meets (`host.strike`), and then goes through the people, each of whom is a capsule for the body and a ball for the head. So a test without a picture gives the same as the game.
+- What flies (`body: "flying"`) goes along one such line in each tick, so nothing is too fast to meet a wall. In the engine it is thin.
+- `heldAim` in `shots.ts` works out where something is that someone aims with, and hands that to the engine with the places for both hands. `pkg/people/aims.blood` puts the chest and the arms there. A clip of someone who aims can take the place of `Actor.square_up` in it, and the hands still go to the thing.
+- `pkg/game/range` is a small game that `pkg/game/spawn_tests.blood` plays, with all of this in its tests.
 
 ## Effects
 
@@ -83,6 +93,17 @@ A `#[state]` struct is bytes for the scripts, with a text of all its fields and 
 - With bones it finds out which is which, by their names or by where they are. The skin keeps its weights, and bones that people of the library lack go with their nearest one. Without bones it finds the joints from the shape, which has to stand upright, best in a T-pose or an A-pose.
 - The figure keeps its own lengths. `skins[0].extras` in its glTF file says how the places in a clip become those of the figure, and `Clip.at` in `pkg/scene/bones.blood` applies that.
 - It is in `GAME/assets/figures/NAME`, with `recipe.json`, which says where it came from and what was guessed. `GAME/out/NAME.png` shows it in poses. Look at that before you use it.
+
+A model with bones that are not those of a person becomes an animal or another creature. `tools/creature.py` finds its legs, neck, head and tail, takes its clips by their names or their movement, and cuts those that walk to one round of the feet. `creature_borrow.py` gives it the clips of the wolf in `assets/animals` that it lacks, and `creature_gait.py` makes a trot out of its walk. `creature.json` beside the figure tells `pkg/people/creature.blood` and `runtime/animals.ts` how it is built. `uv run tools/animals.py` makes the animals of the library.
+
+## Movements from other files
+
+`ichor add clip from=FILE game=GAME` makes a movement out of the animation of a person in an FBX, glTF, GLB, VRM or BVH file. `tools/add_clip.py` does the work, with the bones that `add character` finds.
+
+- Each bone turns as in the file, beginning from the pose at rest, or from the straightest moment where a recording has no such pose. The length of the legs says how far the hips go. Hands keep their distance to each other and to the body.
+- It is in `GAME/assets/clips/NAME.gltf`, once for women as `f_NAME` and once for men as `m_NAME`. `extras` in it has `speed`, in meters a second, and `loops`.
+- `act` plays it once and `stance` until something else is said: its last pose stays when it does not loop. `runtime/stances.ts` has the stances of the engine, and `pkg/people/stances.blood` plays them. While someone walks, a stance that is about the arms has only those, and one with a speed goes on as fast as they get on.
+- `tools/moves.py` made the movements for action games that way, for the library.
 
 ## Rules for the runtime
 

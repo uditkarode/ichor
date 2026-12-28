@@ -32,7 +32,7 @@ priv fn looked(player: str, files: [(str, str)]) -> str needs { ichor.script.Js,
 }
 
 /// One frame of play, with the given keys on top of a player at rest.
-priv fn frame(keys: str) -> str { "{\"dt\":0.0166667,\"yaw\":0,\"pitch\":0,\"ahead\":0,\"side\":0,\"run\":false,\"sneak\":false,\"jump\":false,\"use\":false,\"throw\":false,\"keys\":[],\"mouse\":[0,0],\"click\":false,\"wheel\":0,\"size\":[1280,720]$keys}" }
+priv fn frame(keys: str) -> str { "{\"dt\":0.0166667,\"yaw\":0,\"pitch\":0,\"ahead\":0,\"side\":0,\"run\":false,\"sneak\":false,\"jump\":false,\"use\":false,\"throw\":false,\"keys\":[],\"down\":[],\"mouse\":[0,0],\"click\":false,\"wheel\":0,\"size\":[1280,720]$keys}" }
 
 test "a view from outside looks down at the player, cuts the roof off, and has the keys go by the camera" {
     provide { std.sys.Host, ichor.script.Js } {

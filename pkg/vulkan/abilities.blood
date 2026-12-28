@@ -32,7 +32,7 @@ priv fn extras() -> Vec<Extra> {
         Extra { name: "window", extensions: ["VK_KHR_swapchain"], parts: [] }
         Extra { name: "pacing", extensions: ["VK_KHR_present_id", "VK_KHR_present_wait"], parts: [(1000294001, 24, 1), (1000248000, 24, 1)] }
         Extra { name: "dlss5", extensions: if std.os.target() is .Windows { [] } else { ["VK_EXT_external_memory_host"] }, parts: [] }
-        Extra { name: "oidn", extensions: [if std.os.target() is .Windows { "VK_KHR_external_memory_win32" } else { "VK_KHR_external_memory_fd" }], parts: [] }
+        Extra { name: "oidn", extensions: if std.os.target() is .Windows { ["VK_KHR_external_memory_win32", "VK_KHR_external_semaphore_win32"] } else { ["VK_KHR_external_memory_fd", "VK_KHR_external_semaphore_fd"] }, parts: [] }
     ]
 }
 

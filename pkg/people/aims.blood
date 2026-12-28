@@ -1,0 +1,53 @@
+/// People who point something at a place: a gun, a bow or a camera. The rules say where the thing is, and arms, chest and head
+/// follow it. A clip of someone who aims would take the place of `Actor.square_up`, below the hands: these go to the thing after it.
+namespace ichor.people
+
+/// Where the thing is that they aim with: its origin and its turn in the world, the places on it for the right and the left hand, and how
+/// much of the way up it has come. Its front is at -z.
+@derive(Copy) pub struct Aiming { pub at: math.Vec3, pub turn: math.Quat, pub grip: math.Vec3, pub rest: math.Vec3, pub much: f32 }
+
+/// The least meters between both hands from which the left one lies below the thing, as with a rifle. Nearer than that it goes around the
+/// right one.
+priv const APART: f32 = 0.12
+/// How thick a grip is, and how far the chest turns away from the way that a long thing points.
+priv const HANDLE_THICK: f32 = 0.034
+priv const ASIDE: f32 = 0.42
+/// The parts of the way to the side and up that the chest does.
+priv const CHEST_TURNS: f32 = 0.85
+priv const CHEST_BOWS: f32 = 0.55
+
+priv fn Aiming.is_long(x: Aiming) -> bool { x.grip.distance(x.rest) > APART }
+/// The front of the thing in the space of the figure.
+priv fn Actor.points(a: Actor, x: Aiming) -> math.Vec3 { a.turn().conjugate().mul_vec3(x.turn.mul_vec3(math.Vec3.NEG_Z)) }
+
+/// Turns the chest to where they aim and leans it into that.
+fn Actor.square_up(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, dt: f32) {
+    let (turn, bow_) = if a.now.aim is .Some(x) {
+        let way = a.points(x)
+        (std.f32.clamp(std.f32.atan2(way.x, way.z), -1.2, 1.2) * CHEST_TURNS * x.much - (if x.is_long() { ASIDE } else { 0.0 }) * x.much, (0.06 - std.f32.asin(std.f32.clamp(way.y, -1.0, 1.0)) * CHEST_BOWS) * x.much)
+    } else { (0.0f32, 0.0f32) }
+    a.aims.go(turn, 14.0, dt)
+    a.aims_up.go(bow_, 14.0, dt)
+    if a.aims.at.abs() > 0.0005 { twist(k, mut poses, a.aims.at) }
+    if a.aims_up.at.abs() > 0.0005 { lean(k, mut poses, math.Quat.from_rotation_x(a.aims_up.at)) }
+}
+
+/// Where a hand is that holds what they aim with, and its fingers.
+fn Actor.hand_at_aim(a: Actor, x: Aiming, hand: u64) -> (Hold, Fist) {
+    let back = a.turn().conjugate()
+    let q = back.mul(x.turn)
+    let (ahead, up) = (q.mul_vec3(math.Vec3.NEG_Z), q.mul_vec3(math.Vec3.Y))
+    let left = up.cross(ahead)
+    let place: fn(math.Vec3, math.Vec3, math.Quat) -> math.Vec3 = { p, origin, turn => turn.mul_vec3(p.sub(origin)) }
+    let point = place(if hand == 1 { x.grip } else { x.rest }, a.origin(), back)
+    if hand == 1 {
+        let turn = facing(ahead.sub(up.scale(0.45)), left)
+        return (Hold { at: point.sub(turn.mul_vec3(math.Vec3.new(PALM_AT, SKIN + HANDLE_THICK * 0.5, 0.0))), turn, much: x.much, elbow: math.Vec3.new(-0.55, -0.8, -0.1).normalize_or_zero(), sure: 0.8 }, Fist { index: 0.45, ..around(HANDLE_THICK) })
+    }
+    if x.is_long() {
+        let turn = facing(ahead.scale(0.75).sub(left.scale(0.65)), up)
+        return (Hold { at: point.sub(turn.mul_vec3(math.Vec3.new(PALM_AT, SKIN, 0.0))), turn, much: x.much, elbow: math.Vec3.new(0.35, -0.9, 0.1).normalize_or_zero(), sure: 0.8 }, around(0.055))
+    }
+    let turn = facing(ahead.sub(up.scale(0.55)), left.scale(-1.0))
+    (Hold { at: point.sub(turn.mul_vec3(math.Vec3.new(PALM_AT, SKIN + HANDLE_THICK * 0.5 + 0.012, 0.0))), turn, much: x.much, elbow: math.Vec3.new(0.5, -0.85, -0.05).normalize_or_zero(), sure: 0.8 }, around(HANDLE_THICK + 0.03))
+}

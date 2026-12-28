@@ -107,7 +107,7 @@ namespace ichor.scene
 @derive(std.Json) priv struct GTarget { node: Option<u64>, path: str }
 @derive(std.Json) priv struct GChannel { sampler: u64, target: GTarget }
 @derive(std.Json) priv struct GSampler { input: u64, output: u64, interpolation: str = "LINEAR" }
-@derive(std.Json) priv struct GClipExtras { speed: f64 = 0.0 }
+@derive(std.Json) priv struct GClipExtras { speed: f64 = 0.0, loops: bool = true }
 @derive(std.Json) priv struct GAnimation { name: str = "", channels: Vec<GChannel>, samplers: Vec<GSampler>, extras: Option<GClipExtras> }
 @derive(std.Json) priv struct GDds { source: u64 }
 @derive(std.Json) priv struct GTextureExtensions { @std.Json(rename: "MSFT_texture_dds") dds: Option<GDds> }
@@ -474,6 +474,48 @@ priv fn open_file(path: str) -> Opened needs { std.sys.Fs } fails { std.sys.IoEr
     Opened { g, files, pictures }
 }
 
+/// The nodes that a clip moves, in the order of the tracks that `load_clips` makes.
+priv fn nodes_in(a: GAnimation) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for c in a.channels { if c.target.node is .Some(n) { if !out.contains(n) { out.push(n) } } }
+    out
+}
+
+/// Whether a file has clips. It reads only the text of a `.gltf` file.
+fn has_clips(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    if path.ends_with(".glb") { return open_file(path)?.g.animations.len() > 0 }
+    let all = std.sys.Fs.read(path)?
+    let g = try { std.json.decode_bytes<GFile>(all)? } catch { std.json.Bad { .. } => fail BadFile { path: path.clone(), why: "it is not valid glTF" } }
+    g.animations.len() > 0
+}
+
+/// The nodes of a file, to ask where its meshes are while its clips play.
+struct Nodes { g: GFile }
+
+fn nodes_of(path: str) -> Nodes needs { std.sys.Fs } fails { std.sys.IoError, BadFile } { Nodes { g: open_file(path)?.g } }
+
+/// Where the meshes without bones are at a moment, in the order in which `Scene.add_gltf` adds them.
+fn Nodes.meshes_at(n: Nodes, clips: [Clip], seconds: f32) -> Vec<math.Transform> {
+    let g = n.g
+    let own = [local(x) for x in g.nodes]
+    for c in 0..clips.len() {
+        let moved = nodes_in(g.animations[c])
+        let tracks = [i.to_u32() for i in 0..moved.len()]
+        let poses = clips[c].at(Skeleton { rest: [Pose {} for _ in moved] }, tracks, seconds)
+        for i in 0..moved.len() { own[moved[i]] = poses[i].transform() }
+    }
+    let out: Vec<math.Transform> = []
+    let todo: Vec<(u64, math.Transform)> = []
+    if g.scene < g.scenes.len() { for x in g.scenes[g.scene].nodes { todo.push((x, math.Transform.IDENTITY)) } }
+    while (try todo.pop()).ok() is .Some(next) {
+        let node = g.nodes[next.0]
+        let world = next.1.mul(own[next.0])
+        if node.mesh is .Some(m) && node.skin is .None { for p in g.meshes[m].primitives { if p.mode == 4 { out.push(world) } } }
+        for c in node.children { todo.push((c, world)) }
+    }
+    out
+}
+
 /// The clips in a `.gltf` file.
 pub fn load_clips(path: str) -> Vec<Clip> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let o = open_file(path)?
@@ -483,15 +525,9 @@ pub fn load_clips(path: str) -> Vec<Clip> needs { std.sys.Fs } fails { std.sys.I
         for x in a.samplers { if o.g.accessors[x.input].max.len() > 0 { seconds = std.f32.max(seconds, o.g.accessors[x.input].max[0].to_f32()) } }
         if seconds <= 0.0 { fail BadFile { path: path.clone(), why: "it has a clip without length" } }
         let frames = std.f32.ceil(seconds * CLIP_RATE - 0.01).to_u64() + 1
-        let nodes: Vec<u64> = []
+        let nodes = nodes_in(a)
         let slot: Map<u64, u64> = Map.new()
-        for c in a.channels {
-            let .Some(n) = c.target.node else { continue }
-            if slot.get_view(n) is .None {
-                slot.insert(n, nodes.len())
-                nodes.push(n)
-            }
-        }
+        for i in 0..nodes.len() { slot.insert(nodes[i], i) }
         let bones = nodes.len()
         let poses: Vec<Pose> = Vec.with_capacity(bones * frames)
         for _ in 0..frames { for n in nodes { poses.push(pose(o.g.nodes[n])) } }
@@ -525,7 +561,7 @@ pub fn load_clips(path: str) -> Vec<Clip> needs { std.sys.Fs } fails { std.sys.I
             }
         }
         let speed = if a.extras is .Some(e) { e.speed.to_f32() } else { 0.0 }
-        out.push(Clip { name: a.name.clone(), seconds, speed, names: [o.g.nodes[n].name.clone() for n in nodes], poses })
+        out.push(Clip { name: a.name.clone(), seconds, speed, loops: if a.extras is .Some(e) { e.loops } else { true }, names: [o.g.nodes[n].name.clone() for n in nodes], poses })
     }
     out
 }

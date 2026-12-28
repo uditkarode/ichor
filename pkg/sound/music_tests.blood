@@ -1,0 +1,83 @@
+namespace ichor.sound
+
+/// Two pieces as files: a loud one of 500 Hz and a quiet one of 1500 Hz, both half a second long.
+priv fn with_music() -> Mixer needs { Decoder } fails { BadSound } {
+    let tone: fn(f32, f32) -> Vec<f32> = { hz, a => [std.f32.sin(std.f32.TAU * hz * (i / 2).to_f32() / RATE) * a for i in 0..48000u64] }
+    let m = Mixer.new(3)
+    m.town = 0.0
+    m.wind = 0.0
+    m.load([Recording.read("low", "low.wav", wav(tone(500.0, 0.8)))?, Recording.read("high", "high.wav", wav(tone(1500.0, 0.05)))?])
+    m
+}
+
+/// The levels of both pieces in the next tenth of a second, in decibels.
+priv fn next(mut m: Mixer) -> (f32, f32) {
+    let out: Vec<f32> = []
+    m.render(Head { at: ORIGIN, forward: AHEAD }, Acoustics.new(1), mut out, 4800)
+    let left = [out[i * 2] * LOUDEST * 0.7071 for i in 0..4800u64]
+    (94.0 + to_db(tone_in(left, 500.0)), 94.0 + to_db(tone_in(left, 1500.0)))
+}
+
+test "music changes softly, goes on when the same is asked for, and ends" {
+    provide { Decoder } {
+        let m = with_music()?
+        m.tune("low", 1.0, 0.0)
+        let _ = next(mut m)
+        // It goes on over its end, as loud as it is said to be.
+        for _ in 0..12 { assert (next(mut m).0 - MUSIC_DB).abs() < 1.5 }
+        m.tune("low", 1.0, 1.0)
+        assert (next(mut m).0 - MUSIC_DB).abs() < 1.5
+        m.tune("high", 1.0, 1.0)
+        for _ in 0..4 { let _ = next(mut m) }
+        let (low, high) = next(mut m)
+        assert (low - MUSIC_DB + 3.0).abs() < 1.5 && (high - MUSIC_DB + 3.0).abs() < 2.5
+        for _ in 0..6 { let _ = next(mut m) }
+        let (gone, there) = next(mut m)
+        assert gone < 20.0 && (there - MUSIC_DB).abs() < 1.5
+        m.tune("high", 0.1, 0.0)
+        let _ = next(mut m)
+        assert (next(mut m).1 - MUSIC_DB + 20.0).abs() < 1.5
+        m.tune("", 1.0, 0.2)
+        for _ in 0..3 { let _ = next(mut m) }
+        assert next(mut m).1 < 0.0 && m.music.pieces.len() == 0
+    }
+}
+
+test "a sound goes on over its end without a gap until it is ended" {
+    provide { Decoder } {
+        let m = with_music()?
+        let .Some(id) = m.go_on("low", AHEAD, 0.1, 0.0, false) else { assert false }
+        for _ in 0..2 { let _ = next(mut m) }
+        let level = next(mut m).0
+        for _ in 0..12 { assert (next(mut m).0 - level).abs() < 0.5 }
+        m.set_loud(id, 0.01)
+        for _ in 0..2 { let _ = next(mut m) }
+        assert (next(mut m).0 - level + 20.0).abs() < 0.5
+        m.end(id)
+        for _ in 0..12 { let _ = next(mut m) }
+        assert !m.has(id)
+        // One of the engine's begins again too.
+        let .Some(clock) = m.go_on("tick", AHEAD, 1.0, 0.0, false) else { assert false }
+        for _ in 0..30 { let _ = next(mut m) }
+        assert m.has(clock)
+    }
+}
+
+test "music, speech and effects have a loudness each" {
+    provide { Decoder } {
+        let m = with_music()?
+        m.tune("low", 1.0, 0.0)
+        let .Some(id) = m.go_on("high", AHEAD, 1.0, 0.0, false) else { assert false }
+        for _ in 0..3 { let _ = next(mut m) }
+        let (low, high) = next(mut m)
+        m.groups = Groups { music: 0.1, speech: 0.5 }
+        let _ = next(mut m)
+        let quiet = next(mut m)
+        assert (quiet.0 - low + 20.0).abs() < 1.0 && (quiet.1 - high).abs() < 1.0
+        m.is_speech(id)
+        m.groups = Groups { speech: 0.1, effects: 0.0 }
+        let _ = next(mut m)
+        let spoken = next(mut m)
+        assert (spoken.0 - low).abs() < 1.0 && (spoken.1 - high + 20.0).abs() < 1.0
+    }
+}
