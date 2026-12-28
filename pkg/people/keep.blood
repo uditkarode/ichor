@@ -108,6 +108,8 @@ priv fn Gaze.keep(mut g: Gaze, mut t: ichor.scene.Tape) {
     g.yaw.keep(mut t)
     g.pitch.keep(mut t)
     g.roll.keep(mut t)
+    t.real(mut g.was_yaw)
+    t.real(mut g.was_pitch)
     t.real(mut g.tilt)
     t.real(mut g.tilt_left)
     t.real(mut g.eye_yaw)
