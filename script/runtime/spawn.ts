@@ -264,21 +264,22 @@ export function expire(w: World): void {
 }
 
 /** Puts what was spawned in a state from before back into one that begins, after the files of the game changed. `merge` keeps
- * what both states of one kind have. */
-export function carrySpawned(files: Files, spares: Spares, from: { things: ThingState[]; people: PersonState[] }, to: { things: ThingState[]; people: PersonState[] }, merge: (was: Record<string, Data>, now: Record<string, Data>) => void): void {
+ * what both states of one kind have, and `exact` tells that the place is filled as it was then. */
+export function carrySpawned(files: Files, spares: Spares, from: { things: ThingState[]; people: PersonState[] }, to: { things: ThingState[]; people: PersonState[] }, merge: (was: Record<string, Data>, now: Record<string, Data>) => void, exact = false): void {
   const used = new Set([...to.things.map(t => t.slot)]), roles = new Set(to.people.map(p => p.slot))
-  const next = (list: readonly number[] | undefined, had: Set<number>): number | undefined => { const n = list?.find(x => !had.has(x)); if (n !== undefined) had.add(n); return n }
+  // The number that it had fits when the place has the same things as then.
+  const next = (list: readonly number[] | undefined, had: Set<number>, last: number): number | undefined => { const n = list?.includes(last) && !had.has(last) ? last : list?.find(x => !had.has(x)); if (n !== undefined) had.add(n); return n }
   for (const was of from.things) {
     if (!was.spawned || to.things.some(t => t.name === was.name)) continue
-    const slot = next(spares.things[was.kind], used)
+    const slot = next(spares.things[was.kind], used, was.slot)
     if (slot === undefined) continue
     const state = cloned(files.kinds.get(was.kind)!.state ?? {})
     merge(was.state, state)
-    to.things.push({ ...was, state, slot, model: spares.models[was.kind]! })
+    to.things.push({ ...was, state, slot, model: exact ? was.model : spares.models[was.kind]! })
   }
   for (const was of from.people) {
     if (!was.spawned || to.people.some(p => p.name === was.name)) continue
-    const slot = next(spares.people[was.kind], roles)
+    const slot = next(spares.people[was.kind], roles, was.slot)
     if (slot === undefined) continue
     const state = cloned(files.characters.get(was.kind)!.state ?? {})
     merge(was.state, state)

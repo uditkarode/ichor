@@ -13,12 +13,30 @@ priv fn key_name(code: u64) -> str {
     match code {
         1 => "escape"
         15 => "tab"
-        28 => "return"
+        14 => "back"
+        28 | 96 => "return"
+        102 => "home"
+        103 => "up"
+        105 => "left"
+        106 => "right"
+        107 => "end"
+        108 => "down"
+        111 => "delete"
         29 | 97 => "ctrl"
         42 | 54 => "shift"
         57 => "space"
         _ => if code >= 2 && code - 2 < KEYS.len() { KEYS[code - 2..code - 1].clone() } else { "?" }
     }
+}
+
+/// What is on the same keys with shift.
+priv const SHIFTED: str = "!@#$$%^&*()_+??QWERTYUIOP{}??ASDFGHJKL:\"~?|ZXCVBNM<>?"
+
+/// The letter that a key types on a keyboard of the United States, whatever layout the desktop has.
+priv fn letter_of(code: u64, shift: bool) -> Option<str> {
+    if code == 57 { return .Some(" ") }
+    if code < 2 || code - 2 >= KEYS.len() || KEYS[code - 2..code - 1] == "?" { return .None }
+    .Some(if shift { SHIFTED[code - 2..code - 1].clone() } else { KEYS[code - 2..code - 1].clone() })
 }
 
 /// `rate` is in thousandths of a picture a second.
@@ -47,6 +65,7 @@ priv fn key_name(code: u64) -> str {
     focused: bool = false
     grabbed: bool = false
     control: bool = false
+    shifted: bool = false
     lost: bool = false
     /// The serial number of the event with which the pointer came in, or 0.
     entered: u64 = 0
@@ -223,6 +242,7 @@ priv fn Pane.heed(mut p: Pane, n: Note, more: u64, mut out: Vec<ichor.gpu.Input>
         (KEYBOARD, 1) => {
             p.focused = true
             p.control = false
+            p.shifted = false
         }
         (KEYBOARD, 2) => { p.focused = false }
         (KEYBOARD, 3) => {
@@ -237,7 +257,9 @@ priv fn Pane.heed(mut p: Pane, n: Note, more: u64, mut out: Vec<ichor.gpu.Input>
             } else if down && short {
                 if name == "q" { out.push(.Close) }
             } else {
+                if name == "shift" { p.shifted = down }
                 out.push(.Key { name, down })
+                if down && !p.control { if letter_of(code, p.shifted) is .Some(text) { out.push(.Typed { text }) } }
             }
         }
         _ => {}
@@ -312,6 +334,11 @@ pub layer Window: ichor.gpu.Screen needs { Sys, Call, std.Unsafe } {
         p.grabbed = yes
         p.hold()
         store(w.raw, p)
+    }
+
+    fn fill_screen(w: ichor.gpu.Window, yes: bool) {
+        let p: Pane = load(w.raw)
+        if p.full != yes { if yes { p.t.ask(p.toplevel, 11, [0]) } else { p.t.ask(p.toplevel, 12, []) } }
     }
 
     fn present(dev: ichor.gpu.Device, w: ichor.gpu.Window, t: ichor.gpu.Texture, hold: f64) {

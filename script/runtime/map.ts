@@ -17,6 +17,8 @@ export interface Level {
   /** Counts one more thing or character that relations can be about, with its number in the engine, and forgets it. */
   enter(name: string, kind: string, at: V3, heading: number, number: number): void
   leave(name: string): void
+  /** Only what the place itself puts there. */
+  anew(): void
   /** The size of a model. */
   sizeOf(model: string): V3
 }

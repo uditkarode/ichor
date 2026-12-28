@@ -2,9 +2,9 @@
 /// pkg/game/range, and `ichor try game=pkg/game/range` plays it too.
 namespace ichor.game
 
-priv const RANGE: [str; 14] = [
+priv const RANGE: [str; 15] = [
     "game.ts", "kinds/arrow.ts", "kinds/ball.ts", "kinds/blaster.ts", "kinds/guard.ts", "kinds/rare.ts", "kinds/wall.ts", "places/yard.ts"
-    "tests/again.ts", "tests/blasts.ts", "tests/flying.ts", "tests/lines.ts", "tests/shooting.ts", "tests/spawning.ts"
+    "tests/again.ts", "tests/blasts.ts", "tests/flying.ts", "tests/lines.ts", "tests/saving.ts", "tests/shooting.ts", "tests/spawning.ts"
 ]
 
 /// That game in a folder of its own. `edits` are a file, a text in it, and what comes there.
@@ -23,7 +23,7 @@ test "rules spawn, shoot, push and blast as the tests of the range tell" {
         let folders = range([])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         let answer = attempt(folders, LIBRARY, Aim {})?
-        assert answer.contains("\"ok\":true,\"passed\":6")
+        assert answer.contains("\"ok\":true,\"passed\":7")
     }
 }
 
@@ -93,5 +93,29 @@ test "what can't be spawned is told with what would do" {
         assert wrong.contains("\"ok\":false") && wrong.contains("rare")
         assert trial(folders, LIBRARY, Aim {}, "player.shoot()")?.contains("has nothing in their hand that can be aimed")
         assert trial(folders, LIBRARY, Aim {}, "player.launch(\"wall\", 20)")?.contains("wall can't fly")
+    }
+}
+
+/// How often something struck the ball that a rule spawned as `mine`.
+priv fn hits(state: str) -> f64 {
+    // Its name comes before its state.
+    let rest = state.splitn("\"name\":\"mine\"", 2)
+    if rest.len() < 2 { return 0.0 }
+    std.num.parse_f64(rest[1].splitn("\"hits\":", 2)[1].splitn("}", 2)[0].splitn(",", 2)[0]) ?? 0.0
+}
+
+test "a saved game of someone who plays has what was spawned, and its rules go on" {
+    provide { std.sys.Host, ichor.script.Js } {
+        // The ball jumps half a second after the game was saved, which its own event does, and strikes the ground again.
+        let spawns = "  on: { start({ world }) { world.spawn(\"ball\", { at: [1, 0, 0], name: \"mine\", state: { hits: 40 } }).after(1.5, \"jump\"); world.spawn(\"guard\", { at: [-2, 0, 3], name: \"scout\" }).goTo([2, 0, 3]) },"
+        let files: Vec<(str, str)> = [(f.0.clone(), if f.0 == "places/yard.ts" { f.1.replace("  on: {", spawns) } else { f.1.clone() }) for f in FILES]
+        let (_, soon) = loaded_from(files, { x => x.clone() }, [], 1)?
+        assert soon.contains("\"scout\"") && hits(soon) >= 40.0
+        let (_, later) = loaded_from(files, { x => x.clone() }, [], 120)?
+        assert hits(later) > hits(soon)
+        // In a version of the place with one more thing they have other numbers in the engine.
+        let more = files[4].1.replace("  things: {", "  things: { more: put(\"gate\", { at: [6, 0, 4] }),")
+        let (_, other) = loaded_from(files, { x => x.clone() }, [("places/yard.ts", more)], 120)?
+        assert other.contains("\"more\"") && other.contains("\"scout\"") && hits(other) > hits(soon)
     }
 }

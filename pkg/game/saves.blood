@@ -1,0 +1,175 @@
+/// What someone who plays keeps: saved games, with a small picture of each, and settings. The questions are those of
+/// script/runtime/host.ts. Tests and moments that are played again have no folder for it, so nothing is written there.
+namespace ichor.game
+
+/// Pixels of the picture of a saved game.
+pub const SMALL_WIDTH: u32 = 320
+pub const SMALL_HEIGHT: u32 = 180
+/// A text that `save` returns in place of the day begins with this when the file can't be written.
+priv const WRONG: str = "error: "
+
+/// A saved game as script/runtime/saves.ts gets it.
+@derive(std.Json) pub struct SavedGame { pub slot: str, pub head: str, pub when: str, pub picture: Option<str> }
+
+/// The folder where the system has what programs keep for whoever uses them, for a game with this title.
+pub fn user_folder(title: str) -> str needs { std.sys.Env } {
+    let name = ""
+    for c in std.text.chars(title) {
+        let one = std.text.from_scalar(c)
+        if !"/\\:*?\"<>|".contains(one) { name.push(one) }
+    }
+    let home = std.sys.Env.var("HOME") ?? "."
+    let folder = match std.os.target() {
+        .Windows => std.sys.Env.var("APPDATA") ?? "."
+        .MacOs => std.path.join(home, "Library/Application Support")
+        _ => std.sys.Env.var("XDG_DATA_HOME") ?? std.path.join(home, ".local/share")
+    }
+    std.path.join(folder, name.trim())
+}
+
+/// How many seconds the clock on the wall is ahead of UTC.
+pub fn clock_ahead() -> i64 needs { std.sys.Clock } {
+    let now = std.time.Timestamp { ns: std.time.wall_ns() }
+    let seconds: fn(std.time.DateTime) -> i64 = { d => std.time.days_from_civil(d.date) * 86400 + d.time.hour.to_i64() * 3600 + d.time.minute.to_i64() * 60 + d.time.second.to_i64() }
+    (try { seconds(std.time.local(now)?) - seconds(std.time.utc(now)) }).ok() ?? 0
+}
+
+priv fn day_of(f: Folders, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.time.format_civil(std.time.at_offset(std.time.Timestamp { ns: std.sys.Fs.stat(path)?.modified.ns }, f.ahead), "%Y-%m-%d %H:%M")
+}
+
+/// The first line of a file.
+priv fn first_line(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let b = std.bytes.Bytes.new()
+    while b.len() < 65536 {
+        let before = b.len()
+        if std.sys.Fs.read_some(fd, mut b)? == 0 { break }
+        if b.view_of()[before..b.len()].any(|x| x == '\n') { break }
+    }
+    std.text.from_utf8_lossy(b).splitn("\n", 2)[0].clone()
+}
+
+/// All saved games, the last one first.
+pub fn saved_games(f: Folders) -> Vec<SavedGame> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let all: Vec<(i64, SavedGame)> = []
+    if f.user == "" || !std.sys.Fs.exists(f.user)? { return [] }
+    let names = [e.name.clone() for e in std.sys.Fs.list(f.user)?]
+    names.sort()
+    for name in names {
+        if !name.ends_with(".save") { continue }
+        let slot = name[0..name.len() - 5].clone()
+        let path = std.path.join(f.user, name)
+        all.push((-std.sys.Fs.stat(path)?.modified.ns, SavedGame { slot: slot.clone(), head: first_line(path)?, when: day_of(f, path)?, picture: if names.contains("$slot.png") { .Some("save:$slot") } else { .None } }))
+    }
+    all.sort_by_key({ x => x.0 })
+    [SavedGame { slot: x.1.slot.clone(), head: x.1.head.clone(), when: x.1.when.clone(), picture: x.1.picture.clone() } for x in all]
+}
+
+/// The slots that have a picture, in the order of the alphabet.
+pub fn slots_with_pictures(f: Folders) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if f.user == "" || !std.sys.Fs.exists(f.user)? { return [] }
+    let out = [e.name[0..e.name.len() - 4].clone() for e in std.sys.Fs.list(f.user)? if e.name.ends_with(".png")]
+    out.sort()
+    out
+}
+
+/// Languages whose letters are too many for the engine's own fonts, in the order of LARGE in tools/fonts.py. A game has fonts with those
+/// that its texts use.
+priv const LARGE: [str; 4] = ["ja", "zh", "zh_tw", "ko"]
+
+/// The fonts of a game, a normal and a bold one for each of these languages that it has.
+pub fn fonts_of(f: Folders) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let out: Vec<str> = []
+    for l in LARGE {
+        let path = std.path.join(f.game, "assets/fonts/$l")
+        if std.sys.Fs.exists("$path.ttf")? && std.sys.Fs.exists("${path}_bold.ttf")? { for x in ["$path.ttf", "${path}_bold.ttf"] { out.push(x.clone()) } }
+    }
+    out
+}
+/// How wide their letters are, as JSON, or an empty text.
+pub fn letters_of(f: Folders) -> str needs { std.sys.Fs } { std.sys.Fs.read_text(std.path.join(f.game, "assets/fonts/fonts.json")) ?? "" }
+
+/// Answers what is about the one who plays, and what a saved game is made of. Returns none for another question.
+fn Stage.answer_player(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: str, n: [f64]) -> Option<Answer> needs { std.sys.Fs } fails { ichor.motion.MotionError } {
+    let done = Answer.Numbers { list: [] }
+    match what {
+        "settings" => {
+            if st.keeps.user != "" { st.news.settings = .Some(text.clone()) }
+            .Some(done)
+        }
+        "quit" => {
+            st.news.quit = true
+            .Some(done)
+        }
+        "release" => {
+            st.news.leaves = true
+            .Some(done)
+        }
+        "save" => {
+            if st.keeps.user == "" { return .Some(.Text { text: "" }) }
+            let parts = text.splitn("\n", 2)
+            let path = std.path.join(st.keeps.user, "${parts[0]}.save")
+            .Some(.Text { text: try {
+                std.sys.Fs.make_dir_all(st.keeps.user)?
+                std.sys.Fs.write_atomic(path, std.bytes.of_str(parts[1]))?
+                st.news.snapshot = .Some(parts[0].clone())
+                day_of(st.keeps, path)?
+            } catch { std.sys.IoError { kind, .. } => "$WRONG$kind" } })
+        }
+        "load" => .Some(.Text { text: if st.keeps.user == "" { "" } else { std.sys.Fs.read_text(std.path.join(st.keeps.user, "$text.save")) ?? "" } })
+        "motion" => {
+            let bytes = m.save()
+            let out: Vec<u8> = std.Vec.filled(std.enc.base64_encoded_len(bytes.len(), .Standard), 0u8)
+            let _ = std.enc.base64_encode_into(bytes, .Standard, mut out)
+            // Behind the things, how the spring in the player's legs moves, and what they stand on.
+            .Some(.Text { text: "${std.text.from_utf8_lossy(out)} ${st.pawn.lift.to_bits()} ${if st.pawn.stands_on is .Some(b) { "$b" } else { "" }}" })
+        }
+        "bring_motion" => {
+            let parts = text.split(" ")
+            let fits = try {
+                m.load(std.enc.base64_decode_vec(std.bytes.of_str(parts[0]), .Standard)?)?
+                st.pawn.lift = std.f32.from_bits((std.num.parse_u64(parts[1]) ?? 0).to_u32())
+                st.pawn.stands_on = (try std.num.parse_u64(parts[2])).ok()
+                true
+            } catch { _ => false }
+            if fits {
+                st.arranged = false
+                for t in 0..m.things() { st.close(m, t)? }
+            }
+            .Some(.Numbers { list: if fits { [1.0] } else { [] } })
+        }
+        // For each loose thing that moves: its number, its speed and its spin.
+        "speeds" => {
+            let list: Vec<f64> = []
+            for t in 0..m.things() {
+                if m.mode(t) != .Loose || !m.is_awake(t)? { continue }
+                let (speed, spin) = (m.where_is(t)?.speed, m.spin_of(t)?)
+                for x in [t.to_f64(), speed.x.to_f64(), speed.y.to_f64(), speed.z.to_f64(), spin.x.to_f64(), spin.y.to_f64(), spin.z.to_f64()] { list.push(x) }
+            }
+            .Some(.Numbers { list })
+        }
+        "move_as" => {
+            m.push_thing(n[0].to_u64(), vec(n, 1))?
+            m.spin_thing(n[0].to_u64(), vec(n, 4))?
+            .Some(done)
+        }
+        "stand_as" => {
+            st.pawn = ichor.motion.Pawn.new(vec(n, 0))
+            st.pawn.velocity = vec(n, 3)
+            st.pawn.on_ground = n[6] != 0.0
+            .Some(done)
+        }
+        "letters" => .Some(.Text { text: st.letters.clone() })
+        "pictures" => {
+            let slots = slots_with_pictures(st.keeps) ?? []
+            if slots.len() == 0 { return .Some(.Text { text: st.pictures.clone() }) }
+            let all = (try { std.json.decode<Vec<PictureFile>>(st.pictures)? }).ok() ?? []
+            for s in slots { all.push(PictureFile { name: "save:$s", width: SMALL_WIDTH, height: SMALL_HEIGHT }) }
+            st.news.small = .Some(slots)
+            .Some(.Text { text: std.json.encode(all) })
+        }
+        _ => .None
+    }
+}
