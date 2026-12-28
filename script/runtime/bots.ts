@@ -229,6 +229,7 @@ export class Bots {
       if (t.tick < had.t.tick) { had.t = t; had.seed = r.seed }
     }
     const spot = (at: V3): string => `${w.map.areaOf(at) ?? "no area"} [${at.map(rounded).join(", ")}]`
+    const again = (seed: number, second: number): string => `ichor do replay bots${this.files.places.size > 1 ? ` place=${this.place}` : ""} seed=${seed} at=${rounded(second)}${this.seconds === 60 ? "" : ` seconds=${this.seconds}`}`
     const w = this.begin(1)
     const order = ["error", "fell", "stuck", "lost"]
     const findings: object[] = [...all.values()].sort((a, b) => order.indexOf(a.t.what) - order.indexOf(b.t.what) || b.runs - a.runs).map(({ t, seed, runs, spots }) => ({
@@ -238,7 +239,6 @@ export class Bots {
     }))
     const won = ran.filter(r => r.end === "won")
     const lost = ran.filter(r => r.end === "lost")
-    const again = (seed: number, second: number): string => `ichor do replay bots${this.files.places.size > 1 ? ` place=${this.place}` : ""} seed=${seed} at=${rounded(second)}${this.seconds === 60 ? "" : ` seconds=${this.seconds}`}`
     // The first to lose in each area, for whoever wants to look at how that went.
     const losses = lost.filter((r, i) => lost.findIndex(o => w.map.areaOf(o.at) === w.map.areaOf(r.at) && o.ending === r.ending) === i).slice(0, 4).map(r => ({
       where: spot(r.at), second: rounded(r.ticks * TICK), ...(r.ending ? { ending: r.ending } : {}), who: WHO[r.sort], runs: lost.filter(o => w.map.areaOf(o.at) === w.map.areaOf(r.at) && o.ending === r.ending).length,
