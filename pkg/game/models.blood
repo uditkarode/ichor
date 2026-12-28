@@ -1,8 +1,8 @@
 /// The models of a game, as its scripts describe them.
 namespace ichor.game
 
-/// A model as the physics need it, with what most of it is made of.
-pub struct Shape { pub name: str, pub size: math.Vec3, pub middle: math.Vec3, pub corners: Vec<math.Vec3> = [], pub round: bool = false, pub kind: u8 = 0 }
+/// A model as the physics need it, with what most of it is made of. `solids` are its pieces when it is not one.
+pub struct Shape { pub name: str, pub size: math.Vec3, pub middle: math.Vec3, pub corners: Vec<math.Vec3> = [], pub round: bool = false, pub solids: Vec<ichor.scene.Solid> = [], pub kind: u8 = 0 }
 
 priv fn number_in(v: std.json.Value, name: str) -> Option<f32> { if v.get_view(name) is .Some(x) { if x.as_f64() is .Some(n) { return .Some(n.to_f32()) } }; .None }
 priv fn word_in(v: std.json.Value, name: str) -> Option<str> { if v.get_view(name) is .Some(x) { x.as_str() } else { .None } }
@@ -60,5 +60,5 @@ pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<
 /// The models as the physics need them.
 pub fn shapes_of(s: ichor.scene.Scene, models: [ichor.scene.Model]) -> Vec<Shape> {
     let kinds = kinds_of(s)
-    [Shape { name: m.name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, kind: kinds[m.material.to_u64()] } for m in models]
+    [Shape { name: m.name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, solids: m.solids.clone(), kind: kinds[m.material.to_u64()] } for m in models]
 }

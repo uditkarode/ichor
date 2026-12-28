@@ -82,7 +82,7 @@ fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<s
         let models = ichor.game.add_models(mut s, folders, filling_text)?
         stage.shapes = ichor.game.shapes_of(s, models)
         // Each thing has all of its forms in the scene, of which one at a time is shown.
-        let movers = [[s.place_model(models[k], .None).1.clone() for k in stage.forms_of(t)] for t in filling.things]
+        let movers = [[s.place_model(models[k], .None, math.Transform.IDENTITY).1.clone() for k in stage.forms_of(t)] for t in filling.things]
 
         let roles = [role_of(p) for p in filling.people]
         if filling.player is .Some(figure) { roles.append_move([role_of(ichor.game.Role { name: "player", kind: "player", figure: figure.clone(), at: [x for x in base.start], heading: 0.0 })]) }

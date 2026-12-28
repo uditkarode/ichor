@@ -26,6 +26,8 @@ pub struct Form {
     pub corners: Vec<math.Vec3> = []
     /// Whether it is a ball.
     pub round: bool = false
+    /// The pieces that are solid, where that is not all of it.
+    pub solids: Vec<ichor.scene.Solid> = []
     /// What it is made of, as given to `Motion.new`.
     pub kind: u8 = 0
     /// Its movers in the scene, and where each of them is.
@@ -46,7 +48,7 @@ pub struct Thing {
 }
 
 /// The body of a thing in one of its forms. Only that of the form that it has is in the world.
-priv struct Shaped { id: bbox3d.BodyId, shape: bbox3d.ShapeId, parts: Vec<Part>, kind: u8, size: f32, mass: f32, round: bool }
+priv struct Shaped { id: bbox3d.BodyId, shapes: Vec<bbox3d.ShapeId>, parts: Vec<Part>, kind: u8, size: f32, mass: f32, round: bool }
 
 /// What is known about a thing beside its body. `from_` is where `Motion.put` found it, if that moved it a little since the
 /// last step.
@@ -80,6 +82,22 @@ priv fn usual_weight(size: math.Vec3) -> f32 {
     std.f32.clamp(SHEET * surface / volume, LIGHT, DENSE) * volume
 }
 
+priv enum Bulk { Ball { ball: bbox3d.Sphere }, Box { hull: bbox3d.Hull, middle: bbox3d.Vec3 }, Hull { hull: bbox3d.Hull } }
+
+/// The shape of a piece for the physics, and its volume.
+priv fn bulk_of(x: ichor.scene.Solid) -> (Bulk, f32) {
+    let size = x.size.max(math.Vec3.splat(THINNEST))
+    if x.round {
+        let radius = std.f32.max(size.x, std.f32.max(size.y, size.z)) * 0.5
+        return (.Ball { ball: bbox3d.Sphere { center: vec3(x.middle), radius } }, 4.1888 * radius * radius * radius)
+    }
+    if x.corners.len() > 3 { if bbox3d.Hull.from_points([vec3(p) for p in x.corners], HULL_CORNERS) is .Some(hull) {
+        let volume = hull.volume
+        return (.Hull { hull }, volume)
+    } }
+    (.Box { hull: bbox3d.Hull.from_box(size.x * 0.5, size.y * 0.5, size.z * 0.5), middle: vec3(x.middle) }, size.x * size.y * size.z)
+}
+
 /// Adds a thing and returns its number.
 pub fn Motion.add_thing(mut m: Motion, t: Thing) -> u64 fails { MotionError } { try { place_thing(mut m, t)? } catch { e => fail told(e) } }
 
@@ -94,22 +112,22 @@ priv fn place_thing(mut m: Motion, t: Thing) -> u64 fails { bbox3d.WorldError } 
             body_type: body_type_of(t.mode), position: pos(t.at), rotation: quat_of(t.turn), is_enabled: k == 0 && is_solid(t.mode), angular_damping: if f.round { 0.1 } else { 0.2 }
         })?
         let weight = std.f32.max(t.weight ?? usual_weight(f.size), 0.001)
-        let def: fn(f32, Mode, u8, u64, bool) -> bbox3d.ShapeDef = { density, mode, kind, index, round => bbox3d.ShapeDef {
-            density, filter: filter_as(mode), user_data: index + 1, enable_hit_events: true
-            material: bbox3d.SurfaceMaterial { restitution: if round { 0.35 } else { 0.05 }, rolling_resistance: if round { 0.02 } else { 0.0 }, ..surface(kind) }
-        } }
-        let shape = if f.round {
-            let radius = std.f32.max(size.x, std.f32.max(size.y, size.z)) * 0.5
-            m.world.create_sphere(id, def(weight / (4.1888 * radius * radius * radius), t.mode, f.kind, index, true), bbox3d.Sphere { center: vec3(f.middle), radius })?
-        } else {
-            let points: Vec<bbox3d.Vec3> = [vec3(p) for p in f.corners]
-            let box: Vec<bbox3d.Vec3> = [vec3(f.middle.add(math.Vec3.new(
-                size.x * (if i & 1 == 0 { -0.5 } else { 0.5 }), size.y * (if i & 2 == 0 { -0.5 } else { 0.5 }), size.z * (if i & 4 == 0 { -0.5 } else { 0.5 })
-            ))) for i in 0..8u64]
-            let hull = bbox3d.Hull.from_points(if points.len() > 3 { points } else { box }, HULL_CORNERS) ?? (bbox3d.Hull.from_points(box, HULL_CORNERS) ?? { fail .InvalidInput })
-            m.world.create_hull(id, def(weight / std.f32.max(hull.volume, 1.0e-6), t.mode, f.kind, index, false), hull)?
+        let bulks: Vec<(Bulk, f32)> = if f.solids.len() > 0 { [bulk_of(x) for x in f.solids] } else { [bulk_of(ichor.scene.Solid { size: f.size, middle: f.middle, corners: [c for c in f.corners], round: f.round })] }
+        let volume: f32 = 0.0
+        for x in bulks { volume += x.1 }
+        let def = bbox3d.ShapeDef {
+            density: weight / std.f32.max(volume, 1.0e-6), filter: filter_as(t.mode), user_data: index + 1, enable_hit_events: true
+            material: bbox3d.SurfaceMaterial { restitution: if f.round { 0.35 } else { 0.05 }, rolling_resistance: if f.round { 0.02 } else { 0.0 }, ..surface(f.kind) }
         }
-        shapes.push(Shaped { id, shape, parts: [Part { mover: p.0, offset: p.1 } for p in f.movers], kind: f.kind, size: size.length(), mass: weight, round: f.round })
+        let made: Vec<bbox3d.ShapeId> = []
+        for x in bulks {
+            made.push(match x.0 {
+                .Ball { ball } => m.world.create_sphere(id, def, ball)?
+                .Box { hull, middle } => m.world.create_transformed_hull(id, def, hull, bbox3d.Transform { p: middle }, bbox3d.Vec3 { x: 1.0, y: 1.0, z: 1.0 })?
+                .Hull { hull } => m.world.create_hull(id, def, hull)?
+            })
+        }
+        shapes.push(Shaped { id, shapes: move made, parts: [Part { mover: p.0, offset: p.1 } for p in f.movers], kind: f.kind, size: size.length(), mass: weight, round: f.round })
     }
     let first = shapes[0]
     m.bodies.push(Body {
@@ -211,7 +229,7 @@ priv fn become(mut m: Motion, thing: u64, mode: Mode) fails { bbox3d.WorldError 
     m.world.disable_body(id)?
     if !is_solid(mode) { return }
     for s in m.roles[thing].shapes {
-        m.world.set_filter(s.shape, filter_as(mode), false)?
+        for x in s.shapes { m.world.set_filter(x, filter_as(mode), false)? }
         m.world.set_body_type(s.id, body_type_of(mode))?
     }
     m.world.enable_body(id)?
@@ -312,7 +330,7 @@ priv fn inside_of(m: Motion, at: math.Vec3, half: math.Vec3, heading: f32, past:
     for s in shapes {
         let data = m.world.shape_user_data(s)?
         let thing = if data > 0 { m.thing_of(data - 1) } else { Option<u64>.None }
-        if thing is .Some(n) { if past != thing { out.things.push(n) } } else { out.scenery = true }
+        if thing is .Some(n) { if past != thing && !out.things.contains(n) { out.things.push(n) } } else { out.scenery = true }
     }
     out.things.sort()
     out

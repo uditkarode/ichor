@@ -126,7 +126,7 @@ pub fn Stage.fill(mut st: Stage, mut m: ichor.motion.Motion, f: Filling, movers:
         let forms: Vec<ichor.motion.Form> = []
         for n in 0..order.len() {
             let s = st.shapes[order[n]]
-            forms.push(ichor.motion.Form { size: s.size, middle: s.middle, corners: [c for c in s.corners], round: s.round, kind: s.kind, movers: if i < movers.len() { movers[i][n].clone() } else { [] } })
+            forms.push(ichor.motion.Form { size: s.size, middle: s.middle, corners: [c for c in s.corners], round: s.round, solids: s.solids.clone(), kind: s.kind, movers: if i < movers.len() { movers[i][n].clone() } else { [] } })
         }
         let mode: ichor.motion.Mode = match t.body { "loose" => .Loose, "thin" => .Thin, _ => .Still }
         let _ = m.add_thing(ichor.motion.Thing { name: t.name.clone(), forms, mode, weight: if t.weight is .Some(w) { .Some(w.to_f32()) } else { .None }, at: vec(t.at, 0), turn: turn_in(t.turn, 0) })?
@@ -148,7 +148,9 @@ priv fn Stage.close(mut st: Stage, m: ichor.motion.Motion, thing: u64) fails { i
     }
     let w = m.where_is(thing)?
     let s = st.shapes[st.forms[thing][m.form(thing)]]
-    st.ground.block(mut st.closed[thing], w.at.add(w.turn.mul_vec3(s.middle)), s.size.scale(0.5), w.turn)
+    let boxes: Vec<(math.Vec3, math.Vec3)> = [(x.middle, x.size) for x in s.solids]
+    if boxes.len() == 0 { boxes.push((s.middle, s.size)) }
+    st.ground.block_all(mut st.closed[thing], [(w.at.add(w.turn.mul_vec3(b.0)), b.1.scale(0.5)) for b in boxes], w.turn)
 }
 
 priv fn mark(move list: Vec<f64>) -> Answer { .Numbers { list } }
