@@ -3,10 +3,11 @@
 namespace ichor.game
 
 /// What the scripts hand over about the scene of a place: see script/runtime/handover.ts.
-@derive(std.Json) pub struct Base { pub scene: Option<str>, pub start: Vec<f64>, pub cuts: Vec<Piece>, pub doorways: Vec<Piece>, pub boxes: Vec<Slab>, pub lamps: Vec<Lamp> }
+@derive(std.Json) pub struct Base { pub scene: Option<str>, pub start: Vec<f64>, pub cuts: Vec<Piece>, pub doorways: Vec<Piece>, pub boxes: Vec<Slab>, pub lamps: Vec<Lamp>, pub materials: Vec<Surface> = [] }
 @derive(std.Json) pub struct Piece { pub at: Vec<f64>, pub half: Vec<f64>, pub turn: f64 }
 @derive(std.Json) pub struct Slab { pub block: Piece, pub material: str }
 @derive(std.Json) pub struct Lamp { pub at: Vec<f64>, pub lumen: f64 }
+@derive(std.Json) pub struct Surface { pub name: str, pub of: Option<str>, pub pictures: Option<str>, pub wide: Option<f64>, pub color: Option<str>, pub rough: Option<f64>, pub metal: Option<bool>, pub glow: Option<f64>, pub like: Option<str> }
 
 /// The things and characters of a place.
 @derive(std.Json) pub struct Filling { pub things: Vec<Placement>, pub people: Vec<Role>, pub player: Option<str> }
@@ -82,10 +83,11 @@ priv fn past(n: f64) -> Option<u64> { if n < 0.0 { .None } else { .Some(n.to_u64
 priv fn block_of(p: Piece) -> ichor.scene.Block { ichor.scene.Block { at: vec(p.at, 0), half: vec(p.half, 0), heading: p.turn.to_f32() } }
 
 /// The scene that a place stands on, with its rooms and doorways, and with the light of all lamps.
-pub fn scene_of(b: Base, engine: str) -> ichor.scene.Scene needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
-    let s = if b.scene is .Some(file) { ichor.scene.load_gltf(std.path.join(engine, file))? } else { open_floor() }
+pub fn scene_of(b: Base, folders: Folders) -> ichor.scene.Scene needs { std.sys.Fs } fails { std.sys.IoError, ichor.scene.BadFile } {
+    let s = if b.scene is .Some(file) { ichor.scene.load_gltf(std.path.join(folders.engine, file))? } else { open_floor() }
     let _ = s.settle_ground()
     if b.cuts.len() > 0 { let _ = s.cut([block_of(p) for p in b.cuts]) }
+    name_materials(mut s, folders, b.materials)
     s.add_blocks([(block_of(x.block), x.material.clone()) for x in b.boxes])
     for l in b.lamps { s.add_lamp(vec(l.at, 0), l.lumen.to_f32()) }
     let _ = s.light_lanterns()
@@ -96,6 +98,17 @@ pub fn scene_of(b: Base, engine: str) -> ichor.scene.Scene needs { std.sys.Fs } 
     // The physics keep which color each surface sends back.
     s.find_colors()
     s
+}
+
+/// Makes the materials of a game known to a scene.
+fn name_materials(mut s: ichor.scene.Scene, folders: Folders, all: [Surface]) {
+    for x in all {
+        s.name_material(ichor.scene.NewMaterial {
+            name: x.name.clone(), of: x.of.clone() ?? "", pictures: if x.pictures is .Some(p) { std.path.join(folders.game, "assets/$p") } else { "" }
+            wide: x.wide.map({ move v => v.to_f32() }), color: if x.color is .Some(c) { ichor.scene.read_color(c) } else { .None }, rough: x.rough.map({ move v => v.to_f32() })
+            metal: x.metal, glow: (x.glow ?? 0.0).to_f32(), like: x.like.clone() ?? ""
+        })
+    }
 }
 
 /// Sixty meters of floor below the sky.

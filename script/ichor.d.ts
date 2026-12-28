@@ -18,6 +18,8 @@ declare module "ichor" {
   export interface Surfaces {}
   /** Models, from assets/ and from the library. */
   export interface Models {}
+  /** Materials of the game, from assets/. */
+  export interface Materials {}
   /** Figures that a character can have: those of the library, and those that `ichor add character from=FILE game=FOLDER` made out of a model for this game. */
   export interface Figures {}
   export interface Places {}
@@ -510,6 +512,8 @@ declare module "ichor" {
     size: Vec3
     /** A glTF file in assets/. It is scaled to `size`. */
     file?: string
+    /** Degrees that the file is turned by, clockwise from above, so that its front looks to -z. */
+    turn?: number
     /** Room that they leave free, as in a shelf, is free for rays, hands and other things. What sticks out of `size` is only seen. */
     parts?: readonly Part[]
     /** Where `turn` of a pose turns it: the middle by default, or its left or right edge as seen from the front. */
@@ -518,20 +522,101 @@ declare module "ichor" {
     top?: number
     /** Who made it and the license, for files from elsewhere. */
     credit?: string
+    /** Other names of it, with commas between them, that `ichor make` finds it by. */
+    words?: string
   }
+  /** A point of a flat line, in meters. */
+  export type Vec2 = readonly [number, number]
+  /**
+   * A part of a model. All edges are rounded a little, so that they catch the light. In lines of points, corners that turn by less than
+   * 40 degrees become curves, and the others are edges.
+   * @example
+   * parts: [
+   *   { box: [0.4, 0.03, 0.4], round: 0.01, at: [0, 0.45, 0], material: "oak" },
+   *   { lathe: [[0.03, 0], [0.012, 0.02], [0.012, 0.4], [0.03, 0.45]], material: "brass" },
+   *   { tube: [[-0.06, 0, 0], [-0.06, 0, -0.03], [0.06, 0, -0.03], [0.06, 0, 0]], radius: 0.005, at: [0, 0.3, -0.2], material: "steel" },
+   *   { outline: [[-0.1, 0], [0.1, 0], [0.1, 0.2], [-0.1, 0.2]], holes: [[[-0.05, 0.05], [0.05, 0.05], [0, 0.15]]], depth: 0.01, material: "iron" },
+   * ]
+   */
   export type Part = (
-    | { readonly box: Vec3; readonly round?: number }
-    | { readonly ball: number }
-    | { readonly cylinder: readonly [radius: number, height: number] }
+    /** Width, height and depth. With `swell` its sides are soft, as those of a cushion: the largest ones stick out by so many meters in the middle. */
+    | { readonly box: Vec3; readonly round?: number; readonly swell?: number }
+    /** Its radius, or the width, height and depth of an egg. */
+    | { readonly ball: number | Vec3 }
+    | { readonly cylinder: readonly [radius: number, height: number]; readonly round?: number }
+    /**
+     * An outline that is turned around y, for bottles, knobs, lampshades and legs: points with their distance from the middle and their
+     * height, from the bottom up. For a hollow thing, go up on the outside and down on the inside, to [0, height]. `oval` is depth over width.
+     * With `sides` it has so many flat ones, one of which looks to the front: 6 for a nut, 8 for a gem or a tower, 4 for a pyramid.
+     */
+    | { readonly lathe: readonly Vec2[]; readonly round?: number; readonly oval?: number; readonly sides?: number }
+    /**
+     * A bar along points, for handles, pipes, wires, straps and leaves. `radius` is one number or one for each point, `bend` the radius of
+     * its corners, as wide as they can be by default. `flat` makes a band of it: 0.2 is five times as wide as it is thick. A band is wide
+     * across the plane that it bends in. A bar that ends where it begins is closed.
+     */
+    | { readonly tube: readonly Vec3[]; readonly radius: number | readonly number[]; readonly bend?: number; readonly flat?: number }
+    /** A ring that lies flat: the radius of its middle line, and that of the bar that it is made of. */
+    | { readonly ring: readonly [radius: number, thick: number] }
+    /**
+     * A sheet that stands upright, for whatever is flat and no box: its corners as x and y, seen from the back, so that +x is on the left
+     * from the front. `depth` is how thick it is, around z = 0. `corners` rounds its corners, and `round` the edges to the front and the back.
+     */
+    | { readonly outline: readonly Vec2[]; readonly depth: number; readonly holes?: readonly (readonly Vec2[])[]; readonly corners?: number; readonly round?: number }
+    /** Letters that stick out a little. `height` is that of capitals. */
     | { readonly text: string; readonly height: number }
+    /** Parts that are put and turned as one. */
+    | { readonly parts: readonly Part[] }
   ) & {
-    /** The middle of its bottom. */
+    /** Where the middle of its bottom goes, or the origin of its points. */
     readonly at?: Vec3
-    /** Degrees around y, x and z. */
+    /** Degrees around y, clockwise from above, then x, which leans it back, and z. */
     readonly turn?: Vec3
     readonly material?: MaterialName | Color | Material
   }
-  export type MaterialName = "oak" | "walnut" | "pine" | "steel" | "brass" | "iron" | "paper" | "leather" | "plaster" | "brick" | "concrete" | "tiles" | "glass" | "rubber" | "cloth" | "plastic"
+  /**
+   * Repeats parts: so many times, or once for each item of a list.
+   * @example
+   * parts: [
+   *   { box: [0.4, 0.03, 0.4], at: [0, 0.45, 0], material: "oak" },
+   *   each([-0.17, 0.17], x => each([-0.17, 0.17], z => ({ cylinder: [0.015, 0.45], at: [x, 0, z], material: "steel" }))),
+   *   each(12, i => ({ parts: [{ box: [0.002, 0.01, 0.001], at: [0, 0.09, 0] }], turn: [0, 0, i * 30], at: [0, 0.6, 0] })),
+   * ]
+   */
+  export function each(count: number, part: (i: number) => Part | readonly Part[]): Part
+  export function each<const T>(list: readonly T[], part: (item: T, i: number) => Part | readonly Part[]): Part
+  /**
+   * A material of the game by a name of its own, the default export of a file in assets/. Models and rooms use it by the name of the file.
+   * `ichor make` writes one for words such as "mossy stone floor".
+   * @example
+   * export default material({ of: "steel", color: "#24405c", rough: 0.6 })
+   */
+  export function material(def: MaterialDef): OwnMaterial
+  export interface OwnMaterial { readonly like?: string }
+  export interface MaterialDef {
+    /** What it is but for the rest of what is said here. */
+    of?: EngineMaterial
+    /** In place of its own color, or the average color of `pictures`. */
+    color?: Color
+    /** From 0 for a mirror to 1 for chalk, or the average of `pictures`. */
+    rough?: number
+    metal?: boolean
+    /** Lux that it shines with. */
+    glow?: number
+    /** A folder in assets/ with the pictures color, normal and shine, as jpg or png: its color, its relief, and how rough it is in green and whether it is metal in blue. */
+    pictures?: string
+    /** How many meters the pictures are wide. */
+    wide?: number
+    /** How it sounds. */
+    like?: "stone" | "plaster" | "brick" | "wood" | "metal" | "fabric" | "ceramic" | "plastic" | "rubber" | "grass"
+    /** Who made it and the license, for pictures from elsewhere. */
+    credit?: string
+    /** Other names of it, with commas between them, that `ichor make` finds it by. */
+    words?: string
+  }
+  export type EngineMaterial = "oak" | "walnut" | "pine" | "steel" | "brass" | "iron" | "paper" | "leather" | "plaster" | "brick" | "concrete" | "tiles" | "glass" | "rubber" | "cloth" | "plastic"
+  /** The materials of the engine, and those of the game. */
+  export type MaterialName = EngineMaterial | keyof Materials
   export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; /** Lux that it shines with. */ readonly glow?: number }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -618,6 +703,8 @@ declare module "ichor" {
     press(key: Key, seconds?: number): void
     /** Presses a button of a screen, by its text. */
     click(button: string): void
+    /** Whether the screens show a text now, such as `expect(bot.reads("Your time"), "the time shows at the end")`. */
+    reads(text: string): boolean
     sneak(on: boolean): void
     wait(seconds: number): void
     /** What happened so far, a line each with its second: who saw or heard whom, what rules changed, where the player went. A test that fails tells the last ones. */

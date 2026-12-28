@@ -62,7 +62,7 @@ fn about_game(command: str, args: [str]) -> str needs { ichor.script.Js, std.sys
     try {
         match command {
             "new" => begin_game(engine, rest)?
-            "help" => ichor.game.help(folders, rest)?
+            "help" => ichor.game.help(folders, library, rest)?
             "brief" => ichor.game.brief(folders, library)?
             "run" => {
                 if option(args, "replay") is .Some(file) { return ichor.game.call_again(folders, library, file)? }

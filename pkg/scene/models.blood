@@ -13,8 +13,22 @@ pub enum Shape {
     Box(math.Vec3, Option<f32>)
     /// Its radius.
     Ball(f32)
+    /// Its width, height and depth. It is as round as these let it be.
+    Egg(math.Vec3)
     /// Its radius and its height.
     Cylinder(f32, f32)
+    /// A box with soft sides, as cushions have them: its width, height and depth, how round its edges are, and how far its largest sides swell.
+    Cushion(math.Vec3, f32, f32)
+    /// An outline that is turned around y, of points with their distance from there and their height. Then how round its edges are, its depth
+    /// over its width, and how many flat sides it has, with 0 for something round.
+    Lathe(Vec<math.Vec2>, f32, f32, u64)
+    /// A bar along points, with its radius at each of them or one for all, the radius of its bends, and its thickness over its width.
+    Tube(Vec<math.Vec3>, Vec<f32>, Option<f32>, f32)
+    /// A sheet that stands upright. The first line goes around it, and the others around holes in it. Then its thickness, how round its
+    /// edges are, and the radius of its corners.
+    Sheet(Vec<Vec<math.Vec2>>, f32, f32, f32)
+    /// Parts that are put into the model together.
+    Group(Vec<ModelPart>)
     /// What it says, and how high its capitals are. It can be read from the side of -z, and sticks out a little to there.
     Text(str, f32)
 }
@@ -44,29 +58,42 @@ fn turned(degrees: math.Vec3) -> math.Quat {
     math.Quat.from_rotation_y(-degrees.x * RADIANS).mul(math.Quat.from_rotation_x(degrees.y * RADIANS)).mul(math.Quat.from_rotation_z(degrees.z * RADIANS))
 }
 
-/// Adds a box around the origin whose edges are quarters of circles. Pictures lie flat on its sides.
-priv fn Faces.add_rounded_box(mut f: Faces, size: math.Vec3, round: f32, up: math.Vec3, place: math.Transform) {
+/// Points across the side of a box whose sides swell.
+priv const SWELL_STEPS: u64 = 12
+
+/// Adds a box around the origin whose edges are quarters of circles. Its largest sides swell by `swell` meters towards their middle, and
+/// narrow ones less. Pictures lie flat on them.
+priv fn Faces.add_rounded_box(mut f: Faces, size: math.Vec3, round: f32, swell: f32, up: math.Vec3, place: math.Transform) {
     let half = size.scale(0.5)
-    let r = std.f32.clamp(round, 0.0002, std.f32.min(half.x, std.f32.min(half.y, half.z)))
+    let r = std.f32.min(std.f32.max(round, 0.0002), std.f32.min(half.x, std.f32.min(half.y, half.z)))
     let core = half.sub(math.Vec3.splat(r))
     // Lines across a side: over the round edge, and from there to the other one.
-    let steps: u64 = if r < 0.003 { 1 } else if r < 0.02 { 3 } else { 6 }
+    let steps: u64 = if r < 0.003 { 1 } else if r < 0.02 { 3 } else { 4 }
     let bends: Vec<f32> = [std.f32.tan(std.f32.PI * 0.25 * i.to_f32() / steps.to_f32()) for i in 0..steps + 1]
     let axes: [math.Vec3; 3] = [math.Vec3.X, math.Vec3.Y, math.Vec3.Z]
+    let widest = std.f32.max(std.f32.min(size.x, size.y), std.f32.max(std.f32.min(size.y, size.z), std.f32.min(size.x, size.z)))
     for axis in 0..3u64 { for sign in [1.0f32, -1.0] {
         let n = axes[axis].scale(sign)
         let y = axes[if axis == 1 { 2 } else { 1 }]
         let x = y.cross(n)
         // The top of the picture is where the grain goes, or upwards.
         let top = if up.dot(n).abs() > 0.5 { if size.dot(x.abs()) > size.dot(y) { x.abs() } else { y } } else { up }
+        let out = swell * std.f32.min(size.dot(x.abs()), size.dot(y)) / widest
         let points: Vec<Point> = []
         let line: Vec<(f32, f32)> = []
         for i in 0..steps + 1 { line.push((-1.0, -bends[steps - i])) }
+        if swell > 0.0 { for i in 1..SWELL_STEPS { line.push((i.to_f32() * 2.0 / SWELL_STEPS.to_f32() - 1.0, 0.0)) } }
         for i in 0..steps + 1 { line.push((1.0, bends[i])) }
         for b in line { for a in line {
             let inner = x.scale(a.0 * core.dot(x.abs())).add(y.scale(b.0 * core.dot(y))).add(n.scale(core.dot(n.abs())))
             let way = n.add(x.scale(a.1)).add(y.scale(b.1)).normalize_or_zero()
             let p = inner.add(way.scale(r))
+            if swell > 0.0 {
+                let (s, t) = (1.0 - a.0 * a.0, 1.0 - b.0 * b.0)
+                p = p.add(n.scale(out * s * s * t * t))
+                let slope: fn(f32, f32, f32, f32) -> f32 = { a, s, t, long => 4.0 * a * s * t * t / std.f32.max(long, 1.0e-4) }
+                way = way.add(x.scale(out * slope(a.0, s, t, core.dot(x.abs())))).add(y.scale(out * slope(b.0, t, s, core.dot(y)))).normalize_or_zero()
+            }
             // Parts that look the same show other places of the picture.
             let q = f.flat(p.add(place.translation), way, n, top)
             points.push(Point { p: place.transform_point3(p), n: place.transform_vector3(way), t: place.transform_vector3(q.t), u: q.u, v: q.v })
@@ -97,6 +124,23 @@ fn Faces.add_cylinder(mut f: Faces, radius: f32, height: f32, place: math.Transf
     }
 }
 
+/// Adds something as round as an egg that stands on the origin.
+fn Faces.add_egg(mut f: Faces, size: math.Vec3, place: math.Transform) {
+    let half = size.scale(0.5)
+    let ball = Faces { coating: f.coating }
+    ball.add_ball(1.0, rows_of(std.f32.max(half.x, std.f32.max(half.y, half.z))), math.Transform.from_translation(math.Vec3.NEG_Y))
+    let first = f.points.len().to_u32()
+    for q in ball.points {
+        let n = q.n.div(half).normalize_or_zero()
+        let t = q.t.mul(half)
+        f.points.push(Point { p: place.transform_point3(q.p.mul(half).add(math.Vec3.new(0.0, half.y, 0.0))), n: place.transform_vector3(n), t: place.transform_vector3(t.sub(n.scale(t.dot(n))).normalize_or_zero()), u: q.u * half.x, v: q.v * half.y })
+    }
+    for c in ball.corners { f.corners.push(first + c) }
+}
+
+/// How many rows of faces a ball of this radius has.
+priv fn rows_of(radius: f32) -> u64 { std.f32.ceil(std.f32.PI / turn_of(radius)).to_u64() }
+
 /// Adds a ball that stands on the origin.
 fn Faces.add_ball(mut f: Faces, radius: f32, rows: u64, place: math.Transform) {
     let rings: Vec<(f32, f32, math.Vec2)> = []
@@ -108,42 +152,66 @@ fn Faces.add_ball(mut f: Faces, radius: f32, rows: u64, place: math.Transform) {
     f.add_turned(rings, rows * 2, place)
 }
 
+/// Adds the faces of parts to the lists for their materials.
+priv fn Scene.add_parts(mut s: Scene, mut lists: Vec<Faces>, mut letters: Option<Letters>, parts: [ModelPart], outer: math.Transform) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+    for p in parts {
+        let place = outer.mul(math.Transform.from_rotation_translation(turned(p.turn), p.at))
+        if p.shape is .Group(own) {
+            s.add_parts(mut lists, mut letters, own, place)?
+            continue
+        }
+        let coating = s.add_finish(p.finish, false)
+        let f = faces_with(mut lists, coating)
+        // Which way the grain goes on something of this size.
+        let along: fn(Coating, math.Vec3) -> math.Vec3 = { c, size => if !c.grained || size.y >= std.f32.max(size.x, size.z) { math.Vec3.Y } else if size.x >= size.z { math.Vec3.X } else { math.Vec3.Z } }
+        match p.shape {
+            .Box(size, round) => lists[f].add_rounded_box(size, round ?? USUAL_ROUND, 0.0, along(coating, size), place.mul(math.Transform.from_translation(math.Vec3.new(0.0, size.y * 0.5, 0.0))))
+            .Cushion(size, round, swell) => lists[f].add_rounded_box(size, round, swell, along(coating, size), place.mul(math.Transform.from_translation(math.Vec3.new(0.0, size.y * 0.5, 0.0))))
+            .Ball(radius) => lists[f].add_ball(radius, rows_of(radius), place)
+            .Egg(size) => lists[f].add_egg(size, place)
+            .Cylinder(radius, height) => lists[f].add_cylinder(radius, height, place)
+            .Lathe(outline, round, oval, sides) => lists[f].add_lathe(outline, round, oval, sides, place)
+            .Tube(points, radii, bend, flat) => lists[f].add_tube(points, radii, bend, flat, place)
+            .Sheet(loops, depth, round, corners) => {
+                if loops.len() == 0 { continue }
+                let (low, high) = (math.Vec2.splat(1.0e9), math.Vec2.splat(-1.0e9))
+                for q in loops[0] {
+                    low = low.min(q)
+                    high = high.max(q)
+                }
+                lists[f].add_sheet(loops, depth, round, corners, along(coating, math.Vec3.new(high.x - low.x, high.y - low.y, 0.0)), place)
+            }
+            .Text(text, height) => {
+                if letters is .None { letters = .Some(Letters.read(FONT)?) }
+                if letters is .Some(l) { lists[f].add_text(l, text, height, std.f32.clamp(height * 0.06, 0.0005, 0.01), place) }
+            }
+            .Group(_) => {}
+        }
+    }
+}
+
 /// Makes a model out of parts. `size` is the room that it takes for others: what sticks out of that, such as a handle, can be
 /// seen but not be touched.
 pub fn Scene.add_model(mut s: Scene, name: str, size: math.Vec3, parts: [ModelPart]) -> Model needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let lists: Vec<Faces> = []
     let letters: Option<Letters> = .None
-    for p in parts {
-        let coating = s.add_finish(p.finish, false)
-        let f = faces_with(mut lists, coating)
-        let turn = turned(p.turn)
-        let place = math.Transform.from_rotation_translation(turn, p.at)
-        match p.shape {
-            .Box(size, round) => {
-                let up = if !coating.grained || size.y >= std.f32.max(size.x, size.z) { math.Vec3.Y } else if size.x >= size.z { math.Vec3.X } else { math.Vec3.Z }
-                let middle = math.Transform.from_rotation_translation(turn, p.at.add(turn.mul_vec3(math.Vec3.new(0.0, size.y * 0.5, 0.0))))
-                lists[f].add_rounded_box(size, round ?? USUAL_ROUND, up, middle)
-            }
-            .Ball(radius) => lists[f].add_ball(radius, if radius > 0.05 { 32 } else { 20 }, place)
-            .Cylinder(radius, height) => lists[f].add_cylinder(radius, height, place)
-            .Text(text, height) => {
-                if letters is .None { letters = .Some(Letters.read(FONT)?) }
-                if letters is .Some(l) { lists[f].add_text(l, text, height, std.f32.clamp(height * 0.06, 0.0005, 0.01), place) }
-            }
-        }
-    }
+    s.add_parts(mut lists, mut letters, parts, math.Transform.IDENTITY)?
     let pieces: Vec<(u32, math.Transform)> = [(s.add_faces(f), math.Transform.IDENTITY) for f in lists if f.corners.len() > 0]
     s.model_of(name, move pieces, .Some(size), parts)
 }
 
-/// Makes a model out of a glTF file, which gets the size `size`, or keeps its own.
-pub fn Scene.add_model_file(mut s: Scene, name: str, path: str, size: Option<math.Vec3>) -> Model needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
+/// Makes a model out of a glTF file, which is turned by degrees around y, clockwise from above, and then gets the size `size`, or keeps its
+/// own.
+pub fn Scene.add_model_file(mut s: Scene, name: str, path: str, size: Option<math.Vec3>, turn: f32) -> Model needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let (first, objects, rigs, people, view_) = (s.instances.len(), s.objects.len(), s.rigs.len(), s.people.len(), s.view)
     s.add_gltf(path)?
     s.view = view_
+    let around = math.Transform.from_quat(turned(math.Vec3.new(turn, 0.0, 0.0)))
+    let found = [Instance { to_world: around.mul(s.instances[i].to_world), ..s.instances[i] } for i in first..s.instances.len()]
+    // What has bones stands still in the pose that it was made in.
+    for i in rigs..s.rigs.len() { for p in s.rigs[i].parts { if p.detail == 0 { found.push(Instance { mesh: p.mesh, object: 0, to_world: around }) } } }
     s.rigs.truncate(rigs)
     s.people.truncate(people)
-    let found = [s.instances[i] for i in first..s.instances.len()]
     s.instances.truncate(first)
     s.objects.truncate(objects)
     if found.len() == 0 { fail BadFile { path: path.clone(), why: "there is nothing in it that stands still" } }
@@ -164,7 +232,7 @@ pub fn Scene.add_model_file(mut s: Scene, name: str, path: str, size: Option<mat
 pub fn Scene.add_library_model(mut s: Scene, name: str, folder: str, size: Option<math.Vec3>) -> Option<Model> needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let path = std.path.join(folder, "$name/$name.gltf")
     if !std.sys.Fs.exists(path)? { return .None }
-    .Some(s.add_model_file(name, path, size)?)
+    .Some(s.add_model_file(name, path, size, 0.0)?)
 }
 
 /// Finds out what most of the pieces is made of, and what of them is solid within `size`, or the size that they have. `parts`
@@ -195,14 +263,15 @@ priv fn Scene.model_of(s: Scene, name: str, move pieces: Vec<(u32, math.Transfor
         high = math.Vec3.new(x.x * 0.5, x.y, x.z * 0.5)
         for p in mut points { p = p.max(low).min(high) }
     }
-    let solids = if parts.len() > 0 { solids_of_parts(parts, points, low, high) } else { s.solids_of_file(pieces, points, low, high) }
+    let from_parts: Option<Vec<Solid>> = if parts.len() > 0 { solids_of_parts(parts, points, low, high) } else { .None }
+    let solids = from_parts ?? s.solids_of_file(pieces, points, low, high)
     let m = Model { name: name.clone(), size: high.sub(low), middle: low.add(high).scale(0.5), round: parts.len() == 1 && parts[0].shape is .Ball(_), solids: move solids, material, pieces: move pieces }
     m.corners = hull_corners(points, m.size)
     m
 }
 
 /// The outermost points as seen from many sides, or nothing where a box is as good. `size` is that of the box around them.
-priv fn hull_corners(points: [math.Vec3], size: math.Vec3) -> Vec<math.Vec3> {
+fn hull_corners(points: [math.Vec3], size: math.Vec3) -> Vec<math.Vec3> {
     if points.len() == 0 { return [] }
     let per = math.Vec3.ONE.div(size.max(math.Vec3.splat(1.0e-4)))
     let farthest: fn([math.Vec3], math.Vec3) -> math.Vec3 = { points, way =>

@@ -273,8 +273,9 @@ interface Plan { name: string; how: RoomFacts; wide: number; deep: number; high:
 /** A part of a side of a room behind which another area is. */
 interface Contact { side: Side; from: number; to: number; thick: number; gap: number; doors: Span[] | null; open: boolean }
 
-export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>): Layout {
-  const refused: Refusal[] = []
+/** Lays out the areas of a place. `own` are the names of the game's own materials. */
+export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>, own: readonly string[] = []): Layout {
+  const refused: Refusal[] = [], materials = [...own, ...MATERIALS]
   const refuse = (at: string, why: string, more: { valid?: readonly string[]; example?: string } = {}): void => { refused.push(new Refusal(why, { at, ...more })) }
 
   let scene = OPEN
@@ -338,7 +339,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>)
     if (high < DOOR.high + 0.2 || high > 20) { refuse(at, `${name} can't be ${meters(high)} high: from 2.3 to 20 m is possible`); continue }
     for (const part of ["walls", "floor", "ceiling"] as const) {
       const m = a[part]
-      if (m !== undefined && !/^#[0-9a-fA-F]{6}$/.test(m) && !(MATERIALS as readonly string[]).includes(m)) refused.push(unknown("material", m, MATERIALS, { at, example: `${part}: "plaster"  or  ${part}: "#c8b89a"` }))
+      if (m !== undefined && !/^#[0-9a-fA-F]{6}$/.test(m) && !materials.includes(m)) refused.push(unknown("material", m, materials, { at, example: `${part}: "plaster"  or  ${part}: "#c8b89a"` }))
     }
     const hangs = (Object.keys(HANGS) as (keyof typeof HANGS)[]).flatMap((k): [Side, string][] => a[k] === undefined ? [] : [[HANGS[k], a[k]]])
     plans[name] = { name, how: a, wide, deep, high, hangs, doors: [...new Set(list(a.door_to))] }
@@ -633,7 +634,7 @@ export function base(place: PlaceFacts, scenes: Readonly<Record<string, Scene>>)
     const r = areas[p.name]
     if (!r) continue
     const f = r.floor, top = f + p.high, whole: Rect = { u0: -r.hu - WALL, u1: r.hu + WALL, v0: -r.hv - WALL, v1: r.hv + WALL }
-    if (scene.file) cuts.push(block(r.axes, { u0: whole.u0 + 0.005, u1: whole.u1 - 0.005, v0: whole.v0 + 0.005, v1: whole.v1 - 0.005 }, f - SLAB, top + SLAB))
+    cuts.push(block(r.axes, { u0: whole.u0 + 0.005, u1: whole.u1 - 0.005, v0: whole.v0 + 0.005, v1: whole.v1 - 0.005 }, f - SLAB, top + SLAB))
     box(r.axes, whole, f - SLAB, f, p.how.floor ?? "oak")
     box(r.axes, whole, top, top + SLAB, p.how.ceiling ?? "plaster")
     for (const side of SIDES) {

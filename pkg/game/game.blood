@@ -25,32 +25,77 @@ fn read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
     try { std.sys.Fs.read_text(path)? } catch { std.Malformed { .. } => "", _ => ? }
 }
 
+/// A script that hands over what the files in a folder export, as an object with the name `into`: each path without its ending.
+priv fn gathered(folder: str, files: [str], into: str) -> str {
+    let out = ""
+    for i in 0..files.len() { out.push("import * as f$i from '$folder${files[i]}'\n") }
+    out.push("globalThis.$into = {")
+    for i in 0..files.len() { out.push("'${files[i][0..files[i].len() - 3]}': f$i.default,") }
+    out.push("}")
+    out
+}
+
 /// The engine's own scripts, without a game.
 priv fn engine_scripts(folders: Folders) -> ichor.script.Script needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError } {
     let s = ichor.script.Script.new()
-    for x in emit_engine(folders)? { s.add(x, read(std.path.join(folders.engine, "build/script/$x"))?) }
+    let library: Vec<str> = []
+    for x in emit_engine(folders)? {
+        s.add(x, read(std.path.join(folders.engine, "build/script/$x"))?)
+        if x.starts_with("library/") { library.push(x["library/".len()..].clone()) }
+    }
+    s.add("library.js", gathered("library/", library, "files_of_library"))
     s.add("ichor", "export * from 'runtime/defs.js'")
     s.add("ichor/jsx-runtime", "export * from 'runtime/jsx.js'")
     s
 }
 
-/// What the engine has to say about a word, as JSON.
-pub fn help(folders: Folders, word: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError } {
+/// Calls a function of the engine's scripts without a game, such as `engine_find`.
+pub fn ask_engine(folders: Folders, library: str, function: str, text: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError } {
     let g = Game { folders: folders.clone(), script: engine_scripts(folders)? }
     defer g.close()
-    let outside = Outside { library: "{}", scripts: "" }
-    let _ = g.finish(g.script.run("start.js", "import 'runtime/main.js'"), outside)?
+    let outside = Outside { library: library.clone(), scripts: "" }
+    let _ = g.finish(g.script.run("start.js", "import 'runtime/main.js'\nimport 'library.js'"), outside)?
+    g.finish(g.script.call(function, text, PATIENT), outside)?
+}
+
+/// What the engine has to say about a word, as JSON.
+pub fn help(folders: Folders, library: str, word: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError } {
     let j = std.json.Writer.new()
     j.begin_object()
     j.field_str("word", word)
     j.field_str("types", read(std.path.join(folders.engine, "script/ichor.d.ts"))?)
+    put_assets(mut j, "own", folders)?
     j.key("kernels")
     j.begin_object()
     j.field_str("ichor.rs", read(std.path.join(folders.engine, "script/kernels/ichor.rs"))?)
     for x in ["kernels/moths.rs", "kinds/lamp.ts", "tests/scatter.ts"] { j.field_str(x, read(std.path.join(folders.engine, "games/moths/$x"))?) }
     j.end_object()
     j.end_object()
-    g.finish(g.script.call("engine_help", j.finish(), PATIENT), outside)?
+    ask_engine(folders, library, "engine_help", j.finish())?
+}
+
+/// Writes the scripts in the game's assets/ as a list with the name and the text of each.
+pub fn put_assets(mut j: std.json.Writer, field: str, folders: Folders) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = std.path.join(folders.game, "assets")
+    j.key(field)
+    j.begin_array()
+    if std.sys.Fs.exists(folder)? {
+        for e in std.sys.Fs.list(folder)? {
+            if !e.name.ends_with(".ts") { continue }
+            j.begin_object()
+            j.field_str("name", e.name[0..e.name.len() - 3])
+            j.field_str("text", read(std.path.join(folder, e.name))?)
+            j.end_object()
+        }
+    }
+    j.end_array()
+}
+
+/// Models by their names, as `add_models` reads them. `names` is a list in JSON.
+pub fn models_named(folders: Folders, library: str, names: str) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError } {
+    let g = Game.open(folders, library, .None)?
+    defer g.close()
+    g.tell("engine_models", names, library)?
 }
 
 /// The names of what code for `ichor run` can use. It gets those that it has a word of.
@@ -100,11 +145,7 @@ priv fn Game.load(mut g: Game, library: str, code: Option<str>) needs { ichor.sc
     let (files, mistakes) = emit(folders, code is .Some(_))?
     if mistakes != "" { fail Wrong { json: mistakes_in(mistakes, folders)? } }
     for x in files { g.script.add(x, read(std.path.join(folders.out("js"), x))?) }
-    let start = "import 'runtime/main.js'\n"
-    for i in 0..files.len() { start.push("import * as f$i from '${files[i]}'\n") }
-    start.push("globalThis.files_of_game = {")
-    for i in 0..files.len() { start.push("'${files[i][0..files[i].len() - 3]}': f$i.default,") }
-    start.push("}")
+    let start = "import 'runtime/main.js'\nimport 'library.js'\n${gathered("", files, "files_of_game")}"
     if code is .Some(_) { start.push("\nglobalThis.code_to_run = f${files.len() - 1}.default") }
     let _ = g.finish(g.script.run("start.js", start), outside)?
     g.about = g.finish(g.script.call("engine_load", "", PATIENT), outside)?
@@ -196,12 +237,28 @@ pub fn Game.call(mut g: Game, mut st: Stage, mut m: ichor.motion.Motion, functio
 
 /// The same for a call that counts as endless sooner or later than others.
 fn Game.call_within(mut g: Game, mut st: Stage, mut m: ichor.motion.Motion, function: str, text: str, patience: i64) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } {
-    let e = g.script.call(function, text, patience)
+    loop { if g.drive(mut st, mut m, g.script.call(function, text, patience))? is .Ended { answer } { return answer.clone() } }
+}
+
+/// Where a call is that shows each tick of a test: at a frame that is ready to be drawn, with the view of the player in
+/// radians, or at its end.
+pub enum Showing { Frame { yaw: f64, pitch: f64 }, Ended { answer: str } }
+
+/// Begins a call that shows a test. `show_on` goes on with it, up to its end, and before that no other call can be made.
+pub fn Game.show(mut g: Game, mut st: Stage, mut m: ichor.motion.Motion, function: str, text: str) -> Showing needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } { g.drive(mut st, mut m, g.script.call(function, text, PATIENT))? }
+
+/// Goes on up to the next frame, or ends the test where it is.
+pub fn Game.show_on(mut g: Game, mut st: Stage, mut m: ichor.motion.Motion, more: bool) -> Showing needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } { g.drive(mut st, mut m, g.script.answer([if more { 1.0 } else { 0.0 }]))? }
+
+/// Answers all that the scripts ask, up to the end of the call or to a frame.
+priv fn Game.drive(mut g: Game, mut st: Stage, mut m: ichor.motion.Motion, move first: ichor.script.Event) -> Showing needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } {
+    let e = first
     loop {
         match e {
-            .Done { text } => return text.clone()
+            .Done { text } => return .Ended { answer: text.clone() }
             .Failed { why, stack } => fail Wrong { json: g.traced(why, stack, Outside { library: st.library.clone(), scripts: st.scripts.clone() }) }
             .Asks { what, text, numbers } => {
+                if what == "frame" { return .Frame { yaw: numbers[0], pitch: numbers[1] } }
                 e = match what {
                     "kernel" | "keep_call" | "kept_call" => g.answer_kernel(what, text)
                     "copies" => {

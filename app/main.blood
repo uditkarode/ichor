@@ -27,6 +27,11 @@ const USAGE: str = """
         runs. With serve instead of play there is no window.
     ichor new FOLDER | try | run CODE | brief | help WORD, each with game=FOLDER
         Begin a game, check and test it, ask it something, and read about it. script/README.md tells more.
+    ichor make "WORDS" game=FOLDER [size=WxHxD] [name=NAME] [kind=model|material] [from=library|polyhaven|box] [picture=PATH]
+        Finds a model or a material by a few words, such as "old leather armchair" or "mossy stone floor": in the game, in the
+        library, and among those that Poly Haven gives away, which it fetches with curl. Where nothing fits it writes a box
+        with a label. picture= saves how it looks from all sides. Several names with commas between show models side by side.
+        ichor help models and ichor help materials list what is there without that.
     ichor bots game=FOLDER [place=NAME] [runs=N] [seconds=60] [seed=1]
         Lets players play a game by themselves, each with a seed of its own, and tells what they ran into: rules that fail,
         spots that nobody gets out of, falls out of the world, moments after which the goal can't be reached any more, and
@@ -119,6 +124,11 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
     let command = if args.len() > 0 { args[0].clone() } else { "" }
     if GAME_COMMANDS.any(|c| c == command) {
         let answer = about_game(command, args[1..])?
+        say(answer)?
+        return if is_refusal(answer) { 1 } else { 0 }
+    }
+    if command == "make" {
+        let answer = make(args[1..])
         say(answer)?
         return if is_refusal(answer) { 1 } else { 0 }
     }

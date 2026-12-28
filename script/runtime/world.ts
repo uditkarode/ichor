@@ -516,6 +516,8 @@ export class World {
     t.at = add(t.home.at, turned(t.home.turn, add(sub(pivot, turned(own, pivot)), [right, up, -front])))
     host.put(this.number(t), t.at, t.turn)
   }
+  /** Puts things that came with a pose where that is, for the engine has them where the place put them. */
+  resettle(): void { for (const t of this.s.things) if (!t.holder && !t.gone && t.pose.now.some(x => x !== 0)) this.settle(t) }
   /** Moves things to the pose that their state asks for. */
   private pose(t: ThingState): void {
     const def = this.kindOf(t)
@@ -710,7 +712,10 @@ export class World {
     if (p.grounded) this.tread(p, went, p.sneaks ? 0.12 : p.runs ? 3 : 1)
     if (r.touches >= 0) this.touches.add(`player ${this.s.things[r.touches]?.name}`)
     if (p.act && this.s.time >= p.act.begun + p.act.seconds) p.act = null
-    if (i.use && p.target) this.reachFor(p.target)
+    if (i.use) {
+      p.target = this.aim()
+      if (p.target) this.reachFor(p.target)
+    }
     if (p.act?.name === "throw") { if (touches(this, p)) this.throw(p.act.thing!) }
     else if (i.throw) {
       const name = [...p.items].reverse().find(n => this.kindOf(this.thing(n)!).body === "loose")

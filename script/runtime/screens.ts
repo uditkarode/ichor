@@ -3,7 +3,7 @@ import type { Files } from "./defs.js"
 import { host } from "./host.js"
 import { fonts } from "./metrics.js"
 import { Refusal } from "./refusal.js"
-import { buttonNames, buttons, find, inspect, jsx, lay, paint, press, problems, same } from "./ui.js"
+import { buttonNames, buttons, find, inspect, jsx, lay, paint, press, problems, same, written } from "./ui.js"
 import type { Act, Laid, Means, View } from "./ui.js"
 import { clamp } from "./vec.js"
 import type { World } from "./world.js"
@@ -29,8 +29,9 @@ export class Screens {
   private views: View[] = []
   private laid: Laid | null = null
   private size: [number, number] = [1920, 1080]
-  /** Where the mouse is, in pixels of the picture, while it is free. */
+  /** Where the mouse is, in pixels of the picture, while it is free, and whether it moved since then. */
   private pointer: [number, number] | null = null
+  private pointed = false
   private stale = true
   /** Whether what shows is other than what `picture` gave last. */
   changed = true
@@ -87,6 +88,7 @@ export class Screens {
     const [width, height] = this.size
     const at = (this.pointer ??= [width / 2, height / 2])
     if (h.mouse[0] || h.mouse[1]) {
+      this.pointed = true
       at[0] = clamp(at[0] + h.mouse[0], 0, width - 1)
       at[1] = clamp(at[1] + h.mouse[1], 0, height - 1)
       this.act(w, { point: [at[0], at[1]] })
@@ -101,6 +103,8 @@ export class Screens {
     if (pressed?.press) w.call(pressed.path.split("/")[0]!, pressed.press, {})
   }
 
+  /** All that can be read on the screens now, in one line. */
+  text(w: World): string { this.update(w); return this.laid ? written(this.laid) : "" }
   /** The buttons that can be pressed now, by what `click` finds them with. */
   buttons(): string[] { return this.laid ? buttonNames(this.laid) : [] }
   /** Presses the button with that text, for bots. */
@@ -118,8 +122,9 @@ export class Screens {
     this.changed = false
     if (!this.laid) return []
     const out = this.views.length ? paint(this.laid) : [...this.size]
-    if (!free) { this.pointer = null; return this.views.length ? out : [] }
-    const [x, y] = (this.pointer ??= [this.size[0] / 2, this.size[1] / 2])
+    if (!free) { this.pointer = null; this.pointed = false }
+    if (!free || !this.pointer || !this.pointed) return this.views.length ? out : []
+    const [x, y] = this.pointer
     const r = Math.max(this.size[1] / 150, 4)
     return [...out, 1, Math.round(x - r), Math.round(y - r), Math.round(r * 2), Math.round(r * 2), Math.round(r), Math.max(Math.round(r / 4), 1), 0xffffffff, 0x000000c0]
   }
