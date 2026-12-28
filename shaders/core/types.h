@@ -403,6 +403,8 @@ struct PlumeLight { packed_float3 light; float known; };
 #define PANE_SURFACE (1u << 24)
 #define PANE_SUN (1u << 25)
 #define PANE_COAT (1u << 26)
+// In games the image of a mirror that is a bit rough goes through the blur of dull reflections.
+#define PANE_BLURS (1u << 27)
 struct Pane { packed_float3 p; uint dir; packed_float3 weight; uint tag; uint instance, primitive; packed_float2 bary; };
 
 // The lamp that a mirror image aims at, with its share of the weights of all lamps, and their sum. Nothing else uses the memory of

@@ -14,16 +14,25 @@
 #define GLOSS_LEAST 0.042f
 // No share of light counts for more than this.
 #define SHARE_MOST 12.0f
-// Cells of lamps that begin at the ground belong to what is above it.
-#define LAMP_ABOVE 0.2f
 // The share of the pixels that look for lamps their cell doesn't have.
 #define LAMP_SEARCH 0.06f
-// How large a lamp looks, squared, where its points begin to differ.
-#define NEAR_LAMP 0.1f
 
-// The light that a lamp brings to a pixel if nothing is in the way, as if the lamp were gray and at one point.
-float3 lamp_unshadowed(FRAME, Pixel x, float3 v, Brdf m, uint lamp) {
+// How much of what a pixel mirrors comes from a ray. Rough surfaces, and those that mirror little from where they are seen, show
+// the light of the cells.
+float gloss_kept(FRAME, Pixel x) {
+    if (x.t < 0.0f || is_mirror(F, x) || (pixel_flags(x) & (MATERIAL_SKIN | MATERIAL_HAIR)) != 0u) return 0.0f;
+    float4 f0 = unpack_color(x.f0);
+    float mirrors = luminance(specular_albedo(f0.rgb, f0.a, max(abs(dot(unpack_direction(x.n), normalize(F.camera_position - float3(x.p)))), 1e-3f)));
+    return (1.0f - smoothstep(GLOSS_FADES, GLOSS_MOST, f0.a)) * smoothstep(GLOSS_LEAST, 1.6f * GLOSS_LEAST, mirrors + 0.1f * saturate(0.3f - f0.a));
+}
+// The share of a lamp's highlight that the ray of a reflection looks for. A lamp that looks larger than what the surface blurs a
+// point to is seen in its own shape.
+float lamp_mirrored(LampSpot l, float3 p, float alpha) { return smoothstep(1.0f, 3.0f, l.radius / max(length(float3(l.at) - p) * alpha, 1e-6f)); }
+
+// The light that a lamp brings to a pixel if nothing is in the way, as if the lamp were gray and at one point. `kept` is `gloss_kept`.
+float3 lamp_unshadowed(FRAME, Pixel x, float3 v, Brdf m, uint lamp, float kept) {
     LampSpot l = F.lamp_spots[lamp];
+    if (kept > 0.0f) m.gain *= 1.0f - kept * lamp_mirrored(l, x.p, m.alpha);
     float3 to = float3(l.at) - float3(x.p);
     float d2 = max(dot(to, to), 1e-6f), r2 = sq(l.radius);
     to *= 1.0f / sqrt(d2);
@@ -48,14 +57,35 @@ bool lamp_arrives(FRAME, Pixel x, Brdf m, uint light, float2 u, INOUT(uint) rng)
     return trace_open(F, from_, to / far_, lamp_reach(far_)) && (!m.hair || hair_open(F, x, to / far_, rng));
 }
 // The light of a lamp in its color. From nearby each point of it is another light, and then `light` and `u` say which.
-float3 lamp_colored(FRAME, Pixel x, float3 v, Brdf m, uint light, float2 u) {
+float3 lamp_colored(FRAME, Pixel x, float3 v, Brdf m, uint light, float2 u, float kept) {
     Light a = F.lights[light];
     Lamp l = F.lamps[a.lamp];
     float3 power = lamp_power(F, a.flags), to = float3(F.lamp_spots[a.lamp].at) - float3(x.p);
-    if (sq(l.radius) < NEAR_LAMP * dot(to, to)) return lamp_unshadowed(F, x, v, m, a.lamp) * float3(a.radiance) * power / max(luminance(float3(a.radiance)) * luminance(power), 1e-9f);
+    if (sq(l.radius) < NEAR_LAMP * dot(to, to)) return lamp_unshadowed(F, x, v, m, a.lamp, kept) * float3(a.radiance) * power / max(luminance(float3(a.radiance)) * luminance(power), 1e-9f);
     LightSample s = light_from(F, a, light_point(a, u) - float3(x.p), a.share * (l.closed != 0u ? 2.0f : 1.0f));
+    if (kept > 0.0f) m.gain *= 1.0f - kept * lamp_mirrored(F.lamp_spots[a.lamp], x.p, m.alpha);
     float pdf;
     return s.pdf > 0.0f ? brdf_eval(m, v, s.dir, pdf) * s.radiance / s.pdf : float3(0.0f);
+}
+// The same without chance, for the strongest lamp: from nearby a few points of it stand for all, and its highlight is as if it were round.
+float3 lamp_even(FRAME, Pixel x, float3 v, Brdf m, uint lamp, float kept) {
+    Lamp l = F.lamps[lamp];
+    Light a = F.lights[l.light];
+    float3 color = float3(a.radiance) * lamp_power(F, a.flags), to = float3(F.lamp_spots[lamp].at) - float3(x.p);
+    color *= 1.0f / max(luminance(color), 1e-9f);
+    float near_ = m.hair ? 0.0f : smoothstep(0.5f * NEAR_LAMP, NEAR_LAMP, sq(l.radius) / max(dot(to, to), 1e-6f));
+    if (near_ <= 0.0f) return lamp_unshadowed(F, x, v, m, lamp, kept) * color;
+    Brdf shine = m, under = m;
+    shine.diffuse = shine.through = float3(0.0f);
+    under.gain = float3(0.0f);
+    float3 round_ = lamp_unshadowed(F, x, v, under, lamp, 0.0f) * color, points = float3(0.0f);
+    for (int i = 0; i < NEAR_POINTS; i++) {
+        Light part = F.lights[part_of_lamp(F, l, (float(i) + 0.5f) / float(NEAR_POINTS))];
+        LightSample s = light_from(F, part, near_point(part, i) - float3(x.p), part.share * (l.closed != 0u ? 2.0f : 1.0f));
+        float pdf;
+        if (s.pdf > 0.0f) points += brdf_eval(under, v, s.dir, pdf) * s.radiance / max(s.pdf, 1e-6f);
+    }
+    return lamp_unshadowed(F, x, v, shine, lamp, kept) * color + mix(round_, points * (1.0f / float(NEAR_POINTS)), near_);
 }
 // How far the shares of the others mean the same for two pixels, by how much those would bring to each. A pixel that faces a bright
 // lamp behind a wall has a small share of much, and one beside it that faces away has a large share of little.
@@ -75,6 +105,7 @@ KERNEL(trace_lamps) {
         uint rng = random_seed(px, F.frame, 72u), flags = pixel_flags(x);
         float3 v = normalize(F.camera_position - float3(x.p)), ng = unpack_direction(x.ng);
         Brdf m = pixel_brdf(F, x, v);
+        float kept_ray = has_image(F, at) ? 0.0f : gloss_kept(F, x);
         uint cell = F.light_count == 0u ? NO_HIT : lamp_cell(F, float3(x.p) + ng * LAMP_ABOVE, float3(0.5f));
         if (cell != NO_HIT) {
             float2 u = steady2(px, F.frame, 73u), w2 = steady2(px, F.frame, 77u);
@@ -89,7 +120,7 @@ KERNEL(trace_lamps) {
                 uint kept = F.lamp_cells[cell].lamps[i], lamp = kept & LAMP_INDEX, k = i;
                 if (lamp == LAMP_INDEX) break;
                 float seen = float(kept >> 24) / 255.0f;
-                float3 f = lamp_unshadowed(F, x, v, m, lamp);
+                float3 f = lamp_unshadowed(F, x, v, m, lamp, kept_ray);
                 float bright = luminance(f), w = bright * max(seen, LAMP_HIDDEN);
                 if (!(w > 0.0f)) continue;
                 float strong = bright * seen * (lamp_name(lamp) == name_was ? 1.5f : 1.0f);
@@ -116,7 +147,7 @@ KERNEL(trace_lamps) {
             if (top != NO_HIT) {
                 uint lamp = F.lamp_cells[cell].lamps[top] & LAMP_INDEX, light = part_of_lamp(F, F.lamps[lamp], w2.x);
                 float2 on = float2(w2.y, random(rng));
-                strongest = finite_or_zero(lamp_colored(F, x, v, m, light, on));
+                strongest = finite_or_zero(lamp_even(F, x, v, m, lamp, kept_ray));
                 name = lamp_name(lamp);
                 if (shows(F, strongest)) {
                     bool arrives = lamp_arrives(F, x, m, light, on, rng);
@@ -128,7 +159,7 @@ KERNEL(trace_lamps) {
             if (slot != NO_HIT && shows(F, others)) {
                 uint light = part_of_lamp(F, F.lamps[F.lamp_cells[cell].lamps[slot] & LAMP_INDEX], u.x);
                 float2 on = float2(u.y, random(rng));
-                float3 f = lamp_colored(F, x, v, m, light, on) * (total / best);
+                float3 f = lamp_colored(F, x, v, m, light, on, kept_ray) * (total / best);
                 if (max3(f) > 0.0f) {
                     bool arrives = lamp_arrives(F, x, m, light, on, rng);
                     if (random(rng) < 1.0f / 128.0f) note_lamp(F, cell, slot, arrives);
@@ -152,17 +183,9 @@ KERNEL(trace_lamps) {
     tex_write(F.lamp_new_out, px, float4(arrived, name, luminance(others) * F.state[0].exposure, 0.0f));
 }
 
-// How much of what a pixel mirrors comes from a ray. Rough surfaces, and those that mirror little from where they are seen, show
-// the light of the cells.
-float gloss_kept(FRAME, Pixel x) {
-    if (x.t < 0.0f || is_mirror(F, x) || (pixel_flags(x) & (MATERIAL_SKIN | MATERIAL_HAIR)) != 0u) return 0.0f;
-    float4 f0 = unpack_color(x.f0);
-    float mirrors = luminance(specular_albedo(f0.rgb, f0.a, max(abs(dot(unpack_direction(x.n), normalize(F.camera_position - float3(x.p)))), 1e-3f)));
-    return (1.0f - smoothstep(GLOSS_FADES, GLOSS_MOST, f0.a)) * smoothstep(GLOSS_LEAST, 1.6f * GLOSS_LEAST, mirrors + 0.1f * saturate(0.3f - f0.a));
-}
 bool has_gloss(FRAME, Pixel x) { return gloss_kept(F, x) > 0.0f; }
 
-// What a dull surface mirrors, over what it gives back of it, and how far that is. Lamps are in the light of `trace_lamps`.
+// What a dull surface mirrors, over what it gives back of it, and how far that is.
 float4 gloss_of(FRAME, uint2 px, Pixel x, float3 ng, INOUT(uint) rng) {
     float3 v = normalize(F.camera_position - float3(x.p));
     Brdf m = whole_brdf(x, v);
@@ -177,8 +200,9 @@ float4 gloss_of(FRAME, uint2 px, Pixel x, float3 ng, INOUT(uint) rng) {
     if (!trace_bounce(F, origin, dir, h)) light = sky_radiance(F, dir);
     else {
         Bounce s = sharp_bounce(F, dir, h, sq(pixel_roughness(x)) * 0.5f);
-        if (s.light != NO_LIGHT) s.glow = float3(0.0f);
-        light = light_in_mirror(F, s, dir, h.t, rng);
+        // Small lamps are in the light of `trace_lamps`.
+        if (s.light != NO_LIGHT) s.glow *= lamp_mirrored(F.lamp_spots[F.lights[s.light].lamp], x.p, m.alpha);
+        light = calm_light(F, s, dir, h.instance >= F.first_mover);
         far_ = h.t;
     }
     float4 f0 = unpack_color(x.f0);
@@ -202,20 +226,21 @@ KERNEL(trace_gloss) {
     uint side = (px.y + F.frame) & 1u;
     uint2 at = uint2(px.x * 2u + side, px.y), rests = uint2(px.x * 2u + 1u - side, px.y);
     if (inside(F, int2(rests))) {
-        tex_write(F.gloss_new_out, rests, float4(0.0f, 0.0f, 0.0f, -1.0f));
+        if (!has_image(F, pixel_index(F, rests))) tex_write(F.gloss_new_out, rests, float4(0.0f, 0.0f, 0.0f, -1.0f));
         tex_write(F.open_new_out, rests, float4(-1.0f));
     }
     if (!inside(F, int2(at))) return;
     Pixel x = F.pixels[pixel_index(F, at)];
+    bool image = has_image(F, pixel_index(F, at));
     float4 found = float4(0.0f);
     float open = 1.0f;
     if (x.t >= 0.0f && ((x.diffuse | x.f0) & 0xffffffu) != 0u) {
         uint rng = random_seed(at, F.frame, 75u);
         float3 ng = unpack_direction(x.ng);
-        if (has_gloss(F, x)) found = gloss_of(F, at, x, ng, rng);
+        if (!image && has_gloss(F, x)) found = gloss_of(F, at, x, ng, rng);
         open = open_of(F, at, x, ng);
     }
-    tex_write(F.gloss_new_out, at, found);
+    if (!image) tex_write(F.gloss_new_out, at, found);
     tex_write(F.open_new_out, at, float4(open));
 }
 
@@ -297,6 +322,8 @@ KERNEL(keep_light) {
     }
     float4 lit = float4(tex_read(F.lit_new, px).rgb, tex_read(F.open_new, px).x), gloss = tex_read(F.gloss_new, px);
     float4 lamp = tex_read(F.lamp_new, px);
+    // Images have no noise, and move in another way than the mirror.
+    bool image = has_image(F, at);
     float lamp_was = 0.0f, lamp_weight = 0.0f, all_was = 0.0f;
     float4 lit_was = float4(0.0f), gloss_was = float4(0.0f), known = float4(0.0f), quick = float4(0.0f);
     float weight = 0.0f, weight_first = 0.0f;
@@ -317,7 +344,8 @@ KERNEL(keep_light) {
             if (leaf || (pixel_flags(x) & PIXEL_MOVED) != 0u ? abs(y.t - x.t) > 0.03f * x.t + 0.03f : abs(dot(float3(y.p) - float3(x.p), n)) > 0.01f * x.t + 0.02f) continue;
             float4 l = tex_read(F.lit_before, uint2(q)), k = tex_read(F.lit_known_before, uint2(q)), c = tex_read(F.lit_quick_before, uint2(q));
             if (i < 4 || weight_first <= 0.01f) {
-                gloss_was += tex_read(F.gloss_before, uint2(q)) * w;
+                float4 g = tex_read(F.gloss_before, uint2(q));
+                gloss_was += float4(g.rgb, abs(g.a)) * w;
                 lit_was.a += l.a * w;
                 known.w += k.w * w;
                 quick.z += c.z * w;
@@ -353,9 +381,9 @@ KERNEL(keep_light) {
     }
     float2 bright = max(float2(luminance(lit.rgb), luminance(gloss.rgb)), float2(1e-9f)), held = min(float2(1.0f), max(second * SPOT_MOST, float2(SPOT_LEAST, 0.02f / max(F.state[0].exposure, 1e-9f))) / bright);
     lit.rgb *= held.x;
-    gloss.rgb *= held.y;
+    if (!image) gloss.rgb *= held.y;
     // Without a ray in this frame the past stays as it is, or the pixels around stand in.
-    bool rests = gloss.a < 0.0f, open_rests = lit.a < 0.0f;
+    bool rests = gloss.a < 0.0f && !image, open_rests = lit.a < 0.0f;
     if (rests) gloss = gloss_near / max(glosses, 1.0f);
     if (open_rests) lit.a = opens > 0.0f ? open_near / opens : 1.0f;
     float3 now = float3(luminance(lit.rgb), lamp.x, luminance(gloss.rgb) * F.state[0].exposure);
@@ -422,7 +450,7 @@ KERNEL(keep_light) {
         quick.xyz = now;
     }
     // The sun moves on, and with it what is mirrored.
-    float gloss_share = F.relight != 0u ? 1.0f : rests ? 0.0f : min(2.0f * max(old, 1.0f / 32.0f), 1.0f);
+    float gloss_share = F.relight != 0u || image ? 1.0f : rests ? 0.0f : min(2.0f * max(old, 1.0f / 32.0f), 1.0f);
     lit = lit_was + (lit - lit_was) * float4(share, share, share, open_rests ? 0.0f : min(2.0f * old, 1.0f));
     lamp.x = mix(lamp_was, lamp.x, share);
     gloss = mix(gloss_was, gloss, gloss_share);
@@ -440,6 +468,9 @@ KERNEL(keep_light) {
     tex_write(F.lit_drift_out, px, float4(quick.xyz - float3(luminance(lit.rgb), lamp.x, luminance(gloss.rgb) * F.state[0].exposure), quick.y));
 }
 
+// Stands for the noise of an image, which is blurred by its mirror's roughness alone.
+#define IMAGE_BLURS 1e4f
+
 // Moves the slow average to where the quick one is, which follows shadows that move, as far as the pixels around agree. And
 // writes down for the blur how much noise is left in each pixel: `lit_calm` has what two pixels may differ by, for the shares of the
 // others and of the strongest lamp and for the reflection, and the square of the roughness, or 0 where there is no reflection, or -1
@@ -450,6 +481,7 @@ KERNEL(hold_light) {
     float4 lit = tex_read(F.lit_soft, px), gloss = tex_read(F.gloss_soft, px), lamp = tex_read(F.lamp_soft, px), calm = float4(0.0f);
     if (x.t >= 0.0f) {
         float4 known = tex_read(F.lit_known, px), own_drift = tex_read(F.lit_drift, px);
+        bool image = has_image(F, at);
         bool leaf = (pixel_flags(x) & MATERIAL_FOLIAGE) != 0u;
         float e = F.state[0].exposure;
         // By how much the shares count in the picture. Close to a lamp even a small one shows.
@@ -500,13 +532,14 @@ KERNEL(hold_light) {
             float3 held = max(own + off * smoothstep(float3(2.0f), float3(4.0f), abs(off) / max(stray, float3(1e-6f))), float3(0.0f));
             lit.rgb = own.x > 1e-4f ? lit.rgb * (held.x / own.x) : lit.rgb + held.x;
             lamp.x = held.y;
-            gloss.rgb = own.z > 1e-6f ? gloss.rgb * (held.z / own.z) : gloss.rgb + held.z / max(e, 1e-9f);
+            if (!image) gloss.rgb = own.z > 1e-6f ? gloss.rgb * (held.z / own.z) : gloss.rgb + held.z / max(e, 1e-9f);
         }
         // What is left of the noise after so many frames.
         bool glossy = has_gloss(F, x);
         noise = sqrt(noise / max(known.x, 1.0f));
         bool rests = (noise.x * shown.x + noise.y * shown.y) < 0.01f && lit.a > 0.98f && (!glossy || noise.z < 0.004f);
-        if (!rests || known.x < 16.0f) calm = float4(noise + float3(0.01f, 0.01f, 0.003f) / shown, leaf ? -1.0f : glossy ? max(sq(pixel_roughness(x)), 1e-3f) : 0.0f);
+        if (image) calm = float4(noise.xy + 0.01f / shown.xy, IMAGE_BLURS, max(sq(float((F.panes[at].tag >> 16) & 0xffu) / 255.0f), 1e-4f));
+        else if (!rests || known.x < 16.0f) calm = float4(noise + float3(0.01f, 0.01f, 0.003f) / shown, leaf ? -1.0f : glossy ? max(sq(pixel_roughness(x)), 1e-3f) : 0.0f);
     }
     tex_write(F.lit_new_out, px, lit);
     tex_write(F.lamp_new_out, px, lamp);
@@ -514,6 +547,8 @@ KERNEL(hold_light) {
     tex_write(F.lit_calm_out, px, calm);
 }
 
+// How wide the blur of an image is, as a bell curve, over the square of the roughness.
+#define IMAGE_WIDTH 1.7f
 struct Soft { float4 lit, lamp, gloss; };
 // About how far the openness of single frames strays.
 #define OPEN_STRAYS 0.35f
@@ -529,12 +564,21 @@ Soft blur_light(FRAME, TEXTURE lit_from, TEXTURE lamp_from, TEXTURE gloss_from, 
     float e = F.state[0].exposure, depth = tex_read(F.depth, px).x;
     float4 own = float4(luminance(o.lit.rgb), o.lamp.x, luminance(o.gloss.rgb) * e, o.lit.a);
     float4 sharp = 1.0f / (float4(calm.xyz, OPEN_STRAYS * 0.15f) * (far_ > 1 ? 1.0f : 2.0f) + float4(0.0f, 0.0f, 0.01f * own.z, 0.02f));
-    bool leaf = calm.w < 0.0f, glossy = calm.w > 0.0f;
+    bool leaf = calm.w < 0.0f, glossy = calm.w > 0.0f, image = calm.z >= 0.5f * IMAGE_BLURS;
     float3 n = facing_of(tex_read(F.lit_facing, px)), p = place_at(F, float2(px), depth);
     float t = length(p), wide = (t * F.pixel_angle * 1.5f + 0.001f) * float(far_);
     // A reflection only spreads as far as the roughness blurs it.
-    float radius = calm.w * 0.5f * o.gloss.a / ((t + o.gloss.a) * F.pixel_angle) + 0.5f, narrow = 0.5f / (radius * radius);
+    float away = abs(o.gloss.a), radius = calm.w * (image ? IMAGE_WIDTH : 0.5f) * away / ((t + away) * F.pixel_angle) + (image ? 1e-3f : 0.5f), narrow = 0.5f / (radius * radius);
     glossy = glossy && exp(-float(far_ * far_) * narrow) > 0.01f;
+    // Of an image it is longer in the plane of the view, where the mirror leans away.
+    float2 leans = float2(0.0f);
+    float flat_ = 1.0f;
+    if (image && glossy) {
+        float3 v = p * (-1.0f / max(t, 1e-6f));
+        flat_ = 1.0f / sq(max(dot(n, v), 0.15f));
+        leans = float2(dot(F.camera_right, n), -dot(F.camera_up, n));
+        leans *= 1.0f / max(length(leans), 1e-5f);
+    }
     float4 lit = o.lit, gloss = o.gloss, weight = float4(1.0f);
     float lamp = o.lamp.x;
     for (int i = 0; i < 9; i++) {
@@ -553,7 +597,7 @@ Soft blur_light(FRAME, TEXTURE lit_from, TEXTURE lamp_from, TEXTURE gloss_from, 
         // A pixel whose strongest lamp is another one has other shares.
         if (l.y != o.lamp.y) ws.x = ws.y = 0.0f;
         else ws.x *= alike_lit(l.z, o.lamp.z);
-        ws.z *= glossy && g.a > 0.0f ? exp(-float(dot(float2(k), float2(k))) * float(far_ * far_) * narrow) : 0.0f;
+        ws.z *= glossy && (image ? g.a < 0.0f : g.a > 0.0f) ? exp(-(image ? sq(dot(float2(k), leans)) + sq(float(k.x) * leans.y - float(k.y) * leans.x) * flat_ : float(dot(float2(k), float2(k)))) * float(far_ * far_) * narrow) : 0.0f;
         lit += float4(a.rgb * ws.x, a.a * ws.w);
         lamp += l.x * ws.y;
         gloss += g * ws.z;
@@ -606,7 +650,7 @@ float3 steady_light(FRAME, uint2 px, Pixel x, float3 v) {
     if (hair) return light + m.f0 * b.light * 0.3f;
     if (is_mirror(F, x)) return light;
     float3 shine = b.shine * corner;
-    float kept = gloss_kept(F, x);
+    float kept = has_image(F, at) ? 0.0f : gloss_kept(F, x);
     if (kept > 0.0f) shine = mix(shine, tex_read(F.gloss_soft, px).rgb, kept);
     return light + specular_albedo(f0.rgb, f0.a, m.nov) * shine;
 }

@@ -86,6 +86,9 @@ float3 sun_sample(FRAME, float2 u) {
     return to_world(sample_cone(u, cos(SUN_RADIUS)), t, b, F.sun_direction);
 }
 
+// A way to the sun. For games it is the same in each frame.
+float3 sun_way(FRAME, INOUT(uint) rng) { return F.steady_light != 0u ? F.sun_direction : sun_sample(F, random2(rng)); }
+
 // Whether the picture could show light. Moonlight in a street with lamps is too dim for that, and so is the sun behind thick
 // clouds.
 bool shows(FRAME, float3 light) { return max3(light) * F.state[0].exposure > 2e-4f; }

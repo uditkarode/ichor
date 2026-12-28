@@ -150,9 +150,9 @@ float3 paths_without_specks(FRAME, uint2 px, Pixel x, float3 light) {
 }
 
 // What a pixel gives off, with lamps at no more than `LAMP_SHOWN`. The rest of their light is kept for the glow, averaged
-// over time.
-float3 light_given_off(FRAME, uint2 px) {
-    float3 light = min(tex_read(F.base_both, px).rgb, float3(60000.0f)), more = float3(0.0f);
+// over time. `image` is what it mirrors, where that is apart from the rest.
+float3 light_given_off(FRAME, uint2 px, float3 image) {
+    float3 light = min(tex_read(F.base_both, px).rgb + image, float3(60000.0f)), more = float3(0.0f);
     float most = LAMP_SHOWN / max(F.state[0].exposure, 1e-9f), bright = max3(light);
     if (bright > most) {
         more = light * ((1.0f - most / bright) * min(LAMP_GLOWS / LAMP_SHOWN * most / bright, 1.0f) * (1.0f - tex_read(F.overlay, px).a));
@@ -240,7 +240,8 @@ float3 paths_on_mover(FRAME, uint2 px, Pixel x, float3 light) {
 KERNEL_HOLES(shade) {
     uint at = pixel_index(F, px);
     Pixel x = F.pixels[at];
-    float3 color = light_given_off(F, px), paths = float3(0.0f), direct = float3(0.0f);
+    float3 image = has_image(F, at) ? tex_read(F.gloss_soft, px).rgb * float3(F.panes[at].weight) : float3(0.0f);
+    float3 color = light_given_off(F, px, image), paths = float3(0.0f), direct = float3(0.0f);
     // The share of the sun's light that arrives.
     float given = 0.0f;
     if (x.t >= 0.0f) {
@@ -309,6 +310,7 @@ KERNEL_HOLES(shade) {
     } else if (F.denoiser == DENOISER_METALFX) tex_write(F.calm_out, px, float4(0.0f));
     color = min(finite_or_zero(color), float3(60000.0f));
     if (F.steady_light != 0u && F.denoiser != DENOISER_METALFX) {
+        if (luminance(image) > 0.5f * luminance(color)) tex_write(F.motion_lit_out, px, float4(tex_read(F.shine_motion, px).xy, 0.0f, 0.0f));
         // What enlarges the picture gets it with the fog in front.
         float4 fog = tex_read(F.overlay, px);
         color = color * (1.0f - fog.a) + fog.rgb;

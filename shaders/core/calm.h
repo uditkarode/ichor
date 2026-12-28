@@ -1,0 +1,96 @@
+// The light of what is seen in mirrors, in dull reflections and through glass, for games: without chance, so that such an image has no
+// noise of its own and only has to be as blurred as its mirror is rough.
+
+// What a large lamp close by brings to a white surface over pi, from a few points of it that are the same in each frame.
+#define NEAR_POINTS 5
+float3 near_point(Light a, int i) { return light_point(a, fract(float2(0.5f) + float(i) * float2(0.7548777f, 0.5698403f))); }
+float3 near_lamp_on(FRAME, uint lamp, float3 p, float3 n) {
+    Lamp l = F.lamps[lamp];
+    float3 sum = float3(0.0f);
+    for (int i = 0; i < NEAR_POINTS; i++) {
+        Light a = F.lights[part_of_lamp(F, l, (float(i) + 0.5f) / float(NEAR_POINTS))];
+        LightSample s = light_from(F, a, near_point(a, i) - p, a.share * (l.closed != 0u ? 2.0f : 1.0f));
+        if (s.pdf > 0.0f) sum += s.radiance * (saturate(dot(n, s.dir)) * INV_PI / max(s.pdf, 1e-6f));
+    }
+    return sum * (1.0f / float(NEAR_POINTS));
+}
+
+// What lamps bring to a white surface over pi. A ray tells whether the light of the strongest one arrives, and for each of the others
+// counts how often it does in this part of the world.
+float3 calm_lamps_on(FRAME, float3 p, float3 n, float3 ng) {
+    uint cell = F.light_count == 0u ? NO_HIT : lamp_cell(F, p + ng * LAMP_ABOVE, float3(0.5f));
+    if (cell == NO_HIT) return float3(0.0f);
+    float3 all = float3(0.0f), top_light = float3(0.0f);
+    float most = 0.0f, total = 0.0f, top_seen = 0.0f;
+    uint top = NO_HIT;
+    for (uint i = 0u; i < LAMPS_KEPT; i++) {
+        uint kept = F.lamp_cells[cell].lamps[i], lamp = kept & LAMP_INDEX;
+        if (lamp == LAMP_INDEX) break;
+        float seen = float(kept >> 24) / 255.0f;
+        LampSpot l = F.lamp_spots[lamp];
+        float3 to = float3(l.at) - p;
+        float d2 = max(dot(to, to), 1e-6f), r2 = sq(l.radius);
+        to *= 1.0f / sqrt(d2);
+        // Some of a large lamp is above the horizon when its middle is not.
+        float facing = max(dot(to, n), 0.0f) + 0.02f * r2 / (d2 + r2), much = l.strength * lamp_shows_of(F.lamp_shapes[lamp], to) / (d2 + r2) * facing * INV_PI;
+        if (l.way != 0u) {
+            uint beam = packed_beam(l.way);
+            much *= beam_share(beam, -dot(unpack_direction(l.way), to)) / min(2.42f * beam_width(beam), 1.0f);
+        }
+        float counts = much * seen;
+        if (!(counts > 0.002f * total)) continue;
+        total += counts;
+        Light a = F.lights[F.lamps[lamp].light];
+        float3 color = float3(a.radiance) * lamp_power(F, a.flags);
+        if (r2 > NEAR_LAMP * d2 && counts > 0.1f * total) color = near_lamp_on(F, lamp, p, n);
+        else color *= much / max(luminance(color), 1e-9f);
+        if (counts > most) {
+            all += top_light * top_seen;
+            most = counts;
+            top = lamp;
+            top_light = color;
+            top_seen = seen;
+        } else all += color * seen;
+    }
+    if (top == NO_HIT || !shows(F, top_light)) return all;
+    float3 from_ = offset_origin(p, ng), to = near_side(F, from_, top, float3(F.lamp_spots[top].at) - from_);
+    float far_ = max(length(to), 1e-6f);
+    return trace_open(F, from_, to / far_, lamp_reach(far_)) ? all + top_light : all;
+}
+
+// What the light cache has at a place, blended between the four cells around it.
+float3 calm_cache_on(FRAME, float3 p, float3 n) {
+    float3 t, b, all = float3(0.0f);
+    basis(n, t, b);
+    float size = cell_size(cell_level(F, p, 0.5f)), weight = 0.0f;
+    for (int i = 0; i < 4; i++) {
+        uint at = cache_find(F, cell_place(F, p + (t * ((i & 1) != 0 ? 0.35f : -0.35f) + b * ((i >> 1) != 0 ? 0.35f : -0.35f)) * size, n, float3(0.5f)));
+        if (at == NO_HIT || (F.cells[at].count & 0xffffu) < 4u) continue;
+        all += float3(F.cells[at].sunless) + (lamps_apart(F) ? float3(F.cells[at].apart) : float3(0.0f));
+        weight += 1.0f;
+    }
+    return all / max(weight, 1.0f);
+}
+
+float3 calm_sun_on(FRAME, float3 p, float3 n, float3 ng) {
+    if (dot(ng, F.sun_direction) <= 0.0f) return float3(0.0f);
+    float3 light = sun_on(F, p, n);
+    return shows(F, light) && trace_open(F, offset_origin(p, ng), F.sun_direction, 1e6f) ? light : float3(0.0f);
+}
+
+// Cells that are as sure as this need no help from the light cache.
+#define CALM_SURE 0.3f
+float3 calm_light(FRAME, Bounce s, float3 dir, bool moves) {
+    float3 light = s.glow;
+    int sides = is_thin(s) ? 2 : 1;
+    for (int i = 0; i < sides; i++) {
+        if (i == 1) turn_over(s);
+        Bounced b = bounced_at(F, s.p, s.ng, s.n, s.n, 1.0f, moves);
+        float sure = saturate(b.known / CALM_SURE);
+        float3 sunless = float3(0.0f);
+        if (sure > 0.0f) sunless = (b.light + calm_lamps_on(F, s.p, s.n, s.ng)) * sure;
+        if (sure < 1.0f) sunless += calm_cache_on(F, s.p, s.ng) * (1.0f - sure);
+        light += sent_back(F, s, dir, sunless, calm_sun_on(F, s.p, s.n, s.ng));
+    }
+    return light;
+}

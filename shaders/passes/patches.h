@@ -9,14 +9,18 @@ float2 patch_turn(uint key, uint nth) {
 // How much brighter than the mean one ray may be, for a cell with few rays, and by how much more for each that it has. Without a
 // limit a cell flashes when one of its first rays meets something bright.
 #define PATCH_STRAYS 4.0f
-#define PATCH_STRAYS_MORE 0.04f
+#define PATCH_STRAYS_MORE 0.1f
 #define PATCH_DARK 0.01f
+// The mean that a cell without rays is taken to have, over the exposure. It is about that of a whole picture.
+#define PATCH_NEW 0.25f
 
 // `mean` is that of a larger cell, for one that has few rays of its own.
 float patch_limit(FRAME, uint at, float mean) {
     float have = float(F.patches[at].count & 0xffffu);
-    if (have > 64.0f) mean = luminance(float3(F.patches[at].light));
-    return min((mean * F.state[0].exposure + PATCH_DARK) * max(PATCH_STRAYS, PATCH_STRAYS_MORE * (have + PATCH_SURE)), PATCH_BRIGHTEST);
+    mean *= F.state[0].exposure;
+    if (have > 64.0f) mean = luminance(float3(F.patches[at].light)) * F.state[0].exposure;
+    else if (mean <= 0.0f) mean = PATCH_NEW;
+    return min((mean + PATCH_DARK) * max(PATCH_STRAYS, PATCH_STRAYS_MORE * (have + PATCH_SURE)), PATCH_BRIGHTEST);
 }
 void patch_add(FRAME, uint at, float3 light, float most, float3 dir, float3 ng, float open, float up) {
     float3 c = light * F.state[0].exposure;
@@ -52,6 +56,8 @@ void patch_add_apart(FRAME, uint at, float3 rest, bool lit, bool arrives, float 
 // One of four pixels sends a ray. In cells that have plenty, one of sixteen.
 #define PATCH_SPREAD 2u
 #define PATCH_PLENTY 256.0f
+// The share of them that begins at what a mirror shows, where a pixel has one.
+#define PATCH_MIRRORED 0.35f
 
 KERNEL(patch_trace) {
     uint rng = random_seed(px, F.frame, 71u);
@@ -61,7 +67,18 @@ KERNEL(patch_trace) {
     uint flags = pixel_flags(x);
     float3 ng = unpack_direction(x.ng), p = x.p, t, b;
     if ((flags & MATERIAL_PASSES) != 0u && random(rng) < 0.5f) ng = -ng;
-    int level = int(floor(patch_level(F, p, (flags & PIXEL_MOVED) != 0u)));
+    bool moves = (flags & PIXEL_MOVED) != 0u;
+    // Some of the rays are for what is seen in mirrors.
+    Pane w = F.panes[pixel_index(F, from_)];
+    if ((w.tag & 0xffffu) == (F.frame & 0xffffu) && random(rng) < PATCH_MIRRORED) {
+        Hit m;
+        float3 to = unpack_direction(w.dir);
+        if (!trace_bounce(F, w.p, to, m)) return;
+        p = float3(w.p) + to * m.t;
+        ng = rough_bounce(F, p, to, m).ng;
+        moves = m.instance >= F.first_mover;
+    }
+    int level = int(floor(patch_level(F, p, moves)));
     uint at = patch_claim(F, p, ng, level);
     if (at == NO_HIT) return;
     float have = float(F.patches[at].count & 0xffffu);
@@ -100,7 +117,7 @@ KERNEL(patch_trace) {
         // It stays with one normal and one place, so that its light rests on curved surfaces too.
         if ((F.patches[one].count & 0xffffu) == 0u) F.patches[one].n = pack_direction(ng);
         patch_add(F, one, light, patch_limit(F, one, mean), dir, ng, open, up);
-        mean = luminance(float3(F.patches[one].light));
+        mean = (F.patches[one].count & 0xffffu) > 64u ? luminance(float3(F.patches[one].light)) : 0.0f;
         if (apart) {
             if (F.patches_apart[one].count == 0u) F.patches_apart[one].p = patch_middle(F, p, ng, level + k);
             patch_add_apart(F, other, rest, spot != NO_HIT, arrives, up);

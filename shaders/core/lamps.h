@@ -14,6 +14,17 @@ SHARED_CONST int3 LAMP_SIDES = int3(32, 16, 32);
 // In the sun lamps hardly count. Paths find them there by chance.
 bool lamps_matter(FRAME) { return F.state[0].exposure >= (F.steady_light != 0u ? 0.01f : 0.1f); }
 
+// The end of a ray from `p` to the point `to` further on, on a lamp. The far side of a closed one is seen through its near side.
+float3 near_side(FRAME, float3 p, uint lamp, float3 to) {
+    if (F.lamps[lamp].closed == 0u) return to;
+    float3 dir = normalize(to);
+    float behind = dot(to + p - float3(F.lamp_spots[lamp].at), dir);
+    return behind > 0.0f ? to - dir * (2.0f * behind) : to;
+}
+
+// Cells of lamps that begin at the ground belong to what is above it.
+#define LAMP_ABOVE 0.2f
+
 uint lamp_place(int3 c) { return uint(c.x & 0x7ff) | (uint(c.y & 0x1ff) << 11) | (uint(c.z & 0x7ff) << 20) | 0x80000000u; }
 int3 lamp_corner(FRAME, float size) { return int3(floor(F.camera_position / size)) - LAMP_SIDES / 2; }
 

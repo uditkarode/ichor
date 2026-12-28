@@ -42,10 +42,18 @@ KERNEL_HOLES(see) {
     F.seen[pixel_index(F, px)] = s;
 }
 
-// What a pixel mirrors: the strongest image, and one of the others by chance, which stands for all of them.
-struct Images { Pane first, other; float most, sum; };
+// The way that a mirror sends a ray on, above the surface `ng`.
+float3 mirrored_way(float3 dir, float3 n, float3 ng) {
+    float3 to = reflect(dir, dot(n, dir) < 0.0f ? n : ng);
+    float below = dot(to, ng);
+    return below > 0.0f ? to : normalize(to + ng * (0.01f - below));
+}
 
-void add_image(INOUT(Images) m, Pane w, INOUT(uint) rng) {
+// What a pixel mirrors: the strongest image, and one of the others by chance, which stands for all of them.
+struct Images { Pane first, other; float most, sum, other_most; };
+
+// In games the strongest one of the others stands for all of them.
+void add_image(FRAME, INOUT(Images) m, Pane w, INOUT(uint) rng) {
     float much = luminance(float3(w.weight));
     if (!(much > 0.0f)) return;
     // What is in front stays the first one unless another is clearly stronger, so that it is the same in each frame.
@@ -59,13 +67,17 @@ void add_image(INOUT(Images) m, Pane w, INOUT(uint) rng) {
         much = it;
     }
     m.sum += much;
-    if (random(rng) * m.sum < much) m.other = w;
+    if (F.steady_light != 0u ? much > m.other_most : random(rng) * m.sum < much) {
+        m.other = w;
+        m.other_most = much;
+    }
 }
 Pane image_of(FRAME, Hit h, Surface s, float3 to, float3 weight, float roughness, uint flags) {
     Pane w;
     w.p = offset_origin(s.p, s.ng);
     w.dir = pack_direction(to);
     w.weight = weight;
+    if ((flags & PANE_SURFACE) != 0u && roughness >= BLURS_LEAST) flags |= PANE_BLURS;
     w.tag = (F.frame & 0xffffu) | (uint(saturate(roughness) * 255.0f + 0.5f) << 16) | flags;
     w.instance = h.instance;
     w.primitive = h.primitive;
@@ -104,7 +116,7 @@ KERNEL_HOLES(primary) {
     bool found = false, solid = false;
     float3 was = float3(0.0f);
     Images mirrors;
-    mirrors.most = mirrors.sum = 0.0f;
+    mirrors.most = mirrors.sum = mirrors.other_most = 0.0f;
     // Whether the ray is in water, how strong the waves of that are, and the way that the ray took into it.
     float strong = 0.0f;
     bool wet = F.land_map != NO_TEXTURE && is_in_water(F, r.origin, strong), bent = false;
@@ -141,7 +153,7 @@ KERNEL_HOLES(primary) {
                 float3 facet = normalize(s.n + float3(cos(TAU * u.x), 0.0f, sin(TAU * u.x)) * (sqrt(-log(max(1.0f - u.y, 1e-4f)) * s.relief) * 0.5f)), to = reflect(r.dir, dot(facet, r.dir) < -0.01f ? facet : s.n);
                 if (!c.leaves) to = normalize(float3(to.x, max(to.y, 0.004f), to.z));
                 // `reflect_panes` gives clear images a layer of their own, and all of a lake has to be in the same one.
-                add_image(mirrors, image_of(F, h, s, to, through * c.mirrors, min(sqrt(rough), WATER_IMAGE), flat_ ? PANE_SUN : 0u), rng);
+                add_image(F, mirrors, image_of(F, h, s, to, through * c.mirrors, min(sqrt(rough), WATER_IMAGE), flat_ ? PANE_SUN : 0u), rng);
                 through *= 1.0f - c.mirrors;
                 pass_glass(s, c, r);
                 wet = dot(r.dir, float3(0.0f, 1.0f, 0.0f)) < 0.0f;
@@ -168,7 +180,7 @@ KERNEL_HOLES(primary) {
             bool flat_;
             base += through * sun_in_glass(F, h, s, r.dir, gone * F.pixel_angle, 0.0f, c.mirrors, rng, flat_);
             // Its light comes back through the panes in front of it.
-            add_image(mirrors, image_of(F, h, s, reflect(r.dir, s.n), through * through * c.mirrors, 0.0f, flat_ ? PANE_SUN : 0u), rng);
+            add_image(F, mirrors, image_of(F, h, s, reflect(r.dir, s.n), through * through * c.mirrors, 0.0f, flat_ ? PANE_SUN : 0u), rng);
             through *= c.tint * (1.0f - c.mirrors);
             pass_glass(s, c, r);
             continue;
@@ -181,7 +193,7 @@ KERNEL_HOLES(primary) {
             float share = coat_mirrors(s, r.dir, c.n);
             bool flat_;
             base += through * sun_in_glass(F, h, c, r.dir, (h.t + gone) * F.pixel_angle, sq(s.coat_roughness), share, rng, flat_);
-            add_image(mirrors, image_of(F, h, s, coat_direction(s, r.dir, c.n, random2(rng)), through * share, s.coat_roughness, PANE_SURFACE | PANE_COAT | (flat_ ? PANE_SUN : 0u)), rng);
+            add_image(F, mirrors, image_of(F, h, s, F.steady_light != 0u ? mirrored_way(r.dir, c.n, s.ng) : coat_direction(s, r.dir, c.n, random2(rng)), through * share, s.coat_roughness, PANE_SURFACE | PANE_COAT | (flat_ ? PANE_SUN : 0u)), rng);
             through *= 1.0f - share;
         }
         float3 seen = s.n, f0 = s.f0;
@@ -225,7 +237,12 @@ KERNEL_HOLES(primary) {
             m.specular_chance = 1.0f;
             float pdf;
             float3 to = brdf_direction(m, -r.dir, float3(random2(rng), 0.0f), true), f = brdf_eval_layer(m, -r.dir, to, true, pdf);
-            if (pdf > 0.0f && dot(to, s.ng) > 0.0f) add_image(mirrors, image_of(F, h, s, to, through * f / pdf, s.roughness, PANE_SURFACE), rng);
+            if (F.steady_light != 0u) {
+                to = mirrored_way(r.dir, s.n, s.ng);
+                f = specular_albedo(s.f0, s.roughness, m.nov);
+                pdf = 1.0f;
+            }
+            if (pdf > 0.0f && dot(to, s.ng) > 0.0f) add_image(F, mirrors, image_of(F, h, s, to, through * f / pdf, s.roughness, PANE_SURFACE), rng);
         }
         diffuse = s.diffuse;
         specular = specular_albedo(f0, rough, max(-dot(seen, r.dir), 1e-3f));
@@ -253,8 +270,8 @@ KERNEL_HOLES(primary) {
         }
         if (mirrors.sum > 0.0f) {
             // Dim images get their ray only now and then.
-            float keep = min(mirrors.sum * 50.0f, 1.0f);
-            if (random(rng) < keep) {
+            float keep = F.steady_light != 0u ? 1.0f : min(mirrors.sum * 50.0f, 1.0f);
+            if (F.steady_light != 0u ? mirrors.sum > 0.004f : random(rng) < keep) {
                 mirrors.other.weight = float3(mirrors.other.weight) * (mirrors.sum / (keep * luminance(float3(mirrors.other.weight))));
                 F.panes[at + uint(F.size.x) * uint(F.size.y)] = mirrors.other;
                 list_add(F, LIST_REST, at);
@@ -363,7 +380,7 @@ Gloss gloss_of(FRAME, uint at, Pane w, float rough) {
 // Picks the lamps that the mirror images in the list `push.a` aim at. That is a pass of its own, since the graphics card runs more
 // threads at once of a shader that keeps little in mind.
 KERNEL_LINE(aim_mirrors) {
-    if (px.x >= F.lists[push.a].count || !aims_at_lamps(F)) return;
+    if (px.x >= F.lists[push.a].count || !aims_at_lamps(F) || F.steady_light != 0u) return;
     bool first = push.a == LIST_PANES;
     uint at = list_get(F, push.a, px.x), other = uint(F.size.x) * uint(F.size.y), rng = random_seed(uint2(at, push.a), F.frame, 15u);
     Pane w = F.panes[first ? at : at + other];
@@ -388,7 +405,7 @@ KERNEL_LINE_HOLES(reflect_panes) {
     bool sky = !trace_closest(F, holes, r, MASK_SOLID | MASK_SELF | MASK_HOLES | MASK_SELF_HOLES | MASK_DECAL, h);
     uint2 to = index_pixel(F, at);
     float3 light, lamps = float3(0.0f);
-    bool surface = (w.tag & PANE_SURFACE) != 0u, aims = surface && aims_at_lamps(F);
+    bool surface = (w.tag & PANE_SURFACE) != 0u, calm = F.steady_light != 0u, aims = surface && !calm && aims_at_lamps(F), blurs = first && calm && (w.tag & PANE_BLURS) != 0u;
     float by_chance = 1.0f;
     if (aims) {
         Gloss g = gloss_of(F, at, w, rough);
@@ -419,14 +436,22 @@ KERNEL_LINE_HOLES(reflect_panes) {
     } else {
         Bounce s = sharp_bounce(F, dir, h, max(rough * rough * 0.5f, F.pixel_angle));
         s.glow *= by_chance;
-        light = light_in_mirror(F, s, dir, h.t, rng);
+        light = calm ? calm_light(F, s, dir, h.instance >= F.first_mover) : light_in_mirror(F, s, dir, h.t, rng);
+    }
+    float3 p = float3(w.p) + dir * h.t;
+    // What enlarges the picture follows the image where that is most of what a pixel shows.
+    if (first && calm && F.denoiser != DENOISER_METALFX) tex_write(F.shine_motion_out, to, float4(mirrored_motion(F, to, w, sky, sky ? dir : p, sky ? dir : place_of_hit_before(F, h, p)), 0.0f, 0.0f));
+    if (blurs) {
+        // The blur goes by how far away an image is. On a bent mirror more of it is in one pixel, as if it were closer.
+        float t = length(F.camera_position - float3(w.p)), away = sky ? 1000.0f : h.t, one = F.pixel_angle / ((t + away) / max(away, 1e-3f) * F.pixel_angle + 2.0f * bent_within(F, w.instance, w.primitive, t * F.pixel_angle));
+        tex_write(F.gloss_new_out, to, float4(finite_or_zero(tame(F, light)), -max(t * one / max(1.0f - one, 1e-4f), 1e-4f)));
+        return;
     }
     light = finite_or_zero(tame(F, light * float3(w.weight)));
     bool image = rough < SHINE_ROUGHNESS;
     if (first && F.denoiser == DENOISER_METALFX && (image || aims)) {
         // Lamps are small and bright in a mirror, and stay sharp apart from other light. On a surface that is too rough for a
         // mirror image they are glints on its bumps, which move along with it.
-        float3 p = float3(w.p) + dir * h.t;
         float2 motion = image ? mirrored_motion(F, to, w, sky, sky ? dir : p, sky ? dir : place_of_hit_before(F, h, p)) : tex_read(F.motion, to).xy;
         float4 lamp = tex_read(F.shine_both, to);
         tex_write(F.shine_both, to, float4(lamp.rgb + (image ? light + lamps : lamps), max(lamp.a, 1.0f)));

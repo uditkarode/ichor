@@ -87,7 +87,7 @@ float3 sun_in_glass(FRAME, Hit h, Surface s, float3 dir, float width, float alph
     float a2 = min(bent * bent / 6.0f + SUN_RADIUS * SUN_RADIUS / 8.0f + sq(alpha), 0.1f);
     float noh = max(dot(s.n, normalize(F.sun_direction - dir)), 1e-3f), cos2 = noh * noh;
     float d = mix(exp((cos2 - 1.0f) / (cos2 * a2)) / (PI * a2 * cos2 * cos2), ggx_d(a2, noh), min(sq(alpha) / a2, 1.0f));
-    if (d * mirrors < 0.02f || !trace_open(F, offset_origin(s.p, s.ng), sun_sample(F, random2(rng)), 1e6f)) return float3(0.0f);
+    if (d * mirrors < 0.02f || !trace_open(F, offset_origin(s.p, s.ng), sun_way(F, rng), 1e6f)) return float3(0.0f);
     // No mirror shows the sun brighter than it is.
     return min(sun_at(F, s.p) * (mirrors * min(d * smith_v(a2, nol, nov) * nol, 1.0f / (PI * sq(SUN_RADIUS)))), float3(brightest(F)));
 }
@@ -112,7 +112,7 @@ Film film_on_glass(FRAME, Hit h, Surface s, Crossing c, float3 dir, INOUT(float)
     float facing = dot(s.ng, F.sun_direction);
     float3 sun = sun_at(F, s.p) * (abs(facing) * INV_PI);
     if (!shows(F, sun * f.share)) return f;
-    if (sunny < 0.0f) sunny = trace_open(F, offset_origin(s.p, facing > 0.0f ? s.ng : -s.ng), sun_sample(F, random2(rng)), 1e6f) ? 1.0f : 0.0f;
+    if (sunny < 0.0f) sunny = trace_open(F, offset_origin(s.p, facing > 0.0f ? s.ng : -s.ng), sun_way(F, rng), 1e6f) ? 1.0f : 0.0f;
     f.light = sun * (sunny * f.share * (0.7f + 3.0f * sq(sq(saturate(dot(dir, F.sun_direction))))));
     return f;
 }
@@ -142,6 +142,12 @@ struct GlassView { float3 light, diffuse, specular; };
 // come to things in and under glass. Where the light cache has no entry yet, and with `ask`, the light comes from a lamp
 // and from one step further, and is added to the cache. `shaded` is for the light that glasses keep from it.
 float3 light_off(FRAME, Bounce s, float3 dir, float gone, bool ask, bool shaded, INOUT(uint) rng) {
+    bool calm = F.steady_light != 0u;
+    float3 light = float3(0.0f);
+    if (calm) {
+        light = calm_light(F, s, dir, false);
+        if (!ask) return light;
+    }
     pick_side(s, rng);
     float3 all, sunless, sun = sun_shadowed(F, s.p, s.n, s.ng, rng);
     if (ask || !cache_light(F, s.p, s.ng, gone, rng, all, sunless)) {
@@ -164,6 +170,7 @@ float3 light_off(FRAME, Bounce s, float3 dir, float gone, bool ask, bool shaded,
         cache_add(F, s.p, s.ng, sunless + sun, sunless, apart, rng);
         sunless += apart + apart_lamps_on(F, s.p, s.ng, s.ng, rng);
     }
+    if (calm) return light;
     if (shaded && max3(sun) > 0.0f && behind_vessel(F, s.p)) sun *= sun_past_glass(F, s.p, s.ng, offset_origin(s.p, s.ng), sun_sample(F, random2(rng)), 4);
     return s.glow + sent_back(F, s, dir, sunless, sun);
 }
@@ -188,7 +195,8 @@ GlassView look_along(FRAME, HOLES, Ray r, Hit first, uint mask, float gone, bool
     float mirrors = 0.0f, mirror_cone = F.pixel_angle, cone = F.pixel_angle, sunny = -1.0f;
     bool coarse = (gone + first.t) * F.pixel_angle > GLASS_COARSE;
     int pieces = 0, left = coarse ? GLASS_SURFACES_COARSE : GLASS_SURFACES;
-    bool wet = false, mirror_sun = false, second = false;
+    bool wet = false, mirror_sun = false, second = false, calm = F.steady_light != 0u;
+    float strongest = 0.0f;
     for (int i = 0; i <= GLASS_SURFACES + GLASS_BEHIND + 1; i++) {
         Hit h = first;
         uint glass = left > 0 ? MASK_GLASS : 0u;
@@ -254,7 +262,9 @@ GlassView look_along(FRAME, HOLES, Ray r, Hit first, uint mask, float gone, bool
         if (ends) v.light += second ? tame(F, through * light) : through * light;
         float much = luminance(mirrored);
         mirrors += much;
-        if (random(rng) * mirrors < much) {
+        bool stands = calm ? much > strongest : random(rng) * mirrors < much;
+        if (stands) {
+            strongest = much;
             mirror_p = p;
             mirror_dir = to;
             mirror_color = mirrored / much;

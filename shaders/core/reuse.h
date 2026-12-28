@@ -24,6 +24,10 @@ float pixel_roughness(Pixel x) { return float(x.f0 >> 24) / 255.0f; }
 bool is_mirror(FRAME, Pixel x) { return pixel_roughness(x) < (F.rain > 0.0f || F.steady_light != 0u ? 0.1f : MIN_CONNECT_ROUGHNESS) && (pixel_flags(x) & (MATERIAL_SKIN | MATERIAL_HAIR)) == 0u; }
 // Below this roughness what a surface mirrors is a clear image, which `passes/shine.h` puts together.
 #define SHINE_ROUGHNESS 0.1f
+// The least roughness whose blur is as wide as a pixel.
+#define BLURS_LEAST 0.02f
+// Whether what a pixel mirrors is an image that has to be blurred, which `gloss_new` holds.
+bool has_image(FRAME, uint at) { uint tag = F.panes[at].tag; return F.steady_light != 0u && (tag & 0xffffu) == (F.frame & 0xffffu) && (tag & PANE_BLURS) != 0u; }
 // What the paths of a pixel reflect off.
 Brdf pixel_brdf(FRAME, Pixel x, float3 v) {
     Brdf m = whole_brdf(x, v);

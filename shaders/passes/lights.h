@@ -79,13 +79,6 @@ KERNEL_LINE(place_lamps) {
     F.lamp_spots[px.x] = s;
 }
 
-// The end of a ray from `p` to the point `to` further on, on a lamp. The far side of a closed one is seen through its near side.
-float3 near_side(FRAME, float3 p, uint lamp, float3 to) {
-    if (F.lamps[lamp].closed == 0u) return to;
-    float3 dir = normalize(to);
-    float behind = dot(to + p - float3(F.lamp_spots[lamp].at), dir);
-    return behind > 0.0f ? to - dir * (2.0f * behind) : to;
-}
 // Tries whether some point of a cell has light of a lamp, with up to `rays` rays between any points of the two.
 bool lamp_reaches(FRAME, float3 corner, float size, uint lamp, uint rays, INOUT(uint) rng) {
     for (uint i = 0u; i < rays; i++) {

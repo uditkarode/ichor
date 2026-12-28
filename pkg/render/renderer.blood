@@ -1851,7 +1851,7 @@ priv fn Renderer.denoise(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
     ichor.gpu.Gpu.denoise(w.cmd, r.dev, r.denoiser, ichor.gpu.DenoiseFrame {
         color: s
         depth: r.store.depth
-        motion: if r.stirred > 0 { r.store.motion_lit } else { r.store.motion }
+        motion: if r.stirred > 0 || r.settings.steady { r.store.motion_lit } else { r.store.motion }
         normal: r.store.normal
         roughness: r.store.roughness
         diffuse_albedo: r.store.diffuse
