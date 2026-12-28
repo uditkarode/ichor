@@ -48,7 +48,9 @@ fn Session.beside(s: Session, w: Words) -> Option<Beside> fails { Refused } {
 
 /// Where that camera is now. It comes nearer where a wall is in the way.
 fn Session.camera_beside(s: Session, b: Beside) -> ichor.render.Camera {
+    // Someone who lies is as high as their hips.
     let feet = s.people.all[b.who].now.at
+    feet.y = s.motion.floor(feet.add(math.Vec3.new(0.0, 0.3, 0.0))) ?? feet.y
     let to = feet.add(math.Vec3.new(0.0, MIDDLE, 0.0))
     let out = if b.above { math.Vec3.new(0.0, 1.0, 0.001).normalize_or_zero() } else { way_of(b.way) }
     let head = feet.add(math.Vec3.new(0.0, HAS_ROOM, 0.0))
@@ -147,13 +149,18 @@ fn Session.strip(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor
     // The first picture is as clean as the others once the camera has been there for some frames.
     for _ in 0..LEAD { s.advance(0.0)? }
     let began = s.time
+    let measure = Measure { who: if s.eyes_on is .Some(b) { b.who } else { 0 } }
     for k in 0..count {
-        if k > 0 { for _ in 0..every { s.advance(1.0 / 60.0)? } }
+        if k > 0 { for _ in 0..every {
+            s.advance(1.0 / 60.0)?
+            if s.eyes_on is .Some(_) { measure.look(s.people, s.time - began) }
+        } }
         p.add(width, height, s.r.picture()?, k + 1, s.time - began)?
     }
     let path = w.text("out") ?? "out/strip.png"
     let _ = p.save(path)?
     j.field_str("path", std.path.join(s.folder, path))
+    if measure.ticks > 0 { measure.put(mut j) }
     s.put_state(mut j)
 }
 

@@ -327,7 +327,7 @@ function work(w: World, p: PersonState, dt: number): void {
       const left = turn(p, heading, dt)
       // They go back to the chair once it is behind them.
       const d = left < 0.9 ? glide(p, front, dt) : (halt(p, dt), 1)
-      if (now < t.until && (d > 0.03 || left > 0.03 || Math.hypot(p.speed, p.side) > 0.12)) return
+      if (now < t.until && (d > 0.03 || left > 0.03 || Math.hypot(p.speed, p.side) > 0.06)) return
       p.at = [chair.at[0], p.at[1], chair.at[2]]
       p.heading = heading
       p.speed = p.side = 0

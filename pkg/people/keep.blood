@@ -89,6 +89,7 @@ priv fn Foot.keep(mut f: Foot, mut t: ichor.scene.Tape) {
     f.slope.keep(mut t)
     t.flag(mut f.up)
     t.flag(mut f.landed)
+    t.vector(mut f.was)
 }
 
 priv fn Gaze.keep(mut g: Gaze, mut t: ichor.scene.Tape) {
@@ -156,6 +157,7 @@ pub fn Actor.keep(mut a: Actor, mut t: ichor.scene.Tape, c: Cast) {
     t.real(mut a.shut)
     t.real(mut a.pace)
     t.real(mut a.phase)
+    t.real(mut a.going)
     a.hips.keep(mut t)
     a.slant.keep(mut t)
     t.flag(mut a.backs)
@@ -199,8 +201,8 @@ pub fn Actor.keep(mut a: Actor, mut t: ichor.scene.Tape, c: Cast) {
     t.poses(mut a.leaving)
     t.real(mut a.left_since)
     t.real(mut a.deep)
-    t.real(mut a.bend)
-    t.real(mut a.wrench)
+    a.bend.keep(mut t)
+    a.wrench.keep(mut t)
     t.vector(mut a.knock_at)
     load_on(mut t, mut a.load)
     t.real(mut a.holding)

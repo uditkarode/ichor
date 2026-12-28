@@ -73,15 +73,28 @@ priv const STEP_HEIGHT: f32 = 0.05
     /// Whether the foot is in the air, and whether it came down just now.
     up: bool = false
     pub landed: bool = false
+    /// Where the clip had the foot a moment ago.
+    was: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
 }
 
 pub fn Foot.steps(f: Foot) -> bool { f.step < 1.0 }
 
-/// How far a step lifts the foot.
-pub fn Foot.lift(f: Foot) -> f32 { if f.steps() { STEP_HEIGHT * std.f32.sin(std.f32.PI * f.step) } else { 0.0 } }
+/// How far a step lifts the foot. It begins and ends softly, since a straight knee bends far for a small lift.
+pub fn Foot.lift(f: Foot) -> f32 {
+    if !f.steps() { return 0.0 }
+    let s = std.f32.sin(std.f32.PI * f.step)
+    STEP_HEIGHT * s * s
+}
+
+/// Meters a second that the clip moves the foot with over the ground. It is asked once in each step of time.
+pub fn Foot.goes(mut f: Foot, ball: math.Vec3, dt: f32) -> f32 {
+    let far = math.Vec3.new(ball.x - f.was.x, 0.0, ball.z - f.was.z).length()
+    f.was = ball
+    if dt > 0.0 { far / dt } else { 0.0 }
+}
 
 /// Forgets where the foot stood.
-pub fn Foot.reset(mut f: Foot) { f = Foot { floor: f.floor, slope: f.slope } }
+pub fn Foot.reset(mut f: Foot) { f = Foot { floor: f.floor, slope: f.slope, was: f.was } }
 
 /// Lets a foot that carries no weight get back to where the clip has it.
 pub fn Foot.loosen(mut f: Foot, dt: f32) {

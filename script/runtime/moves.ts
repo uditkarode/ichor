@@ -22,11 +22,11 @@ export interface ActState {
 
 /** Movements that go to a place or a thing: their seconds, and the moment of the touch. */
 const REACHES = {
-  reach: [1.1, 0.5], take: [1.3, 0.6], put: [1.35, 0.65], give: [1.5, 0.65], throw: [1.25, 0.6], knock: [2.2, 0.87],
+  reach: [1.1, 0.5], take: [1.3, 0.6], put: [1.35, 0.65], give: [1.5, 0.65], throw: [1.5, 0.72], knock: [2.2, 0.87],
   sit: [2.2, 0], rise: [1.6, 0], fall: [1.8, 0], get_up: [2.7, 0],
 } as const
 /** The same for the player, who does not wait for their hand. */
-const QUICK = { reach: [0.75, 0.28], take: [0.8, 0.3], throw: [0.95, 0.25] } as const
+const QUICK = { reach: [0.75, 0.28], take: [0.8, 0.3], throw: [1.0, 0.36] } as const
 /** Seconds of what `act` does. */
 export const GESTURES: Record<string, number> = {
   wave: 2.6, point: 2.2, hands_up: 4, startle: 1.3, nod: 1.3, shake_head: 1.6, shrug: 2.2, clap: 5, cheer: 4.8, laugh: 5.2, think: 8, yawn: 5.2,

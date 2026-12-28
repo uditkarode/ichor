@@ -63,6 +63,8 @@ pub struct Actor {
     /// Steps: how fast, and which part of two steps is done.
     priv pace: f32 = 0.0
     priv phase: f32
+    /// How long the steps are, from none at 0 to those of the clip at 1.
+    priv going: f32 = 0.0
     /// Radians that the hips are turned to where the legs go, clockwise, what is left of that way, and whether the legs go
     /// backwards.
     priv hips: Spring = Spring {}
@@ -115,8 +117,8 @@ pub struct Actor {
     left_since: f32 = 1.0e6
     /// How far they went down on their knees for something, from 0 to 1, and how far they lean and turn for it.
     deep: f32 = 0.0
-    bend: f32 = 0.0
-    wrench: f32 = 0.0
+    bend: Spring = Spring {}
+    wrench: Spring = Spring {}
     /// How far the clip that knocks is from the door.
     knock_at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     /// What is in their hands, and how much their arms are at it.
@@ -140,9 +142,18 @@ priv const HIPS: f32 = 0.95
 priv const BACKWARDS: f32 = 1.75
 /// Below this part of a walk's own speed, steps get shorter.
 priv const SHORT_STEPS: f32 = 0.55
+/// How much of a full step is added in a second when someone begins to walk, and taken away when they stop.
+priv const LONGER: f32 = 4.0
 /// Meters a second at which people begin to run, and at which they do.
 priv const RUN_FROM: f32 = 1.9
 priv const RUN_AT: f32 = 2.7
+/// Up to this height in the clip, in meters, the ball of a foot comes down, and up to this one it stays there. Faster than this,
+/// in meters a second beside half of the walk's speed, a foot swings.
+priv const ON_GROUND: f32 = 0.02
+priv const ROLLS: f32 = 0.04
+priv const SWINGS: f32 = 0.6
+/// How far the hips of someone who turns on the spot go down, so that the knees have room for the steps.
+priv const TURNS_LOW: f32 = 0.022
 /// The part of the speed of a fall that knees take up, and meters that the feet are drawn up in the air.
 priv const KNEES: f32 = 0.45
 priv const TUCK: [f32; 2] = [0.17, 0.08]
@@ -275,6 +286,7 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
         a.base = a.now.at.y
         a.drop = Spring {}
         a.pace = a.now.speed
+        a.going = if a.pace != 0.0 { 1.0 } else { 0.0 }
         a.spin = 0.0
         a.was_heading = a.now.heading
         a.lift_feet()
@@ -294,7 +306,7 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
 
     a.choose(c, dt)
     let poses = a.stride(c, dt)
-    let going = a.going(c)
+    let going = a.going
     if a.has_cup() {
         if a.holds is .Some(clip) {
             let arm = c.moves[clip].clip.at(k.skeleton, k.tracks[clip], a.time)
@@ -346,17 +358,14 @@ priv fn Actor.keep_low(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, 
     lean(k, mut poses, math.Quat.from_rotation_x(angle).mul(math.Quat.from_rotation_z(-a.bend_in.at)))
     if a.hips.at.abs() > 0.0005 {
         let q = math.Quat.from_rotation_y(-a.hips.at)
-        poses[k.body.root].at = q.mul_vec3(poses[k.body.root].at)
         poses[k.body.root].turn = q.mul(poses[k.body.root].turn)
         twist(k, mut poses, a.hips.at)
     }
     // The chest is a little ahead of the feet in a turn.
     twist(k, mut poses, -std.f32.clamp(a.spin * 0.06, -0.2, 0.2))
-    math.Vec3.new(0.0, -LOW, -LOW_BACK).scale(a.low.at * size)
+    let turns = soft(a.spin.abs() / 1.5) * (1.0 - std.f32.min(a.pace.abs(), 1.0))
+    math.Vec3.new(0.0, -LOW, -LOW_BACK).scale(a.low.at * size).sub(math.Vec3.new(0.0, TURNS_LOW * turns, 0.0))
 }
-
-/// How long the steps are, from none at 0 to those of the clip at 1.
-priv fn Actor.going(a: Actor, c: Cast) -> f32 { std.f32.sqrt(std.f32.clamp(a.pace.abs() / (SHORT_STEPS * a.walk_speed(c)), 0.0, 1.0)) }
 
 /// The clip, and steps as fast as the person moves.
 priv fn Actor.stride(mut a: Actor, c: Cast, dt: f32) -> Vec<ichor.scene.Pose> {
@@ -371,7 +380,11 @@ priv fn Actor.stride(mut a: Actor, c: Cast, dt: f32) -> Vec<ichor.scene.Pose> {
     a.hips.go(std.f32.clamp(along, -HIPS, HIPS), 9.0, dt)
     a.slant.go(along - std.f32.clamp(along, -HIPS, HIPS), 9.0, dt)
     a.pace += ((if a.backs { -v } else { v }) - a.pace) * part(10.0, dt)
-    let going = a.going(c)
+    let to = std.f32.sqrt(std.f32.clamp(a.pace.abs() / (SHORT_STEPS * a.walk_speed(c)), 0.0, 1.0))
+    // The first step begins where one foot goes by the other. In a turn it is the foot on that side.
+    if a.going < 0.02 && to > 0.0 { a.phase = if a.spin > 0.4 || (a.spin > -0.4 && a.phase < 0.5) { 0.25 } else { 0.75 } }
+    a.going += std.f32.clamp(to - a.going, -LONGER * dt, LONGER * dt)
+    let going = a.going
     let poses = c.pose(a.kind, a.clip, a.time)
     if a.since < FADE { ichor.scene.mix_poses(mut poses, a.from_, 1.0 - soft(a.since / FADE)) }
     a.last = [p for p in poses]
@@ -449,8 +462,10 @@ priv fn Actor.stand(mut a: Actor, k: Kind, f: Frames, mut poses: Vec<ichor.scene
     for s in 0..2 {
         let ankle = f.at[k.body.legs[s][2]].add(slips[s])
         let ball = f.at[k.body.legs[s][3]].add(slips[s])
-        let low = (if going > 0.05 { a.raised[s] } else { ball.y - k.ball }) < 0.02
         let there = origin.add(turn.mul_vec3(ball))
+        // A foot that swings goes by near the ground, but fast. One that stands rolls over its ball before it leaves.
+        let swings = a.feet[s].goes(there, dt) > SWINGS + a.pace.abs() * 0.5
+        let low = (if going > 0.05 { a.raised[s] } else { ball.y - k.ball }) < (if a.feet[s].stays { ROLLS } else { ON_GROUND }) && !(going > 0.2 && swings)
         if steps { a.feet[s].go(there, origin, facing, a.spin, low, going > 0.2, !a.feet[1 - s].steps(), dt) } else { a.feet[s].loosen(dt) }
         let toe = if sits { 0.0 } else { rise(there.add(a.feet[s].off), ahead, origin.y, ground) }
         let heel = if sits { 0.0 } else { rise(origin.add(turn.mul_vec3(ankle)).add(a.feet[s].off).sub(ahead.scale(0.03)), ahead, origin.y, ground) }

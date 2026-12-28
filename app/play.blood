@@ -440,6 +440,7 @@ fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
     }
     s.eyes_on = s.beside(w)?
     defer s.eyes_on = .None
+    let measure = Measure { who: if s.eyes_on is .Some(b) { b.who } else { 0 } }
     let joined = w.number("strip", 0.0)? != 0.0
     let strip = Strip.new(s.eyes_on is .Some(_), s.r.settings.width, s.r.settings.height, ends.len())
     try { j.field_raw("test", told)? } catch { std.json.Bad { .. } => {} }
@@ -454,6 +455,7 @@ fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
         while tick < ends[k] {
             if ends[k] - tick <= LEAD { s.advance(1.0 / 60.0)? } else { s.live(1.0 / 60.0)? }
             tick += 1
+            if s.eyes_on is .Some(_) && tick > ends[0] { measure.look(s.people, tick.to_f64() / 60.0) }
         }
         let path = w.text("out") ?? "out/${w.plain[0]}.png"
         let p = s.r.picture()?
@@ -472,6 +474,7 @@ fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { icho
         j.end_object()
     }
     j.end_array()
+    if measure.ticks > 0 { measure.put(mut j) }
 }
 
 /// Hands the screens of the game to the renderer, for the next picture that is drawn.

@@ -38,9 +38,9 @@ priv const STAYS: f32 = 0.12
 /// Between these heights above the ground, in meters, someone who reaches for something bends their knees more and more.
 priv const KNEES_FROM: f32 = 0.72
 priv const KNEES_TO: f32 = 0.15
-/// The farthest that a trunk leans for something, and radians a second that it does.
+/// The farthest that a trunk leans for something, in radians, and how fast it follows.
 priv const DEEPEST_BOW: f32 = 1.0
-priv const BOWS: f32 = 2.6
+priv const BOWS: f32 = 13.0
 /// The knuckles of a hand that knocks, beside the wrist, and seconds until the first knock of the clip.
 priv const KNUCKLES: f32 = 0.11
 priv const FIRST_KNOCK: f32 = 0.87
@@ -141,7 +141,7 @@ fn Actor.overlay(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, going:
     } }
     if a.left_since < CHANGES * 2.0 {
         let left = 1.0 - soft(a.left_since / (if seated { CHANGES * 2.0 } else { CHANGES }))
-        for i in 0..poses.len() { poses[i] = poses[i].mix(a.leaving[i], if k.body.upper[i] { left } else { left * (1.0 - going) }) }
+        for i in 0..poses.len() { poses[i] = poses[i].mix(a.leaving[i], if seated || k.body.upper[i] { left } else { left * (1.0 - going) }) }
     }
     a.before = [p for p in poses]
 }
@@ -176,39 +176,52 @@ fn Actor.lean_for(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, shift
             let hips = f.at[k.body.root].add(shift)
             let shoulder = f.at[k.body.arms[hand][0]].add(shift)
             let far = arm_length(k, hand) + 0.05
-            let least: f32 = 1.0e6
-            for n in 0..21u64 {
-                let angle = n.to_f32() * 0.05
-                let there = hips.add(math.Quat.from_rotation_x(angle).mul_vec3(shoulder.sub(hips)))
-                let off = std.f32.max(there.distance(to) - far, 0.0)
-                if off < least - 0.004 {
-                    least = off
-                    bend = angle
-                }
-                if off <= 0.0 { break }
-            }
-            bend = std.f32.min(bend, DEEPEST_BOW) * x.out()
+            // The least angle at which the hand gets there, or else the one that brings it nearest.
+            let (last, least) = (shoulder.distance(to) - far, 0.0f32)
+            if last > 0.0 { for n in 1..=20u64 {
+                let angle = n.to_f32() * DEEPEST_BOW / 20.0
+                let now = hips.add(math.Quat.from_rotation_x(angle).mul_vec3(shoulder.sub(hips))).distance(to) - far
+                if now >= last { break }
+                least = if now <= 0.0 { angle - DEEPEST_BOW / 20.0 * now / (now - last) } else { angle }
+                if now <= 0.0 { break }
+                last = now
+            } }
+            bend = least * x.out()
             // The shoulder of that hand goes ahead.
             turn = std.f32.clamp(bend * 0.6 + 0.08, 0.0, 0.4) * x.out() * (if hand == 1 { 1.0 } else { -1.0 })
         } }
         let t = x.since
         if x.deed == .Throw {
-            let (wind, through) = (soft(t / (x.touch - FLING)), soft((t - x.touch + FLING) / FLING))
+            let (wind, ahead) = (soft(t / (x.touch - FLING)), soft((t - x.touch + FLING) / (FLING * 1.3)))
             let ends = 1.0 - soft((t - x.touch - 0.25) / std.f32.max(x.seconds - x.touch - 0.25, 0.1))
-            turn = (blend(-0.6 * wind, 0.3, through) + 0.2 * soft((t - x.touch) / 0.25)) * ends
-            bend = (blend(-0.13 * wind, 0.14, through) + 0.16 * soft((t - x.touch) / 0.25)) * ends
+            turn = (blend(-0.6 * wind, 0.3, ahead) + 0.2 * soft((t - x.touch) / 0.25)) * ends
+            bend = (blend(-0.13 * wind, 0.14, ahead) + 0.16 * soft((t - x.touch) / 0.25)) * ends
         }
         if x.deed == .Startle { bend = -0.16 * start_of(x) }
     }
-    let most = (if a.now.act is .Some(x) { if x.deed == .Throw || x.deed == .Startle { 9.0 } else { BOWS } } else { BOWS }) * dt
-    a.bend += std.f32.clamp(bend - a.bend, -most, most)
-    a.wrench += std.f32.clamp(turn - a.wrench, -most, most)
-    if a.bend.abs() > 0.0005 { bow(k, mut poses, a.bend) }
-    twist(k, mut poses, a.wrench)
+    let rate: f32 = if a.now.act is .Some(x) { if x.deed == .Throw || x.deed == .Startle { 28.0 } else { BOWS } } else { BOWS }
+    a.bend.go(bend, rate, dt)
+    a.wrench.go(turn, rate, dt)
+    if a.bend.at.abs() > 0.0005 { bow(k, mut poses, a.bend.at) }
+    twist(k, mut poses, a.wrench.at)
 }
 
 /// Seconds that an arm takes from behind the head to where it lets go.
-priv const FLING: f32 = 0.17
+priv const FLING: f32 = 0.24
+/// How much farther the hand goes then, beside the way before that.
+priv const PAST: f32 = 0.7
+
+/// A smooth line through points, of which the first and the last only tell how it begins and ends. `u` is 0 at the second one, 1 at
+/// the third one and so on.
+priv fn through(p: [math.Vec3], u: f32) -> math.Vec3 {
+    let n = std.num.min(std.f32.max(u, 0.0).to_u64(), p.len() - 4)
+    let t = std.f32.min(u - n.to_f32(), 1.0)
+    let (a, b, c, d) = (p[n], p[n + 1], p[n + 2], p[n + 3])
+    let slope = c.sub(a).scale(0.5)
+    let last = d.sub(b).scale(0.5)
+    let far = c.sub(b)
+    b.add(slope.scale(t)).add(far.scale(3.0).sub(slope.scale(2.0)).sub(last).scale(t * t)).add(far.scale(-2.0).add(slope).add(last).scale(t * t * t))
+}
 
 /// How much someone who is startled still draws back.
 priv fn start_of(x: Act) -> f32 { std.f32.min(soft(x.since / 0.13), 1.0 - soft((x.since - 0.45) / std.f32.max(x.seconds - 0.45, 0.1))) }
@@ -354,25 +367,22 @@ priv fn Actor.act_of(a: Actor, k: Kind, f: Frames, x: Act, hand: u64, first: u64
         }
         .Throw => {
             let (t, touch) = (x.since, x.touch)
-            let back = math.Vec3.new(-0.42 * side, 0.36, -0.42)
-            let ahead = math.Vec3.new(-0.02 * side, 0.45, 0.85)
-            let down = math.Vec3.new(0.35 * side, -0.5, 0.6)
-            let ends = 1.0 - soft((t - touch - 0.22) / std.f32.max(x.seconds - touch - 0.22, 0.1))
             if hand != first {
                 // The other arm goes ahead while this one draws back.
-                let much = soft(t / (touch - FLING)) * (1.0 - soft((t - touch + FLING) / 0.4))
+                let much = soft(t / (touch - FLING)) * (1.0 - soft((t - touch + FLING) / 0.45))
                 let turn = facing(math.Vec3.new(0.1 * side, 0.15, 1.0), math.Vec3.new(0.6 * side, -0.8, 0.0))
                 return .Some((Hold { at: shoulder.add(math.Vec3.new(-0.1 * side, -0.05, 0.8).scale(long)), turn, much: much * 0.8, elbow, sure: 0.8 }, LOOSE, much))
             }
+            // The hand gets faster up to where it lets go, and comes to rest beyond that.
             let fling = std.f32.clamp((t - touch + FLING) / FLING, 0.0, 1.0)
-            // It is fastest where it lets go.
-            let q = fling * fling
-            let past = std.f32.clamp((t - touch) / 0.22, 0.0, 1.0)
-            let way = if t < touch { back.lerp(ahead, q).add(math.Vec3.new(0.0, 0.25 * std.f32.sin(std.f32.PI * q), 0.0)) } else { ahead.lerp(down, past * (2.0 - past)) }
-            let along = math.Vec3.new(0.0, 0.8, -0.6).lerp(math.Vec3.new(0.1 * side, 0.35, 1.0), q).lerp(math.Vec3.new(0.4 * side, -0.8, 0.5), past)
-            let turn = facing(along, math.Vec3.new(0.3 * side, 0.4, 1.0).lerp(math.Vec3.new(0.2 * side, -1.0, 0.2), std.f32.max(q * 0.6, past)))
-            let much = std.f32.min(soft(t / (touch - FLING)), ends)
-            .Some((Hold { at: shoulder.add(way.scale(long)), turn, much, elbow: math.Vec3.new(-0.9 * side, 0.1, -0.3).normalize_or_zero(), sure: 0.9 }, LOOSE, much))
+            let past = std.f32.max(t - touch, 0.0)
+            let u = fling * fling + PAST * (1.0 - std.f32.exp(-past * 2.0 / (FLING * PAST)))
+            let way = through([math.Vec3.new(-0.5, 0.2, -0.5), math.Vec3.new(-0.42, 0.4, -0.38), math.Vec3.new(-0.34, 0.66, 0.3), math.Vec3.new(-0.05, 0.42, 0.86), math.Vec3.new(0.3, -0.2, 0.75), math.Vec3.new(0.42, -0.6, 0.35), math.Vec3.new(0.42, -0.75, 0.2)], u * 2.0)
+            let along = through([math.Vec3.new(0.0, 0.9, -0.4), math.Vec3.new(0.0, 0.8, -0.6), math.Vec3.new(0.1, 0.9, 0.2), math.Vec3.new(0.1, 0.35, 1.0), math.Vec3.new(0.3, -0.5, 0.9), math.Vec3.new(0.4, -0.9, 0.4), math.Vec3.new(0.4, -1.0, 0.3)], u * 2.0)
+            let palm = through([math.Vec3.new(0.3, 0.4, 1.0), math.Vec3.new(0.3, 0.4, 1.0), math.Vec3.new(0.3, 0.0, 1.0), math.Vec3.new(0.2, -0.9, 0.5), math.Vec3.new(0.4, -0.8, -0.3), math.Vec3.new(0.6, -0.3, -0.7), math.Vec3.new(0.7, 0.0, -0.7)], u * 2.0)
+            let mirror = math.Vec3.new(side, 1.0, 1.0)
+            let much = std.f32.min(soft(t / (touch - FLING)), 1.0 - soft((past - 0.2) / std.f32.max(x.seconds - touch - 0.2, 0.1)))
+            .Some((Hold { at: shoulder.add(way.mul(mirror).scale(long)), turn: facing(along.mul(mirror), palm.mul(mirror)), much, elbow: math.Vec3.new(-0.9 * side, 0.1, -0.3).normalize_or_zero(), sure: 0.9 }, LOOSE, much))
         }
         _ => .None
     }

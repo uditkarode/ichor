@@ -144,6 +144,17 @@ fn lean(k: Kind, mut poses: Vec<ichor.scene.Pose>, lean: math.Quat) {
 /// Two bones and what they carry: a leg from the hip to the foot, or an arm from the shoulder to the hand.
 @derive(Copy) struct Limb { upper: u64, lower: u64, end: u64 }
 
+/// The turns of its bones.
+fn Limb.turns(l: Limb, poses: [ichor.scene.Pose]) -> [math.Quat; 3] { [poses[l.upper].turn, poses[l.lower].turn, poses[l.end].turn] }
+
+/// Turns its bones back to `was`, as far as `much` tells.
+fn Limb.go_back(l: Limb, mut poses: Vec<ichor.scene.Pose>, was: [math.Quat; 3], much: f32) {
+    if much <= 0.0 { return }
+    poses[l.upper].turn = poses[l.upper].turn.slerp(was[0], much)
+    poses[l.lower].turn = poses[l.lower].turn.slerp(was[1], much)
+    poses[l.end].turn = poses[l.end].turn.slerp(was[2], much)
+}
+
 /// How a limb goes: where its end is and how it is turned, and `side`, where the knee or the elbow points, as far as `much`
 /// tells.
 @derive(Copy) struct Aim { to: math.Vec3, turn: math.Quat, side: math.Vec3, much: f32 }
@@ -218,13 +229,18 @@ fn Actor.come_up(a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>) {
         let foot = low.at[leg.end].lerp(high.at[leg.end], x)
         foot.y += 0.07 * std.f32.sin(std.f32.PI * x)
         let knee = if on_back { math.Vec3.new(0.25 * left, 1.0, 0.5) } else { math.Vec3.new(0.7 * left, 0.0, 1.0) }
+        let own = leg.turns(poses)
         leg.bend(k, k.still, f, mut poses, math.Vec3.Z, Aim { to: foot, turn: low.turns[leg.end].slerp(high.turns[leg.end], x), side: knee.normalize_or_zero(), much })
+        // At first the knee is where it was on the ground, and in the end where the crouch has it.
+        leg.go_back(mut poses, own, std.f32.max(1.0 - soft(t / 0.35), soft((t - TO_CROUCH + 0.4) / 0.4)))
 
         let arm = Limb { upper: b.arms[s][0], lower: b.arms[s][1], end: b.arms[s][2] }
         let press = 1.0 - soft((t - 0.55) / 0.75)
         let hand = f.at[arm.end].lerp(low.at[arm.end], press)
         hand.y = std.f32.max(hand.y, std.f32.min(PALM, low.at[arm.end].y))
         let out = math.Vec3.new(0.6 * left, 0.4, -0.7).normalize_or_zero()
+        let was = arm.turns(poses)
         arm.bend(k, k.still, f, mut poses, k.elbows[s], Aim { to: hand, turn: f.turns[arm.end].slerp(low.turns[arm.end], press), side: out, much: much * press })
+        arm.go_back(mut poses, was, 1.0 - soft(t / 0.35))
     }
 }
