@@ -228,7 +228,9 @@ fn Actor.lean_for(mut a: Actor, k: Kind, mut poses: Vec<ichor.scene.Pose>, shift
         if x.deed == .Throw {
             let (wind, ahead) = (soft(t / (x.touch - FLING)), soft((t - x.touch + FLING) / (FLING * 1.3)))
             let ends = 1.0 - soft((t - x.touch - 0.25) / std.f32.max(x.seconds - x.touch - 0.25, 0.1))
-            turn = (blend(-0.6 * wind, 0.3, ahead) + 0.2 * soft((t - x.touch) / 0.25)) * ends
+            // Both hands throw straight ahead.
+            let both = if x.load is .Some(l) { l.grip == .Both } else { false }
+            turn = if both { 0.0 } else { (blend(-0.6 * wind, 0.3, ahead) + 0.2 * soft((t - x.touch) / 0.25)) * ends }
             bend = (blend(-0.13 * wind, 0.14, ahead) + 0.16 * soft((t - x.touch) / 0.25)) * ends
         }
         if x.deed == .Startle { bend = -0.16 * start_of(x) }
@@ -477,6 +479,18 @@ priv fn Actor.act_of(a: Actor, k: Kind, f: Frames, x: Act, hand: u64, first: u64
         }
         .Throw => {
             let (t, touch) = (x.since, x.touch)
+            let grip: Grip = if x.load is .Some(l) { l.grip } else { .Around }
+            if x.load is .Some(l) && grip == .Both {
+                // They draw it to the chest and push it away. The hands stay ahead for a moment when it is gone.
+                let (wind, push) = (soft(t / (touch - FLING)), soft((t - touch + FLING) / (FLING * 1.15)))
+                let near = 0.15 + std.f32.min(l.size.z, 0.7) * 0.5
+                let away = blend(blend(near + 0.06, near, wind), std.f32.max(near + 0.12, long * 0.9), push)
+                let middle = math.Vec3.new(f.at[k.body.root].x, shoulder.y + blend(blend(-0.42, -0.26, wind), -0.02, push) * long / 0.55, shoulder.z + away)
+                let turn = facing(math.Vec3.new(0.15 * side, 0.35, 1.0), math.Vec3.new(side, 0.1, 0.0))
+                let much = std.f32.min(soft(t / 0.1), 1.0 - soft((t - touch - 0.12) / std.f32.max(x.seconds - touch - 0.12, 0.1)))
+                let palm = middle.sub(math.Vec3.new((l.half + SKIN) * side, 0.0, 0.0))
+                return .Some((Hold { at: palm.sub(turn.mul_vec3(math.Vec3.new(PALM_AT, 0.0, 0.0))), turn, much, elbow, sure: 0.8 }, l.fist(), much))
+            }
             if hand != first {
                 // The other arm goes ahead while this one draws back.
                 let much = soft(t / (touch - FLING)) * (1.0 - soft((t - touch + FLING) / 0.45))
@@ -487,11 +501,16 @@ priv fn Actor.act_of(a: Actor, k: Kind, f: Frames, x: Act, hand: u64, first: u64
             let fling = std.f32.clamp((t - touch + FLING) / FLING, 0.0, 1.0)
             let past = std.f32.max(t - touch, 0.0)
             let u = fling * fling + PAST * (1.0 - std.f32.exp(-past * 2.0 / (FLING * PAST)))
+            let mirror = math.Vec3.new(side, 1.0, 1.0)
+            let much = std.f32.min(soft(t / (touch - FLING)), 1.0 - soft((past - 0.2) / std.f32.max(x.seconds - touch - 0.2, 0.1)))
+            if grip == .Handle {
+                // What hangs from the hand swings back and then ahead.
+                let way = through([math.Vec3.new(-0.1, -0.98, 0.2), math.Vec3.new(-0.2, -0.88, -0.42), math.Vec3.new(-0.2, -0.95, 0.1), math.Vec3.new(-0.12, -0.55, 0.8), math.Vec3.new(-0.05, -0.25, 0.9), math.Vec3.new(-0.05, -0.5, 0.7), math.Vec3.new(-0.05, -0.8, 0.4)], u * 2.0)
+                return .Some((Hold { at: shoulder.add(way.mul(mirror).scale(long)), turn: facing(way.mul(mirror), math.Vec3.new(side, 0.0, 0.0)), much, elbow: math.Vec3.new(-0.3 * side, -0.3, -0.9).normalize_or_zero(), sure: 0.6 }, LOOSE, much))
+            }
             let way = through([math.Vec3.new(-0.5, 0.2, -0.5), math.Vec3.new(-0.42, 0.4, -0.38), math.Vec3.new(-0.34, 0.66, 0.3), math.Vec3.new(-0.05, 0.42, 0.86), math.Vec3.new(0.3, -0.2, 0.75), math.Vec3.new(0.42, -0.6, 0.35), math.Vec3.new(0.42, -0.75, 0.2)], u * 2.0)
             let along = through([math.Vec3.new(0.0, 0.9, -0.4), math.Vec3.new(0.0, 0.8, -0.6), math.Vec3.new(0.1, 0.9, 0.2), math.Vec3.new(0.1, 0.35, 1.0), math.Vec3.new(0.3, -0.5, 0.9), math.Vec3.new(0.4, -0.9, 0.4), math.Vec3.new(0.4, -1.0, 0.3)], u * 2.0)
             let palm = through([math.Vec3.new(0.3, 0.4, 1.0), math.Vec3.new(0.3, 0.4, 1.0), math.Vec3.new(0.3, 0.0, 1.0), math.Vec3.new(0.2, -0.9, 0.5), math.Vec3.new(0.4, -0.8, -0.3), math.Vec3.new(0.6, -0.3, -0.7), math.Vec3.new(0.7, 0.0, -0.7)], u * 2.0)
-            let mirror = math.Vec3.new(side, 1.0, 1.0)
-            let much = std.f32.min(soft(t / (touch - FLING)), 1.0 - soft((past - 0.2) / std.f32.max(x.seconds - touch - 0.2, 0.1)))
             .Some((Hold { at: shoulder.add(way.mul(mirror).scale(long)), turn: facing(along.mul(mirror), palm.mul(mirror)), much, elbow: math.Vec3.new(-0.9 * side, 0.1, -0.3).normalize_or_zero(), sure: 0.9 }, LOOSE, much))
         }
         _ => .None
