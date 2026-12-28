@@ -24,6 +24,8 @@ priv const CURB_REACH: u64 = 26
 priv const NO_FLOOR: u16 = 0xffff
 /// Cells of a floor that is large enough to be the ground.
 priv const PIECE: u64 = 2000
+/// Cells of the smallest room that someone can stand in.
+priv const CLOSET: u64 = 24
 
 priv const SIDEWALK: u8 = 1
 priv const ROAD: u8 = 2
@@ -214,8 +216,8 @@ priv fn spread(v: Voxels, mut floor: Vec<u16>, x: i32, z: i32, layer: u16) -> Ve
 }
 
 /// The layer of the floor in each cell that small steps reach from the start. The first floor under the start can be a
-/// roof or a table, so pieces that are smaller than `PIECE` only count when there is nothing larger close by.
-priv fn reach(v: Voxels) -> Vec<u16> {
+/// roof or a table, so pieces of less than `least` cells only count when there is nothing larger close by.
+priv fn reach(v: Voxels, least: u64) -> Vec<u16> {
     let floor: Vec<u16> = std.Vec.filled(SIDE * SIDE, NO_FLOOR)
     let tried: Vec<u16> = std.Vec.filled(SIDE * SIDE, NO_FLOOR)
     let best: Vec<(u32, u16)> = []
@@ -231,7 +233,7 @@ priv fn reach(v: Voxels) -> Vec<u16> {
                     layer -= STEP
                     if f == NO_FLOOR || tried[column] == f { continue }
                     let cells = spread(v, mut floor, middle + dx, middle + dz, f)
-                    if cells.len() >= PIECE { return floor }
+                    if cells.len() >= least { return floor }
                     if cells.len() > best.len() { best = [(i, floor[i.to_u64()]) for i in cells] }
                     for i in cells {
                         tried[i.to_u64()] = floor[i.to_u64()]
@@ -289,7 +291,7 @@ priv fn heights(v: Voxels, floor: [u16]) -> Vec<f32> {
 }
 
 /// Marks the cells where a body of 0.3 meters fits and that belong together with the ones at the start.
-priv fn connected(floor: [u16]) -> Vec<bool> {
+priv fn connected(floor: [u16], least: u64) -> Vec<bool> {
     let fits: Vec<bool> = std.Vec.filled(floor.len(), false)
     let last = SIDE.to_i32() - 1
     for z in 1..last {
@@ -328,7 +330,7 @@ priv fn connected(floor: [u16]) -> Vec<bool> {
                 if piece.len() > best.len() { best = move piece }
             }
         }
-        if best.len() >= PIECE / 4 { break }
+        if best.len() >= least / 4 { break }
     }
     let out: Vec<bool> = std.Vec.filled(floor.len(), false)
     for i in best { out[i.to_u64()] = true }
@@ -449,11 +451,16 @@ priv fn kinds(floor: [u16], height: [f32], room: [u8]) -> Vec<u8> {
 }
 
 /// Finds the ground around `start`, which is anywhere above it.
-pub fn Ground.new(s: ichor.scene.Scene, start: math.Vec3) -> Ground {
+pub fn Ground.new(s: ichor.scene.Scene, start: math.Vec3) -> Ground { Ground.of_least(s, start, PIECE) }
+
+/// Finds the ground right below `start`, where someone stands: a small closed room counts as well.
+pub fn Ground.under(s: ichor.scene.Scene, start: math.Vec3) -> Ground { Ground.of_least(s, start, CLOSET) }
+
+priv fn Ground.of_least(s: ichor.scene.Scene, start: math.Vec3, least: u64) -> Ground {
     let v = voxels(s, start)
-    let floor = reach(v)
+    let floor = reach(v, least)
     let height = heights(v, floor)
-    let room = rooms(connected(floor))
+    let room = rooms(connected(floor, least))
     let kind = kinds(floor, height, room)
     let spots: Vec<u32> = []
     for i in 0..room.len() {

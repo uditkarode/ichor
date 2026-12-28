@@ -539,7 +539,23 @@ declare module "ichor" {
     always?: (e: Event) => boolean
   }
   /** What code for `ichor run` gets. It runs at the first moment of a place, and nothing that it changes stays. */
-  export interface Trial extends Event { readonly bot: Bot }
+  export interface Trial extends Event { readonly bot: Bot; readonly level: Level }
+  /** Questions about a place as it is now. A spot, an area or a thing can stand for where it is. */
+  export interface Level {
+    at(what: Somewhere): Vec3
+    /** The smallest area around it. */
+    areaOf(what: Somewhere): AreaName | null
+    isIn(what: Somewhere, area: AreaName): boolean
+    /** At 1.6 meters a second by default. Null when there is no way. */
+    secondsToWalk(from: Somewhere, to: Somewhere, speed?: number): number | null
+    /** Whether someone gets from one to where the other is in reach. */
+    canReach(from: Somewhere, to: Somewhere): boolean
+    /** Whether something is before the eyes of someone who stands there. It does not count light. */
+    canSee(from: Somewhere, to: Somewhere): boolean
+    /** Where one more thing would go, for a kind or for a size, or why it does not fit. */
+    fits(what: KindName | Vec3, where: Where): { readonly at: Vec3; readonly area: AreaName | null } | { readonly why: string; readonly valid?: readonly string[]; readonly example?: string }
+  }
+  export type Somewhere = Spot | ThingName | Vec3
   export interface Bot {
     /** Walks there as a player would. The test fails when there is no way. */
     goTo(where: Spot | ThingName | Vec3, how?: { readonly run?: boolean; readonly sneak?: boolean; /** Meters. */ readonly near?: number }): void

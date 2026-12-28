@@ -96,8 +96,10 @@ interface Try {
   walled: Side | null
   /** Whether a doorway may be stood in. */
   doors: boolean
+  /** Whether a character may stand where there is just room for a body, such as behind a narrow counter, and no way leads. */
+  narrow: boolean
 }
-const TRY: Try = { loose: true, beside: null, y: null, on: null, walled: null, doors: false }
+const TRY: Try = { loose: true, beside: null, y: null, on: null, walled: null, doors: false, narrow: false }
 
 const isAlong = (s: Side): boolean => s === "north" || s === "south"
 const signOf = (s: Side): number => s === "south" || s === "east" ? 1 : -1
@@ -353,7 +355,7 @@ class Filler {
     const [x, z] = outward(a.axes, u, v), onGround = how.y === null, high = t.size[1]
     let floor = how.y ?? a.floor
     if (!a.empty && onGround) {
-      if (t.facts.person) {
+      if (t.facts.person && !how.narrow) {
         const h = this.host.open(x, z)
         if (h === null || Math.abs(h - a.floor) > 0.35) { this.why = "nobody can stand there"; return null }
         floor = h
@@ -387,7 +389,7 @@ class Filler {
       if (Math.abs(fu) > a.hu || Math.abs(fv) > a.hv ? a.walls[sideOf(heading, a.axes.turn)] !== null || this.host.open(fx, fz) === null && !a.empty : !b.isOpen(fu, fv)) { this.why = "nobody could stand before it"; return null }
     }
     // The scenery.
-    if (!a.empty && !(t.facts.person && onGround)) {
+    if (!a.empty && !(t.facts.person && onGround && !how.narrow)) {
       const slack = onGround ? 0.07 : 0.02, stands = onGround || how.on !== null && !this.placed[how.on]
       if (stands) {
         const h = this.host.floor([x, floor + 0.4, z])
@@ -601,13 +603,16 @@ class Filler {
   }
   /** The nearest place around a point, from one distance to another. */
   private around(t: Item, w: WhereFacts, b: Board, u: number, v: number, near: number, far: number, how: Try): Placed | null {
-    if (near === 0) { const got = this.free(t, w, b, u, v, how); if (got) return got }
+    let why = ""
+    if (near === 0) { const got = this.free(t, w, b, u, v, how); if (got) return got; why = this.why }
     const n = Math.ceil(far / 0.2), points: [number, number, number][] = []
     for (let i = -n; i <= n; i++) for (let k = -n; k <= n; k++) { const d = Math.hypot(i, k) * 0.2; if (d > 0 && d >= near - 0.001 && d <= far) points.push([d, i * 0.2, k * 0.2]) }
     for (const [, du, dv] of points.sort((p, q) => p[0] - q[0] || q[2] - p[2] || q[1] - p[1])) {
       const got = this.free(t, w, b, u + du, v + dv, how)
       if (got) return got
+      why ||= this.why
     }
+    this.why = why
     return null
   }
   /** Somewhere in an area with the front to where it is told, or to the middle. */
@@ -679,8 +684,8 @@ class Filler {
 
   /** The first place that a relation allows, or nothing. */
   find(t: Item, w: WhereFacts): Placed | null {
-    for (const loose of [true, false]) {
-      const how = { ...TRY, loose }, got = this.one(t, w, how)
+    for (const how of [TRY, { ...TRY, loose: false }, ...(t.facts.person && !t.where.patrol ? [{ ...TRY, loose: false, narrow: true }] : [])]) {
+      const got = this.one(t, w, how)
       if (got) return got
     }
     return null
@@ -707,6 +712,14 @@ class Filler {
     return this.anywhere(t, w, b, how)
   }
 
+  /** The thing that stands in a part of an area. */
+  private thingIn(a: AreaAt, r: Rect): string | null {
+    return Object.keys(this.placed).find(n => {
+      const b = this.placed[n]!.block
+      return overlap(within(a.axes, { x: b.at[0], z: b.at[2], hu: b.half[0], hv: b.half[2], turn: b.turn }), r)
+    }) ?? null
+  }
+
   /** The longest free part of a wall for something with a depth and a height, and what is at both of its ends. */
   stretch(t: Item, b: Board, side: Side, y: number): { long: number; from: string; to: string } {
     const a = b.area, deep = t.size[2], flat = isAlong(side), long = flat ? a.hu : a.hv, half = flat ? a.hv : a.hu, wall = a.walls[side]!
@@ -717,8 +730,8 @@ class Filler {
     }
     if (!a.empty) for (let l = -long; l < long; l += 0.2) {
       const [x, z] = flat ? outward(a.axes, l + 0.1, across) : outward(a.axes, across, l + 0.1)
-      const wide = 0.09, box: V3 = flat ? [wide, t.size[1] / 2 - 0.04, deep / 2] : [deep / 2, t.size[1] / 2 - 0.04, wide]
-      if (this.host.overlaps({ at: [x, y + t.size[1] / 2 + 0.05, z], half: box, turn: a.axes.turn }).length) marks.push([[l, l + 0.2], "what the scene has there"])
+      const wide = 0.09, box: V3 = flat ? [wide, t.size[1] / 2 - 0.04, deep / 2 - 0.01] : [deep / 2 - 0.01, t.size[1] / 2 - 0.04, wide]
+      if (this.host.overlaps({ at: [x, y + t.size[1] / 2 + 0.05, z], half: box, turn: a.axes.turn }, this.running ?? -1).length) marks.push([[l, l + 0.2], this.thingIn(a, flat ? { u0: l, u1: l + 0.2, v0: across - deep / 2, v1: across + deep / 2 } : { u0: across - deep / 2, u1: across + deep / 2, v0: l, v1: l + 0.2 }) ?? "what the scene has there"])
     }
     const [low, high] = flat ? ["the west wall", "the east wall"] : ["the north wall", "the south wall"]
     let best = { long: 0, from: low, to: high }

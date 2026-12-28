@@ -96,8 +96,11 @@ export function questions(level: Layout, now: Now, asked: Asked & Pick<typeof ho
       const self = typeof from === "string" && a ? now.number(from) : -1, wanted = b && typeof to === "string" ? now.number(to) : -1
       return points.some(p => { const hit = asked.ray(eye, p, self); return !hit || hit.thing >= 0 && hit.thing === wanted || hit.share > 0.99 })
     },
-    fits: (what, where) => typeof what === "string"
-      ? settle(level, now.things(), now.kinds(), asked, `one more ${what}`, { put: what, where })
-      : settle(level, now.things(), { thing: { person: false, model: "", size: what, body: "still", use: false } }, asked, "it", { put: "thing", where }),
+    fits(what, where) {
+      const things = now.things(), kind = typeof what === "string" ? what : "thing"
+      let n = 2
+      while (things[`${kind}_${n}`]) n++
+      return settle(level, things, typeof what === "string" ? now.kinds() : { thing: { person: false, model: "", size: what, body: "still", use: false } }, asked, `${kind}_${n}`, { put: kind, where })
+    },
   }
 }

@@ -103,7 +103,7 @@ pub fn Stage.clear(mut st: Stage, mut m: ichor.motion.Motion) fails { ichor.moti
 }
 
 pub fn Stage.new(s: ichor.scene.Scene, start: math.Vec3, library: str, scripts: str) -> Stage {
-    Stage { ground: ichor.crowd.Ground.new(s, start.add(math.Vec3.new(0.0, 1.6, 0.0))), pawn: ichor.motion.Pawn.new(start), library: library.clone(), scripts: scripts.clone() }
+    Stage { ground: ichor.crowd.Ground.under(s, start.add(math.Vec3.new(0.0, 1.6, 0.0))), pawn: ichor.motion.Pawn.new(start), library: library.clone(), scripts: scripts.clone() }
 }
 
 /// The shapes that a thing can have, by their numbers: that of its own model first, and then those that a pose may ask for.

@@ -14,13 +14,13 @@ export const bistro = {
     dining_room: {
       frame: "bistro", from: [-6.3, 7.35], to: [5.95, 15.6], floor: 0.396, height: 3.4,
       walls: { north: { thick: 0.3, gap: 0.06 }, east: { thick: 0.5, gap: 0.12 }, west: { thick: 0.5, gap: 0.2 } },
-      spots: { middle: [-3.4, 10.4], north: [-2.6, 8.4], east: [2.4, 11.5], south: [-3.4, 13.9], west: [-4.2, 10.7] },
+      spots: { middle: [-3.4, 10.4], north: [-2.6, 8.4], east: [0.75, 11.65], south: [-3.4, 13.9], west: [-4.2, 10.7] },
     },
     // The step in front of the counter and what is behind it.
     bar: {
       frame: "bistro", from: [-1.4, 7.95], to: [5.85, 11.25], floor: 0.518, height: 2.7,
       walls: { north: { thick: 0.9, gap: 0.05 } },
-      spots: { middle: [-0.85, 10.3], north: [-0.8, 8.5], east: [3.7, 9], south: [2.65, 11.05], west: [-1, 9.1] },
+      spots: { middle: [-0.95, 10.65], north: [-0.95, 8.6], east: [0.45, 11.1], south: [-0.6, 11.1], west: [-1.15, 9] },
     },
     behind_bar: { frame: "bistro", from: [0.4, 8], to: [5.7, 9.6], floor: 0.518, height: 2.7, walls: { north: { thick: 0.9, gap: 0.05 } }, spots: { east: [5.2, 8.9], west: [0.8, 8.6] } },
     // The way to the toilets, with a painted door on each side.
@@ -32,13 +32,13 @@ export const bistro = {
     terrace: {
       frame: "terrace", from: [-6, 16.35], to: [5.2, 20.2], floor: 0.232, height: 2.3,
       walls: { north: { thick: 0.3, gap: 0.1 } },
-      spots: { middle: [-1.9, 17.8], north: [4.3, 16.9], east: [4.3, 17.6], south: [-5.8, 18], west: [-5.4, 17.3] },
+      spots: { middle: [-0.6, 20.1], north: [4.3, 16.9], east: [4.3, 17.6], south: [-5.8, 18], west: [-5.4, 17.3] },
     },
     // The tables below the windows, north of the corner door.
     side_terrace: {
       frame: "bistro", from: [-8.6, 4.9], to: [-6.95, 13.4], floor: 0.232, height: 2.6,
       walls: { east: { thick: 0.5, gap: 0.08 } },
-      spots: { middle: [-8.3, 7.85], north: [-8.2, 5], east: [-7.5, 7.85], south: [-8.4, 13.2], west: [-8.4, 10.7] },
+      spots: { middle: [-8.3, 7.85], north: [-8.2, 5], east: [-8.15, 7.85], south: [-8.4, 13.2], west: [-8.4, 10.7] },
     },
     square: { from: [-22.4, 5.6], to: [-14.6, 16], floor: 0.232, spots: { middle: [-18.4, 10], north: [-18.4, 6.4], east: [-15.4, 10.6], south: [-18, 15.2], west: [-21.7, 10] } },
     north_street: { frame: "north", from: [-13, -20], to: [-7.4, 2.4], floor: 0.19, spots: { middle: [-10.3, -9], north: [-10.3, -19], east: [-8, -9], south: [-10.3, 1.4], west: [-12.4, -9] } },

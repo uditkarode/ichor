@@ -56,6 +56,17 @@ test "what a wall shuts off is not open" {
     assert !g.is_open(0.0, 5.0)
 }
 
+test "someone who starts in a small closed room walks in there" {
+    let s = square()
+    block(mut s, math.Vec3.new(-1.6, 0.0, -1.6), math.Vec3.new(1.6, 2.8, -1.5))
+    block(mut s, math.Vec3.new(-1.6, 0.0, 1.5), math.Vec3.new(1.6, 2.8, 1.6))
+    block(mut s, math.Vec3.new(-1.6, 0.0, -1.6), math.Vec3.new(-1.5, 2.8, 1.6))
+    block(mut s, math.Vec3.new(1.5, 0.0, -1.6), math.Vec3.new(1.6, 2.8, 1.6))
+    block(mut s, math.Vec3.new(-1.6, 2.8, -1.6), math.Vec3.new(1.6, 2.9, 1.6))
+    let g = Ground.under(s, math.Vec3.new(0.5, 1.6, 0.0))
+    assert g.is_open(0.5, 0.0) && !g.is_open(0.0, 5.0)
+}
+
 test "people step onto curbs but not onto walls, and like the sidewalk" {
     let s = square()
     block(mut s, math.Vec3.new(3.0, 0.0, -15.0), math.Vec3.new(15.0, 0.14, 15.0))

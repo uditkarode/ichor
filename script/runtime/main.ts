@@ -234,7 +234,7 @@ const calls: Record<string, (text: string) => unknown> = {
     const w = (world = begin(seed ?? 1, null))
     const bot = new Bot(w, files, { place: w.s.place, play() {} }, () => ({ found: false, there: [] }))
     try {
-      const result = f({ bot, world: w.face, player: w.playerFace, level: laid!.map })
+      const result = f({ bot, world: w.face, player: w.playerFace, level: asked(laid!) })
       return { ok: true, result: plain(result), ...(w.logs.length ? { log: w.logs.slice(-40) } : {}), ...(w.problems.length ? { problems: takeProblems(w) } : {}) }
     } catch (e) { return { ok: false, failed: [{ step: bot.step, ...told(e) }], ...(w.logs.length ? { log: w.logs.slice(-40) } : {}) } }
   },
@@ -250,6 +250,15 @@ const calls: Record<string, (text: string) => unknown> = {
     return { why, ...(at[0] ? { at: at[0] } : {}), ...(at[1] ? { from: at[1] } : {}) }
   },
 }
+
+/** The questions about a place, for code of `ichor run`. */
+const asked = ({ questions: q }: Laid): object => ({
+  ...q,
+  fits(...args: Parameters<Laid["questions"]["fits"]>) {
+    const got = q.fits(...args)
+    return got instanceof Refusal ? { why: got.why, ...got.more } : { at: got.at, area: got.area }
+  },
+})
 
 /** Lets a bot play a test from the start of the place that is open. */
 function playTest(name: string, seed: number): { error: unknown; bot: Bot; w: World } {
