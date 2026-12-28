@@ -56,6 +56,12 @@ priv fn span(low: f32, high: f32, end: u32) -> (u32, u32) {
 /// Draws the parts in their order and returns a PNG file. The letters are those of the font.
 pub fn draw(font: Font, width: u32, height: u32, parts: [Part]) -> Vec<u8> fails { image.Error } {
     let paper: Vec<u8> = std.Vec.filled(width.to_u64() * height.to_u64() * 4, 255u8)
+    paint(font, width, height, parts, mut paper)
+    image.png_encode(image.Image { w: width, h: height, pixels: move paper })?
+}
+
+/// Draws the parts over a picture that is there, which has four bytes for each pixel.
+pub fn paint(font: Font, width: u32, height: u32, parts: [Part], mut paper: Vec<u8>) {
     for p in parts {
         if p.area.len() >= 6 {
             let way: f32 = if twice(p.area) < 0.0 { -1.0 } else { 1.0 }
@@ -93,7 +99,26 @@ pub fn draw(font: Font, width: u32, height: u32, parts: [Part]) -> Vec<u8> fails
             } }
         }
     }
-    image.png_encode(image.Image { w: width, h: height, pixels: move paper })?
+}
+
+/// A text on one line, with its middle at `middle`.
+pub fn Font.line(f: Font, text: str, middle: f32, line: f32, size: f32, color: u32) -> Part {
+    let letters: Vec<f32> = []
+    let x: f32 = 0.0
+    for c in text.chars() {
+        letters.push(c.to_f32())
+        letters.push(x)
+        x += f.wide(c) * size
+    }
+    for i in 0..letters.len() / 2 { letters[i * 2 + 1] = letters[i * 2 + 1] + middle - x / 2.0 }
+    Part { color, letters, size, line }
+}
+
+/// How wide a text is.
+pub fn Font.width_of(f: Font, text: str, size: f32) -> f32 {
+    let x: f32 = 0.0
+    for c in text.chars() { x += f.wide(c) * size }
+    x
 }
 
 test "areas in both directions, discs and letters are where they should be" { provide { std.sys.Host } {

@@ -57,27 +57,28 @@ export function questions(level: Layout, now: Now, asked: Asked & Pick<typeof ho
     }
     return p
   }
-  /** Points of the ground from which something is in reach, the best first. */
+  /** Open points of the ground from which something is in reach, the best first. */
   const ground = (what: Somewhere): V3[] => {
     const things = now.things(), p = typeof what === "string" ? things[what] : undefined
-    if (!p) return [typeof what === "string" ? free(what) : what]
-    if (p.person) return [p.at]
+    const onFloor = (x: number, z: number): V3[] => { const y = asked.open(x, z); return y === null ? [] : [[x, y, z]] }
+    if (!p || p.person) { const [x, y, z] = p ? p.at : typeof what === "string" ? free(what) : what; return asked.open(x, z) === null ? [] : [[x, y, z]] }
     let base = p
     while (base.on && things[base.on]) base = things[base.on]!
-    const x = axes(base.block.at[0], base.block.at[2], base.heading), [hu, , hv] = base.block.half, y = base.block.at[1] - base.block.half[1]
-    const out: V3[] = p.front ? [p.front] : []
-    for (const more of [0.4, 0.8]) for (const [u, v] of [[0, -hv - more], [-hu - more, 0], [hu + more, 0], [-hu, -hv - more], [hu, -hv - more], [0, hv + more]] as const) {
-      const [gx, gz] = outward(x, u, v)
-      if (Math.hypot(gx - p.block.at[0], gz - p.block.at[2]) > REACH) continue
-      const hit = asked.ray([gx, y + 1.2, gz], p.block.at, -1)
-      if (!hit || hit.thing >= 0 || hit.share > 0.99) out.push([gx, y, gz])
+    const x = axes(base.block.at[0], base.block.at[2], base.heading), [hu, , hv] = base.block.half
+    const out: V3[] = p.front ? onFloor(p.front[0], p.front[2]) : []
+    for (const more of [0.4, 0.8, 1.2, 1.6]) for (const [u, v] of [[0, -hv - more], [-hu - more, 0], [hu + more, 0], [-hu, -hv - more], [hu, -hv - more], [0, hv + more]] as const) for (const at of onFloor(...outward(x, u, v))) {
+      const flat = Math.hypot(at[0] - p.block.at[0], at[2] - p.block.at[2])
+      // Far from what it stands on, the height counts too: a picture over a bed is in reach there and a cup on the floor is not.
+      if ((more > 1 ? Math.hypot(flat, at[1] + EYES - p.block.at[1]) : flat) > REACH) continue
+      const hit = asked.ray([at[0], at[1] + 1.2, at[2]], p.block.at, -1)
+      if (!hit || hit.thing >= 0 || hit.share > 0.99) out.push(at)
     }
     return out
   }
   const way = (from: Somewhere, to: Somewhere): V3[] | null => {
-    const a = ground(from).find(p => asked.open(p[0], p[2]) !== null)
+    const a = ground(from)[0]
     if (a) for (const b of ground(to)) {
-      const w = asked.open(b[0], b[2]) === null ? null : asked.way(a, b)
+      const w = asked.way(a, b)
       if (w) return [a, ...w]
     }
     return null
@@ -86,7 +87,7 @@ export function questions(level: Layout, now: Now, asked: Asked & Pick<typeof ho
     at,
     before(what, from) {
       if (!now.things()[what]) return now.spots()[what] ? free(what) : null
-      const open = ground(what).filter(p => asked.open(p[0], p[2]) !== null)
+      const open = ground(what)
       return (from && open.find(p => asked.way(from, p) !== null)) ?? open[0] ?? null
     },
     areaOf: what => areaOf(level, at(what)),

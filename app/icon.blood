@@ -1,0 +1,225 @@
+/// The icon of a packed game: `icon.png` beside its `game.ts`, or the first letter of its title. Each system has a form of its own
+/// for the same picture in several sizes.
+namespace ichor
+
+/// Pixels along the side of the pictures in an icon.
+const ICON_SIZES: [u32; 7] = [16, 32, 48, 64, 128, 256, 512]
+/// The names of these in a file for the Mac, or none where it has no such size.
+priv const MAC_NAMES: [str; 7] = ["icp4", "ic11", "", "ic12", "ic07", "ic08", "ic09"]
+/// Windows shows no larger ones.
+priv const LARGEST_WINDOWS: u32 = 256
+
+/// The icon of a game as a PNG file for each of `ICON_SIZES`.
+fn icon_of(game: str, title: str) -> Vec<Vec<u8>> needs { std.sys.Fs } fails { Refused, std.sys.IoError, image.Error } {
+    let path = std.path.join(game, "icon.png")
+    let own = std.sys.Fs.exists(path)?
+    let picture = try { image.decode(if own { std.sys.Fs.read(path)? } else { letter_icon(title)? }, image.Caps {})? } catch {
+        std.sys.IoError { path: at, kind } => fail std.sys.IoError { path: at, kind }
+        _ => fail Refused { why: "$path is no picture that can be read. It has to be a PNG file, best with 512x512 pixels" }
+    }
+    let out: Vec<Vec<u8>> = []
+    for s in ICON_SIZES { out.push(image.png_encode(square_of(picture, s))?) }
+    out
+}
+
+/// The middle of a picture as a square with `side` pixels along each side. Each pixel is the mean of those that it takes the place of.
+fn square_of(p: image.Image, side: u32) -> image.Image {
+    let whole = std.num.min(p.w, p.h).to_u64()
+    let (left, top) = ((p.w.to_u64() - whole) / 2, (p.h.to_u64() - whole) / 2)
+    let n = side.to_u64()
+    let pixels: Vec<u8> = Vec.with_capacity(n * n * 4)
+    for y in 0..n { for x in 0..n {
+        let (x0, y0) = (x * whole / n, y * whole / n)
+        let (x1, y1) = (std.num.max((x + 1) * whole / n, x0 + 1), std.num.max((y + 1) * whole / n, y0 + 1))
+        let sum: [u64; 4] = [0; 4]
+        for v in y0..y1 { for u in x0..x1 {
+            let at = ((top + v) * p.w.to_u64() + left + u) * 4
+            let a = p.pixels[at + 3].to_u64()
+            for k in 0..3u64 { sum[k] = sum[k] + p.pixels[at + k].to_u64() * a }
+            sum[3] = sum[3] + a
+        } }
+        for k in 0..3u64 { pixels.push(if sum[3] == 0 { 0 } else { (sum[k] / sum[3]).to_u8() }) }
+        pixels.push((sum[3] / ((x1 - x0) * (y1 - y0))).to_u8())
+    } }
+    image.Image { w: side, h: side, pixels }
+}
+
+/// The first letter of a title on a dark square with round corners.
+priv fn letter_icon(title: str) -> Vec<u8> needs { std.sys.Fs } fails { Refused, std.sys.IoError, image.Error } {
+    let side: u32 = 512
+    let paper: Vec<u8> = std.Vec.filled(side.to_u64() * side.to_u64() * 4, 0u8)
+    let round: f32 = 112.0
+    for y in 0..side { for x in 0..side {
+        let out: fn(f32, f32, f32) -> f32 = { v, side, round => std.f32.max(std.f32.max(round - v, v - (side - round)), 0.0) }
+        let (dx, dy) = (out(x.to_f32() + 0.5, side.to_f32(), round), out(y.to_f32() + 0.5, side.to_f32(), round))
+        let at = (y.to_u64() * side.to_u64() + x.to_u64()) * 4
+        for k in 0..3u64 { paper[at + k] = [28u8, 28, 34][k] }
+        paper[at + 3] = (std.f32.clamp(round - std.f32.hypot(dx, dy) + 0.5, 0.0, 1.0) * 255.0).to_u8()
+    } }
+    let font = try { ichor.interface.Font.new(std.sys.Fs.read("script/fonts/serif_bold.ttf")?)? } catch { ichor.interface.BadFont { .. } => fail Refused { why: "the letters in script/fonts can't be read" }, _ => ? }
+    let letter = ""
+    for c in title.chars() { if letter == "" && c > 32 { letter.push_char(c) } }
+    ichor.interface.paint(font, side, side, [font.line(letter, side.to_f32() / 2.0, 372.0, 330.0, 0xe8e6e1)], mut paper)
+    image.png_encode(image.Image { w: side, h: side, pixels: move paper })?
+}
+
+/// An icon as a file for the Mac.
+fn mac_icon(pictures: [Vec<u8>]) -> Vec<u8> {
+    let all = std.bytes.Bytes.new()
+    for i in 0..pictures.len() {
+        if MAC_NAMES[i] == "" { continue }
+        all.push_str(MAC_NAMES[i])
+        all.push_u32_be(pictures[i].len().to_u32() + 8)
+        all.push_bytes(pictures[i])
+    }
+    let out = std.bytes.Bytes.new()
+    out.push_str("icns")
+    out.push_u32_be(all.len().to_u32() + 8)
+    out.push_bytes(all)
+    out.into_vec()
+}
+
+/// What Windows is told about the program: that paths can be long, and that the window counts real pixels.
+priv const MANIFEST: str = """
+    <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+      <trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo>
+      <compatibility xmlns="urn:schemas-microsoft-com:compatibility.v1"><application><supportedOS Id="{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}"/></application></compatibility>
+      <application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings>
+        <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+        <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+        <longPathAware xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">true</longPathAware>
+      </windowsSettings></application>
+    </assembly>
+    """
+
+priv fn at16(b: [u8], at: u64) -> u64 { std.bytes.load_u16_le(b, at).to_u64() }
+priv fn at32(b: [u8], at: u64) -> u64 { std.bytes.load_u32_le(b, at).to_u64() }
+priv fn set32(mut b: Vec<u8>, at: u64, v: u64) { for k in 0..4u64 { b[at + k] = ((v >> (k * 8)) & 255).to_u8() } }
+priv fn up_to(v: u64, step: u64) -> u64 { (v + step - 1) / step * step }
+
+/// The numbers that Windows has for the kinds of things inside of a program.
+priv const ICON: u32 = 3
+priv const ICON_GROUP: u32 = 14
+priv const MANIFEST_KIND: u32 = 24
+priv const ENGLISH: u32 = 1033
+
+/// The section of a program that has the icon and the manifest, for the address `at` in memory. It is a tree: kinds, then
+/// numbers, then languages.
+priv fn resources(pictures: [Vec<u8>], at: u32) -> Vec<u8> {
+    let small: Vec<u64> = [i for i in 0..pictures.len() if ICON_SIZES[i] <= LARGEST_WINDOWS]
+    let group = std.bytes.Bytes.new()
+    for x in [0u32, 1, small.len().to_u32()] { group.push_u16_le(x.to_u16()) }
+    for k in 0..small.len() {
+        let side = ICON_SIZES[small[k]]
+        // 0 stands for 256.
+        for x in [side % 256, side % 256, 0, 0] { group.push_byte(x.to_u8()) }
+        group.push_u16_le(1)
+        group.push_u16_le(32)
+        group.push_u32_le(pictures[small[k]].len().to_u32())
+        group.push_u16_le(k.to_u16() + 1)
+    }
+    let items: Vec<(u32, u32, Vec<u8>)> = [(ICON, k.to_u32() + 1, pictures[small[k]].clone()) for k in 0..small.len()]
+    items.push((ICON_GROUP, 1, group.into_vec()))
+    items.push((MANIFEST_KIND, 1, std.bytes.of_str(MANIFEST.trim())))
+
+    let kinds: [(u32, u32); 3] = [(ICON, small.len().to_u32()), (ICON_GROUP, 1), (MANIFEST_KIND, 1)]
+    let head: fn(mut std.bytes.Bytes, u32) = { b, count =>
+        for _ in 0..3 { b.push_u32_le(0) }
+        b.push_u16_le(0)
+        b.push_u16_le(count.to_u16())
+    }
+    let folder: u32 = 0x8000_0000
+    let numbers_at: u32 = 16 + 3 * 8
+    let languages_at = numbers_at + 3 * 16 + items.len().to_u32() * 8
+    let entries_at = languages_at + items.len().to_u32() * 24
+    let data_at = up_to((entries_at + items.len().to_u32() * 16).to_u64(), 8).to_u32()
+    let b = std.bytes.Bytes.new()
+    head(mut b, 3)
+    let next = numbers_at
+    for k in kinds {
+        b.push_u32_le(k.0)
+        b.push_u32_le(folder | next)
+        next += 16 + k.1 * 8
+    }
+    let i: u32 = 0
+    for k in kinds {
+        head(mut b, k.1)
+        for _ in 0..k.1 {
+            b.push_u32_le(items[i.to_u64()].1)
+            b.push_u32_le(folder | (languages_at + i * 24))
+            i += 1
+        }
+    }
+    for k in 0..items.len().to_u32() {
+        head(mut b, 1)
+        b.push_u32_le(ENGLISH)
+        b.push_u32_le(entries_at + k * 16)
+    }
+    let place = data_at
+    for x in items {
+        for w in [at + place, x.2.len().to_u32(), 0, 0] { b.push_u32_le(w) }
+        place = up_to((place + x.2.len().to_u32()).to_u64(), 8).to_u32()
+    }
+    for x in items {
+        while b.len() % 8 != 0 { b.push_byte(0) }
+        b.push_bytes(x.2)
+    }
+    b.into_vec()
+}
+
+/// A Windows program with an icon, that opens no console window. The new resources take the place of those in `exe`.
+fn windows_program(move exe: Vec<u8>, pictures: [Vec<u8>]) -> Vec<u8> fails { Refused } {
+    let odd = Refused { why: "build/windows/ichor.exe is not as tools/windows/build.sh makes it" }
+    if exe.len() < 1024 || at16(exe, 0) != 0x5a4d { fail odd }
+    let pe = at32(exe, 0x3c)
+    if pe + 400 > exe.len() || at32(exe, pe) != 0x4550 || at16(exe, pe + 24) != 0x20b { fail odd }
+    let sections = at16(exe, pe + 6)
+    let options = pe + 24
+    let table = options + at16(exe, pe + 20)
+    let (in_memory, in_file) = (at32(exe, options + 32), at32(exe, options + 36))
+    let row = table + sections * 40
+    let resource_entry = options + 112 + 2 * 8
+    if row + 40 > at32(exe, options + 60) { fail odd }
+    let last = row - 40
+    let at = up_to(at32(exe, last + 12) + at32(exe, last + 8), in_memory)
+    let added = resources(pictures, at.to_u32())
+    while exe.len() % in_file != 0 { exe.push(0) }
+    let file_at = exe.len()
+
+    exe[pe + 6] = (sections + 1).to_u8()
+    // 2 is a program with windows, and 3 one with a console.
+    exe[options + 68] = 2
+    set32(mut exe, options + 56, up_to(at + added.len(), in_memory))
+    set32(mut exe, resource_entry, at)
+    set32(mut exe, resource_entry + 4, added.len())
+    let name = std.bytes.of_str(".rsrc")
+    for k in 0..40u64 { exe[row + k] = if k < name.len() { name[k] } else { 0 } }
+    set32(mut exe, row + 8, added.len())
+    set32(mut exe, row + 12, at)
+    set32(mut exe, row + 16, up_to(added.len(), in_file))
+    set32(mut exe, row + 20, file_at)
+    // Data that can be read.
+    set32(mut exe, row + 36, 0x4000_0040)
+    exe.append_copy(added)
+    while exe.len() % in_file != 0 { exe.push(0) }
+    exe
+}
+
+test "a square is the middle of a picture, and clear pixels give no color" {
+    let p = image.Image { w: 4, h: 2, pixels: [9, 9, 9, 255, 200, 0, 0, 255, 0, 0, 0, 0, 9, 9, 9, 255, 9, 9, 9, 255, 100, 0, 0, 255, 0, 0, 0, 0, 9, 9, 9, 255] }
+    let s = square_of(p, 1)
+    assert s.pixels == [150u8, 0, 0, 127]
+}
+
+test "the tree of resources leads to each picture" {
+    let pictures: Vec<Vec<u8>> = [std.Vec.filled(20 + i, i.to_u8()) for i in 0..ICON_SIZES.len()]
+    let b = resources(pictures, 0x1000)
+    let next: fn([u8], u64, u64) -> u64 = { b, folder, i => at32(b, folder + 16 + i * 8 + 4) & 0x7fff_ffff }
+    // The kind icon, its third picture, and its only language.
+    let entry = next(b, next(b, next(b, 0, 0), 2), 0)
+    let at = at32(b, entry) - 0x1000
+    assert at32(b, entry + 4) == 22 && b[at] == 2 && b[at + 21] == 2
+    let group = at32(b, next(b, next(b, next(b, 0, 1), 0), 0)) - 0x1000
+    assert at16(b, group + 4) == 6 && b[group + 6] == 16 && b[group + 6 + 5 * 14] == 0
+}

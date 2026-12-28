@@ -40,6 +40,8 @@ Past find_past(FRAME, uint2 px, Pixel x) {
     w.at = pixel_before(F, px, tex_read(F.motion, px).xy) - 0.5f;
     w.open = 0u;
     if (x.t < 0.0f || F.reset != 0u || F.relight != 0u) return w;
+    int2 was = int2(floor(w.at + 0.5f));
+    if (inside(F, was) && history_lost(F, pixel_index(F, px), pixel_index(F, uint2(was)), x) > MOSTLY_LOST) return w;
     // Mirror images move with what they show, which lies behind the surface.
     float reach = tex_read(F.specular_distance, px).x;
     if (reach > 0.0f && mirror_share(F, px, x) > 0.5f) {

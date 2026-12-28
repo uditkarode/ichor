@@ -90,3 +90,18 @@ test "people do movements of the game, and go on in a stance until it is over" {
         assert wrong.contains("\"ok\":false") && wrong.contains("\"valid\":[\"salute\"")
     }
 }
+
+test "a goal is reached by a button of a screen that stops the world, and hidden things take no room" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = write_game([
+            ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\", state: { asks: false, over: false } })\n")
+            ("kinds/box.ts", "import { kind } from \"ichor\"\nexport default kind({ model: { box: [0.5, 0.5, 0.5] }, state: { sold: false }, pose: ({ self }) => ({ shown: !self.sold }) })\n")
+            ("places/yard.ts", "import { place, put } from \"ichor\"\nexport default place({\n  things: { one: put(\"box\", { at: [0, 0, 0] }), two: put(\"box\", { at: [2, 0, 0] }) },\n  start: { at: [0, 0, 4] },\n  goal: ({ world }) => world.state.over,\n})\n")
+            ("ui/end.tsx", "import { screen } from \"ichor\"\nexport default screen({\n  pauses: true,\n  show: ({ world }) => world.state.asks,\n  view: ({ world }) => <box style={{ padding: 40, backgroundColor: \"#101010\" }}><button press={() => { world.state.over = true }}><text>Done</text></button></box>,\n})\n")
+            ("tests/end.ts", "import { test } from \"ichor\"\nexport default test({\n  place: \"yard\",\n  play({ bot, world, expect }) {\n    const [one, two] = [world.thing(\"one\"), world.thing(\"two\")]\n    let why = \"\"\n    try { two.put({ at: [0, 0, 0] }) } catch (e) { why = String(e) }\n    expect(why.includes(\"one is in the way\"), `it takes its room: $${why}`)\n    one.sold = true\n    bot.wait(0.1)\n    two.put({ at: [0, 0, 0] })\n    expect(two.at[0] === 0, \"what is hidden takes none\")\n    world.state.asks = true\n    bot.click(\"Done\")\n    expect(world.stage === \"won\", `the game is over: $${world.stage}`)\n  },\n})\n")
+        ])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        let told = attempt(folders, LIBRARY, Aim {})?
+        assert told.contains("\"ok\":true,\"passed\":1")
+    }
+}

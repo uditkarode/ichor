@@ -175,6 +175,41 @@ float history_worth(FRAME, uint at, uint count) {
     return min(float(count), mix(MOST_PATHS, 1.0f, pow(copies, 0.3f)));
 }
 
+// The same share for the cells of the light cache around a point of a surface. Single cells have few samples, and neighbors that
+// come to different answers would show as spots.
+#define LOST_PLACES 8
+#define LOST_REACH 1.2f
+float cells_lost(FRAME, float3 p, float3 n, uint at) {
+    uint rng = random_seed(uint2(at, 0u), F.frame, 64u);
+    float3 t, b;
+    basis(n, t, b);
+    float sum = 0.0f, known = 0.0f;
+    for (int i = 0; i < LOST_PLACES; i++) {
+        float2 u = (random2(rng) - 0.5f) * LOST_REACH;
+        uint cell = cache_find(F, cell_place(F, p + t * u.x + b * u.y, n, float3(random2(rng), random(rng))));
+        if (cell == NO_HIT) continue;
+        sum += 1.0f - exp2(-abs(cell_fell(F.cells[cell])));
+        known += 1.0f;
+    }
+    return known > 0.0f ? sum / known : 0.0f;
+}
+
+// How much of the light that a pixel had in the last frame is no longer right, from 0 to 1, since lamps changed: from what they
+// do to its surface, and from what the light cache found out about all light around it.
+float history_lost(FRAME, uint at, uint before, Pixel x) {
+    if (!lamps_changed(F) || x.t < 0.0f) return 0.0f;
+    float3 n = unpack_direction(x.n), v = normalize(F.camera_position - float3(x.p));
+    float white = max(luminance(pixel_white(F, x, v)), 0.01f);
+    Path q = F.paths_before[before];
+    if ((q.tag & PATH_LIGHT) != 0u && is_from_changed(F, float3(q.p))) return 1.0f;
+    float lost = share_changed_from(luminance(max(unpack_signed_light(q.color), float3(0.0f))) / white, light_changed(F, x.p, n, -1));
+    return max(lost, cells_lost(F, x.p, unpack_direction(x.ng), at));
+}
+// From here on the past of a pixel is not worth a look.
+#define ALL_LOST 0.9f
+// And from here on the past of a denoiser is not.
+#define MOSTLY_LOST 0.3f
+
 // Whether a pixel gets new paths in this frame. Where the past is worth a lot, every other frame is enough. In between, a
 // pixel holds on to the light it had, together with the surface that this light was found for. That surface has to be where
 // it was, and not much darker than the one that the pixel shows now.
@@ -187,5 +222,6 @@ bool paths_are_due(FRAME, uint2 px, Pixel x, float2 motion) {
     uint j = pixel_index(F, uint2(p));
     Pixel y = F.surfaces_before[j];
     if ((pixel_flags(y) & PIXEL_HELD) != 0u || compatibility(x, y) < SAME_PLACE || history_worth(F, j, tag_count(F.paths_before[j].tag)) < MOST_PATHS * 0.4f) return true;
+    if (history_lost(F, pixel_index(F, px), j, x) > 0.05f) return true;
     return any(pixel_white(F, x, normalize(F.camera_position - float3(x.p))) > WHITER_MOST * pixel_white(F, y, normalize(F.camera_position - float3(y.p))));
 }

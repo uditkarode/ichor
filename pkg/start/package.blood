@@ -1,0 +1,10 @@
+/// What a program that was started with a double click needs of the system: its folder, a file for its log, and a message
+/// for the person when it can't run.
+Package {
+    name: "ichor_start"
+    ffi: Ffi {
+        symbols: ["ichor_start_*"]
+        common: Link { c_sources: ["start.c"], c_flags: ["-O2", "-D_GNU_SOURCE"] }
+        macos: Link { frameworks: ["CoreFoundation"] }
+    }
+}
