@@ -95,7 +95,7 @@ priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool, mut focused: 
                 if name == "escape" { holds = false }
                 if down { s.hold(name, LONG_AGO)? } else { s.let_go(name) }
             }
-            .Mouse { x, y } => if holds {
+            .Mouse { x, y } => if holds && s.plays.len() > 0 && s.plays[0].mouse_free { s.point(x, y) } else if holds {
                 s.turn(x * TURN, -y * TURN)
                 s.stale = true
             }
@@ -107,7 +107,7 @@ priv fn follow(mut s: Session, w: ichor.gpu.Window, grabbed: bool, mut focused: 
                 }
                 holds = true
             }
-            .Scroll { by } => { s.r.speed = std.f32.clamp(s.r.speed * std.f32.exp(by * 0.02), 0.1, 200.0) }
+            .Scroll { by } => if s.plays.len() > 0 { s.turn_wheel(by) } else { s.r.speed = std.f32.clamp(s.r.speed * std.f32.exp(by * 0.02), 0.1, 200.0) }
             .Focus { on } => {
                 // Another program gets the keys that go up from now on. Those of the command `press` end by themselves.
                 if focused && !on {

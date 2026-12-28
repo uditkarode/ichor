@@ -74,3 +74,18 @@ test "an endless loop ends with its line" {
         assert answer.contains("\"ok\":false") && answer.contains("kinds/box.ts:5")
     }
 }
+
+/// A screen with a button that opens the box, and a test that presses it.
+priv const PANEL: str = "import { screen } from \"ichor\"\nexport default screen({\n  show: ({ world }) => !world.thing(\"box\").open,\n  view: ({ world }) => (\n    <box style={{ width: 300, height: 200, backgroundColor: \"#101418\", padding: 20 }}>\n      <button press={() => { world.thing(\"box\").open = true }}><text style={{ fontSize: 20 }}>Open</text></button>\n    </box>\n  ),\n})\n"
+
+test "a bot presses the button of a screen, and a screen that can't be read is told" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let clicks = OPENS.replace("bot.use(\"box\")", "bot.click(\"Open\")")
+        let answer = tried([("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("ui/panel.tsx", PANEL), ("tests/opens.ts", clicks.clone())])?
+        assert answer.contains("\"ok\":true,\"passed\":1")
+        let other = tried([("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("ui/panel.tsx", PANEL), ("tests/opens.ts", clicks.replace("\"Open\"", "\"Close\""))])?
+        assert other.contains("there is no button") && other.contains("\"valid\":[\"Open\"]")
+        let dark = tried([("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("ui/panel.tsx", PANEL.replace("fontSize: 20", "fontSize: 20, color: \"#20242a\"")), ("tests/opens.ts", clicks.clone())])?
+        assert dark.contains("\"ok\":false") && dark.contains("contrast")
+    }
+}

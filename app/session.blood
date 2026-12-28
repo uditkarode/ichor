@@ -304,6 +304,7 @@ priv fn Session.come_to(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ich
     s.frames += 1
     s.fit()?
     s.r.between = s.between
+    s.paint_screens()?
 }
 
 /// Draws the world once more as it is, without time going by.
@@ -333,6 +334,7 @@ pub fn Session.flow(mut s: Session, seconds: f32, rate: f64) needs { ichor.gpu.G
     s.frames += 1
     s.fit()?
     s.r.between = worth_making(s.load * rate / 1000.0, s.between, s.r.between)
+    s.paint_screens()?
     s.r.draw_ahead(seconds)?
     s.stale = false
     s.gpu_ms = s.r.gpu_ms
@@ -797,12 +799,19 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         "flicker" => s.flicker(w, mut j)?
         "record" => s.record(w, mut j)?
         "game" => {
-            if s.plays.len() == 0 { fail Refused { why: "no game runs here", example: "ichor play game=games/cafe_night" } }
-            let now = try { s.plays[0].ask(mut s.motion, "engine_now", "")? } catch { ichor.game.Wrong { json } => fail refusal_in(json), _ => ? }
+            let now = s.ask_play("engine_now", "")?
             try {
                 j.field_raw("game", now)?
                 if s.plays[0].wrong != "" { j.field_raw("files", s.plays[0].wrong)? }
             } catch { std.json.Bad { .. } => fail Refused { why: "the state of the game can't be read" } }
+        }
+        "screens" => {
+            let now = s.ask_play("engine_screens", "")?
+            try { j.field_raw("shown", now)? } catch { std.json.Bad { .. } => {} }
+        }
+        "click" => {
+            let _ = s.ask_play("engine_click", w.plain[0])?
+            s.run_on(1, 1.0 / 60.0)?
         }
         "replay" => s.replay(w, mut j)?
         "strip" => s.strip(w, mut j)?

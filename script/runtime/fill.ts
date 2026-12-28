@@ -1,0 +1,1003 @@
+/**
+ * Puts the things of a place where their relations say. What refers to another thing comes after it, and the rest in an
+ * order that depends on their names, sizes and relations, so that the order in the file does not matter. Each thing looks
+ * through its places in a fixed order and takes the first that fits: it stands on something, cuts into nothing, leaves
+ * doorways and the start free, keeps all free ground connected, and has room for a person before it if it can be used.
+ */
+import type { Block, host, Q4, V3 } from "./host.js"
+import { axes, chance, freeSpans, HEADING, inward, meters, nearestFirst, outward, overlap, RADIANS, SIDES, sideOf, slab, towards, turned, within, wrap } from "./flat.js"
+import type { Axes, Rect, Side, Slab, Span } from "./flat.js"
+import { areaOf, isIn, outer } from "./areas.js"
+import type { AreaAt, DoorAt, Facing, Layout, PlaceFacts, PutFacts, WhereFacts } from "./areas.js"
+import { Refusal, unknown } from "./refusal.js"
+
+/** What has to be known about a kind to put things of it somewhere. */
+export interface KindFacts {
+  readonly person: boolean
+  /** The model whose size the engine knows. */
+  readonly model: string
+  /** Width, height and depth, for a kind whose size is known already: a box, or a person. */
+  readonly size?: V3
+  /** Meters above its bottom where things on it stand. Its top by default. */
+  readonly top?: number
+  readonly body: "still" | "loose" | "thin"
+  /** Whether someone has to get at it: it has a rule for `use`, or can be carried. */
+  readonly use: boolean
+}
+export type KindsFacts = Readonly<Record<string, KindFacts>>
+/** The questions that are asked here. */
+export type Asked = Pick<typeof host, "size" | "floor" | "open" | "way" | "overlaps">
+
+export interface Placed {
+  readonly name: string
+  readonly kind: string
+  readonly person: boolean
+  readonly body: "still" | "loose" | "thin"
+  /** The origin of its model, or the feet of a person. */
+  readonly at: V3
+  readonly heading: number
+  readonly turn: Q4
+  /** What it takes up. */
+  readonly block: Block
+  readonly area: string | null
+  /** The thing or surface that it stands on. */
+  readonly on: string | null
+  /** The height at which things on it stand. */
+  readonly top: number
+  /** Whether it has a wall at its back. */
+  readonly walled: boolean
+  /** Where someone stands to use it, on the ground before it, or nothing when nobody has to. */
+  readonly front: V3 | null
+}
+export interface Filled {
+  readonly things: Readonly<Record<string, Placed>>
+  /** Where the player begins, with the heading in radians. */
+  readonly start: { readonly at: V3; readonly heading: number }
+  /** Spots of the level, moved to open ground beside what stands on them. */
+  readonly spots: Readonly<Record<string, V3>>
+  /** `at` of each is where in the place: "things.safe". */
+  readonly refused: readonly Refusal[]
+}
+
+/** Meters of free ground that using something needs before it, and what a person takes up. */
+export const FRONT = 0.8
+const PERSON: V3 = [0.5, 1.8, 0.5]
+const BODY = 0.3
+const CELL = 0.2
+/** Cells of a corner that is too small to be missed when something closes it. */
+const SMALL = 25
+/** How much two things may share and still not cut into each other. */
+const TOUCH = 0.005
+/** Heights that a foot steps over. */
+const STEP = 0.03
+
+/** Something that a new thing has to stay clear of, along the axes of an area. */
+interface Taken extends Rect { y0: number; y1: number; name: string; of: string; what: "thing" | "front" | "door" | "start" | "patrol" | "window"; hard: boolean }
+
+interface Item {
+  name: string
+  kind: string
+  facts: KindFacts
+  where: PutFacts["where"]
+  size: V3
+  middle: V3
+  /** Whether it belongs to the ways on the ground: it stands there, and nobody walks through or pushes it aside. */
+  blocks: boolean
+}
+/** How a place is tried. */
+interface Try {
+  /** Whether to stay away from what is only better left free, and further from other things. */
+  loose: boolean
+  /** The thing that this one belongs to, which may stand in its front and has its own there. */
+  beside: string | null
+  /** The height that it stands or hangs at, and what it is on. Without it, the ground. */
+  y: number | null
+  on: string | null
+  walled: Side | null
+  /** Whether a doorway may be stood in. */
+  doors: boolean
+}
+const TRY: Try = { loose: true, beside: null, y: null, on: null, walled: null, doors: false }
+
+const isAlong = (s: Side): boolean => s === "north" || s === "south"
+const signOf = (s: Side): number => s === "south" || s === "east" ? 1 : -1
+const isSide = (s: string | undefined): s is Side => (SIDES as readonly string[]).includes(s ?? "")
+const doorName = (d: DoorAt, area: string): string => d.spots.includes(`${area}.door`) ? "the door" : `the door to ${d.of === area ? d.to : d.of}`
+
+/** One area with all that is in it. */
+class Board {
+  readonly area: AreaAt
+  readonly taken: Taken[] = []
+  private readonly host: Asked
+  private readonly nu: number
+  private readonly nv: number
+  /** For each cell of the ground 0 when it is not known, 1 when a body can stand there, and 2 when it can't. */
+  private readonly cells: Uint8Array
+  private readonly seen: Uint32Array
+  private round = 0
+  private readonly needed = new Map<number, string>()
+
+  constructor(area: AreaAt, host: Asked) {
+    this.area = area
+    this.host = host
+    this.nu = Math.max(1, Math.ceil(2 * area.hu / CELL - 0.01))
+    this.nv = Math.max(1, Math.ceil(2 * area.hv / CELL - 0.01))
+    this.cells = new Uint8Array(this.nu * this.nv)
+    this.seen = new Uint32Array(this.nu * this.nv)
+  }
+
+  private u(i: number): number { return -this.area.hu + (i + 0.5) * CELL }
+  private v(k: number): number { return -this.area.hv + (k + 0.5) * CELL }
+  cell(u: number, v: number): number {
+    const i = Math.floor((u + this.area.hu) / CELL), k = Math.floor((v + this.area.hv) / CELL)
+    return i < 0 || k < 0 || i >= this.nu || k >= this.nv ? -1 : k * this.nu + i
+  }
+  /** 1 when a body can stand in a cell, 2 when it can't, and 3 beyond the area where nothing closes it. */
+  private state(i: number, k: number): number {
+    const w = this.area.walls
+    if (i < 0) return w.west ? 2 : 3
+    if (i >= this.nu) return w.east ? 2 : 3
+    if (k < 0) return w.north ? 2 : 3
+    if (k >= this.nv) return w.south ? 2 : 3
+    const c = k * this.nu + i
+    let s = this.cells[c]!
+    if (!s) {
+      const u = this.u(i), v = this.v(k), a = this.area, r = BODY - 0.05
+      if (w.west && u < r - a.hu || w.east && u > a.hu - r || w.north && v < r - a.hv || w.south && v > a.hv - r) s = 2
+      else if (a.empty) s = 1
+      else { const [x, z] = outward(a.axes, u, v); s = this.host.open(x, z) === null ? 2 : 1 }
+      this.cells[c] = s
+    }
+    return s
+  }
+  isOpen(u: number, v: number): boolean {
+    const c = this.cell(u, v)
+    return c >= 0 && this.state(c % this.nu, Math.floor(c / this.nu)) === 1
+  }
+  need(u: number, v: number, name: string): void { const c = this.cell(u, v); if (c >= 0) this.needed.set(c, name) }
+  forget(name: string): void { for (const [c, n] of this.needed) if (n === name) this.needed.delete(c) }
+
+  private range(r: Rect): [i0: number, i1: number, k0: number, k1: number] {
+    const b = BODY - 0.02, a = this.area
+    return [Math.ceil((r.u0 - b + a.hu) / CELL - 0.5), Math.floor((r.u1 + b + a.hu) / CELL - 0.5), Math.ceil((r.v0 - b + a.hv) / CELL - 0.5), Math.floor((r.v1 + b + a.hv) / CELL - 0.5)]
+  }
+  block(r: Rect): void {
+    const [i0, i1, k0, k1] = this.range(r)
+    for (let k = Math.max(k0, 0); k <= Math.min(k1, this.nv - 1); k++) for (let i = Math.max(i0, 0); i <= Math.min(i1, this.nu - 1); i++) this.cells[k * this.nu + i] = 2
+  }
+
+  /**
+   * What would be cut off from the rest if something stood there: its name, or nothing when all stays connected. The
+   * ground can only fall apart when what is free around the thing does. `pockets` gets the cells of small corners that nobody needs
+   * and that would be closed.
+   */
+  cutsOff(r: Rect, pockets: number[]): string | null {
+    const [i0, i1, k0, k1] = this.range(r), nu = this.nu
+    // The cells around it in turn, as parts that are free without a gap.
+    const around: number[] = []
+    let last = 2, parts = 0
+    const step = (i: number, k: number): void => {
+      const s = this.state(i, k)
+      if (s !== 2) {
+        if (last === 2) parts++
+        around.push(parts, i, k, s)
+      }
+      last = s
+    }
+    for (let i = i0 - 1; i <= i1 + 1; i++) step(i, k0 - 1)
+    for (let k = k0; k <= k1 + 1; k++) step(i1 + 1, k)
+    for (let i = i1; i >= i0 - 1; i--) step(i, k1 + 1)
+    for (let k = k1; k >= k0; k--) step(i0 - 1, k)
+    if (last !== 2 && around.length && around[1] === i0 - 1 && around[2] === k0 - 1 && parts > 1) {
+      for (let n = around.length - 4; n >= 0 && around[n] === parts; n -= 4) around[n] = 1
+      parts--
+    }
+    if (parts < 2) return null
+    // Whether the parts meet somewhere else: walks from one of them until all are found.
+    const at = new Map<number, number>(), beyond: number[] = [], reached = new Set<number>()
+    for (let n = 0; n < around.length; n += 4) {
+      if (around[n + 3] === 3) beyond.push(around[n]!)
+      else at.set(around[n + 2]! * nu + around[n + 1]!, around[n]!)
+    }
+    this.round++
+    const grounds: { size: number; needs: string | null; cells: number[] }[] = []
+    let out = false
+    for (const [first, part] of at) {
+      if (reached.has(part)) continue
+      const cells = [first], most = grounds.length ? SMALL + 1 : Infinity
+      let needs: string | null = null, leaves = false
+      this.seen[first] = this.round
+      for (let n = 0; n < cells.length && cells.length < most; n++) {
+        const c = cells[n]!, i = c % nu, k = (c - i) / nu, p = at.get(c)
+        if (p !== undefined) reached.add(p)
+        needs ??= this.needed.get(c) ?? null
+        for (let d = 0; d < 4; d++) {
+          const i2 = i + (d === 0 ? 1 : d === 1 ? -1 : 0), k2 = k + (d === 2 ? 1 : d === 3 ? -1 : 0)
+          if (i2 >= i0 && i2 <= i1 && k2 >= k0 && k2 <= k1) continue
+          const s = this.state(i2, k2)
+          if (s === 3) { if (!leaves) { leaves = true; for (const b of beyond) reached.add(b) } }
+          else if (s === 1 && this.seen[k2 * nu + i2] !== this.round) { this.seen[k2 * nu + i2] = this.round; cells.push(k2 * nu + i2) }
+        }
+        if (!grounds.length && reached.size === parts) return null
+      }
+      // All that leads out of the area is one ground.
+      if (leaves && out) continue
+      if (leaves) out = true
+      grounds.push({ size: leaves ? Infinity : cells.length, needs, cells })
+    }
+    if (beyond.length && !out) grounds.push({ size: Infinity, needs: null, cells: [] })
+    // Several grounds that are not connected: the largest stays, and the others have to be small and of no use.
+    grounds.sort((a, b) => b.size - a.size || Number(b.needs !== null) - Number(a.needs !== null))
+    for (const g of grounds.slice(1)) {
+      if (g.needs || g.size > SMALL) return g.needs ?? "a part of the ground"
+      pockets.push(...g.cells)
+    }
+    return null
+  }
+  close(cells: readonly number[]): void { for (const c of cells) this.cells[c] = 2 }
+}
+
+class Filler {
+  readonly level: Layout
+  readonly host: Asked
+  readonly kinds: KindsFacts
+  readonly placed: Record<string, Placed> = {}
+  /** Why the last try did not work, for people. */
+  why = ""
+  /** How often each reason came up, when someone wants to know. */
+  tally: Map<string, number> | null = null
+  private readonly boards: Record<string, Board> = {}
+  private readonly sizes: Record<string, { size: V3; middle: V3 } | null>
+  private readonly zones: { slab: Slab; name: string; of: string; what: Taken["what"]; hard: boolean; y0: number; y1: number }[] = []
+
+  /** While a place runs the engine tells what is in the way, and this is the number of the thing that is put. */
+  private readonly running: number | null
+
+  constructor(level: Layout, kinds: KindsFacts, host: Asked, sizes: Record<string, { size: V3; middle: V3 } | null>, patrols: readonly (readonly [spot: string, who: string])[], running: number | null = null) {
+    this.level = level
+    this.running = running
+    this.kinds = kinds
+    this.host = host
+    this.sizes = sizes
+    const s = level.start.at
+    this.zones.push({ slab: { x: s[0], z: s[2], hu: 0.35, hv: 0.35, turn: 0 }, name: "the start", of: "", what: "start", hard: true, y0: s[1], y1: s[1] + 1.8 })
+    for (const [spot, who] of patrols) { const p = level.spots[spot]; if (p) this.zones.push({ slab: { x: p[0], z: p[2], hu: 0.35, hv: 0.35, turn: 0 }, name: `${spot}, where ${who} goes`, of: who, what: "patrol", hard: false, y0: p[1], y1: p[1] + 1.8 }) }
+  }
+
+  board(name: string): Board {
+    const had = this.boards[name]
+    if (had) return had
+    const it = this.level.areas[name]!, a = this.running === null ? it : { ...it, empty: false }, b = new Board(a, this.host), mine = { u0: -a.hu, u1: a.hu, v0: -a.hv, v1: a.hv }
+    this.boards[name] = b
+    const add = (r: Rect, t: Omit<Taken, keyof Rect>): void => { if (overlap(r, mine)) b.taken.push({ ...r, ...t }) }
+    for (const d of this.level.doors) {
+      const x = axes(d.at[0], d.at[2], d.heading), w = d.wide / 2 + 0.05
+      for (const s of [-1, 1]) {
+        const near = d.deep / 2, far = near + 0.9
+        add(within(a.axes, slab(x, { u0: -w, u1: w, v0: s < 0 ? -far : near, v1: s < 0 ? -near : far })), { y0: d.at[1], y1: d.at[1] + d.high, name: doorName(d, name), of: "", what: "door", hard: true })
+        if (d.of === name || d.to === name) { const [u, v] = inward(a.axes, ...outward(x, 0, s * (near + 0.45))); b.need(u, v, doorName(d, name)) }
+      }
+    }
+    for (const n in this.level.areas) {
+      const r = this.level.areas[n]!
+      if (r.kind !== "room" || r === it || Math.abs(inward(r.axes, a.axes.x, a.axes.z)[0]) < r.hu && Math.abs(inward(r.axes, a.axes.x, a.axes.z)[1]) < r.hv) continue
+      const o = within(a.axes, outer(r))
+      if (overlap(o, mine)) { add(o, { y0: r.floor, y1: r.floor + (r.height ?? 0), name: n, of: "", what: "thing", hard: true }); b.block(o) }
+    }
+    for (const w of this.level.windows) if (w.area === name) {
+      const s = signOf(w.side), half = isAlong(w.side) ? a.hv : a.hu, [p, q] = s > 0 ? [half - 0.3, half] : [-half, 0.3 - half]
+      add(isAlong(w.side) ? { u0: w.at - w.wide / 2, u1: w.at + w.wide / 2, v0: p, v1: q } : { u0: p, u1: q, v0: w.at - w.wide / 2, v1: w.at + w.wide / 2 }, { y0: a.floor + w.low, y1: a.floor + w.low + w.high, name: "the window", of: "", what: "window", hard: false })
+    }
+    for (const z of this.zones) add(within(a.axes, z.slab), z)
+    for (const n in this.placed) this.mark(b, this.placed[n]!)
+    return b
+  }
+
+  /** The size of a model, asked once. */
+  size(f: KindFacts): { size: V3; middle: V3 } | null {
+    if (f.size) return { size: f.size, middle: [0, f.size[1] / 2, 0] }
+    if (f.person) return { size: PERSON, middle: [0, PERSON[1] / 2, 0] }
+    return this.sizes[f.model] ??= this.host.size(f.model)
+  }
+
+  /** Takes a thing into the picture, so that others stay clear of it. */
+  add(p: Placed): void {
+    this.placed[p.name] = p
+    for (const n in this.boards) this.mark(this.boards[n]!, p)
+  }
+  private mark(b: Board, p: Placed): void {
+    if (this.running !== null) return
+    const a = b.area, k = p.block
+    const r = within(a.axes, { x: k.at[0], z: k.at[2], hu: k.half[0], hv: k.half[2], turn: k.turn }), mine = { u0: -a.hu, u1: a.hu, v0: -a.hv, v1: a.hv }
+    if (!overlap(r, mine)) return
+    const y0 = k.at[1] - k.half[1], y1 = k.at[1] + k.half[1]
+    b.taken.push({ ...r, y0, y1, name: p.name, of: p.name, what: "thing", hard: true })
+    if (isObstacle(p.person, p.body, k.half) && y0 < a.floor + 1.8 && y1 > a.floor + 0.25 && !(p.walled && y0 > a.floor + 0.5 && k.half[2] < 0.15)) b.block(r)
+    if (p.person) { const [u, v] = inward(a.axes, p.at[0], p.at[2]); b.need(u, v, p.name) }
+    if (p.front && !p.person) {
+      const f = this.before(p.block, p.heading, p.block.half)
+      b.taken.push({ ...within(a.axes, f), y0: p.front[1], y1: p.front[1] + 1.8, name: `the room before ${p.name}`, of: p.name, what: "front", hard: this.kinds[p.kind]?.use ?? false })
+      const [u, v] = inward(a.axes, p.front[0], p.front[2])
+      if (this.kinds[p.kind]?.use) b.need(u, v, `the front of ${p.name}`)
+    }
+  }
+  /** The free ground before something. */
+  private before(b: Block, heading: number, half: V3): Slab {
+    const wide = Math.min(Math.max(half[0], BODY), 0.45), x = axes(b.at[0], b.at[2], heading)
+    return slab(x, { u0: -wide, u1: wide, v0: -half[2] - FRONT, v1: -half[2] })
+  }
+
+  /** The heading of a front that is told where to look, or nothing when that is not there yet. */
+  facing(f: Facing, a: AreaAt, x: number, z: number, wall: Side | null, snap: boolean): number | null {
+    if (typeof f === "number") return wrap(f * RADIANS)
+    if (isSide(f)) return wrap(a.axes.turn + HEADING[f])
+    if (f === "wall") {
+      if (wall) return wrap(a.axes.turn + HEADING[wall])
+      const [u, v] = inward(a.axes, x, z), far = (s: Side): number => a.walls[s] ? (isAlong(s) ? a.hv - signOf(s) * v : a.hu - signOf(s) * u) : Infinity
+      return wrap(a.axes.turn + HEADING[[...SIDES].sort((p, q) => far(p) - far(q))[0]!])
+    }
+    const to = f === "middle" ? [a.axes.x, 0, a.axes.z] : this.placed[f]?.block.at ?? this.level.spots[f]
+    if (!to) return null
+    if (Math.hypot(to[0]! - x, to[2]! - z) < 0.05) return wrap(a.axes.turn + Math.PI)
+    const h = towards(x, z, to[0]!, to[2]!)
+    // Furniture stays along the walls as long as its front still looks there about right.
+    const quarter = a.axes.turn + Math.round(wrap(h - a.axes.turn) / (Math.PI / 2)) * Math.PI / 2
+    return wrap(snap && Math.abs(wrap(h - quarter)) < 30 * RADIANS ? quarter : h)
+  }
+
+  /** Tries one place for the middle of a thing, along the axes of an area. Nothing when it can't be there, and `why` tells the reason. */
+  try(t: Item, b: Board, u: number, v: number, heading: number, how: Try): Placed | null {
+    const a = b.area, turn = wrap(heading - a.axes.turn), c = Math.abs(Math.cos(turn)), s = Math.abs(Math.sin(turn))
+    const hu = t.size[0] / 2 * c + t.size[2] / 2 * s, hv = t.size[0] / 2 * s + t.size[2] / 2 * c
+    if (Math.abs(u) + hu > a.hu + TOUCH || Math.abs(v) + hv > a.hv + TOUCH) { this.why = `it would leave ${a.name}`; return null }
+    const [x, z] = outward(a.axes, u, v), onGround = how.y === null, high = t.size[1]
+    let floor = how.y ?? a.floor
+    if (!a.empty && onGround) {
+      if (t.facts.person) {
+        const h = this.host.open(x, z)
+        if (h === null || Math.abs(h - a.floor) > 0.35) { this.why = "nobody can stand there"; return null }
+        floor = h
+      }
+    }
+    if (a.height !== null && floor + high > a.floor + a.height + TOUCH) { this.why = `it is ${meters(high)} high, and the ceiling of ${a.name} is ${meters(a.height)} above the floor`; return null }
+    const air = how.loose && onGround && !t.facts.person ? 0.08 : 0, y0 = floor + STEP, y1 = floor + high
+    // A rug lies where people walk, and a picture hangs beside them.
+    const isThin = t.facts.body === "thin" && high < 0.1, isFlat = !onGround && t.size[2] < 0.3
+    for (const o of b.taken) {
+      if (o.u0 >= u + hu + air - TOUCH || o.u1 <= u - hu - air + TOUCH || o.v0 >= v + hv + air - TOUCH || o.v1 <= v - hv - air + TOUCH || o.y0 >= y1 - TOUCH || o.y1 <= y0) continue
+      if (o.of === t.name) continue
+      if (o.what !== "thing") {
+        if (isThin || how.on || isFlat && o.what !== "door" && o.what !== "window" || !o.hard && !how.loose || o.of !== "" && o.of === how.beside) continue
+        if (o.what === "door" && how.doors) continue
+        if (o.what === "window" && onGround && y1 < o.y0 + 0.3) continue
+      } else if (air && (o.u0 >= u + hu - TOUCH || o.u1 <= u - hu + TOUCH || o.v0 >= v + hv - TOUCH || o.v1 <= v - hv + TOUCH) && o.of === how.beside) continue
+      this.why = o.what === "thing" ? `${o.name} is in the way` : o.what === "door" ? `it would block ${o.name}` : o.what === "front" ? `it would take ${o.name}` : `it would stand on ${o.name}`
+      return null
+    }
+    const xz = axes(x, z, heading), half: V3 = [t.size[0] / 2, high / 2, t.size[2] / 2]
+    // What uses it has to have room before it.
+    let front: V3 | null = null
+    const faces = how.beside !== null && how.on === null && this.isBefore(xz, how.beside)
+    const wants = onGround && !t.facts.person && t.facts.body === "still" && !faces && (t.facts.use || how.loose && high > 0.3)
+    if (wants) {
+      const f = this.before({ at: [x, 0, z], half, turn: heading }, heading, half), r = within(a.axes, f), slack = 0.01
+      for (const o of b.taken) if (o.what === "thing" && o.of !== t.name && o.u0 < r.u1 - slack && o.u1 > r.u0 + slack && o.v0 < r.v1 - slack && o.v1 > r.v0 + slack && o.y0 < floor + 1.7 && o.y1 > floor + 0.25) { this.why = `nobody could stand before it, because ${o.name} is there`; return null }
+      const [fx, fz] = outward(xz, 0, -half[2] - FRONT / 2), [fu, fv] = inward(a.axes, fx, fz)
+      front = [fx, floor, fz]
+      if (Math.abs(fu) > a.hu || Math.abs(fv) > a.hv ? a.walls[sideOf(heading, a.axes.turn)] !== null || this.host.open(fx, fz) === null && !a.empty : !b.isOpen(fu, fv)) { this.why = "nobody could stand before it"; return null }
+    }
+    // The scenery.
+    if (!a.empty && !(t.facts.person && onGround)) {
+      const slack = onGround ? 0.07 : 0.02, stands = onGround || how.on !== null && !this.placed[how.on]
+      if (stands) {
+        const h = this.host.floor([x, floor + 0.4, z])
+        if (h === null || Math.abs(h - floor) > (onGround ? 0.3 : slack)) { this.why = h === null || h < floor ? "nothing is below it there" : "the scenery is in the way"; return null }
+        floor = h
+      }
+      const low = floor + (onGround ? 0.05 : 0.015)
+      const block: Block = { at: [x, (low + floor + high) / 2, z], half: [Math.max(half[0] - 0.01, 0.005), Math.max((floor + high - low) / 2, 0.005), Math.max(half[2] - 0.01, 0.005)], turn: heading }
+      if (this.host.overlaps(block, this.running ?? -1).length) { this.why = this.running === null ? "the scenery is in the way" : "something is in the way"; return null }
+      if (stands) {
+        const h = this.under(xz, half, floor, slack)
+        if (h === null) return null
+        floor = h
+      }
+      if (how.walled && !this.hasWall(a, how.walled, x, z, floor + Math.min(high / 2, 1), isAlong(how.walled) ? hv : hu)) { this.why = `there is no wall to the ${how.walled}`; return null }
+      if (onGround && !front && t.blocks && !this.isNear(xz, half)) { this.why = "nobody could get to it"; return null }
+    }
+    if (onGround && t.blocks) {
+      const pockets: number[] = [], cut = b.cutsOff({ u0: u - hu, u1: u + hu, v0: v - hv, v1: v + hv }, pockets)
+      if (cut) { this.why = `it would close the way to ${cut}`; return null }
+      if (pockets.length) b.close(pockets)
+    }
+    if (front) front[1] = floor
+    const [ox, oz] = outward(xz, -t.middle[0], -t.middle[2])
+    return {
+      name: t.name, kind: t.kind, person: t.facts.person, body: t.facts.body, at: [ox, floor + high / 2 - t.middle[1], oz], heading, turn: turned(heading),
+      block: { at: [x, floor + high / 2, z], half, turn: heading }, area: a.name, on: how.on, top: floor + (t.facts.top ?? high), walled: how.walled !== null, front,
+    }
+  }
+  /** The height of the ground below something, which has to be as high at its corners as in its middle. */
+  private under(at: Axes, half: V3, y: number, slack: number): number | null {
+    let low = y, high = y
+    for (let i = 0; i < 4; i++) {
+      const [x, z] = outward(at, (i & 1 ? 0.8 : -0.8) * half[0], (i & 2 ? 0.8 : -0.8) * half[2]), h = this.host.floor([x, y + 0.4, z])
+      if (h === null || Math.abs(h - y) > slack) { this.why = "the ground is not even there"; return null }
+      low = Math.min(low, h)
+      high = Math.max(high, h)
+    }
+    if (high - low > slack) { this.why = "the ground is not even there"; return null }
+    return high
+  }
+  private hasWall(a: AreaAt, side: Side, x: number, z: number, y: number, deep: number): boolean {
+    const [px, pz] = outward(axes(x, z, a.axes.turn + HEADING[side]), 0, -deep - 0.25)
+    return this.host.overlaps({ at: [px, y, pz], half: [0.05, 0.05, 0.25], turn: a.axes.turn + HEADING[side] }).length > 0
+  }
+  /** Whether someone can stand at one of its sides. */
+  private isNear(at: Axes, half: V3): boolean {
+    for (const [u, v] of [[0, -half[2] - 0.4], [half[0] + 0.4, 0], [-half[0] - 0.4, 0], [0, half[2] + 0.4]] as const) if (this.host.open(...outward(at, u, v)) !== null) return true
+    return false
+  }
+  /** Whether a thing is right before something that looks along the axes. */
+  private isBefore(at: Axes, name: string): boolean {
+    const p = this.placed[name]
+    if (!p) return false
+    const [u, v] = inward(at, p.block.at[0], p.block.at[2])
+    return v < 0 && Math.abs(u) < -v
+  }
+
+  // --- Relations. Each returns the first place that fits.
+
+  /** The middles along a line that nothing in a band beside it takes, for something with some half extents. */
+  private along(t: Item, b: Board, side: Side, across: number, hl: number, ha: number, y0: number, y1: number, loose: boolean): Span[] {
+    const flat = isAlong(side), long = (flat ? b.area.hu : b.area.hv) - hl, air = loose ? 0.08 : 0, blocked: Span[] = []
+    for (const o of b.taken) {
+      const [o0, o1, c0, c1] = flat ? [o.u0, o.u1, o.v0, o.v1] : [o.v0, o.v1, o.u0, o.u1]
+      if (o.of === t.name || o.y0 >= y1 - TOUCH || o.y1 <= y0 + STEP || c0 >= across + ha - TOUCH || c1 <= across - ha + TOUCH || !o.hard && !loose || o.what === "window" && y1 < o.y0 + 0.3 || y0 > b.area.floor && t.size[2] < 0.3 && (o.what === "front" || o.what === "start" || o.what === "patrol")) continue
+      blocked.push([o0 - hl - air + TOUCH, o1 + hl + air - TOUCH])
+    }
+    return freeSpans(-long, long, blocked)
+  }
+  against(t: Item, w: WhereFacts, b: Board, side: Side, wish: number | null, how: Try, near: Span | null = null): Placed | null {
+    const a = b.area, wall = a.walls[side]
+    if (!wall) { this.why = `${a.name} has no wall to the ${side}`; return null }
+    const away = wrap(a.axes.turn + HEADING[side] + Math.PI)
+    const quarter = (h: number): number => a.axes.turn + Math.round(wrap(h - a.axes.turn) / (Math.PI / 2)) * Math.PI / 2
+    const heading = w.facing === undefined ? away : typeof w.facing === "number" ? wrap(w.facing * RADIANS) : quarter(this.facing(w.facing, a, a.axes.x, a.axes.z, side, true) ?? away)
+    const turn = wrap(heading - a.axes.turn), c = Math.abs(Math.cos(turn)), s = Math.abs(Math.sin(turn))
+    const hu = t.size[0] / 2 * c + t.size[2] / 2 * s, hv = t.size[0] / 2 * s + t.size[2] / 2 * c, [hl, ha] = isAlong(side) ? [hu, hv] : [hv, hu]
+    const y0 = a.floor + (w.height ?? 0), hung = w.height !== undefined, half = isAlong(side) ? a.hv : a.hu
+    // To the right as one faces the wall.
+    const right = side === "north" || side === "east" ? 1 : -1
+    const told = w.shift === undefined ? null : w.shift * right
+    const go = { ...how, walled: side, y: hung ? y0 : how.y }
+    // Rails and panels keep things a little away from some walls.
+    for (const gap of w.gap !== undefined ? [w.gap] : hung ? [0.005, wall.gap, wall.gap + 0.1] : a.empty ? [wall.gap] : [wall.gap, wall.gap + 0.1]) {
+      const across = signOf(side) * (half - gap - ha)
+      let spans = this.along(t, b, side, across, hl, ha, y0, y0 + t.size[1], how.loose)
+      if (near) spans = spans.flatMap(([p, q]): Span[] => { const f = Math.max(p, near[0]), e = Math.min(q, near[1]); return e >= f ? [[f, e]] : [] })
+      if (told !== null) spans = [[told, told]]
+      for (const p of nearestFirst(spans, told ?? wish ?? 0, 0.1)) {
+        const got = isAlong(side) ? this.try(t, b, p, across, heading, go) : this.try(t, b, across, p, heading, go)
+        if (got) return got
+      }
+      if (!spans.length) this.why = "nothing is free along it"
+    }
+    return null
+  }
+
+  private corner(t: Item, w: WhereFacts, b: Board, corner: string, how: Try): Placed | null {
+    const a = b.area, [ns, ew] = corner.split("_") as [Side, Side], wu = a.walls[ew], wv = a.walls[ns]
+    if (!wu || !wv) { this.why = `${a.name} has no walls that meet to the ${ns} ${ew}`; return null }
+    for (const back of [ns, ew]) {
+      const heading = w.facing === undefined ? wrap(a.axes.turn + HEADING[back] + Math.PI) : this.facing(w.facing, a, a.axes.x, a.axes.z, back, true) ?? 0
+      const turn = wrap(heading - a.axes.turn), c = Math.abs(Math.cos(turn)), s = Math.abs(Math.sin(turn))
+      const hu = t.size[0] / 2 * c + t.size[2] / 2 * s, hv = t.size[0] / 2 * s + t.size[2] / 2 * c
+      for (const more of a.empty ? [0] : [0, 0.1, 0.2]) {
+        const got = this.try(t, b, signOf(ew) * (a.hu - (w.gap ?? wu.gap) - more - hu), signOf(ns) * (a.hv - (w.gap ?? wv.gap) - more - hv), heading, { ...how, walled: back, y: w.height === undefined ? how.y : a.floor + w.height })
+        if (got) return got
+      }
+    }
+    return null
+  }
+
+  /** On top of a thing or on a surface: along its width first, then further to its front and back. */
+  private onTop(t: Item, w: WhereFacts, on: string, how: Try): Placed | null {
+    const s = this.level.surfaces[on], p = this.placed[on]
+    const tops: { slab: Slab; y: number; heading: number }[] = p ? [{ slab: { x: p.block.at[0], z: p.block.at[2], hu: p.block.half[0], hv: p.block.half[2], turn: p.block.turn }, y: p.top, heading: p.heading }]
+      : s!.tops.map(slab => ({ slab, y: s!.height, heading: s!.heading }))
+    const area = p ? p.area : s!.area
+    if (!area) { this.why = `${on} is in no area`; return null }
+    const b = this.board(area), beside = w.next_to ? this.placed[w.next_to]?.block.at ?? this.level.spots[w.next_to] ?? null : null
+    let small = true
+    for (const top of tops) {
+      // Axes that look out of its front, so that u goes to the left of who faces it.
+      const x = axes(top.slab.x, top.slab.z, top.heading), r = within(x, top.slab)
+      const heading = w.facing === undefined ? top.heading : this.facing(w.facing, b.area, top.slab.x, top.slab.z, null, true) ?? top.heading
+      const turn = wrap(heading - x.turn), c = Math.abs(Math.cos(turn)), n = Math.abs(Math.sin(turn))
+      const hu = t.size[0] / 2 * c + t.size[2] / 2 * n, hv = t.size[0] / 2 * n + t.size[2] / 2 * c, lu = r.u1 - hu + 0.02, lv = r.v1 - hv + 0.02
+      if (lu < 0 || lv < 0) continue
+      small = false
+      const [nu, nv] = beside ? inward(x, beside[0], beside[2]) : [w.shift === undefined ? 0 : -w.shift, 0]
+      if (w.shift !== undefined && Math.abs(w.shift) > lu) { this.why = `with a shift of ${meters(w.shift)} it would hang over the edge of ${on}`; continue }
+      const spanU: Span = [w.side === "left" ? Math.max(nu, -lu) : -lu, w.side === "right" ? Math.min(nu, lu) : lu]
+      const spanV: Span = [w.side === "behind" ? Math.max(nv, -lv) : -lv, w.side === "front" ? Math.min(nv, lv) : lv]
+      if (spanU[0] > spanU[1] || spanV[0] > spanV[1]) { this.why = `nothing is free on that side of ${w.next_to}`; continue }
+      for (const v of nearestFirst([spanV], nv, 0.12)) for (const u of w.shift !== undefined ? [nu] : nearestFirst([spanU], nu, 0.08)) {
+        const [wx, wz] = outward(x, u, v), [bu, bv] = inward(b.area.axes, wx, wz)
+        const got = this.try(t, b, bu, bv, heading, { ...how, y: top.y, on, beside: null })
+        if (got) return got
+      }
+    }
+    if (small) this.why = `it is ${meters(t.size[0])} x ${meters(t.size[2])} on the ground, and ${on} only ${meters(2 * tops[0]!.slab.hu)} x ${meters(2 * tops[0]!.slab.hv)}`
+    return null
+  }
+
+  private nextTo(t: Item, w: WhereFacts, to: string, only: string | null, how: Try): Placed | null {
+    let p = this.placed[to]
+    // What stands on something has its neighbors there too, as long as they are no people.
+    if (p?.on && !t.facts.person) {
+      const got = this.onTop(t, { ...w, next_to: to }, p.on, how)
+      if (got || !w.side) return got
+    }
+    const s = p ? null : this.level.surfaces[to]
+    if (p?.on && t.facts.person) p = this.placed[p.on] ?? p
+    if (!p && !s) return this.nearSpot(t, w, to, only, how)
+    const anchors = p ? [{ at: [p.block.at[0], p.block.at[2]] as const, hu: p.block.half[0], hv: p.block.half[2], turn: p.block.turn, heading: p.heading }]
+      : s!.tops.map(o => ({ at: [o.x, o.z] as const, hu: o.hu, hv: o.hv, turn: o.turn, heading: s!.heading }))
+    const area = only ?? (p ? p.area : s!.area)
+    if (!area) { this.why = `${to} is in no area`; return null }
+    // Beside what belongs to the scene there can be a rail or a foot in the way.
+    const least = t.facts.person ? 0.3 : 0.05, gaps = w.gap !== undefined ? [w.gap] : s ? [least, least + 0.1, least + 0.2] : [least]
+    for (const gap of gaps) for (const o of anchors) {
+      const x = axes(o.at[0], o.at[1], o.heading)
+      const r = within(x, { x: o.at[0], z: o.at[1], hu: o.hu, hv: o.hv, turn: o.turn })
+      for (const side of w.side === undefined ? ["right", "left", "front", "behind"] : [w.side]) {
+        // Along the axes of what it is next to, whose front is north there and whose right, as one faces it, is west.
+        const way = isSide(side) ? sideOf(this.level.areas[area]!.axes.turn + HEADING[side], o.heading) : ({ right: "west", left: "east", front: "north", behind: "south" } as const)[side as "right"]
+        if (!way) { this.why = `there is no side ${side}`; return null }
+        const flat = isAlong(way), back = wrap(o.heading + (way === "north" ? Math.PI : 0))
+        const home = this.board(area), own = this.spin(t, w, home.area, o.at[0], o.at[1], back, x)
+        const reach = Math.max((flat ? r.u1 + own.hu : r.v1 + own.hv) - 0.1, 0), across = signOf(way) * ((flat ? r.v1 + own.hv : r.u1 + own.hu) + gap)
+        // With a wall behind both, their backs are in one line.
+        const wish = !flat && p?.walled ? r.v1 - own.hv : 0
+        for (const l of nearestFirst([[-reach, reach]], wish, 0.1)) {
+          const [wx, wz] = flat ? outward(x, l, across) : outward(x, across, l)
+          let b = home, [u, v] = inward(b.area.axes, wx, wz)
+          if (Math.abs(u) > b.area.hu || Math.abs(v) > b.area.hv) {
+            const other = only ? null : areaOf(this.level, [wx, home.area.floor + 0.1, wz])
+            if (!other) { this.why = `it would leave ${area}`; continue }
+            b = this.board(other);
+            [u, v] = inward(b.area.axes, wx, wz)
+          }
+          const heading = w.facing === undefined ? back : this.facing(w.facing, b.area, wx, wz, null, !t.facts.person) ?? back
+          const got = this.try(t, b, u, v, heading, { ...how, beside: p?.name ?? null })
+          if (got) return got
+        }
+      }
+    }
+    return null
+  }
+  /** The half extents of a thing along some axes, with the heading that it will have. */
+  private spin(t: Item, w: WhereFacts, a: AreaAt, x: number, z: number, usual: number, along: Axes): { hu: number; hv: number } {
+    const heading = w.facing === undefined ? usual : this.facing(w.facing, a, x, z, null, !t.facts.person) ?? usual
+    const turn = wrap(heading - along.turn), c = Math.abs(Math.cos(turn)), s = Math.abs(Math.sin(turn))
+    return { hu: t.size[0] / 2 * c + t.size[2] / 2 * s, hv: t.size[0] / 2 * s + t.size[2] / 2 * c }
+  }
+
+  /** Beside a doorway, or around another spot. */
+  private nearSpot(t: Item, w: WhereFacts, spot: string, only: string | null, how: Try): Placed | null {
+    const at = this.level.spots[spot]!, area = only ?? spot.split(".")[0]!, b = this.board(area), door = this.level.doors.find(d => d.spots.includes(spot))
+    const [u, v] = inward(b.area.axes, at[0], at[2]), half = Math.max(t.size[0], t.size[2]) / 2
+    if (door) {
+      const side = SIDES.find(s => b.area.walls[s] && Math.abs((isAlong(s) ? v - signOf(s) * b.area.hv : u - signOf(s) * b.area.hu)) < door.deep + 0.1)
+      if (side) {
+        const l = isAlong(side) ? u : v, far = door.wide / 2 + half + 1.2
+        const got = this.against(t, w, b, side, l + 0.01, { ...how }, [l - far, l + far])
+        if (got) return got
+      }
+    }
+    return this.around(t, w, b, u, v, (w.gap ?? 0.3) + half, (w.gap ?? 0.3) + half + 1.2, how)
+  }
+  /** The nearest place around a point, from one distance to another. */
+  private around(t: Item, w: WhereFacts, b: Board, u: number, v: number, near: number, far: number, how: Try): Placed | null {
+    if (near === 0) { const got = this.free(t, w, b, u, v, how); if (got) return got }
+    const n = Math.ceil(far / 0.2), points: [number, number, number][] = []
+    for (let i = -n; i <= n; i++) for (let k = -n; k <= n; k++) { const d = Math.hypot(i, k) * 0.2; if (d > 0 && d >= near - 0.001 && d <= far) points.push([d, i * 0.2, k * 0.2]) }
+    for (const [, du, dv] of points.sort((p, q) => p[0] - q[0] || q[2] - p[2] || q[1] - p[1])) {
+      const got = this.free(t, w, b, u + du, v + dv, how)
+      if (got) return got
+    }
+    return null
+  }
+  /** Somewhere in an area with the front to where it is told, or to the middle. */
+  private free(t: Item, w: WhereFacts, b: Board, u: number, v: number, how: Try): Placed | null {
+    const a = b.area
+    if (Math.abs(u) > a.hu || Math.abs(v) > a.hv) { this.why = `it would leave ${a.name}`; return null }
+    const [x, z] = outward(a.axes, u, v), usual = this.facing("middle", a, x, z, null, false)!
+    const quarter = a.axes.turn + Math.round(wrap(usual - a.axes.turn) / (Math.PI / 2)) * Math.PI / 2
+    const heading = w.facing === undefined ? (t.facts.person ? usual : wrap(quarter)) : this.facing(w.facing, a, x, z, null, !t.facts.person) ?? wrap(quarter)
+    return this.try(t, b, u, v, heading, { ...how, y: w.height === undefined ? how.y : a.floor + w.height })
+  }
+
+  private at(t: Item, w: WhereFacts, how: Try): Placed | null {
+    const at = w.at!
+    if (typeof at !== "string") {
+      const area = w.in ?? areaOf(this.level, [at[0], at[1] + 0.1, at[2]])
+      if (!area) { this.why = "that point is in no area"; return null }
+      const b = this.board(area), [u, v] = inward(b.area.axes, at[0], at[2])
+      return this.free(t, w, b, u, v, how)
+    }
+    const p = this.level.spots[at]!, area = w.in ?? at.split(".")[0]!, b = this.board(area), [u, v] = inward(b.area.axes, p[0], p[2])
+    return this.around(t, w, b, u, v, 0, 1.6, { ...how, doors: t.facts.person })
+  }
+
+  private fills(t: Item, w: WhereFacts, spot: string): Placed | null {
+    const d = this.level.doors.find(d => d.spots.includes(spot))
+    if (!d) { this.why = `${spot} is no doorway`; return null }
+    if (t.size[0] > d.wide + 0.02 || t.size[1] > d.high + 0.02) { this.why = `it is ${meters(t.size[0])} wide and ${meters(t.size[1])} high, and the doorway ${meters(d.wide)} x ${meters(d.high)}`; return null }
+    const other = Object.values(this.placed).find(p => p.on === null && Math.hypot(p.block.at[0] - d.at[0], p.block.at[2] - d.at[2]) < 0.3)
+    if (other) { this.why = `${other.name} is in that doorway already`; return null }
+    // Its front looks out of the area that the spot is named after.
+    const area = spot.split(".")[0]!, out = d.of === area ? d.heading : wrap(d.heading + Math.PI)
+    const heading = w.facing === undefined ? out : this.facing(w.facing, this.level.areas[area]!, d.at[0], d.at[2], null, true) ?? out
+    const x = axes(d.at[0], d.at[2], heading), [ox, oz] = outward(x, -t.middle[0], -t.middle[2]), high = t.size[1]
+    return {
+      name: t.name, kind: t.kind, person: t.facts.person, body: t.facts.body, at: [ox, d.at[1] + high / 2 - t.middle[1], oz], heading, turn: turned(heading),
+      block: { at: [d.at[0], d.at[1] + high / 2, d.at[2]], half: [t.size[0] / 2, high / 2, t.size[2] / 2], turn: heading }, area, on: null, top: d.at[1] + high, walled: false, front: null,
+    }
+  }
+
+  /** Anywhere in an area: furniture along its walls, and the rest where chance has it, then anywhere at all. */
+  private anywhere(t: Item, w: WhereFacts, b: Board, how: Try): Placed | null {
+    const a = b.area, name = t.name, half = Math.min(t.size[0], t.size[2]) / 2
+    if (!t.facts.person && t.facts.body === "still" && t.size[1] > 0.3 && w.facing === undefined && w.height === undefined) {
+      const first = Math.floor(chance(name, "side") * 4)
+      for (let i = 0; i < 4; i++) {
+        const side = SIDES[(first + i) % 4]!, long = isAlong(side) ? a.hu : a.hv
+        if (!a.walls[side]) continue
+        const got = this.against(t, w, b, side, (chance(name, side) - 0.5) * 2 * long, how)
+        if (got) return got
+      }
+    }
+    const lu = a.hu - half, lv = a.hv - half
+    if (lu < 0 || lv < 0) { this.why = `${a.name} is only ${meters(2 * a.hu)} x ${meters(2 * a.hv)}`; return null }
+    const su = chance(name, "u"), sv = chance(name, "v")
+    for (let i = 0; i < 24; i++) {
+      if (i) this.tally?.set(this.why, (this.tally.get(this.why) ?? 0) + 1)
+      const got = this.free(t, w, b, ((su + i * 0.7548776662) % 1 * 2 - 1) * lu, ((sv + i * 0.5698402910) % 1 * 2 - 1) * lv, how)
+      if (got) return got
+    }
+    const step = Math.max(0.25, Math.sqrt(4 * lu * lv / 2000)), nu = Math.floor(2 * lu / step) + 1, nv = Math.floor(2 * lv / step) + 1, from = Math.floor(chance(name) * nu * nv)
+    for (let i = 0; i < nu * nv; i++) {
+      this.tally?.set(this.why, (this.tally.get(this.why) ?? 0) + 1)
+      const c = (from + i) % (nu * nv), got = this.free(t, w, b, -lu + (c % nu) * step, -lv + Math.floor(c / nu) * step, how)
+      if (got) return got
+    }
+    return null
+  }
+
+  /** The first place that a relation allows, or nothing. */
+  find(t: Item, w: WhereFacts): Placed | null {
+    for (const loose of [true, false]) {
+      const how = { ...TRY, loose }, got = this.one(t, w, how)
+      if (got) return got
+    }
+    return null
+  }
+  private one(t: Item, w: WhereFacts, how: Try): Placed | null {
+    if (w.fills !== undefined) return this.fills(t, w, w.fills)
+    if (w.at !== undefined) return this.at(t, w, how)
+    const next = w.next_to === undefined ? null : this.placed[w.next_to] ?? null
+    const area = w.in ?? (w.on ? this.placed[w.on]?.area ?? this.level.surfaces[w.on]?.area : undefined) ?? next?.area ?? (w.next_to ? this.level.surfaces[w.next_to]?.area ?? w.next_to.split(".")[0] : undefined)
+    if (w.on !== undefined) return this.onTop(t, w, w.on, how)
+    if (area === undefined || !this.level.areas[area]) { this.why = "it does not say in which area"; return null }
+    const b = this.board(area)
+    if (w.corner !== undefined) return this.corner(t, w, b, w.corner, how)
+    if (w.against !== undefined) {
+      if (w.next_to === undefined) return this.against(t, w, b, w.against as Side, null, how)
+      // Along the wall, on either side of its neighbor and near to it.
+      const at = next?.block.at ?? this.level.spots[w.next_to] ?? [b.area.axes.x, 0, b.area.axes.z], side = w.against as Side, [u, v] = inward(b.area.axes, at[0], at[2]), l = isAlong(side) ? u : v
+      const far = (next ? Math.max(next.block.half[0], next.block.half[2]) : 0.5) + Math.max(t.size[0], t.size[2]) / 2 + (w.gap ?? 0) + 0.4
+      const right = side === "north" || side === "east" ? 1 : -1, after = w.side === "right" ? right : w.side === "left" ? -right : w.side === "east" || w.side === "south" ? 1 : w.side === "west" || w.side === "north" ? -1 : 0
+      const { gap: _, ...rest } = w
+      return this.against(t, rest, b, side, l + 0.001 * right, { ...how, beside: next?.name ?? null }, [after > 0 ? l : l - far, after < 0 ? l : l + far])
+    }
+    if (w.next_to !== undefined) return this.nextTo(t, w, w.next_to, w.in ?? null, how)
+    return this.anywhere(t, w, b, how)
+  }
+
+  /** The longest free part of a wall for something with a depth and a height, and what is at both of its ends. */
+  stretch(t: Item, b: Board, side: Side, y: number): { long: number; from: string; to: string } {
+    const a = b.area, deep = t.size[2], flat = isAlong(side), long = flat ? a.hu : a.hv, half = flat ? a.hv : a.hu, wall = a.walls[side]!
+    const across = signOf(side) * (half - wall.gap - deep / 2), marks: [Span, string][] = []
+    for (const o of b.taken) {
+      const [o0, o1, c0, c1] = flat ? [o.u0, o.u1, o.v0, o.v1] : [o.v0, o.v1, o.u0, o.u1]
+      if (o.hard && o.y0 < y + t.size[1] && o.y1 > y + STEP && c0 < across + deep / 2 - TOUCH && c1 > across - deep / 2 + TOUCH) marks.push([[o0, o1], o.name])
+    }
+    if (!a.empty) for (let l = -long; l < long; l += 0.2) {
+      const [x, z] = flat ? outward(a.axes, l + 0.1, across) : outward(a.axes, across, l + 0.1)
+      const wide = 0.09, box: V3 = flat ? [wide, t.size[1] / 2 - 0.04, deep / 2] : [deep / 2, t.size[1] / 2 - 0.04, wide]
+      if (this.host.overlaps({ at: [x, y + t.size[1] / 2 + 0.05, z], half: box, turn: a.axes.turn }).length) marks.push([[l, l + 0.2], "what the scene has there"])
+    }
+    const [low, high] = flat ? ["the west wall", "the east wall"] : ["the north wall", "the south wall"]
+    let best = { long: 0, from: low, to: high }
+    for (const [p, q] of freeSpans(-long, long, marks.map(m => m[0]))) if (q - p > best.long + 0.001) best = { long: q - p, from: marks.find(m => Math.abs(m[0][1] - p) < 0.001)?.[1] ?? low, to: marks.find(m => Math.abs(m[0][0] - q) < 0.001)?.[1] ?? high }
+    return best
+  }
+}
+
+const isObstacle = (person: boolean, body: string, half: V3): boolean => !person && body !== "thin" && !(body === "loose" && Math.max(half[0], half[2]) < 0.25)
+
+const KEYS = ["in", "on", "against", "corner", "next_to", "side", "at", "fills", "gap", "height", "shift", "facing", "patrol"] as const
+/** A put as it is in a file. */
+const written = (name: string, kind: string, w: PutFacts["where"]): string =>
+  `${name}: put("${kind}", { ${KEYS.filter(k => w[k] !== undefined).map(k => `${k}: ${JSON.stringify(w[k]).replaceAll(",", ", ")}`).join(", ")} })`
+
+/** The areas, things and spots that a put names, and what is wrong with them. */
+function misnamed(name: string, kind: string, w: PutFacts["where"], level: Layout, things: Readonly<Record<string, unknown>>, at: string): Refusal[] {
+  const out: Refusal[] = [], areas = Object.keys(level.areas), spots = Object.keys(level.spots), surfaces = Object.keys(level.surfaces), others = Object.keys(things).filter(n => n !== name)
+  // A room that was refused has its own refusal, so what names it is not wrong too.
+  const gone = level.refused.map(r => r.more.at ?? "").filter(a => a.startsWith("areas.")).map(a => a.slice(6))
+  const check = (what: string, word: unknown, names: readonly string[], more: object = {}): void => {
+    if (typeof word === "string" && !names.includes(word) && !gone.includes(word.split(".")[0]!)) out.push(unknown(what, word, names, { at, ...more }))
+  }
+  check("area", w.in, areas)
+  check("thing or surface", w.on, [...others, ...surfaces])
+  check("thing, surface or spot", w.next_to, [...others, ...surfaces, ...spots])
+  check("spot", w.at, spots)
+  check("wall", w.against, SIDES)
+  check("corner", w.corner, ["north_east", "south_east", "south_west", "north_west"])
+  if (w.side !== undefined) check("side", w.side, ["left", "right", "front", "behind", ...SIDES])
+  const doors = level.doors.flatMap(d => d.spots)
+  if (w.fills !== undefined && spots.includes(w.fills) && !doors.includes(w.fills)) out.push(new Refusal(`${w.fills} is no doorway, so ${name} can't fill it`, { at, valid: doors.map(d => `fills: "${d}"`), example: written(name, kind, { ...w, fills: doors[0] ?? "office.door" }) }))
+  else check("doorway", w.fills, doors)
+  if (typeof w.facing === "string") check("thing, spot or direction", w.facing, [...others, ...spots, ...SIDES, "wall", "middle"])
+  for (const p of w.patrol ?? []) check("spot", p, spots)
+  return out
+}
+
+/** What a put needs before it can be looked at. */
+const needs = (w: WhereFacts, things: Readonly<Record<string, unknown>>, name: string): string[] => [w.on, w.next_to].filter((n): n is string => n !== undefined && n in things && n !== name)
+
+/** Relations that can't be told together, by what a thing is put with first. */
+const ALONE: Readonly<Record<string, readonly (keyof WhereFacts)[]>> = {
+  fills: ["in", "on", "against", "corner", "next_to", "at", "shift", "gap", "height"],
+  at: ["on", "against", "corner", "next_to", "shift", "gap"],
+  on: ["against", "corner", "height"],
+  corner: ["against", "next_to", "shift"],
+}
+
+/** Tells what is wrong with a put that found no place, and what would work. */
+function explain(f: Filler, t: Item, place: string): Refusal {
+  const w = t.where, at = place, valid: string[] = []
+  let example = "", why = f.why
+  const offer = (label: string, other: WhereFacts): void => {
+    if (valid.length >= 8 || !f.find(t, other)) return
+    valid.push(label)
+    example ||= written(t.name, t.kind, { ...other, ...(w.patrol ? { patrol: w.patrol } : {}) })
+  }
+  const { shift: _shift, gap: _gap, ...plain } = w, area = w.in ?? (w.next_to ? f.placed[w.next_to]?.area ?? undefined : undefined)
+  const walls = (): void => { if (area) for (const s of SIDES) if (f.level.areas[area]?.walls[s]) offer(`against: "${s}"`, { ...(w.height === undefined ? {} : { height: w.height }), in: area, against: s }) }
+  let what = ""
+  if (w.against !== undefined && isSide(w.against) && w.on === undefined && area) {
+    const a = f.level.areas[area]!, side = w.against
+    what = `${t.name} does not fit against the ${side} wall of ${area}`
+    if (!a.walls[side]) {
+      const has = SIDES.filter(s => a.walls[s])
+      const inside = Object.values(f.level.areas).filter(o => SIDES.every(s => o.walls[s])).map(o => o.name)
+      why = `${area} has no wall to the ${side}`
+      if (!has.length) { why = `${area} has no walls`; for (const n of inside) offer(`in: "${n}"`, { ...plain, in: n }) }
+    } else if (w.shift === undefined) {
+      const s = f.stretch(t, f.board(area), side, a.floor + (w.height ?? 0))
+      if (s.long < t.size[0]) why = `it is ${meters(t.size[0])} wide and the longest free stretch is ${meters(s.long)}${s.long > 0 ? `, between ${s.from} and ${s.to}` : ""}`
+      else why = `it is ${meters(t.size[0])} wide, and where that is free, ${why}`
+    } else {
+      why = `with a shift of ${meters(w.shift)} ${why}`
+      const got = f.find(t, plain)
+      if (got) {
+        const [u, v] = inward(a.axes, got.block.at[0], got.block.at[2]), l = (isAlong(side) ? u : v) * (side === "north" || side === "east" ? 1 : -1), shift = Math.round(l * 100) / 100
+        offer(`shift: ${shift}`, { ...w, shift })
+      }
+    }
+    walls()
+  } else if (w.corner !== undefined && area) {
+    what = `${t.name} does not fit into the ${w.corner.replace("_", " ")} corner of ${area}`
+    for (const c of ["north_east", "south_east", "south_west", "north_west"]) if (c !== w.corner) offer(`corner: "${c}"`, { ...w, corner: c })
+    walls()
+  } else if (w.on !== undefined) {
+    what = `${t.name} does not fit on ${w.on}`
+    if (w.shift !== undefined) offer("no shift", plain)
+    for (const n in f.level.surfaces) if (n !== w.on) offer(`on: "${n}"`, { on: n })
+    const p = f.placed[w.on]
+    if (p?.area) for (const n in f.placed) if (n !== w.on && f.placed[n]!.area === p.area && !f.placed[n]!.on && !f.placed[n]!.person) offer(`on: "${n}"`, { on: n })
+  } else if (w.next_to !== undefined) {
+    what = `${t.name} does not fit ${w.side === undefined ? "next to" : w.side === "front" ? "in front of" : w.side === "behind" ? "behind" : `to the ${w.side} of`} ${w.next_to}`
+    for (const s of ["right", "left", "front", "behind"]) if (s !== w.side && w.side !== undefined) offer(`side: "${s}"`, { ...w, side: s })
+    if (area) offer(`in: "${area}"`, { in: area })
+  } else if (w.at !== undefined) {
+    what = `${t.name} can't be at ${typeof w.at === "string" ? w.at : `[${w.at.join(", ")}]`}`
+    const home = typeof w.at === "string" ? w.at.split(".")[0]! : areaOf(f.level, w.at as V3)
+    if (home) { for (const s in f.level.spots) if (s.startsWith(`${home}.`) && s !== w.at) offer(`at: "${s}"`, { ...w, at: s }); offer(`in: "${home}"`, { in: home }) }
+  } else if (w.fills !== undefined) {
+    what = `${t.name} does not fit into the doorway ${w.fills}`
+    for (const d of f.level.doors) for (const s of d.spots.slice(0, 1)) offer(`fills: "${s}"`, { fills: s })
+  } else if (w.in !== undefined) {
+    const a = f.level.areas[w.in]!
+    what = `${t.name} finds no place in ${w.in}, which is ${meters(2 * a.hu)} x ${meters(2 * a.hv)}`
+    const whys = new Map<string, number>()
+    f.tally = whys
+    f.find(t, w)
+    f.tally = null
+    why = `it is ${meters(t.size[0])} x ${meters(t.size[2])}, and mostly ${[...whys].sort((p, q) => q[1] - p[1])[0]?.[0] ?? why}`
+    for (const n in f.level.areas) if (n !== w.in) offer(`in: "${n}"`, { in: n })
+  } else {
+    what = `${t.name} does not say where it is`
+    why = "one of in, on, at, next_to and fills has to be there"
+    const n = Object.keys(f.level.areas)[0]!
+    valid.push(...Object.keys(f.level.areas).slice(0, 8).map(a => `in: "${a}"`))
+    example = written(t.name, t.kind, { in: n })
+  }
+  return new Refusal(`${what}: ${why}`, { at, valid, ...(example ? { example } : {}) })
+}
+
+const itemOf = (f: Filler, name: string, put: PutFacts): Item | null => {
+  const facts = f.kinds[put.put], s = facts && f.size(facts)
+  return s ? { name, kind: put.put, facts, where: put.where, size: s.size, middle: s.middle, blocks: isObstacle(facts.person, facts.body, [s.size[0] / 2, 0, s.size[2] / 2]) && s.size[1] > 0.25 } : null
+}
+/** What is bound the most comes first: doorways, points, corners, walls, what refers to others, and last what can be anywhere. */
+const rank = (w: WhereFacts): number => w.fills !== undefined ? 0 : w.at !== undefined ? (typeof w.at === "string" ? 2 : 1) : w.corner !== undefined ? 3 : w.on !== undefined ? 5 : w.against !== undefined ? (w.shift !== undefined ? 1 : 4) : w.next_to !== undefined ? 6 : 7
+
+export function fill(place: PlaceFacts, level: Layout, kinds: KindsFacts, host: Asked): Filled {
+  const things = place.things, refused: Refusal[] = []
+  const at = (n: string): string => `things.${n}`
+  const patrols = Object.keys(things).flatMap(n => (things[n]!.where.patrol ?? []).map(s => [s, n] as const))
+  const sizes: Record<string, { size: V3; middle: V3 } | null> = {}
+
+  // Each put by itself: its names, its kind, and relations that go together.
+  const items: Record<string, Item> = {}, first = new Filler(level, kinds, host, sizes, patrols)
+  for (const name in things) {
+    const { put: kind, where: w } = things[name]!, wrong = misnamed(name, kind, w, level, things, at(name))
+    if (level.areas[name]) wrong.push(new Refusal(`both a thing and an area are called ${name}`, { at: at(name), example: written(`the_${name}`, kind, w) }))
+    if (!kinds[kind]) wrong.push(unknown("kind", kind, Object.keys(kinds), { at: at(name) }))
+    const item = wrong.length ? null : itemOf(first, name, things[name]!)
+    if (!item && !wrong.length) wrong.push(new Refusal(`${kind} has the model ${kinds[kind]!.model}, whose size is not known`, { at: at(name) }))
+    for (const k in ALONE) if (w[k as keyof WhereFacts] !== undefined) {
+      const bad = ALONE[k]!.filter(o => w[o] !== undefined && !(k === "on" && o === "height"))
+      if (bad.length) { const kept = Object.fromEntries(Object.entries(w).filter(([o]) => !(bad as string[]).includes(o))); wrong.push(new Refusal(`${k} already says where ${name} is, so ${bad.join(" and ")} can't be told too`, { at: at(name), example: written(name, kind, kept) })) }
+      break
+    }
+    const named = w.in !== undefined && level.areas[w.in] ? w.in : null, inner = named && typeof w.at === "string" ? level.spots[w.at] : named && w.at ? w.at as V3 : null
+    if (named && inner && !isIn(level, [inner[0], inner[1] + 0.05, inner[2]], named)) wrong.push(new Refusal(`${name} is told to be in ${named} and at ${JSON.stringify(w.at)}, which is not in ${named}`, { at: at(name), example: written(name, kind, { in: named }) }))
+    if (wrong.length) refused.push(...wrong)
+    else items[name] = item!
+  }
+
+  // Circles: what is only placed after each other.
+  const inCircle = new Set<string>()
+  for (const name in items) {
+    const seen: string[] = []
+    const go = (n: string): boolean => {
+      if (seen.includes(n)) return n === name
+      seen.push(n)
+      for (const d of needs(items[n]!.where, items, n)) if (go(d)) return true
+      seen.pop()
+      return false
+    }
+    if (inCircle.has(name) || !go(name)) continue
+    for (const n of seen) inCircle.add(n)
+    const told = seen.map((n, i) => `${n} is ${items[n]!.where.on === seen[(i + 1) % seen.length] ? "on" : "next to"} ${seen[(i + 1) % seen.length]}`)
+    refused.push(new Refusal(`${told.join(", and ")}, so none of them has a place of its own`, { at: at(name), example: written(name, items[name]!.kind, { in: items[name]!.where.in ?? Object.keys(level.areas)[0]! }) }))
+  }
+
+  /** One way through all things, those in `early` first. */
+  const run = (early: readonly string[]): { f: Filler; failed: string[]; left: string[] } => {
+    const f = new Filler(level, kinds, host, sizes, patrols), failed: string[] = [], waiting = new Set(Object.keys(items).filter(n => !inCircle.has(n)))
+    // What an early one needs is early too.
+    const soon = new Set<string>()
+    const hurry = (n: string): void => { if (!soon.has(n)) { soon.add(n); for (const d of needs(items[n]!.where, items, n)) hurry(d) } }
+    for (const n of early) hurry(n)
+    const size = (n: string): number => Math.round(items[n]!.size[0] * items[n]!.size[2] * 4)
+    const order = [...waiting].sort((a, b) => Number(soon.has(b)) - Number(soon.has(a)) || rank(items[a]!.where) - rank(items[b]!.where) || size(b) - size(a) || (a < b ? -1 : 1))
+    for (let moved = true; moved;) {
+      moved = false
+      for (const strict of [true, false]) {
+        for (const n of order) {
+          if (!waiting.has(n)) continue
+          const t = items[n]!, w = t.where, before = needs(w, things, n)
+          if (before.some(d => !f.placed[d])) continue
+          // It is better to know what a front looks at, but two can look at each other.
+          if (strict && typeof w.facing === "string" && waiting.has(w.facing)) continue
+          waiting.delete(n)
+          moved = true
+          const got = f.find(t, w)
+          if (got) f.add(got)
+          else failed.push(n)
+          break
+        }
+        if (moved) break
+      }
+    }
+    return { f, failed, left: [...waiting] }
+  }
+  let best = run([])
+  const early: string[] = []
+  for (let i = 0; i < 3 && best.failed.length; i++) {
+    const more = best.failed.filter(n => !early.includes(n))
+    if (!more.length) break
+    early.unshift(...more)
+    const next = run(early)
+    if (next.failed.length < best.failed.length) best = next
+  }
+  const f = best.f
+  for (const n of best.failed) {
+    const w = items[n]!.where
+    f.find(items[n]!, w)
+    const r = explain(f, items[n]!, at(n)), hangs = best.left.filter(m => needs(items[m]!.where, things, m).includes(n))
+    refused.push(hangs.length ? new Refusal(`${r.why} (${hangs.join(" and ")} ${hangs.length > 1 ? "wait" : "waits"} for it)`, r.more) : r)
+  }
+
+  // Who looks at something that came later turns to it now.
+  for (const n in f.placed) {
+    const p = f.placed[n]!, look = items[n]!.where.facing, a = p.area ? level.areas[p.area] : undefined
+    if (typeof look !== "string" || !f.placed[look] || !a) continue
+    const h = f.facing(look, a, p.block.at[0], p.block.at[2], null, !p.person)!
+    if (Math.abs(wrap(h - p.heading)) < 0.01 || p.walled || p.on) continue
+    const x = axes(p.block.at[0], p.block.at[2], h), m = items[n]!.middle, [ox, oz] = outward(x, -m[0], -m[2])
+    f.placed[n] = { ...p, heading: h, turn: turned(h), at: [ox, p.at[1], oz], block: { ...p.block, turn: h }, front: p.front && ((): V3 => { const [fx, fz] = outward(x, 0, -p.block.half[2] - FRONT / 2); return [fx, p.front![1], fz] })() }
+  }
+
+  // Spots that something stands on now move beside it.
+  const spots: Record<string, V3> = { ...level.spots }, doorSpots = new Set(level.doors.flatMap(d => d.spots))
+  const solids = Object.values(f.placed).filter(o => isObstacle(o.person, o.body, o.block.half)).map(o => ({ x: o.block.at[0], z: o.block.at[2], far: Math.hypot(o.block.half[0], o.block.half[2]) + BODY }))
+  for (const s in spots) {
+    const area = s.split(".")[0]!, p = spots[s]!
+    if (!level.areas[area] || doorSpots.has(s)) continue
+    let covered = false
+    for (const o of solids) if (Math.abs(o.x - p[0]) < o.far && Math.abs(o.z - p[2]) < o.far) { covered = true; break }
+    if (!covered) continue
+    const b = f.board(area), [u, v] = inward(b.area.axes, p[0], p[2])
+    if (b.isOpen(u, v)) continue
+    let far = Infinity
+    for (let i = -10; i <= 10; i++) for (let k = -10; k <= 10; k++) {
+      const d = Math.hypot(i, k) * 0.2
+      if (d < far && b.isOpen(u + i * 0.2, v + k * 0.2)) { far = d; const [x, z] = outward(b.area.axes, u + i * 0.2, v + k * 0.2); spots[s] = [x, p[1], z] }
+    }
+  }
+
+  // The player's way to all that has a use, and to everyone and where they go.
+  const from = level.start.at
+  const apart: [thing: string, what: string][] = []
+  const reach = (n: string, to: V3, what: string): void => { if (host.way(from, to) === null) apart.push([n, what]) }
+  if (host.open(from[0], from[2]) === null) refused.push(new Refusal(`nobody can stand at the start, ${level.start.spot ?? `[${from.join(", ")}]`}`, { at: "start", valid: Object.keys(level.areas).filter(a => { const p = level.spots[a]!; return host.open(p[0], p[2]) !== null }) }))
+  else {
+    const asked = new Set<string>()
+    for (const n in f.placed) {
+      const p = f.placed[n]!
+      if (p.person) reach(n, p.at, n)
+      else if (p.front && kinds[p.kind]!.use) reach(n, p.front, n)
+      for (const s of items[n]!.where.patrol ?? []) if (!asked.has(s)) { asked.add(s); if (spots[s]) reach(n, spots[s], s) }
+    }
+    if (apart.length) refused.push(new Refusal(`nobody can walk from the start, ${level.start.spot ?? "where it is"}, to ${apart.map(a => a[1]).join(", ")}`, { at: at(apart[0]![0]) }))
+  }
+
+  // Which way the player looks: where they are told, or to the middle of where they are.
+  const home = level.areas[level.start.area ?? Object.keys(level.areas)[0]!]!
+  const look = level.start.facing ?? "middle"
+  if (typeof look === "string" && look !== "middle" && look !== "wall" && !isSide(look) && !f.placed[look] && !level.spots[look] && !(look in things)) refused.push(unknown("thing, spot or direction", look, [...Object.keys(things), ...Object.keys(level.spots), ...SIDES, "middle"], { at: "start" }))
+  return { things: Object.fromEntries(Object.keys(things).filter(n => f.placed[n]).map(n => [n, f.placed[n]!])), start: { at: from, heading: f.facing(look, home, from[0], from[2], null, false) ?? 0 }, spots, refused }
+}
+
+/**
+ * A place for one more thing while a place runs, or a refusal: for `put` and `goTo`, and for the question whether something
+ * fits. `there` are the things as they are now, and `number` is how the engine counts the one that is put, or -1.
+ */
+export function settle(level: Layout, there: Readonly<Record<string, Placed>>, kinds: KindsFacts, host: Asked, name: string, put: PutFacts, number = -1): Placed | Refusal {
+  const f = new Filler(level, kinds, host, {}, [], number), wrong = misnamed(name, put.put, put.where, level, there, name)
+  if (!kinds[put.put]) wrong.push(unknown("kind", put.put, Object.keys(kinds), { at: name }))
+  if (wrong.length) return wrong[0]!
+  for (const n in there) if (n !== name) f.add(there[n]!)
+  const t = itemOf(f, name, put)
+  if (!t) return new Refusal(`the size of ${put.put} is not known`, { at: name })
+  return f.find(t, put.where) ?? explain(f, t, name)
+}

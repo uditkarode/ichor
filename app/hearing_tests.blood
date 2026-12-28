@@ -1,0 +1,45 @@
+namespace ichor
+
+/// An empty square of `stuff`.
+priv fn square(stuff: ichor.sound.Stuff) -> ichor.motion.Motion fails { ichor.motion.MotionError } {
+    let s = ichor.scene.Scene.new()
+    let floor = s.add_box(math.Vec3.new(20.0, 0.5, 20.0), s.add_material("floor", ichor.scene.Material {}))
+    s.instances.push(ichor.scene.Instance { mesh: floor, object: s.add_object("floor", false), to_world: math.Transform.from_translation(math.Vec3.new(0.0, -0.5, 0.0)) })
+    ichor.motion.Motion.new(s, [], [stuff.index()], [])?
+}
+
+/// The decibels of a step on `stuff`, a meter away.
+priv fn step(stuff: ichor.sound.Stuff) -> f32 fails { ichor.motion.MotionError } {
+    let m = square(stuff)?
+    let sum: f32 = 0.0
+    let h = Hearing.new([])
+    h.mixer.town = 0.0
+    h.mixer.wind = 0.0
+    for _ in 0..8 {
+        h.on = false
+        h.begin()
+        h.play(m, "steps", math.Vec3.ZERO, 1.0)
+        let out: Vec<f32> = []
+        h.render(ichor.sound.Head { at: math.Vec3.new(0.0, 1.0, 0.0), forward: math.Vec3.X }, mut out, 6000)
+        sum += ichor.sound.loudness(out) / 8.0
+    }
+    sum
+}
+
+test "a game's sounds are made while someone listens, and not more than there is time for" {
+    let m = square(.Stone)?
+    let h = Hearing.new([])
+    h.play(m, "door", math.Vec3.ZERO, 1.0)
+    assert h.mixer.voices.len() == 0
+    h.begin()
+    h.play(m, "door", math.Vec3.X, 1.0)
+    h.play(m, "no such sound", math.Vec3.ZERO, 1.0)
+    assert h.mixer.voices.len() == 1
+    assert h.mixer.voices[0].name == "door" && h.mixer.voices[0].at.x == 1.0
+    for _ in 0..MOST_SOUNDS * 2 { h.play(m, "click", math.Vec3.ZERO, 1.0) }
+    assert h.mixer.voices.len() == MOST_SOUNDS
+}
+
+test "steps in a game sound like the ground" {
+    assert step(.Stone)? > step(.Cloth)? + 5.0
+}

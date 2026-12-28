@@ -9,8 +9,9 @@ export interface Level {
   isIn(at: V3, area: string): boolean
   /** Where a thing or a character goes with a `Where`. */
   resolve(name: string, kind: string, where: Record<string, unknown>): { at: V3; turn: Q4 }
-  /** Where someone stands who uses a thing or comes to a spot, or nothing for a name that it does not have. */
-  before(name: string): V3 | null
+  /** Where someone stands who uses a thing or comes to a spot, on a side that they can get to from a point, or nothing for a
+   * name that it does not have. */
+  before(name: string, from?: V3): V3 | null
   /** The size of a model. */
   sizeOf(model: string): V3
 }
