@@ -76,6 +76,9 @@ Pane image_of(FRAME, Hit h, Surface s, float3 to, float3 weight, float roughness
 // makes small lamps dim.
 #define DENOISED_MOST 4.0f
 
+// The most roughness that images in water get, below `SHINE_ROUGHNESS`.
+#define WATER_IMAGE 0.09f
+
 // The share of light that a meter of clear air takes away.
 #define LAND_HAZE 1.7e-4f
 
@@ -134,7 +137,8 @@ KERNEL_HOLES(primary) {
                 float2 u = random2(rng);
                 float3 facet = normalize(s.n + float3(cos(TAU * u.x), 0.0f, sin(TAU * u.x)) * (sqrt(-log(max(1.0f - u.y, 1e-4f)) * s.relief) * 0.5f)), to = reflect(r.dir, dot(facet, r.dir) < -0.01f ? facet : s.n);
                 if (!c.leaves) to = normalize(float3(to.x, max(to.y, 0.004f), to.z));
-                add_image(mirrors, image_of(F, h, s, to, through * c.mirrors, sqrt(rough), flat_ ? PANE_SUN : 0u), rng);
+                // `reflect_panes` gives clear images a layer of their own, and all of a lake has to be in the same one.
+                add_image(mirrors, image_of(F, h, s, to, through * c.mirrors, min(sqrt(rough), WATER_IMAGE), flat_ ? PANE_SUN : 0u), rng);
                 through *= 1.0f - c.mirrors;
                 pass_glass(s, c, r);
                 wet = dot(r.dir, float3(0.0f, 1.0f, 0.0f)) < 0.0f;

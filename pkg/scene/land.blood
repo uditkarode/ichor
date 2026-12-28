@@ -251,9 +251,10 @@ priv fn Form.sort_in(mut f: Form, reach: f32) {
     }
 }
 
-/// The ground beside water: at least a little above it, and rising from there into what it was.
+/// The ground beside water, which rises from its surface into what it was. It goes through the surface without a step, so that the
+/// line where they meet can go across the cells of the grid.
 priv fn bank(y: f32, water: f32, away: f32, soft: f32) -> f32 {
-    let beach = water + 0.03 + std.f32.min(away, 9.0) * 0.075
+    let beach = water + std.f32.min(away, 9.0) * 0.075
     std.f32.max(mix(beach, y, smooth(0.0, soft, away)), beach)
 }
 /// How deep water is at a share of the way from the shore to its middle.
@@ -262,9 +263,9 @@ priv fn bed(x: f32) -> f32 { 0.3 * x + 0.7 * smooth(0.0, 1.0, x) }
 /// The shore of a sea that is `s` meters away, below zero in it, with a beach that is `soft` meters wide.
 priv fn coast(mut g: GroundAt, level: f32, high: f32, soft: f32, s: f32) {
     if s > soft * 2.5 + SHORE { return }
-    if s < 0.0 { g.y = level - high * (0.225 * std.f32.min(-s / 45.0, 1.0) + 0.775 * smooth(0.0, 1.0, std.f32.min(-s / 160.0, 1.0))) - 0.02 } else {
-        let beach = std.f32.min(level + 0.03 + s * 0.07, level + 0.03 + soft * 0.07 + (s - soft) * 0.02)
-        g.y = std.f32.max(mix(beach, g.y, smooth(soft * 0.6, soft * 2.5, s)), level + 0.03 + std.f32.min(s, 12.0) * 0.06)
+    if s < 0.0 { g.y = level - high * (0.225 * std.f32.min(-s / 45.0, 1.0) + 0.775 * smooth(0.0, 1.0, std.f32.min(-s / 160.0, 1.0))) } else {
+        let beach = std.f32.min(level + s * 0.07, level + soft * 0.07 + (s - soft) * 0.02)
+        g.y = std.f32.max(mix(beach, g.y, smooth(soft * 0.6, soft * 2.5, s)), level + std.f32.min(s, 12.0) * 0.06)
     }
     if s < g.shore { g = GroundAt { water: level, shore: s, flows: 1.0, ..g } }
 }
@@ -299,14 +300,14 @@ priv fn Form.shape(f: Form, x: f32, z: f32, mut g: GroundAt) {
         }
         .Lake => {
             let s = at.away - f.half * (1.0 + 0.17 * rolling(x / f.half * 1.1 + 7.0, z / f.half * 1.1, f.seed, 4))
-            if s < 0.0 { g.y = at.y - f.high * bed(std.f32.min(-s / (f.half * 0.8), 1.0)) - 0.015 } else { g.y = bank(g.y, at.y, s, f.soft) }
+            if s < 0.0 { g.y = at.y - f.high * bed(std.f32.min(-s / (f.half * 0.8), 1.0)) } else { g.y = bank(g.y, at.y, s, f.soft) }
             if s < g.shore { g = GroundAt { water: at.y, shore: s, flows: 0.35, ..g } }
         }
         .River => {
             let s = at.away - f.half * (1.0 + 0.3 * rolling(x * 0.07, z * 0.07, f.seed, 3))
             // Where it runs into other water, that has the last word.
             if g.shore < 0.0 && g.water >= at.y - 0.06 { return }
-            if s < 0.0 { g.y = std.f32.min(at.y - f.high * bed(std.f32.min(-s / (f.half * 0.75), 1.0)) - 0.015, if g.shore < 0.0 { g.y } else { 1.0e6 }) } else { g.y = bank(g.y, at.y, s, f.soft) }
+            if s < 0.0 { g.y = std.f32.min(at.y - f.high * bed(std.f32.min(-s / (f.half * 0.75), 1.0)), if g.shore < 0.0 { g.y } else { 1.0e6 }) } else { g.y = bank(g.y, at.y, s, f.soft) }
             if s < g.shore { g = GroundAt { water: at.y, shore: s, flows: 0.6, ..g } }
         }
         .Cliff => {
