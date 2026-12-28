@@ -195,3 +195,65 @@ test "a gamepad at the window turns the view, shakes, and keeps what its owner c
         assert now.contains("down torch") && now.contains("up torch") && now.contains("\"by\":\"playstation\"")
     }
 }
+
+test "a view from outside, its pointer and a dialogue take a gamepad" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let body = """
+          const from = player.at
+          bot.stick("left", [0, 1], 0.4)
+          const way = Math.atan2(player.at[0] - from[0], from[2] - player.at[2]) / Math.PI * 180
+          expect(Math.abs(way - 45) < 3, `the stick goes by the camera: $${way} degrees`)
+          expect(bot.reads("X") === false, "nothing is in reach")
+          bot.stick("right", [0, 1], 0.1)
+          bot.wait(0.05)
+          const high = world.pointer?.at?.[2] ?? 9
+          bot.stick("right", [0, -1], 0.3)
+          expect((world.pointer?.at?.[2] ?? -9) > high, "the other stick moves the pointer")
+          player.put({ at: "store.middle" })
+          bot.goTo("box")
+          bot.press("pad_x")
+          expect(world.thing("box").used === 1, "it uses what is near")
+          bot.wait(0.5)
+          world.talk("chat")
+          bot.waitUntil(() => (world.dialogue?.choices.length ?? 0) > 0, "she asks")
+          bot.press("pad_down")
+          bot.press("pad_a")
+          expect(world.dialogue === null && world.state.n === 0, "the second choice is No")
+          world.talk("chat")
+          bot.waitUntil(() => (world.dialogue?.choices.length ?? 0) > 0, "she asks again")
+          bot.press("pad_a")
+          expect(world.state.n === 1, "the first choice has the focus")
+        """
+        assert trouble(looked("view: \"angle\"", [("dialogues/chat.ts", CHAT), ("tests/pad.ts", a_test(body))])?) == ""
+        let side = """
+          bot.stick("left", [1, 0.4], 0.5)
+          expect(player.at[0] > 0.5 && player.at[1] < 0.02, `it goes to the right without a jump: $${player.at}`)
+          bot.press("pad_a")
+          bot.wait(0.1)
+          expect(player.at[1] > 0.1, "the button jumps")
+        """
+        assert trouble(looked("view: \"side\"", [("tests/pad.ts", a_test(side))])?) == ""
+    }
+}
+
+test "a gamepad clicks at the world and skips a cutscene" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let rooms = ROOMS.replace("cameras:", "on: { click({ world, what }) { world.state.said = `at $${what?.name ?? \"the ground\"}` } },\n      cameras:")
+        let folders = write_game([("game.ts", a_game("view: \"angle\"")), ("kinds/box.ts", USED), ("kinds/ann.ts", ANN), ("places/rooms.ts", rooms), ("cutscenes/meeting.ts", MEETING)])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        let g = Game.open(folders, LIBRARY, .None)?
+        defer g.close()
+        let set = g.set("rooms", LIBRARY)?
+        let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"seed\":1}")?
+        let _ = g.call(mut set.stage, mut set.motion, "engine_film", "meeting")?
+        let _ = g.call(mut set.stage, mut set.motion, "engine_tick", pad_step("0", "{\"left\":[0,1]}"))?
+        let before = g.call(mut set.stage, mut set.motion, "engine_save", "")?
+        assert before.contains("\"skipping\":false")
+        let _ = g.call(mut set.stage, mut set.motion, "engine_tick", pad_step("0", "{\"pressed\":[\"pad_a\"],\"down\":[\"pad_a\"]}"))?
+        for _ in 0..3 { let _ = g.call(mut set.stage, mut set.motion, "engine_tick", pad_step("0", "{\"left\":[0.1,0]}"))? }
+        let after = g.call(mut set.stage, mut set.motion, "engine_save", "")?
+        assert after.contains("\"cutscene\":null") && after.contains("\"n\":7")
+        let _ = g.call(mut set.stage, mut set.motion, "engine_tick", pad_step("0", "{\"pressed\":[\"right_trigger\"],\"down\":[\"right_trigger\"],\"pulls\":[0,1]}"))?
+        assert g.call(mut set.stage, mut set.motion, "engine_save", "")?.contains("\"said\":\"at ")
+    }
+}

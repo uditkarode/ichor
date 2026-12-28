@@ -77,6 +77,49 @@ fn Lens.sight(l: Lens, at: math.Vec3, stays: bool, width: f32, height: f32, room
     Sight { seen: .Shows, x: std.f32.round(cx + dx), y: std.f32.round(cy + dy + half_y), turn: std.f32.PI }
 }
 
+/// Pixels between marks beside each other at an edge of the picture, for a height of 1080.
+priv const BESIDE: f32 = 6.0
+/// Rounds in which marks that cover each other move apart. A few of them in one place are apart after some of these.
+priv const ROUNDS_APART: u64 = 24
+
+/// Moves marks that are kept at the same edge of the picture along it, so that they do not cover each other. `all` has the numbers of
+/// each mark.
+fn Lens.apart(l: Lens, mut sights: Vec<Sight>, all: [Vec<f64>]) {
+    for side in 0..4u64 {
+        let along_x = side < 2
+        let here: Vec<u64> = []
+        for i in 0..sights.len() {
+            if sights[i].seen != .Edge { continue }
+            let (half_x, high, room) = (all[i][7].to_f32() * 0.5, all[i][8].to_f32(), all[i][9].to_f32())
+            let (top, bottom) = (sights[i].y - high <= room + 1.0, sights[i].y >= l.height - room - 1.0)
+            let of: u64 = if top { 0 } else if bottom { 1 } else if sights[i].x - half_x <= room + 1.0 { 2 } else { 3 }
+            if of == side { here.push(i) }
+        }
+        if here.len() < 2 { continue }
+        let at: fn([Sight], u64, bool) -> f32 = { s, i, x => if x { s[i].x } else { s[i].y } }
+        here.sort_by_key(|i| std.f32.round(at(sights, i, along_x) * 16.0).to_i32())
+        let gap = BESIDE * l.height / 1080.0
+        for _ in 0..ROUNDS_APART {
+            let moved = false
+            for k in 1..here.len() {
+                let (a, b) = (here[k - 1], here[k])
+                // A mark stands on the middle of its lower edge.
+                let wants = if along_x { (all[a][7] + all[b][7]).to_f32() * 0.5 } else { all[b][8].to_f32() }
+                let lacks = wants + gap - (at(sights, b, along_x) - at(sights, a, along_x))
+                if lacks <= 0.5 { continue }
+                moved = true
+                for (i, by) in [(a, -lacks * 0.5), (b, lacks * 0.5)] {
+                    let (half_x, high, room) = (all[i][7].to_f32() * 0.5, all[i][8].to_f32(), all[i][9].to_f32())
+                    if along_x { sights[i].x = std.num.clamp(sights[i].x + by, room + half_x, std.f32.max(l.width - room - half_x, room + half_x)) }
+                    else { sights[i].y = std.num.clamp(sights[i].y + by, room + high, std.f32.max(l.height - room, room + high)) }
+                }
+            }
+            if !moved { break }
+        }
+        for i in here { sights[i] = Sight { x: std.f32.round(sights[i].x), y: std.f32.round(sights[i].y), ..sights[i] } }
+    }
+}
+
 /// Where a mark with these numbers is.
 fn Stage.sight(st: Stage, m: ichor.motion.Motion, l: Lens, n: [f64], drawn: bool) -> Sight fails { ichor.motion.MotionError } {
     let .Some((top, thing)) = st.place_of(m, n, drawn)? else { return Sight { seen: .Gone } }
@@ -87,24 +130,37 @@ fn Stage.sight(st: Stage, m: ichor.motion.Motion, l: Lens, n: [f64], drawn: bool
     s
 }
 
+/// Where marks with these numbers are.
+priv fn Stage.sights_of(st: Stage, m: ichor.motion.Motion, l: Lens, all: [Vec<f64>], drawn: bool) -> Vec<Sight> fails { ichor.motion.MotionError } {
+    let out: Vec<Sight> = []
+    for n in all { out.push(st.sight(m, l, n, drawn)?) }
+    l.apart(mut out, all)
+    out
+}
+
 /// Answers `host.sights`: the size of the picture, yaw and pitch, whether the camera is behind the player and where, and the numbers
 /// of the marks. The camera is where it comes to rest.
 fn Stage.sights(st: Stage, m: ichor.motion.Motion, n: [f64]) -> Vec<f64> fails { ichor.motion.MotionError } {
-    let (yaw, pitch) = (n[2].to_f32(), n[3].to_f32())
-    let forward = math.Vec3.new(std.f32.cos(pitch) * std.f32.sin(yaw), std.f32.sin(pitch), -std.f32.cos(pitch) * std.f32.cos(yaw))
+    let forward = way_along(n[2].to_f32(), n[3].to_f32())
     let eye = st.pawn.at.add(math.Vec3.new(0.0, st.eyes, 0.0))
     if n[4] != 0.0 {
         let (from_, room) = Shoulder { back: n[5].to_f32(), right: n[6].to_f32(), up: n[7].to_f32() }.room(m, eye, forward)
         eye = from_.sub(forward.scale(room))
     }
-    let l = Lens { eye, forward, fov_y: st.fov_y, width: n[0].to_f32(), height: n[1].to_f32() }
-    let out: Vec<f64> = []
+    let fov_y = if st.film.fov_y > 0.0 { st.film.fov_y } else { st.fov_y }
+    if st.film.directed {
+        eye = st.film.eye
+        forward = way_along(st.film.yaw, st.film.pitch)
+    }
+    let l = Lens { eye, forward, fov_y, width: n[0].to_f32(), height: n[1].to_f32() }
+    let marks: Vec<Vec<f64>> = []
     let at: u64 = 8
     while at + MARK_NUMBERS <= n.len() {
-        let s = st.sight(m, l, n[at..at + MARK_NUMBERS], false)?
-        for v in [s.seen.index().to_f64(), s.x.to_f64(), s.y.to_f64(), s.turn.to_f64()] { out.push(v) }
+        marks.push([x for x in n[at..at + MARK_NUMBERS]])
         at += MARK_NUMBERS
     }
+    let out: Vec<f64> = []
+    for s in st.sights_of(m, l, marks, false)? { for v in [s.seen.index().to_f64(), s.x.to_f64(), s.y.to_f64(), s.turn.to_f64()] { out.push(v) } }
     out
 }
 
@@ -144,9 +200,8 @@ pub fn Sheet.has_marks(s: Sheet) -> bool { s.marks.len() > 0 }
 
 /// Where the marks are in a picture.
 pub fn Stage.find_marks(st: Stage, m: ichor.motion.Motion, l: Lens, s: Sheet) -> Vec<Sight> fails { ichor.motion.MotionError } {
-    let out: Vec<Sight> = []
-    for x in s.marks { out.push(st.sight(m, l, s.list[x.0 + 2..x.0 + 2 + MARK_NUMBERS], true)?) }
-    out
+    let all: Vec<Vec<f64>> = [[n for n in s.list[x.0 + 2..x.0 + 2 + MARK_NUMBERS]] for x in s.marks]
+    st.sights_of(m, l, all, true)?
 }
 
 /// The list for a picture in which the marks are at these places.

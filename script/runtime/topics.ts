@@ -305,6 +305,8 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
       "left stick": "walk, as fast as the stick is out", "right stick": "look around", left_stick: "pressed down: run until the stick is let go", pad_b: "sneak, until it is pressed again", pad_a: "jump", pad_x: "use what is in front, take what can be carried", right_bumper: "throw what is in the hand", pad_menu: "the pause screen",
     },
     screens: "On a screen with buttons the left stick and the arrows move the focus, pad_a presses, and pad_b goes back in the pause screen. ichor help button has `focused`, the style of the button that has the focus.",
+    other_views: "In a view from outside the left stick goes by the camera. Where the mouse is a pointer over the world, the right stick moves it, the right trigger clicks, and the arrows up and down zoom. Without a figure pad_a clicks too.",
+    cutscenes_and_dialogues: "pad_a skips a cutscene and goes on in a dialogue. The left stick or the arrows go to a choice, and pad_a takes it.",
     own_keys: 'Each of the game\'s own keys gets a button by itself: "click" the right trigger, "right_click" the left one, "middle_click" the right stick pressed down, "space", "e", "q" and "ctrl" the button that jumps, uses, throws and sneaks. All others get, in the order of game.ts, pad_y, left_bumper, pad_right, pad_left, pad_up, pad_down, right_stick and pad_view. A list says which one it is:',
     example: 'keys: { fire: "click", reload: ["r", "pad_x"] }',
     hints: "A text names world.settings.keys.use, which is \"e\" or \"X\", or \"Cross\" on the gamepad of a PlayStation, whichever the player used last. world.settings.keys.walk is \"W A S D\" or \"left stick\".",
@@ -355,6 +357,18 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     only_for_sitting: library.figures.filter(f => SEATED.includes(f)).join(", ") || undefined,
     animals: Object.keys(library.animals).length ? "ichor help animals tells about these" : undefined,
     more: "ichor add character from=FILE makes one out of a model of a person or an animal",
+  }
+  if (/^(cameras?|views?|isometric|top.?down|platformers?|third.?person|first.?person|pointer|mouse|clicks?|strategy)$/.test(w)) return {
+    ok: true,
+    about: "player.view in game.ts, or `view` of a place, says where the camera is, and world.camera changes it while the game runs. `ichor help View`, `ichor help PlayerDef` and `ichor help Camera` have all parts.",
+    views: { eyes: "out of the player's eyes", behind: "over the shoulder", above: "from above", angle: "from above over the corner of the rooms, as isometric games have it", side: "from the side, for platformers", fixed: "cameras of the place, one for each area" },
+    from_above_and_at_an_angle: "Roofs and walls that hide the player are cut off, and their light and shadows stay. The mouse is a pointer: world.pointer tells what it is at, `click` rules of things, characters and the place tell of clicks, and click_to_walk sends the player there.",
+    without_a_figure: 'player: { view: "above", figure: "none" } is for strategy and puzzle games. W A S D and the edges of the picture move the camera, the wheel zooms, Q and E turn it. player.at is what it looks at.',
+    example: 'export default game({ title: "Heist", first: "museum", player: { view: "angle", figure: "Male_Adult_04", click_to_walk: true, camera_far: 24 } })',
+    a_click: 'on: { click({ self, world }) { world.log(self.name) } }   // in a kind; in a place: click({ at, what }) { }',
+    effects: "world.camera.zoom, .shake, .focus, .fade and .bars, and world.speed(0.3) for slow motion",
+    in_a_test: 'bot.clickOn("safe"); bot.arrive()',
+    see_also: "ichor help cutscene, ichor help dialogue",
   }
   if (/^(shooting|shooters?|guns?|weapons?|bullets?|arrows?|projectiles?|aiming|spawning|explosions?)$/.test(w)) return {
     ok: true, about: "Rules bring new things and characters into the world with world.spawn, and take them out with remove(). Someone whose hand has a thing with `aim` in its kind points it at what they aim at, and can shoot.", example: SHOOTING,

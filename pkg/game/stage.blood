@@ -101,6 +101,8 @@ pub struct Stage {
     pub eyes: f32 = 1.64
     /// How much a picture takes in from top to bottom, in radians.
     pub fov_y: f32 = 0.9
+    /// Where the rules have the camera.
+    pub film: Film = Film {}
     /// The tops of the heads of all characters as the scripts told them last.
     tops: Vec<math.Vec3> = []
     /// The tops of the heads of the player and of all characters as they are drawn, when there is a picture.
@@ -526,6 +528,15 @@ pub fn Stage.answer(mut st: Stage, mut m: ichor.motion.Motion, what: str, text: 
             mark([])
         }
         "sights" => mark(st.sights(m, n)?)
+        "film" => {
+            if n.len() >= FILM_NUMBERS {
+                let jumps = st.film.jumps
+                st.film = Film.of(n)
+                st.film.jumps = st.film.jumps || jumps
+            }
+            mark([])
+        }
+        "lens" => mark([st.fov_y.to_f64()])
         "paint" => {
             st.news.paint = .Some([x for x in n])
             mark([])

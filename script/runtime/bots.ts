@@ -103,7 +103,7 @@ export class Bots {
 
   /** Whether the game is won, or went on from a place that has no goal of its own. */
   private reached(w: World): boolean { return w.s.stage === "won" || (!this.def.goal && w.s.next !== null) }
-  /** Finds ways to the goal: the tests that get there, or else what a bot does that gets there. */
+  /** Finds ways to the goal: the tests that get there without help, or else what a bot does that gets there. */
   prepare(known?: readonly WayTold[]): void {
     for (const w of known ?? []) {
       const steps = "seed" in w.from ? this.explorer(w.from.seed).steps : []
@@ -116,7 +116,7 @@ export class Bots {
       const bot = new Noting(w, this.files, def, new Screens(this.files))
       try { def.play({ bot, world: w.face, player: w.playerFace, expect() {} }) } catch { /* `try` tells about it. */ }
       this.note(w)
-      if (this.reached(w)) this.ways.push({ name: `the test ${name}`, def, ticks: bot.ticks, needs: bot.needs, end: state(w), from: { test: name } })
+      if (this.reached(w) && !w.meddled) this.ways.push({ name: `the test ${name}`, def, ticks: bot.ticks, needs: bot.needs, end: state(w), from: { test: name } })
     }
     for (let seed = 1; seed <= TRIES && !this.ways.length; seed++) this.find(seed)
   }

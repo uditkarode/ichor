@@ -4,6 +4,7 @@
  */
 import { isButton } from "./buttons.js"
 import type { Button, Device, Make } from "./buttons.js"
+import { hasPointer, isBodiless, looksOn } from "./camera.js"
 import type { Screens } from "./screens.js"
 import { ownKeys, settings } from "./settings.js"
 import { aim, isOnTarget } from "./shots.js"
@@ -45,6 +46,8 @@ const REST = 0.16, FULL = 0.96
 const ASIDE = 210 * RADIANS, UPWARDS = 120 * RADIANS
 /** The part of that which is left while the left trigger is down, and while what the player aims at is in the middle of the view. */
 const CAREFUL = 0.55, STICKY = 0.5
+/** How far the pointer goes in a second, in heights of the picture, and what the arrows of the gamepad are on the wheel of a mouse in one second. */
+const POINTS = 1.1, WHEELS = 80
 /** Seconds that a stick is held before the focus goes on, and from then on for each step. */
 const HELD = 0.4, AGAIN = 0.12
 
@@ -77,10 +80,15 @@ export function takePad(w: World, screens: Screens, i: Input): void {
   if (s.by === "keys") return
 
   if (pressed.includes("pad_menu")) i.escape = true
-  const free = screens.isFree(w), way = wayOf(left, down)
+  // A bot goes by headings of its own, but with a stick it goes by the camera as a player does.
+  if (g && !i.ahead && !i.side) i.by_yaw = false
+  const plays = !w.s.screens.paused && w.s.stage === "play", { cutscene, talk } = w.s
+  /** Whether the pointer is over the world, which the right stick moves then. */
+  const over = plays && !talk && hasPointer(w)
+  const free = screens.isFree(w) && !over && !(talk && !talk.chooses), way = wayOf(left, down)
   const own = ownKeys(w.files), { buttons } = known, chooses = free && screens.hasButtons()
   /** Whether a screen has the button for itself, to choose with. The one of a game's own key is that key where the game has it on the space bar, as for "press space to begin". */
-  const chosen = (name: string, b: Button): boolean => chooses && (ARROWS[b] !== undefined || (b === "pad_a" && !own[name]!.includes("space")))
+  const chosen = (name: string, b: Button): boolean => chooses && (ARROWS[b] !== undefined || (b === "pad_a" && (talk !== null || !own[name]!.includes("space"))))
   const begins = Object.keys(own).some(name => buttons[name] === "pad_a" && !chosen(name, "pad_a"))
   if (free) onScreen(w, screens, i, pressed.filter(b => b !== "pad_a" || w.s.screens.menu !== null || !begins), way)
   // A stick that is held while a screen opens has to come back first.
@@ -97,9 +105,12 @@ export function takePad(w: World, screens: Screens, i: Input): void {
     if (pressed.includes(button) && !i.down.includes(name) && w.s.screens.menu === null) i.keys = [...i.keys, name]
     if (down.includes(button) && !i.down.includes(name)) i.down = [...i.down, name]
   }
-  if (free || w.s.stage !== "play") return
+  if (free || !plays) return
 
   const went = (action: string): boolean => { const b = buttons[action]; return b !== undefined && pressed.includes(b) }
+  if (cutscene || talk) { i.skip ||= went("jump") || (talk !== null && went("use")); return }
+  // In a view from the side, "up" on the keyboard jumps. A stick is seldom held level, and the gamepad has a button for that.
+  if (w.s.camera.view.name === "side") left[1] = 0
   i.side = clamp(i.side + left[0], -1, 1)
   i.ahead = clamp(i.ahead + left[1], -1, 1)
   s.stick = [i.side, i.ahead]
@@ -112,7 +123,18 @@ export function takePad(w: World, screens: Screens, i: Input): void {
   if (went("throw")) i.throw = true
   i.sneak ||= s.sneaks
   i.run ||= s.runs
-  if (!right[0] && !right[1]) return
+  if (over) {
+    const [width, height] = w.size, p = w.s.pointer, taken = Object.keys(own).map(name => buttons[name])
+    const [x, y] = i.pointer ?? (p ? [p.x, p.y] : [width / 2, height / 2]), by = curved(right), much = POINTS * height * known.face.stick_speed * i.dt
+    const click = (pressed.includes("right_trigger") && !Object.keys(own).some(name => buttons[name] === "right_trigger" && !own[name]!.includes("click"))) || (isBodiless(w) && pressed.includes("pad_a") && !taken.includes("pad_a"))
+    if (by[0] || by[1] || click) {
+      i.pointer = [clamp(x + by[0] * much, 0, width - 1), clamp(y - by[1] * much, 0, height - 1)]
+      if (click) i.click = true
+      if (screens.pointAt(w, i.pointer, click)) i.click = false
+    }
+    for (const [b, to] of [["pad_up", -1], ["pad_down", 1]] as const) if (down.includes(b) && !taken.includes(b)) i.wheel = (i.wheel ?? 0) + to * WHEELS * i.dt
+  }
+  if (looksOn(w) || (!right[0] && !right[1])) return
   const [x, y] = curved(right), { stick_speed: speed, invert_stick } = known.face
   const slow = (down.includes("left_trigger") ? CAREFUL : 1) * (isTracked(w) ? STICKY : 1) * speed * i.dt
   i.yaw += x * ASIDE * slow

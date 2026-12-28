@@ -67,6 +67,7 @@ pub fn help(folders: Folders, library: str, word: str) -> str needs { ichor.scri
     let j = std.json.Writer.new()
     j.begin_object()
     j.field_str("word", word)
+    j.field_str("names", read(folders.out("names.d.ts"))?)
     j.field_str("types", read(std.path.join(folders.engine, "script/ichor.d.ts"))?)
     put_assets(mut j, "own", folders)?
     j.key("kernels")
@@ -106,6 +107,9 @@ pub fn models_named(folders: Folders, library: str, names: str) -> str needs { i
 priv const HANDED: [str; 4] = ["bot", "world", "player", "level"]
 
 /// Whether `word` is in the code by itself, so "bot" is not in "bottle".
+/// What the engine shows by itself when no screen of a game has these words.
+priv const SHOWN_BY_SCREENS: [str; 3] = ["prompt", "message", "lines"]
+
 priv fn has_word(code: str, word: str) -> bool {
     let text = std.bytes.of_str(" $code ")
     let w = std.bytes.of_str(word)
@@ -148,12 +152,17 @@ priv fn Game.load(mut g: Game, library: str, code: Option<str>) needs { ichor.sc
     }
     let (files, mistakes) = emit(folders, code is .Some(_))?
     if mistakes != "" { fail Wrong { json: mistakes_in(mistakes, folders)? } }
-    for x in files { g.script.add(x, read(std.path.join(folders.out("js"), x))?) }
+    let shows: Vec<str> = []
+    for x in files {
+        let text = read(std.path.join(folders.out("js"), x))?
+        if x.starts_with("ui/") || x.starts_with("shared/") { for w in SHOWN_BY_SCREENS { if has_word("$text", w) && !shows.any(|s| s == w) { shows.push(w.clone()) } } }
+        g.script.add(x, text)
+    }
     let start = "import 'runtime/main.js'\nimport 'library.js'\n${gathered("", files, "files_of_game")}"
     if code is .Some(_) { start.push("\nglobalThis.code_to_run = f${files.len() - 1}.default") }
     g.about = try {
         let _ = g.finish(g.script.run("start.js", start), outside)?
-        g.finish(g.script.call("engine_load", "", PATIENT), outside)?
+        g.finish(g.script.call("engine_load", std.json.encode(shows), PATIENT), outside)?
     } catch {
         Wrong { json } => {
             // The error of a script says little when its cause is a wrong import or a part that is missing. The types tell where that is.
