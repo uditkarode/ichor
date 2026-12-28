@@ -9,7 +9,7 @@ import { Moves } from "./moving.js"
 import { Refusal, unknown } from "./refusal.js"
 import { picturesThere } from "./saves.js"
 import { settings } from "./settings.js"
-import { buttonNames, buttons, FAINT, find, inspect, jsx, lay, mark_numbers, marks, paint, press, problems, same, written } from "./ui.js"
+import { buttonNames, buttons, FAINT, find, inputs, inspect, jsx, lay, mark_numbers, marks, paint, press, problems, same, written } from "./ui.js"
 import type { Act, Fonts, Held, Laid, Means, Sights, Target, View, Box } from "./ui.js"
 import { clamp } from "./vec.js"
 import type { ScreensState, World } from "./world.js"
@@ -298,8 +298,19 @@ export class Screens {
   }
   /** Presses the button with that text, for bots. */
   click(w: World, text: string): void {
-    const { path } = this.named(w, text), { run } = press({ ...this.laid!, held: { ...this.laid!.held, focus: path } }, { go: "enter" })
+    const { path, control } = this.named(w, text), { run } = press({ ...this.laid!, held: { ...this.laid!.held, focus: path } }, { go: "enter" })
     if (run) w.call(text, run.what, {})
+    if (control!.is === "input") { w.s.screens = holding(w.s.screens, { ...this.laid!.held, focus: path }); this.update(w) }
+  }
+  /** Refuses when there is no chosen input that gets what is typed. */
+  needInput(w: World): void {
+    this.update(w)
+    const free = this.isFree(w), all = this.laid ? inputs(this.laid) : []
+    if (free && this.types()) return
+    if (!all.length) throw new Refusal("no screen with an input shows, so there is nothing to type into", { example: "screens" })
+    if (!free) throw new Refusal("the keys belong to the player while the world goes on, and to an input only while a screen with pauses: true shows", { example: "pauses: true" })
+    const names = all.map(b => b.name ?? b.path)
+    throw new Refusal("no input is chosen that gets the text", { valid: names, example: `click ${JSON.stringify(names[0])}` })
   }
   /** Gives a control another value, for bots. */
   set(w: World, name: string, value: number | boolean | string): void {

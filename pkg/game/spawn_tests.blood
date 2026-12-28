@@ -2,9 +2,9 @@
 /// pkg/game/range, and `ichor try game=pkg/game/range` plays it too.
 namespace ichor.game
 
-priv const RANGE: [str; 15] = [
-    "game.ts", "kinds/arrow.ts", "kinds/ball.ts", "kinds/blaster.ts", "kinds/guard.ts", "kinds/rare.ts", "kinds/wall.ts", "places/yard.ts"
-    "tests/again.ts", "tests/blasts.ts", "tests/flying.ts", "tests/lines.ts", "tests/saving.ts", "tests/shooting.ts", "tests/spawning.ts"
+priv const RANGE: [str; 19] = [
+    "game.ts", "kinds/arrow.ts", "kinds/ball.ts", "kinds/blaster.ts", "kinds/guard.ts", "kinds/hat.ts", "kinds/lamp.ts", "kinds/rare.ts", "kinds/wall.ts", "places/yard.ts"
+    "tests/again.ts", "tests/blasts.ts", "tests/flying.ts", "tests/lines.ts", "tests/reloading.ts", "tests/saving.ts", "tests/shooting.ts", "tests/spawning.ts", "tests/wearing.ts"
 ]
 
 /// That game in a folder of its own. `edits` are a file, a text in it, and what comes there.
@@ -23,7 +23,7 @@ test "rules spawn, shoot, push and blast as the tests of the range tell" {
         let folders = range([])?
         defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
         let answer = attempt(folders, LIBRARY, Aim {})?
-        assert answer.contains("\"ok\":true,\"passed\":7")
+        assert answer.contains("\"ok\":true,\"passed\":9")
     }
 }
 

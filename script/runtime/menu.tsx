@@ -53,7 +53,7 @@ function pause(w: World): JSX.Element {
         {has(w, "save") && !ends && <Item label={t.save} press={() => { w.openMenu("save") }} />}
         {has(w, "save") && list(w.files).length > 0 && <Item label={t.load} press={() => { w.openMenu("load") }} />}
         {has(w, "settings") && <Item label={t.settings} press={() => { w.openMenu("settings") }} />}
-        {has(w, "restart") && <Item label={t.restart} press={() => { w.closeMenu(); w.s.next = { place: w.s.place } }} />}
+        {has(w, "restart") && <Item label={t.restart} press={() => { w.closeMenu(); w.s.next = { place: w.s.place, anew: true } }} />}
         {has(w, "quit") && <Item label={t.quit} press={() => { w.wants.quit = true }} />}
       </box>
     </Sheet>

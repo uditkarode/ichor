@@ -42,7 +42,8 @@ pub fn Skeleton.size(s: Skeleton) -> f32 { if s.fit is .Some(f) { f.size } else 
 ///
 /// Parts of detail 0 are for a figure that is near, and those of higher numbers for one farther away.
 pub struct Rig { pub name: str, pub skeleton: Skeleton, pub parts: Vec<RigPart>, pub details: u32 = 1 }
-pub struct RigPart { pub mesh: u32, pub detail: u32, pub joints: Vec<u32>, pub weights: Vec<u32> }
+/// `crown` tells whether it is a part of the head, for a rig that `Scene.part_heads` split.
+pub struct RigPart { pub mesh: u32, pub detail: u32, pub joints: Vec<u32>, pub weights: Vec<u32>, pub crown: bool = false }
 
 /// The bone that a part moves with as one piece, if it is large and all of it hangs on the same one. Such a part is not
 /// copied for each figure.
@@ -61,6 +62,8 @@ priv const LEAST_STIFF: u64 = 10000
     pub first_bone: u32
     pub first_instance: u32
     pub instances: u32
+    /// Whether its head can be left out of the picture without the rest of it.
+    pub parted: bool = false
 }
 
 pub struct Clip {

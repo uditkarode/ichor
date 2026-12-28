@@ -18,8 +18,8 @@ namespace ichor.people
 }
 
 /// Something that someone holds: the box around it, and how they hold it. Two hands have a point between them that is `between`
-/// beside its middle, and are `half` to the left and to the right of that.
-@derive(Copy) pub struct Load { pub size: math.Vec3, pub grip: Grip, pub between: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub half: f32 = 0.0 }
+/// beside its middle, and are `half` to the left and to the right of that. `shines` is where its light goes when that goes one way, or zero.
+@derive(Copy) pub struct Load { pub size: math.Vec3, pub grip: Grip, pub between: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub half: f32 = 0.0, pub shines: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
 
 /// Meters from which a hand can't go around something, from which something is held between two hands, and up to which
 /// something is flat.
@@ -29,8 +29,8 @@ priv const THIN: f32 = 0.05
 priv const WIDE_ENOUGH: f32 = 0.06
 
 /// From the wrist to the middle of the palm along the fingers, and from there to the skin.
-priv const PALM_AT: f32 = 0.095
-priv const SKIN: f32 = 0.014
+const PALM_AT: f32 = 0.095
+const SKIN: f32 = 0.014
 /// Half the width of a palm.
 priv const PALM_HALF: f32 = 0.04
 
@@ -49,6 +49,8 @@ pub fn Load.of(size: math.Vec3, how: str) -> Load {
     }
     Load { size, grip, between: math.Vec3.new(0.0, low_on(size), 0.0), half: std.f32.min(size.x * 0.5, WIDEST) }
 }
+
+pub fn Load.shining(l: Load, way: math.Vec3) -> Load { Load { shines: way, ..l } }
 
 /// The farthest that a hand is from the middle of what two hands carry.
 priv const WIDEST: f32 = 0.35
@@ -100,7 +102,7 @@ fn Load.thick(l: Load) -> f32 {
 }
 
 /// Where a handle is beside the bone of the hand that has it.
-priv const HANDLE: math.Vec3 = math.Vec3 { x: 0.075, y: 0.026, z: 0.0 }
+const HANDLE: math.Vec3 = math.Vec3 { x: 0.075, y: 0.026, z: 0.0 }
 
 /// Where the middle of the thing is beside the bone of a hand. `side` is 1 for the right hand and -1 for the left one.
 fn Load.beside(l: Load, side: f32) -> ichor.scene.Pose {

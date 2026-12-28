@@ -164,12 +164,31 @@ There are more games:
 - `games/basement`: you look for fuses in the dark, and something in there can hear you run
 - `games/parcels`: you bring parcels to people in the street, and you have 3 minutes
 - `games/moths`: 20,000 moths fly around a lamp
+- `games/after_closing`: you steal a diamond from a museum at night, seen from above
+- `games/paint_yard`: you hold a yard against drones and people with paint guns
+- `games/lake_cabin`: you look for a lantern at a lake while the sun goes down
+- `games/good_dog`: you throw a stick for your dog, and it barks at a stranger
+- `games/corner_shop`: a small shop that shows how to build a house on a street
 
 AI agents made all of these games with the commands below. The agents of the first two had never used Ichor before, and the delivery game took 13 minutes.
 
 To make your own game, open this folder in an AI agent like Claude Code and say what the game is about. The agent reads [AGENTS.md](AGENTS.md) first, which tells it where to start. Your game can be in any folder, because `bin/ichor` works from everywhere.
 
 If something looks wrong while you play, press `m` at that moment, and then tell the agent what is wrong. Ichor saves what you did, so the agent can play those seconds again and look at them.
+
+### What a game can have
+
+- **Places:** rooms, houses with roofs and windows, streets, or land with hills, lakes, paths and plants. A game can have many places, and the player can travel between them
+- **Light and weather:** day, night, rain and fog, and the time of day can change while you play. Lamps and flashlights work, and guards see less in the dark
+- **People and animals:** they walk around, follow you, talk and sit. They can see and hear the player
+- **Cameras:** through the eyes of the player, from behind, from the side or from above
+- **Stories:** talks where the player picks an answer, and short films with their own cameras
+- **Fights:** things that shoot, fly, hit and explode, and enemies that come in waves
+- **Screens:** menus, health bars, lists and buttons, written like a web page. Text can be in many languages
+- **Saves and settings:** saved games, a pause menu, and settings for sound, mouse and keys
+- **Sound:** steps, doors, voices and music. You can also add your own sound files
+
+`ichor help` tells the agent how to use each of these.
 
 ### What the agent works with
 
@@ -224,6 +243,7 @@ The agent uses these commands. Each one prints one line of JSON.
 | `ichor try game=FOLDER` | Checks the types, looks for mistakes in the places, and runs all tests. The example game takes about 1 second |
 | `ichor bots game=FOLDER` | Lets many computer players try the game, and tells where they got stuck |
 | `ichor run 'CODE' game=FOLDER` | Runs some code in the game and prints the result |
+| `ichor find "bread oven"` | Lists models and materials that fit the words, and changes nothing |
 | `ichor make "old leather armchair" game=FOLDER` | Finds a model or a material and adds it to the game. It looks in the game, in Ichor's own models, and on [Poly Haven](https://polyhaven.com) |
 | `ichor add character from=FILE game=FOLDER` | Adds a person or an animal from a model file, like FBX, VRM or glTF |
 | `ichor done "WHAT CHANGED" game=FOLDER` | Runs all tests and writes the change down |
@@ -248,6 +268,8 @@ export default test({
   },
 })
 ```
+
+A test can take 20 seconds. If it takes longer, it fails and says how far it got. Put `timeout: 60` in its file to give it more time. Only the time that the computer spends on this test counts, so other programs do not make it fail. `ichor try` plays many tests at the same time.
 
 If a game needs something that is too slow for TypeScript, like 20,000 moths around a lamp, the agent can write that part in Rust. It is a file in the game's folder, so the engine stays the same. `games/moths` is an example. This needs [Rust](https://rustup.rs) with the `wasm32-unknown-unknown` target.
 

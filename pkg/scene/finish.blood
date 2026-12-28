@@ -31,7 +31,7 @@ fn beam_of(degrees: f32) -> u32 { if degrees <= 0.0 { 0 } else { std.f32.min(std
 priv fn beam_width(beam: u32) -> f32 { 1.0 - std.f32.cos(0.05236 * std.f32.exp2((beam.to_f32() - 1.0) / 3.0)) }
 
 /// The number of the beam in the flags of a material.
-priv fn beam_in(flags: u32) -> u32 { (flags >> BEAM_SHIFT) & 15 }
+fn beam_in(flags: u32) -> u32 { (flags >> BEAM_SHIFT) & 15 }
 
 /// The share of the brightness in the middle of the beam that light has whose way has this cosine to where the lamp looks.
 pub fn beam_share(flags: u32, cosine: f32) -> f32 {

@@ -20,7 +20,7 @@ export const COMMANDS: Record<string, { about: string; more?: string; example: s
   find: { about: "Lists the models or materials that fit a few words, of the game, the library and Poly Haven, and changes nothing", more: "kind=model|material and size=WxHxD narrow it down. What is in the library can be put by its name, and ichor make fetches one of the others.", example: 'ichor find "bread oven"' },
   make: { about: "Finds a model or a material by a few words, or writes a box that holds its place", more: "It looks in the game, the library and Poly Haven. The answer has its name and its size. picture=FILE.png saves how it looks from all sides, and size=WxHxD, name=, kind=model|material and from=library|polyhaven|box narrow it down.", example: 'ichor make "old leather armchair" game=games/cafe_night picture=out/chair.png' },
   add: { about: "Makes a figure for the game out of a model from a file, or a movement for all figures out of the animation in a file", more: 'add clip takes FBX, glTF, VRM and BVH with the bones of any person. clip= is the one to take when the file has several, name= what the game calls it, begin= and end= cut it in seconds, and loop=yes lets it go on. The game has it as self.act("salute"), and as self.stance("salute") when it goes on. Look at the pictures in out/NAME.png before you use it.', example: "ichor add clip from=salute.fbx game=games/cafe_night name=salute" },
-  try: { about: "Checks the types, whether all things fit where they go, and plays all tests, in seconds and without a picture", more: "place=NAME looks at one place only, test=WORD at the tests with that in their name, and seed=N gives world.random other numbers. Each mistake has the line, the right names and an example. Each test has 20 seconds, and `timeout: 60` in its file gives it more. It is ok when `ok` is true and each place has its goal reached by a test.", example: "ichor try game=games/cafe_night" },
+  try: { about: "Checks the types, whether all things fit where they go, and plays all tests, in seconds and without a picture", more: "A place without a test runs for one second, to find rules that fail. place=NAME looks at one place only, test=WORD at the tests with that in their name, and seed=N gives world.random other numbers. Each mistake has the line, the right names and an example. Each test has 20 seconds, and `timeout: 60` in its file gives it more. It is ok when `ok` is true and each place has its goal reached by a test.", example: "ichor try game=games/cafe_night" },
   run: { about: "Runs a piece of TypeScript at the first moment of a place, and tells what it returns", more: "The code can use world, player, bot and level, as in a test. Nothing that it changes stays. It has 20 seconds, and timeout=60 gives it more. place=NAME is for another place than the first one, mark=N for the moment that the human marked, and replay=FILE runs a call of a kernel again.", example: "ichor run 'bot.take(\"key\"); return player.items' game=games/cafe_night" },
   plan: { about: "Draws a place from above with the names of all areas, things, characters and their ways, and tells the same as text", more: "Names of areas behind it show those alone, larger. place=NAME is for another place than the first one, and out=FILE.png says where the picture goes. Things without room for their name have a number that the text explains.", example: "ichor plan hall kitchen game=games/cafe_night" },
   bots: { about: "Lets many players play by themselves and tells where they got stuck, what failed, and what nobody ever used", more: "place=, runs=, seconds= and seed= can be told. Without runs= it takes about a minute at most, for all places together. Each finding has the replay that shows it.", example: "ichor bots game=games/cafe_night" },
@@ -144,6 +144,40 @@ on: {
     if (hit?.what?.kind === "drone") hit.what.send("shot")
   },
 },`
+const RELOADS = `// game.ts: keys: { fire: "click", reload: "r" }, state: { left: 12 }. In places/NAME.ts:
+press({ key, world, player }) {
+  const s = world.state
+  if (player.reloads) return
+  if (key === "reload") { player.reload(); s.left = 12 }
+  if (key === "fire" && s.left > 0) { player.shoot(); s.left -= 1 }
+},`
+const AIMS = `// kinds/guard.ts, whom the place gives something to aim with: guard_1: put("guard", { at: "gate", items: ["blaster"] })
+export default character({
+  figure: "Male_Adult_16",
+  state: { next: 0 },
+  on: {
+    see({ self, who }) { if (who.is_player) self.aimAt(who) },
+    lose({ self }) { self.aimAt(null) },
+    tick({ self, world }) {
+      if (!self.on_target || world.time < self.next) return
+      self.next = world.time + 1.5
+      if (self.shoot({ spread: 2 })?.what?.is_player) world.lose()
+    },
+  },
+})`
+const WORN = `// kinds/headlamp.ts
+export default kind({
+  model: { box: [0.07, 0.05, 0.04], color: "#30343a" },
+  worn: "head",
+  state: { on: true },
+  pose: ({ self }) => ({ lit: self.on }),
+})
+// kinds/backpack.ts
+export default kind({ model: { box: [0.3, 0.42, 0.18], color: "#4a5d3a" }, body: "loose", worn: "back" })
+// kinds/torch.ts, which stays on in the left hand while the right one takes other things
+export default kind({ model: "flashlight", worn: "left_hand" })
+// kinds/guard.ts, in a character
+start({ self, world }) { self.give(world.spawn("backpack", { at: self.at })) },`
 const TORCH = `// kinds/torch.ts. The flashlight of the library shines straight ahead of whoever holds it.
 export default kind({
   model: "flashlight",
@@ -327,7 +361,7 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
   if (/^(beams?|flash_?lights?|torch(es)?|spot_?lights?|head_?lights?|search_?lights?|cones?)$/.test(w)) return {
     ok: true,
     about: "A part of a model whose material has `glow` and `beam` shines one way, in a cone so many degrees wide: 25 for a flashlight, 40 for a headlight, 60 for a lamp over a stage. The flat side of the part looks where the light goes, so a cylinder shines along its height and a box along its thin side. The library's flashlight has one.",
-    a_flashlight: "In someone's hand it points where they look:", example: TORCH,
+    a_flashlight: "In someone's hand it points where they look. With worn: \"left_hand\" instead of carry: true it stays there when they take something else:", example: TORCH,
     a_part: 'model({ size: [0.2, 0.2, 0.12], parts: [{ cylinder: [0.09, 0.01], at: [0, 0.1, -0.055], turn: [0, 90, 0], material: { color: "#fff1d6", glow: 200000, beam: 40 } }] })',
     dark: "`adapts: 0` in the look of the place keeps the camera from getting used to the dark, so that what the beam does not reach stays dark.",
   }
@@ -407,7 +441,31 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     animals: Object.keys(library.animals).length ? "ichor help animals tells about these" : undefined,
     more: "ichor add character from=FILE makes one out of a model of a person or an animal",
   }
-  if (/^(cameras?|views?|isometric|top.?down|platformers?|third.?person|first.?person|pointer|mouse|clicks?|strategy)$/.test(w)) return {
+  if (/^(aim|aiming|aims?_?at|reload(ing|s)?|rifles?|pistols?)$/.test(w)) return {
+    ok: true, about: "Whoever has a thing with `aim: true` in its kind in their hand aims with it: the player at the middle of the picture, and a character from self.aimAt(who) until self.aimAt(null). Body, arms and hands do it by themselves, also while they walk and sneak.",
+    a_character: "self.on_target tells when it is up and points there:", example: AIMS,
+    size: "What is longer than 0.42 m from its front, which is north, to its back is held as a rifle, and what is shorter as a pistol. `aim: { muzzle, grip, rest }` says where shots leave it and where the hands go on a model of your own.",
+    shots: "shoot() and launch() go along its barrel, and hands, shoulders and view kick by themselves. `ichor help shooting` tells what they hit.",
+    reload: "player.reload() and self.reload() show how it is filled, and how much is left is up to your rules:", reload_example: RELOADS,
+    left_hand: 'With something `worn: "left_hand"`, such as a flashlight, the right hand aims alone.', game: "games/paint_yard is a whole game of this",
+  }
+  if (/^(hands?|arms?|carry(ing)?|hold(ing)?|held|first.?person|body)$/.test(w)) return {
+    ok: true, about: "`carry` in a kind lets `use` put it into the hands of the player, and pickUp into those of a character. The last one of player.items that is not worn is in the hands, and the others are in the pockets.",
+    how: "With carry: true its size decides: fingers go around a bottle, a plate lies on the flat hand, and a crate is between both hands. A lamp with a `beam` shines to where they look, whichever way its model is built, and what is long from its front to its back, as a wand, points there. \"by_handle\" is for a bucket or a suitcase, and \"one_hand\" and \"two_hands\" are for the rest.",
+    eyes: 'With a `figure` for the player in game.ts and view: "eyes", the player has their own arms, hands and body before them: what they carry, aim, throw, use and drink. Without a figure only the thing is to be seen.',
+    example: `export default game({ title: "Bakery", first: "shop", player: { view: "eyes", figure: "Chef_Female_01" } })
+// kinds/tray.ts
+export default kind({ model: { box: [0.5, 0.04, 0.35], color: "#9aa0a6" }, body: "loose", carry: "two_hands" })`,
+    movements: 'player.act("drink") and the others of `ichor help gestures` move the arms, too',
+    aim: "ichor help aiming", worn: "ichor help worn",
+  }
+  if (/^(worn|wear(s|ing)?|hats?|helmets?|masks?|glasses|backpacks?|rucksacks?|holsters?|belts?|clothes|headlamps?|equip(ment)?)$/.test(w)) return {
+    ok: true, about: '`worn` in a kind is where on someone it is: "head", "face", "back", "belt" or "left_hand". It is among their `items` as any other thing, and shows there and shines while their hands do something else.', example: WORN,
+    on_and_off: "The use key and pickUp put it on, and so does give. drop takes it off.",
+    fits: 'It fits figures of all sizes. Its front looks ahead, and on the back to the back. Around the head goes what is wider than 0.13 m, such as a hat of 0.26 m, and what is narrower is at the forehead. Something longer than 0.4 m, such as a rifle or a sword, goes across the back or hangs from the belt. `worn: { on: "head", shift: [0, 0.02, 0] }` moves it.',
+    own_eyes: "The player does not see what is on their own head, but its light, its shadow and it in a mirror.",
+  }
+  if (/^(cameras?|views?|isometric|top.?down|platformers?|third.?person|pointer|mouse|clicks?|strategy)$/.test(w)) return {
     ok: true,
     about: "player.view in game.ts, or `view` of a place, says where the camera is, and world.camera changes it while the game runs. `ichor help View`, `ichor help PlayerDef` and `ichor help Camera` have all parts.",
     views: { eyes: "out of the player's eyes", behind: "over the shoulder", above: "from above", angle: "from above over the corner of the rooms, as isometric games have it", side: "from the side, for platformers", fixed: "cameras of the place, one for each area" },
@@ -419,7 +477,7 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     in_a_test: 'bot.clickOn("safe"); bot.arrive()',
     see_also: "ichor help cutscene, ichor help dialogue",
   }
-  if (/^(shooting|shooters?|guns?|weapons?|bullets?|arrows?|projectiles?|aiming|spawning|explosions?)$/.test(w)) return {
+  if (/^(shooting|shooters?|guns?|weapons?|bullets?|arrows?|projectiles?|spawning|explosions?)$/.test(w)) return {
     ok: true, about: "Rules bring new things and characters into the world with world.spawn, and take them out with remove(). Someone whose hand has a thing with `aim` in its kind points it at what they aim at, and can shoot.", example: SHOOTING,
     at_once: "player.shoot() and self.shoot() of a character tell what the line met at once. A character first needs self.aimAt(who), and self.on_target tells when it is up.",
     in_flight: 'player.launch("arrow", 60) lets a new thing go to where they aim. With body: "flying" in its kind it meets everything at any speed and stays where it hit, and its `hit` rule gets speed, at, normal, other and part. weight: 0 lets it fly straight. For what comes from elsewhere, spawn it with a `speed`.',
@@ -429,13 +487,14 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     most: "The bodies and pictures of what files spawn are made when the place is loaded: 64 for each kind of thing and 8 for each kind of character, or `most` in the kind. A new one takes the place of the oldest that flies or has `seconds`.",
     bots: 'bot.press("click", 0.1, { at: "drone_1" }) aims and shoots in a test.', game: "games/paint_yard is a whole game of this",
   }
-  if (/^(stances?|aim|crawl|climb|swim|ride|drive|clips?|gestures?|fight|shoot)$/.test(w)) return {
+  if (/^(stances?|crawl|climb|swim|ride|drive|clips?|gestures?|fight|shoot)$/.test(w)) return {
     ok: true, about: "stance is how someone carries their whole body until stance(null), and act is what they do once. Both only show: what a shot or a punch does is up to your rules.",
     stances: Object.fromEntries(Object.entries(STANCES).map(([n, s]) => [n, s.about + (s.most ? `. Up to ${s.most} m/s` : "")])),
     gestures: Object.fromEntries(Object.entries(GESTURES).filter(([n]) => n !== "pull_up").map(([n, s]) => [n, `${s} s`])),
     of_this_game: Object.fromEntries([...readClips()].map(([n, c]) => [n, `${c.seconds} s${c.loops ? ", goes on again and again" : ""}${c.speed ? `, at ${c.speed} m/s` : ""}`])),
     more: "ichor add clip from=FILE makes one out of an animation in FBX, glTF or BVH",
-    example: 'see({ self, who }) { self.stance("aim_pistol", { at: who }); self.act("shoot_pistol") }',
+    aiming: "ichor help aiming tells how someone points something at others",
+    example: 'see({ self, who }) { self.stance("block", { at: who }) }, hit({ self }) { self.stance(null); self.act("hit") }',
   }
   if (/^(animals?|creatures?|birds?)$/.test(w) || w in library.animals) return animalTopic(library)
   if (/^(lamps?|lights?|lit|glow|switch(es)?|dark|darkness)$/.test(w)) return {

@@ -1,5 +1,5 @@
 import { place, put, zone } from "ichor"
-import { fire, PAUSE, throwBomb, WAVES } from "../shared/rules.js"
+import { fill, fire, PAUSE, throwBomb, WAVES } from "../shared/rules.js"
 
 export default place({
   look: "dusk",
@@ -49,6 +49,7 @@ export default place({
     press({ key, world, player }) {
       if (key === "begin" && !world.state.begun) { world.state.begun = true; world.state.next_wave = world.time + 1.5; world.state.wave = 0 }
       if (key === "fire") fire(world, player)
+      if (key === "reload") fill(world, player)
       if (key === "bomb") throwBomb(world, player)
     },
     tick({ world, player }) {
@@ -65,7 +66,7 @@ export default place({
         const w = WAVES[s.wave - 1]
         if (!w) return
         for (let i = 0; i < w.drones; i++) world.spawn("drone", { at: [world.random(-8, 8), 4 + i * 0.5, -14] })
-        for (let i = 0; i < w.painters; i++) world.spawn("painter", { in: "behind_gate", items: ["marker"], facing: "south" })
+        for (let i = 0; i < w.painters; i++) world.spawn("painter", { in: "behind_gate", items: ["marker", "mask"], facing: "south" })
         world.sound("whistle", "yard.gate")
       } else if (!world.all("drone").length && !world.all("painter").some(p => !p.out)) s.next_wave = world.time + PAUSE
     },

@@ -244,9 +244,9 @@ declare module "ichor" {
     most?: number
     /**
      * Whether it is made to be aimed, as a gun, a bow or a camera. Whoever has it in their hand points its front at what they aim
-     * at: the player at the middle of the picture, and a character at who `aimAt` names. It needs `carry`. The points are in meters of
-     * its model, and by default come from its size: where shots leave it, and where the right and the left hand have it.
-     * `ichor help shooting` has an example.
+     * at: the player at the middle of the picture, and a character at who `aimAt` names. Both hands go to it, as to a rifle when it is
+     * longer than 0.42 m from its front to its back, and else as to a pistol. It needs `carry`. The points are in meters of its model, and
+     * by default come from its size: where shots leave it, and where the right and the left hand have it. `ichor help aiming` has an example.
      */
     aim?: boolean | { readonly muzzle?: Vec3; readonly grip?: Vec3; readonly rest?: Vec3 }
     /**
@@ -254,6 +254,13 @@ declare module "ichor" {
      * between both hands when it is large. "by_handle" is for what hangs from the hand, as a bucket or a suitcase.
      */
     carry?: boolean | "one_hand" | "two_hands" | "by_handle"
+    /**
+     * Where it is worn, for a hat, a headlamp, a mask, a backpack, a holster, or a flashlight that stays in the left hand: `worn: "head"`.
+     * `use` and `give` put it on, and it shows there and shines for as long as it is among someone's `items`, whatever their hands do.
+     * Of several things for one place the last one shows. `shift` moves it by meters to its right, up and to its front.
+     * `ichor help worn` has an example.
+     */
+    worn?: WornPlace | { readonly on: WornPlace; readonly shift?: Vec3 }
     /** What the player reads beside the use key, E, while they look at it and can use it. While it returns null it can't be used, and what is in or behind it can. */
     hint?: (e: ThingEvent<T>) => string | null
     /** How the thing stands beside how it was placed, as a function of its state. The engine moves it there. */
@@ -265,6 +272,7 @@ declare module "ichor" {
     /** Rules of your own, for `after` and `send`. */
     events?: Readonly<Record<string, (e: ThingEvent<T>) => void>>
   }
+  export type WornPlace = "head" | "face" | "back" | "belt" | "left_hand"
   export interface BoxModel { readonly box: Vec3; readonly color?: Color }
   export interface Pose {
     /** Degrees around its hinge, clockwise from above. The hinge is that of the model, or its middle. */
@@ -502,7 +510,8 @@ declare module "ichor" {
     done?(e: CharacterEvent<S> & { readonly task: Task }): void
     /** The player clicks on them with the pointer. */
     click?(e: CharacterEvent<S> & { readonly by: Person }): void
-    /** They can't get where the task sends them. A shut door is in their way like a wall: `self.use("office_door")` opens it, and they can go through once it is open. */
+    /** They can't get where the task sends them. A shut door is in their way like a wall: `self.use("office_door")` opens it, and they can go through once it is open.
+     * goTo and other tasks end with that. Those who follow or patrol go on as soon as there is a way again. */
     stuck?(e: CharacterEvent<S> & { readonly task: Task }): void
     /** Something loose or something that flies hits them. */
     hit?(e: CharacterEvent<S> & Strike): void
@@ -516,12 +525,10 @@ declare module "ichor" {
     /** To fight. The blow lands about 0.4 s after a punch or a kick begins, 0.55 s after a swing with both hands, as of a bat, and 0.5 s
      * after a slash with one hand, as of a sword. `hit` is what someone does who was struck. */
     | "punch" | "kick" | "swing" | "slash" | "hit"
-    /** They fit the stances aim_pistol and aim_rifle, and go on from there. */
-    | "shoot_pistol" | "reload_pistol" | "shoot_rifle" | "reload_rifle"
     /** Those of this game, made by `ichor add clip`. */
     | ClipName
   /** How someone carries their whole body. `ichor help stance` tells about each. */
-  export type Stance = "aim_pistol" | "aim_rifle" | "block" | "crouch" | "crawl" | "climb" | "swim" | "push" | "drive" | "ride" | ClipName
+  export type Stance = "block" | "crouch" | "crawl" | "climb" | "swim" | "push" | "drive" | "ride" | ClipName
   /** What a character with the figure of an animal does with `act`, and what its figure has clips for. Others hear `bark` and
    * `howl`. `at` is what it eats, sniffs at or attacks, as in `self.act("sniff", { at: "bag" })`: it turns there, and is to be near. */
   export type AnimalAct = "eat" | "drink" | "sniff" | "bark" | "howl" | "attack" | "shake" | "wag" | "sit" | "lie" | "sleep" | "die" | keyof AnimalClips
@@ -537,7 +544,7 @@ declare module "ichor" {
     readonly sneaks: boolean
     /** Someone who lies sees and hears nothing. */
     readonly posture: "stands" | "sits" | "lies"
-    /** Things in their hands and pockets. The last one is in their hand, as long as it is one to be seen there. */
+    /** Things in their hands and pockets, and what they wear. The last one that is not worn is in their hand, as long as it is one to be seen there. */
     readonly items: readonly Thing[]
     /** Whether they have a thing, by its name or its kind. */
     has(what: ThingName | KindName): boolean
@@ -552,9 +559,9 @@ declare module "ichor" {
     /** Makes a gesture, and `at` tells what it is about: `self.act("point", { at: who })`. For a character it is a task, and the
      * player goes on meanwhile. `seconds` is for those that can go on for longer, such as hands_up. */
     act(gesture: Act, how?: { readonly at?: Body | Spot | ThingName | Vec3; readonly seconds?: number }): void
-    /** Carries their body another way from now on, until `stance(null)`, whatever else they do: `self.stance("aim_rifle", { at: who })`,
-     * and then `self.act("shoot_rifle")`. Tasks go on in it: with "crawl", `goTo` crawls there. It only shows, and makes them as slow as
-     * that is. With `at` they look there and turn to it. */
+    /** Carries their body another way from now on, until `stance(null)`, whatever else they do: `self.stance("block", { at: who })`. Tasks
+     * go on in it: with "crawl", `goTo` crawls there. It only shows, and makes them as slow as that is. With `at` they look there and turn
+     * to it. To aim with something is `aimAt`. */
     stance(how: Stance | null, more?: { readonly at?: Body | Spot | ThingName | Vec3 }): void
     /** Pushes them, in meters a second. They keep on their feet: `fall` lets a character fall. */
     push(speed: Vec3): void
@@ -567,7 +574,11 @@ declare module "ichor" {
      * const hit = player.shoot({ spread: 0.5 })
      */
     shoot(how?: Shot): Hit | null
-    /** The same for what takes time to get there, as an arrow or a ball of paint: a new thing of a kind whose body is flying or loose, so many meters a second fast. Its `hit` rule tells the rest. */
+    /** Fills what they aim with, as with a new magazine: their hands do that for `seconds`, 2.5 by default. What it changes is up to the rule. A shot breaks it off. */
+    reload(how?: { readonly seconds?: number }): void
+    /** Whether they do that now: `if (player.reloads) return` in the rule that shoots. */
+    readonly reloads: boolean
+    /** The same as `shoot` for what takes time to get there, as an arrow or a ball of paint: a new thing of a kind whose body is flying or loose, so many meters a second fast. Its `hit` rule tells the rest. */
     launch<K extends KindName>(kind: K, speed: number, how?: Shot & Start<K> & { readonly seconds?: number }): ThingOf<K>
   }
   export interface Shot {
@@ -985,7 +996,7 @@ declare module "ichor" {
    * in kinds/: it stands still, is solid, and has no rules. `ichor help models` lists them.
    */
   export function put<K extends KindName>(kind: K, where: Where & Start<K> & Going<K>): Put
-  type Start<K extends KindName> = { /** What of its state is different at first from that in its kind: `put("jar", { on: "shelf", state: { holds: "flour" } })`. */ readonly state?: Partial<StateOf<K>> } & (Kinds[K] extends CharacterKind<infer _> ? { readonly patrol?: readonly Spot[]; readonly wait?: number; readonly items?: readonly KindName[] } : {})
+  type Start<K extends KindName> = { /** What of its state is different at first from that in its kind: `put("jar", { on: "shelf", state: { holds: "flour" } })`. */ readonly state?: Partial<StateOf<K>> } & (Kinds[K] extends CharacterKind<infer _> ? { readonly patrol?: readonly Spot[]; readonly wait?: number; /** What they come with: `items: ["hat", "blaster"]`. The last one that is not worn is in their hand. */ readonly items?: readonly KindName[] } : {})
   /** What a place can tell about a thing beside where it goes at first. */
   type Going<K extends KindName> = Kinds[K] extends CharacterKind<infer _> ? {} : { /** Points that it goes through by itself, from where it is put: see `travel` of its kind. */ readonly way?: readonly (Spot | Vec3)[] }
   /** What `spawn` can tell beside where it goes. */

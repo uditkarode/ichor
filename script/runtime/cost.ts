@@ -14,6 +14,12 @@ const MOST = 2
 /** A test that ends sooner counts as this long, so that one busy moment is no failure. */
 const FEWEST_TICKS = 60
 
+/** The line of the TypeScript where a function of a game begins. */
+export function lineOf(f: Function): string {
+  const at = f as unknown as { fileName: string; lineNumber: number; columnNumber: number }
+  return inSource(at.fileName, at.lineNumber, at.columnNumber)
+}
+
 export class Costs {
   private readonly rules = new Map<string, { steps: number; f: Function }>()
   /** Steps of the rules that the one that runs called. */
@@ -49,8 +55,7 @@ export class Costs {
     for (const [rule, { steps, f }] of this.rules) {
       const ms = steps / Math.max(this.ticks, FEWEST_TICKS) / STEPS_A_MS
       if (ms <= MOST || rule.endsWith(".start")) continue
-      const at = f as unknown as { fileName: string; lineNumber: number; columnNumber: number }
-      out.push({ why: `the rule ${rule} takes about ${ms.toFixed(1)} ms in each tick, and it can have ${MOST}`, at: inSource(at.fileName, at.lineNumber, at.columnNumber), help: "kernels" })
+      out.push({ why: `the rule ${rule} takes about ${ms.toFixed(1)} ms in each tick, and it can have ${MOST}`, at: lineOf(f), help: "kernels" })
     }
     return out
   }
