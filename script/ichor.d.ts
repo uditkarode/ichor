@@ -488,7 +488,7 @@ declare module "ichor" {
     readonly at?: Vec3
     /** Degrees around y, x and z. */
     readonly turn?: Vec3
-    readonly material?: MaterialName | Material
+    readonly material?: MaterialName | Color | Material
   }
   export type MaterialName = "oak" | "walnut" | "pine" | "steel" | "brass" | "iron" | "paper" | "leather" | "plaster" | "brick" | "concrete" | "tiles" | "glass" | "rubber" | "cloth" | "plastic"
   export interface Material { readonly color?: Color; readonly of?: MaterialName; /** From 0 for a mirror to 1 for chalk. */ readonly rough?: number; readonly metal?: boolean; /** Lux that it shines with. */ readonly glow?: number }
