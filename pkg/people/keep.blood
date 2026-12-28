@@ -70,6 +70,62 @@ pub fn State.keep(mut s: State, mut t: ichor.scene.Tape) {
     t.maybe_vector(mut s.looks)
     act_on(mut t, mut s.act)
     load_on(mut t, mut s.load)
+    t.flag(mut s.down)
+    let does = s.stunt is .Some(_)
+    let x = s.stunt ?? Stunt { since: 0.0, seconds: 0.0 }
+    t.flag(mut does)
+    if !does {
+        s.stunt = .None
+        return
+    }
+    let of_clip = x.clip is .Some(_)
+    t.flag(mut of_clip)
+    let (clip, habit) = (x.clip ?? 0, 0u64)
+    for i in 0..HABITS.len() { if x.habit == .Some(HABITS[i].1) { habit = i } }
+    t.long(mut clip)
+    t.choice(mut habit, HABITS.len())
+    x.clip = if of_clip { .Some(clip) } else { .None }
+    x.habit = if of_clip { .None } else { .Some(HABITS[habit].1) }
+    t.real(mut x.since)
+    t.real(mut x.seconds)
+    t.maybe_vector(mut x.to)
+    s.stunt = .Some(x)
+}
+
+/// All that changes of an animal.
+priv fn Wild.keep(mut w: Wild, mut t: ichor.scene.Tape) {
+    t.real(mut w.pace)
+    t.real(mut w.phase)
+    t.real(mut w.going)
+    w.creeps.keep(mut t)
+    t.long(mut w.clip)
+    t.real(mut w.time)
+    t.poses(mut w.last)
+    t.poses(mut w.from_)
+    t.real(mut w.since)
+    let feet = t.count(w.feet.len())
+    if t.plays { w.feet = [Foot {} for _ in 0..feet] }
+    for i in 0..feet {
+        let foot = w.feet[i]
+        foot.keep(mut t)
+        w.feet[i] = foot
+    }
+    w.lift.keep(mut t)
+    w.pitch.keep(mut t)
+    w.roll.keep(mut t)
+    w.curve.keep(mut t)
+    w.yaw.keep(mut t)
+    w.nod.keep(mut t)
+    t.real(mut w.glance)
+    t.real(mut w.glance_left)
+    w.sits.keep(mut t)
+    w.lies.keep(mut t)
+    w.falls.keep(mut t)
+    w.bows.keep(mut t)
+    t.real(mut w.depth)
+    t.real(mut w.wags)
+    t.vector(mut w.mouth.at)
+    t.turn(mut w.mouth.turn)
 }
 
 priv fn Worn.keep(mut w: Worn, mut t: ichor.scene.Tape) {
@@ -216,4 +272,5 @@ pub fn Actor.keep(mut a: Actor, mut t: ichor.scene.Tape, c: Cast) {
     t.real(mut a.holding)
     t.poses(mut a.arms)
     t.real(mut a.arms_since)
+    a.wild.keep(mut t)
 }

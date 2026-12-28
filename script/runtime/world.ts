@@ -11,6 +11,7 @@ import type { Q4, V3 } from "./host.js"
 import { Held, NO_COPIES, State } from "./kernels.js"
 import type { Copies } from "./kernels.js"
 import type { Level } from "./map.js"
+import { actOf, bodyOf, eyesOf, noHands } from "./animals.js"
 import { GESTURES, handle, handOn, layDown, middleOf, pointOf, SEAT, startAct, touches, WHOLE } from "./moves.js"
 import type { ActState } from "./moves.js"
 import { moveOn, resting } from "./people.js"
@@ -387,7 +388,11 @@ export class World {
       },
       lookAt: (o, what) => begin(o, { name: "lookAt", from: w.point(what) }),
       lookAround: (o, seconds: number) => begin(o, { name: "lookAround", until: w.s.time + seconds, heading: me(o).heading }),
-      sit: (o, on) => begin(o, { name: "sit", who: w.thingOf(on).name }),
+      sit: (o, on) => {
+        if (!on && !bodyOf(w, me(o))) throw new Refusal(`${me(o).name} needs a thing to sit on. Only animals sit down where they are`, { example: 'self.sit("chair")' })
+        if (on && bodyOf(w, me(o))) throw new Refusal(`${me(o).name} is an animal and sits on the ground`, { example: "self.sit()" })
+        begin(o, { name: "sit", who: on ? w.thingOf(on).name : null })
+      },
       stand: o => begin(o, { name: "stand" }),
       fall: (o, how?: { push?: V3 }) => begin(o, { name: "fall", from: how?.push ?? scale(ahead(me(o).heading), -0.6) }),
       use: (o, what) => begin(o, { name: "use", who: typeof what === "string" ? what : what[STATE].name }),
@@ -400,15 +405,18 @@ export class World {
       },
       handOver: (o, what, to) => begin(o, { name: "handOver", what: held(o, what), who: typeof to === "string" ? w.someone(to).name : to[STATE].name }),
       throw: (o, what, at) => {
+        if (bodyOf(w, me(o))) throw noHands(me(o), "throw")
         const t = w.thing(held(o, what))!
         if (w.kindOf(t).body !== "loose") throw new Refusal(`${t.name} can't be thrown: its kind ${t.kind} is not loose`, { at: `kinds/${t.kind}`, example: 'body: "loose", carry: true' })
         const x = at && typeof at === "object" && STATE in at ? at[STATE] : typeof at === "string" ? w.thing(at) ?? w.person(at) : null
         begin(o, { name: "throw", what: t.name, to: x ? ("home" in x ? middleOf(w, x) : add(x.at, [0, 1.2, 0])) : [...w.point(at)] as V3 })
       },
-      knock: (o, on) => begin(o, { name: "knock", who: w.thingOf(on).name }),
+      knock: (o, on) => { if (bodyOf(w, me(o))) throw noHands(me(o), "knock"); begin(o, { name: "knock", who: w.thingOf(on).name }) },
       act: (o, gesture: string, how?: { at?: any; seconds?: number }) => {
-        if (!(gesture in GESTURES)) throw unknown("gesture", gesture, Object.keys(GESTURES))
         const p = me(o)
+        const body = bodyOf(w, p)
+        if (body) actOf(body, gesture)
+        else if (!(gesture in GESTURES)) throw unknown("gesture", gesture, Object.keys(GESTURES))
         const at = how?.at
         const who = typeof at === "string" ? (w.thing(at) ?? w.person(at))?.name ?? null : at && typeof at === "object" && STATE in at ? at[STATE].name as string : null
         const to = at === undefined || who ? null : [...w.point(at)] as V3
@@ -417,7 +425,7 @@ export class World {
         else begin(o, { name: "act", gesture, who, to, distance: seconds ?? 0 })
       },
       wait: (o, seconds: number) => begin(o, { name: "wait", until: w.s.time + seconds }),
-      say: (o, text: string, how?: { seconds?: number }) => { const p = me(o); w.tale(`${p.name} says "${text}"`); p.saying = { text, until: w.s.time + (how?.seconds ?? 1.5 + text.length * 0.055) }; w.emit("voice", add(p.at, [0, 1.6, 0]), {}, p.name) },
+      say: (o, text: string, how?: { seconds?: number }) => { const p = me(o); w.tale(`${p.name} says "${text}"`); p.saying = { text, until: w.s.time + (how?.seconds ?? 1.5 + text.length * 0.055) }; w.emit("voice", w.eyes(p), {}, p.name) },
     }))
   }
   private makePlayer(): any {
@@ -606,7 +614,7 @@ export class World {
   // --- Senses
 
   eyes(p: PersonState): V3 { return add(p.at, [0, this.tall(p), 0]) }
-  private tall(p: PersonState): number { return p === this.s.player ? this.s.player.height : p.posture === "lies" ? EYES_LYING : p.posture === "sits" ? EYES_SITTING : p.sneaks ? EYES_LOW : EYES }
+  private tall(p: PersonState): number { const body = bodyOf(this, p); return body ? eyesOf(p, body) : p === this.s.player ? this.s.player.height : p.posture === "lies" ? EYES_LYING : p.posture === "sits" ? EYES_SITTING : p.sneaks ? EYES_LOW : EYES }
   /** How well someone makes something out, from 0 for not at all to 1. */
   sees(who: PersonState, what: ThingState | PersonState): number {
     const def = who === this.s.player ? null : this.characterOf(who)

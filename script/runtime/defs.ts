@@ -1,6 +1,7 @@
 /** The functions that a game's files call. Each returns what it was given with a mark, and world.ts does the rest. */
 import { Refusal } from "./refusal.js"
 import type { V3 } from "./host.js"
+import type { AnimalBody } from "./animals.js"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type Data = string | number | boolean | null | Data[] | { [key: string]: Data }
@@ -81,6 +82,8 @@ export interface Files {
   materials: Map<string, MaterialDef>
   screens: Map<string, ScreenDef>
   tests: Map<string, TestDef>
+  /** The figures that are animals. */
+  animals?: Record<string, AnimalBody>
 }
 
 /** What the files of each folder have to export. */

@@ -5,7 +5,7 @@
 #     "pillow==13.0.0", "numpy==2.5.5", "scipy==1.18.1", "usd-core==26.11",
 # ]
 # ///
-"""Makes a figure for a game out of a model of a person from anywhere, as `ichor add character` does.
+"""Makes a figure for a game out of a model of a person or an animal from anywhere, as `ichor add character` does.
 
 Run it with: uv run tools/add_character.py --from FILE_OR_FOLDER_OR_ZIP --game GAME [--name NAME] [--height METERS] [--moves man|woman]
 It writes GAME/assets/figures/NAME with NAME.gltf, its textures and recipe.json, and a sheet of poses to GAME/out/NAME.png. What
@@ -21,6 +21,7 @@ import tempfile
 
 import numpy as np
 
+import creature_add
 import figure_bones
 import figure_face
 import figure_fit
@@ -32,7 +33,7 @@ from figure_read import Refused
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PEOPLE = ROOT / "assets/people"
-LIBRARIES = (PEOPLE, ROOT / "assets/honore/people")
+LIBRARIES = (PEOPLE, ROOT / "assets/honore/people", ROOT / "assets/animals")
 EXAMPLE = "ichor add character from=downloads/thief.glb game=games/heist name=thief height=1.75"
 # What may be up in a file, the likeliest first.
 UPS = [np.array(x, float) for x in ((0, 1, 0), (0, 0, 1), (0, 0, -1), (0, -1, 0), (1, 0, 0), (-1, 0, 0))]
@@ -141,7 +142,12 @@ def add(args):
         name = name_for(args.name, path, source, model.title)
         body = figure_fit.joined(model)
         away = figure_fit.left_out(model, body)
-        fitted, told = fit(model, body, args.height, args.moves)
+        try:
+            fitted, told = fit(model, body, args.height, args.moves)
+        except Refused as no_person:
+            if not any(p.joints is not None for p in model.parts) or args.moves:
+                raise
+            return add_creature(args, game, scratch / "made", model, source, name, no_person)
         fitted.settle(figure_sheet.Clip(fitted.std, "idle_neutral_01"))
         made = scratch / "made"
         counts, groups, tone = figure_look.write(fitted, made, name)
@@ -168,6 +174,26 @@ def add(args):
     else:
         answer["missing"].append("a license: none is named in the file or beside it, so find out whether the game may use it")
     return answer | {"sheet": str(sheet), "use": f'figure: "{name}"'}
+
+
+def add_creature(args, game, made, model, source, name, no_person):
+    """Makes the figure of a model with bones that are not those of a person."""
+    sheet = game / "out" / f"{name}.png"
+    sheet.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        told = creature_add.make(model, made, name, f"{name} {source.stem}", args.height, sheet=sheet)
+    except Refused as no_creature:
+        raise Refused(f"{no_person.why}. As an animal it does not work either: {no_creature.why}", no_person.valid, EXAMPLE) from no_creature
+    (made / "recipe.json").write_text(creature_add.recipe(model, source.name, told))
+    to = game / "assets/figures" / name
+    if to.exists():
+        shutil.rmtree(to)
+    to.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(made, to)
+    if not model.license:
+        told["missing"].append("a license: none is named in the file or beside it, so find out whether the game may use it")
+    more = {"license": model.license} if model.license else {}
+    return {"ok": True, "name": name, "is": "an animal", "file": str(to / f"{name}.gltf"), **told, **more, "sheet": str(sheet), "use": f'figure: "{name}"', "more": "ichor help animals"}
 
 
 def main():

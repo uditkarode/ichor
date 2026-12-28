@@ -21,6 +21,8 @@ declare module "ichor" {
   /** Materials of the game, from assets/. */
   export interface Materials {}
   /** Figures that a character can have: those of the library, and those that `ichor add character from=FILE game=FOLDER` made out of a model for this game. */
+  /** Clips of the animals that the game can use, which the engine fills in. */
+  export interface AnimalClips {}
   export interface Figures {}
   export interface Places {}
   export interface Bases {}
@@ -253,11 +255,12 @@ declare module "ichor" {
   export function character<const S extends Record<string, Data> = {}>(def: CharacterDef<S, State<NoInfer<S>>>): CharacterKind<State<S>>
   export interface CharacterKind<S> { readonly character: S }
   export interface CharacterDef<S, T> {
-    /** Of the library, or made for this game out of a model from anywhere: ichor add character from=thief.glb game=games/heist */
+    /** Of the library, or made for this game out of a model from anywhere: ichor add character from=thief.glb game=games/heist
+     * With the figure of an animal, such as "dog", the character walks on four legs, carries things in its mouth and does an AnimalAct. ichor help animals */
     figure: FigureName
     label?: string
     state?: S
-    /** Meters a second: 1.3, 3.6 and 0.9 by default. */
+    /** Meters a second: 1.3, 3.6 and 0.9 by default, and for an animal what its body is made for. */
     walk?: number
     run?: number
     sneak?: number
@@ -296,6 +299,9 @@ declare module "ichor" {
   export type Gesture =
     | "wave" | "point" | "nod" | "shake_head" | "shrug" | "clap" | "cheer" | "laugh" | "think" | "yawn" | "cough" | "stretch"
     | "hands_up" | "startle" | "drink" | "dance" | "phone"
+  /** What a character with the figure of an animal does with `act`, and what its figure has clips for. Others hear `bark` and
+   * `howl`. `at` is what it eats, sniffs at or attacks, as in `self.act("sniff", { at: "bag" })`: it turns there, and is to be near. */
+  export type AnimalAct = "eat" | "drink" | "sniff" | "bark" | "howl" | "attack" | "shake" | "wag" | "sit" | "lie" | "sleep" | "die" | keyof AnimalClips
 
   /** The player or a character. */
   export interface Person extends Body {
@@ -320,7 +326,7 @@ declare module "ichor" {
     hint(text: string): void
     /** Makes a gesture, and `at` tells what it is about: `self.act("point", { at: who })`. For a character it is a task, and the
      * player goes on meanwhile. `seconds` is for those that can go on for longer, such as hands_up. */
-    act(gesture: Gesture, how?: { readonly at?: Body | Spot | ThingName | Vec3; readonly seconds?: number }): void
+    act(gesture: Gesture | AnimalAct, how?: { readonly at?: Body | Spot | ThingName | Vec3; readonly seconds?: number }): void
   }
   export type Character<S = {}> = S & Person & {
     readonly task: Task
@@ -335,8 +341,8 @@ declare module "ichor" {
     lookAt(what: Body | ThingName | Spot | Vec3): void
     /** Looks here and there, as someone who heard something. */
     lookAround(seconds: number): void
-    /** Goes to a chair and sits down on it. They stay there until a task needs them to stand. */
-    sit(on: Thing | ThingName): void
+    /** Goes to a chair and sits down on it. They stay there until a task needs them to stand. An animal sits down where it is: `self.sit()`. */
+    sit(on?: Thing | ThingName): void
     /** Gets up from a chair or from the ground. Tasks that need that do it by themselves. */
     stand(): void
     /** Falls and stays on the ground, away from `push` in meters a second, until another task lets them get up. */

@@ -33,6 +33,7 @@ import { knownPlaces, levelOf } from "./level.js"
 import { fonts } from "./metrics.js"
 import { explain, IMPORTS, SHAPES, UNUSED } from "./mistakes.js"
 import type { Laid } from "./level.js"
+import { clipsOf } from "./animals.js"
 import { plainKinds, readLibrary, takeUsed } from "./library.js"
 import type { Library } from "./library.js"
 
@@ -121,6 +122,7 @@ const calls: Record<string, (text: string) => unknown> = {
     const made = (globalThis as unknown as { files_of_game: Record<string, unknown> }).files_of_game
     const library = readLibrary()
     const { files, problems } = sorted(made)
+    files.animals = library.animals
     plainKinds(files, library)
     takeUsed(files, library, Object.keys(made))
     loaded = { files, library }
@@ -128,7 +130,7 @@ const calls: Record<string, (text: string) => unknown> = {
     loadProblems = [...rustProblems, ...problems.map(told)]
     const known = knownPlaces(files)
     return {
-      names: declared(files, { ...known, models: Object.keys(library.models), figures: library.figures }),
+      names: declared(files, { ...known, models: Object.keys(library.models), figures: library.figures, animalClips: clipsOf(library.animals) }),
       problems: loadProblems,
       title: files.game.title, first: files.game.first, places: [...files.places.keys()],
       tests: [...files.tests].map(([name, t]) => ({ name, place: t.place })),
