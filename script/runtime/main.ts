@@ -19,11 +19,11 @@ import { kernelHelp } from "./kernel_help.js"
 import { topic } from "./topics.js"
 import { callAgain, cloned, fits, openKernels, renewed, revived, saved, useWorld } from "./kernels.js"
 import { declared } from "./names.js"
-import { Refusal, unknown } from "./refusal.js"
+import { badName, Refusal, unknown } from "./refusal.js"
 import { explainRust } from "./rust.js"
 import { takeSounds } from "./recordings.js"
 import { partsOf } from "./plan.js"
-import { places, told } from "./trace.js"
+import { entry, places, told } from "./trace.js"
 import type { Told } from "./trace.js"
 import { resting } from "./people.js"
 import { carrySpawned, FLASH, mostOf, NO_SPARES, spawnedBy } from "./spawn.js"
@@ -116,6 +116,9 @@ function wrong(files: Files): Refusal[] {
   }
   if (files.places.size && !files.places.has(files.game.first)) out.push(new Refusal(`game.ts begins with the place "${files.game.first}", which is not there`, { at: "game.ts", valid: [...files.places.keys()] }))
   for (const name of files.kinds.keys()) if (files.characters.has(name)) out.push(new Refusal(`two files have the name ${name}`, { at: `kinds/${name}` }))
+  const named = (name: string, at: string): void => { const bad = badName(name); if (bad) out.push(new Refusal(bad.why, { ...bad.more, at })) }
+  for (const name of [...files.kinds.keys(), ...files.characters.keys()]) if (!files.plain.has(name)) named(name, `kinds/${name}.ts`)
+  for (const [place, p] of files.places) for (const part of ["things", "areas"] as const) for (const name of Object.keys(p[part] ?? {})) named(name, entry(`places/${place}.js`, `${part}.${name}`))
   return out
 }
 

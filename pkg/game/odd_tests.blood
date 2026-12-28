@@ -42,25 +42,6 @@ test "someone who follows behind a shut door is stuck once, and goes on when it 
     }
 }
 
-test "a rule that fails in a place without a test is told" {
-    provide { std.sys.Host, ichor.script.Js } {
-        let answer = tried([
-            ("kinds/box.ts", """
-    import { kind } from "ichor"
-    export default kind({
-      model: "crate",
-      on: { start({ self }) { self.after(0.5, "ends") } },
-      events: { ends({ world }) { world.thing(["no", "body"].join("") as never) } },
-    })
-    """),
-            ("places/yard.ts", YARD_BOX),
-        ])?
-        assert answer.contains("\"place\":\"yard\"")
-        assert answer.contains("\"at\":\"kinds/box.ts:5\"")
-        assert answer.contains("the rule box.ends failed")
-    }
-}
-
 test "a number that is none is refused where a rule gives it to a function" {
     provide { std.sys.Host, ichor.script.Js } {
         let answer = tried([
@@ -133,5 +114,47 @@ test "time goes on, and the line is told, when a pose gives a number that is non
             ("places/yard.ts", "import { place, put } from \"ichor\"\nexport default place({ things: { wheel: put(\"wheel\", { at: [2, 0, 2] }) }, start: { at: [0, 0, 1] } })\n"),
         ])?
         assert told.contains("kinds/wheel.ts:5") && told.contains("wheel.pose gives NaN for turn")
+    }
+}
+
+test "names that scripts can't use are refused with one that they can" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let answer = tried([
+            ("kinds/box.ts", BOX),
+            ("places/yard.ts", """
+    import { place, put } from "ichor"
+    export default place({
+      things: {
+        constructor: put("box", { at: [0, 0, -2] }),
+        player: put("box", { at: [2, 0, -2] }),
+        "tea box": put("box", { at: [4, 0, -2] }),
+      },
+      start: { at: [0, 0, 1] },
+    })
+    """),
+        ])?
+        assert answer.contains("\"valid\":[\"the_constructor\"")
+        assert answer.contains("\"valid\":[\"the_player\"")
+        assert answer.contains("\"valid\":[\"tea_box\"]")
+        assert answer.contains("\"at\":\"places/yard.ts:6\"")
+    }
+}
+
+test "a rule that fails in a place without a test is told" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let answer = tried([
+            ("kinds/box.ts", """
+    import { kind } from "ichor"
+    export default kind({
+      model: "crate",
+      on: { start({ self }) { self.after(0.5, "ends") } },
+      events: { ends({ world }) { world.thing(["no", "body"].join("") as never) } },
+    })
+    """),
+            ("places/yard.ts", YARD_BOX),
+        ])?
+        assert answer.contains("\"place\":\"yard\"")
+        assert answer.contains("\"at\":\"kinds/box.ts:5\"")
+        assert answer.contains("the rule box.ends failed")
     }
 }
