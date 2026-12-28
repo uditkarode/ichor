@@ -55,6 +55,8 @@ const APART = 0.65
 const SMALL_STEPS = 0.7
 /** Animals trot when they have farther to go than this. */
 const TROTS_FROM = 2.5
+/** Seconds without a way until it is told that someone who follows is stuck. */
+const GIVES_UP = 2
 /** From where someone stands to where they stand after a fall without a push. */
 const FALLS = 0.2
 
@@ -166,9 +168,13 @@ function finish(w: World, p: PersonState): void {
   w.tell(p, "done", { task: name })
 }
 function giveUp(w: World, p: PersonState): void {
-  const { name, to, who } = p.task
+  const { task } = p
   p.task = resting(w.s.time)
   p.sneaks = false
+  tellStuck(w, p, task)
+}
+/** Tells that someone does not get where a task sends them. */
+function tellStuck(w: World, p: PersonState, { name, to, who }: TaskState): void {
   const goal = to ?? (who ? (w.thing(who) ?? w.person(who))?.at ?? null : null)
   const what = `${p.name} is stuck`
   // Rules can send someone there again at once, and what is in the way takes a while to find.
@@ -353,8 +359,15 @@ function work(w: World, p: PersonState, dt: number): void {
       const d = flat(p.at, who.at)
       // They let someone go a step ahead before they set off again.
       p.looks = d < 5 ? add(w.eyes(who), [0, -0.05, 0]) : null
-      if (d <= t.distance || (p.speed < 0.05 && d < t.distance + 0.5 && t.distance > 1)) { halt(p, dt); p.sneaks = t.sneak; turn(p, headingTo(p.at, who.at), dt); t.way = null; return }
-      if (walk(w, p, who.at, t.distance * 0.9, dt) === "stuck") { halt(p, dt); t.planned = now; if ((t.held += dt) > 2) giveUp(w, p) }
+      if (d <= t.distance || (p.speed < 0.05 && d < t.distance + 0.5 && t.distance > 1)) { halt(p, dt); p.sneaks = t.sneak; turn(p, headingTo(p.at, who.at), dt); t.way = null; t.until = t.step = 0; return }
+      // `until` is since when there is no way, and `step` whether that was told.
+      const how = t.until && now - t.planned < 0.4 ? "stuck" : walk(w, p, who.at, t.distance * 0.9, dt)
+      if (how !== "stuck") { t.until = t.step = 0; return }
+      halt(p, dt)
+      t.until ||= now
+      if (t.step || now - t.until < GIVES_UP) return
+      t.step = 1
+      tellStuck(w, p, t)
       return
     }
     case "flee": {

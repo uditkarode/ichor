@@ -1,0 +1,43 @@
+/// Tests of games that do something unusual: what they can do, and what is told about the rest.
+namespace ichor.game
+
+priv const YARD_BOX: str = "import { place, put } from \"ichor\"\nexport default place({ things: { box: put(\"box\", { at: [0, 0, -2] }) }, start: { at: [0, 0, 1] } })\n"
+/// A cellar and a store behind a door that is shut.
+priv const TWO_ROOMS: str = """
+    import { place, put, room } from "ichor"
+    export default place({
+      areas: { cellar: room("5x4 m", {}), store: room("3x3 m", { east_of: "cellar", door_to: "cellar" }) },
+      things: { door: put("door", { fills: "store.door" }), ann: put("ann", { at: "store.middle" }) },
+      start: "cellar.middle",
+    })
+    """
+priv const SHUT_DOOR: str = "import { kind } from \"ichor\"\nexport default kind({ model: \"leaf\", state: { open: false }, pose: ({ self }) => ({ turn: self.open ? -95 : 0, seconds: 0.5 }), on: { use({ self }) { self.open = !self.open } } })\n"
+/// Someone who counts how often she is stuck.
+priv const COUNTS: str = "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\", sight: false, hearing: 0, state: { stuck: 0 }, on: { stuck({ self }) { self.stuck += 1 } } })\n"
+
+test "someone who follows behind a shut door is stuck once, and goes on when it is open" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let answer = tried([
+            ("assets/leaf.ts", LEAF),
+            ("kinds/door.ts", SHUT_DOOR),
+            ("kinds/ann.ts", COUNTS),
+            ("places/yard.ts", TWO_ROOMS),
+            ("tests/follow.ts", """
+    import { test } from "ichor"
+    export default test({
+      place: "yard",
+      play({ bot, world, player, expect }) {
+        const ann = world.thing("ann")
+        ann.follow(player)
+        bot.wait(6)
+        expect(ann.stuck === 1 && ann.task === "follow", `she is stuck once and follows: $${ann.stuck} $${ann.task}`)
+        world.thing("door").open = true
+        bot.wait(6)
+        expect(ann.distance(player) < 2.5, `she is there: $${ann.distance(player)}`)
+      },
+    })
+    """),
+        ])?
+        assert answer.contains("\"ok\":true,\"passed\":1")
+    }
+}
