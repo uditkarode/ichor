@@ -130,7 +130,10 @@ fn Game.answer_kernel(mut g: Game, what: str, text: str) -> ichor.script.Event n
     match what {
         "kernel" => {
             if g.kernels is .Some(k) {
-                match k.call(text, g.script.asked_bytes(), ichor.script.MOST_STEPS) {
+                let began = std.perf.now_ns()
+                let result = k.call(text, g.script.asked_bytes(), ichor.script.MOST_STEPS)
+                g.kernels_ns += std.perf.now_ns() - began
+                match result {
                     .Done { bytes, .. } => g.script.answer_bytes(bytes)
                     .Stopped { why, file, line, .. } => g.script.answer_text("{\"why\":${std.json.encode(why)},\"at\":${std.json.encode(if file == "" { "" } else { "$file:$line" })}}")
                 }

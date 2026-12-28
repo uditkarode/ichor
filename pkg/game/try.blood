@@ -117,22 +117,26 @@ pub fn attempt(folders: Folders, library: str, aim: Aim) -> str needs { ichor.sc
 
 priv fn Game.go_through(mut g: Game, library: str, aim: Aim) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Wrong, Broken, std.sys.IoError, ichor.motion.MotionError } {
     let mistakes = g.check_types()?
-    let found = g.tell("engine_found", mistakes, library)?
-    if found == "" {
-        let about: About = decode(g.about, "what the game has")?
-        for p in about.places {
-            if aim.place is .Some(only) { if only != p { continue } }
-            let tests: Vec<str> = [t.name.clone() for t in about.tests if t.place == p && (aim.tests is .None || t.name.contains(aim.tests ?? ""))]
-            if aim.tests is .Some(_) && tests.len() == 0 { continue }
-            let set = g.set(p, library)?
-            for t in tests {
-                let j = std.json.Writer.new()
-                j.begin_object()
-                j.field_str("name", t)
-                j.field_u64("seed", aim.seed)
-                j.end_object()
-                let _ = g.call(mut set.stage, mut set.motion, "engine_test", j.finish())?
-            }
+    // Mistakes that the tests can't be played with.
+    let stops = g.tell("engine_found", mistakes, library)? != ""
+    let about: About = decode(g.about, "what the game has")?
+    for p in about.places {
+        if aim.place is .Some(only) { if only != p { continue } }
+        let tests: Vec<str> = [t.name.clone() for t in about.tests if t.place == p && (aim.tests is .None || t.name.contains(aim.tests ?? ""))]
+        if aim.tests is .Some(_) && tests.len() == 0 { continue }
+        if stops {
+            // What does not fit is told all the same. That a place does not begin at all comes from the mistakes.
+            let _ = try { g.set(p, library)? } catch { Wrong { .. } => continue, _ => ? }
+            continue
+        }
+        let set = g.set(p, library)?
+        for t in tests {
+            let j = std.json.Writer.new()
+            j.begin_object()
+            j.field_str("name", t)
+            j.field_u64("seed", aim.seed)
+            j.end_object()
+            let _ = g.call(mut set.stage, mut set.motion, "engine_test", j.finish())?
         }
     }
     g.tell("engine_answer", "", library)?

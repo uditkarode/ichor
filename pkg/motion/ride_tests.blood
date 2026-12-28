@@ -34,11 +34,9 @@ test "whoever and whatever stands on a platform goes with it, without sliding" {
         m.walk(mut p, math.Vec3.ZERO, 0.0, TICK)?
         m.step(TICK)?
         m.put(deck, math.Vec3.new(-10.0, 0.1, 0.0).add(at), math.Quat.IDENTITY)?
-        // They go with the next step to where the deck is since this one.
-        let q = p.clone()
-        m.walk(mut q, math.Vec3.ZERO, 0.0, TICK)?
-        worst = std.f32.max(worst, q.at.sub(begun.0).sub(at).length())
-        assert q.on_ground
+        m.carry(mut p, TICK)?
+        worst = std.f32.max(worst, p.at.sub(begun.0).sub(at).length())
+        assert p.on_ground
     }
     for _ in 0..30 {
         m.walk(mut p, math.Vec3.ZERO, 0.0, TICK)?
@@ -56,9 +54,10 @@ test "a wheel that turns takes them around and turns their view" {
     for _ in 0..30 { m.walk(mut p, math.Vec3.ZERO, 0.0, TICK)? }
     let view: f32 = 0.0
     for i in 0..180 {
-        m.put(disc, math.Vec3.new(-5.0, 0.0, 0.0), facing((i.to_f32() + 1.0) / 180.0 * std.f32.PI * 0.5))?
         m.walk(mut p, math.Vec3.ZERO, 0.0, TICK)?
         m.step(TICK)?
+        m.put(disc, math.Vec3.new(-5.0, 0.0, 0.0), facing((i.to_f32() + 1.0) / 180.0 * std.f32.PI * 0.5))?
+        m.carry(mut p, TICK)?
         view += p.turned
     }
     // A quarter clockwise from above, seen from the middle: from the east to the south.
@@ -74,9 +73,10 @@ test "someone who jumps on a platform comes down on it again" {
     let flew = false
     for i in 0..150 {
         x += 5.0 * TICK
-        m.put(deck, math.Vec3.new(x, 0.0, 0.0), math.Quat.IDENTITY)?
         m.walk(mut p, math.Vec3.ZERO, if i == 20 { JUMP } else { 0.0 }, TICK)?
         m.step(TICK)?
+        m.put(deck, math.Vec3.new(x, 0.0, 0.0), math.Quat.IDENTITY)?
+        m.carry(mut p, TICK)?
         flew = flew || !p.on_ground
     }
     assert flew && p.on_ground && (p.at.x - x).abs() < 0.12 && p.velocity.length() < 0.05

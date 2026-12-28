@@ -96,12 +96,14 @@ export const host = {
 
   stand(at: V3): void { ask("stand", "", ...at) },
   /** Walks for a moment towards a speed over the ground, and jumps. `eyes` is how high these are. Returns the feet, the
-   * speed, whether they are on the ground, and the thing that they stand against, or -1. `turned` is how far what they stand on
-   * turned them, and `pressed` the thing that moves and presses them against something, or -1. */
-  walk(speedX: number, speedZ: number, jump: number, eyes: number, seconds: number): { at: V3; speed: V3; grounded: boolean; touches: number; turned: number; pressed: number } {
+   * speed, whether they are on the ground, and the thing that they stand against, or -1. `pressed` is the thing
+   * that moves and presses them against something, or -1. */
+  walk(speedX: number, speedZ: number, jump: number, eyes: number, seconds: number): { at: V3; speed: V3; grounded: boolean; touches: number; pressed: number } {
     const n = numbers("walk", "", speedX, speedZ, jump, eyes, seconds)
-    return { at: [n[0]!, n[1]!, n[2]!], speed: [n[3]!, n[4]!, n[5]!], grounded: n[6] !== 0, touches: n[7]!, turned: n[8]!, pressed: n[9]! }
+    return { at: [n[0]!, n[1]!, n[2]!], speed: [n[3]!, n[4]!, n[5]!], grounded: n[6] !== 0, touches: n[7]!, pressed: n[8]! }
   },
+  /** Takes the player along with what they stand on, after that moved. Returns the feet, and the radians clockwise that it turned them. */
+  carry(seconds: number): { at: V3; turned: number } { const n = numbers("carry", "", seconds); return { at: [n[0]!, n[1]!, n[2]!], turned: n[3]! } },
 
   // --- What is shown and heard. In a test only the bodies of characters count.
 
@@ -131,6 +133,8 @@ export const host = {
   /** Copies of a model that a thing shows from now on, in place of those of the same model that it showed before. The bytes are
    * those of `Copies` in script/kernels/ichor.rs. */
   copies(thing: number, model: string, copies: ArrayBuffer): void { ask("copies", `${thing} ${model}`, copies) },
+  /** All effects that there are, in place of those of the last time. `time` is that of the world, and `thing` a number or null. */
+  effects(time: number, all: object[]): void { ask("effects", JSON.stringify({ time, all })) },
   log(text: string): void { ask("log", text) },
 
   /** Lets the engine draw a frame of a test that plays again, for eyes that look there. Returns whether the test goes on. */

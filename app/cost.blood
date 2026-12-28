@@ -1,0 +1,86 @@
+/// What a frame costs, for those who make a game faster.
+namespace ichor
+
+/// How many steps of the graphics card are told by name.
+const STEPS_TOLD: u64 = 6
+
+/// Lets the world run on for some seconds and tells the mean milliseconds of a frame.
+fn Session.cost(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError } {
+    let n = std.num.clamp(s.frames_in(w.number("seconds", 2.0)?)?, 1, MOST_FRAMES)
+    for k in (w.text("press") ?? "").split(",") {
+        if k == "" { continue }
+        if !holds(KEYS, k) { fail Refused { why: "there is no key $k", valid: [x.clone() for x in KEYS] } }
+        s.hold(k, s.time + n.to_f64() / 60.0)?
+    }
+    let plays = s.plays.len() > 0
+    if plays { let _ = s.ask_play("engine_costs", "begin")? }
+    let (physics, kernels): (u64, u64) = if plays { (s.plays[0].stage.physics_ns, s.plays[0].game.kernels_ns) } else { (0, 0) }
+    let (world, people, screens, sound, drawing, card, worst): (f64, f64, f64, f64, f64, f64, f64) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
+    for _ in 0..n {
+        let began = std.perf.now_ns()
+        s.come_to(1.0 / 60.0)?
+        let moved = std.perf.now_ns()
+        s.paint_screens()?
+        let painted = (std.perf.now_ns() - moved).to_f64() / 1000000.0
+        s.gpu_ms = s.r.draw(1.0 / 60.0)?
+        let heard = s.hearing.trace_ms + s.hearing.mix_ms
+        world += s.motion_ms
+        people += s.people_ms
+        screens += painted
+        sound += heard
+        drawing += s.r.written_ms
+        card += s.gpu_ms
+        worst = std.f64.max(worst, (moved - began).to_f64() / 1000000.0 + painted + s.r.written_ms)
+    }
+    s.stale = false
+    let count = n.to_f64()
+    let told: fn(f64) -> f64 = { x => round_to(x, 100.0) }
+    j.field_u64("frames", n)
+    j.key("processor_ms")
+    j.begin_object()
+    j.field_f64("all", told((world + people + screens + sound + drawing) / count))
+    j.field_f64("worst", told(worst))
+    if plays {
+        let moved = (s.plays[0].stage.physics_ns - physics).to_f64() / 1000000.0
+        let reckoned = (s.plays[0].game.kernels_ns - kernels).to_f64() / 1000000.0
+        j.field_f64("rules", told((world - moved - reckoned) / count))
+        if reckoned > 0.0 { j.field_f64("kernels", told(reckoned / count)) }
+        j.field_f64("physics", told(moved / count))
+        j.field_f64("screens", told(screens / count))
+    } else { j.field_f64("physics", told(world / count)) }
+    j.field_f64("people", told(people / count))
+    j.field_f64("sound", told(sound / count))
+    j.field_f64("drawing", told(drawing / count))
+    j.end_object()
+    if plays {
+        let rules = s.ask_play("engine_costs", "")?
+        try { j.field_raw("rules_ms", rules)? } catch { std.json.Bad { .. } => {} }
+    }
+    j.key("card_ms")
+    j.begin_object()
+    j.field_f64("all", told(card / count))
+    for (name, ms) in s.slowest_steps(STEPS_TOLD)? { j.field_f64(name, told(ms)) }
+    j.end_object()
+}
+
+/// The steps of the graphics card that take most in a frame, when each runs by itself.
+priv fn Session.slowest_steps(mut s: Session, most: u64) -> Vec<(str, f64)> needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+    s.r.apart = true
+    defer s.r.apart = false
+    let frames: u64 = 10
+    let all: Vec<(str, f64)> = []
+    for _ in 0..frames {
+        s.advance(0.0)?
+        let t = ichor.gpu.Gpu.timers_ms(s.r.dev, s.r.steps.len())
+        for i in 0..t.len() {
+            let known = false
+            for k in 0..all.len() { if all[k].0 == s.r.steps[i] {
+                all[k].1 = all[k].1 + t[i] / frames.to_f64()
+                known = true
+            } }
+            if !known { all.push((s.r.steps[i].clone(), t[i] / frames.to_f64())) }
+        }
+    }
+    all.sort_by { a, b => if a.1 > b.1 { Ordering.Less } else if a.1 < b.1 { Ordering.Greater } else { Ordering.Equal } }
+    [(a.0.clone(), a.1) for a in all[0..std.num.min(all.len(), most)] if a.1 > 0.0]
+}

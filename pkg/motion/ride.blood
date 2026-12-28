@@ -18,8 +18,17 @@ priv fn placed_at(m: Motion, body: u64) -> (math.Vec3, math.Quat) fails { bbox3d
 
 priv fn carries(m: Motion, body: u64) -> bool fails { bbox3d.WorldError } { m.bodies[body].mass >= CARRIES || m.world.body_type(m.bodies[body].id)? != .Dynamic }
 
-/// Brings feet to where the thing that they are on went since the last step. `p.carried` is how fast that is.
-fn Pawn.ride(mut p: Pawn, m: Motion, seconds: f32) fails { bbox3d.WorldError } {
+/// Takes someone along with what they stand on, to where it went since the last call of `Motion.walk` or of this. It comes after
+/// `Motion.step` and `Motion.put`, so that they are where it is in the same moment.
+pub fn Motion.carry(m: Motion, mut p: Pawn, seconds: f32) fails { MotionError } {
+    try {
+        p.ride(m, seconds)?
+        p.hold_footing(m)?
+    } catch { e => fail told(e) }
+}
+
+/// Brings feet to where the thing that they are on went. `p.carried` is how fast that is.
+priv fn Pawn.ride(mut p: Pawn, m: Motion, seconds: f32) fails { bbox3d.WorldError } {
     p.turned = 0.0
     p.carried = math.Vec3.ZERO
     let .Some(f) = p.footing else { return }

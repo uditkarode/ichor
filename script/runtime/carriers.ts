@@ -14,8 +14,9 @@ export interface TrackState {
   /** Meters from the first point, and the speed there. */
   gone: number
   speed: number
-  /** Whether it goes to the first point again. */
+  /** Whether it goes to the first point again, and how often it went all the way round. */
   back: boolean
+  rounds: number
   /** The point that it goes to, and when it goes on after a wait. */
   next: number
   until: number
@@ -51,7 +52,7 @@ function along(points: readonly V3[], at: readonly number[], meters: number, rou
 /** The state of the way of a thing that a place gave one. */
 export function trackOf(w: World, t: ThingState, way: readonly unknown[]): TrackState {
   if (way.length < 1) throw new Refusal(`the way of ${t.name} has no points`, { at: `places/${w.s.place}`, example: `${t.name}: put("${t.kind}", { at: [0, 0, 0], way: [[0, 0, -10], [8, 0, -10]] })` })
-  return { points: [[...t.home.at], ...way.map(p => [...w.point(p)] as V3)], gone: 0, speed: 0, back: false, next: 1, until: 0, turn: [...t.home.turn] }
+  return { points: [[...t.home.at], ...way.map(p => [...w.point(p)] as V3)], gone: 0, speed: 0, back: false, rounds: 0, next: 1, until: 0, turn: [...t.home.turn] }
 }
 
 /** Moves a thing on along its way. Returns whether it went anywhere. */
@@ -74,7 +75,7 @@ export function goOn(w: World, t: ThingState, how: Travel, dt: number): boolean 
     if (most > 0 && Math.abs(at[Math.min(k.next, last)]! - k.gone) < 1e-6) {
       const point = round && k.next === last ? 0 : k.next
       if (stands) { k.speed = 0; k.until = now + wait }
-      if (round) { k.next = k.next % last + 1; if (point === 0) k.gone = 0 }
+      if (round) { k.next = k.next % last + 1; if (point === 0) { k.gone = 0; k.rounds++ } }
       else if (how.then === "stop") k.next++
       else { if (k.next === last) k.back = true; else if (k.next === 0) k.back = false; k.next += k.back ? -1 : 1 }
       w.tell(t, "arrive", { point })
@@ -91,7 +92,8 @@ function homeAt(w: World, t: ThingState, k: TrackState, how: Travel): ThingState
   if (!how.turns) return { at: along(k.points, at, k.gone, round), turn: k.turn }
   // Both ends of it are on the way.
   const half = Math.max(w.map.sizeOf(t.model)[2] / 2 * 0.8, 0.1)
-  const front = along(k.points, at, k.gone + half, round), rear = along(k.points, at, k.gone - half, round)
+  // It begins as the place put it, straight along the first part of its way.
+  const front = along(k.points, at, k.gone + half, round), rear = along(k.points, at, k.gone - half, round && (k.rounds > 0 || k.gone > half))
   const far = flat(rear, front)
   return { at: scale(add(front, rear), 0.5), turn: far < 1e-4 ? k.turn : times(byHeading(headingTo(rear, front)), byTilt(Math.atan2(front[1] - rear[1], far))) }
 }

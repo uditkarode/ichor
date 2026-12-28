@@ -17,7 +17,7 @@ pub struct Pawn {
     pub stands_on: Option<u64> = .None
     /// How fast the spring lifts the capsule.
     pub lift: f32 = 0.0
-    /// What the feet are on and how it lay, how fast it carries them, and the radians clockwise that it turned them in the last call.
+    /// What the feet are on and how it lay, how fast it carries them, and the radians clockwise that it turned them, in the last call of `Motion.carry`.
     pub footing: Option<Footing> = .None
     pub carried: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     pub turned: f32 = 0.0
@@ -114,7 +114,6 @@ pub fn Motion.walk(mut m: Motion, mut p: Pawn, goal: math.Vec3, jump: f32, secon
     if seconds > 0.0 {
         let (n, dt) = steps_of(seconds)
         try {
-            p.ride(m, seconds)?
             for i in 0..n {
                 go(mut m, mut p, goal, if i == 0 { jump } else { 0.0 }, dt)?
                 hardest = std.f32.max(hardest, p.landed)
