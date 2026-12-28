@@ -73,9 +73,17 @@ declare module "ichor" {
 
   /** What state can be made of: plain data, so that it can be saved, printed and compared. */
   export type Data = string | number | boolean | null | readonly Data[] | { readonly [key: string]: Data }
-  type Wide<T> = T extends boolean ? boolean : T extends number ? number : T extends string ? (string extends T ? string : T) : T
+  type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false
+  /** The type of a first value for what comes after it: any number for 0, any text for "", and lists that get longer. What has a type of its own, as in `[] as string[]`, keeps it. */
+  type Wide<T> = [T] extends [string] ? (true extends IsUnion<T> ? T : string)
+    : T extends boolean ? boolean : T extends number ? number
+    : T extends { readonly kernel: string } ? T
+    : T extends readonly unknown[] ? (number extends T["length"] ? T : T extends readonly [number, number, number] ? Vec3 : WideItem<T[number]>[])
+    : T extends object ? (Same<T, { -readonly [K in keyof T]: T[K] }> extends true ? T : { -readonly [K in keyof T]: Wide<T[K]> })
+    : T
+  type WideItem<T> = T extends string ? string : Wide<T>
   type IsUnion<T, U = T> = T extends unknown ? ([U] extends [T] ? false : true) : never
-  type State<S> = { -readonly [K in keyof S]: S[K] extends string ? (true extends IsUnion<S[K]> ? S[K] : string) : Wide<S[K]> }
+  type State<S> = { -readonly [K in keyof S]: Wide<S[K]> }
   type StateOf<K extends KindName> = Kinds[K] extends Kind<infer S> ? S : Kinds[K] extends CharacterKind<infer S> ? S : never
   type ThingOf<K extends KindName> = { readonly kind: K } & (Kinds[K] extends CharacterKind<infer S> ? Character<S> : Kinds[K] extends Kind<infer S> ? Thing<S> : never)
   type SharedState = Shared extends { readonly game: Game<infer S> } ? S : {}
@@ -946,7 +954,7 @@ declare module "ichor" {
    * in kinds/: it stands still, is solid, and has no rules. `ichor help models` lists them.
    */
   export function put<K extends KindName>(kind: K, where: Where & Start<K> & Going<K>): Put
-  type Start<K extends KindName> = { readonly state?: Partial<StateOf<K>> } & (Kinds[K] extends CharacterKind<infer _> ? { readonly patrol?: readonly Spot[]; readonly wait?: number; readonly items?: readonly KindName[] } : {})
+  type Start<K extends KindName> = { /** What of its state is different at first from that in its kind: `put("jar", { on: "shelf", state: { holds: "flour" } })`. */ readonly state?: Partial<StateOf<K>> } & (Kinds[K] extends CharacterKind<infer _> ? { readonly patrol?: readonly Spot[]; readonly wait?: number; readonly items?: readonly KindName[] } : {})
   /** What a place can tell about a thing beside where it goes at first. */
   type Going<K extends KindName> = Kinds[K] extends CharacterKind<infer _> ? {} : { /** Points that it goes through by itself, from where it is put: see `travel` of its kind. */ readonly way?: readonly (Spot | Vec3)[] }
   /** What `spawn` can tell beside where it goes. */

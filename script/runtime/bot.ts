@@ -38,6 +38,8 @@ export function moment(w: World, screens: Screens, i: Input): boolean {
   if (i.set) screens.set(w, ...i.set)
   if (i.drag) screens.drag(w, ...i.drag)
   if (plays && !w.s.screens.paused && w.s.stage === "play" && !w.s.next) w.step(i)
+  // What a button of a screen that stops the world did can reach the goal too.
+  else if (!w.s.next) w.judge()
   for (let k = 0; k < SKIPS && !w.s.screens.paused && w.s.cutscene?.skipping && w.s.stage === "play" && !w.s.next; k++) { if (k % 60 === 0) breathe(); w.step({ ...REST, yaw: w.s.player.heading, by_yaw: true }) }
   const again = w.keep() || w.restarts()
   const { word, quit } = w.wants

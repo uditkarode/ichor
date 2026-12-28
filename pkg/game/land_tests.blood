@@ -65,7 +65,7 @@ test "a place without words about its ground has level grass, trees around it an
     provide { std.sys.Host } {
         let s = scene_of(Base { scene: .None, start: [0.0, 0.0, 0.0], cuts: [], doorways: [], boxes: [], lamps: [], clear: [0.0, 0.0, 4.0, 3.0, 0.0] }, Folders { engine: std.path.resolve(".")?, game: "" })?
         let .Some(l) = s.land else { fail odd("no land") }
-        for (x, z) in [(0.0f32, 0.0f32), (20.0, -20.0), (-25.0, 10.0)] { assert l.height(x, z).abs() < 0.01 && l.water(x, z) is .None }
+        for (x, z) in [(10.0f32, 10.0f32), (20.0, -20.0), (-25.0, 10.0)] { assert l.height(x, z).abs() < 0.01 && l.water(x, z) is .None }
         let highest: f32 = 0.0
         for y in l.ys { highest = std.f32.max(highest, y) }
         assert highest > 20.0

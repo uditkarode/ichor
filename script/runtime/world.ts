@@ -1405,13 +1405,17 @@ export class World {
     if (spin) s.player.heading = wrapped(s.player.heading + spin)
     this.tellEffects()
     if (s.cutscene) roll(this)
-    if (this.def.goal && !s.cutscene && s.stage === "play" && this.call(`${s.place}.goal`, this.def.goal, {}) === true) this.end("won", s.ending)
+    this.judge()
     this.film(given.dt)
   }
   /** Moves the camera on by some seconds of whoever plays. */
   film(seconds: number): void {
     this.filming = filmed(this) ?? overheard(this)
     direct(this, seconds)
+  }
+  /** Looks whether the goal of the place is reached. A cutscene goes on to its end first. */
+  judge(): void {
+    if (this.def.goal && !this.s.cutscene && this.s.stage === "play" && this.call(`${this.s.place}.goal`, this.def.goal, {}) === true) this.end("won", this.s.ending)
   }
 
   /** The loose things of this tick by the square of the floor that they are on, for those who walk around them. */
