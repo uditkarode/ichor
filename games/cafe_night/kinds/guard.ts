@@ -4,7 +4,7 @@ export default character({
   figure: "Male_Adult_10",
   label: "Guard",
   state: { mood: "calm" as "calm" | "curious" | "chasing", alarmed: false },
-  sight: { far: 14, wide: 110 },
+  run: 3.2, sight: { far: 11, wide: 100 },
   on: {
     hear({ self, sound }) {
       if (self.mood === "chasing" || sound.name === "steps" && sound.level < 0.25) return

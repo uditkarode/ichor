@@ -23,7 +23,7 @@ export default place({
     shelf: put("shelf", { in: "office", against: "north", shift: -1.05 }),
     shelf_boxes: put("shelf_boxes", { in: "office", against: "north", shift: 1.05 }),
 
-    guard: put("guard", { at: "bar.middle", patrol: ["bar.north", "counter.west", "bar.west", "terrace.middle", "terrace.south", "bar.south"], wait: 3 }),
+    guard: put("guard", { at: "bar.middle", patrol: ["bar.north", "counter.west", "bar.west", "terrace.middle", "terrace.south", "bar.south"], wait: 6 }),
     mira: put("mira", { at: "far_sidewalk.middle" }),
   },
   start: { at: "far_sidewalk.south", facing: "terrace" },
