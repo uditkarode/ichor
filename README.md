@@ -139,6 +139,99 @@ You can open `.gltf` and `.glb` files. The textures can be DDS, PNG, JPEG or Web
 build/ichor open scene=Sponza/glTF/Sponza.gltf people=0
 ```
 
+## Make a game
+
+In Ichor, an AI agent makes the game. You tell the agent what you want, like "make a stealth game in a café". It writes the game, plays it to test it, and looks at pictures of it. You do not write code, and the agent does not change the engine.
+
+Set up the café first (see "The café" above). Then play the example game:
+
+```sh
+tools/fetch_tsrs.sh                      # downloads the TypeScript compiler, 25 MB
+build/ichor play game=games/cafe_night
+```
+
+You play someone who has to take a book out of a safe and leave before the guard catches them.
+
+To make your own game, open this folder in an AI agent like Claude Code and say what the game is about.
+
+### What the agent works with
+
+A game is a folder of TypeScript files. Each file is one thing: a kind of object, a character, a place, a screen, a model or a test. This is a door:
+
+```ts
+import { kind } from "ichor"
+
+export default kind({
+  model: "oak_door",
+  state: { open: false },
+  hint: ({ self }) => (self.open ? "Close the door" : "Open the door"),
+  pose: ({ self }) => ({ turn: self.open ? 95 : 0, seconds: 0.7 }),
+  on: {
+    use({ self }) { self.open = !self.open },
+  },
+})
+```
+
+This is a place with a room, and a table with a key on it:
+
+```ts
+import { place, put, room } from "ichor"
+
+export default place({
+  look: "night",
+  areas: { office: room("4x3 m", { walls: "plaster", floor: "oak", light: 200 }) },
+  things: {
+    table: put("table", { in: "office", against: "north" }),
+    key: put("key", { on: "table" }),
+  },
+  start: "office.south",
+})
+```
+
+The agent uses these commands. Each one prints one line of JSON.
+
+| Command | What it does |
+|---|---|
+| `ichor new games/my_game` | Makes a new game |
+| `ichor help door` | Explains a word that games can use |
+| `ichor brief game=FOLDER` | Tells what is in the game and what is broken |
+| `ichor try game=FOLDER` | Checks the types, looks for mistakes in the places, and runs all tests. The example game takes about 1 second |
+| `ichor run 'CODE' game=FOLDER` | Runs some code in the game and prints the result |
+| `ichor add character from=FILE game=FOLDER` | Adds a character from a model file, like FBX, VRM or glTF |
+| `ichor done "WHAT CHANGED" game=FOLDER` | Runs all tests and writes the change down |
+| `ichor play game=FOLDER` | Opens the game in a window |
+| `ichor serve game=FOLDER` | Runs the game without a window, so that the agent can control it with `ichor do` |
+
+When a file changes, the running game changes too. You do not have to start it again.
+
+A test plays the game like a person would, but much faster and without a picture:
+
+```ts
+import { test } from "ichor"
+
+export default test({
+  place: "home",
+  play({ bot, player, expect }) {
+    bot.take("key")
+    expect(player.has("key"), "the player has the key")
+  },
+})
+```
+
+If a game needs something that is too slow for TypeScript, like 20,000 moths around a lamp, the agent can write that part in Rust. It is a file in the game's folder, so the engine stays the same. `games/moths` is an example. This needs [Rust](https://rustup.rs) with the `wasm32-unknown-unknown` target.
+
+### Keys in a game
+
+| Key | What it does |
+|---|---|
+| `w` `a` `s` `d` | Walk |
+| Mouse | Look around. Click the window first |
+| `e` | Use the thing in front of you |
+| `q` | Throw what you hold |
+| `shift` | Run |
+| `control` | Sneak |
+| `space` | Jump |
+
 ## Control it with a script or an AI agent
 
 `ichor serve` runs the engine without a window. `ichor do` sends it a command, and you get one line of JSON back.
@@ -176,6 +269,10 @@ build/ichor do help                                # list all commands
 |---|---|
 | `app` | The main program, its commands and the MCP server |
 | `pkg/render` | The code that draws each frame |
+| `games` | Example games |
+| `script` | What games are made with. See [script/README.md](script/README.md) |
+| `pkg/game`, `pkg/script` | Load games and run their code |
+| `pkg/light` | Works out how bright a place is without a graphics card, for the tests of games |
 | `pkg/interface` | Letters and boxes over the picture, for the screens of games |
 | `pkg/gpu` | The interface for graphics cards. `pkg/metal` and `pkg/vulkan` are the two versions of it |
 | `pkg/scene` | Loads scene files |

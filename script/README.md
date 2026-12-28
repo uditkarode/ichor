@@ -9,7 +9,7 @@ A game is a folder of TypeScript files. This folder has what runs them.
 - `tests/` tests the runtime. `blood test pkg/script` runs it.
 - `bases/` has the scenes that places can be built on, with their named areas and surfaces.
 - `runtime/level.ts` works out a place: `areas.ts` its areas, walls, doorways and spots, `fill.ts` where each thing goes, `ground.ts` what stays open to walk on, `questions.ts` what tests and rules ask about it, and `plan.ts` the plan of it as shapes and as text. `tests/boxes.ts` stands in for the engine in the tests of these.
-- `runtime/host.ts` has the questions that the scripts can ask the engine, and `runtime/handover.ts` what they hand over when a place is loaded. The engine's side of both is in `app/game`.
+- `runtime/host.ts` has the questions that the scripts can ask the engine, and `runtime/handover.ts` what they hand over when a place is loaded. The engine's side of both is in `pkg/game`.
 
 ## How a game is loaded
 
