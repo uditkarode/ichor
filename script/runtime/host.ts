@@ -86,6 +86,8 @@ export const host = {
   },
   camera(eye: V3, yaw: number, pitch: number): void { ask("camera", "", ...eye, yaw, pitch) },
   look(look: object): void { ask("look", JSON.stringify(look)) },
+  /** The PNG files in assets/, in the order that `paint` counts them in. */
+  pictures(): { name: string; width: number; height: number }[] { return JSON.parse(ask("pictures") as string) },
   /** A picture over the picture: see ui.ts. */
   paint(list: number[]): void { ask("paint", "", list) },
   sound(name: string, at: V3, loud: number): void { ask("sound", name, ...at, loud) },

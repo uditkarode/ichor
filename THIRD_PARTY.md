@@ -13,6 +13,9 @@
 |---|---|---|
 | `pkg/script/quickjs` | [QuickJS-ng](https://github.com/quickjs-ng/quickjs) 0.19.0 by Fabrice Bellard, Charlie Gordon, Ben Noordhuis, Saúl Ibarra Corretgé and others | MIT |
 | `pkg/script/minicoro` | [minicoro](https://github.com/edubart/minicoro) by Eduardo Bart | Public domain or MIT-0 |
+| `script/fonts` | parts of [Inter](https://github.com/rsms/inter) by the Inter Project Authors, [Source Serif 4](https://github.com/adobe-fonts/source-serif) by Adobe, and [JetBrains Mono](https://github.com/JetBrains/JetBrainsMono) by the JetBrains Mono Project Authors | OFL 1.1 |
+
+`pkg/interface/fonts.blood` fills letters the way of [font-rs](https://github.com/raphlinus/font-rs) by Raph Levien.
 
 `tools/fetch_tsrs.sh` downloads [tsrs](https://github.com/oxc-project/tsrs), a TypeScript compiler under Apache 2.0.
 

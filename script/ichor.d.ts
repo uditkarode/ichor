@@ -569,8 +569,12 @@ declare namespace JSX {
   interface ElementChildrenAttribute { children: {} }
   type Child = Element | string | number | boolean | null | undefined | readonly Child[]
   type Size = number | `${number}%`
+  /** All sides, [top and bottom, left and right], or [top, right, bottom, left]. */
   type Sides = number | readonly [number, number] | readonly [number, number, number, number]
-  /** CSS with the names of React. Lengths are pixels of a screen that is 1080 high, and grow with it. */
+  /**
+   * CSS with the names of React. Lengths are pixels of a screen that is 1080 high, and grow with it. Sizes have the padding and
+   * the border in them. What comes later is in front.
+   */
   interface Style {
     readonly display?: "flex" | "none"
     readonly flexDirection?: "row" | "column"
@@ -582,6 +586,7 @@ declare namespace JSX {
     readonly flexGrow?: number
     readonly flexShrink?: number
     readonly gap?: number
+    /** "absolute" goes by the nearest box around it that has a `position`, or else by the screen. */
     readonly position?: "relative" | "absolute"
     readonly left?: Size
     readonly right?: Size
@@ -600,11 +605,14 @@ declare namespace JSX {
     readonly borderWidth?: number
     readonly borderRadius?: number
     readonly opacity?: number
+    /** White by default. This and the rest goes on to what is inside. */
     readonly color?: import("ichor").Color
+    /** 20 by default. */
     readonly fontSize?: number
     readonly fontWeight?: "normal" | "bold"
     readonly fontFamily?: "sans" | "serif" | "mono"
     readonly letterSpacing?: number
+    /** In sizes of the text. */
     readonly lineHeight?: number
     readonly textAlign?: "left" | "center" | "right"
   }
@@ -612,14 +620,15 @@ declare namespace JSX {
   interface IntrinsicElements {
     /** Holds others, in a column unless the style says otherwise. */
     box: Shared & { readonly children?: Child }
+    /** Breaks into lines where it is too long, and at "\n". A text in a text can have a style of its own. */
     text: Shared & { readonly children?: Child }
-    /** A PNG file in assets/. */
+    /** A PNG file in assets/. It keeps its shape when the style has one size. */
     image: Shared & { readonly src: string }
-    /** Can be pressed with the mouse, the enter key and a gamepad. */
+    /** Can be pressed with the mouse, the enter key and a gamepad. What is inside is in its middle. There is a ring around the one that the keys are at. */
     button: Shared & { readonly press: () => void; readonly children?: Child }
     /** Children in a column that scrolls when they are too long. */
     list: Shared & { readonly children?: Child }
-    /** A bar that is filled from 0 to 1. `color` of the style fills it. */
+    /** A bar that is filled from 0 to 1, 160 by 8 without a size. `color` of the style fills it. */
     bar: Shared & { readonly value: number }
   }
 }

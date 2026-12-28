@@ -94,7 +94,7 @@ MINGW=llvm-mingw DLSS=DLSS OIDN=oidn VULKAN=Vulkan-Headers/include sh tools/wind
 
 This makes `build/windows`. Copy these into it:
 
-- `shaders` and `assets`
+- `shaders`, `script` and `assets`
 - the `nvngx_dlss` files from `lib/Windows_x86_64/rel` of DLSS, into `build/dlss`
 - the `OpenImageDenoise` files from `bin` of Open Image Denoise, into `build/oidn`
 - `nvngx_dlssnr.dll`, which `tools/fetch_dlss5.sh` downloads, into `build/dlss5`
@@ -175,6 +175,7 @@ build/ichor do help                                # list all commands
 |---|---|
 | `app` | The main program, its commands and the MCP server |
 | `pkg/render` | The code that draws each frame |
+| `pkg/interface` | Letters and boxes over the picture, for the screens of games |
 | `pkg/gpu` | The interface for graphics cards. `pkg/metal` and `pkg/vulkan` are the two versions of it |
 | `pkg/scene` | Loads scene files |
 | `pkg/motion` | Physics |
