@@ -136,7 +136,7 @@ pub fn commands() -> Vec<Command> { [
         choice("view", views(), "what to show: the picture, or something that it is made of"), num("frames", "frames to draw first, in which the world runs on")
         num("between", "saves a picture that is made up before the last frame, 1 for the first of them")
     ])
-    cmd("photo", "stops the world and takes a picture without the shortcuts of a frame, each path traced to its end, as the photo mode of a game does. It takes about half a minute", "photo samples=400 out=out/cafe.png", [
+    cmd("photo", "stops the world and takes a picture without the shortcuts of a frame, each path traced to its end, as the photo mode of a game does. It takes about half a minute. Where Open Image Denoise is in use, it cleans the noise that is left", "photo samples=400 out=out/cafe.png", [
         num("samples", "paths for each pixel, 300 by default. Twice as many make a quarter less noise"), text("out", "the PNG file to write")
         num("wide", "the width of the saved picture in pixels, when it should be smaller than the display")
     ])

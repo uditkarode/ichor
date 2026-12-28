@@ -108,7 +108,7 @@ priv const CLEANING: [str; 9] = [
     "gather_light", "limit_light", "soften_first", "soften_a", "soften_b", "join_light", "enlarge", "note_input", "note_own"
 ]
 /// Those before and after Open Image Denoise.
-priv const HANDING: [str; 2] = ["give_light", "take_light"]
+priv const HANDING: [str; 4] = ["give_light", "take_light", "give_photo", "take_photo"]
 priv const LEARNING: [str; 4] = ["recall_light", "learned_soften", "learned_join", "learned_enlarge"]
 priv const NETWORK: [str; 14] = [
     "learn_tell", "learn_first", "learn_32_32", "learn_32_48", "learn_48_48", "learn_48_64", "learn_64_64", "learn_64_80", "learn_80_80"
@@ -281,8 +281,10 @@ priv struct Store {
     pair_side: ichor.gpu.Buffer
     /// What frames write down for `Renderer.record`.
     notes: ichor.gpu.Buffer
-    /// `Denoiser.light` of the one in use.
+    /// `Cleaner.light` of the one in use.
     cleaned: ichor.gpu.Buffer
+    /// The colors and the normals that the paths of a photo meet first, added up.
+    guides: ichor.gpu.Buffer
     found: ichor.gpu.Buffer
     /// Light that bottles and glasses throw on tables: what a frame adds, and what it has come to.
     caustic_sums: ichor.gpu.Buffer
@@ -309,7 +311,8 @@ priv struct Store {
     blown: (f64, f64)
     cache_memory: u32
     tune: [f32; 4]
-    photo: bool = false
+    /// As in `shaders/core/types.h`.
+    photo: u32 = 0
     sky: Clouds
     drift: (f32, f32)
     settles: bool = false
@@ -345,6 +348,9 @@ pub struct Renderer {
     priv shaders: str
     priv store: Store
     priv denoiser: ichor.gpu.Denoiser
+    /// What cleans the light before that, when that only enlarges, and what cleans a photo while one is made.
+    priv cleaner: ichor.gpu.Cleaner
+    priv photo_cleaner: ichor.gpu.Cleaner
     priv interpolator: ichor.gpu.Interpolator
     /// The last frame that the interpolator was given, and why there is none when it could not be made.
     priv made_for: Option<u32>
@@ -357,8 +363,8 @@ pub struct Renderer {
     priv no_paint: Option<str>
     /// The scale that it began with, which its buffers have room for.
     pub finest: f32
-    /// The denoisers of sizes that were in use before, by the traced size. Each works for one size only.
-    priv sizes: Vec<((u32, u32), ichor.gpu.Denoiser)>
+    /// Those of sizes that were in use before, by the traced size. Each works for one size only.
+    priv sizes: Vec<((u32, u32), ichor.gpu.Denoiser, ichor.gpu.Cleaner)>
     /// Whether the last frame had another size than the next.
     priv resized: bool
     priv blocks: ichor.gpu.Buffer
@@ -382,8 +388,8 @@ pub struct Renderer {
     priv reset: bool
     /// Whether frames add up in the view "average".
     pub averaging: bool
-    /// Whether reference frames give up the light of rare bright paths, for photos.
-    pub photo: bool
+    /// Whether reference frames are those of a photo, and give up the light of rare bright paths.
+    priv photo: bool
     /// Whether they add up what comes out of the denoiser, and not what goes in.
     pub averaging_clean: bool
     /// How many pictures each frame also makes up between itself and the one before.
@@ -547,6 +553,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("Found", "found", s.found)
     b.buffer("uint", "notes", s.notes)
     b.buffer("uint", "cleaned", s.cleaned)
+    b.buffer("float", "guides", s.guides)
     b.buffer_from("Vessel", "vessels", w.vessel_words, m.frame.to_u64() % RING * VESSELS * VESSEL_WORDS * 4)
     b.buffer("uint", "caustic_sums", s.caustic_sums)
     b.buffer("packed_float3", "caustics", s.caustics)
@@ -724,7 +731,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.float("contrast", look.contrast)
     b.float("local", look.local)
     for i in 0..4 { b.float("tune$i", m.tune[i]) }
-    b.uint("photo", if m.photo { 1 } else { 0 })
+    b.uint("photo", m.photo)
     b.float("saturation", look.saturation)
     b.float("balance", look.balance)
     let focal = SENSOR_HEIGHT * 0.5 / std.f32.tan(m.camera.fov_y * 0.5)
@@ -827,6 +834,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         pair_side: upload(dev, PAIR_SIDES)?
         notes: ichor.gpu.Gpu.new_buffer(dev, 16, .Host)?
         cleaned: ichor.gpu.Buffer {}
+        guides: ichor.gpu.Buffer {}
         found: ichor.gpu.Gpu.new_buffer(dev, FOUND_ACROSS.to_u64() * FOUND_DOWN.to_u64() * FOUND_WORDS * 4, .Shared)?
         caustic_sums: ichor.gpu.Gpu.new_buffer(dev, VESSELS * VESSEL_TEXELS.to_u64() * 12, .Private)?
         caustics: ichor.gpu.Gpu.new_buffer(dev, VESSELS * VESSEL_TEXELS.to_u64() * 12, .Private)?
@@ -867,6 +875,7 @@ priv fn Store.resize(mut s: Store, dev: ichor.gpu.Device, own: bool, width: u32,
 priv const DENOISER_METALFX: u32 = 0
 priv const DENOISER_OWN: u32 = 1
 priv const DENOISER_DLSS: u32 = 2
+priv const PHOTO_CLEANED: u32 = 2
 
 /// A picture that only frames with an upscaler of the graphics card need.
 priv fn upscaler_picture(dev: ichor.gpu.Device, set: Settings) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
@@ -885,6 +894,10 @@ priv fn traced_size(width: u32, height: u32, upscale: f32) -> (u32, u32) { ((wid
 priv fn new_denoiser(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32) -> ichor.gpu.Denoiser needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     if set.own_denoiser { return ichor.gpu.Denoiser {} }
     ichor.gpu.Gpu.new_denoiser(dev, ichor.gpu.DenoiserDesc { input_width: width, input_height: height, output_width: set.width, output_height: set.height, cleaned: set.oidn })?
+}
+
+priv fn new_cleaner(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32) -> ichor.gpu.Cleaner needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    if set.oidn { ichor.gpu.Gpu.new_cleaner(dev, width, height, false)? } else { ichor.gpu.Cleaner {} }
 }
 
 priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declaration: str, blocks: ichor.gpu.Buffer) -> Map<str, ichor.gpu.Pipeline> needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
@@ -950,6 +963,8 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         kernels: load_kernels(dev, settings, shaders, b.declaration(), blocks)?
         shaders: shaders.clone()
         denoiser: new_denoiser(dev, settings, width, height)?
+        cleaner: new_cleaner(dev, settings, width, height)?
+        photo_cleaner: ichor.gpu.Cleaner {}
         interpolator: ichor.gpu.Interpolator {}
         made_for: .None
         no_between: .None
@@ -993,7 +1008,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         settings: move settings
         world: move world
     }
-    r.store.cleaned = r.denoiser.light
+    r.store.cleaned = r.cleaner.light
     r.begin_world()?
     r
 }
@@ -1022,7 +1037,7 @@ pub fn Renderer.wait_turn(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor
 priv fn Renderer.start(mut r: Renderer, seconds: f32, casts: bool) -> Work needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     r.wait_turn()?
     let b = Block.new(false)
-    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, noise: r.noise, reset: r.reset || r.cut, relight: r.reset || r.relight, resized: r.resized, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, photo: r.photo, sky: r.clouds, drift: r.drift(), settles: r.settles, pictures: r.between + 1 }
+    let m = Moment { look: r.look, camera: r.camera, camera_before: r.camera_before, frame: r.frame, samples: r.samples, noise: r.noise, reset: r.reset || r.cut, relight: r.reset || r.relight, resized: r.resized, seconds, time: r.time, blown: r.blown, cache_memory: std.num.clamp(r.steady * CACHE_SAMPLES, CACHE_SHORTEST, CACHE_LONGEST), tune: r.tune, photo: if !r.photo { 0 } else if r.photo_cleaner.raw != 0 { PHOTO_CLEANED } else { 1 }, sky: r.clouds, drift: r.drift(), settles: r.settles, pictures: r.between + 1 }
     write_frame(mut b, r.settings, r.input_width, r.input_height, r.world, r.store, m)
     let block = r.frame.to_u64() % RING * BLOCK_BYTES
     ichor.gpu.Gpu.write(r.blocks, block, b.view_words())
@@ -1397,7 +1412,7 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if r.settings.learned { r.clean_as_learned(w) } else if r.settings.own_denoiser { r.clean(w) } else {
         if r.settings.oidn {
             r.step(w, "give_light", width, height)
-            ichor.gpu.Gpu.clean(w.cmd, r.dev, r.denoiser, r.steps.len())
+            ichor.gpu.Gpu.clean(w.cmd, r.dev, r.cleaner, r.steps.len())
             r.steps.push("clean")
             r.step(w, "take_light", width, height)
         }
@@ -1425,6 +1440,7 @@ pub fn Renderer.warm_up(r: Renderer, scales: [f32]) needs { ichor.gpu.Gpu } fail
         if x <= r.finest { continue }
         let (width, height) = traced_size(r.settings.width, r.settings.height, x)
         ichor.gpu.Gpu.free_denoiser(new_denoiser(r.dev, r.settings, width, height)?)
+        ichor.gpu.Gpu.free_cleaner(r.dev, new_cleaner(r.dev, r.settings, width, height)?)
     }
 }
 
@@ -1435,11 +1451,13 @@ pub fn Renderer.resize(mut r: Renderer, upscale: f32) needs { ichor.gpu.Gpu } fa
     let (width, height) = traced_size(r.settings.width, r.settings.height, scale)
     if width == r.input_width && height == r.input_height { return }
     r.land(0)?
-    r.sizes.push(((r.input_width, r.input_height), r.denoiser))
-    let old: Option<ichor.gpu.Denoiser> = .None
-    for s in r.sizes { if s.0 == (width, height) { old = .Some(s.1) } }
-    r.denoiser = match old { .Some(d) => d, .None => new_denoiser(r.dev, r.settings, width, height)? }
-    r.store.cleaned = r.denoiser.light
+    r.sizes.push(((r.input_width, r.input_height), r.denoiser, r.cleaner))
+    let old: Option<(ichor.gpu.Denoiser, ichor.gpu.Cleaner)> = .None
+    for s in r.sizes { if s.0 == (width, height) { old = .Some((s.1, s.2)) } }
+    let (denoiser, cleaner) = match old { .Some(d) => d, .None => (new_denoiser(r.dev, r.settings, width, height)?, new_cleaner(r.dev, r.settings, width, height)?) }
+    r.denoiser = denoiser
+    r.cleaner = cleaner
+    r.store.cleaned = r.cleaner.light
     r.sizes.retain({ s => s.0 != (width, height) })
     ichor.gpu.Gpu.free_interpolator(r.interpolator)
     r.interpolator = ichor.gpu.Interpolator {}
@@ -1697,19 +1715,44 @@ priv fn Renderer.put_notes(r: Renderer, count: u64, mut out: std.bytes.Bytes) ne
     for x in words { out.push_u32_le(x) }
 }
 
+/// Makes the reference frames from now on those of a photo, until `end_photo`. Where Open Image Denoise is in use, it cleans the
+/// photo in `develop`.
+pub fn Renderer.begin_photo(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    r.forget()
+    r.photo = true
+    if !r.settings.oidn { return }
+    r.land(0)?
+    if r.store.guides.raw == 0 { r.store.guides = ichor.gpu.Gpu.new_buffer(r.dev, r.settings.width.to_u64() * r.settings.height.to_u64() * 24, .Private)? }
+    r.photo_cleaner = ichor.gpu.Gpu.new_cleaner(r.dev, r.settings.width, r.settings.height, true)?
+}
+
+pub fn Renderer.end_photo(mut r: Renderer) needs { ichor.gpu.Gpu } {
+    r.photo = false
+    ichor.gpu.Gpu.free_cleaner(r.dev, r.photo_cleaner)
+    r.photo_cleaner = ichor.gpu.Cleaner {}
+}
+
 /// Turns the reference image into the picture.
 pub fn Renderer.develop(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let reset = r.reset
     r.reset = true
     if r.paint > 0.0 { let _ = r.prepare_paint() }
+    let cleans = r.photo_cleaner.raw != 0
+    if cleans { r.store.cleaned = r.photo_cleaner.light }
     let w = r.start(0.0, false)?
+    r.store.cleaned = r.cleaner.light
     r.replace_picture()
     // The lens and the camera go by the depth and the colors of the surfaces.
     r.step(w, "prepare", 1, 1)
     let rain_begins = r.begin_rain(w)
     r.step(w, "primary", r.input_width, r.input_height)
     if r.look.rain > 0.0 { r.run(w, "light_rain", [[light_rain(rain_begins)]]) }
-    r.step(w, "reference_resolve", r.settings.width, r.settings.height)
+    if cleans {
+        r.step(w, "give_photo", r.settings.width, r.settings.height)
+        ichor.gpu.Gpu.clean(w.cmd, r.dev, r.photo_cleaner, r.steps.len())
+        r.steps.push("clean")
+        r.step(w, "take_photo", r.settings.width, r.settings.height)
+    } else { r.step(w, "reference_resolve", r.settings.width, r.settings.height) }
     r.finish_picture(w, false)
     r.paint_over(w, true)
     r.painted = .None

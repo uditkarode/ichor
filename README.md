@@ -6,7 +6,7 @@ Ichor is a game engine that uses path tracing for all of its light, in real time
 
 ![Real photo of a café in Paris](docs/cafe-photograph.jpg)
 
-**Made with Ichor.** This picture took 20 seconds on an RTX 5070. It uses [Open Image Denoise](https://github.com/RenderKit/oidn) to remove noise and DLSS 5 to add realism:
+**Made with Ichor.** This picture took 12 seconds on an RTX 5070. It uses [Open Image Denoise](https://github.com/RenderKit/oidn) to remove noise and DLSS 5 to add realism:
 
 ![The same café made with Ichor](docs/cafe-ichor.jpg)
 
@@ -94,6 +94,16 @@ To change the time of day while it is open, run one of these:
 build/ichor do set look=night
 build/ichor do set look=dusk
 ```
+
+### Take a photo
+
+A photo looks better than the live picture, because Ichor spends more time on it. While Ichor is open, run this:
+
+```sh
+build/ichor do photo samples=400 out=cafe.png
+```
+
+At 2560x1440 this takes about 12 seconds on an RTX 5070. More samples give a better picture but take longer. On an RTX card with Open Image Denoise, Ichor also removes the noise from the photo.
 
 ### Your own scenes
 

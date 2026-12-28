@@ -1,9 +1,13 @@
 // A slow path tracer without shortcuts. The fast one is measured against its average over many frames.
 #define REFERENCE_BOUNCES 12
 
+// The surface that a path meets first, for a denoiser.
+struct Guide { float3 color, normal; };
+
 // `first` is the part of the light that leaves the surface that is seen without another bounce.
-float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng, OUT(float3) first) {
+float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng, OUT(float3) first, OUT(Guide) guide) {
     float3 light = float3(0.0f), through = float3(1.0f);
+    guide.color = guide.normal = float3(0.0f);
     first = float3(-1.0f);
     Ray r;
     r.origin = F.camera_position;
@@ -63,6 +67,8 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng, OUT(float3) firs
         age(F, s, bounce == 0);
         if (bounce == 0) {
             soak(F, s, h.instance < F.first_mover);
+            guide.color = through * saturate(s.diffuse + s.f0);
+            guide.normal = s.n;
         }
         if (s.coat > 0.0f) {
             float3 n;
@@ -151,12 +157,20 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng, OUT(float3) firs
     return finite_or_zero(light);
 }
 
+// Where the guides of a pixel are added up: its color, then its normal.
+uint guide_place(FRAME, uint2 px) { return (px.y * uint(F.size_out.x) + px.x) * 6u; }
+
 KERNEL_HOLES(reference) {
     uint rng = random_seed(px, F.sample_index, 77u + F.sample_noise);
     // A tent over two pixels.
     float2 u = random2(rng) * 2.0f;
     float2 tent = float2(u.x < 1.0f ? sqrt(u.x) - 1.0f : 1.0f - sqrt(2.0f - u.x), u.y < 1.0f ? sqrt(u.y) - 1.0f : 1.0f - sqrt(2.0f - u.y));
-    float3 first, c = reference_path(F, holes, float2(px) + 0.5f + tent, rng, first);
+    Guide guide;
+    float3 first, c = reference_path(F, holes, float2(px) + 0.5f + tent, rng, first, guide);
+    if (F.photo == PHOTO_CLEANED) {
+        uint at = guide_place(F, px);
+        for (uint i = 0u; i < 6u; i++) F.guides[at + i] = (F.sample_index == 0u ? 0.0f : F.guides[at + i]) + (i < 3u ? guide.color[i] : guide.normal[i - 3u]);
+    }
     if (F.photo != 0u) {
         // A photo gives up some light of rare bright paths, which would show as white dots.
         float3 rest = max(c - first, float3(0.0f));

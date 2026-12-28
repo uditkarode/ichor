@@ -8,6 +8,7 @@
 #include <deque>
 #include <mutex>
 #include <thread>
+#include <vector>
 #include <vulkan/vulkan.h>
 #include <OpenImageDenoise/oidn.h>
 
@@ -22,14 +23,16 @@ typedef struct {
     PFN_vkWaitSemaphores wait;
     PFN_vkSignalSemaphore signal;
     uint32_t width, height;
-    int32_t file;
+    int32_t file, fine;
 } Desc;
 
 struct Cleaner {
     Desc d;
     OIDNDevice device = nullptr;
     OIDNBuffer memory = nullptr;
-    OIDNFilter filter = nullptr;
+    // What runs in turn. The last one cleans the light, and those before it clean its hints: the color and the normal of what
+    // is seen, which are noisy where glass and varnish mirror something.
+    std::vector<OIDNFilter> filters;
     std::thread thread;
     std::mutex lock;
     std::condition_variable more;
@@ -49,7 +52,7 @@ static void follow(Cleaner *c) {
         }
         VkSemaphoreWaitInfo w = { VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO, nullptr, 0, 1, &c->d.turns, &turn };
         c->d.wait(c->d.device, &w, UINT64_MAX);
-        oidnExecuteFilter(c->filter);
+        for (OIDNFilter f : c->filters) oidnExecuteFilter(f);
         const char *why;
         if (oidnGetDeviceError(c->device, &why) != OIDN_ERROR_NONE && !c->failed) {
             c->failed = true;
@@ -66,10 +69,29 @@ SHOWN void ichor_oidn_free(Cleaner *c) {
         c->more.notify_one();
         c->thread.join();
     }
-    if (c->filter) oidnReleaseFilter(c->filter);
+    for (OIDNFilter f : c->filters) oidnReleaseFilter(f);
     if (c->memory) oidnReleaseBuffer(c->memory);
     if (c->device) oidnReleaseDevice(c->device);
     delete c;
+}
+
+// Adds a filter that reads the pictures `from` to `to`, and writes the clean one to `out`. The memory is as
+// `shaders/passes/clean.h` has it: one picture after the other, with four half floats for each pixel.
+static void add_filter(Cleaner *c, int from, int to, int out) {
+    const Desc &d = c->d;
+    OIDNFilter f = oidnNewFilter(c->device, "RT");
+    const char *names[] = { "color", "albedo", "normal" };
+    auto picture = [&](const char *name, int i) { oidnSetFilterImage(f, name, c->memory, OIDN_FORMAT_HALF3, d.width, d.height, (size_t)i * d.width * d.height * 8, 8, (size_t)d.width * 8); };
+    for (int i = from; i <= to; i++) picture(names[i], i);
+    picture("output", out);
+    if (from == 0) {
+        oidnSetFilterBool(f, "hdr", true);
+        oidnSetFilterFloat(f, "inputScale", 1.0f);
+        oidnSetFilterBool(f, "cleanAux", true);
+    }
+    oidnSetFilterInt(f, "quality", d.fine ? OIDN_QUALITY_HIGH : OIDN_QUALITY_FAST);
+    oidnCommitFilter(f);
+    c->filters.push_back(f);
 }
 
 // Null when it does not work, and then `why` says why.
@@ -82,18 +104,14 @@ SHOWN Cleaner *ichor_oidn_new(const Desc *d, char *why, unsigned room) {
         c->memory = oidnNewSharedBufferFromFD(c->device, OIDN_EXTERNAL_MEMORY_TYPE_FLAG_OPAQUE_FD, d->file, d->bytes);
     }
     if (c->memory) {
-        c->filter = oidnNewFilter(c->device, "RT");
-        const char *names[] = { "color", "albedo", "normal", "output" };
-        // As `shaders/passes/clean.h` has them: one picture after the other, with four half floats for each pixel.
-        for (int i = 0; i < 4; i++) oidnSetFilterImage(c->filter, names[i], c->memory, OIDN_FORMAT_HALF3, d->width, d->height, (size_t)i * d->width * d->height * 8, 8, (size_t)d->width * 8);
-        oidnSetFilterBool(c->filter, "hdr", true);
-        oidnSetFilterFloat(c->filter, "inputScale", 1.0f);
-        oidnSetFilterBool(c->filter, "cleanAux", true);
-        oidnSetFilterInt(c->filter, "quality", OIDN_QUALITY_FAST);
-        oidnCommitFilter(c->filter);
+        if (d->fine) {
+            add_filter(c, 1, 1, 1);
+            add_filter(c, 2, 2, 2);
+        }
+        add_filter(c, 0, 2, 3);
     }
     const char *trouble = "it finds no such graphics card";
-    if (oidnGetDeviceError(c->device, &trouble) != OIDN_ERROR_NONE || !c->filter) {
+    if (oidnGetDeviceError(c->device, &trouble) != OIDN_ERROR_NONE || c->filters.empty()) {
         snprintf(why, room, "%s", trouble);
         ichor_oidn_free(c);
         return nullptr;

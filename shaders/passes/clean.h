@@ -1,22 +1,33 @@
-// Hands the light of a frame to a denoiser outside of the engine, and takes it back. Their memory holds one picture after the
-// other: light, color, normal, and the clean light, with four half floats for each pixel.
-uint cleaned_place(FRAME, uint2 px, uint picture) { return ((picture * uint(F.size.y) + px.y) * uint(F.size.x) + px.x) * 2u; }
-void put_cleaned(FRAME, uint2 px, uint picture, float3 c) {
-    uint at = cleaned_place(F, px, picture);
+// Hands light to a denoiser outside of the engine, and takes it back: that of a frame, or that of a photo. Their memory holds one
+// picture after the other: light, color, normal, and the clean light, with four half floats for each pixel.
+uint cleaned_place(float2 size, uint2 px, uint picture) { return ((picture * uint(size.y) + px.y) * uint(size.x) + px.x) * 2u; }
+void put_cleaned(FRAME, float2 size, uint2 px, uint picture, float3 c) {
+    uint at = cleaned_place(size, px, picture);
     F.cleaned[at] = pack_half2(c.xy);
     F.cleaned[at + 1u] = pack_half2(float2(c.z, 0.0f));
 }
+void put_light(FRAME, float2 size, uint2 px, float3 light) { put_cleaned(F, size, px, 0u, min(light * F.state[0].exposure, float3(60000.0f))); }
+float3 clean_light(FRAME, float2 size, uint2 px) {
+    uint at = cleaned_place(size, px, 3u);
+    return finite_or_zero(float3(unpack_half2(F.cleaned[at]), unpack_half2(F.cleaned[at + 1u]).x) / F.state[0].exposure);
+}
 
 KERNEL(give_light) {
-    put_cleaned(F, px, 0u, min(tex_read(F.color, px).rgb * F.state[0].exposure, float3(60000.0f)));
-    put_cleaned(F, px, 1u, saturate(tex_read(F.diffuse, px).rgb + tex_read(F.specular, px).rgb));
-    put_cleaned(F, px, 2u, tex_read(F.normal, px).xyz);
+    put_light(F, F.size, px, tex_read(F.color, px).rgb);
+    put_cleaned(F, F.size, px, 1u, saturate(tex_read(F.diffuse, px).rgb + tex_read(F.specular, px).rgb));
+    put_cleaned(F, F.size, px, 2u, tex_read(F.normal, px).xyz);
 }
-
 // Fog has no noise, so it comes on top after that.
 KERNEL(take_light) {
-    uint at = cleaned_place(F, px, 3u);
-    float3 c = float3(unpack_half2(F.cleaned[at]), unpack_half2(F.cleaned[at + 1u]).x) / F.state[0].exposure;
     float4 fog = tex_read(F.overlay, px);
-    tex_write(F.color_out, px, float4(finite_or_zero(c) * (1.0f - fog.a) + fog.rgb, 1.0f));
+    tex_write(F.color_out, px, float4(clean_light(F, F.size, px) * (1.0f - fog.a) + fog.rgb, 1.0f));
 }
+
+KERNEL(give_photo) {
+    float4 c = tex_read(F.accumulated, px);
+    uint at = guide_place(F, px);
+    put_light(F, F.size_out, px, c.rgb / max(c.a, 1.0f));
+    put_cleaned(F, F.size_out, px, 1u, float3(F.guides[at], F.guides[at + 1u], F.guides[at + 2u]) / max(c.a, 1.0f));
+    put_cleaned(F, F.size_out, px, 2u, float3(F.guides[at + 3u], F.guides[at + 4u], F.guides[at + 5u]) / max(c.a, 1.0f));
+}
+KERNEL(take_photo) { tex_write(F.linear_out, px, float4(clean_light(F, F.size_out, px), 1.0f)); }

@@ -120,6 +120,8 @@ struct LampCell {
 #define DENOISER_METALFX 0u
 #define DENOISER_OWN 1u
 #define DENOISER_DLSS 2u
+// `photo` is one for a photo, and this for one that a denoiser cleans.
+#define PHOTO_CLEANED 2u
 
 #define NO_TEXTURE 0xffffffffu
 #define NO_LIGHT 0xffffffffu

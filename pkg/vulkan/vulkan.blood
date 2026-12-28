@@ -445,22 +445,32 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         s.stamp(cmd.raw, timer, true)
     }
 
-    fn clean(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, d: ichor.gpu.Denoiser, timer: u64) {
-        let s: State = load(dev.raw)
-        s.mark(load<Order>(cmd.raw).commands, "clean", timer)
-        s.stamp(cmd.raw, timer, false)
-        s.clean(cmd.raw, load<Reconstruction>(d.raw).cleaner)
-        s.stamp(cmd.raw, timer, true)
-    }
-
     fn free_denoiser(d: ichor.gpu.Denoiser) {
         if d.raw == 0 { return }
         let r: Reconstruction = load(d.raw)
         let s: State = load(r.state)
         let _ = Call.c1(s.calls.wait_idle, s.device)
         let _ = Call.c1(s.dlss.free, r.feature)
-        if r.cleaner != 0 { s.drop_cleaner(r.cleaner) }
         Sys.free(d.raw)
+    }
+
+    fn new_cleaner(dev: ichor.gpu.Device, width: u32, height: u32, fine: bool) -> ichor.gpu.Cleaner fails { ichor.gpu.GpuError } { load<State>(dev.raw).new_cleaner(dev.raw, width, height, fine)? }
+
+    fn clean(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, c: ichor.gpu.Cleaner, timer: u64) {
+        let s: State = load(dev.raw)
+        s.mark(load<Order>(cmd.raw).commands, "clean", timer)
+        s.stamp(cmd.raw, timer, false)
+        s.clean(cmd.raw, c.raw)
+        s.stamp(cmd.raw, timer, true)
+    }
+
+    fn free_cleaner(dev: ichor.gpu.Device, c: ichor.gpu.Cleaner) {
+        if c.raw == 0 { return }
+        let s: State = load(dev.raw)
+        let _ = Call.c1(s.calls.wait_idle, s.device)
+        s.drop_cleaner(c.raw)
+        s.drop_buffer(load(c.light.raw))
+        Sys.free(c.light.raw)
     }
 
     fn new_interpolator(dev: ichor.gpu.Device, desc: ichor.gpu.InterpolatorDesc) -> ichor.gpu.Interpolator fails { ichor.gpu.GpuError } { load<State>(dev.raw).new_generation(dev.raw, desc)? }

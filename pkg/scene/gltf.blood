@@ -70,12 +70,15 @@ namespace ichor.scene
     @std.Json(rename: "clearcoatFactor") factor: f64 = 0.0
     @std.Json(rename: "clearcoatRoughnessFactor") roughness: f64 = 0.0
 }
+/// How much of the usual 0.04 what is no metal mirrors.
+@derive(std.Json) priv struct GSpecular { @std.Json(rename: "specularFactor") factor: f64 = 1.0 }
 @derive(std.Json) priv struct GIndex { ior: f64 = 1.5 }
 @derive(std.Json) priv struct GThin { @std.Json(rename: "diffuseTransmissionFactor") factor: f64 = 0.0 }
 @derive(std.Json) priv struct GStrength { @std.Json(rename: "emissiveStrength") strength: f64 = 1.0 }
 @derive(std.Json) priv struct GMaterialExtensions {
     @std.Json(rename: "KHR_materials_pbrSpecularGlossiness") spec_gloss: Option<GSpecGloss>
     @std.Json(rename: "KHR_materials_transmission") transmission: Option<GTransmission>
+    @std.Json(rename: "KHR_materials_specular") specular: Option<GSpecular>
     @std.Json(rename: "KHR_materials_volume") volume: Option<GVolume>
     @std.Json(rename: "KHR_materials_ior") index: Option<GIndex>
     @std.Json(rename: "KHR_materials_diffuse_transmission") thin: Option<GThin>
@@ -186,6 +189,7 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
         if e.layer == "head" || e.layer == "body" { out.flags |= MATERIAL_PERSON }
     }
     let spec_gloss = false
+    let mirrors: f32 = 0.04
     if m.extensions is .Some(e) {
         if e.spec_gloss is .Some(p) {
             spec_gloss = true
@@ -195,6 +199,7 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
             out.base_texture = use_texture(mut s, g, pictures, p.diffuse_texture, true)
             out.specular_texture = use_texture(mut s, g, pictures, p.specular_texture, true)
         }
+        if e.specular is .Some(x) { mirrors *= x.factor.to_f32() }
         if e.thin is .Some(x) { if x.factor > 0.0 { out.flags |= MATERIAL_CLOTH } }
         if e.strength is .Some(x) { out.emissive = out.emissive.scale(x.strength.to_f32()) }
         if e.coat is .Some(x) {
@@ -226,7 +231,7 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
         let p = m.metal_rough ?? GMetalRough {}
         out.flags |= MATERIAL_METAL_ROUGH
         out.base = vec3_or(p.base, math.Vec3.ONE)
-        out.specular = math.Vec3.new(p.metallic.to_f32(), 0.0, 0.0)
+        out.specular = math.Vec3.new(p.metallic.to_f32(), mirrors, 0.0)
         out.roughness = p.roughness.to_f32()
         out.base_texture = use_texture(mut s, g, pictures, p.base_texture, true)
         out.specular_texture = use_texture(mut s, g, pictures, p.texture, false)
@@ -715,4 +720,11 @@ test "dull varnish is a plain surface" {
     let m = [material(mut s, g, [], x) for x in g.materials]
     assert m[0].coat == 0.0 && (m[0].roughness - 0.3).abs() < 1.0e-5
     assert m[1].coat == 1.0 && m[1].roughness == 1.0
+}
+
+test "the specular factor scales what a surface mirrors" {
+    let s = Scene.new()
+    let g = std.json.decode<GFile>("{\"materials\":[{\"pbrMetallicRoughness\":{\"metallicFactor\":0}},{\"pbrMetallicRoughness\":{\"metallicFactor\":0},\"extensions\":{\"KHR_materials_specular\":{\"specularFactor\":0.5}}}]}")?
+    let m = [material(mut s, g, [], x) for x in g.materials]
+    assert (m[0].specular.y - 0.04).abs() < 1.0e-6 && (m[1].specular.y - 0.02).abs() < 1.0e-6
 }

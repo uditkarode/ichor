@@ -62,8 +62,9 @@ pub fn mip_size(full: u32, mip: u32) -> u32 { if (full >> mip) == 0 { 1 } else {
 @derive(Copy, Eq) pub struct Accel { pub raw: u64 = 0, pub handle: u64 = 0, pub scratch: u64 = 0, pub descriptor: u64 = 0, pub room: u64 = 0 }
 @derive(Copy, Eq) pub struct Cmd { pub raw: u64 = 0, pub pool: u64 = 0 }
 @derive(Copy, Eq) pub struct Pass { pub raw: u64 }
-/// `light` is where the light goes for `Gpu.clean`, as `shaders/passes/clean.h` has it, when that comes first.
-@derive(Copy, Eq) pub struct Denoiser { pub raw: u64 = 0, pub light: Buffer = Buffer {} }
+@derive(Copy, Eq) pub struct Denoiser { pub raw: u64 = 0 }
+/// `light` is where shaders put what it cleans, and where they find it, as `shaders/passes/clean.h` has it.
+@derive(Copy, Eq) pub struct Cleaner { pub raw: u64 = 0, pub light: Buffer = Buffer {} }
 /// `most` is how many pictures it can make up between two drawn ones.
 @derive(Copy, Eq) pub struct Interpolator { pub raw: u64 = 0, pub most: u32 = 0 }
 @derive(Copy, Eq) pub struct Painter { pub raw: u64 = 0 }
@@ -121,8 +122,7 @@ pub const HOLE_ASK: u32 = 0xffff_fffd
     pub input_height: u32
     pub output_width: u32
     pub output_height: u32
-    /// Whether the light is cleaned by `Gpu.clean` first, so that this one only enlarges it. For backends that list "oidn" in
-    /// `Info.uses`.
+    /// Whether a `Cleaner` has cleaned the light, so that this one only enlarges it.
     pub cleaned: bool = false
 }
 
@@ -286,9 +286,14 @@ pub service Gpu {
     fn new_denoiser(dev: Device, desc: DenoiserDesc) -> Denoiser fails { GpuError }
     /// `timer` measures it where the backend can.
     fn denoise(cmd: Cmd, dev: Device, d: Denoiser, frame: DenoiseFrame, timer: u64)
-    /// Cleans what is in `Denoiser.light`, at most once in a command.
-    fn clean(cmd: Cmd, dev: Device, d: Denoiser, timer: u64)
     fn free_denoiser(d: Denoiser)
+
+    /// A network that cleans the light of single pictures of this size, for backends that list "oidn" in `Info.uses`. A `fine` one
+    /// takes more time and memory.
+    fn new_cleaner(dev: Device, width: u32, height: u32, fine: bool) -> Cleaner fails { GpuError }
+    /// At most once in a command.
+    fn clean(cmd: Cmd, dev: Device, c: Cleaner, timer: u64)
+    fn free_cleaner(dev: Device, c: Cleaner)
 
     /// Makes up frames between drawn ones.
     fn new_interpolator(dev: Device, desc: InterpolatorDesc) -> Interpolator fails { GpuError }

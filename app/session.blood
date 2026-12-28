@@ -930,9 +930,8 @@ priv fn Session.photo(mut s: Session, w: Words, mut j: std.json.Writer) needs { 
     let wide = s.wide_of(w)?
     // The exposure of the frames before is that of the photo.
     s.refresh()?
-    s.r.forget()
-    s.r.photo = true
-    defer s.r.photo = false
+    defer s.r.end_photo()
+    s.r.begin_photo()?
     for _ in 0..samples { let _ = s.r.reference_frame()? }
     s.r.develop()?
     let p = s.r.picture()?

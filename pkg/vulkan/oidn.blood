@@ -13,10 +13,10 @@ priv fn find_oidn(without: Set<str>) -> Oidn needs { Sys } {
 }
 
 /// As `Desc` in the bridge.
-@repr(C) @derive(Copy) priv struct CleanerDesc { card: u64, bytes: u64, device: u64, turns: u64, wait: u64, signal: u64, width: u32, height: u32, file: i32 }
+@repr(C) @derive(Copy) priv struct CleanerDesc { card: u64, bytes: u64, device: u64, turns: u64, wait: u64, signal: u64, width: u32, height: u32, file: i32, fine: i32 }
 
-/// `at` is the bridge's own, and `turn` is the last one of `turns` that was asked for.
-@repr(C) @derive(Copy) priv struct Cleaner { at: u64, light: ichor.gpu.Buffer, turns: u64, turn: u64 = 0 }
+/// What `Cleaner.raw` is the address of. `at` is the bridge's own, and `turn` is the last one of `turns` that was asked for.
+@repr(C) @derive(Copy) priv struct Network { at: u64, turns: u64, turn: u64 = 0 }
 
 @repr(C) @derive(Copy) priv struct ExportInfo { kind: u32 = 1000072002, next: u64 = 0, to: u32 = FILE }
 @repr(C) @derive(Copy) priv struct FileInfo { kind: u32 = 1000074002, next: u64 = 0, memory: u64, to: u32 = FILE }
@@ -26,7 +26,7 @@ priv const FILE: u32 = 1
 /// Copied from and to, and reached by address.
 priv const SHARED_USES: u32 = 0x2_0023
 
-fn State.new_cleaner(s: State, state: u64, width: u32, height: u32) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+fn State.new_cleaner(s: State, state: u64, width: u32, height: u32, fine: bool) -> ichor.gpu.Cleaner needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
     let what = "the light for Open Image Denoise"
     if s.oidn.new == 0 { fail ichor.gpu.GpuError { what: "denoiser=oidn needs an RTX card, tools/fetch_dlss.sh and tools/fetch_oidn.sh" } }
     let of_device = proc(s.get, s.instance, c"vkGetDeviceProcAddr")?
@@ -56,27 +56,25 @@ fn State.new_cleaner(s: State, state: u64, width: u32, height: u32) -> u64 needs
     let about = d.blank(1000071004, 64, 0)
     let _ = Call.c2(proc(s.get, s.instance, c"vkGetPhysicalDeviceProperties2")?, s.physical, d.blank(1000059001, 840, about))
     let why = d.blank(0, 256, 0)
-    let desc = d.put(CleanerDesc { card: about + 16, bytes, device: s.device, turns, wait: proc(of_device, s.device, c"vkWaitSemaphores")?, signal: proc(of_device, s.device, c"vkSignalSemaphore")?, width, height, file })
+    let desc = d.put(CleanerDesc { card: about + 16, bytes, device: s.device, turns, wait: proc(of_device, s.device, c"vkWaitSemaphores")?, signal: proc(of_device, s.device, c"vkSignalSemaphore")?, width, height, file, fine: if fine { 1 } else { 0 } })
     let at = Call.a6(s.oidn.new, desc, why, 256, 0, 0, 0)
     if at == 0 { fail ichor.gpu.GpuError { what: "Open Image Denoise does not start: ${c_text(why, 256)}" } }
     let light = ichor.gpu.Buffer { raw: record(Held { state, buffer, memory, mapped: 0, address, size }), address, size }
-    record(Cleaner { at, light, turns })
+    ichor.gpu.Cleaner { raw: record(Network { at, turns }), light }
 }
 
 /// Ends the part of an order that wrote the light, and begins the next with the clean one.
 fn State.clean(s: State, order: u64, at: u64) needs { Call, std.Unsafe } {
-    let c: Cleaner = load(at)
+    let c: Network = load(at)
     c.turn += 2
     store(at, c)
     s.hand_over(order, Stop { turns: c.turns, turn: c.turn, ask: s.oidn.ask, who: c.at })
 }
 
-/// Ends a denoiser. All orders have to be done.
+/// Ends the network. All orders have to be done.
 fn State.drop_cleaner(s: State, at: u64) needs { Sys, Call, std.Unsafe } {
-    let c: Cleaner = load(at)
+    let c: Network = load(at)
     let _ = Call.c1(s.oidn.free, c.at)
     let _ = Call.c3(s.calls.delete_semaphore, s.device, c.turns, 0)
-    s.drop_buffer(load(c.light.raw))
-    Sys.free(c.light.raw)
     Sys.free(at)
 }
