@@ -92,6 +92,8 @@ float matte_once(float u) {
     float x = 1.0f - u, g = x * (0.0571085289f + x * (0.491881867f + x * (-0.332181442f + x * 0.0714429953f)));
     return (1.0f + MATTE_ROUGHNESS * g) / (1.0f + MATTE_ROUGHNESS * 0.2877934f);
 }
+// How matte a surface is, from 0 for a plain diffuse layer to 1. Without steps, so that a texture whose roughness varies shows no edges.
+float matte_of(float roughness, float3 f0) { return smoothstep(0.5f, 0.8f, roughness) * smoothstep(0.12f, 0.06f, max3(f0)); }
 #define MATTE_ONCE_MEAN ((1.0f + MATTE_ROUGHNESS * 0.0724882f) / (1.0f + MATTE_ROUGHNESS * 0.2877934f))
 
 struct Brdf {
@@ -114,13 +116,15 @@ struct Brdf {
     bool hair;
     // Zero for a plain diffuse layer. Otherwise what light that bounces inside of a matte one adds, before the light's angle.
     float matte;
+    // How much of the matte one there is.
+    float matte_much;
 };
 
 // What a matte layer reflects from `l` to `v`, over what a plain one does.
 float matte_share(Brdf m, float3 v, float3 l) {
-    if (m.matte <= 0.0f) return 1.0f;
+    if (m.matte_much <= 0.0f) return 1.0f;
     float nol = saturate(dot(m.nd, l)), s = dot(l, v) - nol * m.nov, t = s > 0.0f ? max(nol, m.nov) : 1.0f;
-    return (1.0f + MATTE_ROUGHNESS * s / t) / (1.0f + MATTE_ROUGHNESS * 0.2877934f) + m.matte * (1.0f - matte_once(nol));
+    return mix(1.0f, (1.0f + MATTE_ROUGHNESS * s / t) / (1.0f + MATTE_ROUGHNESS * 0.2877934f) + m.matte * (1.0f - matte_once(nol)), m.matte_much);
 }
 
 #define MIN_ALPHA 0.0016f
@@ -139,7 +143,7 @@ Brdf make_brdf(float3 n, float3 nd, float3 v, float3 diffuse, float3 f0, float r
         float shine = 0.06f + 0.2f * luminance(f0);
         m.specular_chance = clamp(shine / (shine + luminance(m.diffuse)), 0.1f, 0.95f);
         m.back = 0.5f;
-        m.matte = 0.0f;
+        m.matte = m.matte_much = 0.0f;
         return m;
     }
     m.nov = max(abs(dot(n, v)), 1e-4f);
@@ -154,7 +158,8 @@ Brdf make_brdf(float3 n, float3 nd, float3 v, float3 diffuse, float3 f0, float r
     m.specular_chance = d < 1e-4f ? 1.0f : clamp(s / max(s + d, 1e-6f), 0.1f, 0.95f);
     m.back = t / max(d, 1e-6f);
     float white = luminance(diffuse);
-    m.matte = matte ? white * MATTE_ONCE_MEAN / (1.0f - white * (1.0f - MATTE_ONCE_MEAN)) * (1.0f - matte_once(m.nov)) / (1.0f - MATTE_ONCE_MEAN) + 1e-6f : 0.0f;
+    m.matte_much = matte ? matte_of(roughness, f0) : 0.0f;
+    m.matte = m.matte_much > 0.0f ? white * MATTE_ONCE_MEAN / (1.0f - white * (1.0f - MATTE_ONCE_MEAN)) * (1.0f - matte_once(m.nov)) / (1.0f - MATTE_ONCE_MEAN) : 0.0f;
     return m;
 }
 Brdf surface_brdf(Surface s, float3 v) {

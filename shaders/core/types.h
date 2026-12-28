@@ -126,24 +126,33 @@ struct LampCell {
     uint tried[32];
     // Whether a ray found a lamp that was crossed out.
     uint found;
+    // The sum of the chances of the first ones in `lamps`, which are apart: see `core/changes.h`.
+    float apart;
 };
 // A bit for each lamp that no ray from a cell ever found.
 #define HIDDEN_WORDS 64u
 
 // What a frame keeps of a lamp for the next one: where it is, which way it faces and how strong it is, the same for when its last
-// change began, and the frame of that.
-struct LampWatch { packed_float3 at; float strength; packed_float3 way; float pad; packed_float3 at_first; float strength_first; packed_float3 way_first; uint since; };
+// change began, and the frame of that. `apart` is zero, or one more than its place in `LampChanges::apart_of`, with
+// `APART_LIT` if it gave light before, and the frame when it got the place from the ninth bit on.
+struct LampWatch { packed_float3 at; float strength; packed_float3 way; uint apart; packed_float3 at_first; float strength_first; packed_float3 way_first; uint since; };
 // A lamp that changed. The names that end in `before` are for the last frame, and those in `first` for when the change began.
 // `turned` is the share of its light that went elsewhere because it turned, for a lamp without a beam, and `age` for how many frames it is so.
 struct LampChange {
     packed_float3 at; float strength; packed_float3 at_before; float strength_before; packed_float3 at_first; float strength_first;
     packed_float3 way; float radius; packed_float3 way_before; float turned; packed_float3 way_first; float turned_first;
-    uint lamp, flags, age, pad;
+    // `apart` is 0 for a lamp whose light is kept with that of the others, 1 for one that was apart when the change began, and 2 for one
+    // that is since.
+    uint lamp, flags, age, apart;
 };
 #define CHANGES_MOST 16u
-// `recent` counts those whose light may still be on its way from surface to surface, and `moving` those that are not where they
-// were in the last frame, or not turned as they were.
-struct LampChanges { uint count, recent, moving, pad; LampChange of[CHANGES_MOST]; };
+#define APART_MOST 16u
+#define APART_LIT 128u
+// `recent` counts those whose light may still be on its way from surface to surface, `moving` those that are not where they
+// were in the last frame, or not turned as they were, and `arrived` those that were somewhere else entirely, or off. `calm` is for how
+// many frames none did any of that. `apart` counts the lamps in `apart_of`, which has one more than the number of each or zero, and
+// `apart_now` and `apart_before` add up how strong those are and were, in units of `APART_UNIT`.
+struct LampChanges { uint count, recent, moving, arrived, calm, apart, apart_now, apart_before; LampChange of[CHANGES_MOST]; uint apart_of[APART_MOST]; };
 
 // What cleans the picture of a frame, in `denoiser`.
 #define DENOISER_METALFX 0u
@@ -291,11 +300,14 @@ struct Cell {
     // The number of samples in the lower half, the frames since the last one in the next byte, and in the last byte what
     // `cell_fell` tells.
     uint count;
-    // All light, and all but what comes straight from the sun.
+    // All light but that of lamps which are apart, and the same without what comes straight from the sun.
     packed_float3 light, sunless;
+    // The light of lamps that are apart, and how many samples that averages. Below one the light is out of date.
+    packed_float3 apart;
+    float apart_known;
 };
 // `changed` adds up how much of the light of each sample is not as it was, from 0 to 255.
-struct CellSum { uint r, g, b, sr, sg, sb, count, changed; };
+struct CellSum { uint r, g, b, sr, sg, sb, count, changed, ar, ag, ab, pad; };
 
 // A cell of `core/patches.h`: the light on its surface, over all directions the mean light and three times the mean of light
 // and direction, how open it is to short rays, the normal, and how many rays it averages, with the frames since the last one in

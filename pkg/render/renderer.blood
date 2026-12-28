@@ -105,10 +105,10 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 84] = [
+priv const KERNELS: [str; 86] = [
     "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
-    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "watch_lamps", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
+    "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "place_lamps", "weigh_lamps", "watch_lamps", "build_facets", "reference", "reference_resolve", "give_photo", "take_photo", "clear_words", "forget_pixels",
     "see", "primary", "catch_thrown_sun", "size_list", "aim_mirrors", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "find_sun", "shade", "lay_shine", "steady_picture",
     "find_fog", "smooth_fog", "cover_fog", "light_plumes", "draw_plumes", "find_focus", "lens_tiles", "spread_tiles", "shrink_picture", "open_aperture",
     "find_roofs", "light_rain", "dry_picture", "draw_rain", "draw_splashes", "draw_drips", "draw_rings", "clear_sparks", "draw_sparks",
@@ -123,7 +123,7 @@ priv const CLEANING: [str; 9] = [
     "gather_light", "limit_light", "soften_first", "soften_a", "soften_b", "join_light", "enlarge", "note_input", "note_own"
 ]
 /// Those before and after Open Image Denoise.
-priv const HANDING: [str; 4] = ["give_light", "take_light", "give_photo", "take_photo"]
+priv const HANDING: [str; 2] = ["give_light", "take_light"]
 /// Those of the light for games.
 priv const LAMPLIGHT: [str; 10] = ["patch_trace", "patch_resolve", "clear_patches", "trace_lamps", "trace_gloss", "keep_light", "hold_light", "blur_first", "blur_a", "blur_b"]
 priv const LEARNING: [str; 4] = ["recall_light", "learned_soften", "learned_join", "learned_enlarge"]
@@ -137,7 +137,7 @@ priv const BLOCK_BYTES: u64 = 4096
 priv const EXPOSURE_BINS: u32 = 128
 /// Has to be a power of two.
 priv const CACHE_CELLS: u32 = 524288
-priv const CELL_BYTES: u64 = 32
+priv const CELL_BYTES: u64 = 48
 /// How many samples a cell averages. After the light has changed the number starts again from the lowest.
 priv const CACHE_SHORTEST: u32 = 24
 priv const CACHE_LONGEST: u32 = 1024
@@ -146,12 +146,12 @@ priv const CACHE_SAMPLES: u32 = 4
 priv const LAMP_CELLS: u32 = 65536
 /// Frames after which the structure over all instances is built anew, when none came or went before.
 priv const SCENE_LASTS: u32 = 8
-priv const LAMP_CELL_BYTES: u64 = 396
+priv const LAMP_CELL_BYTES: u64 = 400
 /// As in `shaders/core/changes.h`.
 priv const LAMP_WATCH_BYTES: u64 = 64
 /// Frames in which light that bounces has followed a change of the lamps.
 priv const STIRRED_FOR: u32 = 60
-priv const LAMP_CHANGES_BYTES: u64 = 16 + 16 * 112
+priv const LAMP_CHANGES_BYTES: u64 = 32 + 16 * 112 + 16 * 4
 /// How many lamps a frame weighs, counted anew for each cell, and how many when the camera jumped.
 priv const LAMPS_WEIGHED: u64 = 1000000
 priv const LAMPS_WEIGHED_AT_ONCE: u64 = 16000000

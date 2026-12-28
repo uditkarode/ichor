@@ -19,8 +19,9 @@ Brdf whole_brdf(Pixel x, float3 v) {
 float pixel_roughness(Pixel x) { return float(x.f0 >> 24) / 255.0f; }
 // Smooth surfaces show what they mirror with a ray of its own in each frame, as panes of glass do. The image then
 // belongs to this pixel and has no noise from a choice between both layers.
-// Water that rain ruffles is too rough for that: one ray would miss most of the lamps in it.
-bool is_mirror(FRAME, Pixel x) { return pixel_roughness(x) < (F.rain > 0.0f ? 0.1f : MIN_CONNECT_ROUGHNESS) && (pixel_flags(x) & (MATERIAL_SKIN | MATERIAL_HAIR)) == 0u; }
+// Water that rain ruffles is too rough for that: one ray would miss most of the lamps in it. Games have their own rays for what is
+// less smooth.
+bool is_mirror(FRAME, Pixel x) { return pixel_roughness(x) < (F.rain > 0.0f || F.steady_light != 0u ? 0.1f : MIN_CONNECT_ROUGHNESS) && (pixel_flags(x) & (MATERIAL_SKIN | MATERIAL_HAIR)) == 0u; }
 // Below this roughness what a surface mirrors is a clear image, which `passes/shine.h` puts together.
 #define SHINE_ROUGHNESS 0.1f
 // What the paths of a pixel reflect off.

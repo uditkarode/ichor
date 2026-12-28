@@ -106,15 +106,16 @@ bool lamp_shows(FRAME, float3 p, float3 ng, float3 lamp) {
     return trace_open(F, origin, d / far_, lamp_reach(far_));
 }
 
-// Light of the scene's lamps on a white surface over pi, from one shadow ray to the best of a few of them.
-float3 lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng) {
+// Light of the lamps that are not apart on a white surface over pi, from one shadow ray to the best of a few of them.
+float3 fixed_lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng) {
     if (F.light_count == 0u) return float3(0.0f);
     float total = 0.0f, best = 0.0f;
     float3 light = float3(0.0f), lamp = p;
     uint cell = lamp_cell(F, p, float3(random2(rng), random(rng))), slot = NO_HIT;
     for (int i = 0; i < tries; i++) {
-        LampPick x = pick_lamp(F, cell, (float(i) + random(rng)) / float(tries), random(rng));
+        LampPick x = pick_fixed_lamp(F, cell, (float(i) + random(rng)) / float(tries), random(rng));
         Light l = F.lights[x.light];
+        if (is_apart(F, l.lamp)) continue;
         LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, x.chance);
         float3 e = s.radiance * (saturate(dot(n, s.dir)) * INV_PI);
         float target_ = luminance(e) * x.seen;
@@ -130,6 +131,31 @@ float3 lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng
     if (!arrives) return float3(0.0f);
     return light * (total / (best * float(tries) * keep));
 }
+
+// The same for the lamps that are apart. There are few, so each one is looked at.
+float3 apart_lamps_on(FRAME, float3 p, float3 n, float3 ng, INOUT(uint) rng) {
+    if (!lamps_apart(F)) return float3(0.0f);
+    float total = 0.0f, best = 0.0f;
+    uint lamp = 0u;
+    for (uint i = 0u; i < APART_MOST; i++) {
+        uint x = F.changes[0].apart_of[i];
+        if (x == 0u) continue;
+        LampSpot l = F.lamp_spots[x - 1u];
+        LampWatch w = F.lamps_watched[x - 1u];
+        float target_ = lamp_around(l.at, w.way, w.strength, l.radius, F.lamps[x - 1u].flags, p, n);
+        total += target_;
+        if (random(rng) * total < target_) { best = target_; lamp = x - 1u; }
+    }
+    float keep = worth_a_ray(F, total * 0.5f);
+    if (best <= 0.0f || random(rng) > keep) return float3(0.0f);
+    Light l = F.lights[part_of_lamp(F, F.lamps[lamp], random(rng))];
+    LightSample s = light_from(F, l, light_point(l, random2(rng)) - p, l.share);
+    float3 light = s.radiance * (saturate(dot(n, s.dir)) * INV_PI);
+    if (s.pdf <= 0.0f || max3(light) <= 0.0f || !lamp_shows(F, p, ng, p + s.dir * s.distance)) return float3(0.0f);
+    return light * (total / (best * s.pdf * keep));
+}
+// The light of all lamps.
+float3 lamps_on(FRAME, float3 p, float3 n, float3 ng, int tries, INOUT(uint) rng) { return fixed_lamps_on(F, p, n, ng, tries, rng) + apart_lamps_on(F, p, n, ng, rng); }
 
 // The light that a surface sends back along a ray `dir` towards it. `sun` is the part that comes from the sun: its mirrored
 // share is brightest on the far side, which is how sunny walls light the ground in front of them.

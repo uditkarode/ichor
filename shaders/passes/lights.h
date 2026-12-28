@@ -119,11 +119,12 @@ KERNEL_LINE(weigh_lamps) {
     uint rng = random_seed(px, F.frame, 34u);
     bool steady = F.steady_light != 0u;
     if (known && steady) {
-        // Only cells that rays found out more about, in turns.
-        if (((at + F.frame) & 3u) != 0u) return;
+        // Only cells that rays found out more about, in turns, or all of them at once when a lamp goes on.
+        bool arrived = F.changes[0].arrived > 0u;
+        if (!arrived && ((at + F.frame) & 3u) != 0u) return;
         uint tries = 0u;
         for (uint i = 0u; i < LAMPS_KEPT; i++) tries += F.lamp_cells[at].tried[i] & 0xffffu;
-        if (F.lamp_cells[at].found == 0u && tries < (lamps_changed(F) ? 1u : LAMP_TRIES)) return;
+        if (!arrived && F.lamp_cells[at].found == 0u && tries < (lamps_changed(F) ? 1u : LAMP_TRIES)) return;
     }
     if (!known) {
         // A cell begins with what the larger one around it found out, or with what a few rays find.
@@ -213,14 +214,32 @@ KERNEL_LINE(weigh_lamps) {
         }
         kept = stay;
     }
+    // The ones that are apart go in front.
+    uint front = 0u;
+    if (lamps_apart(F)) {
+        for (uint k = 0u; k < kept; k++) {
+            if (!is_apart(F, lamps[k])) continue;
+            uint lamp = lamps[front];
+            float weight = weights[front], share = seen[front];
+            lamps[front] = lamps[k];
+            weights[front] = weights[k];
+            seen[front] = seen[k];
+            lamps[k] = lamp;
+            weights[k] = weight;
+            seen[k] = share;
+            front++;
+        }
+    }
     others *= LAMP_UNKNOWN;
-    float rest = kept == 0u ? 1.0f : others > 0.0f ? clamp(others / (others + total), 0.05f, 0.5f) : 0.0f, sum = 0.0f;
+    float rest = kept == 0u ? 1.0f : others > 0.0f ? clamp(others / (others + total), 0.05f, 0.5f) : 0.0f, sum = 0.0f, apart = 0.0f;
     for (uint k = 0u; k < LAMPS_KEPT; k++) {
         if (k < kept) sum += weights[k];
         F.lamp_cells[at].lamps[k] = k < kept ? lamps[k] | (uint(round(seen[k] * 255.0f)) << 24) : LAMP_INDEX;
         F.lamp_cells[at].upto[k] = k + 1u < kept ? rest + (1.0f - rest) * (sum / total) : 1.0f;
         F.lamp_cells[at].tried[k] = 0u;
+        if (k + 1u == front) apart = (1.0f - rest) * (sum / total);
     }
+    F.lamp_cells[at].apart = apart;
     F.lamp_cells[at].rest = rest;
     F.lamp_cells[at].found = 0u;
     F.lamp_cells[at].place = lamp_place(c);

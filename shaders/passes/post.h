@@ -142,7 +142,7 @@ KERNEL_LINE(exposure_resolve) {
     float3 white = camera_white(clamp(light, float3(0.1f), float3(8.0f)), F.balance, day);
     white /= luminance(white);
     if (luminance(F.fixed_white) > 0.0f) white = F.fixed_white;
-    F.state[0].white = packed_float3(F.reset != 0u || luminance(F.fixed_white) > 0.0f ? white : mix(float3(F.state[0].white), white, 1.0f - exp(-F.delta_time * 2.0f)));
+    F.state[0].white = packed_float3(F.reset != 0u || luminance(F.fixed_white) > 0.0f ? white : mix(float3(F.state[0].white), white, 1.0f - exp(-F.delta_time * 4.0f)));
     float total = 0.0f, ev = 0.0f, bright = EXPOSURE_MIN;
     for (int i = 0; i < EXPOSURE_BINS; i++) total += float(F.histogram[i]);
     // In a room, what is behind the windows is far brighter than all else, and so are lamps. They may be white, so a second

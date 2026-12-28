@@ -1,18 +1,38 @@
 // Falling rain. Every drop is drawn on its own over the finished picture, as the streak that it leaves while the shutter is
 // open.
 
+// What stops rain on its way along `dir`: glass does too.
+bool stops_rain(FRAME, float3 p, float3 dir, float t_max, OUT(Hit) h) {
+    Ray r;
+    r.origin = p;
+    r.dir = dir;
+    r.t_min = 0.0f;
+    r.t_max = t_max;
+    return trace_solid(F, r, MASK_SOLID | MASK_GLASS | MASK_PROXY, h);
+}
+// How high the first thing is that rain meets which would reach the height zero at `foot`, or `NO_ROOF`.
+float rain_meets(FRAME, float2 foot, OUT(Hit) h) {
+    float3 dir = normalize(F.rain_way);
+    return stops_rain(F, rain_point(F, foot, ROOF_TOP), dir, 1e6f, h) ? ROOF_TOP + dir.y * h.t : NO_ROOF;
+}
+// Whether rain comes to `p`.
+bool rain_reaches(FRAME, float3 p) {
+    float3 dir = -normalize(F.rain_way);
+    Hit h;
+    return !stops_rain(F, p, dir, max((ROOF_TOP - p.y) / dir.y, 0.0f), h);
+}
+// Whether drops that come along `dir` splash off what they met: they run down what is steep.
+bool splashes_off(FRAME, float3 dir, Hit h) {
+    float3 n = hit_normal(F, h);
+    return (dot(n, dir) > 0.0f ? -n.y : n.y) > 0.6f;
+}
+
 // Looks down from above along the way of the rain, at every texel or at one row in `push.a`. `push.b` is the first of them.
 KERNEL(find_roofs) {
     int2 texel = int2(int(px.x), int(px.y * push.a + push.b)), middle = roof_texel(rain_foot(F, F.camera_position));
     float2 foot = (float2(middle + ((texel - middle + ROOF_SIDE / 2) & (ROOF_SIDE - 1)) - ROOF_SIDE / 2) + 0.5f) * ROOF_STEP;
-    Ray r;
-    r.origin = rain_point(F, foot, ROOF_TOP);
-    r.dir = normalize(F.rain_way);
-    r.t_min = 0.0f;
-    r.t_max = 1e6f;
     Hit h;
-    float height = trace_solid(F, r, MASK_SOLID | MASK_GLASS | MASK_PROXY, h) ? ROOF_TOP + r.dir.y * h.t : NO_ROOF;
-    tex_write(F.roofs_out, uint2(texel), float4(height));
+    tex_write(F.roofs_out, uint2(texel), float4(rain_meets(F, foot, h)));
 }
 
 // Light that drops at `p` send back along `dir`.
@@ -101,10 +121,9 @@ float3 rain_on_picture(FRAME, float3 p) {
 }
 
 // Draws a ball of water of `wide` meters that moves with the speed `v` and is at `p` in the middle of the exposure. It stands
-// for `share` of its kind. `beat` is how often its shape swings in a second, which makes its light rise and fall. `slack` is
-// the share of its distance that it may be under the ground, whose height is only known roughly.
-#define SLACK_MOST 0.05f
-void draw_drop(FRAME, float3 p, float3 v, float wide, float share, float beat, float slack, INOUT(uint) rng) {
+// for `share` of its kind. `beat` is how often its shape swings in a second, which makes its light rise and fall. One that `falls` from
+// the sky is only there where nothing is above it.
+void draw_drop(FRAME, float3 p, float3 v, float wide, float share, float beat, bool falls, INOUT(uint) rng) {
     float3 here = rain_on_picture(F, p);
     if (min(here.z, dot(p - F.camera_position_before, F.camera_forward_before)) < 0.2f) return;
     // The camera moves too while the shutter is open.
@@ -123,6 +142,7 @@ void draw_drop(FRAME, float3 p, float3 v, float wide, float share, float beat, f
     // Most drops are too faint to be seen.
     float3 behind = tex_clamp(F.linear, clamp(here.xy / F.size_out, float2(0.0f), float2(1.0f))).rgb * k;
     if (max3(abs(rain_code(mix(behind, light * k, hides * min(1.875f * half_ / reach, 1.0f))) - rain_code(behind))) < 0.003f) return;
+    if (falls && !rain_reaches(F, p)) return;
 
     bool steep = abs(along.y) >= abs(along.x);
     float2 way = far_ > 1e-3f ? along / far_ : float2(0.0f, 1.0f);
@@ -141,8 +161,7 @@ void draw_drop(FRAME, float3 p, float3 v, float wide, float share, float beat, f
             float s = clamp(dot(q, way), 0.0f, far_), cover = top * sq(saturate(1.0f - dot(q - way * s, q - way * s) / (reach * reach)));
             if (cover <= 0.0f) continue;
             uint2 there = uint2(float2(at) * F.detail);
-            float under = here.z - F.near / max(tex_read(F.depth, there).x, 1e-6f);
-            if (under > 0.0f && (under > min(here.z * slack, SLACK_MOST) || tex_read(F.normal, there).y < 0.5f)) continue;
+            if (here.z * tex_read(F.depth, there).x > F.near * 1.001f) continue;
             float swing = beat > 0.0f ? 1.0f + 0.6f * sin(TAU * (phase + beat * F.rain_open * s / max(far_, 1.0f))) : 1.0f;
             float3 c = tex_read(F.linear, uint2(at)).rgb * k;
             uint sum = pack_rain(rain_code(mix(c, light * k * swing, cover * hides)) - rain_code(c), random(rng));
@@ -174,13 +193,13 @@ KERNEL_LINE(draw_rain) {
     float3 on = rain_on_picture(F, p);
     if (any(on.xy < -200.0f) || any(on.xy > F.size_out + 200.0f) || p.y < roof_height(F, rain_foot(F, p))) return;
     // Rayleigh 1879: how fast a drop swings.
-    draw_drop(F, p, v, wide * 0.001f, share, 243.0f / (wide * sqrt(wide)), 0.0f, rng);
+    draw_drop(F, p, v, wide * 0.001f, share, 243.0f / (wide * sqrt(wide)), true, rng);
 }
 
-// The corner of a square of cells with sides of `size` on the ground, most of it in front of the camera.
+// The corner of a square of cells with sides of `size`, most of it in front of the camera. What is about as high as the camera counts.
 int2 corner_of_ground(FRAME, float size, int across) {
     float2 ahead = F.camera_forward.xz / max(length(F.camera_forward.xz), 1e-3f);
-    return int2(floor((F.camera_position.xz + ahead * (size * float(across) * 0.42f)) / size)) - across / 2;
+    return int2(floor((rain_foot(F, F.camera_position) + ahead * (size * float(across) * 0.42f)) / size)) - across / 2;
 }
 bool on_picture(FRAME, float3 p) {
     float3 on = rain_on_picture(F, p);
@@ -193,14 +212,14 @@ bool on_picture(FRAME, float3 p) {
 #define SPLASH_LASTS 0.14f
 #define DROPLETS 90.0f
 void draw_splash(FRAME, float3 at, float age, uint rng) {
-    if (age < 0.045f) draw_drop(F, at + float3(0.0f, 0.004f + 0.25f * age, 0.0f), float3(0.0f, 0.25f, 0.0f), 0.005f, 6.0f, 0.0f, 0.03f, rng);
+    if (age < 0.045f) draw_drop(F, at + float3(0.0f, 0.004f + 0.25f * age, 0.0f), float3(0.0f, 0.25f, 0.0f), 0.005f, 6.0f, 0.0f, false, rng);
     int drawn = int(clamp(20.0f / max(dot(at - F.camera_position, F.camera_forward), 0.2f), 3.0f, 14.0f));
     for (int i = 0; i < drawn; i++) {
         float2 u = random2(rng);
         float3 v = float3(0.6f * cos(TAU * u.x), 0.6f + 1.1f * u.y, 0.6f * sin(TAU * u.x));
         float wide = 0.0007f + 0.0008f * random(rng), up = v.y * age - 0.5f * GRAVITY * age * age;
         if (up < 0.0f) continue;
-        draw_drop(F, at + float3(v.x * age, 0.004f + up, v.z * age), v - float3(0.0f, GRAVITY * age, 0.0f), wide, DROPLETS / float(drawn), 0.0f, 0.01f, rng);
+        draw_drop(F, at + float3(v.x * age, 0.004f + up, v.z * age), v - float3(0.0f, GRAVITY * age, 0.0f), wide, DROPLETS / float(drawn), 0.0f, false, rng);
     }
 }
 
@@ -208,36 +227,48 @@ void draw_splash(FRAME, float3 at, float age, uint rng) {
 KERNEL(draw_splashes) {
     float size = asfloat(push.a);
     Landing l = last_landing(F, corner_of_ground(F, size, int(push.b)) + int2(px), size);
-    if (!l.lands || l.age > SPLASH_LASTS || !on_picture(F, float3(l.at.x, 0.0f, l.at.y))) return;
-    float3 p = float3(l.at.x, ground_height(F, l.at), l.at.y);
     // What is above the camera hides its upper side.
-    if (p.y > NO_ROOF && p.y < F.camera_position.y && on_picture(F, p) && is_level(F, p)) draw_splash(F, p, l.age, hash1(l.seed));
+    if (!l.lands || l.age > SPLASH_LASTS || roof_height(F, l.at) > F.camera_position.y + 0.5f) return;
+    Hit h;
+    float3 p = rain_point(F, l.at, rain_meets(F, l.at, h));
+    if (p.y > NO_ROOF && p.y < F.camera_position.y && on_picture(F, p) && splashes_off(F, normalize(F.rain_way), h)) draw_splash(F, p, l.age, hash1(l.seed));
 }
 
 // Water runs off the edges of what is above the ground, drop by drop. `push.b` as for the splashes.
 #define DRIPS 2
+#define DRIP_LOW 0.5f
+// Meters that a drip is outside of the edge.
+#define DRIP_OUT 0.015f
 KERNEL(draw_drips) {
-    float2 foot = (float2(corner_of_ground(F, ROOF_STEP, int(push.b)) + int2(px)) + 0.5f) * ROOF_STEP;
-    float high = roof_height(F, foot), low = high;
+    float2 foot = (float2(corner_of_ground(F, ROOF_STEP, int(push.b)) + int2(px)) + 0.5f) * ROOF_STEP, out_ = float2(0.0f);
+    float high = roof_height(F, foot), low = high - DRIP_LOW;
     if (high > F.camera_position.y + 5.0f || !on_picture(F, rain_point(F, foot, high))) return;
     for (int i = 0; i < 4; i++) {
-        float step_ = (i & 1) != 0 ? ROOF_STEP : -ROOF_STEP;
-        low = min(low, roof_height(F, foot + (i < 2 ? float2(step_, 0.0f) : float2(0.0f, step_))));
+        float step_ = (i & 1) != 0 ? 1.0f : -1.0f;
+        float2 way = i < 2 ? float2(step_, 0.0f) : float2(0.0f, step_);
+        float there = roof_height(F, foot + way * ROOF_STEP);
+        if (there < low) { low = there; out_ = way; }
     }
-    if (high - low < 0.5f || low == NO_ROOF) return;
+    if (dot(out_, out_) == 0.0f) return;
     for (int i = 0; i < DRIPS; i++) {
         uint h = hash1(uint(int(foot.x / ROOF_STEP)) * 73856093u ^ hash1(uint(int(foot.y / ROOF_STEP)) * 2u + uint(i)));
-        float fall = sqrt(2.0f * (high - low) / GRAVITY), every = fall + 0.1f + 1.2f * float(h & 0xffffu) / 65535.0f / max(F.rain, 0.1f);
+        // The edge is somewhere between the two texels.
+        float2 from_ = foot + float2(out_.y, out_.x) * ((float(h & 0xffu) / 255.0f - 0.5f) * ROOF_STEP);
+        float on = 0.0f, off = ROOF_STEP;
+        Hit met;
+        high = rain_meets(F, from_, met);
+        for (int k = 0; k < 5; k++) {
+            float middle = 0.5f * (on + off), there = rain_meets(F, from_ + out_ * middle, met);
+            if (abs(there - high) < 0.1f) { on = middle; high = there; } else off = middle;
+        }
+        // Over the edge there is nothing until the drip lands.
+        float3 p = rain_point(F, from_ + out_ * on, high) + float3(out_.x, 0.0f, out_.y) * (off - on + DRIP_OUT);
+        if (high == NO_ROOF || !stops_rain(F, p, float3(0.0f, -1.0f, 0.0f), 100.0f, met) || met.t < DRIP_LOW) continue;
+        float fall = sqrt(2.0f * met.t / GRAVITY), every = fall + 0.1f + 1.2f * float(h & 0xffffu) / 65535.0f / max(F.rain, 0.1f);
         float turns = F.time / every + float(h >> 16) / 65535.0f, age = (turns - floor(turns)) * every;
         uint rng = hash1(h);
-        float2 u = random2(rng) - 0.5f;
-        float3 p = rain_point(F, foot + u * ROOF_STEP, high);
-        if (age < fall) draw_drop(F, p - float3(0.0f, 0.5f * GRAVITY * age * age, 0.0f), float3(0.0f, -GRAVITY * age, 0.0f), 0.0045f, 4.0f, 30.0f, 0.0f, rng);
-        else if (age < fall + SPLASH_LASTS) {
-            // Where it lands is known only for places that rain reaches too.
-            float ground = ground_height(F, p.xz);
-            if (ground > NO_ROOF && ground < F.camera_position.y && abs(ground - low) < 0.3f && is_level(F, float3(p.x, ground, p.z))) draw_splash(F, float3(p.x, ground, p.z), age - fall, rng);
-        }
+        if (age < fall) draw_drop(F, p - float3(0.0f, 0.5f * GRAVITY * age * age, 0.0f), float3(0.0f, -GRAVITY * age, 0.0f), 0.0045f, 4.0f, 30.0f, false, rng);
+        else if (age < fall + SPLASH_LASTS && p.y - met.t < F.camera_position.y && splashes_off(F, float3(0.0f, -1.0f, 0.0f), met)) draw_splash(F, p - float3(0.0f, met.t, 0.0f), age - fall, rng);
     }
 }
 
@@ -265,10 +296,12 @@ KERNEL(draw_rings) {
     float moved = length((float2(px) + 0.5f + F.jitter) / F.size * F.size_out - place_before(F, float4(p, 1.0f)) * F.size_out) * F.shutter;
     float3 near_[3];
     int count = 0;
-    int2 cell = int2(floor(p.xz / RING_CELL));
+    float2 foot = rain_foot(F, p);
+    int2 cell = int2(floor(foot / RING_CELL));
     for (int i = 0; i < 9 && count < 3; i++) {
         Landing l = last_landing(F, cell + int2(i % 3, i / 3) - 1, RING_CELL);
-        if (!l.lands || l.age > RING_LASTS || abs(length(p.xz - l.at) + RING_WAVE * 0.5f - l.age * RING_SPEED) > RING_WAVE * 1.6f + deep * 2.0f) continue;
+        if (!l.lands || l.age > RING_LASTS || abs(length(foot - l.at) + RING_WAVE * 0.5f - l.age * RING_SPEED) > RING_WAVE * 1.6f + deep * 2.0f) continue;
+        if (!rain_reaches(F, rain_point(F, l.at, p.y + 0.02f))) continue;
         near_[count++] = float3(l.at, l.age);
     }
     if (count == 0) return;
@@ -284,7 +317,7 @@ KERNEL(draw_rings) {
             for (int part = 0; part < 4; part++) {
                 float2 on = float2(float(x), float(y)) + float2(0.125f + 0.25f * float(part), 0.375f + 0.5f * float(part & 1) - 0.25f * float(part >> 1)), slope = float2(0.0f);
                 dir = camera_direction(F, on, F.size_out);
-                float2 q = F.camera_position.xz + dir.xz * (way.y / min(dir.y, -1e-3f));
+                float2 q = foot - p.xz + F.camera_position.xz + dir.xz * (way.y / min(dir.y, -1e-3f));
                 for (int i = 0; i < count; i++) {
                     float2 d = q - near_[i].xy;
                     float r = length(d), in_line = dot(d, ahead) / max(r, 1e-4f), pixel = sqrt(sq(deep * in_line) + sq(wide) * (1.0f - in_line * in_line) + sq(wide * moved));

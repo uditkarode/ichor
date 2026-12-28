@@ -33,6 +33,9 @@ priv fn beam_width(beam: u32) -> f32 { 1.0 - std.f32.cos(0.05236 * std.f32.exp2(
 /// The number of the beam in the flags of a material.
 fn beam_in(flags: u32) -> u32 { (flags >> BEAM_SHIFT) & 15 }
 
+/// Whether the light of a material with these flags goes one way.
+pub fn has_beam(flags: u32) -> bool { beam_in(flags) != 0 }
+
 /// The share of the brightness in the middle of the beam that light has whose way has this cosine to where the lamp looks.
 pub fn beam_share(flags: u32, cosine: f32) -> f32 {
     let beam = beam_in(flags)

@@ -196,7 +196,7 @@ KERNEL_LINE(explore_paths) {
     Pending w = F.pending[at];
     Pixel x = F.pixels[at];
     float3 n = unpack_direction(w.n);
-    cache_add(F, float3(w.p), n, tame(F, sunless + sun), tame(F, sunless), rng);
+    cache_add(F, float3(w.p), n, tame(F, sunless + sun), tame(F, sunless), float3(0.0f), rng);
     float3 light = tame(F, unpack_color(w.white).rgb * sunless + unpack_color(w.sunny).rgb * 4.0f * sun);
     float3 v = normalize(F.camera_position - float3(x.p)), dir = normalize(float3(w.p) - float3(x.p));
     Brdf m = pixel_brdf(F, x, v);

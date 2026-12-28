@@ -63,8 +63,9 @@ priv fn new_lamplight(dev: ichor.gpu.Device, used: bool, width: u32, height: u32
         calm: storage(dev, w, h, .RGBA16F)?
         facing: storage(dev, w, h, .RGBA8)?
         patch_keys: ichor.gpu.Gpu.new_buffer(dev, n * 4, .Private)?
-        patches: ichor.gpu.Gpu.new_buffer(dev, n * PATCH_BYTES, .Private)?
-        patch_sums: ichor.gpu.Gpu.new_buffer(dev, n * PATCH_SUM_BYTES, .Private)?
+        // Two for each: the second one has the light of lamps that move.
+        patches: ichor.gpu.Gpu.new_buffer(dev, 2 * n * PATCH_BYTES, .Private)?
+        patch_sums: ichor.gpu.Gpu.new_buffer(dev, 2 * n * PATCH_SUM_BYTES, .Private)?
         shapes: ichor.gpu.Gpu.new_buffer(dev, if used { LAMPS_NEAR.to_u64() * LAMP_SHAPE_BYTES } else { 4 }, .Private)?
     }
 }

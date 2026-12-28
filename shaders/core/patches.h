@@ -4,6 +4,8 @@
 // rays that left the surface in it. A pixel blends the cells around it, so its light has no noise of its own. Of each cell
 // there is the light on its surface, and roughly where that comes from, for normals from textures and for dull reflections.
 // After the "world space radiance cache" of Lumen (Wright et al. 2022) and the cells of `cache.h`.
+//
+// Each cell has a second place, `F.patch_count` further on, for the light of lamps that are apart: see `changes.h`.
 
 #define PATCH_PROBES 4u
 #define PATCH_SMALLEST 0.06f
@@ -16,6 +18,8 @@
 #define PATCH_LONGEST 32768u
 // And how many when the light has just changed.
 #define PATCH_STIRRED 384u
+// How many more it averages of the lamps that are apart with each frame in which none of them moves.
+#define PATCH_CALMS 64u
 // How many rays the quick average has that finds out about changes, and how far off that has to be.
 #define PATCH_QUICK 256.0f
 #define PATCH_CHANGED 0.15f
@@ -58,12 +62,41 @@ uint patch_claim(FRAME, float3 p, float3 ng, int level) {
 // `light` is what arrives on a white surface over pi, `shine` what a dull mirror shows, `open` the mean share of short rays that
 // meet nothing, and `known` how sure all that is.
 struct Bounced { float3 light, shine; float open, known; };
+// The same for the light of most lamps, the sun and the sky, and for that of the lamps that are apart.
+struct BouncedBoth { Bounced most, apart; };
 
-Bounced patches_of(FRAME, float3 p, float3 ng, float3 n, float3 to, float rough, int level) {
+Bounced no_bounced() {
     Bounced b;
     b.light = b.shine = float3(0.0f);
     b.open = b.known = 0.0f;
-    float size = patch_size(level), found = 0.0f, sure = 0.0f, bend = mix(1.1f, 0.667f, rough);
+    return b;
+}
+// Adds what a cell has, with the weight `w`. `known` adds up the weights until all cells are in.
+void add_patch(INOUT(Bounced) b, Patch s, float w, float3 n, float3 to, float bend) {
+    float count = float(s.count & 0xffffu), k = w * count / (count + PATCH_SURE);
+    if (k <= 0.0f) return;
+    float3 way = float3(s.way) / max(s.around, 1e-9f);
+    way *= min(2.5f / max(length(way), 1e-4f), 1.0f);
+    float own = 1.0f / max(1.0f + 0.667f * dot(way, unpack_direction(s.n)), 0.3f);
+    b.light += float3(s.light) * (k * clamp((1.0f + 0.667f * dot(way, n)) * own, 0.1f, 2.0f));
+    b.shine += float3(s.light) * (k * clamp((1.0f + bend * dot(way, to)) * own, 0.05f, 3.0f));
+    b.open += s.open * k;
+    b.known += k;
+}
+void settle_bounced(INOUT(Bounced) b, float found) {
+    if (b.known <= 0.0f) return;
+    float k = 1.0f / b.known;
+    b.light *= k;
+    b.shine *= k;
+    b.open *= k;
+    b.known = b.known / found * saturate(found * 8.0f);
+}
+
+BouncedBoth patches_of(FRAME, float3 p, float3 ng, float3 n, float3 to, float rough, int level) {
+    BouncedBoth b;
+    b.most = b.apart = no_bounced();
+    bool both = lamps_apart(F);
+    float size = patch_size(level), found = 0.0f, bend = mix(1.1f, 0.667f, rough);
     uint side = side_of(ng), axis = side >> 1;
     float3 q = patch_place(p, ng, size), f = q - 0.5f, base = floor(f), u = f - base;
     // A surface along the axes is in one layer of cells only.
@@ -80,23 +113,13 @@ Bounced patches_of(FRAME, float3 p, float3 ng, float3 n, float3 to, float rough,
         uint at = patch_find(F, patch_key(F, int3(c), level, side));
         if (at == NO_HIT) continue;
         Patch s = F.patches[at];
-        float count = float(s.count & 0xffffu);
-        if (count < 1.0f) continue;
-        float k = w * count / (count + PATCH_SURE);
-        float3 way = float3(s.way) / max(s.around, 1e-9f);
-        way *= min(2.5f / max(length(way), 1e-4f), 1.0f);
-        float own = 1.0f / max(1.0f + 0.667f * dot(way, unpack_direction(s.n)), 0.3f);
-        b.light += float3(s.light) * (k * clamp((1.0f + 0.667f * dot(way, n)) * own, 0.1f, 2.0f));
-        b.shine += float3(s.light) * (k * clamp((1.0f + bend * dot(way, to)) * own, 0.05f, 3.0f));
-        b.open += s.open * k;
+        if ((s.count & 0xffffu) == 0u) continue;
         found += w;
-        sure += k;
+        add_patch(b.most, s, w, n, to, bend);
+        if (both) add_patch(b.apart, F.patches[at + F.patch_count], w, n, to, bend);
     }
-    if (sure <= 0.0f) return b;
-    b.light /= sure;
-    b.shine /= sure;
-    b.open /= sure;
-    b.known = sure / found * saturate(found * 8.0f);
+    settle_bounced(b.most, found);
+    settle_bounced(b.apart, found);
     return b;
 }
 
@@ -108,21 +131,39 @@ void add_bounced(INOUT(Bounced) all, Bounced b, float w) {
     all.known += w;
 }
 
+void even_bounced(INOUT(Bounced) all) {
+    float k = 1.0f / max(all.known, 1e-6f);
+    all.light *= k;
+    all.shine *= k;
+    all.open = all.known > 0.0f ? all.open * k : 1.0f;
+}
+
 // Blends two sizes of cells, so that no line shows where one takes over from the other.
 Bounced bounced_at(FRAME, float3 p, float3 ng, float3 n, float3 to, float rough, bool moves) {
     float l = patch_level(F, p, moves);
     int level = int(floor(l));
     float more = smoothstep(0.6f, 1.0f, l - float(level));
-    Bounced all, a = patches_of(F, p, ng, n, to, rough, level);
-    all.light = all.shine = float3(0.0f);
-    all.open = all.known = 0.0f;
-    add_bounced(all, a, 1.0f - more);
-    more += (1.0f - more) * (1.0f - a.known);
-    if (more > 0.03f) add_bounced(all, patches_of(F, p, ng, n, to, rough, level + 1), more);
-    if (all.known < 0.3f) add_bounced(all, patches_of(F, p, ng, n, to, rough, level + 3), 0.3f - all.known);
-    float k = 1.0f / max(all.known, 1e-6f);
-    all.light *= k;
-    all.shine *= k;
-    all.open = all.known > 0.0f ? all.open * k : 1.0f;
-    return all;
+    bool both = lamps_apart(F);
+    BouncedBoth all, a = patches_of(F, p, ng, n, to, rough, level);
+    all.most = all.apart = no_bounced();
+    add_bounced(all.most, a.most, 1.0f - more);
+    add_bounced(all.apart, a.apart, 1.0f - more);
+    // Where a cell knows little, the larger ones count.
+    float of_most = more + (1.0f - more) * (1.0f - a.most.known), of_apart = both ? more + (1.0f - more) * (1.0f - a.apart.known) : 0.0f;
+    if (max(of_most, of_apart) > 0.03f) {
+        a = patches_of(F, p, ng, n, to, rough, level + 1);
+        add_bounced(all.most, a.most, of_most);
+        add_bounced(all.apart, a.apart, of_apart);
+    }
+    if (all.most.known < 0.3f || both && all.apart.known < 0.3f) {
+        a = patches_of(F, p, ng, n, to, rough, level + 3);
+        add_bounced(all.most, a.most, max(0.3f - all.most.known, 0.0f));
+        add_bounced(all.apart, a.apart, max(0.3f - all.apart.known, 0.0f));
+    }
+    even_bounced(all.most);
+    if (!both) return all.most;
+    even_bounced(all.apart);
+    all.most.light += all.apart.light;
+    all.most.shine += all.apart.shine;
+    return all.most;
 }

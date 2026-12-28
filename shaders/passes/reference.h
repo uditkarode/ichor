@@ -1,5 +1,9 @@
 // A slow path tracer without shortcuts. The fast one is measured against its average over many frames.
 #define REFERENCE_BOUNCES 12
+// The share of the picks among all lamps. The others are among those that shine on the place, which a cell may not all know.
+#define REFERENCE_OPEN_PICKS 0.25f
+
+float reference_chance(FRAME, uint cell, uint light) { return mix(lamp_chance(F, cell, light), F.aliases[light].pdf, REFERENCE_OPEN_PICKS); }
 
 // The surface that a path meets first, for a denoiser.
 struct Guide { float3 color, normal; };
@@ -18,6 +22,7 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng, OUT(float3) firs
     float chosen = 0.0f, cone = 0.0f, spread = F.pixel_angle;
     // Where it began. Panes that the ray passes since then don't change what a lamp's chance is measured from.
     float3 left = r.origin;
+    uint cell = NO_HIT;
     bool primary = true;
     int panes = 0;
     for (int bounce = 0; bounce < REFERENCE_BOUNCES; ) {
@@ -88,7 +93,7 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng, OUT(float3) firs
             float w = 1.0f;
             if (chosen > 0.0f && s.light != NO_LIGHT) {
                 Light l = F.lights[s.light];
-                w = mis(chosen, light_from(F, l, s.p - left, F.aliases[s.light].pdf).pdf);
+                w = mis(chosen, light_from(F, l, s.p - left, reference_chance(F, cell, s.light)).pdf);
             }
             light += through * s.emissive * w;
         }
@@ -124,10 +129,13 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng, OUT(float3) firs
             if (max3(f) > 0.0f && random(rng) < (bounce == 0 ? relief_open(F, h, s, d, rng) : 1.0f) && trace_visible(F, holes, from_ + s.lift + d * deep, d, 1e6f)) light += through * f * sun_at(F, s.p) * sun_past_glass(F, s.p, dot(d, s.ng) > 0.0f ? s.ng : -s.ng, from_, d, 14);
         }
         if (F.light_count > 0u) {
+            cell = lamp_cell(F, s.p, float3(random2(rng), random(rng)));
+            uint i;
             float chance;
-            uint i = pick_light(F, random(rng), chance);
+            if (random(rng) < REFERENCE_OPEN_PICKS) i = pick_light(F, random(rng), chance);
+            else i = pick_lamp(F, cell, random(rng), random(rng)).light;
             Light l = F.lights[i];
-            LightSample ls = light_from(F, l, light_point(l, random2(rng)) - s.p, chance);
+            LightSample ls = light_from(F, l, light_point(l, random2(rng)) - s.p, reference_chance(F, cell, i));
             float3 f = brdf_eval(m, v, ls.dir, pdf);
             if (ls.pdf > 0.0f && max3(f) > 0.0f) {
                 float3 from = (dot(ls.dir, s.ng) > 0.0f ? out_ : offset_origin(s.p, -s.ng)) + ls.dir * deep, way = s.p + ls.dir * ls.distance - from;

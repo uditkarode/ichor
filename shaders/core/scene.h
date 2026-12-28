@@ -255,7 +255,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         s.diffuse = base;
     }
 
-    bool matte = is_worn(m) ? skin < 0.5f : rough >= 0.75f && max3(s.f0) < 0.1f && (m.flags & (MATERIAL_PERSON | MATERIAL_FOLIAGE | MATERIAL_HAIR)) == 0u;
+    bool matte = is_worn(m) ? skin < 0.5f : (m.flags & (MATERIAL_PERSON | MATERIAL_FOLIAGE | MATERIAL_HAIR)) == 0u;
     s.relief = 0.0f;
 
     // Both normals turn to the side that is seen. That of a strand points out of the hair, whichever way its ribbon lies.

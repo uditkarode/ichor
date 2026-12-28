@@ -1035,11 +1035,12 @@ pub fn World.weigh_lights(mut w: World, dev: ichor.gpu.Device) needs { ichor.gpu
         let p = (r * 0.2126 + g * 0.7152 + b * 0.0722) * f32.from_bits(words[at + 3]) * ichor.scene.beam_light(words[at + 7])
         power.push(if p > 0.0 && p < 1.0e30 { p.to_f64() } else { 0.0 })
     }
+    let list = group_lamps(words, power, w.bearers)
+    for i in 0..n { if list.of[i].1 <= 0.0 { power[i] = 0.0 } }
     let table = upload(dev, alias_table(power))?
     copy_now(dev, table, w.aliases)?
     ichor.gpu.Gpu.free_buffer(dev, table)
 
-    let list = group_lamps(words, power, w.bearers)
     let lamps = (list.lamps.len() / LAMP_WORDS).to_u32()
     w.lamp_count = std.num.min(lamps, LAMPS_AIMED_AT)
     w.lamps_near = std.num.min(lamps, LAMPS_NEAR)

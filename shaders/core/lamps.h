@@ -55,6 +55,21 @@ struct LampPick {
 
 float lamp_seen(FRAME, uint cell, uint slot) { return max(float(F.lamp_cells[cell].lamps[slot] >> 24) / 255.0f, LAMP_HIDDEN); }
 
+// Where a cell keeps a lamp, or NO_HIT.
+uint lamp_slot(FRAME, uint cell, uint lamp) {
+    for (uint i = 0u; i < LAMPS_KEPT; i++) if ((F.lamp_cells[cell].lamps[i] & LAMP_INDEX) == lamp) return i;
+    return NO_HIT;
+}
+// The chance that a pick is the lamp in this place.
+float slot_chance(FRAME, uint cell, uint slot) { return F.lamp_cells[cell].upto[slot] - (slot > 0u ? F.lamp_cells[cell].upto[slot - 1u] : F.lamp_cells[cell].rest); }
+// The chance that `pick_lamp` picks this triangle.
+float lamp_chance(FRAME, uint cell, uint light) {
+    float common = F.aliases[light].pdf;
+    if (cell == NO_HIT) return common;
+    uint slot = lamp_slot(F, cell, F.lights[light].lamp);
+    return common * F.lamp_cells[cell].rest + (slot == NO_HIT ? 0.0f : F.lights[light].share * slot_chance(F, cell, slot));
+}
+
 // Picks a triangle with two random numbers, the first of which chooses the lamp. Several picks for one point do best when that
 // one is from a part of its own for each of them.
 LampPick pick_lamp(FRAME, uint cell, float u, float v) {
@@ -68,24 +83,31 @@ LampPick pick_lamp(FRAME, uint cell, float u, float v) {
         o.chance = o.common * rest;
         o.seen = LAMP_UNKNOWN;
         if (cell == NO_HIT) return o;
-        uint lamp = F.lights[o.light].lamp;
-        for (uint i = 0u; i < LAMPS_KEPT; i++) {
-            if ((F.lamp_cells[cell].lamps[i] & LAMP_INDEX) != lamp) continue;
-            o.chance += F.lights[o.light].share * (F.lamp_cells[cell].upto[i] - (i > 0u ? F.lamp_cells[cell].upto[i - 1u] : rest));
-            o.seen = lamp_seen(F, cell, i);
-            break;
-        }
+        uint slot = lamp_slot(F, cell, F.lights[o.light].lamp);
+        if (slot == NO_HIT) return o;
+        o.chance += F.lights[o.light].share * slot_chance(F, cell, slot);
+        o.seen = lamp_seen(F, cell, slot);
         return o;
     }
     uint slot = 0u;
     for (uint step_ = LAMPS_KEPT / 2u; step_ > 0u; step_ /= 2u) if (u >= F.lamp_cells[cell].upto[slot + step_ - 1u]) slot += step_;
     Lamp l = F.lamps[F.lamp_cells[cell].lamps[slot] & LAMP_INDEX];
-    float chance = F.lamp_cells[cell].upto[slot] - (slot > 0u ? F.lamp_cells[cell].upto[slot - 1u] : rest);
     o.light = part_of_lamp(F, l, v);
     o.common = F.aliases[o.light].pdf;
-    o.chance = F.lights[o.light].share * chance + o.common * rest;
+    o.chance = F.lights[o.light].share * slot_chance(F, cell, slot) + o.common * rest;
     o.seen = lamp_seen(F, cell, slot);
     o.slot = slot;
+    return o;
+}
+
+// The same among the lamps that are not apart. Cells have the others in front, so `u` goes past those. A cell that is out of date
+// may still give one that is apart.
+LampPick pick_fixed_lamp(FRAME, uint cell, float u, float v) {
+    float gap = cell == NO_HIT ? 0.0f : F.lamp_cells[cell].apart, rests = max(1.0f - gap, 1e-4f);
+    u *= rests;
+    if (gap > 0.0f && u >= F.lamp_cells[cell].rest) u += gap;
+    LampPick o = pick_lamp(F, cell, u, v);
+    o.chance /= rests;
     return o;
 }
 
