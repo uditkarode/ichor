@@ -35,6 +35,14 @@ A `#[state]` struct is bytes for the scripts, with a text of all its fields and 
 
 `runtime/cost.ts` counts the work of each rule. A rule that takes more than 2 ms in each tick of a test is a failure, which points to kernels. It counts steps of the scripts, so it is the same in every run.
 
+## Figures from other models
+
+`ichor add character from=FILE game=GAME` makes a figure out of a model of a person: glTF, GLB, VRM, FBX, OBJ or USD, a folder or a zip. `tools/add_character.py` does the work, which takes a few seconds, and `uv` has to be there for it.
+
+- With bones it finds out which is which, by their names or by where they are. The skin keeps its weights, and bones that people of the library lack go with their nearest one. Without bones it finds the joints from the shape, which has to stand upright, best in a T-pose or an A-pose.
+- The figure keeps its own lengths. `skins[0].extras` in its glTF file says how the places in a clip become those of the figure, and `Clip.at` in `pkg/scene/bones.blood` applies that.
+- It is in `GAME/assets/figures/NAME`, with `recipe.json`, which says where it came from and what was guessed. `GAME/out/NAME.png` shows it in poses. Look at that before you use it.
+
 ## Rules for the runtime
 
 - All that can change is plain data in the state of the world, so that it can be saved and compared. No hidden variables.

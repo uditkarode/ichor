@@ -87,7 +87,7 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
     let roles = [role_of(p) for p in filling.people]
     if filling.player is .Some(figure) { roles.append_move([role_of(ichor.game.Role { name: "player", kind: "player", figure: figure.clone(), at: [x for x in base.start], heading: 0.0 })]) }
     let own = std.path.join(std.path.parent(base.scene ?? "assets/none.gltf") ?? ".", "people")
-    let people = load_people(mut s, [std.path.join(folders.engine, "assets/people"), std.path.join(folders.engine, own)], 0, chairs, roles)?
+    let people = load_people(mut s, [std.path.join(folders.engine, "assets/people"), std.path.join(folders.engine, own), std.path.join(folders.game, OWN_FIGURES)], 0, chairs, roles)?
     people.enter(mut s)
     motion.host(people.all.len(), ichor.sound.Stuff.Cloth.index())?
     stage.first = people.first_role()
@@ -98,7 +98,7 @@ priv fn make_place(mut g: ichor.game.Game, folders: ichor.game.Folders, library:
 /// Opens a place of a game: the first one when `place` is none.
 fn open_play(dev: ichor.gpu.Device, folders: ichor.game.Folders, place: Option<str>, move settings: ichor.render.Settings) -> Session needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, ichor.scene.BadFile, std.sys.IoError, std.Malformed } {
     try {
-        let library = library_of(folders.engine)?
+        let library = library_of(folders.engine, folders.game)?
         let stamp = stamp_of(folders.game)?
         let g = ichor.game.Game.open(folders, library, .None)?
         let mistakes = g.check_types()?

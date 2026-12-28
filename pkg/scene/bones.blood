@@ -27,7 +27,16 @@ pub struct Skeleton {
     pub rest: Vec<Pose> = []
     /// From where the mesh was made to the bone.
     pub inverse_bind: Vec<math.Transform> = []
+    /// How clips fit bones of other lengths than theirs, for figures that were made by `ichor add character`.
+    pub fit: Option<Fit> = .None
 }
+
+/// A clip has the places of its own bones. On these, the place of bone i becomes `place * size + shifts[i]`. `face` is how
+/// much farther than usual the bones of the face move, and `woman` whose clips fit.
+pub struct Fit { pub size: f32, pub shifts: Vec<math.Vec3>, pub face: f32 = 1.0, pub woman: bool = false }
+
+/// How large someone is beside those whom the clips are made for.
+pub fn Skeleton.size(s: Skeleton) -> f32 { if s.fit is .Some(f) { f.size } else { 1.0 } }
 
 /// A mesh with a skeleton, to make figures from. `joints` and `weights` hold four bytes for each vertex.
 ///
@@ -90,6 +99,7 @@ pub fn Clip.at(c: Clip, s: Skeleton, tracks: [u32], seconds: f32) -> Vec<Pose> {
             out.push(c.poses[k * bones + b].mix(c.poses[next * bones + b], part))
         }
     }
+    if s.fit is .Some(f) { for i in 0..std.num.min(f.shifts.len(), out.len()) { if tracks[i] != NO_BONE { out[i].at = out[i].at.scale(f.size).add(f.shifts[i]) } } }
     out
 }
 
@@ -204,5 +214,14 @@ test "a clip starts again at its end and finds bones by name" {
     let t = s.tracks(c)
     let q = c.at(s, t, 2.5)
     assert (q[0].at.x - 10.5).abs() < 1.0e-5
+    assert q[1].at.x == 7.0
+}
+
+test "a clip keeps the lengths of other bones" {
+    let c = Clip { name: "c", seconds: 1.0, names: ["a"], poses: [beside(1.0), beside(2.0)] }
+    let s = Skeleton { names: ["a", "other"], parents: [NO_BONE, 0], rest: [beside(5.0), beside(7.0)], fit: .Some(Fit { size: 0.5, shifts: [math.Vec3.new(0.25, 0.0, 0.0), math.Vec3.ONE] }) }
+    let q = c.at(s, s.tracks(c), 0.5)
+    assert (q[0].at.x - 1.0).abs() < 1.0e-5
+    // A bone that the clip does not have stays at rest.
     assert q[1].at.x == 7.0
 }

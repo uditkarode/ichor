@@ -32,6 +32,9 @@ const USAGE: str = """
         spots that nobody gets out of, falls out of the world, moments after which the goal can't be reached any more, and
         what nobody ever came to or used. Those who know the way to the goal have it from the tests. It tells how the game
         feels too, beside known games: speeds, the longest time without anything that happens, and how often players lose.
+    ichor add character from=FILE_OR_FOLDER_OR_ZIP game=FOLDER [name=NAME] [height=METERS] [moves=man|woman]
+        Makes a figure for a game out of a model of a person: glTF, GLB, VRM, FBX, OBJ or USD, with or without bones. All
+        clips of the library then fit it. The answer tells what was guessed, and has a picture of the figure in poses.
     ichor do [name=main] COMMAND ...
         Sends a command to either and prints the answer, one line of JSON. Begin with: ichor do help
     ichor mcp [name=main] [folder=.] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf]

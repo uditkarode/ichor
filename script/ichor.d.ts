@@ -18,7 +18,7 @@ declare module "ichor" {
   export interface Surfaces {}
   /** Models, from assets/ and from the library. */
   export interface Models {}
-  /** Figures that a character can have. */
+  /** Figures that a character can have: those of the library, and those that `ichor add character from=FILE game=FOLDER` made out of a model for this game. */
   export interface Figures {}
   export interface Places {}
   export interface Bases {}
@@ -227,6 +227,7 @@ declare module "ichor" {
   export function character<const S extends Record<string, Data> = {}>(def: CharacterDef<S, State<NoInfer<S>>>): CharacterKind<State<S>>
   export interface CharacterKind<S> { readonly character: S }
   export interface CharacterDef<S, T> {
+    /** Of the library, or made for this game out of a model from anywhere: ichor add character from=thief.glb game=games/heist */
     figure: FigureName
     label?: string
     state?: S
