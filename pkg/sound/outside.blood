@@ -40,6 +40,8 @@ pub struct Grounds {
     pub snow: bool = false
     /// Whether it is a street of a town.
     pub street: bool = false
+    /// Meters from the middle to each end of a land, where bodies are held back and sound goes on.
+    pub half: f32 = 1.0e6
 }
 
 /// How far leaves are heard, and what a thick forest adds up to.
@@ -76,17 +78,17 @@ pub const QUIET_WIND: f32 = 9.0
 /// below what characters hear through: see `COVERS`.
 priv const TRAFFIC: f32 = 35.0
 priv const OPEN_AIR: f32 = 24.0
-priv const IN_LEAVES: f32 = 34.0
-priv const IN_NEEDLES: f32 = 34.0
+priv const IN_LEAVES: f32 = 33.0
+priv const IN_NEEDLES: f32 = 33.0
 priv const IN_GRASS: f32 = 25.0
 priv const RAINS: f32 = 58.0
 priv const ON_ROOF: f32 = 52.0
 priv const ON_PANES: f32 = 54.0
-priv const INSECTS: f32 = 33.0
+priv const INSECTS: f32 = 31.0
 priv const IN_ROOM: f32 = 19.0
-priv const FAR_SURF: f32 = 36.0
+priv const FAR_SURF: f32 = 33.0
 /// The same for a shore whose sum of `Near` is 1.
-const RIVER: f32 = 47.0
+const RIVER: f32 = 44.0
 const LAKE: f32 = 33.0
 const SURF: f32 = 57.0
 /// What stands for silence.
@@ -176,8 +178,10 @@ priv const PANE_LETS: [f32; 4] = [0.02, 0.006, 0.0025, 0.0012]
 priv const DOOR_LETS: [f32; 4] = [0.012, 0.005, 0.003, 0.0015]
 /// Meters of a storey, which leaves a hundredth of the rain on the roof.
 priv const STOREY: f32 = 3.0
+/// What is left after each turn by what stands and hangs in a room and is no part of the scene's surfaces.
+priv const FURNISHED: f32 = 0.9
 /// The share that comes back to someone in an open field, where the ground swallows a part.
-priv const FIELD: f32 = 0.8
+priv const FIELD: f32 = 0.77
 
 /// Follows one way out from an ear. Sound from everywhere outside comes in along the same ways.
 priv fn way_out(ear: math.Vec3, mut dice: Dice, ask: |math.Vec3, math.Vec3, f32| -> Option<Met>) -> Shelter {
@@ -212,7 +216,7 @@ priv fn way_out(ear: math.Vec3, mut dice: Dice, ask: |math.Vec3, math.Vec3, f32|
                 out.roof += mean * drums * std.f32.pow(10.0, -2.0 * thick / STOREY)
             }
         }
-        left = times(left, less(even(1.0), m.stuff.absorption()))
+        left = scaled(times(left, less(even(1.0), m.stuff.absorption())), FURNISHED)
         if loudest(left) < 0.03 { break }
         p = q.add(n.scale(0.01))
         d = if dice.next() < std.f32.max(m.stuff.scattering(), 0.3) { n.add(dice.direction()).normalize_or_zero() } else { d.sub(n.scale(2.0 * d.dot(n))) }
@@ -242,6 +246,9 @@ fn Shelter.lets(s: Shelter, i: u64) -> simd<f32, 4> {
     }
 }
 
+/// The share of the energy of something outside that lingers around the ears. In the open there is little to throw it back.
+fn Shelter.lingers(s: Shelter) -> simd<f32, 4> { scaled(s.lets(0), 0.08 + 0.6 * s.inside) }
+
 /// Decibels, dB(A), of all that goes on around someone in the open or behind `s`.
 pub fn Weather.noise(w: Weather, n: Near, s: Shelter) -> f32 {
     let sum: f32 = 0.0
@@ -261,6 +268,9 @@ pub fn Weather.most(w: Weather, n: Near) -> f32 {
     for l in w.waters(n) { sum += std.f32.pow(10.0, l * 0.1) }
     10.0 * std.f32.log10(std.f32.max(sum, 1.0e-4))
 }
+
+/// What is so many decibels quieter than the loudest of them is not made.
+priv const HIDDEN: f32 = 17.0
 
 /// All of `AROUND` as one hears it.
 pub struct Outside {
@@ -318,9 +328,12 @@ fn Outside.add(mut o: Outside, loud: f32, right_: math.Vec3, mut left: [f32], mu
         o.left[i] = 0.0
         o.right[i] = 0.0
     }
+    let loudest_: f32 = 0.0
+    for l in o.levels { loudest_ = std.f32.max(loudest_, l) }
     for i in 0..12 {
         let inside = is_inside(i)
-        let goal = if o.levels[i] <= SILENT { 0.0 } else { from_db(o.levels[i] - 94.0) } * loud * (if inside { std.f32.sqrt(band(o.shelter.lets(i), 0)) } else { 1.0 })
+        let hidden = !inside && o.levels[i] < loudest_ - HIDDEN
+        let goal = if o.levels[i] <= SILENT || hidden { 0.0 } else { from_db(o.levels[i] - 94.0) } * loud * (if inside { std.f32.sqrt(band(o.shelter.lets(i), 0)) } else { 1.0 })
         let from_ = o.by_now[i]
         let to = from_ + (goal - from_) * (if inside { quick * 0.2 + k * 0.8 } else { k })
         if to < 1.0e-7 { to = 0.0 }

@@ -11,6 +11,8 @@ pub const BLOCK: u64 = 256
 priv const WAYS: u64 = 5
 /// Echoes with less than this share of the loudest way are left out.
 priv const MASKED: f32 = 0.01
+/// The same for sounds from outside, which other sounds of the outside cover.
+priv const MASKED_OUTSIDE: f32 = 0.12
 
 /// One way of a sound into both ears. Delays are in samples.
 @derive(Copy) priv struct Leg {
@@ -67,6 +69,8 @@ pub struct Voice {
     priv loud_goal: f32 = 1.0
     /// Whether it is among speech or among effects.
     priv speech: bool = false
+    /// Whether it is outside, so that a room only gets what comes in.
+    pub outside: bool = false
 }
 
 /// Jot and Chaigne 1991: eight delays that feed each other, where each band fades at its own pace.
@@ -243,7 +247,10 @@ pub fn Mixer.is_speech(mut m: Mixer, id: u64) { for v in mut m.voices { if v.id 
 pub fn Mixer.stop(mut m: Mixer, id: u64) { for v in mut m.voices { if v.id == id { v.maker.stop() } } }
 
 /// The places of all sounds, for `Acoustics.update`.
-pub fn Mixer.places(m: Mixer, ear: math.Vec3) -> Vec<Place> { [Place { id: v.id, at: v.at, weight: 1.0 / std.f32.max(v.at.distance(ear), 1.0) } for v in m.voices] }
+pub fn Mixer.places(m: Mixer, ear: math.Vec3) -> Vec<Place> { [Place { id: v.id, at: v.at, weight: 1.0 / std.f32.max(v.at.distance(ear), 1.0), comes_in: if v.outside { .Some(m.outside.shelter.lingers()) } else { .None } } for v in m.voices] }
+
+/// Tells that a sound is outside.
+pub fn Mixer.is_outside(mut m: Mixer, id: u64) { for v in mut m.voices { if v.id == id { v.outside = true } } }
 
 /// Brown and Duda 1998: how much of each band gets to an ear that the sound meets at the cosine `c`, and how much later it
 /// gets there than to the middle of the head, in samples.
@@ -371,7 +378,7 @@ priv fn Voice.render(mut v: Voice, recordings: [Recording], group: (f32, f32), a
     let sum: f32 = 0.0
     let longest: f32 = 0.0
     for k in 0..WAYS {
-        if loudest(arrivals[k].gain) < most * MASKED { arrivals[k].gain = even(0.0) }
+        if loudest(arrivals[k].gain) < most * (if v.outside { MASKED_OUTSIDE } else { MASKED }) { arrivals[k].gain = even(0.0) }
         let next = leg_of(arrivals[k], h, right_)
         let w = v.ways[k]
         let silent = loudest(arrivals[k].gain) < 1.0e-6 && std.simd.f32x4.reduce_max(std.simd.f32x4.abs(w.leg.left_gain)) < 1.0e-6

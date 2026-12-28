@@ -43,10 +43,11 @@ priv const LEFT_BEHIND: f32 = 110.0
 /// Moves all of it on.
 fn Hearing.go_outside(mut h: Hearing, m: ichor.motion.Motion, ear: math.Vec3, w: ichor.sound.Weather, near: ichor.sound.Near, seconds: f32, rounds: u64) {
     h.mixer.outside.levels = w.levels(near)
+    let half = h.grounds.half
     let known = h.wild.known * std.f32.exp(-h.wild.ear.distance(ear) * 0.6)
     let ways = std.num.min(rounds, WAYS_OUT)
     let (shelter, dice) = (h.mixer.outside.shelter, h.wild.dice)
-    shelter.look_out(ear, mut dice, known, ways, { from, toward, reach => ichor.game.heard_from(m, from, toward, reach) })
+    shelter.look_out(ear, mut dice, known, ways, { from, toward, reach => ichor.game.heard_from(m, half, from, toward, reach) })
     h.mixer.outside.shelter = shelter
     h.wild.dice = dice
     h.wild.known = std.f32.min(known + ways.to_f32(), MOST_WAYS)
@@ -103,7 +104,9 @@ priv fn Hearing.run_waters(mut h: Hearing, ear: math.Vec3, w: ichor.sound.Weathe
                 h.mixer.set_loud(id, loud)
             } else {
                 let seed = h.mixer.seed()
-                h.wild.waters[slot] = .Some(h.mixer.go_on_as(kinds[k].word(), ichor.sound.Maker.water(kinds[k], seed), at, loud))
+                let id = h.mixer.go_on_as(kinds[k].word(), ichor.sound.Maker.water(kinds[k], seed), at, loud)
+                h.mixer.is_outside(id)
+                h.wild.waters[slot] = .Some(id)
             }
         }
     }
@@ -158,7 +161,9 @@ priv fn Hearing.sing(mut h: Hearing, m: ichor.motion.Motion, ear: math.Vec3, w: 
                 if s.calls == 0 { h.mixer.end(id) }
             } else if s.calls > 0 && s.until <= 0.0 {
                 let _ = dice.next()
-                s.voice = .Some(h.mixer.go_on_as(s.of.word(), ichor.sound.Maker.call(s.of, s.own, dice.state), s.at, w.loud))
+                let id = h.mixer.go_on_as(s.of.word(), ichor.sound.Maker.call(s.of, s.own, dice.state), s.at, w.loud)
+                h.mixer.is_outside(id)
+                s.voice = .Some(id)
             }
         } else if s.calls > 0 && s.until <= 0.0 && h.mixer.voices.len() < MOST_SOUNDS {
             let (least, most) = s.of.rests()
@@ -168,6 +173,7 @@ priv fn Hearing.sing(mut h: Hearing, m: ichor.motion.Motion, ear: math.Vec3, w: 
             s.calls -= 1
             let id = h.mixer.add(s.of.word(), move maker, s.at)
             h.mixer.begin_at(id, w.loud)
+            h.mixer.is_outside(id)
         }
     }
     h.wild.singers.retain({ s => s.calls > 0 || s.until > 0.0 && s.voice is .None && s.of != .Cricket })

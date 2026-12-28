@@ -41,3 +41,45 @@ test "a game's sounds are made while someone listens, and not more than there is
 test "steps in a game sound like the ground" {
     assert step(.Stone)? > step(.Cloth)? + 5.0
 }
+
+/// How often each animal is there in a weather, by its name.
+priv fn number_of(of: ichor.sound.Creature, w: ichor.sound.Weather) -> f32 {
+    for c in callers(w, w.around(ichor.sound.Near { leaves: 0.4, needles: 0.3, grass: 0.6 })) { if c.0 == of { return c.1 } }
+    0.0
+}
+
+test "birds sing most in the morning, few in rain, and crickets and owls are there at night" {
+    let morning = ichor.sound.Weather { sun: 5.0, sun_heading: 85.0 }
+    let noon = ichor.sound.Weather { sun: 58.0, sun_heading: 215.0 }
+    let night = ichor.sound.Weather { sun: -9.5, sun_heading: 300.0 }
+    assert number_of(.Blackbird, morning) > number_of(.Blackbird, noon) * 2.0 && number_of(.Blackbird, noon) > 0.05
+    assert number_of(.Blackbird, night) == 0.0 && number_of(.Cricket, noon) == 0.0
+    assert number_of(.Cricket, night) > 1.0 && number_of(.Owl, night) > 0.3
+    assert number_of(.Blackbird, ichor.sound.Weather { rain: 0.6, ..morning }) < number_of(.Blackbird, morning) * 0.1
+    assert number_of(.Cricket, ichor.sound.Weather { rain: 0.6, ..night }) == 0.0
+    assert number_of(.Gull, ichor.sound.Weather { setting: .Sea, ..noon }) > 0.5 && number_of(.Gull, noon) == 0.0
+    assert number_of(.Owl, ichor.sound.Weather { setting: .Town, ..night }) == 0.0
+}
+
+/// All that is heard in forty-five seconds of a night next to a river.
+priv fn names_at_night(setting: ichor.sound.Setting) -> Vec<str> fails { ichor.motion.MotionError } {
+    let m = square(.Stone)?
+    let h = Hearing.new([])
+    h.grounds = ichor.sound.Grounds { grass: 1.0, shores: [ichor.sound.Shore { at: math.Vec3.new(8.0, 0.0, 0.0), long: 6.0, of: .River }] }
+    h.begin()
+    let out: Vec<f32> = []
+    for _ in 0..900 {
+        h.update(m, math.Vec3.new(0.0, 1.6, 0.0), ichor.sound.Weather { sun: -9.0, setting }, 0.05, 1, 1000000)
+        h.render(ichor.sound.Head { at: math.Vec3.new(0.0, 1.6, 0.0), forward: math.Vec3.X }, mut out, 64)
+        out.clear()
+    }
+    [x.name.clone() for x in h.mixer.hearing()]
+}
+
+test "a place has the voices of its outside, and none when it shall be silent" {
+    let own = names_at_night(.Own)?
+    assert own.contains("a river") && own.contains("a cricket") && own.contains("far crickets") && !own.contains("far traffic")
+    let town = names_at_night(.Town)?
+    assert town.contains("far traffic") && town.contains("a car") && !town.contains("a cricket")
+    assert names_at_night(.Nothing)?.len() == 0
+}

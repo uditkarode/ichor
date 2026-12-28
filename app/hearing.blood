@@ -151,6 +151,7 @@ priv fn Hearing.town(mut h: Hearing, ear: math.Vec3, street: bool, seconds: f32)
         let at = ear.add(aside).sub(along.scale(140.0)).sub(math.Vec3.new(0.0, 1.0, 0.0))
         let speed = dice.between(9.0, 14.0)
         let id = h.mixer.add("a car", ichor.sound.Maker.car(dice.state), at)
+        h.mixer.is_outside(id)
         h.cars.push(Drive { id, at, velocity: along.scale(speed), left: 280.0 / speed })
     }
     for c in mut h.cars {
@@ -179,10 +180,11 @@ pub fn Hearing.update(mut h: Hearing, m: ichor.motion.Motion, ear: math.Vec3, we
     h.knock(m)
     let began = std.perf.now_ns()
     let near = h.grounds.near(ear)
+    let half = h.grounds.half
     h.town(ear, weather.around(near).street && weather.loud > 0.0, seconds)
     h.go_outside(m, ear, weather, near, seconds, rounds)
     let places = h.mixer.places(ear)
-    h.acoustics.update(ear, places, rounds, began + budget_ns, { from, toward, reach => ichor.game.heard_from(m, from, toward, reach) })
+    h.acoustics.update(ear, places, rounds, began + budget_ns, { from, toward, reach => ichor.game.heard_from(m, half, from, toward, reach) })
     h.acoustics.fade(seconds)
     h.trace_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     h.worst_trace_ms = std.f64.max(h.worst_trace_ms, h.trace_ms)

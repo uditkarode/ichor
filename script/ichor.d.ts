@@ -469,7 +469,7 @@ declare module "ichor" {
     /** How far they make someone out in good light, and the degrees from left to right that they take in. Darkness, distance
      * and the edge of the eye make it slower. false for someone who takes no notice. */
     sight?: { readonly far?: number; readonly wide?: number } | false
-    /** How far they hear: 1 by default, 2 for twice as far, 0 for nothing. With 1 and nothing in between, they hear steps of someone who walks from 5 m away, who runs from 15 m, and who sneaks only when they touch. `ichor help sounds` has the others. */
+    /** How far they hear: 1 by default, 2 for twice as far, 0 for nothing. With 1 and nothing in between, they hear steps of someone who walks from 5 m away, who runs from 15 m, and who sneaks only when they touch. Rain and machines cover that. `ichor help sounds` has the others. */
     hearing?: number
     /** What they notice beside the player: kinds of things or characters. */
     notices?: readonly KindName[]
@@ -890,6 +890,15 @@ declare module "ichor" {
     readonly warmth?: number
     /** How strong all lamps are, 1 by default and 0 for a power cut. */
     readonly lamps?: number
+    /**
+     * What one hears of the outside. By itself a place sounds like what is there: a `base` in a town has far traffic and cars, and open ground
+     * has birds by day, crickets and an owl at night, wind in its trees, and its lakes, rivers and sea from where they are. A word is for a place
+     * that shall sound like another one, and "none" is silence. Rain and wind are heard as strong as they are here, except with "none".
+     * `ichor help outside` has more.
+     */
+    readonly outside?: "town" | "country" | "forest" | "sea" | "none"
+    /** How loud the outside is, with its rain and wind: 1 by default, 0.5 is 6 dB quieter, and 0 is silence. Characters hear steps through less of it. */
+    readonly outside_loud?: number
   }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -919,6 +928,7 @@ declare module "ichor" {
     base?: BaseName
     /** The open ground of a place without a `base`: its shape, its water and what grows on it. */
     land?: Land
+    /** The sky and the weather. What one hears of the outside goes by it too: `ichor help outside`. */
     look?: LookName | Look
     /** A sound file that plays as music, as `world.music` has it. It goes on over a change of places when both ask for the same. */
     music?: RecordingName

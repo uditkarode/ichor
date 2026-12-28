@@ -6,7 +6,8 @@ namespace ichor.sound
 @derive(Copy) pub struct Met { pub distance: f32, pub normal: math.Vec3, pub stuff: Stuff }
 
 /// A sound that has a place. `weight` says how much its acoustics matter beside those of others.
-@derive(Copy) pub struct Place { pub id: u64, pub at: math.Vec3, pub weight: f32 }
+/// For one that is known to be outside, `comes_in` is the share of the energy in each band that gets from there to the ear by all ways.
+@derive(Copy) pub struct Place { pub id: u64, pub at: math.Vec3, pub weight: f32, pub comes_in: Option<simd<f32, 4>> = .None }
 
 /// How a sound reaches the ear along one way.
 @derive(Copy) pub struct Arrival {
@@ -175,7 +176,8 @@ priv fn Acoustics.follow(mut a: Acoustics, places: [Place], until: u64, ask: |ma
                 let gone: [f32; 4] = [0.0; 4]
                 let tail = std.simd.f32x4.to_array(a.tail)
                 for b in 0..4 { gone[b] = std.f32.exp(-13.8 * p.at.distance(a.ear) / (SOUND_SPEED * tail[b])) }
-                let late = times(a.strength, std.simd.f32x4.from_array(gone))
+                let far = std.f32.max(p.at.distance(a.ear), 1.0)
+                let late = if p.comes_in is .Some(x) { scaled(x, 1.0 / (far * far)) } else { times(a.strength, std.simd.f32x4.from_array(gone)) }
                 a.routes.push(Route { id: p.id, at: p.at, weight: p.weight, open: 0.0, late, late_shown: late })
             }
             if near is .None {

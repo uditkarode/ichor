@@ -105,9 +105,9 @@ pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Moti
 }
 
 /// What `set` and `list` can name.
-const FIELDS: [str; 49] = [
+const FIELDS: [str; 50] = [
     "eye.x", "eye.y", "eye.z", "yaw", "pitch", "roll", "fov",
-    "sun.height", "sun.heading", "sun.strength", "haze", "clouds", "wind", "wind.heading", "night", "moon", "moon.height", "moon.heading", "moon.strength", "stars", "lamps", "warmth", "fog", "wet", "rain", "bloom",
+    "sun.height", "sun.heading", "sun.strength", "haze", "clouds", "wind", "wind.heading", "night", "moon", "moon.height", "moon.heading", "moon.strength", "stars", "lamps", "warmth", "fog", "wet", "rain", "outside.loud", "bloom",
     "exposure", "exposure.fixed", "adapts", "contrast", "saturation", "local", "balance", "aperture", "focus", "shutter", "sharpness", "vignette", "grain",
     "speed", "tune0", "tune1", "tune2", "tune3", "average", "between", "upscale", "budget", "dlss5",
 ]
@@ -147,6 +147,7 @@ fn Session.get(s: Session, name: str) -> Option<f32> {
         "fog" => .Some(l.fog)
         "wet" => .Some(l.wet)
         "rain" => .Some(l.rain)
+        "outside.loud" => .Some(s.hearing.outside_loud)
         "bloom" => .Some(l.bloom)
         "exposure" => .Some(l.exposure)
         "exposure.fixed" => .Some(l.fixed_exposure)

@@ -136,3 +136,16 @@ test "music and sounds that go on are there again after a saved game is loaded" 
         } catch { Wrong { json } => { assert json == "" }, _ => ? }
     }
 }
+
+test "rain covers what is quiet, and characters hear it again when the outside is silent" {
+    provide { std.sys.Host, ichor.script.Js, ichor.sound.Decoder } {
+        // A voice has 60 dB a meter away, which are 40 dB for someone who stands ten meters behind it.
+        let rule = BOX.replace("self.open = true", "self.sound(\"voice\"); self.after(0.5, \"opens\")").replace("  on:", "  events: { opens({ self }) { self.open = true } },\n  on:")
+        for x in [("{ from: \"night\" }", "\"voice \""), ("{ from: \"night\", rain: 1 }", "\"\""), ("{ from: \"night\", rain: 1, outside: \"none\" }", "\"voice \""), ("{ from: \"night\", rain: 1, outside_loud: 0.03 }", "\"voice \""), ("{ from: \"night\", wind: 30, outside: \"forest\" }", "\"\"")] {
+            let yard = YARD.replace("[0, 0, -2] }) }", "[0, 0, -2] }), ear: put(\"ear\", { at: [0, 0, -12], facing: \"north\" }) }").replace("  start:", "  look: ${x.0},\n  start:")
+            let play = OPENS.replace("bot.use(\"box\")", "bot.use(\"box\"); bot.wait(1)").replace("  },\n})\n", "    expect(world.thing(\"ear\").heard === ${x.1}, `it heard $${world.thing(\"ear\").heard}`)\n  },\n})\n")
+            let answer = tried_sounds([("kinds/box.ts", rule.clone()), ("kinds/ear.ts", EAR), ("places/yard.ts", yard), ("tests/opens.ts", play)], [])?
+            assert answer.contains("\"ok\":true,\"passed\":1")
+        }
+    }
+}

@@ -73,6 +73,8 @@ export const host = {
   overlaps(b: Block, past = -1): number[] { return numbers("overlaps", "", ...b.at, ...b.half, b.turn, past) },
   /** Lux at a point, from the sky and all lamps that reach it. */
   light(at: V3): number { return numbers("light", "", ...at)[0]! },
+  /** The decibels, dB(A), of the wind, the rain, the water and what else goes on outside, as much of it as comes to a point. */
+  noise(at: V3): number { return numbers("noise", "", ...at)[0]! },
 
   // --- Things. They are numbered in the order that the place has them in.
 

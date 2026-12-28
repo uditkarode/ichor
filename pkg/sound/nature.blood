@@ -45,11 +45,11 @@ priv fn Nature.recipe(n: Nature) -> Recipe {
         .Grass => Recipe { a: Layer { hz: 2300.0, k: 1.4, loud: 0.5 }, b: Layer { hz: 6200.0, k: 1.2, loud: 1.0 }, whole: 0.5 }
         .Rain => Recipe {
             a: Layer { hz: 560.0, k: 1.8, loud: 1.25 }, b: Layer { hz: 2500.0, k: 1.6, loud: 0.5 }, c: Layer { hz: 1700.0, k: 1.0, grains: 900.0, loud: 0.65 }
-            drips: Drips { every: 16.0, low: 1300.0, high: 5200.0, fade: 0.02, loud: 0.45 }, whole: -3.5
+            drips: Drips { every: 16.0, low: 1300.0, high: 5200.0, fade: 0.012, loud: 0.6 }, whole: -3.5
         }
         .RainOnLeaves => Recipe {
             a: Layer { hz: 620.0, k: 1.5, loud: 1.0 }, b: Layer { hz: 4700.0, k: 1.9, loud: 0.8 }, c: Layer { hz: 1400.0, k: 1.0, grains: 420.0, loud: 0.8 }
-            drips: Drips { every: 11.0, low: 500.0, high: 2200.0, fade: 0.012, loud: 0.65 }, whole: -2.5
+            drips: Drips { every: 11.0, low: 600.0, high: 3200.0, fade: 0.006, loud: 1.2 }, whole: -2.5
         }
         .RainOnRoof => Recipe {
             a: Layer { hz: 300.0, k: 1.2, loud: 1.0 }, b: Layer { hz: 1700.0, k: 1.7, loud: 0.5 }, c: Layer { hz: 700.0, k: 0.9, grains: 320.0, loud: 0.9 }
@@ -140,7 +140,7 @@ priv fn Bed.next_shares(mut b: Bed, seconds: f32, blows: f32) -> Shares {
     b.wait -= seconds
     if b.wait <= 0.0 {
         b.wait = b.dice.between(1.5, 7.0)
-        let deep: f32 = match b.of { .Hum => 4.0, .Rain | .RainOnLeaves | .RainOnRoof => 2.2, .RainOnPanes => 4.0, .Crickets => 2.5, .River => 1.2, .Room => 0.8, _ => 2.0 }
+        let deep: f32 = match b.of { .Hum => 4.0, .Rain | .RainOnLeaves | .RainOnRoof => 3.0, .RainOnPanes => 4.0, .Crickets => 2.5, .River => 1.2, .Room => 0.8, _ => 2.0 }
         b.drift_goal = b.dice.swing() * deep
     }
     b.drift += (b.drift_goal - b.drift) * (1.0 - std.f32.exp(-seconds / 1.8))

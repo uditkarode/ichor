@@ -19,8 +19,8 @@ pub fn Creature.word(c: Creature) -> str {
 }
 
 /// Decibels a meter away from it, while it calls.
-priv fn Creature.level(c: Creature) -> f32 {
-    match c { .Blackbird | .Chaffinch | .Tit => 74.0, .Robin => 71.0, .Sparrow => 67.0, .Pigeon => 74.0, .Owl => 80.0, .Gull => 82.0, .Cricket => 55.0 }
+fn Creature.level(c: Creature) -> f32 {
+    match c { .Blackbird | .Chaffinch | .Tit => 80.0, .Robin => 77.0, .Sparrow => 72.0, .Pigeon => 78.0, .Owl => 84.0, .Gull => 84.0, .Cricket => 58.0 }
 }
 
 /// Seconds between two calls of one that goes on, at least and at most.
