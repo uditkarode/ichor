@@ -7,10 +7,10 @@ export default character({
   state: { along: false, whistled: -60 },
   hint: ({ self }) => (self.along ? "Ask Mira to wait" : "Ask Mira to come along"),
   on: {
-    use({ self, by }) {
+    use({ self, by, world }) {
       self.along = !self.along
       if (self.along) {
-        self.say("I'm behind you. Press F and I'll whistle for the guard.")
+        self.say(`I'm behind you. Press ${(world.settings.keys["whistle"] ?? "f").toUpperCase()} and I'll whistle for the guard.`)
         self.follow(by, { distance: 2.5 })
       } else {
         self.say("I'll wait here.")

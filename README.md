@@ -184,9 +184,10 @@ If something looks wrong while you play, press `m` at that moment, and then tell
 - **Ways to move:** cars, vans and mopeds that the player and others drive, ladders and ropes to climb, and lakes and pools to swim and dive in, where light things float
 - **Cameras:** through the eyes of the player, from behind, from the side or from above
 - **Stories:** talks where the player picks an answer, and short films with their own cameras
+- **Hands:** the player can see their own arms and body, aim and reload. People can wear hats, masks and bags
 - **Fights:** things that shoot, fly, hit and explode, and enemies that come in waves
 - **Screens:** menus, health bars, lists and buttons, written like a web page. Text can be in many languages
-- **Saves and settings:** saved games, a pause menu, and settings for sound, mouse and keys
+- **Saves and settings:** saved games, a pause menu, and settings for sound, mouse, keys and gamepads
 - **Sound:** steps, doors, voices and music. You can also add your own sound files
 
 `ichor help` tells the agent how to use each of these.
