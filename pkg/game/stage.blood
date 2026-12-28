@@ -3,7 +3,7 @@
 namespace ichor.game
 
 /// What the scripts hand over about the scene of a place: see script/runtime/handover.ts.
-@derive(std.Json) pub struct Base { pub scene: Option<str>, pub start: Vec<f64>, pub cuts: Vec<Piece>, pub boxes: Vec<Slab>, pub lamps: Vec<Lamp> }
+@derive(std.Json) pub struct Base { pub scene: Option<str>, pub start: Vec<f64>, pub cuts: Vec<Piece>, pub doorways: Vec<Piece>, pub boxes: Vec<Slab>, pub lamps: Vec<Lamp> }
 @derive(std.Json) pub struct Piece { pub at: Vec<f64>, pub half: Vec<f64>, pub turn: f64 }
 @derive(std.Json) pub struct Slab { pub block: Piece, pub material: str }
 @derive(std.Json) pub struct Lamp { pub at: Vec<f64>, pub lumen: f64 }
@@ -75,6 +75,7 @@ pub fn scene_of(b: Base, engine: str) -> ichor.scene.Scene needs { std.sys.Fs } 
     let _ = s.light_lanterns()
     let _ = s.light_spots()
     let _ = s.light_windows()
+    s.doorways = [block_of(p) for p in b.doorways]
     s.view.eye = vec(b.start, 0).add(math.Vec3.new(0.0, 1.6, 0.0))
     s
 }

@@ -399,7 +399,7 @@ declare module "ichor" {
   export interface Where {
     /** In an area, anywhere that it fits. */
     readonly in?: AreaName
-    /** On top of a thing or a surface. */
+    /** On top of a thing or a surface, or inside a thing whose `top` is below its height, as in an open safe. */
     readonly on?: ThingName | SurfaceName
     /** With its back to a wall of the area. */
     readonly against?: Direction
@@ -410,7 +410,7 @@ declare module "ichor" {
     readonly at?: Spot | Vec3
     /** In a doorway, as a door is: "office.door". */
     readonly fills?: Spot
-    /** Which side of `next_to`. */
+    /** Which side of `next_to`. Left and right are those of someone who faces its front. */
     readonly side?: Direction | "left" | "right" | "front" | "behind"
     /** Meters between it and `next_to`, or from the wall. */
     readonly gap?: number

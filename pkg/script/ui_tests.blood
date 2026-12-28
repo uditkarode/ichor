@@ -4,21 +4,21 @@ namespace ichor.script
 /// As the engine checks games, but for the files of the runtime.
 priv const CHECKS: str = "--strict --noUncheckedIndexedAccess --exactOptionalPropertyTypes --noImplicitReturns --noFallthroughCasesInSwitch --noImplicitOverride --noPropertyAccessFromIndexSignature --noUnusedLocals --noUnusedParameters --allowUnreachableCode false --allowUnusedLabels false --noUncheckedSideEffectImports --erasableSyntaxOnly --verbatimModuleSyntax --isolatedModules --forceConsistentCasingInFileNames --target es2023 --lib es2023 --module esnext --moduleResolution bundler --jsx react-jsx --jsxImportSource ichor --pretty false --ignoreConfig --noEmitOnError --rootDir script"
 
-priv struct Wrong { why: str }
+struct Wrong { why: str }
 
-/// Turns the tests into JavaScript in a folder.
-priv fn compile(folder: str) needs { std.sys.Host } fails { Wrong, std.sys.IoError } {
+/// Turns tests of script/tests into JavaScript in a folder.
+fn compile(folder: str, tests: str) needs { std.sys.Host } fails { Wrong, std.sys.IoError } {
     if !std.sys.Fs.exists("build/tsrs/tsrs")? { fail Wrong { why: "tools/fetch_tsrs.sh has to run first" } }
     let c = std.sys.command("build/tsrs/tsrs")
     for a in CHECKS.split(" ") { std.sys.arg(mut c, a) }
-    for a in ["--outDir", folder.clone(), "script/ichor.d.ts", "script/tests/ui.tsx"] { std.sys.arg(mut c, a) }
+    for a in ["--outDir", folder.clone(), "script/ichor.d.ts", "script/tests/$tests"] { std.sys.arg(mut c, a) }
     let _ = try { std.sys.Process.run(c)? } catch { std.sys.Nonzero { output } => fail Wrong { why: output.stdout }, _ => ? }
 }
 
 test "the screens of games are laid out, painted and pressed as they should be" { provide { std.sys.Host, Js } {
     let folder = std.r#test.TempDir.with_prefix("ichor-ui")?
     defer folder.close_quiet()
-    compile(folder.path())?
+    compile(folder.path(), "ui.tsx")?
     let s = Script.new()
     defer s.drop()
     for name in ["runtime/ui.js", "runtime/refusal.js", "runtime/metrics.js", "tests/layouts.js"] { s.add(name, std.sys.Fs.read_text(folder.join(name)?)?) }

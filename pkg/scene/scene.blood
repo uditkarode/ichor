@@ -154,6 +154,8 @@ pub struct Scene {
     /// Values that a session starts with, by the names that the command `set` has for them.
     pub settings: Vec<(str, f32)> = []
     pub people: Vec<Placed> = []
+    /// Doorways that people walk through, from one side of their wall to the other, with the way through along z.
+    pub doorways: Vec<Block> = []
 }
 
 pub const ATTRIBUTE_WORDS: u64 = 4
