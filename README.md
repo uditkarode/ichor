@@ -38,7 +38,7 @@ At night its lamps burn: `build/ichor do set look=night`, or `look=dusk`. `tools
 
 ### Other scenes
 
-`scene=` takes any glTF file whose textures are DDS, PNG, JPEG or WebP files beside it. `people=0` leaves the people of the street out.
+`scene=` takes `.gltf` and `.glb` files with DDS, PNG, JPEG or WebP textures. `people=0` leaves the people of the street out. Figures with bones in such files are not shown yet.
 
 ```sh
 build/ichor open scene=Sponza/glTF/Sponza.gltf people=0

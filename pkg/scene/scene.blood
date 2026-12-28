@@ -95,7 +95,13 @@ pub fn Material.glows(m: Material) -> bool { m.emissive.x + m.emissive.y + m.emi
     pub to_world: math.Transform
 }
 
-pub struct TextureFile { pub path: str, pub srgb: bool }
+pub struct TextureFile {
+    pub path: str
+    pub srgb: bool
+    /// Where the picture begins in its file and how many bytes it has, or no bytes for the whole file.
+    pub at: u64 = 0
+    pub size: u64 = 0
+}
 
 @derive(Copy) pub struct View {
     pub eye: math.Vec3 = math.Vec3 { x: 0.0, y: 1.6, z: 4.0 }
@@ -221,9 +227,9 @@ pub fn Scene.add_vertex(mut s: Scene, p: math.Vec3, n: math.Vec3, t: math.Vec3, 
 }
 
 /// The path of a texture as an index, added once.
-pub fn Scene.add_texture(mut s: Scene, path: str, srgb: bool) -> u32 {
-    for i in 0..s.textures.len() { if s.textures[i].srgb == srgb && s.textures[i].path == path { return i.to_u32() } }
-    s.textures.push(TextureFile { path: path.clone(), srgb })
+pub fn Scene.add_texture(mut s: Scene, f: TextureFile) -> u32 {
+    for i in 0..s.textures.len() { if s.textures[i].srgb == f.srgb && s.textures[i].at == f.at && s.textures[i].path == f.path { return i.to_u32() } }
+    s.textures.push(f.clone())
     (s.textures.len() - 1).to_u32()
 }
 
