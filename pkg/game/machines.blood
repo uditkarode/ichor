@@ -8,8 +8,9 @@ namespace ichor.game
 /// A part of the scene that is a wheel: its thing, the number of the wheel, and where the part is on the thing.
 @derive(Copy) struct Turning { thing: u64, wheel: u64, own: math.Transform }
 
-/// The thing that the player rides in, the way that it goes, and how far behind and above their head the camera is meanwhile.
-@derive(Copy) pub struct Riding { pub thing: u64, pub heading: f32, pub back: f32, pub up: f32 }
+/// The thing that the player rides in or climbs, the way that it goes, and how far behind and above their head the camera is meanwhile. Below 0
+/// it stays where it is for someone on foot.
+@derive(Copy) pub struct Riding { pub thing: Option<u64>, pub heading: f32, pub back: f32, pub up: f32 }
 
 /// The part of the radius of its wheels that is free below a car.
 priv const CLEARANCE: f32 = 0.8
@@ -66,8 +67,12 @@ fn Stage.park(mut st: Stage, m: ichor.motion.Motion) fails { ichor.motion.Motion
 }
 fn Stage.is_parked(st: Stage, m: ichor.motion.Motion, thing: u64) -> bool { if m.rig_of(thing) is .Some(n) { n < st.parked.len() && st.parked[n] && m.mode(thing) == .Loose } else { false } }
 
-/// Where the camera is behind someone, who may ride in something.
-pub fn Stage.behind(st: Stage, s: Shoulder) -> Shoulder { if st.riding is .Some(r) { Shoulder { back: r.back, right: 0.0, up: r.up, past: .Some(r.thing) } } else { s } }
+/// Where the camera is behind someone, who may ride in something or climb it.
+pub fn Stage.behind(st: Stage, s: Shoulder) -> Shoulder {
+    let .Some(r) = st.riding else { return s }
+    if r.back < 0.0 { return s }
+    Shoulder { back: r.back, right: 0.0, up: r.up, past: r.thing }
+}
 
 /// Answers the questions about what this file is for.
 fn Stage.answer_machine(mut st: Stage, mut m: ichor.motion.Motion, what: str, n: [f64]) -> Option<Answer> fails { ichor.motion.MotionError } {
@@ -86,7 +91,7 @@ fn Stage.answer_machine(mut st: Stage, mut m: ichor.motion.Motion, what: str, n:
                 st.riding = .None
                 return .Some(done)
             }
-            st.riding = .Some(Riding { thing: n[0].to_u64(), heading: n[4].to_f32(), back: n[6].to_f32(), up: n[7].to_f32() })
+            st.riding = .Some(Riding { thing: past(n[0]), heading: n[4].to_f32(), back: n[6].to_f32(), up: n[7].to_f32() })
             st.pawn = ichor.motion.Pawn.new(vec(n, 1))
             st.pawn.on_ground = true
             st.eyes = n[5].to_f32()

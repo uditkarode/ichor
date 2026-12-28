@@ -6,6 +6,8 @@ import { nearest, Refusal } from "./refusal.js"
 import { settings } from "./settings.js"
 import { add, clamp, distance, flat, headingTo, sub, turned, wrapped } from "./vec.js"
 import { inWords, REST } from "./world.js"
+import { endsOf, isStraight, onward, wayTo } from "./climbing.js"
+import type { Via } from "./climbing.js"
 import { routeOf, steer, vehicleOf } from "./vehicles.js"
 import type { Input, World } from "./world.js"
 import type { Screens } from "./screens.js"
@@ -154,7 +156,7 @@ export class Bot {
     const to = typeof where === "string" ? (how.near === undefined ? this.w.map.before(where, this.w.s.player.at) : null) ?? this.point(where) : where
     this.goNear(to, how.near ?? (typeof where === "string" && this.w.person(where) ? 1 : 0.3), name, how)
   }
-  protected goNear(to: V3, near: number, name: string, how: { run?: boolean; sneak?: boolean }): void {
+  protected goNear(to: V3, near: number, name: string, how: { run?: boolean; sneak?: boolean; climbs?: boolean }): void {
     const w = this.w
     const p = w.s.player
     if (p.rides) this.leave()
@@ -162,16 +164,21 @@ export class Bot {
     let held = 0
     let planned = -1
     const begun = w.s.time
-    while (flat(p.at, to) > near) {
+    const ladders = w.s.things.some(t => w.kindOf(t).climb)
+    while (flat(p.at, to) > near || (ladders && Math.abs(p.at[1] - to[1]) > 1.2)) {
       if (this.over()) return
       if (w.s.screens.paused) this.goOn()
+      if (p.climbs) { if (how.climbs) return; this.tick({ jump: true }); continue }
       if (!way || held > 0.7 || w.s.time - planned > 4) {
         if (held > 0.7) this.around()
         held = 0
         planned = w.s.time
-        way = host.way(p.at, to)
+        way = wayTo(w, p.at, to)
         // A door may still be on its way.
-        for (let k = 0; !way && k < 180 && w.turns(); k++) { this.tick(); way = host.way(p.at, to) }
+        for (let k = 0; !way && k < 180 && w.turns(); k++) { this.tick(); way = wayTo(w, p.at, to) }
+        const via = way || !ladders ? null : onward(w, p.at, to)
+        if (via) { this.climbAlong(via); this.step = `go to ${name}`; continue }
+        if (!way && ladders && isStraight(p.at, to)) way = [to]
         if (!way) throw this.noWay(to, name)
       }
       while (way.length > 1 && flat(p.at, way[0]!) < 0.25) way.shift()
@@ -185,6 +192,27 @@ export class Bot {
       held = off < 1 && flat(from, p.at) < 0.003 ? held + TICK : Math.max(held - TICK, 0)
       if (w.s.time - begun > LONGEST_WAY) throw new Failed(`the player does not get to ${name} in ${LONGEST_WAY} seconds. They are ${flat(p.at, to).toFixed(1)} m away, in ${w.map.areaOf(p.at) ?? "no area"}`)
     }
+  }
+  /** Goes to one end of something to climb, and climbs to the other one. */
+  private climbAlong(via: Via): void {
+    const w = this.w, p = w.s.player, t = w.thing(via.on)!
+    if (flat(p.at, via.from) > 0.35) this.goNear(via.from, 0.25, via.on, { climbs: true })
+    this.step = `climb ${via.on}`
+    for (let k = 0; k < 240 && !p.climbs && !this.over(); k++) { const there = this.turnTo(headingTo(p.at, t.at), 0); this.tick(there ? { ahead: 0.6 } : {}) }
+    this.tick()
+    for (let k = 0; k < 3600 && p.climbs && !this.over(); k++) this.tick({ ahead: via.rises ? 1 : -1 })
+    if (!this.over() && (p.climbs || flat(p.at, via.to) > 1.5)) throw new Failed(`the player can't climb ${via.on} ${via.rises ? "up" : "down"}`, { blocked: [via.on] })
+  }
+  /** Climbs something from the end that is nearer to the other one. */
+  climb(name: string): void {
+    this.step = `climb ${name}`
+    const w = this.w, t = w.thing(name)
+    if (!t) throw new Failed(`there is no thing "${name}"`, { valid: w.s.things.filter(x => w.kindOf(x).climb).map(x => x.name) })
+    if (!w.kindOf(t).climb) throw new Failed(`nobody can climb ${name}`, { example: "climb: true" })
+    const ends = endsOf(w, t)
+    if (!ends?.high) throw new Failed(ends ? `there is no floor to get off ${name} at its upper end` : `there is no place to stand at the lower end of ${name}`)
+    const rises = Math.abs(w.s.player.at[1] - ends.low[1]) < Math.abs(w.s.player.at[1] - ends.high[1])
+    this.climbAlong({ on: name, rises, from: rises ? ends.low : ends.high, to: rises ? ends.high : ends.low })
   }
   /** Gets out of what the player rides in. */
   leave(): void {
@@ -286,7 +314,7 @@ export class Bot {
     }
     const sees = w.s.player.target
     const def = t ? w.kindOf(t) : w.characterOf(w.person(name)!)
-    if (!def.on?.["use"] && !("carry" in def && def.carry) && !("drives" in def && def.drives)) {
+    if (!def.on?.["use"] && !("carry" in def && def.carry) && !("drives" in def && def.drives) && !("climb" in def && def.climb)) {
       const plain = this.files.plain.has(x.kind)
       throw new Failed(`${name} can't be used: ${plain ? `there is no kinds/${x.kind}.ts, so it only stands there` : `its kind ${x.kind} has no \`use\` rule and no \`carry\``}`, { example: plain ? `kinds/${x.kind}.ts: export default kind({ model: "${x.kind}", carry: true })` : "on: { use({ self, by }) { } }" })
     }

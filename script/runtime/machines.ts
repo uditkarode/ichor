@@ -25,6 +25,19 @@ const TOPICS: { words: RegExp; answer: object }[] = [
       more: "ichor help Drives",
     },
   },
+  {
+    words: /^(climb(s|ing|ers?)?|ladders?|vines?|ropes?|ledges?|edges?|pull(s|_up|s_up)?)$/,
+    answer: {
+      about: "A kind with `climb: true` is a ladder, a vine or a rope. Whoever walks against it or uses it gets on: W goes up, S goes down, shift is faster and space jumps off. At the upper end they step onto the floor there, and whoever walks off the edge above it catches hold of it.",
+      a_ladder: "// kinds/ladder.ts\nexport default kind({ model: \"ladder\", climb: true })\n// Its foot stands on the lower ground, before a wall that is about as high as it is.\nladder: put(\"ladder\", { at: [0, 0, 1.6], facing: 0 })",
+      a_rope: "export default kind({ model: { box: [0.05, 4, 0.05], color: \"#a58a5a\" }, body: \"thin\", climb: true })",
+      ledges: "// game.ts\nplayer: { pulls_up: 2 }\n// Before an edge that is up to 2 meters high, space pulls the player up on it.",
+      characters: "`goTo`, `follow` and `patrol` go up and down ladders where nobody can walk, between places on the ground of the level, such as below and above a cliff.",
+      a_test: "bot.climb(\"ladder\")\n// bot.goTo takes ladders by itself, too: bot.goTo([0, 2.5, 0])",
+      rules: "player.climbs is what they climb, or null.",
+      more: "ichor help platforms",
+    },
+  },
 ]
 export function machineHelp(word: string): object | null {
   const found = TOPICS.find(t => t.words.test(word))

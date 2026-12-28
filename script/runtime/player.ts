@@ -435,7 +435,7 @@ export class Player extends Bot {
     const { w } = this
     const near = this.usable().filter(x => flat(x.at, w.s.player.at) < 4)
     const deeds: [number, () => void][] = [
-      [3, () => this.wander()], [2, () => this.climb()], [2, () => this.mash(this.between(1, 3))], [0.5, () => this.wait(this.between(0.5, 3))],
+      [3, () => this.wander()], [2, () => this.scramble()], [2, () => this.mash(this.between(1, 3))], [0.5, () => this.wait(this.between(0.5, 3))],
       [this.isArmed() ? 4 : 0, () => this.fling()], [near.length ? 3 : 0, () => { const x = this.pick(near); this.use(x.name); if (this.chance() < 0.5) this.use(x.name) }],
       [this.files.game.keys ? 1 : 0, () => this.press(this.pick(Object.values(this.files.game.keys!)))],
     ]
@@ -459,7 +459,7 @@ export class Player extends Bot {
     }
   }
   /** Runs at something and jumps, to get onto or over it. */
-  private climb(): void {
+  private scramble(): void {
     const { w } = this
     const all = w.s.things.filter(t => !t.gone && t.shown && !t.holder && w.map.sizeOf(t.model)[1] < 1.4 && w.map.sizeOf(t.model)[0] > 0.2)
     if (!all.length) return this.wander()

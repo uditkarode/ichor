@@ -9,6 +9,8 @@ import { add, ahead, byHeading, clamp, distance, dot, flat, headingTo, RADIANS, 
 import { short } from "./story.js"
 import { facesAim } from "./shots.js"
 import { mostOf, pullUpAt, secondsOf } from "./stances.js"
+import { climbs, getOn, isStraight, onward, wayTo } from "./climbing.js"
+import type { Via } from "./climbing.js"
 import { getIn, rideOn } from "./vehicles.js"
 import type { Route } from "./vehicles.js"
 
@@ -36,8 +38,9 @@ export interface TaskState {
   planned: number
   /** Seconds without getting on. */
   held: number
-  /** For someone who drives. */
+  /** For someone who drives, and for someone whose way goes up or down a ladder. */
   route?: Route
+  via?: Via | null
 }
 export const resting = (time: number): TaskState => ({ name: "none", begun: time, run: false, sneak: false, to: null, who: null, from: null, distance: 0, until: 0, heading: 0, step: 0, what: null, place: null, gesture: null, way: null, planned: -1, held: 0 })
 
@@ -100,8 +103,23 @@ function glide(p: PersonState, to: V3, dt: number): number {
   return d
 }
 
-/** Goes on along a way to `to`. Returns "there", "on" or "stuck". */
+/** Goes on along a way to `to`, up and down ladders too. Returns "there", "on" or "stuck". */
 function walk(w: World, p: PersonState, to: V3, near: number, dt: number): "there" | "on" | "stuck" {
+  const t = p.task
+  if (t.via) {
+    const { via } = t, how = walkTo(w, p, via.from, 0.15, dt), ladder = w.thing(via.on)
+    if (how === "on" && ladder) return how
+    t.via = t.way = null
+    if (how === "there" && ladder) getOn(w, p, ladder, via.rises)
+    return how === "stuck" ? how : "on"
+  }
+  const how = walkTo(w, p, to, near, dt)
+  if (how !== "stuck") return how
+  t.via = onward(w, p.at, to)
+  return t.via ? "on" : how
+}
+/** The same over the ground alone. */
+function walkTo(w: World, p: PersonState, to: V3, near: number, dt: number): "there" | "on" | "stuck" {
   const t = p.task
   const now = w.s.time
   const body = bodyOf(w, p)
@@ -111,7 +129,7 @@ function walk(w: World, p: PersonState, to: V3, near: number, dt: number): "ther
   // A goal that moves needs a new way now and then, and so does someone who does not get on.
   if (!t.way || (last && flat(last, to) > 0.5 && now - t.planned > 0.4) || t.held > 0.8) {
     if (t.held > 0.8) t.held = 0
-    t.way = host.way(p.at, to)
+    t.way = wayTo(w, p.at, to) ?? (p.free !== undefined && isStraight(p.at, to) ? [to] : null)
     t.planned = now
     if (!t.way) return "stuck"
   }
@@ -314,6 +332,7 @@ const GLANCE = 1.05
 /** Moves someone on with their task. */
 export function moveOn(w: World, p: PersonState, dt: number): void {
   if (p.rides) { rideOn(w, p, dt); return }
+  if (p.climbs && climbs(w, p, dt)) return
   const { heading } = p
   if (!isHeld(w, p, dt)) {
     if ((p.posture === "sits" && (!SEATED.has(p.task.name) || (p.task.name === "act" && bodyOf(w, p) && !SITTING.has(p.task.gesture!))) && !(p.task.name === "sit" && p.task.step > 1)) || (p.posture === "lies" && !LYING.has(p.task.name))) getUp(w, p)

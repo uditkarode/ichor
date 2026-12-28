@@ -27,6 +27,7 @@ export interface KindDef {
   pose?: (event: any) => Pose
   travel?: (event: any) => Travel
   drives?: boolean | Drives
+  climb?: boolean
   on?: Record<string, Rule>
   events?: Record<string, Rule>
 }
@@ -45,7 +46,7 @@ export interface CharacterDef {
   on?: Record<string, Rule>
   events?: Record<string, Rule>
 }
-export interface PlayerDef { view?: "eyes" | "behind"; camera_back?: number; camera_right?: number; camera_up?: number; figure?: string; walk?: number; run?: number; sneak?: number; reach?: number; throws?: number }
+export interface PlayerDef { view?: "eyes" | "behind"; camera_back?: number; camera_right?: number; camera_up?: number; figure?: string; walk?: number; run?: number; sneak?: number; reach?: number; throws?: number; pulls_up?: number }
 export interface GameDef { title: string; first: string; state?: Record<string, Data>; player?: PlayerDef; keys?: Record<string, string>; menu?: false | Partial<Record<"save" | "settings" | "restart" | "quit", boolean>> }
 export interface Put { put: string; where: Record<string, any> }
 export interface PlaceDef {

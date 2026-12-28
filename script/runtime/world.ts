@@ -37,6 +37,8 @@ import type { Menu } from "./menu.js"
 import type { Held as UiHeld } from "./ui.js"
 import { drive, driverOf, getIn, getOut, isVehicle, lampsOff, isLost, ride, ridersIn, seatLeft, SEATED_EYES, speedOf, vehicleOf, driveTask } from "./vehicles.js"
 import type { RideState } from "./vehicles.js"
+import { catchOn, climb, climbOnto, pullUpHere } from "./climbing.js"
+import type { ClimbState } from "./climbing.js"
 import { headingTo, wrapped, add, ahead, byHeading, byTilt, clamp, degrees, distance, dot, flat, headingOf, RADIANS, scale, sub, times, turned, unit } from "./vec.js"
 
 export interface ThingState {
@@ -122,6 +124,9 @@ export interface PersonState {
   pushed: V3
   /** What they ride in, and until when nothing that drives hits them again. */
   rides?: RideState | null
+  /** What they climb, and until when they get on nothing after that. */
+  climbs?: ClimbState | null
+  free?: number
   struck?: number
 }
 /** A sound that goes on: of a thing or a character, or at a point. */
@@ -250,7 +255,7 @@ export const freshPose = (): ThingState["pose"] => ({ now: [0, 0, 0, 0, 0], from
 /** The other way around, for what a rule gives as `who` or `by`. */
 const STATE = Symbol("state")
 /** What things and people have from the engine that a state can have under the same name, for games that count it by themselves. */
-const OWN_NAMES = new Set(["speed", "driver", "riders", "vehicle"])
+const OWN_NAMES = new Set(["speed", "driver", "riders", "vehicle", "climbs"])
 
 export class World {
   /** Copies from before a change of the files that a rule showed in each tick. They go when no rule does that any more. */
@@ -368,7 +373,7 @@ export class World {
 
   kindOf(t: ThingState): KindDef { return this.files.kinds.get(t.kind)! }
   characterOf(p: PersonState): CharacterDef { return this.files.characters.get(p.kind)! }
-  get hands(): Required<Omit<PlayerDef, "figure">> { return { view: "eyes", walk: 1.6, run: 4, sneak: 0.9, reach: 2, throws: 9, camera_back: 2.2, camera_right: 0.75, camera_up: 0.15, ...this.files.game.player } }
+  get hands(): Required<Omit<PlayerDef, "figure">> { return { view: "eyes", walk: 1.6, run: 4, sneak: 0.9, reach: 2, throws: 9, camera_back: 2.2, camera_right: 0.75, camera_up: 0.15, pulls_up: 0, ...this.files.game.player } }
   /** Meters back, to the right and up from the player's head to the camera, or null when that is in their eyes. */
   get shoulder(): V3 | null { const h = this.hands; return h.view === "behind" ? [Math.max(h.camera_back, 0), h.camera_right, h.camera_up] : null }
   modelOf(t: ThingState): ModelDef | null { return this.files.models.get(t.model) ?? null }
@@ -591,6 +596,7 @@ export class World {
       is_player: o => me(o) === w.s.player,
       facing: o => ahead(me(o).heading, me(o) === w.s.player ? w.s.player.pitch : 0),
       speed: o => { const t = vehicleOf(w, me(o)); return t ? Math.abs(speedOf(t)) : Math.hypot(me(o).speed, me(o).side) },
+      climbs: o => { const c = me(o).climbs; return c && w.thing(c.on) ? w.faceOf(c.on) : null },
       vehicle: o => { const t = vehicleOf(w, me(o)); return t && w.shapeOf(t) },
       sneaks: o => me(o).sneaks,
       posture: o => me(o).posture,
@@ -607,7 +613,7 @@ export class World {
       },
       shoot: (o, how?: Shot) => hitFor(w, shoot(w, me(o), how)),
       launch: (o, kind: string, speed: number, how?: object) => launch(w, me(o), kind, speed, how as Shot & Record<string, unknown>),
-      put: (o, where) => { const p = me(o); w.comeBack(p); if (p.rides) getOut(w, p, true); const r = w.resting(p, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
+      put: (o, where) => { const p = me(o); w.comeBack(p); if (p.rides) getOut(w, p, true); w.letGoOf(p); const r = w.resting(p, where); p.at = r.at; p.heading = headingOf(r.turn); p.posture = "stands"; p.seat = p.act = null; if (p === w.s.player) host.stand(p.at) },
       has: (o, what: string) => me(o).items.some(n => n === what || w.thing(n)?.kind === what),
       give: (o, what) => w.take(me(o), w.thingOf(what), true),
       drop: (o, what) => {
@@ -820,7 +826,9 @@ export class World {
     t.stuck = null
   }
   /** Lets a character fall with a push. */
-  fall(p: PersonState, push: V3): void { if (p.rides) getOut(this, p, true); p.task = { ...resting(this.s.time), name: "fall", from: push }; p.act = null; p.sneaks = false }
+  fall(p: PersonState, push: V3): void { if (p.rides) getOut(this, p, true); if (p.climbs) { this.letGoOf(p); p.at[1] = host.open(p.at[0], p.at[2]) ?? p.at[1] } p.task = { ...resting(this.s.time), name: "fall", from: push }; p.act = null; p.sneaks = false }
+  /** Someone does not climb any more, because they are put somewhere else or fall. */
+  letGoOf(p: PersonState): void { if (!p.climbs) return; p.stance = p.climbs.before; p.climbs = null; if (p === this.s.player) host.ride(null) }
   /** Puts a character of the place back that a rule took away. */
   comeBack(p: PersonState): void {
     if (this.isThere(p)) return
@@ -1095,7 +1103,7 @@ export class World {
   /** What the player looks at and can use. */
   private aim(): string | null {
     const p = this.s.player
-    if (p.rides) return null
+    if (p.rides || p.climbs) return null
     const from = this.eyes(p)
     const look = ahead(p.heading, p.pitch)
     let best: string | null = null
@@ -1123,13 +1131,13 @@ export class World {
     for (const t of this.s.things) {
       if (t.holder || t.gone || !t.shown) continue
       const def = this.kindOf(t)
-      if (!def.carry && !def.on?.["use"] && !def.drives) continue
+      if (!def.carry && !def.on?.["use"] && !def.drives && !def.climb) continue
       const size = this.map.sizeOf(t.model)
       if (flat(t.at, from) > reach + Math.max(size[0], size[2])) continue
       const [x, y, z] = turned([-t.turn[0], -t.turn[1], -t.turn[2], t.turn[3]], sub(from, t.at))
       const near_side = add(t.at, turned(t.turn, [clamp(x, -size[0] / 2, size[0] / 2), clamp(y, 0, size[1]), clamp(z, -size[2] / 2, size[2] / 2)]))
       // Something as large as a car is looked at wherever a look meets it.
-      const met = def.drives ? sub(add(from, scale(look, reach * 0.6)), t.at) : null
+      const met = def.drives || def.climb ? sub(add(from, scale(look, reach * 0.6)), t.at) : null
       const there = met && turned([-t.turn[0], -t.turn[1], -t.turn[2], t.turn[3]], met)
       consider(t, there ? add(t.at, turned(t.turn, [clamp(there[0], -size[0] / 2, size[0] / 2), clamp(there[1], 0, size[1]), clamp(there[2], -size[2] / 2, size[2] / 2)])) : add(t.at, turned(t.turn, [0, size[1] / 2, 0])), Math.min(Math.hypot(...size) / 2, 0.8), near_side)
     }
@@ -1151,6 +1159,7 @@ export class World {
     const def = this.files.kinds.get(x.kind) ?? this.files.characters.get(x.kind)!
     if (def.hint) return (this.call(`${x.kind}.hint`, def.hint, { self: this.faceOf(x.name) }) as string | null | undefined) ?? null
     if ("home" in x && isVehicle(this, x) && !this.rule(x, "use")) return seatLeft(this, x) === null ? null : `Get into the ${this.labelOf(x)}`
+    if ("climb" in def && def.climb && !this.rule(x, "use")) return `Climb the ${this.labelOf(x)}`
     return `${"carry" in def && def.carry ? "Take" : "Use"} the ${this.labelOf(x)}`
   }
   private play(i: Input): void {
@@ -1163,6 +1172,7 @@ export class World {
       p.pitch = clamp(p.pitch + up - back, -1.5, 1.5)
     }
     if (p.rides) { ride(this, i); return }
+    if (climb(this, i) || (i.jump && pullUpHere(this, h.pulls_up))) return
     p.sneaks = i.sneak
     p.runs = i.run && !i.sneak && i.ahead > 0
     const want = add(scale(ahead(p.heading), i.ahead), scale(ahead(p.heading + Math.PI / 2), i.side))
@@ -1180,6 +1190,7 @@ export class World {
     p.grounded = r.grounded
     if (p.grounded) this.tread(p, went, p.sneaks ? 0.12 : p.runs ? 3 : 1)
     if (r.pressed >= 0) this.press(this.slots[r.pressed]!, p)
+    if (catchOn(this, i)) return
     if (r.touches >= 0) this.touches.add(`player ${this.slots[r.touches]?.name}`)
     if (p.act && this.s.time >= p.act.begun + p.act.seconds) p.act = null
     if (i.use) {
@@ -1250,6 +1261,7 @@ export class World {
     this.tell(x, "use", { by: this.faceOf(who.name) })
     if (t && this.kindOf(t).carry && !t.holder && !t.gone) this.take(who, t)
     else if (t && isVehicle(this, t) && !this.rule(t, "use")) getIn(this, who, t)
+    else if (t && this.kindOf(t).climb && !this.rule(t, "use")) climbOnto(this, who, t)
   }
   private throw(name: string): void {
     const p = this.s.player
@@ -1377,7 +1389,7 @@ export class World {
     for (const p of s.people) this.tell(p, "tick")
     for (const { thing, model } of this.flowing.splice(0)) if (thing.showed[model]?.[0] !== s.tick) this.spread(thing, NO_COPIES, model)
     for (const t of s.things) this.pose(t)
-    if (!s.player.rides) {
+    if (!s.player.rides && !s.player.climbs) {
       const { at, turned: spin } = host.carry(i.dt)
       s.player.at = at
       if (spin) s.player.heading = wrapped(s.player.heading + spin)

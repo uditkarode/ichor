@@ -144,6 +144,8 @@ declare module "ichor" {
     reach?: number
     /** How hard they throw, in meters a second. 9 by default. */
     throws?: number
+    /** Meters: how high the edges are that they pull themselves up to with the jump key, 2.2 at most. 0 by default. `ichor help climbing`. */
+    pulls_up?: number
   }
 
   // ---------------------------------------------------------------------------------------------------------------
@@ -209,6 +211,8 @@ declare module "ichor" {
      * in and out, and the walk keys drive. It is loose then. `ichor help vehicles` has examples.
      */
     drives?: boolean | Drives
+    /** Whether people climb it, as a ladder, a vine or a rope: `ichor help climbing`. */
+    climb?: boolean
     /** Rules: what happens when. */
     on?: ThingRules<T>
     /** Rules of your own, for `after` and `send`. */
@@ -502,6 +506,8 @@ declare module "ichor" {
     readonly sneaks: boolean
     /** Someone who lies sees and hears nothing. */
     readonly posture: "stands" | "sits" | "lies"
+    /** What they climb. */
+    readonly climbs: Thing | null
     /** What they ride in. */
     readonly vehicle: Thing | null
     /** Things in their hands and pockets. The last one is in their hand, as long as it is one to be seen there. */
@@ -1252,6 +1258,8 @@ declare module "ichor" {
     /** Drives what the player is in to a place, or through some after each other, and stops there. `use` gets in, and `goTo` and `leave` get out: `bot.use("car"); bot.drive("street.end")`. */
     drive(where: Spot | ThingName | Vec3 | readonly (Spot | ThingName | Vec3)[], how?: { /** Meters a second at most, 9 by default. */ readonly speed?: number; /** Meters from the last place that are near enough, 2.5 by default. */ readonly near?: number }): void
     leave(): void
+    /** Climbs something from the end where the player is to the other one. `goTo` takes ladders by itself. */
+    climb(what: ThingName): void
     /** `use` for something that can be carried, and checks that the player has it then. */
     take(what: ThingName): void
     /** Throws what is in the player's hands. */
