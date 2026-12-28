@@ -231,7 +231,10 @@ export class Bot {
     }
     const sees = w.s.player.target
     const def = t ? w.kindOf(t) : w.characterOf(w.person(name)!)
-    if (!def.on?.["use"] && !("carry" in def && def.carry)) throw new Failed(`${name} can't be used: its kind ${x.kind} has no \`use\` rule and no \`carry\``, { example: "on: { use({ self, by }) { } }" })
+    if (!def.on?.["use"] && !("carry" in def && def.carry)) {
+      const plain = this.files.plain.has(x.kind)
+      throw new Failed(`${name} can't be used: ${plain ? `there is no kinds/${x.kind}.ts, so it only stands there` : `its kind ${x.kind} has no \`use\` rule and no \`carry\``}`, { example: plain ? `kinds/${x.kind}.ts: export default kind({ model: "${x.kind}", carry: true })` : "on: { use({ self, by }) { } }" })
+    }
     if (w.hint(x) === null) throw new Failed(`${name} can't be used now: the hint of its kind ${x.kind} gives null`)
     const eyes = w.eyes(w.s.player)
     const middle = w.middle(name)

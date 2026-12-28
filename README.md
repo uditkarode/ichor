@@ -147,12 +147,14 @@ Set up the café first (see "The café" above). Then play the example game:
 
 ```sh
 tools/fetch_tsrs.sh                      # downloads the TypeScript compiler, 25 MB
-build/ichor play game=games/cafe_night
+bin/ichor play game=games/cafe_night
 ```
 
 You play someone who has to take a book out of a safe and leave before the guard catches them.
 
-To make your own game, open this folder in an AI agent like Claude Code and say what the game is about.
+There are two more games. In `games/basement` you look for fuses in the dark, and something in there can hear you run. `games/moths` shows 20,000 moths around a lamp. AI agents made the café game and the basement game with the commands below.
+
+To make your own game, open this folder in an AI agent like Claude Code and say what the game is about. The agent reads [AGENTS.md](AGENTS.md) first, which tells it where to start. Your game can be in any folder, because `bin/ichor` works from everywhere.
 
 If something looks wrong while you play, press `m` at that moment, and then tell the agent what is wrong. Ichor saves what you did, so the agent can play those seconds again and look at them.
 
@@ -174,7 +176,15 @@ export default kind({
 })
 ```
 
-This is a place with a room, and a table with a key on it:
+This is a key that the player can pick up:
+
+```ts
+import { kind } from "ichor"
+
+export default kind({ model: "key", carry: true })
+```
+
+This is a place with a room, and a table with the key on it. The table has no rules, so it does not need a file. A place can use any model by its name:
 
 ```ts
 import { place, put, room } from "ichor"
@@ -195,14 +205,17 @@ The agent uses these commands. Each one prints one line of JSON.
 | Command | What it does |
 |---|---|
 | `ichor new games/my_game` | Makes a new game |
-| `ichor help door` | Explains a word that games can use |
+| `ichor help door` | Explains a word that games can use. `ichor help models` lists all models |
 | `ichor brief game=FOLDER` | Tells what is in the game and what is broken |
 | `ichor try game=FOLDER` | Checks the types, looks for mistakes in the places, and runs all tests. The example game takes about 1 second |
+| `ichor bots game=FOLDER` | Lets many computer players try the game, and tells where they got stuck |
 | `ichor run 'CODE' game=FOLDER` | Runs some code in the game and prints the result |
+| `ichor make "old leather armchair" game=FOLDER` | Finds a model or a material and adds it to the game. It looks in the game, in Ichor's own models, and on [Poly Haven](https://polyhaven.com) |
 | `ichor add character from=FILE game=FOLDER` | Adds a character from a model file, like FBX, VRM or glTF |
 | `ichor done "WHAT CHANGED" game=FOLDER` | Runs all tests and writes the change down |
 | `ichor play game=FOLDER` | Opens the game in a window |
 | `ichor serve game=FOLDER` | Runs the game without a window, so that the agent can control it with `ichor do` |
+| `ichor do put office.middle` | Puts the player somewhere, to look at that place |
 | `ichor do replay TEST film=FILE.mp4` | Makes a film of a test, with sound. Needs [ffmpeg](https://ffmpeg.org) |
 
 When a file changes, the running game changes too. You do not have to start it again.
@@ -272,6 +285,7 @@ build/ichor do help                                # list all commands
 | Folder | What is in it |
 |---|---|
 | `app` | The main program, its commands and the MCP server |
+| `bin` | `bin/ichor` runs the program from any folder |
 | `pkg/render` | The code that draws each frame |
 | `games` | Example games |
 | `script` | What games are made with. See [script/README.md](script/README.md) |

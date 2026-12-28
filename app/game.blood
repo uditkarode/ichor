@@ -110,11 +110,14 @@ priv fn begin_game(engine: str, folder: str) -> str needs { std.sys.Fs } fails {
     if std.sys.Fs.exists(folder)? { fail Refused { why: "$folder is there already" } }
     let name = std.path.file_name(folder) ?? folder
     let title = name.replace("_", " ")
+    // A game inside the engine's folder gets a path that is right on every computer.
+    let up = folder.split("/").len() - engine.split("/").len()
+    let launcher = if folder.starts_with("$engine/") { "${"../".repeat(up)}bin/ichor" } else { "$engine/bin/ichor" }
     for f in ["game.ts", "AGENTS.md", "brief.md", "places/home.ts", "kinds/box.ts", "tests/finish.ts", "gitignore"] {
         let to = std.path.join(folder, if f == "gitignore" { ".gitignore" } else { f })
         std.sys.Fs.make_dir_all(std.path.parent(to) ?? folder)?
         let text = try { std.sys.Fs.read_text(std.path.join(engine, "script/new/$f"))? } catch { std.Malformed { .. } => "", _ => ? }
-        std.sys.Fs.write(to, std.bytes.of_str(text.replace("TITLE", title)))?
+        std.sys.Fs.write(to, std.bytes.of_str(text.replace("TITLE", title).replace("LAUNCHER", launcher)))?
     }
     "{\"ok\":true,\"game\":${std.json.encode(folder)},\"next\":\"ichor try game=$folder\"}"
 }

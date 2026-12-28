@@ -6,6 +6,9 @@ A game is a folder of TypeScript files. This folder has what runs them.
 - `runtime/` is the code behind it. It runs in QuickJS (`pkg/script`), inside the engine.
 - `runtime/ui.ts` turns screens into boxes, texts and buttons, with flexbox as CSS defines it. It has the format of the list that `host.paint` takes. `pkg/interface` reads that list, and `pkg/render` draws it.
 - `library/` has models out of parts that every game can use by their name, in the form of a game's own `assets/*.ts`. Their fronts look to -z, and `words` are other names that `ichor make` finds them by. `ichor make "NAME" picture=PATH` shows one from all sides.
+- `new/` is what `ichor new` puts into a new game, with the notes for the agent that makes it.
+- `runtime/library.ts` makes a kind out of each model that a place puts by its name and that has no file in `kinds/`.
+- `runtime/topics.ts` has the answers of `ichor help` that are about more than one entry of `ichor.d.ts`, such as `light`, `sounds` and `figures`.
 - `fonts/` has the letters of screens, with their licenses. `tools/fonts.py` makes them, and `runtime/metrics.ts`, which has their widths.
 - `tests/` tests the runtime. `blood test pkg/script` runs it.
 - `bases/` has the scenes that places can be built on, with their named areas and surfaces.
@@ -23,6 +26,10 @@ A game is a folder of TypeScript files. This folder has what runs them.
 5. From then on the engine calls a tick for each frame, or a test calls ticks by itself.
 
 The same scripts run with and without a picture. A test has no renderer, and the host drops what is only for eyes and ears.
+
+## Light
+
+Rules and tests can ask how bright a place is (`world.light`, `player.lit`), also without a picture. `pkg/light` works that out from the lamps, the sky and what stands between, with light that bounces off walls. Doors that are shut, furniture and lamps that are off or carried around all count. `lit: false` in a `pose` turns off what glows in a model, in the picture and for the rules.
 
 ## Marks
 
