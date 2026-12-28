@@ -2,6 +2,13 @@
 
 A game engine that lights everything with path tracing, in real time. It is written in [Blood](https://github.com/anomalyco/blood) and runs on Metal. A Vulkan backend draws the same pictures on NVIDIA cards and still lacks a window.
 
+![A sidewalk café in Paris in the afternoon sun](docs/cafe-day.jpg)
+![The same café at dusk](docs/cafe-dusk.jpg)
+![The same café at night](docs/cafe-night.jpg)
+![A street in the rain, with lamps mirrored in the wet ground](docs/street-rain.jpg)
+
+The engine draws these pictures live. On an Apple M4 a frame of the café takes 33 ms by day and 34 ms at night, at 1620x1080 and traced at half that size.
+
 ## Run
 
 It needs a Mac with Apple silicon, Blood 0.0.25 and [uv](https://docs.astral.sh/uv/).
@@ -18,7 +25,7 @@ Click to look around, `w a s d e q` to move, shift to run, and click again to th
 
 ### The café
 
-A sidewalk café in Paris, built after a photograph. Its file sets the camera, the lens, the sun and the people: those who sit there and those who walk by. It needs the people and the props from above.
+A sidewalk café in Paris, built after [a photograph](https://commons.wikimedia.org/wiki/File:Paris_75001_Rue_Saint-Honor%C3%A9_Sidewalk_caf%C3%A9.jpg). Its file sets the camera, the lens, the sun and the people: those who sit there and those who walk by. It needs the people and the props from above.
 
 ```sh
 uv run tools/scan_maps.py   # where the skin, hair and cloth of scanned people are, 1.8 GB
