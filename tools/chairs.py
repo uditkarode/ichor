@@ -40,7 +40,7 @@ MATERIALS = {
     "rattan": {"rough": 1.0, "maps": {"color": "rattan", "normal": "rattan_normal", "shine": "rattan_shine"}},
     "strip_gray": {"color": (0.60, 0.61, 0.63), "rough": 1.0, "maps": {"color": "strip", "normal": "strip_normal", "shine": "strip_shine"}},
     "strip_black": {"color": (0.032, 0.031, 0.032), "rough": 0.9, "maps": {"color": "strip", "normal": "strip_normal", "shine": "strip_shine"}},
-    "seat_cord": {"rough": 1.0, "maps": {"color": "seat_cord", "normal": "seat_cord_normal", "shine": "seat_cord_shine"}},
+    "seat_cord": {"color": (0.62, 0.67, 0.67), "rough": 1.0, "maps": {"color": "seat_cord", "normal": "seat_cord_normal", "shine": "seat_cord_shine"}},
     "wrap": {"color": (0.012, 0.011, 0.011), "rough": 0.34},
     "nail": {"color": (0.42, 0.40, 0.37), "rough": 0.45, "metal": 1.0},
 }

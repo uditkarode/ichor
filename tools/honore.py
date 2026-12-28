@@ -202,7 +202,7 @@ def bay(b, f, a, rng, near=True, opening=OPEN / 2, shop_at=None, wide=0.60, shop
         shop_pane(b, f, (q0, q1), g, near)
     b.box("transom", f, (q0, q1), (2.72, 4.0), (g - 0.02, g + 0.05), skip="aAo")
     b.box("black", f, (q0, q1), (0.0, 0.35), (g - 0.02, g + 0.06), skip="aAo")
-    b.box(shop, f, (q0, q1), (4.0, SHOP_TOP), (g - 0.02, g + 0.04), skip="aAoH", uv=lambda x, y, z: np.stack([(x - a0) / BAY * 1.55, 1 - (y - 4.0) / (SHOP_TOP - 4.0)], 1))
+    b.box(shop, f, (q0, q1), (4.0, SHOP_TOP), (g - 0.02, g + 0.04), skip="aAoH", uv=lambda x, y, z: np.stack([(x - q0) / BAY * 1.5, 1 - (y - 4.0) / (SHOP_TOP - 4.0)], 1))
     b.box("transom", f, (q0, q1), (3.95, 4.05), (g - 0.02, g + 0.08), skip="aAo")
     for x in (q0, q1 - 0.05):
         b.box("black", f, (x, x + 0.05), (0, 4.0), (g - 0.02, g + 0.06), skip="ohH")
@@ -948,7 +948,7 @@ def furniture(s):
         ("scarf", (0.10, 0, -7.6), -80), ("jacket_beige", (-1.3, 0, -7.6), 85), ("bag_suede", (1.50, 0.60, -3.42), 100), ("bag_canvas", (-0.45, 0, -2.35), 30),
     ):
         s.prop(name, at, turn)
-    s.prop("cardigan", (1.730, 0, -3.4035), -80, paint={"": {"color": (0.50, 0.49, 0.50)}})
+    s.prop("cardigan", (1.730, 0, -3.4035), -80, paint={"": {"color": (0.42, 0.41, 0.42)}})
     # A coat on the free chair between two tables and a backpack keep the evening sun off the stool and the ground behind them.
     s.prop("coat_wool", (0.10, 0, -3.56), -88, name="coat_black", paint={"": {"color": (0.35, 0.35, 0.38)}})
     s.prop("backpack", (0.86, 0, -4.38), 65, name="backpack_black", paint={"": {"color": (0.12, 0.12, 0.13)}})
