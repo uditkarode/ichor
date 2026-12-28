@@ -2,6 +2,7 @@
 Package {
     name: "ichor_render"
     deps: [
+        Dep { name: "image", source: .Blood }
         Dep { name: "math", source: .Blood }
         Dep { name: "ichor_gpu" }
         Dep { name: "ichor_scene", caps: [.Fs] }

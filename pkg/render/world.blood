@@ -533,7 +533,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
     let list: Vec<ichor.gpu.Texture> = Vec.with_capacity(s.textures.len())
     let handles: Vec<u32> = []
     for f in s.textures {
-        let t = load_texture(dev, f, texture_limit)?
+        let t = if f.path.ends_with(".dds") { load_texture(dev, f, texture_limit)? } else { load_picture(dev, f, texture_limit)? }
         handles.push(t.handle.to_u32())
         handles.push((t.handle >> 32).to_u32())
         list.push(t)
