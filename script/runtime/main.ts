@@ -571,7 +571,7 @@ const calls: Record<string, (text: string) => unknown> = {
     if (text) {
       const order = JSON.parse(text) as string[], of = (f: Found): number => (f.test === undefined ? -1 : order.indexOf(f.test)), told = new Set<string>()
       // What is wrong with a screen or a place is told once, by the first test that came to it.
-      found.failed = found.failed.sort((a, b) => of(a) - of(b)).filter(f => { const key = f.step === undefined ? `${f.cutscene ?? ""} ${f.shot ?? ""} ${f.why} ${f.at ?? ""}` : `${f.test}`; return !told.has(key) && told.add(key) })
+      found.failed = found.failed.sort((a, b) => of(a) - of(b)).filter(f => { const key = f.step === undefined ? `${f.cutscene ?? ""} ${f.shot ?? ""} ${f.why} ${f.at ?? ""}` : f.test ?? `the place ${f.place}`; return !told.has(key) && told.add(key) })
       found.log = Object.fromEntries(Object.entries(found.log).sort(([a], [b]) => order.indexOf(a) - order.indexOf(b)))
     }
     const slow = Object.entries(found.took).filter(([, ms]) => ms > SLOW).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([n, ms]) => [n, Math.round(ms / 1000)])

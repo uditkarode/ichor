@@ -109,7 +109,8 @@ fn about_game(command: str, args: [str]) -> str needs { std.os.Libc, ichor.scrip
     if command == "add" { return add_to_game(option(args, "engine") ?? ".", args)? }
     let rest = rest_of(args)
     if rest != "" && (command == "try" || command == "bots" || command == "brief") { fail Refused { why: "\"$rest\" is no option here. There are ${std.text.join([o.clone() for o in GAME_OPTIONS], ", ")}, each with a = behind it", example: "ichor $command game=games/cafe_night" } }
-    let aim = ichor.game.Aim { place: option(args, "place"), tests: option(args, "test"), seed: std.num.parse_u64(option(args, "seed") ?? "1") ?? 1, mark: whole_number(args, "mark", 1000000)? }
+    let .Some(seed) = (try std.num.parse_u64(option(args, "seed") ?? "1")).ok() else { fail Refused { why: "seed needs a whole number, and not \"${option(args, "seed") ?? ""}\"", example: "seed=2" } }
+    let aim = ichor.game.Aim { place: option(args, "place"), tests: option(args, "test"), seed, mark: whole_number(args, "mark", 1000000)? }
     let engine = whole(option(args, "engine") ?? ".")?
     let folders = ichor.game.Folders { engine: engine.clone(), game: whole(option(args, "game") ?? ".")? }
     let library = library_of(engine, folders.game)?
@@ -134,6 +135,7 @@ fn about_game(command: str, args: [str]) -> str needs { std.os.Libc, ichor.scrip
             "bots" => ichor.game.play_alone(folders, library, aim.place, ichor.game.Crew { runs: whole_number(args, "runs", 1000)?, seconds: whole_number(args, "seconds", 3600)? ?? 60, seed: aim.seed, help: .Some(help()?) })?
             "done" => {
                 if rest == "" { fail Refused { why: "done needs a sentence about what works now", example: "ichor done 'The guard hears a glass that breaks' game=$engine/games/cafe_night" } }
+                if aim.mark is .Some(n) { if !std.sys.Fs.exists(folders.out("marks/$n.play"))? { fail Refused { why: "there is no mark $n. ichor brief tells which there are" } } }
                 aim.help = .Some(help()?)
                 let answer = ichor.game.attempt(folders, library, aim)?
                 std.sys.Fs.write(folders.out("try.json"), std.bytes.of_str(answer))?
@@ -175,8 +177,7 @@ priv fn begin_game(engine: str, folder: str) -> str needs { std.sys.Fs } fails {
     let name = std.path.file_name(folder) ?? folder
     let title = name.replace("_", " ")
     // A game inside the engine's folder gets a path that is right on every computer.
-    let up = folder.split("/").len() - engine.split("/").len()
-    let launcher = if folder.starts_with("$engine/") { "${"../".repeat(up)}bin/ichor" } else { "$engine/bin/ichor" }
+    let launcher = if folder.starts_with("$engine/") { "${"../".repeat(folder.split("/").len() - engine.split("/").len())}bin/ichor" } else { "$engine/bin/ichor" }
     for f in ["game.ts", "AGENTS.md", "brief.md", "places/home.ts", "kinds/box.ts", "tests/finish.ts", "gitignore"] {
         let to = std.path.join(folder, if f == "gitignore" { ".gitignore" } else { f })
         std.sys.Fs.make_dir_all(std.path.parent(to) ?? folder)?
@@ -185,6 +186,18 @@ priv fn begin_game(engine: str, folder: str) -> str needs { std.sys.Fs } fails {
     }
     "{\"ok\":true,\"game\":${std.json.encode(folder)},\"next\":\"ichor try game=$folder\"}"
 }
+
+test "a new game can be in a folder that is nearer to the root than the engine" { provide { std.sys.MemFs } {
+    for f in ["game.ts", "AGENTS.md", "brief.md", "places/home.ts", "kinds/box.ts", "tests/finish.ts", "gitignore"] {
+        let path = "/home/me/tools/ichor/script/new/$f"
+        std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+        std.sys.Fs.write(path, std.bytes.of_str("Run LAUNCHER"))?
+    }
+    assert begin_game("/home/me/tools/ichor", "/heist")?.contains("\"game\":\"/heist\"")
+    assert std.sys.Fs.read_text("/heist/AGENTS.md")? == "Run /home/me/tools/ichor/bin/ichor"
+    let _ = begin_game("/home/me/tools/ichor", "/home/me/tools/ichor/games/heist")?
+    assert std.sys.Fs.read_text("/home/me/tools/ichor/games/heist/AGENTS.md")? == "Run ../../bin/ichor"
+} }
 
 test "the movements in the folder of a game have a name, a length and a speed" { provide { std.sys.MemFs, ichor.sound.Decoder } {
     let b = std.bytes.Bytes.new()

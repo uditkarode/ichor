@@ -531,3 +531,33 @@ test "the screens after the end of a game show when it ends in a cutscene or a d
         assert answer.contains("\"ok\":true,\"passed\":3")
     }
 }
+
+test "a place or a test that is not there is refused with those that are" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = write_game([
+            ("game.ts", GAME),
+            ("kinds/box.ts", BOX),
+            ("places/yard.ts", YARD),
+            ("tests/opens.ts", OPENS),
+        ])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        let place = attempt(folders, LIBRARY, Aim { place: .Some("yart") })?
+        assert place.contains("\"ok\":false") && place.contains("there is no place yart") && place.contains("\"valid\":[\"yard\"]")
+        let test_ = attempt(folders, LIBRARY, Aim { tests: .Some("closes") })?
+        assert test_.contains("\"ok\":false") && test_.contains("closes") && test_.contains("\"valid\":[\"opens\"]")
+        assert attempt(folders, LIBRARY, Aim { place: .Some("yard"), tests: .Some("open") })?.contains("\"ok\":true,\"passed\":1")
+    }
+}
+
+test "rules that fail in places without a test are told for each place" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let answer = tried([
+            ("kinds/box.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"crate\", on: { start({ self }) { throw new Error(`$${self.name} breaks`) } } })\n"),
+            ("kinds/other.ts", "import { kind } from \"ichor\"\nexport default kind({ model: \"crate\", on: { start({ world }) { world.thing([\"no\", \"body\"].join(\"\") as never) } } })\n"),
+            ("places/yard.ts", YARD_BOX),
+            ("places/home.ts", "import { place, put } from \"ichor\"\nexport default place({ things: { other: put(\"other\", { at: [0, 0, -2] }) }, start: { at: [0, 0, 1] } })\n"),
+        ])?
+        assert answer.contains("\"place\":\"yard\"")
+        assert answer.contains("\"place\":\"home\"")
+    }
+}
