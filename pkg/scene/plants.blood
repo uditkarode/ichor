@@ -31,27 +31,29 @@ pub fn is_rock(kind: str) -> bool { kind == "rocks" || kind == "boulders" || kin
 priv const FORMS: u64 = 3
 /// Where tools/nature.py puts its pictures.
 const NATURE: str = "assets/nature"
-priv const GOLDEN: f32 = 2.3999632
+const GOLDEN: f32 = 2.3999632
 
 /// What grows, and the random numbers for it.
-priv struct Grower { wood: Faces, leaves: Faces, more: Faces, rng: u32, fine: f32 }
+/// `more` is a third thing that it is made of, such as petals or the thin red bark of a pine's upper half. `own` is the number that all
+/// details of a form have in common, and `detail` which of them this is, from 0 for close by.
+struct Grower { wood: Faces, leaves: Faces, more: Faces, rng: u32, fine: f32, own: u32 = 0, detail: u64 = 0 }
 
-priv fn Grower.dice(mut g: Grower) -> f32 {
+fn Grower.dice(mut g: Grower) -> f32 {
     g.rng = g.rng.wrapping_mul(747796405).wrapping_add(2891336453)
     let w = ((g.rng >> ((g.rng >> 28) + 4)) ^ g.rng).wrapping_mul(277803737)
     (((w >> 22) ^ w) >> 8).to_f32() / 16777216.0
 }
-priv fn Grower.from_to(mut g: Grower, a: f32, b: f32) -> f32 { a + (b - a) * g.dice() }
-priv fn Grower.way(mut g: Grower) -> math.Vec3 {
+fn Grower.from_to(mut g: Grower, a: f32, b: f32) -> f32 { a + (b - a) * g.dice() }
+fn Grower.way(mut g: Grower) -> math.Vec3 {
     let z = g.from_to(-1.0, 1.0)
     let a = g.from_to(0.0, std.f32.TAU)
     let r = std.f32.sqrt(1.0 - z * z)
     math.Vec3.new(r * std.f32.cos(a), z, r * std.f32.sin(a))
 }
-priv fn across_of(d: math.Vec3) -> math.Vec3 { (if d.y.abs() < 0.9 { d.cross(math.Vec3.Y) } else { d.cross(math.Vec3.X) }).normalize_or_zero() }
+fn across_of(d: math.Vec3) -> math.Vec3 { (if d.y.abs() < 0.9 { d.cross(math.Vec3.Y) } else { d.cross(math.Vec3.X) }).normalize_or_zero() }
 
 /// A tube along points with a radius at each.
-priv fn tube(mut f: Faces, points: [math.Vec3], radii: [f32], sides: u64) {
+fn tube(mut f: Faces, points: [math.Vec3], radii: [f32], sides: u64) {
     let rows: Vec<Point> = Vec.with_capacity(points.len() * (sides + 1))
     let far: f32 = 0.0
     let along = std.f32.max(std.f32.round(std.f32.TAU * radii[0] / f.coating.wide), 1.0)
@@ -76,20 +78,21 @@ priv fn tube(mut f: Faces, points: [math.Vec3], radii: [f32], sides: u64) {
 }
 
 /// A leaf of a length along `d`, `wide` across and folded a little. `out_` is the way out of the plant, which rounds its light.
-priv fn leaf(mut f: Faces, at: math.Vec3, d: math.Vec3, side: math.Vec3, long: f32, wide: f32, out_: math.Vec3, fine: bool) {
+fn leaf(mut f: Faces, at: math.Vec3, d: math.Vec3, side: math.Vec3, long: f32, wide: f32, out_: math.Vec3, fine: bool) {
     let n = side.cross(d).normalize_or_zero()
     let light = n.scale(if n.dot(out_) < 0.0 { -1.0 } else { 1.0 }).add(out_.scale(0.7)).normalize_or_zero()
     let first = f.points.len().to_u32()
     let fold = n.scale(wide * 0.18)
-    let put: fn(mut Faces, math.Vec3, math.Vec3, math.Vec3) -> () = { f, p, n, t => f.points.push(Point { p, n, t }) }
-    put(mut f, at, light, d)
+    let own = (first * 37 % 64).to_f32() + 0.5
+    let put: fn(mut Faces, math.Vec3, math.Vec3, math.Vec3, f32, f32) -> () = { f, p, n, t, u, v => f.points.push(Point { p, n, t, u, v: IS_LEAF + v }) }
+    put(mut f, at, light, d, own, 0.02)
     if fine {
-        for (x, y) in [(0.36f32, 0.5f32), (0.72, 0.34)] { for s in [-1.0f32, 1.0] { put(mut f, at.add(d.scale(long * x)).add(side.scale(wide * y * s)).add(fold.scale(y * 2.0)), light, d) } }
-        put(mut f, at.add(d.scale(long)).sub(fold.scale(0.8)), light, d)
+        for (x, y) in [(0.36f32, 0.5f32), (0.72, 0.34)] { for s in [-1.0f32, 1.0] { put(mut f, at.add(d.scale(long * x)).add(side.scale(wide * y * s)).add(fold.scale(y * 2.0)), light, d, own + 0.96 * y * s, x) } }
+        put(mut f, at.add(d.scale(long)).sub(fold.scale(0.8)), light, d, own, MOST)
         for i in [0u32, 1, 2, 1, 3, 2, 2, 3, 4, 3, 5, 4] { f.corners.push(first + i) }
     } else {
-        for s in [-1.0f32, 1.0] { put(mut f, at.add(d.scale(long * 0.45)).add(side.scale(wide * 0.5 * s)).add(fold), light, d) }
-        put(mut f, at.add(d.scale(long)), light, d)
+        for s in [-1.0f32, 1.0] { put(mut f, at.add(d.scale(long * 0.45)).add(side.scale(wide * 0.5 * s)).add(fold), light, d, own + 0.48 * s, 0.45) }
+        put(mut f, at.add(d.scale(long)), light, d, own, MOST)
         for i in [0u32, 1, 2, 1, 3, 2] { f.corners.push(first + i) }
     }
 }
@@ -98,13 +101,15 @@ priv fn leaf(mut f: Faces, at: math.Vec3, d: math.Vec3, side: math.Vec3, long: f
 priv fn blade(mut f: Faces, at: math.Vec3, high: f32, lean: math.Vec3, wide: f32, parts: u64) {
     let side = lean.cross(math.Vec3.Y).normalize_or_zero()
     let first = f.points.len().to_u32()
+    let own = (first * 37 % 64).to_f32() + 0.5
     for i in 0..parts + 1 {
         let t = i.to_f32() / parts.to_f32()
+        let v = IS_BLADE + 0.02 + 0.96 * t
         let p = at.add(math.Vec3.new(0.0, high * (t - 0.18 * t * t), 0.0)).add(lean.scale(t * t))
         let up = math.Vec3.new(0.0, high * (1.0 - 0.36 * t), 0.0).add(lean.scale(2.0 * t)).normalize_or_zero()
         let n = side.cross(up).add(math.Vec3.Y.scale(0.8)).normalize_or_zero()
         let w = wide * 0.5 * (1.0 - t * t * 0.9)
-        if i == parts { f.points.push(Point { p, n, t: up }) } else { for s in [-1.0f32, 1.0] { f.points.push(Point { p: p.add(side.scale(w * s)), n: n.add(side.scale(0.35 * s)).normalize_or_zero(), t: up }) } }
+        if i == parts { f.points.push(Point { p, n, t: up, u: own, v }) } else { for s in [-1.0f32, 1.0] { f.points.push(Point { p: p.add(side.scale(w * s)), n: n.add(side.scale(0.35 * s)).normalize_or_zero(), t: up, u: own + 0.48 * s, v }) } }
     }
     for i in 0..parts.to_u32() {
         let k = first + i * 2
@@ -121,181 +126,6 @@ priv fn Grower.tuft(mut g: Grower, count: u64, reach: f32, high: f32, wide: f32,
         let b = g.from_to(0.0, std.f32.TAU)
         let bend = h * g.from_to(0.15, 0.75)
         blade(mut g.leaves, math.Vec3.new(r * std.f32.cos(a), -0.03, r * std.f32.sin(a)), h + 0.03, math.Vec3.new(bend * std.f32.cos(b), 0.0, bend * std.f32.sin(b)), wide * g.from_to(0.7, 1.25), parts)
-    }
-}
-
-/// Leaves around a point, up to `reach` meters from it.
-priv fn Grower.bunch(mut g: Grower, at: math.Vec3, middle: math.Vec3, count: f32, reach: f32, long: f32, droop: f32) {
-    let n = std.num.max(std.f32.round(count * g.fine).to_u64(), 1)
-    let size = long / std.f32.sqrt(std.f32.min(g.fine, 1.0))
-    for _ in 0..n {
-        let p = at.add(g.way().scale(reach * std.f32.sqrt(g.dice())))
-        let out_ = p.sub(middle).normalize_or_zero()
-        let d = out_.scale(0.7).add(g.way().scale(0.8)).add(math.Vec3.new(0.0, 0.15 - droop, 0.0)).normalize_or_zero()
-        // Leaves turn their upper sides to the light.
-        let side = d.cross(math.Vec3.Y.add(g.way().scale(0.55))).normalize_or_zero()
-        let l = size * g.from_to(0.7, 1.2)
-        leaf(mut g.leaves, p, d, side, l, l * 0.58, out_, g.fine > 0.9)
-    }
-}
-
-/// How a tree with leaves grows. Lengths are meters for a tree of its usual size.
-@derive(Copy) priv struct Habit { high: f32, trunk: f32, crown: f32, spread: f32, branches: u64, up: f32, twigs: u64, leaves: f32, leaf: f32, droop: f32, wander: f32 }
-
-priv fn Grower.tree(mut g: Grower, h: Habit) {
-    // The trunk goes up to where the crown gets thin.
-    let line: Vec<math.Vec3> = []
-    let radii: Vec<f32> = []
-    let at = math.Vec3.new(0.0, -0.4, 0.0)
-    let lean = math.Vec3.new(g.from_to(-0.05, 0.05), 1.0, g.from_to(-0.05, 0.05))
-    let parts: u64 = 9
-    for i in 0..parts + 1 {
-        let t = i.to_f32() / parts.to_f32()
-        line.push(at)
-        // Its foot is wider.
-        radii.push(h.trunk * (1.0 - 0.86 * t) * (1.0 + 0.55 * std.f32.exp(-i.to_f32() * 1.3)))
-        lean = lean.add(math.Vec3.new(g.from_to(-h.wander, h.wander), 0.0, g.from_to(-h.wander, h.wander))).normalize_or_zero()
-        at = at.add(lean.scale((h.high * 0.93 + 0.4) / parts.to_f32()))
-    }
-    tube(mut g.wood, line, radii, if g.fine > 0.9 { 12 } else if g.fine > 0.2 { 7 } else { 4 })
-    let on: fn([math.Vec3], f32) -> math.Vec3 = { line, t =>
-        let x = std.f32.clamp(t, 0.0, 0.9999) * (line.len() - 1).to_f32()
-        let i = x.to_u64()
-        line[i].lerp(line[i + 1], x - i.to_f32())
-    }
-    let middle = math.Vec3.new(0.0, h.high * (h.crown + (1.0 - h.crown) * 0.42), 0.0)
-    let turn = g.from_to(0.0, std.f32.TAU)
-    for b in 0..h.branches {
-        let t = (b.to_f32() + g.dice() * 0.8) / h.branches.to_f32()
-        let from_ = on(line, (h.crown + (0.97 - h.crown) * t))
-        // The crown is widest a third of the way up.
-        let round = std.f32.sqrt(std.f32.max(1.0 - std.f32.pow((t - 0.32).abs() / (if t > 0.32 { 0.74 } else { 0.62 }), 2.0), 0.05))
-        let long = h.spread * round * g.from_to(0.78, 1.12)
-        let a = turn + b.to_f32() * GOLDEN + g.from_to(-0.35, 0.35)
-        let d = math.Vec3.new(std.f32.cos(a), mix(h.up * 0.6, h.up * 2.4, t), std.f32.sin(a)).normalize_or_zero()
-        let p = from_
-        let own: Vec<math.Vec3> = [p]
-        let thick = std.f32.min(h.trunk * (0.42 - 0.26 * t), 0.02 + long * 0.026)
-        let wide: Vec<f32> = [thick]
-        let steps: u64 = 5
-        for k in 0..steps {
-            d = d.add(math.Vec3.new(g.from_to(-0.22, 0.22), g.from_to(-0.12, 0.2) - h.droop * 0.35, g.from_to(-0.22, 0.22))).normalize_or_zero()
-            p = p.add(d.scale(long / steps.to_f32()))
-            own.push(p)
-            wide.push(thick * (1.0 - 0.82 * (k.to_f32() + 1.0) / steps.to_f32()))
-        }
-        if g.fine > 0.05 { tube(mut g.wood, own, wide, if g.fine > 0.9 { 6 } else { 3 }) }
-        for k in 0..h.twigs {
-            let u = 0.25 + 0.78 * (k.to_f32() + g.dice()) / h.twigs.to_f32()
-            let q = on(own, u)
-            let side = g.way()
-            let tip = q.add(d.scale(0.35).add(side.scale(0.9)).add(math.Vec3.new(0.0, 0.18 - h.droop * 1.5, 0.0)).normalize_or_zero().scale(h.spread * 0.24 * g.from_to(0.5, 1.2) * (1.15 - 0.5 * u)))
-            if g.fine > 0.9 { tube(mut g.wood, [q, q.lerp(tip, 0.55).add(math.Vec3.new(0.0, 0.05, 0.0)), tip], [thick * 0.3 + 0.004, 0.008, 0.003], 3) }
-            g.bunch(q.lerp(tip, 0.55), middle, h.leaves * 0.45, h.spread * 0.085, h.leaf, h.droop)
-            g.bunch(tip, middle, h.leaves * 0.55, h.spread * 0.10, h.leaf, h.droop)
-        }
-    }
-}
-
-/// Needles on both sides of a twig, or two flat pieces for all of them where it is far away.
-priv fn Grower.needles(mut g: Grower, a: math.Vec3, b: math.Vec3, long: f32, count: f32, round: bool) {
-    let d = b.sub(a)
-    let way = d.normalize_or_zero()
-    let side = way.cross(math.Vec3.Y).normalize_or_zero()
-    let n = std.num.max(std.f32.round(count * g.fine).to_u64(), 2)
-    let more = 1.0 / std.f32.sqrt(std.f32.min(g.fine, 1.0))
-    if !round {
-        // The needles along the middle of a twig, which hide each other, are one piece.
-        let w = std.f32.min(0.052 * std.f32.max(more * 0.7, 1.0), 0.15)
-        let first = g.leaves.points.len().to_u32()
-        let up = side.cross(way).normalize_or_zero()
-        for (at, s) in [(a, -0.6f32), (a, 0.6), (a.lerp(b, 0.6), 1.0), (a.lerp(b, 0.6), -1.0), (b.add(way.scale(0.05)), 0.0)] { g.leaves.points.push(Point { p: at.add(side.scale(s * w)), n: up.add(side.scale(s * 0.5)).normalize_or_zero(), t: way }) }
-        for c in [0u32, 1, 2, 0, 2, 3, 3, 2, 4] { g.leaves.corners.push(first + c) }
-    }
-    for i in 0..n {
-        let t = (i.to_f32() + g.dice()) / n.to_f32()
-        let p = a.add(d.scale(t))
-        let around = if round { g.from_to(0.0, std.f32.TAU) } else { (if i % 2 == 0 { 0.0 } else { std.f32.PI }) + g.from_to(-0.6, 0.6) }
-        let out_ = side.scale(std.f32.cos(around)).add(side.cross(way).scale(std.f32.sin(around) * 0.8))
-        let q = way.scale(0.55).add(out_).normalize_or_zero()
-        let l = long * g.from_to(0.75, 1.15) * (if g.fine > 0.9 { 1.0 } else { std.f32.min(more, 1.6) })
-        let w = (if round { 0.024 } else { 0.026 }) * more * (if g.fine > 0.9 { 1.0 } else { 1.6 })
-        let across = q.cross(math.Vec3.Y.add(g.way().scale(0.4))).normalize_or_zero()
-        let first = g.leaves.points.len().to_u32()
-        let light = out_.scale(0.4).add(math.Vec3.Y.scale(0.8)).normalize_or_zero()
-        g.leaves.points.push(Point { p: p.sub(across.scale(w * 0.5)), n: light, t: q })
-        g.leaves.points.push(Point { p: p.add(across.scale(w * 0.5)), n: light, t: q })
-        g.leaves.points.push(Point { p: p.add(q.scale(l)), n: light, t: q })
-        for c in [0u32, 1, 2] { g.leaves.corners.push(first + c) }
-    }
-}
-
-priv fn Grower.spruce(mut g: Grower, high: f32, trunk: f32) {
-    tube(mut g.wood, [math.Vec3.new(0.0, -0.4, 0.0), math.Vec3.new(0.0, 0.3, 0.0), math.Vec3.new(0.03, high * 0.5, 0.02), math.Vec3.new(0.0, high, 0.0)], [trunk * 1.5, trunk, trunk * 0.55, 0.012], if g.fine > 0.9 { 10 } else { 5 })
-    let y = high * 0.07
-    let turn: f32 = 0.0
-    while y < high * 0.985 {
-        let t = y / high
-        let long = (high * 0.21 * std.f32.pow(1.0 - t, 0.82) + 0.10) * g.from_to(0.85, 1.1)
-        let n: u64 = if t > 0.9 { 4 } else { 6 }
-        for k in 0..n {
-            let a = turn + (k.to_f32() + g.from_to(-0.2, 0.2)) * std.f32.TAU / n.to_f32()
-            let l = long * g.from_to(0.8, 1.1)
-            let out_ = math.Vec3.new(std.f32.cos(a), 0.0, std.f32.sin(a))
-            let from_ = math.Vec3.new(0.0, y + g.from_to(-0.08, 0.08), 0.0)
-            // They hang, and turn up again at their ends.
-            let hang = mix(0.42, -0.35, t)
-            let line = [from_, from_.add(out_.scale(l * 0.5)).add(math.Vec3.new(0.0, -l * 0.5 * hang, 0.0)), from_.add(out_.scale(l)).add(math.Vec3.new(0.0, -l * 0.72 * hang, 0.0))]
-            if g.fine > 0.2 { tube(mut g.wood, line, [0.007 + l * 0.0055, 0.005 + l * 0.003, 0.003], if g.fine > 0.9 { 4 } else { 3 }) }
-            let twigs = std.num.max(std.f32.round(l * 9.0).to_u64(), 3)
-            let side = out_.cross(math.Vec3.Y)
-            for m in 0..twigs * 2 {
-                let u = 0.12 + 0.88 * ((m / 2).to_f32() + 0.5) / twigs.to_f32()
-                let p = if u < 0.5 { line[0].lerp(line[1], u * 2.0) } else { line[1].lerp(line[2], u * 2.0 - 1.0) }
-                let s: f32 = if m % 2 == 0 { 1.0 } else { -1.0 }
-                let w = l * 0.44 * (1.08 - u) + 0.13
-                let tip = p.add(side.scale(s * w * 0.85)).add(out_.scale(w * 0.6)).add(math.Vec3.new(0.0, -w * g.from_to(0.15, 0.55), 0.0))
-                g.needles(p, tip, 0.105, 9.0 + 52.0 * w, false)
-            }
-            g.needles(line[0].lerp(line[1], 0.4), line[2].add(out_.scale(0.08)), 0.105, 20.0 + 26.0 * l, false)
-        }
-        turn += 0.55
-        y += std.f32.max(0.16, 0.34 * (1.0 - t * 0.55)) * (if g.fine > 0.2 { 1.0 } else { 1.7 })
-    }
-    g.needles(math.Vec3.new(0.0, high - 0.4, 0.0), math.Vec3.new(0.0, high + 0.05, 0.0), 0.05, 30.0, true)
-}
-
-priv fn Grower.pine(mut g: Grower, high: f32, trunk: f32) {
-    let line: Vec<math.Vec3> = []
-    let radii: Vec<f32> = []
-    let p = math.Vec3.new(0.0, -0.4, 0.0)
-    for i in 0..9u64 {
-        line.push(p)
-        radii.push(trunk * (1.0 - 0.09 * i.to_f32()) * (1.0 + 0.4 * std.f32.exp(-i.to_f32() * 1.5)))
-        p = p.add(math.Vec3.new(g.from_to(-0.12, 0.12), (high + 0.2) / 8.0, g.from_to(-0.12, 0.12)))
-    }
-    tube(mut g.wood, line, radii, if g.fine > 0.9 { 12 } else { 5 })
-    let n: u64 = 34
-    for b in 0..n {
-        let t = 0.50 + 0.49 * (b.to_f32() + g.dice()) / n.to_f32()
-        let x = t * 8.0
-        let i = std.num.min(x.to_u64(), 7)
-        let from_ = line[i].lerp(line[i + 1], x - i.to_f32())
-        let a = b.to_f32() * GOLDEN + g.from_to(-0.4, 0.4)
-        let k = (t - 0.5) / 0.5
-        let long = high * 0.20 * std.f32.sqrt(std.f32.max(1.02 - k * k, 0.0)) * (0.55 + 0.45 * smooth(0.0, 0.3, k)) * g.from_to(0.7, 1.1)
-        let up = mix(0.10, 1.1, k)
-        let out_ = math.Vec3.new(std.f32.cos(a), up, std.f32.sin(a)).normalize_or_zero()
-        let mid = from_.add(out_.scale(long * 0.55)).add(g.way().scale(long * 0.10))
-        let tip = from_.add(out_.scale(long)).add(math.Vec3.new(0.0, long * 0.16, 0.0))
-        if g.fine > 0.05 { tube(mut g.wood, [from_, mid, tip], [0.012 + long * 0.010, 0.009 + long * 0.005, 0.006], if g.fine > 0.9 { 5 } else { 3 }) }
-        let count = std.f32.round(9.0 + long * 8.0).to_u64()
-        for m in 0..count {
-            let u = 0.35 + 0.65 * (m.to_f32() + g.dice()) / count.to_f32()
-            let q = if u < 0.55 { from_.lerp(mid, u / 0.55) } else { mid.lerp(tip, (u - 0.55) / 0.45) }
-            let to = q.add(g.way().add(out_.scale(0.7)).add(math.Vec3.new(0.0, 0.7, 0.0)).normalize_or_zero().scale(0.34 + 0.28 * g.dice()))
-            g.needles(q.lerp(to, 0.1), to, 0.19, 78.0, true)
-        }
     }
 }
 
@@ -351,12 +181,28 @@ priv fn Grower.rock(mut g: Grower, parts: u64, flat: f32) {
     }
 }
 
-/// How each kind is drawn: the light that its leaves give back, its bark, meters up to which each detail is drawn, how fine each
-/// of these is, how much it sways, and the meters between two of them where they only stand around the camera.
-priv struct Looks { leaf: math.Vec3, bark: math.Vec3 = math.Vec3 { x: 0.13, y: 0.10, z: 0.075 }, scaly: bool = false, upto: Vec<f32>, fine: Vec<f32>, sway: f32, every: f32 = 0.0 }
+/// How each kind is drawn: the light that its leaves give back, its bark and that of its thin branches, meters up to which each
+/// detail is drawn, how fine each of these is (trees and bushes have `SHARE` for that), how much it sways, and the meters between two of them where they only stand around
+/// the camera.
+priv struct Looks { leaf: math.Vec3, bark: Bark = .Gray, twigs: Bark = .Gray, upto: Vec<f32>, fine: Vec<f32>, sway: f32, every: f32 = 0.0 }
+
+/// Pictures of bark that `tools/nature.py` makes: their file, the mean light that it gives back, the light that this tree gives back,
+/// and how many meters wide the picture is.
+@derive(Copy, Eq) priv enum Bark { Gray, Scaly, Red, White, Oak, Brown }
+priv fn Bark.look(b: Bark) -> (str, math.Vec3, math.Vec3, f32) {
+    let (willow, pine) = (math.Vec3.new(0.150, 0.118, 0.086), math.Vec3.new(0.170, 0.105, 0.068))
+    match b {
+        .Gray => ("bark", willow, math.Vec3.new(0.125, 0.100, 0.078), 0.9)
+        .Scaly => ("pine_bark", pine, math.Vec3.new(0.150, 0.105, 0.080), 1.1)
+        .Red => ("pine_bark", pine, math.Vec3.new(0.310, 0.150, 0.075), 1.6)
+        .White => ("bark", willow, math.Vec3.new(0.520, 0.500, 0.460), 0.9)
+        .Oak => ("bark", willow, math.Vec3.new(0.130, 0.112, 0.090), 1.1)
+        .Brown => ("bark", willow, math.Vec3.new(0.085, 0.056, 0.042), 0.6)
+    }
+}
 
 priv fn looks_of(kind: str) -> Looks {
-    let tree: Vec<f32> = [30.0, 95.0, 0.0]
+    let tree: Vec<f32> = [20.0, 58.0, 150.0, 0.0]
     match kind {
         "grass" => Looks { leaf: math.Vec3.new(0.105, 0.145, 0.034), upto: [13.0], fine: [1.0], sway: 0.028, every: 0.27 }
         "tall_grass" => Looks { leaf: math.Vec3.new(0.150, 0.155, 0.055), upto: [16.0], fine: [1.0], sway: 0.030, every: 0.36 }
@@ -364,11 +210,11 @@ priv fn looks_of(kind: str) -> Looks {
         "flowers" => Looks { leaf: math.Vec3.new(0.085, 0.130, 0.035), upto: [14.0, 60.0], fine: [1.0, 0.4], sway: 0.022 }
         "fern" => Looks { leaf: math.Vec3.new(0.070, 0.125, 0.026), upto: [16.0, 70.0], fine: [1.0, 0.35], sway: 0.012 }
         "reeds" => Looks { leaf: math.Vec3.new(0.120, 0.140, 0.045), upto: [25.0, 0.0], fine: [1.0, 0.4], sway: 0.020 }
-        "bush" => Looks { leaf: math.Vec3.new(0.055, 0.095, 0.024), upto: [22.0, 70.0, 0.0], fine: [1.0, 0.25, 0.05], sway: 0.006 }
-        "oak" => Looks { leaf: math.Vec3.new(0.060, 0.096, 0.024), upto: tree, fine: [1.0, 0.22, 0.045], sway: 0.0016 }
-        "birch" => Looks { leaf: math.Vec3.new(0.095, 0.138, 0.030), bark: math.Vec3.new(0.52, 0.50, 0.46), upto: tree, fine: [1.0, 0.22, 0.05], sway: 0.0028 }
-        "pine" => Looks { leaf: math.Vec3.new(0.050, 0.078, 0.036), bark: math.Vec3.new(0.21, 0.120, 0.070), scaly: true, upto: tree, fine: [1.0, 0.22, 0.05], sway: 0.0018 }
-        "spruce" => Looks { leaf: math.Vec3.new(0.036, 0.062, 0.026), bark: math.Vec3.new(0.12, 0.085, 0.062), scaly: true, upto: tree, fine: [1.0, 0.20, 0.045], sway: 0.0014 }
+        "bush" => Looks { leaf: math.Vec3.new(0.062, 0.100, 0.026), bark: .Brown, upto: [14.0, 40.0, 110.0, 0.0], fine: [], sway: 0.006 }
+        "oak" => Looks { leaf: math.Vec3.new(0.052, 0.086, 0.022), bark: .Oak, upto: tree, fine: [], sway: 0.0016 }
+        "birch" => Looks { leaf: math.Vec3.new(0.086, 0.128, 0.028), bark: .White, twigs: .Brown, upto: tree, fine: [], sway: 0.0028 }
+        "pine" => Looks { leaf: math.Vec3.new(0.050, 0.080, 0.040), bark: .Scaly, twigs: .Red, upto: tree, fine: [], sway: 0.0018 }
+        "spruce" => Looks { leaf: math.Vec3.new(0.036, 0.062, 0.024), bark: .Gray, upto: [13.0, 55.0, 150.0, 0.0], fine: [], sway: 0.0014 }
         "stones" => Looks { leaf: math.Vec3.ONE, upto: [18.0, 90.0], fine: [0.5, 0.2], sway: 0.0 }
         _ => Looks { leaf: math.Vec3.ONE, upto: [22.0, 0.0], fine: [1.0, 0.35], sway: 0.0 }
     }
@@ -381,22 +227,22 @@ priv const PETALS: [math.Vec3; 5] = [math.Vec3 { x: 0.72, y: 0.72, z: 0.70 }, ma
 
 priv fn Scene.leafy(mut s: Scene, name: str, color: math.Vec3) -> Coating {
     for i in 0..s.material_names.len() { if s.material_names[i] == name { return Coating { material: i.to_u32(), wide: 1.0 } } }
-    Coating { material: s.add_material(name, Material { base: color, roughness: 0.55, specular: math.Vec3.new(0.0, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH | MATERIAL_FOLIAGE | MATERIAL_TWO_SIDED }), wide: 1.0 }
+    // Needles point all ways, so what they mirror is spread out.
+    Coating { material: s.add_material(name, Material { base: color, roughness: if name.contains("spruce") || name.contains("pine") { 0.72 } else { 0.5 }, specular: math.Vec3.new(0.0, 0.04, 0.0), flags: MATERIAL_METAL_ROUGH | MATERIAL_FOLIAGE | MATERIAL_GROWN | MATERIAL_TWO_SIDED }), wide: 1.0 }
 }
 
-/// The bark of a tree, whose pictures `tools/nature.py` makes.
-priv fn Scene.bark(mut s: Scene, scaly: bool, color: math.Vec3) -> Coating needs { std.sys.Fs } {
-    let file = if scaly { "pine_bark" } else { "bark" }
-    let own = if scaly { math.Vec3.new(0.170, 0.105, 0.068) } else { math.Vec3.new(0.150, 0.118, 0.086) }
+/// The bark of a tree.
+priv fn Scene.bark(mut s: Scene, b: Bark) -> Coating needs { std.sys.Fs } {
+    let (file, own, color, wide) = b.look()
     let name = "bark ${color.x}"
-    for i in 0..s.material_names.len() { if s.material_names[i] == name { return Coating { material: i.to_u32(), wide: if scaly { 1.3 } else { 0.9 } } } }
+    for i in 0..s.material_names.len() { if s.material_names[i] == name { return Coating { material: i.to_u32(), wide } } }
     let m = Material { base: color, roughness: 0.92, specular: math.Vec3.new(0.0, 0.03, 0.0), flags: MATERIAL_METAL_ROUGH }
     if std.sys.Fs.exists("${NATURE}/$file.dds") ?? false {
         m.base = color.div(own)
         m.base_texture = s.add_texture(TextureFile { path: "${NATURE}/$file.dds", srgb: true })
         m.normal_texture = s.add_texture(TextureFile { path: "${NATURE}/${file}_relief.dds", srgb: false })
     }
-    Coating { material: s.add_material(name, m), wide: if scaly { 1.3 } else { 0.9 } }
+    Coating { material: s.add_material(name, m), wide }
 }
 
 /// Grows one form of a kind in one detail, and returns the name of its model.
@@ -408,10 +254,13 @@ priv fn Scene.grow(mut s: Scene, kind: str, form: u64, detail: u64, looks: Looks
     let petal = PETALS[form % PETALS.len()]
     if kind == "flowers" { if color is .Some(c) { petal = c } }
     let more = if kind == "flowers" { s.leafy("petals ${petal.x} ${petal.y}", petal) } else if kind == "reeds" { s.leafy("plants, heads of reeds", math.Vec3.new(0.105, 0.052, 0.022)) } else { leaves }
-    let wood = if trunk_of(kind) is .Some(_) || kind == "bush" { s.bark(looks.scaly, looks.bark) } else { leaves }
-    let g = Grower { wood: Faces { coating: wood }, leaves: Faces { coating: leaves }, more: Faces { coating: more }, fine, rng: (form * 7919 + kind.len() * 131 + 17).to_u32() }
+    let ages = ages_of(kind)
+    let wood = if ages.len() > 0 { s.bark(looks.bark) } else { leaves }
+    if ages.len() > 0 && looks.twigs != looks.bark { more = s.bark(looks.twigs) }
+    let g = Grower { wood: Faces { coating: wood }, leaves: Faces { coating: leaves }, more: Faces { coating: more }, fine, detail, rng: (form * 7919 + kind.len() * 131 + 17).to_u32() }
     for b in std.bytes.of_str(kind) { g.rng = g.rng.wrapping_mul(31).wrapping_add(b.to_u32()) }
     for _ in 0..3u64 { let _ = g.dice() }
+    g.own = g.rng
     match kind {
         "grass" | "tall_grass" => {
             let high: f32 = if kind == "grass" { 0.24 } else { 0.72 }
@@ -478,18 +327,11 @@ priv fn Scene.grow(mut s: Scene, kind: str, form: u64, detail: u64, looks: Looks
                 tube(mut g.more, [p.add(math.Vec3.new(0.03, high - 0.02, 0.02)), p.add(math.Vec3.new(0.03, high + 0.0, 0.02)), p.add(math.Vec3.new(0.032, high + 0.15, 0.02)), p.add(math.Vec3.new(0.032, high + 0.17, 0.02))], [0.003, 0.012, 0.012, 0.003], 6)
             } else { blade(mut g.leaves, p, high, math.Vec3.new(bend * std.f32.cos(b), 0.0, bend * std.f32.sin(b)), if fine > 0.9 { 0.016 } else { 0.035 }, 4) }
         } }
-        "bush" => {
-            for i in 0..9u64 {
-                let a = i.to_f32() * GOLDEN
-                let tip = math.Vec3.new(std.f32.cos(a) * g.from_to(0.25, 0.62), g.from_to(0.45, 1.05), std.f32.sin(a) * g.from_to(0.25, 0.62))
-                if fine > 0.2 { tube(mut g.wood, [math.Vec3.new(0.0, -0.1, 0.0), tip.scale(0.5).add(math.Vec3.new(0.0, 0.1, 0.0)), tip], [0.018, 0.010, 0.004], 4) }
-                for k in 0..7u64 { g.bunch(tip.scale(0.45 + 0.09 * k.to_f32()).add(g.way().scale(0.20)), math.Vec3.new(0.0, 0.4, 0.0), 62.0, 0.24, 0.055, 0.0) }
-            }
-        }
-        "oak" => g.tree(Habit { high: g.from_to(9.5, 12.0), trunk: 0.30, crown: 0.24, spread: g.from_to(4.2, 5.2), branches: 28, up: 0.45, twigs: 11, leaves: 86.0, leaf: 0.150, droop: 0.05, wander: 0.10 })
-        "birch" => g.tree(Habit { high: g.from_to(10.0, 13.0), trunk: 0.13, crown: 0.26, spread: g.from_to(2.2, 2.8), branches: 40, up: 0.75, twigs: 11, leaves: 64.0, leaf: 0.098, droop: 0.42, wander: 0.05 })
-        "pine" => g.pine(g.from_to(13.0, 16.5), 0.21)
-        "spruce" => g.spruce(g.from_to(11.0, 15.0), 0.18)
+        "spruce" => g.grow_spruce(ages[form])
+        "pine" => g.grow_pine(ages[form])
+        "birch" => g.grow_birch(ages[form])
+        "oak" => g.grow_oak(ages[form])
+        "bush" => g.grow_bush(ages[form])
         "rocks" => g.rock(if detail == 0 { 26 } else { 9 }, 1.0)
         "boulders" => g.rock(if detail == 0 { 44 } else { 13 }, 1.25)
         _ => g.rock(if detail == 0 { 8 } else { 4 }, 0.8)
@@ -509,7 +351,8 @@ fn Scene.growths_of(mut s: Scene, r: PlantRule, rule: u64, rock: Coating) -> Vec
         for d in 0..FAR_GRASS.len() { out.push(Growth { kind: r.kind.clone(), forms: [PlantForm { models: [s.grow(r.kind, f, d + 1, looks, color, rock)] } for f in 0..2u64], upto: [FAR_GRASS[d].1], sway: looks.sway * 0.8, every: FAR_GRASS[d].0, rule }) }
         return out
     }
-    let forms: u64 = if r.kind == "flowers" && color is .None { 5 } else { FORMS }
+    let ages = ages_of(r.kind).len()
+    let forms: u64 = if ages > 0 { ages } else if r.kind == "flowers" && color is .None { 5 } else { FORMS }
     [Growth { kind: r.kind.clone(), forms: [PlantForm { models: [s.grow(r.kind, f, d, looks, color, rock) for d in 0..looks.upto.len()] } for f in 0..forms], upto: looks.upto.clone(), sway: looks.sway, rule }]
 }
 

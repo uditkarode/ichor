@@ -25,12 +25,14 @@ KERNEL_LINE(place_copies) {
     t.z = float3(2.0f * (q.x * q.z + q.w * q.y), 2.0f * (q.y * q.z - q.w * q.x), 1.0f - 2.0f * (q.x * q.x + q.y * q.y)) * size;
     t.at = float3(asfloat(own[0]), asfloat(own[1]), asfloat(own[2]));
 
-    // Plants lean with the gusts, which run over the land with the wind, and each one shivers on its own.
+    // Plants lean with the gusts, which run over the land with the wind, and each one shivers on its own: grass fast, and trees,
+    // which are heavy, slowly.
     float sway = asfloat(head[6]);
     if (sway > 0.0f) {
         float2 go = t.at.xz - F.wind_way.xz;
-        float4 gust = noise4(float3(go * 0.14f, 3.0f)), shiver = noise4(float3(t.at.xz * 3.7f, F.time * 1.9f));
-        float2 lean = F.wind.xz * (sway * (0.25f + 1.6f * gust.x * gust.x)) + (shiver.xy - 0.5f) * (sway * 0.9f * min(length(F.wind.xz), 5.0f) * (0.4f + gust.y));
+        bool heavy = sway < 0.005f;
+        float4 gust = noise4(float3(go * (heavy ? 0.04f : 0.14f), 3.0f)), shiver = noise4(float3(t.at.xz * 3.7f, F.time * (heavy ? 0.45f : 1.9f)));
+        float2 lean = F.wind.xz * (sway * (0.25f + 1.6f * gust.x * gust.x)) + (shiver.xy - 0.5f) * (sway * (heavy ? 0.5f : 0.9f) * min(length(F.wind.xz), 5.0f) * (0.4f + gust.y));
         t.x.xz += lean * t.x.y;
         t.y.xz += lean * t.y.y;
         t.z.xz += lean * t.z.y;
