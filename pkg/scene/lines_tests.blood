@@ -48,29 +48,39 @@ priv fn near(a: f32, b: f32, share: f32) -> bool { (a - b).abs() <= b.abs() * sh
 
 test "a turned outline holds what it says, and is closed" {
     let rod = empty()
-    rod.add_lathe([math.Vec2.new(0.05, 0.0), math.Vec2.new(0.05, 0.4)], 0.002, 1.0, math.Transform.IDENTITY)
+    rod.add_lathe([math.Vec2.new(0.05, 0.0), math.Vec2.new(0.05, 0.4)], 0.002, 1.0, 0, math.Transform.IDENTITY)
     let a = look_at(rod)
     assert a.open == 0 && a.wrong == 0 && near(a.volume, std.f32.PI * 0.0025 * 0.4, 0.01) && near(a.high.y, 0.4, 1.0e-4) && near(a.high.x, 0.05, 0.005)
     // A cup: up on the outside, and down on the inside. From the top it is the same.
     let line = [math.Vec2.new(0.0, 0.0), math.Vec2.new(0.04, 0.0), math.Vec2.new(0.04, 0.1), math.Vec2.new(0.036, 0.1), math.Vec2.new(0.036, 0.004), math.Vec2.new(0.0, 0.004)]
     let cup = empty()
-    cup.add_lathe(line, 0.001, 1.0, math.Transform.IDENTITY)
+    cup.add_lathe(line, 0.001, 1.0, 0, math.Transform.IDENTITY)
     let b = look_at(cup)
     let back = empty()
-    back.add_lathe([line[5 - i] for i in 0..6], 0.001, 1.0, math.Transform.IDENTITY)
+    back.add_lathe([line[5 - i] for i in 0..6], 0.001, 1.0, 0, math.Transform.IDENTITY)
     let c = look_at(back)
     let whole = std.f32.PI * (0.0016 * 0.1 - 0.001296 * 0.096)
     assert b.open == 0 && b.wrong == 0 && near(b.volume, whole, 0.03) && near(c.volume, b.volume, 0.001) && c.wrong == 0
     // One that ends where it begins is a ring, and one that is oval is less deep.
     let ring = empty()
-    ring.add_lathe([math.Vec2.new(0.1, 0.0), math.Vec2.new(0.12, 0.0), math.Vec2.new(0.12, 0.02), math.Vec2.new(0.1, 0.02), math.Vec2.new(0.1, 0.0)], 0.001, 0.5, math.Transform.IDENTITY)
+    ring.add_lathe([math.Vec2.new(0.1, 0.0), math.Vec2.new(0.12, 0.0), math.Vec2.new(0.12, 0.02), math.Vec2.new(0.1, 0.02), math.Vec2.new(0.1, 0.0)], 0.001, 0.5, 0, math.Transform.IDENTITY)
     let d = look_at(ring)
     assert d.open == 0 && d.wrong == 0 && near(d.volume, std.f32.PI * (0.0144 - 0.01) * 0.02 * 0.5, 0.02) && near(d.high.z, 0.06, 0.001)
 }
 
+test "an outline can be turned with flat sides, one of which looks to the front" {
+    let nut = empty()
+    nut.add_lathe([math.Vec2.new(0.1, 0.0), math.Vec2.new(0.1, 0.05)], 0.0002, 1.0, 6, math.Transform.IDENTITY)
+    let a = look_at(nut)
+    assert a.open == 0 && a.wrong == 0 && near(a.volume, 2.598 * 0.01 * 0.05, 0.02) && near(a.high.x, 0.1, 0.01) && near(a.high.z, 0.0866, 0.01)
+    let some_look_to_the_front = false
+    for p in nut.points { if p.n.z < -0.999 { some_look_to_the_front = true } }
+    assert some_look_to_the_front
+}
+
 test "soft corners become curves" {
     let vase = empty()
-    vase.add_lathe([math.Vec2.new(0.04, 0.0), math.Vec2.new(0.07, 0.08), math.Vec2.new(0.075, 0.16), math.Vec2.new(0.05, 0.24)], 0.002, 1.0, math.Transform.IDENTITY)
+    vase.add_lathe([math.Vec2.new(0.04, 0.0), math.Vec2.new(0.07, 0.08), math.Vec2.new(0.075, 0.16), math.Vec2.new(0.05, 0.24)], 0.002, 1.0, 0, math.Transform.IDENTITY)
     let a = look_at(vase)
     assert a.open == 0 && a.wrong == 0 && a.high.x > 0.069 && a.high.x < 0.075
 }

@@ -504,8 +504,9 @@ declare module "ichor" {
     /**
      * An outline that is turned around y, for bottles, knobs, lampshades and legs: points with their distance from the middle and their
      * height, from the bottom up. For a hollow thing, go up on the outside and down on the inside, to [0, height]. `oval` is depth over width.
+     * With `sides` it has so many flat ones, one of which looks to the front: 6 for a nut, 8 for a gem or a tower, 4 for a pyramid.
      */
-    | { readonly lathe: readonly Vec2[]; readonly round?: number; readonly oval?: number }
+    | { readonly lathe: readonly Vec2[]; readonly round?: number; readonly oval?: number; readonly sides?: number }
     /**
      * A bar along points, for handles, pipes, wires, straps and leaves. `radius` is one number or one for each point, `bend` the radius of
      * its corners, as wide as they can be by default. `flat` makes a band of it: 0.2 is five times as wide as it is thick. A band is wide

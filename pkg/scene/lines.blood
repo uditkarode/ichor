@@ -95,8 +95,9 @@ priv fn held(p: [math.Vec2]) -> f32 {
 }
 
 /// Adds what an outline makes that is turned around y. Its points have their distance from there and their height, and what they hold is
-/// solid. Where the outline begins or ends away from the axis, a flat piece closes it. `oval` is the depth over the width.
-fn Faces.add_lathe(mut f: Faces, outline: [math.Vec2], round: f32, oval: f32, place: math.Transform) {
+/// solid. Where the outline begins or ends away from the axis, a flat piece closes it. `oval` is the depth over the width. With 3 or more
+/// `sides` it has so many flat ones, one of which looks to the front, and the distances are those of its corners.
+fn Faces.add_lathe(mut f: Faces, outline: [math.Vec2], round: f32, oval: f32, sides: u64, place: math.Transform) {
     if outline.len() < 2 { return }
     let (first, last) = (outline[0], outline[outline.len() - 1])
     let closed = first.distance(last) < 1.0e-6
@@ -104,39 +105,47 @@ fn Faces.add_lathe(mut f: Faces, outline: [math.Vec2], round: f32, oval: f32, pl
     for q in outline { p.push(math.Vec2.new(std.f32.max(q.x, 0.0), q.y)) }
     if !closed && last.x > 0.0 { p.push(math.Vec2.new(0.0, last.y)) }
     if held(p) < 0.0 { p.reverse() }
-    let steps = rounded([q.extend(0.0) for q in p], closed, std.f32.max(round, LEAST_ROUND), SOFT)
+    let flat_sides = sides >= 3
+    let steps = rounded([q.extend(0.0) for q in p], closed, std.f32.max(round, LEAST_ROUND), if flat_sides { 0.0 } else { SOFT })
     if steps.len() < 2 { return }
     if closed { steps.push(steps[0]) }
     let most: f32 = 0.0
     for s in steps { most = std.f32.max(most, s.p.x) }
-    let sides = std.f32.ceil(std.f32.TAU / turn_of(most)).to_u64()
+    let far: Vec<f32> = [0.0]
+    for k in 1..steps.len() { far.push(far[k - 1] + steps[k].p.distance(steps[k - 1].p)) }
+    // Something round is one strip of many columns, and something with flat sides a strip of one column for each of them.
+    let (strips, columns) = if flat_sides { (sides, 1u64) } else { (1u64, std.f32.ceil(std.f32.TAU / turn_of(most)).to_u64()) }
+    let all = strips * columns
+    let middle = if flat_sides { std.f32.cos(std.f32.PI / sides.to_f32()) } else { 1.0f32 }
     let around = std.f32.TAU * most / f.coating.wide
     // What is thick enough for more than one picture has no seam.
     if around > 1.0 { around = std.f32.round(around) }
     // Pictures go around what stands upright, and lie flat on what looks up or down.
     let lies: fn(Step, Step) -> bool = { a, b => (b.p.y - a.p.y).abs() < (b.p.x - a.p.x).abs() }
-    let far: f32 = 0.0
     let begin: u64 = 0
     while begin + 1 < steps.len() {
         let flat = lies(steps[begin], steps[begin + 1])
         let end = begin + 1
         while end + 1 < steps.len() && lies(steps[end], steps[end + 1]) == flat { end += 1 }
-        let points: Vec<Point> = Vec.with_capacity((end - begin + 1) * (sides + 1))
-        for k in begin..end + 1 {
-            let s = steps[k]
-            if k > begin { far += s.p.distance(steps[k - 1].p) }
-            for i in 0..sides + 1 {
-                let part = i.to_f32() / sides.to_f32()
-                // The last points are the first ones again, to the last digit.
-                let (x, z) = std.f32.sin_cos((i % sides).to_f32() / sides.to_f32() * std.f32.TAU)
-                let p = math.Vec3.new(x * s.p.x, s.p.y, z * s.p.x * oval)
-                let n = math.Vec3.new(x * s.way.y, -s.way.x, z * s.way.y / oval).normalize_or_zero()
-                let q = if flat { f.flat(p, n, if steps[begin].p.x < steps[end].p.x { math.Vec3.NEG_Y } else { math.Vec3.Y }, math.Vec3.Z) }
-                    else { Point { p, n, t: math.Vec3.new(z, 0.0, -x * oval).normalize_or_zero(), u: part * around, v: -far / f.coating.wide } }
-                points.push(Point { p: place.transform_point3(p), n: place.transform_vector3(n), t: place.transform_vector3(q.t.sub(n.scale(q.t.dot(n))).normalize_or_zero()), u: q.u, v: q.v })
+        for strip in 0..strips {
+            let points: Vec<Point> = Vec.with_capacity((end - begin + 1) * (columns + 1))
+            for k in begin..end + 1 {
+                let s = steps[k]
+                for i in 0..columns + 1 {
+                    let column = strip * columns + i
+                    // The last points are the first ones again, to the last digit.
+                    let (x, z) = std.f32.sin_cos(if flat_sides { std.f32.PI + ((column % all).to_f32() + 0.5) / all.to_f32() * std.f32.TAU } else { (column % all).to_f32() / all.to_f32() * std.f32.TAU })
+                    // Where the side looks to, seen from above.
+                    let (a, b) = if flat_sides { std.f32.sin_cos(std.f32.PI + (strip + 1).to_f32() / all.to_f32() * std.f32.TAU) } else { (x, z) }
+                    let p = math.Vec3.new(x * s.p.x, s.p.y, z * s.p.x * oval)
+                    let n = math.Vec3.new(a * s.way.y, -s.way.x * middle, b * s.way.y / oval).normalize_or_zero()
+                    let q = if flat { f.flat(p, n, if steps[begin].p.x < steps[end].p.x { math.Vec3.NEG_Y } else { math.Vec3.Y }, math.Vec3.Z) }
+                        else { Point { p, n, t: math.Vec3.new(b, 0.0, -a * oval).normalize_or_zero(), u: column.to_f32() / all.to_f32() * around, v: -far[k] / f.coating.wide } }
+                    points.push(Point { p: place.transform_point3(p), n: place.transform_vector3(n), t: place.transform_vector3(q.t.sub(n.scale(q.t.dot(n))).normalize_or_zero()), u: q.u, v: q.v })
+                }
             }
+            f.add_rows(points, columns + 1)
         }
-        f.add_rows(points, sides + 1)
         begin = end
     }
 }

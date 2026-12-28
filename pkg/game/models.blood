@@ -48,9 +48,9 @@ priv fn shape_in(v: std.json.Value) -> Option<ichor.scene.Shape> {
     if v.get_view("ball") is .Some(b) { return .Some(if b.as_f64() is .Some(radius) { .Ball(radius.to_f32()) } else { .Egg(place_in(v, "ball") ?? math.Vec3.ONE) }) }
     if place_in(v, "cylinder") is .Some(c) {
         let .Some(r) = round else { return .Some(.Cylinder(c.x, c.y)) }
-        return .Some(.Lathe([math.Vec2.new(c.x, 0.0), math.Vec2.new(c.x, c.y)], r, 1.0))
+        return .Some(.Lathe([math.Vec2.new(c.x, 0.0), math.Vec2.new(c.x, c.y)], r, 1.0, 0))
     }
-    if v.get_view("lathe") is .Some(line) { return .Some(.Lathe(flat_points_in(line), round ?? EDGE, number_in(v, "oval") ?? 1.0)) }
+    if v.get_view("lathe") is .Some(line) { return .Some(.Lathe(flat_points_in(line), round ?? EDGE, number_in(v, "oval") ?? 1.0, std.f32.max(number_in(v, "sides") ?? 0.0, 0.0).to_u64())) }
     if v.get_view("tube") is .Some(line) { return .Some(.Tube(points_in(line), if v.get_view("radius") is .Some(r) { numbers_in(r) } else { [0.01] }, number_in(v, "bend"), number_in(v, "flat") ?? 1.0)) }
     if place_in(v, "ring") is .Some(r) {
         // A square whose corners are as round as they can be.

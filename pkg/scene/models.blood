@@ -19,9 +19,9 @@ pub enum Shape {
     Cylinder(f32, f32)
     /// A box with soft sides, as cushions have them: its width, height and depth, how round its edges are, and how far its largest sides swell.
     Cushion(math.Vec3, f32, f32)
-    /// An outline that is turned around y, of points with their distance from there and their height. Then how round its edges are, and its
-    /// depth over its width.
-    Lathe(Vec<math.Vec2>, f32, f32)
+    /// An outline that is turned around y, of points with their distance from there and their height. Then how round its edges are, its depth
+    /// over its width, and how many flat sides it has, with 0 for something round.
+    Lathe(Vec<math.Vec2>, f32, f32, u64)
     /// A bar along points, with its radius at each of them or one for all, the radius of its bends, and its thickness over its width.
     Tube(Vec<math.Vec3>, Vec<f32>, Option<f32>, f32)
     /// A sheet that stands upright. The first line goes around it, and the others around holes in it. Then its thickness, how round its
@@ -165,7 +165,7 @@ priv fn Scene.add_parts(mut s: Scene, mut lists: Vec<Faces>, mut letters: Option
             .Ball(radius) => lists[f].add_ball(radius, if radius > 0.05 { 32 } else { 20 }, place)
             .Egg(size) => lists[f].add_egg(size, place)
             .Cylinder(radius, height) => lists[f].add_cylinder(radius, height, place)
-            .Lathe(outline, round, oval) => lists[f].add_lathe(outline, round, oval, place)
+            .Lathe(outline, round, oval, sides) => lists[f].add_lathe(outline, round, oval, sides, place)
             .Tube(points, radii, bend, flat) => lists[f].add_tube(points, radii, bend, flat, place)
             .Sheet(loops, depth, round, corners) => {
                 if loops.len() == 0 { continue }
