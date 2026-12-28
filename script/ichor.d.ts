@@ -1163,6 +1163,8 @@ declare module "ichor" {
     click(button: string): void
     /** Points at something with the mouse and clicks on it, in a view with a pointer. */
     clickOn(what: Spot | ThingName | Vec3): void
+    /** Turns the wheel of the mouse. The camera comes nearer below 0 and goes away above it. */
+    turnWheel(by: number): void
     /** Waits until the player stands where a click sent them. */
     arrive(): void
     /** Chooses what the player says in a dialogue, by its text. Lines before that go by. */

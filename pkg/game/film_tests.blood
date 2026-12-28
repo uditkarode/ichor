@@ -3,13 +3,13 @@ namespace ichor.game
 
 priv const USED: str = "import { kind } from \"ichor\"\nexport default kind({ model: \"crate\", state: { used: 0 }, on: { use({ self }) { self.used += 1 } } })\n"
 priv const ANN: str = "import { character } from \"ichor\"\nexport default character({ figure: \"Ann\", label: \"Ann\", sight: false })\n"
-/// Two rooms with a roof, side by side, and a yard without one far to the south.
+/// Two rooms with a roof, side by side.
 priv const ROOMS: str = """
     import { place, put, room } from "ichor"
     export default place({
       areas: { hall: room("6x6 m", {}), store: room("6x6 m", { east_of: "hall", door_to: "hall" }) },
       things: {
-        box: put("box", { in: "store", corner: "south_east" }),
+        box: put("box", { in: "store", corner: "north_east" }),
         ann: put("ann", { at: "hall.north", facing: "south" }),
       },
       start: "hall.middle",
@@ -32,11 +32,11 @@ priv fn looked(player: str, files: [(str, str)]) -> str needs { ichor.script.Js,
 }
 
 /// One frame of play, with the given keys on top of a player at rest.
-priv fn frame(keys: str) -> str { "{\"dt\":0.0166667,\"yaw\":0,\"pitch\":0,\"ahead\":0,\"side\":0,\"run\":false,\"sneak\":false,\"jump\":false,\"use\":false,\"throw\":false,\"keys\":[],\"size\":[1280,720]$keys}" }
+priv fn frame(keys: str) -> str { "{\"dt\":0.0166667,\"yaw\":0,\"pitch\":0,\"ahead\":0,\"side\":0,\"run\":false,\"sneak\":false,\"jump\":false,\"use\":false,\"throw\":false,\"keys\":[],\"mouse\":[0,0],\"click\":false,\"wheel\":0,\"size\":[1280,720]$keys}" }
 
 test "a view from outside looks down at the player, cuts the roof off, and has the keys go by the camera" {
     provide { std.sys.Host, ichor.script.Js } {
-        let views: [(str, f32); 3] = [("angle", 0.7), ("above", 1.2), ("side", 0.1)]
+        let views: [(str, f32); 3] = [("angle", 0.7), ("above", 1.257), ("side", 0.1)]
         for c in views {
             let folders = write_game([("game.ts", a_game("view: \"${c.0}\"")), ("kinds/box.ts", USED), ("kinds/ann.ts", ANN), ("places/rooms.ts", ROOMS)])?
             defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
@@ -85,12 +85,14 @@ test "fixed cameras change with the area, with a cut" {
 test "clicks use things, walk to spots, and tell what is under the pointer" {
     provide { std.sys.Host, ichor.script.Js } {
         let clicks = a_test("""
+              bot.goTo("hall.east")
               bot.clickOn("box")
               bot.arrive()
               expect(world.thing("box").used === 1, "the player went to the box and used it")
-              bot.clickOn("hall.south")
+              bot.clickOn("store.middle")
               bot.arrive()
-              expect(player.distance("hall.south") < 0.5, `the player is in the hall, $${player.distance("hall.south")} m from its south`)
+              expect(player.distance("store.middle") < 0.5, `the player is $${player.distance("store.middle")} m from the middle of the store`)
+              bot.goTo("hall.middle")
               bot.clickOn("ann")
               expect(world.pointer?.over?.name === "ann", "the pointer is over Ann")
               expect((world.pointer?.at ?? [0, 9, 0])[1] < 2, "and has a point in the world")
@@ -139,7 +141,7 @@ test "a cutscene leaves the same world when it is skipped" {
     provide { std.sys.Host, ichor.script.Js } {
         let told = "  world.state.said = JSON.stringify([world.time.toFixed(2), world.thing(\"ann\").at.map(x => x.toFixed(3)), world.state.n])\n  world.log(world.state.said)\n  expect(world.state.n === 7, \"its end came\")\n"
         let watch = a_test("  world.play(\"meeting\")\n  bot.watch()\n$told")
-        let skip = a_test("  world.play(\"meeting\")\n  bot.wait(0)\n  bot.goTo(\"hall.middle\")\n  expect(world.state.n === 7, \"its end came\")\n")
+        let skip = a_test("  world.play(\"meeting\")\n  bot.goTo(\"hall.east\")\n  expect(world.state.n === 7, \"its end came\")\n")
         let answer = looked("view: \"angle\"", [("cutscenes/meeting.ts", MEETING), ("tests/watch.ts", watch), ("tests/skip.ts", skip)])?
         assert answer.contains("\"ok\":true,\"passed\":2")
         // Side by side in the engine: once with all pictures, and once with the key that skips.
@@ -154,7 +156,7 @@ test "a cutscene leaves the same world when it is skipped" {
             let _ = g.call(mut set.stage, mut set.motion, "engine_film", "meeting")?
             let frames: u64 = 0
             while g.call(mut set.stage, mut set.motion, "engine_film", "")?.contains("\"shot\":0") == false && frames < 3000 {
-                let _ = g.call(mut set.stage, mut set.motion, "engine_tick", frame(if skips && frames == 5 { ",\"skip\":true" } else { "" }))?
+                let _ = g.call(mut set.stage, mut set.motion, "engine_tick", frame(if skips && frames == 5 { ",\"jump\":true" } else { "" }))?
                 frames += 1
             }
             ends.push((frames, set.stage.news.people[0].at))
@@ -229,5 +231,73 @@ test "slow motion, zoom, focus and shaking reach the engine, and the world slows
         // A second at a quarter of the speed.
         let went = set.stage.pawn.at.distance(from_)
         assert went > 0.1 && went < 0.6
+    }
+}
+
+priv const CHAT: str = """
+    import { dialogue } from "ichor"
+    export default dialogue({ with: "ann", steps: {
+      hello: { says: [["ann", "Hello."], ["ann", "Do you want the key?"]], choices: [{ text: "Yes.", do: ({ world }) => { world.state.n += 1 }, next: "given" }, { text: "No." }] },
+      given: { says: "Here." },
+    } })
+    """
+
+test "a dialogue waits behind the pause screen, and one that was saved goes on" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let body = """
+              world.talk("chat")
+              bot.waitUntil(() => (world.dialogue?.choices.length ?? 0) > 0, "she asks")
+              const { time } = world
+              bot.press("escape")
+              bot.wait(0.5)
+              expect(world.menu === "pause" && world.time === time && world.dialogue?.choices.length === 2, "all waits")
+              bot.press("escape")
+              expect(world.menu === null && world.dialogue?.choices.length === 2, "it goes on")
+              world.save("one")
+              bot.wait(0.1)
+              bot.choose("Yes.")
+              bot.wait(0.5)
+              expect(world.state.n === 1 && world.dialogue === null, "she gave it")
+              world.load("one")
+              bot.waitUntil(() => world.dialogue !== null, "she asks again", 3)
+              expect(world.state.n === 0 && world.dialogue?.text === "Do you want the key?", "it is as it was saved")
+              bot.choose("Yes.")
+              bot.waitUntil(() => world.dialogue === null, "she gives it again", 5)
+              expect(world.state.n === 1, "once")
+            """
+        assert looked("view: \"angle\"", [("dialogues/chat.ts", CHAT), ("tests/chat.ts", a_test(body))])?.contains("\"ok\":true,\"passed\":1")
+    }
+}
+
+test "a cutscene waits behind the pause screen" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = write_game([("game.ts", a_game("view: \"angle\"")), ("kinds/box.ts", USED), ("kinds/ann.ts", ANN), ("places/rooms.ts", ROOMS), ("cutscenes/meeting.ts", MEETING)])?
+        defer { let _ = try { std.sys.Fs.remove_tree(folders.game)? } }
+        let g = Game.open(folders, LIBRARY, .None)?
+        defer g.close()
+        let set = g.set("rooms", LIBRARY)?
+        let _ = g.call(mut set.stage, mut set.motion, "engine_begin", "{\"seed\":1}")?
+        let _ = g.call(mut set.stage, mut set.motion, "engine_film", "meeting")?
+        for _ in 0..30 { let _ = g.call(mut set.stage, mut set.motion, "engine_tick", frame(""))? }
+        let before = g.call(mut set.stage, mut set.motion, "engine_film", "")?
+        let eye = set.stage.film.eye
+        let _ = g.call(mut set.stage, mut set.motion, "engine_tick", frame(",\"keys\":[\"escape\"]"))?
+        // Space presses what has the focus in the pause screen, and does not skip.
+        for _ in 0..30 { let _ = g.call(mut set.stage, mut set.motion, "engine_tick", frame(",\"jump\":true"))? }
+        assert g.call(mut set.stage, mut set.motion, "engine_film", "")? == before && set.stage.film.eye == eye
+        let _ = g.call(mut set.stage, mut set.motion, "engine_tick", frame(",\"keys\":[\"escape\"]"))?
+        for _ in 0..30 { let _ = g.call(mut set.stage, mut set.motion, "engine_tick", frame(""))? }
+        let after = g.call(mut set.stage, mut set.motion, "engine_film", "")?
+        assert after != before && after.contains("\"shot\":1")
+    }
+}
+
+test "random players take part in dialogues and cutscenes" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let home = HOME.replace("  things: {", "  on: { start: ({ world }) => { world.play(\"meeting\") } },\n  things: { ann: put(\"ann\", { in: \"hall\", corner: \"north_west\" }),")
+        let film = "import { cutscene } from \"ichor\"\nexport default cutscene({ place: \"home\", shots: [{ camera: { look: \"ann\", size: \"face\", from: 0 }, seconds: 5 }], end: ({ world }) => { world.talk(\"chat\") } })\n"
+        let chat = CHAT.replace("world.state.n += 1", "world.thing(\"door\").locked = true")
+        let answer = played([("places/home.ts", home), ("kinds/ann.ts", ANN), ("cutscenes/meeting.ts", film), ("dialogues/chat.ts", chat), ("tests/finish.ts", FINISH.replace("play({ bot }) {", "play({ bot }) {\n  bot.choose(\"No.\")"))], Crew { runs: .Some(12) })?
+        assert answer.starts_with("{\"ok\":true,\"place\":\"home\",\"runs\":12,\"won\":12")
     }
 }

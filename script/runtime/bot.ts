@@ -329,7 +329,7 @@ export class Bot {
   /** Chooses what the player says in a dialogue. */
   choose(text: string): void {
     this.step = `choose ${text}`
-    for (let t = 0; t < 1800 && !this.w.s.talk?.chooses && !this.over(); t++) this.tick()
+    for (let t = 0; t < (this.w.s.talk || this.w.s.cutscene ? 1800 : 300) && !this.w.s.talk?.chooses && !this.over(); t++) this.tick()
     const all = choices(this.w).map(c => c.text)
     const n = all.indexOf(text)
     if (n < 0) throw new Failed(this.w.s.talk ? `there is no choice "${text}" now` : "nobody talks to the player", all.length ? { valid: all } : { example: 'world.talk("NAME")' })

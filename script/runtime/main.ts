@@ -125,6 +125,9 @@ const HAPPENED = 14
 /** When the live game was last asked about. */
 let asked_at = -1
 
+/** Whether a word is the name of a type as it is written, such as Camera, while `camera` is a topic. */
+const isType = (word: string, types: string): boolean => /^[A-Z]\w*$/.test(word) && (types.includes(`interface ${word} `) || types.includes(`interface ${word}<`) || types.includes(`type ${word} =`))
+
 const calls: Record<string, (text: string) => unknown> = {
   /** Reads the Rust files of a game before all others. Returns the files to compile, and the types and the code for its rules. */
   engine_kernels(text: string) {
@@ -328,7 +331,7 @@ const calls: Record<string, (text: string) => unknown> = {
   /** What there is to know about a word. */
   engine_help(text: string) {
     const { word, types, own, kernels } = JSON.parse(text) as { word: string; types: string; own: Asked["own"]; kernels: Record<string, string> }
-    const known = listOf(word, own) ?? kernelHelp(word, kernels) ?? topic(word, readLibrary(), scenes) ?? help(word, types)
+    const known = listOf(word, own) ?? kernelHelp(word, kernels) ?? (isType(word, types) ? null : topic(word, readLibrary(), scenes)) ?? help(word, types)
     if ((known as { ok: boolean }).ok) return known
     // Many words that are asked about are things.
     const { here } = find({ words: word, want: "model", size: null, own, list: "" }), first = here.list[0]

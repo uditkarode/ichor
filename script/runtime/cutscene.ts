@@ -121,7 +121,7 @@ export function filmed(w: World): Pose | null {
   }
   const from = at(shot.camera, c.from, c.fronts[0])
   const pose = shot.to && c.to ? mixed(from, at(shot.to, c.to, c.fronts[1]), ease(clamp((w.s.time - c.begun) / lengthOf(shot), 0, 1))) : from
-  if (w.s.tick % LOOKS === 0) {
+  if (w.s.tick % LOOKS === 0 && !w.unframed.some(u => u.cutscene === c.name && u.shot === c.shot + 1)) {
     const why = shot.to && inside(w, pose.eye)
     if (why) complain(w, `the camera goes through ${why} on its way`, "a `to` with a free way from `camera`, or two shots")
     const who = why ? undefined : bumped(w, pose.eye)

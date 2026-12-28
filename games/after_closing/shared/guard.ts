@@ -6,7 +6,7 @@ import { isRoom } from "./rooms.js"
 export const guard = (figure: FigureName, label: string, round: readonly Spot[]) => character({
   figure, label,
   state: { mood: "calm" as "calm" | "curious" | "chasing" | "phoning", dark: "" },
-  walk: 1.25, run: 3.5, sight: { far: 9, wide: 95 },
+  walk: 1.25, run: 3.3, sight: { far: 7.5, wide: 85 },
   on: {
     see({ self, who, world }) {
       if (!who.is_player) return

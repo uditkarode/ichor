@@ -213,7 +213,7 @@ export function pan(w: World, i: Input): void {
   const side = clamp(i.side + (x < EDGE ? -1 : x > 1 - EDGE ? 1 : 0), -1, 1), up = clamp(i.ahead + (y < EDGE ? 1 : y > 1 - EDGE ? -1 : 0), -1, 1)
   const by = i.by_yaw ? i.yaw : c.pose.yaw
   const way = unit(add(scale(ahead(by), up), scale(ahead(by + Math.PI / 2), side)))
-  p.velocity = [0, 0, 0]
+  Object.assign(p, { velocity: [0, 0, 0], heading: i.yaw, pitch: clamp(i.pitch, -1.5, 1.5) })
   if (way[0] || way[2]) {
     const to = add(p.at, scale(way, c.view.far * c.wheel * 0.75 * (i.run ? 2 : 1) * i.dt))
     // It goes along the ground, over walls and gaps, and stays where the ground goes on nowhere.

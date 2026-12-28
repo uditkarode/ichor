@@ -51,6 +51,8 @@ const STRIDE = 12
 const PRESSES = 60
 /** What someone says in a dialogue until they give up on it. */
 const SAYS = 40
+/** Seconds until they say something in a dialogue that waits for them. */
+const ANSWERS = 4
 
 /** How well someone plays. The numbers are guesses at a player who is new to such games and at one who isn't. */
 export interface Skill {
@@ -103,6 +105,8 @@ export class Player extends Bot {
   private later: { tick: number; what: () => void } | null = null
   /** How many steps are inside of each other. Only the outermost one is tried again. */
   private deep = 0
+  /** Ticks that a dialogue waits for an answer. */
+  private asked = 0
   private busy = false
 
   private ground: V3
@@ -152,7 +156,8 @@ export class Player extends Bot {
     this.notice(i)
     if (this.w.s.stage !== "play" || this.w.s.next) throw new Over()
     if (this.busy) return
-    if (this.w.s.talk?.chooses) this.busily(() => this.free())
+    this.asked = this.w.s.talk?.chooses ? this.asked + 1 : 0
+    if (this.asked > ANSWERS * SECOND) this.busily(() => this.free())
     const odd = this.later
     if (odd && n >= odd.tick) { this.later = null; odd.what() }
     if (this.paused > SECOND) this.busily(() => this.leaveScreen())
@@ -531,6 +536,10 @@ export class Player extends Bot {
   override use(name: string): void { if (!this.has(name)) this.step_(`use ${name}`, name, 3, () => super.use(name)) }
   override take(name: string): void { if (!this.has(name)) this.step_(`take ${name}`, name, 3, () => super.take(name)) }
   override throwAt(what: string | V3): void { this.step_("throw", null, 1, () => { super.throwAt(what) }) }
+  override choose(text: string): void { this.step_(`choose ${text}`, null, 1, () => super.choose(text)) }
+  override watch(): void { this.step_("watch", null, 1, () => super.watch(), WALK) }
+  override clickOn(what: string | V3): void { this.step_(`click on ${typeof what === "string" ? what : "a point"}`, null, 3, () => super.clickOn(what)) }
+  override arrive(): void { this.step_("arrive", null, 1, () => super.arrive(), WALK) }
   override press(key: string, seconds = 0.1): void { this.step_(`press ${key}`, null, 1, () => super.press(key, seconds), seconds + 5) }
   override click(button: string): void { this.step_(`click ${button}`, null, 1, () => super.click(button)) }
   override wait(seconds: number): void { this.step_("wait", null, 1, () => super.wait(seconds), seconds + 5) }
