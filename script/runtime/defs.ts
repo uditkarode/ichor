@@ -1,12 +1,13 @@
 /** The functions that a game's files call. Each returns what it was given with a mark, and world.ts does the rest. */
 import { Refusal } from "./refusal.js"
+import type { PoseEffect } from "./effects.js"
 import type { V3 } from "./host.js"
 import type { AnimalBody } from "./animals.js"
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 export type Data = string | number | boolean | null | Data[] | { [key: string]: Data }
 export type Rule = (event: any) => void
-export interface Pose { turn?: number; tilt?: number; slide?: V3; seconds?: number; shown?: boolean; model?: string; lit?: boolean }
+export interface Pose { turn?: number; tilt?: number; slide?: V3; seconds?: number; shown?: boolean; model?: string; lit?: boolean; effect?: string | PoseEffect | null }
 
 export interface KindDef {
   model: string | { box: V3; color?: string }

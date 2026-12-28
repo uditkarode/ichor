@@ -87,9 +87,11 @@ float2 size_of_texture(TEXTURE t) { uint w, h; t.GetDimensions(w, h); return flo
 
 uint atomic_add_at(uint* p, uint v) { uint before; InterlockedAdd(*p, v, before); return before; }
 uint atomic_take_at(uint* p, uint v) { uint before; InterlockedExchange(*p, v, before); return before; }
+void atomic_most_at(uint* p, uint v) { InterlockedMax(*p, v); }
 uint atomic_get_at(uint* p) { uint before; InterlockedOr(*p, 0u, before); return before; }
 uint atomic_claim_at(uint* p, uint expected, uint desired) { uint found; InterlockedCompareExchange(*p, expected, desired, found); return found; }
 #define atomic_add(p, v) atomic_add_at(&(p), (v))
 #define atomic_take(p, v) atomic_take_at(&(p), (v))
+#define atomic_most(p, v) atomic_most_at(&(p), (v))
 #define atomic_get(p) atomic_get_at(&(p))
 #define atomic_claim(p, expected, desired) atomic_claim_at(&(p), (expected), (desired))
