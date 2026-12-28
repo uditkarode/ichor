@@ -3,15 +3,11 @@ namespace ichor.game
 
 @derive(std.Json) priv struct About { names: str, first: str, places: Vec<str>, tests: Vec<TestName> }
 @derive(std.Json) priv struct TestName { name: str, place: str }
-/// A model as the scripts describe it.
-@derive(std.Json) priv struct ModelSize { name: str, size: Vec<f64> }
-@derive(std.Json) priv struct Models { models: Vec<ModelSize> }
-
 /// A place without a picture, ready to run.
 pub struct Set { pub stage: Stage, pub motion: ichor.motion.Motion }
 
 /// A text of the scripts that is not as this side expects it.
-priv fn odd(what: str) -> Wrong { Wrong { json: "{\"ok\":false,\"failed\":[{\"why\":\"the engine's scripts gave $what in a form that the engine can't read\"}]}" } }
+fn odd(what: str) -> Wrong { Wrong { json: "{\"ok\":false,\"failed\":[{\"why\":\"the engine's scripts gave $what in a form that the engine can't read\"}]}" } }
 
 priv fn decode<T: std.Json>(text: str, what: str) -> T fails { Wrong } { try { std.json.decode<T>(text)? } catch { std.json.Bad { .. } => fail odd(what) } }
 
@@ -38,12 +34,8 @@ pub fn Game.ask_filling(mut g: Game, mut st: Stage, mut m: ichor.motion.Motion, 
     part.encode()
 }
 
-/// The things, characters and models of a place, and the shapes of the models for the physics.
-pub fn filling_in(text: str) -> (Filling, Vec<Shape>) fails { Wrong } {
-    let sizes: Models = decode(text, "models")?
-    let f: Filling = decode(text, "things")?
-    (f, [Shape { name: x.name.clone(), size: vec(x.size, 0), middle: math.Vec3.new(0.0, x.size[1].to_f32() * 0.5, 0.0) } for x in sizes.models])
-}
+/// The things and characters of a place.
+pub fn filling_in(text: str) -> Filling fails { Wrong } { decode(text, "things")? }
 
 /// Loads a place without a picture, up to where its first moment can begin.
 pub fn Game.set(mut g: Game, place: str, library: str) -> Set needs { ichor.script.Js, std.sys.Fs } fails { Wrong, Broken, ichor.motion.MotionError } {
@@ -54,10 +46,12 @@ pub fn Game.set(mut g: Game, place: str, library: str) -> Set needs { ichor.scri
     }
     let m = ichor.motion.Motion.new(s, [], kinds_of(s), [])?
     let st = Stage.new(s, vec(base.start, 0), library, g.folders.out("js"))
-    let (f, shapes) = filling_in(g.ask_filling(mut st, mut m, place)?)?
-    st.shapes = move shapes
+    let text = g.ask_filling(mut st, mut m, place)?
+    let f = filling_in(text)?
+    let models = try { add_models(mut s, g.folders, text)? } catch { std.sys.IoError { path, kind } => fail Broken { why: "$path: $kind" }, _ => ? }
+    st.shapes = shapes_of(s, models)
     m.host(f.people.len(), ichor.sound.Stuff.Cloth.index())?
-    st.fill(mut m, f, [], [])?
+    st.fill(mut m, f, [])?
     Set { stage: st, motion: m }
 }
 

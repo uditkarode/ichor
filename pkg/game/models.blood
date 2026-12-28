@@ -1,0 +1,64 @@
+/// The models of a game, as its scripts describe them.
+namespace ichor.game
+
+/// A model as the physics need it, with what most of it is made of.
+pub struct Shape { pub name: str, pub size: math.Vec3, pub middle: math.Vec3, pub corners: Vec<math.Vec3> = [], pub round: bool = false, pub kind: u8 = 0 }
+
+priv fn number_in(v: std.json.Value, name: str) -> Option<f32> { if v.get_view(name) is .Some(x) { if x.as_f64() is .Some(n) { return .Some(n.to_f32()) } }; .None }
+priv fn word_in(v: std.json.Value, name: str) -> Option<str> { if v.get_view(name) is .Some(x) { x.as_str() } else { .None } }
+priv fn place_in(v: std.json.Value, name: str) -> Option<math.Vec3> {
+    let .Some(x) = v.get_view(name) else { return .None }
+    let part: fn(std.json.Value, u64) -> f32 = { list, i => if list.at_view(i) is .Some(n) { (n.as_f64() ?? 0.0).to_f32() } else { 0.0 } }
+    .Some(math.Vec3.new(part(x, 0), part(x, 1), part(x, 2)))
+}
+
+/// A material: its name, or an object with a color and more.
+priv fn finish_in(v: std.json.Value) -> ichor.scene.Finish {
+    if v.as_str() is .Some(name) { return ichor.scene.Finish.read(name) }
+    let f = ichor.scene.Finish { of: word_in(v, "of") ?? "", rough: number_in(v, "rough"), glow: number_in(v, "glow") ?? 0.0 }
+    if word_in(v, "color") is .Some(c) { f.color = ichor.scene.read_color(c) }
+    if v.get_view("metal") is .Some(x) { f.metal = x.as_bool() }
+    f
+}
+
+priv fn part_in(v: std.json.Value) -> Option<ichor.scene.ModelPart> {
+    let zero = math.Vec3.ZERO
+    let shape: ichor.scene.Shape = if place_in(v, "box") is .Some(size) { .Box(size, number_in(v, "round")) }
+        else if number_in(v, "ball") is .Some(radius) { .Ball(radius) }
+        else if place_in(v, "cylinder") is .Some(c) { .Cylinder(c.x, c.y) }
+        else if word_in(v, "text") is .Some(text) { .Text(text, number_in(v, "height") ?? 0.1) }
+        else { return .None }
+    let finish = if v.get_view("material") is .Some(m) { finish_in(m) } else { ichor.scene.Finish {} }
+    .Some(ichor.scene.ModelPart { shape, at: place_in(v, "at") ?? zero, turn: place_in(v, "turn") ?? zero, finish })
+}
+
+/// Adds the models of a place to a scene: those out of parts, those from files of the game, and those of the library.
+/// `text` is what `Game.ask_filling` returned.
+pub fn add_models(mut s: ichor.scene.Scene, folders: Folders, text: str) -> Vec<ichor.scene.Model> needs { std.sys.Fs } fails { Wrong, Broken, std.sys.IoError } {
+    let out: Vec<ichor.scene.Model> = []
+    let .Some(v) = (try std.json.Value.parse(text)).ok() else { fail odd("models") }
+    let .Some(all) = v.get_view("models") else { fail odd("models") }
+    for i in 0..all.len() {
+        let .Some(m) = all.at_view(i) else { continue }
+        let name = word_in(m, "name") ?? ""
+        let size = place_in(m, "size") ?? math.Vec3.ONE
+        let parts: Vec<ichor.scene.ModelPart> = []
+        if m.get_view("parts") is .Some(list) { for k in 0..list.len() { if list.at_view(k) is .Some(p) { if part_in(p) is .Some(x) { parts.append_move([x]) } } } }
+        let made = try {
+            if parts.len() > 0 { s.add_model(name, size, parts)? }
+            else if word_in(m, "file") is .Some(file) { s.add_model_file(name, std.path.join(folders.game, "assets/$file"), .Some(size))? }
+            else { s.add_library_model(name, std.path.join(folders.engine, "assets/props"), .None)? ?? s.add_model(name, size, [ichor.scene.ModelPart { shape: .Box(size, .None) }])? }
+        } catch {
+            ichor.scene.BadFile { path, why } => fail Wrong { json: "{\"ok\":false,\"failed\":[{\"why\":${std.json.encode("the model $name: $why")},\"at\":${std.json.encode(path)}}]}" }
+            _ => ?
+        }
+        out.append_move([made])
+    }
+    out
+}
+
+/// The models as the physics need them.
+pub fn shapes_of(s: ichor.scene.Scene, models: [ichor.scene.Model]) -> Vec<Shape> {
+    let kinds = kinds_of(s)
+    [Shape { name: m.name.clone(), size: m.size, middle: m.middle, corners: [c for c in m.corners], round: m.round, kind: kinds[m.material.to_u64()] } for m in models]
+}
