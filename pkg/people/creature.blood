@@ -519,5 +519,15 @@ priv fn Wild.look(mut w: Wild, b: Creature, mut f: Frames, mut dice: Dice, turn:
     b.turn_neck(mut f, w.yaw.at, w.nod.at, 0.4)
 }
 
+/// Where the soles are when the bones have these places.
+pub fn Creature.feet(b: Creature, bones: [ichor.scene.Place]) -> Vec<math.Vec3> {
+    [{
+        let p = bones[l.bones[l.bones.len() - 1]]
+        p.at.add(p.turn.mul_vec3(vec_of(l.sole)))
+    } for l in b.facts.legs]
+}
+/// The bones of the head and of the hips.
+pub fn Creature.ends(b: Creature) -> [u64; 2] { [b.facts.head, b.facts.hips] }
+
 /// Where the thing is that a creature has in its mouth.
 fn Actor.in_mouth(a: Actor) -> ichor.scene.Place { ichor.scene.Place { at: a.worn.at.add(a.worn.turn.mul_vec3(a.wild.mouth.at)), turn: a.worn.turn.mul(a.wild.mouth.turn) } }
