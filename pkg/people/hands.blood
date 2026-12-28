@@ -108,6 +108,9 @@ fn around(thick: f32) -> Fist {
     Fist { joints: [std.f32.min(bend * 0.85, 1.35), std.f32.min(bend, 1.65), std.f32.min(2.0 * std.f32.atan(PARTS[1] * 0.5 / far), 1.1)], thumb: std.f32.clamp(1.0 - (thick - 0.02) / 0.1, 0.35, 1.0) }
 }
 
+/// The same with all fingers alike.
+fn Fist.closed(f: Fist) -> Fist { Fist { index: 1.0, ..f } }
+
 fn Fist.mix(a: Fist, b: Fist, t: f32) -> Fist {
     Fist { joints: [blend(a.joints[0], b.joints[0], t), blend(a.joints[1], b.joints[1], t), blend(a.joints[2], b.joints[2], t)], thumb: blend(a.thumb, b.thumb, t), index: blend(a.index, b.index, t) }
 }

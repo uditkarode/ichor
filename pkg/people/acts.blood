@@ -73,7 +73,13 @@ priv fn Actor.goal(a: Actor, x: Act) -> Option<math.Vec3> {
 }
 
 /// Which hand they do it with: the right one unless it holds something else.
-priv fn Actor.hand_for(a: Actor, x: Act) -> u64 { if x.deed == .Reach && a.load is .Some(_) && a.holding > 0.5 { 0 } else { 1 } }
+priv fn Actor.hand_for(a: Actor, x: Act) -> u64 {
+    if a.load is .None || a.holding < 0.5 { return 1 }
+    match x.deed { .Reach | .Point | .Wave | .Knock => 0, _ => 1 }
+}
+
+/// Whether both hands carry something large, and can't do anything else.
+priv fn Actor.is_laden(a: Actor) -> bool { if a.load is .Some(l) { l.grip == .Both && a.holding > 0.5 } else { false } }
 
 /// The place that they have to look at for what they do.
 fn Actor.act_sight(a: Actor) -> Option<math.Vec3> {
@@ -89,6 +95,27 @@ fn Actor.head_act(a: Actor) -> (f32, f32) {
     let much = std.f32.min(soft(x.since / 0.15), soft((x.seconds - x.since) / 0.45))
     let t = x.since * std.f32.TAU
     if x.deed == .Nod { (0.13 * much * (1.0 - std.f32.cos(t * 1.7)), 0.0) } else { (0.0, 0.3 * much * std.f32.sin(t * 1.6)) }
+}
+
+/// What the face does along with a movement: how much it smiles, opens the mouth, lifts the brows and shuts the eyes.
+@derive(Copy) struct Mien { smile: f32 = 0.0, open: f32 = 0.0, brows: f32 = 0.0, shut: f32 = 0.0 }
+
+fn Actor.mien(a: Actor) -> Mien {
+    let .Some(x) = a.now.act else { return Mien {} }
+    let much = x.shown(0.3, 0.5)
+    match x.deed {
+        .Laugh => Mien { smile: 0.95 * much, open: much * (0.55 + 0.3 * std.f32.sin(x.since * std.f32.TAU * 4.2)), shut: 0.4 * much }
+        .Cheer => Mien { smile: 0.8 * much, open: 0.6 * much, brows: 0.4 * much }
+        .Clap | .Wave => Mien { smile: 0.55 * much }
+        .Dance => Mien { smile: 0.4 * much }
+        .Yawn => {
+            let wide = x.shown(x.seconds * 0.35, x.seconds * 0.35)
+            Mien { open: 1.1 * wide, shut: 0.8 * wide }
+        }
+        .Startle => Mien { open: 0.35 * x.shown(0.1, 0.7), brows: x.shown(0.1, 0.7) }
+        .HandsUp | .Shrug => Mien { brows: 0.6 * much }
+        _ => Mien {}
+    }
 }
 
 /// Whether the pose of a clip moves the whole figure to another place.
@@ -125,7 +152,7 @@ fn Actor.overlay(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, going:
                 over[k.body.root].at = over[k.body.root].at.sub(math.Vec3.new(end.x, 0.0, end.z))
             }
             let below = if x.deed.is_seat() { 1.0 } else if seated { 0.0 } else { much * (1.0 - going) }
-                    for i in 0..poses.len() { poses[i] = poses[i].mix(over[i], if k.body.upper[i] { much } else { below }) }
+            for i in 0..poses.len() { poses[i] = poses[i].mix(over[i], if k.body.upper[i] { much } else { below }) }
             if x.deed == .Knock && a.goal(x) is .Some(door) {
                 let f = frames(k.skeleton, c.pose(a.kind, clip, FIRST_KNOCK * rate))
                 let hand = k.body.arms[1][2]
@@ -234,27 +261,31 @@ fn Actor.use_hands(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, dt: 
     a.holding += std.f32.clamp((if a.now.load is .Some(_) { 1.0 } else { 0.0 }) - a.holding, -dt / 0.3, dt / 0.3)
     if a.now.load is .Some(_) { a.load = a.now.load } else if a.holding <= 0.0 { a.load = .None }
     let has = soft(a.holding)
+    // The arm as the clip of a gesture has it, before what it holds moves it.
+    let shown = frames(k.skeleton, poses)
     let fists: [Fist; 2] = [LOOSE, LOOSE]
     let closed: [f32; 2] = [0.0, 0.0]
     if a.load is .Some(l) {
         for hand in 0..2u64 {
             if hand == 0 && l.grip != .Both { continue }
             put_hand(k, mut poses, hand, a.hold_of(k, poses, l, hand, has))
+            if a.now.act is .Some(x) { if x.deed == .Drink && (l.grip == .Around || l.grip == .Level) { put_hand(k, mut poses, hand, sip(k, poses, l, x)) } }
             fists[hand] = l.fist()
             closed[hand] = has
         }
     }
-    if a.now.act is .Some(x) {
+    if a.now.act is .Some(x) { if !a.is_laden() || x.deed.is_reach() || x.deed == .Throw {
         let hand = a.hand_for(x)
         let whole = frames(k.skeleton, poses)
         for h in 0..2u64 {
-            let own: Option<(Hold, Fist, f32)> = a.act_of(k, whole, x, h, hand)
+            let mirrors = hand == 0 && (x.deed == .Wave || x.deed == .Knock)
+            let own: Option<(Hold, Fist, f32)> = if !mirrors { a.act_of(k, whole, x, h, hand) } else if h == 0 { .Some(a.mirrored(k, shown, x)) } else { .None }
             let .Some((hold, fist, much)) = own else { continue }
             put_hand(k, mut poses, h, hold)
             fists[h] = if closed[h] > 0.0 && (x.deed == .Put || x.deed == .Give || x.deed == .Throw) { fists[h] } else { fists[h].mix(fist, much) }
             closed[h] = std.f32.max(closed[h], much)
         }
-    }
+    } }
     for hand in 0..2u64 { bend_fingers(k, mut poses, hand, fists[hand], closed[hand]) }
     // An arm that breaks off a movement goes on from where it is.
     a.arms_since += dt
@@ -266,6 +297,45 @@ fn Actor.use_hands(mut a: Actor, c: Cast, mut poses: Vec<ichor.scene.Pose>, dt: 
         let left = 1.0 - soft(a.arms_since / CHANGES)
         for s in 0..2 { for i in 0..poses.len() { if b.clavicles[s] == i || b.arms[s][0] == i || b.arms[s][1] == i || b.arms[s][2] == i { poses[i].turn = poses[i].turn.nlerp(a.arms[i].turn, left) } } }
     }
+}
+
+/// The left hand doing what the right one does in a clip.
+priv fn Actor.mirrored(a: Actor, k: Kind, f: Frames, x: Act) -> (Hold, Fist, f32) {
+    let middle = f.at[k.body.spine2].x
+    let flip = math.Vec3.new(-1.0, 1.0, 1.0)
+    let (right, lower) = (k.body.arms[1][2], k.body.arms[1][1])
+    let at = f.at[right].mul(flip).add(math.Vec3.new(2.0 * middle, 0.0, 0.0))
+    if x.deed == .Knock { if a.goal(x) is .Some(door) { at = at.add(math.Vec3.new(2.0 * (door.x - middle) - a.knock_at.x, a.knock_at.y, a.knock_at.z)) } }
+    let turn = facing(f.turns[right].mul_vec3(math.Vec3.X).mul(flip), f.turns[right].mul_vec3(math.Vec3.Y).mul(flip))
+    let line = f.at[right].lerp(f.at[k.body.arms[1][0]], 0.5)
+    let much = if x.deed == .Knock { std.f32.min(soft((x.since - 0.2) / 0.6), 1.0 - soft((x.since - 1.7) / 0.6)) } else { x.shown(COMES, GOES) }
+    (Hold { at, turn, much, elbow: f.at[lower].sub(line).mul(flip).normalize_or_zero(), sure: 1.0 }, if x.deed == .Wave { STRAIGHT } else { POINTING.closed() }, much)
+}
+
+/// From the bone of the head to the lips: ahead, and up.
+priv const TO_LIPS: (f32, f32) = (0.115, 0.03)
+/// Seconds at which each sip of someone who drinks begins, and how long it is.
+priv const SIPS: [f32; 2] = [1.1, 3.9]
+priv const SIP: f32 = 1.7
+
+/// The right hand of someone who drinks from what they hold: its rim goes to the lips, and it is tipped with each sip.
+priv fn sip(k: Kind, poses: [ichor.scene.Pose], l: Load, x: Act) -> Hold {
+    let f = frames(k.skeleton, poses)
+    let head = f.turns[k.body.head]
+    let lips = f.at[k.body.head].add(head.mul_vec3(k.ahead.scale(TO_LIPS.0).add(math.Vec3.new(k.ahead.y, -k.ahead.x, 0.0).scale(TO_LIPS.1))))
+    let tips = 0.0f32
+    for begins in SIPS { tips = std.f32.max(tips, std.f32.min(soft((x.since - begins) / 0.5), 1.0 - soft((x.since - begins - SIP + 0.5) / 0.5))) }
+    // Between the sips it goes down a little.
+    let near = std.f32.max(tips, 0.35)
+    let is_level = l.grip == .Level
+    let tip = math.Quat.from_rotation_x(-(if is_level { 0.35 } else { 0.95 }) * tips)
+    let turn = tip.mul(if is_level { facing(math.Vec3.new(0.35, 0.02, 1.0), math.Vec3.Y) } else { facing(math.Vec3.new(0.5, 0.1, 1.0), math.Vec3.new(1.0, 0.1, -0.4)) })
+    let own = l.beside(1.0)
+    // A bottle has a narrow neck.
+    let rim = if l.size.y > 0.2 { 0.014 } else { std.f32.min(std.f32.min(l.size.x, l.size.z) * 0.5, 0.035) }
+    let up = turn.mul(own.turn).mul_vec3(math.Vec3.new(0.0, l.size.y * 0.5, 0.0))
+    let at = lips.sub(turn.mul_vec3(own.at)).sub(up).sub(tip.mul_vec3(math.Vec3.new(0.0, 0.0, -rim))).add(math.Vec3.new(0.0, -0.16, 0.1).scale(1.0 - soft((near - 0.35) / 0.65)))
+    Hold { at, turn, much: x.shown(0.9, 0.9), elbow: math.Vec3.new(-0.7, -0.7, 0.1).normalize_or_zero(), sure: 0.8 }
 }
 
 /// How high above the ground two hands carry something, for someone whose shoulders are 1.42 meters high.

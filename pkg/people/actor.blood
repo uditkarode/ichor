@@ -611,7 +611,9 @@ priv fn Actor.look(mut a: Actor, c: Cast, f: Frames, shift: math.Vec3, mut poses
     // Lids go along with eyes that look down.
     let follow = std.f32.max(-a.gaze.eye_pitch, 0.0) * 0.95 - std.f32.max(a.gaze.eye_pitch, 0.0) * 0.35
     let shut = a.blink.down()
-    let strengths: [f32; 6] = [a.smile.at * (1.0 - 0.5 * mouth.open), mouth.open, mouth.round, mouth.wide, 0.5 * a.speech.stress + 0.3 * std.f32.max(a.gaze.eye_pitch, 0.0), shut + (1.0 - shut) * follow]
+    let own = a.mien()
+    let brows = 0.5 * a.speech.stress + 0.3 * std.f32.max(a.gaze.eye_pitch, 0.0)
+    let strengths: [f32; 6] = [std.f32.max(a.smile.at * (1.0 - 0.5 * mouth.open), own.smile), std.f32.max(mouth.open, own.open), mouth.round, mouth.wide, std.f32.max(brows, own.brows), std.f32.max(shut + (1.0 - shut) * follow, own.shut)]
     k.face.pull(strengths, mut poses)
 }
 

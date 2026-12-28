@@ -45,7 +45,7 @@ ACTS = {
     "laugh": (("f_gestic_laugh_loud", 0.4, 5.6), ("m_gestic_laugh_loud", 0.4, 5.6)), "think": (("f_gestic_thoughtful_01", 0.5, 8.3), ("m_gestic_thoughtful_01", 0.3, 12.2)),
     "yawn": (("f_idle_yawn_01", 0.7, 5.7), ("m_idle_yawn_01", 1.6, 7.0)), "cough": (("f_idle_cough_01", 0.15, 3.0), ("m_idle_cough_01", 0.15, 3.0)),
     "stretch": (("f_idle_stretch_arms_01", 0.3, 6.4), ("m_idle_stretch_arms_01", 0.2, 5.9)), "drink": (("f_drink_drinking", 1.6, 8.6), ("m_drink_drinking", 2.5, 10.0)),
-    "dance": (("f_dancing_neutral", 0.3, 24.9), ("m_dancing_neutral", 0.3, 21.4)), "knock": (("f_knock_door", 0.13, 3.13), ("m_knock_door", 2.3, 5.3)),
+    "dance": (("f_dancing_cool", 0.4, 23.2), ("m_dancing_cool", 0.4, 29.1)), "knock": (("f_knock_door", 0.13, 3.13), ("m_knock_door", 2.3, 5.3)),
     "crouch": (("f_crouch_in", 0.3, 1.75), ("m_crouch_in", 1.0, 2.5)),
     "sit": (("f_sit_down_chair_01", 1.05, 4.4), ("m_sit_down_chair_01", 0.25, 2.3)), "rise": (("f_sit_stand_up_chair_01", 0.75, 2.45), ("m_sit_stand_up_chair_01", 0.25, 1.75)),
 }

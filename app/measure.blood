@@ -14,7 +14,6 @@ pub struct Measure {
     hand: f32 = 0.0
     /// The parts that got faster or slower the most from one moment to the next, with the meters a second and the moment.
     jumps: Vec<(str, f32, f64)> = []
-    trace: Vec<str> = []
 }
 
 /// The parts that are looked at. The first two are the balls of the feet, and the next two are the hands.
@@ -45,10 +44,6 @@ fn Measure.look(mut m: Measure, p: People, seconds: f64) {
     }
     m.ticks += 1
     if way.len() < PARTS.len() { return }
-    // TRACE
-    let line = "$seconds"
-    for part_ in PARTS { for i in 0..names.len() { if names[i] == part_ { line = "$line ${now[i].at.x} ${now[i].at.y} ${now[i].at.z}" } } }
-    m.trace.push(line)
     for k in 0..2 { if high[k] < a.now.at.y + LEVEL { m.slide += math.Vec3.new(way[k].x, 0.0, way[k].z).length() } }
     m.went += math.Vec3.new(way[5].x, 0.0, way[5].z).length()
     for k in 2..4 { m.hand = std.f32.max(m.hand, way[k].length() * 60.0) }
@@ -68,10 +63,6 @@ fn Measure.put(m: Measure, mut j: std.json.Writer) {
     j.field_f64("fastest_hand", round_to(m.hand.to_f64(), 10.0))
     let worst: Vec<(str, f32, f64)> = [x.clone() for x in m.jumps]
     worst.sort_by { a, b => if a.1 > b.1 { Ordering.Less } else { Ordering.Greater } }
-    j.key("trace")
-    j.begin_array()
-    for x in m.trace { j.str(x) }
-    j.end_array()
     j.key("jumps")
     j.begin_array()
     for k in 0..std.num.min(worst.len(), 6) {
