@@ -5,7 +5,7 @@
 import { Bot, Failed, moment, watched } from "./bot.js"
 import { Bots } from "./bots.js"
 import { sorted } from "./defs.js"
-import type { Data, Files, KindDef, ModelDef, PlaceDef } from "./defs.js"
+import type { Data, Files, KindDef, ModelDef, PlaceDef, TestDef } from "./defs.js"
 import { forEffects, makesEffects } from "./effects.js"
 import { unlit } from "./handover.js"
 import type { Base, Filling, MaterialMade, ModelMade } from "./handover.js"
@@ -120,7 +120,7 @@ function wrong(files: Files): Refusal[] {
 }
 
 /** What `try` found so far. */
-interface Found { test?: string; step?: string; second?: number; happened?: string[] }
+interface Found { test?: string; /** For a place that no test is about. */ place?: string; step?: string; second?: number; happened?: string[] }
 const found: { failed: (Told & Found)[]; passed: string[]; proven: Set<string>; log: Record<string, string[]>; began: number } = { failed: [], passed: [], proven: new Set(), log: {}, began: 0 }
 /** Mistakes in one answer. The rest is counted. */
 const MOST_FAILED = 12
@@ -380,7 +380,7 @@ const calls: Record<string, (text: string) => unknown> = {
     if (!def) throw unknown("test", name, [...files.tests.keys(), "bots"])
     if (def.place !== laid!.name) throw new Refusal(`the test ${name} is about the place ${def.place}, and ${laid!.name} is open`, { example: `ichor play place=${def.place}` })
     let went: ReturnType<typeof playTest> | null = null
-    plays(() => { went = playTest(name, seed) })
+    plays(() => { went = playTest(def, seed) })
     const { error, bot } = went!
     return { ticks: bot.ticks, passed: error === null, ...(error === null ? {} : { failed: { step: bot.step, ...told(error) } }) }
   },
@@ -416,20 +416,21 @@ const calls: Record<string, (text: string) => unknown> = {
     return told
   },
 
-  /** Plays one test from the start of its place. */
+  /** Plays one test from the start of its place, or without a name one second of a place that no test is about, to find rules that fail. */
   engine_test(text: string) {
-    const { name, seed } = JSON.parse(text) as { name: string; seed?: number }
-    const { error, bot, w } = playTest(name, seed ?? 1)
-    if (w.logs.length) found.log[name] = w.logs.slice(-20)
+    const { name, seed } = JSON.parse(text) as { name?: string; seed?: number }
+    const { files } = game(), place = laid!.name, who = name === undefined ? { place } : { test: name }
+    const { error, bot, w } = playTest(name === undefined ? { place, play: ({ bot }: { bot: Bot }) => bot.wait(1) } : files.tests.get(name)!, seed ?? 1)
+    if (w.logs.length) found.log[name ?? place] = w.logs.slice(-20)
     for (const place of w.won) found.proven.add(place)
-    for (const p of bot.ugly) if (!found.failed.some(f => f.why === p.why)) found.failed.push({ test: name, ...p })
-    for (const p of lettersWithoutFont(game().files)) if (!found.failed.some(f => f.why === p.why)) found.failed.push(p)
-    for (const p of w.costs.slow()) if (!found.failed.some(f => f.at === p.at && f.help)) found.failed.push({ test: name, ...p })
-    if (error === null) { found.passed.push(name); return undefined }
+    for (const p of bot.ugly) if (!found.failed.some(f => f.why === p.why)) found.failed.push({ ...who, ...p })
+    for (const p of lettersWithoutFont(files)) if (!found.failed.some(f => f.why === p.why)) found.failed.push(p)
+    for (const p of w.costs.slow()) if (!found.failed.some(f => f.at === p.at && f.help)) found.failed.push({ ...who, ...p })
+    if (error === null) { if (name !== undefined) found.passed.push(name); return undefined }
     // A thing that found no place is told about already.
-    const lost = Object.keys(game().files.places.get(w.s.place)!.things).filter(n => !w.thing(n) && !w.person(n)), why = told(error).why
+    const lost = Object.keys(files.places.get(w.s.place)!.things).filter(n => !w.thing(n) && !w.person(n)), why = told(error).why
     if (lost.some(n => why.includes(`"${n}"`))) return undefined
-    found.failed.push({ test: name, step: bot.step, second: tenth(w.s.time), ...told(error), happened: w.story.told(HAPPENED) })
+    found.failed.push({ ...who, step: bot.step, second: tenth(w.s.time), ...told(error), happened: w.story.told(HAPPENED) })
     return undefined
   },
 
@@ -536,9 +537,8 @@ function now(since: number): object {
 }
 
 /** Lets a bot play a test from the start of the place that is open. */
-function playTest(name: string, seed: number): { error: unknown; bot: Bot; w: World } {
+function playTest(def: TestDef, seed: number): { error: unknown; bot: Bot; w: World } {
   const { files } = game()
-  const def = files.tests.get(name)!
   noSaves()
   const w = (world = begin(seed, null))
   const bot = new Bot(w, files, def, new Screens(files))

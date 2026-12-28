@@ -131,10 +131,12 @@ priv fn Game.go_through(mut g: Game, library: str, aim: Aim) -> str needs { icho
             continue
         }
         let set = g.set(p, library)?
-        for t in tests {
+        // A place that no test is about runs for a moment, for its rules can fail too.
+        let runs: Vec<Option<str>> = if tests.len() == 0 { [.None] } else { [.Some(t.clone()) for t in tests] }
+        for t in runs {
             let j = std.json.Writer.new()
             j.begin_object()
-            j.field_str("name", t)
+            if t is .Some(name) { j.field_str("name", name) }
             j.field_u64("seed", aim.seed)
             j.end_object()
             let _ = g.call(mut set.stage, mut set.motion, "engine_test", j.finish())?

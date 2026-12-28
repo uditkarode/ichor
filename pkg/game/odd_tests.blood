@@ -41,3 +41,22 @@ test "someone who follows behind a shut door is stuck once, and goes on when it 
         assert answer.contains("\"ok\":true,\"passed\":1")
     }
 }
+
+test "a rule that fails in a place without a test is told" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let answer = tried([
+            ("kinds/box.ts", """
+    import { kind } from "ichor"
+    export default kind({
+      model: "crate",
+      on: { start({ self }) { self.after(0.5, "ends") } },
+      events: { ends({ world }) { world.thing(["no", "body"].join("") as never) } },
+    })
+    """),
+            ("places/yard.ts", YARD_BOX),
+        ])?
+        assert answer.contains("\"place\":\"yard\"")
+        assert answer.contains("\"at\":\"kinds/box.ts:5\"")
+        assert answer.contains("the rule box.ends failed")
+    }
+}
