@@ -203,8 +203,8 @@ pub fn Scene.add_blocks(mut s: Scene, blocks: [(Block, str)]) needs { std.sys.Fs
 /// The radius of the glass balls of lamps, and how far below a ceiling a cord is looked for.
 priv const LAMP: f32 = 0.11
 priv const LONGEST_CORD: f32 = 6.0
-/// Lamps of 2700 kelvin, as light with a luminance of one.
-priv const LAMP_COLOR: math.Vec3 = math.Vec3 { x: 1.914, y: 0.810, z: 0.191 }
+/// Lamps of 2850 kelvin, as light with a luminance of one.
+priv const LAMP_COLOR: math.Vec3 = math.Vec3 { x: 1.830, y: 0.831, z: 0.231 }
 
 /// How far it is from a point up to the first surface that stands still.
 priv fn Scene.room_above(s: Scene, p: math.Vec3) -> Option<f32> {

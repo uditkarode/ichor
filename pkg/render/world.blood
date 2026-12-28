@@ -61,8 +61,10 @@ pub struct World {
     pub first_blown: u32
     /// Where the vertices of figures, and then those that the wind moves, were in the last frame.
     pub positions_before: ichor.gpu.Buffer
-    /// Lamps that the wind moves come after all other lights.
+    /// Lamps that move come after all other lights.
     pub first_loose_light: u32
+    /// Whether one of them moved, appeared or went since the last frame.
+    priv lights_moved: bool = false
     priv swingers: Vec<Swinging>
     priv leafy: Vec<Leafy>
     /// Where each instance of the scene is in `instances`.
@@ -171,7 +173,7 @@ priv fn names_of(s: ichor.scene.Scene, order: [u64]) -> Names {
 
 /// `was` is where it was in the last frame.
 /// `own` is for parts of the person whose eyes the camera has.
-@derive(Copy) priv struct Mover { now: math.Transform, was: math.Transform, mask: u32, shown: bool, own: bool = false }
+@derive(Copy) priv struct Mover { now: math.Transform, was: math.Transform, mask: u32, shown: bool, own: bool = false, glows: bool = false }
 
 /// Words of an `Instance` in the shaders, and of a placement for the acceleration structure.
 priv const INSTANCE_WORDS: u64 = 16
@@ -330,6 +332,7 @@ priv fn is_put(from: math.Transform, to: math.Transform) -> bool { from.translat
 
 /// Puts a mover somewhere, for the next frame.
 pub fn World.place(mut w: World, mover: u64, to_world: math.Transform, shown: bool) {
+    if w.movers[mover].glows && (w.movers[mover].shown != shown || w.movers[mover].now != to_world) { w.lights_moved = true }
     if shown && (!w.movers[mover].shown || is_put(w.movers[mover].now, to_world)) { w.movers[mover].was = to_world }
     w.movers[mover].now = to_world
     w.movers[mover].shown = shown
@@ -357,7 +360,8 @@ priv fn vec3_at(words: [u32], at: u64) -> math.Vec3 { math.Vec3.new(f32.from_bit
 
 /// Picks the detail of each figure for a camera whose picture is `height` pixels high, and returns what has to be bent.
 pub fn World.settle_figures(mut w: World, c: Camera, aspect: f32, height: f32) -> Bending {
-    let out = Bending { vertices: [], rested: [], blown: [], held: [], meshes: [], fresh: 0xffff_ffff, lights_move: false }
+    let out = Bending { vertices: [], rested: [], blown: [], held: [], meshes: [], fresh: 0xffff_ffff, lights_move: w.lights_moved }
+    w.lights_moved = false
     let all = w.all_bones.len() / 2
     let (wide, zoom) = view_cone(c, aspect)
     let forward = c.forward.normalize_or_zero()
@@ -475,6 +479,9 @@ pub fn World.settle_wind(mut w: World, mut b: Bending, c: Camera, aspect: f32, w
     w.turns += 1
 }
 
+/// Lamps that are not shown give their light so many meters below everything.
+priv const BURIED: math.Vec3 = math.Vec3 { x: 0.0, y: -10000.0, z: 0.0 }
+
 /// Meters that something moves in one frame when it did not walk or roll there.
 priv const FAR_MOVE: f32 = 0.5
 
@@ -501,7 +508,7 @@ pub fn World.settle(mut w: World, cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, tur
     for i in 0..n {
         let m = w.movers[i]
         push_transform(mut words, m.was)
-        put_transform(mut w.mover_instances, i * INSTANCE_WORDS, m.now)
+        put_transform(mut w.mover_instances, i * INSTANCE_WORDS, if m.glows && !m.shown { math.Transform { translation: m.now.translation.add(BURIED), ..m.now } } else { m.now })
         w.movers[i].was = m.now
         if m.shown && m.was.translation.distance_sq(m.now.translation) > FAR_MOVE * FAR_MOVE { w.stayed = false }
     }
@@ -618,7 +625,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         groups.push(order.len().to_u32())
         mover_part.push(Structure { soft: false, index: part })
         group_movers.push(movers.len())
-        movers.push(Mover { now: instance.to_world, was: instance.to_world, mask: kind.mask(), shown: true })
+        movers.push(Mover { now: instance.to_world, was: instance.to_world, mask: kind.mask(), shown: true, glows: s.materials[s.meshes[instance.mesh.to_u64()].material.to_u64()].glows() })
         order.push(i.to_u64())
     }
 
@@ -746,7 +753,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
         instances.push(mesh.first_index)
         instances.push(mesh.first_vertex)
         instances.push(mesh.material)
-        if s.materials[mesh.material.to_u64()].glows() && !mesh.proxy && (n < first_mover || sways[order[n]]) {
+        if s.materials[mesh.material.to_u64()].glows() && !mesh.proxy && (n < first_mover || sways[order[n]] || s.objects[i.object.to_u64()].moves) {
             instances.push((refs.len() / 2).to_u32())
             for p in 0..mesh.triangles {
                 refs.push(n.to_u32())

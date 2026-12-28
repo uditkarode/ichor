@@ -223,12 +223,12 @@ priv fn hull_corners(points: [math.Vec3], size: math.Vec3) -> Vec<math.Vec3> {
     out
 }
 
-/// Puts a model into the scene as something that moves, and returns its object, and its movers with the places that they
-/// have on it. Several models can go into the same object.
-pub fn Scene.place_model(mut s: Scene, m: Model, object: Option<u32>) -> (u32, Vec<(u64, math.Transform)>) {
+/// Puts a model into the scene as something that moves and begins at `at`. Returns its object, and its movers with the places
+/// that they have on it. Several models can go into the same object.
+pub fn Scene.place_model(mut s: Scene, m: Model, object: Option<u32>, at: math.Transform) -> (u32, Vec<(u64, math.Transform)>) {
     let o = object ?? s.add_object(m.name, true)
     let first = s.movers().len()
-    for p in m.pieces { s.instances.push(Instance { mesh: p.0, object: o, to_world: p.1 }) }
+    for p in m.pieces { s.instances.push(Instance { mesh: p.0, object: o, to_world: at.mul(p.1) }) }
     (o, [(first + i, m.pieces[i].1) for i in 0..m.pieces.len()])
 }
 
@@ -279,9 +279,9 @@ test "parts stand where they are put, with the size that they say" { provide { s
 test "movers of models are counted on from those that are there" { provide { std.sys.MemFs } {
     let s = Scene.new()
     let cup = s.add_model("cup", math.Vec3.new(0.08, 0.1, 0.08), [ModelPart { shape: .Cylinder(0.04, 0.1), finish: Finish.read("#ffffff") }, ModelPart { shape: .Ball(0.02), finish: Finish.read("steel") }])?
-    let (a, first) = s.place_model(cup, .None)
-    let (b, second) = s.place_model(cup, .None)
-    let (c, third) = s.place_model(cup, .Some(b))
+    let (a, first) = s.place_model(cup, .None, math.Transform.IDENTITY)
+    let (b, second) = s.place_model(cup, .None, math.Transform.IDENTITY)
+    let (c, third) = s.place_model(cup, .Some(b), math.Transform.IDENTITY)
     assert a != b && b == c && first[0].0 == 0 && second[0].0 == 2 && third[1].0 == 5
     assert s.movers().len() == 6
 } }
