@@ -154,6 +154,8 @@ You play someone who has to take a book out of a safe and leave before the guard
 
 To make your own game, open this folder in an AI agent like Claude Code and say what the game is about.
 
+If something looks wrong while you play, press `m` at that moment, and then tell the agent what is wrong. Ichor saves what you did, so the agent can play those seconds again and look at them.
+
 ### What the agent works with
 
 A game is a folder of TypeScript files. Each file is one thing: a kind of object, a character, a place, a screen, a model or a test. This is a door:
@@ -201,6 +203,7 @@ The agent uses these commands. Each one prints one line of JSON.
 | `ichor done "WHAT CHANGED" game=FOLDER` | Runs all tests and writes the change down |
 | `ichor play game=FOLDER` | Opens the game in a window |
 | `ichor serve game=FOLDER` | Runs the game without a window, so that the agent can control it with `ichor do` |
+| `ichor do replay TEST film=FILE.mp4` | Makes a film of a test, with sound. Needs [ffmpeg](https://ffmpeg.org) |
 
 When a file changes, the running game changes too. You do not have to start it again.
 
@@ -231,6 +234,7 @@ If a game needs something that is too slow for TypeScript, like 20,000 moths aro
 | `shift` | Run |
 | `control` | Sneak |
 | `space` | Jump |
+| `m` | Mark a moment for the agent |
 
 ## Control it with a script or an AI agent
 

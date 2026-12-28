@@ -22,6 +22,10 @@ A game is a folder of TypeScript files. This folder has what runs them.
 
 The same scripts run with and without a picture. A test has no renderer, and the host drops what is only for eyes and ears.
 
+## Marks
+
+Whoever plays in a window presses M at a moment that is wrong. `app/again.blood` then writes `out/marks/N.play`, which has how the place began and one line for each step since, with what `engine_tick` got. The same lines give the same world again, so `ichor do replay mark=N` shows it, and `ichor run mark=N` plays it without a picture and runs code at its end. `N.json` has what the game was like at that moment, for `ichor brief`, and `N.png` is the picture. `ichor done "SENTENCE" mark=N` removes them.
+
 ## Kernels
 
 A game can have Rust files in `kernels/` for work on many numbers. `ichor help kernels` tells how to write one, and `games/moths` is a game with one.
