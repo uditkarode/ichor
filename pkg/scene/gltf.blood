@@ -1,10 +1,11 @@
-/// Reads glTF 2.0 files with their buffers and textures in files beside them.
+/// Reads glTF 2.0 files, with their buffers and textures in files beside them or in the same `.glb` file.
 namespace ichor.scene
 
-@derive(std.Json) priv struct GBuffer { uri: str }
+@derive(std.Json) priv struct GBuffer { uri: str = "" }
 @derive(std.Json) priv struct GView {
     buffer: u64
     @std.Json(rename: "byteOffset") offset: u64 = 0
+    @std.Json(rename: "byteLength") bytes: u64 = 0
     @std.Json(rename: "byteStride") stride: u64 = 0
 }
 @derive(std.Json) priv struct GAccessor {
@@ -106,7 +107,7 @@ namespace ichor.scene
 @derive(std.Json) priv struct GDds { source: u64 }
 @derive(std.Json) priv struct GTextureExtensions { @std.Json(rename: "MSFT_texture_dds") dds: Option<GDds> }
 @derive(std.Json) priv struct GTexture { source: Option<u64>, extensions: Option<GTextureExtensions> }
-@derive(std.Json) priv struct GImage { uri: str = "" }
+@derive(std.Json) priv struct GImage { uri: str = "", @std.Json(rename: "bufferView") view: Option<u64> }
 @derive(std.Json) priv struct GPerspective { yfov: f64 = 0.9 }
 @derive(std.Json) priv struct GCamera { perspective: Option<GPerspective> }
 @derive(std.Json) priv struct GFile {
@@ -125,8 +126,8 @@ namespace ichor.scene
     animations: Vec<GAnimation> = []
 }
 
-/// A file with its buffers.
-priv struct Opened { g: GFile, files: Vec<std.bytes.Bytes>, dir: str }
+/// A file with its buffers, and where its pictures are.
+priv struct Opened { g: GFile, files: Vec<std.bytes.Bytes>, pictures: Vec<TextureFile> }
 
 /// How rough varnish and gloss paint are that a brush has laid on wood.
 priv const VARNISH_ROUGHNESS: f32 = 0.07
@@ -154,16 +155,18 @@ priv fn local(n: GNode) -> math.Transform {
     math.Transform.from_scale_rotation_translation(vec3_or(n.scale, math.Vec3.ONE), q, vec3_or(n.translation, math.Vec3.ZERO))
 }
 
-priv fn use_texture(mut s: Scene, g: GFile, dir: str, r: Option<GTextureRef>, srgb: bool) -> u32 {
+priv fn use_texture(mut s: Scene, g: GFile, pictures: [TextureFile], r: Option<GTextureRef>, srgb: bool) -> u32 {
     let .Some(t) = r else { return NO_TEXTURE }
     let texture = g.textures.get_view(t.index) ?? { return NO_TEXTURE }
     let source = texture.source
     if texture.extensions is .Some(e) { if e.dds is .Some(d) { source = .Some(d.source) } }
     let .Some(image) = source else { return NO_TEXTURE }
-    if g.images[image].uri.ends_with(".dds") { s.add_texture(std.path.join(dir, g.images[image].uri), srgb) } else { NO_TEXTURE }
+    if image >= pictures.len() { return NO_TEXTURE }
+    let f = pictures[image]
+    s.add_texture(TextureFile { path: f.path.clone(), srgb, at: f.at, size: f.size })
 }
 
-priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
+priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) -> Material {
     let out = Material { cutoff: m.cutoff.to_f32(), emissive: vec3_or(m.emissive, math.Vec3.ZERO) }
     if m.alpha_mode == "MASK" { out.flags |= MATERIAL_CUTOUT }
     if m.alpha_mode == "BLEND" { out.flags |= MATERIAL_BLEND }
@@ -172,14 +175,14 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
     if m.alpha_mode == "OPAQUE" && is_wall(m.name) { out.flags |= MATERIAL_WALL }
     if m.alpha_mode != "BLEND" && is_ground(m.name) { out.flags |= MATERIAL_GROUND }
     if is_paint(m.name) { out.flags |= MATERIAL_PAINT }
-    out.normal_texture = use_texture(mut s, g, dir, m.normal, false)
-    out.emissive_texture = use_texture(mut s, g, dir, m.emissive_texture, true)
+    out.normal_texture = use_texture(mut s, g, pictures, m.normal, false)
+    out.emissive_texture = use_texture(mut s, g, pictures, m.emissive_texture, true)
     if m.extras is .Some(e) {
         out.dust = e.dust.to_f32()
         if e.layer == "hair" { out.flags |= MATERIAL_HAIR }
         if e.layer == "strands" { out.flags |= MATERIAL_HAIR | MATERIAL_STRANDS }
         if e.layer == "eyes" { out.flags |= MATERIAL_EYE }
-        out.strand_texture = use_texture(mut s, g, dir, e.strands, false)
+        out.strand_texture = use_texture(mut s, g, pictures, e.strands, false)
         if e.layer == "head" || e.layer == "body" { out.flags |= MATERIAL_PERSON }
     }
     let spec_gloss = false
@@ -189,8 +192,8 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
             out.base = vec3_or(p.diffuse, math.Vec3.ONE)
             out.specular = vec3_or(p.specular, math.Vec3.ONE)
             out.roughness = 1.0 - p.gloss.to_f32()
-            out.base_texture = use_texture(mut s, g, dir, p.diffuse_texture, true)
-            out.specular_texture = use_texture(mut s, g, dir, p.specular_texture, true)
+            out.base_texture = use_texture(mut s, g, pictures, p.diffuse_texture, true)
+            out.specular_texture = use_texture(mut s, g, pictures, p.specular_texture, true)
         }
         if e.thin is .Some(x) { if x.factor > 0.0 { out.flags |= MATERIAL_CLOTH } }
         if e.strength is .Some(x) { out.emissive = out.emissive.scale(x.strength.to_f32()) }
@@ -225,8 +228,8 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
         out.base = vec3_or(p.base, math.Vec3.ONE)
         out.specular = math.Vec3.new(p.metallic.to_f32(), 0.0, 0.0)
         out.roughness = p.roughness.to_f32()
-        out.base_texture = use_texture(mut s, g, dir, p.base_texture, true)
-        out.specular_texture = use_texture(mut s, g, dir, p.texture, false)
+        out.base_texture = use_texture(mut s, g, pictures, p.base_texture, true)
+        out.specular_texture = use_texture(mut s, g, pictures, p.texture, false)
     }
     // Varnish this rough shows no images. On what is no metal it is the same as a plain surface as rough as the varnish.
     if out.coat > 0.0 && out.coat_roughness >= DULL_VARNISH && !spec_gloss && out.specular.x == 0.0 {
@@ -236,7 +239,7 @@ priv fn material(mut s: Scene, g: GFile, dir: str, m: GMaterial) -> Material {
     }
     if out.flags & MATERIAL_PERSON != 0 {
         if m.extras is .Some(e) {
-            out.specular_texture = use_texture(mut s, g, dir, e.gloss, false)
+            out.specular_texture = use_texture(mut s, g, pictures, e.gloss, false)
             // What is not skin is hair on a head, and cloth elsewhere.
             out.roughness = if e.layer == "head" { 0.5 } else { 0.92 }
         }
@@ -403,13 +406,39 @@ priv fn renumber(joints: [u32], slot: [u32]) -> Vec<u32> {
     out
 }
 
+priv const GLB: u32 = 0x4654_6C67
+priv const BINARY: u32 = 0x004E_4942
+
+/// A file beside the one in `dir`.
+priv fn file_beside(dir: str, uri: str) -> str { std.path.join(dir, uri.replace("%20", " ")) }
+
 priv fn open_file(path: str) -> Opened needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let dir = std.path.parent(path) ?? "."
-    let text = std.sys.Fs.read(path)?
-    let g = try { std.json.decode_bytes<GFile>(text)? } catch { std.json.Bad { .. } => fail BadFile { path: path.clone(), why: "it is not valid glTF" } }
+    let all = std.sys.Fs.read(path)?
+    // A `.glb` file has the text and one buffer behind each other, each with its length and its kind before it.
+    let packed = all.len() >= 20 && std.bytes.load_u32_le(all, 0) == GLB
+    let end = if packed { 20 + std.bytes.load_u32_le(all, 12).to_u64() } else { all.len() }
+    if end > all.len() { fail BadFile { path: path.clone(), why: "it ends too early" } }
+    let g = try { std.json.decode_bytes<GFile>(all[if packed { 20u64 } else { 0 }..end])? } catch { std.json.Bad { .. } => fail BadFile { path: path.clone(), why: "it is not valid glTF" } }
+    let within = packed && end + 8 <= all.len() && std.bytes.load_u32_le(all, end + 4) == BINARY
     let files: Vec<std.bytes.Bytes> = []
-    for b in g.buffers { files.push(std.bytes.Bytes.from_vec(move std.sys.Fs.read(std.path.join(dir, b.uri))?)) }
-    Opened { g, files, dir: dir.clone() }
+    for b in g.buffers {
+        if b.uri.starts_with("data:") { fail BadFile { path: path.clone(), why: "it has a buffer as text, and only buffers in files can be read" } }
+        if b.uri.len() > 0 { files.push(std.bytes.Bytes.from_vec(move std.sys.Fs.read(file_beside(dir, b.uri))?)) }
+        else if within { files.push(std.bytes.Bytes.from_vec(all[end + 8..].to_vec())) }
+        else { fail BadFile { path: path.clone(), why: "it has a buffer without a file" } }
+    }
+    let pictures: Vec<TextureFile> = []
+    for i in g.images {
+        let f = TextureFile { path: file_beside(dir, i.uri), srgb: false }
+        if i.view is .Some(v) {
+            let b = g.views[v]
+            f = if g.buffers[b.buffer].uri.len() > 0 { TextureFile { path: file_beside(dir, g.buffers[b.buffer].uri), srgb: false, at: b.offset, size: b.bytes } }
+                else { TextureFile { path: path.clone(), srgb: false, at: end + 8 + b.offset, size: b.bytes } }
+        } else if i.uri.len() == 0 || i.uri.starts_with("data:") { fail BadFile { path: path.clone(), why: "it has a picture as text, and only pictures in files can be read" } }
+        pictures.push(f)
+    }
+    Opened { g, files, pictures }
 }
 
 /// The clips in a `.gltf` file.
@@ -468,22 +497,21 @@ pub fn load_clips(path: str) -> Vec<Clip> needs { std.sys.Fs } fails { std.sys.I
     out
 }
 
-/// Loads a `.gltf` file.
+/// Loads a `.gltf` or `.glb` file.
 pub fn load_gltf(path: str) -> Scene needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let s = Scene.new()
     s.add_gltf(path)?
     s
 }
 
-/// Adds what is in a `.gltf` file to a scene. Meshes with bones become rigs.
+/// Adds what is in a `.gltf` or `.glb` file to a scene. Meshes with bones become rigs.
 pub fn Scene.add_gltf(mut s: Scene, path: str) needs { std.sys.Fs } fails { std.sys.IoError, BadFile } {
     let o = open_file(path)?
     let g = o.g
     let files = o.files
-    let dir = o.dir
     let first_material = s.materials.len()
     for m in g.materials {
-        let made = material(mut s, g, dir, m)
+        let made = material(mut s, g, o.pictures, m)
         let _ = s.add_material(m.name, made)
     }
     let plain = s.materials.len()
@@ -600,7 +628,7 @@ test "texture coordinates may be shorts" {
 test "a light says when it shines, and strings have warm white bulbs" {
     let s = Scene.new()
     let g = std.json.decode<GFile>("{\"materials\":[{\"name\":\"shop\",\"emissiveFactor\":[2,1,0.5],\"extras\":{\"shines\":\"night\"}},{\"name\":\"shop\",\"emissiveFactor\":[2,1,0.5],\"extras\":{\"shines\":\"dims\"}},{\"name\":\"StringLights_Blue\",\"emissiveFactor\":[0,4,9]},{\"name\":\"cross\",\"emissiveFactor\":[0,4,0],\"extras\":{\"shines\":\"runs\"}}]}")?
-    let m = [material(mut s, g, "", x) for x in g.materials]
+    let m = [material(mut s, g, [], x) for x in g.materials]
     assert m[0].flags & MATERIAL_LANTERN != 0 && m[0].flags & MATERIAL_SIGN == 0
     assert m[1].flags & MATERIAL_SIGN != 0 && m[1].flags & MATERIAL_LANTERN == 0 && m[1].flags & MATERIAL_RUNS == 0
     assert m[3].flags & MATERIAL_SIGN != 0 && m[3].flags & MATERIAL_RUNS != 0
@@ -612,7 +640,7 @@ test "a light says when it shines, and strings have warm white bulbs" {
 test "dull varnish is a plain surface" {
     let s = Scene.new()
     let g = std.json.decode<GFile>("{\"materials\":[{\"pbrMetallicRoughness\":{\"metallicFactor\":0},\"extensions\":{\"KHR_materials_clearcoat\":{\"clearcoatFactor\":1,\"clearcoatRoughnessFactor\":0.3}}},{\"pbrMetallicRoughness\":{\"metallicFactor\":0},\"extensions\":{\"KHR_materials_clearcoat\":{\"clearcoatFactor\":1,\"clearcoatRoughnessFactor\":0.05}}}]}")?
-    let m = [material(mut s, g, "", x) for x in g.materials]
+    let m = [material(mut s, g, [], x) for x in g.materials]
     assert m[0].coat == 0.0 && (m[0].roughness - 0.3).abs() < 1.0e-5
     assert m[1].coat == 1.0 && m[1].roughness == 1.0
 }

@@ -106,6 +106,9 @@ pub struct Bending { pub vertices: Vec<(u32, u32)>, pub rested: Vec<(u32, u32)>,
 
 /// Figures rest until a part of them has moved this far, in pixels of the picture. Four times as far when it is not in view.
 priv const UNSEEN_STEP: f32 = 0.4
+/// Vertices from which on a figure rests longer, since its structures take longest to fit, and those from which on it moves
+/// twice as far before it is bent.
+priv const HEAVY: (f32, f32) = (20000.0, 60000.0)
 /// Meters from a bone to the skin around it.
 priv const FLESH: f32 = 0.12
 /// A structure that is only ever fitted gets worse as its figure moves away from the pose that it was built in. Beyond
@@ -378,7 +381,8 @@ pub fn World.settle_figures(mut w: World, c: Camera, aspect: f32, height: f32) -
         let own = w.figures[i].own
         w.figures[i].level = level
         if shown {
-            let step = UNSEEN_STEP * 2.0 * far_ / height * (if seen { 1.0 } else { 2.0 })
+            let heavy = std.f32.clamp((w.levels[level].bent.1.to_f32() - HEAVY.0) / (HEAVY.1 - HEAVY.0), 0.0, 1.0)
+            let step = UNSEEN_STEP * (1.0 + heavy) * 2.0 * far_ / height * (if seen { 1.0 } else { 2.0 })
             let due = w.figures[i].stale || level != had || farthest_step(w.figures[i].pivots, w.figures[i].bones, w.figures[i].was) > step
             if due {
                 if w.figures[i].stale { w.figures[i].was = w.figures[i].bones.clone() }
@@ -529,7 +533,7 @@ pub fn World.load(dev: ichor.gpu.Device, move s: ichor.scene.Scene, texture_limi
     let list: Vec<ichor.gpu.Texture> = Vec.with_capacity(s.textures.len())
     let handles: Vec<u32> = []
     for f in s.textures {
-        let t = load_texture(dev, f, texture_limit)?
+        let t = if f.path.ends_with(".dds") { load_texture(dev, f, texture_limit)? } else { load_picture(dev, f, texture_limit)? }
         handles.push(t.handle.to_u32())
         handles.push((t.handle >> 32).to_u32())
         list.push(t)

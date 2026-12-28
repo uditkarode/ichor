@@ -23,14 +23,14 @@ def triangles(bag):
 
 @functools.cache
 def chair(sitter=None):
-    """The chair, alone or with someone on it who sits in the middle, or a bit to the right with the legs to the left."""
+    """The chair, alone or with someone on it who sits in the middle or a bit to the left."""
     all_ = [triangles(chairs.chair(0, far=True))]
     if sitter == "middle":
         all_ += [capsule((0, 0.57, 0.02), (0, 0.98, 0.05), 0.135), capsule((-0.06, 0.56, 0.03), (0.06, 0.56, 0.03), 0.115)]
         all_ += [capsule((s * 0.08, 0.545, 0.0), (s * 0.095, 0.535, -0.40), 0.075) for s in (-1, 1)]
-    elif sitter == "right":
-        all_ += [capsule((0.0, 0.58, 0.06), (0.0, 0.98, 0.05), 0.125), capsule((-0.08, 0.57, 0.05), (0.08, 0.57, 0.05), 0.11)]
-        all_ += [capsule((0.09, 0.54, 0.0), (0.05, 0.475, -0.40), 0.08), capsule((-0.10, 0.53, 0.0), (-0.125, 0.475, -0.40), 0.09)]
+    elif sitter == "left":
+        all_ += [capsule((-0.06, 0.60, 0.05), (-0.06, 0.98, 0.06), 0.125), capsule((-0.105, 0.575, 0.01), (0.02, 0.575, 0.01), 0.11)]
+        all_ += [capsule((0.04, 0.54, 0.0), (0.01, 0.50, -0.42), 0.085), capsule((-0.135, 0.535, -0.02), (-0.155, 0.50, -0.42), 0.09)]
     return Solid(np.concatenate(all_))
 
 
@@ -180,25 +180,34 @@ def jacket_beige():
 
 
 def cardigan():
-    """A ribbed cardigan that lies in folds over the left thigh of its owner and hangs down beside it."""
-    wide, long, arm, hang, out, into, over = 0.56, 0.60, 0.18, 0.12, -0.265, -0.115, 0.115
+    """A ribbed cardigan beside its owner, who sits on its edge: it hangs in long folds from the left thigh over the edge of
+    the seat, between the knee and the back of the chair."""
+    wide, long, arm, sleeve = 0.52, 0.62, 0.17, 0.34
     ribbed, smooth = knit("ribbed", (0.235, 0.215, 0.242), True, 10, 0.048, deep=2.4), knit("plain", (0.215, 0.198, 0.222), False, 11, 0.05)
-    w = into - out
+    # Where the cloth is held, from the side of the thigh down to the seat, and how far it hangs out between these places.
+    rows = np.array([(-0.205, 0.600), (-0.240, 0.555), (-0.250, 0.510), (-0.225, 0.476)])
+    n = len(rows) - 1
 
     def place(x, y, z):
-        r = (long - hang - y) / w
-        k = np.floor(r)
-        there = np.where(k % 2 == 0, r - k, 1 - r + k)
-        last = (long - hang) / w
-        body = np.stack([np.where(r < 0, out - 0.05 - z * 0.007, out + w * there), np.where(r < 0, 0.52 + 0.03 * last + r * w * 0.9, 0.515 + 0.03 * (last - r) + z * 0.007), x * 0.80 + 0.005 + 0.010 * np.sin(y * 30)], -1)
-        t = np.abs(x) - wide / 2
-        # One sleeve hangs from under the folds, the other lies on the seat below them.
-        low = np.stack([np.where(t < 0.13, into - t, out - 0.018 - z * 0.005), np.where(t < 0.13, 0.488 + z * 0.004, 0.475 - (t - 0.13)), 0.215 - np.minimum(t, 0.13) * 0.7 + (y - arm / 2) * 0.8], -1)
-        high = np.stack([into - 0.06 + (y - arm / 2) * 0.5, 0.483 + z * 0.004, -0.215 + np.abs(((t / 0.30) % 2) - 1) * -0.30 + 0.30], -1)
-        return np.where((t > 1e-6)[..., None], np.where((x > 0)[..., None], low, high), body) + (0, over, 0)
+        q, t = np.clip(x / wide + 0.5, 0, 1), np.clip(y / long, 0, 1)
+        at = np.stack([np.interp(q * n, np.arange(n + 1), rows[:, k]) for k in (0, 1)], -1)
+        out = np.abs(np.sin(np.pi * n * q)) * 0.055 + 0.004 + z * 0.006
+        body = np.stack([at[..., 0] - out, at[..., 1] - out * 0.7 - 0.025 * np.sin(np.pi * t), 0.17 - y * 0.83], -1)
+        # One sleeve lies across the folds, the other hangs down from the seat.
+        far = np.abs(x) - wide / 2
+        high = np.stack([-0.285 - 0.02 * np.sin(np.pi * far / sleeve) - z * 0.006, 0.585 - 0.28 * far - (y - arm / 2) * 0.6, 0.12 - far * 0.9 - (y - arm / 2) * 0.5], -1)
+        low = np.stack([np.where(far < 0.08, -0.225 - far * 0.9, -0.297) - z * 0.006, np.where(far < 0.08, 0.462, 0.542 - far), 0.16 - y * 0.85 + 0.06 * far], -1)
+        return np.where((far > 1e-6)[..., None], np.where((x < 0)[..., None], high, low), body)
 
-    g = garment(place, wide, long, 0.50, arm, lambda part, s, t: np.full(np.shape(s), int(part == "sleeve")), collar=0.09, cuff=0.66, gather=0.88)
-    g.fall(chair("right"), 2.6, stiff=0.9, grip=1.1, thick=0.010)
+    def hold(g):
+        b, cuff = g.back.index, g.sleeves[0].index
+        across, along = b.shape
+        at = [round(k * (across - 1) / n) for k in range(n + 1)]
+        ends = np.r_[0:along // 7, along - along // 7:along]
+        return np.concatenate([b[at[0], : along * 3 // 4], b[at[1], ends], b[at[2], ends], b[at[-1], along // 6:], cuff[::3, -1]])
+
+    g = garment(place, wide, long, sleeve, arm, lambda part, s, t: np.full(np.shape(s), int(part == "sleeve")), collar=0.07, cuff=0.66, gather=0.88)
+    g.fall(chair("left"), 2.6, stiff=0.9, grip=1.1, thick=0.010, hold=hold(g))
     return dressed(g, 0.009, {0: (ribbed, ribbed), 1: (smooth, smooth)})
 
 
@@ -285,7 +294,7 @@ def bag(name, rgb, rough, wide, high, strap, contents, seed, stiff=5.0):
 
 
 def bag_suede():
-    return bag("suede", (0.062, 0.0165, 0.0070), 0.90, 0.34, 0.27, 0.72, [((-0.09, 0.055, 0.0), (0.08, 0.05, 0.01), 0.048), ((-0.04, 0.11, 0.01), (0.07, 0.12, -0.01), 0.032)], 15, stiff=2.6)
+    return bag("suede", (0.066, 0.0148, 0.0046), 0.90, 0.34, 0.25, 0.72, [((-0.095, 0.060, 0.0), (0.09, 0.055, 0.01), 0.055), ((-0.06, 0.115, 0.01), (0.07, 0.110, -0.01), 0.045)], 15, stiff=3.5)
 
 
 def bag_canvas():

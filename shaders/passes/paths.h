@@ -123,7 +123,8 @@ KERNEL_LINE(send_paths) {
     w.p = dir;
     w.instance = w.primitive = w.bary = w.flags = 0u;
     w.rng = rng;
-    if (pdf > 1e-9f && (dot(dir, ng) > 0.0f || m.back > 0.0f) && (!m.hair || hair_open(F, x, dir, rng))) {
+    // Hair mirrors nothing at some angles, and there is no direction then.
+    if (pdf > 1e-9f && dot(dir, dir) > 0.5f && (dot(dir, ng) > 0.0f || m.back > 0.0f) && (!m.hair || hair_open(F, x, dir, rng))) {
         float3 origin = offset_origin(x.p, dot(dir, ng) > 0.0f ? ng : -ng);
         Hit h;
         w.flags = specular ? PATH_SPECULAR : 0u;

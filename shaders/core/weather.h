@@ -96,9 +96,9 @@ void soak(FRAME, INOUT(Surface) s, bool still) {
     if (open_ <= 0.0f || (s.flags & MATERIAL_PASSES) != 0u) return;
     if (!trace_open(F, offset_origin(s.p, s.ng), float3(0.0f, 1.0f, 0.0f), 100.0f)) return;
     float n = value_noise(s.p.xz * 0.45f) * 0.6f + value_noise(s.p.xz * 1.3f + 17.0f) * 0.3f + value_noise(s.p.xz * 5.0f + 31.0f) * 0.1f;
-    // Water runs off metal, and off all that moves.
+    // Water runs off metal and varnish, and off all that moves.
     float metal = smoothstep(0.08f, 0.25f, max3(s.f0)), pores = (s.flags & SURFACE_MATTE) != 0u ? 1.0f : (s.flags & MATERIAL_SKIN) != 0u ? 0.0f : 0.3f;
-    float pool = still ? smoothstep(0.0f, 0.06f, n - 1.0f + F.wet * 0.62f) * smoothstep(0.9f, 0.97f, s.ng.y) * (1.0f - metal) : 0.0f;
+    float pool = still ? smoothstep(0.0f, 0.06f, n - 1.0f + F.wet * 0.62f) * smoothstep(0.9f, 0.97f, s.ng.y) * (1.0f - metal) * (1.0f - s.coat) : 0.0f;
     float dry = sqrt(sqrt(max(sq(sq(s.roughness)) - s.relief, 1e-6f)));
     s.diffuse *= mix(1.0f, mix(mix(1.0f, 0.6f, open_), 0.4f, pool), pores);
     // Clothes drink the water. On stone it stays as a film.
