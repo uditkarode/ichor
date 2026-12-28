@@ -177,7 +177,7 @@ export class World {
   readonly map: Level
   s: WorldState
   /** What rules and screens asked for in this tick, which happens at its end, and a word for the player. */
-  wants: { save: string | null; load: string | null | undefined; quit: boolean; word: string | null } = { save: null, load: undefined, quit: false, word: null }
+  wants: { save: string | null; still: boolean; load: string | null | undefined; quit: boolean; word: string | null } = { save: null, still: false, load: undefined, quit: false, word: null }
   /** Goes on from a saved game of this place, in a test. For whoever plays, the engine begins the place with it. */
   bringBack: ((text: string) => void) | null = null
   /** What `write` keeps beside the state. */
@@ -484,7 +484,7 @@ export class World {
       texts: () => w.files.texts.get(settings().face.language)?.all ?? {},
       menu: () => w.s.screens.menu,
     }, {
-      save: (_, slot: string = AUTO) => { checkSlot(slot); w.wants.save = slot },
+      save: (_, slot: string = AUTO) => { checkSlot(slot); w.askSave(slot) },
       load: (_, slot: string | null = null) => { w.wants.load = slot },
       openMenu: (_, which: Menu = "pause") => { if (!MENUS.includes(which)) throw unknown("part of the menu", which, MENUS); w.openMenu(which) },
       closeMenu: () => w.closeMenu(),
@@ -876,7 +876,7 @@ export class World {
 
   /** Begins the place anew when a rule asked for that. */
   restarts(): boolean {
-    if (this.s.next?.place !== this.s.place) return false
+    if (this.s.next?.place !== this.s.place || this.s.next.saved !== undefined) return false
     this.s = this.fresh()
     this.name()
     this.heard = []
@@ -896,6 +896,8 @@ export class World {
     this.openMenu("pause")
     this.s.screens = { ...this.s.screens, within: false }
   }
+  /** Saves at the end of the tick. While the world stands still nobody is held up by a save that keeps all to the last bit. */
+  askSave(slot: string): void { this.wants.save = slot; this.wants.still = this.s.screens.paused }
   /** Does what this tick asked for: saves, and loads. Returns whether another moment of this place goes on now. */
   keep(): boolean {
     const { save, load } = this.wants

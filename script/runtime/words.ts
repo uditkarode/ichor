@@ -2,7 +2,7 @@
 const en = {
   paused: "Paused", resume: "Resume", save: "Save", load: "Load", settings: "Settings", restart: "Restart", quit: "Quit", back: "Back", new_save: "New save", no_saves: "There are no saved games yet.",
   auto: "Automatic", sound: "Sound", controls: "Controls", picture: "Picture", game: "Game", volume: "All sound", music: "Music", speech: "Speech", effects: "Effects", mouse_speed: "Mouse speed",
-  invert_look: "Turn up and down around", quality: "Quality", full_screen: "Full screen", interface_size: "Size of the interface", subtitles: "Size of subtitles", camera_shake: "Camera shake", language: "Language",
+  invert_look: "Invert up and down", quality: "Quality", full_screen: "Full screen", interface_size: "Size of the interface", subtitles: "Size of subtitles", camera_shake: "Camera shake", language: "Language",
   low: "Low", medium: "Medium", high: "High", on_its_own: "Automatic", press_key: "Press a key", reset: "Reset all",
   forward: "Forward", backward: "Back", left: "Left", right: "Right", run: "Run", sneak: "Sneak", jump: "Jump", use: "Use", throw: "Throw", saved: "Saved",
 }

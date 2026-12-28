@@ -35,7 +35,7 @@ pub fn clock_ahead() -> i64 needs { std.sys.Clock } {
 }
 
 priv fn day_of(f: Folders, path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
-    std.time.format_civil(std.time.at_offset(std.time.Timestamp { ns: std.sys.Fs.stat(path)?.modified.ns }, f.ahead), "%Y-%m-%d  %H:%M")
+    std.time.format_civil(std.time.at_offset(std.time.Timestamp { ns: std.sys.Fs.stat(path)?.modified.ns }, f.ahead), "%Y-%m-%d %H:%M")
 }
 
 /// The first line of a file.
@@ -107,11 +107,15 @@ fn Stage.answer_player(mut st: Stage, mut m: ichor.motion.Motion, what: str, tex
             let bytes = m.save()
             let out: Vec<u8> = std.Vec.filled(std.enc.base64_encoded_len(bytes.len(), .Standard), 0u8)
             let _ = std.enc.base64_encode_into(bytes, .Standard, mut out)
-            .Some(.Text { text: std.text.from_utf8_lossy(out) })
+            // Behind the things, how the spring in the player's legs moves, and what they stand on.
+            .Some(.Text { text: "${std.text.from_utf8_lossy(out)} ${st.pawn.lift.to_bits()} ${if st.pawn.stands_on is .Some(b) { "$b" } else { "" }}" })
         }
         "bring_motion" => {
+            let parts = text.split(" ")
             let fits = try {
-                m.load(std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard)?)?
+                m.load(std.enc.base64_decode_vec(std.bytes.of_str(parts[0]), .Standard)?)?
+                st.pawn.lift = std.f32.from_bits((std.num.parse_u64(parts[1]) ?? 0).to_u32())
+                st.pawn.stands_on = (try std.num.parse_u64(parts[2])).ok()
                 true
             } catch { _ => false }
             if fits {
@@ -119,6 +123,21 @@ fn Stage.answer_player(mut st: Stage, mut m: ichor.motion.Motion, what: str, tex
                 for t in 0..m.things() { st.close(m, t)? }
             }
             .Some(.Numbers { list: if fits { [1.0] } else { [] } })
+        }
+        // For each loose thing that moves: its number, its speed and its spin.
+        "speeds" => {
+            let list: Vec<f64> = []
+            for t in 0..m.things() {
+                if m.mode(t) != .Loose || !m.is_awake(t)? { continue }
+                let (speed, spin) = (m.where_is(t)?.speed, m.spin_of(t)?)
+                for x in [t.to_f64(), speed.x.to_f64(), speed.y.to_f64(), speed.z.to_f64(), spin.x.to_f64(), spin.y.to_f64(), spin.z.to_f64()] { list.push(x) }
+            }
+            .Some(.Numbers { list })
+        }
+        "move_as" => {
+            m.push_thing(n[0].to_u64(), vec(n, 1))?
+            m.spin_thing(n[0].to_u64(), vec(n, 4))?
+            .Some(done)
         }
         "stand_as" => {
             st.pawn = ichor.motion.Pawn.new(vec(n, 0))

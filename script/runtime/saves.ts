@@ -15,18 +15,24 @@ const FORM = 1
 interface Head { ichor: number; title: string; place: string; time: number }
 /** What a list of saves tells about one. The engine adds when its file was written, and the picture that is beside it. */
 export interface Listed { slot: string; place: string; time: number; when: string; picture: string | null; broken: string | null }
+/** Whether everything is there as it was in the engine, for a place that is filled like `filled`. */
+export const isExact = (k: Kept, filled: string): boolean => k.motion !== "" && k.filling === filled
+
 /** What the engine tells about one: its first line, when its file was written, and the name of its picture. */
 export interface Row { slot: string; head: string; when: string; picture: string | null }
 
 /** All that has to be there again beside the state. */
 export interface Kept {
   state: WorldState
-  /** Which filling of the place it is about. All loose things and who touches what are in `motion`, which only fits the same one. */
+  /**
+   * Which filling of the place it is about. All loose things and who touches what are in `motion`, to the last bit, which only
+   * fits the same one. It is empty for a save from a rule while someone plays: to write it takes as long as some frames.
+   */
   filling: string
   motion: string
   /** Things that are not where the place puts them any more, and the speeds of those that move, for a place that has other things now. */
   moved: string[]
-  speeds: Record<string, V3>
+  speeds: Record<string, { speed: V3; spin: V3 }>
   /** Sounds that characters hear in the next tick. */
   heard: unknown[]
 }
@@ -39,6 +45,9 @@ let live = false
 let memory = new Map<string, string>()
 /** All saves, the last one first. The engine tells them when a place begins. */
 let rows: Row[] = []
+/** Pictures of saves that the screens can show. */
+let there: ReadonlySet<string> = new Set()
+export function picturesThere(names: readonly string[]): void { there = new Set(names) }
 /** Begins with the saves of whoever plays, or with none for a test. */
 export function useSaves(given: Row[] | null): void {
   if (given === null && !live) return
@@ -59,7 +68,7 @@ function broken(head: Head | null, files: Files): string | null {
   return null
 }
 export function list(files: Files): Listed[] {
-  return rows.map(({ slot, head: text, when, picture }) => { const head = parsed<Head>(text); return { slot, place: head?.place ?? "", time: head?.time ?? 0, when, picture, broken: broken(head, files) } })
+  return rows.map(({ slot, head: text, when, picture }) => { const head = parsed<Head>(text); return { slot, place: head?.place ?? "", time: head?.time ?? 0, when, picture: picture !== null && there.has(picture) ? picture : null, broken: broken(head, files) } })
 }
 
 /** Writes the state of a world into a slot. */
@@ -74,9 +83,9 @@ export function write(slot: string, title: string, kept: Omit<Kept, "state">, st
 
 /** The text of a save that can be loaded. It says why when it can't. */
 export function read(slot: string | null, files: Files): { place: string; text: string } {
-  const there = list(files)
-  const one = slot === null ? there[0] : there.find(s => s.slot === slot)
-  if (!one) { if (slot === null || !there.length) throw new Refusal("there is no saved game", { example: "world.save()" }); throw unknown("saved game", slot, there.map(s => s.slot)) }
+  const known = list(files)
+  const one = slot === null ? known[0] : known.find(s => s.slot === slot)
+  if (!one) { if (slot === null || !known.length) throw new Refusal("there is no saved game", { example: "world.save()" }); throw unknown("saved game", slot, known.map(s => s.slot)) }
   if (one.broken !== null) throw new Refusal(`the saved game can't be loaded: ${one.broken}`)
   const text = live ? host.load(one.slot) : memory.get(one.slot)!, at = text.indexOf("\n")
   const kept = parsed<Kept>(text.slice(at + 1))

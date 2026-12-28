@@ -145,6 +145,13 @@ export const host = {
   /** All loose things and bodies as they move, and back to that. It tells whether that is of this place. */
   motion(): string { return ask("motion") as string },
   bringMotion(text: string): boolean { return numbers("bring_motion", text).length > 0 },
+  /** The loose things that move, with their speed and their spin about each axis, and a movement like that for one of them. */
+  speeds(): { thing: number; speed: V3; spin: V3 }[] {
+    const n = numbers("speeds"), out = []
+    for (let i = 0; i < n.length; i += 7) out.push({ thing: n[i]!, speed: [n[i + 1]!, n[i + 2]!, n[i + 3]!] as V3, spin: [n[i + 4]!, n[i + 5]!, n[i + 6]!] as V3 })
+    return out
+  },
+  moveAs(thing: number, speed: V3, spin: V3): void { ask("move_as", "", thing, ...speed, ...spin) },
   /** The player's body in the middle of a movement. */
   standAs(at: V3, speed: V3, grounded: boolean): void { ask("stand_as", "", ...at, ...speed, grounded ? 1 : 0) },
 

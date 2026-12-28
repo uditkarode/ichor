@@ -15,7 +15,7 @@ export const MENUS: readonly string[] = ["pause", "settings", "save", "load"]
 /** In front of all screens of games that say nothing about their layer. */
 export const MENU_LAYER = 900
 
-const DIM = "#07090c8c", PANEL = "#0c0f13f0", INK = "#f1f3f5", QUIET = "#a9b0b8", LINE = "#ffffff1f"
+const DIM = "#07090c8c", PANEL = "#0c0f13", INK = "#f1f3f5", QUIET = "#a9b0b8", LINE = "#ffffff1f"
 /** How a row looks that the mouse or the keys are at. */
 const HERE: JSX.Style = { backgroundColor: "#ffffff1f" }
 
@@ -66,7 +66,7 @@ const Card = ({ save, t, press }: { save: Listed; t: Words; press: () => void })
     {save.picture === null ? <box style={{ width: 192, height: 108, borderRadius: 4, backgroundColor: LINE }} /> : <image src={save.picture} style={{ width: 192, height: 108, borderRadius: 4 }} />}
     <box style={{ gap: 6, flex: 1 }}>
       <text style={{ fontSize: 24 }}>{capital(spaced(save.place))}</text>
-      <text style={{ fontSize: 18, color: QUIET }}>{[save.when, clock(save.time)].filter(x => x !== "").join("   ")}</text>
+      <text style={{ fontSize: 18, color: QUIET }}>{[save.when, clock(save.time)].filter(x => x !== "").join(" \u00b7 ")}</text>
       {save.slot === AUTO && <text style={{ fontSize: 18, color: QUIET }}>{t.auto}</text>}
       {save.broken !== null && <text style={{ fontSize: 18, color: "#ff9d8f" }}>{capital(save.broken)}</text>}
     </box>
@@ -75,7 +75,7 @@ const Card = ({ save, t, press }: { save: Listed; t: Words; press: () => void })
 
 function save(w: World): JSX.Element {
   const t = texts(), all = list(w.files).filter(s => s.slot !== AUTO)
-  const into = (slot: string): void => { w.wants.save = slot; w.closeMenu(); w.wants.word = t.saved }
+  const into = (slot: string): void => { w.askSave(slot); w.closeMenu(); w.wants.word = t.saved }
   const free = (): string => { let n = 1; while (all.some(s => s.slot === `save_${n}`)) n++; return `save_${n}` }
   return (
     <Sheet title={t.save} above={t.paused} wide={760}>
@@ -100,7 +100,7 @@ function load(w: World): JSX.Element {
 }
 
 const Row = ({ label, children }: { label: string; children?: JSX.Child }): JSX.Element => (
-  <box style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", height: 56, padding: [0, 20], gap: 24, borderRadius: 6 }}>
+  <box style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center", height: 56, padding: [0, 16], gap: 24, borderRadius: 6 }}>
     <text style={{ fontSize: 22 }}>{label}</text>
     {children}
   </box>

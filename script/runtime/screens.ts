@@ -5,6 +5,7 @@ import { MENU_LAYER, MENUS, menus } from "./menu.js"
 import { fonts } from "./metrics.js"
 import { Moves } from "./moving.js"
 import { Refusal, unknown } from "./refusal.js"
+import { picturesThere } from "./saves.js"
 import { settings } from "./settings.js"
 import { buttonNames, buttons, find, inspect, jsx, lay, mark_numbers, marks, paint, press, problems, same, written } from "./ui.js"
 import type { Act, Held, Laid, Means, Sights, Target, View, Box } from "./ui.js"
@@ -78,7 +79,13 @@ export class Screens {
 
   constructor(files: Files) {
     this.files = files
-    this.means = { fonts, pictures: host.pictures(), find: over => target(this.w!, over), moves: this.moves, size: 1, subtitles: 1 }
+    this.means = { fonts, pictures: this.pictures(), find: over => target(this.w!, over), moves: this.moves, size: 1, subtitles: 1 }
+  }
+
+  private pictures(): Means["pictures"] {
+    const all = host.pictures()
+    picturesThere(all.map(p => p.name))
+    return all
   }
 
   /** Lets time pass for what moves on the screens. */
@@ -100,7 +107,7 @@ export class Screens {
     if (menu === null) this.asked = false
     else {
       // Another game may be saved since the last time.
-      if (!this.asked) { this.means = { ...this.means, pictures: host.pictures() }; this.asked = true }
+      if (!this.asked) { this.means = { ...this.means, pictures: this.pictures() }; this.asked = true }
       const own = this.files.screens.get(menu)
       const root = own ? w.call(`${menu}.view`, own.view, event) as View["root"] | undefined : menus[menu](w)
       if (root) views.push({ name: menu, layer: own?.layer ?? MENU_LAYER, root })
@@ -253,7 +260,9 @@ export class Screens {
     return { screens: this.laid ? inspect(this.laid, this.sights(w)) : "", problems: this.wrong(w) }
   }
   private wrong(w: World): { why: string; at: string; example: string }[] {
-    return problems(this.views, this.means, heldIn(w.s.screens)).map(p => ({ why: `${p.element}: ${p.why} (at ${p.at.join(", ")})`, at: `ui/${/\(([^/)]+)/.exec(p.element)?.[1] ?? ""}.tsx`, example: p.change }))
+    // What is behind the pause screen waits.
+    const { menu } = w.s.screens
+    return problems(menu === null ? this.views : this.views.filter(v => v.name === menu), this.means, heldIn(w.s.screens)).map(p => ({ why: `${p.element}: ${p.why} (at ${p.at.join(", ")})`, at: `ui/${/\(([^/)]+)/.exec(p.element)?.[1] ?? ""}.tsx`, example: p.change }))
   }
   /** Looks at the screens in a test: those that were not there yet, and the others now and then. */
   check(w: World): { why: string; at: string; example: string }[] {

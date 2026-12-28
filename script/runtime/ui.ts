@@ -214,7 +214,7 @@ const words_of = (name: string): string => { const t = name.replace(/_/g, " "); 
 function tabs_of(p: Props): Props {
   const set = p["set"] as (v: unknown) => void, color = p.style?.color ?? LOOK.color
   const all = (p["of"] as readonly (string | number)[]).map(v => jsx("button", {
-    press: () => { set(v) }, name: String(v), style: { padding: [8, 0], borderRadius: 0, opacity: v === p["value"] ? 1 : 0.6 },
+    press: () => { set(v) }, name: String(v), style: { position: "relative", padding: [8, 0], borderRadius: 0, opacity: v === p["value"] ? 1 : 0.6 },
     children: [jsx("text", { children: said(p, v) }), box({ position: "absolute", left: 0, right: 0, bottom: 0, height: 2, backgroundColor: v === p["value"] ? color : "#00000000" })],
   }, String(v)))
   return { style: { flexDirection: "row", gap: 28, ...p.style }, ...(p.name === undefined ? {} : { name: p.name }), children: all }
@@ -394,7 +394,7 @@ function new_box(tag: Tag, path: string, parent: Box | null, props: Props, look:
     if (picture < 0) throw unknown("picture", src, means.pictures.map(x => x.name), { example: EXAMPLES.image })
   }
   return {
-    tag, path, name: props.name ?? null, style, look: look_of(style, look), parent, children: [], pad: [p[0] + b, p[1] + b, p[2] + b, p[3] + b], margin: four(style.margin),
+    tag, path, name: props.name ?? (tag === "slot" ? String(props["id"]) : null), style, look: look_of(style, look), parent, children: [], pad: [p[0] + b, p[1] + b, p[2] + b, p[3] + b], margin: four(style.margin),
     control: means.dead ? null : control_of(tag, props), tells: props["focused"] !== undefined, tip: means.dead ? null : (props["tip"] as string | undefined) ?? null, dead: means.dead === true,
     value: tag === "bar" ? Math.max(0, Math.min(1, Number(props["value"] ?? 0))) : 0, cut: (props["cut"] as Four | undefined) ?? null, whole: picture >= 0 ? means.pictures[picture]! : { width: 0, height: 0 }, tint: (props["tint"] as string | undefined) ?? null,
     picture, natural: picture >= 0 ? props["cut"] ? [(props["cut"] as Four)[2], (props["cut"] as Four)[3]] : [means.pictures[picture]!.width, means.pictures[picture]!.height] : tag === "bar" ? BAR : tag === "arrow" ? ARROW : NOTHING,
@@ -1350,7 +1350,7 @@ function words(b: Box, sights = NO_SIGHTS): string {
 export const written = (laid: Laid, sights = NO_SIGHTS): string => laid.screens.map(b => words(b, sights)).join(" ")
 
 /** What `find` finds each button by. */
-export const buttonNames = (laid: Laid): string[] => buttons(laid).map(b => words(b) || b.name).filter(n => n !== null)
+export const buttonNames = (laid: Laid): string[] => buttons(laid).map(b => b.control!.is === "button" ? words(b) || b.name : b.name ?? words(b)).filter(n => n !== null)
 
 /** The button that has this text or name. */
 export function find(laid: Laid, text: string): Box {

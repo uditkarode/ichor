@@ -26,7 +26,7 @@ import type { Told } from "./trace.js"
 import { resting } from "./people.js"
 import { freshPose, inWords, NO_SCREENS, World } from "./world.js"
 import type { Input, Arrival, PersonState, WorldState } from "./world.js"
-import { keptIn, mended, noSaves, useSaves } from "./saves.js"
+import { isExact, keptIn, mended, noSaves, useSaves } from "./saves.js"
 import type { Kept, Row } from "./saves.js"
 import { useSettings } from "./settings.js"
 import type { Settings } from "./settings.js"
@@ -537,9 +537,9 @@ function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, 
   const w = new World(files, laid!.map, s, () => fresh(seed))
   useWorld(w)
   w.keeps = () => ({
-    filling: filled, motion: host.motion(), heard: w.heard,
+    filling: filled, motion: person && !w.wants.still ? "" : host.motion(), heard: w.heard,
     moved: w.s.things.filter((t, i) => { const p = filling!.things[i]!; return t.home.at.some((x, k) => x !== p.at[k]) || t.home.turn.some((x, k) => x !== p.turn[k]) }).map(t => t.name),
-    speeds: Object.fromEntries(w.s.things.flatMap((t, i) => { if (t.holder || t.gone || w.kindOf(t).body !== "loose") return []; const { speed } = host.where(i); return speed.some(x => x !== 0) ? [[t.name, speed]] : [] })),
+    speeds: Object.fromEntries(host.speeds().map(({ thing, ...how }) => [w.s.things[thing]!.name, how])),
   })
   if (!person) w.bringBack = text => {
     const k = keptIn(text)
@@ -573,8 +573,8 @@ function goOn(w: World, kept: Kept | null): void {
   if (s.look) host.look(s.look)
   if (!kept) return
   w.heard = kept.heard as World["heard"]
-  if (kept.filling !== filled || !host.bringMotion(kept.motion)) for (const [name, speed] of Object.entries(kept.speeds)) { const t = w.thing(name); if (t && !t.holder && !t.gone) host.push(w.number(t), speed) }
   host.standAs(s.player.at, s.player.velocity, s.player.grounded)
+  if (!isExact(kept, filled) || !host.bringMotion(kept.motion)) for (const [name, { speed, spin }] of Object.entries(kept.speeds)) { const t = w.thing(name); if (t && !t.holder && !t.gone) host.moveAs(w.number(t), speed, spin) }
 }
 /** A short text that is another one for another content. */
 function mark(text: string): string {
@@ -636,7 +636,7 @@ function carryOver(from: WorldState, to: WorldState, kept: Kept | null = null): 
     keepState(was.state, t.state)
     Object.assign(t, { holder: was.holder, gone: was.gone, copies: was.copies, showed: was.showed })
     if (kept || same(was.home, t.home) || same(was.pose.now, t.pose.now)) t.pose = was.pose
-    if (kept && kept.filling === filled) Object.assign(t, { home: was.home, at: was.at, turn: was.turn, shown: was.shown, model: was.model, lit: was.lit })
+    if (kept && isExact(kept, filled)) Object.assign(t, { home: was.home, at: was.at, turn: was.turn, shown: was.shown, model: was.model, lit: was.lit })
     else if (kept?.moved.includes(t.name)) {
       Object.assign(t, { home: was.home, at: was.home.at, turn: was.home.turn })
       host.put(i, t.at, t.turn)
