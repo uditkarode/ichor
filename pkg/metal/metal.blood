@@ -512,6 +512,17 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
         Mtl.end(e)
     }
 
+    fn copy_buffer_to_texture(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, b: ichor.gpu.Buffer, at: u64, t: ichor.gpu.Texture, mip: u32) {
+        let (w, h) = (ichor.gpu.mip_size(t.width, mip).to_u64(), ichor.gpu.mip_size(t.height, mip).to_u64())
+        let block: u64 = if t.format.is_block() { 4 } else { 1 }
+        let row = (w + block - 1) / block * t.format.bytes()
+        let e = Mtl.blit_encoder(obj(cmd.raw))
+        Mtl.wait_fence(e, obj(dev.fence))
+        Mtl.fill_texture(e, obj(b.raw), at, row, row * ((h + block - 1) / block), move Size3 { w, h, d: 1 }, obj(t.raw), 0, mip.to_u64(), move Origin3 { x: 0, y: 0, z: 0 })
+        Mtl.update_fence(e, obj(dev.fence))
+        Mtl.end(e)
+    }
+
     fn copy_buffers(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, copies: [ichor.gpu.BufferCopy]) {
         let e = Mtl.blit_encoder(obj(cmd.raw))
         Mtl.wait_fence(e, obj(dev.fence))

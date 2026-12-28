@@ -105,6 +105,17 @@ test "files of a thing are read from what Poly Haven tells" {
     assert (files_of_material(surface, "1k") ?? []).len() == 3
 }
 
+test "large things get larger pictures, as far as there are some that fit" {
+    let cases: Vec<(Vec<(str, u64)>, f32, str)> = [([("1k", 1), ("2k", 2), ("4k", 3)], 0.4, "2k"), ([("1k", 1), ("2k", 2), ("4k", 3)], 2.0, "4k"), ([("1k", 1), ("2k", 2)], 2.0, "2k"), ([("1k", 1)], 0.4, "1k"), ([("2k", 2), ("4k", LARGEST_FILE + 1)], 2.0, "2k")]
+    for (sizes, long, wanted) in cases {
+        let list = std.text.join(["\"${x.0}\":{\"gltf\":{\"url\":\"${x.0}\",\"size\":${x.1},\"include\":{}}}" for x in sizes], ",")
+        let v = std.json.Value.parse("{\"gltf\":{$list}}")?
+        let (files, _) = finest_files(v, "model", long) ?? ([], 0)
+        assert files.len() == 1 && files[0].1.url == wanted
+    }
+    assert finest_files(std.json.Value.parse("{}")?, "model", 2.0) is .None
+}
+
 test "names of files and averages of pictures" {
     assert as_name("ArmChair_01") == "arm_chair_01" && as_name("wooden-table") == "wooden_table"
     assert is_name("old_chair_2") && !is_name("Chair") && !is_name("a/b") && !is_name("")

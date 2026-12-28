@@ -117,6 +117,7 @@ The models under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) come 
 | walnut, as a floor | [Wood Floor](https://polyhaven.com/a/wood_floor) by Dimitrios Savva |
 | pine | [Coated Pine](https://polyhaven.com/a/coated_pine) by Charlotte Baglioni and Rico Cilliers |
 | pine, as a floor | [Hinoki Planks](https://polyhaven.com/a/hinoki_planks) by Charlotte Baglioni |
+| paint | [Beige Wall 001](https://polyhaven.com/a/beige_wall_001) by Dimitrios Savva and Rico Cilliers |
 | plaster | [Painted Plaster Wall](https://polyhaven.com/a/painted_plaster_wall) by Amal Kumar |
 | brick | [Red Brick](https://polyhaven.com/a/red_brick) by Rob Tuytel |
 | concrete | [Concrete Wall 008](https://polyhaven.com/a/concrete_wall_008) by Dario Barresi and Charlotte Baglioni |

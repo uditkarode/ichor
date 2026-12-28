@@ -114,7 +114,7 @@ fn find_holes(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders, s: ichor.scene.Sce
     let found = ichor.gpu.Gpu.new_buffer(dev, texels.len() * 4, .Host)?
     let works = upload(dev, work)?
     let b = Block.new(false)
-    write_bake_block(mut b, textures, materials, works, found, parts)
+    write_bake_block(mut b, textures, materials, works, found, parts, ichor.gpu.Buffer {}, ichor.gpu.Buffer {})
     let block = upload(dev, b.view_words())?
     let cmd = ichor.gpu.Gpu.begin(dev)
     let pass = ichor.gpu.Gpu.begin_pass(cmd, dev, "bake_holes", ichor.gpu.TIMER_SLOTS)

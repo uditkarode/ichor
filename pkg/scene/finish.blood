@@ -72,7 +72,7 @@ priv const KINDS: [Kind; 20] = [
     Kind { of: "rubber", file: "rubber", wide: 0.15, color: math.Vec3 { x: 0.026, y: 0.026, z: 0.027 }, rough: 0.80, colored: false },
     Kind { of: "cloth", file: "cloth", wide: 0.27, color: math.Vec3 { x: 0.430, y: 0.400, z: 0.350 }, rough: 0.95 },
     Kind { of: "plastic", file: "plastic", wide: 0.15, color: math.Vec3 { x: 0.600, y: 0.590, z: 0.560 }, rough: 0.42, colored: false },
-    Kind { of: "paint", file: "paint", wide: 0.80, color: math.Vec3 { x: 0.790, y: 0.775, z: 0.735 }, rough: 0.72, colored: false, like: "plaster" },
+    Kind { of: "paint", file: "paint", wide: 3.00, color: math.Vec3 { x: 0.790, y: 0.775, z: 0.735 }, rough: 0.72, like: "plaster" },
     // Wood and tiles below the feet are laid in another way.
     Kind { of: "oak", file: "oak_floor", wide: 2.08, color: math.Vec3 { x: 0.340, y: 0.205, z: 0.105 }, rough: 0.38, floor: true, like: "wood" },
     Kind { of: "walnut", file: "walnut_floor", wide: 1.70, color: math.Vec3 { x: 0.130, y: 0.072, z: 0.040 }, rough: 0.36, floor: true, like: "wood" },
@@ -197,7 +197,7 @@ pub fn Scene.add_finish(mut s: Scene, f: Finish, floor: bool) -> Coating needs {
         m.emissive = color.scale(glow / (std.f32.PI * 1000.0 * bright * beam_light(m.flags))).div(LAMP_TINT)
     }
     if k.picture("normal") is .Some(normal) {
-        m.normal_texture = s.add_texture(TextureFile { path: normal, srgb: false })
+        m.normal_texture = s.add_texture(TextureFile { path: normal, srgb: false, normals: true })
         if k.colored { if k.picture("color") is .Some(path) {
             m.base_texture = s.add_texture(TextureFile { path, srgb: true })
             m.base = color.div(k.color)

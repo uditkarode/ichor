@@ -1,89 +1,86 @@
-/// Textures from PNG, JPEG and WebP files, which bring no mips of their own.
+/// Textures from PNG, JPEG and WebP files, which bring no mips of their own. The graphics card makes these, and packs all of it as BC7.
 namespace ichor.render
 
-priv const FINE: u64 = 4096
+/// The shaders for that, in `shaders/passes/pictures.h`.
+@derive(Copy) struct Packer { unit: ichor.gpu.Pipeline, halve: ichor.gpu.Pipeline, pack: ichor.gpu.Pipeline }
 
-/// How much light each value of a byte stands for, and the byte for each of `FINE` steps of light.
-priv struct Curve { light: Vec<f32>, byte: Vec<u8> }
-
-priv fn to_light(v: f32) -> f32 { if v <= 0.04045 { v / 12.92 } else { std.f32.pow((v + 0.055) / 1.055, 2.4) } }
-priv fn from_light(v: f32) -> f32 { if v <= 0.0031308 { v * 12.92 } else { 1.055 * std.f32.pow(v, 1.0 / 2.4) - 0.055 } }
-
-priv fn curve(srgb: bool) -> Curve {
-    let c = Curve { light: [i.to_f32() / 255.0 for i in 0..256], byte: [] }
-    if srgb { for i in 0..256 { c.light[i] = to_light(c.light[i]) } }
-    for i in 0..FINE {
-        let v = i.to_f32() / (FINE - 1).to_f32()
-        c.byte.push(((if srgb { from_light(v) } else { v }) * 255.0 + 0.5).to_u8())
-    }
-    c
+fn new_packer(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders) -> Packer needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let p = ichor.gpu.Gpu.new_pipelines(dev, bake, ["unit_normals", "halve_picture", "pack_picture"])?
+    Packer { unit: p[0], halve: p[1], pack: p[2] }
 }
 
-/// The next smaller mip. Pixels that a cutout leaves away give little of their color.
-priv fn next_mip(p: [u8], width: u32, height: u32, c: Curve) -> Vec<u8> {
-    let (w, h) = (width.to_u64(), height.to_u64())
-    let (nw, nh) = (std.num.max(w / 2, 1), std.num.max(h / 2, 1))
-    let out: Vec<u8> = Vec.with_capacity(nw * nh * 4)
-    for y in 0..nh {
-        let rows = [std.num.min(2 * y, h - 1) * w, std.num.min(2 * y + 1, h - 1) * w]
-        for x in 0..nw {
-            let sides = [std.num.min(2 * x, w - 1), std.num.min(2 * x + 1, w - 1)]
-            let (red, green, blue, alpha, all) = (0.0f32, 0.0f32, 0.0f32, 0u32, 0.0f32)
-            for row in rows {
-                for side in sides {
-                    let at = (row + side) * 4
-                    let a = p[at + 3].to_u32()
-                    let share = a.to_f32() + 1.0
-                    red += c.light[p[at].to_u64()] * share
-                    green += c.light[p[at + 1].to_u64()] * share
-                    blue += c.light[p[at + 2].to_u64()] * share
-                    alpha += a
-                    all += share
-                }
-            }
-            for v in [red, green, blue] { out.push(c.byte[std.num.min((v / all * (FINE - 1).to_f32() + 0.5).to_u64(), FINE - 1)]) }
-            out.push(((alpha + 2) / 4).to_u8())
-        }
+/// A mip on its way: its size, and where it begins among the texels and the blocks.
+@derive(Copy) priv struct Mip { width: u32, height: u32, texel: u64, block: u64 }
+
+/// What a block of BC7 takes.
+priv const PACKED_BYTES: u64 = 16
+/// Marks a picture whose bytes are not even steps of light, for `halve_picture`.
+priv const CURVED: u32 = 0x8000_0000
+
+/// All mips of a picture. Those above `limit` pixels get no blocks.
+priv fn levels_of(width: u32, height: u32, limit: u32) -> Vec<Mip> {
+    let out: Vec<Mip> = []
+    let (texel, block) = (0u64, 0u64)
+    let i: u32 = 0
+    loop {
+        let l = Mip { width: ichor.gpu.mip_size(width, i), height: ichor.gpu.mip_size(height, i), texel, block }
+        out.push(l)
+        texel += l.width.to_u64() * l.height.to_u64()
+        if std.num.max(l.width, l.height) <= limit { block += (l.width.to_u64() + 3) / 4 * ((l.height.to_u64() + 3) / 4) }
+        if l.width == 1 && l.height == 1 { return out }
+        i += 1
     }
-    out
 }
 
 /// Loads a picture without the mips above `limit` pixels.
-fn load_picture(dev: ichor.gpu.Device, file: ichor.scene.TextureFile, limit: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, ichor.scene.BadFile } {
+fn load_picture(dev: ichor.gpu.Device, packer: Packer, file: ichor.scene.TextureFile, limit: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, ichor.scene.BadFile } {
     let bytes = if file.size == 0 { std.sys.Fs.read(file.path)? } else {
         let fd = std.sys.Fs.open(file.path, .Read)?
         defer std.sys.Fs.close_quiet(move fd)
         std.sys.Fs.read_exact_at(fd, file.at, file.size)?
     }
     let picture = try { image.decode(bytes, image.Caps {})? } catch { _ => fail ichor.scene.BadFile { path: file.path.clone(), why: "it is no picture that can be read" } }
-    let (w, h) = (picture.w, picture.h)
-    let pixels = move picture.pixels
-    let c = curve(file.srgb)
-    while std.num.max(w, h) > limit {
-        pixels = next_mip(pixels, w, h, c)
-        w = std.num.max(w / 2, 1)
-        h = std.num.max(h / 2, 1)
+    pack(dev, packer, picture, file, limit)?
+}
+
+priv fn pack(dev: ichor.gpu.Device, packer: Packer, picture: image.Image, file: ichor.scene.TextureFile, limit: u32) -> ichor.gpu.Texture needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let levels = levels_of(picture.w, picture.h, limit)
+    let first: u64 = 0
+    while std.num.max(levels[first].width, levels[first].height) > limit { first += 1 }
+    let last = levels[levels.len() - 1]
+    let t = ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: levels[first].width, height: levels[first].height, format: if file.srgb { .BC7Srgb } else { .BC7 }, mips: (levels.len() - first).to_u32() })?
+    let texels = ichor.gpu.Gpu.new_buffer(dev, (last.texel + 1) * 4, .Shared)?
+    let blocks = ichor.gpu.Gpu.new_buffer(dev, (last.block + 1) * PACKED_BYTES, .Private)?
+    ichor.gpu.Gpu.write_bytes(texels, 0, picture.pixels)
+    let nothing = ichor.gpu.Buffer {}
+    let b = Block.new(false)
+    write_bake_block(mut b, nothing, nothing, nothing, nothing, nothing, texels, blocks)
+    let block = upload(dev, b.view_words())?
+
+    let cmd = ichor.gpu.Gpu.begin(dev)
+    let pass = ichor.gpu.Gpu.begin_pass(cmd, dev, "pictures", ichor.gpu.TIMER_SLOTS)
+    if file.normals {
+        ichor.gpu.Gpu.dispatch(pass, packer.unit, block, 0, [picture.w, 0, 0, 0], picture.w, picture.h)
+        ichor.gpu.Gpu.barrier(pass)
     }
-    let mips: u32 = 1
-    while std.num.max(w, h) >> mips > 0 { mips += 1 }
-    let t = ichor.gpu.Gpu.new_texture(dev, ichor.gpu.TextureDesc { width: w, height: h, format: if file.srgb { .RGBA8Srgb } else { .RGBA8 }, mips })?
-    for i in 0..mips {
-        if i > 0 {
-            pixels = next_mip(pixels, ichor.gpu.mip_size(w, i - 1), ichor.gpu.mip_size(h, i - 1), c)
-        }
-        ichor.gpu.Gpu.write_texture(t, i, pixels)
+    for i in 1..levels.len() {
+        let (from_, to) = (levels[i - 1], levels[i])
+        ichor.gpu.Gpu.dispatch(pass, packer.halve, block, 0, [from_.texel.to_u32(), from_.width, from_.height | (if file.srgb { CURVED } else { 0 }), to.texel.to_u32()], to.width, to.height)
+        ichor.gpu.Gpu.barrier(pass)
     }
+    for l in levels[first..] { ichor.gpu.Gpu.dispatch(pass, packer.pack, block, 0, [l.texel.to_u32(), l.width, l.height, (l.block * 4).to_u32()], (l.width + 3) / 4, (l.height + 3) / 4) }
+    ichor.gpu.Gpu.end_pass(pass, dev)
+    for i in first..levels.len() { ichor.gpu.Gpu.copy_buffer_to_texture(cmd, dev, blocks, levels[i].block * PACKED_BYTES, t, (i - first).to_u32()) }
+    ichor.gpu.Gpu.commit(cmd)
+    ichor.gpu.Gpu.wait(cmd)?
+    ichor.gpu.Gpu.release(cmd)
+    for x in [texels, blocks, block] { ichor.gpu.Gpu.free_buffer(dev, x) }
     t
 }
 
-test "a mip averages light and not bytes" {
-    let p: Vec<u8> = [0, 0, 0, 255, 255, 255, 255, 255, 0, 0, 0, 255, 255, 255, 255, 255]
-    assert next_mip(p, 2, 2, curve(false)) == [128, 128, 128, 255]
-    assert next_mip(p, 2, 2, curve(true)) == [188, 188, 188, 255]
-}
-
-test "what is cut out lends little color" {
-    let p: Vec<u8> = [200, 0, 0, 255, 0, 255, 0, 0]
-    let m = next_mip(p, 2, 1, curve(false))
-    assert m[0] > 197 && m[1] < 3 && m[3] == 128
+test "mips follow each other, and those above the limit get no blocks" {
+    let l = levels_of(20, 8, 10)
+    assert [(x.width, x.height) for x in l] == [(20, 8), (10, 4), (5, 2), (2, 1), (1, 1)]
+    assert [x.texel for x in l] == [0, 160, 200, 210, 212]
+    assert [x.block for x in l] == [0, 0, 3, 5, 6]
 }

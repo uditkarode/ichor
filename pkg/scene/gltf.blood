@@ -181,6 +181,7 @@ priv fn material(mut s: Scene, g: GFile, pictures: [TextureFile], m: GMaterial) 
     if m.alpha_mode != "BLEND" && is_ground(m.name) { out.flags |= MATERIAL_GROUND }
     if is_paint(m.name) { out.flags |= MATERIAL_PAINT }
     out.normal_texture = use_texture(mut s, g, pictures, m.normal, false)
+    if out.normal_texture != NO_TEXTURE { s.textures[out.normal_texture.to_u64()].normals = true }
     out.emissive_texture = use_texture(mut s, g, pictures, m.emissive_texture, true)
     if m.extras is .Some(e) {
         out.dust = e.dust.to_f32()

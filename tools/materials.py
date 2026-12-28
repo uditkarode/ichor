@@ -40,22 +40,26 @@ SCANS = {
     "tiles_floor": ("floor_tiles_06", (0.280, 0.250, 0.225), 1.0, (0.35, 1.0), 1.0, False),
     "leather": ("brown_leather", (0.130, 0.052, 0.026), 1.0, (0.45, 1.0), 1.0, False),
     "cloth": ("rough_linen", (0.430, 0.400, 0.350), 0.8, (0.95, 0.5), 1.0, False),
+    "paint": ("beige_wall_001", (0.790, 0.775, 0.735), 1.0, (0.72, 1.0), 1.0, False),
 }
+# Those that are less than a meter wide, for which 2048 pixels are enough. The others have 4096.
+SMALL = {"pine", "leather", "cloth"}
 # Those of which only the shade is taken, and the color goes with it, as dark wood is more red than light wood.
 FADED = {"pine"}
 # Where the picture of a scan's color has another name.
 COLOR = {"brown_leather": "albedo"}
 
 
-def scan(name, kind):
-    """A scan as an array from 0 to 1: `diff` is its color as light, `nor_gl` its normals, `rough` its roughness."""
-    path = CACHE / name / f"{name}_{COLOR.get(name, kind) if kind == 'diff' else kind}_2k.jpg"
+def scan(name, kind, size):
+    """A scan of 2048 or 4096 pixels as an array from 0 to 1: `diff` is its color as light, `nor_gl` its normals, `rough` its roughness."""
+    detail = f"{size // 1024}k"
+    path = CACHE / name / f"{name}_{COLOR.get(name, kind) if kind == 'diff' else kind}_{detail}.jpg"
     if not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)
-        q = urllib.request.Request(f"https://dl.polyhaven.org/file/ph-assets/Textures/jpg/2k/{name}/{path.name}", headers={"User-Agent": "scene-builder"})
+        q = urllib.request.Request(f"https://dl.polyhaven.org/file/ph-assets/Textures/jpg/{detail}/{name}/{path.name}", headers={"User-Agent": "scene-builder"})
         with urllib.request.urlopen(q, timeout=120) as r:
             put(path, r.read())
-    a = np.asarray(Image.open(path).convert("L" if kind == "rough" else "RGB").resize((2048, 2048), Image.LANCZOS)).astype(np.float32) / 255.0
+    a = np.asarray(Image.open(path).convert("L" if kind == "rough" else "RGB").resize((size, size), Image.LANCZOS)).astype(np.float32) / 255.0
     return a ** 2.2 if kind == "diff" else a
 
 
@@ -82,12 +86,13 @@ def save(name, color=None, normal=None, rough=None, metal=0.0):
 
 def from_scan(name):
     source, mean, varies, (shine, shine_varies), relief, lies = SCANS[name]
-    color, normal, rough = scan(source, "diff"), scan(source, "nor_gl"), scan(source, "rough")
+    size = 2048 if name in SMALL else 4096
+    color, normal, rough = (scan(source, kind, size) for kind in ("diff", "nor_gl", "rough"))
     if lies:
         color, normal, rough = upright(color), upright(normal, True), upright(rough)
     if name in FADED:
         color = np.maximum(color @ (0.2126, 0.7152, 0.0722), 1e-3)[..., None] ** (0.8, 1.0, 1.3)
-    color = np.asarray(mean) * (1 + (color / color.reshape(-1, 3).mean(0) - 1) * varies)
+    color = np.asarray(mean) * (1 + (color / color.reshape(-1, 3).mean(0, dtype=np.float64) - 1) * varies)
     xy = (normal[..., :2] * 2 - 1) * relief
     normal = np.dstack([xy * 0.5 + 0.5, np.ones(xy.shape[:2])])
     save(name, color, normal, np.clip(shine + (rough - rough.mean()) * shine_varies, 0.06, 1.0))
@@ -144,19 +149,12 @@ def plastic():
     save("plastic", normal=slopes(3e-6 * grain(rng, 1024, 12, 4), 0.15), rough=0.42 + 0.03 * grain(rng, 1024, 300, 20))
 
 
-def paint():
-    """What a roller leaves on a wall: low bumps some millimeters wide, on a wall that is not quite flat."""
-    rng = np.random.default_rng(7)
-    height = 2.2e-5 * grain(rng, 1024, 10, 4) + 6e-5 * grain(rng, 1024, 400, 80)
-    save("paint", normal=slopes(height, 0.8), rough=0.72 + 0.03 * grain(rng, 1024, 300, 30))
-
-
 def rubber():
     rng = np.random.default_rng(6)
     save("rubber", normal=slopes(6e-6 * grain(rng, 1024, 16, 3), 0.15), rough=0.80 + 0.05 * grain(rng, 1024, 300, 20))
 
 
-MADE = {f.__name__: f for f in (steel, brass, iron, paper, plastic, paint, rubber)}
+MADE = {f.__name__: f for f in (steel, brass, iron, paper, plastic, rubber)}
 
 
 def main():

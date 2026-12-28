@@ -36,14 +36,16 @@ priv fn split(mut s: ichor.scene.Scene, pieces: [Piece]) -> Vec<Piece> {
     out
 }
 
-/// What a shader finds out is one word for each place, as `cover` or `found`. `parts` is for `find_holes`.
-priv fn write_bake_block(mut b: Block, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, work: ichor.gpu.Buffer, found: ichor.gpu.Buffer, parts: ichor.gpu.Buffer) {
+/// What a shader finds out is one word for each place, as `cover` or `found`. `parts` is for `find_holes`, and `texels` and `blocks` are for pictures.
+fn write_bake_block(mut b: Block, textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, work: ichor.gpu.Buffer, found: ichor.gpu.Buffer, parts: ichor.gpu.Buffer, texels: ichor.gpu.Buffer, blocks: ichor.gpu.Buffer) {
     b.buffer("Tex", "textures", textures)
     b.buffer("Material", "materials", materials)
     b.buffer("CutoutWork", "work", work)
     b.buffer("float", "cover", found)
     b.buffer("uint", "found", found)
     b.buffer("uint", "parts", parts)
+    b.buffer("uint", "texels", texels)
+    b.buffer("uint", "blocks", blocks)
 }
 
 /// The shaders that prepare a scene once.
@@ -52,7 +54,7 @@ fn bake_shaders(dev: ichor.gpu.Device, shaders: str) -> ichor.gpu.Shaders needs 
 fn bake_source(shaders: str, language: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let d = Block.new(true)
     let nothing = ichor.gpu.Buffer {}
-    write_bake_block(mut d, nothing, nothing, nothing, nothing, nothing)
+    write_bake_block(mut d, nothing, nothing, nothing, nothing, nothing, nothing, nothing)
     shader_source(shaders, "$language/bake.$language", d.declaration())?
 }
 
@@ -62,7 +64,7 @@ fn run_bake(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders, name: str, textures:
     let n = width.to_u64() * height.to_u64()
     let found = ichor.gpu.Gpu.new_buffer(dev, n * 4, .Host)?
     let b = Block.new(false)
-    write_bake_block(mut b, textures, materials, work, found, ichor.gpu.Buffer {})
+    write_bake_block(mut b, textures, materials, work, found, ichor.gpu.Buffer {}, ichor.gpu.Buffer {}, ichor.gpu.Buffer {})
     let block = upload(dev, b.view_words())?
     let cmd = ichor.gpu.Gpu.begin(dev)
     let pass = ichor.gpu.Gpu.begin_pass(cmd, dev, name, ichor.gpu.TIMER_SLOTS)

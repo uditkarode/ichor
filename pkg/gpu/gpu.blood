@@ -275,6 +275,8 @@ pub service Gpu {
     /// What follows in the pass begins when what came before it is done.
     fn barrier(pass: Pass)
     fn copy_texture_to_buffer(cmd: Cmd, dev: Device, t: Texture, b: Buffer)
+    /// Fills a mip with what a buffer has from the byte `at` on, which is a multiple of 16, without gaps between the rows.
+    fn copy_buffer_to_texture(cmd: Cmd, dev: Device, b: Buffer, at: u64, t: Texture, mip: u32)
     /// Copies when the command runs, so that frames that are still being drawn keep what they had.
     fn copy_buffers(cmd: Cmd, dev: Device, copies: [BufferCopy])
     fn end_pass(pass: Pass, dev: Device)

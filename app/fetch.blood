@@ -41,12 +41,10 @@ fn fetch_thing(folders: ichor.game.Folders, c: Choice, want: str, name: str, siz
     let v = try { std.json.Value.parse_bytes(std.sys.Fs.read(list)?)? } catch { std.json.Bad { .. } => fail odd, _ => ? }
     std.sys.Fs.remove(list)?
     let wide = if c.size is .Some(s) { s[0].to_f32() } else { 2.0 }
-    let files = if want == "material" { files_of_material(v, if wide > 2.4 { "2k" } else { "1k" }) } else { files_of_model(v, "1k") } ?? fail odd
-    let bytes: u64 = 0
-    for f in files {
-        if !ichor.scene.is_beside(f.0) || !f.1.url.starts_with(FILES_FROM) { fail odd }
-        bytes += f.1.size
-    }
+    let longest: f32 = 0.0
+    if size is .Some(s) { longest = std.f32.max(s.x, std.f32.max(s.y, s.z)) } else if c.size is .Some(s) { for x in s { longest = std.f32.max(longest, x.to_f32()) } }
+    let (files, bytes) = finest_files(v, want, if want == "material" { wide } else { longest }) ?? fail odd
+    for f in files { if !ichor.scene.is_beside(f.0) || !f.1.url.starts_with(FILES_FROM) { fail odd } }
     if bytes > LARGEST_THING { fail Refused { why: "its files have ${bytes / 1_000_000} MB" } }
     for f in files {
         let to = std.path.join(stage, f.0)
@@ -93,6 +91,23 @@ priv fn within(v: std.json.Value, names: [str]) -> Option<std.json.Value> {
     let at = v.clone()
     for n in names { at = (at.get_view(n) ?? return .None).to_owned() }
     .Some(at)
+}
+
+/// The files of a thing that is so many meters long, and how many bytes they have. Someone who stands next to it sees about 2000 pixels
+/// for each meter on a 4K screen, so what is large gets pictures of 4096 pixels. Smaller ones are taken where these are missing or too
+/// many bytes.
+fn finest_files(v: std.json.Value, want: str, long: f32) -> Option<(Vec<(str, RemoteFile)>, u64)> {
+    let least: Option<(Vec<(str, RemoteFile)>, u64)> = .None
+    let details: Vec<str> = if long > 1.0 { ["4k", "2k", "1k"] } else { ["2k", "1k"] }
+    for detail in details {
+        let .Some(files) = if want == "material" { files_of_material(v, detail) } else { files_of_model(v, detail) } else { continue }
+        let bytes: u64 = 0
+        for f in files { bytes += f.1.size }
+        let fits = bytes <= LARGEST_THING && files.all(|f| f.1.size <= LARGEST_FILE)
+        least = .Some((files, bytes))
+        if fits { break }
+    }
+    least
 }
 
 /// The files of a model by their path in its folder, the glTF file first.

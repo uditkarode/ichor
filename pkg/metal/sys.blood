@@ -144,6 +144,7 @@ pub shareable extern service Mtl {
     @objc("maxTotalThreadsPerThreadgroup") fn max_threads(p: Obj) -> u64
     @objc("blitCommandEncoder") fn blit_encoder(c: Obj) -> Obj
     @objc("copyFromTexture:sourceSlice:sourceLevel:sourceOrigin:sourceSize:toBuffer:destinationOffset:destinationBytesPerRow:destinationBytesPerImage:") fn copy_texture(e: Obj, t: Obj, slice: u64, level: u64, move origin: Origin3, move size: Size3, b: Obj, at: u64, row: u64, image: u64)
+    @objc("copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:") fn fill_texture(e: Obj, from_: Obj, from_at: u64, row: u64, image: u64, move size: Size3, t: Obj, slice: u64, level: u64, move origin: Origin3)
     @objc("copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:") fn copy_buffer(e: Obj, from_: Obj, from_at: u64, to: Obj, to_at: u64, size: u64)
     @objc("copyFromTexture:toTexture:") fn copy_all(e: Obj, from_: Obj, to: Obj)
     @objc("optimizeContentsForGPUAccess:") fn optimize(e: Obj, t: Obj)

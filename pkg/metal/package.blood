@@ -26,7 +26,7 @@ Package {
             "nextEventMatchingMask:untilDate:inMode:dequeue:", "objectAtIndex:", "objectAtIndexedSubscript:", "optimizeContentsForGPUAccess:",
             "presentDrawable:", "presentDrawable:afterMinimumDuration:", "screen", "maximumFramesPerSecond", "setScaler:",
             "newFrameInterpolatorWithDevice:", "setPrevColorTexture:", "setDeltaTime:", "setNearPlane:", "setFarPlane:", "setFieldOfView:",
-            "setAspectRatio:", "copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:", "removeAllocation:", "replaceRegion:mipmapLevel:withBytes:bytesPerRow:", "resolveCounterRange:",
+            "setAspectRatio:", "copyFromBuffer:sourceOffset:toBuffer:destinationOffset:size:", "copyFromBuffer:sourceOffset:sourceBytesPerRow:sourceBytesPerImage:sourceSize:toTexture:destinationSlice:destinationLevel:destinationOrigin:", "removeAllocation:", "replaceRegion:mipmapLevel:withBytes:bytesPerRow:", "resolveCounterRange:",
             "sampleBufferAttachments", "scrollingDeltaY", "characters", "styleMask", "sendEvent:", "setAcceptsMouseMovedEvents:", "setActivationPolicy:",
             "setAllowDuplicateIntersectionFunctionInvocation:", "setAutoExposureEnabled:", "setBuffer:offset:atIndex:", "setBytes:length:atIndex:",
             "setColorTexture:", "setColorspace:", "setColorTextureFormat:", "setComputePipelineState:", "setContentsScale:", "setCounterSet:", "setDepthReversed:",

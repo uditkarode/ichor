@@ -426,6 +426,17 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         s.barrier(mut d, o.commands)
     }
 
+    fn copy_buffer_to_texture(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, b: ichor.gpu.Buffer, at: u64, t: ichor.gpu.Texture, mip: u32) {
+        let s: State = load(dev.raw)
+        let d = s.desk()
+        let o: Order = load(cmd.raw)
+        let p: Picture = load(t.raw)
+        let h: Held = load(b.raw)
+        let part = d.put(BufferImageCopy { at, layers: Layers { mip }, width: ichor.gpu.mip_size(t.width, mip), height: ichor.gpu.mip_size(t.height, mip) })
+        let _ = Call.c6(s.calls.copy_to_image, o.commands, h.buffer, p.image, LAYOUT_GENERAL, 1, part)
+        s.barrier(mut d, o.commands)
+    }
+
     fn copy_buffers(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, copies: [ichor.gpu.BufferCopy]) {
         let s: State = load(dev.raw)
         let d = s.desk()

@@ -207,7 +207,8 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
     at.dy = float2(0.0f);
     at.density = abs(du1.x * du2.y - du1.y * du2.x) / max(area2, 1e-20f);
     if (fp.width == 0.0f) {
-        float k = 1.0f / max(area2 * area2, 1e-20f);
+        // DLSS puts many frames together, and NVIDIA's guide asks for one mip finer than the full picture for it.
+        float k = (F.denoiser == DENOISER_DLSS ? 0.5f : 1.0f) / max(area2 * area2, 1e-20f);
         at.dx = du1 * (dot(cross(fp.dx, e2), area) * k) + du2 * (dot(cross(e1, fp.dx), area) * k);
         at.dy = du1 * (dot(cross(fp.dy, e2), area) * k) + du2 * (dot(cross(e1, fp.dy), area) * k);
     }

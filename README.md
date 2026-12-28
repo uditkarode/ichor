@@ -32,7 +32,7 @@ You need:
 tools/fetch_bistro.sh       # downloads the street, 2.3 GB
 uv run tools/people.py      # downloads the people, 700 MB
 uv run tools/props.py       # downloads the objects, like food and bikes, 240 MB
-uv run tools/materials.py   # downloads the materials that games build rooms with, 90 MB
+uv run tools/materials.py   # downloads the materials that games build rooms with, 290 MB
 uv run tools/nature.py      # downloads the ground and bark of open land, 200 MB
 blood build ichor.main --release -o build/ichor
 build/ichor open
