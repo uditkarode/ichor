@@ -11,10 +11,11 @@
 bool lamps_changed(FRAME) { return F.changes[0].count > 0u; }
 
 // About the light of a lamp on a white surface over pi, if nothing is in the way.
-float lamp_around(float3 at, float strength, float radius, float3 p, float3 n) {
+float lamp_around(float3 at, float3 way, float strength, float radius, uint flags, float3 p, float3 n) {
     float3 to = at - p;
-    float d2 = dot(to, to) + sq(radius), d = sqrt(d2);
-    return 0.5f * INV_PI * strength * saturate((dot(to, n) + radius) / d) / d2;
+    float d2 = dot(to, to) + sq(radius), d = sqrt(d2), light = INV_PI * strength * saturate((dot(to, n) + radius) / d) / d2;
+    uint beam = (flags & MATERIAL_BEAM) >> BEAM_SHIFT;
+    return light * (beam == 0u ? 0.5f : beam_share(beam, -dot(way, to) / d) / min(2.42f * beam_width(beam), 1.0f));
 }
 
 // The share of a lamp's light that arrives in a cell, as far as that knows.
@@ -38,8 +39,8 @@ float2 light_changed(FRAME, float3 p, float3 n, int idle) {
         LampChange c = F.changes[0].of[i];
         bool since_first = idle >= 0;
         if (since_first ? c.age >= CHANGE_FRAMES && int(c.age) > idle : c.age > 0u) continue;
-        float now = lamp_around(c.at, c.strength, c.radius, p, n);
-        float was = since_first ? lamp_around(c.at_first, c.strength_first, c.radius, p, n) : lamp_around(c.at_before, c.strength_before, c.radius, p, n);
+        float now = lamp_around(c.at, c.way, c.strength, c.radius, c.flags, p, n);
+        float was = since_first ? lamp_around(c.at_first, c.way_first, c.strength_first, c.radius, c.flags, p, n) : lamp_around(c.at_before, c.way_before, c.strength_before, c.radius, c.flags, p, n);
         float turned = since_first ? c.turned_first : c.turned;
         sum += share_seen(F, cell, c.lamp) * (max(float2(was - now, now - was), float2(0.0f)) + turned * min(was, now));
     }

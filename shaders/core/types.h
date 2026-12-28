@@ -123,8 +123,12 @@ struct LampCell {
 // change began, and the frame of that.
 struct LampWatch { packed_float3 at; float strength; packed_float3 way; float pad; packed_float3 at_first; float strength_first; packed_float3 way_first; uint since; };
 // A lamp that changed. The names that end in `before` are for the last frame, and those in `first` for when the change began.
-// `turned` is the share of its light that went elsewhere because it turned, and `age` for how many frames it is so.
-struct LampChange { packed_float3 at; float strength; packed_float3 at_before; float strength_before; packed_float3 at_first; float strength_first; float radius, turned, turned_first; uint lamp; uint age, pad0, pad1, pad2; };
+// `turned` is the share of its light that went elsewhere because it turned, for a lamp without a beam, and `age` for how many frames it is so.
+struct LampChange {
+    packed_float3 at; float strength; packed_float3 at_before; float strength_before; packed_float3 at_first; float strength_first;
+    packed_float3 way; float radius; packed_float3 way_before; float turned; packed_float3 way_first; float turned_first;
+    uint lamp, flags, age, pad;
+};
 #define CHANGES_MOST 16u
 struct LampChanges { uint count, pad0, pad1, pad2; LampChange of[CHANGES_MOST]; };
 

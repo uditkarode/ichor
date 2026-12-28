@@ -134,7 +134,7 @@ priv const SCENE_LASTS: u32 = 8
 priv const LAMP_CELL_BYTES: u64 = 392
 /// As in `shaders/core/changes.h`.
 priv const LAMP_WATCH_BYTES: u64 = 64
-priv const LAMP_CHANGES_BYTES: u64 = 16 + 16 * 80
+priv const LAMP_CHANGES_BYTES: u64 = 16 + 16 * 112
 /// How many lamps a frame weighs, counted anew for each cell, and how many when the camera jumped.
 priv const LAMPS_WEIGHED: u64 = 1000000
 priv const LAMPS_WEIGHED_AT_ONCE: u64 = 16000000

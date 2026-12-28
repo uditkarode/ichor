@@ -14,8 +14,14 @@ KERNEL_LINE(watch_lamps) {
     c.strength_before = w.strength;
     c.radius = l.radius;
     c.lamp = at;
-    c.turned = saturate(length(way - float3(w.way)) / LAMP_BEAM);
-    bool changes = length(place - float3(w.at)) > 0.002f || abs(strength - w.strength) > 0.03f * max(strength, w.strength) || c.turned > 0.03f;
+    c.flags = l.flags;
+    c.way = way;
+    c.way_before = w.way;
+    c.pad = 0u;
+    bool beam = (l.flags & MATERIAL_BEAM) != 0u;
+    float turned = saturate(length(way - float3(w.way)) / LAMP_BEAM);
+    c.turned = beam ? 0.0f : turned;
+    bool changes = length(place - float3(w.at)) > 0.002f || abs(strength - w.strength) > 0.03f * max(strength, w.strength) || turned > 0.03f;
     w.at = place;
     w.way = way;
     w.strength = strength;
@@ -36,7 +42,8 @@ KERNEL_LINE(watch_lamps) {
     c.age = changes ? 0u : F.frame - w.since;
     c.at_first = w.at_first;
     c.strength_first = w.strength_first;
-    c.turned_first = saturate(length(way - float3(w.way_first)) / LAMP_BEAM);
+    c.way_first = w.way_first;
+    c.turned_first = beam ? 0.0f : saturate(length(way - float3(w.way_first)) / LAMP_BEAM);
     uint slot = atomic_add(F.changes[0].count, 1u);
     if (slot < CHANGES_MOST) F.changes[0].of[slot] = c;
 }

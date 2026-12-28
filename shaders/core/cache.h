@@ -87,7 +87,9 @@ float2 cache_add_changed(FRAME, float3 p, float3 n, float3 all, float3 sunless, 
     uint at = cache_claim(F, cell_place(F, p, n, float3(random2(rng), random(rng))));
     if (at == NO_HIT) return changed;
     float k = F.state[0].exposure;
-    uint3 a = uint3(min(all * k, float3(CELL_BRIGHTEST)) * CELL_UNIT + 0.5f), s = uint3(min(sunless * k, float3(CELL_BRIGHTEST)) * CELL_UNIT + 0.5f);
+    // Rounded by chance. Up from one half, light that only goes from cell to cell would stay for ever.
+    float up = random(rng);
+    uint3 a = uint3(min(all * k, float3(CELL_BRIGHTEST)) * CELL_UNIT + up), s = uint3(min(sunless * k, float3(CELL_BRIGHTEST)) * CELL_UNIT + up);
     atomic_add(F.sums[at].r, a.x);
     atomic_add(F.sums[at].g, a.y);
     atomic_add(F.sums[at].b, a.z);
