@@ -180,6 +180,8 @@ const EVERY = { light: 6, sight: 4, target: 3 }
 /** How deep rules can call rules. */
 const DEEPEST = 32
 
+/** Meters of a side of the squares that loose things are sorted into. */
+const SQUARE = 2.5
 export const freshPose = (): ThingState["pose"] => ({ now: [0, 0, 0, 0, 0], from: [0, 0, 0, 0, 0], to: [0, 0, 0, 0, 0], begun: 0, seconds: 0 })
 
 /** The other way around, for what a rule gives as `who` or `by`. */
@@ -1041,6 +1043,7 @@ export class World {
     if (this.s.next?.place !== this.s.place) return false
     this.s = this.fresh()
     this.name()
+    this.squared = -1
     this.heard = []
     this.story.clear()
     this.begin()
@@ -1091,6 +1094,27 @@ export class World {
     for (const t of s.things) this.pose(t)
     this.tellEffects()
     if (this.def.goal && s.stage === "play" && this.call(`${s.place}.goal`, this.def.goal, {}) === true) this.end("won", s.ending)
+  }
+
+  /** The loose things of this tick by the square of the floor that they are on, for those who walk around them. */
+  private squares = new Map<number, ThingState[]>()
+  private squared = -1
+  /** The loose things that can be within `SQUARE` meters of a point. */
+  looseNear(at: V3): ThingState[] {
+    const square = (x: number, z: number): number => Math.floor(x / SQUARE) * 100003 + Math.floor(z / SQUARE)
+    if (this.squared !== this.s.tick) {
+      this.squared = this.s.tick
+      this.squares.clear()
+      for (const t of this.s.things) {
+        if (t.gone || t.holder || this.kindOf(t).body !== "loose") continue
+        const n = square(t.at[0], t.at[2]), there = this.squares.get(n)
+        if (there) there.push(t); else this.squares.set(n, [t])
+      }
+    }
+    const out: ThingState[] = []
+    if (!this.squares.size) return out
+    for (const x of [-SQUARE, 0, SQUARE]) for (const z of [-SQUARE, 0, SQUARE]) { const there = this.squares.get(square(at[0] + x, at[2] + z)); if (there) out.push(...there) }
+    return out.filter(t => !t.gone && !t.holder)
   }
 
   /** Tells rules of those who begin to touch. */

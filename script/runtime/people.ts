@@ -121,8 +121,8 @@ function walk(w: World, p: PersonState, to: V3, near: number, dt: number): "ther
     return d
   }
   for (const o of [w.s.player, ...w.s.people]) if (o !== p && o.name !== t.who && pass(o.at, 0) < APART) slow = 0.35
-  for (const o of w.s.things) {
-    if (o.holder || o.gone || o.name === t.who || w.kindOf(o).body !== "loose" || flat(p.at, o.at) > 2.5) continue
+  for (const o of w.looseNear(p.at)) {
+    if (o.name === t.who || flat(p.at, o.at) > 2.5) continue
     const [wide, tall, deep] = w.map.sizeOf(o.model)
     const half = Math.hypot(wide, deep) / 2
     if (tall > 0.12 && Math.abs(o.at[1] - p.at[1]) < 0.5 && flat(o.at, next) > half + 0.3) pass(o.at, half)
