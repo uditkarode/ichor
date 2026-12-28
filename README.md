@@ -282,6 +282,8 @@ The first time that someone starts the game, it measures how fast the graphics c
 - Windows: `%APPDATA%`
 - Linux: `~/.local/share`
 
+Games have sound only on a Mac for now, because Ichor cannot play sound on Windows and Linux yet.
+
 Macs and Windows warn people about programs that they do not know. On a Mac, open System Settings, then Privacy & Security, and click "Open Anyway". On Windows, click "More info" and then "Run anyway".
 
 ### Keys in a game
