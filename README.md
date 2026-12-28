@@ -10,14 +10,7 @@ A game engine that lights everything with path tracing, in real time. It is writ
 
 ![The same café drawn by Ichor](docs/cafe-ichor.jpg)
 
-**Ichor, live:**
-
-![A sidewalk café in Paris in the afternoon sun](docs/cafe-day.jpg)
-![The same café at dusk](docs/cafe-dusk.jpg)
-![The same café at night](docs/cafe-night.jpg)
-![A street in the rain, with lamps mirrored in the wet ground](docs/street-rain.jpg)
-
-The engine draws these pictures live. On an Apple M4 a frame of the café takes 33 ms by day and 34 ms at night, at 1620x1080 and traced at half that size. On an RTX 5070 it takes 10 ms by day and at night, at 2560x1440 and traced at half that size, and 8.5 ms more with DLSS 5.
+Live, a frame of the café on an Apple M4 takes 33 ms by day and 34 ms at night, at 1620x1080 and traced at half that size. On an RTX 5070 it takes 10 ms by day and at night, at 2560x1440 and traced at half that size, and 8.5 ms more with DLSS 5.
 
 ## Run
 
