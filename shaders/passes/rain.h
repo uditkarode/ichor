@@ -183,17 +183,20 @@ bool on_picture(FRAME, float3 p) {
     return on.z > 0.2f && all(on.xy > -50.0f) && all(on.xy < F.size_out + 50.0f);
 }
 
-// What jumps up where drops land: a crown of water for some hundredths of a second, and droplets that fly off it.
+// What jumps up where drops land: a crown of water for some hundredths of a second, and droplets that fly off it. Each one
+// that is drawn stands for more of them. Close to the camera that would look like grains, so there are more of them there.
 #define GRAVITY 9.81f
 #define SPLASH_LASTS 0.14f
+#define DROPLETS 90.0f
 void draw_splash(FRAME, float3 at, float age, uint rng) {
     if (age < 0.045f) draw_drop(F, at + float3(0.0f, 0.004f + 0.25f * age, 0.0f), float3(0.0f, 0.25f, 0.0f), 0.005f, 6.0f, 0.0f, 0.03f, rng);
-    for (int i = 0; i < 3; i++) {
+    int drawn = int(clamp(20.0f / max(dot(at - F.camera_position, F.camera_forward), 0.2f), 3.0f, 14.0f));
+    for (int i = 0; i < drawn; i++) {
         float2 u = random2(rng);
         float3 v = float3(0.6f * cos(TAU * u.x), 0.6f + 1.1f * u.y, 0.6f * sin(TAU * u.x));
         float wide = 0.0007f + 0.0008f * random(rng), up = v.y * age - 0.5f * GRAVITY * age * age;
         if (up < 0.0f) continue;
-        draw_drop(F, at + float3(v.x * age, 0.004f + up, v.z * age), v - float3(0.0f, GRAVITY * age, 0.0f), wide, 30.0f, 0.0f, 0.01f, rng);
+        draw_drop(F, at + float3(v.x * age, 0.004f + up, v.z * age), v - float3(0.0f, GRAVITY * age, 0.0f), wide, DROPLETS / float(drawn), 0.0f, 0.01f, rng);
     }
 }
 
@@ -241,7 +244,7 @@ KERNEL(draw_rings) {
     // The size of a pixel on the water, across the view and along it. Waves finer than that are part of the roughness of the
     // ground.
     float wide = z * 2.0f * length(F.camera_up) / F.size_out.y;
-    if (water <= 0.0f || wide * 3.0f > RING_WAVE || tex_read(F.normal, px).y < 0.7f) return;
+    if (water <= 0.0f || wide * 3.0f > RING_WAVE || tex_read(F.normal, px).y < 0.93f) return;
     // Cars and other things that move or have varnish are smooth without water on them.
     uint thing = F.seen[pixel_index(F, px)].instance;
     if (thing == NO_HIT || thing >= F.first_mover || F.materials[F.instances[thing].material].coat > 0.0f) return;

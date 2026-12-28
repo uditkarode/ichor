@@ -183,7 +183,10 @@ KERNEL_HOLES(primary) {
         diffuse = s.diffuse;
         specular = specular_albedo(f0, rough, max(-dot(seen, r.dir), 1e-3f));
         n = seen;
-        roughness = rough;
+        // The denoiser keeps the grain of all that is as smooth as a mirror. Where a surface gives back more light from below its
+        // gloss, as paint does, that is noise. What it mirrors comes on its own.
+        float below = luminance(diffuse);
+        roughness = max(rough, 0.35f * smoothstep(0.2f, 0.45f, below / (below + 2.0f * luminance(specular) + 1e-4f)));
         depth = F.near / max(t * dot(r.dir, F.camera_forward), F.near);
         if (s.light != NO_LIGHT) {
             // What a sign or a lamp gives off counts as its color, which keeps letters and patterns sharp. `0.18` is the middle gray
