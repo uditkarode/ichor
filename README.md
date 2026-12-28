@@ -100,7 +100,12 @@ This makes `build/windows`. Copy these into it:
 - the `OpenImageDenoise` files from `bin` of Open Image Denoise, into `build/oidn`
 - `nvngx_dlssnr.dll`, which `tools/fetch_dlss5.sh` downloads, into `build/dlss5`
 - your `build/spirv` folder from Linux, into `build`. Without it, you need `slangc` on Windows
-- the TypeScript compiler for Windows, into `build/tsrs`, if you want to play games. `sh tools/fetch_tsrs.sh windows` downloads it. This replaces the one for your own computer in `build/tsrs`, so move it and then run `sh tools/fetch_tsrs.sh` again
+
+To play games, it also needs the TypeScript compiler for Windows:
+
+```sh
+sh tools/fetch_tsrs.sh windows build/windows/build/tsrs
+```
 
 Start it on Windows with `ichor.exe open`, or play a game with `ichor.exe play game=games/parcels`. So far it has only been tested in Proton. The commands of `ichor do` and `ichor mcp` do not work on Windows yet, but `run=` can start with a list of commands from a file.
 
