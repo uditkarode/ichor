@@ -140,7 +140,7 @@ priv fn Bed.next_shares(mut b: Bed, seconds: f32, blows: f32) -> Shares {
     b.wait -= seconds
     if b.wait <= 0.0 {
         b.wait = b.dice.between(1.5, 7.0)
-        let deep: f32 = match b.of { .Hum => 4.0, .Rain | .RainOnLeaves | .RainOnRoof => 3.0, .RainOnPanes => 4.0, .Crickets => 2.5, .River => 1.2, .Room => 0.8, _ => 2.0 }
+        let deep: f32 = match b.of { .Hum => 4.0, .Rain | .RainOnLeaves => 3.0, .RainOnRoof => 4.0, .RainOnPanes => 6.0, .Crickets => 2.5, .River => 1.2, .Room => 0.8, _ => 2.0 }
         b.drift_goal = b.dice.swing() * deep
     }
     b.drift += (b.drift_goal - b.drift) * (1.0 - std.f32.exp(-seconds / 1.8))
