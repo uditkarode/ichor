@@ -22,7 +22,7 @@ KNOWN = [
     ("thumb", r"thumb|^finger0"), ("index", r"index|^finger1"), ("middle", r"middle|^mid\d|fingermid|^finger2"), ("ring", r"ring|^finger3"), ("pinky", r"pinky|pinkie|little|^finger4"),
     ("toe", r"toe|^ball\d*$|^football"), ("foot", r"foot|ankle"), ("thigh", r"^(up|upper)_?leg|thigh|^legupper|^leg0?1$|^hipjoint|^femur"), ("calf", r"^(low|lower)_?leg|calf|shin|knee|^leg0?2$|^leglower|^tibia"), ("leg", r"^legs?$"),
     ("forearm", r"fore_?arm|(low|lower)_?arm|elbow|^arm0?2$|^armlower"), ("upperarm", r"(up|upper)_?arm|shldr|^arm0?1$|^armupper|^humerus"), ("arm", r"^arms?$"),
-    ("hand", r"^hand|wrist|^palm\d*$"), ("clavicle", r"clavicle|collar|shoulder"),
+    ("hand", r"^hand|wrist|^palm\d*$"), ("clavicle", r"clavicle|collar|shoulder|scapula"),
     ("head", r"^(face)?head\d*$|^skull"), ("neck", r"^neck"), ("spine", r"spine|chest|abdomen|torso|waist|belly|stomach|trunk|ribcage|^body$|thorax"), ("hips", r"^(hips?|pelvis|cog|bip\d*pelvis|lowerbody)\d*$"),
 ]  # fmt: skip
 KNOWN = [(kind, re.compile(p)) for kind, p in KNOWN]
@@ -34,11 +34,11 @@ FAMILIES = (
 
 def words_of(name):
     """The words of a name in small letters: "mixamorig:LeftForeArm" has left, fore and arm."""
-    name = re.split(r"[:|]", name)[-1]
+    name = re.sub(r"^mixamorig\d*[_ ]?", "", re.split(r"[:|]", name)[-1])
     name = re.sub(r"^(Bip\d+|J_Bip|J_Adj|J_Sec|J_Aim|J_Roll|CC_Base|DEF|ORG|MCH|Armature|Skeleton|b|jnt|joint|bone)[ _.-]+", "", name, flags=re.IGNORECASE)
     name = re.sub(r"([a-z0-9])([A-Z])", r"\1 \2", name)
     name = re.sub(r"([A-Z])([A-Z][a-z])", r"\1 \2", name)
-    return [w for w in re.split(r"[^A-Za-z0-9]+", name.lower()) if w and w not in ("jnt", "joint", "bone", "def", "skeleton", "c", "bip", "end")]
+    return [w for w in re.split(r"[^A-Za-z0-9]+", name.lower()) if w and w not in ("jnt", "joint", "bone", "def", "skeleton", "c", "m", "bip", "end")]
 
 
 def without_numbers(names):
@@ -160,10 +160,14 @@ def by_names(rig):
         elif names["Forearm"] is None:
             names["Forearm"] = arm
         if names["UpperArm"] is None and names["Clavicle"] is not None and names["Forearm"] is not None:
-            names["UpperArm"], names["Clavicle"] = names["Clavicle"], None
+            # Others name joints, so that the shoulder is where the upper arm begins, and may come after a collar.
+            *collars, names["UpperArm"] = found[("clavicle", side)][:2]
+            names["Clavicle"] = collars[0] if collars else None
         names |= {"Thigh": first("thigh", side), "Calf": first("calf", side), "Foot": first("foot", side), "Toe0": first("toe", side)}
+        if names["Toe0"] is None and len(feet := found.get(("foot", side), [])) > 1 and names["Foot"] in rig.above(feet[1]):
+            names["Toe0"] = feet[1]
         if names["Thigh"] is None:
-            names["Thigh"] = leg
+            names["Thigh"] = leg if leg is not None else first("hips", side)
         elif names["Calf"] is None:
             names["Calf"] = leg
         rig.of |= {f"{side} {k}": v for k, v in names.items() if v is not None}
@@ -171,6 +175,7 @@ def by_names(rig):
             chain = finger_chain(rig, found.get((name, side), []), names["Forearm"])
             for k, node in enumerate(chain[:3]):
                 rig.of[f"{side} Finger{f}{k or ''}"] = node
+        find_fingers(rig, side)
         if (eye := first("eye", side)) is not None:
             rig.of[f"{side}Eye"] = eye
     for kind, name in (("hips", "Pelvis"), ("neck", "Neck"), ("head", "Head"), ("jaw", "MJaw")):
@@ -200,6 +205,25 @@ def finger_chain(rig, nodes, arm):
         # A fourth one marks the tip, unless skin hangs on it.
         chain = chain[1:4] if chain[3] in rig.used and not re.search(r"4$|end", rig.names[chain[3]], re.IGNORECASE) else chain[:3]
     return chain
+
+
+def find_fingers(rig, side):
+    """The fingers of a hand whose bones have names that tell nothing: four or five chains that end about as far away."""
+    hand = rig.of.get(f"{side} Hand")
+    if hand is None or any(b.startswith(f"{side} Finger") for b in rig.of):
+        return
+    chains = [limb_ends(rig, c)[1] for c in rig.children[hand] if any(j in rig.used for j in rig.below(c))]
+    chains = [c for c in chains if len(c) > 1]
+    if len(chains) not in (4, 5):
+        return
+    ways = np.array([rig.at[c[1]] - rig.at[c[0]] for c in chains])
+    ways /= np.maximum(np.linalg.norm(ways, axis=1, keepdims=True), 1e-12)
+    # The thumb points away from the others.
+    thumb = int(np.argmin((ways @ ways.T).sum(1)))
+    others = sorted((k for k in range(len(chains)) if k != thumb), key=lambda k: np.linalg.norm(rig.at[chains[k][0]] - rig.at[chains[thumb][0]]))
+    for f, k in enumerate([thumb, *others]):
+        for j, node in enumerate(chains[k][:3]):
+            rig.of[f"{side} Finger{f}{j or ''}"] = node
 
 
 def settle_trunk(rig):
@@ -236,6 +260,11 @@ def settle_trunk(rig):
         rig.spine = way
     elif rig.spine and "Pelvis" in rig.of:
         rig.spine = [i for i in rig.spine if i != rig.of["Pelvis"]]
+        over = [i for i in rig.spine if arms and not any(i in rig.above(a) for a in arms)]
+        if len(over) > 1 and "Neck" not in rig.of:
+            # Rigify calls neck and head spine as well.
+            rig.of["Neck"], rig.of["Head"] = over[0], over[-1]
+            rig.spine = [i for i in rig.spine if i not in over]
 
 
 # --- Bones without names that help
@@ -304,14 +333,15 @@ def by_shape(rig, up, high):
     rig.spine = [i for i in (way[way.index(legs[0]) + 1 :] if legs[0] in way else way) if i in rig.used or i == arms[0]]
     # Which side is left comes from the way that the feet point, once both are known.
     for s, chain in (("L", arms[1]), ("R", arms[2])):
-        name_limb(rig, s, chain, LIMBS["arm"], rig.at[arms[0]], up, high)
+        name_limb(rig, s, chain, LIMBS["arm"], up, high)
+        find_fingers(rig, s)
     for s, chain in (("L", legs[1]), ("R", legs[2])):
-        name_limb(rig, s, chain, LIMBS["leg"], rig.at[legs[0]], up, high)
+        name_limb(rig, s, chain, LIMBS["leg"], up, high)
     rig.guessed.append("the names of the bones tell little, so arms, legs and head come from where the bones are")
     return True
 
 
-def name_limb(rig, side, chain, names, body, up, high):
+def name_limb(rig, side, chain, names, up, high):
     """Finds the shoulder, elbow and wrist of a chain, or hip, knee and ankle: two bones about as long, and a short end."""
     p = [rig.at[i] for i in chain]
     n = len(chain)

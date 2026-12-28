@@ -199,12 +199,15 @@ def left_out(model, body):
 
 
 def normals(pos, tris):
-    n = np.zeros_like(pos)
+    """Smooth normals for a mesh that has none, also where it has several vertices at one place."""
+    _, place = np.unique(np.round(pos / max(np.ptp(pos), 1e-9), 6), axis=0, return_inverse=True)
+    place = place.ravel()
+    n = np.zeros((len(pos), 3))
     of_face = np.cross(pos[tris[:, 1]] - pos[tris[:, 0]], pos[tris[:, 2]] - pos[tris[:, 0]])
     for k in range(3):
         for c in range(3):
-            n[:, c] += np.bincount(tris[:, k], of_face[:, c], len(pos))
-    return unit(n)
+            n[:, c] += np.bincount(place[tris[:, k]], of_face[:, c], len(pos))
+    return unit(n[place])
 
 
 def used_nodes(body, count):

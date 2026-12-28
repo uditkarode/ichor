@@ -115,6 +115,7 @@ def unzip(path, to):
 
 def find_model(source, scratch):
     """The file with the model, and the folder that its pictures may be in."""
+    given = source.name
     if not source.exists():
         raise Refused(f"there is no file or folder {source}")
     if source.is_file() and source.suffix.lower() == ".zip":
@@ -138,15 +139,16 @@ def find_model(source, scratch):
             to = inner[0].with_suffix("")
             to.mkdir(exist_ok=True)
             return find_model(unzip(inner[0], to), scratch)
-        raise Refused(f"there is no model in {source.name}", KINDS)
+        raise Refused(f"there is no model in {given}", KINDS)
     # The same model in several formats counts once.
     by_name = {}
     for p in sorted(models, key=lambda p: (KINDS.index(p.suffix.lower()), len(p.parts))):
         by_name.setdefault(p.stem.lower(), p)
     if len(by_name) > 1:
-        shown = [str(p) if scratch not in p.parents else str(p.relative_to(scratch)) for p in by_name.values()]
-        why = f"there are {len(by_name)} models in {source.name}. Unpack it and name one of them" if scratch == source else f"there are {len(by_name)} models in {source.name}. Name one of them"
-        raise Refused(why, shown[:40], f"ichor add character from={shown[0]} game=games/x")
+        packed = scratch in by_name[next(iter(by_name))].parents
+        shown = [str(p.relative_to(source) if packed else p) for p in by_name.values()]
+        example = f"ichor add character from={'FOLDER/' if packed else ''}{shown[0]} game=games/x"
+        raise Refused(f"there are {len(by_name)} models in {given}. {'Unpack it and name' if packed else 'Name'} one of them", shown[:40], example)
     return next(iter(by_name.values())), source
 
 
@@ -207,6 +209,8 @@ class GltfFile:
                 elif kind[:3] == b"BIN":
                     self.binary = raw[at + 8 : at + 8 + size]
                 at += 8 + size
+            if text == b"{}":
+                raise ValueError("it ends too early")
         else:
             text = raw
         self.g = json.loads(text.decode("utf-8", "replace"))
@@ -706,6 +710,9 @@ def read_usd(path):
     stage = Usd.Stage.Open(str(path))
     if not stage:
         raise Refused(f"{path.name} can't be read")
+    for layer in stage.GetUsedLayers():
+        if layer.realPath and not pathlib.Path(layer.realPath.split("[")[0]).resolve().is_relative_to(path.parent.resolve()):
+            raise Refused(f"{path.name} takes parts from {layer.realPath}, which is outside of its folder")
     out = Model(path)
     scale, up = UsdGeom.GetStageMetersPerUnit(stage), UsdGeom.GetStageUpAxis(stage)
     whole = np.diag([scale, scale, scale, 1.0])
@@ -831,7 +838,10 @@ def read_usd(path):
                 joints, weights = np.repeat(joints, len(pos), 0), np.repeat(weights, len(pos), 0)
             g = b.GetGeomBindTransformAttr().Get()
             g = to_np(g) if g else np.eye(4)
-            inverse = {first + k: np.linalg.inv(m) @ g for k, m in enumerate(bind)}
+            # In meters and with y up, as all other kinds of files come.
+            pos = pos @ whole[:3, :3].T
+            nor = nor @ whole[:3, :3].T / scale if nor is not None else None
+            inverse = {first + k: np.linalg.inv(m) @ g @ np.linalg.inv(whole) for k, m in enumerate(bind)}
         else:
             pos = pos @ geometry[:3, :3].T + geometry[:3, 3]
         pieces = [(look(s.GetPrim()), np.isin(owner, np.array(s.GetIndicesAttr().Get(), int))) for s in UsdShade.MaterialBindingAPI(prim).GetMaterialBindSubsets()] or [(look(prim), np.ones(len(owner), bool))]
