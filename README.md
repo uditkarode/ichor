@@ -282,7 +282,7 @@ The first time that someone starts the game, it measures how fast the graphics c
 - Windows: `%APPDATA%`
 - Linux: `~/.local/share`
 
-Games have sound only on a Mac for now, because Ichor cannot play sound on Windows and Linux yet.
+On Linux, sound goes through PipeWire or PulseAudio, or through ALSA when neither runs. A game on a computer without sound still runs, and its `log.txt` tells why there is no sound.
 
 Macs and Windows warn people about programs that they do not know. On a Mac, open System Settings, then Privacy & Security, and click "Open Anyway". On Windows, click "More info" and then "Run anyway".
 
@@ -346,7 +346,7 @@ build/ichor do help                                # list all commands
 | `pkg/scene` | Loads scene files |
 | `pkg/motion` | Physics |
 | `pkg/crowd`, `pkg/people` | Where people go and how they move |
-| `pkg/sound`, `pkg/coreaudio` | Sound |
+| `pkg/sound` | Sound. `pkg/coreaudio` plays it on a Mac, and `pkg/speaker` on Linux and Windows |
 | `shaders` | Shaders, shared by Metal and Slang |
 | `tools` | Scripts that download and build the assets, and train the denoiser |
 | `licenses` | The licenses of other people's work that `ichor pack` puts into packages |
