@@ -400,6 +400,8 @@ pub struct Renderer {
     pub between: u32
     /// Milliseconds of the graphics card for the last frame that it finished.
     pub gpu_ms: f64
+    /// Milliseconds of the processor for writing down the last frame.
+    pub written_ms: f64
     /// When that was, on the graphics card's clock.
     priv ended: f64
     /// Frames that the graphics card has not finished yet, or that no one asked about.
@@ -1000,6 +1002,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         resized: false
         between: 0
         gpu_ms: 0.0
+        written_ms: 0.0
         ended: 0.0
         flying: []
         pictured: .None
@@ -1377,7 +1380,9 @@ priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gp
 
 /// Draws the next frame, `seconds` after the last one. Returns the milliseconds that the graphics card worked.
 pub fn Renderer.draw(mut r: Renderer, seconds: f32) -> f64 needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+    let began = std.perf.now_ns()
     let w = r.write_down(seconds)?
+    r.written_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     r.finish(w)?
 }
 
