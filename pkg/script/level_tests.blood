@@ -20,6 +20,7 @@ test "the things of places go where their relations say" { provide { std.sys.Hos
     for part in ["runtime", "bases"] {
         for e in std.sys.Fs.list(folder.join(part)?)? { s.add("$part/${e.name}", std.sys.Fs.read_text(folder.join("$part/${e.name}")?)?) }
     }
+    s.add("ichor/jsx-runtime", "export { jsx, jsxs, Fragment } from 'runtime/ui.js'")
     s.add("tests/boxes.js", std.sys.Fs.read_text(folder.join("tests/boxes.js")?)?)
     if s.run("tests/level.js", std.sys.Fs.read_text(folder.join("tests/level.js")?)?) is .Failed { why, stack } { return wrong("$why\n$stack")? }
 

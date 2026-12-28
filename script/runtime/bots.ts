@@ -274,7 +274,9 @@ export class Bots {
     const { files, def } = this
     const areas = Object.fromEntries(Object.keys(def.areas ?? {}).filter(a => !this.went.has(a)).map(a => {
       const at = w.map.before(a, w.s.player.at)
-      return [a, at && host.way(w.s.player.at, at) ? "there is a way to it" : "there is no way to it at the start"]
+      if (at && host.way(w.s.player.at, at)) return [a, "there is a way to it"]
+      const shut = at && host.open(at[0], at[2]) !== null ? w.blockers(w.s.player.at, at) : []
+      return [a, shut.length ? `at the start ${shut.map(n => `${n} ${JSON.stringify(w.thing(n)?.state ?? {})}`).join(" and ")} ${shut.length > 1 ? "are" : "is"} in the way` : "there is no way to it at the start"]
     }))
     const things = Object.entries(def.things).filter(([name, put]) => {
       const kind = files.kinds.get(put.put) ?? files.characters.get(put.put)

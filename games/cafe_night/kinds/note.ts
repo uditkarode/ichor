@@ -3,13 +3,15 @@ import { kind } from "ichor"
 export default kind({
   model: "note",
   body: "thin",
-  state: { read: false },
+  state: { read: false, open: false },
   hint: () => "Read the note",
   on: {
-    use({ self, by }) {
+    use({ self }) {
       self.read = true
       self.sound("paper")
-      by.hint("\"Safe is 4172 until Friday. Lock up! — Henri\"")
+      self.open = true
+      self.after(9, "put_away")
     },
   },
+  events: { put_away({ self }) { self.open = false } },
 })
