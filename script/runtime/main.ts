@@ -205,8 +205,9 @@ const calls: Record<string, (text: string) => unknown> = {
     return { ticks: bot.inputs.length, passed: error === null, ...(error === null ? {} : { failed: { step: bot.step, ...told(error) } }) }
   },
   /** One more tick of the test that is played again. */
-  engine_next() {
+  engine_next(text: string) {
     const w = running()
+    screens!.resize(...(JSON.parse(text) as { size: [number, number] }).size)
     const i = replay?.inputs[replay.next++]
     if (!i) return undefined
     moment(w, screens!, i)
