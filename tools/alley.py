@@ -29,7 +29,7 @@ from pack import Gltf, put, tangents  # noqa: E402
 
 Image.MAX_IMAGE_PIXELS = None
 
-LEFT_OUT = ("LightBlocker_100Percent", "Sky", "paralax_interiors")
+LEFT_OUT = ("LightBlocker_100Percent", "Sky", "paralax_interiors", "security_light_glass")
 # Which surfaces are baked, together with others in one picture of so many pixels.
 BAKED = {
     "alley_floor": (8192, ["floor_01_Main_02"]),

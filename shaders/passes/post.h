@@ -24,7 +24,10 @@ float3 film(FRAME, float3 c) {
     float low = min(c.x, min(c.y, c.z)), wide = max(max3(c) - low, 1e-6f), dark = min(each.x, min(each.y, each.z));
     float3 kept = dark + (max3(each) - dark) * ((c - low) / wide);
     c = mix(each, kept, 0.5f * saturate(0.5f + 0.5f * (c.x - c.z) / wide));
-    c = mix(float3(luminance(c)), c, F.saturation);
+    // Photographs keep what is light a little below white, and are less colorful there. Cold colors lose the most.
+    float bright = luminance(c), cold = saturate((max(c.y, c.z) - c.x) / max(max3(c), 1e-6f)), lit = smoothstep(0.01f, 0.12f, bright);
+    c = mix(float3(bright), c, F.saturation * (1.0f - lit * (0.07f + 0.2f * cold)));
+    c *= 1.0f - 0.11f * smoothstep(0.15f, 0.7f, bright);
     return linear_to_screen(saturate(c));
 }
 float3 develop(FRAME, float3 c) { return film(F, c / float3(F.state[0].white) * F.state[0].exposure); }

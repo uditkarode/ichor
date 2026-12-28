@@ -146,8 +146,11 @@ float3 fine_slope(FRAME, uint3 v, float2 bary, float3 e1, float3 e2, uint cloth,
 float3 smooth_lift(float3 a, float3 e1, float3 e2, float2 bary, float3 na, float3 nb, float3 nc) {
     return -(na * (min(dot(a, na), 0.0f) * (1.0f - bary.x - bary.y)) + nb * (min(dot(a - e1, nb), 0.0f) * bary.x) + nc * (min(dot(a - e2, nc), 0.0f) * bary.y));
 }
+// Scans have pits and steps of a few millimeters that people don't have. Their shadows begin so far above the surface.
+#define SCAN_PITS 0.003f
 float3 hit_lift(FRAME, Instance i, uint3 v, float2 bary, float3 e1, float3 e2) {
-    return smooth_lift(e1 * bary.x + e2 * bary.y, e1, e2, bary, normalize(instance_normal(i, unpack_direction(F.vertices[v.x].normal))), normalize(instance_normal(i, unpack_direction(F.vertices[v.y].normal))), normalize(instance_normal(i, unpack_direction(F.vertices[v.z].normal))));
+    float3 a = normalize(instance_normal(i, unpack_direction(F.vertices[v.x].normal))), b = normalize(instance_normal(i, unpack_direction(F.vertices[v.y].normal))), c = normalize(instance_normal(i, unpack_direction(F.vertices[v.z].normal)));
+    return smooth_lift(e1 * bary.x + e2 * bary.y, e1, e2, bary, a, b, c) + normalize(a * (1.0f - bary.x - bary.y) + b * bary.x + c * bary.y) * SCAN_PITS;
 }
 
 float3 hit_lift(FRAME, Hit h) {

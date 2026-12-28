@@ -43,6 +43,8 @@ pub struct Session {
     asks_stats: bool = false
     /// Frames since the traced size last changed.
     priv settled: u32 = 0
+    /// Whether it draws half as many pictures as asked for, as `fitting` tells.
+    priv halved: bool = false
     /// Whether the last picture shows another world, camera or light than those of now.
     stale: bool = true
     /// Pictures that a window has shown.
@@ -388,22 +390,48 @@ test "made-up pictures fill the time that drawn ones leave" {
 const SCALES: [f32; 5] = [1.5, 2.0, 2.25, 2.5, 3.0]
 /// Frames to wait between two changes of the traced size, since pixels lose their history with each.
 const SETTLE: u32 = 60
+/// The longest budget that halving the number of pictures may lead to, in milliseconds.
+priv const SLOWEST: f64 = 34.0
+
+/// The scale to go on with when a frame takes `load` milliseconds at the scale `now`, and whether the game goes for half as many pictures
+/// a second. It does that where 60 are out of reach even with the coarsest trace, since 30 fine ones look better than 40 coarse ones.
+priv fn fitting(load: f64, budget: f64, now: f32, finest: f32, halved: bool) -> (f32, bool) {
+    let finer: Option<f32> = .None
+    let coarser: Option<f32> = .None
+    for x in SCALES {
+        if x < now && x >= finest { finer = .Some(x) }
+        if x > now && coarser is .None { coarser = .Some(x) }
+    }
+    if finer is .None && now > finest { finer = .Some(finest) }
+    let goal = if halved { budget * 2.0 } else { budget }
+    if halved && load < budget * 0.97 { return (now, false) }
+    if load > goal * 1.03 { return match coarser { .Some(x) => (x, halved), .None => (now, halved || budget * 2.0 <= SLOWEST) } }
+    // The cost grows by less than the number of pixels, since a part of it is the same for every size.
+    if finer is .Some(x) { if load * (now / x * (now / x)).to_f64() < goal * 0.97 { return (x, halved) } }
+    (now, halved)
+}
+
+test "the traced size follows the speed" {
+    assert fitting(20.0, 15.0, 1.5, 1.0, false) == (2.0, false)
+    assert fitting(6.0, 15.0, 2.0, 1.0, false) == (1.5, false)
+    assert fitting(14.0, 15.0, 2.0, 1.0, false) == (2.0, false)
+    // With DLSS 5 most of the time is the same for every size.
+    assert fitting(28.0, 15.0, 3.0, 1.0, false) == (3.0, true)
+    assert fitting(18.0, 15.0, 3.0, 1.0, true) == (2.5, true)
+    assert fitting(28.0, 15.0, 2.25, 1.0, true) == (2.25, true)
+    assert fitting(12.0, 15.0, 2.0, 1.0, true) == (2.0, false)
+    // 30 pictures a second don't become 15.
+    assert fitting(50.0, 30.0, 3.0, 1.0, false) == (3.0, false)
+}
 
 /// Sets the traced size: as asked for, or as large as the budget allows.
 priv fn Session.fit(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError } {
     s.settled += 1
     if s.budget > 0.0 && !s.fixed && s.settled > SETTLE {
-        let now = s.r.settings.upscale
-        let finer: Option<f32> = .None
-        let coarser: Option<f32> = .None
-        for x in SCALES {
-            if x < now && x >= s.r.finest { finer = .Some(x) }
-            if x > now && coarser is .None { coarser = .Some(x) }
-        }
-        if finer is .None && now > s.r.finest { finer = .Some(s.r.finest) }
-        // The cost grows by less than the number of pixels, since a part of it is the same for every size.
-        if s.load > s.budget * 1.03 { s.upscale = coarser ?? now }
-        else if finer is .Some(x) { if s.load * (now / x * (now / x)).to_f64() < s.budget * 0.97 { s.upscale = x } }
+        let (scale, halved) = fitting(s.load, s.budget, s.r.settings.upscale, s.r.finest, s.halved)
+        if halved != s.halved { s.settled = 0 }
+        s.upscale = scale
+        s.halved = halved
     }
     if s.upscale != s.r.settings.upscale {
         s.r.resize(s.upscale)?
