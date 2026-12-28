@@ -86,6 +86,13 @@ pub fn World.show_copies(mut w: World, thing: u64, model: str, list: [f32]) {
     w.copies.flocks[n].fresh = true
 }
 
+/// How many copies there are of all models.
+pub fn World.copy_count(w: World) -> u64 {
+    let n: u64 = 0
+    for f in w.copies.flocks { n += f.count.to_u64() }
+    n
+}
+
 /// The thing that shows the copy that an instance belongs to, its model, and which of its copies it is.
 pub fn World.copy_at(w: World, instance: u64) -> Option<(u64, str, u64)> {
     for f in w.copies.flocks {
