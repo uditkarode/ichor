@@ -15,6 +15,7 @@ import { questions } from "./questions.js"
 import type { Questions } from "./questions.js"
 import { Refusal } from "./refusal.js"
 import { turned } from "./flat.js"
+import { entry } from "./trace.js"
 
 export type { Placed, Plan, PlanDef, Questions }
 export interface Laid {
@@ -29,13 +30,15 @@ export interface Laid {
   questions: Questions
 }
 
+const PERSON: KindFacts = { person: true, model: "", body: "still", use: false }
+
 /** What a level has to know about the kinds of a game. */
 export function kindFacts(files: Files, sizes: Record<string, V3>): Record<string, KindFacts> {
   const out: Record<string, KindFacts> = {}
   for (const [name, k] of files.kinds) {
     const model = typeof k.model === "string" ? k.model : `box of ${name}`, own = files.models.get(model)
     const size = typeof k.model === "string" ? own?.size ?? sizes[model] : k.model.box
-    out[name] = { person: false, model, body: k.body ?? "still", use: !!k.carry || k.on?.["use"] !== undefined, ...(size ? { size } : {}), ...(own?.top === undefined ? {} : { top: own.top }) }
+    out[name] = { person: false, model, body: k.body ?? "still", use: !!k.carry || k.on?.["use"] !== undefined, ...(size ? { size } : {}), ...(own?.top === undefined ? {} : { top: own.top }), ...(own?.hinge && own.hinge !== "middle" ? { hinge: own.hinge } : {}) }
   }
   for (const [name, c] of files.characters) out[name] = { person: true, model: c.figure, body: "still", use: false }
   return out
@@ -62,7 +65,7 @@ export function levelOf(files: Files, name: string): Laid {
     if (!moved && Math.abs(Math.sin((heading - p.heading) / 2)) < 0.02) return p
     const c = Math.cos(heading - p.heading), s = Math.sin(heading - p.heading), dx = p.block.at[0] - p.at[0], dz = p.block.at[2] - p.at[2]
     const middle: V3 = [at[0] + dx * c - dz * s, at[1] + p.block.at[1] - p.at[1], at[2] + dx * s + dz * c]
-    return { ...p, at, heading, turn: turned(heading), block: { ...p.block, at: middle, turn: heading }, area: areaOf(layout, [at[0], at[1] + 0.1, at[2]]), on: moved ? null : p.on, top: p.top + at[1] - p.at[1], walled: p.walled && !moved, front: null }
+    return { ...p, at, heading, turn: turned(heading), block: { ...p.block, at: middle, turn: heading }, area: areaOf(layout, [at[0], at[1] + 0.1, at[2]]), on: moved ? null : p.on, top: p.top + at[1] - p.at[1], walled: p.walled && !moved, front: null, swing: null }
   }
   const ask = questions(layout, { things: now, spots: () => filled.spots, kinds: () => kinds, number }, host)
   return {
@@ -73,9 +76,11 @@ export function levelOf(files: Files, name: string): Laid {
       areaOf: at => areaOf(layout, at),
       isIn: (at, area) => isIn(layout, at, area),
       resolve(who, kind, where) {
-        const got = settle(layout, now(), kinds, host, who, { put: kind, where: where as WhereFacts & { facing?: Facing } }, number(who))
-        if (got instanceof Refusal) throw got
-        return got
+        // The player has no kind of their own.
+        const got = settle({ ...layout, spots: filled.spots }, now(), { player: PERSON, ...kinds }, host, who, { put: kind, where: where as WhereFacts & { facing?: Facing } }, number)
+        if (!(got instanceof Refusal)) return got
+        const { at: _, ...more } = got.more
+        throw new Refusal(got.why, more)
       },
       before: (what, from) => ask.before(what, from),
       sizeOf: model => files.models.get(model)?.size ?? sizes[model] ?? kinds[model.replace("box of ", "")]?.size ?? [1, 1, 1],
@@ -85,7 +90,7 @@ export function levelOf(files: Files, name: string): Laid {
       kinds = kindFacts(files, library)
       filled = fill(place, layout, kinds, host)
       this.start = filled.start
-      problems.push(...layout.refused, ...filled.refused)
+      problems.push(...[...layout.refused, ...filled.refused].map(r => new Refusal(r.why, { ...r.more, at: entry(`places/${name}.js`, r.more.at ?? "") })))
       return new Map(Object.entries(filled.things))
     },
     plan: how => plan(place, layout, filled, { name, ...how }),

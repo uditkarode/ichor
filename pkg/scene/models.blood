@@ -22,8 +22,8 @@ pub enum Shape {
 /// A part of a model. `at` is the middle of its bottom, and `turn` has degrees around y, clockwise from above, x and z.
 pub struct ModelPart { pub shape: Shape, pub at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub turn: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, pub finish: Finish = Finish {} }
 
-/// What a thing looks like. It stands on y = 0 around the origin, and its front looks to -z. `Scene.place_model` puts it into the scene as
-/// often as it is needed.
+/// What a thing looks like. It stands on y = 0 around the origin, and its front looks to -z. All models are made before people
+/// come into the scene, whose vertices are the last ones. `Scene.place_model` puts them there as often as they are needed.
 pub struct Model {
     pub name: str
     /// The box around it, and where the middle of that is.
@@ -33,12 +33,14 @@ pub struct Model {
     pub corners: Vec<math.Vec3> = []
     /// Whether it is a ball.
     pub round: bool = false
+    /// What of it is solid, where that is not the whole of the box, the hull or the ball: see `Solid`.
+    pub solids: Vec<Solid> = []
     /// The material that most of it is made of.
     pub material: u32
     pieces: Vec<(u32, math.Transform)>
 }
 
-priv fn turned(degrees: math.Vec3) -> math.Quat {
+fn turned(degrees: math.Vec3) -> math.Quat {
     math.Quat.from_rotation_y(-degrees.x * RADIANS).mul(math.Quat.from_rotation_x(degrees.y * RADIANS)).mul(math.Quat.from_rotation_z(degrees.z * RADIANS))
 }
 
@@ -131,7 +133,7 @@ pub fn Scene.add_model(mut s: Scene, name: str, size: math.Vec3, parts: [ModelPa
         }
     }
     let pieces: Vec<(u32, math.Transform)> = [(s.add_faces(f), math.Transform.IDENTITY) for f in lists if f.corners.len() > 0]
-    s.model_of(name, move pieces, .Some(size), parts.len() == 1 && parts[0].shape is .Ball(_))
+    s.model_of(name, move pieces, .Some(size), parts)
 }
 
 /// Makes a model out of a glTF file, which gets the size `size`, or keeps its own.
@@ -155,7 +157,7 @@ pub fn Scene.add_model_file(mut s: Scene, name: str, path: str, size: Option<mat
     // It stands on the middle of its bottom.
     let bottom = math.Vec3.new((low.x + high.x) * 0.5, low.y, (low.z + high.z) * 0.5)
     let fit = math.Transform.from_scale_rotation_translation(scale, math.Quat.IDENTITY, bottom.mul(scale).scale(-1.0))
-    s.model_of(name, [(i.mesh, fit.mul(i.to_world)) for i in found], .None, false)
+    s.model_of(name, [(i.mesh, fit.mul(i.to_world)) for i in found], .None, [])
 }
 
 /// Makes a model out of a thing in the library in `folder`, or returns nothing where it is not there.
@@ -165,8 +167,9 @@ pub fn Scene.add_library_model(mut s: Scene, name: str, folder: str, size: Optio
     .Some(s.add_model_file(name, path, size)?)
 }
 
-/// Finds out what most of the pieces is made of, and the corners of them within `size`, or the size that they have.
-priv fn Scene.model_of(s: Scene, name: str, move pieces: Vec<(u32, math.Transform)>, size: Option<math.Vec3>, round: bool) -> Model {
+/// Finds out what most of the pieces is made of, and what of them is solid within `size`, or the size that they have. `parts`
+/// are what they were made from, or none for those from a file.
+priv fn Scene.model_of(s: Scene, name: str, move pieces: Vec<(u32, math.Transform)>, size: Option<math.Vec3>, parts: [ModelPart]) -> Model {
     let points: Vec<math.Vec3> = []
     let areas: Map<u32, f32> = Map.new()
     let (material, most) = (0u32, -1.0f32)
@@ -192,7 +195,8 @@ priv fn Scene.model_of(s: Scene, name: str, move pieces: Vec<(u32, math.Transfor
         high = math.Vec3.new(x.x * 0.5, x.y, x.z * 0.5)
         for p in mut points { p = p.max(low).min(high) }
     }
-    let m = Model { name: name.clone(), size: high.sub(low), middle: low.add(high).scale(0.5), round, material, pieces: move pieces }
+    let solids = if parts.len() > 0 { solids_of_parts(parts, points, low, high) } else { s.solids_of_file(pieces, points, low, high) }
+    let m = Model { name: name.clone(), size: high.sub(low), middle: low.add(high).scale(0.5), round: parts.len() == 1 && parts[0].shape is .Ball(_), solids: move solids, material, pieces: move pieces }
     m.corners = hull_corners(points, m.size)
     m
 }
@@ -223,12 +227,12 @@ priv fn hull_corners(points: [math.Vec3], size: math.Vec3) -> Vec<math.Vec3> {
     out
 }
 
-/// Puts a model into the scene as something that moves, and returns its object, and its movers with the places that they
-/// have on it. Several models can go into the same object.
-pub fn Scene.place_model(mut s: Scene, m: Model, object: Option<u32>) -> (u32, Vec<(u64, math.Transform)>) {
+/// Puts a model into the scene as something that moves and begins at `at`. Returns its object, and its movers with the places
+/// that they have on it. Several models can go into the same object.
+pub fn Scene.place_model(mut s: Scene, m: Model, object: Option<u32>, at: math.Transform) -> (u32, Vec<(u64, math.Transform)>) {
     let o = object ?? s.add_object(m.name, true)
     let first = s.movers().len()
-    for p in m.pieces { s.instances.push(Instance { mesh: p.0, object: o, to_world: p.1 }) }
+    for p in m.pieces { s.instances.push(Instance { mesh: p.0, object: o, to_world: at.mul(p.1) }) }
     (o, [(first + i, m.pieces[i].1) for i in 0..m.pieces.len()])
 }
 
@@ -279,9 +283,9 @@ test "parts stand where they are put, with the size that they say" { provide { s
 test "movers of models are counted on from those that are there" { provide { std.sys.MemFs } {
     let s = Scene.new()
     let cup = s.add_model("cup", math.Vec3.new(0.08, 0.1, 0.08), [ModelPart { shape: .Cylinder(0.04, 0.1), finish: Finish.read("#ffffff") }, ModelPart { shape: .Ball(0.02), finish: Finish.read("steel") }])?
-    let (a, first) = s.place_model(cup, .None)
-    let (b, second) = s.place_model(cup, .None)
-    let (c, third) = s.place_model(cup, .Some(b))
+    let (a, first) = s.place_model(cup, .None, math.Transform.IDENTITY)
+    let (b, second) = s.place_model(cup, .None, math.Transform.IDENTITY)
+    let (c, third) = s.place_model(cup, .Some(b), math.Transform.IDENTITY)
     assert a != b && b == c && first[0].0 == 0 && second[0].0 == 2 && third[1].0 == 5
     assert s.movers().len() == 6
 } }

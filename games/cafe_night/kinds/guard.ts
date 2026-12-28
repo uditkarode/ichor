@@ -2,6 +2,7 @@ import { character } from "ichor"
 
 export default character({
   figure: "Male_Adult_10",
+  label: "Guard",
   state: { mood: "calm" as "calm" | "curious" | "chasing" },
   sight: { far: 14, wide: 110 },
   on: {

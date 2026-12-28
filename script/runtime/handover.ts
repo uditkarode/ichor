@@ -10,6 +10,8 @@ export interface Base {
   start: V3
   /** Boxes in which the scene's own triangles are taken away, for doorways in its walls. */
   cuts: Block[]
+  /** Doorways that someone can walk through, with the way through along the depth. The ground is as wide there as a body needs. */
+  doorways: Block[]
   /** Walls, floors, ceilings and what else a room is made of. They are solid. */
   boxes: { block: Block; material: string }[]
   /** Lamps of rooms: a ball or a panel of glowing material with its light in lumen. */

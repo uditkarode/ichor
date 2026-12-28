@@ -2,7 +2,7 @@
 namespace ichor.crowd
 
 /// What a thing closes now. It belongs to one `Ground`.
-pub struct Closed { priv cells: Vec<u32> = [] }
+pub struct Closed { priv cells: Vec<u32> = [], priv beside: Vec<u32> = [] }
 
 /// It closes no cells yet.
 pub fn Closed.new() -> Closed { Closed {} }
@@ -14,8 +14,9 @@ priv const HIGHEST_BLOCK: f32 = 1.8
 priv const TOUCHES: i32 = 13
 priv const FAR_AWAY: u8 = 200
 
-/// The cells that a turned box around `at` is over, where it is in the way of a body.
-priv fn Ground.below(g: Ground, at: math.Vec3, half: math.Vec3, turn: math.Quat) -> Vec<u32> {
+/// The cells that a turned box around `at` is over, where it is in the way of a body, or the cells of doorways whose middle
+/// is so close to it that a body does not fit.
+priv fn Ground.below(g: Ground, at: math.Vec3, half: math.Vec3, turn: math.Quat, doorways: bool) -> Vec<u32> {
     let sides: [math.Vec3; 3] = [turn.mul_vec3(math.Vec3.new(half.x, 0.0, 0.0)), turn.mul_vec3(math.Vec3.new(0.0, half.y, 0.0)), turn.mul_vec3(math.Vec3.new(0.0, 0.0, half.z))]
     let reach = math.Vec3.new(sides[0].x.abs() + sides[1].x.abs() + sides[2].x.abs(), sides[0].y.abs() + sides[1].y.abs() + sides[2].y.abs(), sides[0].z.abs() + sides[1].z.abs() + sides[2].z.abs())
     // From above the box is a polygon whose edges run along its sides. It misses a square where a line across one of them,
@@ -27,13 +28,15 @@ priv fn Ground.below(g: Ground, at: math.Vec3, half: math.Vec3, turn: math.Quat)
         let (nx, nz) = (-s.z / far_, s.x / far_)
         let wide: f32 = 0.0
         for o in sides { wide += (o.x * nx + o.z * nz).abs() }
-        axes.push((nx, nz, wide + (nx.abs() + nz.abs()) * CELL * 0.5))
+        axes.push((nx, nz, wide + (if doorways { BODY } else { (nx.abs() + nz.abs()) * CELL * 0.5 })))
     }
     let out: Vec<u32> = []
-    for z in cell_along(at.z - reach.z, g.z)..=cell_along(at.z + reach.z, g.z) {
-        for x in cell_along(at.x - reach.x, g.x)..=cell_along(at.x + reach.x, g.x) {
+    let more = if doorways { BODY } else { 0.0 }
+    for z in cell_along(at.z - reach.z - more, g.z)..=cell_along(at.z + reach.z + more, g.z) {
+        for x in cell_along(at.x - reach.x - more, g.x)..=cell_along(at.x + reach.x + more, g.x) {
             if !inside(x, z) { continue }
             let i = index(x, z)
+            if doorways && !g.doorway[i] { continue }
             if at.y + reach.y < g.height[i] + LOWEST_BLOCK || at.y - reach.y > g.height[i] + HIGHEST_BLOCK { continue }
             let dx = g.x + (x.to_f32() + 0.5) * CELL - at.x
             let dz = g.z + (z.to_f32() + 0.5) * CELL - at.z
@@ -46,21 +49,34 @@ priv fn Ground.below(g: Ground, at: math.Vec3, half: math.Vec3, turn: math.Quat)
 }
 
 /// Closes the cells below a turned box, and opens those that `b` closed before. `at` is the middle of the box.
-pub fn Ground.block(mut g: Ground, mut b: Closed, at: math.Vec3, half: math.Vec3, turn: math.Quat) {
-    let cells = g.below(at, half, turn)
-    g.swap(mut b, move cells)
+pub fn Ground.block(mut g: Ground, mut b: Closed, at: math.Vec3, half: math.Vec3, turn: math.Quat) { g.block_all(mut b, [(at, half)], turn) }
+
+/// The same for all boxes of a thing, each with its middle and half its size.
+pub fn Ground.block_all(mut g: Ground, mut b: Closed, boxes: [(math.Vec3, math.Vec3)], turn: math.Quat) {
+    let (cells, beside): (Set<u32>, Set<u32>) = (Set.new(), Set.new())
+    for x in boxes {
+        for c in g.below(x.0, x.1, turn, false) { cells.insert(c) }
+        for c in g.below(x.0, x.1, turn, true) { beside.insert(c) }
+    }
+    g.swap(mut b, sorted(cells), sorted(beside))
+}
+
+priv fn sorted(all: Set<u32>) -> Vec<u32> {
+    let out: Vec<u32> = [c for c in all.items_view()]
+    out.sort()
+    out
 }
 
 /// Opens what a thing closed.
-pub fn Ground.unblock(mut g: Ground, mut b: Closed) { g.swap(mut b, []) }
+pub fn Ground.unblock(mut g: Ground, mut b: Closed) { g.swap(mut b, [], []) }
 
-priv fn Ground.swap(mut g: Ground, mut b: Closed, move cells: Vec<u32>) {
-    if b.cells == cells { return }
+priv fn Ground.swap(mut g: Ground, mut b: Closed, move cells: Vec<u32>, move beside: Vec<u32>) {
+    if b.cells == cells && b.beside == beside { return }
     let (x0, x1, z0, z1) = (SIDE.to_i32(), -1i32, SIDE.to_i32(), -1i32)
-    for (list, comes) in [(b.cells.view_of(), false), (cells.view_of(), true)] {
+    for (list, comes, narrow) in [(b.cells.view_of(), false, false), (cells.view_of(), true, false), (b.beside.view_of(), false, true), (beside.view_of(), true, true)] {
         for c in list {
             let i = c.to_u64()
-            g.blocks[i] = if comes { g.blocks[i] + 1 } else { g.blocks[i] - 1 }
+            if narrow { g.tight[i] = if comes { g.tight[i] + 1 } else { g.tight[i] - 1 } } else { g.blocks[i] = if comes { g.blocks[i] + 1 } else { g.blocks[i] - 1 } }
             x0 = std.num.min(x0, (i % SIDE).to_i32())
             x1 = std.num.max(x1, (i % SIDE).to_i32())
             z0 = std.num.min(z0, (i / SIDE).to_i32())
@@ -68,6 +84,7 @@ priv fn Ground.swap(mut g: Ground, mut b: Closed, move cells: Vec<u32>) {
         }
     }
     b.cells = cells
+    b.beside = beside
     g.measure(x0 - TOUCHES, x1 + TOUCHES, z0 - TOUCHES, z1 + TOUCHES)
 }
 
@@ -96,7 +113,9 @@ priv fn Ground.measure(mut g: Ground, x0: i32, x1: i32, z0: i32, z1: i32) {
         for x in std.num.max(x0, 0)..=std.num.min(x1, last) {
             let d = near[((z - top).to_u64() + 1) * row + (x - left).to_u64() + 1]
             // A body needs the cells around its own too.
-            g.room[index(x, z)] = std.num.min(g.free_room[index(x, z)], std.num.max(d, 1) - 1)
+            let i = index(x, z)
+            g.room[i] = std.num.min(g.free_room[i], std.num.max(d, 1) - 1)
+            if g.doorway[i] { g.room[i] = if g.tight[i] > 0 { 0 } else { std.num.max(g.room[i], std.num.min(g.free_room[i], 1)) } }
         }
     }
 }

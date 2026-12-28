@@ -1,6 +1,6 @@
 /** A labelled plan of a place from above, as shapes to draw and as text. North is up. */
 import type { V3 } from "./host.js"
-import { axes, outward, SIDES, slab, wrap } from "./flat.js"
+import { axes, inward, meet, outward, SIDES, slab, wrap } from "./flat.js"
 import type { Rect, Side, Slab } from "./flat.js"
 import type { Filled, Placed } from "./fill.js"
 import { slabOf } from "./areas.js"
@@ -146,14 +146,24 @@ export function plan(place: PlaceFacts, level: Layout, filled: Filled, def: Plan
     return null
   }
 
-  // Names of areas with their sizes: near their upper left corner, or further down and right where that is taken.
+  // Names of areas with their sizes: near their upper left corner, or further down and right where that is taken. They keep
+  // away from the walls and from smaller areas as far as there is room.
+  for (const d of doors) { const [x, y] = px(d.at[0], d.at[2]), r = d.wide / 2 * scale; covered.push({ x0: x - r, y0: y - r, x1: x + r, y1: y + r }) }
+  const worldly = (text: string, [x, y]: readonly [number, number]): Slab => {
+    const hu = text.length * TEXT * LETTER / 2 + 3, hv = TEXT / 2 + 3
+    return { x: x0 + (x - 3 + hu - left) / scale, z: z0 + (y - 3 + hv - top) / scale, hu: hu / scale, hv: hv / scale, turn: 0 }
+  }
   for (const a of [...areas].reverse()) {
     const text = `${a.name} ${round(2 * a.hu)} x ${round(2 * a.hv)} m${a.name === def.goal ? ", the goal" : ""}`, b = boxOf(corners(slabOf(a)))
     const box: Box = { x0: Math.max(b.x0, paper.x0), y0: Math.max(b.y0, paper.y0), x1: Math.min(b.x1, paper.x1), y1: Math.min(b.y1, paper.y1) }
     const places: [number, number][] = []
     for (let y = box.y0 + 5; y < box.y1 - 12; y += 9) for (let x = box.x0 + 6; x < Math.max(box.x1 - 20, box.x0 + 7); x += 24) places.push([x, y])
     places.sort((p, q) => p[1] - q[1] + (p[0] - q[0]) * 0.2)
-    if (!label(text, TEXT, "#5a6270", places, true)) label(a.name, TEXT, "#5a6270", places, false)
+    const smaller = areas.filter(o => o !== a && o.hu * o.hv < a.hu * a.hv).map(slabOf)
+    const within = (t: string): [number, number][] => places.filter(p => corners(worldly(t, p)).every(c => { const [u, v] = inward(a.axes, ...c); return Math.abs(u) < a.hu && Math.abs(v) < a.hv }))
+    const apart = (t: string): [number, number][] => within(t).filter(p => { const s = worldly(t, p); return !smaller.some(o => meet(s, o)) })
+    const tries: [string, [number, number][], boolean][] = [[text, apart(text), true], [a.name, apart(a.name), true], [text, within(text), true], [a.name, within(a.name), true], [a.name, places, true], [a.name, places, false]]
+    for (const [t, where, clear] of tries) if (label(t, TEXT, "#5a6270", where, clear)) break
   }
   // Names of things beside them, and where they don't fit a number that the text explains.
   const numbers = new Map<string, number>()

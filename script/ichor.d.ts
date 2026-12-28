@@ -18,7 +18,7 @@ declare module "ichor" {
   export interface Surfaces {}
   /** Models, from assets/ and from the library. */
   export interface Models {}
-  /** Figures that a character can have. */
+  /** Figures that a character can have: those of the library, and those that `ichor add character from=FILE game=FOLDER` made out of a model for this game. */
   export interface Figures {}
   export interface Places {}
   export interface Bases {}
@@ -94,14 +94,15 @@ declare module "ichor" {
    * @example
    * export default kind({
    *   model: "oak_door",
-   *   state: { locked: true, open: false },
-   *   hint: ({ self }) => self.locked ? "Unlock" : self.open ? "Close" : "Open",
-   *   pose: ({ self }) => ({ turn: self.open ? 95 : 0, seconds: 0.7 }),
+   *   state: { locked: true, turn: 0 },
+   *   hint: ({ self }) => self.locked ? "Unlock" : self.turn ? "Close" : "Open",
+   *   pose: ({ self }) => ({ turn: self.turn, seconds: 0.7 }),
    *   on: {
    *     use({ self, by }) {
    *       if (self.locked && !by.has("office_key")) return by.hint("Locked.")
    *       self.locked = false
-   *       self.open = !self.open
+   *       // It opens away from whoever stands there.
+   *       self.turn = self.turn ? 0 : Math.abs(self.bearing(by)) < 90 ? -95 : 95
    *     },
    *   },
    * })
@@ -126,7 +127,7 @@ declare module "ichor" {
      * between both hands when it is large. "by_handle" is for what hangs from the hand, as a bucket or a suitcase.
      */
     carry?: boolean | "one_hand" | "two_hands" | "by_handle"
-    /** What the player reads while they look at it and can use it. Nothing while it returns null. */
+    /** What the player reads while they look at it and can use it. While it returns null it can't be used, and what is in or behind it can. */
     hint?: (e: ThingEvent<T>) => string | null
     /** How the thing stands beside how it was placed, as a function of its state. The engine moves it there. */
     pose?: (e: ThingEvent<T>) => Pose
@@ -173,13 +174,17 @@ declare module "ichor" {
   export interface Body {
     readonly name: ThingName
     readonly kind: KindName
+    /** The `label` of its kind, for what the player reads. */
+    readonly label: string
     readonly at: Vec3
     readonly heading: number
     /** The area that it is in. */
     readonly area: AreaName | null
     readonly shown: boolean
     /** Meters to something. */
-    distance(to: Body | Spot | Vec3): number
+    distance(to: Body | ThingName | Spot | Vec3): number
+    /** Degrees from its front to something, clockwise from above, from -180 to 180: 0 is right in front of it, 90 to its right and 180 behind it. */
+    bearing(of: Body | ThingName | Spot | Vec3): number
     /** Calls one of `events` after some seconds. */
     after(seconds: number, event: string): void
     /** Calls one of `events` now. */
@@ -197,7 +202,11 @@ declare module "ichor" {
     remove(): void
     /** Changes its speed at once, for loose things. */
     push(speed: Vec3): void
+    /** Shows copies of a model, until the next time with the same model. An empty list shows none. */
+    show(copies: Copies, how: { readonly model: ModelName }): void
   }
+  /** Many places for one model, out of a function that is written for that: `ichor help kernels`. */
+  export interface Copies { readonly count: number }
 
   // ---------------------------------------------------------------------------------------------------------------
   // Characters
@@ -221,6 +230,7 @@ declare module "ichor" {
   export function character<const S extends Record<string, Data> = {}>(def: CharacterDef<S, State<NoInfer<S>>>): CharacterKind<State<S>>
   export interface CharacterKind<S> { readonly character: S }
   export interface CharacterDef<S, T> {
+    /** Of the library, or made for this game out of a model from anywhere: ichor add character from=thief.glb game=games/heist */
     figure: FigureName
     label?: string
     state?: S
@@ -300,7 +310,7 @@ declare module "ichor" {
     flee(from: Person | Vec3, how?: { readonly meters?: number }): void
     /** Goes from spot to spot again and again. Without spots, those that the place gave to it. */
     patrol(spots?: readonly Spot[], how?: { readonly wait?: number; readonly run?: boolean; readonly sneak?: boolean }): void
-    lookAt(what: Body | Spot | Vec3): void
+    lookAt(what: Body | ThingName | Spot | Vec3): void
     /** Looks here and there, as someone who heard something. */
     lookAround(seconds: number): void
     /** Goes to a chair and sits down on it. They stay there until a task needs them to stand. */
@@ -370,8 +380,8 @@ declare module "ichor" {
     light(at: Vec3): number
     win(text?: string): void
     lose(text?: string): void
-    /** Goes to another place. The player keeps what they carry. */
-    goTo(place: PlaceName): void
+    /** Goes to another place, at its start or at a spot in it. The player keeps what they carry, and `state` goes on. A place begins anew each time, so what has to last goes into `state`. */
+    goTo(place: PlaceName, how?: { readonly at?: Spot }): void
     restart(): void
     /** Another time of day or weather, or parts of one. */
     look(look: LookName | Look): void
@@ -429,7 +439,7 @@ declare module "ichor" {
   export interface Where {
     /** In an area, anywhere that it fits. */
     readonly in?: AreaName
-    /** On top of a thing or a surface. */
+    /** On top of a thing or a surface, or inside a thing whose `top` is below its height, as in an open safe. */
     readonly on?: ThingName | SurfaceName
     /** With its back to a wall of the area. */
     readonly against?: Direction
@@ -440,7 +450,7 @@ declare module "ichor" {
     readonly at?: Spot | Vec3
     /** In a doorway, as a door is: "office.door". */
     readonly fills?: Spot
-    /** Which side of `next_to`. */
+    /** Which side of `next_to`. Left and right are those of someone who faces its front. */
     readonly side?: Direction | "left" | "right" | "front" | "behind"
     /** Meters between it and `next_to`, or from the wall. */
     readonly gap?: number
@@ -500,6 +510,7 @@ declare module "ichor" {
     size: Vec3
     /** A glTF file in assets/. It is scaled to `size`. */
     file?: string
+    /** Room that they leave free, as in a shelf, is free for rays, hands and other things. What sticks out of `size` is only seen. */
     parts?: readonly Part[]
     /** Where `turn` of a pose turns it: the middle by default, or its left or right edge as seen from the front. */
     hinge?: "middle" | "left" | "right"
@@ -576,10 +587,26 @@ declare module "ichor" {
     always?: (e: Event) => boolean
   }
   /** What code for `ichor run` gets. It runs at the first moment of a place, and nothing that it changes stays. */
-  export interface Trial extends Event { readonly bot: Bot }
+  export interface Trial extends Event { readonly bot: Bot; readonly level: Level }
+  /** Questions about a place as it is now. A spot, an area or a thing can stand for where it is. */
+  export interface Level {
+    at(what: Somewhere): Vec3
+    /** The smallest area around it. */
+    areaOf(what: Somewhere): AreaName | null
+    isIn(what: Somewhere, area: AreaName): boolean
+    /** At 1.6 meters a second by default. Null when there is no way. */
+    secondsToWalk(from: Somewhere, to: Somewhere, speed?: number): number | null
+    /** Whether someone gets from one to where the other is in reach. */
+    canReach(from: Somewhere, to: Somewhere): boolean
+    /** Whether something is before the eyes of someone who stands there. It does not count light. */
+    canSee(from: Somewhere, to: Somewhere): boolean
+    /** Where one more thing would go, for a kind or for a size, or why it does not fit. */
+    fits(what: KindName | Vec3, where: Where): { readonly at: Vec3; readonly area: AreaName | null } | { readonly why: string; readonly valid?: readonly string[]; readonly example?: string }
+  }
+  export type Somewhere = Spot | ThingName | Vec3
   export interface Bot {
     /** Walks there as a player would. The test fails when there is no way. */
-    goTo(where: Spot | ThingName | Vec3, how?: { readonly run?: boolean; readonly sneak?: boolean; /** Meters. */ readonly near?: number }): void
+    goTo(where: Spot | ThingName | Vec3, how?: { readonly run?: boolean; readonly sneak?: boolean; /** Meters from the middle of it, up to which it goes. By default it stands in front of a thing. */ readonly near?: number }): void
     lookAt(what: Spot | ThingName | Vec3): void
     /** Goes to a thing or a character and presses the use key at it. */
     use(what: ThingName): void
@@ -593,6 +620,8 @@ declare module "ichor" {
     click(button: string): void
     sneak(on: boolean): void
     wait(seconds: number): void
+    /** What happened so far, a line each with its second: who saw or heard whom, what rules changed, where the player went. A test that fails tells the last ones. */
+    happened(): readonly string[]
     /** Waits until something is true. The test fails when it takes longer than `within`, 30 seconds by default. */
     waitUntil(fact: (e: Event) => boolean, why: string, within?: number): void
   }

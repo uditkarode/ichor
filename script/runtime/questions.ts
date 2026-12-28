@@ -56,9 +56,11 @@ export function questions(level: Layout, now: Now, asked: Asked & Pick<typeof ho
     while (base.on && things[base.on]) base = things[base.on]!
     const x = axes(base.block.at[0], base.block.at[2], base.heading), [hu, , hv] = base.block.half, y = base.block.at[1] - base.block.half[1]
     const out: V3[] = p.front ? [p.front] : []
-    for (const more of [0.4, 0.8]) for (const [u, v] of [[0, -hv - more], [-hu - more, 0], [hu + more, 0], [0, hv + more]] as const) {
+    for (const more of [0.4, 0.8]) for (const [u, v] of [[0, -hv - more], [-hu - more, 0], [hu + more, 0], [-hu, -hv - more], [hu, -hv - more], [0, hv + more]] as const) {
       const [gx, gz] = outward(x, u, v)
-      if (Math.hypot(gx - p.block.at[0], gz - p.block.at[2]) <= REACH) out.push([gx, y, gz])
+      if (Math.hypot(gx - p.block.at[0], gz - p.block.at[2]) > REACH) continue
+      const hit = asked.ray([gx, y + 1.2, gz], p.block.at, -1)
+      if (!hit || hit.thing >= 0 || hit.share > 0.99) out.push([gx, y, gz])
     }
     return out
   }
@@ -96,8 +98,11 @@ export function questions(level: Layout, now: Now, asked: Asked & Pick<typeof ho
       const self = typeof from === "string" && a ? now.number(from) : -1, wanted = b && typeof to === "string" ? now.number(to) : -1
       return points.some(p => { const hit = asked.ray(eye, p, self); return !hit || hit.thing >= 0 && hit.thing === wanted || hit.share > 0.99 })
     },
-    fits: (what, where) => typeof what === "string"
-      ? settle(level, now.things(), now.kinds(), asked, `one more ${what}`, { put: what, where })
-      : settle(level, now.things(), { thing: { person: false, model: "", size: what, body: "still", use: false } }, asked, "it", { put: "thing", where }),
+    fits(what, where) {
+      const things = now.things(), kind = typeof what === "string" ? what : "thing"
+      let n = 2
+      while (things[`${kind}_${n}`]) n++
+      return settle(level, things, typeof what === "string" ? now.kinds() : { thing: { person: false, model: "", size: what, body: "still", use: false } }, asked, `${kind}_${n}`, { put: kind, where }, now.number)
+    },
   }
 }

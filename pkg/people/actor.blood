@@ -208,7 +208,7 @@ pub fn Actor.new(c: Cast, kind: u64, seed: u32) -> Actor {
 }
 
 /// The speed of this person's easy walk, in meters a second.
-pub fn Actor.walk_speed(a: Actor, c: Cast) -> f32 { c.moves[a.walk].clip.speed }
+pub fn Actor.walk_speed(a: Actor, c: Cast) -> f32 { c.moves[a.walk].clip.speed * c.kinds[a.kind].skeleton.size() }
 
 /// Lets someone play a clip until `Actor.free`, unless they are in it already.
 pub fn Actor.play(mut a: Actor, clip: u64) {
@@ -322,7 +322,7 @@ pub fn Actor.step(mut a: Actor, c: Cast, eye: math.Vec3, dt: f32, ground: math.V
     if crouch > 0.0 { bow(k, mut poses, BOW * crouch) }
     let shift = a.lean_on(going, dt)
     let sits = a.seat is .Some(_)
-    if a.seat is .Some(s) { shift.y = (s.height - (if k.woman { SEAT_WOMAN } else { SEAT_MAN })) * a.on_seat() }
+    if a.seat is .Some(s) { shift.y = (s.height - (if k.woman { SEAT_WOMAN } else { SEAT_MAN }) * k.skeleton.size()) * a.on_seat() }
     let steps = (!sits || a.on_seat() < 1.0) && !a.now.aloft && !(a.now.doing == .Own && c.moves[a.clip].clip.speed > 0.0)
     shift = shift.add(math.Vec3.new(0.0, -CROUCH, -BACK).scale(crouch)).add(a.keep_low(k, mut poses, dt))
     a.lean_for(k, mut poses, shift, dt)
@@ -395,7 +395,7 @@ priv fn Actor.stride(mut a: Actor, c: Cast, dt: f32) -> Vec<ichor.scene.Pose> {
     let runs = soft((a.pace.abs() - RUN_FROM) / (RUN_AT - RUN_FROM))
     let walk = c.moves[a.walk]
     let run = c.moves[a.run]
-    let stride = blend(walk.clip.speed * walk.clip.seconds, run.clip.speed * run.clip.seconds, runs) * going
+    let stride = blend(walk.clip.speed * walk.clip.seconds, run.clip.speed * run.clip.seconds, runs) * going * c.kinds[a.kind].skeleton.size()
     if !a.now.aloft { a.phase += a.pace * dt / stride }
     a.phase -= std.f32.floor(a.phase)
     // Both clips begin with the left foot in front, so they stay in step.
@@ -596,7 +596,7 @@ priv fn Actor.look(mut a: Actor, c: Cast, f: Frames, shift: math.Vec3, mut poses
     for i in 0..2 {
         let own = a.gaze.eye_yaw + (if i == 0 { -cross } else { cross })
         let q = math.Quat.from_axis_angle(up, own).mul(math.Quat.from_axis_angle(math.Vec3.new(0.0, 0.0, -1.0), a.gaze.eye_pitch))
-        poses[k.face.eyes[i]].turn = q.mul(k.skeleton.rest[k.face.eyes[i]].turn).normalize_or_identity()
+        if k.face.eyes[i] != 0 { poses[k.face.eyes[i]].turn = q.mul(k.skeleton.rest[k.face.eyes[i]].turn).normalize_or_identity() }
     }
 
     a.blink.step(mut a.dice, if talks { 1.5 } else { 1.0 }, dt)

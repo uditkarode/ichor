@@ -1,0 +1,214 @@
+/// Tries kernels in games: the one in games/moths, and others that the tests make of it.
+namespace ichor.game
+
+/// The game in games/moths with fewer moths, in a folder of its own. `edits` are a file, a text in it, and what comes there.
+priv fn moths(edits: [(str, str, str)]) -> Folders needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<(str, str)> = []
+    for f in ["game.ts", "assets/moth.ts", "assets/street_lamp.ts", "kernels/moths.rs", "kinds/lamp.ts", "places/yard.ts", "tests/scatter.ts"] {
+        let text = read("games/moths/$f")?.replace("20000", "300")
+        for e in edits { if e.0 == f { text = text.replace(e.1, e.2) } }
+        files.push((f.clone(), text))
+    }
+    write_game(files)?
+}
+
+priv fn tried_moths(edits: [(str, str, str)]) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+    let folders = moths(edits)?
+    let answer = attempt(folders, LIBRARY, Aim {})?
+    std.sys.Fs.remove_tree(folders.game)?
+    answer
+}
+
+/// A tick in which the player stands still.
+priv const TICK: str = "{\"dt\":0.0166,\"yaw\":0,\"pitch\":0,\"ahead\":0,\"side\":0,\"run\":false,\"sneak\":false,\"jump\":false,\"use\":false,\"throw\":false,\"keys\":[],\"mouse\":[0,0],\"click\":false,\"wheel\":0,\"size\":[1280,720]}"
+
+/// A game that runs in its first place.
+priv struct Live { game: Game, set: Set }
+priv fn live(folders: Folders) -> Live needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Broken, Wrong, std.sys.IoError, ichor.motion.MotionError } {
+    let g = Game.open(folders, LIBRARY, .None)?
+    let set = g.set("yard", LIBRARY)?
+    Live { game: g, set }
+}
+priv fn Live.ask(mut l: Live, function: str, text: str) -> str needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } { l.game.call(mut l.set.stage, mut l.set.motion, function, text)? }
+priv fn Live.ticks(mut l: Live, count: u64) needs { ichor.script.Js, std.sys.Fs } fails { Wrong, ichor.motion.MotionError } { for _ in 0..count { let _ = l.ask("engine_tick", TICK)? } }
+
+test "the game with moths passes, and the engine gets a place, a turn and a size for each" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let engine = std.path.resolve(".")?
+        let folders = Folders { engine: engine.clone(), game: std.path.join(engine, "games/moths") }
+        let answer = attempt(folders, LIBRARY, Aim {})?
+        assert answer.contains("\"ok\":true,\"passed\":1") && answer.contains("reached by a test")
+        let l = live(folders)?
+        defer l.game.close()
+        let _ = l.ask("engine_begin", "{\"seed\":1}")?
+        l.ticks(3)?
+        assert l.set.stage.news.copies.len() == 1
+        let c = l.set.stage.news.copies[0]
+        assert c.thing == 0 && c.model == "moth" && c.list.len() == 160000
+        for i in 0..20000 {
+            assert std.f32.abs(c.list[i * 8]) < 1.0 && std.f32.abs(c.list[i * 8 + 1] - 2.2) < 1.0
+            assert c.list[i * 8 + 6] == 1.0 && c.list[i * 8 + 7] == 1.0
+        }
+        // A new beginning takes them away before the rules show others.
+        let _ = l.ask("engine_begin", "{\"seed\":1}")?
+        assert l.set.stage.news.copies.len() == 1 && l.set.stage.news.copies[0].list.len() == 0
+    }
+}
+
+/// The things in a saved state. The body of the player begins to stand anew, some micrometers higher or lower.
+priv fn things_in(saved: str) -> str { saved.splitn("\"things\":", 2)[1].splitn("\"player\":", 2)[0].clone() }
+
+test "a saved state goes on as if nothing had happened" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = moths([])?
+        let a = live(folders)?
+        defer a.game.close()
+        let _ = a.ask("engine_begin", "{\"seed\":7}")?
+        a.ticks(20)?
+        let saved = a.ask("engine_save", "")?
+        assert saved.contains("\"$$kernel\":\"moths.Swarm\"") && saved.contains("\"$$copies\":300")
+        a.ticks(20)?
+
+        let b = live(folders)?
+        defer b.game.close()
+        let told = b.ask("engine_begin", "{\"seed\":1,\"keep\":$saved}")?
+        assert !told.contains("remade")
+        assert b.ask("engine_save", "")? == saved
+        assert b.set.stage.news.copies.len() == 1 && b.set.stage.news.copies[0].list.len() == 2400
+        b.ticks(20)?
+        assert things_in(a.ask("engine_save", "")?) == things_in(b.ask("engine_save", "")?)
+        std.sys.Fs.remove_tree(folders.game)?
+    }
+}
+
+test "a state whose struct changed is made again, and the answer says so" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = moths([])?
+        let a = live(folders)?
+        defer a.game.close()
+        let _ = a.ask("engine_begin", "{\"seed\":7}")?
+        a.ticks(5)?
+        let saved = a.ask("engine_save", "")?
+
+        let other = moths([("kernels/moths.rs", "    rng: Rng,\n}", "    rng: Rng,\n    age: f32,\n}"), ("kernels/moths.rs", " rng }", " rng, age: 0.0 }"), ("kernels/moths.rs", "let mut stirred = 0.0;", "let mut stirred = 0.0;\n    swarm.age += dt;")])?
+        let b = live(other)?
+        defer b.game.close()
+        let told = b.ask("engine_begin", "{\"seed\":1,\"keep\":$saved}")?
+        assert told.contains("\"remade\":[\"lamp.swarm was made again with moths.new, since moths.Swarm has other fields\"]")
+        b.ticks(1)?
+        assert !b.ask("engine_tick", TICK)?.contains("problems")
+
+        // A kernel with an argument that the first one did not have can't make it again by itself.
+        let third = moths([("kernels/moths.rs", "    rng: Rng,\n}", "    rng: Rng,\n    age: f32,\n}"), ("kernels/moths.rs", " rng }", " rng, age }"), ("kernels/moths.rs", "around: Vec3, mut", "around: Vec3, age: f32, mut"), ("kernels/moths.rs", "let mut stirred = 0.0;", "let mut stirred = 0.0;\n    swarm.age += dt;"), ("kinds/lamp.ts", "count: 300,", "count: 300, age: 1,")])?
+        let c = live(third)?
+        defer c.game.close()
+        let empty = c.ask("engine_begin", "{\"seed\":1,\"keep\":$saved}")?
+        assert empty.contains("lamp.swarm is empty, since moths.Swarm has other fields") && empty.contains("moths.new({ count: 100, around: self.at, age: 100 })")
+        assert c.ask("engine_tick", TICK)?.contains("the swarm that moths.step takes is empty")
+        for f in [folders, other, third] { std.sys.Fs.remove_tree(f.game)? }
+    }
+}
+
+test "a kernel that stops tells its line, the line of the rule, and a file that runs it again" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = moths([("kernels/moths.rs", "let mut stirred = 0.0;", "let mut stirred = 0.0; if scare.z < 8.0 { let n = swarm.at.len(); stirred += swarm.at[n].x; }")])?
+        let answer = attempt(folders, LIBRARY, Aim {})?
+        assert answer.contains("the rule lamp.tick failed: index out of bounds: the len is 300 but the index is 300")
+        assert answer.contains("\"at\":\"kernels/moths.rs:28\"") && answer.contains("\"called_from\":\"kinds/lamp.ts:13\"")
+        let file = "out/try/${answer.splitn("\"replay\":\"out/try/", 2)[1].split("\"")[0]}"
+        assert file.starts_with("out/try/moths.step-") && file.ends_with(".case")
+        let again = call_again(folders, LIBRARY, file)?
+        assert again.contains("\"ok\":false,\"failed\":[{\"why\":\"index out of bounds: the len is 300 but the index is 300\",\"at\":\"kernels/moths.rs:28\"}]")
+        assert again.contains("\"swarm\":\"moths.Swarm, 8 KB\"")
+        std.sys.Fs.write(std.path.join(folders.game, "kernels/moths.rs"), std.bytes.of_str(read(std.path.join(folders.game, "kernels/moths.rs"))?.replace("swarm.at[n].x", "swarm.at[n - 1].x")))?
+        assert call_again(folders, LIBRARY, file)?.contains("\"ok\":true,\"kernel\":\"moths.step\"")
+        std.sys.Fs.write(std.path.join(folders.game, "kernels/moths.rs"), std.bytes.of_str(read(std.path.join(folders.game, "kernels/moths.rs"))?.replace("dt: f32", "dt: f64").replace("pull * dt", "pull * dt as f32").replace("*speed * dt", "*speed * dt as f32")))?
+        assert call_again(folders, LIBRARY, file)?.contains("takes other arguments than it did in the file")
+        std.sys.Fs.remove_tree(folders.game)?
+    }
+}
+
+test "a kernel that stops in every tick tells of the first time" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = moths([("kernels/moths.rs", "let mut stirred = 0.0;", "let mut stirred = 0.0; assert!(dt < 0.0, \"dt is {dt}\");")])?
+        let l = live(folders)?
+        defer l.game.close()
+        let _ = l.ask("engine_begin", "{\"seed\":7}")?
+        let first = l.ask("engine_tick", TICK)?
+        assert first.contains("\"why\":\"dt is 0.0166\"") && first.contains("\"tick\":1,\"replay\":\"out/try/moths.step-1.case\"")
+        l.ticks(3)?
+        assert l.ask("engine_tick", TICK)? == first
+        assert std.sys.Fs.list(folders.out("try"))?.len() == 1
+        std.sys.Fs.remove_tree(folders.game)?
+    }
+}
+
+test "a kernel that never ends stops at the same step each time, and changes nothing" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let endless = ("kernels/moths.rs", "    Step {", "    while stirred >= 0.0 { stirred += dt; }\n    Step {")
+        let answer = tried_moths([(endless.0.clone(), endless.1.clone(), endless.2.clone())])?
+        assert answer.contains("the kernel was stopped after 1000000000 steps") && answer.contains("\"at\":\"kernels/moths.rs:37\"")
+        let folders = moths([(endless.0.clone(), endless.1.clone(), endless.2.clone()), ("kinds/lamp.ts", "const out = moths.step(self.swarm, { dt: world.dt, bulb: up(self.at, 2.2), scare: up(player.at, 1.6) })", "if (world.time > 0) return\n      const out = moths.step(self.swarm, { dt: world.dt, bulb: up(self.at, 2.2), scare: up(player.at, 1.6) })")])?
+        let l = live(folders)?
+        defer l.game.close()
+        let _ = l.ask("engine_begin", "{\"seed\":7}")?
+        let before = l.ask("engine_save", "")?.splitn("\"$$kernel\"", 2)[1].splitn("}}", 2)[0].clone()
+        l.ticks(1)?
+        assert l.ask("engine_save", "")?.contains(before)
+        std.sys.Fs.remove_tree(folders.game)?
+    }
+}
+
+test "mistakes in kernels and in calls of them are told with their line" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let rust = tried_moths([("kernels/moths.rs", "let mut stirred = 0.0;", "let mut stirred = 0.0; let x = 3;")])?
+        assert rust.contains("{\"why\":\"unused variable: `x`\",\"at\":\"kernels/moths.rs:28\",\"example\":\"let mut stirred = 0.0; let _x = 3;\"}")
+        let both = tried_moths([("kernels/moths.rs", "swarm.at.len() as f32 }", "swarm.att.len() as f32 }"), ("kinds/lamp.ts", "dt: world.dt", "dt: `$${world.dt}`")])?
+        assert both.contains("no field `att`") && both.contains("\"at\":\"kernels/moths.rs:37\"")
+        assert both.contains("Type 'string' is not assignable to type 'number'") && both.contains("\"at\":\"kinds/lamp.ts:13\"")
+        let unsafe_ = tried_moths([("kernels/moths.rs", "stirred += fear;", "stirred += unsafe { *(&raw const fear) };")])?
+        assert unsafe_.contains("usage of an `unsafe` block") && unsafe_.contains("\"at\":\"kernels/moths.rs:35\"")
+        let count = tried_moths([("kinds/lamp.ts", "count: 300", "count: 2.5")])?
+        assert count.contains("count of moths.new has to be a whole number from 0 to 4294967295, and it is 2.5") && count.contains("\"at\":\"kinds/lamp.ts:11\"")
+        let big = tried_moths([("kernels/moths.rs", "count: u32", "count: u64")])?
+        assert big.contains("count can't be u64") && big.contains("\"at\":\"kernels/moths.rs:20\",\"valid\":[\"f64\",\"u32\",\"i32\"]")
+    }
+}
+
+/// A kernel that gives back what it gets, of all types.
+priv const ECHO: str = "use ichor::*;\nuse std::collections::{BTreeMap, HashMap, VecDeque};\n\npub enum Mood { Calm, Afraid }\npub struct Part { pub name: String, pub mood: Mood, pub at: Option<Vec3> }\npub const SIDE: usize = 2;\npub struct All { pub a: (f64, i32), pub b: [u8; SIDE], pub parts: Vec<Part>, pub turn: Quat, pub yes: bool, pub none: Option<u16>, pub grid: Vec<Vec<i8>> }\n\n#[state]\npub struct Kept { all: Vec<Part>, seen: HashMap<u32, String>, order: BTreeMap<String, (u8, u64)>, last: VecDeque<i16>, rng: Rng }\n\n#[kernel]\npub fn echo(all: All, names: &[String], word: &str) -> All {\n    assert!(names.len() == 2 && word == \"grün\", \"got {names:?} and {word}\");\n    all\n}\n\n#[kernel]\npub fn keep(parts: Vec<Part>, mut rng: Rng) -> Kept {\n    let n = rng.bits();\n    let seen = (0..50).map(|i| (i, format!(\"{i}\"))).collect();\n    Kept { all: parts, seen, order: BTreeMap::from([(\"b\".to_string(), (1, n)), (\"a\".to_string(), (2, 3))]), last: VecDeque::from([1, -2]), rng }\n}\n\n#[kernel]\npub fn look(kept: &mut Kept, other: &Kept) -> Option<(u32, String, i16)> {\n    kept.last.rotate_left(1);\n    if other.rng.clone().bits() == 0 || kept.order[\"b\"].1 == 0 { return None; }\n    Some((kept.seen.len() as u32, kept.all[0].name.clone() + &kept.seen[&49], kept.last[0]))\n}\n"
+
+test "all types go to a kernel and back" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let folders = write_game([("game.ts", GAME), ("kinds/box.ts", BOX), ("places/yard.ts", YARD), ("kernels/echo.rs", ECHO)])?
+        let all = "{ a: [0.1, -7], b: [0, 255], parts: [{ name: 'né', mood: 'Afraid', at: [1, 2, 3] }, { name: '', mood: 'Calm', at: null }], turn: [0, 0, 0, 1], yes: true, none: null, grid: [[-1, 2], []] } as const"
+        let answer = trial(folders, LIBRARY, Aim {}, "const all = $all; const out = echo.echo({ all, names: ['a', 'b'], word: 'grün' }); if (JSON.stringify(out) !== JSON.stringify(all)) throw new Error(JSON.stringify(out)); const a = echo.keep({ parts: all.parts }); const b = echo.keep({ parts: [] }); return [echo.look(a, b), echo.look(a, b), echo.look(a, a)]")?
+        assert answer == "{\"ok\":true,\"result\":[[50,\"né49\",-2],[50,\"né49\",1],[50,\"né49\",-2]]}"
+        let types = read(folders.out("kernels.d.ts"))?
+        assert types.contains("export type Mood = \"Calm\" | \"Afraid\"") && types.contains("look(kept: echo.Kept, other: echo.Kept): readonly [number, string, number] | null")
+        assert trial(folders, LIBRARY, Aim {}, "return echo.keep({ parts: [{ name: 'a', mood: 'Angry', at: null }] })")?.contains("\\\"Angry\\\"")
+        std.sys.Fs.remove_tree(folders.game)?
+    }
+}
+
+test "a rule that costs too much points to kernels" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let slow = "import { kind } from \"ichor\"\nexport default kind({\n  model: \"crate\",\n  state: { open: false, sum: 0 },\n  on: {\n    use({ self }) { self.open = true },\n    tick({ self }) { let s = 0; for (let i = 0; i < 50000; i++) s += Math.sqrt(i) * 0.5; self.sum = s },\n  },\n})\n"
+        let game: Vec<(str, str)> = [("kinds/box.ts", slow.clone()), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS.replace("bot.use(\"box\")", "bot.wait(1); bot.use(\"box\")"))]
+        let answer = tried(game)?
+        assert answer.contains("the rule box.tick takes about") && answer.contains("\"at\":\"kinds/box.ts:7\",\"help\":\"kernels\"")
+        assert tried(game)? == answer
+        game[0].1 = slow.replace("50000", "5000")
+        assert tried(game)?.contains("\"ok\":true")
+    }
+}
+
+test "help tells about kernels only when it is asked" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let engine = std.path.resolve(".")?
+        let folders = Folders { engine: engine.clone(), game: engine.clone() }
+        assert !help(folders, "")?.contains("kernel")
+        let told = help(folders, "kernels")?
+        assert told.contains("#[kernel]") && told.contains("Vec3::unit(self) -> Vec3") && told.contains("moths.step(self.swarm") && !told.contains("glue")
+    }
+}

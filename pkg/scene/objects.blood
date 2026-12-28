@@ -7,6 +7,8 @@ pub struct Object {
     pub within: str = ""
     /// Whether it can move. The others are merged into the scenery.
     pub moves: bool = false
+    /// Whether it is a room or a lamp that was added to the scenery, which may be another one soon while the rest stays.
+    pub built: bool = false
     /// Whether it is a figure, which takes poses.
     pub bends: bool = false
     /// Whether it is a body without a skeleton, such as a scan of someone, that breathes and is never quite still.

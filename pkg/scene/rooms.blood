@@ -194,6 +194,7 @@ pub fn Scene.add_blocks(mut s: Scene, blocks: [(Block, str)]) needs { std.sys.Fs
             if x.corners.len() == 0 { continue }
             let owner = object ?? s.add_object("rooms", false)
             object = .Some(owner)
+            s.objects[owner.to_u64()].built = true
             let mesh = s.add_faces(x)
             s.instances.push(Instance { mesh, object: owner, to_world: frame })
         }
@@ -203,8 +204,8 @@ pub fn Scene.add_blocks(mut s: Scene, blocks: [(Block, str)]) needs { std.sys.Fs
 /// The radius of the glass balls of lamps, and how far below a ceiling a cord is looked for.
 priv const LAMP: f32 = 0.11
 priv const LONGEST_CORD: f32 = 6.0
-/// Lamps of 2700 kelvin, as light with a luminance of one.
-priv const LAMP_COLOR: math.Vec3 = math.Vec3 { x: 1.914, y: 0.810, z: 0.191 }
+/// Lamps of 2850 kelvin, as light with a luminance of one.
+priv const LAMP_COLOR: math.Vec3 = math.Vec3 { x: 1.830, y: 0.831, z: 0.231 }
 
 /// How far it is from a point up to the first surface that stands still.
 priv fn Scene.room_above(s: Scene, p: math.Vec3) -> Option<f32> {
@@ -255,6 +256,7 @@ pub fn Scene.add_lamp(mut s: Scene, at: math.Vec3, lumen: f32) needs { std.sys.F
         }
     }
     let object = s.add_object("lamp", false)
+    s.objects[object.to_u64()].built = true
     for f in [ball, brass, cord] {
         if f.corners.len() == 0 { continue }
         let mesh = s.add_faces(f)

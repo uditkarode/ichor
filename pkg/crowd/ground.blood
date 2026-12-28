@@ -14,6 +14,8 @@ priv const STEP: i32 = 5
 priv const HEAD: i32 = 36
 /// Triangles that lean more than this are too steep to stand on: the y of their normal.
 priv const FLAT: f32 = 0.7
+/// Those that lean so much are cut at the sides of a cell, since they can go far up or down within it.
+priv const STEEP: f32 = 0.4
 /// The rise from a street to its sidewalk.
 priv const CURB_LEAST: f32 = 0.07
 priv const CURB_MOST: f32 = 0.26
@@ -22,14 +24,22 @@ priv const ROOM_MOST: u8 = 12
 /// Cells from a curb up to which it tells sidewalk from road.
 priv const CURB_REACH: u64 = 26
 priv const NO_FLOOR: u16 = 0xffff
+/// The radius of a body. It decides in doorways, where the cells around one would ask for more room than there is.
+priv const BODY: f32 = 0.24
+/// Meters before and behind the wall of a doorway up to which it does.
+priv const DOORSTEP: f32 = 0.5
 /// Cells of a floor that is large enough to be the ground.
 priv const PIECE: u64 = 2000
+/// Cells of the smallest room that someone can stand in.
+priv const CLOSET: u64 = 24
 
 priv const SIDEWALK: u8 = 1
 priv const ROAD: u8 = 2
 priv const ROAD_COST: f32 = 3.0
 
 pub struct Ground {
+    /// What a meter on the road costs beside one on the sidewalk.
+    pub road: f32 = ROAD_COST
     /// The corner of the grid with the lowest x and z.
     x: f32
     z: f32
@@ -40,6 +50,9 @@ pub struct Ground {
     /// The same without any `Closed`, and how many of those are on each cell.
     free_room: Vec<u8>
     blocks: Vec<u16>
+    /// Cells in doorways where a body fits, and how many `Closed` are too close to each for that.
+    doorway: Vec<bool>
+    tight: Vec<u16>
     kind: Vec<u8>
     /// Cells on the sidewalk to stop at, where others still get past.
     spots: Vec<u32>
@@ -83,6 +96,41 @@ priv fn is_clear(words: [u64], column: u64, from_: i32, to: i32) -> bool {
     true
 }
 
+/// The range of heights of the part of a triangle that is within a cell, or nothing where none is.
+priv fn within_cell(corners: [math.Vec3; 3], x: f32, z: f32) -> Option<(f32, f32)> {
+    let half = CELL * 0.5
+    // A side of the cell adds one corner at most.
+    let piece: [math.Vec3; 8] = [math.Vec3.ZERO; 8]
+    let count: u64 = 3
+    for k in 0..3 { piece[k] = corners[k] }
+    for side in 0..4u64 {
+        let beyond: fn(math.Vec3, u64, f32, f32, f32) -> f32 = { p, side, x, z, half => match side { 0 => p.x - x - half, 1 => x - half - p.x, 2 => p.z - z - half, _ => z - half - p.z } }
+        let next: [math.Vec3; 8] = [math.Vec3.ZERO; 8]
+        let kept: u64 = 0
+        for k in 0..count {
+            let (p, q) = (piece[k], piece[(k + 1) % count])
+            let (d, e) = (beyond(p, side, x, z, half), beyond(q, side, x, z, half))
+            if d <= 0.0 {
+                next[kept] = p
+                kept += 1
+            }
+            if d * e < 0.0 {
+                next[kept] = p.lerp(q, d / (d - e))
+                kept += 1
+            }
+        }
+        if kept == 0 { return .None }
+        piece = next
+        count = kept
+    }
+    let (low, high) = (piece[0].y, piece[0].y)
+    for k in 1..count {
+        low = std.f32.min(low, piece[k].y)
+        high = std.f32.max(high, piece[k].y)
+    }
+    .Some((low, high))
+}
+
 /// The range of heights that a triangle has over a cell, or nothing where it misses the cell. `n` is its normal, not
 /// normalized.
 priv fn heights_over(a: math.Vec3, b: math.Vec3, c: math.Vec3, n: math.Vec3, x: f32, z: f32) -> Option<(f32, f32)> {
@@ -102,7 +150,7 @@ priv fn heights_over(a: math.Vec3, b: math.Vec3, c: math.Vec3, n: math.Vec3, x: 
     }
     let low = std.f32.min(a.y, std.f32.min(b.y, c.y))
     let high = std.f32.max(a.y, std.f32.max(b.y, c.y))
-    if n.y.abs() < 1.0e-9 { return .Some((low, high)) }
+    if n.y.abs() < STEEP * n.length() { return if high - low > LAYER { within_cell(ps, x, z) } else { .Some((low, high)) } }
     let y = a.y - (n.x * (x - a.x) + n.z * (z - a.z)) / n.y
     let spread = (n.x.abs() + n.z.abs()) * half / n.y.abs()
     .Some((std.f32.clamp(y - spread, low, high), std.f32.clamp(y + spread, low, high)))
@@ -214,8 +262,8 @@ priv fn spread(v: Voxels, mut floor: Vec<u16>, x: i32, z: i32, layer: u16) -> Ve
 }
 
 /// The layer of the floor in each cell that small steps reach from the start. The first floor under the start can be a
-/// roof or a table, so pieces that are smaller than `PIECE` only count when there is nothing larger close by.
-priv fn reach(v: Voxels) -> Vec<u16> {
+/// roof or a table, so pieces of less than `least` cells only count when there is nothing larger close by.
+priv fn reach(v: Voxels, least: u64) -> Vec<u16> {
     let floor: Vec<u16> = std.Vec.filled(SIDE * SIDE, NO_FLOOR)
     let tried: Vec<u16> = std.Vec.filled(SIDE * SIDE, NO_FLOOR)
     let best: Vec<(u32, u16)> = []
@@ -231,7 +279,7 @@ priv fn reach(v: Voxels) -> Vec<u16> {
                     layer -= STEP
                     if f == NO_FLOOR || tried[column] == f { continue }
                     let cells = spread(v, mut floor, middle + dx, middle + dz, f)
-                    if cells.len() >= PIECE { return floor }
+                    if cells.len() >= least { return floor }
                     if cells.len() > best.len() { best = [(i, floor[i.to_u64()]) for i in cells] }
                     for i in cells {
                         tried[i.to_u64()] = floor[i.to_u64()]
@@ -288,15 +336,37 @@ priv fn heights(v: Voxels, floor: [u16]) -> Vec<f32> {
     out
 }
 
-/// Marks the cells where a body of 0.3 meters fits and that belong together with the ones at the start.
-priv fn connected(floor: [u16]) -> Vec<bool> {
+/// The cells in the middle of doorways, where a body gets through.
+priv fn in_doorways(s: ichor.scene.Scene, v: Voxels) -> Vec<bool> {
+    let out: Vec<bool> = std.Vec.filled(SIDE * SIDE, false)
+    for d in s.doorways {
+        let (side, along) = (d.half.x - BODY, d.half.z + DOORSTEP)
+        let (c, n) = (std.f32.cos(d.heading), std.f32.sin(d.heading))
+        let reach = side + along
+        for z in cell_along(d.at.z - reach, v.z)..=cell_along(d.at.z + reach, v.z) {
+            for x in cell_along(d.at.x - reach, v.x)..=cell_along(d.at.x + reach, v.x) {
+                if !inside(x, z) { continue }
+                let dx = v.x + (x.to_f32() + 0.5) * CELL - d.at.x
+                let dz = v.z + (z.to_f32() + 0.5) * CELL - d.at.z
+                if (dx * c + dz * n).abs() <= side && (dz * c - dx * n).abs() <= along { out[index(x, z)] = true }
+            }
+        }
+    }
+    out
+}
+
+/// Marks the cells where a body of 0.3 meters fits and that belong together with the ones at the start. Beside something higher
+/// than a step it does not fit, so nobody goes up the side of a car whose front begins low.
+priv fn connected(floor: [u16], doorway: [bool], least: u64) -> Vec<bool> {
     let fits: Vec<bool> = std.Vec.filled(floor.len(), false)
     let last = SIDE.to_i32() - 1
+    // Two stairs that run across the grid can be between a cell and the one at its corner.
+    let near: fn(u16, u16, u64) -> bool = { a, b, k => b != NO_FLOOR && (a.to_i32() - b.to_i32()).abs() <= STEP + (if k < 4 { 0 } else { 3 }) }
     for z in 1..last {
         for x in 1..last {
             let ok = floor[index(x, z)] != NO_FLOOR
-            for k in 0..8 { ok = ok && floor[index(x + AROUND[k].0, z + AROUND[k].1)] != NO_FLOOR }
-            fits[index(x, z)] = ok
+            for k in 0..8 { ok = ok && near(floor[index(x, z)], floor[index(x + AROUND[k].0, z + AROUND[k].1)], k) }
+            fits[index(x, z)] = ok || doorway[index(x, z)] && floor[index(x, z)] != NO_FLOOR
         }
     }
     // The start itself can be in a corner that leads nowhere, so small pieces do not count.
@@ -328,7 +398,7 @@ priv fn connected(floor: [u16]) -> Vec<bool> {
                 if piece.len() > best.len() { best = move piece }
             }
         }
-        if best.len() >= PIECE / 4 { break }
+        if best.len() >= least / 4 { break }
     }
     let out: Vec<bool> = std.Vec.filled(floor.len(), false)
     for i in best { out[i.to_u64()] = true }
@@ -449,11 +519,17 @@ priv fn kinds(floor: [u16], height: [f32], room: [u8]) -> Vec<u8> {
 }
 
 /// Finds the ground around `start`, which is anywhere above it.
-pub fn Ground.new(s: ichor.scene.Scene, start: math.Vec3) -> Ground {
+pub fn Ground.new(s: ichor.scene.Scene, start: math.Vec3) -> Ground { Ground.of_least(s, start, PIECE) }
+
+/// Finds the ground right below `start`, where someone stands: a small closed room counts as well.
+pub fn Ground.under(s: ichor.scene.Scene, start: math.Vec3) -> Ground { Ground.of_least(s, start, CLOSET) }
+
+priv fn Ground.of_least(s: ichor.scene.Scene, start: math.Vec3, least: u64) -> Ground {
     let v = voxels(s, start)
-    let floor = reach(v)
+    let floor = reach(v, least)
     let height = heights(v, floor)
-    let room = rooms(connected(floor))
+    let doorway = in_doorways(s, v)
+    let room = rooms(connected(floor, doorway, least))
     let kind = kinds(floor, height, room)
     let spots: Vec<u32> = []
     for i in 0..room.len() {
@@ -467,7 +543,7 @@ pub fn Ground.new(s: ichor.scene.Scene, start: math.Vec3) -> Ground {
         if wide { spots.push(i.to_u32()) }
     }
     if spots.len() < 100 { for i in 0..room.len() { if room[i] > 0 { spots.push(i.to_u32()) } } }
-    Ground { x: v.x, z: v.z, height, free_room: room.clone(), blocks: std.Vec.filled(room.len(), 0u16), room, kind, spots }
+    Ground { x: v.x, z: v.z, height, free_room: room.clone(), blocks: std.Vec.filled(room.len(), 0u16), doorway, tight: std.Vec.filled(room.len(), 0u16), room, kind, spots }
 }
 
 /// The cell that a place is in. Places outside the grid take the nearest cell.
@@ -508,7 +584,7 @@ pub fn Ground.height_at(g: Ground, x: f32, z: f32) -> f32 {
 /// distance to walls.
 pub fn Ground.cost(g: Ground, cell: u64) -> f32 {
     let edge: f32 = match g.room[cell] { 1 => 0.9, 2 => 0.4, 3 => 0.15, _ => 0.0 }
-    (if g.kind[cell] == ROAD { ROAD_COST } else { 1.0 }) + edge
+    (if g.kind[cell] == ROAD { g.road } else { 1.0 }) + edge
 }
 
 /// Whether a body can go straight from one place to another.

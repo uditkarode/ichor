@@ -4,6 +4,7 @@ import type { Q4, V3 } from "./host.js"
 import { CHAIR_FRONT, GESTURES, handle, isLarge, KNOCKS, middleOf, standOff, startAct, touches, WHOLE } from "./moves.js"
 import type { PersonState, ThingState, World } from "./world.js"
 import { add, ahead, byHeading, clamp, distance, dot, flat, headingTo, RADIANS, scale, sub, unit, wrapped } from "./vec.js"
+import { short } from "./story.js"
 
 export type TaskName = "goTo" | "follow" | "flee" | "patrol" | "lookAt" | "lookAround" | "sit" | "stand" | "fall" | "use" | "pickUp" | "putDown" | "handOver" | "throw" | "knock" | "act" | "wait" | "none"
 export interface TaskState {
@@ -156,6 +157,7 @@ function giveUp(w: World, p: PersonState): void {
   const name = p.task.name
   p.task = resting(w.s.time)
   p.sneaks = false
+  w.story.add(w.s.time, `${p.name} is stuck`, `${p.name} is stuck at ${short(p.at)}, in the task ${name}`)
   w.tell(p, "stuck", { task: name })
 }
 

@@ -252,7 +252,7 @@ priv fn touches_of(m: Motion, met: [Met], planes: [bbox3d.CollisionPlane]) -> Ve
         let t = Touch {
             body: if data > 0 && !person { .Some(data - 1) } else { .None }
             person: if person { .Some(data - FIRST_PERSON) } else { .None }
-            kind: kind.to_u8()
+            kind: kind_in(kind)
             normal: n
         }
         if !out.any(|o| o.body == t.body && o.person == t.person && o.kind == t.kind && o.normal.dot(t.normal) > 0.9) { out.push(t) }

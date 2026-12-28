@@ -11,8 +11,8 @@ priv const MOST_PART_WORDS: u64 = 16777216
 /// Words that one dispatch fills.
 priv const WORDS_AT_ONCE: u64 = 1048576
 
-/// The map, and where in it the triangles of each mesh begin that it has.
-struct Holes { map: ichor.gpu.HoleMap = ichor.gpu.HoleMap {}, first: Map<u32, u32> = Map.new() }
+/// The map, where in it the triangles of each mesh begin that it has, and a number for what it was made from.
+struct Holes { map: ichor.gpu.HoleMap = ichor.gpu.HoleMap {}, first: Map<u32, u32> = Map.new(), number: u64 = 0 }
 
 /// The texture coordinates of a triangle's corners, as bits, and its material.
 @derive(Copy, Eq, Hash) priv struct Cut { u0: u32, v0: u32, u1: u32, v1: u32, u2: u32, v2: u32, material: u32 }
@@ -38,12 +38,14 @@ priv fn splits_for(texels: f32, wanted: f32) -> u32 {
 /// The words of a triangle that is split so often.
 priv fn part_words(splits: u32) -> u64 { if splits > 2 { 1u64 << (2 * splits - 4) } else { 1 } }
 
-/// Triangles of all meshes with holes. Those that look the same count once.
-fn find_holes(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders, s: ichor.scene.Scene, list: [ichor.gpu.Texture], textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer) -> Holes needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
+/// Triangles of all meshes with holes. Those that look the same count once. `keys` are those of the pictures, and `had` is
+/// a map that is taken over when it is the same.
+fn find_holes(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders, s: ichor.scene.Scene, list: [ichor.gpu.Texture], keys: [str], textures: ichor.gpu.Buffer, materials: ichor.gpu.Buffer, had: Holes) -> Holes needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let first: Map<u32, u32> = Map.new()
     let of: Vec<u32> = []
     let cuts: Map<Cut, u32> = Map.new()
     let texels: Vec<f32> = []
+    let number: u64 = 0
     for m in 0..s.meshes.len() {
         let mesh = s.meshes[m]
         let material = s.materials[mesh.material.to_u64()]
@@ -60,10 +62,14 @@ fn find_holes(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders, s: ichor.scene.Sce
                 texels.push(cut.texels(size))
                 cuts.insert(cut, n)
             }
+            number = number_of(number, [n, cut.u0, cut.v0, cut.u1, cut.v1, cut.u2, cut.v2])
             of.push(n)
         }
+        number = number_of(number, material_words([material]))
+        if texture != ichor.scene.NO_TEXTURE { for c in keys[texture.to_u64()].chars() { number = number_of(number, [c]) } }
     }
     if of.len() == 0 { return Holes {} }
+    if number == had.number { return Holes { map: had.map, first, number } }
 
     // Larger parts, until all fit.
     let wanted = TEXELS_OF_PART
@@ -136,7 +142,7 @@ fn find_holes(dev: ichor.gpu.Device, bake: ichor.gpu.Shaders, s: ichor.scene.Sce
     }
     let map = ichor.gpu.Gpu.new_hole_map(dev, parts, split, [index[n.to_u64()] for n in of])?
     for x in [parts, found, works, block] { ichor.gpu.Gpu.free_buffer(dev, x) }
-    Holes { map, first }
+    Holes { map, first, number }
 }
 
 test "a triangle is split until its parts are small" {
