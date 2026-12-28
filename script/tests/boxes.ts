@@ -17,7 +17,7 @@ const level = (a: Block, b: Block): boolean => Math.abs(a.at[1] - b.at[1]) < a.h
 
 /** `walls` are the boxes of the scene, which can have doorways cut into them. `things` are counted from 0, and nothing stands for one that is gone. */
 export function engine(base: Base, walls: readonly Block[], things: readonly (Block | null)[] = [], sizes: Readonly<Record<string, V3>> = {}): Boxes {
-  const solid = base.boxes.map(b => b.block), count: Record<string, number> = {}
+  const solid = base.boxes.filter(b => !b.thin).map(b => b.block), count: Record<string, number> = {}
   const tick = (what: string): void => { count[what] = (count[what] ?? 0) + 1 }
   const holesIn = new Map(walls.map(w => [w, base.cuts.filter(c => meet(flat(c), flat(w)))]))
   /** Whether a box cuts into a wall, where a doorway in it can take away what they share. */

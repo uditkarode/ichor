@@ -91,6 +91,8 @@ const LONGEST_WAIT: f32 = 600.0
 const WIDEST: u64 = 16384
 /// Meters.
 const STEPS_HEARD: f32 = 22.0
+priv const ROOM_RAYS: u64 = 16
+priv const ROOM_REACH: f32 = 25.0
 
 pub fn Session.new(move r: ichor.render.Renderer, move motion: ichor.motion.Motion, move people: People, move hearing: Hearing) -> Session {
     let f = r.camera.forward
@@ -287,7 +289,7 @@ fn Session.run_on(mut s: Session, frames: u64, seconds: f32) needs { ichor.gpu.G
 }
 
 /// Moves the world on by `seconds`, up to where it can be drawn.
-priv fn Session.come_to(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
+fn Session.come_to(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     let left = seconds
     while left > ichor.motion.LONGEST {
         s.live(ichor.motion.LONGEST)?
@@ -298,6 +300,20 @@ priv fn Session.come_to(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ich
     s.frames += 1
     s.fit()?
     s.r.between = s.between
+    s.r.indoors = s.room_around(if s.eyes_on is .Some(b) { s.camera_beside(b).eye } else { s.r.camera.eye })
+}
+
+/// How much of a room is around a point: 0 where a quarter of the ways up and to the sides lead into the open, and 1 where
+/// nearly all of them end at a ceiling or a wall.
+priv fn Session.room_around(s: Session, at: math.Vec3) -> f32 {
+    let ends: f32 = 0.0
+    for i in 0..ROOM_RAYS {
+        // Evenly over the upper half of a ball.
+        let y = (i.to_f32() + 0.5) / ROOM_RAYS.to_f32()
+        let (flat, turn) = (std.f32.sqrt(1.0 - y * y), i.to_f32() * 2.399963)
+        if s.motion.ray(at, math.Vec3.new(flat * std.f32.cos(turn), y, flat * std.f32.sin(turn)), ROOM_REACH) is .Some(_) { ends += 1.0 }
+    }
+    std.f32.clamp((ends / ROOM_RAYS.to_f32() - 0.75) / 0.2, 0.0, 1.0)
 }
 
 /// Draws the world once more as it is, without time going by.
@@ -326,6 +342,7 @@ pub fn Session.flow(mut s: Session, seconds: f32, rate: f64) needs { ichor.gpu.G
     s.hearing.update(s.motion, s.r.camera.eye, s.r.look.wind, seconds, 1000, TRACE_NS)
     s.frames += 1
     s.fit()?
+    s.r.indoors = s.room_around(s.r.camera.eye)
     s.r.between = worth_making(s.load * rate / 1000.0, s.between, s.r.between)
     s.paint_screens()?
     s.r.draw_ahead(seconds)?
@@ -408,7 +425,10 @@ fn Session.live(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.scrip
     s.people.step(mut s.motion, if s.player.on { s.player.eyes() } else { s.r.camera.eye }, seconds)?
     s.people_ms = (std.perf.now_ns() - began).to_f64() / 1000000.0
     s.people.settle(mut s.r.world)
-    if plays { s.show_held(seconds)? }
+    if plays {
+        s.show_held(seconds)?
+        s.show_effects()?
+    }
     if s.hearing.on {
         for a in s.people.all {
             if !a.shown || a.now.at.distance(s.r.camera.eye) > STEPS_HEARD { continue }
@@ -593,7 +613,10 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         }
         "look" => {
             s.remember()
-            if w.text("x") is .Some(_) {
+            if w.plain.len() > 0 {
+                if !s.player.on || s.plays.len() == 0 { fail Refused { why: "only the player of a game can look at something by its name", example: "look x=-14 y=1.2 z=12" } }
+                s.move_player("look", std.json.encode(w.plain[0]))?
+            } else if w.text("x") is .Some(_) {
                 let e = s.r.camera.eye
                 let d = math.Vec3.new(w.number("x", 0.0)?, w.number("y", e.y)?, w.number("z", 0.0)?).sub(e).normalize_or_zero()
                 s.yaw = std.f32.atan2(d.x, -d.z) / RADIANS
@@ -795,6 +818,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
         "listen" => s.listen(w, mut j)?
         "compare" => s.compare(w, mut j)?
         "bench" => s.bench(w, mut j)?
+        "cost" => s.cost(w, mut j)?
         "flicker" => s.flicker(w, mut j)?
         "record" => s.record(w, mut j)?
         "game" => {

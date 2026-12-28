@@ -6,6 +6,7 @@ import { Bot, Failed, moment, watched } from "./bot.js"
 import { Bots } from "./bots.js"
 import { sorted } from "./defs.js"
 import type { Data, Files, KindDef, ModelDef, PlaceDef } from "./defs.js"
+import { forEffects, makesEffects } from "./effects.js"
 import { unlit } from "./handover.js"
 import type { Base, Filling, MaterialMade, ModelMade } from "./handover.js"
 import { host } from "./host.js"
@@ -206,6 +207,10 @@ const calls: Record<string, (text: string) => unknown> = {
     const lit = [...models].filter(m => !m.endsWith(unlit("")))
     filling = { models: [...lit.map(made), ...lit.filter(m => all.has(unlit(m))).map(m => ({ ...made(m), name: unlit(m), off: m }))], things, people, player: figure ?? (view === "behind" ? library.figures[0] ?? null : null) }
     filled = mark(`${name} ${JSON.stringify([things, people])}`)
+    if (scripts().some(f => makesEffects(host.file(`${f}.js`)))) {
+      const { models: more, ...others } = forEffects()
+      filling = { ...filling, ...others, models: [...filling.models, ...more] }
+    }
     laid!.count(things.map(t => t.name))
     laidOut.add(name)
     found.failed.push(...problems.map(told))
@@ -243,9 +248,10 @@ const calls: Record<string, (text: string) => unknown> = {
   /** One frame of the live game. The engine gives the keys that went down as they are called on the keyboard. */
   engine_tick(text: string) {
     const w = running()
-    const i = JSON.parse(text) as Input & Handling & { size: [number, number]; pressed?: string; put?: string | V3 }
-    // What `ichor do click` and `ichor do put` did between two frames.
+    const i = JSON.parse(text) as Input & Handling & { size: [number, number]; pressed?: string; put?: string | V3; look?: string }
+    // What `ichor do click`, `ichor do put` and `ichor do look` did between two frames.
     if (i.pressed !== undefined) { screens!.click(w, i.pressed); return undefined }
+    if (i.look !== undefined) { w.playerFace.lookAt(i.look); return shown(w, true) }
     if (i.put !== undefined) {
       const x = typeof i.put === "string" && (w.thing(i.put) ?? w.person(i.put)) ? i.put : null
       const who = x === null ? undefined : w.person(x)
@@ -339,6 +345,12 @@ const calls: Record<string, (text: string) => unknown> = {
 
   engine_save() { return saved(running().s) },
 
+  /** What the rules cost in each tick since the call with "begin", in milliseconds. */
+  engine_costs(text: string) {
+    const { costs } = running()
+    if (text === "begin") { costs.again(); return undefined }
+    return costs.most(8)
+  },
   /** The screens that show now as text, and what is wrong with them. */
   engine_screens() { return screens!.told(running()) },
 
@@ -494,6 +506,8 @@ const takeProblems = (w: World): (Told & { rule: string; count: number })[] => {
   return out
 }
 
+/** The files of the game that the scripts were read from. */
+const scripts = (): string[] => Object.keys((globalThis as unknown as { files_of_game: Record<string, unknown> }).files_of_game)
 const isModel = (name: string): boolean => game().files.models.has(name) || name in game().library.models
 /** The models that a file names. A name that is put together from parts can be that of any model of the game. */
 function modelsIn(text: string): string[] {
@@ -563,6 +577,7 @@ function goOn(w: World, kept: Kept | null): void {
   const { s } = w
   holdAll(w)
   w.resettle()
+  w.tellEffects(true)
   s.things.forEach((t, i) => {
     for (const [model, copies] of Object.entries(t.copies)) {
       host.copies(i, model, copies.bytes)
@@ -598,14 +613,14 @@ function fresh(seed: number): WorldState {
     place: laid!.name, time: 0, tick: 0, dt: 1 / 60, dice: seed | 0, stage: "play", ending: "", shared: { ...copy(files.game.state), ...copy(arrival?.shared) },
     things: f.things.map(t => ({
       name: t.name, kind: t.kind, state: { ...copy(files.kinds.get(t.kind)!.state), ...copy(brought.get(t.name)?.state ?? def.things[t.name]!.where["state"]) }, home: { at: [...t.at], turn: [...t.turn] },
-      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: brought.has(t.name) ? "player" : null, model: t.model, lit: true, copies: {}, showed: {},
+      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: brought.has(t.name) ? "player" : null, model: t.model, lit: true, effect: null, copies: {}, showed: {},
     })),
     people: f.people.map(p => {
       const where = def.things[p.name]!.where
       return person(p.name, p.kind, p.at, p.heading, { ...copy(files.characters.get(p.kind)!.state), ...copy(where["state"]) }, (where["patrol"] as string[] | undefined) ?? [], (where["wait"] as number | undefined) ?? 2)
     }),
     player: { ...person("player", "player", start.at, start.heading, {}, [], 0), items: [...brought.keys()], pitch: 0, velocity: [0, 0, 0], grounded: true, runs: false, height: 1.64, lit: 1, target: null, hint: null },
-    timers: [], touching: [], inside: {}, screens: NO_SCREENS, look: null, next: null, arrival,
+    timers: [], effects: [], effects_made: 0, touching: [], inside: {}, screens: NO_SCREENS, look: null, next: null, arrival,
   }
   host.reset()
   f.things.forEach((t, i) => {
@@ -628,13 +643,15 @@ function carryOver(from: WorldState, to: WorldState, kept: Kept | null = null): 
   Object.assign(to, { time: from.time, tick: from.tick, dt: from.dt, dice: from.dice, stage: from.stage, ending: from.ending, touching: from.touching, inside: from.inside, screens: { ...NO_SCREENS, ...from.screens }, look: from.look ?? null })
   if (kept && from.next && from.next.saved === undefined && files.places.has(from.next.place)) to.next = from.next
   keepState(from.shared, to.shared)
+  to.effects = (from.effects ?? []).filter(e => e.thing === null || to.things.some(t => t.name === e.thing))
+  to.effects_made = from.effects_made ?? 0
   to.player = { ...to.player, ...from.player, items: from.player.items.filter(i => to.things.some(t => t.name === i)) }
   host.stand(to.player.at)
   to.things.forEach((t, i) => {
     const was = from.things.find(x => x.name === t.name && x.kind === t.kind)
     if (!was) return
     keepState(was.state, t.state)
-    Object.assign(t, { holder: was.holder, gone: was.gone, copies: was.copies, showed: was.showed })
+    Object.assign(t, { holder: was.holder, gone: was.gone, copies: was.copies, showed: was.showed, effect: was.effect ?? null })
     if (kept || same(was.home, t.home) || same(was.pose.now, t.pose.now)) t.pose = was.pose
     if (kept && isExact(kept, filled)) Object.assign(t, { home: was.home, at: was.at, turn: was.turn, shown: was.shown, model: was.model, lit: was.lit })
     else if (kept?.moved.includes(t.name)) {
