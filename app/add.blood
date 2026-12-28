@@ -1,0 +1,80 @@
+/// `ichor add character`: a figure for a game out of a model from anywhere. tools/add_character.py does the work.
+namespace ichor
+
+priv const ADD_EXAMPLE: str = "ichor add character from=downloads/thief.glb game=games/heist name=thief height=1.75"
+/// What it takes, and the options of the tool for that.
+priv const ADD_OPTIONS: [(str, str); 5] = [("from", "--from"), ("game", "--game"), ("name", "--name"), ("height", "--height"), ("moves", "--moves")]
+/// The first time, uv fetches what the tool needs.
+priv const LONGEST_ADD_NS: u64 = 1_200_000_000_000
+const GET_UV: str = "uv is missing, which runs the tool for this. On macOS and Linux get it with: curl -LsSf https://astral.sh/uv/install.sh | sh, or with: brew install uv. On Windows with: winget install astral-sh.uv. Then run this again"
+
+/// An answer that says what was wrong with a command, in the form of the answers about games.
+priv fn not_added(why: str, valid: [str], example: str) -> str {
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_bool("ok", false)
+    j.key("failed")
+    j.begin_array()
+    j.begin_object()
+    j.field_str("why", why)
+    if valid.len() > 0 { put_names(mut j, "valid", valid) }
+    if example != "" { j.field_str("example", example) }
+    j.end_object()
+    j.end_array()
+    j.end_object()
+    j.finish()
+}
+
+/// Checks what follows `ichor add` and returns the arguments of the tool, or why there are none.
+priv fn arguments_of(args: [str]) -> Result<Vec<str>, str> {
+    let what = if args.len() > 0 { args[0].clone() } else { "" }
+    if what != "character" { return .Err { error: not_added(if what == "" { "add needs to know what" } else { "there is no way to add \"$what\"" }, ["character"], ADD_EXAMPLE) } }
+    let out: Vec<str> = []
+    for a in args[1..] {
+        if a.starts_with("engine=") { continue }
+        let before = out.len()
+        // One argument each, so that a value that begins with a dash is still a value.
+        for o in ADD_OPTIONS { if a.starts_with("${o.0}=") { out.push("${o.1}=${a[o.0.len() + 1..]}") } }
+        if out.len() == before { return .Err { error: not_added("\"$a\" is no option of add character", ["${o.0}=" for o in ADD_OPTIONS], ADD_EXAMPLE) } }
+    }
+    for need in ["from", "game"] { if option(args, need) is .None { return .Err { error: not_added("add character needs $need=", ["${o.0}=" for o in ADD_OPTIONS], ADD_EXAMPLE) } } }
+    .Ok { value: out }
+}
+
+/// Makes a figure for a game and returns what the tool answers.
+fn add_to_game(engine: str, args: [str]) -> str needs { std.sys.Process } fails { std.sys.IoError } {
+    let given = match arguments_of(args) { .Ok { value } => value, .Err { error } => { return error } }
+    let c = std.sys.command("uv")
+    c.args = ["run", "--quiet"]
+    c.args.push(std.path.join(engine, "tools/add_character.py"))
+    c.args.append_move(move given)
+    c.timeout_ns = LONGEST_ADD_NS
+    let output = try { std.sys.Process.run_status(c)? } catch {
+        std.sys.IoError { kind, .. } => {
+            return not_added(match kind { .NotFound => GET_UV.clone(), .TimedOut => "the tool did not end within 20 minutes", _ => "uv can't be run: $kind" }, [], "")
+        }
+    }
+    let answer = output.stdout.trim()
+    if answer.starts_with("{\"ok\":") { return answer.clone() }
+    not_added("the tool ended without an answer: ${last_lines(output.stderr)}", [], "")
+}
+
+/// The end of what a program said.
+priv fn last_lines(text: str) -> str {
+    let lines = [l.clone() for l in text.trim().split("\n")]
+    std.text.join([l.clone() for l in lines[std.num.max(lines.len(), 6) - 6..]], "\n")
+}
+
+test "add says what it takes" {
+    let why: fn([str]) -> str = { args => match arguments_of(args) { .Ok { .. } => "", .Err { error } => error } }
+    assert why([]).contains("\"valid\":[\"character\"]")
+    assert why(["character", "from=a.glb"]).contains("needs game=")
+    assert why(["character", "from=a.glb", "size=2"]).contains("\\\"size=2\\\" is no option")
+    assert why(["character", "from=a.glb", "game=g"]) == ""
+    assert is_refusal(why(["dog"]))
+}
+
+test "values of add keep what is behind the first equals sign" {
+    let .Ok { value } = arguments_of(["character", "from=a=b.glb", "game=-g", "engine=x"]) else { std.test.fail_msg("refused"); return }
+    assert value == ["--from=a=b.glb", "--game=-g"]
+}
