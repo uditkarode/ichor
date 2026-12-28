@@ -66,6 +66,39 @@ priv fn run_make(args: [str]) -> str needs { ichor.gpu.Gpu, ichor.script.Js, std
     made.answer
 }
 
+priv fn Fits.tell(f: Fits, mut j: std.json.Writer, name: str) {
+    if f.list.len() == 0 { return }
+    put_names(mut j, name, [others_line(x) for x in f.list])
+    if f.sure && f.without.len() > 0 { put_names(mut j, "${name}_lacks", f.without) }
+    if !f.sure { j.field_str("${name}_note", "none of these is what the words name, but something about it") }
+}
+
+/// Runs `ichor find`: what fits a few words, here and at Poly Haven, without a file of the game that changes.
+fn look_for(args: [str]) -> str needs { ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, std.sys.IoError } {
+    let words = made_of_words(args)
+    let example = "ichor find \"bread oven\""
+    if words == "" { fail Refused { why: "find needs a few words about what it is", example } }
+    let folders = ichor.game.Folders { engine: std.path.resolve(option(args, "engine") ?? ".")?, game: std.path.resolve(option(args, "game") ?? ".")? }
+    let library = library_of(folders.engine, folders.game)?
+    let size = size_in(option(args, "size"))?
+    let kind = option(args, "kind") ?? ""
+    if kind != "" && kind != "model" && kind != "material" { fail Refused { why: "$kind is no kind of thing to find", valid: ["model", "material"] } }
+    let found = found_in(folders, library, words, kind, size, "")?
+    let note = ""
+    let list = try { poly_haven(folders, found.want)? } catch { Refused { why, .. } => { note = why; "" }, _ => ? }
+    if list != "" { found = found_in(folders, library, words, found.want, size, list)? }
+    let j = std.json.Writer.new()
+    j.begin_object()
+    j.field_bool("ok", true)
+    j.field_str("of", found.want)
+    found.here.tell(mut j, "here")
+    found.there.tell(mut j, "poly_haven")
+    if note != "" { j.field_str("note", note) }
+    j.field_str("next", if found.here.sure && found.want == "model" { "put(\"${found.here.list[0].id}\", { ... }) in a place uses one of here by its name" } else if found.there.list.len() > 0 { "ichor make \"${found.there.list[0].id}\" fetches that one, and any other of these by its name" } else { "ichor make \"$words\" writes a gray box that holds its place" })
+    j.end_object()
+    j.finish()
+}
+
 /// The words of a call without its options.
 fn made_of_words(args: [str]) -> str { std.text.join([a.clone() for a in args if !MAKE_OPTIONS.any(|o| a.starts_with("$o="))], " ").trim().clone() }
 
@@ -131,7 +164,10 @@ fn make_thing(folders: ichor.game.Folders, library: str, args: [str]) -> MadeThi
         if found.there.sure && !(here && found.here.sure && found.here.without.len() <= found.there.without.len()) {
             for i in 0..std.num.min(found.there.list.len(), MOST_TRIED) {
                 let c = found.there.list[i]
-                if c.triangles > MOST_TRIANGLES { continue }
+                if c.triangles > MOST_TRIANGLES {
+                    notes.push("${c.id} is left out: it has ${c.triangles} triangles, and $MOST_TRIANGLES are the most")
+                    continue
+                }
                 let others = [others_line(x) for x in found.there.list if x.id != c.id]
                 let made = try { fetch_thing(folders, c, want, name ?? free_name(folders, found.name)?, size, others)? } catch {
                     ichor.scene.BadFile { why, .. } => { notes.push("${c.id}: $why"); continue }

@@ -32,11 +32,16 @@ type Sort = "strong" | "weak" | "strays" | "explores"
 /** What each seed is, in turns. */
 const SORTS: readonly Sort[] = ["strays", "explores", "strong", "strays", "explores", "weak"]
 
+/** Each sort in words. */
+const WHO: Record<Sort, string> = { strong: "someone good who goes the known way", weak: "someone slow and clumsy who goes the known way", strays: "someone who leaves the known way for a while", explores: "someone who explores" }
+
 interface Ran {
   seed: number
   sort: Sort
   end: "won" | "lost" | "left" | "stuck" | "time"
   ending: string
+  /** Where the player was at the end. */
+  at: V3
   /** The first step of the test that did not work. */
   fails: string
   ticks: number
@@ -146,7 +151,7 @@ export class Bots {
     if (stage !== "play") p.epilogue()
     this.note(w, p)
     this.ran.push({
-      seed, sort, ending, fails: p.failed[0] ? `${p.failed[0].step}: ${p.failed[0].why}` : "", ticks: p.ticks, quiet: quiet(p),
+      seed, sort, ending, at: [...w.s.player.at], fails: p.failed[0] ? `${p.failed[0].step}: ${p.failed[0].why}` : "", ticks: p.ticks, quiet: quiet(p),
       end: won ? "won" : stage === "lost" ? "lost" : w.s.next ? "left" : stuck ? "stuck" : "time",
       troubles: troubles.map(t => ({ ...t, told: t.error === undefined ? null : told(t.error) })),
     })
@@ -208,7 +213,7 @@ export class Bots {
     const p = this.now!
     this.note(p.w, p)
     const trouble = { what: "error" as const, why: "", key: `${wrong.why} ${wrong.at?.split(":")[0] ?? ""}`, tick: p.ticks, at: p.w.s.player.at, told: wrong }
-    this.ran.push({ seed, sort: "explores", end: "stuck", ending: "", fails: "", ticks: p.ticks, quiet: 0, troubles: [trouble] })
+    this.ran.push({ seed, sort: "explores", end: "stuck", ending: "", at: [...p.w.s.player.at], fails: "", ticks: p.ticks, quiet: 0, troubles: [trouble] })
   }
 
   // --- The answer
@@ -224,15 +229,21 @@ export class Bots {
       if (t.tick < had.t.tick) { had.t = t; had.seed = r.seed }
     }
     const spot = (at: V3): string => `${w.map.areaOf(at) ?? "no area"} [${at.map(rounded).join(", ")}]`
+    const again = (seed: number, second: number): string => `ichor do replay bots${this.files.places.size > 1 ? ` place=${this.place}` : ""} seed=${seed} at=${rounded(second)}${this.seconds === 60 ? "" : ` seconds=${this.seconds}`}`
     const w = this.begin(1)
     const order = ["error", "fell", "stuck", "lost"]
     const findings: object[] = [...all.values()].sort((a, b) => order.indexOf(a.t.what) - order.indexOf(b.t.what) || b.runs - a.runs).map(({ t, seed, runs, spots }) => ({
       what: t.what === "lost" ? "lost goal" : t.what, why: t.told ? `${t.why ? `${t.why}: ` : ""}${t.told.why}` : t.why, ...(t.told?.at ? { at: t.told.at } : {}), ...(t.told?.valid ? { valid: t.told.valid } : {}), ...(t.told?.example ? { example: t.told.example } : {}),
       where: spot(t.at), ...(t.what === "fell" && spots.length > 1 ? { also: spots.filter(s => distance(s, t.at) > APART).slice(0, 3).map(spot) } : {}), runs, seed, second: rounded(t.tick * TICK),
-      replay: `ichor do replay bots${this.files.places.size > 1 ? ` place=${this.place}` : ""} seed=${seed} at=${rounded(t.tick * TICK + 1)}${this.seconds === 60 ? "" : ` seconds=${this.seconds}`}`,
+      replay: again(seed, t.tick * TICK + 1),
     }))
     const won = ran.filter(r => r.end === "won")
     const lost = ran.filter(r => r.end === "lost")
+    // The first to lose in each area, for whoever wants to look at how that went.
+    const losses = lost.filter((r, i) => lost.findIndex(o => w.map.areaOf(o.at) === w.map.areaOf(r.at) && o.ending === r.ending) === i).slice(0, 4).map(r => ({
+      where: spot(r.at), second: rounded(r.ticks * TICK), ...(r.ending ? { ending: r.ending } : {}), who: WHO[r.sort], runs: lost.filter(o => w.map.areaOf(o.at) === w.map.areaOf(r.at) && o.ending === r.ending).length,
+      replay: again(r.seed, Math.max(r.ticks * TICK - 5, 0)),
+    }))
     const endings = [...new Set(lost.map(r => r.ending))].slice(0, 3)
     const strong = ran.filter(r => r.sort === "strong" && r.end !== "stuck")
     if (def.goal && !this.ways.length && !won.length) findings.push({ what: "goal", why: `no test and none of ${ran.length} bots reaches the goal${lost.length ? `. ${lost.length} lose: ${endings.join(" / ")}` : ""}`, at: `places/${this.place}.ts`, example: "write a test that reaches the goal, and the bots start from it" })
@@ -251,8 +262,9 @@ export class Bots {
     return {
       ok: !findings.length, place: this.place, runs: ran.length, won: won.length, lost: lost.length,
       ...(this.ways.length ? { way: this.ways.map(x => x.name).join(", "), ...(times.length ? { seconds_to_goal: Math.round(times[times.length >> 1]!) } : {}) } : {}),
+      ...(losses.length ? { losses } : {}),
       ...(findings.length ? { findings: findings.slice(0, MOST) } : {}), ...(note ? { note } : {}), ...(findings.length > MOST ? { more_findings: findings.length - MOST } : {}),
-      ...(Object.keys(never).length ? { never } : {}),
+      ...(Object.keys(never).length ? { never, never_means: `what none of the ${ran.length} players came to. ${ran.filter(r => r.sort === "explores").length} of them explored for ${this.seconds} s, and the others went the known way. seconds= gives them longer` } : {}),
       feel: feel({ walk: pace(walk), run: pace(run), sneak: pace(sneak), ...(calm.length ? { quiet: calm[calm.length >> 1]! } : {}), ...(strongLose === undefined ? {} : { strong_lose: strongLose }), ...(weakLose === undefined ? {} : { weak_lose: weakLose }) }),
     }
   }
@@ -261,7 +273,7 @@ export class Bots {
   private never(w: World): { areas?: Record<string, string>; unused?: string[]; rules?: string[] } {
     const { files, def } = this
     const areas = Object.fromEntries(Object.keys(def.areas ?? {}).filter(a => !this.went.has(a)).map(a => {
-      const at = w.map.at(a)
+      const at = w.map.before(a, w.s.player.at)
       return [a, at && host.way(w.s.player.at, at) ? "there is a way to it" : "there is no way to it at the start"]
     }))
     const things = Object.entries(def.things).filter(([name, put]) => {
