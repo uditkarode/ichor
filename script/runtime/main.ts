@@ -537,7 +537,7 @@ function fresh(seed: number): WorldState {
       return person(p.name, p.kind, p.at, p.heading, { ...copy(files.characters.get(p.kind)!.state), ...copy(where["state"]) }, (where["patrol"] as string[] | undefined) ?? [], (where["wait"] as number | undefined) ?? 2)
     }),
     player: { ...person("player", "player", start.at, start.heading, {}, [], 0), items: [...brought.keys()], pitch: 0, velocity: [0, 0, 0], grounded: true, runs: false, height: 1.64, lit: 1, target: null, hint: null },
-    timers: [], touching: [], inside: {}, screens: { focus: null, scroll: {}, paused: false }, next: null, arrival,
+    timers: [], touching: [], inside: {}, screens: { focus: null, scroll: {}, paused: false }, next: null, arrival, look: null,
   }
   host.reset()
   f.things.forEach((t, i) => {
@@ -558,6 +558,8 @@ function carryOver(from: WorldState, to: WorldState): void {
   const keepState = (was: Record<string, Data>, now: Record<string, Data>): void => { for (const k of Object.keys(now)) if (k in was && fits(was[k], now[k]) && (typeof was[k] === typeof now[k] || now[k] === null || was[k] === null)) now[k] = was[k]! }
   Object.assign(to, { time: from.time, tick: from.tick, dt: from.dt, dice: from.dice, stage: from.stage, ending: from.ending, timers: from.timers, touching: from.touching, inside: from.inside, screens: from.screens })
   keepState(from.shared, to.shared)
+  to.look = from.look ?? null
+  if (to.look) host.look(to.look)
   to.player = { ...to.player, ...from.player, items: from.player.items.filter(i => to.things.some(t => t.name === i)) }
   host.stand(to.player.at)
   to.things.forEach((t, i) => {

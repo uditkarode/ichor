@@ -101,6 +101,8 @@ export interface WorldState {
   next: { place: string; at?: string } | null
   /** What came along from another place. */
   arrival: Arrival | null
+  /** The looks that rules asked for since the place began, as one. */
+  look: { readonly [part: string]: Data } | null
 }
 /** The shared state and the things of the player as they were on the way in, and the spot that they come in at. */
 export interface Arrival { shared: Record<string, Data>; items: ThingState[]; at: string | null }
@@ -463,7 +465,7 @@ export class World {
       lose: (_, text = "") => w.end("lost", text),
       goTo: (_, place: string, how?: { at?: string }) => { if (!w.files.places.has(place)) throw unknown("place", place, [...w.files.places.keys()]); w.s.next = { place, ...how } },
       restart: () => { w.s.next = { place: w.s.place } },
-      look: (_, look) => host.look(typeof look === "string" ? { from: look } : look),
+      look: (_, look) => { const more = typeof look === "string" ? { from: look } : look; w.s.look = bothLooks(w.s.look ?? {}, more); host.look(more) },
       log: (_, ...what: unknown[]) => w.log(what.map(inWords).join(" ")),
     }))
   }
@@ -829,6 +831,8 @@ export class World {
     for (const t of this.s.things) this.pose(t)
   }
 
+  /** Whether a rule asked for another place. */
+  leaves(): boolean { return this.s.next !== null && this.s.next.place !== this.s.place }
   /** Begins the place anew when a rule asked for that. */
   restarts(): boolean {
     if (this.s.next?.place !== this.s.place) return false
@@ -934,6 +938,12 @@ const size3 = (a: V3): number => Math.hypot(a[0], a[1], a[2])
 export const lightness = (lux: number): number => clamp((Math.log10(Math.max(lux, 1e-4)) + 0.3) / 2.3, 0, 1)
 /** A name as someone would read it. */
 export const words = (name: string): string => name.replace(/_/g, " ")
+
+/** One look that does what two do after each other. A time of day by its name leaves only the lamps as they were. */
+function bothLooks(first: NonNullable<WorldState["look"]>, then: NonNullable<WorldState["look"]>): NonNullable<WorldState["look"]> {
+  if ("from" in then) return { ...Object.fromEntries(["lamps", "warmth"].flatMap(k => (k in first ? [[k, first[k]!]] : []))), ...then }
+  return { ...first, ...then, ...("sun" in first || "sun" in then ? { sun: { ...first["sun"] as object, ...then["sun"] as object } } : {}) }
+}
 
 function nearestSpot(w: World, p: PersonState): number {
   let best = 0

@@ -38,6 +38,9 @@ pub fn changes_in(look: str) -> Vec<(str, f32)> {
     out
 }
 
+/// Whether a look of a game can change the field of that name.
+pub fn is_in_looks(name: str) -> bool { PARTS.any(|p| p == name) || (look_named("night") ?? []).any(|x| x.0 == name) }
+
 priv const RADIANS: f32 = 0.017453292
 
 /// Changes a field by its name. Those that are not about light from above or lamps change nothing here.
