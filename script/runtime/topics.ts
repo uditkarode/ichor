@@ -341,7 +341,7 @@ on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torc
     most: "The bodies and pictures of what files spawn are made when the place is loaded: 64 for each kind of thing and 8 for each kind of character, or `most` in the kind. A new one takes the place of the oldest that flies or has `seconds`.",
     bots: 'bot.press("click", 0.1, { at: "drone_1" }) aims and shoots in a test.', game: "games/paint_yard is a whole game of this",
   }
-  if (/^(stances?|aim|crawl|climb|swim|ride|drive|clips?|gestures?|fight|shoot)$/.test(w)) return {
+  if (/^(stances?|aim|crawl|ride|clips?|gestures?|fight|shoot)$/.test(w)) return {
     ok: true, about: "stance is how someone carries their whole body until stance(null), and act is what they do once. Both only show: what a shot or a punch does is up to your rules.",
     stances: Object.fromEntries(Object.entries(STANCES).map(([n, s]) => [n, s.about + (s.most ? `. Up to ${s.most} m/s` : "")])),
     gestures: Object.fromEntries(Object.entries(GESTURES).filter(([n]) => n !== "pull_up").map(([n, s]) => [n, `${s} s`])),

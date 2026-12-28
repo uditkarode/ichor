@@ -35,7 +35,7 @@ const TOPICS: { words: RegExp; answer: object }[] = [
       characters: "`goTo`, `follow` and `patrol` go up and down ladders where nobody can walk, between places on the ground of the level, such as below and above a cliff.",
       a_test: "bot.climb(\"ladder\")\n// bot.goTo takes ladders by itself, too: bot.goTo([0, 2.5, 0])",
       rules: "player.climbs is what they climb, or null.",
-      more: "ichor help platforms",
+      more: "ichor help platforms, ichor help stances",
     },
   },
   {
@@ -48,7 +48,7 @@ const TOPICS: { words: RegExp; answer: object }[] = [
       rules: "player.swims and player.dives tell where they are:\non: { tick({ self }) { if (player.dives) { self.air -= 1 / 60; if (self.air < 0) game.lose(\"You drowned.\") } else self.air = 20 } }",
       characters: "`goTo` and `follow` lead through deep water where the way around it is more than four times as long.",
       a_test: "bot.goTo(\"lake.north\")\nbot.sneak(true)\nbot.wait(2)\nexpect(player.dives, \"they are under water\")",
-      more: "ichor help land, ichor help lake",
+      more: "ichor help water, ichor help stances",
     },
   },
 ]
