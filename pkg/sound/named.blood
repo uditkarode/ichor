@@ -1,0 +1,617 @@
+/// The sounds that games ask for by name.
+namespace ichor.sound
+
+/// Each name with its decibels a meter away, over the loudest eighth of a second, as `script/runtime/sounds.ts` has them, and
+/// how much louder than 0 dB its parts in this file are together.
+pub const NAMED: [(str, f32, f32); 31] = [
+    ("steps", 45.0, 0.0), ("door", 56.0, -1.0), ("lock", 45.0, 3.2), ("knock", 62.0, -1.0), ("thud", 58.0, -2.5), ("wood", 58.0, 0.5)
+    ("metal", 66.0, 2.2), ("glass", 74.0, 3.7), ("crash", 84.0, 0.0), ("paper", 38.0, -2.0), ("coins", 48.0, 3.1), ("click", 42.0, 5.0)
+    ("drawer", 50.0, -0.3), ("switch", 44.0, 4.3), ("voice", 60.0, -2.4), ("shout", 80.0, 2.5), ("whistle", 82.0, -0.2), ("bell", 78.0, 1.1)
+    ("alarm", 95.0, 3.8), ("splash", 60.0, -2.1), ("engine", 72.0, -1.2), ("pop", 66.0, -1.5), ("whoosh", 50.0, -0.4), ("beep", 62.0, 9.0)
+    ("buzz", 62.0, 0.5), ("chime", 62.0, 3.2), ("heartbeat", 40.0, -1.6), ("phone", 74.0, 4.0), ("tick", 40.0, 4.3), ("horn", 100.0, 1.6)
+    ("bang", 110.0, -2.7)
+]
+
+/// How much higher the other tones are than the lowest one, for a bar and for a disc that are free at their edges.
+priv const BAR: [f32; 8] = [1.0, 2.756, 5.404, 8.933, 13.34, 18.64, 24.8, 31.9]
+priv const DISC: [f32; 8] = [1.0, 1.73, 2.33, 3.9, 4.1, 6.3, 6.71, 7.35]
+/// A board, a plate or a pane.
+priv const PLATE: [f32; 8] = [1.0, 1.58, 2.24, 2.96, 3.61, 4.72, 6.1, 7.9]
+/// The tones that a mouth has above the three of its vowel, as one that is wide.
+priv const FOURTH: f32 = 4200.0
+
+/// A voice that is not as loud as this whispers.
+priv const WHISPER: f32 = 0.2
+
+/// What rings when it is hit: its lowest tone, those above it, the seconds in which the lowest fades by 60 dB, the frequency
+/// from where tones fade twice as fast, the milliseconds that the hit lasts, how much less the higher tones get, and how far
+/// from even the thing is.
+@derive(Copy) priv struct Body { hz: f32, ratios: [f32; 8] = PLATE, fade: f32, dull: f32 = 4000.0, touch: f32 = 0.1, slope: f32 = 0.5, odd: f32 = 0.03 }
+
+/// The sound of a name in script/runtime/sounds.ts. `loud` is 1 for its level there, and `seed` makes each one a little
+/// different.
+pub fn Maker.named(name: str, loud: f32, seed: u32) -> Option<Maker> {
+    if name == "steps" { return .Some(Maker.steps(.Stone, loud, seed)) }
+    let db: Option<f32> = .None
+    for n in NAMED { if n.0 == name { db = .Some(n.1 - n.2) } }
+    let .Some(level) = db else { return .None }
+    let m = Maker { kind: .Parts, dice: Dice { state: seed }, life: 0, level: from_db(level - 94.0) * std.f32.max(loud, 0.0) }
+    match name {
+        "door" => m.door()
+        "lock" => m.lock()
+        "knock" => m.knock()
+        "thud" => m.thud()
+        "wood" => m.wood()
+        "metal" => m.metal()
+        "glass" => m.glass()
+        "crash" => m.crash()
+        "paper" => m.paper()
+        "coins" => m.coins()
+        "click" => m.click()
+        "drawer" => m.drawer()
+        "switch" => m.switch()
+        "voice" => m.speak(loud < WHISPER)
+        "shout" => m.shout()
+        "whistle" => m.whistle()
+        "bell" => m.bell()
+        "alarm" => m.alarm()
+        "splash" => m.splash()
+        "engine" => m.engine()
+        "pop" => m.pop()
+        "whoosh" => m.whoosh()
+        "beep" => m.beep()
+        "buzz" => m.buzz()
+        "chime" => m.chime()
+        "heartbeat" => m.heartbeat()
+        "phone" => m.phone()
+        "tick" => m.tick()
+        "horn" => m.horn()
+        _ => m.bang()
+    }
+    for c in m.chords { m.life = std.num.max(m.life, c.to) }
+    for r in m.rushes { m.life = std.num.max(m.life, r.to) }
+    for r in m.reeds { m.life = std.num.max(m.life, r.to) }
+    .Some(m)
+}
+
+/// A footstep of someone who walks when `loud` is 1, runs when it is 3 and creeps when it is 0.1.
+pub fn Maker.steps(surface: Stuff, loud: f32, seed: u32) -> Maker {
+    let speed = 1.3 * std.f32.pow(std.f32.max(loud, 0.0), 1.0 / 1.3)
+    let near = std.f32.clamp(speed, 0.5, 5.0)
+    let m = Maker.footstep(surface, near, seed)
+    let left = std.f32.pow(speed / near, 1.3)
+    for x in mut m.clip { x *= left }
+    m
+}
+
+/// The energy of a tone that begins as high as `a` and fades by 60 dB in `fade` seconds, as a mean over an eighth of a second.
+priv fn over_eighth(a: f32, fade: f32) -> f32 { a * a * 2.0 * fade / 6.91 * (1.0 - std.f32.exp(-0.25 * 6.91 / fade)) }
+
+priv fn Maker.between(mut m: Maker, a: f32, b: f32) -> f32 { m.dice.between(a, b) }
+
+/// Hits a body `at` seconds after the beginning. `db` is its level over an eighth of a second beside that of the whole sound.
+priv fn Maker.hit(mut m: Maker, at: f32, db: f32, b: Body) {
+    let hz: [[f32; 4]; 2] = [[100.0; 4]; 2]
+    let loud: [[f32; 4]; 2] = [[0.0; 4]; 2]
+    let fade: [[f32; 4]; 2] = [[0.01; 4]; 2]
+    let energy: f32 = 0.0
+    // The same thing has the same tones at each hit.
+    let own = Dice { state: b.hz.to_bits() }
+    for k in 0..8u64 {
+        let f = b.hz * b.ratios[k] * (1.0 + b.odd * own.swing())
+        if f > 18000.0 { continue }
+        let long = b.fade / (1.0 + f / b.dull)
+        let a = m.between(0.4, 1.0) / std.f32.pow(1.0 + k.to_f32(), b.slope) / (1.0 + std.f32.pow(f * b.touch * 0.0022, 2.0))
+        hz[k / 4][k % 4] = f
+        loud[k / 4][k % 4] = a
+        fade[k / 4][k % 4] = long
+        energy += over_eighth(a, long)
+    }
+    let gain = from_db(db) / std.f32.sqrt(energy)
+    for h in 0..2u64 {
+        for k in 0..4 { loud[h][k] = loud[h][k] * gain }
+        if loud[h][0] > 0.0 { m.chords.push(Chord.new(at, hz[h], loud[h], fade[h], 0.0)) }
+    }
+}
+
+/// Noise around the pitch of a course, or all of it below that when it is `low`. `k` is one over the sharpness.
+priv fn Maker.rush(mut m: Maker, at: f32, move moments: Vec<Moment>, k: f32, low: bool, grains: f32) {
+    let from_ = (at * RATE).to_u64()
+    let to = from_ + (moments[moments.len() - 1].at * RATE).to_u64()
+    let _ = m.dice.next()
+    m.rushes.push(Rush { from_, to, moments: move moments, k, low, grains, dice: m.dice })
+}
+
+/// A burst of noise that is at `db` at once and fades by 60 dB in `fade` seconds.
+priv fn Maker.puff(mut m: Maker, at: f32, db: f32, hz: f32, fade: f32, k: f32, low: bool) {
+    m.rush(at, [Moment { at: 0.0, db, hz }, Moment { at: fade, db: db - 60.0, hz: hz * 0.7 }], k, low, 1.0)
+}
+
+/// Pulses with the course and the rest of `r`, from `at` seconds on.
+priv fn Maker.reed(mut m: Maker, at: f32, move r: Reed) {
+    let _ = m.dice.next()
+    r.from_ = (at * RATE).to_u64()
+    r.to = r.from_ + (r.moments[r.moments.len() - 1].at * RATE).to_u64()
+    r.dice = m.dice
+    m.reeds.push(move r)
+}
+
+priv fn moment(at: f32, db: f32, hz: f32) -> Moment { Moment { at, db, hz } }
+
+/// The latch, the hinge, and the leaf that meets its frame.
+priv fn Maker.door(mut m: Maker) {
+    m.hit(0.0, -12.0, Body { hz: m.between(1900.0, 2500.0), fade: 0.035 })
+    m.hit(0.003, -13.0, Body { hz: m.between(170.0, 210.0), fade: 0.09, dull: 900.0, touch: 1.0 })
+    m.hit(m.between(0.045, 0.06), -15.0, Body { hz: m.between(2600.0, 3400.0), fade: 0.02 })
+    let long = m.between(0.35, 0.5)
+    let hz = m.between(36.0, 55.0)
+    let swing: Vec<Moment> = [
+        moment(0.0, -60.0, hz), moment(0.05, -20.0, hz * 1.3), moment(long * 0.4, -13.0, hz * 2.2), moment(long * 0.7, -17.0, hz * 2.7), moment(long, -60.0, hz * 1.7)
+    ]
+    let up = m.between(0.9, 1.1)
+    m.reed(0.12, Reed {
+        moments: move swing, open: 0.12, shake: 0.12, beats: [1.0, 0.7, 0.9, 0.55]
+        shapes: [Shape { at: 0.0, tones: [460.0 * up, 980.0 * up, 1850.0 * up, 3200.0] }, Shape { at: long, tones: [530.0 * up, 1100.0 * up, 2000.0 * up, 3300.0] }]
+        widths: [60.0, 90.0, 140.0, 250.0], gains: [1.0, 0.9, 0.7, 0.4]
+    })
+    let shut = 0.12 + long + m.between(0.03, 0.07)
+    m.hit(shut, -1.0, Body { hz: m.between(75.0, 92.0), fade: 0.24, dull: 350.0, touch: 2.0 })
+    m.puff(shut, -4.0, 480.0, 0.13, 1.2, true)
+    m.hit(shut + 0.012, -9.0, Body { hz: m.between(1500.0, 2000.0), fade: 0.045 })
+    m.hit(shut + m.between(0.03, 0.045), -15.0, Body { hz: m.between(2300.0, 3000.0), fade: 0.03 })
+}
+
+/// The pins as the key goes in, and the bolt.
+priv fn Maker.lock(mut m: Maker) {
+    let at: f32 = 0.0
+    for _ in 0..6 {
+        m.hit(at, m.between(-17.0, -12.0), Body { hz: m.between(3400.0, 5200.0), fade: 0.018, touch: 0.05 })
+        at += m.between(0.012, 0.024)
+    }
+    let turn = at + m.between(0.16, 0.22)
+    m.hit(turn, -9.0, Body { hz: m.between(2300.0, 2900.0), fade: 0.03 })
+    m.hit(turn + 0.05, -1.0, Body { hz: m.between(1250.0, 1550.0), fade: 0.06 })
+    m.hit(turn + 0.05, -5.0, Body { hz: m.between(240.0, 300.0), fade: 0.09, dull: 900.0, touch: 0.5 })
+    m.hit(turn + m.between(0.065, 0.075), -8.0, Body { hz: m.between(3000.0, 3800.0), fade: 0.03 })
+}
+
+/// Knuckles on a door, three times.
+priv fn Maker.knock(mut m: Maker) {
+    let at: f32 = 0.0
+    let hz = m.between(125.0, 150.0)
+    for k in 0..3u64 {
+        let db: f32 = [-0.5f32, 0.0, -1.5][k]
+        m.hit(at, db + m.between(-0.7, 0.7), Body { hz, fade: 0.17, dull: 700.0, touch: 0.45 })
+        m.puff(at, db - 9.0, 1700.0, 0.02, 1.4, false)
+        at += m.between(0.15, 0.19)
+    }
+}
+
+/// Something heavy and soft that falls on the floor.
+priv fn Maker.thud(mut m: Maker) {
+    m.hit(0.0, 0.0, Body { hz: m.between(62.0, 78.0), fade: 0.32, dull: 260.0, touch: 3.0 })
+    m.puff(0.0, -3.0, 300.0, 0.16, 1.3, true)
+    let again = m.between(0.13, 0.17)
+    m.hit(again, -13.0, Body { hz: m.between(80.0, 100.0), fade: 0.2, dull: 260.0, touch: 3.0 })
+    m.puff(again, -16.0, 350.0, 0.1, 1.3, true)
+}
+
+/// A piece of wood that falls and bounces.
+priv fn Maker.wood(mut m: Maker) {
+    let hz = m.between(480.0, 640.0)
+    let floor = m.between(170.0, 200.0)
+    let at: f32 = 0.0
+    let gap = m.between(0.12, 0.15)
+    for k in 0..4u64 {
+        let db = -6.0 * k.to_f32()
+        m.hit(at, db - 1.0, Body { hz, ratios: BAR, fade: 0.13, dull: 1800.0, touch: 0.2 })
+        m.hit(at, db - 5.0, Body { hz: floor, fade: 0.12, dull: 800.0, touch: 0.6 })
+        at += gap
+        gap *= 0.62
+    }
+}
+
+/// An iron bar or a pan.
+priv fn Maker.metal(mut m: Maker) {
+    let hz = m.between(430.0, 520.0)
+    m.hit(0.0, -1.0, Body { hz, ratios: BAR, fade: 1.6, dull: 5000.0, slope: 0.0, odd: 0.0 })
+    // A thing that is not quite round has each tone twice, and they beat.
+    m.hit(0.0, -5.0, Body { hz: hz * 1.007, ratios: [1.0, 2.748, 3.87, 5.396, 6.9, 8.95, 11.2, 13.3], fade: 1.2, dull: 5000.0, slope: 0.0, odd: 0.0 })
+    m.puff(0.0, -8.0, 5000.0, 0.02, 1.4, false)
+}
+
+/// A pane that cracks, and its shards as they fall.
+priv fn Maker.glass(mut m: Maker) {
+    m.puff(0.0, -2.0, 5200.0, 0.07, 1.6, false)
+    m.hit(0.0, -5.0, Body { hz: m.between(290.0, 380.0), fade: 0.12, touch: 0.05 })
+    m.hit(0.001, -4.0, Body { hz: m.between(1900.0, 2500.0), fade: 0.2, dull: 8000.0, touch: 0.02 })
+    for k in 0..56u64 {
+        // Some go at once, and the most when they reach the floor.
+        let u = m.dice.next()
+        let first = k < 18
+        let at = if first { 0.006 + 0.13 * u * u } else { 0.22 + 0.9 * u * u }
+        let small = m.dice.next()
+        let db = (if first { -12.0 } else { -9.0 - 12.0 * u }) - 6.0 * small + m.between(-3.0, 3.0)
+        let base = 1700.0 * std.f32.pow(4.2, small)
+        let hz = [base, base * m.between(1.5, 1.8), base * m.between(2.1, 2.6), base * m.between(2.9, 3.6)]
+        let long = m.between(0.05, 0.22)
+        m.tones(at, db, hz, [1.0, 0.7, 0.6, 0.4], [long, long * 0.8, long * 0.6, long * 0.5], 0.0)
+    }
+    m.rush(0.2, [moment(0.0, -60.0, 6500.0), moment(0.03, -17.0, 6500.0), moment(0.3, -28.0, 7000.0), moment(0.8, -60.0, 7500.0)], 1.4, false, 0.03)
+}
+
+/// Four tones, as loud as `db` over an eighth of a second, with their shares of it.
+priv fn Maker.tones(mut m: Maker, at: f32, db: f32, hz: [f32; 4], shares: [f32; 4], fade: [f32; 4], bend: f32) {
+    let loud = shares
+    let energy: f32 = 1.0e-9
+    for k in 0..4 {
+        if hz[k] > 18000.0 { loud[k] = 0.0 }
+        energy += over_eighth(loud[k], fade[k])
+    }
+    let gain = from_db(db) / std.f32.sqrt(energy)
+    for k in 0..4 { loud[k] = loud[k] * gain }
+    m.chords.push(Chord.new(at, hz, loud, fade, bend))
+}
+
+/// Heavy things that fall over each other, with sheets of metal and what comes loose.
+priv fn Maker.crash(mut m: Maker) {
+    let second = m.between(0.07, 0.11)
+    m.puff(0.0, -2.0, 550.0, 0.32, 1.4, true)
+    m.rush(0.0, [moment(0.0, -5.0, 2400.0), moment(second, -13.0, 2000.0), moment(second + 0.003, -4.0, 1700.0), moment(second + 0.6, -60.0, 1200.0)], 1.9, false, 1.0)
+    m.rush(0.3, [moment(0.0, -40.0, 2600.0), moment(0.02, -18.0, 2600.0), moment(1.0, -60.0, 3200.0)], 1.8, false, 0.015)
+    m.hit(0.0, -4.0, Body { hz: m.between(65.0, 85.0), fade: 0.4, dull: 400.0, touch: 1.0 })
+    m.hit(0.0, -6.0, Body { hz: m.between(230.0, 300.0), fade: 0.7, dull: 3000.0, touch: 0.1 })
+    m.hit(second, -5.0, Body { hz: m.between(330.0, 460.0), fade: 0.8, dull: 3000.0, touch: 0.1 })
+    m.hit(second + 0.05, -9.0, Body { hz: m.between(700.0, 950.0), ratios: DISC, fade: 0.6, dull: 4000.0, touch: 0.05 })
+    let at = second + 0.1
+    for k in 0..16u64 {
+        at += m.between(0.015, 0.11)
+        let db = -11.0 - k.to_f32() + m.between(-4.0, 3.0)
+        let hz = 350.0 * std.f32.pow(8.0, m.dice.next())
+        m.hit(at, db, Body { hz, fade: m.between(0.08, 0.3), dull: 2500.0, touch: 0.1 })
+    }
+}
+
+/// A sheet that is crumpled or turned.
+priv fn Maker.paper(mut m: Maker) {
+    let at: f32 = 0.0
+    for k in 0..3u64 {
+        let long = m.between(0.2, 0.3)
+        let hz = m.between(3000.0, 4600.0)
+        let db: f32 = [-2.0f32, 0.0, -4.0][k]
+        let swell: Vec<Moment> = [moment(0.0, -40.0, hz), moment(long * 0.35, db, hz * 1.1), moment(long * 0.6, db - 5.0, hz), moment(long * 0.95, -40.0, hz * 0.9), moment(long, -65.0, hz * 0.9)]
+        m.rush(at, move swell, 1.5, false, 0.05)
+        at += long * m.between(0.6, 0.95)
+    }
+    m.rush(0.0, [moment(0.0, -45.0, 1500.0), moment(at * 0.5, -10.0, 1900.0), moment(at, -65.0, 1500.0)], 1.5, false, 1.0)
+}
+
+/// Some coins that fall on each other in a hand.
+priv fn Maker.coins(mut m: Maker) {
+    let at: f32 = 0.0
+    for k in 0..9u64 {
+        let hz = [5600.0f32, 6700.0, 8100.0][(m.dice.next() * 2.99).to_u64()] * m.between(0.98, 1.02)
+        let long = m.between(0.05, 0.16)
+        let db = m.between(-7.0, -4.0) - (if k > 5 { 4.0 } else { 0.0 })
+        m.tones(at, db, [hz, hz * 1.73, hz * 2.33, hz * 0.41], [1.0, 0.8, 0.5, 0.25], [long, long * 0.7, long * 0.5, 0.02], 0.0)
+        at += m.between(0.02, 0.085)
+    }
+}
+
+/// A button that goes down and comes up again.
+priv fn Maker.click(mut m: Maker) {
+    let hz = m.between(2300.0, 2900.0)
+    let up = m.between(0.075, 0.105)
+    m.hit(0.0, 0.0, Body { hz, fade: 0.014, touch: 0.05 })
+    m.hit(0.0, -6.0, Body { hz: hz * 0.31, fade: 0.025, dull: 2000.0, touch: 0.2 })
+    m.hit(up, -5.0, Body { hz: hz * 1.22, fade: 0.012, touch: 0.05 })
+}
+
+/// Wood that slides on wood up to its stop, and what is inside.
+priv fn Maker.drawer(mut m: Maker) {
+    let long = m.between(0.36, 0.48)
+    // It goes over the grain and the knots, and faster to the end.
+    let rough: Vec<Moment> = [moment(0.0, -40.0, 260.0)]
+    let at: f32 = 0.03
+    while at < long {
+        rough.push(moment(at, -10.0 + 5.0 * at / long + m.between(-5.0, 3.0), (300.0 + 180.0 * at / long) * m.between(0.85, 1.15)))
+        at += m.between(0.02, 0.05)
+    }
+    rough.push(moment(long + 0.01, -20.0, 420.0))
+    rough.push(moment(long + 0.05, -60.0, 400.0))
+    m.rush(0.0, [moment(p.at, p.db - 5.0, p.hz * 4.4) for p in rough], 1.2, false, 0.2)
+    m.rush(0.0, move rough, 0.9, false, 0.12)
+    m.hit(long, -1.5, Body { hz: m.between(140.0, 175.0), fade: 0.14, dull: 700.0, touch: 0.8 })
+    m.puff(long, -9.0, 700.0, 0.06, 1.4, true)
+    for _ in 0..4 { m.hit(long + m.between(0.0, 0.12), m.between(-19.0, -13.0), Body { hz: m.between(1800.0, 4200.0), fade: 0.08, touch: 0.08 }) }
+}
+
+/// A spring that snaps over in its box on the wall.
+priv fn Maker.switch(mut m: Maker) {
+    let hz = m.between(1900.0, 2400.0)
+    m.hit(0.0, -7.0, Body { hz: hz * 1.5, fade: 0.012, touch: 0.05 })
+    let over = m.between(0.011, 0.016)
+    m.hit(over, 0.0, Body { hz, fade: 0.02, touch: 0.05 })
+    m.hit(over, -5.0, Body { hz: m.between(330.0, 420.0), fade: 0.05, dull: 1500.0, touch: 0.2 })
+}
+
+/// A few syllables of a voice between that of a man and that of a woman.
+priv fn Maker.speak(mut m: Maker, whispers: bool) {
+    let hz = m.between(150.0, 172.0)
+    let size: f32 = 1.07
+    let count = m.between(3.0, 5.99).to_u64()
+    let moments: Vec<Moment> = [moment(0.0, -60.0, hz * 1.15)]
+    let shapes: Vec<Shape> = []
+    let at: f32 = 0.02
+    let last: u64 = 8
+    for k in 0..count {
+        let v = (m.dice.next() * 7.99).to_u64()
+        if v == last { v = (v + 3) % 8 }
+        last = v
+        let tones = [VOWELS[v][0] * size, VOWELS[v][1] * size, VOWELS[v][2] * size, FOURTH * size]
+        let long = m.between(0.09, 0.15) * (if k + 1 == count { 1.6 } else { 1.0 })
+        let db = m.between(-1.5, 0.0) - 1.2 * k.to_f32()
+        // The voice falls over a phrase.
+        let pitch = hz * (1.2 - 0.32 * k.to_f32() / count.to_f32()) * m.between(0.96, 1.08)
+        moments.push(moment(at + 0.03, db, pitch))
+        moments.push(moment(at + long, db - 2.0, pitch * 0.95))
+        shapes.push(Shape { at: at + 0.035, tones })
+        shapes.push(Shape { at: at + long * 0.8, tones })
+        at += long + 0.03
+        if k + 1 == count {
+            moments.push(moment(at + 0.06, -60.0, pitch * 0.8))
+            break
+        }
+        // The mouth closes between vowels, for a sound like d, s or m.
+        let close = m.between(0.03, 0.05)
+        let how = m.dice.next()
+        shapes.push(Shape { at, tones: [280.0, [1000.0f32, 1700.0, 1400.0][(how * 2.99).to_u64()] * size, 2500.0 * size, FOURTH * size] })
+        if how < 0.4 {
+            moments.push(moment(at, -45.0, pitch * 0.95))
+            moments.push(moment(at + close + 0.03, -45.0, pitch))
+            let hiss: Vec<Moment> = [moment(0.0, -60.0, 5200.0), moment(0.02, m.between(-15.0, -11.0), 5400.0), moment(close + 0.02, -14.0, 5400.0), moment(close + 0.045, -60.0, 5000.0)]
+            m.rush(at - 0.01, move hiss, 0.7, false, 1.0)
+            at += close + 0.03
+        } else {
+            moments.push(moment(at, -15.0, pitch * 0.95))
+            moments.push(moment(at + close, -15.0, pitch))
+            at += close
+        }
+    }
+    // With these gains the octaves are about as loud beside each other as ANSI S3.5 has them for speech.
+    let throat = Reed {
+        moments: move moments, shapes: move shapes, throat: .Mouth, widths: [90.0, 110.0, 160.0, 1500.0], gains: [1.0, 1.0, 3.0, 350.0]
+        shake: 0.012, sway: 0.03, breath: 0.04
+    }
+    if whispers {
+        // Only air goes through the folds, all the time.
+        throat.beats = [0.0; 4]
+        throat.open = 1.0
+        throat.breath = 1.0
+        throat.gains = [0.3, 1.0, 1.5, 30.0]
+    }
+    m.reed(0.0, move throat)
+}
+
+/// Someone who calls "hey".
+priv fn Maker.shout(mut m: Maker) {
+    let hz = m.between(265.0, 300.0)
+    let long = m.between(0.36, 0.46)
+    // People who call open the mouth until its lowest tone meets one of the voice.
+    let e: [f32; 4] = [hz * 2.35, 1950.0, 2650.0, FOURTH]
+    let i: [f32; 4] = [hz * 1.6, 2250.0, 2900.0, FOURTH]
+    m.rush(0.0, [moment(0.0, -60.0, 1500.0), moment(0.03, -17.0, 1800.0), moment(0.07, -22.0, 1900.0), moment(0.11, -60.0, 1900.0)], 1.2, false, 1.0)
+    m.reed(0.05, Reed {
+        throat: .Mouth, shapes: [Shape { at: 0.0, tones: e }, Shape { at: long * 0.45, tones: e }, Shape { at: long, tones: i }]
+        moments: [
+            moment(0.0, -60.0, hz * 0.8), moment(0.03, -9.0, hz * 0.95), moment(0.1, 0.0, hz * 1.2), moment(long * 0.6, -1.0, hz * 1.12), moment(long, -9.0, hz * 0.85)
+            moment(long + 0.09, -60.0, hz * 0.68)
+        ]
+        widths: [150.0, 170.0, 250.0, 1500.0], gains: [1.0, 3.0, 6.0, 120.0], open: 0.45, shake: 0.015, sway: 0.02, breath: 0.05
+    })
+}
+
+/// Two notes on the lips, up and then up and down.
+priv fn Maker.whistle(mut m: Maker) {
+    let hz = m.between(1450.0, 1620.0)
+    let a = m.between(0.2, 0.26)
+    let b = a + m.between(0.07, 0.1)
+    let notes: Vec<Moment> = [
+        moment(0.0, -60.0, hz), moment(0.03, -5.0, hz * 1.02), moment(a * 0.5, -1.0, hz * 1.12), moment(a * 0.85, 0.0, hz * 1.52), moment(a, -7.0, hz * 1.6), moment(a + 0.025, -60.0, hz * 1.62)
+        moment(b, -60.0, hz * 1.1), moment(b + 0.03, -4.0, hz * 1.18), moment(b + 0.1, 0.0, hz * 1.58), moment(b + 0.14, 0.0, hz * 1.62), moment(b + 0.24, 0.0, hz * 1.25)
+        moment(b + 0.36, -8.0, hz * 0.98), moment(b + 0.42, -60.0, hz * 0.95)
+    ]
+    m.rush(0.0, [moment(p.at, p.db - 27.0, p.hz) for p in notes], 0.35, false, 1.0)
+    m.reed(0.0, Reed { wave: .Sine, throat: .Open, shapes: [Shape { at: 0.0, tones: [1000.0; 4] }], moments: move notes, sway: 0.006, shake: 0.002 })
+}
+
+/// A bell with the tones of a cast one: the hum, the prime, the tierce, the quint and the nominal, and three above them.
+priv fn Maker.bell(mut m: Maker) {
+    let hz = 587.0 * m.between(0.997, 1.003)
+    let a = m.between(0.85, 1.15)
+    let b = m.between(0.85, 1.15)
+    m.chords.push(Chord.new(0.0, [hz * 0.5, hz, hz * 1.19, hz * 1.5], [0.28, 0.5 * a, 0.6 * b, 0.2], [4.5, 3.4, 2.6, 1.6], 0.0))
+    m.chords.push(Chord.new(0.0, [hz * 2.0, hz * 2.52, hz * 3.01, hz * 4.17], [0.9 * b, 0.3, 0.5 * a, 0.35], [1.9, 1.0, 0.9, 0.5], 0.0))
+    // A bell is not quite round, so that its tones come in pairs which beat.
+    m.chords.push(Chord.new(0.0, [hz * 0.5012, hz * 1.0014, hz * 1.1914, hz * 2.0023], [0.12, 0.25, 0.3, 0.4], [4.5, 3.4, 2.6, 1.9], 0.0))
+    m.puff(0.0, -6.0, 4500.0, 0.03, 1.4, false)
+}
+
+/// A sounder on a wall that goes between two notes.
+priv fn Maker.alarm(mut m: Maker) {
+    let up = m.between(0.99, 1.01)
+    let moments: Vec<Moment> = [moment(0.0, -60.0, 800.0 * up)]
+    let at: f32 = 0.004
+    for k in 0..16u64 {
+        let hz = (if k % 2 == 0 { 800.0 } else { 970.0 }) * up
+        moments.push(moment(at, 0.0, hz))
+        moments.push(moment(at + 0.246, 0.0, hz))
+        at += 0.25
+    }
+    moments.push(moment(at + 0.03, -60.0, 970.0 * up))
+    m.reed(0.0, Reed {
+        moments: move moments, wave: .Square, shapes: [Shape { at: 0.0, tones: [900.0, 2000.0, 3100.0, 4600.0] }]
+        widths: [700.0, 800.0, 900.0, 1500.0], gains: [1.0, 0.9, 1.1, 0.5]
+    })
+}
+
+/// Something that falls into water: the slap, the air that is dragged under, bubbles, and drops that fall back.
+priv fn Maker.splash(mut m: Maker) {
+    m.puff(0.0, -2.0, 1100.0, 0.2, 1.4, true)
+    m.rush(0.01, [moment(0.0, -60.0, 1800.0), moment(0.04, -7.0, 2600.0), moment(0.2, -15.0, 3600.0), moment(0.6, -60.0, 4200.0)], 1.3, false, 0.3)
+    let deep = m.between(270.0, 360.0)
+    m.bubbles(m.between(0.045, 0.07), -6.0, [deep, deep * 1.37, deep * 1.9, deep * 2.6], [1.0, 0.4, 0.3, 0.2])
+    for k in 0..22u64 {
+        let u = m.dice.next()
+        let at = 0.05 + 0.65 * u * u
+        let hz: [f32; 4] = [0.0; 4]
+        for j in 0..4 { hz[j] = 500.0 * std.f32.pow(9.0, m.dice.next()) }
+        // The last ones are single drops.
+        let one = k > 15
+        let shares: [f32; 4] = if one { [1.0, 0.0, 0.0, 0.0] } else { [1.0, 0.8, 0.6, 0.5] }
+        m.bubbles(if one { m.between(0.35, 0.95) } else { at }, m.between(-19.0, -12.0) - 6.0 * u, hz, shares)
+    }
+}
+
+/// Van den Doel 2005: air in water rings with 3 Hz over its radius in meters, dies away sooner when it is small, and gets
+/// higher as it comes up.
+priv fn Maker.bubbles(mut m: Maker, at: f32, db: f32, hz: [f32; 4], shares: [f32; 4]) {
+    let fade: [f32; 4] = [0.1; 4]
+    for k in 0..4 {
+        let r = 3.0 / hz[k]
+        fade[k] = 6.91 / (0.13 / r + 0.0072 * std.f32.pow(r, -1.5))
+    }
+    m.tones(at, db, hz, shares, fade, m.between(0.02, 0.07) * 6.91 / fade[0])
+}
+
+/// A car that is started, runs for some seconds and is turned off.
+priv fn Maker.engine(mut m: Maker) {
+    let idle = m.between(27.0, 30.0)
+    let caught = m.between(0.5, 0.65)
+    // The starter turns slower at each stroke of the engine.
+    let starter: Vec<Moment> = [moment(0.0, -60.0, 180.0), moment(0.03, -9.0, 260.0)]
+    let at: f32 = 0.1
+    while at < caught {
+        starter.push(moment(at, -9.0, 300.0))
+        starter.push(moment(at + 0.06, -13.0, 235.0))
+        at += 0.13
+    }
+    starter.push(moment(at, -20.0, 420.0))
+    starter.push(moment(at + 0.12, -60.0, 300.0))
+    m.reed(0.0, Reed {
+        moments: move starter, shapes: [Shape { at: 0.0, tones: [310.0, 850.0, 1900.0, 3600.0] }], widths: [150.0, 250.0, 400.0, 700.0]
+        gains: [1.0, 0.8, 0.8, 0.4], open: 0.3, shake: 0.03, beats: [1.0, 0.8, 0.95, 0.75]
+    })
+    let off = m.between(4.4, 4.9)
+    let runs: Vec<Moment> = [
+        moment(0.0, -60.0, 14.0), moment(0.05, -10.0, 20.0), moment(0.3, 0.0, 66.0), moment(0.55, 0.0, 74.0), moment(1.1, -6.0, 40.0), moment(1.7, -9.0, idle)
+        moment(off, -9.0, idle), moment(off + 0.25, -14.0, idle * 0.6), moment(off + 0.5, -30.0, idle * 0.3), moment(off + 0.6, -60.0, idle * 0.25)
+    ]
+    let beats: [f32; 4] = [1.0, m.between(0.75, 0.95), m.between(0.9, 1.1), m.between(0.7, 0.9)]
+    // Valves and chains.
+    m.reed(caught, Reed {
+        moments: [moment(p.at, p.db - 13.0, p.hz * 2.0) for p in runs], shapes: [Shape { at: 0.0, tones: [1100.0, 2300.0, 3500.0, 5200.0] }]
+        widths: [250.0, 400.0, 600.0, 900.0], gains: [1.0, 1.0, 0.7, 0.5], open: 0.1, shake: 0.03, beats: [1.0, 0.5, 0.8, 0.6], breath: 0.25
+    })
+    m.reed(caught, Reed {
+        moments: move runs, shapes: [Shape { at: 0.0, tones: [85.0, 190.0, 430.0, 950.0] }], widths: [60.0, 90.0, 180.0, 400.0]
+        gains: [1.0, 1.0, 0.7, 0.35], open: 0.35, shake: 0.025, beats, breath: 0.15
+    })
+}
+
+/// A cork that leaves its bottle, whose neck gets longer for the air and then opens.
+priv fn Maker.pop(mut m: Maker) {
+    let hz = m.between(430.0, 540.0)
+    m.puff(0.0, -7.0, 2600.0, 0.025, 1.5, false)
+    m.tones(0.0, -1.0, [hz, hz * 2.85, hz * 4.7, hz * 6.4], [1.0, 0.35, 0.2, 0.1], [0.11, 0.06, 0.04, 0.03], 5.0)
+    m.rush(0.01, [moment(0.0, -60.0, 7000.0), moment(0.02, -30.0, 7000.0), moment(0.25, -60.0, 8000.0)], 1.2, false, 0.2)
+}
+
+/// Strouhal 1878: air behind something thin that is swung sings higher the faster it goes.
+priv fn Maker.whoosh(mut m: Maker) {
+    let hz = m.between(850.0, 1100.0)
+    let t = m.between(0.17, 0.22)
+    let swing: Vec<Moment> = [
+        moment(0.0, -60.0, hz * 0.3), moment(t * 0.6, -14.0, hz * 0.6), moment(t, 0.0, hz), moment(t * 1.25, -3.0, hz * 0.95), moment(t * 1.9, -20.0, hz * 0.5), moment(t * 2.6, -60.0, hz * 0.3)
+    ]
+    m.rush(0.0, [moment(p.at, p.db - 9.0, p.hz * 2.3) for p in swing], 0.9, false, 1.0)
+    m.rush(0.0, move swing, 0.45, false, 1.0)
+}
+
+priv fn Maker.beep(mut m: Maker) {
+    let hz = 2000.0 * m.between(0.995, 1.005)
+    m.reed(0.0, Reed {
+        moments: [moment(0.0, -60.0, hz), moment(0.004, 0.0, hz), moment(0.14, 0.0, hz), moment(0.155, -60.0, hz)], wave: .Square
+        shapes: [Shape { at: 0.0, tones: [2000.0, 4000.0, 6000.0, 9500.0] }], widths: [500.0, 1500.0, 1500.0, 3000.0], gains: [1.0, 0.1, 0.4, 0.2]
+    })
+}
+
+/// The buzzer of a door: a plate that the mains pull a hundred times a second.
+priv fn Maker.buzz(mut m: Maker) {
+    let long = m.between(0.6, 0.75)
+    m.reed(0.0, Reed {
+        moments: [moment(0.0, -60.0, 100.0), moment(0.012, 0.0, 100.0), moment(long, 0.0, 100.0), moment(long + 0.04, -60.0, 100.0)], open: 0.15, shake: 0.004
+        beats: [1.0, 0.8, 1.0, 0.8], shapes: [Shape { at: 0.0, tones: [420.0, 1150.0, 2300.0, 3900.0] }], widths: [120.0, 200.0, 300.0, 600.0], gains: [0.8, 1.0, 0.8, 0.4]
+    })
+}
+
+/// Three bars that are struck one after the other, tuned as those of a vibraphone.
+priv fn Maker.chime(mut m: Maker) {
+    let hz = 1046.5 * m.between(0.998, 1.002)
+    let at: f32 = 0.0
+    for k in 0..3u64 {
+        let f = hz * [1.0f32, 1.26, 1.498][k]
+        m.tones(at, [-3.0f32, -3.0, -1.0][k] + m.between(-0.5, 0.5), [f, f * 1.0015, f * 3.98, f * 9.9], [1.0, 0.5, 0.22, 0.05], [1.5, 1.5, 0.5, 0.12], 0.0)
+        at += m.between(0.085, 0.095)
+    }
+}
+
+/// The valves of a heart as they close, and close again.
+priv fn Maker.heartbeat(mut m: Maker) {
+    let second = m.between(0.28, 0.32)
+    m.hit(0.0, 0.0, Body { hz: m.between(46.0, 52.0), fade: 0.24, dull: 250.0, touch: 3.0, slope: 0.2 })
+    m.hit(m.between(0.018, 0.026), -5.0, Body { hz: m.between(56.0, 63.0), fade: 0.2, dull: 250.0, touch: 3.0, slope: 0.2 })
+    m.hit(second, -3.0, Body { hz: m.between(66.0, 74.0), fade: 0.16, dull: 300.0, touch: 2.0, slope: 0.2 })
+}
+
+/// A hammer between two small bells.
+priv fn Maker.phone(mut m: Maker) {
+    let every = (RATE / 11.5).to_u64()
+    let long = (m.between(1.1, 1.25) * RATE).to_u64()
+    for k in 0..2u64 {
+        let f: f32 = [1180.0f32, 1404.0][k]
+        m.tones(0.0, -4.0, [f, f * 2.62, f * 4.7, f * 7.1], [1.0, m.between(0.7, 0.9), m.between(0.25, 0.45), 0.12], [0.9, 0.5, 0.25, 0.1], 0.0)
+        let c = m.chords.len() - 1
+        m.chords[c].from_ = k * every / 2
+        m.chords[c].every = every
+        m.chords[c].more = long / every
+        m.chords[c].to = m.chords[c].to + long
+    }
+}
+
+/// One beat of a clock.
+priv fn Maker.tick(mut m: Maker) {
+    let hz = m.between(2500.0, 2900.0)
+    m.hit(0.0, -6.0, Body { hz: hz * 1.4, fade: 0.016, touch: 0.04 })
+    m.hit(m.between(0.005, 0.008), 0.0, Body { hz, fade: 0.03, touch: 0.06 })
+    m.hit(0.006, -8.0, Body { hz: m.between(420.0, 520.0), fade: 0.05, dull: 1500.0, touch: 0.2 })
+}
+
+/// The two horns of a car, a third apart.
+priv fn Maker.horn(mut m: Maker) {
+    let long = m.between(0.5, 0.65)
+    for k in 0..2u64 {
+        let hz = [405.0f32, 505.0][k] * m.between(0.995, 1.005)
+        m.reed(0.0, Reed {
+            moments: [moment(0.0, -60.0, hz * 0.97), moment(0.025, -4.0, hz), moment(long, -4.0, hz), moment(long + 0.05, -60.0, hz * 0.98)], open: 0.5, shake: 0.001
+            shapes: [Shape { at: 0.0, tones: [450.0, 1400.0, 2500.0, 3700.0] }], widths: [300.0, 450.0, 700.0, 900.0], gains: [0.5, 0.8, 1.0, 0.6]
+        })
+    }
+}
+
+/// A shot: a jump of the pressure, and air that rolls after it.
+priv fn Maker.bang(mut m: Maker) {
+    m.puff(0.0, 0.0, 6000.0, 0.03, 1.8, true)
+    m.rush(0.0, [moment(0.0, 0.0, 2200.0), moment(0.02, -3.0, 1200.0), moment(0.12, -18.0, 500.0), moment(0.5, -40.0, 220.0), moment(0.9, -65.0, 150.0)], 1.5, true, 1.0)
+    m.hit(0.0, -4.0, Body { hz: m.between(60.0, 75.0), fade: 0.3, dull: 300.0, touch: 0.5 })
+}
