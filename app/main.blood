@@ -16,8 +16,9 @@ const USAGE: str = """
     ichor serve [name=main] [size=1920x1080] [upscale=2] [textures=2048] [scene=assets/bistro/bistro.gltf]
         Loads a scene onto a virtual display, without a window.
         All of them take denoiser=learned, for the engine's own denoiser with a small network, and denoiser=own, for the
-        one without. Otherwise MetalFX does it on a Mac, DLSS on an RTX card once tools/fetch_dlss.sh has fetched it, and
-        the engine's own one elsewhere.
+        one without. Otherwise MetalFX does it on a Mac. On an RTX card Open Image Denoise does it once tools/fetch_oidn.sh
+        has fetched it, or with denoiser=dlss and without that DLSS, once tools/fetch_dlss.sh has fetched it. The engine's
+        own one does it elsewhere.
         without=dlss,matrices leaves alone what the engine makes use of on this graphics card, by the names under
         \"uses\" in the answer to state.
     ichor do [name=main] COMMAND ...
@@ -131,7 +132,7 @@ priv fn start(args: [str]) -> u8 needs { ichor.gpu.Gpu, ichor.gpu.Screen, ichor.
     let people = number("people", option(args, "people") ?? "17")?
     if people < 0.0 || people > 1000.0 { fail Refused { why: "people goes from 0 to 1000" } }
     let cleaner = option(args, "denoiser") ?? ""
-    let settings = ichor.render.Settings { width, height, upscale, texture_limit: textures.to_u32(), own_denoiser: cleaner == "own" || cleaner == "learned", learned: cleaner == "learned" }
+    let settings = ichor.render.Settings { width, height, upscale, texture_limit: textures.to_u32(), own_denoiser: cleaner == "own" || cleaner == "learned", learned: cleaner == "learned", oidn: cleaner == "oidn", joined: cleaner == "dlss" }
     let .Some(claimed) = claim(path)? else {
         let _ = wrong("a display named $name already runs. End it with: ichor do name=$name quit, or choose another name=")
         return TAKEN

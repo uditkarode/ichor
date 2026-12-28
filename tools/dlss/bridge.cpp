@@ -112,7 +112,7 @@ SHOWN int ichor_rr_new(VkCommandBuffer commands, unsigned width, unsigned height
 // As `DlssImage` and `DlssFrame` in `pkg/vulkan/dlss.blood`.
 typedef struct { VkImageView view; VkImage image; unsigned format, width, height, writes; } Image;
 typedef struct {
-    Image color, depth, motion, normal, roughness, diffuse, specular, reach, overlay, output;
+    Image color, depth, motion, normal, roughness, diffuse, specular, reach, overlay, exposure, output;
     float jitter[2], motion_scale[2];
     unsigned width, height, reset;
     float ms;
@@ -152,6 +152,47 @@ SHOWN int ichor_rr_run(VkCommandBuffer commands, Reconstruction *o, const Frame 
     p.pInWorldToViewMatrix = (float *)f->world_to_view;
     p.pInViewToClipMatrix = (float *)f->view_to_clip;
     NVSDK_NGX_Result r = NGX_VULKAN_EVALUATE_DLSSD_EXT(commands, o->feature, o->with, &p);
+    return NVSDK_NGX_FAILED(r) ? (int)r : 0;
+}
+
+// Whether Super Resolution can be used, which enlarges light that is clean already.
+SHOWN int ichor_sr_can(void) {
+    int there = 0;
+    return !NVSDK_NGX_FAILED(NVSDK_NGX_Parameter_GetI(able, NVSDK_NGX_Parameter_SuperSampling_Available, &there)) && there;
+}
+
+SHOWN int ichor_sr_new(VkCommandBuffer commands, unsigned width, unsigned height, unsigned out_width, unsigned out_height, Reconstruction **out) {
+    Reconstruction *o = (Reconstruction *)calloc(1, sizeof *o);
+    NVSDK_NGX_Result r = NVSDK_NGX_VULKAN_AllocateParameters(&o->with);
+    if (NVSDK_NGX_FAILED(r)) { free(o); return (int)r; }
+    NVSDK_NGX_DLSS_Create_Params p = {};
+    p.Feature = { width, height, out_width, out_height, mode_of((float)out_width / (float)width) };
+    p.InFeatureCreateFlags = NVSDK_NGX_DLSS_Feature_Flags_IsHDR | NVSDK_NGX_DLSS_Feature_Flags_MVLowRes | NVSDK_NGX_DLSS_Feature_Flags_DepthInverted;
+    r = NGX_VULKAN_CREATE_DLSS_EXT1(card, commands, 1, 1, &o->feature, o->with, &p);
+    if (NVSDK_NGX_FAILED(r)) { NVSDK_NGX_VULKAN_DestroyParameters(o->with); free(o); return (int)r; }
+    alive.insert(o->feature);
+    *out = o;
+    return 0;
+}
+
+SHOWN int ichor_sr_run(VkCommandBuffer commands, Reconstruction *o, const Frame *f) {
+    NVSDK_NGX_Resource_VK color = resource(&f->color), depth = resource(&f->depth), motion = resource(&f->motion), exposure = resource(&f->exposure), output = resource(&f->output);
+    NVSDK_NGX_VK_DLSS_Eval_Params p = {};
+    p.Feature.pInColor = &color;
+    p.Feature.pInOutput = &output;
+    p.pInDepth = &depth;
+    p.pInMotionVectors = &motion;
+    p.pInExposureTexture = &exposure;
+    p.InJitterOffsetX = f->jitter[0];
+    p.InJitterOffsetY = f->jitter[1];
+    p.InMVScaleX = f->motion_scale[0];
+    p.InMVScaleY = f->motion_scale[1];
+    p.InRenderSubrectDimensions = { f->width, f->height };
+    p.InReset = (int)f->reset;
+    p.InPreExposure = 1.0f;
+    // The texture has an eighth of it, for MetalFX: see `prepare` in `shaders/passes/sky.h`.
+    p.InExposureScale = 8.0f;
+    NVSDK_NGX_Result r = NGX_VULKAN_EVALUATE_DLSS_EXT(commands, o->feature, o->with, &p);
     return NVSDK_NGX_FAILED(r) ? (int)r : 0;
 }
 

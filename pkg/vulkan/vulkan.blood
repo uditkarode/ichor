@@ -434,7 +434,7 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         store(cmd.raw, o)
     }
 
-    fn new_denoiser(dev: ichor.gpu.Device, desc: ichor.gpu.DenoiserDesc) -> ichor.gpu.Denoiser fails { ichor.gpu.GpuError } { ichor.gpu.Denoiser { raw: load<State>(dev.raw).new_reconstruction(dev.raw, desc)? } }
+    fn new_denoiser(dev: ichor.gpu.Device, desc: ichor.gpu.DenoiserDesc) -> ichor.gpu.Denoiser fails { ichor.gpu.GpuError } { load<State>(dev.raw).new_reconstruction(dev.raw, desc)? }
 
     fn denoise(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, d: ichor.gpu.Denoiser, frame: ichor.gpu.DenoiseFrame, timer: u64) {
         let s: State = load(dev.raw)
@@ -445,12 +445,21 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         s.stamp(cmd.raw, timer, true)
     }
 
+    fn clean(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, d: ichor.gpu.Denoiser, timer: u64) {
+        let s: State = load(dev.raw)
+        s.mark(load<Order>(cmd.raw).commands, "clean", timer)
+        s.stamp(cmd.raw, timer, false)
+        s.clean(cmd.raw, load<Reconstruction>(d.raw).cleaner)
+        s.stamp(cmd.raw, timer, true)
+    }
+
     fn free_denoiser(d: ichor.gpu.Denoiser) {
         if d.raw == 0 { return }
         let r: Reconstruction = load(d.raw)
         let s: State = load(r.state)
         let _ = Call.c1(s.calls.wait_idle, s.device)
         let _ = Call.c1(s.dlss.free, r.feature)
+        if r.cleaner != 0 { s.drop_cleaner(r.cleaner) }
         Sys.free(d.raw)
     }
 

@@ -1,0 +1,82 @@
+/// Intel's Open Image Denoise, a network that cleans the light of one frame. RTX cards use it before DLSS once
+/// `tools/fetch_oidn.sh` has fetched it. It works in memory that Vulkan shares with it, between two parts of an order.
+namespace ichor.vulkan
+
+/// The functions of the bridge that is built from `tools/oidn/bridge.cpp`, by address. Zeros without it.
+@repr(C) @derive(Copy) struct Oidn { new: u64 = 0, ask: u64 = 0, free: u64 = 0 }
+
+priv fn find_oidn(without: Set<str>) -> Oidn needs { Sys } {
+    if without.contains("oidn") { return Oidn {} }
+    let bridge = Sys.open_library(c"build/oidn/libichor_oidn.so", 2)
+    if bridge == 0 { return Oidn {} }
+    Oidn { new: Sys.find(bridge, c"ichor_oidn_new"), ask: Sys.find(bridge, c"ichor_oidn_ask"), free: Sys.find(bridge, c"ichor_oidn_free") }
+}
+
+/// As `Desc` in the bridge.
+@repr(C) @derive(Copy) priv struct CleanerDesc { card: u64, bytes: u64, device: u64, turns: u64, wait: u64, signal: u64, width: u32, height: u32, file: i32 }
+
+/// `at` is the bridge's own, and `turn` is the last one of `turns` that was asked for.
+@repr(C) @derive(Copy) priv struct Cleaner { at: u64, light: ichor.gpu.Buffer, turns: u64, turn: u64 = 0 }
+
+@repr(C) @derive(Copy) priv struct ExportInfo { kind: u32 = 1000072002, next: u64 = 0, to: u32 = FILE }
+@repr(C) @derive(Copy) priv struct FileInfo { kind: u32 = 1000074002, next: u64 = 0, memory: u64, to: u32 = FILE }
+
+/// `VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT`.
+priv const FILE: u32 = 1
+/// Copied from and to, and reached by address.
+priv const SHARED_USES: u32 = 0x2_0023
+
+fn State.new_cleaner(s: State, state: u64, width: u32, height: u32) -> u64 needs { Sys, Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let what = "the light for Open Image Denoise"
+    if s.oidn.new == 0 { fail ichor.gpu.GpuError { what: "denoiser=oidn needs an RTX card, tools/fetch_dlss.sh and tools/fetch_oidn.sh" } }
+    let of_device = proc(s.get, s.instance, c"vkGetDeviceProcAddr")?
+    let d = s.desk()
+    let out = d.result()
+    // Four pictures of four half floats for each pixel.
+    let size = width.to_u64() * height.to_u64() * 32
+    check(Call.c4(s.calls.new_buffer, s.device, d.put(BufferInfo { next: d.put(ImportedBuffer { from_: FILE }), size, usage: SHARED_USES }), 0, out), what)?
+    let buffer: u64 = load(out)
+    let requirements = d.room(24, 8)
+    let _ = Call.c3(s.calls.buffer_needs, s.device, buffer, requirements)
+    let bytes: u64 = load(requirements)
+    let bits: u32 = load(requirements + 16)
+    let memory: u64 = 0
+    let next = d.put(AllocateFlags { next: d.put(ExportInfo {}) })
+    for i in 0..load<u32>(s.memory_kinds) {
+        if (bits >> i) & 1 == 0 || load<u32>(s.memory_kinds + 4 + i.to_u64() * 8) & IN_CARD == 0 || memory != 0 { continue }
+        if Call.c4(s.calls.allocate, s.device, d.put(AllocateInfo { next, size: bytes, memory_type: i }), 0, out) == 0 { memory = load(out) }
+    }
+    if memory == 0 { fail failed(what, -2) }
+    check(Call.c4(s.calls.bind_buffer, s.device, buffer, memory, 0), what)?
+    let address = Call.address(s.calls.buffer_address, s.device, d.put(BufferAddressInfo { buffer }))
+    check(Call.c3(proc(of_device, s.device, c"vkGetMemoryFdKHR")?, s.device, d.put(FileInfo { memory }), out), what)?
+    let file: i32 = load(out)
+    let turns = s.new_turns(mut d)?
+
+    let about = d.blank(1000071004, 64, 0)
+    let _ = Call.c2(proc(s.get, s.instance, c"vkGetPhysicalDeviceProperties2")?, s.physical, d.blank(1000059001, 840, about))
+    let why = d.blank(0, 256, 0)
+    let desc = d.put(CleanerDesc { card: about + 16, bytes, device: s.device, turns, wait: proc(of_device, s.device, c"vkWaitSemaphores")?, signal: proc(of_device, s.device, c"vkSignalSemaphore")?, width, height, file })
+    let at = Call.a6(s.oidn.new, desc, why, 256, 0, 0, 0)
+    if at == 0 { fail ichor.gpu.GpuError { what: "Open Image Denoise does not start: ${c_text(why, 256)}" } }
+    let light = ichor.gpu.Buffer { raw: record(Held { state, buffer, memory, mapped: 0, address, size }), address, size }
+    record(Cleaner { at, light, turns })
+}
+
+/// Ends the part of an order that wrote the light, and begins the next with the clean one.
+fn State.clean(s: State, order: u64, at: u64) needs { Call, std.Unsafe } {
+    let c: Cleaner = load(at)
+    c.turn += 2
+    store(at, c)
+    s.hand_over(order, Stop { turns: c.turns, turn: c.turn, ask: s.oidn.ask, who: c.at })
+}
+
+/// Ends a denoiser. All orders have to be done.
+fn State.drop_cleaner(s: State, at: u64) needs { Sys, Call, std.Unsafe } {
+    let c: Cleaner = load(at)
+    let _ = Call.c1(s.oidn.free, c.at)
+    let _ = Call.c3(s.calls.delete_semaphore, s.device, c.turns, 0)
+    s.drop_buffer(load(c.light.raw))
+    Sys.free(c.light.raw)
+    Sys.free(at)
+}

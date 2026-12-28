@@ -14,5 +14,5 @@ for f in nvsdk_ngx.h nvsdk_ngx_defs.h nvsdk_ngx_defs_dlssd.h nvsdk_ngx_defs_dlss
     nvsdk_ngx_helpers_dlssg_vk.h nvsdk_ngx_params.h nvsdk_ngx_params_dlssd.h nvsdk_ngx_params_dlssg.h nvsdk_ngx_vk.h; do curl -fsSL -o $TO/include/$f $FROM/include/$f; done
 curl -fsSL -o $TO/LICENSE.txt $FROM/LICENSE.txt
 curl -fsSL -o $TO/libnvsdk_ngx.a $FILES/lib/Linux_x86_64/libnvsdk_ngx.a
-for f in dlssd dlssg; do curl -fsSL -o $TO/libnvidia-ngx-$f.so.${VERSION#v} $FILES/lib/Linux_x86_64/rel/libnvidia-ngx-$f.so.${VERSION#v}; done
+for f in dlss dlssd dlssg; do curl -fsSL -o $TO/libnvidia-ngx-$f.so.${VERSION#v} $FILES/lib/Linux_x86_64/rel/libnvidia-ngx-$f.so.${VERSION#v}; done
 sh tools/dlss/build.sh

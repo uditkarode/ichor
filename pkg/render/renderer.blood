@@ -10,6 +10,10 @@ pub struct Settings {
     pub texture_limit: u32 = 2048
     /// Cleans the picture with our own shaders, even where the system could do that.
     pub own_denoiser: bool = false
+    /// Cleans the light of each frame with Open Image Denoise, and only then enlarges it. `Renderer.new` sets this where that is there.
+    pub oidn: bool = false
+    /// Leaves both to the upscaler of the graphics card all the same.
+    pub joined: bool = false
     /// What the graphics card has for that. `Renderer.new` finds it out.
     pub upscaler: ichor.gpu.Upscaler = .None
     /// Lets a small network steer that, whose weights are beside the shaders.
@@ -103,6 +107,8 @@ priv const HOLE_TESTS: [str; 2] = ["stops_sight", "stops_light"]
 priv const CLEANING: [str; 9] = [
     "gather_light", "limit_light", "soften_first", "soften_a", "soften_b", "join_light", "enlarge", "note_input", "note_own"
 ]
+/// Those before and after Open Image Denoise.
+priv const HANDING: [str; 2] = ["give_light", "take_light"]
 priv const LEARNING: [str; 4] = ["recall_light", "learned_soften", "learned_join", "learned_enlarge"]
 priv const NETWORK: [str; 14] = [
     "learn_tell", "learn_first", "learn_32_32", "learn_32_48", "learn_48_48", "learn_48_64", "learn_64_64", "learn_64_80", "learn_80_80"
@@ -275,6 +281,8 @@ priv struct Store {
     pair_side: ichor.gpu.Buffer
     /// What frames write down for `Renderer.record`.
     notes: ichor.gpu.Buffer
+    /// `Denoiser.light` of the one in use.
+    cleaned: ichor.gpu.Buffer
     found: ichor.gpu.Buffer
     /// Light that bottles and glasses throw on tables: what a frame adds, and what it has come to.
     caustic_sums: ichor.gpu.Buffer
@@ -538,6 +546,7 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("uint", "pair_side", s.pair_side)
     b.buffer("Found", "found", s.found)
     b.buffer("uint", "notes", s.notes)
+    b.buffer("uint", "cleaned", s.cleaned)
     b.buffer_from("Vessel", "vessels", w.vessel_words, m.frame.to_u64() % RING * VESSELS * VESSEL_WORDS * 4)
     b.buffer("uint", "caustic_sums", s.caustic_sums)
     b.buffer("packed_float3", "caustics", s.caustics)
@@ -817,6 +826,7 @@ priv fn new_store(dev: ichor.gpu.Device, set: Settings, shaders: str, width: u32
         pair_first: upload(dev, first)?
         pair_side: upload(dev, PAIR_SIDES)?
         notes: ichor.gpu.Gpu.new_buffer(dev, 16, .Host)?
+        cleaned: ichor.gpu.Buffer {}
         found: ichor.gpu.Gpu.new_buffer(dev, FOUND_ACROSS.to_u64() * FOUND_DOWN.to_u64() * FOUND_WORDS * 4, .Shared)?
         caustic_sums: ichor.gpu.Gpu.new_buffer(dev, VESSELS * VESSEL_TEXELS.to_u64() * 12, .Private)?
         caustics: ichor.gpu.Gpu.new_buffer(dev, VESSELS * VESSEL_TEXELS.to_u64() * 12, .Private)?
@@ -874,7 +884,7 @@ priv fn traced_size(width: u32, height: u32, upscale: f32) -> (u32, u32) { ((wid
 
 priv fn new_denoiser(dev: ichor.gpu.Device, set: Settings, width: u32, height: u32) -> ichor.gpu.Denoiser needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     if set.own_denoiser { return ichor.gpu.Denoiser {} }
-    ichor.gpu.Gpu.new_denoiser(dev, ichor.gpu.DenoiserDesc { input_width: width, input_height: height, output_width: set.width, output_height: set.height })?
+    ichor.gpu.Gpu.new_denoiser(dev, ichor.gpu.DenoiserDesc { input_width: width, input_height: height, output_width: set.width, output_height: set.height, cleaned: set.oidn })?
 }
 
 priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declaration: str, blocks: ichor.gpu.Buffer) -> Map<str, ichor.gpu.Pipeline> needs { ichor.gpu.Gpu, std.sys.Fs } fails { ichor.gpu.GpuError, std.sys.IoError, std.Malformed } {
@@ -883,6 +893,7 @@ priv fn load_kernels(dev: ichor.gpu.Device, set: Settings, shaders: str, declara
     let out: Map<str, ichor.gpu.Pipeline> = Map.new()
     let names: Vec<str> = [k.clone() for k in KERNELS]
     if set.own_denoiser { for k in CLEANING { names.push(k.clone()) } }
+    if set.oidn { for k in HANDING { names.push(k.clone()) } }
     let products = set.learned && multiplies(dev)
     if set.learned { for k in LEARNING { names.push(k.clone()) } }
     if set.learned && !products { for k in NETWORK { names.push(k.clone()) } }
@@ -913,6 +924,9 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
     let paints = info.uses.contains("dlss5")
     // It takes seconds to start, while the rest is made.
     let painter = if paints { ichor.gpu.Gpu.new_painter(dev, settings.width, settings.height)? } else { ichor.gpu.Painter {} }
+    let there = info.uses.contains("oidn")
+    if settings.oidn && !there { fail ichor.gpu.GpuError { what: "denoiser=oidn needs an RTX card, tools/fetch_dlss.sh and tools/fetch_oidn.sh" } }
+    settings.oidn = there && !settings.own_denoiser && !settings.joined
     if settings.upscaler == .None && !settings.own_denoiser {
         settings.own_denoiser = true
         settings.learned = has_learned(shaders)?
@@ -979,6 +993,7 @@ pub fn Renderer.new(dev: ichor.gpu.Device, move world: World, view_: ichor.scene
         settings: move settings
         world: move world
     }
+    r.store.cleaned = r.denoiser.light
     r.begin_world()?
     r
 }
@@ -1380,6 +1395,12 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     r.run(w, "trace", groups)
     if r.noting { r.step(w, "note_input", width, height) }
     if r.settings.learned { r.clean_as_learned(w) } else if r.settings.own_denoiser { r.clean(w) } else {
+        if r.settings.oidn {
+            r.step(w, "give_light", width, height)
+            ichor.gpu.Gpu.clean(w.cmd, r.dev, r.denoiser, r.steps.len())
+            r.steps.push("clean")
+            r.step(w, "take_light", width, height)
+        }
         r.denoise(w)
         r.step(w, "lay_shine", r.settings.width, r.settings.height)
         r.step(w, "steady_picture", r.settings.width, r.settings.height)
@@ -1418,6 +1439,7 @@ pub fn Renderer.resize(mut r: Renderer, upscale: f32) needs { ichor.gpu.Gpu } fa
     let old: Option<ichor.gpu.Denoiser> = .None
     for s in r.sizes { if s.0 == (width, height) { old = .Some(s.1) } }
     r.denoiser = match old { .Some(d) => d, .None => new_denoiser(r.dev, r.settings, width, height)? }
+    r.store.cleaned = r.denoiser.light
     r.sizes.retain({ s => s.0 != (width, height) })
     ichor.gpu.Gpu.free_interpolator(r.interpolator)
     r.interpolator = ichor.gpu.Interpolator {}

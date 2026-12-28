@@ -1,8 +1,8 @@
 /// DLSS 5, NVIDIA's network that paints over finished pictures so that they look like photos. NVIDIA has it for Windows only,
 /// so a helper runs it in Proton: see `tools/dlss5`. RTX cards use it once `tools/fetch_dlss5.sh` has fetched it.
 ///
-/// The commands of a frame with such a picture come in two parts. The first ends when the picture is in memory that the helper
-/// reads too, and the second begins when the helper has painted. A semaphore counts these turns.
+/// One part of the commands of a frame ends when the picture is in memory that the helper reads too, and the next begins when
+/// the helper has painted.
 namespace ichor.vulkan
 
 /// The folder of NVIDIA's network, the helper, Proton, and the library that is built from `tools/dlss5/host.cpp`.
@@ -33,8 +33,6 @@ priv fn find_dlss5(mut d: Desk, without: Set<str>) -> Dlss5 needs { Sys, Call, s
 /// As `Ask` in `tools/dlss5/talk.h`.
 @repr(C) @derive(Copy) priv struct Ask { motion_width: u32 = 0, motion_height: u32 = 0, reset: u32 = 0, motion_scale: [f32; 2] = [0.0; 2], strength: f32 = 0.0 }
 
-@repr(C) @derive(Copy) priv struct TimelineInfo { kind: u32 = 1000207002, next: u64 = 0, counts: u32 = 1, first: u64 = 0 }
-@repr(C) @derive(Copy) priv struct TimelineSubmit { kind: u32 = 1000207003, next: u64 = 0, wait_count: u32 = 0, waits: u64 = 0, signal_count: u32 = 0, signals: u64 = 0 }
 @repr(C) @derive(Copy) priv struct ImportInfo { kind: u32 = 1000178000, next: u64, from_: u32 = HOST_MEMORY, at: u64 }
 @repr(C) @derive(Copy) priv struct ImportedBuffer { kind: u32 = 1000072000, next: u64 = 0, from_: u32 = HOST_MEMORY }
 
@@ -79,60 +77,37 @@ fn State.wait_brush(s: State, at: u64) needs { Sys, Call, std.Unsafe } fails { i
     }
     if b.memory == 0 { fail failed(what, -2) }
     check(Call.c4(s.calls.bind_buffer, s.device, b.buffer, b.memory, 0), what)?
-    check(Call.c4(proc(of_device, s.device, c"vkCreateSemaphore")?, s.device, d.put(SemaphoreInfo { next: d.put(TimelineInfo {}) }), 0, out), what)?
-    b.turns = load(out)
+    b.turns = s.new_turns(mut d)?
     let _ = Call.c5(s.dlss5.follow, b.helper, s.device, b.turns, proc(of_device, s.device, c"vkWaitSemaphores")?, proc(of_device, s.device, c"vkSignalSemaphore")?)
     store(at, b)
 }
 
-/// Ends the first part of an order with a picture for the helper, and begins the second with its answer.
+/// Ends the part of an order with a picture for the helper, and begins the next with its answer.
 fn State.repaint(s: State, order: u64, at: u64, f: ichor.gpu.PaintFrame) needs { Call, std.Unsafe } {
     let d = s.desk()
     let b: Brush = load(at)
     let o: Order = load(order)
-    // An order has two parts at most.
-    assert b.turns != 0 && o.turn == 0
+    assert b.turns != 0
     let shown: Picture = load(f.picture.raw)
     let moved: Picture = load(f.motion.raw)
     let whole = Layers { mip: 0 }
     let _ = Call.c6(s.calls.copy_to_buffer, o.commands, shown.image, LAYOUT_GENERAL, b.buffer, 1, d.put(BufferImageCopy { at: 0, layers: whole, width: b.width, height: b.height }))
     let _ = Call.c6(s.calls.copy_to_buffer, o.commands, moved.image, LAYOUT_GENERAL, b.buffer, 1, d.put(BufferImageCopy { at: b.part, layers: whole, width: f.motion.width, height: f.motion.height }))
     let _ = Call.c10(s.calls.barrier, o.commands, STAGE_ALL, STAGE_HOST, 0, 1, d.put(MemoryBarrier { before: ACCESS_WRITE, after: ACCESS_HOST_READ }), 0, 0, 0, 0)
-    o.trouble = Call.c1(s.calls.end, o.commands)
-
     b.turn += 2
     store(at, b)
-    o.turn = b.turn
-    o.brush = at
-    o.ask = Ask {
+    s.hand_over(order, Stop { turns: b.turns, turn: b.turn, ask: s.dlss5.ask, who: b.helper, what: Ask {
         motion_width: f.motion.width
         motion_height: f.motion.height
         reset: if f.reset { 1 } else { 0 }
         motion_scale: [f.motion.width.to_f32(), f.motion.height.to_f32()]
         strength: f.strength
-    }
-    o.commands = o.second
-    store(order, o)
-    let _ = Call.c2(s.calls.begin, o.commands, d.put(BeginInfo {}))
-    s.bind_tables(o.commands)
-    let _ = Call.c10(s.calls.barrier, o.commands, STAGE_ALL | STAGE_HOST, STAGE_ALL, 0, 1, d.put(MemoryBarrier { before: ACCESS_WRITE | ACCESS_HOST_WRITE, after: ACCESS_READ | ACCESS_WRITE }), 0, 0, 0, 0)
+    } })
+    o = load(order)
+    d = s.desk()
     let _ = Call.c6(s.calls.copy_to_image, o.commands, b.buffer, shown.image, LAYOUT_GENERAL, 1, d.put(BufferImageCopy { at: b.part * 2, layers: whole, width: b.width, height: b.height }))
     s.barrier(mut d, o.commands)
 }
-
-/// The two parts of an order for the queue, as an array of `SubmitInfo`: one before the helper paints, one after.
-priv fn two_parts(mut d: Desk, o: Order) -> u64 needs { std.Unsafe } {
-    let b: Brush = load(o.brush)
-    let turns = d.put(b.turns)
-    let first = SubmitInfo { next: d.put(TimelineSubmit { signal_count: 1, signals: d.put(o.turn - 1) }), commands: d.put(o.first), signal_count: 1, signals: turns }
-    let second = SubmitInfo { next: d.put(TimelineSubmit { wait_count: 1, waits: d.put(o.turn) }), commands: d.put(o.second), wait_count: 1, waits: turns, stages: d.put(STAGE_ALL.to_u32()) }
-    let at = d.put(first)
-    let _ = d.put(second)
-    at
-}
-
-/// Has the helper paint when the first part of an order is done.
-fn State.ask_brush(s: State, mut d: Desk, o: Order) needs { Call, std.Unsafe } { let _ = Call.c3(s.dlss5.ask, load<Brush>(o.brush).helper, o.turn - 1, d.put(o.ask)) }
 
 /// Ends the helper. All orders have to be done.
 fn State.drop_brush(s: State, at: u64) needs { Sys, Call, std.Unsafe } {

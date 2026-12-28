@@ -44,6 +44,7 @@
 #include "passes/shine.h"
 #include "passes/steady.h"
 #include "passes/learned.h"
+#include "passes/clean.h"
 #include "passes/record.h"
 #include "passes/lens.h"
 #include "passes/rain.h"

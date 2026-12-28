@@ -1,0 +1,66 @@
+/// Orders whose commands come in parts, so that something outside of Vulkan can work on the graphics card in between. A
+/// semaphore counts the turns of both.
+namespace ichor.vulkan
+
+/// The most parts that an order has, as `Order.parts` has room for.
+priv const PARTS: u64 = 3
+
+/// Where one part ends and something else takes its turn. The part sets `turns` to `turn - 1`, and `ask` has `who` work
+/// from then on, with `what` to go by, until it sets it to `turn`. The next part waits for that.
+@repr(C) @derive(Copy) priv struct Stop { turns: u64 = 0, turn: u64 = 0, ask: u64 = 0, who: u64 = 0, what: Ask = Ask {} }
+
+@repr(C) @derive(Copy) priv struct TimelineInfo { kind: u32 = 1000207002, next: u64 = 0, counts: u32 = 1, first: u64 = 0 }
+@repr(C) @derive(Copy) priv struct TimelineSubmit { kind: u32 = 1000207003, next: u64 = 0, wait_count: u32 = 0, waits: u64 = 0, signal_count: u32 = 0, signals: u64 = 0 }
+
+/// A semaphore that counts turns.
+fn State.new_turns(s: State, mut d: Desk) -> u64 needs { Call, std.Unsafe } fails { ichor.gpu.GpuError } {
+    let out = d.result()
+    let make = proc(proc(s.get, s.instance, c"vkGetDeviceProcAddr")?, s.device, c"vkCreateSemaphore")?
+    check(Call.c4(make, s.device, d.put(SemaphoreInfo { next: d.put(TimelineInfo {}) }), 0, out), "a semaphore")?
+    load(out)
+}
+
+/// Ends the part of an order that is being written, and begins the next one.
+fn State.hand_over(s: State, order: u64, stop: Stop) needs { Call, std.Unsafe } {
+    let d = s.desk()
+    let o: Order = load(order)
+    assert o.part + 1 < PARTS
+    let ended = Call.c1(s.calls.end, o.commands)
+    if o.trouble == 0 { o.trouble = ended }
+    o.stops[o.part] = stop
+    o.part += 1
+    o.commands = o.parts[o.part]
+    store(order, o)
+    let _ = Call.c2(s.calls.begin, o.commands, d.put(BeginInfo {}))
+    s.bind_tables(o.commands)
+    let _ = Call.c10(s.calls.barrier, o.commands, STAGE_ALL | STAGE_HOST, STAGE_ALL, 0, 1, d.put(MemoryBarrier { before: ACCESS_WRITE | ACCESS_HOST_WRITE, after: ACCESS_READ | ACCESS_WRITE }), 0, 0, 0, 0)
+}
+
+/// The parts of an order for the queue, as an array of `SubmitInfo`.
+priv fn submits(mut d: Desk, o: Order) -> u64 needs { std.Unsafe } {
+    let all: Vec<SubmitInfo> = []
+    for i in 0..o.part + 1 {
+        let times = TimelineSubmit {}
+        let x = SubmitInfo { commands: d.put(o.parts[i]) }
+        if i > 0 {
+            let stop = o.stops[i - 1]
+            times.wait_count = 1
+            times.waits = d.put(stop.turn)
+            x.wait_count = 1
+            x.waits = d.put(stop.turns)
+            x.stages = d.put(STAGE_ALL.to_u32())
+        }
+        if i < o.part {
+            let stop = o.stops[i]
+            times.signal_count = 1
+            times.signals = d.put(stop.turn - 1)
+            x.signal_count = 1
+            x.signals = d.put(stop.turns)
+        }
+        if o.part > 0 { x.next = d.put(times) }
+        all.push(x)
+    }
+    let at = d.put(all[0])
+    for i in 1..all.len() { let _ = d.put(all[i]) }
+    at
+}

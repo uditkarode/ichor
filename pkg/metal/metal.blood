@@ -598,6 +598,7 @@ pub layer Metal: ichor.gpu.Gpu needs { Mtl } {
 
     fn free_interpolator(i: ichor.gpu.Interpolator) { if i.raw != 0 { Mtl.release(obj(i.raw)) } }
 
+    fn clean(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, d: ichor.gpu.Denoiser, timer: u64) {}
     fn new_painter(dev: ichor.gpu.Device, width: u32, height: u32) -> ichor.gpu.Painter fails { ichor.gpu.GpuError } { fail ichor.gpu.GpuError { what: "DLSS 5 is for RTX cards" } }
     fn wait_painter(dev: ichor.gpu.Device, p: ichor.gpu.Painter) fails { ichor.gpu.GpuError } {}
     fn repaint(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, p: ichor.gpu.Painter, frame: ichor.gpu.PaintFrame, timer: u64) {}
