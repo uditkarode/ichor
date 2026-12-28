@@ -3,7 +3,7 @@
  *
  * All that lasts is in `WorldState`, which is plain data. The rest can be made from it and the files of the game.
  */
-import { beginCamera, cameraFace, direct, isBodiless, looksOn, pace as paceOf, setPace } from "./camera.js"
+import { beginCamera, cameraFace, direct, isBodiless, looksOn, pace as paceOf, setPace, turnFrom } from "./camera.js"
 import type { CameraState, Pose as CameraPose } from "./camera.js"
 import { aimAround, needsBody, pan, point, send as sendPlayer, steer } from "./control.js"
 import type { Going, PointerState } from "./control.js"
@@ -818,6 +818,8 @@ export class World {
   end(stage: "won" | "lost", text: string): void {
     if (this.s.stage !== "play") return
     this.s.stage = stage
+    // The world stands still from here on, so a cutscene or a dialogue would stay on the screen in place of what the game shows at its end.
+    if (this.s.cutscene || this.s.talk) { this.s.cutscene = this.s.talk = this.filming = null; turnFrom(this, 0) }
     if (stage === "won") this.won.add(this.s.place)
     this.s.ending = text
     this.tale(stage, `the game is ${stage}${text ? `: ${text}` : ""}`)

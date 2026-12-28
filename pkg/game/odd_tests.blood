@@ -464,3 +464,70 @@ test "a text goes into the input that a click chose, and is refused when there i
         assert state_after(mut g, mut set, 1)?.contains("\"name\":\"Ann\"")
     }
 }
+
+test "the screens after the end of a game show when it ends in a cutscene or a dialogue" {
+    provide { std.sys.Host, ichor.script.Js } {
+        let answer = tried([
+            ("game.ts", "import { game } from \"ichor\"\nexport default game({ title: \"T\", first: \"yard\" })\n"),
+            ("kinds/ann.ts", COUNTS),
+            ("ui/end.tsx", """
+    import { screen } from "ichor"
+    export default screen({
+      show: ({ world }) => world.stage === "lost",
+      pauses: true,
+      view: ({ world }) => <button press={() => { world.restart() }}><text>Again</text></button>,
+    })
+    """),
+            ("places/yard.ts", """
+    import { place, put } from "ichor"
+    export default place({
+      things: {
+        ann: put("ann", { at: [0, 0, -3] }),
+      },
+      start: { at: [0, 0, 1] },
+      on: { tick({ world }) { if (world.time > 1 && world.time < 1.1) world.lose() } },
+    })
+    """),
+            ("cutscenes/until.ts", "import { cutscene } from \"ichor\"\nexport default cutscene({ place: \"yard\", shots: [{ camera: { look: \"ann\", size: \"body\" }, seconds: 0.5, until: ({ world }) => { if (world.time > 0.8) world.lose(); return false } }, { camera: { look: \"ann\", size: \"body\" } }] })\n"),
+            ("cutscenes/opening.ts", "import { cutscene } from \"ichor\"\nexport default cutscene({ place: \"yard\", shots: [{ camera: { look: \"ann\", size: \"body\" }, seconds: 8 }] })\n"),
+            ("dialogues/hello.ts", "import { dialogue } from \"ichor\"\nexport default dialogue({ with: \"ann\", steps: { hello: { says: [], choices: [{ text: \"Go on.\", next: \"hello\" }] } } })\n"),
+            ("tests/film.ts", """
+    import { test } from "ichor"
+    export default test({
+      place: "yard",
+      play({ bot, world, expect }) {
+        world.play("opening")
+        bot.waitUntil(() => world.stage === "lost", "the game is lost")
+        bot.click("Again")
+        expect(world.stage === "play", "it begins anew")
+      },
+    })
+    """),
+            ("tests/talk.ts", """
+    import { test } from "ichor"
+    export default test({
+      place: "yard",
+      play({ bot, world, expect }) {
+        world.talk("hello")
+        bot.waitUntil(() => world.stage === "lost", "the game is lost")
+        bot.click("Again")
+        expect(world.stage === "play", "it begins anew")
+      },
+    })
+    """),
+            ("tests/until.ts", """
+    import { test } from "ichor"
+    export default test({
+      place: "yard",
+      play({ bot, world, expect }) {
+        world.play("until")
+        bot.waitUntil(() => world.stage === "lost", "the game is lost")
+        bot.click("Again")
+        expect(world.stage === "play", "it begins anew")
+      },
+    })
+    """),
+        ])?
+        assert answer.contains("\"ok\":true,\"passed\":3")
+    }
+}
