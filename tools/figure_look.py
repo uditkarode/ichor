@@ -268,7 +268,8 @@ def finish(fitted, g, tone):
         return
     small = lambda a: np.asarray(a.resize((MASK, MASK), Image.LANCZOS)).astype(np.float32) / 255 if a is not None else 1.0
     metal, rough = look.metallic * small(look.metal), np.clip(look.roughness * small(look.rough), 0, 1)
-    if np.mean(metal) > 0.08 and np.percentile(metal, 95) > 0.4:
+    # Exporters write 0.5 for all kinds of things.
+    if np.mean(metal) > 0.08 and np.percentile(metal, 95) > 0.6:
         # Metal shines in its own color, which materials of people can't.
         full = np.ones((MASK, MASK), np.float32)
         g.layer, g.metallic, g.roughness = "", 1.0, 1.0
