@@ -1,0 +1,172 @@
+/// Gamepads on Linux: the files in /dev/input that the desktop lets whoever sits at it read. `pkg/gpu/pad.blood` has what their events mean.
+namespace ichor.vulkan
+
+pub shareable extern service Files {
+    fn open(path: std.ffi.CStr, flags: i32) -> i32 = "open";
+    fn is_there(path: std.ffi.CStr, mode: i32) -> i32 = "access";
+    fn read(file: i32, to: u64, bytes: u64) -> i64 = "read";
+    fn write(file: i32, from_: u64, bytes: u64) -> i64 = "write";
+    fn ask(file: i32, what: u64, at: u64) -> i32 = "ioctl";
+    fn close(file: i32) -> i32 = "close";
+}
+
+/// Flags to open a file for reading alone, and also for writing, without ever waiting for it.
+priv const READS: i32 = 0x800
+priv const WRITES: i32 = 0x802
+
+/// Questions about an input device: who made it, which buttons and which axes it has, which buttons are down now, and one axis, with the number of
+/// that added. The last one hands over a shake.
+priv const WHO: u64 = 0x8008_4502
+priv const HAS_BUTTONS: u64 = 0x8060_4521
+priv const DOWN_NOW: u64 = 0x8060_4518
+priv const AXIS: u64 = 0x8018_4540
+priv const SHAKE: u64 = 0x4030_4580
+/// The button that only gamepads have.
+priv const GAMEPAD: u64 = 0x130
+/// The first of the numbers of the arrows, for gamepads that have them as buttons.
+priv const ARROWS: u64 = 0x220
+
+/// Files that are looked at, and nanoseconds from one look for new ones to the next.
+priv const MOST_FILES: u64 = 64
+priv const LOOKS_AGAIN: u64 = 1_500_000_000
+/// Bytes that are read at once.
+priv const PIECE: u64 = 1536
+
+@repr(C) @derive(Copy) struct Plugged { file: i32 = -1, number: u32 = 0, shake: i32 = -1, about: ichor.gpu.Evdev = ichor.gpu.Evdev {}, pad: ichor.gpu.Pad = ichor.gpu.Pad {} }
+
+/// The gamepads that are there. `others` has a bit for each file that is there and is something else.
+@repr(C) @derive(Copy) struct Plugs { all: [Plugged; 4] = [Plugged {}; 4], others: u64 = 0, looked: u64 = 0, room: u64 = 0 }
+
+priv fn path_of(number: u64) -> str { "/dev/input/event$number" }
+
+/// Opens the file with that number when it is a gamepad.
+priv fn plugged(number: u64, room: u64) -> Option<Plugged> needs { Files, std.Unsafe } {
+    provide { std.mem.Arena } {
+        let path = std.ffi.CStr.from_str(path_of(number)) ?? c""
+        let file = Files.open(path, WRITES)
+        if file < 0 { file = Files.open(path, READS) }
+        if file < 0 { return .None }
+        if Files.ask(file, HAS_BUTTONS, room) < 0 || load<u8>(room + GAMEPAD / 8) & 1 == 0 {
+            let _ = Files.close(file)
+            return .None
+        }
+        let p = Plugged { file, number: number.to_u32() }
+        let _ = Files.ask(file, WHO, room)
+        p.about.vendor = load<u16>(room + 2)
+        p.about.id = number.to_u32()
+        for axis in 0..p.about.reach.len() { if Files.ask(file, AXIS + axis, room) >= 0 { p.about.reach[axis] = ichor.gpu.Reach { least: load<i32>(room + 4), most: load<i32>(room + 8) } } }
+        p.ask_all(room)
+        .Some(p)
+    }
+}
+
+/// Asks for all buttons and axes as they are now.
+fn Plugged.ask_all(mut p: Plugged, room: u64) needs { Files, std.Unsafe } {
+    p.pad = ichor.gpu.Pad { id: p.number, make: ichor.gpu.Make.of_vendor(p.about.vendor) }
+    if Files.ask(p.file, DOWN_NOW, room) >= 0 {
+        for first in [GAMEPAD, ARROWS] { for code in first..first + 16 { if (load<u8>(room + code / 8).to_u32() >> (code % 8).to_u32()) & 1 != 0 { p.about.press(mut p.pad, code.to_u16(), true) } } }
+    }
+    for axis in 0..p.about.reach.len() { if p.about.reach[axis].most > p.about.reach[axis].least && Files.ask(p.file, AXIS + axis, room) >= 0 { p.about.move_axis(mut p.pad, axis, load<i32>(room)) } }
+}
+
+/// Takes in what the gamepad did. Returns false when it is gone.
+fn Plugged.listen(mut p: Plugged, room: u64) -> bool needs { Files, std.Unsafe } {
+    while true {
+        let n = Files.read(p.file, room, PIECE)
+        if n <= 0 { break }
+        let bytes: Vec<u8> = [load<u8>(room + i) for i in 0..n.to_u64()]
+        if !p.about.take(mut p.pad, bytes) { p.ask_all(room) }
+        if n.to_u64() < PIECE { return true }
+    }
+    // Nothing to read looks like an error too, but then the device still answers.
+    Files.ask(p.file, WHO, room) >= 0
+}
+
+/// All gamepads that are there. Looks for new ones now and then.
+fn Plugs.now(mut p: Plugs) -> Vec<ichor.gpu.Pad> needs { Files, std.Unsafe } {
+    let now = std.perf.now_ns()
+    if p.looked == 0 || now - p.looked > LOOKS_AGAIN {
+        p.looked = now
+        p.look()
+    }
+    let out: Vec<ichor.gpu.Pad> = []
+    for i in 0..p.all.len() {
+        if p.all[i].file < 0 { continue }
+        let x = p.all[i]
+        if x.listen(p.room) { out.push(x.pad) } else {
+            let _ = Files.close(x.file)
+            x = Plugged {}
+        }
+        p.all[i] = x
+    }
+    out
+}
+
+/// Opens gamepads that were plugged in, and forgets other devices that are gone.
+fn Plugs.look(mut p: Plugs) needs { Files, std.Unsafe } {
+    for number in 0..MOST_FILES {
+        let bit = 1u64 << number.to_u32()
+        if p.all.any(|x| x.file >= 0 && x.number.to_u64() == number) { continue }
+        let there = provide { std.mem.Arena } { Files.is_there(std.ffi.CStr.from_str(path_of(number)) ?? c"", 4) == 0 }
+        if !there {
+            p.others = p.others & ~bit
+            continue
+        }
+        if p.others & bit != 0 { continue }
+        let .Some(x) = plugged(number, p.room) else {
+            p.others = p.others | bit
+            continue
+        }
+        for i in 0..p.all.len() {
+            if p.all[i].file < 0 {
+                p.all[i] = x
+                break
+            }
+        }
+    }
+}
+
+/// Shakes a gamepad for some seconds: hands a shake over, and starts it.
+fn Plugs.shake(mut p: Plugs, id: u32, much: f32, seconds: f32) needs { Files, std.Unsafe } {
+    for i in 0..p.all.len() {
+        let x = p.all[i]
+        if x.file < 0 || x.number != id { continue }
+        let strong = (much * 65535.0).to_u32()
+        // The kind of a shake, its number, no way and no button; how long it lasts; and how strong both motors are, the heavy one first.
+        let words: [u32; 12] = [0x50 | ((x.shake.to_u32() & 0xffff) << 16), 0, (seconds * 1000.0).to_u32() << 16, 0, strong | ((strong * 3 / 4) << 16), 0, 0, 0, 0, 0, 0, 0]
+        for k in 0..words.len() { store(p.room + k * 4, words[k]) }
+        if Files.ask(x.file, SHAKE, p.room) < 0 { return }
+        x.shake = load<u16>(p.room + 2).to_i32()
+        for k in 0..4u64 { store(p.room + k * 4, 0u32) }
+        store(p.room + 16, 0x15u16)
+        store(p.room + 18, x.shake.to_u16())
+        store(p.room + 20, 1i32)
+        let _ = Files.write(x.file, p.room, ichor.gpu.EVENT)
+        p.all[i] = x
+        return
+    }
+}
+
+fn Plugs.leave(mut p: Plugs) needs { Files } {
+    for i in 0..p.all.len() {
+        if p.all[i].file >= 0 { let _ = Files.close(p.all[i].file) }
+        p.all[i] = Plugged {}
+    }
+}
+
+test "a look at the devices of this computer leaves all alone that are no gamepads" {
+    if std.os.target() is .Linux {} else { return }
+    provide { std.Unsafe } { provide { Sys, Files } {
+        let p = Plugs { room: Sys.allocate(1, PIECE) }
+        for pad in p.now() { assert pad.left.x >= -1.0 && pad.left.x <= 1.0 && pad.left_pull >= 0.0 }
+        // Each file is a gamepad, something else, or not there for this user.
+        for x in p.all { assert x.file < 0 || p.others & (1u64 << x.number) == 0 }
+        let others = p.others
+        p.looked = 0
+        let _ = p.now()
+        assert p.others == others
+        p.leave()
+        assert !p.all.any(|x| x.file >= 0)
+        Sys.free(p.room)
+    } }
+}

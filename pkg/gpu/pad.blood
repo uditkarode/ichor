@@ -1,0 +1,273 @@
+/// Gamepads, and how the bytes of each system become one.
+namespace ichor.gpu
+
+/// The names of the buttons, each with a bit of `Pad.buttons`. `pad_a` is the lower one of the four at the right thumb.
+pub const PAD_BUTTONS: [str; 16] = [
+    "pad_a", "pad_b", "pad_x", "pad_y", "pad_up", "pad_down", "pad_left", "pad_right", "left_bumper", "right_bumper", "left_trigger", "right_trigger"
+    "left_stick", "right_stick", "pad_menu", "pad_view"
+]
+const A: u32 = 0
+const B: u32 = 1
+const X: u32 = 2
+const Y: u32 = 3
+const UP: u32 = 4
+const DOWN: u32 = 5
+const LEFT: u32 = 6
+const RIGHT: u32 = 7
+const LEFT_BUMPER: u32 = 8
+const RIGHT_BUMPER: u32 = 9
+const LEFT_TRIGGER: u32 = 10
+const RIGHT_TRIGGER: u32 = 11
+const LEFT_STICK: u32 = 12
+const RIGHT_STICK: u32 = 13
+const MENU: u32 = 14
+const VIEW: u32 = 15
+
+/// Whose signs are on the buttons.
+@derive(Copy, Eq) pub enum Make { Xbox, Playstation, Nintendo }
+pub fn Make.word(m: Make) -> str { match m { .Xbox => "xbox", .Playstation => "playstation", .Nintendo => "nintendo" } }
+/// By the number that USB has for whoever made it. All others copy the one of the Xbox.
+pub fn Make.of_vendor(vendor: u16) -> Make { match vendor { 0x054c => .Playstation, 0x057e => .Nintendo, _ => .Xbox } }
+
+/// A gamepad as it is now.
+@derive(Copy) pub struct Pad {
+    /// Tells it from others that are there.
+    pub id: u32 = 0
+    pub make: Make = .Xbox
+    pub buttons: u32 = 0
+    /// From -1 to 1, to the right and up.
+    pub left: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
+    pub right: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
+    /// How far the triggers are down, from 0 to 1.
+    pub left_pull: f32 = 0.0
+    pub right_pull: f32 = 0.0
+}
+
+/// How far a trigger is down before it counts as a button.
+const PRESSED: f32 = 0.35
+
+pub fn Pad.set(mut p: Pad, button: u32, down: bool) { p.buttons = if down { p.buttons | (1u32 << button) } else { p.buttons & ~(1u32 << button) } }
+pub fn Pad.is_down(p: Pad, button: u32) -> bool { p.buttons & (1u32 << button) != 0 }
+/// The same by its name.
+pub fn Pad.has(p: Pad, button: str) -> bool {
+    for i in 0..PAD_BUTTONS.len() { if PAD_BUTTONS[i] == button { return p.is_down(i.to_u32()) } }
+    false
+}
+/// Counts the triggers as buttons too.
+pub fn Pad.with_triggers(p: Pad) -> Pad {
+    let out = p
+    out.set(LEFT_TRIGGER, p.left_pull >= PRESSED)
+    out.set(RIGHT_TRIGGER, p.right_pull >= PRESSED)
+    out
+}
+
+/// A gamepad out of the numbers that macOS has for it: the four buttons at the right thumb, the four arrows, both bumpers, both triggers, both
+/// sticks as buttons, menu, view, and then both sticks, to the right and up.
+pub fn Pad.of_values(id: u32, make: Make, v: [f32]) -> Pad {
+    let p = Pad { id, make }
+    for i in 0..PAD_BUTTONS.len() { p.set(i.to_u32(), v[i] > 0.5) }
+    p.left_pull = v[LEFT_TRIGGER.to_u64()]
+    p.right_pull = v[RIGHT_TRIGGER.to_u64()]
+    p.left = math.Vec2.new(v[16], v[17])
+    p.right = math.Vec2.new(v[18], v[19])
+    p.with_triggers()
+}
+
+// --- Windows
+
+/// The bits that XInput has for buttons, in the order of `PAD_BUTTONS`. The triggers have none.
+const XINPUT: [u16; 16] = [0x1000, 0x2000, 0x4000, 0x8000, 0x0001, 0x0002, 0x0004, 0x0008, 0x0100, 0x0200, 0, 0, 0x0040, 0x0080, 0x0010, 0x0020]
+
+priv fn word_at(b: [u8], at: u64) -> u32 { b[at].to_u32() | (b[at + 1].to_u32() << 8) }
+/// From -1 to 1.
+priv fn share_at(b: [u8], at: u64) -> f32 {
+    let n = word_at(b, at).to_i32()
+    std.f32.max((if n > 32767 { n - 65536 } else { n }).to_f32() / 32767.0, -1.0)
+}
+
+/// A gamepad out of an `XINPUT_STATE`: a number that counts changes, the buttons, both triggers and both sticks.
+pub fn Pad.of_xinput(id: u32, b: [u8]) -> Pad {
+    let p = Pad { id }
+    let bits = word_at(b, 4)
+    for i in 0..XINPUT.len() { p.set(i.to_u32(), bits & XINPUT[i].to_u32() != 0) }
+    p.left_pull = b[6].to_f32() / 255.0
+    p.right_pull = b[7].to_f32() / 255.0
+    p.left = math.Vec2.new(share_at(b, 8), share_at(b, 10))
+    p.right = math.Vec2.new(share_at(b, 12), share_at(b, 14))
+    p.with_triggers()
+}
+
+// --- Linux
+
+/// The range of an axis.
+@derive(Copy) pub struct Reach { pub least: i32 = 0, pub most: i32 = 0 }
+
+/// What the kernel tells about a gamepad before its events: who made it, and the ranges of the axes 0 to 17. An axis that is not there has none.
+@derive(Copy) pub struct Evdev { pub id: u32 = 0, pub vendor: u16 = 0, pub reach: [Reach; 18] = [Reach {}; 18] }
+
+/// Its button for a number of the kernel.
+priv fn button_of(vendor: u16, code: u16) -> Option<u32> {
+    // The driver for gamepads of the Xbox has the numbers of the left and the upper one the other way around.
+    let swaps = Make.of_vendor(vendor) == .Xbox
+    match code {
+        0x130 => .Some(A)
+        0x131 => .Some(B)
+        0x133 => .Some(if swaps { X } else { Y })
+        0x134 => .Some(if swaps { Y } else { X })
+        0x136 => .Some(LEFT_BUMPER)
+        0x137 => .Some(RIGHT_BUMPER)
+        0x138 => .Some(LEFT_TRIGGER)
+        0x139 => .Some(RIGHT_TRIGGER)
+        0x13a => .Some(VIEW)
+        0x13b => .Some(MENU)
+        0x13d => .Some(LEFT_STICK)
+        0x13e => .Some(RIGHT_STICK)
+        0x220 => .Some(UP)
+        0x221 => .Some(DOWN)
+        0x222 => .Some(LEFT)
+        0x223 => .Some(RIGHT)
+        _ => .None
+    }
+}
+
+/// Where an axis is, from 0 to 1, or half of the way for one that is not there.
+priv fn Evdev.part(e: Evdev, axis: u64, value: i32) -> f32 {
+    let r = e.reach[axis]
+    if r.most <= r.least { 0.5 } else { std.f32.clamp((value.to_f32() - r.least.to_f32()) / (r.most.to_f32() - r.least.to_f32()), 0.0, 1.0) }
+}
+priv fn Evdev.has(e: Evdev, axis: u64) -> bool { e.reach[axis].most > e.reach[axis].least }
+
+/// Moves an axis. Most drivers have the right stick at 3 and 4 and the triggers at 2 and 5. Over Bluetooth some have the triggers at 9 and 10
+/// and the stick at 2 and 5.
+pub fn Evdev.move_axis(e: Evdev, mut p: Pad, axis: u64, value: i32) {
+    if axis >= e.reach.len() { return }
+    let at = e.part(axis, value)
+    let way = at * 2.0 - 1.0
+    let pedals = e.has(9) && e.has(10)
+    match axis {
+        0 => { p.left.x = way }
+        1 => { p.left.y = -way }
+        3 => { p.right.x = way }
+        4 => { p.right.y = -way }
+        2 => if pedals { p.right.x = way } else { p.pull(true, at) }
+        5 => if pedals { p.right.y = -way } else { p.pull(false, at) }
+        9 => p.pull(false, at)
+        10 => p.pull(true, at)
+        16 => {
+            p.set(LEFT, value < 0)
+            p.set(RIGHT, value > 0)
+        }
+        17 => {
+            p.set(UP, value < 0)
+            p.set(DOWN, value > 0)
+        }
+        _ => {}
+    }
+}
+priv fn Pad.pull(mut p: Pad, left: bool, much: f32) {
+    if left { p.left_pull = much } else { p.right_pull = much }
+    p.set(if left { LEFT_TRIGGER } else { RIGHT_TRIGGER }, much >= PRESSED)
+}
+
+/// Presses a button or lets it go. The triggers of some gamepads are only down or not.
+pub fn Evdev.press(e: Evdev, mut p: Pad, code: u16, down: bool) {
+    let .Some(b) = button_of(e.vendor, code) else { return }
+    if b == LEFT_TRIGGER || b == RIGHT_TRIGGER {
+        if e.has(if b == LEFT_TRIGGER { 2 } else { 5 }) || e.has(if b == LEFT_TRIGGER { 10 } else { 9 }) { return }
+        p.pull(b == LEFT_TRIGGER, if down { 1.0 } else { 0.0 })
+        return
+    }
+    p.set(b, down)
+}
+
+/// Bytes of one event of the kernel: its time, its type, its number and its value.
+pub const EVENT: u64 = 24
+
+/// Takes in the events in these bytes. Returns false when the kernel dropped some, and everything has to be asked for again.
+pub fn Evdev.take(e: Evdev, mut p: Pad, b: [u8]) -> bool {
+    let at: u64 = 0
+    let whole = true
+    while at + EVENT <= b.len() {
+        let code = word_at(b, at + 18)
+        let value = (word_at(b, at + 20) | (word_at(b, at + 22) << 16)).to_i32()
+        match word_at(b, at + 16) {
+            0 => if code == 3 { whole = false }
+            1 => if value < 2 { e.press(mut p, code.to_u16(), value == 1) }
+            3 => e.move_axis(mut p, code.to_u64(), value)
+            _ => {}
+        }
+        at += EVENT
+    }
+    whole
+}
+
+test "the state that Windows has for a gamepad" {
+    // A and the right bumper down, the left trigger half down, the left stick up to the left and the right one at the right.
+    let p = Pad.of_xinput(0, [7, 0, 0, 0, 0x00, 0x12, 128, 0, 0x01, 0x80, 0xff, 0x7f, 0xff, 0x7f, 0, 0])
+    assert p.is_down(A) && p.is_down(RIGHT_BUMPER) && p.is_down(LEFT_TRIGGER) && !p.is_down(RIGHT_TRIGGER) && !p.is_down(B) && !p.is_down(UP)
+    assert p.left.x == -1.0 && p.left.y == 1.0 && p.right.x == 1.0 && p.right.y == 0.0
+    assert (p.left_pull - 0.502).abs() < 0.001 && p.right_pull == 0.0
+    assert Pad.of_xinput(0, [0, 0, 0, 0, 0x51, 0x80, 0, 255, 0, 0, 0, 0, 0, 0, 0, 0]).buttons == (1u32 << Y) | (1u32 << UP) | (1u32 << MENU) | (1u32 << LEFT_STICK) | (1u32 << RIGHT_TRIGGER)
+}
+
+/// One event as the kernel writes it.
+priv fn event_of(kind: u8, code: u32, value: i32) -> Vec<u8> {
+    let v = value.to_u32()
+    let out: Vec<u8> = [0x4c, 0x1f, 0x51, 0x69, 0, 0, 0, 0, 0x20, 0x4e, 0x03, 0, 0, 0, 0, 0, kind, 0, (code & 255).to_u8(), (code >> 8).to_u8()]
+    for i in 0..4 { out.push(((v >> (i.to_u32() * 8)) & 255).to_u8()) }
+    out
+}
+priv fn events(all: [(u8, u32, i32)]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for x in all { out.append_move(event_of(x.0, x.1, x.2)) }
+    out
+}
+
+/// A gamepad of the Xbox on a cable, and one of the PlayStation.
+priv fn evdev(vendor: u16, stick: Reach, pull: Reach) -> Evdev {
+    let e = Evdev { vendor }
+    for a in [0u64, 1, 3, 4] { e.reach[a] = stick }
+    e.reach[2] = pull
+    e.reach[5] = pull
+    for a in [16u64, 17] { e.reach[a] = Reach { least: -1, most: 1 } }
+    e
+}
+
+test "events of Linux for a gamepad of the Xbox" {
+    let e = evdev(0x045e, Reach { least: -32768, most: 32767 }, Reach { least: 0, most: 1023 })
+    let p = Pad {}
+    assert e.take(mut p, events([(1, 0x130, 1), (1, 0x133, 1), (3, 5, 1023), (3, 1, -32768), (3, 3, 16384), (3, 17, -1), (0, 0, 0)]))
+    assert p.buttons == (1u32 << A) | (1u32 << X) | (1u32 << RIGHT_TRIGGER) | (1u32 << UP)
+    assert p.left.y == 1.0 && (p.right.x - 0.5).abs() < 0.001 && p.right_pull == 1.0
+    // A button goes up, one repeats, the arrows come back, and the trigger is let go in part.
+    assert e.take(mut p, events([(1, 0x130, 0), (1, 0x133, 2), (3, 17, 0), (3, 5, 200), (0, 0, 0)]))
+    assert p.buttons == 1u32 << X && p.right_pull > 0.19 && p.right_pull < 0.2
+    assert !e.take(mut p, events([(0, 3, 0)]))
+    // Half an event does nothing.
+    assert e.take(mut p, event_of(1, 0x133, 0).slice(0, 20)) && p.is_down(X)
+}
+
+test "events of Linux for gamepads of others" {
+    let sony = evdev(0x054c, Reach { least: 0, most: 255 }, Reach { least: 0, most: 255 })
+    let p = Pad {}
+    assert sony.take(mut p, events([(1, 0x133, 1), (1, 0x138, 1), (3, 2, 255), (3, 0, 0), (3, 4, 255)]))
+    assert p.buttons == (1u32 << Y) | (1u32 << LEFT_TRIGGER) && p.left.x == -1.0 && p.right.y == -1.0
+    // The triggers of Nintendo are only down or not.
+    let nintendo = evdev(0x057e, Reach { least: -32767, most: 32767 }, Reach {})
+    p = Pad {}
+    assert nintendo.take(mut p, events([(1, 0x139, 1), (1, 0x134, 1)]))
+    assert p.right_pull == 1.0 && p.buttons == (1u32 << X) | (1u32 << RIGHT_TRIGGER)
+    // Over Bluetooth, with the triggers at 9 and 10.
+    let wireless = evdev(0x045e, Reach { least: 0, most: 65535 }, Reach { least: 0, most: 65535 })
+    for a in [9u64, 10] { wireless.reach[a] = Reach { least: 0, most: 1023 } }
+    p = Pad {}
+    assert wireless.take(mut p, events([(3, 2, 65535), (3, 5, 0), (3, 9, 1023)]))
+    assert p.right.x == 1.0 && p.right.y == 1.0 && p.buttons == 1u32 << RIGHT_TRIGGER
+}
+
+test "the numbers of macOS" {
+    let v: Vec<f32> = [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.2, 0.9, 0.0, 0.0, 1.0, 0.0, 0.25, -1.0, 0.0, 0.5]
+    let p = Pad.of_values(2, .Playstation, v)
+    assert p.id == 2 && p.buttons == (1u32 << B) | (1u32 << RIGHT) | (1u32 << RIGHT_TRIGGER) | (1u32 << MENU)
+    assert p.left.x == 0.25 && p.left.y == -1.0 && p.right.y == 0.5 && p.left_pull == 0.2f32
+}

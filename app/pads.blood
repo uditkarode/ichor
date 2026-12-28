@@ -1,0 +1,157 @@
+/// Gamepads on their way from the window to the scripts, which decide what they do: see script/runtime/pads.ts.
+namespace ichor
+
+/// What someone does with their gamepad.
+pub struct Hands {
+    /// The gamepad that was used last, as it is now, or none.
+    now: Option<ichor.gpu.Pad> = .None
+    /// The buttons of each gamepad in the last frame, with its number.
+    priv before: Vec<(u32, u32)> = []
+    /// Buttons that went down since the last step.
+    priv pressed: u32 = 0
+    /// Whether `now` was used since it was there.
+    priv used: bool = false
+    /// Where a command holds the two sticks, and until when.
+    left: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
+    right: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
+    until: f64 = 0.0
+    /// A shake that a rule asked for: how much, and for how many seconds.
+    shake: Option<(f32, f32)> = .None
+}
+
+/// The place of `pad_menu` in `ichor.gpu.PAD_BUTTONS`.
+const MENU_BUTTON: u32 = 14
+
+/// A stick that nobody touches is not quite in the middle.
+const UNTOUCHED: f32 = 0.08
+
+priv fn rests(p: ichor.gpu.Pad) -> bool { p.buttons == 0 && p.left.length() < UNTOUCHED && p.right.length() < UNTOUCHED && p.left_pull < UNTOUCHED && p.right_pull < UNTOUCHED }
+
+/// Lets go of all gamepads, while another program has them.
+fn Hands.leave(mut h: Hands) {
+    h.now = .None
+    h.before = []
+    h.used = false
+}
+
+/// Takes in the gamepads as they are now, all that there are. Whoever has several plays with the one that they touched last. When that one is
+/// gone, it counts as a press of its menu button, so that the game waits until it is back.
+fn Hands.take(mut h: Hands, all: [ichor.gpu.Pad]) {
+    let before = std.mem.replace(mut h.before, [])
+    let mine: Option<ichor.gpu.Pad> = .None
+    let other: Option<ichor.gpu.Pad> = .None
+    for p in all {
+        let last: u32 = 0
+        for b in before { if b.0 == p.id { last = b.1 } }
+        h.pressed = h.pressed | (p.buttons & ~last)
+        h.before.push((p.id, p.buttons))
+        let was = if h.now is .Some(n) { n.id == p.id } else { false }
+        if was { mine = .Some(p) }
+        if !was && (!rests(p) || other is .None) { other = .Some(p) }
+    }
+    let quiet = if mine is .Some(m) { rests(m) } else { true }
+    let busy = if other is .Some(o) { !rests(o) } else { false }
+    if mine is .None && h.used { h.pressed = h.pressed | (1u32 << MENU_BUTTON) }
+    h.now = if mine is .None || (quiet && busy) { other } else { mine }
+    h.used = (h.used && mine is .Some(_)) || (if h.now is .Some(n) { !rests(n) } else { false })
+}
+
+priv fn put_stick(mut j: std.json.Writer, name: str, v: math.Vec2) {
+    if v.length() < UNTOUCHED { return }
+    j.key(name)
+    j.begin_array()
+    j.f64(round_to(v.x.to_f64(), 1000.0))
+    j.f64(round_to(v.y.to_f64(), 1000.0))
+    j.end_array()
+}
+
+/// Tells the scripts about the gamepad, when it is not at rest. `tapped` and `held` are keys that commands press, among which there can be
+/// buttons.
+fn Hands.put(mut h: Hands, mut j: std.json.Writer, tapped: [str], held: [str], time: f64) {
+    let p = h.now ?? ichor.gpu.Pad {}
+    let went = std.mem.replace(mut h.pressed, 0)
+    if time < h.until {
+        p.left = h.left
+        p.right = h.right
+    }
+    let pressed: Vec<str> = []
+    let down: Vec<str> = []
+    for i in 0..ichor.gpu.PAD_BUTTONS.len() {
+        let name = ichor.gpu.PAD_BUTTONS[i]
+        if went & (1u32 << i.to_u32()) != 0 || holds(tapped, name) { pressed.push(name.clone()) }
+        if p.is_down(i.to_u32()) || holds(held, name) { down.push(name.clone()) }
+    }
+    if holds(held, "left_trigger") { p.left_pull = 1.0 }
+    if holds(held, "right_trigger") { p.right_pull = 1.0 }
+    if pressed.len() == 0 && down.len() == 0 && rests(p) { return }
+    j.key("pad")
+    j.begin_object()
+    j.field_str("make", p.make.word())
+    if pressed.len() > 0 { put_names(mut j, "pressed", pressed) }
+    if down.len() > 0 { put_names(mut j, "down", down) }
+    put_stick(mut j, "left", p.left)
+    put_stick(mut j, "right", p.right)
+    if p.left_pull >= UNTOUCHED || p.right_pull >= UNTOUCHED {
+        j.key("pulls")
+        j.begin_array()
+        j.f64(round_to(p.left_pull.to_f64(), 1000.0))
+        j.f64(round_to(p.right_pull.to_f64(), 1000.0))
+        j.end_array()
+    }
+    j.end_object()
+}
+
+fn is_button(key: str) -> bool { ichor.gpu.PAD_BUTTONS.any(|b| b == key) }
+
+/// A stick as a command gives it: how far to the right and how far up, from -1 to 1.
+fn stick_in(name: str, text: str) -> math.Vec2 fails { Refused } {
+    let parts = text.split(",")
+    if parts.len() == 2 {
+        let x = (try std.num.parse_f64(parts[0].trim())).ok()
+        let y = (try std.num.parse_f64(parts[1].trim())).ok()
+        if x is .Some(a) && y is .Some(b) { return math.Vec2.new(std.f32.clamp(a.to_f32(), -1.0, 1.0), std.f32.clamp(b.to_f32(), -1.0, 1.0)) }
+    }
+    fail Refused { why: "$name is two numbers from -1 to 1, to the right and up, and not $text", example: "press $name=0,1 seconds=1" }
+}
+
+priv fn told(mut h: Hands, tapped: [str], held: [str]) -> str {
+    let j = std.json.Writer.new()
+    j.begin_object()
+    h.put(mut j, tapped, held, 0.0)
+    j.end_object()
+    j.finish()
+}
+
+test "the scripts hear of a gamepad while it is used" {
+    let h = Hands {}
+    let one = ichor.gpu.Pad { id: 1, make: .Playstation, left: math.Vec2.new(0.03, 0.0) }
+    let two = ichor.gpu.Pad { id: 2 }
+    h.take([one, two])
+    assert told(mut h, [], []) == "{}"
+    // A short press between two steps counts, and only once.
+    h.take([ichor.gpu.Pad { buttons: 1, ..one }, two])
+    h.take([one, two])
+    assert told(mut h, [], []) == "{\"pad\":{\"make\":\"playstation\",\"pressed\":[\"pad_a\"]}}"
+    assert told(mut h, [], []) == "{}"
+    // Whoever takes the other one plays with that.
+    h.take([one, ichor.gpu.Pad { right: math.Vec2.new(0.5, -1.0), right_pull: 0.5, buttons: 1 << 11, ..two }])
+    assert told(mut h, [], []) == "{\"pad\":{\"make\":\"xbox\",\"pressed\":[\"right_trigger\"],\"down\":[\"right_trigger\"],\"right\":[0.5,-1.0],\"pulls\":[0.0,0.5]}}"
+    // One that is pulled out lets everything go, and the game pauses.
+    h.take([one])
+    assert told(mut h, [], []) == "{\"pad\":{\"make\":\"playstation\",\"pressed\":[\"pad_menu\"]}}"
+    h.take([one])
+    assert told(mut h, [], []) == "{}"
+    // Nobody used the other one, and another window in front is no reason to pause either.
+    h.take([])
+    assert told(mut h, [], []) == "{}"
+    h.take([ichor.gpu.Pad { buttons: 1, ..one }])
+    h.leave()
+    h.take([])
+    assert told(mut h, [], []) == "{\"pad\":{\"make\":\"xbox\",\"pressed\":[\"pad_a\"]}}"
+    assert told(mut h, ["w", "pad_x"], ["left_trigger"]) == "{\"pad\":{\"make\":\"xbox\",\"pressed\":[\"pad_x\"],\"down\":[\"left_trigger\"],\"pulls\":[1.0,0.0]}}"
+}
+
+test "a stick in a command" {
+    assert stick_in("stick", "0.5, -2")? == math.Vec2.new(0.5, -1.0)
+    assert (try stick_in("stick", "ahead")).ok() is .None
+}

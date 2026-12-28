@@ -196,6 +196,8 @@ export const host = {
   save(slot: string, text: string): string { return ask("save", `${slot}\n${text}`) as string },
   load(slot: string): string { return ask("load", slot) as string },
   quit(): void { ask("quit") },
+  /** Shakes the gamepad, from 0 to 1. */
+  rumble(much: number, seconds: number): void { ask("rumble", "", much, seconds) },
   /** Gives the mouse back to the system. */
   release(): void { ask("release") },
   /** All loose things and bodies as they move, and back to that. It tells whether that is of this place. */

@@ -117,13 +117,13 @@ const Level = ({ label, value, set, from = 0, to = 1, step = 0.05 }: { label: st
 /** Keys by the words that are on them. */
 export const keyName = (key: string): string => (key.length === 1 ? key.toUpperCase() : capital(key))
 
-const PAGES = ["sound", "controls", "picture", "game"] as const
+export const PAGES: readonly string[] = ["sound", "controls", "picture", "game"]
 function options(w: World): JSX.Element {
-  const t = texts(), s = settings().face, page = w.s.screens.page, languages = [...w.files.texts.keys()], asks = w.s.screens.asks
+  const t = texts(), s = settings().face, { by } = settings(), page = w.s.screens.page, languages = [...w.files.texts.keys()], asks = w.s.screens.asks
   const names: Readonly<Record<string, string>> = { ...t, back: t.backward }
   return (
     <Sheet title={t.settings} above={w.files.game.title} wide={820}>
-      <tabs value={page} of={PAGES} set={v => { w.s.screens = { ...w.s.screens, page: v, asks: null, scroll: {} } }} say={v => t[v as typeof PAGES[number]]} style={{ padding: [0, 20], gap: 36, fontSize: 24 }} />
+      <tabs value={page} of={PAGES} set={v => { w.s.screens = { ...w.s.screens, page: v, asks: null, scroll: {} } }} say={v => t[v as "sound" | "controls" | "picture" | "game"]} style={{ padding: [0, 20], gap: 36, fontSize: 24 }} />
       <list key={page} style={{ flex: 1, gap: 2, padding: 4 }}>
         {page === "sound" && <>
           <Level label={t.volume} value={s.volume} set={v => { s.volume = v }} />
@@ -132,12 +132,18 @@ function options(w: World): JSX.Element {
           <Level label={t.effects} value={s.effects} set={v => { s.effects = v }} />
         </>}
         {page === "controls" && <>
-          <Level label={t.mouse_speed} value={s.mouse_speed} from={0.2} to={3} step={0.1} set={v => { s.mouse_speed = v }} />
-          <Row label={t.invert_look}><switch name={t.invert_look} on={s.invert_look} set={v => { s.invert_look = v }} /></Row>
-          {actionsOf(w.files).map(a => (
+          {by === "keys" ? <>
+            <Level label={t.mouse_speed} value={s.mouse_speed} from={0.2} to={3} step={0.1} set={v => { s.mouse_speed = v }} />
+            <Row label={t.invert_look}><switch name={t.invert_look} on={s.invert_look} set={v => { s.invert_look = v }} /></Row>
+          </> : <>
+            <Level label={t.stick_speed} value={s.stick_speed} from={0.2} to={3} step={0.1} set={v => { s.stick_speed = v }} />
+            <Row label={t.invert_look}><switch name={t.invert_look} on={s.invert_stick} set={v => { s.invert_stick = v }} /></Row>
+            <Row label={t.rumble}><switch name={t.rumble} on={s.rumble} set={v => { s.rumble = v }} /></Row>
+          </>}
+          {actionsOf(w.files).filter(a => by === "keys" || settings().buttons[a] !== undefined).map(a => (
             <Row key={a} label={names[a] ?? capital(spaced(a))}>
               <button name={`key ${a}`} press={() => { w.s.screens = { ...w.s.screens, asks: a } }} focused={HERE} style={{ width: 200, height: 40, borderRadius: 6, borderWidth: 1, borderColor: "#ffffff40" }}>
-                <text style={{ fontSize: 20, ...(asks === a ? { color: "#ffd98a" } : {}) }}>{asks === a ? t.press_key : keyName(s.keys[a]!)}</text>
+                <text style={{ fontSize: 20, ...(asks === a ? { color: "#ffd98a" } : {}) }}>{asks === a ? (by === "keys" ? t.press_key : t.press_button) : keyName(s.keys[a]!)}</text>
               </button>
             </Row>
           ))}

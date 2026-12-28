@@ -102,11 +102,11 @@ fn quote_arg(a: str) -> str {
 pub fn main() -> u8 needs { std.os.Libc, std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Unix, std.sys.Poll, std.sys.Process, std.sys.Clock } {
     let args = std.os.args()
     if std.os.target() is .MacOs {
-        provide { ichor.metal.Mtl, ichor.metal.Metal, ichor.metal.Window, ichor.coreaudio.Av, ichor.coreaudio.CoreAudio, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) }
+        provide { ichor.metal.Mtl, ichor.metal.Pads, ichor.metal.Metal, ichor.metal.Window, ichor.coreaudio.Av, ichor.coreaudio.CoreAudio, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) }
     } else if std.os.target() is .Windows {
         provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Win, ichor.vulkan.Vulkan, ichor.vulkan.WinWindow, ichor.speaker.Lib, ichor.speaker.Memory, ichor.speaker.Call, ichor.speaker.Wasapi, ichor.sound.Desktop, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) } }
     } else {
-        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Vulkan, ichor.vulkan.Window, ichor.speaker.Lib, ichor.speaker.Memory, ichor.speaker.Call, ichor.speaker.Quiet, ichor.speaker.Linux, ichor.sound.Desktop, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) } }
+        provide { std.Unsafe, std.tasks.PoolTasks } { provide { ichor.vulkan.Sys, ichor.vulkan.Call, ichor.vulkan.Vulkan, ichor.vulkan.Files, ichor.vulkan.Window, ichor.speaker.Lib, ichor.speaker.Memory, ichor.speaker.Call, ichor.speaker.Quiet, ichor.speaker.Linux, ichor.sound.Desktop, ichor.sound.Decoder, ichor.script.Js, ichor.start.Start } { report(args) } }
     }
 }
 

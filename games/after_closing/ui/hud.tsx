@@ -11,7 +11,7 @@ const Loot = ({ name, got, must }: { name: string; got: boolean; must?: boolean 
 export default screen({
   show: ({ world }) => world.stage === "play" && !world.dialogue,
   view: ({ world, player }) => {
-    const { diamond, mask, portrait } = world.state
+    const { diamond, mask, portrait } = world.state, { keys } = world.settings
     return (
       <>
         <box style={{ position: "absolute", left: 44, top: 40, gap: 10, padding: [18, 24], borderRadius: 10, backgroundColor: "#12141ac0" }}>
@@ -23,9 +23,9 @@ export default screen({
         <box style={{ position: "absolute", left: 0, right: 0, bottom: 44, alignItems: "center", gap: 12 }}>
           {world.lines.map(l => <text key={l.who} style={{ fontSize: 28, padding: [8, 18], borderRadius: 8, color: PAPER, backgroundColor: "#12141ac0" }}>{`${l.who}: ${l.text}`}</text>)}
           {world.message ? <text style={{ fontSize: 28, padding: [8, 18], borderRadius: 8, color: GOLD, backgroundColor: "#12141ac0" }}>{world.message}</text> : null}
-          {world.prompt && !world.message ? <text style={{ fontSize: 24, padding: [8, 18], borderRadius: 8, color: PAPER, backgroundColor: "#12141ac0" }}>{`E  ${world.prompt}`}</text> : null}
+          {world.prompt && !world.message ? <text style={{ fontSize: 24, padding: [8, 18], borderRadius: 8, color: PAPER, backgroundColor: "#12141ac0" }}>{`${keys["use"]?.toUpperCase()}  ${world.prompt}`}</text> : null}
         </box>
-        <text style={{ position: "absolute", right: 44, bottom: 44, fontSize: 20, color: SOFT, padding: [8, 14], borderRadius: 8, backgroundColor: "#12141a90" }}>{`Click or WASD: go   Shift: run   Ctrl: sneak${player.has("tin") ? "   Q: throw to the pointer" : ""}`}</text>
+        <text style={{ position: "absolute", right: 44, bottom: 44, fontSize: 20, color: SOFT, padding: [8, 14], borderRadius: 8, backgroundColor: "#12141a90" }}>{`${keys["walk"]}: go   ${keys["run"]}: run   ${keys["sneak"]}: sneak${player.has("tin") ? `   ${keys["throw"]}: throw to the pointer` : ""}`}</text>
       </>
     )
   },

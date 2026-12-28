@@ -179,6 +179,7 @@ pub fn Kind.eyes(k: Kind) -> f32 {
 
 /// The clip of that name for someone of this kind.
 pub fn Cast.find(c: Cast, kind: u64, name: str) -> Option<u64> {
+    if kind >= c.kinds.len() { return .None }
     let own = if c.kinds[kind].woman { "f_$name" } else { "m_$name" }
     for i in 0..c.moves.len() { if c.moves[i].clip.name == own || c.moves[i].clip.name == name { return .Some(i) } }
     .None

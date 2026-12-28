@@ -46,9 +46,9 @@ export interface CameraState {
   shake: { much: number; begun: number; seconds: number } | null
   /** Whether the next picture comes after a cut to another camera. */
   jumps: boolean
-  /** The area whose fixed camera shows, and the way that the keys went by before the camera changed. */
+  /** The area whose fixed camera shows, and the way that the keys or the stick went, and the camera that they went by. */
   area: string | null
-  steer: { keys: string; yaw: number } | null
+  steer: { way: number; yaw: number } | null
   /** Where the player of a view from the side is along the way that the camera looks. */
   lane: number | null
 }

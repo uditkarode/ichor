@@ -2,24 +2,40 @@
 import type { Files } from "./defs.js"
 import { host } from "./host.js"
 import { Refusal, unknown } from "./refusal.js"
+import { buttonOf, isButton, printed, usualButtons } from "./buttons.js"
+import type { Button, Device } from "./buttons.js"
 
 export interface Settings {
   volume: number; music: number; speech: number; effects: number
   mouse_speed: number; invert_look: boolean
+  stick_speed: number; invert_stick: boolean; rumble: boolean
   quality: string; full_screen: boolean; subtitles: number; interface_size: number; camera_shake: boolean
   language: string
   keys: Readonly<Record<string, string>>
 }
+/** `buttons` has the button of a gamepad for each action that is on one. Rules read and write it with `keys`. */
+interface Kept extends Settings { buttons: Readonly<Record<string, Button>> }
 export const QUALITIES = ["auto", "low", "medium", "high"]
-const RANGES: Readonly<Record<string, readonly [least: number, most: number]>> = { volume: [0, 1], music: [0, 1], speech: [0, 1], effects: [0, 1], mouse_speed: [0.1, 5], subtitles: [0.5, 2], interface_size: [0.7, 1.4] }
+const RANGES: Readonly<Record<string, readonly [least: number, most: number]>> = { volume: [0, 1], music: [0, 1], speech: [0, 1], effects: [0, 1], mouse_speed: [0.1, 5], stick_speed: [0.1, 5], subtitles: [0.5, 2], interface_size: [0.7, 1.4] }
 /** What each action of the engine is on. The engine's side goes by these, whatever a player put in their place. */
 const ACTIONS: Readonly<Record<string, string>> = { forward: "w", back: "s", left: "a", right: "d", run: "shift", sneak: "ctrl", jump: "space", use: "e", throw: "q" }
 /** Keys that an action can be on. */
 const KEYS = new Set([..."abcdefghijklmnopqrstuvwxyz1234567890-=[];',./\\", "tab", "space", "shift", "ctrl", "up", "down", "left", "right", "return"])
 
+/** What `forward`, `back`, `left` and `right` are on for a gamepad. */
+const WALKS = "left stick"
+
+/** All that each of the game's own actions is on, as game.ts has it. */
+export const ownKeys = (files: Files): Record<string, readonly string[]> => Object.fromEntries(Object.entries(files.game.keys ?? {}).map(([name, k]) => [name, typeof k === "string" ? [k] : k]))
+/** The same without the buttons of a gamepad. */
+export const keyboardKeys = (files: Files): Record<string, readonly string[]> => Object.fromEntries(Object.entries(ownKeys(files)).map(([name, all]) => [name, all.filter(k => !isButton(k))]))
+
 class Choices {
   private readonly files: Files
-  private readonly now: Settings
+  private readonly now: Kept
+  /** What the player used last, which hints name the keys of. */
+  private device: Device = "keys"
+  private names: Readonly<Record<string, string>> | null = null
   /** Whether the engine is told, which it is only for whoever plays. */
   private readonly tells: boolean
   private changed = false
@@ -31,23 +47,33 @@ class Choices {
     this.tells = tells
     const languages = [...files.texts.keys()], first = mainLanguage(files)
     this.now = {
-      volume: 1, music: 1, speech: 1, effects: 1, mouse_speed: 1, invert_look: false, quality: "auto", full_screen: false, subtitles: 1, interface_size: 1, camera_shake: true,
-      language: first, keys: this.usualKeys(),
+      volume: 1, music: 1, speech: 1, effects: 1, mouse_speed: 1, invert_look: false, stick_speed: 1, invert_stick: false, rumble: true, quality: "auto", full_screen: false, subtitles: 1, interface_size: 1, camera_shake: true,
+      language: first, keys: this.usualKeys(), buttons: usualButtons(ownKeys(files)),
     }
     // What does not fit this version of the game stays as it is usual.
     for (const [name, v] of Object.entries(given ?? {})) {
       try {
         if (name === "language" && !languages.includes(v as string)) this.now.language = languages.find(l => l === String(v).split("_")[0]) ?? first
         else if (name === "keys") this.now.keys = { ...this.now.keys, ...Object.fromEntries(Object.entries(v as object).filter(([a, k]) => a in this.now.keys && KEYS.has(k as string))) } as Settings["keys"]
+        else if (name === "buttons") this.now.buttons = { ...this.now.buttons, ...Object.fromEntries(Object.entries(v as object).filter(([a, b]) => a in this.now.keys && isButton(b as string))) } as Kept["buttons"]
         else if (name in this.now) this.put(name as keyof Settings, v)
       } catch (e) { if (!(e instanceof Refusal)) throw e }
     }
     this.changed = false
     const face = {}
-    for (const name of Object.keys(this.now) as (keyof Settings)[]) Object.defineProperty(face, name, { enumerable: true, get: () => this.now[name], set: (v: unknown) => { this.put(name, v) } })
+    for (const name of Object.keys(this.now).filter(n => n !== "buttons") as (keyof Settings)[]) Object.defineProperty(face, name, { enumerable: true, get: () => (name === "keys" ? this.shown() : this.now[name]), set: (v: unknown) => { this.put(name, v) } })
     this.face = Object.preventExtensions(face) as Settings
   }
-  usualKeys(): Record<string, string> { return { ...ACTIONS, ...this.files.game.keys } }
+  usualKeys(): Record<string, string> { return { ...ACTIONS, ...Object.fromEntries(Object.entries(keyboardKeys(this.files)).map(([name, all]) => [name, all[0]!])) } }
+  get buttons(): Readonly<Record<string, Button>> { return this.now.buttons }
+  get by(): Device { return this.device }
+  set by(device: Device) { if (device !== this.device) { this.device = device; this.names = null } }
+  /** What each action is on, in the words of what the player used last. */
+  private shown(): Readonly<Record<string, string>> {
+    const by = this.device, { keys, buttons } = this.now
+    if (by === "keys") return this.names ??= { walk: [keys["forward"], keys["left"], keys["back"], keys["right"]].map(k => k!.toUpperCase()).join(" "), look: "mouse", ...keys }
+    return this.names ??= { walk: WALKS, look: "right stick", ...Object.fromEntries(Object.entries(keys).map(([action, key]) => { const b = buttons[action]; return [action, b ? printed(by, b) : ["forward", "back", "left", "right"].includes(action) ? WALKS : key] })) }
+  }
 
   private put(name: keyof Settings, v: unknown): void {
     const range = RANGES[name], example = { example: `world.settings.${name} = ${JSON.stringify(this.now[name])}` }
@@ -55,24 +81,46 @@ class Choices {
     if (typeof this.now[name] === "boolean" && typeof v !== "boolean") throw new Refusal(`settings.${name} is true or false, and not ${JSON.stringify(v)}`, example)
     if (name === "quality" && !QUALITIES.includes(v as string)) throw unknown("quality", String(v), QUALITIES, example)
     if (name === "language" && !this.files.texts.has(v as string) && this.files.texts.size) throw unknown("language", String(v), [...this.files.texts.keys()])
-    if (name === "keys") for (const [action, key] of Object.entries(v as object)) {
-      if (!(action in this.now.keys)) throw unknown("action", action, Object.keys(this.now.keys))
-      if (!KEYS.has(key as string)) throw unknown("key", String(key), [...KEYS])
-    }
+    if (name === "keys") return this.putKeys(v as object)
+    this.keep(name, v)
+  }
+  private keep(name: keyof Kept, v: unknown): void {
     if (JSON.stringify(this.now[name]) === JSON.stringify(v)) return
     ;(this.now as unknown as Record<string, unknown>)[name] = v
+    this.names = null
     this.changed = true
+  }
+  /** Takes over what a rule changed among the keys that it was shown. A button of a gamepad goes beside the key of its action. */
+  private putKeys(all: object): void {
+    const keys = { ...this.now.keys }, buttons = { ...this.now.buttons }, shown = this.shown()
+    for (const [action, key] of Object.entries(all) as [string, string][]) {
+      if (key === shown[action]) continue
+      if (!(action in keys)) throw unknown("action", action, Object.keys(keys))
+      const button = KEYS.has(key) ? null : buttonOf(this.device === "keys" ? "xbox" : this.device, String(key))
+      if (KEYS.has(key)) keys[action] = key
+      else if (button && button !== "pad_menu") buttons[action] = button
+      else throw unknown("key", String(key), [...KEYS, ...Object.values(usualButtons({}))])
+    }
+    this.keep("keys", keys)
+    this.keep("buttons", buttons)
   }
   /** Puts an action on a key. Another one that was on it gets the key that this one had. */
   bind(action: string, key: string): void {
+    if (isButton(key)) {
+      const { [action]: had, ...rest } = this.now.buttons, buttons: Record<string, Button> = rest, other = Object.keys(buttons).find(a => buttons[a] === key)
+      if (other !== undefined && had) buttons[other] = had
+      if (action in ACTIONS && !had) return
+      this.keep("buttons", { ...buttons, [action]: key })
+      return
+    }
     if (!KEYS.has(key)) return
     const keys = { ...this.now.keys }, other = Object.keys(keys).find(a => a !== action && keys[a] === key)
     if (other !== undefined) keys[other] = keys[action]!
     keys[action] = key
-    this.put("keys", keys)
+    this.keep("keys", keys)
   }
   /** All settings as they are usual, but for the language. */
-  reset(): void { const { language, keys: _, ...rest } = new Choices(this.files, null, false).now; for (const [n, v] of Object.entries(rest)) this.put(n as keyof Settings, v); this.put("keys", this.usualKeys()); this.put("language", language === "" ? language : this.now.language) }
+  reset(): void { const { language, ...rest } = new Choices(this.files, null, false).now; for (const [n, v] of Object.entries(rest)) this.keep(n as keyof Kept, v); this.put("language", language === "" ? language : this.now.language) }
 
   /**
    * What each key of the keyboard counts as for the engine and the rules, which go by the usual keys. A key without an entry is itself, and

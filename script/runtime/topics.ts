@@ -372,8 +372,27 @@ things: { desk: put("desk", { in: "office", against: "east" }), lamp: put("desk_
 // places/home.ts
 on: { press({ world, key }) { if (key === "torch") { const t = world.thing("torch"); t.on = !t.on } } }`,
     try_them: "ichor do press w shift seconds=1 holds keys down in the game that runs, and bot.press(\"f\") does in a test.",
+    gamepad: "Every game can be played with a gamepad too: ichor help gamepad",
     others_can_change_them: "The player gives keys other places in the settings, so a text names world.settings.keys.use.",
     on_a_screen: "ichor help slider: sliders, switches, inputs and things to drag",
+  }
+  if (/^(game_?pads?|joypads?|joysticks?|controllers?|sticks?|triggers?|rumble|vibration|xbox|playstation)$/.test(w)) return {
+    ok: true, about: "Every game can be played with a gamepad, and needs nothing for that. It can be plugged in and out while the game runs.",
+    buttons: {
+      "left stick": "walk, as fast as the stick is out", "right stick": "look around", left_stick: "pressed down: run until the stick is let go", pad_b: "sneak, until it is pressed again", pad_a: "jump", pad_x: "use what is in front, take what can be carried", right_bumper: "throw what is in the hand", pad_menu: "the pause screen",
+    },
+    screens: "On a screen with buttons the left stick and the arrows move the focus, pad_a presses, and pad_b goes back in the pause screen. ichor help button has `focused`, the style of the button that has the focus.",
+    other_views: "In a view from outside the left stick goes by the camera. Where the mouse is a pointer over the world, the right stick moves it, the right trigger clicks, and the arrows up and down zoom. Without a figure pad_a clicks too.",
+    cutscenes_and_dialogues: "pad_a skips a cutscene and goes on in a dialogue. The left stick or the arrows go to a choice, and pad_a takes it.",
+    own_keys: 'Each of the game\'s own keys gets a button by itself: "click" the right trigger, "right_click" the left one, "middle_click" the right stick pressed down, "space", "e", "q" and "ctrl" the button that jumps, uses, throws and sneaks. All others get, in the order of game.ts, pad_y, left_bumper, pad_right, pad_left, pad_up, pad_down, right_stick and pad_view. A list says which one it is:',
+    example: 'keys: { fire: "click", reload: ["r", "pad_x"] }',
+    hints: "A text names world.settings.keys.use, which is \"e\" or \"X\", or \"Cross\" on the gamepad of a PlayStation, whichever the player used last. world.settings.keys.walk is \"W A S D\" or \"left stick\".",
+    aiming: "The view turns slower while the left trigger is down, and while someone or something with events that the player aims at is in the middle of it.",
+    driving: "A car goes by the left stick, and pad_a is its hand brake: ichor help drive. player.stick has the left stick, or W A S D, as numbers for something of your own that the player steers, and player.amount(\"gas\") how far a trigger is down, with keys: { gas: [\"shift\", \"right_trigger\"] }.",
+    rumble: "player.rumble(0.8, 0.3) shakes the gamepad. Shots and blasts do that by themselves.",
+    the_player_chooses: "The settings have the speed of the stick, up and down swapped, the rumble, and the button of each action.",
+    in_a_test: 'bot.stick("left", [0, 1], 2) walks for two seconds, bot.stick("right", [0.5, 0]) looks to the right, bot.press("right_trigger") fires, bot.press("right_trigger", 1, { pull: 0.5 }) holds it half down, and bot.press("pad_menu") pauses.',
+    try_it: "ichor do press right_trigger seconds=0.2, and ichor do press stick=0,1 look_stick=0.5,0 seconds=1 with the two sticks",
   }
   if (/^(saves?|saving|saved|load|loading|checkpoints?)$/.test(w)) return {
     ok: true,

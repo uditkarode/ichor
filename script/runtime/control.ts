@@ -6,7 +6,7 @@ import { hasPointer, isBodiless, looksOn, pointed } from "./camera.js"
 import { host } from "./host.js"
 import type { V3 } from "./host.js"
 import { Refusal } from "./refusal.js"
-import { add, ahead, clamp, distance, dot, flat, headingTo, scale, sub, turned, unit, wrapped } from "./vec.js"
+import { RADIANS, add, ahead, clamp, distance, dot, flat, headingTo, scale, sub, turned, unit, wrapped } from "./vec.js"
 import { REST } from "./world.js"
 import type { Input, PersonState, ThingState, World } from "./world.js"
 
@@ -81,6 +81,8 @@ function ground(at: V3): V3 | null {
   return null
 }
 
+/** How far a stick can turn, in radians, and still go the same way. Two keys beside each other are further apart. */
+const SAME_WAY = 40 * RADIANS
 /** What an input is in first person, whatever the camera is. */
 export function steer(w: World, i: Input): Input {
   const { s } = w
@@ -104,10 +106,10 @@ export function steer(w: World, i: Input): Input {
   // A bot and a rule tell the way by a heading of their own.
   let by = i.yaw
   if (!i.by_yaw) {
-    const keys = `${i.ahead} ${i.side}`
-    // A camera that changes on the way does not turn those around who hold a key.
+    const held = Math.atan2(i.side, i.ahead)
+    // A camera that changes on the way does not turn those around who hold a key or a stick.
     if (!i.ahead && !i.side) c.steer = null
-    else if (!c.steer || c.steer.keys !== keys || c.view.name !== "fixed") c.steer = { keys, yaw: c.pose.yaw }
+    else if (!c.steer || Math.abs(wrapped(held - c.steer.way)) > SAME_WAY || c.view.name !== "fixed") c.steer = { way: held, yaw: c.pose.yaw }
     by = c.steer?.yaw ?? c.pose.yaw
   }
   let way = add(scale(ahead(by), i.ahead), scale(ahead(by + Math.PI / 2), i.side))

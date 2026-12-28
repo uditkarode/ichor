@@ -72,6 +72,8 @@ priv fn letter_of(code: u64, shift: bool) -> Option<str> {
     outputs: [Output; 8] = [Output {}; 8]
     output_count: u64 = 0
     on: u64 = 0
+    /// The gamepads.
+    plugs: Plugs = Plugs {}
 }
 
 /// The largest size in `width` x `height` that has the shape of the picture.
@@ -287,7 +289,7 @@ priv fn Pane.rate(p: Pane) -> f64 {
     60.0
 }
 
-pub layer Window: ichor.gpu.Screen needs { Sys, Call, std.Unsafe } {
+pub layer Window: ichor.gpu.Screen needs { Sys, Files, Call, std.Unsafe } {
     /// Opens with one pixel of the picture to one of the screen. The desktop decides which window has the keyboard.
     fn open_window(dev: ichor.gpu.Device, title: str, desc: ichor.gpu.WindowDesc) -> ichor.gpu.Window fails { ichor.gpu.GpuError } {
         let s: State = load(dev.raw)
@@ -314,6 +316,7 @@ pub layer Window: ichor.gpu.Screen needs { Sys, Call, std.Unsafe } {
         t.ask(p.surface, 6, [])
         for _ in 0..100 { if !p.ready { let _ = p.listen(50) } }
         if !p.ready { fail ichor.gpu.GpuError { what: "the desktop gives the window no place" } }
+        p.plugs.room = Sys.allocate(1, PIECE)
         ichor.gpu.Window { raw: record(p), layer: s.open_chain(mut d, dev.raw, t.display, p.surface)? }
     }
 
@@ -321,6 +324,7 @@ pub layer Window: ichor.gpu.Screen needs { Sys, Call, std.Unsafe } {
         let p: Pane = load(w.raw)
         catch_up(w.layer, 1.0 / p.rate())
         let out = p.listen(0)
+        for pad in p.plugs.now() { out.push(.Pad { pad }) }
         store(w.raw, p)
         out.push(.Focus { on: p.focused })
         if p.lost { out.push(.Close) }
@@ -341,6 +345,12 @@ pub layer Window: ichor.gpu.Screen needs { Sys, Call, std.Unsafe } {
         if p.full != yes { if yes { p.t.ask(p.toplevel, 11, [0]) } else { p.t.ask(p.toplevel, 12, []) } }
     }
 
+    fn rumble(w: ichor.gpu.Window, pad: u32, much: f32, seconds: f32) {
+        let p: Pane = load(w.raw)
+        p.plugs.shake(pad, much, seconds)
+        store(w.raw, p)
+    }
+
     fn present(dev: ichor.gpu.Device, w: ichor.gpu.Window, t: ichor.gpu.Texture, hold: f64) {
         let p: Pane = load(w.raw)
         load<State>(dev.raw).show(w.layer, t, (p.width, p.height), hold * p.rate())
@@ -351,6 +361,8 @@ pub layer Window: ichor.gpu.Screen needs { Sys, Call, std.Unsafe } {
     fn close_window(w: ichor.gpu.Window) {
         let p: Pane = load(w.raw)
         close_chain(w.layer)
+        p.plugs.leave()
+        Sys.free(p.plugs.room)
         let _ = p.equip(0)
         for x in [p.toplevel, p.frame, p.stretch, p.surface] { p.t.end(x, 0) }
         let _ = Call.c1(p.t.calls.round_trip, p.t.display)

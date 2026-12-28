@@ -10,6 +10,7 @@ import { play as playCutscene, running as filmRunning } from "./cutscene.js"
 import { choose } from "./dialogue.js"
 import { sorted } from "./defs.js"
 import type { Data, Files, KindDef, ModelDef, PlaceDef, TestDef } from "./defs.js"
+import { isButton } from "./buttons.js"
 import { forEffects, makesEffects } from "./effects.js"
 import { unlit } from "./handover.js"
 import type { Base, Filling, MaterialMade, ModelMade } from "./handover.js"
@@ -37,7 +38,8 @@ import { freshPose, inWords, keyOf, NO_SCREENS, SOFT, World } from "./world.js"
 import type { Input, Arrival, PersonState, WorldState } from "./world.js"
 import { isExact, keptIn, mended, noSaves, useSaves } from "./saves.js"
 import type { Kept, Row } from "./saves.js"
-import { useSettings } from "./settings.js"
+import { NO_PAD } from "./pads.js"
+import { keyboardKeys, ownKeys, settings, useSettings } from "./settings.js"
 import type { Settings } from "./settings.js"
 import { lettersWithoutFont, Screens } from "./screens.js"
 import type { Handling } from "./screens.js"
@@ -121,6 +123,7 @@ function wrong(files: Files): Refusal[] {
     if (odd.length) out.push(new Refusal(`${odd.join(", ")} in the language ${name} is not in texts/${main[0]!}.ts`, { at: `texts/${name}.ts`, valid: Object.keys(all) }))
   }
   if (files.places.size && !files.places.has(files.game.first)) out.push(new Refusal(`game.ts begins with the place "${files.game.first}", which is not there`, { at: "game.ts", valid: [...files.places.keys()] }))
+  for (const [name, all] of Object.entries(ownKeys(files))) if (!all.some(k => !isButton(k))) out.push(new Refusal(`${name} is on no key, so that only someone with a gamepad has it`, { at: "game.ts", example: `keys: { ${name}: ["f", "${all[0] ?? "right_trigger"}"] }` }))
   for (const name of files.kinds.keys()) if (files.characters.has(name)) out.push(new Refusal(`two files have the name ${name}`, { at: `kinds/${name}` }))
   const named = (name: string, at: string): void => { const bad = badName(name); if (bad) out.push(new Refusal(bad.why, { ...bad.more, at })) }
   for (const name of [...files.kinds.keys(), ...files.characters.keys()]) if (!files.plain.has(name)) named(name, `kinds/${name}.ts`)
@@ -329,15 +332,16 @@ const calls: Record<string, (text: string) => unknown> = {
       w.film(0)
       return shown(w, true)
     }
-    const own = game().files.game.keys ?? {}
+    const own = keyboardKeys(game().files), taken = Object.values(own).flat()
     const pressed = i.keys
     const down = i.down ?? []
+    i.keyboard = pressed.length > 0 || !!i.raw?.length || i.click || i.mouse[0] !== 0 || i.mouse[1] !== 0
     i.escape = pressed.includes("escape")
     i.brake = down.includes("space")
-    i.keys = Object.keys(own).filter(name => pressed.includes(own[name]!))
-    i.down = Object.keys(own).filter(name => down.includes(own[name]!))
+    i.keys = Object.keys(own).filter(name => own[name]!.some(k => pressed.includes(k)))
+    i.down = Object.keys(own).filter(name => own[name]!.some(k => down.includes(k)))
     // A click that the game has a use for is that alone.
-    if (Object.values(own).includes("click")) i.use = i.use && pressed.includes("e")
+    if (taken.includes("click")) i.use = i.use && pressed.includes("e")
     screens!.resize(...i.size)
     w.size = i.size
     const { talk, cutscene, stage } = w.s
@@ -349,7 +353,7 @@ const calls: Record<string, (text: string) => unknown> = {
       // The keys belong to a text that someone types, and to the pause screen.
       const menu = w.s.screens.menu !== null
       if (screens!.types() || menu) i.keys = []
-      if (screens!.handle(w, { ...i, click, keys: menu ? pressed : over ? [] : pressed.filter(k => !Object.values(own).includes(k)) })) i.click = false
+      if (screens!.handle(w, { ...i, click, keys: menu ? pressed : over ? [] : pressed.filter(k => !taken.includes(k)) })) i.click = false
       i.pointer = screens!.mouse
       if (click && !holdsUse(pressed)) i.use = false
     }
@@ -359,7 +363,7 @@ const calls: Record<string, (text: string) => unknown> = {
     else if (talk) i.skip = i.jump || i.use || click
     const plays = !w.s.screens.paused && w.s.stage === "play"
     const again = moment(w, screens!, i)
-    return shown(w, again || (plays && w.turned(i)))
+    return shown(w, again || i.looked === true || (plays && w.turned(i)))
   },
 
   /** Models by their names, as the engine makes them. */
@@ -485,7 +489,7 @@ const calls: Record<string, (text: string) => unknown> = {
 
   /** What a mark keeps beside the inputs, and a word on the screen for whoever pressed `key`. Nothing when the game has its own use for the key. */
   engine_mark(key: string) {
-    if (key && Object.values(game().files.game.keys ?? {}).some(k => k === key)) return undefined
+    if (key && Object.values(ownKeys(game().files)).some(all => all.includes(key))) return undefined
     const told = now(-1)
     if (key) screens!.note("Marked. Now tell your agent what is wrong.")
     return told
@@ -734,6 +738,7 @@ function begin(seed: number, keep: WorldState | null, kept: Kept | null = null, 
   const s = fresh(seed), from = kept?.state ?? (keep && revived(keep))
   if (from) carryOver(from, s, kept)
   remade = from ? [...renewed("world.state", s.shared), ...[...s.things, ...s.people].flatMap(x => renewed(x.name, x.state))] : []
+  settings().by = s.pad.by
   const w = new World(files, laid!.map, s, () => fresh(seed), spares)
   useWorld(w)
   w.shows = filling!.player !== null
@@ -818,7 +823,7 @@ function fresh(seed: number): WorldState {
       return { ...person(p.name, p.kind, p.at, p.heading, { ...copy(files.characters.get(p.kind)!.state), ...copy(where["state"]) }, (where["patrol"] as string[] | undefined) ?? [], (where["wait"] as number | undefined) ?? 2), slot }
     }),
     player: { ...person("player", "player", start.at, start.heading, {}, [], 0), items: [...brought.keys()], pitch: 0, velocity: [0, 0, 0], grounded: true, runs: false, height: 1.64, lit: 1, target: null, hint: null, recoil: 0, settles: 0 },
-    turns: {}, named: {}, removed: [], keys: {}, timers: [], effects: [], effects_made: 0, touching: [], inside: {}, screens: NO_SCREENS, look: null, loops: [], music: def.music ? { name: def.music, loud: 1 } : null, next: null, arrival,
+    turns: {}, named: {}, removed: [], keys: {}, pad: { ...NO_PAD, pulls: {} }, timers: [], effects: [], effects_made: 0, touching: [], inside: {}, screens: NO_SCREENS, look: null, loops: [], music: def.music ? { name: def.music, loud: 1 } : null, next: null, arrival,
     camera: freshCamera(), pointer: null, going: null, cutscene: null, talk: null,
   }
   host.reset()
@@ -840,7 +845,7 @@ function carryOver(from: WorldState, to: WorldState, kept: Kept | null = null): 
   const { files } = game()
   const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b)
   const keepState = (was: Record<string, Data>, now: Record<string, Data>): void => { for (const k of Object.keys(now)) if (k in was && fits(was[k], now[k]) && (typeof was[k] === typeof now[k] || now[k] === null || was[k] === null)) now[k] = was[k]! }
-  Object.assign(to, { turns: from.turns ?? {}, named: from.named ?? {}, time: from.time, tick: from.tick, dt: from.dt, dice: from.dice, stage: from.stage, ending: from.ending, touching: from.touching, inside: from.inside, screens: { ...NO_SCREENS, ...from.screens }, look: from.look ?? null, camera: from.camera ?? to.camera, going: from.going ?? null, cutscene: from.cutscene ?? null, talk: from.talk ?? null })
+  Object.assign(to, { turns: from.turns ?? {}, named: from.named ?? {}, time: from.time, tick: from.tick, dt: from.dt, dice: from.dice, stage: from.stage, ending: from.ending, touching: from.touching, inside: from.inside, pad: { ...to.pad, ...from.pad }, screens: { ...NO_SCREENS, ...from.screens }, look: from.look ?? null, camera: from.camera ?? to.camera, going: from.going ?? null, cutscene: from.cutscene ?? null, talk: from.talk ?? null })
   if (kept && from.next && from.next.saved === undefined && files.places.has(from.next.place)) to.next = from.next
   keepState(from.shared, to.shared)
   const exact = kept !== null && isExact(kept, filled)

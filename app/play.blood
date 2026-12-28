@@ -43,6 +43,8 @@ pub struct Play {
     pub raw: Vec<str> = []
     pub typed: str = ""
     pub released: bool = false
+    /// What someone does with a gamepad.
+    pub hands: Hands = Hands {}
     /// Keys that went down since the last step, how far the mouse went, and how far its wheel turned.
     priv tapped: Vec<str> = []
     priv mouse: math.Vec2 = math.Vec2 { x: 0.0, y: 0.0 }
@@ -314,12 +316,13 @@ priv fn Session.input(mut s: Session, seconds: f32) -> str {
     j.field_bool("throw", on && holds(tapped, "q"))
     j.key("keys")
     j.begin_array()
-    if on { for k in tapped { j.str(k) } }
+    if on { for k in tapped { if !is_button(k) { j.str(k) } } }
     j.end_array()
     j.key("down")
     j.begin_array()
-    if on { for h in s.held { j.str(h.key) } }
+    if on { for h in s.held { if !is_button(h.key) { j.str(h.key) } } }
     j.end_array()
+    if on { s.plays[0].hands.put(mut j, tapped, [h.key.clone() for h in s.held], s.time) }
     let m = s.plays[0].mouse
     j.key("mouse")
     j.begin_array()
@@ -447,6 +450,7 @@ priv fn Session.show_play(mut s: Session, seconds: f32) fails { ichor.motion.Mot
     s.plays[0].keeping.hear(news)
     for text in news.looks { s.take_look(text) }
     if news.mouse_free is .Some(yes) { s.plays[0].mouse_free = yes }
+    if news.shake is .Some(x) { s.plays[0].hands.shake = .Some(x) }
     if news.paint is .Some(_) { s.plays[0].painted = news.paint }
     for c in news.copies { s.r.world.show_copies(c.thing, c.model, c.list) }
     if news.loops is .Some(all) { s.hearing.keep_on(all) }

@@ -34,7 +34,7 @@ export default screen({
           ))}
           {world.prompt && (
             <box style={{ backgroundColor: "#23262be0", borderRadius: 10, padding: [10, 20], flexDirection: "row", alignItems: "center", gap: 14 }}>
-              <text style={{ fontSize: 20, fontWeight: "bold", color: INK, backgroundColor: PAPER, borderRadius: 6, padding: [3, 11] }}>E</text>
+              <text style={{ fontSize: 20, fontWeight: "bold", color: INK, backgroundColor: PAPER, borderRadius: 6, padding: [3, 11] }}>{world.settings.keys.use.toUpperCase()}</text>
               <text style={{ fontSize: 24 }}>{world.prompt}</text>
             </box>
           )}

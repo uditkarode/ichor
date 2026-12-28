@@ -17,9 +17,9 @@ export default screen({
         Take the ledger out of the safe in the back office, and bring it back across the street. Don't let the guard catch you.
       </text>
       <box style={{ flexDirection: "row", gap: 44 }}>
-        {[["W A S D", "Walk"], ["Shift", "Run"], ["C", "Sneak"], ["E", "Use"], ["Q", "Throw"], ["Esc", "Pause"]].map(([key, what]) => (
-          <box key={key} style={{ alignItems: "center", gap: 6 }}>
-            <text style={{ fontSize: 22, fontWeight: "bold" }}>{key}</text>
+        {([["walk", "Walk"], ["look", "Look around"], ["run", "Run"], ["sneak", "Sneak"], ["use", "Use"], ["throw", "Throw"]] as const).map(([action, what]) => (
+          <box key={action} style={{ alignItems: "center", gap: 6 }}>
+            <text style={{ fontSize: 22, fontWeight: "bold" }}>{world.settings.keys[action].toUpperCase()}</text>
             <text style={{ fontSize: 20, color: "#b9c0c9" }}>{what}</text>
           </box>
         ))}

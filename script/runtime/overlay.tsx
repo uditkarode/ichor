@@ -1,6 +1,7 @@
 /** What each game has over its picture without writing it: what the use key does, messages and what people say while no screen of the game shows those, the bars of a cutscene, what is said in it, dialogues, and a picture that fades. A screen of the game with the name captions or dialogue takes the place of that one. */
 import { covers, hasPointer } from "./camera.js"
 import { narrated } from "./cutscene.js"
+import { settings } from "./settings.js"
 import type { World } from "./world.js"
 
 /** Pixels of each of the two bars, for a picture that is 2.39 times as wide as it is high. */
@@ -9,8 +10,8 @@ const FULL = { position: "absolute", left: 0, top: 0, right: 0, bottom: 0 } as c
 /** Seconds that the hint how to skip shows for. */
 const HINTS = 5
 
-/** The key that uses what is in front of the player. */
-const USES = "E"
+/** What an action is on, as the player finds it on a key or a gamepad. */
+const keyOf = (action: string): string => { const name = settings().face.keys[action] ?? ""; return name.charAt(0).toUpperCase() + name.slice(1) }
 const LINE = { color: "#ffffff", backgroundColor: "#000000b0", borderRadius: 6, padding: [6, 16] } as const
 
 interface Spoken { who: string; text: string; choices: { text: string; choose: () => void }[] }
@@ -33,7 +34,7 @@ export function overlays(w: World): Over[] {
         {lines.slice(-2).map((l, i) => <text key={i} style={{ fontSize: 32, maxWidth: 1240, textAlign: "center", color: "#ffffff", backgroundColor: "#000000a0", borderRadius: 6, padding: [6, 16] }}>{l.who ? `${l.who}: ${l.text}` : l.text}</text>)}
       </box>
     ))
-    if (w.s.camera.time < HINTS || w.s.time - film.begun < HINTS && film.shot === 0) add("skip", 891, <text style={{ position: "absolute", right: 48, bottom: 52, fontSize: 22, color: "#ffffffa0" }}>Space to skip</text>)
+    if (w.s.camera.time < HINTS || w.s.time - film.begun < HINTS && film.shot === 0) add("skip", 891, <text style={{ position: "absolute", right: 48, bottom: 52, fontSize: 22, color: "#ffffffa0" }}>{`${keyOf("jump")} to skip`}</text>)
   }
   const talk = w.face.dialogue as Spoken | null
   if (!film && !talk && w.s.stage === "play" && !w.s.screens.paused) {
@@ -43,7 +44,7 @@ export function overlays(w: World): Over[] {
     if (!has.has("prompt") && w.s.camera.view.name === "eyes") add("dot", -50, <box style={{ ...FULL, justifyContent: "center", alignItems: "center" }}><box style={{ width: 8, height: 8, borderRadius: 4, borderWidth: 1, borderColor: "#00000080", backgroundColor: uses === null ? "#ffffff90" : "#ffffff" }} /></box>)
     if (said.length || told !== null || uses !== null) add("hints", -49, (
       <box style={{ position: "absolute", left: 0, right: 0, bottom: 64, alignItems: "center", gap: 10 }}>
-        {uses === null ? null : <text style={{ ...LINE, fontSize: 26 }}>{`${USES}   ${uses}`}</text>}
+        {uses === null ? null : <text style={{ ...LINE, fontSize: 26 }}>{`${keyOf("use")}   ${uses}`}</text>}
         {told === null ? null : <text style={{ ...LINE, fontSize: 28, maxWidth: 1100, textAlign: "center" }}>{told}</text>}
         {said.map((l, i) => <text key={i} style={{ ...LINE, fontSize: 28, maxWidth: 1240, textAlign: "center" }}>{l.who ? `${l.who}: ${l.text}` : l.text}</text>)}
       </box>
@@ -60,7 +61,7 @@ export function overlays(w: World): Over[] {
               <text style={{ fontSize: 26, color: "#ffffff" }}>{`${i + 1}. ${c.text}`}</text>
             </button>
           ))}</box>
-          : <text style={{ fontSize: 20, color: "#ffffff80", alignSelf: "flex-end" }}>Space</text>}
+          : <text style={{ fontSize: 20, color: "#ffffff80", alignSelf: "flex-end" }}>{keyOf("jump")}</text>}
       </box>
     </box>
   ))

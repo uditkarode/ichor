@@ -2,7 +2,7 @@
 import { hasPointer } from "./camera.js"
 import type { Files } from "./defs.js"
 import { host } from "./host.js"
-import { MENU_LAYER, MENUS, menus } from "./menu.js"
+import { MENU_LAYER, MENUS, menus, PAGES } from "./menu.js"
 import { fonts } from "./metrics.js"
 import { overlays } from "./overlay.js"
 import { Moves } from "./moving.js"
@@ -175,8 +175,10 @@ export class Screens {
     const held = heldIn(w.s.screens), { menu } = w.s.screens
     try {
       let all = lay(this.views, ...this.size, this.means, held)
-      // The keys begin at the first button of the engine's own screens.
-      const first = menu !== null && all.held.focus === null ? buttons(all)[0] : undefined
+      // The keys begin at the first button of the engine's own screens, and a gamepad does on all.
+      const { paused } = w.s.screens, chooses = w.s.talk?.chooses === true && !paused
+      const begins = all.held.focus === null && (menu !== null || (w.s.pad.by !== "keys" && (paused || chooses || w.s.stage !== "play")))
+      const first = begins ? buttons(all).find(b => !chooses || b.path.startsWith("dialogue/")) : undefined
       if (first) all = lay(this.views, ...this.size, this.means, { ...all.held, focus: first.path })
       w.s.screens = holding(w.s.screens, all.held)
       this.last = { ...all, held: heldIn(w.s.screens) }
@@ -194,6 +196,37 @@ export class Screens {
   }
   /** Whether someone types a text now, which the keys belong to then. */
   types(): boolean { return this.laid !== null && buttons(this.laid).some(b => b.path === this.laid!.held.focus && b.control?.is === "input") }
+
+  hasButtons(): boolean { return this.laid !== null && buttons(this.laid).length > 0 }
+  /** Moves the focus, or presses what has it, for a gamepad. */
+  go(w: World, go: "up" | "down" | "left" | "right" | "enter"): void {
+    this.pointed = false
+    this.changed = true
+    // The first button gets the focus in a layout made for a gamepad, and the last one may be from before the player took it.
+    if (go === "enter" && w.s.screens.focus === null) this.due = true
+    if (this.laid) this.act(w, { go })
+  }
+  /** Puts the pointer somewhere, and clicks there, for a gamepad. Tells whether a button took the click. */
+  pointAt(w: World, at: readonly [number, number], click: boolean): boolean {
+    this.pointer = [at[0], at[1]]
+    this.pointed = this.changed = true
+    if (!this.laid) return false
+    this.act(w, { point: at })
+    if (!click) return false
+    const taken = this.meets(at)
+    this.act(w, { click: at })
+    this.act(w, { let_go: at })
+    return taken
+  }
+  /** Puts the action that the settings ask about on a key or a button. */
+  answer(w: World, key: string): void {
+    const { asks } = w.s.screens
+    if (asks === null) return
+    w.s.screens = { ...w.s.screens, asks: null }
+    settings().bind(asks, key)
+  }
+  /** Goes to the next page of the settings, or to the one before. */
+  turnPage(w: World, by: number): void { if (w.s.screens.menu === "settings" && !this.files.screens.has("settings")) w.s.screens = { ...w.s.screens, page: PAGES[(PAGES.indexOf(w.s.screens.page) + by + PAGES.length) % PAGES.length]!, focus: null, scroll: {} } }
 
   /** Whether the mouse belongs to the screens. */
   isFree(w: World): boolean { return w.s.screens.paused || hasPointer(w) || w.s.talk?.chooses === true || (w.s.stage !== "play" && this.laid !== null && buttons(this.laid).length > 0) }
@@ -220,8 +253,7 @@ export class Screens {
     if (h.wheel) this.act(w, { wheel: h.wheel, at: [at[0], at[1]] })
     const { asks } = w.s.screens
     if (asks !== null && h.raw?.length) {
-      w.s.screens = { ...w.s.screens, asks: null }
-      settings().bind(asks, h.raw[0]!)
+      this.answer(w, h.raw[0]!)
       return true
     }
     const taken = h.click && this.meets(at)

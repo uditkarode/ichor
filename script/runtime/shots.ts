@@ -141,7 +141,8 @@ export function blast(w: World, at: V3, { meters, speed }: { meters: number; spe
   if (!(meters > 0) || !(speed >= 0)) throw new Refusal("a blast needs meters and a speed", { example: "world.blast(self.at, { meters: 4, speed: 8 })" })
   // From a little above the ground, which something that lies there would be behind otherwise.
   const from: V3 = add(at, [0, 0.25, 0])
-  const reached: (ThingState | PersonState)[] = []
+  const reached: (ThingState | PersonState)[] = [], far = distance(at, w.s.player.at) / (meters * 2)
+  w.rumble(1 - far, 0.35)
   for (const { x, meters: d } of around(w, at, meters)) {
     const middle: V3 = "home" in x ? offsetOf(x.turn, [0, w.map.sizeOf(x.model)[1] / 2, 0], x.at) : add(x.at, [0, x.posture === "lies" ? 0.3 : 1, 0])
     const h = host.strike(from, middle, "home" in x ? x.slot : -1)
@@ -360,7 +361,10 @@ function fire(w: World, p: PersonState, how: Shot): NonNullable<ReturnType<typeo
   const kick = how.kick ?? 1
   p.reload = null
   p.aim = { who: null, to: null, begun: w.s.time, ...p.aim, shot: w.s.time, kick }
-  if (p === w.s.player) w.s.player.recoil += kick * 1.1 * RADIANS
+  if (p === w.s.player) {
+    w.s.player.recoil += kick * 1.1 * RADIANS
+    w.rumble(0.35 + kick * 0.25, 0.12)
+  }
   if ((how.flash ?? true) && w.spares.things[FLASH]) {
     const roll = w.random() * Math.PI
     const turn = times(now.turn, [0, 0, Math.sin(roll), Math.cos(roll)])
