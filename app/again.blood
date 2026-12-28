@@ -164,10 +164,10 @@ const LEAD: u64 = 24
 fn Session.replay(mut s: Session, w: Words, mut j: std.json.Writer) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs, std.sys.Process } fails { Refused, ichor.gpu.GpuError, ichor.motion.MotionError, std.sys.IoError, image.Error } {
     let count = std.num.max(w.count("pictures", 1, 100)?, 1)
     let wide = s.wide_of(w)?
-    s.eyes_on = s.beside(w)?
-    defer s.eyes_on = .None
     let a = s.begin_replay(w)?
     defer s.give_back()
+    s.eyes_on = s.beside(w)?
+    defer s.eyes_on = .None
     try { j.field_raw("again", a.told)? } catch { std.json.Bad { .. } => {} }
     // Seconds up to the end of each step.
     let ends: Vec<f64> = []
