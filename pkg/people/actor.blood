@@ -122,6 +122,9 @@ pub struct Actor {
     deep: f32 = 0.0
     bend: Spring = Spring {}
     wrench: Spring = Spring {}
+    /// How much their arms are up because they are in the air, and how much of that is for the way down.
+    flies: Spring = Spring {}
+    sinks: Spring = Spring {}
     /// How far the clip that knocks is from the door.
     knock_at: math.Vec3 = math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }
     /// What is in their hands, and how much their arms are at it.
