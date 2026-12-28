@@ -76,7 +76,7 @@ export class Bots {
   private readonly went = new Set<string>()
   private readonly used = new Set<string>()
   private readonly rules = new Set<string>()
-  private readonly speeds: { walk?: number; run?: number; sneak?: number } = {}
+  private readonly speeds: Player["speeds"] = { walk: [], run: [], sneak: [] }
   /** Who plays now, for a run that ends in the middle. */
   private now: Player | null = null
 
@@ -114,7 +114,7 @@ export class Bots {
     let steps = p.steps
     const wins = (some: Player["steps"], most: number): Player | null => {
       const q = this.player(1, "strong", [])
-      q.play(most, () => q.follow({ place: this.place, play: ({ bot }) => { for (const s of some) s(bot) } }))
+      q.play(most, () => q.playThrough({ place: this.place, play: ({ bot }) => { for (const s of some) s(bot) } }))
       return this.reached(q.w) ? q : null
     }
     let best = wins(steps, p.ticks * 2)
@@ -169,9 +169,9 @@ export class Bots {
       p.strays(Math.floor(p.toss() * way.ticks), long, () => { turned = p.ticks; if (again) p.reseed(seed + again * 1009) })
     }
     const long = way.ticks * 2 + (ODD[1] + 20) * SECOND
-    p.play(long, () => p.follow(way.def))
+    p.play(long, () => p.playThrough(way.def))
     // What was used the other way round, such as a door that is shut now, is right again the second time.
-    if (!p.isOver && !this.why(p, way, turned).sure) p.play(long, () => p.follow(way.def))
+    if (!p.isOver && !this.why(p, way, turned).sure) p.play(long, () => p.playThrough(way.def))
     if (!p.isOver) p.play(LOOKS * SECOND, () => p.explore(LOOKS, 0))
     this.close(p)
     return { p, sort, way, turned }
@@ -201,7 +201,7 @@ export class Bots {
     if (!p) return
     for (const a of p.went) this.went.add(a)
     for (const u of p.used) this.used.add(u)
-    for (const k of ["walk", "run", "sneak"] as const) if (p.speeds[k] !== undefined) this.speeds[k] = Math.max(this.speeds[k] ?? 0, p.speeds[k])
+    for (const k of ["walk", "run", "sneak"] as const) this.speeds[k].push(...p.speeds[k])
   }
   /** Notes a run that a rule ended which never ends itself. */
   broke(seed: number, wrong: Told): void {
@@ -244,13 +244,16 @@ export class Bots {
     const [strongLose, weakLose] = [part("strong"), part("weak")]
     const times = strong.filter(r => r.end === "won").map(r => r.ticks * TICK).sort((a, b) => a - b)
     const calm = ran.filter(r => r.sort === "strong" && r.end === "won").map(r => r.quiet).sort((a, b) => a - b)
+    // Walls and slopes slow players down much of the time, and now and then someone pushes them.
+    const pace = (all: number[]): number | undefined => [...all].sort((a, b) => a - b)[Math.floor(all.length * 0.9)]
+    const { walk, run, sneak } = this.speeds
     const never = this.never(w)
     return {
       ok: !findings.length, place: this.place, runs: ran.length, won: won.length, lost: lost.length,
       ...(this.ways.length ? { way: this.ways.map(x => x.name).join(", "), ...(times.length ? { seconds_to_goal: Math.round(times[times.length >> 1]!) } : {}) } : {}),
       ...(findings.length ? { findings: findings.slice(0, MOST) } : {}), ...(note ? { note } : {}), ...(findings.length > MOST ? { more_findings: findings.length - MOST } : {}),
       ...(Object.keys(never).length ? { never } : {}),
-      feel: feel({ ...this.speeds, ...(calm.length ? { quiet: calm[calm.length >> 1]! } : {}), ...(strongLose === undefined ? {} : { strong_lose: strongLose }), ...(weakLose === undefined ? {} : { weak_lose: weakLose }) }),
+      feel: feel({ walk: pace(walk), run: pace(run), sneak: pace(sneak), ...(calm.length ? { quiet: calm[calm.length >> 1]! } : {}), ...(strongLose === undefined ? {} : { strong_lose: strongLose }), ...(weakLose === undefined ? {} : { weak_lose: weakLose }) }),
     }
   }
 

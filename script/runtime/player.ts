@@ -74,7 +74,7 @@ export class Player extends Bot {
   readonly used = new Set<string>()
   readonly changes: Changes = new Map()
   /** The fastest that they went over the ground in half a second of steady steps, in meters a second. */
-  readonly speeds: Partial<Record<"walk" | "run" | "sneak", number>> = {}
+  readonly speeds: Record<"walk" | "run" | "sneak", number[]> = { walk: [], run: [], sneak: [] }
   /** The steps of a test that did not work. */
   failed: { step: string; why: string; thing: string | null }[] = []
   /** What someone who explores did and what worked, for others to do again. */
@@ -242,7 +242,7 @@ export class Player extends Bot {
     if (mode !== pace.mode || !mode) { this.pace = { mode, from: pace.from, ticks: -PULSE }; return }
     if (++pace.ticks === 0) pace.from = [...p.at]
     if (pace.ticks < STRIDE) return
-    this.speeds[mode as "walk"] = Math.max(this.speeds[mode as "walk"] ?? 0, flat(pace.from, p.at) / (STRIDE * TICK))
+    this.speeds[mode as "walk"].push(flat(pace.from, p.at) / (STRIDE * TICK))
     pace.ticks = -1
   }
   private rest(name: string): void {
@@ -488,7 +488,7 @@ export class Player extends Bot {
   // --- Someone who follows a test
 
   /** Goes through a test. What does not work is tried again after what is in the way was used, and then left out. */
-  follow(def: TestDef): void {
+  playThrough(def: TestDef): void {
     const { face, playerFace } = this.w
     this.failed = []
     try { def.play({ bot: this, world: face, player: playerFace, expect() {} }) } catch (e) { if (e instanceof Over || e instanceof Enough || e instanceof Held) throw e }

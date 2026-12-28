@@ -27,7 +27,7 @@ const USUAL = {
   weak_lose: { low: 0, high: 0.9, says: "of the tries of weak players are lost", change: "give the player more time, more ways or a slower opponent", sources: [LEVELS] },
 } as const
 
-export type Felt = Partial<Record<keyof typeof USUAL, number>>
+export type Felt = { readonly [K in keyof typeof USUAL]?: number | undefined }
 
 /** The numbers, and in `outside` those that known games don't have. */
 export function feel(felt: Felt): object {
