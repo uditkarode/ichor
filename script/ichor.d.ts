@@ -349,8 +349,8 @@ declare module "ichor" {
     light(at: Vec3): number
     win(text?: string): void
     lose(text?: string): void
-    /** Goes to another place. The player keeps what they carry. */
-    goTo(place: PlaceName): void
+    /** Goes to another place, at its start or at a spot in it. The player keeps what they carry, and `state` goes on. A place begins anew each time, so what has to last goes into `state`. */
+    goTo(place: PlaceName, how?: { readonly at?: Spot }): void
     restart(): void
     /** Another time of day or weather, or parts of one. */
     look(look: LookName | Look): void

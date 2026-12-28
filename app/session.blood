@@ -303,7 +303,7 @@ fn Session.refresh(mut s: Session) needs { ichor.gpu.Gpu, ichor.script.Js, std.s
 }
 
 /// Moves the world on by `seconds` while nobody looks.
-pub fn Session.pass(mut s: Session, seconds: f32) needs { ichor.script.Js, std.sys.Fs } fails { ichor.motion.MotionError } {
+pub fn Session.pass(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     s.live(seconds)?
     s.hearing.update(s.motion, s.r.camera.eye, s.r.look.wind, seconds, 1000, TRACE_NS)
     s.stale = true
@@ -378,7 +378,7 @@ priv fn Session.fly(mut s: Session, seconds: f32) {
 }
 
 /// Moves the world on by `seconds`, without a picture.
-fn Session.live(mut s: Session, seconds: f32) needs { ichor.script.Js, std.sys.Fs } fails { ichor.motion.MotionError } {
+fn Session.live(mut s: Session, seconds: f32) needs { ichor.gpu.Gpu, ichor.script.Js, std.sys.Fs } fails { ichor.gpu.GpuError, ichor.motion.MotionError } {
     let plays = s.plays.len() > 0
     if !s.player.on { s.fly(seconds) } else if !plays { s.walk_on(seconds)? }
     s.time += seconds.to_f64()
@@ -614,6 +614,7 @@ priv fn Session.obey(mut s: Session, w: Words, mut j: std.json.Writer) needs { i
             }
             if w.text("view") is .Some(v) { s.set_behind(v == "behind")? }
             if w.plain.len() > 0 || w.text("x") is .Some(_) || w.text("z") is .Some(_) {
+                if s.plays.len() > 0 { fail Refused { why: "in a game the rules move the player", valid: ["press", "replay"], example: "press w seconds=1" } }
                 if w.text("x") is .None || w.text("z") is .None { fail Refused { why: "walk to needs x= and z=, the place to walk to", example: "walk to x=-14 z=12" } }
                 let to = math.Vec3.new(w.number("x", 0.0)?, 0.0, w.number("z", 0.0)?)
                 s.walk_to(to.x, to.z, w.number("run", 0.0)? != 0.0)?

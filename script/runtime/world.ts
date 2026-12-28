@@ -84,8 +84,12 @@ export interface WorldState {
   /** Which button has the focus, and how far lists are scrolled. */
   screens: { focus: string | null; scroll: { readonly [path: string]: number }; paused: boolean }
   /** What the program has to do next: another place, or the same one from the start. */
-  next: { place: string } | null
+  next: { place: string; at?: string } | null
+  /** What came along from another place. */
+  arrival: Arrival | null
 }
+/** The shared state and the things of the player as they were on the way in, and the spot that they come in at. */
+export interface Arrival { shared: Record<string, Data>; items: ThingState[]; at: string | null }
 
 /** What the player's hands do in one tick. Angles are in radians. */
 export interface Input {
@@ -375,7 +379,7 @@ export class World {
       light: (_, at: V3) => host.light(at),
       win: (_, text = "") => w.end("won", text),
       lose: (_, text = "") => w.end("lost", text),
-      goTo: (_, place: string) => { if (!w.files.places.has(place)) throw unknown("place", place, [...w.files.places.keys()]); w.s.next = { place } },
+      goTo: (_, place: string, how?: { at?: string }) => { if (!w.files.places.has(place)) throw unknown("place", place, [...w.files.places.keys()]); w.s.next = { place, ...how } },
       restart: () => { w.s.next = { place: w.s.place } },
       look: (_, look) => host.look(typeof look === "string" ? { from: look } : look),
       log: (_, ...what: unknown[]) => w.log(what.map(inWords).join(" ")),

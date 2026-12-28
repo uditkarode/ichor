@@ -27,7 +27,7 @@ const LONGEST_WAY = 180
 export function moment(w: World, screens: Screens, i: Input): boolean {
   w.keys(i.keys)
   if (i.button !== undefined) screens.click(w, i.button)
-  if (!w.s.screens.paused && w.s.stage === "play") w.step(i)
+  if (!w.s.screens.paused && w.s.stage === "play" && !w.s.next) w.step(i)
   const again = w.restarts()
   screens.update(w)
   return again
@@ -66,6 +66,7 @@ export class Bot {
 
   /** Lets one tick pass. */
   tick(more: Partial<Input> = {}): void {
+    if (this.w.s.next) return
     const i: Input = { ...REST, dt: TICK, yaw: this.yaw, pitch: this.pitch, sneak: this.low, ...more }
     breathe()
     this.inputs.push(i)
@@ -77,10 +78,10 @@ export class Bot {
     this.over()
     if (this.w.s.time > (this.def.within ?? 600)) throw new Failed(`the test takes longer than ${this.def.within ?? 600} seconds in the game`)
   }
-  /** Whether there is nothing left to do. A lost game ends the test, unless it waits for that. */
+  /** Whether there is nothing left to do, since the game is won or went on to another place. A lost game ends the test, unless it waits for that. */
   private over(): boolean {
     if (this.w.s.stage === "lost") throw new Failed(`the game is lost${this.w.s.ending ? `: ${this.w.s.ending}` : ""}`)
-    return this.w.s.stage === "won"
+    return this.w.s.stage === "won" || this.w.s.next !== null
   }
 
   private turnTo(yaw: number, pitch: number): boolean {
