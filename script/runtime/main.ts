@@ -362,7 +362,11 @@ function begin(seed: number, keep: WorldState | null): World {
   if (!keep) w.begin()
   else s.things.forEach((t, i) => {
     if (t.holder) host.hold(i, t.holder === "player" ? 1 : 2 + s.people.findIndex(p => p.name === t.holder))
-    for (const [model, copies] of Object.entries(t.copies)) host.copies(i, model, copies.bytes)
+    for (const [model, copies] of Object.entries(t.copies)) {
+      host.copies(i, model, copies.bytes)
+      const [last, before] = t.showed[model]!
+      if (last === s.tick && before === last - 1) w.flowing.push({ thing: t, model })
+    }
   })
   return w
 }
@@ -382,7 +386,7 @@ function fresh(seed: number): WorldState {
     place: laid!.name, time: 0, tick: 0, dt: 1 / 60, dice: seed | 0, stage: "play", ending: "", shared: { ...copy(files.game.state), ...copy(arrival?.shared) },
     things: f.things.map(t => ({
       name: t.name, kind: t.kind, state: { ...copy(files.kinds.get(t.kind)!.state), ...copy(brought.get(t.name)?.state ?? def.things[t.name]!.where["state"]) }, home: { at: [...t.at], turn: [...t.turn] },
-      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: brought.has(t.name) ? "player" : null, model: t.model, copies: {},
+      at: [...t.at], turn: [...t.turn], pose: freshPose(), shown: true, gone: false, holder: brought.has(t.name) ? "player" : null, model: t.model, copies: {}, showed: {},
     })),
     people: f.people.map(p => {
       const where = def.things[p.name]!.where
@@ -416,7 +420,7 @@ function carryOver(from: WorldState, to: WorldState): void {
     const was = from.things.find(x => x.name === t.name && x.kind === t.kind)
     if (!was) return
     keepState(was.state, t.state)
-    Object.assign(t, { holder: was.holder, gone: was.gone, copies: was.copies })
+    Object.assign(t, { holder: was.holder, gone: was.gone, copies: was.copies, showed: was.showed })
     if (same(was.home, t.home) || same(was.pose.now, t.pose.now)) t.pose = was.pose
     if (t.holder || t.gone) host.body(i, 0)
   })

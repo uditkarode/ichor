@@ -156,6 +156,8 @@ pub struct Scene {
     /// Values that a session starts with, by the names that the command `set` has for them.
     pub settings: Vec<(str, f32)> = []
     pub people: Vec<Placed> = []
+    /// Models that there can be copies of beside what is in the scene: see `ichor.render.World.show_copies`.
+    pub copied: Vec<Model> = []
     /// Doorways that people walk through, from one side of their wall to the other, with the way through along z.
     pub doorways: Vec<Block> = []
 }

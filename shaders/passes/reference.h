@@ -81,9 +81,9 @@ float3 reference_path(FRAME, HOLES, float2 at, INOUT(uint) rng, OUT(float3) firs
                 continue;
             }
         }
-        if (s.light != NO_LIGHT) {
+        if (max3(s.emissive) > 0.0f) {
             float w = 1.0f;
-            if (chosen > 0.0f) {
+            if (chosen > 0.0f && s.light != NO_LIGHT) {
                 Light l = F.lights[s.light];
                 w = mis(chosen, light_from(F, l, s.p - left, F.aliases[s.light].pdf).pdf);
             }

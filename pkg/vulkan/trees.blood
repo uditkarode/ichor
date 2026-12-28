@@ -22,7 +22,7 @@ priv const SHRUNK_SIZE: u32 = 1000150000
     scratch: u64 = 0
     /// For a mesh that bends: its geometries, how many there are, and their `BuildRange`s.
     geometries: u64 = 0, ranges: u64 = 0
-    /// Geometries of a mesh, or instances of a scene.
+    /// Geometries of a mesh.
     count: u32 = 0
     /// For a scene: the instances as they come, as Vulkan takes them, the addresses of the meshes, and the shader between them.
     placements: u64 = 0, rows: u64 = 0, meshes: u64 = 0, pipeline: u64 = 0

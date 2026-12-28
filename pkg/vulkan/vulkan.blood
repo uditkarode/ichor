@@ -303,23 +303,28 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         s.stamp(cmd.raw, timer, true)
     }
 
-    fn new_scene_accel(dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], instances: ichor.gpu.Buffer, count: u32) -> ichor.gpu.Accel fails { ichor.gpu.GpuError } {
+    fn new_scene_accel(dev: ichor.gpu.Device, meshes: [ichor.gpu.Accel], instances: ichor.gpu.Buffer, most: u32) -> ichor.gpu.Accel fails { ichor.gpu.GpuError } {
         let s: State = load(dev.raw)
-        let pipeline = s.pipelines_of(s.compile(PLACE_INSTANCES)?, ["place_instances"])?[0]
+        let m: Moving = load(s.moving)
+        if m.placer == 0 {
+            let made = s.pipelines_of(s.compile(PLACE_INSTANCES)?, ["place_instances"])?[0]
+            m = load(s.moving)
+            m.placer = made
+            store(s.moving, m)
+        }
         let d = s.desk()
-        let rows = s.buffer(mut d, count.to_u64() * 64, [IN_CARD, 0], BUFFER_USES)?
+        let rows = s.buffer(mut d, most.to_u64() * 64, [IN_CARD, 0], BUFFER_USES)?
         let addresses = s.buffer(mut d, meshes.len() * 8, [FOR_HOST | IN_CARD, FOR_HOST], BUFFER_USES)?
         for i in 0..meshes.len() { store(addresses.mapped + i * 8, meshes[i].handle) }
         let geometry = d.put(InstanceGeometryInfo { data: InstanceData { instances: rows.address } })
-        let p = s.plan(mut d, SCENE, FAST_TRACE, geometry, [count])
+        let p = s.plan(mut d, SCENE, FAST_TRACE, geometry, [most])
         let t = s.new_tree(mut d, SCENE, p.sizes.structure)?
         let scratch = s.buffer(mut d, p.sizes.scratch + SCRATCH_ALIGN, [IN_CARD, 0], BUFFER_USES)?
         t.scratch = aligned(scratch.address)
-        t.count = count
         t.placements = instances.address
         t.rows = rows.address
         t.meshes = addresses.address
-        t.pipeline = pipeline
+        t.pipeline = m.placer
         t.holds = [record(rows), record(addresses), record(scratch)]
         ichor.gpu.Accel { raw: record(t), handle: t.address }
     }
@@ -334,19 +339,19 @@ pub layer Vulkan: ichor.gpu.Gpu needs { Sys, Call, std.Unsafe, std.sys.Fs, std.s
         Sys.free(a.raw)
     }
 
-    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel, fit: bool, timer: u64) {
+    fn build_scene(cmd: ichor.gpu.Cmd, dev: ichor.gpu.Device, scene: ichor.gpu.Accel, count: u32, fit: bool, timer: u64) {
         let s: State = load(dev.raw)
         s.stamp(cmd.raw, timer, false)
         let d = s.desk()
         let t: Tree = load(scene.raw)
         let o: Order = load(cmd.raw)
         let _ = Call.c3(s.calls.bind_pipeline, o.commands, COMPUTE, t.pipeline)
-        let data = d.put(PlaceData { placements: t.placements, rows: t.rows, meshes: t.meshes, count: t.count })
+        let data = d.put(PlaceData { placements: t.placements, rows: t.rows, meshes: t.meshes, count })
         let _ = Call.c6(s.calls.push, o.commands, s.layout, 32, 0, std.mem.size_of<PlaceData>(), data)
-        let _ = Call.c4(s.calls.dispatch, o.commands, (t.count.to_u64() + 63) / 64, 1, 1)
+        let _ = Call.c4(s.calls.dispatch, o.commands, (count.to_u64() + 63) / 64, 1, 1)
         s.barrier(mut d, o.commands)
         let geometry = d.put(InstanceGeometryInfo { data: InstanceData { instances: t.rows } })
-        let p = s.plan(mut d, SCENE, FAST_TRACE, geometry, [t.count])
+        let p = s.plan(mut d, SCENE, FAST_TRACE, geometry, [count])
         s.build(mut d, o.commands, p, t, t.scratch)
         s.stamp(cmd.raw, timer, true)
     }

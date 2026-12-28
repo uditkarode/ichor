@@ -279,7 +279,7 @@ Surface load_surface(FRAME, Hit h, float3 dir, Footprint fp) {
         if (m.emissive_texture != NO_TEXTURE) s.emissive *= texture_rgb(F, m.emissive_texture, at);
         // Curtains are brighter where a lamp is near behind them.
         if (m.emissive_texture != NO_TEXTURE && m.emissive_texture == m.base_texture && (m.flags & MATERIAL_LANTERN) != 0u) s.emissive *= exp2(4.0f * (noise4(s.p * float3(1.1f, 0.7f, 1.1f)).x - 0.55f));
-        s.light = i.first_light + h.primitive;
+        s.light = i.first_light == UNLISTED ? NO_LIGHT : i.first_light + h.primitive;
     }
     s.strand = (m.flags & MATERIAL_STRANDS) != 0u ? normalize(t) : float3(0.0f);
     // The texture has the color of hair on the whole, with the light in it that single fibers mirror. Some of the rest goes

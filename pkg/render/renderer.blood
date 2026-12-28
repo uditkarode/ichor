@@ -90,8 +90,8 @@ priv fn Look.has_lens(l: Look) -> bool { l.aperture > 0.0 || l.shutter > 0.0 }
 }
 
 /// The steps of a frame, by the name of their shader.
-priv const KERNELS: [str; 75] = [
-    "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
+priv const KERNELS: [str; 76] = [
+    "place_copies", "bend_figures", "sway_leaves", "sway_cloth", "breathe", "hold_still", "move_lights",
     "bake_weather", "bake_cloud_shape", "bake_cloud_detail", "cast_cloud_shadows", "draw_clouds",
     "sky_transmittance", "sky_multiple", "sky_map", "prepare", "build_lights", "weigh_lamps", "build_facets", "reference", "reference_resolve", "clear_words", "forget_pixels",
     "see", "primary", "catch_thrown_sun", "size_list", "reflect_panes", "look_through_glass", "cast_light", "gather_caustics", "explore_paths", "cache_trace", "cache_resolve", "find_lamps", "look_at_lamps", "send_paths", "find_paths", "pick_before", "look_before", "reuse_before", "share_paths", "look_shared", "merge_paths", "count_copies", "find_sun", "shade", "lay_shine", "steady_picture",
@@ -519,7 +519,9 @@ priv fn write_frame(mut b: Block, set: Settings, width: u32, height: u32, w: Wor
     b.buffer("uint", "indices", w.indices)
     b.buffer("Instance", "instances", w.instances)
     b.buffer("uint", "groups", w.groups)
+    b.buffer("Placed", "placements", w.placements)
     b.buffer("Placement", "placements_before", w.before)
+    b.buffer("uint", "copy_words", w.copies.words)
     b.buffer("Bent", "bent", w.bent)
     b.buffer("Blown", "blown", w.blown)
     b.buffer("Placement", "bones", w.bones)
@@ -1155,7 +1157,7 @@ priv fn Renderer.finish(mut r: Renderer, w: Work) -> f64 needs { ichor.gpu.Gpu }
 
 priv fn Renderer.begin_world(mut r: Renderer) needs { ichor.gpu.Gpu } fails { ichor.gpu.GpuError } {
     let w = r.start(0.0, false)?
-    ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, false, ichor.gpu.TIMER_SLOTS)
+    ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, r.world.copies.structures, false, ichor.gpu.TIMER_SLOTS)
     r.step(w, "clear_words", CACHE_CELLS * 4, 1)
     let .Some(kernel) = r.kernels.get_view("build_facets") else { return }
     let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "build_facets", ichor.gpu.TIMER_SLOTS)
@@ -1335,6 +1337,17 @@ priv fn Renderer.finish_picture(mut r: Renderer, w: Work, glare: bool) needs { i
     r.run(w, "picture", groups)
 }
 
+/// Puts copies of models where they are now.
+priv fn Renderer.place_copies(mut r: Renderer, w: Work) needs { ichor.gpu.Gpu } {
+    let flocks = r.world.settle_copies(w.block / BLOCK_BYTES)
+    let .Some(kernel) = r.kernels.get_view("place_copies") else { return }
+    if flocks.len() == 0 { return }
+    let pass = ichor.gpu.Gpu.begin_pass(w.cmd, r.dev, "place_copies", r.steps.len())
+    for f in flocks { ichor.gpu.Gpu.dispatch(pass, kernel, r.blocks, w.block, [f.0, 0, 0, 0], f.1, 1) }
+    ichor.gpu.Gpu.end_pass(pass, r.dev)
+    r.steps.push("place_copies")
+}
+
 /// Moves the vertices of figures and of leaves, and fits the structures for rays to them.
 priv fn Renderer.bend(mut r: Renderer, w: Work, b: Bending) needs { ichor.gpu.Gpu } {
     let .Some(figures) = r.kernels.get_view("bend_figures") else { return }
@@ -1388,11 +1401,14 @@ priv fn Renderer.write_down(mut r: Renderer, seconds: f32) -> Work needs { ichor
     if r.between > 0 && r.prepare_between(r.between) is .Some(_) { r.between = 0 }
     if r.paint > 0.0 { let _ = r.prepare_paint() }
     r.world.settle_wind(mut bending, r.camera, aspect, street_wind(r.look), street_way(r.blown), r.time.to_f32(), seconds == 0.0)
+    r.world.make_room(r.dev)?
     let w = r.start(seconds, true)?
     r.world.settle(w.cmd, r.dev, w.block / BLOCK_BYTES)
+    r.place_copies(w)
     if bending.vertices.len() + bending.rested.len() + bending.blown.len() + bending.held.len() > 0 || bending.lights_move { r.bend(w, bending) }
-    if r.world.mover_count > 0 {
-        ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, r.world.stayed && r.frame % SCENE_LASTS != 0, r.steps.len())
+    if r.world.mover_count > 0 || r.world.copies.move_now {
+        let fit = (r.world.stayed || r.world.mover_count == 0) && r.world.copies.same && r.frame % SCENE_LASTS != 0
+        ichor.gpu.Gpu.build_scene(w.cmd, r.dev, r.world.accel, r.world.copies.structures, fit, r.steps.len())
         r.steps.push("build_scene")
     }
     r.steps_sky(w, fresh)
