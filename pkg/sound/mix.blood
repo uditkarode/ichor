@@ -82,6 +82,8 @@ priv const LONGEST_LINE: u64 = 4096
 
 pub struct Mixer {
     pub voices: Vec<Voice> = []
+    /// The sound files of a game.
+    priv recordings: Vec<Recording> = []
     priv next: u64 = 1
     priv head: Option<Head> = .None
     priv ear: Follower = Follower { at: math.Vec3 { x: 0.0, y: 0.0, z: 0.0 }, goal: math.Vec3 { x: 0.0, y: 0.0, z: 0.0 } }
@@ -137,6 +139,32 @@ pub fn Mixer.add(mut m: Mixer, name: str, move maker: Maker, at: math.Vec3) -> u
     m.next += 1
     m.voices.push(Voice { id, name: name.clone(), at, heard_at: Follower.new(at), maker: move maker, line: std.Vec.filled(LINE, 0.0f32) })
     id
+}
+
+/// Takes sound files in the place of those that it had, whose sounds end.
+pub fn Mixer.load(mut m: Mixer, move recordings: Vec<Recording>) {
+    m.voices.retain({ v => !v.maker.is_recorded() })
+    m.recordings = move recordings
+}
+
+/// Takes the sound files out, for another mixer.
+pub fn Mixer.unload(mut m: Mixer) -> Vec<Recording> {
+    let out = std.mem.replace(mut m.recordings, [])
+    m.load([])
+    out
+}
+
+/// The number of a sound file by its name.
+fn Mixer.recording(m: Mixer, name: str) -> Option<u64> {
+    for i in 0..m.recordings.len() { if m.recordings[i].name == name { return .Some(i) } }
+    .None
+}
+
+/// The sound of a name: a file of the game, or one of `NAMED`.
+pub fn Mixer.maker(mut m: Mixer, name: str, loud: f32) -> Option<Maker> {
+    if m.recording(name) is .Some(i) { return .Some(Maker.recorded(i, m.recordings[i].frames(), loud)) }
+    let seed = m.seed()
+    Maker.named(name, loud, seed)
 }
 
 pub fn Mixer.seed(mut m: Mixer) -> u32 {
@@ -239,13 +267,13 @@ priv fn add_way(line: [f32], from_: u64, mut w: Way, old: Leg, next: Leg, fade_f
 /// Samples that a way may change by within one, before it counts as a jump instead of a movement. That is 100 m/s.
 priv const JUMP: f32 = 0.3
 
-priv fn Voice.render(mut v: Voice, at: math.Vec3, h: Head, right_: math.Vec3, a: Acoustics, ring: simd<f32, 4>, mut dry: [f32], mut bus: [f32], mut left: [f32], mut right: [f32]) {
+priv fn Voice.render(mut v: Voice, recordings: [Recording], at: math.Vec3, h: Head, right_: math.Vec3, a: Acoustics, ring: simd<f32, 4>, mut dry: [f32], mut bus: [f32], mut left: [f32], mut right: [f32]) {
     let n = dry.len()
     if v.maker.is_over() {
         for i in 0..n { dry[i] = 0.0 }
         v.ended += n
     } else {
-        v.maker.fill(mut dry)
+        v.maker.play(recordings, mut dry)
     }
     let start = v.written
     for i in 0..n { v.line[(start + i) & (LINE - 1)] = dry[i] }
@@ -460,7 +488,7 @@ pub fn Mixer.render(mut m: Mixer, to: Head, a: Acoustics, mut out: Vec<f32>, fra
         for k in 0..m.voices.len() {
             m.voices[k].heard_at.advance(seconds)
             let at = m.voices[k].heard_at.at
-            m.voices[k].render(at, h, right, a, ring, mut m.dry[0..n], mut m.bus[0..n], mut m.left[0..n], mut m.right[0..n])
+            m.voices[k].render(m.recordings, at, h, right, a, ring, mut m.dry[0..n], mut m.bus[0..n], mut m.left[0..n], mut m.right[0..n])
         }
         // Sound that is on its way, and echoes, still arrive after the end.
         for v in m.voices { if v.ended > v.under_way && m.gone.len() < 256 { m.gone.push((v.name.clone(), v.at, v.heard)) } }

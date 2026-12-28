@@ -1,0 +1,47 @@
+/// Games that bring sound files of their own.
+namespace ichor.game
+
+/// What `try` says about the box in the yard and these files, with sound files out of pkg/sound/samples: the name in assets/,
+/// and the file that is copied there.
+priv fn tried_with(files: [(str, str)], sounds: [(str, str)]) -> str needs { ichor.script.Js, ichor.sound.Decoder, std.sys.Fs, std.sys.Process } fails { Broken, std.sys.IoError, ichor.motion.MotionError } {
+    let all: Vec<(str, str)> = [("game.ts", GAME), ("places/yard.ts", YARD), ("tests/opens.ts", OPENS)]
+    for f in files { all.push((f.0.clone(), f.1.clone())) }
+    let folders = write_game(all)?
+    std.sys.Fs.make_dir_all(std.path.join(folders.game, "assets"))?
+    for s in sounds { std.sys.Fs.write(std.path.join(folders.game, "assets/${s.0}"), if s.1 == "" { std.bytes.of_str("no sound") } else { std.sys.Fs.read("pkg/sound/samples/${s.1}")? })? }
+    let j = std.json.Writer.new()
+    j.begin_object()
+    try { j.field_raw("models", "{\"crate\":[0.6,0.5,0.5]}")? } catch { std.json.Bad { .. } => {} }
+    try { j.field_raw("figures", "[\"Ann\"]")? } catch { std.json.Bad { .. } => {} }
+    put_sounds(mut j, folders.game)?
+    j.end_object()
+    let answer = attempt(folders, j.finish(), Aim {})?
+    std.sys.Fs.remove_tree(folders.game)?
+    answer
+}
+
+/// Someone who keeps the name of what they hear, behind the box.
+priv const EAR: str = "import { character } from \"ichor\"\nexport default character({\n  figure: \"Ann\",\n  state: { heard: \"\" },\n  on: { hear({ self, sound }) { if (sound.name !== \"steps\") self.heard += `$${sound.name} ` } },\n})\n"
+
+test "a rule plays a file by its name, and characters hear it as far as it is loud" {
+    provide { std.sys.Host, ichor.script.Js, ichor.sound.Decoder } {
+        // The file has 83 dB a meter away, and what comes with less than 30 dB is not heard.
+        let yard = YARD.replace("[0, 0, -2] }) }", "[0, 0, -2] }), ear: put(\"ear\", { at: [0, 0, -12], facing: \"north\" }) }")
+        let ends = "    expect(world.thing(\"ear\").heard === HEARD, `it heard $${world.thing(\"ear\").heard}`)\n  },\n})\n"
+        for x in [("{}", "\"creak \""), ("{ loud: 0.02 }", "\"\""), ("{ only_player: true }", "\"\"")] {
+            let rule = BOX.replace("self.open = true", "self.sound(\"creak\", ${x.0}); self.after(0.5, \"opens\")").replace("  on:", "  events: { opens({ self }) { self.open = true } },\n  on:")
+            let play = OPENS.replace("bot.use(\"box\")", "bot.use(\"box\"); bot.wait(1)").replace("  },\n})\n", ends.replace("HEARD", x.1))
+            let answer = tried_with([("kinds/box.ts", rule), ("kinds/ear.ts", EAR), ("places/yard.ts", yard.clone()), ("tests/opens.ts", play)], [("creak.wav", "tone_16.wav")])?
+            assert answer.contains("\"ok\":true,\"passed\":1")
+        }
+    }
+}
+
+test "a wrong name of a sound and a broken file are refused" {
+    provide { std.sys.Host, ichor.script.Js, ichor.sound.Decoder } {
+        let typo = tried_with([("kinds/box.ts", BOX.replace("self.open = true", "self.sound(\"craek\")"))], [("creak.ogg", "tone.ogg")])?
+        assert typo.contains("\"at\":\"kinds/box.ts:5\"") && typo.contains("\"creak\"")
+        let broken = tried_with([("kinds/box.ts", BOX)], [("creak.mp3", "tone.mp3"), ("rain.ogg", ""), ("bell.wav", "tone_16.wav"), ("song.flac", "")])?
+        assert broken.contains("\"at\":\"assets/rain.ogg\"") && broken.contains("\"at\":\"assets/bell.wav\"") && broken.contains("\"at\":\"assets/song.flac\"") && !broken.contains("creak")
+    }
+}

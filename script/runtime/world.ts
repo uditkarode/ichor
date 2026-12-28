@@ -17,7 +17,7 @@ import { moveOn, resting } from "./people.js"
 import type { TaskState } from "./people.js"
 import { Story, short } from "./story.js"
 import { nearest, Refusal, unknown } from "./refusal.js"
-import { CLEAR, FAINT, SOUNDS } from "./sounds.js"
+import { CLEAR, FAINT } from "./sounds.js"
 import { headingTo, wrapped, add, ahead, byHeading, byTilt, clamp, degrees, distance, dot, flat, headingOf, RADIANS, scale, sub, times, turned, unit } from "./vec.js"
 
 export interface ThingState {
@@ -265,13 +265,13 @@ export class World {
 
   /** Something is heard. `loud` is 1 for the sound as it is. */
   emit(name: string, at: V3, { loud = 1, only_player = false }: Loud = {}, by: string | null): void {
-    if (SOUNDS[name] === undefined) throw unknown("sound", name, Object.keys(SOUNDS))
+    if (!this.files.sounds.has(name)) throw unknown("sound", name, [...this.files.sounds.keys()])
     host.sound(name, at, loud)
     if (!only_player) this.reach(name, at, loud, by)
   }
   /** Lets characters hear a sound. The engine itself makes the sound of feet as they come down. */
   private reach(name: string, at: V3, loud: number, by: string | null): void {
-    const base = SOUNDS[name]!
+    const base = this.files.sounds.get(name)!
     this.heard.push({ name, at, level: base + 20 * Math.log10(Math.max(loud, 1e-3)), by })
   }
 

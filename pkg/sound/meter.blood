@@ -1,21 +1,26 @@
 /// Measures sound, and writes it to files.
 namespace ichor.sound
 
+/// The filter of ITU-R BS.1770 for how loud the ear takes each frequency: a shelf for the head, and a high pass.
+@derive(Copy) struct Weigh { a: [f64; 2] = [0.0; 2], b: [f64; 2] = [0.0; 2] }
+
+fn Weigh.pass(mut f: Weigh, x: f64) -> f64 {
+    let w = x + 1.69065929318241 * f.a[0] - 0.73248077421585 * f.a[1]
+    let y = 1.53512485958697 * w - 2.69169618940638 * f.a[0] + 1.19839281085285 * f.a[1]
+    f.a = [w, f.a[0]]
+    let v = y + 1.99004745483398 * f.b[0] - 0.99007225036621 * f.b[1]
+    let z = v - 2.0 * f.b[0] + f.b[1]
+    f.b = [v, f.b[0]]
+    z
+}
+
 /// Loudness in LUFS of samples left and right in turn, after ITU-R BS.1770 without its gate.
 pub fn loudness(samples: [f32]) -> f32 {
     let sum: f64 = 0.0
     for ear in 0..2u64 {
-        let a = [0.0f64; 2]
-        let b = [0.0f64; 2]
+        let f = Weigh {}
         for i in 0..samples.len() / 2 {
-            // A shelf for the head, and a high pass.
-            let x = samples[i * 2 + ear].to_f64()
-            let w = x + 1.69065929318241 * a[0] - 0.73248077421585 * a[1]
-            let y = 1.53512485958697 * w - 2.69169618940638 * a[0] + 1.19839281085285 * a[1]
-            a = [w, a[0]]
-            let v = y + 1.99004745483398 * b[0] - 0.99007225036621 * b[1]
-            let z = v - 2.0 * b[0] + b[1]
-            b = [v, b[0]]
+            let z = f.pass(samples[i * 2 + ear].to_f64())
             sum += z * z
         }
     }

@@ -1,7 +1,7 @@
 /// Sounds made by computation, one sample after the other.
 namespace ichor.sound
 
-@derive(Copy, Eq) priv enum Kind { Struck, Car, Talk, Tone, Parts }
+@derive(Copy, Eq) priv enum Kind { Struck, Car, Talk, Tone, Parts, Recorded }
 
 /// Tones that die away, four at a time.
 @derive(Copy) priv struct Tones { y1: simd<f32, 4>, y2: simd<f32, 4>, a1: simd<f32, 4>, a2: simd<f32, 4> }
@@ -39,6 +39,8 @@ pub struct Maker {
     priv chords: Vec<Chord> = []
     priv rushes: Vec<Rush> = []
     priv reeds: Vec<Reed> = []
+    /// The number of its recording in the mixer.
+    priv recording: u64 = 0
 }
 
 /// One thing that meets another.
@@ -203,6 +205,27 @@ pub fn Maker.talk(high: bool, seed: u32) -> Maker {
     Maker { kind: .Talk, voice: if high { dice.between(180.0, 230.0) } else { dice.between(95.0, 135.0) }, level: from_db(dice.between(58.0, 63.0) - 94.0), life: std.u64.MAX, dice }
 }
 
+/// A recording of the mixer, from its beginning to its end. `loud` is 1 for how loud the file is.
+fn Maker.recorded(recording: u64, frames: u64, loud: f32) -> Maker { Maker { kind: .Recorded, recording, level: std.f32.max(loud, 0.0), life: frames, dice: Dice { state: 1 } } }
+
+/// Makes the next samples of a sound that may be a recording.
+fn Maker.play(mut m: Maker, recordings: [Recording], mut out: [f32]) {
+    if m.kind != .Recorded { return m.fill(mut out) }
+    let r = recordings[m.recording]
+    for i in 0..out.len() {
+        let at = m.at + i
+        if at >= m.life {
+            out[i] = 0.0
+            continue
+        }
+        let (left, right) = r.frame(at)
+        out[i] = (left + right) * 0.5 * m.level
+    }
+    m.at += out.len()
+}
+
+fn Maker.is_recorded(m: Maker) -> bool { m.kind == .Recorded }
+
 pub fn Maker.is_over(m: Maker) -> bool { m.at >= m.life }
 
 /// Seconds in which a car that is told to stop goes silent.
@@ -225,6 +248,7 @@ pub fn Maker.fill(mut m: Maker, mut out: [f32]) {
         .Car => m.fill_car(mut out)
         .Talk => m.fill_talk(mut out)
         .Parts => m.fill_parts(mut out)
+        .Recorded => for i in 0..out.len() { out[i] = 0.0 }
         .Tone => {
             for i in 0..out.len() {
                 out[i] = std.f32.sin(m.phase * std.f32.TAU) * m.level

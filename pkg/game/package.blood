@@ -7,7 +7,7 @@ Package {
         Dep { name: "ichor_light", caps: [.Fs, .Scheduler] }
         Dep { name: "ichor_motion", caps: [.Fs, .Scheduler] }
         Dep { name: "ichor_crowd", caps: [.Fs] }
-        Dep { name: "ichor_sound" }
+        Dep { name: "ichor_sound", allow_ffi: true }
         Dep { name: "ichor_script", allow_ffi: true }
     ]
     caps: [.Fs, .Process, .Scheduler]

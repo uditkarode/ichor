@@ -24,7 +24,10 @@ declare module "ichor" {
   export interface Figures {}
   export interface Places {}
   export interface Bases {}
+  /** Sounds of the engine, and those of files in assets/. */
   export interface Sounds {}
+  /** Sound files of the game: assets/NAME.wav, assets/NAME.ogg (Vorbis) or assets/NAME.mp3. */
+  export interface Recordings {}
   /** What game.ts gives to `game`. */
   export interface Shared {}
 
@@ -37,6 +40,7 @@ declare module "ichor" {
   export type PlaceName = keyof Places & string
   export type BaseName = keyof Bases & string
   export type SoundName = keyof Sounds & string
+  export type RecordingName = keyof Recordings & string
   /** An area, or a spot in it such as "office.door". Every area has the spots middle, north, east, south and west. */
   export type Spot = { [A in AreaName]: A | `${A}.${Areas[A] & string}` }[AreaName]
 
@@ -195,7 +199,7 @@ declare module "ichor" {
     after(seconds: number, event: string): void
     /** Calls one of `events` now. */
     send(event: string): void
-    /** Makes a sound here. `ichor help sounds` lists them all. */
+    /** Makes a sound here: one of the engine's, or a file in assets/ by its name. `ichor help sounds` lists them all. */
     sound(name: SoundName, how?: Loudness): void
     /** Puts it somewhere else at once. */
     put(where: Where): void

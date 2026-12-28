@@ -4,7 +4,6 @@ import { entries } from "./help.js"
 import { knownPlaces } from "./level.js"
 import type { Library } from "./library.js"
 import { nearest } from "./refusal.js"
-import { SOUNDS } from "./sounds.js"
 import type { Told } from "./trace.js"
 
 /** The numbers of what the compiler says about names that nothing uses. */
@@ -58,7 +57,8 @@ export function explain(text: string, game: { files: Files; library: Library } |
       FigureName: () => library.figures,
       PlaceName: () => [...files.places.keys()],
       BaseName: () => knownPlaces(files).bases,
-      SoundName: () => Object.keys(SOUNDS),
+      SoundName: () => [...files.sounds.keys()],
+      RecordingName: () => [...files.recordings.keys()],
     })
   }
   const out: Told[] = []

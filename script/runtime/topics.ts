@@ -3,6 +3,7 @@ import type { Scene } from "./areas.js"
 import type { Library } from "./library.js"
 import { LOOKS, SEATED } from "./figures.js"
 import { FAINT, SOUNDS } from "./sounds.js"
+import type { Recording } from "./recordings.js"
 
 /** Each command in one line, with an example. `game=FOLDER` is the folder that the shell is in when it is left out. */
 export const COMMANDS: Record<string, { about: string; more?: string; example: string }> = {
@@ -28,6 +29,9 @@ const LASTS: Record<string, number> = {
 }
 /** Meters from where a character makes a sound out that loses some decibels on the way. */
 const far = (level: number, less = 0): number => Math.max(Math.round(10 ** ((level - less - FAINT) / 20)), 0)
+
+const heard = (level: number): string => `characters hear it up to ${far(level)} m away, or ${far(level, 25)} m through a wall`
+const file = ({ seconds, level }: Recording): string => `${Math.round(seconds * 10) / 10} s, ${Math.round(level)} dB, ${heard(level)}`
 
 const LAMP = `export default kind({
   model: "ceiling_lamp",
@@ -66,10 +70,12 @@ export function topic(word: string, library: Library, scenes: Readonly<Record<st
     spots: `Each area also has ${EVERY.join(", ")}, as in "${Object.keys(scene.areas)[0]}.middle".`, surfaces: Object.keys(scene.surfaces ?? {}).join(" "),
     example: `base: "${w}"`,
   }
-  if (/^sounds?$/.test(w)) return {
+  if (/^(sounds?|audio|recordings?|wav|ogg|mp3)$/.test(w)) return {
     ok: true,
     about: "The names for self.sound(NAME), world.sound(NAME, at) and `sound.name` in a hear rule. The engine makes the sounds of feet, and of loose things that strike something.",
-    sounds: Object.fromEntries(Object.entries(SOUNDS).map(([n, level]) => [n, `${(LASTS[n] ?? 0) / 10} s, characters hear it up to ${far(level)} m away, or ${far(level, 25)} m through a wall`])),
+    sounds: Object.fromEntries(Object.entries(SOUNDS).map(([n, level]) => [n, `${(LASTS[n] ?? 0) / 10} s, ${heard(level)}`])),
+    files: library.sounds.length ? Object.fromEntries(library.sounds.map(r => [r.name, r.why ? `${r.file} can't be played: ${r.why}` : file(r)])) : "none yet",
+    your_own: "assets/creak.wav, assets/creak.ogg (Vorbis) or assets/creak.mp3 is the sound \"creak\". A meter away it is as loud as the file itself, so a file with little in it is quiet. After you add one, `files` here tells its decibels and how far it is heard. A voice has 60, a door 56 and a bell 78, and loud: 0.1 makes it 20 dB quieter.",
     how: "loud: 2 doubles the distance and loud: 0.5 halves it. only_player: true is for what only the player hears, such as a heartbeat. For a sound that goes on, make it again with `after`.",
     example: 'self.sound("glass", { loud: 0.5 })',
   }

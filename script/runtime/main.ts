@@ -20,6 +20,7 @@ import { callAgain, cloned, fits, openKernels, renewed, revived, saved, useWorld
 import { declared } from "./names.js"
 import { Refusal, unknown } from "./refusal.js"
 import { explainRust } from "./rust.js"
+import { takeSounds } from "./recordings.js"
 import { places, told } from "./trace.js"
 import type { Told } from "./trace.js"
 import { resting } from "./people.js"
@@ -122,7 +123,7 @@ const calls: Record<string, (text: string) => unknown> = {
     plainKinds(files, library)
     takeUsed(files, library, Object.keys(made))
     loaded = { files, library }
-    problems.push(...hidden(made), ...wrong(files))
+    problems.push(...takeSounds(files, library.sounds), ...hidden(made), ...wrong(files))
     loadProblems = [...rustProblems, ...problems.map(told)]
     const known = knownPlaces(files)
     return {
